@@ -66,6 +66,7 @@ impl Schema {
         let mut material = data["material"].take();
         material["paint"]["outputs"] = json!(channel_ports);
         material["paint"]["defaults"] = json!({});
+        material["sourceStack"] = json!({"name":"图层合成","inputs":channel_ports,"outputs":channel_ports,"defaults":{"layerId":""}});
         material["pbr"]["inputs"] = material["paint"]["outputs"].clone();
         material["pbr"]["defaults"] = Value::Object(pbr_defaults);
         material["principled"]["inputs"] = material["pbr"]["inputs"].clone();
@@ -109,7 +110,7 @@ impl Schema {
         let ui = json!({
             "nodeTypes": material,
             "brushNodeTypes": brush,
-            "libraryNodeTypes": material.iter().filter(|(key, _)| !matches!(key.as_str(), "paint" | "glass")).collect::<IndexMap<_, _>>(),
+            "libraryNodeTypes": material.iter().filter(|(key, _)| !matches!(key.as_str(), "paint" | "sourceStack" | "glass")).collect::<IndexMap<_, _>>(),
             "channels": data["channels"],
             "packedLayouts": data["packedLayouts"],
             "colorGroups": data["colorGroups"],

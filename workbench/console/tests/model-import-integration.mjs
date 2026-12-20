@@ -1114,7 +1114,7 @@ async function verifyMultiMaterialPick(){
     await stage.locator('.shader-node[data-type=wave]').waitFor();
     const edited=await api('/api/projects/'+doc.id);
     const stack=edited.paint.textureSets['遮挡材料'];
-    assert.equal(stack.materialGraph.nodes.find(n=>n.type==='pbr').params.roughness,.24);
+    assert.equal(stack.materialGraph.nodes.find(n=>n.type==='principled').params.roughness,.24);
     assert.deepEqual(stack.layers,[]);
     assert.deepEqual(edited.paint.layers,doc.paint.layers);
     await stage.focus();await page.keyboard.press('Control+z');

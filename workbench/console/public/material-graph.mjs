@@ -23,16 +23,38 @@ function defaultGraph(preset,values,channels){
   return processMaterialGraph({domain:material,action:'edit',operation:{kind:'defaultGraph',preset,values,channels}});
 }
 export const defaultMaterialGraph=()=>defaultGraph('material');
+function sourceLayer(paint){
+  return paint.layers.find(layer=>layer.kind==='fill'&&layer.name==='源材质贴图'&&
+    !layer.materialId&&Object.keys(layer.maps??{}).length);
+}
+const sourceBinding=({id,maps})=>({id,maps});
+function importedGraph(values,channels,layer){
+  return processMaterialGraph({domain:material,action:'edit',operation:{
+    kind:'importedGraph',values,channels,layer:layer&&sourceBinding(layer)
+  }});
+}
+export function bindImportedGraph(graph,paint){
+  const stack=graph?.nodes?.find(node=>node.type==='sourceStack');
+  // A first edit can bypass or remove the stack and wire an embedded map directly.
+  if(stack?stack.params?.layerId!=='':!graph?.nodes?.some(n=>n.type==='image'&&n.id?.startsWith('source-')&&n.params?.asset===''))return graph;
+  const layer=sourceLayer(paint);
+  if(!layer){
+    if(stack)throw Error('未找到此材质槽的源贴图层');
+    return graph;
+  }
+  return editNodeGraph(graph,{kind:'bindSource',layer:sourceBinding(layer)},paint.assets);
+}
 export function importedMaterialGraph(source,overrides){
   const values=Object.fromEntries(legacyChannels.map(key=>[key,overrides?.[key]??source[key]]));
-  return defaultGraph('material',values,source.shaderInputs);
+  return importedGraph(values,source.shaderInputs??[]);
 }
 export function defaultPaintStackGraph(paint){
   const visible=paint.layers.filter(layer=>layer.opacity!==0);
   const inputs=visible.filter(layer=>layer.kind!=='group'&&
     (layer.kind!=='paint'||layer.strokes?.length)&&layerIsVisible(visible,layer));
   const channels=paintChannels.filter(key=>inputs.some(layer=>layer.channels?.[key]&&(layer.channelOpacity?.[key]??1)>0));
-  return defaultGraph('material',effectiveBaseValues(paint),channels);
+  const layer=sourceLayer(paint);
+  return layer?importedGraph(effectiveBaseValues(paint),channels,layer):defaultGraph('material',effectiveBaseValues(paint),channels);
 }
 export const defaultLibraryMaterial=values=>defaultGraph('libraryMaterial',values??{});
 export const defaultBrushGraph=settings=>defaultGraph('brush',settings??{});
@@ -92,9 +114,9 @@ export function compileLibraryMaterial(graph,assets={}){
 }
 export function compilePaintMaterials(paint){
   const fills=Object.create(null);
-  const layers=paint.layers.map(({id,materialId,channels,documentMaps})=>{
+  const layers=paint.layers.map(({id,materialId,channels,documentMaps,maps,values})=>{
     if(materialId&&!Object.hasOwn(fills,materialId))fills[materialId]=paint.materials?.[materialId]?.graph;
-    return {id,materialId,channels,documentMaps:documentMaps??undefined};
+    return {id,materialId,channels,documentMaps:documentMaps??undefined,maps:maps??undefined,values};
   });
   const graph=paint.materialGraph;
   return processPaintMaterials({graph,layers,fills,base:paint.base,baseChannels:paint.baseChannels},paint.assets);

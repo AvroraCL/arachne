@@ -9,6 +9,7 @@ pub(super) mod library;
 pub(super) mod paint;
 mod ramp_edit;
 mod schema;
+mod source;
 mod texture_maps;
 
 use schema::{NodeSpecs, SCHEMA};
@@ -352,7 +353,7 @@ impl Request {
         if graph.is_null()
             || graph["nodes"]
                 .as_array()
-                .is_some_and(|nodes| nodes.iter().any(|node| node["type"] == "paint"))
+                .is_some_and(|nodes| nodes.iter().any(|node| node["type"] == "paint" || node["type"] == "sourceStack"))
         {
             return Err("库材质不能引用整份涂装结果".into());
         }
@@ -490,6 +491,9 @@ impl Request {
         if area > f64::from(64 * 1024 * 1024) {
             return Err("材质图像总像素超过 64 Mi 像素，请缩小素材或减少图像节点".into());
         }
+        if nodes.values().filter(|n|n.kind=="sourceStack").count()>1 {
+            return Err("每个材质只能绑定一个源贴图合成节点".into());
+        }
         if self.action == Action::Edit {
             return Ok(Value::Null);
         }
@@ -510,6 +514,7 @@ impl Request {
             return self.evaluate_brush(&plan);
         }
         let mut result = json!({ "version": 1, "output": nodes[output_index].id, "nodes": plan });
+        if plan.iter().any(|node|node.kind=="sourceStack"){source::lower(&mut result)?;}
         if plan.iter().any(|node| node.kind == "glass") {
             match glass_ior(&plan)? {
                 Some(ior) => result["glassIor"] = json!(ior),
@@ -600,6 +605,7 @@ impl Request {
                     .is_some_and(|variant| SCHEMA.wave_option(key, variant)),
                 "波纹模式或波形无效",
             ),
+            ("sourceStack","layerId") => (value.as_str().is_some_and(|s|s.is_empty()||id(s)),"源图层编号无效"),
             ("image", "asset") => (
                 value.as_str().is_some_and(|asset| {
                     asset.is_empty() || asset_id(asset) && self.image_asset(asset).is_some()

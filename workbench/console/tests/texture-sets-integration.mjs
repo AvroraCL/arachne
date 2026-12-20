@@ -751,6 +751,33 @@ async function verifySourceShader(doc,route){
   await page.locator('[data-area-mode=modeling]').click();
   await selectSlot();
   assert.equal((await json(route)).revision,doc.revision);
+  const source=shader.locator('[data-node=source-color]');
+  assert.equal(await shader.locator('.shader-node[data-type=image]').count(),4);
+  assert.equal(await shader.locator('.shader-node[data-type=principled]').count(),1);
+  const frame=async revision=>{
+    const response=await fetch(origin+route+'/paint/live',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+      body:JSON.stringify({revision,textureSet:'Latch',resolution:256,format:'legacy'})});
+    assert.ok(response.ok,response.ok?'':await response.text());
+    return Buffer.from(await response.arrayBuffer());
+  };
+  // Import directly into the auto graph, before any explicit graph exists.
+  const [chooser]=await Promise.all([page.waitForEvent('filechooser'),source.locator('.shader-image-open').click()]);
+  const replacement=panels().getAll('attachment').find(file=>file.name==='orm.png');
+  const buffer=Buffer.from(await replacement.arrayBuffer());
+  const [response]=await Promise.all([
+    page.waitForResponse(r=>r.url().includes('/paint/assets')&&r.request().method()==='POST'),
+    chooser.setFiles({name:'替换.png',mimeType:'image/png',buffer})
+  ]);
+  assert.ok(response.ok(),response.ok()?'':await response.text());
+  await source.locator('.shader-image-preview').waitFor();
+  const replaced=await json(route),slot=replaced.paint.textureSets.Latch;
+  assert.notEqual(slot.materialGraph.nodes.find(n=>n.id==='source-color').params.asset,slot.layers[0].maps.color);
+  assert.deepEqual(replaced.paint.layers,doc.paint.layers);
+  const changedPixels=await frame(replaced.revision);
+  await stage.focus();await page.keyboard.press('Control+z');
+  await source.locator('.shader-image-preview').waitFor({state:'detached'});
+  doc=await json(route);
+  assert.ok(!doc.paint.textureSets?.Latch);
   const inputs=shader.locator('[data-node=pbr] [data-direction=in][data-linked]');
   assert.deepEqual((await inputs.evaluateAll(nodes=>nodes.map(node=>node.dataset.port))).sort(),['alpha','color','metallic','roughness']);
   // The very first connection edit must target the original slot and only
@@ -778,6 +805,10 @@ async function verifySourceShader(doc,route){
   assert.deepEqual(Object.keys(stack.layers[0].maps).sort(),['alpha','color','metallic','roughness']);
   assert.deepEqual(stack.materialGraph.links.filter(link=>link.from.node==='paint').map(link=>link.to.port).sort(),Object.keys(stack.layers[0].maps).sort());
   assert.ok(stack.materialGraph.nodes.some(node=>node.type==='wave'));
+  const originalPixels=await frame(updated.revision);
+  const sample=(pixels,x)=>[...pixels.subarray((128*256+x)*6,(128*256+x)*6+5)];
+  assert.notDeepEqual(sample(changedPixels,186).slice(0,3),sample(originalPixels,186).slice(0,3));
+  assert.deepEqual(sample(changedPixels,186).slice(3),sample(originalPixels,186).slice(3));
   await stage.focus();await page.keyboard.press('Control+z');
   await wave.waitFor({state:'detached'});
   assert.ok(!(await json(route)).paint.textureSets?.Latch);

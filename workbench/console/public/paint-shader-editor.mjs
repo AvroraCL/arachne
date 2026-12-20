@@ -373,15 +373,29 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
       const header=el('div','shader-node-title'),symbol=el('span','shader-node-icon'),name=el('span','shader-node-name',node.ui?.label||spec.name),grip=el('span','shader-node-grip');
       if(node.ui?.mute)box.classList.add('shader-muted');
       if(node.ui?.tint)header.style.background=node.ui.tint;
-      symbol.innerHTML=workspaceIcons[{paint:'fillLayer',image:'image',uv:'grid',mapping:'transform',output:'return',pbr:'material',glass:'material',color:'rendered',value:'settings',math:'settings',mix:'material',ramp:'rendered',brush:'brush',environment:'world',worldOutput:'return'}[node.type]]||workspaceIcons.settings;
+      symbol.innerHTML=workspaceIcons[{paint:'fillLayer',sourceStack:'fillLayer',image:'image',uv:'grid',mapping:'transform',output:'return',pbr:'material',principled:'material',glass:'material',color:'rendered',value:'settings',math:'settings',mix:'material',ramp:'rendered',brush:'brush',environment:'world',worldOutput:'return'}[node.type]]||workspaceIcons.settings;
       symbol.setAttribute('aria-hidden','true');grip.setAttribute('aria-hidden','true');header.dataset.move=node.id;header.append(symbol,name,grip);box.append(header);
       const values={...spec.defaults,...node.params},inlineOutputs=new Set(Object.keys(spec.outputs).filter(port=>Object.hasOwn(values,port)&&!Object.hasOwn(spec.inputs,port)));
+      const incoming=new Map(graph.links.filter(link=>link.to.node===node.id&&!link.muted).map(link=>[link.to.port,link.from]));
+      if(node.type==='sourceStack'){
+        const rows=el('div','shader-params');
+        header.title='输入为原模型贴图，输出包含绘制层和蒙版';
+        for(const [port,type] of Object.entries(spec.inputs)){
+          const row=el('div','shader-input-row shader-stack-row');
+          row.append(socket(node,port,'in',type,incoming.has(port)),el('span','',portNames[port]),socket(node,port,'out',type));
+          if(node.ui?.fold)row.classList.add('shader-fold-row');
+          rows.append(row);
+        }
+        box.append(rows);world.append(box);continue;
+      }
+      const sourceImage=node.type==='image'&&node.id.startsWith('source-')&&!node.ui?.fold;
+      if(sourceImage)box.classList.add('shader-map');
       const outputs=el('div','shader-outputs');
       for(const [port,type] of Object.entries(spec.outputs))if(!inlineOutputs.has(port)){
-        const row=el('div','shader-port-row out');row.append(el('span','',node.type==='glass'?'BSDF':node.type==='coordinates'&&port!=='uv'?(port==='point'?'相对原点':'场景坐标'):portNames[port]),socket(node,port,'out',type));outputs.append(row);
+        const row=el('div','shader-port-row out');row.append(el('span','',port==='surface'&&['glass','principled'].includes(node.type)?'BSDF':node.type==='coordinates'&&port!=='uv'?(port==='point'?'相对原点':'场景坐标'):portNames[port]),socket(node,port,'out',type));outputs.append(row);
       }
       if(outputs.children.length)box.append(outputs);
-      const params=el('div','shader-params'),incoming=new Map(graph.links.filter(link=>link.to.node===node.id&&!link.muted).map(link=>[link.to.port,link.from]));
+      const params=el('div','shader-params');
       if(target?.world&&node.type!=='worldOutput'){
         params.classList.add('shader-environment-fields');
         if(spec.inputs.surface){
@@ -393,7 +407,8 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
         if(node.type==='environment')sourceFields=mountEnvironment(params);
         box.append(params);world.append(box);continue;
       }
-      if(node.type==='pbr'&&target?.source){
+      const sourceSurface=(node.type==='pbr'||node.type==='principled'&&node.id==='pbr')&&target?.source;
+      if(sourceSurface){
         const fields=el('div','shader-source-fields');params.append(fields);
         sourceFields=mountSource(fields,target.name);
         if(target.reason){
@@ -412,7 +427,12 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
       const menuParams=[...Object.keys(menus),'asset','colorSpace','tipAsset','textureAsset'];
       for(const param of menuParams)if(Object.hasOwn(values,param))params.append(parameterRow(param,values[param]));
       for(const [port,type] of Object.entries(spec.inputs)){
-        if(node.type==='pbr'&&target?.source&&sourceFields.rows[port])continue;
+        if(sourceSurface&&sourceFields.rows[port])continue;
+        if(sourceImage&&port==='uv'){
+          const uv=el('div','shader-map-uv','UV');
+          uv.append(socket(node,port,'in',type,incoming.has(port)));
+          params.append(uv);continue;
+        }
         if(!incoming.has(port)&&Object.hasOwn(values,port)&&!(node.type==='glass'&&port==='normal')){params.append(parameterRow(port,values[port]));continue;}
         const row=el('div','shader-input-row'),caption=el('span','shader-param-name',portNames[port]),from=incoming.get(port);
         row.append(socket(node,port,'in',type,!!from),caption);
@@ -453,7 +473,15 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
         const row=el('div','shader-parameter-row'),caption=el('span','shader-param-name',labels[param]),inputOrigin=origin&&structuredClone(origin);let input;
         if(menuParams.includes(param)){
           input=el('select');
-          if(param==='asset'){input.append(new Option('选择素材…',''));for(const [id,asset] of Object.entries(read().paint.assets))input.append(new Option(asset.name,id));}
+          if(param==='asset'){
+            const key=node.id.slice(7);
+            const placeholder=sourceImage&&target?.source?target.source.maps?.[key]||'原模型贴图':'选择素材…';
+            input.append(new Option(placeholder,''));
+            for(const [id,asset] of Object.entries(read().paint.assets)){
+              const label=sourceImage?asset.name.replace(/^源材质_/,''):asset.name;
+              input.append(new Option(label,id));
+            }
+          }
           else if(brushImageFields.includes(param)){
             input.append(new Option('无',''));
             for(const [id,asset] of Object.entries(read().paint.assets))if(isBrushImage(asset))input.append(new Option(asset.name,id));
@@ -514,7 +542,11 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
           const caption=el('span','',asset.name),dimensions=el('small','',`${asset.width} × ${asset.height}`);preview.append(image,caption,dimensions);preview.title=`${asset.name} · ${asset.width} × ${asset.height}`;
           preview.onclick=()=>viewAsset?.(node.params.asset,preview);params.append(preview);
         }
-        const open=el('button','shader-image-open',asset?'替换图像…':'打开图像…');open.type='button';open.disabled=!importImage;
+        const open=el('button','shader-image-open',asset||sourceImage?'替换图像…':'打开图像…');open.type='button';open.disabled=!importImage;
+        if(sourceImage){
+          open.title='替换图像';open.setAttribute('aria-label',open.title);
+          open.innerHTML=workspaceIcons.folder||'↥';
+        }
         open.onclick=()=>{if(!allowed())return;imageTarget={node:node.id,origin:{...origin}};imageFile.click();};params.append(open);
       }
       if(node.ui?.fold){
@@ -557,14 +589,16 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     const frameDefault=loadPose(view);origin=currentOrigin();
     const selectedGraph=resource?resource.graph:doc?.paint.materialGraph;
     const source=target?.source;
-    const previousImplicit=implicitStack,hadPaint=graph?.nodes.some(node=>node.type==='paint');
+    const stackType=g=>g?.nodes.find(node=>node.type==='paint'||node.type==='sourceStack')?.type;
+    const previousImplicit=implicitStack,hadPaint=stackType(graph);
     implicitStack=doc&&!selectedGraph&&!source&&!target?.world&&!target?.missing&&!target?.library?
       (target?.slot?doc.paint.textureSets[target.name]:doc.paint):null;
     graph=target?.world?worldGraph:selectedGraph?structuredClone(selectedGraph):source?
       target.reason?defaultLibraryMaterial():importedMaterialGraph(source,doc.paint.sourceMaterials?.[target.name]):
       implicitStack?defaultPaintStackGraph(implicitStack):doc&&target?.library&&!target.missing?defaultResourceGraph():null;
     selection=new Set([...selection].filter(id=>graph?.nodes.some(n=>n.id===id)));if(!selection.has(selected))selected=[...selection].at(-1)||null;draw();
-    const implicitTopologyChanged=previousImplicit&&implicitStack&&hadPaint!==graph.nodes.some(node=>node.type==='paint');
+    const implicitTopologyChanged=!selectedGraph&&hadPaint!==stackType(graph)&&
+      (previousImplicit&&implicitStack||stackType(graph)==='sourceStack');
     if(graph&&(frameDefault||implicitTopologyChanged))requestAnimationFrame(()=>{
       if(!disposed&&poseProject===view)frameNodes(null,true);
     });
@@ -619,12 +653,28 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     // Explicit Home / frame selection still fit every socket, including the last.
     const stack=initial&&nodes.length<=3&&nodes.some(node=>node.type==='paint');
     if(stack)for(const box of boxes)box.height=Math.min(box.height,110);
+    const imported=initial&&nodes.some(node=>node.type==='sourceStack');
+    const top=Math.min(...boxes.map(box=>box.y));
+    const span=Math.max(...boxes.map(box=>box.y+box.height))-top;
+    // Fit the signal path horizontally in a shallow dock. Home still frames
+    // every map, and widening/maximizing the dock refits the initial layout.
     const height=stack?Math.max(stage.clientHeight,166):stage.clientHeight;
     pose=fitNodeView(boxes,stage.clientWidth,height,pose);
-    if(stack){
+    if(imported){
+      const path=stage.querySelector('.shader-context-path');
+      const fit=inset=>{
+        const scale=(stage.clientHeight-inset-8)/span;
+        return fitNodeView(boxes,stage.clientWidth,span*(scale>=.65?scale:.84)+64,pose);
+      };
+      pose=fit(8);
+      const left=Math.min(...boxes.map(box=>box.x))*pose.scale+pose.x;
+      const inset=path&&left<path.offsetLeft+path.offsetWidth+8?path.offsetTop+path.offsetHeight+6:8;
+      if(inset>8)pose=fit(inset);
       pose.autoStack=true;
-      const top=Math.min(...boxes.map(box=>box.y))*pose.scale;
-      pose.y=Math.min(pose.y,8-top);
+      pose.y=Math.max(inset,(stage.clientHeight-span*pose.scale)/2)-top*pose.scale;
+    }else if(stack){
+      pose.autoStack=true;
+      pose.y=Math.min(pose.y,8-top*pose.scale);
     }
     syncPose();
   }

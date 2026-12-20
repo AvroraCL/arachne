@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {compileMaterialGraph,defaultMaterialGraph,defaultPaintStackGraph,importedMaterialGraph,makeNode} from '../public/material-graph.mjs';
 import {importedMaterialInputs,glassMaterial} from '../public/viewport-materials.mjs';
-import {glassSurfaces,compileLibraryMaterial} from '../public/material-graph.mjs';
+import {bindImportedGraph,compilePaintMaterials,glassSurfaces,compileLibraryMaterial} from '../public/material-graph.mjs';
 import {MeshStandardMaterial,Texture} from 'three';
 import {PhysicalPathTracingMaterial} from 'three-gpu-pathtracer';
 import {installGlassOptics} from '../public/path-trace-glass.mjs';
@@ -101,10 +101,43 @@ test('imported slots keep original factors and connect only maps extracted by th
   for(const [name,shaderInputs] of slots){
     const source={color:'#d3e7f9',metallic:.3,roughness:.15,shaderInputs};
     const graph=importedMaterialGraph(source,{metallic:0,transmission:.8});
-    assert.deepEqual(graph.nodes.find(n=>n.id==='pbr').params,{color:source.color,metallic:0,roughness:.15});
+    const surface=graph.nodes.find(n=>n.type==='principled');
+    const {color,metallic,roughness}=surface.params;
+    assert.deepEqual({color,metallic,roughness},{color:source.color,metallic:0,roughness:.15});
+    assert.equal(graph.nodes.filter(n=>n.type==='image').length,shaderInputs.length);
     assert.deepEqual(graph.links.filter(l=>l.from.node==='paint').map(l=>l.to.port).sort(),[...shaderInputs].sort(),name);
     assert.ok(compileMaterialGraph(graph));
   }
+});
+
+test('imported maps bind by slot, respect color space and shade before paint',()=>{
+  const maps={color:'a'.repeat(64),roughness:'b'.repeat(64),normal:'c'.repeat(64)};
+  const assets=Object.fromEntries(Object.values(maps).map(id=>[id,{width:16,height:16}]));
+  const base={color:'#ffffff',metallic:0,roughness:1};
+  const source={id:'slot',kind:'fill',name:'源材质贴图',channels:{color:true,roughness:true,normal:true},maps,values:base};
+  const paint={base,layers:[source,{kind:'paint',id:'strokes',channels:{color:true}}],assets};
+  const lazy=importedMaterialGraph({...base,shaderInputs:Object.keys(maps)});
+  const graph=bindImportedGraph(lazy,paint);
+  assert.equal(lazy.nodes[0].params.asset,'');
+  assert.deepEqual(graph.nodes,defaultPaintStackGraph(paint).nodes);
+  const images=graph.nodes.filter(n=>n.type==='image');
+  assert.deepEqual(images.map(n=>n.params.asset),Object.values(maps));
+  assert.deepEqual(images.map(n=>n.params.colorSpace),['srgb','linear','linear']);
+  assert.equal(graph.links.find(l=>l.to.node==='paint'&&l.to.port==='normal').from.node,'source-normal-map');
+  const compile=()=>compilePaintMaterials({...paint,materialGraph:graph});
+  assert.deepEqual(compile().activeChannels,compilePaintMaterials(paint).activeChannels);
+  assert.deepEqual(compile().fillMaterialPlans,{});
+  images[0].params.colorSpace='linear';
+  const edited=compile();
+  assert.deepEqual(edited.sourceLayer,{id:'slot',materialId:'@source:slot'});
+  assert.deepEqual(edited.materialPlan.nodes.map(n=>n.type),['paint','principled','output']);
+  const fill=edited.fillMaterialPlans['@source:slot'];
+  assert.equal(fill.nodes.find(n=>n.id==='source-color').params.colorSpace,'linear');
+  assert.equal(fill.nodes.at(-2).inputs.normal.node,'source-normal-map');
+  graph.links=graph.links.filter(l=>l.from.node!=='source-color');
+  assert.equal(compile().fillMaterialPlans['@source:slot'].nodes.at(-2).inputs.color,undefined);
+  assert.equal(paint.layers[0].maps.color,'a'.repeat(64));
+  assert.throws(()=>compileLibraryMaterial(graph,assets));
 });
 
 test('the automatic stack graph connects only channels from contributing layers',()=>{

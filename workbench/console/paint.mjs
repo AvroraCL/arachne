@@ -15,7 +15,7 @@ import {validateObjectShading,changeObjectShading} from './public/object-shading
 import {validateSceneCollections,applySceneCollectionsCommand,excludedObjectNames,holdoutObjectNames} from './public/scene-collections.mjs';
 import {paintChannels,channelSpecs,activePaintChannels} from './public/paint-channels.mjs';
 import {validateLibraries,libraryOperation} from './public/paint-library.mjs';
-import {compileMaterialGraph,compilePaintMaterials,glassSurfaces} from './public/material-graph.mjs';
+import {bindImportedGraph,compileMaterialGraph,compilePaintMaterials,defaultPaintStackGraph,glassSurfaces} from './public/material-graph.mjs';
 import {pinSurfaceInputs,validateSurfaceBindings} from './paint-surface-bindings.mjs';
 import {modelFingerprint,validateModelState,prepareModelGeometry,preparePaintGeometry,surfaceWorkerFingerprint} from './project-model.mjs';
 import fs from 'node:fs';
@@ -516,7 +516,13 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds,
       continue;
     }
     if(op==='library'){libraryOperation(p,o);continue;}
-    if(op==='shader'){if(o.graph===undefined)throw Error('请提供完整节点材质或 null');compileMaterialGraph(o.graph,p.assets);if(o.graph==null)delete p.materialGraph;else p.materialGraph=structuredClone(o.graph);continue;}
+    if(op==='shader'){
+      if(o.graph===undefined)throw Error('请提供完整节点材质或 null');
+      const graph=bindImportedGraph(o.graph,p);
+      compileMaterialGraph(graph,p.assets);
+      if(graph==null)delete p.materialGraph;else p.materialGraph=structuredClone(graph);
+      continue;
+    }
     if(op==='baseChannels'||op==='base'){
       p[op]=applyMaterialLayers({base:{previous:p[op],patch}});
       continue;
@@ -984,6 +990,9 @@ export function paintInput(doc,binding=paintBinding(doc),glassIndexPass=false){
   const {textureSets,imageDocuments,uvTransfers,...paint}=doc.paint;
   if(uvTransfers)paint.uvTransfers=uvTransfers.filter(item=>item.material===doc.source.material);
   const compiled=compilePaintMaterials(paint),model=modelFingerprint(doc);
+  // Substitute only in the bake request. The stored GLB fill remains reversible.
+  if(compiled.sourceLayer)paint.layers=paint.layers.map(layer=>layer.id===compiled.sourceLayer.id?
+    {...layer,materialId:compiled.sourceLayer.materialId}:layer);
   if(glassIndexPass){
     if(!compiled.materialPlan?.glassIorMap)throw Error('当前材质没有折射率贴图');
     compiled.materialPlan.glassIndexPass=true;
@@ -1597,7 +1606,7 @@ function applyImportedPaint(doc,{revision,maskLayerId,placement,nodeId,materialI
   if(materialId!==undefined&&(typeof materialId!=='string'||!Object.hasOwn(doc.paint.materials??{},materialId)||nodeId===undefined))throw Error('节点材质不存在');
   if(textureSet!==undefined&&(materialId!==undefined||nodeId===undefined&&maskLayerId===undefined&&placement===undefined))throw Error('请选择单个材质槽的导入目标');
   const graphIn=project=>materialId===undefined?project.paint.materialGraph:project.paint.materials[materialId].graph;
-  const targetGraph=graphIn(view);
+  const targetGraph=graphIn(view)??(nodeId!==undefined&&materialId===undefined?defaultPaintStackGraph(view.paint):null);
   const imageNode=nodeId===undefined?null:targetGraph?.nodes.find(node=>node.id===nodeId&&node.type==='image');
   if(nodeId!==undefined&&(!imageNode||maskLayerId!==undefined||placement!==undefined))throw Error('请选择单个图像节点导入 PNG');
   const place=placement===undefined?null:importedDecal(placement,png);
@@ -1621,7 +1630,11 @@ function applyImportedPaint(doc,{revision,maskLayerId,placement,nodeId,materialI
     return {document:doc,asset:entry};
   }
   return writePaintAsset(doc,revision,png,image?'导入图像图层':place?'导入并放置画布图片':target?'保存图层蒙版':imageNode?'导入节点图像':'导入涂装素材',next=>write(next,p=>{
-    if(imageNode){graphIn(p).nodes.find(node=>node.id===nodeId).params.asset=entry.id;validate(p);}
+    if(imageNode){
+      if(!graphIn(p))p.paint.materialGraph=structuredClone(targetGraph);
+      graphIn(p).nodes.find(node=>node.id===nodeId).params.asset=entry.id;
+      validate(p);
+    }
     if(target)p.paint.layers.find(layer=>layer.id===target.id).mask=entry.id;
     if(image)applyOperations(p,[{op:'image',action:'addLayer',documentId:image.documentId,layerId:image.layerId,kind:'image',
       index:image.index,parentId:image.parentId,patch:{asset:entry.id,name:label,...(image.x===undefined?{}:{x:image.x,y:image.y}),

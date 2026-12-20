@@ -34,8 +34,10 @@ fn compile(paint: &Value) -> Result<Value> {
                 fills.entry(key).or_insert_with(|| graph.clone());
             }
         }
-        let mut input =
-            json!({"id":layer["id"],"materialId":layer["materialId"],"channels":layer["channels"]});
+        let mut input = json!({"id":layer["id"],"materialId":layer["materialId"],"channels":layer["channels"],"values":layer["values"]});
+        if layer["maps"].is_object() {
+            input["maps"] = layer["maps"].clone();
+        }
         if !layer["documentMaps"].is_null() {
             input["documentMaps"] = layer["documentMaps"].clone();
         }
@@ -146,8 +148,15 @@ impl<'a> OfflinePreviews<'a> {
             changes.retain(|entry| entry["material"] == slot);
         }
         source.material = slot.to_owned();
-        let paint = Value::Object(fields);
+        let mut paint = Value::Object(fields);
         let mut plan = compile(&paint)?;
+        if let Some(binding) = plan.get("sourceLayer") {
+            for layer in paint["layers"].as_array_mut().ok_or("缺少图层")? {
+                if layer["id"] == binding["id"] {
+                    layer["materialId"] = binding["materialId"].clone();
+                }
+            }
+        }
         if plan["bindings"]
             .as_array()
             .is_some_and(|list| !list.is_empty())

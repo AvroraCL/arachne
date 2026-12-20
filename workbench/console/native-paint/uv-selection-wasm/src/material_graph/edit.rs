@@ -19,6 +19,12 @@ const NO_PORTS: &str = "没有兼容且空闲的插口，无法自动插入";
     rename_all_fields = "camelCase"
 )]
 pub(super) enum Operation {
+    ImportedGraph {
+        values: Map<String, Value>,
+        channels: Vec<String>,
+        layer: Option<Value>,
+    },
+    BindSource { layer: Value },
     Links {
         remove: Vec<Value>,
         add: Vec<Value>,
@@ -184,6 +190,10 @@ pub(super) fn apply(request: &Request, mut graph: Value) -> Result<Value, String
             x,
             y,
         } => schema::node(request.domain, node_type, id, *x, *y).map_err(str::to_owned),
+        Operation::ImportedGraph { values, channels, layer } => {
+            super::source::graph(values,channels,layer.as_ref()).map_err(str::to_owned)
+        }
+        Operation::BindSource { layer } => super::source::bind(graph,layer).map_err(str::to_owned),
         Operation::DefaultGraph { preset, values, channels } => {
             Ok(schema::default_graph(preset, values, channels.as_deref()))
         }

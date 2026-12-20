@@ -10,6 +10,8 @@ use std::collections::{BTreeSet, HashMap};
 struct Layer {
     id: Option<String>,
     material_id: Option<String>,
+    maps: Map<String, Value>,
+    values: Value,
     channels: Value,
     document_maps: Map<String, Value>,
 }
@@ -63,6 +65,7 @@ pub(crate) fn asset_metadata(paint: &Value) -> Result<Map<String, Value>, &'stat
 fn active_channels(input: &Input) -> Vec<&'static str> {
     let nodes = input.graph["nodes"].as_array().into_iter().flatten();
     let links = input.graph["links"].as_array().into_iter().flatten();
+    let imported = nodes.clone().any(|n| n["type"] == "sourceStack");
     SCHEMA.ui["channels"]
         .as_object()
         .unwrap()
@@ -73,11 +76,17 @@ fn active_channels(input: &Input) -> Vec<&'static str> {
                 || input.base_channels[key] != false
                     && (input.base.get(key).is_some() || input.base_channels[key] == true)
                 || input.layers.iter().any(|layer| layer.channels[key] == true)
-                || nodes
-                    .clone()
-                    .any(|node| matches!(node["type"].as_str(), Some("transparent"|"emission"|"addSurface"|"mixSurface"))
-                        || (node["type"] == "pbr" || node["type"]=="principled") && node["params"].get(key).is_some()
-                        || node["type"] == "glass" && key == "normal" && node["params"][key] != "#8080ff")
+                || nodes.clone().any(|node| {
+                    matches!(
+                        node["type"].as_str(),
+                        Some("transparent" | "emission" | "addSurface" | "mixSurface")
+                    ) || (node["type"] == "pbr" || node["type"] == "principled")
+                        && node["params"].get(key).is_some()
+                        && (!imported || node["params"][key] != SCHEMA.ui["channels"][key]["value"])
+                        || node["type"] == "glass"
+                            && key == "normal"
+                            && node["params"][key] != "#8080ff"
+                })
                 || links
                     .clone()
                     .any(|link| link["muted"] != true && link["to"]["port"] == key)
@@ -98,8 +107,41 @@ fn compile(input: Input) -> Result<Value, String> {
         assets: input.assets,
         host_assets: input.host_assets,
     };
-    let material_plan = compiler.compile(&input.graph)?;
+    let mut material_plan = compiler.compile(&input.graph)?;
     let mut fills = Map::new();
+    let mut source_layer = None;
+    if let Some(mut source) = material_plan
+        .as_object_mut()
+        .and_then(|p| p.remove("sourceFill"))
+    {
+        if let Some(layer) = input
+            .layers
+            .iter()
+            .find(|l| l.id.is_some() && l.id.as_deref() == source["layer"].as_str())
+        {
+            if layer.material_id.is_none() && !super::source::original(&source["plan"], &layer.maps)
+            {
+                let id = layer.id.as_deref().unwrap();
+                let mut plan = source["plan"].take();
+                let surface = plan["nodes"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .rev()
+                    .nth(1)
+                    .unwrap();
+                if let Some(values) = layer.values.as_object() {
+                    surface["params"]
+                        .as_object_mut()
+                        .unwrap()
+                        .extend(values.clone());
+                }
+                let material_id = format!("@source:{id}");
+                source_layer = Some(json!({"id":id,"materialId":material_id}));
+                fills.insert(material_id, plan);
+            }
+        }
+    }
     for id in input
         .layers
         .iter()
@@ -119,9 +161,11 @@ fn compile(input: Input) -> Result<Value, String> {
             document_maps: &layer.document_maps,
         })
         .collect::<Vec<_>>();
-    Ok(
-        json!({ "activeChannels": channels, "materialPlan": material_plan, "fillMaterialPlans": fills, "bindings": bindings }),
-    )
+    let mut output = json!({ "activeChannels": channels, "materialPlan": material_plan, "fillMaterialPlans": fills, "bindings": bindings });
+    if let Some(binding) = source_layer {
+        output["sourceLayer"] = binding;
+    }
+    Ok(output)
 }
 
 pub(crate) fn process(bytes: &[u8]) -> Value {
