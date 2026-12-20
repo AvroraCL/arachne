@@ -194,6 +194,20 @@ arachne plugin run clay.render --project ID --from size.json --if-revision N --j
 
 运行 `node --test tests/extensions.test.mjs`、`npm run verify:extensions`。设置好 Camo Python 后运行 `npm run verify:extensions-camo` 验证交接。完整 DDS 和 BLK 导出需配置实际转换器并运行 `node tests/camo-live-integration.mjs`。
 
+## 视口底色 Mip 预览
+
+带有 `panel` 和 `material.read` 权限的面板可声明 `{"id":"viewport-mips","kind":"inspect","label":"查询材质槽"}`。此保留命令 ID 用于注册着色工具栏入口，正常的窗口入口和 inspect 行为不变。多个插件同时启用时在着色设置中选择。
+
+从视口启动时，面板收到的初始化消息带有 `mips: {slots, maxSize, maxBytes}`。slots 是当前视口的材质名数组。面板自行读取文件、解码，通过收到的私有 MessagePort 提交一次临时底色。此入口不执行工程命令。
+
+~~~js
+// rgba 是紧密排列的 sRGB RGBA8 ArrayBuffer，首行为 UV 原点所在行。
+const levels = [{width, height, rgba}]
+port.postMessage({type: 'viewport.mips', chains: [{slot, levels}]}, [rgba])
+~~~
+
+最多 128 个不同的槽。每层宽高各自减半向下取整，最小为 1，可提前结束。单边最多 8192 且不超过设备限制。每个视口最多 128 MiB 像素数据，另需显存。共用贴图时复用同一 levels 数组，每个缓冲区只转移一次。失败时端口返回 `{error}`，成功时面板关闭。仅实时视口使用该覆盖，拉远后保持最后一级。离开模式、切换模型或停用插件会释放资源。
+
 ## 文件参数和批量动画
 
 本机 RPC 命令需 `process` 和 `file.input` 权限。声明 `"parameters":{"pose":"file"}`，用户选择后收到 `{"pose":{"name":"pose.vpd","data":"YWJj"}}`。文件名不带路径，内容为标准 Base64，单文件最多 4 MiB。该接口限制宿主提供的文件，不能限制已信任的本机程序自行读取磁盘。内置 MMD 单独使用流式上传。

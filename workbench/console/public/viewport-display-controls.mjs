@@ -1,3 +1,4 @@
+import {mipProviders,openMipPanel} from './extension-center.mjs';
 import {areaIcons,chromeMenu,openChromeMenu} from './area-chrome.mjs';
 import {setupPaintDisplay} from './paint-display.mjs';
 import {channelSpecs} from './paint-channels.mjs';
@@ -124,6 +125,54 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
     buttons.set(value,button);shading.append(button);
   }
   const shadingMenu=menu(shading,'着色设置');
+  let mipOwner,mipSession;
+  const mipButton=toggle('Mipmap 预览',icon('<path d="m2 6 8-4 8 4-8 4zM2 10l8 4 8-4M2 14l8 4 8-4"/>'),()=>{
+    if(mode==='mipmap'){buttons.get('material').click();return;}
+    const providers=mipProviders();
+    if(providers.length===1)startMip(providers[0]);
+    else shadingMenu.details.open=true;
+  });
+  mipButton.dataset.flow='viewport.shading.mipmap';
+  const providersBox=el('div','viewport-mip-providers');
+  function stopMip(){
+    mipSession?.abort();mipSession=null;
+    if(mipOwner){viewport.clearMips();mipOwner=null;}
+    if(previousShading==='mipmap')previousShading='material';
+  }
+  function resetMip(){
+    stopMip();
+    if(mode==='mipmap')buttons.get('material').click();
+  }
+  function startMip(provider){
+    shadingMenu.details.open=false;
+    try{
+      const info=viewport.mipInfo();
+      mipSession?.abort();mipSession=new AbortController();
+      openMipPanel(provider,mipSession.signal,{info,apply(chains){
+        viewport.applyMips(chains);
+        mipOwner=provider;mode='mipmap';channel='';update();onMode();
+      }});
+    }catch(error){ctx.error(error);}
+  }
+  function syncMip(){
+    const providers=mipProviders();
+    if(mipOwner&&!providers.some(p=>p.id===mipOwner.id&&p.digest===mipOwner.digest))resetMip();
+    providersBox.replaceChildren();
+    if(!providers.length){
+      buttons.delete('mipmap');mipButton.remove();providersBox.remove();return;
+    }
+    buttons.set('mipmap',mipButton);buttons.get('material').after(mipButton);
+    pressed(mipButton,mode==='mipmap');
+    shadingMenu.content.prepend(providersBox);
+    for(const p of providers){
+      const item=el('button','viewport-display-render-settings');
+      item.type='button';item.textContent=p.manifest.name+'…';
+      item.onclick=()=>startMip(p);providersBox.append(item);
+    }
+  }
+  syncMip();
+  window.addEventListener('arachne-extensions',syncMip,{signal});
+  view.addEventListener('viewport-mip-clear',resetMip,{signal});
   const creaseRow=check(shadingMenu.content,'仅显示折边',wireCreases,value=>{wireCreases=value;update();});
   creaseRow.title='显示边界和折边，隐藏共面三角形之间的边';
   const channelLabel=el('label','viewport-display-field'),channelSelect=document.createElement('select');
@@ -157,6 +206,7 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
   const scene=setupPaintDisplay(viewport,null,{options:root,reset,storageKey:'arachne-area-display:'+areaId,initial:state.scene,onChange:ctx.onChange});
 
   function refresh(){
+    if(mipOwner&&mode!=='mipmap')stopMip();
     const canXray=mode==='wire'||mode==='solid';
     const through=mode==='wire'?wireXray:canXray&&xray;
     creaseRow.hidden=mode!=='wire';
@@ -212,7 +262,7 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
     if((event.target===document.body||event.target.classList?.contains('source-material-fields'))&&['c','m','z'].includes(event.key.toLowerCase())&&view.matches(':hover'))viewportKey(event);
   },{signal});
   return {get mode(){return mode;},get channel(){return channel;},get projectLighting(){return projectLighting;},refresh,setChannels,getSceneSettings:scene.getSettings,previewSceneSettings:scene.previewSettings,setSceneSettings:scene.setSettings,
-    getState:()=>({display:mode,displayColorPreference:colorSelect.value,channelDisplay:channel,xray,wireXray,wireCreases,faceOrientation,overlays,gizmos,axis,transformGizmo:transform,projectLighting,scene:scene.getSettings()}),
+    getState:()=>({display:mode==='mipmap'?'material':mode,displayColorPreference:colorSelect.value,channelDisplay:channel,xray,wireXray,wireCreases,faceOrientation,overlays,gizmos,axis,transformGizmo:transform,projectLighting,scene:scene.getSettings()}),
     close(){for(const details of root.querySelectorAll('details[open]'))details.open=false;},
-    dispose(){lifecycle.abort();scene.dispose();root.remove();}};
+    dispose(){lifecycle.abort();stopMip();scene.dispose();root.remove();}};
 }
