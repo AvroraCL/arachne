@@ -2599,11 +2599,11 @@ export function createImageEdgeStroke(request){
     close:()=>kernel.free_image_edge(stroke)
   };
 }
-export function imageCloneMarker(source,target,offset,follow){
+export function imageCloneMarker(source,target,offset,follow,scale=1,angle=0){
   const data=coordinates(6);
   data.set(source);
   if(follow){data.set(target,2);data.set(offset,4);}
-  if(!kernel.clone_image_marker(coordinatePointer,follow))return null;
+  if(!kernel.clone_image_marker(coordinatePointer,follow,scale,angle))return null;
   return [data[0],data[1]];
 }
 export function sampleImagePixel(pixels,[width,height],bounds,u,v,radius=0){

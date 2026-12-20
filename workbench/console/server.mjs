@@ -19,7 +19,7 @@ import {capacity,modelUploadLimit,planFileUpload} from './public/uv-selection-ge
 import {stageMultipartUpload,stageRawUpload} from './file-upload.mjs';
 import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
 import {installedUpdates} from './update-center.mjs';
-import {savePosterDocument,inspectPaint,runPaintCommands,previewDrawing,withSlotAssets,textureSetDocument,tileBasePreview,placeSourceMark,PAINT,createPaint,initializeTemplate,savePaintCopy,importPaint,importBinaryPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,glassIndexPixels,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageNativeRegionInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb,measurePanels} from './paint.mjs';
+import {savePosterDocument,inspectPaint,runPaintCommands,previewDrawing,withSlotAssets,textureSetDocument,tileBasePreview,placeSourceMark,PAINT,createPaint,initializeTemplate,savePaintCopy,importPaint,importBinaryPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,glassIndexPixels,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageNativeRegionInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,imageSnapshotPath,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb,measurePanels} from './paint.mjs';
 import {livePaint,liveUvGuide,stopLivePaint,tryCoveragePreview,textureCacheStats,applyDiskBudget} from './paint-live.mjs';
 import {startMaintenance} from './storage-maintenance.mjs';
 import {assetPreview} from './asset-preview.mjs';
@@ -765,6 +765,10 @@ const server=http.createServer(async(req,res)=>{
       }
       if(req.method==='GET'&&operation==='fonts'&&parts.length===6){
         file(res,await paintFontFile(doc,parts[5]));return;
+      }
+      if(req.method==='GET'&&operation==='clone-preview'&&parts.length===6){
+        // A captured source is registered in the manifest only on the first stroke.
+        file(res,imageSnapshotPath(doc,parts[5],'仿制源'));return;
       }
       if(req.method==='GET'&&operation==='assets'&&parts.length===6){
         const a=doc.paint.assets[parts[5]];if(!a)throw Error('涂装素材不存在');

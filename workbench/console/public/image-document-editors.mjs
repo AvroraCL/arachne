@@ -978,7 +978,7 @@ export function createDocumentEditor(ctx,bridge){
     const ink=plane()!=='color'&&!maskTarget?channels.ink:bridge.foreground();
     const busy=channels?.pending||plane()!=='color'&&!maskTarget&&layer?.writeChannel!==plane()||
       !!pendingImageEdit||importing||cutting||bridge.busy()&&!strokeQueue.saving||!strokeQueue.accepts(imageSelectionOrigin(project));
-    return {...origin,pendingSample:selection?.pendingSample(),busy,enabled:false,uvEnabled:!!layer&&!busy,imageTool:mode,brushBlend:brushBlend.value,symmetry:brushSymmetry(),brushColor:ink,brushAssets:project.document?.paint.assets,
+    return {...origin,pendingSample:selection?.pendingSample(),busy,enabled:false,uvEnabled:!!layer&&!busy,imageTool:mode,brushRadius:Number(elements['brush-uv-radius'].value)*brushGridScale(currentDocument(project))/4096,brushBlend:brushBlend.value,symmetry:brushSymmetry(),brushColor:ink,brushAssets:project.document?.paint.assets,
       maskValue:maskTarget&&elements['brush-erase'].checked?maskGray(bridge.colorPair('mask').background):bridge.maskInk(),maskTarget,
       layer:layer?{...layer,kind:layer.kind==='pixel'?'paint':'image',channels:{color:true,metallic:false,roughness:false},
         values:{color:ink,metallic:0,roughness:.5}}:null};
@@ -1680,7 +1680,7 @@ export function createDocumentEditor(ctx,bridge){
       selection:selection.clip(),enabled:canPaintPixels()&&!selection.isTransforming()&&!nav&&!space}),
     preview:operation=>{live.update(operation);project.draft(operation);},
     commit:submitEdit,sample:([u,v])=>sampleImage({u,v},imageOrigin())});
-  cloneTool=createImageCloneTool({stage,canvas,parameters,settings:state.clone,context:brushContext,onChange:ctx.onChange,onError:ctx.error});
+  cloneTool=createImageCloneTool({stage,canvas,parameters,brushPopup,settings:state.clone,context:brushContext,onChange:ctx.onChange,onError:ctx.error});
   moveTool=createImageMoveTool({stage,canvas,parameters,signal,selection,settings:state.move,
     onTransformState(active,linked){
       if(active===layoutTransform&&layoutLinked===linked)return;

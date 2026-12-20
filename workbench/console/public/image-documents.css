@@ -1154,3 +1154,10 @@ dialog.drawing-overlay::backdrop{background:transparent}
 .drawing-map-controls{display:flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums}
 .drawing-map-controls span{flex:1;text-align:center}
 #workspace .drawing-map-controls button{width:26px;display:grid;place-items:center}
+.document-image-stage>.document-clone-preview{
+  position:absolute;z-index:3;pointer-events:none;transform:translate(-50%,-50%);border-radius:50%;
+}
+.document-clone-options .clone-bank:not([hidden]){display:flex;gap:2px}
+.clone-bank button{min-width:24px;padding:0 5px}
+.clone-bank button[data-sampled=true]:not([aria-pressed=true]){color:var(--chrome-accent,#87baff)}
+.clone-bank button[aria-pressed=true]{background:var(--chrome-selected,#456fa9);color:white}

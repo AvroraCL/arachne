@@ -165,10 +165,13 @@ pub(super) fn process(bytes: &[u8]) -> Value {
 }
 
 #[no_mangle]
-pub extern "C" fn clone_image_marker(values: &mut [Point; 3], follow: bool) -> bool {
+pub extern "C" fn clone_image_marker(values: &mut [Point; 3], follow: bool, scale: f64, angle: f64) -> bool {
     let [source, target, offset] = *values;
     let position = if follow {
-        [target[0] + offset[0], target[1] + offset[1]]
+        let (s,c) = angle.to_radians().sin_cos();
+        let dx = (target[0] + offset[0] - source[0]) / scale;
+        let dy = (target[1] + offset[1] - source[1]) / scale;
+        [source[0] + c*dx + s*dy, source[1] - s*dx + c*dy]
     } else {
         source
     };

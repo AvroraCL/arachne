@@ -1235,7 +1235,7 @@ function withBakedImageAsset(doc,input,name,signal,consume){
   });
 }
 
-function imageSnapshotPath(doc,id,label,grayscale=false){
+export function imageSnapshotPath(doc,id,label,grayscale=false){
   const folder=projectDir(doc.id),status=checkProjectPngSnapshot(folder,id,grayscale);
   if(!status||status==='invalidId')throw Error(label+'无效');
   if(status==='missing')throw Error(label+'已失效，请重新取样');
