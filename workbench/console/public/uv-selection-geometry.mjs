@@ -1654,6 +1654,12 @@ export const documentGeometry={
     requireKernel();
     return kernel.proportional_document_dimension(value,other,original);
   },
+  straighten(dx,dy){return kernel.straighten_angle(dx,dy);},
+  constrainCrop(rect,width,height,ratio,edges=0){
+    const data=coordinates(4);data.set(rect);
+    kernel.constrain_crop(coordinatePointer,width,height,ratio,edges);
+    return Array.from(data);
+  },
   cropPointer(width,height,u,v){
     const data=coordinates(2);
     kernel.document_crop_pointer(coordinatePointer,width,height,u,v);
@@ -2593,10 +2599,21 @@ export function imageCloneMarker(source,target,offset,follow){
   if(!kernel.clone_image_marker(coordinatePointer,follow))return null;
   return [data[0],data[1]];
 }
-export function sampleImagePixel(pixels,[width,height],bounds,u,v){
+export function sampleImagePixel(pixels,[width,height],bounds,u,v,radius=0){
   coordinates(4).set(bounds);
   const offset=kernel.image_sample_pixel_offset(coordinatePointer,width,height,u,v);
   if(offset<0)return null;
+  if(radius===1||radius===2){
+    const x=(offset/4)%width,y=Math.floor(offset/(4*width)),left=Math.max(0,x-radius),right=Math.min(width,x+radius+1);
+    const scratch=new Uint8Array(100);
+    let length=0;
+    for(let j=Math.max(0,y-radius);j<=Math.min(height-1,y+radius);j++){
+      const row=pixels.subarray((j*width+left)*4,(j*width+right)*4);
+      scratch.set(row,length);length+=row.length;
+    }
+    const color=withKernelBytes(scratch.subarray(0,length),ptr=>kernel.average_image_sample(ptr,length/4));
+    return color?kernelReply(color,readProjectJSON):null;
+  }
   const result=kernel.format_image_sample(pixels[offset],pixels[offset+1],pixels[offset+2],pixels[offset+3]);
   return result?kernelReply(result,readProjectJSON):null;
 }

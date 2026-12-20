@@ -1280,7 +1280,7 @@ export async function sampleImageSelection(doc,request,{signal}={}){
   for(const shape of [previous,candidate])if(shape!==undefined){
     if(shape.coverage)input.assets[shape.coverage]=imageSnapshotPath(doc,shape.coverage,'选区覆盖图',true);
   }
-  const imageSelectionSample={source,point,tolerance,contiguous,operation,previous,pixels,candidate,transform,edge,
+  const imageSelectionSample={strokes:request.strokes,source,point,tolerance,contiguous,operation,previous,pixels,candidate,transform,edge,
     ...(pen?{path:curve,feather}:{}),...(maskId?{maskId}:{}),
     ...(ancestors?{alphaInput:{base:base&&imageCompositionLayers(base),ancestors:imageCompositionLayers(ancestors)}}:{})};
   return withPaintAssetStage(doc,async stage=>{

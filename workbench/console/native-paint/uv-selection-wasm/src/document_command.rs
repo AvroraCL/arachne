@@ -184,6 +184,24 @@ fn copy(request: &Request) -> Result<Value, &'static str> {
     if request.action == "duplicate" {
         return Ok(json!({"name": unique_copy(name, &mut names)}));
     }
+    if request.action == "straightenCopy" {
+        object(&request.patch, &["rotation"], COMMAND)?;
+        let rotation = number(&request.patch["rotation"]);
+        if !(-45.01..=45.01).contains(&rotation) { return Err(COMMAND); }
+        let id = request.new_layer_id.as_str().filter(|id| identifier(id)).ok_or(COMMAND)?;
+        let dimensions = size(source);
+        let mut instance = placement(default_frame(dimensions[0], dimensions[1]), dimensions, &request.document_id);
+        instance.as_object_mut().unwrap().extend([
+            ("id".into(), json!(id)), ("name".into(), json!(name)),
+            ("rotation".into(), json!(rotation)), ("visible".into(), json!(true)),
+            ("opacity".into(), json!(1)), ("blend".into(), json!("normal")),
+        ]);
+        let mut copy = source.clone();
+        copy.as_object_mut().ok_or(COMMAND)?.remove("frame");
+        copy["name"] = json!(unique_copy(name, &mut names));
+        copy["layers"] = json!([instance]);
+        return Ok(copy);
+    }
     if request.working_color_space.is_some() {
         return Err("请在导出时选择目标色彩空间");
     }
@@ -393,7 +411,7 @@ fn edit(request: Request) -> Result<Value, &'static str> {
             Ok(Value::Object(patch))
         }
         "resizeCanvas" | "cropCanvas" | "resizeImage" => resize(&request),
-        "duplicate" | "linkedColorCopy" => copy(&request),
+        "duplicate" | "linkedColorCopy" | "straightenCopy" => copy(&request),
         "embedLayer" => embed(request),
         "saveSelection" | "deleteSelection" => selection_edit(&request),
         "savePath" | "deletePath" => path_edit(request),

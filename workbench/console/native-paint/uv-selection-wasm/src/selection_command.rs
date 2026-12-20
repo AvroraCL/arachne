@@ -31,6 +31,7 @@ const SAMPLE_FIELDS: &[&str] = &[
     "path",
     "feather",
     "edge",
+    "strokes",
 ];
 const TRANSFORM_FIELDS: &[&str] = &[
     "rect",
@@ -362,6 +363,22 @@ fn validate_sample(value: &Value) -> Result<(), &'static str> {
     } else if value.get("edge").is_some() {
         return Err(INVALID_EDGE);
     }
+    if operation == "quickMask" {
+        let strokes = value["strokes"].as_array().ok_or(INVALID_EDIT)?;
+        if !refining || !(1..=1024).contains(&strokes.len()) || strokes.iter().any(|s| {
+            fields(s, &["points", "radius", "opacity", "protect"]).is_err()
+                || !integer(&s["radius"], 1., 512.)
+                || !integer(&s["opacity"], 0., 255.)
+                || !s["protect"].is_boolean()
+                || !s["points"].as_array().is_some_and(|p| {
+                    (1..=8192).contains(&p.len()) && p.iter().all(unit_point)
+                })
+        }) {
+            return Err(INVALID_EDIT);
+        }
+    } else if value.get("strokes").is_some() {
+        return Err(INVALID_EDIT);
+    }
     let combine = matches!(operation, "add" | "subtract" | "intersect");
     let pixels = value.get("pixels");
     match operation {
@@ -375,7 +392,7 @@ fn validate_sample(value: &Value) -> Result<(), &'static str> {
                 return Err(INVALID_EDIT);
             }
         }
-        "invert" | "reshape" | "localEdge" if refining && pixels.is_none() => {}
+        "invert" | "reshape" | "localEdge" | "quickMask" if refining && pixels.is_none() => {}
         _ => return Err(INVALID_EDIT),
     }
     let previous = value.get("previous");

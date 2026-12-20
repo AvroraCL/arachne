@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {combineUVSelections,transformUVSelection,uvCorners,uvBounds,
+import {documentGeometry,sampleImagePixel,combineUVSelections,transformUVSelection,uvCorners,uvBounds,
   insideSelectionOutline,selectionDragDelta,offsetUVSelection,marqueeGeometry,dragSelectionDraft,
   selectionDraftControls,selectionDraftPoint,selectionImageBounds,selectionImagePatch,selectionEllipse,
   selectionRotationHandle,selectionLassoStep,selectionPolygonCursor,selectionHasShape,
@@ -243,4 +243,19 @@ test('lasso retains short cursor segments and caps points without moving the pre
   assert.equal(selectionPolygonCursor([.75+0.5/1024,.5],start[0],[.75,.5],view,true,false).append,false);
   assert.equal(selectionHasShape([0,0,.75,.5],[[0,0],[.75,.5],[0,0]]),false);
   assert.equal(selectionHasShape(compact.region.rect,compact.region.polygon),true);
+});
+
+test('eyedropper weights alpha and clips the neighborhood at image edges',()=>{
+  const pixels=new Uint8Array([255,0,0,255, 0,255,0,0, 0,0,255,255]);
+  const read=(u,r)=>sampleImagePixel(pixels,[3,1],[0,0,1,1],u,.5,r);
+  assert.equal(read(.5,0),null);
+  assert.equal(read(.5,1),'#800080');
+  assert.equal(read(0,1),'#ff0000');
+  assert.equal(read(0,2),'#800080');
+});
+test('fixed crop keeps the anchor and straightening uses the nearest axis',()=>{
+  assert.deepEqual(documentGeometry.constrainCrop([0,0,800,600],800,600,16/9),[0,75,800,450]);
+  assert.deepEqual(documentGeometry.constrainCrop([0,0,300,200],800,600,1,5),[100,0,200,200]);
+  assert.ok(Math.abs(documentGeometry.straighten(100,10)+5.71059)<.001);
+  assert.ok(Math.abs(documentGeometry.straighten(10,100)-5.71059)<.001);
 });

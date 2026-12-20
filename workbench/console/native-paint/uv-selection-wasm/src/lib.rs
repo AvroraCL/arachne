@@ -64,6 +64,7 @@ mod text_bounds;
 #[path = "../../file_hash.rs"]
 #[allow(dead_code)]
 mod file_hash;
+mod drawing_gestures;
 mod fill_tool;
 mod geometry_cache;
 #[path = "../../model_surface_key.rs"]
@@ -1135,6 +1136,14 @@ mod wasm {
     #[no_mangle]
     pub unsafe extern "C" fn free_render_preferences(state: *mut super::render_preferences::Session) {
         drop(unsafe { Box::from_raw(state) });
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn average_image_sample(pointer: *const [u8; 4], count: usize) -> u64 {
+        if !(1..=25).contains(&count) { return 0; }
+        let pixels = unsafe { std::slice::from_raw_parts(pointer, count) };
+        let [r, g, b, a] = super::drawing_gestures::average(pixels);
+        format_image_sample(r, g, b, a)
     }
 
     #[no_mangle]

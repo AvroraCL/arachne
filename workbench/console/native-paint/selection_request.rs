@@ -47,6 +47,7 @@ struct Selection {
     candidate: Option<Shape>,
     transform: Option<Affine>,
     edge: Option<LocalEdge>,
+    strokes: Option<Vec<MaskStroke>>,
     path: Option<PenPath>,
     pixels: Option<usize>,
     #[serde(default)]
@@ -73,6 +74,7 @@ enum Operation {
     Smooth,
     Reshape,
     LocalEdge,
+    QuickMask,
 }
 
 type Point = [f64; 2];
@@ -84,6 +86,49 @@ struct LocalEdge {
     points: Vec<Point>,
     radius: usize,
     amount: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MaskStroke {
+    points: Vec<Point>,
+    radius: usize,
+    opacity: u8,
+    protect: bool,
+}
+
+// The overlay is transient. Rasterize once on confirmation, reusing the same
+// 4K coverage grid and bounded brush stencil as local selection refinement.
+fn paint_mask(pixels: &mut [u8], size: usize, strokes: &[MaskStroke]) -> Result<()> {
+    let mut budget = 256 * 1024 * 1024usize;
+    if !(1..=1024).contains(&strokes.len()) {
+        return Err(INVALID.into());
+    }
+    for stroke in strokes {
+        if !(1..=8192).contains(&stroke.points.len())
+            || !stroke.points.iter().flatten().copied().all(normalized)
+            || !(1..=512).contains(&stroke.radius)
+        {
+            return Err(INVALID.into());
+        }
+        let window = local_edge::window(&stroke.points, size, stroke.radius, 0);
+        let [left, top, right, bottom] = window;
+        let shape = [right - left, bottom - top];
+        let cost = shape[0] * shape[1] + stroke.points.len() * stroke.radius;
+        budget = budget.checked_sub(cost).ok_or("快速蒙版笔触过多，请分批应用")?;
+        let points = local_edge::local_points(&stroke.points, size, window);
+        let mut weights = vec![0; shape[0] * shape[1]];
+        local_edge::stencil(&mut weights, &points, shape, stroke.radius as f64);
+        for (y, row) in weights.chunks_exact(shape[0]).enumerate() {
+            let start = (top + y) * size + left;
+            for (pixel, &weight) in pixels[start..start + shape[0]].iter_mut().zip(row) {
+                let alpha = (u32::from(weight) * u32::from(stroke.opacity) + 127) / 255;
+                let target = if stroke.protect { 0 } else { 255 };
+                *pixel = ((u32::from(*pixel) * (255 - alpha) + target * alpha + 127) / 255) as u8;
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -374,6 +419,11 @@ impl Request {
             (Source::Path, Operation::Replace) => self.path(),
             (Source::Refine, Operation::Replace) => previous(),
             (Source::Refine, Operation::Reshape) => self.reshape(),
+            (Source::Refine, Operation::QuickMask) => {
+                let mut pixels = previous()?;
+                paint_mask(&mut pixels, self.grid.size, selection.strokes.as_deref().ok_or(INVALID)?)?;
+                Ok(pixels)
+            }
             (Source::Refine, Operation::LocalEdge) => {
                 let edge = selection.edge.as_ref().ok_or(INVALID)?;
                 if selection.previous.is_none()

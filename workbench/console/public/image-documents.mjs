@@ -285,7 +285,7 @@ export function imageDocumentOperation(paint,o){
   if(['resizeCanvas','cropCanvas','resizeImage','update'].includes(action)){
     Object.assign(doc,editImageDocument(request()));return;
   }
-  if(action==='duplicate'||action==='linkedColorCopy'){
+  if(action==='duplicate'||action==='linkedColorCopy'||action==='straightenCopy'){
     const edited=editImageDocument({...request(),newDocumentId,newLayerId,documents:documentNames(documents)});
     const copy=action==='duplicate'?{...structuredClone(doc),...edited}:edited;
     paint.imageDocuments={...documents,[newDocumentId]:copy};return;
