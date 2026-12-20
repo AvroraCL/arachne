@@ -1178,10 +1178,11 @@ export async function imageExportInput(doc,request,{scratch,signal}={}){
   return {...input,...resolved};
 }
 export function imageLayoutProbeInput(doc,request){
-  const {revision,documentId,layerIds,point,resolution=256}=fields(request,['revision','documentId','layerIds','point','resolution']);
+  const {revision,documentId,layerIds,point,resolution=256,allHits}=fields(request,['revision','documentId','layerIds','point','resolution','allHits']);
   if(doc.revision!==revision)throw revisionError(doc);
   const image=imageSourceDocument(doc,documentId);
   const plan=prepareImageSample(image.layers,{kind:'layout',layerIds,point,hasPoint:point!==undefined,resolution});
+  if(allHits===true&&point)plan.probe.allHits=true;
   return {...assembleImageInput(doc,documentId,image,plan),imageLayoutProbe:plan.probe};
 }
 function describePaintAsset(doc,{id,width,height},name){

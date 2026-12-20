@@ -217,12 +217,17 @@ pub fn plan(input: &[u8]) -> Result<Vec<(usize, u32)>> {
             let times = path(&v["path"], if axes { 7 } else { 6 })?;
             for row in v["path"].as_array().ok_or(BAD)? {
                 if axes {
-                    number(&row[7], 0.05, 8.)?;
+                    for index in [5, 7] {
+                        if number(&row[index], -8., 8.)?.abs() < 0.05 {
+                            return Err(BAD);
+                        }
+                    }
+                } else {
+                    number(&row[5], 0.05, 8.)?;
                 }
                 for i in 1..=4 {
                     number(&row[i], -8., 8.)?;
                 }
-                number(&row[5], 0.05, 8.)?;
                 number(&row[6], -360., 360.)?;
             }
             times

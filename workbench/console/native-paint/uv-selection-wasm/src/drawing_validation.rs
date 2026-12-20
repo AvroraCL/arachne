@@ -22,6 +22,8 @@ pub(super) const LAYER_FIELDS: &[&str] = &[
     "visible",
     "locked",
     "alphaLocked",
+    "positionLocked",
+    "colorTag",
     "writeChannel",
     "opacity",
     "blend",
@@ -194,6 +196,8 @@ fn validate_layer<'a>(
             LAYER_FIELDS.contains(&key.as_str()) || STORED_LAYER_FIELDS.contains(&key.as_str())
         })
         || valid_name(&layer["name"]).is_none()
+        || layer.get("positionLocked").is_some_and(|n| !n.is_boolean())
+        || layer.get("colorTag").is_some_and(|tag| !matches!(tag.as_str(),Some("none"|"red"|"orange"|"yellow"|"green"|"blue"|"purple"|"gray")))
         || !unit(&layer["opacity"])
         || !unit(&layer["maskBase"])
         || !["visible", "locked", "maskEnabled"]

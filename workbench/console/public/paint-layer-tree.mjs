@@ -40,10 +40,10 @@ export function layerIsVisible(layers,layer){
   return true;
 }
 
-export function layerLockOwner(layers,layer){
+export function layerLockOwner(layers,layer,field='locked'){
   let owner=null;
   for(let item=layer;item;){
-    if(item.locked)owner=item;
+    if(item[field])owner=item;
     const parent=layerParent(item);
     item=parent===null?null:layers.find(candidate=>candidate.id===parent);
   }

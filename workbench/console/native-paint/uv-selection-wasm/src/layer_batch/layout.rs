@@ -14,6 +14,15 @@ pub(super) struct Selection {
 }
 
 pub(super) fn targets(tree: &Tree<'_>, batch: Batch) -> Result<Selection, Error> {
+    for &index in &batch.affected {
+        let ancestors = std::iter::successors(Some(index), |&i| tree.parents[i]);
+        if ancestors
+            .into_iter()
+            .any(|i| tree.layers[i].position_locked)
+        {
+            return Err(locked("图层位置已锁定"));
+        }
+    }
     if batch.affected.iter().any(|&index| tree.locked(index)) {
         return Err(locked("所选图层或组内图层已锁定"));
     }
@@ -124,7 +133,12 @@ impl LayoutEdit {
             .iter()
             .chain(&self.offset)
             .all(|n| n.abs() <= 8.0)
-            && self.scale.axes().iter().all(|n| (0.05..=8.0).contains(n))
+            && !matches!(self.scale, LayoutScale::Uniform(n) if n < 0.)
+            && self
+                .scale
+                .axes()
+                .iter()
+                .all(|n| (0.05..=8.0).contains(&n.abs()))
             && self.angle.abs() <= 360.0
     }
 
@@ -172,12 +186,24 @@ impl LayoutEdit {
                 }
                 _ => {
                     let geometry = geometry.ok_or("图层变换参数无效")?;
-                    let position = geometry.position.ok_or("图层变换参数无效")?;
+                    let mut position = geometry.position.ok_or("图层变换参数无效")?;
+                    let [sx, sy] = self.scale.axes();
+                    // A single reflection reverses the layer's rotation.
+                    if sx * sy < 0. {
+                        position[3] = -position[3];
+                    }
                     let [x, y, scale, rotation] = transform.layer_pose(position, self.angle);
                     let mut patch = json!({"x":x,"y":y,"scale":scale,"rotation":rotation});
-                    let [sx, sy] = self.scale.axes();
-                    if sx != sy {
-                        geometry.stretch_patch(&mut patch, position[3], sx, sy)?;
+                    if sx.abs() != sy.abs() || sx < 0. || sy < 0. {
+                        let mut mirrored = geometry.clone();
+                        let [u, v] = geometry.stretch.unwrap_or([1.; 2]);
+                        mirrored.stretch = Some([u * sx.signum(), v * sy.signum()]);
+                        let [a, b] = if sx.abs() == sy.abs() {
+                            [1.; 2]
+                        } else {
+                            [sx.abs(), sy.abs()]
+                        };
+                        mirrored.stretch_patch(&mut patch, position[3], a, b)?;
                     }
                     json!({"index":index,"patch":patch})
                 }

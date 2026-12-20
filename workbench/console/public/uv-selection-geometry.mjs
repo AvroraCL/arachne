@@ -1529,7 +1529,7 @@ export function layoutBoundsCenter(bounds){
 }
 
 export const layoutAxes=scale=>Array.isArray(scale)?scale:[scale,scale];
-export const layoutScale=(x,y)=>x===y?x:[x,y];
+export const layoutScale=(x,y)=>x===y&&x>0?x:[x,y];
 
 export function mapLayoutPoints(points,{pivot,offset,scale,angle}){
   if(!points.length)return [];

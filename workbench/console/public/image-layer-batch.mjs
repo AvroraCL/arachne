@@ -31,7 +31,7 @@ export function drawingLayerPlan(operation,layers,ids,fields,assets){
       maskStrokes:Array.isArray(layer.maskStrokes),maskGradient:!!layer.maskGradient
     });
     if(operation==='layout'||operation==='layoutTransforms')Object.assign(item,{
-      maskEnabled:!!layer.maskEnabled,maskStrokes:!!layer.maskStrokes,
+      positionLocked:!!layer.positionLocked,maskEnabled:!!layer.maskEnabled,maskStrokes:!!layer.maskStrokes,
       maskGradient:!!layer.maskGradient,maskUnlinked:layer.maskLinked===false
     });
     if(operation==='layoutTransforms')item.layout={

@@ -581,7 +581,7 @@ fn prepare_layers(authored: &[Value]) -> Result<Vec<Layer<'_>>> {
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub(crate) enum LayoutProbe {
-    Hit { point: [f64; 2] },
+    Hit { point: [f64; 2], #[serde(default, rename = "allHits")] all_hits: bool },
     Bounds { #[serde(rename = "layerIds")] layer_ids: Vec<String> },
 }
 
@@ -600,7 +600,7 @@ pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: Lay
         assets: renderer.assets, embedded: renderer.prepare(authored, document.color_space)?,
     };
     match probe {
-        LayoutProbe::Hit { point } => {
+        LayoutProbe::Hit { point, all_hits } => {
             if !point.into_iter().all(|n| (0.0..=1.0).contains(&n)) {
                 return Err("画布取样位置无效".into());
             }
@@ -609,8 +609,10 @@ pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: Lay
             let pick = Pick { id: (size - 1 - y) * size + x, local };
             let layers = prepare_layers(authored)?;
             let mut scratch = DrawingScratch::anonymous(size * size)?;
-            let hit = source.composite_pick(authored, &layers, scratch.pixels(), Some(pick), None)?;
-            Ok(serde_json::json!({ "hit": hit }))
+            let hits = source.composite_pick(authored, &layers, scratch.pixels(), Some(pick), None)?;
+            let mut result = serde_json::json!({ "hit": hits.first() });
+            if all_hits { result["hits"] = serde_json::json!(hits); }
+            Ok(result)
         }
         LayoutProbe::Bounds { layer_ids } => {
             let mut bounds = serde_json::Map::new();
@@ -976,7 +978,7 @@ impl Canvas<'_> {
     }
 
     fn composite_pick<'a>(&self, authored: &[Value], layers: &[Layer<'a>], pixels: &mut [Pixel],
-        pick: Option<Pick>, output: Option<[usize; 4]>) -> Result<Option<&'a str>>
+        pick: Option<Pick>, output: Option<[usize; 4]>) -> Result<Vec<&'a str>>
     {
         let [side, resolution, ..] = self.grid;
         // For a plain ink stack, the replay itself tells us which pages of

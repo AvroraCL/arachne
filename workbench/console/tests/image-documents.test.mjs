@@ -1427,3 +1427,24 @@ test('RGBA channel preview preserves the cached non-premultiplied image and vali
  assert.throws(()=>validateImageDocuments(paint,checks),/单通道/);
  assert.throws(()=>previewRGBAChannel(data,preview,'color'),/通道/);
 });
+
+test('position lock allows drawing, protects transforms and mirrors around an off-centre pivot',()=>{
+ const paint=defaults(),layerId='ink';
+ edit(paint,'create');
+ edit(paint,'addLayer',{layerId,kind:'pixel'});
+ const layers=paint.imageDocuments.doc.layers;
+ const update=patch=>edit(paint,'updateLayer',{layerId,patch});
+ update({positionLocked:true,colorTag:'orange'});
+ edit(paint,'stroke',{layerId,target:'pixels',stroke:{uv:true,rect:[.1,.2,.3,.4],opacity:1,color:'#000000'}});
+ const flip=()=>edit(paint,'layoutLayers',{transforms:[
+   {layerIds:[layerId],pivot:[.4,.5],offset:[0,0],scale:[-1,1],angle:0}
+ ]});
+ assert.throws(flip,{status:423});
+ assert.throws(()=>update({x:.2}),{status:423});
+ assert.throws(()=>imageLayoutTargets([{kind:'group',id:'g',positionLocked:true},{id:'s',parentId:'g',kind:'pixel'}],['s']),{status:423});
+ update({positionLocked:false});
+ flip();
+ assert.deepEqual(layers[0].strokes.at(-1).transformUV.scale,[-1,1]);
+ assert.equal(layers[0].colorTag,'orange');
+ validateImageDocuments(paint,checks);
+});

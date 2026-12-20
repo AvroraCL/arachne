@@ -125,7 +125,7 @@ test('drawing transforms accept legacy scale and validate both recorded axes',()
   assert.equal(validateFlow(flow(step)).steps[0],step);
   step.value.path[0].push(1);step.value.path[1].push(.75);
   assert.equal(validateFlow(flow(step)).steps[0],step);
-  step.value.path[1][7]=-1;
+  step.value.path[1][7]=0;
   assert.throws(()=>validateFlow(flow(step)));
 });
 

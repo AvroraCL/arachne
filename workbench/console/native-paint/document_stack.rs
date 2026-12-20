@@ -168,9 +168,11 @@ pub(crate) fn paint_native<'a>(
     layers: &[Layer<'a>], target: &mut [Pixel], size: usize, nominal_size: usize,
     transfer: WorkingTransfer, draw_source: &DrawSource<'_>, read_mask: &ReadMask<'_>,
     pick: Option<Pick>,
-) -> Result<Option<&'a str>, Box<dyn std::error::Error>> {
+) -> Result<Vec<&'a str>, Box<dyn std::error::Error>> {
     let stack = Stack { layers, draw_source, read_mask, transfer, size, nominal_size };
-    Ok(stack.render(target, pick)?.map(|index| layers[index].id))
+    let mut hits = Vec::new();
+    stack.paint(target, &plan(layers), 0, pick, &mut hits)?;
+    Ok(hits.iter().rev().filter(|hit| hit.visible()).map(|hit| layers[hit.layer].id).collect())
 }
 
 impl Stack<'_> {

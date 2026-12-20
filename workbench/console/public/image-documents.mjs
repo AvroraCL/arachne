@@ -370,6 +370,10 @@ export function imageDocumentOperation(paint,o){
   const owner=layerLockOwner(doc.layers,layer);
   if(owner&&!(owner===layer&&o.action==='updateLayer'&&Object.keys(o.patch??{}).every(k=>['locked','visible'].includes(k))))
     throw Object.assign(Error('图像图层或上级组已锁定'),{status:423});
+  const moves=o.action==='transform'||o.action==='transformMask'||o.action==='updateLayer'&&
+    ['x','y','scale','rotation','stretch','warp','maskTransform','gradientTransform'].some(k=>Object.hasOwn(o.patch??{},k));
+  if(moves&&layerLockOwner(doc.layers,layer,'positionLocked'))
+    throw Object.assign(Error('图层位置已锁定'),{status:423});
   if(o.action==='embedLayer'){embedLayer(paint,documents,doc,layer,o);return;}
   retainCoverage(layer,imageCoverageSources(o));
   if(o.action==='updateLayer'){

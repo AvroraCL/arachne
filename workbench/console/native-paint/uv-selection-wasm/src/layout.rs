@@ -86,8 +86,8 @@ impl Transform {
         let [x, y] = self.apply([x, y]);
         let rotation = (((rotation + angle + 180.0) % 360.0 + 360.0) % 360.0) - 180.0;
         // Independent axes are stored in stretch, not applied twice.
-        let uniform = if self.scale[0] == self.scale[1] {
-            self.scale[0]
+        let uniform = if self.scale[0].abs() == self.scale[1].abs() {
+            self.scale[0].abs()
         } else {
             1.
         };

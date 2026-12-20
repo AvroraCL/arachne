@@ -60,6 +60,8 @@ struct Layer {
     #[serde(default)]
     locked: bool,
     #[serde(default)]
+    position_locked: bool,
+    #[serde(default)]
     visible: bool,
     #[serde(default)]
     opacity: f64,
