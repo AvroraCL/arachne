@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import crypto from 'node:crypto';
 import {createPersonalLibrary} from '../personal-library-store.mjs';
-import {defaultLibraryMaterial,defaultBrushGraph,validateLibraries} from '../public/paint-library.mjs';
+import {defaultLibraryMaterial,defaultBrushGraph,evaluateBrushGraph,validateLibraries} from '../public/paint-library.mjs';
 import {makeGraphNode} from '../public/material-graph.mjs';
 import {newMaskEffect} from '../public/paint-mask-effects.mjs';
 import {validateProjectPaint} from '../paint.mjs';
@@ -282,4 +282,16 @@ test('smart material preserves nested drawings, stroke payloads and assets throu
   assert.equal(preset.documents.outer.layers[0].embedded.documentId,'inner');
   paint.layers[2].strokes[0].bindings=['original'];
   assert.throws(()=>captureSmartMaterial(paint,'group'),/笔迹.*绑定原模型/);
+});
+
+test('brush color and blending opt in independently and travel in the personal library',t=>{
+  const {library,docs}=fixture(t);
+  assert.equal(evaluateBrushGraph(defaultBrushGraph()).inkColor,undefined);
+  const ink={inkColor:'#66aa22',brushBlend:'overlay',uvRadius:1024};
+  docs.get('a').paint.brushes.round.graph=defaultBrushGraph(ink);
+  const {item}=library.save({projectId:'a',projectRevision:0,revision:0,kind:'brushes',resourceId:'round'});
+  const {resource,document}=library.importResource({projectId:'b',projectRevision:0,revision:1,id:item.id});
+  const settings=evaluateBrushGraph(document.paint.brushes[resource.id].graph);
+  for(const [key,value] of Object.entries(ink))assert.equal(settings[key],value);
+  assert.throws(()=>evaluateBrushGraph(defaultBrushGraph({brushBlend:'passThrough'})));
 });

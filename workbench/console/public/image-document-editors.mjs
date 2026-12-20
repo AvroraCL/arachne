@@ -516,6 +516,13 @@ export function createDocumentEditor(ctx,bridge){
   Object.assign(presetName,{required:true,maxLength:100,placeholder:'笔刷名称'});
   const savePreset=el('button','','保存预设');
   savePreset.type='submit';
+  function presetOption(name){
+    const field=el('label','',name),input=el('input');
+    input.type='checkbox';input.setAttribute('aria-label',name);
+    field.append(input);brushPopup.append(field);
+    return input;
+  }
+  const saveInk=presetOption('包含前景色'),saveBlend=presetOption('包含混合模式');
   presetForm.append(presetName,savePreset);brushPopup.append(presetForm);
   presetForm.onsubmit=event=>{
     event.preventDefault();
@@ -524,6 +531,8 @@ export function createDocumentEditor(ctx,bridge){
     void run(async()=>{
       const id=crypto.randomUUID();
       const settings=painter.getSettings();
+      if(saveInk.checked)settings.inkColor=bridge.foreground();
+      if(saveBlend.checked)settings.brushBlend=brushBlend.value;
       for(const key of brushImageFields)settings[key]=imageControls[key].select.value;
       await project.commands([{op:'library',library:'brushes',id,action:'create',
         patch:{name,graph:defaultBrushGraph(settings)}}],origin);
@@ -1008,7 +1017,10 @@ export function createDocumentEditor(ctx,bridge){
     setMode(value.plane==='mask'?'mask':'paint');
     await painter.replayStroke(value,play,signal,issue);
   });
-  const brushBinding=createBrushBinding({project,painter});
+  const brushBinding=createBrushBinding({project,painter,onApplied:settings=>{
+    if(settings.inkColor){bridge.setColor('paint','foreground',settings.inkColor);syncColors();}
+    if(settings.brushBlend){brushBlend.value=settings.brushBlend;syncSelectMenu(brushBlend);}
+  }});
   selectionControls(elements,parameters,stage);
   elements['uv-ellipse-tool']=button(selectionNames.ellipse);
   elements['uv-polygon-tool']=button(selectionNames.polygon);

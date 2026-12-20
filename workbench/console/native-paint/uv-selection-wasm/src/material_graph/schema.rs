@@ -227,6 +227,11 @@ pub(super) fn default_graph(
                     *default = value.clone();
                 }
             }
+            for key in ["inkColor", "brushBlend"] {
+                if let Some(value) = values.get(key) {
+                    brush["params"][key] = value.clone();
+                }
+            }
             let output = node(Domain::Brush, "output", "output", 370., 80.).unwrap();
             (
                 Domain::Brush,

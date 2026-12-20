@@ -548,7 +548,8 @@ impl Request {
             || !bounded(&value["y"])
             || params
                 .keys()
-                .any(|key| !spec.defaults.contains_key(key) && !(kind == "ramp" && key == "stops"))
+                .any(|key| !spec.defaults.contains_key(key) && !(kind == "ramp" && key == "stops")
+                    && !(kind == "brush" && matches!(key.as_str(), "inkColor" | "brushBlend")))
             || spec.defaults.keys().any(|key| {
                 !params.contains_key(key)
                     && key != "colorSpace"
@@ -617,6 +618,12 @@ impl Request {
                     Some("add" | "subtract" | "multiply" | "divide" | "minimum" | "maximum" | "power" | "abs" | "sqrt" | "sin" | "cos" | "floor" | "ceil" | "fract" | "less" | "greater" | "modulo")
                 ),
                 "数学运算无效",
+            ),
+            ("brush", "inkColor") => (color(value), "笔刷前景色无效"),
+            ("brush", "brushBlend") => (
+                value.as_str().is_some_and(|mode| mode != "passThrough"
+                    && crate::drawing_blend_mode::drawing_blend_mode(mode).is_ok()),
+                "笔刷混合模式无效",
             ),
             ("brush", key) if SCHEMA.brush_images.iter().any(|field| field == key) => (
                 value
@@ -709,6 +716,8 @@ impl Request {
                             };
                             (key.clone(), value)
                         })
+                        .chain(["inkColor", "brushBlend"].into_iter().filter_map(|key|
+                            node.params.get(key).map(|v| (key.to_string(), v.clone()))))
                         .collect(),
                 )),
                 "output" => {
