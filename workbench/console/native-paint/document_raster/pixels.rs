@@ -38,6 +38,7 @@ struct Clear {
 #[serde(rename_all = "camelCase")]
 struct Stroke {
     color: String,
+    brush_blend: Option<String>,
     erase: bool,
     #[serde(default)]
     preserve_alpha: bool,
@@ -406,6 +407,45 @@ pub(super) fn draw(
         } else {
             canvas.color(&stroke.color)?
         };
+        if let Some(mode) = &stroke.brush_blend {
+            // A blend stroke needs the accumulated backdrop, including earlier
+            // strokes in the same batch. Sparse color channels are premultiplied.
+            let atlas = vframe.atlas_len();
+            paint.replay(atlas, &batch)?;
+            batch.clear();
+            pixels = 0;
+            if !stroke.preserve_alpha {
+                paint.expand(atlas, &[&ids])?;
+            }
+            let plane =
+                paint.channels[0].get_or_insert_with(|| PaintChannel::zeros(paint.ids.len(), 3));
+            let blend = crate::composite::select_blend(
+                crate::drawing_blend_mode::drawing_blend_mode(mode)?,
+            );
+            crate::paint_batch::apply_weights(&ids, &paint.ids, &weights, |i, w| {
+                let a = plane.alpha[i];
+                let rgb = &mut plane.values[i * 3..i * 3 + 3];
+                let base = if a > 0. {
+                    [rgb[0] / a, rgb[1] / a, rgb[2] / a]
+                } else {
+                    [0.; 3]
+                };
+                let mixed = blend(base, color);
+                for k in 0..3 {
+                    let src = mixed[k] * a
+                        + if stroke.preserve_alpha {
+                            0.
+                        } else {
+                            color[k] * (1. - a)
+                        };
+                    rgb[k] = rgb[k] * (1. - w) + src * w;
+                }
+                if !stroke.preserve_alpha {
+                    plane.alpha[i] = a + (1. - a) * w;
+                }
+            });
+            continue;
+        }
         let mut ink = [None; 8];
         ink[0] = Some(Ink {
             values: color.map(f64::from),

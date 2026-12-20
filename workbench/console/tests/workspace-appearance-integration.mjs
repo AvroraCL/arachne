@@ -91,10 +91,12 @@ async function verify(){
   const workflow=process.argv.includes('--drawing-workflow-m01');
   const drawingTabs=process.argv.includes('--drawing-tabs-m01');
   const drawingToolbar=process.argv.includes('--drawing-toolbar-m01');
+  const ink=process.argv.includes('--drawing-ink-m01');
   const panels=process.argv.includes('--drawing-panels-m01');
   const gestures=process.argv.includes('--drawing-gestures-m01');
-  if(panels||gestures||drawingToolbar||drawingTabs||workflow||copyTest||process.argv.includes('--property-rails-m01')){
-    const check=panels?(await import('./drawing-panels-m01.mjs')).checkDrawingPanels:
+  if(ink||panels||gestures||drawingToolbar||drawingTabs||workflow||copyTest||process.argv.includes('--property-rails-m01')){
+    const check=ink?(await import('./drawing-ink-m01.mjs')).checkDrawingInk:
+      panels?(await import('./drawing-panels-m01.mjs')).checkDrawingPanels:
       gestures?(await import('./drawing-gestures-m01.mjs')).checkDrawingGestures:
       drawingToolbar?(await import('./drawing-toolbar-m01.mjs')).checkDrawingToolbar:
       drawingTabs?(await import('./drawing-tabs-m01.mjs')).checkDrawingTabs:

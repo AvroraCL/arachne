@@ -148,7 +148,7 @@ fn brush(input: &Value) -> Result<Value> {
     )?;
     for (key, min, max, integer) in [
         ("worldRadius", 0.02, 0.65, false),
-        ("uvRadius", 2., 256., true),
+        ("uvRadius", 0.5, 2048., false),
         ("hardness", 0., 1., false),
         ("opacity", 0.05, 1., false),
     ] {

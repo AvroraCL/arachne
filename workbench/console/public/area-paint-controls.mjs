@@ -8,7 +8,7 @@ export function surfaceControls(host,{drawing=false}={}){
   const number=(id,label,value,min,max,step='any')=>{const l=el('label','',label),i=el('input');Object.assign(i,{type:'number',value,min,max,step});i.setAttribute('aria-label',label);elements[id]=i;i.dataset.brushSetting=id;i.dataset.scrubDefault=String(value);l.append(i);bar.append(l);};
   const checkbox=(id,label,value)=>{const l=el('label','',label),i=el('input');i.type='checkbox';i.checked=value;elements[id]=i;i.dataset.brushSetting=id;l.append(i);bar.append(l);};
   number('brush-radius','半径',.14,.02,.65);
-  number('brush-uv-radius','像素半径',32,2,256);
+  number('brush-uv-radius','像素半径',32,drawing?.5:2,drawing?2048:256,drawing?.5:1);
   if(drawing){
     number('brush-hardness','硬度',100,0,100);
     number('brush-opacity','不透明度',100,0,100);

@@ -95,9 +95,12 @@ fn clone_source(
     if mask
         || stroke.get("rect").is_some()
         || stroke["erase"] != false
-        || !exact(source, &["offset", "asset", "kind", "backdrop"])
+        || !exact(source, &["offset", "asset", "kind", "backdrop", "transform"])
         || !vector::<2>(&source["offset"])
             .is_some_and(|offset| offset.into_iter().all(|n| n.abs() <= 1.0))
+        || source.get("transform").is_some_and(|v|kind.is_some() ||
+            !vector::<4>(v).is_some_and(|[x,y,s,a]| (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y)
+                && (0.1..=10.0).contains(&s) && a.abs()<=180.0))
         || kind.is_some_and(|kind| kind != "heal" && kind != "spot")
         || kind.is_some() && source.get("asset").is_none()
         || (source["kind"] == "heal") != source.get("backdrop").is_some()
@@ -119,6 +122,7 @@ fn brush(stroke: &Value, owner: &Layer, mask: bool) -> Result<(), &'static str> 
         "flow",
         "spacing",
         "pressureMode",
+        "symmetry",
         "stamps",
         "breaks",
         "tip",
@@ -129,7 +133,7 @@ fn brush(stroke: &Value, owner: &Layer, mask: bool) -> Result<(), &'static str> 
     let extra = if mask {
         &["value", "maskSpace", "maskWarpIndex"][..]
     } else {
-        &["color", "erase", "preserveAlpha"][..]
+        &["color", "erase", "preserveAlpha", "brushBlend"][..]
     };
     if !brush_keys(stroke, &fields, true, extra)
         || stroke["uv"] != true
@@ -146,6 +150,20 @@ fn brush(stroke: &Value, owner: &Layer, mask: bool) -> Result<(), &'static str> 
         })
     }) {
         return Err("蒙版笔触变形位置无效");
+    }
+    if let Some(mode) = stroke.get("brushBlend") {
+        if mask || stroke["erase"] != false || stroke.get("clone").is_some()
+            || mode == "passThrough" || crate::drawing_blend_mode::drawing_blend_mode(mode.as_str().ok_or(INVALID)?).is_err() {
+            return Err("画笔混合模式无效");
+        }
+    }
+    if let Some(sym) = stroke.get("symmetry") {
+        if !exact(sym,&["mode","center","count"]) || stroke.get("clone").is_some()
+            || !matches!(sym["mode"].as_str(),Some("x"|"y"|"dual"|"radial"))
+            || !sym["count"].as_u64().is_some_and(|n|(2..=12).contains(&n))
+            || !vector::<2>(&sym["center"]).is_some_and(|c|c.iter().all(|v|(0.0..=1.0).contains(v))) {
+            return Err("绘制对称轴无效");
+        }
     }
     let tip = &stroke["tip"];
     if !["tipAsset", "textureAsset"]

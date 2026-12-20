@@ -12,7 +12,7 @@ export function renderBrushTile(tile,edits,state,images,commit=false,clipToTile=
   if(!edits.length)return clipToTile?(commit?true:null):undefined;
   for(const edit of edits){
     const s=edit?.stroke;
-    if(edit?.action!=='stroke'||edit.layerId!==layer.id||!s?.stamps?.length||s.flow===undefined||s.clone||s.rect||s.maskSpace||s.maskWarpIndex||s.coverage||s.regions||s.polygon||s.feather||
+    if(edit?.action!=='stroke'||edit.layerId!==layer.id||!s?.stamps?.length||s.flow===undefined||s.brushBlend||s.symmetry||s.radius>.125||s.radius<1/4096||s.clone||s.rect||s.maskSpace||s.maskWarpIndex||s.coverage||s.regions||s.polygon||s.feather||
        (s.tip?.tipAsset&&!images.get('tip:'+s.tip.tipAsset))||(s.tip?.textureAsset&&s.tip.grain&&!images.get('texture:'+s.tip.textureAsset)))return;
   }
   return compositeBrushTile(tile,edits,state,images,workingColorCurve(space),commit,clipToTile,progress);

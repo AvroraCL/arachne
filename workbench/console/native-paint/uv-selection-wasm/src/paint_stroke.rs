@@ -172,7 +172,7 @@ fn validate(request: Request) -> Result<bool, &'static str> {
             || image
                 && matches!(
                     key,
-                    "flow" | "spacing" | "pressureMode" | "breaks" | "tip" | "clone"
+                    "flow" | "spacing" | "pressureMode" | "breaks" | "tip" | "clone" | "brushBlend" | "symmetry"
                 )
     })?;
     let path = ["flow", "spacing", "breaks"]

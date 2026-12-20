@@ -68,7 +68,7 @@ export function brushPalette(host,{signal,painter,bridge,project,mode,world=fals
       input.onchange=()=>setBrush({[key]:input.valueAsNumber/factor});
     }
     if(world)slider('worldRadius','半径',.02,.65,.001);
-    else slider('uvRadius','像素半径',2,256,1);
+    else slider('uvRadius','像素半径',project?.5:2,project?2048:256,project?.5:1);
     slider('hardness','硬度',0,100,1,100);slider('opacity',project?'不透明度':'强度',0,100,1,100);
     if(project){
       slider('flow','流量',1,100,1,100);

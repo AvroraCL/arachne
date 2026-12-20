@@ -5,7 +5,7 @@ use crate::document_png::{document_raster_plane, document_snapshot};
 use crate::drawing_scratch::Pixel;
 use crate::paint_batch::{PaintChannel, SparsePaint};
 use crate::paint_sample::{
-    arachne_apply_clone_batch_v2, arachne_stage_clone_v1, CloneSamples, PaintFrame,
+    arachne_apply_clone_batch_v2, stage_transformed_clone, CloneSamples, PaintFrame,
 };
 use crate::sampling::{
     arachne_healing_correction_v2, arachne_stage_heal_v2, arachne_stage_spot_repair_v2, RepairInput,
@@ -18,6 +18,7 @@ use std::ptr::null;
 #[derive(Deserialize)]
 pub(super) struct Retouch {
     offset: [f64; 2],
+    transform: Option<[f64; 4]>,
     asset: Option<String>,
     backdrop: Option<String>,
     kind: Option<Repair>,
@@ -198,9 +199,10 @@ impl Retouch {
                 // until every destination has sampled them.
                 let samples = unsafe {
                     SampledStroke::<f32>::sample(count, |out| {
-                        arachne_stage_clone_v1(
+                        stage_transformed_clone(
                             frame,
                             &self.offset,
+                            self.transform,
                             targets,
                             coverage,
                             count,

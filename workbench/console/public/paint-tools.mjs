@@ -405,7 +405,10 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
       axisStart:uv&&event.shiftKey?[event.clientX,event.clientY]:null,
       stroke:{radius:uv?uvBrushRadius():Number(radiusInput.value),hardness:amount(hardness),
         opacity:amount(opacity),stamps:[],
-        ...(isDrawing?{flow:amount(flow),spacing:amount(spacingControl),breaks:[]}:{}),
+        ...(isDrawing?{flow:amount(flow),spacing:amount(spacingControl),breaks:[],
+          ...(!clone&&state.symmetry?{symmetry:state.symmetry}:{}),
+          ...(!clone&&target==='material'&&!params.erase&&state.brushBlend&&state.brushBlend!=='normal'
+            ?{brushBlend:state.brushBlend}:{})}:{}),
         ...(tip?{tip:{...tip,seed:tip.scatter?crypto.getRandomValues(new Uint32Array(1))[0]:0}}:{}),
         ...(pressure!==null&&sizePressure?{pressureMode:pressureControl.checked?'both':'size'}:{}),
         ...(clone?{clone}:{}),

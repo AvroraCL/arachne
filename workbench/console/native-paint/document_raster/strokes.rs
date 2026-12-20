@@ -34,12 +34,55 @@ pub(super) struct BrushPath {
     flow: Option<f64>,
     spacing: Option<f64>,
     pressure_mode: Option<PressureMode>,
+    symmetry: Option<Symmetry>,
     #[serde(deserialize_with = "points")]
     pub(super) stamps: Vec<[f64; 3]>,
     #[serde(default)]
     breaks: Vec<usize>,
     #[serde(default)]
     tip: BrushTip,
+}
+
+#[derive(Deserialize)]
+struct Symmetry {
+    mode: String,
+    center: [f64; 2],
+    count: usize,
+}
+
+impl Symmetry {
+    // Each reflected path starts a new subpath. This keeps pen pressure and
+    // pen-up breaks intact and never draws a line between copies.
+    fn expand(&self, path: &BrushPath) -> Result<(Vec<[f64; 3]>, Vec<usize>)> {
+        let mut stamps = path.stamps.clone();
+        let mut breaks = path.breaks.clone();
+        let copies = match self.mode.as_str() {
+            "x" | "y" => 2,
+            "dual" => 4,
+            "radial" if (2..=12).contains(&self.count) => self.count,
+            _ => return Err("绘制对称轴无效".into()),
+        };
+        let [cx, cy] = self.center;
+        for i in 1..copies {
+            let (s, c) = (std::f64::consts::TAU * i as f64 / copies as f64).sin_cos();
+            let start = stamps.len();
+            breaks.push(start);
+            breaks.extend(path.breaks.iter().map(|b| start + b));
+            for &[x, y, p] in &path.stamps {
+                let (x, y) = (x - cx, y - cy);
+                let (dx, dy) = match self.mode.as_str() {
+                    "radial" => (c * x - s * y, s * x + c * y),
+                    "y" => (x, -y),
+                    _ => (
+                        if i & 1 != 0 { -x } else { x },
+                        if i & 2 != 0 { -y } else { y },
+                    ),
+                };
+                stamps.push([cx + dx, cy + dy, p]);
+            }
+        }
+        Ok((stamps, breaks))
+    }
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -332,7 +375,7 @@ impl UvStroke {
             },
         };
         if path.stamps.is_empty()
-            || !(1.0 / 4096.0..=0.125).contains(&path.radius)
+            || !(0.5 / 8192.0..=0.5).contains(&path.radius)
             || path.breaks.first() == Some(&0)
             || path
                 .breaks
@@ -351,12 +394,20 @@ impl UvStroke {
             grain: path.tip.grain,
         };
         let bounds = sources.selection(grid, rect, shape)?.bounds;
+        let expanded = path
+            .symmetry
+            .as_ref()
+            .map(|sym| sym.expand(path))
+            .transpose()?;
+        let (points, breaks) = expanded
+            .as_ref()
+            .map_or((&path.stamps, &path.breaks), |(p, b)| (p, b));
         let Some((frame, tile)) = rasterize_uv_brush(
             grid,
             bounds,
-            &path.stamps,
+            points,
             &path_options,
-            &path.breaks,
+            breaks,
             &options,
             &sources.brush(tip, true),
             &sources.brush(texture, false),

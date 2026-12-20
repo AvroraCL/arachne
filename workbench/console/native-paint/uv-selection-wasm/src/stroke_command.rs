@@ -49,7 +49,7 @@ pub extern "C" fn valid_brush_settings(
     stamps: usize,
     breaks: usize,
 ) -> bool {
-    let radius_range = if uv { MIN_EXTENT..=0.125 } else { 0.01..=2.0 };
+    let radius_range = if uv && image { 0.5 / 8192.0..=0.5 } else if uv { MIN_EXTENT..=0.125 } else { 0.01..=2.0 };
     radius_range.contains(&radius)
         && unit(hardness)
         && unit(opacity)

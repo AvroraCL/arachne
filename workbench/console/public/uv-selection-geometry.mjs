@@ -1239,7 +1239,7 @@ export function selectionHasShape(rect,polygon){
 }
 
 export function liveStrokeWindow(edits,visible,bleed=0,displayed=0){
-  if(!visible)return;
+  if(!visible||edits.some(({stroke})=>stroke.symmetry))return;
   const length=7+edits.reduce((total,{stroke})=>total+4+stroke.stamps.length*2,0);
   const data=coordinates(length);
   writePairs(data,3,visible);

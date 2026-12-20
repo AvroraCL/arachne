@@ -62,7 +62,7 @@ function filteredTail(state,edits,previous){
      state.inspectMask||hasWideGamut(state.colorSpace))return;
   const edit=edits[0],prior=previous.operation,stroke=edit.stroke,old=prior?.stroke;
   if(edit.layerId!==prior?.layerId||edit.target!=='pixels'||prior?.target!=='pixels'||
-     !stroke?.[brushInputBuffer]||stroke[brushInputBuffer]!==old?.[brushInputBuffer]||stroke.clone)return;
+     !stroke?.[brushInputBuffer]||stroke[brushInputBuffer]!==old?.[brushInputBuffer]||stroke.clone||stroke.symmetry||stroke.brushBlend)return;
   const count=old.stamps.length;
   if(!count||count>=stroke.stamps.length||stroke.stamps[0]!==old.stamps[0]||
      stroke.stamps[count-1]!==old.stamps[count-1])return;
@@ -893,7 +893,7 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
         const receipt=planImageFrameHandoff({action:'stroke',current:frameIdentity(state),
           ink:localInk?frameIdentity(localInk.request):undefined,patch:patched?frameIdentity(patched.request):undefined,
           base:savedInk?.last??(strokeBase?frameIdentity(strokeBase):undefined),
-          window:strokeBase?{layerId,patchLayer:state.patchLayer,hasStamps:!!stroke?.stamps,clone:!!stroke?.clone,
+          window:strokeBase?{layerId,patchLayer:state.patchLayer,hasStamps:!!stroke?.stamps,clone:!!(stroke?.clone||stroke?.symmetry),
             mask:target==='mask',maskEnabled:!!intent?.maskEnabled}:undefined});
         if(receipt.window&&strokeBase){
           savedInk??={base:strokeBase,layer:state.patchLayer,edits:[]};

@@ -337,11 +337,36 @@ pub unsafe extern "C" fn arachne_stage_clone_v1(
     source_len: usize,
     output: &CloneSamples,
 ) -> usize {
+    unsafe {stage_transformed_clone(frame,offset,None,targets,coverage,count,frozen,texels,alpha,color,source_len,output)}
+}
+
+pub(crate) unsafe fn stage_transformed_clone(
+    frame: &PaintFrame,
+    offset: &[f64; 2],
+    transform: Option<[f64; 4]>,
+    targets: *const i32,
+    coverage: *const f32,
+    count: usize,
+    frozen: *const [f32; 4],
+    texels: *const i32,
+    alpha: *const f32,
+    color: *const [f32; 3],
+    source_len: usize,
+    output: &CloneSamples,
+) -> usize {
+    let [sx,sy,scale,degrees]=transform.unwrap_or([0.,0.,1.,0.]);
+    let (sin,cos)=degrees.to_radians().sin_cos();
+    let source=|u:f64,v:f64|{
+        let (u,v)=(u+offset[0],v+offset[1]);
+        if transform.is_none(){return (u,v);}
+        let (x,y)=((u-sx)/scale,(v-sy)/scale);
+        (sx+cos*x+sin*y,sy-sin*x+cos*y)
+    };
     if !frozen.is_null() {
         let pixels = unsafe { from_raw_parts(frozen, frame.width * frame.height) };
         let (w, h) = (frame.width, frame.height);
         return unsafe { stage_samples(frame, targets, coverage, count, output, |u, v, weight| {
-            let (u, v) = (u + offset[0], v + offset[1]);
+            let (u, v) = source(u,v);
             let rgba = sample_transparent(u * w as f64 - 0.5, (1.0 - v) * h as f64 - 0.5, w, h,
                 |row, col| pixels[row * w + col]);
             weight_clone(rgba, weight)
@@ -353,7 +378,8 @@ pub unsafe extern "C" fn arachne_stage_clone_v1(
     let selection = Selection { frame, texels, selected: Membership::PositiveAlpha(alpha), coverage: None };
     let mut cursors = [[0; 2]; 2];
     unsafe { stage_samples(frame, targets, coverage, count, output, |u, v, coverage| {
-        let (taps, count) = selection.bilinear(u + offset[0], v + offset[1], &mut cursors);
+        let (u,v)=source(u,v);
+        let (taps, count) = selection.bilinear(u, v, &mut cursors);
         let mut rgba = [0.0; 4];
         for &(i, weight) in &taps[..count] {
             for (part, value) in rgba[..3].iter_mut().zip(color[i]) {
