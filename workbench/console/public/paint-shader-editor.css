@@ -131,6 +131,58 @@
 .shader-image-preview img{grid-column:1/-1;width:100%;height:88px;object-fit:contain;background:#383838;background-image:conic-gradient(#454545 25%,transparent 0 50%,#454545 0 75%,transparent 0);background-size:12px 12px}
 .shader-image-preview span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.shader-image-preview small{color:#999;font-size:12px}
 .shader-stack-row.shader-input-row{display:flex;justify-content:center;color:#ccc}
+.area-content .shader-stage.shader-setup{background-color:#1b1b1b;background-image:radial-gradient(#343434 .72px,transparent .86px)}
+.shader-stage.shader-setup{isolation:isolate}
+.shader-setup .shader-world{pointer-events:none}
+.shader-setup .shader-node{pointer-events:auto}
+.shader-setup .shader-group{z-index:-1;background:#0909099c;box-shadow:0 1px 6px #0005;border-radius:4px}
+.shader-setup .shader-group-title{background:none;text-align:center;font-size:18px;line-height:26px;font-weight:500;color:#d4d4d4}
+.shader-setup .shader-node:not(.shader-reroute){background:#303030;border-color:#494949;box-shadow:0 3px 7px #0006;border-radius:4px}
+.shader-setup .shader-node.selected:not(.shader-reroute){border-color:#ff9b44}
+.shader-setup .shader-node[data-type=coordinates]{--node-title:#82354d;width:146px}
+.shader-setup .shader-node[data-type=mapping]{--node-title:#43418b;width:158px}
+.shader-setup .shader-node[data-type=normalMap]{--node-title:#43418b;width:149px}
+.shader-setup .shader-node[data-type=image]{--node-title:#79461f}
+.shader-setup .shader-node[data-type=principled]{--node-title:#306832}
+.shader-setup .shader-node[data-type=output]{--node-title:#40252d;width:142px}
+.shader-setup .shader-node-title{padding:0 6px;gap:1px;min-height:19px;border-radius:3px 3px 0 0;font-size:11px;font-weight:400;line-height:18px;border:0}
+.shader-setup .shader-node-title .shader-disclosure{background:none;padding:0;min-width:15px;min-height:18px;height:18px;line-height:15px;font-size:14px}
+.shader-setup .shader-port-row.out{min-height:20px;font-size:11px;padding-inline:10px;color:#ddd}
+.shader-setup .shader-outputs{padding:3px 0}
+.shader-setup .shader-input-row,.shader-setup .shader-parameter-row{min-height:20px;grid-template-columns:minmax(0,42%) minmax(0,1fr);gap:4px;font-size:11px}
+.shader-setup .shader-input-row.shader-linked{grid-template-columns:1fr}
+.shader-setup .shader-param-name,.shader-setup .shader-unlinked{font-size:11px;color:#ddd}
+.shader-setup .shader-link-source{display:none}
+.shader-setup .shader-params{gap:2px;padding:4px 10px 7px;border:0}
+.shader-setup .shader-params :is(.custom-select,input,.custom-select-button,.workspace-range-field){--select-height:19px;--paint-control-height:19px;min-height:19px;height:19px;font-size:11px}
+.shader-setup .shader-params .custom-select-button{padding:1px 16px 1px 6px;background-color:#242424}
+.shader-setup .shader-params .shader-film>summary{font-size:12px;line-height:18px;padding:2px 0}
+.shader-setup .shader-port{height:20px;min-height:20px!important}
+.shader-setup .shader-port::after{width:10px;height:10px;border:1px solid #202020;background:var(--socket);box-shadow:none}
+.shader-setup .shader-port[data-port=normal],.shader-setup .shader-port[data-type=point]{--socket:#6564c6}
+.shader-setup .shader-node[data-type=image] [data-port=value]{--socket:#c7c729}
+.shader-setup .shader-wires path{stroke-width:2.1;opacity:1}
+.shader-setup .shader-wires path[data-convert=scalar]:not(.cut,.muted,.inserting){stroke:var(--scalar-link)}
+.shader-setup .shader-reroute::before{inset:4px;background:#6564c6;border-color:#131313}
+.shader-setup .shader-reroute .shader-port{min-height:12px!important;height:12px;left:0}
+.shader-setup .shader-reroute .shader-port[data-direction=out]{left:auto;right:0}
+.shader-setup .shader-params input[type=number]{background-color:#545454;border-radius:3px;color:#eee}
+.shader-setup .shader-node[data-type=mapping] .shader-parameter-row{background:#545454;border-radius:3px;padding-left:7px}
+.shader-setup .shader-node[data-type=mapping] .shader-parameter-row input{background:transparent}
+.shader-setup .shader-fixed{display:block;background:#252525;color:#d0d0d0;font-size:11px;line-height:19px;border-radius:3px;padding-left:7px;box-shadow:inset 0 0 0 1px #404040}
+.shader-setup .shader-vector-label{font-size:11px;line-height:19px;color:#ccc}
+.shader-map-full .shader-map-uv{position:relative;font-size:11px;line-height:19px}
+.shader-map-full .shader-file-strip{display:grid;align-items:center;grid-template-columns:21px minmax(0,1fr) 21px;gap:1px}
+.shader-map-full .shader-file-strip .shader-parameter-row{display:block;min-width:0}
+.shader-file-strip .shader-param-name,.shader-file-strip .shader-image-preview :is(span,small){display:none}
+.shader-map-full .shader-file-strip :is(.shader-image-preview,.shader-image-open,.shader-image-symbol){display:grid;place-items:center;grid-template-columns:1fr;margin:0;min-height:20px!important;height:20px;padding:0!important;background:#393939}
+.shader-map-full .shader-file-strip :is(img,svg){width:16px;height:16px;object-fit:cover}
+.shader-setup .shader-node.shader-map .shader-params{grid-template-rows:26px 26px;padding:5px 10px;gap:3px}
+.shader-setup .shader-node.shader-map .shader-outputs{top:24px}
+.shader-setup .shader-map .shader-params .custom-select,.shader-setup .shader-map .custom-select-button{min-height:25px;height:25px}
+.shader-setup .shader-map .shader-parameter-row{min-height:25px}
+.shader-setup .shader-node.shader-map .shader-node-title{min-height:24px}
+.shader-setup .shader-params .shader-fold-row{height:10px;min-height:10px}
 .shader-map .shader-node-title{min-height:26px;padding-block:2px}
 .shader-map .shader-outputs{position:absolute;right:0;top:26px;padding-block:2px}
 .shader-map .shader-port-row.out{min-height:21px;font-size:12px}

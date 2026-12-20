@@ -48,6 +48,22 @@ export function importedMaterialGraph(source,overrides){
   const values=Object.fromEntries(legacyChannels.map(key=>[key,overrides?.[key]??source[key]]));
   return importedGraph(values,source.shaderInputs??[]);
 }
+// Only an untouched source fill plus empty paint layers is a transparent
+// boundary. Never hide a mask, an opacity change or a user-authored stack.
+export function sourceNodeView(graph,paint,source){
+  if(!graph?.nodes.some(n=>n.id==='source-mapping'))return null;
+  const id=graph.nodes.find(n=>n.type==='sourceStack')?.params.layerId;
+  const layer=paint?.layers?.find(n=>n.id===id);
+  if(!source&&(!layer||layer.visible===false||layer.opacity!==1||layer.blend!=='normal'||
+     layer.mask||layer.maskStrokes?.length||layer.maskEffects?.length||layer.layerEffects?.length||
+     layer.documentMaps||layer.maskEnabled||layer.parentId||layer.channelOpacity||
+     paint.layers.some(n=>n!==layer&&(n.kind!=='paint'||n.strokes?.length))))return null;
+  const view=editNodeGraph(graph,{kind:'directSource'});
+  return view&&{...view,channels:source?.shaderInputs??Object.keys(layer.maps??{})};
+}
+export function restoreSourceStack(graph,view){
+  return graph&&view?editNodeGraph(graph,{kind:'layeredSource',stack:view.stack,channels:view.channels}):graph;
+}
 export function defaultPaintStackGraph(paint){
   const visible=paint.layers.filter(layer=>layer.opacity!==0);
   const inputs=visible.filter(layer=>layer.kind!=='group'&&

@@ -743,7 +743,7 @@ async function verifySourceShader(doc,route){
       await shader.getByRole('button',{name:'节点编辑材质',exact:true}).click();
       await page.getByRole('option',{name:/Latch/}).click();
     }
-    await shader.locator('[data-node=paint]').waitFor();
+    await shader.locator('[data-node=source-mapping]').waitFor();
     assert.equal(await name.inputValue(),'Latch');
     assert.ok(await add.isEnabled());
   }
@@ -752,8 +752,20 @@ async function verifySourceShader(doc,route){
   await selectSlot();
   assert.equal((await json(route)).revision,doc.revision);
   const source=shader.locator('[data-node=source-color]');
+  assert.deepEqual((await shader.locator('.shader-group-title').allTextContents()).sort(),['Mapping','Textures']);
+  assert.equal(await shader.locator('[data-node=paint]').count(),0);
+  assert.equal(await shader.locator('[data-node=source-fan]').count(),1);
   assert.equal(await shader.locator('.shader-node[data-type=image]').count(),4);
   assert.equal(await shader.locator('.shader-node[data-type=principled]').count(),1);
+  await stage.focus();await page.keyboard.press('Control+Space');
+  await stage.locator('.shader-map-full').first().waitFor();
+  const cards=await stage.locator('.shader-map-full').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
+  assert.equal(cards.length,4);
+  assert.ok(cards.every((rect,i)=>!i||rect.top>=cards[i-1].bottom));
+  await stage.locator('[data-frame=source-mapping-frame] .shader-group-title').click({trial:true,timeout:3000});
+  await stage.focus();await page.keyboard.press('Control+Space');
+  await stage.locator('.shader-map').first().waitFor();
+  assert.equal((await json(route)).revision,doc.revision);
   const frame=async revision=>{
     const response=await fetch(origin+route+'/paint/live',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
       body:JSON.stringify({revision,textureSet:'Latch',resolution:256,format:'legacy'})});

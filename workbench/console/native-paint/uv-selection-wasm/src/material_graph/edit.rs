@@ -25,6 +25,8 @@ pub(super) enum Operation {
         layer: Option<Value>,
     },
     BindSource { layer: Value },
+    DirectSource,
+    LayeredSource { stack:Value, channels:Vec<String> },
     Links {
         remove: Vec<Value>,
         add: Vec<Value>,
@@ -194,6 +196,8 @@ pub(super) fn apply(request: &Request, mut graph: Value) -> Result<Value, String
             super::source::graph(values,channels,layer.as_ref()).map_err(str::to_owned)
         }
         Operation::BindSource { layer } => super::source::bind(graph,layer).map_err(str::to_owned),
+        Operation::DirectSource => super::source::direct(graph).map_err(str::to_owned),
+        Operation::LayeredSource{stack,channels} => super::source::layered(graph,stack,channels).map_err(str::to_owned),
         Operation::DefaultGraph { preset, values, channels } => {
             Ok(schema::default_graph(preset, values, channels.as_deref()))
         }
