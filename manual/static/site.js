@@ -3,6 +3,23 @@ const $ = s => document.querySelector(s);
 const all = s => [...document.querySelectorAll(s)];
 const en = document.documentElement.lang === 'en';
 const t = (zh, english) => en ? english : zh;
+const theme = $('.theme select');
+theme.value = preference;
+theme.onchange = () => {
+  preference = theme.value;
+  applyTheme(preference);
+  try {
+    if(preference==='auto') localStorage.removeItem(themeKey);
+    else localStorage.setItem(themeKey, preference);
+  } catch {}
+};
+systemDark.addEventListener('change', () => applyTheme(preference));
+addEventListener('storage', event => {
+  if(event.key !== themeKey && event.key !== null) return;
+  preference = ['light','dark'].includes(event.newValue) ? event.newValue : 'auto';
+  theme.value = preference;
+  applyTheme(preference);
+});
 const menu = $('.mobile');
 const versions = $('header details');
 const outline = $('.page-outline');

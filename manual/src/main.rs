@@ -55,6 +55,13 @@ const GROUPS: &[(&str, &str, &str)] = &[
 fn icon(id: &str) -> String {
     format!(r##"<svg aria-hidden="true" class="icon"><use href="assets/icons.svg#{id}"/></svg>"##)
 }
+// Decorative artwork has two independently exported plates. Let CSS fetch
+// just the one in use, including when the reader overrides the OS theme.
+fn illustration(class: &str, name: &str) -> String {
+    format!(
+        r#"<div class="art {class}" aria-hidden="true" style="--day:url(assets/{name}.webp);--night:url(assets/night-{name}.webp)"></div>"#
+    )
+}
 fn md(s: &str) -> String {
     let mut out = String::new();
     html::push_html(&mut out, Parser::new_ext(s, Options::ENABLE_TABLES));
@@ -113,7 +120,19 @@ fn main() {
         "docs/images/s09-arachne-revised.png",
     ] {
         let src = Path::new("..").join(path);
-        fs::copy(&src, assets.join(src.file_name().unwrap())).unwrap();
+        let dest = assets.join(src.file_name().unwrap());
+        if path.starts_with("docs/images/s09-") && path.ends_with(".svg") {
+            // Embedded SVGs inherit the host's color scheme. Keep the source
+            // charts (also used by the repository README) intact.
+            let chart = fs::read_to_string(&src).unwrap();
+            let styles = include_str!("chart-theme.css");
+            write(
+                &dest,
+                &chart.replace("</style>", &format!("{styles}</style>")),
+            );
+        } else {
+            fs::copy(&src, dest).unwrap();
+        }
     }
     for next in [false, true] {
         for en in [false, true] {
@@ -319,17 +338,22 @@ fn build(out: &Path, next: bool, en: bool) {
         }
         let header = if i == 0 {
             format!(
-                r#"<div class="hero"><img class="cover" src="assets/print-cover.webp" width="2240" height="800" fetchpriority="high" alt=""><div class="intro"><h1>{title}</h1>{}<a href="install.html" class="primary">{}{}</a></div></div>"#,
+                r#"<div class="hero">{}<div class="intro"><h1>{title}</h1>{}<a href="install.html" class="primary">{}{}</a></div></div>"#,
+                illustration("cover", "print-cover"),
                 md(lead),
                 t("开始使用", "Get started"),
                 icon("arrow")
             )
         } else {
+            // Keep the plate above any figures that precede the first section.
+            let (intro, figures) = lead.split_once("\n\n").unwrap_or((lead, ""));
             format!(
-                r#"<div class="crumb"><a href="index.html">{}</a> {} {group}</div><h1>{title}</h1>{}"#,
+                r#"<div class="crumb"><a href="index.html">{}</a> {} {group}</div><h1>{title}</h1>{}{}{}"#,
                 t("使用手册", "Manual"),
                 icon("right"),
-                md(lead)
+                md(intro),
+                illustration("chapter-art", &format!("ch-{slug}")),
+                md(figures)
             )
         };
         let search_label = t("搜索手册", "Search manual");
@@ -363,6 +387,10 @@ fn build(out: &Path, next: bool, en: bool) {
             ("top", t("回到顶部", "Back to top")),
             ("source", t("阅读 Markdown", "View Markdown")),
             ("close", t("关闭", "Close")),
+            ("theme", t("切换外观", "Change theme")),
+            ("auto", t("跟随系统", "Use system setting")),
+            ("light", t("浅色模式", "Light mode")),
+            ("dark", t("黑色模式", "Dark mode")),
             ("menu", t("导航", "Navigation")),
             ("repo", t("项目仓库", "Repository")),
             ("filter", t("按操作或按键筛选", "Filter actions or keys")),

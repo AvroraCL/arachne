@@ -1,0 +1,8 @@
+
+@media (prefers-color-scheme: dark) {
+  rect[fill="#FFFFFF"] { fill: #1b1c21 }
+  rect[fill="#F1F5F9"], rect[fill="#E2E8F0"], rect[fill="#CBD5E1"] { fill: #353944 }
+  rect[fill="#1E293B"] { fill: #8690a6 }
+  text[fill="#000000"], text[fill="#334155"] { fill: #f6f6f4 }
+  text[fill="#475569"], text[fill="#525252"], text[fill="#64748B"] { fill: #c4c8d6 }
+}

@@ -4,21 +4,50 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{title}} · Arachne {{version}}</title>
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
+<script>
+// Resolve before the stylesheet to avoid a flash and fetching both plates.
+const themeKey = 'arachne.manual.theme';
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(mode) {
+  const dark = mode === 'dark' || (mode === 'auto' && systemDark.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+}
+let preference = 'auto';
+try {
+  const saved = localStorage.getItem(themeKey);
+  if (saved === 'light' || saved === 'dark') preference = saved;
+} catch {}
+applyTheme(preference);
+</script>
 <link rel="icon" href="assets/arachne-menubar.svg">
 <link rel="stylesheet" href="assets/style.css?v={{style_version}}">
+<style>
+/* Resolve the plates relative to this page, also under en/ and next/. */
+.art{background-image:var(--day)}
+[data-theme=dark] .art{background-image:var(--night)}
+</style>
 <script defer src="assets/site.js?v={{script_version}}"></script>
 </head>
 <body class="{{slug}}" id="top">
 <header>
  <div class="bar">
   <button class="mobile" aria-label="{{menu}}" aria-expanded="false" aria-controls="menu"><svg class="icon"><use href="assets/icons.svg#menu"/></svg></button>
-  <a class="identity" href="index.html"><span class="brand-mark" aria-hidden="true"></span>Arachne<span class="brand-name">{{manual}}</span></a>
+  <a class="identity" aria-label="Arachne {{manual}}" href="index.html"><span class="brand-mark" aria-hidden="true"></span><span class="wordmark">Arachne</span><span class="brand-name">{{manual}}</span></a>
   <details><summary>{{version}}<svg class="icon"><use href="assets/icons.svg#down"/></svg></summary>
     <div class="versions"><a href="{{stable}}">{{release}}</a><a href="{{next}}">{{dev}}</a></div>
   </details>
   <button class="search" aria-label="{{search}}"><svg class="icon"><use href="assets/icons.svg#search"/></svg><span>{{search}}</span><kbd>Ctrl K</kbd></button>
   <a class="language" href="{{switch}}" aria-label="{{other}}" hreflang="{{alternate}}" lang="{{alternate}}"><svg class="icon"><use href="assets/icons.svg#globe"/></svg><span>{{other}}</span><span class="abbr">{{abbr}}</span></a>
+  <label class="theme" title="{{theme}}">
+   <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
+   <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
+   <select aria-label="{{theme}}">
+    <option value="auto">{{auto}}</option>
+    <option value="light">{{light}}</option>
+    <option value="dark">{{dark}}</option>
+   </select>
+  </label>
   <a class="repo" aria-label="GitHub" href="https://github.com/AvroraCL/arachne"><svg class="icon"><use href="assets/icons.svg#github"/></svg></a>
  </div>
 </header>

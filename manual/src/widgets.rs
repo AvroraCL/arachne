@@ -1,4 +1,4 @@
-use super::{icon, STABLE};
+use super::{icon, illustration, STABLE};
 pub fn widgets(en: bool) -> Vec<(&'static str, String)> {
     let t = |a: &'static str, b: &'static str| if en { b } else { a };
     let mut start = String::from("<div class=tiles>");
@@ -29,7 +29,8 @@ pub fn widgets(en: bool) -> Vec<(&'static str, String)> {
         ),
     ] {
         start += &format!(
-            r#"<a href="{id}.html"><div class="plate"><img src="assets/print-{art}.webp" width="960" height="432" alt=""></div>{}<b>{}</b><small>{}</small></a>"#,
+            r#"<a href="{id}.html"><div class="plate">{}</div>{}<b>{}</b><small>{}</small></a>"#,
+            illustration("thumbnail", &format!("print-{art}")),
             icon("diagonal"),
             t(z, e),
             t(zh, eng)

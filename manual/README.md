@@ -18,11 +18,19 @@ python3 -m http.server 8784 --bind 127.0.0.1 --directory public
 - `zh/teaching.md` 与 `en/teaching.md` 供智能体直接阅读。两版的 `teaching.json` 和 `arachne ui guide --json` 由同一份 Rust 代码生成，首个 JSON 代码块会成为可下载的 `demo.json`。修改时请用 M-01 副本执行该示例，并重新构建 CLI。
 - `screens/` 原图来自仓库示例 M-01 和 R17 的工作台截图。R17 两张图使用同一机位和不同面漆颜色。
 
-## 首页插画
+## 手册插画与外观
 
 `static/print-*.webp` 来自阿拉克涅 0.4.0 绘制工作区导出的四张分层作品。封面《流釉》取材于项目海报《釉彩》，《分光》用渐变与剪贴图层表现材质。《门廊》和《牵引》分别拼贴了皮拉内西的[《吊桥》](https://commons.wikimedia.org/wiki/File:Giovanni_Battista_Piranesi_-_Le_Carceri_d%27Invenzione_-_Second_Edition_-_1761_-_07_-_The_Drawbridge.jpg)和安东尼奥·坦佩斯塔的[阿拉克涅神话版画](https://commons.wikimedia.org/wiki/File:Minerva_verandert_Arachne_in_een_spin,_RP-P-OB-37.828.jpg)。
 
 更新插画时，封面保留左侧约 43% 给标题，手机端会从右侧取景。三个入口图使用 960 × 432 像素，主体须避开两侧的裁切区域。
+
+各章题图由阿拉克涅绘制工作区分层制作。按页面文件名导出浅色版 `static/ch-<章节名>.webp` 和黑色版 `static/night-ch-<章节名>.webp`，两版均为 1440 × 444。首页的黑色版使用 `night-print-` 前缀。网页只请求当前外观的插画，不对教程中的工程截图和渲染结果调色。页顶的太阳或月亮图标可选择跟随系统、浅色模式或黑色模式。
+
+题图沿用项目中的工程渲染，以及以下历史素材。
+
+- 安装与首次启动使用皮拉内西的[《罗马景观》斗兽场版画](https://commons.wikimedia.org/wiki/File:Giovanni_Battista_Piranesi_-_Views_of_Rome-_The_Colosseum_-_1922.225_-_Cleveland_Museum_of_Art.jpg)。
+- 材质与图层使用 [1920 年棉纺织纪录片](<https://commons.wikimedia.org/wiki/File:Filature_et_Tissage_du_coton_(1920).webm>)的织机画面，剪辑章使用迈布里奇的[奔马连续摄影](https://commons.wikimedia.org/wiki/File:Muybridge_race_horse_animated.gif)。
+- 首次 AI 协作使用委拉斯开兹的[《纺织女》](<https://commons.wikimedia.org/wiki/File:Vel%C3%A1zquez_-_La_F%C3%A1bula_de_Aracne_o_Las_Hilanderas_(Museo_del_Prado,_1657-58).jpg>)，教学模式使用上文坦佩斯塔版画的全幅构图。
 
 ## 自动发布
 

@@ -101,15 +101,20 @@ try{
      assert.equal(label.trim(),p.includes('en/')?(width<=690?'中文':'简体中文'):(width<=690?'EN':'English'));
      if(await el('.hero').count()){
        const covers=await el('main').evaluate(async main=>{
-         const artwork=[...main.querySelectorAll('img.cover,.plate img')];
-         await Promise.all(artwork.map(img=>img.decode()));
+         const artwork=[...main.querySelectorAll('.art')];
+         const sources=artwork.map(node=>getComputedStyle(node).backgroundImage);
+         await Promise.all(sources.map(src=>{
+           const image=new Image();
+           image.src=src.match(/^url\("(.+)"\)$/)[1];
+           return image.decode();
+         }));
          // Check rendered glyphs, since the heading block includes whitespace.
          const range=document.createRange();
          range.selectNodeContents(main.querySelector('h1'));
          const title=range.getBoundingClientRect();
          const cover=main.querySelector('.cover').getBoundingClientRect();
          // The left 42.5% is reserved for copy. Narrow layouts stack the title below.
-         return {count:new Set(artwork.map(img=>img.src)).size,
+         return {count:new Set(sources).size,
            clear:title.right<=cover.left+cover.width*.425 || title.top>=cover.bottom};
        });
        assert.deepEqual(covers,{count:4,clear:true},width+' '+p);
@@ -146,6 +151,40 @@ try{
  await el('.mobile').click();
  await el('nav a[href="r17.html"]').click();
  await page.waitForURL(/r17.html/);
+ // System changes, manual override, language/version changes and storage.
+ const scheme=()=>el('html').getAttribute('data-theme');
+ const setTheme=mode=>el('.theme select').selectOption(mode);
+ const art=()=>el('.chapter-art').evaluate(e=>getComputedStyle(e).backgroundImage);
+ await page.emulateMedia({colorScheme:'dark'});
+ await el('html[data-theme=dark]').waitFor();
+ assert.match(await art(),/night-ch-r17.webp/);
+ await page.goto(base+'next/en/cad.html');
+ await snap('dark-mobile');
+ await setTheme('light');
+ assert.equal(await scheme(),'light');
+ assert.doesNotMatch(await art(),/night-ch-/);
+ await page.goto(base+'uv.html');
+ assert.equal(await scheme(),'light');
+ await page.setViewportSize({width:1440,height:918});
+ await snap('chapter');
+ await setTheme('dark');
+ await page.emulateMedia({colorScheme:'light'});
+ await page.reload();
+ assert.equal(await scheme(),'dark');
+ await snap('chapter-dark');
+ await page.goto(base+'s09.html');
+ await el('main img[src*="efficiency"]').scrollIntoViewIfNeeded();
+ assert.ok(await el('.chapter-art').evaluate(node=>node.previousElementSibling.matches('h1+p')));
+ await snap('chart');
+ await page.goto(base);
+ await snap('dark');
+ await el('.search').click();
+ await el('#finder input').fill('材质');
+ await el('.results a').first().waitFor();
+ await snap('dark-search');
+ await page.keyboard.press('Escape');
+ await setTheme('auto');
+ assert.equal(await scheme(),'light');
  assert.deepEqual(errors,[]);
  console.log('PASS navigation, search, versions, shortcuts, zoom, comparison, bilingual CLI and mobile widths');
 }finally{await browser.close()}

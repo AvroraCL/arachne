@@ -29,6 +29,12 @@ class Page(HTMLParser):
         for key, value in attrs:
             if key in ("href", "src", "data-frame"):
                 links.append((page, value))
+            if key == "style" and "--day:" in value:
+                day, night = re.findall(r"url\(([^)]+)\)", value)
+                assert Path(night).name == "night-" + Path(day).name, page
+                if page.stem != "index":
+                    assert Path(day).name == f"ch-{page.stem}.webp", page
+                links.extend([(page, day), (page, night)])
             if key == "id":
                 assert value not in pages[page], (page, value)
                 pages[page].add(value)
@@ -84,7 +90,9 @@ for folder in [root, root/"en", root/"next", root/"next/en"]:
     assert {"glb", "uiStatus"} <= {op["id"] for op in commands}
     for page in folder.glob("*.html"):
         lang = "zh-CN" if folder.name == "en" else "en"
-        assert f'hreflang="{lang}"' in page.read_text(), page
+        html = page.read_text()
+        assert f'hreflang="{lang}"' in html, page
+        assert html.count("--day:url(") == (4 if page.stem == "index" else 1), page
 
 assert {p.name for p in Path("zh").glob("*.md")} == {p.name for p in Path("en").glob("*.md")}
 assert sha256((root/"assets/M-01.arcd").read_bytes()).hexdigest() == (
