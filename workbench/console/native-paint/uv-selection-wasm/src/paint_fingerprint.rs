@@ -7,6 +7,7 @@ use serde_json::{json, value::RawValue, Value};
 use sha2::{Digest, Sha256};
 
 const BAKE_EXCLUDED: &[&str] = &[
+    "drawingPalette",
     "objectNames",
     "objectShading",
     "sceneCollections",

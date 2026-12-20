@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {drawingPanelPlan,navigatorPolygon} from '../public/uv-selection-geometry.mjs';
+import {drawingPanelPlan,navigatorPolygon,processPaintFingerprint} from '../public/uv-selection-geometry.mjs';
 import {writePickerWheel} from '../public/image-display-rgb.mjs';
 
 test('palette validates and preserves the first occurrence',()=>{
   const check=colors=>drawingPanelPlan({action:'palette',colors}).colors;
   assert.deepEqual(check(['#FFcc00','#000000','#ffcc00']),['#ffcc00','#000000']);
   for(const invalid of [null,['green'],['#zzzzzz'],[123]])assert.throws(()=>check(invalid));
+});
+
+test('project colors do not invalidate the material bake',()=>{
+  const bake=paint=>processPaintFingerprint({kind:'bake',worker:'test',binding:'mesh',paint});
+  assert.equal(bake({layers:[]}),bake({layers:[],drawingPalette:['#eecc22']}));
+  assert.notEqual(bake({layers:[]}),bake({layers:[{opacity:.5}]}));
 });
 
 test('wheel has a neutral center, red on the right and transparent corners',()=>{

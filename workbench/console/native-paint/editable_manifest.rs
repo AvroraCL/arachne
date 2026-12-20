@@ -42,6 +42,7 @@ pub(crate) const PAINT_FIELDS: &[&str] = &[
     "textFonts",
     "materials",
     "brushes",
+    "drawingPalette",
     "materialGraph",
     "surfaceBindings",
     "uvTransfers",

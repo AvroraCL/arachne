@@ -558,7 +558,11 @@ pub(super) fn describe(
     if changed(&a, &b, "materialGraph") {
         labels.push(graph_change(&a, &b)?.into());
     }
-    for (key, label) in [("materials", "材质库编辑"), ("brushes", "笔刷库编辑")] {
+    for (key, label) in [
+        ("materials", "材质库编辑"),
+        ("brushes", "笔刷库编辑"),
+        ("drawingPalette", "工程配色"),
+    ] {
         if changed(&a, &b, key) {
             labels.push(label.into());
         }

@@ -49,7 +49,7 @@ export function drawingColors({dock,el,button,project,read,apply,run,signal}){
   let personal=personalColors(),shared=false,busy=false,colors=[],hsv,painted,chipKey,active;
   const local=button('个人色板',()=>{shared=false;sync();});
   const saved=button('工程配色',()=>{shared=true;sync();});
-  saved.title='随工程保存，可撤销';local.title='保存在本机，跨工程使用';
+  saved.title='随工程保存，可撤销。含工程配色的文件需用支持此功能的版本打开';local.title='保存在本机，跨工程使用';
   const plus=button('＋',()=>edit(true),'收藏前景色'),minus=button('−',()=>edit(false),'移除当前配色');
   controls.append(local,saved,plus,minus);panel.append(wheel,bar,controls,chips);
   function edit(add){
