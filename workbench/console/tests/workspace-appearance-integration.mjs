@@ -90,8 +90,10 @@ async function verify(){
   const copyTest=process.argv.includes('--material-copy-m01');
   const workflow=process.argv.includes('--drawing-workflow-m01');
   const drawingTabs=process.argv.includes('--drawing-tabs-m01');
-  if(drawingTabs||workflow||copyTest||process.argv.includes('--property-rails-m01')){
-    const check=drawingTabs?(await import('./drawing-tabs-m01.mjs')).checkDrawingTabs:
+  const drawingToolbar=process.argv.includes('--drawing-toolbar-m01');
+  if(drawingToolbar||drawingTabs||workflow||copyTest||process.argv.includes('--property-rails-m01')){
+    const check=drawingToolbar?(await import('./drawing-toolbar-m01.mjs')).checkDrawingToolbar:
+      drawingTabs?(await import('./drawing-tabs-m01.mjs')).checkDrawingTabs:
       workflow?(await import('./drawing-workflow-m01.mjs')).checkDrawingWorkflow:copyTest?(await import('./material-copy-m01.mjs')).checkMaterialCopy:
       (await import('./property-rails-m01.mjs')).checkPropertyRails;
     browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});

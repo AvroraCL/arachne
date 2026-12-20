@@ -1,4 +1,4 @@
-import {groupDrawingTools} from './image-tool-groups.mjs';
+import {installDrawingToolbar} from './drawing-toolbar.mjs';
 import {layerColors,layerDisplay} from './image-layer-display.mjs';
 import {layerRail} from './property-rail.mjs';
 import {brushPalette} from './brush-palette.mjs';
@@ -1261,20 +1261,16 @@ export function createDocumentEditor(ctx,bridge){
     return control;
   }
   const spotButton=repairTool('污点修复画笔','spot','drawSpotRepair'),healButton=repairTool('修复画笔','heal','healBrush');
-  for(const [name,tools] of [
-    ['移动与选区',[moveButton,elements['uv-select-tool'],elements['uv-ellipse-tool'],elements['uv-lasso-tool'],
-      elements['uv-polygon-tool'],elements['uv-wand-tool'],elements['uv-color-range-tool'],edgeButton]],
-    ['绘制与修复',[elements['surface-paint'],elements['uv-eraser-tool'],cloneButton,spotButton,healButton]],
-    ['变换',[elements['uv-transform-tool'],warpButton]],
-    ['填充与取样',[gradientButton,bucketButton,elements['surface-sample']]],
-    ['路径、文字与形状',[penButton,textTool,shapeButton]],
-    ['画布导航',[elements['surface-orbit'],rotateView]]
-  ]){
-    const group=el('div','document-tool-group');
-    group.setAttribute('role','group');group.setAttribute('aria-label',name);
-    group.append(...tools);toolList.append(group);
-  }
-  groupDrawingTools({
+  installDrawingToolbar(rail,toolList,[
+    ['移动与选区',{move:moveButton,rect:elements['uv-select-tool'],ellipse:elements['uv-ellipse-tool'],
+      lasso:elements['uv-lasso-tool'],polygon:elements['uv-polygon-tool'],wand:elements['uv-wand-tool'],
+      colorRange:elements['uv-color-range-tool'],refineEdge:edgeButton}],
+    ['绘制与修复',{brush:elements['surface-paint'],eraser:elements['uv-eraser-tool'],clone:cloneButton,spot:spotButton,heal:healButton}],
+    ['变换',{transform:elements['uv-transform-tool'],warp:warpButton}],
+    ['填充与取样',{gradient:gradientButton,bucket:bucketButton,sample:elements['surface-sample']}],
+    ['路径、文字与形状',{pen:penButton,text:textTool,shape:shapeButton}],
+    ['画布导航',{hand:elements['surface-orbit'],rotate:rotateView}]
+  ],{
     marquee:[[elements['uv-select-tool'],'marquee'],[elements['uv-ellipse-tool'],'ellipseMarquee']],
     lasso:[[elements['uv-lasso-tool'],'drawLasso'],[elements['uv-polygon-tool'],'polygonLasso']],
     sample:[[elements['uv-wand-tool'],'wand'],[elements['uv-color-range-tool'],'drawColorRange']],
