@@ -107,6 +107,25 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
     faceOrientation=value;if(value)overlays=true;update();
   });
   faceRow.title='实体或材质预览中，蓝色为正面，红色为背面';
+  const overlapBox=el('div','viewport-overlap'),overlapStatus=el('output','');
+  const overlapLegend=el('div','viewport-overlap-legend');
+  let markOverlap=false,reduceFlicker=false;
+  function overlapToggle(key,label,explain){
+    const row=check(overlapBox,label,false,value=>{
+      if(key==='mark')markOverlap=value;else reduceFlicker=value;
+      if(value)overlays=true;
+      update();
+    });
+    row.title=explain;
+    return row.querySelector('input');
+  }
+  const mark=overlapToggle('mark','高亮重叠面','检测可见网格，标出共面和近共面的相交区域。不会修改 UV');
+  const reduce=overlapToggle('reduce','抑制重叠闪烁','只调整同向不透明面的视口深度偏移，不改变模型或导出');
+  overlapLegend.innerHTML='<span>共面</span><span>近共面 ≤ 0.1 mm</span>';
+  overlapStatus.setAttribute('aria-live','polite');
+  overlapBox.append(overlapLegend,overlapStatus);
+  overlayMenu.content.append(overlapBox);
+  view.addEventListener('viewport-overlap',event=>{overlapStatus.textContent=event.detail;},{signal});
 
   function toggleXray(){if(mode==='wire')wireXray=!wireXray;else xray=!xray;update();}
   const xrayButton=toggle('透视（X-Ray）',icons.xray,toggleXray);
@@ -212,6 +231,13 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
     creaseRow.hidden=mode!=='wire';
     faceRow.hidden=!isModeling();
     faceRow.querySelector('input').disabled=!['solid','material'].includes(mode);
+    overlapBox.hidden=!isModeling();
+    const supported=isModeling()&&['solid','material'].includes(mode)&&!through&&!channel;
+    mark.disabled=reduce.disabled=!supported;
+    overlapLegend.hidden=!markOverlap||!supported||!overlays;
+    overlapStatus.hidden=!supported||!overlays||!(markOverlap||reduceFlicker);
+    overlapBox.title=supported?'':'请使用实体或材质预览，并关闭透视（X-Ray）和单通道显示';
+    viewport.setOverlap(supported&&overlays&&markOverlap,supported&&overlays&&reduceFlicker);
     pressed(gizmoButton,gizmos);pressed(overlayButton,overlays);pressed(xrayButton,through);
     xrayButton.disabled=!canXray;
     for(const [value,button] of buttons)pressed(button,mode===value);

@@ -3261,6 +3261,21 @@ export function viewportEdges(index,vertices,faces=null){
   return vertices<=65535?new Uint16Array(data):data.slice();
 }
 
+// Packed world-space triangles in metres. Each result is two source triangle
+// indices, maximum separation, normal dot product, vertex count and clipped XYZ.
+export function viewportOverlaps(xyz){
+  if(!xyz.length)return new Float64Array();
+  if(xyz.length%9)throw Error('三角面数据无效');
+  const limit=Math.min(1024*1024,Math.max(4096,xyz.length*2));
+  const ptr=coordinates(xyz.length+limit).byteOffset;
+  new Float64Array(kernel.memory.buffer,ptr,xyz.length).set(xyz);
+  const out=ptr+8*xyz.length;
+  const n=kernel.viewport_overlaps(ptr,xyz.length/9,out,limit);
+  if(n===-2)throw Error('模型存在无效坐标');
+  if(n<0||n>limit)throw Error('交叠过密，请隐藏部分物体后重试');
+  return new Float64Array(kernel.memory.buffer,out,n).slice();
+}
+
 export function viewportLod(xyz,index,bounds=null,copies=1){
   if(!xyz.length||!index.length||xyz.length%3||index.length%3)return null;
   const withBounds=bounds?.length===6&&kernel.viewport_lod_bounds;

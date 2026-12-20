@@ -590,6 +590,10 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .viewport-display-check{cursor:pointer}
 .viewport-display-check[hidden]{display:none}
 .viewport-display-check:hover{background:#363636;border-radius:3px}
+.viewport-overlap{border-top:1px solid #ffffff10;padding-top:3px;margin-top:2px}
+.viewport-overlap output:not([hidden]),.viewport-overlap-legend:not([hidden]){display:flex;gap:12px;padding:3px 6px;font-size:12px;color:#bcbcbc;font-variant-numeric:tabular-nums}
+.viewport-overlap-legend span:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:4px;background:#ff394e}
+.viewport-overlap-legend span+span:before{background:#ffbd37}
 .viewport-display-field{justify-content:space-between}
 .viewport-display-field>span{display:flex;align-items:center;gap:5px;width:56%}
 .viewport-display-field>.custom-select{width:56%;--select-height:24px}

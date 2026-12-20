@@ -23,6 +23,7 @@ import {applyModelState} from './paint-model-state.mjs';
 import {createNavigation} from './model-navigation.mjs';
 import {viewportClock} from './viewport-clock.mjs';
 import {createMeshShading} from './mesh-shading.mjs';
+import {createViewportOverlap} from './viewport-overlap.mjs';
 import {glassSurfaces} from './material-graph.mjs';
 import {createViewportBounds,updateModelWorldBounds} from './model-edit-steps.mjs';
 import {fitModelBoundsGeometry} from './uv-selection-geometry.mjs';
@@ -267,6 +268,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     return true;
   }
   const shading=createMeshShading(),navigation=createNavigation(()=>scheduleFrame(false));
+  const overlap=createViewportOverlap(()=>scheduleFrame(false),detail=>host.dispatchEvent(new CustomEvent('viewport-overlap',{detail})));
   let pose=null,animationPaint=null,savedPaint=null;
   let tools3D,sequenceActive=false,playingMotion=false,renderOptions,priorCamera;
   function animationTools(spec){
@@ -419,7 +421,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   function renderObserved(scanScene=true,interactive=false){
     const draw=previewModel?.userData.drawModifiers;
     const render=()=>renderGeometry(scanScene,interactive);
-    const frame=interactive&&previewModel?.userData.navigateSurface&&!sequenceActive&&!pose?.length&&
+    const frame=interactive&&!overlap.active&&previewModel?.userData.navigateSurface&&!sequenceActive&&!pose?.length&&
       !pathTracer?.enabled()&&!vertexOverlay&&displayMode!=='wire'&&(displayMode||!wireframe)
       ?()=>navigation.draw(previewModel,render):render;
     return draw&&!sequenceActive?draw(frame):frame();
@@ -442,6 +444,11 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         if(interactive&&displayMode==='mipmap'&&mipPreview.active&&!sequenceActive&&!unlit){
           mipPreview.draw(root,()=>renderer.render(scene,camera));
           drawOutline();return;
+        }
+        // Only the interactive viewport sees the diagnostic meshes and depth bias.
+        if(interactive&&overlap.active&&!sequenceActive&&!playingMotion&&!pathTracer?.enabled()&&!unlit&&!xray&&
+          (displayMode==='solid'||displayMode==='material')){
+          return overlap.draw(root,scene,()=>renderShadedScene(scanScene));
         }
         return renderShadedScene(scanScene);
       });
@@ -795,6 +802,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
   }
   function disposeModel() {
+    overlap.clear();
     mipPreview.clear();
     host.dispatchEvent(new Event('viewport-mip-clear'));
     navigation.dispose();
@@ -1901,6 +1909,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       }
     },item,shape,settings),
     hullObjects:()=>hullObjects(previewModel||model),
+    setOverlap:overlap.set,
     animationMaterials:()=>Array.from(materials.keys()),animationSettings:()=>({manualClip,displaySettings,restrictions:renderOptions?.restrictions}),animationTools,animationFrame,flushPlayback,beginAnimationExport,setAnimationPaint,readViewSettings,setViewSetting,setTextureView,meshName,materialUsers:()=>materialUsers,observeMaterialFrame,setDisplayColorPreference(value){displayColorPreference=value;colorWatcher?.setPreference(value);},showChannelPreview,beginSourcePreview,inspectionChannels,pickedSurface,sourceMaterial,pickSceneHelper,hoverSceneHelper,syncSceneHelpers,isElementGizmoBusy:()=>!!(tools3D?.busy()||elementGizmo?.isDragging()||elementGizmo?.isHovered()),setFov,readCamera:()=>camera&&cameraState(),
     dispose(){
       if(disposed)return;

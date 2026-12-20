@@ -132,6 +132,7 @@ mod model_normals;
 mod edit_buffers;
 mod viewport_cadence;
 mod viewport_mesh;
+mod viewport_overlap;
 mod seam_topology;
 mod skin_pose;
 mod skin_weights;
