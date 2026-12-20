@@ -146,36 +146,7 @@ pub(crate) fn write_png(input: &DocumentInput, wide: bool, out: impl Write) -> R
             raw,
             OutputFrame::Canvas,
             |px, side, frame, _| {
-                let mut row = vec![0; w * bpp];
-                let [l, t] = frame.origin;
-                let [a, b, c, d] = frame.region;
-                for j in 0..h {
-                    let sy = ((j as f32 + 0.5) * (d - b) / h as f32 + b - 0.5)
-                        .clamp(0., (frame.shape[1] - 1) as f32);
-                    let i0 = side - 1 - t - sy as usize;
-                    let i1 = if sy as usize + 1 < frame.shape[1] {
-                        i0 - 1
-                    } else {
-                        i0
-                    };
-                    for (i, out) in row.chunks_exact_mut(bpp).enumerate() {
-                        let sx = ((i as f32 + 0.5) * (c - a) / w as f32 + a - 0.5)
-                            .clamp(0., (frame.shape[0] - 1) as f32);
-                        let x0 = sx as usize;
-                        let x1 = (x0 + 1).min(frame.shape[0] - 1);
-                        let sample = |r: usize, k: usize| {
-                            px[r * side + l + x0][k] * (1. - sx.fract())
-                                + px[r * side + l + x1][k] * sx.fract()
-                        };
-                        encoder.store(
-                            std::array::from_fn(|k| {
-                                sample(i0, k) * (1. - sy.fract()) + sample(i1, k) * sy.fract()
-                            }),
-                            out,
-                        );
-                    }
-                    stream.write_all(&row)?;
-                }
+                encode_region(px, side, frame, [0, 0, w, h], &encoder, bpp, &mut stream)?;
                 Ok(())
             },
         )?;
@@ -183,4 +154,77 @@ pub(crate) fn write_png(input: &DocumentInput, wide: bool, out: impl Write) -> R
     stream.finish()?;
     writer.finish()?;
     Ok(true)
+}
+
+// The eyedropper and PNG export must use the same reconstruction filter for
+// fractional frames. Only encode the requested rows and columns.
+fn encode_region(
+    px: &[Pixel],
+    side: usize,
+    frame: &PreviewFrame,
+    [x, y, width, height]: [usize; 4],
+    encoder: &Encoder,
+    bpp: usize,
+    mut stream: impl Write,
+) -> Result<()> {
+    let mut row = vec![0; width * bpp];
+    let [w, h] = frame.target;
+    let [l, t] = frame.origin;
+    let [a, b, c, d] = frame.region;
+    for j in y..y + height {
+        let sy = ((j as f32 + 0.5) * (d - b) / h as f32 + b - 0.5)
+            .clamp(0., (frame.shape[1] - 1) as f32);
+        let i0 = side - 1 - t - sy as usize;
+        let i1 = if sy as usize + 1 < frame.shape[1] {
+            i0 - 1
+        } else {
+            i0
+        };
+        for (i, out) in row.chunks_exact_mut(bpp).enumerate() {
+            let i = i + x;
+            let sx = ((i as f32 + 0.5) * (c - a) / w as f32 + a - 0.5)
+                .clamp(0., (frame.shape[0] - 1) as f32);
+            let x0 = sx as usize;
+            let x1 = (x0 + 1).min(frame.shape[0] - 1);
+            let sample = |r: usize, k: usize| {
+                px[r * side + l + x0][k] * (1. - sx.fract()) + px[r * side + l + x1][k] * sx.fract()
+            };
+            encoder.store(
+                std::array::from_fn(|k| {
+                    sample(i0, k) * (1. - sy.fract()) + sample(i1, k) * sy.fract()
+                }),
+                out,
+            );
+        }
+        stream.write_all(&row)?;
+    }
+
+    Ok(())
+}
+
+// Explicit samples only. Zoom previews must never trigger a full composition.
+pub(crate) fn sample(input: &DocumentInput, region: [usize; 4], mut out: impl Write) -> Result<()> {
+    render_document(
+        &input.image_document_id,
+        &input.embedded_documents,
+        &input.assets,
+        OutputFrame::Canvas,
+        |pixels, side, frame, space| {
+            let [x, y, w, h] = region;
+            if !(1..=101).contains(&w)
+                || !(1..=101).contains(&h)
+                || x.saturating_add(w) > frame.target[0]
+                || y.saturating_add(h) > frame.target[1]
+            {
+                return Err("原生取样范围无效".into());
+            }
+            let encoder = Encoder {
+                transfer: WorkingTransfer::new(space),
+                gray: false,
+                wide: false,
+            };
+            out.write_all(b"N")?;
+            encode_region(pixels, side, frame, region, &encoder, 4, &mut out)
+        },
+    )
 }

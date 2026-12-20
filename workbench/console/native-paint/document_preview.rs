@@ -45,6 +45,8 @@ struct Request {
     #[serde(default)]
     image_thumbnail: bool,
     image_native_region: Option<[usize; 4]>,
+    #[serde(default)]
+    image_exact_sample: bool,
     image_window: Option<ImageWindow>,
     #[serde(default)]
     image_window_only: bool,
@@ -222,6 +224,16 @@ fn render(mut request: Request, mut output: impl Write) -> Result<()> {
     let drawing = &mut request.document;
     drawing.merge_documents();
     if let Some(region) = request.image_native_region {
+        if request.image_exact_sample && request.image_inspect_mask.is_none()
+            && region[2] <= 101 && region[3] <= 101
+        {
+            let mut tile = Vec::new();
+            crate::document_raster::render_native_region(drawing, region, None, &mut tile)?;
+            if tile.is_empty() {
+                return crate::document_raster::precision::sample(drawing, region, output);
+            }
+            return Ok(output.write_all(&tile)?);
+        }
         return crate::document_raster::render_native_region(
             drawing, region, request.image_inspect_mask.as_deref(), output,
         );

@@ -220,3 +220,19 @@ test('dropper fetches exact 8K edge pixels for each scope without resizing the d
   pixels.set([0,0,0,255],5100*4);
   assert.equal(sampleImagePixel(pixels,[101,101],[0,0,1,1],.5,.5,50),'#ffffff');
 });
+
+test('8K half-pixel brush makes a continuous hairline and stays sampleable after a transform',()=>{
+  const paint={layers:[],assets:{}},doc={paint,revision:1};
+  const edit=op=>imageDocumentOperation(paint,{op:'image',documentId:'art',...op});
+  edit({action:'create',patch:{width:8192,height:32}});
+  edit({action:'addLayer',kind:'pixel',layerId:'ink'});
+  edit({action:'stroke',target:'pixels',layerId:'ink',stroke:{uv:true,stamps:[[.5,.5],[.5+20/8192,.5]],radius:.5/8192,
+    opacity:1,hardness:1,flow:1,spacing:.18,color:'#ff0000',erase:false}});
+  const read=(x,exactSample)=>execFileSync(paintToolsExecutable(),['image-preview'],{input:JSON.stringify(
+    imageNativeRegionInput(doc,{revision:1,documentId:'art',sampleScope:'merged',nativeRegion:[x,16,20,1],exactSample}))});
+  const expected=Buffer.from('4e'+'ff0000ff'.repeat(20),'hex');
+  assert.deepEqual(read(4096,true),expected);
+  edit({action:'transform',layerId:'ink',transform:{rect:[0,0,1,1],offset:[4/8192,0],scale:[1,1],angle:0,interpolation:'nearest'}});
+  assert.equal(read(4100,false).length,0);
+  assert.deepEqual(read(4100,true),expected);
+});

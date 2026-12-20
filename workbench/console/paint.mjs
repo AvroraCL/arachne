@@ -1101,18 +1101,19 @@ function sampleInput(doc,documentId,image,scope,layerId){
   return assembleImageInput(doc,documentId,image,plan,image.layers);
 }
 
-export function imageNativeRegionInput(doc,{revision,documentId,nativeRegion,inspectMask,isolatedImageLayer,sampleScope,sampleLayer}){
+export function imageNativeRegionInput(doc,{revision,documentId,nativeRegion,exactSample,inspectMask,isolatedImageLayer,sampleScope,sampleLayer}){
   const image=imageSourceDocument(doc,documentId);
   if(!Array.isArray(nativeRegion)||nativeRegion.length!==4||!nativeRegion.every(Number.isSafeInteger))
     throw Error('原生预览范围无效');
   const [x,y,w,h]=nativeRegion;
   if(x<0||y<0||w<1||h<1||w>1536||h>1536||x+w>image.width||y+h>image.height)
     throw Error('原生预览范围无效');
+  const sample=exactSample===true&&w<=101&&h<=101&&!inspectMask?{imageExactSample:true}:{};
   if(sampleScope){
     if(doc.revision!==revision)throw revisionError(doc);
-    return {...sampleInput(doc,documentId,image,sampleScope,sampleLayer),imageNativeRegion:nativeRegion};
+    return {...sampleInput(doc,documentId,image,sampleScope,sampleLayer),...sample,imageNativeRegion:nativeRegion};
   }
-  return {...imageDocumentInput(doc,{revision,documentId,resolution:256,inspectMask,isolatedImageLayer}),imageNativeRegion:nativeRegion};
+  return {...imageDocumentInput(doc,{revision,documentId,resolution:256,inspectMask,isolatedImageLayer}),...sample,imageNativeRegion:nativeRegion};
 }
 
 export function imageDocumentInput(doc,{revision,documentId,sampleScope,sampleLayer,operation,operations,inspectMask,isolatedImageLayer,beforeImageLayer,window,windowOnly=false,movePlane,brushTile,opacityLayer,documentView=false,resolution=256,histogram=false,hueSample}){

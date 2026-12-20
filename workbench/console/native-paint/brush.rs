@@ -78,7 +78,9 @@ impl Stroke {
         let diameter = 2.0 * self.radius;
         let nominal_pixels = diameter * 4096.0;
         let budget = (128_000_000.0 / (nominal_pixels * nominal_pixels)).clamp(256.0, 16000.0);
-        let minimum = (1.0 / 4096.0_f64).max(length / budget);
+        // Preserve the cadence of existing strokes. A new one-pixel 8K
+        // brush needs sub-grid spacing or it skips every other pixel.
+        let minimum = self.radius.min(1.0 / 4096.0).max(length / budget);
         let spacing = diameter * self.spacing;
         let step = |pressure: f64| {
             let size = if self.size_pressure() { pressure.max(0.05) } else { 1.0 };
@@ -277,7 +279,15 @@ fn rasterize(
 ) {
     if points.is_empty() { return; }
     if stroke.spacing != 0.0 {
-        stroke.for_each_dab(points, breaks, |dab| stamp::<true>(brush, weights, tip, texture, dab));
+        stroke.for_each_dab(points, breaks, |mut dab| {
+            if stroke.radius < 1.0 / 4096.0 && stroke.radius * brush.raster as f64 <= 0.5 {
+                let grid = brush.raster as f64;
+                // The second axis is already inverted in the rasterizer.
+                dab[0] = ((dab[0] * grid).floor().min(grid - 1.) + 0.5) / grid;
+                dab[1] = ((dab[1] * grid).ceil().max(1.) - 0.5) / grid;
+            }
+            stamp::<true>(brush, weights, tip, texture, dab);
+        });
     } else {
         stroke.for_each_dab(points, breaks, |dab| stamp::<false>(brush, weights, tip, texture, dab));
     }

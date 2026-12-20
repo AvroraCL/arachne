@@ -42,7 +42,7 @@ export function drawingSampler({canvas,stage,parameters,signal,choice,settings,c
     try{
       const response=await fetch('/api/projects/'+origin.id+'/paint/image-live',{method:'POST',signal:controller.signal,
         headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:origin.revision,documentId:origin.imageDocumentId,
-          ...layers,...(native?{nativeRegion:region}:{resolution:256,window:region,windowOnly:true})})});
+          ...layers,...(native?{nativeRegion:region,exactSample:true}:{resolution:256,window:region,windowOnly:true})})});
       if(!response.ok)throw Error((await response.json()).error);
       if(response.status===204)throw Error('原生像素暂不可用，请检查图层或稍后重试');
       if(response.headers.get(native?'X-Paint-Native-Region':'X-Paint-Window')!==region.join(','))throw Error('取样范围已变化');

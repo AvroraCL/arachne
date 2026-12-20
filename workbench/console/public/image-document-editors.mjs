@@ -762,7 +762,12 @@ export function createDocumentEditor(ctx,bridge){
   // Local tile/opacity previews composite all components. Let the native
   // document renderer handle isolated planes, including stroke previews.
   const isolated=image=>plane()!=='color'||image?.layers.some(item=>item.writeChannel);
-  const usesBrushTiles=()=>['paint','mask'].includes(mode)&&!isolated(currentDocument(project));
+  const usesBrushTiles=()=>{
+    if(!['paint','mask'].includes(mode)||symmetry.value!=='off')return false;
+    if(mode==='paint'&&!elements['brush-erase'].checked&&brushBlend.value!=='normal')return false;
+    const doc=currentDocument(project),radius=Number(elements['brush-uv-radius'].value)*brushGridScale(doc);
+    return radius>=1&&radius<=512&&!isolated(doc);
+  };
   const brushTiles=createBrushTiles(()=>{
     if(!usesBrushTiles())return null;
     const image=currentDocument(project),layer=currentLayer(project);

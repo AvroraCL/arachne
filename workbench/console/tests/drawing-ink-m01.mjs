@@ -64,7 +64,8 @@ export async function checkDrawingInk({browser,origin,api,id,evidence,data}){
     assert.equal(params.inkColor,await front.inputValue());
     assert.equal(params.brushBlend,'screen');
     console.log('PASS M-01 preset');
-    await cv.focus();await key('s');
+    await ed.getByRole('dialog',{name:'笔尖参数'}).waitFor({state:'hidden'});
+    await ctl('仿制图章').click();
     const altClick=async(x,y)=>{
       await page.keyboard.down('Alt');await page.mouse.click(...at(x,y));await page.keyboard.up('Alt');
       await ed.locator('.document-clone-source').waitFor({state:'visible'});
@@ -115,6 +116,25 @@ export async function checkDrawingInk({browser,origin,api,id,evidence,data}){
     const restored=await importProjectFile(archive,origin);
     const restoredDoc=await api('/api/projects/'+restored);
     assert.deepEqual(restoredDoc.paint.imageDocuments,(await api(route)).paint.imageDocuments);
+    const now=await api(route);
+    await api(route+'/paint/commands',{revision:now.revision,operations:[
+      op('resizeImage',{patch:{width:8192,height:8192}})
+    ]});
+    await page.reload();await cv.waitFor();
+    await page.locator('[data-flow="image.select.bottom"]').click();
+    await cv.focus();await key('i');
+    await choose('取样大小','101 × 101 平均');
+    const box=await cv.boundingBox();
+    for(const [source,color] of [['当前及下方（忽略调整层）','#000000'],['可见合成（忽略调整层）','#2277dd']]){
+      await choose('取样来源',source);
+      const reply=page.waitForResponse(r=>r.url().endsWith('/image-live')&&r.request().postData()?.includes('exactSample'));
+      await page.mouse.click(box.x+box.width*.5,box.y+box.height*.5);
+      const res=await reply;
+      assert.equal(res.status(),200);
+      assert.equal((await res.body()).length,101*101*4);
+      await waitFor(async()=>await front.inputValue()===color);
+    }
+    console.log('PASS M-01 8K 101x101 local sampling and scope selection');
     assert.deepEqual(errors,[]);
   }catch(err){
     console.error(errors,await ed.locator('.document-status-bar').innerText({timeout:500}).catch(()=>''));await shot('drawing-ink-error');throw err;
