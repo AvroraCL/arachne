@@ -69,7 +69,7 @@ dependencies = [
 
 [[package]]
 name = "arachne-cli"
-version = "0.3.4"
+version = "0.4.0"
 dependencies = [
  "arachne_paint",
  "arachne_project_transaction",
