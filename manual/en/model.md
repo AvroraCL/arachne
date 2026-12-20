@@ -113,7 +113,6 @@ Update a GLB from the File menu. If the UVs, triangle indices or vertex count ch
 
 Select a static mesh and choose 实体化. Enter the thickness in local millimeters and choose inward, outward or both. Enable 封边 to connect open edges. Use F9 for the last operation or edit the existing modifier. Check tight bends for intersecting inner walls.
 
-{{development}}
 
 ## Inspect and reshape a mesh
 
@@ -124,7 +123,7 @@ Select a static mesh and choose 实体化. Enter the thickness in local millimet
 - Select faces and press `Alt + E` to extrude a region, follow vertex normals or extrude individual faces. Select vertices and press `Ctrl / ⌘ + Shift + B` to bevel them. For an open loop with an even number of edges, right-click and choose 栅格填充 to adjust span and offset.
 - With Knife active, press `C` for 45° increments and `Z` to cut through. Start outside the mesh and cross entire faces. One operation can cut several visible material slots on the same object.
 - In Retopology mode, use 顶点吸附 for vertex snapping. Shift-drag outward from a boundary to lay a strip of quads. Undo removes the strip in one step. Use 自动贴合 to project the draft onto the visible surface.
-- In development builds, 桥接循环边 accepts two loops or two open chains with different edge counts. Add intermediate rings with 桥接段数. Choose linear spacing or denser ends. Closed loops also support a signed start offset in vertices. Reduce it if the preview folds.
+- 桥接循环边 accepts two loops or two open chains with different edge counts. Add intermediate rings with 桥接段数. Choose linear spacing or denser ends. Closed loops also support a signed start offset in vertices. Reduce it if the preview folds.
 - Enable 封口并合并壳体 for Boolean difference, union or intersection to orient faces, seal planar openings and union intersecting solid shells. Leave it off for nested cavities. For exact surface preservation, fix branching edges and self-intersections within a single shell first.
 - A modifier dialog or F9 controls object viewport, render, edit and cage visibility. Normal selection uses the registered mesh. Match display settings before edits that depend on vertex IDs.
 - Under 物体 → 细分曲面, set viewport subdivision to 0–3 and render subdivision to 1–3. Level 0 shows the input mesh. Saved geometry uses the render level. Older projects use the same level for both until you set a viewport level.

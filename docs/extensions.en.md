@@ -23,7 +23,7 @@ arachne plugin run tint.apply --project ID --from args.json --if-revision N --js
 
 Use `{"slot":"Porcelain","layers":["LAYER_ID"],"color":"#3274b6"}` for `args.json`. Substitute actual IDs from the same slot, choosing editable fills with a base color and no color map. Review `changes` and repeat the preview if the revision changes. A `committed` result updates the workbench. Save your project separately.
 
-## Optional CAD export (development builds)
+## Optional CAD export (0.4.0)
 
 [CAD Bridge](../examples/plugins/cad-bridge/) requires an updated host and CLI. The `design.read` permission provides a trusted local process with verified part recipes in meters, assembly transforms, supported operations and preflight issues. With `file.output`, a process can write `result.step` or `result.iges` in its job directory and return the matching lowercase `outputFormat`. Preview produces no download. The workbench uses a single-use link that expires after ten minutes. The CLI streams the file with `plugin run … --output PATH` and refuses to overwrite existing files.
 
@@ -192,7 +192,7 @@ Return up to 128 `result.edits` entries such as `{"slot":"Porcelain","id":"LAYER
 
 Optionally append the path to an Ed25519 private key to the pack command. Keep the key outside the package. The UTF-8 JSON envelope contains a `payload` string encoding `manifest` and `files` (flat filenames to Base64), and `digest`, the SHA-256 of that exact UTF-8 string. Signed packages include a PEM public `key` and a Base64 `signature` over the same bytes. Maximum package size is 32 MiB.
 
-The 0.3.4 AEP catalog includes MMD import, neural reconstruction, video editing, the opt-in agent, War Thunder skin export, original texture protection, blind comparisons and photo studio tools. `ARACHNE_LEAN=1` omits the packages. Restoring an official component requires a signed payload matching the build catalog digest. The core retains 3D animation, encoding and project storage. Saving a copy preserves the composition when the editing UI and compositor are absent.
+The 0.4.0 AEP catalog includes marking OCR, MMD import, neural reconstruction, video editing, the opt-in agent, War Thunder skin export, original texture protection, blind comparisons and photo studio tools. `ARACHNE_LEAN=1` omits the packages. Restoring an official component requires a signed payload matching the build catalog digest. The core retains 3D animation, encoding and project storage. Saving a copy preserves the composition when the editing UI and compositor are absent.
 
 The [community plugin catalog](community-plugins.zh-CN.md) exposes AEP commands under `aep.` for preview. AEP retains grants, commits and rollback. Camo registers through a separate build profile. See the [adapter](../examples/camo-translator/README.md).
 

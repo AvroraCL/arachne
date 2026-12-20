@@ -212,3 +212,7 @@ Select a material in Texture Sets.
 - **Material sphere** uses the stack's base color, metalness, roughness and normal maps. Drag horizontally to rotate all four lighting previews together. The lighting is approximate and leaves scene lights untouched.
 - **PBR check** counts visible, nontransparent texels inside UV coverage. Start at 512 and verify at 4K. Toggle rules and hover for UV coordinates. A display cell can contain multiple warnings. Counts refer to source texels. Intermediate metalness can indicate a valid blend. Checks never change the material.
 - **Map manager** lists references under each filename. Choose replacements individually or match by name. Confirm up to 16 PNG, JPEG, WebP or TGA files in one undoable edit. Original files are retained. Resolve duplicate filenames manually. Locked layers and painted tile composites are protected. Keep UDIM dimensions unchanged.
+
+## Check custom mip levels
+
+Install and enable a [compatible preview plugin](https://github.com/bfftp0502/arachne-mipmap-preview). Open a model with UVs, then click the stacked layers icon next to Material Preview. Choose a DDS file and a material slot. Zoom out to inspect the mip levels. Click again to restore the original material. The preview leaves the project and exports unchanged. Each viewport accepts up to 128 MiB of mip pixel data.

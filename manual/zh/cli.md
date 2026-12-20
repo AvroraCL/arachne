@@ -39,7 +39,7 @@
 
 ## 离线绘制与检查
 
-以下命令适用于 0.3.4。打开一份 M-01 副本，将下文的 `PROJECT_ID` 换成副本 ID。用 `--brief` 获取精简回执，用 `--json` 查看完整信息。
+以下命令适用于 0.4.0。打开一份 M-01 副本，将下文的 `PROJECT_ID` 换成副本 ID。用 `--brief` 获取精简回执，用 `--json` 查看完整信息。
 
 {{summary}}
 
@@ -306,13 +306,13 @@ arachne limits --reset
 2. 用 `arachne plugin run tint.layers --project ID --json` 查询图层。把实际槽名和图层 ID 写进 `args.json`，例如 `{"slot":"Porcelain","layers":["图层ID"],"color":"#3274b6"}`。
 3. 用 `arachne plugin run tint.apply --project ID --from args.json --preview --json` 核对变化。将 `--preview` 换成 `--if-revision N`，其中 N 是预览返回的修订号。整批修改可一次撤销。
 
-**0.3.4** 可用 `plugin pack` 和 `plugin validate` 打包及检查 ZIP 和 AEP 插件。通过 `plugin capabilities --json` 的 `host.capabilities` 查看支持的能力。预览返回 `previewToken` 时，建议提交时在修订号后追加 `--if-preview TOKEN`，核对插件版本、参数和修改内容。
+**0.4.0** 可用 `plugin pack` 和 `plugin validate` 打包及检查 ZIP 和 AEP 插件。通过 `plugin capabilities --json` 的 `host.capabilities` 查看支持的能力。预览返回 `previewToken` 时，建议提交时在修订号后追加 `--if-preview TOKEN`，核对插件版本、参数和修改内容。
 
 [下载示例源码及查看打包步骤](https://github.com/AvroraCL/arachne/blob/main/docs/extensions.zh-CN.md)
 
 ## 多材质槽绘制与返工
 
-0.3.4 支持在已登记的 GLB 副材质槽上试绘、添加贴花和修改文字。下例中的 `Latch` 换成实际槽名，每条命令前加 `arachne --project PROJECT_ID`。
+0.4.0 支持在已登记的 GLB 副材质槽上试绘、添加贴花和修改文字。下例中的 `Latch` 换成实际槽名，每条命令前加 `arachne --project PROJECT_ID`。
 
 - 用 `draw --slot Latch --from layers.json --preview draft.png` 查看效果。满意后把 `--preview draft.png` 换成 `--confirm TOKEN`，图形和文字可一起撤销。
 - 用 `asset import --slot Latch --file logo.png --placement-json place.json` 添加贴花。位置文件可写成 `{"x":0.5,"y":0.3}`。
@@ -322,7 +322,7 @@ arachne limits --reset
 - 旧工程若缺图，先备份，再对副槽的源材质贴图层执行 `material layer --slot Latch --layer-id ID --restore-maps`。命令从原始 GLB 补回缺失的法线、环境遮蔽和自发光贴图，跳过已配置的通道，可撤销。
 - 用 `material preview --all-slots --channel all --size original --output maps` 导出已建纹理集。每槽按首个带贴图的填充层取尺寸，优先用底色，最长边 4096。找不到尺寸时按 512×512 导出，回执标记 `sizeFallback`。也可指定 `1024`、`2048` 或 `2048x1024`。
 
-0.3.4 每个材质槽按内存支持 128 至 1,024 层。用 `material slots` 查看剩余层数 `remainingLayers`。还需用 0.2.5 打开工程时，请在超过 64 层前保留一份副本。
+0.4.0 每个材质槽按内存支持 128 至 1,024 层。用 `material slots` 查看剩余层数 `remainingLayers`。还需用 0.2.5 打开工程时，请在超过 64 层前保留一份副本。
 
 ## 组装与造型检查
 
@@ -467,7 +467,6 @@ arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.gl
 
 先在固定光照下对照灰模和材质，再用 `draw --preview` 试排图案。预览加 `--brief` 时，超过四个未绘制材质只返回数量，需要完整清单时用 `--json`。
 
-{{development}}
 ## 工程检查与交付预设
 
 打开工作台，启用「战雷涂装导出」。在材质工作区的「表面工具 → 战雷涂装导出」核对游戏源名、材质和法线约定，点「保存交付预设」。下次点「按预设交付」并选择 JSON，即可下载包含 `skin.zip`、四视图和检查报告的交付包。游戏使用内层涂装包中的 DDS 和 BLK。四视图用于核对排版，使用固定光照和 512 像素预览，未绘制槽显示为灰色。

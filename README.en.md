@@ -10,7 +10,7 @@
 
 **Geometry as warp, imagery as weft — teaching machines to weave.**
 
-[![Release 0.3.4](https://img.shields.io/badge/release-0.3.4-586575?style=flat-square&logo=github&logoColor=white)](https://github.com/AvroraCL/arachne/releases/tag/v0.3.4)
+[![Release 0.4.0](https://img.shields.io/badge/release-0.4.0-586575?style=flat-square&logo=github&logoColor=white)](https://github.com/AvroraCL/arachne/releases/tag/v0.4.0)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](#installation-and-updates)
 [![macOS on Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-333333?style=flat-square&logo=apple&logoColor=white)](#installation-and-updates)
 [![Linux x64 experimental DEB](https://img.shields.io/badge/Linux%20x64-Experimental-586575?style=flat-square&logo=linux&logoColor=white)](#installation-and-updates)
@@ -24,7 +24,7 @@
 **An AI-native, open, extensible digital content creation (DCC) platform.**
 Built from the ground up around shared project data and executable semantics so artists and AI agents can co-author modeling, UVs, materials, 2D artwork, animation, and rendering inside one continuously editable workspace.
 
-**Download 0.3.4**　[Windows installer](https://github.com/AvroraCL/arachne/releases/download/v0.3.4/Arachne-0.3.4-windows-x64-setup.exe)　[Windows portable](https://github.com/AvroraCL/arachne/releases/download/v0.3.4/Arachne-0.3.4-windows-x64.zip)　[Mac](https://github.com/AvroraCL/arachne/releases/download/v0.3.4/Arachne-0.3.4-macos-arm64.zip)
+**Download 0.4.0**　[Windows installer](https://github.com/AvroraCL/arachne/releases/download/v0.4.0/Arachne-0.4.0-windows-x64-setup.exe)　[Windows portable](https://github.com/AvroraCL/arachne/releases/download/v0.4.0/Arachne-0.4.0-windows-x64.zip)　[Mac](https://github.com/AvroraCL/arachne/releases/download/v0.4.0/Arachne-0.4.0-macos-arm64.zip)
 
 **Community plugins**　[Overview](docs/plugins-overview.zh-CN.md)　[Author guide](docs/community-plugins.zh-CN.md)　The native CLI runs independently. Connect Blender, MCP or Camo as needed.
 
@@ -68,8 +68,8 @@ The table covers the stable release and longer-term research goals.
 
 | Stage | Scope |
 | :--- | :--- |
-| **Shipped (0.3.4 Stable)** | Local desktop workbench, mesh modeling and UV editing, multi-texture-set layered PBR and UDIM painting, 2D canvas drawing, timeline animation and video/sequence export, native path tracing with OIDN denoising, and the native Rust CLI (inspection, revision-checked edits, batch previews, history undo/redo, and rendering). |
-| **New and improved in 0.3.4** | Open OBJ directly, bring in MMD characters and motion, light scenes with HDR skies, and render ocean wakes. Animation export adds temporal denoising and optional per-material detail enhancement. |
+| **Shipped (0.4.0 Stable)** | Local desktop workbench, mesh modeling and UV editing, multi-texture-set layered PBR and UDIM painting, 2D canvas drawing, timeline animation and video/sequence export, native path tracing with OIDN denoising, and the native Rust CLI (inspection, revision-checked edits, batch previews, history undo/redo, and rendering). |
+| **[New in 0.4.0](docs/0.4.0.md)** | Quick masks, layer comps, UV seam checks and batch project management, with improvements to modeling and large textures. An optional plugin exports STEP and IGES. |
 | **Long-Term Research** | General Design Intent Representation (DIR) with incremental dependency graphs, surface-aware semantic three-way merging, cross-interface Structured Execution Traces (SET), and promoting recurring production patterns into verified design primitives. [Read the research plan](docs/research.en.md) |
 
 Released under GPL-3.0 and built to run locally without subscription lock-in, Arachne aims to lower both the technical and economic barriers of professional digital production—giving solo creators, small studios, and toolmakers full ownership of an open, extensible creative stack.
@@ -110,9 +110,9 @@ Press `Ctrl + S` (`⌘ + S` on Mac) to save your local copy. Opening a project c
 - **Mac** — Requires Apple Silicon and macOS 14 or later. Extract the ZIP and drag 阿拉克涅 to Applications. The app is ad hoc signed and has not been notarized by Apple.
 - **Linux x64 (experimental)** — [Build a DEB from source](docs/development.en.md#desktop-packages) on Ubuntu 24.04 or 26.04. Install a newer DEB to update. Linux builds are outside the stable release channel.
 
-On Windows and Mac, install 0.3.4 manually if upgrading from 0.1.0. From 0.2.0, 0.2.5, 0.3.0 or 0.3.2, use Settings → Update Center to update or roll back. App rollbacks preserve project edits. [Export a backup](https://avroracl.github.io/arachne/en/install.html#s4) before switching versions.
+On Windows and Mac, install 0.4.0 manually if upgrading from 0.1.0. From 0.2.0, 0.2.5, 0.3.0, 0.3.2 or 0.3.4, use Settings → Update Center to update or roll back. App rollbacks preserve project edits. [Export a backup](https://avroracl.github.io/arachne/en/install.html#s4) before switching versions.
 
-[Release notes](https://github.com/AvroraCL/arachne/releases/tag/v0.3.4)　[Features and shortcuts](docs/features.en.md)　[Report an issue](https://github.com/AvroraCL/arachne/issues)
+[Release notes](https://github.com/AvroraCL/arachne/releases/tag/v0.4.0)　[Features and shortcuts](docs/features.en.md)　[Report an issue](https://github.com/AvroraCL/arachne/issues)
 
 ## Experiment Brief: Arachne CLI vs Blender MCP
 

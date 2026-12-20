@@ -14,7 +14,7 @@
 | 在导入模型上运行已有 Blender 操作符 | `blender.operator` | 按摘要登记的模块，由工作台管理的独立 Blender 进程执行。详见[原生模块](./blender-native.zh-CN.md) |
 | 需要受控的命令行程序或原生文件格式 | 随发行配置注册可信适配器 | 在代码审查后由发行者加载。参考 [Camo 示例](./camo-agent.zh-CN.md)，其他插件无需引入该项目 |
 
-当前开发版可用同一条 `plugin pack` 命令打包社区 ZIP 与 AEP，`plugin validate` 可检查两种包。两者均可声明最低版本、平台和所需能力。详见[新版插件命令与兼容性声明](extensions.zh-CN.md#开发版新增能力)。这些功能未包含在 0.3.2 正式包中。
+从 0.3.4 起可用同一条 `plugin pack` 命令打包社区 ZIP 与 AEP，`plugin validate` 可检查两种包。两者均可声明最低版本、平台和所需能力。详见[新版插件命令与兼容性声明](extensions.zh-CN.md#034-新增能力)。这些功能未包含在 0.3.2 正式包中。
 
 ## 跑通第一个 ZIP
 

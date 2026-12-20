@@ -1,6 +1,6 @@
 # 用 CLI 制作部件模型
 
-开发版可用 `part resize --archive original.arcd --name Washer --radius 0.006 --output adjusted.arcd` 修改带参数圆环的内孔半径并另存。导出 STEP 实体或 IGES 曲面需要[可选 CAD Bridge 插件](../examples/plugins/cad-bridge/README.md)。
+0.4.0 起可用 `part resize --archive original.arcd --name Washer --radius 0.006 --output adjusted.arcd` 修改带参数圆环的内孔半径并另存。导出 STEP 实体或 IGES 曲面需要[可选 CAD Bridge 插件](../examples/plugins/cad-bridge/README.md)。
 
 先确定要操作哪一份工程。用 `part list --file design.json` 看建模源稿，用 `part list --project ID` 看已登记的工作副本，用 `part list --archive panel.zip` 看交付包。直接返工 ZIP 时，用 `--output` 指定新包。
 

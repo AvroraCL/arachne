@@ -4,6 +4,8 @@ Start with a sample to learn how to open, edit and save a project. Modeling, pai
 
 ## Download the desktop app
 
+Using 0.3.4? Export a backup of important projects, then open **Settings → Update Center** to install 0.4.0. Rolling back the app keeps project edits.
+
 {{downloads}}
 
 Both Windows builds are unsigned. The Mac build is locally signed and has no Apple notarization. Use the repository release page and check the platform, file name and checksum before opening a download.

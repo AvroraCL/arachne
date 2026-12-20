@@ -23,7 +23,7 @@ arachne plugin run tint.apply --project ID --from args.json --if-revision N --js
 
 把 `ID` 换成工程 ID，`N` 换成预览返回的 `revision`。`args.json` 示例为 `{"slot":"Porcelain","layers":["实际图层ID"],"color":"#3274b6"}`。请用查询结果中的同一纹理集和可编辑的底色填充层。检查 `changes` 的前后值。修订冲突时重新读取和预览。`committed` 为真表示已提交到工作台，交付文件仍需保存。
 
-## 可选 CAD 导出（开发版）
+## 可选 CAD 导出（0.4.0）
 
 [CAD Bridge 安装与圆环示例](../examples/plugins/cad-bridge/README.md)需要更新工作台和 CLI。新权限 `design.read` 向受信任的本机程序提供米制部件参数、装配变换、建模操作和未通过检查的部件。`file.output` 允许程序在本次任务目录中写入 `result.step` 或 `result.iges`，并返回对应的 `outputFormat`。预览不交付文件。工作台通过一次性下载地址交付，十分钟后失效。CLI 使用 `plugin run … --output 路径`，拒绝覆盖已有文件。
 
@@ -125,7 +125,7 @@ arachne plugin run studio.array --project ID --from args.json --if-revision N --
 
 以下六条命令已包含在 studio 示例中。请在副本上操作，旧工作台可能无法重放新的网格修改记录。
 
-- `mesh.read` 允许 `mesh.get` 按从 0 开始的 `node`、`primitive` 读取一个静态 GLB 三角网格。返回局部位置、UV、法线、三角面索引、世界矩阵和顶点组。受信任的 RPC 同时传这两个参数可读取 `params.mesh`。开发版可用 mesh.page 分块读取大网格。
+- `mesh.read` 允许 `mesh.get` 按从 0 开始的 `node`、`primitive` 读取一个静态 GLB 三角网格。返回局部位置、UV、法线、三角面索引、世界矩阵和顶点组。受信任的 RPC 同时传这两个参数可读取 `params.mesh`。可用 mesh.page 分块读取大网格。
 - 再加 `mesh.write` 可调用 `mesh.move`，例如 `{"node":0,"primitive":0,"moves":[[2,[0.1,0.2,0.3]]]}`。坐标是局部绝对位置，接缝两侧共用的顶点一起移动，保留 UV。换拓扑用 `mesh.replace`，同样指定网格并传 `positions`、逐顶点 `uv` 和 `triangles`。这会重建法线、清除该网格原有的接缝及锐边标记，原贴图不会重新投影。
 - `brush.read` 可用 `brush.list` 查看工程笔刷和笔尖图片 ID，也可通过 RPC 读取 `params.brushes`。再加 `brush.write` 可用 `brush.create` 创建预设，如 `{"id":"chalk","name":"粉笔","settings":[["roundness",35],["grain",25],["pressureSize",true]]}`。支持已有图片的 `tipAsset` 和 `textureAsset`。
 - `brush.stroke` 需要 `brush.read`、`paint.read` 和 `paint.write`。传 `brush`、`document`、`layer`、`color`、`points` 和 32 位无符号整数 `seed`。目标为已有二维像素层，坐标和压力同 `paint.image`。笔触保存实际参数与随机种子，停用插件后仍可重放。
@@ -188,7 +188,7 @@ arachne plugin run clay.render --project ID --from size.json --if-revision N --j
 
 打包命令最后可追加 Ed25519 私钥文件路径。输出为 UTF-8 JSON，`payload` 为包含 `manifest` 和 `files` 的 JSON 字符串，文件名为单层，内容为 Base64。`digest` 是该字符串原始 UTF-8 字节的 SHA-256。签名包另有 PEM 公钥 `key` 和对同一字节序列的 Base64 `signature`。单包上限 32 MiB。私钥放在包目录外。
 
-0.3.4 的 AEP 目录包含 MMD 导入、神经重建与材质细节、视频剪辑、智能体、战雷涂装导出、原始贴图保护、AI 候选盲选和摄影棚与海报。设置 `ARACHNE_LEAN=1` 构建精简包，只保留目录清单。独立补装官方组件需要与当前构建摘要一致的签名包。剪辑移出的是编辑界面和合成模块，三维动画、编码与工程数据读写仍在核心。缺少剪辑时可以保留合成、另存工程。
+0.4.0 的 AEP 目录包含编号 OCR、MMD 导入、神经重建与材质细节、视频剪辑、智能体、战雷涂装导出、原始贴图保护、AI 候选盲选和摄影棚与海报。设置 `ARACHNE_LEAN=1` 构建精简包，只保留目录清单。独立补装官方组件需要与当前构建摘要一致的签名包。剪辑移出的是编辑界面和合成模块，三维动画、编码与工程数据读写仍在核心。缺少剪辑时可以保留合成、另存工程。
 
 在[社区插件目录](community-plugins.zh-CN.md)中，AEP 命令以 `aep.` 开头，统一计划只预览。原生提交、授权与回滚仍在 AEP 中完成。Camo 由独立的发行配置注册，详见[适配器说明](../examples/camo-translator/README.md)。
 

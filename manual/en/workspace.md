@@ -171,7 +171,6 @@ In the Material workspace, select a model part and a paint layer. Choose 2D text
 - Select → Select by name shows how many visible objects match. Enter applies the selection. Esc or clicking outside cancels. Resource name and category edits also dismiss on an outside click.
 - Drag an image from the library over the model. The hint identifies a valid decal target, a required texture set change or an empty area. Esc cancels the drag.
 
-{{development}}
 ## Manage local projects
 
 Open **File → Open Project** and search by name or ID. Each row shows the size of the local project folder. Use the folder icon to reveal it or the pen icon to rename a closed project. **File → Project Details** also opens the current project's folder.

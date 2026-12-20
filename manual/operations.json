@@ -65,7 +65,7 @@
       "id": "summary",
       "command": "arachne --project PROJECT_ID material slots --brief",
       "requires": [
-        "M-01 working copy, 0.3.4 CLI"
+        "M-01 working copy, 0.4.0 CLI"
       ],
       "verify": [
         "slots[].primary",
@@ -77,7 +77,7 @@
       "id": "uvDraw",
       "command": "arachne --project PROJECT_ID draw --slot Porcelain --from shapes.json --json",
       "requires": [
-        "M-01 working copy, 0.3.4 CLI",
+        "M-01 working copy, 0.4.0 CLI",
         "shapes.json from the CLI guide"
       ],
       "verify": [
@@ -90,7 +90,7 @@
       "id": "fitText",
       "command": "arachne --project PROJECT_ID text set --text A12 --fit 0.65,0.28,0.72,0.30 --font plexMono --color \"#ffffff\" --json",
       "requires": [
-        "M-01 working copy, 0.3.4 CLI"
+        "M-01 working copy, 0.4.0 CLI"
       ],
       "verify": [
         "layerId",
@@ -101,7 +101,7 @@
       "id": "crop",
       "command": "arachne --project PROJECT_ID material preview --slot Porcelain --crop 0.625,0.25,0.75,0.375 --size 4096 --output crop.png --json",
       "requires": [
-        "M-01 working copy, 0.3.4 CLI",
+        "M-01 working copy, 0.4.0 CLI",
         "New PNG output path"
       ],
       "verify": [
@@ -114,7 +114,7 @@
       "id": "proof",
       "command": "arachne --project PROJECT_ID view --views left,right,hero --output views.png --json",
       "requires": [
-        "M-01 working copy, 0.3.4 CLI",
+        "M-01 working copy, 0.4.0 CLI",
         "New PNG output path"
       ],
       "verify": [
@@ -292,7 +292,7 @@
       "id": "uiGuide",
       "command": "arachne ui guide --json",
       "requires": [
-        "Matching 0.3.4 CLI. No live workbench required."
+        "Matching 0.4.0 CLI. No live workbench required."
       ],
       "verify": [
         "guide",
@@ -602,7 +602,6 @@
     },
     {
       "id": "deliveryScan",
-      "development": true,
       "command": "arachne deliver scan --project PROJECT_ID --output inspection-01 --brief",
       "requires": ["Running workbench, registered model and a new output directory. No skin plugin or preset required."],
       "verify": ["revision", "inspection.seamEdges", "inspection.sampled", "inspection.fineSampled", "inspection.sampled8k", "inspection.notSampled", "inspection.sparse", "inspection.sparseContrast", "inspection.filteredRisk", "inspection.recognized", "inspection.partial", "inspection.readings", "inspection.review", "inspection.labels", "inspection.unavailable"],
@@ -610,7 +609,6 @@
     },
     {
       "id": "deliveryInit",
-      "development": true,
       "command": "arachne deliver init --project PROJECT_ID --skin m01 --output vehicle.delivery.json --brief",
       "requires": ["Running workbench", "Registered model and a new preset filename"],
       "verify": ["project", "revision", "preset", "warnings"],
@@ -618,7 +616,6 @@
     },
     {
       "id": "deliveryCheck",
-      "development": true,
       "command": "arachne deliver check --project PROJECT_ID --preset vehicle.delivery.json --json",
       "requires": ["Running workbench and a matching preset"],
       "verify": ["passed", "revision", "acceptance", "warnings"],
@@ -626,7 +623,6 @@
     },
     {
       "id": "deliveryRun",
-      "development": true,
       "command": "arachne deliver run --project PROJECT_ID --preset vehicle.delivery.json --if-revision REVISION --output delivery-01 --brief",
       "requires": ["Running workbench, checked revision and a new output directory"],
       "verify": ["passed", "revision", "output", "warnings"],

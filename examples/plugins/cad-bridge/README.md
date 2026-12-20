@@ -1,6 +1,6 @@
 # CAD Bridge
 
-同一份阿拉克涅工程可导出渲染用的 GLB、带实体和装配名称的 STEP、修剪曲面 IGES。工作台保留尺寸和操作，插件仅在手动检查、导出时运行。需要含 `design.read`、`file.output` 的新版工作台和 CLI，0.3.4 正式包尚不支持。
+同一份阿拉克涅工程可导出渲染用的 GLB、带实体和装配名称的 STEP、修剪曲面 IGES。工作台保留尺寸和操作，插件仅在手动检查、导出时运行。需要 0.4.0 或更高版本的工作台和 CLI。[下载 CAD Bridge 独立包](https://github.com/AvroraCL/arachne/releases/download/v0.4.0/Arachne-0.4.0-CAD-Bridge.zip)。
 
 ## 安装
 

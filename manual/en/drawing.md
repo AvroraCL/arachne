@@ -39,3 +39,15 @@ Open a color document and click Channels above the canvas. Select `R`, `G`, `B` 
 3. Channel strokes and replacements live on separate layers. Hide the layer to compare against the original. You can also export the selected channel as a grayscale PNG or replace it from a PNG. Transparent areas of the PNG leave existing values intact.
 
 ![Checking the red channel on a 512 × 512 test canvas made from the M-01 lettering artwork.](assets/manual-channels.jpg)
+
+## Quick masks and transforms
+
+1. Open an image in Drawing and press Q. Paint with 选入 to include pixels or 保护 to protect them. Red marks protected areas. Press X to switch between the two modes.
+2. Press Q again to apply the selection. Test a fill on a copy to check the edges.
+3. In Free Transform, unlink width and height to enter independent percentages. Link them again to preserve the aspect ratio.
+
+## Compare design variations
+
+Open 图层复合 (Layer Comps), choose visibility, position or appearance, then name and save a variation. After making adjustments, switch back to compare. Comps restore only the selected properties. Save a project copy before overwriting pixels.
+
+Shift+Tab toggles the right dock. To retouch a material layer separately, right-click it and choose 在绘制工作区编辑副本. Apply the copy back to the material when ready.
