@@ -61,7 +61,7 @@ export function brushPalette(host,{signal,painter,bridge,project,mode,world=fals
       const label=add(panel,'label',name),input=add(label,'input');
       Object.assign(input,{type:'range',min,max,step});
       input.setAttribute('aria-label',name);
-      input.dataset.scrubSuffix=factor===100?'%':key==='uvRadius'?' px':'';
+      input.dataset.scrubSuffix=factor===100||key==='smoothing'?'%':key==='uvRadius'?' px':'';
       const refresh=()=>{input.value=String(painter.getSettings()[key]*factor);};
       controls.push(refresh);refresh();
       input.oninput=()=>setBrush({[key]:input.valueAsNumber/factor},false);
@@ -69,7 +69,12 @@ export function brushPalette(host,{signal,painter,bridge,project,mode,world=fals
     }
     if(world)slider('worldRadius','半径',.02,.65,.001);
     else slider('uvRadius','像素半径',2,256,1);
-    slider('hardness','硬度',0,100,1,100);slider('opacity','强度',0,100,1,100);
+    slider('hardness','硬度',0,100,1,100);slider('opacity',project?'不透明度':'强度',0,100,1,100);
+    if(project){
+      slider('flow','流量',1,100,1,100);
+      slider('spacing','间距',5,200,1,100);
+      slider('smoothing','平滑',0,100,1);
+    }
     const colors=add(panel,'div'),color=add(colors,'input');
     color.type='color';color.value=bridge.colorPair(target).foreground;
     color.setAttribute('aria-label',mask?'蒙版灰度':'前景色');

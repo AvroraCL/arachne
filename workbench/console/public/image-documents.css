@@ -1031,3 +1031,4 @@
 .drawing-toolbar-row button:disabled{opacity:.2}
 .image-size-dialog.drawing-toolbar-dialog form>label{display:flex;gap:6px;padding-top:4px;font-size:12px}
 .drawing-toolbar-dialog footer>button:first-child{margin-right:auto}
+.document-image-stage[data-zoom-tool]:not([data-hand-held]) canvas{cursor:zoom-in}

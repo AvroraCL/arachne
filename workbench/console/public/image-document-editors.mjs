@@ -1,3 +1,4 @@
+import {drawingShortcuts} from './drawing-shortcuts.mjs';
 import {installDrawingToolbar} from './drawing-toolbar.mjs';
 import {layerColors,layerDisplay} from './image-layer-display.mjs';
 import {layerRail} from './property-rail.mjs';
@@ -1218,6 +1219,9 @@ export function createDocumentEditor(ctx,bridge){
     }
   }
   syncBrushKeys();
+  const zoomTool=chromeButton(button('缩放工具',()=>{selection.stop();setMode('zoom');stage.focus({preventScroll:true});}),'search');
+  zoomTool.title='缩放工具 · Z · 左右拖动缩放，Alt 单击缩小';
+  zoomTool.setAttribute('aria-keyshortcuts','Z');
   const rotateView=chromeButton(button('旋转视图',()=>{selection.stop();setMode('rotateView');stage.focus({preventScroll:true});}),'rotateView');
   rotateView.title='旋转视图 · R · 拖动旋转 · Shift 每 15°';
   rotateView.setAttribute('aria-keyshortcuts','R');
@@ -1269,7 +1273,7 @@ export function createDocumentEditor(ctx,bridge){
     ['变换',{transform:elements['uv-transform-tool'],warp:warpButton}],
     ['填充与取样',{gradient:gradientButton,bucket:bucketButton,sample:elements['surface-sample']}],
     ['路径、文字与形状',{pen:penButton,text:textTool,shape:shapeButton}],
-    ['画布导航',{hand:elements['surface-orbit'],rotate:rotateView}]
+    ['画布导航',{hand:elements['surface-orbit'],rotate:rotateView,zoom:zoomTool}]
   ],{
     marquee:[[elements['uv-select-tool'],'marquee'],[elements['uv-ellipse-tool'],'ellipseMarquee']],
     lasso:[[elements['uv-lasso-tool'],'drawLasso'],[elements['uv-polygon-tool'],'polygonLasso']],
@@ -1321,7 +1325,7 @@ export function createDocumentEditor(ctx,bridge){
   function colorKey(key){bridge.colorKey(key,colorTarget());syncColors();painter.render();}
   function syncToolName(transforming=selection?.isTransforming(),boundary=selection?.isTransformingBoundary()){
     transforming||=layoutTransform;
-    const caption=space?'临时抓手':transforming?(boundary?'变换选区边界':'自由变换'):{orbit:'抓手',rotateView:'旋转视图',move:colorTarget()==='mask'?'移动蒙版':'移动图层',warp:'图层变形',paint:elements['brush-erase'].checked?'橡皮擦':'画笔',mask:elements['brush-erase'].checked?'蒙版橡皮擦':'蒙版画笔',select:selectionNames[selectionShape],sample:'取样',refineEdge:'局部修边',pen:'钢笔',text:'文字',gradient:'渐变',bucket:'油漆桶',clone:'仿制图章',heal:'修复画笔',spot:'污点修复画笔',shape:'形状'}[mode];
+    const caption=space?'临时抓手':transforming?(boundary?'变换选区边界':'自由变换'):{zoom:'缩放',orbit:'抓手',rotateView:'旋转视图',move:colorTarget()==='mask'?'移动蒙版':'移动图层',warp:'图层变形',paint:elements['brush-erase'].checked?'橡皮擦':'画笔',mask:elements['brush-erase'].checked?'蒙版橡皮擦':'蒙版画笔',select:selectionNames[selectionShape],sample:'取样',refineEdge:'局部修边',pen:'钢笔',text:'文字',gradient:'渐变',bucket:'油漆桶',clone:'仿制图章',heal:'修复画笔',spot:'污点修复画笔',shape:'形状'}[mode];
     const layer=currentLayer(project);
     editTarget.hidden=!layer;
     if(layer){
@@ -1359,7 +1363,9 @@ export function createDocumentEditor(ctx,bridge){
     stage.toggleAttribute('data-text-placement',next==='text');
     stage.toggleAttribute('data-rotate-view',next==='rotateView');
     rotateView.setAttribute('aria-pressed',String(next==='rotateView'));
-    painter.setMode(['rotateView','select','move','warp','pen','refineEdge','text','gradient','bucket','shape'].includes(next)?'orbit':next);
+    zoomTool.setAttribute('aria-pressed',String(next==='zoom'));
+    stage.toggleAttribute('data-zoom-tool',next==='zoom');
+    painter.setMode(['zoom','rotateView','select','move','warp','pen','refineEdge','text','gradient','bucket','shape'].includes(next)?'orbit':next);
     moveButton.setAttribute('aria-pressed',String(next==='move'));
     moveButton.title=colorTarget()==='mask'?'移动蒙版 · V · 解除链接后可拖动':'移动图层 · V · Alt 拖动或方向键复制 · Shift 加选或限制方向 · 双击文字编辑';
     moveTool?.setActive(next==='move');
@@ -1512,6 +1518,11 @@ export function createDocumentEditor(ctx,bridge){
   }
   stage.addEventListener('pointerdown',event=>{
     if(canvas.hidden||event.target.closest('button,input,select,textarea,.document-rulers,.document-guide-line')||drawingGesture()||selection.isDragging())return;
+    if(mode==='zoom'&&!space&&event.button===0){
+      const r=stage.getBoundingClientRect();
+      nav={pointer:event.pointerId,x:event.clientX,pan:[...pan],scrub:{start:zoom,x:event.clientX-r.x-r.width/2,y:event.clientY-r.y-r.height/2,out:event.altKey}};
+      stage.setPointerCapture(event.pointerId);event.preventDefault();event.stopImmediatePropagation();return;
+    }
     const rotating=mode==='rotateView'&&!space&&event.button===0&&!canvas.hidden;
     const panning=event.button===1||event.button===0&&(space||mode==='orbit'&&!event.target.closest('svg'));
     if(!rotating&&!panning)return;
@@ -1524,7 +1535,13 @@ export function createDocumentEditor(ctx,bridge){
     painter.refreshUVCursor();stage.setPointerCapture(event.pointerId);event.preventDefault();event.stopImmediatePropagation();
   },{capture:true,signal});
   function updateNavigation(event){
-    if(nav.rotation){
+    if(nav.scrub){
+      const {start,x,y,out}=nav.scrub,dx=event.clientX-nav.x;
+      if(Math.abs(dx)>2)nav.scrub.drag=true;
+      if(!nav.scrub.drag&&event.type!=='pointerup')return;
+      zoom=start;pan=nav.pan;
+      zoomImageAt(nav.scrub.drag?2**(dx/160):out?.5:2,x,y);
+    }else if(nav.rotation){
       const {center,start,angle,nearCenter}=nav.rotation;
       const value=angle+(nearCenter?(event.clientX-nav.x)*.5:pointerAngle(event,center)-start);
       setAngle(event.shiftKey?Math.round(value/15)*15:value);
@@ -1543,6 +1560,7 @@ export function createDocumentEditor(ctx,bridge){
   },{signal});
   function finishNavigation(cancel=false){
     if(!nav)return false;
+    if(cancel&&nav.scrub){zoom=nav.scrub.start;pan=nav.pan;layout();}
     const {pointer,rotation}=nav;
     nav=null;compass.hidden=true;
     if(selection.hasSelection())selection.render();
@@ -1959,6 +1977,20 @@ export function createDocumentEditor(ctx,bridge){
     syncToolName();
     painter.refreshUVCursor();
   }
+  function toolSnapshot(){
+    const erase=elements['brush-erase'].checked;
+    return {mode,erase,shape:selectionShape,token:[mode,erase,selectionShape].join('/')};
+  }
+  const shortcuts=drawingShortcuts({signal,painter,snapshot:toolSnapshot,
+    busy:()=>drawingGesture()||!!nav||selection.isDragging(),
+    restore:previous=>{
+      if(disposed)return;
+      elements['brush-erase'].checked=previous.erase;
+      selection.stop(true);
+      if(previous.mode==='select')selection.choose(previous.shape,{focus:false});
+      else setMode(previous.mode);
+    }
+  });
   function handleKey(event){
     if(event.defaultPrevented||compositionKey(event)||event.target.closest('input,textarea,select,.custom-select,[contenteditable]'))return false;
     const key=drawingToolKey(event,bridge.preferences?.()?.bindings),mod=event.ctrlKey||event.metaKey;
@@ -2001,8 +2033,13 @@ export function createDocumentEditor(ctx,bridge){
     if(duplicateShortcut(event)||combineShortcut(event)){
       event.preventDefault();event.stopPropagation();return true;
     }
+    const toolKey=!mod&&!event.altKey&&['b','e','h','i','r','s','j','v','z'].includes(key);
+    if(toolKey&&event.repeat){event.preventDefault();return true;}
+    const before=toolKey?toolSnapshot():null;
     let handled=true;
-    if(fillShortcut){
+    if(['paint','mask','clone','heal','spot'].includes(mode)&&shortcuts.number(event)){
+      syncToolName();
+    }else if(fillShortcut){
       const sample=selection.pendingSample(),origin=imageSelectionOrigin(project);
       const mask=colorTarget()==='mask',slot=event.altKey?'foreground':'background',color=bridge.colorPair(colorTarget())[slot];
       const fill=region=>fillRegion(region,origin,mask,color);
@@ -2072,6 +2109,7 @@ export function createDocumentEditor(ctx,bridge){
     else if(key==='s'&&!cloneButton.disabled)cloneButton.click();
     else if(key==='j'&&!spotButton.disabled)(event.shiftKey?healButton:spotButton).click();
     else if(key==='w')elements[event.shiftKey?'uv-color-range-tool':'uv-wand-tool'].click();
+    else if(key==='z')zoomTool.click();
     else if(key==='h')elements['surface-orbit'].click();
     else if(key==='r')rotateView.click();
     else if(key==='i')elements['surface-sample'].click();
@@ -2082,7 +2120,10 @@ export function createDocumentEditor(ctx,bridge){
       const arrows={arrowleft:[-1,0],arrowright:[1,0],arrowup:[0,-1],arrowdown:[0,1]};
       handled=!!arrows[key]&&selection.nudge(...arrows[key],event.shiftKey?10:1);
     }
-    if(handled){event.preventDefault();event.stopPropagation();}
+    if(handled){
+      if(before)shortcuts.begin(event,before);
+      event.preventDefault();event.stopPropagation();
+    }
     return handled;
   }
   host.addEventListener('keydown',handleKey,{signal});
@@ -2165,7 +2206,7 @@ export function createDocumentEditor(ctx,bridge){
     const imageKey=JSON.stringify([doc.id,c?.documentId,c?.layerId,c?.target]);if(lastImage!==imageKey){
       const first=lastProject!==doc.id,targetChanged=!first&&lastTarget!==c?.target;
       let next=mode;if(c?.target==='mask'&&!['gradient','move'].includes(mode)&&(mode==='paint'||targetChanged||first&&!state.tool))next='mask';else if(c?.target!=='mask'&&mode==='mask')next='paint';
-      clearClipboardNotice();lastImage=imageKey;lastTarget=c?.target;lastProject=doc.id;bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();painter.cancel({preserveMode:true});selection.stop();setMode(next);if(next==='select')selection.choose(selectionShape,{focus:false});if(imageView.isActive())remember(project);
+      shortcuts.reset();clearClipboardNotice();lastImage=imageKey;lastTarget=c?.target;lastProject=doc.id;bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();painter.cancel({preserveMode:true});selection.stop();setMode(next);if(next==='select')selection.choose(selectionShape,{focus:false});if(imageView.isActive())remember(project);
     }
     const documents=Object.entries(doc.paint.imageDocuments??{}),optionsKey=JSON.stringify([doc.id,documents.map(([id,d])=>[id,d.name])]);if(pickerOptionsKey!==optionsKey){pickerOptionsKey=optionsKey;picker.replaceChildren(new Option('选择图像文档',''),...documents.map(([id,d])=>new Option(d.name,id)));}
     const next=JSON.stringify([doc.id,doc.revision]);if(sourceKey!==next){sourceKey=next;syncDestination();}else if(destinationDocument!==c?.documentId)syncDestination();
