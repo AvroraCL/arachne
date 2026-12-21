@@ -1561,6 +1561,15 @@ export function importPreparedPaint(doc,request,stage,asset){
   if(request.textureSlots!==undefined)return importSlotDecals(doc,request,png);
   return withSlotAssets(doc,request,(view,write)=>applyImportedPaint(doc,request,png,view,write));
 }
+function importedPlacement(placement,png){
+  if(placement?.maskColor!==undefined){
+    const {maskColor}=fields(placement,['maskColor']);
+    if(typeof maskColor!=='string'||!/^#[a-f0-9]{6}$/i.test(maskColor))throw Error('蒙版填充颜色无效');
+    return {op:'add',kind:'fill',patch:{name:png.label.replace(/\.png$/i,'')||'蒙版填充',mask:png.entry.id,maskEnabled:true,
+      channels:{color:true,metallic:false,roughness:false},values:{color:maskColor,metallic:0,roughness:.5}}};
+  }
+  return importedDecal(placement,png);
+}
 function importedDecal(placement,png){
   const {x,y,scale=.25,parentId}=fields(placement,['x','y','parentId','scale']);
   if(!ranged(scale,.01,4))throw Error('贴花缩放需在 0.01 到 4 之间');
@@ -1609,7 +1618,7 @@ function applyImportedPaint(doc,{revision,maskLayerId,placement,nodeId,materialI
   const targetGraph=graphIn(view)??(nodeId!==undefined&&materialId===undefined?defaultPaintStackGraph(view.paint):null);
   const imageNode=nodeId===undefined?null:targetGraph?.nodes.find(node=>node.id===nodeId&&node.type==='image');
   if(nodeId!==undefined&&(!imageNode||maskLayerId!==undefined||placement!==undefined))throw Error('请选择单个图像节点导入 PNG');
-  const place=placement===undefined?null:importedDecal(placement,png);
+  const place=placement===undefined?null:importedPlacement(placement,png);
   if(place&&maskLayerId!==undefined)throw Error('画布图片放置参数无效');
   const target=maskLayerId===undefined?null:view.paint.layers.find(layer=>layer.id===maskLayerId);
   if(maskLayerId!==undefined&&!target)throw Error('蒙版图层不存在');
@@ -1629,7 +1638,7 @@ function applyImportedPaint(doc,{revision,maskLayerId,placement,nodeId,materialI
     ensurePaintAsset(doc,png);
     return {document:doc,asset:entry};
   }
-  return writePaintAsset(doc,revision,png,image?'导入图像图层':place?'导入并放置画布图片':target?'保存图层蒙版':imageNode?'导入节点图像':'导入涂装素材',next=>write(next,p=>{
+  return writePaintAsset(doc,revision,png,image?'导入图像图层':place?.kind==='fill'?'添加蒙版填充层':place?'导入并放置画布图片':target?'保存图层蒙版':imageNode?'导入节点图像':'导入涂装素材',next=>write(next,p=>{
     if(imageNode){
       if(!graphIn(p))p.paint.materialGraph=structuredClone(targetGraph);
       graphIn(p).nodes.find(node=>node.id===nodeId).params.asset=entry.id;

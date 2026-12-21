@@ -24,7 +24,7 @@ export async function extensionService({root,data,origin,read,body,send,notify,a
   async function host(command,context){
     if(command==='agent.status')return agent.status(context.doc.id);
     if(command==='serial-ocr.inspect'||command==='wt-skin.inspect'||command==='wt-protect.inspect')return surfaceAssets(context.doc);
-    if(command==='art-ballot.inspect')return surfaceAssets(context.doc);
+    if(command==='art-ballot.inspect'||command==='wt-assist.inspect')return surfaceAssets(context.doc);
     if(command==='photo-studio.inspect')return surfaceAssets(context.doc);
     if(command==='neural-render.inspect')return {engine:'oidn-detail',upscale:'native',water:true,
       options:['--neural-material','--neural-water','--neural-detail','--neural-stability',

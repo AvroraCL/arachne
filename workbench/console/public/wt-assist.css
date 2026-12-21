@@ -1,0 +1,35 @@
+.surface-addon[data-addon="wt-assist"]{
+  width:min(1020px,95vw);max-height:94vh;
+  & fieldset{display:grid;grid-template-columns:minmax(0,1fr) 280px;padding:0;gap:0}
+  & section{padding:13px;min-width:0}
+  & section+section{background:var(--chrome-header);border-left:1px solid var(--chrome-line)}
+  & .assist-row{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+  & .assist-row strong,.assist-parts span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+  & .assist-row span,& p,& small{font-size:12px;color:#b7bcc4}
+  & p{margin:6px 0;line-height:1.5;text-align:left}
+  & .assist-row button{margin:0;flex:auto}
+  & section label{margin:6px 0;gap:6px;justify-content:flex-start}
+  & label[hidden]{display:none}
+  & section label :is(input:not([type=checkbox]),select){flex:1;min-width:0;width:auto;margin:0}
+  & section+section>label:not(:has(input[type=checkbox])){display:grid;grid-template-columns:5em 1fr}
+  & section+section>label :is(input:not([type=checkbox]),select){width:100%}
+  & .assist-parts{max-height:clamp(110px,22vh,215px);overflow:auto;background:#202020;border-radius:4px;padding:3px;margin-bottom:8px}
+  & .assist-parts label{margin:0;padding:4px;cursor:pointer;border-radius:2px}
+  & .assist-parts label:has(:checked){background:#304767}
+  & .assist-parts label:hover{background:#444}
+  & .assist-parts small{flex:none;font-size:11px}
+  & canvas{display:block;width:100%;height:auto;cursor:crosshair;background:#191a1d;border-radius:5px;margin:12px 0 8px}
+  & .assist-legend{gap:15px;justify-content:center;margin-bottom:5px}
+  & canvas.empty{opacity:.45;filter:grayscale(1)}
+  & .assist-legend span:before{content:'';display:inline-block;background:var(--ink);width:9px;height:9px;border-radius:2px;margin-right:5px}
+  & .assist-legend span:nth-child(2):before{background:#fd9b39}
+  & .assist-legend span:nth-child(3):before{background:#f44e52}
+  & .assist-legend span:nth-child(4):before{background:#4e91dc}
+  & .assist-recipe{border-top:1px solid var(--chrome-line);padding-top:6px;margin-top:10px}
+  & .assist-recipe label{flex:1;min-width:125px}
+  & .assist-recipe button{flex:none}
+  & pre{margin:0;min-height:34px;background:#222;padding:9px 14px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+  & footer button:first-child{margin-right:auto}
+  & button:disabled{opacity:.48;cursor:default}
+  @media(max-width:760px){& fieldset{grid-template-columns:1fr}}
+}

@@ -33,6 +33,7 @@ export function mountSurfaceTools({ctx,bridge,stage,view,viewport,frame,draw,sig
   const addons=[
     ['photo-studio','摄影棚与海报','renderCamera',()=>import('./chromove-studio.mjs')],
     ['art-ballot','AI 候选盲选','image',()=>import('./chromove-ballot.mjs')],
+    ['wt-assist','战雷涂装助手','focus',()=>import('./wt-assist.mjs')],
     ['wt-protect','原始贴图保护','mask',()=>import('./wt-protect.mjs')],
     ['wt-skin','战雷涂装导出','download',()=>import('./chromove-skin.mjs')],
   ];

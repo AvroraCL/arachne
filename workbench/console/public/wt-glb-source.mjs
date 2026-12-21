@@ -82,5 +82,47 @@ export function originalRegions(buffer){
     if(normal&&dimensions(images[2]).some((v,i)=>v!==normalSize[i]))throw Error('N 图通道尺寸不一致');
     return vehicleTargets({colorSize:dimensions(images[0]),normalSize},normal);
   };
+  regions.geometry=(slot,visit)=>{
+    const {source,index}=maps(slot,false),seen=new Set();
+    const floats=(id,type,dim)=>{
+      const a=gltf.accessors[id];
+      check(a&&!a.sparse&&!a.byteOffset&&!a.normalized&&a.type===type&&a.componentType===5126);
+      const b=bytes(a.bufferView);
+      check(b.length===a.count*dim*4&&b.byteOffset%4===0);
+      return new Float32Array(buffer,b.byteOffset,b.length/4);
+    };
+    for(const [id,node] of gltf.nodes.entries()){
+      check(node.name&&!seen.has(node.name)&&!node.children&&!node.matrix&&!node.translation&&
+        !node.rotation&&!node.scale&&node.skin==null,'仅支持未变换、无重名的原始战雷部件');
+      seen.add(node.name);
+      for(const p of gltf.meshes[node.mesh].primitives){
+        check((p.mode??4)===4&&!p.targets);
+        const ref=sources.get(gltf.materials[p.material]?.name);
+        const same=ref?.colorFrom===source.colorFrom;
+        const positions=floats(p.attributes.POSITION,'VEC3',3);
+        const uv=same?floats(p.attributes.TEXCOORD_0,'VEC2',2):null;
+        const b=attribute(p.indices,false);
+        check(b.byteOffset%4===0&&(!uv||positions.length*2===uv.length*3));
+        visit({id,name:node.name,positions,uv,indices:new Uint32Array(buffer,b.byteOffset,b.length/4),
+          active:p.material===index,same});
+      }
+    }
+  };
   return regions;
+}
+
+export async function originalBuffer(id,model){
+  const res=await fetch('/api/projects/'+id+'/viewport',{cache:'no-store'});
+  if(!res.ok)throw Error('无法核对原始模型');
+  const meta=await res.json();
+  if(!meta.modelSha256||model&&model!==meta.modelSha256)throw Error('模型已更换，请重新设置原图保护');
+  const url=new URL(meta.modelUrl,location.href);
+  if(url.origin!==location.origin||!url.pathname.startsWith('/api/projects/'+id+'/viewport/files/'))
+    throw Error('模型来源不匹配');
+  const data=await fetch(url);
+  if(!data.ok)throw Error('无法读取原始 GLB');
+  const buffer=await data.arrayBuffer();
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buffer)),b=>b.toString(16).padStart(2,'0')).join('');
+  if(hash!==meta.modelSha256)throw Error('原始模型指纹不匹配');
+  return {model:hash,buffer};
 }

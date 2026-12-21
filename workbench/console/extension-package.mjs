@@ -14,6 +14,7 @@ export const components={
   'serial-ocr':['serial-ocr.mjs','serial-ocr-worker.mjs','serial-ocr-loader.mjs','serial-ocr.wasm'],
   'neural-render':['neural-render.mjs','neural-render.wasm'],
   mmd:['mmd-dialog.mjs'],
+  'wt-assist':['wt-assist.mjs','wt-assist.css','wt-assist-core.mjs','wt-assist-worker.mjs'],
   'wt-protect':['wt-protect.mjs','wt-protect.css','wt-original-source.mjs','wt-protect-worker.mjs'],
   video:['composition-studio.mjs','composition-engine.mjs','composition-scene.mjs','composition-viewport.mjs',
     'composition-studio.css','interlace-renderer.mjs','interlace-shaders.mjs'],

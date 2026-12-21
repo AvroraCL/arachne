@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "wt-assist",
+  "name": "战雷涂装助手",
+  "version": "1.0.0",
+  "description": "在材质的表面工具中定位战雷零件，检查共享 UV、镜像风险和遮挡，生成部件、轮圈、刻度或色带蒙版。",
+  "permissions": ["model.read", "mesh.read", "texture.read", "material.read", "material.write"],
+  "commands": [{"id":"inspect","kind":"host","label":"查看可用工程素材"}]
+}

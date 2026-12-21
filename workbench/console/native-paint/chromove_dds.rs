@@ -6,6 +6,8 @@ use std::cell::RefCell;
 #[path = "dds-wasm/native.rs"]
 pub mod native;
 mod wt_protection;
+#[cfg(any(target_arch = "wasm32", test))]
+mod wt_assist;
 
 const HEADER: usize = 128;
 const STRIDE: usize = 15;
