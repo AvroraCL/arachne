@@ -2302,7 +2302,7 @@ export function packLiveTextures(pixels,stride,color,scalar,detail,normal,emissi
 
 // One upload per input band. The color output is optional and stays at source
 // resolution, while each other output is already reduced and packed for WebGL.
-export function packProxyBand(pixels,side,stride,scale,maps,first,rows=null){
+export function packProxyBand(pixels,side,stride,scale,maps,first,rows=null,colorShape=null){
   const paged=!!pixels.copyTo;
   if(!validMaterialStride(stride)||pixels.length!==(paged?side*side*stride:side*bandRows*stride)||![2,4,8].includes(scale))
     throw Error('材质缩放尺寸无效');
@@ -2341,7 +2341,15 @@ export function packProxyBand(pixels,side,stride,scale,maps,first,rows=null){
   outputs.forEach((map,i)=>{
     if(!map)return;
     const offset=offsets[i],size=(i===0?count:scaled)*4;
-    if(width===side)map.image.data.set(bytes.subarray(offset,offset+size),first*size);
+    if(i===0&&colorShape){
+      const [w,h]=colorShape;
+      if(width!==side||![side,side/2].includes(w)||![side,side/2].includes(h))
+        throw Error('材质颜色尺寸无效');
+      const length=w*h*4*bandRows/side;
+      if(length!==size&&!kernel.compact_color_band(ptr+offset,side,bandRows,w<side,h<side))
+        throw Error('材质颜色分块失败');
+      map.image.data.set(bytes.subarray(offset,offset+length),first*length);
+    }else if(width===side)map.image.data.set(bytes.subarray(offset,offset+size),first*size);
     else{
       const step=i===0?1:scale,line=width/step*4;
       for(let y=0;y<bandRows/step;y++){

@@ -2,6 +2,7 @@ import {checkRenderedFrame} from './render-validation.mjs';
 import {decalChart} from './chromove-decal-chart.mjs';
 import {proxyBudget} from './texture-resources.mjs';
 import {materialPager} from './texture-pager.mjs';
+import {slotColorShape,slotDetailPlan,readSlotDetail} from './viewport-slot-detail.mjs';
 import {proxySize,textureLayout} from './texture-layout.mjs';
 import {reduceMaterial} from './uv-selection-geometry.mjs';
 import {manageWeights} from './skin-weights.mjs';
@@ -811,7 +812,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     for(const variant of glassVariants.values())variant.dispose();
     for(const name of glassMaps.keys())releaseGlassMap(name);
     glassVariants.clear();glass.clear();glassDraft=false;
-    clearTimeout(pageOutTimer);pagedOut=false;cancelProxy();pager.clear();savedPaint=null;
+    clearTimeout(pageOutTimer);pagedOut=false;cancelProxy();cancelSlotDetail();pager.clear();savedPaint=null;
     shading.clear();
     if (!model) return;
     wireDisplay.clear();wireDisplay.setSelection([]);wireTopology=null;
@@ -887,6 +888,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   function pageInactiveSlots(){
     clearTimeout(pageOutTimer);
     if(!active){
+      cancelSlotDetail();
       colorJob=null;
       cancelProxy();
       pageOutTimer=setTimeout(()=>{
@@ -897,7 +899,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       },3000);
     }else if(pagedOut&&model&&doc){
       pagedOut=false;syncSlotTextures();paintMaterials();
-    }
+    }else scheduleSlotDetail();
   }
   function nativeColorFits(side,proxy){
     const layout=textureLayout(doc,doc.source.material);
@@ -987,8 +989,52 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
   }
   function playingTexture(){return animationPaint||sequenceActive||!!pathTracer?.enabled()||!!inspectionChannel||!!maskPreview;}
+  // Keep the small, shared frame for editing. Upgrade saved sets one at a
+  // time so a model with many materials cannot flood the detail worker.
+  let slotTask=null,slotTimer=null;
+  function cancelSlotDetail(){
+    clearTimeout(slotTimer);slotTimer=null;
+    slotTask?.controller.abort();slotTask=null;
+  }
+  function scheduleSlotDetail(){
+    if(!active||disposed||slotTimer!==null||slotTask)return;
+    slotTimer=setTimeout(()=>{
+      slotTimer=null;
+      if(!active||disposed||!model||sequenceActive||animationPaint)return;
+      for(const [name,entry] of slotTextures){
+        if(!entry.maps||entry.draft||entry.revision!==doc.revision||entry.attempted||!entry.colorShape)continue;
+        const slotBudget=proxyBudget();
+        const fits=(w,h,proxy)=>slotBudget.fitsSlot(w,h,proxy,entry.maps);
+        const plan=slotDetailPlan(entry.colorShape,fits);
+        if(!plan)continue;
+        void promoteSlot(name,entry,plan,fits);
+        break;
+      }
+    },180);
+  }
+  async function promoteSlot(name,entry,plan,fits){
+    const task=slotTask={entry,controller:new AbortController()};
+    try{
+      const maps=await readSlotDetail(entry.context,plan,[...entry.enabled],createLiveTexture,task.controller.signal);
+      if(task!==slotTask||!fits(...plan.colorShape,plan.proxy)){
+        for(const map of Object.values(maps))map.dispose();
+        return;
+      }
+      for(const map of Object.values(entry.maps))map.dispose();
+      entry.maps=maps;
+      pager.source(name,maps,entry.pixels,512);
+      paintMaterials(name);
+    }catch(error){
+      if(!task.controller.signal.aborted)console.warn('高清材质加载失败，保留快速预览',name,error);
+    }finally{
+      if(slotTask===task){
+        entry.attempted=true;slotTask=null;scheduleSlotDetail();
+      }
+    }
+  }
   function removeSlotTextures(name){
     const entry=slotTextures.get(name);
+    if(slotTask&&slotTask.entry===entry)cancelSlotDetail();
     entry?.view.dispose();
     for(const map of Object.values(entry?.maps??{}))map.dispose();
     slotTextures.delete(name);pager.source(name,null,null);
@@ -997,12 +1043,15 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     const stack=doc?.paint.textureSets?.[name];if(!stack||slotTextures.get(name)!==entry)return;
     viewportCache?.rememberSlot(stack,request,pixels);
     entry.revision=request.operation?null:request.revision;
-    if(entry.pixels===pixels){scheduleFrame(false);return;}
+    if(entry.pixels===pixels){scheduleFrame(false);scheduleSlotDetail();return;}
+    if(slotTask?.entry===entry)cancelSlotDetail();
+    entry.attempted=!request.textureSet||!!request.operation;
     const paint=request.operation?.op==='shader'?{...stack,materialGraph:request.operation.graph}:stack;
     const {maps}=updateLivePaintTextures(entry.maps,request.size,activePaintChannels(paint),space=>createLiveTexture(space,request.size));
     fillLivePaintTextures(pixels,request.size,maps);
     for(const map of Object.values(maps))map.needsUpdate=true;
     entry.maps=maps;entry.pixels=pixels;pager.source(name,maps,pixels,request.size);entry.enabled=new Set(activePaintChannels(paint));paintMaterials(name);
+    scheduleSlotDetail();
   }
   function syncSlotTextures(){
     if(pagedOut&&!active)return;
@@ -1028,7 +1077,10 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       }
       if(entry.doc!==doc){
         entry.sources=materialImageSources(doc.paint.imageDocuments,set.layers);
-        const key=JSON.stringify([set,doc.modeling,entry.sources]);
+        if(slotTask?.entry===entry)cancelSlotDetail();
+        const layout=textureLayout(doc,name);
+        entry.colorShape=slotColorShape(set,doc.paint.assets,layout,renderer.capabilities.maxTextureSize);
+        const key=JSON.stringify([set,doc.modeling,entry.sources,layout]);
         entry.context={id:doc.id,revision:doc.revision,textureSet:name,key:JSON.stringify([doc.id,doc.revision,name]),
           reuseKey:entry.key===key?entry.context?.key:undefined,fastSize:512};
         entry.doc=doc;entry.key=key;entry.draft=null;
@@ -1048,6 +1100,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       const marks=Array.isArray(operation)&&operation.length&&operation.every(o=>o?.op==='textureSet'&&o.name===name&&o.edit?.stroke?.marking);
       const next=marks?operation.map(o=>o.edit):edit?.op==='textureSet'&&edit.name===name?edit.edit:edit&&Object.hasOwn(entry.sources,edit.documentId)?operation:null;
       if(entry.draft===next)continue;
+      if(slotTask?.entry===entry)cancelSlotDetail();
       entry.draft=next;entry.view.update(next);
     }
   }
@@ -1734,8 +1787,8 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     const usage=JSON.stringify([channels,hasProjectedFill(),size!==original]);
     if(changed||usage!==liveUsageKey){liveUsageKey=usage;paintMaterials();}else request();
   }
-  function createLiveTexture(colorSpace,size){
-    const map=new THREE.DataTexture(new Uint8Array(size*size*4),size,size,THREE.RGBAFormat);
+  function createLiveTexture(colorSpace,size,height=size){
+    const map=new THREE.DataTexture(new Uint8Array(size*height*4),size,height,THREE.RGBAFormat);
     map.colorSpace=colorSpace;
     map.magFilter=THREE.LinearFilter;
     map.minFilter=THREE.LinearMipmapLinearFilter;
@@ -1874,7 +1927,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       if(disposed||doc!==target)throw Error('场景已改变');
       showLivePaint(pixels,size,null,{revision:doc.revision});
     },
-    slotPreviewPending:()=>!!proxyJob?.initial||!!(colorJob&&!colorJob.failed)||
+    slotPreviewPending:()=>!!proxyJob?.initial||!!(colorJob&&!colorJob.failed)||!!slotTask||slotTimer!==null||
       [...slotTextures.values()].some(entry=>entry.view.pendingFrame()),
     projectorUV,projectorPoint,
     textureSources(){

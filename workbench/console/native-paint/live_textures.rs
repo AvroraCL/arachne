@@ -320,6 +320,47 @@ pub unsafe extern "C" fn pack_proxy_band(
     true
 }
 
+/// Compact a square preview band to the color atlas aspect ratio. Filter
+/// only the oversampled dimension, retaining every texel on the long axis.
+///
+/// # Safety
+/// The caller owns width * rows initialized RGBA pixels at color.
+#[no_mangle]
+pub unsafe extern "C" fn compact_color_band(
+    color: *mut [u8; 4],
+    width: usize,
+    rows: usize,
+    halve_width: bool,
+    halve_height: bool,
+) -> bool {
+    if color.is_null() || !(2..=4096).contains(&width) || !(2..=64).contains(&rows)
+        || width % 2 != 0 || rows % 2 != 0
+    {
+        return false;
+    }
+    let data = unsafe { from_raw_parts_mut(color, width * rows) };
+    let dx = 1 + usize::from(halve_width);
+    let dy = 1 + usize::from(halve_height);
+    let count = (dx * dy) as u16;
+    let mut dst = 0;
+    for y in (0..rows).step_by(dy) {
+        for x in (0..width).step_by(dx) {
+            let mut sum = [count / 2; 3];
+            for row in y..y + dy {
+                for p in &data[row * width + x..row * width + x + dx] {
+                    for c in 0..3 {
+                        sum[c] += u16::from(p[c]);
+                    }
+                }
+            }
+            let [r, g, b] = sum.map(|v| (v / count) as u8);
+            data[dst] = [r, g, b, 255];
+            dst += 1;
+        }
+    }
+    true
+}
+
 fn channel_rgba<const STRIDE: usize>(
     source: &[u8], output: &mut [[u8; 4]], offset: usize, components: usize, fill: [u8; 4],
 ) {
