@@ -47,18 +47,11 @@ export function originalRegions(buffer){
       png.getUint32(8)===13&&png.getUint32(12)===0x49484452,'原图 PNG 头无效');
     return [png.getUint32(16),png.getUint32(20)];
   }
-  function regions(slot,objects,includeNormal){
-    const {images,index,source}=maps(slot,includeNormal);
-    const slots=new Set([index]);
-    gltf.materials.forEach((mat,i)=>{
-      const ref=sources.get(mat.name);
-      if(ref?.colorLoaded&&ref.colorFrom===source.colorFrom&&
-        (!includeNormal||ref.normalLoaded&&ref.normalFrom===source.normalFrom))slots.add(i);
-    });
+  function collect(slots,objects){
     const wanted=new Set(objects),seen=new Set(),used=new Set(),others=new Set();
     const meshes=[];
     for(const node of gltf.nodes){
-      const protect=wanted.has(node.name);
+      const protect=objects===null||wanted.has(node.name);
       check(!seen.has(node.name),'原始物体重名，无法安全保护');
       seen.add(node.name);
       for(const p of gltf.meshes[node.mesh]?.primitives??[]){
@@ -72,10 +65,31 @@ export function originalRegions(buffer){
         if(protect)used.add(node.name);
       }
     }
-    check(objects.every(name=>seen.has(name)),'部分合集成员不在原始模型中，请重新核对');
+    check(!objects||objects.every(name=>seen.has(name)),'部分合集成员不在原始模型中，请重新核对');
     check(used.size,'所选合集没有使用当前纹理集的物体');
-    return {images,meshes,count:used.size,others:[...others],source};
+    return {meshes,count:used.size,others:[...others]};
   }
+  function regions(slot,objects,includeNormal){
+    check(Array.isArray(objects),'请指定保护对象');
+    const {images,index,source}=maps(slot,includeNormal);
+    const slots=new Set([index]);
+    gltf.materials.forEach((mat,i)=>{
+      const ref=sources.get(mat.name);
+      if(ref?.colorLoaded&&ref.colorFrom===source.colorFrom&&
+        (!includeNormal||ref.normalLoaded&&ref.normalFrom===source.normalFrom))slots.add(i);
+    });
+    return {images,source,...collect(slots,objects)};
+  }
+  // A color alias can have its own N map and vice versa. Reserve the union
+  // of all users of this particular plane, independent of protection rules.
+  regions.padding=(slot,material)=>{
+    const {index,source}=maps(slot,false),slots=new Set([index]);
+    const key=material?'normalFrom':'colorFrom';
+    if(source[key])gltf.materials.forEach((mat,i)=>{
+      if(sources.get(mat.name)?.[key]===source[key])slots.add(i);
+    });
+    return collect(slots,null).meshes;
+  };
   regions.targets=(slot,normal)=>{
     const {images}=maps(slot,normal);
     const normalSize=normal?dimensions(images[1]):null;
@@ -125,4 +139,22 @@ export async function originalBuffer(id,model){
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buffer)),b=>b.toString(16).padStart(2,'0')).join('');
   if(hash!==meta.modelSha256)throw Error('原始模型指纹不匹配');
   return {model:hash,buffer};
+}
+
+export function rasterUV(encoder,meshes,size){
+  const check=(ok,msg)=>{if(!ok)throw Error(msg);};
+  const [width,height]=Array.isArray(size)?size:[size,size];
+  const ptr=encoder.protection_rect(width,height);
+  check(ptr,'UV 蒙版尺寸无效');
+  function input(length){
+    const addr=encoder.protection_buffer(length);
+    check(addr,'原始数据块过大');
+    return new Uint8Array(encoder.memory.buffer,addr,length);
+  }
+  for(const {uv,indices,protect} of meshes){
+    const dest=input(uv.length+indices.length);
+    dest.set(uv);dest.set(indices,uv.length);
+    check(encoder.protection_mesh(uv.length,protect),'UV 或三角形索引无效');
+  }
+  return {mask:new Uint8Array(encoder.memory.buffer,ptr,width*height),check,input};
 }

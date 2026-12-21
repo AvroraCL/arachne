@@ -2,7 +2,7 @@
 import {checkSupplement} from './chromove-wt-plan.mjs';
 import {readMaterialBands,pbrStride} from './material-frame.mjs';
 
-async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha,protections=[],checkOnly=false}){
+async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha,protections=[],padding=false,checkOnly=false}){
   // Register onmessage synchronously. The archive module awaits WASM
   // compilation, so load it only after receiving the first export request.
   const {gameArchive,encoder}=await import('./chromove-wt-archive.mjs');
@@ -10,11 +10,17 @@ async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha,protect
   for(const {file} of plan.supplements){
     checkSupplement(new Uint8Array(await file.slice(0,148).arrayBuffer()),file.size);
   }
-  let original;
-  if(protections.length){
+  let original,prepareOriginal,pad;
+  if(protections.length||padding){
     postMessage({status:'核对原始模型和保护范围'});
-    const {loadOriginalModel}=await import('./wt-original-source.mjs');
-    original=await loadOriginalModel(id,protections[0].model);
+    const {originalBuffer,originalRegions,rasterUV}=await import('./wt-glb-source.mjs');
+    original=await originalBuffer(id,protections[0]?.model);
+    const regions=originalRegions(original.buffer);
+    if(protections.length)prepareOriginal=(await import('./wt-original-source.mjs')).prepareOriginal(regions);
+    pad=(slot,size,material)=>{
+      const {mask,check}=rasterUV(encoder,regions.padding(slot,material),size);
+      check(checkOnly?mask.includes(1):encoder.pad_uv_edges(material),slot+' 的 UV 扩边失败，请核对模型和尺寸');
+    };
   }
   for(const {slot,files,targets} of plan.groups){
     const dims=targets??files.map(()=>[size,size]);
@@ -22,9 +28,10 @@ async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha,protect
     if(!side)throw Error('无法确认贴图尺寸');
     const rule=protections.find(r=>r.slot===slot);
     if(rule&&original.model!==rule.model)throw Error('原图保护模型不匹配');
-    const prepare=target=>original.prepare(encoder,slot,rule.objects,target,files.length===2);
+    const prepare=target=>prepareOriginal(encoder,slot,rule.objects,target,files.length===2);
     if(checkOnly){
       if(rule)for(const target of dims)prepare(target);
+      if(padding)for(const i of files.keys())pad(slot,dims[i],i!==0);
       continue;
     }
     postMessage({status:'合成 '+slot+'  '+dims.slice(0,files.length).map(d=>d.join(' × ')).join(' / ')});
@@ -45,10 +52,15 @@ async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha,protect
       const ptr=encoder.resize_plane(i,width,height);
       if(!ptr)throw Error('无法按原图比例生成 DDS');
       if(rule){
-        if(!region||width!==dims[0][0]||height!==dims[0][1])region=prepare(dims[i]);
+        if(!region||padding||width!==dims[0][0]||height!==dims[0][1])region=prepare(dims[i]);
         postMessage({status:'还原 '+rule.name+' · '+region.pixels+' 像素'});
         region.restore(i!==0);
-      }else if(i===0&&bc3){
+      }
+      if(padding){
+        postMessage({status:'UV 边缘膨胀 3 px · '+files[i]});
+        pad(slot,dims[i],i!==0);
+      }
+      if(!rule&&i===0&&bc3){
         const pixels=new Uint8Array(encoder.memory.buffer,ptr,width*height*4);
         rgb=new Uint8Array(width*height*3);
         for(let k=0,j=0;k<pixels.length;k+=4){

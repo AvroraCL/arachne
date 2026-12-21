@@ -201,6 +201,69 @@ pub extern "C" fn protection_restore(plane: u32) -> bool {
     STATE.with_borrow(|s| s.restore(plane).is_some())
 }
 
+// Only original island texels can donate. In a narrow gutter the closest
+// island wins, with stable row order on ties. Copy all four bytes verbatim,
+// including RGB under zero alpha and the two packed normal components.
+fn pad_edges(mask: &[u8], [w, h]: [usize; 2], pixels: &mut [u8]) {
+    let mut distance = vec![10u8; mask.len()];
+    for (src, &bits) in mask.iter().enumerate() {
+        if bits == 0 {
+            continue;
+        }
+        let (x, y) = (src % w, src / w);
+        // Use the same repeat addressing as the UV rasterizer.
+        let at = |dx: isize, dy: isize| {
+            (y.wrapping_add_signed(dy) & (h - 1)) * w + (x.wrapping_add_signed(dx) & (w - 1))
+        };
+        if mask[at(-1, 0)] != 0
+            && mask[at(1, 0)] != 0
+            && mask[at(0, -1)] != 0
+            && mask[at(0, 1)] != 0
+        {
+            continue;
+        }
+        for dy in -3isize..=3 {
+            for dx in -3isize..=3 {
+                let d = (dx * dx + dy * dy) as u8;
+                if d > 9 {
+                    continue;
+                }
+                let dst = at(dx, dy);
+                if mask[dst] == 0 && d < distance[dst] {
+                    distance[dst] = d;
+                    pixels.copy_within(src * 4..src * 4 + 4, dst * 4);
+                }
+            }
+        }
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn pad_uv_edges(material: bool) -> bool {
+    STATE.with_borrow(|s| {
+        ENCODER.with_borrow_mut(|e| {
+            if s.size.contains(&0)
+                || s.size != e.targets[material as usize]
+                || e.row != e.side
+                || e.output_len != 0
+                || !s.mask.iter().any(|&v| v != 0)
+            {
+                return false;
+            }
+            let dst = if material {
+                &mut e.material
+            } else {
+                &mut e.color
+            };
+            let Some(pixels) = dst.get_mut(HEADER..HEADER + s.mask.len() * 4) else {
+                return false;
+            };
+            pad_edges(&s.mask, s.size, pixels);
+            true
+        })
+    })
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn covered() -> bool {
     STATE.with_borrow(|s| s.mask.iter().any(|b| b & 1 != 0))
@@ -229,6 +292,26 @@ pub(super) fn clear() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn three_pixel_gutters_keep_islands_separate() {
+        let mut mask = vec![0; 16 * 8];
+        let mut pixels = vec![0; mask.len() * 4];
+        for (src, color) in [(0, [1, 2, 3, 0]), (5, [4, 5, 6, 7])] {
+            mask[src] = 1;
+            pixels[src * 4..src * 4 + 4].copy_from_slice(&color);
+        }
+        pad_edges(&mask, [16, 8], &mut pixels);
+        let pixel = |x: usize, y: usize| &pixels[(y * 16 + x) * 4..(y * 16 + x) * 4 + 4];
+        for (x, y) in [(0, 0), (2, 0), (0, 3), (2, 2), (13, 0), (0, 5)] {
+            assert_eq!(pixel(x, y), [1, 2, 3, 0]);
+        }
+        for x in [3, 4, 5, 8] {
+            assert_eq!(pixel(x, 0), [4, 5, 6, 7]);
+        }
+        for (x, y) in [(0, 4), (1, 3), (9, 0), (12, 0)] {
+            assert_eq!(pixel(x, y), [0; 4]);
+        }
+    }
     #[test]
     fn shared_pixels_repeat_and_winding() {
         let mut m = vec![0; 16];

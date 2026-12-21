@@ -39,6 +39,8 @@ struct Group {
     files: Vec<String>,
     targets: Option<[[usize; 2]; 2]>,
     original: Option<Regions>,
+    #[serde(default)]
+    padding: Vec<Regions>,
 }
 #[derive(Deserialize)]
 struct Model {
@@ -170,6 +172,7 @@ pub(super) fn deliver(
     let mut archive = output.map(Archive::create).transpose()?;
     let mut checks = Vec::new();
     let mut protected = Vec::new();
+    let mut padded = Vec::new();
     if !plan.groups.iter().flat_map(|g| &g.files).eq(&plan.files) {
         return Err("涂装清单顺序错误".into());
     }
@@ -185,6 +188,14 @@ pub(super) fn deliver(
             .transpose()?;
         if region.is_some() {
             protected.push(slot)
+        }
+        let padding = group
+            .padding
+            .iter()
+            .map(|r| r.resolve(&model))
+            .collect::<Result<Vec<_>>>()?;
+        if !padding.is_empty() {
+            padded.push(slot);
         }
         let targets = group.targets.unwrap_or([[size, size]; 2]);
         // The live compositor streams only 512, 2048 or 4096 for export.
@@ -203,13 +214,13 @@ pub(super) fn deliver(
             wt_source,
         };
         let Some(zip) = archive.as_mut() else {
-            settings.encode(None, region.as_ref())?;
+            settings.encode(None, region.as_ref(), &padding)?;
             continue;
         };
         let params = json!({"revision":revision,"textureSet":slot,"tileBase":true,"resolution":size,"format":"pbr8"});
         let encoded = service
             .stream_material(id, "live", &params, |stream| {
-                settings.encode(Some(stream), region.as_ref())
+                settings.encode(Some(stream), region.as_ref(), &padding)
             })?
             .ok_or("DDS 编码失败")?;
         for (index, file) in group.files.iter().enumerate() {
@@ -244,7 +255,7 @@ pub(super) fn deliver(
     Ok(
         json!({"dds":plan.files.len(),"warnings":plan.warnings,"skin":{
             "bundle":plan.name,"size":size,"mipChecks":checks,"files":plan.files,"mappings":plan.maps,
-            "protectedSlots":protected,"normal":if wt_source{"wt"}else{"chromove"},
+            "protectedSlots":protected,"paddedSlots":padded,"normal":if wt_source{"wt"}else{"chromove"},
             "flip":flip,"alpha":alpha,"bc3":bc3,"archiveVerified":output.is_some()
         }}),
     )

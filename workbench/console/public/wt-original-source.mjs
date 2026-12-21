@@ -1,24 +1,13 @@
-import {originalRegions,originalBuffer} from './wt-glb-source.mjs';
+import {originalRegions,originalBuffer,rasterUV} from './wt-glb-source.mjs';
 
 export function readOriginalModel(buffer){
-  const regions=originalRegions(buffer);
+  return prepareOriginal(originalRegions(buffer));
+}
+
+export function prepareOriginal(regions){
   return (encoder,slot,objects,size,includeNormal)=>{
     const {images,meshes,count,others,source}=regions(slot,objects,includeNormal);
-    const check=(ok,msg)=>{if(!ok)throw Error(msg);};
-    const [width,height]=Array.isArray(size)?size:[size,size];
-    const ptr=encoder.protection_rect(width,height);
-    check(ptr,'保护蒙版尺寸无效');
-    function input(length){
-      const addr=encoder.protection_buffer(length);
-      check(addr,'原始数据块过大');
-      return new Uint8Array(encoder.memory.buffer,addr,length);
-    }
-    for(const {uv,indices,protect} of meshes){
-      const dest=input(uv.length+indices.length);
-      dest.set(uv);dest.set(indices,uv.length);
-      check(encoder.protection_mesh(uv.length,protect),'UV 或三角形索引无效，已停止保护');
-    }
-    const mask=new Uint8Array(encoder.memory.buffer,ptr,width*height);
+    const {mask,check,input}=rasterUV(encoder,meshes,size);
     let pixels=0,overlap=0;
     for(const value of mask){pixels+=value&1;if(value===3)overlap++;}
     check(pixels,'当前尺寸下没有可保护的 UV 像素');

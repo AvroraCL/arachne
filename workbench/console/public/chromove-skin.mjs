@@ -61,11 +61,11 @@ export async function exportSourceSkin(context,ref,size,status,doc){
     material:ref.normalLoaded,normalFrom:ref.normalFrom}]);
   const protections=protection(doc,plan,true);
   plan.groups[0].targets=vehicleTargets(ref,ref.normalLoaded);
-  const file=await encode({id,revision,plan,size,protections,flip:false,wtSource:true,bc3:false,alpha:0},signal,status);
+  const file=await encode({id,revision,plan,size,protections,padding:true,flip:false,wtSource:true,bc3:false,alpha:0},signal,status);
   await context.verify();
   checkProtection(doc,plan,protections);
   context.download(file,plan.name+'.zip');
-  status.textContent=plan.files.length+' 张 DDS 和 BLK 已校验'+(protections.length?' · 已保护 '+protections[0].name:'');
+  status.textContent=plan.files.length+' 张 DDS 和 BLK 已校验 · UV 扩边 3 px'+(protections.length?' · 已保护 '+protections[0].name:'');
 }
 
 export function open(ctx){
@@ -86,6 +86,9 @@ export function open(ctx){
   const alpha=field(settings,'颜色 Alpha','工程透明度',['工程透明度','纯黑','纯白']);
   const mode=field(settings,'法线约定',sources.size?'战雷原图':'Chromove',['战雷原图','Chromove']);
   const flip=field(settings,'额外翻转法线 Y',false,'checkbox');
+  const padding=field(settings,'UV 边缘膨胀 3 px',sources.size>0,'checkbox');
+  padding.disabled=!sources.size;
+  padding.parentElement.title=sources.size?'生成 Mipmap 前向岛外延伸 3 像素，减少游戏中的接缝黑边。仅处理生成的 DDS。':'需要战雷载具资源库导入的模型';
   const toolbar=element(body,'div','','wt-toolbar');
   const count=element(toolbar,'strong');
   const rows=[];
@@ -356,7 +359,7 @@ export function open(ctx){
     // The resolved BLK already holds aliases, conflict choices and destination names.
     const sets=rows.flatMap(r=>r.read()).map(({slot,name,material,damage,fixed,colorFrom,normalFrom})=>
       ({slot,name,material,damage,fixed,colorFrom,normalFrom}));
-    const skin={sets,bundle:p.name,template:p.blk,size:outputSize(),flip:flip.checked,
+    const skin={sets,bundle:p.name,template:p.blk,size:outputSize(),flip:flip.checked,padding:padding.checked,
       wtSource:mode.selectedIndex===0,bc3:format.selectedIndex===1,alpha:alpha.selectedIndex,
       protections:protection(doc,p,mode.selectedIndex===0)};
     if(readSkin(doc,skin,activeExtension('wt-protect')).plan.blk!==p.blk)
@@ -405,13 +408,14 @@ export function open(ctx){
     const p=plan();
     const protections=protection(doc,p,mode.selectedIndex===0);
     const checks=[];
-    const file=await encode({id:doc.id,revision:doc.revision,plan:p,size:outputSize(),protections,flip:flip.checked,
+    const file=await encode({id:doc.id,revision:doc.revision,plan:p,size:outputSize(),protections,flip:flip.checked,padding:padding.checked,
       wtSource:mode.selectedIndex===0,bc3:format.selectedIndex===1,alpha:alpha.selectedIndex},signal,status,checks);
     await ui.verify();
     checkProtection(doc,p,protections);
     downloadTexture(file,p.name+'.zip');
     const risks=checks.filter(c=>c.color).flatMap(c=>c.levels).filter(l=>l.risk>0);
     status.textContent=checks.length+' 张 DDS 已回读，BLK 引用和压缩包完整'+
+      (padding.checked?' · UV 扩边 3 px':'')+
       (risks.length?'。'+risks.length+' 个尺寸有接缝风险，最高 '+Math.max(...risks.map(r=>r.size))+' px':'')+
       (protections.length?' · 已保护 '+protections.length+' 个纹理集':'');
   },true);

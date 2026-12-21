@@ -6,6 +6,7 @@ import {encodeDDS} from './chromove-dds-reference.mjs';
 import {protectionMembers,protectionPlan,saveProtection,savedProtections,validateProtections} from '../public/wt-protection-settings.mjs';
 import {readOriginalModel} from '../public/wt-original-source.mjs';
 import {originalRegions} from '../public/wt-glb-source.mjs';
+import {readSkin} from '../public/wt-delivery-plan.mjs';
 import {vehicleTarget,vehicleTargets} from '../public/vehicle-texture-source.mjs';
 
 test('automatic WT output respects independent source planes and a 4K long edge',()=>{
@@ -95,6 +96,42 @@ test('protected transparent RGB and all N channels take precedence over export o
   }
 });
 
+test('source-size presets expand by default, manual presets and explicit opt-out preserve legacy output',()=>{
+  const doc={source:{material:'body'},paint:{layers:[]}};
+  const skin={sets:[{slot:'body',name:'body',material:true}],size:'source',alpha:0,bc3:false,flip:false,wtSource:true,protections:[]};
+  assert.equal(readSkin(doc,skin,false).padding,true);
+  assert.equal(readSkin(doc,{...skin,padding:false},false).padding,false);
+  assert.equal(readSkin(doc,{...skin,size:512},false).padding,false);
+  assert.throws(()=>readSkin(doc,{...skin,padding:3},false),/膨胀/);
+});
+
+test('DDS padding copies packed bytes at the final rectangular resolution before mip generation',async()=>{
+  const {instance:{exports:e}}=await WebAssembly.instantiate(await readFile(new URL('../public/chromove-dds.wasm',import.meta.url)));
+  const input=e.begin_skin(32,true,false,true,false,0);
+  new Uint8Array(e.memory.buffer,input,32*32*15).fill(0);
+  assert.ok(e.push(0));
+  const planes=[];
+  for(const [plane,w,h] of [[0,32,16],[1,16,8]]){
+    const ptr=e.resize_plane(plane,w,h),mask=e.protection_rect(w,h);
+    assert.ok(ptr&&mask);
+    new Uint8Array(e.memory.buffer,ptr,w*h*4).fill(0);
+    const k=4*w+6,rgba=[11,22,33,plane?44:0];
+    assert.equal(e.pad_uv_edges(plane),0);
+    new Uint8Array(e.memory.buffer,mask,w*h)[k]=1;
+    new Uint8Array(e.memory.buffer,ptr+k*4,4).set([33,22,11,rgba[3]]);
+    assert.equal(e.pad_uv_edges(plane),1);
+    const expected=new Uint8Array(w*h*4);
+    for(let y=-3;y<=3;y++)for(let x=-3;x<=3;x++)
+      if(x*x+y*y<=9)expected.set(rgba,(k+y*w+x)*4);
+    planes.push(encodeDDS(expected,w,h));
+  }
+  for(const [plane,dds] of planes.entries()){
+    const out=e.finish(plane);
+    assert.ok(out);
+    assert.deepEqual(new Uint8Array(e.memory.buffer,out,e.byte_len()),dds);
+  }
+});
+
 test('invalid source buffers cannot supply protection data',()=>{
   assert.throws(()=>readOriginalModel(new ArrayBuffer(32)),/GLB/);
 });
@@ -120,6 +157,8 @@ test('shared source aliases contribute to rectangular protection, unrelated N ma
   chunk.writeUInt32LE(bin.length);chunk.writeUInt32LE(0x004e4942,4);
   const buffer=Uint8Array.from(Buffer.concat([header,json,chunk,bin])).buffer;
   assert.deepEqual(originalRegions(buffer).targets('body',true),[[64,32],[32,16]]);
+  assert.equal(originalRegions(buffer).padding('body',false).length,3);
+  assert.equal(originalRegions(buffer).padding('body',true).length,2);
   const {instance:{exports:e}}=await WebAssembly.instantiate(await readFile(new URL('../public/chromove-dds.wasm',import.meta.url)));
   const region=readOriginalModel(buffer)(e,'body',['equipment','separate'],[64,32],true);
   assert.equal(region.count,1);

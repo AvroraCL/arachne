@@ -219,8 +219,10 @@ function fields(value,allowed){
   for(const key of Object.keys(value))if(!allowed.includes(key))throw Error('未知的涂装设置 '+key);
 }
 export function readSkin(doc,skin,enabled){
-  fields(skin,['sets','size','flip','wtSource','alpha','bc3','bundle','template','protections']);
+  fields(skin,['sets','size','flip','wtSource','alpha','bc3','bundle','template','protections','padding']);
   const {sets,size,flip,wtSource,alpha,bc3,bundle,template}=skin;
+  const {padding=size==='source'}=skin;
+  if(typeof padding!=='boolean')throw Error('UV 边缘膨胀开关无效');
   if(!['source',512,1024,2048,4096].includes(size)||![0,1,2].includes(alpha)||
      ![flip,wtSource,bc3].every(v=>typeof v==='boolean')||!Array.isArray(sets))
     throw Error('请核对 DDS 尺寸、法线、透明度与压缩选项');
@@ -238,7 +240,7 @@ export function readSkin(doc,skin,enabled){
   if(protections.length!==saved.length)throw Error('保护规则包含未导出的材质');
   if(protections.length&&!wtSource)throw Error('保护原图时请选择「战雷原图」法线约定');
   if(protections.length&&bc3)plan.warnings.push('DXT5 为有损压缩，精确保留请使用无损 32 位');
-  return {id:doc.id,revision:doc.revision,plan,size,flip,wtSource,alpha,bc3,protections};
+  return {id:doc.id,revision:doc.revision,plan,size,flip,wtSource,alpha,bc3,protections,padding};
 }
 
 // Both archive writers must reject missing or orphaned textures.

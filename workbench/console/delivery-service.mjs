@@ -99,7 +99,7 @@ export async function planSkin(doc,skin,enabled,{textureSets}){
     if(!textureSets.some(s=>s.name===slot&&s.paintable))throw Error('找不到可绘制的材质 '+slot);
   }
   const auto=request.size==='source';
-  if(!protections.length&&!auto)return request;
+  if(!protections.length&&!auto&&!request.padding)return request;
   const {viewportManifest,viewportFile}=await import('./viewport.mjs');
   const {originalRegions}=await import('./public/wt-glb-source.mjs');
   const {createHash}=await import('node:crypto');
@@ -110,14 +110,16 @@ export async function planSkin(doc,skin,enabled,{textureSets}){
   const regions=originalRegions(bytes.byteOffset||bytes.length!==bytes.buffer.byteLength
     ?bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length):bytes.buffer);
   const range=view=>[view.byteOffset,view.byteLength];
+  const ranges=(meshes,images=[])=>({images:images.map(range),meshes:meshes.map(({uv,indices,protect})=>[range(uv),range(indices),protect])});
   for(const group of plan.groups){
     if(auto)group.targets=regions.targets(group.slot,group.files.length===2);
+    if(request.padding)group.padding=group.files.map((_,i)=>ranges(regions.padding(group.slot,i!==0)));
     const rule=protections.find(r=>r.slot===group.slot);
     if(!rule)continue;
     const {images,meshes}=regions(group.slot,rule.objects,group.files.length===2);
-    group.original={images:images.map(range),meshes:meshes.map(({uv,indices,protect})=>[range(uv),range(indices),protect])};
+    group.original=ranges(meshes,images);
   }
   if(auto)request.size=Math.max(...plan.groups.flatMap(g=>g.targets.flat()));
-  if(protections.length)request.original={key,sha,length:bytes.length};
+  if(protections.length||request.padding)request.original={key,sha,length:bytes.length};
   return request;
 }

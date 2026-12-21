@@ -43,6 +43,7 @@ impl Settings {
         &self,
         input: Option<&mut dyn Read>,
         original: Option<&Original<'_>>,
+        padding: &[Original<'_>],
     ) -> Result<Option<Encoded>> {
         let _reset = Reset;
         let side = self.size;
@@ -50,6 +51,9 @@ impl Settings {
             return Err("DDS 设置无效".into());
         }
         let count = if self.material { 2 } else { 1 };
+        if !padding.is_empty() && padding.len() != count {
+            return Err("UV 扩边通道数量错误".into());
+        }
         let targets = &self.targets[..count];
         if !targets
             .iter()
@@ -58,24 +62,29 @@ impl Settings {
         {
             return Err("DDS 输出尺寸无效".into());
         }
+        if original.is_some_and(|src| {
+            !self.wt_source || src.images.len() != if self.material { 3 } else { 1 }
+        }) {
+            return Err("原图保护数据无效".into());
+        }
         let prepare = |src: &Original, [w, h]: [usize; 2]| -> Result<()> {
-            if !self.wt_source
-                || src.images.len() != if self.material { 3 } else { 1 }
-                || protect::protection_rect(w, h).is_null()
-            {
+            if protect::protection_rect(w, h).is_null() {
                 return Err("原图保护数据无效".into());
             }
             for &(uv, indices, selected) in &src.meshes {
                 if !protect::load(&[uv, indices]) || !protect::protection_mesh(uv.len(), selected) {
-                    return Err("保护网格或 UV 无效".into());
+                    return Err("网格或 UV 无效".into());
                 }
             }
             if !protect::covered() {
-                return Err("当前尺寸下没有可保护的 UV 像素".into());
+                return Err("当前尺寸下没有选中的 UV 像素".into());
             }
             Ok(())
         };
         let Some(input) = input else {
+            for (src, target) in padding.iter().zip(targets) {
+                prepare(src, *target)?;
+            }
             if let Some(src) = original {
                 for target in targets {
                     prepare(src, *target)?;
@@ -110,7 +119,7 @@ impl Settings {
                 return Err("DDS 缩放失败".into());
             }
             if let Some(src) = original {
-                if i == 0 || targets[i] != targets[0] {
+                if i == 0 || targets[i] != targets[0] || !padding.is_empty() {
                     prepare(src, [w, h])?;
                 }
                 for plane in if i == 0 { 0..1 } else { 1..3 } {
@@ -120,7 +129,14 @@ impl Settings {
                         return Err("无法恢复原图通道".into());
                     }
                 }
-            } else if i == 0 && self.bc3 {
+            }
+            if let Some(coverage) = padding.get(i) {
+                prepare(coverage, [w, h])?;
+                if !protect::pad_uv_edges(i != 0) {
+                    return Err("UV 边缘膨胀失败".into());
+                }
+            }
+            if original.is_none() && i == 0 && self.bc3 {
                 reference.reserve(w * h * 3);
                 ENCODER.with_borrow(|e| {
                     for p in e.color[HEADER..HEADER + w * h * 4].chunks_exact(4) {
@@ -159,10 +175,10 @@ mod tests {
         };
         let data = vec![100; 512 * 512 * 15 + 1];
         for n in [0, data.len() - 2, data.len()] {
-            assert!(config.encode(Some(&mut &data[..n]), None).is_err());
+            assert!(config.encode(Some(&mut &data[..n]), None, &[]).is_err());
         }
         let ok = config
-            .encode(Some(&mut &data[..data.len() - 1]), None)
+            .encode(Some(&mut &data[..data.len() - 1]), None, &[])
             .unwrap()
             .unwrap();
         assert_eq!(&ok.color[..4], b"DDS ");
@@ -200,12 +216,12 @@ mod tests {
             meshes: vec![(&uv, &idx, false)],
             images: images.iter().map(Vec::as_slice).collect(),
         };
-        assert!(config.encode(None, Some(&src)).is_err());
+        assert!(config.encode(None, Some(&src), &[]).is_err());
         src.meshes[0].2 = true;
-        config.encode(None, Some(&src)).unwrap();
+        config.encode(None, Some(&src), &[]).unwrap();
         let data = vec![17; 512 * 512 * 15];
         let out = config
-            .encode(Some(&mut data.as_slice()), Some(&src))
+            .encode(Some(&mut data.as_slice()), Some(&src), &[])
             .unwrap()
             .unwrap();
         let first = super::super::HEADER;
@@ -214,5 +230,21 @@ mod tests {
         let last = first + 512 * 512 * 4;
         assert_eq!(&out.color[last - 4..last], &[17, 17, 17, 255]);
         assert_eq!(&out.color[last..last + 4], &[33, 22, 11, 0]);
+        let coverage = || Original {
+            meshes: vec![(&uv, &idx, true)],
+            images: vec![],
+        };
+        let padded = config
+            .encode(
+                Some(&mut data.as_slice()),
+                Some(&src),
+                &[coverage(), coverage()],
+            )
+            .unwrap()
+            .unwrap();
+        let edge = first + 4 * (256 * 512 + 258);
+        assert_eq!(&padded.color[edge..edge + 4], &[33, 22, 11, 0]);
+        assert_eq!(&padded.material[edge..edge + 4], &[34, 188, 243, 45]);
+        assert_eq!(&padded.color[edge + 16..edge + 20], &[17, 17, 17, 255]);
     }
 }
