@@ -56,8 +56,8 @@ try{
   if(browserTest){
     assert.equal((await plugin('list')).damaged,true);
     const before=await read();
-    const {chromium}=await import('playwright-core');
-    const browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+    const {launchRenderBrowser}=await import('../render-browser.mjs');
+    const browser=await launchRenderBrowser({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
     try{
       const page=await browser.newPage();
       page.on('dialog',d=>d.accept());
@@ -411,8 +411,8 @@ print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"size":struct.unpack(
   await ui({action:'restore',id:'video'});
   assert.equal((await plugin('inspect','video')).enabled,true);
   if(browserTest){
-    const {chromium}=await import('playwright-core');
-    const browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+    const {launchRenderBrowser}=await import('../render-browser.mjs');
+    const browser=await launchRenderBrowser({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
     try{
       const page=await browser.newPage({viewport:{width:1440,height:900}});
       page.setDefaultTimeout(16000);

@@ -199,7 +199,9 @@ fn original_size(doc: &Value, slot: &str) -> Option<[u32; 2]> {
     let layer = stack["layers"]
         .as_array()?
         .iter()
-        .find(|l| l["kind"] == "fill" && l["maps"].is_object())?;
+        .find(|l| {
+            l["kind"] == "fill" && l["maps"].as_object().is_some_and(|maps| !maps.is_empty())
+        })?;
     for channel in [
         "color",
         "normal",
@@ -557,4 +559,33 @@ pub fn render_sheet(
     }
     out.complete = true;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn original_size_skips_empty_fill_maps_but_not_the_first_mapped_fill() {
+        let mut doc = json!({
+            "source": {"material": "Ceramic"},
+            "paint": {
+                "layers": [
+                    {"kind": "fill", "maps": {}},
+                    {"kind": "decal"},
+                    {"kind": "fill", "maps": {"color": "wide"}},
+                    {"kind": "fill", "maps": {"color": "square"}}
+                ],
+                "assets": {
+                    "wide": {"width": 6000, "height": 3000},
+                    "square": {"width": 256, "height": 256}
+                }
+            }
+        });
+        assert_eq!(original_size(&doc, "Ceramic"), Some([4096, 2048]));
+        doc["paint"]["textureSets"]["Lid"]["layers"] = doc["paint"]["layers"].clone();
+        assert_eq!(original_size(&doc, "Lid"), Some([4096, 2048]));
+        doc["paint"]["layers"] = json!([{"kind": "fill", "maps": {}}]);
+        assert_eq!(original_size(&doc, "Ceramic"), None);
+    }
 }

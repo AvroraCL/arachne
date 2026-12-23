@@ -2,7 +2,6 @@
 // This is an optional source-tree companion, not a replacement for live UI recording.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 
 export async function encodeLesson({consoleDir,framesDir,output,fps=8}){
@@ -19,8 +18,8 @@ export async function encodeLesson({consoleDir,framesDir,output,fps=8}){
     if(width===undefined){width=w;height=h;}
     if(w!==width||h!==height||w<1||h<1||w>1920||h>1920)throw Error('inconsistent or excessive frame dimensions');
   }
-  const {chromium}=createRequire(path.join(consoleDir,'package.json'))('playwright-core');
-  const browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  const {launchRenderBrowser}=await import(pathToFileURL(path.join(consoleDir,'render-browser.mjs')));
+  const browser=await launchRenderBrowser({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   try{
     const page=await browser.newPage({acceptDownloads:true});
     const origin='http://127.0.0.1';

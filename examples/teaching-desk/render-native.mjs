@@ -3,8 +3,7 @@
 import fs from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
-import {createRequire} from 'node:module';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {createHash} from 'node:crypto';
@@ -72,11 +71,8 @@ server.listen(0,'127.0.0.1');await once(server,'listening');
 const base='http://127.0.0.1:'+server.address().port;
 let browser;
 try{
-  const require=createRequire(path.join(consoleDir,'package.json'));
-  const {chromium}=require('playwright-core');
-  const executablePath=process.env.ARACHNE_BROWSER;
-  const extra=[];
-  browser=await chromium.launch({executablePath,args:[...extra,'--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-background-networking']});
+  const {launchRenderBrowser}=await import(pathToFileURL(path.join(consoleDir,'render-browser.mjs')));
+  browser=await launchRenderBrowser({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-background-networking']});
   const page=await browser.newPage({viewport:{width,height},deviceScaleFactor:1});
   await page.route('**/*',route=>new URL(route.request().url()).origin===base||route.request().url().startsWith('blob:')||route.request().url().startsWith('data:')?route.continue():route.abort());
   const pageErrors=[];

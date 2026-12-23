@@ -73,6 +73,8 @@ Linux x64 目前为实验性支持。在 Ubuntu 24.04 或 26.04 上打包时，�
 
 Linux CI 在 Ubuntu 24.04 和 26.04 上分别构建，先测便携包，再安装 DEB。以普通用户在图形会话中运行 `npm --prefix workbench/console run verify:linux-portable`，无显示器时可加前缀 `xvfb-run -a -s '-screen 0 1640x1040x24'`。测试会校验压缩包，解压到含空格的临时目录，检查实际启动方式、渲染进程沙箱、瓷瓶工程、PNG 渲染、GLB 导出和关闭后的离线 CLI。自动化检查支持 Electron 和系统 Chrome/Chromium。测试不修改 AppArmor 或内核策略。
 
+后台渲染始终要求 Chromium 沙箱。Linux 系统拒绝随包浏览器创建沙箱时，工作台会尝试权限受保护的系统浏览器。若仍无法启动，确认系统浏览器可信后，可在启动前将 `ARACHNE_LINUX_BROWSER_FALLBACK` 设为 `google-chrome-stable`、`chromium` 或 `chromium-browser`。该选项只使用 `/usr/bin/` 下的对应启动器，仍要求沙箱。GitHub 托管的 Ubuntu 测试机显式选用 `google-chrome-stable`。
+
 开发者安装 DEB 后可在图形会话中运行 `npm --prefix workbench/console run verify:linux-desktop`。测试用独立的 XDG 目录打开瓷瓶示例，校验 PNG 和 GLB，并在退出桌面程序后离线导入工程。
 
 ## 内置智能体

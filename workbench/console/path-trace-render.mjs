@@ -4,8 +4,7 @@ import fs from 'node:fs/promises';
 import {scratchRoot} from './workbench-scratch.mjs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {chromium} from 'playwright-core';
-import {hardwareRenderArgs} from './render-browser.mjs';
+import {hardwareRenderArgs,launchRenderBrowser} from './render-browser.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {openRenderInputs} from './path-trace-inputs.mjs';
 import {textureLabel} from './public/paint-channels.mjs';
@@ -74,7 +73,7 @@ async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,re
     const {width,height,bitDepth,pngSpace,exrSpace,fileFormat,oidn,device}=input.settings;
     const cpu=device==='cpu';
     inputs=await openRenderInputs(files,{signal,oidn:oidn?{width,height,cpu}:undefined});
-    browser=await chromium.launch({
+    browser=await launchRenderBrowser({
       ...(process.env.ARACHNE_BROWSER?{executablePath:process.env.ARACHNE_BROWSER}:{}),
       args:cpu?['--enable-unsafe-swiftshader','--use-angle=swiftshader']:
         [...hardwareRenderArgs(),'--enable-unsafe-swiftshader']

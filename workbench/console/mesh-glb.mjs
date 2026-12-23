@@ -163,8 +163,10 @@ function planarFan(face,tris,indices,part){
 }
 export function loadPart(file,node,primitive=0,useAccessorIds=false,planarTemplate=false){
   const {doc}=file,obj=doc.nodes[node],part=doc.meshes[obj?.mesh]?.primitives[primitive];
-  if(!part||part.targets||part.extensions||!([undefined,4].includes(part.mode))||part.attributes.TEXCOORD_0==null)
-    throw Error('需要带 UV 的三角网格，形态键或压缩扩展请先转换为可编辑副本');
+  if(!part)throw Error('请选择有效的网格图元');
+  if(part.targets||part.extensions)throw Error('形态键或扩展请先转换为可编辑副本');
+  if(![undefined,4].includes(part.mode))throw Error('网格编辑需要普通三角网格');
+  if(part.attributes?.TEXCOORD_0==null)throw Error('网格缺少 TEXCOORD_0（UV0），请先对副本展开 UV，再重新导入');
   const count=doc.accessors[part.indices??part.attributes.POSITION]?.count;
   if(count>capacity.faces*3&&!part.extras?.arachneFaceGroups)
     throw Error('此分段有 '+count/3+' 个三角面，超过本机编辑预算 '+capacity.faces+'。请在设置 → 系统与性能中调整，或拆分网格');

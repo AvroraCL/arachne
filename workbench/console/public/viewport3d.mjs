@@ -887,6 +887,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   }
   function pageInactiveSlots(){
     clearTimeout(pageOutTimer);
+    claimPrimaryColor();
     if(!active){
       cancelSlotDetail();
       colorJob=null;
@@ -996,6 +997,24 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     clearTimeout(slotTimer);slotTimer=null;
     slotTask?.controller.abort();slotTask=null;
   }
+  function claimPrimaryColor(){
+    const side=savedPaint?.[1];
+    const reserve=active&&model&&doc&&side>512&&!savedPaint[2]&&
+      nativeColorAllowed(side,textureLayout(doc,doc.source.material),savedPaint[3]?.draft);
+    budget.claimColor(reserve?side:0,()=>livePaint,rebalanceSlots);
+  }
+  function rebalanceSlots(underPressure,relaxed){
+    for(const [name,entry] of slotTextures){
+      if(relaxed&&entry.limited)entry.attempted=false;
+      if(entry.promoted&&underPressure()){
+        // The quick frame is still cached. Restore it without a network read.
+        setSlotPreview(name,entry,entry.pixels,entry.previewSize);
+        entry.attempted=false;
+      }
+    }
+    scheduleSlotDetail();
+    request();
+  }
   function scheduleSlotDetail(){
     if(!active||disposed||slotTimer!==null||slotTask)return;
     slotTimer=setTimeout(()=>{
@@ -1017,12 +1036,15 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     try{
       const maps=await readSlotDetail(entry.context,plan,[...entry.enabled],createLiveTexture,task.controller.signal);
       if(task!==slotTask||!fits(...plan.colorShape,plan.proxy)){
+        if(task===slotTask)entry.limited=true;
         for(const map of Object.values(maps))map.dispose();
         return;
       }
       for(const map of Object.values(entry.maps))map.dispose();
       entry.maps=maps;
-      pager.source(name,maps,entry.pixels,512);
+      entry.promoted=true;
+      entry.limited=plan.colorShape.some((v,i)=>v<entry.colorShape[i])||plan.proxy<plan.size/2;
+      pager.source(name,maps,entry.pixels,entry.previewSize);
       paintMaterials(name);
     }catch(error){
       if(!task.controller.signal.aborted)console.warn('高清材质加载失败，保留快速预览',name,error);
@@ -1047,11 +1069,17 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     if(slotTask?.entry===entry)cancelSlotDetail();
     entry.attempted=!request.textureSet||!!request.operation;
     const paint=request.operation?.op==='shader'?{...stack,materialGraph:request.operation.graph}:stack;
-    const {maps}=updateLivePaintTextures(entry.maps,request.size,activePaintChannels(paint),space=>createLiveTexture(space,request.size));
-    fillLivePaintTextures(pixels,request.size,maps);
-    for(const map of Object.values(maps))map.needsUpdate=true;
-    entry.maps=maps;entry.pixels=pixels;pager.source(name,maps,pixels,request.size);entry.enabled=new Set(activePaintChannels(paint));paintMaterials(name);
+    entry.enabled=new Set(activePaintChannels(paint));
+    setSlotPreview(name,entry,pixels,request.size);
     scheduleSlotDetail();
+  }
+  function setSlotPreview(name,entry,pixels,size){
+    const {maps}=updateLivePaintTextures(entry.maps,size,[...entry.enabled],space=>createLiveTexture(space,size));
+    fillLivePaintTextures(pixels,size,maps);
+    for(const map of Object.values(maps))map.needsUpdate=true;
+    entry.promoted=false;entry.limited=false;entry.previewSize=size;
+    entry.maps=maps;entry.pixels=pixels;
+    pager.source(name,maps,pixels,size);paintMaterials(name);
   }
   function syncSlotTextures(){
     if(pagedOut&&!active)return;
@@ -1725,6 +1753,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }catch(error){restore();throw error;}
   }
   function releaseLivePaint(){
+    budget.claimColor(0);
     interimPaint?.restore();
     colorJob=null;delete host.dataset.textureColor;
     cancelProxy();
@@ -1747,6 +1776,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       return;
     }
     if(!model)return;
+    claimPrimaryColor();
     // A metadata-only revision must not replace a sharp color map with a proxy.
     if(metadata.samePixels&&livePaint&&(paintFrame?.size===size||!playingTexture()&&livePaint.color.image.width===size)){
       paintFrame={...paintFrame,revision:metadata.revision,draft:metadata.draft===true};

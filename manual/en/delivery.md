@@ -7,6 +7,7 @@ Ask what the recipient will do next. Include an `.arcd` project if they need to 
 - **View the model** — Choose GLB in File → Export. Test at 1024 first. Use the smallest lettering to judge final resolution.
 - **Use in a game engine** — Choose File → Export → Texture Output. Pick an engine preset or [configure PNG and DDS channels](materials.html#s19) for the target shader.
 - **Continue painting tiles** — Select a channel in Texture Sets and export textures. One tile gives a PNG and several give a ZIP. GLB packs tiles into an atlas with fewer pixels available per tile.
+- **Continue modeling in Blender** — GLB represents meshes with triangles; Arachne’s internal quad and polygon groups are not standard glTF editing topology, and other importers may read them as triangles. Vertex splits at UV, normal or material seams do not necessarily indicate a geometric crack. For paint-only work, retain the source `.blend` with its original topology and modifiers, export textures, and reconnect them to matching UVs and material slots. If UVs or geometry have changed, check the correspondence before replacing anything. Keep the `.arcd` for further editing of layers and Arachne geometry.
 - **Deliver images** — Use PNG or linear EXR for [stills](render.html#s3). Export a movie or silent PNG sequence from the [video editor](sequence.html#s3). For solid parts and dimensions see [CAD](cad.html).
 
 ## Match the texture channels

@@ -10,6 +10,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {chromium,_electron as electron} from 'playwright-core';
 import {APP_VERSION} from '../public/app-version.mjs';
 import {createTestRun} from './test-run-directory.mjs';
+import {verifyRenderSandbox} from './render-browser-integration.mjs';
 
 const exec=promisify(execFile);
 const portable=process.argv[2]==='--portable';
@@ -19,6 +20,8 @@ await using run=await createTestRun('Linux 桌面-');
 assert.notEqual(process.getuid(),0,'Run the Linux desktop tests as a regular user');
 const executablePath=path.resolve(portable?process.argv[3]:process.argv[2]||'/usr/bin/arachne-desktop');
 const cli=path.join(path.dirname(executablePath),'arachne');
+const bundle=path.dirname(await fs.realpath(executablePath));
+await verifyRenderSandbox(path.join(bundle,'resources/runtime/browser/chrome-headless-shell'));
 const profile=path.join(run.path,'arachne');
 const env={...process.env,XDG_DATA_HOME:run.path,XDG_CONFIG_HOME:path.join(run.path,'config'),
   XDG_CACHE_HOME:path.join(run.path,'cache'),PATH:'/usr/bin:/bin'};

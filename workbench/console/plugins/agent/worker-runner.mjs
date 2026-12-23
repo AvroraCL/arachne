@@ -2,7 +2,7 @@
 // browser Worker, PNG gate, filename rules and deadline as a manual click.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {chromium} from 'playwright-core';
+import {launchRenderBrowser} from '../../render-browser.mjs';
 import {check,problem} from './protocol.mjs';
 import {validPath} from './storage.mjs';
 import {pluginRuntime} from '../runtime.mjs';
@@ -14,7 +14,7 @@ export async function runWorker({origin,plugin,input,command,projects,output,sig
   // it at launch. Packaged builds must still use their own browser.
   if(desktop&&!executablePath)
     throw problem('runtime_missing','缺少工作台渲染组件',409);
-  const browser=await chromium.launch({headless:true,executablePath,timeout:30000});
+  const browser=await launchRenderBrowser({executablePath,timeout:30000});
   const abort=()=>{void browser.close().catch(()=>{});};
   signal.addEventListener('abort',abort,{once:true});
   try{

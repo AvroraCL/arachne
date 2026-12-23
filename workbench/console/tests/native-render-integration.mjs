@@ -9,10 +9,12 @@ import net from 'node:net';
 import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {chromium} from 'playwright-core';
+import {launchRenderBrowser} from '../render-browser.mjs';
+import {verifyRenderSandbox} from './render-browser-integration.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
+await verifyRenderSandbox();
 await using runDirectory=await createTestRun('arachne-native-render-');
 const data=runDirectory.path;
 const marker=path.join(data,'blender-invoked'),probe=path.join(data,'blender-probe');
@@ -97,7 +99,7 @@ try{
     await api(legacyRoute+'/paint/'+operation,{revision:legacy.revision},404);
 
   // Prefer hardware rendering when available. Keep software WebGL available on CI hosts.
-  browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--enable-unsafe-swiftshader']});
+  browser=await launchRenderBrowser({executablePath:process.env.ARACHNE_BROWSER,args:['--enable-unsafe-swiftshader']});
   await verifyOcean(browser,origin);
   await verifyTraceDecals(browser,origin);
   let page=await browser.newPage({viewport:{width:1100,height:760}});
