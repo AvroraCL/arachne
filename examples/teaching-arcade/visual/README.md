@@ -61,3 +61,32 @@ V2 early-stage camera uses the actual source/target box and extra low-elevation
 margin for the measured scale path. The two operation views share one camera;
 no arbitrary scaling is applied to model geometry, only framing. The original
 hero/final shots remain unchanged.
+
+## Optional operation-mapping diagnostic (not a full follow-along lesson)
+
+Set `ARACHNE_FOLLOW_ALONG=1` when running `render.mjs` (including `--samples`).
+The output includes `follow-along.json`, a complete per-part list of source-backed
+GUI **candidates** rather than free-form CLI subtitles. Coordinates are expressed
+in the workbench Z-up convention. The generator imports the installed primitive
+menu names and asserts the current inspector labels; no new production DSL.
+
+The rendered diagnostic distinguishes geometry-verified keys from candidates:
+two stages (three body transforms and two duplicate transactions) match native
+GLB endpoint comparisons; the duplicate operations were not captured by UI Flow.
+Thirteen stages have source-backed candidate paths, one is unsupported. The
+candidate paths do not prove matching mesh origins, material/UV, bevel semantics,
+parent-local transform or topology. The batch screen/logo steps show only a
+representative part in the fast film; the JSON retains all 74 records.
+
+For a genuine complete follow-along mode, register stable primitive creation and
+inspector targets, including safe focus binding, and record successful duplicate
+transactions rather than reconstructing keyboard events from final geometry.
+Execute each new mapped operation once from the same seed archive and compare
+its output before promoting the candidate. No core changes are made here.
+
+```sh
+ARCADE_TRAJECTORY=/path/to/stages/trajectory.json \
+ARACHNE_CONSOLE=/path/to/workbench/console \
+ARACHNE_GUI_PROOF_DIR=/path/to/verification/gui-proof \
+node --test test-follow-along.mjs
+```

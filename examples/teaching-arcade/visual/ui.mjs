@@ -26,6 +26,29 @@ export function overlay(f,r,p){
   }else{
     const committed=f.phase==='committed',phase=f.phase==='recorded-gui'?'真实 GUI 录制回放':committed?'✓ 原生事务已提交':'准备执行原生命令';
     b+=text(32,67,`${String(f.stage+1).padStart(2,'0')} / ${String(stages.length).padStart(2,'0')}`,{size:15,color:gold,family:mono})+text(32,98,trimmed(stage.title,18),{size:25,weight:700})+text(32,123,phase,{size:15,color:committed?mint:mute,weight:600});
+    if(stage.follow){
+      const follow=stage.follow,verified=follow.status==='verified-geometry';
+      b+=text(32,158,verified?'已实跑 · 工作台按键':follow.status==='candidate'?'工作台操作候选 · 待验证':'打开空白工程',{size:15,color:verified?mint:gold,weight:700});
+      if(!verified&&follow.records.length)b+=text(32,183,follow.records[0].object+' · '+follow.records.length+' 件/操作',{size:14,color:mute});
+      if(verified){
+        for(const [i,line] of follow.lines.entries()){
+          const y=180+i*43,sel=f.guiSegment===i||(f.guiSegment===undefined&&Math.floor(f.local/(35/follow.lines.length))===i);
+          b+=`<rect x="31" y="${y}" width="274" height="36" rx="5" fill="${sel?'#8EDFCC':'#142832'}" stroke="${sel?mint:'#49616A'}"/>`;
+          b+=text(43,y+23,line,{size:15,color:sel?'#153F34':ivory,weight:650,family:mono});
+        }
+        b+=text(32,322,follow.verified.recorded?'原生录制回放一致':'复制端点已验 · 历史漏录',{size:13,color:mute});
+      }else if(follow.records.length){
+        const rows=follow.records[0].steps.slice(0,4);
+        for(const [i,row] of rows.entries()){
+          const y=195+i*49;
+          b+=`<rect x="31" y="${y}" width="274" height="43" rx="5" fill="#142832" stroke="#49616A"/>`;
+          b+=text(43,y+16,row.menu.join(' › '),{size:12,color:gold,weight:600});
+          if(row.value)b+=text(43,y+33,row.value.map(n=>Number(n.toFixed(5))).join(' / ')+' '+row.unit,{size:14,color:ivory,weight:600,family:mono});
+          else if(row.text)b+=text(43,y+33,row.text,{size:14,color:ivory,weight:600});
+        }
+        b+=text(32,405,'首件操作候选 · 完整参数见步骤表',{size:13,color:mute});
+      }
+    }else{
     // Actual CLI schema names are visually distinct from physical keyboard keys.
     b+=`<rect x="31" y="140" width="274" height="36" rx="6" fill="#112831" stroke="${committed?mint:'#527078'}"/>`;
     b+=text(45,163,'CLI · '+trimmed(stage.cue.name,26),{size:16,color:committed?mint:ivory,weight:700,family:mono});
@@ -41,7 +64,8 @@ export function overlay(f,r,p){
       b+=text(32,y,'独立 GUI 跟练已验证',{size:14,color:mint,weight:600});
       for(const [i,k] of stage.cue.guiKeys.entries())b+=text(36,y+(i+1)*24,k,{size:16,color:f.guiSegment===i?mint:ivory,weight:700,family:mono});
     }
-    for(const [i,d] of stage.cue.details.entries())b+=text(w-30,h-77-(stage.cue.details.length-1-i)*19,trimmed(d,43),{size:13,color:mute,anchor:'end'});
+    }
+    for(const [i,d] of (stage.follow?[]:stage.cue.details).entries())b+=text(w-30,h-77-(stage.cue.details.length-1-i)*19,trimmed(d,43),{size:13,color:mute,anchor:'end'});
     if(committed)b+=text(w-30,h-55,`${stage.partCount} 个部件 · 原生快照`,{size:12,color:mute,anchor:'end'});
     b+=label(r?.anchors?.active,committed?stage.active[0]:'',mint,w,h,false);
     b+=label(r?.anchors?.source,stage.source[0],lilac,w,h,true);
