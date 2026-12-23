@@ -3,11 +3,11 @@ import path from 'node:path';
 import {chromium} from 'playwright-core';
 
 // CLI renders can start independently of the portable Electron launcher.
-// Only reuse a system-installed helper under root-controlled directories.
-function trustedHelper(file){
+// Only reuse system binaries under root-controlled directories.
+function trustedBinary(file,mode){
   try{
     const info=fs.lstatSync(file);
-    if(!info.isFile()||info.uid!==0||info.gid!==0||(info.mode&0o7777)!==0o4755)return false;
+    if(!info.isFile()||info.uid!==0||info.gid!==0||(info.mode&0o7777)!==mode)return false;
     for(let dir=path.dirname(file);dir!=='/';dir=path.dirname(dir)){
       const parent=fs.lstatSync(dir);
       if(!parent.isDirectory()||parent.uid!==0||(parent.mode&0o022))return false;
@@ -16,28 +16,43 @@ function trustedHelper(file){
   }catch{return false;}
 }
 
-function linuxEnvironment(){
+function linuxEnvironment(useHelper){
   const env={...process.env};
   delete env.CHROME_DEVEL_SANDBOX;
+  if(!useHelper)return env;
   const helper=['/opt/arachne/chrome-sandbox','/opt/google/chrome/chrome-sandbox',
-    '/usr/lib/chromium/chrome-sandbox','/usr/lib/chromium-browser/chrome-sandbox'].find(trustedHelper);
+    '/usr/lib/chromium/chrome-sandbox','/usr/lib/chromium-browser/chrome-sandbox'].find(file=>trustedBinary(file,0o4755));
   if(helper)env.CHROME_DEVEL_SANDBOX=helper;
   return env;
 }
+
+const sandboxFailure=/No usable sandbox|SUID sandbox|sandboxing failed|Failed to move to new namespace|without --no-sandbox/i;
 
 // Do not pass arbitrary Playwright options through or retry without isolation.
 export async function launchRenderBrowser({executablePath,args=[],timeout}={}){
   if(args.some(arg=>/^--(?:no-sandbox|single-process|disable-[\w-]*sandbox)(?:=|$)/.test(arg)))
     throw Error('后台浏览器必须启用沙箱');
-  try{
-    return await chromium.launch({headless:true,chromiumSandbox:true,executablePath,args,timeout,
-      ...(process.platform==='linux'?{env:linuxEnvironment()}:{})});
-  }catch(error){
-    if(/No usable sandbox|SUID sandbox|sandboxing failed|Failed to move to new namespace|without --no-sandbox/i.test(error.message)){
-      const help=process.platform==='linux'?'请使用普通用户运行，并检查系统的用户命名空间或 Chromium 沙箱组件。':'请检查浏览器组件和系统安全策略。';
-      throw Error('无法启用后台浏览器沙箱。'+help,{cause:error});
+  const linux=process.platform==='linux';
+  const launch=(file,useHelper)=>chromium.launch({headless:true,chromiumSandbox:true,executablePath:file,args,timeout,
+    ...(linux?{env:linuxEnvironment(useHelper)}:{})});
+  try{return await launch(executablePath,true);}
+  catch(error){
+    if(!sandboxFailure.test(error.message))throw error;
+    // Ubuntu AppArmor can grant user namespaces to the installed browser
+    // while denying them to an unpacked headless shell. Never look in PATH.
+    if(linux){
+      const system=['/opt/google/chrome/chrome','/usr/lib/chromium/chromium','/usr/lib/chromium-browser/chromium-browser']
+        .find(file=>file!==executablePath&&trustedBinary(file,0o755));
+      if(system){
+        try{return await launch(system,false);}
+        catch(retry){
+          if(!sandboxFailure.test(retry.message))throw retry;
+          error=retry;
+        }
+      }
     }
-    throw error;
+    const help=linux?'请使用普通用户运行，并检查系统的用户命名空间或安装带沙箱的 Chrome / Chromium。':'请检查浏览器组件和系统安全策略。';
+    throw Error('无法启用后台浏览器沙箱。'+help,{cause:error});
   }
 }
 

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {test} from 'node:test';
 import {chromium} from 'playwright-core';
 import {launchRenderBrowser} from '../render-browser.mjs';
 
 test('background launches require sandboxing and never retry in an unsafe mode',async t=>{
+  t.mock.method(fs,'lstatSync',()=>({isFile:()=>true,uid:1000,gid:0,mode:0o755}));
   const launch=t.mock.method(chromium,'launch',async()=>{throw Error('No usable sandbox!');});
   await assert.rejects(launchRenderBrowser({executablePath:'test-shell',timeout:30000,
     args:['--enable-gpu'],chromiumSandbox:false}),/无法启用后台浏览器沙箱/);
@@ -19,8 +21,26 @@ test('background launches require sandboxing and never retry in an unsafe mode',
   assert.equal(launch.mock.callCount(),1);
 });
 
+test('restricted Linux hosts can use a system browser with its own sandbox',{skip:process.platform!=='linux'},async t=>{
+  const chrome='/opt/google/chrome/chrome';
+  t.mock.method(fs,'lstatSync',file=>({
+    isFile:()=>file===chrome,isDirectory:()=>chrome.startsWith(file+'/'),uid:0,gid:0,mode:0o755,
+  }));
+  const launch=t.mock.method(chromium,'launch',async options=>{
+    if(options.executablePath==='test-shell')throw Error('No usable sandbox!');
+    return options;
+  });
+  const result=await launchRenderBrowser({executablePath:'test-shell',args:['--enable-gpu']});
+  assert.equal(launch.mock.callCount(),2);
+  assert.equal(result.executablePath,chrome);
+  assert.equal(result.chromiumSandbox,true);
+  assert.equal(result.env.CHROME_DEVEL_SANDBOX,undefined);
+  assert.deepEqual(result.args,['--enable-gpu']);
+});
+
 test('missing browser errors keep their original diagnostics',async t=>{
   const missing=Error('browser executable not found');
-  t.mock.method(chromium,'launch',async()=>{throw missing;});
+  const launch=t.mock.method(chromium,'launch',async()=>{throw missing;});
   await assert.rejects(launchRenderBrowser(),error=>error===missing);
+  assert.equal(launch.mock.callCount(),1);
 });
