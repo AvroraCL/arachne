@@ -55,3 +55,12 @@ export async function installLinuxBrowser(destination){
 }
 
 if(import.meta.main)console.log((await installLinuxBrowser()).executable);
+if(import.meta.main){
+  for(const file of ['/usr','/usr/bin','/usr/bin/google-chrome-stable','/opt','/opt/google','/opt/google/chrome','/opt/google/chrome/chrome','/opt/google/chrome/google-chrome','/opt/google/chrome/chrome-sandbox']){
+    const stat=await fs.lstat(file).catch(()=>null);
+    console.log('Browser path',file,stat?.uid,stat?.gid,stat?.mode.toString(8),await fs.realpath(file).catch(()=>null));
+  }
+  const {verifyRenderSandbox}=await import('../tests/render-browser-integration.mjs');
+  await verifyRenderSandbox('/usr/bin/google-chrome-stable');
+  await verifyRenderSandbox();
+}
