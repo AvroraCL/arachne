@@ -81,6 +81,28 @@ arachne view --project ID --views front,hero --compare-materials --output pair.p
 
 若自行组装了 GLB，可在导入前运行 `arachne part check-materials --glb room.glb --json`。错误时命令返回非零状态，`details.issues` 列出节点、网格、图元和槽号，编号从 0 开始。`unusedSlots` 指没有任何网格图元引用的材质，`defaultMaterialPrimitives` 统计使用默认材质的图元。两者都不算错误。检查只读，不会删槽或重排索引。
 
+几何本身用 `arachne part check-geometry --glb room.glb --json` 预检，回答的是编辑命令报错后才会问的问题：哪条边是非流形、哪些面绕序相反、哪些三角是退化或重复、哪些 UV 岛落在同一块纹素上。
+
+```sh
+arachne part check-geometry --glb room.glb --json
+arachne part check-geometry --glb room.glb --closed --uv-grid 512
+```
+
+| 指标 | 含义 |
+| --- | --- |
+| `nonManifoldEdges` | 被三个及以上三角面引用的边 |
+| `openBoundaryEdges` / `boundaryComponents` | 只被一个面引用的边，及其连通块数量（链、环、8 字形都算 1 个连通块） |
+| `windingConflictEdges` | 两个面共用但半边走同方向的边，即相反绕序 |
+| `degenerateTriangles` | 面积不高于最长边平方 1e-9 倍的三角 |
+| `duplicateFaces` | 顶点集合完全相同的三角 |
+| `uvOverlapTexels` / `uvOverlapRatio` | 同一材质槽内被两个及以上面覆盖的纹素 |
+| `uvCheckedTriangles` / `uvSkippedTriangles` / `uvMissingTriangles` | UV 光栅实际覆盖的三角数、因上限跳过的三角数、根本没有 UV 的三角数，三者之和等于 `summary.triangles` |
+| `uvCheckComplete` | 所有带 UV 的三角都已检测时为 true；不表示没有 UV 的图元也被检查过 |
+
+`issues` 里的缺陷会让命令以退出码 6 结束；`warnings` 里的开放边界、UV 重叠和缺 UV 默认不拦截，因为它们也可能是设计本身（平板、贴花共用 UV）。资产三角面超过 400 万时，UV 光栅跳过并给出 `uv_skipped`，拓扑检查照常进行。这个上限限制的是读入光栅的三角形数据量，不是运行时间：单个三角的采样代价取决于它的 UV 包围盒面积，极端展 UV 的资产即使在限额内也会变慢。`--closed` 把开放边界升级为缺陷，用于声明为封闭实体的资产；它只判边的关联次数，不检查顶点邻域（两个四面体共用一个顶点仍会通过），也不做自交检测。UV 重叠按材质身份（材质索引，而非名称）分别光栅采样，不同槽各占自己的 0–1 空间，跨槽不重复计算；光栅用左上规则处理共享边，落在边上的纹素只归一个三角，既不会重复计数也不会被丢弃；`--uv-grid` 默认 512，范围 64–1024，代价按平方增长。
+
+检查先在同一图元内按存储坐标焊接顶点再判断拓扑，因为登记 GLB 会在 UV 接缝和硬边处分裂顶点；`summary.splitVertices` 给出被合并的数量。图元之间本来就是独立索引，接缝不会被跨图元合并。焊接只用于拓扑，UV 仍按原始角表读取，接缝不会被抹平。
+
 ### 撤销、重做与保存
 
 对已登记的涂装工程，先用 `arachne --project ID project history` 查看当前修订和可撤销、重做的操作。工作台关闭时也能使用这些命令。
