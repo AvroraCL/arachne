@@ -80,6 +80,30 @@ test('interactive proxy budget counts other viewports and recovers on release',(
   assert.ok(budget.fitsColor(4096,2048));
 });
 
+test('split prioritizes pending primary colors over optional detail and releases the claim on close',t=>{
+  const first=proxyBudget(),second=proxyBudget(),slot=proxyBudget();
+  const primary={color:{image:{width:4096,height:4096},generateMipmaps:true}};
+  const extra={image:{width:4096,height:4096},generateMipmaps:true};
+  const usage=textures=>updateTextureUsage(first,{textures,sources:[]});
+  t.after(()=>{first.claimColor(0);second.claimColor(0);updateTextureUsage(first,null);});
+  let drops=0,retries=0;
+  usage([primary.color,extra]);
+  first.claimColor(4096,()=>primary,(pressure,relaxed)=>{
+    if(pressure()){drops++;usage([primary.color]);}
+    if(relaxed)retries++;
+  });
+  assert.equal(drops,0);
+  second.claimColor(4096,()=>null,()=>{});
+  assert.equal(drops,1);
+  assert.ok(second.fitsColor(4096,1024));
+  const maps={color:{},scalar:{}};
+  assert.ok(!slot.fitsSlot(4096,4096,512,maps));
+  assert.ok(slot.fitsSlot(2048,2048,512,maps));
+  second.claimColor(0);
+  assert.equal(retries,1);
+  assert.ok(slot.fitsSlot(4096,4096,512,maps));
+});
+
 test('disk eviction, checksums and clear touch only derived previews',async()=>{
   await using run=await createTestRun('texture-pages-');
   const disk=textureDisk(run.path,38),a='a'.repeat(64),b='b'.repeat(64);

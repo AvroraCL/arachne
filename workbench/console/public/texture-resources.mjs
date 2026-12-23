@@ -1,5 +1,21 @@
 import {studio} from './studio-runtime.mjs';
 const views=new Map();
+const primaryColors=new Map();
+
+// A new viewport builds its color map asynchronously. Do not let background
+// material uploads spend its share while that map is still being packed.
+function pendingTexels(){
+  let pending=0;
+  for(const {side,current} of primaryColors.values()){
+    const maps=Object.values(current()??{});
+    const resident=maps.reduce((n,m)=>n+m.image.width*m.image.height,0);
+    pending+=Math.max(0,side**2+4*512**2-resident);
+  }
+  return pending;
+}
+function underPressure(){
+  return pendingTexels()>(studio.gpuMiB*1024**2-textureUsage().gpu)*3/16;
+}
 
 let allocationVersion=0;
 export function proxyBudget(){
@@ -27,7 +43,14 @@ export function proxyBudget(){
   // Replace only the color map. Reserve four proxy maps for other PBR channels.
   budget.fitsColor=(side,proxy,current)=>side*side+4*proxy*proxy<=available(current);
   budget.fitsSlot=(width,height,proxy,current)=>
-    width*height+(Object.keys(current).length-1)*proxy*proxy<=available(current);
+    width*height+(Object.keys(current).length-1)*proxy*proxy+pendingTexels()<=available(current);
+  budget.claimColor=(side,current,refresh)=>{
+    const previous=primaryColors.get(budget)?.side??0;
+    if(side===previous)return;
+    if(side)primaryColors.set(budget,{side,current,refresh});
+    else primaryColors.delete(budget);
+    for(const view of primaryColors.values())view.refresh(underPressure,side<previous);
+  };
   return budget;
 }
 export function updateTextureUsage(owner,resources){

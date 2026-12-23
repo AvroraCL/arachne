@@ -10,6 +10,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {chromium,_electron as electron} from 'playwright-core';
 import {APP_VERSION} from '../public/app-version.mjs';
 import {createTestRun} from './test-run-directory.mjs';
+import {verifyRenderSandbox} from './render-browser-integration.mjs';
 
 const exec=promisify(execFile);
 const portable=process.argv[2]==='--portable';
@@ -29,6 +30,8 @@ const hash=data=>createHash('sha256').update(data).digest('hex');
 const {stdout}=await exec(cli,['--version'],{env,timeout:30000});
 assert.equal(stdout.trim(),'arachne '+APP_VERSION);
 console.log('PASS CLI version',stdout.trim());
+const bundle=path.dirname(await fs.realpath(executablePath));
+await verifyRenderSandbox(path.join(bundle,'resources/runtime/browser/chrome-headless-shell'));
 const args=['--use-angle=swiftshader','--enable-unsafe-swiftshader',sample];
 const mode=portable?(await exec(executablePath,['--print-launch-mode'],{env})).stdout.trim():'electron';
 const native=mode==='electron';

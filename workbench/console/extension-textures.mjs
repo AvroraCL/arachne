@@ -2,7 +2,7 @@
 // color-space implementation as the workbench, one channel at a time.
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import {chromium} from 'playwright-core';
+import {launchRenderBrowser} from './render-browser.mjs';
 import {ensure} from './update-format.mjs';
 import {pluginRuntime} from './plugins/runtime.mjs';
 
@@ -11,7 +11,7 @@ export async function withTextureContext(origin,doc,signal,action){
   timeout.throwIfAborted();
   const runtime=pluginRuntime();
   ensure(!runtime.desktop||runtime.browser,'当前版本缺少纹理运行组件');
-  const browser=await chromium.launch({executablePath:runtime.browser||undefined});
+  const browser=await launchRenderBrowser({executablePath:runtime.browser||undefined});
   const close=()=>void browser.close().catch(()=>{});
   timeout.addEventListener('abort',close,{once:true});
   try{

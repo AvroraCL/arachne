@@ -9,6 +9,8 @@ import path from 'node:path';
 import {sampleAnimation} from '../public/paint-delivery-options.mjs';
 import {APP_VERSION} from '../public/app-version.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
+import {verifyRenderSandbox} from './render-browser-integration.mjs';
+await verifyRenderSandbox(process.env.ARACHNE_BROWSER);
 await using runDirectory=await createTestRun('archive-compatibility-');
 const dir=runDirectory.path;
 const cwd=path.resolve(import.meta.dirname,'..');
