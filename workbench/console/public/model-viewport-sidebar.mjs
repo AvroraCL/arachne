@@ -30,6 +30,8 @@ export function createModelViewportSidebar({stage,areaId,project,bridge,viewport
     select.onchange=()=>change(select.value);return row(group,label,select);
   }
   const item=group('item','变换'),fields=[];
+  sidebar.pages.get('item').button.dataset.flow='viewport.sidebar.item';
+  item.querySelector('summary').dataset.flow='viewport.sidebar.transform';
   item.open=state.sidebarTransformOpen!==false;item.ontoggle=onChange;
   function finish(cancel){
     const current=draft;draft=null;current?.edit.finish(cancel);
@@ -48,7 +50,8 @@ export function createModelViewportSidebar({stage,areaId,project,bridge,viewport
       input.setAttribute('aria-label','侧栏'+title+' '+axis);
       input.onfocus=()=>{editingTarget=readItem(order)?.key;};
       function preview(){
-        if(!Number.isFinite(input.valueAsNumber))return false;
+        if(!Number.isFinite(input.valueAsNumber)||
+           input.dataset.flowExpected&&input.dataset.flowExpected!==input.dataset.flow)return false;
         if(!draft){
           const target=readItem(order);
           if(!target?.editable||target.key!==editingTarget)return false;
@@ -155,6 +158,14 @@ export function createModelViewportSidebar({stage,areaId,project,bridge,viewport
     const s=read(),show=s.modeling&&open;
     const {tab,compact}=settings;
     const target=show&&!compact&&tab==='item'?readItem(order):null;
+    // IDs identify the selected node, not just a reusable input DOM element.
+    // Rotation values depend on the current Euler order; expose only XYZ.
+    for(const {kind,inputs} of fields)for(const [i,input] of inputs.entries()){
+      if(target?.editable&&target.id===s.flowObject&&Number.isSafeInteger(target.id)&&
+         ['position','rotation','dimensions'].includes(kind)&&(kind!=='rotation'||order==='XYZ'))
+        input.dataset.flow='viewport.item.'+target.id+'.'+kind+'.'+'xyz'[i];
+      else delete input.dataset.flow;
+    }
     sidebar.sync(show,s.modeling,tab==='item'&&!target);
     if(!show||compact)return;
     if(tab==='item'){

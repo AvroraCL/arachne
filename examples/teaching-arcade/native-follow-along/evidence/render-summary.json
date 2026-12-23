@@ -1,0 +1,43 @@
+{
+  "title": "MINT-84 · 纯工作台跟练版",
+  "sourceProofSha256": "e25cdf20ae70bfff48e92dd1847daf1f98838f9063ba2d941d1187cbe053eeba",
+  "archiveSha256": "7baffa01782ffed45b2b9b2a9e1c01b24da87a0470a657f380819cb7e37d30a2",
+  "actions": 39,
+  "parts": 9,
+  "mode": "--all",
+  "logicalFrames": 891,
+  "fps": 10,
+  "duration": 89.1,
+  "renderedFrames": 891,
+  "nativeDraws": 182,
+  "composites": 292,
+  "reusedFrames": 599,
+  "encoded": {
+    "count": 891,
+    "durationSec": 89.1,
+    "width": 1280,
+    "height": 720,
+    "fps": 10
+  },
+  "motionProof": {
+    "verifiedTransforms": 31,
+    "verifiedDuplicates": 8,
+    "vertexErrorMaxM": 5.780170467798626e-16,
+    "recordedWrites": 39,
+    "interpolation": "none: actual path samples selected, not interpolated"
+  },
+  "renderMs": 33344.57160399996,
+  "composeMs": 32082.186509999967,
+  "seconds": 87.70081247499999,
+  "recorder": {
+    "steps": 79,
+    "writes": 39,
+    "warnings": [],
+    "stop": {
+      "file": "/workspace/scratch/75775e9db9ab/native-mini-course-v2/recorded.json",
+      "passed": true,
+      "steps": 79,
+      "warnings": []
+    }
+  }
+}

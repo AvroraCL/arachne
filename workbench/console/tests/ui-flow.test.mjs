@@ -165,3 +165,16 @@ test('ordinary workbench has no recording menu, command or mounted recorder pane
     assert.doesNotMatch(source,/open-ui-flow|flow-dock|getDisplayMedia|data-rec\b|data-play\b/);
   }
 });
+
+test('native object-copy v1 is constrained to exact geometry identities and one write',()=>{
+  const hash='a'.repeat(64),value={model:hash,draft:hash,resultModel:'b'.repeat(64),ids:[0,3],active:3,
+    offset:[.093,0,0],created:[4,5],createdActive:5};
+  const step={op:'duplicate',writes:1,value};
+  assert.equal(validateFlow(flow(step)).steps[0],step);
+  for(const patch of [{model:'bad'},{draft:null},{resultModel:'bad'},{ids:[0,0]},
+    {created:[0,5]},{createdActive:9},{offset:[1e20,0,0]},{offset:[0,0]},
+    {active:1},{created:[4]},{operation:{type:'deleteObjects'}},{target:'arbitrary'}]){
+    assert.throws(()=>validateFlow(flow({...step,value:{...value,...patch}})),/物体复制记录无效/);
+  }
+  assert.throws(()=>validateFlow(flow({...step,writes:0})),/writes/);
+});

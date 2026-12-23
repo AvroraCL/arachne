@@ -1,5 +1,5 @@
 import {recordActivity,studio} from './studio-runtime.mjs';
-import {setGesturePlayback} from './ui-gesture.mjs';
+import {setGesturePlayback,settleRecordedActions} from './ui-gesture.mjs';
 import {playFlow,validateFlow} from './ui-flow.mjs';
 import {recordFlow} from './ui-controls.mjs';
 import {claimUIFlow,createUIFlowHost} from './ui-runner.mjs';
@@ -49,6 +49,8 @@ export function connectFlow(context,ticket){
     if(studio.agentAccess==='read')throw Error('工作台仅允许智能体查询');
     if(req.action==='stop'){
       if(!record)throw Error('没有录制中的操作');
+      const stopping=record;await settleRecordedActions(AbortSignal.timeout(130000));
+      if(record!==stopping)throw Error('录制会话已变化');
       const result=record();record=null;sync();
       return {passed:true,...result};
     }

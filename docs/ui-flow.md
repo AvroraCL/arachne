@@ -14,6 +14,7 @@
 | --- | --- |
 | 二维图像、三维材质自由笔触 | 图像文档或材质槽、图层、绘制目标、笔刷参数，以及经过原画笔处理的 UV 或空间落笔点。保留已采集的压感、法线和断笔。 |
 | 三维视口 UDIM 笔触 | 材质槽、通道、颜色、直径、归一化路径和录制时的投影。调整窗口后仍按原投影生成笔刷覆盖区域。 |
+| 物体模式复制 | 仅成功提交后记录源模型 SHA-256、变换草稿 SHA-256、源和副本 ID、Z-up 位移和结果模型 SHA-256。取消、拒绝不录为复制。 |
 | 移动、旋转和缩放 | 记录图像图层的变换参数，或物体模式下的模型标识、物体 ID 与变换矩阵。 |
 | 拖动数值、时间轴与关键帧 | 记录参数值或帧号。移动关键帧时也保存选中轨道和原帧号。 |
 | 单个材质或图像图层排序 | 源图层、目标图层与放置位置，支持上方、下方和文件夹内。 |
@@ -56,6 +57,7 @@ arachne ui disconnect --project ID --json
 | click / set | 点击按钮或设置输入值。下拉项使用选项值，数值输入用 JSON 数字。可用 writes 为 0 或 1 来核对操作后的修订增量。它是事后检查，不能防止写入。 |
 | stroke | 目标为 image.brush、viewport.brush 或 texture.brush。用实际录制生成 value，整笔 writes 为 1。 |
 | drag | value.kind 为 value、keys、layout、objects 或 layer。带时间的路径按毫秒递增，第一列从 0 开始。图层排序用 to、placement 和 duration 描述。 |
+| duplicate | 受限的物体模式复制事务，value 只能来自实际录制。核对源与结果指纹、节点身份和写入（writes 为 1）；不会执行任意网格命令。旧 v1 文件不受影响，旧执行器拒绝未知操作。等效快捷键提示不代表原始按键记录。 |
 | view | value 可选 fit、selection、front、back、left、right、top、bottom、oblique 或录制的完整相机姿态。需要唯一可用视口，锁定相机时请先解锁。 |
 | assert / wait | 按 path 与 equals 严格比较，分别为立即检查和等待条件成立。带 target 时检查控件的 visible、enabled、value、expanded、pressed 等属性。无 target 时可读 workspace、project、revision、viewportReady、camera.projection、layers、layer、slot、selection.0 和 paint 下的字段。对 paint 的 assert 还会回读服务端核对修订与值。 |
 | checkpoint | 记录步骤、工程修订、工作区与视角。等待可见材质预览与重绘。隔离测试驱动另存截图。路径追踪收敛不在等待范围。 |
@@ -101,3 +103,9 @@ ui-flow.mjs 负责脚本校验、顺序执行、等待和错误回执。ui-contr
 手势由编辑器登记与提交。Rust 的 ui_gesture 在首步执行前校验脚本里的全部轨迹，并限制教学预览频率。普通画笔按落笔距离分配教学时间，预览时长限制在 0.16 到 5 秒，再按教学速度缩放。快速模式跳过预览，两种模式共用完整的笔触数据和最终提交。
 
 扩展 SET 时先在对应编辑器登记稳定的 data-flow 名称和作用域，用持久 ID 区分对象。增加状态读取或独立类型的操作时，同步更新校验、录制、执行和验收用例。新语义不兼容时升级脚本版本，旧执行器会拒绝未知版本或步骤。
+
+建模物体模式的原生操作目标：`viewport.add.mesh.cube` 等已登记的基本体入口；
+`viewport.item.<node-id>.<position|rotation|dimensions>.<x|y|z>` 为单选对象的项目侧栏数值目标。
+字段使用工作台 Z-up 坐标，要求实际选中对应对象，旋转字段只接受 XYZ 顺序。
+回放会打开对应侧栏并建立原生焦点绑定，不自动猜测对象或编辑模式；创建或字段写入必须确认一次修订增长。
+本次实测空工程创建立方体、三个尺寸和 Z 位置的录制及原生回放，其他已登记基本体与旋转字段尚需实际场景复验。

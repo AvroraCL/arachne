@@ -1,7 +1,7 @@
 import {listenGestures,gestureFor} from './ui-gesture.mjs';
 import {runViewport} from './viewport-commands.mjs';
 import {planUIGesture} from './uv-selection-geometry.mjs';
-import {readPath,until,delay} from './ui-flow.mjs';
+import {readPath,until,delay,validateFlow} from './ui-flow.mjs';
 
 // Explicit semantic IDs only. No arbitrary selector, eval or file inputs.
 // Enumerate on demand: workspace switches replace the entire editor tree.
@@ -45,6 +45,7 @@ export async function waitForViewportDraws(signal){
 }
 const surface=e=>e.closest('.custom-select')?.querySelector('.custom-select-button')??e.closest('.workspace-range-field')??e;
 const numeric=e=>e.type==='range'||e.type==='number';
+const itemTarget=id=>/^viewport\.item\.(\d+)\.(position|rotation|dimensions)\.([xyz])$/.exec(id);
 const value=e=>numeric(e)?e.valueAsNumber:e.value;
 function description({id,e,face}){
   const attr=name=>e.hasAttribute('aria-'+name)?e.getAttribute('aria-'+name)==='true':undefined;
@@ -61,6 +62,10 @@ function catalogue(){
   const all=q=>document.querySelectorAll(q);
   for(const e of all('[data-area-mode]'))add('workspace.'+e.dataset.areaMode,e);
   for(const e of all('.editor-area[data-editor] [data-flow]'))add(e.dataset.flow,e);
+  // Context-action popovers live under document.body rather than an editor.
+  // Expose only the explicitly marked native add-mesh menu items while open.
+  for(const e of all('.scene-context-menu:popover-open > button[data-flow]'))
+    if(/^viewport\.add\.mesh(?:\.[a-z]+)?$/.test(e.dataset.flow))add(e.dataset.flow,e);
   for(const e of all('.texture-set-row'))add('texture.slot.'+e.getAttribute('aria-label'),e);
   for(const e of all('.motion-tabs [data-tab]'))add('motion.tab.'+e.dataset.tab,e);
   for(const e of all('.editor-area .model-sidebar-handle'))add(e.closest('.editor-area').dataset.editor+'.sidebar',e);
@@ -141,12 +146,33 @@ export function controls({areas,read,busy,previewPending,queue,project,layerSele
       // pins this exact instance, never silently retarget a changed control.
       const token=crypto.randomUUID();
       e.dataset.flowHit=token;
-      try{await driver({op,token,value:v,scrub:!!e.closest('.workspace-range-field')});}finally{delete e.dataset.flowHit;}
+      // The optional native test driver is asynchronous. Pin the intended
+      // node/field so a reused N-panel DOM input cannot change another object.
+      if(itemTarget(e.dataset.flow))e.dataset.flowExpected=e.dataset.flow;
+      try{await driver({op,token,value:v,scrub:!!e.closest('.workspace-range-field')});}
+      finally{delete e.dataset.flowHit;delete e.dataset.flowExpected;}
     }else if(op==='click'){
       e.focus({preventScroll:true});e.click();
     }else{
+      // Native N-panel transform inputs bind their intended object on focus.
+      // Never dispatch a change to an unfocused/rebound target.
+      if(e.dataset.flow?.startsWith('viewport.item.')){
+        const id=e.dataset.flow;
+        if(document.querySelector('.workspace-range-editor'))throw Error('请先结束当前数值编辑');
+        e.focus({preventScroll:true});
+        if(document.activeElement!==e||e.dataset.flow!==id||!visible(surface(e))||e.disabled)
+          throw Error('物体数值控件焦点已变化');
+      }
       e.value=String(v);emit(e,'input');emit(e,'change');
     }
+  }
+  function guardModelTarget(id){
+    if(!id.startsWith('viewport.add')&&!itemTarget(id))return;
+    const mode=unique(catalogue(),'viewport.mode')?.e;
+    if(mode?.value!=='object')throw Error('请先进入物体模式');
+    const target=itemTarget(id),selection=project.scene?.selectedIds;
+    if(target&&(!Array.isArray(selection)||selection.length!==1||selection[0]!==Number(target[1])))
+      throw Error('请先单独选择目标物体 · '+target[1]);
   }
   async function locate(step,signal){
     const id=step.target,find=key=>unique(catalogue(),key);
@@ -162,6 +188,20 @@ export function controls({areas,read,busy,previewPending,queue,project,layerSele
       if(!find(id)&&![...document.querySelectorAll('.editor-area[data-editor="'+editor+'"]')].some(visible)){
         areas.openEditor(editor,{placement:'sidebar'});await idle(signal);
       }
+    }
+    guardModelTarget(id);
+    if(id.startsWith('viewport.add.mesh')&&!find(id)){
+      if(!find('viewport.add.mesh'))await reveal('viewport.add');
+      if(id!=='viewport.add.mesh'&&!find(id))await reveal('viewport.add.mesh');
+    }
+    if(itemTarget(id)&&!find(id)){
+      if(find('viewport.sidebar'))await reveal('viewport.sidebar');
+      const tab=find('viewport.sidebar.item')?.e;
+      if(tab&&document.getElementById(tab.getAttribute('aria-controls'))?.hidden)await reveal('viewport.sidebar.item');
+      const summary=find('viewport.sidebar.transform')?.e;
+      if(summary&&!summary.parentElement.open)await reveal('viewport.sidebar.transform');
+      guardModelTarget(id);
+      if(!find(id))throw Error('目标数值字段不可用（旋转需要 XYZ 欧拉顺序）');
     }
     if(id.startsWith('texture.')&&!find(id)){
       if(/^texture\.(number|color|diameter|apply|remove|brush)$/.test(id)){
@@ -277,6 +317,11 @@ export function controls({areas,read,busy,previewPending,queue,project,layerSele
     },
     async perform(step,c,signal,issue,show){
       if(document.querySelector('dialog[open]'))throw Error('请先处理对话框');
+      if(step.op==='duplicate'){
+        const editor=await until(view,signal);
+        await editor.replayDuplicate(step.value,signal,issue);
+        return;
+      }
       if(step.op==='objects'){
         runViewport(areas,read(),step.value,issue);
         return;
@@ -291,6 +336,10 @@ export function controls({areas,read,busy,previewPending,queue,project,layerSele
         return;
       }
       if(unique(catalogue(),step.target)?.e!==c.e)throw Error('控件已变化');
+      guardModelTarget(step.target);
+      if((itemTarget(step.target)||/^viewport\.add\.mesh\.[a-z]+$/.test(step.target))&&step.writes!==1)
+        throw Error('此建模命令须声明一次工程写入');
+      if(itemTarget(step.target)&&document.querySelector('.workspace-range-editor'))throw Error('请先结束当前数值编辑');
       if(step.op==='stroke'||step.op==='drag')return gesture(step,c,signal,issue,show);
       issue();await dispatch(c.e,step.op,signal,step.value);
       if(step.target.startsWith('workspace.')&&areas.name!==step.target.slice(10))throw Error('工作区未切换，请先完成当前编辑');
@@ -370,7 +419,9 @@ export function recordFlow(host){
     }
     try{
       const saved=JSON.parse(JSON.stringify(step));
-      planUIGesture(saved);push(saved);
+      if(saved.op==='duplicate')validateFlow({version:1,steps:[saved]});
+      else planUIGesture(saved);
+      push(saved);
     }catch(e){warnings.add('无法录制本次轨迹 · '+e.message);}
   },abort.signal);
   listen('pointerdown',e=>{
@@ -397,7 +448,7 @@ export function recordFlow(host){
     }
     const {e,id}=item;
     bindCreated();
-    if(event.type==='click'&&e.matches('button')){
+    if(event.type==='click'&&e.matches('button,summary')){
       if(event.shiftKey||event.altKey||event.metaKey||event.ctrlKey){warnings.add('组合键点击未录制');return;}
       capture();
       if(['texture.expand','texture.brush','material.filter','viewport.overlays','timeline.loop','timeline.auto','timeline.trail'].includes(id)){
@@ -405,6 +456,7 @@ export function recordFlow(host){
         push({op:'set',target:id,value:state!=='true'});
       }else{
         const step={op:'click',target:id};
+        if(/^viewport\.add\.mesh\.[a-z]+$/.test(id))step.writes=1;
         if(['viewport.paintLayer','material.paint','material.fill','material.folder'].includes(id))create={before:host.layerIds(),step};
         push(step);
       }
@@ -414,12 +466,13 @@ export function recordFlow(host){
       if(!e.checkValidity())return;
       capture();
       if(slider?.e===e&&slider.path.length>1&&slider.path.at(-1)[1]===value(e)){
-        if(slider.path.length<=8192)push({op:'drag',target:id,value:{kind:'value',path:slider.path}});
+        if(slider.path.length<=8192)push({op:'drag',target:id,value:{kind:'value',path:slider.path},
+          ...itemTarget(id)&&{writes:1}});
         else warnings.add('拖动轨迹过长，未录制');
         slider=null;return;
       }
       if(e.type==='search'&&steps.at(-1)?.target===id)pop();
-      push({op:'set',target:id,value:value(e)});
+      push({op:'set',target:id,value:value(e),...itemTarget(id)&&{writes:1}});
     }
   }
   for(const event of ['click','change','input'])listen(event,handle);

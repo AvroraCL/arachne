@@ -1,12 +1,13 @@
 import {planUIGesture} from './uv-selection-geometry.mjs';
 import {validateViewport,viewportReadOnly} from './viewport-commands.mjs';
+import {validateDuplicate} from './ui-duplicate.mjs';
 // v1 has no DOM, CSS, script evaluation, timers for synchronization or project
 // mutators. Hosts supply the control catalogue, state reader and presentation.
-const operations=new Set(['click','set','reveal','view','objects','assert','wait','checkpoint','pause','stroke','drag']);
+const operations=new Set(['click','set','reveal','view','objects','assert','wait','checkpoint','pause','stroke','drag','duplicate']);
 const scalar=v=>typeof v==='boolean'||typeof v==='string'&&v.length<=4096||Number.isFinite(v);
 const bounded=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
 const fields={
-  objects:['value'],
+  objects:['value'],duplicate:['value','writes'],
   stroke:['target','value','writes'],drag:['target','value','writes'],
   click:['target','writes','bind'],set:['target','value','writes'],reveal:['target'],
   view:['value'],assert:['target','path','equals'],wait:['target','path','equals'],
@@ -39,6 +40,10 @@ export function validateFlow(script){
     if(s.op==='stroke'||s.op==='drag'){
       if((s.op==='stroke'||['layer','layout','objects','keys'].includes(s.value?.kind))&&s.writes!==1)fail('writes');
       try{planUIGesture(s);}catch(error){fail(error.message);}
+    }
+    if(s.op==='duplicate'){
+      if(s.writes!==1)fail('writes');
+      try{validateDuplicate(s.value);}catch(error){fail(error.message);}
     }
     if(s.op==='set'&&!scalar(s.value))fail('value');
     if(s.op==='view'&&!camera(s.value))fail('view');
@@ -111,7 +116,7 @@ export async function playFlow(script,host,{signal,start=0,show,progress=()=>{}}
       const ids=step.bind&&host.layerIds();
       await show?.before(step,control,guard);
       guard.throwIfAborted();check();
-      if((gesture||['click','set','view','objects'].includes(step.op))&&host.snapshot().revision!==before.revision)
+      if((gesture||['click','set','view','objects','duplicate'].includes(step.op))&&host.snapshot().revision!==before.revision)
         throw Error('定位期间工程已变化，请核对后继续');
       switch(step.op){
         case 'assert':

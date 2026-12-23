@@ -1,8 +1,22 @@
 import {studio} from './studio-runtime.mjs';
 import {objectEditLabels} from './mesh-operation-dialog.mjs';
 import {showAssignMaterial} from './assign-material.mjs';
+import {recordedGesture,trackRecordedAction} from './ui-gesture.mjs';
+import {validateDuplicate} from './ui-duplicate.mjs';
 
 const copy='duplicateObjects',faces='duplicateFaces';
+const sameIds=(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i]);
+const resultModel=doc=>doc.source?.files?.[doc.source.reviewSource];
+async function draftHash(doc){
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(doc.modeling?.steps??[])));
+  return Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+}
+export function duplicateCaption(offset){
+  const entries=['X','Y','Z'].map((x,i)=>[x,offset[i]]).filter(([,n])=>n!==0);
+  // The action's final offset, not the original raw keyboard event history.
+  return entries.length===1?'复制物体 · 等效操作 Shift+D '+entries[0].join(' ')+' Enter':
+    '复制物体 · 位移 '+offset.join(', ')+' m';
+}
 const applyChoices=[
   ['location','位置'],['rotation','旋转'],['scale','缩放'],['rotationScale','旋转和缩放'],['all','全部变换']
 ];
@@ -33,7 +47,7 @@ export function createObjectActions({openMesh,read,project,bridge,view,menu,setM
           project.document.id!==origin?.id||project.document.revision!==origin.revision)
         throw Error(needs?'请切换到'+(needs==='face'?'面':needs==='vertex'?'点':'边')+'选择模式并选中元素':'请选择可编辑的网格物体');
     }
-    return {label,icon,shortcut,enabled:!!enabled,run:async()=>{
+    async function execute(replay=null){
       check();
       const {modeler,weld}=read();
       await weld.finish();check();
@@ -45,14 +59,46 @@ export function createObjectActions({openMesh,read,project,bridge,view,menu,setM
         if(selection?.mode!==needs)throw Error('请检查网格选区');
         operation.parts=selection.parts;
       }
-      async function save(offset){
+      function save(offset){
+        const task=performSave(offset);
+        if(type===copy&&mode==='object'&&recordedGesture)trackRecordedAction(task);
+        return task;
+      }
+      async function performSave(offset){
         check();
         if(offset)operation.offset=offset;
-        await bridge.editMesh(origin,{operation},doc=>{
+        const recorder=type===copy&&mode==='object'&&recordedGesture;
+        let source;
+        if(recorder||replay){
+          const doc=project.document,model=modeler.viewportInfo()?.model;
+          source={model,draft:await draftHash(doc),ids:[...operation.nodes],active:operation.node,offset:[...operation.offset]};
+          check();
+          if(replay&&(model!==replay.value.model||source.draft!==replay.value.draft||
+            !sameIds(source.ids,replay.value.ids)||source.active!==replay.value.active))
+            throw Error('复制来源模型、变换草稿或选择不符');
+          if(replay){replay.signal.throwIfAborted();replay.issue();}
+        }
+        const saved=await bridge.editMesh(origin,{operation},doc=>{
           if(project.document?.id!==origin.id)return;
           if(doc.meshSelection.object&&mode==='edit')setMode('object');
           modeler.reselectMesh(doc);focus();
         });
+        if(source){
+          const value={...source,created:saved.meshSelection?.nodes,createdActive:saved.meshSelection?.node,resultModel:resultModel(saved)};
+          if(replay){
+            validateDuplicate(value);
+            if(saved.revision!==origin.revision+1||!sameIds(value.created,replay.value.created)||
+              value.createdActive!==replay.value.createdActive||value.resultModel!==replay.value.resultModel)
+              throw Error('复制已提交，但回执与录制证据不符，请检查后停止回放');
+          }else if(recordedGesture===recorder){
+            try{
+              if(saved.revision!==origin.revision+1)throw Error('复制修订增量不符');
+              validateDuplicate(value);
+              recorder({op:'duplicate',writes:1,value,caption:duplicateCaption(value.offset)});
+            }catch(error){recorder(null,'复制已提交，但无法录制 · '+error.message);}
+          }
+        }
+        return saved;
       }
       if(['bridgeEdges','subdivideEdges'].includes(type)&&openMesh)return openMesh(operation);
       if(type==='knife'){
@@ -66,6 +112,7 @@ export function createObjectActions({openMesh,read,project,bridge,view,menu,setM
         return showAssignMaterial({doc:project.document,current,objects:nodes.length,faces:needs?s.elementCount:0,
           slot:option,focus,signal,action:options=>{Object.assign(operation,options);return save();}});
       }else if(type===copy||type===faces||type==='extrudeEdges'){
+        if(replay)return save(replay.value.offset);
         if(type==='extrudeEdges')operation.nodes=[node];
         else if(studio.inPlace)return save([0,0,0]);
         const started=modeler.beginDuplicate(operation,read().lastPointer,offset=>void save(offset).catch(onError));
@@ -77,7 +124,8 @@ export function createObjectActions({openMesh,read,project,bridge,view,menu,setM
           check();return openMesh(operation);
         }
       }else await save();
-    }};
+    }
+    return {label,icon,shortcut,enabled:!!enabled,run:()=>execute(),...(type===copy&&{replay:execute})};
   }
   const transform=()=>applyChoices.map(([id,label])=>action('applyTransform',label,'transform','',id));
   const origins=()=>originChoices.map(([id,label])=>action('setOrigin',label,'cursor','',id));
@@ -165,5 +213,15 @@ export function createObjectActions({openMesh,read,project,bridge,view,menu,setM
     if(!ids.every(id=>read().modelState.selectedIds.includes(id)))throw Error('选择中包含隐藏或不可选的物体');
     return action(type,objectEditLabels[type]).run();
   }
-  return {items,extrudeEdge,shortcut,fromOutline,available,assignItem,dissolve};
+  async function replayDuplicate(value,signal,issue){
+    validateDuplicate(value);
+    const {modeler,mode}=read();
+    const rows=modeler.viewportRows(),info=modeler.viewportInfo();
+    if(mode!=='object'||!available()||info?.model!==value.model||
+      value.ids.some(id=>!rows.some(row=>row.id===id&&row.visibility==='visible'&&row.selectable)))
+      throw Error('复制来源模型、物体可见性或选择不符');
+    modeler.setObjectSelection(value.ids,value.active);
+    return action(copy,objectEditLabels[copy]).replay({value,signal,issue});
+  }
+  return {items,extrudeEdge,shortcut,fromOutline,available,assignItem,dissolve,replayDuplicate};
 }
