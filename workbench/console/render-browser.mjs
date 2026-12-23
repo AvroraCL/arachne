@@ -28,6 +28,18 @@ function linuxEnvironment(useHelper){
 
 const sandboxFailure=/No usable sandbox|SUID sandbox|sandboxing failed|Failed to move to new namespace|without --no-sandbox/i;
 
+// A distribution can explicitly select its own launcher. Never interpret
+// arbitrary paths or command-line arguments from the environment.
+function linuxFallback(executablePath){
+  const selected=process.env.ARACHNE_LINUX_BROWSER_FALLBACK;
+  if(['google-chrome-stable','chromium','chromium-browser'].includes(selected)){
+    const file='/usr/bin/'+selected;
+    return file!==executablePath?file:undefined;
+  }
+  return ['/opt/google/chrome/chrome','/usr/lib/chromium/chromium','/usr/lib/chromium-browser/chromium-browser']
+    .find(file=>file!==executablePath&&trustedBinary(file,0o755));
+}
+
 // Do not pass arbitrary Playwright options through or retry without isolation.
 export async function launchRenderBrowser({executablePath,args=[],timeout}={}){
   if(args.some(arg=>/^--(?:no-sandbox|single-process|disable-[\w-]*sandbox)(?:=|$)/.test(arg)))
@@ -41,8 +53,7 @@ export async function launchRenderBrowser({executablePath,args=[],timeout}={}){
     // Ubuntu AppArmor can grant user namespaces to the installed browser
     // while denying them to an unpacked headless shell. Never look in PATH.
     if(linux){
-      const system=['/opt/google/chrome/chrome','/usr/lib/chromium/chromium','/usr/lib/chromium-browser/chromium-browser']
-        .find(file=>file!==executablePath&&trustedBinary(file,0o755));
+      const system=linuxFallback(executablePath);
       if(system){
         try{return await launch(system,false);}
         catch(retry){
