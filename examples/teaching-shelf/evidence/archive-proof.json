@@ -1,0 +1,12 @@
+{
+  "archive_members": [
+    "editable/manifest.json",
+    "registration/base.png",
+    "registration/metadata.json",
+    "registration/model.glb",
+    "registration/registration.json",
+    "project-report.json"
+  ],
+  "registration_model_sha256": "717df4ab6ca378ebd1d6195be4bb5f7c81dc6a107acd71fe22e9f51937c5d28a",
+  "model_matches_reopened": true
+}

@@ -38,3 +38,7 @@ node --test "$E/timeline.test.mjs"
 固定8fps仅用于轻量宣传样例；尚未支持任意编辑历史、所有 UI 操作、真正的录制按键序列、连续拓扑变化、所有 BAMS 分享布局或完整电影渲染特性。核心设计是一条可复现实验链，不预设上游正式产品集成方式。
 
 The sample is a source-tree experiment using the actual Arachne CLI, preview viewport, outline renderer and WebM encoder. It starts from empty, builds editable parts, and produces a ten-second deterministic storyboard from actual source snapshots. The optional diagram panels label CLI parameters, not recorded keyboard events. No changes to the editor or real-time UI Flow recording are required. Fixed camera/model states are verified; cross-platform behavior and arbitrary modeling histories remain outside this example.
+
+## 后续跟练验证
+
+[三层隔板（真实事务与三种教学粒度）](../teaching-shelf/README.md) 在独立工作台验证了实际缩放、复制与保存。仍为可选示例；连续动画为原生数值核的教学求值，不冒充逐帧操作历史。
