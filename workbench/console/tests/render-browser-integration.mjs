@@ -5,17 +5,13 @@ import {launchRenderBrowser} from '../render-browser.mjs';
 // This is a separate process from the desktop renderer. Check the actual
 // command line, including arguments injected by Playwright, after launch.
 export async function verifyRenderSandbox(executablePath=process.env.ARACHNE_BROWSER){
-  let browser;
-  try{browser=await launchRenderBrowser({executablePath});}
-  catch(error){
-    // Hosted Ubuntu images restrict user namespaces and ship /opt with
-    // world-writable permissions. Never relax production auto-discovery.
-    if(process.platform!=='linux'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||
-      !/No usable sandbox/i.test(error.cause?.message))throw error;
-    executablePath='/usr/bin/google-chrome-stable';
-    console.log('Hosted runner denied shell sandbox, explicitly testing',executablePath);
-    browser=await launchRenderBrowser({executablePath});
+  // Hosted runners ship /opt mode 0777. Explicitly select the same system
+  // launcher for this check and its child services, without changing policy.
+  if(process.platform==='linux'&&process.env.RUNNER_ENVIRONMENT==='github-hosted'){
+    process.env.ARACHNE_LINUX_BROWSER_FALLBACK='google-chrome-stable';
+    console.log('Hosted Ubuntu sandbox fallback: google-chrome-stable');
   }
+  const browser=await launchRenderBrowser({executablePath});
   try{
     const page=await browser.newPage({serviceWorkers:'block'});
     assert.equal(await page.evaluate(()=>document.readyState),'complete');
@@ -33,7 +29,6 @@ export async function verifyRenderSandbox(executablePath=process.env.ARACHNE_BRO
       }
     }
     console.log('PASS background Chromium sandbox',process.platform,browser.version());
-    return executablePath;
   }finally{await browser.close();}
 }
 

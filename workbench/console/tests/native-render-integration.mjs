@@ -14,8 +14,7 @@ import {verifyRenderSandbox} from './render-browser-integration.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
-const browserPath=await verifyRenderSandbox();
-if(browserPath)process.env.ARACHNE_BROWSER=browserPath;
+await verifyRenderSandbox();
 await using runDirectory=await createTestRun('arachne-native-render-');
 const data=runDirectory.path;
 const marker=path.join(data,'blender-invoked'),probe=path.join(data,'blender-probe');
@@ -100,7 +99,7 @@ try{
     await api(legacyRoute+'/paint/'+operation,{revision:legacy.revision},404);
 
   // Prefer hardware rendering when available. Keep software WebGL available on CI hosts.
-  browser=await launchRenderBrowser({executablePath:browserPath,args:['--enable-unsafe-swiftshader']});
+  browser=await launchRenderBrowser({executablePath:process.env.ARACHNE_BROWSER,args:['--enable-unsafe-swiftshader']});
   await verifyOcean(browser,origin);
   await verifyTraceDecals(browser,origin);
   let page=await browser.newPage({viewport:{width:1100,height:760}});

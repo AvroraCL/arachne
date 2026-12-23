@@ -20,6 +20,8 @@ await using run=await createTestRun('Linux 桌面-');
 assert.notEqual(process.getuid(),0,'Run the Linux desktop tests as a regular user');
 const executablePath=path.resolve(portable?process.argv[3]:process.argv[2]||'/usr/bin/arachne-desktop');
 const cli=path.join(path.dirname(executablePath),'arachne');
+const bundle=path.dirname(await fs.realpath(executablePath));
+await verifyRenderSandbox(path.join(bundle,'resources/runtime/browser/chrome-headless-shell'));
 const profile=path.join(run.path,'arachne');
 const env={...process.env,XDG_DATA_HOME:run.path,XDG_CONFIG_HOME:path.join(run.path,'config'),
   XDG_CACHE_HOME:path.join(run.path,'cache'),PATH:'/usr/bin:/bin'};
@@ -30,8 +32,6 @@ const hash=data=>createHash('sha256').update(data).digest('hex');
 const {stdout}=await exec(cli,['--version'],{env,timeout:30000});
 assert.equal(stdout.trim(),'arachne '+APP_VERSION);
 console.log('PASS CLI version',stdout.trim());
-const bundle=path.dirname(await fs.realpath(executablePath));
-await verifyRenderSandbox(path.join(bundle,'resources/runtime/browser/chrome-headless-shell'));
 const args=['--use-angle=swiftshader','--enable-unsafe-swiftshader',sample];
 const mode=portable?(await exec(executablePath,['--print-launch-mode'],{env})).stdout.trim():'electron';
 const native=mode==='electron';

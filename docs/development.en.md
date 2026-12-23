@@ -73,6 +73,8 @@ The launcher prefers Electron. On systems that restrict user namespaces, it can 
 
 Linux CI builds and tests the archive before installing the DEB on Ubuntu 24.04 and 26.04. Run `npm --prefix workbench/console run verify:linux-portable` as a regular user in a graphical session, or prefix it with `xvfb-run -a -s '-screen 0 1640x1040x24'`. The test verifies the checksum, extraction into a path with spaces, launch mode, renderer sandbox, vase viewport, PNG and GLB exports, and offline CLI after shutdown. Automation supports Electron and system Chrome/Chromium and leaves AppArmor and kernel policies unchanged.
 
+Background renders require a Chromium sandbox. If Linux denies sandbox startup, Arachne checks for a system browser in root-controlled directories. If you trust a specific system installation, set `ARACHNE_LINUX_BROWSER_FALLBACK` to `google-chrome-stable`, `chromium` or `chromium-browser` before launch. This selects the corresponding launcher in `/usr/bin/` and still requires sandboxing. Hosted Ubuntu tests explicitly select `google-chrome-stable`.
+
 Developers can test the installed DEB in a graphical session with `npm --prefix workbench/console run verify:linux-desktop`. The test uses an isolated XDG directory to open the vase sample, verify PNG and GLB exports, and import a project offline after closing the desktop app.
 
 ## Built-in agent
