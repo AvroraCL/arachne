@@ -179,13 +179,16 @@ export async function renderLesson({manifest,output,width=720,quality=84,include
     else await push(f,false,false,f.duration_ms??125);
   }
   if(includeHero&&!explicit&&doc.hero?.image)await push(doc.hero,true,true,doc.hero.outro_ms??750);
-  await sharp(Buffer.concat(buffers),{raw:{width,height:height*buffers.length,pageHeight:height,channels:3}})
-    .webp({loop:0,quality,delay:durations}).toFile(output);
-  if(framesDir)await fs.writeFile(path.join(framesDir,'duration.json'),JSON.stringify({width,height,durationsMs:durations},null,2));
-  const actual=await sharp(output,{animated:true}).metadata();
+  // Check the encoded bytes before publishing. A cached libvips file source
+  // can otherwise keep the WebP locked on Windows after metadata() resolves.
+  const webp=await sharp(Buffer.concat(buffers),{raw:{width,height:height*buffers.length,pageHeight:height,channels:3}})
+    .webp({loop:0,quality,delay:durations}).toBuffer();
+  const actual=await sharp(webp,{animated:true}).metadata();
   const duration=actual.delay?.reduce((a,b)=>a+b,0);
   if(actual.pageHeight!==height||actual.width!==width||duration!==durations.reduce((a,b)=>a+b,0))throw Error('WebP verification failed');
-  return {sourceFrames:doc.frames.length,compositeFrames:buffers.length,encodedFrames:actual.pages,durationMs:duration,width,height,bytes:(await fs.stat(output)).size};
+  await fs.writeFile(output,webp,{flag:'wx'});
+  if(framesDir)await fs.writeFile(path.join(framesDir,'duration.json'),JSON.stringify({width,height,durationsMs:durations},null,2));
+  return {sourceFrames:doc.frames.length,compositeFrames:buffers.length,encodedFrames:actual.pages,durationMs:duration,width,height,bytes:webp.length};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const [manifest,output,...args]=process.argv.slice(2);if(!manifest||!output)throw Error('usage: node render-lesson.mjs manifest.json lesson.webp [width] [framesDir]');
