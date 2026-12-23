@@ -20,17 +20,68 @@ on:
         description: Build signed candidates for human review (never publish)
         type: boolean
         default: false
+      macos_runner:
+        description: macOS verification runner (signed candidates always use ARM64)
+        type: choice
+        options: [auto, macos-15, macos-15-intel]
+        default: auto
 permissions:
   contents: read
 defaults:
   run:
     working-directory: workbench/console
 jobs:
+  select-macos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    outputs:
+      runner: ${{ steps.pick.outputs.result }}
+    steps:
+      - id: pick
+        uses: actions/github-script@v8
+        with:
+          result-encoding: string
+          script: |
+            const arm = 'macos-15', intel = 'macos-15-intel';
+            const inputs = context.payload.inputs ?? {};
+            if (inputs.prepare === 'true') return arm;
+            if ([arm, intel].includes(inputs.macos_runner)) return inputs.macos_runner;
+
+            // An unassigned job cannot run its own fallback. Route subsequent
+            // checks to the Intel pool for up to six hours, then retry ARM64.
+            try {
+              const { owner, repo } = context.repo;
+              const { data } = await github.rest.actions.listWorkflowRuns({
+                owner, repo, workflow_id: 'desktop-updates.yml', branch: 'main',
+                event: 'push', status: 'completed', per_page: 8
+              });
+              for (const run of data.workflow_runs) {
+                if (Date.now() - Date.parse(run.created_at) > 6 * 3600000) break;
+                if (run.conclusion === 'cancelled') continue;
+                const { data: { jobs } } = await github.rest.actions.listJobsForWorkflowRun({
+                  owner, repo, run_id: run.id
+                });
+                const job = jobs.find(j => j.name === `verify (${arm})`);
+                if (!job) continue;
+                if (run.conclusion === 'failure' && job.conclusion === 'cancelled' &&
+                    !job.runner_name && job.steps?.length === 0) {
+                  core.notice(`No ARM64 runner in run ${run.id}. Using ${intel} for verification.`);
+                  return intel;
+                }
+                break;
+              }
+            } catch (error) {
+              core.warning(`Could not check runner history. Using ${arm}. ${error.message}`);
+            }
+            return arm;
   verify:
+    needs: select-macos
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2025, ubuntu-24.04]
+        os: ["${{ needs.select-macos.outputs.runner }}", windows-2025, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     steps:

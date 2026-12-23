@@ -3,6 +3,16 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {textureLayout} from '../public/texture-layout.mjs';
 
+// Area commands rebuild the layout in place. A slow software redraw can
+// block Playwright's navigation check long after the click was delivered.
+// Click once, then check the new layout and its actual frames below.
+async function areaCommand(editor,name){
+  const menu=editor.locator('details.area-menu');
+  const click={timeout:30000,noWaitAfter:true};
+  await menu.locator('summary').click(click);
+  await menu.getByRole('button',{name,exact:true}).click(click);
+}
+
 async function confirmDraws(page,expected,stage){
   const start=Date.now();
   const count=await page.evaluate(async()=>{
@@ -14,7 +24,9 @@ async function confirmDraws(page,expected,stage){
 }
 
 export async function verifyViewport({page,invoke,doc,folder,out}){
-  await page.locator('[data-area-mode=modeling]').click();
+  const modeling=page.locator('[data-area-mode=modeling]');
+  await modeling.click({noWaitAfter:true,timeout:30000});
+  await modeling.and(page.locator('[aria-pressed="true"]')).waitFor({timeout:30000});
   const editor=page.locator('.editor-area[data-editor=viewport]:visible').first();
   const canvas=editor.locator('.editor-viewport[data-state=ready]');
   await canvas.waitFor({timeout:30000});
@@ -81,10 +93,10 @@ export async function verifyViewport({page,invoke,doc,folder,out}){
   assert.equal((await doc()).revision,before.revision);
   assert.deepEqual((await vp('status')).views[0].selection,[]);
   await confirmDraws(page,1,'选择与恢复');
-  await editor.locator('.area-menu>summary').click();
-  await editor.getByRole('button',{name:'左右分割'}).click();
+  await areaCommand(editor,'左右分割');
   const second=page.locator('.editor-area[data-editor=viewport]:visible').nth(1);
-  await Promise.all([editor,second].map(view=>view.locator(painted).waitFor({timeout:40000})));
+  await second.waitFor({state:'visible',timeout:30000});
+  await Promise.all([editor,second].map(view=>view.locator(painted).waitFor({timeout:60000})));
   await confirmDraws(page,2,'分屏');
   await page.screenshot({path:path.join(out,'viewport','split.png'),timeout:60000});
   console.log('已核对双视口帧和材质',await second.locator(painted).getAttribute('data-texture-color'));
@@ -103,9 +115,10 @@ export async function verifyViewport({page,invoke,doc,folder,out}){
   const redraw={timeout:30000};
   await second.locator('.editor-viewport[data-state=ready][data-object-selection="[]"]:not([data-local-view])').waitFor(redraw);
   await confirmDraws(page,2,'退出独显');
-  await second.locator('.area-menu>summary').click(redraw);
-  await second.getByRole('button',{name:'关闭区域'}).click(redraw);
+  await areaCommand(second,'关闭区域');
   await second.waitFor({...redraw,state:'detached'});
+  await editor.locator(painted).waitFor({timeout:60000});
+  await confirmDraws(page,1,'关闭分屏');
   assert.equal((await vp('status')).views.length,1);
   assert.equal((await doc()).revision,before.revision);
   console.log('视口批量选择、预检、独显、显隐恢复、多视口、脚本回读与工程修订保护通过');

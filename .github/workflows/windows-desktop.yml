@@ -44,7 +44,8 @@ jobs:
       # Keep the 4K project and software renderer out of the parallel test pool.
       - name: Verify M-01 workbench, Rust CLI, recording and recovery
         working-directory: workbench/console
-        timeout-minutes: 4
+        # Software rendering must finish both 4K viewports and the restored frame.
+        timeout-minutes: 6
         run: node scripts/ui-run.mjs --verify --out "$env:RUNNER_TEMP/arachne-screenshots/ui-flow"
       - name: Verify source CLI and offline ZIP round trips
         working-directory: workbench/console/native-paint
