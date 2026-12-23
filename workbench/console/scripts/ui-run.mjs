@@ -7,7 +7,7 @@ import net from 'node:net';
 import path from 'node:path';
 import {parseArgs,promisify} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
-import {chromium} from 'playwright-core';
+import {launchRenderBrowser} from '../render-browser.mjs';
 import {createTestRun} from '../tests/test-run-directory.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 import {validateFlow} from '../public/ui-flow.mjs';
@@ -85,7 +85,7 @@ async function setup(){
   return openWorkbench();
 }
 async function openWorkbench(){
-  browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  browser=await launchRenderBrowser({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   page=await browser.newPage({viewport:{width:1600,height:960},deviceScaleFactor:1,reducedMotion:'reduce'});
   page.setDefaultTimeout(8000);
   // Navigating away from a software-rendered 4K scene can outlast a control interaction.
