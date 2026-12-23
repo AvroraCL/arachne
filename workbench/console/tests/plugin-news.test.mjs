@@ -126,8 +126,11 @@ test('durable capabilities reflect actual state and manual installs request user
 
 test('old installed records have unknown provenance and do not masquerade as new user choices',async t=>{
   const {file,start}=setup(t);
+  // Reinstallation must use exactly the same archive bytes: zipSync embeds
+  // a wall-clock DOS timestamp, so repacking can create a different hash.
+  const packageZip=pack();
   const a=start();
-  const {plugin:p}=await a.dispatch({action:'install',zip:pack()});
+  const {plugin:p}=await a.dispatch({action:'install',zip:packageZip});
   await a.stop();
   const record=path.join(path.dirname(file),'..','plugins-v1',p.id+'.json');
   const {enabled,hash,zip}=JSON.parse(readFileSync(record));
@@ -137,9 +140,12 @@ test('old installed records have unknown provenance and do not masquerade as new
   assert.equal(list.plugins[0].installed_by,'unknown');
   assert.ok(!list.plugin_updates?.user_briefing?.required);
   await b.dispatch({action:'uninstall',id:p.id,hash:p.hash});
-  const fresh=await b.change({action:'install',zip:pack()});
+  const fresh=await b.change({action:'install',zip:packageZip});
+  assert.equal(fresh.hash,p.hash);
   const notice=(await b.dispatch({action:'news'})).plugin_updates;
   assert.equal(notice.user_briefing.required,true);
+  assert.equal(notice.added.length,1);
+  assert.equal(notice.updated.length,0);
   assert.equal(notice.added[0].installation_id,fresh.installation_id);
   await b.stop();
 });
