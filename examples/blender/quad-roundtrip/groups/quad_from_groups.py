@@ -5,8 +5,10 @@ writes one id per triangle into `primitives[i].extras.arachneFaceGroups`
 (workbench/console/native-paint/primitive_glb.rs). Recovering quads from that id is
 bookkeeping, not a geometric guess - no angle threshold, no `join_triangles` lottery.
 
-    blender -b --python quad_from_groups.py -- --glb model.glb --report out.json
-    blender -b --python quad_from_groups.py -- --glb model.glb --restore --report out.json
+    # merge, keep the diagonal record in a .blend
+    blender -b --python quad_from_groups.py -- --glb model.glb --out-blend work.blend
+    # after editing, cut the original triangles back out and export
+    blender -b --python quad_from_groups.py -- --restore --blend work.blend --out-glb out.glb
 
 A group merges only when the evidence is unambiguous:
 
@@ -17,10 +19,15 @@ A group merges only when the evidence is unambiguous:
   * the UVs at the two shared-edge corners agree (a quad has one UV per corner)
 
 Everything else stays a triangle and is reported with a reason. A merged quad keeps
-`arachne_group` and `arachne_diagonal`, so `mesh.arachne_restore` from
-`arachne_quad_roundtrip.py` cuts the exact original triangles back out - in the same
-session or in a saved `.blend`. Re-exporting to GLB drops both attributes; that is a
-format limit, reported instead of hidden.
+`arachne_group` and `arachne_diagonal`; the diagonal layer and the splitter are the
+same functions the addon uses (`_diagonal_layer`, `_split_recorded`), so both entry
+points cannot drift apart.
+
+The record lives in Blender attributes: GLB has nowhere to put it, so `--restore`
+reads a `.blend`, never a freshly imported GLB. Editing a quad's topology (merging it
+with a neighbour, flipping it, adding a loop cut) also invalidates the record - the
+splitter then cuts on the stored index and the result is a triangle pair, not
+necessarily the original one.
 """
 
 import json
@@ -38,19 +45,24 @@ from glb_fixture import read_face_groups  # noqa: E402
 
 GROUP = "arachne_group"
 DIAGONAL = "arachne_diagonal"
+_ADDON = None
+
+
+def addon():
+    """The addon module, loaded from the sibling file without registering it."""
+    global _ADDON
+    if _ADDON is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "arachne_quad_roundtrip", HERE.parent / "arachne_quad_roundtrip.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _ADDON = module
+    return _ADDON
 
 
 def _objects():
     return [o for o in bpy.context.scene.objects if o.type == "MESH"]
-
-
-def _object_for(mesh_name, taken):
-    for obj in _objects():
-        if obj.name in taken:
-            continue
-        if obj.name == mesh_name or obj.name.startswith(mesh_name + "."):
-            return obj
-    return None
 
 
 def _uv(layer, loop):
@@ -111,6 +123,16 @@ def _plan(bm, groups, uv_layer):
     return planned, skipped
 
 
+def _int_layer(bm, name):
+    """Same convention as the addon: -1 means "no record", and 0 is a valid value."""
+    layer = bm.faces.layers.int.get(name)
+    if layer is None:
+        layer = bm.faces.layers.int.new(name)
+        for face in bm.faces:
+            face[layer] = -1
+    return layer
+
+
 def merge_object(obj, groups):
     uv_layer_name = obj.data.uv_layers.active.name if obj.data.uv_layers else None
     bm = bmesh.new()
@@ -119,8 +141,8 @@ def merge_object(obj, groups):
     bm.faces.ensure_lookup_table()
     uv_layer = bm.loops.layers.uv.get(uv_layer_name) if uv_layer_name else None
     planned, skipped = _plan(bm, groups, uv_layer)
-    group_layer = bm.faces.layers.int.get(GROUP) or bm.faces.layers.int.new(GROUP)
-    diagonal_layer = bm.faces.layers.int.get(DIAGONAL) or bm.faces.layers.int.new(DIAGONAL)
+    group_layer = _int_layer(bm, GROUP)
+    diagonal_layer = addon()._diagonal_layer(bm)
     used = {index for item in planned for index in item["faces"]}
     merged_groups = {item["group"] for item in planned}
     # Delete the source triangles first: BMesh element references do not survive
@@ -150,26 +172,18 @@ def merge_object(obj, groups):
 
 
 def restore_object(obj):
+    """Cut every recorded quad back into two triangles. Same splitter as the addon."""
     bm = bmesh.new()
     bm.from_mesh(obj.data)
     bm.faces.ensure_lookup_table()
-    group_layer = bm.faces.layers.int.get(GROUP)
-    diagonal_layer = bm.faces.layers.int.get(DIAGONAL)
-    if diagonal_layer is None:
+    if bm.faces.layers.int.get(DIAGONAL) is None:
         bm.free()
-        return dict(restored=0)
-    restored = 0
-    for face in list(bm.faces):
-        if len(face.verts) != 4 or face[diagonal_layer] not in (0, 1):
-            continue
-        verts = face.verts
-        a, b = (verts[0], verts[2]) if face[diagonal_layer] == 0 else (verts[1], verts[3])
-        bmesh.utils.face_split(face, a, b)
-        restored += 1
+        return dict(restored=0, faces=len(obj.data.polygons))
+    _untouched, restored = addon()._split_recorded(bm)
     bm.to_mesh(obj.data)
     obj.data.update()
     bm.free()
-    return dict(restored=restored)
+    return dict(restored=restored, faces=len(obj.data.polygons))
 
 
 def _by_name():
@@ -181,64 +195,104 @@ def _by_name():
     return table
 
 
-def main():
-    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-    options = dict(glb="", report="", restore=False)
+def merge_scene(source, primitives):
+    """Map every primitive onto its object's local polygon range and merge."""
+    objects = _by_name()
+    state, order = {}, []
+    for part, primitive in enumerate(primitives):
+        count = primitive["triangles"]
+        obj = objects.get(primitive["mesh"])
+        if obj is None:
+            order.append(("missing", primitive["mesh"], part))
+            continue
+        if obj.name not in state:
+            # Polygon indices are per mesh, so every object needs its own cursor.
+            state[obj.name] = dict(obj=obj, slots=[None] * len(obj.data.polygons),
+                                   offset=0, errors=[])
+            order.append(obj.name)
+        entry = state[obj.name]
+        start = entry["offset"]
+        groups = primitive["groups"]
+        if groups is None or len(groups) != count or start + count > len(obj.data.polygons):
+            entry["errors"].append("图元 %d：面组数量与三角数量或网格面数不一致" % part)
+            entry["offset"] = start + count
+            continue
+        wrong = [i for i in range(start, start + count)
+                 if obj.data.polygons[i].material_index != primitive["material"]]
+        if wrong:
+            entry["errors"].append("图元 %d：三角顺序与网格不对应（材质槽不符）" % part)
+            entry["offset"] = start + count
+            continue
+        for i, group in enumerate(groups):
+            entry["slots"][start + i] = (part, int(group))
+        entry["offset"] = start + count
+
+    results = []
+    for item in order:
+        if isinstance(item, tuple):
+            results.append(dict(mesh=item[1], error="找不到同名网格"))
+            continue
+        entry = state[item]
+        if entry["errors"]:
+            results.append(dict(mesh=item, errors=entry["errors"]))
+            continue
+        if entry["offset"] != len(entry["obj"].data.polygons):
+            results.append(dict(mesh=item, errors=["图元三角总数 %d 与网格面数 %d 不一致"
+                                                   % (entry["offset"], len(entry["obj"].data.polygons))]))
+            continue
+        results.append(dict(mesh=item, **merge_object(entry["obj"], entry["slots"])))
+    return results
+
+
+def _argv():
+    return sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+
+
+def _options(argv):
+    options = dict(glb="", blend="", out_blend="", out_glb="", report="", restore=False)
     for i, item in enumerate(argv):
-        if item in ("--glb", "--report") and i + 1 < len(argv):
-            options[item[2:]] = argv[i + 1]
+        if item.startswith("--") and item != "--restore" and i + 1 < len(argv):
+            options[item[2:].replace("-", "_")] = argv[i + 1]
         if item == "--restore":
             options["restore"] = True
-    if not options["glb"]:
-        raise SystemExit("缺少 --glb：blender -b --python quad_from_groups.py -- --glb model.glb")
+    return options
+
+
+def run_merge(options):
     source = options["glb"]
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=source)
-    document, primitives = read_face_groups(source)
+    _document, primitives = read_face_groups(source)
+    results = merge_scene(source, primitives)
+    if options["out_blend"]:
+        Path(options["out_blend"]).parent.mkdir(parents=True, exist_ok=True)
+        bpy.ops.wm.save_as_mainfile(filepath=str(Path(options["out_blend"]).resolve()),
+                                    check_existing=False)
+    return dict(source=source, mode="merge", blend=options["out_blend"], results=results)
 
-    results = []
+
+def run_restore(options):
+    source = options["blend"]
+    if not source:
+        raise SystemExit("--restore 需要 --blend：对角线记录只存在于 .blend，普通 GLB 里没有")
+    bpy.ops.wm.open_mainfile(filepath=str(Path(source).resolve()))
+    results = [dict(mesh=obj.name, **restore_object(obj)) for obj in _objects()]
+    if options["out_glb"]:
+        Path(options["out_glb"]).parent.mkdir(parents=True, exist_ok=True)
+        bpy.ops.export_scene.gltf(filepath=str(Path(options["out_glb"]).resolve()),
+                                  export_format="GLB", use_selection=False)
+    return dict(source=source, mode="restore", glb=options["out_glb"], results=results)
+
+
+def main():
+    options = _options(_argv())
     if options["restore"]:
-        for obj in _objects():
-            results.append(dict(mesh=obj.name, **restore_object(obj)))
+        payload = run_restore(options)
     else:
-        objects = _by_name()
-        # One pass per object: merging shrinks the polygon list, so every primitive
-        # offset has to be resolved against the mesh as imported.
-        state, order = {}, []
-        offset = 0
-        for part, primitive in enumerate(primitives):
-            obj = objects.get(primitive["mesh"])
-            count = primitive["triangles"]
-            if obj is None:
-                results.append(dict(mesh=primitive["mesh"], error="找不到同名网格"))
-                offset += count
-                continue
-            if obj.name not in state:
-                state[obj.name] = dict(obj=obj, slots=[None] * len(obj.data.polygons), errors=[])
-                order.append(obj.name)
-                state[obj.name]["polygons"] = len(obj.data.polygons)
-            entry = state[obj.name]
-            groups = primitive["groups"]
-            if groups is None or len(groups) != count or offset + count > len(obj.data.polygons):
-                entry["errors"].append("图元 %d：面组数量与三角数量或网格面数不一致" % part)
-                offset += count
-                continue
-            wrong = [i for i in range(offset, offset + count)
-                     if obj.data.polygons[i].material_index != primitive["material"]]
-            if wrong:
-                entry["errors"].append("图元 %d：三角顺序与网格不对应（材质槽不符）" % part)
-                offset += count
-                continue
-            for i, group in enumerate(groups):
-                entry["slots"][offset + i] = (part, int(group))
-            offset += count
-        for name in order:
-            entry = state[name]
-            if entry["errors"]:
-                results.append(dict(mesh=name, errors=entry["errors"]))
-                continue
-            results.append(dict(mesh=name, **merge_object(entry["obj"], entry["slots"])))
-    payload = dict(source=source, restore=options["restore"], results=results)
+        if not options["glb"]:
+            raise SystemExit("缺少 --glb：blender -b --python quad_from_groups.py -- --glb model.glb "
+                             "--out-blend work.blend")
+        payload = run_merge(options)
     if options["report"]:
         Path(options["report"]).write_text(json.dumps(payload, ensure_ascii=False, indent=2),
                                            encoding="utf8")
