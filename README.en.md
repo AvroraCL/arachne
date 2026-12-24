@@ -47,11 +47,9 @@ Built from the ground up around shared project data and executable semantics so 
 
 <div align="center">
 
-**Join our Chinese-speaking QQ group「阿拉克涅的浮士德」**
+<a href="docs/images/arachne-qq-group.png?raw=true"><img src="docs/images/arachne-qq-group.png" width="100%" alt="阿拉克涅的浮士德 — Arachne QQ group, 1139506898"></a>
 
-<a href="docs/images/arachne-qq-group.png?raw=true"><img src="docs/images/arachne-qq-group.png" width="180" alt="QR code for the Arachne QQ group, 1139506898"></a>
-
-Scan with QQ or search for group `1139506898` to join.
+Scan with QQ or search for group `1139506898` to join our Chinese-speaking community.
 
 </div>
 
