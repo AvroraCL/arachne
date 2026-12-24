@@ -14,13 +14,16 @@ Arachne 交出的网格是三角面。想在 Blender 里继续按四边面调整
 ## 一、面组驱动（首选）
 
 ```sh
+# 合并：导入 GLB，并四边面，把对角线记录存进 .blend
 blender -b --factory-startup --python quad_from_groups.py -- \
-  --glb model.glb --report out/merge.json
+  --glb model.glb --out-blend work.blend --report out/merge.json
 
-# 编辑完之后再切回去
+# 编辑完之后：从 .blend 读记录，切回原来的两个三角，再导出 GLB
 blender -b --factory-startup --python quad_from_groups.py -- \
-  --glb model.glb --restore --report out/restore.json
+  --restore --blend work.blend --out-glb out/model.glb --report out/restore.json
 ```
+
+`--restore` 读的是 `.blend`，不是 GLB：记录存在 Blender 的面属性里，glTF 没地方放它。所以流程必然是「GLB 进 → `.blend` 编辑 → GLB 出」，中间那个 `.blend` 不能跳。
 
 一个组只有在证据完整时才并面：
 
@@ -32,9 +35,11 @@ blender -b --factory-startup --python quad_from_groups.py -- \
 
 不满足就不动，逐组给出原因。夹具实测（`fixture_clean.glb`）：3 个四边面合并、1 个「组里只有 1 个三角」被跳过；`fixture_split.glb` 里那条被法线/UV 拆开顶点的四边面报「两个三角没有方向相反的公共边（顶点可能已分裂或绕向不一致）」。**不按坐标焊接**：位置重合不等于同一个拓扑点，那是导出时已经定下的分裂。
 
-合并后四边面带 `arachne_group`（源组号）与 `arachne_diagonal`，`arachne_quad_roundtrip.py` 的还原操作可以直接接手：同一次 Blender 会话、或存成 `.blend` 之后，切回来的是原来的两个三角。
+多网格：glTF 的 polygon 索引属于各自的 mesh，所以每个物体都有自己的游标，不能拿全场景累加的偏移去索引（`fixture_multi.glb`：QuadA 2 个四边面、QuadB 1 个 + 1 个被跳过；`fixture_scene.glb`：4 个 20×20 网格各 400 个四边面）。
 
-耗时（100×100 网格，20,000 三角 → 10,000 四边面）：合并 0.248 s，还原 0.015 s。
+合并后四边面带 `arachne_group`（源组号）与 `arachne_diagonal`，还原用的是插件里同一套 `_diagonal_layer` / `_split_recorded`，两个入口不会各写一份。
+
+耗时（100×100 网格，20,000 三角 → 10,000 四边面）：合并 0.26 s，还原 0.017 s。
 
 ## 二、几何启发式（无面组的降级路径）
 
@@ -84,12 +89,13 @@ blender -b --factory-startup --python quad_from_groups.py -- \
 4. **`uv_safe` 对 Arachne 导出的 GLB 基本无效**：接缝处顶点已分裂，两个三角本就不共点；它只在「共享顶点、UV 分属两岛」的网格上生效。
 5. **按位置焊接只是诊断**：`weldedNonManifoldEdges` 只说明「坐标重合处是否存在三面共边」，不能反推这些顶点原本属于同一拓扑点，也不能据此断言模型是闭合实体。
 6. **工作台 JSON 没有操作符文本**：`scene.run` 只回 `before/after/changed`，只读体检的数字只能进 `.blend`。
-7. **面组路径目前只在本机夹具上验证**：夹具按 `primitive_glb.rs` 的实际写法构造（四边面拆成 `a,b,d` + `b,c,d`，每个三角一个 u16），还没在真实 Arachne 导出资产上跑过。
+7. **改拓扑后记录失效**：记录的是「这个四边面的第 0–2 个顶点是原对角线」，顶点循环顺序一变（并邻面、翻转法线、加环切）就不再指原来那条边，切出来是一对三角，但不保证是原来那两个。存记录后只做形状调整是安全的。
+8. **面组路径目前只在本机夹具上验证**：夹具按 `primitive_glb.rs` 的实际写法构造（四边面拆成 `a,b,d` + `b,c,d`，每个三角一个 u16），还没在真实 Arachne 导出资产上跑过。
 
 ## 六、复现
 
 ```sh
-# 面组：夹具生成 + 三用例（干净 / 分裂顶点 / 三个层次）
+# 面组：夹具生成 + 六用例（干净 / 分裂顶点 / 三个层次 / 原生四边面 / 双网格 / 4×400 四边面）
 python3 make_fixture.py                       # 只生成 GLB，不需要 Blender
 blender -b --factory-startup --python verify_groups.py -- --out out/groups.json
 
