@@ -28,7 +28,9 @@ export function open(ctx){
   const view=field(row,'方向',views[0],views);
   const focus=field(row,'聚焦选中',false,'checkbox');
   const front=field(row,'仅可见面',false,'checkbox');
-  element(main,'p','单击选择部件，按住 Shift 加选或移除。按原始模型姿态估算遮挡，透明件按实体处理。');
+  const hint=element(main,'p');
+  const overlay=field(row,'检查','遮挡与落差',['原色','遮挡与落差','断口与碎块']);
+  const audit=element(main,'p','','assist-audit');
   const picked=element(controls,'strong','部件');
   const group=field(controls,'选区','自定义',['自定义']);
   const list=element(controls,'div','','assist-parts');
@@ -54,6 +56,20 @@ export function open(ctx){
   const color=field(controls,'填充颜色','#ced8e6','color');
   const shared=field(controls,'允许一致复用',false,'checkbox');
   shared.title='只有覆盖同一像素的全部表面都命中时才允许。保护区始终避让。';
+  const aa=field(controls,'边缘抗锯齿',true,'checkbox');
+  const angle=numeric('最大折角 (°)',35,0,89,1);
+  const source=field(controls,'图案','','file');
+  source.accept='image/png,image/jpeg,image/webp';
+  const clear=button(controls,'移除图案',()=>{source.value='';photoId++;update();});
+  const zoom=numeric('缩放 (%)',100,10,800,1),rotation=numeric('角度 (°)',0,-180,180,1);
+  const offsetX=numeric('水平 (%)',0,-100,100,.1),offsetY=numeric('垂直 (%)',0,-100,100,.1);
+  const mask=field(controls,'检查图层','选择蒙版',['选择蒙版']);
+  let point=null,photoId=0;
+  const reset=button(row,'返回部件',()=>{point=null;update();});
+  const acceptHidden=field(main,'仍在被完全遮挡的板面上写入',false,'checkbox');
+  acceptHidden.parentElement.hidden=true;
+  acceptHidden.onchange=()=>{apply.disabled=!result?.pixels||!acceptHidden.checked;};
+  const hasPhoto=()=>kind.selectedIndex===4&&source.files.length>0;
   const note=element(controls,'p');
   const prefs=element(main,'div','','assist-row assist-recipe');
   const recipes=field(prefs,'本机预设','选择预设',['选择预设']);
@@ -64,7 +80,9 @@ export function open(ctx){
   let seq=0,rendering=false,timer,pending,result,resolveSave,rejectSave;
   const params=()=>({selected:[...selected],kind:kind.selectedIndex,axis:axis.selectedIndex-1,
     center:center.valueAsNumber,band:band.valueAsNumber,count:count.valueAsNumber,color:color.value,
-    shared:shared.checked,front:front.checked,view:view.selectedIndex,focus:focus.checked});
+    point,angle:angle.valueAsNumber,zoom:zoom.valueAsNumber,rotation:rotation.valueAsNumber,
+    offsetX:offsetX.valueAsNumber,offsetY:offsetY.valueAsNumber,overlay:overlay.selectedIndex,aa:aa.checked,
+    shared:shared.checked&&kind.selectedIndex<4,front:front.checked,view:view.selectedIndex,focus:focus.checked});
   function options(){
     recipes.options.length=1;
     for(const item of entries)recipes.add(new Option(item.name));
@@ -99,6 +117,7 @@ export function open(ctx){
     name.value=item.name;kind.selectedIndex=p.kind;axis.selectedIndex=p.axis+1;
     center.value=p.center;band.value=p.band;count.value=p.count;color.value=p.color;
     shared.checked=p.shared;front.checked=p.front;focus.checked=p.focus;view.selectedIndex=p.view;
+    aa.checked=p.aa??true;
     choose(p.selected);
   };
   function save(){
@@ -119,32 +138,59 @@ export function open(ctx){
   const download=ui.action('导出蒙版 PNG',async()=>downloadTexture(await image(),'WT-'+kind.value+'.png'));
   const apply=ui.action('新建填充层',async()=>{
     const blob=await image();
-    const file=new File([blob],(name.value.trim()||kind.value+' · '+selected.size+' 件')+'.png',{type:'image/png'});
-    await ctx.bridge.placeCandidate(file,{id:doc.id,revision:doc.revision,textureSet:slot},{maskColor:color.value});
+    const label=kind.selectedIndex===4?(hasPhoto()?source.files[0].name.replace(/\.[^.]+$/,''):'板面填充'):
+      name.value.trim()||kind.value+' · '+selected.size+' 件';
+    const file=new File([blob],label+'.png',{type:'image/png'});
+    await ctx.bridge.placeCandidate(file,{id:doc.id,revision:doc.revision,textureSet:slot},hasPhoto()?{uvAtlas:true}:{maskColor:color.value});
     ui.dispose();
   },true);
-  const lock=value=>{apply.disabled=download.disabled=remember.disabled=value;};
+  const lock=value=>{apply.disabled=download.disabled=value;remember.disabled=value||kind.selectedIndex>=4;};
   function update(){
     result=null;lock(true);seq++;clearTimeout(timer);pending=null;
+    acceptHidden.checked=false;acceptHidden.parentElement.hidden=true;
     picked.textContent='部件　'+selected.size+' / '+available.length;
     matching.disabled=!selected.size;
     for(const [id,box] of boxes)box.checked=selected.has(id);
     const mode=kind.selectedIndex;
-    for(const f of [axis,center,band])f.parentElement.hidden=!mode;
+    const plate=mode===4,exam=mode===5;
+    for(const f of [axis,center,band,aa])f.parentElement.hidden=!mode||mode>=4;
+    source.parentElement.hidden=!plate;
+    angle.parentElement.hidden=!plate&&!exam;
+    reset.hidden=point==null;
+    focus.parentElement.hidden=point!=null;
+    canvas.classList.toggle('isolated',point!=null);
+    for(const f of [zoom,offsetX,offsetY,rotation])f.parentElement.hidden=!hasPhoto();
+    clear.hidden=!hasPhoto();front.parentElement.hidden=exam;
+    mask.parentElement.hidden=!exam;
+    color.parentElement.hidden=exam||hasPhoto();
+    shared.parentElement.hidden=plate||exam;
+    overlay.parentElement.hidden=!plate&&!exam;
+    legend.hidden=plate||exam;audit.hidden=!plate&&!exam;audit.textContent='';
+    hint.textContent=point!=null?'已放大选中板面。调整最大折角可改变延展范围，点击「返回部件」重选。':
+      plate||exam?'单击板面'+(exam?'检查覆盖率':'开始铺设')+'，Ctrl 单选部件，Shift 加减选。按原始姿态估算，透明件按实体处理。':
+      '单击选择部件，按住 Shift 加选或移除。按原始模型姿态估算遮挡，透明件按实体处理。';
+    apply.textContent=hasPhoto()?'新建贴花层':'新建填充层';
+    download.textContent=hasPhoto()?'导出贴花 PNG':'导出蒙版 PNG';
+    prefs.hidden=plate||exam;apply.hidden=download.hidden=exam;
     count.parentElement.hidden=mode!==2;
-    note.textContent=['仅创建颜色蒙版，保护区与冲突像素始终跳过。','位置和宽度以各部件半径为基准。','以各部件半径定位，刻度等距环绕。','从轴向最小端起算，以部件全长为基准。'][mode];
+    note.textContent=['仅创建颜色蒙版，保护区与冲突像素始终跳过。','位置和宽度以各部件半径为基准。','以各部件半径定位，刻度等距环绕。','从轴向最小端起算，以部件全长为基准。',
+      '从落点沿相连面铺满，避开共享 UV 和保护区。可导入图案，默认等比裁切铺满。图案与板面落点不存入预设。',
+      '支持等尺寸、未变换的原始灰度蒙版。预览仅显示选中件，其他零件参与遮挡计算。'][mode];
     canvas.classList.toggle('empty',!selected.size);
     legend.style.setProperty('--ink',color.value);
     if(!selected.size){status.textContent='请选择部件';return;}
-    if(![center,band,count].every(n=>n.validity.valid&&n.value)){status.textContent='请检查装饰参数范围';return;}
+    if(exam&&!mask.selectedIndex){status.textContent='当前纹理集没有可检查的同尺寸蒙版';return;}
+    const fields=plate||exam?[angle,...(hasPhoto()?[zoom,offsetX,offsetY,rotation]:[])]:mode?[center,band,count]:[];
+    if(!fields.every(n=>n.validity.valid&&n.value)){status.textContent='请检查装饰参数范围';return;}
     status.textContent='正在计算原始 UV 与遮挡…';
-    timer=setTimeout(()=>{pending={type:'draw',seq,params:params()};pump();},90);
+    timer=setTimeout(()=>{pending={type:'draw',seq,params:params(),asset:mask.value,file:hasPhoto()?source.files[0]:null,photoId};pump();},90);
   }
   function pump(){
     if(rendering||!pending)return;
     rendering=true;worker.postMessage(pending);pending=null;
   }
   function choose(ids,add=false){
+    point=null;
     if(!add)selected.clear();
     for(const id of ids){
       if(add&&selected.has(id))selected.delete(id);else selected.add(id);
@@ -156,22 +202,32 @@ export function open(ctx){
   }
   let objects;
   canvas.onclick=e=>{
-    if(body.disabled||!objects)return;
+    if(body.disabled||!objects||!result||point!=null)return;
     const r=canvas.getBoundingClientRect();
     const i=Math.floor((e.clientY-r.top)*height/r.height)*width+Math.floor((e.clientX-r.left)*width/r.width);
     const id=objects[i]-1;
     if(!parts[id]?.active){status.textContent=id<0?'请点击模型':'该处不属于当前纹理集，请先切换纹理集';return;}
-    choose([id],e.shiftKey||e.ctrlKey);boxes.get(id).scrollIntoView({block:'nearest'});
+    if(kind.selectedIndex>=4&&!e.shiftKey&&!e.ctrlKey){point=i;update();return;}
+    choose([id],e.shiftKey||(e.ctrlKey&&kind.selectedIndex<4));boxes.get(id).scrollIntoView({block:'nearest'});
   };
   group.onchange=()=>{if(group.selectedIndex)choose(groups[group.selectedIndex]);};
-  kind.onchange=()=>{center.value=kind.selectedIndex===3?50:85;update();};
-  for(const f of [axis,view,front,focus,shared])f.onchange=update;
+  kind.onchange=()=>{point=null;center.value=kind.selectedIndex===3?50:85;update();};
+  for(const f of [axis,front,shared,overlay,mask,aa])f.onchange=update;
+  for(const f of [view,focus])f.onchange=()=>{point=null;update();};
+  source.onchange=()=>{photoId++;update();};
+  for(const f of [angle,zoom,rotation,offsetX,offsetY])f.oninput=update;
   for(const f of [color,center,band,count])f.oninput=update;
   function init(data){
     const {model}=data;
     parts=data.parts;available=parts.filter(p=>p?.active);
     if(!available.length)throw Error('当前纹理集没有可定位部件');
     resolution.textContent=data.size.join(' × ');
+    for(const layer of ctx.project.document.paint.layers){
+      const a=doc.paint.assets[layer.mask];
+      if(a&&layer.maskEnabled&&layer.x===.5&&layer.y===.5&&layer.scale===1&&!layer.rotation&&
+          a.width===data.size[0]&&a.height===data.size[1])mask.add(new Option(layer.name,layer.mask));
+    }
+    if(mask.options.length>1){mask.options[0].disabled=true;mask.selectedIndex=1;}
     storageKey='arachne.wt-assist.v1.'+doc.id+'.'+model+'.'+slot;
     try{const saved=JSON.parse(localStorage.getItem(storageKey));if(Array.isArray(saved))entries=saved.filter(x=>typeof x?.name==='string');}catch{}
     options();
@@ -218,7 +274,10 @@ export function open(ctx){
       resolveSave=rejectSave=null;return;
     }
     if(data.type==='draw'){rendering=false;pump();if(data.seq!==seq)return;}
-    if(data.error){status.textContent=data.error;return;}
+    if(data.error){
+      if(data.type==='draw'&&point!=null){point=null;update();hint.textContent=data.error;}
+      status.textContent=data.error;return;
+    }
     if(data.type==='load'){
       try{init(data);}catch(e){status.textContent=e.message;}
       return;
@@ -229,7 +288,23 @@ export function open(ctx){
     status.textContent='可绘 '+n(data.pixels)+' px　共享 '+n(data.overlap)+'　其中异向 '+n(data.mirror)+
       '　保护 '+n(data.protectedPixels)+(front.checked?'　不可见 '+n(data.blocked):'')+
       (!data.pixels?(data.overlap&&!shared.checked?'　请选齐共用部件，再勾选「允许一致复用」':'　无可绘像素，请检查选区、复用或参数'):'');
+    if(data.audit){
+      const {ink,hidden,structural,holes,islands,cuts}=data.audit;
+      if(kind.selectedIndex===4){
+        if(point==null)status.textContent='在预览中点选要铺设的板面';
+        else if(!data.pixels)status.textContent='没有可写入的像素，请检查图案范围、遮挡、保护区及共享 UV';
+      }
+      else if(kind.selectedIndex===5)status.textContent='只读检查 · '+mask.selectedOptions[0].textContent;
+      const labels=['按原 UV 回投','红色 遮挡　黄色 落差（透明件按实体估算）','青色 长切边　粉色 空隙　黄色 孤块'];
+      const panel=data.audit.panel;
+      const coverage=panel?(panel.eligible?'板面覆盖 '+(panel.covered*100/panel.eligible).toFixed(1)+'%　未覆盖 '+n(panel.eligible-panel.covered)+' px（灰度低于 128，原色中标红）':'无可检查的独占 UV')+'\n':'';
+      audit.textContent=coverage+labels[overlay.selectedIndex]+'　'+(ink?'遮挡 '+(hidden*100/ink).toFixed(1)+'%　空隙 '+holes+'　孤块 '+islands+'　长边 '+cuts+'　结构附近 '+structural:'当前方向没有可见图案');
+    }
     lock(!data.pixels);
+    if(data.pixels&&data.audit?.ink&&data.audit.hidden===data.audit.ink){
+      status.textContent='当前方向的图案全部被遮挡，请检查落点或切换方向。';
+      acceptHidden.parentElement.hidden=false;apply.disabled=true;
+    }
   };
   worker.postMessage({type:'load',id:doc.id,slot,model:rule?.model,protectedNames:rule?.objects});
 }

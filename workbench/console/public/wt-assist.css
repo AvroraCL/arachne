@@ -4,6 +4,10 @@
   & section{padding:13px;min-width:0}
   & section+section{background:var(--chrome-header);border-left:1px solid var(--chrome-line)}
   & .assist-row{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+  & [hidden]{display:none!important}
+  & .assist-audit{padding:7px 10px;background:#202125;border-radius:4px;color:#ddd;line-height:1.75;white-space:pre-line;font-variant-numeric:tabular-nums}
+  & input[type=file]{font-size:12px;overflow:hidden;text-overflow:ellipsis}
+  & input[type=file]::file-selector-button{background:#444;color:#eee;border:none;padding:4px 6px;border-radius:3px}
   & .assist-row strong,.assist-parts span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
   & .assist-row span,& p,& small{font-size:12px;color:#b7bcc4}
   & p{margin:6px 0;line-height:1.5;text-align:left}
@@ -11,7 +15,9 @@
   & section label{margin:6px 0;gap:6px;justify-content:flex-start}
   & label[hidden]{display:none}
   & section label :is(input:not([type=checkbox]),select){flex:1;min-width:0;width:auto;margin:0}
-  & section+section>label:not(:has(input[type=checkbox])){display:grid;grid-template-columns:5em 1fr}
+  & section+section>label:not(:has(input[type=checkbox])){display:grid;grid-template-columns:6em minmax(0,1fr)}
+  & canvas.isolated{cursor:default}
+  & .assist-row button{max-width:130px}
   & section+section>label :is(input:not([type=checkbox]),select){width:100%}
   & .assist-parts{max-height:clamp(110px,22vh,215px);overflow:auto;background:#202020;border-radius:4px;padding:3px;margin-bottom:8px}
   & .assist-parts label{margin:0;padding:4px;cursor:pointer;border-radius:2px}

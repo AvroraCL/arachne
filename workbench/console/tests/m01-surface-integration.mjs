@@ -141,6 +141,15 @@ try{
     }
     console.log('PASS verified filled pixels on both sides of the seam in the exported 4K base colour');
   }
+  const atlas=await sharp({create:{width:128,height:64,channels:4,background:'#fc631b'}}).png().toBuffer();
+  const before=await read();
+  await send('assets',{name:'板面.png',data:atlas.toString('base64'),placement:{uvAtlas:true},textureSet:before.source.material});
+  const after=await read(),plate=after.paint.layers.at(-1);
+  assert.equal(after.revision,before.revision+1);
+  assert.equal(plate.kind,'decal');
+  assert.equal(plate.space,'uv');
+  assert.deepEqual([plate.x,plate.y,plate.scale,...plate.uvScale],[.5,.5,1,1,2]);
+  console.log('PASS rectangular panel artwork occupies the full original UV in one operation');
 }finally{
   await browser?.close();server.stdin.end();await stopped;
 }

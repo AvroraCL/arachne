@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {inventory,render,similar,width,height} from '../public/wt-assist-core.mjs';
+import {inspectSurface} from '../public/wt-surface-check.mjs';
+import {panelImage,inventory,render,similar,width,height} from '../public/wt-assist-core.mjs';
 const wasm=await WebAssembly.compile(await readFile(new URL('../public/chromove-dds.wasm',import.meta.url)));
 
 function quad(id,z,mirror=false){
@@ -13,7 +14,7 @@ function quad(id,z,mirror=false){
 function setup(parts,protectedNames=[]){
   const e=new WebAssembly.Instance(wasm).exports;
   const scene=inventory(e,{targets:()=>[[128,64]],geometry:(_,fn)=>parts.forEach(fn)},'body',protectedNames);
-  return {scene,draw:params=>render(e,scene,{selected:[0],kind:0,axis:2,center:50,band:25,count:12,
+  return {engine:e,scene,draw:params=>render(e,scene,{selected:[0],kind:0,axis:2,center:50,band:25,count:12,
     view:0,front:false,focus:false,shared:false,color:'#ffcaff',...params})};
 }
 test('rectangular WT UV and component selection keep hard edges, original indices and mirrored risk',()=>{
@@ -56,4 +57,80 @@ test('wheel rings, ticks, axial bands and invalid input',()=>{
   assert.throws(()=>draw({selected:[]}));
   assert.throws(()=>setup([{...quad(0,1),indices:[0,1,9]}]));
   assert.throws(()=>setup([{...quad(0,1),uv:[NaN,1]}]));
+});
+
+const point=width*height/2+width/2-100;
+function hinge(){
+  // Two UV islands, opposite order in the atlas. A 30° fold with duplicate seam vertices.
+  return {...quad(0,0),positions:[0,0,0, 1,0,0, 1,1,0, 0,1,0,
+    1,0,0, 1.8660254,0,.5, 1.8660254,1,.5, 1,1,0],
+    uv:[.5,0,1,0,1,1,.5,1, 0,0,.5,0,.5,1,0,1],
+    indices:new Uint32Array([0,1,2,0,2,3,4,5,6,4,6,7])};
+}
+test('panel follows metric length across split UVs and stops at hard edges and gaps',()=>{
+  const part=hinge(),original=structuredClone(part),{draw,engine}=setup([part]);
+  const plate={kind:4,point};
+  assert.equal(draw({kind:4}).pixels,0);
+  const single=draw({...plate,angle:29});
+  assert.equal(single.pixels,4096);
+  assert.ok(single.audit.ink>290000,'picked panel should fill most of the preview height');
+  assert.equal(draw({...plate,angle:31}).pixels,8192);
+  assert.equal(draw({...plate,angle:31,point:point+200}).pixels,8192);
+  const gradient=new Uint8Array(128*64*4);
+  for(let i=0;i<128*64;i++)gradient.set([i%128*2,0,0,255],i*4);
+  panelImage(engine,128,64,gradient);
+  const {atlas}=draw({...plate,photo:true});
+  const red=x=>atlas[(32*128+x)*4];
+  // A 2:1 pattern should cover two equally wide panels, regardless of slope.
+  assert.ok(Math.abs(red(127)-red(0))<=3);
+  assert.ok(Math.abs(red(32)-red(96)-128)<=2);
+  assert.deepEqual(part,original);
+  part.positions[12]+=.001;part.positions[21]+=.001;
+  assert.equal(setup([part]).draw(plate).pixels,4096);
+  assert.throws(()=>draw({...plate,point:0}));
+});
+test('chart avoids shared UVs, protected parts, and handles straight-alpha art',()=>{
+  const plate={kind:4,point,shared:true};
+  assert.equal(setup([quad(0,0),quad(1,1)]).draw(plate).pixels,0);
+  assert.equal(setup([quad(0,0)],['part0']).draw(plate).pixels,0);
+  const {draw,engine}=setup([quad(0,0)]);
+  assert.throws(()=>draw({...plate,photo:true}));
+  panelImage(engine,2,1,new Uint8Array([255,0,0,255,0,255,0,0]));
+  const {atlas,coverage}=draw({...plate,photo:true});
+  const i=coverage.findIndex(a=>a>0&&a<255);
+  assert.ok(i>=0);
+  assert.deepEqual([...atlas.slice(i*4,i*4+4)],[255,0,0,coverage[i]]);
+});
+test('antialiasing keeps partial coverage and is optional for hard-edged bands',()=>{
+  const {draw}=setup([quad(0,0)]);
+  const band={kind:3,axis:0,band:13};
+  const partial=a=>a>0&&a<255;
+  assert.ok(draw(band).coverage.some(partial));
+  assert.ok(!draw({...band,aa:false}).coverage.some(partial));
+});
+test('check original masks without writing, including occluders in the same mesh',()=>{
+  const part=hinge();
+  part.positions.splice(12,12,.5,0,.1,1,0,.1,1,1,.1,.5,1,.1);
+  const {draw}=setup([part]);
+  const existing=new Uint8Array(8192).fill(255,4096);
+  const exam={kind:5,point:width*height/2+width/2-200,existing};
+  const {audit,pixels}=draw(exam);
+  assert.equal(pixels,0);
+  assert.deepEqual(audit.panel,{eligible:4096,covered:2048});
+  assert.ok(Math.abs(audit.hidden/audit.ink-.5)<.01);
+  assert.throws(()=>draw({...exam,existing:new Uint8Array(4096)}));
+  assert.equal(draw({...exam,kind:4,front:true}).pixels,2048);
+});
+test('inspection distinguishes small holes from relief and highlights isolated fragments and long cuts',()=>{
+  const w=100,h=80,n=w*h,ids=new Uint32Array(n).fill(1),depth=new Float32Array(n);
+  const alpha=new Uint8Array(n),rgba=new Uint8Array(n*4);
+  for(let y=10;y<60;y++)alpha.fill(255,y*w+20,y*w+80);
+  for(let y=30;y<34;y++){
+    alpha.fill(0,y*w+40,y*w+44);
+    alpha.fill(255,y*w+5,y*w+9);
+  }
+  const run=()=>inspectSurface(w,h,ids,depth,new Uint8Array(n),alpha,rgba,2);
+  assert.deepEqual(run(),{ink:3000,hidden:0,holes:1,islands:1,cuts:4,structural:0});
+  depth[30*w+40]=.05;
+  assert.equal(run().holes,0);assert.equal(run().structural,1);
 });

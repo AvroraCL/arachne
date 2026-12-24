@@ -1,6 +1,8 @@
 //! WT painting assistant. Indexed wt-assets meshes stay in the worker.
 //! Reference view and original UV use the same barycentric coordinates.
 use std::cell::RefCell;
+#[path = "wt_panel.rs"]
+mod panel;
 
 const SIDE: usize = 960;
 const HEIGHT: usize = 600;
@@ -31,6 +33,11 @@ struct Scene {
     shade: Vec<u8>,
     mask: Vec<u8>,
     depth: Vec<f32>,
+    source: panel::Image,
+    atlas: Vec<[u8; 4]>,
+    coverage: Vec<u8>,
+    surface: Vec<f32>,
+    behind: Vec<u8>,
     triangles: usize,
     vertices: usize,
 }
@@ -108,12 +115,12 @@ fn decorate(p: [f32; 3], args: &[u32], kind: u32) -> bool {
     let v: [f32; 3] = std::array::from_fn(|i| p[i] - param(i + 1));
     let axis = args[4] as usize;
     let (x, y) = (v[(axis + 1) % 3], v[(axis + 2) % 3]);
-    let r = x.hypot(y) / param(5);
     let center = param(7);
     let width = param(8);
     if kind == 3 {
         return (v[axis] / param(6) + 0.5 - center).abs() <= width * 0.5;
     }
+    let r = x.hypot(y) / param(5);
     if (r - center).abs() > width * 0.5 {
         return false;
     }
@@ -171,7 +178,7 @@ impl Scene {
     }
     fn draw(&mut self, view: usize, kind: u32, flags: u32) -> Option<()> {
         let [w, h] = self.size;
-        if w == 0 || h == 0 || view > 5 || kind > 3 {
+        if w == 0 || h == 0 || view > 5 || kind > 4 {
             return None;
         }
         let args = &self.scratch;
@@ -197,24 +204,68 @@ impl Scene {
                 }
             }
         }
-        let scale = 0.92 * (SIDE as f32 / (hi[0] - lo[0])).min(HEIGHT as f32 / (hi[1] - lo[1]));
-        if !scale.is_finite() || scale <= 0. {
-            return None;
-        }
-        let screen = |v: V| {
-            let mut p = projection(v, view);
-            p[0] = (p[0] - (hi[0] + lo[0]) * 0.5) * scale + SIDE as f32 * 0.5;
-            p[1] = (p[1] - (hi[1] + lo[1]) * 0.5) * scale + HEIGHT as f32 * 0.5;
-            p
+        let frame = |lo: [f32; 2], hi: [f32; 2]| {
+            let scale = 0.92 * (SIDE as f32 / (hi[0] - lo[0])).min(HEIGHT as f32 / (hi[1] - lo[1]));
+            if !scale.is_finite() || scale <= 0. {
+                return None;
+            }
+            let screen = move |v: V| {
+                let mut p = projection(v, view);
+                p[0] = (p[0] - (hi[0] + lo[0]) * 0.5) * scale + SIDE as f32 * 0.5;
+                p[1] = (p[1] - (hi[1] + lo[1]) * 0.5) * scale + HEIGHT as f32 * 0.5;
+                p
+            };
+            Some((screen, scale))
         };
+        let (pick, mut scale) = frame(lo, hi)?;
+        let mut screen = pick;
+        let chart = if kind == 4 {
+            let chart = panel::Chart::build(&self.meshes, args, pick, view, self.source.size)?;
+            // Retain the original click coordinates when refitting to the picked panel.
+            lo.fill(f32::INFINITY);
+            hi.fill(f32::NEG_INFINITY);
+            let mesh = &self.meshes[chart.mesh];
+            for (t, face) in mesh.triangles.iter().zip(&chart.faces) {
+                if face.is_none() {
+                    continue;
+                }
+                for k in t {
+                    let p = projection(mesh.vertices[*k as usize], view);
+                    for i in 0..2 {
+                        lo[i] = lo[i].min(p[i]);
+                        hi[i] = hi[i].max(p[i]);
+                    }
+                }
+            }
+            (screen, scale) = frame(lo, hi)?;
+            Some(chart)
+        } else {
+            None
+        };
+        let photo = kind == 4 && !self.source.pixels.is_empty();
+        let inspect = flags & 8 != 0 || kind == 4;
+        self.atlas.clear();
+        if photo {
+            self.atlas.resize(w * h, [0; 4]);
+        }
+        self.coverage.resize(w * h, 0);
+        self.coverage.fill(0);
+        self.surface.resize(SIDE * HEIGHT, f32::NEG_INFINITY);
+        self.surface.fill(f32::NEG_INFINITY);
+        self.behind.resize(SIDE * HEIGHT, 0);
+        self.behind.fill(0);
         self.depth.fill(f32::NEG_INFINITY);
         self.ids.fill(0);
         self.mask.fill(0);
         let mut budget = 420_000_000;
-        for m in &self.meshes {
+        for (mi, m) in self.meshes.iter().enumerate() {
             let a = &args[m.index * 10..m.index * 10 + 10];
             let selected = m.flags & 1 != 0 && a[0] != 0;
-            for tri in &m.triangles {
+            for (ti, tri) in m.triangles.iter().enumerate() {
+                let flat = chart
+                    .as_ref()
+                    .filter(|c| c.mesh == mi)
+                    .and_then(|c| c.faces[ti]);
                 let p = tri.map(|i| m.vertices[i as usize]);
                 let s = p.map(screen);
                 let interp = |t: &[V; 3], j: usize, f: f32, g: f32| {
@@ -231,13 +282,59 @@ impl Scene {
                         if m.flags & 4 != 0 {
                             *b |= PROTECTED
                         }
-                        *b |= if selected
-                            && decorate(std::array::from_fn(|j| interp(&p, j, f, g)), a, kind)
-                        {
-                            HIT
+                        let mut alpha = 0;
+                        if selected {
+                            if let Some(coords) = flat {
+                                if photo {
+                                    let rgba = self.source.sample(coords, uv, f, g);
+                                    self.atlas[i] = rgba;
+                                    alpha = rgba[3];
+                                } else {
+                                    alpha = 255;
+                                }
+                            } else if kind == 0 {
+                                alpha = 255;
+                            } else if kind < 4 {
+                                if flags & 16 != 0 {
+                                    let det = edge(uv[0], uv[1], uv[2]);
+                                    let mut hits = 0u16;
+                                    for x in [-0.375, -0.125, 0.125, 0.375] {
+                                        for y in [-0.375, -0.125, 0.125, 0.375] {
+                                            let df = (x * (uv[2][1] - uv[0][1])
+                                                - y * (uv[2][0] - uv[0][0]))
+                                                / det;
+                                            let dg = (y * (uv[1][0] - uv[0][0])
+                                                - x * (uv[1][1] - uv[0][1]))
+                                                / det;
+                                            hits += decorate(
+                                                std::array::from_fn(|j| {
+                                                    interp(&p, j, f + df, g + dg)
+                                                }),
+                                                a,
+                                                kind,
+                                            )
+                                                as u16;
+                                        }
+                                    }
+                                    alpha = ((hits * 255 + 8) / 16) as u8;
+                                } else if decorate(
+                                    std::array::from_fn(|j| interp(&p, j, f, g)),
+                                    a,
+                                    kind,
+                                ) {
+                                    alpha = 255
+                                }
+                            }
+                        }
+                        if alpha > 0 {
+                            if *b & HIT != 0 && self.coverage[i] != alpha {
+                                *b |= MISS
+                            }
+                            *b |= HIT;
+                            self.coverage[i] = alpha;
                         } else {
-                            MISS
-                        };
+                            *b |= MISS
+                        }
                     })?;
                 }
                 let dx = s[1][0] - s[0][0];
@@ -256,10 +353,16 @@ impl Scene {
                         .abs()) as u8;
                 raster(s, [SIDE, HEIGHT], false, &mut budget, |i, f, g, _| {
                     let d = interp(&s, 2, f, g);
-                    if self.depth[i] >= d {
+                    self.depth[i] = self.depth[i].max(d);
+                    // Once a panel is picked, inspect its own depth even under hardware
+                    // belonging to the same mesh. Full-scene depth still vetoes hidden texels.
+                    if (inspect && !selected)
+                        || (chart.is_some() && flat.is_none())
+                        || self.surface[i] >= d
+                    {
                         return;
                     }
-                    self.depth[i] = d;
+                    self.surface[i] = d;
                     self.shade[i] = shade;
                     self.ids[i] = m.index as u32 + 1;
                     let texel = |j, n: usize| {
@@ -271,6 +374,12 @@ impl Scene {
                         (texel(3, w) + texel(4, h) * w) as u32
                     };
                 })?;
+            }
+        }
+        if inspect {
+            for i in 0..self.surface.len() {
+                self.behind[i] =
+                    (self.surface[i].is_finite() && self.depth[i] - self.surface[i] > 0.005) as u8;
             }
         }
         // A hidden copy vetoes the entire texel, even in shared mode.
@@ -295,6 +404,7 @@ impl Scene {
                         }
                         let q = y as usize * SIDE + x as usize;
                         if self.ids[q] != m.index as u32 + 1
+                            || (inspect && self.behind[q] != 0)
                             || (self.depth[q] - at(2)).abs() * scale >= 1.5
                         {
                             self.mask[i] |= HIDDEN
@@ -303,9 +413,14 @@ impl Scene {
                 }
             }
         }
-        for b in &mut self.mask {
-            if allowed(*b, flags & 1 != 0, flags & 2 != 0) {
+        for (i, b) in self.mask.iter_mut().enumerate() {
+            if allowed(*b, flags & 1 != 0 && kind != 4, flags & 2 != 0) {
                 *b |= PAINT
+            } else {
+                self.coverage[i] = 0;
+                if photo {
+                    self.atlas[i] = [0; 4];
+                }
             }
         }
         Some(())
@@ -348,11 +463,20 @@ pub extern "C" fn assist_draw(view: usize, kind: u32, flags: u32) -> bool {
     STATE.with_borrow_mut(|s| s.draw(view, kind, flags).is_some())
 }
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn assist_image(w: usize, h: usize) -> *mut u8 {
+    STATE.with_borrow_mut(|s| s.source.resize(w, h))
+}
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn assist_output(index: u32) -> *const u8 {
     STATE.with_borrow(|s| match index {
         0 => s.mask.as_ptr(),
         1 => s.ids.as_ptr().cast(),
         2 => s.coords.as_ptr().cast(),
+        4 => s.coverage.as_ptr(),
+        5 if s.atlas.is_empty() => std::ptr::null(),
+        5 => s.atlas.as_ptr().cast(),
+        6 => s.surface.as_ptr().cast(),
+        7 => s.behind.as_ptr(),
         _ => s.shade.as_ptr(),
     })
 }

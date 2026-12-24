@@ -1562,6 +1562,15 @@ export function importPreparedPaint(doc,request,stage,asset){
   return withSlotAssets(doc,request,(view,write)=>applyImportedPaint(doc,request,png,view,write));
 }
 function importedPlacement(placement,png){
+  if(placement?.uvAtlas===true){
+    fields(placement,['uvAtlas']);
+    const {width,height,id}=png.entry,edge=Math.max(width,height);
+    // Decals normalize both axes to the longer edge. Stay within the layer scale limits.
+    const scale=Math.max(1,edge/Math.min(width,height)/8);
+    if(scale>4)throw Error('UV 贴花长宽比不能超过 32:1');
+    return {op:'add',kind:'decal',patch:{name:png.label,image:id,space:'uv',
+      x:.5,y:.5,scale,uvScale:[edge/width/scale,edge/height/scale]}};
+  }
   if(placement?.maskColor!==undefined){
     const {maskColor}=fields(placement,['maskColor']);
     if(typeof maskColor!=='string'||!/^#[a-f0-9]{6}$/i.test(maskColor))throw Error('蒙版填充颜色无效');
