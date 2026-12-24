@@ -250,14 +250,26 @@ try{
   assert.deepEqual(await read(),before);
   const queued=await studio('render',settings,'--if-revision',String(quote.revision));
   assert.equal(queued.committed,false);
-  const job=queued.data.id;
-  let status;
-  for(let i=0;i<360;i++){
-    status=(await studio('status',{job})).data;
-    if(!['queued','running'].includes(status.status))break;
-    await delay(500);
+  // Match the archive test's ten-minute render budget. Poll less frequently
+  // during 4K material preparation: each status call starts a CLI process.
+  async function waitForRender(job){
+    const start=performance.now();
+    let interval=500;
+    for(;;){
+      const result=(await studio('status',{job})).data;
+      if(result.status==='completed')return result;
+      const elapsed=performance.now()-start;
+      const remaining=600000-elapsed;
+      if(!['queued','running'].includes(result.status)||remaining<=0){
+        const detail=await fetch(base+'/api/projects/'+project+'/jobs/'+job,{signal:AbortSignal.timeout(5000)})
+          .then(r=>r.text(),()=>JSON.stringify(result));
+        assert.fail(`Render ${job} ${result.status} after ${Math.round(elapsed/1000)}s: ${detail.slice(-950)}`);
+      }
+      await delay(Math.min(interval,remaining));
+      interval=Math.min(interval*2,2500);
+    }
   }
-  assert.equal(status.status,'completed');
+  const status=await waitForRender(queued.data.id);
   const png=Buffer.from(await (await fetch(base+status.renderUrl)).arrayBuffer());
   assert.equal(createHash('sha256').update(png).digest('hex'),status.sha256);
   assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[160,128]);
@@ -274,20 +286,11 @@ try{
   await assert.rejects(external(),/if-revision/);
   const frame=await external('--if-revision',String(before.revision));
   assert.equal(frame.data.renderer.id,'clay');
-  for(let i=0;i<360;i++){
-    status=(await studio('status',{job:frame.data.id})).data;
-    if(!['queued','running'].includes(status.status))break;
-    await delay(500);
-  }
-  if(status.status!=='completed'){
-    const j=await (await fetch(base+'/api/projects/'+project+'/jobs/'+frame.data.id)).text();
-    console.error(j.slice(-950));
-  }
-  assert.equal(status.status,'completed');
-  assert.match(status.renderUrl,/external-render/);
-  const output=Buffer.from(await (await fetch(base+status.renderUrl)).arrayBuffer());
+  const externalStatus=await waitForRender(frame.data.id);
+  assert.match(externalStatus.renderUrl,/external-render/);
+  const output=Buffer.from(await (await fetch(base+externalStatus.renderUrl)).arrayBuffer());
   assert.deepEqual([output.readUInt32BE(16),output.readUInt32BE(20)],[480,360]);
-  assert.equal(createHash('sha256').update(output).digest('hex'),status.sha256);
+  assert.equal(createHash('sha256').update(output).digest('hex'),externalStatus.sha256);
   assert.deepEqual(await read(),before);
   if(process.env.AEP_SHOTS)await fs.writeFile(path.join(process.env.AEP_SHOTS,'external.png'),output);
   console.log('PASS M-01 external renderer via trusted program, GLB, PNG and SHA-256');

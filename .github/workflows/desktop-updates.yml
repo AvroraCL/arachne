@@ -83,7 +83,8 @@ jobs:
       matrix:
         os: ["${{ needs.select-macos.outputs.runner }}", windows-2025, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    # The Intel pool compiles Rust and renders the 4K fixture more slowly.
+    timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 55 || 35 }}
     steps:
       - uses: actions/checkout@v6
         with:
