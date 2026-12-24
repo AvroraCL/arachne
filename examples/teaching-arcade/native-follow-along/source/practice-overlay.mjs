@@ -4,9 +4,7 @@ const gold='#d7b77c',mint='#9bf1dd',ivory='#fff2d7',muted='#a7b9bd',paper='#1226
 const t=(x,y,s,size=18,color=ivory,weight=400,anchor='start',family='Noto Sans CJK SC, sans-serif')=>'<text x="'+x+'" y="'+y+'" fill="'+color+'" font-size="'+size+'" font-weight="'+weight+'" text-anchor="'+anchor+'" font-family="'+family+'">'+esc(s)+'</text>';
 const rect=(x,y,w,h,fill,stroke='none',rx=8)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+rx+'" fill="'+fill+'" stroke="'+stroke+'"/>';
 const svg=(w,h,s)=>Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'" viewBox="0 0 '+w+' '+h+'">'+s+'</svg>');
-export function practiceBackground(frame,native,w=1280,h=720){
-  return svg(w,h,'<defs><radialGradient id="b" cx="64%" cy="40%" r="85%"><stop offset="0" stop-color="#304d52"/><stop offset=".75" stop-color="#1b3039"/><stop offset="1" stop-color="#111b25"/></radialGradient><linearGradient id="grid" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#899fa4" stop-opacity=".02"/><stop offset="1" stop-color="#a0b5be" stop-opacity=".18"/></linearGradient></defs><rect width="100%" height="100%" fill="url(#b)"/><g stroke="url(#grid)" stroke-width=".7">'+(native?.grid??[]).map(a=>'<path d="M'+a[0]+' '+a[1]+'L'+a[2]+' '+a[3]+'"/>').join('')+'</g>');
-}
+export {background as practiceBackground} from '../../../../workbench/console/scripts/lesson/lesson-visuals.mjs';
 export function practiceOverlay(f,native,p,w=1280,h=720){
   const c=p.chapters.find(c=>c.id===f.chapter),a=c.actions.find(a=>a.id===f.action);
   let s=t(36,38,'MINT-84 / 原生跟练',23,ivory,700)+t(w-32,38,'Arachne · 教学实例',17,gold,500,'end');

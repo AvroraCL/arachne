@@ -18,7 +18,9 @@ const authoredDuration=stages.at(-1).timeSec+(stages.at(-1).durationSec??(10-sta
 if(!Number.isFinite(authoredDuration)||authoredDuration<=0)throw Error("invalid total stage duration");
 const fixedStages=stages.map(s=>({...s,timeSec:s.timeSec*8.75/authoredDuration}));
 const plan=planLesson(fixedStages);
-const width=960,height=810;
+// Full 16:9 native viewport; UI belongs to the common lesson compositor.
+// Keep the authored camera and orthographic height unchanged.
+const width=1280,height=720;
 const camera={eye:[2.3,1.8,2.1],target:[0,.48,0],up:[0,1,0],projection:'orthographic',orthoHeight:1.9,fov:38};
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const input=consoleDir+'/public';
@@ -86,7 +88,7 @@ try{
     if(png.readUInt32BE(16)!==width||png.readUInt32BE(20)!==height)throw Error('native output image dimensions mismatch');
     const image=name+'.png';
     await fs.writeFile(path.join(out,image),png,{flag:'wx'});
-    const r={image,source:stageFiles[i].sha256,sha256:hash(png),meshes:result.meshes,triangles:result.triangles,camera:result.camera,selected:result.selected,outline:result.outline,spec:specs[i]};
+    const r={image,source:stageFiles[i].sha256,sha256:hash(png),meshes:result.meshes,triangles:result.triangles,camera:result.camera,selected:result.selected,outline:result.outline,selectionAnchors:result.selectionAnchors,activeLabel:result.activeLabel,width,height,spec:specs[i]};
     console.log(i,image,result.meshes,result.triangles,result.selected,result.outline);
     return r;
   }
@@ -125,11 +127,11 @@ try{
     }
     if(hero){shot=heroShots[f.index-70];kind='camera-only';}
     return {...f,image:shot.image,step:f.stageIndex+1,total:stages.length,title:description(s),mode:'物体模式',
-      selection:shot.selected??'阶段快照',axis:'Y-up',keys:keyCaps(s),duration_ms:f.duration_us/1000,
+      selection:shot.selected??'阶段快照',selectionAnchors:shot.selectionAnchors,activeLabel:shot.activeLabel,axis:'Y-up',keys:keyCaps(s),duration_ms:f.duration_us/1000,
       caption:description(s),command:s.commands??null,kind,...(hero?{type:'hero',ending:true}:{})};
   });
   const manifest={title:stagesDoc.title??'桌子',chapter:'真实阶段快照 · 原生视口',fps:plan.fps,durationSec:plan.durationSec,count:plan.count,camera,report,heroShots,
-    authoredDuration,frames,hero:{image:heroShots.at(-1).image,title:stagesDoc.title??'桌子',subtitle:'完成',description:description(stages.at(-1))}};
+    authoredDuration,viewport:{width,height,anchorCoordinates:'normalized-source-top-left'},frames,hero:{image:heroShots.at(-1).image,title:stagesDoc.title??'桌子',subtitle:'完成',description:description(stages.at(-1))}};
   await fs.writeFile(path.join(out,'manifest.json'),JSON.stringify(manifest,null,2),{flag:'wx'});
   console.log('native stage render complete: '+manifest.count+' deterministic output frames');
 }finally{await browser?.close();await new Promise(r=>server.close(r));}

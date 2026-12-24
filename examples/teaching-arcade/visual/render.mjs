@@ -9,6 +9,7 @@ import {createHash} from 'node:crypto';
 import {plan} from './plan.mjs';
 import {mapFollowAlong} from './follow-along.mjs';
 import {background,overlay} from './ui.mjs';
+import {prepareNativePopover} from '../../../workbench/console/scripts/lesson/lesson-visuals.mjs';
 const [root0,manifest0,out0,mode]=process.argv.slice(2);
 assert(root0&&manifest0&&out0,'usage: node render.mjs ArachneConsole trajectory.json NEW_OUT [--samples]');
 const root=path.resolve(root0),out=path.resolve(out0),p=await plan(manifest0),{W,H,stages,frames,fps}=p,require=createRequire(path.join(root,'package.json')),sharp=require('sharp');
@@ -66,7 +67,7 @@ try{
       shot=stages.length-1;camera=await page.evaluate(({bounds,angle})=>window.stage.cameraFor(bounds,angle,true),{bounds:finalBounds,angle});
       key=JSON.stringify([shot,'hero',angle]);
     }else{
-      shot=f.shot;const shown=stages[shot];active=f.phase==='committed'?s.active:s.active.filter(n=>shown.names.includes(n));source=s.source.filter(n=>shown.names.includes(n));camera=f.stage<=2?earlyCamera:commonCamera;key=JSON.stringify([shot,active,source,'work',f.stage<=2?'early':'common',f.guiMatrices??null]);
+      shot=f.shot;const shown=stages[shot];active=f.phase==='committed'?s.active:s.active.filter(n=>shown.names.includes(n));source=s.source.filter(n=>shown.names.includes(n));camera=f.stage<=2?earlyCamera:commonCamera;key=JSON.stringify([shot,active,source,'work',f.stage<=2?'early':'common',f.guiMatrices??null,f.phase==='committed']);
     }
     let r=cache.get(key),t=performance.now();
     if(!r){
@@ -74,6 +75,17 @@ try{
         await load(shot,active,source,hero);
         const z=await page.evaluate(({camera,hero,guiMatrices})=>window.stage.capture(camera,{hero,guiMatrices}),{camera,hero,guiMatrices:f.guiMatrices??null});r={...z,png:Buffer.from(z.png.split(',')[1],'base64')};nativeDraws++;
         const meta=await sharp(r.png).metadata();assert.equal(meta.width,W);assert.equal(meta.height,H);
+        // Small visible target: request a second, real Arachne camera capture.
+        // This never shrinks the first native viewport or changes geometry.
+        if(!hero&&f.phase==='committed'&&r.activeBounds&&r.activeRect&&r.anchors.active&&Math.max(r.activeRect[2]-r.activeRect[0],r.activeRect[3]-r.activeRect[1])<96){
+          const b=r.activeBounds,c=b.min.map((v,i)=>(v+b.max[i])/2),span=b.min.map((v,i)=>Math.max((b.max[i]-v)*2.4,.12));
+          const target={min:c.map((v,i)=>v-span[i]/2),max:c.map((v,i)=>v+span[i]/2)};
+          const close=await page.evaluate(({target})=>window.stage.capture(window.stage.cameraFor(target,.53,true),{hero:false}),{target});
+          nativeDraws++;
+          if(close.anchors.active&&close.activeRect&&close.selectedName===r.selectedName)
+            r.popover=await prepareNativePopover({sharp,native:r.png,detail:Buffer.from(close.png.split(',')[1],'base64'),point:r.anchors.active,targetRect:r.activeRect,detailRect:close.activeRect,label:r.selectedName,w:W,h:H});
+        }
+
       }else r={png:empty,grid:[],anchors:{active:null,source:null},camera};
       r.sha256=hash(r.png);cache.set(key,r);
     }
@@ -81,7 +93,7 @@ try{
     const png=await sharp(background(f,r,W,H)).resize(W,H).composite([{input:r.png},{input:overlay(f,r,p)}]).png({compressionLevel:2}).toBuffer();
     await fs.writeFile(path.join(framesDir,'frame-'+String(i).padStart(4,'0')+'.png'),png,{flag:'wx'});
     compositeMs+=performance.now()-t;
-    records.push({frame:i,stage:f.stage,shot,phase:f.phase,sourceSha256:stages[shot].sha,imageSha256:hash(png),nativeImageSha256:r.sha256,camera:r.camera,active,source,anchors:r.anchors,geometry:f.guiMatrices?'actual GUI-recorded world transform samples (no interpolation)':'native snapshot (no interpolation)'});
+    records.push({frame:i,stage:f.stage,shot,phase:f.phase,sourceSha256:stages[shot].sha,imageSha256:hash(png),nativeImageSha256:r.sha256,camera:r.camera,active,source,anchors:r.anchors,popover:r.popover?{modelOverlap:r.popover.modelOverlap,selectedName:r.selectedName}:null,geometry:f.guiMatrices?'actual GUI-recorded world transform samples (no interpolation)':'native snapshot (no interpolation)'});
     if(i%48===0)console.log('logical frame',i,'/',frames.length,'native captures',nativeDraws);
   }
   await page.evaluate(()=>window.stage.close());assert.deepEqual(pageErrors,[]);

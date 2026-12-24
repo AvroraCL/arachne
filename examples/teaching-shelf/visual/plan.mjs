@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { reconcile } from "../receipt-adapter.mjs";
+import {deriveTeaching} from "../../../workbench/console/scripts/lesson/derive-teaching.mjs";
 export const consoleRoot = path.resolve(
   import.meta.dirname,
   "../../../workbench/console",
@@ -212,6 +213,13 @@ export async function buildPlan(
     endpoints++;
   }
   const operations = [];
+  // Measurements from actual evaluated cube vertices and verified world matrices.
+  // They are world AABBs, not inferred local extents or a new authored geometry.
+  const measured=(parts)=>parts.map(p=>{
+    const box=new THREE.Box3();for(const v of positions)box.expandByPoint(new Vector3(...v).applyMatrix4(M(p.matrix)));
+    const [x,y,z]=box.getSize(new Vector3()).toArray(),[cx,cy,cz]=box.getCenter(new Vector3()).toArray();
+    return {id:"plate-"+(p.id+1),size:[x,z,y],center:[cx,-cz,cy],matrix:p.matrix,measurement:"world-aabb",coordinateFrame:"GUI Z-up"};
+  });
   const base = trace.initial.map((p) => ({ id: id(p), matrix: p.matrix }));
   check(base, await read("00-cube.glb"));
   for (const [i, s] of trace.steps.entries()) {
@@ -241,6 +249,7 @@ export async function buildPlan(
           ? `${s.axis} × ${num(s.value)}`
           : `Z +${num(s.value)} m`,
       copy: !!s.duplicate,
+      rawTeaching:{operation:{tool:s.tool,axis:s.axis,value:s.value,duplicate:!!s.duplicate},keys:s.keys,receipt:r,proof:rec.receipts[i],selection:{active:s.activeId,source:s.duplicate?s.sourceId:null},previous:s.before,next:s.after,truthStatus:"verified"},
     });
   }
   const sourceBytes = await read("07-reopened.glb"),
@@ -308,11 +317,13 @@ export async function buildPlan(
       source: null,
       recorded: false,
       copy: false,
+      rawTeaching:{operation:{tool:({G:"move",R:"rotate",S:"scale"})[info.keys[0]],axis:info.keys[1],value:Number(info.keys[2])},keys:info.keys,proof:{matrixDelta:end.elements,source:proof.source,oracle:proof.oracle},selection:{active:"plate-"+(active+1),source:null},previous:measured(before),next:measured(current),truthStatus:"equivalent"},
     });
   }
   check(current, oracle);
   assert.equal(samples, proof.sourcePathSamples);
   assert.equal(operations.length, 9);
+  for(const op of operations)op.autoTeaching=deriveTeaching(op.rawTeaching);
   // Stage cameras hold during transformations; smoothly reframe across boundaries.
   const frames = [],
     chapters = [],
@@ -350,6 +361,8 @@ export async function buildPlan(
         recorded: true,
         value: "原生菜单",
         active: 0,
+        rawTeaching:{operation:{kind:"part add",shape:"cube"},parts:[{name:"plate-1",shape:"cube",size:[2,2,2]}],selection:{active:"plate-1"},truthStatus:"candidate"},
+        autoTeaching:deriveTeaching({operation:{kind:"part add",shape:"cube"},parts:[{name:"plate-1",shape:"cube",size:[2,2,2]}],selection:{active:"plate-1"},truthStatus:"candidate"}),
       },
     });
   let prevCamera = initCamera;
@@ -432,4 +445,14 @@ export async function buildPlan(
     W,
     H,
   };
+}
+
+export function semanticFrame(f,mode="automatic"){
+  if(mode==="reference"||!f.op)return f;
+  const raw=f.op.rawTeaching;
+  if(mode==="raw")return {...f,activeLabel:"",sourceLabel:"",op:{...f.op,title:raw?.operation?.tool??raw?.operation?.kind??"",value:"",detail:"",cue:"",status:"仅原始操作记录",keys:raw?.truthStatus==="verified"||raw?.truthStatus==="equivalent"?raw.keys??[]:[]}};
+  const t=f.op.autoTeaching;
+  if(!t)throw Error("missing automatically derived teaching facts");
+  const status=({verified:"真实操作",equivalent:"已验证等效操作",candidate:"界面候选 · 未完整回放",unsupported:"无直接等价入口",unknown:"操作语义待核验"})[t.truthStatus]??"操作语义待核验";
+  return {...f,activeLabel:t.activeLabel?(f.copyOverlap?"副本与源件重合 · ":"当前选中 · ")+t.activeLabel:"",sourceLabel:t.sourceLabel?"源件 · "+t.sourceLabel:"",op:{...f.op,title:t.title??"建模操作",value:"",detail:t.parameterLines?.[0]??"",annotation:t.parameterLines?.[1]??t.parameterLines?.[0]??null,cue:t.cue??"",status,keys:t.keys??[],recorded:t.truthStatus==="verified"}};
 }

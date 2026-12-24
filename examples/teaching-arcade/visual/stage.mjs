@@ -79,11 +79,21 @@ export function capture(camera,{hero=false,guiMatrices=null}={}){
   const c=view.readCamera(),h=c.orthoHeight/2,w=h*W/H,cam=new THREE.OrthographicCamera(-w,w,h,-h,.005,100);
   cam.position.fromArray(c.eye);cam.up.fromArray(c.up);cam.lookAt(new THREE.Vector3(...c.target));cam.updateMatrixWorld(true);
   const anchors={active:hero?null:findAnchor([...activeSet][0],cam),source:hero?null:findAnchor([...sourceSet][0],cam)};
+  // Real selected object bounds, in the same projection that produced the anchor.
+  const selectedName=[...activeSet][0],selectedBounds=new THREE.Box3();
+  if(anchors.active)for(const mesh of meshList)if(nativeName(mesh)===selectedName)selectedBounds.union(new THREE.Box3().setFromObject(mesh));
+  let activeRect=null,activeBounds=null;
+  if(!selectedBounds.isEmpty()){
+    activeBounds={min:selectedBounds.min.toArray(),max:selectedBounds.max.toArray()};
+    const points=[];for(const x of [selectedBounds.min.x,selectedBounds.max.x])for(const y of [selectedBounds.min.y,selectedBounds.max.y])for(const z of [selectedBounds.min.z,selectedBounds.max.z])points.push(project(new THREE.Vector3(x,y,z),cam));
+    activeRect=[Math.min(...points.map(p=>p[0])),Math.min(...points.map(p=>p[1])),Math.max(...points.map(p=>p[0])),Math.max(...points.map(p=>p[1]))];
+  }
+
   const grid=[],g=camera.ground??0,span=Math.max(3,Math.ceil(c.orthoHeight*2)),step=c.orthoHeight>2.5?.25:.1;
   for(let v=-span;v<=span+.0001;v+=step){
     const a=project(new THREE.Vector3(v,g,-span),cam),b=project(new THREE.Vector3(v,g,span),cam),d=project(new THREE.Vector3(-span,g,v),cam),e=project(new THREE.Vector3(span,g,v),cam);
     grid.push([a[0],a[1],b[0],b[1]],[d[0],d[1],e[0],e[1]]);
   }
-  return {png,anchors,grid,camera:c};
+  return {png,anchors,grid,camera:c,activeBounds,activeRect,selectedName};
 }
 export function close(){view?.dispose();view=null;host?.remove();}

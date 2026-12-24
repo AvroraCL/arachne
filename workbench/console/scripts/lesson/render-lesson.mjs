@@ -11,6 +11,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
+import {overlay as sharedOverlay} from './lesson-visuals.mjs';
 // In Arachne workbench/console/scripts: normal require('sharp') resolves the
 // existing 0.35.x package. Optional absolute module folder for isolated tests.
 const require=createRequire(import.meta.url);
@@ -136,7 +137,7 @@ function validateFrame(f){
   if(f.cameraAxes&&(!Array.isArray(f.cameraAxes)||f.cameraAxes.length>3||f.cameraAxes.some(a=>!['X','Y','Z'].includes(a.axis)||![a.x,a.y].every(v=>Number.isFinite(v)&&v>=0&&v<=1))))throw Error('invalid camera axes');
   if(f.bubble?.position&&(!Array.isArray(f.bubble.position)||f.bubble.position.length!==2||!f.bubble.position.every(Number.isFinite)))throw Error('invalid popup position');
 }
-async function composed(base,course,f,hero,ending,width){
+async function legacyComposed(base,course,f,hero,ending,width){
   if(!hero)validateFrame(f);
   const top=hero||f.stage_has_status?0:52,left=hero?480:0;
   const native=await source(base,f,960,H-top);
@@ -144,6 +145,48 @@ async function composed(base,course,f,hero,ending,width){
     (f.stage_has_status?'':status(f))+axisMarkers(f)+panel(course,f)+hud(f)+popup(f)+cursor(f);
   const full=await sharp({create:{width:W,height:H,channels:3,background:C.background}})
       .composite([{input:native,left,top},{input:svg(overlay),left:0,top:0}]).png().toBuffer();
+  return sharp(full).resize(width,Math.round(width*9/16)).removeAlpha().raw().toBuffer();
+}
+// Default is the common V8 overlay; the old fixed-panel layout remains explicit
+// compatibility mode only. A new semantic field must not create a second HUD.
+async function composed(base,course,f,hero,ending,width){
+  if(course.layout==='legacy-panel')return legacyComposed(base,course,f,hero,ending,width);
+  if(!hero)validateFrame(f);
+  const src=sharp(path.resolve(base,f.image)),met=await src.metadata(),crop=f.crop??[0,0,met.width,met.height];
+  const cw=crop[2]-crop[0],ch=crop[3]-crop[1],scale=Math.min(W/cw,H/ch),left=(W-cw*scale)/2,top=(H-ch*scale)/2;
+  const project=pt=>{
+    if(!Array.isArray(pt)||pt.length!==2||pt.some(x=>!Number.isFinite(x)||x<0||x>1))return null;
+    const x=pt[0]*met.width-crop[0],y=pt[1]*met.height-crop[1];
+    if(x<0||x>cw||y<0||y>ch)return null;
+    return [left+x*scale,top+y*scale];
+  };
+  const anchors={active:project(f.selectionAnchors?.active),source:project(f.selectionAnchors?.source)};
+  const keys=normalizedKeys(f),proven=['recorded','verified-equivalent'].includes(f.keyEvidence)&&!!f.keyProof;
+  const visual={title:course.title,credit:'',theme:course.chapter??'Arachne · 原生教学',intro:course.hero?.subtitle??'成品预览',outro:course.hero?.description??'原生终态'};
+  const timeline=course.frames,frameIndex=Math.max(0,timeline.indexOf(f)),idx=f._visualFrameIndex??frameIndex;
+  const chapters=timeline.flatMap((frame,i)=>i===0||frame.step!==timeline[i-1].step?[{phase:frame.step,start:i,label:frame.title??''}]:[]);
+  let extraSvg='';
+  // Existing explicit UI annotations retain their factual meaning. They are
+  // projected from source coordinates; absence of a spatial witness draws
+  // no invented object or cursor target.
+  if(!hero){
+    for(const a of f.cameraAxes??[]){const q=project([a.x,a.y]);if(q){const c={X:'#e86578',Y:'#92cf63',Z:'#66b3ff'}[a.axis]??C.secondary;extraSvg+=`<circle cx="${q[0]}" cy="${q[1]}" r="13" fill="${c}"/>`+text(q[0],q[1],a.axis,17,C.onAccent,'middle');}}
+    const cur=project(f.cursor);if(cur)extraSvg+=`<path d="M${cur[0]} ${cur[1]}l15 25 5 -10 9 -2Z" fill="#f4f7f5" stroke="#101418" stroke-width="2"/>`;
+    // If caller explicitly provides HUD or menu rows, keep them readable as
+    // transient notation, not as evidence of an actual native control.
+    if(f.hud)extraSvg+=`<g transform="translate(0,130)">${hud(f)}</g>`;
+    if(f.bubble){const p=f.bubble.position?project([f.bubble.position[0]/S,f.bubble.position[1]/H]):null;
+      extraSvg+=popup({...f,bubble:{...f.bubble,position:p??[32,220]}});
+    }
+  }
+  const cue=proven?'':keys.map(k=>k.key+(k.label?' '+k.label:'')).join('  ');
+  const selected=f.activeLabel??(f.selection&&f.selection!=='阶段快照'?f.selection:null);
+  const status=proven?(f.keyEvidence==='recorded'?'真实操作':'已验证等效操作'):(f.command?'原生命令 · 非按键':'操作提示 · 未证实物理按键');
+  const view={kind:hero?(ending?'hero':'intro'):'work',index:idx,phase:f.step,active:anchors.active&&selected?selected:null,source:anchors.source&&f.sourceLabel?f.sourceLabel:null,
+    activeLabel:selected?'当前选中 · '+selected:null,sourceLabel:f.sourceLabel?'源件 · '+f.sourceLabel:null,cueIndex:f.active??0,confirmed:(f.active??-1)===keys.length-1&&proven,
+    op:hero?null:{title:f.title??'操作',status,keys:proven?keys.map(k=>k.key):[],cue,value:!anchors.active&&selected?'选中 · '+selected:''},extraSvg};
+  const native=await source(base,f,W,H),over=sharedOverlay(view,{anchors},{W,H,frames:timeline,fps:course.fps??8,chapters,visual});
+  const full=await sharp(native).composite([{input:over,left:0,top:0}]).png().toBuffer();
   return sharp(full).resize(width,Math.round(width*9/16)).removeAlpha().raw().toBuffer();
 }
 export async function renderLesson({manifest,output,width=720,quality=84,includeHero=true,still=null,framesDir=null}){
@@ -162,8 +205,9 @@ export async function renderLesson({manifest,output,width=720,quality=84,include
   if(framesDir)await fs.mkdir(framesDir,{recursive:false});
   let bytes=0;
   const push=async(f,hero,ending,ms)=>{
+    f={...f,_visualFrameIndex:Math.min(doc.frames.length-1,buffers.length)};
     if(!Number.isFinite(ms)||ms<20||ms>60000)throw Error('invalid frame duration');
-    const key=JSON.stringify([hero,ending,...['image','crop','stage_has_status','title','chapter','step','total','keys','active','mode','selection','axis','cameraAxes','hud','bubble','cursor','cue_age_ms','progress','subtitle','closing','description','footer'].map(k=>f[k])]);
+    const key=JSON.stringify([hero,ending,...['image','crop','stage_has_status','title','chapter','step','total','keys','active','mode','selection','axis','cameraAxes','hud','bubble','cursor','cue_age_ms','progress','subtitle','closing','description','footer','selectionAnchors','activeLabel','sourceLabel','keyEvidence','keyProof','command','_visualFrameIndex'].map(k=>f[k])]);
     let data=cache.get(key);if(!data){data=await composed(base,doc,f,hero,ending,width);cache.set(key,data);}bytes+=data.length;
     if(bytes>256*1024**2)throw Error('frame buffer exceeds 256 MiB, split lesson');
     if(framesDir){

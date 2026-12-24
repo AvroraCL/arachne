@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {readNativeOperations,partDetails} from './semantic-command.mjs';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 export const W=1280,H=720,FPS=24;
-const flag=(a,k)=>a[a.indexOf(k)+1]??'',has=(a,k)=>a.includes(k);
 function glbInfo(b){
   assert.equal(b.subarray(0,4).toString(),'glTF');assert.equal(b.readUInt32LE(4),2);assert.equal(b.readUInt32LE(8),b.length);assert.equal(b.readUInt32LE(16),0x4e4f534a);
   const json=JSON.parse(b.subarray(20,20+b.readUInt32LE(12)).toString('utf8'));
@@ -14,32 +14,31 @@ async function inDir(dir,file){
   const p=path.resolve(dir,file);assert(p.startsWith(dir+path.sep),'outside evidence directory');return p;
 }
 async function parameters(stage,dir){
-  // A CLI cue is not a keyboard key. Select precise parameters already present
-  // in the accepted command argv and optional source batch. No synthetic DSL.
-  const commands=stage.commands.filter(c=>c.argv.some((v,i)=>v==='part'&&['add','transform','material','resize'].includes(c.argv[i+1])||v==='mesh'||v==='project'&&c.argv[i+1]==='create'));
-  const last=commands.at(-1)??stage.commands.at(-1);if(!last)return {name:'project create',chips:[],details:[]};
-  const a=last.argv.map(String),i=a.findIndex(x=>['part','mesh','project','material'].includes(x)),name=a[i]==='mesh'?'mesh':a.slice(i,i+2).join(' ');
-  const details=[],chips=[];
-  if(a[i]==='part'&&a[i+1]==='add'){
-    if(has(a,'--from')){
-      try{
-        const batch=JSON.parse(await fs.readFile(await inDir(dir,flag(a,'--from')),'utf8'));if(Array.isArray(batch)&&batch.length){
-          const shapes=[...new Set(batch.map(p=>p.shape))];chips.push({key:'SHAPE',value:shapes.join(' + ')},{key:'COUNT',value:String(batch.length)});
-          const p=batch[0];if(Array.isArray(p.size))details.push('尺寸 '+p.size.map(x=>Number(x).toFixed(3).replace(/0+$/,'').replace(/\.$/,'')).join(' × ')+' m');
-          if(p.position)details.push('位置 '+p.position.map(x=>Number(Number(x).toFixed(3))).join(', ')+' m');if(p.rotation)details.push('旋转 '+p.rotation.join('°, ')+'°');
-          if(batch.length>1)details.push('参数为首件；完整批次见源稿');
-        }
-      }catch{}
-    }
-    if(has(a,'--shape'))chips.push({key:'SHAPE',value:flag(a,'--shape')});
+  const operations=await readNativeOperations(stage.commands,dir);
+  const meaningful=operations.filter(o=>!o.readOnly&&['part add','part transform','part material','part resize','mesh','project create'].includes(o.kind));
+  const last=meaningful.at(-1)??operations.at(-1);
+  const parts=operations.flatMap(o=>o.parts);
+  const objectDetails=parts.map(p=>({object:p.name,details:partDetails(p)}));
+  if(!last)return {name:'project create',chips:[],details:[],operations,parts,objectDetails,allChips:[],allDetails:[]};
+  const allChips=[],details=[];
+  if(last.kind==='part add'&&last.parts.length){
+    const shapes=[...new Set(last.parts.map(p=>p.shape))];
+    allChips.push({key:'SHAPE',value:shapes.join(' + ')},{key:'COUNT',value:String(last.parts.length)});
+    // Preserve the historical overview field order (size, position, rotation).
+    details.push(...partDetails(last.parts[0]).slice(1));
+    if(last.parts.length>1)details.push('参数为首件；完整批次见 parts');
   }
-  for(const [f,k] of [['--size','SIZE'],['--position','POS'],['--rotation','ROT'],['--translate','MOVE'],['--axis','AXIS'],['--degrees','DEG'],['--color','COLOR'],['--material','MAT'],['--bevel','BEVEL']])if(has(a,f))chips.push({key:k,value:flag(a,f)});
-  if(a[i]==='mesh'&&has(a,'--request'))try{
-    const m=JSON.parse(await fs.readFile(await inDir(dir,flag(a,'--request')),'utf8')).operation;
-    if(m){chips.push({key:'OP',value:String(m.type)});for(const k of ['mm','segments','axis','count','factor','cutter'])if(m[k]!==undefined)chips.push({key:k.toUpperCase(),value:String(m[k])});}
-  }catch{}
-  if(a[i]==='project'&&has(a,'--name'))chips.push({key:'NAME',value:flag(a,'--name')});
-  return {name,chips:chips.slice(0,4),details:details.slice(0,3)};
+  for(const [f,k] of [['size','SIZE'],['position','POS'],['rotation','ROT'],['translate','MOVE'],['axis','AXIS'],['degrees','DEG'],['color','COLOR'],['material','MAT'],['bevel','BEVEL'],['radius','RADIUS'],['metallic','METALLIC'],['roughness','ROUGHNESS'],['relative-to','REF'],['pivot','PIVOT']]){
+    if(last.options[f])allChips.push({key:k,value:String(last.options[f].at(-1))});
+  }
+  if(last.kind==='mesh'&&last.request?.operation){
+    const m=last.request.operation;
+    if(m.type!=null)allChips.push({key:'OP',value:String(m.type)});
+    for(const k of ['mm','segments','axis','count','factor','cutter'])if(m[k]!==undefined)allChips.push({key:k.toUpperCase(),value:String(m[k])});
+  }
+  if(last.kind==='project create'&&last.options.name)allChips.push({key:'NAME',value:String(last.options.name.at(-1))});
+  // Keep the old bounded overview arrays for callers, but never truncate source semantics.
+  return {name:last.kind,chips:allChips.slice(0,4),details:details.slice(0,3),operations,parts,objectDetails,allChips,allDetails:details};
 }
 export async function plan(manifestPath){
   const dir=path.dirname(path.resolve(manifestPath)),input=JSON.parse(await fs.readFile(manifestPath,'utf8')),stages=input.stages;
@@ -67,6 +66,28 @@ export async function plan(manifestPath){
     }else assert(i===0&&s.partCount===0,'only empty initial stage may omit GLB');
     if(s.kind==='duplicate'){assert(source.length>0&&active.length>0,'native duplicate must name source and result');assert(s.commands.some(c=>c.argv.some(x=>['mesh','duplicate','array'].includes(x))),'recreated shape may not be labelled duplicate');}
     const cue=await parameters(s,dir);
+    // Bind semantic claims to the committed state as well as to argv.
+    // For an add-only stage the explicit supplied fields must match the saved
+    // design; defaults omitted by the caller are deliberately not invented.
+    const mutations=cue.operations.filter(o=>!o.readOnly&&!['project save','part list','part check-materials'].includes(o.kind));
+    if(cue.parts.length&&mutations.every(o=>o.kind==='part add')){
+      for(const part of cue.parts)assert(names.includes(part.name),'added part name missing from native GLB: '+part.name);
+      if(s.designFile){
+        const saved=JSON.parse(await fs.readFile(await inDir(dir,s.designFile),'utf8'));
+        assert(Array.isArray(saved.parts)&&saved.parts.length===s.partCount,'saved design part-count mismatch');
+        if(s.revision!=null)assert.equal(saved.revision,s.revision,'saved design revision mismatch');
+        const byName=new Map(saved.parts.map(p=>[p.name,p]));
+        assert.equal(byName.size,saved.parts.length,'nonunique saved design names');
+        for(const part of cue.parts){
+          const actual=byName.get(part.name);assert(actual,'added part absent in saved design: '+part.name);
+          for(const [field,value] of Object.entries(part)){
+            if((field==='bevel'||field==='radius')&&value==null&&actual[field]==null)continue;
+            assert.deepEqual(actual[field],value,'source parameter differs from saved design: '+part.name+'.'+field);
+          }
+        }
+        cue.sourceBinding='explicit-add-parameters-match-saved-design';
+      }else cue.sourceBinding='add-names-match-native-GLB';
+    }
     out.push({...s,file,sha,names,active,source,cue,title:String(s.title??('阶段 '+(i+1)))});
     proof.push({index:i,sha256:sha,partCount:s.partCount,commandCount:s.commands.length,revision:s.revision??null});
   }

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
-import { buildPlan, consoleRoot } from "./plan.mjs";
+import { buildPlan, consoleRoot, semanticFrame } from "./plan.mjs";
 import { background, overlay } from "./ui.mjs";
 const require = createRequire(path.join(consoleRoot, "package.json")),
   sharp = require("sharp");
@@ -20,8 +20,11 @@ const [outDir, mode] = process.argv.slice(2);
 assert.ok(outDir, "usage: node render.mjs NEW_OUTPUT_DIR [--samples]");
 const out = path.resolve(outDir);
 await fs.mkdir(out, { recursive: false });
-const framesDir = path.join(out, "frames");
-await fs.mkdir(framesDir);
+const ablation=mode==="--ablation"||mode==="--ablation-samples";
+const variants=ablation?["reference","raw","automatic"]:[mode==="--automatic"?"automatic":"reference"];
+const dirs=new Map(variants.map(v=>[v,path.join(out,ablation?v:"frames")]));
+for(const d of dirs.values())await fs.mkdir(d);
+const framesDir=dirs.get(variants[0]);
 const plan = await buildPlan(),
   { W, H } = plan,
   origin = "http://127.0.0.1";
@@ -91,7 +94,7 @@ try {
     { W, H },
   );
   const indices =
-    mode === "--samples"
+    mode === "--samples" || mode === "--ablation-samples"
       ? [15, 56, 90, 165, 240, 260, 300, 349, 390, 445, 505]
       : plan.frames.map((_, i) => i);
   let lastKey, lastResult;
@@ -133,23 +136,16 @@ try {
     assert.equal(meta.width, W);
     assert.equal(meta.height, H);
     assert.ok(meta.hasAlpha, "native canvas must retain alpha");
-    const png = await sharp(background(f, r, W, H))
-      .resize(W, H)
-      .composite([{ input: native }, { input: overlay(f, r, plan) }])
-      .png({ compressionLevel: 3 })
-      .toBuffer();
-    await fs.writeFile(
-      path.join(framesDir, `frame-${String(i).padStart(4, "0")}.png`),
-      png,
-    );
-    compositeSeconds += (performance.now() - t) / 1000;
-    receipts.push({
-      i,
-      sha256: createHash("sha256").update(png).digest("hex"),
-      visible: r.visible,
-      active: f.active,
-      source: f.source,
-    });
+    const hashes={};
+    for(const variant of variants){
+      const presentation=semanticFrame(f,variant);
+      const png=await sharp(background(f,r,W,H)).resize(W,H)
+        .composite([{input:native},{input:overlay(presentation,r,plan)}]).png({compressionLevel:3}).toBuffer();
+      await fs.writeFile(path.join(dirs.get(variant),`frame-${String(i).padStart(4,"0")}.png`),png);
+      hashes[variant]=createHash("sha256").update(png).digest("hex");
+    }
+    compositeSeconds+=(performance.now()-t)/1000;
+    receipts.push({i,sha256:hashes[variants[0]],hashes,nativeImageSha256:createHash("sha256").update(native).digest("hex"),visible:r.visible,active:f.active,source:f.source,anchors:r.anchors});
     if (i % 48 === 0) console.log("frame", i, "/", plan.frames.length);
   }
   await page.evaluate(() => window.stage.close());
@@ -157,39 +153,17 @@ try {
 } finally {
   await browser.close();
 }
-if (mode !== "--samples") {
-  await fs.writeFile(
-    path.join(framesDir, "duration.json"),
-    JSON.stringify({
-      width: W,
-      height: H,
-      durationsMs: plan.frames.map(
-        (_, i) =>
-          Math.round(((i + 1) * 1000) / plan.fps) -
-          Math.round((i * 1000) / plan.fps),
-      ),
-    }),
-  );
-  const e = performance.now();
-  const encoded = await encodeLesson({
-    consoleDir: consoleRoot,
-    framesDir,
-    output: path.join(out, "lesson.webm"),
-    fps: plan.fps,
-  });
-  const result = {
-    ...plan.proof,
-    encoded,
-    rendered,
-    captureSeconds,
-    compositeSeconds,
-    encodeSeconds: (performance.now() - e) / 1000,
-    totalSeconds: (performance.now() - started) / 1000,
-    receipts,
-  };
-  await fs.writeFile(
-    path.join(out, "report.json"),
-    JSON.stringify(result, null, 2),
-  );
-  console.log(JSON.stringify({ ...result, receipts: undefined }));
+const derivedOperations=[...new Map(plan.frames.filter(f=>f.step&&f.op).map(f=>[f.step,{step:f.step,raw:f.op.rawTeaching?.operation,reference:{title:f.op.title,value:f.op.value,keys:f.op.keys},automatic:f.op.autoTeaching}])).values()];
+const result={...plan.proof,variants,rendered,captureSeconds,compositeSeconds,totalSeconds:(performance.now()-started)/1000,receipts,derivedOperations};
+if(mode!=="--samples"&&mode!=="--ablation-samples"){
+ const e=performance.now(),encoded={};
+ for(const variant of variants){
+  const dir=dirs.get(variant);
+  await fs.writeFile(path.join(dir,"duration.json"),JSON.stringify({width:W,height:H,durationsMs:plan.frames.map((_,i)=>Math.round((i+1)*1000/plan.fps)-Math.round(i*1000/plan.fps))}));
+  encoded[variant]=await encodeLesson({consoleDir:consoleRoot,framesDir:dir,output:path.join(out,ablation?variant+".webm":"lesson.webm"),fps:plan.fps});
+ }
+ result.encoded=ablation?encoded:encoded[variants[0]];result.encodeSeconds=(performance.now()-e)/1000;
 }
+result.totalSeconds=(performance.now()-started)/1000;
+await fs.writeFile(path.join(out,"report.json"),JSON.stringify(result,null,2));
+console.log(JSON.stringify({...result,receipts:undefined,derivedOperations:undefined}));

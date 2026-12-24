@@ -90,3 +90,7 @@ ARACHNE_CONSOLE=/path/to/workbench/console \
 ARACHNE_GUI_PROOF_DIR=/path/to/verification/gui-proof \
 node --test test-follow-along.mjs
 ```
+
+### 跨课程共享教学语义与视觉
+
+自动分析接受的 CLI argv 和实际批次文件；原始完整参数保留在 cue.operations/parts，验证与候选状态在 follow-along.json。derive-teaching.mjs 是与隔板共用的教学语义函数；ui.mjs 仅转交目标、真实候选/证据、参数等信息给相同 V8 覆盖函数。批次中的所有部件都记录语义，影片当前仅显示具有真实可见锚点的代表部件，不把批量创建假装成多次物理按键。对较小可见部件可额外从同一真实几何捕获局部镜头；弹窗只在 alpha 空白区放置并渐入退场，不缩小主视口。缺少直接形状菜单、材质/圆角等价回放仍应在预检清单标记。
