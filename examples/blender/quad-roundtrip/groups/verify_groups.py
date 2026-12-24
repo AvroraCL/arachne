@@ -3,12 +3,20 @@
     blender -b --factory-startup --python verify_groups.py -- --out out/groups.json
 
 Cases:
-  clean     two quads + one authored triangle + a second primitive (other material)
-  split     one quad whose two triangles do not share vertices (the seam case)
-  levels    same session / saved .blend / re-exported GLB are three different promises
+  clean      two quads + one authored triangle + a second primitive (other material)
+  split      one quad whose two triangles do not share vertices (the seam case)
+  levels     same session / saved .blend / re-exported GLB are three different promises
+  multi_mesh two meshes in one GLB, driven through the real CLI:
+             merge -> .blend -> restore -> GLB, compared by world position
+  scale      four 20x20 grids, same path, to keep the per-mesh cursor honest at size
+
+The first three call `merge_object` directly. `multi_mesh` and `scale` deliberately
+do not: they spawn Blender with the same command line the README gives, because the
+primitive to polygon mapping lives in `main()` and a unit call cannot see it.
 """
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -20,7 +28,9 @@ if str(HERE) not in sys.path:
 
 import glb_fixture  # noqa: E402
 import quad_from_groups  # noqa: E402
-from make_fixture import quad, write_clean, write_split  # noqa: E402
+from make_fixture import write_clean, write_multi, write_scene, write_split  # noqa: E402
+
+SCRIPT = HERE / "quad_from_groups.py"
 
 
 def directed(mesh):
@@ -57,6 +67,39 @@ def load(path):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=str(path))
     return [o for o in bpy.context.scene.objects if o.type == "MESH"][0]
+
+
+def _rotated(triangle):
+    start = min(range(len(triangle)), key=lambda i: triangle[i])
+    return tuple(triangle[start:] + triangle[:start])
+
+
+def world_triangles(path):
+    """Per object, the triangles as world-space position triples with winding.
+
+    Vertex indices do not survive a GLB export, positions do.
+    """
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=str(path))
+    table = {}
+    for obj in [o for o in bpy.context.scene.objects if o.type == "MESH"]:
+        matrix = obj.matrix_world
+        rows = []
+        for polygon in obj.data.polygons:
+            corners_ = tuple(tuple(round(value, 4) for value in (matrix @ obj.data.vertices[i].co))
+                             for i in polygon.vertices)
+            rows.append(_rotated(corners_))
+        table[obj.name.split(".")[0]] = sorted(rows)
+    return table
+
+
+def run_cli(arguments):
+    command = [bpy.app.binary_path, "-b", "--factory-startup", "--python", str(SCRIPT), "--"]
+    return subprocess.run(command + arguments, capture_output=True, text=True)
+
+
+def read_report(path):
+    return json.loads(Path(path).read_text(encoding="utf8")) if Path(path).exists() else None
 
 
 def case_clean(results, out):
@@ -114,7 +157,6 @@ def case_levels(results):
             slots[offset + i] = (part, group)
         offset += primitive["triangles"]
     quad_from_groups.merge_object(obj, slots)
-    merged = snapshot(obj.data)
 
     blend = HERE / "out" / "groups.blend"
     blend.parent.mkdir(parents=True, exist_ok=True)
@@ -144,6 +186,103 @@ def case_levels(results):
                         pass_=bool(session["directed"] and session["corners"] and not has_attr)))
 
 
+def case_authored(results):
+    """A quad that never came from a merge must not be split by the record.
+
+    A fresh int layer reads 0 for every face, and 0 means "diagonal v0-v2", so the
+    layer has to start at -1. Without that, restoring a mesh with no face groups at
+    all would still carve its authored quads into triangles.
+    """
+    # Built here, not imported: a GLB only carries triangles, so the authored quad
+    # has to exist in Blender memory for the check to mean anything.
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    mesh = bpy.data.meshes.new("Authored")
+    mesh.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0),
+                      (2, 0, 0), (3, 0, 0), (3, 1, 0), (2, 1, 0)],
+                     [], [(0, 1, 2, 3), (4, 5, 6), (4, 6, 7)])
+    obj = bpy.data.objects.new("Authored", mesh)
+    bpy.context.collection.objects.link(obj)
+    before_quads = sum(1 for p in obj.data.polygons if len(p.vertices) == 4)
+    merged = quad_from_groups.merge_object(obj, [None] * len(obj.data.polygons))
+    restored = quad_from_groups.restore_object(obj)
+    after_quads = sum(1 for p in obj.data.polygons if len(p.vertices) == 4)
+    results.append(dict(case="authored_quad", merged=merged["merged"],
+                        restored=restored["restored"], quads_before=before_quads,
+                        quads_after=after_quads,
+                        pass_=bool(merged["merged"] == 0 and restored["restored"] == 0
+                                   and before_quads == after_quads)))
+
+
+def case_scale(results):
+    """Four 20x20 grids in one GLB through the CLI: does the per-mesh cursor hold at size?"""
+    out = HERE / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    fixture = write_scene(out / "fixture_scene.glb", count=4, size=20)
+    blend = out / "scene.blend"
+    report = out / "scene.json"
+    restored_glb = out / "scene_restored.glb"
+    restore_report = out / "scene_restore.json"
+    for stale in (blend, report, restored_glb, restore_report):
+        if stale.exists():
+            stale.unlink()
+    before = world_triangles(fixture)
+    merge_run = run_cli(["--glb", str(fixture), "--out-blend", str(blend), "--report", str(report)])
+    merge = read_report(report)
+    merged = {item["mesh"]: item.get("merged") for item in merge["results"]} if merge else {}
+    restore_run = run_cli(["--restore", "--blend", str(blend), "--out-glb", str(restored_glb),
+                           "--report", str(restore_report)])
+    after = world_triangles(restored_glb) if restored_glb.exists() else {}
+    results.append(dict(
+        case="scale", meshes=len(before), merged=merged,
+        merge_exit=merge_run.returncode, restore_exit=restore_run.returncode,
+        triangles_match=before == after,
+        pass_=bool(merge_run.returncode == 0 and restore_run.returncode == 0
+                   and set(merged.values()) == {400} and len(merged) == 4 and before == after),
+    ))
+
+
+def case_multi_mesh(results):
+    """Two meshes, real command line: merge -> .blend -> restore -> GLB."""
+    out = HERE / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    fixture = write_multi(out / "fixture_multi.glb")
+    blend = out / "multi.blend"
+    merge_report = out / "multi.json"
+    restore_report = out / "multi_restore.json"
+    restored_glb = out / "multi_restored.glb"
+    for stale in (blend, merge_report, restore_report, restored_glb):
+        if stale.exists():
+            stale.unlink()
+
+    before = world_triangles(fixture)
+    merge_run = run_cli(["--glb", str(fixture), "--out-blend", str(blend),
+                         "--report", str(merge_report)])
+    merge = read_report(merge_report)
+    merged = {item["mesh"]: item.get("merged") for item in merge["results"]} if merge else {}
+    reasons = {item["mesh"]: [s["reason"] for s in item.get("skipped", [])]
+               for item in merge["results"]} if merge else {}
+
+    restore_run = run_cli(["--restore", "--blend", str(blend), "--out-glb", str(restored_glb),
+                           "--report", str(restore_report)])
+    restore = read_report(restore_report)
+    restored = {item["mesh"]: item.get("restored") for item in restore["results"]} if restore else {}
+    after = world_triangles(restored_glb) if restored_glb.exists() else {}
+
+    results.append(dict(
+        case="multi_mesh",
+        merge_exit=merge_run.returncode, restore_exit=restore_run.returncode,
+        merged=merged, restored=restored, reasons=reasons,
+        blend_saved=blend.exists(),
+        triangles_match=before == after,
+        meshes_before=sorted(before), meshes_after=sorted(after),
+        pass_=bool(merge_run.returncode == 0 and restore_run.returncode == 0
+                   and merged == {"QuadA": 2, "QuadB": 1}
+                   and any("1 个三角" in reason for reason in reasons.get("QuadB", []))
+                   and restored == {"QuadA": 2, "QuadB": 1}
+                   and before == after),
+    ))
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     out = Path(argv[argv.index("--out") + 1]) if "--out" in argv else HERE / "out" / "groups.json"
@@ -151,6 +290,9 @@ def main():
     case_clean(results, out)
     case_split(results)
     case_levels(results)
+    case_authored(results)
+    case_multi_mesh(results)
+    case_scale(results)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(dict(blender=bpy.app.version_string, results=results),
                               ensure_ascii=False, indent=2), encoding="utf8")
