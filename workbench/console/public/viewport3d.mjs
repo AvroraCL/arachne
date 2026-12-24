@@ -2,7 +2,7 @@ import {checkRenderedFrame} from './render-validation.mjs';
 import {decalChart} from './chromove-decal-chart.mjs';
 import {proxyBudget} from './texture-resources.mjs';
 import {materialPager} from './texture-pager.mjs';
-import {slotColorShape,slotDetailPlan,readSlotDetail} from './viewport-slot-detail.mjs';
+import {slotColorShape,slotCoverage,nextSlotDetail,readSlotDetail} from './viewport-slot-detail.mjs';
 import {proxySize,textureLayout} from './texture-layout.mjs';
 import {reduceMaterial} from './uv-selection-geometry.mjs';
 import {manageWeights} from './skin-weights.mjs';
@@ -1004,7 +1004,9 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     budget.claimColor(reserve?side:0,()=>livePaint,rebalanceSlots);
   }
   function rebalanceSlots(underPressure,relaxed){
-    for(const [name,entry] of slotTextures){
+    const areas=underPressure()&&model?slotCoverage(model,camera):null;
+    const slots=areas?[...slotTextures].sort(([a],[b])=>(areas.get(a)||0)-(areas.get(b)||0)):slotTextures;
+    for(const [name,entry] of slots){
       if(relaxed&&entry.limited)entry.attempted=false;
       if(entry.promoted&&underPressure()){
         // The quick frame is still cached. Restore it without a network read.
@@ -1016,27 +1018,29 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     request();
   }
   function scheduleSlotDetail(){
-    if(!active||disposed||slotTimer!==null||slotTask)return;
+    if(!active||disposed||slotTimer!==null||slotTask||!slotTextures.size)return;
     slotTimer=setTimeout(()=>{
       slotTimer=null;
       if(!active||disposed||!model||sequenceActive||animationPaint)return;
-      for(const [name,entry] of slotTextures){
-        if(!entry.maps||entry.draft||entry.revision!==doc.revision||entry.attempted||!entry.colorShape)continue;
-        const slotBudget=proxyBudget();
-        const fits=(w,h,proxy)=>slotBudget.fitsSlot(w,h,proxy,entry.maps);
-        const plan=slotDetailPlan(entry.colorShape,fits);
-        if(!plan)continue;
-        void promoteSlot(name,entry,plan,fits);
-        break;
-      }
+      if(![...slotTextures.values()].some(e=>e.colorShape&&!e.draft&&!e.attempted))return;
+      const fits=(entry,w,h,proxy,reserve)=>entry.budget.fitsSlot(w,h,proxy,entry.maps,reserve);
+      // A 256/512 bootstrap frame precedes the primary color claim. Keep
+      // room for it when deciding whether to upgrade secondary PBR maps.
+      const primary=(savedPaint?.[1]??0)<=512&&doc.paint.layers?.length
+        ?Math.min(4096,textureLayout(doc,doc.source.material).size,renderer.capabilities.maxTextureSize)**2:0;
+      const next=nextSlotDetail(slotTextures,slotCoverage(model,camera),doc.revision,fits,primary);
+      if(next)void promoteSlot(next.name,next.entry,next.plan,fits);
     },180);
   }
   async function promoteSlot(name,entry,plan,fits){
     const task=slotTask={entry,controller:new AbortController()};
+    let retry=false;
     try{
       const maps=await readSlotDetail(entry.context,plan,[...entry.enabled],createLiveTexture,task.controller.signal);
-      if(task!==slotTask||!fits(...plan.colorShape,plan.proxy)){
-        if(task===slotTask)entry.limited=true;
+      if(task!==slotTask||!fits(entry,...plan.colorShape,plan.proxy)){
+        // The primary frame can arrive mid-stream. Replan against its actual
+        // cost, instead of permanently marking the quick frame as complete.
+        retry=task===slotTask;
         for(const map of Object.values(maps))map.dispose();
         return;
       }
@@ -1050,7 +1054,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       if(!task.controller.signal.aborted)console.warn('高清材质加载失败，保留快速预览',name,error);
     }finally{
       if(slotTask===task){
-        entry.attempted=true;slotTask=null;scheduleSlotDetail();
+        entry.attempted=!retry;slotTask=null;scheduleSlotDetail();
       }
     }
   }
@@ -1089,13 +1093,14 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     for(const [name,set] of Object.entries(sets)){
       let entry=slotTextures.get(name);
       if(!entry){
-        entry={};
+        entry={budget:proxyBudget()};
         entry.view=createLiveView({canvas:document.createElement('canvas'),guide:document.createElement('canvas'),
           renderCanvas:false,viewport:{showLivePaint(){}},context:()=>entry.context,
           readSavedSlot:request=>viewportCache?.readSlot(doc?.paint.textureSets?.[name],request),
           loadSlot:viewportCache&&((request,receive)=>viewportCache.loadSlot(doc?.paint.textureSets?.[name],request,receive)),
           onStatus:(message,failed)=>{
             if(!failed)return;
+            scheduleSlotDetail();
             state(name+'　'+message,'error');
             if(observedMaterial?.slot===name&&observedMaterial.revision===entry.context?.revision)
               reportMaterialFrame('视口预览失败');
@@ -1805,6 +1810,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   }
   function publishLivePaint(raw,original,size,metadata,channels,changed,keepColor=false,patched=false){
     pager.source(doc.source.material,livePaint,raw,original);
+    if(changed)scheduleSlotDetail();
     host.dataset.textureProxy=String(size);
     host.dataset.textureColor=String(livePaint.color.image.width);
     paintFrame={revision:metadata.revision,size,draft:metadata.draft===true,detailKey:metadata.cacheFrame?.request.detailKey};

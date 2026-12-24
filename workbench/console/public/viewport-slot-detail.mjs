@@ -2,6 +2,29 @@ import {bandRows,pbrStride,readMaterialBands} from './material-frame.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
 import {classifyLiveFrameReply,packProxyBand} from './uv-selection-geometry.mjs';
 import {livePaintTextureSpaces} from './viewport-materials.mjs';
+import {Box3,Matrix4} from 'three';
+
+// Rank only when scheduling a background upload. Project cached mesh bounds,
+// not individual triangles, and clip them to the visible part of the viewport.
+export function slotCoverage(model,camera){
+  const areas=new Map(),box=new Box3(),mvp=new Matrix4();
+  const view=new Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+  const span=(a,b)=>Math.max(0,Math.min(1,b)-Math.max(-1,a));
+  model.traverseVisible(mesh=>{
+    if(!mesh.isMesh||!mesh.layers.test(camera.layers))return;
+    const geometry=mesh.geometry;
+    if(!geometry.boundingBox)geometry.computeBoundingBox();
+    box.copy(geometry.boundingBox).applyMatrix4(mvp.multiplyMatrices(view,mesh.matrixWorld));
+    if(box.max.z<-1||box.min.z>1)return;
+    const area=span(box.min.x,box.max.x)*span(box.min.y,box.max.y);
+    if(!(area>0))return;
+    for(const material of mesh.userData.viewportOriginalMaterials??[mesh.material].flat()){
+      const name=material.userData.sourceMaterial||material.name;
+      areas.set(name,(areas.get(name)||0)+area);
+    }
+  });
+  return areas;
+}
 
 // Secondary sets have no document-sized frame of their own in the viewport.
 // Estimate the visible image density, stopping at a fully opaque flat coat.
@@ -36,17 +59,39 @@ export function slotColorShape(stack,assets,layout,maxSize){
   return [Math.max(side/2,extent(width)),Math.max(side/2,extent(height))];
 }
 
-export function slotDetailPlan(shape,fits){
+export function slotDetailPlan(shape,fits,reserve=0){
   if(!shape)return null;
   let [w,h]=shape;
   while(Math.max(w,h)>512){
     // The preview service accepts 2048 and 4096, but not 1024.
     const size=Math.max(2048,w,h);
     for(let proxy=size/2;proxy>=512;proxy/=2){
-      if(fits(w,h,proxy))return {size,proxy,colorShape:[w,h]};
+      // Spend spare space on scalar maps only after the other colors fit.
+      if(fits(w,h,proxy,proxy>512?reserve:0))return {size,proxy,colorShape:[w,h]};
     }
     if(size===2048&&w===1024&&h===1024)break;
     w=Math.max(1024,w/2);h=Math.max(1024,h/2);
+  }
+  return null;
+}
+
+export function nextSlotDetail(entries,areas,revision,fits,reserve=0){
+  const waiting=[...entries].filter(([,e])=>e.colorShape&&!e.draft&&!e.attempted);
+  waiting.sort(([a],[b])=>(areas.get(b)||0)-(areas.get(a)||0));
+  for(const [,e] of waiting){
+    const [w,h]=e.colorShape;
+    reserve+=w*h-512**2;
+  }
+  for(const [name,entry] of waiting){
+    if(!entry.maps||entry.revision!==revision){
+      // A fast response for a small part must not jump the upload queue.
+      if(entry.view.pendingFrame())return null;
+      continue;
+    }
+    const [w,h]=entry.colorShape;
+    reserve-=w*h-512**2;
+    const plan=slotDetailPlan(entry.colorShape,(...args)=>fits(entry,...args),reserve);
+    if(plan)return {name,entry,plan};
   }
   return null;
 }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {slotColorShape,slotDetailPlan,readSlotDetail} from '../public/viewport-slot-detail.mjs';
+import {Group,Mesh,PlaneGeometry,OrthographicCamera} from 'three';
+import {slotColorShape,slotDetailPlan,readSlotDetail,slotCoverage,nextSlotDetail} from '../public/viewport-slot-detail.mjs';
 
 const assets={art:{width:4096,height:2048},small:{width:300,height:250}};
 const fill={visible:true,channels:{color:true},kind:'fill',opacity:1,blend:'normal'};
@@ -25,6 +26,46 @@ test('retain long-axis detail before reducing color under memory pressure',()=>{
   assert.deepEqual(plan(4),{size:2048,proxy:1024,colorShape:[2048,1024]});
   assert.deepEqual(plan(2),{size:2048,proxy:512,colorShape:[1024,1024]});
   assert.equal(plan(1),null);
+});
+
+test('visible coverage prioritizes large surfaces even when a small part loads first',()=>{
+  const model=new Group(),camera=new OrthographicCamera(-1,1,1,-1,.1,10);
+  function part(name,size,x=0,z=-2){
+    const mesh=new Mesh(new PlaneGeometry(size,size));
+    mesh.material.userData.sourceMaterial=name;
+    mesh.position.set(x,0,z);model.add(mesh);return mesh;
+  }
+  part('trim',.5);
+  part('body',2,1);
+  part('hidden',4).visible=false;
+  part('behind',4,0,2);
+  part('offscreen',2,3);
+  part('masked',3).layers.set(1);
+  model.updateMatrixWorld();
+  const areas=slotCoverage(model,camera);
+  assert.deepEqual([...areas],[['trim',.25],['body',2]]);
+  const ready={revision:1,maps:{},colorShape:[4096,2048]};
+  const body={colorShape:ready.colorShape,view:{pendingFrame:()=>true}};
+  const entries=new Map([['trim',ready],['body',body]]);
+  const next=()=>nextSlotDetail(entries,areas,1,()=>true)?.name;
+  assert.equal(next(),undefined);
+  body.view.pendingFrame=()=>false;
+  assert.equal(next(),'trim','a failed preview cannot block other uploads');
+  Object.assign(body,ready);
+  assert.equal(next(),'body');
+  body.attempted=true;
+  assert.equal(next(),'trim');
+});
+
+test('reserve other colors during bootstrap and replan after the primary frame takes memory',()=>{
+  const entries=new Map(['trim','body'].map(name=>[name,{revision:4,maps:{},colorShape:[4096,2048]}]));
+  const areas=new Map([['body',1]]);
+  const next=(free,primary=0)=>nextSlotDetail(entries,areas,4,
+    (_,w,h,proxy,reserve)=>w*h+3*proxy**2+reserve<=free*1024**2,primary*1024**2);
+  assert.deepEqual(next(35,16).plan,{size:4096,proxy:1024,colorShape:[4096,2048]});
+  assert.deepEqual(next(9).plan,{size:4096,proxy:512,colorShape:[4096,2048]});
+  assert.deepEqual(next(3).plan,{size:2048,proxy:512,colorShape:[2048,1024]});
+  assert.equal(next(1),null);
 });
 
 test('streamed color retains one-pixel lines through band boundaries and only averages the short axis',async t=>{

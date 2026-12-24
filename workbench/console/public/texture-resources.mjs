@@ -42,8 +42,8 @@ export function proxyBudget(){
   }
   // Replace only the color map. Reserve four proxy maps for other PBR channels.
   budget.fitsColor=(side,proxy,current)=>side*side+4*proxy*proxy<=available(current);
-  budget.fitsSlot=(width,height,proxy,current)=>
-    width*height+(Object.keys(current).length-1)*proxy*proxy+pendingTexels()<=available(current);
+  budget.fitsSlot=(width,height,proxy,current,reserve=0)=>
+    width*height+(Object.keys(current).length-1)*proxy*proxy+pendingTexels()+reserve<=available(current);
   budget.claimColor=(side,current,refresh)=>{
     const previous=primaryColors.get(budget)?.side??0;
     if(side===previous)return;
