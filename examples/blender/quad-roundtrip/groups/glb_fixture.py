@@ -1,0 +1,111 @@
+"""Minimal GLB writer: enough of glTF 2.0 to exercise `primitive.extras.arachneFaceGroups`.
+
+Arachne writes one u16 per triangle into `primitives[i].extras.arachneFaceGroups`
+(workbench/console/native-paint/primitive_glb.rs): a quad `a,b,c,d` becomes
+triangles `[a,b,d]` and `[b,c,d]`, both carrying the same group id. This writer
+reproduces exactly that layout so fixtures match the real exporter, including the
+triangulation order.
+"""
+
+import json
+import struct
+
+COMPONENT_FLOAT = 5126
+COMPONENT_UINT16 = 5123
+TARGET_ARRAY = 34962
+TARGET_ELEMENT = 34963
+
+
+def _pad(data, fill=b"\x00"):
+    return data + fill * ((4 - len(data) % 4) % 4)
+
+
+def quad_tris(a, b, c, d):
+    """Same split as primitive_glb.rs: (a,b,d) and (b,c,d)."""
+    return [(a, b, d), (b, c, d)]
+
+
+def write_glb(path, primitives, name="Fixture"):
+    """primitives: [{positions, uvs, normals?, tris, groups, material}]"""
+    blob, views, accessors, parts = bytearray(), [], [], []
+    for primitive in primitives:
+        positions = primitive["positions"]
+        uvs = primitive.get("uvs") or [(0.0, 0.0)] * len(positions)
+        normals = primitive.get("normals") or [(0.0, 0.0, 1.0)] * len(positions)
+        tris = primitive["tris"]
+        groups = primitive["groups"]
+        attributes = {}
+        for key, values, kind, component, width in (
+            ("POSITION", positions, "VEC3", COMPONENT_FLOAT, 3),
+            ("NORMAL", normals, "VEC3", COMPONENT_FLOAT, 3),
+            ("TEXCOORD_0", uvs, "VEC2", COMPONENT_FLOAT, 2),
+        ):
+            offset = len(blob)
+            flat = [float(item) for vector in values for item in vector[:width]]
+            blob += struct.pack("<%df" % len(flat), *flat)
+            blob += b"\x00" * ((4 - len(blob) % 4) % 4)
+            views.append(dict(buffer=0, byteOffset=offset, byteLength=len(blob) - offset,
+                              target=TARGET_ARRAY))
+            attributes[key] = len(accessors)
+            accessors.append(dict(bufferView=len(views) - 1, componentType=component,
+                                  count=len(values), type=kind))
+        indices = [index for tri in tris for index in tri]
+        offset = len(blob)
+        blob += struct.pack("<%dH" % len(indices), *indices)
+        blob += b"\x00" * ((4 - len(blob) % 4) % 4)
+        views.append(dict(buffer=0, byteOffset=offset, byteLength=len(blob) - offset,
+                          target=TARGET_ELEMENT))
+        accessors.append(dict(bufferView=len(views) - 1, componentType=COMPONENT_UINT16,
+                              count=len(indices), type="SCALAR"))
+        parts.append(dict(attributes=attributes, indices=len(accessors) - 1,
+                          material=primitive.get("material", 0),
+                          extras={"arachneFaceGroups": list(groups)}))
+    document = dict(
+        asset={"version": "2.0", "generator": "arachne quad fixture"},
+        scene=0,
+        scenes=[{"nodes": [0]}],
+        nodes=[{"mesh": 0}],
+        meshes=[{"name": name, "primitives": parts}],
+        materials=[{"name": "m%d" % i, "pbrMetallicRoughness": {"baseColorFactor": [0.8, 0.8, 0.8, 1]}}
+                   for i in range(max(p.get("material", 0) for p in primitives) + 1)],
+        buffers=[{"byteLength": len(blob)}],
+        bufferViews=views,
+        accessors=accessors,
+    )
+    binary = _pad(bytes(blob))
+    text = _pad(json.dumps(document, separators=(",", ":")).encode("utf8"), b" ")
+    total = 12 + 8 + len(text) + 8 + len(binary)
+    with open(path, "wb") as handle:
+        handle.write(struct.pack("<III", 0x46546C67, 2, total))
+        handle.write(struct.pack("<II", len(text), 0x4E4F534A))
+        handle.write(text)
+        handle.write(struct.pack("<II", len(binary), 0x004E4942))
+        handle.write(binary)
+    return path
+
+
+def read_face_groups(path):
+    """What a Blender-side reader needs: per primitive, the group id of each triangle."""
+    with open(path, "rb") as handle:
+        data = handle.read()
+    length = struct.unpack("<I", data[12:16])[0]
+    document = json.loads(data[20:20 + length])
+    primitives = []
+    for mesh in document.get("meshes", []):
+        for part in mesh.get("primitives", []):
+            extras = part.get("extras") or {}
+            groups = extras.get("arachneFaceGroups")
+            primitives.append(dict(
+                mesh=mesh.get("name", ""),
+                material=part.get("material", 0),
+                triangles=(document["accessors"][part["indices"]]["count"] // 3),
+                groups=list(groups) if groups is not None else None,
+            ))
+    return document, primitives
+
+
+if __name__ == "__main__":
+    import sys
+
+    groups = read_face_groups(sys.argv[1])
+    print(json.dumps(groups[1], ensure_ascii=False, indent=2))
