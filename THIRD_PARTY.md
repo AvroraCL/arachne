@@ -1,5 +1,7 @@
 # 第三方组件
 
+- [接口文档阅读器样例](examples/interface-reader/README.md)使用 Camo Translator 0.6.0 的等高线图和移植的桌面主题（[MIT](examples/interface-reader/assets/LICENSE.txt)）。字库为 [Noto Sans CJK SC](examples/interface-reader/assets/fonts/OFL.txt)、[Ubuntu Light](examples/interface-reader/assets/fonts/UFL.txt) 和 [Hack Regular](examples/interface-reader/assets/fonts/Hack-Regular.txt)，各自的许可随样例保留。
+
 - 本机工程管理使用 [trash](https://github.com/Byron/trash-rs) 5.4.2 调用系统回收站。[MIT 许可](workbench/console/public/trash-LICENSE.txt)
 
 - 接缝比色使用 [palette](https://github.com/Ogeon/palette)，DDS 回读使用 [dds](https://github.com/image-rs/image-dds)。可选的编号 OCR 插件使用 [Ocrs](https://github.com/robertknight/ocrs) 和 [RTen](https://github.com/robertknight/rten)。以上 Rust 库采用 MIT 或 Apache-2.0 双许可。[识别模型及说明](https://huggingface.co/robertknight/ocrs)由用户另行获取，未打包分发。

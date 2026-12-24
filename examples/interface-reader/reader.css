@@ -1,0 +1,157 @@
+[hidden] { display: none !important }
+:root { --offset: 82px }
+html { scroll-padding-top: var(--offset); scroll-padding-bottom: 80px }
+.row { width: min(100%, 1512px); margin: auto; padding-inline: 22px }
+.toolbar { position: sticky; top: 0; z-index: 4 }
+.toolbar nav { display: flex; gap: 9px; margin-left: auto }
+.toolbar .brand { margin-right: 2px }
+.toolbar .note { white-space: nowrap }
+#menu { display: none }
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) clamp(250px,33%,390px);
+  align-items: start;
+  gap: 30px;
+  padding-block: 14px 92px;
+}
+main, article, aside { min-width: 0 }
+article > .sheet + .sheet, aside > .sheet + .sheet { margin-top: 14px }
+article > .sheet > :first-child:not(h2) { margin-top: 0 }
+article > .sheet > :last-child { margin-bottom: 0 }
+article > .sheet > h2 + h3 { margin-top: 4px }
+article .section-bar { scroll-margin-top: 16px }
+article h3 { font: 700 19px/1.5 var(--bold); margin: 25px 0 10px }
+article h4 { font-size: 16px; margin-bottom: 8px }
+article h3:not(:first-of-type) { border-top: 1px solid var(--border); padding-top: 15px }
+article p { margin: 0 0 12px; text-wrap: pretty }
+article { overflow-wrap: anywhere }
+article ul, article ol { padding-left: 23px; margin: 10px 0 }
+article li + li { margin-top: 8px }
+article strong { font-family: var(--demi); font-weight: 700 }
+article li::marker { color: var(--muted) }
+article pre { padding: 14px; background: var(--back); border: 1px solid var(--border); overflow: auto; line-height: 1.6 }
+article code, #tpl {
+  font: 14px/1.55 var(--mono);
+  color: #26251c;
+  background: #efede6;
+  padding: .05em .23em;
+  overflow-wrap: anywhere;
+}
+article pre code { padding: 0; background: transparent }
+#tpl { white-space: pre-wrap; background: var(--field); padding: 16px; margin: 12px 0 0 }
+summary { font-weight: bold; text-decoration: underline; text-underline-offset: 3px; cursor: pointer }
+details[open] { padding-bottom: 2px }
+.tbl { overflow-x: auto; margin: 12px 0 16px }
+table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14px; line-height: 1.7 }
+td, th { padding: 9px 12px; border: 1px solid var(--border); vertical-align: top }
+th { font-weight: 700; background: #e9e7e1 }
+td { background: var(--field) }
+td:first-child { font-weight: 600 }
+tr:hover td { background: var(--hover) }
+table code { font-size: 13.5px }
+#intro table th:first-child { min-width: 90px }
+#intro td:nth-child(2) { min-width: 155px }
+#idd td:first-child { max-width: 255px }
+#vv th:first-child { min-width: 115px }
+#vv td:nth-child(2) { min-width: 190px }
+aside {
+  position: sticky; top: var(--offset);
+  max-height: calc(100dvh - var(--offset) - 83px);
+  overflow-y: auto; scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+aside .section-bar { margin-bottom: 12px }
+aside label { display: block; font: bold 16px/1.5 var(--demi); margin-bottom: 8px }
+#q { width: 100%; min-height: 36px; margin: 0 }
+#q::placeholder { color: #66635c; opacity: 1 }
+#hits { padding-top: 8px; max-height: 42vh; overflow: auto; font-size: 14px }
+#hits a { display: block; padding: 7px 5px; border-top: 1px solid var(--border); overflow-wrap: anywhere; line-height: 1.55; text-decoration: none; color: var(--text) }
+#hits small { display: block; font: 600 13px/1.5 var(--demi); color: var(--muted) }
+mark { background: var(--selection); color: inherit }
+.contents a { display: block; padding: 5px 8px; color: var(--text); text-decoration: none; line-height: 1.5 }
+.contents .h2 { font-weight: 600 }
+.contents .h3 { font-size: 14px; padding-left: 18px; color: var(--muted) }
+.contents [aria-current="location"] { box-shadow: inset 3px 0 0 var(--accent); background: var(--hover); color: var(--text) }
+.assets { border-top: 3px solid var(--bar) }
+.assets h2 { font: bold 17px/1.4 var(--bold); margin: 0 0 7px }
+.assets .note { margin: 4px 0 10px }
+.assets a { display: block; padding-block: 6px; border-top: 1px solid #d8d6cf; line-height: 1.5 }
+.assets a span { display: block; font: 13px/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere }
+.action-bar { position: fixed; bottom: 0; left: 0; right: 0; z-index: 5 }
+.action-bar .base { font: 14px/1.45 var(--body); margin: 0 6px 0 0; white-space: nowrap }
+.action-bar .base a { margin-left: 6px; font: 14px var(--mono) }
+#manual { padding: 20px; width: min(570px,94vw); background: var(--field); border: 1px solid var(--field-border) }
+#manual textarea { display: block; padding: 8px; font: 14px var(--mono); width: 100%; height: 48vh; margin: 8px 0 14px }
+#manual::backdrop { background: #14141465 }
+@media(max-width:1180px) {
+  .tab { min-width: 0; padding-inline: 12px }
+  .workspace { gap: 16px }
+  .banner h1 { font-size: 29px }
+  .row { padding-inline: 16px }
+  .toolbar nav { gap: 6px }
+}
+@media(max-width:960px) {
+  .toolbar nav .tab { font-size: 14px; padding-inline: 7px }
+  .toolbar .note { display: none }
+  .workspace { gap: 12px }
+  .sheet { padding: 12px }
+  .banner { background-size: 40% 100% }
+  td, th { padding: 7px }
+  .action-bar .primary { min-width: 186px }
+}
+@media(max-width:820px) {
+  :root { --offset: 64px }
+  .toolbar .row { min-height: 53px; justify-content: start }
+  .toolbar .note { display: inline }
+  .brand { font-size: 21px }
+  #menu { display: block; margin-left: auto; font-size: 14px }
+  .toolbar nav { display: none }
+  .toolbar nav.open {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+    position: absolute; top: 100%; left: 0; right: 0; background: var(--surface);
+    border-bottom: 1px solid var(--border); padding: 12px; gap: 7px;
+  }
+  .banner .row { padding-block: 14px }
+  .banner h1 { font-size: 24px; line-height: 1.4 }
+  .banner p { font-size: 13px; font-weight: 500; text-wrap: pretty }
+  .banner { background-size: 35% 100%; background-blend-mode: normal }
+  .banner h1, .banner p { width: fit-content; text-shadow: 0 0 4px var(--back),0 0 7px var(--back) }
+  .workspace { display: block; padding-block: 12px 85px }
+  .row { padding-inline: 12px }
+  aside { display: none; position: fixed; top: var(--navbottom, 182px); z-index: 3; left: 0; width: 100%; bottom: 0; background: var(--back); padding: 12px 12px 90px; max-height: none }
+  aside.open { display: block }
+  body.show-menu { overflow: hidden }
+  .action-bar .base, #print { display: none }
+  .action-bar .row { padding-block: 8px }
+  .action-bar .primary { min-width: 154px; font-size: 15px }
+  .section-bar { font-size: 17px }
+  article h3 { font-size: 17px }
+  td, th { padding: 7px 9px }
+  .action-bar .space { margin: 0 4px }
+}
+@media(max-width:600px) {
+  .banner { background-image: none }
+  .tbl table { display: block; width: 100% }
+  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  tbody, tr, td { display: block; min-width: 0 !important; width: 100% !important; max-width: none !important }
+  tr { border: 1px solid var(--border) }
+  tr + tr { margin-top: 9px }
+  td { border: 0; padding: 6px 10px }
+  td:first-child { padding: 8px 10px; background: #e9e7e1; font-weight: 600 }
+  td:last-child { padding-bottom: 10px }
+  td:not(:first-child):before { display: block; content: attr(data-field); font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 2px }
+  article .tbl { overflow: visible }
+}
+@media print {
+  header, aside, .action-bar, dialog { display: none !important }
+  .workspace, .row { display: block; margin: 0; padding: 0 }
+  body, .banner, .sheet, td { background: white; color: black }
+  .sheet { border: 0; padding: 0 }
+  .section-bar { border-bottom: 1px solid; color: black; background: white; padding-left: 0 }
+  a { color: inherit }
+  tr { break-inside: avoid }
+  table, article p { font-size: 10pt }
+  article pre, pre code { white-space: pre-wrap; overflow-wrap: anywhere }
+  .tbl { overflow: visible }
+  h2, h3 { break-after: avoid }
+}

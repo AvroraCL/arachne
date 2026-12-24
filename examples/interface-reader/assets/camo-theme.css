@@ -1,0 +1,126 @@
+/*
+ * Camo Translator 0.6.0 — desktop theme adapted for local HTML.
+ * MinatoJT/WarThunder-Camo-Translator @ 51f5e761fd23b7f44ea7a81d75cac533b93725ba
+ * See LICENSE.txt for the MIT notice. The contour image is the original PNG.
+ */
+@font-face {
+  font-family: "Camo SC";
+  src: url("fonts/NotoSansCJKsc-Regular.otf") format("opentype");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Camo Ubuntu";
+  src: url("fonts/Ubuntu-Light.ttf") format("truetype");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Camo Hack";
+  src: url("fonts/Hack-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+:root {
+  color-scheme: light;
+  --back: #f6f5f2;
+  --surface: #fcfbf9;
+  --field: #fffefc;
+  --border: #b9b7b1;
+  --text: #141414;
+  --muted: #51504c;
+  --accent: #fff013;
+  --selection: #fff799;
+  --bar: #49494a;
+  --bar-text: #fffffa;
+  --error: #9f1f1d;
+  --field-border: #5c5953;
+  --link: #6b5a00;
+  --hover: #fffcda;
+  --body: "Camo Ubuntu", "Camo SC", sans-serif;
+  --demi: var(--body);
+  --bold: var(--body);
+  --mono: "Camo Hack", "Camo SC", monospace;
+}
+* { box-sizing: border-box }
+body { margin: 0; color: var(--text); background: var(--back); font: 15px/1.75 var(--body) }
+::selection { background: var(--selection); color: var(--text) }
+a { color: var(--link); text-underline-offset: 3px; text-decoration-thickness: 1px }
+a:hover { color: var(--text); background: var(--hover) }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+button, .tab, input {
+  font: 600 15px/1.4 var(--demi);
+  border: 1px solid var(--field-border);
+  color: var(--text);
+  background: var(--field);
+  min-height: 32px;
+  border-radius: 2px;
+  padding: 5px 11px;
+}
+input { font: 15px/1.4 var(--body) }
+button, .tab { cursor: pointer }
+button:hover, .tab:hover { border-color: var(--text); background: var(--hover) }
+button:active, .tab:active { background: var(--selection) }
+.tab {
+  display: inline-grid;
+  place-items: center;
+  min-width: 111px;
+  min-height: 35px;
+  border-color: var(--text);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.tab[aria-current="page"] { background: var(--accent); color: var(--text) }
+.toolbar {
+  border-top: 4px solid var(--accent);
+  border-bottom: 1px solid var(--border);
+  background-color: var(--surface);
+  background-image: linear-gradient(to right, #0000000a 1px, transparent 1px),
+                    linear-gradient(to bottom, #0000000a 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+.toolbar .row { min-height: 62px; display: flex; align-items: center; gap: 9px }
+.brand { font: 700 23px/1.15 var(--bold); letter-spacing: -.03em; color: var(--text); text-decoration: none }
+.note { font: 13px/1.55 var(--body); color: var(--muted) }
+.banner {
+  background: var(--back) url("title-contours.png") right center / min(54%, 864px) 100% no-repeat;
+  border-bottom: 1px solid var(--border);
+}
+.banner .row { padding-block: 15px }
+.banner h1 { font: 700 34px/1.35 var(--bold); letter-spacing: -.025em; margin: 0 }
+.banner p { font: 600 15px/1.55 var(--demi); margin: 4px 0 0 }
+.sheet { background: var(--surface); border: 1px solid var(--border); padding: 15px }
+.section-bar {
+  background: var(--bar);
+  color: var(--bar-text);
+  margin: 0 0 14px;
+  padding: 7px 10px;
+  font: 700 18px/1.4 var(--bold);
+}
+.action-bar { background: var(--bar); color: var(--bar-text) }
+.action-bar .row { display: flex; align-items: center; gap: 9px; padding-block: 11px }
+.action-bar button, .action-bar a {
+  border-color: #fffffabf;
+  color: var(--bar-text);
+  background: var(--bar);
+}
+.action-bar button:hover, .action-bar a:hover { background: #636363 }
+.action-bar :focus-visible { outline-color: var(--accent) }
+.action-bar .space {
+  margin-inline: 9px;
+  flex: 1;
+  height: 20px;
+  background: radial-gradient(circle, #ffffffa0 .85px, transparent 1px) center / 7px 7px;
+  mask-image: linear-gradient(to right, black, #0002);
+}
+.action-bar .primary {
+  border: 0;
+  color: var(--text);
+  background: var(--accent);
+  min-height: 42px;
+  min-width: 252px;
+  font: 700 16px/1.35 var(--bold);
+  clip-path: polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);
+}
+.action-bar .primary:hover, .action-bar .primary:active { background: var(--selection) }
+.action-bar .primary:focus-visible { box-shadow: inset 0 0 0 3px var(--text); background: var(--selection) }
