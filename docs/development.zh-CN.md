@@ -2,6 +2,8 @@
 
 [返回首页](../README.md)　[English](development.en.md)
 
+准备提交 PR 时，请先读[提交与评审规范](pull-requests.zh-CN.md)。变更命令、事件、插件或工程数据时，可在[接口索引](interfaces/README.md)查找现行约定、源码入口和回归用例。
+
 浏览器版连接本机服务。[源码 ZIP](https://github.com/AvroraCL/arachne/archive/refs/heads/main.zip) · [桌面打包](#桌面打包)
 
 在仓库根目录执行以下命令：
