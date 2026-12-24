@@ -49,8 +49,6 @@ Built from the ground up around shared project data and executable semantics so 
 
 **Join our Chinese-speaking QQ group「阿拉克涅的浮士德」**
 
-Share a finished piece or a work in progress. If you’re stuck, post a screenshot and we’ll figure it out together.
-
 <a href="docs/images/arachne-qq-group.png?raw=true"><img src="docs/images/arachne-qq-group.png" width="180" alt="QR code for the Arachne QQ group, 1139506898"></a>
 
 Scan with QQ or search for group `1139506898` to join.

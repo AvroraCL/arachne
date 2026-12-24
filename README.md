@@ -49,8 +49,6 @@
 
 **欢迎加入 QQ 交流群「阿拉克涅的浮士德」**
 
-做完了，来晒晒作品。做到一半卡住了，也欢迎发张截图，大家一起想办法。
-
 <a href="docs/images/arachne-qq-group.png?raw=true"><img src="docs/images/arachne-qq-group.png" width="180" alt="阿拉克涅的浮士德 QQ 交流群二维码，群号 1139506898"></a>
 
 用 QQ 扫码，或搜索群号 `1139506898` 加入
