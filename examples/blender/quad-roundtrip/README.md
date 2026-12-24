@@ -1,88 +1,112 @@
-# 四边面往返（Blender 插件示例）
+# 四边面往返（Blender 示例）
 
-Arachne 交出的网格是三角面。想在 Blender 里继续按四边面调整，需要先并面；调完交回时，又得让三角划分回到原样，否则「更新工程模型」对不上旧表面。这个示例把两段路都做成原生 bmesh 操作，并给出实测边界。
+Arachne 交出的网格是三角面。想在 Blender 里继续按四边面调整，需要先并回去；调完交回时，又得让三角划分回到原样，否则「更新工程模型」对不上旧表面。
 
-对应反馈：[#37 Blender 茶壶涂装实测与四边面编辑网格往返的建议](https://github.com/AvroraCL/arachne/issues/37)。
+这里有两套东西，先后顺序很重要：
 
-## 三个操作符
-
-| 操作符 | 用途 | 是否改网格 |
+| 入口 | 依据 | 什么时候用 |
 | --- | --- | --- |
-| `mesh.arachne_quad_audit` | 面型分布、非流形边、分裂顶点、UV 越界、材质槽，以及交回 Arachne 后的三角面数 | 否（写入文本块 `Arachne Roundtrip Audit`） |
-| `mesh.arachne_quadify` | `bmesh.ops.join_triangles` 把共边、共面且 UV/材质连续的三角对并成四边面，并记录原对角线 | 是 |
-| `mesh.arachne_restore` | 按记录的对角线还原原来的两个三角；其余面按所选方式三角化 | 是 |
+| `quad_from_groups.py` | GLB 里已有的 `primitive.extras.arachneFaceGroups` | 网格是 Arachne 导出的、面组还在 —— **首选**，不是在猜 |
+| `arachne_quad_roundtrip.py` | 三角对的几何关系（共边、共面、UV/材质连续） | 面组已经丢了的老资产 —— 降级方案 |
 
-参数只有布尔、数值和枚举（工作台的 `blender.operator` 扩展点不接受字符串、路径或脚本）：
+面组记录的是「这两个三角本来是同一个四边面」，几何记录不了这件事：一条规则网格带里，同一堆三角可以有多种合法配对，`join_triangles` 找得到合理的四边面，但找不回美术最初建的那一个。
 
-- `quadify`：`angle` 0–45°、`uv_safe`、`material_safe`、`scope`
-- `restore`：`preserve`、`method`（FIXED / BEAUTY / ALTERNATE / SHORT_EDGE / LONG_EDGE）、`scope`
-
-## 实测
-
-Blender 5.2.5 LTS，工厂启动，资产取自仓库示例工程里的 `registration/model.glb`。
-
-| 用例 | 三角 → 四边面 | 还原后三角 | 三角划分回收率 | UV 角数据 | 材质槽 |
-| --- | --- | --- | ---: | --- | --- |
-| 圆环面（全四边面，先三角化） | 2048 → 1024 | 2048 | 100% | — | — |
-| `tide-station-r17` | 24 → 12 | 24 | 100% | 无变化 | 无变化 |
-| `mavic-4-pro`（80 个网格） | 88,284 → 38,357 四边面 | 88,284 | 100% | 无变化 | 无变化 |
-
-同一份 Mavic 的体检读数：62,273 个分裂顶点、87,512 条按未焊接顶点计的边界边，按位置焊接后非流形边 0、开放边 0——即模型本身是闭合的，边界边全是法线/UV 分裂造成的。
-
-同一份 Mavic 资产，耗时：并面 0.32 s、体检 0.43 s、还原 0.10 s。
-
-不记录对角线、只用 `FIXED` 三角化的回收率是 **99.916%**（37 个四边面的固定切分与原共享边不同，丢 74 个三角）。这就是 `arachne_diagonal` 这个 int 面属性存在的理由。
-
-保存成 `.blend` 再打开，属性仍在，还原率保持 100%。
-
-## 工作台里的用法
-
-Blender 插件不在插件商店里，先让工作台能扫描到它：把 `arachne_quad_roundtrip.py` 放进工作台数据目录的 `blender-addons/`，或用 `ARACHNE_BLENDER_ADDON_ROOTS` 指向本目录。
+## 一、面组驱动（首选）
 
 ```sh
-arachne plugin list --available --query arachne_quad_roundtrip
-arachne plugin install --blender blender.user.arachne_quad_roundtrip --if-hash <hash>
-arachne plugin enable blender.user.arachne_quad_roundtrip --if-hash <hash>
-arachne plugin describe blender.user.arachne_quad_roundtrip --operators
+blender -b --factory-startup --python quad_from_groups.py -- \
+  --glb model.glb --report out/merge.json
+
+# 编辑完之后再切回去
+blender -b --factory-startup --python quad_from_groups.py -- \
+  --glb model.glb --restore --report out/restore.json
 ```
 
-执行命令是 `blender.user.arachne_quad_roundtrip.run`，项目与修订号的要求见 [docs/blender-native.zh-CN.md](../../../docs/blender-native.zh-CN.md)。一次运行的输入形如：
+一个组只有在证据完整时才并面：
 
-```json
-{
-  "operator": "mesh.arachne_quadify",
-  "project": "<project id>",
-  "if_revision": 7,
-  "params": {"angle": 12, "scope": "SCENE"},
-  "context": {"scene": "input", "mode": "OBJECT"}
-}
-```
+- 组里正好两个三角
+- 两个三角共用且只共用一条边，且在两个面里方向相反（绕向一致）
+- 四个角点互异，四条外边各出现一次
+- 两个三角属于同一个材质槽
+- 共享边两端的 UV 在两个三角里一致（四边面每个角只有一个 UV）
 
-顺序是 `quadify` → 人工编辑 → `restore`，第二次用第一次的 `result.glb` 所在修订。只读体检把 `operator` 换成 `mesh.arachne_quad_audit`，结果在工作台交付的 `result.blend` 文本块 `Arachne Roundtrip Audit` 里。
+不满足就不动，逐组给出原因。夹具实测（`fixture_clean.glb`）：3 个四边面合并、1 个「组里只有 1 个三角」被跳过；`fixture_split.glb` 里那条被法线/UV 拆开顶点的四边面报「两个三角没有方向相反的公共边（顶点可能已分裂或绕向不一致）」。**不按坐标焊接**：位置重合不等于同一个拓扑点，那是导出时已经定下的分裂。
 
-## 边界（都测过）
+合并后四边面带 `arachne_group`（源组号）与 `arachne_diagonal`，`arachne_quad_roundtrip.py` 的还原操作可以直接接手：同一次 Blender 会话、或存成 `.blend` 之后，切回来的是原来的两个三角。
 
-1. **glTF 存不下对角线。** 把 `result.glb` 再导入，属性消失；同一次 Blender 会话和 `.blend` 里都在。工作台往返（导出 GLB → 再导入）里顶点还会因法线/UV 分裂从 106,677 变 106,710。所以「100% 还原」是 Blender 侧的承诺，不是跨格式的承诺。
-2. **三角序号整体会变。** 并面后 Arachne 原有的三角形索引不再一一对应；这个示例只能让局部三角对复原，不能替 Arachne 做全局重映射。
-3. **四边面进不了 `.arcd`。** Arachne 仍按三角面存储与验收，四边面只是编辑期的便利。
-4. **`uv_safe` 对 Arachne 导出的 GLB 没有实际作用**：接缝处顶点已经分裂，两个三角本来就不共点。它只在「共享顶点但 UV 不同」的网格上生效（示例：同一对角线两侧 UV 分属两个岛时，开启后 2 个三角，关闭后并成 1 个四边面）。
-5. **GLB 会把非流形边藏起来。** 示例里那条「一条边挂三个面」的缺陷，导出成 GLB 再导入后，分裂顶点让它变成 0 条非流形边；体检同时给出 `weldedNonManifoldEdges`，按位置焊接后才报出 1 条并给出警告。
-6. **工作台 JSON 里没有操作符文本。** `scene.run` 只回 `before/after/changed`，只读体检的数字只能进 `.blend`。要让 Agent 直接读到数字，需要宿主把 `report` 透传到回执。
+耗时（100×100 网格，20,000 三角 → 10,000 四边面）：合并 0.248 s，还原 0.015 s。
 
-## 复现
+## 二、几何启发式（无面组的降级路径）
+
+`arachne_quad_roundtrip.py`，三个操作符，全部原生 `bmesh`：
+
+| 操作符 | 用途 | 改网格 |
+| --- | --- | --- |
+| `mesh.arachne_quad_audit` | 面型分布、非流形边、分裂顶点、UV 越界、材质槽，以及交回后 Arachne 会看到的三角面数 | 否（写文本块 `Arachne Roundtrip Audit`） |
+| `mesh.arachne_quadify` | `bmesh.ops.join_triangles`：共边、共面且 UV/锐边/材质连续的三角对并成四边面，并记录原对角线 | 是 |
+| `mesh.arachne_restore` | 有记录的四边面用 `bmesh.utils.face_split` 切回原对角线；其余面按选定方式三角化 | 是 |
+
+参数只有布尔、数值、枚举（工作台的 `blender.operator` 扩展点不接受字符串、路径或脚本），所以面组脚本是独立的、要路径的脚本，不进工作台操作符。
+
+编辑模式下：必须先在编辑模式里选中面；没选中就报错退出，不会静默改整个网格。
+
+## 三、三个层次，三种承诺
+
+同一份数据，走的路不同，能承诺的东西不同，别混着说：
+
+| 层次 | 能承诺 | 实测 |
+| --- | --- | --- |
+| 同一次 Blender 会话 | 三角身份、绕向、逐角 UV、逐面材质完全一致 | 圆环面 2048→1024→2048、`tide-station-r17` 24→12→24、`mavic-4-pro` 88,284→38,357→88,284 全部 `exact: true` |
+| 保存 `.blend` 后重开 | 同上，记录随文件保存 | 384 个四边面全部带记录，还原后 `exact: true` |
+| 导出 GLB 再导入 | **只有面数** | 记录消失（`recordSurvived: false`），只剩三角面数对得上 |
+
+第三层不是「还原」：glTF 没地方放这个属性，本示例也不假装它还在。工作台每次运行都导出 `result.glb`，所以工作台往返落在第三层。
+
+## 四、实测（Blender 5.2.5 LTS，工厂启动）
+
+比较口径是「有向三角（顶点循环序，起点归一）多重集合」，不是顶点集合：
+
+| 用例 | 三角 → 四边面 | 还原 | 有向三角 | 逐角 UV | 逐面材质 | 顶点数 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 圆环面 | 2048 → 1024 | 2048 | 一致 | 一致 | 一致 | 一致 |
+| `tide-station-r17` | 24 → 12 | 24 | 一致 | 一致 | 一致 | 一致 |
+| `mavic-4-pro`（80 个网格） | 88,284 → 38,357 | 88,284 | 一致 | 一致 | 一致 | 一致 |
+
+不记录对角线、只用 `FIXED` 的回收率是 99.916%：38,357 个四边面里有 37 个，`join_triangles` 选的对角线与原共享边不同。这就是需要 `arachne_diagonal` 的原因。
+
+编辑模式下同一套验证也跑通了：384 个四边面合并、还原后逐项一致，且会话仍在编辑模式里。
+
+## 五、边界
+
+1. **glTF 存不下对角线**，也存不下面组与三角的源关系。跨 GLB 只有面数能对上。
+2. **三角序号整体会变**：本示例只保证局部三角对复原，不替 Arachne 做全局索引重映射。
+3. **四边面进不了 `.arcd`**：Arachne 仍按三角面存储与验收。
+4. **`uv_safe` 对 Arachne 导出的 GLB 基本无效**：接缝处顶点已分裂，两个三角本就不共点；它只在「共享顶点、UV 分属两岛」的网格上生效。
+5. **按位置焊接只是诊断**：`weldedNonManifoldEdges` 只说明「坐标重合处是否存在三面共边」，不能反推这些顶点原本属于同一拓扑点，也不能据此断言模型是闭合实体。
+6. **工作台 JSON 没有操作符文本**：`scene.run` 只回 `before/after/changed`，只读体检的数字只能进 `.blend`。
+7. **面组路径目前只在本机夹具上验证**：夹具按 `primitive_glb.rs` 的实际写法构造（四边面拆成 `a,b,d` + `b,c,d`，每个三角一个 u16），还没在真实 Arachne 导出资产上跑过。
+
+## 六、复现
 
 ```sh
-# 直接在本机 Blender 里跑：几何、保存重开、缺陷、空场景
+# 面组：夹具生成 + 三用例（干净 / 分裂顶点 / 三个层次）
+python3 make_fixture.py                       # 只生成 GLB，不需要 Blender
+blender -b --factory-startup --python verify_groups.py -- --out out/groups.json
+
+# 面组耗时
+blender -b --factory-startup --python bench_groups.py -- --size 100 --out out/bench.json
+
+# 插件本体：几何、编辑模式、保存重开、缺陷、真实 GLB
 blender -b --factory-startup --python verify.py -- \
   --assets <含 tide-station-r17.glb / mavic-4-pro.glb 的目录> --out out/verify.json
 
-# 走工作台的真实后台路径（worker.py + request.json + response.json）
+# 走工作台的真实后台路径
 python3 verify_host.py --blender /path/to/blender \
   --addon arachne_quad_roundtrip.py --glb <任意自包含 GLB> --out out/host.json
 ```
 
-`verify_host.py` 按仓库根目录推算 worker 路径，克隆位置任意。
+资产从仓库示例工程里取：`unzip -j examples/tide-station-r17.zip registration/model.glb`。
 
-## 许可
+## 七、许可
 
-与仓库一致 GPL-3.0-only。代码只用了 Blender 自带 `bmesh`，不引用第三方插件。
+与仓库一致 GPL-3.0-only。只用 Blender 自带 `bmesh` 与标准库，不引用第三方插件。
