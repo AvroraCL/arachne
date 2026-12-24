@@ -43,11 +43,16 @@ def write_glb_scene(path, meshes):
             normals = primitive.get("normals") or [(0.0, 0.0, 1.0)] * len(positions)
             tris = primitive["tris"]
             groups = primitive["groups"]
+            # One entry per UV layer: TEXCOORD_0, TEXCOORD_1, ... Real assets carry
+            # several (base colour plus lightmap or trim sheet), and the importer
+            # makes one Blender UV layer per attribute.
+            uv_layers = primitive.get("uv_layers") or [uvs]
             attributes = {}
             for key, values, kind, component, width in (
-                ("POSITION", positions, "VEC3", COMPONENT_FLOAT, 3),
-                ("NORMAL", normals, "VEC3", COMPONENT_FLOAT, 3),
-                ("TEXCOORD_0", uvs, "VEC2", COMPONENT_FLOAT, 2),
+                [("POSITION", positions, "VEC3", COMPONENT_FLOAT, 3),
+                 ("NORMAL", normals, "VEC3", COMPONENT_FLOAT, 3)]
+                + [("TEXCOORD_%d" % index, layer, "VEC2", COMPONENT_FLOAT, 2)
+                   for index, layer in enumerate(uv_layers)]
             ):
                 offset = len(blob)
                 flat = [float(item) for vector in values for item in vector[:width]]

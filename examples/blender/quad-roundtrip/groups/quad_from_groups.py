@@ -69,11 +69,15 @@ def _uv(layer, loop):
     return None if layer is None else tuple(round(v, 6) for v in loop[layer].uv)
 
 
-def _plan(bm, groups, uv_layer):
+def _plan(bm, groups, uv_layers):
     """Decide every group from plain data before touching geometry.
 
     Only indices and numbers are kept: BMesh element references do not survive
     topology edits, so the merge step re-resolves them.
+
+    `uv_layers` is every layer on the mesh, not just the active one. A mesh can
+    carry a base map plus a lightmap or trim sheet, and the corners of the new quad
+    have to be written into all of them.
     """
     by_group = {}
     for index, group in enumerate(groups):
@@ -107,11 +111,17 @@ def _plan(bm, groups, uv_layer):
                                 reason="两个三角属于不同材质槽"))
             continue
         u, v = shared
-        uv_first = {loop.vert.index: _uv(uv_layer, loop) for loop in first.loops}
-        uv_second = {loop.vert.index: _uv(uv_layer, loop) for loop in second.loops}
-        if uv_layer is not None and (uv_first[u] != uv_second[u] or uv_first[v] != uv_second[v]):
+        uvs, conflict = [], []
+        for layer in uv_layers:
+            first_uv = {loop.vert.index: _uv(layer, loop) for loop in first.loops}
+            second_uv = {loop.vert.index: _uv(layer, loop) for loop in second.loops}
+            if first_uv[u] != second_uv[u] or first_uv[v] != second_uv[v]:
+                conflict.append(layer.name)
+            uvs.append({**first_uv, **second_uv})
+        if conflict:
             skipped.append(dict(group=group[1], primitive=group[0], triangles=2,
-                                reason="共享边两端 UV 不一致，并面会让贴图错位"))
+                                reason="共享边两端 UV 不一致（层 %s），并面会让贴图错位"
+                                       % "、".join(conflict)))
             continue
         w1 = next(x for x in (a, b, c) if x not in (u, v))
         w2 = next(x for x in (d, e, f) if x not in (u, v))
@@ -119,7 +129,7 @@ def _plan(bm, groups, uv_layer):
         planned.append(dict(group=group[1], primitive=group[0], faces=triangles,
                             quad=quad, material=first.material_index,
                             diagonal=0 if {u, v} == {quad[0], quad[2]} else 1,
-                            uvs={**uv_first, **uv_second}))
+                            uvs=uvs))
     return planned, skipped
 
 
@@ -134,13 +144,14 @@ def _int_layer(bm, name):
 
 
 def merge_object(obj, groups):
-    uv_layer_name = obj.data.uv_layers.active.name if obj.data.uv_layers else None
+    uv_names = [layer.name for layer in obj.data.uv_layers]
     bm = bmesh.new()
     bm.from_mesh(obj.data)
     bm.verts.ensure_lookup_table()
     bm.faces.ensure_lookup_table()
-    uv_layer = bm.loops.layers.uv.get(uv_layer_name) if uv_layer_name else None
-    planned, skipped = _plan(bm, groups, uv_layer)
+    uv_layers = [layer for layer in (bm.loops.layers.uv.get(name) for name in uv_names)
+                 if layer is not None]
+    planned, skipped = _plan(bm, groups, uv_layers)
     group_layer = _int_layer(bm, GROUP)
     diagonal_layer = addon()._diagonal_layer(bm)
     used = {index for item in planned for index in item["faces"]}
@@ -154,11 +165,11 @@ def merge_object(obj, groups):
     for item in planned:
         face = bm.faces.new([bm.verts[index] for index in item["quad"]])
         face.material_index = item["material"]
-        if uv_layer is not None:
+        for layer, values in zip(uv_layers, item["uvs"]):
             for loop in face.loops:
-                value = item["uvs"].get(loop.vert.index)
+                value = values.get(loop.vert.index)
                 if value is not None:
-                    loop[uv_layer].uv = value
+                    loop[layer].uv = value
         face[group_layer] = item["group"]
         face[diagonal_layer] = item["diagonal"]
     loose = [edge for edge in bm.edges if not edge.link_faces]

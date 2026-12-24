@@ -31,7 +31,9 @@ blender -b --factory-startup --python quad_from_groups.py -- \
 - 两个三角共用且只共用一条边，且在两个面里方向相反（绕向一致）
 - 四个角点互异，四条外边各出现一次
 - 两个三角属于同一个材质槽
-- 共享边两端的 UV 在两个三角里一致（四边面每个角只有一个 UV）
+- 每一层 UV 在共享边两端都一致（四边面每个角每层只有一个 UV）
+
+「每一层」不是笔误：一个网格可以同时带基础色贴图与光照贴图/裁剪表，对应 glTF 的 `TEXCOORD_0`、`TEXCOORD_1`，导入后是多个 UV 层。并面新建的四边面会把四个角写进**所有**层；只写活动层会让第二层塌成一个 `(0,0)` —— 那正是这个示例早先的缺陷（`fixture_double_uv_cli.glb` 现在覆盖它：两层合并与还原后各保持 8 个不同坐标）。
 
 不满足就不动，逐组给出原因。夹具实测（`fixture_clean.glb`）：3 个四边面合并、1 个「组里只有 1 个三角」被跳过；`fixture_split.glb` 里那条被法线/UV 拆开顶点的四边面报「两个三角没有方向相反的公共边（顶点可能已分裂或绕向不一致）」。**不按坐标焊接**：位置重合不等于同一个拓扑点，那是导出时已经定下的分裂。
 
@@ -95,7 +97,8 @@ blender -b --factory-startup --python quad_from_groups.py -- \
 ## 六、复现
 
 ```sh
-# 面组：夹具生成 + 六用例（干净 / 分裂顶点 / 三个层次 / 原生四边面 / 双网格 / 4×400 四边面）
+# 面组：夹具生成 + 九用例（干净 / 分裂顶点 / 三个层次 / 原生四边面 / 双 UV 层 /
+# 双 UV 层冲突拒绝 / 双 UV 层命令行往返 / 双网格 / 4×400 四边面）
 python3 make_fixture.py                       # 只生成 GLB，不需要 Blender
 blender -b --factory-startup --python verify_groups.py -- --out out/groups.json
 

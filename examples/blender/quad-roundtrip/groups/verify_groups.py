@@ -28,7 +28,7 @@ if str(HERE) not in sys.path:
 
 import glb_fixture  # noqa: E402
 import quad_from_groups  # noqa: E402
-from make_fixture import write_clean, write_multi, write_scene, write_split  # noqa: E402
+from make_fixture import write_clean, write_double_uv, write_multi, write_scene, write_split  # noqa: E402
 
 SCRIPT = HERE / "quad_from_groups.py"
 
@@ -39,23 +39,39 @@ def directed(mesh):
 
 
 def corners(mesh):
-    """UV per (face, corner vertex) - the way a texture actually binds."""
+    """UV per (face, corner vertex) for every layer - the way a texture actually binds."""
     if not mesh.uv_layers:
         return {}
-    layer = mesh.uv_layers.active
-    out = []
-    for polygon in mesh.polygons:
-        row = []
-        for loop_index in polygon.loop_indices:
-            vertex = mesh.loops[loop_index].vertex_index
-            u, v = layer.data[loop_index].uv
-            row.append((vertex, round(u, 5), round(v, 5)))
-        out.append(tuple(row))
-    return sorted(out)
+    rows = {}
+    for layer in mesh.uv_layers:
+        out = []
+        for polygon in mesh.polygons:
+            row = []
+            for loop_index in polygon.loop_indices:
+                vertex = mesh.loops[loop_index].vertex_index
+                u, v = layer.data[loop_index].uv
+                row.append((vertex, round(u, 5), round(v, 5)))
+            out.append(tuple(row))
+        rows[layer.name] = sorted(out)
+    return rows
 
 
 def materials(mesh):
     return sorted((p.vertices[0], p.material_index) for p in mesh.polygons)
+
+
+def layer_runs(mesh):
+    """Per UV layer, how many distinct coordinates the mesh uses.
+
+    A quad collapsed onto one coordinate is what a layer that was never written
+    looks like, so the count is the cheapest signal that a layer survived.
+    """
+    rows = []
+    for layer in mesh.uv_layers:
+        coords = {(round(layer.data[i].uv[0], 5), round(layer.data[i].uv[1], 5))
+                  for i in range(len(mesh.loops))}
+        rows.append((layer.name, len(coords)))
+    return rows
 
 
 def snapshot(mesh):
@@ -241,6 +257,101 @@ def case_scale(results):
     ))
 
 
+def case_double_uv(results):
+    """Two UV layers must both survive merge and restore.
+
+    A GLB can carry TEXCOORD_0 and TEXCOORD_1; the merge used to copy only the
+    active layer, so the second one came back with every corner at (0,0).
+    """
+    out = HERE / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    path = write_double_uv(out / "fixture_double_uv.glb")
+    obj = load(path)
+    before = layer_runs(obj.data)
+    _doc, primitives = glb_fixture.read_face_groups(path)
+    slots, offset = [None] * len(obj.data.polygons), 0
+    for part, primitive in enumerate(primitives):
+        for i, group in enumerate(primitive["groups"]):
+            slots[offset + i] = (part, group)
+        offset += primitive["triangles"]
+    merged = quad_from_groups.merge_object(obj, slots)
+    after_merge = layer_runs(obj.data)
+    restored = quad_from_groups.restore_object(obj)
+    after_restore = layer_runs(obj.data)
+    results.append(dict(
+        case="double_uv", layers_before=before, layers_after_merge=after_merge,
+        layers_after_restore=after_restore, merged=merged["merged"],
+        restored=restored["restored"],
+        pass_=bool(len(before) == 2 and merged["merged"] == 2
+                   and after_merge == before and after_restore == before),
+    ))
+
+
+def case_double_uv_conflict(results):
+    """Second layer disagrees on the shared edge: refuse, do not guess.
+
+    A GLB shares UV per vertex, so this state only exists on a mesh built in
+    Blender, where each corner owns its own UV. The check has to run on every
+    layer, or a lightmap that disagrees would ride along on the base layer's
+    matching values.
+    """
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    mesh = bpy.data.meshes.new("Conflicted")
+    mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)], [],
+                     [(0, 1, 2), (1, 3, 2)])
+    obj = bpy.data.objects.new("Conflicted", mesh)
+    bpy.context.collection.objects.link(obj)
+    mesh.update()
+    mesh.uv_layers.new(name="Base")
+    mesh.uv_layers.new(name="Lightmap")
+    base, light = mesh.uv_layers[0], mesh.uv_layers[1]
+    for layer in (base, light):
+        for i in range(len(mesh.loops)):
+            layer.data[i].uv = (0.5, 0.5)
+    # vertex 1 sits on the shared edge; move only its corner in the second triangle
+    for polygon in mesh.polygons[1:]:
+        for loop_index in polygon.loop_indices:
+            if mesh.loops[loop_index].vertex_index == 1:
+                light.data[loop_index].uv = (0.9, 0.9)
+    merged = quad_from_groups.merge_object(obj, [(0, 0), (0, 0)])
+    reasons = [item["reason"] for item in merged["skipped"]]
+    results.append(dict(case="double_uv_conflict", merged=merged["merged"], reasons=reasons,
+                        pass_=bool(merged["merged"] == 0
+                                   and any("Lightmap" in reason for reason in reasons))))
+
+
+def case_double_uv_cli(results):
+    """Same two layers, but through the real command line: merge -> .blend -> restore -> GLB."""
+    out = HERE / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    fixture = write_double_uv(out / "fixture_double_uv_cli.glb")
+    blend = out / "double_uv.blend"
+    report = out / "double_uv.json"
+    restore_report = out / "double_uv_restore.json"
+    restored_glb = out / "double_uv_restored.glb"
+    for stale in (blend, report, restore_report, restored_glb):
+        if stale.exists():
+            stale.unlink()
+
+    merge_run = run_cli(["--glb", str(fixture), "--out-blend", str(blend), "--report", str(report)])
+    merge = read_report(report)
+    merged = {item["mesh"]: item.get("merged") for item in merge["results"]} if merge else {}
+    bpy.ops.wm.open_mainfile(filepath=str(blend))
+    in_blend = layer_runs([o for o in bpy.context.scene.objects if o.type == "MESH"][0].data)
+
+    restore_run = run_cli(["--restore", "--blend", str(blend), "--out-glb", str(restored_glb),
+                           "--report", str(restore_report)])
+    in_glb = layer_runs(load(restored_glb).data) if restored_glb.exists() else []
+    results.append(dict(
+        case="double_uv_cli", merged=merged, in_blend=in_blend, in_glb=in_glb,
+        merge_exit=merge_run.returncode, restore_exit=restore_run.returncode,
+        pass_=bool(merge_run.returncode == 0 and restore_run.returncode == 0
+                   and merged == {"DoubleUvMesh": 2}
+                   and [count for _name, count in in_blend] == [8, 8]
+                   and [count for _name, count in in_glb] == [8, 8]),
+    ))
+
+
 def case_multi_mesh(results):
     """Two meshes, real command line: merge -> .blend -> restore -> GLB."""
     out = HERE / "out"
@@ -291,6 +402,9 @@ def main():
     case_split(results)
     case_levels(results)
     case_authored(results)
+    case_double_uv(results)
+    case_double_uv_conflict(results)
+    case_double_uv_cli(results)
     case_multi_mesh(results)
     case_scale(results)
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -18,9 +18,9 @@ def quad(x, y, z=0.0, size=1.0):
     return [(x, y, z), (x + size, y, z), (x + size, y + size, z), (x, y + size, z)]
 
 
-def _primitive(positions, tris, groups, material=0, uvs=None):
+def _primitive(positions, tris, groups, material=0, uvs=None, uv_layers=None):
     return dict(positions=positions, uvs=uvs or [(0.0, 0.0)] * len(positions),
-                tris=tris, groups=groups, material=material)
+                uv_layers=uv_layers, tris=tris, groups=groups, material=material)
 
 
 def write_clean(path):
@@ -42,6 +42,27 @@ def write_split(path):
     positions = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
     tris = [(0, 1, 2), (3, 4, 5)]
     write_glb(path, [_primitive(positions, tris, [0, 0], 0)], name="SplitMesh")
+    return path
+
+
+def write_double_uv(path):
+    """Two UV layers on one quad pair: a base map plus a second sheet.
+
+    Layer 1 holds a scaled and offset copy of layer 0, so both layers have four
+    distinct coordinates per quad. A merge that writes only the active layer leaves
+    layer 1 collapsed at (0,0), which is the reported regression.
+    """
+    positions = quad(0, 0) + quad(1, 0)
+    tris, groups = [], []
+    for index, (a, b, c, d) in enumerate([(0, 1, 2, 3), (4, 5, 6, 7)]):
+        for triangle in quad_tris(a, b, c, d):
+            tris.append(triangle)
+            groups.append(index)
+    corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+    layer0 = corners + [(u + 0.5, v) for u, v in corners]
+    layer1 = [(0.25 + 0.5 * u, 0.25 + 0.5 * v) for u, v in layer0]
+    write_glb(path, [_primitive(positions, tris, groups, 0, uvs=layer0, uv_layers=[layer0, layer1])],
+              name="DoubleUvMesh")
     return path
 
 

@@ -57,17 +57,19 @@ def directed(mesh):
 
 
 def corners(mesh):
-    """UV per (face, corner vertex), in loop order: how a texture actually binds."""
+    """UV per (face, corner vertex) for every layer, in loop order: how a texture binds."""
     if not mesh.uv_layers:
-        return []
-    layer = mesh.uv_layers.active
-    rows = []
-    for polygon in mesh.polygons:
-        row = tuple((mesh.loops[li].vertex_index,
-                     round(layer.data[li].uv[0], 5), round(layer.data[li].uv[1], 5))
-                    for li in polygon.loop_indices)
-        rows.append(canonical(row))
-    return sorted(rows)
+        return {}
+    rows = {}
+    for layer in mesh.uv_layers:
+        per_layer = []
+        for polygon in mesh.polygons:
+            row = tuple((mesh.loops[li].vertex_index,
+                         round(layer.data[li].uv[0], 5), round(layer.data[li].uv[1], 5))
+                        for li in polygon.loop_indices)
+            per_layer.append(canonical(row))
+        rows[layer.name] = sorted(per_layer)
+    return rows
 
 
 def materials(mesh):
