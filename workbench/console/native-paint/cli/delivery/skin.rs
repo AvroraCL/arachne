@@ -31,7 +31,23 @@ struct Plan {
     groups: Vec<Group>,
     blk: String,
     maps: Value,
-    warnings: Value,
+    warnings: Vec<String>,
+    #[serde(default)]
+    vehicles: Vec<Vehicle>,
+    #[serde(default)]
+    assets: Vec<super::fleet::Asset>,
+    #[serde(rename = "installReady")]
+    install_ready: Option<bool>,
+}
+#[derive(Deserialize, serde::Serialize)]
+pub(super) struct Vehicle {
+    #[serde(default, skip_serializing)]
+    pub maps: Vec<super::fleet::Mapping>,
+    id: String,
+    blk: String,
+    files: Vec<String>,
+    confirmed: bool,
+    pub model: Option<String>,
 }
 #[derive(Deserialize)]
 struct Group {
@@ -130,8 +146,12 @@ pub(super) fn deliver(
     doc: &Value,
     skin: &Value,
     output: Option<&Path>,
+    mut sources: Option<&mut super::fleet::Sources>,
 ) -> Result<Value> {
     let root = format!("/api/projects/{id}");
+    let pad_images = skin["padding"]
+        .as_bool()
+        .unwrap_or(skin["size"] == "source");
     let body = serde_json::Map::from_iter([
         ("revision".into(), revision.into()),
         ("skin".into(), skin.clone()),
@@ -144,7 +164,7 @@ pub(super) fn deliver(
         alpha,
         bc3,
         wt_source,
-        plan,
+        mut plan,
         original,
     } = req;
     let model = if let Some(m) = original {
@@ -173,7 +193,13 @@ pub(super) fn deliver(
     let mut checks = Vec::new();
     let mut protected = Vec::new();
     let mut padded = Vec::new();
-    if !plan.groups.iter().flat_map(|g| &g.files).eq(&plan.files) {
+    if !plan
+        .groups
+        .iter()
+        .flat_map(|g| &g.files)
+        .chain(plan.assets.iter().map(|a| &a.file))
+        .eq(&plan.files)
+    {
         return Err("涂装清单顺序错误".into());
     }
     for group in &plan.groups {
@@ -248,13 +274,51 @@ pub(super) fn deliver(
             zip.add(file, bytes)?;
         }
     }
+    let mut changed = Vec::new();
+    let mut padded_images = Vec::new();
+    for asset in &plan.assets {
+        let (mut bytes, [width, height]) =
+            asset.original(sources.as_deref_mut().ok_or("缺少专用 DDS")?)?;
+        if let Some(document) = &asset.document_id {
+            let params = json!({"revision":revision,"documentId":document,"pngDepth":8});
+            let updated = service.stream_material(id, "image-export", &params, |stream| {
+                let mut png = Vec::new();
+                stream.take(96 * 1024 * 1024).read_to_end(&mut png)?;
+                asset.update(&mut bytes, &png)
+            })?;
+            if updated {
+                if pad_images {
+                    super::fleet::pad(
+                        sources.as_deref_mut().ok_or("缺少参考模型")?,
+                        &plan.vehicles,
+                        &asset.file,
+                        &mut bytes,
+                    )?;
+                    padded_images.push(&asset.file);
+                }
+                changed.push(&asset.file);
+                plan.warnings.push(format!(
+                    "{} 已更新，请复核 N 图、Alpha 与 UV 边缘",
+                    asset.file
+                ));
+            }
+        }
+        checks.push(json!({"file":asset.file,"width":width,"height":height,"document":asset.document_id,"sha256":super::fleet::digest(&bytes)}));
+        if let Some(zip) = archive.as_mut() {
+            zip.add(&asset.file, &bytes)?;
+        }
+    }
     if let (Some(mut zip), Some(dir)) = (archive, output) {
         zip.add(&format!("{}.blk", plan.name), plan.blk.as_bytes())?;
+        for v in &plan.vehicles {
+            zip.add(&format!("{}.blk", v.id), v.blk.as_bytes())?;
+        }
         zip.verify(dir)?;
     }
     Ok(
         json!({"dds":plan.files.len(),"warnings":plan.warnings,"skin":{
             "bundle":plan.name,"size":size,"mipChecks":checks,"files":plan.files,"mappings":plan.maps,
+            "vehicles":plan.vehicles,"installReady":plan.install_ready,"changedImages":changed,"paddedImages":padded_images,
             "protectedSlots":protected,"paddedSlots":padded,"normal":if wt_source{"wt"}else{"chromove"},
             "flip":flip,"alpha":alpha,"bc3":bc3,"archiveVerified":output.is_some()
         }}),

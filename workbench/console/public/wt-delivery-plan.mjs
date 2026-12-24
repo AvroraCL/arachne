@@ -70,7 +70,7 @@ export function parseBLK(text,warnings=[]){
   if(!entries.length)invalid('没有可导入的贴图映射');
   return entries;
 }
-function printBLK(maps){
+export function printBLK(maps){
   const blocks=maps.map(({type,from,to,param})=>{
     const extra=param?'\n  param:t="'+param+'"':'';
     return type+'{\n  from:t="'+from+'"\n  to:t="'+to+'"'+extra+'\n}';
@@ -87,6 +87,9 @@ function groupEntries(entries){
   }
   return result;
 }
+function compatible(items){
+  return new Set(items.map(e=>destination(e.to))).size===1;
+}
 function uniqueEntries(items){
   return items.filter((e,i)=>items.findIndex(x=>x.type===e.type&&x.from===e.from&&x.param===e.param&&x.to===e.to)===i);
 }
@@ -94,7 +97,7 @@ export function templateConflicts(text){
   const conflicts=new Map();
   for(const [id,items] of groupEntries(parseBLK(text))){
     const options=uniqueEntries(items);
-    if(options.length>1)conflicts.set(id,options);
+    if(!compatible(options))conflicts.set(id,options);
   }
   return conflicts;
 }
@@ -102,16 +105,19 @@ export function templateConflicts(text){
 export function buildSkinPlan(sets,{template='',bundle='',extras=[],omit=false,choices=new Map()}={}){
   if(!sets.length)invalid('请至少选择一个贴图组');
   const known=new Map(),occupied=new Map(),files=[],maps=[],supplements=[],groups=[];
-  const warnings=[],entries=[];
+  const warnings=[],entries=[],retained=new Set();
   const parsed=template.trim()?parseBLK(template,warnings):[];
   for(const [k,items] of groupEntries(parsed)){
     const unique=uniqueEntries(items);
-    const selected=unique.length===1?unique[0]:unique[choices.get(k)];
+    const keep=compatible(unique),selected=keep?unique[0]:unique[choices.get(k)];
     if(!selected)invalid('同一源名有不同映射，请先选择 '+items[0].from+' 的目标');
     if(unique.length!==items.length)warnings.push('已合并重复项 '+selected.from);
-    if(unique.length>1)warnings.push('已选择 '+selected.from+' → '+selected.to);
-    known.set(k,selected);entries.push(selected);
+    if(!keep)warnings.push('已选择 '+selected.from+' → '+selected.to);
+    if(keep&&unique.length>1)warnings.push(selected.from+' 保留多条同目标指令，请在游戏中复核');
+    known.set(k,selected);
+    for(const e of keep?unique:[selected])retained.add(e);
   }
+  for(const e of parsed)if(retained.has(e))entries.push(e);
   function reserve(to,owner){
     identifier(to.replace(/\.dds$/i,''),'DDS 文件名');
     const k=lower(to);
@@ -175,9 +181,14 @@ export function buildSkinPlan(sets,{template='',bundle='',extras=[],omit=false,c
   if(missing.length)invalid('模板还缺 '+missing.length+' 项，请补充 DDS 或排除未匹配项。'+missing.slice(0,4).join('、'));
   const name=identifier(bundle.trim().replace(/\.(?:blk|zip)$/i,'')||groups[0].stem,'包名');
   // Keep source precedence from the template. New entries follow it in slot order.
-  const order=new Map(entries.map((e,i)=>[source(e.from),i]));
-  const rank=e=>order.get(source(e.from))??entries.length;
-  maps.sort((a,b)=>rank(a)-rank(b));
+  const resolved=new Map(maps.map(m=>[source(m.from),m]));
+  const generated=maps.filter(m=>!known.has(source(m.from)));
+  maps.length=0;
+  for(const e of entries){
+    const match=resolved.get(source(e.from));
+    if(match)maps.push({...e,to:match.to,param:e.param??(known.get(source(e.from))===e?match.param:undefined)});
+  }
+  maps.push(...generated);
   const blk=printBLK(maps);
   return {name,files,groups,blk,supplements,maps,warnings};
 }
@@ -219,7 +230,7 @@ function fields(value,allowed){
   for(const key of Object.keys(value))if(!allowed.includes(key))throw Error('未知的涂装设置 '+key);
 }
 export function readSkin(doc,skin,enabled){
-  fields(skin,['sets','size','flip','wtSource','alpha','bc3','bundle','template','protections','padding']);
+  fields(skin,['sets','size','flip','wtSource','alpha','bc3','bundle','template','protections','padding','fleet']);
   const {sets,size,flip,wtSource,alpha,bc3,bundle,template}=skin;
   const {padding=size==='source'}=skin;
   if(typeof padding!=='boolean')throw Error('UV 边缘膨胀开关无效');
@@ -235,6 +246,7 @@ export function readSkin(doc,skin,enabled){
     if(textureLayout(doc,set.slot).tiles.length)throw Error(set.slot+' 含独立 UDIM 瓦片，请先合成单张贴图');
   }
   const plan=buildSkinPlan(sets,{bundle,template});
+  if(skin.fleet!==undefined)applyFleet(doc,plan,skin.fleet);
   const saved=validateProtections(skin.protections);
   const protections=protectionPlan(doc,plan.groups,enabled,saved);
   if(protections.length!==saved.length)throw Error('保护规则包含未导出的材质');
@@ -243,9 +255,79 @@ export function readSkin(doc,skin,enabled){
   return {id:doc.id,revision:doc.revision,plan,size,flip,wtSource,alpha,bc3,protections,padding};
 }
 
+const isHash=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+function vehicleId(id){
+  if(typeof id!=='string'||/\.(blk|zip)$/i.test(id))invalid('请填写完整载具 ID');
+  return identifier(id,'载具 ID');
+}
+
+// Variant BLKs are complete, ordered references, never partial patches.
+export function vehicleMaps(text){
+  const entries=[],seen=new Set(),targets=new Map(),warnings=[];
+  for(const e of parseBLK(text,warnings)){
+    const name=destination(e.to);
+    identifier(name.slice(0,-4),'DDS 文件名');
+    const key=JSON.stringify([source(e.from),e.type,e.param]);
+    if(targets.has(key)&&targets.get(key)!==name)invalid(e.from+' 同一指令引用不同文件');
+    targets.set(key,name);
+    const exact=JSON.stringify([e.from,e.type,e.param,name]);
+    if(!seen.has(exact))entries.push({...e,to:name});
+    seen.add(exact);
+  }
+  for(const [key,items] of groupEntries(entries))if(items.length>1)
+    warnings.push(key+' 有多条指令，请在游戏中核实');
+  return {entries,warnings};
+}
+function applyFleet(doc,plan,fleet){
+  fields(fleet,['vehicles','assets','confirmed','model']);
+  const {vehicles,assets}=fleet;
+  if(!Array.isArray(vehicles)||!vehicles.length||vehicles.length>24||!Array.isArray(assets)||assets.length>128)
+    invalid('需要 1–24 辆适配车型，最多 128 张专用贴图');
+  const ids=new Set([lower(vehicleId(plan.name))]),files=new Set(plan.files.map(lower)),refs=new Set();
+  const model=value=>{if(value!==undefined&&!isHash(value))invalid('参考模型指纹无效');return value;};
+  plan.model=model(fleet.model);
+  plan.confirmed=fleet.confirmed===true;
+  if(!plan.confirmed)plan.warnings.push('主车 ID 和映射待确认，仅供试导');
+  plan.vehicles=vehicles.map(v=>{
+    fields(v,['id','template','confirmed','model']);
+    const id=vehicleId(v.id);
+    if(ids.has(lower(id)))invalid('载具 ID 重复 '+id);
+    ids.add(lower(id));
+    try{
+      const {entries,warnings}=vehicleMaps(v.template);
+      for(const m of entries)refs.add(m.to);
+      if(v.confirmed!==true)warnings.push('载具 ID 和映射待确认，仅供试导');
+      plan.warnings.push(...warnings.map(w=>id+' · '+w));
+      return {id,blk:printBLK(entries),maps:entries,files:[...new Set(entries.map(m=>m.to))],model:model(v.model),confirmed:v.confirmed===true};
+    }catch(e){invalid(id+' · '+e.message);}
+  });
+  plan.assets=assets.map(a=>{
+    fields(a,['file','sha256','documentId','imageSha256','keepAlpha']);
+    if(typeof a.file!=='string'||!a.file.endsWith('.dds')||!refs.has(a.file))invalid('专用贴图未引用 '+a.file);
+    if(files.has(lower(a.file)))invalid('专用贴图重名 '+a.file);
+    if(!isHash(a.sha256))invalid('缺少原件指纹 '+a.file);
+    files.add(lower(a.file));plan.files.push(a.file);
+    if(a.documentId!==undefined){
+      const docs=doc.paint?.imageDocuments;
+      if(typeof a.documentId!=='string'||!docs||!Object.hasOwn(docs,a.documentId)||(a.imageSha256!==undefined&&!isHash(a.imageSha256)))
+        invalid(a.file+' 的图像文档或绑定指纹无效');
+      const {width,height}=docs[a.documentId];
+      if(![width,height].every(n=>Number.isInteger(n)&&n>0&&n<=4096&&!(n&(n-1))))invalid(a.file+' 图像尺寸须为 2 的幂且不超过 4K');
+      if(a.keepAlpha!==undefined&&typeof a.keepAlpha!=='boolean')invalid('颜色 Alpha 选项无效');
+      if(/_n(_dmg)?\.dds$/i.test(a.file)&&a.keepAlpha)invalid('N 图 Alpha 是法线数据，请使用完整通道');
+      return {...a,width,height};
+    }
+    if(a.imageSha256!==undefined||a.keepAlpha!==undefined)invalid('请先关联图像文档');
+    return a;
+  });
+  for(const vehicle of plan.vehicles)for(const name of vehicle.files)
+    if(!plan.files.includes(name))invalid(vehicle.id+' 缺少 '+name);
+  plan.installReady=plan.confirmed&&plan.vehicles.every(v=>v.confirmed);
+}
+
 // Both archive writers must reject missing or orphaned textures.
-export function verifyReferences({blk,files}){
-  const refs=new Set(parseBLK(blk).map(entry=>entry.to));
+export function verifyReferences({blk,files,vehicles=[]}){
+  const refs=new Set([blk,...vehicles.map(v=>v.blk)].flatMap(text=>parseBLK(text).map(entry=>entry.to)));
   if(refs.size!==files.length||new Set(files).size!==files.length||
       files.some(name=>!refs.has(name)||!name.endsWith('.dds')))
     throw Error('贴图文件与 BLK 引用不一致');

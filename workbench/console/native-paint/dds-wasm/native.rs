@@ -38,6 +38,77 @@ impl Drop for Reset {
     }
 }
 
+/// Frozen planes use the exact lossless BGRA layout emitted by this codec.
+/// All mip levels, including the 1×1 tail, must match the top surface.
+pub fn verify_original(bytes: &mut [u8]) -> Result<[usize; 2]> {
+    if bytes.len() < HEADER {
+        return Err("缺少 DDS 文件头".into());
+    }
+    let dim = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
+    let size = [dim(16), dim(12)];
+    if size.iter().any(|n| !n.is_power_of_two() || *n > 4096) || !super::mips(bytes, size, true) {
+        return Err("请使用阿拉克涅无损 32 位 DDS，核对尺寸和完整 Mipmap".into());
+    }
+    Ok(size)
+}
+
+pub fn pad_image(bytes: &mut [u8], meshes: &[(Vec<u8>, Vec<u8>)]) -> Result<()> {
+    let _reset = Reset;
+    let size @ [w, h] = verify_original(bytes)?;
+    if protect::protection_rect(w, h).is_null() {
+        return Err("专用 DDS 尺寸无效".into());
+    }
+    for (uv, idx) in meshes {
+        if !protect::load(&[uv, idx]) || !protect::protection_mesh(uv.len(), true) {
+            return Err("参考模型 UV 无效".into());
+        }
+    }
+    if !protect::covered() {
+        return Err("无可用于扩边的 UV".into());
+    }
+    protect::pad_plane(&mut bytes[HEADER..HEADER + w * h * 4]);
+    if !super::mips(bytes, size, false) || !super::mips(bytes, size, true) {
+        return Err("专用贴图扩边失败".into());
+    }
+    Ok(())
+}
+
+pub fn replace_image(bytes: &mut [u8], png: &[u8], keep_alpha: bool) -> Result<()> {
+    let size = verify_original(bytes)?;
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+    decoder.set_transformations(png::Transformations::EXPAND);
+    let mut reader = decoder.read_info()?;
+    let [w, h] = size;
+    if reader.info().size() != (w as u32, h as u32)
+        || reader.output_buffer_size().is_none_or(|n| n > w * h * 4)
+    {
+        return Err("图像文档尺寸或位深错误".into());
+    }
+    let mut pixels = vec![0; w * h * 4];
+    let info = reader.next_frame(&mut pixels)?;
+    let channels = match info.color_type {
+        png::ColorType::Rgba => 4,
+        png::ColorType::Rgb => 3,
+        _ => return Err("需要 RGB 或 RGBA 图像文档".into()),
+    };
+    if info.bit_depth != png::BitDepth::Eight || info.buffer_size() != w * h * channels {
+        return Err("需要完整的 8 位图像".into());
+    }
+    for (dst, src) in bytes[HEADER..]
+        .chunks_exact_mut(4)
+        .zip(pixels[..info.buffer_size()].chunks_exact(channels))
+    {
+        dst[..3].copy_from_slice(&[src[2], src[1], src[0]]);
+        if !keep_alpha {
+            dst[3] = src.get(3).copied().unwrap_or(255);
+        }
+    }
+    if !super::mips(bytes, size, false) || !super::mips(bytes, size, true) {
+        return Err("专用贴图重建失败".into());
+    }
+    Ok(())
+}
+
 impl Settings {
     pub fn encode(
         &self,

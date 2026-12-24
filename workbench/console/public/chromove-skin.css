@@ -50,5 +50,25 @@
 .wt-ocr output{user-select:text;overflow-wrap:anywhere}
 .wt-ocr label{flex:none}
 .wt-ocr label[hidden]{display:none}
+.surface-addon .wt-toolbar{flex-wrap:wrap}
+dialog.wt-fleet{width:min(766px,94vw);max-height:88vh;padding:0;overflow:hidden}
+dialog.wt-fleet[open]{display:flex;flex-direction:column}
+.wt-fleet :is(header,footer){display:flex;align-items:center;gap:8px;padding:8px 12px}
+.wt-fleet header{justify-content:space-between}
+.wt-fleet footer{justify-content:flex-end}
+.wt-fleet fieldset{min-width:0;overflow:auto;border:none;margin:0}
+.wt-fleet .wt-toolbar label{display:flex;align-items:center;gap:6px;flex:1}
+.wt-fleet-file{display:grid;grid-template-columns:minmax(0,1fr) minmax(120px,34%);align-items:center;padding:7px 10px;margin:3px 0;background:#252525;border-radius:4px}
+.wt-fleet-file span,.wt-fleet-file small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wt-fleet-file small{color:#a8b3bf}
+.wt-fleet-file>div{min-width:0}
+.surface-addon[data-addon="wt-skin"] .wt-fleet-file select{width:100%;margin-bottom:3px}
+.wt-fleet-file details{grid-column:1/-1;padding:0}
+.wt-fleet-file summary{cursor:pointer;color:#b4c5d9}
+.wt-fleet-file details label{display:flex;overflow:auto;gap:8px}
+.wt-fleet pre{max-height:14vh;overflow:auto;white-space:pre-wrap}
+.wt-fleet .wt-scene{height:min(55vh,540px);min-height:180px;overflow:hidden}
+.wt-fleet canvas{width:100%;height:100%;display:block}
+.wt-fleet .wt-toolbar select{max-width:100%}
 .surface-addon[data-addon="wt-skin"] .wt-ocr input[type=number]{width:5em;flex:none}
 .wt-inspection:has(.wt-ocr) canvas{width:min(100%,max(220px,calc(94vh - 324px)))}

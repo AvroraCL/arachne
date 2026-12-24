@@ -106,6 +106,18 @@ export function open(ctx){
     await ui.verify();
     return result;
   }
+  const multi=element(toolbar,'button','多车型');
+  multi.type='button';
+  multi.onclick=()=>ui.run(async()=>{
+    const {openFleet}=await import('./wt-fleet.mjs');
+    openFleet(ui,recipe,(skin,plan)=>{
+      const current=protection(doc,plan,skin.wtSource);
+      const saved=readSkin(doc,skin,activeExtension('wt-protect')).protections;
+      if(current.length!==saved.length||current.some(rule=>!saved.some(r=>r.slot===rule.slot&&r.model===rule.model&&
+        JSON.stringify(collectionIds(r.collection))===JSON.stringify(collectionIds(rule.collection)))))
+        throw Error('原图保护与预设不一致，请先核对保护区');
+    });
+  });
   const scan=element(toolbar,'button','检查全模型');
   scan.type='button';
   scan.title='扫描全部材质的 UV 接缝，识别贴图编号，无需预设';

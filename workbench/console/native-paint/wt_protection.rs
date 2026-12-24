@@ -265,6 +265,11 @@ pub extern "C" fn pad_uv_edges(material: bool) -> bool {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(super) fn pad_plane(pixels: &mut [u8]) {
+    STATE.with_borrow(|s| pad_edges(&s.mask, s.size, pixels))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn covered() -> bool {
     STATE.with_borrow(|s| s.mask.iter().any(|b| b & 1 != 0))
 }

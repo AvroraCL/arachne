@@ -5,9 +5,9 @@ use std::cell::RefCell;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "dds-wasm/native.rs"]
 pub mod native;
-mod wt_protection;
 #[cfg(any(target_arch = "wasm32", test))]
 mod wt_assist;
+mod wt_protection;
 
 const HEADER: usize = 128;
 const STRIDE: usize = 15;
@@ -312,6 +312,31 @@ pub extern "C" fn byte_len() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn linked_image_rebuilds_rectangular_mips_preserving_original_alpha() {
+        let mut b = vec![0; length([2, 1])];
+        b[..HEADER].copy_from_slice(&header([2, 1]));
+        b[HEADER + 3] = 80;
+        assert!(mips(&mut b, [2, 1], false));
+        let mut data = Vec::new();
+        let mut encoder = png::Encoder::new(&mut data, 2, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&[10, 20, 30, 255, 30, 40, 50, 0])
+            .unwrap();
+        native::replace_image(&mut b, &data, true).unwrap();
+        assert_eq!(
+            &b[HEADER..],
+            &[30, 20, 10, 80, 50, 40, 30, 0, 40, 30, 20, 40]
+        );
+        native::replace_image(&mut b, &data, false).unwrap();
+        assert_eq!(b[HEADER + 3], 255);
+        b.pop();
+        assert!(native::verify_original(&mut b).is_err());
+    }
     #[test]
     fn reject_damage_and_truncation() {
         let mut b = vec![0; length([4, 4])];

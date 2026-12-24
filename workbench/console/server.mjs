@@ -472,11 +472,13 @@ const server=http.createServer(async(req,res)=>{
       if(relinks!==undefined&&!Array.isArray(stroke.relinks))throw Error('贴图替换列表无效');
       send(res,201,await receiveMaterialFiles(req,materialUpload[1],options,stroke));return;
     }
+    const fleetUpload=req.method==='POST'&&req.headers['content-type']==='application/zip'&&
+      /^\/api\/projects\/[\w-]{1,100}\/delivery\/fleet$/.test(url.pathname);
     const ddsUpload=req.method==='POST'&&req.headers['content-type']==='application/octet-stream'&&
       /^\/api\/projects\/[\w-]{1,100}\/delivery\/dds$/.test(url.pathname);
     const compositionUpload=req.method==='POST'&&req.headers['content-type']==='application/zip'&&
       /^\/api\/projects\/[\w-]{1,100}\/composition$/.test(url.pathname);
-    if(!ddsUpload&&!compositionUpload&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!String(req.headers['content-type']).startsWith('application/json')){send(res,415,{error:'写操作需要JSON'});return;}
+    if(!ddsUpload&&!compositionUpload&&!fleetUpload&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!String(req.headers['content-type']).startsWith('application/json')){send(res,415,{error:'写操作需要JSON'});return;}
     const parts=url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
     if(parts.some(p=>p==='..'||p==='.'||p.includes('/')||p.includes('\\')||p.includes('\0')))throw Error('路径无效');
     if(parts[0]!=='api'){
@@ -652,7 +654,7 @@ const server=http.createServer(async(req,res)=>{
       send(res,200,result);return;
     }
     if(action==='agent'){await agent.handle(req,res,url,id,parts.slice(4));return;}
-    if(action==='delivery'&&(parts.length===4||ddsUpload||(parts.length===5&&operation==='plan'))&&req.method==='POST'){
+    if(action==='delivery'&&(parts.length===4||ddsUpload||fleetUpload||(parts.length===5&&operation==='plan'))&&req.method==='POST'){
       if(![local,`http://localhost:${PORT}`].includes(req.headers.origin)||req.headers['x-arachne-panel']!=='wt-skin'){
         send(res,403,{error:'请在本机战雷涂装面板交付'});return;
       }
@@ -665,6 +667,12 @@ const server=http.createServer(async(req,res)=>{
         const plan=await planSkin(doc,skin,extensions.enabled('wt-protect'),await textureSetInventory(doc));
         if(currentProjectRevision(id)!==revision)throw Error('工程修订已变化');
         send(res,200,plan);return;
+      }
+      if(fleetUpload){
+        const revision=currentProjectRevision(id);
+        if(String(revision)!==url.searchParams.get('revision'))throw Error('工程已变化，请重新打开');
+        const {deliverFromPanel}=await import('./delivery-service.mjs');
+        await deliverFromPanel({id,data:DATA,revision,upload:req,res});return;
       }
       if(ddsUpload){
         const doc=read(id);

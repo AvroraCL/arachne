@@ -26,15 +26,19 @@ async function* streamArchive(folder,names){
 }
 
 const active=new Set();
-export async function deliverFromPanel({id,data,revision,preset,scan,res}){
+export async function deliverFromPanel({id,data,revision,preset,scan,res,upload}){
   if(active.has(id))throw Error('此工程正在交付');
-  if((!scan&&!preset?.skin)||!Number.isSafeInteger(revision)||revision<0)throw Error('需要战雷涂装预设和工程修订');
+  if((!scan&&!preset?.skin&&!upload)||!Number.isSafeInteger(revision)||revision<0)throw Error('需要战雷涂装预设和工程修订');
   active.add(id);
   let root;
   try{
     root=await fs.promises.mkdtemp(path.join(scratchRoot(),'arachne-delivery-'));
     const file=path.join(root,'preset.json'),folder=path.join(root,'out');
-    if(!scan)await fs.promises.writeFile(file,JSON.stringify(preset),{flag:'wx'});
+    if(upload){
+      const length=Number(upload.headers['content-length']);
+      if(!Number.isSafeInteger(length)||length<22||length>512*1024*1024)throw Error('预设包应小于 512 MiB');
+      await pipeline(upload,fs.createWriteStream(file,{flags:'wx'}));
+    }else if(!scan)await fs.promises.writeFile(file,JSON.stringify(preset),{flag:'wx'});
     const args=['deliver',scan?'scan':'run','--project',id,'--data-dir',data,'--if-revision',String(revision),
       ...(scan?[]:['--preset',file]),'--output',folder,'--brief'];
     try{
@@ -46,10 +50,17 @@ export async function deliverFromPanel({id,data,revision,preset,scan,res}){
     }
     if(res.destroyed)return;
     const names=['inspection.png','report.json',...(scan?['seams.json']:['skin.zip','views.png'])];
-    if(!scan&&preset.glbSize!=null)names.push('model.glb');
+    if(!scan&&preset?.glbSize!=null)names.push('model.glb');
     const report=JSON.parse(await fs.promises.readFile(path.join(folder,'report.json'),'utf8'));
     if(report.project!==id||report.revision!==revision||!report.passed||!report.inspection||(!scan&&!report.skin?.archiveVerified))
       throw Error('交付报告与工程不匹配');
+    if(upload){
+      if(report.version!==2)throw Error('请选择多车型预设包');
+      res.writeHead(200,{'Content-Type':'application/zip','Cache-Control':'no-store',
+        'X-Arachne-Review':String(report.skin.changedImages.length),'X-Arachne-Ready':String(report.skin.installReady)});
+      await pipeline(fs.createReadStream(path.join(folder,'skin.zip')),res);
+      return;
+    }
     for(const name of names)await fs.promises.access(path.join(folder,name));
     res.writeHead(200,{'Content-Type':'application/zip','Cache-Control':'no-store'});
     await pipeline(streamArchive(folder,names),res);

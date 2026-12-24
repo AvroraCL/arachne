@@ -18,7 +18,8 @@ export const components={
   'wt-protect':['wt-protect.mjs','wt-protect.css','wt-original-source.mjs','wt-protect-worker.mjs'],
   video:['composition-studio.mjs','composition-engine.mjs','composition-scene.mjs','composition-viewport.mjs',
     'composition-studio.css','interlace-renderer.mjs','interlace-shaders.mjs'],
-  'wt-skin':['chromove-skin.mjs','chromove-skin.css','chromove-wt-plan.mjs','chromove-wt-archive.mjs','chromove-skin-worker.mjs'],
+  'wt-skin':['chromove-skin.mjs','chromove-skin.css','chromove-wt-plan.mjs','chromove-wt-archive.mjs','chromove-skin-worker.mjs',
+    'wt-fleet.mjs','wt-fleet-files.mjs','wt-fleet-preview.mjs'],
   'art-ballot':['chromove-ballot.mjs','chromove-ballot.css'],
   'photo-studio':['chromove-studio.mjs','chromove-studio.css','chromove-studio-renderer.mjs','chromove-board-layout.mjs'],
   agent:['agent-panel.mjs','agent.css']

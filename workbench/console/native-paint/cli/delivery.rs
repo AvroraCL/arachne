@@ -1,5 +1,7 @@
 //! Non-executable delivery recipes. Only the caller chooses output paths.
+mod fleet;
 mod skin;
+mod sync;
 use super::{
     check, coatings,
     delivery_cli::{self, Export, Output},
@@ -9,7 +11,7 @@ use super::{
 use clap::Subcommand;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
+
 use std::{
     collections::BTreeSet,
     fs,
@@ -49,6 +51,8 @@ pub enum Deliver {
     },
     /// 交付到新目录，失败不会替换旧成品
     Run {
+        #[command(flatten)]
+        sync: sync::Options,
         #[arg(long)]
         preset: PathBuf,
         #[arg(long)]
@@ -82,8 +86,9 @@ struct Acceptance {
 impl Preset {
     fn parse(bytes: &[u8]) -> Result<Self> {
         let plan: Self = serde_json::from_slice(bytes)?;
-        if plan.version != 1 {
-            return Err("仅支持版本 1 的交付预设".into());
+        let multi = plan.skin.as_ref().is_some_and(|s| s.get("fleet").is_some());
+        if plan.version != if multi { 2 } else { 1 } {
+            return Err("单车需要 v1，多车型需要 v2 交付预设".into());
         }
         if plan.uv_sha256.len() != 64 || !plan.uv_sha256.bytes().all(|c| c.is_ascii_hexdigit()) {
             return Err("需要原始 UV 指纹 uvSha256".into());
@@ -167,6 +172,7 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, cmd: Deliver) -> 
     let uv = doc["source"]["uvSha256"]
         .as_str()
         .ok_or("需要带 UV 的模型工程")?;
+    let mut targets = None;
     let (preset, output, expected) = match cmd {
         Deliver::Init {
             output,
@@ -213,11 +219,17 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, cmd: Deliver) -> 
             preset,
             output,
             if_revision,
-        } => (
-            Some(preset),
-            Some(std::path::absolute(output)?),
-            if_revision,
-        ),
+            sync,
+        } => {
+            if sync.user_skins.is_some() {
+                targets = Some(sync);
+            }
+            (
+                Some(preset),
+                Some(std::path::absolute(output)?),
+                if_revision,
+            )
+        }
     };
     let mut report = json!({"delivery":true,"version":1,"project":id,"revision":revision,"uvSha256":uv,
         "mode":if preset.is_none(){"scan"}else if output.is_some(){"run"}else{"check"},"passed":false,"warnings":[],"acceptance":[]});
@@ -232,14 +244,12 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, cmd: Deliver) -> 
         }
         step = "preset";
         let scan_only = preset.is_none();
+        let mut sources = None;
         let plan = if let Some(preset) = preset {
-            if fs::metadata(&preset)?.len() > 1024 * 1024 {
-                return Err("交付预设不能超过 1 MiB".into());
-            }
-            let bytes = fs::read(preset)?;
-            let plan = Preset::parse(&bytes)?;
-            report["presetSha256"] =
-                json!(arachne_paint::file_hash::digest_hex(Sha256::digest(&bytes)));
+            let (plan, assets) = fleet::load(&preset)?;
+            sources = assets;
+            report["version"] = json!(plan.version);
+            report["presetSha256"] = json!(arachne_paint::file_hash::file_sha256(&preset)?);
             step = "uv";
             if plan.uv_sha256 != uv {
                 return Err("UV 与预设不一致，请复核模型和贴图位置".into());
@@ -280,7 +290,15 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, cmd: Deliver) -> 
         let stage = output.as_deref().map(Stage::new).transpose()?;
         if let Some(skin) = plan.as_ref().and_then(|p| p.skin.as_ref()) {
             step = "skin";
-            let receipt = skin::deliver(&service, &id, revision, &doc, skin, stage.as_ref().map(|s| s.0.as_path()))?;
+            let receipt = skin::deliver(
+                &service,
+                &id,
+                revision,
+                &doc,
+                skin,
+                stage.as_ref().map(|s| s.0.as_path()),
+                sources.as_mut(),
+            )?;
             if receipt["dds"].as_u64().unwrap_or(0) == 0
                 || receipt["skin"]["archiveVerified"] != stage.is_some()
             {
@@ -313,7 +331,7 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, cmd: Deliver) -> 
             .filter(|_| scan_only)
             .map(|s| fs::File::create_new(s.0.join("seams.json")).map(io::BufWriter::new))
             .transpose()?;
-        let mut sampling_warnings=Vec::new();
+        let mut sampling_warnings = Vec::new();
         let (inspection, png) = sheet.inspect_delivery(
             &doc, stage.is_some(), pairs.as_mut().map(|p|p as &mut dyn Write),
             |slot,n| {
@@ -331,7 +349,10 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, cmd: Deliver) -> 
                 colors
             },
         )?;
-        report["warnings"].as_array_mut().unwrap().extend(sampling_warnings);
+        report["warnings"]
+            .as_array_mut()
+            .unwrap()
+            .extend(sampling_warnings);
         if let Some(mut file) = pairs {
             file.flush()?;
         }
@@ -387,6 +408,18 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, cmd: Deliver) -> 
         step = "revision";
         if service.request(&format!("{root}?fields=revision"), None)?["revision"] != revision {
             return Err("交付期间工程已变化，请重试".into());
+        }
+        if let Some(options) = targets {
+            step = "sync";
+            let folder = &stage.as_ref().ok_or("交付目录缺失")?.0;
+            report["sync"] = sync::deliver(&options, folder, &report, || {
+                if service.request(&format!("{root}?fields=revision"), None)?["revision"]
+                    != revision
+                {
+                    return Err("安装前工程已变化".into());
+                }
+                Ok(())
+            })?;
         }
         report["passed"] = json!(true);
         if let (Some(stage), Some(dest)) = (stage, output) {
