@@ -38,6 +38,15 @@
 
 ### 与全球开发者一同，确保开源DCC惠及人类
 
+</div>
+
+---
+
+> [!TIP]
+> **第一次使用阿拉克涅？建议先看[在线说明书](https://avroracl.github.io/arachne/)。** 从安装、打开工程到绘制与导出均有分步教程；只想直接创作的用户可跳过文末的技术内容。[English manual](https://avroracl.github.io/arachne/en/)
+
+<div align="center">
+
 **欢迎加入 QQ 交流群「阿拉克涅的浮士德」**
 
 做完了，来晒晒作品。做到一半卡住了，也欢迎发张截图，大家一起想办法。
@@ -47,11 +56,6 @@
 用 QQ 扫码，或搜索群号 `1139506898` 加入
 
 </div>
-
----
-
-> [!TIP]
-> **第一次使用阿拉克涅？建议先看[在线说明书](https://avroracl.github.io/arachne/)。** 从安装、打开工程到绘制与导出均有分步教程；只想直接创作的用户可跳过文末的技术内容。[English manual](https://avroracl.github.io/arachne/en/)
 
 ## 为什么是阿拉克涅
 

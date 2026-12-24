@@ -38,6 +38,15 @@ Built from the ground up around shared project data and executable semantics so 
 
 ### Together with developers worldwide, ensuring open-source DCC benefits humanity
 
+</div>
+
+---
+
+> [!TIP]
+> **New to Arachne? Start with the [online manual](https://avroracl.github.io/arachne/en/).** It covers installation, your first project, painting, and exporting step by step. You can skip the technical section at the bottom if you just want to create. [中文说明书](https://avroracl.github.io/arachne/)
+
+<div align="center">
+
 **Join our Chinese-speaking QQ group「阿拉克涅的浮士德」**
 
 Share a finished piece or a work in progress. If you’re stuck, post a screenshot and we’ll figure it out together.
@@ -47,11 +56,6 @@ Share a finished piece or a work in progress. If you’re stuck, post a screensh
 Scan with QQ or search for group `1139506898` to join.
 
 </div>
-
----
-
-> [!TIP]
-> **New to Arachne? Start with the [online manual](https://avroracl.github.io/arachne/en/).** It covers installation, your first project, painting, and exporting step by step. You can skip the technical section at the bottom if you just want to create. [中文说明书](https://avroracl.github.io/arachne/)
 
 ## Why Arachne
 
