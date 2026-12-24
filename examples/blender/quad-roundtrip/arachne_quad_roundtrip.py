@@ -60,16 +60,30 @@ def _edit_bmesh():
 
 
 def _apply(obj, bm, editing):
+    # In edit mode the BMesh belongs to Blender: writing it back is all we may do,
+    # and topology changed, so the update has to be destructive. Freeing it here
+    # would pull the ground out from under the edit session.
     if editing:
-        bmesh.update_edit_mesh(obj.data, loop_triangles=False, destructive=False)
-    else:
-        bm.to_mesh(obj.data)
-        obj.data.update()
+        bmesh.update_edit_mesh(obj.data, loop_triangles=True, destructive=True)
+        return
+    bm.to_mesh(obj.data)
+    obj.data.update()
     bm.free()
 
 
 def _diagonal_layer(bm):
-    return bm.faces.layers.int.get(DIAGONAL) or bm.faces.layers.int.new(DIAGONAL)
+    """One int per face: -1 unknown, 0 = v0-v2, 1 = v1-v3.
+
+    A new int layer starts at 0, which would read as "came from the v0-v2 split".
+    A quad that never went through quadify (an authored quad, for instance) must
+    therefore be seeded with -1 before anything is recorded.
+    """
+    layer = bm.faces.layers.int.get(DIAGONAL)
+    if layer is None:
+        layer = bm.faces.layers.int.new(DIAGONAL)
+        for face in bm.faces:
+            face[layer] = -1
+    return layer
 
 
 def _record_diagonals(bm, original):
@@ -99,14 +113,15 @@ def _record_diagonals(bm, original):
         face[layer] = value
 
 
-def _split_recorded(bm):
-    """Cut every quad that carries a recorded diagonal; return the remainder."""
+def _split_recorded(bm, faces=None):
+    """Cut every quad in `faces` that carries a recorded diagonal."""
     layer = bm.faces.layers.int.get(DIAGONAL)
+    candidates = list(bm.faces) if faces is None else list(faces)
     if layer is None:
-        return list(bm.faces), 0
+        return candidates, 0
     restored = 0
     untouched = []
-    for face in list(bm.faces):
+    for face in candidates:
         value = face[layer]
         if len(face.verts) == 4 and value in (0, 1):
             verts = face.verts
@@ -225,10 +240,12 @@ def _warnings(entry):
     return notes
 
 
-def _faces_for(bm):
-    """In edit mode, honour the selection the caller or the artist made."""
+def _faces_for(bm, strict=False):
+    """In edit mode, honour the selection. Strict mode never widens it silently."""
     selected = [f for f in bm.faces if f.select]
-    return selected or list(bm.faces)
+    if selected or strict:
+        return selected
+    return list(bm.faces)
 
 
 def _analysis_mesh(obj):
@@ -363,7 +380,10 @@ class ARACHNE_OT_quadify(Operator):
     def _in_edit(self, context):
         obj = context.active_object
         bm, editing = _edit_bmesh()
-        faces = _faces_for(bm)
+        faces = _faces_for(bm, strict=True)
+        if not faces:
+            self.report({"ERROR"}, "编辑模式里没有选中面")
+            return {"CANCELLED"}
         original = {tuple(sorted(v.index for v in f.verts)) for f in faces if len(f.verts) == 3}
         before = len(bm.faces)
         bmesh.ops.join_triangles(
@@ -408,10 +428,14 @@ class ARACHNE_OT_restore(Operator):
         if bpy.context.mode == "EDIT_MESH":
             bm, editing = _edit_bmesh()
             before = len(bm.faces)
+            chosen = _faces_for(bm, strict=True)
+            if not chosen:
+                self.report({"ERROR"}, "编辑模式里没有选中面")
+                return {"CANCELLED"}
             if self.preserve:
-                rest, restored = _split_recorded(bm)
+                rest, restored = _split_recorded(bm, chosen)
             else:
-                rest, restored = _faces_for(bm), 0
+                rest, restored = chosen, 0
             if rest:
                 bmesh.ops.triangulate(bm, faces=rest, quad_method=self.method, ngon_method="BEAUTY")
             after = len(bm.faces)
