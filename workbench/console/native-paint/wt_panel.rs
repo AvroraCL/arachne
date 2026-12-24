@@ -85,30 +85,112 @@ impl Image {
         rgba
     }
 }
+type Face = Option<[Q; 3]>;
 pub(super) struct Chart {
-    pub mesh: usize,
-    pub faces: Vec<Option<[Q; 3]>>,
+    pub faces: Vec<Vec<Face>>,
+    transform: [f32; 4],
 }
 impl Chart {
     pub fn build(
         meshes: &[Mesh],
         args: &[u32],
-        screen: impl Fn(V) -> V,
+        screen: impl Fn(V) -> V + Copy,
         view: usize,
         size: [usize; 2],
     ) -> Option<Self> {
-        let tail = args.get(args.len().checked_sub(6)?..)?;
-        let index = tail[0] as usize;
-        if index >= SIDE * HEIGHT {
+        let start = (meshes.iter().map(|m| m.index).max()? + 1) * 10;
+        let params = args.get(start..)?;
+        if !(6..=21).contains(&params.len()) {
             return None;
         }
-        let [angle, zoom, ox, oy, rotation] = std::array::from_fn(|i| f32::from_bits(tail[i + 1]));
+        let (points, transform) = params.split_at(params.len() - 5);
+        let [angle, zoom, ox, oy, rotation] = std::array::from_fn(|i| f32::from_bits(transform[i]));
         if !(0.0..=89.).contains(&angle)
             || !(0.1..=8.).contains(&zoom)
             || ![ox, oy, rotation]
                 .iter()
                 .all(|x| x.is_finite() && x.abs() <= 360.)
         {
+            return None;
+        }
+        let mut faces: Vec<Vec<Face>> = vec![Vec::new(); meshes.len()];
+        for &point in points {
+            let (mi, panel) = Self::grow(meshes, args, screen, view, point as usize, angle)?;
+            let mesh = &meshes[mi];
+            if faces[mi].is_empty() {
+                faces[mi].resize(panel.len(), None);
+            }
+            let mut added = false;
+            for (ti, face) in panel.into_iter().enumerate() {
+                let Some(mut coords) = face else { continue };
+                if faces[mi][ti].is_some() {
+                    continue;
+                }
+                if points.len() > 1 {
+                    // Separate plates share one orthographic projector, even across a depth step.
+                    let tri = mesh.triangles[ti].map(|k| mesh.vertices[k as usize]);
+                    let [x, y, z] = normal(tri);
+                    if super::projection([x, y, z, 0., 0.], view)[2].abs() < 0.1 {
+                        continue;
+                    }
+                    coords = tri.map(|v| {
+                        let p = super::projection(v, view);
+                        [p[0], p[1]]
+                    });
+                }
+                faces[mi][ti] = Some(coords);
+                added = true;
+            }
+            if !added {
+                return None;
+            }
+        }
+        let mut min = [f32::INFINITY; 2];
+        let mut max = [f32::NEG_INFINITY; 2];
+        for q in faces.iter().flatten().flatten().flatten() {
+            for i in 0..2 {
+                min[i] = min[i].min(q[i]);
+                max[i] = max[i].max(q[i]);
+            }
+        }
+        let [w, h] = size.map(|n| n as f32);
+        if w > 0. && h > 0. {
+            // Store the untransformed chart in units of source width. The drag preview
+            // and the final supersampled bake use the same centre and fixed fit.
+            let span = (max[0] - min[0]).max((max[1] - min[1]) * w / h) * 1.00001;
+            if span <= 0. || !span.is_finite() {
+                return None;
+            }
+            for q in faces.iter_mut().flatten().flatten().flatten() {
+                for i in 0..2 {
+                    q[i] = (q[i] - (max[i] + min[i]) * 0.5) / span;
+                }
+            }
+        }
+        let (sin, cos) = rotation.to_radians().sin_cos();
+        Some(Self {
+            faces,
+            transform: [
+                cos * zoom * w,
+                sin * zoom * w,
+                w * (0.5 - ox),
+                h * (0.5 - oy),
+            ],
+        })
+    }
+    pub fn placed(&self, coords: [Q; 3]) -> [Q; 3] {
+        let [cs, sn, tx, ty] = self.transform;
+        coords.map(|[x, y]| [cs * x + sn * y + tx, cs * y - sn * x + ty])
+    }
+    fn grow(
+        meshes: &[Mesh],
+        args: &[u32],
+        screen: impl Fn(V) -> V,
+        view: usize,
+        index: usize,
+        angle: f32,
+    ) -> Option<(usize, Vec<Face>)> {
+        if index >= SIDE * HEIGHT {
             return None;
         }
         let point = [
@@ -240,31 +322,6 @@ impl Chart {
                 queue.push_back(next);
             }
         }
-        let mut min = [f32::INFINITY; 2];
-        let mut max = [f32::NEG_INFINITY; 2];
-        let (sn, cs) = rotation.to_radians().sin_cos();
-        for q in faces.iter_mut().flatten().flatten() {
-            *q = [q[0] * cs + q[1] * sn, q[1] * cs - q[0] * sn];
-            for i in 0..2 {
-                min[i] = min[i].min(q[i]);
-                max[i] = max[i].max(q[i]);
-            }
-        }
-        if size[0] > 0 && size[1] > 0 {
-            let scale = ((max[0] - min[0]) / size[0] as f32)
-                .max((max[1] - min[1]) / size[1] as f32)
-                * 1.00001
-                / zoom;
-            if !scale.is_finite() || scale <= 0. {
-                return None;
-            }
-            for q in faces.iter_mut().flatten().flatten() {
-                for i in 0..2 {
-                    q[i] = (q[i] - (max[i] + min[i]) * 0.5) / scale
-                        + size[i] as f32 * (0.5 - [ox, oy][i]);
-                }
-            }
-        }
-        Some(Self { mesh: mi, faces })
+        Some((mi, faces))
     }
 }

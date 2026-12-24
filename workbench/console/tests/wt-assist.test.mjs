@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {inspectSurface} from '../public/wt-surface-check.mjs';
 import {panelImage,inventory,render,similar,width,height} from '../public/wt-assist-core.mjs';
+import {hardSteps,riskField,maskSources} from '../public/wt-audit.mjs';
+import {scanVehicle} from '../public/wt-vehicle-scan.mjs';
+import {previewTransform} from '../public/wt-live-transform.mjs';
 const wasm=await WebAssembly.compile(await readFile(new URL('../public/chromove-dds.wasm',import.meta.url)));
 
 function quad(id,z,mirror=false){
@@ -133,4 +136,95 @@ test('inspection distinguishes small holes from relief and highlights isolated f
   assert.deepEqual(run(),{ink:3000,hidden:0,holes:1,islands:1,cuts:4,structural:0});
   depth[30*w+40]=.05;
   assert.equal(run().holes,0);assert.equal(run().structural,1);
+});
+
+test('registration across two stepped plates uses one projector, masks protect and preview follows bake',()=>{
+  const parts=[quad(0,0),quad(1,.15)];
+  parts.forEach((part,j)=>{
+    part.positions=part.positions.map((v,k)=>k%3?v:v+j);
+    part.uv=part.uv.map((v,k)=>k%2?v:(v+j)/2);
+  });
+  const {draw,engine}=setup(parts);
+  const pattern=new Uint8Array(128*64*4);
+  for(let i=0;i<128*64;i++)pattern.set([i%128*2,Math.floor(i/128)*4,128,255],i*4);
+  panelImage(engine,128,64,pattern);
+  const args={kind:4,point:[point,point+200],selected:[0,1],photo:true};
+  const p=draw(args);
+  assert.equal(p.pixels,8192);
+  assert.ok(Math.abs(p.atlas[63*4]-p.atlas[64*4])<=3);
+  assert.ok(Math.abs(p.atlas[96*4]-p.atlas[32*4]-128)<2);
+  const mid=width*height/2+width/2;
+  const check={rotation:30,zoom:80,offsetX:12,offsetY:-5};
+  const live=p.rgba.slice();
+  previewTransform({...p.drag,art:{width:128,height:64,data:pattern}},live,check);
+  const baked=draw({...args,...check});
+  for(let i=mid-170;i<mid+170;i+=30)for(let j=0;j<3;j++)
+    assert.ok(Math.abs(live[4*i+j]-baked.rgba[4*i+j])<9);
+  assert.throws(()=>draw({...args,point:[point,point+10]}));
+  assert.equal(setup(parts,['part1']).draw({...args,photo:false}).pixels,4096);
+});
+
+test('safety margin flags depth steps, seams and occlusion but not smooth interiors',()=>{
+  const w=64,h=32,n=w*h,ids=new Uint32Array(n).fill(1),depth=new Float32Array(n),behind=new Uint8Array(n);
+  const texels=Uint32Array.from(ids,(_,i)=>i+((i%w>=32)?50:0)+Math.floor(i/w)*64);
+  behind[5*w+5]=1;depth[12*w+55]=.1;
+  const risk=riskField(w,h,{ids,depth,behind,texels},128,3);
+  assert.equal(risk[6*w+7],1);assert.equal(risk[5*w+29],1);
+  assert.equal(risk[10*w+55],1);assert.equal(risk[16*w+16],0);
+  const {draw}=setup([quad(0,0)]);
+  const r=draw({kind:4,point,overlay:3});
+  assert.ok(r.audit.danger>0&&r.audit.danger<r.audit.ink/4);
+});
+
+test('mask scan sees repeated hard stairs but not a smoothed edge or straight cutoff',()=>{
+  const w=32,n=w*w;
+  const steps=soft=>hardSteps(Uint8Array.from({length:n},(_,i)=>{
+    const x=i%w-Math.floor(i/w);
+    return soft&&!x?128:x>=0?255:0;
+  }),w,w).some(Boolean);
+  assert.ok(steps(false));assert.equal(steps(true),false);
+  assert.ok(!hardSteps(new Uint8Array(n).fill(255,n/2),w,w).some(Boolean));
+});
+
+test('vehicle scan walks active and secondary stacks, reports skipped transforms, inspects six views and details',async()=>{
+  const layer={mask:'abc',maskEnabled:true,x:.5,y:.5,scale:1,name:'test'};
+  const jobs=maskSources({source:{material:'body'},paint:{assets:{abc:{width:128,height:64}},
+    layers:[layer,{...layer,visible:false}],textureSets:{gun:{layers:[{...layer,scale:.5}]}}}});
+  const parts=[quad(0,0),quad(1,.1)];
+  parts[0].uv=parts[0].uv.map((v,k)=>k%2?v:v/2);
+  parts[1].uv=parts[1].uv.map((v,k)=>k%2?v:.5+v/2);
+  const regions={targets:()=>[[128,64]],geometry:(_,fn)=>parts.forEach(fn)};
+  const {engine}=setup(parts);
+  const rows=[],gray=Uint8Array.from({length:8192},(_,i)=>i%128<64?255:0);
+  const scan=detail=>scanVehicle(engine,regions,jobs,async()=>gray,r=>rows.push(r),detail);
+  await scan();
+  assert.equal(rows.length,2);assert.ok(rows[0].skip);
+  assert.equal(rows[1].results.length,6);
+  assert.equal(rows[1].results[0].hidden,rows[1].results[0].ink);
+  assert.ok(rows[1].results[0].hidden>0);
+  await scan({slot:'body',index:0,view:0});
+  assert.equal(rows[2].rgba.length,width*height*4);
+  assert.deepEqual(rows[2].results[0],rows[1].results[0]);
+});
+
+test('detail audit refits geometry and keeps unmarked RGB separate from warnings',async()=>{
+  const {engine}=setup([quad(0,0)]);
+  const regions={targets:()=>[[128,64]],geometry:(_,fn)=>fn(quad(0,0))};
+  const gray=new Uint8Array(8192);
+  for(let y=17;y<24;y++)gray.fill(255,y*128+29,y*128+45);
+  const source=new Uint8Array(8192*4);
+  for(let i=0;i<8192;i++)source.set([127,69,83,255],4*i);
+  const jobs=[{slot:'armour',layers:[{name:'art',color:'rgb',asset:'mask'}]}];
+  const run=async focus=>{
+    let saved;
+    await scanVehicle(engine,regions,jobs,async l=>l.channel===-1?source:gray,r=>{saved=r;},
+      {slot:'armour',index:0,view:0,focus});
+    return saved;
+  };
+  const wide=await run(false),close=await run(true);
+  assert.ok(close.zoom>5);
+  assert.ok(close.results[0].ink>wide.results[0].ink*25);
+  const i=(width*height/2+width/2)*4;
+  assert.deepEqual([...close.original.slice(i,i+4)],[127,69,83,255]);
+  assert.notDeepEqual(close.original,close.rgba);
 });

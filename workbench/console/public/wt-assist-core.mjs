@@ -1,3 +1,4 @@
+import {riskField} from './wt-audit.mjs';
 import {inspectSurface} from './wt-surface-check.mjs';
 // Coordinates are wt-assets GLB coordinates (+X forward, +Y up).
 export const width=960,height=600;
@@ -63,15 +64,17 @@ export function panelImage(engine,w,h,pixels){
   check(ptr,'无法分配贴图');
   new Uint8Array(engine.memory.buffer,ptr,pixels.length).set(pixels);
 }
-export function render(engine,{parts,size},{selected,kind,axis,center,band,count,view,shared,front,focus,color,point=null,angle=35,zoom=100,offsetX=0,offsetY=0,rotation=0,aa=true,overlay=0,photo=false,existing=null}){
+export function render(engine,{parts,size},{selected,kind,axis,center,band,count,view,shared,front,focus,color,point=null,angle=35,zoom=100,offsetX=0,offsetY=0,rotation=0,aa=true,overlay=0,photo=false,existing=null,probe=false,crop=null}){
   const ids=new Set(selected);
   check(ids.size&&selected.every(i=>parts[i]?.active),'请选择当前纹理集中的部件');
   check(patterns[kind]&&views[view]&&[-1,0,1,2].includes(axis)&&Number.isInteger(count)&&count>0&&count<=128&&
     Number.isFinite(center)&&center>=0&&center<=100&&Number.isFinite(band)&&band>0&&band<=100&&/^#[0-9a-f]{6}$/i.test(color),'请检查装饰参数');
   const inspect=kind===4||kind===5,chart=inspect&&point!=null;
-  check(!chart||(Number.isInteger(point)&&point>=0&&point<width*height&&[angle,zoom,offsetX,offsetY,rotation].every(Number.isFinite)),'请在模型上选择落点');
+  const points=Array.isArray(point)?point:[point];
+  check(!chart||(points.length&&points.length<=16&&points.every(i=>Number.isInteger(i)&&i>=0&&i<width*height)&&
+    [angle,zoom,offsetX,offsetY,rotation].every(Number.isFinite)),'请在模型上选择 1 至 16 个落点');
   if(kind===5)check(existing?.length===size[0]*size[1],'请选择原始蒙版');
-  const buf=input(engine,parts.length*10+(chart?6:0)),floats=new Float32Array(buf.buffer,buf.byteOffset,buf.length);
+  const buf=input(engine,parts.length*10+(chart?5+points.length:crop?3:0)),floats=new Float32Array(buf.buffer,buf.byteOffset,buf.length);
   buf.fill(0);
   for(const p of parts){
     if(!p)continue;
@@ -82,20 +85,24 @@ export function render(engine,{parts,size},{selected,kind,axis,center,band,count
     floats.set([radius,len,center/100,band/100,kind===3?1:count],i+5);
   }
   if(chart){
-    buf[parts.length*10]=point;
-    floats.set([angle,zoom/100,offsetX/100,offsetY/100,rotation],parts.length*10+1);
+    buf.set(points,parts.length*10);
+    floats.set([angle,zoom/100,offsetX/100,offsetY/100,rotation],parts.length*10+points.length);
   }
-  check(engine.assist_draw(view,chart?4:inspect?0:kind,+shared+2*(front&&kind!==5)+4*focus+8*inspect+16*aa),
-    chart?'未找到连续板面，请点击选中部件的正面或缩小选区':'投影面积过大或模型坐标异常');
+  if(crop)floats.set(crop,parts.length*10);
+  check(engine.assist_draw(view,chart?4:inspect?0:kind,+shared+2*(front&&kind!==5)+4*focus+8*inspect+16*aa+32*probe+(crop?64:0)),
+    chart?'落点重复或没有可投射的连续面，请调整落点或最大折角':'投影面积过大或模型坐标异常');
   const mem=engine.memory.buffer,n=width*height,[w,h]=size;
   const mask=new Uint8Array(mem,engine.assist_output(0),w*h);
   const objects=new Uint32Array(mem,engine.assist_output(1),n);
   const texels=new Uint32Array(mem,engine.assist_output(2),n);
   const shade=new Uint8Array(mem,engine.assist_output(3),n);
+  const depth=new Float32Array(mem,engine.assist_output(6),n),behind=new Uint8Array(mem,engine.assist_output(7),n);
+  if(probe)return {under:new Uint32Array(mem,engine.assist_output(9),n).slice(),ids:objects.slice(),depth:depth.slice(),texels:texels.slice(),behind:behind.slice()};
   const coverage=kind===5?existing:new Uint8Array(mem,engine.assist_output(4),w*h);
   const atlasPtr=chart&&kind===4&&photo?engine.assist_output(5):0;
   if(chart&&photo)check(atlasPtr,'请重新选择图案');
   const atlas=atlasPtr?new Uint8Array(mem,atlasPtr,w*h*4):null;
+  const drag=atlas?{xy:new Float32Array(mem,engine.assist_output(8),n*2).slice(),shade:shade.slice(),valid:new Uint8Array(n)}:null;
   const footprint=inspect?new Uint8Array(n):null;
   const rgba=new Uint8ClampedArray(n*4),rgb=color.slice(1).match(/../g).map(v=>parseInt(v,16));
   let covered=0,pixels=0,overlap=0,mirror=0,protectedPixels=0,blocked=0;
@@ -113,6 +120,7 @@ export function render(engine,{parts,size},{selected,kind,axis,center,band,count
     const b=mask[texels[i]]??0;
     const t=texels[i];
     if(inspect){
+      if(drag&&!(b&(4|32|64)))drag.valid[i]=1;
       const eligible=!chart||(b&128)!==0;
       const alpha=eligible&&(chart||kind===5)?(coverage[t]??0):0;
       footprint[i]=alpha;
@@ -130,9 +138,21 @@ export function render(engine,{parts,size},{selected,kind,axis,center,band,count
     for(let j=0;j<3;j++)rgba[4*i+j]=(ink===rgb?gray[j]+(rgb[j]-gray[j])*coverage[t]/255:ink[j])*light;
     rgba[4*i+3]=255;
   }
-  const audit=inspect?inspectSurface(width,height,objects,new Float32Array(mem,engine.assist_output(6),n),
-    new Uint8Array(mem,engine.assist_output(7),n),footprint,rgba,overlay):null;
+  const audit=inspect?inspectSurface(width,height,objects,depth,behind,footprint,rgba,overlay):null;
+  if(inspect&&overlay===3){
+    const risks=riskField(width,height,{ids:objects,depth,behind,texels},w);
+    let danger=0;
+    for(let i=0;i<n;i++){
+      if(!objects[i])continue;
+      const unsafe=risks[i]||mask[texels[i]]&(4|32|64);
+      if(unsafe&&footprint[i]>=128)danger++;
+      const tint=unsafe?[255,62,90]:[35,204,175],amount=unsafe ? .63 : .18;
+      for(let j=0;j<3;j++)rgba[4*i+j]+=(tint[j]-rgba[4*i+j])*amount;
+      if(drag&&unsafe)drag.valid[i]|=2;
+    }
+    audit.danger=danger;
+  }
   if(kind===5&&chart)audit.panel={covered,eligible:pixels};
   if(kind===5||inspect&&!chart)pixels=0;
-  return {mask,coverage,atlas,audit,rgba,objects:objects.slice(),pixels,overlap,mirror,protectedPixels,blocked};
+  return {mask,coverage,atlas,audit,drag,rgba,objects:objects.slice(),pixels,overlap,mirror,protectedPixels,blocked};
 }

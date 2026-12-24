@@ -1,3 +1,5 @@
+import {vehicleReport} from './wt-report.mjs';
+import {bindTransform} from './wt-live-transform.mjs';
 import {panel,field,element} from './surface-addon.mjs';
 import {textureLayout} from './texture-layout.mjs';
 import {downloadTexture} from './texture-output.mjs';
@@ -29,7 +31,7 @@ export function open(ctx){
   const focus=field(row,'聚焦选中',false,'checkbox');
   const front=field(row,'仅可见面',false,'checkbox');
   const hint=element(main,'p');
-  const overlay=field(row,'检查','遮挡与落差',['原色','遮挡与落差','断口与碎块']);
+  const overlay=field(row,'检查','遮挡与落差',['原色','遮挡与落差','断口与碎块','立绘安全区']);
   const audit=element(main,'p','','assist-audit');
   const picked=element(controls,'strong','部件');
   const group=field(controls,'选区','自定义',['自定义']);
@@ -57,6 +59,7 @@ export function open(ctx){
   const shared=field(controls,'允许一致复用',false,'checkbox');
   shared.title='只有覆盖同一像素的全部表面都命中时才允许。保护区始终避让。';
   const aa=field(controls,'边缘抗锯齿',true,'checkbox');
+  const cross=field(controls,'跨部件连续投射',false,'checkbox');
   const angle=numeric('最大折角 (°)',35,0,89,1);
   const source=field(controls,'图案','','file');
   source.accept='image/png,image/jpeg,image/webp';
@@ -65,6 +68,25 @@ export function open(ctx){
   const offsetX=numeric('水平 (%)',0,-100,100,.1),offsetY=numeric('垂直 (%)',0,-100,100,.1);
   const mask=field(controls,'检查图层','选择蒙版',['选择蒙版']);
   let point=null,photoId=0;
+  let points=[];
+  const multi=()=>kind.selectedIndex===4&&cross.checked;
+  const pickRow=element(main,'div','','assist-row assist-pick');
+  const countPicks=element(pickRow,'span');
+  const undoPick=button(pickRow,'撤回落点',()=>{points.pop();markPicks();});
+  const confirm=button(pickRow,'贴合所选板面',()=>{point=points.slice();update();});
+  function markPicks(){
+    countPicks.textContent='已选 '+points.length+' / 16 个落点';
+    undoPick.disabled=!points.length;confirm.disabled=!points.length||!result;
+    if(!result||point!=null)return;
+    const g=canvas.getContext('2d');
+    g.putImageData(new ImageData(result.rgba,width,height),0,0);
+    g.textAlign='center';g.textBaseline='middle';g.font='bold 15px sans-serif';
+    for(const [index,i] of points.entries()){
+      const x=i%width,y=Math.floor(i/width);
+      g.beginPath();g.arc(x,y,13,0,2*Math.PI);g.fillStyle='#1763ba';g.fill();
+      g.strokeStyle='#badbff';g.stroke();g.fillStyle='#fff';g.fillText(String(index+1),x,y);
+    }
+  }
   const reset=button(row,'返回部件',()=>{point=null;update();});
   const acceptHidden=field(main,'仍在被完全遮挡的板面上写入',false,'checkbox');
   acceptHidden.parentElement.hidden=true;
@@ -145,9 +167,20 @@ export function open(ctx){
     ui.dispose();
   },true);
   const lock=value=>{apply.disabled=download.disabled=value;remember.disabled=value||kind.selectedIndex>=4;};
-  function update(){
+  let live;
+  const resetLive=bindTransform({canvas,signal,get:()=>body.disabled?null:live,params,zoom,rotation,offsetX,offsetY,
+    begin(){
+      // A second gesture can start while the previous high-resolution atlas is baking.
+      seq++;clearTimeout(timer);pending=null;result=null;lock(true);
+      acceptHidden.disabled=true;status.textContent='交互预览 · 松手后按贴图原尺寸重新计算';
+    },
+    commit:()=>update(true)});
+  function update(reuse){
+    resetLive();
+    if(reuse!==true){live=null;canvas.classList.remove('movable');}
     result=null;lock(true);seq++;clearTimeout(timer);pending=null;
-    acceptHidden.checked=false;acceptHidden.parentElement.hidden=true;
+    acceptHidden.checked=false;
+    if(!live)acceptHidden.parentElement.hidden=true;
     picked.textContent='部件　'+selected.size+' / '+available.length;
     matching.disabled=!selected.size;
     for(const [id,box] of boxes)box.checked=selected.has(id);
@@ -155,6 +188,9 @@ export function open(ctx){
     const plate=mode===4,exam=mode===5;
     for(const f of [axis,center,band,aa])f.parentElement.hidden=!mode||mode>=4;
     source.parentElement.hidden=!plate;
+    cross.parentElement.hidden=!plate;
+    pickRow.hidden=!multi()||point!=null;
+    confirm.disabled=true;
     angle.parentElement.hidden=!plate&&!exam;
     reset.hidden=point==null;
     focus.parentElement.hidden=point!=null;
@@ -165,8 +201,11 @@ export function open(ctx){
     color.parentElement.hidden=exam||hasPhoto();
     shared.parentElement.hidden=plate||exam;
     overlay.parentElement.hidden=!plate&&!exam;
-    legend.hidden=plate||exam;audit.hidden=!plate&&!exam;audit.textContent='';
-    hint.textContent=point!=null?'已放大选中板面。调整最大折角可改变延展范围，点击「返回部件」重选。':
+    legend.hidden=plate||exam;audit.hidden=!plate&&!exam;
+    if(!live)audit.textContent='';
+    hint.textContent=point!=null&&hasPhoto()?'拖动移动图案，滚轮缩放，Shift + 滚轮旋转。切换「立绘安全区」查看五官避让范围。':
+      multi()&&point==null?'单击不同板面添加落点，按当前方向连续投射。仅处理当前纹理集，掠射面会跳过。':
+      point!=null?'已放大选中板面。调整最大折角可改变延展范围，点击「返回部件」重选。':
       plate||exam?'单击板面'+(exam?'检查覆盖率':'开始铺设')+'，Ctrl 单选部件，Shift 加减选。按原始姿态估算，透明件按实体处理。':
       '单击选择部件，按住 Shift 加选或移除。按原始模型姿态估算遮挡，透明件按实体处理。';
     apply.textContent=hasPhoto()?'新建贴花层':'新建填充层';
@@ -190,7 +229,7 @@ export function open(ctx){
     rendering=true;worker.postMessage(pending);pending=null;
   }
   function choose(ids,add=false){
-    point=null;
+    point=null;points=[];
     if(!add)selected.clear();
     for(const id of ids){
       if(add&&selected.has(id))selected.delete(id);else selected.add(id);
@@ -207,18 +246,25 @@ export function open(ctx){
     const i=Math.floor((e.clientY-r.top)*height/r.height)*width+Math.floor((e.clientX-r.left)*width/r.width);
     const id=objects[i]-1;
     if(!parts[id]?.active){status.textContent=id<0?'请点击模型':'该处不属于当前纹理集，请先切换纹理集';return;}
-    if(kind.selectedIndex>=4&&!e.shiftKey&&!e.ctrlKey){point=i;update();return;}
+    if(kind.selectedIndex>=4&&!e.shiftKey&&!e.ctrlKey){
+      if(multi()){
+        if(points.length===16||points.includes(i))return;
+        points.push(i);markPicks();return;
+      }
+      point=i;update();return;
+    }
     choose([id],e.shiftKey||(e.ctrlKey&&kind.selectedIndex<4));boxes.get(id).scrollIntoView({block:'nearest'});
   };
   group.onchange=()=>{if(group.selectedIndex)choose(groups[group.selectedIndex]);};
-  kind.onchange=()=>{point=null;center.value=kind.selectedIndex===3?50:85;update();};
+  kind.onchange=()=>{point=null;points=[];center.value=kind.selectedIndex===3?50:85;update();};
   for(const f of [axis,front,shared,overlay,mask,aa])f.onchange=update;
-  for(const f of [view,focus])f.onchange=()=>{point=null;update();};
+  for(const f of [view,focus,cross])f.onchange=()=>{point=null;points=[];update();};
   source.onchange=()=>{photoId++;update();};
   for(const f of [angle,zoom,rotation,offsetX,offsetY])f.oninput=update;
   for(const f of [color,center,band,count])f.oninput=update;
   function init(data){
     const {model}=data;
+    button(headline,'全车质检',()=>ui.run(async()=>{await ui.verify();vehicleReport(ui,model);}));
     parts=data.parts;available=parts.filter(p=>p?.active);
     if(!available.length)throw Error('当前纹理集没有可定位部件');
     resolution.textContent=data.size.join(' × ');
@@ -282,8 +328,11 @@ export function open(ctx){
       try{init(data);}catch(e){status.textContent=e.message;}
       return;
     }
-    result=data;objects=data.objects;
+    result=data;objects=data.objects;live=data.drag?data:null;
+    acceptHidden.disabled=false;acceptHidden.parentElement.hidden=true;
+    canvas.classList.toggle('movable',!!data.drag);
     canvas.getContext('2d').putImageData(new ImageData(data.rgba,width,height),0,0);
+    if(multi()&&point==null)markPicks();
     const n=x=>x.toLocaleString();
     status.textContent='可绘 '+n(data.pixels)+' px　共享 '+n(data.overlap)+'　其中异向 '+n(data.mirror)+
       '　保护 '+n(data.protectedPixels)+(front.checked?'　不可见 '+n(data.blocked):'')+
@@ -291,11 +340,12 @@ export function open(ctx){
     if(data.audit){
       const {ink,hidden,structural,holes,islands,cuts}=data.audit;
       if(kind.selectedIndex===4){
-        if(point==null)status.textContent='在预览中点选要铺设的板面';
+        if(point==null)status.textContent=multi()?'选择板面后点击「贴合所选板面」':'在预览中点选要铺设的板面';
         else if(!data.pixels)status.textContent='没有可写入的像素，请检查图案范围、遮挡、保护区及共享 UV';
       }
       else if(kind.selectedIndex===5)status.textContent='只读检查 · '+mask.selectedOptions[0].textContent;
-      const labels=['按原 UV 回投','红色 遮挡　黄色 落差（透明件按实体估算）','青色 长切边　粉色 空隙　黄色 孤块'];
+      const labels=['按原 UV 回投','红色 遮挡　黄色 落差（透明件按实体估算）','青色 长切边　粉色 空隙　黄色 孤块',
+        '绿色 可用　红色 避让（遮挡、边缘、落差及 UV 风险）'+(ink?'　风险占比 '+(100*data.audit.danger/ink).toFixed(1)+'%':'')];
       const panel=data.audit.panel;
       const coverage=panel?(panel.eligible?'板面覆盖 '+(panel.covered*100/panel.eligible).toFixed(1)+'%　未覆盖 '+n(panel.eligible-panel.covered)+' px（灰度低于 128，原色中标红）':'无可检查的独占 UV')+'\n':'';
       audit.textContent=coverage+labels[overlay.selectedIndex]+'　'+(ink?'遮挡 '+(hidden*100/ink).toFixed(1)+'%　空隙 '+holes+'　孤块 '+islands+'　长边 '+cuts+'　结构附近 '+structural:'当前方向没有可见图案');

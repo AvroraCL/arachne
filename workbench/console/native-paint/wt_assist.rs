@@ -38,6 +38,8 @@ struct Scene {
     coverage: Vec<u8>,
     surface: Vec<f32>,
     behind: Vec<u8>,
+    under: Vec<u32>,
+    chart_xy: Vec<[f32; 2]>,
     triangles: usize,
     vertices: usize,
 }
@@ -217,6 +219,25 @@ impl Scene {
             };
             Some((screen, scale))
         };
+        if flags & 64 != 0 {
+            // Detail audit: reproject geometry instead of stretching the small overview.
+            let (_, scale) = frame(lo, hi)?;
+            let [x, y, zoom] = args.last_chunk::<3>()?.map(f32::from_bits);
+            if !(0.0..=SIDE as f32).contains(&x)
+                || !(0.0..=HEIGHT as f32).contains(&y)
+                || !(1.0..=12.).contains(&zoom)
+                || flags & 32 == 0
+                || kind != 0
+            {
+                return None;
+            }
+            for (i, length) in [SIDE as f32, HEIGHT as f32].into_iter().enumerate() {
+                let center = (hi[i] + lo[i]) * 0.5 + ([x, y][i] - length * 0.5) / scale;
+                let half = length * 0.46 / (scale * zoom);
+                lo[i] = center - half;
+                hi[i] = center + half;
+            }
+        }
         let (pick, mut scale) = frame(lo, hi)?;
         let mut screen = pick;
         let chart = if kind == 4 {
@@ -224,16 +245,17 @@ impl Scene {
             // Retain the original click coordinates when refitting to the picked panel.
             lo.fill(f32::INFINITY);
             hi.fill(f32::NEG_INFINITY);
-            let mesh = &self.meshes[chart.mesh];
-            for (t, face) in mesh.triangles.iter().zip(&chart.faces) {
-                if face.is_none() {
-                    continue;
-                }
-                for k in t {
-                    let p = projection(mesh.vertices[*k as usize], view);
-                    for i in 0..2 {
-                        lo[i] = lo[i].min(p[i]);
-                        hi[i] = hi[i].max(p[i]);
+            for (mesh, faces) in self.meshes.iter().zip(&chart.faces) {
+                for (t, face) in mesh.triangles.iter().zip(faces) {
+                    if face.is_none() {
+                        continue;
+                    }
+                    for k in t {
+                        let p = projection(mesh.vertices[*k as usize], view);
+                        for i in 0..2 {
+                            lo[i] = lo[i].min(p[i]);
+                            hi[i] = hi[i].max(p[i]);
+                        }
                     }
                 }
             }
@@ -247,6 +269,7 @@ impl Scene {
         self.atlas.clear();
         if photo {
             self.atlas.resize(w * h, [0; 4]);
+            self.chart_xy.resize(SIDE * HEIGHT, [0.; 2]);
         }
         self.coverage.resize(w * h, 0);
         self.coverage.fill(0);
@@ -264,8 +287,8 @@ impl Scene {
             for (ti, tri) in m.triangles.iter().enumerate() {
                 let flat = chart
                     .as_ref()
-                    .filter(|c| c.mesh == mi)
-                    .and_then(|c| c.faces[ti]);
+                    .and_then(|c| c.faces[mi].get(ti).copied().flatten());
+                let placed = flat.map(|f| chart.as_ref().unwrap().placed(f));
                 let p = tri.map(|i| m.vertices[i as usize]);
                 let s = p.map(screen);
                 let interp = |t: &[V; 3], j: usize, f: f32, g: f32| {
@@ -284,7 +307,7 @@ impl Scene {
                         }
                         let mut alpha = 0;
                         if selected {
-                            if let Some(coords) = flat {
+                            if let Some(coords) = placed {
                                 if photo {
                                     let rgba = self.source.sample(coords, uv, f, g);
                                     self.atlas[i] = rgba;
@@ -362,6 +385,13 @@ impl Scene {
                     {
                         return;
                     }
+                    if photo {
+                        if let Some([a, b, c]) = flat {
+                            self.chart_xy[i] = std::array::from_fn(|j| {
+                                a[j] + f * (b[j] - a[j]) + g * (c[j] - a[j])
+                            });
+                        }
+                    }
                     self.surface[i] = d;
                     self.shade[i] = shade;
                     self.ids[i] = m.index as u32 + 1;
@@ -380,6 +410,36 @@ impl Scene {
             for i in 0..self.surface.len() {
                 self.behind[i] =
                     (self.surface[i].is_finite() && self.depth[i] - self.surface[i] > 0.005) as u8;
+            }
+        }
+        if flags & 32 != 0 {
+            // A near, front-facing layer behind a latch can belong to the same primitive.
+            // Keep it for the batch mask check, without mistaking the opposite hull for it.
+            let mut near = vec![f32::NEG_INFINITY; SIDE * HEIGHT];
+            self.under.resize(SIDE * HEIGHT, u32::MAX);
+            self.under.fill(u32::MAX);
+            for m in &self.meshes {
+                if m.flags & 1 == 0 || args[m.index * 10] == 0 {
+                    continue;
+                }
+                for tri in &m.triangles {
+                    let s = tri.map(|i| screen(m.vertices[i as usize]));
+                    if edge(s[0], s[1], s[2]) >= 0. {
+                        continue;
+                    }
+                    raster(s, [SIDE, HEIGHT], false, &mut budget, |i, f, g, _| {
+                        let at =
+                            |j: usize| s[0][j] + (s[1][j] - s[0][j]) * f + (s[2][j] - s[0][j]) * g;
+                        let z = at(2);
+                        if z <= near[i] || !(0.005..=0.25).contains(&(self.depth[i] - z)) {
+                            return;
+                        }
+                        near[i] = z;
+                        let texel =
+                            |j, n: usize| ((at(j).rem_euclid(1.) * n as f32) as usize).min(n - 1);
+                        self.under[i] = (texel(3, w) + texel(4, h) * w) as u32;
+                    })?;
+                }
             }
         }
         // A hidden copy vetoes the entire texel, even in shared mode.
@@ -477,6 +537,8 @@ pub extern "C" fn assist_output(index: u32) -> *const u8 {
         5 => s.atlas.as_ptr().cast(),
         6 => s.surface.as_ptr().cast(),
         7 => s.behind.as_ptr(),
+        8 => s.chart_xy.as_ptr().cast(),
+        9 => s.under.as_ptr().cast(),
         _ => s.shade.as_ptr(),
     })
 }

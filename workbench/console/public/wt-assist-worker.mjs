@@ -1,7 +1,19 @@
 import {originalBuffer,originalRegions} from './wt-glb-source.mjs';
 import {inventory,render,panelImage} from './wt-assist-core.mjs';
 
-let scene,engine,latest,project,photoId,maskKey,existing;
+import {scanVehicle} from './wt-vehicle-scan.mjs';
+let scene,engine,latest,project,photoId,maskKey,existing,regions,thumbnail;
+
+async function readMask({asset,channel},size){
+  if(!/^[0-9a-f]{64}$/.test(asset))throw Error('找不到蒙版素材');
+  const response=await fetch('/api/projects/'+project+'/paint/assets/'+asset);
+  if(!response.ok)throw Error('工程蒙版不可用');
+  const image=await decode(await response.blob(),size);
+  if(channel===-1)return image.data;
+  const gray=new Uint8Array(image.width*image.height);
+  for(let i=0;i<gray.length;i++)gray[i]=image.data[4*i+channel];
+  return gray;
+}
 
 async function decode(blob,expected){
   const image=await createImageBitmap(blob,{premultiplyAlpha:'none'});
@@ -20,20 +32,23 @@ async function prepare(data){
     if(photoId!==data.photoId){
       const image=await decode(data.file);
       panelImage(engine,image.width,image.height,image.data);
+      const ratio=Math.min(1,1536/Math.max(image.width,image.height));
+      const src=new OffscreenCanvas(image.width,image.height);
+      src.getContext('2d').putImageData(image,0,0);
+      const thumb=new OffscreenCanvas(Math.max(1,Math.round(image.width*ratio)),Math.max(1,Math.round(image.height*ratio)));
+      const ctx=thumb.getContext('2d');
+      ctx.drawImage(src,0,0,thumb.width,thumb.height);
+      thumbnail=ctx.getImageData(0,0,thumb.width,thumb.height);
       photoId=data.photoId;
     }
     p.photo=true;
   }else if(photoId!=null){
-    engine.assist_image(0,0);photoId=null;
+    engine.assist_image(0,0);photoId=null;thumbnail=null;
   }
   if(p.kind===5){
     if(!/^[0-9a-f]{64}$/.test(data.asset))throw Error('请选择同尺寸、未变换的原始蒙版');
     if(maskKey!==data.asset){
-      const response=await fetch('/api/projects/'+project+'/paint/assets/'+data.asset);
-      if(!response.ok)throw Error('工程蒙版不可用');
-      const image=await decode(await response.blob(),scene.size),gray=new Uint8Array(image.width*image.height);
-      for(let i=0;i<gray.length;i++)gray[i]=image.data[4*i];
-      existing=gray;maskKey=data.asset;
+      existing=await readMask({asset:data.asset,channel:0},scene.size);maskKey=data.asset;
     }
     p.existing=existing;
   }
@@ -51,7 +66,16 @@ function maskCanvas(mask,[w,h],atlas){
 self.onmessage=async({data})=>{
   const {seq,type}=data;
   try{
-    if(type==='load'){
+    if(type==='scan'){
+      if(!regions){
+        const {buffer}=await originalBuffer(data.id,data.model);
+        regions=originalRegions(buffer);project=data.id;
+        const wasm=await fetch('/chromove-dds.wasm');
+        engine=(await WebAssembly.instantiate(await wasm.arrayBuffer())).instance.exports;
+      }
+      await scanVehicle(engine,regions,data.jobs,readMask,row=>postMessage({type,seq,row},row.rgba?[row.rgba.buffer,row.original.buffer]:[]),data.detail);
+      postMessage({type,seq,done:true});
+    }else if(type==='load'){
       const [{buffer,model},wasm]=await Promise.all([originalBuffer(data.id,data.model),fetch('/chromove-dds.wasm')]);
       if(!wasm.ok)throw Error('无法读取战雷计算内核');
       engine=(await WebAssembly.instantiate(await wasm.arrayBuffer())).instance.exports;
@@ -63,7 +87,12 @@ self.onmessage=async({data})=>{
       await prepare(data);
       const {mask,atlas,coverage,...result}=render(engine,scene,data.params);
       if(result.pixels)latest={coverage,atlas,seq};
-      postMessage({type,seq,...result},[result.objects.buffer,result.rgba.buffer]);
+      const buffers=[result.objects.buffer,result.rgba.buffer];
+      if(result.drag){
+        result.drag.art=thumbnail;
+        buffers.push(result.drag.xy.buffer,result.drag.shade.buffer,result.drag.valid.buffer);
+      }
+      postMessage({type,seq,...result},buffers);
     }else if(type==='save'){
       if(!latest||latest.seq!==seq)throw Error('预览已变化，请重新确认');
       const png=await maskCanvas(latest.coverage,scene.size,latest.atlas).convertToBlob();

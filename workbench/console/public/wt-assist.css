@@ -38,4 +38,27 @@
   & footer button:first-child{margin-right:auto}
   & button:disabled{opacity:.48;cursor:default}
   @media(max-width:760px){& fieldset{grid-template-columns:1fr}}
+
+  & canvas.movable{cursor:grab;touch-action:none}
+  & canvas.movable:active{cursor:grabbing}
+  & .assist-pick{margin-top:6px}
+  & .assist-pick span{flex:1}
+  & .wt-report{width:min(1100px,96vw);max-height:93vh;padding:0;background:#282828;border:1px solid #141414;color:#eee;border-radius:7px;box-shadow:0 12px 48px #0009}
+  & .wt-report::backdrop{background:#090a0cc9}
+  & .wt-report header{display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:#333}
+  & .wt-report-main{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;padding:14px}
+  & .wt-report-list{overflow:auto;max-height:60vh;margin-top:10px;scrollbar-width:thin}
+  & .wt-report-list button{display:grid;gap:4px;width:100%;height:auto;text-align:left;justify-content:stretch;margin:0 0 3px;padding:8px 10px;white-space:normal;overflow-wrap:anywhere;background:#343434}
+  & .wt-report-list button:hover{background:#404040}
+  & .wt-report-list button[aria-pressed=true]{background:#335985}
+  & .wt-report-list button[aria-pressed=true] small{color:#dfedff}
+  & .wt-report canvas{cursor:default}
+  & .wt-report .assist-row label{display:flex;align-items:center;gap:6px;white-space:nowrap;flex:none;margin:0}
+  & .wt-report .assist-row select{width:90px}
+  & .wt-report .assist-row{gap:14px}
+  & .wt-report-note{padding:8px 14px;border-top:1px solid #414141;margin:0}
+  @media(max-width:760px){
+    & .wt-report-main{grid-template-columns:minmax(0,1fr)}
+    & .wt-report-list{max-height:20vh}
+  }
 }
