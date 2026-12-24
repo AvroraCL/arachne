@@ -11,7 +11,7 @@ The split variant is the honest default for Arachne output, so the merge refuses
 and reports why instead of welding by position behind the user's back.
 """
 
-from glb_fixture import quad_tris, write_glb
+from glb_fixture import quad_tris, write_glb, write_glb_scene
 
 
 def quad(x, y, z=0.0, size=1.0):
@@ -45,6 +45,53 @@ def write_split(path):
     return path
 
 
+def write_multi(path):
+    """Two separate meshes, like a real Arachne scene export.
+
+    QuadA: two quads in one primitive.
+    QuadB: one quad plus one authored triangle, in two primitives.
+    Polygon indices are per mesh, so a shared cursor across primitives would land
+    QuadB's groups on QuadA's polygons.
+    """
+    positions = quad(0, 0) + quad(1, 0)
+    tris, groups = [], []
+    for index, (a, b, c, d) in enumerate([(0, 1, 2, 3), (4, 5, 6, 7)]):
+        for triangle in quad_tris(a, b, c, d):
+            tris.append(triangle)
+            groups.append(index)
+    first = dict(name="QuadA", primitives=[_primitive(positions, tris, groups, 0)])
+
+    quad_tris_b = quad_tris(0, 1, 2, 3)
+    triangle_b = [(0, 9, 0), (1, 9, 0), (0, 10, 0)]
+    second = dict(name="QuadB", primitives=[
+        _primitive(quad(0, 5), quad_tris_b, [7, 7], 0),
+        _primitive(triangle_b, [(0, 1, 2)], [8], 0),
+    ])
+    write_glb_scene(path, [first, second])
+    return path
+
+
+def write_scene(path, count=4, size=20):
+    """Several meshes, each a dense quad grid: the per-mesh cursor at a size worth measuring."""
+    meshes = []
+    row = size + 1
+    for index in range(count):
+        positions = [(float(x), float(y), float(index)) for y in range(row) for x in range(row)]
+        tris, groups = [], []
+        for y in range(size):
+            for x in range(size):
+                a, b = y * row + x, y * row + x + 1
+                c, d = (y + 1) * row + x + 1, (y + 1) * row + x
+                for triangle in quad_tris(a, b, c, d):
+                    tris.append(triangle)
+                groups.extend([y * size + x] * 2)
+        meshes.append(dict(name="Grid%d" % index,
+                           primitives=[_primitive(positions, tris, groups, 0)]))
+    write_glb_scene(path, meshes)
+    return path
+
+
 if __name__ == "__main__":
     print(write_clean("fixture_clean.glb"))
     print(write_split("fixture_split.glb"))
+    print(write_multi("fixture_multi.glb"))

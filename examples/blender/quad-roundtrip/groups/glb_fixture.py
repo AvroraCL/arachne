@@ -4,7 +4,8 @@ Arachne writes one u16 per triangle into `primitives[i].extras.arachneFaceGroups
 (workbench/console/native-paint/primitive_glb.rs): a quad `a,b,c,d` becomes
 triangles `[a,b,d]` and `[b,c,d]`, both carrying the same group id. This writer
 reproduces exactly that layout so fixtures match the real exporter, including the
-triangulation order.
+triangulation order. `write_glb_scene` also emits several meshes, because Arachne
+splits a scene into one glTF mesh per object and the importer keeps that split.
 """
 
 import json
@@ -26,48 +27,59 @@ def quad_tris(a, b, c, d):
 
 
 def write_glb(path, primitives, name="Fixture"):
-    """primitives: [{positions, uvs, normals?, tris, groups, material}]"""
-    blob, views, accessors, parts = bytearray(), [], [], []
-    for primitive in primitives:
-        positions = primitive["positions"]
-        uvs = primitive.get("uvs") or [(0.0, 0.0)] * len(positions)
-        normals = primitive.get("normals") or [(0.0, 0.0, 1.0)] * len(positions)
-        tris = primitive["tris"]
-        groups = primitive["groups"]
-        attributes = {}
-        for key, values, kind, component, width in (
-            ("POSITION", positions, "VEC3", COMPONENT_FLOAT, 3),
-            ("NORMAL", normals, "VEC3", COMPONENT_FLOAT, 3),
-            ("TEXCOORD_0", uvs, "VEC2", COMPONENT_FLOAT, 2),
-        ):
+    """One mesh, several primitives: the shape Arachne uses per object."""
+    return write_glb_scene(path, [dict(name=name, primitives=primitives)])
+
+
+def write_glb_scene(path, meshes):
+    """meshes: [{name, primitives: [{positions, uvs, normals?, tris, groups, material}]}]"""
+    blob, views, accessors, packed = bytearray(), [], [], []
+    top_material = 0
+    for mesh in meshes:
+        parts = []
+        for primitive in mesh["primitives"]:
+            positions = primitive["positions"]
+            uvs = primitive.get("uvs") or [(0.0, 0.0)] * len(positions)
+            normals = primitive.get("normals") or [(0.0, 0.0, 1.0)] * len(positions)
+            tris = primitive["tris"]
+            groups = primitive["groups"]
+            attributes = {}
+            for key, values, kind, component, width in (
+                ("POSITION", positions, "VEC3", COMPONENT_FLOAT, 3),
+                ("NORMAL", normals, "VEC3", COMPONENT_FLOAT, 3),
+                ("TEXCOORD_0", uvs, "VEC2", COMPONENT_FLOAT, 2),
+            ):
+                offset = len(blob)
+                flat = [float(item) for vector in values for item in vector[:width]]
+                blob += struct.pack("<%df" % len(flat), *flat)
+                blob += b"\x00" * ((4 - len(blob) % 4) % 4)
+                views.append(dict(buffer=0, byteOffset=offset, byteLength=len(blob) - offset,
+                                  target=TARGET_ARRAY))
+                attributes[key] = len(accessors)
+                accessors.append(dict(bufferView=len(views) - 1, componentType=component,
+                                      count=len(values), type=kind))
+            indices = [index for tri in tris for index in tri]
             offset = len(blob)
-            flat = [float(item) for vector in values for item in vector[:width]]
-            blob += struct.pack("<%df" % len(flat), *flat)
+            blob += struct.pack("<%dH" % len(indices), *indices)
             blob += b"\x00" * ((4 - len(blob) % 4) % 4)
             views.append(dict(buffer=0, byteOffset=offset, byteLength=len(blob) - offset,
-                              target=TARGET_ARRAY))
-            attributes[key] = len(accessors)
-            accessors.append(dict(bufferView=len(views) - 1, componentType=component,
-                                  count=len(values), type=kind))
-        indices = [index for tri in tris for index in tri]
-        offset = len(blob)
-        blob += struct.pack("<%dH" % len(indices), *indices)
-        blob += b"\x00" * ((4 - len(blob) % 4) % 4)
-        views.append(dict(buffer=0, byteOffset=offset, byteLength=len(blob) - offset,
-                          target=TARGET_ELEMENT))
-        accessors.append(dict(bufferView=len(views) - 1, componentType=COMPONENT_UINT16,
-                              count=len(indices), type="SCALAR"))
-        parts.append(dict(attributes=attributes, indices=len(accessors) - 1,
-                          material=primitive.get("material", 0),
-                          extras={"arachneFaceGroups": list(groups)}))
+                              target=TARGET_ELEMENT))
+            accessors.append(dict(bufferView=len(views) - 1, componentType=COMPONENT_UINT16,
+                                  count=len(indices), type="SCALAR"))
+            material = primitive.get("material", 0)
+            top_material = max(top_material, material)
+            parts.append(dict(attributes=attributes, indices=len(accessors) - 1,
+                              material=material,
+                              extras={"arachneFaceGroups": list(groups)}))
+        packed.append(dict(name=mesh["name"], primitives=parts))
     document = dict(
         asset={"version": "2.0", "generator": "arachne quad fixture"},
         scene=0,
-        scenes=[{"nodes": [0]}],
-        nodes=[{"mesh": 0}],
-        meshes=[{"name": name, "primitives": parts}],
+        scenes=[{"nodes": list(range(len(packed)))}],
+        nodes=[{"mesh": index, "name": mesh["name"]} for index, mesh in enumerate(packed)],
+        meshes=packed,
         materials=[{"name": "m%d" % i, "pbrMetallicRoughness": {"baseColorFactor": [0.8, 0.8, 0.8, 1]}}
-                   for i in range(max(p.get("material", 0) for p in primitives) + 1)],
+                   for i in range(top_material + 1)],
         buffers=[{"byteLength": len(blob)}],
         bufferViews=views,
         accessors=accessors,
