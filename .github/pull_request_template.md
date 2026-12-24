@@ -1,4 +1,6 @@
 <!--
+可直接在 GitHub 填写纯文字 PR。Camo 前端可选，无需生成 HTML、附图或打包字体。
+Plain-text PRs are welcome. The Camo interface, HTML, screenshots and fonts are optional.
 请保留四节，逐项用实际内容替换提示。中文或英文均可。小改动每节一句即可。
 Keep all four sections. Replace the prompts with facts, links or a justified N/A.
 https://github.com/AvroraCL/arachne/blob/main/docs/pull-requests.zh-CN.md
@@ -27,4 +29,5 @@ https://github.com/AvroraCL/arachne/blob/main/docs/pull-requests.zh-CN.md
 |---|---|---|---|
 | | | | |
 
-<!-- 小改动可把上表改成一行追踪说明。Use one trace line for a small PR. Remove private data and secrets. -->
+<!-- 纯文字可删除上表，逐行写明每条需求对应的改动、检查和结果。小改动一行即可。 -->
+<!-- For plain text, replace the table with a line per requirement, change, check and result. Remove private data and secrets. -->

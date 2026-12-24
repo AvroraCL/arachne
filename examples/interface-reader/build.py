@@ -69,13 +69,14 @@ def page(key, name, path, lookup):
     raw = read(ROOT / path)
     if key == "template":
         body = ('<section class="sheet"><h2 class="section-bar" id="template--body">GitHub PR 模板</h2>'
-                '<p>将下方 Markdown 复制到 PR 正文，用实际内容替换提示。'
+                '<p>可在 GitHub 直接提交纯文字 PR。Camo 前端可选，无需附 HTML、截图或字体。'
+                '保留四节并用实际内容替换提示，表格可以改为逐行说明。'
                 '小改动每节一句即可。<a href="#sample">查看填写示例</a></p>'
                 f'<pre id="tpl">{escape(raw)}</pre></section>')
         return "PR 填写模板", "计划、需求、设计、测试", body, [("h2", "template--body", "空白模板")]
     if key == "sample":
         title = "Arachne 接口规范与 PR 提交要求"
-        scope = "PR 说明样例"
+        scope = "可选的 Camo 前端样例，也可直接提交纯文字 PR"
     else:
         title, meta, raw = raw.split("\n\n", 2)
         title = title.lstrip("# ")

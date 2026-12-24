@@ -8,9 +8,9 @@ Thank you to the artists and designers who put Arachne to the test on real proje
 
 ## 提交改动 / Pull requests
 
-每个 PR 都要说明**计划、需求、设计、测试**。请使用[默认模板](.github/pull_request_template.md)，按 [PR 提交与评审规范](docs/pull-requests.zh-CN.md)把验收条件对应到改动和实测证据。文档或翻译修改每节可写一句。涉及命令、插件、文件格式、事件或错误语义时，请同步核对[接口需求、设计与验证记录](docs/interfaces/README.md)。
+每个 PR 都要说明**计划、需求、设计、测试**。**可以直接提交纯文字 PR，Camo 前端完全可选。** 按[默认模板](.github/pull_request_template.md)的四个标题在 GitHub 正文中填写即可，无需安装工具、生成 HTML 或附带字体和截图。请按 [PR 提交与评审规范](docs/pull-requests.zh-CN.md)把验收条件对应到改动和实测证据。文档或翻译修改每节可写一句。涉及命令、插件、文件格式、事件或错误语义时，请同步核对[接口需求、设计与验证记录](docs/interfaces/README.md)。
 
-Every PR must cover **Plan, Requirements, Design and Tests**. Use the [template](.github/pull_request_template.md) to connect each acceptance criterion to the change and its evidence. One sentence per section is enough for small edits. Explain untested cases and any compatibility or migration impact. Keep the [interface specifications](docs/interfaces/README.md) in sync when behavior changes.
+Every PR must cover **Plan, Requirements, Design and Tests**. **Plain text is welcome. The Camo interface is optional.** Fill in the four sections directly on GitHub. No HTML, fonts, screenshots or extra tools are required to submit a PR. Use the [template](.github/pull_request_template.md) to connect each acceptance criterion to the change and its evidence. One sentence per section is enough for small edits. Explain untested cases and any compatibility or migration impact. Keep the [interface specifications](docs/interfaces/README.md) in sync when behavior changes.
 
 ## 非代码贡献者 / Non-code Contributors
 
