@@ -2,9 +2,16 @@
 
     blender -b --factory-startup --python verify.py -- --out out/verify.json
 
-Fixtures: a closed all-quad torus, Arachne's Mavic example (80 meshes, triangles),
-Arachne's R17 example, and a hand-built defective mesh (non-manifold fin,
-degenerate face). Nothing here needs the workbench or the network.
+Fixtures: a closed all-quad torus, Arachne's Mavic and R17 examples, a hand-built
+defective mesh, and an edit-mode pass. Nothing here needs the workbench or the network.
+
+What each case is allowed to promise:
+
+  session   exact: the same triangles, the same winding, the same corner UVs and the
+            same material per face come back
+  blend     exact: the diagonal record is saved with the file
+  GLB       face count only: glTF has nowhere to put the record, so that level is
+            measured separately and never reported as "restored"
 """
 
 import importlib.util
@@ -12,9 +19,11 @@ import json
 import sys
 from pathlib import Path
 
+import bmesh
 import bpy
 
 HERE = Path(__file__).resolve().parent
+ADDON = None
 
 
 def load_addon():
@@ -30,120 +39,199 @@ def reset():
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
-def mesh_objects():
+def meshes():
     return [o for o in bpy.context.scene.objects if o.type == "MESH"]
 
 
-def triangle_set(mesh):
-    return {tuple(sorted(p.vertices)) for p in mesh.polygons}
+def canonical(loop):
+    """Start a face at its lowest vertex index. Winding survives, the start point does not."""
+    if not loop:
+        return tuple(loop)
+    start = min(range(len(loop)), key=lambda i: loop[i][0] if isinstance(loop[i], tuple) else loop[i])
+    return tuple(loop[start:] + loop[:start])
 
 
-def mix(mesh):
-    counts = {}
-    for p in mesh.polygons:
-        counts[len(p.vertices)] = counts.get(len(p.vertices), 0) + 1
-    return counts
+def directed(mesh):
+    """Vertex order with winding, rotation-normalised: a flip still shows up, a rotate does not."""
+    return sorted(canonical(tuple(p.vertices)) for p in mesh.polygons)
 
 
-def uv_snapshot(mesh):
-    """UV per (triangle, corner vertex). Loop row order changes on merge; corner data must not."""
-    out = {}
-    for layer in mesh.uv_layers:
-        data = {}
-        for polygon in mesh.polygons:
-            key = tuple(sorted(polygon.vertices))
-            data[key] = tuple(sorted(
-                (mesh.loops[li].vertex_index, round(layer.data[li].uv[0], 5), round(layer.data[li].uv[1], 5))
-                for li in polygon.loop_indices))
-        out[layer.name] = data
-    return out
+def corners(mesh):
+    """UV per (face, corner vertex), in loop order: how a texture actually binds."""
+    if not mesh.uv_layers:
+        return []
+    layer = mesh.uv_layers.active
+    rows = []
+    for polygon in mesh.polygons:
+        row = tuple((mesh.loops[li].vertex_index,
+                     round(layer.data[li].uv[0], 5), round(layer.data[li].uv[1], 5))
+                    for li in polygon.loop_indices)
+        rows.append(canonical(row))
+    return sorted(rows)
+
+
+def materials(mesh):
+    return sorted((canonical(tuple(p.vertices)), p.material_index) for p in mesh.polygons)
 
 
 def slots(mesh):
     return [m.name if m else None for m in mesh.materials]
 
 
-def select_all_meshes():
-    bpy.ops.object.select_all(action="DESELECT")
-    for obj in mesh_objects():
-        obj.select_set(True)
-    if mesh_objects():
-        bpy.context.view_layer.objects.active = mesh_objects()[0]
+def snapshot(mesh):
+    return dict(directed=directed(mesh), corners=corners(mesh), materials=materials(mesh),
+                slots=slots(mesh), vertices=len(mesh.vertices), faces=len(mesh.polygons))
+
+
+def quads(mesh):
+    return sum(1 for p in mesh.polygons if len(p.vertices) == 4)
+
+
+def triangulated_torus(major=64, minor=16):
+    bpy.ops.mesh.primitive_torus_add(major_segments=major, minor_segments=minor)
+    obj = bpy.context.object
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.quads_convert_to_tris(quad_method="BEAUTY", ngon_method="BEAUTY")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    return obj
+
+
+def compare(before, after):
+    return dict(directed=after["directed"] == before["directed"],
+                corners=after["corners"] == before["corners"],
+                materials=after["materials"] == before["materials"],
+                vertices=after["vertices"] == before["vertices"])
 
 
 def case_torus(results):
     reset()
-    bpy.ops.mesh.primitive_torus_add(major_segments=64, minor_segments=16)
-    obj = bpy.context.object
+    obj = triangulated_torus()
+    before = snapshot(obj.data)
+    bpy.ops.mesh.arachne_quadify(scope="ACTIVE")
+    merged = quads(obj.data)
+    bpy.ops.mesh.arachne_restore(method="FIXED", scope="ACTIVE", preserve=True)
+    checks = compare(before, snapshot(obj.data))
+    results.append(dict(case="torus", trisBefore=len(before["directed"]), quads=merged,
+                        trisAfter=len(obj.data.polygons), **checks,
+                        pass_=bool(merged == 1024 and all(checks.values()))))
+
+
+def case_edit_mode(results):
+    """The operators have to work in edit mode, not just on committed data."""
+    reset()
+    obj = triangulated_torus(32, 12)
+    before = snapshot(obj.data)
+    bpy.context.view_layer.objects.active = obj
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.mesh.quads_convert_to_tris(quad_method="BEAUTY", ngon_method="BEAUTY")
-    bpy.ops.object.mode_set(mode="OBJECT")
-    original = triangle_set(obj.data)
-    quadify = bpy.ops.mesh.arachne_quadify(scope="ACTIVE")
-    quads = mix(obj.data).get(4, 0)
+    bpy.ops.mesh.arachne_quadify(scope="ACTIVE")
+    import bmesh
+    edit = bmesh.from_edit_mesh(obj.data)
+    merged = sum(1 for face in edit.faces if len(face.verts) == 4)
     bpy.ops.mesh.arachne_restore(method="FIXED", scope="ACTIVE", preserve=True)
-    restored = triangle_set(obj.data)
-    results.append(dict(
-        case="torus", operator=sorted(quadify), trisBefore=len(original), quads=quads,
-        trisAfter=len(restored), recovered=len(original & restored),
-        recoveryRatio=round(len(original & restored) / len(original), 6),
-    ))
+    still_editing = bpy.context.mode == "EDIT_MESH"
+    bpy.ops.object.mode_set(mode="OBJECT")
+    checks = compare(before, snapshot(obj.data))
+    results.append(dict(case="edit_mode", quads=merged, stillEditing=still_editing, **checks,
+                        pass_=bool(merged == 384 and still_editing and all(checks.values()))))
 
 
-def case_glb(path, label, results, expect_min_ratio=0.999):
+def case_authored_quad(results):
+    """A quad that never came from a merge must not read as "diagonal 0 recorded"."""
     reset()
-    bpy.ops.import_scene.gltf(filepath=str(path))
-    meshes = mesh_objects()
-    original = {o.name: triangle_set(o.data) for o in meshes}
-    before_uv = {o.name: uv_snapshot(o.data) for o in meshes}
-    before_slots = {o.name: slots(o.data) for o in meshes}
-    before_tris = sum(len(original[o.name]) for o in meshes)
-    select_all_meshes()
-    applied = bpy.ops.mesh.arachne_quadify(scope="SCENE", angle=12.0)
-    quads = sum(mix(o.data).get(4, 0) for o in meshes)
-    audit = bpy.ops.mesh.arachne_quad_audit(scope="SCENE")
-    report = json.loads(bpy.data.texts["Arachne Roundtrip Audit"].as_string())
-    bpy.ops.mesh.arachne_restore(method="FIXED", scope="SCENE", preserve=True)
-    recovered = sum(len(original[o.name] & triangle_set(o.data)) for o in meshes)
-    after_tris = sum(len(o.data.polygons) for o in meshes)
-    slot_changes = [o.name for o in meshes if slots(o.data) != before_slots[o.name]]
-    uv_changes = [o.name for o in meshes if uv_snapshot(o.data) != before_uv[o.name]]
-    ratio = recovered / before_tris if before_tris else 0
-    results.append(dict(
-        case=label, operator=sorted(applied), meshes=len(meshes), trisBefore=before_tris,
-        quads=quads, trisAfter=after_tris, recovered=recovered,
-        recoveryRatio=round(ratio, 6), slotChanged=len(slot_changes), uvLayerChanged=len(uv_changes),
-        auditTotals=report["totals"], warnings=report["warnings"], audit=sorted(audit),
-        pass_=bool(ratio >= expect_min_ratio and after_tris == before_tris
-                   and not slot_changes and not uv_changes),
-    ))
+    mesh = bpy.data.meshes.new("Authored")
+    verts = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0),
+             (2, 0, 0), (3, 0, 0), (3, 1, 0), (2, 1, 0)]
+    faces = [(0, 1, 2, 3), (4, 5, 6), (4, 6, 7)]
+    mesh.from_pydata(verts, [], faces)
+    obj = bpy.data.objects.new("Authored", mesh)
+    bpy.context.collection.objects.link(obj)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.mesh.arachne_quadify(scope="ACTIVE")
+    merged = quads(obj.data)
+    # Ask the splitter itself: only the merged quad may claim a recorded diagonal.
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    rest, restored = ADDON._split_recorded(bm)
+    kept = sorted(tuple(v.index for v in face.verts) for face in rest if len(face.verts) == 4)
+    bm.free()
+    bpy.ops.mesh.arachne_restore(method="FIXED", scope="ACTIVE", preserve=True)
+    triangles = sum(1 for p in obj.data.polygons if len(p.vertices) == 3)
+    results.append(dict(case="authored_quad", quadsAfterMerge=merged, restoredByRecord=restored,
+                        authoredKept=kept == [(0, 1, 2, 3)], trianglesAfter=triangles,
+                        pass_=bool(merged == 2 and restored == 1 and kept == [(0, 1, 2, 3)]
+                                   and triangles == 4)))
 
 
 def case_save_reload(results):
-    """The diagonal record lives in the .blend, not in the GLB. Prove it survives a save."""
     reset()
-    bpy.ops.mesh.primitive_torus_add(major_segments=32, minor_segments=12)
-    obj = bpy.context.object
-    bpy.ops.object.mode_set(mode="EDIT")
-    bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.mesh.quads_convert_to_tris(quad_method="BEAUTY", ngon_method="BEAUTY")
-    bpy.ops.object.mode_set(mode="OBJECT")
-    original = triangle_set(obj.data)
+    obj = triangulated_torus(32, 12)
+    before = snapshot(obj.data)
     bpy.ops.mesh.arachne_quadify(scope="ACTIVE")
     path = HERE / "out" / "reload.blend"
     path.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(path), check_existing=False)
     bpy.ops.wm.open_mainfile(filepath=str(path))
-    mesh = [o for o in bpy.context.scene.objects if o.type == "MESH"][0]
-    bpy.context.view_layer.objects.active = mesh
-    kept = "arachne_diagonal" in mesh.data.attributes
+    reloaded = meshes()[0]
+    bpy.context.view_layer.objects.active = reloaded
+    attribute = reloaded.data.attributes.get("arachne_diagonal")
+    recorded = sum(1 for item in (attribute.data if attribute else []) if item.value in (0, 1))
     bpy.ops.mesh.arachne_restore(method="FIXED", scope="ACTIVE", preserve=True)
-    restored = triangle_set(mesh.data)
-    results.append(dict(case="save_reload", attributeKept=kept, tris=len(restored),
-                        recovered=len(original & restored),
-                        recoveryRatio=round(len(original & restored) / len(original), 6),
-                        pass_=bool(kept and restored == original)))
+    checks = compare(before, snapshot(reloaded.data))
+    results.append(dict(case="save_reload", recordedQuads=recorded, **checks,
+                        pass_=bool(recorded > 0 and all(checks.values()))))
+
+
+def case_glb(path, label, results, expect_quads):
+    reset()
+    bpy.ops.import_scene.gltf(filepath=str(path))
+    objects = meshes()
+    before = {o.name: snapshot(o.data) for o in objects}
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in objects:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = objects[0]
+    bpy.ops.mesh.arachne_quadify(scope="SCENE", angle=12.0)
+    merged = sum(quads(o.data) for o in objects)
+    bpy.ops.mesh.arachne_restore(method="FIXED", scope="SCENE", preserve=True)
+    after = {o.name: snapshot(o.data) for o in objects}
+    mismatched = {name: compare(before[name], after[name]) for name in before}
+    exact = all(all(flags.values()) for flags in mismatched.values())
+    results.append(dict(
+        case=label, meshes=len(objects), quads=merged,
+        trisBefore=sum(len(before[n]["directed"]) for n in before),
+        trisAfter=sum(len(after[n]["directed"]) for n in after),
+        exact=exact,
+        mismatched={k: v for k, v in mismatched.items() if not all(v.values())},
+        pass_=bool(merged == expect_quads and exact),
+    ))
+
+
+def case_glb_level(path, results):
+    """Second level: after a GLB round trip the record is gone. Say so, with numbers."""
+    reset()
+    bpy.ops.import_scene.gltf(filepath=str(path))
+    obj = meshes()[0]
+    before = snapshot(obj.data)
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    bpy.ops.mesh.arachne_quadify(scope="ACTIVE")
+    glb = HERE / "out" / "roundtrip.glb"
+    glb.parent.mkdir(parents=True, exist_ok=True)
+    bpy.ops.export_scene.gltf(filepath=str(glb), export_format="GLB")
+    reset()
+    bpy.ops.import_scene.gltf(filepath=str(glb))
+    back = meshes()[0]
+    bpy.context.view_layer.objects.active = back
+    back.select_set(True)
+    has_record = back.data.attributes.get("arachne_diagonal") is not None
+    bpy.ops.mesh.arachne_restore(method="FIXED", scope="ACTIVE", preserve=True)
+    after = snapshot(back.data)
+    results.append(dict(case="glb_level", recordSurvived=has_record,
+                        faces=len(after["directed"]), facesBefore=len(before["directed"]),
+                        directedBack=after["directed"] == before["directed"],
+                        pass_=bool(not has_record and len(after["directed"]) == len(before["directed"]))))
 
 
 def case_defects(results):
@@ -162,7 +250,8 @@ def case_defects(results):
     report = json.loads(bpy.data.texts["Arachne Roundtrip Audit"].as_string())
     results.append(dict(case="defects", totals=report["totals"], warnings=report["warnings"],
                         pass_=bool(report["totals"]["weldedNonManifoldEdges"] > 0
-                                   and report["totals"]["degenerateFaces"] > 0)))
+                                   and report["totals"]["degenerateFaces"] > 0
+                                   and report["totals"]["quads"] == 1)))
 
 
 def case_empty(results):
@@ -180,25 +269,27 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", default=str(HERE / "out" / "verify.json"))
     parser.add_argument("--assets", default=str(HERE / "assets"),
-                        help="含 tide-station-r17.glb / mavic-4-pro.glb 的目录；缺失则跳过这两个用例")
+                        help="含 tide-station-r17.glb / mavic-4-pro.glb 的目录")
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     args = parser.parse_args(argv)
-    out = Path(args.out)
     assets = Path(args.assets)
-    load_addon()
+    global ADDON
+    ADDON = load_addon()
     results = []
-    def stage(name):
-        print("CASE", name, flush=True)
-    stage("torus"); case_torus(results)
-    stage("save_reload"); case_save_reload(results)
-    stage("defects"); case_defects(results)
-    stage("empty"); case_empty(results)
-    if (assets / "tide-station-r17.glb").exists():
-        stage("r17")
-        case_glb(assets / "tide-station-r17.glb", "r17", results, 0.99)
-    if (assets / "mavic-4-pro.glb").exists():
-        stage("mavic")
-        case_glb(assets / "mavic-4-pro.glb", "mavic", results, 0.999)
+    case_torus(results)
+    case_edit_mode(results)
+    case_authored_quad(results)
+    case_save_reload(results)
+    case_defects(results)
+    case_empty(results)
+    r17 = assets / "tide-station-r17.glb"
+    mavic = assets / "mavic-4-pro.glb"
+    if r17.exists():
+        case_glb(r17, "r17", results, expect_quads=12)
+        case_glb_level(r17, results)
+    if mavic.exists():
+        case_glb(mavic, "mavic", results, expect_quads=38357)
+    out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(dict(blender=bpy.app.version_string, results=results),
                               ensure_ascii=False, indent=2), encoding="utf8")
