@@ -19,6 +19,8 @@ struct Limits {
     software: bool,
     #[serde(rename = "memoryMiB")]
     memory_mib: Option<u32>,
+    #[serde(rename = "budgetMiB")]
+    budget_mib: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -101,6 +103,9 @@ fn plan(sizes: Vec<[u64; 2]>, limits: Limits) -> Result<Plan, &'static str> {
     // allocation probe and retry at smaller dimensions in the client.
     let budget = match (limits.software, limits.memory_mib) {
         (true, Some(m)) => (m / 16).clamp(384, 1024),
+        (false, _) if limits.budget_mib.unwrap_or(0) > 0 => {
+            limits.budget_mib.unwrap_or_default().clamp(128, 8192)
+        }
         (false, Some(m)) => (m / 12).clamp(512, 2048),
         (true, None) => 512,
         (false, None) => 1280,

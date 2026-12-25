@@ -1,4 +1,4 @@
-import {studio} from './studio-runtime.mjs';
+import {resourceBudget} from './resource-budget.mjs';
 const views=new Map();
 const primaryColors=new Map();
 
@@ -13,8 +13,8 @@ function pendingTexels(){
   }
   return pending;
 }
-function underPressure(){
-  return pendingTexels()>(studio.gpuMiB*1024**2-textureUsage().gpu)*3/16;
+export function underPressure(){
+  return pendingTexels()>(resourceBudget.gpuMiB*1024**2-textureUsage().gpu)*3/16;
 }
 
 let allocationVersion=0;
@@ -28,7 +28,7 @@ export function proxyBudget(){
       for(const map of local)if(map?.image?.data)other-=map.image.data.byteLength*(map.generateMipmaps?4/3:1);
     }
     // Number of RGBA texels we can keep, including their mip chains.
-    return (studio.gpuMiB*1024**2-other)*3/16;
+    return (resourceBudget.gpuMiB*1024**2-other)*3/16;
   }
   function budget(side,current,nativeColor=0,reserve=0){
     const limit=available(current);
@@ -116,7 +116,7 @@ export function monitorTextures(node){
   const memory=row('贴图内存'),video=row('贴图显存'),disk=row('磁盘缓存');
   const title=document.createElement('strong');title.textContent='贴图与预览缓存';panel.append(title);
   const pixels=row('贴图和画布数据',true),ramCache=row('预览缓存（内存）',true),
-    gpuEstimate=row('贴图显存估算',true),files=row('预览缓存（磁盘）',true);
+    gpuEstimate=row('贴图显存估算',true),allowance=row('视口贴图预算',true),files=row('预览缓存（磁盘）',true);
   const colors=document.createElement('div'),note=document.createElement('p');
   colors.className='texture-stats-colors';
   panel.append(colors,note);
@@ -129,6 +129,7 @@ export function monitorTextures(node){
     disk(textureSize(cache?.disk));
     pixels(textureSize(ram));ramCache(textureSize(cache?.ram));
     gpuEstimate(gpu?textureSize(gpu):'暂无数据');files(textureSize(cache?.disk));
+    allowance(textureSize(resourceBudget.gpuMiB*1024**2));
     if(panel.matches(':popover-open')){
       const rows=viewportColorSizes(),key=JSON.stringify(rows);
       if(lastColors!==key){

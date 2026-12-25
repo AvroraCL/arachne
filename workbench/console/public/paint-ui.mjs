@@ -1,6 +1,7 @@
 import {decodeMesh,meshMime} from './mesh-wire.mjs';
 import {mergeTrackReceipt} from './animation-receipt.mjs';
 import {applyStudio,studio} from './studio-runtime.mjs';
+import {refreshResourceDevice} from './resource-budget.mjs';
 import {setupLanguage} from './studio-language.mjs';
 import {installKeymap} from './studio-keymap.mjs';
 import {createCliFollow} from './cli-follow.mjs';
@@ -76,7 +77,11 @@ function syncMenuShortcuts(){
     key.textContent=menuShortcut(preferences.keymap['global.'+names[binding]]??binding);
   }
 }
+void refreshResourceDevice();
 const [desktopSettings,desktopWorkspace]=await Promise.all([connectPaintSettings(window,localStorage),connectDesktopWorkspace(window)]);
+setInterval(()=>{
+  if(!document.hidden&&studio.budgetMode==='percent')void refreshResourceDevice();
+},30000);
 let preferences=desktopSettings?.initial?.preferences||loadPreferences(localStorage);
 applyAppearance(preferences);
 applyStudio(preferences,document.documentElement);
@@ -131,7 +136,7 @@ let layerSelectionGeneration=0,displacedLayer=null;
 function syncBusyControls(){
   libraryUI?.sync();shaderEditor?.sync();historyPanel?.sync();areaSystem?.busyChanged();taskMonitor?.sync();
   for(const form of document.querySelectorAll('form[data-material-properties]'))syncPropertySaving(form);
-  $('open-settings').disabled=busy;
+  $('open-settings').disabled=busy||!$('open-settings').onclick;
   for(const input of $('layers').querySelectorAll('.layer-inline-opacity input[type=range],.layer-inline-blend select'))input.disabled=busy||input.hasAttribute('data-layer-locked');
   $('open-welcome').disabled=busy;
   for(const control of document.querySelectorAll('#welcome-card button,#file-new-options button'))control.disabled=busy;

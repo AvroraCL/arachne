@@ -1,4 +1,5 @@
 import {capacityPanel} from './capacity-panel.mjs';
+import {resolveBudget,onResourceBudgetChange} from './resource-budget.mjs';
 import {categories,studio,penPressure,activity} from './studio-runtime.mjs';
 import {keymapEditor} from './studio-keymap.mjs';
 
@@ -7,7 +8,7 @@ const hints={
   animation:'用于新开动画编辑器。已有关键帧保持原来的插值。',
   editing:'作为新视口的初始选项。已有布局中单独设置的吸附优先。',
   paths:'桌面版在文件对话框中优先使用指定文件夹。网页版的文件位置由浏览器管理。缓存和临时子目录位于工作台数据目录下，重启生效，留空使用默认位置。',
-  preview:'贴图磁盘缓存上限保存后生效，设为 0 可关闭磁盘缓存。内存和线程设置在重启服务后生效。',
+  preview:'预算按需使用。显存按系统允许的额度计算，内存紧张时自动缩减缓存。磁盘缓存独立设置，0 为关闭。烘焙线程修改后需重启服务。',
   plugins:'请在「窗口 → 插件管理」中管理扩展。工具路径仅用于生成本机配置，不自动启动程序。',
   automation:'仅控制通过工作台连接的 UI 操作。独立运行的本机命令行由操作系统管理。操作记录仅保留在本次会话中。',
   language:'英文覆盖设置、主菜单和工作区入口，未翻译的工具保留中文。',
@@ -80,6 +81,10 @@ export function studioSettings(form,changed,recovery){
   hint.textContent='点击按键后输入组合键，Esc 取消。预设替换当前自定义键位，保存后生效。';
   const keys=keymapEditor(get('settings-shortcuts'),changed);
   const field=k=>form.querySelector('[data-setting="'+k+'"]');
+  const updateBudget=budgetReadout(field);
+  onResourceBudgetChange(()=>{
+    if(get('settings-dialog').open&&!get('settings-preview').hidden)updateBudget();
+  });
   const pad=document.createElement('div');pad.className='pressure-test';
   pad.innerHTML='<div></div><span>在这里试笔</span>';get('settings-tablet').append(pad);
   function test(e){
@@ -137,12 +142,53 @@ export function studioSettings(form,changed,recovery){
     }
     profile.selectedIndex=0;changed();
   };
-  return {keys,limits,show(id){
+  return {keys,limits,updateBudget,show(id){
     if(id==='plugins')void import('./extension-center.mjs').then(m=>m.showExtensionCenter());
     if(id==='saving')void showRecovery();
-    if(id==='preview')void storage.refresh();
+    if(id==='preview'){updateBudget();void storage.refresh();}
     if(id==='automation')logs.textContent=activity.join('\n')||'暂无操作记录';
   }};
+}
+
+function budgetReadout(field){
+  const mode=field('budgetMode');
+  const hardware=document.createElement('p');
+  hardware.className='settings-hint budget-device';
+  mode.closest('label').after(hardware);
+  const pairs=[['gpuPercent','gpuMiB'],['tracePercent','traceMiB'],['ramPercent','ramMiB'],['threadPercent','threads']];
+  const rows=pairs.map(([ratio,limit])=>{
+    const input=field(ratio),fixed=field(limit),value=document.createElement('span');
+    value.className='budget-value';
+    input.closest('label').append(value);
+    return {input,fixed,value,limit};
+  });
+  return ()=>{
+    const auto=mode.value==='percent',english=studio.locale==='en';
+    const options={budgetMode:mode.value};
+    for(const {input,fixed} of rows){
+      input.closest('.settings-field').hidden=!auto;
+      fixed.closest('.settings-field').hidden=auto;
+      for(const el of [input,fixed]){
+        const hidden=el===input?!auto:auto;
+        if(hidden&&!el.validity.valid)el.value=studio[el.dataset.setting];
+        el.disabled=hidden;
+        options[el.dataset.setting]=Number(el.value);
+      }
+    }
+    const result=resolveBudget(options),d=result.device;
+    const gpu=result.unified?(english?'Shared graphics':'共享显存'):d.name||'GPU';
+    const pool=result.unified?result.poolMiB:Math.min(result.poolMiB,d.budget||Infinity);
+    hardware.textContent=[
+      pool?gpu+' · '+pool+' MiB':(english?'GPU capacity unknown':'显存未识别')+
+        (auto?(english?' · default limits':' · 使用默认预算'):''),
+      d.ram&&'RAM '+d.ram+' MiB',d.cores&&d.cores+(english?' logical CPUs':' 个逻辑处理器')
+    ].filter(Boolean).join('　');
+    for(const {value,limit,fixed} of rows){
+      value.textContent=limit==='threads'?result.threads+(english?' threads':' 线程'):
+        limit==='traceMiB'&&!result[limit]?(english?'Auto':'自动'):result[limit]+' MiB';
+      if(result[limit]===Number(fixed.max))value.textContent+=english?' max':' 上限';
+    }
+  };
 }
 
 function storagePanel(anchor){

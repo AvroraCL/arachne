@@ -10,6 +10,13 @@ export function createDetailCache({maxBytes=48*1024*1024,maxFrames=8,disk}={}){
   const describe=createPatchHistory();
   const frames=new Map(),pending=new Map();
   let bytes=0;
+  function trim(limit,count){
+    while(frames.size&&(frames.size>count||bytes>limit)){
+      const oldest=frames.keys().next().value;
+      bytes-=frames.get(oldest).length;
+      frames.delete(oldest);
+    }
+  }
   // A viewport owns only its subscription. Stop the compositor when the
   // last viewport leaves, even if it was the first one to start the job.
   function subscribe(key,job,signal){
@@ -41,11 +48,7 @@ export function createDetailCache({maxBytes=48*1024*1024,maxFrames=8,disk}={}){
       if(cached)job.disk=true;
       else if(disk&&!options.patch&&pending.get(key)===job)void disk.save(key,pixels);
       if(pending.get(key)===job&&pixels.length<=maxBytes&&maxFrames>0){
-        while(frames.size>=maxFrames||bytes+pixels.length>maxBytes){
-          const oldest=frames.keys().next().value;
-          bytes-=frames.get(oldest).length;
-          frames.delete(oldest);
-        }
+        trim(maxBytes-pixels.length,maxFrames-1);
         frames.set(key,pixels);
         bytes+=pixels.length;
       }
@@ -124,6 +127,10 @@ export function createDetailCache({maxBytes=48*1024*1024,maxFrames=8,disk}={}){
         options.onDetail({token});
       }
       return lookup(key,config,options,compose);
+    },
+    setLimit(limit){
+      maxBytes=Math.max(0,limit);
+      trim(maxBytes,maxFrames);
     },
     stats(){return {ram:bytes,disk:disk?.bytes||0};},
     clear(){pending.clear();frames.clear();bytes=0;}

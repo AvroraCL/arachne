@@ -6,6 +6,22 @@ import {createDetailCache} from '../paint-detail-cache.mjs';
 import {readDetailPixels,detailProgressText} from '../public/paint-live-view.mjs';
 
 const native={skip:!existsSync(paintToolsPath())&&'build the Rust workbench tools'};
+test('lowering the RAM limit trims old frames immediately and recovers from zero',native,async()=>{
+  const cache=createDetailCache({maxBytes:8});
+  const read=key=>cache.read({key},{},async()=>Buffer.alloc(4));
+  await read('x');
+  const y=await read('y');
+  cache.setLimit(4);
+  assert.equal(cache.stats().ram,4);
+  assert.equal(await read('y'),y);
+  cache.setLimit(0);
+  await read('x');
+  assert.equal(cache.stats().ram,0);
+  cache.setLimit(8);
+  await read('x');
+  assert.equal(cache.stats().ram,4);
+});
+
 test('4K frames recheck files and never reuse changed, aborted or invalid inputs',native,async()=>{
   const cache=createDetailCache(),events=[];
   let renders=0,checks=0;

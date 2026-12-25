@@ -108,7 +108,18 @@ try{
   assert.match(await page.locator('#settings-error').textContent(),/重复/);
   await shortcut.click();await page.keyboard.press('Shift+F8');
   await tab('saving');await field('copies').fill('2');
-  await tab('preview');await field('gpuMiB').fill('512');await field('ramMiB').fill('72');
+  await tab('preview');
+  assert.ok(await field('gpuPercent').isVisible());
+  assert.ok(await field('gpuMiB').isHidden());
+  await field('gpuPercent').fill('27');
+  await save();
+  const policy=(await request('/api/desktop-settings')).settings.preferences.studio;
+  assert.equal(policy.budgetMode,'percent');
+  assert.equal(policy.gpuPercent,27);
+  await open();await tab('preview');
+  assert.equal(await field('gpuPercent').inputValue(),'27');
+  await field('budgetMode').evaluate(el=>{el.value='fixed';el.dispatchEvent(new Event('change'));});
+  await field('gpuMiB').fill('512');await field('ramMiB').fill('72');
   await snap('performance');
   await tab('input');await field('cursorZoom').check();
   await tab('theme');await field('accent').fill('#24668f');
@@ -132,6 +143,8 @@ try{
   assert.equal(await field('gpuMiB').inputValue(),'512');
   assert.equal(await field('cursorZoom').isChecked(),true);
   const profile=await request('/api/desktop-settings');
+  assert.equal(profile.settings.preferences.studio.budgetMode,'fixed');
+  assert.equal(profile.settings.preferences.studio.gpuPercent,27);
   assert.equal(profile.settings.preferences.studio.ramMiB,72);
   assert.equal(profile.settings.preferences.studio.copies,2);
   assert.equal(profile.settings.preferences.studio.cliOutput,'brief');

@@ -20,7 +20,8 @@ import {stageMultipartUpload,stageRawUpload} from './file-upload.mjs';
 import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
 import {installedUpdates} from './update-center.mjs';
 import {savePosterDocument,inspectPaint,runPaintCommands,previewDrawing,withSlotAssets,textureSetDocument,tileBasePreview,placeSourceMark,PAINT,createPaint,initializeTemplate,savePaintCopy,importPaint,importBinaryPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,glassIndexPixels,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageNativeRegionInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,imageSnapshotPath,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb,measurePanels} from './paint.mjs';
-import {livePaint,liveUvGuide,stopLivePaint,tryCoveragePreview,textureCacheStats,applyDiskBudget} from './paint-live.mjs';
+import {resourceDevice} from './resource-device.mjs';
+import {livePaint,liveUvGuide,stopLivePaint,tryCoveragePreview,textureCacheStats,applyPreviewBudget} from './paint-live.mjs';
 import {startMaintenance} from './storage-maintenance.mjs';
 import {assetPreview} from './asset-preview.mjs';
 import {studioInfo,studioPlan} from './studio-plan.mjs';
@@ -132,7 +133,7 @@ function paintRevisionMatches({id,revision},version){
 }
 function sendDesktopProfile(res,action,input){
   const {status=200,...profile}=callProjectStorage(DATA,action,input);
-  if(action==='save-settings'&&!profile.error){syncCapacity();void applyDiskBudget();}
+  if(action==='save-settings'&&!profile.error){syncCapacity();void applyPreviewBudget();}
   if(action.endsWith('-settings'))profile.heapMiB=heapMiB;
   send(res,profile.error&&status===200?400:status,profile);
 }
@@ -575,6 +576,9 @@ const server=http.createServer(async(req,res)=>{
         send(res,200,{saved:true});return;
       }
       send(res,403,{error:'请在本机工作台设置启动图'});return;
+    }
+    if(parts[1]==='resource-device'&&parts.length===2&&req.method==='GET'){
+      send(res,200,await resourceDevice());return;
     }
     if(parts[1]==='desktop-settings'&&parts.length===2){
       if(req.method==='GET'){sendDesktopProfile(res,'load-settings',null);return;}

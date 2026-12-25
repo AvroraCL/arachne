@@ -134,6 +134,7 @@ dependencies = [
  "unicode-normalization",
  "ureq",
  "uuid",
+ "windows",
  "zip",
  "zlib-rs",
 ]

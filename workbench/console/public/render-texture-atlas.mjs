@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {resourceBudget} from './resource-budget.mjs';
 import {FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
 import {capacity,planRenderTextures,renderTextureShader} from './uv-selection-geometry.mjs';
 
@@ -55,6 +56,7 @@ export function useRenderTextureAtlas(engine,renderer,settings,{shared=false,seq
     let maxEdge=gl.getParameter(gl.MAX_TEXTURE_SIZE);
     output.getDrawingBufferSize(size);
     const limits={pack:true,maxLayers,maxTiles,memoryMiB:capacity.memoryMiB,
+      budgetMiB:shared&&!sequence?resourceBudget.traceMiB:0,
       width:settings?.width??size.x,height:settings?.height??size.y,
       software:settings?.device==='cpu'||/swiftshader|llvmpipe|software/i.test(device)};
     try{

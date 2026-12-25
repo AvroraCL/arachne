@@ -59,6 +59,10 @@
 }
 
 .settings-field{display:grid;grid-template-columns:minmax(0,1fr) 26px;align-items:start;gap:8px}
+#settings-form .settings-field[hidden]{display:none}
+#settings-form .settings-field>label:has(.budget-value){grid-template-columns:minmax(110px,1.25fr) minmax(62px,1fr) 118px}
+#settings-form .budget-value{justify-content:flex-end;font-variant-numeric:tabular-nums;color:#b7cae4;white-space:nowrap}
+#settings-form .settings-hint.budget-device{font-variant-numeric:tabular-nums;color:#bbb}
 .settings-field>.settings-reset-field{background:transparent;color:#aaa;padding:0;min-width:24px;min-height:24px;opacity:0}
 .settings-field:hover>.settings-reset-field,.settings-field:focus-within>.settings-reset-field{opacity:1}
 .settings-search{position:relative;padding:8px 14px;border-bottom:1px solid #ffffff12}

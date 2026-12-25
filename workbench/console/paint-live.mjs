@@ -3,6 +3,7 @@ import {inflate} from 'node:zlib';
 import {spawn} from 'node:child_process';
 import {ROOT,DATA} from './store.mjs';
 import {readMachinePolicy,managedDirectory} from './studio-storage.mjs';
+import {previewBudget} from './resource-device.mjs';
 import {textureDisk} from './texture-disk-cache.mjs';
 import {livePaintDetail,stopLivePaintDetails} from './paint-live-detail.mjs';
 import {createDetailCache} from './paint-detail-cache.mjs';
@@ -12,13 +13,25 @@ import {paintToolsExecutable} from './paint-tools.mjs';
 import {livePreviewRoute} from './project-transaction.mjs';
 
 const expandWindow=promisify(inflate);
-const policy=readMachinePolicy(DATA);
-if(policy.threads)process.env.ARACHNE_BAKE_THREADS=String(policy.threads);
-const disk=textureDisk(managedDirectory(DATA,policy.cache,'preview'),(policy.diskMiB??1024)*1024**2,DATA);
-export function applyDiskBudget(){
-  return disk.setLimit((readMachinePolicy(DATA).diskMiB??1024)*1024**2);
+let policy=readMachinePolicy(DATA);
+const initialBudget=previewBudget(policy);
+if(initialBudget.threads){
+  const external=Number(process.env.ARACHNE_BAKE_THREADS);
+  if(!(external>0&&external<=initialBudget.threads))process.env.ARACHNE_BAKE_THREADS=String(initialBudget.threads);
 }
-const detailCache=createDetailCache({disk,maxBytes:(policy.ramMiB??48)*1024**2});
+const disk=textureDisk(managedDirectory(DATA,policy.cache,'preview'),(policy.diskMiB??1024)*1024**2,DATA);
+function updateMemoryLimit(){
+  detailCache.setLimit(previewBudget(policy).ramMiB*1024**2);
+}
+export function applyPreviewBudget(){
+  policy=readMachinePolicy(DATA);
+  updateMemoryLimit();
+  return disk.setLimit((policy.diskMiB??1024)*1024**2);
+}
+const detailCache=createDetailCache({disk,maxBytes:initialBudget.ramMiB*1024**2});
+setInterval(()=>{
+  if(policy.budgetMode!=='fixed')updateMemoryLimit();
+},10000).unref();
 export async function textureCacheStats(clear=false){
   if(clear){detailCache.clear();await disk.clear();}
   return detailCache.stats();

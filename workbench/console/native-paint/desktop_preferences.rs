@@ -40,6 +40,8 @@ type Result<T> = std::result::Result<T, String>;
 
 #[path = "studio_preferences.rs"]
 mod studio_preferences;
+#[path = "resource_budget.rs"]
+mod resource_budget;
 
 const SHORTCUTS: &str = include_str!("shortcut-groups.json");
 #[derive(serde::Deserialize)]
@@ -314,6 +316,7 @@ fn layout(raw: &Value) -> Result<Value> {
 
 pub(crate) fn normalize(operation: &str, value: &Value) -> Result<Value> {
     match operation {
+        "resource-budget" => Ok(resource_budget::resolve(value)),
         "studio-options" => Ok(studio_preferences::catalog().clone()),
         "studio-key-conflicts" => studio_preferences::key_conflicts(value),
         "studio-keys" => Ok(studio_preferences::commands().clone()),

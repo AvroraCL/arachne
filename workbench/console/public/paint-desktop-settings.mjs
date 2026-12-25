@@ -2,7 +2,8 @@ import {applyCapacity} from './uv-selection-geometry.mjs';
 import {capacityFields} from './studio-runtime.mjs';
 import {loadPreferences,normalizeSettingsBundle,preferenceDefaults,preferenceKey,saveSettingsBundle} from './paint-preferences.mjs';
 
-const machineKeys=['diskMiB','ramMiB','cache','temp','copies','historyMiB','threads','cliOutput',...capacityFields.map(f=>f.id)];
+const machineKeys=['diskMiB','ramMiB','cache','temp','copies','historyMiB','threads','cliOutput',
+  'budgetMode','ramPercent','threadPercent','gpuPercent','tracePercent','gpuMiB','traceMiB',...capacityFields.map(f=>f.id)];
 function mergePolicy(local,shared){
   const studio={...preferenceDefaults.studio,...local.studio};
   for(const key of machineKeys)studio[key]=shared.studio?.[key]??preferenceDefaults.studio[key];
@@ -37,6 +38,16 @@ export async function connectPaintSettings(window,storage){
       return bundle(clean);
     }
     const prefs=desktop?{...saved}:mergePolicy(local,saved);
+    // Until the first save, keep a pre-percentage browser's custom GPU value.
+    if(!desktop&&local.studio.gpuMiB!==preferenceDefaults.studio.gpuMiB){
+      try{
+        const old=JSON.parse(storage.getItem(preferenceKey))?.studio;
+        if(old&&!old.budgetMode){
+          prefs.studio.gpuMiB=local.studio.gpuMiB;
+          prefs.studio.budgetMode='fixed';
+        }
+      }catch{}
+    }
     prefs.autoSave=saved.autoSave??local.autoSave;
     return bundle(prefs);
   }

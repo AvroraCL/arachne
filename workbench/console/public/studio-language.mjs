@@ -41,7 +41,7 @@ const dictionary=new Map(Object.entries({
   '开启后，二维画布按文档尺寸更新。材质预览在停笔后按所设时间更新 4K 贴图。':'Use the full canvas size and refine textures after the selected delay.',
   '用于新开动画编辑器。已有关键帧保持原来的插值。':'New animation editors use these defaults. Existing keys are preserved.',
   '作为新视口的初始选项。已有布局中单独设置的吸附优先。':'Saved per-viewport snapping takes priority over these defaults.',
-  '贴图磁盘缓存上限保存后生效，设为 0 可关闭磁盘缓存。内存和线程设置在重启服务后生效。':'Disk limits apply on save. Set to 0 to disable disk caching. Restart for memory and thread changes.',
+  '预算按需使用。显存按系统允许的额度计算，内存紧张时自动缩减缓存。磁盘缓存独立设置，0 为关闭。烘焙线程修改后需重启服务。':'Allocated on demand. GPU percentages use the system allowance. Low memory reduces cache retention. Disk cache is separate (0 disables it). Restart for bake thread changes.',
   '桌面版在文件对话框中优先使用指定文件夹。网页版的文件位置由浏览器管理。缓存和临时子目录位于工作台数据目录下，重启生效，留空使用默认位置。':'Desktop file dialogs use preferred folders where supported. Browser paths are managed by your browser. Cache and temporary subfolders are relative to local data. Restart to apply.',
   '仅控制通过工作台连接的 UI 操作。独立运行的本机命令行由操作系统管理。操作记录仅保留在本次会话中。':'Controls UI connections. Local CLI processes remain under system control. Activity is session-only.',
   '请在「窗口 → 插件管理」中管理扩展。工具路径仅用于生成本机配置，不自动启动程序。':'Manage extensions in Window → Plugin Manager. Tool paths are copied as configuration only.',

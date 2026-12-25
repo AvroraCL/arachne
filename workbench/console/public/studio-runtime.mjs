@@ -1,5 +1,6 @@
 // Preferences are local defaults. They never mutate a loaded project.
 import {normalizeDesktopPreferences as schema} from './uv-selection-geometry.mjs';
+import {applyResourceBudget} from './resource-budget.mjs';
 
 export const categories=schema('studio-options',{});
 export const keyCommands=schema('studio-keys',{});
@@ -21,6 +22,7 @@ export function penPressure(value,options=studio){
 export function applyStudio(p,root){
   const previous={...studio};
   Object.assign(studio,p.studio);
+  applyResourceBudget(studio);
   activity.splice(studio.logCount);
   if(!root?.style)return;
   const s=root.style;

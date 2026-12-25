@@ -48,7 +48,13 @@
 
   ]},
   {"id":"preview","zh":"系统与性能","en":"System","fields":[
+    {"id":"budgetMode","zh":"资源预算","en":"Resource budgets","value":"percent","choices":[["percent","按设备比例","Device percentages"],["fixed","固定数值","Fixed limits"]]},
+    {"id":"gpuPercent","zh":"视口贴图 (%)","en":"Viewport textures (%)","value":30,"range":[1,50]},
+    {"id":"tracePercent","zh":"视口路径追踪 (%)","en":"Viewport path tracing (%)","value":20,"range":[1,30]},
+    {"id":"ramPercent","zh":"预览内存缓存 (%)","en":"Preview RAM (%)","value":15,"range":[1,40]},
+    {"id":"threadPercent","zh":"烘焙线程 (%)","en":"Bake threads (%)","value":75,"range":[1,100]},
     {"id":"gpuMiB","zh":"贴图显存预算(MiB)","en":"GPU texture budget (MiB)","value":256,"range":[32,8192]},
+    {"id":"traceMiB","zh":"视口路径追踪 (MiB，0 自动)","en":"Viewport path tracing (MiB, 0 auto)","value":0,"range":[0,8192]},
     {"id":"ramMiB","zh":"预览内存缓存(MiB)","en":"Preview memory (MiB)","value":48,"range":[0,4096]},
     {"id":"diskMiB","zh":"贴图磁盘缓存(MiB)","en":"Disk cache (MiB)","value":1024,"range":[0,65536]},
     {"id":"device","zh":"默认出图设备","en":"Render device","value":"auto","choices":[["auto","自动","Automatic"],["cpu","软件渲染","CPU"]]},

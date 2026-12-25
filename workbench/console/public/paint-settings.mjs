@@ -61,6 +61,7 @@ export function setupPaintSettings({snapshot,apply,canOpen,save=raw=>saveSetting
     };
   }
   function updateReadouts(){
+    custom.updateBudget();
     custom.limits.update(baseline?.preferences?.studio);
     for(const control of controls){
       const output=control.parentElement.querySelector('output');
@@ -186,6 +187,7 @@ export function setupPaintSettings({snapshot,apply,canOpen,save=raw=>saveSetting
     name.tabIndex=-1;
   }
   const synonyms={device:'渲染设备 CPU render',gpuMiB:'VRAM 贴图显存',copies:'崩溃恢复 草稿 备份',template:'默认工程',pressure:'数位板 笔压',historyLimit:'撤销 重做 undo history',enabled:'草稿 恢复 自动保存 autosave',minutes:'定时 分钟 自动保存',
+    gpuPercent:'VRAM 贴图显存',tracePercent:'VRAM 路径追踪显存',threadPercent:'CPU 线程',ramPercent:'RAM 内存',
     autoDetail:'4K 高清 预览',detailDelay:'停笔 延迟 4K',laptopViews:'数字键 视角 笔记本',invertZoom:'鼠标 滚轮'};
   const entries=[...controls.map(el=>({el,title:el.getAttribute('aria-label')||el.labels[0].textContent.trim(),
     aliases:synonyms[el.dataset.setting]||''})),...custom.keys.rows,...shortcuts.filter(el=>!custom.keys.rows.some(row=>row.title===el.textContent)).map(el=>({el,title:el.textContent,aliases:el.nextElementSibling.textContent}))];
@@ -214,7 +216,7 @@ export function setupPaintSettings({snapshot,apply,canOpen,save=raw=>saveSetting
   search.oninput=()=>{
     const terms=searchTerms(search.value);
     if(!terms.length){clearSearch();return;}
-    const matches=filterSearch(entries,terms,entry=>[entry.title,entry.title==='重命名'?'改名':'',entry.aliases,entry.el.dataset.key||'',entry.el.dataset.key?menuShortcut(entry.el.dataset.key):'',
+    const matches=filterSearch(entries.filter(entry=>!entry.el.closest('.settings-field[hidden]')),terms,entry=>[entry.title,entry.title==='重命名'?'改名':'',entry.aliases,entry.el.dataset.key||'',entry.el.dataset.key?menuShortcut(entry.el.dataset.key):'',
       entry.el.closest('section').querySelector('h2').textContent].join(' '));
     picker.setItems(matches.map(entry=>({value:String(entries.indexOf(entry)),content:[document.createTextNode(entry.title+'　'+(entry.el.matches('dt')?entry.aliases:entry.el.closest('section').querySelector('h2').textContent))]})),'没有匹配的设置');
   };

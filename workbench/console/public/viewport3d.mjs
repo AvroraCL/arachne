@@ -1,6 +1,7 @@
 import {checkRenderedFrame} from './render-validation.mjs';
 import {decalChart} from './chromove-decal-chart.mjs';
-import {proxyBudget} from './texture-resources.mjs';
+import {proxyBudget,underPressure} from './texture-resources.mjs';
+import {bindResourceRenderer,onResourceBudgetChange} from './resource-budget.mjs';
 import {materialPager} from './texture-pager.mjs';
 import {slotColorShape,slotCoverage,nextSlotDetail,readSlotDetail,flatSlotInfo,
   shareSlotDetails,slotGroups,detachSlotMaps,slotColorReserve,slotColorRecovery,shrinkSlotProxies} from './viewport-slot-detail.mjs';
@@ -622,7 +623,9 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     drawResizedFrame();
   }
   function bindControls(target=center){controls?.dispose();controls=new OrbitControls(camera,renderer.domElement);configureNavigation(controls);controls.enableRotate=!orbitLocked;controls.dampingFactor=.08;controls.target.copy(target);controls.minDistance=radius*.05;controls.maxDistance=radius*40;controls.addEventListener('change',()=>{if(!applyingShot)scheduleFrame(false);});controls.addEventListener('start',()=>navigation.start());controls.addEventListener('end',()=>navigation.end());controls.addEventListener('start',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:true}})));controls.addEventListener('end',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:false}})));controls.update();}
-  function init(){if(renderer)return;renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});colorWatcher=watchViewportColor(renderer,displayColorPreference,space=>{
+  function init(){if(renderer)return;renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+    bindResourceRenderer(renderer);
+    colorWatcher=watchViewportColor(renderer,displayColorPreference,space=>{
       host.dataset.displayColorSpace=space;
       host.dispatchEvent(new Event('viewport-display-color'));
       scheduleFrame(false);
@@ -873,6 +876,11 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   }
   const slotTextures=new Map();
   const budget=proxyBudget();
+  const stopBudgetWatch=onResourceBudgetChange((now,previous)=>{
+    if(!active||!model||sequenceActive||animationPaint)return;
+    if(now.gpuMiB!==previous.gpuMiB)rebalanceSlots(underPressure,now.gpuMiB>previous.gpuMiB);
+    if(pathTracer?.enabled()&&now.traceMiB!==previous.traceMiB)setRenderPreview(renderOptions,true);
+  });
   function nativeColorAllowed(side,layout,draft){
     return !draft&&!layout.tiles.length&&side<=Math.min(4096,layout.size,renderer.capabilities.maxTextureSize);
   }
@@ -2070,6 +2078,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       if(disposed)return;
       pager.dispose();reportMaterialFrame('');
       disposed=true;sequence++;textureSequence++;active=false;
+      stopBudgetWatch();
       if(frame!==null)viewportClock.cancel(frame);
       clearTimeout(bufferResize);resizeObserver?.disconnect();stopWatchingScale?.();
       colorWatcher?.dispose();controls?.dispose();tools3D?.dispose();

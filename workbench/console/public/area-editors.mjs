@@ -29,6 +29,7 @@ import {renderChannel} from './paint-live-raster.mjs';
 import {headerControls,libraryBrowseControls,chromeButton,chromeMenu,areaIcons,createContextActions,setShortcutHints} from './area-chrome.mjs';
 import {projectionIsCurrent} from './paint-surface-state.mjs';
 import {studio as studioSettings} from './studio-runtime.mjs';
+import {resourceBudget} from './resource-budget.mjs';
 import {createViewport} from './viewport3d.mjs';
 import {workspaceViewportCache} from './viewport-model-loader.mjs';
 import {modelPivotLabels} from './paint-model-transform.mjs';
@@ -2205,7 +2206,7 @@ export function registerAreaEditors(registry,bridge){
       canPark(returning){
         return shown&&!disposed&&['view','object'].includes(mode)&&display.mode!=='path-traced'&&
           !navigating&&!cameraFrame&&!bridge.materialStrokes.size&&!frame?.request.operation&&
-          view.dataset.state==='ready'&&viewport.canRetain()&&textureUsage().gpu<=studioSettings.gpuMiB*1024**2*(returning?1:.5);
+          view.dataset.state==='ready'&&viewport.canRetain()&&textureUsage().gpu<=resourceBudget.gpuMiB*1024**2*(returning?1:.5);
       },
       park(){
         parked=true;stageHovered=false;

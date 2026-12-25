@@ -20,6 +20,7 @@ mod owned_worker;
 mod release_supervisor;
 mod release_zip;
 mod render_inputs;
+mod resource_device;
 #[cfg(target_os = "macos")]
 mod metalfx;
 mod service_lock;
@@ -69,6 +70,10 @@ fn main() -> ExitCode {
         });
     }
     let result = match args.as_slice() {
+        [command] if command == "resource-device" => {
+            println!("{}", resource_device::report());
+            Ok(())
+        }
         [command] if command == "model-surface" => mesh_surface::run(),
         [command] if command == "mesh-cut" => mesh_cut::run(),
         #[cfg(feature = "mmd")]

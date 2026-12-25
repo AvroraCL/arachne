@@ -94,6 +94,12 @@ pub(super) fn validate(p: &mut Value) -> Result<(), String> {
     if input.keys().any(|k| !values.contains_key(k)) {
         return Err("未知偏好设置".into());
     }
+    // An old profile with a deliberate fixed limit must not silently switch modes.
+    if !input.contains_key("budgetMode")
+        && (values["gpuMiB"] != 256 || values["ramMiB"] != 48 || values["threads"] != 0)
+    {
+        values.insert("budgetMode".into(), Value::from("fixed"));
+    }
     p["studio"] = Value::Object(values);
     let conflicts = key_conflicts(p)?;
     if let Some(first) = conflicts.as_array().and_then(|list| list.first()) {
