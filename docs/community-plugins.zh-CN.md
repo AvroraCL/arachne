@@ -109,7 +109,8 @@ async function run(api) {
 | 想解决的问题 | 调用方式 | 回执中要检查的字段 |
 |---|---|---|
 | 有哪些已安装或候选插件 | `plugin list`、`plugin list --available --query LoopTools` | `id`、`enabled`、`executable`、`ui_only`、`requires_download` |
-| 读取机器接口 | `plugin schema`、`plugin capabilities` | `protocol`、`catalog_id`、`commands`、`input_schema` |
+| 查询动作和任务回执定义 | `plugin schema` | `protocol`、`actions`、`receipt`。例如 `actions.run` 列出执行所用字段 |
+| 查当前宿主和插件能力 | `plugin capabilities` | `host.capabilities`、`catalog_id`，各命令的参数定义在 `plugins[].commands[].input_schema` |
 | 传哪些参数 | `plugin describe <ID 或命令>`、`plugin context --project <工程 ID>` | 命令定义、工程修订、材质槽与静态网格摘要 |
 | 核对入口源码 | `plugin source <ID> --if-hash <摘要> --offset 0 --limit 4096` | `source`、`file`、`next_offset`，UTF-8 字节分页 |
 | 预检和执行 | `plugin plan <命令> --input input.json`、`plugin run --plan <计划> --key <执行键> --wait` | `plan_id`、`expires_at`、`job_id`、`terminal` |
@@ -120,6 +121,8 @@ async function run(api) {
 执行键应标识一次业务请求。计划有效期 15 分钟，绑定插件、输入和必要的修订。在实际执行前重新检查。相同键配同一签名返回原回执，输入不同则返回 `key_conflict`。`--wait --timeout 60` 只限制前台等待时间，超时后应先查任务。服务重启时重检发布中的结果，其他中断任务可见 `interrupted`，不会自动重放写入。
 
 `passed` 表示当前这次调用的结果。判断交付成功还要看 `terminal`、`status` 与 `verified`。没有文件的命令可返回 `verified: null`。对有既定基准的交付，向 `plugin plan` 提供 `--expected hashes.json`，内容是相对文件名到 SHA-256 的映射。`verification_failed` 需要查看差异，即使已有输出文件。默认校验只证明文件与回执一致，模型尺寸、材质效果或业务含义需要独立检查。
+
+HTTP 请求格式、动作字段和任务状态见[接口设计说明](interfaces/design.zh-CN.md#310-if-09-插件发现预检与任务)。变更协议时请同步更新[接口需求和检验用例](interfaces/README.md)。
 
 ## 模型上下文
 
@@ -151,7 +154,7 @@ $delivery = (New-Item -ItemType Directory -Force (Join-Path $data 'delivery')).F
 & .\Arachne-MCP.cmd --agent-id studio --output-dir $delivery
 ```
 
-这是 stdio 服务，正常情况下会等待客户端发起协议握手。为每个客户端设置独立的 `--agent-id`。未设置 `--output-dir` 时仅输出工作台回执，设置后才可用 `save_as` 将已核验的单个文件交付到指定目录。参数只接受文件名，目标已存在时不会覆盖不同内容。
+这是 stdio 服务，正常情况下会等待客户端发起协议握手。为每个客户端设置独立的 `--agent-id`。若要在 CLI 和 MCP 之间复用执行键，请以英文字母、数字或下划线开头，例如 `export_42.1`。未设置 `--output-dir` 时仅输出工作台回执，设置后才可用 `save_as` 将已核验的单个文件交付到指定目录。参数只接受文件名，目标已存在时不会覆盖不同内容。
 
 | 默认工具 | 作用 |
 |---|---|
