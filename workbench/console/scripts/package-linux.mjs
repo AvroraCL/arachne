@@ -120,7 +120,7 @@ try{
     await fs.rename(gui,electronBin);
     await copy(path.join(linux,'portable-launcher.sh'),gui);
     await copy(path.join(linux,'portable-browser.mjs'),path.join(app,'portable-browser.mjs'));
-    for(const name of ['com.arachne.Workbench.desktop','com.arachne.Workbench.xml'])
+    for(const name of ['com.arachne.Workbench.desktop','com.arachne.Workbench.xml','desktop-entry-paths.sh'])
       await copy(path.join(linux,name),path.join(resources,'linux',name));
     for(const name of ['install-desktop-entry.sh','uninstall-desktop-entry.sh']){
       const dst=path.join(bundle,name);

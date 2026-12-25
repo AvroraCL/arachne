@@ -23,7 +23,10 @@ To remove those files later (also without touching default associations):
   ./uninstall-desktop-entry.sh
 
 If you move the extracted folder, re-run ./install-desktop-entry.sh so the
-launcher path in the .desktop file is updated.
+launcher path in the .desktop file is updated. The installer keeps a record
+of the three installed files in the XDG data directory. Both scripts stop if
+they find unrelated files with the same names or local edits. Back up those
+files and resolve the conflict before retrying.
 
 System requirements & runtime libraries
 ---------------------------------------
