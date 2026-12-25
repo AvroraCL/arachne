@@ -1,8 +1,9 @@
 import {placement} from './wt-audit.mjs';
 import {inspectSurface} from './wt-surface-check.mjs';
+import {densityMap,reviewDDS} from './wt-quality.mjs';
 // Coordinates are wt-assets GLB coordinates (+X forward, +Y up).
 export const width=960,height=600;
-export const patterns=['部件蒙版','轮圈','环形刻度','轴向色带','板面贴合','检查已有蒙版'];
+export const patterns=['部件蒙版','轮圈','环形刻度','轴向色带','板面贴合','检查已有蒙版','成品 DDS 复核'];
 export const views=['右侧','左侧','正面','背面','顶部','底部'];
 const check=(ok,message)=>{if(!ok)throw Error(message);};
 function input(engine,length){
@@ -64,7 +65,15 @@ export function panelImage(engine,w,h,pixels){
   check(ptr,'无法分配贴图');
   new Uint8Array(engine.memory.buffer,ptr,pixels.length).set(pixels);
 }
-export function render(engine,{parts,size},{selected,kind,axis,center,band,count,view,shared,front,focus,color,point=null,angle=35,zoom=100,offsetX=0,offsetY=0,rotation=0,aa=true,overlay=0,photo=false,existing=null,probe=false,crop=null}){
+export function render(engine,{parts,size},{selected,kind,axis,center,band,count,view,shared,front,focus,color,point=null,angle=35,zoom=100,offsetX=0,offsetY=0,rotation=0,aa=true,overlay=0,photo=false,existing=null,probe=false,crop=null,guard=false,lineMm=5,dds=null,marked=true}){
+  if(kind===6){
+    check(dds?.marks?.length===size[0]*size[1]&&dds?.rgba?.length===4*size[0]*size[1],'请选择成品颜色 DDS');
+    // Reuse the projection buffers in place. No depth or UV arrays leave this worker.
+    kind=4;probe=true;front=shared=guard=false;point=null;
+  }else{
+    dds=null;
+  }
+  check(Number.isFinite(lineMm)&&lineMm>=.1&&lineMm<=1000,'线宽应在 0.1 至 1000 mm 之间');
   const ids=new Set(selected);
   check(ids.size&&selected.every(i=>parts[i]?.active),'请选择当前纹理集中的部件');
   check(patterns[kind]&&views[view]&&[-1,0,1,2].includes(axis)&&Number.isInteger(count)&&count>0&&count<=128&&
@@ -90,7 +99,9 @@ export function render(engine,{parts,size},{selected,kind,axis,center,band,count
     floats.set([angle,zoom/100,offsetX/100,offsetY/100,rotation],parts.length*10+points.length);
   }
   if(crop)floats.set(crop,parts.length*10);
-  check(engine.assist_draw(view,chart?4:inspect?0:kind,+shared+2*(front&&kind!==5)+4*focus+8*inspect+16*aa+32*probe+(crop?64:0)),
+  const limit=guard&&kind===4?2000/lineMm:0;
+  check(engine.assist_draw_detail,'请刷新并更新战雷计算内核');
+  check(engine.assist_draw_detail(view,chart?4:inspect?0:kind,+shared+2*(front&&kind!==5)+4*focus+8*inspect+16*aa+32*probe+(crop?64:0),limit),
     chart?'落点重复或没有可投射的连续面，请调整落点或最大折角':'投影面积过大或模型坐标异常');
   const mem=engine.memory.buffer,n=width*height,[w,h]=size;
   const mask=new Uint8Array(mem,engine.assist_output(0),w*h);
@@ -100,9 +111,11 @@ export function render(engine,{parts,size},{selected,kind,axis,center,band,count
   const depth=new Float32Array(mem,engine.assist_output(6),n),behind=new Uint8Array(mem,engine.assist_output(7),n);
   if(inspect&&!engine.assist_view_scale)throw Error('请刷新并更新战雷计算内核');
   const risk=inspect?new Uint8Array(mem,engine.assist_output(10),n):null;
+  if(dds)return reviewDDS({ids:objects.slice(),texels,behind,risk},dds,width,height,marked);
   const scale=inspect?engine.assist_view_scale():0;
   const occlusionDepth=inspect?new Float32Array(mem,engine.assist_output(12),n):null;
-  if(probe)return {scale,occlusionDepth:occlusionDepth.slice(),risk:risk.slice(),under:new Uint32Array(mem,engine.assist_output(9),n).slice(),ids:objects.slice(),depth:depth.slice(),texels:texels.slice(),behind:behind.slice()};
+  const density=inspect?new Float32Array(mem,engine.assist_output(13),n):null;
+  if(probe)return {scale,density:density.slice(),occlusionDepth:occlusionDepth.slice(),risk:risk.slice(),under:new Uint32Array(mem,engine.assist_output(9),n).slice(),ids:objects.slice(),depth:depth.slice(),texels:texels.slice(),behind:behind.slice()};
   const coverage=kind===5?existing:new Uint8Array(mem,engine.assist_output(4),w*h);
   const atlasPtr=chart&&kind===4&&photo?engine.assist_output(5):0;
   if(chart&&photo)check(atlasPtr,'请重新选择图案');
@@ -146,6 +159,8 @@ export function render(engine,{parts,size},{selected,kind,axis,center,band,count
   const audit=inspect?inspectSurface(width,height,objects,depth,behind,footprint,rgba,overlay,risk):null;
   if(inspect){
     const [x,y,rw,rh]=new Uint32Array(mem,engine.assist_output(11),4);
+    audit.rejected=engine.assist_rejected();
+    if(overlay===4)audit.density=densityMap({ids:objects,density,behind},rgba,lineMm);
     audit.clear=rw&&rh?{x,y,w:rw,h:rh,widthMm:Math.round(1000*rw/scale),heightMm:Math.round(1000*rh/scale)}:null;
     Object.assign(audit,placement(width,height,{ids:objects,depth,occlusionDepth,behind,risk,scale},footprint,overlay===1?rgba:null));
   }
@@ -158,6 +173,6 @@ export function render(engine,{parts,size},{selected,kind,axis,center,band,count
     }
   }
   if(kind===5&&chart)audit.panel={covered,eligible:pixels};
-  if(kind===5||inspect&&!chart)pixels=0;
+  if(kind===5||inspect&&!chart||audit?.rejected)pixels=0;
   return {mask,coverage,atlas,audit,drag,rgba,objects:objects.slice(),pixels,overlap,mirror,protectedPixels,blocked};
 }

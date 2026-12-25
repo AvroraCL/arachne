@@ -5,6 +5,8 @@ use std::cell::RefCell;
 mod clearance;
 #[path = "wt_panel.rs"]
 mod panel;
+#[path = "wt_quality.rs"]
+mod quality;
 
 const SIDE: usize = 960;
 const HEIGHT: usize = 600;
@@ -42,6 +44,8 @@ struct Scene {
     behind: Vec<u8>,
     under: Vec<u32>,
     normals: Vec<[f32; 3]>,
+    density: Vec<f32>,
+    rejected: u32,
     risk: Vec<u8>,
     safe_rect: [u32; 4],
     view_scale: f32,
@@ -184,8 +188,10 @@ impl Scene {
         self.meshes.push(mesh);
         Some(())
     }
-    fn draw(&mut self, view: usize, kind: u32, flags: u32) -> Option<()> {
+    fn draw(&mut self, view: usize, kind: u32, flags: u32, min_density: f32) -> Option<()> {
         let [w, h] = self.size;
+        self.rejected = 0;
+        let guard = min_density > 0. && kind == 4;
         if w == 0 || h == 0 || view > 5 || kind > 4 {
             return None;
         }
@@ -274,6 +280,8 @@ impl Scene {
         let inspect = flags & 8 != 0 || kind == 4;
         if inspect {
             self.normals.resize(SIDE * HEIGHT, [0.; 3]);
+            self.density.resize(SIDE * HEIGHT, 0.);
+            self.density.fill(0.);
         }
         self.atlas.clear();
         if photo {
@@ -380,6 +388,11 @@ impl Scene {
                 let nz = dx * uy - dy * ux;
                 let length = (nx * nx + ny * ny + nz * nz).sqrt().max(f32::MIN_POSITIVE);
                 let normal = [nx / length, ny / length, nz / length];
+                let density = if inspect && selected {
+                    quality::density(p, self.size)
+                } else {
+                    0.
+                };
                 let shade =
                     (65. + 150. * ((nx * 0.25 + ny * 0.52 + nz * 0.8) / length).abs()) as u8;
                 raster(s, [SIDE, HEIGHT], false, &mut budget, |i, f, g, _| {
@@ -402,6 +415,7 @@ impl Scene {
                     }
                     if inspect {
                         self.normals[i] = normal;
+                        self.density[i] = density;
                     }
                     self.surface[i] = d;
                     self.shade[i] = shade;
@@ -457,13 +471,28 @@ impl Scene {
             }
         }
         // A hidden copy vetoes the entire texel, even in shared mode.
-        if flags & 2 != 0 {
+        // Check the original footprint before front-only clipping can turn lettering
+        // into fragments. Keep a preview of the complete proposal for repositioning.
+        if guard {
+            self.clearance(scale, min_density);
+            // Count a shared/protected target once even if several faces map to it.
+            self.rejected = self
+                .mask
+                .iter()
+                .filter(|&&b| b & HIT != 0 && !allowed(b, false, false))
+                .count() as u32;
+        }
+        if flags & 2 != 0 || guard {
+            let args = &self.scratch;
             for m in &self.meshes {
                 if m.flags & 1 == 0 || args[m.index * 10] == 0 {
                     continue;
                 }
                 for tri in &m.triangles {
                     let s = tri.map(|i| screen(m.vertices[i as usize]));
+                    let sparse = guard
+                        && quality::density(tri.map(|i| m.vertices[i as usize]), self.size)
+                            < min_density;
                     let uv = s.map(|v| [v[3] * w as f32, v[4] * h as f32, 0., 0., 0.]);
                     raster(uv, [w, h], true, &mut budget, |i, f, g, _| {
                         if self.mask[i] & HIT == 0 {
@@ -473,22 +502,31 @@ impl Scene {
                             |j: usize| s[0][j] + (s[1][j] - s[0][j]) * f + (s[2][j] - s[0][j]) * g;
                         let (x, y) = (at(0), at(1));
                         if x < 0. || x >= SIDE as f32 || y < 0. || y >= HEIGHT as f32 {
+                            if guard && allowed(self.mask[i], false, false) {
+                                self.rejected += 1;
+                            }
                             self.mask[i] |= HIDDEN;
                             return;
                         }
                         let q = y as usize * SIDE + x as usize;
-                        if self.ids[q] != m.index as u32 + 1
+                        let hidden = self.ids[q] != m.index as u32 + 1
                             || (inspect && self.behind[q] != 0)
-                            || (self.depth[q] - at(2)).abs() * scale >= 1.5
+                            || (self.depth[q] - at(2)).abs() * scale >= 1.5;
+                        if guard
+                            && allowed(self.mask[i], false, false)
+                            && (sparse || hidden || self.risk[q] != 0)
                         {
+                            self.rejected += 1;
+                        }
+                        if hidden {
                             self.mask[i] |= HIDDEN
                         }
                     })?;
                 }
             }
         }
-        if inspect {
-            self.clearance(scale);
+        if inspect && !guard {
+            self.clearance(scale, min_density);
         }
         for (i, b) in self.mask.iter_mut().enumerate() {
             if allowed(*b, flags & 1 != 0 && kind != 4, flags & 2 != 0) {
@@ -537,7 +575,16 @@ pub extern "C" fn assist_mesh(index: usize, flags: u32, n: usize) -> bool {
 }
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn assist_draw(view: usize, kind: u32, flags: u32) -> bool {
-    STATE.with_borrow_mut(|s| s.draw(view, kind, flags).is_some())
+    assist_draw_detail(view, kind, flags, 0.)
+}
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn assist_draw_detail(view: usize, kind: u32, flags: u32, minimum: f32) -> bool {
+    (0.0..=100_000.).contains(&minimum)
+        && STATE.with_borrow_mut(|s| s.draw(view, kind, flags, minimum).is_some())
+}
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn assist_rejected() -> u32 {
+    STATE.with_borrow(|s| s.rejected)
 }
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn assist_image(w: usize, h: usize) -> *mut u8 {
@@ -563,6 +610,7 @@ pub extern "C" fn assist_output(index: u32) -> *const u8 {
         10 => s.risk.as_ptr(),
         11 => s.safe_rect.as_ptr().cast(),
         12 => s.depth.as_ptr().cast(),
+        13 => s.density.as_ptr().cast(),
         _ => s.shade.as_ptr(),
     })
 }

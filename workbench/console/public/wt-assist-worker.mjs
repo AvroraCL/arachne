@@ -2,6 +2,8 @@ import {originalBuffer,originalRegions} from './wt-glb-source.mjs';
 import {inventory,render,panelImage} from './wt-assist-core.mjs';
 
 import {scanVehicle} from './wt-vehicle-scan.mjs';
+import {inspectDDS} from './wt-quality.mjs';
+let proof,proofId;
 let scene,engine,latest,project,photoId,maskKey,existing,regions,thumbnail;
 
 async function readMask({asset,channel},size){
@@ -28,6 +30,7 @@ async function decode(blob,expected){
 }
 async function prepare(data){
   const p=data.params;
+  if(p.kind!==6){proof=proofId=null;}
   if(p.kind===4&&data.file){
     if(photoId!==data.photoId){
       const image=await decode(data.file);
@@ -44,6 +47,14 @@ async function prepare(data){
     p.photo=true;
   }else if(photoId!=null){
     engine.assist_image(0,0);photoId=null;thumbnail=null;
+  }
+  if(p.kind===6){
+    if(!data.file||data.file.size>128+scene.size[0]*scene.size[1]*6+256)throw Error('请核对成品 DDS 文件及尺寸');
+    if(!proof||proofId!==data.photoId){
+      proof=inspectDDS(engine,scene.size,new Uint8Array(await data.file.arrayBuffer()),data.file.name);
+      proofId=data.photoId;
+    }
+    p.dds=proof;
   }
   if(p.kind===5){
     if(!/^[0-9a-f]{64}$/.test(data.asset))throw Error('请选择同尺寸、未变换的原始蒙版');

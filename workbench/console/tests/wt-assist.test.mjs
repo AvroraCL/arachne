@@ -5,6 +5,7 @@ import {inspectSurface} from '../public/wt-surface-check.mjs';
 import {panelImage,inventory,render,similar,width,height} from '../public/wt-assist-core.mjs';
 import {hardSteps,placement,maskSources,BLOCKED,FOLD,SEAM,MARGIN} from '../public/wt-audit.mjs';
 import {scanVehicle} from '../public/wt-vehicle-scan.mjs';
+import {inspectDDS} from '../public/wt-quality.mjs';
 import {previewTransform,fitClearance} from '../public/wt-live-transform.mjs';
 const wasm=await WebAssembly.compile(await readFile(new URL('../public/chromove-dds.wasm',import.meta.url)));
 
@@ -103,6 +104,59 @@ test('chart avoids shared UVs, protected parts, and handles straight-alpha art',
   const i=coverage.findIndex(a=>a>0&&a<255);
   assert.ok(i>=0);
   assert.deepEqual([...atlas.slice(i*4,i*4+4)],[255,0,0,coverage[i]]);
+});
+test('weak-axis sampling stays in physical units and guards the whole stamp, including hidden strokes',()=>{
+  const {draw,engine}=setup([quad(0,0)]);
+  const probe={kind:4,probe:true};
+  assert.equal(draw(probe).density[point],64);
+  assert.equal(draw({...probe,crop:[width/2,height/2,3]}).density[point],64);
+  const heat=draw({kind:4,overlay:4,lineMm:20}).audit.density;
+  assert.ok(heat.visible>0&&heat.low===heat.visible);
+  assert.equal(draw({kind:4,overlay:4,lineMm:50}).audit.density.low,0);
+  panelImage(engine,8,8,new Uint8Array(256).fill(255));
+  const stamp={kind:4,guard:true,point,photo:true,lineMm:40,zoom:250};
+  assert.ok(draw(stamp).pixels>0);
+  assert.equal(draw({...stamp,lineMm:20}).pixels,0);
+  assert.equal(draw({...stamp,lineMm:20,guard:false}).pixels,draw(stamp).pixels);
+  const latch={...quad(1,.05),active:false,same:false,uv:null};
+  latch.positions=latch.positions.map((v,k)=>k%3===0?.48+.04*v:v);
+  const board=setup([quad(0,0),latch]);
+  panelImage(board.engine,8,8,new Uint8Array(256).fill(255));
+  const blocked=board.draw({...stamp,front:true});
+  assert.equal(blocked.pixels,0);
+  assert.ok(blocked.audit.rejected>0);
+  assert.ok(board.draw({...stamp,offsetX:70}).pixels>0);
+});
+test('DDS inspection reads RGB even at zero alpha, rejects wrong extents and detects native colour edges',()=>{
+  const {engine,draw}=setup([quad(0,0)]);
+  const bytes=new Uint8Array(128+128*64*4),v=new DataView(bytes.buffer);
+  for(const [at,n] of [[0,0x20534444],[4,124],[12,64],[16,128],[20,512],[76,32],[80,65],[88,32],[92,0xff0000],[96,65280],[100,255],[104,0xff000000]])v.setUint32(at,n,true);
+  const read=()=>inspectDDS(engine,[128,64],bytes);
+  assert.throws(()=>inspectDDS(engine,[128,64],bytes,'body_n.dds'),/颜色 DDS/);
+  assert.throws(()=>inspectDDS(engine,[64,128],bytes),/尺寸/);
+  assert.throws(()=>inspectDDS(engine,[128,64],bytes.subarray(0,150)));
+  const paint=fn=>{
+    for(let y=0;y<64;y++)for(let x=0;x<128;x++){
+      const i=128+4*(y*128+x);
+      bytes.fill(fn(x,y),i,i+3);
+    }
+    return read();
+  };
+  assert.ok(!paint(x=>x<60?0:255).marks.some(Boolean));
+  const dds=paint((x,y)=>x<y+15?0:255);
+  assert.ok(dds.marks.some(v=>v&1));
+  const review=draw({kind:6,dds});
+  assert.equal(review.pixels,0);
+  assert.ok(review.counts[0]>0);
+  const plain=draw({kind:6,dds,marked:false});
+  assert.deepEqual(plain.counts,review.counts);
+  assert.notDeepEqual(plain.rgba,review.rgba);
+  assert.notEqual(plain.objects.buffer,engine.memory.buffer);
+  assert.ok(paint(x=>[0,10,35,77,136,180,210,220][Math.max(0,Math.min(7,x-48))]).marks.some(v=>v&2));
+  assert.ok(paint((x,y)=>x<64?0:100+y*2).marks.some(v=>v&4));
+  v.setUint32(80,4,true);v.setUint32(84,0x35545844,true);
+  bytes.fill(0,128);bytes[137]=0xf8;
+  assert.deepEqual([...read().rgba.slice(0,3)],[255,0,0]);
 });
 test('antialiasing keeps partial coverage and is optional for hard-edged bands',()=>{
   const {draw}=setup([quad(0,0)]);

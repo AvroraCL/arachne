@@ -31,7 +31,7 @@ export function open(ctx){
   const focus=field(row,'聚焦选中',false,'checkbox');
   const front=field(row,'仅可见面',false,'checkbox');
   const hint=element(main,'p');
-  const overlay=field(row,'检查','遮挡与落差',['原色','遮挡与落差','断口与碎块','立绘安全区']);
+  const overlay=field(row,'检查','遮挡与落差',['原色','遮挡与落差','断口与碎块','立绘安全区','纹素密度']);
   const audit=element(main,'p','','assist-audit');
   const picked=element(controls,'strong','部件');
   const group=field(controls,'选区','自定义',['自定义']);
@@ -60,6 +60,14 @@ export function open(ctx){
   shared.title='只有覆盖同一像素的全部表面都命中时才允许。保护区始终避让。';
   const aa=field(controls,'边缘抗锯齿',true,'checkbox');
   const cross=field(controls,'跨部件连续投射',false,'checkbox');
+  const guard=field(controls,'保护精细图案',false,'checkbox');
+  guard.title='自动选位会避开落差、折角、遮挡、共享 UV 和线宽不足 2 像素的区域。越界时阻止整张写入，避免切断图案。';
+  const lineMm=numeric('线宽 (mm)',5,.1,1000,.1);
+  const dds=field(controls,'颜色 DDS','','file');
+  dds.accept='.dds';
+  const marked=field(row,'标记疑点',true,'checkbox');
+  let crop=null;
+  const overview=button(row,'返回概览',()=>{crop=null;update();});
   const angle=numeric('最大折角 (°)',35,0,89,1);
   const source=field(controls,'图案','','file');
   source.accept='image/png,image/jpeg,image/webp';
@@ -121,7 +129,8 @@ export function open(ctx){
     center:center.valueAsNumber,band:band.valueAsNumber,count:count.valueAsNumber,color:color.value,
     point,angle:angle.valueAsNumber,zoom:zoom.valueAsNumber,rotation:rotation.valueAsNumber,
     offsetX:offsetX.valueAsNumber,offsetY:offsetY.valueAsNumber,overlay:overlay.selectedIndex,aa:aa.checked,
-    shared:shared.checked&&kind.selectedIndex<4,front:front.checked,view:view.selectedIndex,focus:focus.checked});
+    guard:guard.checked&&kind.selectedIndex===4,lineMm:lineMm.parentElement.hidden?5:lineMm.valueAsNumber,
+    marked:marked.checked,crop,shared:shared.checked&&kind.selectedIndex<4,front:front.checked,view:view.selectedIndex,focus:focus.checked});
   function options(){
     recipes.options.length=1;
     for(const item of entries)recipes.add(new Option(item.name));
@@ -206,7 +215,11 @@ export function open(ctx){
     matching.disabled=!selected.size;
     for(const [id,box] of boxes)box.checked=selected.has(id);
     const mode=kind.selectedIndex;
-    const plate=mode===4,exam=mode===5;
+    const plate=mode===4,exam=mode===5,proof=mode===6;
+    guard.parentElement.hidden=!plate;
+    lineMm.parentElement.hidden=!(plate&&guard.checked||(plate||exam)&&overlay.selectedIndex===4);
+    dds.parentElement.hidden=marked.parentElement.hidden=overview.hidden=!proof;
+    overview.disabled=!crop;
     for(const f of [axis,center,band,aa])f.parentElement.hidden=!mode||mode>=4;
     source.parentElement.hidden=!plate;
     cross.parentElement.hidden=!plate;
@@ -221,12 +234,12 @@ export function open(ctx){
     focus.parentElement.hidden=point!=null;
     canvas.classList.toggle('isolated',point!=null);
     for(const f of [zoom,offsetX,offsetY,rotation])f.parentElement.hidden=!hasPhoto();
-    clear.hidden=!hasPhoto();front.parentElement.hidden=exam;
+    clear.hidden=!hasPhoto();front.parentElement.hidden=exam||proof;
     mask.parentElement.hidden=!exam;
-    color.parentElement.hidden=exam||hasPhoto();
-    shared.parentElement.hidden=plate||exam;
+    color.parentElement.hidden=exam||proof||hasPhoto();
+    shared.parentElement.hidden=mode>=4;
     overlay.parentElement.hidden=!plate&&!exam;
-    legend.hidden=plate||exam;audit.hidden=!plate&&!exam;
+    legend.hidden=mode>=4;audit.hidden=mode<4;
     if(!live)audit.textContent='';
     hint.textContent=point!=null&&hasPhoto()?'拖动移动图案，滚轮缩放，Shift + 滚轮旋转。切换「立绘安全区」查看五官避让范围。':
       multi()&&point==null?'单击不同板面添加落点，按当前方向连续投射。仅处理当前纹理集，掠射面会跳过。':
@@ -235,26 +248,34 @@ export function open(ctx){
       '单击选择部件，按住 Shift 加选或移除。按原始模型姿态估算遮挡，透明件按实体处理。';
     apply.textContent=hasPhoto()?'新建贴花层':'新建填充层';
     download.textContent=hasPhoto()?'导出贴花 PNG':'导出蒙版 PNG';
-    prefs.hidden=plate||exam;apply.hidden=download.hidden=exam;
+    prefs.hidden=mode>=4;apply.hidden=download.hidden=exam||proof;
     count.parentElement.hidden=mode!==2;
     note.textContent=['仅创建颜色蒙版，保护区与冲突像素始终跳过。','位置和宽度以各部件半径为基准。','以各部件半径定位，刻度等距环绕。','从轴向最小端起算，以部件全长为基准。',
       '从落点沿相连面铺满，避开共享 UV 和保护区。可导入图案，默认等比裁切铺满。图案与板面落点不存入预设。',
-      '支持等尺寸、未变换的原始灰度蒙版。预览仅显示选中件，其他零件参与遮挡计算。'][mode];
+      '支持等尺寸、未变换的原始灰度蒙版。预览仅显示选中件，其他零件参与遮挡计算。',
+      '按当前纹理集的原 UV 回投未翻转的 BGRA8 或 BC3 颜色图。检查首级贴图，结构边缘不计。疑点包括有意的硬边与渐变。'][mode];
+    if(proof)hint.textContent='点击画面放大复查，Ctrl 单选部件。灰暗区域被遮挡。';
+    if(plate&&guard.checked)note.textContent=guard.title;
     canvas.classList.toggle('empty',!selected.size);
     legend.style.setProperty('--ink',color.value);
     if(!selected.size){status.textContent='请选择部件';return;}
+    if(proof&&!dds.files.length){
+      canvas.getContext('2d').clearRect(0,0,width,height);
+      status.textContent='请选择 '+slot+' 对应的颜色 DDS';return;
+    }
     if(exam&&!mask.selectedIndex){status.textContent='当前纹理集没有可检查的同尺寸蒙版';return;}
     const fields=plate||exam?[angle,...(hasPhoto()?[zoom,offsetX,offsetY,rotation]:[])]:mode?[center,band,count]:[];
+    if(!lineMm.parentElement.hidden)fields.push(lineMm);
     if(!fields.every(n=>n.validity.valid&&n.value)){status.textContent='请检查装饰参数范围';return;}
     status.textContent='正在计算原始 UV 与遮挡…';
-    timer=setTimeout(()=>{pending={type:'draw',seq,params:params(),asset:mask.value,file:hasPhoto()?source.files[0]:null,photoId};pump();},90);
+    timer=setTimeout(()=>{pending={type:'draw',seq,params:params(),asset:mask.value,file:proof?dds.files[0]:hasPhoto()?source.files[0]:null,photoId};pump();},90);
   }
   function pump(){
     if(rendering||!pending)return;
     rendering=true;worker.postMessage(pending);pending=null;
   }
   function choose(ids,add=false){
-    point=null;points=[];
+    crop=null;point=null;points=[];
     if(!add)selected.clear();
     for(const id of ids){
       if(add&&selected.has(id))selected.delete(id);else selected.add(id);
@@ -265,6 +286,12 @@ export function open(ctx){
     update();
   }
   let objects;
+  function magnify(i){
+    const [cx,cy,z]=crop??[width/2,height/2,1];
+    crop=[Math.max(0,Math.min(width,cx+(i%width+.5-width/2)/z)),
+      Math.max(0,Math.min(height,cy+(Math.floor(i/width)+.5-height/2)/z)),Math.min(12,z*3)];
+    update();
+  }
   canvas.onclick=e=>{
     if(body.disabled||!objects||!result||point!=null)return;
     const r=canvas.getBoundingClientRect();
@@ -272,6 +299,7 @@ export function open(ctx){
     const id=objects[i]-1;
     if(!parts[id]?.active){status.textContent=id<0?'请点击模型':'该处不属于当前纹理集，请先切换纹理集';return;}
     if(kind.selectedIndex>=4&&!e.shiftKey&&!e.ctrlKey){
+      if(kind.selectedIndex===6){magnify(i);return;}
       if(multi()){
         if(points.length===16||points.includes(i))return;
         points.push(i);markPicks();return;
@@ -281,9 +309,11 @@ export function open(ctx){
     choose([id],e.shiftKey||(e.ctrlKey&&kind.selectedIndex<4));boxes.get(id).scrollIntoView({block:'nearest'});
   };
   group.onchange=()=>{if(group.selectedIndex)choose(groups[group.selectedIndex]);};
-  kind.onchange=()=>{point=null;points=[];center.value=kind.selectedIndex===3?50:85;update();};
-  for(const f of [axis,front,shared,overlay,mask,aa])f.onchange=update;
-  for(const f of [view,focus,cross])f.onchange=()=>{point=null;points=[];update();};
+  kind.onchange=()=>{crop=null;point=null;points=[];center.value=kind.selectedIndex===3?50:85;update();};
+  for(const f of [axis,front,shared,overlay,mask,aa,guard,marked])f.onchange=update;
+  lineMm.oninput=update;
+  dds.onchange=()=>{crop=null;photoId++;update();};
+  for(const f of [view,focus,cross])f.onchange=()=>{crop=null;point=null;points=[];update();};
   source.onchange=()=>{photoId++;update();};
   for(const f of [angle,zoom,rotation,offsetX,offsetY])f.oninput=update;
   for(const f of [color,center,band,count])f.oninput=update;
@@ -346,6 +376,7 @@ export function open(ctx){
     }
     if(data.type==='draw'){rendering=false;pump();if(data.seq!==seq)return;}
     if(data.error){
+      if(kind.selectedIndex===6)canvas.getContext('2d').clearRect(0,0,width,height);
       if(data.type==='draw'&&point!=null){point=null;update();hint.textContent=data.error;}
       status.textContent=data.error;return;
     }
@@ -357,6 +388,15 @@ export function open(ctx){
     acceptHidden.disabled=false;acceptHidden.parentElement.hidden=true;
     canvas.classList.toggle('movable',!!data.drag);
     canvas.getContext('2d').putImageData(new ImageData(data.rgba,width,height),0,0);
+    if(data.counts){
+      status.textContent='只读 · '+dds.files[0].name+' · '+(crop?.[2]??1)+'×　点击下方类别定位最大疑点';
+      audit.replaceChildren();
+      ['紫 · 锯齿','蓝 · 软边','橙 · 齐切'].forEach((name,k)=>{
+        const peak=data.peaks[k],b=button(audit,name+' '+data.counts[k],()=>magnify(peak.at));
+        b.disabled=!peak;if(peak)b.title=parts[peak.id].name;
+      });
+      lock(true);return;
+    }
     if(multi()&&point==null)markPicks();
     const rect=data.audit?.clear;
     fit.disabled=!rect||!data.drag;
@@ -386,6 +426,12 @@ export function open(ctx){
       const coverage=panel?(panel.eligible?'板面覆盖 '+(panel.covered*100/panel.eligible).toFixed(1)+'%　未覆盖 '+n(panel.eligible-panel.covered)+' px（灰度低于 128，原色中标红）':'无可检查的独占 UV')+'\n':'';
       audit.textContent=(!suggest.hidden?clearance:coverage+labels[overlay.selectedIndex]+'　'+(ink?'遮挡 '+(hidden*100/ink).toFixed(1)+'%　空隙 '+holes+'　孤块 '+islands+'　长边 '+cuts+'　结构附近 '+structural:'当前方向没有可见图案'))+warning;
       if(hasPhoto()&&ink&&danger&&overlay.selectedIndex!==3)audit.textContent+='　避让区 '+(danger*100/ink).toFixed(1)+'%';
+      if(data.audit.density){
+        const {visible,low,marginal}=data.audit.density;
+        const pct=n=>(100*n/Math.max(visible,1)).toFixed(1)+'%';
+        audit.textContent='线宽 '+lineMm.value+' mm · 可见面　红 <2 px '+pct(low)+'　黄 2–3 px '+pct(marginal)+'　绿 ≥3 px　灰 遮挡';
+      }
+      if(data.audit.rejected)status.textContent='已阻止写入 · '+n(data.audit.rejected)+' 个纹素未满足精度或结构要求，调整落点或图案大小';
     }
     lock(!data.pixels);
     if(data.pixels&&data.audit?.ink&&(data.audit.hidden===data.audit.ink||

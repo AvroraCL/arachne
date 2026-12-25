@@ -34,6 +34,7 @@ export function previewTransform({xy,art,shade,valid,risk,overlay},out,{zoom,rot
     const k=(v*w+u)*4,f=u>=0&&u<w&&v>=0&&v<h?data[k+3]/255:0;
     const light=.32+shade[i]/275,flags=risk[i];
     if(f>=.5){ink++;if(flags)danger++;if(flags&1)blocked++;}
+    if(overlay===4)continue; // Physical UV density is independent of artwork transforms.
     const warning=overlay===3?flags:overlay!==0&&flags&&f>=.5;
     for(let j=0;j<3;j++){
       const bg=valid[i]===2?(j===0?78:j===1?145:220):

@@ -76,7 +76,7 @@ fn rectangle(bits: &[u8]) -> [u32; 4] {
 }
 
 impl Scene {
-    pub(super) fn clearance(&mut self, scale: f32) {
+    pub(super) fn clearance(&mut self, scale: f32, min_density: f32) {
         let w = self.size[0] as u32;
         let pitch = scale.recip();
         let bits = &mut self.risk;
@@ -104,6 +104,9 @@ impl Scene {
             }
             if mask & SHARED != 0 {
                 bits[i] |= REUSED
+            }
+            if self.density[i] < min_density && bits[i] == 0 {
+                bits[i] = MARGIN;
             }
             for (axis, step) in [(0, 1), (1, SIDE)] {
                 if i < step || step == 1 && i % SIDE == 0 {
