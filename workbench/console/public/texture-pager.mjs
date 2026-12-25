@@ -45,7 +45,7 @@ export function materialPager(host,request,hitAt){
     // the next camera frame. No pointer or camera work remains in that case.
     if(!local&&!remote&&timer!=null){clearTimeout(timer);timer=null;}
     if(detail.value)textures.push(detail.value);
-    updateTextureUsage(entries,entries.size?{textures,sources}:null);
+    updateTextureUsage(entries,entries.size?{textures,sources,slots:entries}:null);
   }
   async function overview(entry){
     const {pages,atlas,cols,cell,controller}=entry;

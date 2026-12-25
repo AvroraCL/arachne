@@ -2,7 +2,8 @@ import {checkRenderedFrame} from './render-validation.mjs';
 import {decalChart} from './chromove-decal-chart.mjs';
 import {proxyBudget} from './texture-resources.mjs';
 import {materialPager} from './texture-pager.mjs';
-import {slotColorShape,slotCoverage,nextSlotDetail,readSlotDetail} from './viewport-slot-detail.mjs';
+import {slotColorShape,slotCoverage,nextSlotDetail,readSlotDetail,flatSlotInfo,
+  shareSlotDetails,slotGroups,detachSlotMaps} from './viewport-slot-detail.mjs';
 import {proxySize,textureLayout} from './texture-layout.mjs';
 import {reduceMaterial} from './uv-selection-geometry.mjs';
 import {manageWeights} from './skin-weights.mjs';
@@ -1005,10 +1006,10 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   }
   function rebalanceSlots(underPressure,relaxed){
     const areas=underPressure()&&model?slotCoverage(model,camera):null;
-    const slots=areas?[...slotTextures].sort(([a],[b])=>(areas.get(a)||0)-(areas.get(b)||0)):slotTextures;
-    for(const [name,entry] of slots){
-      if(relaxed&&entry.limited)entry.attempted=false;
-      if(entry.promoted&&underPressure()){
+    if(relaxed)for(const entry of slotTextures.values())if(entry.limited)entry.attempted=false;
+    if(areas)for(const group of slotGroups(slotTextures,areas)){
+      if(!underPressure())break;
+      for(const [name,entry] of group.slots){
         // The quick frame is still cached. Restore it without a network read.
         setSlotPreview(name,entry,entry.pixels,entry.previewSize);
         entry.attempted=false;
@@ -1023,6 +1024,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       slotTimer=null;
       if(!active||disposed||!model||sequenceActive||animationPaint)return;
       if(![...slotTextures.values()].some(e=>e.colorShape&&!e.draft&&!e.attempted))return;
+      shareSlotDetails(slotTextures,doc.revision,installSlotDetail);
       const fits=(entry,w,h,proxy,reserve)=>entry.budget.fitsSlot(w,h,proxy,entry.maps,reserve);
       // A 256/512 bootstrap frame precedes the primary color claim. Keep
       // room for it when deciding whether to upgrade secondary PBR maps.
@@ -1032,11 +1034,19 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       if(next)void promoteSlot(next.name,next.entry,next.plan,fits);
     },180);
   }
+  function installSlotDetail(name,entry,maps,limited){
+    detachSlotMaps(slotTextures,entry);
+    entry.maps=maps;entry.promoted=true;entry.attempted=true;entry.limited=limited;
+    pager.source(name,maps,entry.pixels,entry.previewSize);
+    paintMaterials(name);
+  }
   async function promoteSlot(name,entry,plan,fits){
     const task=slotTask={entry,controller:new AbortController()};
     let retry=false;
     try{
-      const maps=await readSlotDetail(entry.context,plan,[...entry.enabled],createLiveTexture,task.controller.signal);
+      const reduced=plan.colorShape.some((v,i)=>v<entry.colorShape[i]);
+      const nativeFill=!reduced&&entry.flat?.nativeFill&&doc.paint.workingColorSpace==='srgb';
+      const maps=await readSlotDetail(entry.context,{...plan,nativeFill},[...entry.enabled],createLiveTexture,task.controller.signal);
       if(task!==slotTask||!fits(entry,...plan.colorShape,plan.proxy)){
         // The primary frame can arrive mid-stream. Replan against its actual
         // cost, instead of permanently marking the quick frame as complete.
@@ -1044,12 +1054,12 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         for(const map of Object.values(maps))map.dispose();
         return;
       }
-      for(const map of Object.values(entry.maps))map.dispose();
-      entry.maps=maps;
-      entry.promoted=true;
-      entry.limited=plan.colorShape.some((v,i)=>v<entry.colorShape[i])||plan.proxy<plan.size/2;
-      pager.source(name,maps,entry.pixels,entry.previewSize);
-      paintMaterials(name);
+      // A relaxed budget may upgrade an already shared set. Replace all
+      // its references in this turn, as the budget credits the old maps once.
+      const previous=entry.maps;
+      for(const [slot,owner] of slotTextures)if(owner.maps===previous)
+        installSlotDetail(slot,owner,maps,reduced||plan.proxy<plan.size/2);
+      shareSlotDetails(slotTextures,doc.revision,installSlotDetail);
     }catch(error){
       if(!task.controller.signal.aborted)console.warn('高清材质加载失败，保留快速预览',name,error);
     }finally{
@@ -1062,7 +1072,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     const entry=slotTextures.get(name);
     if(slotTask&&slotTask.entry===entry)cancelSlotDetail();
     entry?.view.dispose();
-    for(const map of Object.values(entry?.maps??{}))map.dispose();
+    if(entry)detachSlotMaps(slotTextures,entry);
     slotTextures.delete(name);pager.source(name,null,null);
   }
   function applySlotFrame(name,entry,{pixels,request}){
@@ -1078,6 +1088,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     scheduleSlotDetail();
   }
   function setSlotPreview(name,entry,pixels,size){
+    if(entry.promoted)detachSlotMaps(slotTextures,entry);
     const {maps}=updateLivePaintTextures(entry.maps,size,[...entry.enabled],space=>createLiveTexture(space,size));
     fillLivePaintTextures(pixels,size,maps);
     for(const map of Object.values(maps))map.needsUpdate=true;
@@ -1113,6 +1124,9 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         if(slotTask?.entry===entry)cancelSlotDetail();
         const layout=textureLayout(doc,name);
         entry.colorShape=slotColorShape(set,doc.paint.assets,layout,renderer.capabilities.maxTextureSize);
+        const material=materials.get(name)?.values().next().value;
+        const sampler=materialState.get(material)?.map;
+        entry.flat=flatSlotInfo(set,doc.paint.assets,entry.colorShape,[sampler?.wrapS,sampler?.wrapT]);
         const key=JSON.stringify([set,doc.modeling,entry.sources,layout]);
         entry.context={id:doc.id,revision:doc.revision,textureSet:name,key:JSON.stringify([doc.id,doc.revision,name]),
           reuseKey:entry.key===key?entry.context?.key:undefined,fastSize:512};

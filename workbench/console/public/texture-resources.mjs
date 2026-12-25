@@ -89,6 +89,18 @@ export function textureSize(bytes){
   return Math.round(bytes/1048576)+' MiB';
 }
 
+export function viewportColorSizes(){
+  const rows=[];
+  for(const {slots} of views.values()){
+    if(!slots)continue;
+    for(const [name,slot] of slots){
+      const image=slot.maps?.color?.image;
+      if(image&&!slot.tiles.length)rows.push([name,image.width,image.height]);
+    }
+  }
+  return rows;
+}
+
 export function monitorTextures(node){
   const button=document.createElement('button'),panel=document.createElement('div');
   button.className='texture-stats';button.type='button';button.title='查看贴图与预览缓存明细';
@@ -105,7 +117,10 @@ export function monitorTextures(node){
   const title=document.createElement('strong');title.textContent='贴图与预览缓存';panel.append(title);
   const pixels=row('贴图和画布数据',true),ramCache=row('预览缓存（内存）',true),
     gpuEstimate=row('贴图显存估算',true),files=row('预览缓存（磁盘）',true);
-  const note=document.createElement('p');panel.append(note);
+  const colors=document.createElement('div'),note=document.createElement('p');
+  colors.className='texture-stats-colors';
+  panel.append(colors,note);
+  let lastColors='';
   let tick=0,cache=null,pending=false;
   function render(){
     const {ram,gpu}=textureUsage();
@@ -114,6 +129,21 @@ export function monitorTextures(node){
     disk(textureSize(cache?.disk));
     pixels(textureSize(ram));ramCache(textureSize(cache?.ram));
     gpuEstimate(gpu?textureSize(gpu):'暂无数据');files(textureSize(cache?.disk));
+    if(panel.matches(':popover-open')){
+      const rows=viewportColorSizes(),key=JSON.stringify(rows);
+      if(lastColors!==key){
+        lastColors=key;colors.replaceChildren();
+        if(rows.length){
+          const heading=document.createElement('strong');
+          heading.textContent='视口颜色贴图（像素）';colors.append(heading);
+        }
+        for(const [name,w,h] of rows){
+          const item=document.createElement('span'),label=document.createElement('span'),size=document.createElement('b');
+          label.textContent=label.title=name;size.textContent=w+' × '+h;
+          item.append(label,size);colors.append(item);
+        }
+      }
+    }
     const help='贴图内存为前两项之和。这里只统计贴图和预览缓存。'+
       (cache?'磁盘缓存可以清理，不影响工程。':'暂时无法读取预览缓存，稍后自动重试。');
     if(note.textContent!==help)note.textContent=help;

@@ -320,6 +320,47 @@ pub unsafe extern "C" fn pack_proxy_band(
     true
 }
 
+// A 2:1 fill baked into a square frame samples each source texel at
+// -1/4 and +1/4. Averaging those two samples blurs the original by
+// [1, 6, 1]/8. Recover its center from the two linear intervals instead.
+// At band boundaries one interval suffices, so no look-ahead is needed.
+fn restore_fill_axis(data: &mut [[u8; 4]], width: usize, rows: usize, vertical: bool) {
+    use std::sync::OnceLock;
+    static TABLES: OnceLock<([i32; 256], [u8; 16385])> = OnceLock::new();
+    let (linear, srgb) = TABLES.get_or_init(|| {
+        let decode = working_component::<false>("srgb");
+        let encode = working_component::<true>("srgb");
+        (
+            std::array::from_fn(|i| (decode(i as f64 / 255.0) * 16384.0).round() as i32),
+            std::array::from_fn(|i| (encode(i as f64 / 16384.0) * 255.0).round() as u8),
+        )
+    });
+    let (step, len, out_width) = if vertical { (width, rows, width) } else { (1, width, width / 2) };
+    for y in 0..rows / if vertical { 2 } else { 1 } {
+        for x in 0..out_width {
+            let pos = 2 * if vertical { y } else { x };
+            let i = if vertical { pos * width + x } else { y * width + pos };
+            let b = data[i];
+            let c = data[i + step];
+            let mut pixel = [255; 4];
+            for k in 0..3 {
+                let value = |p: [u8; 4]| linear[p[k] as usize];
+                let left = if pos > 0 { 3 * value(b) - value(data[i - step]) } else { 0 };
+                let right = if pos + 2 < len { 3 * value(c) - value(data[i + 2 * step]) } else { 0 };
+                let center = if len == 2 {
+                    value(b) + value(c)
+                } else if pos == 0 || pos + 2 == len {
+                    left + right
+                } else {
+                    (left + right + 1) / 2
+                };
+                pixel[k] = srgb[((center + 1) / 2).clamp(0, 16384) as usize];
+            }
+            data[y * out_width + x] = pixel;
+        }
+    }
+}
+
 /// Compact a square preview band to the color atlas aspect ratio. Filter
 /// only the oversampled dimension, retaining every texel on the long axis.
 ///
@@ -332,6 +373,7 @@ pub unsafe extern "C" fn compact_color_band(
     rows: usize,
     halve_width: bool,
     halve_height: bool,
+    native_fill: bool,
 ) -> bool {
     if color.is_null() || !(2..=4096).contains(&width) || !(2..=64).contains(&rows)
         || width % 2 != 0 || rows % 2 != 0
@@ -339,6 +381,10 @@ pub unsafe extern "C" fn compact_color_band(
         return false;
     }
     let data = unsafe { from_raw_parts_mut(color, width * rows) };
+    if native_fill && halve_width != halve_height {
+        restore_fill_axis(data, width, rows, halve_height);
+        return true;
+    }
     let dx = 1 + usize::from(halve_width);
     let dy = 1 + usize::from(halve_height);
     let count = (dx * dy) as u16;

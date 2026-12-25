@@ -59,6 +59,66 @@ export function slotColorShape(stack,assets,layout,maxSize){
   return [Math.max(side/2,extent(width)),Math.max(side/2,extent(height))];
 }
 
+// Only flat UV fills can be identified without the owning mesh. A new
+// field, projection, stroke, document binding or graph opts out by default.
+const fillFields=new Set(['id','name','kind','visible','opacity','blend','channels','values',
+  'x','y','scale','rotation','mask','maskEnabled','maps']);
+export function flatSlotInfo(stack,assets,shape,wrap){
+  if(!shape||Object.keys(stack).some(k=>k!=='layers'&&k!=='base'))return null;
+  const [w,h]=shape;
+  let nativeFill=w!==h,hasGrid=false;
+  const layers=[];
+  for(const layer of stack.layers){
+    if(layer.kind!=='fill'||Object.keys(layer).some(k=>!fillFields.has(k)))return null;
+    const {id,name,...content}=layer;
+    layers.push(content);
+    if(!layer.visible||!layer.channels?.color)continue;
+    for(const key of [layer.maps?.color,layer.maskEnabled!==false&&layer.mask]){
+      if(!key)continue;
+      hasGrid=true;
+      if(assets[key]?.width!==w||assets[key]?.height!==h)nativeFill=false;
+    }
+  }
+  return {key:JSON.stringify([shape,wrap,stack.base,layers]),nativeFill:nativeFill&&hasGrid};
+}
+
+// Shared maps are immutable. A draft or eviction must detach before the
+// quick-frame writer reuses a texture, even when its dimensions match.
+export function detachSlotMaps(entries,entry){
+  const maps=entry.maps;
+  if(!maps)return;
+  entry.maps=null;
+  for(const other of entries.values())if(other.maps===maps)return;
+  for(const map of Object.values(maps))map.dispose();
+}
+
+export function shareSlotDetails(entries,revision,install){
+  const ready=new Map();
+  for(const entry of entries.values()){
+    if(entry.flat&&entry.promoted&&!entry.draft&&entry.revision===revision)
+      ready.set(entry.flat.key,entry);
+  }
+  for(const [name,entry] of entries){
+    if(!entry.flat||entry.draft||entry.revision!==revision||!entry.maps||entry.promoted||entry.attempted)continue;
+    const source=ready.get(entry.flat.key);
+    if(source)install(name,entry,source.maps,source.limited);
+  }
+}
+
+// Evict all references together. Dropping just one would allocate a new
+// preview without freeing the shared maps. Rank by combined screen area.
+export function slotGroups(entries,areas){
+  const groups=new Map();
+  for(const [name,entry] of entries){
+    if(!entry.promoted)continue;
+    if(!groups.has(entry.maps))groups.set(entry.maps,{area:0,slots:[]});
+    const group=groups.get(entry.maps);
+    group.slots.push([name,entry]);
+    group.area+=areas.get(name)||0;
+  }
+  return [...groups.values()].sort((a,b)=>a.area-b.area);
+}
+
 export function slotDetailPlan(shape,fits,reserve=0){
   if(!shape)return null;
   let [w,h]=shape;
@@ -98,7 +158,7 @@ export function nextSlotDetail(entries,areas,revision,fits,reserve=0){
 
 // Read one band at a time into the Rust packer. Keep native color and filtered
 // PBR maps, without retaining a second 240 MiB raw frame for each 4K set.
-export async function readSlotDetail({id,revision,textureSet},{size,proxy,colorShape},channels,create,signal){
+export async function readSlotDetail({id,revision,textureSet},{size,proxy,colorShape,nativeFill=false},channels,create,signal){
   const response=await fetch('/api/projects/'+id+'/paint/live',{
     method:'POST',headers:{'Content-Type':'application/json'},signal,
     body:JSON.stringify({revision,textureSet,uvGuide:true,resolution:size,format:'pbr8'})
@@ -114,7 +174,7 @@ export async function readSlotDetail({id,revision,textureSet},{size,proxy,colorS
       maps[key]=key==='color'?create(space,...colorShape):create(space,proxy);
     await readMaterialBands(response.body,size,pbrStride,(band,top)=>{
       signal.throwIfAborted();
-      packProxyBand(band,size,pbrStride,size/proxy,maps,top/bandRows,null,colorShape);
+      packProxyBand(band,size,pbrStride,size/proxy,maps,top/bandRows,null,colorShape,nativeFill);
     });
     for(const map of Object.values(maps))map.needsUpdate=true;
     return maps;

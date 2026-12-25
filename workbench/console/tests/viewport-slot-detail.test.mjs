@@ -1,12 +1,86 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Group,Mesh,PlaneGeometry,OrthographicCamera} from 'three';
-import {slotColorShape,slotDetailPlan,readSlotDetail,slotCoverage,nextSlotDetail} from '../public/viewport-slot-detail.mjs';
+import {slotColorShape,slotDetailPlan,readSlotDetail,slotCoverage,nextSlotDetail,
+  flatSlotInfo,shareSlotDetails,detachSlotMaps,slotGroups} from '../public/viewport-slot-detail.mjs';
+import {textureUsage,updateTextureUsage,viewportColorSizes} from '../public/texture-resources.mjs';
 
 const assets={art:{width:4096,height:2048},small:{width:300,height:250}};
 const fill={visible:true,channels:{color:true},kind:'fill',opacity:1,blend:'normal'};
 const atlas={...fill,maps:{color:'art'}};
 const shape=(layers,size=4096,tiles=[])=>slotColorShape({layers},assets,{size,tiles},4096);
+
+test('flat slot sharing is scoped to identical sampling, masks and saved edits',t=>{
+  const info=(l,wrap=1)=>flatSlotInfo({layers:[l]},assets,[4096,2048],wrap);
+  const flat=info({...atlas,id:'a',name:'A'});
+  assert.equal(flat.nativeFill,true);
+  assert.equal(info({...atlas,mask:'small'}).nativeFill,false);
+  assert.equal(info({...atlas,strokes:[{}]}),null);
+  assert.equal(info({...atlas,kind:'decal'}),null);
+  assert.equal(flatSlotInfo({layers:[atlas],materialGraph:{}},assets,[4096,2048],1),null);
+  let disposed=0;
+  const map={image:{width:4096,height:2048},dispose(){disposed++;}};
+  const main={flat,maps:{color:map},promoted:true,revision:7};
+  const secondary={flat:info({...atlas,id:'b',name:'B'}),maps:{},revision:7};
+  const entries=new Map([['main',main],['other',secondary]]);
+  const installed=[];
+  const install=(name,e,maps)=>{installed.push(name);e.maps=maps;e.promoted=true;};
+  for(const change of [{draft:{}},{revision:6},{flat:info(atlas,2)},{flat:info({...atlas,opacity:.9})},
+    {flat:info({...atlas,mask:'art'})},{flat:info({...atlas,maps:{color:'small'}})}]){
+    entries.set('other',{...secondary,...change});
+    shareSlotDetails(entries,7,install);
+  }
+  assert.deepEqual(installed,[]);
+  entries.set('other',secondary);
+  shareSlotDetails(entries,7,install);
+  assert.deepEqual(installed,['other']);
+  assert.equal(secondary.maps,main.maps);
+  const slots=new Map([...entries].map(([name,e])=>[name,{...e,tiles:[]}]));
+  updateTextureUsage(slots,{sources:[],textures:[main.maps.color,secondary.maps.color],slots});
+  t.after(()=>updateTextureUsage(slots,null));
+  assert.equal(textureUsage().gpu,4096*2048*4);
+  assert.deepEqual(viewportColorSizes(),[['main',4096,2048],['other',4096,2048]]);
+  entries.set('small',{promoted:true,maps:{}});
+  const groups=slotGroups(entries,new Map([['main',1],['small',2],['other',3]]));
+  assert.deepEqual(groups.map(g=>g.area),[2,4]);
+  detachSlotMaps(entries,secondary);
+  assert.equal(secondary.maps,null);
+  assert.equal(disposed,0);
+  assert.equal(main.maps.color,map);
+  detachSlotMaps(entries,main);
+  assert.equal(disposed,1);
+});
+
+test('recover native fill centers along the oversampled axis, including both sides of a band seam',async t=>{
+  const raw=new Uint8Array(64*64*15);
+  const src=i=>[36,210,68,152][i%4];
+  const decode=x=>((x/255+.055)/1.055)**2.4;
+  const encode=x=>Math.round(255*(1.055*x**(1/2.4)-.055));
+  t.mock.method(globalThis,'fetch',async()=>new Response(raw,{headers:{'X-Paint-Resolution':'64','X-Paint-Revision':'7'}}));
+  const create=(_,w,h=w)=>({image:{data:new Uint8Array(w*h*4)},dispose(){}});
+  for(const vertical of [true,false]){
+    const [w,h]=vertical?[64,32]:[32,64];
+    for(let y=0;y<64;y++)for(let x=0;x<64;x++){
+      const p=vertical?y:x,i=p>>1;
+      const neighbor=(i+(p%2?1:31))%32;
+      const v=encode(.75*decode(src(i))+.25*decode(src(neighbor)));
+      raw.set([v,(vertical?x:y)%2*255,77,112,133],(y*64+x)*15);
+    }
+    const read=nativeFill=>readSlotDetail({id:'p',textureSet:'art',revision:7},
+      {size:64,proxy:32,colorShape:[w,h],nativeFill},[],create,new AbortController().signal);
+    const before=await read(false),after=await read(true);
+    assert.deepEqual(after.scalar.image.data,before.scalar.image.data);
+    let err=0,base=0;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=(y*w+x)*4,v=src(vertical?y:x);
+      assert.equal(after.color.image.data[i+1],(vertical?x:y)%2*255);
+      assert.equal(after.color.image.data[i+2],77);
+      err+=Math.abs(after.color.image.data[i]-v);
+      base+=Math.abs(before.color.image.data[i]-v);
+    }
+    assert.ok(err<base*.1);
+  }
+});
 
 test('secondary detail follows visible images, masks and UV decal density',()=>{
   assert.deepEqual(shape([atlas]),[4096,2048]);
