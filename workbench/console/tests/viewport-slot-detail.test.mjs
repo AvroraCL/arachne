@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Group,Mesh,PlaneGeometry,OrthographicCamera} from 'three';
 import {slotColorShape,slotDetailPlan,readSlotDetail,slotCoverage,nextSlotDetail,
-  flatSlotInfo,shareSlotDetails,detachSlotMaps,slotGroups,slotColorReserve} from '../public/viewport-slot-detail.mjs';
+  flatSlotInfo,shareSlotDetails,detachSlotMaps,slotGroups,slotColorReserve,slotColorRecovery,
+  shrinkSlotProxies} from '../public/viewport-slot-detail.mjs';
 import {textureUsage,updateTextureUsage,viewportColorSizes,proxyBudget} from '../public/texture-resources.mjs';
 
 const assets={art:{width:4096,height:2048},small:{width:300,height:250}};
@@ -164,6 +165,62 @@ test('reserve other colors during bootstrap and replan after the primary frame t
   assert.deepEqual(next(9).plan,{size:4096,proxy:512,colorShape:[4096,2048]});
   assert.deepEqual(next(3).plan,{size:2048,proxy:512,colorShape:[2048,1024]});
   assert.equal(next(1),null);
+});
+
+test('recover both turret aliases under 256 MiB without evicting native colors',t=>{
+  const budget=proxyBudget(),unit=1024**2;
+  const map=(width,height=width)=>({image:{width,height,data:{byteLength:width*height*4}},generateMipmaps:true});
+  const slot=(w,h,side)=>({revision:3,attempted:true,promoted:true,colorShape:[w,h],
+    previewSize:512,pixels:{},maps:{color:map(w,h),scalar:map(side),normal:map(side),detail:map(side)}});
+  const turret={...slot(2048,1024,512),colorShape:[4096,2048],limited:true};
+  const body=slot(4096,2048,1024),small=slot(2048,2048,1024);
+  const entries=new Map([['body',body],['turret',turret],['turret2',{...turret}],
+    ['trim',small],['trim2',{...small}]]);
+  const area=new Map([['body',1],['turret',2],['trim',.1]]);
+  const failed=new WeakSet();
+  const recover=()=>slotColorRecovery(entries,area,3,
+    (e,w,h,proxy,reserve)=>budget.fitsSlot(w,h,proxy,e.maps,reserve),failed);
+  const usage=extra=>updateTextureUsage(entries,{sources:[],textures:[
+    ...[...entries.values()].flatMap(e=>Object.values(e.maps)),map(extra*1024,1024)]});
+  t.after(()=>updateTextureUsage(entries,null));
+  assert.equal(slotColorReserve(entries),6*unit);
+  // 20.75 Mi texels plus 23 Mi for the other textures. Reclaiming one
+  // shared 1024 PBR set frees 2.25 Mi, just enough for the missing 6 Mi.
+  usage(23);
+  const next=recover();
+  assert.equal(next.entry,turret);
+  assert.deepEqual(next.plan,{size:4096,colorShape:[4096,2048],proxy:512});
+  assert.deepEqual(next.release.map(g=>g.slots.map(([name])=>name)),[['trim','trim2']]);
+  usage(26);
+  assert.equal(recover(),null,'shared PBR credit must not be counted twice');
+  usage(20);
+  assert.deepEqual(recover().release,[]);
+  entries.get('turret2').draft={};
+  assert.equal(recover(),null);
+  entries.get('turret2').draft=null;
+  failed.add(turret.maps);
+  assert.equal(recover(),null,'a failed recovery cannot spin on the other alias');
+  failed.delete(turret.maps);
+  turret.maps.color=map(4096,2048);
+  assert.equal(recover(),null);
+  assert.equal(slotColorReserve(entries),0);
+});
+
+test('cached Rust proxy repack retains shared color and retires old scalar maps once',()=>{
+  const disposed=[],color={dispose(){assert.fail('resident color discarded')}};
+  const map=k=>({dispose(){disposed.push(k)}});
+  const maps={color,normal:map('normal'),scalar:map('scalar')};
+  const pixels=new Uint8Array(32*32*15);
+  pixels.set([100,80,20,11,22]);
+  const entry={maps,pixels,previewSize:32,enabled:new Set(['color','normal'])};
+  const group={slots:[['one',entry],['two',{...entry}]]};
+  const bound=[];
+  shrinkSlotProxies(group,(_,w)=>({image:{data:new Uint8Array(w*w*4)},dispose(){}}),
+    (name,e)=>{assert.equal(e.maps.color,color);assert.ok(e.limited);bound.push(name);});
+  assert.deepEqual(bound,['one','two']);
+  assert.deepEqual(disposed.sort(),['normal','scalar']);
+  assert.deepEqual([...maps.scalar.image.data.slice(0,4)],[0,22,11,255]);
+  assert.ok(maps.normal.needsUpdate);
 });
 
 test('streamed color retains one-pixel lines through band boundaries and only averages the short axis',async t=>{

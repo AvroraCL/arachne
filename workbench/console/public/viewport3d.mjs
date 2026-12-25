@@ -3,7 +3,7 @@ import {decalChart} from './chromove-decal-chart.mjs';
 import {proxyBudget} from './texture-resources.mjs';
 import {materialPager} from './texture-pager.mjs';
 import {slotColorShape,slotCoverage,nextSlotDetail,readSlotDetail,flatSlotInfo,
-  shareSlotDetails,slotGroups,detachSlotMaps,slotColorReserve} from './viewport-slot-detail.mjs';
+  shareSlotDetails,slotGroups,detachSlotMaps,slotColorReserve,slotColorRecovery,shrinkSlotProxies} from './viewport-slot-detail.mjs';
 import {proxySize,textureLayout} from './texture-layout.mjs';
 import {reduceMaterial} from './uv-selection-geometry.mjs';
 import {manageWeights} from './skin-weights.mjs';
@@ -996,6 +996,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   // Keep the small, shared frame for editing. Upgrade saved sets one at a
   // time so a model with many materials cannot flood the detail worker.
   let slotTask=null,slotTimer=null;
+  const failedRecoveries=new WeakSet();
   function cancelSlotDetail(){
     clearTimeout(slotTimer);slotTimer=null;
     slotTask?.controller.abort();slotTask=null;
@@ -1028,34 +1029,52 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       // Wait for the smaller primary maps to be installed before accepting
       // a permanently reduced slot based on their old cost.
       if(proxyJob?.size<livePaint?.scalar.image.width){scheduleSlotDetail();return;}
-      if(![...slotTextures.values()].some(e=>e.colorShape&&!e.draft&&!e.attempted))return;
+      if(![...slotTextures.values()].some(e=>e.colorShape&&!e.draft&&(!e.attempted||e.limited)))return;
       shareSlotDetails(slotTextures,doc.revision,installSlotDetail);
       const fits=(entry,w,h,proxy,reserve)=>entry.budget.fitsSlot(w,h,proxy,entry.maps,reserve);
       // A 256/512 bootstrap frame precedes the primary color claim. Keep
       // room for it when deciding whether to upgrade secondary PBR maps.
       const primary=(savedPaint?.[1]??0)<=512&&doc.paint.layers?.length
         ?Math.min(4096,textureLayout(doc,doc.source.material).size,renderer.capabilities.maxTextureSize)**2:0;
-      const next=nextSlotDetail(slotTextures,slotCoverage(model,camera),doc.revision,fits,primary);
+      const areas=slotCoverage(model,camera);
+      const next=nextSlotDetail(slotTextures,areas,doc.revision,fits,primary);
       if(next)void promoteSlot(next.name,next.entry,next.plan,fits);
+      else if(!primary&&![...slotTextures.values()].some(e=>e.view.pendingFrame())){
+        const recover=slotColorRecovery(slotTextures,areas,doc.revision,fits,failedRecoveries);
+        if(recover)void promoteSlot(recover.name,recover.entry,recover.plan,fits,true);
+      }
     },180);
+  }
+  function bindSlotDetail(name,entry){
+    pager.source(name,entry.maps,entry.pixels,entry.previewSize);
+    paintMaterials(name);
   }
   function installSlotDetail(name,entry,maps,limited){
     detachSlotMaps(slotTextures,entry);
     entry.maps=maps;entry.promoted=true;entry.attempted=true;entry.limited=limited;
-    pager.source(name,maps,entry.pixels,entry.previewSize);
-    paintMaterials(name);
+    bindSlotDetail(name,entry);
   }
-  async function promoteSlot(name,entry,plan,fits){
+  async function promoteSlot(name,entry,plan,fits,recover=false){
     const task=slotTask={entry,controller:new AbortController()};
     let retry=false;
     try{
       const reduced=plan.colorShape.some((v,i)=>v<entry.colorShape[i]);
       const nativeFill=!reduced&&entry.flat?.nativeFill&&doc.paint.workingColorSpace==='srgb';
       const maps=await readSlotDetail(entry.context,{...plan,nativeFill},[...entry.enabled],createLiveTexture,task.controller.signal);
+      if(recover&&task===slotTask){
+        // Nothing is released until the upload succeeds. Recheck aliases,
+        // visibility and memory after the asynchronous download.
+        const current=slotColorRecovery(slotTextures,slotCoverage(model,camera),doc.revision,fits,failedRecoveries);
+        if(current?.entry!==entry){
+          for(const map of Object.values(maps))map.dispose();
+          return;
+        }
+        for(const group of current.release)shrinkSlotProxies(group,createLiveTexture,bindSlotDetail);
+      }
       if(task!==slotTask||!fits(entry,...plan.colorShape,plan.proxy)){
         // The primary frame can arrive mid-stream. Replan against its actual
         // cost, instead of permanently marking the quick frame as complete.
-        retry=task===slotTask;
+        retry=!recover&&task===slotTask;
         for(const map of Object.values(maps))map.dispose();
         return;
       }
@@ -1066,6 +1085,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         installSlotDetail(slot,owner,maps,reduced||plan.proxy<plan.size/2);
       shareSlotDetails(slotTextures,doc.revision,installSlotDetail);
     }catch(error){
+      if(recover&&!task.controller.signal.aborted&&entry.maps)failedRecoveries.add(entry.maps);
       if(!task.controller.signal.aborted)console.warn('高清材质加载失败，保留快速预览',name,error);
     }finally{
       if(slotTask===task){

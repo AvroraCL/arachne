@@ -1,7 +1,7 @@
 import {bandRows,pbrStride,readMaterialBands} from './material-frame.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
 import {classifyLiveFrameReply,packProxyBand} from './uv-selection-geometry.mjs';
-import {livePaintTextureSpaces} from './viewport-materials.mjs';
+import {livePaintTextureSpaces,updateLivePaintTextures,fillLivePaintTextures} from './viewport-materials.mjs';
 import {Box3,Matrix4} from 'three';
 
 // Rank only when scheduling a background upload. Project cached mesh bounds,
@@ -143,11 +143,64 @@ function missingColorPixels(entry){
 }
 export function slotColorReserve(entries){
   let reserve=0;
+  let shared;
   for(const entry of entries.values()){
-    if(!entry.colorShape||entry.draft||entry.attempted)continue;
+    if(!entry.colorShape||entry.draft)continue;
+    if(entry.attempted){
+      if(!entry.promoted||!entry.limited||shared?.has(entry.maps))continue;
+      (shared??=new Set()).add(entry.maps);
+    }
     reserve+=missingColorPixels(entry);
   }
   return reserve;
+}
+
+// A reduced upload can outlive the temporary pressure that caused it. Once
+// previews have settled, trade only optional PBR resolution for native color.
+// Never count an aliased texture twice, or evict color to fund another slot.
+export function slotColorRecovery(entries,areas,revision,fits,failed){
+  const groups=slotGroups(entries,areas).filter(g=>g.slots.every(([,e])=>
+    e.revision===revision&&!e.draft&&e.attempted));
+  const donors=groups.filter(group=>{
+    const entry=group.slots[0][1];
+    return entry.pixels&&entry.previewSize===512&&entry.maps.scalar.image.width>512;
+  });
+  for(let i=groups.length-1;i>=0;i--){
+    const [name,entry]=groups[i].slots[0];
+    if(!entry.limited||!entry.colorShape||!missingColorPixels(entry)||failed?.has(entry.maps))continue;
+    const [w,h]=entry.colorShape,release=[];
+    const plan={size:Math.max(2048,w,h),proxy:512,colorShape:[w,h]};
+    if(fits(entry,w,h,512,0))return {name,entry,plan,release};
+    let credit=0;
+    for(const group of donors){
+      const donor=group.slots[0][1];
+      if(donor===entry)continue;
+      const side=donor.maps.scalar.image.width;
+      credit+=(side**2-512**2)*(Object.keys(donor.maps).length-1);
+      release.push(group);
+      if(fits(entry,w,h,512,-credit))return {name,entry,plan,release};
+    }
+  }
+  return null;
+}
+
+// Reuse the cached quick frame and the existing Rust packer. All aliases keep
+// the same color object and mip chain, including while the new maps upload.
+export function shrinkSlotProxies(group,create,rebind){
+  const {maps,pixels,previewSize:size,enabled}=group.slots[0][1];
+  const {maps:small}=updateLivePaintTextures(null,size,[...enabled],space=>create(space,size));
+  fillLivePaintTextures(pixels,size,small);
+  small.color.dispose();
+  for(const [key,map] of Object.entries(small)){
+    if(key==='color')continue;
+    maps[key].dispose();
+    map.needsUpdate=true;
+    maps[key]=map;
+  }
+  for(const [name,owner] of group.slots){
+    owner.limited=true;
+    rebind(name,owner);
+  }
 }
 
 export function nextSlotDetail(entries,areas,revision,fits,reserve=0){
