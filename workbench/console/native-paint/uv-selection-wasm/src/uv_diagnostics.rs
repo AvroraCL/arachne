@@ -1,6 +1,9 @@
 //! Local distortion and exact overlaps for the evaluated texture set.
 //! Results are in triangle order, independent of material seam duplication.
-use super::{area, cross, dot, overlap, sub, Point, Uv};
+use super::{area, overlap, Point, Uv};
+#[path = "../../texel_density.rs"]
+mod texel_density;
+pub(super) use texel_density::stretch;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -86,26 +89,18 @@ impl Tree {
     }
 }
 
-// Ratio of the singular values of the surface-to-UV Jacobian. Rigid changes,
-// reflection and uniform scale cancel out. A flattened axis returns zero.
-pub(super) fn stretch([a, b, c]: [Point; 3], [p, q, r]: [Uv; 3]) -> Option<(f64, f64, f64)> {
-    let (x, y) = (sub(b, a), sub(c, a));
-    let n = cross(x, y);
-    let surface = dot(n, n).sqrt();
-    let paper = area(p, q, r).abs();
-    let (u, v) = (
-        [q[0] - p[0], q[1] - p[1], 0.],
-        [r[0] - p[0], r[1] - p[1], 0.],
-    );
-    let (xx, yy, uu, vv) = (dot(x, x), dot(y, y), dot(u, u), dot(v, v));
-    if surface <= xx.max(yy) * 1e-12 || paper <= uu.max(vv) * 1e-12 {
-        return None;
-    }
-    let h = ((xx * vv + yy * uu - 2. * dot(x, y) * dot(u, v)) / (2. * surface * paper)).max(1.);
-    Some((h + (h * h - 1.).sqrt(), surface, paper))
+#[derive(Deserialize)]
+struct Request {
+    parts: Vec<Input>,
+    size: [u32; 2],
 }
 
-fn inspect(parts: Vec<Input>) -> Result<Value, &'static str> {
+fn inspect(Request { parts, size }: Request) -> Result<Value, &'static str> {
+    if !size.iter().all(|n| (1..=65536).contains(n)) {
+        return Err("贴图尺寸无效");
+    }
+    let [w, h] = size.map(f64::from);
+    let mut minimum = Vec::new();
     let mut triangles = Vec::new();
     let mut ratio = Vec::new();
     let mut mirrored = Vec::new();
@@ -131,12 +126,15 @@ fn inspect(parts: Vec<Input>) -> Result<Value, &'static str> {
             if uv.iter().flatten().any(|v| !(0.0..=1.0).contains(v)) {
                 outside.push(index);
             }
-            let Some((s, a, b)) = stretch(positions, uv) else {
+            let pixels = uv.map(|[u, v]| [u * w, v * h]);
+            let Some((s, a, b)) = stretch(positions, pixels) else {
+                minimum.push(0u32);
                 ratio.push(0u16);
                 densities.push(0.);
                 continue;
             };
             world += a;
+            minimum.push(texel_density::minimum((s, a, b)).round() as u32);
             atlas += b;
             densities.push((b / a).sqrt());
             ratio.push((s * 1000.).round() as u16);
@@ -189,7 +187,7 @@ fn inspect(parts: Vec<Input>) -> Result<Value, &'static str> {
         .collect::<Vec<_>>();
     Ok(
         json!({"stretch":ratio,"density":density,"mirrored":mirrored,"outside":outside,
-        "overlap":overlapping,"complete":budget>0,"texels":if world>0.{mean*4096.}else{0.}}),
+        "overlap":overlapping,"complete":budget>0,"minimum":minimum,"size":size,"texels":if world>0.{mean}else{0.}}),
     )
 }
 

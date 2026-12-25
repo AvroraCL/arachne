@@ -56,13 +56,13 @@ function toScene(file,node,positions){
   for(const row of positions)v.fromArray(row).applyMatrix4(world).toArray(row);
   return positions;
 }
-export function analyzeUVLayout(file,name,set=0){
+export function analyzeUVLayout(file,name,set=0,size){
   return inspectUV(parts(file,name).map(({node,part})=>{
     const positions=toScene(file,node,rows(file,part.attributes.POSITION,'VEC3'));
     const uv=rows(file,part.attributes[coordinate(set)],'VEC2');
     const indices=part.indices==null?positions.map((_,i)=>i):rows(file,part.indices,'SCALAR',true);
     return {positions,indices,uv};
-  }));
+  }),size);
 }
 
 export function planUVEdit(file,{material,changes,udim,keepPaint,set=0}){

@@ -83,11 +83,13 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     setView(next,pan.map(v=>v*next/zoom));
   }
   const check=(label,key,shortcut)=>command(label,()=>toggle(key),shortcut,true,options[key]?'eye':'hidden');
+  const heatmaps=[['stretch','显示拉伸'],['density','显示相对密度'],['minimum','显示细节密度']];
   const viewItems=()=>[command('适应全部',fit,'Home',true,'fit'),command('聚焦所选',frameSelection,'F',!!vertices.size,'focus'),
     command('实际大小',actual,'100%'),null,check('工具栏','tools','T'),check('侧栏','panel','N'),
     check('显示网格','grid'),check('显示贴图','image'),check('固定当前贴图','pinImage'),check('显示内部边','wire'),check('显示 UV','overlay','Shift Z'),null,
-    command('检查 UV…',showInspection,'',!!mesh,'uv'),...['stretch','density'].map((key,i)=>
-      command(i?'显示纹素密度':'显示拉伸',()=>inspection.toggle(inspection.active()===key?'off':key),'',!!mesh,inspection.active()===key?'eye':'hidden'))];
+    command('检查 UV…',showInspection,'',!!mesh,'uv'),
+    ...heatmaps.map(([key,label])=>
+      command(label,()=>inspection.toggle(inspection.active()===key?'off':key),'',!!mesh,inspection.active()===key?'eye':'hidden'))];
   function showInspection(){
     options.panel=true;options.tab=3;options.compact=false;
     refresh();ctx.onChange();focus();
@@ -186,7 +188,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   registerEditorCommands(ctx,signal,focus,()=>pending||transform||drag?[]:[
     ['UV',editItems()],['UV 选择',selectionItems()],['UV 视图',[
       command('检查 UV…',showInspection,'',!!mesh),command('适应全部',fit,'Home'),command('聚焦所选',frameSelection,'F',!!vertices.size),
-      command('显示拉伸',()=>inspection.toggle('stretch'),'',!!mesh),command('显示纹素密度',()=>inspection.toggle('density'),'',!!mesh),
+      ...heatmaps.map(([key,label])=>command(label,()=>inspection.toggle(key),'',!!mesh)),
       command('关闭 UV 热图',()=>inspection.toggle('off'),'',inspection.active()!=='off')
     ]]
   ]);
@@ -209,8 +211,8 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     refresh,onChange:ctx.onChange});
   frameSidebar.panel.classList.add('uv-details');
   const inspection=createUVInspection({stage,body:frameSidebar.pages.get(3).body,make,project,signal,refresh,focus,onChange:ctx.onChange,
-    read:()=>({mesh,options,busy:pending||!!transform||!!drag}),
-    request:()=>bridge.editMesh(project.origin(),{preview:true,uvMaterial:material(),uvSet,uvInspect:true}),
+    read:()=>({mesh,options,busy:pending||!!transform||!!drag,size:[resolution(),resolution(1)]}),
+    request:()=>bridge.editMesh(project.origin(),{preview:true,uvMaterial:material(),uvSet,uvInspect:true,uvSize:[resolution(),resolution(1)]}),
     selectFaces:ids=>{mode=2;setSelection(ids);ctx.onChange();}
   });
   const sidebar=createUVSidebar({resolution,pages:frameSidebar.pages,options,cursor,button,make,toggle,toggles,apply,atlas,arrange,marking,fit,frameSelection,actual,

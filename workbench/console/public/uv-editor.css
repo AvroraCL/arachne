@@ -47,6 +47,9 @@
 .uv-details details>label>span:first-child{flex-basis:40%}
 .uv-details .workspace-range-field{--paint-control-height:20px}
 .uv-mirror{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
+.uv-mirror[hidden],.uv-issue[hidden]{display:none}
+label.uv-mirror{align-items:center;justify-content:space-between}
+label.uv-mirror input{width:6em;min-width:0}
 .uv-mirror button{flex:1 1 auto;min-width:0;padding-inline:4px}
 .uv-notice{bottom:12px;left:50%;transform:translateX(-50%);width:max-content;max-width:85%;
   padding:5px 10px;border-radius:5px;background:#1a1a1aeb;color:#eee;pointer-events:none;font-size:12px}

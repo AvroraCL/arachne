@@ -6,7 +6,7 @@ const tests=[
   ['flat','退化','UV 或模型上的面积为零'],
   ['mirrored','镜像','UV 方向反转，可能是有意镜像']
 ];
-const layers={off:'关闭',stretch:'拉伸',density:'密度'};
+const layers={off:'关闭',stretch:'拉伸',density:'相对密度',minimum:'细节'};
 const colors=['#324daf','#3178d7','#28b4ce','#34bf93','#7fc659','#e3c342','#ed852f','#df4436','#b31f46','#c543b0'];
 
 export function classifyUV(mesh,result){
@@ -23,15 +23,21 @@ export function classifyUV(mesh,result){
   return hits;
 }
 
-function makePaths(mesh,result,mode){
-  const paths=colors.map(()=>new Path2D());
+// Bound the complexity of each Canvas fill even if most of an atlas shares a bin.
+export function inspectionPaths(mesh,result,mode,target){
+  const paths=colors.map(()=>[]),counts=new Uint32Array(colors.length);
   const stretch=mode==='stretch';
   for(const [i,value] of result[mode].entries()){
     // Stretch 1x..3x, density 0.5x..2x around the area's RMS density.
-    const bin=!value?9:stretch?Math.min(8,Math.round(Math.log2(value/1000)*5)):
+    const bin=mode==='minimum'?(value<target/2?8:value<target?6:value<target*2?3:2):
+      !value?9:stretch?Math.min(8,Math.round(Math.log2(value/1000)*5)):
       Math.max(0,Math.min(8,Math.round(4+Math.log2(value/1000)*4)));
-    const path=paths[bin],[a,b,c]=mesh.triangles[i].ids;
-    path.moveTo(...mesh.points[a]);path.lineTo(...mesh.points[b]);path.lineTo(...mesh.points[c]);path.closePath();
+    const group=paths[bin],[a,b,c]=mesh.triangles[i].ids;
+    if(counts[bin]++%512===0)group.push(new Path2D());
+    const path=group.at(-1),p=mesh.points[a],q=mesh.points[b],r=mesh.points[c];
+    // Keep mirrored overlaps from cancelling under the nonzero fill rule.
+    const flip=(q[0]-p[0])*(r[1]-p[1])<(r[0]-p[0])*(q[1]-p[1]);
+    path.moveTo(...p);path.lineTo(...(flip?r:q));path.lineTo(...(flip?q:r));path.closePath();
   }
   return paths;
 }
@@ -51,13 +57,21 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
   overlay.append(left,bar,right);
   const warning=make('div','uv-panel-text');
   let mesh=null,steps='',source=null,result=null,hits=null,waiting=null,error='',generation=0;
-  let shown='',paths=null;
+  let shown='',paths=null,extent='';
   const active=()=>read().options.heatmap??'off';
   for(const [key,title] of Object.entries(layers)){
     const b=make('button','',title);b.type='button';b.onclick=()=>toggle(key);
     controls.append(b);buttons.set(key,b);
   }
-  scale.append(controls,status);
+  const limit=make('label','uv-mirror','目标 px/m'),input=make('input');
+  Object.assign(input,{type:'number',min:1,max:100000,step:1,value:500});
+  limit.title='按采样最稀疏的方向估算。例：4 mm 细线需要 2 个像素，目标设为 500 px/m。';
+  input.onchange=()=>{if(!input.value||!input.validity.valid)input.value=500;shown='';refresh();};
+  limit.append(input);
+  const low=make('button','uv-issue');
+  low.type='button';
+  low.onclick=()=>{if(hits?.low?.size&&!read().busy){selectFaces([...hits.low]);focus();}};
+  scale.append(controls,status,limit,low);
   for(const [key,label,title] of tests){
     const b=make('button','uv-issue',label),count=make('span','','—');
     b.type='button';b.title=title;b.append(count);b.onclick=()=>pick(key);
@@ -72,8 +86,9 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
   }
   function sync(){
     const state=read(),doc=project.document;
-    if(mesh!==state.mesh){
-      mesh=state.mesh;source=null;reset();
+    const size=state.size.join('×');
+    if(mesh!==state.mesh||extent!==size){
+      mesh=state.mesh;extent=size;source=null;reset();
     }
     const mode=active(),visible=state.options.panel&&state.options.tab===3;
     if(!buttons.has(mode)){state.options.heatmap='off';return sync();}
@@ -83,10 +98,18 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
       source=doc;
     }
     if((visible||mode!=='off')&&mesh&&!result&&!error&&!waiting&&!state.busy)void fetchResult();
+    const target=input.valueAsNumber||500;
+    if(mode==='minimum'&&result&&hits.target!==target){
+      hits.target=target;hits.low=new Set();
+      result.minimum.forEach((v,i)=>{if(v<target)hits.low.add(mesh.triangles[i].face);});
+    }
     if(visible){
+      limit.hidden=low.hidden=mode!=='minimum';
+      low.disabled=state.busy||!hits?.low?.size;
+      low.textContent='选择低于目标的面 · '+(hits?.low?.size??'—');
       for(const [key,b] of buttons)b.setAttribute('aria-pressed',String(mode===key));
       status.textContent=error||(!mesh?'暂无网格':waiting?'正在检查 UV…':result?
-        '平均密度 '+Number(result.texels.toFixed(1))+' px/m':'等待编辑完成');
+        size+' · 平均 '+Number(result.texels.toFixed(1))+' px/m':'等待编辑完成');
       warning.textContent=result&&!result.complete?'重叠检查未完成，只列出已定位的面。':'镜像或重叠也可用于复用贴图。';
       for(const [key,{b,count}] of actions){
         b.disabled=state.busy||!hits?.[key].size;
@@ -97,15 +120,21 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
     const show=mode!=='off'&&result&&state.options.overlay&&!state.busy;
     overlay.hidden=!show;
     if(show&&shown!==mode){
-      shown=mode;paths=makePaths(mesh,result,mode);
-      left.textContent=mode==='stretch'?'拉伸 1×':'密度 ½×';
-      right.textContent=mode==='stretch'?'3×+':'2×+';
+      shown=mode;paths=inspectionPaths(mesh,result,mode,target);
+      const detail=mode==='minimum';
+      bar.style.background=detail?'linear-gradient(to right,#b31f46 25%,#ed852f 25% 50%,#34bf93 50% 75%,#28b4ce 75%)':
+        'linear-gradient(to right,'+colors.slice(0,9).join(',')+')';
+      left.textContent=detail?'不足 '+target:mode==='stretch'?'拉伸 1×':'密度 ½×';
+      right.textContent=detail?'达标 px/m':mode==='stretch'?'3×+':'2×+';
     }
   }
   function draw(g){
     if(!paths||overlay.hidden)return;
     g.save();g.globalAlpha=.86;
-    for(const [i,path] of paths.entries()){g.fillStyle=colors[i];g.fill(path);}
+    for(const [i,group] of paths.entries()){
+      g.fillStyle=colors[i];
+      for(const path of group)g.fill(path);
+    }
     g.restore();
   }
   async function fetchResult(){
@@ -115,6 +144,8 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
     source=project.document;steps=JSON.stringify(source?.modeling?.steps??[]);
     waiting=Promise.resolve().then(request).then(data=>{
       if(id!==generation||signal.aborted)return;
+      if(data.size?.join('×')!==extent||data.minimum?.length!==mesh.triangles.length)
+        throw Error('UV 检查尺寸不一致，请刷新工作台');
       hits=classifyUV(mesh,data);result=data;error='';
       return data;
     }).catch(e=>{if(id===generation)error=e.message;}).finally(()=>{

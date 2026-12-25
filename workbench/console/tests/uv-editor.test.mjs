@@ -6,7 +6,24 @@ import {bindUVLayout} from '../model-registration.mjs';
 import {restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 import {uvMeshTopology,inspectUV} from '../public/uv-selection-geometry.mjs';
-import {classifyUV} from '../public/uv-inspection.mjs';
+import {classifyUV,inspectionPaths} from '../public/uv-inspection.mjs';
+
+test('dense UV overlays bound fill batches and keep mirrored stacks visible',()=>{
+  const previous=globalThis.Path2D;
+  globalThis.Path2D=class {
+    count=0;
+    moveTo(){this.first=true;}
+    lineTo(x,y){if(this.first)assert.deepEqual([x,y],[1,0]);this.first=false;}
+    closePath(){this.count++;}
+  };
+  try{
+    const mesh={points:[[0,0],[1,0],[0,1]],triangles:Array.from({length:1025},(_,i)=>({ids:i%2?[0,2,1]:[0,1,2]}))};
+    const paths=inspectionPaths(mesh,{minimum:new Uint32Array(1025).fill(100)},'minimum',500);
+    assert.deepEqual(paths.flat().map(p=>p.count),[512,512,1]);
+  }finally{
+    if(previous===undefined)delete globalThis.Path2D;else globalThis.Path2D=previous;
+  }
+});
 import {uvTopology,pickUV,uvTransform,uvBounds,readLinkedUV,modelSelectionFromUV} from '../public/uv-topology.mjs';
 import {readUVLayout,analyzeUVLayout} from '../mesh-uv.mjs';
 import {unpack,writer,rows} from '../mesh-glb.mjs';
@@ -61,6 +78,18 @@ test('UV inspection measures anisotropy independently of scale and distinguishes
   file.doc.nodes[0].scale=[2,2,2];const after=analyzeUVLayout(file,name);
   assert.deepEqual(before.stretch,after.stretch);
   assert.equal(after.texels*2,before.texels);
+});
+test('UV diagnostics use rectangular pixel dimensions and report the weakest axis in px/m',()=>{
+  const part={uv:[[0,0],[1,0],[0,1]],positions:[[0,0,0],[2,0,0],[0,1,0]],indices:[0,1,2]};
+  const even=inspectUV([part],[1024,512]);
+  assert.equal(even.texels,512);
+  assert.deepEqual(even.minimum,[512]);
+  assert.deepEqual(even.stretch,[1000]);
+  const narrow=inspectUV([part],[512,1024]);
+  assert.deepEqual(narrow.minimum,[256]);
+  assert.deepEqual(narrow.stretch,[4000]);
+  assert.equal(narrow.texels,512);
+  assert.throws(()=>inspectUV([part],[0,512]));
 });
 test('transforms preview from the starting state, restore on cancel and reject out-of-range UVs',()=>{
   const mesh=uvTopology([fixture()]),original=structuredClone(mesh.points);
