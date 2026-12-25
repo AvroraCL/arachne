@@ -120,6 +120,14 @@ try{
     await fs.rename(gui,electronBin);
     await copy(path.join(linux,'portable-launcher.sh'),gui);
     await copy(path.join(linux,'portable-browser.mjs'),path.join(app,'portable-browser.mjs'));
+    for(const name of ['com.arachne.Workbench.desktop','com.arachne.Workbench.xml','desktop-entry-paths.sh'])
+      await copy(path.join(linux,name),path.join(resources,'linux',name));
+    for(const name of ['install-desktop-entry.sh','uninstall-desktop-entry.sh']){
+      const dst=path.join(bundle,name);
+      await copy(path.join(linux,name),dst);
+      await fs.chmod(dst,0o755);
+    }
+    await copy(path.join(linux,'README-PORTABLE.txt'),path.join(bundle,'README-PORTABLE.txt'));
     // Chromium checks this path before the system helper. An unprivileged
     // tar extraction can never provision a working setuid helper here.
     await fs.unlink(path.join(bundle,'chrome-sandbox'));
