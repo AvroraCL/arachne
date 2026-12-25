@@ -1,5 +1,5 @@
 import {vehicleReport} from './wt-report.mjs';
-import {bindTransform} from './wt-live-transform.mjs';
+import {bindTransform,fitClearance} from './wt-live-transform.mjs';
 import {panel,field,element} from './surface-addon.mjs';
 import {textureLayout} from './texture-layout.mjs';
 import {downloadTexture} from './texture-output.mjs';
@@ -64,8 +64,8 @@ export function open(ctx){
   const source=field(controls,'图案','','file');
   source.accept='image/png,image/jpeg,image/webp';
   const clear=button(controls,'移除图案',()=>{source.value='';photoId++;update();});
-  const zoom=numeric('缩放 (%)',100,10,800,1),rotation=numeric('角度 (°)',0,-180,180,1);
-  const offsetX=numeric('水平 (%)',0,-100,100,.1),offsetY=numeric('垂直 (%)',0,-100,100,.1);
+  const zoom=numeric('缩放 (%)',100,10,6400,1),rotation=numeric('角度 (°)',0,-180,180,1);
+  const offsetX=numeric('水平 (%)',0,-3200,3200,.1),offsetY=numeric('垂直 (%)',0,-3200,3200,.1);
   const mask=field(controls,'检查图层','选择蒙版',['选择蒙版']);
   let point=null,photoId=0;
   let points=[];
@@ -88,9 +88,26 @@ export function open(ctx){
     }
   }
   const reset=button(row,'返回部件',()=>{point=null;update();});
-  const acceptHidden=field(main,'仍在被完全遮挡的板面上写入',false,'checkbox');
+  const suggest=button(row,'选取建议板面',()=>{
+    const rect=result?.audit?.clear;
+    if(!rect||point!=null||multi())return;
+    point=(rect.y+Math.floor(rect.h/2))*width+rect.x+Math.floor(rect.w/2);
+    update();
+  });
+  suggest.title='按当前投影视角选取最大连续空位的中心，仍可手动重选';
+  const fit=button(row,'图案移入空位',()=>{
+    if(!result?.drag)return;
+    const next=fitClearance(result.drag,result.audit.clear,rotation.valueAsNumber);
+    if(!next||Math.max(Math.abs(next.offsetX),Math.abs(next.offsetY))>3200){
+      status.textContent='此处空位不足，试试旋转图案或改选更大的板面';return;
+    }
+    zoom.value=next.zoom;offsetX.value=next.offsetX;offsetY.value=next.offsetY;
+    update();
+  });
+  fit.title='按当前角度等比放进建议区域，重新检查后再写入';
+  const acceptHidden=field(main,'已核对遮挡或断笔，保留此落点',false,'checkbox');
   acceptHidden.parentElement.hidden=true;
-  acceptHidden.onchange=()=>{apply.disabled=!result?.pixels||!acceptHidden.checked;};
+  acceptHidden.onchange=()=>{lock(!result?.pixels||!acceptHidden.checked);};
   const hasPhoto=()=>kind.selectedIndex===4&&source.files.length>0;
   const note=element(controls,'p');
   const prefs=element(main,'div','','assist-row assist-recipe');
@@ -151,6 +168,7 @@ export function open(ctx){
   async function image(){
     const before=seq;
     await ui.verify();
+    if(!acceptHidden.parentElement.hidden&&!acceptHidden.checked)throw Error('请先核对遮挡或断笔');
     if(!result?.pixels||before!==seq)throw Error('请等待有效预览');
     const blob=await save();
     ui.current();
@@ -171,8 +189,11 @@ export function open(ctx){
   const resetLive=bindTransform({canvas,signal,get:()=>body.disabled?null:live,params,zoom,rotation,offsetX,offsetY,
     begin(){
       // A second gesture can start while the previous high-resolution atlas is baking.
-      seq++;clearTimeout(timer);pending=null;result=null;lock(true);
+      seq++;clearTimeout(timer);pending=null;result=null;lock(true);fit.disabled=true;
       acceptHidden.disabled=true;status.textContent='交互预览 · 松手后按贴图原尺寸重新计算';
+    },
+    feedback({ink,danger,blocked}){
+      status.textContent=ink?'拖动预估　遮挡 '+(blocked*100/ink).toFixed(1)+'%　避让区 '+(danger*100/ink).toFixed(1)+'%':'拖动预估　图案已移出可绘区域';
     },
     commit:()=>update(true)});
   function update(reuse){
@@ -193,6 +214,10 @@ export function open(ctx){
     confirm.disabled=true;
     angle.parentElement.hidden=!plate&&!exam;
     reset.hidden=point==null;
+    suggest.hidden=!plate||point!=null||multi();
+    suggest.disabled=true;
+    fit.hidden=!hasPhoto()||point==null||multi();
+    fit.disabled=true;
     focus.parentElement.hidden=point!=null;
     canvas.classList.toggle('isolated',point!=null);
     for(const f of [zoom,offsetX,offsetY,rotation])f.parentElement.hidden=!hasPhoto();
@@ -333,6 +358,14 @@ export function open(ctx){
     canvas.classList.toggle('movable',!!data.drag);
     canvas.getContext('2d').putImageData(new ImageData(data.rgba,width,height),0,0);
     if(multi()&&point==null)markPicks();
+    const rect=data.audit?.clear;
+    fit.disabled=!rect||!data.drag;
+    if((!suggest.hidden||!fit.hidden&&overlay.selectedIndex===3)&&rect){
+      suggest.disabled=false;
+      const g=canvas.getContext('2d');
+      g.save();g.strokeStyle='#6edba7';g.lineWidth=2;g.setLineDash([9,5]);
+      g.strokeRect(rect.x,rect.y,rect.w,rect.h);g.restore();
+    }
     const n=x=>x.toLocaleString();
     status.textContent='可绘 '+n(data.pixels)+' px　共享 '+n(data.overlap)+'　其中异向 '+n(data.mirror)+
       '　保护 '+n(data.protectedPixels)+(front.checked?'　不可见 '+n(data.blocked):'')+
@@ -344,16 +377,21 @@ export function open(ctx){
         else if(!data.pixels)status.textContent='没有可写入的像素，请检查图案范围、遮挡、保护区及共享 UV';
       }
       else if(kind.selectedIndex===5)status.textContent='只读检查 · '+mask.selectedOptions[0].textContent;
-      const labels=['按原 UV 回投','红色 遮挡　黄色 落差（透明件按实体估算）','青色 长切边　粉色 空隙　黄色 孤块',
+      const labels=['按原 UV 回投','红色 遮挡　黄色 结构　橙色 跨障','青色 长切边　粉色 空隙　黄色 孤块',
         '绿色 可用　红色 避让（遮挡、边缘、落差及 UV 风险）'+(ink?'　风险占比 '+(100*data.audit.danger/ink).toFixed(1)+'%':'')];
+      const {interruptedLines,peakMm,danger}=data.audit;
+      const clearance=rect?'建议空位 '+rect.widthMm+' × '+rect.heightMm+' mm（投影，预留 12 mm）':'未发现连续空位';
+      const warning=interruptedLines?'　疑似断笔 '+interruptedLines+' 条扫描线 · 最大 '+peakMm+' mm':'';
       const panel=data.audit.panel;
       const coverage=panel?(panel.eligible?'板面覆盖 '+(panel.covered*100/panel.eligible).toFixed(1)+'%　未覆盖 '+n(panel.eligible-panel.covered)+' px（灰度低于 128，原色中标红）':'无可检查的独占 UV')+'\n':'';
-      audit.textContent=coverage+labels[overlay.selectedIndex]+'　'+(ink?'遮挡 '+(hidden*100/ink).toFixed(1)+'%　空隙 '+holes+'　孤块 '+islands+'　长边 '+cuts+'　结构附近 '+structural:'当前方向没有可见图案');
+      audit.textContent=(!suggest.hidden?clearance:coverage+labels[overlay.selectedIndex]+'　'+(ink?'遮挡 '+(hidden*100/ink).toFixed(1)+'%　空隙 '+holes+'　孤块 '+islands+'　长边 '+cuts+'　结构附近 '+structural:'当前方向没有可见图案'))+warning;
+      if(hasPhoto()&&ink&&danger&&overlay.selectedIndex!==3)audit.textContent+='　避让区 '+(danger*100/ink).toFixed(1)+'%';
     }
     lock(!data.pixels);
-    if(data.pixels&&data.audit?.ink&&data.audit.hidden===data.audit.ink){
-      status.textContent='当前方向的图案全部被遮挡，请检查落点或切换方向。';
-      acceptHidden.parentElement.hidden=false;apply.disabled=true;
+    if(data.pixels&&data.audit?.ink&&(data.audit.hidden===data.audit.ink||
+      hasPhoto()&&(data.audit.hidden||data.audit.interruptedLines))){
+      status.textContent=data.audit.hidden===data.audit.ink?'当前方向的图案全部被遮挡，请检查落点或切换方向。':'图案有遮挡或疑似断笔，建议移动或切换方向核对。';
+      acceptHidden.parentElement.hidden=false;lock(true);
     }
   };
   worker.postMessage({type:'load',id:doc.id,slot,model:rule?.model,protectedNames:rule?.objects});

@@ -106,7 +106,8 @@ impl Chart {
         let (points, transform) = params.split_at(params.len() - 5);
         let [angle, zoom, ox, oy, rotation] = std::array::from_fn(|i| f32::from_bits(transform[i]));
         if !(0.0..=89.).contains(&angle)
-            || !(0.1..=8.).contains(&zoom)
+            // Narrow markings on long plates can require more than 8x to fit between fittings.
+            || !(0.1..=64.).contains(&zoom)
             || ![ox, oy, rotation]
                 .iter()
                 .all(|x| x.is_finite() && x.abs() <= 360.)

@@ -1,13 +1,14 @@
 // All counts refer to the current orthographic inspection plane, not UV islands.
 // A break in depth or object ID is a hardware boundary, never a hole to fill.
-export function inspectSurface(w,h,ids,depth,behind,alpha,rgba,mode){
+export function inspectSurface(w,h,ids,depth,behind,alpha,rgba,mode,risk){
   const n=w*h,seen=new Uint8Array(n),queue=new Uint32Array(n),step=new Uint8Array(n);
   let ink=0,hidden=0,holes=0,islands=0,cuts=0,structural=0;
   const mark=(i,r,g,b)=>{rgba[4*i]=r;rgba[4*i+1]=g;rgba[4*i+2]=b;};
   function edge(i,j){
-    if(ids[i]!==ids[j]||Math.abs(depth[i]-depth[j])>.012)step[i]=step[j]=1;
+    if(ids[i]!==ids[j]||!risk&&Math.abs(depth[i]-depth[j])>.012)step[i]=step[j]=1;
   }
   for(let i=0;i<n;i++){
+    if(risk?.[i]&(4|8))step[i]=1;
     if(i%w)edge(i,i-1);
     if(i>=w)edge(i,i-w);
     if(alpha[i]>=128){ink++;if(behind[i])hidden++;}

@@ -52,7 +52,7 @@
   & .wt-report-list button:hover{background:#404040}
   & .wt-report-list button[aria-pressed=true]{background:#335985}
   & .wt-report-list button[aria-pressed=true] small{color:#dfedff}
-  & .wt-report canvas{cursor:default}
+  & .wt-report canvas{cursor:zoom-in}
   & .wt-report .assist-row label{display:flex;align-items:center;gap:6px;white-space:nowrap;flex:none;margin:0}
   & .wt-report .assist-row select{width:90px}
   & .wt-report .assist-row{gap:14px}

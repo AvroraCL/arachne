@@ -90,7 +90,7 @@ self.onmessage=async({data})=>{
       const buffers=[result.objects.buffer,result.rgba.buffer];
       if(result.drag){
         result.drag.art=thumbnail;
-        buffers.push(result.drag.xy.buffer,result.drag.shade.buffer,result.drag.valid.buffer);
+        buffers.push(result.drag.risk.buffer,result.drag.xy.buffer,result.drag.shade.buffer,result.drag.valid.buffer);
       }
       postMessage({type,seq,...result},buffers);
     }else if(type==='save'){

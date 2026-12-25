@@ -1,24 +1,51 @@
 import {width,height} from './wt-assist-core.mjs';
 
+// Inscribe the rotated image in the clear rectangle in unfolded chart space.
+// The nearest outside sample also bounds a curved chart that doubles back.
+export function fitClearance({xy,art,valid},rect,rotation){
+  if(!rect||rect.w<4||rect.h<4)return null;
+  const {x,y,w,h}=rect,mid=(y+Math.floor(h/2))*width+x+Math.floor(w/2);
+  if(valid[mid]!==1)return null;
+  const cx=xy[mid*2],cy=xy[mid*2+1],ratio=art.width/art.height;
+  const a=rotation*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+  let radius=Infinity;
+  for(let i=0;i<valid.length;i++){
+    if(!valid[i])continue;
+    const u=i%width,v=Math.floor(i/width);
+    if(u>x&&u<x+w-1&&v>y&&v<y+h-1)continue;
+    const dx=xy[i*2]-cx,dy=xy[i*2+1]-cy;
+    radius=Math.min(radius,Math.max(Math.abs(c*dx+s*dy),Math.abs(c*dy-s*dx)*ratio));
+  }
+  const zoom=Math.max(10,Math.ceil(51/radius));
+  if(!Number.isFinite(radius)||!(zoom<=6400))return null;
+  return {zoom,offsetX:+((c*cx+s*cy)*zoom).toFixed(1),offsetY:+((c*cy-s*cx)*ratio*zoom).toFixed(1)};
+}
+
 // Fast display only. The worker always computes the final RGBA atlas from the original.
-export function previewTransform({xy,art,shade,valid},out,{zoom,rotation,offsetX,offsetY}){
+export function previewTransform({xy,art,shade,valid,risk,overlay},out,{zoom,rotation,offsetX,offsetY}){
+  let ink=0,danger=0,blocked=0;
   const {width:w,height:h,data}=art;
   const a=rotation*Math.PI/180,c=Math.cos(a)*zoom*w/100,s=Math.sin(a)*zoom*w/100;
   const tx=w*(.5-offsetX/100),ty=h*(.5-offsetY/100);
   for(let i=0;i<valid.length;i++){
-    if(!(valid[i]&1))continue;
+    if(!valid[i])continue;
     const x=xy[2*i],y=xy[2*i+1];
     const u=Math.floor(c*x+s*y+tx),v=Math.floor(c*y-s*x+ty);
     const k=(v*w+u)*4,f=u>=0&&u<w&&v>=0&&v<h?data[k+3]/255:0;
-    const light=.32+shade[i]/275,risk=valid[i]&2;
+    const light=.32+shade[i]/275,flags=risk[i];
+    if(f>=.5){ink++;if(flags)danger++;if(flags&1)blocked++;}
+    const warning=overlay===3?flags:overlay!==0&&flags&&f>=.5;
     for(let j=0;j<3;j++){
-      const bg=j===0?143:j===1?148:156;
-      const col=(bg+(f?f*(data[k+j]-bg):0))*light;
-      out[i*4+j]=risk?col*.37+(j===0?255:j===1?62:90)*.63:col;
+      const bg=valid[i]===2?(j===0?78:j===1?145:220):
+        valid[i]===4?(j===0?253:j===1?155:57):(j===0?143:j===1?148:156);
+      const col=(bg+(valid[i]===1&&f?f*(data[k+j]-bg):0))*light;
+      out[i*4+j]=warning?col*.37+(j===0?255:j===1?62:90)*.63:
+        overlay===3?col*.82+(j===0?35:j===1?204:175)*.18:col;
     }
   }
+  return {ink,danger,blocked};
 }
-export function bindTransform({canvas,signal,get,params,zoom,rotation,offsetX,offsetY,begin,commit}){
+export function bindTransform({canvas,signal,get,params,zoom,rotation,offsetX,offsetY,begin,feedback,commit}){
   let drag,frame,timer,base;
   const value=(el,n)=>el.value=Math.max(+el.min,Math.min(+el.max,n)).toFixed(el.step==='1'?0:1);
   const coords=e=>{
@@ -30,7 +57,8 @@ export function bindTransform({canvas,signal,get,params,zoom,rotation,offsetX,of
     frame=requestAnimationFrame(()=>{
       frame=0;
       if(!base)return;
-      previewTransform(base.drag,base.rgba,params());
+      const estimate=previewTransform(base.drag,base.rgba,params());
+      feedback(estimate);
       canvas.getContext('2d').putImageData(new ImageData(base.rgba,width,height),0,0);
     });
   }

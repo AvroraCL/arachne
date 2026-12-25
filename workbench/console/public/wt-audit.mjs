@@ -1,35 +1,60 @@
 import {inspectSurface} from './wt-surface-check.mjs';
 
-// Screen-space clearance around visible silhouettes, depth steps, UV jumps and occluders.
-// The radius is measured in pixels of the orthographic preview, never in UV pixels.
-export function riskField(w,h,{ids,depth,behind,texels},stride,radius=6){
-  const n=w*h,risk=new Uint8Array(n);
-  const edge=(i,j)=>ids[i]!==ids[j]||Math.abs(depth[i]-depth[j])>.012||
-    Math.abs(texels[i]%stride-texels[j]%stride)>32||
-    Math.abs(Math.floor(texels[i]/stride)-Math.floor(texels[j]/stride))>32;
-  for(let y=0,i=0;y<h;y++)for(let x=0;x<w;x++,i++){
-    if(!ids[i]||behind[i])risk[i]=1;
-    if(x&&edge(i,i-1))risk[i]=risk[i-1]=1;
-    if(y&&edge(i,i-w))risk[i]=risk[i-w]=1;
-  }
-  const tmp=new Uint8Array(n);
-  for(let y=0;y<h;y++){
-    let sum=0;
-    for(let x=-radius;x<w;x++){
-      if(x+radius<w)sum+=risk[y*w+x+radius];
-      if(x>radius)sum-=risk[y*w+x-radius-1];
-      if(x>=0)tmp[y*w+x]=+(sum>0);
+// wt_clearance.rs supplies a scale-aware bit field for the exact preview frame.
+export const BLOCKED=1,BOUNDARY=2,STEP=4,FOLD=8,SEAM=16,PROTECTED=32,SHARED=64,MARGIN=128;
+
+// A support can cut a decal even when its mask stops just short of the hardware.
+// Require ink on the same receiver on both sides and relief above the chord.
+// Disjoint runs mean the total work is linear; never join across the image border.
+function gaps(w,h,frame,alpha,rgba){
+  const {ids,depth,scale,behind,occlusionDepth=depth}=frame;
+  const max=Math.floor(.12*scale);
+  let cuts=0,peak=0;
+  function line(start,stride,length){
+    let last=-1;
+    for(let x=0,i=start;x<length;x++,i+=stride){
+      if(!ids[i]){last=-1;continue;}
+      if(alpha[i]<128||behind[i])continue;
+      const d=x-last;
+      if(last>=0&&d>1&&d<=max){
+        const begin=i-d*stride;
+        if(ids[begin]===ids[i]&&Math.abs(depth[begin]-depth[i])<.042){
+          const slope=(depth[i]-depth[begin])/d;
+          let jump=.005,at=-1;
+          for(let k=1;k<d;k++){
+            const j=begin+k*stride,delta=occlusionDepth[j]-depth[begin]-k*slope;
+            if(delta>jump){at=j;jump=delta;}
+          }
+          if(at>=0){
+            cuts++;peak=Math.max(peak,jump);
+            if(rgba)for(let k=1;k<d;k++){
+              const j=(begin+k*stride)*4;
+              rgba[j]=250;rgba[j+1]=120;rgba[j+2]=46;
+            }
+          }
+        }
+      }
+      last=x;
     }
   }
-  for(let x=0;x<w;x++){
-    let sum=0;
-    for(let y=-radius;y<h;y++){
-      if(y+radius<h)sum+=tmp[(y+radius)*w+x];
-      if(y>radius)sum-=tmp[(y-radius-1)*w+x];
-      if(y>=0)risk[y*w+x]=+(sum>0);
-    }
+  for(let y=0;y<h;y++)line(y*w,1,w);
+  for(let x=0;x<w;x++)line(x,w,h);
+  return {interruptedLines:cuts,peakMm:Math.round(peak*1000)};
+}
+
+export function placement(w,h,frame,alpha,rgba=null){
+  const {risk,behind,scale}=frame;
+  if(alpha.length!==w*h)throw Error('投影尺寸不匹配');
+  if(!risk||risk.length!==w*h||!(scale>0))throw Error('缺少板面数据，请更新战雷计算内核');
+  let danger=0,structure=0,uvRisk=0;
+  for(let i=0;i<alpha.length;i++){
+    if(alpha[i]<128)continue;
+    const r=risk[i];
+    if(r||behind[i])danger++;
+    if(r&(STEP|FOLD|BOUNDARY))structure++;
+    if(r&(SEAM|PROTECTED|SHARED))uvRisk++;
   }
-  return risk;
+  return {danger,structure,uvRisk,...gaps(w,h,frame,alpha,rgba)};
 }
 
 // Flag repeated full-contrast stairs on the original mask, not on its rasterized preview.
@@ -87,7 +112,8 @@ export function auditLayer(w,h,frame,gray,steps,rgba=null,original=null,art=null
       rgba[i*4+3]=255;
     }
   }
-  return {...inspectSurface(w,h,ids,depth,behind,alpha,rgba,rgba?2:0),coarse,stairs};
+  return {...inspectSurface(w,h,ids,depth,behind,alpha,rgba,rgba?2:0,frame.risk),
+    ...placement(w,h,{...frame,behind},alpha,rgba),coarse,stairs};
 }
 export function maskSources(doc){
   const stacks={...doc.paint.textureSets,[doc.source.material]:doc.paint},jobs=[];

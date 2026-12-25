@@ -1,6 +1,8 @@
 //! WT painting assistant. Indexed wt-assets meshes stay in the worker.
 //! Reference view and original UV use the same barycentric coordinates.
 use std::cell::RefCell;
+#[path = "wt_clearance.rs"]
+mod clearance;
 #[path = "wt_panel.rs"]
 mod panel;
 
@@ -39,6 +41,10 @@ struct Scene {
     surface: Vec<f32>,
     behind: Vec<u8>,
     under: Vec<u32>,
+    normals: Vec<[f32; 3]>,
+    risk: Vec<u8>,
+    safe_rect: [u32; 4],
+    view_scale: f32,
     chart_xy: Vec<[f32; 2]>,
     triangles: usize,
     vertices: usize,
@@ -266,6 +272,9 @@ impl Scene {
         };
         let photo = kind == 4 && !self.source.pixels.is_empty();
         let inspect = flags & 8 != 0 || kind == 4;
+        if inspect {
+            self.normals.resize(SIDE * HEIGHT, [0.; 3]);
+        }
         self.atlas.clear();
         if photo {
             self.atlas.resize(w * h, [0; 4]);
@@ -369,11 +378,10 @@ impl Scene {
                 let nx = dy * uz - dz * uy;
                 let ny = dz * ux - dx * uz;
                 let nz = dx * uy - dy * ux;
-                let shade = (65.
-                    + 150.
-                        * ((nx * 0.25 + ny * 0.52 + nz * 0.8)
-                            / (nx * nx + ny * ny + nz * nz).sqrt())
-                        .abs()) as u8;
+                let length = (nx * nx + ny * ny + nz * nz).sqrt().max(f32::MIN_POSITIVE);
+                let normal = [nx / length, ny / length, nz / length];
+                let shade =
+                    (65. + 150. * ((nx * 0.25 + ny * 0.52 + nz * 0.8) / length).abs()) as u8;
                 raster(s, [SIDE, HEIGHT], false, &mut budget, |i, f, g, _| {
                     let d = interp(&s, 2, f, g);
                     self.depth[i] = self.depth[i].max(d);
@@ -392,6 +400,9 @@ impl Scene {
                             });
                         }
                     }
+                    if inspect {
+                        self.normals[i] = normal;
+                    }
                     self.surface[i] = d;
                     self.shade[i] = shade;
                     self.ids[i] = m.index as u32 + 1;
@@ -408,8 +419,9 @@ impl Scene {
         }
         if inspect {
             for i in 0..self.surface.len() {
-                self.behind[i] =
-                    (self.surface[i].is_finite() && self.depth[i] - self.surface[i] > 0.005) as u8;
+                self.behind[i] = (self.surface[i].is_finite()
+                    && self.depth[i] - self.surface[i] > clearance::STEP_M)
+                    as u8;
             }
         }
         if flags & 32 != 0 {
@@ -431,7 +443,9 @@ impl Scene {
                         let at =
                             |j: usize| s[0][j] + (s[1][j] - s[0][j]) * f + (s[2][j] - s[0][j]) * g;
                         let z = at(2);
-                        if z <= near[i] || !(0.005..=0.25).contains(&(self.depth[i] - z)) {
+                        if z <= near[i]
+                            || !(clearance::STEP_M..=0.25).contains(&(self.depth[i] - z))
+                        {
                             return;
                         }
                         near[i] = z;
@@ -472,6 +486,9 @@ impl Scene {
                     })?;
                 }
             }
+        }
+        if inspect {
+            self.clearance(scale);
         }
         for (i, b) in self.mask.iter_mut().enumerate() {
             if allowed(*b, flags & 1 != 0 && kind != 4, flags & 2 != 0) {
@@ -527,6 +544,10 @@ pub extern "C" fn assist_image(w: usize, h: usize) -> *mut u8 {
     STATE.with_borrow_mut(|s| s.source.resize(w, h))
 }
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn assist_view_scale() -> f32 {
+    STATE.with_borrow(|s| s.view_scale)
+}
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn assist_output(index: u32) -> *const u8 {
     STATE.with_borrow(|s| match index {
         0 => s.mask.as_ptr(),
@@ -539,6 +560,9 @@ pub extern "C" fn assist_output(index: u32) -> *const u8 {
         7 => s.behind.as_ptr(),
         8 => s.chart_xy.as_ptr().cast(),
         9 => s.under.as_ptr().cast(),
+        10 => s.risk.as_ptr(),
+        11 => s.safe_rect.as_ptr().cast(),
+        12 => s.depth.as_ptr().cast(),
         _ => s.shade.as_ptr(),
     })
 }
