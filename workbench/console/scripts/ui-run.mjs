@@ -10,7 +10,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {launchRenderBrowser} from '../render-browser.mjs';
 import {createTestRun} from '../tests/test-run-directory.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
-import {validateFlow} from '../public/ui-flow.mjs';
+import {validateFlow,WORKSPACE_SWITCH_MS} from '../public/ui-flow.mjs';
 import {compareShot,startMovie} from './ui-artifacts.mjs';
 
 const {values:options}=parseArgs({options:{
@@ -69,8 +69,9 @@ async function clickControl(button){
   if(!area)return button.click();
   // A workspace switch rebuilds the editors in place. Check the actual
   // selection on this exact button, without waiting for a page navigation.
-  await button.click({noWaitAfter:true,timeout:15000});
-  await button.and(page.locator('[aria-pressed="true"]')).waitFor({timeout:15000});
+  const deadline=performance.now()+WORKSPACE_SWITCH_MS;
+  await button.click({noWaitAfter:true,timeout:WORKSPACE_SWITCH_MS});
+  await button.and(page.locator('[aria-pressed="true"]')).waitFor({timeout:Math.max(1,deadline-performance.now())});
 }
 async function setup(){
   const deadline=Date.now()+30000;
@@ -113,8 +114,10 @@ async function openWorkbench(){
     throw Error('链接未清理或仍存在用户录制面板');
   const query=await invoke('query','--prefix','workspace.');
   if(query.controls?.length!==4)throw Error('工作区控件未就绪');
-  if(options.verify&&query.workspace==='modeling'&&await page.locator('.editor-viewport:visible').count())
-    await page.locator('.editor-viewport[data-state=ready]:visible').first().waitFor({timeout:30000});
+  if(options.verify&&query.workspace==='modeling'&&await page.locator('.editor-viewport:visible').count()){
+    const {waitForPaintedViewport}=await import('../tests/viewport-cli-integration.mjs');
+    await waitForPaintedViewport(page,await doc(),'启动');
+  }
   return query.revision;
 }
 async function disconnect(){

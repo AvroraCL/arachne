@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {validateFlow,readPath,until} from '../public/ui-flow.mjs';
+import {playFlow,validateFlow,readPath,until} from '../public/ui-flow.mjs';
 import {controls,waitForViewportDraws} from '../public/ui-controls.mjs';
 
 const flow=(...steps)=>({version:1,steps});
@@ -14,6 +14,35 @@ test('shipped M-01 workflow is valid, including state readback',async()=>{
   const ready=script.steps.findIndex(s=>s.op==='wait'&&s.path==='viewport.previewReady'&&s.equals===true);
   const reveal=script.steps.findIndex(s=>s.target==='texture.diameter');
   assert.ok(ready>0&&ready<reveal);
+});
+
+test('a slow workspace switch is delivered once without extending other clicks or explicit timeouts',async t=>{
+  // Advance past the old 15 s deadline after delivery, without sleeping in CI.
+  let timer,limit;
+  t.mock.method(AbortSignal,'timeout',ms=>{
+    timer=new AbortController();
+    limit=ms;
+    return timer.signal;
+  });
+  const clicks=[];
+  const host={
+    snapshot:()=>({project:'m01',revision:0}),idle(){},locate(){},
+    perform(step,control,signal,issue){
+      issue();
+      clicks.push(step.target);
+      if(limit<=16000)timer.abort(Error('deadline'));
+    }
+  };
+  const run=step=>playFlow(flow(step),host,{signal:new AbortController().signal});
+  const workspace={op:'click',target:'workspace.material'};
+  assert.equal((await run(workspace)).passed,true);
+  const short=await run({...workspace,timeout:1000});
+  assert.equal(limit,1000);
+  assert.equal(short.error,'deadline');
+  assert.equal(short.canResume,false);
+  assert.equal((await run({op:'click',target:'history.undo'})).error,'deadline');
+  assert.equal(limit,15000);
+  assert.deepEqual(clicks,['workspace.material','workspace.material','history.undo']);
 });
 
 test('preview wait covers the live 4K frame and all visible slots without blocking camera readiness',t=>{

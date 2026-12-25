@@ -81,6 +81,10 @@ export async function until(read,signal){
     await delay(32,signal);
   }
 }
+// Switching workspaces rebuilds the editors and can drain queued 4K draws
+// before the browser acknowledges the click. Never retry a delivered action.
+export const WORKSPACE_SWITCH_MS=45000;
+
 export async function playFlow(script,host,{signal,start=0,show,progress=()=>{}}){
   validateFlow(script);
   const trace=[],checkpoints=[],initial=host.snapshot();
@@ -97,7 +101,9 @@ export async function playFlow(script,host,{signal,start=0,show,progress=()=>{}}
       check();
       progress(i,step);
       const gesture=step.op==='stroke'||step.op==='drag';
-      const timeout=AbortSignal.timeout(Math.round(step.timeout??(step.ms??0)+(show&&gesture?75000:15000)));
+      const switching=step.op==='click'&&step.target.startsWith('workspace.');
+      const budget=switching?WORKSPACE_SWITCH_MS:show&&gesture?75000:15000;
+      const timeout=AbortSignal.timeout(Math.round(step.timeout??(step.ms??0)+budget));
       const guard=AbortSignal.any([signal,timeout]);
       await host.idle(guard);
       check();

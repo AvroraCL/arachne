@@ -23,6 +23,19 @@ async function confirmDraws(page,expected,stage){
   console.log(stage,'完成绘制',count,'个视口，等待',Date.now()-start,'ms');
 }
 
+export async function waitForPaintedViewport(page,before,stage){
+  const editor=page.locator('.editor-area[data-editor=viewport]:visible').first();
+  // "ready" refers to geometry. Wait for the saved material on the actual
+  // canvas before queuing view changes on slower software renderers.
+  const layout=textureLayout(before,before.source.material);
+  const color=layout.tiles.length?'':'[data-texture-color="'+Math.min(4096,layout.size)+'"]';
+  const painted='.editor-viewport[data-state=ready][data-rendered-paint-draft="false"]'+
+    '[data-rendered-paint-revision="'+before.revision+'"]'+color;
+  await editor.locator(painted).waitFor({timeout:40000});
+  await confirmDraws(page,1,stage);
+  return painted;
+}
+
 export async function verifyViewport({page,invoke,doc,folder,out}){
   const modeling=page.locator('[data-area-mode=modeling]');
   await modeling.click({noWaitAfter:true,timeout:30000});
@@ -36,14 +49,7 @@ export async function verifyViewport({page,invoke,doc,folder,out}){
     return r;
   };
   const before=await doc(),list=await vp('list','--limit','3');
-  // "ready" refers to geometry. Wait for the saved material on the actual
-  // canvas before queuing view changes on slower software renderers.
-  const layout=textureLayout(before,before.source.material);
-  const color=layout.tiles.length?'':'[data-texture-color="'+Math.min(4096,layout.size)+'"]';
-  const painted='.editor-viewport[data-state=ready][data-rendered-paint-draft="false"]'+
-    '[data-rendered-paint-revision="'+before.revision+'"]'+color;
-  await editor.locator(painted).waitFor({timeout:40000});
-  await confirmDraws(page,1,'重开');
+  const painted=await waitForPaintedViewport(page,before,'重开');
   const [a,b,c]=list.objects;
   assert.ok(a&&b&&c&&list.model);
   assert.equal(list.revision,before.revision);
