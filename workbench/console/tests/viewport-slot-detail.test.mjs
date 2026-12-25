@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Group,Mesh,PlaneGeometry,OrthographicCamera} from 'three';
 import {slotColorShape,slotDetailPlan,readSlotDetail,slotCoverage,nextSlotDetail,
-  flatSlotInfo,shareSlotDetails,detachSlotMaps,slotGroups} from '../public/viewport-slot-detail.mjs';
-import {textureUsage,updateTextureUsage,viewportColorSizes} from '../public/texture-resources.mjs';
+  flatSlotInfo,shareSlotDetails,detachSlotMaps,slotGroups,slotColorReserve} from '../public/viewport-slot-detail.mjs';
+import {textureUsage,updateTextureUsage,viewportColorSizes,proxyBudget} from '../public/texture-resources.mjs';
 
 const assets={art:{width:4096,height:2048},small:{width:300,height:250}};
 const fill={visible:true,channels:{color:true},kind:'fill',opacity:1,blend:'normal'};
@@ -129,6 +129,30 @@ test('visible coverage prioritizes large surfaces even when a small part loads f
   assert.equal(next(),'body');
   body.attempted=true;
   assert.equal(next(),'trim');
+});
+
+test('close-up primary proxies leave room for rectangular colors during a multi-slot load',t=>{
+  const budget=proxyBudget();
+  const map=(width,height=width)=>({image:{width,height},generateMipmaps:true});
+  const entries=new Map();
+  for(const [name,shape] of Object.entries({body:[4096,2048],turret:[4096,2048],
+    gun:[2048,1024],mount:[1024,1024],trim:[2048,2048],ammo:[2048,1024]})){
+    entries.set(name,{colorShape:shape,maps:{color:map(512),scalar:map(512),detail:map(512),normal:map(512)}});
+  }
+  const textures=()=>[...entries.values()].flatMap(e=>Object.values(e.maps));
+  t.after(()=>updateTextureUsage(entries,null));
+  updateTextureUsage(entries,{textures:textures(),sources:[]});
+  assert.equal(budget(2048,null,4096),2048);
+  const reserve=slotColorReserve(entries);
+  assert.equal(reserve,25*1024**2-6*512**2);
+  assert.equal(budget(2048,null,4096,reserve),512);
+  const turret=entries.get('turret');
+  turret.maps.color=map(2048,1024);
+  assert.equal(slotColorReserve(entries),reserve-2048*1024+512**2);
+  turret.attempted=true;
+  assert.equal(slotColorReserve(entries),reserve-4096*2048+512**2);
+  for(const entry of entries.values())entry.draft=true;
+  assert.equal(slotColorReserve(entries),0);
 });
 
 test('reserve other colors during bootstrap and replan after the primary frame takes memory',()=>{

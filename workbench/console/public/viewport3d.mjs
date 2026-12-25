@@ -3,7 +3,7 @@ import {decalChart} from './chromove-decal-chart.mjs';
 import {proxyBudget} from './texture-resources.mjs';
 import {materialPager} from './texture-pager.mjs';
 import {slotColorShape,slotCoverage,nextSlotDetail,readSlotDetail,flatSlotInfo,
-  shareSlotDetails,slotGroups,detachSlotMaps} from './viewport-slot-detail.mjs';
+  shareSlotDetails,slotGroups,detachSlotMaps,slotColorReserve} from './viewport-slot-detail.mjs';
 import {proxySize,textureLayout} from './texture-layout.mjs';
 import {reduceMaterial} from './uv-selection-geometry.mjs';
 import {manageWeights} from './skin-weights.mjs';
@@ -878,7 +878,9 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   }
   function requestedSize(side,draft=paintFrame?.draft){
     const layout=textureLayout(doc,doc.source.material);
-    return budget(proxySize(side,layout.size,projected),livePaint,nativeColorAllowed(side,layout,draft)?side:0);
+    const proxy=proxySize(side,layout.size,projected);
+    const native=nativeColorAllowed(side,layout,draft)?side:0;
+    return budget(proxy,livePaint,native,native&&proxy>512?slotColorReserve(slotTextures):0);
   }
   const pager=materialPager(host,request,(x,y)=>pickTargetUV(x,y,true,true));
   let proxyJob=null,colorJob=null,pageOutTimer,pagedOut=false,projected=1024;
@@ -1023,6 +1025,9 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     slotTimer=setTimeout(()=>{
       slotTimer=null;
       if(!active||disposed||!model||sequenceActive||animationPaint)return;
+      // Wait for the smaller primary maps to be installed before accepting
+      // a permanently reduced slot based on their old cost.
+      if(proxyJob?.size<livePaint?.scalar.image.width){scheduleSlotDetail();return;}
       if(![...slotTextures.values()].some(e=>e.colorShape&&!e.draft&&!e.attempted))return;
       shareSlotDetails(slotTextures,doc.revision,installSlotDetail);
       const fits=(entry,w,h,proxy,reserve)=>entry.budget.fitsSlot(w,h,proxy,entry.maps,reserve);

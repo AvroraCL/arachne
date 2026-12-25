@@ -135,21 +135,32 @@ export function slotDetailPlan(shape,fits,reserve=0){
   return null;
 }
 
+// The primary frame can be resized while the slot queue is still streaming.
+// Reserve only the missing color pixels. Quick frames are already in GPU usage.
+function missingColorPixels(entry){
+  const image=entry.maps?.color?.image;
+  return Math.max(0,entry.colorShape[0]*entry.colorShape[1]-(image?image.width*image.height:0));
+}
+export function slotColorReserve(entries){
+  let reserve=0;
+  for(const entry of entries.values()){
+    if(!entry.colorShape||entry.draft||entry.attempted)continue;
+    reserve+=missingColorPixels(entry);
+  }
+  return reserve;
+}
+
 export function nextSlotDetail(entries,areas,revision,fits,reserve=0){
   const waiting=[...entries].filter(([,e])=>e.colorShape&&!e.draft&&!e.attempted);
   waiting.sort(([a],[b])=>(areas.get(b)||0)-(areas.get(a)||0));
-  for(const [,e] of waiting){
-    const [w,h]=e.colorShape;
-    reserve+=w*h-512**2;
-  }
+  reserve+=slotColorReserve(entries);
   for(const [name,entry] of waiting){
+    reserve-=missingColorPixels(entry);
     if(!entry.maps||entry.revision!==revision){
       // A fast response for a small part must not jump the upload queue.
       if(entry.view.pendingFrame())return null;
       continue;
     }
-    const [w,h]=entry.colorShape;
-    reserve-=w*h-512**2;
     const plan=slotDetailPlan(entry.colorShape,(...args)=>fits(entry,...args),reserve);
     if(plan)return {name,entry,plan};
   }

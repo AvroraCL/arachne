@@ -30,11 +30,11 @@ export function proxyBudget(){
     // Number of RGBA texels we can keep, including their mip chains.
     return (studio.gpuMiB*1024**2-other)*3/16;
   }
-  function budget(side,current,nativeColor=0){
+  function budget(side,current,nativeColor=0,reserve=0){
     const limit=available(current);
     // Zooming in should not evict a native color map just to grow scalar maps.
     if(nativeColor>=side&&nativeColor**2+4*512**2<=limit){
-      while(side>512&&nativeColor**2+4*side**2>limit)side/=2;
+      while(side>512&&nativeColor**2+4*side**2+reserve>limit)side/=2;
       return side;
     }
     while(side>512&&side*side*5>limit)side/=2;
