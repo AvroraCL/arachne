@@ -115,3 +115,41 @@ test('copy selection retains editable data and nests existing masks without over
   assert.deepEqual(doc.layers.find(l=>l.parentId===second.id).maskStrokes,first.maskStrokes);
   assert.equal(doc.layers.find(l=>l.id==='ink').maskEnabled,false);
 });
+
+test('locking selected folders is one command per root; child locks survive a later unlock',async()=>{
+  const {selectedLayerLocks}=await import('../public/image-lock-actions.mjs');
+  const state=image([group('folder'),pixel('child',{parentId:'folder',positionLocked:true}),pixel('sibling')]);
+  const original=structuredClone(state.layers[1]),batches=[];
+  const toggle=label=>selectedLayerLocks(state.layers,['child','folder','sibling'],'doc',ops=>{
+    batches.push(ops);
+    for(const {action,...change} of ops)state.edit(action,change);
+  }).find(item=>item.label===label).run();
+  for(const [field,label] of [['positionLocked','位置'],['locked','图层']]){
+    toggle('锁定'+label);
+    assert.deepEqual(batches.at(-1).map(o=>o.layerId),['folder','sibling']);
+    assert.ok(state.layers[0][field]&&state.layers[2][field]);
+    toggle('解锁'+label);
+    assert.ok(!state.layers[0][field]&&!state.layers[2][field]);
+    assert.deepEqual(state.layers[1],original);
+  }
+  assert.equal(batches.length,4);
+});
+
+test('batch locks expose both directions in a mixed selection and reject inherited or oversized edits',async()=>{
+  const {selectedLayerLocks}=await import('../public/image-lock-actions.mjs');
+  const layers=[group('folder',{locked:true}),pixel('child',{parentId:'folder'}),pixel('a',{positionLocked:true}),pixel('b')];
+  const actions=(stack,selection)=>selectedLayerLocks(stack,selection,'doc',ops=>ops);
+  const mixed=actions(layers,['a','b']);
+  assert.deepEqual(mixed.filter(item=>item.label.endsWith('位置')).map(item=>item.run().map(o=>o.layerId)),[['b'],['a']]);
+  for(const item of actions(layers,['child','b'])){
+    assert.equal(item.enabled,false);
+    assert.throws(item.run,/folder/);
+  }
+  const large=Array.from({length:129},(_,i)=>pixel('p'+i));
+  for(const item of actions(large,ids(large))){
+    assert.equal(item.enabled,false);
+    assert.throws(item.run,/128/);
+  }
+  large[0].positionLocked=true;
+  assert.equal(actions(large,ids(large)).find(item=>item.label==='锁定位置').run().length,128);
+});

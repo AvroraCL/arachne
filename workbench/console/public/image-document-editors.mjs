@@ -6,6 +6,7 @@ import {quickMask} from './drawing-quick-mask.mjs';
 import {drawingSampler} from './drawing-sampler.mjs';
 import {drawingShortcuts} from './drawing-shortcuts.mjs';
 import {installDrawingToolbar} from './drawing-toolbar.mjs';
+import {selectedLayerLocks} from './image-lock-actions.mjs';
 import {layerColors,layerDisplay} from './image-layer-display.mjs';
 import {layerRail} from './property-rail.mjs';
 import {brushPalette} from './brush-palette.mjs';
@@ -3151,7 +3152,10 @@ export function createImagePanel(type,ctx){
           }))}
         ]:[]),
         combine('mergeSelected',[...selectedRows]),combine('stampVisible',[]),
-        null,up,down,destination,copy,transfer,remove
+        null,...selectedLayerLocks(layers,[...selectedRows],origin.documentId,ops=>{
+          if(disposed||!stillOnImageSelection(project,origin))throw Error('图层或画板已变化，请重新选择');
+          return project.commands(ops,origin);
+        }),null,up,down,destination,copy,transfer,remove
       ]);
       return;
     }

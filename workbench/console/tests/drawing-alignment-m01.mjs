@@ -65,5 +65,29 @@ export async function checkAlignment({page,editor,row,read,until,api,projectRout
   assert.ok(Math.abs((centered.x-.5)*4096+48)<1);
   assert.ok(Math.abs((centered.y-.5)*4096+27)<1);
   await key(mod+'+d');await undo();
+  const selectPair=async()=>{
+    await row('base').click();await row('cut').click({modifiers:['Shift']});
+    await row('cut').click({button:'right'});
+  };
+  for(const [label,property] of [['位置','positionLocked'],['图层','locked']]){
+    await selectPair();
+    const revisionBefore=await revision();
+    await menu('锁定'+label).click();
+    await until(async()=>(await read()).layers.slice(0,2).every(l=>l[property]),'批量锁定'+label);
+    assert.ok(!(await read()).layers.slice(2).some(l=>l[property]));
+    assert.equal(await revision(),revisionBefore+1);
+    await until(()=>align.isDisabled(),'锁定时阻止对齐');
+    await undo();
+    await selectPair();await menu('锁定'+label).click();
+    await until(async()=>(await read()).layers.slice(0,2).every(l=>l[property]),'重新锁定'+label);
+    await selectPair();await menu('解锁'+label).click();
+    await until(async()=>(await read()).layers.every(l=>!l[property]),'批量解锁'+label);
+    await undoLocks(label,property);
+  }
+  async function undoLocks(label,property){
+    await key(mod+'+z');await until(async()=>(await read()).layers[0][property],'撤销解锁'+label);
+    await undo();
+  }
+  console.log('PASS M-01 batch position and layer locks, atomic unlock and undo');
   console.log('PASS M-01 single-board, active reference, preserved group spacing, marquee, preview, undo and reload');
 }
