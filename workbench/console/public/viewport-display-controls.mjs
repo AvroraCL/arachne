@@ -1,4 +1,5 @@
-import {mipProviders,openMipPanel} from './extension-center.mjs';
+import {mipProviders,openMipPanel,renderProviders} from './extension-center.mjs';
+import {sameProvider} from './viewport-backend.mjs';
 import {areaIcons,chromeMenu,openChromeMenu} from './area-chrome.mjs';
 import {setupPaintDisplay} from './paint-display.mjs';
 import {channelSpecs} from './paint-channels.mjs';
@@ -144,6 +145,47 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
     buttons.set(value,button);shading.append(button);
   }
   const shadingMenu=menu(shading,'着色设置');
+  // Selection and parameters live only in this viewport, never in the project.
+  const backendRow=el('label','viewport-display-field'),backendSelect=document.createElement('select');
+  backendSelect.setAttribute('aria-label','预览引擎');
+  backendRow.append('预览引擎',backendSelect);
+  const parameters=el('div','viewport-display-fields');
+  shadingMenu.content.append(backendRow,parameters);
+  let providers=[],provider=null;
+  function parameter(label,min,max,step,value){
+    const row=el('label','viewport-display-field'),span=el('span'),slider=el('input'),output=el('output');
+    Object.assign(slider,{type:'range',min,max,step,value});
+    slider.setAttribute('aria-label',label);
+    output.textContent=slider.value;
+    slider.oninput=()=>{output.textContent=slider.value;onMode();};
+    span.append(slider,output);row.append(label,span);parameters.append(row);
+    return slider;
+  }
+  const angle=parameter('太阳方位',-180,180,1,45),power=parameter('光源强度',0,4,.05,1);
+  function resetBackend(){
+    if(!provider)return;
+    provider=null;backendSelect.value='';syncSelectMenu(backendSelect);
+    angle.value=45;power.value=1;
+    for(const input of [angle,power])input.nextElementSibling.textContent=input.value;
+    if(mode==='path-traced')mode='material';
+    if(previousShading==='path-traced')previousShading='material';
+    refresh();onMode();
+  }
+  function syncBackends(){
+    providers=renderProviders();
+    backendSelect.replaceChildren(new Option('路径追踪',''));
+    for(const p of providers)backendSelect.add(new Option(p.adapter.label+' · '+p.id,p.id));
+    backendRow.hidden=!providers.length||mode!=='path-traced';
+    if(provider&&!providers.some(p=>sameProvider(p,provider)))return resetBackend();
+    backendSelect.value=provider?.id??'';syncSelectMenu(backendSelect);
+  }
+  syncBackends();enhanceSelectMenu(backendSelect);
+  backendSelect.onchange=()=>{
+    provider=providers.find(p=>p.id===backendSelect.value)??null;
+    refresh();onMode();
+  };
+  window.addEventListener('arachne-extensions',syncBackends,{signal});
+  view.addEventListener('viewport-backend-clear',resetBackend,{signal});
   let mipOwner,mipSession;
   const mipButton=toggle('Mipmap 预览',icon('<path d="m2 6 8-4 8 4-8 4zM2 10l8 4 8-4M2 14l8 4 8-4"/>'),()=>{
     if(mode==='mipmap'){buttons.get('material').click();return;}
@@ -242,8 +284,12 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
     xrayButton.disabled=!canXray;
     for(const [value,button] of buttons)pressed(button,mode===value);
     channelSelect.value=channel;syncSelectMenu(channelSelect);
-    renderSettings.hidden=useProject.hidden=mode!=='path-traced';
-    fields.hidden=mode==='path-traced'&&projectLighting;
+    const custom=mode==='path-traced'&&!!provider;
+    backendRow.hidden=!providers.length||mode!=='path-traced';
+    parameters.hidden=!custom||!!channel;
+    renderSettings.hidden=useProject.hidden=mode!=='path-traced'||custom;
+    fields.hidden=mode==='path-traced'&&(projectLighting||custom);
+    buttons.get('path-traced').title='渲染预览 · '+(provider?.adapter.label??'路径追踪');
     view.dataset.shading=mode;
     change({mode,channel,xray:through,wireCreases,overlays,faceOrientation:faceOrientation&&isModeling(),axis:gizmos&&axis,transform:gizmos&&transform});
   }
@@ -288,7 +334,8 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
     if((event.target===document.body||event.target.classList?.contains('source-material-fields'))&&['c','m','z'].includes(event.key.toLowerCase())&&view.matches(':hover'))viewportKey(event);
   },{signal});
   return {get mode(){return mode;},get channel(){return channel;},get projectLighting(){return projectLighting;},refresh,setChannels,getSceneSettings:scene.getSettings,previewSceneSettings:scene.previewSettings,setSceneSettings:scene.setSettings,
-    getState:()=>({display:mode==='mipmap'?'material':mode,displayColorPreference:colorSelect.value,channelDisplay:channel,xray,wireXray,wireCreases,faceOrientation,overlays,gizmos,axis,transformGizmo:transform,projectLighting,scene:scene.getSettings()}),
+    get backend(){return mode==='path-traced'&&provider?{provider,angle:+angle.value,power:+power.value}:null;},
+    getState:()=>({display:mode==='mipmap'||mode==='path-traced'&&provider?'material':mode,displayColorPreference:colorSelect.value,channelDisplay:channel,xray,wireXray,wireCreases,faceOrientation,overlays,gizmos,axis,transformGizmo:transform,projectLighting,scene:scene.getSettings()}),
     close(){for(const details of root.querySelectorAll('details[open]'))details.open=false;},
     dispose(){lifecycle.abort();stopMip();scene.dispose();root.remove();}};
 }

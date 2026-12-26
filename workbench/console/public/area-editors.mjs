@@ -846,7 +846,7 @@ export function registerAreaEditors(registry,bridge){
     function syncRenderPlayback(){
       const icon=renderPaused?'play':'pause',label=renderPaused?'继续路径追踪':'暂停路径追踪';
       if(pauseRender.getAttribute('aria-label')!==label){chromeButton(pauseRender,icon,label);pauseRender.title=label;}
-      pauseRender.hidden=display.mode!=='path-traced'||!!display.channel;
+      pauseRender.hidden=display.mode!=='path-traced'||!!display.channel||!!display.backend;
       pauseRender.disabled=view.dataset.state!=='ready';
     }
     const exitInspection=button('',bridge.clearMaterialInspection),pickerStatus=el('span','editor-status-text material-picker-status');
@@ -1487,7 +1487,7 @@ export function registerAreaEditors(registry,bridge){
       const enabled=shown&&!previewingMesh&&display?.mode==='path-traced'&&doc?.id===projectId&&view.dataset.state==='ready';
       const sampling=bridge.renderSettings?.readViewportSampling?.()||viewportSamplingDefaults;
       const suspended=enabled&&(!!display.channel||!!bridge.materialPreview().inspection||modeler.isDragging()||painter.isEditing()||marquee.isDragging());
-      const rig=enabled&&display.projectLighting?{
+      const rig=enabled&&!display.backend&&display.projectLighting?{
         lighting:doc.paint.renderLighting||null,appearance:doc.paint.renderAppearance||null,
         transparent:bridge.renderSettings?.read().transparent===true,
         ...(projectCameraView&&doc.paint.renderCamera&&doc.paint.renderOptics?.enabled?
@@ -1497,7 +1497,7 @@ export function registerAreaEditors(registry,bridge){
       const {excluded,holdout}=sceneRestrictions(doc);
       const restrictions={excluded,holdout};
       viewport.setRenderPreview({enabled,paused:renderPaused,suspended,interacting:navigating||wheelTimer!==null,
-        sampling,project:rig,restrictions},retry);
+        sampling,project:rig,restrictions,backend:display?.backend},retry);
     }
     const unsubscribeRenderSettings=bridge.renderSettings?.subscribe(syncCameraFrame);
     function syncPreviewStatus(){
@@ -1514,7 +1514,7 @@ export function registerAreaEditors(registry,bridge){
         status.textContent=(mode==='paint'?'材质绘制':'蒙版')+'　'+layer.name+(mode!=='paint'&&layer.maskEnabled===false?'（已停用）':'');
       }
       else if(!inModeling()&&!placement&&view.dataset.state==='ready')
-        status.textContent=rendered?'路径追踪':textured&&frame?'实时材质':textured?textureMessage:'';
+        status.textContent=rendered?(display.backend?.provider.adapter.label??'路径追踪'):textured&&frame?'实时材质':textured?textureMessage:'';
       else if(inModeling())showModelStatus();
       status.title=status.textContent;
       resolution.title=rendered?trace.text:preview?.message||'';

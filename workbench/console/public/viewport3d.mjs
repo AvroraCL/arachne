@@ -47,6 +47,7 @@ import {createViewportWireframe} from './viewport-wireframe.mjs';
 import {createSceneCursor} from './viewport-cursor.mjs';
 import {createAxisGizmo} from './viewport-gizmo.mjs';
 import {createViewportPathTracer} from './viewport-path-tracer.mjs';
+import {createViewportBackend,previewChannels} from './viewport-backend.mjs';
 import {watchViewportColor} from './viewport-display-color.mjs';
 import {watchViewportScale} from './viewport-display-scale.mjs';
 import {createMipPreview,maxMipBytes} from './viewport-mipmaps.mjs';
@@ -275,7 +276,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     const source=node.userData.original||node,name=source.userData.modelingLabel||source.name;
     return (Object.hasOwn(overrides||{},name)?overrides[name]:manifest?.metadata?.render_visibility?.[name])!==false;
   }
-  function pickVisible(node,root,checkRender=pathTracer?.enabled(),overrides=doc?.paint?.renderVisibility){
+  function pickVisible(node,root,checkRender=pathTracer?.enabled()||backend.active,overrides=doc?.paint?.renderVisibility){
     for(;node;node=node.parent){
       if(!node.visible||checkRender&&!includedInRender(node,overrides))return false;
       if(node===root)break;
@@ -483,6 +484,12 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
           mipPreview.draw(root,()=>renderer.render(scene,camera));
           drawOutline();return;
         }
+        if(interactive&&backend.active&&displayMode==='path-traced'&&!renderOptions.suspended&&
+           !sequenceActive&&!playingMotion&&!animationLook?.enabled&&!unlit&&!maskPreview&&!inspectionChannel&&
+           backend.draw({root,camera,renderer,parameters:renderOptions.backend,readMaterial:readPreviewMaterial,
+             visible:object=>pickVisible(object,root,true)})){
+          drawOutline();return;
+        }
         // Only the interactive viewport sees the diagnostic meshes and depth bias.
         if(interactive&&overlap.active&&!sequenceActive&&!playingMotion&&!pathTracer?.enabled()&&!unlit&&!xray&&
           (displayMode==='solid'||displayMode==='material')){
@@ -549,12 +556,34 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     excludedObjects=next;
     applyExcludedObjects();
   }
+  const paintedMaps=new WeakMap();
+  function readPreviewMaterial(material){
+    const paint=paintedMaps.get(material);
+    const revision=paint?.target?(paint.live?interimPaint?.revision??paintFrame?.revision:manifest?.textureRevision):slotTextures.get(paint?.name)?.revision;
+    return previewChannels(material,paint,revision);
+  }
+  function resetBackend(){
+    backend.clear();
+    host.dispatchEvent(new Event('viewport-backend-clear'));
+  }
+  const backend=createViewportBackend({request:()=>{request();onRenderPreviewStatus();},failed(error){
+    resetBackend();state('实时渲染已回退至材质预览 · '+error.message,'notice');request();
+  }});
+  function renderPreviewState(){
+    if(!backend.active||renderOptions.suspended)return pathTracer?.state();
+    const text=renderOptions.backend.provider.adapter.label;
+    return backend.ready?{phase:'ready',text,retry:false}:{phase:'loading',text:text+' · 加载中',retry:false};
+  }
   function setRenderPreview(options,retry){
     renderOptions=options;
+    const provider=options.enabled&&options.backend?.provider;
+    if(provider)options={...options,enabled:false};
+    backend.select(provider);
     if(options.enabled&&renderer&&!pathTracer)
       pathTracer=createViewportPathTracer({renderer,host,request,accumulate:()=>scheduleFrame(false),onStatus:onRenderPreviewStatus});
     pathTracer?.setOptions(options,retry);
     if(options.enabled)restoreTextureDetail();
+    if(provider)request();
   }
   function request(){scheduleFrame(true);}
   function scheduleFrame(scanScene){
@@ -688,9 +717,15 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         if(host.dataset.state==='ready')onPreviewPick?.(pickModel(e,model)?.object);
       }else if(!onModelingPick?.(e))selectMaterialAt(e);
     });
+    renderer.domElement.addEventListener('webglcontextrestored',()=>{
+      if(disposed)return;
+      environment.restore();
+      request();
+    });
     renderer.domElement.addEventListener('webglcontextlost',e=>{
       if(disposed)return;
-      e.preventDefault();state('三维上下文丢失，请刷新视口','error');
+      e.preventDefault();resetBackend();
+      state('三维上下文丢失，请刷新视口','error');
     });syncProjection();request();}
   function selectMaterialAt(event) {
     if(!manifest||host.dataset.state!=='ready')return;
@@ -843,6 +878,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
   }
   function disposeModel() {
+    resetBackend();
     refreshBatches(null);
     simulation.clear();
     overlap.clear();
@@ -1328,6 +1364,13 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
           material.metalness=metallic?1:original.metalness;
           material.roughness=roughness?1:original.roughness;
           const normal=extra('normal'),height=extra('height'),emission=extra('emission'),ao=extra('ao');
+          // Remember compositor inputs before the original model fallback.
+          if(isTarget?livePaint||preview&&manifest?.textureRevision!=null:slotMaps)
+            paintedMaps.set(material,{name,target:isTarget,live:!!livePaint,
+              enabled:isTarget?enabled:slotTextures.get(name)?.enabled,
+              map:isTarget?livePaint?.color||baseMap:slotMaps.color,normalMap:normal,
+              roughnessMap:roughness,metalnessMap:metallic});
+          else paintedMaps.delete(material);
           material.normalMap=normal||original.normalMap;material.bumpMap=height||original.bumpMap;material.bumpScale=height?.05:original.bumpScale;
           if(normal)material.normalScale.set(1,1);
           else material.normalScale.copy(original.normalScale);
@@ -1364,6 +1407,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
           const indexMap=glassMaps.get(name)?.texture;
           wrap(indexMap);
           glassVariants.set(material,glassMaterial(material,glass.get(name),variant,indexMap));
+          paintedMaps.set(glassVariants.get(material),paintedMaps.get(material));
           if(!variant)rebind=true;
         }else if(variant){
           variant.dispose();glassVariants.delete(material);rebind=true;
@@ -1828,7 +1872,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       if(model&&!disposed)paintMaterials();
       for(const map of Object.values(maps))map.dispose();
     };
-    interimPaint={maps,restore};
+    interimPaint={maps,restore,revision};
     try{
       fillLivePaintTextures(pixels,512,maps);
       for(const map of Object.values(maps))map.needsUpdate=true;
@@ -2128,7 +2172,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     },
     canRetain:()=>!!renderer&&!renderer.getContext().isContextLost()&&renderer.info.render.triangles<300000&&
       renderer.info.memory.geometries<1000&&host.dataset.state==='ready',
-    modelingContext,materialToolContext,applyCamera,navigate,pickTargetUV,focusDistanceAt,viewFrame,screenPoint,focusSeam,setSceneCursor,cursorPointAt,showLivePaint,showInterimPaint,previewSlotEdit,showMaskCanvas,setExcludedObjects,setRenderPreview,renderPreviewState:()=>pathTracer?.state(),setDisplay,setOverlays,
+    modelingContext,materialToolContext,applyCamera,navigate,pickTargetUV,focusDistanceAt,viewFrame,screenPoint,focusSeam,setSceneCursor,cursorPointAt,showLivePaint,showInterimPaint,previewSlotEdit,showMaskCanvas,setExcludedObjects,setRenderPreview,renderPreviewState,setDisplay,setOverlays,
     mipInfo(){
       if(!renderer||!materials.size)throw Error('请先载入模型');
       return {slots:[...materials.keys()],maxBytes:maxMipBytes,maxSize:Math.min(8192,renderer.capabilities.maxTextureSize)};

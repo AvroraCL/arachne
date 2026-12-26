@@ -1,0 +1,11 @@
+{
+  "api": 1,
+  "id": "surface-light",
+  "version": "1.0.0",
+  "name": "材质测光示例",
+  "description": "启用三维视口着色设置中的材质测光预览。窗口菜单中的命令只查询材质。",
+  "permissions": ["material.read"],
+  "commands": [
+    {"id": "viewport-surface-light", "kind": "inspect", "label": "查询当前材质"}
+  ]
+}

@@ -194,6 +194,14 @@ arachne plugin run clay.render --project ID --from size.json --if-revision N --j
 
 运行 `node --test tests/extensions.test.mjs`、`npm run verify:extensions`。设置好 Camo Python 后运行 `npm run verify:extensions-camo` 验证交接。完整 DDS 和 BLK 导出需配置实际转换器并运行 `node tests/camo-live-integration.mjs`。
 
+## 视口材质测光示例
+
+将 [surface-light](../examples/plugins/surface-light) 打包为 AEP 1 插件，安装并启用。在三维视口进入「渲染预览」，打开「着色设置」的「预览引擎」，从默认的路径追踪切到「材质测光」，调整太阳方位和光源强度。选择和参数仅属于当前视口。停用、替换插件、换模型或适配器出错时回到材质预览。
+
+示例用 `material.read` 和保留的 `inspect` 命令 `viewport-surface-light` 声明入口。适配器和参数控件由宿主提供。插件无法传入模块路径、着色器或绘制回调，也拿不到场景和 WebGL 上下文。新增适配器需要宿主代码审查。离线出图仍走原有流程。
+
+示例只支持静态网格。宿主区分缺失通道、原图和合成结果，按贴图对象与版本复用 GPU 数据。底色使用 sRGB，粗糙度取线性 G，金属度取线性 B。只使用当前合成的切线空间法线（线性，+Y），没有编辑法线时使用几何法线。合成修订号与贴图上传版本分别记录，共用一张贴图的通道也共用上传版本。
+
 ## 视口底色 Mip 预览
 
 带有 `panel` 和 `material.read` 权限的面板可声明 `{"id":"viewport-mips","kind":"inspect","label":"查询材质槽"}`。此保留命令 ID 用于注册着色工具栏入口，正常的窗口入口和 inspect 行为不变。多个插件同时启用时在着色设置中选择。
