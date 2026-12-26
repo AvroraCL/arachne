@@ -12,6 +12,7 @@ import {createMaterialResourceProperties} from './material-resource-properties.m
 import {renderLimits,renderFormats,fillPngSpaceSelect} from './render-limits.mjs';
 import {viewportSamplingDefaults} from './viewport-sampling.mjs';
 import {renderOpticsDefaults,renderOpticsFields,focalLengthFromFov,fovFromFocalLength} from './render-optics.mjs';
+import {projectionCamera} from './viewport-navigation.mjs';
 import {renderRegionPixels} from './render-region.mjs';
 import {renderAppearanceDefaults,renderAppearanceLimits,renderTransforms,renderLooks} from './render-appearance.mjs';
 import {studioGroundDefaults,presetRenderLights,renderLightingDefaults,renderLightingLimits,renderLightingPresets,renderLightKinds,renderLightLimit,renderLightRanges,resolvedLightKind} from './render-lighting.mjs';
@@ -731,7 +732,9 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
         await settings.setCameraLens(patch);
       }else if(info.bookmark){
         const origin=project.origin();
-        if(origin)await project.commands([{op:'renderBookmark',action:'update',id:info.bookmark.id,patch:{camera:{...info.camera,...patch}}}],origin);
+        const camera=patch.projection&&patch.projection!==info.camera.projection?
+          projectionCamera(info.camera,patch.projection==='orthographic'):{...info.camera,...patch};
+        if(origin)await project.commands([{op:'renderBookmark',action:'update',id:info.bookmark.id,patch:{camera}}],origin);
       }
     }catch(error){ctx.error(error);}
     finally{camDataPending=false;refresh();}

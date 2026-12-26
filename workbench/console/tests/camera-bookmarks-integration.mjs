@@ -63,6 +63,7 @@ try{
     assert.deepEqual(doc.paint.renderOptics,index?shots[index].optics:undefined);
     await until(async()=>await picker.inputValue()===shots[index].id,'活动机位');
   }
+  console.log('PASS switching cameras with identical poses restores independent lighting and optics');
   await stage.locator('.camera-hud-lock').click();
   await stage.locator('.model-sidebar-handle').click({timeout:5000});
   await stage.locator('[role=tab][data-tab=view]').click({timeout:5000});
@@ -105,8 +106,28 @@ try{
   const aligned=await until(async()=>{const next=await api(route);return next.revision>modified.revision&&next;},'保存远处取景');
   assert.ok(Math.abs(aligned.paint.renderCamera.eye[2]-camera.eye[2])<1e-6,JSON.stringify(aligned.paint.renderCamera));
   console.log('PASS distant camera stays at the saved eye when aligning to the restored view');
+  await page.locator('[data-scene-camera-bookmark="b"] .editor-layer-name').first().click();
+  await page.keyboard.press('F3');
+  await page.locator('#command-search').fill('渲染设置');
+  await page.keyboard.press('Enter');
+  const props=page.locator('.editor-area[data-editor=renderSettings]').first();
+  await props.getByRole('tab',{name:'摄像机属性'}).click({timeout:5000});
+  const projection=props.getByRole('radiogroup',{name:'相机投影方式'});
+  const span=2*camera.eye[2]*Math.tan(camera.fov*Math.PI/360);
+  let previous=aligned;
+  for(const [label,kind] of [['正交','orthographic'],['透视','perspective']]){
+    await projection.getByRole('radio',{name:label}).click({timeout:5000});
+    const next=await until(async()=>{const next=await api(route);return next.revision>previous.revision&&next;},'书签投影');
+    const view=next.paint.renderBookmarks[1].camera;
+    assert.equal(view.projection,kind);
+    assert.ok(Math.abs(view.orthoHeight-span)<1e-6,JSON.stringify(view));
+    assert.ok(Math.abs(view.eye[2]-camera.eye[2])<1e-6);
+    assert.deepEqual(next.paint.renderCamera,aligned.paint.renderCamera);
+    assert.deepEqual(next.paint.renderBookmarks[0],aligned.paint.renderBookmarks[0]);
+    previous=next;
+  }
+  console.log('PASS changing a bookmarked lens projection keeps its visible span');
   assert.deepEqual(errors,[]);
-  console.log('PASS switching cameras with identical poses restores independent lighting and optics');
 }finally{
   try{await browser?.close();}finally{
     if(server.exitCode===null&&server.signalCode===null){const done=once(server,'exit');server.kill();await done;}
