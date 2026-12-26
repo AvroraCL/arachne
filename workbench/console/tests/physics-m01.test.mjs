@@ -46,3 +46,29 @@ test('M-01 collision surface, deterministic motion, scrubbing and MDD export',()
   }
   assert.throws(()=>solve(api,{...settings,kind:0,n:65},model.height));
 });
+
+test('M-01 时间轴保留关键帧，三类模拟复用几何，支持回拖和子帧',async()=>{
+  const {simulationClip,playback}=await import('../public/physics-lab.mjs');
+  const old={fps:48,start:10,end:14,tracks:[{kind:'camera'}]};
+  for(const kind of [0,1,2]){
+    const recipe={...settings,kind};
+    const clip=simulationClip(old,recipe);
+    assert.equal(clip.end,248);assert.equal(clip.tracks,old.tracks);
+    assert.equal(old.simulation,undefined);
+    assert.equal(simulationClip(clip,null).simulation,undefined);
+    const points=solve(api,recipe,model.height),anim=playback(points,clip.simulation,model);
+    const geo=anim.mesh.geometry,pos=geo.attributes.position;
+    assert.ok(geo.index.count>0);
+    anim.seek(0);
+    const first=pos.array.slice();
+    anim.seek(.5);
+    assert.notDeepEqual(pos.array,first);
+    const version=pos.version;
+    anim.seek(.5);assert.equal(pos.version,version);
+    anim.seek(0);assert.deepEqual(pos.array,first);
+    anim.seek(.5/settings.fps);
+    if(kind!==1)assert.equal(pos.array[1],Math.fround((points[1]+points[1+pos.array.length])/2));
+    assert.ok(pos.array.every(Number.isFinite));
+    anim.dispose();
+  }
+});

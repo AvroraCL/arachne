@@ -1,3 +1,4 @@
+import {simulatedSurface} from './animation-simulation.mjs';
 import {installMotion} from './trace-motion.mjs';
 import {createTemporalResolve,jitter,useTraceHistory,traceScale} from './trace-temporal.mjs';
 import {lightingFields,sameTraceProject} from './lighting-state.mjs';
@@ -212,6 +213,11 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
         meshes.push({mesh:object,material,holdout:holdoutSet.has(ownerName)});
       }else if(project&&(object.isDirectionalLight||object.isSpotLight||object.isPointLight||object.isRectAreaLight))imported.push(object);
     });
+    const surface=simulatedSurface(root);
+    if(surface){
+      surface.updateWorldMatrix(true,false);
+      meshes.push({mesh:surface,material:surface.material,holdout:false});
+    }
     tiled.prune();
     if(!meshes.length&&!showGround)return false;
     if(project)sequenceLights=imported;

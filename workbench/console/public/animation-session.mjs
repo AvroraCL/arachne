@@ -320,6 +320,8 @@ export function createSession(project,getView,error,previewPending){
         await new Promise(resolve=>setTimeout(resolve,40));
       }
       if(stopped()||view!==getView())throw Error('已停止导出');
+      if(snapshot.simulation)await view.prepareSimulation(snapshot);
+      if(stopped()||view!==getView())throw Error('已停止导出');
       const capture=view.beginAnimationExport(width,height,options,stopped);
       const {blur=1,shutter=.5,temporal=0}=options;
       let last='',previous,previousCamera,exposure;
@@ -348,14 +350,19 @@ export function createSession(project,getView,error,previewPending){
               poses=[...Array(left).fill(pose),...samples,...Array(right).fill(pose)];
             }
             const keys=poses.map(p=>JSON.stringify(p));
-            if(keys.every(k=>k===keys[0])){poses.length=1;keys.length=1;}
-            const signature=doc().paint.renderLighting?.world?.ocean?String(n):keys.join('\n');
+            if(!clip.simulation&&keys.every(k=>k===keys[0])){poses.length=1;keys.length=1;}
+            const signature=clip.simulation||doc().paint.renderLighting?.world?.ocean?String(n):keys.join('\n');
             if(signature===last&&!temporal)return true;
             const ctx=exposure&&canvas.getContext('2d',{willReadFrequently:true});
             let image;
             for(const [i,p] of poses.entries()){
               pose=p;
+              if(clip.simulation&&blur>1){
+                const sub=n+((i+.5)/blur-.5)*shutter;
+                frame=reset&&sub<n||n===clip.end&&sub>n?n:Math.max(clip.start,sub);
+              }
               await display();
+              frame=n;
               if(stopped()||view!==getView())throw Error('已停止导出');
               const quota=j=>Math.floor(j*options.samples/poses.length);
               await capture.draw(canvas,Math.max(1,quota(i+1)-quota(i)),reset);

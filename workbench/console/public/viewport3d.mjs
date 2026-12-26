@@ -1,3 +1,4 @@
+import {simulationPlayer} from './animation-simulation.mjs';
 import {checkRenderedFrame} from './render-validation.mjs';
 import {decalChart,projectorCutoff} from './chromove-decal-chart.mjs';
 import {proxyBudget,underPressure} from './texture-resources.mjs';
@@ -283,9 +284,20 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     tools3D?.setOverlays(showOverlays);
     tools3D?.sync(spec,previewModel||model,modelBounds);
   }
-  let worldSeconds=0,trail=null;
+  let worldSeconds=0,trail=null,simulationSettings;
+  const simulation=simulationPlayer(host,request);
+  function prepareSimulation(clip){
+    simulationSettings=clip?.simulation;
+    if(!simulationSettings){simulation.clear();return;}
+    const root=previewModel||model;
+    if(!root||host.dataset.state!=='ready')return;
+    const ready=simulation.prepare(root,scene,simulationSettings,node=>pickVisible(node,root,false));
+    simulation.setTime(worldSeconds);
+    return ready;
+  }
   function animationFrame(next,playing=false,clip,frame=clip?.start){
     worldSeconds=clip?(frame-clip.start)/clip.fps:0;
+    prepareSimulation(clip);
     trail=wakeHistory(doc?.paint.renderLighting?.world?.ocean,previewModel||model,modelBounds,clip,frame);
     environment?.setWorldTime(worldSeconds);
     animationLook=clip?.toon;
@@ -369,7 +381,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         appearance:doc.paint.renderAppearance,transparent:options.transparent,optics:doc.paint.renderOptics,focusTarget:controls.target.toArray()};
       // IK targets have already been resolved to bone matrices. Light-only
       // frames can update GPU uniforms without traversing or reskinning the model.
-      const nextKey=tracer&&JSON.stringify(pose?.filter(t=>!['camera','light','ik'].includes(t.kind))||[]);
+      const nextKey=tracer&&(simulationSettings?worldSeconds+'|':'')+JSON.stringify(pose?.filter(t=>!['camera','light','ik'].includes(t.kind))||[]);
       const lights=tracer&&JSON.stringify(project.lighting.lights);
       if(tracer&&sceneKey===nextKey){
         updateDepthRange(sequenceDepth);
@@ -808,6 +820,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
   }
   function disposeModel() {
+    simulation.clear();
     overlap.clear();
     mipPreview.clear();
     host.dispatchEvent(new Event('viewport-mip-clear'));
@@ -1465,7 +1478,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       prepareModelScene(doc.paint?.renderLighting);
       glass=glassSurfaces(doc);
       for(const [name,surface] of glass)if(surface.iorMap)void loadGlassMap(name);
-      onMaterials(next.metadata.materials);if(unlit)shade(true);await applyTexture(resolvedTexture(next),token);if(token!==sequence)return;if(excludedObjects.size)applyExcludedObjects();if(previousCamera)applyCamera(previousCamera);else fit();host.dataset.state='ready';syncSlotTextures();if(doc.paint.textureLayout)paintMaterials();
+      onMaterials(next.metadata.materials);if(unlit)shade(true);await applyTexture(resolvedTexture(next),token);if(token!==sequence)return;if(excludedObjects.size)applyExcludedObjects();if(previousCamera)applyCamera(previousCamera);else fit();host.dataset.state='ready';if(simulationSettings)prepareSimulation({simulation:simulationSettings});syncSlotTextures();if(doc.paint.textureLayout)paintMaterials();
     }catch(e){if(token!==sequence)return;host.dataset.state='error';state('三维视口：'+e.message,'error');}
   }
   // Only the changed material's original-UV image depends on its pigment and
@@ -2071,7 +2084,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       }
       return null;
     },
-    animationMaterials:()=>Array.from(materials.keys()),animationSettings:()=>({manualClip,displaySettings,restrictions:renderOptions?.restrictions}),animationTools,animationFrame,flushPlayback,beginAnimationExport,setAnimationPaint,readViewSettings,setViewSetting,setTextureView,meshName,materialUsers:()=>materialUsers,observeMaterialFrame,setDisplayColorPreference(value){displayColorPreference=value;colorWatcher?.setPreference(value);},showChannelPreview,beginSourcePreview,inspectionChannels,pickedSurface,sourceMaterial,pickSceneHelper,hoverSceneHelper,syncSceneHelpers,isElementGizmoBusy:()=>!!(tools3D?.busy()||elementGizmo?.isDragging()||elementGizmo?.isHovered()),setFov,readCamera:()=>camera&&cameraState(),
+    prepareSimulation,animationMaterials:()=>Array.from(materials.keys()),animationSettings:()=>({manualClip,displaySettings,restrictions:renderOptions?.restrictions}),animationTools,animationFrame,flushPlayback,beginAnimationExport,setAnimationPaint,readViewSettings,setViewSetting,setTextureView,meshName,materialUsers:()=>materialUsers,observeMaterialFrame,setDisplayColorPreference(value){displayColorPreference=value;colorWatcher?.setPreference(value);},showChannelPreview,beginSourcePreview,inspectionChannels,pickedSurface,sourceMaterial,pickSceneHelper,hoverSceneHelper,syncSceneHelpers,isElementGizmoBusy:()=>!!(tools3D?.busy()||elementGizmo?.isDragging()||elementGizmo?.isHovered()),setFov,readCamera:()=>camera&&cameraState(),
     dispose(){
       if(disposed)return;
       pager.dispose();reportMaterialFrame('');

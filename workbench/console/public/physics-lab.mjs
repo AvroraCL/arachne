@@ -69,8 +69,76 @@ export function exportCache(points,settings,{origin,span}){
     'settings.json':strToU8(JSON.stringify(settings))},{level:0});
 }
 
-export function openPhysics(viewport,signal){
+// Use a triangle surface for particles too, so path tracing and raster export
+// see the same motion. Allocate buffers once, then interpolate in place.
+export function playback(points,settings,model){
+  const {n,frames,fps,kind}=settings,particles=kind===1;
+  const geometry=new THREE.BufferGeometry(),water=kind===2;
+  const position=new THREE.BufferAttribute(new Float32Array(n*n*(particles?12:3)),3);
+  geometry.setAttribute('position',position);
+  const offsets=[1,1,1,-1,-1,1,-1,1,-1,1,-1,-1];
+  if(particles){
+    const indices=[];
+    for(let i=0;i<4*n*n;i+=4)indices.push(i,i+2,i+1,i,i+1,i+3,i,i+3,i+2,i+1,i+2,i+3);
+    geometry.setIndex(indices);
+  }else geometry.setIndex(faces(settings));
+  const mesh=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({
+    color:water?0x248cc4:particles?0xff9e30:0xeb7340,side:THREE.DoubleSide,
+    transparent:water,opacity:water ? .68 : 1,roughness:water ? .18 : .85,flatShading:particles}));
+  mesh.frustumCulled=false;mesh.castShadow=true;mesh.receiveShadow=true;
+  mesh.scale.setScalar(model.span);mesh.position.copy(model.origin);
+  let last=-1;
+  function seek(seconds){
+    const t=Math.min(frames-1,Math.max(0,seconds*fps));
+    if(t===last)return;
+    last=t;
+    const first=Math.floor(t),f=t-first;
+    const a=sampleFrame(points,settings,first),b=sampleFrame(points,settings,Math.min(first+1,frames-1));
+    const dst=position.array;
+    for(let i=0;i<a.length;i++){
+      const value=a[i]+(b[i]-a[i])*f;
+      if(particles){
+        const axis=i%3,base=(i-axis)*4;
+        for(let j=axis;j<12;j+=3)dst[base+j]=value+.004*offsets[j];
+      }else dst[i]=value;
+    }
+    position.needsUpdate=true;
+    geometry.computeVertexNormals();
+    geometry.boundingBox=geometry.boundingSphere=null;
+  }
+  return {mesh,seek,dispose(){mesh.removeFromParent();geometry.dispose();mesh.material.dispose();}};
+}
+
+export async function bakePlayback(host,settings,signal){
+  signal.throwIfAborted();
+  const model=snapshot(host),worker=new Worker('/physics-worker.mjs',{type:'module'});
+  let abort;
+  try{
+    const points=await new Promise((resolve,reject)=>{
+      abort=()=>reject(Error('模拟已取消'));
+      signal.addEventListener('abort',abort,{once:true});
+      worker.onerror=e=>reject(Error(e.message||'模拟插件加载失败'));
+      worker.onmessage=({data})=>data.error?reject(Error(data.error)):resolve(data.points);
+      worker.postMessage({settings,height:model.height,mesh:model.mesh},[model.mesh.buffer]);
+    });
+    return playback(points,settings,model);
+  }finally{
+    signal.removeEventListener('abort',abort);worker.terminate();
+  }
+}
+
+export function simulationClip(previous,settings){
+  const clip={...previous};
+  if(!settings){delete clip.simulation;return clip;}
+  if(!previous)Object.assign(clip,{start:1,end:1,tracks:[],fps:settings.fps});
+  clip.end=Math.max(clip.end,clip.start+Math.ceil((settings.frames-1)*clip.fps/settings.fps));
+  clip.simulation=settings;
+  return clip;
+}
+
+export function openPhysics(viewport,signal,project){
   const host=viewport.simulationSurface();
+  const previous=project?.document.paint.animation,origin=project?.origin();
   const existing=document.querySelector('dialog.physics-lab');
   if(existing){existing.focus();return;}
   const model=snapshot(host);
@@ -88,15 +156,32 @@ export function openPhysics(viewport,signal){
       <label>重力<input required type="number" min="0.1" max="30" step="any" value="9.81" name="gravity"></label>
       <label>风力 Z<input required type="number" min="-10" max="10" step="any" value="0.1" name="wind"></label>
       <label>种子<input required type="number" min="0" max="4294967295" value="1" name="seed"></label></div>
-      <small>按可见模型最大跨度归一化。碰撞取自上方高度图，修改模型后请重开。</small>
+      <small>按可见模型最大跨度归一化。碰撞取自上方高度图，加入时间轴后按当前静态模型重新计算，修改模型后请重开。</small>
       <button class="primary">烘焙模拟</button>
     </fieldset>
     <div class="paint-form-content"><output role="status"></output>
     <input type="range" min="1" max="120" value="1" aria-label="模拟帧" disabled></div>
     <footer class="paint-form-footer"><button type="button" disabled>播放</button>
+    <button type="button" disabled>加入时间轴</button>
+    <button type="button">移除模拟</button>
     <button type="button" disabled>导出 OBJ + MDD</button></footer></form>`;
   const form=panel.firstElementChild,fields=form.querySelector('fieldset'),input=form.elements;
-  const [close,play,save]=form.querySelectorAll('button[type=button]');
+  const [close,play,apply,remove,save]=form.querySelectorAll('button[type=button]');
+  remove.hidden=!previous?.simulation;
+  apply.hidden=!project;
+  if(previous?.simulation){
+    apply.textContent='更新模拟';
+    for(const [k,v] of Object.entries(previous.simulation))if(input.namedItem(k))input.namedItem(k).value=v;
+  }
+  async function store(value){
+    pause();apply.disabled=remove.disabled=fields.disabled=true;
+    try{
+      await project.commands([{op:'animation',clip:simulationClip(previous,value)}],origin);
+      dispose();
+    }catch(e){apply.disabled=!points;remove.disabled=false;fail(e.message);}
+  }
+  apply.onclick=()=>store(settings);
+  remove.onclick=()=>store(null);
   const seek=form.querySelector('[type=range]'),status=form.querySelector('output');
   const worker=new Worker('/physics-worker.mjs',{type:'module'});
   let points,settings,overlay,clock,raf,start,disposed=false,initialized=false;
@@ -106,11 +191,11 @@ export function openPhysics(viewport,signal){
   function clear(){
     pause();
     if(overlay){
-      overlay.removeFromParent();overlay.geometry.dispose();overlay.material.dispose();overlay=null;
+      overlay.dispose();overlay=null;
       host.request();
     }
     points=null;
-    seek.disabled=play.disabled=save.disabled=true;
+    seek.disabled=play.disabled=apply.disabled=save.disabled=true;
   }
   function dispose(){
     if(disposed)return;
@@ -120,9 +205,7 @@ export function openPhysics(viewport,signal){
     window.removeEventListener('arachne-extensions',dispose);
   }
   function show(frame){
-    const pos=overlay.geometry.attributes.position;
-    pos.array.set(sampleFrame(points,settings,frame));pos.needsUpdate=true;
-    if(settings.kind!==1)overlay.geometry.computeVertexNormals();
+    overlay.seek(frame/settings.fps);
     seek.value=frame+1;
     status.textContent='帧 '+(frame+1)+' / '+settings.frames+'　缓存 '+(points.byteLength/1048576).toFixed(2)+' MiB';
     host.request();
@@ -141,19 +224,9 @@ export function openPhysics(viewport,signal){
     if(disposed)return;
     if(data.error){initialized=false;fail(data.error);return;}
     points=data.points;
-    const geo=new THREE.BufferGeometry();
-    geo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(settings.n**2*3),3));
-    if(settings.kind===1){
-      overlay=new THREE.Points(geo,new THREE.PointsMaterial({color:0xff9e30,size:.012*model.span}));
-    }else{
-      geo.setIndex(faces(settings));
-      const water=settings.kind===2;
-      overlay=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:water?0x248cc4:0xeb7340,
-        transparent:water,opacity:water ? .68 : 1,roughness:water ? .18 : .85,side:THREE.DoubleSide}));
-    }
-    overlay.frustumCulled=false;overlay.scale.setScalar(model.span);overlay.position.copy(model.origin);
-    host.scene.add(overlay);
-    fields.disabled=seek.disabled=play.disabled=save.disabled=false;
+    overlay=playback(points,settings,model);
+    host.scene.add(overlay.mesh);
+    fields.disabled=seek.disabled=play.disabled=apply.disabled=save.disabled=false;
     seek.max=settings.frames;show(0);play.click();
   };
   function changed(){

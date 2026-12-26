@@ -646,7 +646,7 @@ export function registerAreaEditors(registry,bridge){
         ...(activeExtension('physics')?[{label:'物理模拟…',icon:'smooth',run:async()=>{
           try{
             const {openPhysics}=await import('./physics-lab.mjs');
-            if(!signal.aborted&&activeExtension('physics'))openPhysics(viewport,signal);
+            if(!signal.aborted&&activeExtension('physics'))openPhysics(viewport,signal,project);
           }catch(e){ctx.error(e);}
         }}]:[]),
         {label:'隐藏所选物体',icon:'hidden',shortcut:'H',enabled:!!modelState?.selectedIds.length,run:()=>modeler.hideSelection()},
