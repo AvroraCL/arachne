@@ -1760,7 +1760,7 @@ assert im.getextrema()[3]==(0,255)`,pngPath]);
   execFileSync(pythonExecutable(),['-c',[
     'import hashlib, io, json, sys, zipfile',
     'from PIL import Image',
-    'from model_glb import Model',
+    'from tests.python_reference.model_glb import Model',
     'with zipfile.ZipFile(sys.argv[1]) as z:',
     ' r=json.loads(z.read("project-report.json"))',
     ' assert r["bake"]["previewId"]==sys.argv[2]',

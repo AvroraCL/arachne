@@ -63,7 +63,7 @@ try{
   const packedFiles=JSON.parse(execFileSync(pythonExecutable(),['-X','utf8','-c',[
     'import base64,io,json',
     'from PIL import Image',
-    'from image_color_spaces import profile_bytes',
+    'from tests.python_reference.image_color_spaces import profile_bytes',
     'specs={"蓝钢_BaseColor.webp":((28,126,212,255),"WEBP",dict(lossless=True,icc_profile=profile_bytes("linear-srgb")),4096),"蓝钢_ORM.tga":((48,120,200,255),"TGA",dict(compression="tga_rle"),4096),"蓝钢_Normal.png":((128,51,230,255),"PNG",{},4096),"蓝钢_2K_BaseColor.webp":((144,47,39,255),"WEBP",dict(lossless=True),2048),"蓝钢_ORM_1K.tga":((160,40,8,255),"TGA",dict(compression="tga_rle"),1024)}',
     'files={}',
     'for name,(pixel,kind,settings,size) in specs.items():',
