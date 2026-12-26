@@ -6,10 +6,11 @@ import {pathPatch} from './chromove-vector.mjs';
 import {documentFrame,validDimensions} from './image-document-size.mjs';
 import {addVectors} from './drawing-vector.mjs';
 import {expandSVGReferences} from './drawing-svg-reference.mjs';
+import {clipId,clipPlanner,collectClips} from './drawing-svg-clip.mjs';
 import {imageCompositionSpace} from './image-color-spaces.mjs';
 import {workingHexToLab,labToWorkingHex} from './image-display-rgb.mjs';
 
-const unsupported='请导出静态 SVG，先将文字、剪裁、滤镜与图像转为路径';
+const unsupported='请导出静态 SVG，先将文字、滤镜与图像转为路径';
 const point=p=>[p.x,p.y];
 function segments(curve){
   if(curve.isLineCurve)return [[point(curve.v1),point(curve.v2)]];
@@ -78,16 +79,14 @@ function gradientNormal(path,matrix,x1,y1,x2,y2){
   }
 }
 
-// A user-space gradient is representable when both endpoints coincide with
-// the ink extrema along its axis. Check these against the native curve projection.
-function userNormal(path,matrix,x1,y1,x2,y2){
-  const dx=x2-x1,dy=y2-y1,length=Math.hypot(dx,dy);
-  if(!Number.isFinite(length)||!length)return;
+// Project in the owner's user space with the same Rust curve extrema
+// used by editable gradients, including for transformed object-box clips.
+function projector(paths,matrix){
   const inv=matrix.inverse();
-  const parts=path.subPaths.map(sub=>sub.curves.flatMap(segments).map(curve=>curve.map(([x,y])=>{
+  const parts=paths.flatMap(path=>path.subPaths.map(sub=>sub.curves.flatMap(segments).map(curve=>curve.map(([x,y])=>{
     const p=inv.transformPoint({x,y});
     return [p.x,p.y];
-  }))).filter(part=>part.length);
+  })))).filter(part=>part.length);
   if(!parts.length)return;
   const min=[Infinity,Infinity],max=[-Infinity,-Infinity];
   for(const part of parts)for(const seg of part)for(const point of seg)for(let i=0;i<2;i++){
@@ -95,10 +94,21 @@ function userNormal(path,matrix,x1,y1,x2,y2){
   }
   const side=Math.max(max[0]-min[0],max[1]-min[1]);
   if(!side)return;
-  const paths=parts.map(segments=>planDrawingVector({action:'convert',segments,closed:true,
+  const normalized=parts.map(segments=>planDrawingVector({action:'convert',segments,closed:true,
     offset:min.map(v=>-v/side),scale:1/side}));
-  const points=planDrawingVector({action:'project',paths,size:[side,side],angle:Math.atan2(dy,dx)*180/Math.PI});
-  const position=([x,y])=>((x+min[0]-x1)*dx+(y+min[1]-y1)*dy)/(length*length);
+  return angle=>planDrawingVector({action:'project',paths:normalized,size:[side,side],angle})
+    .map(([x,y])=>[x+min[0],y+min[1]]);
+}
+
+// A user-space gradient is representable when both endpoints coincide with
+// the ink extrema along its axis.
+function userNormal(path,matrix,x1,y1,x2,y2){
+  const dx=x2-x1,dy=y2-y1,length=Math.hypot(dx,dy);
+  if(!Number.isFinite(length)||!length)return;
+  const projection=projector([path],matrix);
+  if(!projection)return;
+  const points=projection(Math.atan2(dy,dx)*180/Math.PI);
+  const position=([x,y])=>((x-x1)*dx+(y-y1)*dy)/(length*length);
   if(Math.abs(position(points[0]))<.0001&&Math.abs(position(points[1])-1)<.0001)return [dx,dy];
 }
 
@@ -169,7 +179,7 @@ function parseSVG(text){
   const xml=new DOMParser().parseFromString(text,'image/svg+xml'),root=xml.documentElement;
   if(root.nodeName!=='svg'||root.namespaceURI!=='http://www.w3.org/2000/svg'||xml.querySelector('parsererror'))
     throw Error('SVG 格式无效');
-  const allowed=new Set(['svg','title','desc','g','use','defs','linearGradient','stop','rect','path','line','polygon','polyline','circle','ellipse']);
+  const allowed=new Set(['svg','title','desc','g','use','defs','clipPath','linearGradient','stop','rect','path','line','polygon','polyline','circle','ellipse']);
   let normalized=false;
   // Inkscape's editor state and RDF metadata have no painting semantics.
   // Remove the subtrees before SVGLoader sees them. No external resources.
@@ -185,6 +195,9 @@ function parseSVG(text){
     if(['text','tspan','textPath'].includes(node.localName))
       throw Error('SVG 含文字，请先在矢量编辑器中将文字转换为路径');
     if(node.localName==='style')throw Error('请将 SVG 样式表展开为元素的填充和描边属性');
+    if(node.parentElement?.localName==='clipPath'&&node.localName==='g')
+      throw Error('请展开 SVG 裁剪定义中的图层组');
+    clipId(node);
     const styles=node.style;
     // SVGLoader reads presentation attributes only. A CSS transform replaces
     // the attribute, so normalize it once in this detached, inert XML document.
@@ -216,9 +229,9 @@ function parseSVG(text){
     }))
       throw Error('暂不支持此 SVG 外观，请先展开变换、混合模式、标记与描边效果');
     if(!allowed.has(node.nodeName)||node!==root&&node.localName==='svg'||node.namespaceURI!==root.namespaceURI||
-       [...node.attributes].some(a=>/^(on|filter$|clip-path$|mask$)/i.test(a.localName)||
+       [...node.attributes].some(a=>/^(on|filter$|mask$)/i.test(a.localName)||
          a.localName==='href'&&node.localName!=='use')||
-       node.style?.clipPath||node.style?.mask||node.style?.filter)
+       node.style?.mask||node.style?.filter)
       throw Error(unsupported);
     let depth=0;
     for(let p=node;p;p=p.parentElement)if(++depth>64)throw Error('SVG 嵌套层数过多');
@@ -232,7 +245,9 @@ function parseSVG(text){
   if(!validDimensions(width,height))throw Error('请在 SVG 中设置有效的宽高或 viewBox，最长边不超过 8192');
   if(root.hasAttribute('viewBox')&&(!view.width||!view.height))throw Error('SVG viewBox 无效');
   const scene=expandSVGReferences(root,view.width||width,view.height||height);
-  return {source:normalized||scene!==root?new XMLSerializer().serializeToString(scene):text,width,height,
+  if(scene.querySelector('clipPath'))normalized=true;
+  const definitions=collectClips(scene,view.width||width,view.height||height);
+  return {source:normalized||scene!==root?new XMLSerializer().serializeToString(scene):text,width,height,definitions,
     aspect:root.getAttribute('preserveAspectRatio'),view:view.width?[view.x,view.y,view.width,view.height]:[0,0,width,height]};
 }
 
@@ -253,7 +268,7 @@ function strokePatch(path,holes,ink,stroke,axes,{cx,cy,sx,sy}){
 }
 
 export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selectedId,position,workingSpace}={}){
-  const {source,width,height,view,aspect}=parseSVG(text);
+  const {source,width,height,view,aspect,definitions}=parseSVG(text);
   const {paths,xml}=new SVGLoader().parse(source);
   const viewport=planDrawingVector({action:'viewport',size:[width,height],view,aspect,
     output:[image?.width??width,image?.height??height],frame:documentFrame(image??{width,height}),
@@ -264,14 +279,17 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
   // Keep full layer opacity editable. Normal layers and isolated groups
   // imported from SVG composite in encoded sRGB when the document is sRGB.
   const composition=node=>usesLinearRGB(node)?{}:{blendSpace:'srgb'};
-  const patches=[],groups=new Map();
+  const clipFor=clipPlanner({definitions,paths,viewport,segments,projector});
+  const patches=[],groups=new Map(),masks=new Map();
   // Insert each translucent group once, immediately before its first visible
   // child. Applying its opacity to each path would darken overlapping shapes.
   function parentOf(ancestors){
     let parentIndex;
     for(const [node,opacity] of ancestors.reverse()){
       if(!groups.has(node)){
-        const name=Array.from(node.getAttribute('inkscape:label')||node.id||'SVG 组').slice(0,50).join('');
+        const clipped=clipId(node);
+        if(clipped)masks.set(patches.length,clipFor(node));
+        const name=Array.from(node.getAttribute('inkscape:label')||node.id||(clipped?'SVG 裁剪':'SVG 组')).slice(0,50).join('');
         groups.set(node,patches.length);
         patches.push({kind:'group',parentIndex,name,opacity,blend:'normal',...composition(node)});
       }
@@ -288,8 +306,11 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
       if(n.getAttribute('display')==='none'||n.style.display==='none')hidden=true;
       const amount=alpha(n,'opacity')??1;
       if(!amount)hidden=true;
-      else if(n===node)opacity=amount;
-      else if(amount<1||n.localName==='g'&&(n.hasAttribute('inkscape:label')||n.id))ancestors.push([n,amount]);
+      else if(n===node){
+        opacity=amount;
+        if(clipId(n))ancestors.push([n,1]);
+      }
+      else if(clipId(n)||amount<1||n.localName==='g'&&(n.hasAttribute('inkscape:label')||n.id))ancestors.push([n,amount]);
       const matrix=n.transform?.baseVal.consolidate()?.matrix;
       if(matrix)transform.preMultiplySelf(matrix);
     }
@@ -343,5 +364,10 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
   }
   const added=addVectors(documentId,image?.layers??[],selectedId,patches);
   const create={op:'image',action:'create',documentId,patch:{name:Array.from(name).slice(0,50).join(''),width,height}};
-  return {documentId,layerId:added.at(-1).layerId,operations:image?added:[create,...added]};
+  const layerId=added.at(-1).layerId;
+  for(const [index,selection] of masks){
+    added.push({op:'image',action:'createMask',documentId,layerId:added[index].layerId,reveal:!!selection,
+      ...(selection&&{rect:[0,0,1,1],regions:selection.regions})});
+  }
+  return {documentId,layerId,operations:image?added:[create,...added]};
 }

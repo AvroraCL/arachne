@@ -79,7 +79,7 @@ export function expandSVGReferences(root,width,height){
   const scene=root.cloneNode(true);
   scene.setAttributeNS('http://www.w3.org/2000/xmlns/','xmlns:inkscape',inkscape);
   for(const use of scene.querySelectorAll('use')){
-    if(use.closest('defs'))continue;
+    if(use.closest('defs')&&!use.closest('clipPath'))continue;
     let depth=1;
     for(let parent=use.parentElement;parent;parent=parent.parentElement)depth++;
     use.replaceWith(copy(use,depth,false));

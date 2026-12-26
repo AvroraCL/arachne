@@ -6,6 +6,25 @@ import {exportDrawingSVG} from '../public/drawing-svg-export.mjs';
 
 const header='<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"';
 const samples={
+  clipRing:header+' width="270" height="150" viewBox="0 0 270 150">'+
+    '<defs><clipPath id="die" clip-rule="evenodd"><path d="M10 8 H208 V100 H10 Z M40 30 H120 V80 H40 Z"/>'+
+    '<circle cx="200" cy="87" r="30"/></clipPath><linearGradient id="ink"><stop stop-color="#ff0000"/>'+
+    '<stop offset="1" stop-color="#0000ff"/></linearGradient></defs>'+
+    '<g id="ticket" transform="translate(15 6) rotate(3)" clip-path="url(#die)">'+
+    '<rect width="240" height="140" fill="url(#ink)"/><path stroke-linecap="round" fill="none" '+
+    'stroke="#22dd00" stroke-width="6" d="M0 45 C111 10 112 100 238 68"/></g></svg>',
+  clipInstances:header+' width="160" height="240" viewBox="-10 0 120 180">'+
+    '<defs><rect id="stamp" width="61" height="52"/><clipPath id="pattern" transform="translate(4 6)">'+
+    '<use href="#stamp" x="2" y="12"/><use href="#stamp" x="28" y="48"/></clipPath></defs>'+
+    '<g style="clip-path:url(#pattern)" transform="translate(4 23) rotate(-4)">'+
+    '<rect width="120" height="150" fill="#1111dd"/><circle cx="36" cy="58" r="46" fill="#dd5511"/></g></svg>',
+  clipObject:header+' width="300" height="156">'+
+    '<defs><clipPath id="a" clipPathUnits="objectBoundingBox"><ellipse cx=".48" cy=".5" rx=".37" ry=".49"/></clipPath></defs>'+
+    '<rect x="12" y="21" width="220" height="85" transform="translate(22 2) rotate(8)" fill="#782211" clip-path="url(#a)"/></svg>',
+  clipNested:header+' width="160" height="160">'+
+    '<clipPath id="cap"><circle cx="65" cy="70" r="55"/></clipPath>'+
+    '<defs><clipPath id="bar"><rect x="52" y="0" width="33" height="160"/></clipPath></defs>'+
+    '<g clip-path="url(#cap)"><rect clip-path="url(#bar)" width="160" height="160" fill="#eecf44"/></g></svg>',
   instances:header+' width="280" height="140" xmlns:xlink="http://www.w3.org/1999/xlink">'+
     '<defs><path id="lozenge" d="M0 12 L10 0 H53 L63 12 53 24 H10 Z"/>'+
     '<g id="badge"><use href="#lozenge"/><use x="10" y="34" xlink:href="#lozenge" opacity=".5"/></g></defs>'+
@@ -110,11 +129,27 @@ export async function checkSvgExchange({page,api,origin,paintRoute,projectRoute}
     const reference=await pixels(await render(page,source));
     const roundTrip=await pixels(await render(page,exported));
     const src=difference(reference,actual),svg=difference(roundTrip,actual);
+    const clipped=name.startsWith('clip');
+    if(clipped){
+      const groups=image.layers.filter(layer=>layer.kind==='group'&&layer.maskEnabled);
+      assert.equal(groups.length,name==='clipNested'?2:1);
+      assert.ok(groups.every(group=>group.maskStrokes?.[0]?.regions?.length));
+      assert.ok(image.layers.filter(layer=>layer.shape).every(layer=>!layer.maskEnabled));
+      assert.match(exported,/<clipPath /);
+      if(name==='clipRing'){
+        // Inherited even-odd silhouettes overlap as a hole in Chromium and
+        // librsvg. The ordinary clipInstances case uses the union instead.
+        for(const {data} of [actual,reference,roundTrip]){
+          const alphas=[[92,66],[204,101],[74,34]].map(([x,y])=>data[(y*270+x)*4+3]);
+          assert.deepEqual(alphas,[0,0,255]);
+        }
+      }
+    }
     // Chromium and the native rasterizer have different edge samplers.
     // Flat interiors, opacity and full-width gradients allow a tighter bound.
     const flat=['baseline','linear','transparency','wide','inkscape'].includes(name);
     for(const [label,metrics] of Object.entries({source:src,exported:svg})){
-      assert.ok(metrics.error<(flat ? .8 : 1.5)&&metrics.bad<(flat ? .001 : .035),
+      assert.ok(metrics.error<(flat ? .8 : clipped ? 2.4 : 1.5)&&metrics.bad<(flat ? .001 : .035),
         name+' '+label+' PNG mismatch '+JSON.stringify(metrics));
     }
     console.log(name,'source',src,'svg',svg);
@@ -122,7 +157,7 @@ export async function checkSvgExchange({page,api,origin,paintRoute,projectRoute}
     // transformed holes. A browser may accept output our editor cannot read.
     const again=await planFor(name+'-roundtrip',exported);
     assert.equal(again.operations.length,plan.operations.length,name+' layer structure');
-    if(name==='brush'||name==='tall'){
+    if(name==='brush'||name==='tall'||clipped){
       const nested=await exportPNG(again);
       const metrics=difference(nested,actual);
       assert.ok(metrics.error<.55&&metrics.bad<.015,name+' SVG reimport '+JSON.stringify(metrics));

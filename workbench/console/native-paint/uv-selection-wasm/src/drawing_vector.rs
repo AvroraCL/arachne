@@ -43,6 +43,7 @@ enum Request {
         offset: Point,
         scale: f64,
     },
+    Clip { shapes: Vec<ClipShape> },
     Decompose {
         paths: Vec<PenPath>,
         evenodd: bool,
@@ -172,8 +173,9 @@ fn convert(
     closed: bool,
     offset: Point,
     scale: f64,
+    limit: usize,
 ) -> Result<PenPath, &'static str> {
-    if segments.len() > MAX_PATH_ANCHORS {
+    if segments.len() > limit {
         return Err(COMPLEX);
     }
     if scale <= 0. {
@@ -212,7 +214,7 @@ fn convert(
             anchors[0].incoming = anchors.pop().and_then(|p| p.incoming);
         }
     }
-    if anchors.len() > MAX_PATH_ANCHORS {
+    if anchors.len() > limit {
         return Err(COMPLEX);
     }
     if anchors.len() < 2
@@ -231,6 +233,10 @@ fn outline(path: &PenPath) -> Result<Vec<Point>, &'static str> {
     if !path.closed || !path.valid() {
         return Err("请选中两条在画布内的闭合路径");
     }
+    flatten_ring(path)
+}
+
+fn flatten_ring(path: &PenPath) -> Result<Vec<Point>, &'static str> {
     let anchors: Vec<_> = path.anchors.iter().map(Anchor::controls).collect();
     let mut ring = Vec::new();
     super::pen_geometry::flatten(&anchors, true, |p| {
@@ -248,6 +254,56 @@ fn outline(path: &PenPath) -> Result<Vec<Point>, &'static str> {
         return Err("路径没有可计算的面积");
     }
     Ok(ring)
+}
+
+#[derive(Deserialize)]
+struct ClipShape {
+    // A clip element can contain multiple subpaths with a shared fill rule.
+    paths: Vec<Vec<Vec<Point>>>,
+    evenodd: bool,
+}
+
+// SVG first fills each child independently, then unions the resulting
+// silhouettes. A single even-odd overlay would incorrectly cut out overlaps.
+// Keep original ink and Bézier handles on the children of a masked group.
+fn clip_shapes(shapes: Vec<ClipShape>) -> Result<Option<super::Selection>, &'static str> {
+    const LIMIT: &str = "SVG 裁剪路径过于复杂，请先简化轮廓";
+    if shapes.len() > super::MAX_RINGS
+        || shapes.iter().map(|s| s.paths.len()).sum::<usize>() > super::MAX_RINGS
+        || shapes.iter().flat_map(|s| &s.paths).map(Vec::len).sum::<usize>() > super::MAX_POINTS
+    {
+        return Err(LIMIT);
+    }
+    let mut count = 0;
+    let mut outlines = Vec::new();
+    let mut points = 0;
+    for shape in shapes {
+        let mut rings = Vec::new();
+        for segments in shape.paths {
+            let path = convert(segments, true, [0., 0.], 1., super::MAX_POINTS)?;
+            let ring = flatten_ring(&path)?;
+            count += ring.len();
+            if count > 8192 {
+                return Err(LIMIT);
+            }
+            rings.push(ring);
+        }
+        if !rings.is_empty() {
+            let mut overlay = FloatOverlay::<Point, i64>::from_subj(&rings);
+            let rule = if shape.evenodd { FillRule::EvenOdd } else { FillRule::NonZero };
+            let result = overlay.overlay(OverlayRule::Subject, rule);
+            points += result.iter().flatten().map(Vec::len).sum::<usize>();
+            if points > 8192 {
+                return Err(LIMIT);
+            }
+            outlines.extend(result);
+        }
+    }
+    if outlines.is_empty() {
+        return Ok(None);
+    }
+    let grid = vec![vec![super::rectangle([0., 0., 1., 1.])]];
+    super::clip(&outlines, &grid, OverlayRule::Intersect, None, false)
 }
 
 #[derive(Serialize)]
@@ -454,7 +510,8 @@ pub(super) fn plan(bytes: &[u8]) -> Result<Value, &'static str> {
             closed,
             offset,
             scale,
-        } => Ok(json!(convert(segments, closed, offset, scale)?)),
+        } => Ok(json!(convert(segments, closed, offset, scale, MAX_PATH_ANCHORS)?)),
+        Request::Clip { shapes } => Ok(json!(clip_shapes(shapes)?)),
         Request::Decompose { paths, evenodd } => Ok(json!(decompose(paths, evenodd)?)),
         Request::Combine {
             paths,
