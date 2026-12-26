@@ -9,7 +9,7 @@ import {execFileSync} from 'node:child_process';
 import {bindData} from '../public/animation-rig-data.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 
-function riggedPanels(scale){
+function riggedPanels(scale,slit=false){
   const doc={asset:{version:'2.0'},scene:0,scenes:[{nodes:[0,1,2]}],
     nodes:[{name:'Left',mesh:0,skin:0},{name:'Right',mesh:0,skin:0},{name:'Root',children:[3]},{name:'Tip'}],
     skins:[{joints:[2,3]}],materials:[{name:'A'},{name:'B'}],accessors:[],bufferViews:[],buffers:[{}]};
@@ -22,7 +22,7 @@ function riggedPanels(scale){
   }
   // Rows 0 and 3 coincide but carry different weights and morph displacements.
   const POSITION=w.attribute([0,0,0,1,0,0,1,1,0,0,0,0,0,1,0],'VEC3',5126);
-  const TEXCOORD_0=w.attribute([0,0,1,0,1,1,0,0,0,1],'VEC2',5126);
+  const TEXCOORD_0=w.attribute([0,0,1,0,1,1,0,slit ? .25 : 0,0,1],'VEC2',5126);
   const indices=w.attribute([0,1,2,3,2,4],'SCALAR',5125);
   const joints=w.attribute(Array.from({length:5},()=>[0,1,0,0]).flat(),'VEC4',5123);
   const primitives=[0,1].map(material=>{
@@ -254,6 +254,26 @@ test('mesh edits remap imported weights and shapes across split rows, material s
     const part=(name,p,order)=>({name,rows:order.map(i=>original[p].rows[i])});
     const expected=[...original.slice(0,2),part('Right',2,[0,1,2]),part('Right.001',3,[0,1,2,3,2,4]),
       part('Right.002',2,[3,2,4])];
+    assert.deepEqual(await bindings(read(id)),expected);
+  }
+
+  await fs.writeFile(file,riggedPanels([1,1,-2],true));
+  for(const history of [false,true])for(const set of [0,1]){
+    const {id}=await importModelProject(file,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'UV'});
+    if(history)await editProjectMesh(read(id),{revision:read(id).revision,operation:{type:'setOrigin',mode:'bounds',node:0,nodes:[0]}});
+    const before=read(id),original=await bindings(before);
+    if(set)await editProjectMesh(before,{revision:before.revision,operation:{type:'uvCopy',material:'A',set}});
+    const source=read(id),prior=await bindings(source);
+    const operation={type:'uvAtlas',method:'pack',material:'A',margin:4,rotate:false,set};
+    const edited=await editProjectMesh(source,{revision:source.revision,operation});
+    const expected=original.map((part,i)=>{
+      if(i%2||history&&i===0)return part;
+      return {...part,rows:(history?[0,1,2,3,2,4]:[0,1,2,3,4,2]).map(j=>part.rows[j])};
+    });
+    assert.deepEqual(await bindings(read(id)),expected);
+    const undo=travel(id,edited.revision,'undo');
+    assert.deepEqual(await bindings(read(id)),prior);
+    travel(id,undo.revision,'redo');
     assert.deepEqual(await bindings(read(id)),expected);
   }
 });

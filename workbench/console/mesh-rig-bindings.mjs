@@ -98,6 +98,25 @@ export function traceClipping(bytes,node,owners){
 
 export function rigBindings(before,after,request,steps,owners,frames,trace,materialFragments){
   const readInput=()=>({...unpack(before),materialFragments});
+  if(['uvAtlas','uvCopy','uvEdit','uvRelax'].includes(request.operation?.type)){
+    const input=readInput(),output=unpack(after),plans=[];
+    const {doc}=input;
+    const ownerNames=new Set(owners);
+    const selected=request.operation.type==='uvEdit'?new Set(request.operation.changes.map(c=>c.node)):null;
+    for(const [node,{name,mesh}] of doc.nodes.entries()){
+      if(mesh==null||!ownerNames.has(name)||selected&&!selected.has(node))continue;
+      const slots=doc.meshes[mesh].primitives;
+      if(!slots.some(p=>doc.materials?.[p.material]?.name===request.operation.material))continue;
+      if(!doc.asset.extras?.arachneHardSurface){
+        const target=output.doc.meshes[output.doc.nodes[node].mesh].primitives;
+        if(slots.every((p,i)=>doc.accessors[p.attributes.POSITION].count===
+          output.doc.accessors[target[i].attributes.POSITION].count))continue;
+      }
+      const plan=uvPlan(input,output,node,name);
+      if(plan)plans.push(plan);
+    }
+    return plans;
+  }
   if(frames&&request.index==null&&!request.stack){
     const input=readInput(),output=unpack(after),plans=[];
     if(frames.type==='assignMaterial'){
@@ -176,6 +195,35 @@ export function rigBindings(before,after,request,steps,owners,frames,trace,mater
     plans.push(copyPlan(input,output,current,old,name,trace));
   }
   if(plans.length)return plans;
+}
+
+// UV writes keep triangle order. A direct write appends only split seam
+// vertices, while replaying a stack can expand all indexed face corners.
+// Either moves the binding offsets of every following material slot.
+function uvPlan(input,output,node,name){
+  const a=layout(input,node),b=layout(output,node);
+  if(a.slots!==b.slots)mismatch();
+  const source=new Uint32Array(b.size);
+  let changed=false;
+  for(let i=0;i<a.slots;i++){
+    const src=a.stream(i,0),dst=b.stream(i,0);
+    if(src.length!==dst.length)mismatch();
+    let same=true;
+    for(let k=0;k<src.length;k++){
+      const from=src.row(k),to=dst.row(k);
+      if(from-src.start!==to-dst.start)same=false;
+      if(source[to]&&source[to]!==from+1)mismatch();
+      source[to]=from+1;
+    }
+    // A direct write or an untouched slot retains unused accessor rows.
+    if(same||!input.doc.asset.extras?.arachneHardSurface){
+      for(let j=0;j<src.count&&j<dst.count;j++)source[dst.start+j]||=src.start+j+1;
+    }
+    if(!same||src.count!==dst.count)changed=true;
+  }
+  if(!changed)return;
+  if(source.includes(0))mismatch();
+  return {name,count:a.size,source,removed:a.aliases(source)};
 }
 
 // Reuse the native polygon labels in the same slot/face order as assembleMesh.

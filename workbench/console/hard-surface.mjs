@@ -806,7 +806,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
           if(materialFragments.has(from))materialFragments.set(node,new Map(materialFragments.get(from)));
         }
       }
-      if(step<steps.length-1&&op.type==='assignMaterial'){
+      if((uvEdit||step<steps.length-1)&&op.type==='assignMaterial'){
         // Keep original slot identity for rig remaps without persisting a
         // second copy of the material plan in the model or the recipe.
         for(const {primitive,slot} of result.bindingFrames.fragments){
