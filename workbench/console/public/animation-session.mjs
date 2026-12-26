@@ -89,14 +89,31 @@ export function createSession(project,getView,error,previewPending){
     }
     return initial();
   }
-  function keyPose(){
+  const rowId=t=>t.kind+'/'+t.target;
+  function baseRows(tracks){
+    // A key is written before strips, drivers and noise. Recover untouched
+    // channels from that stage, or inserting a key applies these effects twice.
+    const layered=new Set();
+    for(const s of clip.strips||[])if(!s.muted)layered.add(rowId(s.action));
+    for(const d of clip.drivers||[])if(!d.muted)layered.add(rowId(d));
     const solo=clip.tracks.some(o=>o.solo);
-    const inactive=clip.tracks.filter(t=>(t.kind==='bone'||t.kind==='ik')&&(t.muted||solo&&!t.solo)&&!(draft&&same(t,current)));
-    if(!inactive.length)return api.pose;
-    // Sample all inactive joints together for multi-selection and Insert All.
-    const ids=new Set(inactive.map(t=>t.kind+'/'+t.target));
-    const rows=isolated(inactive.map(t=>({...t,muted:false,solo:false})));
-    return [...rows.filter(t=>ids.has(t.kind+'/'+t.target)),...api.pose.filter(t=>!ids.has(t.kind+'/'+t.target))];
+    const source=tracks.filter(t=>t.muted||solo&&!t.solo||layered.has(rowId(t))||Object.values(t.modifiers||{}).some(m=>m.noise));
+    if(!source.length)return [];
+    const ids=new Set(source.map(rowId));
+    const rows=isolated(source.map(t=>{
+      const modifiers=Object.fromEntries(Object.entries(t.modifiers||{}).map(([i,m])=>[i,{...m,noise:0}]));
+      return {...t,muted:false,solo:false,modifiers};
+    }));
+    return rows.filter(t=>ids.has(rowId(t))).map(t=>{
+      if(!draft||!same(t,current))return t;
+      return {...t,values:rest?draft.map((v,i)=>v===rest[i]?t.values[i]:v):draft};
+    });
+  }
+  function keyPose(){
+    const rows=baseRows(clip.tracks.filter(t=>t.kind==='bone'||t.kind==='ik'));
+    if(!rows.length)return api.pose;
+    const ids=new Set(rows.map(rowId));
+    return [...rows,...api.pose.filter(t=>!ids.has(rowId(t)))];
   }
   function initial({kind,target}=current){
     if(kind==='bone')return [0,0,0,0,0,0];
@@ -246,7 +263,8 @@ export function createSession(project,getView,error,previewPending){
     }
     if(protect())return;
     if(!current.target)return error(Error('请先选择动画目标'));
-    const v=current.kind==='camera'&&!draft?packCamera(camera()):values();
+    const source=track();
+    const v=current.kind==='camera'&&!draft?packCamera(camera()):(source&&baseRows([source])[0]?.values)??values();
     const ease=key()?.ease;
     const k={frame,values:v,interpolation:mode,...(ease?{ease}:{}),...(key()?.curves?{curves:key().curves}:{})};
     if(Array.isArray(channels)){
