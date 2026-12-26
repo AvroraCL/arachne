@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Box3,Group,OrthographicCamera,Vector3} from 'three';
+import {Box3,Group,OrthographicCamera,Scene,Vector3} from 'three';
 import {drawPose,rigOffsets} from '../public/animation-view.mjs';
-import {rigGuide} from '../public/animation-tools.mjs';
+import {aimPoint,motionTools,rigGuide} from '../public/animation-tools.mjs';
+import {createSession} from '../public/animation-session.mjs';
+import {sampleAnimation} from '../public/paint-delivery-options.mjs';
 
 const move=(target,values)=>({kind:'object',target,values});
 
@@ -44,4 +46,127 @@ test('moving a rig updates the drawn guide, the clickable segment and the rest e
   assert.equal(ends.getX(0),3);
   assert.equal(ends.getY(1),1);
   guide.dispose();
+});
+
+test('tracking the entire model follows its posed center and leaves the saved bounds unchanged',()=>{
+  const root=new Group(),part=new Group();
+  root.add(part);part.name='target';part.userData.modelingId=1;part.position.set(1,2,3);
+  const bounds=new Box3(new Vector3(1,4,-3),new Vector3(5,6,3));
+  const rest=bounds.getCenter(new Vector3());
+  const clip={start:1,end:11,fps:24,tracks:[
+    {kind:'camera',target:'view',aim:'*',keys:[
+      {frame:1,values:[10,10,10,0,0,0,0,1,0,38,2,0],interpolation:'linear'}]},
+    {kind:'object',target:'*',keys:[1,11].map(frame=>({
+      frame,values:[frame-1,2,3,0,0,90,1,2,1],interpolation:'linear'
+    }))}
+  ]};
+  for(const frame of [1,5.5,11]){
+    const pose=sampleAnimation(clip,frame);
+    const rendered=drawPose(root,new Map(),bounds,pose,()=>[root.localToWorld(rest.clone()),part.getWorldPosition(new Vector3())]);
+    assert.ok(aimPoint(root,bounds,pose,pose[0].aim).distanceTo(rendered[0])<1e-8);
+    assert.ok(aimPoint(root,bounds,pose,'target').distanceTo(rendered[1])<1e-8);
+  }
+  assert.deepEqual(aimPoint(root,bounds,[],'*'),rest);
+  assert.deepEqual(bounds.getCenter(new Vector3()),rest);
+});
+
+function sceneControls(t){
+  for(const [key,v] of Object.entries({window:new EventTarget(),cancelAnimationFrame(){}})){
+    const prior=Object.getOwnPropertyDescriptor(globalThis,key);
+    Object.defineProperty(globalThis,key,{value:v,configurable:true,writable:true});
+    t.after(()=>{if(prior)Object.defineProperty(globalThis,key,prior);else delete globalThis[key];});
+  }
+  const canvas=Object.assign(new EventTarget(),{style:{},closest:()=>null});
+  const scene=new Scene(),camera=new OrthographicCamera(-10,10,10,-10,.1,100);
+  camera.position.z=20;
+  const root=new Group(),base=new Group(),arm=new Group();
+  scene.add(root);root.add(base,arm);
+  base.userData.modelingId=0;base.name='base';
+  arm.userData.modelingId=1;arm.name='arm';arm.position.set(1,2,3);
+  const bounds=new Box3(new Vector3(-3,-2,-4),new Vector3(3,2,4));
+  const tools=motionTools({scene,canvas,getCamera:()=>camera,navigate(){},request(){}});
+  t.after(()=>tools.dispose());
+  let controls;
+  scene.traverse(n=>{if(n.controls)controls=n.controls;});
+  return {scene,root,arm,bounds,tools,controls};
+}
+
+test('object gizmos inherit parent and root animation while editing relative values',t=>{
+  const {scene,root,arm,bounds,tools,controls}=sceneControls(t);
+  const values=[1,0,0,0,0,0,1,1,1],clip={start:1,end:11,fps:24,tracks:[]};
+  const current={kind:'object',target:'arm'};
+  const pose=[move('*',values),move('base',[3,0,0,0,0,90,1,1,1]),{...current,values,parent:'base'}];
+  let saved;
+  tools.sync({current,tool:'translate',pose,values,clip,update(v,axes,done){if(done)saved=[v,axes];}},root,bounds);
+  scene.updateMatrixWorld(true);
+  const rendered=drawPose(root,new Map(),bounds,pose,()=>arm.getWorldPosition(new Vector3()));
+  assert.ok(controls.worldPosition.distanceTo(rendered)<1e-8);
+  controls.axis='X';scene.updateMatrixWorld(true);
+  controls.pointerDown({x:.7,y:.2,button:0});
+  controls.pointerMove({x:.8,y:.2,button:-1});
+  controls.pointerUp({button:0});
+  assert.deepEqual(saved[1],[1]);
+  const moved=pose.slice(0,-1).concat({...pose.at(-1),values:saved[0]});
+  const after=drawPose(root,new Map(),bounds,moved,()=>arm.getWorldPosition(new Vector3()));
+  assert.ok(after.distanceTo(rendered.add(new Vector3(1,0,0)))<1e-8);
+  tools.sync({current,tool:'translate',pose:pose.slice(-1),values,clip},root,bounds);
+  scene.updateMatrixWorld(true);
+  assert.deepEqual(controls.worldPosition.toArray(),[2,2,3]);
+});
+
+test('an interrupted viewport drag cannot auto-key the newly selected frame or object',async t=>{
+  let detach;
+  t.after(()=>detach?.());
+  const {scene,root,bounds,tools,controls}=sceneControls(t);
+  const view={animationFrame(){},setAnimationPaint(){},animationTools(spec){tools.sync(spec,root,bounds);}};
+  const animation={start:1,end:8,fps:24,tracks:['*','arm'].map(target=>({kind:'object',target,keys:[
+    {frame:1,interpolation:'linear',values:[0,0,0,0,0,0,1,1,1]}
+  ]}))};
+  const writes=[],project={document:{id:'test',revision:1,paint:{animation}},scene:{sceneItems:[{label:'arm'}]},
+    subscribe:()=>()=>{},origin:()=>({}),commands:async items=>{writes.push(...items);}};
+  const s=createSession(project,()=>view,assert.fail);
+  detach=s.attach(()=>{});
+  await Promise.resolve();
+  if(!s.auto)s.toggleAuto();
+  s.transform('translate');
+  for(const action of ['seek','select','undo','commit']){
+    s.select('object','*');s.seek(1);
+    controls.axis='X';scene.updateMatrixWorld(true);
+    controls.pointerDown({x:0,y:0,button:0});
+    controls.pointerMove({x:.1,y:0,button:-1});
+    assert.equal(s.dirty,true);
+    if(action==='seek')s.seek(5);
+    if(action==='select')s.select('object','arm');
+    if(action==='undo'){
+      project.document={...structuredClone(project.document),revision:2};
+      s.sync();
+    }
+    controls.pointerUp({button:0});
+    await Promise.resolve();
+    if(action!=='commit')assert.deepEqual(writes,[],action);
+  }
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].patch[0].target,'*');
+  assert.equal(writes[0].patch[0].keys[0].frame,1);
+});
+
+test('small object rotations keep continuous angles without keying unrelated axes',t=>{
+  const {scene,root,bounds,tools,controls}=sceneControls(t);
+  const current={kind:'object',target:'*'},clip={start:1,end:11,fps:24,tracks:[]};
+  for(const rotation of [[0,350,0],[0,0,350],[0,120,0]]){
+    const values=[0,0,0,...rotation,1,1,1],pose=[{...current,values}];
+    let saved,changed;
+    tools.sync({current,tool:'rotate',pose,values,clip,update(v,axes,done){
+      if(done){saved=v;changed=axes;}
+    }},root,bounds);
+    scene.updateMatrixWorld(true);controls.axis='Z';scene.updateMatrixWorld(true);
+    controls.pointerDown({x:.2,y:0,button:0});
+    controls.pointerMove({x:.2,y:.01,button:-1});
+    controls.pointerUp({button:0});
+    assert.deepEqual(changed,[4]);
+    assert.ok(Math.abs(saved[4]-rotation[1])<6,JSON.stringify(saved));
+    const actual=drawPose(root,new Map(),bounds,[move('*',saved)],()=>root.matrix.clone());
+    controls.object.updateMatrix();
+    assert.ok(actual.elements.every((x,i)=>Math.abs(x-controls.object.matrix.elements[i])<1e-7));
+  }
 });

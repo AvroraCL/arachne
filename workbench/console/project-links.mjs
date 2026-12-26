@@ -5,8 +5,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {read,commit,projectDir,atomic} from './store.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
-import {publishProjectPreparedAssets} from './project-transaction.mjs';
-import {validateProjectPaint} from './paint.mjs';
+import {publishProjectPreparedAssets,publishProjectFont} from './project-transaction.mjs';
+import {validateProjectPaint,prepareLinkedMaterialFiles} from './paint.mjs';
+import {referencedFonts} from './smart-material.mjs';
+import {projectWorkingSpace} from './public/image-color-spaces.mjs';
 import {registerMeshEdit} from './model-registration.mjs';
 import {collectionObjectIds} from './public/scene-collections.mjs';
 import {unpack,worldMatrix} from './mesh-glb.mjs';
@@ -57,7 +59,7 @@ async function linkStack(doc,source,record,stage){
     if(fields.some(k=>!keep.includes(k)&&record.sections?.[k]!==local[k]))
       throw Error('本地材质已修改，请在局部覆盖中选择要保留的部分');
   }
-  if(source.paint.workingColorSpace!==doc.paint.workingColorSpace)throw Error('引用前请统一工程工作空间');
+  if(projectWorkingSpace(source.paint)!==projectWorkingSpace(doc.paint))throw Error('引用前请统一工程工作空间');
   const copy=material(from),files=[],assets={};
   if(!keep.includes('layers')&&copy.layers.some(l=>l.instanceId||l.documentMaps||l.materialId||l.projector||l.surfaceBinding)||
     source.paint.textureLayout?.[key]||source.paint.uvTransfers?.some(t=>t.material===key))
@@ -66,11 +68,12 @@ async function linkStack(doc,source,record,stage){
   for(const [id,entry] of Object.entries(source.paint.assets)){
     if(!text.includes(id)||Object.hasOwn(doc.paint.assets,id))continue;
     if(!/^[a-f0-9]{64}$/.test(id)||entry.file!=='paint-'+id+'.png')throw Error('素材登记无效');
-    const data=await fs.readFile(path.join(projectDir(source.id),'assets',entry.file));
-    if(hash(data)!==id)throw Error('引用贴图校验失败');
-    await fs.writeFile(path.join(stage,entry.file),data);
+    if(entry.id!==id)throw Error('引用贴图登记无效');
     files.push([id,entry.file,false]);assets[id]=entry;
   }
+  const textFonts=keep.includes('layers')?{}:referencedFonts(source.paint,[copy]);
+  const fonts=Object.entries(textFonts).map(([id,source])=>({id,source}));
+  await prepareLinkedMaterialFiles(source,stage,Object.values(assets),fonts);
   // Keep shared node identities local to the source project.
   for(const n of copy.materialGraph?.nodes??[])if(n.ui?.group?.startsWith('shared_'))n.ui.group=hash(record.id+n.ui.group);
   for(const k of keep)copy[k]=structuredClone(to[k]);
@@ -79,9 +82,15 @@ async function linkStack(doc,source,record,stage){
     const dst=stack(next,target);
     for(const k of Object.keys(copy))if(copy[k]===undefined)delete dst[k];else dst[k]=copy[k];
     Object.assign(next.paint.assets,assets);
+    if(fonts.length)next.paint.textFonts={...textFonts,...next.paint.textFonts};
     record.digest=fingerprint(dst);record.sections=signatures(dst);
     saveRecord(next,record);
-    if(files.length&&!publishProjectPreparedAssets(projectDir(doc.id),path.basename(stage),files))throw Error('引用素材安装失败');
+    const staging=path.basename(stage),folder=projectDir(doc.id);
+    if(files.length&&!publishProjectPreparedAssets(folder,staging,files))throw Error('引用素材安装失败');
+    for(const {id,source} of fonts){
+      if(!publishProjectFont(folder,{staging,id,source:source.file,destination:next.paint.textFonts[id].file,
+        existing:Object.hasOwn(doc.paint.textFonts??{},id)}))throw Error('引用字体安装失败');
+    }
     return next;
   },'引用工程材质');
 }

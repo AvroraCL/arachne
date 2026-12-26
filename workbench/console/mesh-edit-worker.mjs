@@ -57,7 +57,7 @@ async function handleJob({file,request,output,baked,rigOwners}){
     }));
     return {parts,bevelMm:result.bevelMm,faceCount:result.faceCount,isolatedUV:result.isolatedUV,temporaryUV:result.temporaryUV,mergedCount:result.mergedCount};
   }
-  const rig=rigOwners?.length&&output?rigBindings(bytes,result.bytes,request,result.steps,rigOwners,result.bindingFrames,trace):undefined;
+  const rig=rigOwners?.length&&output?rigBindings(bytes,result.bytes,request,result.steps,rigOwners,result.bindingFrames,trace,result.materialFragments):undefined;
   if(result.bytes&&output)await fs.writeFile(output,result.bytes);
   return {rig,selection:result.selection,copies:result.copies,materialCopies:result.materialCopies,transfer:result.transfer,isolatedUV:result.isolatedUV,temporaryUV:result.temporaryUV,mergedCount:result.mergedCount,index:result.steps ? result.steps.length-1 : undefined};
 }

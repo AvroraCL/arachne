@@ -223,19 +223,72 @@ impl Drop for Stage {
     }
 }
 
+/// Archives can carry only the font registration and raster fallback. Reconnect
+/// an identical imported file from this workspace without embedding a user's
+/// fonts in a shared ZIP, matching by family name, or modifying older projects.
+fn recover_archived_fonts(projects: &Path, destination: &Path, mut missing: IndexMap<String, Value>) -> Result<()> {
+    for (id, entry) in &missing {
+        if !arachne_project_transaction::valid_font_entry(id, entry) {
+            return Err("工程字体登记无效".into());
+        }
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    for dir in fs::read_dir(projects)?.flatten() {
+        if !dir.file_type().is_ok_and(|ty| ty.is_dir())
+            || !dir.file_name().to_str().is_some_and(|id| Uuid::try_parse(id).is_ok())
+        {
+            continue;
+        }
+        let root = dir.path().join("assets");
+        if !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            continue;
+        }
+        let Ok(files) = fs::read_dir(root) else { continue };
+        for file in files.flatten() {
+            let name = file.file_name();
+            let Some(id) = name.to_str().and_then(|s| s.strip_prefix("font-"))
+                .and_then(|s| s.strip_suffix(".ttf").or_else(|| s.strip_suffix(".otf")))
+            else { continue };
+            let Some(entry) = missing.get(id) else { continue };
+            if !file.metadata().is_ok_and(|m| m.is_file()
+                && m.len() <= arachne_project_transaction::FONT_UPLOAD_LIMIT)
+            {
+                continue;
+            }
+            let output = destination.join(entry["file"].as_str().unwrap());
+            if crate::file_hash::copy_verified_file(&file.path(), &output, id)? {
+                missing.shift_remove(id);
+                if missing.is_empty() {
+                    return Ok(());
+                }
+            } else {
+                // A stale file must not hide a healthy copy in a different project.
+                fs::remove_file(output)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn execute(projects: &Path, mut request: Request) -> Result<Fork> {
     arachne_project_transaction::validate_project(|key| request.snapshot.get(key).map(Box::as_ref))
         .map_err(|error| CopyError { error, status: None })?;
-    if let Some(check) = &request.restore_check {
-        check.validate(&request.snapshot).map_err(|error| CopyError {
+    let fonts = match &request.restore_check {
+        None => None,
+        Some(check) => check.validate(&request.snapshot).map_err(|error| CopyError {
             error: error.to_string(), status: None,
-        })?;
-    }
+        })?,
+    };
     let id = Uuid::new_v4().to_string();
     let mut stage = Stage::create(projects)?;
     let assets = stage.directory.as_ref().unwrap().join("assets");
     fs::create_dir(&assets)?;
     materialize_assets(&request, &assets)?;
+    if let Some(fonts) = fonts {
+        recover_archived_fonts(projects, &assets, fonts)?;
+    }
     if let Some(raw) = request.snapshot.get("composition") {
         let value: Value = serde_json::from_str(raw.get()).map_err(|_| "动画合成无效")?;
         let media = crate::editable_manifest::composition_hashes(&value)?.into_iter()

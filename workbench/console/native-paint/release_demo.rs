@@ -3,7 +3,7 @@
 use crate::demo_project::{read_native_demo, DEMO_ID};
 use crate::file_hash::{copy_verified_file, digest_hex, HashWriter};
 use crate::glb_history::{is_digest, CORE_FILES};
-use crate::glb_surface_cache::{read_json, StageDir};
+use crate::glb_surface_cache::{copy_directory, read_json, StageDir};
 use crate::workspace_paths::Layout;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -144,20 +144,6 @@ pub fn stage_release_demo(
     }
     package.copy_input(&topology, None)?;
     serde_json::to_writer(manifest, &package.inputs)?;
-    Ok(())
-}
-
-pub(crate) fn copy_directory(source: &Path, destination: &Path) -> Result<()> {
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
-        let target = destination.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            fs::create_dir(&target)?;
-            copy_directory(&entry.path(), &target)?;
-        } else {
-            fs::copy(entry.path(), target)?;
-        }
-    }
     Ok(())
 }
 

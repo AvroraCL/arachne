@@ -86,6 +86,63 @@ try{
      const value=channel=>view.getFloat32(data.byteLength-(8+32*w)*32+8+(w*channel+32)*4,true);
      console.log('coverage',value(4),value(6));
      if(value(4)!==.25||value(6)!==.75)throw Error('wrong coverage '+[value(4),value(6)]);
+     // The base colour alpha and opacity mask can use different UV sets.
+     scene.clear();
+     const texture=data=>{
+       const tex=new T.DataTexture(Uint8Array.from(data),2,1);
+       tex.needsUpdate=true;
+       return tex;
+     };
+     const map=texture([255,255,255,255,255,255,255,0]);
+     const alphaMap=texture([0,0,0,255,255,255,255,255]);
+     const mat=new T.MeshBasicMaterial({map,alphaMap,alphaTest:.5}),plane=new T.PlaneGeometry(1,1);
+     for(let i=0;i<4;i++){
+       const uv=plane.getAttribute('uv').clone();
+       for(let j=0;j<uv.count;j++)uv.setXY(j,i%2 ? .75 : .25,.5);
+       plane.setAttribute(i?'uv'+i:'uv',uv);
+     }
+     plane.setAttribute('color',new T.Float32BufferAttribute(Array.from({length:4},()=>[1,1,1,0]).flat(),4));
+     scene.add(new T.Mesh(plane,mat));
+     const target=new T.WebGLRenderTarget(w,h),pixel=new Uint8Array(4);
+     try{
+       for(const [base,mask,expected,cutoff=.5,transparent=false,hashed=false,vertex=false] of [
+         [0,1,1],[1,0,0],[2,3,1],[3,3,0],[0,0,0],
+         [1,0,1,0],[1,0,0,0,true],[1,0,0,0,false,true],
+         [0,1,0,.5,false,false,true],[0,1,0,0,true,false,true],[0,1,1,0,false,false,true]
+       ]){
+         map.channel=base;alphaMap.channel=mask;
+         mat.alphaTest=cutoff;mat.transparent=transparent;mat.alphaHash=hashed;mat.vertexColors=vertex;mat.needsUpdate=true;
+         renderer.setRenderTarget(target);renderer.render(scene,camera);
+         renderer.readRenderTargetPixels(target,32,32,1,1,pixel);renderer.setRenderTarget(null);
+         m.draw(scene,camera,{},0,1);
+         const exr=await m.finish().arrayBuffer();
+         const coverage=new DataView(exr).getFloat32(exr.byteLength-(8+32*w)*32+8+(w*6+32)*4,true);
+         if(pixel[0]!==expected*255||coverage!==expected)
+           throw Error('UV mismatch '+JSON.stringify({base,mask,expected,cutoff,transparent,hashed,vertex,rendered:pixel[0],coverage}));
+       }
+       // Compare hashed opacity with the average of the same four WebGL samples.
+       map.channel=0;alphaMap.channel=1;
+       Object.assign(mat,{alphaHash:true,alphaTest:0,transparent:false,opacity:.5,vertexColors:false,needsUpdate:true});
+       const probes=[[26,26],[36,26],[26,36],[36,36]].map(([x,y])=>({x,y,sum:0}));
+       renderer.setRenderTarget(target);
+       for(let i=0;i<4;i++){
+         const sub=camera.clone();
+         sub.projectionMatrix.elements[8]+=2*((i+.5)/4-.5)/w;
+         sub.projectionMatrix.elements[9]+=2*(((i*3)%4+.5)/4-.5)/h;
+         renderer.render(scene,sub);
+         for(const p of probes){
+           renderer.readRenderTargetPixels(target,p.x,p.y,1,1,pixel);
+           p.sum+=pixel[0]/255;
+         }
+       }
+       renderer.setRenderTarget(null);
+       m.draw(scene,camera,{},0,1);
+       const hashed=new DataView(await m.finish().arrayBuffer());
+       for(const {x,y,sum} of probes){
+         const coverage=hashed.getFloat32(hashed.byteLength-(8+32*w)*(y+1)+8+(w*6+x)*4,true);
+         if(coverage!==sum/4)throw Error('alphaHash mismatch '+JSON.stringify({x,y,sum,coverage}));
+       }
+     }finally{target.dispose();plane.dispose();mat.dispose();map.dispose();alphaMap.dispose();}
    }finally{m.dispose();renderer.dispose();}
    window.saved=0;window.reused=0;
    const put=Cache.prototype.put,match=Cache.prototype.match;

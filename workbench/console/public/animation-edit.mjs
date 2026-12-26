@@ -7,6 +7,18 @@ export function framePlan(clip,{start=clip.start,end=clip.end,step=1}={}){
   return {start,end,step,count:Math.floor((end-start)/step)+1,fps:clip.fps/step};
 }
 
+// Both FK (ZYX) and object (YZX) channels store the middle Euler axis in
+// channel 4. Choose the equivalent representation nearest the previous
+// sample so a small turn does not introduce a full spin in the timeline.
+export function nearbyRotation(angles,previous){
+  if(!previous)return angles;
+  const near=(x,i)=>x+360*Math.round((previous[i]-x)/360);
+  const a=angles.map(near);
+  const b=[a[0]+180,180-a[1],a[2]+180].map(near);
+  const dist=t=>Math.hypot(...t.map((x,i)=>x-previous[i]));
+  return dist(a)<=dist(b)?a:b;
+}
+
 export function reflectedName(value){
   return value.replace(/左|右|([._ -])([LR])(?=$|[._ -])/i,(m,p,c)=>
     m==='左'?'右':m==='右'?'左':p+({L:'R',R:'L',l:'r',r:'l'})[c]);

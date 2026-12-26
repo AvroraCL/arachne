@@ -2,6 +2,7 @@
 
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
+#[derive(Clone, Copy)]
 struct BoxWeights {
     radius: usize,
     center: u32,
@@ -53,17 +54,21 @@ impl BoxWeights {
     }
 }
 
-fn separable(pixels: &mut [u8], [width, height]: [usize; 2], weights: BoxWeights, passes: usize) {
-    weights.passes(pixels, width, passes);
+fn separable(pixels: &mut [u8], [width, height]: [usize; 2], [x, y]: [BoxWeights; 2], passes: usize) {
+    x.passes(pixels, width, passes);
     let mut transposed = vec![0; pixels.len()];
     transpose(pixels, &mut transposed, width, height);
-    weights.passes(&mut transposed, height, passes);
+    y.passes(&mut transposed, height, passes);
     transpose(&transposed, pixels, height, width);
 }
 
 pub(crate) fn smooth_selection(pixels: &mut [u8], size: usize, radius: f32) {
-    if radius != 0.0 {
-        separable(pixels, [size, size], BoxWeights::for_radius(radius), 1);
+    smooth_selection_axes(pixels, size, [radius; 2]);
+}
+
+pub(crate) fn smooth_selection_axes(pixels: &mut [u8], size: usize, radius: [f32; 2]) {
+    if radius != [0.0; 2] {
+        separable(pixels, [size, size], radius.map(BoxWeights::for_radius), 1);
     }
     for value in pixels {
         *value = ((i16::from(*value) - 96) * 4).clamp(0, 255) as u8;
@@ -72,7 +77,7 @@ pub(crate) fn smooth_selection(pixels: &mut [u8], size: usize, radius: f32) {
 
 pub(crate) fn gaussian(pixels: &mut [u8], shape: [usize; 2], sigma: f32) {
     if sigma != 0.0 {
-        separable(pixels, shape, BoxWeights::for_gaussian(sigma), 3);
+        separable(pixels, shape, [BoxWeights::for_gaussian(sigma); 2], 3);
     }
 }
 

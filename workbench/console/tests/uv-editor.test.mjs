@@ -561,3 +561,111 @@ test('an island move splits only point contacts and transfers paint by the final
     }
   }
 });
+
+test('UV relaxation measures the same visible edges before and after applying reflected non-uniform scale',async()=>{
+  const file=unpack(cube()),out=writer(file.doc,file.bin),part=file.doc.meshes[0].primitives[0];
+  const material=file.doc.materials[part.material].name;
+  delete part.extras;
+  part.attributes={POSITION:out.attribute([0,0,0,1,0,0,1,1,0,0,1,0,.25,.5,0],'VEC3',5126),
+    TEXCOORD_0:out.attribute([0,0,1,0,1,1,0,1,.7,.3],'VEC2',5126)};
+  part.indices=out.attribute([0,1,4,1,2,4,2,3,4,3,0,4],'SCALAR',5125);
+  const initial=out.finish(),source=unpack(initial);
+  source.doc.nodes[0].matrix=[-4,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+  const scaled=writer(source.doc,source.bin).finish(),operation={type:'uvRelax',material,selected:[],pins:[]};
+  const baked=(await evaluateMesh(scaled,{operation:{type:'applyTransform',node:0,nodes:[0],mode:'all'}})).bytes;
+  async function center(bytes,pending){
+    const result=await evaluateMesh(bytes,{operation},pending);
+    return readUVLayout(unpack(result.bytes),material).layout[0].vertices.find(([u,v])=>u>0&&u<1&&v>0&&v<1);
+  }
+  const expected=await center(baked);
+  assert.ok(expected&&expected[0]<.3);
+  assert.deepEqual(await center(scaled),expected);
+  assert.deepEqual(await center(initial,scaled),expected);
+  const moved=unpack(scaled),out2=writer(moved.doc,moved.bin);
+  moved.doc.meshes[0].primitives[0].attributes.POSITION=
+    out2.attribute([0,0,0,1,0,0,1,1,0,0,1,0,.75,.5,0],'VEC3',5126);
+  const pending=out2.finish(),other=await center(pending);
+  assert.ok(other[0]>.7);
+  assert.deepEqual(await center(initial,pending),other);
+});
+
+test('UV relaxation keeps a double-sided overlapping sheet intact and relaxes a neighboring fan',async()=>{
+  const file=unpack(cube()),out=writer(file.doc,file.bin),part=file.doc.meshes[0].primitives[0];
+  const material=file.doc.materials[part.material].name;
+  delete part.extras;
+  part.attributes={
+    POSITION:out.attribute([0,0,0,1,0,0,0,1,0, 2,0,0,3,0,0,3,1,0,2,1,0,2.5,.5,0],'VEC3',5126),
+    TEXCOORD_0:out.attribute([0,0,.5,0,0,.5, .5,.5,1,.5,1,1,.5,1,.8,.7],'VEC2',5126)};
+  part.indices=out.attribute([0,1,2,2,1,0, 3,4,7,4,5,7,5,6,7,6,3,7],'SCALAR',5125);
+  const bytes=out.finish(),operation={type:'uvRelax',material,selected:[],pins:[]};
+  const {bytes:relaxed}=await evaluateMesh(bytes,{operation});
+  const {layout:[{vertices,corners}]}=readUVLayout(unpack(relaxed),material);
+  assert.deepEqual(vertices.slice(0,3),[[0,0],[.5,0],[0,.5]]);
+  assert.deepEqual(corners.slice(0,6),[0,1,2,2,1,0]);
+  assert.ok(vertices[corners[8]].every(v=>Math.abs(v-.75)<.001));
+});
+
+test('partial UV atlas edits keep untouched indexed instances out of modifier replay',async()=>{
+  const file=unpack(cube()),out=writer(file.doc,file.bin),part=file.doc.meshes[0].primitives[0];
+  delete part.extras;
+  part.attributes={
+    POSITION:out.attribute([0,0,0,1,0,0,1,1,0,0,1,0],'VEC3',5126),
+    TEXCOORD_0:out.attribute([0,0,.25,0,.25,.25,0,.25],'VEC2',5126)};
+  part.indices=out.attribute([0,1,2,2,3,0],'SCALAR',5125);
+  const copy={type:'duplicateObjects',node:0,nodes:[0],offset:[0,0,1]};
+  const {bytes}=await evaluateMesh(out.finish(),{operation:copy});
+  const get=b=>{const {doc}=unpack(b);return doc.meshes[doc.nodes[0].mesh].primitives[0];};
+  const before=get(bytes);
+  for(const method of ['pack','unwrap']){
+    const operation=atlas(bytes,method,{selection:[[],[0]]});
+    const edited=await evaluateMesh(bytes,{operation});
+    assert.deepEqual(get(edited.bytes),before);
+    const recipe=unpack(edited.bytes).doc.asset.extras.arachneHardSurface;
+    assert.deepEqual(recipe.frames.at(-1).changes.map(c=>c.node),[1]);
+    const replay=await evaluateMesh(edited.bytes,{operation:copy});
+    assert.deepEqual(get(replay.bytes),before);
+  }
+});
+
+test('UV history invalidates the same normal-map tangent stream as a direct edit',async()=>{
+  for(const normal of [undefined,{index:0,texCoord:1},{index:0,extensions:{KHR_texture_transform:{texCoord:1}}}]){
+    const file=unpack(cube()),out=writer(file.doc,file.bin),part=file.doc.meshes[0].primitives[0];
+    const mat=file.doc.materials[part.material],material=mat.name;
+    mat.normalTexture=normal;
+    part.attributes.TEXCOORD_1=part.attributes.TEXCOORD_0;
+    const count=file.doc.accessors[part.attributes.POSITION].count;
+    part.attributes.TANGENT=out.attribute(Array.from({length:count},()=>[1,0,0,1]).flat(),'VEC4',5126);
+    const original=out.finish(),copy={type:'duplicateObjects',node:0,nodes:[0],offset:[0,0,1]};
+    const {bytes}=await evaluateMesh(original,{operation:copy});
+    const has=(b,i)=>{
+      const {doc}=unpack(b);
+      return doc.meshes[doc.nodes[i].mesh].primitives[0].attributes.TANGENT!=null;
+    };
+    for(const set of [0,1]){
+      const op={type:'uvEdit',material,set,changes:[{node:0,primitive:0,points:[[0,.2,.2]]}]};
+      const direct=await evaluateMesh(original,{operation:op});
+      const changed=await evaluateMesh(bytes,{operation:op});
+      assert.equal(has(changed.bytes,0),has(direct.bytes,0));
+      assert.equal(has(changed.bytes,1),true);
+      const replay=await evaluateMesh(changed.bytes,{operation:copy});
+      assert.equal(has(replay.bytes,2),has(direct.bytes,0));
+    }
+  }
+});
+
+test('direct and replayed UV edits never orphan an authored tangent morph',async()=>{
+  const file=unpack(cube()),out=writer(file.doc,file.bin),part=file.doc.meshes[0].primitives[0];
+  const count=file.doc.accessors[part.attributes.POSITION].count;
+  part.attributes.TANGENT=out.attribute(Array.from({length:count},()=>[1,0,0,1]).flat(),'VEC4',5126);
+  part.targets=[{TANGENT:out.attribute(Array(count*3).fill(0),'VEC3',5126)}];
+  part.attributes.TEXCOORD_1=part.attributes.TEXCOORD_0;
+  const original=out.finish(),copy={type:'array',node:0,primitive:0,count:2,axis:'X',mm:3000};
+  const {bytes}=await evaluateMesh(original,{operation:copy});
+  for(const source of [original,bytes]){
+    const op=operation(file);
+    await assert.rejects(evaluateMesh(source,{operation:op}),/切线带有形态键/);
+    const {doc}=unpack((await evaluateMesh(source,{operation:{...op,set:1}})).bytes);
+    const p=doc.meshes[doc.nodes[0].mesh].primitives[0];
+    assert.equal(doc.accessors[p.attributes.TANGENT].count,doc.accessors[p.targets[0].TANGENT].count);
+  }
+});

@@ -8,8 +8,9 @@ const conflict=()=>{throw Error('要移除的副本有独立的蒙皮权重或�
 
 // The project stores authored rig rows per node, concatenating primitive
 // accessors. Copies may instead be concatenated within each material slot.
-function layout(file,node,step){
-  const {doc,bin}=file,parts=doc.meshes[doc.nodes[node].mesh].primitives;
+function layout(file,node,step,first=0,limit){
+  const {doc,bin}=file;
+  const parts=doc.meshes[doc.nodes[node].mesh].primitives.slice(first,limit);
   const copies=!step||step.disabled||step.display?.render===false?1:
     step.type==='mirror'?2:step.type==='array'?step.count:1;
   const split=step?.uniqueMaterial&&copies>1;
@@ -25,18 +26,40 @@ function layout(file,node,step){
     // Rebuilding interleaved polygon groups can reorder the source triangles.
     const groups=p.extras?.arachneFaceGroups;
     if(groups?.some((g,i)=>i&&g<groups[i-1]))mismatch();
-    return {start,count,ids,length};
+    return {start,count,ids,length,groups};
   });
   function stream(slot,copy){
     const part=streams[!split||!copy?slot:slots+slot*(copies-1)+copy-1];
     const offset=split?0:part.length*copy;
-    return {start:part.start,length:part.length,row(i){
+    return {start:part.start,count:part.count,length:part.length,groups:part.groups,row(i){
       const id=part.ids?part.ids[offset+i]:offset+i;
       if(!Number.isInteger(id)||id<0||id>=part.count)mismatch();
       return part.start+id;
     }};
   }
-  return {size,slots,copies,stream};
+  // Face assignments share full accessor tables. The next topology edit
+  // drops unreferenced aliases. Only discard a redundant rig row when its
+  // sibling still owns the exact same weight and shape data (checked below).
+  function aliases(source){
+    const fragments=file.materialFragments?.get(node);
+    if(!fragments||copies!==1)return;
+    const groups=new Map();
+    for(const [slot,base] of fragments){
+      if(!parts[slot]||!parts[base]||parts[slot].attributes.POSITION!==parts[base].attributes.POSITION)continue;
+      if(!groups.has(base))groups.set(base,[streams[base]]);
+      groups.get(base).push(streams[slot]);
+    }
+    if(!groups.size)return;
+    const used=new Uint8Array(size),removed=new Uint32Array(size);
+    for(const row of source)used[row-1]=1;
+    for(const parts of groups.values())for(let i=0;i<parts[0].count;i++){
+      const live=parts.find(p=>used[p.start+i]);
+      if(!live)continue;
+      for(const p of parts)if(!used[p.start+i])removed[p.start+i]=live.start+i+1;
+    }
+    return removed;
+  }
+  return {size,slots,copies,stream,aliases};
 }
 
 // Read the actual edge fractions used by the clipper. Recomputing cuts
@@ -73,9 +96,71 @@ export function traceClipping(bytes,node,owners){
   }};
 }
 
-export function rigBindings(before,after,request,steps,owners,frames,trace){
-  if(frames){
-    const input=unpack(before),output=unpack(after),plans=[];
+export function rigBindings(before,after,request,steps,owners,frames,trace,materialFragments){
+  const readInput=()=>({...unpack(before),materialFragments});
+  if(['uvAtlas','uvCopy','uvEdit','uvRelax'].includes(request.operation?.type)){
+    const input=readInput(),output=unpack(after),plans=[];
+    const {doc}=input;
+    const ownerNames=new Set(owners);
+    const selected=request.operation.type==='uvEdit'?new Set(request.operation.changes.map(c=>c.node)):null;
+    for(const [node,{name,mesh}] of doc.nodes.entries()){
+      if(mesh==null||!ownerNames.has(name)||selected&&!selected.has(node))continue;
+      const slots=doc.meshes[mesh].primitives;
+      if(!slots.some(p=>doc.materials?.[p.material]?.name===request.operation.material))continue;
+      if(!doc.asset.extras?.arachneHardSurface){
+        const target=output.doc.meshes[output.doc.nodes[node].mesh].primitives;
+        if(slots.every((p,i)=>doc.accessors[p.attributes.POSITION].count===
+          output.doc.accessors[target[i].attributes.POSITION].count))continue;
+      }
+      const plan=uvPlan(input,output,node,name);
+      if(plan)plans.push(plan);
+    }
+    return plans;
+  }
+  if(frames&&request.index==null&&!request.stack){
+    const input=readInput(),output=unpack(after),plans=[];
+    if(frames.type==='assignMaterial'){
+      const {node,fragments}=frames,name=input.doc.nodes[node].name;
+      if(!fragments.length||!owners.includes(name))return;
+      const a=layout(input,node),b=layout(output,node);
+      if(a.slots+fragments.length!==b.slots)mismatch();
+      const source=new Uint32Array(b.size);
+      for(let j=0;j<a.size;j++)source[j]=j+1;
+      for(const {primitive,slot} of fragments){
+        const src=a.stream(primitive,0),dst=b.stream(slot,0);
+        if(src.count!==dst.count||dst.start<a.size)mismatch();
+        for(let j=0;j<dst.count;j++)source[dst.start+j]=src.start+j+1;
+      }
+      if(source.includes(0))mismatch();
+      return [{name,count:a.size,source}];
+    }
+    if(frames.type==='joinObjects'){
+      const {node,changes}=frames;
+      const members=[{node},...changes].map(c=>({...c,name:input.doc.nodes[c.node].name}));
+      if(!members.some(c=>owners.includes(c.name)))return;
+      if(new Set(members.map(c=>c.name)).size!==members.length)mismatch();
+      let slot=0,start=0;
+      for(const member of members){
+        const {name,geometry}=member;
+        const count=input.doc.meshes[input.doc.nodes[member.node].mesh].primitives.length;
+        const target=layout(output,node,null,slot,slot+count);
+        if(geometry&&owners.includes(name))plans.push(copyPlan(input,output,member,null,name,null,target));
+        member.start=start;member.size=target.size;
+        start+=target.size;slot+=count;
+      }
+      if(slot!==output.doc.meshes[output.doc.nodes[node].mesh].primitives.length)mismatch();
+      return [...plans,{join:members}];
+    }
+    if(frames.type==='duplicateObjects'){
+      for(const {sourceName,name} of frames.copies)if(owners.includes(sourceName))
+        plans.push({split:[{name:sourceName},{name}],duplicate:true});
+      return plans;
+    }
+    if(frames.groups){
+      const name=input.doc.nodes[frames.node].name;
+      if(owners.includes(name))return partitionPlan(input,output,frames,name);
+      return;
+    }
     for(const change of frames){
       const name=input.doc.nodes[change.node].name;
       if(owners.includes(name))plans.push(copyPlan(input,output,change,null,name));
@@ -91,7 +176,7 @@ export function rigBindings(before,after,request,steps,owners,frames,trace){
     return;
   }
   if(!['array','mirror'].includes(step?.type))return;
-  const input=unpack(before),output=unpack(after),plans=[];
+  const input=readInput(),output=unpack(after),plans=[];
   for(const [i,current] of steps.entries()){
     if(i!==index&&!(request.index!=null&&step.link&&current.link===step.link))continue;
     const name=input.doc.nodes[current.node].name;
@@ -112,8 +197,77 @@ export function rigBindings(before,after,request,steps,owners,frames,trace){
   if(plans.length)return plans;
 }
 
-function copyPlan(input,output,step,old,name,trace){
-  const a=trace?.original??layout(input,step.node,old),b=layout(output,step.node,step);
+// UV writes keep triangle order. A direct write appends only split seam
+// vertices, while replaying a stack can expand all indexed face corners.
+// Either moves the binding offsets of every following material slot.
+function uvPlan(input,output,node,name){
+  const a=layout(input,node),b=layout(output,node);
+  if(a.slots!==b.slots)mismatch();
+  const source=new Uint32Array(b.size);
+  let changed=false;
+  for(let i=0;i<a.slots;i++){
+    const src=a.stream(i,0),dst=b.stream(i,0);
+    if(src.length!==dst.length)mismatch();
+    let same=true;
+    for(let k=0;k<src.length;k++){
+      const from=src.row(k),to=dst.row(k);
+      if(from-src.start!==to-dst.start)same=false;
+      if(source[to]&&source[to]!==from+1)mismatch();
+      source[to]=from+1;
+    }
+    // A direct write or an untouched slot retains unused accessor rows.
+    if(same||!input.doc.asset.extras?.arachneHardSurface){
+      for(let j=0;j<src.count&&j<dst.count;j++)source[dst.start+j]||=src.start+j+1;
+    }
+    if(!same||src.count!==dst.count)changed=true;
+  }
+  if(!changed)return;
+  if(source.includes(0))mismatch();
+  return {name,count:a.size,source,removed:a.aliases(source)};
+}
+
+// Reuse the native polygon labels in the same slot/face order as assembleMesh.
+// Output rows are concatenated by owner for a single sparse remap.
+function partitionPlan(input,output,{type,node,groups,copies},name){
+  const from=layout(input,node),duplicate=type==='duplicateFaces';
+  const to=[node,...copies.map(c=>c.node)].map(id=>layout(output,id));
+  let size=0;
+  const members=to.map((target,i)=>{
+    const start=size;
+    size+=target.size;
+    return {start,size:target.size,name:i?copies[i-1].name:name};
+  });
+  const source=new Uint32Array(size),slots=new Uint32Array(to.length);
+  for(let i=0;i<from.slots;i++){
+    const src=from.stream(i,0),streams=new Map();
+    for(let pass=0;pass<=(duplicate?1:0);pass++){
+      let face=-1;
+      for(let k=0;k<src.length;k+=3){
+        if(!k||!src.groups||src.groups[k/3]!==src.groups[k/3-1])face++;
+        const label=groups[i][face];
+        if(pass&&!label)continue;
+        const index=duplicate?0:label;
+        if(!to[index])mismatch();
+        if(!streams.has(index))streams.set(index,{dst:to[index].stream(slots[index]++,0),cursor:0});
+        const stream=streams.get(index);
+        for(let j=0;j<3;j++){
+          const row=src.row(k+j)+1,dest=members[index].start+stream.dst.row(stream.cursor++);
+          if(source[dest]&&source[dest]!==row)mismatch();
+          source[dest]=row;
+        }
+      }
+      if(face+1!==groups[i].length)mismatch();
+    }
+    for(const {dst,cursor} of streams.values())if(cursor!==dst.length)mismatch();
+  }
+  if(source.includes(0)||to.some((target,i)=>target.slots!==slots[i]))mismatch();
+  const plans=[{source,count:from.size,name,removed:from.aliases(source)}];
+  if(!duplicate)plans.push({split:members});
+  return plans;
+}
+
+function copyPlan(input,output,step,old,name,trace,target){
+  const a=trace?.original??layout(input,step.node,old),b=target??layout(output,step.node,step);
   if(a.slots!==b.slots)mismatch();
   // Follow the triangle-corner sequence produced by editMesh. Coincident
   // vertices, UV splits and different instances must never be position-welded.
@@ -159,10 +313,13 @@ function copyPlan(input,output,step,old,name,trace){
       removed[to]=from;
     }
   }
-  return {name,source,count:a.size,cuts,removed,matrix,copyRows,axis,oldAxis};
+  return {name,source,count:a.size,cuts,removed:removed??(!cuts?a.aliases(source):undefined),matrix,copyRows,axis,oldAxis};
 }
 
-export function applyRigBindings(clip,{name,source,count,cuts,removed,matrix,copyRows,axis,oldAxis}){
+export function applyRigBindings(clip,plan){
+  if(plan.join)return joinBindings(clip,plan.join);
+  if(plan.split)return splitBindings(clip,plan.split,plan.duplicate);
+  const {name,source,count,cuts,removed,matrix,copyRows,axis,oldAxis}=plan;
   // Shape displacements are vectors in the mesh's local frame, never points.
   function transform(delta,copy){
     if(matrix)return [0,1,2].map(i=>matrix[i]*delta[0]+matrix[4+i]*delta[1]+matrix[8+i]*delta[2]);
@@ -196,7 +353,7 @@ export function applyRigBindings(clip,{name,source,count,cuts,removed,matrix,cop
     if(!old)return;
     const result={};
     function assign(to,value){
-      if(++total>capacity.weights)throw Error('编辑后的蒙皮权重和形态键超出本机工程容量');
+      checkRows(++total);
       const edge=cuts?.get(to);
       if(edge){
         const fallback=key==='weights'?record.weight??0:[0,0,0];
@@ -224,4 +381,128 @@ export function applyRigBindings(clip,{name,source,count,cuts,removed,matrix,cop
   }
   for(const b of clip.bones??[])remap(b.object===name?b:b.bindings?.[name],'weights');
   for(const s of clip.shapes??[])if(s.object===name)remap(s,'deltas');
+}
+
+function checkRows(total){
+  if(total>capacity.weights)throw Error('编辑后的蒙皮权重和形态键超出本机工程容量');
+}
+
+// Each transformed member is already in the destination's local coordinates.
+// Joining keeps every shape ID and track independent, even for matching names.
+function joinBindings(clip,members){
+  const active=members[0].name,byName=new Map(members.map(m=>[m.name,m]));
+  const affected=target=>byName.has(target);
+  const object=t=>t.kind==='object'&&(affected(t.target)||affected(t.parent));
+  if(clip.tracks?.some(object)||clip.actions?.some(a=>object(a.track))||clip.strips?.some(a=>object(a.action))||
+     clip.drivers?.some(d=>object(d)||d.sourceKind==='object'&&affected(d.source)))
+    throw Error('所选物体包含独立的物体动画，合并后无法保留各自的运动，已保留原工程');
+  let total=0;
+  function append(target,rows,member){
+    for(const key of Object.keys(rows??{})){
+      if(+key>=member.size)mismatch();
+      checkRows(++total);
+      target[member.start+Number(key)]=rows[key];
+    }
+  }
+  for(const b of clip.bones??[]){
+    const sources=members.map(m=>m.name===b.object?b:Object.hasOwn(b.bindings??{},m.name)?b.bindings[m.name]:null);
+    if(!sources.some(Boolean))continue;
+    // Preserve a shared default. Otherwise expand only nonzero defaults on
+    // the owning segment so a bone never leaks into a formerly static mesh.
+    const weight=sources.every(s=>s?.weight===sources[0]?.weight)?sources[0].weight:0;
+    const weights={};
+    for(const [i,skin] of sources.entries()){
+      if(!skin)continue;
+      const member=members[i];
+      if(skin.weight!==weight){
+        checkRows(total+=member.size);
+        for(let j=0;j<member.size;j++)weights[member.start+j]=skin.weights?.[j]??skin.weight;
+      }else append(weights,skin.weights,member);
+      if(b.bindings)delete b.bindings[member.name];
+    }
+    if(affected(b.object))Object.assign(b,{object:active,weight,weights});
+    else Object.defineProperty(b.bindings,active,{value:{weight,weights},writable:true,enumerable:true,configurable:true});
+  }
+  for(const s of clip.shapes??[]){
+    const member=byName.get(s.object);
+    if(!member)continue;
+    const deltas={};
+    append(deltas,s.deltas,member);
+    s.object=active;s.deltas=deltas;
+  }
+}
+
+function splitBindings(clip,members,duplicate){
+  const original=members[0].name;
+  let total=0;
+  function partition(rows){
+    const result=members.map(()=>({}));
+    let i=0;
+    // Canonical vertex keys are integer indices and enumerate in numeric order.
+    for(const key of Object.keys(rows??{})){
+      if(duplicate){
+        checkRows(total+=2);
+        result[0][key]=rows[key];
+        result[1][key]=Array.isArray(rows[key])?rows[key].slice():rows[key];
+      }else{
+        checkRows(++total);
+        while(i+1<members.length&&+key>=members[i+1].start)i++;
+        result[i][+key-members[i].start]=rows[key];
+      }
+    }
+    return result;
+  }
+  const limit=()=>{throw Error('分离或复制后的绑定物体、形态键或动画轨道超出工程容量');};
+  for(const b of clip.bones??[]){
+    const skin=b.object===original?b:Object.hasOwn(b.bindings??{},original)?b.bindings[original]:null;
+    if(!skin)continue;
+    if(Object.keys(b.bindings??{}).length+members.length-1>256)limit();
+    const rows=partition(skin.weights);
+    skin.weights=rows[0];
+    for(let i=1;i<members.length;i++){
+      const value={weight:skin.weight,weights:rows[i]};
+      Object.defineProperty(b.bindings??={},members[i].name,{value,writable:true,enumerable:true,configurable:true});
+    }
+  }
+  // A shape is scoped to one object. Keep its original ID for the first
+  // surviving part, and give every other nonempty part its own matching track.
+  const ids=new Set([...(clip.bones??[]),...(clip.shapes??[])].map(item=>item.id));
+  let keys=clip.tracks?.reduce((n,t)=>n+t.keys.length,0)??0;
+  let actionKeys=(clip.actions?.reduce((n,a)=>n+a.track.keys.length,0)??0)+
+    (clip.strips?.reduce((n,a)=>n+a.action.keys.length,0)??0);
+  let n=1;
+  function cloneTracks(kind,from,target){
+    for(const [key,field,max] of [['tracks',null,capacity.bones],['actions','track',256],['strips','action',256],['drivers',null,512]]){
+      const list=clip[key];
+      if(!list)continue;
+      for(const entry of list.slice()){
+        const track=field?entry[field]:entry;
+        if(track.kind!==kind||track.target!==from)continue;
+        if(list.length>=max)limit();
+        if(key==='tracks'&&(keys+=track.keys.length)>capacity.keys)limit();
+        if(field&&(actionKeys+=track.keys.length)>capacity.keys*2)limit();
+        const copy=structuredClone(entry);
+        (field?copy[field]:copy).target=target;
+        list.push(copy);
+      }
+    }
+  }
+  for(const shape of clip.shapes?.slice()??[]){
+    if(shape.object!==original)continue;
+    const rows=partition(shape.deltas);
+    let used=false;
+    for(const [i,deltas] of rows.entries()){
+      if(!duplicate&&!Object.keys(deltas).length)continue;
+      if(!used){
+        shape.object=members[i].name;shape.deltas=deltas;used=true;
+      }else{
+        if(clip.shapes.length>=256)limit();
+        while(ids.has('shape-copy-'+n))n++;
+        const id='shape-copy-'+n++;
+        clip.shapes.push({...shape,id,object:members[i].name,deltas});
+        cloneTracks('shape',shape.id,id);
+      }
+    }
+  }
+  for(let i=1;i<members.length;i++)cloneTracks('object',original,members[i].name);
 }

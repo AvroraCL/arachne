@@ -9,9 +9,15 @@ const vertexShader=`
 #include <common>
 #include <morphtarget_pars_vertex>
 #include <skinning_pars_vertex>
-varying vec2 coords;
+varying vec4 coords;
+#ifdef USE_COLOR_ALPHA
+  varying float vertexAlpha;
+#endif
 void main(){
-  coords=uv;
+  coords=vec4(MATTE_BASE_UV,MATTE_MASK_UV);
+  #ifdef USE_COLOR_ALPHA
+    vertexAlpha=color.a;
+  #endif
   #include <skinbase_vertex>
   #include <begin_vertex>
   #include <morphtarget_vertex>
@@ -19,21 +25,32 @@ void main(){
   #include <project_vertex>
 }`;
 const fragmentShader=`
+#include <common>
+#include <alphahash_pars_fragment>
 uniform vec2 ids;
 uniform sampler2D base,mask,previous;
 uniform mat3 baseUV,maskUV;
 uniform bool peel,hasBase,hasMask,blend;
 uniform float opacity,cutoff;
-varying vec2 coords;
+varying vec4 coords;
+#ifdef USE_COLOR_ALPHA
+  varying float vertexAlpha;
+#endif
 void main(){
   if(peel){
     vec4 front=texelFetch(previous,ivec2(gl_FragCoord.xy),0);
     if(front.b<=0.||front.b>=1.||gl_FragCoord.z<=front.a)discard;
   }
   float a=opacity;
-  if(hasBase)a*=texture2D(base,(baseUV*vec3(coords,1.)).xy).a;
-  if(hasMask)a*=texture2D(mask,(maskUV*vec3(coords,1.)).xy).g;
+  #ifdef USE_COLOR_ALPHA
+    a*=vertexAlpha;
+  #endif
+  if(hasBase)a*=texture2D(base,(baseUV*vec3(coords.xy,1.)).xy).a;
+  if(hasMask)a*=texture2D(mask,(maskUV*vec3(coords.zw,1.)).xy).g;
   if(a<cutoff||a<=0.)discard;
+  #ifdef USE_ALPHAHASH
+    if(a<getAlphaHashThreshold(vPosition))discard;
+  #endif
   gl_FragColor=vec4(ids,blend?clamp(a,0.,1.):1.,gl_FragCoord.z);
 }`;
 
@@ -84,12 +101,22 @@ export function createMattePass(renderer,width,height){
   };
   const uniforms=Object.fromEntries(['ids','base','mask','opacity','cutoff','hasBase','hasMask','blend','peel','previous',
     'baseUV','maskUV'].map(key=>[key,{value:null}]));
-  const shaders=new Map();
+  const shaders=new Map(),channels=['uv','uv1','uv2','uv3'];
+  const usesAlpha=mat=>!!(mat.transparent||mat.alphaTest>0||mat.alphaHash);
   function proxy(mat){
-    if(!shaders.has(mat.side))shaders.set(mat.side,new T.ShaderMaterial({
-      vertexShader,fragmentShader,uniforms,blending:T.NoBlending,side:mat.side
-    }));
-    return shaders.get(mat.side);
+    // Base alpha and the opacity mask may sample different UV sets.
+    const channel=tex=>usesAlpha(mat)&&channels[tex?.channel]||'uv';
+    const base=channel(mat.map),mask=channel(mat.alphaMap);
+    const vertexColors=usesAlpha(mat)&&mat.vertexColors;
+    const key=mat.side+'/'+base+'/'+mask+'/'+vertexColors+'/'+mat.alphaHash;
+    if(!shaders.has(key)){
+      const defines={MATTE_BASE_UV:base,MATTE_MASK_UV:mask};
+      for(const uv of [base,mask])if(uv!=='uv')defines['USE_'+uv.toUpperCase()]=true;
+      shaders.set(key,new T.ShaderMaterial({
+        vertexShader,fragmentShader,defines,uniforms,vertexColors,alphaHash:mat.alphaHash,blending:T.NoBlending,side:mat.side
+      }));
+    }
+    return shaders.get(key);
   }
   let frame;
   return {
@@ -114,12 +141,14 @@ export function createMattePass(renderer,width,height){
             const label=mat.userData.sourceMaterial||mat.name||'默认材质';
             const material=id(materials,label,label,labels.materials);
             uniforms.ids.value=new T.Vector2(object,material);
-            uniforms.opacity.value=mat.visible?mat.opacity:0;
+            // Opaque materials ignore texture alpha unless testing or hashing is enabled.
+            const alpha=usesAlpha(mat);
+            uniforms.opacity.value=mat.visible?(alpha?mat.opacity:1):0;
             uniforms.cutoff.value=mat.alphaTest||0;
             uniforms.blend.value=!!mat.transparent;
             for(const [key,tex,flag] of [['base',mat.map,'hasBase'],['mask',mat.alphaMap,'hasMask']]){
               if(tex?.matrixAutoUpdate)tex.updateMatrix();
-              uniforms[key].value=tex??null;uniforms[flag].value=!!tex;
+              uniforms[key].value=tex??null;uniforms[flag].value=alpha&&!!tex;
               uniforms[key+'UV'].value=tex?.matrix??new T.Matrix3();
             }
             shader.uniformsNeedUpdate=true;

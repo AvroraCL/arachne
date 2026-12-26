@@ -35,6 +35,8 @@ struct Request {
     #[serde(flatten)]
     grid: MaskGrid,
     frame: [f64; 4],
+    #[serde(rename = "outputSize")]
+    output_size: Option<[usize; 2]>,
     selection: Selection,
 }
 
@@ -99,7 +101,7 @@ struct MaskStroke {
 
 // The overlay is transient. Rasterize once on confirmation, reusing the same
 // 4K coverage grid and bounded brush stencil as local selection refinement.
-fn paint_mask(pixels: &mut [u8], size: usize, strokes: &[MaskStroke]) -> Result<()> {
+fn paint_mask(pixels: &mut [u8], size: usize, strokes: &[MaskStroke], aspect: f64) -> Result<()> {
     let mut budget = 256 * 1024 * 1024usize;
     if !(1..=1024).contains(&strokes.len()) {
         return Err(INVALID.into());
@@ -111,14 +113,37 @@ fn paint_mask(pixels: &mut [u8], size: usize, strokes: &[MaskStroke]) -> Result<
         {
             return Err(INVALID.into());
         }
-        let window = local_edge::window(&stroke.points, size, stroke.radius, 0);
-        let [left, top, right, bottom] = window;
+        // The editor sends a radius in horizontal grid units. After a
+        // nonuniform resize, a round output tip spans different grid radii.
+        let rx = stroke.radius;
+        let ry = (rx as f64 * aspect).round().clamp(1., DOCUMENT_SIZE as f64) as usize;
+        let [left, mut top, right, mut bottom] = local_edge::window(&stroke.points, size, rx, 0);
+        if ry != rx {
+            [_, top, _, bottom] = local_edge::window(&stroke.points, size, ry, 0);
+        }
         let shape = [right - left, bottom - top];
         let cost = shape[0] * shape[1] + stroke.points.len() * stroke.radius;
         budget = budget.checked_sub(cost).ok_or("快速蒙版笔触过多，请分批应用")?;
-        let points = local_edge::local_points(&stroke.points, size, window);
-        let mut weights = vec![0; shape[0] * shape[1]];
-        local_edge::stencil(&mut weights, &points, shape, stroke.radius as f64);
+        let mut points = local_edge::local_points(&stroke.points, size, [left, top, right, bottom]);
+        // Sweep the ordinary round stencil in a square-pixel scratch tile.
+        // Compress only the longer radius so the scratch stays within budget.
+        let radius = rx.min(ry);
+        let work = std::array::from_fn(|i| {
+            let axis = [rx, ry][i];
+            ((shape[i] * radius + axis / 2) / axis).max(1)
+        });
+        if work != shape {
+            for point in &mut points {
+                for i in 0..2 {
+                    point[i] *= work[i] as f64 / shape[i] as f64;
+                }
+            }
+        }
+        let mut weights = vec![0; work[0] * work[1]];
+        local_edge::stencil(&mut weights, &points, work, radius as f64);
+        if work != shape {
+            weights = bicubic_resize::bilinear_gray(work, shape, |x, y| weights[y * work[0] + x]);
+        }
         for (y, row) in weights.chunks_exact(shape[0]).enumerate() {
             let start = (top + y) * size + left;
             for (pixel, &weight) in pixels[start..start + shape[0]].iter_mut().zip(row) {
@@ -340,6 +365,20 @@ fn clip(pixels: &mut [u8], size: usize, [left, top, right, bottom]: [usize; 4]) 
 }
 
 impl Request {
+    // A resize changes the output dimensions but leaves the editing frame
+    // fixed. Convert the user's pixel radius independently on each axis.
+    fn refinement_radius(&self, pixels: usize) -> Result<[usize; 2]> {
+        let Some(output) = self.output_size else { return Ok([pixels; 2]) };
+        if output.contains(&0) {
+            return Err(INVALID.into());
+        }
+        let scale = self.grid.size as f64 / DOCUMENT_SIZE as f64;
+        Ok(std::array::from_fn(|i| {
+            let radius = pixels as f64 * scale * self.frame[i + 2] / output[i] as f64;
+            (radius.round() as usize).clamp(1, self.grid.size)
+        }))
+    }
+
     fn reshape(&self) -> Result<Vec<u8>> {
         let spec = self.selection.transform.as_ref().ok_or(INVALID)?;
         if !spec.pivot.iter().copied().all(normalized) || spec.scale.iter().any(|&n| n == 0.0) {
@@ -421,7 +460,12 @@ impl Request {
             (Source::Refine, Operation::Reshape) => self.reshape(),
             (Source::Refine, Operation::QuickMask) => {
                 let mut pixels = previous()?;
-                paint_mask(&mut pixels, self.grid.size, selection.strokes.as_deref().ok_or(INVALID)?)?;
+                let aspect = match self.output_size {
+                    Some([0, _] | [_, 0]) => return Err(INVALID.into()),
+                    Some([w, h]) => self.frame[3] * w as f64 / (self.frame[2] * h as f64),
+                    None => 1.,
+                };
+                paint_mask(&mut pixels, self.grid.size, selection.strokes.as_deref().ok_or(INVALID)?, aspect)?;
                 Ok(pixels)
             }
             (Source::Refine, Operation::LocalEdge) => {
@@ -449,22 +493,23 @@ impl Request {
                     .pixels
                     .filter(|&n| (1..=256).contains(&n))
                     .ok_or(INVALID)?;
+                let radius = self.refinement_radius(radius)?;
                 let mut pixels = previous()?;
                 if matches!(selection.operation, Operation::Smooth) {
-                    byte_mask::smooth_selection(&mut pixels, self.grid.size, radius as f32);
+                    byte_mask::smooth_selection_axes(&mut pixels, self.grid.size, radius.map(|r| r as f32));
                     return Ok(pixels);
                 }
                 let mut output = vec![0; pixels.len()];
                 let row = |y: usize| &pixels[y * self.grid.size..(y + 1) * self.grid.size];
                 if matches!(selection.operation, Operation::Expand) {
-                    morphology::morph::<true>(
+                    morphology::morph_axes::<true>(
                         row,
                         &mut output,
                         [self.grid.size, self.grid.size],
                         radius,
                     );
                 } else {
-                    morphology::morph::<false>(
+                    morphology::morph_axes::<false>(
                         row,
                         &mut output,
                         [self.grid.size, self.grid.size],
@@ -1249,7 +1294,9 @@ pub(crate) fn render_selection_preview(request: PreviewRequest, mut output: impl
     let coverage = matches!(request.view, PreviewView::Coverage);
     // Coverage uses the authored 4K grid. The mask preview uses the reduced grid.
     let size = if coverage { DOCUMENT_SIZE } else { LIMIT };
-    if !(1..=DOCUMENT_SIZE).contains(&request.width) || !(1..=DOCUMENT_SIZE).contains(&request.height) {
+    // The frame is on the 4K editing grid, but the document can be 8K.
+    // PreviewFrame still bounds the returned PNG to LIMIT on both axes.
+    if !(1..=8192).contains(&request.width) || !(1..=8192).contains(&request.height) {
         return Err(INVALID.into());
     }
     let preview = bicubic_resize::PreviewFrame::new(size, [request.width, request.height], request.frame, LIMIT)
@@ -1300,4 +1347,83 @@ pub(crate) fn render_selection_preview(request: PreviewRequest, mut output: impl
         Ok(())
     })?;
     Ok(output.flush()?)
+}
+
+#[cfg(test)]
+mod refinement_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn mask_and_coverage_previews_fit_large_documents_to_the_preview_limit() {
+        for (view, width, height, stride) in [
+            ("coverage", 8192, 4096, 4),
+            ("mask", 4096, 8192, 1),
+        ] {
+            let request = json!({
+                "view":view,"width":width,"height":height,"frame":[0,0,4096,4096],
+                "assets":{},"selection":{"rect":[0.25,0.25,0.75,0.75]}
+            });
+            let mut bytes = Vec::new();
+            write_selection_preview(request.to_string().as_bytes(), &mut bytes).unwrap();
+            let mut reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().unwrap();
+            let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+            let info = reader.next_frame(&mut pixels).unwrap();
+            assert_eq!([info.width, info.height], [width / 8, height / 8]);
+            let center = (info.height / 2 * info.width + info.width / 2) as usize;
+            assert_eq!(pixels[stride - 1], 0);
+            let selected = if view == "mask" { 255 } else { edge::coverage_tint(255)[3] };
+            assert_eq!(pixels[center * stride + stride - 1], selected);
+        }
+    }
+
+    #[test]
+    fn quick_mask_keeps_a_round_tip_after_nonuniform_image_resize() {
+        for [width, height] in [[512,256], [256,512], [256,256]] {
+            let config = json!({
+                "size":256,"frame":[0,0,4096,4096],"assets":{},"outputSize":[width,height],
+                "selection":{"source":"refine","operation":"quickMask","strokes":[
+                    {"points":[[0.5,0.5]],"radius":32,"opacity":255,"protect":false}
+                ]}
+            });
+            let mask = read_selection(config.to_string().as_bytes()).unwrap();
+            let selected = |i: usize| mask.pixels[i] >= 128;
+            let horizontal = (0..256).filter(|x| selected(128 * 256 + x)).count() * width / 256;
+            let vertical = (0..256).filter(|y| selected(y * 256 + 128)).count() * height / 256;
+            assert!(horizontal.abs_diff(vertical) <= 2, "{width}x{height}: {horizontal}x{vertical}");
+            assert!(horizontal > 45);
+        }
+    }
+
+    fn refine(operation: &str, dimensions: Value) -> SelectionRaster {
+        let config = json!({
+            "size":64,"frame":[0,0,4096,4096],"assets":{},"outputSize":dimensions,
+            "selection":{"source":"refine","operation":operation,"pixels":2,
+                         "previous":{"rect":[0.25,0.25,0.75,0.75]}}
+        });
+        read_selection(config.to_string().as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn expand_and_contract_use_output_pixels_on_each_axis() {
+        for (operation, bounds) in [
+            ("expand", [8,12,56,52]),
+            ("contract", [24,20,40,44]),
+        ] {
+            let mask = refine(operation, json!([16,32]));
+            assert_eq!(mask.coverage().unwrap().unwrap().rect, bounds.map(|v| v as f64 / 64.));
+        }
+        for operation in ["expand", "contract", "smooth"] {
+            assert_eq!(refine(operation, json!([64,64])).pixels, refine(operation, Value::Null).pixels);
+        }
+    }
+
+    #[test]
+    fn smoothing_follows_the_resized_document_axes() {
+        let mask = refine("smooth", json!([16,32]));
+        let transposed = refine("smooth", json!([32,16]));
+        let sample = |x: usize, y: usize| mask.pixels[y * 64 + x];
+        assert!(sample(14,32) > sample(32,14));
+        assert_eq!(sample(14,32), transposed.pixels[14*64+32]);
+    }
 }

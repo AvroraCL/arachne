@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {writer} from '../mesh-glb.mjs';
+import {writeMotion} from '../public/animation-exchange.mjs';
+import {unpack,writer} from '../mesh-glb.mjs';
 import {execFileSync} from 'node:child_process';
 import {bindData} from '../public/animation-rig-data.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 
-function riggedPanels(scale){
+function riggedPanels(scale,slit=false){
   const doc={asset:{version:'2.0'},scene:0,scenes:[{nodes:[0,1,2]}],
     nodes:[{name:'Left',mesh:0,skin:0},{name:'Right',mesh:0,skin:0},{name:'Root',children:[3]},{name:'Tip'}],
     skins:[{joints:[2,3]}],materials:[{name:'A'},{name:'B'}],accessors:[],bufferViews:[],buffers:[{}]};
@@ -21,7 +22,7 @@ function riggedPanels(scale){
   }
   // Rows 0 and 3 coincide but carry different weights and morph displacements.
   const POSITION=w.attribute([0,0,0,1,0,0,1,1,0,0,0,0,0,1,0],'VEC3',5126);
-  const TEXCOORD_0=w.attribute([0,0,1,0,1,1,0,0,0,1],'VEC2',5126);
+  const TEXCOORD_0=w.attribute([0,0,1,0,1,1,0,slit ? .25 : 0,0,1],'VEC2',5126);
   const indices=w.attribute([0,1,2,3,2,4],'SCALAR',5125);
   const joints=w.attribute(Array.from({length:5},()=>[0,1,0,0]).flat(),'VEC4',5123);
   const primitives=[0,1].map(material=>{
@@ -31,15 +32,30 @@ function riggedPanels(scale){
     return {material,indices,attributes:{POSITION,TEXCOORD_0,JOINTS_0:joints,WEIGHTS_0},targets:[{POSITION:deltas}]};
   });
   doc.meshes=[{weights:[0],extras:{targetNames:['Flex']},primitives}];
+  const input=w.attribute([0,1],'SCALAR',5126),output=w.attribute([0,1],'SCALAR',5126);
+  doc.accessors[input].min=[0];doc.accessors[input].max=[1];
+  doc.animations=[{samplers:[{input,output}],channels:[0,1].map(node=>({sampler:0,target:{node,path:'weights'}}))}];
   return w.finish();
 }
 
-async function bindings(doc){
+async function rig(doc){
   const data=await fs.readFile(doc.source.reviewSource);
-  const {scene}=await new GLTFLoader().parseAsync(data.buffer.slice(data.byteOffset,data.byteOffset+data.length),'');
-  for(const [id,name] of ['Left','Right'].entries())scene.getObjectByName(name).userData.modelingObject=id;
-  return bindData(scene,doc.paint.animation).meshes.map(m=>{
-    const delta=new Map(m.shapes[0].indices.map((i,k)=>[i,m.shapes[0].delta[3*k+2]]));
+  const {scene,parser}=await new GLTFLoader().parseAsync(data.buffer.slice(data.byteOffset,data.byteOffset+data.length),'');
+  const source=unpack(data).doc;
+  scene.traverse(o=>{
+    const id=parser.associations.get(o)?.nodes;
+    if(source.nodes[id]?.mesh!=null)Object.assign(o.userData,{modelingObject:id,modelingLabel:source.nodes[id].name});
+  });
+  return bindData(scene,doc.paint.animation);
+}
+
+async function bindings(doc){
+  return (await rig(doc)).meshes.map(m=>{
+    const delta=new Map();
+    for(const shape of m.shapes)shape.indices.forEach((i,k)=>{
+      assert(!delta.has(i),'distinct shapes on joined meshes must stay on their original vertices');
+      delta.set(i,shape.delta[3*k+2]);
+    });
     return {name:m.name,rows:m.weights.map((row,i)=>[Object.fromEntries(row),delta.get(i)])};
   });
 }
@@ -145,6 +161,119 @@ test('mesh edits remap imported weights and shapes across split rows, material s
     const operation={type,node:1,nodes:[1],mode};
     await editProjectMesh(before,{revision:before.revision,operation});
     const expected=original.map(p=>p.name==='Right'?{...p,rows:order.map(i=>p.rows[i])}:p);
+    assert.deepEqual(await bindings(read(id)),expected);
+  }
+
+  for(const node of [0,1]){
+    const {id}=await importModelProject(file,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'Join'});
+    const before=read(id),original=await bindings(before);
+    const applied=await editProjectMesh(before,{revision:before.revision,operation:{type:'applyTransform',node,nodes:[node],mode:'all'}});
+    const previous=await bindings(read(id));
+    const operation={type:'joinObjects',node,nodes:[0,1]};
+    const edited=await editProjectMesh(read(id),{revision:applied.revision,operation});
+    const active=node?'Right':'Left';
+    const expected=[...previous.filter(p=>p.name===active),...original.filter(p=>p.name!==active)
+      .map(p=>({name:active,rows:[2,1,0,4,2,3].map(i=>p.rows[i])}))];
+    assert.deepEqual(await bindings(read(id)),expected);
+    assert.deepEqual(read(id).paint.animation.tracks,before.paint.animation.tracks);
+    const exportData=JSON.parse(await (await writeMotion(read(id).paint.animation,'gltf',await rig(read(id)))).text());
+    assert.equal(exportData.meshes.length,4);
+    assert(exportData.meshes.every(m=>m.primitives[0].targets.length===2));
+    const undo=travel(id,edited.revision,'undo');
+    assert.deepEqual(await bindings(read(id)),previous);
+    travel(id,undo.revision,'redo');
+    assert.deepEqual(await bindings(read(id)),expected);
+    await editProjectMesh(read(id),{revision:read(id).revision,operation:{type:'separateLoose',node}});
+    const reopened=JSON.parse(execFileSync(process.execPath,['--input-type=module','-e',
+      "import {read} from './store.mjs'; console.log(JSON.stringify(read(process.argv[1])))",id],
+      {cwd:path.resolve(import.meta.dirname,'..'),encoding:'utf8'}));
+    const split=expected.map((p,i)=>({...p,name:i<2?active:active+'.001'}));
+    assert.deepEqual(await bindings(reopened),split);
+    assert.deepEqual(reopened.paint.animation.tracks,before.paint.animation.tracks);
+    const output=JSON.parse(await (await writeMotion(reopened.paint.animation,'gltf',await rig(reopened))).text());
+    assert(output.meshes.every(m=>m.primitives[0].targets.length===1));
+  }
+
+  {
+    const {id}=await importModelProject(file,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'Mixed'});
+    const prepared=commit(id,read(id).revision,next=>{
+      for(const [i,b] of next.paint.animation.bones.entries()){
+        b.weights={};b.weight=i ? .75 : .25;delete b.bindings;
+      }
+      return next;
+    },'仅选中第一个物体绑定权重');
+    await editProjectMesh(read(id),{revision:prepared.revision,operation:{type:'joinObjects',node:1,nodes:[0,1]}});
+    const meshes=(await rig(read(id))).meshes;
+    assert(meshes.slice(0,2).every(m=>m.weights.every(row=>row.length===1&&row[0][0]===null)));
+    assert(meshes.slice(2).every(m=>m.weights.every(row=>row.length===2&&row.every(([id])=>id))));
+    assert(read(id).paint.animation.bones.every(b=>b.object==='Right'&&b.weight===0));
+  }
+
+  for(const type of ['separateMaterial','separateFaces','duplicateFaces','duplicateObjects']){
+    const {id}=await importModelProject(file,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:type});
+    const before=read(id),original=await bindings(before);
+    const operation={type,node:1,nodes:[1]};
+    if(type.endsWith('Faces'))operation.parts=[{primitive:0,selected:[1]}];
+    const edited=await editProjectMesh(before,{revision:before.revision,operation});
+    const after=read(id),actual=await bindings(after);
+    const owner='Right.001',indices=[0,1,2,3,2,4];
+    const part=(p,ids=indices,name='Right')=>({name,rows:ids.map(i=>original[p].rows[i])});
+    const expected=type==='separateMaterial'?[part(2),part(3,indices,owner)]:
+      type==='separateFaces'?[part(2,[0,1,2]),part(3),part(2,[3,2,4],owner)]:
+      type==='duplicateFaces'?[part(2,[...indices,3,2,4]),part(3)]:
+      [...original.slice(2),...original.slice(2).map(p=>({...p,name:owner}))];
+    assert.deepEqual(actual,[...original.slice(0,2),...expected]);
+    const animation=after.paint.animation;
+    assert.equal(animation.shapes.length,type==='duplicateFaces'?2:3);
+    for(const shape of animation.shapes){
+      const track=animation.tracks.find(t=>t.kind==='shape'&&t.target===shape.id);
+      assert.ok(track);
+      assert.deepEqual(track.keys,before.paint.animation.tracks.find(t=>t.kind==='shape').keys);
+    }
+    const exported=JSON.parse(await (await writeMotion(animation,'gltf',await rig(after))).text());
+    assert(exported.meshes.every(m=>m.primitives[0].targets.length===1));
+    const undo=travel(id,edited.revision,'undo');
+    assert.deepEqual(await bindings(read(id)),original);
+    travel(id,undo.revision,'redo');
+    assert.deepEqual(await bindings(read(id)),actual);
+  }
+
+  {
+    const {id}=await importModelProject(file,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'Materials'});
+    const before=read(id),original=await bindings(before);
+    const operation={type:'assignMaterial',node:1,mode:'new',name:'Trim',color:'#103789',parts:[{primitive:0,selected:[1]}]};
+    const edited=await editProjectMesh(before,{revision:before.revision,operation});
+    const assigned=[...original,original[2]];
+    assert.deepEqual(await bindings(read(id)),assigned);
+    const array=await editProjectMesh(read(id),{revision:edited.revision,operation:{type:'array',node:1,primitive:0,axis:'X',count:2,mm:2000}});
+    const twice=(p,order)=>({name:'Right',rows:[...order,...order].map(i=>original[p].rows[i])});
+    assert.deepEqual(await bindings(read(id)),[...original.slice(0,2),twice(2,[0,1,2]),twice(3,[0,1,2,3,2,4]),twice(2,[3,2,4])]);
+    const undo=travel(id,array.revision,'undo');
+    assert.deepEqual(await bindings(read(id)),assigned);
+    await editProjectMesh(read(id),{revision:undo.revision,operation:{type:'separateMaterial',node:1}});
+    const part=(name,p,order)=>({name,rows:order.map(i=>original[p].rows[i])});
+    const expected=[...original.slice(0,2),part('Right',2,[0,1,2]),part('Right.001',3,[0,1,2,3,2,4]),
+      part('Right.002',2,[3,2,4])];
+    assert.deepEqual(await bindings(read(id)),expected);
+  }
+
+  await fs.writeFile(file,riggedPanels([1,1,-2],true));
+  for(const history of [false,true])for(const set of [0,1]){
+    const {id}=await importModelProject(file,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'UV'});
+    if(history)await editProjectMesh(read(id),{revision:read(id).revision,operation:{type:'setOrigin',mode:'bounds',node:0,nodes:[0]}});
+    const before=read(id),original=await bindings(before);
+    if(set)await editProjectMesh(before,{revision:before.revision,operation:{type:'uvCopy',material:'A',set}});
+    const source=read(id),prior=await bindings(source);
+    const operation={type:'uvAtlas',method:'pack',material:'A',margin:4,rotate:false,set};
+    const edited=await editProjectMesh(source,{revision:source.revision,operation});
+    const expected=original.map((part,i)=>{
+      if(i%2||history&&i===0)return part;
+      return {...part,rows:(history?[0,1,2,3,2,4]:[0,1,2,3,4,2]).map(j=>part.rows[j])};
+    });
+    assert.deepEqual(await bindings(read(id)),expected);
+    const undo=travel(id,edited.revision,'undo');
+    assert.deepEqual(await bindings(read(id)),prior);
+    travel(id,undo.revision,'redo');
     assert.deepEqual(await bindings(read(id)),expected);
   }
 });

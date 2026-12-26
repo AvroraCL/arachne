@@ -9,6 +9,8 @@ mod shared;
 pub(super) mod library;
 pub(super) mod paint;
 mod ramp_edit;
+#[path = "../../material_scalar.rs"]
+mod scalar;
 mod schema;
 mod source;
 mod texture_maps;
@@ -205,31 +207,79 @@ fn scalar_math(operation: &str, a: f64, b: f64) -> f64 {
     }
 }
 
-// Fold uniform expressions. Spatial inputs are evaluated per texel by the baker.
-fn glass_ior(plan: &[PlanNode<'_>]) -> Result<Option<f64>, &'static str> {
+// Resolve optical parameters per surface. The baker still follows every wire
+// for per-texel inputs, and the original graph retains its authored defaults.
+fn fold_optical_inputs<'a>(
+    plan: &mut [PlanNode<'a>],
+) -> Result<(Option<f64>, Option<&'a str>), &'static str> {
+    let mut branches = HashMap::new();
+    let mut selected = None;
+    let mut glass_ior = None;
     let mut values = HashMap::new();
     for node in plan {
         let scalar = |key: &str| match node.inputs.get(key) {
             Some(link) => values.get(link["node"].as_str()?).copied(),
             None => node.params.get(key)?.as_f64(),
         };
+        let branch = |key: &str| branches.get(node.inputs.get(key)?["node"].as_str()?).copied();
+        let mut glass = None;
         let value = match node.kind {
             "value" => scalar("value"),
+            "mapRange" => (|| Some(scalar::map_range(
+                scalar("value")?, scalar("fromMin")?, scalar("fromMax")?,
+                scalar("toMin")?, scalar("toMax")?, node.params["clamp"] == true,
+            )))(),
+            "clamp" => (|| Some(scalar::clamp(scalar("value")?, scalar("lower")?, scalar("upper")?)))(),
+            "fresnel" => scalar("ior").zip(scalar("cosine")).map(|(n, c)| scalar::fresnel(n, c)),
             "math" => scalar("a").zip(scalar("b")).map(|(a, b)| {
                 scalar_math(node.params["operation"].as_str().unwrap(), a, b)
             }),
-            "reroute" => scalar("input"),
+            "reroute" if node.params["dataType"] == "scalar" => {
+                if node.inputs.contains_key("input") { scalar("input") } else { Some(0.) }
+            }
+            "reroute" => {
+                glass = branch("input");
+                None
+            }
+            "output" => {
+                selected = branch("surface");
+                None
+            }
             "glass" => {
-                let Some(ior) = scalar("ior") else { return Ok(None) };
-                return (0.0..=1000.0).contains(&ior).then_some(Some(ior)).ok_or("玻璃折射率须在 0 到 1000 之间");
+                glass_ior = scalar("ior");
+                if let Some(ior) = glass_ior {
+                    glass = Some(node.id);
+                    if !(0.0..=1000.0).contains(&ior) {
+                        return Err("玻璃折射率须在 0 到 1000 之间");
+                    }
+                    if node.inputs.contains_key("ior") {
+                        node.params.insert("ior".into(), json!(ior));
+                    }
+                }
+                None
+            }
+            "mixSurface" => {
+                if let Some(factor) = scalar("factor").filter(|f| f.is_finite()) {
+                    let factor = factor.clamp(0.0, 1.0);
+                    if factor == 0.0 || factor == 1.0 {
+                        glass = branch(if factor == 0.0 { "first" } else { "second" });
+                    }
+                    if node.inputs.contains_key("factor") {
+                        node.params.insert("factor".into(), json!(factor));
+                    }
+                }
+                None
             }
             _ => None,
         };
         if let Some(value) = value {
             values.insert(node.id, value);
         }
+        if let Some(id) = glass {
+            branches.insert(node.id, id);
+        }
     }
-    Err("玻璃材质缺少折射率")
+    Ok((glass_ior, selected))
 }
 
 pub(super) fn process(bytes: &[u8]) -> Value {
@@ -514,10 +564,21 @@ impl Request {
         if self.action == Action::EvaluateBrush {
             return self.evaluate_brush(&plan);
         }
+        let glass = plan.iter().any(|node| node.kind == "glass");
+        let mixed = plan.iter().any(|node| matches!(node.kind, "mixSurface" | "addSurface"));
+        let (ior, selected) = if glass || mixed { fold_optical_inputs(&mut plan)? } else { (None, None) };
         let mut result = json!({ "version": 1, "output": nodes[output_index].id, "nodes": plan });
         if plan.iter().any(|node|node.kind=="sourceStack"){source::lower(&mut result)?;}
-        if plan.iter().any(|node| node.kind == "glass") {
-            match glass_ior(&plan)? {
+        // Uniform endpoints keep all properties of the selected glass. A
+        // spatial blend or mapped IOR cannot use this uniform shortcut.
+        if mixed {
+            if let Some(id) = selected {
+                result["glassSurface"] = json!(id);
+            }
+        }
+        // A single global IOR only describes an unmixed glass output.
+        if glass && !mixed {
+            match ior {
                 Some(ior) => result["glassIor"] = json!(ior),
                 None => result["glassIorMap"] = json!(true),
             }

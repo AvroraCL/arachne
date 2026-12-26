@@ -79,6 +79,7 @@ struct Paint {
     base: Value,
     #[serde(default)]
     base_channels: Value,
+    thumbnail_base: Option<Value>,
     layers: Vec<Value>,
     #[serde(default)]
     image_documents: HashMap<String, Value>,
@@ -1320,8 +1321,14 @@ impl Stack {
             (Some(&mut resources.images), Some(&mut resources.document))
         });
         let inspecting = inspect.is_some();
-        let (linear_base, encoded_base) = material_base(&paint.base, &paint.base_channels)?;
-        let (planned, reset_before) = plan_material(&paint.layers, inspect, isolated)?;
+        let thumbnail = paint.thumbnail_base.as_ref().filter(|_| isolated.is_some());
+        let (planned, backdrop) = plan_material(&paint.layers, inspect, isolated)?;
+        // The neutral thumbnail base must not enter a mask comparison,
+        // pass-through adjustment or an anchor's upstream composite.
+        let (linear_base, encoded_base) = match thumbnail {
+            Some(gray) if !backdrop.needed => material_base(gray, &Value::Null)?,
+            _ => material_base(&paint.base, &paint.base_channels)?,
+        };
         let mut layers: Vec<Option<Layer>> = Vec::with_capacity(planned.len());
         let mut scopes: Vec<Vec<usize>> = Vec::with_capacity(planned.len());
         let mut fills = Vec::new();
@@ -1585,7 +1592,7 @@ impl Stack {
             graph,
             linear_base,
             encoded_base,
-            reset_before,
+            reset_before: backdrop.reset_before,
         })
     }
 
@@ -2248,6 +2255,50 @@ fn compare_mask_inspection_reads_the_material_before_parent_opacity() {
             let rows = stack.bake_rows::<LIVE_STRIDE>(side, Some(&scene), false, 128..129).unwrap();
             assert_eq!(rows.maps[128][..3], [expected; 3], "{kind}: {roughness}, {undercoat}");
             assert_eq!(rows.maps[128][13], 255);
+        }
+    }
+}
+
+#[test]
+fn thumbnail_gray_does_not_replace_comparison_or_anchor_inputs() {
+    use serde_json::json;
+    let side = 256;
+    let scene = ProjectionScene {
+        atlas: Arc::new(MaterialAtlas::test_plane(side)),
+        mesh: None, frames: None, mask_angles: Vec::new(),
+        mask_cache: Mutex::default(), references: HashMap::new(),
+    };
+    for (roughness, enabled) in [(0.9, true), (0.1, false)] {
+        let paint = json!({
+            "base":{"color":"#000000","roughness":roughness},
+            "thumbnailBase":{"color":"#383838","metallic":0,"roughness":0.5},
+            "layers":[
+                {"id":"source","kind":"fill","visible":true,"anchorPoint":true,
+                 "channels":{"color":true},"values":{"color":"#ff0000"},"maskEffects":[
+                    {"kind":"compare","enabled":true,"opacity":1,"input":"roughness",
+                     "against":"value","test":"greater","threshold":0.5,"tolerance":0,
+                     "softness":0.1,"blend":"replace"}
+                 ]},
+                {"id":"target","kind":"fill","visible":true,
+                 "channels":{"color":true},"values":{"color":"#ffffff"},"maskEffects":[
+                    {"kind":"anchor","enabled":true,"opacity":1,"source":"source","channel":"coverage","blend":"replace"}
+                 ]},
+                {"id":"plain","kind":"fill","visible":true,"opacity":0.0,
+                 "channels":{"color":true},"values":{"color":"#ff0000"}}
+            ]
+        });
+        for (id, expected) in [
+            ("source", if enabled { [255,0,0] } else { [0;3] }),
+            ("target", if enabled { [255;3] } else { [0;3] }),
+            ("plain", [56;3]),
+        ] {
+            let stack = Stack::prepare(
+                serde_json::from_value(paint.clone()).unwrap(),
+                &IndexMap::new(), None, HashMap::new(), DocumentRasters::default(),
+                StackOptions {side, current:"original", inspect:None, isolated:Some(id.into())}, None,
+            ).unwrap();
+            let rows = stack.bake_rows::<LIVE_STRIDE>(side, Some(&scene), false, 128..129).unwrap();
+            assert_eq!(rows.maps[128][..3], expected, "{id}: {roughness}");
         }
     }
 }

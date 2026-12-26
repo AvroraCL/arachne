@@ -102,14 +102,19 @@ pub struct PlannedLayer {
     pub(crate) mask_enabled: bool,
 }
 
+pub(crate) struct Backdrop {
+    pub(crate) needed: bool,
+    pub(crate) reset_before: Option<usize>,
+}
+
 pub(crate) fn plan_material(
     layers: &[serde_json::Value], inspect: Option<String>, isolated: Option<String>,
-) -> Result<(Vec<PlannedLayer>, Option<usize>), String> {
+) -> Result<(Vec<PlannedLayer>, Backdrop), String> {
     let layers: Vec<Layer> = layers.iter().map(Layer::deserialize)
         .collect::<Result<_, _>>().map_err(|error| error.to_string())?;
     let mut output: Vec<_> = (0..layers.len()).map(|_| PlannedLayer::default()).collect();
-    let reset = plan(Stack {layers, inspect, isolated}, &mut output).map_err(str::to_owned)?;
-    Ok((output, reset))
+    let backdrop = plan(Stack {layers, inspect, isolated}, &mut output).map_err(str::to_owned)?;
+    Ok((output, backdrop))
 }
 
 impl Default for PlannedLayer {
@@ -125,7 +130,7 @@ impl Default for PlannedLayer {
     }
 }
 
-fn plan(stack: Stack, output: &mut [PlannedLayer]) -> Result<Option<usize>, &'static str> {
+fn plan(stack: Stack, output: &mut [PlannedLayer]) -> Result<Backdrop, &'static str> {
     let Stack {
         layers,
         inspect,
@@ -255,7 +260,7 @@ fn plan(stack: Stack, output: &mut [PlannedLayer]) -> Result<Option<usize>, &'st
             row.action = SKIP;
         }
     }
-    Ok(reset)
+    Ok(Backdrop { needed: backdrop.is_some(), reset_before: reset })
 }
 
 /// # Safety

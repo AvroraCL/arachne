@@ -13,14 +13,22 @@ export function designOperations(design,history,current){
     if(!Number.isSafeInteger(node))throw Error('操作缺少部件编号');
     if(!issues.has(node))issues.set(node,{node,name:current.nodes[node]?.name??parts.get(node)?.name??String(node),reason});
   };
-  const operations=[],added=new Set();
+  const operations=[],added=new Set(),cutters=new Set(),lastUse=new Map();
+  const enabled=op=>!op.disabled&&op.display?.render!==false;
+  for(const [i,op] of history.steps.entries())if(enabled(op)&&booleans.has(op.type)){
+    lastUse.set(op.node,i);
+    for(const tool of op.cutters??[op.cutter]){
+      cutters.add(tool);
+      lastUse.set(tool,i);
+    }
+  }
   for(const frame of history.frames){
     for(const edit of frame.changes){
       if(!edit.uv)reject(edit.node,edit.matrix?'操作栈中另有变换':'操作栈中存在顶点修改');
     }
   }
-  for(const op of history.steps){
-    if(op.disabled||op.display?.render===false||op.type==='weightedNormals')continue;
+  for(const [i,op] of history.steps.entries()){
+    if(!enabled(op)||op.type==='weightedNormals')continue;
     if(op.type==='addPrimitive'&&!op.editObject&&['cube','cylinder'].includes(op.shape)
         &&!parts.has(op.node)&&current.nodes[op.node]?.mesh!=null){
       // Use the saved primitive recipe, including the workbench Z-up conversion.
@@ -31,7 +39,21 @@ export function designOperations(design,history,current){
         size:[d*scale,2*scale,d*scale],placement:[[1,0,0,x],[0,1,0,z],[0,0,1,-y],[0,0,0,1]]};
       parts.set(op.node,p);added.add(op.node);design.parts.push(p);
     }else if(booleans.has(op.type)&&op.repair!==true){
-      operations.push({type:op.type,node:op.node,cutter:op.cutter});
+      const tools=op.cutters??[op.cutter];
+      if(op.type==='intersection'&&tools.length>1){
+        // A ∩ (B ∪ C) cannot be emitted as two intersections. CAD Bridge
+        // updates its left operand in place, so only reuse a retired tool.
+        const cutter=tools.find(id=>lastUse.get(id)===i);
+        if(cutter==null){
+          reject(op.node,'集合交集的切割体均被后续操作复用，无法无损合并');
+          continue;
+        }
+        for(const id of tools)if(id!==cutter)operations.push({type:'union',node:cutter,cutter:id});
+        operations.push({type:op.type,node:op.node,cutter});
+      }else{
+        // Difference and union distribute over the collection's union.
+        for(const cutter of tools)operations.push({type:op.type,node:op.node,cutter});
+      }
     }else{
       // Unknown multi-object operations must not leave a stale exact solid.
       const affected=new Set([op.node,op.output,...(op.nodes??[]),...(op.targets??[]).map(t=>t.node)].filter(Number.isSafeInteger));
@@ -45,7 +67,6 @@ export function designOperations(design,history,current){
   current.nodes.forEach((node,i)=>{
     if(node.mesh!=null&&!parts.has(i))reject(i,'没有可核验的参数源稿');
   });
-  const cutters=new Set(operations.map(o=>o.cutter));
   const dependents=new Map();
   for(const op of operations){
     if(!dependents.has(op.cutter))dependents.set(op.cutter,[]);

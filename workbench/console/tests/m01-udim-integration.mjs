@@ -1,4 +1,4 @@
-// Run against a local M-01 installation, with all derived files in a scratch folder.
+import {openM01Fixture} from './m01-fixture.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -8,11 +8,10 @@ import {createHash} from 'node:crypto';
 import sharp from 'sharp';
 import {unpack,writer,rows} from '../mesh-glb.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
-import {read} from '../store.mjs';
 import {renderPathTrace} from '../path-trace-render.mjs';
 
 await using tmp=await createTestRun('m01udim-');
-const d=read(process.argv[2]??'de204ee8-87b3-455e-a1f0-06c269d09156');
+const d=await openM01Fixture(tmp.path,process.argv[2]);
 const file=unpack(await fs.readFile(d.source.reviewSource));
 const writerGLB=writer(file.doc,file.bin),name=d.source.material;
 let count=0;

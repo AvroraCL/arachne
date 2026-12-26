@@ -70,7 +70,13 @@ fn support<'a>(row: &impl Fn(usize) -> &'a [u8], width: usize, height: usize) ->
 pub(crate) fn morph<'a, const EXPAND: bool>(
     row: impl Fn(usize) -> &'a [u8], output: &mut [u8], [width, height]: [usize; 2], radius: usize,
 ) {
-    if radius == 0 {
+    morph_axes::<EXPAND>(row, output, [width, height], [radius; 2]);
+}
+
+pub(crate) fn morph_axes<'a, const EXPAND: bool>(
+    row: impl Fn(usize) -> &'a [u8], output: &mut [u8], [width, height]: [usize; 2], [rx, ry]: [usize; 2],
+) {
+    if rx == 0 && ry == 0 {
         for (y, out) in output.chunks_exact_mut(width).enumerate() {
             out.copy_from_slice(row(y));
         }
@@ -79,13 +85,13 @@ pub(crate) fn morph<'a, const EXPAND: bool>(
     let Some([left, top, right, bottom]) = support(&row, width, height) else { return; };
     // Every pixel outside the padded support stays zero. The same zero
     // padding also keeps an eroded selection from growing at its own bounds.
-    let left = left.saturating_sub(radius);
-    let top = top.saturating_sub(radius);
-    let right = right.saturating_add(radius).min(width);
-    let bottom = bottom.saturating_add(radius).min(height);
+    let left = left.saturating_sub(rx);
+    let top = top.saturating_sub(ry);
+    let right = right.saturating_add(rx).min(width);
+    let bottom = bottom.saturating_add(ry).min(height);
     let output = &mut output[top * width..bottom * width];
     let columns = right - left;
-    let horizontal = radius.min(columns - 1);
+    let horizontal = rx.min(columns - 1);
     let mut base = vec![0; columns + 2 * horizontal];
     let mut scratch = vec![0; base.len()];
     for (y, out) in output.chunks_exact_mut(width).enumerate() {
@@ -100,8 +106,8 @@ pub(crate) fn morph<'a, const EXPAND: bool>(
             merge::<EXPAND>(&mut out[left..right], base, &base[shift..]);
         }
     }
-    if bottom - top > 1 {
-        vertical::<EXPAND>(output, width, [left, right], radius.min(bottom - top - 1));
+    if ry != 0 && bottom - top > 1 {
+        vertical::<EXPAND>(output, width, [left, right], ry.min(bottom - top - 1));
     }
 }
 

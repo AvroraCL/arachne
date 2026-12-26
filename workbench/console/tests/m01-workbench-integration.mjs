@@ -156,7 +156,7 @@ try{
   assert.ok(changed[0].maskStrokes?.length);
   assert.deepEqual(mask.paint.layers,original.paint.layers);
   const library=page.locator('[data-editor=library]:visible');
-  await library.getByText('图片',{exact:true}).first().click();
+  await library.getByRole('tab',{name:'图片',exact:true}).click();
   const source=library.locator('[data-asset-id]:visible').first();
   await source.waitFor();
   const box=await source.boundingBox(),v=await view.boundingBox();

@@ -22,8 +22,16 @@ export function wakeHistory(ocean,root,bounds,clip,frame){
   const age=Math.min(18,(frame-clip.start)/clip.fps);
   let motion=clip;
   if(!clip.drivers?.length&&!clip.strips?.length){
-    const tracks=clip.tracks.filter(t=>t.kind==='object');
+    // Solo is clip-wide. Dropping a solo camera or light must not bring
+    // motion back on a stationary hull.
+    const tracks=[];
+    let solo=false;
+    for(const track of clip.tracks){
+      if(track.solo)solo=true;
+      if(track.kind==='object')tracks.push(track);
+    }
     if(!tracks.length)return null;
+    if(!tracks.some(t=>!t.muted&&(!solo||t.solo)))return [];
     motion={start:clip.start,end:clip.end,fps:clip.fps,tracks};
   }
   if(!(age>0))return [];

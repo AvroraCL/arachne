@@ -20,6 +20,15 @@ function installThinSurfaceStep(shader){
   }`);
 }
 
+// Live paint packs height in R and opacity in G. Match Three's alphaMap
+// convention on both visible surfaces and the separate shadow-ray path.
+function installPaintOpacity(shader){
+  const sample='texture2D( textures, vec3( uvPrime.xy, material.alphaMap ) )';
+  const source=shader.fragmentShader;
+  if(source.split(sample+'.x').length!==3)throw Error('路径追踪透明贴图接口已变化');
+  shader.fragmentShader=source.replaceAll(sample+'.x',sample+'.g');
+}
+
 // three-gpu-pathtracer 0.0.24 releases the main render targets but retains
 // the uniform textures and the low-res pass. These belong to the tracer.
 // Scene materials, background maps and atlas pages have separate owners.
@@ -91,6 +100,7 @@ export async function createPathTracingEngine(renderer){
   const engine=new SequenceTracer(renderer);
   useFrameAttributes(engine,renderer);
   installThinSurfaceStep(engine._pathTracer.material);
+  installPaintOpacity(engine._pathTracer.material);
   installGlassOptics(engine._pathTracer.material);
   // In 0.0.24 a fresh gradient reports a white top but has empty pixels.
   // Seed both poles so the first white backdrop survives the cache check.

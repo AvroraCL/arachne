@@ -386,6 +386,11 @@ impl Clip {
                 } else {
                     base + (*x - base) * influence
                 };
+                // Projection is a switch, as in Track::packed. A partial
+                // blend must not invalidate the entire camera pose.
+                if i == 11 && t.kind == "camera" && !matches!(*x, 0. | 1.) {
+                    *x = base;
+                }
             }
             if valid(&t.kind, &v) {
                 p["values"] = json!(v);
@@ -738,6 +743,30 @@ mod tests {
         assert!((len(sub(end, point(ik, [1., 0., 0.]))) - 1.).abs() < 1e-6);
         raw["bones"][0]["parent"] = json!("B");
         assert!(Clip::read(raw).is_err());
+    }
+
+    #[test]
+    fn camera_strip_fades_keep_the_discrete_projection_and_mix_other_channels() {
+        let mut raw = json!({"start":1,"end":9,"fps":24,"tracks":[
+            {"kind":"camera","target":"view",
+             "keys":[{"frame":1,"values":[0,0,5,0,0,0,0,1,0,40,2,0],"interpolation":"linear"}]}],
+            "strips":[{"name":"pan","start":1,"length":9,"repeat":1,"fadeIn":4,"fadeOut":4,
+              "influence":1,"add":false,"muted":false,"action":{"kind":"camera","target":"view",
+                "keys":[{"frame":1,"values":[10,0,5,0,0,0,0,1,0,60,4,1],"interpolation":"linear"}]}}]
+        });
+        for (base, strip) in [(0., 1.), (1., 0.), (1., 1.)] {
+            raw["tracks"][0]["keys"][0]["values"][11] = json!(base);
+            raw["strips"][0]["action"]["keys"][0]["values"][11] = json!(strip);
+            let clip = Clip::read(raw.clone()).unwrap();
+            for (frame, mix) in [(1., 0.), (2., 0.25), (3., 0.5), (5., 1.), (6., 0.75), (9., 0.)] {
+                let pose = clip.sample(frame);
+                let values = &pose[0]["values"];
+                assert_eq!(values[0], 10. * mix);
+                assert_eq!(values[9], 40. + 20. * mix);
+                assert_eq!(values[10], 2. + 2. * mix);
+                assert_eq!(values[11], if mix == 1. { strip } else { base });
+            }
+        }
     }
 
     #[test]

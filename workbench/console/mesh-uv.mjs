@@ -225,6 +225,15 @@ function splitSeams(file,out,part,extra,indices,count,key){
   part.indices=out.attribute(indices,'SCALAR',5125);
 }
 
+function tangentChannel(material){
+  const normal=material?.normalTexture;
+  return normal?.extensions?.KHR_texture_transform?.texCoord??normal?.texCoord??0;
+}
+
+function checkTangentTargets(hasTarget){
+  if(hasTarget)throw Error('旧切线带有形态键，无法直接重建法线贴图切线，已保留原网格');
+}
+
 export function writeUVLayout(file,edits,set=0){
   const key=coordinate(set);
   const {doc,bin}=file,out=writer(doc,bin);
@@ -238,9 +247,10 @@ export function writeUVLayout(file,edits,set=0){
     if((original.count+extra.length)*2!==values.length)throw Error('UV 顶点数量已变化');
     // Only changing the normal map's source UV invalidates the tangent
     // frame. Split a retained tangent stream along with the other attributes.
-    const normal=doc.materials?.[part.material]?.normalTexture;
-    const tangentSet=normal?.extensions?.KHR_texture_transform?.texCoord??normal?.texCoord??0;
-    if(part.attributes[key]!=null&&set===tangentSet)delete part.attributes.TANGENT;
+    if(part.attributes[key]!=null&&set===tangentChannel(doc.materials?.[part.material])){
+      checkTangentTargets(part.targets?.some(t=>t.TANGENT!=null));
+      delete part.attributes.TANGENT;
+    }
     if(extra.length)splitSeams(file,out,part,extra,indices,original.count,key);
     part.attributes[key]=out.attribute(values,'VEC2',5126,original.extras);
   }
@@ -249,11 +259,17 @@ export function writeUVLayout(file,edits,set=0){
 
 // Replay edits at their exact stack position. Reject an upstream modifier
 // change if it would silently redirect the stored UV selection.
-export function applyUVFrame(mesh,offsets,set=0,from){
+export function applyUVFrame(mesh,offsets,set=0,from,material){
   const key=coordinate(set),copy=from!==undefined;
   const source=copy&&coordinate(from),names=mesh.channelNames??[];
   if(copy&&(!set||names.includes(key)||set>1&&!names.includes(coordinate(set-1)))||
      !copy&&set&&!names.includes(key))throw Error('建模操作与后续 UV 通道冲突');
+  const invalidate=!copy&&names.includes('TANGENT')&&set===tangentChannel(material);
+  if(invalidate){
+    checkTangentTargets(names.some(name=>name.startsWith('$morph_')&&name.endsWith('_TANGENT')));
+    mesh.channelNames=names.filter(name=>name!=='TANGENT');
+    mesh.staleTangent=true;
+  }
   // A copy records the channel numbers only. Upstream changes can add
   // vertices and the new corners inherit their own source coordinates.
   const corners=[];
@@ -265,6 +281,10 @@ export function applyUVFrame(mesh,offsets,set=0,from){
         const pair=copy&&!from?c.uv.toArray():c.extra?.[source||key]?.slice();
         if(!pair)throw Error('建模操作与后续 UV 通道冲突');
         face[i]={...c,extra:{...c.extra,[key]:pair}};
+      }
+      if(invalidate){
+        if(!set)face[i].extra={...c.extra};
+        delete face[i].extra.TANGENT;
       }
     }
     if(!copy)for(const tri of triangles(face))for(const i of tri)corners.push(set?face[i].extra[key]:face[i].uv);
@@ -294,14 +314,20 @@ export function copyUVSet(file,{material,set,from=0},history=false){
   return inputs.map(({node,primitive,part})=>({node,primitive,
     values:history?undefined:rows(file,part.attributes[coordinate(from)],'VEC2').flat()}));
 }
-export function relaxUV(file,{material,set=0,selected,pins,keepPaint}){
+export function relaxUV(file,{material,set=0,selected,pins,keepPaint},evaluated=file){
   const changes=[];
   let base=0;
   const wanted=new Set(selected),locked=new Set(pins);
   for(const {node,primitive,part} of parts(file,material)){
     const {vertices,corners,positions,rows:ids}=topology(file,part,set);
     const xyz=[],movable=[],fixed=[];
-    ids.forEach((id,i)=>{xyz[id]=positions[i];});
+    // Selection IDs come from the UV editor's original topology. The edge
+    // lengths include pending object and vertex edits from the viewport.
+    const matrix=worldMatrix(evaluated.doc,node).elements;
+    const live=evaluated.doc.meshes[evaluated.doc.nodes[node].mesh].primitives[primitive];
+    const points3=live===part?positions:rows(evaluated,live.attributes.POSITION,'VEC3');
+    if(points3.length!==ids.length)throw Error('UV 选区已改变');
+    ids.forEach((id,i)=>{if(id!=null)xyz[id]=points3[i];});
     vertices.forEach((_,i)=>{
       if(locked.has(base+i))fixed.push(i);
       if(!wanted.size||wanted.has(base+i))movable.push(i);
@@ -309,7 +335,7 @@ export function relaxUV(file,{material,set=0,selected,pins,keepPaint}){
     base+=vertices.length;
     if(!movable.length)continue;
     const job=spawnSync(paintToolsExecutable(),['uv-relax'],{encoding:'utf8',windowsHide:true,maxBuffer:128*1024*1024,
-      input:JSON.stringify({points:vertices,corners,positions:xyz,movable,pins:fixed})});
+      input:JSON.stringify({points:vertices,corners,positions:xyz,matrix,movable,pins:fixed})});
     if(job.error)throw job.error;
     if(job.status)throw Error(job.stderr.trim()||'UV 松弛失败');
     const points=JSON.parse(job.stdout).flatMap(([u,v],i)=>
