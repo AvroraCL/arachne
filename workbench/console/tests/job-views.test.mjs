@@ -101,3 +101,13 @@ test('result comparison uses matching resolution and crop across path tracer and
     visible:[1,2,3,4],selected:null,current:1,pending:0,references:[3],reference:3,pixels:[400,300],
   });
 });
+
+test('pinned renders resolve past the history menu and cannot wipe against another crop',()=>{
+  const jobs=Array.from({length:24},(_,i)=>({id:String(i),type:'paint-render',status:'completed',
+    renderUrl:'/out'+i,render:{resolution:[320,240]}}));
+  jobs[1].render.region={crop:true,frame:[640,480],pixels:[0,0,320,240]};
+  jobs[2].status='failed';
+  const plan=jobViews(jobs,{view:'result',slots:['22','1','2','removed']});
+  assert.deepEqual(plan.slots,[[22,true],[1,false],null,null]);
+  assert.equal(plan.visible.length,20);
+});

@@ -1,3 +1,4 @@
+import {renderSlots} from './render-slots.mjs';
 import {headerControls,chromeButton} from './area-chrome.mjs';
 import {syncSelectMenu} from './paint-select.mjs';
 import {renderProgressLabel} from './render-progress-ui.mjs';
@@ -26,7 +27,15 @@ export function createRenderResultEditor(ctx,source){
   stage.append(image,reference,empty,wipeHandle,labels);
   const bar=el('div','editor-status-bar render-result-status'),message=el('output','editor-status-text'),meta=el('span','editor-status-value'),zoomStatus=el('output','render-result-zoom');
   message.setAttribute('aria-live','polite');zoomStatus.setAttribute('aria-label','渲染缩放比例');
-  bar.append(message,meta,zoomStatus);host.append(stage,bar);
+  const slots=renderSlots({stage,signal,refresh:sync,activate(item,asReference){
+    if(asReference){referenceId=item.id;compare=true;}
+    else{
+      if(referenceJob?.id===item.id)referenceId=job.id;
+      selectedId=item.id;
+    }
+    sync();onChange();
+  }});
+  bar.append(slots.group,slots.notice,message,meta,zoomStatus);host.append(stage,bar);
   let projectId=state.projectId||null,selectedId=state.jobId||null,key='',job=null,drag=null,visible=true;
   let compare=state.compare===true,referenceId=state.referenceId||null,referenceJob=null,referenceKey='',wipeDrag=null;
   let wipe=Number.isFinite(state.wipe)?clamp(state.wipe,0,1):.5;
@@ -148,7 +157,7 @@ export function createRenderResultEditor(ctx,source){
     if(!visible)return;
     const {doc,jobs}=source.read();
     if(doc&&projectId!==doc.id){projectId=doc.id;selectedId=null;referenceId=null;wipe=.5;zoom=null;pan=[0,0];}
-    const plan=jobViews(jobs,{view:'result',selected:selectedId,reference:referenceId});
+    const plan=jobViews(jobs,{view:'result',selected:selectedId,reference:referenceId,slots:slots.read(projectId)});
     const selected=jobs[plan.selected],current=jobs[plan.current],recent=plan.visible.map(index=>jobs[index]);
     dimensions=plan.pixels;
     const selectionKey=JSON.stringify([projectId,selectedId,recent.map(item=>item.id)]);
@@ -175,6 +184,7 @@ export function createRenderResultEditor(ctx,source){
       compareSelect.value=selectedReference?.id||'';syncSelectMenu(compareSelect);
     }
     referenceJob=compare?selectedReference||null:null;
+    slots.update(plan,jobs,referenceJob,resultLabel);
     compareButton.disabled=!compare&&!candidates.length;
     compareButton.setAttribute('aria-pressed',String(compare&&!!referenceJob));
     compareButton.title=candidates.length?'对照同尺寸渲染 · C':'没有可对照的同尺寸渲染';
@@ -183,7 +193,7 @@ export function createRenderResultEditor(ctx,source){
     if(referenceJob){
       if(reference.getAttribute('src')!==referenceJob.renderUrl)reference.src=referenceJob.renderUrl;
       reference.alt=`对照参考 r${referenceJob.revision} 的渲染`;
-      left.textContent='参考 r'+referenceJob.revision;right.textContent='当前 r'+job.revision;
+      left.textContent=slots.label(referenceJob)+'参考 r'+referenceJob.revision;right.textContent=slots.label(job)+'当前 r'+job.revision;
     }else reference.removeAttribute('src');
     syncReferenceImage();
     empty.textContent=doc?'还没有渲染结果':'请先打开工程';

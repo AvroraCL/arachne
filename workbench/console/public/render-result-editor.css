@@ -34,3 +34,11 @@
 }
 .area-header-tools .render-result-download:hover{background:var(--chrome-hover)}
 .area-header-tools .render-result-download[hidden]{display:none}
+.render-slots{display:flex;align-items:center;gap:2px;flex:none}
+#workspace .render-slots .render-slot{
+  min-width:29px;padding:0 4px;border:0;border-radius:3px;background:#383838;
+  font:inherit;line-height:17px;color:var(--chrome-text);white-space:nowrap
+}
+#workspace .render-slots .render-slot:hover{background:var(--chrome-hover)}
+#workspace .render-slots .render-slot[aria-pressed=true]{background:var(--chrome-accent);color:white}
+#workspace .render-slots .render-slot.reference{color:#ffbe72}

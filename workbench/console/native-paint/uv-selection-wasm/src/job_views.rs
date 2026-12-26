@@ -139,6 +139,7 @@ enum View<'a> {
     },
     Result {
         reference: Option<&'a str>,
+        slots: Option<[Option<&'a str>; 4]>,
     },
 }
 
@@ -266,7 +267,12 @@ fn with_retry_notice(mut plan: Value, notice: Option<&str>) -> Value {
     plan
 }
 
-fn result(jobs: &[Job<'_>], selected: Option<&str>, reference: Option<&str>) -> Value {
+fn result(
+    jobs: &[Job<'_>],
+    selected: Option<&str>,
+    reference: Option<&str>,
+    slots: Option<[Option<&str>; 4]>,
+) -> Value {
     let available = jobs
         .iter()
         .enumerate()
@@ -290,10 +296,17 @@ fn result(jobs: &[Job<'_>], selected: Option<&str>, reference: Option<&str>) -> 
     });
     let reference = selection(jobs, &candidates, reference).or_else(|| candidates.first().copied());
 
-    json!({"visible": recent(&available, 20, selected), "selected": selected,
+    let mut plan = json!({"visible": recent(&available, 20, selected), "selected": selected,
         "current": current, "pending": pending,
         "references": recent(&candidates, 20, reference), "reference": reference,
-        "pixels": current.map_or([0.0; 2], |index| jobs[index].pixels)})
+        "pixels": current.map_or([0.0; 2], |index| jobs[index].pixels)});
+    // Pinned jobs can fall outside the recent menu. Never substitute a
+    // different image for an unavailable slot or mismatched crop.
+    if let Some(slots) = slots {
+        plan["slots"] = json!(slots.map(|id| selection(jobs, &available, id)
+            .map(|index| (index, candidates.contains(&index)))));
+    }
+    plan
 }
 
 pub(super) fn process(input: &[u8]) -> Value {
@@ -308,6 +321,6 @@ pub(super) fn process(input: &[u8]) -> Value {
     match view {
         View::Monitor { filter, revision } => monitor(&jobs, selected, filter, revision),
         View::Render { project, details } => render(&jobs, selected, project, details),
-        View::Result { reference } => result(&jobs, selected, reference),
+        View::Result { reference, slots } => result(&jobs, selected, reference, slots),
     }
 }
