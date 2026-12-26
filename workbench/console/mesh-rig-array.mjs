@@ -38,16 +38,30 @@ function layout(file,node,step){
 }
 
 export function arrayBindings(before,after,request,steps,owners){
-  const input=unpack(before),output=unpack(after);
-  const index=request.index??steps.length-1,step=steps[index];
-  const name=input.doc.nodes[request.operation.node].name;
-  const old=request.index==null?null:input.doc.asset.extras?.arachneHardSurface?.steps[index];
-  if(old&&!request.move&&old.count===step.count&&!!old.uniqueMaterial===!!step.uniqueMaterial&&
-     !!old.disabled===!!step.disabled&&(old.display?.render===false)===(step.display?.render===false))return;
-  if(step?.link&&steps.some(s=>s.link===step.link&&owners.includes(input.doc.nodes[s.node]?.name)))mismatch();
-  if(!owners.includes(name))return;
-  if(step.type!=='array'||request.move||steps.slice(index+1).some(s=>s.node===step.node||
-      s.nodes?.includes(step.node)||s.targets?.some(t=>t.node===step.node)))mismatch();
+  const stack=request.stack;
+  const index=stack?.action==='duplicate'?stack.index+1:request.index??steps.length-1;
+  const step=steps[index];
+  if(!stack&&request.move){
+    if(owners.includes(unpack(before).doc.nodes[request.operation.node].name))mismatch();
+    return;
+  }
+  if(step?.type!=='array')return;
+  const input=unpack(before),output=unpack(after),plans=[];
+  for(const [i,current] of steps.entries()){
+    if(i!==index&&!(request.index!=null&&step.link&&current.link===step.link))continue;
+    const name=input.doc.nodes[current.node].name;
+    if(!owners.includes(name))continue;
+    const old=request.index==null?null:input.doc.asset.extras?.arachneHardSurface?.steps[i];
+    if(old&&old.count===current.count&&!!old.uniqueMaterial===!!current.uniqueMaterial&&
+       !!old.disabled===!!current.disabled&&(old.display?.render===false)===(current.display?.render===false))continue;
+    if(steps.slice(i+1).some(s=>s.node===current.node||s.nodes?.includes(current.node)||
+       s.targets?.some(t=>t.node===current.node)))mismatch();
+    plans.push(copyPlan(input,output,current,old,name));
+  }
+  if(plans.length)return plans;
+}
+
+function copyPlan(input,output,step,old,name){
   const a=layout(input,step.node,old),b=layout(output,step.node,step);
   if(a.slots!==b.slots)mismatch();
   // Follow the triangle-corner sequence produced by editMesh. Coincident

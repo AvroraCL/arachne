@@ -124,7 +124,8 @@ export async function editProjectMesh(doc,request,beforeCommit){
     const baked=doc.modeling?.steps?.length&&!request.history&&(!readUV||request.uvInspect===true)?await writeModelGlb(doc,{revision:doc.revision},dir,signal):null;
     const output=dir&&!request.preview&&!request.history?path.join(dir,'edited.glb'):null;
     const clip=doc.paint?.animation;
-    const rigOwners=output&&clip&&request.operation?.type==='array'?[...new Set([
+    const copies=request.operation?.type==='array'||['link','duplicate'].includes(request.stack?.action);
+    const rigOwners=output&&clip&&copies?[...new Set([
       ...(clip.bones??[]).flatMap(b=>[b.object,...Object.keys(b.bindings??{})]),
       ...(clip.shapes??[]).map(s=>s.object)
     ])]:undefined;
@@ -144,7 +145,7 @@ export async function editProjectMesh(doc,request,beforeCommit){
     if(weldStart!=null&&request.index!=null&&result.index!==request.index)throw Error('只能调整最后一次焊接');
     const saved=await registerMeshEdit(doc,doc.revision,output,dir,weldStart,
       result.transfer&&{...result.transfer,material:request.operation.material},result.copies,result.materialCopies,beforeCommit,
-      result.rig?next=>applyArrayBindings(next.paint.animation,result.rig):undefined);
+      result.rig?next=>result.rig.forEach(plan=>applyArrayBindings(next.paint.animation,plan)):undefined);
     return {...saved,isolatedUV:result.isolatedUV,temporaryUV:result.temporaryUV,meshSelection:result.selection,mergedCount:result.mergedCount,meshStepIndex:result.index};
   }finally{if(dir)await fs.rm(dir,{recursive:true,force:true});}
 }

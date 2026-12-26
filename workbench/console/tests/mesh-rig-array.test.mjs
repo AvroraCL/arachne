@@ -82,5 +82,16 @@ test('arrays remap imported weights and shapes across split rows, material slots
     const restored=travel(id,changed.revision,'undo');
     await editProjectMesh(read(id),{revision:restored.revision,index:0,operation:op});
     assert.deepEqual(await bindings(read(id)),expected);
+    if(uniqueMaterial)continue;
+    const stack=async(action,to)=>editProjectMesh(read(id),{revision:read(id).revision,stack:{action,index:0,node:1,to}});
+    const doubled=await stack('duplicate');
+    assert.deepEqual(await bindings(read(id)),[...expected.slice(0,2),...expected.slice(2).map(p=>({...p,rows:[...p.rows,...p.rows]}))]);
+    travel(id,doubled.revision,'undo');
+    const linked=await stack('link',0);
+    const peers=expected.slice(2).map(p=>({...p,name:'Left'}));
+    assert.deepEqual(await bindings(read(id)),[...peers,...expected.slice(2)]);
+    await editProjectMesh(read(id),{revision:linked.revision,index:0,operation:grow});
+    const expanded=copies.map(p=>({...p,rows:[...p.rows,...p.rows,...p.rows]}));
+    assert.deepEqual(await bindings(read(id)),[...expanded.map(p=>({...p,name:'Left'})),...expanded]);
   }
 });
