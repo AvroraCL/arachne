@@ -620,3 +620,33 @@ test('M-01 阵列重算和应用保留顶点位移，移除已改过的副本会
   }
   await assert.rejects(evaluateMesh(larger,{index:0,operation:array(2)},shift(larger,positions(unpack(a)).length)),/顶点/);
 });
+
+test('M-01 四只脚垫分别按自身拓扑计算比例编辑，共用一次确认',async()=>{
+  const {BufferGeometry,Float32BufferAttribute,Mesh,Matrix4,Vector3}=await import('three');
+  const {createDeformation}=await import('../public/model-deformation.mjs');
+  const primitives=['RF_Sole','LF_Sole','RR_Sole','LR_Sole'].map((name,mesh)=>{
+    const owner=nodeFor(name),p=file.doc.meshes[file.doc.nodes[owner].mesh].primitives[0];
+    const geometry=new BufferGeometry().setAttribute('position',new Float32BufferAttribute(rows(file,p.attributes.POSITION,'VEC3').flat(),3));
+    const object=new Mesh(geometry);object.matrixWorld.copy(worldMatrix(file.doc,owner));
+    const vertices=Array.from({length:geometry.attributes.position.count},(_,i)=>i);
+    const faceTriangles=p.indices==null?vertices:rows(file,p.indices,'SCALAR',true);
+    geometry.setIndex(faceTriangles);
+    const faceBoundaries=[],faceSpans=[];
+    for(let i=0;i<faceTriangles.length;i+=3){
+      const [a,b,c]=faceTriangles.slice(i,i+3);
+      faceBoundaries.push(a,b,b,c,c,a);faceSpans.push(i/3+1,i+3);
+    }
+    return {mesh,owner,object,geometry,topology:{vertices,faceTriangles,faceBoundaries,faceSpans}};
+  });
+  const run=parts=>{
+    const seeds=parts.map(p=>({mesh:p.mesh,indices:[0]}));
+    const plan=createDeformation({context:{updateModelBounds(){}},primitives:parts,seeds,mode:'proportional',edit:m=>m.geometry});
+    plan.soften(new Matrix4().makeTranslation(0,.001,0),new Vector3(),false,.02,0);
+    return plan.finish(true).targets;
+  };
+  const before=primitives.map(p=>p.geometry.attributes.position.array.slice());
+  const expected=primitives.flatMap(p=>run([p]));
+  primitives.forEach((p,i)=>p.geometry.attributes.position.array.set(before[i]));
+  assert.equal(expected.length,4);
+  assert.deepEqual(run(primitives),expected);
+});

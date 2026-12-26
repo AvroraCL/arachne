@@ -173,18 +173,23 @@ export function sculptTool({context,hitAt,partsFor,edit,save,refine,busy,report}
 
 // Pair the original coordinates once per gesture. Positions are committed
 // through vertexPositions, so cancel and history retain the original indices.
-export function symmetricEdit({parts,targets,edit,context,soft}){
+export function symmetricEdit({parts,targets,edit,context,soft,ownerOf=()=>null}){
   const rows=[],sources=new Map(),pairs=new Map();
+  const selections=new Map(targets.map(t=>[t.mesh,t.vertices]));
+  const owners=new Map();
+  for(const mesh of parts)if(selections.has(mesh.userData.modelingMesh)&&!owners.has(ownerOf(mesh)))owners.set(ownerOf(mesh),owners.size);
   const p=new T.Vector3(),key=x=>Math.round(x*1e6);
   for(const mesh of parts){
     const id=mesh.userData.modelingMesh;
     const a=mesh.geometry.attributes.position;
-    const selected=new Set(targets.find(t=>t.mesh===id)?.vertices);
+    const owner=owners.get(ownerOf(mesh));
+    if(owner===undefined)continue;
+    const selected=new Set(selections.get(id));
     const row={id,mesh,indices:[],world:mesh.matrixWorld.clone(),back:mesh.matrixWorld.clone().invert()};
     rows.push(row);
     for(let i=0;i<a.count;i++){
       p.fromBufferAttribute(a,i);
-      const x=key(p.x),k=[Math.abs(x),key(p.y),key(p.z)].join(',');
+      const x=key(p.x),k=[owner,Math.abs(x),key(p.y),key(p.z)].join(',');
       if(!pairs.has(k))pairs.set(k,[]);
       const point={i,row,start:p.clone(),chosen:selected.has(i)};
       pairs.get(k).push(point);
