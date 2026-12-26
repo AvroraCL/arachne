@@ -97,6 +97,9 @@ try{
   const run=(key,...args)=>plugin('run',key,'--project',project,...args);
   const slot=(await run('tint.layers')).data.slots[0];
   assert.equal((await run('aep.tint.layers')).data.slots[0].name,slot.name);
+  const bomArgs=path.join(tmp.path,'utf8-bom.json');
+  await fs.writeFile(bomArgs,'\ufeff{}');
+  assert.equal((await run('tint.layers','--from',bomArgs)).data.slots[0].name,slot.name);
   const layers=slot.layers.filter(l=>l.kind==='fill'&&l.channels.color&&!l.mapped.includes('color')).slice(0,2).map(l=>l.id);
   assert.equal(layers.length,2);
   const file=path.join(tmp.path,'args.json');

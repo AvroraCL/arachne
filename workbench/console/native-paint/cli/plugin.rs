@@ -6,6 +6,14 @@ use serde_json::{json, Value};
 use std::{fs, path::PathBuf};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+// Both direct AEP calls and scheduled plugin inputs can come from editors
+// that write a UTF-8 byte order mark, including Windows PowerShell.
+pub(super) fn parse_json(raw: &[u8]) -> Result<Value> {
+    let raw = raw.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(raw);
+    Ok(serde_json::from_slice(raw)
+        .map_err(|e| super::Error::new("usage", format!("输入 JSON 无效 {e}")))?)
+}
+
 #[derive(Subcommand)]
 pub enum Plugin {
     /// 查询已安装插件和可用命令
@@ -94,7 +102,7 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, action: Plugin) -
                 destination = Some(path);
             }
             let args: Value = match from {
-                Some(file) => serde_json::from_slice(&fs::read(file)?)?,
+                Some(file) => parse_json(&fs::read(file)?)?,
                 None => json!({}),
             };
             json!({"action":"run","command":command,"project":id,"args":args,"preview":preview,"revision":if_revision,"ifPreview":if_preview})

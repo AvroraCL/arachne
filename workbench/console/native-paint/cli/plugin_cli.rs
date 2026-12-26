@@ -202,10 +202,7 @@ fn bounded(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 fn parse(path: &Path) -> Result<Value> {
-    let raw = bounded(path)?;
-    let raw = raw.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&raw);
-    Ok(serde_json::from_slice(raw)
-        .map_err(|e| super::Error::new("usage", format!("输入 JSON 无效 {e}")))?)
+    aep::parse_json(&bounded(path)?)
 }
 fn profile(project: Option<&str>, data: Option<PathBuf>) -> Result<(PathBuf, String)> {
     let (dir, id) = location(project, data, true)?;
