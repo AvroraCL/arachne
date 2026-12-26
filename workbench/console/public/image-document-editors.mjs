@@ -3747,7 +3747,7 @@ export function createImagePanel(type,ctx){
         const fork=button('独立',()=>void run(async()=>{
           const newDocumentId=crypto.randomUUID();
           await commandAt(project,origin,{action:'forkBinding',slot,materialLayerId:layer.id,channel,newDocumentId});
-          if(!disposed&&project.document?.id===origin.id&&project.imageContext?.documentId===origin.documentId)
+          if(!disposed&&stillOnImageSelection(project,origin))
             selectImage(project,{documentId:newDocumentId,layerId:origin.layerId,target:origin.target},{reveal:true});
         }),'为 '+slot+' / '+layer.name+' / '+channelSpecs[channel].name+' 创建独立副本');
         fork.disabled=!!forkBlock;
