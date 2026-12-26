@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {layeredChoices,layeredFormat,layeredOutput} from '../public/drawing-layered.mjs';
+
+test('layered drops accept generic desktop MIME and OpenRaster drag previews, never plain bitmaps',()=>{
+  assert.equal(layeredFormat({name:'标志.OrA',type:'application/octet-stream'}),'ora');
+  assert.equal(layeredFormat({name:'分层.PSD',type:''}),'psd');
+  assert.equal(layeredFormat({type:'image/openraster'}),'ora');
+  assert.equal(layeredFormat({type:'image/vnd.adobe.photoshop'}),'psd');
+  for(const item of [null,{name:'cover.psd.png'},{name:'x.orax'},{type:'image/png'}])
+    assert.equal(layeredFormat(item),null);
+});
+
+test('both copy entries announce the output space and route to separate native formats',()=>{
+  const entries=layeredChoices(format=>format);
+  assert.deepEqual(entries.map(item=>item.label),['分层 PSD','分层 OpenRaster']);
+  assert.deepEqual(entries.map(item=>item.run()),['psd','ora']);
+  assert.ok(entries.every(item=>item.shortcut==='8 位 sRGB'&&item.title.includes('转为像素')));
+});
+
+test('layered exports preserve the board revision and never offer a download for stale or failed responses',async t=>{
+  const origin={id:'demo',revision:17,documentId:'poster'};
+  const signal=new AbortController().signal;
+  const fetch=t.mock.method(globalThis,'fetch',async(url,options)=>{
+    assert.equal(url,'/api/projects/demo/paint/image-layered-export');
+    assert.equal(options.method,'POST');assert.equal(options.signal,signal);
+    assert.deepEqual(JSON.parse(options.body),{revision:17,documentId:'poster',format:'ora'});
+    return new Response('OK');
+  });
+  assert.equal(await (await layeredOutput(origin,'ora',signal)).text(),'OK');
+  for(const status of [204,409]){
+    fetch.mock.mockImplementationOnce(async()=>new Response(null,{status}));
+    await assert.rejects(layeredOutput(origin,'psd',signal),/画板已变化/);
+  }
+  fetch.mock.mockImplementationOnce(async()=>Response.json({error:'不支持调整图层'},{status:400}));
+  await assert.rejects(layeredOutput(origin,'ora',signal),/不支持调整图层.*PNG/);
+  fetch.mock.mockImplementationOnce(async()=>new Response('Bad gateway',{status:502}));
+  await assert.rejects(layeredOutput(origin,'ora',signal),/分层导出失败/);
+});
