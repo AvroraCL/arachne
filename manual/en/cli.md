@@ -548,6 +548,13 @@ Create a linked board from a completed render job. Omit `--link` to keep a snaps
 
 {{imageBoardRender}}
 
+After rendering a multilayer EXR with the built-in path tracer, create a board with the beauty image and a blank paint layer visible. World normals, depth, key-light occlusion, object IDs and material IDs start hidden.
+
+{{imageBoardRenderPasses}}
+
+- Use `--passes normal,depth` to create a 16-bit linear data board with only those two passes. Other choices are `beauty`, `shadow`, `object` and `material`. Use `--document DOCUMENT_ID` to place layers on an existing board. Add `--layer LAYER_ID` to replace one image layer with a single pass.
+- With `--link`, later full single-frame renders refresh the linked layers. Unavailable passes keep their previous images. Check `document` and `passes` in the receipt. Depth runs from near white to far black within that frame’s `depthRange`. ID maps use distinct solid colors. Keep the EXR for the original floating-point values.
+
 Export a shape layer as SVG. Omit `--layer` for the whole vector board.
 
 {{imageBoardSvg}}
@@ -555,3 +562,17 @@ Export a shape layer as SVG. Omit `--layer` for the whole vector board.
 Package all boards and their layer comps in a ZIP. Limit boards with `--document A,B` or omit `--comps` for current views only. Check the `files` count in the receipt. Existing files are protected by default.
 
 {{imageBoardBatch}}
+
+### Exchange layers with Photoshop and Krita
+
+Import an 8-bit RGB PSD or an OpenRaster file with 8-bit still PNG layers as a new board. The input limit is 512 MiB. Check `warnings`, then use the returned `documentId` and new `revision` for the next step.
+
+{{imageBoardImportLayered}}
+
+The output extension selects the format. Change `poster.ora` to `poster.psd` for Photoshop. Existing files are protected by default. Use `--replace` only after confirming an overwrite.
+
+{{imageBoardExportLayered}}
+
+The layered copy retains groups and common blend modes. Text, shapes, masks and effects are rasterized per layer in 8-bit sRGB. Keep the original project for further editing. Use PNG or EXR for linear data boards.
+
+OpenRaster cannot keep clipping relationships. Use PSD for clipped layers. If an adjustment, group mask or conditional blend blocks export, merge the affected layers on a duplicate board or export a flattened PNG.

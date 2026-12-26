@@ -56,6 +56,18 @@ arachne image fork --project PROJECT --document IMAGE --slot SLOT --layer LAYER 
 
 `users` lists matching channels and the project revision. For indirect bindings, `via` identifies the root document. Check `copies` for the document count and resolve any `blocked` reason first. Pass the slot, layer and channel from one binding and the revision from the same query to `fork`. Edit the new `document` returned by the command. If the revision changes, query again.
 
+## Render passes and layered PSD or ORA files (development build)
+
+Keep the workbench service running. No browser window is required. Run `arachne image layers --project PROJECT --json` to find the board and revision. Each example stands alone. Use the latest revision after each edit.
+
+```sh
+arachne image render --project PROJECT --job JOB --passes all --link --if-revision REVISION --json
+arachne image import-layered --project PROJECT --from poster.psd --if-revision REVISION --json
+arachne image export-layered --project PROJECT --document IMAGE --output poster.ora --if-revision REVISION --json
+```
+
+Use `--passes all` for a native multilayer EXR, or `--passes normal,depth` for just those passes. Omit `--link` to keep a snapshot. Imports create new boards. Check `warnings`. Exports preserve groups and common blend modes and rasterize each layer in 8-bit sRGB. Keep the original project and EXR. Ask before using `--replace`.
+
 ## Approval, pause and rollback
 
 An approval applies to the displayed project revision. Changes made while approval is pending invalidate the operation. Only the initiating panel receives UI commands. Disconnecting stops execution. Reconnecting replays activity history only.

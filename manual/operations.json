@@ -437,6 +437,60 @@
       ]
     },
     {
+      "id": "imageBoardRenderPasses",
+      "development": true,
+      "command": "arachne image render --project PROJECT_ID --job JOB_ID --passes all --link --if-revision REVISION --json",
+      "requires": [
+        "A completed native multilayer EXR job from this project.",
+        "Use the current revision from image layers."
+      ],
+      "verify": [
+        "revision",
+        "document",
+        "passes"
+      ],
+      "onFailure": [
+        "Check the job output and current revision. Keep the original EXR for exact float data."
+      ]
+    },
+    {
+      "id": "imageBoardImportLayered",
+      "development": true,
+      "command": "arachne image import-layered --project PROJECT_ID --from poster.psd --if-revision REVISION --json",
+      "requires": [
+        "An existing PSD or OpenRaster file up to 512 MiB.",
+        "Use the current revision from image layers."
+      ],
+      "verify": [
+        "revision",
+        "documentId",
+        "layerId",
+        "warnings"
+      ],
+      "onFailure": [
+        "Keep the source file. Check the format and revision before trying again."
+      ]
+    },
+    {
+      "id": "imageBoardExportLayered",
+      "development": true,
+      "command": "arachne image export-layered --project PROJECT_ID --document DOCUMENT_ID --output poster.ora --if-revision REVISION --json",
+      "requires": [
+        "A color board ID and its current revision from image layers.",
+        "Use a new .ora or .psd output name. Layers are rasterized to 8-bit sRGB."
+      ],
+      "verify": [
+        "revision",
+        "documentId",
+        "format",
+        "output",
+        "bytes"
+      ],
+      "onFailure": [
+        "Check the board and revision. Choose a different path if the output exists. Do not overwrite without approval."
+      ]
+    },
+    {
       "id": "imageBoardSvg",
       "development": true,
       "command": "arachne image svg --project PROJECT_ID --document DOCUMENT_ID --layer LAYER_ID --output logo.svg --if-revision REVISION --json",
