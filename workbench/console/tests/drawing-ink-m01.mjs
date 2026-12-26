@@ -99,6 +99,20 @@ export async function checkDrawingInk({browser,origin,api,id,evidence,data}){
     await waitFor(async()=>!await visible());
     await names.fill('仅底纹');await ctl('新建图层复合').click();
     await ctl('应用复合 仅底纹').waitFor();
+    const beforeCompare=await api(route),comparison=page.getByRole('dialog',{name:'图层复合对比'});
+    await ctl('对比图层复合').click();
+    await comparison.getByText(/拖动分界线对比/).waitFor();
+    await comparison.locator('select').last().selectOption('全部显示',{force:true});
+    await comparison.getByText(/拖动分界线对比/).waitFor();
+    const sides=await comparison.locator('canvas').evaluateAll(items=>items.map(c=>
+      Array.from(c.getContext('2d').getImageData(Math.floor(.55*c.width),Math.floor(.55*c.height),1,1).data)));
+    assert.deepEqual(sides,[[0,0,0,255],[34,119,221,255]]);
+    await comparison.getByLabel('对比分界').press('ArrowLeft');
+    await shot('drawing-comps-compare');
+    await key('Escape');await comparison.waitFor({state:'hidden'});
+    assert.equal((await api(route)).revision,beforeCompare.revision);
+    assert.equal(await visible(),false);
+    console.log('PASS M-01 read-only split layer comp comparison');
     await ctl('应用复合 全部显示').click();
     await waitFor(visible);
     await cv.focus();await key(mod+'+z');

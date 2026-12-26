@@ -1,3 +1,4 @@
+import {compareDrawingComps} from './drawing-comp-compare.mjs';
 import {chromeButton} from './area-chrome.mjs';
 import {grayColor,normalizePaintHex,paintHsv,paintHex} from './paint-colors.mjs';
 import {displayColorCss,imageDisplaySpace,preferredDisplaySpace,writePickerWheel} from './image-display-rgb.mjs';
@@ -63,7 +64,7 @@ export function drawingDock({host,toolbar,el,button,state,changed,signal}){
     if(preview&&!dock.contains(event.target)&&!toolbar.contains(event.target))dismiss();
   },{capture:true,signal});
   return {
-    add,dismiss,state:()=>({...panels,minimized}),
+    add,dismiss,signal,state:()=>({...panels,minimized}),
     connectRail(next,closeInspector){
       if(rail===next)return;
       rail=next;beforePeek=closeInspector;preview=null;
@@ -204,7 +205,11 @@ export function drawingComps({dock,el,button,project,read,ready,run}){
   const save=button('新建',()=>edit('saveComp'),'新建图层复合');
   const update=button('更新',()=>edit('updateComp'),'更新图层复合');
   const remove=button('删除',()=>edit('removeComp'),'删除图层复合');
-  actions.append(save,update,remove);form.append(name,flags,actions);
+  const compare=button('对比',()=>run(()=>{
+    if(!ready())throw Error('请先完成当前编辑');
+    if(views().length)compareDrawingComps(project,read(),name.value.trim(),dock.signal);
+  }),'对比图层复合');
+  actions.append(save,update,remove);form.append(name,flags,actions,compare);
   form.onsubmit=e=>{e.preventDefault();if(!save.disabled)edit('saveComp');};
   name.oninput=buttons;
   panel.append(list,form);
@@ -215,6 +220,7 @@ export function drawingComps({dock,el,button,project,read,ready,run}){
     save.disabled=invalid||selected||!name.value.trim();
     update.disabled=invalid||!selected;
     remove.disabled=busy||!selected;
+    compare.disabled=busy||!views().length;
     for(const row of list.children){
       row.disabled=busy;
       row.setAttribute('aria-pressed',String(row.textContent===name.value.trim()));

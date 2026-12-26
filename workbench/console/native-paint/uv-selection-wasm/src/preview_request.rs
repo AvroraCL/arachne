@@ -169,6 +169,15 @@ fn validate_drafts(request: Drafts) -> Result<(), &'static str> {
         if !request.in_document && edit.marking() {
             return Ok(());
         }
+        // Layer comp comparisons are read-only drafts scoped to the requested image.
+        if request.in_document
+            && edit.op == "image"
+            && edit.document_id == request.document_id
+            && edit.action == "applyComp"
+            && edit.keys == ["name"]
+        {
+            return Ok(());
+        }
         if request.in_document && (edit.op != "image" || edit.document_id != request.document_id)
             || !edit.allowed(
                 request.layer.as_ref(),
