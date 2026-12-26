@@ -8,10 +8,10 @@ import {animationPaintRequest,readAnimationPaint,prepareSequencePaint,sequenceRe
 import {packCamera} from './animation-view.mjs';
 import {framePlan} from './animation-edit.mjs';
 
-function frameCache(){
+function frameCache(simulation){
   return {
     async read(n){
-      const raw=await window.readFrame(n);
+      const raw=await window.readFrame(n,simulation);
       return raw?(await fetch('data:image/png;base64,'+raw)).blob():null;
     },
     async save(n,png){
@@ -21,7 +21,7 @@ function frameCache(){
         reader.onerror=()=>fail(reader.error);
         reader.readAsDataURL(png);
       });
-      await window.storeFrame(n,data.split(',')[1]);
+      await window.storeFrame(n,data.split(',')[1],simulation);
     }
   };
 }
@@ -96,6 +96,11 @@ export async function renderFilm(job){
       if(!pose.some(item=>item.kind==='camera'))pose=[...pose,{kind:'camera',target:'view',values:fallback}];
       // Resume can skip the entire range. Never bake on a cache hit.
       if(!prepared){
+        if(clip.simulation){
+          const {loadRenderExtension}=await import('./extension-center.mjs');
+          await loadRenderExtension('physics');
+          await view.prepareSimulation(clip);
+        }
         await prepareSequencePaint(view,doc,paintSize);
         prepared=true;
       }
@@ -121,7 +126,7 @@ export async function renderFilm(job){
       drawn++;drawMs+=performance.now()-started;
     };
     const started=performance.now();
-    if(movie)await exportFrames({type,width,height,clip,draw,progress(){},cancelled:()=>false,options,cache:options.resume?frameCache():null});
+    if(movie)await exportFrames({type,width,height,clip,draw,progress(){},cancelled:()=>false,options,cache:options.resume?frameCache(!!clip.simulation):null});
     else await sheet(job,draw);
     const maps=capture.textureSampling();
     const textures=maps?.sources.length?{maps:maps.sources.length,atlas:maps.atlas,pages:maps.pages,uploads:maps.uploads,reduced:maps.reduced}:undefined;
