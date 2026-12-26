@@ -65,3 +65,15 @@ Relief adjusts existing brightness and masks bright, near-black and strongly sat
 The plugin reuses OIDN with color, albedo and normal inputs. A Rust kernel matches motion, depth and materials across frames. A small local network learns texture detail from the selected surfaces within the shot. Camera cuts reset history. Water uses less history to retain moving reflections. The model is discarded after export. The project stays unchanged. No DLSS 5 weights, new geometry or generated textures are involved.
 
 Requires WebGPU and floating-point multiple render targets. Allow extra memory. Upscaling, resume and multi-sample motion blur are unavailable in this mode. Protection applies before video compression, which can introduce minor color differences.
+
+{{development}}
+
+## Multilayer EXR
+
+Choose OpenEXR in output settings and enable Multilayer EXR. Beauty keeps its selected bit depth. Extra channels use 32-bit floats and require additional GPU memory and disk space.
+
+- `Depth.Z` stores positive camera depth. `Normal.X/Y/Z` stores world-space geometry normals.
+- Select `Object.ID` and `Material.ID` by value to make masks. Zero denotes background or ground. The `arachneMasks` attribute maps IDs to names.
+- `Shadow.Y` records hard occlusion toward the center of the first active light.
+
+Auxiliary channels sample meshes at pixel centers with an alpha cutoff. They exclude depth of field, procedural water, volume fog and soft penumbrae.

@@ -39,3 +39,11 @@ Clearing the recent list or removing an entry only changes the list. Moving a pr
 - For an empty recent list, open the project picker. For a trashed project, restore its directory to the original location from the system trash and reopen the picker.
 - If an old download lacks your changes, open the local project, check its date and export a fresh archive.
 - If an older app cannot read a newer project, keep the archive and open it in the version that saved it. App rollback only changes the runtime. [Check compatibility](install.html#s6)
+
+{{development}}
+
+## Link assets from another project
+
+Choose File → Link project assets in the destination project. Pick a local GLB project and a static model, collection or material. Geometry keeps its source placement and GLB base materials. To reuse painted layers, link a material separately. Confirming replaces the destination texture set’s layers and nodes.
+
+Reopen the panel and refresh to pull changes. The saved copy works offline. Make local keeps that copy and breaks the link. Local geometry edits, local material changes or a changed source member list may require linking again. Bake rigs, shape keys and document-dependent or tiled materials first.
