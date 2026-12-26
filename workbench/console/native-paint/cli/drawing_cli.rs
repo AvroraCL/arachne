@@ -5,6 +5,23 @@ use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
 #[derive(Subcommand)]
 pub enum Drawing {
+    /// 将 .psd 或 .ora 导入新画板，按文件扩展名识别格式，最大 512 MiB
+    ImportLayered {
+        #[arg(long)]
+        from: std::path::PathBuf,
+        #[arg(long)]
+        if_revision: u64,
+    },
+    /// 导出 .psd 或 .ora，保留分组及常规混合，图层栅格化为 8 位 sRGB
+    ExportLayered {
+        /// 仅一个画板时可省略，使用 image layers 查询 ID
+        #[arg(long)]
+        document: Option<String>,
+        #[arg(long)]
+        if_revision: Option<u64>,
+        #[command(flatten)]
+        file: Output,
+    },
     /// 导入静态 SVG，新建或放入指定画板，保留可编辑路径
     ImportSvg {
         #[arg(long)]
@@ -137,6 +154,15 @@ fn post(service: &Workbench, id: &str, endpoint: &str, body: Value) -> Result<Va
     )
 }
 
+fn layered_format(path: &std::path::Path) -> Option<&'static str> {
+    let extension = path.extension()?.to_str()?;
+    ["psd", "ora"]
+        .into_iter()
+        .find(|format| extension.eq_ignore_ascii_case(format))
+}
+
+const LAYERED_EXTENSION: &str = "请使用 .psd 或 .ora 文件扩展名";
+
 impl Drawing {
     pub(super) fn run(&self, service: &Workbench, id: &str) -> Result<Value> {
         let vector = |input| post(service, id, "image-vector", input);
@@ -150,6 +176,31 @@ impl Drawing {
             Ok(json!({"project":id,"revision":saved["revision"]}))
         };
         match self {
+            Self::ImportLayered { from, if_revision } => {
+                let format = layered_format(from).ok_or(LAYERED_EXTENSION)?;
+                let name = from
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .ok_or("分层文件名无效")?;
+                let metadata = std::fs::metadata(from)?;
+                if !metadata.is_file() || !(1..=512 * 1024 * 1024).contains(&metadata.len()) {
+                    return Err("请选择不超过 512 MiB 的非空分层图像文件".into());
+                }
+                let options = json!({"revision": if_revision, "format": format, "name": name});
+                let mut reply = service.upload_layered(id, std::fs::File::open(from)?, &options)?;
+                let object = reply.as_object_mut().ok_or("分层导入回执无效")?;
+                object.insert("project".into(), json!(id));
+                object.insert("format".into(), json!(format));
+                Ok(reply)
+            }
+            Self::ExportLayered {
+                document,
+                if_revision,
+                file,
+            } => {
+                layered_format(&file.output).ok_or(LAYERED_EXTENSION)?;
+                export(service, id, file, document.as_deref(), *if_revision, None)
+            }
             Self::ImportSvg {
                 from,
                 document,
@@ -344,6 +395,10 @@ pub(super) fn export(
     comp: Option<&str>,
 ) -> Result<Value> {
     file.check()?;
+    let layered = layered_format(&file.output);
+    if layered.is_some() && comp.is_some() {
+        return Err("图层复合仅支持导出 PNG，请移除 --comp 或改用 .png 文件".into());
+    }
     let mut input = if let (Some(board), Some(n)) = (document, revision) {
         json!({"documentId":board,"revision":n})
     } else {
@@ -357,6 +412,14 @@ pub(super) fn export(
         };
         json!({"documentId":one["documentId"],"revision":plan["revision"]})
     };
+    if let Some(format) = layered {
+        input["format"] = json!(format);
+        let bytes = file.publish(|out| service.image_layered_to(id, &input, out))?;
+        return Ok(
+            json!({"action":"image.export-layered","project":id,"revision":input["revision"],
+            "documentId":input["documentId"],"format":format,"output":file.output,"bytes":bytes}),
+        );
+    }
     if let Some(name) = comp {
         input["comp"] = json!(name);
     }

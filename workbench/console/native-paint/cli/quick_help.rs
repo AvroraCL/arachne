@@ -14,7 +14,7 @@ arachne <命令> -h 看用法，arachne help [命令] 看完整帮助，arachne 
   view --project ID --views top --size 768 --output proof.png
   project save --project ID --output result.arcd
 工程 project list/rename/delete（移入回收站）/snapshot/diff/history/undo/redo、limits、asset import/derive、export glb、deliver scan/init/check/run（交付预设）
-涂装 material slots/layers/layer/preview、layout、draw、check、text、image
+涂装 material slots/layers/layer/preview、layout、draw、check、text、image import-layered/export-layered（PSD、ORA）
 建模 studio guide/schema/inspect、part、mesh、viewport、render
 改原帧 animation edit --project ID --camera view --frame N --fov 度数
   一次自动查修订和原帧、带修订提交、工作台读回复核其余值和轨道。无需另查。其他参数/批量见 animation edit -h
