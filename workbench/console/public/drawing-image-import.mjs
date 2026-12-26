@@ -1,3 +1,4 @@
+import {pngFileLimit,pngFileError} from './drawing-png.mjs';
 import {outputProfileMode} from './image-output-profile.mjs';
 import {fillWorkingSpaces,fillProjectImageSpaces} from './image-color-spaces.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
@@ -39,10 +40,11 @@ async function decode(file){
 
 export async function prepareDrawingImage(file,{preserveProfile=false}={}){
   if(isDrawingSVG(file)||!acceptsDrawingImage(file))throw Error('请选择 PNG、JPEG、WebP 或 TIFF 图片');
-  if(file.size>maxBytes)throw Error('图片不能超过 24 MiB');
+  if(file.size>pngFileLimit)throw Error(pngFileError);
   const inspect=async length=>inspectDrawingImage(new Uint8Array(await file.slice(0,length).arrayBuffer()),file.size,preserveProfile);
   let header=await inspect(32);
-  if(header.format==='png')return {file,size:header.size};
+  if(header.format==='png'&&(preserveProfile||file.size<=maxBytes))return {file,size:header.size};
+  if(file.size>maxBytes)throw Error('此格式或用途的图片不能超过 24 MiB');
   // The importer places the oriented image using the same decode that reads its ICC.
   if(preserveProfile)return {file,format:header.format};
   // JPEG metadata can span several segments before the frame header.
@@ -91,10 +93,10 @@ export function chooseOpenImageSpace(file,signal,workingSpace){
     fileRow.hidden=!custom;submit.disabled=custom&&!profile;
     if(raw){note.textContent='按通道数值打开，适用于粗糙度、法线和蒙版。';return;}
     if(source.value!=='auto'){
-      note.textContent='按指定源配置解释原图数值，然后转入文档空间。绘制层使用 8 位通道。';return;
+      note.textContent='按指定源配置解释原图数值，然后转入文档空间。16 位 PNG 保留源位深。';return;
     }
-    note.textContent=select.value==='auto'?'识别到的配置会作为文档空间。其他彩色 ICC 转入 ProPhoto RGB，未标记的彩色图按 sRGB 打开。绘制层使用 8 位通道。':
-      (workingSpace?'按源图像配置转换到工程工作色彩空间，绘制层使用 8 位通道。':'按源图像配置转换到所选空间，绘制层使用 8 位通道。');
+    note.textContent=select.value==='auto'?'识别到的配置会作为文档空间。其他彩色 ICC 转入 ProPhoto RGB，未标记的彩色图按 sRGB 打开。16 位 PNG 保留源位深。':
+      (workingSpace?'按源图像配置转换到工程工作色彩空间，16 位 PNG 保留源位深。':'按源图像配置转换到所选空间，16 位 PNG 保留源位深。');
   }
   select.onchange=source.onchange=update;
   choose.onclick=()=>fileInput.click();

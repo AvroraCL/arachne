@@ -1,3 +1,4 @@
+import {pngFileLimit,pngFileError,pngProfileLimit} from './drawing-png.mjs';
 import {decodeMesh,meshMime} from './mesh-wire.mjs';
 import {mergeTrackReceipt} from './animation-receipt.mjs';
 import {applyStudio,studio} from './studio-runtime.mjs';
@@ -373,9 +374,10 @@ async function api(url,data,signal){
     if((layered||url.endsWith('/paint/assets'))&&data?.data instanceof Blob){
       const {data:body,...options}=data;
       if(layered&&body.size>512*1024*1024)throw Error('分层图像不能超过 512 MiB');
-      if(!layered&&body.size>24*1024*1024)throw Error('PNG 不能超过 24 MiB');
+      if(!layered&&((options.imageBytes??body.size)>pngFileLimit||options.profileBytes>pngProfileLimit))
+        throw Error(pngFileError);
       response=await fetch(url+'?options='+encodeURIComponent(JSON.stringify(options)),{
-        method:'POST',headers:{'Content-Type':layered?'application/octet-stream':'image/png'},body,signal
+        method:'POST',headers:{'Content-Type':layered||options.profileBytes?'application/octet-stream':'image/png'},body,signal
       });
       if(layered&&response.status===204)throw Object.assign(Error('工程已变化，请重新打开分层文件'),{status:409});
       if(layered&&response.status===422){

@@ -4,12 +4,10 @@ import {createTestRun} from './test-run-directory.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import {createHash,randomBytes} from 'node:crypto';
-import {crc32,createDeflate} from 'node:zlib';
+import {createHash} from 'node:crypto';
+import {writeWidePng} from './wide-png-fixture.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {Readable} from 'node:stream';
-import {pipeline} from 'node:stream/promises';
-import {createReadStream,createWriteStream} from 'node:fs';
+import {createReadStream} from 'node:fs';
 
 await using tmp=await createTestRun('m01-wide-frame-');
 process.env.ARACHNE_DATA_DIR=tmp.path;
@@ -26,28 +24,9 @@ const frame=path.join(folder,'path-tracing','render.png');
 const source={id:jobId,status:'completed',revision,
   renderUrl:'/api/projects/'+id+'/jobs/'+jobId+'/files/path-tracing/render.png'};
 const width=3840,height=2304;
-function chunk(kind,data){
-  const out=Buffer.alloc(12+data.length);
-  out.writeUInt32BE(data.length);
-  out.write(kind,4);
-  data.copy(out,8);
-  out.writeUInt32BE(crc32(out.subarray(4,-4)),out.length-4);
-  return out;
-}
-async function* png(){
-  yield Buffer.from('89504e470d0a1a0a','hex');
-  const info=Buffer.alloc(13);
-  info.writeUInt32BE(width);info.writeUInt32BE(height,4);info[8]=16;info[9]=6;
-  yield chunk('IHDR',info);
-  function* noise(){
-    for(let i=0;i<height;i++)yield Buffer.concat([Buffer.of(0),randomBytes(width*8)]);
-  }
-  for await(const data of Readable.from(noise()).pipe(createDeflate({level:1,chunkSize:65536})))yield chunk('IDAT',data);
-  yield chunk('IEND',Buffer.alloc(0));
-}
 try{
   await fs.mkdir(path.dirname(frame),{recursive:true});
-  await pipeline(png(),createWriteStream(frame));
+  await writeWidePng(frame,width,height);
   assert.ok((await fs.stat(frame)).size>64*1024*1024);
   // Interrupt the live decoder after the native worker has created the output,
   // then ensure its temporary files have gone before a successful retry.

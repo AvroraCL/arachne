@@ -317,10 +317,12 @@ export function setupPaintAreas(hooks){
       return receipt;
     },
     openDocumentAsset:async(file,origin,inputFormat,{openWorkingSpace,sourceSpace,profile})=>{
-      const [data,sourceProfile]=await Promise.all([hooks.pngData(file),profile?hooks.pngData(profile):undefined]);
+      const png=inputFormat==='png';
+      const payload=png?{data:profile?new Blob([file,profile]):file,imageBytes:file.size,profileBytes:profile?.size}
+        :{data:await hooks.pngData(file),sourceProfile:profile?await hooks.pngData(profile):undefined};
       return write(()=>{
         if(project.document?.id!==origin.id||project.document.revision!==origin.revision)throw Error('工程已变化，请重新打开图片');
-        return hooks.api('/api/projects/'+origin.id+'/paint/assets',{revision:origin.revision,name:file.name,data,inputFormat,openWorkingSpace,sourceSpace,sourceProfile});
+        return hooks.api('/api/projects/'+origin.id+'/paint/assets',{revision:origin.revision,name:file.name,...payload,inputFormat,openWorkingSpace,sourceSpace});
       });
     },
     importDocumentAsset:async(file,origin,layerId,position,inputFormat,pixelSize)=>{
