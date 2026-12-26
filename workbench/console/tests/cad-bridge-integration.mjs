@@ -49,6 +49,7 @@ try{
     {name:'Housing',shape:'cube',size:[.05,.02,.05],bevel:.002},
     {name:'Bore',shape:'cylinder',size:[.012,.04,.012]},
     {name:'Dial',shape:'cylinder',position:[.07,0,0],size:[.02,.01,.02],bevel:.001}]);
+  await create('UV-Cylinder',[{name:'Sleeve',shape:'cylinder',size:[.04,.01,.04]}]);
   const collectionOps=['difference','union','intersection'];
   for(const type of collectionOps)await create('Collection-'+type,[
     {name:'Base',shape:'cube',size:[.02,.02,.02]},
@@ -111,6 +112,12 @@ try{
   assert.equal(changed.partCount,0);
   assert.equal(changed.issues[0].name,'Washer');
   await assert.rejects(run(edited,'export','--output','Stale.step'));
+  const sleeve=(await cli('project','open','UV-Cylinder.arcd')).project;
+  await apply({type:'uvAtlas',method:'unwrap',material:'Default',angle:1,margin:4,rotate:true},sleeve);
+  const unwrapped=(await run(sleeve,'check')).data;
+  assert.deepEqual(unwrapped.issues,[]);
+  assert.deepEqual(unwrapped.parts[0].size,[40,10,40]);
+  await run(sleeve,'export','--output','Sleeve.step');
   for(const type of collectionOps){
     const stem='Collection-'+type;
     const target=(await cli('project','open',stem+'.arcd')).project;

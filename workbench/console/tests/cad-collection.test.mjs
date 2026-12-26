@@ -42,3 +42,49 @@ test('CAD preflight uses the union of all hidden tools for collection booleans',
     assert.equal(actual,expected);
   }
 });
+
+test('verified CAD cylinders survive UV-only splits and parameter resizing without accepting moved seam vertices',async()=>{
+  await using tmp=await createTestRun('cad-uv-');
+  const {execFileSync}=await import('node:child_process');
+  const {paintToolsExecutable}=await import('../paint-tools.mjs');
+  const {rows,writer}=await import('../mesh-glb.mjs');
+  const source=await primitiveGlb('cylinder'),original=unpack(source);
+  const part=file=>file.doc.meshes[0].primitives[0];
+  const positions=file=>rows(file,part(file).attributes.POSITION,'VEC3');
+  const input=path.join(tmp.path,'source.glb'),output=path.join(tmp.path,'resized.glb');
+  const edit=(file,request)=>JSON.parse(execFileSync(paintToolsExecutable(),['edit-project-parts',file,output],
+    {input:JSON.stringify(request)}));
+  const size=[.04,.01,.04],design={action:'design'},material=original.doc.materials[0].name;
+  for(const angle of [60,1]){
+    const operation={type:'uvAtlas',method:'unwrap',material,angle,margin:4,rotate:true};
+    const {bytes}=await evaluateMesh(source,{operation});
+    const split=unpack(bytes);
+    assert.ok(positions(split).length>positions(original).length);
+    await fs.writeFile(input,bytes);
+    const report=edit(input,design);
+    assert.deepEqual(report.issues,[]);
+    assert.equal(report.parts.length,1);
+    const changed=edit(input,{action:'resize',names:[report.parts[0].name],size});
+    assert.deepEqual(changed.after.size,size);
+    const next=unpack(await fs.readFile(output));
+    assert.deepEqual(rows(next,part(next).indices,'SCALAR',true),rows(split,part(split).indices,'SCALAR',true));
+    assert.deepEqual(rows(next,part(next).attributes.TEXCOORD_0,'VEC2'),rows(split,part(split).attributes.TEXCOORD_0,'VEC2'));
+    assert.equal(positions(next).length,positions(split).length);
+    assert.equal(rows(next,part(next).attributes.NORMAL,'VEC3').length,positions(next).length);
+    assert.deepEqual(edit(output,design).parts[0].size,size);
+    const groups=next.doc.accessors[part(next).attributes.POSITION].extras.arachneVertexGroups;
+    assert.deepEqual(groups,split.doc.accessors[part(split).attributes.POSITION].extras.arachneVertexGroups);
+    const rewired=unpack(bytes),tri=rows(rewired,part(rewired).indices,'SCALAR',true);
+    const alternate=writer(rewired.doc,rewired.bin);
+    [tri[0],tri[1]]=[tri[1],tri[0]];
+    part(rewired).indices=alternate.attribute(tri,'SCALAR',5125);
+    await fs.writeFile(input,alternate.finish());
+    assert.equal(edit(input,design).parts.length,0);
+    const stale=positions(next),out=writer(next.doc,next.bin);
+    stale.at(-1)[0]+=.01;
+    part(next).attributes.POSITION=out.attribute(stale.flat(),'VEC3',5126);
+    await fs.writeFile(input,out.finish());
+    assert.equal(edit(input,design).parts.length,0);
+    await fs.unlink(output);
+  }
+});

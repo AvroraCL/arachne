@@ -2,7 +2,7 @@
 //! Rebuild just the generator payload, independent of UVs, labels, paint and normals.
 use super::{worlds, Matrix, Result, ScenePlan};
 use crate::{
-    glb_binary::{split_glb, write_glb, AccessorDirectory, Rows},
+    glb_binary::{split_glb, write_glb, AccessorDirectory, Component, Rows},
     part_scene::{self, Material, Part, Shape},
 };
 use serde_json::{json, Value};
@@ -54,7 +54,85 @@ fn generate(part: &Part) -> Result<(Value, Vec<u8>)> {
     Ok((serde_json::from_slice(meta)?, bytes))
 }
 
-fn recipe(g: &Geometry, n: usize, mut pose: Matrix) -> Result<(Part, Value, [f64; 3])> {
+// UV packing can append accessor rows but leaves the original rows and
+// triangle order intact. Require exact generator bytes at every corner, and
+// one unambiguous generator row per new seam vertex. Never weld by location.
+struct VertexMap {
+    base: usize,
+    extra: Vec<usize>,
+}
+
+impl VertexMap {
+    fn source(&self, row: usize) -> Option<usize> {
+        if row < self.base {
+            Some(row)
+        } else {
+            self.extra.get(row - self.base).copied()
+        }
+    }
+
+    fn verify(g: &Geometry, n: usize, generated: &Geometry) -> Result<Self> {
+        const CHANGED: &str = "顶点或拓扑已改变，原参数不再匹配";
+        let a = g.primitive(n)?;
+        let b = generated.primitive(0)?;
+        let positions = g.rows(&a["attributes"]["POSITION"], 3)?;
+        let original = generated.rows(&b["attributes"]["POSITION"], 3)?;
+        let indices = g.rows(&a["indices"], 1)?;
+        let corners = generated.rows(&b["indices"], 1)?;
+        let base = original.shape.count;
+        let added = positions.shape.count.checked_sub(base).ok_or(CHANGED)?;
+        if positions.component != original.component
+            || indices.shape.count != corners.shape.count
+            || added > corners.shape.count
+            || !positions.rows().take(base).eq(original.rows())
+        {
+            return Err(CHANGED.into());
+        }
+        if added == 0 {
+            if indices.component != corners.component || !indices.rows().eq(corners.rows()) {
+                return Err(CHANGED.into());
+            }
+            return Ok(Self {
+                base,
+                extra: Vec::new(),
+            });
+        }
+        if indices.component != Component::U32 || indices.shape.normalized {
+            return Err(CHANGED.into());
+        }
+        let mut extra = vec![usize::MAX; added];
+        for i in 0..corners.shape.count {
+            let before = corners.vertex_index(i).ok_or(CHANGED)?;
+            let after = indices.vertex_index(i).ok_or(CHANGED)?;
+            if before == after {
+                continue;
+            }
+            let slot = after
+                .checked_sub(base)
+                .and_then(|j| extra.get_mut(j))
+                .ok_or(CHANGED)?;
+            if (*slot != usize::MAX && *slot != before)
+                || positions.row(after) != original.row(before)
+            {
+                return Err(CHANGED.into());
+            }
+            *slot = before;
+        }
+        if extra.contains(&usize::MAX) {
+            return Err(CHANGED.into());
+        }
+        Ok(Self { base, extra })
+    }
+}
+
+struct Verified {
+    part: Part,
+    checked: Value,
+    scale: [f64; 3],
+    rows: VertexMap,
+}
+
+fn recipe(g: &Geometry, n: usize, mut pose: Matrix) -> Result<Verified> {
     let node = &g.doc["nodes"][n];
     let spec = &node["extras"]["arachnePart"];
     if spec["version"] != 1
@@ -85,15 +163,7 @@ fn recipe(g: &Geometry, n: usize, mut pose: Matrix) -> Result<(Part, Value, [f64
     }
     let (doc, bytes) = generate(&part)?;
     let original = Geometry::new(&doc, &bytes)?;
-    let a = g.primitive(n)?;
-    let b = original.primitive(0)?;
-    for (path, width) in [("/attributes/POSITION", 3), ("/indices", 1)] {
-        let actual = g.rows(a.pointer(path).ok_or("缺少几何数据")?, width)?;
-        let expected = original.rows(b.pointer(path).unwrap(), width)?;
-        if actual.component != expected.component || !actual.rows().eq(expected.rows()) {
-            return Err("顶点或拓扑已改变，原参数不再匹配".into());
-        }
-    }
+    let rows = VertexMap::verify(g, n, &original)?;
     // Remove the GLB generator's normalization exactly once. A box/cylinder uses
     // a unit mesh while profiled primitives already contain physical dimensions.
     let scale: [f64; 3] = serde_json::from_value(doc["nodes"][0]["scale"].clone())?;
@@ -149,7 +219,12 @@ fn recipe(g: &Geometry, n: usize, mut pose: Matrix) -> Result<(Part, Value, [f64
         checked["objectScale"] = json!(factors);
     }
     checked["placement"] = json!(pose);
-    Ok((part, checked, scale))
+    Ok(Verified {
+        part,
+        checked,
+        scale,
+        rows,
+    })
 }
 
 pub(super) fn inspect(input: &Path, doc: &Value, plan: &ScenePlan) -> Result<Value> {
@@ -175,7 +250,9 @@ pub(super) fn inspect(input: &Path, doc: &Value, plan: &ScenePlan) -> Result<Val
             continue;
         }
         match recipe(&g, n.id, world[&n.id]) {
-            Ok((_, mut part, _)) if ids[part["id"].as_str().unwrap()] == 1 => {
+            Ok(Verified {
+                checked: mut part, ..
+            }) if ids[part["id"].as_str().unwrap()] == 1 => {
                 part["parent"] = json!(parent);
                 parts.push(part);
             }
@@ -205,7 +282,12 @@ pub(super) fn resize(
     }
     let bytes = fs::read(input)?;
     let g = Geometry::new(&doc, &bytes)?;
-    let (mut part, before, scale) = recipe(&g, id, worlds(plan)[&id])?;
+    let Verified {
+        mut part,
+        checked: before,
+        scale,
+        rows,
+    } = recipe(&g, id, worlds(plan)[&id])?;
     if !before["objectScale"].is_null() {
         return Err("请先还原物体缩放，再修改源尺寸".into());
     }
@@ -225,10 +307,13 @@ pub(super) fn resize(
     let other = Geometry::new(&new, &generated)?;
     let mut prim = g.primitive(id)?.clone();
     let fresh = other.primitive(0)?;
-    if !g
-        .rows(&prim["indices"], 1)?
-        .rows()
-        .eq(other.rows(&fresh["indices"], 1)?.rows())
+    let current = g.rows(&prim["indices"], 1)?;
+    let updated = other.rows(&fresh["indices"], 1)?;
+    if current.shape.count != updated.shape.count
+        || other.rows(&fresh["attributes"]["POSITION"], 3)?.shape.count != rows.base
+        || (0..current.shape.count).any(|i| {
+            current.vertex_index(i).and_then(|j| rows.source(j)) != updated.vertex_index(i)
+        })
     {
         return Err("改变拓扑会影响已有 UV，请在参数源稿中调整".into());
     }
@@ -258,10 +343,26 @@ pub(super) fn resize(
     for key in ["POSITION", "NORMAL"] {
         let mut a = new["accessors"][index(&fresh["attributes"][key])?].clone();
         let mut v = new["bufferViews"][index(&a["bufferView"])?].clone();
-        let start = v["byteOffset"].as_u64().unwrap_or(0) as usize;
-        let len = index(&v["byteLength"])?;
-        v["byteOffset"] = json!(binary.len());
-        binary.extend_from_slice(&other.bin[start..start + len]);
+        let source = other.rows(&fresh["attributes"][key], 3)?;
+        binary.resize((binary.len() + 3) & !3, 0);
+        let start = binary.len();
+        for row in source.rows() {
+            binary.extend_from_slice(row);
+        }
+        for &index in &rows.extra {
+            binary.extend_from_slice(source.row(index).ok_or("参数接缝顶点已变化")?);
+        }
+        if let Some(groups) = a
+            .pointer_mut("/extras/arachneVertexGroups")
+            .and_then(Value::as_array_mut)
+        {
+            for &index in &rows.extra {
+                groups.push(groups[index].clone());
+            }
+        }
+        a["count"] = json!(rows.base + rows.extra.len());
+        v["byteOffset"] = json!(start);
+        v["byteLength"] = json!(binary.len() - start);
         let views = doc["bufferViews"].as_array_mut().unwrap();
         a["bufferView"] = json!(views.len());
         views.push(v);
@@ -309,7 +410,7 @@ mod tests {
             let geometry = Geometry::new(&doc, &bytes).unwrap();
             let mut scale = super::super::IDENTITY;
             scale[1][1] = 2.;
-            let (_, part, _) = recipe(&geometry, 0, scale).unwrap();
+            let Verified { checked: part, .. } = recipe(&geometry, 0, scale).unwrap();
             assert_eq!(part["size"][1], 4.);
             assert_eq!(part["shape"], shape);
         }

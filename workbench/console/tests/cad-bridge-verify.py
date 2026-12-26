@@ -98,6 +98,12 @@ assert any(abs(s.Cylinder().Radius()-6)<.0001 for f in elements(assembly,TopAbs.
            if (s:=BRepAdaptor.BRepAdaptor_Surface(TopoDS.TopoDS.Face(f))).GetType()==GeomAbs.GeomAbs_Cylinder)
 text=(root/'Assembly.step').read_text()
 assert 'Housing' in text and 'Dial' in text and text.count('NEXT_ASSEMBLY_USAGE_OCCURRENCE')>=2
+sleeve = read('Sleeve.step')
+props = GProp.GProp_GProps()
+BRepGProp.BRepGProp.VolumeProperties_s(sleeve, props)
+assert abs(props.Mass()-math.pi*20**2*10) < 1e-5
+measurements['Sleeve.step'] = dict(volumeMm3=props.Mass())
+
 # Two 20 mm cubes centered at X=±15 mm form the cutter collection.
 # Check the actual surfaces even for IGES, which carries no closed solids.
 for operation, limits in [('difference', [(-5, 5)]), ('union', [(-25, 25)]),
