@@ -12,6 +12,11 @@ export function tangentTransform(matrix){
   };
 }
 
+export function flipTangent(extra){
+  const [x,y,z,w]=extra.TANGENT;
+  return {...extra,TANGENT:[x,y,z,-w]};
+}
+
 // Wall vertices inherit the source positions, skin and colors. Their UVs and
 // tangent frames are new. Evaluate morph directions from the displaced wall.
 export function shellCornerData(names=[]){
@@ -28,11 +33,7 @@ export function shellCornerData(names=[]){
   return {
     inside(extra){
       if(!tangent&&!normals.length)return extra;
-      const next={...extra};
-      if(tangent){
-        const [x,y,z,w]=extra.TANGENT;
-        next.TANGENT=[x,y,z,-w];
-      }
+      const next=tangent?flipTangent(extra):{...extra};
       for(const name of normals)next[name]=extra[name].map(v=>-v);
       return next;
     },

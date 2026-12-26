@@ -96,6 +96,9 @@ export function traceClipping(bytes,node,owners){
   }};
 }
 
+export const triangleRigSteps=new Set(['weightedNormals','setNormals','markSeam','clearSeam','vertexPatch',
+  'triangulateFaces','flipNormals','normalsOutside','normalsInside']);
+
 export function rigBindings(before,after,request,steps,owners,frames,trace,materialFragments){
   const readInput=()=>({...unpack(before),materialFragments});
   if(['uvAtlas','uvCopy','uvEdit','uvRelax'].includes(request.operation?.type)){
@@ -112,10 +115,20 @@ export function rigBindings(before,after,request,steps,owners,frames,trace,mater
         if(slots.every((p,i)=>doc.accessors[p.attributes.POSITION].count===
           output.doc.accessors[target[i].attributes.POSITION].count))continue;
       }
-      const plan=uvPlan(input,output,node,name);
+      const plan=trianglePlan(input,output,node,name,null,!doc.asset.extras?.arachneHardSurface);
       if(plan)plans.push(plan);
     }
     return plans;
+  }
+  const stack=request.stack;
+  const index=stack?.action==='duplicate'?stack.index+1:request.index??steps.length-1;
+  const step=steps[index],edit=stack?step:request.operation;
+  if(triangleRigSteps.has(edit?.type)){
+    const input=readInput(),name=input.doc.nodes[edit.node].name;
+    if(!owners.includes(name))return;
+    const plan=trianglePlan(input,unpack(after),edit.node,name,frames?.reversed);
+    if(plan)return [plan];
+    return;
   }
   if(frames&&request.index==null&&!request.stack){
     const input=readInput(),output=unpack(after),plans=[];
@@ -168,9 +181,6 @@ export function rigBindings(before,after,request,steps,owners,frames,trace,mater
     if(plans.length)return plans;
     return;
   }
-  const stack=request.stack;
-  const index=stack?.action==='duplicate'?stack.index+1:request.index??steps.length-1;
-  const step=steps[index];
   if(!stack&&request.move){
     if(owners.includes(unpack(before).doc.nodes[request.operation.node].name))mismatch();
     return;
@@ -199,10 +209,10 @@ export function rigBindings(before,after,request,steps,owners,frames,trace,mater
   if(plans.length)return plans;
 }
 
-// UV writes keep triangle order. A direct write appends only split seam
-// vertices, while replaying a stack can expand all indexed face corners.
-// Either moves the binding offsets of every following material slot.
-function uvPlan(input,output,node,name){
+// UV, seam and normal edits can expand indexed corners without changing the
+// number of triangles. Reversing a face also reverses each of its triangles.
+// Any slot that gains split rows shifts every following material binding.
+function trianglePlan(input,output,node,name,reversed,directUV=false){
   const a=layout(input,node),b=layout(output,node);
   if(a.slots!==b.slots)mismatch();
   const source=new Uint32Array(b.size);
@@ -211,14 +221,16 @@ function uvPlan(input,output,node,name){
     const src=a.stream(i,0),dst=b.stream(i,0);
     if(src.length!==dst.length)mismatch();
     let same=true;
+    const flip=reversed?.get(i);
+    if(flip&&flip.length*3!==src.length)mismatch();
     for(let k=0;k<src.length;k++){
-      const from=src.row(k),to=dst.row(k);
+      const from=src.row(flip?.[Math.floor(k/3)]?k+2-2*(k%3):k),to=dst.row(k);
       if(from-src.start!==to-dst.start)same=false;
       if(source[to]&&source[to]!==from+1)mismatch();
       source[to]=from+1;
     }
     // A direct write or an untouched slot retains unused accessor rows.
-    if(same||!input.doc.asset.extras?.arachneHardSurface){
+    if(same||directUV){
       for(let j=0;j<src.count&&j<dst.count;j++)source[dst.start+j]||=src.start+j+1;
     }
     if(!same||src.count!==dst.count)changed=true;

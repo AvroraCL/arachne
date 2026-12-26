@@ -224,6 +224,22 @@ test('array, mirror and solidify keep the source diagonal for UV and color inter
   }
 });
 
+test('flipping selected normals reverses their tangent sign without changing a shared corner',async()=>{
+  const {doc,bin}=unpack(fixture([[0,0,0],[1,0,0],[1,1,0],[0,1,0]],[[0,1,2,0,2,3]]));
+  const w=writer(doc,bin),part=doc.meshes[0].primitives[0];
+  part.attributes.TANGENT=w.attribute(Array(4).fill([1,0,0,1]).flat(),'VEC4',5126);
+  const op={type:'flipNormals',nodes:[0],parts:[{primitive:0,selected:[0]}]};
+  const first=await edit(w.finish(),op);
+  for(const [result,sign] of [[first,-1],[await edit(first.bytes,op),1]]){
+    const faces=loadPart(unpack(result.bytes),0).faces;
+    for(const [i,face] of faces)for(const c of face){
+      const side=i?1:sign;
+      assert.equal(c.n.z,side);
+      assert.deepEqual(c.extra.TANGENT,[1,0,0,side]);
+    }
+  }
+});
+
 test('solidify reverses the inner normal maps and derives rim tangent frames from their new UVs',async()=>{
   const {doc,bin}=unpack(fixture([[0,0,0],[1,0,0],[1,1,0],[0,1,0]],[[0,1,2,0,2,3]]));
   const w=writer(doc,bin),part=doc.meshes[0].primitives[0];
