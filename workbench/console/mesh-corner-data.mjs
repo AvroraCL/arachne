@@ -1,3 +1,17 @@
+import {Vector3} from 'three';
+
+// Tangents follow the linear transform. A reflection also changes the
+// handedness of the tangent frame. Source attributes may belong to other faces.
+export function tangentTransform(matrix){
+  const sign=matrix.determinant()<0?-1:1,direction=new Vector3();
+  return extra=>{
+    const t=extra.TANGENT;
+    const out=direction.fromArray(t).transformDirection(matrix).toArray();
+    out.push(t[3]*sign);
+    return {...extra,TANGENT:out};
+  };
+}
+
 // Extra glTF streams belong to face corners, never to position-welded IDs.
 // Keep them immutable, including across undo, previews and shared cage copies.
 export function readCornerData(doc,part,skin,count,read){

@@ -1,4 +1,5 @@
 import {Matrix4,Matrix3,Vector3,Box3} from 'three';
+import {tangentTransform} from './mesh-corner-data.mjs';
 import {markerCopies} from './mesh-operators.mjs';
 import {worldMatrix,triangles,nodeParents} from './mesh-glb.mjs';
 import {capacity,geometryNodes} from './public/uv-selection-geometry.mjs';
@@ -69,7 +70,7 @@ export function generateInstances(inputs,op,context){
     const original=[...mesh.faces],marks=markerCopies(mesh);
     for(const [i,{m,normal,offset}] of transforms.entries()){
       if(!i&&offset?.lengthSq()===0)continue;
-      const ids=new Map();
+      const ids=new Map(),orient=m&&tangentTransform(m);
       for(const [faceId,face] of original){
         const next=face.map(c=>{
           if(!ids.has(c.id))ids.set(c.id,i?mesh.nextVertex++:c.id);
@@ -77,6 +78,7 @@ export function generateInstances(inputs,op,context){
           if(offset)p.add(offset);
           else{p.applyMatrix4(m);n?.applyNormalMatrix(normal);}
           const corner={...c,id:ids.get(c.id),p,n};
+          if(orient&&c.extra?.TANGENT)corner.extra=orient(c.extra);
           if(context.traceStep!=null&&i)corner.lineage=(c.lineage??c.p.toArray().join(','))+'@'+context.traceStep+':'+i;
           return corner;
         });

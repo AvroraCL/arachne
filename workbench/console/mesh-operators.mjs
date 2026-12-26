@@ -1,9 +1,9 @@
 import {splitMarkers} from './mesh-topology-edit.mjs';
 import {normalOffsets,vertexBevel,gridFill} from './mesh-patch.mjs';
 import {quadPairs} from './mesh-quad-plan.mjs';
-import {blendData} from './mesh-corner-data.mjs';
+import {blendData,tangentTransform} from './mesh-corner-data.mjs';
 import {capacity,planMeshFaces,reserveEditUV,allocateEditUV} from './public/uv-selection-geometry.mjs';
-import {Vector2,Vector3} from 'three';
+import {Matrix4,Vector2,Vector3} from 'three';
 import {bevelEdges} from './mesh-bevel.mjs';
 import {boundary,edgeKey,polygonNormal,triangles} from './mesh-glb.mjs';
 
@@ -782,6 +782,7 @@ export function editMesh(mesh,op,copyPart){
   const step=mirror?(op.mm===0?0:distance(op.mm)):distance(op.mm);
   if(!Number.isInteger(copies)||copies<2||copies>128||mesh.faces.size*copies>capacity.faces)throw Error('阵列数量或结果规模超出限制');
   const source=[...mesh.faces.values()],copyMarkers=markerCopies(mesh);
+  const reflect=mirror&&tangentTransform(new Matrix4().makeScale(axis==='x'?-1:1,axis==='y'?-1:1,axis==='z'?-1:1));
   for(let i=1;i<copies;i++){
     const ids=new Map(),output=copyPart?.(i)??mesh;
     for(const face of source){
@@ -790,6 +791,7 @@ export function editMesh(mesh,op,copyPart){
         const p=c.p.clone(),n=c.n?.clone();p[axis]=mirror?2*step-p[axis]:p[axis]+i*step;
         if(mirror&&n)n[axis]*=-1;
         const next={...c,p,n,id:ids.get(c.id)};
+        if(mirror&&c.extra?.TANGENT)next.extra=reflect(c.extra);
         // Record the source point and the path of copies only for a dependency replay.
         if(op.traceStep!=null&&!op.plane)next.lineage=(c.lineage??c.p.toArray().join(','))+'@'+op.traceStep+':'+i;
         return next;

@@ -162,3 +162,29 @@ test('isolated selection excludes shared OBJ rows and unused aliases of connecte
   assert.equal(inspectObject(triangle,0).isolated,1);
   assert.deepEqual(inspectObject(triangle,0,'isolated').parts,[{primitive:0,selected:[5]}]);
 });
+
+test('baking, realizing and mirroring keep tangent directions and handedness with the UV frame',async()=>{
+  const {doc,bin}=unpack(fixture([[1,0,0],[2,0,0],[2,1,0],[1,1,0]],[[0,1,2,0,2,3]]));
+  const w=writer(doc,bin);
+  doc.meshes[0].primitives[0].attributes.TANGENT=w.attribute(Array(4).fill([1,0,0,1]).flat(),'VEC4',5126);
+  const source=w.finish();
+  const corners=async(bytes,op)=>{
+    const file=unpack((await edit(bytes,op)).bytes);
+    return [...loadPart(file,0).faces.values()].flat();
+  };
+  function check(c,[x,y,z,w]){
+    const [a,b,d,sign]=c.extra.TANGENT;
+    assert.ok(Math.hypot(a-x,b-y,d-z)<1e-6);
+    assert.equal(sign,w);
+    assert.ok(Math.abs(c.n.x*a+c.n.y*b+c.n.z*d)<1e-6);
+  }
+  const mirror=await corners(source,{type:'mirror',axis:'X',mm:0});
+  for(const c of mirror)check(c,c.p.x<0?[-1,0,0,-1]:[1,0,0,1]);
+  const graph=[{type:'transform',x:0,y:0,z:0,angle:90,scale:2}];
+  for(const c of await corners(source,{type:'geometryNodes',graph}))check(c,[0,0,-1,1]);
+  doc.nodes[0].rotation=[0,Math.SQRT1_2,0,Math.SQRT1_2];
+  const apply={type:'applyTransform',nodes:[0],mode:'all'};
+  for(const c of await corners(w.finish(),apply))check(c,[0,0,-1,1]);
+  doc.nodes[0].scale=[-2,1,3];
+  for(const c of await corners(w.finish(),apply))check(c,[0,0,1,-1]);
+});

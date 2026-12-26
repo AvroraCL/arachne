@@ -1,3 +1,4 @@
+import {tangentTransform} from './mesh-corner-data.mjs';
 import {syncLinks,planStack,moveLocal,geometryFrame,resizeArray,remapEdit} from './mesh-stack.mjs';
 import {autoQuad} from './mesh-auto-quad.mjs';
 import {cutMeshes} from './mesh-cut.mjs';
@@ -298,9 +299,11 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
 }
 function transform(mesh,matrix){
   const normal=new Matrix3().getNormalMatrix(matrix),positions=new Set(),normals=new Set();
+  const orient=tangentTransform(matrix),tangents=new Set();
   for(const face of mesh.faces.values())for(const c of face){
     if(!positions.has(c.p)){c.p.applyMatrix4(matrix);positions.add(c.p);}
     if(c.n&&!normals.has(c.n)){c.n.applyNormalMatrix(normal);normals.add(c.n);}
+    if(c.extra?.TANGENT&&!tangents.has(c)){c.extra=orient(c.extra);tangents.add(c);}
   }
 }
 function indexSelection(mesh){
