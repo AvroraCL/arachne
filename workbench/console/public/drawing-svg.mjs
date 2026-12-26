@@ -106,9 +106,21 @@ function gradient(root,value,matrix,path){
 function alpha(node,key){
   const value=(node.style.getPropertyValue(key)||node.getAttribute(key))?.trim();
   if(!value)return;
+  if(key==='fill-opacity'||key==='stroke-opacity'){
+    if(value==='inherit'||value==='unset')return;
+    if(value==='initial')return 1;
+  }
   if(!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/i.test(value))
     throw Error('请将 SVG 不透明度设为数值或百分比');
   return Math.min(1,Math.max(0,parseFloat(value)/(value.endsWith('%')?100:1)));
+}
+
+function paintAlpha(node,key){
+  for(let n=node;n;n=n.parentElement){
+    const value=alpha(n,key);
+    if(value!==undefined)return value;
+  }
+  return 1;
 }
 
 function parseSVG(text){
@@ -125,8 +137,7 @@ function parseSVG(text){
     const styles=node.style;
     // SVGLoader reads presentation attributes only. A CSS transform replaces
     // the attribute, so normalize it once in this detached, inert XML document.
-    if(styles?.translate||styles?.rotate||styles?.scale||styles?.transformOrigin||
-       styles?.transformBox||node.hasAttribute('transform-origin'))
+    if([styles?.translate,styles?.rotate,styles?.scale].some(v=>v&&v!=='none'))
       throw Error('请先将 SVG 变换原点和独立变换展开为二维矩阵');
     if(styles?.transform){
       let matrix;
@@ -137,6 +148,16 @@ function parseSVG(text){
       node.setAttribute('transform','matrix('+[a,b,c,d,e,f].join(' ')+')');
       styles.removeProperty('transform');
       normalized=true;
+    }
+    // Origin and reference box declarations have no effect on translations
+    // or untransformed artwork. Many exporters write them on every group.
+    const origin=styles?.transformOrigin||node.getAttribute('transform-origin');
+    if(node.hasAttribute('transform')&&(origin||styles?.transformBox)){
+      const m=node.transform?.baseVal.consolidate()?.matrix;
+      const zero=!origin||/^(?:0(?:px|%)?\s+){1,2}0(?:px|%)?$/.test(origin.trim());
+      const view=!styles?.transformBox||styles.transformBox==='view-box';
+      if(m&&(m.a!==1||m.b!==0||m.c!==0||m.d!==1)&&!(zero&&view))
+        throw Error('请先将 SVG 变换原点和独立变换展开为二维矩阵');
     }
     if(styles?.mixBlendMode||styles?.vectorEffect||styles?.markerStart||
        styles?.markerMid||styles?.markerEnd||styles?.paintOrder||
@@ -188,15 +209,13 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
     const {node,style}=path.userData;
     let hidden=style.visibility==='hidden';
     const transform=new DOMMatrix(),ancestors=[];
-    let fillAlpha,strokeAlpha,opacity=1;
+    let opacity=1;
     for(let n=node;n;n=n.parentElement){
       if(n.getAttribute('display')==='none'||n.style.display==='none')hidden=true;
       const amount=alpha(n,'opacity')??1;
       if(!amount)hidden=true;
       else if(n===node)opacity=amount;
       else if(amount<1)ancestors.push([n,amount]);
-      fillAlpha??=alpha(n,'fill-opacity');
-      strokeAlpha??=alpha(n,'stroke-opacity');
       const matrix=n.transform?.baseVal.consolidate()?.matrix;
       if(matrix)transform.preMultiplySelf(matrix);
     }
@@ -205,8 +224,8 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
     const ink=node.localName==='line'?{fill:null}:gradient(xml,style.fill,transform,path);
     const stroke=style.strokeWidth?color(style.stroke):null;
     if(!stroke&&!ink.fill)continue;
-    fillAlpha??=1;
-    strokeAlpha??=1;
+    const fillAlpha=ink.fill?paintAlpha(node,'fill-opacity'):1;
+    const strokeAlpha=stroke?paintAlpha(node,'stroke-opacity'):1;
     if(stroke&&ink.fill&&strokeAlpha!==fillAlpha)throw Error('请将不同透明度的描边和填充分离');
     opacity*=stroke?strokeAlpha:fillAlpha;
     if(!opacity)continue;

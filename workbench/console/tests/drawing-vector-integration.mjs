@@ -118,6 +118,28 @@ try{
   assert.equal(alphaReply.status,200,alphaReply.ok?'':await alphaReply.text());
   const alpha=await sharp(Buffer.from(await alphaReply.arrayBuffer())).ensureAlpha().raw().toBuffer();
   assert.deepEqual([5,25,46,55,73,90].map(x=>alpha[(25*100+x)*4+3]),[0,64,128,128,128,64]);
+  const nested=await page.evaluate(async input=>{
+    const {svgPlan}=await import('./drawing-svg.mjs');
+    const {imageDocumentOperation}=await import('./image-documents.mjs');
+    const paint={assets:{},imageDocuments:{},layers:[]},documentId='layers';
+    const edit=op=>imageDocumentOperation(paint,{op:'image',documentId,...op});
+    edit({action:'create',patch:{width:320,height:180}});
+    edit({action:'addLayer',kind:'group',layerId:'holder'});
+    for(const layerId of ['first','last'])edit({action:'addLayer',kind:'pixel',layerId,parentId:'holder'});
+    const svg=input.replace('<g transform=', '<g id="outer" opacity=".5" style="transform-origin:center;transform-box:fill-box;rotate:none">'+
+      '<g id="inner" opacity=".5" stroke-opacity="inherit" transform-origin="center" transform=')
+      .replace('</g></svg>','</g></g></svg>');
+    const image=paint.imageDocuments[documentId];
+    const plan=svgPlan(svg,'nested.svg',{image,documentId,selectedId:'first'});
+    for(const op of plan.operations)edit(op);
+    return image.layers.map(l=>[l.id,l.name,l.parentId,!!l.maskEnabled]);
+  },svg);
+  assert.deepEqual(nested.slice(2,8).map(l=>l[1]),['outer','inner','base','cut','ring','wavy']);
+  assert.equal(nested[2][2],'holder');
+  assert.equal(nested[3][2],nested[2][0]);
+  assert.ok(nested.slice(4,8).every(l=>l[2]===nested[3][0]));
+  assert.ok(nested[6][3]);
+  assert.equal(nested[8][0],'last');
   const angle=await page.evaluate(async input=>{
     const {svgPlan}=await import('./drawing-svg.mjs');
     const plan=attrs=>svgPlan(input.replace('id="grad"','id="grad" '+attrs),'ramp.svg').operations[1].patch.shape;
@@ -136,13 +158,14 @@ try{
     const {svgPlan}=await import('./drawing-svg.mjs');
     const invalid=['<script/>','<image href="test"/>','<g onload="test()"/>','<use href="#cut"/>','<text>Words</text>',
       '<g style="mix-blend-mode:multiply"/>','<rect width="5" height="8" opacity="var(--unknown)"/>','<style>.a{fill:red}</style>',
-      '<g style="transform:translateX(50%)"/>','<g style="transform:rotateX(30deg)"/>'];
+      '<g style="transform:translateX(50%)"/>','<g style="transform:rotateX(30deg)"/>',
+      '<g transform="rotate(30)" transform-origin="center"/>'];
     return invalid.map(tag=>{
       try{svgPlan(input.replace('</svg>',tag+'</svg>'),'unsafe.svg');return false;}
       catch(error){return /SVG|文字/.test(error.message);}
     });
   },svg);
-  assert.deepEqual(rejected,Array(10).fill(true));
+  assert.deepEqual(rejected,Array(11).fill(true));
   assert.deepEqual(errors,[]);
   console.log('PASS M-01 layered SVG import with transparent holes, curve geometry, boolean difference, placement and native PNG export');
 }catch(error){
