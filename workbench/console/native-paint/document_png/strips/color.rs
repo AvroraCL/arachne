@@ -3,19 +3,33 @@
 use super::{rgba8, RasterReader, Result};
 use crate::{document_png::RasterColor, icc::Transform8, icc_pixels::RgbaRows};
 
-pub(super) enum Color {
+pub(crate) enum Color {
     Direct,
     Wide {
         transform: Transform8,
         output: Vec<u8>,
     },
     Narrow {
-        transform: RgbaRows,
+        transform: Option<RgbaRows>,
         input: usize,
         output: Vec<[u8; 4]>,
     },
 }
 impl Color {
+    pub(crate) fn rgba8(input: usize, width: usize, pair: Option<(&[u8], &[u8])>) -> Result<Self> {
+        if input == 4 && pair.is_none() {
+            return Ok(Self::Direct);
+        }
+        let transform = pair
+            .map(|(source, target)| RgbaRows::new(source, target, width))
+            .transpose()?;
+        Ok(Self::Narrow {
+            transform,
+            input,
+            output: vec![[0; 4]; width],
+        })
+    }
+
     pub(super) fn prepare(
         png: &RasterReader,
         color: &RasterColor<'_, '_>,
@@ -40,11 +54,7 @@ impl Color {
                 }
             } else {
                 return Ok((
-                    Self::Narrow {
-                        transform: RgbaRows::new(source, target, width)?,
-                        input: format.samples(),
-                        output: vec![[0; 4]; width],
-                    },
+                    Self::rgba8(format.samples(), width, Some((source, target)))?,
                     4,
                 ));
             }
@@ -52,7 +62,7 @@ impl Color {
         Ok((Self::Direct, format.samples()))
     }
 
-    pub(super) fn apply<'a>(&'a mut self, row: &'a [u8]) -> &'a [u8] {
+    pub(crate) fn apply<'a>(&'a mut self, row: &'a [u8]) -> &'a [u8] {
         match self {
             Self::Direct => row,
             Self::Wide { transform, output } => {
@@ -75,7 +85,9 @@ impl Color {
                         };
                     }
                 }
-                transform.apply(output);
+                if let Some(transform) = transform {
+                    transform.apply(output);
+                }
                 output.as_flattened()
             }
         }

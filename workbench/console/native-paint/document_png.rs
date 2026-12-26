@@ -341,7 +341,23 @@ pub(crate) fn open_png<R: BufRead + Seek>(reader: R) -> Result<png::Reader<R>, p
 pub(crate) fn open_png_with_alpha<R: BufRead + Seek>(
     reader: R, expand_wide: bool,
 ) -> Result<png::Reader<R>, png::DecodingError> {
-    let mut decoder = Decoder::new(reader);
+    configured_png(Decoder::new(reader), expand_wide)
+}
+
+// A damaged metadata chunk must not silently change the source profile
+// or orientation when opening new artwork. Keep old project readers unchanged.
+pub(crate) fn open_photo_png<R: BufRead + Seek>(
+    reader: R, expand_wide: bool,
+) -> Result<png::Reader<R>, png::DecodingError> {
+    let mut options = png::DecodeOptions::default();
+    options.set_skip_ancillary_crc_failures(false);
+    options.set_ignore_adler32(false);
+    configured_png(Decoder::new_with_options(reader, options), expand_wide)
+}
+
+fn configured_png<R: BufRead + Seek>(
+    mut decoder: Decoder<R>, expand_wide: bool,
+) -> Result<png::Reader<R>, png::DecodingError> {
     if expand_wide || decoder.read_header_info()?.bit_depth != BitDepth::Sixteen {
         decoder.set_transformations(Transformations::EXPAND);
     }

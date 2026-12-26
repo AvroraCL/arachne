@@ -9,7 +9,7 @@ use super::{
 use crate::color_pixels::working_decode_table;
 use crate::drawing_scratch::{temporary_file, Pixel};
 use crate::transfer::WorkingTransfer;
-use color::Color;
+pub(crate) use color::Color;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;

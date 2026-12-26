@@ -5,7 +5,7 @@ pub(crate) use stream::write as write_png_samples;
 
 use crate::asset_png::{decode_upload, png_budget, stage_project_png, ASSET_LIMIT};
 use crate::document_dimensions::{default_frame, GRID};
-use crate::document_png::{encode_scanlines, open_png_with_alpha, read_png_rgba};
+use crate::document_png::{encode_scanlines, open_photo_png, read_png_rgba};
 use crate::glb_image::{checked_size, Image, ImageMetadata};
 use crate::icc::{known_space, profile, profile_bytes, transform, Transform8};
 use crate::icc_upload::{output_mode, prepare_profile_upload, UPLOAD_LIMIT};
@@ -144,7 +144,7 @@ impl Photo {
     fn read_png(entry: &Entry, placement: Placement) -> Result<Self> {
         let path = &entry.source;
         let project = !matches!(placement, Placement::PreserveSource) || entry.open_working_space.is_some();
-        let mut reader = open_png_with_alpha(BufReader::new(File::open(path).map_err(|_| UNREADABLE)?), project)
+        let mut reader = open_photo_png(BufReader::new(File::open(path).map_err(|_| UNREADABLE)?), project)
             .map_err(|_| UNREADABLE)?;
         let info = reader.info();
         let size = photo_size(info.width, info.height, true).map_err(photo_read_error)?;
@@ -184,14 +184,9 @@ impl Photo {
             }
         }
         let wide = project && info.bit_depth == png::BitDepth::Sixteen;
-        // Multilayer EXRs include an 8-bit RGBA preview even when the scene
-        // is rendered in half or full float. Keep aligned previews streaming.
-        let preview = render && info.bit_depth == png::BitDepth::Eight
-            && info.color_type == ColorType::Rgba && !info.interlaced
-            && info.trns.is_none() && info.exif_metadata.is_none()
-            && entry.source_space.is_none() && entry.profile_file.is_none()
-            && entry.open_working_space.is_some();
-        let decoded = if wide || preview {
+        // Opened 8-bit artwork and render previews use the same scanline
+        // path as 16-bit sources, even when they need an ICC conversion.
+        let decoded = if wide || entry.open_working_space.is_some() {
             None
         } else {
             Some(read_png_rgba(&mut reader, false).map_err(|_| UNREADABLE)?)
@@ -442,21 +437,13 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str) -> Result<Document
     let aligned = color_space == "linear"
         || (color_space == source_space
             && embedded.as_deref().is_none_or(|icc| profile_bytes(source_space).ok() == Some(icc)));
-    // Preserve the original conversion path for non-aligned 8-bit profiles.
-    if let Source::StreamedPng(reader) = &mut photo.source {
-        if !aligned && reader.info().bit_depth == png::BitDepth::Eight {
-            let size = photo_size(reader.info().width, reader.info().height, true)?;
-            let rgba = read_png_rgba(reader, false).map_err(|_| UNREADABLE)?;
-            photo.source = Source::Decoded(Image::from_rgba(size, rgba));
-        }
-    }
     let mut wide = false;
     if let Source::StreamedPng(reader) = &mut photo.source {
         wide = reader.info().bit_depth == png::BitDepth::Sixteen;
         let convert_from = if aligned { None } else {
             Some(embedded.as_deref().unwrap_or(profile_bytes(source_space)?))
         };
-        write_png_samples(reader, &entry.destination, image_orientation(&photo.tags), color_space, convert_from)?;
+        stream::write_photo(reader, &entry.destination, image_orientation(&photo.tags), color_space, convert_from)?;
     } else if color_space == "linear" {
         if device_color {
             return Err("CMYK 和 Lab 文件须选择颜色工作空间".into());

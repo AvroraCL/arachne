@@ -1,7 +1,7 @@
 //! Preserve source precision when importing a document, an ordinary PNG
 //! layer or a render. Only Adam7 and EXIF reordering require a frame buffer.
 use super::*;
-use crate::document_png::{document_png_info, working_png_tags, RasterReader};
+use crate::document_png::{document_png_info, strips::Color, working_png_tags, RasterReader};
 use png::BitDepth;
 
 pub(crate) fn write(
@@ -11,6 +11,27 @@ pub(crate) fn write(
     working: &str,
     convert_from: Option<&[u8]>,
 ) -> Result<()> {
+    encode(reader, path, orientation, working, convert_from, false)
+}
+
+pub(super) fn write_photo(
+    reader: &mut RasterReader,
+    path: &Path,
+    orientation: u8,
+    working: &str,
+    convert_from: Option<&[u8]>,
+) -> Result<()> {
+    encode(reader, path, orientation, working, convert_from, true)
+}
+
+fn encode(
+    reader: &mut RasterReader,
+    path: &Path,
+    orientation: u8,
+    working: &str,
+    convert_from: Option<&[u8]>,
+    keep_photo_icc: bool,
+) -> Result<()> {
     let source = [reader.info().width as usize, reader.info().height as usize];
     crate::glb_image::checked_size(source[0] as u32, source[1] as u32)?;
     let [width, height] = if (5..=8).contains(&orientation) {
@@ -19,42 +40,71 @@ pub(crate) fn write(
         source
     };
     let (input, depth) = reader.output_color_type();
-    if (convert_from.is_some() && depth != BitDepth::Sixteen)
+    if !matches!(depth, BitDepth::Eight | BitDepth::Sixteen)
+        || input == ColorType::Indexed
         || (reader.info().trns.is_some()
             && !matches!(input, ColorType::Rgba | ColorType::GrayscaleAlpha))
     {
         return Err("PNG 数据须先展开透明色并保留原始位深".into());
     }
-    let (color, converter) = if let Some(profile) = convert_from {
-        let (color, cms) = crate::icc_pixels::png16_transform(profile, working, input)?;
-        (color, Some(cms))
+    // Match write_working_png and legacy photo outputs. Both store straight
+    // alpha even for an opaque 8-bit input. Raw 16-bit samples retain their shape.
+    let narrow_gray = depth == BitDepth::Eight && crate::transfer::gray_space(working);
+    let (color, mut converter) = if depth == BitDepth::Eight {
+        let pair = if let Some(source) = convert_from {
+            Some((source, profile_bytes(working)?))
+        } else {
+            None
+        };
+        let color = if narrow_gray {
+            ColorType::GrayscaleAlpha
+        } else {
+            ColorType::Rgba
+        };
+        (color, Color::rgba8(input.samples(), width, pair)?)
+    } else if let Some(profile) = convert_from {
+        let (color, transform) = crate::icc_pixels::png16_transform(profile, working, input)?;
+        (
+            color,
+            Color::Wide {
+                transform,
+                output: vec![0; width * color.samples() * 2],
+            },
+        )
     } else {
-        (input, None)
+        (input, Color::Direct)
     };
-    // The 8-bit render preview uses the original ICC payload so its content
-    // address does not change. Wider PNGs use the standard working-space tags.
-    let (tag, profile) = if depth == BitDepth::Eight && working != "linear" {
-        (0, profile_bytes(working)?)
-    } else if depth == BitDepth::Eight {
-        (0, &[][..])
+    // Keep the original ICC payload for 8-bit photos and render previews so
+    // the content address does not change. Layered files use working PNG tags.
+    let (tag, profile) = if keep_photo_icc && depth == BitDepth::Eight {
+        if working == "linear" {
+            (0, &[][..])
+        } else {
+            (0, profile_bytes(working)?)
+        }
     } else {
         working_png_tags(working)
     };
     let mut info = document_png_info(width as u32, height as u32, color, tag, profile);
     info.bit_depth = depth;
     let step = input.samples() * if depth == BitDepth::Sixteen { 2 } else { 1 };
-    let mut converted = converter
-        .as_ref()
-        .map(|_| vec![0; width * color.samples() * 2]);
-    let reorder = orientation != 1 || reader.info().interlaced;
+    let mut gray = if narrow_gray {
+        vec![[0; 2]; width]
+    } else {
+        Vec::new()
+    };
+    let reorder = orientation > 2 || reader.info().interlaced;
     let dst = BufWriter::new(File::create_new(path)?);
     encode_scanlines(info, dst, |stream| {
         let mut write = |row: &[u8]| {
-            if let (Some(cms), Some(buffer)) = (&converter, &mut converted) {
-                cms.transform_pixels(row, buffer);
-                stream.write_all(buffer)
+            let bytes = converter.apply(row);
+            if narrow_gray {
+                for (out, p) in gray.iter_mut().zip(bytes.chunks_exact(4)) {
+                    *out = [p[0], p[3]];
+                }
+                stream.write_all(gray.as_flattened())
             } else {
-                stream.write_all(row)
+                stream.write_all(bytes)
             }
         };
         if reorder {
@@ -77,12 +127,23 @@ pub(crate) fn write(
                 write(&row)?;
             }
         } else {
+            let mut mirror = (orientation == 2).then(|| vec![0; width * step]);
             for _ in 0..height {
                 let row = reader
                     .next_row()
                     .map_err(std::io::Error::other)?
                     .ok_or_else(|| std::io::Error::other("PNG 数据不完整"))?;
-                write(row.data())?;
+                if let Some(mirror) = &mut mirror {
+                    for (out, p) in mirror
+                        .chunks_exact_mut(step)
+                        .zip(row.data().rchunks_exact(step))
+                    {
+                        out.copy_from_slice(p);
+                    }
+                    write(mirror)?;
+                } else {
+                    write(row.data())?;
+                }
             }
             if reader.next_row().map_err(std::io::Error::other)?.is_some() {
                 return Err(std::io::Error::other("PNG 帧数无效"));
@@ -97,7 +158,7 @@ pub(crate) fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document_png::open_raster;
+    use crate::document_png::{open_png_with_alpha, open_raster};
     use png::Encoder;
 
     struct Scratch(PathBuf);
@@ -105,6 +166,82 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn byte_layers_match_full_rgba_profile_conversion_and_orientation() -> Result<()> {
+        use crate::document_png::encode_working_png;
+        use crate::icc_pixels::convert_rgba_in_place;
+        let tmp = Scratch(
+            std::env::temp_dir().join(format!("arachne-byte-png-{}", uuid::Uuid::new_v4())),
+        );
+        fs::create_dir(&tmp.0)?;
+        let from = tmp.0.join("from.png");
+        let to = tmp.0.join("to.png");
+        let (w, h) = (4111, 3);
+        for (kind, source) in [
+            (ColorType::Grayscale, "gray-g22"),
+            (ColorType::GrayscaleAlpha, "gray-linear"),
+            (ColorType::Rgb, "srgb"),
+            (ColorType::Rgba, "display-p3"),
+        ] {
+            let mut png = Encoder::new(File::create(&from)?, w, h);
+            png.set_color(kind);
+            let pixels = (0..kind.samples() * (w * h) as usize)
+                .map(|n| (n * 43 + n / 97) as u8)
+                .collect::<Vec<_>>();
+            png.write_header()?.write_image_data(&pixels)?;
+            let raw = read_png_rgba(&mut open_raster(&from)?, false)?;
+            let source = profile_bytes(source)?;
+            for space in ["gray-g22", "display-p3", "srgb"] {
+                let dest = profile_bytes(space)?;
+                let mut converted = raw.clone();
+                convert_rgba_in_place(&mut converted, source, dest)?;
+                for orientation in [1, 2, 6] {
+                    let size = if orientation == 6 { [h, w] } else { [w, h] };
+                    let expected = encode_working_png(size, space, space, |write| {
+                        let mut row = vec![[0; 4]; size[0] as usize];
+                        for y in 0..size[1] as usize {
+                            for (x, pixel) in row.iter_mut().enumerate() {
+                                let [sx, sy] =
+                                    source_coordinates(orientation, [w as usize, h as usize], x, y);
+                                *pixel = converted[sy * w as usize + sx];
+                            }
+                            write(&mut row)?;
+                        }
+                        Ok(())
+                    })
+                    .map_err(|_| "编码参考图失败")?;
+                    let mut reader = open_photo_png(BufReader::new(File::open(&from)?), true)?;
+                    write(
+                        &mut reader,
+                        &to,
+                        orientation,
+                        space,
+                        (source != dest).then_some(source),
+                    )?;
+                    assert!(
+                        fs::read(&to)? == expected,
+                        "{kind:?} -> {space}, orientation {orientation}"
+                    );
+                    fs::remove_file(&to)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn damaged_source_gamma_must_not_silently_fall_back_to_srgb() -> Result<()> {
+        let mut bytes = Vec::new();
+        let mut png = Encoder::new(&mut bytes, 1, 1);
+        png.set_color(ColorType::Rgb);
+        png.set_source_gamma(png::ScaledFloat::from_scaled(100_000));
+        png.write_header()?.write_image_data(&[1, 2, 3])?;
+        let chunk = bytes.windows(4).position(|w| w == b"gAMA").unwrap();
+        bytes[chunk + 8] ^= 1;
+        assert!(open_photo_png(std::io::Cursor::new(bytes), true).is_err());
+        Ok(())
     }
 
     #[test]
