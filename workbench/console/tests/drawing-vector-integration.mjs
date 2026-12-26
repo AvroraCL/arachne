@@ -4,6 +4,7 @@ import {once} from 'node:events';
 import net from 'node:net';
 import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
+import sharp from 'sharp';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 
@@ -90,6 +91,21 @@ try{
   assert.equal(response.status,200,response.ok?'':await response.text());
   const png=Buffer.from(await response.arrayBuffer());
   assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[320,180]);
+  const {data:pixels,info}=await sharp(png).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+  const pixel=(x,y)=>Array.from(pixels.subarray((y*info.width+x)*4,(y*info.width+x+1)*4));
+  assert.equal(pixel(1,1)[3],0);
+  assert.ok(pixel(25,40)[2]>pixel(25,40)[0]);
+  assert.ok(pixel(119,40)[0]>pixel(119,40)[2]);
+  assert.ok(pixel(176,70)[1]>pixel(176,70)[0]);
+  const rejected=await page.evaluate(async input=>{
+    const {svgPlan}=await import('./drawing-svg.mjs');
+    const invalid=['<script/>','<image href="test"/>','<g onload="test()"/>','<use href="#cut"/>'];
+    return invalid.map(tag=>{
+      try{svgPlan(input.replace('</svg>',tag+'</svg>'),'unsafe.svg');return false;}
+      catch(error){return error.message.includes('静态 SVG');}
+    });
+  },svg);
+  assert.deepEqual(rejected,[true,true,true,true]);
   assert.deepEqual(errors,[]);
   console.log('PASS M-01 layered SVG import, curve geometry, boolean difference, placement and native PNG export');
 }catch(error){

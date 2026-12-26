@@ -30,16 +30,23 @@ function segments(curve){
   });
 }
 
+// Reuse a 1-pixel scratch context for CSS colour normalization across all paths.
+let scratch;
 function color(value){
   if(!value||value==='none')return null;
   if(!CSS.supports('color',value)||/var\(|currentColor|inherit/i.test(value))throw Error('SVG 颜色无效，请使用不透明 RGB 颜色');
-  const ctx=document.createElement('canvas').getContext('2d');
+  if(!scratch){
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=1;
+    scratch=canvas.getContext('2d');
+  }
+  const ctx=scratch;
   ctx.fillStyle=value;
   if(!/^#[0-9a-f]{6}$/i.test(ctx.fillStyle))throw Error('请把颜色透明度改为图层不透明度');
   return ctx.fillStyle;
 }
 
-function gradient(root,value){
+function gradient(root,value,matrix){
   const id=/^url\(\s*["']?#([^"'\s)]+)["']?\s*\)$/.exec(value)?.[1];
   if(!id)return {fill:color(value)};
   const source=root.getElementById(id),stops=source?.children;
@@ -54,7 +61,10 @@ function gradient(root,value){
        Number(stop.style.stopOpacity||stop.getAttribute('stop-opacity')||1)!==1))
     throw Error('仅支持从 0% 到 100% 的不透明双色线性渐变');
   const ink=node=>color(node.style.stopColor||node.getAttribute('stop-color')||'#000');
-  return {fill:ink(stops[0]),fillEnd:ink(stops[1]),fillAngle:Math.atan2(y(),x())*180/Math.PI};
+  // Map the gradient's normal with the inverse transpose, including reflections.
+  const sign=Math.sign(matrix.a*matrix.d-matrix.b*matrix.c);
+  const angle=Math.atan2(sign*(matrix.a*y()-matrix.c*x()),sign*(matrix.d*x()-matrix.b*y()));
+  return {fill:ink(stops[0]),fillEnd:ink(stops[1]),fillAngle:angle*180/Math.PI};
 }
 
 function parseSVG(text){
@@ -94,14 +104,16 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
   const patches=[];
   for(const path of paths){
     const {node,style}=path.userData;
-    let hidden=style.visibility==='hidden',area=1;
+    let hidden=style.visibility==='hidden';
+    const transform=new DOMMatrix();
     for(let n=node;n;n=n.parentElement){
       if(n.getAttribute('display')==='none'||n.style.display==='none')hidden=true;
       const matrix=n.transform?.baseVal.consolidate()?.matrix;
-      if(matrix)area*=Math.abs(matrix.a*matrix.d-matrix.b*matrix.c);
+      if(matrix)transform.preMultiplySelf(matrix);
     }
+    const area=Math.abs(transform.a*transform.d-transform.b*transform.c);
     if(hidden||area===0)continue;
-    const ink=node.localName==='line'?{fill:null}:gradient(xml,style.fill);
+    const ink=node.localName==='line'?{fill:null}:gradient(xml,style.fill,transform);
     const stroke=style.strokeWidth?color(style.stroke):null;
     if(!stroke&&!ink.fill)continue;
     if(stroke&&ink.fill&&style.strokeOpacity!==style.fillOpacity)throw Error('请将不同透明度的描边和填充分离');
