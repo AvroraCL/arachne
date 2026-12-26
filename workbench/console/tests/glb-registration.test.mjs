@@ -375,3 +375,31 @@ test('OBJ retains the first MTL and texture when the next library has a director
   assert.throws(()=>convert('missing.mtl dir/顶层.mtl',4),/缺少 MTL「missing\.mtl」/);
   assert.equal(convert('dir/"base.mtl"',5).images.length,1);
 });
+
+function importObjFixture(t,lines,{upAxis='y',attachments=[]}={}){
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-obj-mesh-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const obj=path.join(dir,'input.obj'),out=path.join(dir,'model.glb'),config=path.join(dir,'config.json');
+  fs.writeFileSync(obj,lines.join('\n'));
+  fs.writeFileSync(config,JSON.stringify({obj,out,attachments,upAxis}));
+  const result=spawnSync(tools,['obj-import',config],{encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+  return fs.readFileSync(out);
+}
+
+test('OBJ zero normals use the correct hard face or smoothing group before vertex sharing',{
+  skip:!fs.existsSync(tools)
+},async t=>{
+  const {rows,unpack}=await import('../mesh-glb.mjs');
+  const base=['v 0 0 0','v 1 0 0','v 0 1 0','v 0 0 1','vn 0 0 0',
+    'vt 0 0','vt 1 0','vt 0 1','vt 1 1'];
+  for(const smoothing of ['off','1']){
+    const file=unpack(importObjFixture(t,[...base,'s '+smoothing,'f 1/1/1 2/2/1 3/3/1','f 1/1/1 4/4/1 2/2/1']));
+    const part=file.doc.meshes[0].primitives[0];
+    const normals=rows(file,part.attributes.NORMAL,'VEC3');
+    const corners=rows(file,part.indices,'SCALAR',true).map(i=>normals[i]);
+    const k=Math.fround(Math.SQRT1_2),average=[0,k,k];
+    const z=[0,0,1],y=[0,1,0];
+    assert.deepEqual(corners,smoothing==='off'?[z,z,z,y,y,y]:[average,average,z,average,y,average]);
+  }
+});

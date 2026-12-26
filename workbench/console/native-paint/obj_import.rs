@@ -335,23 +335,23 @@ fn mesh(model: &Obj, object: &Object, z_up: bool, generated: &mut Option<std::ve
         primitive.faces.extend(std::iter::repeat_n(polygon, face.triangles.len()));
         let mut reference = |Corner { vertex, uv, normal }: Corner, projected: Option<[f64; 2]>| {
             let coord = projected.or_else(|| uv.map(|i| model.uv[i])).unwrap_or_default().map(|v| v as f32);
-            let split = if let Some(normal) = normal { SplitNormal::Authored(normal) }
-                else if let Some(group) = face.smoothing { SplitNormal::Smooth(group) }
-                else { SplitNormal::Flat(face_id) };
+            // A zero normal has no direction. Resolve its fallback before
+            // deduplication so adjacent faces cannot inherit the first face.
+            let usable = |n: Point| dot(n, n) >= 1e-40;
+            let split = normal.filter(|&i| usable(model.normals[i])).map(SplitNormal::Authored)
+                .or_else(|| face.smoothing.filter(|&group| usable(smooth[&(vertex, group)]))
+                    .map(SplitNormal::Smooth))
+                .unwrap_or(SplitNormal::Flat(face_id));
             *vertices.entry((vertex, uv, split, coord.map(f32::to_bits))).or_insert_with(|| {
                 let index = result.positions.len() as u32;
                 result.positions.push(orient(model.points[vertex]));
                 result.uv.push(coord);
-                let mut value = match split {
+                let value = match split {
                     SplitNormal::Authored(n) => model.normals[n],
                     SplitNormal::Smooth(group) => smooth[&(vertex, group)],
                     SplitNormal::Flat(_) => face.normal,
                 };
-                let mut length = dot(value, value).sqrt();
-                if length < 1e-20 {
-                    value = face.normal;
-                    length = dot(value, value).sqrt();
-                }
+                let length = dot(value, value).sqrt();
                 result.normals.push(orient(value.map(|part| part / length)));
                 result.welded.push(*welded.entry(vertex).or_insert(index));
                 index
