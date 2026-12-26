@@ -51,6 +51,11 @@ pub enum Drawing {
         #[arg(long)]
         if_revision: u64,
     },
+    /// 查询多层 EXR 内本帧的物体和材质名称与 ID
+    RenderIds {
+        #[arg(long)]
+        job: String,
+    },
     /// 将已有渲染结果送至绘制，省略画板时新建，指定图层时替换
     Render {
         #[arg(long)]
@@ -62,6 +67,15 @@ pub enum Drawing {
         /// 多层 EXR 通道，以逗号分隔。all 保留成图并放入全部辅助层。替换限单通道
         #[arg(long, value_delimiter=',', value_parser=["all","beauty","normal","depth","shadow","object","material"])]
         passes: Vec<String>,
+        /// 仅给指定物体着色。使用名称或本帧序号，数字名称用 name: 前缀
+        #[arg(long, conflicts_with_all = ["material", "passes", "layer"])]
+        object: Option<String>,
+        /// 仅给指定材质着色。名称或序号见 image render-ids
+        #[arg(long, conflicts_with_all = ["passes", "layer"])]
+        material: Option<String>,
+        /// 选区颜色，格式 '#rrggbb'，后续可在图层样式中修改
+        #[arg(long)]
+        color: Option<String>,
         /// 自动跟随后续完整单帧渲染
         #[arg(long)]
         link: bool,
@@ -247,11 +261,20 @@ impl Drawing {
                 saved["layer"] = json!(layer);
                 Ok(saved)
             }
+            Self::RenderIds { job } => post(
+                service,
+                id,
+                "render-compose",
+                json!({"jobId":job,"action":"labels"}),
+            ),
             Self::Render {
                 job,
                 document,
                 layer,
                 passes,
+                object,
+                material,
+                color,
                 link,
                 if_revision,
             } => {
@@ -261,6 +284,23 @@ impl Drawing {
                 }
                 if let Some(layer) = layer {
                     body["layerId"] = json!(layer);
+                }
+                let pick = object
+                    .as_ref()
+                    .map(|value| ("object", value))
+                    .or_else(|| material.as_ref().map(|value| ("material", value)));
+                if let Some((kind, value)) = pick {
+                    body["pick"] = match value.parse::<u32>() {
+                        Ok(id) => json!({"kind":kind,"id":id}),
+                        Err(_) => {
+                            json!({"kind":kind,"name":value.strip_prefix("name:").unwrap_or(value)})
+                        }
+                    };
+                    if let Some(rgb) = color {
+                        body["color"] = json!(rgb);
+                    }
+                } else if color.is_some() {
+                    return Err("请使用 --object 或 --material 选择上色区域".into());
                 }
                 if !passes.is_empty() {
                     body["passes"] = json!(passes);

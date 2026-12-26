@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {canReplaceFrame,frameActions,followsSingleFrame,passActions,selectedPasses} from '../public/render-drawing-targets.mjs';
+import {canReplaceFrame,frameActions,followsSingleFrame,passActions,selectedPasses,renderPick,linkedPassPlan} from '../public/render-drawing-targets.mjs';
 
 test('only full single frames may refresh linked boards',()=>{
   const doc={paint:{renderRegion:{enabled:false}}},job={type:'paint-render'};
@@ -63,4 +63,23 @@ test('offer only native EXR planes and never replace a single layer with a stack
   normal.children.at(-1).children.at(-1).run();
   assert.deepEqual(sent,[{passes:['all'],link:true},{passes:['all'],documentId:'board',link:true},
     {passes:['normal'],documentId:'board',layerId:'base'}]);
+});
+
+test('ID colors are independent of pass copies and locked to unambiguous request types',()=>{
+  const multi={type:'paint-render',outputUrl:'render.exr',paintSettings:{multilayer:true}};
+  const pick={kind:'object',id:7};
+  assert.deepEqual(renderPick(multi,{pick,color:'#AABBCC'}),pick);
+  assert.throws(()=>renderPick(multi,{pick},{colorSpace:'linear'}),/颜色画板/);
+  for(const bad of [{...pick,id:0},{...pick,name:'a'},{kind:'color',id:7},null,{},'7'])
+    assert.throws(()=>renderPick(multi,{pick:bad}));
+  for(const bad of [{color:123},{pick,color:'#fff'},{pick,layerId:'base'},{pick,passes:['beauty']}])
+    assert.throws(()=>renderPick(multi,bad));
+});
+
+test('combine duplicate picks from linked boards into one stream per name and channel',()=>{
+  const pick={kind:'object',name:'plate'};
+  const targets=[{}, {pick}, {pass:'normal'}, {pick:{kind:'material',name:'plate'}}, {pick}]
+    .map(renderLink=>({layer:{renderLink}}));
+  assert.deepEqual(linkedPassPlan(targets),{passes:['beauty','normal'],picks:[pick,{kind:'material',name:'plate'}]});
+  assert.deepEqual(targets.map(item=>item.pass),['beauty','pick-0','normal','pick-1','pick-0']);
 });

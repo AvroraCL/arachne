@@ -53,7 +53,7 @@ function inspect(file,width,height,bits){
       if(planes['Depth.Z'][x]>0){
         const norm=Math.hypot(...['X','Y','Z'].map(k=>planes['Normal.'+k][x]));
         assert.ok(Math.abs(norm-1)<.001);normals++;
-        if(!sample)sample={x,y,normal:['X','Y','Z'].map(k=>planes['Normal.'+k][x]),depth:planes['Depth.Z'][x]};
+        if(!sample&&object)sample={x,y,object,mat,normal:['X','Y','Z'].map(k=>planes['Normal.'+k][x]),depth:planes['Depth.Z'][x]};
       }
       assert.ok([0,1].includes(planes['Shadow.Y'][x]));
       shadows+=planes['Shadow.Y'][x];
@@ -102,12 +102,13 @@ for(const bitDepth of [16,32]){
   const config=path.join(dir,'passes.json'),source=path.join(dir,'render.exr');
   await fs.copyFile(file,source);
   async function extract(sha256,success){
-    await fs.writeFile(config,JSON.stringify({source,sha256,size,bits:bitDepth,passes:['normal','depth']}));
+    await fs.writeFile(config,JSON.stringify({source,sha256,size,bits:bitDepth,passes:['normal','depth'],
+      picks:[{kind:'object',id:sample.object},{kind:'material',name:labels.materials[sample.mat]}]}));
     const run=spawnSync(paintToolsExecutable(),['prepare-render-passes',config]);
     assert.equal(run.status===0,success,run.stderr.toString());
     if(success)return JSON.parse(run.stdout);
   }
-  const [normal,depth]=await extract(createHash('sha256').update(result.exr).digest('hex'),true);
+  const [normal,depth,object,material]=await extract(createHash('sha256').update(result.exr).digest('hex'),true);
   async function channel({id}){
     const png=await fs.readFile(path.join(dir,'prepared','paint-'+id+'.png'));
     assert.equal(png[24],16);
@@ -115,6 +116,13 @@ for(const bitDepth of [16,32]){
     const raw=await sharp(png).toColourspace('rgb16').raw({depth:'ushort'}).toBuffer();
     const offset=(sample.y*size[0]+sample.x)*6;
     return [0,2,4].map(i=>raw.readUInt16LE(offset+i));
+  }
+  for(const [mask,expected] of [[object,sample.object],[material,sample.mat]]){
+    assert.equal(mask.selection.id,expected);
+    const png=await fs.readFile(path.join(dir,'prepared','paint-'+mask.id+'.png'));
+    assert.equal(png[24],16);
+    const pixels=await sharp(png).toColourspace('rgb16').raw({depth:'ushort'}).toBuffer();
+    assert.equal(pixels.readUInt16LE((sample.y*size[0]+sample.x)*8+6),65535);
   }
   const [near,far]=depth.depthRange;
   const measured=await channel(normal);

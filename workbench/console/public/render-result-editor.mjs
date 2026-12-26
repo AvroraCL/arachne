@@ -1,6 +1,6 @@
 import {renderSlots} from './render-slots.mjs';
 import {headerControls,chromeButton,createContextActions} from './area-chrome.mjs';
-import {frameActions,passActions} from './render-drawing-targets.mjs';
+import {frameActions,passActions,hasDrawingPasses} from './render-drawing-targets.mjs';
 import {syncSelectMenu} from './paint-select.mjs';
 import {renderProgressLabel} from './render-progress-ui.mjs';
 import {renderFormatLabel,showRenderDownload,showRenderPassDownload,showCompositor} from './render-output-ui.mjs';
@@ -75,6 +75,13 @@ export function createRenderResultEditor(ctx,source,drawRender){
     const linked=target=>sendFrame(doc,frame,{...target,link:true});
     targets.open({clientX:rect.left,clientY:rect.bottom},'送入已有画布',[
       {label:'新建关联画板',icon:'chain',run:()=>linked({}),title:'单帧重新渲染时自动更新底图，保留绘制内容。右键图层可取消关联'},
+      ...(hasDrawingPasses(frame)?[{label:'按物体或材质着色',icon:'layers',run:async()=>{
+        const {openRenderIdDialog}=await import('./render-id-dialog.mjs');
+        return openRenderIdDialog(doc,frame,signal,target=>{
+          if(!ready(frame)){message.textContent='渲染版本已变化，请重新选择';return;}
+          return sendFrame(doc,frame,target);
+        });
+      }}]:[]),
       ...passActions(frame,doc,target=>sendFrame(doc,frame,target),size),
       ...(existing.length?[{label:'关联到已有画板',icon:'chain',children:frameActions(doc,linked,size)},null,...existing]:[])
     ]);
