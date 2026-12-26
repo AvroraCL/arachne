@@ -215,6 +215,47 @@ test('read-only scene commits preserve old views, pending history and writable c
   assert.equal(run.status,0,run.stderr);
 });
 
+test('failed deferred drafts survive a blocked snapshot directory and retry once per revision',t=>{
+  const data=testFolder(t),entry=new URL('../store.mjs',import.meta.url).href;
+  const run=spawnSync(process.execPath,['--input-type=module','-e',`
+    import assert from 'node:assert/strict';
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const {atomic,commitCurrent,projectDir,flushProject,flushAllProjects,draftStatus,read,travel,saveProjectCheckpoint}=
+      await import(${JSON.stringify(entry)});
+    const setup=id=>atomic(path.join(projectDir(id),'project.json'),{
+      id,name:id,revision:0,schemaVersion:1,workflowType:'pbr_paint',
+      canvas:{width:256,height:256},layers:[],assets:{},fonts:{},source:{},paint:{layers:[]}
+    });
+    const write=(id,n)=>commitCurrent(read(id),n-1,d=>({...d,name:id+n}),'edit',undefined,{deferred:true});
+    setup('blocked');setup('other');
+    const folder=projectDir('blocked'),jam=path.join(folder,'history-snapshots');
+    fs.writeFileSync(jam,'occupied');
+    write('blocked',1);write('blocked',2);write('other',1);
+    assert.equal(draftStatus('blocked'),'pending');
+    assert.throws(()=>flushAllProjects());
+    assert.equal(draftStatus('other'),'ready');
+    assert.equal(read('other').revision,1);
+    assert.equal(draftStatus('blocked'),'failed');
+    assert.throws(()=>write('blocked',3));
+    assert.equal(read('blocked').name,'blocked2');
+    fs.unlinkSync(jam);
+    assert.equal(saveProjectCheckpoint('blocked',2).revision,2);
+    assert.equal(draftStatus('blocked'),'ready');
+    assert.equal(flushProject('blocked'),false);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(folder,'project.json'))).name,'blocked2');
+    assert.equal(travel('blocked',2,'undo').name,'blocked1');
+    assert.equal(travel('blocked',3,'undo').name,'blocked');
+    setup('race');write('race',1);
+    const external=path.join(projectDir('race'),'project.json');
+    atomic(external,{...read('race'),name:'external'});
+    for(let i=0;i<2;i++)assert.throws(()=>flushProject('race'),{status:409});
+    assert.equal(read('race').name,'race1');
+    assert.equal(JSON.parse(fs.readFileSync(external)).name,'external');
+  `],{encoding:'utf8',env:{...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}});
+  assert.equal(run.status,0,run.stderr);
+});
+
 function publish(folder,doc,index){
   saveProjectTransaction(folder,doc,storedProjectHistory(index));
   pruneHistorySnapshots(folder,index);

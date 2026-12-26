@@ -39,6 +39,7 @@ import crypto from 'node:crypto';
 import {StringDecoder} from 'node:string_decoder';
 const deferredPaintReplies=new Set(['image-export','image-clipboard']);
 import {ROOT,DATA,manageProject,list,read,readPreviewProject,readProjectBytes,readProjectSnapshot,currentProjectHead,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion,flushProject,flushAllProjects} from './store.mjs';
+import {draftStatus} from './store.mjs';
 import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
 import {metalStream} from './metalfx-stream.mjs';
 import {spawn as spawnMaterialCommand} from 'node:child_process';
@@ -182,9 +183,11 @@ function sendPaintSnapshot(req,res,id,url){
     clientTag:req.headers["if-none-match"],progressDelta:url.searchParams.get("jobProgress")==="1"};
   let response=projectSnapshot(request);
   if(response.readDocument!==undefined){
-    response=snapshotWithJobs(request,response.readDocument?readProjectSnapshot(id):undefined);
+    try{response=snapshotWithJobs(request,response.readDocument?readProjectSnapshot(id):undefined);}
+    catch(error){res.setHeader('X-Arachne-Draft',draftStatus(id));throw error;}
   }
   const headers={"Cache-Control":"no-store"};
+  res.setHeader('X-Arachne-Draft',draftStatus(id));
   if(response.etag)headers.ETag=response.etag;
   const {body}=response;
   if(body)headers["Content-Type"]="application/json; charset=utf-8";
@@ -768,6 +771,10 @@ const server=http.createServer(async(req,res)=>{
       const restored=await forkProject(id,snapshot,(snapshot.name||'工程').slice(0,72)+' (恢复副本)',{copyPaintAssets:true});
       send(res,201,{id:restored.id,name:restored.name});return;
     }
+    if(paintWrite&&operation==='flush-draft'&&parts.length===5){
+      flushProject(id);
+      send(res,200,{revision:currentProjectRevision(id)});return;
+    }
     if(action==='paint'&&operation==='save-checkpoint'&&parts.length===5){
       if(req.method==='GET')send(res,200,readProjectCheckpoint(id));
       else if(paintWrite)send(res,200,saveProjectCheckpoint(id,paintInput?.revision,paintInput?.name));
@@ -893,6 +900,7 @@ const server=http.createServer(async(req,res)=>{
       }
       if(operation==='commands'){
         const result=await runPaintCommands(doc,b,{deferred:true,receipt:url.searchParams.get('receipt')==='1',readOnlyScene:scenePatch});
+        res.setHeader('X-Arachne-Draft',draftStatus(id));
         notifyCli(req,id,'commands',b,result,doc.source.material);
         if(scenePatch&&b.operations[0].op==='animationPatch'&&b.strokeRequestId===undefined&&
             url.searchParams.get('receipt')==='animation'){

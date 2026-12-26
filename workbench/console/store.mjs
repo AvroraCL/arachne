@@ -1,4 +1,5 @@
 import {getHeapStatistics} from 'node:v8';
+import {isDeepStrictEqual} from 'node:util';
 import {applyCapacity,capacity} from './public/uv-selection-geometry.mjs';
 import {checkProjectGrowth} from './public/project-capacity.mjs';
 import {readMachinePolicy,retainedSteps,checkpointWithCopy} from './studio-storage.mjs';
@@ -130,7 +131,7 @@ function rememberHotProject(id,doc,diskStamp,size,{checkedScene=false,readOnly=f
   return entry;
 }
 
-function scheduleDeferredFlush(id,entry){
+function scheduleDeferredFlush(id,entry,retry=false){
   const now=Date.now();
   if(!entry.firstQueuedAt)entry.firstQueuedAt=now;
   if(entry.timer){clearTimeout(entry.timer);entry.timer=null;}
@@ -139,8 +140,11 @@ function scheduleDeferredFlush(id,entry){
   entry.timer=setTimeout(()=>{
     entry.timer=null;
     try{flushProject(id);}
-    catch(error){console.warn('延迟写入工程恢复草稿失败',id,error?.message||error);}
-  },delay);
+    catch(error){
+      console.warn('延迟写入工程恢复草稿失败',id,error?.message||error);
+      if(!retry&&entry.pending.length&&error.status!==409)scheduleDeferredFlush(id,entry,true);
+    }
+  },retry?2000:delay);
   entry.timer.unref?.();
 }
 
@@ -148,25 +152,33 @@ export function hasPendingProjectFlush(id){
   return Boolean(hotProjects.get(id)?.pending.length);
 }
 
+export function draftStatus(id){
+  const entry=hotProjects.get(id);
+  if(!entry?.pending.length)return 'ready';
+  return entry.flushError?'failed':'pending';
+}
+
 export function flushProject(id){
   const entry=hotProjects.get(id);
   if(!entry)return false;
   if(entry.timer){clearTimeout(entry.timer);entry.timer=null;}
-  if(!entry.pending.length){
-    if(entry.flushError){
-      const err=entry.flushError;
-      entry.flushError=null;
-      throw err;
-    }
-    return false;
-  }
+  if(!entry.pending.length)return false;
   const folder=projectDir(id);
-  const batch=entry.pending.splice(0,entry.pending.length);
   entry.firstQueuedAt=0;
   try{
-    for(const item of batch){
-      const saved=commitProjectRevision(folder,item.expected,item.next,item.updated,{summary:item.summary},item.draft,item.limit,item.weldStart);
-      finishRevision(saved);
+    // A failed rename can leave a recoverable native journal. On retry the
+    // transaction may already be installed. Never infer identity from rev alone.
+    while(entry.pending.length){
+      const item=entry.pending[0];
+      try{
+        const saved=commitProjectRevision(folder,item.expected,item.next,item.updated,{summary:item.summary},item.draft,item.limit,item.weldStart);
+        finishRevision(saved);
+      }catch(error){
+        if(!entry.flushError||error.status!==409||error.currentRevision!==item.next.revision||
+           !isDeepStrictEqual(readProjectRecord(projects,id,workspacePathLayout()),item.next))throw error;
+      }
+      entry.pending.shift();
+      entry.flushError=null;
     }
     const state=projectFileState(id);
     entry.diskStamp=state?.version??null;
@@ -176,16 +188,19 @@ export function flushProject(id){
     trimProjects();
     return true;
   }catch(error){
-    hotProjects.delete(id);
+    if(entry.pending.length)entry.flushError=error;
+    else hotProjects.delete(id);
     throw error;
   }
 }
 
 export function flushAllProjects(){
-  let flushed=false;
+  let flushed=false,failure;
   for(const id of [...hotProjects.keys()]){
-    if(flushProject(id))flushed=true;
+    try{if(flushProject(id))flushed=true;}
+    catch(error){failure??=error;}
   }
+  if(failure)throw failure;
   return flushed;
 }
 
@@ -301,6 +316,10 @@ export function commitCurrent(before,expected,mutator,summary,weldStart,{deferre
   // Only a borrowed, unmodified hot snapshot can carry this proof. A
   // replacement on disk, undo, or any other edit forces normal validation.
   const hot=hotProjects.get(before.id);
+  // Keep an unwritable queue bounded. Retry before accepting another edit.
+  if(hot?.flushError)flushProject(before.id);
+  if(hot?.pending.length&&hot.doc.revision!==expected)
+    throw Object.assign(Error('项目已被修改，请读取最新版本再操作'),{status:409,currentRevision:hot.doc.revision});
   const fromPreview=scenePatch&&hot?.doc===before;
   const checked=fromPreview&&hot.checkedScene;
   // Single-field Rust scene replacements neither mutate nor return nested

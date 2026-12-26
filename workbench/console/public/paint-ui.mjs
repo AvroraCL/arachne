@@ -121,6 +121,7 @@ function readAutoSave(){
 }
 let autoSave=preferences.autoSave??readAutoSave(),savingAutoSave=false;
 let checkpoint=null,checkpointSaving=false,checkpointError='',nextAutoSave=0;
+let draftState='ready';
 const checkpointReadDelay=5000;
 let checkpointRead=null,checkpointReadError='',nextCheckpointRead=0;
 let snapshotTag=null,projectGeneration=0,refreshSequence=0,appliedRefresh=0;
@@ -287,7 +288,8 @@ function renderProjectState(){
   const pending=checkpointSaving||slowProjectWrite||strokes.some(item=>item.saving);
   const strokeError=strokes.find(item=>item.failure)?.failure.message;
   const layoutError=desktopWorkspace?.failure?.message||areaSystem?.areas.layoutSaveError?.message;
-  const projectError=projectSaveErrors.get(doc?.id)||checkpointError;
+  const projectError=projectSaveErrors.get(doc?.id)||checkpointError||
+    (draftState==='failed'?'修改仍在内存中，请检查磁盘后点击保存重试，暂勿关闭工程':'');
   const failure=strokeError||projectError||checkpointReadError||layoutError;
   const failureLabel=strokeError?'笔触未保存':projectError?'工程保存失败':checkpointReadError?'无法读取保存状态':'布局未保存';
   const dirty=!!doc&&(doc.untitled||doc.revision!==checkpoint?.revision);
@@ -297,7 +299,7 @@ function renderProjectState(){
   status.parentElement.toggleAttribute('data-dirty',dirty);
   $('project-save-button').toggleAttribute('data-dirty',dirty);
   status.dataset.state=state;if(status.textContent!==label)status.textContent=label;
-  status.title=failure?failureLabel+'：'+failure:dirty?'修改已保留在恢复草稿中':'正式工程已保存';
+  status.title=failure?failureLabel+'：'+failure:draftState==='pending'?'正在写入恢复草稿':dirty?'修改已保留在恢复草稿中':'正式工程已保存';
   $('project-save-button').disabled=$('save-workbench').disabled=!doc||checkpointSaving;
   renderLastProjectSave();
   $('open-project-details').disabled=$('open-project-copy').disabled=!doc;
@@ -390,6 +392,7 @@ async function api(url,data,signal){
     const result=activeStack(reply);
     if(result?.document?.paint)result.document=activeStack(result.document);
     if(id){
+      if(id===doc?.id&&response.headers.has('X-Arachne-Draft'))draftState=response.headers.get('X-Arachne-Draft');
       projectSaveErrors.delete(id);
       if(url.endsWith('/commands')&&result.id===id&&result.revision===data.revision+1&&
          data.operations?.length&&data.operations.every(({op})=>renderOnlyOps.has(op)))
@@ -1011,6 +1014,10 @@ async function refresh({signal}={}){
   const headers=snapshotTag?.revision===revision?{'If-None-Match':snapshotTag.value}:{};
   const response=await fetch(route()+'?knownRevision='+revision+'&jobProgress=1',{headers,cache:'no-store',signal});
   if(generation!==projectGeneration||sequence<appliedRefresh)return;
+  const draft=response.headers.get('X-Arachne-Draft');
+  if(draft&&revision===doc.revision&&draftState!==draft){
+    draftState=draft;renderProjectState();
+  }
   if(response.status===304){appliedRefresh=sequence;await refreshGeometry();return;}
   const {document,jobs:next,jobProgress}=await responseJson(response);
   const returnedRevision=document?.revision??revision;
@@ -1103,10 +1110,22 @@ async function projects({manage=false}={}){
 function readSaveCheckpoint(id){
   return api('/api/projects/'+id+'/paint/save-checkpoint',undefined,AbortSignal.timeout(checkpointReadDelay));
 }
+async function flushDraft(){
+  if(!doc||draftState==='ready')return;
+  const current=doc;
+  try{
+    const saved=await api(route()+'/flush-draft',{});
+    if(doc===current&&saved.revision===current.revision)draftState='ready';
+  }catch(error){
+    if(doc===current){draftState='failed';renderProjectState();}
+    throw error;
+  }
+}
 async function load(id,{initialLayer,restoring=false,filmAssets}={}){
   if(checkpointSaving||hasPendingProjectWrites())throw Error('正在保存工程，请稍后再切换');
   if(areaSystem?.strokeSaveStatus().some(item=>item.pending))throw Error('请先保存或放弃待保存的笔触，再切换工程');
   if(maskEditor.isOpen())throw Error('请先保存或取消当前蒙版');
+  await flushDraft();
   if(!/^[\w-]{1,100}$/.test(id))throw Object.assign(Error('工程 ID 无效'),{status:400});
   const url='/api/projects/'+encodeURIComponent(id);
   let next=await api(url);
@@ -1115,7 +1134,7 @@ async function load(id,{initialLayer,restoring=false,filmAssets}={}){
   let snapshot=null,readError='';
   try{snapshot=await readSaveCheckpoint(id);}
   catch(error){readError=error.message;}
-  checkpoint=snapshot;checkpointError='';nextAutoSave=0;
+  checkpoint=snapshot;checkpointError='';nextAutoSave=0;draftState='ready';
   checkpointRead=null;checkpointReadError=readError;nextCheckpointRead=performance.now()+checkpointReadDelay;
   replaceProjection=null;
   modeler.close();
@@ -2410,6 +2429,7 @@ async function saveWorkbench({automatic=false,name}={}){
     }
     if(doc?.id!==id)return false;
     checkpoint=await api(route()+'/save-checkpoint',{revision:doc.revision,name});
+    if(doc?.id===id&&doc.revision<=checkpoint.revision)draftState='ready';
     if(name!==undefined){
       const next={...doc,name:checkpoint.name,revision:checkpoint.revision,updated:checkpoint.savedAt};
       delete next.untitled;
@@ -2445,6 +2465,7 @@ Object.defineProperty(window,'arachneNativeHost',{value:createNativeWorkbench({w
     else void saveWorkbench();
   },flush:async()=>{
   if(areaSystem?.areas.save()===false)return false;
+  try{await flushDraft();}catch{return false;}
   if(desktopWorkspace)return desktopWorkspace.flush();
 },status:()=>{
   const strokes=areaSystem?.strokeSaveStatus()||[];
@@ -2452,7 +2473,7 @@ Object.defineProperty(window,'arachneNativeHost',{value:createNativeWorkbench({w
   if(strokes.some(item=>item.failure&&!item.saving))return {state:'unsaved'};
   if(checkpointSaving||busy||hasPendingProjectWrites()||strokes.some(item=>item.saving))return {state:'saving'};
   if(desktopWorkspace?.failure||areaSystem?.areas.layoutSaveError)return {state:'unsaved'};
-  if(checkpointError||checkpointReadError||[...projectSaveErrors.values()].some(Boolean))return {state:'error'};
+  if(draftState==='failed'||checkpointError||checkpointReadError||[...projectSaveErrors.values()].some(Boolean))return {state:'error'};
   if(document.querySelector('dialog[open]:not(#task-monitor,#welcome-dialog)')||hasActiveEdits())return {state:'editing'};
   if(jobs.some(job=>['queued','running'].includes(job.status)))return {state:'jobs'};
   return {state:'ready'};
@@ -2460,7 +2481,7 @@ Object.defineProperty(window,'arachneNativeHost',{value:createNativeWorkbench({w
 $('save-workbench').onclick=$('project-save-button').onclick=()=>window.arachneNativeHost.command('save');
 window.addEventListener('beforeunload',event=>{
   const layoutSaved=areaSystem?.areas.save();
-  if(layoutSaved!==false&&!checkpointSaving&&!busy&&!hasPendingProjectWrites()&&!hasActiveEdits()&&!areaSystem?.strokeSaveStatus().some(item=>item.pending)&&
+  if(layoutSaved!==false&&draftState==='ready'&&!checkpointSaving&&!busy&&!hasPendingProjectWrites()&&!hasActiveEdits()&&!areaSystem?.strokeSaveStatus().some(item=>item.pending)&&
     !desktopWorkspace?.failure&&!desktopWorkspace?.saving)return;
   event.preventDefault();event.returnValue='';
 });
