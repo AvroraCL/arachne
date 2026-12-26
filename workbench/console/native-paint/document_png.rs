@@ -1,6 +1,7 @@
 //! Stream drawing PNGs, placed images and selection coverage.
 
 pub(crate) mod tile_cache;
+pub(crate) mod strips;
 
 use crate::byte_box::BoxFilter;
 use crate::color_pixels::{working_decode_table, DecodeRgba, LINEAR_BYTES};
@@ -738,20 +739,7 @@ fn decode_plane(
                     continue;
                 }
                 for p in row.data().chunks_exact(channels * 2).skip(x).take(w) {
-                    let read =
-                        |i: usize| f32::from(u16::from_be_bytes([p[i * 2], p[i * 2 + 1]])) / 65535.;
-                    let rgb = if channels < 3 {
-                        [read(0); 3]
-                    } else {
-                        [read(0), read(1), read(2)]
-                    };
-                    let a = if channels % 2 == 0 {
-                        read(channels - 1)
-                    } else {
-                        1.
-                    };
-                    let [r, g, b] = decode.decode(rgb);
-                    pixels.push([r * a, g * a, b * a, a]);
+                    pixels.push(strips::wide_pixel(p, &decode));
                 }
             }
             if pixels.len() != size[0] * size[1] {

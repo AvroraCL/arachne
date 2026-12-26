@@ -123,7 +123,8 @@ fn padded_window_at(
             .as_f64()
             .filter(|&feather| feather != 0.0)
         {
-            padding += 3 * (gaussian_box(feather).0 + 1);
+            let reach = 3 * (gaussian_box(feather * density as f64).0 + 1);
+            padding += reach.div_ceil(density);
         }
     }
     padding += filter_padding;
@@ -822,7 +823,7 @@ fn replay_mask_group(
         .ok_or_else(|| "蒙版笔触像素超出画布".into())
 }
 
-struct CachedImage { id:String, size:[usize;2], pixels:Vec<Pixel> }
+use precision::sources::{Cache as ImageCache, CachedImage};
 
 // One recent crop per local render. The canvas grid, asset map and working
 // space are fixed for its lifetime; never reuse decoded pixels across requests.
@@ -837,7 +838,7 @@ struct DecodedTile {
 }
 
 struct Canvas<'a> {
-    image_cache: Option<&'a CachedImage>,
+    image_cache: Option<&'a ImageCache>,
     mask_cache: Option<&'a std::cell::RefCell<crate::feather_mask::BitmapCache>>,
     tile_cache: Option<&'a Cell<Option<DecodedTile>>>,
     grid: [usize; 4],
@@ -1392,8 +1393,22 @@ impl Canvas<'_> {
                     let image = &self.embedded[&instance];
                     self.image(paint, image.size, &image.pixels, placement, warp.as_ref(), [0, 0, image.size[0]])?;
                 } else {
-                    if let Some(image)=self.image_cache.filter(|img|raw["id"]==img.id && paint.channel.is_none()){
-                        return self.image(paint, image.size, &image.pixels, placement, warp.as_ref(), [0, 0, image.size[0]]);
+                    if let Some(cache) = self.image_cache {
+                        let key = raw["asset"].as_str().ok_or("图像素材缺失")?;
+                        match cache.get(key).ok_or("图像素材缺失")? {
+                            CachedImage::Rows(source) => {
+                                let mut source = source.borrow_mut();
+                                let size = source.size;
+                                let (matrix, rows, side) = self.image_placement(size, placement, paint.local_pixel());
+                                if rows[0] >= rows[1] { return Ok(()); }
+                                let rect @ [x, y, stride, _] = affine_footprint(size, matrix, side);
+                                let pixels = source.crop(rect)?;
+                                return self.image(paint, size, &pixels, placement, None, [x, y, stride]);
+                            }
+                            CachedImage::Legacy(size, pixels) => {
+                                return self.image(paint, *size, pixels, placement, None, [0, 0, size[0]]);
+                            }
+                        }
                     }
                     let path = self.asset(&raw["asset"])?;
                     let authored = !raw["text"].is_null() || paint.channel.is_some();

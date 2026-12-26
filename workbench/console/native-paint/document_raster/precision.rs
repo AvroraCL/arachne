@@ -1,6 +1,7 @@
 // High resolution documents keep the editable stroke coordinates and rasterize
 // directly at the delivery density. No 8-bit staging image for 16-bit PNGs.
 use super::*;
+pub(super) mod sources;
 use crate::document_png::{document_png_info, working_png_tags};
 use crate::icc::{profile, profile_bytes};
 use crate::transfer::gray_space;
@@ -125,62 +126,61 @@ pub(crate) fn write_png(
         .collect();
     let sources: Vec<_> = drawn
         .iter()
+        .copied()
         .filter(|l| l["kind"] == "image" && l["asset"].is_string())
         .collect();
-    let local = sources.len() <= 1
-        && width == w as f64
+    const TILE: usize = 512;
+    // A tile writes only its center. Evaluate the full neighborhood required
+    // by masks and styles, in native pixels, and reuse the scratch plane.
+    let halo = padded_window_at([0, 0, TILE / density], layers, &prepared, density, false)
+        .map(|[_, _, side]| (side * density - TILE) / 2);
+    let local = width == w as f64
         && height == h as f64
         && x.fract() == 0.
         && y.fract() == 0.
         && drawn.iter().all(|l| {
             l["raster"].is_null()
-                && l["styles"].is_null()
+                && !pixel_strokes(l).iter().any(|s| s.get("transformUV").is_some())
                 && l["warp"].is_null()
                 && l["edgeDecontaminate"].is_null()
         })
-        && padded_window([0, 0, 512], layers, &prepared) == Some([0, 0, 512]);
-    if local {
-        const TILE: usize = 512;
-        let res = EDITING_SIDE * density;
-        let cached = if let Some(l) = sources.first() {
-            let path = input
-                .assets
-                .get(l["asset"].as_str().ok_or("图像素材缺失")?)
-                .ok_or("图像素材缺失")?;
-            let (size, pixels) = document_raster_plane(path, space, !l["text"].is_null(), None)?;
-            Some(CachedImage {
-                id: l["id"].as_str().ok_or("图层编号缺失")?.to_owned(),
-                size,
-                pixels,
-            })
-        } else {
-            None
-        };
+        && x >= 0. && y >= 0.
+        && x + width <= (EDITING_SIDE * density) as f64
+        && y + height <= (EDITING_SIDE * density) as f64;
+    let res = EDITING_SIDE * density;
+    let tiles = if let Some(pad) = halo.filter(|pad| local && TILE + 2 * pad <= 2048) {
+        let side = TILE + 2 * pad;
+        sources::prepare(&sources, &input.assets, space, res, side)?.map(|cache| (pad, side, cache))
+    } else {
+        None
+    };
+    if let Some((pad, side, cached)) = tiles {
+        let start = |pos: usize| pos.saturating_sub(pad).min(res - side);
         let masks = std::cell::RefCell::new(crate::feather_mask::BitmapCache::new());
         let mut canvas = Canvas {
-            image_cache: cached.as_ref(),
+            image_cache: Some(&cached),
             mask_cache: Some(&masks),
             tile_cache: None,
-            grid: [TILE, res, 0, 0],
+            grid: [side, res, 0, 0],
             window: None,
             space,
             transfer: WorkingTransfer::new(space),
             assets: &input.assets,
             embedded: renderer.prepare(drawn, space)?,
         };
-        let mut scratch = DrawingScratch::anonymous(TILE * TILE)?;
+        let mut scratch = DrawingScratch::anonymous(side * side)?;
         let mut rows = vec![0; TILE * w * bpp];
         for row in (0..h).step_by(TILE) {
             let n = TILE.min(h - row);
-            let top = (y as usize + row).min(res - TILE);
+            let top = start(y as usize + row);
             for col in (0..w).step_by(TILE) {
-                let left = (x as usize + col).min(res - TILE);
-                canvas.grid = [TILE, res, left, res - top - TILE];
+                let left = start(x as usize + col);
+                canvas.grid = [side, res, left, res - top - side];
                 let pixels = scratch.pixels();
                 pixels.fill([0.; 4]);
                 canvas.composite(layers, &prepared, pixels)?;
                 for j in 0..n {
-                    let src = (TILE - 1 - (y as usize + row + j - top)) * TILE
+                    let src = (side - 1 - (y as usize + row + j - top)) * side
                         + (x as usize + col - left);
                     let dst = (j * w + col) * bpp;
                     for (i, output) in rows[dst..dst + bpp * TILE.min(w - col)]
@@ -193,8 +193,9 @@ pub(crate) fn write_png(
             }
             write_rows(&rows[..n * w * bpp])?;
         }
+        sources::finish(cached)?;
     } else {
-        // Spatial effects and raster checkpoints require global neighborhoods.
+        // Global effects, resampling and raster checkpoints still need the complete canvas.
         render(
             &mut renderer,
             raw,
