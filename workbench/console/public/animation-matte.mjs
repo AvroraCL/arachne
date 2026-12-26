@@ -9,9 +9,9 @@ const vertexShader=`
 #include <common>
 #include <morphtarget_pars_vertex>
 #include <skinning_pars_vertex>
-varying vec2 coords;
+varying vec4 coords;
 void main(){
-  coords=uv;
+  coords=vec4(MATTE_BASE_UV,MATTE_MASK_UV);
   #include <skinbase_vertex>
   #include <begin_vertex>
   #include <morphtarget_vertex>
@@ -24,15 +24,15 @@ uniform sampler2D base,mask,previous;
 uniform mat3 baseUV,maskUV;
 uniform bool peel,hasBase,hasMask,blend;
 uniform float opacity,cutoff;
-varying vec2 coords;
+varying vec4 coords;
 void main(){
   if(peel){
     vec4 front=texelFetch(previous,ivec2(gl_FragCoord.xy),0);
     if(front.b<=0.||front.b>=1.||gl_FragCoord.z<=front.a)discard;
   }
   float a=opacity;
-  if(hasBase)a*=texture2D(base,(baseUV*vec3(coords,1.)).xy).a;
-  if(hasMask)a*=texture2D(mask,(maskUV*vec3(coords,1.)).xy).g;
+  if(hasBase)a*=texture2D(base,(baseUV*vec3(coords.xy,1.)).xy).a;
+  if(hasMask)a*=texture2D(mask,(maskUV*vec3(coords.zw,1.)).xy).g;
   if(a<cutoff||a<=0.)discard;
   gl_FragColor=vec4(ids,blend?clamp(a,0.,1.):1.,gl_FragCoord.z);
 }`;
@@ -84,12 +84,19 @@ export function createMattePass(renderer,width,height){
   };
   const uniforms=Object.fromEntries(['ids','base','mask','opacity','cutoff','hasBase','hasMask','blend','peel','previous',
     'baseUV','maskUV'].map(key=>[key,{value:null}]));
-  const shaders=new Map();
+  const shaders=new Map(),channels=['uv','uv1','uv2','uv3'];
   function proxy(mat){
-    if(!shaders.has(mat.side))shaders.set(mat.side,new T.ShaderMaterial({
-      vertexShader,fragmentShader,uniforms,blending:T.NoBlending,side:mat.side
-    }));
-    return shaders.get(mat.side);
+    // Base alpha and the opacity mask may sample different UV sets.
+    const base=channels[mat.map?.channel]||'uv',mask=channels[mat.alphaMap?.channel]||'uv';
+    const key=mat.side+'/'+base+'/'+mask;
+    if(!shaders.has(key)){
+      const defines={MATTE_BASE_UV:base,MATTE_MASK_UV:mask};
+      for(const uv of [base,mask])if(uv!=='uv')defines['USE_'+uv.toUpperCase()]=true;
+      shaders.set(key,new T.ShaderMaterial({
+        vertexShader,fragmentShader,defines,uniforms,blending:T.NoBlending,side:mat.side
+      }));
+    }
+    return shaders.get(key);
   }
   let frame;
   return {
