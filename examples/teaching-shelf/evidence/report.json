@@ -1,0 +1,920 @@
+{
+  "baseline": "e13511f5",
+  "scope": "native full workbench, trusted keyboard, persisted transaction and GLB geometry",
+  "steps": [
+    {
+      "label": "01-scale",
+      "kind": "scale",
+      "keys": [
+        "s",
+        "x",
+        "0",
+        ".",
+        "3",
+        "8",
+        "Enter"
+      ],
+      "request": {
+        "path": "/paint/model",
+        "body": {
+          "revision": 1,
+          "modeling": {
+            "version": 1,
+            "binding": "7ae70da6e5af629e9279f1eba9c11945",
+            "modelSha256": "7ae70da6e5af629e9279f1eba9c11945a451d29dfa64c8ecdba85dbc70e9a880",
+            "steps": [
+              {
+                "targets": [
+                  {
+                    "id": 0
+                  }
+                ],
+                "matrix": [
+                  0.38,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "responses": [
+        {
+          "status": 200,
+          "revision": 2
+        }
+      ],
+      "input": {
+        "active": "CANVAS",
+        "activeRole": null,
+        "focusedCanvas": true,
+        "modalText": []
+      },
+      "before": {
+        "revision": 1,
+        "mesh": [
+          {
+            "id": 0,
+            "name": "立方体",
+            "center": [
+              0,
+              0,
+              0
+            ],
+            "size": [
+              2,
+              2,
+              2
+            ],
+            "vertices": 24,
+            "worldVertexSha": "0e7fe71d3d9255b749f93486e238842051d142fa1973934bc70863ab20397a12"
+          }
+        ],
+        "sha256": "7ae70da6e5af629e9279f1eba9c11945a451d29dfa64c8ecdba85dbc70e9a880"
+      },
+      "after": {
+        "revision": 2,
+        "mesh": [
+          {
+            "id": 0,
+            "name": "立方体",
+            "center": [
+              0,
+              0,
+              0
+            ],
+            "size": [
+              0.76,
+              2,
+              2
+            ],
+            "vertices": 24,
+            "worldVertexSha": "2afc6647015620df856a08925565a9a6d26ecdbbcbf236fdc280994de6e8e906"
+          }
+        ],
+        "sha256": "c5c7776eeb9a1b72e8818b505e19fa811df3146f687217fad5d235171835312a"
+      }
+    },
+    {
+      "label": "02-scale",
+      "kind": "scale",
+      "keys": [
+        "s",
+        "y",
+        "0",
+        ".",
+        "1",
+        "4",
+        "Enter"
+      ],
+      "request": {
+        "path": "/paint/model",
+        "body": {
+          "revision": 2,
+          "modeling": {
+            "version": 1,
+            "binding": "7ae70da6e5af629e9279f1eba9c11945",
+            "modelSha256": "7ae70da6e5af629e9279f1eba9c11945a451d29dfa64c8ecdba85dbc70e9a880",
+            "steps": [
+              {
+                "targets": [
+                  {
+                    "id": 0
+                  }
+                ],
+                "matrix": [
+                  0.38,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "targets": [
+                  {
+                    "id": 0
+                  }
+                ],
+                "matrix": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  1.9095836023552692e-16,
+                  0,
+                  0,
+                  1.9095836023552692e-16,
+                  0.14,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "responses": [
+        {
+          "status": 200,
+          "revision": 3
+        }
+      ],
+      "input": {
+        "active": "CANVAS",
+        "activeRole": null,
+        "focusedCanvas": true,
+        "modalText": []
+      },
+      "before": {
+        "revision": 2,
+        "mesh": [
+          {
+            "id": 0,
+            "name": "立方体",
+            "center": [
+              0,
+              0,
+              0
+            ],
+            "size": [
+              0.76,
+              2,
+              2
+            ],
+            "vertices": 24,
+            "worldVertexSha": "2afc6647015620df856a08925565a9a6d26ecdbbcbf236fdc280994de6e8e906"
+          }
+        ],
+        "sha256": "c5c7776eeb9a1b72e8818b505e19fa811df3146f687217fad5d235171835312a"
+      },
+      "after": {
+        "revision": 3,
+        "mesh": [
+          {
+            "id": 0,
+            "name": "立方体",
+            "center": [
+              0,
+              0,
+              0
+            ],
+            "size": [
+              0.76,
+              2,
+              0.2800000000000012
+            ],
+            "vertices": 24,
+            "worldVertexSha": "5fc5e0a143c3e38e6b087fc79ff5395ed0834dd1e460f72364881e1d1ba35b1e"
+          }
+        ],
+        "sha256": "3450cabc16d80403c8585d587fce5601d3d7b478b7e8c9c49019250cd47f044f"
+      }
+    },
+    {
+      "label": "03-scale",
+      "kind": "scale",
+      "keys": [
+        "s",
+        "z",
+        "0",
+        ".",
+        "0",
+        "1",
+        "Enter"
+      ],
+      "request": {
+        "path": "/paint/model",
+        "body": {
+          "revision": 3,
+          "modeling": {
+            "version": 1,
+            "binding": "7ae70da6e5af629e9279f1eba9c11945",
+            "modelSha256": "7ae70da6e5af629e9279f1eba9c11945a451d29dfa64c8ecdba85dbc70e9a880",
+            "steps": [
+              {
+                "targets": [
+                  {
+                    "id": 0
+                  }
+                ],
+                "matrix": [
+                  0.38,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "targets": [
+                  {
+                    "id": 0
+                  }
+                ],
+                "matrix": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  1.9095836023552692e-16,
+                  0,
+                  0,
+                  1.9095836023552692e-16,
+                  0.14,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "targets": [
+                  {
+                    "id": 0
+                  }
+                ],
+                "matrix": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0.01,
+                  -2.19824158875781e-16,
+                  0,
+                  0,
+                  -2.19824158875781e-16,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "responses": [
+        {
+          "status": 200,
+          "revision": 4
+        }
+      ],
+      "input": {
+        "active": "CANVAS",
+        "activeRole": null,
+        "focusedCanvas": true,
+        "modalText": []
+      },
+      "before": {
+        "revision": 3,
+        "mesh": [
+          {
+            "id": 0,
+            "name": "立方体",
+            "center": [
+              0,
+              0,
+              0
+            ],
+            "size": [
+              0.76,
+              2,
+              0.2800000000000012
+            ],
+            "vertices": 24,
+            "worldVertexSha": "5fc5e0a143c3e38e6b087fc79ff5395ed0834dd1e460f72364881e1d1ba35b1e"
+          }
+        ],
+        "sha256": "3450cabc16d80403c8585d587fce5601d3d7b478b7e8c9c49019250cd47f044f"
+      },
+      "after": {
+        "revision": 4,
+        "mesh": [
+          {
+            "id": 0,
+            "name": "立方体",
+            "center": [
+              0,
+              0,
+              0
+            ],
+            "size": [
+              0.76,
+              0.02000000000001126,
+              0.2800000000000008
+            ],
+            "vertices": 24,
+            "worldVertexSha": "a912760611ffb6616cc633210a63b0d721689208b03b70521562a60c54ebd4ea"
+          }
+        ],
+        "sha256": "7bb95c82c42226652e56d7eb5dcb0f5b78f0ed021a8e074c684647eff34e69cc"
+      }
+    },
+    {
+      "label": "04-place",
+      "kind": "move",
+      "keys": [
+        "g",
+        "z",
+        "0",
+        ".",
+        "1",
+        "1",
+        "Enter"
+      ],
+      "request": {
+        "path": "/paint/model",
+        "body": {
+          "revision": 4,
+          "modeling": {
+            "version": 1,
+            "binding": "7ae70da6e5af629e9279f1eba9c11945",
+            "modelSha256": "7ae70da6e5af629e9279f1eba9c11945a451d29dfa64c8ecdba85dbc70e9a880",
+            "steps": [
+              {
+                "targets": [
+                  {
+                    "id": 0
+                  }
+                ],
+                "matrix": [
+                  0.38,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "targets": [
+                  {
+                    "id": 0
+                  }
+                ],
+                "matrix": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  1.9095836023552692e-16,
+                  0,
+                  0,
+                  1.9095836023552692e-16,
+                  0.14,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "targets": [
+                  {
+                    "id": 0
+                  }
+                ],
+                "matrix": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0.01,
+                  -2.19824158875781e-16,
+                  0,
+                  0,
+                  -2.19824158875781e-16,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "targets": [
+                  {
+                    "id": 0
+                  }
+                ],
+                "matrix": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0.11,
+                  2.4424906541753444e-17,
+                  1
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "responses": [
+        {
+          "status": 200,
+          "revision": 5
+        }
+      ],
+      "input": {
+        "active": "CANVAS",
+        "activeRole": null,
+        "focusedCanvas": true,
+        "modalText": []
+      },
+      "before": {
+        "revision": 4,
+        "mesh": [
+          {
+            "id": 0,
+            "name": "立方体",
+            "center": [
+              0,
+              0,
+              0
+            ],
+            "size": [
+              0.76,
+              0.02000000000001126,
+              0.2800000000000008
+            ],
+            "vertices": 24,
+            "worldVertexSha": "a912760611ffb6616cc633210a63b0d721689208b03b70521562a60c54ebd4ea"
+          }
+        ],
+        "sha256": "7bb95c82c42226652e56d7eb5dcb0f5b78f0ed021a8e074c684647eff34e69cc"
+      },
+      "after": {
+        "revision": 5,
+        "mesh": [
+          {
+            "id": 0,
+            "name": "立方体",
+            "center": [
+              0,
+              0.11,
+              2.7755575615628914e-17
+            ],
+            "size": [
+              0.76,
+              0.02000000000001126,
+              0.2800000000000008
+            ],
+            "vertices": 24,
+            "worldVertexSha": "9dee9ef91aaa7299fe1aafa46787cf69d7f1a45c7bea6b12d7c67915046742ed"
+          }
+        ],
+        "sha256": "d80ef5b55746757854e4bf479feca11e8ddf715feeee68c9dc0bcd44e199064b"
+      }
+    },
+    {
+      "label": "05-copy",
+      "kind": "duplicate",
+      "keys": [
+        "Shift+d",
+        "z",
+        "0",
+        ".",
+        "4",
+        "9",
+        "Enter"
+      ],
+      "request": {
+        "path": "/paint/mesh-edit",
+        "body": {
+          "operation": {
+            "type": "duplicateObjects",
+            "node": 0,
+            "nodes": [
+              0
+            ],
+            "offset": [
+              0,
+              -1.0880185641326534e-16,
+              0.49
+            ]
+          },
+          "revision": 5
+        }
+      },
+      "responses": [
+        {
+          "status": 200,
+          "revision": 6,
+          "body": {
+            "node": 1,
+            "nodes": [
+              1
+            ],
+            "object": true
+          }
+        }
+      ],
+      "input": {
+        "active": "CANVAS",
+        "activeRole": null,
+        "focusedCanvas": true,
+        "modalText": []
+      },
+      "before": {
+        "revision": 5,
+        "mesh": [
+          {
+            "id": 0,
+            "name": "立方体",
+            "center": [
+              0,
+              0.11,
+              2.7755575615628914e-17
+            ],
+            "size": [
+              0.76,
+              0.02000000000001126,
+              0.2800000000000008
+            ],
+            "vertices": 24,
+            "worldVertexSha": "9dee9ef91aaa7299fe1aafa46787cf69d7f1a45c7bea6b12d7c67915046742ed"
+          }
+        ],
+        "sha256": "d80ef5b55746757854e4bf479feca11e8ddf715feeee68c9dc0bcd44e199064b"
+      },
+      "after": {
+        "revision": 6,
+        "mesh": [
+          {
+            "id": 0,
+            "name": "立方体",
+            "center": [
+              0,
+              0.11,
+              2.7755575615628914e-17
+            ],
+            "size": [
+              0.76,
+              0.02000000000001126,
+              0.2800000000000008
+            ],
+            "vertices": 24,
+            "worldVertexSha": "9dee9ef91aaa7299fe1aafa46787cf69d7f1a45c7bea6b12d7c67915046742ed"
+          },
+          {
+            "id": 1,
+            "name": "立方体.001",
+            "center": [
+              0,
+              0.6,
+              1.3877787807814457e-16
+            ],
+            "size": [
+              0.76,
+              0.020000000000011342,
+              0.2800000000000008
+            ],
+            "vertices": 24,
+            "worldVertexSha": "67c7475c57cd00b478006c822143ce0155adc1d522d7e57d64028778fa8e5109"
+          }
+        ],
+        "sha256": "fe27d553996bdc9fe8ae9c6321d7aa6d302011ec8eafd6ef4b954a31d0b2d70a"
+      }
+    },
+    {
+      "label": "06-copy",
+      "kind": "duplicate",
+      "keys": [
+        "Shift+d",
+        "z",
+        "0",
+        ".",
+        "4",
+        "9",
+        "Enter"
+      ],
+      "request": {
+        "path": "/paint/mesh-edit",
+        "body": {
+          "operation": {
+            "type": "duplicateObjects",
+            "node": 1,
+            "nodes": [
+              1
+            ],
+            "offset": [
+              0,
+              -1.0880185641326531e-16,
+              0.4899999999999999
+            ]
+          },
+          "revision": 6
+        }
+      },
+      "responses": [
+        {
+          "status": 200,
+          "revision": 7,
+          "body": {
+            "node": 2,
+            "nodes": [
+              2
+            ],
+            "object": true
+          }
+        }
+      ],
+      "input": {
+        "active": "CANVAS",
+        "activeRole": null,
+        "focusedCanvas": true,
+        "modalText": []
+      },
+      "before": {
+        "revision": 6,
+        "mesh": [
+          {
+            "id": 0,
+            "name": "立方体",
+            "center": [
+              0,
+              0.11,
+              2.7755575615628914e-17
+            ],
+            "size": [
+              0.76,
+              0.02000000000001126,
+              0.2800000000000008
+            ],
+            "vertices": 24,
+            "worldVertexSha": "9dee9ef91aaa7299fe1aafa46787cf69d7f1a45c7bea6b12d7c67915046742ed"
+          },
+          {
+            "id": 1,
+            "name": "立方体.001",
+            "center": [
+              0,
+              0.6,
+              1.3877787807814457e-16
+            ],
+            "size": [
+              0.76,
+              0.020000000000011342,
+              0.2800000000000008
+            ],
+            "vertices": 24,
+            "worldVertexSha": "67c7475c57cd00b478006c822143ce0155adc1d522d7e57d64028778fa8e5109"
+          }
+        ],
+        "sha256": "fe27d553996bdc9fe8ae9c6321d7aa6d302011ec8eafd6ef4b954a31d0b2d70a"
+      },
+      "after": {
+        "revision": 7,
+        "mesh": [
+          {
+            "id": 0,
+            "name": "立方体",
+            "center": [
+              0,
+              0.11,
+              2.7755575615628914e-17
+            ],
+            "size": [
+              0.76,
+              0.02000000000001126,
+              0.2800000000000008
+            ],
+            "vertices": 24,
+            "worldVertexSha": "9dee9ef91aaa7299fe1aafa46787cf69d7f1a45c7bea6b12d7c67915046742ed"
+          },
+          {
+            "id": 1,
+            "name": "立方体.001",
+            "center": [
+              0,
+              0.6,
+              1.3877787807814457e-16
+            ],
+            "size": [
+              0.76,
+              0.020000000000011342,
+              0.2800000000000008
+            ],
+            "vertices": 24,
+            "worldVertexSha": "67c7475c57cd00b478006c822143ce0155adc1d522d7e57d64028778fa8e5109"
+          },
+          {
+            "id": 2,
+            "name": "立方体.002",
+            "center": [
+              0,
+              1.0899999999999999,
+              2.498001805406602e-16
+            ],
+            "size": [
+              0.76,
+              0.02000000000001112,
+              0.2800000000000008
+            ],
+            "vertices": 24,
+            "worldVertexSha": "66cb09feee113c0d1441dd497651f5c1835ce41f292b64e3c317d58d8e61314e"
+          }
+        ],
+        "sha256": "717df4ab6ca378ebd1d6195be4bb5f7c81dc6a107acd71fe22e9f51937c5d28a"
+      }
+    }
+  ],
+  "errors": [],
+  "negatives": [
+    {
+      "name": "cancel duplicate",
+      "unchanged": true
+    }
+  ],
+  "initial": {
+    "revision": 1,
+    "mesh": [
+      {
+        "id": 0,
+        "name": "立方体",
+        "center": [
+          0,
+          0,
+          0
+        ],
+        "size": [
+          2,
+          2,
+          2
+        ],
+        "vertices": 24,
+        "worldVertexSha": "0e7fe71d3d9255b749f93486e238842051d142fa1973934bc70863ab20397a12"
+      }
+    ],
+    "sha256": "7ae70da6e5af629e9279f1eba9c11945a451d29dfa64c8ecdba85dbc70e9a880"
+  },
+  "final": {
+    "revision": 7,
+    "mesh": [
+      {
+        "id": 0,
+        "name": "立方体",
+        "center": [
+          0,
+          0.11,
+          2.7755575615628914e-17
+        ],
+        "size": [
+          0.76,
+          0.02000000000001126,
+          0.2800000000000008
+        ],
+        "vertices": 24,
+        "worldVertexSha": "9dee9ef91aaa7299fe1aafa46787cf69d7f1a45c7bea6b12d7c67915046742ed"
+      },
+      {
+        "id": 1,
+        "name": "立方体.001",
+        "center": [
+          0,
+          0.6,
+          1.3877787807814457e-16
+        ],
+        "size": [
+          0.76,
+          0.020000000000011342,
+          0.2800000000000008
+        ],
+        "vertices": 24,
+        "worldVertexSha": "67c7475c57cd00b478006c822143ce0155adc1d522d7e57d64028778fa8e5109"
+      },
+      {
+        "id": 2,
+        "name": "立方体.002",
+        "center": [
+          0,
+          1.0899999999999999,
+          2.498001805406602e-16
+        ],
+        "size": [
+          0.76,
+          0.02000000000001112,
+          0.2800000000000008
+        ],
+        "vertices": 24,
+        "worldVertexSha": "66cb09feee113c0d1441dd497651f5c1835ce41f292b64e3c317d58d8e61314e"
+      }
+    ],
+    "sha256": "717df4ab6ca378ebd1d6195be4bb5f7c81dc6a107acd71fe22e9f51937c5d28a"
+  },
+  "pass": true
+}

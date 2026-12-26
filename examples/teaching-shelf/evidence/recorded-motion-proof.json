@@ -1,0 +1,25 @@
+{
+  "source": "717df4ab6ca378ebd1d6195be4bb5f7c81dc6a107acd71fe22e9f51937c5d28a",
+  "oracle": "d19c2cbfc2444aeac6e1e1492b1d00d4236af14124e6b6517976d358fe3e8946",
+  "maxMatrixError": 5.551115123125783e-17,
+  "sourcePathSamples": 18,
+  "rendered": 32,
+  "frames": 135,
+  "seconds": 5.625,
+  "wallSeconds": 20.112220174999997,
+  "nativeBaseline": "3595ca41deb43f2e83cecaddcd6154dc7aaba945",
+  "recordedOperations": 3,
+  "flowSteps": 10,
+  "warnings": 0,
+  "captions": 0,
+  "nativeFinalGlbMatchesReplay": true,
+  "nativeStockOutput": {
+    "frames": 4,
+    "seconds": 9.625
+  },
+  "experimentalScreencast": {
+    "frames": 17,
+    "seconds": 12.25
+  },
+  "note": "Linux Chromium SwiftShader; raw replay and fixed native viewport reconstruction are different outputs. Intermediate presentation poses interpolate real sampled TRS; no claim of complete UI recording or arbitrary topology support."
+}

@@ -1,0 +1,34 @@
+{
+  "endpoints": 9,
+  "vertexError": 5.673622572086397e-15,
+  "sourceSamples": 18,
+  "operations": 9,
+  "actualKeys": 6,
+  "equivalentKeys": 3,
+  "rawFrames": 150,
+  "source": "717df4ab6ca378ebd1d6195be4bb5f7c81dc6a107acd71fe22e9f51937c5d28a",
+  "final": "d19c2cbfc2444aeac6e1e1492b1d00d4236af14124e6b6517976d358fe3e8946",
+  "encoded": {
+    "count": 514,
+    "durationSec": 21.416666666666668,
+    "width": 1280,
+    "height": 720,
+    "fps": 24
+  },
+  "rendered": 366,
+  "captureSeconds": 18.082664464000064,
+  "compositeSeconds": 33.40454358200005,
+  "encodeSeconds": 9.097548570999999,
+  "totalSeconds": 62.202440594,
+  "frameReceiptsSha256": "a72575afab467230a65939e34d58aadc2a2b8a0a7c4a10d2dd4e76c895bb1e80",
+  "renderer": "Arachne 3595ca4 / Chromium 145 SwiftShader, sandbox enabled",
+  "note": "Pure operation output; first 6 key sequences validated by prior receipts, last 3 equivalent keys derived from current recorded matrix paths; presentation interpolated; no author-written captions or narrator.",
+  "tests": 5,
+  "previewSha256": "20db6ddaf6cef8519ebdab50fd6c2d236ae511e18f87812e9166b96c1e0dfee4",
+  "videoSha256": "8e06b9ac757d8acf6c4fba2622b7f547d5ec083911ddc82c85b1f146398fbfcd",
+  "preview": {
+    "width": 720,
+    "height": 405,
+    "frames": 214
+  }
+}

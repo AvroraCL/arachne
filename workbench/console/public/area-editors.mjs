@@ -372,9 +372,12 @@ export function registerAreaEditors(registry,bridge){
       return inModeling()&&doc?.source.format==='glb'&&!doc.source.preservedSurface&&view.dataset.state==='ready'&&
         !modelState?.dragging&&(mode==='object'||Number.isInteger(modelState?.activeId)&&modelState.activeId>=0);
     }
-    async function addPrimitive(shape){
+    async function addPrimitive(shape,expectedObjectOrigin){
       await weld.finish();
       const origin=project.origin(),position=project.document.paint.sceneCursor??[0,0,0];
+      if(expectedObjectOrigin&&(mode!=='object'||!canAddPrimitive()||bridge.busy()||!origin||
+        origin.id!==expectedObjectOrigin.id||origin.revision!==expectedObjectOrigin.revision))
+        throw Error('添加网格的工作台上下文已变化');
       const node=mode==='edit'?modelState.activeId:null;
       return bridge.editMesh(origin,{operation:{type:'addPrimitive',shape,position,node}},doc=>{
         if(project.document?.id!==origin.id)return;
@@ -439,11 +442,20 @@ export function registerAreaEditors(registry,bridge){
       const currentLights=project.document?.paint.renderLighting?.preset==='custom'?(project.document.paint.renderLighting.lights||[]).length:0;
       const canAddLight=!!project.document&&!bridge.busy()&&currentLights<renderLightLimit;
       const bookmarkCount=project.document?.paint.renderBookmarks?.length||0;
+      const objectMode=inModeling()&&mode==='object',menuOrigin=project.origin();
       return [
-        {label:'网格',icon:'object',children:Object.entries(modelTemplates).map(([shape,label])=>({
+        {label:'网格',icon:'object',...objectMode&&{flow:'viewport.add.mesh'},children:Object.entries(modelTemplates).map(([shape,label])=>({
           label,icon:shape==='cube'?'object':shape,
+          ...objectMode&&{flow:'viewport.add.mesh.'+shape},
           enabled:canAddPrimitive()&&!bridge.busy(),
-          run:()=>addPrimitive(shape)
+          run:()=>{
+            // A menu opened in object mode must never add to an edited mesh
+            // after a mode/project/revision switch or after it becomes busy.
+            const origin=project.origin();
+            if(objectMode&&(mode!=='object'||!canAddPrimitive()||bridge.busy()||!origin||
+              origin.id!==menuOrigin?.id||origin.revision!==menuOrigin?.revision))throw Error('添加网格的工作台上下文已变化');
+            return addPrimitive(shape,objectMode?menuOrigin:null);
+          }
         }))},
         {label:'曲线放样…',icon:'loft',enabled:canAddPrimitive()&&!bridge.busy()&&mode==='object',
           run:()=>openMesh({type:'loft',position:project.document.paint.sceneCursor??[0,0,0]})},
@@ -468,6 +480,7 @@ export function registerAreaEditors(registry,bridge){
     };
     const addButton=commandHeading('添加',addMenu,addItems);
     addButton.title='添加网格、灯光与摄像机 · Shift A';addButton.setAttribute('aria-keyshortcuts','Shift+A');
+    addButton.dataset.flow='viewport.add';
     function openAdd(at){
       if(!inModeling()||addButton.disabled||bridge.busy())return false;
       const anchor=addButton.getBoundingClientRect();
@@ -1383,6 +1396,7 @@ export function registerAreaEditors(registry,bridge){
     const tools=sidebarChoices(modelTools.rail),operations=sidebarChoices(modelTools.options);
     const makeMeshSidebar=state=>createModelViewportSidebar({stage,areaId:ctx.areaId,project,bridge,viewport,state,onChange,error:ctx.error,
       read:()=>({modeling:inModeling(),edit:mode==='edit',locked:view.dataset.state!=='ready'||bridge.busy()||!!modelState?.dragging,
+        flowObject:mode==='object'&&!project.sceneElement&&modelState?.selectedIds?.length===1?modelState.selectedIds[0]:null,
         tool:viewportTool,operation:boxOperation,tools,operations,projection:view.dataset.projection||'perspective',hasSelection:!!modelState?.hasTransformTarget}),
       readItem:order=>{
         if(mode==='edit'){
@@ -2134,6 +2148,7 @@ export function registerAreaEditors(registry,bridge){
         return {area:ctx.areaId,visible:shown&&!disposed&&!!view.getClientRects().length,ready,mode,...(ready?state:{})};
       },
       viewportRows:()=>modeler.viewportRows(project.document?.paint.objectNames??{}),
+      replayDuplicate:(value,signal,issue)=>objectActions.replayDuplicate(value,signal,issue),
       checkViewport(action){
         if(!canDragView()||bridge.busy()||navigating||marquee.isArmed()||placement||picking)
           throw Error('视口正在操作，请完成当前编辑后重试');

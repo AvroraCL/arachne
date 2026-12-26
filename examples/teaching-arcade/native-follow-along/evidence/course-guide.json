@@ -1,0 +1,759 @@
+{
+  "title": "MINT-84 · 纯工作台跟练版",
+  "steps": [
+    {
+      "action": 1,
+      "title": "机身加宽",
+      "seconds": 2.1,
+      "keys": [
+        "S",
+        "X",
+        "1.16",
+        "Enter"
+      ],
+      "source": "LowerShell",
+      "result": "LowerShell",
+      "end": 4.2,
+      "duplicate": false,
+      "selection": 0,
+      "before": 0,
+      "after": 1,
+      "assetSha256": "f5bcc262472276f5fc1cb39d4addf83d8fedc553f5128332324d543bab75748e"
+    },
+    {
+      "action": 2,
+      "title": "机身拉高",
+      "seconds": 4.2,
+      "keys": [
+        "S",
+        "Z",
+        "1.28",
+        "Enter"
+      ],
+      "source": "LowerShell",
+      "result": "LowerShell",
+      "end": 6.3,
+      "duplicate": false,
+      "selection": null,
+      "before": 1,
+      "after": 2,
+      "assetSha256": "64bbac46c09352c56967eaa354e64803c634360da934819a168f68a6b69c52ea"
+    },
+    {
+      "action": 3,
+      "title": "机身抬高",
+      "seconds": 6.3,
+      "keys": [
+        "G",
+        "Z",
+        "0.15",
+        "Enter"
+      ],
+      "source": "LowerShell",
+      "result": "LowerShell",
+      "end": 8.4,
+      "duplicate": false,
+      "selection": null,
+      "before": 2,
+      "after": 3,
+      "assetSha256": "9e343ad6173d93a384eda121ca2790297f04a1a72c5772ae95619038101e3642"
+    },
+    {
+      "action": 4,
+      "title": "复制机身作为底座",
+      "seconds": 8.4,
+      "keys": [
+        "Shift+D",
+        "Z",
+        "-0.36",
+        "Enter"
+      ],
+      "source": "LowerShell",
+      "result": "LowerShell.001",
+      "end": 10.6,
+      "duplicate": true,
+      "selection": 0,
+      "before": 3,
+      "after": 4,
+      "assetSha256": "495e2465e74428be5ef9dac946020aa3ab37c5b2fd209e1712ebfd9af8a3e2d0"
+    },
+    {
+      "action": 5,
+      "title": "压薄底座",
+      "seconds": 10.6,
+      "keys": [
+        "S",
+        "Z",
+        "0.125",
+        "Enter"
+      ],
+      "source": "LowerShell.001",
+      "result": "LowerShell.001",
+      "end": 12.8,
+      "duplicate": false,
+      "selection": null,
+      "before": 4,
+      "after": 5,
+      "assetSha256": "f65c368b0489e710a306d45f358fd862f382bfa89b4e93ef7873c3c3b1cbbf43"
+    },
+    {
+      "action": 6,
+      "title": "底座加宽",
+      "seconds": 12.8,
+      "keys": [
+        "S",
+        "X",
+        "1.07",
+        "Enter"
+      ],
+      "source": "LowerShell.001",
+      "result": "LowerShell.001",
+      "end": 14.9,
+      "duplicate": false,
+      "selection": null,
+      "before": 5,
+      "after": 6,
+      "assetSha256": "d277f28912e32968d078c5ea3fdb66b08463f230295a2bc9783e44f039ed6238"
+    },
+    {
+      "action": 7,
+      "title": "底座加深",
+      "seconds": 14.9,
+      "keys": [
+        "S",
+        "Y",
+        "1.12",
+        "Enter"
+      ],
+      "source": "LowerShell.001",
+      "result": "LowerShell.001",
+      "end": 17,
+      "duplicate": false,
+      "selection": null,
+      "before": 6,
+      "after": 7,
+      "assetSha256": "2c55275e3362cf725f8f74154ae328afeb8d141d462aff802d1bd9191cd4f20e"
+    },
+    {
+      "action": 8,
+      "title": "复制机身形成上部",
+      "seconds": 17,
+      "keys": [
+        "Shift+D",
+        "Z",
+        "0.6",
+        "Enter"
+      ],
+      "source": "LowerShell",
+      "result": "LowerShell.002",
+      "end": 19.2,
+      "duplicate": true,
+      "selection": 0,
+      "before": 7,
+      "after": 8,
+      "assetSha256": "03ebe0c2c8d416d8e20ea9a21bbea85bf6797f1c9a4be77e03a297e4b09b5ddb"
+    },
+    {
+      "action": 9,
+      "title": "上部减薄",
+      "seconds": 19.2,
+      "keys": [
+        "S",
+        "Y",
+        "0.6",
+        "Enter"
+      ],
+      "source": "LowerShell.002",
+      "result": "LowerShell.002",
+      "end": 21.3,
+      "duplicate": false,
+      "selection": null,
+      "before": 8,
+      "after": 9,
+      "assetSha256": "5a5c6f073d0619994597ea586930d92d64415f41c3b97561576e3ac38fd4f3f2"
+    },
+    {
+      "action": 10,
+      "title": "上部调整高度",
+      "seconds": 21.3,
+      "keys": [
+        "S",
+        "Z",
+        "0.96875",
+        "Enter"
+      ],
+      "source": "LowerShell.002",
+      "result": "LowerShell.002",
+      "end": 23.6,
+      "duplicate": false,
+      "selection": null,
+      "before": 9,
+      "after": 10,
+      "assetSha256": "808d97124c8ebdf62be09588072c952264028b3230ea50a4f6d306ca535f0ef4"
+    },
+    {
+      "action": 11,
+      "title": "上部后移",
+      "seconds": 23.6,
+      "keys": [
+        "G",
+        "Y",
+        "0.1",
+        "Enter"
+      ],
+      "source": "LowerShell.002",
+      "result": "LowerShell.002",
+      "end": 25.7,
+      "duplicate": false,
+      "selection": null,
+      "before": 10,
+      "after": 11,
+      "assetSha256": "2c125f11343d7e9eabad08b027c15a4dc22cbef2a0a93c6441c9ca2827ceeda6"
+    },
+    {
+      "action": 12,
+      "title": "上部倾斜",
+      "seconds": 25.7,
+      "keys": [
+        "R",
+        "X",
+        "-9",
+        "Enter"
+      ],
+      "source": "LowerShell.002",
+      "result": "LowerShell.002",
+      "end": 27.8,
+      "duplicate": false,
+      "selection": null,
+      "before": 11,
+      "after": 12,
+      "assetSha256": "2960b1593943ec86aec83b59c8e4184a898816a6c9d72e385cb7a894908f23ad"
+    },
+    {
+      "action": 13,
+      "title": "复制机身作为操作台",
+      "seconds": 27.8,
+      "keys": [
+        "Shift+D",
+        "Z",
+        "0.36",
+        "Enter"
+      ],
+      "source": "LowerShell",
+      "result": "LowerShell.003",
+      "end": 30,
+      "duplicate": true,
+      "selection": 0,
+      "before": 12,
+      "after": 13,
+      "assetSha256": "5386c340f18c8664ccf2ad53baf8a77144daef562680c779bd596d9d666b5f36"
+    },
+    {
+      "action": 14,
+      "title": "操作台压薄",
+      "seconds": 30,
+      "keys": [
+        "S",
+        "Z",
+        "0.1171875",
+        "Enter"
+      ],
+      "source": "LowerShell.003",
+      "result": "LowerShell.003",
+      "end": 32.4,
+      "duplicate": false,
+      "selection": null,
+      "before": 13,
+      "after": 14,
+      "assetSha256": "527974d61eed8e4a4a2778d656df2606e0dc5bde2f5ee35c2da962bf7e03d14c"
+    },
+    {
+      "action": 15,
+      "title": "操作台宽度",
+      "seconds": 32.4,
+      "keys": [
+        "S",
+        "X",
+        "1.0862",
+        "Enter"
+      ],
+      "source": "LowerShell.003",
+      "result": "LowerShell.003",
+      "end": 34.6,
+      "duplicate": false,
+      "selection": null,
+      "before": 14,
+      "after": 15,
+      "assetSha256": "ce17264685c7ffb011863076a55cd11c070ad8347b112d761a0aa85b172807df"
+    },
+    {
+      "action": 16,
+      "title": "操作台深度",
+      "seconds": 34.6,
+      "keys": [
+        "S",
+        "Y",
+        "0.8",
+        "Enter"
+      ],
+      "source": "LowerShell.003",
+      "result": "LowerShell.003",
+      "end": 36.7,
+      "duplicate": false,
+      "selection": null,
+      "before": 15,
+      "after": 16,
+      "assetSha256": "62ea000f52a6f84236465ade6e9add4c2efea0a21229236ef8c44c7620113913"
+    },
+    {
+      "action": 17,
+      "title": "操作台前移",
+      "seconds": 36.7,
+      "keys": [
+        "G",
+        "Y",
+        "-0.22",
+        "Enter"
+      ],
+      "source": "LowerShell.003",
+      "result": "LowerShell.003",
+      "end": 38.9,
+      "duplicate": false,
+      "selection": null,
+      "before": 16,
+      "after": 17,
+      "assetSha256": "770705131152dcfd4bc6ef2a00642ce1bbb90a22201f01d34ad5ae558a267272"
+    },
+    {
+      "action": 18,
+      "title": "操作台倾斜",
+      "seconds": 38.9,
+      "keys": [
+        "R",
+        "X",
+        "12",
+        "Enter"
+      ],
+      "source": "LowerShell.003",
+      "result": "LowerShell.003",
+      "end": 41,
+      "duplicate": false,
+      "selection": null,
+      "before": 17,
+      "after": 18,
+      "assetSha256": "f7653fb3e4543e39a75fe9d1cc2c96ea5110845598bfd401fe201615837233d4"
+    },
+    {
+      "action": 19,
+      "title": "复制顶部灯箱",
+      "seconds": 41,
+      "keys": [
+        "Shift+D",
+        "Z",
+        "0.99",
+        "Enter"
+      ],
+      "source": "LowerShell",
+      "result": "LowerShell.004",
+      "end": 43.2,
+      "duplicate": true,
+      "selection": 0,
+      "before": 18,
+      "after": 19,
+      "assetSha256": "fef3109f7fa954e5cd737395ec247eebbc28e1e303f130ffc03fbda2423d56ae"
+    },
+    {
+      "action": 20,
+      "title": "灯箱压薄",
+      "seconds": 43.2,
+      "keys": [
+        "S",
+        "Z",
+        "0.234375",
+        "Enter"
+      ],
+      "source": "LowerShell.004",
+      "result": "LowerShell.004",
+      "end": 45.5,
+      "duplicate": false,
+      "selection": null,
+      "before": 19,
+      "after": 20,
+      "assetSha256": "180dc95827501caef8fec508020f083a1908f2a0c6d3e60e8f96e8261c8b360f"
+    },
+    {
+      "action": 21,
+      "title": "灯箱缩深",
+      "seconds": 45.5,
+      "keys": [
+        "S",
+        "Y",
+        "0.72",
+        "Enter"
+      ],
+      "source": "LowerShell.004",
+      "result": "LowerShell.004",
+      "end": 47.6,
+      "duplicate": false,
+      "selection": null,
+      "before": 20,
+      "after": 21,
+      "assetSha256": "f7b0f775008b11e8eb858f1c42b57139103acf6fc60e087559a9d237963889bb"
+    },
+    {
+      "action": 22,
+      "title": "灯箱略宽",
+      "seconds": 47.6,
+      "keys": [
+        "S",
+        "X",
+        "1.08",
+        "Enter"
+      ],
+      "source": "LowerShell.004",
+      "result": "LowerShell.004",
+      "end": 49.7,
+      "duplicate": false,
+      "selection": null,
+      "before": 21,
+      "after": 22,
+      "assetSha256": "836cb45324950c2496c134ac5322d23b10bff49e140e3da73b95d722fb29d9dc"
+    },
+    {
+      "action": 23,
+      "title": "灯箱后移",
+      "seconds": 49.7,
+      "keys": [
+        "G",
+        "Y",
+        "0.1",
+        "Enter"
+      ],
+      "source": "LowerShell.004",
+      "result": "LowerShell.004",
+      "end": 51.8,
+      "duplicate": false,
+      "selection": null,
+      "before": 22,
+      "after": 23,
+      "assetSha256": "bc509441f74d5dc199c292795a4d3b427c37038cc2ebbbf45858e6b6785f5a6d"
+    },
+    {
+      "action": 24,
+      "title": "灯箱倾斜",
+      "seconds": 51.8,
+      "keys": [
+        "R",
+        "X",
+        "-9",
+        "Enter"
+      ],
+      "source": "LowerShell.004",
+      "result": "LowerShell.004",
+      "end": 53.9,
+      "duplicate": false,
+      "selection": null,
+      "before": 23,
+      "after": 24,
+      "assetSha256": "2c9059e4d22530d8ab42f9104513c98ac73bec38e5c20424b52b3ec4f81eb3bf"
+    },
+    {
+      "action": 25,
+      "title": "复制屏幕面板",
+      "seconds": 53.9,
+      "keys": [
+        "Shift+D",
+        "Z",
+        "0.63",
+        "Enter"
+      ],
+      "source": "LowerShell",
+      "result": "LowerShell.005",
+      "end": 56.1,
+      "duplicate": true,
+      "selection": 0,
+      "before": 24,
+      "after": 25,
+      "assetSha256": "4606b4b0b4070d32d16d170d4b0472bdd9b9d92bf85c38fe4ba86583f8a08482"
+    },
+    {
+      "action": 26,
+      "title": "屏幕宽度",
+      "seconds": 56.1,
+      "keys": [
+        "S",
+        "X",
+        "0.7931",
+        "Enter"
+      ],
+      "source": "LowerShell.005",
+      "result": "LowerShell.005",
+      "end": 58.3,
+      "duplicate": false,
+      "selection": null,
+      "before": 25,
+      "after": 26,
+      "assetSha256": "94ed656166e1f9710a5d365c54082e7ac7b6cace92bd551ab14dfd485bc232d4"
+    },
+    {
+      "action": 27,
+      "title": "屏幕高度",
+      "seconds": 58.3,
+      "keys": [
+        "S",
+        "Z",
+        "0.74375",
+        "Enter"
+      ],
+      "source": "LowerShell.005",
+      "result": "LowerShell.005",
+      "end": 60.6,
+      "duplicate": false,
+      "selection": null,
+      "before": 26,
+      "after": 27,
+      "assetSha256": "7ca81c6113c7120130323b510bd62e3afef7177fa71e184cdefb0f8718688a26"
+    },
+    {
+      "action": 28,
+      "title": "屏幕压薄",
+      "seconds": 60.6,
+      "keys": [
+        "S",
+        "Y",
+        "0.05",
+        "Enter"
+      ],
+      "source": "LowerShell.005",
+      "result": "LowerShell.005",
+      "end": 62.7,
+      "duplicate": false,
+      "selection": null,
+      "before": 27,
+      "after": 28,
+      "assetSha256": "7ad6c633a7900ccc01ee658c360e3f05972f48ef551f65e94c9b5b43da06f516"
+    },
+    {
+      "action": 29,
+      "title": "屏幕前移",
+      "seconds": 62.7,
+      "keys": [
+        "G",
+        "Y",
+        "-0.085",
+        "Enter"
+      ],
+      "source": "LowerShell.005",
+      "result": "LowerShell.005",
+      "end": 64.9,
+      "duplicate": false,
+      "selection": null,
+      "before": 28,
+      "after": 29,
+      "assetSha256": "b78335f870e5e5b4b3db6e09aff6bb5ba39027942d861f38af569da2ab8843f6"
+    },
+    {
+      "action": 30,
+      "title": "屏幕倾斜",
+      "seconds": 64.9,
+      "keys": [
+        "R",
+        "X",
+        "-9",
+        "Enter"
+      ],
+      "source": "LowerShell.005",
+      "result": "LowerShell.005",
+      "end": 67,
+      "duplicate": false,
+      "selection": null,
+      "before": 29,
+      "after": 30,
+      "assetSha256": "c92c4477d9217d32e35343ea5c5e9187b84cb50ee8bd334afd42929ecc3b15f0"
+    },
+    {
+      "action": 31,
+      "title": "创建第一枚方形按键",
+      "seconds": 67,
+      "keys": [
+        "Shift+D",
+        "Z",
+        "0.405",
+        "Enter"
+      ],
+      "source": "LowerShell",
+      "result": "LowerShell.006",
+      "end": 69.2,
+      "duplicate": true,
+      "selection": 0,
+      "before": 30,
+      "after": 31,
+      "assetSha256": "4faa30068587792893857f7d808e20c520381db0b730237fe887f67c6a96629e"
+    },
+    {
+      "action": 32,
+      "title": "按键缩宽",
+      "seconds": 69.2,
+      "keys": [
+        "S",
+        "X",
+        "0.112",
+        "Enter"
+      ],
+      "source": "LowerShell.006",
+      "result": "LowerShell.006",
+      "end": 71.4,
+      "duplicate": false,
+      "selection": null,
+      "before": 31,
+      "after": 32,
+      "assetSha256": "dc37a24e8e8fae08a3f8ecbb511e513d9060eda6a15c69e7b9ae26be5d938877"
+    },
+    {
+      "action": 33,
+      "title": "按键缩深",
+      "seconds": 71.4,
+      "keys": [
+        "S",
+        "Y",
+        "0.13",
+        "Enter"
+      ],
+      "source": "LowerShell.006",
+      "result": "LowerShell.006",
+      "end": 73.5,
+      "duplicate": false,
+      "selection": null,
+      "before": 32,
+      "after": 33,
+      "assetSha256": "b27ed2d12854802876732624b656bdfd337d712e5cdc865a8a6bf0a7a1df495c"
+    },
+    {
+      "action": 34,
+      "title": "按键压薄",
+      "seconds": 73.5,
+      "keys": [
+        "S",
+        "Z",
+        "0.0359375",
+        "Enter"
+      ],
+      "source": "LowerShell.006",
+      "result": "LowerShell.006",
+      "end": 75.9,
+      "duplicate": false,
+      "selection": null,
+      "before": 33,
+      "after": 34,
+      "assetSha256": "ec17a238bcd692e37841ed43ed043a83f0df5e4fae5dfee7320a03189bbda42f"
+    },
+    {
+      "action": 35,
+      "title": "按键右移",
+      "seconds": 75.9,
+      "keys": [
+        "G",
+        "X",
+        "0.012",
+        "Enter"
+      ],
+      "source": "LowerShell.006",
+      "result": "LowerShell.006",
+      "end": 78.1,
+      "duplicate": false,
+      "selection": null,
+      "before": 34,
+      "after": 35,
+      "assetSha256": "c56c958e40bebd64d67efdebcbd2683cce3cb4921c37f01dd934bea85e106d01"
+    },
+    {
+      "action": 36,
+      "title": "按键前移",
+      "seconds": 78.1,
+      "keys": [
+        "G",
+        "Y",
+        "-0.245",
+        "Enter"
+      ],
+      "source": "LowerShell.006",
+      "result": "LowerShell.006",
+      "end": 80.3,
+      "duplicate": false,
+      "selection": null,
+      "before": 35,
+      "after": 36,
+      "assetSha256": "56a9f65e8cc2e7f5a4f72c23e52dea5313b3c728479856b455a00e81716c7b00"
+    },
+    {
+      "action": 37,
+      "title": "贴合操作台",
+      "seconds": 80.3,
+      "keys": [
+        "R",
+        "X",
+        "12",
+        "Enter"
+      ],
+      "source": "LowerShell.006",
+      "result": "LowerShell.006",
+      "end": 82.4,
+      "duplicate": false,
+      "selection": null,
+      "before": 36,
+      "after": 37,
+      "assetSha256": "54cc145d0a8f7a5efe0db9508f07927db659b78182b21c03193fa7456085a097"
+    },
+    {
+      "action": 38,
+      "title": "复制第二枚按键",
+      "seconds": 82.4,
+      "keys": [
+        "Shift+D",
+        "X",
+        "0.093",
+        "Enter"
+      ],
+      "source": "LowerShell.006",
+      "result": "LowerShell.007",
+      "end": 84.6,
+      "duplicate": true,
+      "selection": null,
+      "before": 37,
+      "after": 38,
+      "assetSha256": "146da188cca22a8e64e4438b11632d9d715fb16fafb63abb388bb9093a0cf472"
+    },
+    {
+      "action": 39,
+      "title": "复制第三枚按键",
+      "seconds": 84.6,
+      "keys": [
+        "Shift+D",
+        "X",
+        "0.093",
+        "Enter"
+      ],
+      "source": "LowerShell.007",
+      "result": "LowerShell.008",
+      "end": 86.8,
+      "duplicate": true,
+      "selection": null,
+      "before": 38,
+      "after": 39,
+      "assetSha256": "386a4bc17f61385b5639f5c1f1835df9fa7c6cea042011323a8c4696ebaf57a3"
+    }
+  ],
+  "duration": 89.1,
+  "geometryProof": {
+    "verifiedTransforms": 31,
+    "verifiedDuplicates": 8,
+    "vertexErrorMaxM": 5.780170467798626e-16,
+    "recordedWrites": 39,
+    "interpolation": "none: actual path samples selected, not interpolated"
+  },
+  "recordedSha256": "6dcc04db7d80adf8c6ea067a3e313d1e40547ade8fa0a4388f4c392b2aa5bbc7",
+  "seedModelSha256": "0d8c88e0eaa248d41ca2ca0cef400f2d6823d2f628ff5ef7cb1d2e6eeed30443",
+  "seedArchiveSha256": "3ad043f0615332cc9c0f30e017aad015a26f69d4e2e1a556911430e4610bb528",
+  "finalArchiveSha256": "7baffa01782ffed45b2b9b2a9e1c01b24da87a0470a657f380819cb7e37d30a2",
+  "finalModelSha256": "386a4bc17f61385b5639f5c1f1835df9fa7c6cea042011323a8c4696ebaf57a3"
+}

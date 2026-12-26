@@ -8,6 +8,31 @@ export function listenGestures(callback,signal){
   signal.addEventListener('abort',()=>{if(recordedGesture===callback)recordedGesture=null;},{once:true});
 }
 
+// A confirmed modal can still be awaiting the authoritative native response
+// while stop arrives. Keep successful discrete actions within their own session.
+const pendingRecordings=new Map();
+export function trackRecordedAction(task){
+  const owner=recordedGesture;if(!owner)return;
+  let tasks=pendingRecordings.get(owner);
+  if(!tasks){tasks=new Set();pendingRecordings.set(owner,tasks);}
+  tasks.add(task);
+  const done=()=>{tasks.delete(task);if(!tasks.size)pendingRecordings.delete(owner);};
+  void task.then(done,done);
+}
+export async function settleRecordedActions(signal){
+  const owner=recordedGesture;
+  // The callback identity prevents late responses from leaking to a new session.
+  for(;;){
+    signal.throwIfAborted();
+    const tasks=pendingRecordings.get(owner);if(!tasks?.size)return;
+    let abort;
+    try{
+      await Promise.race([Promise.allSettled([...tasks]),new Promise((_,reject)=>{
+        abort=()=>reject(signal.reason);signal.addEventListener('abort',abort,{once:true});
+      })]);
+    }finally{signal.removeEventListener('abort',abort);}
+  }
+}
 const bindings=new WeakMap();
 export function bindGesture(face,id,run){
   face.dataset.flow=id;
