@@ -591,7 +591,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
   }))});
   // Without authored groups, the viewport identifies vertices by accessor row.
   // Follow the same rule for a weld on untouched geometry, including exact duplicates.
-  function part(node,i){
+  function part(node,i,frameOnly=false){
     const k=node+':'+i;
     if(!changed.has(k)){
       const first=steps.find(op=>{
@@ -604,8 +604,15 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
       });
       const assembly=assemblyTypes.has(first?.type);
       changed.set(k,{node,i,mesh:loadPart(file,node,i,(assembly&&!first.geometricEdges&&first.type!=='subdivideEdges')||['weld','deleteElements','vertexPatch','replaceTriangles'].includes(first?.type),assembly||first?.type==='deleteElements'||steps.some(s=>s.type==='addPrimitive'&&!s.editObject&&s.node===node))});
+      if(frameOnly){
+        const position=doc.meshes[doc.nodes[node].mesh].primitives[i].attributes.POSITION;
+        changed.get(k).mesh.framePosition=node+':'+position;
+      }
     }
-    return changed.get(k).mesh;
+    const mesh=changed.get(k).mesh;
+    // Only frame edits guarantee the original cross-slot vertex IDs.
+    if(!frameOnly&&mesh?.framePosition!=null)delete mesh.framePosition;
+    return mesh;
   }
   const primitiveCount=node=>Math.max(doc.meshes[doc.nodes[node].mesh].primitives.length,
     ...[...changed.values()].filter(p=>p.node===node).map(p=>p.i+1));
