@@ -793,6 +793,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     if(!material.isMeshStandardMaterial||doc.source.format!=='glb')return null;
     const textureName=texture=>texture&&(texture.name||'内嵌贴图');
     return {name,users:materialUsers.get(name),color:'#'+base.color.getHexString(),metallic:base.metalness,roughness:base.roughness,transmission:base.transmission,
+      ...(base.alpha!==undefined?{alpha:base.alpha}:{}),
       maps:{color:textureName(base.map),metallic:textureName(base.metalnessMap),roughness:textureName(base.roughnessMap),
         normal:textureName(base.normalMap),height:textureName(base.bumpMap),emission:textureName(base.emissiveMap),
         alpha:textureName(base.alphaMap),ao:textureName(base.aoMap),transmission:textureName(material.transmissionMap)}};
@@ -1447,6 +1448,9 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       shaderInputs=importedMaterialInputs(gltf.parser.json);
       meshNamesByNode=nodes.map(node=>node.mesh==null?undefined:meshes[node.mesh].name||('网格 '+(node.mesh+1)));
       const contactBounds=touchingPaintBounds(model,next.targetMaterial);
+      // Keep authored alpha even for MASK with a zero cutoff. The runtime
+      // material alone cannot distinguish this case from an opaque material.
+      const alphaMaterials=new Set((gltf.parser.json.materials||[]).filter(m=>m.alphaMode==='BLEND'||m.alphaMode==='MASK').map(m=>m.name));
       const transmissionMaterials=new Set((gltf.parser.json.materials||[]).filter(m=>m.extensions?.KHR_materials_transmission).map(m=>m.name));
       model.traverse(object => {
         const mapping=gltf.parser.associations.get(object);
@@ -1482,6 +1486,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
           if (!materials.has(name)) materials.set(name, new Set());
           materials.get(name).add(material);
           materialState.set(material, {normalMap:material.normalMap,normalScale:material.normalScale?.clone(),bumpMap:material.bumpMap,bumpScale:material.bumpScale,emissiveMap:material.emissiveMap,emissive:material.emissive?.clone(),emissiveIntensity:material.emissiveIntensity,alphaMap:material.alphaMap,aoMap:material.aoMap,aoMapIntensity:material.aoMapIntensity,metalnessMap:material.metalnessMap,roughnessMap:material.roughnessMap,metalness:material.metalness,roughness:material.roughness,map: material.map, color: material.color.clone(), opacity: material.opacity, transparent: material.transparent, depthWrite: material.depthWrite,vertexColors:material.vertexColors});
+          if(alphaMaterials.has(name)&&material.opacity<1)materialState.get(material).alpha=material.opacity;
           if(material.isMeshPhysicalMaterial&&transmissionMaterials.has(name))materialState.get(material).transmission=material.transmission;
           for (const image of Object.values(material)) if (image?.isTexture) image.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
         }

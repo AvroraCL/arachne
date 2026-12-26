@@ -69,6 +69,8 @@ struct Attributes {
 #[derive(Deserialize)]
 struct Material {
     name: Option<String>,
+    #[serde(rename = "alphaMode")]
+    alpha_mode: Option<String>,
     #[serde(rename = "normalTexture")]
     normal_texture: Option<IgnoredAny>,
     #[serde(rename = "occlusionTexture")]
@@ -236,12 +238,17 @@ pub(super) fn inspect<'a>(
             return None;
         }
         let pbr = &material.pbr;
+        let factor = pbr.base_color_factor.unwrap_or([1.0; 4]);
+        let mut base = json!({
+            "color": color(factor),
+            "roughness": pbr.roughness_factor.unwrap_or(1.0),
+            "metallic": pbr.metallic_factor.unwrap_or(1.0),
+        });
+        if factor[3] < 1.0 && matches!(material.alpha_mode.as_deref(), Some("BLEND" | "MASK")) {
+            base["alpha"] = json!(factor[3].max(0.0));
+        }
         Some((name.clone(), json!({
-            "base": {
-                "color": color(pbr.base_color_factor.unwrap_or([1.0; 4])),
-                "roughness": pbr.roughness_factor.unwrap_or(1.0),
-                "metallic": pbr.metallic_factor.unwrap_or(1.0),
-            },
+            "base": base,
             "textured": pbr.base_color_texture.is_some() || pbr.metallic_roughness_texture.is_some()
                 || material.normal_texture.is_some() || material.occlusion_texture.is_some()
                 || material.emissive_texture.is_some(),
@@ -255,4 +262,18 @@ pub(super) fn inspect<'a>(
         materials,
         transmission_materials,
     })
+}
+
+#[test]
+fn slot_alpha_respects_the_imported_blend_mode() {
+    for mode in ["BLEND", "MASK", "OPAQUE"] {
+        let gltf = json!({
+            "materials":[{"name":"Pane","alphaMode":mode,
+                          "pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.25]}}],
+            "meshes":[{"primitives":[{"attributes":{"TEXCOORD_0":0},"material":0}]}]
+        });
+        let scene = inspect(&serde_json::to_vec(&gltf).unwrap(), b"{}", "").unwrap();
+        let alpha = scene.texture_slots["Pane"]["base"]["alpha"].as_f64();
+        assert_eq!(alpha, (mode != "OPAQUE").then_some(0.25));
+    }
 }

@@ -110,6 +110,17 @@ test('imported slots keep original factors and connect only maps extracted by th
   }
 });
 
+test('a first shader edit on transparent GLB slots keeps the base alpha without a color texture',()=>{
+  for(const shaderInputs of [[],['roughness','metallic']]){
+    const source={color:'#868686',metallic:0,roughness:.65,alpha:.25,shaderInputs};
+    const graph=importedMaterialGraph(source);
+    const surface=graph.nodes.find(node=>node.type==='principled');
+    assert.equal(surface.params.alpha,.25);
+    surface.params.coat=.3;
+    assert.equal(compileMaterialGraph(graph).nodes.find(node=>node.type==='principled').params.alpha,.25);
+  }
+});
+
 test('imported maps bind by slot, respect color space and shade before paint',()=>{
   const maps={color:'a'.repeat(64),roughness:'b'.repeat(64),normal:'c'.repeat(64)};
   const assets=Object.fromEntries(Object.values(maps).map(id=>[id,{width:16,height:16}]));
