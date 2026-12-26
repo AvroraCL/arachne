@@ -530,10 +530,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     if(hit)place(projectorAt(hit),hit);
     event.preventDefault();event.stopImmediatePropagation();
   }
-  function move(event){
-    if(tipGesture?.pointer===event.pointerId){moveTipGesture(event);return;}
-    const g=gesture;
-    if(g?.pointer!==event.pointerId||g.isDrawing&&isHandHeld())return;
+  function strokePosition(g,event){
     let x=event.clientX,y=event.clientY;
     if(g.axisStart){
       const [originX,originY]=g.axisStart,deltaX=x-originX,deltaY=y-originY;
@@ -541,6 +538,13 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
       if(g.axis!=='x')x=originX;
       if(g.axis!=='y')y=originY;
     }
+    return [x,y];
+  }
+  function move(event){
+    if(tipGesture?.pointer===event.pointerId){moveTipGesture(event);return;}
+    const g=gesture;
+    if(g?.pointer!==event.pointerId||g.isDrawing&&isHandHeld())return;
+    let [x,y]=strokePosition(g,event);
     if(g.stroke&&!g.isDrawing&&studio.stabilizer){
       x+=(g.x-x)*studio.stabilizer/100;y+=(g.y-y)*studio.stabilizer/100;
     }
@@ -608,9 +612,11 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     render();
     if(event.type==='pointerup'){
       if(g.stroke?.stamps.length){
-        if(g.isDrawing&&g.smoothing&&!g.anchor&&!g.lifted){
+        // Pointer-up can be ahead of the last move even without smoothing.
+        // Keep contact pressure, since the release event reports zero.
+        if(g.isDrawing&&!g.anchor&&!g.lifted&&!isHandHeld()){
           const last=g.stroke.stamps.at(-1);
-          const x=g.axis==='y'?g.axisStart[0]:event.clientX,y=g.axis==='x'?g.axisStart[1]:event.clientY;
+          const [x,y]=strokePosition(g,event);
           drawingSamples(g,[],x,y,g.pressure===null?null:last[2]??g.pressure,true);
         }
         if(g.anchorKey){

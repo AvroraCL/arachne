@@ -110,14 +110,17 @@ try{
     await cdp.send('Input.dispatchMouseEvent',{...base,type:'mousePressed',buttons:1,clickCount:1,force:.25});
     await cdp.send('Input.dispatchMouseEvent',{...base,type:'mouseReleased',buttons:0,clickCount:1,force:0});
   }
-  const strokeStart=await point(.34,.35),strokeEnd=await point(.34,.435);
+  const strokeStart=await point(.34,.35),strokeMid=await point(.34,.39),strokeEnd=await point(.34,.435);
   const penBase={pointerType:'pen',button:'left'};
   await cdp.send('Input.dispatchMouseEvent',{...penBase,x:strokeStart[0],y:strokeStart[1],type:'mousePressed',buttons:1,clickCount:1,force:.1});
-  await cdp.send('Input.dispatchMouseEvent',{...penBase,x:strokeEnd[0],y:strokeEnd[1],type:'mouseMoved',buttons:1,force:.1});
+  await cdp.send('Input.dispatchMouseEvent',{...penBase,x:strokeMid[0],y:strokeMid[1],type:'mouseMoved',buttons:1,force:.1});
   await cdp.send('Input.dispatchMouseEvent',{...penBase,x:strokeEnd[0],y:strokeEnd[1],type:'mouseReleased',buttons:0,clickCount:1,force:0});
   await saved('只用压感控制大小');
   assert.equal(layer().strokes[0].pressureMode,'size');
   assert.equal(layer().strokes[0].stamps[0][2],.1);
+  const [endU,endV,endPressure]=layer().strokes[0].stamps.at(-1);
+  assert.ok(Math.hypot(endU-.34,endV-.435)<.002);
+  assert.equal(endPressure,.1);
   await popup.click();
   await tips.getByRole('checkbox',{name:'压感大小',exact:true}).uncheck();
   await tips.getByRole('checkbox',{name:'压感不透明度',exact:true}).check();
