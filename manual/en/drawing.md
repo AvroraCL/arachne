@@ -54,6 +54,10 @@ Right-click an existing mask and choose 替换蒙版底图 (Replace mask source)
 
 **Move a mask between layers.** Drag its thumbnail onto another layer on the same board. Hold Alt (Option on Mac) to copy it. You can also right-click to choose 复制蒙版 (Copy mask), then right-click the destination and choose 粘贴蒙版 (Paste mask). Copy again if the source mask changes. Locked layers can only serve as copy sources. Overwriting an existing mask requires confirmation and can be undone.
 
+**Apply a mask.** Right-click an enabled mask and choose 应用图层蒙版 (Apply layer mask) to write coverage into transparency and remove the separate mask. Layer styles, blending and clipping remain editable. 应用到副本 (Apply to copy) hides the editable original so the copies do not overlap. Either change is one undo step.
+
+Unlock the layer and its transparency first. For text, shapes, gradients, linked content or artwork extending outside the editing grid, use a copy to retain the source. Pixel layers remain paintable. On boards exceeding 4096 pixels on either side, pixel layers can only be applied to a copy, placed as a high-resolution image. Use 盖印可见图层 (Stamp visible) for groups, adjustments and single-channel layers.
+
 For command-line export, replace `ID`, `BOARD` and `LAYER` with the project, board and layer IDs.
 
 ```sh

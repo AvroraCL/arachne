@@ -124,8 +124,8 @@ async function combineImageLayers(project,origin,action,ids){
   const layers=currentDocument(project)?.layers;
   if(!layers)throw Error('请先打开图像文档');
   const stamp=action==='stampVisible',layerIds=stamp?[]:ids;
-  const selected=action==='rasterize'?ids[0]:planImageCombine(layers,action,layerIds).bottom;
-  const newLayerId=stamp?crypto.randomUUID():undefined,layerId=newLayerId||selected;
+  const selected=planImageCombine(layers,action,layerIds,{image:currentDocument(project),sourceAssets:project.document.paint.assets}).bottom;
+  const newLayerId=stamp||action==='applyMaskCopy'?crypto.randomUUID():undefined,layerId=newLayerId||selected;
   await commandAt(project,origin,{action,layerIds,newLayerId});
   const current=project.imageContext;
   if(project.document?.id!==origin.id||current?.documentId!==origin.documentId)return;
@@ -3070,14 +3070,17 @@ export function createImagePanel(type,ctx){
     }))}:null;
     function combine(action,layerIds){
       const stamp=action==='stampVisible',rasterize=action==='rasterize';
+      const mask=action==='applyMask'||action==='applyMaskCopy';
       let reason;
-      try{planImageCombine(layers,action,layerIds);}
+      try{planImageCombine(layers,action,layerIds,{image:currentDocument(project),sourceAssets:project.document.paint.assets});}
       catch(error){reason=rasterize&&!editable?'请先解锁图层':error.message;}
       if(stamp&&layers.length>=imageLayerLimit)reason='请先合并图层，为盖印结果腾出空间';
       return {
-        label:imageCombineLabels[action],icon:rasterize?'brush':'copy',enabled:!reason,
-        shortcut:rasterize?undefined:stamp?menuShortcut('Mod+Alt+Shift+E'):menuShortcut('Mod+E'),
-        title:reason||(stamp?'生成像素层，暂时隐藏原图层。可撤销恢复原来的显隐状态。':undefined),
+        label:imageCombineLabels[action],icon:mask?'mask':rasterize?'brush':'copy',enabled:!reason,
+        shortcut:rasterize||mask?undefined:stamp?menuShortcut('Mod+Alt+Shift+E'):menuShortcut('Mod+E'),
+        title:reason||(action==='applyMask'?'把蒙版写入透明度，保留样式和混合设置':
+          action==='applyMaskCopy'?'生成已应用蒙版的副本，保留并隐藏原图层。仅渲染编辑区内的内容':
+          stamp?'生成像素层，暂时隐藏原图层。可撤销恢复原来的显隐状态。':undefined),
         run:()=>combineImageLayers(project,origin,action,layerIds)
       };
     }
@@ -3148,6 +3151,7 @@ export function createImagePanel(type,ctx){
         {label:'导出蒙版 PNG',icon:'download',title:'按画板尺寸导出灰度图，包括密度和羽化',
           run:()=>exportMaskBitmap(origin,item,maskLife.signal)},
         {label:'反相蒙版',icon:'invert',enabled:editable,run:maskAction('invertMask')},
+        combine('applyMask',[item.id]),combine('applyMaskCopy',[item.id]),
         {label:'删除蒙版',icon:'trash',enabled:editable,run:maskAction('removeMask')}
       ]:[{label:ctx.imageSelection?.(origin)?'用蒙版隐藏选区':'用蒙版隐藏全部',icon:'mask',enabled:editable,
         shortcut:menuShortcut('Alt+点击蒙版按钮'),run:()=>selectLayerMask(item,origin,{reveal:false})}]),
