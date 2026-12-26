@@ -495,7 +495,7 @@ export async function evaluateMesh(bytes,request,bakedBytes,session,trace){
     const {steps,bake,frames,bakeFrames}=planStack(previous,request.stack,capacity.steps);
     let base=previous.base;
     if(bake){
-      const prefix=await replayMesh(bytes,{[stackState]:{base,steps:bake,frames:bakeFrames,bake:true}});
+      const prefix=await replayMesh(bytes,{[stackState]:{base,steps:bake,frames:bakeFrames,bake:true,bakingNode:node}});
       if(!steps.length&&!frames.length)return prefix;
       base=unpack(prefix.bytes);
     }
@@ -691,6 +691,9 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
     });
     return {cells,footprints};
   }
+  // The parent transforms needed by a local bake must remain unbaked for
+  // other branches. Only borrow them while evaluating this object's prefix.
+  const borrowed=new Map(),bakingNode=request[stackState]?.bakingNode;
   function applyFrames(at){
     for(const frame of frames.filter(f=>f.at===at))for(const edit of frame.changes){
       if(edit.uv){
@@ -698,6 +701,10 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
         remapEdit(edit,mesh);
         applyUVFrame(mesh,edit.uv,edit.set,edit.from,doc.materials?.[mesh.material]);
       }else if(edit.matrix){
+        if(bakingNode!=null&&edit.node!==bakingNode&&!borrowed.has(edit.node)){
+          borrowed.set(edit.node,doc.nodes[edit.node]);
+          doc.nodes[edit.node]={...doc.nodes[edit.node]};
+        }
         const obj=doc.nodes[edit.node];
         if(!obj||edit.matrix.length!==16||!edit.matrix.every(Number.isFinite))throw Error('物体变换记录无效');
         delete obj.translation;delete obj.rotation;delete obj.scale;obj.matrix=edit.matrix;
@@ -1150,6 +1157,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
   }
   measure?.finish();
   applyFrames(steps.length);
+  for(const [id,original] of borrowed)doc.nodes[id]=original;
   const faceCount=sharedFaces??[...changed.values()].filter(p=>p.node===selection?.node).reduce((n,p)=>n+(p.cachedPart?.faces??p.mesh.faces.size),0);
   const completeNodes=new Map();
   for(const {node} of changed.values())completeNodes.set(node,(completeNodes.get(node)??0)+1);

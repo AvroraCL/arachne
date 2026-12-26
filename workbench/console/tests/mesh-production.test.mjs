@@ -166,3 +166,26 @@ test('a folded single shell can opt into winding repair',async()=>{
   await assert.rejects(run(false),/自交/);
   await run(true);
 });
+
+test('applying a child array borrows the ancestor scale at its step without moving sibling modifiers',async()=>{
+  const {doc,bin}=unpack(solids());
+  doc.nodes.push({name:'Branch',children:[0,1]},{name:'Parent',children:[3]});
+  doc.scenes[0].nodes=[4,2];
+  const first=await edit(writer(doc,bin).finish(),{...arrayOp,node:1,mm:5000});
+  const live=unpack(first.bytes),matrix=new Matrix4().makeScale(-2,1,1).setPosition(3,2,1).toArray();
+  live.doc.nodes[4].matrix=matrix;
+  const changed=await evaluateMesh(first.bytes,{operation:{...arrayOp,node:0}},writer(live.doc,live.bin).finish());
+  const baked=await stack(changed.bytes,'apply',1);
+  const coords=(bytes,node)=>Array.from(read(bytes,node).faces.values(),face=>face.map(c=>c.p.toArray()));
+  for(const node of [0,1])assert.deepEqual(coords(baked,node),coords(changed.bytes,node));
+  assert.deepEqual(unpack(baked).doc.nodes[4].matrix,matrix);
+  const history=modelRecipe(unpack(baked));
+  assert.equal(history.steps.length,1);
+  assert.equal(history.frames[0].at,1);
+  assert.equal(history.base.doc.nodes[4].matrix,undefined);
+  const replay=await edit(baked,{node:1,type:'weightedNormals'});
+  for(const node of [0,1])assert.deepEqual(coords(replay.bytes,node),coords(changed.bytes,node));
+  const last=await evaluateMesh(baked,{stack:{node:1,action:'apply',index:0}});
+  assert.deepEqual(unpack(last.bytes).doc.nodes[4].matrix,matrix);
+  for(const node of [0,1])assert.deepEqual(coords(last.bytes,node),coords(changed.bytes,node));
+});
