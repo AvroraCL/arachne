@@ -382,3 +382,30 @@ pub unsafe extern "C" fn arachne_plan_glb_scene_v1(
 pub unsafe extern "C" fn arachne_release_glb_scene_v1(plan: *mut ScenePlan) {
     drop(unsafe { Box::from_raw(plan) });
 }
+
+#[test]
+fn animated_mesh_requires_matching_skin_and_morph_slots() {
+    let mut doc = serde_json::json!({
+        "scenes":[{"nodes":[0,1]}],"nodes":[{"mesh":0,"skin":0},{}],
+        "skins":[{"joints":[1]}],
+        "meshes":[{"primitives":[{
+            "attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2},
+            "targets":[{"POSITION":3}]
+        }]}],
+        "accessors":[
+            {"componentType":5126,"count":3,"type":"VEC3"},
+            {"componentType":5123,"count":3,"type":"VEC4"},
+            {"componentType":5126,"count":3,"type":"VEC4"},
+            {"componentType":5126,"count":3,"type":"VEC3"}
+        ]
+    });
+    let valid = |d: &serde_json::Value| ScenePlan::parse(&serde_json::to_vec(d).unwrap(), true).is_ok();
+    assert!(valid(&doc));
+    for index in 1..=3 {
+        doc["accessors"][index]["count"] = 2.into();
+        assert!(!valid(&doc));
+        doc["accessors"][index]["count"] = 3.into();
+    }
+    doc["skins"][0]["joints"][0] = 2.into();
+    assert!(!valid(&doc));
+}

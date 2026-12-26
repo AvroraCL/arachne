@@ -31,7 +31,7 @@ test('native output accepts perspective and orthographic cameras',()=>{
 
 test('native output validates dimensions, camera, device and frozen texture inputs',()=>{
   for(const value of [{camera:{...camera,eye:[0,0,0]}},{camera:{...camera,up:[1,2,3]}},{camera:{...camera,eye:[NaN,2,3]}},
-    {width:127},{width:4097},{samples:0},{samples:4097},{bitDepth:12},{device:'metal'},{maxBounces:1.25},
+    {width:127},{width:8193},{samples:0},{samples:4097},{bitDepth:12},{device:'metal'},{maxBounces:1.25},
     {transparent:'true'},{textureJobId:'other-job'},{textureJobId:NaN},{camera:Infinity}]){
     assert.throws(()=>pathTraceOptions(value));
   }

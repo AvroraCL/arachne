@@ -445,12 +445,12 @@ test('approved viewport camera is copied and never selects an old texture job',(
 });
 test('camera size limits agree with render settings and preserve non-size options',()=>{
   const source=updateDeliveryOptions({},{width:2400,height:1800,samples:128,framing:'viewport'});
-  for(const [width,height] of [[128,4096],[4096,128],[1920,1080],[1201,901],[1800,2400]]){
+  for(const [width,height] of [[128,8192],[8192,128],[7680,4320],[1920,1080],[1201,901],[1800,2400]]){
     assert.equal(validCameraSize(width,height),true);
     const next=deliveryEditorValues(updateDeliveryOptions(source,{width,height}));
     assert.deepEqual(next,{...deliveryEditorValues(source),width,height});
   }
-  for(const [width,height] of [[127,720],[960,4097],[NaN,1080],[1920,0],[128.5,256]]){
+  for(const [width,height] of [[127,720],[960,8193],[NaN,1080],[1920,0],[128.5,256]]){
     assert.equal(validCameraSize(width,height),false);
     assert.throws(()=>updateDeliveryOptions(source,{width,height}));
   }
@@ -462,7 +462,7 @@ test('render editor custom values round-trip into the frozen delivery settings',
   assert.deepEqual(captureDeliverySettings(changed,camera),{width:1024,height:800,samples:24,...advancedDefaults,camera});
   const preset=updateDeliveryOptions(changed,{width:1920,height:1080,samples:64});
   assert.equal(preset.size,'1920x1080');assert.equal(preset.quality,'standard');
-  for(const patch of [{width:127},{height:4097},{samples:1.5},{bitDepth:'16'},{framing:'other'}])assert.throws(()=>updateDeliveryOptions(changed,patch));
+  for(const patch of [{width:127},{height:8193},{samples:1.5},{bitDepth:'16'},{framing:'other'}])assert.throws(()=>updateDeliveryOptions(changed,patch));
   assert.equal(normalizeDeliveryOptions({size:'custom',width:0,height:100}).size,'960x720');
 });
 test('4K output and 16-bit PNG are frozen with high sample counts without affecting UV resolution',()=>{

@@ -100,3 +100,10 @@ Render a multilayer OpenEXR with the built-in path tracer. Select the completed 
 - For two view layers, match camera, crop, dimensions and color space. Add Depth Merge and select a second result. The nearest valid surface wins at each pixel. Use one merge per chain.
 - Select an object or material from the first result before merging. Check the names when reusing a node preset with different IDs.
 - Export Cryptomatte EXR preserves source channels and adds object and material mattes. Each pixel stores one hit. Overlapping transparency and motion-blurred edges cannot be separated. This export excludes subsequent compositing effects.
+
+## 8K stills and per-frame compositing
+
+- Still path tracing accepts up to 8192 pixels per axis. A 7680 × 4320 render uses horizontal bands with overlap for OIDN. The compositor also processes large multilayer EXRs in bands. Allow RAM for the source file, or both files for a depth merge.
+- In 动画 → 导出动画 → 逐帧合成, add and reorder Grade and Glow or load a recipe containing those nodes. They run on the rendered image after motion blur and before video or PNG encoding. Nodes that require depth or IDs remain in the still compositor.
+- Enable 断点续渲 and restart the same export in the same browser and project revision to reuse completed frames. Changes to nodes, camera or size require fresh frames. Temporal denoising requires a continuous render.
+- For overlapping masks select Cryptomatte EXR 序列 (ZIP). Set start and end to the same frame for one still. Match motion blur, shutter and camera depth of field to the beauty pass. The files contain object and material mattes only. Up to eight transparent surfaces per ray contribute to the two strongest IDs per pixel per category. Independent raster samples approximate edges and exclude reflections, refraction and procedural water.

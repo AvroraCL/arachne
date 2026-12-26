@@ -791,12 +791,24 @@ test('M-01 上盖带骨架和形态动画挤出后仍保留可播放的权重和
   part.targets=[{POSITION:out.attribute(Array.from({length:count*3},(_,i)=>i%3===1?.02:0),'VEC3',5126)}];
   doc.animations=[{samplers:[{input:out.attribute([0,1],'SCALAR',5126),output:out.attribute([0,1],'SCALAR',5126)}],
     channels:[{sampler:0,target:{node,path:'weights'}}]}];
+  // External texture decoding is irrelevant to the animation mixer.
+  doc.materials=doc.materials.map(({name})=>({name}));
   const {bytes}=await apply(node,'extrude',{triangles:[22],mm:1},out.finish());
   const result=unpack(bytes),d=result.doc,p=d.meshes[d.nodes[node].mesh].primitives[0];
   assert.deepEqual(d.skins,doc.skins);assert.deepEqual(d.animations,doc.animations);
   for(const attr of [p.attributes.JOINTS_0,p.attributes.WEIGHTS_0,p.targets[0].POSITION])
     assert.equal(d.accessors[attr].count,d.accessors[p.attributes.POSITION].count);
   assert.ok(d.accessors[p.attributes.POSITION].count>count);
+  const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
+  const {AnimationMixer}=await import('three');
+  const gltf=await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length),'');
+  const mixer=new AnimationMixer(gltf.scene);
+  mixer.clipAction(gltf.animations[0]).play();
+  mixer.setTime(.5);
+  const animated=gltf.scene.getObjectByName('Dorsal');
+  assert.ok(animated.isSkinnedMesh);
+  assert.equal(animated.skeleton.bones[0].name,'Joint');
+  assert.equal(animated.morphTargetInfluences[0],.5);
   const data=loadPart(result,node,0);
   for(const face of data.faces.values())for(const {extra} of face){
     assert.deepEqual(extra.WEIGHTS_0,[1,0,0,0]);
