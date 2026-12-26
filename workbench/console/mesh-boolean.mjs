@@ -174,7 +174,9 @@ export async function booleanMesh(target,cutter,matrix,wallSlot=0,mode='differen
     }
     if(target.slots){
       const sameMaterial=new Map([...target.faces].filter(([id])=>target.materials[outputSlots.get(id)]===target.materials[wallSlot]));
-      chartFaces({...target,faces:sameMaterial},walls);
+      const charts={...target,faces:sameMaterial};
+      chartFaces(charts,walls);
+      if(charts.temporaryUV)target.temporaryUV=true;
       target.slots=outputSlots;
     }else chartFaces(target,walls);
     target.affected=new Set(walls);

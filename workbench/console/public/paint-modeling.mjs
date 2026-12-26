@@ -231,6 +231,7 @@ export function createPaintModeling(report, project = {}) {
               selected.pick(mesh.userData.modelingMesh,owner.id,polygon==null?3:2,polygon??row,0,undefined,undefined,undefined,undefined,polygon??row);
             }
           }
+          if(restoreSelection.temporaryUV)error='UV 已满，新增面使用临时重叠 UV，绘制前请重新展开';
         }else recallElements();
         restoreSelection=null;pendingElements=null;
         updateSelection();
@@ -1908,7 +1909,7 @@ export function createPaintModeling(report, project = {}) {
   }
 
   return {
-    reselectMesh(doc){restoreSelection={...doc.meshSelection,projectId:doc.id,revision:doc.revision};},
+    reselectMesh(doc){restoreSelection={...doc.meshSelection,temporaryUV:doc.temporaryUV,projectId:doc.id,revision:doc.revision};},
     editableTransform,beginDuplicate,beginKnife,beginSlide,
     objectLayout,
     hideUnselected,

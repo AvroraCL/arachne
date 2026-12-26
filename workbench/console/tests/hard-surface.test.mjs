@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
-import {unpack,loadPart,writer,boundary,triangles,encodeMesh} from '../mesh-glb.mjs';
+import {unpack,loadPart,writer,rows,boundary,triangles,encodeMesh} from '../mesh-glb.mjs';
 import {Vector2,Vector3} from 'three';
 import {chartFaces} from '../mesh-operators.mjs';
 import {previewGeometry} from '../mesh-preview.mjs';
@@ -613,4 +613,22 @@ test('modifier profiling isolates viewport replay and assigns the live checkpoin
   assert.equal((await profileModifiers(a.bytes,0,session)).cacheBytes,0);
   const off=await edit(b.bytes,{...op,axis:'Y',disabled:true},1);
   assert.equal((await profileModifiers(off.bytes,0)).rows[1].ms,null);
+});
+
+test('saturated UV0 permits extrusion, signals overlap and keeps the original surface mapped',async()=>{
+  const file=unpack(execFileSync(paintToolsExecutable(),['primitive-glb','plane','板']));
+  const p=file.doc.meshes[0].primitives[0],out=writer(file.doc,file.bin);
+  const uv=rows(file,p.attributes.TEXCOORD_0,'VEC2').flat().map(Math.round);
+  p.attributes.TEXCOORD_0=out.attribute(uv,'VEC2',5126);
+  const bytes=out.finish(),op={type:'extrude',mm:2,triangles:[0,1],node:0,primitive:0};
+  const preview=await evaluateMesh(bytes,{operation:op,preview:true});
+  const result=await evaluateMesh(bytes,{operation:op});
+  assert.equal(preview.temporaryUV,true);
+  assert.equal(result.temporaryUV,true);
+  const faces=[...part(result.bytes).faces.values()];
+  assert.equal(faces.length,6);
+  const mapping=f=>f.map(c=>[...c.p.toArray(),...c.uv.toArray()]).sort();
+  const original=mapping([...part(bytes).faces.values()][0]);
+  assert.deepEqual(mapping(faces.find(f=>f.every(c=>original.some(row=>c.p.toArray().every((x,i)=>x===row[i]))))),original);
+  assert.ok(faces.every(f=>f.every(c=>c.uv.toArray().every(v=>v>=0&&v<=1))));
 });

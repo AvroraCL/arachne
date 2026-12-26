@@ -2,7 +2,7 @@ import {splitMarkers} from './mesh-topology-edit.mjs';
 import {normalOffsets,vertexBevel,gridFill} from './mesh-patch.mjs';
 import {quadPairs} from './mesh-quad-plan.mjs';
 import {blendData} from './mesh-corner-data.mjs';
-import {capacity,planMeshFaces,reserveEditUV} from './public/uv-selection-geometry.mjs';
+import {capacity,planMeshFaces,reserveEditUV,allocateEditUV} from './public/uv-selection-geometry.mjs';
 import {Vector2,Vector3} from 'three';
 import {bevelEdges} from './mesh-bevel.mjs';
 import {boundary,edgeKey,polygonNormal,triangles} from './mesh-glb.mjs';
@@ -55,26 +55,8 @@ function chartChannel(mesh,faces,flipV,layout,name){
     for(const f of footprints??[])reserve(f);
     for(const f of mesh.faces.values())if(!fresh.has(f)&&(!name||f[0].extra?.[name]))reserve(f.map(point));
   }
-  const tiles=[],count=layout?.count??faces.length;
-  for(const width of [8,4,2,1]){
-    for(let y=0;y+width<=size&&tiles.length<count;y+=width)for(let x=0;x+width<=size&&tiles.length<count;x+=width){
-      let free=true;
-      for(let j=y;free&&j<y+width;j++)for(let i=x;i<x+width;i++)if(used[j*size+i]){free=false;break;}
-      if(free){tiles.push([x,y,width]);for(let j=y;j<y+width;j++)used.fill(1,j*size+x,j*size+x+width);}
-    }
-  }
-  // If greedy large charts exhausted the free cells, repack only the
-  // newly allocated tiles. Never reclaim occupied source UVs.
-  for(const side of [4,2,1,.5,.25]){
-    if(tiles.length>=count)break;
-    const n=tiles.length;
-    for(let i=0;i<n&&tiles.length<count;i++){
-      const [x,y,w]=tiles[i];
-      if(w!==side*2)continue;
-      tiles[i]=[x,y,side];tiles.push([x+side,y,side],[x,y+side,side],[x+side,y+side,side]);
-    }
-  }
-  if(tiles.length<count)throw Error('原 UV 图集没有足够空白放置新增面，请先整理 UV');
+  const {tiles,temporary}=allocateEditUV(used,layout?.count??faces.length);
+  if(temporary)mesh.temporaryUV=true;
   faces.forEach((face,i)=>{
     const mapped=layout?.faces.get(face);
     let coords,min,max;
@@ -87,7 +69,7 @@ function chartChannel(mesh,faces,flipV,layout,name){
       coords=face.map(({p})=>new Vector2(p.dot(u),p.dot(v)));
       min=coords[0].clone();max=min.clone();for(const q of coords){min.min(q);max.max(q);}
     }
-    const [x,y,w]=tiles[mapped?.slot??i],gap=Math.min(.125,w*.25),scale=(w-2*gap)/size/Math.max(max.x-min.x,max.y-min.y,1e-15);
+    const at=3*(mapped?.slot??i),x=tiles[at],y=tiles[at+1],w=tiles[at+2],gap=Math.min(.125,w*.25),scale=(w-2*gap)/size/Math.max(max.x-min.x,max.y-min.y,1e-15);
     face.forEach((c,j)=>{
       const uv=coords[j].clone().sub(min).multiplyScalar(scale).add(new Vector2((x+gap)/size,(y+gap)/size));
       face[j]=name?{...c,extra:{...c.extra,[name]:uv.toArray()}}:{...c,uv};

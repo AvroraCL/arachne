@@ -1036,7 +1036,8 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
     replaceNode:completeNodes.get(p.node)===primitiveCount(p.node),materialName:doc.materials?.[p.mesh.material]?.name}));
   if(display)return {faceCount,visibleParts:visibleParts.filter(p=>overrides.has(p.node)).map(p=>({...p,mesh:{...p.mesh,affected:null}}))};
   if(independent&&!hit)cacheIndependentParts(session,bytes,request,activeNode,visibleParts,selection);
-  if(request.preview)return {faceCount,mergedCount,bevelMm,steps,selection,visibleParts};
+  const temporaryUV=visibleParts.some(p=>p.mesh?.temporaryUV)||undefined;
+  if(request.preview)return {faceCount,mergedCount,bevelMm,steps,selection,visibleParts,temporaryUV};
   // Reject ambiguous alternate topologies before writing a project. A later
   // edit by row number must never silently address another vertex.
   for(const [i,s] of steps.entries()){
@@ -1068,7 +1069,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
   if(request[stackState]?.bake)return {bytes:out.finish(),faceCount,steps:[],selection};
   doc.asset.extras={...doc.asset.extras,[key]:{version:2,base:out.append(baseMetadata),binLength:baseBinLength,steps,frames}};
   const bytesOut=out.finish((doc,parts)=>{doc.asset.extras[key].digest=sceneDigest(doc,parts);});
-  return {bytes:bytesOut,faceCount,mergedCount,steps,selection,visibleParts,transfer,copies,materialCopies};
+  return {bytes:bytesOut,faceCount,mergedCount,steps,selection,visibleParts,transfer,copies,materialCopies,temporaryUV};
 }
 
 function solidify(inputs,op){

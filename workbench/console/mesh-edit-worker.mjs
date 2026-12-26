@@ -52,10 +52,10 @@ async function handleJob({file,request,output,baked}){
     const parts=result.visibleParts.map(({node,primitive,mesh,packed,materialName,replaceNode})=>({
       node,primitive,materialName,replaceNode,...(packed??previewGeometry(mesh,binary||request.previewEncoding==='indexed32',binary))
     }));
-    return {parts,bevelMm:result.bevelMm,faceCount:result.faceCount,mergedCount:result.mergedCount};
+    return {parts,bevelMm:result.bevelMm,faceCount:result.faceCount,temporaryUV:result.temporaryUV,mergedCount:result.mergedCount};
   }
   if(result.bytes&&output)await fs.writeFile(output,result.bytes);
-  return {selection:result.selection,copies:result.copies,materialCopies:result.materialCopies,transfer:result.transfer,mergedCount:result.mergedCount,index:result.steps ? result.steps.length-1 : undefined};
+  return {selection:result.selection,copies:result.copies,materialCopies:result.materialCopies,transfer:result.transfer,temporaryUV:result.temporaryUV,mergedCount:result.mergedCount,index:result.steps ? result.steps.length-1 : undefined};
 }
 
 if(process.argv[2]==='--persistent'){

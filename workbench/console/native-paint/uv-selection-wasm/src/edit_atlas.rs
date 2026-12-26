@@ -48,3 +48,70 @@ pub unsafe extern "C" fn edit_atlas_cells(src: *const f64, count: usize, dst: *m
     }
     true
 }
+
+/// Reproduce the historical first-fit order exactly for existing recipes.
+/// Split only newly assigned cells, never shrink the original islands.
+/// Returns false for a provisional layout when the whole tile is occupied.
+fn allocate(used: &mut [u8], out: &mut [[f64; 3]]) -> bool {
+    let mut n = 0;
+    for w in [8, 4, 2, 1] {
+        for y in (0..SIDE).step_by(w) {
+            for x in (0..SIDE).step_by(w) {
+                let start = y * SIDE + x;
+                if (0..w).any(|j| used[start + j * SIDE..][..w].iter().any(|&v| v != 0)) {
+                    continue;
+                }
+                for j in 0..w {
+                    used[start + j * SIDE..][..w].fill(1);
+                }
+                out[n] = [x as f64, y as f64, w as f64];
+                n += 1;
+                if n == out.len() {
+                    return true;
+                }
+            }
+        }
+    }
+    if n == 0 {
+        // Keep a valid, non-degenerate chart for later unpacking, even in a
+        // saturated atlas. Reserve no new UDIMs or texture files implicitly.
+        let cols = (out.len() as f64).sqrt().ceil() as usize;
+        let size = SIDE as f64 / cols as f64;
+        for (i, p) in out.iter_mut().enumerate() {
+            *p = [(i % cols) as f64 * size, (i / cols) as f64 * size, size];
+        }
+        return false;
+    }
+    let mut side = 4.0;
+    while n < out.len() {
+        for i in 0..n {
+            let [x, y, w] = out[i];
+            if w != side * 2.0 {
+                continue;
+            }
+            out[i][2] = side;
+            for (dx, dy) in [(side, 0.0), (0.0, side), (side, side)] {
+                out[n] = [x + dx, y + dy, side];
+                n += 1;
+                if n == out.len() {
+                    return true;
+                }
+            }
+        }
+        side *= 0.5;
+    }
+    true
+}
+
+/// # Safety
+/// Caller provides disjoint writable buffers for the occupancy mask and
+/// count aligned triples in the shared coordinate arena.
+#[no_mangle]
+pub unsafe extern "C" fn edit_atlas_allocate(mask: *mut u8, dst: *mut f64, count: usize) -> bool {
+    if count == 0 {
+        return true;
+    }
+    let used = unsafe { std::slice::from_raw_parts_mut(mask, SIDE * SIDE) };
+    let out = unsafe { std::slice::from_raw_parts_mut(dst.cast::<[f64; 3]>(), count) };
+    allocate(used, out)
+}

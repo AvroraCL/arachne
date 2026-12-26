@@ -2954,6 +2954,15 @@ export function weightNeighbors(source,target){
 // Scratch is shared with other geometry commands. Copy only the results out,
 // and reacquire the memory buffer after any call which can grow the heap.
 // Accumulate into a caller-owned tile. No scratch views escape a kernel call.
+export function allocateEditUV(cells,count){
+  if(cells.length!==16384||!Number.isSafeInteger(count)||count<1||count>capacity.faces)
+    throw Error('新增 UV 岛数量无效或超过网格预算');
+  const data=coordinates(2048+count*3),ptr=data.byteOffset;
+  new Uint8Array(data.buffer,ptr,16384).set(cells);
+  const free=kernel.edit_atlas_allocate(ptr,ptr+16384,count);
+  return {tiles:data.slice(2048),temporary:!free};
+}
+
 export function reserveEditUV(cells,uv,indices){
   const count=indices?.length??uv.length/2;
   if(cells.length!==16384||count%3)throw Error('网格 UV 三角面数量无效');
