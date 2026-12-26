@@ -257,3 +257,16 @@ test('SVG batch insertion respects existing layers, parent locks and atomic reje
   assert.deepEqual(layers.map(l=>l.id),['folder','before',...steps.map(s=>s.layerId),'after']);
   assert.ok(layers.slice(2,-1).every(l=>l.parentId==='folder'&&l.shape.kind==='path'));
 });
+
+test('embedded SVG PNG budget uses dimensions, encoded total and unique image count',async()=>{
+  const {checkSvgPngs}=await import('../public/drawing-svg-bitmap.mjs');
+  const header=Buffer.from('89504e470d0a1a0a0000000d494844520000200000002000','hex');
+  const data=header.toString('base64');
+  assert.deepEqual(checkSvgPngs([data]),[{width:8192,height:8192}]);
+  assert.throws(()=>checkSvgPngs([data+'!']),/PNG/);
+  assert.throws(()=>checkSvgPngs(Array(9).fill(data)),/容量/);
+  assert.throws(()=>checkSvgPngs([data+'A'.repeat(24*1024*1024)]),/容量/);
+  header.writeUInt32BE(8193,16);
+  assert.throws(()=>checkSvgPngs([header.toString('base64')]),/8192/);
+  assert.throws(()=>checkSvgPngs(Array(imageLayerLimit+1).fill(data)),/容量/);
+});

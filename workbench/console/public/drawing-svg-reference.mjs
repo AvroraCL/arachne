@@ -6,7 +6,7 @@ import {drawingLayerLimit,planDrawingVector} from './uv-selection-geometry.mjs';
 const xlink='http://www.w3.org/1999/xlink';
 const svg='http://www.w3.org/2000/svg';
 const inkscape='http://www.inkscape.org/namespaces/inkscape';
-const graphics=new Set(['g','use','text','rect','path','line','polygon','polyline','circle','ellipse']);
+const graphics=new Set(['g','use','text','image','rect','path','line','polygon','polyline','circle','ellipse']);
 const invalid='SVG 实例只能引用本文件内的图形、图层组或符号';
 const limit='SVG 实例展开后过于复杂，请拆分文件';
 const reference=node=>{
@@ -19,7 +19,7 @@ const reference=node=>{
   return value.slice(1);
 };
 
-function coordinate(node,key,extent){
+export function coordinate(node,key,extent){
   const value=node.getAttribute(key);
   if(value===null)return 0;
   const match=/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|px|pt|pc|mm|cm|in)?$/i.exec(value.trim());
@@ -130,6 +130,15 @@ export function expandSVGReferences(root,width,height){
       if(stack.has(id))throw Error('SVG 实例存在循环引用');
       stack.add(id);
       if(node.closest('clipPath')&&source.localName==='text')throw Error('请将裁剪文字转为路径');
+      // A bare PNG definition has no paint or transform of its own. Keep
+      // the instance as one editable layer, even with a label or opacity.
+      if(source.localName==='image'&&[...source.attributes].every(a=>
+        ['id','width','height','preserveAspectRatio','href'].includes(a.name))){
+        const image=copy(source,depth+1,true,width,height);
+        for(const attr of result.attributes)image.setAttributeNS(attr.namespaceURI,attr.name,attr.value);
+        stack.delete(id);
+        return image;
+      }
       if(source.localName==='symbol'){
         if(node.closest('clipPath'))throw Error('请将 SVG 裁剪定义中的符号实例转为普通路径');
         result.append(symbolInstance(node,source,width,height,defs,

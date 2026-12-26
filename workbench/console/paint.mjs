@@ -944,10 +944,10 @@ export async function runPaintCommands(doc,body,{receipt=false,deferred=false,si
   if(receipt&&Array.isArray(body.operations)&&body.operations.some(o=>o?.op==='fittedText'))
     return drawWithLabels(doc,body);
   const svg=Array.isArray(body.operations)&&body.operations.length===1&&body.operations[0];
-  if(svg?.op==='image'&&svg.action==='importSvg'&&Array.isArray(svg.steps)&&svg.steps.some(s=>s?.kind==='text')){
+  if(svg?.op==='image'&&svg.action==='importSvg'&&Array.isArray(svg.steps)&&svg.steps.some(s=>s?.kind==='text'||s?.kind==='image')){
     if(body.strokeRequestId!==undefined)throw Error('SVG 导入不支持笔触保存编号');
-    fields(svg,['op','action','documentId','steps']);
-    const saved=await importSvgText(doc,body.revision,svg,signal);
+    fields(svg,['op','action','documentId','steps','images']);
+    const saved=await importSvgAssets(doc,body.revision,svg,signal);
     return receipt?{revision:saved.revision,createdLayers:[]}:saved;
   }
   const glb=doc.source.format==='glb';
@@ -2039,14 +2039,25 @@ function withRenderedText(doc,style,consume,{signal,previous,anchor,strictGlyphs
     return consume(png,path.join(stage,'prepared','paint-'+prepared.asset.id+'.png'),prepared.origin,prepared.anchors,prepared.baseline);
   });
 }
-// Resolve fonts exclusively through the project's checked registry and bundled
-// files. Each distinct label is rasterized once, before a single undoable edit.
-async function importSvgText(doc,revision,svg,signal){
+// Stage each distinct label and embedded PNG once, before a single undoable
+// edit. A missing font or invalid PNG never leaves a partially imported board.
+async function importSvgAssets(doc,revision,svg,signal){
   if(doc.revision!==revision)throw revisionError(doc);
-  const {styles,insert}=prepareSvgImport(doc.paint,svg),prepared=new Map(),images=new Map();
+  const {styles,bitmaps,insert}=prepareSvgImport(doc.paint,svg),prepared=new Map(),images=new Map();
   async function stage(i){
     signal?.throwIfAborted();
-    if(i===styles.length){
+    if(i<bitmaps.length){
+      const [key,{data,size,name}]=bitmaps[i];
+      return withPaintAssetStage(doc,async folder=>{
+        const asset=await runAssetIntake(['prepare-svg-png',folder],[data],{signal});
+        if(asset.width!==size.width||asset.height!==size.height)throw Error('内嵌 PNG 尺寸不一致');
+        const png=stagedPaintAsset(doc,folder,asset,name+'.png');
+        prepared.set(key,png);
+        images.set(asset.id,png);
+        return stage(i+1);
+      });
+    }
+    if(i===bitmaps.length+styles.length){
       return commit(doc.id,revision,next=>{
         for(const {entry} of images.values())next.paint.assets[entry.id]=entry;
         insert(next.paint,prepared);
@@ -2055,7 +2066,7 @@ async function importSvgText(doc,revision,svg,signal){
         return next;
       },[{op:'image'}]);
     }
-    const [key,style]=styles[i];
+    const [key,style]=styles[i-bitmaps.length];
     return withRenderedText(doc,style,(png,_file,origin,_anchors,baseline)=>{
       prepared.set(key,{style,entry:png.entry,origin,baseline});
       images.set(png.entry.id,png);

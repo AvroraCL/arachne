@@ -13,13 +13,13 @@ function inherited(node,name,fallback){
 }
 
 export function svgItems(root,paths){
-  if(!root.querySelector('text'))return paths;
+  if(!root.querySelector('text,image'))return paths;
   const byNode=new Map(paths.map(path=>[path.userData.node,path]));
   const items=[];
   for(const node of root.querySelectorAll('*')){
     const path=byNode.get(node);
     if(path)items.push(path);
-    else if(node.localName==='text'&&!node.closest('defs,symbol')){
+    else if(['text','image'].includes(node.localName)&&!node.closest('defs,symbol')){
       items.push({userData:{node,style:{visibility:inherited(node,'visibility','visible')}}});
     }
   }

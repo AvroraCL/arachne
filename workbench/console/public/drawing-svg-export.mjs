@@ -59,11 +59,16 @@ function checkAppearance(layer){
     throw Error('“'+layer.name+'” 含 SVG 无法保真的蒙版、变形、笔锋或图层效果，请改用 PNG');
 }
 
-export function exportDrawingSVG(image,ids,{assets={},textFonts={}}={}){
+export function exportDrawingSVG(image,ids,{assets={},textFonts={}}={},bitmap){
   const {width,height,layers}=image;
   const [x,y,w,h]=documentFrame(image),space=imageCompositionSpace(image)??'srgb';
   if(ids&&(!ids.length||ids.some(id=>!layers.some(l=>l.id===id))))throw Error('请选择有效的矢量图层');
-  const defs=[],selected=ids&&new Set(ids);
+  const defs=[],selected=ids&&new Set(ids),sources=new Map();
+  // Repeated placed artwork shares its PNG, never its placement or opacity.
+  if(bitmap)for(const layer of layers){
+    if(layer.kind==='image'&&!layer.text&&layer.visible)
+      sources.set(layer.asset,sources.has(layer.asset)?'shared':'single');
+  }
   function paint(color){
     if(color==null)return 'none';
     if(!/^#[a-f0-9]{6}$/i.test(color))throw Error('SVG 颜色无效');
@@ -131,6 +136,25 @@ export function exportDrawingSVG(image,ids,{assets={},textFonts={}}={}){
           parts.push(label(layer));
           continue;
         }
+        if(layer.kind==='image'&&!layer.text&&!layer.renderLink&&!layer.embedded&&bitmap){
+          checkAppearance(layer);
+          const entry=assets[layer.asset];
+          if(!entry||entry.id!==layer.asset)throw Error('SVG 图片资源缺失');
+          const attrs=tag(layer,'transform="'+placement(layer,entry)+'"');
+          const png=extra=>'<image'+extra+' width="'+num(entry.width)+'" height="'+num(entry.height)+
+            '" preserveAspectRatio="none" xlink:href="data:image/png;base64,'+bitmap(entry)+'"/>';
+          let source=sources.get(layer.asset);
+          if(source==='single')parts.push(png(attrs));
+          else{
+            if(source==='shared'){
+              source='bitmap'+defs.length;
+              sources.set(layer.asset,source);
+              defs.push(png(' id="'+source+'"'));
+            }
+            parts.push('<use'+attrs+' xlink:href="#'+source+'"/>');
+          }
+          continue;
+        }
         if(layer.kind!=='shape')throw Error('“'+layer.name+'” 不是矢量形状，请单独选择路径或导出 PNG');
         checkAppearance(layer);
         parts.push(shape(layer));
@@ -139,15 +163,25 @@ export function exportDrawingSVG(image,ids,{assets={},textFonts={}}={}){
     return parts.join('\n');
   }
   const body=emit(null,!selected);
-  if(!body)throw Error('没有可见的矢量形状');
-  return '<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="'+
+  if(!body)throw Error('没有可见的 SVG 图层');
+  return '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="'+
     num(width)+'" height="'+num(height)+'" viewBox="0 0 '+pair([width,height])+'">\n<title>'+escape(image.name)+'</title>\n'+
     (defs.length?'<defs>'+defs.join('')+'</defs>\n':'')+'<g transform="scale('+pair([width/w,height/h])+') translate('+
     pair([-x,-y])+')">'+body+'</g>\n</svg>\n';
 }
 
-export function downloadDrawingSVG(image,ids,paint){
-  const source=exportDrawingSVG(image,ids,paint);
+export async function downloadDrawingSVG(image,ids,paint,origin,signal){
+  let source;
+  if(image.layers.some(layer=>layer.kind==='image'&&!layer.text)){
+    // The native project service owns the full-resolution files. Use the same
+    // bounded embedding path as the CLI, never a preview or a source URL.
+    const reply=await fetch('/api/projects/'+encodeURIComponent(origin.id)+'/paint/image-vector',{
+      method:'POST',headers:{'Content-Type':'application/json'},signal,
+      body:JSON.stringify({action:'svg',documentId:origin.documentId,revision:origin.revision,layerIds:ids})});
+    const result=await reply.json();
+    if(!reply.ok||!result.svg)throw Error(result.error||'SVG 导出失败');
+    source=result.svg;
+  }else source=exportDrawingSVG(image,ids,paint);
   const link=document.createElement('a');
   link.href=URL.createObjectURL(new Blob([source],{type:'image/svg+xml;charset=utf-8'}));
   const name=image.name.replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g,'_').replace(/\.svg$/i,'').replace(/[ .]+$/,'')||'画板';

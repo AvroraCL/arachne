@@ -1,5 +1,6 @@
-// Import inert SVG geometry only. Never place untrusted XML in the live DOM.
-// SVGLoader resolves group transforms. Arachne stores only editable cubic paths.
+// Never place untrusted XML in the live DOM. Shape outlines are editable
+// cubic paths. Text and embedded PNGs retain their separate source assets.
+import {clipBitmaps,detachBitmaps,svgBitmap,svgBytes} from './drawing-svg-bitmap.mjs';
 import {SVGLoader} from 'three/addons/loaders/SVGLoader.js';
 import {planDrawingVector} from './uv-selection-geometry.mjs';
 import {pathPatch} from './chromove-vector.mjs';
@@ -12,7 +13,7 @@ import {clipId,clipPlanner,collectClips} from './drawing-svg-clip.mjs';
 import {imageCompositionSpace} from './image-color-spaces.mjs';
 import {workingHexToLab,labToWorkingHex} from './image-display-rgb.mjs';
 
-const unsupported='请导出静态 SVG，先将复杂文字、滤镜与图像转为路径';
+const unsupported='请导出静态 SVG，先展开复杂文字和滤镜，并将图片嵌入为 PNG';
 const point=p=>[p.x,p.y];
 function segments(curve){
   if(curve.isLineCurve)return [[point(curve.v1),point(curve.v2)]];
@@ -186,11 +187,13 @@ function paintAlpha(node,key){
 }
 
 function parseSVG(text){
+  if(typeof text!=='string'||text.length>svgBytes||new TextEncoder().encode(text).length>svgBytes)
+    throw Error('SVG 文件不能超过 24 MiB');
   if(/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(text))throw Error(unsupported);
   const xml=new DOMParser().parseFromString(text,'image/svg+xml'),root=xml.documentElement;
   if(root.nodeName!=='svg'||root.namespaceURI!=='http://www.w3.org/2000/svg'||xml.querySelector('parsererror'))
     throw Error('SVG 格式无效');
-  const allowed=new Set(['svg','style','text','title','desc','g','use','symbol','defs','clipPath','linearGradient','stop','rect','path','line','polygon','polyline','circle','ellipse']);
+  const allowed=new Set(['svg','style','text','image','title','desc','g','use','symbol','defs','clipPath','linearGradient','stop','rect','path','line','polygon','polyline','circle','ellipse']);
   let normalized=false;
   // Inkscape's editor state and RDF metadata have no painting semantics.
   // Remove the subtrees before SVGLoader sees them. No external resources.
@@ -206,11 +209,12 @@ function parseSVG(text){
       throw Error('SVG 分段、沿路径或参与裁剪定义的文字请先转换为路径');
     if(!allowed.has(node.nodeName)||node!==root&&node.localName==='svg'||node.namespaceURI!==root.namespaceURI||
        [...node.attributes].some(a=>/^(on|filter$|mask$)/i.test(a.localName)||a.name==='xml:base'||
-         a.localName==='href'&&node.localName!=='use'))throw Error(unsupported);
+         a.localName==='href'&&!['use','image'].includes(node.localName)))throw Error(unsupported);
     let depth=0;
     for(let p=node;p;p=p.parentElement)if(++depth>64)throw Error('SVG 嵌套层数过多');
   }
-  if(resolveSVGStyles(root))normalized=true;
+  const images=detachBitmaps(root);
+  if(resolveSVGStyles(root)||images.length)normalized=true;
   const neutral={'mix-blend-mode':'normal','vector-effect':'none','marker-start':'none','marker-mid':'none',
     'marker-end':'none',marker:'none','paint-order':'normal','stroke-dasharray':'none'};
   for(const node of xml.querySelectorAll('*')){
@@ -258,9 +262,10 @@ function parseSVG(text){
   if(!validDimensions(width,height))throw Error('请在 SVG 中设置有效的宽高或 viewBox，最长边不超过 8192');
   if(root.hasAttribute('viewBox')&&(!view.width||!view.height))throw Error('SVG viewBox 无效');
   const scene=expandSVGReferences(root,view.width||width,view.height||height);
+  if(images.length)clipBitmaps(scene,images,view.width||width,view.height||height);
   if(scene.querySelector('clipPath'))normalized=true;
   const definitions=collectClips(scene,view.width||width,view.height||height);
-  return {source:normalized||scene!==root?new XMLSerializer().serializeToString(scene):text,width,height,definitions,
+  return {source:normalized||scene!==root?new XMLSerializer().serializeToString(scene):text,width,height,definitions,images,
     aspect:root.getAttribute('preserveAspectRatio'),view:view.width?[view.x,view.y,view.width,view.height]:[0,0,width,height]};
 }
 
@@ -281,7 +286,7 @@ function strokePatch(path,holes,ink,stroke,axes,{cx,cy,sx,sy}){
 }
 
 export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selectedId,position,workingSpace,fonts={}}={}){
-  const {source,width,height,view,aspect,definitions}=parseSVG(text);
+  const {source,width,height,view,aspect,definitions,images}=parseSVG(text),used=new Map();
   const {paths,xml}=new SVGLoader().parse(source);
   const viewport=planDrawingVector({action:'viewport',size:[width,height],view,aspect,
     output:[image?.width??width,image?.height??height],frame:documentFrame(image??{width,height}),
@@ -329,6 +334,11 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
     }
     const area=Math.abs(transform.a*transform.d-transform.b*transform.c);
     if(hidden||area===0)continue;
+    if(node.localName==='image'){
+      const picture=svgBitmap(node,transform,viewport,images,view,used);
+      if(picture)patches.push({parentIndex:parentOf(ancestors),opacity,...composition(node),...picture});
+      continue;
+    }
     if(node.localName==='text'){
       const label=svgType(node,transform,viewport,fonts,(value,owner)=>convert(color(value,owner)));
       opacity*=paintAlpha(node,'fill-opacity');
@@ -391,6 +401,7 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
   // Keep ordinary plans portable. A larger sprite sheet needs one atomic
   // import instead of independently committed chunks of 128 commands.
   const steps=image?added:[create,...added];
-  const operations=steps.length>128||added.some(s=>s.kind==='text')?[{op:'image',action:'importSvg',documentId,steps}]:steps;
+  const operations=used.size||steps.length>128||added.some(s=>s.kind==='text')?
+    [{op:'image',action:'importSvg',documentId,steps,...(used.size&&{images:[...used.keys()]})}]:steps;
   return {documentId,layerId,operations};
 }

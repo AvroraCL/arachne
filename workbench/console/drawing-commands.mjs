@@ -1,6 +1,11 @@
 // Keep the CLI on the same planners as the editor. The service only accepts
 // IDs and editing intent. No project paths, scripts or arbitrary layer data.
-import {randomUUID} from 'node:crypto';
+import {constants} from 'node:fs';
+import {open} from 'node:fs/promises';
+import path from 'node:path';
+import {projectDir} from './store.mjs';
+import {checkSvgPngs,svgBytes} from './public/drawing-svg-bitmap.mjs';
+import {createHash,randomUUID} from 'node:crypto';
 import {anchorPlan,booleanActions,booleanPlan,vectorPaths} from './public/drawing-vector.mjs';
 import {imageBatchSelection} from './public/image-layer-batch.mjs';
 import {drawingCompStatus} from './public/image-documents.mjs';
@@ -38,8 +43,7 @@ async function importSVG(origin,signal,doc,{svg,name,documentId}){
     throw Error('请提供不超过 24 MiB 的 SVG');
   const image=documentId===undefined?null:doc.paint.imageDocuments?.[documentId];
   if(documentId!==undefined&&!Object.hasOwn(doc.paint.imageDocuments??{},documentId))throw Error('图像文档不存在');
-  // Use the editor’s inert SVG parser. Never navigate to an SVG or execute
-  // anything in it. Only send canvas geometry, not project content.
+  // Use the editor’s inert parser with only geometry and available font names.
   const options=image?{documentId,image:{width:image.width,height:image.height,frame:image.frame,
     colorSpace:image.colorSpace,compositionColorSpace:image.compositionColorSpace,
     layers:image.layers.map(({id})=>({id}))}}:{workingSpace:doc.paint.workingColorSpace};
@@ -54,6 +58,38 @@ async function importSVG(origin,signal,doc,{svg,name,documentId}){
       return svgPlan(svg,name,options);
     },{svg,name,options}),{staticOnly:true});
   }finally{importing=false;}
+}
+
+async function writeSVG(doc,image,ids,signal){
+  const {exportDrawingSVG}=await import('./public/drawing-svg-export.mjs');
+  // NUL never occurs in legal XML and is stripped from all authored strings.
+  // Count the exact encoded output before allocating the final SVG.
+  const slots=[];
+  const template=exportDrawingSVG(image,ids,doc.paint,entry=>{slots.push(entry);return '\0';});
+  if(!slots.length)return template;
+  const over='内嵌图片后 SVG 将超过 24 MiB，请缩小图片或分组导出';
+  const invalid='SVG 图片必须是工程内完整且未更改的 PNG';
+  let remaining=svgBytes-Buffer.byteLength(template)+slots.length;
+  const images=new Map();
+  for(const {id,file} of slots){
+    signal?.throwIfAborted();
+    if(!/^[a-f0-9]{64}$/.test(id)||file!=='paint-'+id+'.png')throw Error(invalid);
+    if(!images.has(id)){
+      const handle=await open(path.join(projectDir(doc.id),'assets',file),constants.O_RDONLY|constants.O_NOFOLLOW);
+      try{
+        const stat=await handle.stat();
+        if(!stat.isFile()||!stat.size)throw Error(invalid);
+        if(4*Math.ceil(stat.size/3)>remaining)throw Error(over);
+        const bytes=await handle.readFile({signal});
+        if(bytes.length!==stat.size||createHash('sha256').update(bytes).digest('hex')!==id)throw Error(invalid);
+        images.set(id,bytes.toString('base64'));
+      }finally{await handle.close();}
+    }
+    if((remaining-=images.get(id).length)<0)throw Error(over);
+  }
+  checkSvgPngs([...images.values()]);
+  let index=0;
+  return template.replaceAll('\0',()=>images.get(slots[index++].id));
 }
 
 export async function drawingPlan(doc,b,origin,signal){
@@ -72,9 +108,8 @@ export async function drawingPlan(doc,b,origin,signal){
       return {contours:vectorPaths(layer,{outside:true})};
     }
     case 'svg': {
-      const {exportDrawingSVG}=await import('./public/drawing-svg-export.mjs');
       if(layerIds?.some(id=>!layers.some(l=>l.id===id)))throw Error('找不到指定的矢量图层');
-      return {svg:exportDrawingSVG(image,layerIds,doc.paint)};
+      return {svg:await writeSVG(doc,image,layerIds,signal)};
     }
     case 'anchor':
       return anchorPlan(documentId,layers,layerId,{index:b.index,action:b.edit,contour:b.contour,point:b.point});

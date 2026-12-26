@@ -282,7 +282,7 @@ export function createDocumentEditor(ctx,bridge){
     const saveSVG=ids=>{
       if(!stillOnImageSelection(project,origin)||project.document.revision!==origin.revision)
         throw Error('画板或选择已变化，请重新选择导出范围');
-      downloadDrawingSVG(image,ids,project.document.paint);
+      return downloadDrawingSVG(image,ids,project.document.paint,origin,signal);
     };
     choices.push(null,{label:'矢量画板 SVG',icon:'pen',run:()=>saveSVG()},
       {label:'选中路径 SVG',icon:'pen',enabled:!!selection.length,run:()=>saveSVG(selection)},null,...colorChoices);
@@ -1898,7 +1898,7 @@ export function createDocumentEditor(ctx,bridge){
       selectImage(project,{documentId,layerId,target:'pixels'},{reveal:true});
       const steps=operations[0]?.steps??operations;
       const masks=steps.filter(op=>op.action==='createMask').length;
-      const summary=[['shape','路径'],['text','文字']].flatMap(([kind,label])=>{
+      const summary=[['shape','路径'],['text','文字'],['image','图片']].flatMap(([kind,label])=>{
         const count=steps.filter(op=>op.kind===kind).length;
         return count?[count+' 个'+label+'图层']:[];
       });

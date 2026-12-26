@@ -1,5 +1,6 @@
 // Add-only SVG import. Never recurse into the general command interpreter.
 // Stage an isolated layer array so even a late mask failure leaves the original intact.
+import {checkSvgPngs} from './drawing-svg-bitmap.mjs';
 import {checkedText} from './image-text-style.mjs';
 import {drawingLayerLimit,editDrawingLayer,imagePlacementGeometry,planDrawingVector} from './uv-selection-geometry.mjs';
 import {imageDocumentOperation} from './image-documents.mjs';
@@ -15,6 +16,9 @@ function checkStep(step,documentId){
   if(action==='create')return exact(step,[...header,'patch'])&&exact(patch,['name','width','height']);
   if(action==='addLayer')return exact(step,[...header,'layerId','parentId','index','kind','patch'])&&
     typeof patch?.name==='string'&&(kind==='group'?exact(patch,[...attributes,'blend'])&&patch.blend==='normal':
+      kind==='image'?exact(patch,[...attributes,'png','x','y','scale','stretch','rotation'])&&
+        Number.isInteger(patch.png)&&patch.png>=0&&point(patch.stretch)&&
+        [patch.x,patch.y,patch.scale,patch.rotation].every(Number.isFinite):
       kind==='text'?exact(patch,[...attributes,'text','anchor','units','rotation'])&&
         point(patch.anchor)&&point(patch.units)&&patch.units.every(n=>n>0)&&Number.isFinite(patch.rotation)&&
         exact(patch.text,['content','font','fontSize','align','weight','color','tracking','leading'])&&
@@ -42,11 +46,16 @@ function placedType(step,{entry,origin,baseline,style}){
     meta:{text:style,textOrigin:origin,textBaseline:baseline}};
 }
 
-export function prepareSvgImport(paint,{documentId,steps}){
+function placedBitmap(step,{entry}){
+  const {png,...patch}=step.patch;
+  return {patch:{...patch,asset:entry.id}};
+}
+
+export function prepareSvgImport(paint,{documentId,steps,images=[]}){
   if(typeof documentId!=='string'||!/^[\w-]{1,100}$/.test(documentId)||!Array.isArray(steps)||
       !steps.length||steps.length>2*drawingLayerLimit()+1||!steps.every(s=>checkStep(s,documentId))||
-      (steps.length<=128&&!steps.some(s=>s.kind==='text')))
-    throw Error('SVG 批量导入仅支持新增路径、文字、图层组及裁剪蒙版，请检查图层数量和参数');
+      (steps.length<=128&&!steps.some(s=>s.kind==='text'||s.kind==='image')))
+    throw Error('SVG 批量导入仅支持新增路径、文字、内嵌 PNG、图层组及裁剪蒙版，请检查图层数量和参数');
   const staged={workingColorSpace:paint.workingColorSpace,imageDocuments:{...paint.imageDocuments}};
   const create=steps[0].action==='create';
   const exists=Object.hasOwn(staged.imageDocuments,documentId);
@@ -62,26 +71,36 @@ export function prepareSvgImport(paint,{documentId,steps}){
     layers:add.map(({layerId:id,parentId,index,kind})=>({id,parentId,index,kind})),masks:masks.map(s=>s.layerId)});
   // Treat the entire insert as one subtree. Never split an existing clipping chain.
   const {index}=planImageLayerInsertion(doc.layers,{...target,kind:'group'});
-  const styles=new Map(),keys=new Map();
+  const styles=new Map(),keys=new Map(),sizes=checkSvgPngs(images);
+  const bitmaps=new Map();
   for(const {kind,patch,layerId} of add){
+    if(kind==='image'){
+      const i=patch.png;
+      if(i>=images.length)throw Error('SVG 图片引用无效');
+      bitmaps.set(i,{data:images[i],size:sizes[i],name:patch.name});
+      keys.set(layerId,i);
+      continue;
+    }
     if(kind!=='text')continue;
     const style=checkedText(patch.text,paint.textFonts??{}),key=JSON.stringify(style);
     styles.set(key,style);keys.set(layerId,key);
   }
+  if(bitmaps.size!==images.length)throw Error('SVG 含未使用的图片数据');
   function insert(target,rendered){
     const layers=add.map(step=>{
       const {action,layerId,kind,parentId}=step;
       const key=keys.get(layerId);
-      if(key&&!rendered?.has(key))throw Error('请在完整工作台中导入 SVG 文字');
-      const {patch,meta}=key?placedType(step,rendered.get(key)):{patch:step.patch};
-      const draft=editDrawingLayer({action,patch,layerId,kind:key?'image':kind,size:[doc.width,doc.height],frame:doc.frame});
+      if(key!==undefined&&!rendered?.has(key))throw Error('请在完整工作台中导入 SVG 图片和文字');
+      const {patch,meta}=kind==='image'?placedBitmap(step,rendered.get(key)):
+        kind==='text'?placedType(step,rendered.get(key)):{patch:step.patch};
+      const draft=editDrawingLayer({action,patch,layerId,kind:kind==='text'?'image':kind,size:[doc.width,doc.height],frame:doc.frame});
       return {...draft.layer,...(parentId&&{parentId}),...draft.patch,...meta};
     });
     doc.layers.splice(index,0,...layers);
     for(const mask of masks)imageDocumentOperation(staged,mask);
     target.imageDocuments={...target.imageDocuments,[documentId]:doc};
   }
-  return {styles:[...styles],insert};
+  return {styles:[...styles],bitmaps:[...bitmaps],insert};
 }
 
 export function applySvgImport(paint,batch){

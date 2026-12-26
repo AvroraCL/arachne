@@ -1,6 +1,7 @@
 // Render the reference and the exported SVG in Chromium, independently of
 // Three's importer. Compare premultiplied colours to the native PNG export.
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import sharp from 'sharp';
 import {exportDrawingSVG} from '../public/drawing-svg-export.mjs';
 
@@ -237,6 +238,17 @@ export async function checkSvgExchange({page,api,origin,paintRoute,projectRoute}
   const maxRed=({data})=>data.reduce((m,v,i)=>i%4===0?Math.max(m,v):m,0);
   assert.ok(Math.abs(maxRed(encoded)-128)<=1);
   assert.ok(Math.abs(maxRed(linear)-188)<=1);
+  const marked=await api(paintRoute+'/image-vector',{action:'svg',documentId:prior});
+  const imported=await api(paintRoute+'/image-vector',{action:'import',name:'M-01.svg',svg:marked.svg,revision:marked.revision});
+  const round=await api(projectRoute);
+  assert.equal(round.paint.imageDocuments[imported.documentId].layers.find(l=>l.kind==='image').asset,asset);
+  const response=await fetch(origin+paintRoute+'/image-export',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+    body:JSON.stringify({revision:round.revision,documentId:imported.documentId})});
+  assert.ok(response.ok,response.ok?'':await response.text());
+  const diff=difference(linear,await pixels(Buffer.from(await response.arrayBuffer())));
+  console.log('M-01 markings original PNG reimport',diff);
+  assert.ok(diff.error<.05&&diff.bad<.001);
+  await api(paintRoute+'/commands',{revision:round.revision,operations:[{op:'image',documentId:imported.documentId,action:'remove'}]});
 }
 
 export async function checkSvgBatch({page,api,origin,paintRoute,projectRoute,imageLayers}){
@@ -297,4 +309,119 @@ export async function checkSvgBatch({page,api,origin,paintRoute,projectRoute,ima
   assert.deepEqual(redo.paint.imageDocuments[id],doc);
   assert.deepEqual(redo.paint.assets,prior.paint.assets);
   console.log('PASS M-01 SVG sprite batch, 145 steps, 96 layers, single undo and redo across workspaces');
+}
+
+export async function checkSvgBitmaps({page,api,origin,paintRoute,projectRoute}){
+  const data=Buffer.alloc(48*24*4);
+  for(let i=0;i<data.length;i+=4){
+    const x=(i/4)%48,y=Math.floor(i/192);
+    data.set([12+x*5,24+y*9,211-x*3,128+y*5],i);
+  }
+  const png=await sharp(data,{raw:{width:48,height:24,channels:4}}).png().toBuffer();
+  const uri='data:image/png;base64,'+png.toString('base64');
+  const title='<text font-family="IBM Plex Mono" font-size="20" x="16" y="172">M-01</text>';
+  const source='<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '+
+    'width="640" height="360" viewBox="0 0 320 180">'+
+    '<defs><image id="logo" width="65" height="70" xlink:href="'+uri+'" preserveAspectRatio="xMidYMin meet"/></defs>'+
+    '<rect width="320" height="180" fill="#334477"/><g transform="translate(14 8)">'+
+    '<use href="#logo"/><use x="120" y="50" href="#logo" opacity=".75"/>'+
+    '<image id="free" href="'+uri+'" transform="translate(162 92) rotate(-12)" '+
+    'x="15" y="10" width="80" height="60" opacity=".75" preserveAspectRatio="none"/>'+
+    '<image id="crop" href="'+uri+'" x="10" y="66" width="75" height="48" preserveAspectRatio="xMaxYMid slice"/>'+
+    '</g>'+title+'</svg>';
+  const plan=source=>page.evaluate(async source=>(await import('./drawing-svg.mjs')).svgPlan(source,'mixed.svg'),source);
+  const request=(name,body)=>fetch(origin+paintRoute+'/'+name,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const raster=async(documentId,revision)=>{
+    const response=await request('image-export',{documentId,revision});
+    assert.ok(response.ok,response.ok?'':await response.text());
+    return pixels(Buffer.from(await response.arrayBuffer()));
+  };
+  const prior=await api(projectRoute);
+  const external=[];
+  const observe=r=>{if(!r.url().startsWith(origin)&&/^(file|https?):/.test(r.url()))external.push(r.url());};
+  page.on('request',observe);
+  for(const url of ['https://example.org/x.png','file:///tmp/test.png','data:image/svg+xml;base64,AA==','data:image/png;base64,Wg==']){
+    await assert.rejects(plan(source.replace(uri,url)),/内嵌/);
+  }
+  await assert.rejects(plan(source.replace(uri+'"','https://example.org/a" href="'+uri+'"')),/内嵌/);
+  await assert.rejects(plan(source.replace('rotate(-12)','skewX(25)')),/斜切/);
+  page.off('request',observe);assert.deepEqual(external,[]);
+  const parsed=await plan(source);
+  assert.equal(parsed.operations.length,1);
+  const [op]=parsed.operations;
+  assert.equal(op.images.length,1);
+  for(const damage of [
+    op=>{op.images[0]=op.images[0].slice(0,-10);},
+    op=>{op.steps.find(s=>s.kind==='image').patch.asset='foreign';},
+    op=>{op.steps.find(s=>s.kind==='image').patch.png=1;}
+  ]){
+    const broken=structuredClone(op);damage(broken);
+    const rejected=await request('commands',{revision:prior.revision,operations:[broken]});
+    assert.ok(!rejected.ok);assert.match(await rejected.text(),/SVG|PNG/);
+  }
+  const intact=await api(projectRoute);
+  assert.equal(intact.revision,prior.revision);
+  assert.deepEqual(intact.paint.assets,prior.paint.assets);
+  assert.deepEqual(intact.paint.imageDocuments,prior.paint.imageDocuments);
+
+  await page.reload();
+  await page.locator('[data-area-mode=drawing]:enabled').click({timeout:45000});
+  const editor=page.locator('.editor-area[data-editor=image]').first();
+  const changed=page.waitForResponse(r=>r.url().endsWith('/paint/commands')&&r.request().method()==='POST');
+  await editor.locator('input[aria-label="选择图片作为新文档"]').setInputFiles({
+    name:'mixed.svg',mimeType:'image/svg+xml',buffer:Buffer.from(source)});
+  const reply=await changed;
+  assert.ok(reply.ok(),reply.ok()?'':(await reply.text()).slice(0,300));
+  const saved=await api(projectRoute);
+  assert.equal(saved.revision,prior.revision+1);
+  const [id,doc]=Object.entries(saved.paint.imageDocuments).find(([,v])=>v.name==='mixed.svg');
+  const images=board=>board.layers.filter(l=>l.kind==='image'&&!l.text);
+  assert.equal(images(doc).length,4);
+  const assets=new Set(images(doc).map(l=>l.asset));
+  assert.equal(assets.size,1);
+  assert.equal(doc.layers.filter(l=>l.maskEnabled).length,1);
+  assert.equal(doc.layers.filter(l=>l.text).length,1);
+  const entry=saved.paint.assets[images(doc)[0].asset];
+  assert.deepEqual([entry.width,entry.height],[48,24]);
+  const actual=await raster(id,saved.revision);
+  const controls=await pixels(await render(page,source.replace(title,'')));
+  // Independent SVG rasterization cannot use non-embedded fonts. Exclude just
+  // the title from this comparison. The text suite checks each glyph baseline.
+  const compare=({data,info})=>({data:data.subarray(0,640*4*303),info});
+  const metrics=difference(compare(actual),compare(controls));
+  console.log('PNG in SVG, Chromium reference',metrics);
+  assert.ok(metrics.error<1&&metrics.bad<.02);
+  await editor.getByRole('button',{name:'图像导出选项'}).click();
+  const downloaded=page.waitForEvent('download');
+  await page.getByRole('menuitem',{name:'矢量画板 SVG',exact:true}).click();
+  const file=await downloaded;
+  const exported=await readFile(await file.path(),'utf8');
+  assert.ok(exported.includes(uri));
+  assert.equal((exported.match(/<image /g)??[]).length,1);
+  assert.equal((exported.match(/<use /g)??[]).length,4);
+  assert.match(exported,/<text /);
+  assert.match(exported,/<path /);
+  const rasterSVG=await pixels(await render(page,exported));
+  const out=difference(compare(actual),compare(rasterSVG));
+  console.log('PNG in exported SVG, Chromium',out);
+  assert.ok(out.error<1&&out.bad<.02);
+  const one=await api(paintRoute+'/image-vector',{revision:saved.revision,action:'svg',documentId:id,layerIds:[images(doc)[2].id]});
+  assert.equal((one.svg.match(/<image /g)??[]).length,1);
+  assert.doesNotMatch(one.svg,/<text /);
+  const undid=await api(paintRoute+'/undo',{revision:saved.revision});
+  assert.deepEqual(undid.paint.imageDocuments,prior.paint.imageDocuments);
+  assert.deepEqual(undid.paint.assets,prior.paint.assets);
+  const redo=await api(paintRoute+'/redo',{revision:undid.revision});
+  assert.deepEqual(redo.paint.imageDocuments[id],doc);
+  const back=await plan(exported);
+  const restored=await api(paintRoute+'/commands',{revision:redo.revision,operations:back.operations});
+  const board=restored.paint.imageDocuments[back.documentId];
+  const labels=d=>images(d).map(l=>[l.asset,l.name,l.opacity]);
+  assert.deepEqual(labels(board),labels(doc));
+  assert.equal(board.layers.length,doc.layers.length);
+  assert.equal(board.layers.find(l=>l.text)?.text.content,'M-01');
+  const roundtrip=difference(actual,await raster(back.documentId,restored.revision));
+  console.log('PNG in SVG reimport',roundtrip);
+  assert.ok(roundtrip.error<.02&&roundtrip.bad<.001);
+  console.log('PASS M-01 image, shape, editable text, reuse, meet, slice, asymmetric scaling, alpha and atomic recovery');
 }

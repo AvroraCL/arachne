@@ -27,6 +27,7 @@ function clipRule(node){
 export function collectClips(root,width,height){
   const definitions=new Map();
   for(const clip of root.querySelectorAll('clipPath')){
+    if(clip.querySelector('image'))throw Error('请将 SVG 裁剪中的图片转为路径');
     if(clip.querySelector('text'))throw Error('请将 SVG 裁剪文字转为路径');
     const units=clip.getAttribute('clipPathUnits')||'userSpaceOnUse';
     if(!['objectBoundingBox','userSpaceOnUse'].includes(units))throw Error('SVG 裁剪单位无效');
@@ -70,6 +71,7 @@ export function clipPlanner({definitions,paths,viewport,segments,projector}){
     if(!def)throw Error('SVG 找不到本地裁剪路径 #'+id.slice(0,72));
     const matrix=localMatrix(owner);
     if(def.object){
+      if(owner.localName==='image'||owner.querySelector('image'))throw Error('请先展开按图片边界裁剪的 SVG 蒙版');
       if(owner.localName==='text'||owner.querySelector('text'))throw Error('请先展开按文字边界裁剪的 SVG 蒙版');
       const members=paths.filter(p=>owner.contains(p.userData.node));
       const projection=projector(members,matrix);
