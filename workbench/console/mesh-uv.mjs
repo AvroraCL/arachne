@@ -70,10 +70,10 @@ export function planUVEdit(file,{material,changes,udim,keepPaint,set=0}){
   const transfer=set===0&&keepPaint===true,tiled=udim===true&&!transfer;
   const targets=new Map(parts(file,material).map(item=>[item.node+':'+item.primitive,item.part]));
   if(!Array.isArray(changes)||!changes.length)throw Error('请选择要调整的 UV');
-  return changes.map(({node,primitive,points})=>{
+  return changes.map(({node,primitive,points,islands:scope})=>{
     const key=node+':'+primitive,part=targets.get(key);
     if(!Number.isSafeInteger(node)||!Number.isSafeInteger(primitive)||!part||!targets.delete(key))throw Error('UV 目标已变化');
-    const {rows,vertices,corners,uv}=topology(file,part,set),edits=new Map();
+    const {rows,vertices,corners,uv,indices,islands}=topology(file,part,set),edits=new Map();
     if(!Array.isArray(points)||!points.length||points.length>vertices.length)throw Error('UV 选区无效');
     for(const [id,u,v] of points){
       if(!Number.isSafeInteger(id)||!vertices[id]||edits.has(id))throw Error('UV 选区无效');
@@ -84,6 +84,30 @@ export function planUVEdit(file,{material,changes,udim,keepPaint,set=0}){
       edits.set(id,[Math.fround(u),Math.fround(v)]);
     }
     const offsets=[];
+    if(scope!==undefined){
+      if(!Array.isArray(scope)||!scope.length||scope.length>islands.length)throw Error('UV 岛选区无效');
+      const selected=new Set(scope),available=new Set(islands);
+      if(selected.size!==scope.length||scope.some(id=>!available.has(id)))throw Error('UV 岛选区无效');
+      // A seam may use distinct glTF rows, or a single row for both islands.
+      // Only the latter needs another copy of its vertex attributes.
+      const fixed=new Set(),copies=new Map(),extra=[],values=uv.flat(),applied=new Set();
+      corners.forEach((id,i)=>{
+        if(edits.has(id)&&!selected.has(islands[Math.floor(i/3)]))fixed.add(indices[i]);
+      });
+      corners.forEach((id,i)=>{
+        if(!edits.has(id)||!selected.has(islands[Math.floor(i/3)]))return;
+        let row=indices[i];
+        if(fixed.has(row)){
+          if(!copies.has(row))copies.set(row,uv.length+extra.push(row)-1);
+          row=indices[i]=copies.get(row);
+        }
+        const [u,v]=edits.get(id);
+        values[row*2]=u;values[row*2+1]=v;
+        offsets.push([i,...vertices[id],u,v]);applied.add(id);
+      });
+      if(applied.size!==edits.size)throw Error('UV 岛选区已变化');
+      return {node,primitive,offsets,values,indices,extra};
+    }
     corners.forEach((id,i)=>{if(edits.has(id))offsets.push([i,...vertices[id],...edits.get(id)]);});
     return {node,primitive,offsets,values:uv.flatMap((pair,i)=>edits.get(rows[i])??pair)};
   });
@@ -149,7 +173,8 @@ export function editCorrespondence(file,material,edits){
     const indices=part.indices==null?points.map((_,i)=>i):rows(file,part.indices,'SCALAR',true);
     const offsets=indices.map((row,i)=>{
       const [u,v]=points[row];
-      return change?[i,u,v,change.values[2*row],change.values[2*row+1]]:[i,u,v,u,v];
+      const target=change?.indices?.[i]??row;
+      return change?[i,u,v,change.values[2*target],change.values[2*target+1]]:[i,u,v,u,v];
     });
     return {offsets};
   }));

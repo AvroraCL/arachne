@@ -115,4 +115,11 @@ try{
     assert.equal(await count(),'1');
   }
   console.log('PASS edge selection and atlas packing leave point-contact islands in place');
+  await keys('g','0','.','1','Enter');
+  const [slide]=await page.evaluate(()=>operations.splice(0));
+  const shifted=await evaluateMesh(touching,{operation:slide});
+  const actual=corners(read(shifted.bytes).layout[0]),before=corners(layout.layout[0]);
+  assert.deepEqual(actual.slice(3),before.slice(3));
+  assert.deepEqual(actual.slice(0,3),before.slice(0,3).map(([x,y])=>[Math.fround(x+.1),y]));
+  console.log('PASS moving a whole island leaves the shared corner on the stationary island');
 }finally{await browser.close();}

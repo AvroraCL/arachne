@@ -396,7 +396,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(!vertices.size||pending||transform||bridge.busy())return;
     if(!options.overlay)toggle('overlay');
     focus();
-    const edit=uvTransform(mesh,vertices,!keepPaint(),aspect()),pivot=options.cursorPivot?cursor:edit.center;
+    const edit=uvTransform(mesh,vertices,!keepPaint(),aspect(),mode===3?selected:null),pivot=options.cursorPivot?cursor:edit.center;
     const start=point??[pivot[0]+.15,pivot[1]];
     transform={kind,edit,pivot,start,valid:true,origin:project.origin(),axis:'',entry:'',pixels:!!options.pixelUnits};
     message='移动鼠标或输入数值，'+(kind==='rotate'?'角度':kind==='move'?'X / Y 限轴，P 切换像素':'X / Y 限轴')+'，Enter 确认，Esc 取消';refresh();
@@ -476,7 +476,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   function arrange(){
     if(!mesh||!vertices.size||pending||transform||drag||bridge.busy())return;
     if(!options.overlay)toggle('overlay');
-    const original=mesh,origin=project.origin(),edit=uvTransform(mesh,vertices,!keepPaint(),aspect());
+    const original=mesh,origin=project.origin(),edit=uvTransform(mesh,vertices,!keepPaint(),aspect(),mode===3?selected:null);
     const groups=mode===3?[...selected].map(i=>mesh.groups[3][i]):[...vertices].map(i=>[i]);
     if(mode!==3&&mode!==0&&mode!==1){ctx.error(Error('请切换为岛、顶点或边选择模式'));return;}
     const bounds=groups.map(ids=>{
@@ -487,12 +487,12 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       const [a,b]=mesh.points[i],[c,d]=mesh.points[j],[x,y]=mesh.points[k];
       return (c-a)*(y-b)-(x-a)*(d-b);
     };
-    const related=mesh.triangles.filter(t=>t.ids.some(i=>vertices.has(i))&&Math.abs(area(t.ids))>1e-12);
+    const related=mesh.triangles.filter(t=>(mode===3?selected.has(t.island):t.ids.some(i=>vertices.has(i)))&&Math.abs(area(t.ids))>1e-12);
     const restore=()=>{if(mesh===original){edit.restore();schedule();}};
     showArrangeDialog({host:stage,uv:true,kind:mode===3?'UV 岛':'顶点',bounds,active:groups.length-1,cursor,snap:options.snap,
       signal,focus,restore,preview(axis,moves){
         if(mesh!==original||origin.revision!==project.document?.revision)throw Error('UV 数据已改变，请重新选择');
-        edit.restore();
+        edit.restore();edit.prepare();
         const moved=new Map();
         for(const [k,ids] of groups.entries())for(const id of ids){
           if(moved.has(id)){
