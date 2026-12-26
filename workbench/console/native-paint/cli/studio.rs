@@ -77,7 +77,7 @@ pub struct Recipe {
     /// 仅按清单 render 出图，不重复应用图层或场景
     #[arg(long, conflicts_with = "preview")]
     render_only: bool,
-    /// 等待任务并下载 PNG
+    /// 等待任务并下载 PNG，指定 .exr 时下载 EXR 成片
     #[arg(long)]
     output: Option<PathBuf>,
     #[arg(long, requires = "output")]
