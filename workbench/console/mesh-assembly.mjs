@@ -254,6 +254,17 @@ export function assembleMesh(op,{file,doc,changed,hidden,part,primitiveCount,ind
       }
     }
     for(const [index,id] of targets.entries())doc.nodes[id].mesh=doc.meshes.push(outputs[index])-1;
+    // Splitting can move a whole slot away from the old object, unlike a
+    // full duplication. Record only slots that actually have faces per part.
+    const slots=targets.map(()=>new Set());
+    for(const [i,input] of inputs.entries()){
+      const name=doc.materials?.[input.material]?.name;
+      if(name)for(const group of new Set(groups[i]))slots[group].add(name);
+    }
+    const keptSlots=[...slots[0]];
+    for(const [index,copy] of copies.entries()){
+      copy.keptSlots=keptSlots;copy.slots=[...slots[index+1]];
+    }
   }else{
     const reparenting=new Set(changes.filter(c=>'parent'in c).map(c=>c.node));
     if(reparenting.size){
