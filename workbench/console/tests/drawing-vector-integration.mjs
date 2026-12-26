@@ -48,7 +48,10 @@ try{
   const errors=[];
   page.on('pageerror',error=>{console.error(error.message);errors.push(error.message);});
   await page.goto(origin+'/?project='+project);
-  await page.locator('[data-area-mode=drawing]').click();
+  // Loading the 4K sample can take longer than an individual editor action.
+  const drawing=page.locator('[data-area-mode=drawing]');
+  await page.locator('[data-area-mode=drawing]:enabled').waitFor({timeout:45000});
+  await drawing.click();
   const editor=page.locator('.editor-area[data-editor=image]').first();
   const files=(text)=>({name:'vector.svg',mimeType:'image/svg+xml',buffer:Buffer.from(text)});
   const svg='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 160 90">'+
