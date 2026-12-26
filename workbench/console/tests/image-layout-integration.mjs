@@ -1227,9 +1227,11 @@ image.save(sys.stdout.buffer,format='PNG')
   };
   await page.route(probeUrl,blockProbe);
   await page.reload();
-  await canvas.focus();
+  // Reload can attach a hidden canvas before the saved tool and board are ready.
+  // A focus() on that node silently sends the shortcut to <body>.
   await editor.getByRole('button',{name:'抓手',exact:true,pressed:true}).waitFor();
-  await page.keyboard.press(modifier+'+t');
+  await canvas.waitFor({state:'visible'});
+  await canvas.press(modifier+'+t');
   const transformOptions=editor.locator('.document-layout-options');
   await Promise.race([boundsProbe,delay(10000).then(()=>{throw Error('联合变换没有请求图层边界');})]);
   assert.equal(await transformOptions.isVisible(),false);
