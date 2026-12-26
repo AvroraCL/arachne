@@ -1093,7 +1093,12 @@ export function livePaintInput(doc,{revision,operation,operations,glassIndexPass
   if(isolatedLayer!==undefined&&(inspectMask||!next.paint.layers.some(l=>l.id===isolatedLayer)))throw Error('独显图层无效');
   if(glassIndexPass&&(rawLayer||pickUv||inspectMask||isolatedLayer||resolution>2048))throw Error('折射率贴图请求无效');
   const input=paintInput(next,undefined,glassIndexPass);
-  if(rawLayer){input.paint={...input.paint,base:{color:'#383838',metallic:0,roughness:.5}};delete input.paint.baseChannels;delete input.paint.materialGraph;input.materialPlan=null;delete input.materialFingerprint;}
+  if(rawLayer){
+    input.paint.thumbnailBase={color:'#383838',metallic:0,roughness:.5};
+    delete input.paint.materialGraph;
+    input.materialPlan=null;
+    delete input.materialFingerprint;
+  }
   return {...input,inspectMask,isolatedLayer,uvGuide:uvGuide===true,liveResolution:resolution,liveFormat:format};
 }
 function imageSourceDocument(doc,documentId){
