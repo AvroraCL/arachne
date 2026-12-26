@@ -200,7 +200,7 @@ pub(super) fn download_job_output(
     job: &Value,
     output: &Path,
     replace: bool,
-) -> Result<String> {
+) -> Result<(String, String)> {
     if !replace && output.try_exists()? {
         return Err(super::output_exists(output).into());
     }
@@ -214,11 +214,17 @@ pub(super) fn download_job_output(
     let artifact =
         find_render_artifact(job, &files_prefix).ok_or("渲染任务没有可下载的成品文件")?;
     let bytes = workbench.get_bytes(&format!("{files_prefix}{artifact}"), MAX_DOWNLOAD_BYTES)?;
-    save_artifact(output, replace, &artifact, &job["render"], &bytes)?;
-    Ok(artifact)
+    let digest = save_artifact(output, replace, &artifact, &job["render"], &bytes)?;
+    Ok((artifact, digest))
 }
 
-fn save_artifact(output: &Path, replace: bool, artifact: &str, render: &Value, bytes: &[u8]) -> Result<()> {
+fn save_artifact(
+    output: &Path,
+    replace: bool,
+    artifact: &str,
+    render: &Value,
+    bytes: &[u8],
+) -> Result<String> {
     // An EXR job's primary digest refers to the EXR, not the PNG preview.
     let expected = if artifact.ends_with(".png") {
         render["pngSha256"].as_str().or_else(|| {
@@ -229,7 +235,8 @@ fn save_artifact(output: &Path, replace: bool, artifact: &str, render: &Value, b
     } else {
         None
     };
-    if expected.is_some_and(|hash| arachne_paint::file_hash::digest_hex(Sha256::digest(bytes)) != hash) {
+    let digest = arachne_paint::file_hash::digest_hex(Sha256::digest(bytes));
+    if expected.is_some_and(|hash| digest != hash) {
         return Err(Error::new("render_failed", "下载的出图文件与任务指纹不一致").into());
     }
     if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -256,7 +263,8 @@ fn save_artifact(output: &Path, replace: bool, artifact: &str, render: &Value, b
     if !replace || result.is_err() {
         let _ = fs::remove_file(pending);
     }
-    result
+    result?;
+    Ok(digest)
 }
 
 #[test]
@@ -274,7 +282,7 @@ fn download_protects_previous_outputs_and_checks_the_selected_render_digest() {
     assert!(save(false, png).is_err());
     assert!(save(true, b"truncated").is_err());
     assert_eq!(fs::read(&output).unwrap(), b"previous");
-    save(true, png).unwrap();
+    assert_eq!(save(true, png).unwrap(), digest);
     assert_eq!(fs::read(&output).unwrap(), png);
     assert_eq!(fs::read(&backup).unwrap(), b"previous");
     assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
@@ -321,7 +329,7 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, command: Render) 
                 workbench.request(&format!("{root}/jobs/{job_id}"), None)?
             };
             if let Some(out) = &args.output {
-                let artifact = download_job_output(&workbench, &id, &job, out, args.replace)?;
+                let (artifact, _) = download_job_output(&workbench, &id, &job, out, args.replace)?;
                 job["downloadedArtifact"] = json!(artifact);
                 job["savedOutput"] = json!(out);
             }
@@ -398,7 +406,7 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, command: Render) 
             let job_id = submitted["id"].as_str().ok_or("出图接口未返回任务 ID")?;
             let mut job = wait_for_job(&workbench, &id, job_id, args.timeout)?;
             if let Some(out) = &args.output {
-                let artifact = download_job_output(&workbench, &id, &job, out, args.replace)?;
+                let (artifact, _) = download_job_output(&workbench, &id, &job, out, args.replace)?;
                 job["downloadedArtifact"] = json!(artifact);
                 job["savedOutput"] = json!(out);
             }
