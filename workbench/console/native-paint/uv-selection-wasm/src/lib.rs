@@ -10,6 +10,11 @@ use serde::{Deserialize, Serialize};
 
 #[path = "../../adjustment_hue.rs"]
 mod adjustment_hue;
+#[path = "../../box_pass.rs"]
+mod box_pass;
+#[path = "../../frame_nodes.rs"]
+mod frame_nodes;
+mod animation_composite;
 #[path = "../../adjustment_schema.rs"]
 mod adjustment_schema;
 #[path = "../../capacity.rs"]

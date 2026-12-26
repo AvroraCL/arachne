@@ -235,13 +235,7 @@ fn apply_nodes(src: &Image, other: Option<&Image>, plan: &[Node]) -> Result<Vec<
                 exposure,
                 saturation,
             } if exposure.abs() <= 24. && (0.0..=10.).contains(&saturation) => {
-                let k = exposure.exp2();
-                for p in &mut rgba {
-                    let l = p[0] * 0.2126 + p[1] * 0.7152 + p[2] * 0.0722;
-                    for c in &mut p[..3] {
-                        *c = (l + (*c - l) * saturation) * k;
-                    }
-                }
+                crate::frame_nodes::grade(&mut rgba, exposure, saturation);
             }
             Node::Glow {
                 threshold,
@@ -251,25 +245,7 @@ fn apply_nodes(src: &Image, other: Option<&Image>, plan: &[Node]) -> Result<Vec<
                 && threshold >= 0.
                 && (0.0..=10.).contains(&strength) =>
             {
-                let mut light = rgba.clone();
-                for p in &mut light {
-                    let v = p[0].max(p[1]).max(p[2]);
-                    let gain = if v > threshold {
-                        strength * (1. - threshold / v)
-                    } else {
-                        0.
-                    };
-                    for c in p {
-                        *c *= gain;
-                    }
-                }
-                filters::blur(light.as_flattened_mut(), h, w, 4, radius, 0.);
-                for (p, l) in rgba.iter_mut().zip(light) {
-                    for k in 0..3 {
-                        p[k] += l[k];
-                    }
-                    p[3] = (p[3] + l[3]).min(1.);
-                }
+                crate::frame_nodes::glow(&mut rgba, w, h, threshold, radius, strength);
             }
             Node::Focus {
                 distance,

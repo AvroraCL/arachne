@@ -1,7 +1,7 @@
 import {sequenceId,frameDirectory,sequenceArchives} from './animation-sequence.mjs';
 import {framePlan} from './animation-edit.mjs';
 import {audioTracks,mixBlock,rate} from './animation-audio.mjs';
-import {mp4Header} from './uv-selection-geometry.mjs';
+import {compositeAnimation,mp4Header} from './uv-selection-geometry.mjs';
 
 async function encodeSound(audio,clip,start,duration,mp4,cancelled){
   const samples=Math.round(duration*rate);
@@ -164,6 +164,13 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
       let png=await cache?.read(n);
       progress(i+1,count,png?'已续用':'');
       const repeated=!png&&await draw(n,canvas);
+      // Cached and repeated frames already include the node chain.
+      if(!png&&!repeated&&options.composite?.length){
+        const ctx=canvas.getContext('2d',{willReadFrequently:true});
+        const image=ctx.getImageData(0,0,width,height);
+        compositeAnimation(image.data,width,height,options.composite);
+        ctx.putImageData(image,0,0);
+      }
       check();
       if(encoder){
         if(png){

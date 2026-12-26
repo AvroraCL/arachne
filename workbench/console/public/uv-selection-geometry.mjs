@@ -3388,3 +3388,16 @@ export function viewportCadence(intervals,hz=0){
   const [fps,mean,p50,p95,p99,max,late,zero]=scratch.subarray(intervals.length);
   return {samples:intervals.length,fps,mean,p50,p95,p99,max,late:late<0?null:late,zero};
 }
+
+export function compositeAnimation(rgba,width,height,nodes){
+  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||
+    width>8192||height>8192||rgba.byteLength!==width*height*4||!Array.isArray(nodes)||nodes.length>128)
+    throw Error('动画合成参数无效');
+  if(!nodes.length)return;
+  const json=new TextEncoder().encode(JSON.stringify(nodes));
+  const data=coordinates(Math.ceil((rgba.byteLength+json.length)/8)),ptr=data.byteOffset;
+  const bytes=new Uint8Array(data.buffer,ptr,rgba.byteLength+json.length);
+  bytes.set(rgba);bytes.set(json,rgba.byteLength);
+  if(!kernel.animation_composite(ptr,width,height,json.length))throw Error('动画合成节点参数无效');
+  rgba.set(new Uint8Array(kernel.memory.buffer,ptr,rgba.byteLength));
+}

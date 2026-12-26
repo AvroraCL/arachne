@@ -1,3 +1,5 @@
+import {schema as compositorSchema} from './render-compositor.mjs';
+import {nodeChain} from './node-chain.mjs';
 import {activeExtension} from './extension-center.mjs';
 import {animationFrames} from './paint-delivery-options.mjs';
 import {framePlan,simplifyChannel} from './animation-edit.mjs';
@@ -226,6 +228,13 @@ function exporter(ctx,s){
   const oidn=toggle('OIDN 降噪'),guides=toggle('保留材质细节'),alpha=toggle('透明背景'),resume=toggle('断点续渲',['png','folder'].includes(format.value));
   guides.parentNode.title='采集底色和法线，减少降噪时纹理丢失。仅支持不透明画面，会增加显存占用。';
   oidn.onchange=alpha.onchange=update;
+  const effects=el('details','motion-composite'),form=el('form');
+  effects.append(el('summary','','逐帧合成'),form);body.append(effects);
+  form.onsubmit=e=>e.preventDefault();
+  const {grade,glow}=compositorSchema({objects:{},materials:{}});
+  const readNodes=nodeChain(form,{grade,glow},[],nodes=>{
+    effects.querySelector('summary').textContent='逐帧合成'+(nodes.length?' ('+nodes.length+')':'');
+  });
   let resumeEdited=false,addon,neural;
   function unload(){
     addon?.dispose();addon=null;neural=null;
@@ -273,6 +282,7 @@ function exporter(ctx,s){
   const go=button('开始导出',async()=>{
     const [w,h]=dimensions();
     const busy=b=>{
+      form.inert=b;
       addon?.busy(b);
       const selects=[size,scale,format,engine,blur,upscale];
       for(const n of [go,...selects,start,end,step,...presets.children,count,oidn,guides,alpha,resume,sound,shutter,temporal])n.disabled=b;
@@ -281,6 +291,7 @@ function exporter(ctx,s){
     if(s.exporting)return;
     update();
     if(go.disabled)return;
+    if(!form.checkValidity()){effects.open=true;form.reportValidity();return;}
     if(neural&&!activeExtension('neural-render')){refresh();return;}
     busy(true);info.textContent='准备渲染…';
     const trace=engine.value==='trace',png=['png','folder'].includes(format.value);
@@ -288,6 +299,8 @@ function exporter(ctx,s){
       guides:trace&&oidn.checked&&guides.checked&&!(png&&alpha.checked),transparent:png&&alpha.checked,resume:!temporal.checked&&resume.checked,
       upscale:trace&&!png&&blur.value==='1'?upscale.value:'native',
       sound:!png&&sound.checked,blur:+blur.value,shutter:+shutter.value/360,temporal:temporal.checked ? .65 : 0};
+    const nodes=readNodes();
+    if(nodes.length)options.composite=nodes;
     if(neural)Object.assign(options,{neural,oidn:true,guides:true,temporal:.65,resume:false});
     try{
       const directory=format.value==='folder'?await window.showDirectoryPicker({mode:'readwrite',id:'arachne-frames'}):undefined;
