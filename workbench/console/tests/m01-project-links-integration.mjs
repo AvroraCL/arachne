@@ -9,7 +9,7 @@ await using tmp=await createTestRun('m01links-');
 process.env.ARACHNE_DATA_DIR=tmp.path;
 process.env.ARACHNE_ALLOW_EXTERNAL_DATA='1';
 const {read,travel}=await import('../store.mjs');
-const {updateProjectGlb}=await import('../model-registration.mjs');
+const {importModelProject,updateProjectGlb}=await import('../model-registration.mjs');
 const {restorePaint,savePaintCopy,runPaintCommands}=await import('../paint.mjs');
 const archive=path.resolve(import.meta.dirname,'../../../examples/m01/M-01.arcd');
 const {id}=await restorePaint(archive,tmp.path);
@@ -87,6 +87,36 @@ const link=async request=>{
  const fork=await savePaintCopy(restored,{revision:restored.revision,name:'保留工程字体'});
  assert.deepEqual(await fs.readFile(await paintFontFile(fork,font.id)),bytes);
  assert.equal((await fs.stat(fontPath)).size,bytes.length+7);
+}
+// The same file-local index is a different part in the second registration.
+{
+ const base=await savePaintCopy(d,{revision:d.revision,name:'几何蒙版源'});
+ const {doc:model,bin}=unpack(await fs.readFile(base.source.reviewSource));
+ const node=model.nodes.findIndex(n=>n.name==='Dorsal'),layer=base.paint.layers[0];
+ const geometryMask={enabled:true,exclude:false,objects:[node]};
+ const origin=await runPaintCommands(base,{revision:base.revision,
+  operations:[{op:'update',id:layer.id,patch:{geometryMask}}]});
+ const key=base.source.material;
+ const request={action:'link',kind:'material',key,source:origin.id,sourceRevision:origin.revision};
+ await assert.rejects(projectLinks(target,{...request,revision:target.revision,target:'Signal'}),/几何蒙版/);
+ assert.equal(read(target.id).revision,target.revision);
+ model.nodes.unshift({name:'Unused'});
+ for(const scene of model.scenes)scene.nodes=scene.nodes.map(i=>i+1);
+ for(const n of model.nodes)if(n.children)n.children=n.children.map(i=>i+1);
+ const dir=await fs.mkdtemp(path.join(tmp.path,'reindexed-')),file=path.join(dir,'target.glb');
+ await fs.writeFile(file,writer(model,bin).finish());
+ const fresh=await importModelProject(file,dir,'glb',{name:'部件顺序不同',workingColorSpace:origin.paint.workingColorSpace});
+ const prepared=await runPaintCommands(fresh,{revision:fresh.revision,
+  operations:[{op:'textureSet',name:key,edit:{op:'base',patch:{roughness:.52}}}]});
+ const linked=await projectLinks(prepared,{...request,revision:prepared.revision,target:key});
+ const maskOf=project=>project.paint.textureSets[key].layers.find(l=>l.id===layer.id).geometryMask;
+ assert.deepEqual(maskOf(read(linked.id)),{...geometryMask,objects:[node+1]});
+ assert.deepEqual(read(origin.id).paint.layers[0].geometryMask,geometryMask);
+ const unchanged=await projectLinks(linked,{action:'refresh',id:linked.paint.assetLinks[0].id,
+  revision:linked.revision,sourceRevision:origin.revision});
+ assert.equal(unchanged.revision,linked.revision);
+ travel(linked.id,linked.revision,'undo');
+ assert.deepEqual(read(linked.id).paint.textureSets[key],prepared.paint.textureSets[key]);
 }
 await link({action:'link',kind:'collection',key:'head'});
 const mesh=async()=>unpack(await fs.readFile(target.source.reviewSource)).doc;

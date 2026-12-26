@@ -10,6 +10,8 @@ import {validateProjectPaint,prepareLinkedMaterialFiles} from './paint.mjs';
 import {referencedFonts} from './smart-material.mjs';
 import {projectWorkingSpace} from './public/image-color-spaces.mjs';
 import {registerMeshEdit} from './model-registration.mjs';
+import {renderSceneObjects} from './render-scene-objects.mjs';
+import {remapGeometryMasks} from './public/uv-selection-geometry.mjs';
 import {collectionObjectIds} from './public/scene-collections.mjs';
 import {unpack,worldMatrix} from './mesh-glb.mjs';
 
@@ -50,6 +52,20 @@ async function geometry(source){
   const objects=doc.nodes.flatMap((n,id)=>n.mesh==null||!parents.has(id)?[]:[{id,label:n.name||'Node '+id}]);
   return {doc,objects,parents};
 }
+async function linkGeometryMasks(source,doc,key,target,layers){
+  const masks=layers.map(l=>l.geometryMask).filter(m=>m?.objects.length);
+  if(!masks.length)return;
+  const objects=[...new Set(masks.flatMap(m=>m.objects))];
+  const members=async(project,slot)=>(await renderSceneObjects(project)).objectSlots
+    .filter(o=>o.slots.includes(slot)).map(o=>[o.nodeIndex,o.name]);
+  // Compare the original GLB names, never project-specific display labels or
+  // indices that happen to have the same value in another file.
+  const sameModel=doc.source.format==='glb'&&!!binding(source)&&binding(source)===binding(doc);
+  const [from,to]=await Promise.all([members(source,key),members(doc,target)]);
+  const mapped=remapGeometryMasks({source:from,target:to,sameModel,objects});
+  const index=new Map(objects.map((id,i)=>[id,mapped[i]]));
+  for(const mask of masks)mask.objects=mask.objects.map(id=>index.get(id));
+}
 async function linkStack(doc,source,record,stage,filesOnly){
   const {key,target}=record,from=stack(source,key),to=stack(doc,target);
   if(!from||!to)throw Error('引用的材质槽已移除');
@@ -64,6 +80,11 @@ async function linkStack(doc,source,record,stage,filesOnly){
   if(!keep.includes('layers')&&copy.layers.some(l=>l.instanceId||l.documentMaps||l.materialId||l.projector||l.surfaceBinding)||
     source.paint.textureLayout?.[key]||source.paint.uvTransfers?.some(t=>t.material===key))
     throw Error('该材质依赖源场景、图像文档或瓦片，请先烘焙为普通图层');
+  if(!keep.includes('layers')&&copy.layers.some(l=>l.geometryMask?.objects.length)){
+    await linkGeometryMasks(source,doc,key,target,copy.layers);
+    // A target-only reindex can change the binding even at the same source revision.
+    if(filesOnly&&hash(JSON.stringify(copy.layers))!==record.sections?.layers)filesOnly=false;
+  }
   const text=JSON.stringify(Object.fromEntries(fields.filter(k=>!keep.includes(k)).map(k=>[k,copy[k]])));
   for(const [id,entry] of Object.entries(source.paint.assets)){
     if(!text.includes(id))continue;
