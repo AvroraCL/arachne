@@ -253,6 +253,13 @@ export function motionTools({scene,canvas,getCamera,navigate,request}){
       if(object&&tool){
         controls.camera=getCamera();controls.setMode(tool);controls.setSpace(tool==='translate'?'world':'local');
         center=origin(object,root,bounds);
+        if(object!==root&&next.pose.some(t=>t.kind==='object'&&t.target!==current.target)){
+          // The pivot already holds its own relative channels. Inherit only
+          // the posed ancestors, including an explicit animation parent.
+          const inherited=next.pose.map(t=>t.kind==='object'&&t.target===current.target?
+            {...t,values:[0,0,0,0,0,0,1,1,1]}:t);
+          attachment.matrix.copy(rigOffsets(root,bounds,inherited)(current.target));
+        }
         const v=values,d=Math.PI/180;
         pivot.position.copy(center).add(new T.Vector3(v[0],v[2],-v[1]));
         pivot.rotation.set(v[3]*d,v[5]*d,-v[4]*d,'YZX');
