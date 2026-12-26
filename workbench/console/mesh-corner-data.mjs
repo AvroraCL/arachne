@@ -12,6 +12,49 @@ export function tangentTransform(matrix){
   };
 }
 
+// Wall vertices inherit the source positions, skin and colors. Their UVs and
+// tangent frames are new. Evaluate morph directions from the displaced wall.
+export function shellCornerData(names=[]){
+  const tangent=names.includes('TANGENT');
+  const uv=names.filter(name=>name.startsWith('TEXCOORD_'));
+  const targets=names.filter(name=>/^\$morph_\d+_(NORMAL|TANGENT)$/.test(name));
+  const normals=targets.filter(name=>name.endsWith('_NORMAL'));
+  if(!tangent&&!uv.length&&!targets.length)return;
+  function frame([a,b,c,d]){
+    const u=a.clone().sub(b).add(d.clone().sub(c)).normalize();
+    const v=c.clone().sub(b).add(d.clone().sub(a));
+    return {TANGENT:u,NORMAL:v.cross(u).normalize()};
+  }
+  return {
+    inside(extra){
+      if(!tangent&&!normals.length)return extra;
+      const next={...extra};
+      if(tangent){
+        const [x,y,z,w]=extra.TANGENT;
+        next.TANGENT=[x,y,z,-w];
+      }
+      for(const name of normals)next[name]=extra[name].map(v=>-v);
+      return next;
+    },
+    rim(face){
+      const attrs={};
+      if(tangent||targets.length){
+        const base=frame(face.map(c=>c.p));
+        if(tangent)attrs.TANGENT=[...base.TANGENT.toArray(),-1];
+        for(const name of targets){
+          const key=name.replace(/(NORMAL|TANGENT)$/,'POSITION'),kind=name.slice(name.lastIndexOf('_')+1);
+          const moved=face[0].extra[key]&&frame(face.map(c=>c.p.clone().add(new Vector3(...c.extra[key]))));
+          attrs[name]=moved?.[kind].lengthSq()?moved[kind].sub(base[kind]).toArray():[0,0,0];
+        }
+      }
+      for(const c of face){
+        c.extra={...c.extra,...attrs};
+        for(const name of uv)c.extra[name]=c.uv.toArray();
+      }
+    }
+  };
+}
+
 // Extra glTF streams belong to face corners, never to position-welded IDs.
 // Keep them immutable, including across undo, previews and shared cage copies.
 export function readCornerData(doc,part,skin,count,read){

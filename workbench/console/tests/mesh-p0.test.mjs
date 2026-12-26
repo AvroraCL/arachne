@@ -189,20 +189,20 @@ test('baking, realizing and mirroring keep tangent directions and handedness wit
   for(const c of await corners(w.finish(),apply))check(c,[0,0,1,-1]);
 });
 
-test('array and mirror keep the source diagonal for UV and color interpolation after replay',async()=>{
+test('array, mirror and solidify keep the source diagonal for UV and color interpolation after replay',async()=>{
   // Opposite corners have the same color. Changing the diagonal changes the
   // center from red to green, even though all four corner values survive.
   const point=[[1,0,0],[2,0,0],[2,1,0],[1,1,0]];
   const signature=face=>triangles(face).map(tri=>tri.map(i=>
     [...face[i].uv.toArray(),...face[i].extra.COLOR_0].join(',')).sort());
-  for(const [type,indices] of [['array',[0,1,3,1,2,3]],['mirror',[0,1,2,0,2,3]]]){
+  for(const [type,indices] of [['array',[0,1,3,1,2,3]],['mirror',[0,1,2,0,2,3]],['solidify',[0,1,2,0,2,3]]]){
     const {doc,bin}=unpack(fixture(point,[indices])),w=writer(doc,bin);
     const part=doc.meshes[0].primitives[0];
     part.extras={arachneFaceGroups:[0,0]};
     part.attributes.COLOR_0=w.attribute([1,0,0,0,1,0,1,0,0,0,1,0],'VEC3',5126);
     part.attributes.TEXCOORD_0=w.attribute([0,0,1,0,1,1,.5,1],'VEC2',5126);
     const source=w.finish(),original=signature(loadPart(unpack(source),0).faces.get(0));
-    const op={type,axis:'X',count:2,mm:3000};
+    const op={type,axis:'X',count:2,mm:3000,rim:false};
     const first=await edit(source,op);
     const legacy=unpack(first.bytes);
     delete legacy.doc.asset.extras.arachneHardSurface.steps[0].copyTriangles;
@@ -219,6 +219,46 @@ test('array and mirror keep the source diagonal for UV and color interpolation a
           const [a,b,c]=tri.map(i=>face[i].p);
           assert.ok(b.clone().sub(a).cross(c.clone().sub(a)).dot(face[tri[0]].n)>0);
         }
+      }
+    }
+  }
+});
+
+test('solidify reverses the inner normal maps and derives rim tangent frames from their new UVs',async()=>{
+  const {doc,bin}=unpack(fixture([[0,0,0],[1,0,0],[1,1,0],[0,1,0]],[[0,1,2,0,2,3]]));
+  const w=writer(doc,bin),part=doc.meshes[0].primitives[0];
+  part.extras={arachneFaceGroups:[0,0]};
+  part.attributes.TANGENT=w.attribute(Array(4).fill([1,0,0,1]).flat(),'VEC4',5126);
+  part.attributes.TEXCOORD_1=w.attribute([2,0,3,0,3,1,2,1],'VEC2',5126);
+  const attr=values=>w.attribute(values.flat(),'VEC3',5126);
+  part.targets=[{POSITION:attr([[0,0,0],[0,1,0],[0,1,0],[0,0,0]]),
+    NORMAL:attr(Array(4).fill([0,.6,-.2])),TANGENT:attr(Array(4).fill([0,0,0]))}];
+  const op={type:'solidify',mm:10};
+  const first=await edit(w.finish(),op);
+  for(const result of [first,await edit(first.bytes,{...op,mm:20},{index:0})]){
+    const [outer,inner,...rims]=loadPart(unpack(result.bytes),0).faces.values();
+    for(const face of [outer,inner]){
+      const sign=face===outer?1:-1;
+      for(const {extra,n} of face){
+        assert.deepEqual(extra.TANGENT,[1,0,0,sign]);
+        assert.ok(extra.TEXCOORD_1[0]>=2);
+        assert.ok(Math.abs(extra.$morph_0_NORMAL[1]-.6*sign)<1e-6);
+        assert.equal(n.z,sign);
+      }
+    }
+    assert.equal(rims.length,4);
+    for(const face of rims)for(const weight of [0,1]){
+      const point=(x,y)=>{
+        const c=face.find(c=>c.uv.x===x&&c.uv.y===y);
+        return c.p.clone().addScaledVector(c.p.clone().fromArray(c.extra.$morph_0_POSITION),weight);
+      };
+      const u=point(1,0).sub(point(0,0)).normalize(),v=point(0,1).sub(point(0,0)).normalize();
+      for(const {n,extra,uv} of face){
+        assert.deepEqual(extra.TEXCOORD_1,uv.toArray());
+        const normal=n.clone().addScaledVector(n.clone().fromArray(extra.$morph_0_NORMAL),weight);
+        const tangent=n.clone().fromArray(extra.TANGENT).addScaledVector(n.clone().fromArray(extra.$morph_0_TANGENT),weight);
+        assert.ok(tangent.distanceTo(u)<1e-6);
+        assert.ok(normal.cross(tangent).multiplyScalar(extra.TANGENT[3]).distanceTo(v)<1e-6);
       }
     }
   }

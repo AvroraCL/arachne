@@ -1,4 +1,4 @@
-import {tangentTransform} from './mesh-corner-data.mjs';
+import {tangentTransform,shellCornerData} from './mesh-corner-data.mjs';
 import {syncLinks,planStack,moveLocal,geometryFrame,resizeArray,remapEdit} from './mesh-stack.mjs';
 import {autoQuad} from './mesh-auto-quad.mjs';
 import {cutMeshes} from './mesh-cut.mjs';
@@ -203,7 +203,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     if(index==null)op.fitGrid=true;
   }
   // Older copy steps retriangulated polygons. Keep their triangle IDs on replay.
-  if(index==null&&(type==='array'||type==='mirror'))op.copyTriangles=true;
+  if(index==null&&['array','mirror','solidify'].includes(type))op.copyTriangles=true;
   if(index==null&&type==='mirror')op.clipAttributes=true;
   if(index==null&&type==='shrinkwrap')op.targetRelative=true;
   if(index==null&&(type==='extrude'||type==='inset'))op.wallUV=true;
@@ -1211,8 +1211,9 @@ function solidify(inputs,op,world){
   const entries=[],points=[],lookup=new Map();
   const faces=[];
   for(const mesh of inputs){
+    const attrs=op.copyTriangles?shellCornerData(mesh.channelNames):null;
     for(const [id,face] of mesh.faces){
-      entries.push({mesh,id,face});
+      entries.push({mesh,id,face,attrs});
       faces.push(face.map(c=>{
         const key=c.p.toArray().join(',');
         if(!lookup.has(key))lookup.set(key,points.push((metric?c.p.clone().applyMatrix3(metric):c.p).toArray())-1);
@@ -1234,22 +1235,30 @@ function solidify(inputs,op,world){
   }
   if(2*entries.length+(op.rim?rims.length:0)>capacity.faces)throw Error('封边超出网格编辑预算');
   const sides=new Map(),factor={in:0,both:.5,out:1}[op.direction];
-  entries.forEach(({mesh,id,face},f)=>{
+  entries.forEach(({mesh,id,face,attrs},f)=>{
     if(!sides.has(mesh))sides.set(mesh,new Map());
     const ids=sides.get(mesh);
     const layer=inner=>face.map((c,i)=>{
       if(!ids.has(c.id))ids.set(c.id,mesh.nextVertex++);
       return {...c,id:inner?ids.get(c.id):c.id,n:inner?c.n?.clone().negate():c.n,
+        extra:inner&&attrs?attrs.inside(c.extra):c.extra,
         p:c.p.clone().addScaledVector(new Vector3(...offsets[faces[f][i]]),factor-inner)};
     });
     const outer=layer(0),inside=layer(1);
     entries[f].inside=inside;entries[f].outer=outer;
-    mesh.faces.set(id,outer);mesh.faces.set(mesh.nextFace++,[...inside].reverse());
+    const back=[...inside].reverse();
+    if(op.copyTriangles&&face.length>3){
+      outer.sourceTriangles=face.sourceTriangles??triangles(face);
+      back.sourceTriangles=outer.sourceTriangles.map(t=>t.map(k=>face.length-1-k).reverse());
+    }
+    mesh.faces.set(id,outer);mesh.faces.set(mesh.nextFace++,back);
   });
   for(const [mesh,ids] of sides)markerCopies(mesh)(ids);
   if(op.rim)for(const [f,i] of rims){
-    const {mesh,inside,outer}=entries[f],j=(i+1)%outer.length;
-    mesh.faces.set(mesh.nextFace++,[outer[j],outer[i],inside[i],inside[j]].map((c,k)=>
-      ({...c,n:null,uv:c.uv.clone().set(+(k===0||k===3),+(k>1))})));
+    const {mesh,inside,outer,attrs}=entries[f],j=(i+1)%outer.length;
+    const rim=[outer[j],outer[i],inside[i],inside[j]].map((c,k)=>
+      ({...c,n:null,uv:c.uv.clone().set(+(k===0||k===3),+(k>1))}));
+    attrs?.rim(rim);
+    mesh.faces.set(mesh.nextFace++,rim);
   }
 }
