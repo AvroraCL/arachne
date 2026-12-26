@@ -1790,6 +1790,11 @@ export function createDocumentEditor(ctx,bridge){
     moveRun.dragging=live.continueMove(moveRun.saved,{...moveRun.operation,
       transforms:[{...moveRun.operation.transforms[0],offset:moveRun.offset}]});
     return moveRun.dragging;
+  },async commitCopies({operations,layerIds,layerId},origin){
+    if(writing()||!stillOnImageSelection(project,origin))throw Error('图层或画板已变化，请重新选择');
+    await project.commands(operations,origin);
+    if(!disposed&&stillOnImageSelection(project,origin))
+      selectImage(project,{layerIds,layerId,target:'pixels'},{reveal:true});
   },commit:commitMove,onError:ctx.error,onChange:ctx.onChange});
   stripResize.observe(parameters.querySelector('.document-layout-options'));
   warpTool=createImageWarpTool({stage,canvas,parameters,signal,context:()=>{

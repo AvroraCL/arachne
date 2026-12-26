@@ -24,7 +24,7 @@ export function alignmentBounds(layer,fallback){
 
 // Preserve multi-layer arrangements when positioning on the board or in a
 // marquee. The existing six commands still align the selected roots to each other.
-export function alignmentActions({items,image,activeId,clip,preview,apply}){
+export function alignmentActions({items,image,activeId,clip,preview,apply,fixed,spacing}){
   const board={kind:'board',bounds:documentClip(image)};
   const multi=items.length>1;
   const active=items.some(item=>item.id===activeId)&&image.layers.find(layer=>layer.id===activeId);
@@ -35,9 +35,11 @@ export function alignmentActions({items,image,activeId,clip,preview,apply}){
       onFocusPreview:()=>preview(plan()),run:()=>apply(plan())};
   }
   const targeted=ref=>[centers,...alignment].map(item=>action(item,ref));
+  const custom={label:'自定义间距…',icon:'spaceX',run:spacing};
+  if(fixed)return [custom,null,...targeted({kind:'active',id:fixed.id})];
   const rows=multi?alignment.map(item=>action(item)):targeted(board);
   if(multi){
-    rows.push(null,...distribution.map(item=>action(item)),null,
+    rows.push(null,...distribution.map(item=>action(item)),custom,null,
       {label:'整体对齐画板',icon:'fit',children:targeted(board)},
       {label:'对齐活动图层',icon:'layers',enabled:!!active,
         shortcut:active?Array.from(active.name).slice(0,12).join(''):'',

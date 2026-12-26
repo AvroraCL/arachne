@@ -1,3 +1,4 @@
+import {lockedAlignment,openSpacing,spacingCopies} from './image-spacing.mjs';
 import {alignmentActions,alignmentBounds,previewAlignment} from './image-alignment.mjs';
 import {installMoveOptions,pivotGrid,warpActions} from './image-move-options.mjs';
 import {recordedGesture,traceTransform} from './ui-gesture.mjs';
@@ -17,7 +18,7 @@ const button=(label,action)=>{const node=element('button');node.type='button';no
 const guidesFrom=value=>Object.fromEntries(['x','y'].map(axis=>[axis,Array.isArray(value?.[axis])
   ?value[axis].filter(n=>Number.isFinite(n)&&n>=0&&n<=1):[]]));
 
-export function createImageMoveTool({stage,canvas,parameters,signal,settings={},context,select,preview,continueSelection,commit,onError,onChange,selection,onTransformState,warp}){
+export function createImageMoveTool({stage,canvas,parameters,signal,settings={},context,select,preview,continueSelection,commit,commitCopies,onError,onChange,selection,onTransformState,warp}){
   const options=element('div','editor-toolbar document-move-options');
   const overlay=svg('svg','document-layout-overlay'),guides=svg('g','document-layout-guides');
   const box=svg('g','document-layout-handles'),outline=svg('polygon','document-layout-outline');
@@ -82,7 +83,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     values[key]=input;field.append(input);transformOptions.append(field);
   }
   transformOptions.append(button('应用',apply),button('取消',()=>cancel()));
-  let alignOrigin;
+  let alignOrigin,spacingPanel;
   const arrangeMenu=createContextActions('对齐与分布',onError);
   const guideMenu=createContextActions('参考线操作',onError);
   arrangeMenu.bindTrigger(arrangeButton);
@@ -242,7 +243,9 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   }
   function layout(){
     const state=context();
-    if(arrangeMenu.isOpen()&&(!active||draft||!state.enabled||selectionKey(state)!==alignOrigin))arrangeMenu.close();
+    if((spacingPanel||arrangeMenu.isOpen())&&(!active||draft||!state.enabled||selectionKey(state)!==alignOrigin)){
+      arrangeMenu.close();spacingPanel?.close();
+    }
     if(!applyingClick&&clicks.length&&clicks[0].selection!==selectionKey(state))clearClicks();
     if(draft&&(!current(draft.state)||state.ids.join()!==draft.state.ids.join()||state.mask?.id!==draft.state.mask?.id)){
       release();draft=null;preview(null);
@@ -255,10 +258,13 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     stage.toggleAttribute('data-image-move',active);
     if(!active)return;
     measure(state);
-    let roots=[],reason='';
+    let roots=[],reason='',locked;
     if(!state.enabled)reason=state.reason;
     else if(state.ids.length)try{({roots}=plan(state));}
-    catch(error){reason=error.message;}
+    catch(error){
+      reason=error.message;
+      if(error.status===423&&!state.mask&&state.ids.length>1)locked=lockedAlignment(state.image.layers,state.ids);
+    }
     const items=selectedBounds(state,roots);
     const bounds=draft?.bounds??unionImageBounds(items.map(item=>item.bounds));
     const ready=!!bounds&&items.length===roots.length&&!reason;
@@ -271,10 +277,12 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     transformButton.textContent=detached(state)?'变换蒙版':'联合变换';
     transformButton.disabled=!ready;transformButton.title=reason;
     snapLabel.hidden=arrangeButton.hidden=!!state.mask;
-    arrangeButton.disabled=!ready||!!state.pendingMove;
-    arrangeButton.title=reason||(state.pendingMove?'请等待移动完成':'对齐画板、选区或图层，虚线预览新位置');
+    const canPin=!!locked&&selectedBounds(state,locked.roots).length===locked.roots.length;
+    arrangeButton.disabled=(!ready&&!canPin)||!!state.pendingMove;
+    arrangeButton.title=canPin?'固定「'+locked.fixed.name+'」，只调整其他图层':reason||(state.pendingMove?'请等待移动完成':'对齐画板、选区或图层，虚线预览新位置');
     guideButton.disabled=!state.image;
     positionOverlay(bounds,overlayCoordinates());
+    spacingPanel?.update();
   }
   function overlayCoordinates(view=canvasCoordinates(canvas)){
     return view.toLocal(stage.getBoundingClientRect());
@@ -359,21 +367,35 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   function openAlign(event){
     const state=context();
     if(!state.enabled||state.pendingMove||state.mask)return;
-    const {roots}=plan(state),items=selectedBounds(state,roots,layer=>alignmentBounds(layer,l=>boundsFor(state,l)));
+    let resolved;
+    try{resolved=plan(state);}
+    catch(error){
+      if(error.status===423)resolved=lockedAlignment(state.image.layers,state.ids);
+      if(!resolved)return onError(error);
+    }
+    const {roots,fixed}=resolved;
+    const items=selectedBounds(state,roots,layer=>alignmentBounds(layer,l=>boundsFor(state,l)));
     if(!items.length||items.length!==roots.length)return;
     const rect=event.currentTarget.getBoundingClientRect();
     const bounds=new Map(items.map(item=>[item.id,item.bounds]));
     const key=alignOrigin=selectionKey(state);
     const valid=()=>active&&!draft&&key===selectionKey(context());
-    const actions=alignmentActions({items,image:state.image,activeId:state.origin.layerId,
-      clip:selection.clip()?.clip,
+    const align={
+      items,image:state.image,activeId:state.origin.layerId,fixed,
       preview:transforms=>valid()?previewAlignment(overlay,bounds,transforms,overlayCoordinates()):undefined,
-      apply:transforms=>{
+      apply:(transforms,copy=false)=>{
         if(!valid()||!context().enabled)throw Error('图层或画板已变化，请重新选择对齐方式');
-        if(transforms.length)return commit(command(state,transforms),state.origin);
+        if(!transforms.length)return;
+        if(copy)return commitCopies(spacingCopies(state.image.layers,state.origin,transforms),state.origin);
+        return commit(command(state,transforms),state.origin);
       }
-    });
-    arrangeMenu.open({clientX:rect.left,clientY:rect.bottom},items.length>1?'对齐所选图层':'对齐画板',actions);
+    };
+    const actions=alignmentActions({...align,clip:selection.clip()?.clip,spacing:()=>{
+      if(!valid())return;
+      spacingPanel=openSpacing({...align,trigger:arrangeButton,stage,onClose(){spacingPanel=null;},onError});
+    }});
+    const label=fixed?'固定「'+fixed.name+'」':items.length>1?'对齐所选图层':'对齐画板';
+    arrangeMenu.open({clientX:rect.left,clientY:rect.bottom},label,actions);
   }
   function openGuides(event){
     const rect=event.currentTarget.getBoundingClientRect(),point=lastPointer??[.5,.5];
@@ -461,6 +483,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     clicks.length=0;
   }
   function cancel(){
+    if(spacingPanel){spacingPanel.close();return true;}
     if(!draft&&!gesture&&!pick&&!requestedTransform&&!clicks.length)return false;
     requestedTransform=null;
     inputSequence++;

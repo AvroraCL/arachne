@@ -88,6 +88,46 @@ export async function checkAlignment({page,editor,row,read,until,api,projectRout
     await key(mod+'+z');await until(async()=>(await read()).layers[0][property],'撤销解锁'+label);
     await undo();
   }
+  const dialog=page.getByRole('dialog',{name:'自定义间距',exact:true});
+  const gap=dialog.getByRole('spinbutton',{name:'边缘间距'});
+  const option=name=>dialog.getByRole('button',{name,exact:true});
+  const spacing=async()=>{
+    await row('base').click();await row('cut').click({modifiers:['Shift']});
+    await key('v');await align.click();await menu('自定义间距…').click();await dialog.waitFor();
+  };
+  const initial=await revision();
+  await spacing();await gap.fill('8.5');await outline.waitFor({state:'attached'});
+  await gap.press('Escape');await outline.waitFor({state:'detached'});
+  assert.equal(await revision(),initial);
+  await spacing();await gap.fill('8.5');await option('应用').click();
+  await outline.waitFor({state:'detached'});
+  await until(async()=>(await read()).layers[1].x!==cut.x,'水平间距');
+  const spaced=await read();
+  assert.deepEqual(spaced.layers[0],base);
+  assert.equal((spaced.layers[1].x-base.x)*4096-80-46,8.5);
+  await undo();
+  await spacing();await gap.fill('-6');await option('垂直').click();
+  await dialog.getByRole('checkbox',{name:'复制移动项'}).check();
+  const copyStart=await revision();await option('应用').click();
+  const copied=await until(async()=>{const d=await read();return d.layers.length===5&&d;},'纵向复制');
+  assert.equal(await revision(),copyStart+1);
+  assert.deepEqual(copied.layers.filter(l=>first.layers.some(src=>src.id===l.id)),first.layers);
+  const copy=copied.layers.find(l=>!first.layers.some(src=>src.id===l.id));
+  assert.equal((copy.y-base.y)*4096-54-46,-6);
+  await undo();
+  await row('cut').click();await row('cut').click({button:'right'});
+  await menu('锁定位置').click();
+  await until(async()=>(await read()).layers[1].positionLocked,'固定参考层');
+  await spacing();
+  await option('已锁定').waitFor();
+  await gap.fill('0');await option('应用').click();
+  await until(async()=>(await read()).layers[0].x!==base.x,'固定层对齐');
+  const pinned=await read();
+  assert.equal(pinned.layers[1].x,cut.x);
+  assert.equal((cut.x-pinned.layers[0].x)*4096,126);
+  await key(mod+'+z');await until(async()=>(await read()).layers[0].x===base.x,'撤销固定间距');
+  await undo();
+  console.log('PASS M-01 8.5 px gap, negative spacing on copies, locked anchor, abort and single-step undo');
   console.log('PASS M-01 batch position and layer locks, atomic unlock and undo');
   console.log('PASS M-01 single-board, active reference, preserved group spacing, marquee, preview, undo and reload');
 }

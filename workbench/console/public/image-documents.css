@@ -1226,3 +1226,11 @@ dialog.drawing-overlay::backdrop{background:transparent}
 .board-batch-list small{color:#aaa}
 .board-export footer button{flex:none}
 .board-export footer output{margin-right:auto;font-size:12px}
+
+.inline-form.image-gap-form[popover]{width:min(286px,94vw)}
+.inline-form.image-gap-form [role=group]{display:flex;gap:2px}
+.inline-form.image-gap-form [role=group] button{flex:1;min-width:0;height:var(--chrome-control)}
+.inline-form.image-gap-form [role=group] [aria-pressed=true],.inline-form.image-gap-form footer button[type=submit]{background:var(--chrome-selected);color:white}
+.inline-form.image-gap-form input[type=checkbox]{flex:none}
+.inline-form.image-gap-form input[type=number]{height:var(--chrome-control);background:var(--chrome-field);text-align:end;padding-inline:6px}
+.inline-form.image-gap-form output{overflow-wrap:anywhere}
