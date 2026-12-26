@@ -367,7 +367,7 @@ fn execute(request: Request) -> Result<Box<RawValue>> {
             });
             if !assets.is_empty() || !fonts.is_empty() || preset.is_some() {
                 let assets: Vec<_> = assets.into_values().collect();
-                let digest = copy_resources(&source, &destination, &assets, &fonts, preset)
+                let digest = copy_resources(&source, &destination, &assets, &fonts, preset, None)
                     .map_err(|error| LibraryError::at(400, error.to_string()))?;
                 if let Some(digest) = digest {
                     entry.insert("presetSha256".into(), raw(&digest));

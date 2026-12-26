@@ -2311,13 +2311,14 @@ async function runPaintToolJson(args,fallback,{input,signal,maxBuffer=256*1024}=
 }
 // Use the same streaming hash and dimension checks as the material library.
 // Stage outside the transaction. Publication still checks both revisions.
-export async function prepareLinkedMaterialFiles(source,stage,assets,fonts){
-  if(!assets.length&&!fonts.length)return;
+export async function prepareLinkedMaterialFiles(source,stage,assets,fonts,reuse){
+  if(!assets.length&&!fonts.length)return new Set();
   const destination=path.join(stage,'prepared');
   await fsp.mkdir(destination);
   await runPaintToolJson(['personal-library-files'],'无法准备引用材质的贴图或字体',{
-    input:{source:path.join(projectDir(source.id),'assets'),destination,assets,fonts}
+    input:{source:path.join(projectDir(source.id),'assets'),destination,assets,fonts,reuse}
   });
+  return new Set(await fsp.readdir(destination));
 }
 export async function inspectPaint(archive){
   return JSON.parse(await runPaintToolJson(['inspect-archive',archive],'工程清单无效',{maxBuffer:4*1024**2}));
