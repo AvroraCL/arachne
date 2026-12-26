@@ -98,7 +98,13 @@ export async function checkDrawingTabs({browser,origin,api,id,evidence}){
     const result=await verifyLayer(l=>l.maskStrokes?.length===1);
     assert.equal(result.maskStrokes[0].feather,9);
     assert.deepEqual(result.maskStrokes[0].regions,layer.strokes[0].regions);
-    await bar.waitFor();assert.equal(await act('创建蒙版').isDisabled(),true);
+    await bar.waitFor();
+    await act('蒙版隐藏').click();
+    const masked=await verifyLayer(l=>l.maskStrokes?.length===2);
+    assert.equal(masked.maskStrokes[1].value,0);
+    assert.equal(masked.maskStrokes[1].feather,9);
+    assert.deepEqual(masked.maskStrokes[1].regions,layer.strokes[0].regions);
+    await bar.waitFor();
     await act('关闭选区操作栏').click();await bar.waitFor({state:'hidden'});
     await button('画布视图').click();
     await editor.getByLabel('显示选区操作栏',{exact:true}).check();

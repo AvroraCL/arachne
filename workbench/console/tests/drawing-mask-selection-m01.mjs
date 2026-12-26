@@ -15,7 +15,7 @@ export async function checkMaskSelection({page,editor,url,api,until,asset,marks,
     op('create',undefined,{patch:{width:512,height:256,name:'选区组合'}}),
     add('left','左侧',masked('gray')),fill('left',[l,t,m,b],1),
     add('right','右侧',masked('alpha')),fill('right',[m,t,r,b],.78),
-    op('addLayer','logo',{kind:'image',patch:{asset:marks,name:'丝印目标',x:.5,y:.5,scale:1}})
+    op('addLayer','logo',{kind:'image',patch:{asset:marks,name:'丝印目标',x:492/4096,y:3880/4096,scale:1}})
   ]});
   await page.reload();
   await editor.getByRole('tab',{name:'选区组合'}).click();
@@ -83,6 +83,28 @@ export async function checkMaskSelection({page,editor,url,api,until,asset,marks,
   assert.ok(original.maskStrokes[0].coverage);
   // Combine results [179,128] become [76,127] on the inverted mask.
   assert.deepEqual(await sample(),[76,127]);
+  const bar=editor.getByRole('toolbar',{name:'选区操作栏'});
+  const reveal=bar.getByRole('button',{name:'蒙版显示',exact:true});
+  const hide=bar.getByRole('button',{name:'蒙版隐藏',exact:true});
+  await reveal.waitFor();
+  await page.getByText(/选区为空、已取消或编辑目标已变化/).first().waitFor({state:'hidden'});
   await shot('mask-combined-selection');
+  await reveal.click();
+  await until(async()=>(await target()).maskStrokes?.length===2,'在蒙版上显示当前选区');
+  const displayed=await target();
+  assert.equal(displayed.maskStrokes[1].coverage,original.maskStrokes[0].coverage);
+  assert.equal(displayed.maskStrokes[1].value,1);
+  assert.deepEqual(await sample(),[202,191]);
+  await hide.click();
+  await until(async()=>(await target()).maskStrokes?.length===3,'在蒙版上隐藏当前选区');
+  assert.deepEqual(await sample(),[60,95]);
+  await editor.getByLabel('图像文档画布',{exact:true}).focus();
+  await page.keyboard.press(cmd+'+z');
+  await until(async()=>(await target()).maskStrokes?.length===2,'撤销一次蒙版覆盖');
+  assert.deepEqual(await target(),displayed);
+  await row('logo').locator('.document-layer-mask').click({modifiers:['Shift']});
+  await until(async()=>!(await target()).maskEnabled,'停用后禁止往现有蒙版覆盖选区');
+  await bar.waitFor();
+  await until(async() => await reveal.isDisabled()&&await hide.isDisabled(),'停用蒙版的选区操作不可用');
   console.log('PASS queued thumbnail masks, modifier combinations, partial coverage, cancellation and inverse');
 }

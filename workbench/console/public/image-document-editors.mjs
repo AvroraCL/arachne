@@ -1247,12 +1247,18 @@ export function createDocumentEditor(ctx,bridge){
   const selectionActions=createSelectionActions({host,enabled:state.selectionActions!==false,selection:()=>selection,
     onChange:ctx.onChange,
     fill:()=>fillRegion(selection.clip(),imageSelectionOrigin(project),colorTarget()==='mask',bridge.colorPair(colorTarget()).foreground),
-    createMask:()=>{
+    maskSelection:reveal=>{
       const origin=imageSelectionOrigin(project),layer=editableImageLayer(project),region=selection.clip();
-      if(!region||!layer||layer.locked||hasImageLayerMask(layer)||writing())return;
+      if(!region||!layer?.visible||layer.locked||writing()||selection.isDragging()||selection.isTransforming())return;
+      const existing=hasImageLayerMask(layer);
+      if(existing&&!layer.maskEnabled)return;
       const {clip:rect,...shape}=region;
-      void submitEdit({op:'image',action:'createMask',documentId:origin.documentId,layerId:layer.id,rect,...shape,reveal:true},
-        origin,()=>{if(stillOnImageSelection(project,origin))selectImage(project,{target:'mask'});});
+      // A mask stroke preserves the original bitmap, gradient, mask space
+      // and fractional coverage. No foreground-color or brush state involved.
+      const edit=existing?{action:'stroke',target:'mask',stroke:{uv:true,opacity:1,value:Number(reveal),rect,...shape}}:
+        {action:'createMask',rect,...shape,reveal};
+      void submitEdit({op:'image',documentId:origin.documentId,layerId:layer.id,...edit},
+        origin,()=>{if(origin.target!=='mask'&&stillOnImageSelection(project,origin))selectImage(project,{target:'mask'});});
     }});
   selection=bridge.createSelection({pane:stage,canvas,elements,isHandHeld:()=>space||!!nav,
     onSelectionActions:selectionActions.update,
@@ -1269,7 +1275,7 @@ export function createDocumentEditor(ctx,bridge){
         transformReason:layer?.locked?'请先解锁图层':layer&&!layer.visible?'请先显示图层':
           layer?.alphaLocked?'请先解锁透明像素':undefined,
         canClear:editable&&pixels&&layer.kind==='pixel'&&!layer.alphaLocked,
-        canFillMaterial:editable&&pixels&&layer.kind==='pixel',canFillMask:editable,hasMask:hasImageLayerMask(layer)};
+        canFillMaterial:editable&&pixels&&layer.kind==='pixel',canFillMask:editable,hasMask:hasImageLayerMask(layer),maskEnabled:layer?.maskEnabled};
     },
     startLayerTransform:startImageTransform,
     onSelectionDisplay:()=>{if(coverageToggle.getAttribute('aria-pressed')==='true')edgeTool?.sync();},
@@ -2781,8 +2787,12 @@ export function createImagePanel(type,ctx){
     const sample=ctx.imageSelection?.(origin,{waitForSample:true});
     if(!sample?.then)return sample;
     const region=await sample;
-    if(disposed||!region||project.document?.revision!==origin.revision||!stillOnImageSelection(project,origin))
-      throw Error('选区为空、已取消或编辑目标已变化，未创建蒙版');
+    if(disposed)return false;
+    if(!region||project.document?.revision!==origin.revision||!stillOnImageSelection(project,origin)){
+      const message='选区为空、已取消或编辑目标已变化，未创建蒙版';
+      if(feedback)noteBatch(message);else ctx.error(Error(message));
+      return false;
+    }
     return region;
   }
   function openAdjustments(){
@@ -2792,7 +2802,9 @@ export function createImagePanel(type,ctx){
     const rect=addAdjustment.getBoundingClientRect();
     adjustmentsMenu.open({clientX:rect.left,clientY:rect.bottom},'调整与滤镜',
       Object.entries(imageAdjustments).map(([type,{label}])=>({label,icon:'adjustment',run:async()=>{
-        const selection=await selectionForMask(origin),layerId=crypto.randomUUID();
+        const selection=await selectionForMask(origin);
+        if(selection===false)return;
+        const layerId=crypto.randomUUID();
         const operations=[{op:'image',action:'addLayer',documentId:origin.documentId,layerId,kind:'adjustment',
           ...imageLayerInsertion(image.layers,origin.layerId),patch:{name:label,adjustment:newImageAdjustment(type),maskEnabled:!selection}}];
         if(selection)operations.push({op:'image',action:'createMask',documentId:origin.documentId,layerId,reveal:true,
@@ -3048,6 +3060,7 @@ export function createImagePanel(type,ctx){
     if(!hasMask&&(ctx.busy?.()||layerLockOwner(currentDocument(project).layers,item)))return;
     void run(async()=>{
       const selection=hasMask?null:await selectionForMask(origin);
+      if(selection===false)return;
       if(!hasMask)await commandAt(project,origin,{action:'createMask',layerId:item.id,reveal,
         ...(selection?{rect:selection.clip,...uvShapePayload(selection)}:{})});
       const current=project.imageContext;
