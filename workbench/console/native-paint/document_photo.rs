@@ -549,7 +549,9 @@ fn convert(entry: &Entry, placement: Placement) -> Result<Option<DocumentInfo>> 
             None
         };
         let length = fs::metadata(&entry.destination)?.len();
-        if wide || matches!(placement, Placement::Render) {
+        let opened_png = matches!(placement, Placement::Project) && entry.open_working_space.is_some()
+            && entry.name.ends_with(".png");
+        if wide || matches!(placement, Placement::Render) || opened_png {
             if length > ASSET_LIMIT {
                 return Err("转换后的图像超过 8K PNG 容量".into());
             }
@@ -607,6 +609,27 @@ pub fn prepare_document_photo(
     let size = fs::metadata(&entry.source)?.len();
     if !(1..=UPLOAD_LIMIT as u64).contains(&size) {
         return Err(UPLOAD_SIZE.into());
+    }
+    stage_photo(config, entry, Placement::Project)
+}
+
+/// A File/Blob streams directly from the browser or CLI. A selected custom
+/// profile follows the image in the same request, with a separate byte limit.
+pub fn prepare_binary_document_photo(
+    config: &Path, length: u64, mut input: impl Read,
+) -> Result<Vec<PreparedPhoto>> {
+    let [entry]: [Entry; 1] = serde_json::from_slice(&fs::read(config)?)?;
+    if length > ASSET_LIMIT || entry.name != "image.png" || entry.open_working_space.is_none() {
+        return Err(crate::asset_png::upload::INVALID.into());
+    }
+    crate::asset_png::upload::spool(input.by_ref().take(length), &entry.source, true)?;
+    if fs::metadata(&entry.source)?.len() != length {
+        return Err("PNG 文件传输不完整".into());
+    }
+    if let Some(profile) = &entry.profile_file {
+        crate::asset_png::spool_upload(input, profile, UPLOAD_LIMIT as u64, "ICC 配置无效", "ICC 配置不能超过 24 MiB")?;
+    } else if input.read(&mut [0])? != 0 {
+        return Err(crate::asset_png::upload::INVALID.into());
     }
     stage_photo(config, entry, Placement::Project)
 }

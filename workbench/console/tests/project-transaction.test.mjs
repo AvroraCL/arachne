@@ -242,7 +242,8 @@ function prepareUpload(dir,command,input,...args){
   const folder=fs.mkdtempSync(path.join(dir,'.file-import-'));
   const staging=path.basename(folder);
   const result=spawnSync(paintToolsPath(),[command,folder,...args],{input,encoding:'utf8',windowsHide:true});
-  if(result.error)throw result.error;
+  // A malformed IHDR can be rejected before the pipe receives the remaining payload.
+  if(result.error&&!(result.error.code==='EPIPE'&&result.stderr))throw result.error;
   return {folder,staging,asset:result.status===0?JSON.parse(result.stdout):undefined,error:result.stderr};
 }
 

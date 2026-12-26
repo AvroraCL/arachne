@@ -403,12 +403,14 @@ fn main() -> ExitCode {
             arachne_paint::prepare_render_photo(Path::new(config))
                 .and_then(|photos| serde_json::to_writer(io::stdout().lock(), &photos).map_err(Into::into))
         }
-        [command, config, length] if command == "prepare-document-photo" => {
+        [command, config, length] if command == "prepare-document-photo" || command == "prepare-binary-photo" => {
             length.to_str().and_then(|length| length.parse().ok())
                 .ok_or_else(|| "图像上传长度无效".into())
-                .and_then(|length| arachne_paint::prepare_document_photo(
-                    Path::new(config), length, io::stdin().lock(),
-                ))
+                .and_then(|length| if command == "prepare-binary-photo" {
+                    arachne_paint::prepare_binary_document_photo(Path::new(config), length, io::stdin().lock())
+                } else {
+                    arachne_paint::prepare_document_photo(Path::new(config), length, io::stdin().lock())
+                })
                 .and_then(|photos| serde_json::to_writer(io::stdout().lock(), &photos).map_err(Into::into))
         }
         [command, scratch, flag] if flag == "--drawing" && (command == "prepare-png-upload" || command == "prepare-binary-png") => {

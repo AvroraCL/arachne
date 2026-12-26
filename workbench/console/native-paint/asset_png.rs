@@ -1,5 +1,7 @@
 //! Validate a content-addressed PNG without loading the encoded image into memory.
 
+pub mod upload;
+
 use crate::file_hash::digest_hex;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -183,7 +185,7 @@ pub(crate) fn decode_upload(
     spool_upload(decoded, path, limit, invalid, too_large)
 }
 
-fn spool_upload(
+pub(crate) fn spool_upload(
     input: impl Read,
     path: &Path,
     limit: u64,
@@ -213,7 +215,7 @@ pub fn prepare_png_upload(input: impl Read, scratch: &Path) -> Result<Asset> {
 pub fn prepare_drawing_png(input: impl Read, scratch: &Path, binary: bool) -> Result<Asset> {
     let source = scratch.join("source.png");
     if binary {
-        spool_upload(input, &source, PNG_UPLOAD_LIMIT, PNG_UPLOAD_ERROR, PNG_UPLOAD_ERROR)?;
+        upload::spool(input, &source, false)?;
     } else {
         decode_upload(input, &source, PNG_UPLOAD_LIMIT, PNG_UPLOAD_ERROR, PNG_UPLOAD_ERROR)?;
     }
@@ -268,7 +270,7 @@ pub fn prepare_svg_png(input: impl Read, scratch: &Path) -> Result<Asset> {
 /// Accept a bounded binary PNG stream without materializing a Base64 string.
 pub fn prepare_binary_png(input: impl Read, scratch: &Path) -> Result<Asset> {
     let source = scratch.join("source.png");
-    spool_upload(input, &source, PNG_UPLOAD_LIMIT, PNG_UPLOAD_ERROR, PNG_UPLOAD_ERROR)?;
+    upload::spool(input, &source, false)?;
     finish_png_upload(&source, scratch)
 }
 
