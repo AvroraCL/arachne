@@ -24,12 +24,37 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
   ]});
   const page=await browser.newPage({viewport:{width:1570,height:970}}),errors=[];
   page.setDefaultTimeout(20000);page.on('pageerror',e=>errors.push(e.message));
+  let thumbs=0;
+  page.on('request',request=>{
+    if(request.method()!=='POST'||!request.url().endsWith('/paint/image-live'))return;
+    const body=request.postDataJSON();
+    if(body.resolution===64&&body.isolatedImageLayer&&!body.inspectMask)thumbs++;
+  });
   const editor=page.locator('.editor-area[data-editor=image]:visible').first();
   const tab=name=>editor.getByRole('tab',{name,exact:true});
   const button=(scope,name)=>scope.getByRole('button',{name,exact:true});
   const canvas=editor.getByLabel('图像文档画布',{exact:true});
   const shot=name=>page.screenshot({path:path.join(evidence,name+'.png')});
   const pixels=async bytes=>sharp(bytes).ensureAlpha().raw().toBuffer();
+  async function thumbnailColors(board){
+    const rows=page.locator('.document-layer-row:visible canvas.document-layer-thumb:visible');
+    let samples=[];
+    const names=['隐藏备用','M-01 丝印','橙色'];
+    const ids=names.map(name=>board.layers.find(layer=>layer.name===name).id);
+    await until(async()=>{
+      samples=await rows.evaluateAll((canvases,ids)=>ids.map(id=>{
+        const c=canvases.find(c=>c.closest('[data-image-layer-id]').dataset.imageLayerId===id);
+        if(!c||c.width===300)return null;
+        const ctx=c.getContext('2d');
+        return [c.width,c.height,...ctx.getImageData(c.width>>1,c.height>>1,1,1).data];
+      }),ids);
+      return samples.every(p=>p?.[5]>0);
+    },'等待可见层和隐藏层的实际缩略图',8500).catch(e=>{throw Error(e.message+' '+JSON.stringify(samples));});
+    assert.equal(samples[0][5],255);
+    assert.ok(samples[0][4]>samples[0][3]&&samples[0][3]>samples[0][2]);
+    assert.ok(samples[2][2]>samples[2][3]&&samples[2][3]>samples[2][4]);
+    return samples;
+  }
   const deliver=async(label,action,ext)=>{
     await button(editor,'图像导出选项').click();
     await page.getByRole('menuitem',{name:'分层 '+label,exact:true}).click();
@@ -70,6 +95,7 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
     await page.goto(origin+'/paint.html?project='+id);
     await page.locator('[data-area-mode=drawing]').click({timeout:35000});
     await tab('分层交付').click();
+    const sourceThumbs=await thumbnailColors(initial.paint.imageDocuments.trade);
     const reference=await pixels(await deliver('OpenRaster','PNG','png'));
     assert.equal(reference.length,512*256*4);
     assert.equal(reference[(128*512+256)*4+3],255);
@@ -108,6 +134,13 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
       assert.ok(Math.abs(named('隐藏备用').opacity-.6)<=1/255);
       if(result.warnings?.length)await button(page,'知道了').click();
       await editor.getByRole('tab',{name:board.name,selected:true,exact:true}).waitFor();
+      const loaded=await thumbnailColors(board),requests=thumbs;
+      await tab('分层交付').click();
+      assert.deepEqual(await thumbnailColors(initial.paint.imageDocuments.trade),sourceThumbs);
+      await tab(board.name).click();
+      assert.deepEqual(await thumbnailColors(board),loaded);
+      assert.equal(thumbs,requests,'board switching should reuse non-embedded layer thumbnails');
+      console.log('PASS '+label+' thumbnails on board switch, hidden + M-01 stencil + group child',loaded);
       await shot('reopened-'+ext);
       const saved=page.waitForEvent('download');
       await button(editor,'导出当前图像 PNG').click();
