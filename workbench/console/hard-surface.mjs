@@ -657,7 +657,11 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
     }
     if(!faces.size)return;
     const materials=doc.materials??=[];
-    const material=materials.push({name:'新增面 '+(materials.length+1),pbrMetallicRoughness:{
+    // Registration records the material label. Set it before computing the
+    // stack digest and keep isolated walls separate from any existing paint.
+    let serial=materials.length+1,name;
+    do name='新增面 '+serial++;while(materials.some(m=>m.name===name||m.extras?.sourceMaterial===name));
+    const material=materials.push({name,extras:{sourceMaterial:name},pbrMetallicRoughness:{
       baseColorFactor:[.8,.8,.8,1],metallicFactor:0,roughnessFactor:1}})-1;
     if(mesh.faces.size){
       const i=primitiveCount(node);
