@@ -30,6 +30,7 @@ pub(super) const LAYER_FIELDS: &[&str] = &[
     "maskEnabled",
     "maskBase",
     "maskGradient",
+    "maskRaster",
     "maskDensity",
     "maskFeather",
     "maskLinked",
@@ -131,6 +132,20 @@ fn validate_resources(
     assets: &Map<String, Value>,
     pixel: bool,
 ) -> Result<(), &'static str> {
+    if let Some(mask) = head.get("maskRaster") {
+        let valid_rect = vector::<4>(&mask["rect"]).is_some_and(|[x0, y0, x1, y1]| {
+            x0 < x1 && y0 < y1 && [x0, y0, x1, y1].iter().all(|n| n.abs() <= 32.0)
+        });
+        if !exact(mask, &["asset", "rect", "inverted"])
+            || !valid_rect
+            || mask.get("inverted").is_some_and(|v| !v.is_boolean())
+            || !asset_id(&mask["asset"])
+                .and_then(|id| assets.get(id))
+                .is_some_and(dimensions)
+        {
+            return Err("蒙版底图素材或范围无效");
+        }
+    }
     if head.get("brushSources").is_some_and(|list| {
         !assets_pass(list, |id| {
             asset_id(id)

@@ -13,13 +13,13 @@ import {identityImageSpace} from './image-warp.mjs';
 import {drawingPanelPlan,drawingDocumentLimit,drawingLayerDefaults,editDrawingLayer,editDrawingMask,editDrawingStroke,editImageDocument,planSmartMaterial,validateDrawingDocuments,validateDrawingStrokes,validSelectionOutline} from './uv-selection-geometry.mjs';
 const record=o=>o&&typeof o==='object'&&!Array.isArray(o),id=s=>typeof s==='string'&&/^[\w-]{1,100}$/.test(s);
 const exact=(o,keys)=>record(o)&&Object.keys(o).every(k=>keys.includes(k));
-export const imageLayerAssets=layer=>[layer.asset,layer.raster,...(layer.cloneSources??[]),...(layer.selectionSources??[]),...(layer.brushSources??[])].filter(Boolean);
+export const imageLayerAssets=layer=>[layer.asset,layer.raster,layer.maskRaster?.asset,...(layer.cloneSources??[]),...(layer.selectionSources??[]),...(layer.brushSources??[])].filter(Boolean);
 const pair=(values,check)=>Array.isArray(values)&&values.length===2&&values.every(check);
 export const fullBlendRange=Object.freeze([0,0,255,255]);
 export const maskTransformIdentity=identityImageSpace;
 export const imageLayerDefaults=drawingLayerDefaults();
 export const imageDocumentLimit=drawingDocumentLimit();
-export const hasImageLayerMask=layer=>!!layer&&(layer.maskEnabled||Array.isArray(layer.maskStrokes)||!!layer.maskGradient);
+export const hasImageLayerMask=layer=>!!layer&&(layer.maskEnabled||Array.isArray(layer.maskStrokes)||!!layer.maskGradient||!!layer.maskRaster);
 export const imageClippingBase=imageStackBase;
 export {imageLayersBeforeAdjustment} from './image-layer-tree.mjs';
 export function visibleImageLayers(layers){
@@ -49,6 +49,7 @@ function editLayerMask(layers,layer,command){
     }
   }else if(action==='invertMask'){
     request.base=layer.maskBase;
+    if(layer.maskRaster)request.rasterInverted=!!layer.maskRaster.inverted;
     request.colors=layer.maskGradient?.colors;
     request.inks=layer.maskStrokes?.map(stroke=>isStrokeBlock(stroke)?!!stroke.inverted:stroke.value);
   }else if(action==='transformMask'){
@@ -63,6 +64,7 @@ function editLayerMask(layers,layer,command){
   if(plan.source)applyMaskFields(source,plan.source);
   if(plan.createStroke)
     layer.maskStrokes=[{rect:command.rect,...uvShapePayload(command),...plan.createStroke}];
+  if(plan.raster)applyMaskFields(layer.maskRaster,plan.raster);
   if(plan.gradient)applyMaskFields(layer.maskGradient,plan.gradient);
   for(const [index,edit] of (plan.strokes??[]).entries())applyMaskFields(layer.maskStrokes[index],edit);
 }
@@ -166,7 +168,7 @@ function validateDrawingMetadata(paint,documents){
     if(!record(layer))return layer;
     // Stroke samples and blocks use dedicated validation without a JSON copy.
     const {strokes,maskStrokes,...head}=layer;
-    remember(head.asset);remember(head.raster);
+    remember(head.asset);remember(head.raster);remember(head.maskRaster?.asset);
     for(const keys of [head.cloneSources,head.selectionSources,head.brushSources]){
       if(Array.isArray(keys))for(const key of keys)remember(key);
     }
@@ -271,11 +273,11 @@ function createImageLayer(doc,{action,patch,layerId,kind}){
 }
 
 function updateImageLayer(doc,layer,patch,assets){
-  const {kind,asset,embedded,x,y,scale,stretch,rotation,shape,warp,maskEnabled,maskLinked,maskTransform,maskGradient,
+  const {kind,asset,embedded,x,y,scale,stretch,rotation,shape,warp,maskEnabled,maskLinked,maskTransform,maskGradient,maskRaster,
     maskStrokes,maskWarpSteps}=layer;
   const source=embedded??assets[patch&&Object.hasOwn(patch,'asset')?patch.asset:asset];
   const plan=editDrawingLayer({action:'updateLayer',patch,...strokeCanvas(doc),
-    previous:{kind,asset,x,y,scale,stretch,rotation,shape,warp,maskEnabled,maskLinked,maskTransform,maskGradient,
+    previous:{kind,asset,x,y,scale,stretch,rotation,shape,warp,maskEnabled,maskLinked,maskTransform,maskGradient,maskRaster,
       hasMaskStrokes:Array.isArray(maskStrokes),maskStrokeCount:maskStrokes?.length,maskWarpCount:maskWarpSteps?.length},
     asset:source&&{width:source.width,height:source.height}});
   Object.assign(layer,plan.patch);
