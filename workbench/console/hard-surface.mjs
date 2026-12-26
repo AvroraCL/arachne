@@ -204,6 +204,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
   }
   // Older copy steps retriangulated polygons. Keep their triangle IDs on replay.
   if(index==null&&(type==='array'||type==='mirror'))op.copyTriangles=true;
+  if(index==null&&type==='mirror')op.clipAttributes=true;
   if(index==null&&(type==='extrude'||type==='inset'))op.wallUV=true;
   if(type==='extrude'){
     op.method=operation.method??'region';
@@ -1079,7 +1080,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
           changed.set(op.node+':'+j,{node:op.node,i:j,mesh});return mesh;
         };
         const mm=op.mm/scale;
-        const plane=op.type==='mirror'&&op.clip?clipMirror(input,'xyz'[axis],mm/1000,op.flip):null;
+        const plane=op.type==='mirror'&&op.clip?clipMirror(input,'xyz'[axis],mm/1000,op.flip,op.clipAttributes):null;
         editMesh(input,{...op,mm,plane,traceStep:rebind.size?step:null},op.uniqueMaterial?cloneSlot:null);
       }
       for(const entry of changed.values())if(entry.node===op.node)indexSelection(entry.mesh);

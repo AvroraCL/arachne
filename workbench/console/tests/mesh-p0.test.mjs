@@ -223,3 +223,25 @@ test('array and mirror keep the source diagonal for UV and color interpolation a
     }
   }
 });
+
+test('clipped mirror interpolates authored normals and keeps diagonals on faces touching the plane',async()=>{
+  const {doc,bin}=unpack(fixture([[-1,0,0],[1,0,0],[1,1,0],[-1,1,0]],[[0,1,3,1,2,3]]));
+  const w=writer(doc,bin),part=doc.meshes[0].primitives[0];
+  part.extras={arachneFaceGroups:[0,0]};
+  part.attributes.NORMAL=w.attribute([0,.6,.8,0,0,1,0,0,1,0,.6,.8],'VEC3',5126);
+  const source=w.finish(),op={type:'mirror',axis:'X',mm:0,clip:true};
+  const first=await edit(source,op);
+  for(const result of [first,await edit(first.bytes,{...op,flip:true},{index:0})]){
+    const faces=loadPart(unpack(result.bytes),0).faces;
+    const cut=[...faces.values()].flat().filter(c=>c.p.x===0);
+    assert.equal(cut.length,4);
+    for(const c of cut){
+      assert.ok(Math.abs(c.n.y-1/Math.sqrt(10))<1e-6&&Math.abs(c.n.z-3/Math.sqrt(10))<1e-6);
+      assert.equal(c.uv.x,0);
+    }
+  }
+  const tangent=await edit(source,{...op,mm:-1000});
+  const signature=face=>triangles(face).map(tri=>tri.map(i=>face[i].uv.toArray().join()).sort());
+  const expected=signature(loadPart(unpack(source),0).faces.get(0));
+  for(const face of loadPart(unpack(tangent.bytes),0).faces.values())assert.deepEqual(signature(face),expected);
+});
