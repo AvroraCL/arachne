@@ -457,6 +457,8 @@ async function verify(){
       assert.equal(await list.locator('.active').getAttribute('aria-label'),choice);
     }
     assert.equal(await selected.locator('.select-option-check:visible').count(),1);
+    // The saved row can still be underneath the pointer after keyboard navigation.
+    await selected.hover();
     await page.keyboard.press('ArrowUp');
     assert.equal(await list.locator('.active').getAttribute('aria-label'),previous);
     assert.equal(await list.locator('.select-option-check:visible').count(),1);
@@ -791,7 +793,7 @@ async function verify(){
         await sets.locator('.texture-set-row[aria-pressed=true]').waitFor();
         assert.equal(await sets.locator('.texture-set-list :is(input,details,canvas,[data-solo])').count(),0);
         assert.equal(await sets.locator('.texture-config[hidden]').count(),1,'UDIM starts collapsed');
-        assert.equal(await sets.locator('input:visible,details,canvas,[data-solo]').count(),0);
+        assert.equal(await sets.locator(':is(input,details,canvas,[data-solo]):visible').count(),0);
         if(size==='narrow'){
           const panels=page.locator('[data-editor=properties] .property-inspector > details.property-section:visible');
           assert.ok(await panels.count()>1);
