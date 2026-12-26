@@ -212,6 +212,16 @@ assert 128 in b and 255 in b
   assert.equal((await api(route)).revision,doc.revision);
   await select(()=>art.locator('.document-layer-thumb').click({modifiers:[cmd]}));
   await editor.getByRole('button',{name:'变换选区边界',exact:true}).click();
+  // The final motion may be delivered only in pointerup, after the preview.
+  const bounds=await polygon.boundingBox(),cx=bounds.x+bounds.width/2,cy=bounds.y+bounds.height/2;
+  await page.mouse.move(cx,cy);await page.mouse.down();
+  await page.mouse.move(cx+5,cy);
+  await overlay.evaluate((el,coords)=>el.dispatchEvent(new PointerEvent('pointerup',{
+    ...coords,pointerId:1,pointerType:'mouse',bubbles:true
+  })),{clientX:cx+32,clientY:cy});
+  await page.mouse.up();
+  const releasedX=Number(await editor.locator('input[data-transform-field="x"]').inputValue());
+  assert.ok(Math.abs(releasedX*canvasBox.width/4096-32)<1,String(releasedX));
   const xField=editor.locator('input[data-transform-field="x"]').locator('..');
   await xField.dblclick();
   const xEntry=xField.getByLabel('输入数值',{exact:true});
@@ -424,7 +434,8 @@ assert at(.9,.9)==(0,0,0,0),at(.9,.9)
   await saved('重做可见范围调整图层');
   assert.deepEqual(await readMask(targeted.id,checks),expected);
 
-  await editor.getByRole('button',{name:'椭圆选区',exact:true}).click();
+  await canvas.focus();await page.keyboard.press('Shift+m');
+  await editor.getByRole('button',{name:'椭圆选区',exact:true,pressed:true}).waitFor();
   await editor.getByRole('button',{name:'新建选区',exact:true}).click();
   await canvas.focus();await page.keyboard.press(cmd+'+d');
   const currentBox=await canvas.boundingBox();

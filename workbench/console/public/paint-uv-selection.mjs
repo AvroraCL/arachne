@@ -614,6 +614,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
       gesture.shift=selectionShift(before.region,start,p,before.owner.canvasRect);
       render();
     }else{
+      gesture.last=p;
       Object.assign(draft,dragSelectionDraft(before,kind,start,p,event.shiftKey));
       update();
     }
@@ -652,7 +653,15 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
         }
       }
       render();
-    }else if(event.type!=='pointerup'&&previous.before){
+    }else if(event.type==='pointerup'){
+      // The release can arrive beyond the final coalesced move. Keep a
+      // stationary click and the last constrained preview unchanged.
+      const {before,kind,start,last=start}=previous,p=point(event);
+      if(p.some((v,i)=>v!==last[i])){
+        Object.assign(draft,dragSelectionDraft(before,kind,start,p,event.shiftKey));
+        update();
+      }
+    }else if(previous.before){
       draft=previous.before;update();
     }
     event.stopImmediatePropagation();
