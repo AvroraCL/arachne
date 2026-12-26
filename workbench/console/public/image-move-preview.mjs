@@ -173,10 +173,17 @@ export function moveSource(image,ids,assets){
     })});
   if(!plan)return;
   const {front,...layout}=plan;
+  // Only the moving ink and recomposited foreground use the drag shader's
+  // transfer curve. Its backdrop was already composed by the Rust renderer.
+  // A mixed stack needs the regular renderer's per-layer transfer functions.
+  const operands=new Set([...ids,...front.map(item=>item.id)]);
+  const encoded=colorSpace==='srgb'&&image.layers.some(l=>operands.has(l.id)&&l.blendSpace==='srgb');
+  if(encoded&&image.layers.some(l=>operands.has(l.id)&&l.blendSpace!=='srgb'))return;
+  const transferSpace=encoded?'linear':colorSpace;
   const placed=placement&&!selected.maskEnabled?{
     matrix:placement.matrix,size:imagePlacementDimensions(selected,assets),scale:selected.scale
   }:null;
-  return {...layout,placement:placement?.parameters,placed,warp:selected?.warp,
+  return {...layout,transferSpace,placement:placement?.parameters,placed,warp:selected?.warp,
     pixels:selected?.kind==='pixel'&&!selected.maskEnabled,ids:new Set(ids),front:new Map(front.map(layer=>[layer.id,layer]))};
 }
 
@@ -421,7 +428,7 @@ export function createMovePreview(onReady,onLoss){
             if(!view?.visible)return;
             const front=view.front.map(id=>entry.front.get(id));
             gpu??=createTransformGPU(ctx.canvas.ownerDocument,onLoss);
-            gpu.render({part,view,front,vertices:quadVertices(part.painted,[0,0]),space:state.colorSpace,
+            gpu.render({part,view,front,vertices:quadVertices(part.painted,[0,0]),space:entry.source.transferSpace??state.colorSpace,
               image,ox,oy,scale:(state.displayScale??1)*(globalThis.devicePixelRatio||1),moving:false});
           },0);
         }
@@ -515,7 +522,7 @@ export function createMovePreview(onReady,onLoss){
         const mesh=vertices??quadVertices(part.painted,[(view.destination[0]-part.painted[0])/editingSide,
           (view.destination[1]-part.painted[1])/editingSide]);
         const scale=(state.displayScale??1)*(globalThis.devicePixelRatio||1);
-        const surface=gpu.render({part,view,front,vertices:mesh,image,ox,oy,space:state.colorSpace,scale,moving:!!translate});
+        const surface=gpu.render({part,view,front,vertices:mesh,image,ox,oy,space:source.transferSpace??state.colorSpace,scale,moving:!!translate});
         if(surface){
           const regions=present(surface,view,l,t);
           const px=100/image.width,py=100/image.height;
@@ -553,7 +560,7 @@ export function createMovePreview(onReady,onLoss){
       // makes source-over independent of order and of the transfer curve.
       if(single&&part.pair){
         const mix=intersection(visible,cache.source.peerBounds);
-        updatePeerSurface(part.pair,part,x,y,mix,front,workingColorCurve(state.colorSpace),backdrop);
+        updatePeerSurface(part.pair,part,x,y,mix,front,workingColorCurve(source.transferSpace??state.colorSpace),backdrop);
         const surface=displaySurface(part,ctx);
         surface.style.clipPath=excludeOverlap(surface,x,y,mix);
         return present(surface,moving[order],x,y,part.pair);
@@ -575,7 +582,7 @@ export function createMovePreview(onReady,onLoss){
       const overlays=front.filter(layer=>layer.underlay);
       // Higher selected sprites are drawn in their own pass.
       const layers=overlays.length?stack.filter(l=>l.order===undefined||l.order<=order):null;
-      const transfer=workingColorCurve(state.colorSpace);
+      const transfer=workingColorCurve(source.transferSpace??state.colorSpace);
       const opaque=front.length===1&&layers?.length===2
         ?blendOverlayBand(part.sprite,patch,x,y,left,top,front[0],transfer,backdrop)
         :blendMoveStack(part.sprite,patch,x,y,left,top,front,layers,transfer,backdrop);

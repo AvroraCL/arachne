@@ -236,7 +236,9 @@ test('an editable cover title with a solid color overlay can use native move pix
     x:.8,y:.74,scale:.31640625,rotation:0,stretch:[1,1],styles:{overlay:{enabled:true,color:'#ffffff'}}};
   const image={width:4000,height:2250,colorSpace:'srgb',layers:[title]};
   const plan=()=>moveSource(image,['title'],{text:{width:1296,height:190}});
-  assert.ok(plan());
+  assert.equal(plan().transferSpace,'srgb');
+  title.blendSpace='srgb';
+  assert.equal(plan().transferSpace,'linear','sRGB over uses the identity table on encoded PNG bytes');
   title.styles.shadow={enabled:true,blur:8};
   assert.equal(plan(),undefined);
 });
@@ -250,6 +252,10 @@ test('native drag planning preserves overlapping movers around a wide overlay',(
   const image={width:4096,height:4096,colorSpace:'srgb',layers:[invert,title,band,logo]};
   const source=moveSource(image,['logo','title'],{});
   assert.equal(source.interleaved,true);
+  const imported={...image,layers:[invert,...[title,band,logo].map(l=>({...l,blendSpace:'srgb'}))]};
+  assert.equal(moveSource(imported,['logo','title'],{}).transferSpace,'linear');
+  imported.layers[2]=band;
+  assert.equal(moveSource(imported,['logo','title'],{}),undefined,'mixed operands require full per-layer recompositing');
   assert.deepEqual(source.parts.map(part=>part.id),['title','logo']);
   assert.deepEqual(source.stack,['title','band','logo']);
   assert.deepEqual(source.front.get('band').window,[1022,1841,1643,414]);

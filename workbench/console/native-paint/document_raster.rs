@@ -583,11 +583,10 @@ fn prepare_layers<'a>(authored: &'a [Value], space: &str) -> Result<Vec<Layer<'a
     authored.iter().map(|entry| {
         let mut layer = Layer::deserialize(entry)?;
         let blend = entry["blend"].as_str().unwrap_or("normal");
-        layer.mode = if blend == "normal" && space == "srgb" && entry["blendSpace"] == "srgb" {
-            crate::composite::NORMAL_SRGB
-        } else {
-            drawing_blend_mode(blend)?
-        };
+        layer.mode = drawing_blend_mode(blend)?;
+        if space == "srgb" && entry["blendSpace"] == "srgb" && blend != "passThrough" {
+            layer.mode |= crate::composite::SRGB_BLEND;
+        }
         layer.passthrough = blend == "passThrough";
         layer.styles = layer.styles.and_then(|styles| styles.enabled(&entry["styles"]));
         Ok(layer)
