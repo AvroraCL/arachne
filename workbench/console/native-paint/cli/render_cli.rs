@@ -239,32 +239,10 @@ fn save_artifact(
     if expected.is_some_and(|hash| digest != hash) {
         return Err(Error::new("render_failed", "下载的出图文件与任务指纹不一致").into());
     }
-    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent)?;
-    }
-    // Never truncate a prior image or its linked copies. Publish only a complete
-    // file, and keep the no-replace guarantee if another writer finishes first.
-    let pending = output.with_file_name(format!(".arachne-render-{}.tmp", Uuid::new_v4()));
-    let mut file = fs::File::create_new(&pending)?;
-    let result = (|| -> Result<()> {
+    super::delivery_cli::Output { output: output.to_owned(), replace }.publish(|file| {
         file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        if replace {
-            fs::rename(&pending, output)?;
-        } else if let Err(error) = fs::hard_link(&pending, output) {
-            if error.kind() == std::io::ErrorKind::AlreadyExists {
-                return Err(super::output_exists(output).into());
-            }
-            return Err(error.into());
-        }
-        Ok(())
-    })();
-    if !replace || result.is_err() {
-        let _ = fs::remove_file(pending);
-    }
-    result?;
-    Ok(digest)
+        Ok(digest)
+    })
 }
 
 #[test]
