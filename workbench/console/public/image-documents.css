@@ -1178,6 +1178,7 @@ dialog.drawing-overlay::backdrop{background:transparent}
 .drawing-comp-list{max-height:176px;overflow:auto;scrollbar-width:thin}
 .drawing-comp-list:not(:empty){margin-bottom:6px}
 .drawing-comp-list button{text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.drawing-comp-list button[data-comp-status]::after{content:attr(data-comp-status);float:right;color:#edbc79;font-size:11px;margin-left:4px}
 #workspace .drawing-comp-list button[aria-pressed=true]{background:var(--chrome-selected,#3e5673)}
 .drawing-comp-form>div{display:flex;gap:5px;justify-content:space-between}
 .drawing-comp-form label{display:flex;align-items:center;gap:3px}
@@ -1209,3 +1210,14 @@ dialog.drawing-overlay::backdrop{background:transparent}
 .board-overview button svg{width:16px;height:16px}
 .board-preview{display:grid;grid-template-columns:minmax(0,1fr);place-items:center;overflow:hidden;min-height:0}
 .board-preview canvas{max-width:100%;max-height:112px;background:repeating-conic-gradient(#363636 0 25%,#2e2e2e 0 50%) 0 0/12px 12px}
+.image-size-dialog.board-export{width:min(490px,calc(100vw - 24px))}
+.board-batch-options{display:flex;gap:5px;flex-wrap:wrap;padding:7px 0}
+.board-batch-options select{margin-left:auto;background:var(--chrome-field);color:var(--chrome-text);padding:2px 6px;border-radius:var(--chrome-radius)}
+.board-batch-list{overflow:auto;max-height:min(50dvh,420px);padding:4px;background:var(--chrome-field);border-radius:var(--chrome-radius)}
+.board-export .board-batch-list label{display:grid;grid-template-columns:auto 1fr auto;padding:6px 8px;gap:8px;font-size:13px}
+.board-export .board-batch-list .board-variant{padding-left:28px;color:#bbb}
+.board-export .board-batch-list label:hover{background:var(--chrome-hover)}
+.board-batch-list span,.board-export footer output{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.board-batch-list small{color:#aaa}
+.board-export footer button{flex:none}
+.board-export footer output{margin-right:auto;font-size:12px}

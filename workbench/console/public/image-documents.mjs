@@ -321,12 +321,26 @@ function movedPixels(doc,id,tr){
     else delete row.shift;
   }
 }
+function compPlan(doc,command,options,views=doc.layerComps??[]){
+  const layers=doc.layers.map(({id,kind,visible,x,y,maskTransform,gradientTransform,opacity,blend,styles,blendIf})=>
+    ({id,kind,visible,x,y,maskTransform,gradientTransform,opacity,blend,styles,blendIf}));
+  return drawingPanelPlan({action:'comps',command,options,views,layers});
+}
+// Compare only the channels tracked by the saved view. Ask the same Rust
+// planner used to apply it, without creating a draft, writing history or
+// reading any stroke payloads.
+export function drawingCompStatus(doc,name){
+  const view=doc?.layerComps?.find(v=>v.name===name);
+  if(!view)return '';
+  const kinds=new Map(doc.layers.map(l=>[l.id,l.kind]));
+  if(view.layers.some(l=>kinds.get(l.id)!==l.kind))return '图层缺失';
+  if(compPlan(doc,'applyComp',{name},[view]).edits.length)return '已修改';
+  return view.layers.length!==doc.layers.length?'含新图层':'';
+}
 function editComp(doc,o){
   if(!exact(o,['op','action','documentId','patch'])||
      !exact(o.patch,['name','visibility','position','appearance']))throw Error('图层复合命令无效');
-  const layers=doc.layers.map(({id,kind,visible,x,y,maskTransform,gradientTransform,opacity,blend,styles,blendIf})=>
-    ({id,kind,visible,x,y,maskTransform,gradientTransform,opacity,blend,styles,blendIf}));
-  const plan=drawingPanelPlan({action:'comps',command:o.action,options:o.patch,views:doc.layerComps??[],layers});
+  const plan=compPlan(doc,o.action,o.patch);
   if(plan.views){
     if(plan.views.length)doc.layerComps=plan.views;else delete doc.layerComps;
     return;

@@ -1,4 +1,5 @@
 import {compareDrawingComps} from './drawing-comp-compare.mjs';
+import {drawingCompStatus} from './image-documents.mjs';
 import {chromeButton} from './area-chrome.mjs';
 import {grayColor,normalizePaintHex,paintHsv,paintHex} from './paint-colors.mjs';
 import {displayColorCss,imageDisplaySpace,preferredDisplaySpace,writePickerWheel} from './image-display-rgb.mjs';
@@ -201,7 +202,7 @@ export function drawingComps({dock,el,button,project,read,ready,run}){
     box.type='checkbox';box.checked=true;box.onchange=buttons;
     label.append(box,text);flags.append(label);options[key]=box;
   }
-  let busy=false,owner=null,last='';
+  let busy=false,owner=null,last='',checked='',status='';
   const save=button('新建',()=>edit('saveComp'),'新建图层复合');
   const update=button('更新',()=>edit('updateComp'),'更新图层复合');
   const remove=button('删除',()=>edit('removeComp'),'删除图层复合');
@@ -221,9 +222,23 @@ export function drawingComps({dock,el,button,project,read,ready,run}){
     update.disabled=invalid||!selected;
     remove.disabled=busy||!selected;
     compare.disabled=busy||!views().length;
+    const active=selected?name.value.trim():'';
+    const check=JSON.stringify([owner,project.document?.revision,active]);
+    if(check!==checked){
+      checked=check;
+      status=active?drawingCompStatus(read(),active):'';
+    }
     for(const row of list.children){
       row.disabled=busy;
-      row.setAttribute('aria-pressed',String(row.textContent===name.value.trim()));
+      const current=row.textContent===active;
+      row.setAttribute('aria-pressed',String(current&&!status));
+      if(current&&status){
+        row.dataset.compStatus=status;
+        row.setAttribute('aria-description',status+'，点击重新应用或选择更新以保存当前状态');
+      }else{
+        delete row.dataset.compStatus;
+        row.removeAttribute('aria-description');
+      }
     }
   }
   function sync(){

@@ -67,7 +67,7 @@ function observePreviews(grid,doc,signal){
 
 // The overview is local to the editor. Browsing, switching and reopening a
 // closed tab do not issue project commands or reorder saved documents.
-export function showBoardOverview({project,signal,limit,canSwitch,open,create,edit}){
+export function showBoardOverview({project,signal,limit,canSwitch,open,create,edit,batchExport}){
   if(!canSwitch()||signal.aborted)return;
   const doc=project.document,entries=Object.entries(doc.paint.imageDocuments??{});
   const active=project.imageContext?.documentId,full=entries.length>=limit;
@@ -82,7 +82,9 @@ export function showBoardOverview({project,signal,limit,canSwitch,open,create,ed
   add.className='primary';add.disabled=full;
   if(full)add.title='已达工程图像文档上限';
   heading.append(element('span',null,entries.length+' / '+limit),button('关闭画板总览',close,'close'));
-  footer.append(status,add);
+  const batch=button('批量导出…',()=>{if(canSwitch()){close();batchExport();}});
+  batch.disabled=!entries.length;
+  footer.append(status,batch,add);
   content.append(heading,grid,footer);dialog.append(content);
   function choose(id){
     if(!canSwitch()||doc.id!==project.document?.id||!Object.hasOwn(project.document.paint.imageDocuments??{},id))return;
