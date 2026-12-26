@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {jobViews,jobViewOutput} from '../public/job-views.mjs';
+import {taskProgress} from '../public/render-progress-ui.mjs';
+
+test('task meters report only real, bounded progress in the running phase',()=>{
+  const meter=progress=>taskProgress({status:'running',progress});
+  assert.equal(meter({phase:'bake',completed:0,total:4}).value,0);
+  assert.equal(meter({phase:'sample',sample:5,total:20}).value,5);
+  assert.equal(meter({phase:'sample',sample:5,total:0}),null);
+  assert.equal(meter({phase:'stage'}),null);
+  assert.equal(taskProgress({status:'cancelled',progress:{phase:'sample',sample:3,total:4}}),null);
+});
 import {renderSamplePercent} from '../public/uv-selection-geometry.mjs';
 
 test('monitor filters damaged and unfinished jobs and only offers valid actions',()=>{

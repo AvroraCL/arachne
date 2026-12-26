@@ -1,9 +1,9 @@
-import {renderProgressLabel} from './render-progress-ui.mjs';
+import {renderProgressLabel,taskProgress} from './render-progress-ui.mjs';
 import {renderDownloadFilename} from './render-output-ui.mjs';
 import {jobViews,jobViewOutput} from './job-views.mjs';
 
 const taskNames={
-  'paint-draft':'草稿预览','paint-preview':'4K 烘焙','paint-render':'路径追踪出图',
+  'paint-draft':'草稿预览','paint-preview':'贴图烘焙','paint-render':'路径追踪出图',
   'paint-backup':'工程副本','paint-export':'交付 ZIP','paint-texture-export':'工程与贴图 ZIP','paint-glb-export':'模型 GLB',
 };
 const statusNames={queued:'排队中',running:'进行中',completed:'已完成',failed:'失败',cancelled:'已取消',interrupted:'已中断',corrupt:'记录损坏'};
@@ -23,6 +23,15 @@ export function setupTaskMonitor({project,jobs,busy,canOpen,loadLog,cancel,retry
 
   function setText(node,text){
     if(node.textContent!==text)node.textContent=text;
+  }
+
+  function showMeter(node,job){
+    node.hidden=job?.status!=='running';
+    if(node.hidden)return;
+    const count=taskProgress(job);
+    node.setAttribute('aria-label',count?.label||job.stage||'进行中');
+    if(count){node.max=count.total;node.value=count.value;}
+    else node.removeAttribute('value');
   }
 
   function select(id){
@@ -58,11 +67,9 @@ export function setupTaskMonitor({project,jobs,busy,canOpen,loadLog,cancel,retry
     indicator.hidden=!running;
     if(running){
       indicator.dataset.taskId=running.id;
-      const progress=running.progress;
-      const stage=renderProgressLabel(progress)||running.stage||statusNames[running.status];
-      setText(indicator.querySelector('span'),(taskNames[running.type]||'后台任务')+' · '+stage);
-      meter.hidden=!(progress?.phase==='sample'&&progress.total>0);
-      if(!meter.hidden){meter.max=progress.total;meter.value=progress.sample;}
+      const stage=taskProgress(running)?.label||renderProgressLabel(running.progress)||running.stage||statusNames[running.status];
+      setText(indicator.querySelector('span'),(taskNames[running.type]||'后台任务')+'  '+stage);
+      showMeter(meter,running);
     }
     if(!dialog.open)return;
     const plan=jobViews(records,{view:'monitor',filter,selected,revision:doc?.revision});
@@ -74,19 +81,20 @@ export function setupTaskMonitor({project,jobs,busy,canOpen,loadLog,cancel,retry
       const view=rows.get(job.id);
       view.button.setAttribute('aria-pressed',String(job.id===selected));
       view.status.dataset.status=job.status;
-      setText(view.status,statusNames[job.status]||job.status);
+      const count=taskProgress(job);
+      setText(view.status,count?count.value+' / '+count.total:statusNames[job.status]||job.status);
     }
     setText(empty,job?'':'没有符合条件的任务');
     detail.hidden=!job;
     if(shown!==selected){
       shown=selected;logRequest++;log.open=false;logText.textContent=logStatus.textContent='';
     }
-    const stageText=job?[plan.retryNotice,job.error||(plan.active&&renderProgressLabel(job.progress))||job.stage].filter(Boolean).join(' · '):'';
+    const stageText=job?[plan.retryNotice,job.error||(plan.active&&renderProgressLabel(job.progress))||job.stage,
+      job.progress?.phase==='bake'&&taskProgress(job)?.label].filter(Boolean).join('　'):'';
     const textureSampling=job?.render?.textureSampling;
     setText(stage,textureSampling?.reduced
       ?stageText+' · 贴图已降级至最大 '+textureSampling.atlas.join(' × '):stageText);
-    progress.hidden=!plan.sampling;
-    if(plan.sampling){progress.max=job.progress.total;progress.value=job.progress.sample;}
+    showMeter(progress,job);
     cancelButton.hidden=!plan.active;
     retryButton.hidden=!plan.retry;
     cancelButton.disabled=retryButton.disabled=busy();

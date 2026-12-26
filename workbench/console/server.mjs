@@ -181,7 +181,8 @@ function announceMaterialEdit(receipt){
 function sendPaintSnapshot(req,res,id,url){
   const known=url.searchParams.get("knownRevision");
   const request={id,known,version:known===null?null:projectFileVersion(id),
-    clientTag:req.headers["if-none-match"],progressDelta:url.searchParams.get("jobProgress")==="1"};
+    clientTag:req.headers["if-none-match"],progressDelta:url.searchParams.get("jobProgress")==="1",
+    taskDeltas:url.searchParams.get("jobProgress")==="2"};
   let response=projectSnapshot(request);
   if(response.readDocument!==undefined){
     try{response=snapshotWithJobs(request,response.readDocument?readProjectSnapshot(id,known):undefined);}

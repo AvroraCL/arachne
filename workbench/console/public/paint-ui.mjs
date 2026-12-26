@@ -1013,29 +1013,28 @@ async function refresh({signal}={}){
   if(!doc)return;
   const {revision}=doc,generation=projectGeneration,sequence=++refreshSequence;
   const headers=snapshotTag?.revision===revision?{'If-None-Match':snapshotTag.value}:{};
-  const response=await fetch(route()+'?knownRevision='+revision+'&jobProgress=1',{headers,cache:'no-store',signal});
+  const response=await fetch(route()+'?knownRevision='+revision+'&jobProgress=2',{headers,cache:'no-store',signal});
   if(generation!==projectGeneration||sequence<appliedRefresh)return;
   const draft=response.headers.get('X-Arachne-Draft');
   if(draft&&revision===doc.revision&&draftState!==draft){
     draftState=draft;renderProjectState();
   }
   if(response.status===304){appliedRefresh=sequence;await refreshGeometry();return;}
-  const {document,jobs:next,jobProgress}=await responseJson(response);
+  const {document,jobs:next,jobUpdates}=await responseJson(response);
   const returnedRevision=document?.revision??revision;
   if(generation!==projectGeneration||sequence<appliedRefresh||returnedRevision<doc.revision)return;
-  let updatedJob;
-  if(jobProgress){
+  if(jobUpdates){
     if(snapshotTag?.value!==headers['If-None-Match'])return;
-    const index=jobs.findIndex(job=>job.id===jobProgress.id&&job.status==='running');
-    if(index<0){snapshotTag=null;return;}
-    updatedJob=jobs[index]={...jobs[index],progress:jobProgress.progress,updated:jobProgress.updated};
+    const indices=jobUpdates.map(patch=>jobs.findIndex(job=>job.id===patch.id&&job.status==='running'));
+    if(indices.includes(-1)){snapshotTag=null;return;}
+    indices.forEach((index,i)=>{jobs[index]={...jobs[index],...jobUpdates[i]};});
   }else jobs=next;
   appliedRefresh=sequence;
   const value=response.headers.get('etag');
   snapshotTag=value?{revision:returnedRevision,value}:null;
-  if(updatedJob?.type==='paint-render'){
-    // A sampling delta changes neither the project revision nor saved outputs.
-    renderSamplingProgress(updatedJob);
+  if(jobUpdates){
+    // Changes of stage never invalidate textures or completed outputs.
+    renderSamplingProgress(jobUpdates);
     schedulePreview();
     return refreshGeometry();
   }

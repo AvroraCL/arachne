@@ -597,11 +597,11 @@ fn publish_record(
         return None;
     }
     let progress = patch.get("progress").filter(|progress| {
-        patch.len() == 1 && progress.get().starts_with('{')
+        (patch.len() == 1 || (patch.len() == 2 && patch.contains_key("stage"))) && progress.get().starts_with('{')
             && fields.get("status").is_some_and(|status| status.get() == "\"running\"")
     });
     if let Some(progress) = progress {
-        record_job_progress(project, id, progress, updated);
+        record_job_progress(project, id, progress, updated, patch.get("stage").copied());
     } else {
         invalidate_jobs(project);
     }

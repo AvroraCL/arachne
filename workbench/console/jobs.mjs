@@ -103,7 +103,11 @@ function log(j,text){
   const saved=callProjectFileKernel(jobDir(j.projectId,j.id),'jobs_call',6,Buffer.from(text),()=>true);
   if(!saved)throw Error('无法写入任务日志');
 }
-function stage(j,message){cancelled(j);update(j,{stage:message});log(j,'\n'+message+'\n');}
+function stage(j,message,progress={phase:'stage'}){
+  cancelled(j);
+  update(j,{stage:message,progress});
+  log(j,'\n'+message+'\n');
+}
 
 export function runProcess(j,exe,args,{onLine}={}){
   cancelled(j);

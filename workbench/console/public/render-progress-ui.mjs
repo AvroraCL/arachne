@@ -11,3 +11,13 @@ export function renderProgressLabel(progress){
   if(!phases[phase])return '';
   return phase==='fallback'?phases[phase]:[device,phases[phase]].filter(Boolean).join(' · ');
 }
+
+// A count always describes one measured phase. Archive tools that only
+// report a stage get an indeterminate bar instead of a guessed percentage.
+export function taskProgress(job){
+  if(job?.status!=='running')return null;
+  const {phase,total,sample,completed}=job.progress??{};
+  const value=phase==='sample'?sample:phase==='bake'?completed:null;
+  if(!Number.isSafeInteger(value)||value<0||!Number.isSafeInteger(total)||total<=0||value>total)return null;
+  return {value,total,label:(phase==='bake'?'纹理集 ':'采样 ')+value+' / '+total};
+}

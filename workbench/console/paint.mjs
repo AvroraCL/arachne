@@ -2263,13 +2263,19 @@ export async function runPaintJob(j,doc,{renderExtension,stage,update,runProcess
     const model=j.type==='paint-render'?await (await import('./viewport.mjs')).registeredViewportModel(doc,{signal,renderVisibility}):null;
     if(model&&doc.modeling?.steps?.length&&doc.modeling.modelSha256!==model.sha256)
       throw Error('工程建模绑定与登记模型不一致');
+    const hidden=new Set(model?.hiddenMaterials);
+    const sets=draft?[]:Object.keys(doc.paint.textureSets??{}).filter(name=>!hidden.has(name));
+    const total=sets.length+Number(!hidden.has(doc.source.material));
     const reusedTextureSets=[];
+    let completed=0;
+    const bakeProgress=()=>({phase:'bake',completed,total});
     async function bakeStack(scoped,output,key){
       signal?.throwIfAborted();
       const name=scoped.source.material,scopeBinding=paintBinding(scoped),fingerprint=paintBakeFingerprint(scoped,scopeBinding);
       const cached=await copyReusablePaintBake(scoped,previous,fingerprint,output,{binding:scopeBinding,signal});
       if(cached){
-        stage(j,'复用已验证的 4K 涂装贴图 · '+name);
+        completed++;
+        stage(j,'复用已验证的涂装贴图 '+name,bakeProgress());
         // A verified slot needs neither projection geometry nor a new worker input.
         reusedTextureSets.push(name);
         if(scoped===doc)update(j,{reusedPaintBake:{jobId:cached.id,revision:cached.revision}});
@@ -2280,21 +2286,22 @@ export async function runPaintJob(j,doc,{renderExtension,stage,update,runProcess
         out:output,draft,bakeFingerprint:fingerprint};
       const bakeStage=(draft?'生成 1K 试算':'合成八通道并写回原 UV')+' · '+name;
       await bakeMaterialStack(compose,path.join(folder,key+'.json'),(exe,args,options)=>runProcess(j,exe,args,options),{
-        signal,onRasterize:()=>stage(j,'合成引用的图像文档 · '+name),onBake:()=>stage(j,bakeStage)
+        signal,onRasterize:()=>stage(j,'合成引用的图像文档 '+name,bakeProgress()),onBake:()=>stage(j,bakeStage,bakeProgress())
       });
-      return paintBakeFiles({action:'produced',folder:output,
+      const result=await paintBakeFiles({action:'produced',folder:output,
         ...bakeExpectation(scoped,draft,scopeBinding,fingerprint)},{signal});
+      completed++;
+      return result;
     }
-    const hidden=new Set(model?.hiddenMaterials);
     const report=hidden.has(doc.source.material)?undefined:await bakeStack(doc,out,'paint-input'),textureSetBakes={};
     if(!draft){
-      for(const name of Object.keys(doc.paint.textureSets??{})){
-        if(hidden.has(name))continue;
+      for(const name of sets){
         const directory=setBakeDirectory(name);
         const secondary=await bakeStack(textureSetDocument(doc,name),path.join(out,directory),'paint-set-'+path.basename(directory));
         textureSetBakes[name]={directory,report:secondary};
       }
     }
+    stage(j,'核对烘焙结果',bakeProgress());
     await verifyPaint(doc,{signal});
     const extra=Object.keys(textureSetBakes).length?{textureSetBakes}:{};
     if(reusedTextureSets.length)extra.reusedTextureSets=reusedTextureSets;

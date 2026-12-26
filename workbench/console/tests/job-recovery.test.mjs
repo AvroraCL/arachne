@@ -407,6 +407,33 @@ test('render sampling transmits only the newest progress and keeps full snapshot
   });
 });
 
+test('two concurrent stages coalesce without losing the preceding stage or serving stale clients',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-pair-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const id='pair',jobIds=['one','two'],updated='2026-01-01T00:00:00Z';
+  const jobs=jobIds.map((key,i)=>{
+    fs.mkdirSync(path.join(dir,key));
+    const job={id:key,projectId:id,status:'running',revision:1,stage:'start',created:updated,type:i?'paint-backup':'paint-render'};
+    fs.writeFileSync(path.join(dir,key,'job.json'),JSON.stringify(job));
+    return job;
+  });
+  const req={id,known:'1',version:'v1',taskDeltas:true};
+  req.clientTag=projectSnapshot({...req,jobIds},dir,{head:{paint:true,revision:'1'}}).etag;
+  const first=writeJobUpdate(dir,jobs[0],{stage:'render',progress:{phase:'stage'}},updated);
+  writeJobUpdate(dir,jobs[1],{stage:'archive',progress:{phase:'stage'}},updated);
+  const progress={phase:'sample',sample:3,total:32};
+  const live=writeJobUpdate(dir,first,{progress},updated);
+  assert.deepEqual(projectSnapshot({...req,taskDeltas:false,progressDelta:true}),{readDocument:false});
+  const result=projectSnapshot(req);
+  assert.deepEqual(JSON.parse(result.body).jobUpdates,[
+    {id:'one',stage:'render',progress,updated},{id:'two',stage:'archive',progress:{phase:'stage'},updated}]);
+  assert.deepEqual(projectSnapshot(req),{readDocument:false});
+  req.clientTag=result.etag;
+  assert.equal(projectSnapshot(req).status,304);
+  writeJobUpdate(dir,live,{status:'cancelled',stage:'stop'},updated);
+  assert.deepEqual(projectSnapshot(req),{readDocument:false});
+});
+
 test('export publication checks the live revision and backups keep their frozen revision',t=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-publication-'));
   t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));

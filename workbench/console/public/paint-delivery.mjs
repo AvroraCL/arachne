@@ -94,10 +94,28 @@ export function setupPaintDelivery({
     for(const listener of renderResultsListeners)listener();
     void renderTexture(available);
   }
-  function renderSamplingProgress(job){
-    paintRenderResults.syncProgress(job);
+  function renderSamplingProgress(patches){
+    const {jobs}=read();
+    let renderChanged=false;
+    for(const patch of patches){
+      const job=jobs.find(item=>item.id===patch.id);
+      if(job.type==='paint-render'||job.type==='paint-export'){
+        paintRenderResults.syncProgress(job);
+        renderChanged=true;
+      }
+    }
+    if($('delivery-dialog').open){
+      const active=deliveryJobs().find(j=>['queued','running'].includes(j.status));
+      if(active)showTask(active,active);
+    }
     syncMonitor();
-    for(const listener of renderResultsListeners)listener();
+    if(renderChanged)for(const listener of renderResultsListeners)listener();
+  }
+
+  function showTask(last,active,notice){
+    const task=last?[`r${last.revision}　${exportLabels[last.type]||previewLabel(last)}　${last===active&&renderProgressLabel(last.progress)||last.stage}`,
+      last.error,notice].filter(Boolean).join('　'):'';
+    if($('task').textContent!==task)$('task').textContent=task;
   }
 
   function renderPaintBackups(){
@@ -188,9 +206,7 @@ export function setupPaintDelivery({
     }
     const exportRetry=!active&&isPaintExport(last)&&last.revision===revision&&['failed','cancelled','interrupted'].includes(last.status)
       ?jobViews([last],{view:'monitor',filter:'stopped',revision}):null;
-    const task=last?[`r${last.revision}　${exportLabels[last.type]||previewLabel(last)}　${last===active&&renderProgressLabel(last.progress)||last.stage}`,
-      last.error,exportRetry?.retryNotice].filter(Boolean).join('　'):'';
-    if($('task').textContent!==task)$('task').textContent=task;
+    showTask(last,active,exportRetry?.retryNotice);
     $('cancel').hidden=!active;
     $('retry-preview').hidden=!!active||!isPreview(last||{})||last.revision!==revision||
       !['failed','cancelled','interrupted'].includes(last.status);

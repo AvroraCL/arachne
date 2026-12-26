@@ -21,13 +21,15 @@ struct Cached {
 
 enum JobChange {
     Current,
-    Progress(ProgressPatch),
+    Progress(Vec<ProgressPatch>),
     Reload,
 }
 
 #[derive(Serialize)]
 struct ProgressPatch {
     id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stage: Option<Box<RawValue>>,
     progress: Box<RawValue>,
     updated: Box<RawValue>,
 }
@@ -44,17 +46,30 @@ pub(super) fn invalidate_jobs(project: &str) {
     });
 }
 
-pub(super) fn record_job_progress(project: &str, id: &str, progress: &RawValue, updated: &RawValue) {
+pub(super) fn record_job_progress(project: &str, id: &str, progress: &RawValue, updated: &RawValue, stage: Option<&RawValue>) {
     SNAPSHOTS.with_borrow_mut(|state| {
         let Some(entry) = state.entries.get_mut(project) else { return };
-        match &entry.jobs {
-            JobChange::Reload => {}
-            JobChange::Progress(previous) if previous.id != id => entry.jobs = JobChange::Reload,
-            _ => entry.jobs = JobChange::Progress(ProgressPatch {
+        if matches!(entry.jobs, JobChange::Current) {
+            entry.jobs = JobChange::Progress(Vec::new());
+        }
+        let JobChange::Progress(changes) = &mut entry.jobs else { return };
+        // Device and archive jobs can both advance between two polls. Keep
+        // the last stage even if a sample-only update arrives after it.
+        if let Some(change) = changes.iter_mut().find(|p| p.id == id) {
+            if let Some(value) = stage {
+                change.stage = Some(value.to_owned());
+            }
+            change.progress = progress.to_owned();
+            change.updated = updated.to_owned();
+        } else if changes.len() < 2 {
+            changes.push(ProgressPatch {
                 id: id.to_owned(),
+                stage: stage.map(ToOwned::to_owned),
                 progress: progress.to_owned(),
                 updated: updated.to_owned(),
-            }),
+            });
+        } else {
+            entry.jobs = JobChange::Reload;
         }
     });
 }
@@ -68,6 +83,8 @@ struct Request<'a> {
     client_tag: Option<String>,
     #[serde(default)]
     progress_delta: bool,
+    #[serde(default)]
+    task_deltas: bool,
     document: Option<SnapshotHead>,
     #[serde(borrow)]
     job_ids: Option<Vec<&'a str>>,
@@ -116,11 +133,16 @@ impl Snapshots {
             }) {
                 match &hit.jobs {
                     JobChange::Current => return packet(json!({"status":304,"etag":hit.etag}), None),
-                    JobChange::Progress(progress) if request.progress_delta => {
+                    JobChange::Progress(progress) if request.task_deltas || (request.progress_delta
+                        && progress.len() == 1 && progress[0].stage.is_none()) => {
                         let etag = format!("\"{}\"", digest_hex(Sha256::digest(
                             serde_json::to_vec(&(&hit.etag, progress)).ok()?,
                         )));
-                        let body = serde_json::to_vec(&json!({"document":null,"jobProgress":progress})).ok()?;
+                        let body = if request.task_deltas {
+                            serde_json::to_vec(&json!({"document":null,"jobUpdates":progress}))
+                        } else {
+                            serde_json::to_vec(&json!({"document":null,"jobProgress":progress[0]}))
+                        }.ok()?;
                         let response = packet(json!({"status":200,"etag":etag}), Some(body))?;
                         hit.etag = etag;
                         hit.jobs = JobChange::Current;
