@@ -6,6 +6,37 @@ import {exportDrawingSVG} from '../public/drawing-svg-export.mjs';
 
 const header='<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"';
 const samples={
+  styles:header+' width="240" height="100"><defs><style type="text/css"><![CDATA['+
+    '/* Class list, descendant and child specificity, source order. */'+
+    'rect {fill:#990000} .st0, .cls-1 {fill:red} .cls-1{fill:#345678}.order{fill:blue}'+
+    'g > rect.st0{fill:#ee9900} svg #plate .mark {fill:#33bbbb} #big{fill:blue!important}'+
+    '.edge{fill:none;stroke:#225599;stroke-width:6px;stroke-linecap:round}'+
+    '.show{display:inline} .off{display:none}]]></style></defs>'+
+    '<g id="plate"><rect class="st0" x="2" width="28" height="64" fill="pink"/>'+
+    '<rect x="32" class="st0 mark" width="28" height="64" fill="#fff"/>'+
+    '<rect x="62" class="cls-1" width="28" height="64"/>'+
+    '<rect x="92" id="big" class="st0" width="28" height="64" style="fill:red"/>'+
+    '<rect x="122" class="cls-1" style="fill:#7722ee!important" width="28" height="64"/>'+
+    '<rect x="152" class="cls-1 show" display="none" width="28" height="64"/>'+
+    '<rect x="182" class="off" width="28" height="64"/>'+
+    '<path class="edge" d="M8 79 H228"/><rect class="order" x="212" width="24" height="64"/></g>'+
+    '<style>.order{fill:#ab0077}.cls-1{fill:#116633} rect#big{fill:green} .cls-1{fill:#ff88ee!important;fill:#999999}</style></svg>',
+  styleGradient:header+' width="240" height="125"><style>'+
+    '.paint{fill:url(#ramp);clip-path:url("#cut")} .first{stop-color:#ff1144}'+
+    'linearGradient stop.last{stop-color:#1111ff}.hole{clip-rule:evenodd}'+
+    '.overlay { fill-opacity:50%; color:#008800;fill:currentColor }.fade{fill:inherit;fill-opacity:unset}'+
+    '.dark{fill:initial;fill-opacity:initial}</style>'+
+    '<defs><linearGradient id="ramp"><stop offset="0" class="first"/><stop offset="1" class="last"/></linearGradient>'+
+    '<clipPath id="cut"><path class="hole" d="M0 0 H240 V125 H0Z M80 10 H132 V50 H80Z"/></clipPath></defs>'+
+    '<rect class="paint" width="240" height="125"/><g class="overlay">'+
+    '<rect class="fade" x="8" y="62" width="100" height="54" fill="#fff"/>'+
+    '<rect class="dark" x="126" y="62" width="100" height="54"/></g></svg>',
+  styleSprite:header+' width="198" height="100">'+
+    '<style>.tile{fill:currentColor}.warm{color:#dd0022}.cold{color:#2244dd}.dim{opacity:50%}'+
+    '.shift{transform:translateX(5px)}</style>'+
+    '<symbol id="badge" viewBox="0 0 20 20"><rect class="tile" color="inherit" width="20" height="20"/></symbol>'+
+    '<g class="shift"><use href="#badge" class="warm" x="6" width="85" height="85"/>'+
+    '<use href="#badge" class="cold dim" x="99" width="85" height="85"/></g></svg>',
   clipRing:header+' width="270" height="150" viewBox="0 0 270 150">'+
     '<defs><clipPath id="die" clip-rule="evenodd"><path d="M10 8 H208 V100 H10 Z M40 30 H120 V80 H40 Z"/>'+
     '<circle cx="200" cy="87" r="30"/></clipPath><linearGradient id="ink"><stop stop-color="#ff0000"/>'+
@@ -119,6 +150,18 @@ export async function checkSvgExchange({page,api,origin,paintRoute,projectRoute}
     const actual=await exportPNG(plan);
     const image=(await api(projectRoute)).paint.imageDocuments[plan.documentId];
     const exported=exportDrawingSVG(image);
+    if(name==='styles'){
+      assert.deepEqual(image.layers.filter(l=>l.shape).map(l=>l.shape.fill),
+        ['#ee9900','#33bbbb','#ff88ee','#0000ff','#7722ee','#ff88ee',null,'#ab0077']);
+      assert.equal(image.layers.find(l=>l.shape?.stroke)?.shape.stroke,'#225599');
+    }
+    if(name==='styleGradient'){
+      assert.equal(image.layers.filter(l=>l.maskEnabled).length,1);
+      assert.equal(image.layers.find(l=>l.shape?.fillEnd)?.shape.fillEnd,'#1111ff');
+    }
+    if(name==='styleSprite'){
+      assert.deepEqual(image.layers.filter(l=>l.shape).map(l=>l.shape.fill),['#dd0022','#2244dd']);
+    }
     if(name==='sprite'){
       assert.deepEqual(image.layers.filter(l=>l.shape).map(l=>l.shape.fill),['#cc2200','#ffdd00','#003399','#44bbdd']);
       assert.equal(image.layers.filter(layer=>layer.maskEnabled).length,2);
@@ -171,7 +214,7 @@ export async function checkSvgExchange({page,api,origin,paintRoute,projectRoute}
     // transformed holes. A browser may accept output our editor cannot read.
     const again=await planFor(name+'-roundtrip',exported);
     assert.equal(again.operations.length,plan.operations.length,name+' layer structure');
-    if(name==='brush'||name==='tall'||clipped||name==='sprite'||name==='symbols'){
+    if(name.startsWith('style')||name==='brush'||name==='tall'||clipped||name==='sprite'||name==='symbols'){
       const nested=await exportPNG(again);
       const metrics=difference(nested,actual);
       assert.ok(metrics.error<.55&&metrics.bad<.015,name+' SVG reimport '+JSON.stringify(metrics));

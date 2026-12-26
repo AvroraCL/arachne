@@ -267,6 +267,9 @@ try{
   assert.deepEqual(angle.slice(0,2).map(Math.abs),[180,90]);
   const diagonal=Math.atan2(80,54)*180/Math.PI;
   assert.ok(Math.abs(angle[2]-diagonal)<1e-7&&Math.abs(angle[3]-diagonal+180)<1e-7);
+  const resources=[];
+  const observe=request=>{if(/(?:example\.org|file:\/\/|svg-external-probe)/.test(request.url()))resources.push(request.url());};
+  page.on('request',observe);
   const unexpected=await page.evaluate(async input=>{
     const {svgPlan}=await import('./drawing-svg.mjs');
     const invalid=['<script/>',
@@ -289,7 +292,21 @@ try{
       '<clipPath id="c">'+('<rect width="5" height="7"/>').repeat(65)+'</clipPath>'+
         '<path d="M0 0 H5 V9 Z" clip-path="url(#c)"/>',
       '<use href="#cut" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="file:///private/other.svg#cut"/>',
-      '<g style="mix-blend-mode:multiply"/>','<rect width="5" height="8" opacity="var(--unknown)"/>','<style>.a{fill:red}</style>',
+      '<g style="mix-blend-mode:multiply"/>','<rect width="5" height="8" opacity="var(--unknown)"/>','<style>.a{unknown:example}</style>',
+      '<style>.a{fill:url(file:///private/other.svg#red)}</style>',
+      '<style>.a{fill:url(/svg-external-probe#gradient)}</style>',
+      '<style>.a{clip-path:url(data:image/svg+xml,test)}</style>',
+      '<style>@font-face{font-family:x;src:url(/svg-external-probe)}</style>',
+      '<style>.a{fill:u/**/rl(/svg-external-probe)}</style>',
+      '<style>rect{fill:u\\72l(/svg-external-probe)}</style>',
+      '<style media="print">rect{fill:red}</style>',
+      '<style>.a{fill:url(https://example.org/other.svg#red)}</style>',
+      '<style>@import "https://example.org/more.css";</style>',
+      '<style>@media print{.st0{fill:red}}</style>','<style onload="alert(1)">.a{fill:red}</style>',
+      '<style>.a:hover{fill:red}</style>','<style>.a{filter:blur(3px)}</style>',
+      '<style>.a{fill:var(--dynamic)}</style>','<style>.a{fill:red;animation:blink 3s}</style>',
+      '<style>.a{fill:red</style>','<style>.a{fill:red}/*</style>',
+      '<style>'+'.a{fill:red}'.repeat(2049)+'</style>',
       '<g style="transform:translateX(50%)"/>','<g style="transform:rotateX(30deg)"/>',
       '<g transform="rotate(30)" transform-origin="center"/>'];
     return invalid.filter(tag=>{
@@ -298,6 +315,19 @@ try{
     });
   },svg);
   assert.deepEqual(unexpected,[],'每个不受支持的 SVG 都应返回可理解的拒绝原因');
+  const isolated=await page.evaluate(async()=>{
+    const {svgPlan}=await import('./drawing-svg.mjs');
+    const original=getComputedStyle(document.body).display;
+    const seen=new MutationObserver(()=>{});
+    seen.observe(document.documentElement,{childList:true,subtree:true});
+    svgPlan('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">'+
+      '<style>body{display:none!important} .a{fill:green}</style><rect class="a" width="20" height="20"/></svg>','local.svg');
+    const changes=seen.takeRecords();seen.disconnect();
+    return original===getComputedStyle(document.body).display&&changes.length===0;
+  });
+  assert.ok(isolated,'样式解析不能向工作台插入 DOM');
+  page.off('request',observe);
+  assert.deepEqual(resources,[],'外链与本地文件都不得发起请求');
   await checkSvgExchange({page,api,origin,paintRoute,projectRoute});
   await checkSvgBatch({page,api,origin,paintRoute,projectRoute,imageLayers});
   assert.deepEqual(errors,[]);

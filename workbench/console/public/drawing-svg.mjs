@@ -5,6 +5,7 @@ import {planDrawingVector} from './uv-selection-geometry.mjs';
 import {pathPatch} from './chromove-vector.mjs';
 import {documentFrame,validDimensions} from './image-document-size.mjs';
 import {addVectors} from './drawing-vector.mjs';
+import {resolveSVGStyles} from './drawing-svg-style.mjs';
 import {expandSVGReferences} from './drawing-svg-reference.mjs';
 import {clipId,clipPlanner,collectClips} from './drawing-svg-clip.mjs';
 import {imageCompositionSpace} from './image-color-spaces.mjs';
@@ -188,7 +189,7 @@ function parseSVG(text){
   const xml=new DOMParser().parseFromString(text,'image/svg+xml'),root=xml.documentElement;
   if(root.nodeName!=='svg'||root.namespaceURI!=='http://www.w3.org/2000/svg'||xml.querySelector('parsererror'))
     throw Error('SVG 格式无效');
-  const allowed=new Set(['svg','title','desc','g','use','symbol','defs','clipPath','linearGradient','stop','rect','path','line','polygon','polyline','circle','ellipse']);
+  const allowed=new Set(['svg','style','title','desc','g','use','symbol','defs','clipPath','linearGradient','stop','rect','path','line','polygon','polyline','circle','ellipse']);
   let normalized=false;
   // Inkscape's editor state and RDF metadata have no painting semantics.
   // Remove the subtrees before SVGLoader sees them. No external resources.
@@ -198,12 +199,20 @@ function parseSVG(text){
       node.remove();normalized=true;
     }
   }
-  const neutral={'mix-blend-mode':'normal','vector-effect':'none','marker-start':'none','marker-mid':'none',
-    'marker-end':'none',marker:'none','paint-order':'normal','stroke-dasharray':'none'};
+  // Reject active content and excessive nesting before matching CSS selectors.
   for(const node of xml.querySelectorAll('*')){
     if(['text','tspan','textPath'].includes(node.localName))
       throw Error('SVG 含文字，请先在矢量编辑器中将文字转换为路径');
-    if(node.localName==='style')throw Error('请将 SVG 样式表展开为元素的填充和描边属性');
+    if(!allowed.has(node.nodeName)||node!==root&&node.localName==='svg'||node.namespaceURI!==root.namespaceURI||
+       [...node.attributes].some(a=>/^(on|filter$|mask$)/i.test(a.localName)||a.name==='xml:base'||
+         a.localName==='href'&&node.localName!=='use'))throw Error(unsupported);
+    let depth=0;
+    for(let p=node;p;p=p.parentElement)if(++depth>64)throw Error('SVG 嵌套层数过多');
+  }
+  if(resolveSVGStyles(root))normalized=true;
+  const neutral={'mix-blend-mode':'normal','vector-effect':'none','marker-start':'none','marker-mid':'none',
+    'marker-end':'none',marker:'none','paint-order':'normal','stroke-dasharray':'none'};
+  for(const node of xml.querySelectorAll('*')){
     if(node.parentElement?.localName==='clipPath'&&node.localName==='g')
       throw Error('请展开 SVG 裁剪定义中的图层组');
     clipId(node);
@@ -237,13 +246,7 @@ function parseSVG(text){
       return value&&value.trim()!==initial;
     }))
       throw Error('暂不支持此 SVG 外观，请先展开变换、混合模式、标记与描边效果');
-    if(!allowed.has(node.nodeName)||node!==root&&node.localName==='svg'||node.namespaceURI!==root.namespaceURI||
-       [...node.attributes].some(a=>/^(on|filter$|mask$)/i.test(a.localName)||
-         a.localName==='href'&&node.localName!=='use')||
-       node.style?.mask||node.style?.filter)
-      throw Error(unsupported);
-    let depth=0;
-    for(let p=node;p;p=p.parentElement)if(++depth>64)throw Error('SVG 嵌套层数过多');
+    if(node.style?.mask||node.style?.filter)throw Error(unsupported);
   }
   const view=root.viewBox.baseVal;
   const size=(attr,fallback)=>{
@@ -308,11 +311,11 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
   }
   for(const path of paths){
     const {node,style}=path.userData;
-    let hidden=style.visibility==='hidden';
+    let hidden=style.visibility==='hidden'||style.visibility==='collapse';
     const transform=new DOMMatrix(),ancestors=[];
     let opacity=1;
     for(let n=node;n;n=n.parentElement){
-      if(n.getAttribute('display')==='none'||n.style.display==='none')hidden=true;
+      if((n.style.display||n.getAttribute('display'))==='none')hidden=true;
       const amount=alpha(n,'opacity')??1;
       if(!amount)hidden=true;
       else if(n===node){
