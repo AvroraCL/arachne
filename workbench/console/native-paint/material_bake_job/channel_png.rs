@@ -31,7 +31,7 @@ impl ChannelPng {
     }
 
     pub fn info(&self, width: u32, height: u32) -> png::Info<'static> {
-        document_png_info(width, height, self.format, self.source.srgb.into(), &[])
+        document_png_info(width, height, self.format, self.source.png_tag(), &[])
     }
 
     pub fn append(&self, pixels: &[[u8; LIVE_STRIDE]], out: &mut Vec<u8>) {
@@ -227,6 +227,7 @@ fn preview_channels_skip_status_and_preserve_color_space_and_alpha() {
             .read_info()
             .unwrap();
         assert_eq!(reader.info().srgb.is_some(), srgb, "{channel}");
+        assert_eq!(reader.info().gama_chunk.map(|g| g.into_scaled()), (!srgb).then_some(100_000), "{channel}");
         let mut decoded = vec![0; reader.output_buffer_size().unwrap()];
         let info = reader.next_frame(&mut decoded).unwrap();
         assert_eq!(info.color_type, kind);
