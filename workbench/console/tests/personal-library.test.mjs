@@ -247,9 +247,10 @@ test('smart material preserves nested drawings, stroke payloads and assets throu
       {id:'paint',kind:'paint',parentId:'group',name:'笔迹',mask:'shared',
         strokes:[{strokeBlock:'saved payload',count:2}],documentMaps:{color:'outer'}}
     ],
+    textFonts:{referenced:{family:'Used'},unused:{family:'Unused'}},
     imageDocuments:{
       outer:{name:'文档\uD83D',layers:[{embedded:{documentId:'inner'}}],selections:[{coverage:'selection'}]},
-      inner:{name:'源稿',layers:[{asset:'shared',raster:'raster',cloneSources:['clone'],
+      inner:{name:'源稿',layers:[{asset:'shared',text:{font:'referenced'}},{raster:'raster',cloneSources:['clone'],
         selectionSources:['selection'],brushSources:['brush']}]}
     }
   };
@@ -258,6 +259,7 @@ test('smart material preserves nested drawings, stroke payloads and assets throu
   assert.deepEqual(preset.layers[1],paint.layers[2]);
   assert.deepEqual(Object.keys(preset.documents),['outer','inner']);
   assert.deepEqual(preset.documents,paint.imageDocuments);
+  assert.deepEqual(preset.textFonts,{referenced:paint.textFonts.referenced});
   assert.deepEqual(dependencies,['shared','selection','raster','clone','brush']);
   assert.equal(paint.layers[1].parentId,'outside');
   const target={assets:{},layers:[{id:'target',kind:'group',name:'目标',locked:true}],imageDocuments:{}};

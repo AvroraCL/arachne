@@ -1075,6 +1075,35 @@ try{
     await page.close();
   }
 
+  // Cross-project smart material text remains editable without the source font registry.
+  {
+    const source=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'plane'});
+    const paint='/api/projects/'+source.id+'/paint';
+    const bytes=await fs.readFile(path.join(root,'public/fonts/ibm-plex-mono/IBMPlexMono-Bold.ttf'));
+    const font=await api(paint+'/fonts',{revision:source.revision,name:'Imported.ttf',data:bytes.toString('base64')});
+    const group=await api(paint+'/commands',{revision:font.document.revision,operations:[{op:'add',kind:'group',patch:{name:'编号涂层'}}]});
+    const resourceId=group.paint.layers.at(-1).id;
+    const style={content:'AURORA 071',font:font.id,fontSize:144,weight:700,align:'left',color:'#ffffff',tracking:8,leading:175};
+    const saved=await api(paint+'/text',{revision:group.revision,text:style,placement:{x:.38,y:.32,parentId:resourceId}});
+    const {item,state}=await api('/api/personal-library/save',{revision:(await api('/api/personal-library')).revision,
+      projectId:source.id,projectRevision:saved.document.revision,kind:'smartMaterials',resourceId});
+    const target=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'plane'});
+    const route='/api/projects/'+target.id,targetPaint=route+'/paint';
+    const request={revision:target.revision,libraryRevision:state.revision,id:item.id};
+    const file=path.join(data,'personal-library','assets',font.document.paint.textFonts[font.id].file);
+    await fs.appendFile(file,'invalid');
+    await assert.rejects(api(targetPaint+'/library-import',request),/字体文件指纹/);
+    assert.equal((await api(route)).revision,target.revision);
+    await fs.writeFile(file,bytes);
+    const {document}=await api(targetPaint+'/library-import',request);
+    const text=document.paint.layers.find(layer=>layer.text);
+    const response=await fetch(origin+targetPaint+'/fonts/'+font.id);
+    assert.equal(response.status,200);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes);
+    const edited=await api(targetPaint+'/text',{revision:document.revision,layerId:text.id,text:{...style,content:'MARS 062'}});
+    assert.equal(edited.document.paint.layers.find(layer=>layer.id===text.id).text.content,'MARS 062');
+  }
+
   assert.deepEqual(pageErrors,[]);
   await assert.rejects(fs.stat(marker),{code:'ENOENT'});
 }finally{

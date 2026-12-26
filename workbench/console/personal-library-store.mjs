@@ -16,6 +16,9 @@ function libraryTool(command,request,maxBuffer){
   return JSON.parse(result.stdout.toString('utf8'));
 }
 const key=value=>{if(typeof value!=='string'||!/^[\w-]{1,100}$/.test(value))throw failure('资源编号无效');return value;};
+function fontCopies(preset,installed){
+  return Object.entries(preset?.textFonts??{}).map(([id,source])=>({id,source,destination:installed?.[id]}));
+}
 export function createPersonalLibrary({root,readProject,projectFolder,commitProject,validatePaint}){
   const index=path.join(root,'index.json'),blobs=path.join(root,'assets'),presets=path.join(root,'presets');
   function indexOperation(operation,fields={}){
@@ -30,7 +33,7 @@ export function createPersonalLibrary({root,readProject,projectFolder,commitProj
     const doc=project(projectId,projectRevision);
     key(resourceId);
     const {preset,...prepared}=planPersonalCapture(textureSetDocument(doc,textureSet).paint,kind,resourceId);
-    const capture={kind,resourceId,name,...prepared,assets:doc.paint.assets,updated:new Date().toISOString()};
+    const capture={kind,resourceId,name,...prepared,fonts:fontCopies(preset),assets:doc.paint.assets,updated:new Date().toISOString()};
     return indexOperation('save',{revision,capture,source:path.join(projectFolder(doc.id),'assets'),
       destination:blobs,presets,preset});
   }
@@ -38,10 +41,13 @@ export function createPersonalLibrary({root,readProject,projectFolder,commitProj
     const doc=project(projectId,projectRevision);
     const {kind,name,graph,assets,copies,preset,resourceId:copyId}=indexOperation('import',{revision,id,existing:doc.paint.assets,presets,
       placement:placement!==undefined,placementIsObject:!!placement&&typeof placement==='object'});
+    const fonts=fontCopies(preset,doc.paint.textFonts);
     let resourceId=copyId,layerId;
     const document=commitProject(doc.id,projectRevision,next=>{
       next.paint.assets=assets;
       if(preset){
+        // Fonts are shared across texture sets just like the imported PNGs.
+        if(fonts.length)next.paint.textFonts={...preset.textFonts,...next.paint.textFonts};
         write(next,view=>{
           if(kind==='smartMasks'){
             applyMaskPreset(view,maskTarget,preset);
@@ -51,7 +57,7 @@ export function createPersonalLibrary({root,readProject,projectFolder,commitProj
         validatePaint(next);
       }else if(kind!=='images')libraryOperation(next.paint,{library:kind,id:resourceId,action:'create',patch:{name,graph}});
       if(placement&&kind==='materials')write(next,view=>{layerId=applyPlacedMaterial(view,resourceId,placement);});
-      if(copies.length)libraryTool('personal-library-files',{source:blobs,destination:path.join(projectFolder(doc.id),'assets'),assets:copies},64*1024);
+      if(copies.length||fonts.length)libraryTool('personal-library-files',{source:blobs,destination:path.join(projectFolder(doc.id),'assets'),assets:copies,fonts},64*1024);
       return next;
     },kind==='smartMasks'?'应用智能蒙版':preset?'应用智能材质':placement?'导入个人材质并创建填充层':'从个人库导入独立资源副本');
     return {document,resource:{kind,id:resourceId},...(layerId?{layerId}:{})};
