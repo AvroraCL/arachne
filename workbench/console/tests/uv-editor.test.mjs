@@ -442,3 +442,28 @@ test('array history replays secondary UV copy, edits and packing without transfe
   assert.deepEqual(read(pack.bytes,1),read(move.bytes,1));
   assert.notDeepEqual(read(pack.bytes,2),read(move.bytes,1));
 });
+
+test('partial packing and unwrapping preserve stationary islands on other UDIM tiles',async()=>{
+  const bytes=cube(),{material}=operation(unpack(bytes));
+  const read=(source,set)=>readUVLayout(unpack(source),material,set).layout;
+  const mesh=uvTopology(read(bytes,0));
+  const tx=uvTransform(mesh,mesh.groups[3][0],true);
+  assert.ok(tx.preview([1,-1]));
+  const moved=await evaluateMesh(bytes,{operation:{type:'uvEdit',material,changes:tx.changes(),udim:true}});
+  const copy=await evaluateMesh(moved.bytes,{operation:{type:'uvCopy',material,set:1}});
+  for(const set of [0,1])for(const method of ['pack','unwrap']){
+    const [part]=read(copy.bytes,set),fixed=part.islands[0],selected=part.islands.find(i=>i!==fixed);
+    const op=atlas(copy.bytes,method,{selection:[[selected]],set});
+    const preview=await evaluateMesh(copy.bytes,{operation:op,preview:true});
+    const saved=await evaluateMesh(copy.bytes,{operation:op});
+    const [after]=read(saved.bytes,set);
+    for(const [k,id] of part.corners.entries()){
+      const next=after.vertices[after.corners[k]];
+      assert.deepEqual(next,preview.coords[0][k].map(Math.fround));
+      if(part.islands[Math.floor(k/3)]!==selected)assert.deepEqual(next,part.vertices[id]);
+      else assert.ok(next.every(v=>v>=0&&v<=1));
+    }
+    assert.deepEqual(read(saved.bytes,1-set),read(copy.bytes,1-set));
+    assert.equal(!!saved.transfer,!set);
+  }
+});

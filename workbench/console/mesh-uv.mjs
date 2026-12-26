@@ -115,7 +115,11 @@ export function planUVAtlas(file,{material,set=0,method,angle,rotate,margin,sele
     const splits=new Map(),offsets=new Array(indices.length),points=coords[i];
     for(let k=0;k<indices.length;k++){
       const row=indices[k],u=Math.fround(points[2*k]),v=Math.fround(points[2*k+1]);
-      if(!(u>=0&&u<=1&&v>=0&&v<=1))throw Error('UV 布局超出贴图范围');
+      // Rust packs only the selected charts into 0–1. Stationary corners
+      // may already live on another tile and must keep their exact UVs.
+      if(!(u>=0&&u<=1&&v>=0&&v<=1)&&
+         !(selection&&points[2*k]===uv[2*row]&&points[2*k+1]===uv[2*row+1]))
+        throw Error('UV 布局超出贴图范围');
       if(!seen[row]){
         seen[row]=1;values[2*row]=u;values[2*row+1]=v;
       }else if(values[2*row]!==u||values[2*row+1]!==v){
