@@ -5,6 +5,8 @@ import {planDrawingVector} from './uv-selection-geometry.mjs';
 import {pathPatch} from './chromove-vector.mjs';
 import {documentFrame,validDimensions} from './image-document-size.mjs';
 import {addVectors} from './drawing-vector.mjs';
+import {imageCompositionSpace} from './image-color-spaces.mjs';
+import {workingHexToLab,labToWorkingHex} from './image-display-rgb.mjs';
 
 const unsupported='请导出静态 SVG，先将文字、实例、剪裁、滤镜与图像转为路径';
 const point=p=>[p.x,p.y];
@@ -75,6 +77,30 @@ function gradientNormal(path,matrix,x1,y1,x2,y2){
   }
 }
 
+// A user-space gradient is representable when both endpoints coincide with
+// the ink extrema along its axis. Check these against the native curve projection.
+function userNormal(path,matrix,x1,y1,x2,y2){
+  const dx=x2-x1,dy=y2-y1,length=Math.hypot(dx,dy);
+  if(!Number.isFinite(length)||!length)return;
+  const inv=matrix.inverse();
+  const parts=path.subPaths.map(sub=>sub.curves.flatMap(segments).map(curve=>curve.map(([x,y])=>{
+    const p=inv.transformPoint({x,y});
+    return [p.x,p.y];
+  }))).filter(part=>part.length);
+  if(!parts.length)return;
+  const min=[Infinity,Infinity],max=[-Infinity,-Infinity];
+  for(const part of parts)for(const seg of part)for(const point of seg)for(let i=0;i<2;i++){
+    min[i]=Math.min(min[i],point[i]);max[i]=Math.max(max[i],point[i]);
+  }
+  const side=Math.max(max[0]-min[0],max[1]-min[1]);
+  if(!side)return;
+  const paths=parts.map(segments=>planDrawingVector({action:'convert',segments,closed:true,
+    offset:min.map(v=>-v/side),scale:1/side}));
+  const points=planDrawingVector({action:'project',paths,size:[side,side],angle:Math.atan2(dy,dx)*180/Math.PI});
+  const position=([x,y])=>((x+min[0]-x1)*dx+(y+min[1]-y1)*dy)/(length*length);
+  if(Math.abs(position(points[0]))<.0001&&Math.abs(position(points[1])-1)<.0001)return [dx,dy];
+}
+
 function gradient(root,value,matrix,path){
   const id=/^url\(\s*["']?#([^"'\s)]+)["']?\s*\)$/.exec(value)?.[1];
   if(!id)return {fill:color(value)};
@@ -87,11 +113,13 @@ function gradient(root,value,matrix,path){
     return text.endsWith('%')?Number(text.slice(0,-1))/100:Number(text);
   };
   if(source?.localName!=='linearGradient'||stops.length!==2||source.hasAttribute('gradientTransform')||
-     source.getAttribute('gradientUnits')==='userSpaceOnUse'||
      [...stops].some((stop,i)=>stop.localName!=='stop'||stop.offset.baseVal!==i||
        (alpha(stop,'stop-opacity')??1)!==1))
     throw Error('仅支持从 0% 到 100% 的不透明双色线性渐变');
-  const normal=gradientNormal(path,matrix,length('x1',0),length('y1',0),length('x2',1),length('y2',0));
+  const user=source.getAttribute('gradientUnits')==='userSpaceOnUse';
+  if(user&&(!source.hasAttribute('x2')||['x1','x2','y1','y2'].some(k=>source.getAttribute(k)?.includes('%'))))
+    throw Error('SVG 用户空间渐变需要绝对坐标');
+  const normal=(user?userNormal:gradientNormal)(path,matrix,length('x1',0),length('y1',0),length('x2',1),length('y2',0));
   if(!normal)throw Error('此 SVG 渐变无法覆盖整个轮廓，请调整渐变起止位置，或转为 PNG 后导入');
   const [x,y]=normal;
   const ink=node=>color(node.style.stopColor||node.getAttribute('stop-color')||'#000');
@@ -183,13 +211,20 @@ function parseSVG(text){
   return {source:normalized?new XMLSerializer().serializeToString(root):text,width,height,view:view.width?view:{x:0,y:0,width,height}};
 }
 
-export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selectedId,position}={}){
+export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selectedId,position,workingSpace}={}){
   const {source,width,height,view}=parseSVG(text);
   const {paths,xml}=new SVGLoader().parse(source);
   const [left,top,w,h]=documentFrame(image??{width,height});
-  const zoom=Math.min(w/width,h/height,1)*Math.min(width/view.width,height/view.height);
-  const scale=zoom/4096,offset=[(position?.x??(left+w/2)/4096)-(view.x+view.width/2)*scale,
-    (position?.y??(top+h/2)/4096)-(view.y+view.height/2)*scale];
+  // Keep the temporary geometry in one square for the overlay kernel. Map the
+  // resulting placement to the target grid only after the contours are split.
+  const outW=image?.width??width,outH=image?.height??height;
+  const fit=Math.min(outW/width,outH/height,1),unit=Math.max(1,fit*Math.max(width,height)/4096);
+  const zoom=fit*Math.min(width/view.width,height/view.height)/unit,scale=zoom/4096;
+  const offset=[.5-(view.x+view.width/2)*scale,.5-(view.y+view.height/2)*scale];
+  const cx=position?.x??(left+w/2)/4096,cy=position?.y??(top+h/2)/4096;
+  const sx=w/outW*unit,sy=h/outH*unit;
+  const space=imageCompositionSpace(image)??workingSpace??'srgb';
+  const convert=hex=>hex&&!['srgb','linear'].includes(space)?labToWorkingHex(workingHexToLab(hex,'srgb'),space).hex:hex;
   const patches=[],groups=new Map();
   // Insert each translucent group once, immediately before its first visible
   // child. Applying its opacity to each path would darken overlapping shapes.
@@ -197,7 +232,7 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
     let parentIndex;
     for(const [node,opacity] of ancestors.reverse()){
       if(!groups.has(node)){
-        const name=Array.from(node.id||'SVG 组').slice(0,50).join('');
+        const name=Array.from(node.getAttribute('inkscape:label')||node.id||'SVG 组').slice(0,50).join('');
         groups.set(node,patches.length);
         patches.push({kind:'group',parentIndex,name,opacity,blend:'normal'});
       }
@@ -215,14 +250,16 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
       const amount=alpha(n,'opacity')??1;
       if(!amount)hidden=true;
       else if(n===node)opacity=amount;
-      else if(amount<1)ancestors.push([n,amount]);
+      else if(amount<1||n.localName==='g'&&n.hasAttribute('inkscape:label'))ancestors.push([n,amount]);
       const matrix=n.transform?.baseVal.consolidate()?.matrix;
       if(matrix)transform.preMultiplySelf(matrix);
     }
     const area=Math.abs(transform.a*transform.d-transform.b*transform.c);
     if(hidden||area===0)continue;
     const ink=node.localName==='line'?{fill:null}:gradient(xml,style.fill,transform,path);
-    const stroke=style.strokeWidth?color(style.stroke):null;
+    ink.fill=convert(ink.fill);
+    if(ink.fillEnd)ink.fillEnd=convert(ink.fillEnd);
+    const stroke=style.strokeWidth?convert(color(style.stroke)):null;
     if(!stroke&&!ink.fill)continue;
     const fillAlpha=ink.fill?paintAlpha(node,'fill-opacity'):1;
     const strokeAlpha=stroke?paintAlpha(node,'stroke-opacity'):1;
@@ -241,16 +278,25 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
     }
     const label=node.getAttribute('inkscape:label')||node.id||node.closest('g[id]')?.id||'轮廓 '+(patches.length+1);
     const compound=ink.fill&&contours.length>1;
-    if(compound&&stroke)throw Error('请先拆分复合路径的填充和描边，以保留所有内圈的描边');
+
     const regions=compound?planDrawingVector({action:'decompose',paths:contours,evenodd:style.fillRule==='evenodd'}):
       contours.map(path=>({path}));
+    if(compound&&stroke&&regions.length+regions.reduce((n,r)=>n+r.holes.length,0)!==contours.length)
+      throw Error('请先拆分重叠路径的填充和描边，以保留所有内圈的描边');
     if(ink.fillEnd&&regions.length>1)throw Error('暂不支持跨多个独立轮廓的连续渐变，请分离渐变');
     if(!regions.length)continue;
     const parentIndex=parentOf(ancestors);
     for(const [index,{path:geometry,holes}] of regions.entries()){
       const suffix=regions.length>1?' '+(index+1):'';
-      patches.push({parentIndex,name:Array.from(label).slice(0,50-suffix.length).join('')+suffix,opacity,
-        ...pathPatch(geometry,{...ink,stroke,strokeWidth},null,undefined,holes)});
+      const patch=pathPatch(geometry,{...ink,stroke,strokeWidth},null,undefined,holes);
+      patch.x=cx+(patch.x-.5)*sx;
+      patch.y=cy+(patch.y-.5)*sy;
+      const base=Math.max(1/4096,Math.min(4,patch.scale*Math.min(Math.max(sx,sy),Math.min(sx,sy)/.05)));
+      const stretch=[sx,sy].map(k=>k*patch.scale/base);
+      if(stretch.some(k=>k<.05||k>8))throw Error('SVG 超出图层变换范围，请作为新图像打开');
+      patch.scale=base;
+      if(stretch.some(k=>Math.abs(k-1)>1e-10))patch.stretch=stretch;
+      patches.push({parentIndex,name:Array.from(label).slice(0,50-suffix.length).join('')+suffix,opacity,...patch});
     }
   }
   const added=addVectors(documentId,image?.layers??[],selectedId,patches);

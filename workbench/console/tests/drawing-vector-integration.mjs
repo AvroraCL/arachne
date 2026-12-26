@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
 import net from 'node:net';
+import {readFile} from 'node:fs/promises';
 import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -76,6 +77,35 @@ try{
   assert.equal(wavy.shape.strokeWidth,4);
   const panel=page.locator('.editor-area[data-editor=imageLayers]').first();
   const row=name=>panel.getByRole('button',{name,exact:true});
+  async function svgDownload(label){
+    await editor.getByRole('button',{name:'图像导出选项'}).click();
+    const downloaded=page.waitForEvent('download');
+    await page.getByRole('menuitem',{name:label,exact:true}).click();
+    const download=await downloaded;
+    assert.match(download.suggestedFilename(),/\.svg$/);
+    const source=await readFile(await download.path(),'utf8');
+    assert.doesNotMatch(source,/<image|data:image/);
+    return source;
+  }
+  await row('ring').click();
+  const one=await svgDownload('选中路径 SVG');
+  assert.equal((one.match(/<path /g)??[]).length,1);
+  assert.match(one,/fill-rule="evenodd"/);
+  const full=await svgDownload('矢量画板 SVG');
+  assert.equal((full.match(/<path /g)??[]).length,4);
+  assert.match(full,/<linearGradient /);
+  const raster=await sharp(Buffer.from(full)).ensureAlpha().raw().toBuffer();
+  const sample=(x,y)=>Array.from(raster.slice((320*y+x)*4,(320*y+x+1)*4));
+  assert.equal(sample(267,100)[3],0);
+  assert.deepEqual(sample(248,80),[187,17,0,255]);
+  assert.ok(sample(25,40)[2]>sample(25,40)[0]);
+  const reloaded=await page.evaluate(async text=>{
+    const {svgPlan}=await import('./drawing-svg.mjs');
+    return svgPlan(text,'roundtrip.svg').operations.filter(o=>o.kind==='shape').map(o=>o.patch);
+  },full);
+  assert.equal(reloaded[0].shape.fillEnd,base.shape.fillEnd);
+  assert.equal(reloaded[2].shape.contours.length,1);
+  assert.ok(reloaded[3].shape.geometry.anchors[1].outgoing);
   await row('base').click();
   await row('cut').click({modifiers:['Shift']});
   await row('cut').click({button:'right'});
@@ -179,6 +209,19 @@ try{
   assert.ok(nested.slice(4,8).every(l=>l[2]===nested[3][0]));
   assert.ok(nested[6][3]);
   assert.equal(nested[8][0],'last');
+  const dimensions=await page.evaluate(async()=>{
+    const {svgPlan}=await import('./drawing-svg.mjs');
+    const {vectorPaths}=await import('./drawing-vector.mjs');
+    const src='<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="100" height="200"/></svg>';
+    return [[2000,1000,1000,1000],[8192,4096,4096,2048]].map(([width,height,w,h])=>{
+      const image={width,height,frame:[0,0,w,h],layers:[]};
+      const layer=svgPlan(src,'badge.svg',{image}).operations[0].patch;
+      const {anchors}=vectorPaths(layer)[0];
+      const pixels=anchors.map(({point:[x,y]})=>[x*4096*width/w,y*4096*height/h]);
+      return [Math.round(pixels[1][0]-pixels[0][0]),Math.round(pixels[2][1]-pixels[1][1])];
+    });
+  });
+  assert.deepEqual(dimensions,[[100,200],[100,200]]);
   const angle=await page.evaluate(async input=>{
     const {svgPlan}=await import('./drawing-svg.mjs');
     const plan=attrs=>svgPlan(input.replace('id="grad"','id="grad" '+attrs),'ramp.svg').operations[1].patch.shape;
@@ -206,7 +249,7 @@ try{
   },svg);
   assert.deepEqual(rejected,Array(11).fill(true));
   assert.deepEqual(errors,[]);
-  console.log('PASS M-01 layered SVG import with transparent holes, curve geometry, boolean difference, placement and native PNG export');
+  console.log('PASS M-01 SVG import, anchor and handle edits, boolean, selection/board SVG export, reimport, transparent holes, native PNG');
 }catch(error){
   console.error(logs);
   throw error;

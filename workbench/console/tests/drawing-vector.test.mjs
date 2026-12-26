@@ -114,3 +114,25 @@ test('edit transformed outer and inner anchors without moving the untouched cont
   layer.maskEnabled=true;
   assert.throws(()=>run({action:'smooth'}),/蒙版/);
 });
+
+test('export SVG for selected paths or whole groups without hidden raster fallbacks',async()=>{
+  const {exportDrawingSVG}=await import('../public/drawing-svg-export.mjs');
+  const bottom=rectangle('a',.1,.1,.4,.4);
+  bottom.name='<script>"&"';bottom.shape.fillEnd='#ffaa00';bottom.shape.fillAngle=30;
+  bottom.parentId='group';
+  const layers=[{id:'group',kind:'group',name:'G',opacity:.75,visible:true},bottom,
+    {kind:'image',visible:true,id:'raster',name:'照片'}];
+  const image={width:512,height:256,colorSpace:'display-p3',name:'safe',layers};
+  assert.throws(()=>exportDrawingSVG(image),/照片/);
+  const single=exportDrawingSVG(image,['a']);
+  assert.equal(single,exportDrawingSVG(image,['group']));
+  assert.match(single,/width="512" height="256"/);
+  assert.match(single,/&lt;script&gt;&quot;&amp;&quot;/);
+  assert.match(single,/opacity="0.75"/);
+  assert.match(single,/stop-color="#[a-f0-9]{6}"/i);
+  assert.doesNotMatch(single,/<script|object Object|NaN|<image|base64/);
+  layers[2].visible=false;
+  assert.equal(exportDrawingSVG(image),single);
+  bottom.maskEnabled=true;
+  assert.throws(()=>exportDrawingSVG(image),/蒙版/);
+});
