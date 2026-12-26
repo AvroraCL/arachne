@@ -129,6 +129,36 @@ try{
   assert.equal(checks[2].alpha,checks[5].alpha);
   assert.deepEqual(errors,[]);
   console.log('PASS selected bone receives its own action and rests outside the strip after reloading');
+  for(const shape of [false,true]){
+    const kind=shape?'shape':'bone',label=shape?'删除形态键':'删除骨骼';
+    const keyed=(kind,values)=>({kind,target:object,keys:[{frame:1,values,interpolation:'linear'}]});
+    const other=keyed('object',[.1,0,0,0,0,0,1,1,1]);
+    const tracks=[other,keyed(kind,shape?[.5]:[.1,0,0,0,0,0])];
+    if(!shape)tracks.push(keyed('ik',[0,0,1]));
+    const channels=shape?{shapes:[{id:object,name:'Dent',object,deltas:{0:[.1,0,0]}}]}
+      :{bones:[{...bones[0],id:object,chain:1}]};
+    const driver=(sourceKind,kind)=>({kind,target:object,index:0,sourceKind,source:object,sourceIndex:0,expression:'x',muted:false});
+    const duplicate={start:1,end:24,fps:24,...channels,tracks,
+      actions:tracks.map(track=>({name:track.kind,track})),
+      strips:tracks.map(action=>({...motion.strips[0],name:action.kind,action})),
+      drivers:[driver('object','object'),driver('object',kind),driver(kind,'object')]};
+    const current=await api(route);
+    const revision=await api(route+'/paint/commands',{revision:current.revision,operations:[{op:'animation',clip:duplicate}]});
+    await page.reload();await animation();
+    await page.locator('.motion-tabs button[data-tab="'+(shape?'shapes':'rig')+'"]').first().click();
+    page.once('dialog',dialog=>dialog.accept());
+    await page.getByText(label,{exact:true}).first().click();
+    const after=await until(async()=>{
+      const d=await api(route);
+      return d.revision>revision.revision&&d.paint.animation;
+    },label);
+    assert.deepEqual(after.tracks.map(t=>t.kind),['object']);
+    assert.deepEqual(after.actions.map(t=>t.track.kind),['object']);
+    assert.deepEqual(after.strips.map(t=>t.action.kind),['object']);
+    assert.deepEqual(after.drivers.map(d=>[d.sourceKind,d.kind]),[['object','object']]);
+  }
+  assert.deepEqual(errors,[]);
+  console.log('PASS deleting rig channels preserves object animation using the same identifier');
 }finally{
   try{await browser?.close();}finally{
     if(server.exitCode===null&&server.signalCode===null){const done=once(server,'exit');server.kill();await done;}

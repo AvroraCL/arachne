@@ -278,12 +278,14 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
     row(act('删除'+word,async()=>{
       if(!shape&&items.some(b=>b.parent===active.id))throw Error('请先解除子骨骼的父级');
       if(!confirm('删除「'+active.name+'」及关联的动画？'))return;
-      const keep=o=>o.target!==active.id;
+      const removed=(type,id)=>id===active.id&&(type===kind||!shape&&type==='ik');
+      const keep=o=>!removed(o.kind,o.target);
       const poses=shape?s.clip.poses:s.clip.poses?.map(p=>{
         const joints={...p.joints};delete joints[active.id];return {...p,joints};
       }).filter(p=>Object.keys(p.joints).length);
       if(await save({poses,[prop]:items.filter(o=>o!==active),tracks:s.clip.tracks.filter(keep),
-        actions:(s.clip.actions||[]).filter(o=>keep(o.track)),strips:(s.clip.strips||[]).filter(o=>keep(o.action)),drivers:(s.clip.drivers||[]).filter(o=>keep(o)&&o.source!==active.id)})){
+        actions:(s.clip.actions||[]).filter(o=>keep(o.track)),strips:(s.clip.strips||[]).filter(o=>keep(o.action)),
+        drivers:(s.clip.drivers||[]).filter(o=>keep(o)&&!removed(o.sourceKind,o.source))})){
         s.select('object',active.object);
       }
     }));
