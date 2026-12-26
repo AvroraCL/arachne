@@ -275,6 +275,7 @@ pub use material_rules::material_stack::{fill::append_registered_fill,LAYER_LIMI
 pub use material_bake_job::{export_texture,preview_channel_png,preview_region_png, preview_sized_png,bake_material_fills, bake_material_fills_input, run_material_previews, write_material_preview, write_material_delta};
 mod material_eval;
 pub mod asset_png;
+pub mod board_archive;
 pub mod texture_archive_plan;
 pub mod texture_presets;
 pub use material_images::{normalize_material_images, prepare_material_maps};

@@ -1,7 +1,7 @@
 //! A single revision covers all entries in a batch. Stream each PNG directly
 //! into an unpublished ZIP, so a stale revision cannot leave a half-delivery.
 use super::{json, Output, Result, Subcommand, Uuid, Value, Workbench};
-use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
+use zip::ZipWriter;
 
 #[derive(Subcommand)]
 pub enum Drawing {
@@ -407,14 +407,9 @@ impl Drawing {
                 let revision = plan["revision"].as_u64().ok_or("缺少工程修订号")?;
                 let count = file.publish(|out| {
                     let mut zip = ZipWriter::new(out);
-                    let options =
-                        SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
                     for entry in entries {
                         let name = entry["filename"].as_str().ok_or("缺少图片名称")?;
-                        if name.contains(['/', '\\', ':']) || !name.ends_with(".png") {
-                            return Err("无效图片名称".into());
-                        }
-                        zip.start_file(name, options)?;
+                        arachne_paint::board_archive::start_png(&mut zip, name)?;
                         let mut input =
                             json!({"documentId":entry["documentId"],"revision":revision});
                         if let Some(comp) = entry.get("comp") {
