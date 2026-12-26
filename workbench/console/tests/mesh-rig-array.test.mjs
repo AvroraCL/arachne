@@ -237,4 +237,23 @@ test('mesh edits remap imported weights and shapes across split rows, material s
     travel(id,undo.revision,'redo');
     assert.deepEqual(await bindings(read(id)),actual);
   }
+
+  {
+    const {id}=await importModelProject(file,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'Materials'});
+    const before=read(id),original=await bindings(before);
+    const operation={type:'assignMaterial',node:1,mode:'new',name:'Trim',color:'#103789',parts:[{primitive:0,selected:[1]}]};
+    const edited=await editProjectMesh(before,{revision:before.revision,operation});
+    const assigned=[...original,original[2]];
+    assert.deepEqual(await bindings(read(id)),assigned);
+    const array=await editProjectMesh(read(id),{revision:edited.revision,operation:{type:'array',node:1,primitive:0,axis:'X',count:2,mm:2000}});
+    const twice=(p,order)=>({name:'Right',rows:[...order,...order].map(i=>original[p].rows[i])});
+    assert.deepEqual(await bindings(read(id)),[...original.slice(0,2),twice(2,[0,1,2]),twice(3,[0,1,2,3,2,4]),twice(2,[3,2,4])]);
+    const undo=travel(id,array.revision,'undo');
+    assert.deepEqual(await bindings(read(id)),assigned);
+    await editProjectMesh(read(id),{revision:undo.revision,operation:{type:'separateMaterial',node:1}});
+    const part=(name,p,order)=>({name,rows:order.map(i=>original[p].rows[i])});
+    const expected=[...original.slice(0,2),part('Right',2,[0,1,2]),part('Right.001',3,[0,1,2,3,2,4]),
+      part('Right.002',2,[3,2,4])];
+    assert.deepEqual(await bindings(read(id)),expected);
+  }
 });

@@ -727,6 +727,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       }
     }
   }
+  const materialFragments=new Map();
   let selectedFaces,selectedVertices,selection,mergedCount,bevelMm,copies,materialCopies,temporaryUV,bindingFrames;
   let sharedFaces,isolatedUV;
   const hasProvisionalCharts=()=>{
@@ -800,6 +801,20 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
     }
     if(assemblyTypes.has(op.type)){
       const result=assembleMesh(op,{file,doc,changed,hidden,part,primitiveCount,indexSelection,transform,reserveAtlas});
+      if(step<steps.length-1&&op.type==='duplicateObjects'){
+        for(const {from,node} of result.copies){
+          if(materialFragments.has(from))materialFragments.set(node,new Map(materialFragments.get(from)));
+        }
+      }
+      if(step<steps.length-1&&op.type==='assignMaterial'){
+        // Keep original slot identity for rig remaps without persisting a
+        // second copy of the material plan in the model or the recipe.
+        for(const {primitive,slot} of result.bindingFrames.fragments){
+          if(!materialFragments.has(op.node))materialFragments.set(op.node,new Map());
+          const aliases=materialFragments.get(op.node);
+          aliases.set(slot,aliases.get(primitive)??primitive);
+        }
+      }
       if(step===steps.length-1){
         selection=result.selection;bindingFrames=result.bindingFrames;
         if(!uvEdit&&request.index==null){copies=result.copies;materialCopies=result.materialCopies;}
@@ -1172,7 +1187,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
   if(request[stackState]?.bake)return {bytes:out.finish(),faceCount,steps:[],selection};
   doc.asset.extras={...doc.asset.extras,[key]:{version:2,base:out.append(baseMetadata),binLength:baseBinLength,steps,frames}};
   const bytesOut=out.finish((doc,parts)=>{doc.asset.extras[key].digest=sceneDigest(doc,parts);});
-  return {bytes:bytesOut,faceCount,mergedCount,steps,selection,visibleParts,transfer,copies,materialCopies,isolatedUV,temporaryUV,bindingFrames};
+  return {bytes:bytesOut,faceCount,mergedCount,steps,selection,visibleParts,transfer,copies,materialCopies,isolatedUV,temporaryUV,bindingFrames,materialFragments};
 }
 
 function solidify(inputs,op){

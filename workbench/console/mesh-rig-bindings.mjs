@@ -31,13 +31,35 @@ function layout(file,node,step,first=0,limit){
   function stream(slot,copy){
     const part=streams[!split||!copy?slot:slots+slot*(copies-1)+copy-1];
     const offset=split?0:part.length*copy;
-    return {start:part.start,length:part.length,groups:part.groups,row(i){
+    return {start:part.start,count:part.count,length:part.length,groups:part.groups,row(i){
       const id=part.ids?part.ids[offset+i]:offset+i;
       if(!Number.isInteger(id)||id<0||id>=part.count)mismatch();
       return part.start+id;
     }};
   }
-  return {size,slots,copies,stream};
+  // Face assignments share full accessor tables. The next topology edit
+  // drops unreferenced aliases. Only discard a redundant rig row when its
+  // sibling still owns the exact same weight and shape data (checked below).
+  function aliases(source){
+    const fragments=file.materialFragments?.get(node);
+    if(!fragments||copies!==1)return;
+    const groups=new Map();
+    for(const [slot,base] of fragments){
+      if(!parts[slot]||!parts[base]||parts[slot].attributes.POSITION!==parts[base].attributes.POSITION)continue;
+      if(!groups.has(base))groups.set(base,[streams[base]]);
+      groups.get(base).push(streams[slot]);
+    }
+    if(!groups.size)return;
+    const used=new Uint8Array(size),removed=new Uint32Array(size);
+    for(const row of source)used[row-1]=1;
+    for(const parts of groups.values())for(let i=0;i<parts[0].count;i++){
+      const live=parts.find(p=>used[p.start+i]);
+      if(!live)continue;
+      for(const p of parts)if(!used[p.start+i])removed[p.start+i]=live.start+i+1;
+    }
+    return removed;
+  }
+  return {size,slots,copies,stream,aliases};
 }
 
 // Read the actual edge fractions used by the clipper. Recomputing cuts
@@ -74,9 +96,25 @@ export function traceClipping(bytes,node,owners){
   }};
 }
 
-export function rigBindings(before,after,request,steps,owners,frames,trace){
+export function rigBindings(before,after,request,steps,owners,frames,trace,materialFragments){
+  const readInput=()=>({...unpack(before),materialFragments});
   if(frames&&request.index==null&&!request.stack){
-    const input=unpack(before),output=unpack(after),plans=[];
+    const input=readInput(),output=unpack(after),plans=[];
+    if(frames.type==='assignMaterial'){
+      const {node,fragments}=frames,name=input.doc.nodes[node].name;
+      if(!fragments.length||!owners.includes(name))return;
+      const a=layout(input,node),b=layout(output,node);
+      if(a.slots+fragments.length!==b.slots)mismatch();
+      const source=new Uint32Array(b.size);
+      for(let j=0;j<a.size;j++)source[j]=j+1;
+      for(const {primitive,slot} of fragments){
+        const src=a.stream(primitive,0),dst=b.stream(slot,0);
+        if(src.count!==dst.count||dst.start<a.size)mismatch();
+        for(let j=0;j<dst.count;j++)source[dst.start+j]=src.start+j+1;
+      }
+      if(source.includes(0))mismatch();
+      return [{name,count:a.size,source}];
+    }
     if(frames.type==='joinObjects'){
       const {node,changes}=frames;
       const members=[{node},...changes].map(c=>({...c,name:input.doc.nodes[c.node].name}));
@@ -119,7 +157,7 @@ export function rigBindings(before,after,request,steps,owners,frames,trace){
     return;
   }
   if(!['array','mirror'].includes(step?.type))return;
-  const input=unpack(before),output=unpack(after),plans=[];
+  const input=readInput(),output=unpack(after),plans=[];
   for(const [i,current] of steps.entries()){
     if(i!==index&&!(request.index!=null&&step.link&&current.link===step.link))continue;
     const name=input.doc.nodes[current.node].name;
@@ -175,7 +213,7 @@ function partitionPlan(input,output,{type,node,groups,copies},name){
     for(const {dst,cursor} of streams.values())if(cursor!==dst.length)mismatch();
   }
   if(source.includes(0)||to.some((target,i)=>target.slots!==slots[i]))mismatch();
-  const plans=[{source,count:from.size,name}];
+  const plans=[{source,count:from.size,name,removed:from.aliases(source)}];
   if(!duplicate)plans.push({split:members});
   return plans;
 }
@@ -227,7 +265,7 @@ function copyPlan(input,output,step,old,name,trace,target){
       removed[to]=from;
     }
   }
-  return {name,source,count:a.size,cuts,removed,matrix,copyRows,axis,oldAxis};
+  return {name,source,count:a.size,cuts,removed:removed??(!cuts?a.aliases(source):undefined),matrix,copyRows,axis,oldAxis};
 }
 
 export function applyRigBindings(clip,plan){

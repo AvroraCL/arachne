@@ -125,7 +125,7 @@ export async function editProjectMesh(doc,request,beforeCommit){
     const output=dir&&!request.preview&&!request.history?path.join(dir,'edited.glb'):null;
     const clip=doc.paint?.animation;
     const remap=['array','mirror','setOrigin','applyTransform','joinObjects','separateMaterial','separateLoose',
-      'separateFaces','duplicateFaces','duplicateObjects'].includes(request.operation?.type)||['link','duplicate'].includes(request.stack?.action);
+      'separateFaces','duplicateFaces','duplicateObjects','assignMaterial'].includes(request.operation?.type)||['link','duplicate'].includes(request.stack?.action);
     const rigOwners=output&&clip&&remap?[...new Set([
       ...(clip.bones??[]).flatMap(b=>[b.object,...Object.keys(b.bindings??{})]),
       ...(clip.shapes??[]).map(s=>s.object)
