@@ -590,7 +590,8 @@ async function verifyTextureCommands(doc,route){
     assert.equal(backup.portable,true);
     assert.equal(backupReport.revision,doc.revision);
     assert.ok(backupReport.registration.files['registration/model.glb']);
-    const archivedPaint=JSON.parse(Buffer.from(backupZip['editable/manifest.json'])).paint;
+    const {version,paint:archivedPaint}=JSON.parse(Buffer.from(backupZip['editable/manifest.json']));
+    assert.equal(version,2,'compact strokes in a secondary texture set require version 2');
     assert.deepEqual(archivedPaint.textureSets,doc.paint.textureSets);
     const emptyVisibility=restoreArchivedPaint({...archivedPaint,renderVisibility:{}});
     assert.equal(emptyVisibility.renderVisibility,undefined);
