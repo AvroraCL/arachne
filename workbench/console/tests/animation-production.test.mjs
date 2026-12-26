@@ -259,3 +259,22 @@ test('sliding a baked window replaces whole tracks atomically and preserves rig 
     assert.deepEqual(sampler.sample(1),initial);
   }finally{sampler.close();}
 });
+
+test('mirrored FK keys reflect the final pose for local, parent and rolled joint axes',()=>{
+  for(const axis of [0,1,2]){
+    const signs=[0,1,2].map(i=>i===axis?-1:1);
+    const mirror=v=>v.map((x,i)=>x*signs[i]);
+    for(const [local,other] of [[true,true],[false,true],[true,false]]){
+      const a={...upper,head:[1,2,3],tail:[2,3,3],local,roll:45};
+      const b={...a,id:'R',name:'Arm.R',head:mirror(a.head),tail:mirror(a.tail),local:other,roll:-10};
+      const source={start:1,end:24,fps:24,bones:[a,b],tracks:[
+        {kind:'bone',target:'L',keys:[key(1,1,2,3,30,40,50)]}
+      ]};
+      const mirrored=poseKeys(source,1,sampleAnimation(source,1),new Set(['L']),'mirror',axis);
+      const [left,right]=sampleAnimation(mirrored,1);
+      left.matrix.forEach((row,i)=>row.forEach((value,j)=>{
+        near(right.matrix[i][j],value*signs[i]*(signs[j]??1));
+      }));
+    }
+  }
+});
