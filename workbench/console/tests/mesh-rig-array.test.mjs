@@ -109,8 +109,8 @@ test('mesh edits remap imported weights and shapes across split rows, material s
       function refine(face){
         return face.map((c,i)=>[c,average([c,face[(i+1)%face.length]]),average(face),average([c,face[(i+face.length-1)%face.length]])]);
       }
-      async function verify(levels){
-        const actual=await bindings(read(id));
+      async function verify(levels,project=id){
+        const actual=await bindings(read(project));
         assert.deepEqual(actual.slice(0,2),original.slice(0,2));
         for(const [j,p] of original.slice(2).entries()){
           let faces=[[0,1,2],[3,2,4]].map(tri=>tri.map(i=>p.rows[i]));
@@ -163,6 +163,19 @@ test('mesh edits remap imported weights and shapes across split rows, material s
       await assert.rejects(revise({count:1}),/独立的蒙皮权重/);
       assert.equal(read(id).revision,changed.revision);
       assert.equal(read(id).paint.animation.bones[0].bindings.Right.weights[1],.4);
+
+      const {id:sculpt}=await importModelProject(shell,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'Sculpt'});
+      const level=(count,changes)=>editProjectMesh(read(sculpt),{revision:read(sculpt).revision,
+        operation:{node:1,type:'multires',count,...changes}});
+      await level(1);await verify(1,sculpt);
+      await level(1,{targets:[{primitive:1,vertices:[0],positions:[2.2,.1,.01]}]});
+      await verify(1,sculpt);
+      await level(2);await verify(2,sculpt);
+      await level(0);await verify(0,sculpt);
+      await level(1);await verify(1,sculpt);
+      await level(1,{finish:true});
+      await level(1);await verify(2,sculpt);
+
     }
     const {id}=await importModelProject(shell,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'Shell'});
     const before=read(id),original=await bindings(before);

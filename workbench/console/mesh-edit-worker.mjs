@@ -49,7 +49,7 @@ async function handleJob({file,request,output,baked,rigOwners}){
   }
   const trace=rigOwners?.length&&request.operation?.type==='mirror'&&request.operation.clip&&request.index==null
     ?traceClipping(bytes,request.operation.node,rigOwners):undefined;
-  const cage=rigOwners?.length&&(request.operation?.type==='subdivide'||request.stack)
+  const cage=rigOwners?.length&&(['subdivide','multires'].includes(request.operation?.type)||request.stack)
     ?traceSubdivision(bytes,request,rigOwners):undefined;
   const result=await evaluateMesh(bytes,request,bakedBytes,session,trace??cage);
   if(request.preview&&request.operation?.type==='uvAtlas')return result;

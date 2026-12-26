@@ -124,7 +124,11 @@ export async function editProjectMesh(doc,request,beforeCommit){
     const baked=doc.modeling?.steps?.length&&!request.history&&(!readUV||request.uvInspect===true)?await writeModelGlb(doc,{revision:doc.revision},dir,signal):null;
     const output=dir&&!request.preview&&!request.history?path.join(dir,'edited.glb'):null;
     const clip=doc.paint?.animation;
-    const remap=triangleRigSteps.has(request.operation?.type)||['array','mirror','solidify','subdivide','setOrigin','applyTransform','joinObjects','separateMaterial','separateLoose',
+    // A multires stroke changes positions only. Remap on level switches.
+    const sculpt=request.operation;
+    const switchLevel=sculpt?.type==='multires'&&!sculpt.finish&&!sculpt.targets&&!sculpt.vertices&&
+      !sculpt.clearLevel&&!sculpt.deleteHigher;
+    const remap=switchLevel||triangleRigSteps.has(request.operation?.type)||['array','mirror','solidify','subdivide','setOrigin','applyTransform','joinObjects','separateMaterial','separateLoose',
       'separateFaces','duplicateFaces','duplicateObjects','assignMaterial','uvAtlas','uvCopy','uvEdit','uvRelax'].includes(request.operation?.type)||['link','duplicate'].includes(request.stack?.action);
     const rigOwners=output&&clip&&remap?[...new Set([
       ...(clip.bones??[]).flatMap(b=>[b.object,...Object.keys(b.bindings??{})]),

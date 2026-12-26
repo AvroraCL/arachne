@@ -1001,6 +1001,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       replaceTriangles(target,op);
     }else if(op.type==='multires'){
       const inputs=Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
+      trace?.subdivision?.(inputs,steps,step);
       applyLevels(inputs,op,indexSelection);
       for(const m of inputs)if(m!==target)indexSelection(m);
     }else if(op.type==='dynamic'){

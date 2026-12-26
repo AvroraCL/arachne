@@ -186,26 +186,27 @@ export function rigBindings(before,after,request,steps,owners,frames,trace,mater
     if(owners.includes(unpack(before).doc.nodes[request.operation.node].name))mismatch();
     return;
   }
-  if(!['array','mirror','solidify','subdivide'].includes(step?.type))return;
+  const subdivision=['subdivide','multires'].includes(step?.type);
+  if(!subdivision&&!['array','mirror','solidify'].includes(step?.type))return;
   const input=readInput(),output=unpack(after),plans=[];
   for(const [i,current] of steps.entries()){
     if(i!==index&&!(request.index!=null&&step.link&&current.link===step.link))continue;
     const name=input.doc.nodes[current.node].name;
     if(!owners.includes(name))continue;
-    const old=request.index==null?null:input.doc.asset.extras?.arachneHardSurface?.steps[i];
+    const old=previousModifier(input,request,i);
     if((current.clip||old?.clip)&&!trace){
       if(old?.clip&&current.clip&&old.axis===current.axis&&old.mm===current.mm&&old.flip===current.flip&&
          !!old.disabled===!!current.disabled&&(old.display?.render===false)===(current.display?.render===false)&&
          !!old.uniqueMaterial===!!current.uniqueMaterial)continue;
       mismatch();
     }
-    if(step.type==='subdivide'&&old&&levels(old)===levels(current))continue;
+    if(subdivision&&old&&levels(old)===levels(current))continue;
     if(step.type==='solidify'&&old&&shellState(old)===shellState(current))continue;
     if(old&&step.type!=='solidify'&&(step.type==='array'||old.axis===current.axis)&&old.count===current.count&&!!old.uniqueMaterial===!!current.uniqueMaterial&&
        !!old.disabled===!!current.disabled&&(old.display?.render===false)===(current.display?.render===false))continue;
     if(steps.slice(i+1).some(s=>s.node===current.node||s.nodes?.includes(current.node)||
        s.targets?.some(t=>t.node===current.node)))mismatch();
-    if(step.type==='subdivide'){
+    if(subdivision){
       const plan=subdivisionPlan(input,output,current,old,name,cages?.get(current.node));
       if(plan)plans.push(plan);
       continue;
@@ -287,6 +288,13 @@ function partitionPlan(input,output,{type,node,groups,copies},name){
   return plans;
 }
 
+function previousModifier(file,request,index){
+  const old=file.doc.asset.extras?.arachneHardSurface?.steps[index];
+  if(request.index!=null)return old;
+  // Multires switches rewrite the terminal operation until it is finished.
+  if(request.operation?.type==='multires'&&old?.type==='multires'&&!old.finished&&
+      old.node===request.operation.node)return old;
+}
 const levels=step=>!step||step.disabled||step.display?.render===false?0:step.count;
 
 // Capture the actual face order at the first subdivision. Reopening the
@@ -300,7 +308,7 @@ export function traceSubdivision(bytes,request,owners){
     if(index!==target&&!(request.index!=null&&op.link&&op.link===steps[target]?.link))return;
     file??=unpack(bytes);
     if(!owners.includes(file.doc.nodes[node]?.name))return;
-    if(request.index!=null&&levels(file.doc.asset.extras?.arachneHardSurface?.steps[index]))return;
+    if(!levels(op)||levels(previousModifier(file,request,index)))return;
     const a=layout(file,node);
     if(inputs.length!==a.slots)mismatch();
     const sizes=[],counts=[];
