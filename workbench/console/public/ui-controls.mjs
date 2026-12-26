@@ -1,7 +1,7 @@
 import {listenGestures,gestureFor} from './ui-gesture.mjs';
 import {runViewport} from './viewport-commands.mjs';
 import {planUIGesture} from './uv-selection-geometry.mjs';
-import {readPath,until,delay} from './ui-flow.mjs';
+import {readPath,until,delay,scalar,validateFlow} from './ui-flow.mjs';
 
 // Explicit semantic IDs only. No arbitrary selector, eval or file inputs.
 // Enumerate on demand: workspace switches replace the entire editor tree.
@@ -347,9 +347,27 @@ export function recordFlow(host){
     last=pose;
   }
   let create=null,slider=null;
-  function bindCreated(){
+  function rejectCreation(){
+    if(!create)return;
+    // A captured click precedes its async write. Remove this particular step,
+    // never a later camera move or shortcut recorded while the write was pending.
+    const index=steps.indexOf(create.step);
+    if(index>=0){
+      bytes-=size(create.step);
+      steps.splice(index,1);
+      warnings.add('未确认新图层，已跳过创建操作');
+    }
+    create=null;
+  }
+  function bindCreated(final=false){
     if(!create)return;
     const ids=[...host.layerIds()].filter(id=>!create.before.has(id));
+    // A focus change may arrive before the server answers. Only discard a
+    // pending click when its request is settled or the recording ends.
+    if(!ids.length){
+      if(final)rejectCreation();
+      return;
+    }
     if(ids.length===1){
       bytes-=size(create.step);
       create.step.bind=ids[0];create.step.writes=1;
@@ -405,7 +423,10 @@ export function recordFlow(host){
         push({op:'set',target:id,value:state!=='true'});
       }else{
         const step={op:'click',target:id};
-        if(['viewport.paintLayer','material.paint','material.fill','material.folder'].includes(id))create={before:host.layerIds(),step};
+        if(['viewport.paintLayer','material.paint','material.fill','material.folder'].includes(id)){
+          bindCreated(true);
+          create={before:host.layerIds(),step};
+        }
         push(step);
       }
       if(id.startsWith('workspace.'))last=null;
@@ -419,7 +440,9 @@ export function recordFlow(host){
         slider=null;return;
       }
       if(e.type==='search'&&steps.at(-1)?.target===id)pop();
-      push({op:'set',target:id,value:value(e)});
+      const input=value(e);
+      if(!scalar(input)){warnings.add('输入超出回放范围，未录制该值');return;}
+      push({op:'set',target:id,value:input});
     }
   }
   for(const event of ['click','change','input'])listen(event,handle);
@@ -430,5 +453,13 @@ export function recordFlow(host){
       capture();push({op:'click',target:event.shiftKey?'history.redo':'history.undo'});
     }
   });
-  return ()=>{abort.abort();bindCreated();capture();return {script:{version:1,steps},warnings:[...warnings]};};
+  return {
+    discard:()=>abort.abort(),
+    commandSucceeded:()=>bindCreated(),
+    commandFailed:()=>bindCreated(true),
+    stop(){
+      abort.abort();bindCreated(true);capture();
+      return {script:validateFlow({version:1,steps}),warnings:[...warnings]};
+    }
+  };
 }

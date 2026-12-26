@@ -3,6 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {build} from 'esbuild-wasm';
+import {workbenchStyles} from './workbench-styles.mjs';
 
 export async function bundleWorkbench(root,target){
   if(path.resolve(root)===path.resolve(target))throw Error('需要独立的打包目录');
@@ -36,16 +37,9 @@ export async function bundleWorkbench(root,target){
         return {path:args.path,external:true};
     });
   }}]});
-  const html=await fs.readFile(path.join(source,'paint.html'),'utf8');
-  const styles=[];
-  const page=html.replace(/<link rel="stylesheet" href="\/([\w-]+\.css)">/g,(_,name)=>{
-    styles.push(name);
-    return styles.length===1?'<link rel="stylesheet" href="/workbench-start.css">':'';
-  });
-  const sheets=await Promise.all(styles.map(file=>fs.readFile(path.join(source,file),'utf8')));
-  if(sheets.some(s=>/^\s*@(?:import|charset)\b/m.test(s)))throw Error('工作台样式需要独立加载');
+  const {styles,page,css}=await workbenchStyles(source);
   await fs.writeFile(path.join(out,entry),result.outputFiles[0].contents);
-  await fs.writeFile(path.join(out,'workbench-start.css'),sheets.join('\n'));
+  await fs.writeFile(path.join(out,'workbench-start.css'),css);
   await fs.writeFile(path.join(out,'paint.html'),page);
   return {modules:Object.keys(result.metafile.inputs).length,styles:styles.length};
 }

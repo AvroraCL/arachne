@@ -168,7 +168,7 @@ function planarFan(face,tris,indices,part){
 export function loadPart(file,node,primitive=0,useAccessorIds=false,planarTemplate=false){
   const {doc}=file,obj=doc.nodes[node],part=doc.meshes[obj?.mesh]?.primitives[primitive];
   if(!part)throw Error('请选择有效的网格图元');
-  if(part.targets||part.extensions)throw Error('形态键或扩展请先转换为可编辑副本');
+  if(part.targets&&!part.targets.length||part.extensions)throw Error('形态键或扩展请先转换为可编辑副本');
   if(![undefined,4].includes(part.mode))throw Error('网格编辑需要普通三角网格');
   if(part.attributes?.TEXCOORD_0==null)throw Error('网格缺少 TEXCOORD_0（UV0），请先对副本展开 UV，再重新导入');
   const count=doc.accessors[part.indices??part.attributes.POSITION]?.count;
@@ -268,6 +268,13 @@ export function encodeMesh(mesh,out){
       if(marked.delete(edgeKey(c.id,d.id)))extras[name].push([first.get(c.id),first.get(d.id)]);
     });
   }
-  return {attributes:{POSITION:out.attribute(p,'VEC3',5126,{arachneVertexGroups:ids}),NORMAL:out.attribute(n,'VEC3',5126),
-    TEXCOORD_0:out.attribute(uv,'VEC2',5126),...writeCornerData(mesh,out)},indices:out.attribute(indices,'SCALAR',5125),material:mesh.material,extras};
+  const extra=writeCornerData(mesh,out),targets=[];
+  for(const [name,id] of Object.entries(extra)){
+    if(!name.startsWith('$morph_'))continue;
+    const [,index,key]=name.split('_');
+    (targets[index]??={})[key]=id;
+    delete extra[name];
+  }
+  return {...targets.length&&{targets},attributes:{POSITION:out.attribute(p,'VEC3',5126,{arachneVertexGroups:ids}),NORMAL:out.attribute(n,'VEC3',5126),
+    TEXCOORD_0:out.attribute(uv,'VEC2',5126),...extra},indices:out.attribute(indices,'SCALAR',5125),material:mesh.material,extras};
 }

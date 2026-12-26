@@ -40,6 +40,7 @@ export function catalog(options){
     if(p.kind==='blender')return [withReceipt(native.command(p))];
     const registered=store.get(p.id);
     if(registered?.agent){
+      if(registered.incompatible)return [];
       const api=await registered.agent();
       check(api.command.startsWith(p.id+'.'),'适配器命令不属于此插件');
       return [withReceipt({id:api.command,description:api.description,input_schema:api.inputSchema,

@@ -34,7 +34,7 @@ pub(crate) struct Layer<'a> {
 }
 
 impl Layer<'_> {
-    fn active(&self) -> bool {
+    pub(crate) fn active(&self) -> bool {
         self.visible && self.opacity != 0.0
     }
 }
@@ -162,6 +162,12 @@ fn plan(layers: &[Layer<'_>]) -> Vec<Step> {
     let mut steps = Vec::with_capacity(layers.len());
     compile(layers, &mut children, None, &mut steps);
     steps
+}
+
+/// Match the exact group and clipping rules used for composition. Preparing an
+/// embedded layer can require a second full-size canvas, even for a small tile.
+pub(crate) fn drawn_layers(layers: &[Layer<'_>]) -> impl Iterator<Item = usize> {
+    plan(layers).into_iter().map(|step| step.layer)
 }
 
 pub(crate) fn paint_native<'a>(

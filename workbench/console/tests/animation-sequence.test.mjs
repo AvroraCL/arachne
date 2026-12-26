@@ -26,3 +26,16 @@ test('续渲目录区分工程版本、分辨率和相机参数',async()=>{
   assert.equal(a,await id(1,640,2));
   for(const b of [[2,640,2],[1,1280,2],[1,640,3]])assert.notEqual(a,await id(...b));
 });
+
+test('遮罩序列保留帧号，续渲隔离原图、节点参数和遮罩',async()=>{
+  let result;
+  const out=await sequenceArchives(blob=>result=blob,1024,'exr');
+  await out.save(12,new Blob([new Uint8Array([118,47,49,1])]));
+  out.close();
+  const files=unzipSync(new Uint8Array(await result.arrayBuffer()));
+  assert.deepEqual(Object.keys(files),['frame_000012.exr']);
+  const keys=await Promise.all([{}, {matte:true}, ...[1,2].map(exposure=>({
+    composite:[{type:'grade',exposure,saturation:1}]
+  }))].map(options=>sequenceId(JSON.stringify(['m01',1,options]))));
+  assert.equal(new Set(keys).size,4);
+});

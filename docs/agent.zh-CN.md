@@ -45,6 +45,34 @@
 
 更换模型服务地址时，请清除旧密钥或填写新密钥。使用环境变量配置密钥时，建议同时指定服务地址。
 
+## 用 CLI 查找材质引用
+
+先运行 `arachne image layers --project PROJECT --json` 获取图像 ID。以下命令中的大写参数要换成实际值。
+
+```sh
+arachne image users --project PROJECT --document IMAGE --json
+arachne image fork --project PROJECT --document IMAGE --slot SLOT --layer LAYER --channel CHANNEL --if-revision REVISION --json
+```
+
+`users` 只返回修订号和相关通道等摘要。对每条引用，`via` 表示中间源稿，`copies` 是独立时需复制的文档数。有 `blocked` 时先解决提示的问题。用同一条引用的纹理集、图层和通道及查询时的修订号执行 `fork`，再编辑回执中的新 `document`。修订号变化时重新查询，避免改错图层。
+
+## 渲染分层与 PSD、ORA 交换（开发版）
+
+工作台服务运行时可直接用 CLI，无需打开网页。先用 `arachne image layers --project PROJECT --json` 获取画板和修订号。每行都是独立示例，写入后使用最新修订号。
+
+```sh
+arachne image render --project PROJECT --job JOB --passes all --link --if-revision REVISION --json
+arachne image render-ids --project PROJECT --job JOB --json
+arachne image render --project PROJECT --job JOB --material Porcelain --color '#ff7a26' --link --if-revision REVISION --json
+arachne image render --project PROJECT --job JOB --object Dorsal --material Porcelain --color '#ff7a26' --color '#22aa55' --link --if-revision REVISION --json
+arachne image import-layered --project PROJECT --from poster.psd --if-revision REVISION --json
+arachne image export-layered --project PROJECT --document IMAGE --output poster.ora --if-revision REVISION --json
+```
+
+重复使用 `--object` 和 `--material`，可一次置入最多 64 个目标，只读一次 EXR。给一个 `--color` 可统一上色，或逐个给颜色，顺序是先物体、后材质。有目标缺失、重复或本帧完全不可见时，整批不写入。一次撤销可移除整批。
+
+内置多层 EXR 支持 `--passes all`，或用 `--passes normal,depth` 只取法线和深度。去掉 `--link` 可保留快照。导入新建画板，请检查 `warnings`。导出会将图层栅格化为 8 位 sRGB，保留分组及常规混合模式。请保留原工程和 EXR，未经确认不要使用 `--replace`。
+
 ## 外部 CLI 的修改会显示在哪个窗口？
 
 点击顶栏「跟随智能体」旁的下拉箭头，可以查看当前工程名称、ID、工作台地址、当前修订和本次会话最近收到的 CLI 提交时间。开启后显示「等待提交」表示已连接但尚未收到修改。手动操作会暂停自动定位，仍能接收提交。断线时显示重连状态。只有同一服务的同一工程才会收到通知。

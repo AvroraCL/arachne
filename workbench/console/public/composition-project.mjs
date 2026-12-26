@@ -54,11 +54,14 @@ export function sourceRate(shot){
 }
 export const keyTime=(item,local)=>item.keyOffset===undefined?local:item.keyOffset+local*item.keyStep;
 export const localTime=(item,key)=>item.keyOffset===undefined?key:(key-item.keyOffset)/item.keyStep;
+export function sceneSource({shot,start,rate},frame){
+  return Math.min(shot.end,sourceRange(shot)[0]+(frame-start)*rate);
+}
 export function sceneSample(project,frame){
   const cut=layout(project).find(c=>frame>=c.start&&frame<=c.end);
   if(!cut?.shot.scene)return;
-  const {start,end,shot,rate}=cut;
-  return {shot,start,end,source:Math.min(shot.end,sourceRange(shot)[0]+(frame-start)*rate)};
+  const {start,end,shot}=cut;
+  return {shot,start,end,source:sceneSource(cut,frame)};
 }
 export const parameters={
   x:[-2,2,0],y:[-2,2,0],scale:[.05,8,1],rotation:[-720,720,0],opacity:[0,1,1],

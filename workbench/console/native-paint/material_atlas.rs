@@ -182,6 +182,19 @@ fn read_positions(map: &mut CacheReader, step: usize) -> Result<Positions> {
 }
 
 impl MaterialAtlas {
+    #[cfg(test)]
+    pub(crate) fn test_plane(side: usize) -> Self {
+        let size = side * side;
+        let mut atlas = Self::from_coverage(side, crate::registration_atlas::Coverage {
+            owner: vec![0; size], protected: vec![0; size], collision: vec![0; size],
+        });
+        atlas.geometry = Some(AtlasGeometry {
+            positions: Positions::Wide((0..size).map(|i| [(i % side) as f64, (i / side) as f64, 0.]).collect()),
+            ids: allowed_ids(&atlas.allowed),
+        });
+        atlas
+    }
+
     pub(crate) fn from_coverage(side: usize, atlas: crate::registration_atlas::Coverage) -> Self {
         let AtlasFlags { owner, protected, collision, allowed } =
             atlas_flags(FaceIndices::Narrow(atlas.owner), atlas.protected, atlas.collision);

@@ -52,9 +52,11 @@ void main(){
   maskData=vec4(ids,shadow,1.);
 }`;
 
-export async function downloadGeometryPasses(renderer,engine,scene,camera,region,radius){
+import {bandStrips} from './render-bands.mjs';
+export async function downloadGeometryPasses(renderer,engine,scene,camera,region,radius,band){
+  const state=band?.state??{};
   const frame=engine._pathTracer._primaryTarget;
-  const {output,left,strips}=processRenderOutput({action:'exrStrips',frame:[frame.width,frame.height],region});
+  const {output,left,strips}=processRenderOutput({action:'exrStrips',frame:[frame.width,band?.height??frame.height],region});
   const light=scene.children.find(l=>l.isLight&&l.visible&&l.intensity>0);
   const lightSource=new T.Vector4(0,0,0,-1);
   if(light){
@@ -62,8 +64,8 @@ export async function downloadGeometryPasses(renderer,engine,scene,camera,region
     if(light.isDirectionalLight)p.sub(light.target.position).normalize();
     lightSource.set(p.x,p.y,p.z,light.isDirectionalLight?0:1);
   }
-  const labels={objects:{},materials:{},shadowLight:light?.name??null};
-  const materials=new Map();
+  const labels=state.labels??={objects:{},materials:{},shadowLight:light?.name??null};
+  const materials=state.materials??=new Map();
   const uniforms={bvh:{value:engine._pathTracer.material.bvh},lightSource:{value:lightSource},
     ids:{value:new T.Vector2()},bias:{value:Math.max(1e-6,radius*1e-4)},coverage:{value:new T.Vector3()},
     maskMap:{value:null},baseMap:{value:null}};
@@ -97,10 +99,9 @@ export async function downloadGeometryPasses(renderer,engine,scene,camera,region
     });
     renderer.setClearColor(0,0);renderer.setRenderTarget(target);renderer.clear();
     renderer.render(layer,camera);checkRenderedFrame(renderer);
-    const metadata=new TextEncoder().encode(JSON.stringify(labels));
-    const chunks=[new Uint32Array([metadata.length]),metadata];
+    const chunks=state.geometry??=[];
     // Use the beauty's crop plan, reversing WebGL rows only within each strip.
-    for(const {first,rows,read,top} of strips){
+    for(const {first,rows,read,top} of bandStrips(strips,band)){
       const data=new Float32Array(rows*output[0]*8);
       if(read){
         const count=read[2]*4,pixels=new Float32Array(count*read[3]);
@@ -114,6 +115,9 @@ export async function downloadGeometryPasses(renderer,engine,scene,camera,region
       }
       chunks.push(new Blob([data]));
     }
+    if(band&&!band.last)return;
+    const metadata=new TextEncoder().encode(JSON.stringify(labels));
+    chunks.unshift(new Uint32Array([metadata.length]),metadata);
     const anchor=document.createElement('a');
     anchor.href=URL.createObjectURL(new Blob(chunks,{type:'application/octet-stream'}));
     anchor.download='geometry.bin';anchor.click();

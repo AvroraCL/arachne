@@ -1203,7 +1203,48 @@ pub unsafe extern "C" fn arachne_sample_affine_v3(
             from_raw_parts_mut(output, out_width * rows),
         )
     };
-    let mut indices = (!indices.is_null()).then(|| unsafe { from_raw_parts_mut(indices, output.len()) });
+    let indices = (!indices.is_null()).then(|| unsafe { from_raw_parts_mut(indices, output.len()) });
+    sample_affine_region(image, [width, height], [0, 0, width], [a, b, c, d, e, f],
+        [out_width, out_height], bottom_start, output, indices)
+}
+
+/// Map output pixel centers to the smallest source rectangle containing
+/// both bilinear taps on each axis. Use the sampler's rounding at the corners
+/// (affine extrema); edge clamping leaves a 1px validation crop for misses.
+pub(crate) fn affine_footprint(
+    [width, height]: [usize; 2], [a, b, c, d, e, f]: [f64; 6], side: usize,
+) -> [usize; 4] {
+    let axis = |u: f64, v: f64, offset: f64, size: usize| {
+        let limits = [0.5, side as f64 - 0.5];
+        let mut lo = size - 1;
+        let mut hi = 0;
+        for x in limits {
+            for y in limits {
+                let pos = affine_multiply_add(u, x, v * y) + offset;
+                if !pos.is_finite() {
+                    return (0, size);
+                }
+                let (first, last, _) = affine_axis(pos.clamp(0., size as f64), size);
+                lo = lo.min(first);
+                hi = hi.max(last);
+            }
+        }
+        (lo, hi + 1 - lo)
+    };
+    let (x, w) = axis(a, b, c, width);
+    let (y, h) = axis(d, e, f, height);
+    [x, y, w, h]
+}
+
+/// Keep the transform and interpolation in full-image coordinates. Translating
+/// the floating-point matrix to the crop would change rounding at tile seams.
+pub(crate) fn sample_affine_region(
+    image: &[[f32; 4]], [width, height]: [usize; 2], [left_offset, top_offset, stride]: [usize; 3],
+    [a, b, c, d, e, f]: [f64; 6], [out_width, out_height]: [usize; 2],
+    bottom_start: usize, output: &mut [MaybeUninit<[f32; 4]>],
+    mut indices: Option<&mut [MaybeUninit<isize>]>,
+) -> usize {
+    let rows = output.len() / out_width;
     let sparse = indices.is_some();
     let mut used = 0;
     for row in 0..rows {
@@ -1228,8 +1269,9 @@ pub unsafe extern "C" fn arachne_sample_affine_v3(
             }
             let (left, right, dx) = affine_axis(source_x, width);
             let (top, bottom, dy) = affine_axis(source_y, height);
-            let (p00, p01) = (image[top * width + left], image[top * width + right]);
-            let (p10, p11) = (image[bottom * width + left], image[bottom * width + right]);
+            let pixel = |x, y| image[(y - top_offset) * stride + (x - left_offset)];
+            let (p00, p01) = (pixel(left, top), pixel(right, top));
+            let (p10, p11) = (pixel(left, bottom), pixel(right, bottom));
             let sample = |channel: usize| {
                 affine_channel([p00[channel], p01[channel], p10[channel], p11[channel]], dx, dy)
             };

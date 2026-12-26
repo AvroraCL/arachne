@@ -1,6 +1,6 @@
 import {defaultExrSpace,exrSpaces} from './render-exr-color.mjs';
 
-export const renderLimits=Object.freeze({minDimension:128,maxDimension:4096,maxSamples:4096});
+export const renderLimits=Object.freeze({minDimension:128,maxDimension:8192,maxSamples:4096});
 export const renderFormats=Object.freeze({
   PNG:Object.freeze({label:'PNG',extension:'png',depths:Object.freeze([8,16])}),
   OPEN_EXR:Object.freeze({label:'OpenEXR',extension:'exr',depths:Object.freeze([16,32])})

@@ -2,7 +2,9 @@
 // directly at the delivery density. No 8-bit staging image for 16-bit PNGs.
 use super::*;
 use crate::document_png::{document_png_info, working_png_tags};
+use crate::icc::{profile, profile_bytes};
 use crate::transfer::gray_space;
+use lcms2::{Flags, Intent, PixelFormat, Transform};
 use std::io::Write;
 
 struct Encoder {
@@ -37,7 +39,23 @@ impl Encoder {
     }
 }
 
-pub(crate) fn write_png(input: &DocumentInput, wide: bool, out: impl Write) -> Result<bool> {
+// Precision rows already contain big-endian PNG samples. Convert directly
+// between those layouts, keeping the original alpha and all 16 bits.
+fn png_format(gray: bool) -> PixelFormat {
+    match (gray, cfg!(target_endian = "little")) {
+        (true, true) => PixelFormat::GRAYA_16_SE,
+        (true, false) => PixelFormat::GRAYA_16,
+        (false, true) => PixelFormat::RGBA_16_SE,
+        (false, false) => PixelFormat::RGBA_16,
+    }
+}
+
+pub(crate) fn write_png(
+    input: &DocumentInput,
+    wide: bool,
+    target: Option<&str>,
+    out: impl Write,
+) -> Result<bool> {
     let mut renderer = embedded::Renderer::new(&input.embedded_documents, &input.assets);
     let raw = renderer.prepare_document(&input.image_document_id)?;
     let document = Document::deserialize(raw)?;
@@ -46,7 +64,7 @@ pub(crate) fn write_png(input: &DocumentInput, wide: bool, out: impl Write) -> R
         return Ok(false);
     }
     let layers = embedded::layers(raw)?;
-    let prepared = prepare_layers(layers)?;
+    let prepared = prepare_layers(layers, document.color_space)?;
     let space = document.color_space;
     let gray = gray_space(space);
     let encoder = Encoder {
@@ -54,12 +72,29 @@ pub(crate) fn write_png(input: &DocumentInput, wide: bool, out: impl Write) -> R
         gray,
         wide,
     };
-    let channels = if gray {
+    let target = target.unwrap_or(space);
+    let target_gray = gray_space(target);
+    let conversion: Option<Transform<u8, u8>> = if target != space {
+        if !wide {
+            return Ok(false);
+        }
+        Some(Transform::new_flags(
+            &profile(profile_bytes(space)?)?,
+            png_format(gray),
+            &profile(profile_bytes(target)?)?,
+            png_format(target_gray),
+            Intent::RelativeColorimetric,
+            Flags::COPY_ALPHA,
+        )?)
+    } else {
+        None
+    };
+    let channels = if target_gray {
         png::ColorType::GrayscaleAlpha
     } else {
         png::ColorType::Rgba
     };
-    let (tag, profile) = working_png_tags(space);
+    let (tag, profile) = working_png_tags(target);
     let mut info = document_png_info(w as u32, h as u32, channels, tag, profile);
     if wide {
         info.bit_depth = png::BitDepth::Sixteen;
@@ -70,18 +105,34 @@ pub(crate) fn write_png(input: &DocumentInput, wide: bool, out: impl Write) -> R
     let mut writer = png.write_header()?;
     let mut stream = writer.stream_writer()?;
     let bpp = (if wide { 2 } else { 1 }) * (if gray { 2 } else { 4 });
+    let mut converted = Vec::new();
+    let mut write_rows = |rows: &[u8]| -> std::io::Result<()> {
+        if let Some(transform) = &conversion {
+            converted.resize(w * if target_gray { 4 } else { 8 }, 0);
+            for row in rows.chunks_exact(w * bpp) {
+                transform.transform_pixels(row, &mut converted);
+                stream.write_all(&converted)?;
+            }
+            Ok(())
+        } else {
+            stream.write_all(rows)
+        }
+    };
     let density = if w.max(h) > EDITING_SIDE { 2 } else { 1 };
     let [x, y, width, height] = bounds.map(|v| v * density as f64);
-    let sources: Vec<_> = layers
+    let drawn: Vec<_> = crate::document_stack::drawn_layers(&prepared)
+        .map(|index| &layers[index])
+        .collect();
+    let sources: Vec<_> = drawn
         .iter()
-        .filter(|l| l["kind"] == "image" && l["visible"] == true && l["asset"].is_string())
+        .filter(|l| l["kind"] == "image" && l["asset"].is_string())
         .collect();
     let local = sources.len() <= 1
         && width == w as f64
         && height == h as f64
         && x.fract() == 0.
         && y.fract() == 0.
-        && layers.iter().all(|l| {
+        && drawn.iter().all(|l| {
             l["raster"].is_null()
                 && l["styles"].is_null()
                 && l["warp"].is_null()
@@ -107,12 +158,13 @@ pub(crate) fn write_png(input: &DocumentInput, wide: bool, out: impl Write) -> R
         };
         let mut canvas = Canvas {
             image_cache: cached.as_ref(),
+            tile_cache: None,
             grid: [TILE, res, 0, 0],
             window: None,
             space,
             transfer: WorkingTransfer::new(space),
             assets: &input.assets,
-            embedded: renderer.prepare(layers, space)?,
+            embedded: renderer.prepare(drawn, space)?,
         };
         let mut scratch = DrawingScratch::anonymous(TILE * TILE)?;
         let mut rows = vec![0; TILE * w * bpp];
@@ -137,7 +189,7 @@ pub(crate) fn write_png(input: &DocumentInput, wide: bool, out: impl Write) -> R
                     }
                 }
             }
-            stream.write_all(&rows[..n * w * bpp])?;
+            write_rows(&rows[..n * w * bpp])?;
         }
     } else {
         // Spatial effects and raster checkpoints require global neighborhoods.
@@ -146,7 +198,15 @@ pub(crate) fn write_png(input: &DocumentInput, wide: bool, out: impl Write) -> R
             raw,
             OutputFrame::Canvas,
             |px, side, frame, _| {
-                encode_region(px, side, frame, [0, 0, w, h], &encoder, bpp, &mut stream)?;
+                encode_region(
+                    px,
+                    side,
+                    frame,
+                    [0, 0, w, h],
+                    &encoder,
+                    bpp,
+                    &mut write_rows,
+                )?;
                 Ok(())
             },
         )?;
@@ -165,7 +225,7 @@ fn encode_region(
     [x, y, width, height]: [usize; 4],
     encoder: &Encoder,
     bpp: usize,
-    mut stream: impl Write,
+    mut write_row: impl FnMut(&[u8]) -> std::io::Result<()>,
 ) -> Result<()> {
     let mut row = vec![0; width * bpp];
     let [w, h] = frame.target;
@@ -196,7 +256,7 @@ fn encode_region(
                 out,
             );
         }
-        stream.write_all(&row)?;
+        write_row(&row)?;
     }
 
     Ok(())
@@ -224,7 +284,9 @@ pub(crate) fn sample(input: &DocumentInput, region: [usize; 4], mut out: impl Wr
                 wide: false,
             };
             out.write_all(b"N")?;
-            encode_region(pixels, side, frame, region, &encoder, 4, &mut out)
+            encode_region(pixels, side, frame, region, &encoder, 4, |row| {
+                out.write_all(row)
+            })
         },
     )
 }

@@ -527,3 +527,66 @@ arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.gl
 
 - 重命名用 `arachne project rename --project PROJECT_ID --name 新名称 --if-revision REVISION --json`。
 - 经用户确认后，用 `arachne project delete --project PROJECT_ID --if-revision REVISION --json` 移入系统回收站。系统回收站不可用时操作失败，保留原文件。
+
+{{development}}
+
+## 画板、矢量图和批量交付
+
+先查询工程，核对画板、图层 ID 和修订号。以下示例可单独使用。替换所有大写占位符，每次写入后重新查询，使用最新的 `revision`。
+
+{{imageLayers}}
+
+导入本地 SVG 并新建画板。加 `--document DOCUMENT_ID` 可导入已有画板。
+
+{{imageBoardImport}}
+
+把源画板的图层或组复制到目标画板。多个图层 ID 用逗号分隔。要关联整张源稿，可改用 `place` 并去掉 `--layer`。
+
+{{imageBoardCopy}}
+
+用已完成的渲染任务新建关联画板。去掉 `--link` 只保留这一帧。
+
+{{imageBoardRender}}
+
+用内置路径追踪输出多层 EXR 后，下面的命令会新建一张画板。成图和空白绘制层可见，世界法线、深度、主灯遮挡、物体 ID 和材质 ID 默认隐藏。
+
+{{imageBoardRenderPasses}}
+
+- 只要法线和深度时用 `--passes normal,depth`，新建的画板使用 16 位线性数据。其他可选值为 `beauty`、`shadow`、`object` 和 `material`。用 `--document DOCUMENT_ID` 置入已有画板。再加 `--layer LAYER_ID` 可替换单个图像层，一次限一个通道。
+- `--link` 让底图跟随后续完整单帧出图。缺少的通道保留原图。核对回执中的 `document` 和 `passes`，其中 `depthRange` 是该帧深度范围。深度图近白远黑，ID 图用颜色区分。请保留 EXR 获取原始浮点值。
+
+将指定形状图层导出为 SVG。省略 `--layer` 可导出整张矢量画板。
+
+{{imageBoardSvg}}
+
+将全部画板和图层复合打包成 ZIP。用 `--document A,B` 限定画板，去掉 `--comps` 仅导出当前画面。核对回执里的 `files` 数量，已有文件默认不会覆盖。
+
+{{imageBoardBatch}}
+
+### 选中渲染物体并改色
+
+查询本帧的物体与材质编号，再把指定区域作为透明背景的独立着色层放在成图上方。
+
+{{imageBoardRenderIds}}
+
+{{imageBoardTint}}
+
+重复使用 `--object` 和 `--material`，可一次置入最多 64 个目标，只读一次 EXR。给一个 `--color` 可统一上色，或逐个给颜色，顺序是先物体、后材质。有目标缺失、重复或本帧完全不可见时，整批不写入。一次撤销可移除整批。
+
+{{imageBoardTintBatch}}
+
+也可用 `--object 3` 指定本帧物体编号，或用 `--object name:123` 指定名为 123 的物体。关联时按唯一名称重新查找，重名请改用编号并去掉 `--link`。检查 `passes` 中着色层的 `selection.pixels`，它记录实际选中的像素数。保留原成图，后续可单独修改叠加颜色。
+
+### 与 Photoshop 和 Krita 交换图层
+
+导入 8 位 RGB 的 PSD，或含 8 位静态 PNG 图层的 OpenRaster 文件，新建一张画板。输入上限为 512 MiB。查看 `warnings`，再用回执中的 `documentId` 和新 `revision` 继续操作。
+
+{{imageBoardImportLayered}}
+
+输出文件扩展名决定格式。将 `poster.ora` 改为 `poster.psd` 即可交付 PSD。默认保护同名文件，确认覆盖才加 `--replace`。
+
+{{imageBoardExportLayered}}
+
+分层副本保留组和常规混合模式。文字、形状、蒙版和图层效果按层栅格化为 8 位 sRGB。保留原工程继续编辑。线性数据画板请导出 PNG 或 EXR。
+
+带剪贴关系时请用 PSD。调整图层、组蒙版或混合条件阻止导出时，在画板副本中合并相关图层，或导出合成 PNG。

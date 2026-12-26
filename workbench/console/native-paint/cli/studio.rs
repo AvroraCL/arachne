@@ -77,7 +77,7 @@ pub struct Recipe {
     /// 仅按清单 render 出图，不重复应用图层或场景
     #[arg(long, conflicts_with = "preview")]
     render_only: bool,
-    /// 等待任务并下载 PNG
+    /// 等待任务并下载 PNG，指定 .exr 时下载 EXR 成片
     #[arg(long)]
     output: Option<PathBuf>,
     #[arg(long, requires = "output")]
@@ -578,10 +578,10 @@ fn render(
     let mut receipt = json!({"id":key,"status":job["status"]});
     if let Some(out) = output {
         let job = render_cli::wait_for_job(service, id, key, timeout.min(86400))?;
-        render_cli::download_job_output(service, id, &job, &out, replace)?;
+        let (_, digest) = render_cli::download_job_output(service, id, &job, &out, replace)?;
         receipt["status"] = job["status"].clone();
         receipt["output"] = json!(out);
-        receipt["sha256"] = job["render"]["sha256"].clone();
+        receipt["sha256"] = json!(digest);
     }
     Ok(receipt)
 }

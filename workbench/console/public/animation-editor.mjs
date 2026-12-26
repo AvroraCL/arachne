@@ -1,3 +1,5 @@
+import {schema as compositorSchema} from './render-compositor.mjs';
+import {nodeChain} from './node-chain.mjs';
 import {activeExtension} from './extension-center.mjs';
 import {animationFrames} from './paint-delivery-options.mjs';
 import {framePlan,simplifyChannel} from './animation-edit.mjs';
@@ -195,7 +197,7 @@ function exporter(ctx,s){
   const body=el('div','motion-inspector'),foot=el('footer','motion-actions');
   const info=el('output','motion-tip');
   const engine=field(body,'渲染方式',select('渲染方式',[['raster','实时材质'],['trace','GPU 路径追踪']],'raster',()=>update()));
-  const format=field(body,'格式',select('动画格式',[['mp4','MP4 (H.264)'],['webm','WebM (VP8)'],...(window.showDirectoryPicker?[['folder','PNG 序列 (文件夹)']]:[]),['png','PNG 序列 (ZIP)']],'webm',()=>update()));
+  const format=field(body,'格式',select('动画格式',[['mp4','MP4 (H.264)'],['webm','WebM (VP8)'],...(window.showDirectoryPicker?[['folder','PNG 序列 (文件夹)']]:[]),['png','PNG 序列 (ZIP)'],['crypto','Cryptomatte EXR 序列 (ZIP)']],'webm',()=>update()));
   const size=field(body,'输出尺寸',select('动画输出尺寸',['1920×1080','1280×720','1080×1920','1080×1080','640×360'].map(v=>[v,v]),'1920×1080',update));
   const scale=field(body,'分辨率比例',select('分辨率比例',[[100,'100%'],[50,'50%'],[25,'25%　快速预览']],100,update));
   const start=field(body,'导出起点',num('导出起点',1,0,100000,1,update));
@@ -223,10 +225,17 @@ function exporter(ctx,s){
   let temporalPreference;
   temporal.onchange=()=>{temporalPreference=temporal.checked;update();};
   temporal.parentNode.title='追踪相邻帧的局部运动，减少明暗闪烁。切换机位时清空历史。';
-  const oidn=toggle('OIDN 降噪'),guides=toggle('保留材质细节'),alpha=toggle('透明背景'),resume=toggle('断点续渲',['png','folder'].includes(format.value));
+  const oidn=toggle('OIDN 降噪'),guides=toggle('保留材质细节'),alpha=toggle('透明背景'),resume=toggle('断点续渲',['png','folder','crypto'].includes(format.value));
   guides.parentNode.title='采集底色和法线，减少降噪时纹理丢失。仅支持不透明画面，会增加显存占用。';
   oidn.onchange=alpha.onchange=update;
-  let resumeEdited=false,addon,neural;
+  const effects=el('details','motion-composite'),form=el('form');
+  effects.append(el('summary','','逐帧合成'),form);body.append(effects);
+  form.onsubmit=e=>e.preventDefault();
+  const {grade,glow}=compositorSchema({objects:{},materials:{}});
+  const readNodes=nodeChain(form,{grade,glow},[],nodes=>{
+    effects.querySelector('summary').textContent='逐帧合成'+(nodes.length?' ('+nodes.length+')':'');
+  });
+  let resumeEdited=false,addon,neural,priorEngine;
   function unload(){
     addon?.dispose();addon=null;neural=null;
   }
@@ -246,19 +255,23 @@ function exporter(ctx,s){
   resume.onchange=()=>{resumeEdited=true;};
   function update(){
     neural=null;
-    const png=['png','folder'].includes(format.value);
-    alpha.parentNode.hidden=!png;
+    const png=['png','folder','crypto'].includes(format.value);
+    const matte=format.value==='crypto';
+    if(matte&&!priorEngine){priorEngine=engine.value;engine.value='raster';syncSelectMenu(engine);}
+    if(!matte&&priorEngine){engine.value=priorEngine;priorEngine=null;syncSelectMenu(engine);}
+    engine.closest('label').hidden=effects.hidden=matte;
+    alpha.parentNode.hidden=!png||matte;
     const useAddon=addon?.sync(engine.value==='trace'&&blur.value==='1'&&(png?!alpha.checked:upscale.value==='native'));
     count.parentNode.hidden=engine.value!=='trace';
     oidn.parentNode.hidden=engine.value!=='trace'||useAddon;
     guides.parentNode.hidden=oidn.parentNode.hidden||!oidn.checked||(png&&alpha.checked);
-    temporal.parentNode.hidden=!!useAddon;
+    temporal.parentNode.hidden=!!useAddon||matte;
     if(!resumeEdited)resume.checked=png;
     const allow=engine.value==='trace'&&!png&&blur.value==='1';
     upscale.closest('label').hidden=!allow;
     const reconstruct=allow&&upscale.value!=='native';
     temporal.disabled=reconstruct;
-    temporal.checked=reconstruct||(temporalPreference??(!png&&engine.value==='trace'&&oidn.checked&&!resume.checked));
+    temporal.checked=!matte&&(reconstruct||(temporalPreference??(!png&&engine.value==='trace'&&oidn.checked&&!resume.checked)));
     resume.parentNode.hidden=temporal.checked||useAddon;
     sound.parentNode.hidden=png||!(s.clip.sounds?.length||s.clip.audio);
     shutter.parentNode.hidden=blur.value==='1';
@@ -273,6 +286,7 @@ function exporter(ctx,s){
   const go=button('开始导出',async()=>{
     const [w,h]=dimensions();
     const busy=b=>{
+      form.inert=b;
       addon?.busy(b);
       const selects=[size,scale,format,engine,blur,upscale];
       for(const n of [go,...selects,start,end,step,...presets.children,count,oidn,guides,alpha,resume,sound,shutter,temporal])n.disabled=b;
@@ -281,13 +295,17 @@ function exporter(ctx,s){
     if(s.exporting)return;
     update();
     if(go.disabled)return;
+    if(!effects.hidden&&!form.checkValidity()){effects.open=true;form.reportValidity();return;}
     if(neural&&!activeExtension('neural-render')){refresh();return;}
     busy(true);info.textContent='准备渲染…';
-    const trace=engine.value==='trace',png=['png','folder'].includes(format.value);
+    const trace=engine.value==='trace',png=['png','folder','crypto'].includes(format.value);
     const options={...range(),trace,samples:trace?samples:1,oidn:trace&&oidn.checked,
       guides:trace&&oidn.checked&&guides.checked&&!(png&&alpha.checked),transparent:png&&alpha.checked,resume:!temporal.checked&&resume.checked,
       upscale:trace&&!png&&blur.value==='1'?upscale.value:'native',
       sound:!png&&sound.checked,blur:+blur.value,shutter:+shutter.value/360,temporal:temporal.checked ? .65 : 0};
+    const nodes=readNodes();
+    if(format.value==='crypto')Object.assign(options,{matte:true,transparent:false});
+    else if(nodes.length)options.composite=nodes;
     if(neural)Object.assign(options,{neural,oidn:true,guides:true,temporal:.65,resume:false});
     try{
       const directory=format.value==='folder'?await window.showDirectoryPicker({mode:'readwrite',id:'arachne-frames'}):undefined;
@@ -357,8 +375,11 @@ function openTools(ctx,s,index){
       else delete modifiers[i];
       s.patchTrack(track,{modifiers});
     }]);
-    const tol=field(body,'简化容差',num('简化容差',.001,0,10000,.001,()=>{}));
-    row(['简化线性关键帧',()=>s.patchTrack(track,{keys:simplifyChannel(track,i,+tol.value)})]);
+    if(track.path&&i<3)body.append(el('p','motion-tip','如需简化位置关键帧，请先关闭“沿位置关键帧平滑行进”。'));
+    else{
+      const tol=field(body,'简化容差',num('简化容差',.001,0,10000,.001,()=>{}));
+      row(['简化线性关键帧',()=>s.patchTrack(track,{keys:simplifyChannel(track,i,+tol.value)})]);
+    }
   }
   body.append(el('h4','','局部预览'));
   let lo=a,hi=b;

@@ -1,0 +1,74 @@
+// Layered files open as boards, never as a flattened clipboard bitmap.
+export const layeredFileTypes='.psd,.ora,image/vnd.adobe.photoshop,image/openraster';
+export function layeredFormat(file){
+  const ext=/\.(ora|psd)$/i.exec(file?.name??'')?.[1];
+  if(ext)return ext.toLowerCase();
+  if(file?.type==='image/openraster')return 'ora';
+  if(['image/vnd.adobe.photoshop','image/x-photoshop','application/x-photoshop'].includes(file?.type))return 'psd';
+  return null;
+}
+
+const formats={psd:'PSD',ora:'OpenRaster'};
+const exportNotes={
+  psd:'位图蒙版可继续编辑。文字、形状和效果按层转为像素。',
+  ora:'文字、形状、图层蒙版和效果按层转为像素。组蒙版和剪贴关系请改用 PSD。'
+};
+export function layeredChoices(run){
+  return Object.entries(formats).map(([format,label])=>({
+    label:'分层 '+label,icon:'layers',shortcut:'8 位 sRGB',run:()=>run(format),
+    title:exportNotes[format]
+  }));
+}
+
+function messageDialog(title,lines,actions,signal){
+  if(signal.aborted)return Promise.resolve('');
+  const dialog=document.createElement('dialog');
+  dialog.className='image-size-dialog image-profile-dialog';dialog.setAttribute('aria-label',title);
+  const form=document.createElement('form'),heading=document.createElement('h3');
+  form.method='dialog';heading.textContent=title;form.append(heading);
+  for(const text of lines){
+    const line=document.createElement('p');line.className='profile-source';line.textContent=text;
+    form.append(line);
+  }
+  const footer=document.createElement('footer');
+  for(const [value,label] of actions){
+    const button=document.createElement('button');
+    button.type='submit';button.value=value;button.textContent=label;
+    footer.append(button);
+  }
+  footer.lastElementChild.className='primary';
+  form.append(footer);dialog.append(form);
+  return new Promise(resolve=>{
+    const close=()=>dialog.close('');
+    dialog.onclose=()=>{signal.removeEventListener('abort',close);dialog.remove();resolve(dialog.returnValue);};
+    document.body.append(dialog);dialog.showModal();
+    signal.addEventListener('abort',close,{once:true});footer.lastElementChild.focus();
+  });
+}
+
+export function chooseLayeredCopy(image,format,signal){
+  const label=formats[format];
+  return messageDialog('导出分层 '+label,[
+    image.name+'　'+image.width+' × '+image.height+' px　8 位 sRGB',
+    '保留图层组、可见性、不透明度和常用混合模式。'+exportNotes[format],
+    '工程原稿不变。只需当前合成画面时可导出 PNG。'
+  ],[['','取消'],['png','导出 PNG'],[format,'导出 '+label]],signal);
+}
+
+export function showLayeredWarnings(warnings,signal){
+  if(!warnings?.length)return;
+  return messageDialog('已打开分层画板',[...new Set(warnings)], [['ok','知道了']],signal);
+}
+
+export async function layeredOutput({id,revision,documentId},format,signal){
+  const response=await fetch('/api/projects/'+id+'/paint/image-layered-export',{
+    method:'POST',headers:{'Content-Type':'application/json'},signal,
+    body:JSON.stringify({revision,documentId,format})
+  });
+  if(response.status===204||response.status===409)throw Error('画板已变化，请重新导出');
+  if(!response.ok){
+    const reason=(await response.json().catch(()=>null))?.error||'分层导出失败';
+    throw Error(reason.includes('PNG')?reason:reason+'。需要保留合成外观时请导出 PNG。');
+  }
+  return response.blob();
+}

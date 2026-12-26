@@ -10,7 +10,7 @@ process.env.ARACHNE_ALLOW_EXTERNAL_DATA='1';
 const {read}=await import('../store.mjs');
 const {restorePaint,runPaintCommands}=await import('../paint.mjs');
 const {restoreArchivedPaint}=await import('../public/paint-delivery-options.mjs');
-const {submitViewLayers,submit,getJob,jobDir,setBaseUrl,stop}=await import('../jobs.mjs');
+const {submitViewLayers,submitRenderBatch,submit,getJob,jobDir,setBaseUrl,stop}=await import('../jobs.mjs');
 const archive=path.resolve(import.meta.dirname,'../../../examples/m01/M-01.arcd');
 const {id}=await restorePaint(archive,tmp.path);
 const source=read(id);
@@ -34,14 +34,23 @@ try{
   const third=single();
   assert.equal(third.id,single().id);
   assert.equal(third.paintSettings.samples,3);
+  const camera=doc.paint.renderBookmarks.find(b=>b.lighting?.lights?.length>1);
+  assert.ok(camera);
+  const [batch]=submitRenderBatch(doc,{revision:doc.revision,requestId:crypto.randomUUID(),
+    bookmarkIds:[camera.id],settings:{...settings,viewLayer:'机身'}});
+  assert.equal(batch.paintSettings.samples,3);
   await runPaintCommands(doc,{revision:doc.revision,operations:[{op:'renderViewLayers',layers:[]}]});
-  for(const [i,task] of [...tasks,third].entries()){
+  for(const [i,task] of [...tasks,third,batch].entries()){
     const end=Date.now()+300000;
     for(;;){
       const j=getJob(id,task.id);
       if(j.status==='failed'||Date.now()>end)throw Error(j.error??j.status);
       if(j.status==='completed'){
-        const layer=layers[i%2];
+        const layer=i===1?layers[1]:layers[0];
+        if(j.id===batch.id){
+          assert.equal(j.render.cameraBookmark.id,camera.id);
+          assert.deepEqual(j.render.lighting.lights.map(light=>light.id),layer.lights);
+        }
         assert.equal(j.paintSettings.viewLayer,layer.name);
         assert.equal(j.paintSettings.samples,layer.samples);
         const sets=Object.keys(j.textureSetBakes??{});

@@ -1,0 +1,146 @@
+//! Native layered image interchange. Codecs work only inside a private
+//! temporary directory. Project publication is a separate, atomic step.
+use crate::{asset_png, document_png, icc};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::{BufWriter, Read, Write};
+use std::path::Path;
+mod export;
+mod mask;
+pub(crate) use mask::write_mask_export;
+mod ora;
+mod psd;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const MAX_LAYERS: usize = crate::capacity::IMAGE_LAYERS;
+const MAX_PIXELS: u64 = 512 * 1024 * 1024;
+const MAX_DEPTH: usize = 32;
+fn check_size(width: u32, height: u32) -> Result<()> {
+    if !(1..=8192).contains(&width) || !(1..=8192).contains(&height) {
+        return Err("分层图像的宽高需在 1 至 8192 像素之间".into());
+    }
+    Ok(())
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Stack {
+    width: u32,
+    height: u32,
+    layers: Vec<Layer>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Layer {
+    name: String,
+    #[serde(default)]
+    clipped: bool,
+    visible: bool,
+    opacity: f64,
+    blend: String,
+    x: i32,
+    y: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    children: Option<Vec<Layer>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mask: Option<Mask>,
+}
+
+/// A separate straight coverage channel. Its position and dimensions are
+/// independent from its parent, and it must never go through ICC conversion.
+#[derive(Debug, Serialize, Deserialize)]
+struct Mask {
+    file: String,
+    x: i32,
+    y: i32,
+    enabled: bool,
+    base: f64,
+    density: f64,
+    feather: f64,
+}
+
+fn stage(
+    dir: &Path,
+    working: &str,
+    layers: &[Layer],
+    assets: &mut BTreeMap<String, asset_png::Asset>,
+    buf: &mut [u8],
+) -> Result<()> {
+    for layer in layers {
+        if let Some(mask) = &layer.mask {
+            let asset = asset_png::stage_asset(&dir.join(&mask.file), &dir.join("prepared"), buf)?;
+            assets.insert(mask.file.clone(), asset);
+        }
+        if let Some(children) = &layer.children {
+            stage(dir, working, children, assets, buf)?;
+            continue;
+        }
+        let filename = layer.file.as_ref().ok_or("缺少图层图像")?;
+        if assets.contains_key(filename) {
+            continue;
+        }
+        // Paths come from our codecs only. Never copy an archive path to disk.
+        let mut source = dir.join(filename);
+        if working != "srgb" {
+            let mut png = document_png::open_raster(&source)?;
+            let (width, height) = png.info().size();
+            let mut pixels = document_png::read_png_rgba(&mut png, false)?;
+            source = dir.join(format!("working-{filename}"));
+            let mut out = BufWriter::new(File::create_new(&source)?);
+            document_png::write_working_png([width, height], "srgb", working, &mut out, |write| {
+                for row in pixels.chunks_exact_mut(width as usize) {
+                    write(row)?;
+                }
+                Ok(())
+            })
+            .map_err(|_| "无法转换到工程工作色彩空间")?;
+            out.flush()?;
+        }
+        let asset = asset_png::stage_asset(&source, &dir.join("prepared"), buf)?;
+        assets.insert(filename.clone(), asset);
+    }
+    Ok(())
+}
+
+pub fn import(dir: &Path, format: &str, working: &str) -> Result<()> {
+    icc::profile_bytes(working)?;
+    let source = dir.join("incoming");
+    if source.metadata()?.len() > 512 << 20 {
+        return Err("分层文件超过 512 MiB".into());
+    }
+    let mut warnings = Vec::new();
+    let stack = match format {
+        "ora" => ora::read(&source, dir)?,
+        "psd" => psd::read(&source, dir, &mut warnings)?,
+        _ => return Err("不支持的分层格式".into()),
+    };
+    fs::create_dir(dir.join("prepared"))?;
+    let mut assets = BTreeMap::new();
+    stage(
+        dir,
+        working,
+        &stack.layers,
+        &mut assets,
+        &mut vec![0; 65536],
+    )?;
+    let mut out = BufWriter::new(File::create_new(dir.join("result.json"))?);
+    serde_json::to_writer(
+        &mut out,
+        &serde_json::json!({"stack":stack,"assets":assets,"warnings":warnings}),
+    )?;
+    out.flush()?;
+    Ok(())
+}
+
+pub fn export(dir: &Path, format: &str, reader: impl Read) -> Result<()> {
+    let output = dir.join("output");
+    match format {
+        "ora" => ora::write(&export::prepare(dir, reader, format)?, dir, &output),
+        "psd" => psd::write(&export::prepare(dir, reader, format)?, dir, &output),
+        _ => Err("不支持的分层格式".into()),
+    }
+}

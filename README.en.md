@@ -160,7 +160,7 @@ These figures reflect a single cold-start run. Read the full experimental record
 
 Contributions from developers, 3D artists, and community derivatives are welcome:
 
-- **Code & documentation PRs.** Fork the repository, build and run the relevant tests locally following [Run from source](#run-from-source), and open a pull request describing the motivation and verification steps (prefer Rust for core native paths). Merged PRs automatically credit your GitHub account in repository Contributors.
+- **Code and documentation.** Read the [PR guidelines](CONTRIBUTING.md#pull-requests). Small fixes can go straight to a PR. Discuss larger changes first. [Run from source](#run-from-source), test locally, then push each round of changes together and share the results. Prefer Rust for core logic.
 - **Plugins & community derivatives.** Build extensions ([author guide](docs/community-plugins.zh-CN.md)) or vertical derivatives under GPL-3.0 and share improvements back upstream.
 - **Non-code feedback.** Share workflow bottlenecks, repro projects, or UI/UX feedback via [GitHub Issues](https://github.com/AvroraCL/arachne/issues).
 

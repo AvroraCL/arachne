@@ -3,7 +3,7 @@ import {validateViewport,viewportReadOnly} from './viewport-commands.mjs';
 // v1 has no DOM, CSS, script evaluation, timers for synchronization or project
 // mutators. Hosts supply the control catalogue, state reader and presentation.
 const operations=new Set(['click','set','reveal','view','objects','assert','wait','checkpoint','pause','stroke','drag']);
-const scalar=v=>typeof v==='boolean'||typeof v==='string'&&v.length<=4096||Number.isFinite(v);
+export const scalar=v=>typeof v==='boolean'||typeof v==='string'&&v.length<=4096||Number.isFinite(v);
 const bounded=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
 const fields={
   objects:['value'],

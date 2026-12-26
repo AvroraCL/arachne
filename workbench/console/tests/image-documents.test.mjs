@@ -617,6 +617,16 @@ test('RGBA live input includes only the layers and assets required for the reque
  const thumbnail=input({resolution:64,isolatedImageLayer:'pixel'});
  assert.deepEqual(thumbnail.paint.imageDocuments.doc.layers.map(layer=>layer.id),['pixel']);
  assert.deepEqual(thumbnail.assets,{});
+ for(const [id,asset] of [['hidden',hiddenAsset],['transparent',otherAsset]]){
+   const original=structuredClone(paint.imageDocuments.doc);
+   const tile=input({resolution:64,isolatedImageLayer:id,documentView:true});
+   assert.equal(tile.imageThumbnail,true);
+   assert.deepEqual(tile.paint.imageDocuments.doc.layers.map(l=>[l.id,l.visible,l.opacity]),[[id,true,1]]);
+   assert.deepEqual(Object.keys(tile.assets),[asset]);
+   assert.deepEqual(input({resolution:64,isolatedImageLayer:id}).paint.imageDocuments.doc.layers,[]);
+   assert.deepEqual(input({resolution:256,isolatedImageLayer:id,documentView:true}).assets,{});
+   assert.deepEqual(paint.imageDocuments.doc,original);
+ }
  const mask=input({resolution:64,isolatedImageLayer:'photo',inspectMask:'photo'});
  assert.deepEqual(mask.paint.imageDocuments.doc.layers,[{id:'photo',maskBase:.25,maskStrokes:undefined}]);
  assert.deepEqual(mask.assets,{});

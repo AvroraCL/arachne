@@ -275,7 +275,7 @@ pub unsafe extern "C" fn snap_image_layout_axis(
     let limit = unsafe { *data.add(6) };
     let guides = unsafe { from_raw_parts(data.add(7), count) };
     let nearby = unsafe { from_raw_parts(data.add(7 + count).cast::<Bounds>(), nearby_count) };
-    let [snap, delta] = snap_layout_axis(bound, guides, nearby, axis, limit);
+    let [snap, delta] = snap_layout_axis(bound, guides, nearby, axis, limit, [0., 0., 1., 1.]);
     unsafe {
         *data = snap;
         *data.add(1) = delta;
@@ -288,15 +288,21 @@ fn snap_layout_axis(
     nearby: &[Bounds],
     axis: usize,
     limit: f64,
+    frame: Bounds,
 ) -> Point {
     let positions = [bound[axis], bound[axis + 2], center(bound, axis)];
     let mut best = limit;
     let mut snap = f64::NAN;
-    for candidate in guides.iter().copied().chain([0.0, 0.5, 1.0]).chain(
-        nearby
-            .iter()
-            .flat_map(|&bounds| [bounds[axis], bounds[axis + 2], center(bounds, axis)]),
-    ) {
+    for candidate in guides
+        .iter()
+        .copied()
+        .chain([frame[axis], center(frame, axis), frame[axis + 2]])
+        .chain(
+            nearby
+                .iter()
+                .flat_map(|&bounds| [bounds[axis], bounds[axis + 2], center(bounds, axis)]),
+        )
+    {
         for position in positions {
             let distance = candidate - position;
             // Keep the earliest guide on ties, and leave the limit exclusive.
@@ -307,6 +313,75 @@ fn snap_layout_axis(
         }
     }
     [snap, best]
+}
+
+/// Match the two nearest facing edges on either side of the dragged layer.
+/// The other axis must cross the moving centre: avoid snapping between rows.
+/// One pass, no pairwise searches, even when the document has many layers.
+fn equal_spacing(
+    bound: Bounds,
+    nearby: &[Bounds],
+    axis: usize,
+    limit: f64,
+) -> Option<(f64, Bounds)> {
+    let line = center(bound, 1 - axis);
+    let (start, end) = (bound[axis], bound[axis + 2]);
+    let mut sides = [[None::<Bounds>; 2]; 2];
+    for &item in nearby {
+        if line < item[1 - axis] || line > item[3 - axis] || item[axis] >= item[axis + 2] {
+            continue;
+        }
+        let side = if item[axis + 2] <= start {
+            0
+        } else if item[axis] >= end {
+            1
+        } else {
+            continue;
+        };
+        let distance = |b: Bounds| {
+            if side == 0 {
+                start - b[axis + 2]
+            } else {
+                b[axis] - end
+            }
+        };
+        let mut pending = item;
+        for slot in &mut sides[side] {
+            if slot.is_none_or(|old| distance(pending) < distance(old)) {
+                let Some(old) = slot.replace(pending) else {
+                    break;
+                };
+                pending = old;
+            }
+        }
+    }
+    let [[left, prev], [right, next]] = sides;
+    let mut best = None;
+    let mut tolerance = limit;
+    let mut offer = |delta: f64, edges: Bounds| {
+        if delta.abs() < tolerance
+            && edges[1] > edges[0]
+            && edges[3] > edges[2]
+            && left.is_none_or(|l| l[axis + 2] <= start + delta)
+            && right.is_none_or(|r| r[axis] >= end + delta)
+        {
+            best = Some((delta, edges));
+            tolerance = delta.abs();
+        }
+    };
+    if let (Some(l), Some(r)) = (left, right) {
+        let delta = (l[axis + 2] + r[axis] - start - end) * 0.5;
+        offer(delta, [l[axis + 2], start + delta, end + delta, r[axis]]);
+    }
+    if let (Some(a), Some(b)) = (prev, left) {
+        let target = b[axis + 2] + b[axis] - a[axis + 2];
+        offer(target - start, [a[axis + 2], b[axis], b[axis + 2], target]);
+    }
+    if let (Some(a), Some(b)) = (right, next) {
+        let target = a[axis] - b[axis] + a[axis + 2];
+        offer(target - end, [target, a[axis], a[axis + 2], b[axis]]);
+    }
+    best
 }
 
 #[repr(C)]
@@ -325,7 +400,8 @@ pub struct LayoutGesture {
 
 /// # Safety
 /// The source contains x_count X guides, y_count Y guides, then nearby_count
-/// rectangles. It does not overlap the writable gesture.
+/// rectangles. Optional spacing holds the document frame and two writable
+/// dimension pairs. Neither buffer overlaps the writable gesture or the other.
 #[no_mangle]
 pub unsafe extern "C" fn update_image_layout_gesture(
     gesture: &mut LayoutGesture,
@@ -337,6 +413,7 @@ pub unsafe extern "C" fn update_image_layout_gesture(
     x_count: usize,
     y_count: usize,
     nearby_count: usize,
+    spacing: *mut [Bounds; 3],
 ) {
     gesture.snapped = [f64::NAN; 2];
     if mode == 0 || mode == 3 {
@@ -360,12 +437,25 @@ pub unsafe extern "C" fn update_image_layout_gesture(
             let nearby = unsafe {
                 from_raw_parts(source.add(x_count + y_count).cast::<Bounds>(), nearby_count)
             };
+            let mut spacing = unsafe { spacing.as_mut() };
+            let frame = spacing.as_ref().map_or([0., 0., 1., 1.], |data| data[0]);
             for (i, guides) in [guides.0, guides.1].into_iter().enumerate() {
                 if shift && i != axis {
                     continue;
                 }
-                let [guide, delta] =
-                    snap_layout_axis(bounds, guides, nearby, i, gesture.tolerance[i]);
+                let limit = gesture.tolerance[i];
+                let [guide, delta] = snap_layout_axis(bounds, guides, nearby, i, limit, frame);
+                if let Some(data) = spacing.as_mut() {
+                    if let Some((shift, gaps)) = equal_spacing(bounds, nearby, i, limit) {
+                        // Edges and explicit guides win a tie; also mark exact equal gaps.
+                        if shift.abs() + 1e-12 < delta.abs() || (shift - delta).abs() < 1e-12 {
+                            data[1 + i] = gaps;
+                            gesture.offset[i] += shift;
+                            gesture.snapped[i] = center(bounds, i) + shift;
+                            continue;
+                        }
+                    }
+                }
                 if !guide.is_nan() {
                     gesture.snapped[i] = guide;
                     gesture.offset[i] += delta;

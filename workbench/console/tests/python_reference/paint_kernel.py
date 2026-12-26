@@ -1470,7 +1470,7 @@ def material_stack_kernel():
 
     solve.argtypes = [c_char_p,c_size_t,POINTER(Layer),c_size_t,c_void_p,c_size_t]
     solve.restype = c_bool
-    fields = ('id','kind','parentId','visible','opacity','maskEnabled','maskEffects','channels','channelOpacity')
+    fields = ('id','kind','parentId','visible','opacity','maskEnabled','maskEffects','channels','channelOpacity','blend','channelBlend')
     actions = ('skip','draw','anchor','inspect','group','inspectGroup')
 
     def plan(layers,inspect=None,isolated=None):

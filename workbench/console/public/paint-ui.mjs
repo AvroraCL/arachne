@@ -359,7 +359,7 @@ function focusMaterial(name,layerId,target,slot){
 }
 async function api(url,data,signal){
   data=targetMaterialEdit(url,data,doc);
-  const write=data!==undefined&&!data?.preview&&!data?.history&&url.match(/^\/api\/projects\/([^/]+)\/paint\/(?:commands|model|mesh-edit|undo|redo|assets|text|photo-poster|library-import|image-layer-bake|mesh-bake|mesh-mask)$/);
+  const write=data!==undefined&&!data?.preview&&!data?.history&&url.match(/^\/api\/projects\/([^/]+)\/paint\/(?:commands|model|mesh-edit|undo|redo|assets|image-layered|text|photo-poster|library-import|image-layer-bake|mesh-bake|mesh-mask)$/);
   const id=write?.[1];
   if(id&&savingImageStroke&&!data.strokeRequestId)throw Error('正在保存笔触，请稍后再试');
   if(id){projectWrites.set(id,(projectWrites.get(id)||0)+1);syncSlowWriteIndicator();}
@@ -369,12 +369,15 @@ async function api(url,data,signal){
       op==='animationPatch'&&doc?.paint.animation?'animation':null;
     const keep=receipt&&id&&id===doc?.id&&url.endsWith('/paint/commands')&&data.revision===doc.revision?projectDocument(doc):null;
     let response;
-    if(url.endsWith('/paint/assets')&&data?.data instanceof Blob){
-      const {data:png,...options}=data;
-      if(png.size>24*1024*1024)throw Error('PNG 不能超过 24 MiB');
+    const layered=url.endsWith('/paint/image-layered');
+    if((layered||url.endsWith('/paint/assets'))&&data?.data instanceof Blob){
+      const {data:body,...options}=data;
+      if(layered&&body.size>512*1024*1024)throw Error('分层图像不能超过 512 MiB');
+      if(!layered&&body.size>24*1024*1024)throw Error('PNG 不能超过 24 MiB');
       response=await fetch(url+'?options='+encodeURIComponent(JSON.stringify(options)),{
-        method:'POST',headers:{'Content-Type':'image/png'},body:png,signal
+        method:'POST',headers:{'Content-Type':layered?'application/octet-stream':'image/png'},body,signal
       });
+      if(layered&&response.status===204)throw Object.assign(Error('工程已变化，请重新打开分层文件'),{status:409});
     }else{
       response=await fetch(keep?url+'?receipt='+receipt:url,data===undefined?{signal}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal,
         ...(data?.strokeRequestId?{signal:AbortSignal.timeout(15000)}:{})});
@@ -647,7 +650,11 @@ const surfaceTools=createSurfaceTools({viewport,host:$('viewport'),uvHost:$('uv-
 libraryUI=createPaintLibrary({host:$('paint-library'),read:()=>doc,fillDestination,uploadMaps:importProjectMaps,
   saveMap:(ops,origin)=>areaSystem.project.commands(ops,origin),
   selectedImage:()=>selectedAsset,
-  onImportedImage:id=>{selectedAsset=id;renderAssets();renderAssetRoles();},
+  onImportedImage:id=>{
+    selectedAsset=id;
+    if(!filteredAssets([doc.paint.assets[id]]).length)$('asset-search').value='';
+    renderAssets();renderAssetRoles();libraryUI.sync();
+  },
   prepareSmartApply,
   importResource:async(item,libraryRevision,placement)=>{
     const origin={id:doc.id,revision:doc.revision};
@@ -1084,6 +1091,7 @@ async function runNow(action,errorOutput=null,{backgroundStroke=false,lightweigh
     }else{
       await refresh();
     }
+    uiFlow?.onCommandSuccess();
     return true;
   }
   catch(error){

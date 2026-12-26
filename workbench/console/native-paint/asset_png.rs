@@ -7,10 +7,17 @@ use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
-pub const ASSET_LIMIT: u64 = 64 * 1024 * 1024;
+// Project members must accommodate a full 8192² RGBA16 frame, PNG chunk
+// framing, deflate overhead and an embedded profile. Network uploads and
+// multi-image imports have separate (smaller) admission budgets.
+pub const ASSET_LIMIT: u64 = 8192 * 8192 * 8 + 16 * 1024 * 1024;
+pub(crate) fn png_budget(width: u32, height: u32) -> u64 {
+    let raw = u64::from(width.min(8192)) * u64::from(height.min(8192)) * 8;
+    (raw + 16 * 1024 * 1024).max(64 * 1024 * 1024)
+}
 pub const PNG_UPLOAD_LIMIT: u64 = crate::icc_upload::UPLOAD_LIMIT as u64;
 const PNG_UPLOAD_ERROR: &str = "素材须为完整的 PNG，且不超过 24 MiB 和 8192 像素宽高";
-pub const INVALID_ASSET_PNG: &str = "素材须为完整的 PNG，且不超过 64 MiB 和 8192 像素宽高";
+pub const INVALID_ASSET_PNG: &str = "素材须为完整的 PNG，且不超过 8192 像素宽高及对应的 PNG 容量";
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn require(condition: bool, message: &'static str) -> Result<()> {
@@ -59,6 +66,7 @@ pub fn asset_png_dimensions(
                 (1..=8192).contains(&width) && (1..=8192).contains(&height),
                 INVALID_ASSET_PNG,
             )?;
+            require(size <= png_budget(width, height), INVALID_ASSET_PNG)?;
             dimensions = Some((width, height));
             crc.update(&info);
         } else {

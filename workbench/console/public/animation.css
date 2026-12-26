@@ -165,3 +165,6 @@ dialog.motion-export{color:var(--chrome-text,#e2e2e2);background:var(--chrome-di
 .motion-neural-list label:hover{background:var(--chrome-hover,#454545)}
 .motion-neural-list label span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .motion-neural-list input[type=checkbox]{width:14px;height:14px;flex:none}
+.motion-composite{margin:10px 0}
+.motion-composite summary{cursor:pointer;padding:4px 0}
+.motion-composite .chain-fields{grid-template-columns:repeat(2,minmax(0,1fr))}

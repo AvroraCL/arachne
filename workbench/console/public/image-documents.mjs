@@ -1,4 +1,4 @@
-import {imageColorSpaces,checkedProjectColorSpace,imageLabelForRust} from './image-color-spaces.mjs';
+import {imageColorSpaces,checkedProjectColorSpace,imageCompositionSpace,imageLabelForRust} from './image-color-spaces.mjs';
 export {imageColorSpaces};
 import {isBrushImage} from './paint-library.mjs';
 // Independent RGBA image documents. Material layers reference their composite by ID.
@@ -7,19 +7,19 @@ import {imageSelectionFields as uvShapeFields,uvShapePayload} from './uv-selecti
 import {layerLockOwner} from './paint-layer-tree.mjs';
 import {arrangeImageLayer,duplicateImageLayer,groupImageLayers,
   imageStackBase,planImageLayerInsertion,previewImageLayers,removeImageLayer,setImageLayerClipping,ungroupImageLayer} from './image-layer-tree.mjs';
-import {drawingLayerPlan,duplicateImageLayerBatch,planImageLayerDelete,planImageLayerMove} from './image-layer-batch.mjs';
+import {drawingLayerPlan,duplicateImageLayerBatch,planImageLayerDelete,planImageLayerMove,imageLayerLimit,imageBatchSelection,drawingDescendantIds} from './image-layer-batch.mjs';
 import {isStrokeBlock,strokeStorageEntry} from './stroke-blocks.mjs';
 import {identityImageSpace} from './image-warp.mjs';
 import {drawingPanelPlan,drawingDocumentLimit,drawingLayerDefaults,editDrawingLayer,editDrawingMask,editDrawingStroke,editImageDocument,planSmartMaterial,validateDrawingDocuments,validateDrawingStrokes,validSelectionOutline} from './uv-selection-geometry.mjs';
 const record=o=>o&&typeof o==='object'&&!Array.isArray(o),id=s=>typeof s==='string'&&/^[\w-]{1,100}$/.test(s);
 const exact=(o,keys)=>record(o)&&Object.keys(o).every(k=>keys.includes(k));
-export const imageLayerAssets=layer=>[layer.asset,layer.raster,...(layer.cloneSources??[]),...(layer.selectionSources??[]),...(layer.brushSources??[])].filter(Boolean);
+export const imageLayerAssets=layer=>[layer.asset,layer.raster,layer.maskRaster?.asset,...(layer.cloneSources??[]),...(layer.selectionSources??[]),...(layer.brushSources??[])].filter(Boolean);
 const pair=(values,check)=>Array.isArray(values)&&values.length===2&&values.every(check);
 export const fullBlendRange=Object.freeze([0,0,255,255]);
 export const maskTransformIdentity=identityImageSpace;
 export const imageLayerDefaults=drawingLayerDefaults();
 export const imageDocumentLimit=drawingDocumentLimit();
-export const hasImageLayerMask=layer=>!!layer&&(layer.maskEnabled||Array.isArray(layer.maskStrokes)||!!layer.maskGradient);
+export const hasImageLayerMask=layer=>!!layer&&(layer.maskEnabled||Array.isArray(layer.maskStrokes)||!!layer.maskGradient||!!layer.maskRaster);
 export const imageClippingBase=imageStackBase;
 export {imageLayersBeforeAdjustment} from './image-layer-tree.mjs';
 export function visibleImageLayers(layers){
@@ -49,6 +49,7 @@ function editLayerMask(layers,layer,command){
     }
   }else if(action==='invertMask'){
     request.base=layer.maskBase;
+    if(layer.maskRaster)request.rasterInverted=!!layer.maskRaster.inverted;
     request.colors=layer.maskGradient?.colors;
     request.inks=layer.maskStrokes?.map(stroke=>isStrokeBlock(stroke)?!!stroke.inverted:stroke.value);
   }else if(action==='transformMask'){
@@ -63,6 +64,7 @@ function editLayerMask(layers,layer,command){
   if(plan.source)applyMaskFields(source,plan.source);
   if(plan.createStroke)
     layer.maskStrokes=[{rect:command.rect,...uvShapePayload(command),...plan.createStroke}];
+  if(plan.raster)applyMaskFields(layer.maskRaster,plan.raster);
   if(plan.gradient)applyMaskFields(layer.maskGradient,plan.gradient);
   for(const [index,edit] of (plan.strokes??[]).entries())applyMaskFields(layer.maskStrokes[index],edit);
 }
@@ -104,6 +106,42 @@ export function materialImageSources(documents,layers){
 const documentFields=({name,width,height,colorSpace,frame,bitDepth})=>({name,width,height,colorSpace,frame,bitDepth});
 const documentNames=documents=>Object.entries(documents).map(([key,doc])=>[key,doc.name]);
 
+// Keep assets and embedded sources shared. Only copy editable layer payloads
+// after Rust has checked the tree, remapped parent IDs and preserved clipping.
+function transferImage(documents,source,o){
+  const placing=o.action==='placeDocument';
+  if(!exact(o,['op','action','documentId','target',...(placing?['newLayerId']:['layerIds','copyIds'])])||
+     !id(o.target)||o.target===o.documentId||!Object.hasOwn(documents,o.target))throw Error('请选择另一张画板');
+  const target=documents[o.target],from=imageCompositionSpace(source),to=imageCompositionSpace(target);
+  if((from==='linear')!==(to==='linear'))throw Error('数据贴图与彩色画板之间无法直接复制或关联');
+  let copies;
+  if(placing){
+    copies=[editImageDocument({action:o.action,document:documentFields(source),documentId:o.documentId,
+      target:documentFields(target),newLayerId:o.newLayerId})];
+  }else{
+    if(from!==to)throw Error('合成色彩空间不同，请改用关联画板以保留原稿色彩');
+    const {layers}=source,{roots,affected}=imageBatchSelection(layers,o.layerIds);
+    if(affected.length+target.layers.length>imageLayerLimit)throw Error('目标画板图层数量已达上限');
+    const descendantIds=drawingDescendantIds([...layers,...target.layers],o.copyIds,affected.length-roots.length);
+    const plan=drawingLayerPlan('transfer',layers,o.layerIds,{copyIds:o.copyIds,descendantIds});
+    copies=plan.map(({source,id,parentId})=>{
+      const copy=structuredClone(layers[source]);
+      copy.id=id;
+      if(parentId===null)delete copy.parentId;else copy.parentId=parentId;
+      return copy;
+    });
+  }
+  const occupied=new Set(target.layers.map(l=>l.id));
+  if(copies.some(l=>occupied.has(l.id)))throw Error('目标画板已存在同编号图层');
+  const layers=[...target.layers,...copies];
+  if(layers.length>imageLayerLimit)throw Error('目标画板图层数量已达上限');
+  if(copies.some(l=>l.embedded)){
+    const next={...documents,[o.target]:{...target,layers}};
+    embeddedDependencies(next,Object.values(next).flatMap(image=>image.layers));
+  }
+  target.layers=layers;
+}
+
 function embedLayer(paint,documents,doc,layer,o){
   const {id,kind,name,visible,opacity,blend,parentId,clipped,blendIf}=layer;
   const plan=editImageDocument({
@@ -130,7 +168,7 @@ function validateDrawingMetadata(paint,documents){
     if(!record(layer))return layer;
     // Stroke samples and blocks use dedicated validation without a JSON copy.
     const {strokes,maskStrokes,...head}=layer;
-    remember(head.asset);remember(head.raster);
+    remember(head.asset);remember(head.raster);remember(head.maskRaster?.asset);
     for(const keys of [head.cloneSources,head.selectionSources,head.brushSources]){
       if(Array.isArray(keys))for(const key of keys)remember(key);
     }
@@ -235,11 +273,11 @@ function createImageLayer(doc,{action,patch,layerId,kind}){
 }
 
 function updateImageLayer(doc,layer,patch,assets){
-  const {kind,asset,embedded,x,y,scale,stretch,rotation,shape,warp,maskEnabled,maskLinked,maskTransform,maskGradient,
+  const {kind,asset,embedded,x,y,scale,stretch,rotation,shape,warp,maskEnabled,maskLinked,maskTransform,maskGradient,maskRaster,
     maskStrokes,maskWarpSteps}=layer;
   const source=embedded??assets[patch&&Object.hasOwn(patch,'asset')?patch.asset:asset];
   const plan=editDrawingLayer({action:'updateLayer',patch,...strokeCanvas(doc),
-    previous:{kind,asset,x,y,scale,stretch,rotation,shape,warp,maskEnabled,maskLinked,maskTransform,maskGradient,
+    previous:{kind,asset,x,y,scale,stretch,rotation,shape,warp,maskEnabled,maskLinked,maskTransform,maskGradient,maskRaster,
       hasMaskStrokes:Array.isArray(maskStrokes),maskStrokeCount:maskStrokes?.length,maskWarpCount:maskWarpSteps?.length},
     asset:source&&{width:source.width,height:source.height}});
   Object.assign(layer,plan.patch);
@@ -285,12 +323,26 @@ function movedPixels(doc,id,tr){
     else delete row.shift;
   }
 }
+function compPlan(doc,command,options,views=doc.layerComps??[]){
+  const layers=doc.layers.map(({id,kind,visible,x,y,maskTransform,gradientTransform,opacity,blend,styles,blendIf})=>
+    ({id,kind,visible,x,y,maskTransform,gradientTransform,opacity,blend,styles,blendIf}));
+  return drawingPanelPlan({action:'comps',command,options,views,layers});
+}
+// Compare only the channels tracked by the saved view. Ask the same Rust
+// planner used to apply it, without creating a draft, writing history or
+// reading any stroke payloads.
+export function drawingCompStatus(doc,name){
+  const view=doc?.layerComps?.find(v=>v.name===name);
+  if(!view)return '';
+  const kinds=new Map(doc.layers.map(l=>[l.id,l.kind]));
+  if(view.layers.some(l=>kinds.get(l.id)!==l.kind))return '图层缺失';
+  if(compPlan(doc,'applyComp',{name},[view]).edits.length)return '已修改';
+  return view.layers.length!==doc.layers.length?'含新图层':'';
+}
 function editComp(doc,o){
   if(!exact(o,['op','action','documentId','patch'])||
      !exact(o.patch,['name','visibility','position','appearance']))throw Error('图层复合命令无效');
-  const layers=doc.layers.map(({id,kind,visible,x,y,maskTransform,gradientTransform,opacity,blend,styles,blendIf})=>
-    ({id,kind,visible,x,y,maskTransform,gradientTransform,opacity,blend,styles,blendIf}));
-  const plan=drawingPanelPlan({action:'comps',command:o.action,options:o.patch,views:doc.layerComps??[],layers});
+  const plan=compPlan(doc,o.action,o.patch);
   if(plan.views){
     if(plan.views.length)doc.layerComps=plan.views;else delete doc.layerComps;
     return;
@@ -327,6 +379,7 @@ export function imageDocumentOperation(paint,o){
     paint.imageDocuments={...documents,[documentId]:created};return;
   }
   if(!doc)throw Error('图像文档不存在');
+  if(action==='copyToDocument'||action==='placeDocument')return transferImage(documents,doc,o);
   if(['saveComp','updateComp','applyComp','removeComp'].includes(action))return editComp(doc,o);
   if(['resizeCanvas','cropCanvas','resizeImage','update'].includes(action)){
     Object.assign(doc,editImageDocument(request()));return;

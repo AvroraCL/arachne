@@ -1620,7 +1620,12 @@ export function imageLayoutGesture(base,kind,start,pointer,shift,snap){
   const x=snap?.guides?.x??[],y=snap?.guides?.y??[],nearby=snap?.nearby??[];
   // The fixed header matches LayoutGesture, followed by the two guide lists and rectangles.
   const header=19,guideLength=x.length+y.length;
-  const data=coordinates(header+guideLength+4*nearby.length);
+  // Keep the original ABI header and source list. A separate block holds
+  // the actual document clip plus two optional pairs of spacing segments.
+  const spacing=header+guideLength+4*nearby.length;
+  const data=coordinates(spacing+12);
+  data.set(snap?.frame??[0,0,1,1],spacing);
+  data.fill(NaN,spacing+4);
   const [sx,sy]=layoutAxes(base.scale);
   data.set([...base.offset,sx,base.angle,...base.pivot,...start,...pointer]);
   data[18]=sy;
@@ -1632,8 +1637,9 @@ export function imageLayoutGesture(base,kind,start,pointer,shift,snap){
     for(let i=0;i<nearby.length;i++)data.set(nearby[i],header+guideLength+4*i);
   }
   kernel.update_image_layout_gesture(coordinatePointer,layoutGestureMode[kind],shift,!resizing&&!!snap,resizing&&!!snap.center,
-    coordinatePointer+header*8,x.length,y.length,nearby.length);
-  return {transform:{...base,offset:[data[0],data[1]],scale:layoutScale(data[2],data[18]),angle:data[3]},
+    coordinatePointer+header*8,x.length,y.length,nearby.length,coordinatePointer+spacing*8);
+  const distances=[spacing+4,spacing+8].map(i=>Number.isFinite(data[i])?Array.from(data.subarray(i,i+4)):null);
+  return {...(distances.some(Boolean)?{distances}:{}),transform:{...base,offset:[data[0],data[1]],scale:layoutScale(data[2],data[18]),angle:data[3]},
     snapped:[data[16],data[17]].map(value=>Number.isNaN(value)?null:value)};
 }
 
@@ -1777,6 +1783,7 @@ function projectJSON(entry,request,contents,tail){
   return projectReply(entry,request,readProjectJSON,contents,tail);
 }
 
+export const planDrawingVector=request=>projectJSON('plan_drawing_vector',request);
 export const uvMeshTopology=mesh=>projectJSON('uv_mesh_topology',mesh);
 export const uvSelectionLink=request=>projectJSON('uv_selection_link',request);
 export const layoutMarking=request=>projectJSON('layout_marking',request);
@@ -2836,6 +2843,11 @@ export function transformUVSelection(shape,transform){
   return editSelection({operation:'transform',shape,transform});
 }
 
+export function nextAvcLevel(width,height,fps,after){
+  requireKernel();
+  return kernel.next_avc_level(width,height,fps,after);
+}
+
 export function mp4Header(spec){
   requireKernel();
   return withKernelBytes(encoder.encode(JSON.stringify(spec)),(p,len)=>kernelReply(kernel.animation_mp4(p,len),bytes=>{
@@ -3387,4 +3399,43 @@ export function viewportCadence(intervals,hz=0){
   if(!kernel.viewport_cadence(scratch.byteOffset,intervals.length,hz))throw Error('无效的视口采样间隔');
   const [fps,mean,p50,p95,p99,max,late,zero]=scratch.subarray(intervals.length);
   return {samples:intervals.length,fps,mean,p50,p95,p99,max,late:late<0?null:late,zero};
+}
+
+export function compositeAnimation(rgba,width,height,nodes){
+  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||
+    width>8192||height>8192||rgba.byteLength!==width*height*4||!Array.isArray(nodes)||nodes.length>128)
+    throw Error('动画合成参数无效');
+  if(!nodes.length)return;
+  const json=new TextEncoder().encode(JSON.stringify(nodes));
+  const data=coordinates(Math.ceil((rgba.byteLength+json.length)/8)),ptr=data.byteOffset;
+  const bytes=new Uint8Array(data.buffer,ptr,rgba.byteLength+json.length);
+  bytes.set(rgba);bytes.set(json,rgba.byteLength);
+  if(!kernel.animation_composite(ptr,width,height,json.length))throw Error('动画合成节点参数无效');
+  rgba.set(new Uint8Array(kernel.memory.buffer,ptr,rgba.byteLength));
+}
+
+export function createMatteFrame(width,height){
+  requireKernel();
+  const handle=kernel.matte_create(width,height);
+  if(!handle)throw Error('遮罩帧尺寸超出范围');
+  let closed=false;
+  return {
+    sample(pixels,weight){
+      if(closed||!(pixels instanceof Float32Array)||pixels.length!==width*height*4||
+        !Number.isFinite(weight)||weight<0||weight>1)throw Error('遮罩采样无效');
+      const a=coordinates(pixels.length/2);
+      new Float32Array(a.buffer,a.byteOffset,pixels.length).set(pixels);
+      return kernel.matte_sample(handle,a.byteOffset,weight);
+    },
+    encode(labels){
+      if(closed)throw Error('遮罩帧已关闭');
+      const json=new TextEncoder().encode(JSON.stringify(labels));
+      const a=coordinates(Math.ceil(json.length/8));
+      new Uint8Array(a.buffer,a.byteOffset,json.length).set(json);
+      const length=kernel.matte_encode(handle,a.byteOffset,json.length);
+      if(!length)throw Error('遮罩名称或索引无效');
+      return new Blob([new Uint8Array(kernel.memory.buffer,kernel.matte_bytes(handle),length)],{type:'image/x-exr'});
+    },
+    dispose(){if(!closed)kernel.matte_free(handle);closed=true;}
+  };
 }

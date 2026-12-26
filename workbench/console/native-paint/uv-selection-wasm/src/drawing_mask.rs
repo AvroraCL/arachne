@@ -10,6 +10,7 @@ use std::collections::HashSet;
 pub(super) const MASK_FIELDS: &[&str] = &[
     "maskStrokes",
     "maskGradient",
+    "maskRaster",
     "maskDensity",
     "maskFeather",
     "maskLinked",
@@ -54,6 +55,7 @@ struct Request {
     reveal: Value,
     selection_fields: Vec<String>,
     base: Option<f64>,
+    raster_inverted: Option<bool>,
     colors: Option<Vec<String>>,
     inks: Vec<Ink>,
     unlinked: bool,
@@ -88,7 +90,8 @@ pub(super) fn apply_layer_geometry(
         layer["maskLinked"] != false && matches!(layer["kind"].as_str(), Some("image" | "shape"));
     let has_mask = layer["maskEnabled"] == true
         || previous["hasMaskStrokes"] == true
-        || layer["maskGradient"].is_object();
+        || layer["maskGradient"].is_object()
+        || layer["maskRaster"].is_object();
     let mut space = vector(&layer["maskTransform"]);
     if linked && has_mask {
         if let (Some(before), Some(after)) = (layer_pose(previous), layer_pose(layer)) {
@@ -100,8 +103,10 @@ pub(super) fn apply_layer_geometry(
         }
     }
     let has_strokes = previous["maskStrokeCount"].as_u64().unwrap_or(0) != 0;
-    let capture_warp =
-        patch.contains_key("warp") && (has_strokes || previous["maskGradient"].is_object());
+    let capture_warp = patch.contains_key("warp")
+        && (has_strokes
+            || previous["maskGradient"].is_object()
+            || previous["maskRaster"].is_object());
     let mut step = None;
     if capture_warp {
         let (from, to) = (&previous["warp"], &layer["warp"]);
@@ -144,6 +149,13 @@ fn invert(request: Request) -> Result<Value, &'static str> {
     let mut plan = json!({"target": {
         "patch": {"maskBase": 1.0 - request.base.ok_or(INVALID)?}
     }});
+    if let Some(inverted) = request.raster_inverted {
+        plan["raster"] = if inverted {
+            json!({"clear": ["inverted"]})
+        } else {
+            json!({"patch": {"inverted": true}})
+        };
+    }
     if let Some(colors) = request.colors {
         let reversed = colors
             .iter()

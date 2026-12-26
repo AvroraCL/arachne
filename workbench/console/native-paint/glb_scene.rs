@@ -66,18 +66,26 @@ struct Document {
     #[serde(default)]
     materials: Vec<IgnoredAny>,
     #[serde(default)]
-    skins: Vec<IgnoredAny>,
+    skins: Vec<Skin>,
     #[serde(default, rename = "extensionsRequired")]
     required_extensions: Vec<String>,
 }
 
 #[derive(Deserialize)]
-struct Root {
-    nodes: Vec<usize>,
+pub(crate) struct Root {
+    pub(crate) nodes: Vec<usize>,
+}
+
+#[derive(Deserialize)]
+struct Skin {
+    joints: Vec<usize>,
+    #[serde(rename = "inverseBindMatrices")]
+    inverse: Option<usize>,
 }
 
 #[derive(Deserialize)]
 pub(crate) struct Node {
+    skin: Option<usize>,
     pub(crate) mesh: Option<usize>,
     matrix: Option<[f64; 16]>,
     pub(crate) rotation: Option<[f64; 4]>,
@@ -108,7 +116,7 @@ struct Primitive {
     mode: Option<u32>,
     indices: Option<usize>,
     #[serde(default)]
-    targets: Vec<IgnoredAny>,
+    targets: Vec<std::collections::BTreeMap<String, usize>>,
     #[serde(default)]
     extensions: Extensions,
     #[serde(default, deserialize_with = "material_entry")]
@@ -123,6 +131,10 @@ fn material_entry<'de, D: Deserializer<'de>>(source: D) -> Result<Option<Option<
 
 #[derive(Deserialize)]
 struct Attributes {
+    #[serde(rename = "JOINTS_0")]
+    joints: Option<usize>,
+    #[serde(rename = "WEIGHTS_0")]
+    weights: Option<usize>,
     #[serde(rename = "POSITION")]
     position: usize,
     #[serde(rename = "TEXCOORD_0")]
@@ -133,6 +145,8 @@ struct Attributes {
 
 #[derive(Deserialize)]
 struct Accessor {
+    #[serde(rename = "type")]
+    shape: Option<String>,
     #[serde(rename = "componentType")]
     component: u32,
     count: u64,
@@ -207,8 +221,19 @@ impl ScenePlan {
     pub(crate) fn parse(data: &[u8], registration: bool) -> SceneResult<Self> {
         let doc: Document = serde_json::from_slice(data).map_err(|_| INVALID)?;
         let nodes = &doc.nodes;
-        if !doc.skins.is_empty() || nodes.iter().any(|node| node.extensions.gpu_instancing.is_some()) {
-            return Err("请先将骨骼或 GPU 实例转换成静态网格");
+        for skin in &doc.skins {
+            if skin.joints.is_empty() || skin.joints.iter().any(|&id| id >= nodes.len()) {
+                return Err("骨架关节引用无效");
+            }
+            if let Some(id) = skin.inverse {
+                let a = lookup(&doc.accessors, id)?;
+                if a.component != 5126 || a.shape.as_deref() != Some("MAT4") || a.count < skin.joints.len() as u64 {
+                    return Err("骨架绑定矩阵无效");
+                }
+            }
+        }
+        if nodes.iter().any(|node| node.extensions.gpu_instancing.is_some()) {
+            return Err("请先将GPU 实例转换成静态网格");
         }
         if doc.required_extensions.iter().any(|name|
             matches!(name.as_str(), "KHR_draco_mesh_compression" | "EXT_meshopt_compression" | "KHR_texture_basisu"))
@@ -247,11 +272,30 @@ impl ScenePlan {
             plan.nodes.push(NodeBinding { id: key, parent, local: transform(node)? });
             if let Some(mesh) = node.mesh {
                 for (primitive_id, primitive) in lookup(meshes, mesh)?.primitives.iter().enumerate() {
-                    if primitive.mode.unwrap_or(4) != 4 || !primitive.targets.is_empty() || primitive.extensions.draco.is_some() {
-                        return Err("GLB 只支持静态三角网格");
+                    if primitive.mode.unwrap_or(4) != 4 || primitive.extensions.draco.is_some() {
+                        return Err("GLB 只支持未压缩的三角网格");
                     }
                     let attributes = &primitive.attributes;
                     let positions = lookup(accessors, attributes.position)?;
+                    if let Some(id) = node.skin {
+                        lookup(&doc.skins, id)?;
+                        let j = lookup(accessors, attributes.joints.ok_or("缺少关节索引")?)?;
+                        let w = lookup(accessors, attributes.weights.ok_or("缺少关节权重")?)?;
+                        if !matches!(j.component, 5121 | 5123) || !matches!(w.component, 5121 | 5123 | 5126)
+                            || [j, w].iter().any(|a| a.count != positions.count || a.shape.as_deref() != Some("VEC4")) {
+                            return Err("蒙皮属性与网格不匹配");
+                        }
+                    }
+                    for target in &primitive.targets {
+                        if target.is_empty() { return Err("形态键为空"); }
+                        for (name, &id) in target {
+                            let a = lookup(accessors, id)?;
+                            if !matches!(name.as_str(), "POSITION" | "NORMAL" | "TANGENT")
+                                || a.count != positions.count || a.component != 5126 || a.shape.as_deref() != Some("VEC3") {
+                                return Err("形态键与网格不匹配");
+                            }
+                        }
+                    }
                     if positions.component != 5126 {
                         return Err("请将量化顶点位置转换为浮点数后再导入");
                     }
@@ -337,4 +381,31 @@ pub unsafe extern "C" fn arachne_plan_glb_scene_v1(
 #[no_mangle]
 pub unsafe extern "C" fn arachne_release_glb_scene_v1(plan: *mut ScenePlan) {
     drop(unsafe { Box::from_raw(plan) });
+}
+
+#[test]
+fn animated_mesh_requires_matching_skin_and_morph_slots() {
+    let mut doc = serde_json::json!({
+        "scenes":[{"nodes":[0,1]}],"nodes":[{"mesh":0,"skin":0},{}],
+        "skins":[{"joints":[1]}],
+        "meshes":[{"primitives":[{
+            "attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2},
+            "targets":[{"POSITION":3}]
+        }]}],
+        "accessors":[
+            {"componentType":5126,"count":3,"type":"VEC3"},
+            {"componentType":5123,"count":3,"type":"VEC4"},
+            {"componentType":5126,"count":3,"type":"VEC4"},
+            {"componentType":5126,"count":3,"type":"VEC3"}
+        ]
+    });
+    let valid = |d: &serde_json::Value| ScenePlan::parse(&serde_json::to_vec(d).unwrap(), true).is_ok();
+    assert!(valid(&doc));
+    for index in 1..=3 {
+        doc["accessors"][index]["count"] = 2.into();
+        assert!(!valid(&doc));
+        doc["accessors"][index]["count"] = 3.into();
+    }
+    doc["skins"][0]["joints"][0] = 2.into();
+    assert!(!valid(&doc));
 }

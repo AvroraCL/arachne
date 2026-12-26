@@ -21,6 +21,7 @@ pub(crate) struct PathEffects {
     pub end_width: Option<f64>,
     pub stroke_end: Option<[f32; 3]>,
     pub fill_end: Option<[f32; 3]>,
+    pub svg_ramp: Option<Box<[[f32; 3]; 257]>>,
     pub fill_angle: f64,
     pub mirror_x: bool,
     pub mirror_y: bool,
@@ -28,6 +29,37 @@ pub(crate) struct PathEffects {
 
 fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+// SVG defaults to encoded sRGB. Convert a reusable ramp once per path,
+// leaving historical linear-light fills and the inner pixel loop untouched.
+pub(crate) fn svg_ramp(
+    space: &str, start: [u8; 3], end: [u8; 3],
+) -> Result<Box<[[f32; 3]; 257]>, &'static str> {
+    let transfer = crate::transfer::WorkingTransfer::new(space);
+    let srgb = crate::icc::profile_bytes("srgb")?;
+    let profile = crate::icc::profile_bytes(space)?;
+    let original = [start, end].map(|[r, g, b]| [r, g, b, 255]);
+    let mut stops = original;
+    if space != "srgb" {
+        crate::icc_pixels::convert_rgba_in_place(&mut stops, profile, srgb)?;
+    }
+    let [a, b] = stops.map(|[r, g, b, _]| [r, g, b].map(f32::from));
+    if space == "srgb" {
+        return Ok(Box::new(std::array::from_fn(|i| {
+            transfer.decode(mix(a, b, i as f32 / 256.).map(|v| v / 255.))
+        })));
+    }
+    let mut pixels: [[u8; 4]; 257] = std::array::from_fn(|i| {
+        let [r, g, b] = mix(a, b, i as f32 / 256.).map(|v| v.round() as u8);
+        [r, g, b, 255]
+    });
+    crate::icc_pixels::convert_rgba_in_place(&mut pixels, srgb, profile)?;
+    pixels[0] = original[0];
+    pixels[256] = original[1];
+    Ok(Box::new(pixels.map(|[r, g, b, _]| {
+        transfer.decode([r, g, b].map(|v| f32::from(v) / 255.))
+    })))
 }
 
 pub(crate) struct PathPaint {
@@ -59,6 +91,7 @@ impl PathPaint {
         [cx, cy, extent, angle, sx, sy]: [f64; 6],
         style: &ShapeStyle,
         geometry: &PenPath,
+        contours: &[PenPath],
         effects: PathEffects,
     ) -> (Self, [usize; 4]) {
         let [width, height] = style.dimensions;
@@ -69,48 +102,52 @@ impl PathPaint {
         let radius = style.stroke_width * 0.5;
         let max_radius = radius.max(effects.end_width.unwrap_or(0.) * 0.5);
         let pad = max_radius + aa;
-        let mut distance = 0.;
         let (fy,fx) = effects.fill_angle.to_radians().sin_cos();
         let (mut first_ink, mut last_ink) = (f64::INFINITY, f64::NEG_INFINITY);
         let mut rows = vec![Vec::new(); BINS];
         let mut segments = Vec::new();
-        let mut prev: Option<Point> = None;
         let mut lower = [f64::INFINITY; 2];
         let mut upper = [f64::NEG_INFINITY; 2];
-        let anchors: Vec<_> = geometry.anchors.iter().map(|a| a.controls()).collect();
-        crate::pen_geometry::flatten(&anchors, geometry.closed, |[u,v]| {
-            let point = [(u - 0.5) * width, (v - 0.5) * height];
-            for i in 0..2 {
-                lower[i] = lower[i].min(point[i]);
-                upper[i] = upper[i].max(point[i]);
-            }
-            let position = fx*point[0] + fy*point[1];
-            first_ink = first_ink.min(position);
-            last_ink = last_ink.max(position);
-            if let Some(start) = prev {
-                let dx = point[0] - start[0];
-                let dy = point[1] - start[1];
-                let first = bin(start[1].min(point[1]) - pad, height);
-                let last = bin(start[1].max(point[1]) + pad, height);
-                for bucket in &mut rows[first..=last] {
-                    bucket.push(segments.len() as u32);
+        // Share one parity test and fill ramp, but never join separate subpaths.
+        for contour in std::iter::once(geometry).chain(contours) {
+            let mut prev: Option<Point> = None;
+            let mut distance = 0.;
+            let first_segment = segments.len();
+            let anchors: Vec<_> = contour.anchors.iter().map(|a| a.controls()).collect();
+            crate::pen_geometry::flatten(&anchors, contour.closed, |[u,v]| {
+                let point = [(u - 0.5) * width, (v - 0.5) * height];
+                for i in 0..2 {
+                    lower[i] = lower[i].min(point[i]);
+                    upper[i] = upper[i].max(point[i]);
                 }
-                let length = dx.hypot(dy);
-                segments.push(Segment {
-                    distance, length,
-                    start, delta: [dx,dy], end_y: point[1],
-                    inv_length2: 1. / (dx*dx + dy*dy).max(1e-24),
-                    left: start[0].min(point[0]) - pad,
-                    right: start[0].max(point[0]) + pad,
-                });
-                distance += length;
+                let position = fx*point[0] + fy*point[1];
+                first_ink = first_ink.min(position);
+                last_ink = last_ink.max(position);
+                if let Some(start) = prev {
+                    let dx = point[0] - start[0];
+                    let dy = point[1] - start[1];
+                    let first = bin(start[1].min(point[1]) - pad, height);
+                    let last = bin(start[1].max(point[1]) + pad, height);
+                    for bucket in &mut rows[first..=last] {
+                        bucket.push(segments.len() as u32);
+                    }
+                    let length = dx.hypot(dy);
+                    segments.push(Segment {
+                        distance, length,
+                        start, delta: [dx,dy], end_y: point[1],
+                        inv_length2: 1. / (dx*dx + dy*dy).max(1e-24),
+                        left: start[0].min(point[0]) - pad,
+                        right: start[0].max(point[0]) + pad,
+                    });
+                    distance += length;
+                }
+                prev = Some(point);
+            });
+            // The parameter follows the actual flattened arc, not anchor indices.
+            for segment in &mut segments[first_segment..] {
+                segment.distance /= distance.max(1e-12);
+                segment.length /= distance.max(1e-12);
             }
-            prev = Some(point);
-        });
-        // The parameter follows the actual flattened arc, not anchor indices.
-        for segment in &mut segments {
-            segment.distance /= distance.max(1e-12);
-            segment.length /= distance.max(1e-12);
         }
         let range = (last_ink - first_ink).max(1e-12);
         let a = sx.abs() * (lower[0].abs().max(upper[0].abs()) + pad);
@@ -180,7 +217,14 @@ impl PathPaint {
         let mut ink = self.fill.unwrap_or_default();
         if let Some(end) = self.effects.fill_end {
             let [a,b,c] = self.fill_axis;
-            ink = mix(ink, end, (x*a + y*b + c).clamp(0., 1.) as f32);
+            let t = (x*a + y*b + c).clamp(0., 1.) as f32;
+            ink = if let Some(ramp) = &self.effects.svg_ramp {
+                let u = t * 256.;
+                let i = (u as usize).min(255);
+                mix(ramp[i], ramp[i + 1], u - i as f32)
+            } else {
+                mix(ink, end, t)
+            };
         }
         let color = self.effects.stroke_end.map_or(self.stroke, |end| mix(self.stroke, end, t as f32));
         [ink[0]*fill + color[0]*line, ink[1]*fill + color[1]*line,

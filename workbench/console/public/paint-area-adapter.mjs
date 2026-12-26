@@ -4,7 +4,7 @@ import {textureLayout} from './texture-layout.mjs';
 import {reduceMaterial} from './uv-selection-geometry.mjs';
 import {setupWorkbenchStatus} from './workbench-status.mjs';
 import {leaseHeader,leaseLibraryHeader,chromeButton} from './area-chrome.mjs';
-import {compositionKey} from './text-input.mjs';
+import {compositionKey,editingField} from './text-input.mjs';
 import {enhanceSelectMenu} from './paint-select.mjs';
 import {createPaintColors,maskGray} from './paint-colors.mjs';
 import {createProjectState} from './project-state.mjs';
@@ -200,9 +200,11 @@ export function setupPaintAreas(hooks){
       return view?.viewport.sourceMaterial(target)||null;
     },
     saveStateChanged:hooks.saveStateChanged,legacyCameraProject:hooks.legacyCameraProject,renderSettings:hooks.renderSettings,renderResults:hooks.renderResults,
-    openMaterial(layerId){
+    openMaterial(layerId,slot){
       if(layerId==null){switchWorkspace('material');return;}
-      if(areas.switchWorkspace('material'))project.selectLayer(layerId);
+      if(!areas.switchWorkspace('material'))return;
+      if(slot&&slot!==project.document.source.material&&project.selectTextureSet(slot,layerId)===false)return;
+      if(!slot||project.document.source.material===slot)project.selectLayer(layerId);
     },
     renderProperties:hooks.renderProperties,propertyKey:hooks.propertyKey,propertyTarget:hooks.propertyTarget,parking,busy:hooks.busy,foreground:hooks.foreground,setForeground:hooks.setForeground,maskInk:hooks.maskInk,setMaskInk:hooks.setMaskInk,colorKey:hooks.colorKey,colorPair:hooks.colorPair,setColor:hooks.setColor,preferences:hooks.preferences,viewAsset:hooks.viewAsset,
     importPersonal:async(item,libraryRevision,placement,textureSet)=>{const origin=project.origin();if(!origin)throw Error('请先打开工程');const result=await write(()=>hooks.api('/api/projects/'+origin.id+'/paint/library-import',{revision:origin.revision,libraryRevision,id:item.id,placement,textureSet,maskTarget:item.kind==='smartMasks'&&hooks.layerSelection().length===1?hooks.layerId():undefined}));if(project.document?.id!==origin.id)throw Error('资源已导入原工程，请打开原工程查看');project.publish(result.document);return result;},
@@ -293,6 +295,27 @@ export function setupPaintAreas(hooks){
       return result.asset;
     },
     importProjectMaps:hooks.importProjectMaps,
+    async drawRender({id,revision},jobId,target,signal){
+      const result=await write(async()=>{
+        if(project.document?.id!==id||project.document.revision!==revision)throw Error('工程已变化，请重新选择渲染结果');
+        try{return await hooks.api('/api/projects/'+id+'/paint/render-to-image',{revision,jobId,...target},signal);}
+        catch(error){
+          // The request may already have committed. A void return makes
+          // runNow refresh the current revision without opening a stale layer.
+          if(!signal?.aborted)throw error;
+        }
+      });
+      if(result&&project.document?.id===id)openImage(result.documentId,result.layerId);
+    },
+    async openLayeredAsset(file,{id,revision},format){
+      let receipt;
+      await write(async()=>{
+        if(project.document?.id!==id||project.document.revision!==revision)throw Error('工程已变化，请重新打开分层文件');
+        receipt=await hooks.api('/api/projects/'+id+'/paint/image-layered',{revision,name:file.name,format,data:file});
+        return receipt.document;
+      });
+      return receipt;
+    },
     openDocumentAsset:async(file,origin,inputFormat,{openWorkingSpace,sourceSpace,profile})=>{
       const [data,sourceProfile]=await Promise.all([hooks.pngData(file),profile?hooks.pngData(profile):undefined]);
       return write(()=>{
@@ -451,7 +474,7 @@ export function setupPaintAreas(hooks){
     }
   });
   workspace.addEventListener('keydown',event=>{
-    if(event.defaultPrevented||compositionKey(event)||event.target.closest('input,textarea,select,[contenteditable]')||areas.active?.legacy&&areas.active.kind==='image')return;
+    if(event.defaultPrevented||compositionKey(event)||editingField(event)||areas.active?.legacy&&areas.active.kind==='image')return;
     if(project.editorDomain==='image'&&imageEditor()?.handleKey?.(event))return;
     if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='z'){event.preventDefault();event.stopPropagation();void project.travel(event.shiftKey?'redo':'undo').catch(error=>hooks.error(error.message));}
   });

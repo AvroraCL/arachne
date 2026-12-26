@@ -27,9 +27,11 @@ pub(super) const LAYER_FIELDS: &[&str] = &[
     "writeChannel",
     "opacity",
     "blend",
+    "blendSpace",
     "maskEnabled",
     "maskBase",
     "maskGradient",
+    "maskRaster",
     "maskDensity",
     "maskFeather",
     "maskLinked",
@@ -51,6 +53,7 @@ pub(super) const LAYER_FIELDS: &[&str] = &[
     "edgeDecontaminate",
 ];
 const STORED_LAYER_FIELDS: &[&str] = &[
+    "renderLink",
     "id",
     "kind",
     "parentId",
@@ -130,6 +133,23 @@ fn validate_resources(
     assets: &Map<String, Value>,
     pixel: bool,
 ) -> Result<(), &'static str> {
+    if let Some(mask) = head.get("maskRaster") {
+        let valid_rect = vector::<4>(&mask["rect"]).is_some_and(|[x0, y0, x1, y1]| {
+            x0 < x1 && y0 < y1 && [x0, y0, x1, y1].iter().all(|n| n.abs() <= 32.0)
+        });
+        if !exact(mask, &["asset", "rect", "inverted", "channel"])
+            || !valid_rect
+            || mask.get("inverted").is_some_and(|v| !v.is_boolean())
+            || mask
+                .get("channel")
+                .is_some_and(|v| !matches!(v.as_str(), Some("gray" | "alpha")))
+            || !asset_id(&mask["asset"])
+                .and_then(|id| assets.get(id))
+                .is_some_and(dimensions)
+        {
+            return Err("蒙版底图素材或范围无效");
+        }
+    }
     if head.get("brushSources").is_some_and(|list| {
         !assets_pass(list, |id| {
             asset_id(id)
@@ -186,6 +206,30 @@ fn validate_layer<'a>(
     let group = kind == "group";
     let pixel = kind == "pixel";
     let image = kind == "image";
+    if let Some(link) = layer.get("renderLink") {
+        if !image
+            || ["text", "embedded", "writeChannel"]
+                .iter()
+                .any(|key| map.contains_key(*key))
+            || !link.as_object().is_some_and(|obj| obj.keys().all(|k| matches!(k.as_str(), "jobId" | "revision" | "pass" | "pick")))
+            || link.get("pass").is_some_and(|p| !matches!(p.as_str(), Some("normal" | "depth" | "shadow" | "object" | "material")))
+            || link.get("pick").is_some_and(|pick| {
+                link.get("pass").is_some()
+                    || !pick.as_object().is_some_and(|o| o.len() == 2)
+                    || !matches!(pick["kind"].as_str(), Some("object" | "material"))
+                    || !pick["name"].as_str().is_some_and(|name| (1..=1024).contains(&name.len()))
+            })
+            || link["revision"].as_u64().is_none()
+            || !link["jobId"].as_str().is_some_and(|id| {
+                (1..=100).contains(&id.len())
+                    && id
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+            })
+        {
+            return Err("渲染底图关联无效");
+        }
+    }
     let blend = layer["blend"].as_str().ok_or(INVALID_LAYER)?;
     if !ids.insert(id)
         || !matches!(
@@ -203,6 +247,9 @@ fn validate_layer<'a>(
         || !["visible", "locked", "maskEnabled"]
             .iter()
             .all(|key| layer[key].is_boolean())
+        || layer.get("blendSpace").is_some_and(|space| {
+            !matches!(space.as_str(), Some("srgb" | "linear")) || kind == "adjustment"
+        })
         || drawing_blend_mode(blend).is_err()
         || blend == "passThrough" && !group
     {

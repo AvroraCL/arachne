@@ -1,6 +1,8 @@
 // Run with ARACHNE_BROWSER and the built native tools. Uses the bundled
 // model for pass checks, without a user data directory or a saved project.
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import sharp from 'sharp';
 import {spawnSync} from 'node:child_process';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 import fs from 'node:fs/promises';
@@ -34,7 +36,7 @@ function inspect(file,width,height,bits){
   assert.deepEqual([...channels.keys()],['A','B','Depth.Z','G','Material.ID','Normal.X','Normal.Y','Normal.Z','Object.ID','R','Shadow.Y']);
   const start=cursor;cursor+=height*8;
   const masks=new Set(),materials=new Set();
-  let normals=0,shadows=0;
+  let normals=0,shadows=0,sample;
   for(let y=0;y<height;y++){
     assert.equal(Number(file.readBigUInt64LE(start+8*y)),cursor);
     assert.equal(uint(),y);
@@ -51,6 +53,7 @@ function inspect(file,width,height,bits){
       if(planes['Depth.Z'][x]>0){
         const norm=Math.hypot(...['X','Y','Z'].map(k=>planes['Normal.'+k][x]));
         assert.ok(Math.abs(norm-1)<.001);normals++;
+        if(!sample&&object)sample={x,y,object,mat,normal:['X','Y','Z'].map(k=>planes['Normal.'+k][x]),depth:planes['Depth.Z'][x]};
       }
       assert.ok([0,1].includes(planes['Shadow.Y'][x]));
       shadows+=planes['Shadow.Y'][x];
@@ -59,6 +62,7 @@ function inspect(file,width,height,bits){
   assert.equal(cursor,file.length);
   assert.ok(masks.size>1&&materials.size>1&&normals>0&&shadows>0);
   console.log({bits,objects:masks.size,materials:materials.size,normals,shadows});
+  return sample;
 }
 
 await using tmp=await createTestRun('render-layers-');
@@ -70,7 +74,7 @@ for(const bitDepth of [16,32]){
   const settings={width:320,height:240,samples:2,maxBounces:2,transparent:false,fileFormat:'OPEN_EXR',multilayer:true,bitDepth,device:'auto'};
   const result=await renderPathTrace({material:'Porcelain',maps:{},settings,region,visibility:{},defaultVisibility:{}},{'/input/model.glb':model},{});
   const size=region?.output??[320,240];
-  inspect(result.exr,...size,bitDepth);
+  const sample=inspect(result.exr,...size,bitDepth);
   const file=path.join(tmp.path,'input.exr');
   await fs.writeFile(file,result.exr);
   function run(action,nodes=[],second=false,ok=true){
@@ -93,6 +97,39 @@ for(const bitDepth of [16,32]){
     {type:'grade',exposure:-1,saturation:.5},{type:'glow',radius:3,strength:.7,threshold:.5},
     {type:'focus',distance:1,range:.5,radius:4}],true);
   assert.notDeepEqual(png,filtered);
+  const dir=path.join(tmp.path,'extract-'+bitDepth);
+  await fs.mkdir(path.join(dir,'prepared'),{recursive:true});
+  const config=path.join(dir,'passes.json'),source=path.join(dir,'render.exr');
+  await fs.copyFile(file,source);
+  async function extract(sha256,success){
+    await fs.writeFile(config,JSON.stringify({source,sha256,size,bits:bitDepth,passes:['normal','depth'],
+      picks:[{kind:'object',id:sample.object},{kind:'material',name:labels.materials[sample.mat]}]}));
+    const run=spawnSync(paintToolsExecutable(),['prepare-render-passes',config]);
+    assert.equal(run.status===0,success,run.stderr.toString());
+    if(success)return JSON.parse(run.stdout);
+  }
+  const [normal,depth,object,material]=await extract(createHash('sha256').update(result.exr).digest('hex'),true);
+  async function channel({id}){
+    const png=await fs.readFile(path.join(dir,'prepared','paint-'+id+'.png'));
+    assert.equal(png[24],16);
+    assert.equal(png.readUInt32BE(png.indexOf('gAMA')+4),100000);
+    const raw=await sharp(png).toColourspace('rgb16').raw({depth:'ushort'}).toBuffer();
+    const offset=(sample.y*size[0]+sample.x)*6;
+    return [0,2,4].map(i=>raw.readUInt16LE(offset+i));
+  }
+  for(const [mask,expected] of [[object,sample.object],[material,sample.mat]]){
+    assert.equal(mask.selection.id,expected);
+    const png=await fs.readFile(path.join(dir,'prepared','paint-'+mask.id+'.png'));
+    assert.equal(png[24],16);
+    const pixels=await sharp(png).toColourspace('rgb16').raw({depth:'ushort'}).toBuffer();
+    assert.equal(pixels.readUInt16LE((sample.y*size[0]+sample.x)*8+6),65535);
+  }
+  const [near,far]=depth.depthRange;
+  const measured=await channel(normal);
+  for(let i=0;i<3;i++)assert.ok(Math.abs(measured[i]-(sample.normal[i]+1)*32767.5)<2);
+  const z=1+(far-sample.depth)/(far-near)*65534;
+  assert.ok(Math.abs((await channel(depth))[0]-z)<2);
+  await extract('0'.repeat(64),false);
   await fs.truncate(file,100);
   run('crypto',[],false,false);
 }

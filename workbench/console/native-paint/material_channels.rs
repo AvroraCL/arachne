@@ -19,6 +19,13 @@ pub(crate) struct Channel {
     pub default: &'static Value,
 }
 
+impl Channel {
+    // Copied texture presets retain these PNG chunks byte for byte.
+    pub(crate) fn png_tag(&self) -> u8 {
+        if self.srgb { 1 } else { 2 }
+    }
+}
+
 pub(crate) static CHANNELS: LazyLock<[Channel; CHANNEL_COUNT]> = LazyLock::new(|| {
     let mut channels: Vec<_> = crate::material_rules::channel_catalog()
         .iter()

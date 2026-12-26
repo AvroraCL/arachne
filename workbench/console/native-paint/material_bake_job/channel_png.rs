@@ -31,7 +31,7 @@ impl ChannelPng {
     }
 
     pub fn info(&self, width: u32, height: u32) -> png::Info<'static> {
-        document_png_info(width, height, self.format, self.source.srgb.into(), &[])
+        document_png_info(width, height, self.format, self.source.png_tag(), &[])
     }
 
     pub fn append(&self, pixels: &[[u8; LIVE_STRIDE]], out: &mut Vec<u8>) {
@@ -80,6 +80,72 @@ pub fn preview_region_png(
     Ok(png)
 }
 
+// Keep premultiplication in linear floats until the final PNG quantization.
+// A byte-sized intermediate can turn a faint, uniform swatch into a primary color.
+fn resized_color_png(
+    pixels: &[[u8; LIVE_STRIDE]],
+    side: usize,
+    [w, h]: [usize; 2],
+    [left, top, right, bottom]: [u32; 4],
+    map: &ChannelPng,
+) -> Result<Vec<u8>> {
+    use crate::bicubic_resize::{windows, Kernel};
+    use crate::color_pixels::{unit_byte, ColorEncoding, DecodeRgba, LINEAR_BYTES, SRGB_BYTES};
+    let axis = |size| windows(side, size, 0., side as f32, Kernel::Bilinear, |v| v as f32);
+    let xs = axis(w);
+    let ys = axis(h);
+    let xs = &xs[left as usize..right as usize];
+    let decode = DecodeRgba {
+        color: &SRGB_BYTES,
+        alpha: &LINEAR_BYTES,
+    };
+    let encode = ColorEncoding::working("srgb");
+    let offset = map.source.live_start;
+    // A separate alpha export must use exactly the same filter and rounding
+    // as the fourth byte of the color export, including fractional reductions.
+    let alpha_only = map.source.name == "alpha";
+    let stride = map.format.samples();
+    let mut png = Vec::new();
+    encode_scanlines(map.info(right - left, bottom - top), &mut png, |stream| {
+        let mut row = vec![[0.; 4]; xs.len()];
+        let mut output = vec![[0; 4]; xs.len()];
+        let mut bytes = Vec::with_capacity(xs.len() * stride);
+        for y in &ys[top as usize..bottom as usize] {
+            row.fill([0.; 4]);
+            for (sy, wy) in (y.start..).zip(&y.weights) {
+                let source = &pixels[sy * side..];
+                for (acc, x) in row.iter_mut().zip(xs) {
+                    for (p, wx) in source[x.start..].iter().zip(&x.weights) {
+                        let weight = wx * wy;
+                        if alpha_only {
+                            acc[3] += LINEAR_BYTES[p[offset] as usize] * weight;
+                            continue;
+                        }
+                        let a = map.alpha.map_or(255, |i| p[i]);
+                        let rgba =
+                            decode.pixel::<false>([p[offset], p[offset + 1], p[offset + 2], a]);
+                        for i in 0..4 {
+                            acc[i] += rgba[i] * weight;
+                        }
+                    }
+                }
+            }
+            bytes.clear();
+            if alpha_only {
+                bytes.extend(row.iter().map(|p| unit_byte(p[3])));
+            } else {
+                encode.write(&row, &mut output, |dst, rgba| *dst = rgba);
+                for pixel in &output {
+                    bytes.extend_from_slice(&pixel[..stride]);
+                }
+            }
+            stream.write_all(&bytes)?;
+        }
+        Ok(())
+    })?;
+    Ok(png)
+}
+
 /// Keep UV coverage when changing aspect. A crop is expressed in output pixels.
 pub fn preview_sized_png(
     side: u32,
@@ -108,17 +174,10 @@ pub fn preview_sized_png(
     let map = ChannelPng::new(channel).ok_or("未知预览通道")?;
     let offset = map.source.live_start;
     let target = size.map(|v| v as usize);
-    // Reuse the material raster filter (premultiplied alpha for RGBA).
-    // Only one channel is unpacked at a time.
+    if map.source.srgb || channel == "alpha" {
+        return resized_color_png(pixels, n, target, crop, &map);
+    }
     let data = match map.format {
-        ColorType::Rgba => {
-            let alpha = map.alpha.ok_or("预览通道无效")?;
-            let src = pixels
-                .iter()
-                .map(|p| [p[offset], p[offset + 1], p[offset + 2], p[alpha]])
-                .collect();
-            crate::bicubic_resize::bilinear_thumbnail(src, [n; 2], target).into_flattened()
-        }
         ColorType::Rgb => {
             let src = pixels
                 .iter()
@@ -179,6 +238,7 @@ fn preview_channels_skip_status_and_preserve_color_space_and_alpha() {
             .read_info()
             .unwrap();
         assert_eq!(reader.info().srgb.is_some(), srgb, "{channel}");
+        assert_eq!(reader.info().gama_chunk.map(|g| g.into_scaled()), (!srgb).then_some(100_000), "{channel}");
         let mut decoded = vec![0; reader.output_buffer_size().unwrap()];
         let info = reader.next_frame(&mut decoded).unwrap();
         assert_eq!(info.color_type, kind);
@@ -212,4 +272,62 @@ fn crop_uses_only_requested_texels_and_preserves_row_order() {
     for rect in [[0, 1, 0, 2], [0, 0, 1, 257], [4, 2, 1, 3]] {
         assert!(preview_region_png(256, raw, "alpha", rect).is_err());
     }
+}
+
+#[test]
+fn resized_preview_preserves_faint_colors_and_filters_srgb_in_linear_light() {
+    let sample = |pixels: &[[u8; LIVE_STRIDE]], channel| {
+        let png = preview_sized_png(
+            256,
+            pixels.as_flattened(),
+            channel,
+            [128, 256],
+            [60, 100, 61, 101],
+        )
+        .unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .unwrap();
+        reader.next_row().unwrap().unwrap().data().to_vec()
+    };
+    let mut pixels = vec![[0; LIVE_STRIDE]; 256 * 256];
+    for p in &mut pixels {
+        p[..3].copy_from_slice(&[128, 32, 64]);
+        p[13] = 1;
+    }
+    assert_eq!(sample(&pixels, "color"), [128, 32, 64, 1]);
+    for (i, p) in pixels.iter_mut().enumerate() {
+        let v = if i % 2 == 0 { 0 } else { 255 };
+        p[..3].fill(v);
+        p[10..13].fill(v);
+        p[13] = 255;
+    }
+    assert_eq!(sample(&pixels, "color"), [188, 188, 188, 255]);
+    assert_eq!(sample(&pixels, "emission"), [188, 188, 188]);
+    for p in pixels.iter_mut().step_by(2) {
+        p[13] = 0;
+    }
+    assert_eq!(sample(&pixels, "color"), [255, 255, 255, 128]);
+}
+
+#[test]
+fn resized_color_crop_matches_the_full_preview_and_the_standalone_alpha() {
+    let mut pixels = vec![[0; LIVE_STRIDE]; 256 * 256];
+    for (i, p) in pixels.iter_mut().enumerate() {
+        p[..3].copy_from_slice(&[40, 110, 189]);
+        p[13] = ((i % 256 * 23 + i / 256 * 119) % 251) as u8;
+    }
+    let crop = [11, 3, 34, 4];
+    let sample = |channel, rect| {
+        let png = preview_sized_png(256, pixels.as_flattened(), channel, [77, 41], rect).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().unwrap();
+        let mut result = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut result).unwrap();
+        result
+    };
+    let color = sample("color", crop);
+    let full = sample("color", [0, 0, 77, 41]);
+    assert_eq!(color, full[(3 * 77 + 11) * 4..(3 * 77 + 34) * 4]);
+    let alpha: Vec<_> = color.chunks_exact(4).map(|pixel| pixel[3]).collect();
+    assert_eq!(alpha, sample("alpha", crop));
 }

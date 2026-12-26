@@ -8,9 +8,17 @@ export function planPersonalCapture(paint,kind,resourceId){
   const source=kind==='smartMaterials'||kind==='smartMasks'
     ?{layers:paint.layers,materials:paint.materials,imageDocuments:paint.imageDocuments}
     :kind==='materials'||kind==='brushes'?{[kind]:paint[kind]}:{};
-  return planSmartMaterial({operation:'personalCapture',payload:{
+  const plan=planSmartMaterial({operation:'personalCapture',payload:{
     kind,resourceId,paint:source,assetMetadata:assetMetadata(paint.assets)
   }});
+  if(kind==='smartMaterials'&&paint.textFonts){
+    const {preset}=plan,used=new Set();
+    for(const stack of [preset,...Object.values(preset.documents)])
+      for(const layer of stack.layers)if(layer.text?.font)used.add(layer.text.font);
+    const fonts=Object.entries(paint.textFonts).filter(([id])=>used.has(id));
+    if(fonts.length)preset.textFonts=Object.fromEntries(fonts);
+  }
+  return plan;
 }
 
 export function captureSmartMaterial(paint,groupId){

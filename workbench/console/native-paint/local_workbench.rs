@@ -75,14 +75,55 @@ impl Workbench {
     }
 
     #[allow(dead_code)]
-    pub(crate) fn image_png(&self, id: &str, body: &Value) -> Result<Vec<u8>> {
+    pub(crate) fn image_png_to(&self, id: &str, body: &Value, out: &mut impl Write) -> Result<u64> {
+        use std::io::Read;
         let mut res = self.client.post(format!("{}/api/projects/{id}/paint/image-export",self.base))
             .header("Content-Type", "application/json")
             .send(serde_json::to_vec(body)?.as_slice())?;
         if res.status().as_u16() != 200 {
             return Err(format!("PNG 导出失败（{}）{}",res.status(),res.body_mut().read_to_string()?).into());
         }
-        Ok(res.body_mut().with_config().limit(256*1024*1024).read_to_vec()?)
+        let mut reader = res.body_mut().with_config().limit(256*1024*1024).reader();
+        let mut magic = [0; 8];
+        reader.read_exact(&mut magic)?;
+        if &magic != b"\x89PNG\r\n\x1a\n" { return Err("没有收到 PNG 图像".into()); }
+        out.write_all(&magic)?;
+        Ok(8 + std::io::copy(&mut reader, out)?)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn image_layered_to(&self, id: &str, body: &Value, out: &mut impl Write) -> Result<u64> {
+        use std::io::Read;
+        let (mime, signature) = match body["format"].as_str() {
+            Some("psd") => ("image/vnd.adobe.photoshop", b"8BPS\0\x01".as_slice()),
+            Some("ora") => ("image/openraster", b"PK\x03\x04".as_slice()),
+            _ => return Err("分层图像格式无效".into()),
+        };
+        let mut res = self.client.post(format!("{}/api/projects/{id}/paint/image-layered-export", self.base))
+            .header("Content-Type", "application/json")
+            .send(serde_json::to_vec(body)?.as_slice())?;
+        match res.status().as_u16() {
+            200 => {}
+            204 => return Err("工程修订已变化，请重新导出".into()),
+            _ => return Err(format!("分层导出失败（{}）{}", res.status(), res.body_mut().read_to_string()?).into()),
+        }
+        let kind = res.headers().get("Content-Type").and_then(|v| v.to_str().ok());
+        if kind != Some(mime) {
+            return Err("分层文件类型与请求不符".into());
+        }
+        let length = res.body().content_length().ok_or("缺少分层文件长度")?;
+        let mut reader = res.body_mut().as_reader().take(length);
+        let mut magic = [0; 6];
+        let prefix = &mut magic[..signature.len()];
+        reader.read_exact(prefix)?;
+        if prefix != signature {
+            return Err("分层文件头无效".into());
+        }
+        out.write_all(prefix)?;
+        if prefix.len() as u64 + std::io::copy(&mut reader, out)? != length {
+            return Err("分层文件传输不完整".into());
+        }
+        Ok(length)
     }
 
     pub(crate) fn stream_material<T>(
@@ -130,8 +171,17 @@ impl Workbench {
     }
 
     pub(crate) fn upload_png(&self, id: &str, file: File, options: &Value) -> Result<Value> {
-        let mut res = self.client.post(format!("{}/api/projects/{id}/paint/assets", self.base))
-            .header("Content-Type", "image/png")
+        self.upload_paint_file(id, "assets", "image/png", file, options)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn upload_layered(&self, id: &str, file: File, options: &Value) -> Result<Value> {
+        self.upload_paint_file(id, "image-layered", "application/octet-stream", file, options)
+    }
+
+    fn upload_paint_file(&self, id: &str, route: &str, mime: &str, file: File, options: &Value) -> Result<Value> {
+        let mut res = self.client.post(format!("{}/api/projects/{id}/paint/{route}", self.base))
+            .header("Content-Type", mime)
             .header("X-Arachne-Client", env!("CARGO_PKG_NAME"))
             .query("options", serde_json::to_string(options)?)
             .query("receipt", "1")

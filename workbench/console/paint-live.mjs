@@ -20,8 +20,20 @@ if(initialBudget.threads){
   if(!(external>0&&external<=initialBudget.threads))process.env.ARACHNE_BAKE_THREADS=String(initialBudget.threads);
 }
 const disk=textureDisk(managedDirectory(DATA,policy.cache,'preview'),(policy.diskMiB??1024)*1024**2,DATA);
+// Both caches share the user's memory budget. Leave the entire allowance
+// for materials until there is an actual request for a drawing tile.
+let drawingActive=false,drawingLimit=0,drawingBytes=0;
+async function readDrawingCache(limit){
+  const {bytes}=await drawingPreviewQueue.submit({command:'image-cache',tileCacheBytes:limit});
+  drawingBytes=Number(bytes.toString());
+}
 function updateMemoryLimit(){
-  detailCache.setLimit(previewBudget(policy).ramMiB*1024**2);
+  const bytes=previewBudget(policy).ramMiB*1024**2,previous=drawingLimit;
+  drawingLimit=drawingActive?Math.min(32*1024**2,Math.floor(bytes/4)):0;
+  detailCache.setLimit(bytes-drawingLimit);
+  // A busy queue also picks up the new limit at dispatch, before rendering.
+  if(drawingActive&&drawingLimit<previous&&!drawingPreviewQueue.pending)
+    readDrawingCache(drawingLimit).catch(()=>{drawingBytes=0;});
 }
 export function applyPreviewBudget(){
   policy=readMachinePolicy(DATA);
@@ -33,8 +45,21 @@ setInterval(()=>{
   if(policy.budgetMode!=='fixed')updateMemoryLimit();
 },10000).unref();
 export async function textureCacheStats(clear=false){
-  if(clear){detailCache.clear();await disk.clear();}
-  return detailCache.stats();
+  if(clear){
+    if(drawingActive){
+      // Queue the flush before yielding. New window requests may immediately
+      // re-activate the cache and must then reserve their own budget again.
+      drawingActive=false;
+      updateMemoryLimit();
+      await readDrawingCache(0);
+    }
+    detailCache.clear();
+    await disk.clear();
+  }else if(drawingActive&&!drawingPreviewQueue.pending){
+    await readDrawingCache(drawingLimit);
+  }
+  const stats=detailCache.stats();
+  return {...stats,ram:stats.ram+drawingBytes};
 }
 
 function startPreviewWorker(executable,args,handlers){
@@ -131,10 +156,20 @@ export function livePaint(config,options={}){
   }
   const command=route==='tiles'||route==='layout-tiles'?'image-move-tiles':'image-preview';
   const queue=route==='layout'||route==='layout-tiles'?layoutQueue:drawingPreviewQueue;
-  return queue.submit({command,input:config},options).then(previewBytes);
+  if(queue===drawingPreviewQueue&&!drawingActive&&
+    (config.imageWindow||config.imageNativeRegion||config.imageBrushTile)){
+    drawingActive=true;
+    updateMemoryLimit();
+  }
+  return queue.submit({command,input:config,get tileCacheBytes(){
+    return queue===drawingPreviewQueue?drawingLimit:0;
+  }},options).then(previewBytes);
 }
 
 export function stopLivePaint(){
+  drawingActive=false;
+  drawingBytes=0;
+  updateMemoryLimit();
   detailCache.clear();
   stopLivePaintDetails();
   fastQueue.stop();

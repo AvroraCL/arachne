@@ -190,9 +190,16 @@ struct Texture {
 }
 
 #[derive(Default, Deserialize)]
-struct TextureExtensions {
+pub(crate) struct TextureExtensions {
     #[serde(rename = "EXT_texture_webp")]
     webp: Option<Webp>,
+}
+
+impl TextureExtensions {
+    // The core source is the fallback for readers without WebP support.
+    pub(crate) fn image_source(&self, fallback: Option<usize>) -> Option<usize> {
+        self.webp.as_ref().map(|ext| ext.source).or(fallback)
+    }
 }
 
 #[derive(Deserialize)]
@@ -252,7 +259,9 @@ pub(crate) fn repeat_axes(metadata: &[u8]) -> Result<Vec<[bool; 2]>> {
         let Some(texture) = info["index"].as_u64().and_then(|i| doc.textures.get(i as usize)) else {
             return [false; 2];
         };
-        if info["texCoord"].as_u64().unwrap_or(0) != 0 { return [false; 2]; }
+        let set = info["extensions"]["KHR_texture_transform"]["texCoord"].as_u64()
+            .or_else(|| info["texCoord"].as_u64()).unwrap_or(0);
+        if set != 0 { return [false; 2]; }
         let sampler = match texture["sampler"].as_u64() {
             None => Sampler::default(),
             Some(i) => match doc.samplers.get(i as usize) {
@@ -272,7 +281,7 @@ impl Default for Sampler {
 
 impl Document<'_> {
     fn image(&self, bin: &mut GlbBinary, texture: &Texture) -> Result<Image> {
-        let index = texture.source.or_else(|| texture.extensions.webp.as_ref().map(|ext| ext.source))
+        let index = texture.extensions.image_source(texture.source)
             .ok_or("所选材质含有无法读取的压缩贴图。请导出为 PNG／JPEG，或关闭「保留源贴图」")?;
         let image = self.images.get(index).ok_or(REF_ERROR)?;
         let view = self.buffer_views.get(image.buffer_view).ok_or(REF_ERROR)?;

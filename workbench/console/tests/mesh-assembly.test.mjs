@@ -256,3 +256,53 @@ test('多次细分按四边面双线性插值，预览与确认一致，限制�
   assert.ok([...after.faces.values()].flat().some(c=>c.uv.distanceTo(center)<1e-6));
   for(const count of [0,1.5,65])await assert.rejects(evaluateMesh(bytes,{operation:{...operation,count}}),/切割次数/);
 });
+
+test('按松散部件分离跨材质追踪同一顶点表，保留独立表的重合面',async()=>{
+  function square(extra=false){
+    const doc={asset:{version:'2.0'},accessors:[],bufferViews:[],buffers:[{}],
+      nodes:[{mesh:0}],materials:[{name:'A'},{name:'B'}],meshes:[],scenes:[{nodes:[0]}],scene:0};
+    const out=writer(doc,Buffer.alloc(0));
+    const points=[0,0,0,1,0,0,1,1,0,0,0,0,1,1,0,0,1,0];
+    const positions=()=>out.attribute(points,'VEC3',5126,{arachneVertexGroups:[0,1,2,0,2,5]});
+    const attributes={POSITION:positions(),TEXCOORD_0:out.attribute([0,0,1,0,1,1,0,0,1,1,0,1],'VEC2',5126)};
+    const primitives=[{material:0,attributes,indices:out.attribute([0,1,2],'SCALAR',5125)},
+      {material:1,attributes,indices:out.attribute([3,4,5],'SCALAR',5125)}];
+    if(extra)primitives.push({...primitives[0],attributes:{...attributes,POSITION:positions()}});
+    doc.meshes.push({primitives});
+    return out.finish();
+  }
+  await assert.rejects(edit(square(),'separateLoose'),/已连成一体/);
+  const byMaterial=unpack((await edit(square(),'separateMaterial')).bytes);
+  assert.equal(byMaterial.doc.nodes.length,2);
+  const separated=unpack((await edit(square(true),'separateLoose')).bytes);
+  assert.equal(separated.doc.nodes.length,2);
+  const materials=i=>separated.doc.meshes[separated.doc.nodes[i].mesh].primitives.map(p=>p.material);
+  assert.deepEqual(materials(0),[0,1]);
+  assert.deepEqual(materials(1),[0]);
+});
+
+test('应用变换和合并后的松散分离保留同物体跨材质连接，不连接共享网格的不同实例',async()=>{
+  const doc={asset:{version:'2.0'},accessors:[],bufferViews:[],buffers:[{}],
+    nodes:[{mesh:0,scale:[-1,2,1]},{mesh:0,translation:[3,0,0]}],
+    materials:[{name:'A'},{name:'B'}],meshes:[],scenes:[{nodes:[0,1]}],scene:0};
+  const out=writer(doc,Buffer.alloc(0));
+  const attributes={POSITION:out.attribute([0,0,0,1,0,0,1,1,0,0,1,0],'VEC3',5126),
+    TEXCOORD_0:out.attribute([0,0,1,0,1,1,0,1],'VEC2',5126)};
+  doc.meshes.push({primitives:[[0,1,2],[0,2,3]].map((indices,material)=>({
+    attributes,material,indices:out.attribute(indices,'SCALAR',5125)}))});
+  const bytes=out.finish(),original=unpack(bytes);
+  const baked=await edit(bytes,'applyTransform',{mode:'all',nodes:[0,1]});
+  await assert.rejects(edit(baked.bytes,'separateLoose'),/已连成一体/);
+  const centered=await edit(bytes,'setOrigin',{mode:'bounds'});
+  await assert.rejects(edit(centered.bytes,'separateLoose'),/已连成一体/);
+  for(const source of [bytes,baked.bytes]){
+    const joined=await edit(source,'joinObjects',{nodes:[0,1]});
+    const separate=await edit(joined.bytes,'separateLoose');
+    assert.deepEqual(separate.selection.nodes,[2]);
+    const result=unpack(separate.bytes);
+    for(const [from,to] of [[0,0],[1,2]])for(const slot of [0,1]){
+      assert.equal(loadPart(result,to,slot).material,slot);
+      assert.deepEqual(worldCorners(result,to,slot),worldCorners(original,from,slot));
+    }
+  }
+});

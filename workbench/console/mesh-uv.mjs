@@ -66,24 +66,48 @@ export function analyzeUVLayout(file,name,set=0,size){
 }
 
 export function planUVEdit(file,{material,changes,udim,keepPaint,set=0}){
-  // Paint transfer still uses a single 0–1 atlas.
-  const tiled=udim===true&&keepPaint!==true;
+  // Only the primary UV set participates in single-tile paint transfer.
+  const transfer=set===0&&keepPaint===true,tiled=udim===true&&!transfer;
   const targets=new Map(parts(file,material).map(item=>[item.node+':'+item.primitive,item.part]));
   if(!Array.isArray(changes)||!changes.length)throw Error('请选择要调整的 UV');
-  return changes.map(({node,primitive,points})=>{
+  return changes.map(({node,primitive,points,islands:scope})=>{
     const key=node+':'+primitive,part=targets.get(key);
     if(!Number.isSafeInteger(node)||!Number.isSafeInteger(primitive)||!part||!targets.delete(key))throw Error('UV 目标已变化');
-    const {rows,vertices,corners,uv}=topology(file,part,set),edits=new Map();
+    const {rows,vertices,corners,uv,indices,islands}=topology(file,part,set),edits=new Map();
     if(!Array.isArray(points)||!points.length||points.length>vertices.length)throw Error('UV 选区无效');
     for(const [id,u,v] of points){
       if(!Number.isSafeInteger(id)||!vertices[id]||edits.has(id))throw Error('UV 选区无效');
       if(!validUVVertex(u,v,tiled))
         throw Error(tiled?'UV 超出 UDIM 贴图范围':'请将 UV 保持在 0–1 贴图范围内');
-      if(keepPaint===true&&!validUVVertex(...vertices[id],false))
+      if(transfer&&!validUVVertex(...vertices[id],false))
         throw Error('跨瓦片移动 UV 请先关闭“移动 UV 时保持涂装”');
       edits.set(id,[Math.fround(u),Math.fround(v)]);
     }
     const offsets=[];
+    if(scope!==undefined){
+      if(!Array.isArray(scope)||!scope.length||scope.length>islands.length)throw Error('UV 岛选区无效');
+      const selected=new Set(scope),available=new Set(islands);
+      if(selected.size!==scope.length||scope.some(id=>!available.has(id)))throw Error('UV 岛选区无效');
+      // A seam may use distinct glTF rows, or a single row for both islands.
+      // Only the latter needs another copy of its vertex attributes.
+      const fixed=new Set(),copies=new Map(),extra=[],values=uv.flat(),applied=new Set();
+      corners.forEach((id,i)=>{
+        if(edits.has(id)&&!selected.has(islands[Math.floor(i/3)]))fixed.add(indices[i]);
+      });
+      corners.forEach((id,i)=>{
+        if(!edits.has(id)||!selected.has(islands[Math.floor(i/3)]))return;
+        let row=indices[i];
+        if(fixed.has(row)){
+          if(!copies.has(row))copies.set(row,uv.length+extra.push(row)-1);
+          row=indices[i]=copies.get(row);
+        }
+        const [u,v]=edits.get(id);
+        values[row*2]=u;values[row*2+1]=v;
+        offsets.push([i,...vertices[id],u,v]);applied.add(id);
+      });
+      if(applied.size!==edits.size)throw Error('UV 岛选区已变化');
+      return {node,primitive,offsets,values,indices,extra};
+    }
     corners.forEach((id,i)=>{if(edits.has(id))offsets.push([i,...vertices[id],...edits.get(id)]);});
     return {node,primitive,offsets,values:uv.flatMap((pair,i)=>edits.get(rows[i])??pair)};
   });
@@ -115,7 +139,11 @@ export function planUVAtlas(file,{material,set=0,method,angle,rotate,margin,sele
     const splits=new Map(),offsets=new Array(indices.length),points=coords[i];
     for(let k=0;k<indices.length;k++){
       const row=indices[k],u=Math.fround(points[2*k]),v=Math.fround(points[2*k+1]);
-      if(!(u>=0&&u<=1&&v>=0&&v<=1))throw Error('UV 布局超出贴图范围');
+      // Rust packs only the selected charts into 0–1. Stationary corners
+      // may already live on another tile and must keep their exact UVs.
+      if(!(u>=0&&u<=1&&v>=0&&v<=1)&&
+         !(selection&&points[2*k]===uv[2*row]&&points[2*k+1]===uv[2*row+1]))
+        throw Error('UV 布局超出贴图范围');
       if(!seen[row]){
         seen[row]=1;values[2*row]=u;values[2*row+1]=v;
       }else if(values[2*row]!==u||values[2*row+1]!==v){
@@ -145,7 +173,8 @@ export function editCorrespondence(file,material,edits){
     const indices=part.indices==null?points.map((_,i)=>i):rows(file,part.indices,'SCALAR',true);
     const offsets=indices.map((row,i)=>{
       const [u,v]=points[row];
-      return change?[i,u,v,change.values[2*row],change.values[2*row+1]]:[i,u,v,u,v];
+      const target=change?.indices?.[i]??row;
+      return change?[i,u,v,change.values[2*target],change.values[2*target+1]]:[i,u,v,u,v];
     });
     return {offsets};
   }));
@@ -190,7 +219,7 @@ function splitSeams(file,out,part,extra,indices,count,key){
     return doc.accessors.push(next)-1;
   }
   for(const [name,id] of Object.entries(part.attributes)){
-    if(![key,'TANGENT'].includes(name))part.attributes[name]=duplicate(id,name==='POSITION');
+    if(name!==key)part.attributes[name]=duplicate(id,name==='POSITION');
   }
   for(const target of part.targets??[])for(const [name,id] of Object.entries(target))target[name]=duplicate(id,false);
   part.indices=out.attribute(indices,'SCALAR',5125);
@@ -207,9 +236,13 @@ export function writeUVLayout(file,edits,set=0){
     const part=doc.meshes[object.mesh].primitives[primitive];
     const original=doc.accessors[part.attributes[key]??part.attributes.TEXCOORD_0];
     if((original.count+extra.length)*2!==values.length)throw Error('UV 顶点数量已变化');
+    // Only changing the normal map's source UV invalidates the tangent
+    // frame. Split a retained tangent stream along with the other attributes.
+    const normal=doc.materials?.[part.material]?.normalTexture;
+    const tangentSet=normal?.extensions?.KHR_texture_transform?.texCoord??normal?.texCoord??0;
+    if(part.attributes[key]!=null&&set===tangentSet)delete part.attributes.TANGENT;
     if(extra.length)splitSeams(file,out,part,extra,indices,original.count,key);
     part.attributes[key]=out.attribute(values,'VEC2',5126,original.extras);
-    delete part.attributes.TANGENT;
   }
   return out.finish();
 }
@@ -284,5 +317,6 @@ export function relaxUV(file,{material,set=0,selected,pins,keepPaint}){
     if(points.length)changes.push({node,primitive,points});
   }
   if(!changes.length)throw Error('没有可松弛的内部顶点，边界和固定点保持不动');
-  return {type:'uvEdit',material,set,changes,udim:!keepPaint,keepPaint};
+  const transfer=set===0&&keepPaint===true;
+  return {type:'uvEdit',material,set,changes,udim:!transfer,keepPaint:transfer};
 }

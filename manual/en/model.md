@@ -186,3 +186,7 @@ Enable Physics in the plugin center. In a real-time material viewport, enter Obj
 - Closing the panel clears the cache. Reopen it after changing geometry. Export first to keep the initial OBJ, matching MDD point cache and JSON settings. Particles use point vertices. Preserve vertex order and frame rate when importing elsewhere.
 - Choose Add to Timeline, save, and switch to Animation to scrub, play or export with real-time materials or path tracing. Reopen Physics to update or remove the single simulation. Existing keys and frame rate are preserved. The end frame extends if necessary.
 - Playback reuses a cache rebuilt on reopen from the visible static mesh and seed. Geometry edits can change the result. Colliders do not follow moving objects. Keep Physics enabled for export and save the ZIP separately to retain an exact bake.
+
+## Editing a rigged GLB
+
+Edit the bind pose. Operations that preserve vertex correspondence, including extrusion and subdivision, carry skin indices, weights and morph deltas forward. One set of four influences is supported. Interpolation keeps and normalizes the strongest four weights. Check animation and seams after export. Booleans, voxel remeshing and some operations that change morph directions still need a static copy. Preserving GLB animation data does not create workbench timeline tracks.

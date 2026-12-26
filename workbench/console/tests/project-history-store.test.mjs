@@ -80,6 +80,9 @@ test('a paint draft survives reopening and undo without publishing the formal pr
     import fs from 'node:fs';
     import path from 'node:path';
     import {atomic,commit,projectDir,read,readProjectCheckpoint,saveProjectCheckpoint,travel,currentProjectHead,projectHistory} from ${JSON.stringify(entry)};
+    import {copies,recoverySnapshot} from ${JSON.stringify(new URL('../studio-storage.mjs',import.meta.url).href)};
+    fs.writeFileSync(path.join(process.env.ARACHNE_DATA_DIR,'workbench-settings.json'),
+      JSON.stringify({revision:1,settings:{version:2,preferences:{studio:{copies:2}}}}));
     const id='paint',folder=projectDir(id),file=path.join(folder,'project.json'),draft=path.join(folder,'project-draft.json');
     const reviewSource=path.join(${JSON.stringify(workspaceRoot)},'examples','原稿.glb');
     atomic(file,{id,name:'正式工程',revision:0,schemaVersion:1,workflowType:'pbr_paint',canvas:{width:256,height:256},
@@ -114,7 +117,11 @@ test('a paint draft survives reopening and undo without publishing the formal pr
       ...JSON.parse(originalDraft),updated:published.savedAt,
       source:{format:'glb',reviewSource:'arachne-package:/examples/原稿.glb'}
     });
-    assert.equal(saveProjectCheckpoint(id,3).revision,3);
+    const backups=copies(folder);
+    assert.equal(backups.length,1);
+    assert.equal(recoverySnapshot(folder,id,backups[0]).revision,0);
+    for(let i=0;i<3;i++)assert.equal(saveProjectCheckpoint(id,3).revision,3);
+    assert.deepEqual(copies(folder),backups,'repeat save must not evict the only earlier revision');
     assert.deepEqual(currentProjectHead(id),{value:3,paint:true});
     assert.equal(projectHistory(id).undoCount,1);
     assert.throws(()=>travel(id,null,'undo',1,true),{status:409,currentRevision:3});
@@ -372,10 +379,19 @@ test('interrupted edits survive restart independently of drafts, validate both f
     assert.equal(recoverEditVersion(id,saved[0]).paint.renderLighting.world.fog,5);
     assert.equal(JSON.parse(fs.readFileSync(file)).revision,0);
     assert.equal(fs.readdirSync(journal).length,6);
+  `);
+  run(`
+    // A clock correction between sessions must not immediately prune the new save.
+    const now=Date.now()-3600000;
+    Date.now=()=>now;
+    edit(6);flushProject(id);
+    const saved=editVersions(id).filter(k=>k.endsWith('.saved'));
+    assert.deepEqual(saved.map(key=>recoverEditVersion(id,key).paint.renderLighting.world.fog),[6,5]);
+    assert.equal(editVersions(id).filter(k=>k.endsWith('.pending')).length,1);
     fs.renameSync(journal,journal+'.old');
     fs.writeFileSync(journal,'unavailable');
-    edit(6);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'project-draft.json'))).paint.renderLighting.world.fog,6);
+    edit(7);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'project-draft.json'))).paint.renderLighting.world.fog,7);
   `);
 });
 
@@ -576,6 +592,24 @@ test('an unreadable snapshot does not modify the saved project or other undo ent
   const later=project(2,.5),updated=appendProjectHistory(folder,after,later);
   publish(folder,later,updated);
   assert.equal(restoreProjectHistory(folder,later,'undo').restored.paint.layers[0].opacity,.8);
+});
+
+test('revisiting an earlier state repairs its damaged snapshot before a new undo depends on it',t=>{
+  const folder=testFolder(t),first=project(0),changed=project(1,.8);
+  const initial=appendProjectHistory(folder,first,changed);
+  publish(folder,changed,initial);
+  const hash=initial.undo[0].hash;
+  const file=path.join(folder,'history-snapshots',hash+'.json.gz');
+  // A valid gzip stream with the wrong content also cannot be reused by hash.
+  fs.writeFileSync(file,gzipSync(JSON.stringify(changed)));
+  const revisited=project(2);
+  publish(folder,revisited,appendProjectHistory(folder,changed,revisited));
+  const last=project(3,.25),index=appendProjectHistory(folder,revisited,last);
+  publish(folder,last,index);
+  assert.equal(index.undo.at(-1).hash,hash);
+  assert.equal(restoreProjectHistory(folder,last,'undo').restored.paint.layers[0].opacity,1);
+  assert.equal(restoreProjectHistory(folder,last,'undo',3).restored.paint.layers[0].opacity,1);
+  assert.equal(createHash('sha256').update(gunzipSync(fs.readFileSync(file))).digest('hex'),hash);
 });
 
 test('history can read older gzip snapshots and respects inline saves from a downgraded app',t=>{

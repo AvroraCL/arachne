@@ -1,5 +1,6 @@
 import {renderSlots} from './render-slots.mjs';
-import {headerControls,chromeButton} from './area-chrome.mjs';
+import {headerControls,chromeButton,createContextActions} from './area-chrome.mjs';
+import {frameActions,passActions,hasDrawingPasses} from './render-drawing-targets.mjs';
 import {syncSelectMenu} from './paint-select.mjs';
 import {renderProgressLabel} from './render-progress-ui.mjs';
 import {renderFormatLabel,showRenderDownload,showRenderPassDownload,showCompositor} from './render-output-ui.mjs';
@@ -11,7 +12,7 @@ const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
 const kind=job=>job.type==='paint-export'?'交付':'出图';
 const resultLabel=item=>`${item.renderBookmark?.name||kind(item)}　r${item.revision}　${new Date(item.created).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}`;
 
-export function createRenderResultEditor(ctx,source){
+export function createRenderResultEditor(ctx,source,drawRender){
   const {host,state,onChange}=ctx,lifecycle=new AbortController(),{signal}=lifecycle;
   host.classList.add('render-result-editor');
   const tools=el('div','editor-toolbar'),select=el('select');
@@ -52,6 +53,55 @@ export function createRenderResultEditor(ctx,source){
   compareSelect.onchange=()=>{referenceId=compareSelect.value||null;sync();onChange();};
   tools.append(compareSelect);
   const compositor=button('合成节点',null);compositor.className='open-compositor';
+  let sending=null;
+  function ready(frame){
+    return visible&&frame&&job?.id===frame.id&&image.complete&&image.naturalWidth>0&&image.getAttribute('src')===frame.renderUrl;
+  }
+  function updateButtons(){
+    options.disabled=!!sending||!ready(job);
+    draw.disabled=sending?sending.signal.aborted:!ready(job);
+    draw.textContent=sending?'取消置入':'送至绘制';
+    draw.title=sending?'停止准备绘制图层':'将当前渲染的 PNG 副本作为新图像打开，保留原三维场景';
+  }
+  async function sendFrame(doc,frame,target){
+    if(!ready(frame)||sending||signal.aborted)return;
+    sending=new AbortController();updateButtons();
+    try{
+      await drawRender(doc,frame.id,target,sending.signal);
+      if(sending.signal.aborted&&!signal.aborted){
+        const current=source.read().doc;
+        message.textContent=current?.id===doc.id&&current.revision===doc.revision?'已取消置入':'工程已更新，请核对图层';
+      }
+    }catch(error){if(!signal.aborted)message.textContent=error.message;}
+    finally{sending=null;updateButtons();}
+  }
+  const draw=button('送至绘制',()=>{
+    if(!sending)return sendFrame(source.read().doc,job);
+    sending.abort();updateButtons();
+  });
+  const targets=createContextActions('送入已有画布',error=>ctx.error(error));
+  const options=chromeButton(button('',()=>{
+    const {doc}=source.read(),frame=job,rect=options.getBoundingClientRect();
+    const size=[image.naturalWidth,image.naturalHeight];
+    const existing=frameActions(doc,target=>sendFrame(doc,frame,target),size);
+    const linked=target=>sendFrame(doc,frame,{...target,link:true});
+    targets.open({clientX:rect.left,clientY:rect.bottom},'送入已有画布',[
+      {label:'新建关联画板',icon:'chain',run:()=>linked({}),title:'单帧重新渲染时自动更新底图，保留绘制内容。右键图层可取消关联'},
+      ...(hasDrawingPasses(frame)?[{label:'按物体或材质着色',icon:'layers',run:async()=>{
+        const {openRenderIdDialog}=await import('./render-id-dialog.mjs');
+        return openRenderIdDialog(doc,frame,signal,target=>{
+          if(!ready(frame)){message.textContent='渲染版本已变化，请重新选择';return;}
+          return sendFrame(doc,frame,target);
+        });
+      }}]:[]),
+      ...passActions(frame,doc,target=>sendFrame(doc,frame,target),size),
+      ...(existing.length?[{label:'关联到已有画板',icon:'chain',children:frameActions(doc,linked,size)},null,...existing]:[])
+    ]);
+  }),'chevron','置入画布或替换图像层');
+  options.querySelector('svg').style.transform='rotate(90deg)';
+  targets.bindTrigger(options);
+  image.addEventListener('load',updateButtons,{signal});
+  image.addEventListener('error',updateButtons,{signal});
   const download=el('a','render-result-download','下载 PNG');download.hidden=true;tools.append(download);
   const passes=el('a','render-result-download','通道 EXR');passes.hidden=true;tools.append(passes);
   headerControls(ctx,tools);
@@ -172,9 +222,10 @@ export function createRenderResultEditor(ctx,source){
       select.value=selected?.id||'';syncSelectMenu(select);
     }
     const running=jobs[plan.pending];
-    const status=running?`r${running.revision}　${renderProgressLabel(running.progress)||running.stage}`:'';
+    const status=running?`r${running.revision}　${renderProgressLabel(running.progress)||running.stage}`:current?.drawingSync||'';
     if(message.textContent!==status)message.textContent=status;
     if(current?.id!==job?.id||current&&image.getAttribute('src')!==current.renderUrl){
+      targets.close();
       if(job&&current&&job.id!==current.id&&!selected){zoom=null;pan=[0,0];}
       if(current){image.src=current.renderUrl;image.alt=`工程修订 r${current.revision} 的渲染`;}
       else image.removeAttribute('src');
@@ -204,6 +255,8 @@ export function createRenderResultEditor(ctx,source){
     syncReferenceImage();
     empty.textContent=doc?'还没有渲染结果':'请先打开工程';
     actual.disabled=fit.disabled=!job;tasks.disabled=!doc;download.hidden=!job;
+    draw.hidden=!job||!drawRender;updateButtons();
+    options.hidden=draw.hidden;
     showRenderPassDownload(passes,job);
     showCompositor(compositor,projectId,job,jobs);
     if(job){
@@ -217,6 +270,6 @@ export function createRenderResultEditor(ctx,source){
   const observer=new ResizeObserver(setImagePose);observer.observe(stage);
   const unsubscribe=source.subscribe(sync);sync();
   return {kind:'renderResult',sync,getState:()=>({projectId,jobId:selectedId,zoom,pan:pan.slice(),compare,referenceId,wipe}),
-    setVisible(value){visible=value;if(visible)sync();else{image.removeAttribute('src');reference.removeAttribute('src');}},
-    dispose(){lifecycle.abort();observer.disconnect();unsubscribe();image.removeAttribute('src');reference.removeAttribute('src');}};
+    setVisible(value){visible=value;if(visible)sync();else{targets.close();image.removeAttribute('src');reference.removeAttribute('src');}},
+    dispose(){sending?.abort();targets.dispose();lifecycle.abort();observer.disconnect();unsubscribe();image.removeAttribute('src');reference.removeAttribute('src');}};
 }

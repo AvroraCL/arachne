@@ -1,6 +1,6 @@
 // Preview a complete texture set including islands held in place. A settings change invalidates Apply until
 // that exact preview has returned from the mesh worker.
-export function showUVAtlas({method,material,request,signal,focus,settings,applied,layout,selection,count}){
+export function showUVAtlas({method,material,request,signal,focus,settings,applied,layout,selection,count,set=0}){
   const unwrap=method==='unwrap',title=unwrap?'自动展开':'自动打包';
   const dialog=document.createElement('dialog');
   dialog.className='paint-form-dialog uv-atlas-dialog';
@@ -44,7 +44,8 @@ export function showUVAtlas({method,material,request,signal,focus,settings,appli
     ready=null;apply.disabled=true;error.textContent='';
     canvas.style.opacity='.4';
     const partial=fields.partial?.checked;
-    form.querySelector('.uv-atlas-warning').textContent=(partial?'橙色岛将移动，灰色岛保留原位。':'作用于当前纹理集的全部 UV。')+'贴图、蒙版和笔触会随模型表面重新定位。';
+    form.querySelector('.uv-atlas-warning').textContent=(partial?'橙色岛将移动，灰色岛保留原位。':'作用于当前纹理集的全部 UV。')+
+      (set?'本次调整仅更改 UV '+(set+1)+'，不转移涂装。':'贴图、蒙版和笔触会随模型表面重新定位。');
     if(!form.checkValidity()){output.textContent='请检查输入范围';return;}
     output.textContent='正在计算布局…';
     const op={type:'uvAtlas',method,material,margin:fields.margin.valueAsNumber,rotate:fields.rotate.checked};

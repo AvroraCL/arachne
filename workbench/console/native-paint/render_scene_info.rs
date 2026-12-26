@@ -1,6 +1,6 @@
 //! Read only the registered GLB fields needed for render flags and texture slots.
 
-use super::{glb_scene::ScenePlan, render_visibility};
+use super::{glb_scene::{Root, ScenePlan}, render_visibility};
 use indexmap::{IndexMap, IndexSet};
 use serde::{de::IgnoredAny, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -8,6 +8,9 @@ use std::collections::{BTreeSet, HashSet};
 
 #[derive(Deserialize)]
 struct Scene {
+    #[serde(default)]
+    scene: usize,
+    scenes: Option<Vec<Root>>,
     #[serde(default)]
     nodes: Vec<Node>,
     #[serde(default)]
@@ -20,6 +23,30 @@ struct Scene {
 struct Node {
     name: Option<String>,
     mesh: Option<usize>,
+    #[serde(default)]
+    children: Vec<usize>,
+}
+
+impl Scene {
+    // Match the registered scene without decoding mesh buffers or parsing the
+    // entire model again. Keep GLB node indices stable for recorded operations.
+    fn active_nodes(&self) -> Result<Vec<bool>, &'static str> {
+        // A legacy metadata-only inventory may contain a flat node list.
+        let Some(scenes) = &self.scenes else {
+            return Ok(vec![true; self.nodes.len()]);
+        };
+        let mut active = vec![false; self.nodes.len()];
+        let mut pending = scenes.get(self.scene).ok_or("GLB 场景无效")?.nodes.clone();
+        while let Some(id) = pending.pop() {
+            let node = self.nodes.get(id).ok_or("GLB 场景引用了无效节点")?;
+            if active[id] {
+                return Err("GLB 场景层级存在循环或重复节点");
+            }
+            active[id] = true;
+            pending.extend(&node.children);
+        }
+        Ok(active)
+    }
 }
 
 #[derive(Deserialize)]
@@ -42,10 +69,14 @@ struct Attributes {
 #[derive(Deserialize)]
 struct Material {
     name: Option<String>,
+    #[serde(rename = "alphaMode")]
+    alpha_mode: Option<String>,
     #[serde(rename = "normalTexture")]
     normal_texture: Option<IgnoredAny>,
     #[serde(rename = "occlusionTexture")]
     occlusion_texture: Option<IgnoredAny>,
+    #[serde(default, rename = "emissiveFactor")]
+    emissive_factor: [f64; 3],
     #[serde(rename = "emissiveTexture")]
     emissive_texture: Option<IgnoredAny>,
     #[serde(default)]
@@ -56,6 +87,8 @@ struct Material {
 
 #[derive(Default, Deserialize)]
 struct Extensions {
+    #[serde(default, rename = "KHR_materials_emissive_strength")]
+    emission: Value,
     #[serde(rename = "KHR_materials_unlit")]
     unlit: Option<IgnoredAny>,
     #[serde(rename = "KHR_materials_transmission")]
@@ -155,8 +188,10 @@ pub(super) fn inspect<'a>(
 ) -> Result<Summary<'a>, &'static str> {
     let scene: Scene = serde_json::from_slice(description).map_err(|_| "GLB 场景描述无效")?;
     let flags: Value = serde_json::from_slice(saved_flags).map_err(|_| "物体渲染显隐无效")?;
+    let active = scene.active_nodes()?;
     let mut object_slots = Vec::new();
     for (node_index, node) in scene.nodes.iter().enumerate() {
+        if !active[node_index] { continue; }
         let Some(index) = node.mesh else { continue };
         let mesh = scene.meshes.get(index).ok_or("GLB 物体引用了无效网格")?;
         let mut slots = IndexSet::new();
@@ -170,12 +205,10 @@ pub(super) fn inspect<'a>(
         }
         object_slots.push(ObjectSlots { node_index, name: node.name.clone(), slots: slots.into_iter().collect() });
     }
-    let visibility = scene
-        .nodes
-        .into_iter()
-        .filter_map(|node| {
-            let name = node.name.filter(|name| !name.is_empty())?;
-            node.mesh?;
+    let visibility = object_slots
+        .iter()
+        .filter_map(|object| {
+            let name = object.name.clone().filter(|name| !name.is_empty())?;
             let visible = flags.get(&name) != Some(&Value::Bool(false));
             Some((name, Value::Bool(visible)))
         })
@@ -209,12 +242,23 @@ pub(super) fn inspect<'a>(
             return None;
         }
         let pbr = &material.pbr;
+        let factor = pbr.base_color_factor.unwrap_or([1.0; 4]);
+        let mut base = json!({
+            "color": color(factor),
+            "roughness": pbr.roughness_factor.unwrap_or(1.0),
+            "metallic": pbr.metallic_factor.unwrap_or(1.0),
+        });
+        if factor[3] < 1.0 && matches!(material.alpha_mode.as_deref(), Some("BLEND" | "MASK")) {
+            base["alpha"] = json!(factor[3].max(0.0));
+        }
+        if material.emissive_texture.is_none() {
+            let strength = material.extensions.emission["emissiveStrength"].as_f64();
+            if let Some(rgb) = crate::glb_registration::constant_emission(material.emissive_factor, strength) {
+                base["emission"] = json!(rgb);
+            }
+        }
         Some((name.clone(), json!({
-            "base": {
-                "color": color(pbr.base_color_factor.unwrap_or([1.0; 4])),
-                "roughness": pbr.roughness_factor.unwrap_or(1.0),
-                "metallic": pbr.metallic_factor.unwrap_or(1.0),
-            },
+            "base": base,
             "textured": pbr.base_color_texture.is_some() || pbr.metallic_roughness_texture.is_some()
                 || material.normal_texture.is_some() || material.occlusion_texture.is_some()
                 || material.emissive_texture.is_some(),
@@ -228,4 +272,43 @@ pub(super) fn inspect<'a>(
         materials,
         transmission_materials,
     })
+}
+
+#[test]
+fn slot_alpha_respects_the_imported_blend_mode() {
+    for mode in ["BLEND", "MASK", "OPAQUE"] {
+        let gltf = json!({
+            "materials":[{"name":"Pane","alphaMode":mode,
+                          "pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.25]}}],
+            "meshes":[{"primitives":[{"attributes":{"TEXCOORD_0":0},"material":0}]}]
+        });
+        let scene = inspect(&serde_json::to_vec(&gltf).unwrap(), b"{}", "").unwrap();
+        let alpha = scene.texture_slots["Pane"]["base"]["alpha"].as_f64();
+        assert_eq!(alpha, (mode != "OPAQUE").then_some(0.25));
+    }
+}
+
+#[test]
+fn primary_and_secondary_slots_encode_constant_emission_only_once() {
+    for (strength, textured, expected) in [
+        (2.0, false, Some("#bc5900")),
+        (2.0, true, None),
+        (8.0, false, None),
+        (0.0, false, None),
+    ] {
+        let mut material = json!({
+            "name":"Lamp","emissiveFactor":[0.25,0.05,0],
+            "extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":strength}},
+        });
+        if textured { material["emissiveTexture"] = json!({"index":0}); }
+        let raw = serde_json::from_str(&material.to_string()).unwrap();
+        let (primary, _) = crate::glb_registration::material_base(&raw).unwrap();
+        assert_eq!(json!(primary)["emission"].as_str(), expected);
+        let gltf = json!({
+            "materials":[material],
+            "meshes":[{"primitives":[{"attributes":{"TEXCOORD_0":0},"material":0}]}]
+        });
+        let slots = inspect(&serde_json::to_vec(&gltf).unwrap(), b"{}", "").unwrap().texture_slots;
+        assert_eq!(slots["Lamp"]["base"]["emission"].as_str(), expected);
+    }
 }

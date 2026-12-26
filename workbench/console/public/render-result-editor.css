@@ -42,3 +42,14 @@
 #workspace .render-slots .render-slot:hover{background:var(--chrome-hover)}
 #workspace .render-slots .render-slot[aria-pressed=true]{background:var(--chrome-accent);color:white}
 #workspace .render-slots .render-slot.reference{color:#ffbe72}
+dialog.render-id-dialog{width:min(370px,calc(100vw - 24px))}
+dialog.image-size-dialog.render-id-dialog form label{grid-template-columns:102px minmax(0,1fr)}
+.render-id-dialog input[type=color]{padding:0;min-height:var(--chrome-control);width:100%;cursor:pointer}
+.render-id-dialog p{margin:5px 0 0;font-size:12px;line-height:1.5;color:var(--chrome-muted)}
+.render-id-dialog output{font-size:12px}
+
+.render-id-add{margin-left:114px}
+.render-id-list{max-height:min(180px,25vh);overflow:auto;background:var(--chrome-field);border-radius:var(--chrome-radius)}
+.render-id-list>div{display:grid;grid-template-columns:30px minmax(0,1fr) 28px;align-items:center;gap:8px;padding:3px 5px}
+.render-id-list span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.render-id-list>div:hover{background:var(--chrome-hover)}

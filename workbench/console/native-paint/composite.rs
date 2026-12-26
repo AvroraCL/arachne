@@ -13,10 +13,15 @@ use crate::drawing_blend_mode::{
     SOFT_LIGHT, SUBTRACT,
 };
 
+// Internal specialization selected for normal-over in an sRGB document.
+// This is not a new user-facing blend operator.
+pub(crate) const NORMAL_SRGB: u8 = 20;
+
 macro_rules! dispatch {
     ($mode:expr, $kernel:ident($($argument:expr),*)) => {
         match $mode {
             NORMAL => $kernel::<NORMAL>($($argument),*),
+            NORMAL_SRGB => $kernel::<NORMAL_SRGB>($($argument),*),
             MULTIPLY => $kernel::<MULTIPLY>($($argument),*),
             SCREEN => $kernel::<SCREEN>($($argument),*),
             OVERLAY => $kernel::<OVERLAY>($($argument),*),
@@ -45,7 +50,7 @@ macro_rules! channel_blend {
     ($function:ident, $ty:ty) => {
         fn $function<const MODE: u8>(back: $ty, source: $ty) -> $ty {
             match MODE {
-                NORMAL => source,
+                NORMAL | NORMAL_SRGB => source,
                 MULTIPLY => back * source,
                 SCREEN => back + source - back * source,
                 OVERLAY if back <= 0.5 => 2.0 * back * source,
@@ -147,7 +152,18 @@ pub(crate) fn composite<const MODE: u8>(
     let back_alpha = back[3];
     let source_alpha = source[3] * opacity;
     let remaining = 1.0 - source_alpha;
-    if MODE == NORMAL && !clipped {
+    if MODE == NORMAL_SRGB && back_alpha > 0. && source_alpha > 0. && source_alpha < 1. {
+        // Storage stays linear and premultiplied. Only the overlap is
+        // computed in encoded RGB. Clipped layers retain backdrop coverage.
+        let alpha = if clipped { back_alpha } else { source_alpha + back_alpha * remaining };
+        let weight = if clipped { source_alpha } else { source_alpha / alpha };
+        let base = straight(back).map(crate::transfer::encode_srgb);
+        let ink = straight(source).map(crate::transfer::encode_srgb);
+        for channel in 0..3 {
+            let value = base[channel] + (ink[channel] - base[channel]) * weight;
+            back[channel] = crate::transfer::decode_srgb64(f64::from(value)) as f32 * alpha;
+        }
+    } else if matches!(MODE, NORMAL | NORMAL_SRGB) && !clipped {
         for channel in 0..3 {
             back[channel] = back[channel] * remaining + source[channel] * opacity;
         }
@@ -653,6 +669,28 @@ mod channel_tests {
         let [r, g, b, a] = rgba.map(|v| v as f32 / 255.0);
         let [r, g, b] = space.decode([r, g, b]);
         [r * a, g * a, b * a, a]
+    }
+
+    #[test]
+    fn authored_srgb_over_keeps_linear_storage_and_original_alpha() {
+        let space = WorkingTransfer::new("srgb");
+        let red = [1., 0., 0., 1.];
+        let blue = [0., 0., 1., 1.];
+        let mut legacy = red;
+        composite::<NORMAL>(&mut legacy, &blue, 0.5, false);
+        assert_eq!(legacy, [0.5, 0., 0.5, 1.]);
+        for (coverage, clipped, expected_alpha, expected_blue) in [
+            (1., false, 1., 0.5), (0.5, false, 0.75, 2. / 3.),
+            (0.5, true, 0.5, 0.5), (0., false, 0.5, 1.),
+        ] {
+            let mut back = [coverage, 0., 0., coverage];
+            composite::<NORMAL_SRGB>(&mut back, &blue, 0.5, clipped);
+            let [r, g, b] = space.encode(straight(&back));
+            assert_eq!(back[3], expected_alpha);
+            assert!((b - expected_blue).abs() < 1e-6);
+            assert!((r + b - 1.).abs() < 1e-6);
+            assert_eq!(g, 0.);
+        }
     }
 
     #[test]

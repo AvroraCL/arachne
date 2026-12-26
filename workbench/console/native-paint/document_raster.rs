@@ -5,6 +5,7 @@ pub(crate) use detail::render_native_region;
 mod embedded;
 pub(crate) mod precision;
 mod pixels;
+mod pattern;
 mod retouch;
 mod strokes;
 
@@ -30,7 +31,7 @@ use crate::mask::DOCUMENT_TILE_PIXELS;
 use crate::mask_replay::{MaskHistory, MaskPixels};
 use crate::preview_wire::{encode_brush_tile, BrushWindow, ABOVE, BELOW, FEATHER, MASK};
 use crate::sampling::{
-    arachne_plan_image_placement_v1, arachne_sample_affine_v3, draw_warped_layer, WarpedLayer,
+    affine_footprint, arachne_plan_image_placement_v1, sample_affine_region, draw_warped_layer, WarpedLayer,
 };
 use crate::shapes::{Shape, ShapeStyle};
 use crate::stroke_blocks::decode_strokes;
@@ -249,6 +250,7 @@ pub(crate) fn with_layer_mask<T>(
 ) -> Result<T> {
     let canvas = Canvas {
         image_cache: None,
+        tile_cache: None,
         grid: [size, size, 0, 0],
         window: None,
         space: "srgb",
@@ -411,6 +413,7 @@ fn render_mask(
     };
     let canvas = Canvas {
         image_cache: None,
+        tile_cache: None,
         grid,
         window,
         space: document.color_space,
@@ -432,7 +435,7 @@ pub(crate) fn render_document_window(
     let raw = renderer.prepare_document(&input.image_document_id)?;
     let authored = embedded::layers(raw)?;
     let document = Document::deserialize(raw)?;
-    let layers = if inspect.is_some() { Vec::new() } else { prepare_layers(authored)? };
+    let layers = if inspect.is_some() { Vec::new() } else { prepare_layers(authored, document.color_space)? };
     let plan = document.plan(OutputFrame::GridRegion([left, top, size, size]), authored, &layers)?;
     if plan.window.is_none() {
         return Ok(false);
@@ -464,7 +467,7 @@ pub(crate) fn render_document_strip(
     let raw = renderer.prepare_document(&input.image_document_id)?;
     let authored = embedded::layers(raw)?;
     let document = Document::deserialize(raw)?;
-    let layers = prepare_layers(authored)?;
+    let layers = prepare_layers(authored, document.color_space)?;
     let mut raster = vec![[0; 4]; width * height];
     // Match the square windows used by the live compositor so masks and
     // filters keep the same neighborhood at each internal tile boundary.
@@ -507,7 +510,7 @@ pub(crate) fn render_brush_preview(
     let raw = renderer.prepare_document(&input.image_document_id)?;
     let authored = embedded::layers(raw)?;
     let document = Document::deserialize(raw)?;
-    let layers = prepare_layers(authored)?;
+    let layers = prepare_layers(authored, document.color_space)?;
     let Some(index) = authored.iter().position(|layer| layer["id"] == layer_id) else {
         return Ok(Vec::new());
     };
@@ -533,20 +536,26 @@ pub(crate) fn render_brush_preview(
         | u8::from(layer.mask_enabled) * MASK
         | u8::from(feather != 0.0) * FEATHER;
     let brush = BrushWindow { size, x: x - left, y: y - top, side, feather, flags };
+    let tile_cache = Cell::new(None);
     let canvas = Canvas {
         image_cache: None,
+        tile_cache: Some(&tile_cache),
         grid: [size, EDITING_SIDE, left, EDITING_SIDE - top - size],
         window: Some(window),
         space: document.color_space,
         transfer: WorkingTransfer::new(document.color_space),
         assets: renderer.assets,
-        embedded: renderer.prepare(authored, document.color_space)?,
+        // Brush planes ignore opacity on the active layer. Groups and
+        // clipping have already been excluded by the eligibility check.
+        embedded: renderer.prepare(authored.iter().enumerate().filter_map(|(i, raw)| {
+            (index == i || layers[i].active()).then_some(raw)
+        }), document.color_space)?,
     };
     let mut unmasked = active.clone();
     unmasked["opacity"] = Value::from(1);
     unmasked["maskEnabled"] = Value::Bool(false);
     let unmasked = [unmasked];
-    let active_layer = prepare_layers(&unmasked)?;
+    let active_layer = prepare_layers(&unmasked, document.color_space)?;
     let encode = |mask: Option<&DrawingMask>| {
         encode_brush_tile(&brush, mask, |plane, pixels| {
             let (authored, layers) = match plane {
@@ -567,11 +576,15 @@ pub(crate) fn render_brush_preview(
     }
 }
 
-fn prepare_layers(authored: &[Value]) -> Result<Vec<Layer<'_>>> {
+fn prepare_layers<'a>(authored: &'a [Value], space: &str) -> Result<Vec<Layer<'a>>> {
     authored.iter().map(|entry| {
         let mut layer = Layer::deserialize(entry)?;
         let blend = entry["blend"].as_str().unwrap_or("normal");
-        layer.mode = drawing_blend_mode(blend)?;
+        layer.mode = if blend == "normal" && space == "srgb" && entry["blendSpace"] == "srgb" {
+            crate::composite::NORMAL_SRGB
+        } else {
+            drawing_blend_mode(blend)?
+        };
         layer.passthrough = blend == "passThrough";
         layer.styles = layer.styles.and_then(|styles| styles.enabled(&entry["styles"]));
         Ok(layer)
@@ -595,9 +608,10 @@ pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: Lay
     let document = Document::deserialize(raw)?;
     let mut source = Canvas {
         image_cache: None,
+        tile_cache: None,
         grid: [size, size, 0, 0], window: None,
         space: document.color_space, transfer: WorkingTransfer::new(document.color_space),
-        assets: renderer.assets, embedded: renderer.prepare(authored, document.color_space)?,
+        assets: renderer.assets, embedded: Default::default(),
     };
     match probe {
         LayoutProbe::Hit { point, all_hits } => {
@@ -605,20 +619,27 @@ pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: Lay
                 return Err("画布取样位置无效".into());
             }
             let [x, y] = point.map(|n| ((n * size as f64) as usize).min(size - 1));
-            let local = !authored.iter().any(|layer| spatial_adjustment(&layer["adjustment"]).is_some());
+            let local = !authored.iter().any(|layer| {
+                let adjustment = &layer["adjustment"];
+                spatial_adjustment(adjustment).is_some() || pattern::nonlocal(adjustment)
+            });
             let pick = Pick { id: (size - 1 - y) * size + x, local };
-            let layers = prepare_layers(authored)?;
+            let layers = prepare_layers(authored, document.color_space)?;
             let mut scratch = DrawingScratch::anonymous(size * size)?;
+            source.embedded = renderer.prepare_visible(authored, &layers, document.color_space)?;
             let hits = source.composite_pick(authored, &layers, scratch.pixels(), Some(pick), None)?;
             let mut result = serde_json::json!({ "hit": hits.first() });
             if all_hits { result["hits"] = serde_json::json!(hits); }
             Ok(result)
         }
         LayoutProbe::Bounds { layer_ids } => {
+            // Explicit bounds can address a hidden layer.
+            let requested = authored.iter().filter(|layer| layer_ids.iter().any(|id| layer["id"] == *id));
+            source.embedded = renderer.prepare(requested, document.color_space)?;
             let mut bounds = serde_json::Map::new();
             for id in layer_ids {
                 let layer = authored.iter().find(|layer| layer["id"] == id).ok_or("图层不存在")?;
-                let mut prepared = prepare_layers(std::slice::from_ref(layer))?.remove(0);
+                let mut prepared = prepare_layers(std::slice::from_ref(layer), document.color_space)?.remove(0);
                 prepared.opacity = 1.0;
                 prepared.mode = NORMAL;
                 prepared.mask_enabled = false;
@@ -646,7 +667,7 @@ fn render<'a, T>(
 ) -> Result<T> {
     let authored = embedded::layers(document)?;
     let document = Document::deserialize(document)?;
-    let layers = prepare_layers(authored)?;
+    let layers = prepare_layers(authored, document.color_space)?;
     let plan = document.plan(output, authored, &layers)?;
     render_stack(renderer, &document, authored, &layers, plan, finish)
 }
@@ -659,14 +680,16 @@ fn render_stack<'a, T>(
     let Plan { grid, frame, window } = plan;
     let side = grid[0];
     let transfer = WorkingTransfer::new(document.color_space);
+    let tile_cache = Cell::new(None);
     let canvas = Canvas {
         image_cache: None,
+        tile_cache: window.map(|_| &tile_cache),
         grid,
         window,
         space: document.color_space,
         transfer,
         assets: renderer.assets,
-        embedded: renderer.prepare(authored, document.color_space)?,
+        embedded: renderer.prepare_visible(authored, layers, document.color_space)?,
     };
     let mut scratch = DrawingScratch::anonymous(side * side)?;
     let pixels = scratch.pixels();
@@ -709,9 +732,12 @@ struct ShapeInput<'a> {
     height: f64,
     corner_radius: f64,
     geometry: Option<crate::pen_path::PenPath>,
+    #[serde(default)]
+    contours: Vec<crate::pen_path::PenPath>,
     end_width: Option<f64>,
     stroke_end: Option<&'a str>,
     fill_end: Option<&'a str>,
+    fill_interpolation: Option<&'a str>,
     fill_angle: Option<f64>,
     mirror: Option<&'a str>,
     stroke_width: f64,
@@ -794,8 +820,21 @@ fn replay_mask_group(
 
 struct CachedImage { id:String, size:[usize;2], pixels:Vec<Pixel> }
 
+// One recent crop per local render. The canvas grid, asset map and working
+// space are fixed for its lifetime; never reuse decoded pixels across requests.
+struct DecodedTile {
+    path: PathBuf,
+    authored: bool,
+    placement: [f64; 6],
+    sample: Option<usize>,
+    size: [usize; 2],
+    crop: [usize; 3],
+    pixels: std::sync::Arc<Vec<Pixel>>,
+}
+
 struct Canvas<'a> {
     image_cache: Option<&'a CachedImage>,
+    tile_cache: Option<&'a Cell<Option<DecodedTile>>>,
     grid: [usize; 4],
     window: Option<[usize; 3]>,
     space: &'a str,
@@ -1107,8 +1146,9 @@ impl Canvas<'_> {
         };
         let saved = raw["maskStrokes"].as_array().map_or(&[][..], Vec::as_slice);
         let strokes = decode_strokes::<MaskStroke>(saved)?;
+        let bitmap=crate::feather_mask::Bitmap::open(raw,self.assets)?;
         if let [stroke] = strokes.as_slice() {
-            if saved[0].get("strokeBlock").is_none() && transformed {
+            if bitmap.is_none() && saved[0].get("strokeBlock").is_none() && transformed {
                 if let Some(rect) = stroke.geometry.plain_rectangle() {
                     if let Some(rectangle) = mask.translated_rectangle(
                         rect,
@@ -1143,7 +1183,7 @@ impl Canvas<'_> {
                 step,
             });
         }
-        mask.read(&replay, paint)
+        mask.read_with_bitmap(&replay, bitmap.as_ref(), paint)
     }
 
     fn draw_masked(
@@ -1265,6 +1305,13 @@ impl Canvas<'_> {
     ) -> Result<()> {
         let adjustment = &raw["adjustment"];
         let opacity = layer.opacity as f32;
+        if let Some(filter) = pattern::Filter::parse(adjustment, self.grid[1], self.transfer)? {
+            return self.with_layer_mask(raw, layer, |mask| {
+                filter.apply(target, self.grid, self.transfer, mask, opacity, layer.mode,
+                    matches!(action, Action::Clipped));
+                Ok(())
+            });
+        }
         if let Some(sharpen) = spatial_adjustment(adjustment) {
             let radius = adjustment["radius"].as_f64().ok_or("滤镜半径无效")?;
             let options = SpatialOptions {
@@ -1338,18 +1385,48 @@ impl Canvas<'_> {
                 let placement = Placement::deserialize(raw)?.values();
                 if let Some(instance) = embedded::instance(raw)? {
                     let image = &self.embedded[&instance];
-                    self.image(paint, image.size, &image.pixels, placement, warp.as_ref())?;
+                    self.image(paint, image.size, &image.pixels, placement, warp.as_ref(), [0, 0, image.size[0]])?;
                 } else {
                     if let Some(image)=self.image_cache.filter(|img|raw["id"]==img.id && paint.channel.is_none()){
-                        return self.image(paint,image.size,&image.pixels,placement,warp.as_ref());
+                        return self.image(paint, image.size, &image.pixels, placement, warp.as_ref(), [0, 0, image.size[0]]);
                     }
-                    let (size, pixels) = document_raster_plane(
-                        self.asset(&raw["asset"])?,
-                        self.space,
-                        !raw["text"].is_null() || paint.channel.is_some(),
-                        None,
+                    let path = self.asset(&raw["asset"])?;
+                    let authored = !raw["text"].is_null() || paint.channel.is_some();
+                    let sample = paint.local_pixel();
+                    if let Some(cache) = self.tile_cache {
+                        if let Some(tile) = cache.take().filter(|tile| {
+                            warp.is_none() && tile.path == *path && tile.authored == authored
+                                && tile.placement == placement && tile.sample == sample
+                        }) {
+                            self.image(paint, tile.size, &tile.pixels, placement, None, tile.crop)?;
+                            cache.set(Some(tile));
+                            return Ok(());
+                        }
+                    }
+                    let (reader, stamp) = crate::document_png::tile_cache::open(
+                        path, self.tile_cache.is_some() && warp.is_none(),
                     )?;
-                    self.image(paint, size, &pixels, placement, warp.as_ref())?;
+                    let size = [reader.info().width as usize, reader.info().height as usize];
+                    let [x, y, stride, height] = if warp.is_none()
+                        && (self.grid[0] < self.grid[1] || sample.is_some())
+                    {
+                        let (matrix, _, side) = self.image_placement(size, placement, sample);
+                        affine_footprint(size, matrix, side)
+                    } else {
+                        [0, 0, size[0], size[1]]
+                    };
+                    let (pixels, crop) = crate::document_png::tile_cache::read(
+                        reader, stamp, self.space, authored, [x, y, stride, height],
+                    )?;
+                    self.image(paint, size, &pixels, placement, warp.as_ref(), crop)?;
+                    if let Some(cache) = self.tile_cache {
+                        // A typical 256px brush tile plus bilinear taps fits in 2 MiB.
+                        if warp.is_none() && pixels.len() <= 2 * 1024 * 1024 / size_of::<Pixel>() {
+                            cache.set(Some(DecodedTile {
+                                path: path.clone(), authored, placement, sample, size, crop, pixels,
+                            }));
+                        }
+                    }
                 }
             }
             Some("shape") => {
@@ -1373,16 +1450,27 @@ impl Canvas<'_> {
                 if shape.kind == "path" {
                     let geometry = shape.geometry.filter(|p| p.valid() && p.anchors.len() >= 2)
                         .ok_or("路径几何无效")?;
+                    if (!geometry.closed && !shape.contours.is_empty())
+                        || !crate::pen_path::valid_contours(&shape.contours)
+                    {
+                        return Err("路径内轮廓无效".into());
+                    }
                     let effects = crate::vector_path::PathEffects {
                         end_width: stroke.and(shape.end_width),
                         stroke_end: shape.stroke_end.map(|hex| self.color(hex)).transpose()?,
                         fill_end: shape.fill_end.map(|hex| self.color(hex)).transpose()?,
+                        svg_ramp: match (shape.fill_interpolation, shape.fill, shape.fill_end) {
+                            (Some("sRGB"), Some(a), Some(b)) if self.space != "linear" => Some(
+                                crate::vector_path::svg_ramp(self.space, color_bytes(a)?, color_bytes(b)?)?,
+                            ),
+                            _ => None,
+                        },
                         fill_angle: shape.fill_angle.unwrap_or(0.),
                         mirror_x: matches!(shape.mirror, Some("x" | "xy")),
                         mirror_y: matches!(shape.mirror, Some("y" | "xy")),
                     };
                     let (path, bounds) = crate::vector_path::PathPaint::prepare(
-                        self.grid, placement, &style, &geometry, effects,
+                        self.grid, placement, &style, &geometry, &shape.contours, effects,
                     );
                     if let Some(warp) = &warp {
                         draw_warped_layer(
@@ -1455,49 +1543,11 @@ impl Canvas<'_> {
         Ok(())
     }
 
-    fn image(
-        &self,
-        paint: &mut LayerPaint<'_>,
-        size: [usize; 2],
-        pixels: &[Pixel],
-        placement: [f64; 6],
-        warp: Option<&AuthoredWarp>,
-    ) -> Result<()> {
-        if let Some(warp) = warp {
-            draw_warped_layer(
-                self.grid,
-                placement,
-                warp,
-                WarpedLayer::Image(pixels, size),
-                |pixels| paint.draw(pixels.iter().copied()),
-            )?;
-            return Ok(());
-        }
+    fn image_placement(
+        &self, size: [usize; 2], placement: [f64; 6], sample: Option<usize>,
+    ) -> ([f64; 6], [usize; 2], usize) {
         let [side, raster, left, bottom] = self.grid;
         let top = raster - bottom - side;
-        let sample = paint.local_pixel();
-        if size == [raster; 2] && placement == [0.5, 0.5, 1.0, 0.0, 1.0, 1.0] {
-            if let Some(id) = sample {
-                let offset = (top + side - 1 - id / side) * raster + left + id % side;
-                let ink = pixels[offset];
-                if ink[3] > 0.0 {
-                    paint.draw(std::iter::once((id, ink)));
-                }
-                return Ok(());
-            }
-            for [first, last, _, _] in bands([0, side, 0, side]) {
-                paint.draw((first..last).flat_map(|row| {
-                    let start = (top + side - 1 - row) * raster + left;
-                    pixels[start..start + side]
-                        .iter()
-                        .copied()
-                        .enumerate()
-                        .filter(|(_, ink)| ink[3] > 0.0)
-                        .map(move |(col, ink)| (row * side + col, ink))
-                }));
-            }
-            return Ok(());
-        }
         let mut affine = [0.0; 6];
         let mut rows = [0; 2];
         let (side, left, top) = sample.map_or((side, left, top), |id| {
@@ -1513,30 +1563,76 @@ impl Canvas<'_> {
             &mut affine,
             &mut rows,
         );
-        let step = (131072 / side).max(1);
-        let [width, height] = size;
+        (affine, rows, side)
+    }
+
+    fn image(
+        &self,
+        paint: &mut LayerPaint<'_>,
+        size: [usize; 2],
+        pixels: &[Pixel],
+        placement: [f64; 6],
+        warp: Option<&AuthoredWarp>,
+        crop @ [ox, oy, stride]: [usize; 3],
+    ) -> Result<()> {
+        if let Some(warp) = warp {
+            draw_warped_layer(
+                self.grid,
+                placement,
+                warp,
+                WarpedLayer::Image(pixels, size),
+                |pixels| paint.draw(pixels.iter().copied()),
+            )?;
+            return Ok(());
+        }
+        let sample = paint.local_pixel();
+        let (affine, rows, side) = self.image_placement(size, placement, sample);
+        if rows[0] >= rows[1] {
+            return Ok(());
+        }
+        // A 1:1 image may occupy only part of the editing grid. At exact
+        // pixel centers both interpolation weights are zero. Intersect the
+        // source with this tile and draw its rows without staging samples.
+        let [a, b, x, d, e, y] = affine;
+        if [a, b, d, e] == [1., 0., 0., 1.] && x.fract() == 0. && y.fract() == 0. {
+            let overlap = |offset: f64, length: usize| {
+                let dst = (-offset).max(0.) as usize;
+                let src = offset.max(0.) as usize;
+                (dst, src, side.saturating_sub(dst).min(length.saturating_sub(src)))
+            };
+            let (left, sx, width) = overlap(x, size[0]);
+            let (top, sy, height) = overlap(y, size[1]);
+            if width == 0 || height == 0 {
+                return Ok(());
+            }
+            let bottom = side - top - height;
+            for [first, last, _, _] in bands([0, height, 0, width]) {
+                paint.draw((first..last).flat_map(|row| {
+                    let start = (sy + height - 1 - row - oy) * stride + (sx - ox);
+                    let dst = (bottom + row) * side + left;
+                    pixels[start..start + width]
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .filter(|(_, ink)| ink[3] > 0.0)
+                        .map(move |(col, ink)| (sample.unwrap_or(dst + col), ink))
+                }));
+            }
+            return Ok(());
+        }
+        let step = (131072 / side).max(1).min(rows[1] - rows[0]);
         let mut ids = Vec::<isize>::with_capacity(step * side);
         let mut values = Vec::<Pixel>::with_capacity(step * side);
         for start in (rows[0]..rows[1]).step_by(step) {
             let count = step.min(rows[1] - start);
             ids.clear();
             values.clear();
-            // Buffers cover the entire band. Each emitted pixel has a unique
-            // index inside this target grid.
-            let used = unsafe {
-                arachne_sample_affine_v3(
-                    pixels.as_ptr(),
-                    width,
-                    height,
-                    &affine,
-                    side,
-                    side,
-                    start,
-                    count,
-                    values.spare_capacity_mut().as_mut_ptr(),
-                    ids.spare_capacity_mut().as_mut_ptr(),
-                )
-            };
+            let used = sample_affine_region(
+                pixels, size, crop, affine, [side; 2], start,
+                &mut values.spare_capacity_mut()[..count * side],
+                Some(&mut ids.spare_capacity_mut()[..count * side]),
+            );
+            // The sampler initializes exactly the occupied prefix of both bands.
             unsafe {
                 ids.set_len(used);
                 values.set_len(used);

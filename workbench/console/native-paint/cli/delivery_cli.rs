@@ -3,8 +3,11 @@ use super::{access, local_workbench::Workbench, location, registered_scene, rend
 use clap::{Args, Subcommand};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{fs, io::Write, path::PathBuf};
+use std::{fs, io::{self, Write}, path::{Path, PathBuf}};
 use uuid::Uuid;
+
+#[path = "drawing_cli.rs"]
+mod drawing_cli;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -36,15 +39,49 @@ impl Output {
             file.sync_all()?;
             drop(file);
             if self.replace {
-                fs::rename(&temp, &self.output)
+                fs::rename(&temp, &self.output)?;
             } else {
-                fs::hard_link(&temp, &self.output)
-            }?;
+                self.publish_new(&temp, fs::hard_link(&temp, &self.output))?;
+            }
             Ok(output)
         })();
         let _ = fs::remove_file(&temp);
         result
     }
+
+    fn publish_new(&self, temp: &Path, linked: io::Result<()>) -> Result<()> {
+        match linked {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                return Err(super::output_exists(&self.output).into());
+            }
+            // Removable and network volumes may permit ordinary files only.
+            Err(_) => {}
+        }
+        let mut source = fs::File::open(temp)?;
+        let mut target = fs::File::create_new(&self.output)?;
+        let result = io::copy(&mut source, &mut target).and_then(|_| target.sync_all());
+        if result.is_err() {
+            drop(target);
+            let _ = fs::remove_file(&self.output);
+        }
+        Ok(result?)
+    }
+}
+
+#[test]
+fn delivery_without_hard_links_still_refuses_to_replace_a_competing_output() {
+    let root = std::env::temp_dir().join(format!("arachne-volume-{}", Uuid::new_v4()));
+    fs::create_dir(&root).unwrap();
+    let temp = root.join("staged");
+    fs::write(&temp, b"first").unwrap();
+    let output = Output { output: root.join("result.png"), replace: false };
+    let publish = || output.publish_new(&temp, Err(io::ErrorKind::Unsupported.into()));
+    publish().unwrap();
+    fs::write(&temp, b"second").unwrap();
+    assert!(publish().is_err());
+    assert_eq!(fs::read(&output.output).unwrap(), b"first");
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[derive(Subcommand)]
@@ -149,6 +186,8 @@ pub fn export(project: Option<&str>, configured: Option<PathBuf>, args: Export) 
 
 #[derive(Subcommand)]
 pub enum Image {
+    #[command(flatten)]
+    Drawing(drawing_cli::Drawing),
     /// 新建二维绘制工程
     Create {
         #[arg(long)]
@@ -160,6 +199,24 @@ pub enum Image {
     },
     /// 查询文档和图层 ID
     Layers,
+    /// 精简列出直接或经内嵌对象引用此图像的材质通道
+    Users {
+        #[arg(long)]
+        document: String,
+    },
+    /// 仅让指定纹理集的单个通道使用独立副本，保留整个内嵌层级
+    Fork {
+        #[arg(long)]
+        document: String,
+        #[arg(long)]
+        slot: String,
+        #[arg(long)]
+        layer: String,
+        #[arg(long)]
+        channel: String,
+        #[arg(long)]
+        if_revision: u64,
+    },
     /// 新增像素图层
     AddLayer {
         #[arg(long)]
@@ -181,8 +238,14 @@ pub enum Image {
         #[arg(long)]
         if_revision: u64,
     },
-    /// 按画布原尺寸导出合成 PNG
+    /// 默认导出合成 PNG。输出 .psd 或 .ora 时改为分层导出（8 位 sRGB）
     Export {
+        /// 仅适用 PNG，导出指定图层复合，保持画板不变
+        #[arg(long)]
+        comp: Option<String>,
+        /// 将指定图层的蒙版单独导出为灰度 PNG（含浓度和羽化）
+        #[arg(long, conflicts_with = "comp", value_name = "LAYER_ID")]
+        mask_layer: Option<String>,
         #[arg(long)]
         document: Option<String>,
         #[arg(long)]
@@ -298,12 +361,39 @@ pub fn image(project: Option<&str>, configured: Option<PathBuf>, args: Image) ->
     }
     let (service, id, _) = registered_scene::desktop_workbench(project, configured)?;
     let root = format!("/api/projects/{id}");
+    // Query the same dependency graph as the properties panel. Do not fetch
+    // megabytes of layer/stroke data to find a single binding.
+    match &args {
+        Image::Drawing(cmd) => return cmd.run(&service,&id),
+        Image::Layers => return service.post(&format!("{root}/paint/image-index"),Default::default()),
+        Image::Export { file,document,if_revision,comp,mask_layer } =>
+            return drawing_cli::export(&service,&id,file,document.as_deref(),*if_revision,comp.as_deref(),mask_layer.as_deref()),
+        Image::Users { document } => {
+            let input = json!({"documentId":document});
+            return Ok(service.post(
+                &format!("{root}/paint/image-users"),
+                serde_json::from_value(input)?,
+            )?);
+        }
+        Image::Fork { document, slot, layer, channel, if_revision } => {
+            let copy = Uuid::new_v4().to_string();
+            let input = json!({"revision":if_revision,"operations":[{
+                "op":"image","action":"forkBinding","documentId":document,
+                "slot":slot,"materialLayerId":layer,"channel":channel,"newDocumentId":copy
+            }]});
+            let saved = service.post(
+                &format!("{root}/paint/commands?receipt=1"),
+                serde_json::from_value(input)?,
+            )?;
+            return Ok(json!({"action":"image.fork","project":id,
+                "revision":saved["revision"],"document":copy}));
+        }
+        _ => {}
+    }
     let doc = service.request(&root, None)?;
     let revision = doc["revision"].as_u64().ok_or("缺少工程修订号")?;
     let requested = match &args {
-        Image::Layers => return summary(&doc),
         Image::Stroke { document, .. }
-        | Image::Export { document, .. }
         | Image::AddLayer { document, .. } => document,
         _ => unreachable!(),
     };
@@ -327,25 +417,6 @@ pub fn image(project: Option<&str>, configured: Option<PathBuf>, args: Image) ->
             let saved = service.post(&route, serde_json::from_value(body)?)?;
             Ok(
                 json!({"action":"image.add-layer","project":id,"revision":saved["revision"],"layer":layer}),
-            )
-        }
-        Image::Export {
-            ref file,
-            if_revision,
-            ..
-        } => {
-            file.check()?;
-            if if_revision.is_some_and(|r| r != revision) {
-                return Err("工程修订已变化".into());
-            }
-            let bytes =
-                service.image_png(&id, &json!({"documentId":document,"revision":revision}))?;
-            if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-                return Err("没有收到 PNG 图像".into());
-            }
-            file.write(&bytes)?;
-            Ok(
-                json!({"action":"image.export","project":id,"revision":revision,"output":file.output,"bytes":bytes.len()}),
             )
         }
         Image::Stroke {

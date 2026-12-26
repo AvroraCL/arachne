@@ -1,6 +1,6 @@
 import {nodeChain} from './node-chain.mjs';
 
-function schema(labels){
+export function schema(labels){
   const mask=(caption,items)=>[caption,{id:['名称',Number(Object.keys(items)[0]),null,null,null,Object.entries(items)]}];
   const radius=['半径 (px)',4,1,256,1];
   return {

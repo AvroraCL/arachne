@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {requireCompatible} from './compatibility.mjs';
+import {compatibility,requireCompatible} from './compatibility.mjs';
 import {parsePackage,validId,packageLimit} from './package.mjs';
 
 const conflict=message=>Object.assign(Error(message),{status:409,code:'conflict'});
 const describe=p=>({...p.meta,hash:p.hash,enabled:p.enabled,builtin:p.builtin,
+  ...(p.incompatible?{incompatible:p.incompatible}:{}),
   ...(p.builtin?{installed_by:'system'}:provenance(p.installation))});
 
 // Provenance is for attribution, never a grant of additional permissions.
@@ -46,7 +47,6 @@ export function registry(data,bundled){
   }
   function installed(bytes,enabled,record){
     const pkg=parsePackage(bytes);
-    requireCompatible(pkg.meta);
     return {...pkg,enabled,builtin:false,bytes,installation:provenance(record)};
   }
   function restore(id){
@@ -70,8 +70,7 @@ export function registry(data,bundled){
         if(entry.meta.commands?.some(c=>activeNamespaces.has(id+'.'+c.id)))throw Error('命令与发行模块冲突');
         entries.set(id,entry);
       }
-    }catch(error){
-      if(error.code==='incompatible_plugin'){errors.push(id+' '+error.message);return;}
+    }catch{
       if(builtin)builtin.enabled=false;
       errors.push(id+' 的本地记录损坏，已停止加载');
     }
@@ -104,15 +103,26 @@ export function registry(data,bundled){
       }
     }catch{p.enabled=false;errors.push(id+' 的内置模块状态不可用');}
   }
+  // Apply host requirements after restoring ZIP and distribution preferences.
+  // Keep the saved choice for when a compatible host returns.
+  for(const entry of entries.values()){
+    const issues=compatibility(entry.meta.requires);
+    if(issues.length){entry.enabled=false;entry.incompatible=issues;}
+  }
   return {
-    list:()=>({plugins:[...entries.values()].map(describe),errors}),
+    list(){
+      const plugins=[...entries.values()].map(describe);
+      const unavailable=plugins.filter(p=>p.incompatible).map(p=>p.id+' '+p.incompatible.join('，'));
+      return {plugins,errors:[...errors,...unavailable]};
+    },
     get(id){return entries.get(id);},
     install(bytes,channel='manager',reserved=new Set()){
-      const p=installed(bytes,false,installation(channel)),{id}=p.meta;
+      const p=installed(Buffer.isBuffer(bytes)?bytes:Buffer.from(bytes),false,installation(channel)),{id}=p.meta;
+      requireCompatible(p.meta);
       if(entries.has(id)||conflictsWith(reservedNamespaces,id)||fs.existsSync(file(id)))throw conflict('插件 ID 已存在，请先核对已安装版本');
       if(reserved.has(id)||p.meta.commands?.some(c=>entries.has(id+'.'+c.id)||reservedNamespaces.has(id+'.'+c.id)))
         throw conflict('插件 ID 与命令名称冲突，请更换 ID');
-      persist(id,{enabled:false,hash:p.hash,zip:bytes.toString('base64'),installation:p.installation});
+      persist(id,{enabled:false,hash:p.hash,zip:p.bytes.toString('base64'),installation:p.installation});
       entries.set(id,p);
       return describe(p);
     },
@@ -128,6 +138,7 @@ export function registry(data,bundled){
       }
       if(action!=='enable'&&action!=='disable')throw Error('未知插件操作');
       const enabled=action==='enable';
+      if(enabled)requireCompatible(p.meta);
       persist(p.builtin?builtinKey(id):id,p.builtin?{enabled}:{enabled,hash,zip:p.bytes.toString('base64'),installation:p.installation});
       p.enabled=enabled;
       return describe(p);

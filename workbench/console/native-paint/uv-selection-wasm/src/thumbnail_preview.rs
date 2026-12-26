@@ -15,6 +15,7 @@ const MASK_FIELDS: &[&str] = &[
     "maskBase",
     "maskStrokes",
     "maskGradient",
+    "maskRaster",
     "maskDensity",
     "maskFeather",
     "maskTransform",

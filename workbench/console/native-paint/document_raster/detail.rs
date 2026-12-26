@@ -30,7 +30,7 @@ pub(crate) fn render_native_region(
     {
         return Ok(());
     }
-    let layers = prepare_layers(authored)?;
+    let layers = prepare_layers(authored, document.color_space)?;
     // Checkpoints use the original editing grid. Translated virtual fills
     // have grid-relative bounds too. Neither can be cropped as 8K bytes.
     if authored.iter().any(|layer| {

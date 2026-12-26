@@ -48,6 +48,34 @@ struct Layer {
     channel_blend: HashMap<String,String>,
 }
 
+impl Layer {
+    fn channel_amount(&self, name: &str) -> f64 {
+        if self.channels.get(name) == Some(&true) {
+            self.channel_opacity.get(name).copied().unwrap_or(1.0)
+        } else {
+            0.0
+        }
+    }
+
+    fn mask_reads_below(&self, inspecting: bool) -> bool {
+        (self.mask_enabled || inspecting) && self.mask_effects.iter().any(|effect| {
+            matches!(effect.kind.as_str(), "compare" | "microRelief")
+                && effect.enabled && effect.opacity > 0.0
+        })
+    }
+
+    fn passes_through(&self) -> bool {
+        CHANNELS.iter().any(|channel| {
+            let mode = if channel.name == "color" {
+                self.blend.as_deref()
+            } else {
+                self.channel_blend.get(channel.name).map(String::as_str)
+            };
+            mode == Some("passthrough") && self.channel_amount(channel.name) > 0.0
+        })
+    }
+}
+
 #[derive(Deserialize)]
 struct Effect {
     kind: String,
@@ -76,12 +104,12 @@ pub struct PlannedLayer {
 
 pub(crate) fn plan_material(
     layers: &[serde_json::Value], inspect: Option<String>, isolated: Option<String>,
-) -> Result<Vec<PlannedLayer>, String> {
+) -> Result<(Vec<PlannedLayer>, Option<usize>), String> {
     let layers: Vec<Layer> = layers.iter().map(Layer::deserialize)
         .collect::<Result<_, _>>().map_err(|error| error.to_string())?;
     let mut output: Vec<_> = (0..layers.len()).map(|_| PlannedLayer::default()).collect();
-    plan(Stack {layers, inspect, isolated}, &mut output).map_err(str::to_owned)?;
-    Ok(output)
+    let reset = plan(Stack {layers, inspect, isolated}, &mut output).map_err(str::to_owned)?;
+    Ok((output, reset))
 }
 
 impl Default for PlannedLayer {
@@ -97,7 +125,7 @@ impl Default for PlannedLayer {
     }
 }
 
-fn plan(stack: Stack, output: &mut [PlannedLayer]) -> Result<(), &'static str> {
+fn plan(stack: Stack, output: &mut [PlannedLayer]) -> Result<Option<usize>, &'static str> {
     let Stack {
         layers,
         inspect,
@@ -119,28 +147,41 @@ fn plan(stack: Stack, output: &mut [PlannedLayer]) -> Result<(), &'static str> {
     let inspect = index_of(inspect.as_deref());
     let isolated = index_of(isolated.as_deref());
     let target = inspect.or(isolated);
-    // Pass-through and compare both depend on the visible composite below.
+    // Pass-through, comparison and micro-relief read the visible composite below.
     // Keep it alive for solo views and layer thumbnails as well as mask inspection.
-    let backdrop = target.filter(|&i| {
-        let l=&layers[i];
-        l.mask_effects.iter().any(|e|e.kind=="compare" && e.enabled)
-            || isolated.is_some() && (l.blend.as_deref()==Some("passthrough")
-                || l.channel_blend.values().any(|v|v=="passthrough"))
+    let mut backdrop = target.filter(|&i| {
+        let layer = &layers[i];
+        layer.mask_reads_below(inspect == Some(i)) || isolated.is_some() && layer.passes_through()
     });
-    let mut wanted: Vec<_> = (0..layers.len())
-        .map(|i| target.is_none_or(|target| target == i) || backdrop.is_some_and(|end| i<end))
-        .collect();
-    if isolated.is_some() {
-        for (i, parent) in parents.iter().enumerate() {
-            wanted[i] |= parent.is_some_and(|parent| wanted[parent]);
+    let mut reset = None;
+    // Expand the solo subtree before adding backdrop layers. A folder that
+    // contributes below the target must not pull in siblings above it.
+    let mut solo = vec![false; layers.len()];
+    if let Some(root) = isolated {
+        solo[root] = true;
+        for i in root + 1..layers.len() {
+            solo[i] = parents[i].is_some_and(|parent| solo[parent]);
         }
     }
+    let mut wanted: Vec<_> = (0..layers.len())
+        .map(|i| target.is_none_or(|target| target == i) || solo[i] || backdrop.is_some_and(|end| i < end))
+        .collect();
 
     // Effect references point down the stack. Reverse iteration expands transitive
     // dependencies before their source rows are considered for rendering.
     for (i, layer) in layers.iter().enumerate().rev() {
         let mut row = PlannedLayer::default();
         row.anchors = output[i].anchors;
+        // An anchor can in turn depend on the composite beneath its source.
+        // Evaluate this prefix once, then keep only its published anchors.
+        if row.anchors != 0 && backdrop.is_none() && target.is_some_and(|root| i < root)
+            && layer.visible && layer.opacity > 0.0
+            && (layer.mask_reads_below(false) || layer.passes_through())
+        {
+            backdrop = Some(i + 1);
+            wanted[..i].fill(true);
+            reset = isolated;
+        }
         row.mask_enabled = layer.mask_enabled || inspect == Some(i);
         if row.mask_enabled {
             // Project validation limits each stack to 12 effects.
@@ -175,9 +216,10 @@ fn plan(stack: Stack, output: &mut [PlannedLayer]) -> Result<(), &'static str> {
         let parent_visible = parent
             .and_then(|index| folder_visible[index])
             .unwrap_or(isolated.is_none() || below);
-        let visible = isolated == Some(i) || parent_visible && layer.visible;
+        let visible = isolated == Some(i)
+            || (isolated.is_none() || below || solo[i]) && parent_visible && layer.visible;
         row.scope_from = parent
-            .filter(|&id| parent_visible && id < i)
+            .filter(|&id| isolated != Some(i) && parent_visible && id < i)
             .map_or(-1, |id| id as isize);
         let inspection = inspect == Some(i);
         if layer.kind == "group" {
@@ -207,16 +249,13 @@ fn plan(stack: Stack, output: &mut [PlannedLayer]) -> Result<(), &'static str> {
             DRAW
         };
         for (value, channel) in row.channels.iter_mut().zip(CHANNELS.iter()) {
-            let name = channel.name;
-            if layer.channels.get(name) == Some(&true) {
-                *value = layer.channel_opacity.get(name).copied().unwrap_or(1.0);
-            }
+            *value = layer.channel_amount(channel.name);
         }
         if !inspection && !row.channels.iter().any(|&value| value > 0.0) {
             row.action = SKIP;
         }
     }
-    Ok(())
+    Ok(reset)
 }
 
 /// # Safety

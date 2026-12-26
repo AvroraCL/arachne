@@ -258,6 +258,7 @@ fn execute(projects: &Path, mut request: Request) -> Result<Fork> {
     }
     let document = &mut request.snapshot;
     document.shift_remove("strokeSaveReceipts");
+    document.shift_remove("nameRevision");
     document.insert("id".into(), serde_json::value::to_raw_value(&id).unwrap());
     document.insert("name".into(), request.name);
     document.insert(

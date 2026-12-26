@@ -141,6 +141,8 @@ pub(crate) fn manage(args: &[u8]) -> Result<Vec<u8>, Failure> {
                 encoded(json!(req.updated))?,
             );
             doc.insert("name".into(), &title);
+            // A catalog rename does not add a step to the scene undo stack.
+            doc.insert("nameRevision".into(), &rev);
             doc.insert("revision".into(), &rev);
             doc.insert("updated".into(), &time);
             doc.shift_remove("untitled");

@@ -1,5 +1,5 @@
 import {resolveViewLayer} from './public/render-view-layers.mjs';
-import {PAINT,runPaintJob,paintPreviewFolder} from './paint.mjs';
+import {PAINT,runPaintJob,paintPreviewFolder,refreshLinkedDrawings} from './paint.mjs';
 import fs from 'node:fs';
 import {constants as buffers} from 'node:buffer';
 import path from 'node:path';
@@ -211,6 +211,10 @@ export function submitViewLayers(doc,{revision,requestId,names,settings}){
 export function submitRenderBatch(doc,{revision,requestId,bookmarkIds,settings}){
   if(doc.workflowType!==PAINT)throw Error('请选择涂装工程');
   if(revision!==doc.revision)throw Object.assign(Error('工程修订已变化'),{status:409,currentRevision:doc.revision});
+  if(settings?.viewLayer!==undefined){
+    const {samples}=resolveViewLayer(doc,settings.viewLayer);
+    settings={...settings,samples};
+  }
   const existing=typeof requestId==='string'
     ?jobsForRequest(doc.id,requestId+':','prefix'):[];
   const byId=new Map(existing.map(job=>[job.id,job]));
@@ -288,7 +292,13 @@ async function executeJob(entry){
     const doc=readSnapshot(job.projectId,job.id,job.revision);
     await runPaintJob(job,doc,{renderExtension,stage,update,runProcess,getJob,reusableBakeJobIds,signal,snapshot});
     cancelled(job);
-    update(job,transition('complete'));
+    let drawingSync;
+    if(job.type==='paint-render'){
+      try{drawingSync=await refreshLinkedDrawings(doc,job,jobDir(job.projectId,job.id),signal);}
+      catch(error){drawingSync='保留原底图，'+error.message;}
+      cancelled(job);
+    }
+    update(job,{...transition('complete'),...(drawingSync&&{drawingSync})});
   }catch(error){
     if(job.cancelRequested||error.cancelled)update(job,transition('abort'));
     else{

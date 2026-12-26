@@ -1,0 +1,130 @@
+import {unzipSync} from 'three/addons/libs/fflate.module.js';
+import sharp from 'sharp';
+// Run from workbench/console with ARACHNE_BROWSER set to an installed Chromium browser.
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {spawn} from 'node:child_process';
+import {readFile} from 'node:fs/promises';
+import net from 'node:net';
+import {setTimeout as sleep} from 'node:timers/promises';
+import {chromium} from 'playwright-core';
+import {createTestRun} from './test-run-directory.mjs';
+
+async function until(check){
+  for(let i=0;i<300;i++){
+    const result=await check();
+    if(result)return result;
+    await sleep(100);
+  }
+  throw Error('M-01 工作台等待超时');
+}
+await using run=await createTestRun('m01-resume-');
+const socket=net.createServer().listen(0,'127.0.0.1');
+await once(socket,'listening');
+const {port}=socket.address(),base='http://127.0.0.1:'+port;
+await new Promise(resolve=>socket.close(resolve));
+const server=spawn(process.execPath,['server.mjs','--port',String(port)],{
+  stdio:['pipe','inherit','inherit'],
+  env:{...process.env,ARACHNE_DATA_DIR:run.path,ARACHNE_ALLOW_EXTERNAL_DATA:'1',ARACHNE_SERVICE_STDIN:'1'}
+});
+const stopped=once(server,'close');
+let browser;
+try{
+  await until(()=>fetch(base+'/api/health').then(r=>r.ok,()=>false));
+  const result=await fetch(base+'/api/projects/paint-import',{method:'POST',headers:{'Content-Type':'application/zip',Origin:base},
+    body:await readFile('../../examples/m01/M-01.arcd')});
+  if(!result.ok)throw Error(await result.text());
+  const {id}=await result.json();
+  const read=async()=>await (await fetch(base+'/api/projects/'+id)).json();
+  const saved=async revision=>until(async()=>{
+    const doc=await read();
+    if(doc.revision>revision)return doc;
+  });
+  browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,
+    args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  const page=await browser.newPage({viewport:{width:1350,height:880}});
+  const errors=[];
+  page.on('pageerror',err=>errors.push(err.message));
+  await page.goto(base+'/paint.html?project='+id);
+  await page.waitForSelector('[data-state="ready"] canvas');
+  await page.locator('.area-switch button').getByText('动画',{exact:true}).first().click();
+  const {revision}=await read();
+  await page.getByText('创建 360° 转台',{exact:true}).first().click();
+  await saved(revision);
+  const open=page.locator('.motion-output').first(),e=page.locator('.motion-export[open]');
+  await open.click();
+  const set=(name,value)=>e.locator('select[aria-label="'+name+'"],input[aria-label="'+name+'"]').evaluate((s,v)=>{
+    s.value=v;s.dispatchEvent(new Event('input',{bubbles:true}));s.dispatchEvent(new Event('change',{bubbles:true}));
+  },value);
+  async function range(format){
+    await set('动画格式',format);await set('动画输出尺寸','640×360');
+    await set('导出终点','31');await set('帧步长','15');
+  }
+  await range('png');
+  await e.locator('.motion-composite summary').click();
+  await e.locator('button[aria-label="添加节点"]').click();
+  await e.locator('.chain-node input').first().fill('1');
+  // Verify a transparent foreground and opaque background in actual WebGL.
+  await page.evaluate(async()=>{
+   const T=await import('three'),{createMattePass}=await import('/animation-matte.mjs');
+   const w=64,h=64,renderer=new T.WebGLRenderer(),scene=new T.Group();
+   renderer.setSize(w,h,false);
+   const camera=new T.PerspectiveCamera(45,1,.01,20);
+   camera.position.z=3;
+   for(const [z,a] of [[0,1],[.2,.25]]){
+     const mat=new T.MeshBasicMaterial({opacity:a,transparent:a<1});
+     mat.name='m'+z;
+     const mesh=new T.Mesh(new T.PlaneGeometry(1,1),mat);
+     mesh.name='test'+z;mesh.position.z=z;
+     scene.add(mesh);
+   }
+   const m=createMattePass(renderer,w,h);
+   try{
+     m.draw(scene,camera,{optics:{enabled:true,fStop:2.8,focusDistance:3,focusMode:'target',ratio:1,blades:0,rotation:0},focusTarget:[0,0,0]},0,1);
+     const data=await m.finish().arrayBuffer();
+     const view=new DataView(data);
+     const value=channel=>view.getFloat32(data.byteLength-(8+32*w)*32+8+(w*channel+32)*4,true);
+     console.log('coverage',value(4),value(6));
+     if(value(4)!==.25||value(6)!==.75)throw Error('wrong coverage '+[value(4),value(6)]);
+   }finally{m.dispose();renderer.dispose();}
+   window.saved=0;window.reused=0;
+   const put=Cache.prototype.put,match=Cache.prototype.match;
+   Cache.prototype.put=async function(...args){
+     await put.apply(this,args);
+     if(String(args[0]).includes('/animation-cache/')&&++window.saved===1)
+       document.querySelector('.motion-export[open] .motion-actions:last-child button').click();
+   };
+   Cache.prototype.match=async function(...args){
+     const result=await match.apply(this,args);
+     if(result&&String(args[0]).includes('/animation-cache/'))window.reused++;
+     return result;
+   };
+  });
+  await e.getByRole('button',{name:'开始导出'}).click();
+  await page.waitForFunction(()=>window.saved===1&&!document.querySelector('.motion-export .motion-primary')?.disabled);
+  async function render(){
+    const file=page.waitForEvent('download',{timeout:60000});
+    await e.getByRole('button',{name:'开始导出'}).click();
+    const frames=unzipSync(await readFile(await (await file).path()));
+    assert.equal(Object.keys(frames).length,3);
+    return frames;
+  }
+  const resumed=await render();
+  assert.deepEqual(await page.evaluate(()=>[window.saved,window.reused]),[3,1]);
+  await open.click();await range('png');
+  const clean=await render();
+  const raw=bytes=>sharp(bytes).raw().toBuffer();
+  for(const key of Object.keys(clean)){
+    assert.ok((await raw(clean[key])).equals(await raw(resumed[key])),key+' 续渲像素不一致');
+  }
+  await open.click();await range('crypto');await set('运动模糊','2');
+  const mattes=await render();
+  const first=Buffer.from(mattes['frame_000001.exr']);
+  assert.ok(first.includes('CryptoObject00.R')&&first.includes('CryptoMaterial00.G'));
+  assert.ok(!first.equals(mattes['frame_000016.exr']));
+  assert.deepEqual(errors,[]);
+  console.log('PASS M-01 animated mattes and pixel-identical composite resume');
+}finally{
+  await browser?.close();
+  server.stdin.end();await stopped;
+}

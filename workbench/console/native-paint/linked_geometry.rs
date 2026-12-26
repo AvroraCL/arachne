@@ -57,6 +57,34 @@ impl Merge<'_> {
         a.push(v);
         Ok(a.len() - 1)
     }
+    fn use_extension(&mut self, name: &str) -> Result<()> {
+        for key in ["extensionsUsed", "extensionsRequired"] {
+            if key == "extensionsRequired"
+                && !self.src[key]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|n| n == name))
+            {
+                continue;
+            }
+            if !self.dst[key]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|n| n == name))
+            {
+                self.append(key, json!(name))?;
+            }
+        }
+        Ok(())
+    }
+    fn texture_info(&mut self, info: &mut Value) -> Result<()> {
+        if !info.is_object() {
+            return Err("源模型纹理信息无效".into());
+        }
+        self.remap("textures", &mut info["index"])?;
+        if info["extensions"].get("KHR_texture_transform").is_some() {
+            self.use_extension("KHR_texture_transform")?;
+        }
+        Ok(())
+    }
     fn remap(&mut self, kind: &'static str, id: &mut Value) -> Result<()> {
         let i = index(id)?;
         if let Some(n) = self.mapped.get(&(kind, i)) {
@@ -78,12 +106,12 @@ impl Merge<'_> {
                 v.as_object_mut().unwrap().remove("extras");
                 for k in ["normalTexture", "occlusionTexture", "emissiveTexture"] {
                     if v.get(k).is_some() {
-                        self.remap("textures", &mut v[k]["index"])?;
+                        self.texture_info(&mut v[k])?;
                     }
                 }
                 for k in ["baseColorTexture", "metallicRoughnessTexture"] {
                     if v["pbrMetallicRoughness"].get(k).is_some() {
-                        self.remap("textures", &mut v["pbrMetallicRoughness"][k]["index"])?;
+                        self.texture_info(&mut v["pbrMetallicRoughness"][k])?;
                     }
                 }
                 if v.get("extensions").is_some() {
@@ -91,7 +119,26 @@ impl Merge<'_> {
                 }
             }
             "textures" => {
-                self.remap("images", &mut v["source"])?;
+                // Both the fallback and the extension refer to the source
+                // document's images. An extension-only texture has no fallback.
+                let mut found = false;
+                if let Some(source) = v.get_mut("source") {
+                    self.remap("images", source)?;
+                    found = true;
+                }
+                if let Some(extensions) = v.get_mut("extensions") {
+                    for (name, ext) in extensions.as_object_mut().ok_or("源模型纹理扩展无效")?
+                    {
+                        if let Some(source) = ext.get_mut("source") {
+                            self.remap("images", source)?;
+                            found = true;
+                        }
+                        self.use_extension(name)?;
+                    }
+                }
+                if !found {
+                    return Err("源模型纹理缺少图像".into());
+                }
                 if v.get("sampler").is_some() {
                     self.remap("samplers", &mut v["sampler"])?;
                 }
@@ -277,4 +324,46 @@ pub fn link_geometry(config: &Path) -> Result<()> {
     merge.dst["buffers"][0]["byteLength"] = json!(merge.buffer.len());
     write_glb(&r.output, &serde_json::to_vec(&merge.dst)?, &merge.buffer)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn linked_textures_remap_alternatives_and_keep_used_extensions() {
+        let mut merge = Merge {
+            src: json!({
+                "extensionsRequired":["EXT_texture_webp", "KHR_materials_unlit"],
+                "extensionsUsed":["EXT_texture_webp", "KHR_texture_transform", "KHR_materials_unlit"],
+                "bufferViews":[{"buffer":0,"byteLength":4},{"buffer":0,"byteOffset":4,"byteLength":4}],
+                "images":[{"bufferView":0,"mimeType":"image/png"},{"bufferView":1,"mimeType":"image/webp"}],
+                "textures":[{"source":0,"extensions":{"EXT_texture_webp":{"source":1}}},
+                    {"extensions":{"EXT_texture_webp":{"source":1}}}],
+                "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{
+                    "index":0,"extensions":{"KHR_texture_transform":{"texCoord":1}}}}}]
+            }),
+            dst: json!({"images":[{"name":"local"}], "extensionsUsed":["KHR_texture_transform"]}),
+            buffer: Vec::new(),
+            data: b"ABCD1234",
+            views: HashMap::new(),
+            accessors: HashMap::new(),
+            mapped: HashMap::new(),
+            prefix: "linked_".into(),
+        };
+        merge.remap("materials", &mut json!(0)).unwrap();
+        let texture = &merge.dst["textures"][0];
+        assert_eq!(texture["source"], 1);
+        assert_eq!(texture["extensions"]["EXT_texture_webp"]["source"], 2);
+        merge.remap("textures", &mut json!(1)).unwrap();
+        let only = &merge.dst["textures"][1];
+        assert!(only.get("source").is_none());
+        assert_eq!(only["extensions"]["EXT_texture_webp"]["source"], 2);
+        assert_eq!(
+            merge.dst["extensionsUsed"],
+            json!(["KHR_texture_transform", "EXT_texture_webp"])
+        );
+        assert_eq!(merge.dst["extensionsRequired"], json!(["EXT_texture_webp"]));
+        assert_eq!(merge.buffer, b"ABCD1234");
+    }
 }

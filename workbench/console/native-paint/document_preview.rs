@@ -140,6 +140,12 @@ pub fn run_document_previews(mut input: impl BufRead, mut output: impl Write) ->
     while input.read_line(&mut line)? != 0 {
         let job = PreviewJob::from_line(&line)?;
         line.clear();
+        let limit = job.config["tileCacheBytes"].as_u64().unwrap_or(0);
+        let used = crate::document_png::tile_cache::set_limit(limit);
+        if job.config["command"] == "image-cache" {
+            write_live_reply(&mut output, job.id, used.to_string().as_bytes(), false, false)?;
+            continue;
+        }
         if job.check_inputs {
             if let Some(input) = job.config.get("input") {
                 if let Err(error) = files.verify(input) {

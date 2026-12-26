@@ -457,7 +457,11 @@ impl<'a> RegisteredGlb<'a> {
         if entry.kind != kind {
             return Err("GLB 顶点数据格式无效或使用了稀疏访问器");
         }
-        Rows::read(self.binary, directory, entry, columns)
+        self.read_entry(entry, columns)
+    }
+
+    pub(crate) fn read_entry(&self, entry: &crate::glb_binary::Entry, columns: usize) -> Result<Rows<'a>, &'static str> {
+        Rows::read(self.binary, &self.directory, entry, columns)
     }
 
     pub(crate) fn primitive(&self, part: &PrimitiveBinding) -> Result<ValidPrimitive<'a>, &'static str> {

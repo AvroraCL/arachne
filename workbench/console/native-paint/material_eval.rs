@@ -125,7 +125,37 @@ struct InputPlan {
     nodes: Vec<InputNode>,
 }
 
+impl InputPlan {
+    // The graph is topologically ordered. Only dependent neighbourhood
+    // operators extend each other's reach; parallel branches share the halo.
+    fn halo(&self) -> usize {
+        let mut depths = HashMap::new();
+        let mut rows = 0;
+        for node in &self.nodes {
+            let prior = node.inputs.values()
+                .filter_map(|link| depths.get(link.node.as_str()).copied())
+                .max().unwrap_or(0);
+            let sampled = match node.kind.as_str() {
+                "geometryNormal" => 1,
+                "bump" => 1 + node.inputs.get("height")
+                    .and_then(|link| depths.get(link.node.as_str())).copied().unwrap_or(0),
+                "principled" if node.params["subsurface"].as_f64().is_some_and(|n| n > 0.) =>
+                    1 + node.inputs.get("color")
+                        .and_then(|link| depths.get(link.node.as_str())).copied().unwrap_or(0),
+                _ => 0,
+            };
+            let depth = prior.max(sampled);
+            if depth != 0 {
+                depths.insert(node.id.as_str(), depth);
+                rows = rows.max(depth);
+            }
+        }
+        rows
+    }
+}
+
 pub struct Plan {
+    halo: usize,
     glass_index: Option<Source>,
     nodes: Vec<Node>,
     surface: Option<Surface>,
@@ -171,6 +201,7 @@ impl Plan {
         saturating_indices: bool,
     ) -> Result<Self> {
         let mut plan = Self {
+            halo: input.halo(),
             nodes: Vec::new(),
             surface: None,
             glass_index: None,
@@ -679,6 +710,10 @@ impl BakeGraph {
             plan: Plan::compile(input, arm, arm)?,
             images,
         })
+    }
+
+    pub(crate) fn halo(&self) -> usize {
+        self.plan.halo
     }
 
     pub(crate) fn needs_positions(&self) -> bool {

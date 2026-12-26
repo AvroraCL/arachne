@@ -33,5 +33,5 @@ export function resolveViewLayer(doc,name){
     if(layer.lights.some(id=>!lights.some(l=>l.id===id)))throw Error('视图层灯光已移除，请重新选择');
     lighting={...(lighting??renderLightingDefaults),preset:'custom',lights:lights.filter(l=>group.has(l.id))};
   }
-  return {samples,objects,material,lighting};
+  return {samples,objects,material,lighting,overrideLighting:layer.lights!==null};
 }

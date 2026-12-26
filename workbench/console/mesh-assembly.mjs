@@ -24,6 +24,8 @@ export function assemblyStep(request,count){
      nodes.some(i=>!Number.isSafeInteger(i)||i<0||i>=count)||new Set(nodes).size!==nodes.length)
     throw Error('请重新选择要处理的网格');
   const step={type,node,nodes};
+  // Old separation recipes used slot-local IDs and must keep their node order.
+  if(type==='separateLoose')Object.assign(step,{sharedPositions:true,framePositions:true});
   // Raw glTF may repeat a position on each side of an attribute seam.
   // Keep legacy recipes on their original accessor-based indexing.
   if(surfaceTypes.has(type)||topologyTypes.has(type))step.geometricEdges=true;
@@ -140,7 +142,7 @@ export function assembleMesh(op,{file,doc,changed,hidden,part,primitiveCount,ind
   if(topologyTypes.has(type))return editTopology(op,{part,indexSelection,reserveAtlas,chartFaces});
   if(surfaceTypes.has(type))return editSurface(op,{doc,indexSelection,part,reserveAtlas});
   const source=id=>doc.meshes[doc.nodes[id].mesh];
-  const partsOf=id=>Array.from({length:primitiveCount(id)},(_,i)=>part(id,i));
+  const partsOf=(id,frameOnly=false)=>Array.from({length:primitiveCount(id)},(_,i)=>part(id,i,frameOnly));
   function put(id,i,mesh){
     indexSelection(mesh);changed.set(id+':'+i,{node:id,i,mesh});
   }
@@ -151,15 +153,29 @@ export function assembleMesh(op,{file,doc,changed,hidden,part,primitiveCount,ind
   if(type==='setOrigin'&&op.mode==='bounds'){
     for(const id of op.nodes){
       const box=new Box3();
-      for(const mesh of partsOf(id))for(const face of mesh.faces.values())for(const c of face)box.expandByPoint(c.p);
+      for(const mesh of partsOf(id,true))for(const face of mesh.faces.values())for(const c of face)box.expandByPoint(c.p);
       centers[id]=box.getCenter(new Vector3()).toArray();
     }
+  }
+  // In-flight edits can allocate new IDs independently for each slot.
+  // Frame edits preserve vertex IDs. Scope them to the original instance
+  // as joined objects can reference the same accessor at different transforms.
+  const positions=[],groupsBySource=new Map();
+  if(op.sharedPositions)for(const [i,p] of source(node).primitives.entries()){
+    const entry=changed.get(node+':'+i);
+    const key=entry?(op.framePositions?entry.mesh?.framePosition:undefined):p?.attributes?.POSITION;
+    if(key==null)continue;
+    if(!groupsBySource.has(key))groupsBySource.set(key,groupsBySource.size);
+    positions[i]=groupsBySource.get(key);
   }
   const inputs=partitions.has(type)?partsOf(node):[];
   if(op.parts?.some(p=>!inputs[p.primitive]))throw Error('选中的面已变化，请重新选择');
   const parts=inputs.map((mesh,i)=>{
     const out={count:mesh.faces.size,material:mesh.material};
-    if(type==='separateLoose')out.faces=Array.from(mesh.faces.values(),face=>face.map(c=>c.id));
+    if(type==='separateLoose'){
+      out.position=positions[i];
+      out.faces=Array.from(mesh.faces.values(),face=>face.map(c=>c.id));
+    }
     const picked=op.parts?.find(p=>p.primitive===i);
     if(picked){
       const rows=new Map([...mesh.faces.keys()].map((id,j)=>[id,j]));
@@ -201,7 +217,7 @@ export function assembleMesh(op,{file,doc,changed,hidden,part,primitiveCount,ind
     doc.nodes[node].mesh=doc.meshes.push(base)-1;
     let j=primitiveCount(node);
     for(const {node:id,geometry} of changes){
-      const pieces=partsOf(id);
+      const pieces=partsOf(id,true);
       if(j+pieces.length>1024)throw Error('合并后材质分段超过 1024 个');
       for(const [i,mesh] of pieces.entries()){
         base.primitives[j]=structuredClone(source(id).primitives[i]??{});
@@ -246,9 +262,13 @@ export function assembleMesh(op,{file,doc,changed,hidden,part,primitiveCount,ind
     for(const {node:id,matrix,geometry,parent} of changes){
       const item=doc.nodes[id];
       if(parent!==undefined)attach(id,parent);
-      if(geometry)for(const mesh of partsOf(id)){bakeFrame(mesh,geometry,transform);indexSelection(mesh);}
+      if(geometry)for(const mesh of partsOf(id,true)){bakeFrame(mesh,geometry,transform);indexSelection(mesh);}
       delete item.translation;delete item.scale;delete item.rotation;item.matrix=matrix;
     }
   }
-  return {selection,copies};
+  // Reuse the exact local frame solved by the native planner for rig deltas.
+  const bindingFrames=type==='setOrigin'&&op.mode==='bounds'?
+    op.nodes.map(node=>({node,geometry:changes.find(c=>c.node===node)?.geometry})):
+    type==='setOrigin'||type==='applyTransform'?changes.filter(c=>c.geometry):undefined;
+  return {selection,copies,bindingFrames};
 }

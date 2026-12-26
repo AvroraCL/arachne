@@ -11,7 +11,7 @@ test('embedded GLB textures seed editable maps with the right channels, alpha an
 import hashlib,io,json,struct,subprocess,sys,tempfile
 from pathlib import Path
 from PIL import Image
-from tests.glb_fixtures import write_glb
+from tests.glb_fixtures import append_texture,png_bytes,read_glb,write_glb
 
 name='材质 "原色"'
 points=struct.pack('<9f',0,0,0,1,0,0,0,1,0)
@@ -65,6 +65,65 @@ with tempfile.TemporaryDirectory() as temp:
         assert sample('color')==(0,0,0) and sample('metallic')==0 and sample('roughness')==expected[1]
         rejected=run(file,allChannels=True)
         assert rejected.returncode and 'TEXCOORD_0' in rejected.stderr
+
+    # A WebP-capable importer and the GLB channel merge must use the same source.
+    file=root/'WebP 与备用图.glb'
+    scene,data,expected=model(root/'原图.glb','WEBP',lossless=True)
+    scene['extensionsUsed']=['EXT_texture_webp']
+    scene['images'][0]['mimeType']='image/webp'
+    scene['materials'][0].pop('normalTexture')
+    data=bytearray(data)
+    append_texture(scene,data,png_bytes(Image.new('RGBA',(5,3),(20,30,40,50))),'备用图')
+    scene['textures'][0]['source']=scene['textures'].pop()['source']
+    write_glb(file,scene,data)
+    result=run(file)
+    assert result.returncode==0,result.stderr
+    assert sample('color')==expected[:3],sample('color')
+    assert sample('alpha')==expected[3]
+    assert sample('metallic')==expected[2]
+
+    scene['textures'][0].pop('source')
+    scene['extensionsRequired']=scene['extensionsUsed']
+    file=root/'仅WebP.glb'
+    write_glb(file,scene,data)
+    rough=root/'rough.png'
+    Image.new('L',(4096,4096),64).save(rough)
+    def checked(path):
+        return dict(file=str(path),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    delivered=root/'保留金属度.glb'
+    config.write_text(json.dumps(dict(model=dict(**checked(file),uvSha256=''),revision=1,
+        material=name,maps=dict(roughness=checked(rough)),activeChannels=['roughness'],out=str(delivered))))
+    result=subprocess.run([sys.argv[1],'paint-glb',config],capture_output=True,encoding='utf8')
+    assert result.returncode==0,result.stderr
+    exported,_=read_glb(delivered.read_bytes())
+    pbr=exported['materials'][0]['pbrMetallicRoughness']
+    assert abs(pbr['roughnessFactor']-64/255)<1e-6
+    assert abs(pbr['metallicFactor']-expected[2]/255)<1e-6
+
+    # Only the effective UV0 sampler authorizes painting across tile boundaries.
+    scene,data,_=model(root/'双UV原图.glb','PNG')
+    scene['images'][0]['mimeType']='image/png'
+    scene['extensionsUsed']=['KHR_texture_transform']
+    scene['meshes'][0]['primitives'][0]['attributes']['TEXCOORD_1']=2
+    scene['bufferViews'].append(dict(buffer=0,byteOffset=len(points)+len(uv),byteLength=len(uv)))
+    scene['accessors'].append(dict(scene['accessors'][1],bufferView=3))
+    scene['bufferViews'][2]['byteOffset']+=len(uv)
+    data=points+struct.pack('<6f',0,0,2,0,0,1)+data[len(points):]
+    pbr=scene['materials'][0]['pbrMetallicRoughness']
+    pbr.pop('metallicRoughnessTexture')
+    for effective in (1,0):
+        pbr['baseColorTexture'].update(texCoord=1-effective,
+            extensions={'KHR_texture_transform':{'texCoord':effective}})
+        file=root/f'双UV{effective}.glb'
+        folder=root/f'双UV{effective}'
+        folder.mkdir()
+        write_glb(file,scene,data)
+        config.write_text(json.dumps(dict(input=str(file),out=str(folder))),encoding='utf8')
+        result=subprocess.run([sys.argv[1],'glb-register',config],capture_output=True,encoding='utf8')
+        if effective==0:
+            assert result.returncode==0,result.stderr
+        else:
+            assert result.returncode and 'UV 超出' in result.stderr
 
     file=root/'全部通道.glb'
     scene,data,_=model(root/'全通道数据.glb','PNG')

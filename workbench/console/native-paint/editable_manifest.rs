@@ -245,7 +245,7 @@ fn present<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Result<bo
 fn modern_layers(layers: &RawValue) -> Result<bool> {
     for raw in serde_json::from_str::<Vec<&RawValue>>(layers.get())? {
         let layer: Fields<'_> = serde_json::from_str(raw.get())?;
-        if ["raster", "warp", "maskTransform"]
+        if ["raster", "warp", "maskTransform", "maskRaster"]
             .iter()
             .any(|key| layer.get(key).is_some_and(|value| truthy(value)))
             || ["maskDensity", "maskFeather", "maskLinked"]
@@ -278,10 +278,15 @@ fn version(paint: &Fields<'_>) -> Result<u8> {
     if modern_layers(paint.get("layers").ok_or(INVALID)?)? {
         return Ok(2);
     }
-    if let Some(images) = paint.get("imageDocuments").filter(|value| truthy(value)) {
-        for image in serde_json::from_str::<IndexMap<&str, Fields<'_>>>(images.get())?.values() {
-            if has_items(image.get("selections"))
-                || modern_layers(image.get("layers").ok_or(INVALID)?)?
+    for key in ["textureSets", "imageDocuments"] {
+        let Some(raw) = paint.get(key).filter(|value| truthy(value)) else {
+            continue;
+        };
+        // Material names can contain escaped characters, unlike field names.
+        let stacks = serde_json::from_str::<IndexMap<String, Fields<'_>>>(raw.get())?;
+        for stack in stacks.values() {
+            if (key == "imageDocuments" && has_items(stack.get("selections")))
+                || modern_layers(stack.get("layers").ok_or(INVALID)?)?
             {
                 return Ok(2);
             }
@@ -564,6 +569,18 @@ mod tests {
             (
                 r#"{"layers":[{"maskWarpSteps":[],"strokes":[{"stamps":[[1,2]]}]}],"imageDocuments":{"doc":{"layers":[],"selections":[]}}}"#,
                 1,
+            ),
+            (
+                r#"{"layers":[],"textureSets":{"Blue \"A\"":{"layers":[{"strokes":[]}]}}}"#,
+                1,
+            ),
+            (
+                r#"{"layers":[],"textureSets":{"A":{"layers":[]},"B":{"layers":[{"strokes":[{"strokeBlock":"AAAA"}]}]}}}"#,
+                2,
+            ),
+            (
+                r#"{"layers":[],"textureSets":{"B":{"layers":[{"maskStrokes":[{"strokeBlock":"AAAA"}]}]}}}"#,
+                2,
             ),
             (r#"{"layers":[{"maskLinked":false}]}"#, 2),
             (

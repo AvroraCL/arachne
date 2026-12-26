@@ -10,7 +10,7 @@ import {crc32,deflateSync,inflateSync} from 'node:zlib';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {renderPngBytes,writeRenderPng} from '../render-png-bytes.mjs';
 import {paintBakeFiles,preparePathTraceInput,publishPathTraceOutput} from '../file-fingerprint.mjs';
-import {normalizeDeliveryOptions,deliveryEditorValues,updateDeliveryOptions,captureDeliverySettings,captureRenderPreset,checkRenderPreset,renderPresetPreferences,createRenderPreferences,sameDeliveryCamera,editRenderBookmarks,checkedRenderBookmarks,renderBookmarkLimit} from '../public/paint-delivery-options.mjs';
+import {normalizeDeliveryOptions,deliveryEditorValues,updateDeliveryOptions,captureDeliverySettings,captureRenderPreset,checkRenderPreset,renderPresetPreferences,createRenderPreferences,sameDeliveryCamera,activeRenderBookmark,renderBookmarkCommands,editRenderBookmarks,checkedRenderBookmarks,renderBookmarkLimit} from '../public/paint-delivery-options.mjs';
 import {pathTraceOptions,resolvePaintRenderSettings} from '../render-options.mjs';
 import {pendingRenderFor} from '../public/paint-render-results.mjs';
 import {OrthographicCamera,PerspectiveCamera,Vector3} from 'three';
@@ -162,6 +162,11 @@ test('native render input preserves slot channel bindings and registered surface
   assert.deepEqual(files,{...Object.fromEntries(Object.entries(expected.files).map(([url,file])=>[url,path.join(textureRoot,file)])),
     ['/input/mark-'+coverage+'.png']:path.join(assetRoot,asset),'/input/model.glb':model.file});
   assert.deepEqual(renderer.lighting,{strength:2});
+  const lighting={preset:'custom',lights:[]};
+  const layered=await preparePathTraceInput({...request,settings:{...request.settings,viewLayer:'无灯'},
+    options:{...request.options,lighting,layerLightingOverride:true}});
+  assert.deepEqual(layered.renderer.lighting,lighting);
+  assert.deepEqual(layered.scene.lighting,lighting);
   assert.deepEqual(renderer.defaultVisibility,{Original:false});
   assert.deepEqual(renderer.visibility,{Hidden:false});
   assert.deepEqual(scene.region.output,[64,48]);
@@ -420,6 +425,10 @@ test('a pending shot only covers the same revision, viewpoint and output setting
   const job={type:'paint-render',revision:8,status:'running',paintSettings:settings};
   assert.equal(pendingRenderFor([job],8,structuredClone(settings)),job);
   assert.equal(pendingRenderFor([job],9,settings),undefined);
+  const layered={...job,paintSettings:{...settings,viewLayer:'机身'}};
+  assert.equal(pendingRenderFor([layered],8,settings),undefined);
+  assert.equal(pendingRenderFor([layered],8,{...settings,viewLayer:'镜头'}),undefined);
+  assert.equal(pendingRenderFor([job,layered],8,layered.paintSettings),layered);
   assert.equal(pendingRenderFor([{...job,renderBookmark:{id:'rear',name:'Rear'}}],8,settings),undefined);
   for(const patch of [{camera:{...camera,eye:[12,4,12]}},{device:'auto'},{samples:32},{fileFormat:'OPEN_EXR',bitDepth:16}]){
     assert.equal(pendingRenderFor([job],8,{...settings,...patch}),undefined);
@@ -445,12 +454,12 @@ test('approved viewport camera is copied and never selects an old texture job',(
 });
 test('camera size limits agree with render settings and preserve non-size options',()=>{
   const source=updateDeliveryOptions({},{width:2400,height:1800,samples:128,framing:'viewport'});
-  for(const [width,height] of [[128,4096],[4096,128],[1920,1080],[1201,901],[1800,2400]]){
+  for(const [width,height] of [[128,8192],[8192,128],[7680,4320],[1920,1080],[1201,901],[1800,2400]]){
     assert.equal(validCameraSize(width,height),true);
     const next=deliveryEditorValues(updateDeliveryOptions(source,{width,height}));
     assert.deepEqual(next,{...deliveryEditorValues(source),width,height});
   }
-  for(const [width,height] of [[127,720],[960,4097],[NaN,1080],[1920,0],[128.5,256]]){
+  for(const [width,height] of [[127,720],[960,8193],[NaN,1080],[1920,0],[128.5,256]]){
     assert.equal(validCameraSize(width,height),false);
     assert.throws(()=>updateDeliveryOptions(source,{width,height}));
   }
@@ -462,7 +471,7 @@ test('render editor custom values round-trip into the frozen delivery settings',
   assert.deepEqual(captureDeliverySettings(changed,camera),{width:1024,height:800,samples:24,...advancedDefaults,camera});
   const preset=updateDeliveryOptions(changed,{width:1920,height:1080,samples:64});
   assert.equal(preset.size,'1920x1080');assert.equal(preset.quality,'standard');
-  for(const patch of [{width:127},{height:4097},{samples:1.5},{bitDepth:'16'},{framing:'other'}])assert.throws(()=>updateDeliveryOptions(changed,patch));
+  for(const patch of [{width:127},{height:8193},{samples:1.5},{bitDepth:'16'},{framing:'other'}])assert.throws(()=>updateDeliveryOptions(changed,patch));
   assert.equal(normalizeDeliveryOptions({size:'custom',width:0,height:100}).size,'960x720');
 });
 test('4K output and 16-bit PNG are frozen with high sample counts without affecting UV resolution',()=>{
@@ -556,6 +565,22 @@ test('camera changes invalidate a reviewed view while numerical jitter does not'
   assert.equal(sameDeliveryCamera(camera,{...camera,projection:'orthographic'}),false);
   assert.equal(sameDeliveryCamera(null,null),true);
 });
+test('bookmarks with the same pose respect independent pins, inherited fields and source optics',()=>{
+  const base={id:'base',camera},pinned={id:'focus',camera,optics:renderOpticsDefaults};
+  const clear={id:'source',camera,optics:'source'};
+  const paint={renderCamera:camera,renderBookmarks:[base,pinned,clear]};
+  assert.equal(activeRenderBookmark(paint),clear);
+  assert.deepEqual(renderBookmarkCommands(pinned,paint),[{op:'renderOptics',optics:renderOpticsDefaults}]);
+  paint.renderOptics=renderOpticsDefaults;
+  assert.equal(activeRenderBookmark(paint),pinned);
+  assert.deepEqual(renderBookmarkCommands(clear,paint),[{op:'renderOptics',optics:null}]);
+  assert.deepEqual(renderBookmarkCommands(base,paint),[]);
+  paint.renderOptics={...renderOpticsDefaults,fStop:16};
+  assert.equal(activeRenderBookmark(paint),base);
+  paint.renderBookmarks=[pinned,clear];
+  assert.equal(activeRenderBookmark(paint),undefined);
+});
+
 test('camera bookmark edits preserve UTF-16 names, reject invalid replacements and clear the last bookmark',()=>{
   const add={op:'renderBookmark',action:'add',id:'side',patch:{name:'\ufeff  侧面🧵  ',camera,optics:'source'}};
   const entries=editRenderBookmarks(undefined,add);

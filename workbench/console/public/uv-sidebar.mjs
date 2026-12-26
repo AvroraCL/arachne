@@ -90,14 +90,14 @@ export function createUVSidebar({resolution,pages,options,cursor,button,make,tog
       input.value=next;input.dispatchEvent(new Event('range-ui'));
     }
   }
-  return ({mesh,vertices,pending,material,tool})=>{
+  return ({mesh,vertices,keepPaint,pending,material,tool})=>{
     dimensions.textContent=resolution()+' × '+resolution(1)+' px';
     ready=!!mesh&&!pending;
     bounds=vertices.size?uvBounds(mesh.points,vertices):null;
     summary.textContent=bounds?'已选 '+vertices.size+' 个顶点':'未选择 UV';
     const values=bounds?[bounds.center[0],1-bounds.center[1],bounds.width,bounds.height]:[];
     inputs.forEach((input,i)=>{
-      input.max=String(unit(i)*(options.keepPaint?1:i%2?100:10));
+      input.max=String(unit(i)*(keepPaint?1:i%2?100:10));
       input.dataset.scrubSpeed=options.pixelUnits?'1':'.01';
       input.dataset.scrubDisplayMax=String(unit(i)*Math.max(1,Math.ceil(values[i]??1)));
       input.disabled=!ready||!bounds||(i>=2&&!values[i]);

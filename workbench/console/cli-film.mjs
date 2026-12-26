@@ -13,19 +13,20 @@ async function installCache(page,job){
   const signature=hash(JSON.stringify([sequenceCacheVersion,APP_VERSION,job.project,job.revision,job.width,job.height,job.options,job.type]));
   const dir=path.join(process.env.ARACHNE_DATA_DIR,'.animation-cache',signature);
   await fs.mkdir(dir,{recursive:true,mode:0o700});
-  const file=n=>{
+  const file=(n,simulation)=>{
     if(!Number.isSafeInteger(n)||n<job.options.start||n>job.options.end)throw Error('帧号错误');
-    return path.join(dir,n+'.png');
+    // Older CLI frames omitted simulated surfaces. Keep ordinary resumes valid.
+    return path.join(dir,(simulation?'sim-':'')+n+'.png');
   };
-  await page.exposeFunction('readFrame',async n=>{
+  await page.exposeFunction('readFrame',async(n,simulation)=>{
     try{
-      const buf=await fs.readFile(file(n));
+      const buf=await fs.readFile(file(n,simulation));
       if(buf.length>32&&hash(buf.subarray(32))===buf.subarray(0,32).toString('hex'))return buf.subarray(32).toString('base64');
     }catch(e){if(e.code!=='ENOENT')throw e;}
     return null;
   });
-  await page.exposeFunction('storeFrame',async(n,png)=>{
-    const bytes=Buffer.from(png,'base64'),dest=file(n),tmp=dest+'.'+randomUUID();
+  await page.exposeFunction('storeFrame',async(n,png,simulation)=>{
+    const bytes=Buffer.from(png,'base64'),dest=file(n,simulation),tmp=dest+'.'+randomUUID();
     try{
       await fs.writeFile(tmp,Buffer.concat([Buffer.from(hash(bytes),'hex'),bytes]),{flag:'wx'});
       await fs.rename(tmp,dest);

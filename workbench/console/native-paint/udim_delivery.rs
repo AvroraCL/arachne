@@ -2,6 +2,7 @@
 //! that cross a tile boundary. glTF V decreases as UDIM row numbers increase.
 use super::*;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
 pub(super) struct Layout {
@@ -188,6 +189,11 @@ pub(super) fn apply(
     materials: &mut [Object],
     textures: &mut Textures,
 ) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Node {
+        mesh: Option<usize>,
+    }
+    let nodes: Vec<Node> = required(scene, "nodes")?;
     let mut accessors: Vec<Object> = required(scene, "accessors")?;
     for (slot, material) in materials.iter_mut().enumerate() {
         let name = field::<String>(material, "name")?.unwrap_or_default();
@@ -203,14 +209,21 @@ pub(super) fn apply(
             return Err("UDIM 编号无效".into());
         }
         let mut grid = [1, 1];
-        let mut parts = BTreeSet::new();
+        let mut parts = BTreeMap::new();
         for part in model
             .plan
             .primitives
             .iter()
             .filter(|p| p.material == slot as isize)
         {
-            if !parts.insert((part.mesh, part.primitive, part.uv)) {
+            // Modeling may clone a mesh for one node. The original and all
+            // edited instances sample the same material atlas and source UV.
+            let mesh = nodes.get(part.node).and_then(|node| node.mesh).ok_or(INVALID)?;
+            let targets = parts.entry(part.uv).or_insert_with(BTreeSet::new);
+            let first = targets.is_empty();
+            targets.insert((part.mesh, part.primitive));
+            targets.insert((mesh, part.primitive));
+            if !first {
                 continue;
             }
             let uv = model.primitive(part)?.uv.ok_or("UDIM 网格缺少 UV")?;
@@ -230,7 +243,7 @@ pub(super) fn apply(
         if grid == [1, 1] {
             continue;
         }
-        for (mesh, index, id) in parts {
+        for (id, targets) in parts {
             let uv = model.read(id as usize, "VEC2", 2)?;
             align(&mut textures.binary);
             let start = textures.binary.len();
@@ -243,12 +256,21 @@ pub(super) fn apply(
             textures.views.push(object(
                 json!({"buffer":0,"byteOffset":start,"byteLength":uv.shape.count*8,"target":34962}),
             )?);
-            accessors.push(object(json!({"bufferView":textures.views.len()-1,"componentType":5126,"count":uv.shape.count,"type":"VEC2"}))?);
-            let m = meshes.get_mut(mesh).ok_or(INVALID)?;
-            let mut primitives: Vec<Value> = required(m, "primitives")?;
-            primitives.get_mut(index).ok_or(INVALID)?["attributes"]["TEXCOORD_0"] =
-                json!(accessors.len() - 1);
-            set(m, "primitives", primitives)?;
+            let mut accessor = accessor_metadata(&accessors[id as usize]);
+            set(&mut accessor, "bufferView", textures.views.len() - 1)?;
+            set(&mut accessor, "componentType", 5126)?;
+            set(&mut accessor, "count", uv.shape.count)?;
+            set(&mut accessor, "type", "VEC2")?;
+            accessors.push(accessor);
+            for (mesh, index) in targets {
+                let m = meshes.get_mut(mesh).ok_or(INVALID)?;
+                let mut primitives: Vec<Object> = required(m, "primitives")?;
+                let part = primitives.get_mut(index).ok_or(INVALID)?;
+                let mut attributes: Object = required(part, "attributes")?;
+                set(&mut attributes, "TEXCOORD_0", accessors.len() - 1)?;
+                set(part, "attributes", attributes)?;
+                set(m, "primitives", primitives)?;
+            }
         }
     }
     set(scene, "accessors", accessors)?;

@@ -20,7 +20,8 @@ function worldToLightRelative(worldPos,center,radius,rotationDeg=0){
   const [minP,maxP]=renderLightRanges.position;
   const clamp=v=>Number(Math.max(minP,Math.min(maxP,v)).toFixed(4));
   const out=[clamp(rx),clamp(ry),clamp(dz)];
-  if(Math.hypot(...out)<.05)out[2]=.1;
+  // Only a degenerate direction is invalid (render_lighting::check_lights).
+  if(Math.hypot(...out)<.01)out[2]=.1;
   return out;
 }
 
@@ -42,15 +43,15 @@ export function cameraQuaternionFromPose(camData){
 export function cameraPoseFromQuaternion(camData,quatThree){
   const eye=new THREE.Vector3(...camData.eye);
   const oldTarget=new THREE.Vector3(...camData.target);
-  const dist=Math.max(eye.distanceTo(oldTarget),.05);
+  // Target distance also controls focus. Rotation must preserve it at macro scales.
+  const dist=eye.distanceTo(oldTarget);
   const forward=new THREE.Vector3(0,0,-1).applyQuaternion(quatThree).normalize();
   const up=new THREE.Vector3(0,1,0).applyQuaternion(quatThree).normalize();
   const target=eye.clone().addScaledVector(forward,dist);
   return {
     ...camData,
-    eye:eye.toArray().map(v=>Number(v.toFixed(5))),
-    target:target.toArray().map(v=>Number(v.toFixed(5))),
-    up:up.toArray().map(v=>Number(v.toFixed(5)))
+    target:target.toArray(),
+    up:up.toArray()
   };
 }
 

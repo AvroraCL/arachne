@@ -2,12 +2,41 @@
 //! Only tables cross the WASM boundary. Encoded samples remain in browser blobs.
 use serde::Deserialize;
 
+// H.264 Table A-1, starting at the existing HD encoder level. Check both
+// MaxFS and MaxMBPS, then let WebCodecs probe the matching encoder levels.
+pub(crate) fn next_avc_level(width: u32, height: u32, fps: f64, after: u32) -> u32 {
+    const LIMITS: [(u32, u64, u64); 7] = [
+        (42, 8_704, 522_240),
+        (50, 22_080, 589_824),
+        (51, 36_864, 983_040),
+        (52, 36_864, 2_073_600),
+        (60, 139_264, 4_177_920),
+        (61, 139_264, 8_355_840),
+        (62, 139_264, 16_711_680),
+    ];
+    let x = u64::from(width.div_ceil(16));
+    let y = u64::from(height.div_ceil(16));
+    let blocks = x * y;
+    for (level, area, rate) in LIMITS {
+        if level > after
+            && blocks <= area
+            && x.max(y).pow(2) <= 8 * area
+            && blocks as f64 * fps <= rate as f64
+        {
+            return level;
+        }
+    }
+    0
+}
+
 #[derive(Deserialize)]
 struct Movie {
     width: u16,
     height: u16,
     fps: u32,
     step: u32,
+    // Exact source-frame span, including the last partial stride.
+    duration: Option<u32>,
     avcc: Vec<u8>,
     video: Vec<u32>,
     sync: Vec<u32>,
@@ -83,7 +112,8 @@ impl Writer {
             }
             w.atom(b"mdia", |w| {
                 w.atom(b"mdhd", |w| {
-                    w.words(&[0, 0, 0, rate, count * delta, 0x55c40000])
+                    let length = if audio { count * delta } else { duration };
+                    w.words(&[0, 0, 0, rate, length, 0x55c40000])
                 });
                 w.atom(b"hdlr", |w| {
                     w.words(&[0, 0]);
@@ -131,7 +161,16 @@ impl Writer {
                                 });
                             }
                         });
-                        w.atom(b"stts", |w| w.words(&[0, 1, count, delta]));
+                        w.atom(b"stts", |w| {
+                            if audio || duration == count * delta {
+                                w.words(&[0, 1, count, delta]);
+                            } else if count == 1 {
+                                w.words(&[0, 1, count, duration]);
+                            } else {
+                                let last = duration - (count - 1) * delta;
+                                w.words(&[0, 2, count - 1, delta, 1, last]);
+                            }
+                        });
                         if !audio {
                             w.atom(b"stss", |w| {
                                 w.words(&[0, m.sync.len() as u32]);
@@ -174,7 +213,11 @@ pub(crate) fn header(bytes: &[u8]) -> Option<Vec<u8>> {
     {
         return None;
     }
-    let duration = (m.video.len() as u32).checked_mul(m.step)?;
+    let full = (m.video.len() as u32).checked_mul(m.step)?;
+    let duration = m.duration.unwrap_or(full);
+    if duration <= full - m.step || duration > full {
+        return None;
+    }
     let sum = |a: &[u32]| a.iter().try_fold(0u32, |s, &n| s.checked_add(n));
     let video = sum(&m.video)?;
     let media = video.checked_add(sum(&m.audio)?)?.checked_add(8)?;
@@ -232,6 +275,47 @@ pub(crate) fn header(bytes: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn avc_level_accounts_for_size_orientation_and_sample_rate() {
+        assert_eq!(next_avc_level(1920, 1080, 60., 0), 42);
+        assert_eq!(next_avc_level(1080, 1920, 60., 42), 50);
+        assert_eq!(next_avc_level(1920, 1440, 24., 0), 50);
+        assert_eq!(next_avc_level(1920, 1440, 60., 0), 51);
+        for (w, h) in [(3840, 2160), (2160, 3840)] {
+            assert_eq!(next_avc_level(w, h, 30., 0), 51);
+            assert_eq!(next_avc_level(w, h, 60., 0), 52);
+            assert_eq!(next_avc_level(w, h, 120., 0), 60);
+            assert_eq!(next_avc_level(w, h, 60., 62), 0);
+        }
+        assert_eq!(next_avc_level(8192, 8192, 24., 0), 0);
+    }
+
+    #[test]
+    fn partial_stride_keeps_the_selected_end_on_both_tracks() {
+        let mut spec = serde_json::json!({"width":128,"height":128,"avcc":[1,1,1,1,1,1,1],
+            "fps":25,"step":3,"duration":5,"video":[32,20],"sync":[1],"audio":[21,20],"priming":0});
+        let words = |data: &[u8], name: &[u8], n: usize| {
+            let position = data.windows(4).position(|w| w == name).unwrap() + 4;
+            data[position..position + n * 4]
+                .chunks_exact(4)
+                .map(|bytes| u32::from_be_bytes(bytes.try_into().unwrap()))
+                .collect::<Vec<_>>()
+        };
+        let data = header(spec.to_string().as_bytes()).unwrap();
+        assert_eq!(words(&data, b"mvhd", 5)[4], 5);
+        assert_eq!(words(&data, b"mdhd", 5)[4], 5);
+        assert_eq!(words(&data, b"stts", 6), [0, 2, 1, 3, 1, 2]);
+        assert_eq!(words(&data, b"elst", 3)[2], 5);
+        for invalid in [0, 3, 7] {
+            spec["duration"] = serde_json::json!(invalid);
+            assert!(header(spec.to_string().as_bytes()).is_none());
+        }
+        spec["duration"] = serde_json::json!(2);
+        spec["video"] = serde_json::json!([32]);
+        let single = header(spec.to_string().as_bytes()).unwrap();
+        assert_eq!(words(&single, b"stts", 4), [0, 1, 1, 2]);
+    }
+
     #[test]
     fn offsets_and_durations() {
         let mut spec = serde_json::json!({"width":320,"height":180,"avcc":[1,1,1,1,1,1,1],"fps":24,"step":2,

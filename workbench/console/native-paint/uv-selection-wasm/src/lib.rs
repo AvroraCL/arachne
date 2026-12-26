@@ -10,6 +10,14 @@ use serde::{Deserialize, Serialize};
 
 #[path = "../../adjustment_hue.rs"]
 mod adjustment_hue;
+#[path = "../../box_pass.rs"]
+mod box_pass;
+#[path = "../../frame_nodes.rs"]
+mod frame_nodes;
+mod animation_composite;
+#[path="../../matte_manifest.rs"]
+mod matte_manifest;
+mod animation_matte;
 #[path = "../../adjustment_schema.rs"]
 mod adjustment_schema;
 #[path = "../../capacity.rs"]
@@ -39,6 +47,9 @@ mod document;
 mod document_command;
 mod document_export;
 mod drawing_image_import;
+mod drawing_vector;
+#[path = "../../pen_geometry.rs"]
+mod pen_geometry;
 mod drawing_layer_edit;
 #[path = "../../pen_path.rs"]
 mod pen_path;
@@ -1023,6 +1034,15 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn plan_drawing_vector(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match super::drawing_vector::plan(bytes) {
+            Ok(result) => reply(&result),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn inspect_drawing_image(
         pointer: *const u8, length: usize, file_length: usize, preserve_profile: bool,
     ) -> u64 {
@@ -1988,6 +2008,11 @@ mod wasm {
     #[no_mangle]
     pub extern "C" fn describe_model_transform(state: &super::model_transform::ModelTransform) -> u64 {
         reply(&state.describe())
+    }
+
+    #[no_mangle]
+    pub extern "C" fn next_avc_level(width: u32, height: u32, fps: f64, after: u32) -> u32 {
+        super::animation::mp4::next_avc_level(width, height, fps, after)
     }
 
     /// # Safety

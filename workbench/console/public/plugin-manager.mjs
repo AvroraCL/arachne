@@ -35,6 +35,7 @@ async function change(action,plugin){
     }else await manage(action,plugin);
   }catch(e){
     if(action!=='install')notice('插件状态更新失败');
+    else if(e.code==='incompatible_plugin')notice(e.message);
     else if(e.code==='blender_archive')notice('这是 Blender 扩展包。这里不能直接安装 Blender 菜单或面板。');
     else if(e.code==='download_approval_required')notice('请让智能体先安装所需的 Blender 组件。');
     else if(e.status===409)notice('插件已安装或与现有插件冲突。');
@@ -60,11 +61,13 @@ function render({plugins}){
     }
     const button=row.lastElementChild;
     row.firstElementChild.textContent=pluginLabel(plugin.name);
-    button.textContent=plugin.enabled?'已启用':'启用';
-    button.title=plugin.enabled?'停用':'启用';
+    const reason=plugin.incompatible?.join('，');
+    button.disabled=!!reason;
+    button.textContent=reason?'不兼容':plugin.enabled?'已启用':'启用';
+    button.title=reason||(plugin.enabled?'停用':'启用');
     button.dataset.action=plugin.enabled?'disable':'enable';
     button.setAttribute('aria-pressed',String(plugin.enabled));
-    button.setAttribute('aria-label','启用 '+pluginLabel(plugin.name));
+    button.setAttribute('aria-label',reason?pluginLabel(plugin.name)+' '+reason:'启用 '+pluginLabel(plugin.name));
     button.onclick=()=>change(button.dataset.action,plugin);
   }
 }

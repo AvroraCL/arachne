@@ -24,6 +24,10 @@ if(changes)changes.onmessage=async()=>{
   try{sync(await request({action:'list'}));}catch(error){host.report(error.message);}
 };
 export const activeExtension=id=>!!store.get(id)?.enabled;
+// The standalone film page has no workbench menus or extension setup dialog.
+export async function loadRenderExtension(id){
+  store.set(id,await request({action:'inspect',id}));
+}
 export async function toggleAep(plugin,action){
   if(!['enable','disable'].includes(action))throw Error('未知插件操作');
   await request({action,id:plugin.native_id,packageDigest:plugin.hash});

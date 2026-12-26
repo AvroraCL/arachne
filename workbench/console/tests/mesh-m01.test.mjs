@@ -777,3 +777,41 @@ test('M-01 阵列改间距和数量时按来源恢复选面，丢失部分需确
   const d=await evaluateMesh(c.bytes,{index:0,operation:{...array,mm:435}});
   assert.deepEqual(meshHistory(d.bytes)[1].triangles,[n+22]);
 });
+
+test('M-01 上盖带骨架和形态动画挤出后仍保留可播放的权重和顶点增量',async()=>{
+  const node=nodeFor('Dorsal'),{doc,bin}=unpack(source),out=writer(doc,bin);
+  const mesh=doc.meshes[doc.nodes[node].mesh],part=mesh.primitives[0];
+  const count=doc.accessors[part.attributes.POSITION].count;
+  const joint=doc.nodes.push({name:'Joint'})-1;
+  doc.scenes[0].nodes.push(joint);
+  doc.skins=[{joints:[joint]}];doc.nodes[node].skin=0;
+  part.attributes.JOINTS_0=out.attribute(new Uint16Array(count*4),'VEC4',5123);
+  part.attributes.WEIGHTS_0=out.attribute(Array.from({length:count*4},(_,i)=>+(i%4===0)),'VEC4',5126);
+  mesh.weights=[0];
+  part.targets=[{POSITION:out.attribute(Array.from({length:count*3},(_,i)=>i%3===1?.02:0),'VEC3',5126)}];
+  doc.animations=[{samplers:[{input:out.attribute([0,1],'SCALAR',5126),output:out.attribute([0,1],'SCALAR',5126)}],
+    channels:[{sampler:0,target:{node,path:'weights'}}]}];
+  // External texture decoding is irrelevant to the animation mixer.
+  doc.materials=doc.materials.map(({name})=>({name}));
+  const {bytes}=await apply(node,'extrude',{triangles:[22],mm:1},out.finish());
+  const result=unpack(bytes),d=result.doc,p=d.meshes[d.nodes[node].mesh].primitives[0];
+  assert.deepEqual(d.skins,doc.skins);assert.deepEqual(d.animations,doc.animations);
+  for(const attr of [p.attributes.JOINTS_0,p.attributes.WEIGHTS_0,p.targets[0].POSITION])
+    assert.equal(d.accessors[attr].count,d.accessors[p.attributes.POSITION].count);
+  assert.ok(d.accessors[p.attributes.POSITION].count>count);
+  const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
+  const {AnimationMixer}=await import('three');
+  const gltf=await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length),'');
+  const mixer=new AnimationMixer(gltf.scene);
+  mixer.clipAction(gltf.animations[0]).play();
+  mixer.setTime(.5);
+  const animated=gltf.scene.getObjectByName('Dorsal');
+  assert.ok(animated.isSkinnedMesh);
+  assert.equal(animated.skeleton.bones[0].name,'Joint');
+  assert.equal(animated.morphTargetInfluences[0],.5);
+  const data=loadPart(result,node,0);
+  for(const face of data.faces.values())for(const {extra} of face){
+    assert.deepEqual(extra.WEIGHTS_0,[1,0,0,0]);
+    assert.ok(Math.abs(extra.$morph_0_POSITION[1]-.02)<1e-6);
+  }
+});

@@ -7,6 +7,7 @@ import {animationCommand,editTrack,previewTrack,blankClip,channelKey,arrangeKeys
 import {animationFrames,sampleAnimation,motionWindow,liveMotion} from './paint-delivery-options.mjs';
 import {soundtrack,audioTracks} from './animation-audio.mjs';
 import {packCamera} from './animation-view.mjs';
+import {compositionKey} from './text-input.mjs';
 
 export const labels={camera:'摄像机',object:'物体',light:'灯光',material:'材质',opacity:'图层不透明度',bone:'骨骼 · FK',ik:'末端目标 · IK',shape:'形态键'};
 export const interpolation={smooth:'缓入缓出',linear:'线性',step:'恒定',in:'缓入',out:'缓出',bezier:'贝塞尔'};
@@ -307,7 +308,7 @@ export function createSession(project,getView,error,previewPending){
     exporting=true;cancelled=false;
     const liveCamera=clip.tracks.some(t=>t.kind==='camera'&&!t.muted&&(!clip.tracks.some(o=>o.solo)||t.solo));
     const stamp=JSON.stringify([doc().id,doc().revision,doc().textureSetName,width,height,options,clip,
-      liveCamera?null:preCut||view.readCamera(),view.animationSettings?.()]);
+      liveCamera?null:preCut||view.readCamera(),view.animationSettings?.(),doc().paint.renderOptics]);
     try{
       const {exportFrames}=await import('./animation-export.mjs');
       const stopped=()=>cancelled||disposed;
@@ -326,7 +327,7 @@ export function createSession(project,getView,error,previewPending){
       const {blur=1,shutter=.5,temporal=0}=options;
       let last='',previous,previousCamera,exposure;
       try{
-        if(blur>1||(temporal&&!useTraceHistory(options)))exposure=createExposure(width,height,blur>1,!!temporal);
+        if(!options.matte&&(blur>1||(temporal&&!useTraceHistory(options))))exposure=createExposure(width,height,blur>1,!!temporal);
         await exportFrames({type,width,height,audio,clip:snapshot,progress,cancelled:stopped,stamp,options,directory,
           draw:async(n,canvas)=>{
             frame=n;sample(options.step,options.end);
@@ -352,7 +353,7 @@ export function createSession(project,getView,error,previewPending){
             const keys=poses.map(p=>JSON.stringify(p));
             if(!clip.simulation&&keys.every(k=>k===keys[0])){poses.length=1;keys.length=1;}
             const signature=clip.simulation||doc().paint.renderLighting?.world?.ocean?String(n):keys.join('\n');
-            if(signature===last&&!temporal)return true;
+            if(signature===last&&!temporal&&!options.matte)return true;
             const ctx=exposure&&canvas.getContext('2d',{willReadFrequently:true});
             let image;
             for(const [i,p] of poses.entries()){
@@ -365,7 +366,7 @@ export function createSession(project,getView,error,previewPending){
               frame=n;
               if(stopped()||view!==getView())throw Error('已停止导出');
               const quota=j=>Math.floor(j*options.samples/poses.length);
-              await capture.draw(canvas,Math.max(1,quota(i+1)-quota(i)),reset);
+              await capture.draw(canvas,Math.max(1,quota(i+1)-quota(i)),reset,i,poses.length);
               if(ctx){
                 image=ctx.getImageData(0,0,width,height);
                 if(blur>1)exposure.add(image.data,1/poses.length);
@@ -376,6 +377,7 @@ export function createSession(project,getView,error,previewPending){
               ctx.putImageData(image,0,0);
             }
             last=signature;
+            if(options.matte)return capture.finishMatte();
           }});
       }finally{exposure?.dispose();capture.close();}
     }finally{exporting=false;if(!disposed)seek(before,'all');}
@@ -419,10 +421,12 @@ export function createSession(project,getView,error,previewPending){
   }
   function transform(v){tool=tool===v?'':v;preview();tell('tool');}
   const keys=e=>{
-    if(exporting||e.altKey||e.target.closest?.('input,textarea,select,[contenteditable=true],dialog')||document.querySelector('dialog[open]'))return;
-    if(e.target.closest?.('[role=listbox],[role=menu],.custom-select[aria-expanded=true]')||document.querySelector('.custom-select.open'))return;
-    const local=e.target.closest?.('[data-editor="timeline"],[data-editor="motion"]');
-    if(!local&&!document.querySelector('[data-workspace="animation"]'))return;
+    if(exporting||e.defaultPrevented||e.altKey||compositionKey(e)||document.querySelector('dialog[open],.custom-select.open'))return;
+    const target=e.composedPath()[0];
+    if(target.closest?.('input,textarea,select,[contenteditable],[role=textbox],dialog,[role=listbox],[role=menu],.custom-select,.area-menu,.area-corner,.area-restore'))return;
+    const area=target.closest?.('.editor-area'),local=area?.matches('[data-editor="timeline"],[data-editor="motion"]');
+    if(!local&&(!document.querySelector('[data-workspace="animation"]')||area&&area.dataset.editor!=='viewport'))return;
+    if((!area||e.key===' ')&&target.closest?.('button,summary,[role=button]'))return;
     const k=e.key.toLowerCase();
     const mod=e.ctrlKey||e.metaKey;
     let shortcut;
@@ -431,7 +435,7 @@ export function createSession(project,getView,error,previewPending){
     else if(mod)return;
     else if(local&&k==='a')shortcut=()=>api.selectAll();
     else if(k==='escape'&&posePreview)shortcut=()=>api.previewPose(null);
-    else if(k==='escape')shortcut=()=>{selection.clear();tool='';preview();tell('tool');};
+    else if(k==='escape')shortcut=()=>{selection.clear();tool='';preview();tell('escape');};
     else if(local&&k==='m')shortcut=()=>marker();
     else if(local&&k==='d'&&e.shiftKey)shortcut=()=>{api.copy();api.paste(1);};
     else if(!local&&!bindingEdit&&current.kind==='bone'&&['g','r'].includes(k))shortcut=()=>transform(k==='g'?'translate':'rotate');
@@ -491,9 +495,10 @@ export function createSession(project,getView,error,previewPending){
     edit(v,indices,done=true){
       if(exporting||protect())return;
       if(!draft)rest=values().slice();
-      if(current.kind==='bone'&&track()?.limits){
+      const limits=track()?.limits;
+      if(limits){
         v=v.slice();
-        track().limits.forEach(([a,b],i)=>v[i+3]=Math.min(b,Math.max(a,v[i+3])));
+        limits.forEach(([a,b],i)=>v[i+3]=Math.min(b,Math.max(a,v[i+3])));
       }
       api.draft(v);
       if(auto&&done&&indices.length)save(indices);

@@ -59,7 +59,7 @@ import {defaultLibraryMaterial,defaultBrushGraph} from './paint-library.mjs';
 import {createBrushBinding} from './paint-brush-binding.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {viewIcons} from './viewport-navigation-icons.mjs';
-import {sameDeliveryCamera} from './paint-delivery-options.mjs';
+import {sameDeliveryCamera,activeRenderBookmark,renderBookmarkCommands} from './paint-delivery-options.mjs';
 import {navigateView,navigationCommand} from './viewport-navigation.mjs';
 import {createViewportNavigation} from './viewport-navigation-bar.mjs';
 import {createViewportProjectViews} from './viewport-project-views.mjs';
@@ -334,7 +334,7 @@ export function registerAreaEditors(registry,bridge){
     }
     function viewItems(){
       const doc=project.document,list=doc?.paint.renderBookmarks||[],mainCam=doc?.paint.renderCamera;
-      const activeBm=mainCam?list.find(b=>sameDeliveryCamera(b.camera,mainCam)):null;
+      const activeBm=activeRenderBookmark(doc?.paint);
       const selCam=project.sceneElement?.kind==='camera'?project.sceneElement.id:null;
       const cameraChildren=[
         {label:cameraFrame?'退出相机视图':'进入活动相机视图',icon:'renderCamera',shortcut:'小键盘 0',enabled:!frameButton.disabled,run:()=>toggleProjectFrame()},
@@ -920,7 +920,7 @@ export function registerAreaEditors(registry,bridge){
       const doc=project.document;
       if(!doc)return [];
       const mainCam=doc.paint.renderCamera,bms=doc.paint.renderBookmarks||[];
-      const activeBm=mainCam?bms.find(b=>sameDeliveryCamera(b.camera,mainCam)):null;
+      const activeBm=activeRenderBookmark(doc.paint);
       const list=[];
       if(mainCam&&!activeBm)list.push({id:'main',name:'摄像机',camera:mainCam,active:true});
       for(const b of bms)list.push({id:b.id,name:b.name,camera:b.camera,active:activeBm?.id===b.id});
@@ -945,7 +945,7 @@ export function registerAreaEditors(registry,bridge){
             await project.commands([{op:'renderCamera',camera:data.camera}],origin);
           }else{
             const entry=(doc.paint.renderBookmarks||[]).find(b=>b.id===spec.id);
-            const wasActive=entry&&doc.paint.renderCamera&&sameDeliveryCamera(entry.camera,doc.paint.renderCamera);
+            const wasActive=entry&&activeRenderBookmark(doc.paint)?.id===spec.id;
             const cmds=[{op:'renderBookmark',action:'update',id:spec.id,patch:{camera:data.camera}}];
             if(wasActive)cmds.push({op:'renderCamera',camera:data.camera});
             await project.commands(cmds,origin);
@@ -1079,19 +1079,12 @@ export function registerAreaEditors(registry,bridge){
       }
       const entry=(doc.paint.renderBookmarks||[]).find(b=>b.id===id);
       if(!entry?.camera)return false;
-      const alreadyActive=!!doc.paint.renderCamera&&sameDeliveryCamera(entry.camera,doc.paint.renderCamera);
+      const cmds=renderBookmarkCommands(entry,doc.paint);
       project.selectSceneElement?.({kind:'camera',id:entry.id},'camera');
-      if(alreadyActive&&cameraFrame&&enterView&&toggleIfActive){
+      if(!cmds.length&&projectCameraView&&enterView&&toggleIfActive&&activeRenderBookmark(doc.paint)?.id===entry.id){
         return toggleCameraFrame(null,false);
       }
-      if(!alreadyActive){
-        const cmds=[{op:'renderCamera',camera:entry.camera}];
-        if(entry.lighting&&JSON.stringify(entry.lighting)!==JSON.stringify(doc.paint.renderLighting||renderLightingDefaults))
-          cmds.push({op:'renderLighting',lighting:entry.lighting});
-        if(entry.optics&&JSON.stringify(entry.optics)!==JSON.stringify(doc.paint.renderOptics??'source'))
-          cmds.push({op:'renderOptics',optics:entry.optics==='source'?null:entry.optics});
-        await project.commands(cmds,origin);
-      }
+      if(cmds.length)await project.commands(cmds,origin);
       if(enterView){
         toggleCameraFrame(entry.camera,true,true);
         view.querySelector('canvas')?.focus({preventScroll:true});
@@ -1102,7 +1095,7 @@ export function registerAreaEditors(registry,bridge){
     async function alignActiveCameraToView(){
       const doc=project.document,origin=project.origin(),pose=viewport.readCamera();
       if(!doc||!origin||!pose||bridge.busy())return false;
-      const activeBm=doc.paint.renderCamera?(doc.paint.renderBookmarks||[]).find(b=>sameDeliveryCamera(b.camera,doc.paint.renderCamera)):null;
+      const activeBm=activeRenderBookmark(doc.paint);
       const cmds=[{op:'renderCamera',camera:pose}];
       if(activeBm)cmds.push({op:'renderBookmark',action:'update',id:activeBm.id,patch:{camera:pose}});
       await project.commands(cmds,origin);
@@ -1144,6 +1137,7 @@ export function registerAreaEditors(registry,bridge){
         setPivot:val=>{if(modeler.setPivot(val)){transformPivot.value=val;syncSelectMenu(transformPivot);resetNumeric();syncSceneCursor();sidebar?.sync();onChange();}},
         readCameraLock:()=>({locked:cameraLocked,available:cameraFrame&&projectCameraView}),
         readFrameAspect:()=>cameraFrame?frameAspect:null,
+        setCameraLens:patch=>bridge.renderSettings.setCameraLens(patch),
         setCameraLocked:val=>{if(cameraFrame&&projectCameraView){cameraLocked=!!val;syncCameraFrame();}},
         activateCamera:(id,opts)=>activateCamera(id,opts),
         canEditCursor:()=>canPlaceCursor(),
@@ -2645,7 +2639,7 @@ export function registerAreaEditors(registry,bridge){
     return legacy('library',ctx)||createLibraryEditor(ctx,bridge);
   });
   registry.register('scene',ctx=>createSceneEditor(ctx,animation));
-  registry.register('renderResult',ctx=>createRenderResultEditor(ctx,bridge.renderResults));
+  registry.register('renderResult',ctx=>createRenderResultEditor(ctx,bridge.renderResults,bridge.drawRender));
   registry.register('renderSettings',ctx=>createRenderSettingsEditor(ctx,bridge.renderSettings,{
     propertyTarget:bridge.propertyTarget,pickedSurface:bridge.pickedSurface,inspectSource:bridge.inspectSource,beginSourcePreview:bridge.beginSourcePreview,viewAsset:bridge.viewAsset,busy:bridge.busy,openMaterial:bridge.openMaterial,
     material:(host,state,scope)=>materialProperties({...ctx,host,state},scope),
@@ -3748,7 +3742,7 @@ function createSceneEditor(ctx,animation){
     }
     const paint=project.document?.paint,activeEl=selectedExtra();
     const bookmarks=paint?.renderBookmarks||[],lights=paint?.renderLighting?.preset==='custom'?paint.renderLighting.lights:[];
-    const activeBookmark=paint?.renderCamera?bookmarks.find(entry=>sameDeliveryCamera(entry.camera,paint.renderCamera)):null;
+    const activeBookmark=activeRenderBookmark(paint);
     const standaloneCamera=!!paint?.renderCamera&&!activeBookmark;
     const cameraSelected=id=>activeEl?.kind==='camera'&&(activeEl.id===id||(id===activeBookmark?.id&&activeEl.id==='main'));
     const lightSelected=id=>activeEl?.kind==='light'&&activeEl.id===id;
@@ -4039,7 +4033,7 @@ function createSceneEditor(ctx,animation){
     const colKey=JSON.stringify(project.document?.paint.sceneCollections||null);
     const rigs=skeletons();
     const rigKey=rigs.length?[rigs.map(a=>[a.id,a.name]),animation.joint,project.document.paint.animation.bones?.map(b=>[b.id,b.armature,b.parent,b.name])]:null;
-    const extraKey=JSON.stringify([rigKey,project.document?.paint.renderCamera||null,!!scene?.inCameraView?.(),selectedExtra()||null,project.document?.paint.renderBookmarks||[],project.document?.paint.renderLighting?.preset==='custom'?project.document.paint.renderLighting.lights:null]);
+    const extraKey=JSON.stringify([rigKey,activeRenderBookmark(project.document?.paint)?.id,project.document?.paint.renderCamera||null,!!scene?.inCameraView?.(),selectedExtra()||null,project.document?.paint.renderBookmarks||[],project.document?.paint.renderLighting?.preset==='custom'?project.document.paint.renderLighting.lights:null]);
     const optsKey=JSON.stringify(opts);
     const structure=JSON.stringify([scene?.projectId,scene?.binding,!!scene,itemVersion,query,rootClosed,[...closed],[...colClosed],filterIds,colKey,extraKey,optsKey]),rebuilt=structure!==structureKey;
     addCollectionBtn.disabled=!project.document||!!scene?.dragging;

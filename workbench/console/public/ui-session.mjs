@@ -26,14 +26,14 @@ export function connectFlow(context,ticket){
   function close(){
     if(closed)return;
     closed=true;channel.close();controller?.abort(Error('连接已断开'));
-    record?.();record=null;recovery=null;
+    record?.discard();record=null;recovery=null;
     status.remove();css.remove();
     window.removeEventListener('keydown',stopRecording,true);
     window.removeEventListener('pagehide',close);
   }
   function stopRecording(event){
     if(!record||event.key!=='Escape')return;
-    record();record=null;sync();
+    record.discard();record=null;sync();
   }
   function cancel(event){
     if(event.key==='Escape'||(!driver&&event.isTrusted)){
@@ -49,8 +49,9 @@ export function connectFlow(context,ticket){
     if(studio.agentAccess==='read')throw Error('工作台仅允许智能体查询');
     if(req.action==='stop'){
       if(!record)throw Error('没有录制中的操作');
-      const result=record();record=null;sync();
-      return {passed:true,...result};
+      if(context.busy())throw Error('操作尚未完成，请稍后再次停止录制');
+      const session=record;record=null;sync();
+      return {passed:true,...session.stop()};
     }
     if(record)throw Error('请先停止录制');
     if(req.action==='record'){
@@ -131,5 +132,8 @@ export function connectFlow(context,ticket){
   sync();
   window.addEventListener('pagehide',close);
   window.addEventListener('keydown',stopRecording,true);
-  return {close,onCommandError(error){controller?.abort(error);}};
+  return {close,
+    onCommandSuccess(){record?.commandSucceeded();},
+    onCommandError(error){record?.commandFailed();controller?.abort(error);}
+  };
 }

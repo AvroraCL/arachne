@@ -51,6 +51,75 @@ struct Rig {
     world: Vec<Matrix>,
 }
 
+// Morph displacement accessors often have a zero base and only a handful of
+// sparse overrides. Stream the ordered replacements without a full vertex copy.
+fn shape_positions(
+    model: &RegisteredGlb<'_>,
+    src: &Value,
+    id: usize,
+    count: usize,
+    mut visit: impl FnMut(usize, [f64; 3]) -> Result<()>,
+) -> Result<()> {
+    let spec = &src["accessors"][id];
+    if index(&spec["count"])? != count || spec["type"] != "VEC3" {
+        return Err(BAD.into());
+    }
+    if spec.get("sparse").is_none() && spec.get("bufferView").is_some() {
+        let base = model.read(id, "VEC3", 3)?;
+        for i in 0..count {
+            visit(i, base.vector(i))?;
+        }
+        return Ok(());
+    }
+    if spec["componentType"] != 5126 || spec.get("normalized").is_some_and(|v| v != false) {
+        return Err(BAD.into());
+    }
+    let stream = |view: &Value, len: usize, component: usize, columns: usize| -> Result<_> {
+        let entry = serde_json::from_value(json!({
+            "type":if columns == 3 { "VEC3" } else { "SCALAR" },
+            "componentType":component, "count":len, "bufferView":index(&view["bufferView"])?,
+            "byteOffset":view.get("byteOffset").map(index).transpose()?.unwrap_or(0)
+        }))?;
+        Ok(model.read_entry(&entry, columns)?)
+    };
+    let base = spec.get("bufferView").map(|_| stream(spec, count, 5126, 3)).transpose()?;
+    let mut next = 0;
+    if let Some(sparse) = spec.get("sparse") {
+        let len = index(&sparse["count"])?;
+        let code = index(&sparse["indices"]["componentType"])?;
+        if len == 0 || len > count || !matches!(code, 5121 | 5123 | 5125) {
+            return Err(BAD.into());
+        }
+        for field in ["indices", "values"] {
+            let view = index(&sparse[field]["bufferView"])?;
+            if src["bufferViews"][view].get("byteStride").is_some() {
+                return Err(BAD.into());
+            }
+        }
+        let ids = stream(&sparse["indices"], len, code, 1)?;
+        let values = stream(&sparse["values"], len, 5126, 3)?;
+        for row in 0..len {
+            let i = ids.vertex_index(row).ok_or(BAD)?;
+            if i < next || i >= count {
+                return Err(BAD.into());
+            }
+            if let Some(base) = &base {
+                for j in next..i {
+                    visit(j, base.vector(j))?;
+                }
+            }
+            visit(i, values.vector(row))?;
+            next = i + 1;
+        }
+    }
+    if let Some(base) = &base {
+        for i in next..count {
+            visit(i, base.vector(i))?;
+        }
+    }
+    Ok(())
+}
+
 fn collect(model: &RegisteredGlb<'_>, src: &Value, names: Vec<String>) -> Result<Rig> {
     let mut world = vec![IDENTITY; names.len()];
     let mut parents = vec![None; names.len()];
@@ -80,7 +149,8 @@ fn collect(model: &RegisteredGlb<'_>, src: &Value, names: Vec<String>) -> Result
                 .transpose()?;
             if joints.is_empty()
                 || joints.len() > crate::capacity::BONES
-                || ibm.as_ref().is_some_and(|m| m.shape.count != joints.len())
+                // As in ScenePlan, only the joint-indexed prefix is required.
+                || ibm.as_ref().is_some_and(|m| m.shape.count < joints.len())
             {
                 return Err(BAD.into());
             }
@@ -152,10 +222,6 @@ fn collect(model: &RegisteredGlb<'_>, src: &Value, names: Vec<String>) -> Result
         }
         if let Some(items) = prim.get("targets") {
             for (slot, t) in list(items)?.iter().enumerate() {
-                let delta = model.read(index(&t["POSITION"])?, "VEC3", 3)?;
-                if delta.shape.count != count {
-                    return Err(BAD.into());
-                }
                 let key = *morphs.entry((p.node, slot)).or_insert_with(|| {
                     let label = mesh["extras"]["targetNames"][slot].as_str()
                         .map(str::to_owned).unwrap_or_else(|| format!("Shape {}",slot+1));
@@ -171,8 +237,7 @@ fn collect(model: &RegisteredGlb<'_>, src: &Value, names: Vec<String>) -> Result
                     return Err("形态键数量超过 256".into());
                 }
                 let values = &mut shapes[key].doc["deltas"];
-                for i in 0..count {
-                    let d = delta.vector::<3>(i);
+                shape_positions(model, src, index(&t["POSITION"])?, count, |i, d| {
                     if d != [0.; 3] {
                         total += 1;
                         if total > crate::capacity::WEIGHTS {
@@ -180,7 +245,8 @@ fn collect(model: &RegisteredGlb<'_>, src: &Value, names: Vec<String>) -> Result
                         }
                         values[(*offset + i).to_string()] = json!(d);
                     }
-                }
+                    Ok(())
+                })?;
             }
         }
         *offset += count;
@@ -296,6 +362,11 @@ pub(super) fn extract(input: &Path, out: &Path) -> Result<Option<Value>> {
     let metadata = serde_json::to_vec(&doc)?;
     let model = RegisteredGlb::parse_chunks(&metadata, bin, true, true)?;
     let rig = collect(&model, &source, labels)?;
+    // Unused resources and alternate scenes can contain rigs even when the
+    // active scene is static. Register the original GLB intact in that case.
+    if rig.bones.is_empty() && rig.shapes.is_empty() {
+        return Ok(None);
+    }
     let clip = motion::bake(&model, &source, &rig)?;
     crate::animation::Clip::read(clip.clone())?;
     write_glb(out, &metadata, bin)?;

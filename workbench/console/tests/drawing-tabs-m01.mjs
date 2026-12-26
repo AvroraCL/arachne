@@ -7,9 +7,11 @@ export async function checkDrawingTabs({browser,origin,api,id,evidence}){
   const names=['底图','编号','蒙版稿'];
   const operations=names.flatMap((name,i)=>{
     const base={op:'image',documentId:'drawing'+i};
-    return [{...base,action:'create',patch:{width:1024,height:1024,name}},
+    return [{...base,action:'create',patch:{width:i?1024:2048,height:i===2?512:i?1024:2048,name}},
       {...base,action:'addLayer',layerId:'ink'+i,kind:'pixel',patch:{name:'画层'+i}}];
   });
+  operations.push({op:'image',action:'stroke',documentId:'drawing2',layerId:'ink2',target:'pixels',
+    stroke:{uv:true,rect:[.2,.45,.8,.55],color:'#ff6333',opacity:1,erase:false}});
   await api(route+'/paint/commands',{revision:original.revision,operations});
   const before=await api(route),errors=[];
   const page=await browser.newPage({viewport:{width:1440,height:940}});
@@ -19,7 +21,7 @@ export async function checkDrawingTabs({browser,origin,api,id,evidence}){
   const tab=name=>editor.getByRole('tab',{name,exact:true});
   const button=name=>editor.getByRole('button',{name,exact:true});
   const open=async()=>{
-    await page.locator('[data-area-mode=drawing]').click();
+    await page.locator('[data-area-mode=drawing]').click({timeout:30000});
     await editor.waitFor();
   };
   const shot=name=>page.screenshot({path:path.join(evidence,name+'.png')});
@@ -44,7 +46,15 @@ export async function checkDrawingTabs({browser,origin,api,id,evidence}){
     await button('关闭标签 底图').click();
     await editor.getByRole('tab',{name:'编号',selected:true}).waitFor();
     await button('关闭标签 编号').click();await canvas.waitFor({state:'hidden'});
-    await picker('编号');await canvas.waitFor();
+    const boards=page.getByRole('dialog',{name:'画板总览'}),boardButton=name=>boards.getByRole('button',{name,exact:true});
+    await button('画板总览').click();
+    await boards.locator('canvas').nth(2).waitFor();
+    assert.equal(await boardButton('打开画板 蒙版稿').locator('canvas').evaluate(c=>{
+      const [r,g,b,a]=c.getContext('2d').getImageData(c.width/2,c.height/2,1,1).data;
+      return c.width===2*c.height&&r>g&&g>b&&a===255;
+    }),true);
+    await shot('board-overview');
+    await boardButton('打开画板 编号').click();await canvas.waitFor();
     await picker('底图');await tab('编号').click();
     assert.deepEqual(await labels(),['编号','底图']);
     assert.equal((await api(route)).revision,before.revision);
@@ -96,6 +106,96 @@ export async function checkDrawingTabs({browser,origin,api,id,evidence}){
     await canvas.focus();await page.keyboard.press((process.platform==='darwin'?'Meta':'Control')+'+d');
     await bar.waitFor({state:'hidden'});
     console.log('PASS contextual invert, feathered fill, matching mask, hide and restore');
+    await button('画板总览').click();
+    await boardButton('重命名 蒙版稿').click();
+    const nameInput=boards.getByLabel('画板名称');
+    await nameInput.fill('横版稿');await nameInput.press('Enter');await boards.waitFor({state:'hidden'});
+    await editor.getByRole('tab',{name:'编号',selected:true}).waitFor();
+    await button('画板总览').click();await boardButton('复制 横版稿').click();
+    await boards.waitFor({state:'hidden'});
+    const documents=(await api(route)).paint.imageDocuments;
+    assert.equal(documents.drawing2.name,'横版稿');
+    const copied=Object.entries(documents).find(([id])=>!id.startsWith('drawing'));
+    assert.equal(copied[1].height,512);
+    await editor.getByRole('tab',{name:copied[1].name,selected:true}).waitFor();
+    console.log('PASS board thumbnail geometry, saved color, reopen, rename and duplicate');
+    await checkFreeLayout({page,editor,button,canvas,boards,boardButton,shot,open,api,route});
     assert.deepEqual(errors,[]);
   }catch(error){console.error(errors);await shot('tabs-failure');throw error;}
+}
+
+async function checkFreeLayout({page,editor,button,canvas,boards,boardButton,shot,open,api,route}){
+  const before=await api(route),target=boardButton('打开画板 横版稿'),other=boardButton('打开画板 编号');
+  const area=boards.locator('.board-grid');
+  const point=async item=>{
+    const {x,y,width,height}=await item.boundingBox();
+    return [x+width/2,y+height/2];
+  };
+  const near=(a,b,label)=>assert.ok(a.every((v,i)=>Math.abs(v-b[i])<1),label+' '+a+' vs '+b);
+  async function drag([x,y],dx,dy,button='left',cancel=false){
+    await page.mouse.move(x,y);await page.mouse.down({button});
+    await page.mouse.move(x+dx,y+dy,{steps:6});
+    if(cancel)await page.keyboard.press('Escape');
+    await page.mouse.up({button});
+  }
+  const key=async key=>{await canvas.focus();await page.keyboard.press(key);};
+  await button('画板总览').click();
+  const base=boardButton('打开画板 底图');
+  await base.locator('canvas[width="256"]').waitFor();
+  await boardButton('自由布局').click();
+  await base.locator('canvas[width="512"]').waitFor();
+  await target.locator('canvas').waitFor();
+  const edge=await area.boundingBox(),blank=[edge.x+11,edge.y+12];
+  const initial=await point(target);
+  await drag(blank,95,77);
+  near(await point(target),[initial[0]+95,initial[1]+77],'background pans all');
+  await page.keyboard.press('Home');
+  near(await point(target),initial,'home');
+  await target.click();
+  await page.keyboard.press('Shift+ArrowLeft');
+  near(await point(target),[initial[0]-10,initial[1]],'shift nudge');
+  await page.keyboard.press('Control+z');
+  near(await point(target),initial,'keyboard undo');
+  const pos=await point(target),fixed=await point(other);
+  const box=await target.boundingBox();
+  assert.ok(Math.abs(box.width/box.height-2)<.01);
+  await drag(pos,-54,31);
+  near(await point(target),[pos[0]-54,pos[1]+31],'move one');
+  near(await point(other),fixed,'other unchanged');
+  await boardButton('撤销排布').click();near(await point(target),pos,'undo');
+  await boardButton('重做排布').click();
+  const moved=await point(target);
+  await drag(moved,72,14,'left',true);near(await point(target),moved,'escape');
+  await page.mouse.move(...moved);
+  await page.mouse.wheel(0,-130);
+  await page.waitForFunction(w=>document.querySelector('.board-free [aria-pressed=true][aria-current]').getBoundingClientRect().width>w+10,box.width);
+  near(await point(target),moved,'wheel anchor');
+  await drag(moved,44,-46,'middle');
+  const afterPan=await point(target);
+  near(afterPan,[moved[0]+44,moved[1]-46],'middle pan');
+  await shot('board-layout');
+  await target.dblclick();await boards.waitFor({state:'hidden'});
+  await editor.getByRole('tab',{name:'横版稿',exact:true,selected:true}).waitFor();
+  await page.keyboard.press('Shift+Home');await boards.waitFor();
+  near(await point(target),afterPan,'return to layout');
+  await page.waitForTimeout(700);await page.reload();await open();
+  await button('画板总览').click();await boardButton('自动排列').waitFor();
+  near(await point(target),afterPan,'saved pose');
+  await boardButton('定位画板').click();
+  await page.getByRole('option',{name:'编号',exact:true}).click();
+  assert.equal(await other.getAttribute('aria-pressed'),'true');
+  await boardButton('定位画板').click();
+  await page.getByRole('option',{name:'横版稿',exact:true}).click();
+  await page.keyboard.press('f');
+  const middle=await point(area),centre=await point(target);
+  assert.ok(Math.abs(middle[0]-centre[0])<1&&Math.abs(middle[1]-centre[1])<42);
+  await page.keyboard.press('Home');
+  await boardButton('自动排列').click();
+  await boardButton('网格').click();await target.click();await boards.waitFor({state:'hidden'});
+  await button('适应画布').click();
+  const origin=await point(canvas);
+  await drag(origin,225,-121,'middle');
+  await key('Home');near(await point(canvas),origin,'reset drawing view');
+  assert.equal((await api(route)).revision,before.revision);
+  console.log('PASS M-01 free boards, drag/undo/cancel, zoom anchor, pan, double-click, Home, reload and unchanged revision');
 }

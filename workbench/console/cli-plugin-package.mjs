@@ -34,7 +34,10 @@ async function inspect({action,source,output}){
     ({manifest:meta,digest:hash,signer}=unpack(bytes.toString('utf8')));
     await nativePolicy({manifest:meta});
     kind='aep';
-  }else ({meta,hash}=parsePackage(bytes));
+  }else{
+    ({meta,hash}=parsePackage(bytes));
+    kind='zip';
+  }
   if(action==='validate')requireCompatible(meta);
   if(action==='pack'){
     try{await fs.writeFile(output,bytes,{flag:'wx',flush:true});}

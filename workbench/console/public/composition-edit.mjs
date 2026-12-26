@@ -69,7 +69,11 @@ export function splitItem(project,item,local){
   const length=itemLength(item);
   if(!list.includes(item)||local<=0||local>=length)throw Error('请把播放头放在片段内部');
   const right=structuredClone(item);
-  if(shot&&!item.scene)right.transition='cut';
+  if(shot){
+    // The incoming transition belongs to the original boundary.
+    if(item.scene){delete right.transition;delete right.transitionFrames;}
+    else right.transition='cut';
+  }
   slice(right,local,length);slice(item,0,local);
   list.splice(list.indexOf(item)+1,0,right);
   return right;

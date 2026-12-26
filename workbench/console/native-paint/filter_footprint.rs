@@ -25,6 +25,25 @@ pub(crate) fn filter_margin(adjustment: &Value, density: usize) -> Option<usize>
             let reach = 3 * (gaussian_box(radius * density as f64).0 + 1);
             Some(reach.div_ceil(density))
         }
+        Some("motionBlur") => {
+            let r = adjustment["radius"].as_f64()?;
+            ((0.0..=256.0).contains(&r) && r.fract() == 0.0).then_some(r as usize)
+        }
+        Some("linearArray") => {
+            let copies = adjustment["count"].as_f64()?;
+            if !(1.0..=64.0).contains(&copies) || copies.fract() != 0.0 {
+                return None;
+            }
+            let mut reach = 0;
+            for axis in ["offsetX", "offsetY"] {
+                let delta = adjustment[axis].as_f64()?.abs();
+                if delta > 4096.0 || delta.fract() != 0.0 {
+                    return None;
+                }
+                reach = reach.max(delta as usize);
+            }
+            Some((reach * (copies as usize - 1)).min(4096))
+        }
         _ => Some(0),
     }
 }

@@ -3,7 +3,7 @@ import {recordedGesture,traceTransform} from './ui-gesture.mjs';
 import {canvasCoordinates,canvasPoint} from './image-canvas-coordinates.mjs';
 import {boundsCenter,imageLayoutTargets,layoutKinds,placedImageBounds,rootLayoutBounds,unionImageBounds,alignImageBounds} from './image-layout.mjs';
 import {imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,layoutAxes,layoutScale,mapLayoutPoints} from './uv-selection-geometry.mjs';
-import {documentFrame,editingSide} from './image-document-size.mjs';
+import {documentClip,documentFrame,editingSide} from './image-document-size.mjs';
 import {hasImageStyle} from './image-text-style.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
 import {checkImageLayerDuplicate} from './image-layer-batch.mjs';
@@ -38,6 +38,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   const snap=element('input');snap.type='checkbox';snap.checked=settings.snap!==false;
   const snapLabel=element('label','document-move-snap');snapLabel.append(snap,'吸附');
   snap.setAttribute('aria-label','吸附参考线');
+  snapLabel.title='吸附画布、参考线和可见图层，自动提示相等间距';
   const transformButton=button('联合变换',()=>startTransform());
   const arrangeButton=button('对齐与分布',openAlign);
   const guideButton=button('参考线',openGuides);
@@ -101,7 +102,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   let measurements=new Map(),measurementKey='',measurementError=null;
   const referenceLines=guidesFrom(settings.guides);
   let guidesVisible=settings.showGuides!==false;
-  let snapped=[null,null],lastPointer=null;
+  let snapped=[null,null],distances,lastPointer=null;
   const idKey=state=>JSON.stringify([state.origin?.id,state.origin?.revision,state.origin?.documentId]);
   const current=state=>idKey(state)===idKey(context());
   const selectionKey=state=>JSON.stringify([state.origin?.id,state.origin?.revision,state.origin?.documentId,
@@ -139,7 +140,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     return {op:'image',action:'layoutLayers',documentId:state.origin.documentId,transforms,...(copy&&{copyIds:copy.copyIds})};
   };
   const isChanged=transform=>transform.angle!==0||transform.scale!==1||transform.offset.some(n=>Math.abs(n)>1e-8);
-  snap.onchange=()=>{snapped=[null,null];onChange();layout();};
+  snap.onchange=()=>{snapped=[null,null];distances=null;onChange();layout();};
 
   async function probe(state,fields,controller){
     const response=await fetch('/api/projects/'+state.origin.id+'/paint/image-layout-probe',{
@@ -277,6 +278,36 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   function overlayCoordinates(view=canvasCoordinates(canvas)){
     return view.toLocal(stage.getBoundingClientRect());
   }
+  function spacingGuides(axis,edges,mid,svgPoint){
+    const image=draft.state.image,frame=documentFrame(image);
+    const scale=(axis?image.height:image.width)*editingSide/frame[axis+2];
+    const px=Number(((edges[1]-edges[0])*scale).toFixed(2))+' px';
+    const point=v=>svgPoint(axis?[mid,v]:[v,mid]);
+    const group=svg('g','document-equal-spacing');
+    guides.append(group);
+    for(const k of [0,2]){
+      const a=point(edges[k]),b=point(edges[k+1]);
+      const dx=b[0]-a[0],dy=b[1]-a[1],length=Math.hypot(dx,dy);
+      if(length<1)continue;
+      const nx=-dy/length,ny=dx/length;
+      addLine(group,a,b,'document-snap-line');
+      for(const [x,y] of [a,b]){
+        addLine(group,[x-4*nx,y-4*ny],[x+4*nx,y+4*ny],'document-snap-line');
+      }
+      // Keep text upright even when the user rotates or mirrors the canvas.
+      const width=px.length*7+10;
+      if(k&&Math.hypot(...point(edges[0]).map((v,i)=>v-a[i]))<width+4)continue;
+      const badge=svg('g'),plate=svg('rect'),label=svg('text');
+      const side=axis?(nx<0?1:-1):(ny<0?1:-1),offset=axis?width/2+6:16;
+      badge.setAttribute('transform','translate('+[(a[0]+b[0])/2+nx*offset*side,(a[1]+b[1])/2+ny*offset*side]+')');
+      plate.setAttribute('x',-width/2);plate.setAttribute('y',-9);
+      plate.setAttribute('width',width);plate.setAttribute('height',18);plate.setAttribute('rx',3);
+      plate.setAttribute('fill','#27232a');label.setAttribute('fill','#ffb8e6');
+      label.setAttribute('font-size','11');label.setAttribute('text-anchor','middle');
+      label.setAttribute('y',4);label.textContent=px;
+      badge.append(plate,label);group.append(badge);
+    }
+  }
   function positionOverlay(bounds,svgPoint){
     guides.replaceChildren();
     for(const [i,axis] of ['x','y'].entries()){
@@ -284,7 +315,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
         const ends=i?[[0,value],[1,value]]:[[value,0],[value,1]];
         addLine(guides,...ends.map(svgPoint),'document-reference-line');
       }
-      if(snapped[i]!==null){
+      if(snapped[i]!==null&&!distances?.[i]){
         const value=snapped[i],ends=i?[[0,value],[1,value]]:[[value,0],[value,1]];
         addLine(guides,...ends.map(svgPoint),'document-snap-line');
       }
@@ -292,7 +323,11 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     box.toggleAttribute('hidden',!bounds);
     if(!bounds)return;
     const [l,t,r,b]=bounds,transform=draft?effective(draft.transform):identity();
-    const corners=mapLayoutPoints([[l,t],[r,t],[r,b],[l,b]],transform).map(svgPoint);
+    const mapped=mapLayoutPoints([[l,t],[r,t],[r,b],[l,b]],transform);
+    if(distances&&draft)distances.forEach((edges,i)=>{
+      if(edges)spacingGuides(i,edges,(mapped[0][1-i]+mapped[2][1-i])/2,svgPoint);
+    });
+    const corners=mapped.map(svgPoint);
     const points=corners.join(' ');
     for(const item of [outline,ring,inside])item.setAttribute('points',points);
     box.toggleAttribute('data-transforming',!!draft||picking.showHandles());
@@ -409,7 +444,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   function release(){
     const pointer=gesture?.pointer;
     stage.removeAttribute('data-copy-drag');
-    gesture=null;snapped=[null,null];
+    gesture=null;snapped=[null,null];distances=null;
     if(pointer!==undefined&&stage.hasPointerCapture(pointer))stage.releasePointerCapture(pointer);
   }
   function clearClicks(){
@@ -443,18 +478,18 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     if(!state.mask&&snap.checked&&allowSnap){
       const rect=view??canvasCoordinates(canvas);
       if(draft.measured!==measurements){
-        const ignored=new Set(draft.targets.map(layer=>layer.id));
+        const ignored=new Set(draft.copy?[]:draft.targets.map(layer=>layer.id));
         draft.nearby=state.image.layers.filter(layer=>layoutKinds.includes(layer.kind)&&!ignored.has(layer.id)&&layerIsVisible(state.image.layers,layer))
           .map(layer=>boundsFor(state,layer)).filter(Boolean);
         draft.measured=measurements;
       }
-      snapInput={bounds:draft.bounds,nearby:draft.nearby,tolerance:[6/rect.width,6/rect.height],guides:guidesVisible?referenceLines:{}};
+      snapInput={bounds:draft.bounds,frame:documentClip(state.image),nearby:draft.nearby,tolerance:[6/rect.width,6/rect.height],guides:guidesVisible?referenceLines:{}};
     }
     const layer=draft.targets.length===1&&draft.targets[0];
     const pixels=gesture?.operation!=='transform'&&!state.mask&&layer&&!layer.maskEnabled&&
       (layer.kind==='image'||layer.kind==='pixel')&&!layer.warp&&!layer.embedded;
-    const {transform,snapped:matches}=imageLayoutGesture(base,pixels?'movePixels':'move',start,pointer,shift,snapInput);
-    snapped=matches;
+    const {transform,snapped:matches,distances:gaps}=imageLayoutGesture(base,pixels?'movePixels':'move',start,pointer,shift,snapInput);
+    snapped=matches;distances=gaps;
     return transform;
   }
   function capture(event,kind,working,operation){

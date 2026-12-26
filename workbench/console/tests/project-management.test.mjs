@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {callProjectStorage} from '../project-transaction.mjs';
+import {commitProjectRevision,moveProjectHistory} from '../project-history-store.mjs';
 
 function fixture(t){
   const data=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-projects-'));
@@ -36,6 +37,33 @@ test('rename affects only the working copy and preserves raw data, history and t
   assert.equal(JSON.parse(bytes).untitled,undefined);
   assert.deepEqual(JSON.parse(fs.readFileSync(file)),doc);
   assert.equal(fs.readFileSync(history,'utf8'),'{"undo":[],"redo":[]}');
+});
+
+test('renaming a project survives earlier undo states, multiple steps and a pending redo',t=>{
+  const {dir,file,doc,manage}=fixture(t);
+  const time='2026-12-20T00:00:00Z';
+  const draft=path.join(dir,'project-draft.json');
+  const saved=()=>JSON.parse(fs.readFileSync(fs.existsSync(draft)?draft:file));
+  const edit=opacity=>{
+    const current=saved();
+    const next={...current,paint:{layers:[{id:'ink',kind:'fill',opacity}]}};
+    return commitProjectRevision(dir,current.revision,next,time,{summary:'修改不透明度'}).revision;
+  };
+  const travel=(direction,steps=1)=>moveProjectHistory(dir,doc.id,saved().revision,direction,steps,time).restored;
+  fs.writeFileSync(file,JSON.stringify({...doc,schemaVersion:1,canvas:{width:256,height:256},
+    layers:[],assets:{},fonts:{},source:{format:'glb'},paint:{layers:[]}}));
+  assert.equal(edit(.5),2);
+  assert.equal(manage({revision:2}).revision,3);
+  assert.equal(edit(.25),4);
+  const first=travel('undo',2);
+  assert.deepEqual(first.paint.layers,[]);
+  assert.equal(first.name,'新稿');
+  assert.equal(manage({revision:first.revision,name:'定稿'}).name,'定稿');
+  const second=travel('redo');
+  assert.equal(second.paint.layers[0].opacity,.5);
+  assert.equal(second.name,'定稿');
+  assert.equal(travel('redo').name,'定稿');
+  assert.equal(travel('undo',2).name,'定稿');
 });
 
 test('sizes are scoped to the selected project, not linked resources or duplicate names',t=>{

@@ -8,7 +8,7 @@ For a material layer, see [editing a mask copy](retouch.html).
 
 In Drawing (绘制), choose 新建图像. Each side supports 1–8192 pixels. For smooth gradients choose 16 in PNG 位深. Keep the gradient layer and paint on a separate layer above it. Save the project to preserve editable layers.
 
-The preview uses up to 4096 pixels per side. Choose 16 位 PNG（工作空间） to export at full resolution in the working color space. 文件 → 打开图像 accepts PNG, JPEG, WebP and single-page TIFF.
+The preview uses up to 4096 pixels per side. Choose 16 位 PNG（工作空间） to export at full resolution in the working color space. 文件 → 导入图像 accepts PNG, JPEG, WebP and single-page TIFF.
 
 | Use | Suggested space |
 | --- | --- |
@@ -48,6 +48,18 @@ Open a color document and click Channels above the canvas. Select `R`, `G`, `B` 
 2. Press Q again to apply the selection. Test a fill on a copy to check the edges.
 3. In Free Transform, unlink width and height to enter independent percentages. Link them again to preserve the aspect ratio.
 
+**Create a layer mask from an image.** Right-click one layer or group and choose 从图片添加蒙版 (Add mask from image). Choose a project image. 灰度 (Grayscale) uses brightness multiplied by opacity. 透明度 (Alpha) uses only the opacity channel, which works well for logos on transparent backgrounds.
+
+Right-click an existing mask and choose 替换蒙版底图 (Replace mask source) to keep its brush strokes, gradients and settings. 导出蒙版 PNG (Export mask PNG) saves a separate grayscale image at the board size, including density and feather, even when the mask is disabled.
+
+**Move a mask between layers.** Drag its thumbnail onto another layer on the same board. Hold Alt (Option on Mac) to copy it. You can also right-click to choose 复制蒙版 (Copy mask), then right-click the destination and choose 粘贴蒙版 (Paste mask). Copy again if the source mask changes. Locked layers can only serve as copy sources. Overwriting an existing mask requires confirmation and can be undone.
+
+For command-line export, replace `ID`, `BOARD` and `LAYER` with the project, board and layer IDs.
+
+```sh
+arachne image export --project ID --document BOARD --mask-layer LAYER --output mask.png
+```
+
 ## Compare design variations
 
 Open 图层复合 (Layer Comps), choose visibility, position or appearance, then name and save a variation. After making adjustments, switch back to compare. Comps restore only the selected properties. Save a project copy before overwriting pixels.
@@ -65,3 +77,48 @@ Shift+Tab toggles the right dock. To retouch a material layer separately, right-
 Use the overflow button on the left to customize the toolbar. Drag tools or move them with the arrows, toggle the eye and apply. Hidden tools keep their shortcuts. Clear the grouping option to display adjacent tools separately.
 
 The layout is stored locally. After restoring defaults, click Apply. If both Layers and Properties are missing on the right, press `Shift + Tab` in Drawing.
+
+{{development}}
+
+## Copy or link artwork across boards
+
+Open 画板总览 (Board overview) beside the image name. Click a thumbnail to switch boards. You can also create, duplicate or rename a board here. For landscape and portrait posters, decide which elements should stay in sync.
+
+- For independent headlines, select the layers or group, right-click and choose 复制到画板 (Copy to board), then pick the destination. Include the base of any clipping stack. Copies remain editable. Existing linked instances in a copied group still point to their originals.
+- For a shared logo, open the destination poster first. In the overview, click the chain under the logo board. Double-click the linked layer thumbnail to edit the original and update every poster that uses it. Circular references are blocked. Copying or linking between color and linear data boards is also blocked.
+
+## Link a rendered background
+
+In Render Result, click 送至绘制 (Send to Drawing) to keep a snapshot. For automatic updates, use the arrow beside it. Choose 新建关联画板 (New linked board) or 关联到已有画板 (Link to an existing board) and select a poster. Add a new layer or replace a regular image layer of the same aspect ratio to keep its position, transform and mask. Keep titles and logos on separate layers.
+
+After the built-in renderer produces a multilayer EXR, choose 分通道送至绘制 (Send passes to Drawing) in the same menu. 全部通道 (All passes) keeps the beauty image visible and adds five hidden data layers. You can also place or link a single pass for world normals, depth, key-light occlusion, object IDs or material IDs. Drawing uses 16-bit derived images. Save 通道 EXR separately to keep the original floating-point data.
+
+To recolor a housing, click the arrow beside 送至绘制 (Send to Drawing) and choose 按物体或材质着色 (Color an object or material). Choose the object or material channel, search by name or ID, then set a color and destination board. Click 创建着色层 (Create color layer). A new board keeps the beauty image underneath. Hide the color layer to compare, or edit 图层样式 → 颜色叠加 (Layer Styles → Color Overlay).
+
+To select several targets, choose a target and color, click 加入批量 (Add to batch), then add more objects or materials. Click a swatch to edit it or × to remove a target. Only the listed targets are included. Each gets a separate layer with later additions above earlier ones. Undo once to remove the batch.
+
+The mask uses the frontmost ID at each pixel and retains the beauty image’s edge transparency. Enable 跟随重新渲染 (Follow new renders) to refit the mask after a camera move. Use a unique name and keep rendering multilayer EXRs. For duplicate names, select a numeric ID and leave linking off. Numbers can change between frames.
+
+Only a successful, full-frame single still updates linked backgrounds. Retried jobs, region renders, separate view layers and camera batches do not trigger updates. The previous image stays in place if the layer or a parent group is locked, the aspect ratio changes, or someone edits the project during rendering. To keep the current frame, right-click its layer and choose 取消关联渲染底图 (Unlink rendered background). The image remains on the board.
+
+## Edit and export SVG
+
+Convert text to outlines first. Open the SVG as a new board or drag it onto an existing one. Select a regular shape layer and press P to show its anchors. Hold Alt to move one handle independently. If you are editing a work path, click 编辑形状节点 (Edit shape nodes) to return to the shape.
+
+Select two closed shapes in the same group and right-click 路径布尔 (Path boolean). For example, place a circle above a shield and choose 下层减上层 (Subtract upper from lower) to cut a hole. The originals are hidden. Use the arrow beside Export PNG to choose 矢量画板 SVG (Vector board) or 选中路径 SVG (Selected paths). Use PNG for a composite with raster artwork, masks and layer effects.
+
+## Deliver boards and layer comps in a batch
+
+Check the comp badges before exporting. 已修改 (Modified) means the recorded properties differ from the current board. Update the comp only if you want to overwrite it. Preview the result if you see 图层缺失 (Missing layers) or 含新图层 (New layers).
+
+Open 批量导出 (Batch export) in Board overview. Select individual comps, current boards or both. Keep the source bit depth or choose 8-bit or 16-bit PNG, then click 导出 ZIP (Export ZIP). Duplicate names get unique suffixes. You can cancel during export. Restart the export if the project changes. See the [board CLI examples](cli.html#s24) for automation.
+
+## Exchange layered copies with PSD or OpenRaster
+
+1. Choose 文件 → 导入图像 (File → Import image), click 打开图像 (Open image) in an empty Drawing area, or drop a `.psd` or `.ora` file onto the editor. Each import opens a new board. Undo once to remove that import.
+2. Expand groups in 图像图层 (Image layers) to check stacking order, visibility, offsets, opacity and blending. Retain the source file. Each import is limited to 512 MiB. Boards and individual layer images support up to 8192 pixels per side. Save PSD files as 8-bit RGB. Large Document Format (PSB) is unsupported. Use 8-bit still PNG layers in OpenRaster files.
+3. Click the arrow beside 导出 PNG (Export PNG) and choose 分层 PSD (Layered PSD) or 分层 OpenRaster (Layered OpenRaster). The 8-bit sRGB copy retains groups, hidden layers and common blend modes. Text, shapes and effects are rasterized per layer. Save the Arachne project to keep text and paths editable.
+
+**Choose PSD to keep bitmap masks editable.** Click the mask thumbnail on a layer or group. Paint black to hide pixels and white to reveal them, or adjust density and feather in Properties. Shift-click the thumbnail to toggle the mask. Alt-click to view it on its own. Export combines mask strokes and gradients into a grayscale bitmap that remains separate from the color layer. PSD vector masks are unsupported.
+
+OpenRaster applies a layer mask directly to its pixels and cannot preserve group masks or clipping relationships. If a blend mode or adjustment layer blocks export, duplicate the board and merge the affected layers in the copy. For a flattened result, choose 导出 PNG.

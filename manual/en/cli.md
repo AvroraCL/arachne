@@ -527,3 +527,66 @@ Run `arachne project list --json` to find the project ID, revision and total fil
 
 - Rename with `arachne project rename --project PROJECT_ID --name NewName --if-revision REVISION --json`.
 - After user confirmation, move the project to the system trash with `arachne project delete --project PROJECT_ID --if-revision REVISION --json`. If recycling is unavailable the operation fails and leaves the files in place.
+
+{{development}}
+
+## Boards, vectors and batch delivery
+
+Check board and layer IDs and the project revision first. Each example stands alone. Replace the uppercase placeholders and query again after each write for the latest `revision`.
+
+{{imageLayers}}
+
+Import a local SVG as a new board. Add `--document DOCUMENT_ID` to target an existing board.
+
+{{imageBoardImport}}
+
+Copy layers or a group to a different board. Separate multiple layer IDs with commas. To link the entire source board, use `place` and omit `--layer`.
+
+{{imageBoardCopy}}
+
+Create a linked board from a completed render job. Omit `--link` to keep a snapshot.
+
+{{imageBoardRender}}
+
+After rendering a multilayer EXR with the built-in path tracer, create a board with the beauty image and a blank paint layer visible. World normals, depth, key-light occlusion, object IDs and material IDs start hidden.
+
+{{imageBoardRenderPasses}}
+
+- Use `--passes normal,depth` to create a 16-bit linear data board with only those two passes. Other choices are `beauty`, `shadow`, `object` and `material`. Use `--document DOCUMENT_ID` to place layers on an existing board. Add `--layer LAYER_ID` to replace one image layer with a single pass.
+- With `--link`, later full single-frame renders refresh the linked layers. Unavailable passes keep their previous images. Check `document` and `passes` in the receipt. Depth runs from near white to far black within that frame’s `depthRange`. ID maps use distinct solid colors. Keep the EXR for the original floating-point values.
+
+Export a shape layer as SVG. Omit `--layer` for the whole vector board.
+
+{{imageBoardSvg}}
+
+Package all boards and their layer comps in a ZIP. Limit boards with `--document A,B` or omit `--comps` for current views only. Check the `files` count in the receipt. Existing files are protected by default.
+
+{{imageBoardBatch}}
+
+### Recolor a rendered object
+
+List the object and material IDs for the frame, then place an independent color layer on a transparent background above the beauty image.
+
+{{imageBoardRenderIds}}
+
+{{imageBoardTint}}
+
+Repeat `--object` and `--material` for up to 64 targets in a single EXR scan. Supply one shared `--color` or one per target, objects first and then materials. Missing, duplicate or fully hidden targets stop the whole edit. Undo once to remove the batch.
+
+{{imageBoardTintBatch}}
+
+Use `--object 3` to select an object by frame ID or `--object name:123` for an object named 123. Linking tracks unique names. For duplicate names, use a numeric ID and omit `--link`. Check `selection.pixels` in the color layer entry under `passes` for the selected pixel count. The original beauty image stays intact and the overlay color remains editable.
+
+### Exchange layers with Photoshop and Krita
+
+Import an 8-bit RGB PSD or an OpenRaster file with 8-bit still PNG layers as a new board. The input limit is 512 MiB. Check `warnings`, then use the returned `documentId` and new `revision` for the next step.
+
+{{imageBoardImportLayered}}
+
+The output extension selects the format. Change `poster.ora` to `poster.psd` for Photoshop. Existing files are protected by default. Use `--replace` only after confirming an overwrite.
+
+{{imageBoardExportLayered}}
+
+The layered copy retains groups and common blend modes. Text, shapes, masks and effects are rasterized per layer in 8-bit sRGB. Keep the original project for further editing. Use PNG or EXR for linear data boards.
+
+OpenRaster cannot keep clipping relationships. Use PSD for clipped layers. If an adjustment, group mask or conditional blend blocks export, merge the affected layers on a duplicate board or export a flattened PNG.

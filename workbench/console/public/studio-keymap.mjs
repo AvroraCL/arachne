@@ -1,3 +1,4 @@
+import {compositionKey,editingField} from './text-input.mjs';
 import {normalizeDesktopPreferences} from './uv-selection-geometry.mjs';
 import {keyCommands} from './studio-runtime.mjs';
 import {menuShortcut} from './menu-shortcut.mjs';
@@ -29,7 +30,7 @@ export function installKeymap(read,area){
   const dispatched=new WeakSet();
   let last,scope,routes;
   function handle(e){
-    if(dispatched.has(e)||e.defaultPrevented||e.isComposing||e.target?.closest?.('input,textarea,select,[contenteditable=true],[role=textbox]')||document.querySelector('dialog[open]'))return;
+    if(dispatched.has(e)||e.defaultPrevented||compositionKey(e)||editingField(e)||document.querySelector('dialog[open]'))return;
     const p=read(),a=area();
     if(last!==p||scope!==a){last=p;scope=a;routes=routeKeys(p,a);}
     if(!routes.target.size)return;

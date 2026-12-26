@@ -37,8 +37,8 @@ pub fn library_path() -> Result<PathBuf> {
 }
 
 pub fn denoise(pixels: &mut [u8], width: usize, height: usize, cpu: bool) -> Result<()> {
-    if !(1..=4096).contains(&width)
-        || !(1..=4096).contains(&height)
+    if !(1..=8192).contains(&width)
+        || !(1..=8192).contains(&height)
         || pixels.len() != width * height * 16
     {
         return Err("降噪图像尺寸无效".into());

@@ -105,6 +105,14 @@ const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 a
   image stroke --project ID --layer LAYER_ID --from strokes.json --if-revision N
     [{"points":[[0.1,0.2],[0.8,0.5]],"radius":12,"color":"#227799"}]  左上原点，半径为像素
   image export --project ID --output canvas.png
+  image export --project ID --document BOARD --mask-layer LAYER --output mask.png
+  image import-svg --project ID --from badge.svg --if-revision N
+  image render --project ID --job JOB --passes all --link --if-revision N  拆出多层 EXR 通道并关联
+  image render-ids --project ID --job JOB
+  image render --project ID --job JOB --material Porcelain --color '#f98427' --link --if-revision N
+  image import-layered --project ID --from design.psd --if-revision N
+  image export-layered --project ID --document BOARD --output design.ora
+  image export-batch --project ID --comps --output boards.zip
   export glb --project ID --size 2048 --output model.glb  贴图上限 512、1024、2048、4096、8192
   animation edit --project ID --camera view --frame N --fov DEGREES  自动读取原帧和修订、提交并复核，成功无需再查
   animation edit -h 查看字段和批量格式。只读用 animation key，跨操作验收用 project snapshot/diff
@@ -214,7 +222,7 @@ enum Command {
     /// 查询物体、材质槽与图层，修改指定图层
     #[command(subcommand)]
     Material(Material),
-    /// 二维画布、图层、批量笔触与 PNG（须运行工作台，无需前台窗口）
+    /// 画板、矢量路径、渲染关联、图层复合与批量导出（须运行工作台，无需前台窗口）
     #[command(subcommand)]
     Image(delivery_cli::Image),
     /// 交付带材质的模型（须运行工作台）

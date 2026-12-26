@@ -46,6 +46,11 @@ impl Layer {
             below.clear();
             below.extend_from_slice(result);
         }
+        // Compare masks read the real composite above. Clear only the output,
+        // including pixels outside the inspected decal and non-color channels.
+        if let Some(neutral) = self.inspection.as_deref() {
+            result.fill(*neutral);
+        }
         if self.data_filters.is_empty() {
             self.apply_filtered(result, tile, graph_work, written)?;
         } else if self.data_input_only {
@@ -72,7 +77,7 @@ impl Layer {
     pub(super) fn local_color_filter(&self) -> bool {
         self.color_filters.as_ref().is_none_or(|f| {
             f.plan.row_blurs() && !f.pass && !f.input_only && f.publish == 0
-                && self.anchor_channels == 1 && !self.inspection && self.geometry.is_none()
+                && self.anchor_channels == 1 && self.inspection.is_none() && self.geometry.is_none()
                 && self.paint.is_none() && self.projection.is_none() && self.decal.is_none()
                 && self.graph.is_none() && !self.channels.iter().any(Fill::has_map)
         })

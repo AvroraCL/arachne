@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {alignedCamera,projectionCamera,movedCamera,navigateView,navigationCommand,configureNavigation,attachOrbitInput,setNavigationPreferences} from '../public/viewport-navigation.mjs';
+import {alignedCamera,projectionCamera,movedCamera,navigateView,navigationCommand,configureNavigation,setOrbitDistanceLimits,attachOrbitInput,setNavigationPreferences} from '../public/viewport-navigation.mjs';
 import {normalizePreferences,preferenceDefaults} from '../public/paint-preferences.mjs';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {parseSidebarValue} from '../public/uv-selection-geometry.mjs';
@@ -69,6 +69,20 @@ test('shortcuts use physical numpad keys and preserve application save/open comb
 // Exercise real OrbitControls pointer handlers, not a duplicated mouse map.
 class Surface extends EventTarget {constructor(){super();this.style={};this.clientHeight=800;this.clientWidth=1000;this.ownerDocument={};}getRootNode(){return this;}setPointerCapture(){}releasePointerCapture(){}focus(){}getBoundingClientRect(){return {left:0,top:0,width:1000,height:800};}}
 const pointer=(target,type,attrs)=>{const event=new Event(type,{cancelable:true});Object.assign(event,{clientX:300,clientY:300,pointerType:'mouse',pointerId:1,button:1,ctrlKey:false,metaKey:false,shiftKey:false,altKey:false,...attrs});target.dispatchEvent(event);};
+test('orbit limits keep restored and animated close-ups and distant shots at their authored distance',()=>{
+  const camera=new THREE.PerspectiveCamera(),controls=new OrbitControls(camera,new Surface());
+  configureNavigation(controls);
+  controls.target.set(2,3,4);
+  for(const distance of [.001,600,4]){
+    camera.position.copy(controls.target).add(new THREE.Vector3(0,0,distance));
+    setOrbitDistanceLimits(controls,1);
+    controls.update();controls.update();
+    near(camera.position.distanceTo(controls.target),distance);
+  }
+  assert.equal(controls.minDistance,.05);
+  assert.equal(controls.maxDistance,40);
+  controls.dispose();
+});
 test('actual OrbitControls: Shift MMB pans, MMB rotates, Ctrl MMB zooms, LMB leaves camera still',()=>{
  for(const [button,mod,expected] of [[1,{shiftKey:true},'pan'],[1,{},'orbit'],[1,{ctrlKey:true},'zoom'],[0,{},'select'],[0,{altKey:true,shiftKey:true},'pan']]){
   const el=new Surface(),camera=new THREE.PerspectiveCamera(38,1,.1,1000);camera.position.set(5,5,10);

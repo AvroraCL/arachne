@@ -47,6 +47,7 @@ struct Request {
 
 #[derive(Deserialize)]
 struct Part {
+    position: Option<usize>,
     material: Option<usize>,
     count: usize,
     #[serde(default)]
@@ -66,6 +67,15 @@ fn partition(kind: &str, parts: Vec<Part>) -> Result<(usize, Vec<Vec<usize>>)> {
     let mut any = false;
     let mut remaining = false;
     let mut total = 0;
+    let mut owner = HashMap::new();
+    let mut parent = Vec::new();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
     for part in parts {
         if part.count == 0 || part.count > crate::capacity::FACES {
             return Err("分离要求每个网格包含 1–2000000 个面");
@@ -97,39 +107,35 @@ fn partition(kind: &str, parts: Vec<Part>) -> Result<(usize, Vec<Vec<usize>>)> {
                 if part.faces.len() != part.count {
                     return Err(STALE);
                 }
-                // Keep UV seams together via authored vertex IDs. Coincident
-                // but topologically independent points never join by proximity.
-                let mut owner = HashMap::new();
-                let mut parent: Vec<_> = (0..part.count).collect();
-                fn root(parent: &mut [usize], mut i: usize) -> usize {
-                    while parent[i] != i {
-                        parent[i] = parent[parent[i]];
-                        i = parent[i];
-                    }
-                    i
-                }
-                for (i, face) in part.faces.into_iter().enumerate() {
+                // Only shared POSITION accessors share vertex IDs. Replayed
+                // legacy scenes and newly generated slots use local IDs.
+                let namespace = part.position.map_or((false, groups.len()), |id| (true, id));
+                for face in part.faces {
+                    let i = parent.len();
+                    parent.push(i);
                     for v in face {
-                        if let Some(other) = owner.insert(v, i) {
+                        if let Some(other) = owner.insert((namespace, v), i) {
                             let a = root(&mut parent, i);
                             let b = root(&mut parent, other);
                             parent[a.max(b)] = a.min(b);
                         }
                     }
                 }
-                let mut labels = HashMap::new();
-                (0..part.count)
-                    .map(|i| {
-                        *labels.entry(root(&mut parent, i)).or_insert_with(|| {
-                            count += 1;
-                            count - 1
-                        })
-                    })
-                    .collect()
+                (total - part.count..total).collect()
             }
             _ => return Err(STALE),
         };
         groups.push(labels);
+    }
+    // A later material may bridge earlier components, so label them last.
+    if kind == "separateLoose" {
+        let mut labels = HashMap::new();
+        for i in groups.iter_mut().flatten() {
+            *i = *labels.entry(root(&mut parent, *i)).or_insert_with(|| {
+                count += 1;
+                count - 1
+            });
+        }
     }
     if matches!(kind, "duplicateFaces" | "separateFaces") && !any {
         return Err("请先选择要处理的面");

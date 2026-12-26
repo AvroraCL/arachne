@@ -53,7 +53,7 @@ async function json(route,body){
 }
 const panelFixtureColor='iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAOklEQVR4nO3OMQ0AIBAEsFeCKQwxnQjMQnDAQMLSoXsryXqpzX5rHCUgICAgICAgICAgICAgIPA7sAHTJVpIv2mwBwAAAABJRU5ErkJggg==';
 // The two panels deliberately occupy identical UVs and have separate material slots.
-function panels(separate=false,wide=false){
+function panels(separate=false,wide=false,textured=true){
   const arrays=[new Float32Array([-.47,-.5,0,.47,-.5,0,.47,.5,0,-.47,.5,0]),
     new Float32Array([0,0,1,0,0,1,0,0,1,0,0,1]),new Float32Array([0,1,1,1,1,0,0,0]),new Uint16Array([0,1,2,0,2,3])];
   const left=arrays[0],right=left.slice();
@@ -68,9 +68,12 @@ function panels(separate=false,wide=false){
     accessors:arrays.map((a,i)=>({bufferView:i,componentType:i===3?5123:5126,count:i===3?6:4,type:['VEC3','VEC3','VEC2','SCALAR','VEC3'][i],...([0,4].includes(i)?{min:[a[0],-.5,0],max:[a[3],.5,0]}:{})}))};
   // Latch starts with real base-color and roughness textures. Pulling back its
   // paint mask must expose these maps, including the green stripe at the right.
-  gltf.images=[{uri:'original.png'},{uri:'orm.png'}];gltf.textures=[{source:0},{source:1}];
   gltf.materials[1].alphaMode='BLEND';
-  Object.assign(gltf.materials[1].pbrMetallicRoughness,{baseColorFactor:[1,1,1,1],baseColorTexture:{index:0},metallicRoughnessTexture:{index:1}});
+  if(textured){
+    gltf.images=[{uri:'original.png'},{uri:'orm.png'}];
+    gltf.textures=[{source:0},{source:1}];
+    Object.assign(gltf.materials[1].pbrMetallicRoughness,{baseColorFactor:[1,1,1,1],baseColorTexture:{index:0},metallicRoughnessTexture:{index:1}});
+  }
   if(separate){
     gltf.meshes=gltf.meshes[0].primitives.map(primitive=>({primitives:[primitive]}));
     gltf.scenes[0].nodes=[0,1];
@@ -81,8 +84,54 @@ function panels(separate=false,wide=false){
     wide?'iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAYAAACinX6EAAAATUlEQVR4nO3QQQ0AIBAEsVOCKQytDsyCiSOEpI8RMK0k+6fGmq3V6yEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADgPsABl8zUj9Cx/iwAAAAASUVORK5CYII=':panelFixtureColor,
     'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nO3NsQ0AAAjDsP5/Gz/BE3SzlDnOTqp17wAAAAAAAAAAAOCxA1SvLGow048dAAAAAElFTkSuQmCC'
   ];
-  for(const [i,file] of ['original.png','orm.png'].entries())form.append('attachment',new Blob([Buffer.from(encoded[i],'base64')]),file);
+  if(textured)for(const [i,file] of ['original.png','orm.png'].entries())form.append('attachment',new Blob([Buffer.from(encoded[i],'base64')]),file);
   return form;
+}
+async function verifySlotBase(){
+  const imported=await fetch(origin+'/api/projects/gltf-import?name=Base',{method:'POST',headers:{Origin:origin},body:panels(false,false,false)});
+  assert.equal(imported.status,201);
+  let doc=await imported.json();
+  const paint='/api/projects/'+doc.id+'/paint',name='Latch',slot=()=>doc.paint.textureSets?.Latch;
+  const edit=async(...edits)=>doc=await json(paint+'/commands',{revision:doc.revision,
+    operations:edits.map(edit=>({op:'textureSet',name,edit}))});
+  const pixel=async()=>{
+    const response=await fetch(origin+paint+'/live',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+      body:JSON.stringify({revision:doc.revision,resolution:256,textureSet:name,format:'pbr8'})});
+    assert.ok(response.ok);
+    const bytes=Buffer.from(await response.arrayBuffer()),i=(128*256+128)*15;
+    return [...bytes.subarray(i,i+4),bytes[i+13]];
+  };
+  const add={op:'add',kind:'fill',patch:{visible:false}};
+  const remove=()=>edit({op:'remove',id:slot().layers.at(-1).id});
+  await edit(add);
+  await remove();
+  assert.equal(slot(),undefined);
+  await edit({op:'baseChannels',patch:{roughness:false}},add);
+  await remove();
+  assert.deepEqual(slot().baseChannels,{roughness:false});
+  doc=await json(paint+'/undo',{revision:doc.revision});
+  doc=await json(paint+'/undo',{revision:doc.revision});
+  assert.equal(slot(),undefined);
+  await edit({op:'base',patch:{color:'#ed1234',alpha:.25,metallic:.6}},add);
+  const base=slot().base;
+  await remove();
+  assert.deepEqual(slot(),{base,layers:[]});
+  assert.deepEqual(await pixel(),[237,18,52,153,64]);
+  await edit({op:'shader',graph:defaultMaterialGraph()});
+  await edit({op:'shader',graph:null});
+  assert.deepEqual(slot(),{base,layers:[]});
+  await edit({op:'baseChannels',patch:{metallic:false}},add);
+  await remove();
+  const empty={base,layers:[],baseChannels:{metallic:false}};
+  assert.deepEqual(slot(),empty);
+  assert.deepEqual(await pixel(),[237,18,52,0,64]);
+  doc=await json(paint+'/undo',{revision:doc.revision});
+  assert.equal(slot().layers.length,1);
+  doc=await json(paint+'/redo',{revision:doc.revision});
+  assert.deepEqual(slot(),empty);
+  await edit(add);
+  assert.deepEqual(await pixel(),[237,18,52,0,64]);
+  console.log('PASS secondary slot retains base color, alpha and channel switches after deleting its last layer');
 }
 async function verifyHiddenRender(doc){
   const visible=path.join(data,'visible.png'),coverage='b'.repeat(64);
@@ -396,6 +445,7 @@ async function verifyTextureCommands(doc,route){
   assert.deepEqual(await frame('Latch'),draft);
   doc=await json(paint+'/undo',{revision:doc.revision});
   console.log('PASS textured slot seeding, source roughness, independent UV masks, undo, redo and reopened pixels');
+  await verifySlotBase();
   const finished=({id})=>until(async()=>{
     const job=await json(route+'/jobs/'+id);
     if(['failed','interrupted','cancelled'].includes(job.status))throw Error(job.error);
@@ -430,6 +480,12 @@ async function verifyTextureCommands(doc,route){
       assert.deepEqual(render.camera,camera);
       assert.equal(render.samples,2);
       assert.equal(render.pngSha256,createHash('sha256').update(png).digest('hex'));
+      const download=async (filename,expected)=>{
+        const file=path.join(data,filename);
+        cli(['render','status','--job',job.id,'--output',file]);
+        assert.deepEqual(await fs.readFile(file),expected);
+      };
+      await download(output.fileFormat+'.png',png);
       const bytesPerPixel=png[24]===16?8:4,scanline=120*bytesPerPixel+1;
       const chunks=[];
       for(let offset=8;offset<png.length;){
@@ -473,6 +529,7 @@ async function verifyTextureCommands(doc,route){
         assert.equal(response.status,200);
         const exr=Buffer.from(await response.arrayBuffer());
         assert.equal(exr.readUInt32LE(0),20000630);
+        await download('result.EXR',exr);
         assert.equal(render.colorInteropID,'lin_ap1_scene');
         assert.equal(render.alphaMode,'premultiplied');
         assert.equal(render.exrSha256,createHash('sha256').update(exr).digest('hex'));
@@ -583,7 +640,8 @@ async function verifyTextureCommands(doc,route){
     assert.equal(backup.portable,true);
     assert.equal(backupReport.revision,doc.revision);
     assert.ok(backupReport.registration.files['registration/model.glb']);
-    const archivedPaint=JSON.parse(Buffer.from(backupZip['editable/manifest.json'])).paint;
+    const {version,paint:archivedPaint}=JSON.parse(Buffer.from(backupZip['editable/manifest.json']));
+    assert.equal(version,2,'compact strokes in a secondary texture set require version 2');
     assert.deepEqual(archivedPaint.textureSets,doc.paint.textureSets);
     const emptyVisibility=restoreArchivedPaint({...archivedPaint,renderVisibility:{}});
     assert.equal(emptyVisibility.renderVisibility,undefined);

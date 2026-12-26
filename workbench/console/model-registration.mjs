@@ -100,7 +100,8 @@ function retainObjectSettings(paint,before,after,copies=[]){
 export function copyMaterialUsers(doc,copies=[]){
   const {paint}=doc;
   for(const {source,name} of copies){
-    if(name===doc.source.material||Object.hasOwn(paint.textureSets??{},name)||Object.hasOwn(paint.sourceMaterials??{},name))
+    if(name===doc.source.material||Object.hasOwn(paint.textureSets??{},name)||Object.hasOwn(paint.sourceMaterials??{},name)||
+      Object.hasOwn(paint.textureLayout??{},name))
       throw Error('独立材质名称已占用，请先检查现有材质');
     const stack=source===doc.source.material?paint:paint.textureSets?.[source];
     if(stack?.layers){
@@ -110,6 +111,7 @@ export function copyMaterialUsers(doc,copies=[]){
       for(const layout of (paint.uvTransfers??[]).filter(item=>item.material===source))
         paint.uvTransfers.push({...structuredClone(layout),material:name});
     }
+    if(Object.hasOwn(paint.textureLayout??{},source))paint.textureLayout[name]=structuredClone(paint.textureLayout[source]);
     if(Object.hasOwn(paint.sourceMaterials??{},source))paint.sourceMaterials[name]=structuredClone(paint.sourceMaterials[source]);
   }
 }

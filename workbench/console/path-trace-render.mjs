@@ -1,3 +1,4 @@
+import {renderBands} from './public/render-bands.mjs';
 import path from 'node:path';
 import {capacity} from './public/uv-selection-geometry.mjs';
 import fs from 'node:fs/promises';
@@ -72,7 +73,7 @@ async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,re
   try{
     const {width,height,bitDepth,pngSpace,exrSpace,fileFormat,oidn,device}=input.settings;
     const cpu=device==='cpu';
-    inputs=await openRenderInputs(files,{signal,oidn:oidn?{width,height,cpu}:undefined});
+    inputs=await openRenderInputs(files,{signal,oidn:oidn?{width,height:renderBands(input.settings,input.region)[0].size,cpu}:undefined});
     browser=await launchRenderBrowser({
       ...(process.env.ARACHNE_BROWSER?{executablePath:process.env.ARACHNE_BROWSER}:{}),
       args:cpu?['--enable-unsafe-swiftshader','--use-angle=swiftshader']:

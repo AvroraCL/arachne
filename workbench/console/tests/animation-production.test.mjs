@@ -43,7 +43,18 @@ test('cycle and noise sample identically in skipped frames and individual previe
   assert.deepEqual(animationFrames(c,4,6,3),Array.from({length:6},(_,i)=>sampleAnimation(c,4+3*i)));
   assert.notEqual(sampleAnimation(c,4)[0].values[0],.5);
   assert.deepEqual(framePlan(c,{start:2,end:7,step:2}),{start:2,end:7,step:2,fps:12,count:3});
+  assert.deepEqual(framePlan(c,{start:2,end:7,step:9}),{start:2,end:7,step:6,fps:4,count:1});
   assert.throws(()=>framePlan(c,{end:26}));
+});
+test('linear simplification preserves the automatically smoothed path and still simplifies rotation',()=>{
+  const track={kind:'object',target:'*',path:true,keys:[1,6,11].map(n=>key(n,n-1,0,0,n-1,0,0,1,1,1))};
+  const frames=keys=>animationFrames({start:1,end:11,fps:24,tracks:[{...track,keys}]},1,11,1);
+  const original=frames(track.keys);
+  const positions=simplifyChannel(track,0,0);
+  assert.deepEqual(frames(positions),original);
+  const rotations=simplifyChannel(track,3,0);
+  assert.ok(!rotations[1].channels.includes(3));
+  assert.deepEqual(frames(rotations),original);
 });
 test('snap and simplify preserve unrelated components, holds and handles',()=>{
   const t={keys:[key(1,0,0),key(2,1,5),key(3,2,6),{...key(4,3,7),interpolation:'step'}]};
@@ -143,6 +154,21 @@ test('dense pose windows preserve Rust sampling across holds, gaps and batch bou
   for(const change of [{modifiers:{0:{cycle:true}}},{keys:keys.map(k=>({...k,channels:[0]}))}]){
     const track={...source.tracks[0],...change};
     assert.equal(motionWindow({...source,tracks:[track]})(50).tracks[0],track);
+  }
+});
+
+test('dense motion windows retain tangent neighbors for auto curves and camera paths',async()=>{
+  const {motionWindow}=await import('../public/paint-delivery-options.mjs');
+  const keys=Array.from({length:8192},(_,i)=>({...key(i*2,i,0,0,0,0,0),curves:{0:{mode:'auto'}}}));
+  const camera=Array.from({length:64},(_,i)=>key(i*2,i,0,2,0,0,0,0,1,0,35,2,0));
+  const source={start:0,end:17000,fps:30,bones:[upper],tracks:[
+    {kind:'bone',target:upper.id,keys},{kind:'camera',target:'view',path:true,keys:camera}
+  ]};
+  const at=motionWindow(source);
+  for(const start of [0.5,40.5,124.5]){
+    const part=at(start,5,.5);
+    assert.ok(part.tracks.every(t=>t.keys.length<=6));
+    assert.deepEqual(animationFrames(part,start,5,.5),animationFrames(source,start,5,.5));
   }
 });
 

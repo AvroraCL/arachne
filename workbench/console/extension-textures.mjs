@@ -6,11 +6,11 @@ import {launchRenderBrowser} from './render-browser.mjs';
 import {ensure} from './update-format.mjs';
 import {pluginRuntime} from './plugins/runtime.mjs';
 
-export async function withTextureContext(origin,doc,signal,action){
+export async function withWorkbenchPage(origin,signal,action,{staticOnly=false}={}){
   const timeout=AbortSignal.any([signal,AbortSignal.timeout(180000)]);
   timeout.throwIfAborted();
   const runtime=pluginRuntime();
-  ensure(!runtime.desktop||runtime.browser,'当前版本缺少纹理运行组件');
+  ensure(!runtime.desktop||runtime.browser,'当前版本缺少后台浏览器组件');
   const browser=await launchRenderBrowser({executablePath:runtime.browser||undefined});
   const close=()=>void browser.close().catch(()=>{});
   timeout.addEventListener('abort',close,{once:true});
@@ -22,17 +22,25 @@ export async function withTextureContext(origin,doc,signal,action){
       if(url.origin!==origin)return route.abort();
       if(url.pathname==='/extension-worker')return route.fulfill({contentType:'text/html',
         body:'<script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.js","three/addons/":"/vendor/three/examples/jsm/"}}</script>'});
+      if(staticOnly&&(!/\.(?:m?js|wasm)$/.test(url.pathname)||url.pathname.startsWith('/api/')||
+         route.request().method()!=='GET'))return route.abort();
       return route.continue();
     });
     await page.goto(origin+'/extension-worker');
+    return await action(page);
+  }finally{timeout.removeEventListener('abort',close);await browser.close();}
+}
+
+export async function withTextureContext(origin,doc,signal,action){
+  return withWorkbenchPage(origin,signal,async page=>{
     await page.evaluate(async({id,revision,slot})=>{
       const {textureContext}=await import('/texture-plugins.mjs');
       const doc=await (await fetch('/api/projects/'+encodeURIComponent(id))).json();
       if(doc.revision!==revision)throw Error('工程修订已变化');
       window.ctx=textureContext({read:()=>doc,slot,signal:new AbortController().signal});
     },{id:doc.id,revision:doc.revision,slot:doc.source.material});
-    return await action(page);
-  }finally{timeout.removeEventListener('abort',close);await browser.close();}
+    return action(page);
+  });
 }
 
 export async function materializeTiles(origin,doc,requests,dir,signal){

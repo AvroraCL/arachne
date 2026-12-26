@@ -15,9 +15,10 @@ await prepareMoveKernel();
 const $=id=>document.getElementById(id);
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
 const vec=v=>new Vector3(...v);
+const maxStrokeBreaks=64;
 
 export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,preview,commit,place,sample,isHandHeld,uvClip,swapInk,
-  onIdle=()=>{},elements=null,settingsKey:customKey=null,preserveUnavailableMode=false,stickySample=false,sampleAnyLayer=false,
+  onIdle=()=>{},onStrokeLimit=()=>{},elements=null,settingsKey:customKey=null,preserveUnavailableMode=false,stickySample=false,sampleAnyLayer=false,
   cloneTool=()=>null,uvBounds=null,uvPixelScale=()=>1}){
   const $=id=>elements?.[id]||document.getElementById(id);
   const gizmo=$('projector-gizmo');
@@ -315,6 +316,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     if(sample)stamps.push(sample);
   }
   function drawingSamples(g,events,x,y,pressure,finish=false){
+    if(g.breakLimit)return false;
     const coordinates=canvasCoordinates(uvCanvas);
     const bounds=uvBounds?.()??[0,0,1,1];
     function point(x,y,value){
@@ -329,17 +331,38 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     let breakpoint=0;
     for(const [index,sample] of result.stamps.entries()){
       const {stamps}=g.stroke;
+      const start=result.breaks[breakpoint]===index;
+      if(start&&g.stroke.breaks.length>=maxStrokeBreaks){
+        // Never bridge disconnected paths when the stored format is full.
+        g.breakLimit=true;
+        g.lifted=true;
+        onStrokeLimit();
+        return index>0;
+      }
+      // Only the first sample of a stationary path paints. Keep its peak
+      // pressure and the latest pressure for interpolation once the pen moves.
+      if(!start&&sample.length===3&&stamps.length){
+        const first=g.stroke.breaks.at(-1)??0,head=stamps[first],last=stamps.at(-1);
+        if(stamps.length<=first+2&&head[0]===sample[0]&&head[1]===sample[1]&&
+           last[0]===sample[0]&&last[1]===sample[1]){
+          stamps.length=first+1;
+          if(sample[2]>=head[2]){
+            stamps[first]=sample;
+            continue;
+          }
+        }
+      }
       if(stamps.length>=2048)Object.assign(g.stroke,thinBrushHistory(stamps,g.stroke.breaks));
-      if(result.breaks[breakpoint]===index){
+      if(start){
         breakpoint++;
-        if(g.stroke.stamps.length&&g.stroke.breaks.length<64)g.stroke.breaks.push(g.stroke.stamps.length);
+        if(g.stroke.stamps.length)g.stroke.breaks.push(g.stroke.stamps.length);
       }
       g.stroke.stamps.push(sample);
     }
     return result.stamps.length>0;
   }
   function pauseDrawing(){
-    if(!gesture?.isDrawing||gesture.stroke.breaks.length>=64)return false;
+    if(!gesture?.isDrawing||gesture.stroke.breaks.length>=maxStrokeBreaks)return false;
     gesture.lifted=true;
     gesture.smoothPoint=null;
     gesture.anchor=null;
@@ -530,10 +553,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     if(hit)place(projectorAt(hit),hit);
     event.preventDefault();event.stopImmediatePropagation();
   }
-  function move(event){
-    if(tipGesture?.pointer===event.pointerId){moveTipGesture(event);return;}
-    const g=gesture;
-    if(g?.pointer!==event.pointerId||g.isDrawing&&isHandHeld())return;
+  function strokePosition(g,event){
     let x=event.clientX,y=event.clientY;
     if(g.axisStart){
       const [originX,originY]=g.axisStart,deltaX=x-originX,deltaY=y-originY;
@@ -541,6 +561,25 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
       if(g.axis!=='x')x=originX;
       if(g.axis!=='y')y=originY;
     }
+    return [x,y];
+  }
+  function materialSamples(g,x,y,pressure){
+    const coordinates=g.uv?canvasCoordinates(uvCanvas):null;
+    const spacing=coordinates?Math.max(.35,g.stroke.radius*coordinates.width*.35):3;
+    const samples=sampleMaterialBrushSegment([g.x,g.y,g.pressure??NaN],[x,y,pressure??NaN],spacing,g.uv);
+    if(!samples.length)return false;
+    const length=g.stroke.stamps.length;
+    for(let i=0;i<samples.length&&g.stroke.stamps.length<1024;i+=3)
+      stamp(g,samples[i],samples[i+1],samples[i+2],coordinates);
+    g.x=x;g.y=y;g.pressure=pressure;
+    if(length!==g.stroke.stamps.length)g.previewDirty=true;
+    return true;
+  }
+  function move(event){
+    if(tipGesture?.pointer===event.pointerId){moveTipGesture(event);return;}
+    const g=gesture;
+    if(g?.pointer!==event.pointerId||g.isDrawing&&isHandHeld())return;
+    let [x,y]=strokePosition(g,event);
     if(g.stroke&&!g.isDrawing&&studio.stabilizer){
       x+=(g.x-x)*studio.stabilizer/100;y+=(g.y-y)*studio.stabilizer/100;
     }
@@ -558,16 +597,8 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
         event.preventDefault();event.stopImmediatePropagation();
         return;
       }
-      const coordinates=g.uv?canvasCoordinates(uvCanvas):null;
-      const spacing=coordinates?Math.max(.35,g.stroke.radius*coordinates.width*.35):3;
       const pressure=g.pressure===null?null:penPressure(event.pressure);
-      const samples=sampleMaterialBrushSegment([g.x,g.y,g.pressure??NaN],[x,y,pressure??NaN],spacing,g.uv);
-      if(!samples.length){if(g.uv)scheduleStrokePreview(g);return;}
-      const length=g.stroke.stamps.length;
-      for(let i=0;i<samples.length&&g.stroke.stamps.length<1024;i+=3)
-        stamp(g,samples[i],samples[i+1],samples[i+2],coordinates);
-      g.x=x;g.y=y;g.pressure=pressure;
-      if(length!==g.stroke.stamps.length)g.previewDirty=true;
+      if(!materialSamples(g,x,y,pressure)){if(g.uv)scheduleStrokePreview(g);return;}
       if(g.uv||g.previewDirty)scheduleStrokePreview(g);
     }else{
       const original=g.original;
@@ -608,10 +639,15 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     render();
     if(event.type==='pointerup'){
       if(g.stroke?.stamps.length){
-        if(g.isDrawing&&g.smoothing&&!g.anchor&&!g.lifted){
+        // Pointer-up can be ahead of the last move even without smoothing.
+        // Keep contact pressure, since the release event reports zero.
+        if(g.isDrawing&&!g.anchor&&!g.lifted&&!isHandHeld()){
           const last=g.stroke.stamps.at(-1);
-          const x=g.axis==='y'?g.axisStart[0]:event.clientX,y=g.axis==='x'?g.axisStart[1]:event.clientY;
+          const [x,y]=strokePosition(g,event);
           drawingSamples(g,[],x,y,g.pressure===null?null:last[2]??g.pressure,true);
+        }else if(!g.isDrawing&&(!g.uv||!isHandHeld())){
+          const [x,y]=strokePosition(g,event);
+          if(x!==g.x||y!==g.y)materialSamples(g,x,y,g.pressure);
         }
         if(g.anchorKey){
           brushAnchor={key:g.anchorKey,point:g.stroke.stamps.at(-1)};

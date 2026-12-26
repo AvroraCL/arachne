@@ -165,6 +165,26 @@ fn run(bytes: &[u8]) -> Result<Vec<u8>, String> {
     match request.operation {
         "personalCapture" => personal_capture(parse(request.payload.ok_or(INVALID)?)?),
         "apply" => apply(parse(request.payload.ok_or(INVALID)?)?),
+        "drawingConsumers" => {
+            #[derive(Deserialize)]
+            struct Usage {
+                documents: Documents,
+                source: String,
+                roots: IndexSet<String>,
+            }
+            let Usage { documents, source, roots } =
+                serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+            // One closure per unique material source, even when shared by many layers.
+            // Keep the postorder so a fork can copy every child exactly once before its parent.
+            let mut consumers = IndexMap::new();
+            for root in &roots {
+                let branch = embedded_dependencies(&documents, [root.as_str()])?;
+                if branch.contains(source.as_str()) {
+                    consumers.insert(root, branch);
+                }
+            }
+            serialize(consumers)
+        }
         "embeddedDependencies" | "materialImageSources" => {
             #[derive(Deserialize)]
             struct SourcesRequest {

@@ -3,7 +3,7 @@ import {uvTexturePages} from './uv-texture-pages.mjs';
 import {createEditorSidebar} from './editor-sidebar.mjs';
 import {createUVSidebar} from './uv-sidebar.mjs';
 import {chromeButton,createContextActions,setShortcutHints} from './area-chrome.mjs';
-import {uvTopology,pickUV,uvBounds,uvTransform,readLinkedUV,modelSelectionFromUV} from './uv-topology.mjs';
+import {uvTopology,restoreUVSelection,pickUV,uvBounds,uvTransform,readLinkedUV,modelSelectionFromUV} from './uv-topology.mjs';
 import {drawUVOverlay,disposeUVOverlay,exportUVLayout} from './uv-overlay.mjs';
 import {showUVAtlas} from './uv-atlas-dialog.mjs';
 import {markLimit} from './marking-layer.mjs';
@@ -100,25 +100,28 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       command('从三维视图读取选区',()=>readScene(true),'',!!project.scene),null,...inspection.items()];
   }
   const atlasSettings={margin:8,angle:60,rotate:true,...state.uvAtlas};
+  const selectedEdgeIslands=()=>new Set([...selected].map(i=>mesh.edges[i].island));
   function atlas(method){
     if(!mesh||drag||transform||pending)return;
     const origin=project.origin(),{layout,triangles}=mesh;
+    const edgeIslands=mode===1?selectedEdgeIslands():null;
     let offset=0;
     const picked=layout.map(part=>{
       const local=new Set();
       for(const id of part.islands){
         const triangle=triangles[offset++];
-        // Islands may touch at one vertex. Use the actual island selection
-        // in island mode to avoid picking up a stationary neighbour.
+        // A selected edge belongs to one island, even if one endpoint touches
+        // a stationary neighbor. Only vertex selection can span that contact.
         if(mode===3?selected.has(triangle.island):mode===2?selected.has(triangle.face):
-          triangle.ids.some(v=>vertices.has(v)))local.add(id);
+          mode===1?edgeIslands.has(triangle.island):triangle.ids.some(v=>vertices.has(v)))local.add(id);
       }
       return [...local];
     });
     const count=picked.reduce((n,ids)=>n+ids.length,0);
-    showUVAtlas({method,material:material(),settings:atlasSettings,focus,signal,layout,
+    const set=uvSet;
+    showUVAtlas({method,material:material(),settings:atlasSettings,focus,signal,layout,set,
       selection:count&&count<mesh.groups[3].length?picked:null,count,
-      request:(operation,preview)=>bridge.editMesh(origin,{operation:{...operation,set:uvSet},preview}),
+      request:(operation,preview)=>bridge.editMesh(origin,{operation:{...operation,set},preview}),
       applied:()=>{options.overlay=true;fit();refresh();}
     });
   }
@@ -134,6 +137,9 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     bridge.openMarking({slot:material(),regions});
   }
   let uvSet=0,sets=[0],pinKey='';
+  // Paint transfer is only defined on TEXCOORD_0. Keep the user's choice
+  // when switching channels without constraining a secondary UV set.
+  const keepPaint=()=>uvSet===0&&!!options.keepPaint;
   const pins=new Set();
   function pin(flag){
     for(const id of vertices)if(flag)pins.add(id);else pins.delete(id);
@@ -144,7 +150,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     pending=true;
     try{
       const operation=copy?{type:'uvCopy',set,from:uvSet,material:material()}:
-        {type:'uvRelax',material:material(),set,selected:[...vertices],pins:[...pins],keepPaint:!set&&options.keepPaint};
+        {type:'uvRelax',material:material(),set,selected:[...vertices],pins:[...pins],keepPaint:keepPaint()};
       await bridge.editMesh(project.origin(),{operation});
       if(copy){uvSet=set;sync();}
     }catch(e){ctx.error(e);}
@@ -166,7 +172,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       command('沿 U 镜像',()=>apply([0,0],0,-1,1),'',enabled,'mirrorView'),
       command('沿 V 镜像',()=>apply([0,0],0,1,-1),'',enabled,'mirrorView'),
       command('对齐与分布…',arrange,'Shift W',enabled,'centerX'),
-      check('移动 UV 时保持涂装','keepPaint'),
+      uvSet===0?check('移动 UV 时保持涂装','keepPaint'):null,
       null,check('使用二维游标作为变换中心','cursorPivot'),check('吸附到像素','snap'),
       command('游标到所选',()=>{cursor.splice(0,2,...uvBounds(mesh.points,vertices).center);refresh();ctx.onChange();},'',enabled),
       command('游标到原点',()=>{cursor.splice(0,2,0,1);refresh();ctx.onChange();}),null,
@@ -228,7 +234,11 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     });
   }
   function refresh(){
-    for(const [b,key] of toggles)if(b.type==='checkbox')b.checked=options[key];else pressed(b,options[key]);
+    for(const [b,key] of toggles){
+      if(key==='keepPaint'){b.checked=keepPaint();b.disabled=uvSet!==0;}
+      else if(b.type==='checkbox')b.checked=options[key];
+      else pressed(b,options[key]);
+    }
     modeButtons.forEach((b,i)=>pressed(b,i===mode));
     if(modeMenu.dataset.mode!==String(mode)){
       modeMenu.dataset.mode=String(mode);
@@ -247,7 +257,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const name=project.document?.paint.objectNames?.[source]||source;
     summary.textContent=mesh?'UV '+(uvSet+1)+(pins.size?' 固定 '+pins.size:'')+'  '+modes[mode]+' '+selected.size+' / '+mesh.groups[mode].length+(name?'  ·  '+name:''):'UV';
     summary.title=summary.textContent;
-    if(options.panel)sidebar({mesh,vertices,pending:pending||!!transform,material:material(),tool:toolButtons.get(tool).title});
+    if(options.panel)sidebar({mesh,vertices,keepPaint:keepPaint(),pending:pending||!!transform,material:material(),tool:toolButtons.get(tool).title});
     schedule();
   }
   function setSelection(ids,send=true){
@@ -263,9 +273,17 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       if(scene.mode==='object'){
         const nodes=[...new Set([...vertices].map(i=>mesh.nodes[i]))];
         scene.selectMany(nodes,nodes.at(-1)??null);
+        // The modeler can reject hidden or locked objects. Keep the selected
+        // islands on accepted objects, not every island owned by those objects.
+        const accepted=new Set(project.scene?.selectedIds);
+        if(nodes.some(id=>!accepted.has(id))){
+          setSelection([...selected].filter(i=>accepted.has(mesh.nodes[mesh.groups[mode][i][0]])),false);
+          message='已排除隐藏或不可选的物体';refresh();
+        }
       }else if(scene.mode==='edit'&&scene.selectComponents&&scene.topologyState==='ready'){
         const selection=modelSelectionFromUV(mesh,mode,selected,scene.activeId);
         if(!scene.selectComponents(selection)){
+          setSelection([],false);
           message='目标物体已隐藏或不可选';refresh();
         }else if(selection.multiple){
           // Modeling edits have one active owner. Keep the two highlights in
@@ -324,10 +342,21 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   function selectAll(on){if(mesh)setSelection(on?allIds(mesh.groups[mode]):[]);}
   function invert(){if(mesh)setSelection(allIds(mesh.groups[mode]).filter(id=>!selected.has(id)));}
   function linked(){
-    if(!mesh)return;
-    const touched=new Set();
-    for(const group of mesh.groups[3])if(group.some(i=>vertices.has(i)))for(const id of group)touched.add(id);
-    setSelection(allIds(mesh.groups[mode]).filter(i=>mesh.groups[mode][i].every(id=>touched.has(id))));
+    if(!mesh||mode===3)return;
+    if(mode===1){
+      const islands=selectedEdgeIslands();
+      setSelection(allIds(mesh.edges).filter(i=>islands.has(mesh.edges[i].island)));
+    }else if(mode===2){
+      const islands=new Set();
+      for(const t of mesh.triangles)if(selected.has(t.face))islands.add(t.island);
+      const faces=new Set();
+      for(const t of mesh.triangles)if(islands.has(t.island))faces.add(t.face);
+      setSelection(faces);
+    }else{
+      const touched=new Set();
+      for(const group of mesh.groups[3])if(group.some(i=>vertices.has(i)))for(const id of group)touched.add(id);
+      setSelection(touched);
+    }
   }
   function sync(){
     const doc=project.document,name=material();
@@ -346,9 +375,9 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       const signatureKey=JSON.stringify([doc.id,name,uvSet,layout.map(p=>[p.node,p.primitive,p.vertices.length,p.corners.length])]);
       if(pinKey!==signatureKey){pins.clear();pinKey=signatureKey;}
       mesh=uvTopology(layout);mesh.pins=pins;message='';
-      if(prior&&prior.name===name&&prior.mode===mode){
+      if(prior&&prior.name===name&&prior.mode===mode&&prior.uvSet===uvSet){
         sceneSelection=signature(project.scene);
-        setSelection(prior.ids.filter(i=>i<mesh.groups[mode].length),false);
+        setSelection(restoreUVSelection(prior.mesh,mesh,mode,prior.ids),false);
       }
       else readScene();
       refresh();
@@ -367,7 +396,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(!vertices.size||pending||transform||bridge.busy())return;
     if(!options.overlay)toggle('overlay');
     focus();
-    const edit=uvTransform(mesh,vertices,!options.keepPaint,aspect()),pivot=options.cursorPivot?cursor:edit.center;
+    const edit=uvTransform(mesh,vertices,!keepPaint(),aspect(),mode===3?selected:null),pivot=options.cursorPivot?cursor:edit.center;
     const start=point??[pivot[0]+.15,pivot[1]];
     transform={kind,edit,pivot,start,valid:true,origin:project.origin(),axis:'',entry:'',pixels:!!options.pixelUnits};
     message='移动鼠标或输入数值，'+(kind==='rotate'?'角度':kind==='move'?'X / Y 限轴，P 切换像素':'X / Y 限轴')+'，Enter 确认，Esc 取消';refresh();
@@ -425,14 +454,14 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(!transform)return;
     const {edit,origin,valid}=transform;
     if(!valid&&transform.entry)return;
-    if(!valid){cancel();message=options.keepPaint?'保持涂装时，UV 需在 0–1 贴图范围内':'已取消，UV 超出 UDIM 贴图范围';refresh();return;}
+    if(!valid){cancel();message=keepPaint()?'保持涂装时，UV 需在 0–1 贴图范围内':'已取消，UV 超出 UDIM 贴图范围';refresh();return;}
     transform=null;drag=null;message='';
     const changes=edit.changes();
     if(!changes.length){edit.restore();refresh();return;}
     const original=mesh;
-    restore={ids:[...selected],mode,name:material()};pending=true;refresh();
+    restore={mesh,ids:[...selected],mode,uvSet,name:material()};pending=true;refresh();
     try{
-      await bridge.editMesh(origin,{operation:{type:'uvEdit',set:uvSet,material:material(),changes,udim:!options.keepPaint,keepPaint:!!options.keepPaint}});
+      await bridge.editMesh(origin,{operation:{type:'uvEdit',set:uvSet,material:material(),changes,udim:!keepPaint(),keepPaint:keepPaint()}});
     }catch(error){
       if(original===mesh){edit.restore();message=error.message;}
       if(rethrow)throw error;
@@ -447,7 +476,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   function arrange(){
     if(!mesh||!vertices.size||pending||transform||drag||bridge.busy())return;
     if(!options.overlay)toggle('overlay');
-    const original=mesh,origin=project.origin(),edit=uvTransform(mesh,vertices,!options.keepPaint,aspect());
+    const original=mesh,origin=project.origin(),edit=uvTransform(mesh,vertices,!keepPaint(),aspect(),mode===3?selected:null);
     const groups=mode===3?[...selected].map(i=>mesh.groups[3][i]):[...vertices].map(i=>[i]);
     if(mode!==3&&mode!==0&&mode!==1){ctx.error(Error('请切换为岛、顶点或边选择模式'));return;}
     const bounds=groups.map(ids=>{
@@ -458,12 +487,12 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       const [a,b]=mesh.points[i],[c,d]=mesh.points[j],[x,y]=mesh.points[k];
       return (c-a)*(y-b)-(x-a)*(d-b);
     };
-    const related=mesh.triangles.filter(t=>t.ids.some(i=>vertices.has(i))&&Math.abs(area(t.ids))>1e-12);
+    const related=mesh.triangles.filter(t=>(mode===3?selected.has(t.island):t.ids.some(i=>vertices.has(i)))&&Math.abs(area(t.ids))>1e-12);
     const restore=()=>{if(mesh===original){edit.restore();schedule();}};
     showArrangeDialog({host:stage,uv:true,kind:mode===3?'UV 岛':'顶点',bounds,active:groups.length-1,cursor,snap:options.snap,
       signal,focus,restore,preview(axis,moves){
         if(mesh!==original||origin.revision!==project.document?.revision)throw Error('UV 数据已改变，请重新选择');
-        edit.restore();
+        edit.restore();edit.prepare();
         const moved=new Map();
         for(const [k,ids] of groups.entries())for(const id of ids){
           if(moved.has(id)){
@@ -472,7 +501,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
           }
           const value=mesh.points[id][axis]+moves[k];
           mesh.points[id][axis]=value;moved.set(id,moves[k]);
-          if(!validUVVertex(...mesh.points[id],!options.keepPaint,1e-8))throw Error('超出贴图范围，请调整参照或间距');
+          if(!validUVVertex(...mesh.points[id],!keepPaint(),1e-8))throw Error('超出贴图范围，请调整参照或间距');
         }
         if(related.some(t=>Math.abs(area(t.ids))<1e-12))throw Error('会将面压成直线，请减少选中的顶点');
         schedule();

@@ -8,8 +8,9 @@ use crate::document_png::{encode_filtered_scanlines, luma_byte, open_png, read_p
 use crate::file_hash::{digest_hex, HashWriter};
 use crate::glb_binary::write_glb;
 use crate::glb_image::Image;
-use crate::glb_mesh_export::append_vectors;
+use crate::glb_mesh_export::{append_normals, append_vectors, translation_only};
 use crate::glb_registration::{field, set, Object, Replay};
+use crate::glb_texture_maps::TextureExtensions;
 use crate::glb_topology::{group_positions_agree, Document};
 use crate::glb_writer::{glb_lengths, write_glb_chunks};
 use crate::model_transform::Step;
@@ -260,10 +261,9 @@ impl Textures {
         }
         let index: usize = required(info, "index")?;
         let texture = self.textures.get(index).ok_or(REFERENCE)?;
-        let image = self
-            .images
-            .get(required::<usize>(texture, "source")?)
-            .ok_or(REFERENCE)?;
+        let extensions: TextureExtensions = field(texture, "extensions")?.unwrap_or_default();
+        let source = extensions.image_source(field(texture, "source")?).ok_or(REFERENCE)?;
+        let image = self.images.get(source).ok_or(REFERENCE)?;
         let view = self
             .views
             .get(required::<usize>(image, "bufferView")?)
@@ -673,18 +673,23 @@ fn vectors(
     views: &mut Vec<Object>,
     offset: usize,
     count: usize,
-    position: Option<Object>,
+    mut accessor: Object,
 ) -> Result<usize> {
     views.push(object(
         json!({"buffer":0,"byteOffset":offset,"byteLength":count*12,"target":34962}),
     )?);
-    let mut accessor = position.unwrap_or_default();
     set(&mut accessor, "bufferView", views.len() - 1)?;
     set(&mut accessor, "componentType", 5126)?;
     set(&mut accessor, "count", count)?;
     set(&mut accessor, "type", "VEC3")?;
     accessors.push(accessor);
     Ok(accessors.len() - 1)
+}
+
+fn accessor_metadata(source: &Object) -> Object {
+    // Repacked vectors have new storage and bounds. Copy author metadata verbatim.
+    source.iter().filter(|(key, _)| matches!(key.as_str(), "name" | "extras"))
+        .map(|(key, value)| (key.clone(), value.clone())).collect()
 }
 
 fn apply_modeling(
@@ -714,6 +719,9 @@ fn apply_modeling(
     }
 
     let mut clones = HashMap::new();
+    // Reuse a shared POSITION only for the same instance and identical edits.
+    // Normals are still accumulated per primitive from its own triangle list.
+    let mut positions = HashMap::new();
     for (part, (&changed, points)) in model
         .plan
         .primitives
@@ -732,34 +740,57 @@ fn apply_modeling(
         let part_info = model.primitive(part)?;
         align(&mut textures.binary);
         let offset = textures.binary.len();
-        let (min, max) =
-            append_vectors(points, &part_info.triangle_indices(), &mut textures.binary)?;
-        let groups = topology.vertex_groups(part.position, points.len())?;
-        let mut fields = object(json!({"min":min,"max":max}))?;
-        if let Some(groups) = groups.filter(|ids| group_positions_agree(points, ids)) {
-            set(&mut fields, "extras", json!({"arachneVertexGroups":groups}))?;
-        }
-        let position = vectors(
-            &mut accessors,
-            &mut textures.views,
-            offset,
-            points.len(),
-            Some(fields),
-        )?;
-        let normal = vectors(
-            &mut accessors,
-            &mut textures.views,
-            offset + 12 * points.len(),
-            points.len(),
-            None,
-        )?;
+        let variants = positions.entry((part.node, part.position)).or_insert_with(Vec::new);
         let mesh = &mut meshes[mesh_index];
         let mut primitives: Vec<Object> = required(mesh, "primitives")?;
-        let mut attributes: Object = required(&primitives[part.primitive], "attributes")?;
+        let primitive = &mut primitives[part.primitive];
+        let mut attributes: Object = required(primitive, "attributes")?;
+        // Morph normals and tangents are deltas from the authored base frame.
+        // Replacing that frame would change every pose, even for a translation.
+        let morph_frame = field::<Vec<Object>>(primitive, "targets")?
+            .is_some_and(|targets| targets.iter().any(|target|
+                target.contains_key("NORMAL") || target.contains_key("TANGENT")));
+        let keep_frame = part.normal >= 0 && (morph_frame || translation_only(&part_info.positions, points));
+        let faces = (!keep_frame).then(|| part_info.triangle_indices());
+        let position = if let Some(&(_, index)) = variants.iter().find(|&&(prior, _)| prior == points) {
+            if let Some(faces) = &faces {
+                append_normals(points, faces, &mut textures.binary)?;
+            }
+            index
+        } else {
+            let (min, max) = append_vectors(points, faces.as_deref(), &mut textures.binary)?;
+            let mut fields = accessor_metadata(&accessors[part.position]);
+            set(&mut fields, "min", min)?;
+            set(&mut fields, "max", max)?;
+            if topology.vertex_groups(part.position, points.len())?
+                .is_some_and(|ids| !group_positions_agree(points, &ids))
+            {
+                let mut extras: Object = required(&fields, "extras")?;
+                extras.shift_remove("arachneVertexGroups");
+                if extras.is_empty() {
+                    fields.shift_remove("extras");
+                } else {
+                    set(&mut fields, "extras", extras)?;
+                }
+            }
+            let index = vectors(&mut accessors, &mut textures.views, offset, points.len(), fields)?;
+            variants.push((points, index));
+            index
+        };
         set(&mut attributes, "POSITION", position)?;
-        set(&mut attributes, "NORMAL", normal)?;
-        attributes.shift_remove("TANGENT");
-        set(&mut primitives[part.primitive], "attributes", attributes)?;
+        if !keep_frame {
+            let fields = accessors.get(part.normal as usize).map(accessor_metadata).unwrap_or_default();
+            let normal = vectors(
+                &mut accessors,
+                &mut textures.views,
+                textures.binary.len() - 12 * points.len(),
+                points.len(),
+                fields,
+            )?;
+            set(&mut attributes, "NORMAL", normal)?;
+            attributes.shift_remove("TANGENT");
+        }
+        set(primitive, "attributes", attributes)?;
         set(mesh, "primitives", primitives)?;
     }
     set(scene, "nodes", nodes)?;
