@@ -25,6 +25,7 @@ struct Request {
     saved_selections: Vec<String>,
     saved_paths: Vec<String>,
     document: Value,
+    target: Value,
     documents: Vec<(String, String)>,
     document_references: Vec<String>,
     material_references: Vec<String>,
@@ -413,6 +414,26 @@ fn edit(request: Request) -> Result<Value, &'static str> {
         "resizeCanvas" | "cropCanvas" | "resizeImage" => resize(&request),
         "duplicate" | "linkedColorCopy" | "straightenCopy" => copy(&request),
         "embedLayer" => embed(request),
+        "placeDocument" => {
+            let source = &request.document;
+            let target = &request.target;
+            let id = request.new_layer_id.as_str().filter(|id| identifier(id)).ok_or(COMMAND)?;
+            let [width, height] = size(source);
+            let [x, y, w, h] = frame(target, size(target));
+            let factor = (w / width).min(h / height);
+            if !factor.is_finite() || factor <= 0.0 {
+                return Err(COMMAND);
+            }
+            let (dw, dh) = (factor * width, factor * height);
+            let rect = [x + (w - dw) / 2.0, y + (h - dh) / 2.0, dw, dh];
+            let mut instance = placement(rect, [width, height], &request.document_id);
+            instance.as_object_mut().unwrap().extend([
+                ("id".into(), json!(id)), ("name".into(), source["name"].clone()),
+                ("visible".into(), json!(true)), ("opacity".into(), json!(1)),
+                ("blend".into(), json!("normal")),
+            ]);
+            Ok(instance)
+        }
         "saveSelection" | "deleteSelection" => selection_edit(&request),
         "savePath" | "deletePath" => path_edit(request),
         "remove" => {

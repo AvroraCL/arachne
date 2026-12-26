@@ -1,4 +1,4 @@
-import {imageColorSpaces,checkedProjectColorSpace,imageLabelForRust} from './image-color-spaces.mjs';
+import {imageColorSpaces,checkedProjectColorSpace,imageCompositionSpace,imageLabelForRust} from './image-color-spaces.mjs';
 export {imageColorSpaces};
 import {isBrushImage} from './paint-library.mjs';
 // Independent RGBA image documents. Material layers reference their composite by ID.
@@ -7,7 +7,7 @@ import {imageSelectionFields as uvShapeFields,uvShapePayload} from './uv-selecti
 import {layerLockOwner} from './paint-layer-tree.mjs';
 import {arrangeImageLayer,duplicateImageLayer,groupImageLayers,
   imageStackBase,planImageLayerInsertion,previewImageLayers,removeImageLayer,setImageLayerClipping,ungroupImageLayer} from './image-layer-tree.mjs';
-import {drawingLayerPlan,duplicateImageLayerBatch,planImageLayerDelete,planImageLayerMove} from './image-layer-batch.mjs';
+import {drawingLayerPlan,duplicateImageLayerBatch,planImageLayerDelete,planImageLayerMove,imageLayerLimit,imageBatchSelection,drawingDescendantIds} from './image-layer-batch.mjs';
 import {isStrokeBlock,strokeStorageEntry} from './stroke-blocks.mjs';
 import {identityImageSpace} from './image-warp.mjs';
 import {drawingPanelPlan,drawingDocumentLimit,drawingLayerDefaults,editDrawingLayer,editDrawingMask,editDrawingStroke,editImageDocument,planSmartMaterial,validateDrawingDocuments,validateDrawingStrokes,validSelectionOutline} from './uv-selection-geometry.mjs';
@@ -103,6 +103,42 @@ export function materialImageSources(documents,layers){
 
 const documentFields=({name,width,height,colorSpace,frame,bitDepth})=>({name,width,height,colorSpace,frame,bitDepth});
 const documentNames=documents=>Object.entries(documents).map(([key,doc])=>[key,doc.name]);
+
+// Keep assets and embedded sources shared. Only copy editable layer payloads
+// after Rust has checked the tree, remapped parent IDs and preserved clipping.
+function transferImage(documents,source,o){
+  const placing=o.action==='placeDocument';
+  if(!exact(o,['op','action','documentId','target',...(placing?['newLayerId']:['layerIds','copyIds'])])||
+     !id(o.target)||o.target===o.documentId||!Object.hasOwn(documents,o.target))throw Error('请选择另一张画板');
+  const target=documents[o.target],from=imageCompositionSpace(source),to=imageCompositionSpace(target);
+  if((from==='linear')!==(to==='linear'))throw Error('数据贴图与彩色画板之间无法直接复制或关联');
+  let copies;
+  if(placing){
+    copies=[editImageDocument({action:o.action,document:documentFields(source),documentId:o.documentId,
+      target:documentFields(target),newLayerId:o.newLayerId})];
+  }else{
+    if(from!==to)throw Error('合成色彩空间不同，请改用关联画板以保留原稿色彩');
+    const {layers}=source,{roots,affected}=imageBatchSelection(layers,o.layerIds);
+    if(affected.length+target.layers.length>imageLayerLimit)throw Error('目标画板图层数量已达上限');
+    const descendantIds=drawingDescendantIds([...layers,...target.layers],o.copyIds,affected.length-roots.length);
+    const plan=drawingLayerPlan('transfer',layers,o.layerIds,{copyIds:o.copyIds,descendantIds});
+    copies=plan.map(({source,id,parentId})=>{
+      const copy=structuredClone(layers[source]);
+      copy.id=id;
+      if(parentId===null)delete copy.parentId;else copy.parentId=parentId;
+      return copy;
+    });
+  }
+  const occupied=new Set(target.layers.map(l=>l.id));
+  if(copies.some(l=>occupied.has(l.id)))throw Error('目标画板已存在同编号图层');
+  const layers=[...target.layers,...copies];
+  if(layers.length>imageLayerLimit)throw Error('目标画板图层数量已达上限');
+  if(copies.some(l=>l.embedded)){
+    const next={...documents,[o.target]:{...target,layers}};
+    embeddedDependencies(next,Object.values(next).flatMap(image=>image.layers));
+  }
+  target.layers=layers;
+}
 
 function embedLayer(paint,documents,doc,layer,o){
   const {id,kind,name,visible,opacity,blend,parentId,clipped,blendIf}=layer;
@@ -327,6 +363,7 @@ export function imageDocumentOperation(paint,o){
     paint.imageDocuments={...documents,[documentId]:created};return;
   }
   if(!doc)throw Error('图像文档不存在');
+  if(action==='copyToDocument'||action==='placeDocument')return transferImage(documents,doc,o);
   if(['saveComp','updateComp','applyComp','removeComp'].includes(action))return editComp(doc,o);
   if(['resizeCanvas','cropCanvas','resizeImage','update'].includes(action)){
     Object.assign(doc,editImageDocument(request()));return;

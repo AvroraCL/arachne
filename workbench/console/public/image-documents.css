@@ -1197,7 +1197,8 @@ dialog.drawing-overlay::backdrop{background:transparent}
   max-height:min(590px,calc(100dvh - 140px));overflow:auto;padding:9px 0
 }
 .board-grid p{grid-column:1/-1;text-align:center;color:#bbb;padding:30px}
-.board-card{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:3px;align-items:center;min-width:0}
+.board-card{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px;align-items:center;min-width:0}
+.board-actions{display:flex;gap:2px}
 .board-card strong,.board-card input{min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:3px 5px;font-weight:500}
 .board-card input{width:100%;color:white;background:var(--chrome-field);height:var(--chrome-control)}
 .board-overview .board-content button[aria-current]{grid-column:1/-1;height:150px;display:grid;grid-template-rows:1fr auto;gap:5px;padding:5px;background:#1d1d1d}

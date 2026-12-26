@@ -498,6 +498,7 @@ impl<'a> Tree<'a> {
         batch: &Batch,
         copy_ids: &Value,
         descendant_ids: &[String],
+        transfer: bool,
     ) -> Result<Value, Error> {
         let roots = ids(copy_ids, batch.roots.len(), INVALID_COPY)?;
         if roots.len() != batch.roots.len()
@@ -513,6 +514,25 @@ impl<'a> Tree<'a> {
             .any(|id| !identifier(id) || !taken.insert(id))
         {
             return Err(INVALID_COPY.into());
+        }
+        if transfer {
+            // A board owns a separate tree. Detach selected roots, preserving
+            // descendant groups and every clipping base within the selection.
+            let mut new_ids = vec![None; self.layers.len()];
+            for (&index, id) in batch.roots.iter().zip(roots) {
+                new_ids[index] = Some(id);
+            }
+            let mut children = descendant_ids.iter();
+            let mut result = Vec::with_capacity(batch.affected.len());
+            for &index in &batch.affected {
+                if self.bases[index].is_some_and(|base| !batch.covered[base]) {
+                    return Err("跨画板复制剪贴蒙版时，请同时选择其底层".into());
+                }
+                let parent = self.parents[index].and_then(|i| new_ids[i]);
+                let id = *new_ids[index].get_or_insert_with(|| children.next().unwrap().as_str());
+                result.push(json!({"source": index, "id": id, "parentId": parent}));
+            }
+            return Ok(Value::Array(result));
         }
         let count = self.layers.len();
         let mut copied = vec![None; count];
@@ -768,7 +788,11 @@ fn run(request: Request) -> Result<Value, Error> {
         }
         "duplicate" => {
             tree.check_duplicate(&batch)?;
-            tree.copy(&batch, &request.copy_ids, &request.descendant_ids)
+            tree.copy(&batch, &request.copy_ids, &request.descendant_ids, false)
+        }
+        "transfer" => {
+            tree.require_unlocked(&batch.roots)?;
+            tree.copy(&batch, &request.copy_ids, &request.descendant_ids, true)
         }
         _ => Err(INVALID_SELECTION.into()),
     }

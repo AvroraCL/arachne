@@ -133,7 +133,16 @@ export function showBoardOverview({project,signal,limit,canSwitch,open,create,ed
     const change=()=>rename(id,image.name,label);
     label.title=image.name;label.ondblclick=change;
     select.onkeydown=event=>{if(event.key==='F2'){event.preventDefault();event.stopPropagation();change();}};
-    card.append(select,label,button('重命名 '+image.name,change,'pen'),duplicate);
+    const actions=element('div','board-actions');
+    if(active&&active!==id){
+      const place=button('关联至当前画板 '+image.name,()=>commit(id,{
+        action:'placeDocument',target:active,newLayerId:crypto.randomUUID()
+      }),'chain');
+      place.title='在当前画板中置入关联实例，双击可编辑源稿';
+      actions.append(place);
+    }
+    actions.append(button('重命名 '+image.name,change,'pen'),duplicate);
+    card.append(select,label,actions);
     grid.append(card);
   }
   if(!entries.length)grid.append(element('p',null,'工程中还没有图像文档'));
