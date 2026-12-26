@@ -12,9 +12,11 @@ export function renderSlots({stage,signal,activate,refresh}){
     ids=buttons.map((_,i)=>Array.isArray(saved)&&typeof saved[i]==='string'?saved[i]:null);
   }
   function save(i,id){
+    if(id)ids=ids.map(old=>old===id?null:old);
     ids[i]=id;
     try{localStorage.setItem(key,JSON.stringify(ids));}catch{}
     refresh();
+    window.dispatchEvent(new CustomEvent('render-slots-change',{detail:{key,ids,group}}));
   }
   function use(i,event){
     if(!current)return;
@@ -22,8 +24,8 @@ export function renderSlots({stage,signal,activate,refresh}){
     if(event.altKey){
       if(entry?.compatible)activate(entry.job,true);
       else if(entry?.job.id!==current.id)notice.textContent='请选择尺寸和裁切一致的其他结果';
-    }else if(!entry||event.shiftKey&&event.type==='click')save(i,current.id);
-    else activate(entry.job,false);
+    }else if(event.type==='click'&&(!entry||event.shiftKey))save(i,current.id);
+    else if(entry)activate(entry.job,false);
     stage.focus({preventScroll:true});
   }
   const notice=document.createElement('output');
@@ -41,6 +43,9 @@ export function renderSlots({stage,signal,activate,refresh}){
       e.preventDefault();e.stopImmediatePropagation();use(Number(e.code.at(-1))-1,e);
     }
   },{signal});
+  window.addEventListener('render-slots-change',({detail})=>{
+    if(detail?.key===key&&detail.group!==group){ids=detail.ids.slice();refresh();}
+  },{signal});
   function reload(){load();refresh();}
   window.addEventListener('storage',e=>{if(e.key===key)reload();},{signal});
   return {
@@ -57,13 +62,18 @@ export function renderSlots({stage,signal,activate,refresh}){
       notice.textContent='';
       buttons.forEach((button,i)=>{
         const name=letters[i],item=entries[i]?.job;
+        const active=!!item&&item.id===current?.id,ref=!!item&&item.id===reference?.id;
+        button.setAttribute('aria-pressed',String(active));
+        button.classList.toggle('reference',ref);
         button.disabled=!current;
+        const identity=item?.id??(ids[i]?'missing':'empty');
+        if(button.dataset.job===identity)return;
+        button.dataset.job=identity;
         const text=name+(item?'':' +');if(button.textContent!==text)button.textContent=text;
         button.setAttribute('aria-label','槽位 '+name+(item?' '+label(item):' 固定当前结果'));
         button.title=(item?label(item)+'\n切换  Shift+'+(i+1)+'    替换  Shift+点击    对照  Alt+点击    清空  右键':
           (ids[i]?'原结果不可用，':'')+'点击固定当前结果');
-        button.setAttribute('aria-pressed',String(!!item&&item.id===current?.id));
-        button.classList.toggle('reference',!!item&&item.id===reference?.id);
+
       });
     }
   };

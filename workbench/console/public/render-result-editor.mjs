@@ -160,11 +160,15 @@ export function createRenderResultEditor(ctx,source){
     const plan=jobViews(jobs,{view:'result',selected:selectedId,reference:referenceId,slots:slots.read(projectId)});
     const selected=jobs[plan.selected],current=jobs[plan.current],recent=plan.visible.map(index=>jobs[index]);
     dimensions=plan.pixels;
-    const selectionKey=JSON.stringify([projectId,selectedId,recent.map(item=>item.id)]);
-    if(selectionKey!==key){
+    const selectionKey=JSON.stringify([projectId,recent.map(item=>item.id)]);
+    const rebuild=selectionKey!==key;
+    if(rebuild){
       key=selectionKey;
       select.replaceChildren(new Option('跟随最新结果',''),...recent.map(item=>new Option(resultLabel(item),item.id)));
-      select.value=selected?.id||'';select.disabled=!recent.length;syncSelectMenu(select);
+      select.disabled=!recent.length;
+    }
+    if(rebuild||select.value!==(selected?.id||'')){
+      select.value=selected?.id||'';syncSelectMenu(select);
     }
     const running=jobs[plan.pending];
     const status=running?`r${running.revision}　${renderProgressLabel(running.progress)||running.stage}`:'';
@@ -177,8 +181,9 @@ export function createRenderResultEditor(ctx,source){
     }
     job=current||null;
     const candidates=plan.references.map(index=>jobs[index]),selectedReference=jobs[plan.reference];
-    const nextKey=JSON.stringify([selectedReference?.id,candidates.map(item=>item.id)]);
-    if(referenceKey!==nextKey){
+    // Do not build a hidden menu on every A/B switch.
+    const nextKey=compare&&JSON.stringify([selectedReference?.id,candidates.map(item=>item.id)]);
+    if(compare&&referenceKey!==nextKey){
       referenceKey=nextKey;
       compareSelect.replaceChildren(...candidates.map(item=>new Option(resultLabel(item),item.id)));
       compareSelect.value=selectedReference?.id||'';syncSelectMenu(compareSelect);
