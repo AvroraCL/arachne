@@ -136,7 +136,7 @@ export function panelImage(engine,w,h,pixels){
   check(ptr,'无法分配贴图');
   new Uint8Array(engine.memory.buffer,ptr,pixels.length).set(pixels);
 }
-export function render(engine,scene,{selected,kind,axis,center,band,count,view,shared,front,focus,color,point=null,angle=35,zoom=100,offsetX=0,offsetY=0,rotation=0,aa=true,overlay=0,photo=false,existing=null,probe=false,crop=null,guard=false,lineMm=5,dds=null,marked=true,hardware=0,allow=[]}){
+export function render(engine,scene,{selected,kind,axis,center,band,count,view,shared,front,focus,color,point=null,angle=35,zoom=100,offsetX=0,offsetY=0,rotation=0,aa=true,overlay=0,photo=false,existing=null,probe=false,crop=null,guard=false,lineMm=5,dds=null,marked=true,hardware=0,allow=[],subject=null}){
   const {parts,size}=scene;
   if(kind>=5||probe)hardware=0;
   check([0,1,3].includes(hardware),'小件保护模式无效');
@@ -178,6 +178,13 @@ export function render(engine,scene,{selected,kind,axis,center,band,count,view,s
   check(patterns[kind]&&views[view]&&[-1,0,1,2].includes(axis)&&Number.isInteger(count)&&count>0&&count<=128&&
     Number.isFinite(center)&&center>=0&&center<=100&&Number.isFinite(band)&&band>0&&band<=100&&/^#[0-9a-f]{6}$/i.test(color),'请检查装饰参数');
   const inspect=kind===4||kind===5,chart=inspect&&point!=null;
+  if(subject!=null){
+    check(kind===4&&photo&&!probe&&Array.isArray(subject)&&subject.length===4&&
+      subject.every(n=>Number.isFinite(n)&&n>=0&&n<=1)&&subject[0]<subject[2]&&subject[1]<subject[3]&&
+      Number.isFinite(rotation)&&Math.abs(rotation)<=180,'请在原图上重新框选五官');
+    check(engine.assist_subject,'请刷新并更新战雷计算内核');
+    check(currentScene.get(engine)===scene&&engine.assist_hardware(),'纹理集已切换，请重新选择部件');
+  }
   check((!probe||inspect&&!chart)&&(!crop||probe&&crop.length===3&&crop.every(Number.isFinite)),'预检参数不兼容');
   const points=Array.isArray(point)?point:[point];
   check(!chart||(points.length&&points.length<=16&&points.every(i=>Number.isInteger(i)&&i>=0&&i<width*height)&&
@@ -200,11 +207,14 @@ export function render(engine,scene,{selected,kind,axis,center,band,count,view,s
   if(crop)floats.set(crop,parts.length*10);
   const limit=guard&&kind===4?2000/lineMm:0;
   check(engine.assist_draw_detail,'请刷新并更新战雷计算内核');
-  const flags=+shared+2*(front&&kind!==5)+4*focus+8*inspect+16*aa+32*probe+(crop?64:0)+(hardware<<7);
+  const flags=+shared+2*(front&&kind!==5)+4*focus+8*inspect+16*aa+32*probe+(crop?64:0)+(hardware<<7)+(subject?512:0);
   if(!engine.assist_draw_detail(view,chart?4:inspect?0:kind,flags,limit)){
     if(hardware&&engine.assist_protected_pick())throw Error('落点在受保护的小件上，请重选板面。要单独上色，可调整「小件保护」。');
     throw Error(chart?'落点重复或没有可投射的连续面，请调整落点或最大折角':'投影面积过大或模型坐标异常');
   }
+  // The subject scan can grow WASM memory. Bind views only after it returns.
+  const report=subject?engine.assist_subject(...subject,rotation):0;
+  if(subject)check(report,'五官检查需要有效的原图');
   const mem=engine.memory.buffer,n=width*height,[w,h]=size;
   const mask=new Uint8Array(mem,engine.assist_output(0),w*h);
   const objects=new Uint32Array(mem,engine.assist_output(1),n);
@@ -263,7 +273,20 @@ export function render(engine,scene,{selected,kind,axis,center,band,count,view,s
     const [x,y,rw,rh]=new Uint32Array(mem,engine.assist_output(11),4);
     audit.rejected=engine.assist_rejected();
     if(overlay===4)audit.density=densityMap({ids:objects,density,behind},rgba,lineMm);
-    audit.clear=rw&&rh?{x,y,w:rw,h:rh,widthMm:Math.round(1000*rw/scale),heightMm:Math.round(1000*rh/scale)}:null;
+    const rect=(x,y,w,h)=>w&&h?{x,y,w,h,widthMm:Math.round(1000*w/scale),heightMm:Math.round(1000*h/scale)}:null;
+    audit.clear=rect(x,y,rw,rh);
+    if(report){
+      const values=new Uint32Array(mem,report,17);
+      audit.areas=[0,4,8].map(i=>rect(...values.subarray(i,i+4))).filter(Boolean);
+      audit.clear=audit.areas[0]??null;
+      if(chart){
+        const [samples,unsafe,complete,ink,split]=values.subarray(12);
+        const reason=!samples?'五官框在板面外':split?'五官跨越不同物体':unsafe?'五官碰到接缝、遮挡或风险区':
+          !complete?'五官框未完整落在安全区':!ink?'框内没有可见图案':'';
+        audit.subject={samples,unsafe,reason};
+        if(reason)pixels=0;
+      }
+    }
     Object.assign(audit,placement(width,height,{ids:objects,depth,occlusionDepth,behind,risk,scale},footprint,overlay===1?rgba:null));
   }
   if(inspect&&overlay===3){

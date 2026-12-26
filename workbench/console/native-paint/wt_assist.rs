@@ -55,6 +55,8 @@ struct Scene {
     rejected: u32,
     risk: Vec<u8>,
     safe_rect: [u32; 4],
+    subject_report: [u32; 17],
+    photo_transform: Option<[f32; 4]>,
     view_scale: f32,
     chart_xy: Vec<[f32; 2]>,
     triangles: usize,
@@ -201,7 +203,8 @@ impl Scene {
         self.rejected = 0;
         self.protected_pick = false;
         let protection = (flags >> 7) & 3;
-        if protection != 0 && self.hardware.is_empty() {
+        let check_panels = flags & 512 != 0;
+        if (protection != 0 || check_panels) && self.hardware.is_empty() {
             return None;
         }
         let fitting = |m: &Mesh, face: usize| {
@@ -307,6 +310,7 @@ impl Scene {
             None
         };
         let photo = kind == 4 && !self.source.pixels.is_empty();
+        self.photo_transform = chart.as_ref().filter(|_| photo).map(|c| c.transform);
         let inspect = flags & 8 != 0 || kind == 4;
         if inspect {
             self.normals.resize(SIDE * HEIGHT, [0.; 3]);
@@ -322,6 +326,13 @@ impl Scene {
         self.coverage.fill(0);
         self.surface.resize(SIDE * HEIGHT, f32::NEG_INFINITY);
         self.surface.fill(f32::NEG_INFINITY);
+        // An importer can merge adjacent skirts into one object. Preserve
+        // disconnected plate edges even when depth and UVs appear continuous.
+        let mut panels = if check_panels {
+            vec![0; SIDE * HEIGHT]
+        } else {
+            Vec::new()
+        };
         self.behind.resize(SIDE * HEIGHT, 0);
         self.behind.fill(0);
         self.depth.fill(f32::NEG_INFINITY);
@@ -471,6 +482,9 @@ impl Scene {
                     self.surface[i] = d;
                     self.shade[i] = shade;
                     self.ids[i] = m.index as u32 + 1;
+                    if check_panels && selected {
+                        panels[i] = m.components[ti] + 1;
+                    }
                     if picking {
                         self.fitting_ids[i] = if selected && m.flags & 4 == 0 {
                             hardware_id
@@ -532,7 +546,7 @@ impl Scene {
         // Check the original footprint before front-only clipping can turn lettering
         // into fragments. Keep a preview of the complete proposal for repositioning.
         if guard {
-            self.clearance(scale, min_density);
+            self.clearance(scale, min_density, &panels);
             // Count a shared/protected target once even if several faces map to it.
             self.rejected = self
                 .mask
@@ -584,7 +598,7 @@ impl Scene {
             }
         }
         if inspect && !guard {
-            self.clearance(scale, min_density);
+            self.clearance(scale, min_density, &panels);
         }
         for (i, b) in self.mask.iter_mut().enumerate() {
             let reuse = *b & PAINT != 0 || (flags & 1 != 0 && kind != 4);

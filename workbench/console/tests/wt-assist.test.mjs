@@ -354,6 +354,64 @@ test('registration across two stepped plates uses one projector, masks protect a
   assert.equal(setup(parts,['part1']).draw({...args,photo:false}).pixels,4096);
 });
 
+test('marked eyes and mouth stay together across stepped and merged panel projections',()=>{
+  for(const merged of [true,false]){
+    const parts=[quad(0,0),quad(merged?0:1,merged?0:.15)];
+    parts.forEach((part,j)=>{
+      part.positions=part.positions.map((v,k)=>k%3?v:v+j*1.0002);
+      part.uv=part.uv.map((v,k)=>k%2?v:(v+j)/2);
+    });
+    const {draw,engine}=setup(parts);
+    panelImage(engine,128,64,new Uint8Array(128*64*4).fill(255));
+    const subject=[.42,.3,.58,.64];
+    const args={kind:4,photo:true,selected:merged?[0]:[0,1],point:[point,point+200],subject};
+    const cross=draw(args);
+    assert.equal(cross.pixels,0);
+    assert.ok(cross.audit.subject.unsafe>0);
+    assert.equal(cross.audit.areas.length,2);
+    for(const rect of cross.audit.areas){
+      const fit=fitClearance({...cross.drag,aspect:2},rect,0,subject,100);
+      assert.equal(fit.zoom,100);
+      const moved=draw({...args,...fit});
+      assert.equal(moved.audit.subject.reason,'');
+      assert.ok(moved.pixels>4096); // Artwork still extends across the seam.
+      assert.ok(moved.audit.danger>0);
+    }
+    assert.equal(draw({...args,subject:null}).pixels,8192);
+    assert.throws(()=>draw({...args,subject:[.5,.5,.5,1]}),/框选/);
+  }
+});
+test('subject placement checks crops, UV aliases, transparent marks, rotation and front occlusion',()=>{
+  const post={...quad(1,.04),active:false,same:false,uv:null};
+  post.positions=post.positions.map((v,k)=>k%3===0?.44+.08*v:k%3===1?.25+.5*v:v);
+  const {draw,engine}=setup([quad(0,0),post]);
+  const image=new Uint8Array(256*128*4).fill(255);
+  panelImage(engine,256,128,image);
+  const subject=[.35,.38,.6,.62],args={kind:4,point,photo:true,subject};
+  assert.equal(draw({...args,offsetX:200}).pixels,0);
+  for(const rotation of [0,30,90]){
+    const before=draw({...args,rotation});
+    assert.ok(before.audit.subject.unsafe>0);
+    assert.equal(before.pixels,0);
+    const fit=fitClearance({...before.drag,aspect:2},before.audit.clear,rotation,subject);
+    assert.ok(fit.zoom>=100);
+    const moved=draw({...args,rotation,...fit});
+    assert.equal(moved.audit.subject.reason,'');
+    assert.ok(moved.pixels>0);
+  }
+  const duplicate=setup([quad(0,0),{...quad(1,-1),active:false}]);
+  panelImage(duplicate.engine,256,128,image);
+  assert.equal(duplicate.draw(args).audit.areas.length,0);
+  const plain=setup([quad(0,0)]);
+  panelImage(plain.engine,256,128,image);
+  assert.equal(plain.draw({...args,offsetX:45}).pixels,0);
+  for(let y=40;y<90;y++)image.fill(0,y*256*4+75*4,y*256*4+170*4);
+  panelImage(plain.engine,256,128,image);
+  const blank=plain.draw(args);
+  assert.equal(blank.pixels,0);
+  assert.match(blank.audit.subject.reason,/可见图案/);
+});
+
 test('WASM distinguishes folded seams, clear panels and occluders, including while dragging',()=>{
   const mid=width*height/2+width/2;
   const {draw}=setup([quad(0,0)]);
