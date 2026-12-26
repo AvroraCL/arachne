@@ -4,13 +4,14 @@ import {fileURLToPath} from 'node:url';
 
 const browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER});
 try{
-  const page=await browser.newPage();
+  const page=await browser.newPage({viewport:{width:1240,height:910}});
   await page.route('**/*',route=>{
     const name=new URL(route.request().url()).pathname.slice(1);
     if(!name)return route.fulfill({contentType:'text/html',body:`
       <script type="importmap">{"imports":{"three":"/three.module.js","three/addons/":"/addons/"}}</script>
-      <style>header{height:32px}main{position:relative;width:840px;height:360px}#sequence main{height:180px}</style>
+      <style>#motion{position:absolute;left:860px;top:0}#motion main{width:330px;height:800px}header{height:32px}main{position:relative;width:840px;height:360px}#sequence main{height:180px}</style>
       <section id="composite" data-active-area><header></header><main></main></section>
+      <section id="motion"><header></header><main></main></section>
       <section id="sequence"><header></header><main></main></section>`});
     if(name==='composition-studio.css')return route.fulfill({contentType:'text/css',
       path:fileURLToPath(new URL('../public/composition-studio.css',import.meta.url))});
@@ -31,7 +32,7 @@ try{
     project.layers=[{start:0,end:79,name:'字幕',text:'片段',color:'#ffffff',mask:'none',blend:'normal',keys:[]}];
     window.commits=[];
     window.studio=await createStudio(data,p=>commits.push(structuredClone(p)));
-    for(const kind of ['sequence','composite']){
+    for(const kind of ['sequence','composite','motion']){
       const root=document.getElementById(kind);
       window[kind+'Editor']=studio.mount({root,title:document.createElement('div'),host:root.querySelector('main'),
         tools:root.querySelector('header'),onChange(){},state:{}},kind);
@@ -70,4 +71,24 @@ try{
   assert.equal(await page.evaluate(()=>commits.at(-1).layers[0].end),69);
   assert.deepEqual(await page.evaluate(()=>commits.at(-1).layers[0].keys),saved);
   console.log('PASS project restore cancels the old preview gesture before committing to another layer');
+  const resetTrim=()=>page.evaluate(async()=>{
+    const next=structuredClone(project);
+    next.layers=[{name:'擦入',text:'标题',color:'#ffffff',start:0,end:79,blend:'normal',mask:'wipe',
+      keys:[{frame:0,x:0},{frame:79,x:.5}],linear:true}];
+    await studio.restoreProject(next);
+  });
+  await resetTrim();
+  await drag('#timeline .trim.left',84);await page.mouse.up();
+  await drag('#timeline .trim.right',-84);await page.mouse.up();
+  const dragged=await page.evaluate(()=>structuredClone(project.layers[0]));
+  assert.deepEqual([dragged.start,dragged.end],[10,69]);
+  await resetTrim();
+  for(const [name,value] of [['起始帧','11'],['结束帧','70']]){
+    const field=page.locator('#motion').getByLabel(name,{exact:true});
+    await field.fill(value);await field.press('Enter');
+    await page.waitForFunction(()=>!studio.busy);
+  }
+  const typed=await page.evaluate(()=>structuredClone(project.layers[0]));
+  assert.deepEqual(typed,dragged);
+  console.log('PASS numeric trim preserves the same animated keys and mask progress as timeline handles');
 }finally{await browser.close();}

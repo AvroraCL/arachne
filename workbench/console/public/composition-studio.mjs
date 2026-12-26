@@ -526,8 +526,8 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
         }),'number',0,100,5);
         if((item.boxOpacity??0)>0)input('底框颜色',item.boxColor??'#000000',v=>change(()=>item.boxColor=v),'color');
       }
-      input('起始帧',item.start+1,v=>change(()=>{item.start=v-1;frame=Math.max(frame,item.start); }),'number',1,item.end+1);
-      input('结束帧',item.end+1,v=>change(()=>{item.end=v-1;frame=Math.min(frame,item.end); }),'number',item.start+1,duration(p));
+      input('起始帧',item.start+1,v=>change(()=>{trimItem(p,item,true,v-1-item.start);frame=Math.max(frame,item.start);}),'number',1,item.end+1);
+      input('结束帧',item.end+1,v=>change(()=>{trimItem(p,item,false,v-1-item.end);frame=Math.min(frame,item.end); }),'number',item.start+1,duration(p));
       select('混合模式',['正常','滤色','正片叠底','叠加'],['normal','screen','multiply','overlay'],item.blend,v=>change(()=>item.blend=v));
       select('动态蒙版',['无','水平擦入','圆形展开'],['none','wipe','circle'],item.mask,v=>change(()=>item.mask=v));
     }
