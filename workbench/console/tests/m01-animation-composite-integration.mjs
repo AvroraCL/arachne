@@ -120,6 +120,28 @@ try{
          if(pixel[0]!==expected*255||coverage!==expected)
            throw Error('UV mismatch '+JSON.stringify({base,mask,expected,cutoff,transparent,hashed,vertex,rendered:pixel[0],coverage}));
        }
+       // Compare hashed opacity with the average of the same four WebGL samples.
+       map.channel=0;alphaMap.channel=1;
+       Object.assign(mat,{alphaHash:true,alphaTest:0,transparent:false,opacity:.5,vertexColors:false,needsUpdate:true});
+       const probes=[[26,26],[36,26],[26,36],[36,36]].map(([x,y])=>({x,y,sum:0}));
+       renderer.setRenderTarget(target);
+       for(let i=0;i<4;i++){
+         const sub=camera.clone();
+         sub.projectionMatrix.elements[8]+=2*((i+.5)/4-.5)/w;
+         sub.projectionMatrix.elements[9]+=2*(((i*3)%4+.5)/4-.5)/h;
+         renderer.render(scene,sub);
+         for(const p of probes){
+           renderer.readRenderTargetPixels(target,p.x,p.y,1,1,pixel);
+           p.sum+=pixel[0]/255;
+         }
+       }
+       renderer.setRenderTarget(null);
+       m.draw(scene,camera,{},0,1);
+       const hashed=new DataView(await m.finish().arrayBuffer());
+       for(const {x,y,sum} of probes){
+         const coverage=hashed.getFloat32(hashed.byteLength-(8+32*w)*(y+1)+8+(w*6+x)*4,true);
+         if(coverage!==sum/4)throw Error('alphaHash mismatch '+JSON.stringify({x,y,sum,coverage}));
+       }
      }finally{target.dispose();plane.dispose();mat.dispose();map.dispose();alphaMap.dispose();}
    }finally{m.dispose();renderer.dispose();}
    window.saved=0;window.reused=0;

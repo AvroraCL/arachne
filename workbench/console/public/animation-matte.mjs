@@ -25,6 +25,8 @@ void main(){
   #include <project_vertex>
 }`;
 const fragmentShader=`
+#include <common>
+#include <alphahash_pars_fragment>
 uniform vec2 ids;
 uniform sampler2D base,mask,previous;
 uniform mat3 baseUV,maskUV;
@@ -46,6 +48,9 @@ void main(){
   if(hasBase)a*=texture2D(base,(baseUV*vec3(coords.xy,1.)).xy).a;
   if(hasMask)a*=texture2D(mask,(maskUV*vec3(coords.zw,1.)).xy).g;
   if(a<cutoff||a<=0.)discard;
+  #ifdef USE_ALPHAHASH
+    if(a<getAlphaHashThreshold(vPosition))discard;
+  #endif
   gl_FragColor=vec4(ids,blend?clamp(a,0.,1.):1.,gl_FragCoord.z);
 }`;
 
@@ -103,12 +108,12 @@ export function createMattePass(renderer,width,height){
     const channel=tex=>usesAlpha(mat)&&channels[tex?.channel]||'uv';
     const base=channel(mat.map),mask=channel(mat.alphaMap);
     const vertexColors=usesAlpha(mat)&&mat.vertexColors;
-    const key=mat.side+'/'+base+'/'+mask+'/'+vertexColors;
+    const key=mat.side+'/'+base+'/'+mask+'/'+vertexColors+'/'+mat.alphaHash;
     if(!shaders.has(key)){
       const defines={MATTE_BASE_UV:base,MATTE_MASK_UV:mask};
       for(const uv of [base,mask])if(uv!=='uv')defines['USE_'+uv.toUpperCase()]=true;
       shaders.set(key,new T.ShaderMaterial({
-        vertexShader,fragmentShader,defines,uniforms,vertexColors,blending:T.NoBlending,side:mat.side
+        vertexShader,fragmentShader,defines,uniforms,vertexColors,alphaHash:mat.alphaHash,blending:T.NoBlending,side:mat.side
       }));
     }
     return shaders.get(key);
