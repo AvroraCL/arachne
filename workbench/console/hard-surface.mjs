@@ -1,7 +1,7 @@
 import {syncLinks,planStack,moveLocal,geometryFrame} from './mesh-stack.mjs';
 import {autoQuad} from './mesh-auto-quad.mjs';
 import {cutMeshes} from './mesh-cut.mjs';
-import {subdivisionInput,moveCage} from './mesh-subdivision-cage.mjs';
+import {moveCage} from './mesh-subdivision-cage.mjs';
 import {modifierFlags,displayNodes} from './public/modifier-display.mjs';
 import {updateLevels,applyLevels} from './mesh-multires.mjs';
 import {quadPatch} from './mesh-quad-patch.mjs';
@@ -734,13 +734,9 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
         if(step===lastCapture)return;
       }
     }
-    if(op.type==='subdivide'&&!op.disabled&&(op.cageMoves||display==='cage'&&step===steps.length-1)){
-      if(primitiveCount(op.node)!==1)throw Error('控制笼拖动需要单材质网格');
-      const packed=subdivisionInput(part(op.node,0),op,display==='cage'&&step===steps.length-1);
-      if(packed)return {faceCount:packed.indices.length/3,visibleParts:[{node:op.node,primitive:0,packed}]};
-    }
     if(modifiers.includes(op.type)&&(op.disabled||op.display?.[channel]===false)){
-      for(let i=0;i<primitiveCount(op.node);i++)part(op.node,i);
+      const inputs=Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
+      if(op.type==='subdivide'&&!op.disabled&&op.cageMoves)subdivideSlots(inputs,{...op,count:0});
       if(step===steps.length-1)selection={node:op.node,object:true};
       continue;
     }
@@ -922,7 +918,9 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
           !capture&&changed.size===inputs.length&&!hidden.has(op.node)&&
           !frames.some(f=>f.at>step);
         const count=channel==='render'?op.count:op.viewportLevels??op.count;
-        const result=count?subdivideSlots(inputs,{...op,count},pack,binary):null;
+        const inspect=display==='cage'&&step===steps.length-1;
+        const result=subdivideSlots(inputs,{...op,count},pack,binary,inspect);
+        if(result?.cage)return {faceCount:result.cage.indices.length/3,visibleParts:[{node:op.node,primitive:0,packed:result.cage}]};
         if(result)return {steps,faceCount:result.faceCount,visibleParts:Array.from(changed.values(),({mesh,i:primitive})=>({
           node:op.node,primitive,replaceNode:true,materialName:doc.materials?.[mesh.material]?.name,
           packed:result.packed[primitive]}))};

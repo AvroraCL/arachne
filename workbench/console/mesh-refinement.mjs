@@ -1,3 +1,4 @@
+import {subdivisionInput} from './mesh-subdivision-cage.mjs';
 import {refineCornerData} from './mesh-corner-data.mjs';
 import {capacity} from './public/uv-selection-geometry.mjs';
 import {combinePrimitives} from './mesh-boolean.mjs';
@@ -77,13 +78,31 @@ export function surfaceGeometry(mesh,op,preview=false,partitions,binary=false){
   if(!voxel)editNormals(mesh,{});
 }
 
-export function subdivideSlots(parts,op,preview=false,binary=false){
+export function subdivideSlots(parts,op,preview=false,binary=false,inspect=false){
+  if(!op.count&&!op.cageMoves&&!inspect)return;
+  // Enumerate handles on exactly the welded input used by Catmull-Clark.
+  const joined=parts.length===1?parts[0]:combinePrimitives(parts);
+  if(inspect||op.cageMoves){
+    const cage=subdivisionInput(joined,op,inspect);
+    if(inspect)return {cage};
+  }
+  if(!op.count){
+    // Level zero keeps each part's own IDs and split corner attributes.
+    for(const [slot,{ids}] of (joined.bindings??[]).entries()){
+      for(const [src,id] of ids){
+        const face=parts[slot].faces.get(src),moved=joined.faces.get(id);
+        face.forEach((c,j)=>{
+          if(c.p!==moved[j].p||c.n!==moved[j].n)face[j]={...c,p:moved[j].p,n:moved[j].n};
+        });
+      }
+    }
+    return;
+  }
   if(parts.length===1){
     const result=surfaceGeometry(parts[0],op,preview,undefined,binary);
     if(result)return {faceCount:result.faceCount,packed:[result.packed]};
     return;
   }
-  const joined=combinePrimitives(parts);
   for(const field of ['seams','sharpEdges'])joined[field]=parts.flatMap((part,i)=>
     (part[field]??[]).map(edge=>edge.map(id=>joined.bindings[i].local.get(id))));
   if(op.edge)joined.renderIds=parts[op.primitive].renderIds.map(id=>joined.bindings[op.primitive].local.get(id));

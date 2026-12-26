@@ -169,3 +169,16 @@ test('M-01 array does not block an independent UV channel on another material',a
   }
   assert.ok(checked>1);
 });
+
+test('M-01 Keel cage edits can target the second material and persist on reload',async()=>{
+  const node=0,operation={type:'subdivide',node,count:1,viewportLevels:0};
+  const {bytes}=await evaluateMesh(source,{operation});
+  const read=async b=>(await evaluateMesh(b,{displayMode:'cage',preview:true,previewEncoding:'binary32'})).visibleParts[0].packed;
+  const {positions}=await read(bytes),row=positions.length/3-1,position=Array.from(positions.slice(-3));
+  position[0]+=.0001;
+  const result=await evaluateMesh(bytes,{operation:{type:'cageMove',node,row,position}});
+  const xyz=(b,i)=>[...loadPart(unpack(b),node,i).faces.values()].flatMap(f=>f.map(c=>c.p.toArray()));
+  assert.deepEqual((await read(result.bytes)).positions.slice(-3),Float32Array.from(position));
+  assert.deepEqual(xyz(bytes,0),xyz(result.bytes,0));
+  assert.notDeepEqual(xyz(bytes,1),xyz(result.bytes,1));
+});

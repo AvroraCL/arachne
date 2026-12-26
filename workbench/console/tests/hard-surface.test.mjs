@@ -357,12 +357,16 @@ test('自定义法线、加权法线和动态拓扑长边切分可重开',async(
   assert.ok(out.faces.size>6);assert.equal(boundary([...out.faces.values()]).length,0);
 });
 
-test('多材质网格整壳细分并继承缝合边',async()=>{
+function splitCube(){
   const bytes=cube(),file=unpack(bytes),out=writer(file.doc,file.bin),m=part(bytes),faces=[...m.faces];
   file.doc.materials.push({...file.doc.materials[0],name:'侧面'});
   file.doc.meshes[0].primitives=[faces.slice(0,3),faces.slice(3)].map((rows,i)=>
     encodeMesh({...m,faces:new Map(rows),material:i,seams:[rows[0][1].slice(0,2).map(c=>c.id)]},out));
-  const input=out.finish(),operation={node:0,type:'subdivide',count:2};
+  return out.finish();
+}
+
+test('多材质网格整壳细分并继承缝合边',async()=>{
+  const input=splitCube(),operation={node:0,type:'subdivide',count:2};
   const result=await edit(input,operation);
   const full=await evaluateMesh(input,{operation,preview:true});
   const fast=await evaluateMesh(input,{operation,preview:true,previewEncoding:'indexed32'});
@@ -631,4 +635,21 @@ test('saturated UV0 permits extrusion, signals overlap and keeps the original su
   const original=mapping([...part(bytes).faces.values()][0]);
   assert.deepEqual(mapping(faces.find(f=>f.every(c=>original.some(row=>c.p.toArray().every((x,i)=>x===row[i]))))),original);
   assert.ok(faces.every(f=>f.every(c=>c.uv.toArray().every(v=>v>=0&&v<=1))));
+});
+
+test('shared material corners use one handle and remain welded even at viewport level zero',async()=>{
+  const operation={type:'subdivide',node:0,count:1,viewportLevels:0};
+  const {bytes}=await evaluateMesh(splitCube(),{operation});
+  const read=(b,displayMode)=>evaluateMesh(b,{displayMode,preview:true,previewEncoding:'binary32'});
+  const {positions}= (await read(bytes,'cage')).visibleParts[0].packed;
+  assert.equal(positions.length,8*3);
+  const moves=Array.from({length:8},(_,row)=>Array.from(positions.slice(3*row,3*row+3),v=>v*.9));
+  let edited=bytes;
+  for(const [row,position] of moves.entries())edited=(await evaluateMesh(edited,{operation:{type:'cageMove',node:0,row,position}})).bytes;
+  const low=(await read(edited,'viewport')).visibleParts.map(p=>p.mesh);
+  for(const m of low)for(const f of m.faces.values())for(const c of f)assert.deepEqual(c.p.toArray().map(Math.abs),moves[0].map(v=>Math.abs(Math.fround(v))));
+  for(const pieces of [low,[0,1].map(i=>loadPart(unpack(edited),0,i))]){
+    assert.deepEqual(pieces.map(m=>m.material),[0,1]);
+    assert.equal(boundary([...combinePrimitives(pieces).faces.values()]).length,0);
+  }
 });

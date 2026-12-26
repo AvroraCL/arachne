@@ -1400,7 +1400,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       const tail=Array.isArray(steps)?steps.at(-1):null;
       if(Array.isArray(steps))model.userData.modifierDisplay=steps.filter(s=>s&&!s.disabled&&(s.display||s.viewportLevels!=null))
         .map(({node,type,display={},count,viewportLevels})=>({node,type,display,count,viewportLevels}));
-      if(tail?.type==='subdivide'&&!tail.disabled&&tail.viewportLevels!=null&&
+      if(tail?.type==='subdivide'&&!tail.disabled&&
           !['render','edit','cage'].some(k=>tail.display?.[k]===false))model.userData.subdivisionCage=tail.node;
       if(tail?.type==='multires'&&!tail.finished)model.userData.sculptLevel={node:tail.node,count:tail.count};
       const {nodes=[],meshes=[]}=gltf.parser.json;

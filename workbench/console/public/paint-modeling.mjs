@@ -1724,7 +1724,7 @@ export function createPaintModeling(report, project = {}) {
     const node=context.model?.userData?.subdivisionCage;
     if(channel==='edit'&&node!=null&&object?.userData.modelingId===node){
       const target=meshes.filter(m=>ownerOf(m)===object);
-      if(target.length===1)project.display('cage').then(({parts})=>{
+      if(target.length)project.display('cage').then(({parts})=>{
         if(!active||version!==displayVersion||parts[0]?.node!==node)return;
         clearCage=bindCage(context,overlaysGroup,target[0],parts[0],
           ()=>!gesture&&!saving&&!pendingOperation&&object?.userData.modelingId===node&&isSelectable(object),
