@@ -1,4 +1,4 @@
-import {tangentTransform} from './mesh-corner-data.mjs';
+import {tangentTransform,shellCornerData} from './mesh-corner-data.mjs';
 import {syncLinks,planStack,moveLocal,geometryFrame,resizeArray,remapEdit} from './mesh-stack.mjs';
 import {autoQuad} from './mesh-auto-quad.mjs';
 import {cutMeshes} from './mesh-cut.mjs';
@@ -203,8 +203,10 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     if(index==null)op.fitGrid=true;
   }
   // Older copy steps retriangulated polygons. Keep their triangle IDs on replay.
-  if(index==null&&(type==='array'||type==='mirror'))op.copyTriangles=true;
+  if(index==null&&['array','mirror','solidify','curveDeform','shrinkwrap'].includes(type))op.copyTriangles=true;
   if(index==null&&type==='mirror')op.clipAttributes=true;
+  if(index==null&&type==='shrinkwrap')op.targetRelative=true;
+  if(index==null&&type==='curveDeform')op.metricBend=true;
   if(index==null&&(type==='extrude'||type==='inset'))op.wallUV=true;
   if(type==='extrude'){
     op.method=operation.method??'region';
@@ -218,6 +220,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     if(index==null){op.openStrip=true;op.loopStrip=true;op.pathStrip=true;op.junctions=true;}
   }
   if(type==='solidify'){
+    if(index==null)op.worldThickness=true;
     if(!(Number.isFinite(mm)&&mm>0))throw Error('请输入正厚度');
     op.direction=operation.direction??'in';
     if(!['in','out','both'].includes(op.direction))throw Error('厚度方向无效');
@@ -495,11 +498,11 @@ export async function evaluateMesh(bytes,request,bakedBytes,session,trace){
     const {steps,bake,frames,bakeFrames}=planStack(previous,request.stack,capacity.steps);
     let base=previous.base;
     if(bake){
-      const prefix=await replayMesh(bytes,{[stackState]:{base,steps:bake,frames:bakeFrames,bake:true}});
+      const prefix=await replayMesh(bytes,{[stackState]:{base,steps:bake,frames:bakeFrames,bake:true,bakingNode:node}});
       if(!steps.length&&!frames.length)return prefix;
       base=unpack(prefix.bytes);
     }
-    const result=await replayMesh(bytes,{[stackState]:{base,steps,frames,bake:!steps.length}});
+    const result=await replayMesh(bytes,{[stackState]:{base,steps,frames,bake:!steps.length}},null,null,null,null,trace);
     result.selection={node,primitive:0,object:true,triangles:[]};
     return result;
   }
@@ -691,6 +694,9 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
     });
     return {cells,footprints};
   }
+  // The parent transforms needed by a local bake must remain unbaked for
+  // other branches. Only borrow them while evaluating this object's prefix.
+  const borrowed=new Map(),bakingNode=request[stackState]?.bakingNode;
   function applyFrames(at){
     for(const frame of frames.filter(f=>f.at===at))for(const edit of frame.changes){
       if(edit.uv){
@@ -698,6 +704,10 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
         remapEdit(edit,mesh);
         applyUVFrame(mesh,edit.uv,edit.set,edit.from,doc.materials?.[mesh.material]);
       }else if(edit.matrix){
+        if(bakingNode!=null&&edit.node!==bakingNode&&!borrowed.has(edit.node)){
+          borrowed.set(edit.node,doc.nodes[edit.node]);
+          doc.nodes[edit.node]={...doc.nodes[edit.node]};
+        }
         const obj=doc.nodes[edit.node];
         if(!obj||edit.matrix.length!==16||!edit.matrix.every(Number.isFinite))throw Error('物体变换记录无效');
         delete obj.translation;delete obj.rotation;delete obj.scale;obj.matrix=edit.matrix;
@@ -1019,11 +1029,12 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       if(step===requestedStep)bevelMm=value;
     }else if(op.type==='solidify'){
       const inputs=Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
-      solidify(inputs,op);
+      solidify(inputs,op,world);
       for(const input of inputs)indexSelection(input);
     }else if(op.type==='subdivide'||op.type==='weightedNormals'||op.type==='setNormals'){
       const inputs=op.type==='setNormals'?[target]:Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
       if(op.type==='subdivide'){
+        trace?.subdivision?.(inputs,steps,step);
         const pack=!display&&request.preview&&(binary||request.previewEncoding==='indexed32')&&step===steps.length-1&&
           !capture&&changed.size===inputs.length&&!hidden.has(op.node)&&
           !frames.some(f=>f.at>step);
@@ -1114,7 +1125,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
           changed.set(op.node+':'+j,{node:op.node,i:j,mesh});return mesh;
         };
         const mm=op.mm/scale;
-        const record=step===requestedStep&&trace?.begin(input,i);
+        const record=step===requestedStep&&trace?.begin?.(input,i);
         const plane=op.type==='mirror'&&op.clip?clipMirror(input,'xyz'[axis],mm/1000,op.flip,op.clipAttributes,record):null;
         if(record)trace.finish(input,i);
         editMesh(input,{...op,mm,plane,traceStep:rebind.size?step:null},op.uniqueMaterial?cloneSlot:null);
@@ -1150,6 +1161,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
   }
   measure?.finish();
   applyFrames(steps.length);
+  for(const [id,original] of borrowed)doc.nodes[id]=original;
   const faceCount=sharedFaces??[...changed.values()].filter(p=>p.node===selection?.node).reduce((n,p)=>n+(p.cachedPart?.faces??p.mesh.faces.size),0);
   const completeNodes=new Map();
   for(const {node} of changed.values())completeNodes.set(node,(completeNodes.get(node)??0)+1);
@@ -1194,43 +1206,61 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
   return {bytes:bytesOut,faceCount,mergedCount,steps,selection,visibleParts,transfer,copies,materialCopies,isolatedUV,temporaryUV,bindingFrames,materialFragments};
 }
 
-function solidify(inputs,op){
+function solidify(inputs,op,world){
+  // Older stacks offset in local space. Use only the linear basis so a distant
+  // parent cannot round off small details, and weld using the original rows.
+  const metric=op.worldThickness?new Matrix3().setFromMatrix4(world):null;
   const entries=[],points=[],lookup=new Map();
   const faces=[];
   for(const mesh of inputs){
+    const attrs=op.copyTriangles?shellCornerData(mesh.channelNames):null;
     for(const [id,face] of mesh.faces){
-      entries.push({mesh,id,face});
+      entries.push({mesh,id,face,attrs});
       faces.push(face.map(c=>{
         const key=c.p.toArray().join(',');
-        if(!lookup.has(key))lookup.set(key,points.push(c.p.toArray())-1);
+        if(!lookup.has(key))lookup.set(key,points.push((metric?c.p.clone().applyMatrix3(metric):c.p).toArray())-1);
         return lookup.get(key);
       }));
     }
   }
   if(entries.length*2>capacity.faces)throw Error('实体化超出网格编辑预算');
-  const job=spawnSync(paintToolsExecutable(),['mesh-solidify'],{input:JSON.stringify({points,faces,distance:op.mm/1000}),
+  const job=spawnSync(paintToolsExecutable(),['mesh-solidify'],{input:JSON.stringify({points,faces,distance:op.mm/1000,legacy:!metric}),
     encoding:'utf8',maxBuffer:128*1024*1024,windowsHide:true});
   if(job.error)throw job.error;
   if(job.status!==0)throw Error(job.stderr.trim()||'实体化失败');
   const [offsets,rims]=JSON.parse(job.stdout);
+  if(metric){
+    // A reflection flips the winding-derived normals, not the intended side.
+    const sign=metric.determinant()<0?-1:1,offset=new Vector3();
+    metric.invert().multiplyScalar(sign);
+    for(const row of offsets)offset.fromArray(row).applyMatrix3(metric).toArray(row);
+  }
   if(2*entries.length+(op.rim?rims.length:0)>capacity.faces)throw Error('封边超出网格编辑预算');
   const sides=new Map(),factor={in:0,both:.5,out:1}[op.direction];
-  entries.forEach(({mesh,id,face},f)=>{
+  entries.forEach(({mesh,id,face,attrs},f)=>{
     if(!sides.has(mesh))sides.set(mesh,new Map());
     const ids=sides.get(mesh);
     const layer=inner=>face.map((c,i)=>{
       if(!ids.has(c.id))ids.set(c.id,mesh.nextVertex++);
       return {...c,id:inner?ids.get(c.id):c.id,n:inner?c.n?.clone().negate():c.n,
+        extra:inner&&attrs?attrs.inside(c.extra):c.extra,
         p:c.p.clone().addScaledVector(new Vector3(...offsets[faces[f][i]]),factor-inner)};
     });
     const outer=layer(0),inside=layer(1);
     entries[f].inside=inside;entries[f].outer=outer;
-    mesh.faces.set(id,outer);mesh.faces.set(mesh.nextFace++,[...inside].reverse());
+    const back=[...inside].reverse();
+    if(op.copyTriangles&&face.length>3){
+      outer.sourceTriangles=face.sourceTriangles??triangles(face);
+      back.sourceTriangles=outer.sourceTriangles.map(t=>t.map(k=>face.length-1-k).reverse());
+    }
+    mesh.faces.set(id,outer);mesh.faces.set(mesh.nextFace++,back);
   });
   for(const [mesh,ids] of sides)markerCopies(mesh)(ids);
   if(op.rim)for(const [f,i] of rims){
-    const {mesh,inside,outer}=entries[f],j=(i+1)%outer.length;
-    mesh.faces.set(mesh.nextFace++,[outer[j],outer[i],inside[i],inside[j]].map((c,k)=>
-      ({...c,n:null,uv:c.uv.clone().set(+(k===0||k===3),+(k>1))})));
+    const {mesh,inside,outer,attrs}=entries[f],j=(i+1)%outer.length;
+    const rim=[outer[j],outer[i],inside[i],inside[j]].map((c,k)=>
+      ({...c,n:null,uv:c.uv.clone().set(+(k===0||k===3),+(k>1))}));
+    attrs?.rim(rim);
+    mesh.faces.set(mesh.nextFace++,rim);
   }
 }

@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {nearbyRotation} from './animation-edit.mjs';
+import {boneBasis} from './animation-bone-basis.mjs';
 import {animationFrames} from './paint-delivery-options.mjs';
 import {moveJoint} from './character-rig.mjs';
 import {drawPose,rigOffsets} from './animation-view.mjs';
@@ -41,12 +42,7 @@ export function poseBasis(bone,pose){
   const parent=new T.Matrix4().makeRotationX(-Math.PI/2);
   if(m)parent.multiply(new T.Matrix4().set(...m.flat(),0,0,0,1));
   const center=new T.Vector3(...bone.head).applyMatrix4(parent);
-  if(bone.local){
-    const y=new T.Vector3(...bone.tail).sub(new T.Vector3(...bone.head)).normalize();
-    const x=y.clone().cross(Math.abs(y.z)>.999?new T.Vector3(0,1,0):new T.Vector3(0,0,1)).normalize();
-    x.applyAxisAngle(y,(bone.roll||0)*Math.PI/180);
-    parent.multiply(new T.Matrix4().makeBasis(x,y,x.clone().cross(y)));
-  }
+  if(bone.local)parent.multiply(boneBasis(bone));
   return {center,base:new T.Quaternion().setFromRotationMatrix(parent)};
 }
 

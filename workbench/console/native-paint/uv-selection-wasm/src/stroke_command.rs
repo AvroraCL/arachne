@@ -3,6 +3,27 @@
 use super::MIN_EXTENT;
 use std::slice::from_raw_parts;
 
+const MIN_IMAGE_RADIUS: f64 = 0.5 / 8192.0;
+const MAX_IMAGE_RADIUS: f64 = 0.5;
+
+/// The drawing toolbar uses half-pixel steps in output pixels. Stored brush
+/// radii are normalized to the editing grid, which need not match the output.
+#[no_mangle]
+pub extern "C" fn drawing_brush_limits(out: &mut [f64; 2], grid_scale: f64) {
+    let scale = grid_scale / super::document_dimensions::GRID;
+    let mut min = (MIN_IMAGE_RADIUS * 2.0 / scale).ceil().max(1.0) * 0.5;
+    let mut max = (MAX_IMAGE_RADIUS * 2.0 / scale).floor().min(4096.0) * 0.5;
+    // Verify the actual forward conversion. At odd image widths the inverse
+    // can land exactly on a half step that rounds out of range when saved.
+    if min * scale < MIN_IMAGE_RADIUS {
+        min += 0.5;
+    }
+    if max * scale > MAX_IMAGE_RADIUS {
+        max -= 0.5;
+    }
+    *out = [min, max.max(min)];
+}
+
 fn unit(value: f64) -> bool {
     (0.0..=1.0).contains(&value)
 }
@@ -49,7 +70,7 @@ pub extern "C" fn valid_brush_settings(
     stamps: usize,
     breaks: usize,
 ) -> bool {
-    let radius_range = if uv && image { 0.5 / 8192.0..=0.5 } else if uv { MIN_EXTENT..=0.125 } else { 0.01..=2.0 };
+    let radius_range = if uv && image { MIN_IMAGE_RADIUS..=MAX_IMAGE_RADIUS } else if uv { MIN_EXTENT..=0.125 } else { 0.01..=2.0 };
     radius_range.contains(&radius)
         && unit(hardness)
         && unit(opacity)

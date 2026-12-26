@@ -611,9 +611,10 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds,
       continue;
     }
     if(op==='duplicate'){
-      const {index,copies,name}=planMaterialLayers('materialCopy',p.layers,{targetId:id});
-      const layers=applyMaterialLayers({duplicate:{name,copies:copies.map(({source,parent,anchors})=>({
-        layer:p.layers[source],id:crypto.randomUUID(),parent,anchors
+      if(o.ids!==undefined&&(!Array.isArray(o.ids)||id!==undefined||Object.hasOwn(o,'copyProjector')))throw Error('图层选择无效');
+      const {copies,name}=planMaterialLayers('materialCopy',p.layers,{targetId:id,ids:o.ids});
+      const layers=applyMaterialLayers({duplicate:{name,copies:copies.map(({source,parent,anchors,name})=>({
+        layer:p.layers[source],id:crypto.randomUUID(),parent,anchors,name
       }))}});
       editLayoutBindings(next,records=>{
         for(const [i,copy] of copies.entries()){
@@ -621,7 +622,14 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds,
           if(original)records.push({...original,id:layers[i].id});
         }
       });
-      p.layers.splice(index,0,...layers);
+      // Keep each tree directly above its source, as with an individual copy.
+      // Insert from the top so earlier source indices remain valid.
+      for(let end=copies.length;end>0;){
+        let root=end-1;
+        while(copies[root].parent!==null)root--;
+        p.layers.splice(copies[root].source+1,0,...layers.slice(root,end));
+        end=root;
+      }
       if(Object.hasOwn(o,'copyProjector')){
         const copy=layers[0];
         if(layers.length!==1||copy.kind!=='decal'||!copy.projector||copy.instanceId||!o.copyProjector)
@@ -2337,13 +2345,14 @@ async function runPaintToolJson(args,fallback,{input,signal,maxBuffer=256*1024}=
 }
 // Use the same streaming hash and dimension checks as the material library.
 // Stage outside the transaction. Publication still checks both revisions.
-export async function prepareLinkedMaterialFiles(source,stage,assets,fonts){
-  if(!assets.length&&!fonts.length)return;
+export async function prepareLinkedMaterialFiles(source,stage,assets,fonts,reuse){
+  if(!assets.length&&!fonts.length)return new Set();
   const destination=path.join(stage,'prepared');
   await fsp.mkdir(destination);
   await runPaintToolJson(['personal-library-files'],'无法准备引用材质的贴图或字体',{
-    input:{source:path.join(projectDir(source.id),'assets'),destination,assets,fonts}
+    input:{source:path.join(projectDir(source.id),'assets'),destination,assets,fonts,reuse}
   });
+  return new Set(await fsp.readdir(destination));
 }
 export async function inspectPaint(archive){
   return JSON.parse(await runPaintToolJson(['inspect-archive',archive],'工程清单无效',{maxBuffer:4*1024**2}));

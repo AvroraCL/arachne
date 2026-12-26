@@ -710,11 +710,22 @@ fn raster_reply<'a>(
     let mut pixels = vec![0; size * size];
     match source {
         RasterSource::Wand | RasterSource::ColorRange => {
-            let [x, y] = request.options
+            let point = request.options
                 .point
                 .filter(|p| p.iter().copied().all(normalized))
-                .ok_or(INVALID)?
-                .map(|v| ((v * size as f64) as usize).min(size - 1));
+                .ok_or(INVALID)?;
+            let mut seed = point.map(|v| ((v * size as f64) as usize).min(size - 1));
+            // Odd high-resolution documents can end between sample centers.
+            // Only snap picks that are still inside the continuous frame.
+            let [x, y, width, height] = request.frame;
+            let [px, py] = point.map(|v| v * DOCUMENT_SIZE as f64);
+            let [left, top, right, bottom] = frame;
+            if (x..=x + width).contains(&px) && (y..=y + height).contains(&py)
+                && left < right && top < bottom
+            {
+                seed[0] = seed[0].clamp(left, right - 1);
+                seed[1] = seed[1].clamp(top, bottom - 1);
+            }
             let tolerance = request.options.tolerance.ok_or(INVALID)?;
             let mode = if matches!(source, RasterSource::ColorRange) {
                 2
@@ -724,7 +735,7 @@ fn raster_reply<'a>(
             selection::sample_colors(
                 row,
                 [size, size],
-                [x, y],
+                seed,
                 frame,
                 tolerance,
                 mode,
@@ -1360,6 +1371,26 @@ pub(crate) fn render_selection_preview(request: PreviewRequest, mut output: impl
 mod refinement_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn color_picks_inside_fractional_edges_use_the_last_visible_sample() {
+        let mut rows = [[[0; 4]; 8]; 8];
+        for row in &mut rows[2..5] {
+            row[2..5].fill([240, 100, 20, 255]);
+        }
+        // The visible frame spans [1.75, 5.5] in the 8x8 sampling grid.
+        for source in ["wand", "colorRange"] {
+            for (pos, count) in [(1.8, 9), (5.25, 9), (5.5, 9), (5.75, 0)] {
+                let request = serde_json::from_value(json!({
+                    "frame":[896,896,1920,1920],"assets":{},
+                    "source":source,"operation":"replace","point":[pos/8.0,pos/8.0],
+                    "tolerance":0,"contiguous":true
+                })).unwrap();
+                let mask = raster_reply(request, 8, |y| &rows[y]).unwrap();
+                assert_eq!(mask.pixels.iter().filter(|&&v| v == 255).count(), count, "{source} at {pos}");
+            }
+        }
+    }
 
     #[test]
     fn mask_and_coverage_previews_fit_large_documents_to_the_preview_limit() {

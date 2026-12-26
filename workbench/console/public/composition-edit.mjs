@@ -71,8 +71,10 @@ export function splitItem(project,item,local){
   const right=structuredClone(item);
   if(shot){
     // The incoming transition belongs to the original boundary.
-    if(item.scene){delete right.transition;delete right.transitionFrames;}
-    else right.transition='cut';
+    if(item.scene){
+      right.splitGroup=item.splitGroup??=crypto.randomUUID();
+      delete right.transition;delete right.transitionFrames;
+    }else right.transition='cut';
   }
   slice(right,local,length);slice(item,0,local);
   list.splice(list.indexOf(item)+1,0,right);

@@ -4,7 +4,7 @@ import {installMoveOptions,pivotGrid,warpActions} from './image-move-options.mjs
 import {recordedGesture,traceTransform} from './ui-gesture.mjs';
 import {canvasCoordinates,canvasPoint} from './image-canvas-coordinates.mjs';
 import {boundsCenter,imageLayoutTargets,layoutKinds,maskLayoutBounds,maskLayoutTransform,placedImageBounds,rootLayoutBounds,unionImageBounds} from './image-layout.mjs';
-import {imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,layoutAxes,layoutScale,mapLayoutPoints} from './uv-selection-geometry.mjs';
+import {imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,layoutAxes,layoutScale,mapLayoutPoints,selectionPixelAxes} from './uv-selection-geometry.mjs';
 import {documentClip,documentFrame,editingSide} from './image-document-size.mjs';
 import {hasImageStyle} from './image-text-style.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
@@ -17,6 +17,7 @@ const svg=(tag,cls)=>{const node=document.createElementNS(svgNS,tag);if(cls)node
 const button=(label,action)=>{const node=element('button');node.type='button';node.textContent=label;node.onclick=action;return node;};
 const guidesFrom=value=>Object.fromEntries(['x','y'].map(axis=>[axis,Array.isArray(value?.[axis])
   ?value[axis].filter(n=>Number.isFinite(n)&&n>=0&&n<=1):[]]));
+const pixelAxes=({image})=>selectionPixelAxes({canvasRect:documentClip(image),canvasSize:[image.width,image.height]});
 
 export function createImageMoveTool({stage,canvas,parameters,signal,settings={},context,select,preview,continueSelection,commit,commitCopies,onError,onChange,selection,onTransformState,warp}){
   const options=element('div','editor-toolbar document-move-options');
@@ -77,7 +78,10 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
         next.scale=layoutScale(...pair);
       }
       else if(key==='angle')next.angle=n;
-      else next.offset[key==='x'?0:1]=n/4096;
+      else{
+        const i=key==='x'?0:1;
+        next.offset[i]=n/pixelAxes(draft.state)[i];
+      }
       update(next);syncFields(true);
     };
     values[key]=input;field.append(input);transformOptions.append(field);
@@ -236,7 +240,8 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     if(!draft)return;
     const {offset,scale,angle}=draft.transform;
     const [sx,sy]=layoutAxes(scale);
-    for(const [key,value] of Object.entries({x:offset[0]*4096,y:offset[1]*4096,width:sx*100,height:sy*100,angle})){
+    const [px,py]=pixelAxes(draft.state);
+    for(const [key,value] of Object.entries({x:offset[0]*px,y:offset[1]*py,width:sx*100,height:sy*100,angle})){
       const field=values[key],number=Number(value.toFixed(2));
       if((force||document.activeElement!==field)&&field.valueAsNumber!==number)field.value=number;
     }
@@ -288,8 +293,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     return view.toLocal(stage.getBoundingClientRect());
   }
   function spacingGuides(axis,edges,mid,svgPoint){
-    const image=draft.state.image,frame=documentFrame(image);
-    const scale=(axis?image.height:image.width)*editingSide/frame[axis+2];
+    const scale=pixelAxes(draft.state)[axis];
     const px=Number(((edges[1]-edges[0])*scale).toFixed(2))+' px';
     const point=v=>svgPoint(axis?[mid,v]:[v,mid]);
     const group=svg('g','document-equal-spacing');
@@ -773,7 +777,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
            state.origin.documentId!==first.origin.documentId)break;
         plan(state);
         const copy=copyTarget(state,selection.clip());
-        const offset=imageLayoutNudge(...step.arrow,step.shift);
+        const offset=imageLayoutNudge(...step.arrow,step.shift,pixelAxes(state));
         const tr={...identity(),offset,layerIds:state.ids};
         const op=command(state,[tr],copy);
         if(!await commit(op,state.origin))break;
@@ -795,11 +799,11 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
       if(!draft)queueCopy(arrow,event.shiftKey);
       return true;
     }
-    const delta=imageLayoutNudge(...arrow,event.shiftKey);
+    const state=draft?.state??context();
+    if(!draft&&(!state.enabled||!state.ids.length))return false;
+    const delta=imageLayoutNudge(...arrow,event.shiftKey,pixelAxes(state));
     if(draft)update(translate(draft.transform,[0,0],delta,false,false));
     else{
-      const state=context();
-      if(!state.enabled||!state.ids.length)return false;
       try{plan(state);void commit(command(state,[{...identity(),offset:delta,layerIds:state.ids}]),state.origin).catch(onError);}
       catch(error){onError(error);}
     }

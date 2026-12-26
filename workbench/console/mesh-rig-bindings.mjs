@@ -1,3 +1,4 @@
+import {refineRigRows} from './mesh-rig-subdivision.mjs';
 import {Matrix4} from 'three';
 import {isDeepStrictEqual} from 'node:util';
 import {accessorRange,unpack,triangles} from './mesh-glb.mjs';
@@ -26,12 +27,12 @@ function layout(file,node,step,first=0,limit){
     // Rebuilding interleaved polygon groups can reorder the source triangles.
     const groups=p.extras?.arachneFaceGroups;
     if(groups?.some((g,i)=>i&&g<groups[i-1]))mismatch();
-    return {start,count,ids,length,groups};
+    return {start,count,ids,length,groups,weld:doc.accessors[p.attributes.POSITION].extras?.arachneVertexGroups};
   });
   function stream(slot,copy){
     const part=streams[!split||!copy?slot:slots+slot*(copies-1)+copy-1];
     const offset=split?0:part.length*copy;
-    return {start:part.start,count:part.count,length:part.length,groups:part.groups,row(i){
+    return {start:part.start,count:part.count,length:part.length,groups:part.groups,weld:part.weld,row(i){
       const id=part.ids?part.ids[offset+i]:offset+i;
       if(!Number.isInteger(id)||id<0||id>=part.count)mismatch();
       return part.start+id;
@@ -96,7 +97,10 @@ export function traceClipping(bytes,node,owners){
   }};
 }
 
-export function rigBindings(before,after,request,steps,owners,frames,trace,materialFragments){
+export const triangleRigSteps=new Set(['weightedNormals','setNormals','markSeam','clearSeam','vertexPatch',
+  'triangulateFaces','flipNormals','normalsOutside','normalsInside','curveDeform','shrinkwrap']);
+
+export function rigBindings(before,after,request,steps,owners,frames,trace,materialFragments,cages){
   const readInput=()=>({...unpack(before),materialFragments});
   if(['uvAtlas','uvCopy','uvEdit','uvRelax'].includes(request.operation?.type)){
     const input=readInput(),output=unpack(after),plans=[];
@@ -112,10 +116,20 @@ export function rigBindings(before,after,request,steps,owners,frames,trace,mater
         if(slots.every((p,i)=>doc.accessors[p.attributes.POSITION].count===
           output.doc.accessors[target[i].attributes.POSITION].count))continue;
       }
-      const plan=uvPlan(input,output,node,name);
+      const plan=trianglePlan(input,output,node,name,null,!doc.asset.extras?.arachneHardSurface);
       if(plan)plans.push(plan);
     }
     return plans;
+  }
+  const stack=request.stack;
+  const index=stack?.action==='duplicate'?stack.index+1:request.index??steps.length-1;
+  const step=steps[index],edit=stack?step:request.operation;
+  if(triangleRigSteps.has(edit?.type)){
+    const input=readInput(),name=input.doc.nodes[edit.node].name;
+    if(!owners.includes(name))return;
+    const plan=trianglePlan(input,unpack(after),edit.node,name,frames?.reversed);
+    if(plan)return [plan];
+    return;
   }
   if(frames&&request.index==null&&!request.stack){
     const input=readInput(),output=unpack(after),plans=[];
@@ -168,14 +182,11 @@ export function rigBindings(before,after,request,steps,owners,frames,trace,mater
     if(plans.length)return plans;
     return;
   }
-  const stack=request.stack;
-  const index=stack?.action==='duplicate'?stack.index+1:request.index??steps.length-1;
-  const step=steps[index];
   if(!stack&&request.move){
     if(owners.includes(unpack(before).doc.nodes[request.operation.node].name))mismatch();
     return;
   }
-  if(!['array','mirror'].includes(step?.type))return;
+  if(!['array','mirror','solidify','subdivide'].includes(step?.type))return;
   const input=readInput(),output=unpack(after),plans=[];
   for(const [i,current] of steps.entries()){
     if(i!==index&&!(request.index!=null&&step.link&&current.link===step.link))continue;
@@ -188,19 +199,27 @@ export function rigBindings(before,after,request,steps,owners,frames,trace,mater
          !!old.uniqueMaterial===!!current.uniqueMaterial)continue;
       mismatch();
     }
-    if(old&&(step.type==='array'||old.axis===current.axis)&&old.count===current.count&&!!old.uniqueMaterial===!!current.uniqueMaterial&&
+    if(step.type==='subdivide'&&old&&levels(old)===levels(current))continue;
+    if(step.type==='solidify'&&old&&shellState(old)===shellState(current))continue;
+    if(old&&step.type!=='solidify'&&(step.type==='array'||old.axis===current.axis)&&old.count===current.count&&!!old.uniqueMaterial===!!current.uniqueMaterial&&
        !!old.disabled===!!current.disabled&&(old.display?.render===false)===(current.display?.render===false))continue;
     if(steps.slice(i+1).some(s=>s.node===current.node||s.nodes?.includes(current.node)||
        s.targets?.some(t=>t.node===current.node)))mismatch();
-    plans.push(copyPlan(input,output,current,old,name,trace));
+    if(step.type==='subdivide'){
+      const plan=subdivisionPlan(input,output,current,old,name,cages?.get(current.node));
+      if(plan)plans.push(plan);
+      continue;
+    }
+    plans.push(step.type==='solidify'?shellPlan(input,output,current,old,name):
+      copyPlan(input,output,current,old,name,trace));
   }
   if(plans.length)return plans;
 }
 
-// UV writes keep triangle order. A direct write appends only split seam
-// vertices, while replaying a stack can expand all indexed face corners.
-// Either moves the binding offsets of every following material slot.
-function uvPlan(input,output,node,name){
+// UV, seam and normal edits can expand indexed corners without changing the
+// number of triangles. Reversing a face also reverses each of its triangles.
+// Any slot that gains split rows shifts every following material binding.
+function trianglePlan(input,output,node,name,reversed,directUV=false){
   const a=layout(input,node),b=layout(output,node);
   if(a.slots!==b.slots)mismatch();
   const source=new Uint32Array(b.size);
@@ -209,14 +228,16 @@ function uvPlan(input,output,node,name){
     const src=a.stream(i,0),dst=b.stream(i,0);
     if(src.length!==dst.length)mismatch();
     let same=true;
+    const flip=reversed?.get(i);
+    if(flip&&flip.length*3!==src.length)mismatch();
     for(let k=0;k<src.length;k++){
-      const from=src.row(k),to=dst.row(k);
+      const from=src.row(flip?.[Math.floor(k/3)]?k+2-2*(k%3):k),to=dst.row(k);
       if(from-src.start!==to-dst.start)same=false;
       if(source[to]&&source[to]!==from+1)mismatch();
       source[to]=from+1;
     }
     // A direct write or an untouched slot retains unused accessor rows.
-    if(same||!input.doc.asset.extras?.arachneHardSurface){
+    if(same||directUV){
       for(let j=0;j<src.count&&j<dst.count;j++)source[dst.start+j]||=src.start+j+1;
     }
     if(!same||src.count!==dst.count)changed=true;
@@ -264,6 +285,138 @@ function partitionPlan(input,output,{type,node,groups,copies},name){
   const plans=[{source,count:from.size,name,removed:from.aliases(source)}];
   if(!duplicate)plans.push({split:members});
   return plans;
+}
+
+const levels=step=>!step||step.disabled||step.display?.render===false?0:step.count;
+
+// Capture the actual face order at the first subdivision. Reopening the
+// serialized triangles could rotate a polygon or merge its split corners.
+export function traceSubdivision(bytes,request,owners){
+  const cages=new Map();
+  let file;
+  return {cages,subdivision(inputs,steps,index){
+    const target=request.stack?.action==='duplicate'?request.stack.index+1:request.index??steps.length-1;
+    const op=steps[index],node=op.node;
+    if(index!==target&&!(request.index!=null&&op.link&&op.link===steps[target]?.link))return;
+    file??=unpack(bytes);
+    if(!owners.includes(file.doc.nodes[node]?.name))return;
+    if(request.index!=null&&levels(file.doc.asset.extras?.arachneHardSurface?.steps[index]))return;
+    const a=layout(file,node);
+    if(inputs.length!==a.slots)mismatch();
+    const sizes=[],counts=[];
+    let total=0;
+    for(const mesh of inputs){
+      const first=total;
+      for(const face of mesh.faces.values()){sizes.push(face.length);total+=face.length;}
+      counts.push(total-first);
+    }
+    const source=new Uint32Array(total);
+    let base=0;
+    for(const [i,mesh] of inputs.entries()){
+      const stream=a.stream(i,0);
+      let k=0;
+      for(const face of mesh.faces.values()){
+        for(const tri of triangles(face))for(const corner of tri){
+          const row=stream.row(k++)+1,to=base+corner;
+          if(source[to]&&source[to]!==row)mismatch();
+          source[to]=row;
+        }
+        base+=face.length;
+      }
+      if(k!==stream.length)mismatch();
+    }
+    if(source.includes(0))mismatch();
+    cages.set(node,{source,counts,sizes:Uint32Array.from(sizes)});
+  }};
+}
+
+function subdivisionPlan(input,output,step,old,name,cage){
+  const before=levels(old),after=levels(step),change=after-before;
+  if(!change)return trianglePlan(input,output,step.node,name);
+  const a=layout(input,step.node),b=layout(output,step.node);
+  if(a.slots!==b.slots||!before&&!cage)mismatch();
+  const [lower,higher]=change>0?[a,b]:[b,a];
+  const factor=4**Math.abs(change),sizes=[];
+  for(let i=0;i<a.slots;i++){
+    const low=lower.stream(i,0),high=higher.stream(i,0);
+    const corners=cage?.counts[i]??low.count;
+    if(corners*factor!==high.count||high.length*2!==high.count*3)mismatch();
+    if(after===0){
+      // A disabled modifier still writes a contiguous loop per input face.
+      if(!low.groups)mismatch();
+      for(let j=0;j<low.groups.length;j++){
+        if(j&&low.groups[j]===low.groups[j-1])sizes[sizes.length-1]++;
+        else sizes.push(3);
+      }
+    }
+  }
+  const source=cage?.source,count=source?.length??lower.size;
+  const widths=cage?.sizes??(after===0?Uint32Array.from(sizes):null);
+  if(widths?widths.reduce((s,n)=>s+n,0)!==count:count%4)mismatch();
+  return {name,subdivision:change,count,widths,
+    cage:source&&{name,count:a.size,source,removed:a.aliases(source)}};
+}
+
+const shellState=step=>!step||step.disabled||step.display?.render===false?0:step.rim?2:1;
+
+// Solidify emits the original corners, a reversed copy, then one quad per
+// boundary edge. Match both endpoints of the directed edge, never a position
+// or a single welded ID: a UV seam can carry independent skin and shape data.
+function shellPlan(input,output,step,old,name){
+  const before=shellState(old),after=shellState(step);
+  if(!before&&!after)return copyPlan(input,output,step,old,name);
+  const a=layout(input,step.node),b=layout(output,step.node);
+  if(a.slots!==b.slots)mismatch();
+  const adding=after>before,both=before&&after;
+  const source=new Uint32Array(b.size),removed=adding?undefined:new Uint32Array(a.size);
+  function bind(rows,to,from){
+    if(!from||rows[to]&&rows[to]!==from)mismatch();
+    rows[to]=from;
+  }
+  function alias(copy,original){
+    if(adding)bind(source,copy,source[original]);
+    else bind(removed,copy,original+1);
+  }
+  for(let i=0;i<a.slots;i++){
+    const src=a.stream(i,0),dst=b.stream(i,0);
+    const [shell,base]=adding?[dst,src]:[src,dst];
+    const n=base.length/(both?2:1),rims=(shell.length-2*n)/6;
+    if(n%3||!Number.isInteger(rims)||rims<0)mismatch();
+    // A legacy polygon could have been retriangulated before writing either wall.
+    if(!both&&!(adding?step:old).copyTriangles&&shell.groups?.some((g,k)=>k<n/3&&g===shell.groups[k-1]))mismatch();
+    for(let k=0;k<base.length;k++)bind(source,dst.row(k),src.row(k)+1);
+    const width=(shell.count-4*rims)/2;
+    if(!shell.groups||!Number.isInteger(width)||width<3||rims&&!shell.weld)mismatch();
+    const group=row=>shell.weld[row-shell.start];
+    const key=Number.isSafeInteger(shell.count**2)?(x,y)=>group(x)*shell.count+group(y):
+      (x,y)=>group(x)+','+group(y);
+    const edges=new Map();
+    for(let j=shell.start+2*width;j<shell.start+shell.count;j+=4)edges.set(key(j+1,j),j);
+    if(edges.size!==rims)mismatch();
+    // Each encoded polygon occupies one contiguous run of (triangles + 2)
+    // corners. Ignore triangulation diagonals when matching a boundary edge.
+    let start=shell.start;
+    for(let t=0;t<n/3;){
+      let end=t+1;
+      while(end<n/3&&shell.groups[end]===shell.groups[t])end++;
+      const last=start+end-t+1;
+      const inside=x=>width+last-(x-start);
+      for(let x=start;x<=last;x++){
+        if(!both)alias(inside(x),x);
+        if(!edges.size)continue;
+        const y=x===last?start:x+1,j=edges.get(key(x,y));
+        if(j==null)continue;
+        if(group(j+2)!==group(inside(x))||group(j+3)!==group(inside(y)))mismatch();
+        alias(j,y);alias(j+1,x);
+        alias(j+2,both?inside(x):x);alias(j+3,both?inside(y):y);
+        edges.delete(key(x,y));
+      }
+      start=last+1;t=end;
+    }
+    if(start!==shell.start+width||edges.size)mismatch();
+  }
+  if(source.includes(0))mismatch();
+  return {name,count:a.size,source,removed:removed??a.aliases(source)};
 }
 
 function copyPlan(input,output,step,old,name,trace,target){
@@ -317,6 +470,10 @@ function copyPlan(input,output,step,old,name,trace,target){
 }
 
 export function applyRigBindings(clip,plan){
+  if(plan.subdivision){
+    if(plan.cage)applyRigBindings(clip,plan.cage);
+    return refineRigRows(clip,plan,checkRows,conflict);
+  }
   if(plan.join)return joinBindings(clip,plan.join);
   if(plan.split)return splitBindings(clip,plan.split,plan.duplicate);
   const {name,source,count,cuts,removed,matrix,copyRows,axis,oldAxis}=plan;

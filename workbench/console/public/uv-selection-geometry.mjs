@@ -347,6 +347,12 @@ export function imageCanvasVisiblePixels(axes,center,{left,top,right,bottom}){
 
 export const imageCanvasDirection=(angle,cos,sin,sign)=>kernel.image_canvas_direction(angle,cos,sin,sign);
 
+export function imageBrushOutline(aspect,roundness,angle){
+  const data=coordinates(3);
+  kernel.image_brush_outline(coordinatePointer,aspect,roundness,angle);
+  return [data[0],data[1],data[2]];
+}
+
 export function imageCanvasMatrix(points,size){
   const data=coordinates(6);
   writePairs(data,0,points);
@@ -1225,10 +1231,20 @@ export function dragSelectionDraft(draft,kind,start,end,constrained=false){
   return {offset:[data[4],data[5]],scale:[data[6],data[7]],angle:data[8]};
 }
 
+// UI distances are measured in document pixels. Selection coordinates stay
+// normalized to the complete editing grid, including margins around a crop.
+export function selectionPixelAxes({canvasRect,canvasSize}){
+  return canvasSize&&canvasRect?canvasSize.map((size,i)=>size/(canvasRect[i+2]-canvasRect[i])):[4096,4096];
+}
+
 export function selectionDraftControls(draft){
   const data=coordinates(selectionDraftSize+15),image=writeSelectionDraft(data,draft);
   kernel.selection_draft_controls(coordinatePointer,coordinatePointer+selectionDraftSize*8,image);
-  return Array.from({length:5},(_,i)=>Array.from(data.subarray(selectionDraftSize+i*3,selectionDraftSize+(i+1)*3)));
+  const axes=selectionPixelAxes(draft.owner);
+  return Array.from({length:5},(_,i)=>{
+    const values=Array.from(data.subarray(selectionDraftSize+i*3,selectionDraftSize+(i+1)*3));
+    return i<2?values.map(n=>n*axes[i]/4096):values;
+  });
 }
 
 export function selectionDraftPoint(draft,[x,y]){
@@ -1643,9 +1659,10 @@ export function imageLayoutGesture(base,kind,start,pointer,shift,snap){
     snapped:[data[16],data[17]].map(value=>Number.isNaN(value)?null:value)};
 }
 
-export function imageLayoutNudge(axis,sign,shift){
+export function imageLayoutNudge(axis,sign,shift,pixelAxes){
   const data=coordinates(2);
   kernel.image_layout_nudge(coordinatePointer,axis,sign,shift);
+  if(pixelAxes)data[axis]*=4096/pixelAxes[axis];
   return [data[0],data[1]];
 }
 
@@ -1886,6 +1903,12 @@ export function validWorldHitGeometry(hit){
 
 export function validBrushTipGeometry({angle,roundness,scatter,grain,seed}){
   return Boolean(kernel.valid_brush_tip(...[angle,roundness,scatter,grain,seed].map(numericInput)));
+}
+
+export function drawingBrushLimits(gridScale){
+  const data=coordinates(2);
+  kernel.drawing_brush_limits(coordinatePointer,gridScale);
+  return [data[0],data[1]];
 }
 
 function validBrushSamples(stamps,breaks,uv){
@@ -2787,17 +2810,23 @@ export function uvBounds(points){
   return [data[0],data[1],data[2],data[3]];
 }
 
-export function selectionDragDelta(rect,dx,dy,snapPixels){
-  const data=coordinates(4);
+export function selectionDragDelta(rect,dx,dy,snapPixels,frame){
+  const data=coordinates(frame?8:4);
   data.set(rect);
-  kernel.selection_drag_delta(coordinatePointer,dx,dy,snapPixels);
+  if(frame){
+    data.set(frame,4);
+    kernel.selection_frame_drag(coordinatePointer,dx,dy,snapPixels,coordinatePointer+32);
+  }else kernel.selection_drag_delta(coordinatePointer,dx,dy,snapPixels);
   return [data[0],data[1]];
 }
 
-export function marqueeGeometry(start,cursor,offset,centered,square){
-  const data=coordinates(6);
+export function marqueeGeometry(start,cursor,offset,centered,square,frame,aspect=1){
+  const data=coordinates(frame?10:6);
   data.set(start);data.set(offset,2);
-  kernel.selection_marquee(coordinatePointer,cursor[0],cursor[1],centered,square);
+  if(frame){
+    data.set(frame,6);
+    kernel.selection_frame_marquee(coordinatePointer,cursor[0],cursor[1],centered,square,coordinatePointer+48,aspect);
+  }else kernel.selection_marquee(coordinatePointer,cursor[0],cursor[1],centered,square);
   return {end:[data[0],data[1]],rect:[data[2],data[3],data[4],data[5]]};
 }
 
@@ -2839,8 +2868,8 @@ export function offsetUVSelection(selection,[dx,dy]){
     ...(polygon?{polygon:unpack(polygon)}:{}),...(feather?{feather}:{})};
 }
 
-export function transformUVSelection(shape,transform){
-  return editSelection({operation:'transform',shape,transform});
+export function transformUVSelection(shape,transform,frame){
+  return editSelection({operation:'transform',shape,transform,frame});
 }
 
 export function nextAvcLevel(width,height,fps,after){

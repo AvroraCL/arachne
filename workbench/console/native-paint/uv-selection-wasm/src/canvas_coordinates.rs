@@ -100,6 +100,27 @@ pub extern "C" fn image_canvas_direction(degrees: f64, cos: f64, sin: f64, sign:
     (sin * x + cos * y).atan2(cos * x - sin * y) * 180. / PI
 }
 
+/// The renderer rotates the tip in grid space before the image is stretched.
+/// Recover the ellipse axes on screen from the scaled tip's covariance matrix.
+#[no_mangle]
+pub extern "C" fn image_brush_outline(
+    output: &mut [f64; 3], aspect: f64, roundness: f64, degrees: f64,
+) {
+    if aspect == 1.0 || degrees == 0.0 || roundness == 1.0 {
+        let angle = if roundness == 1.0 && aspect != 1.0 { 0.0 } else { degrees };
+        *output = [1.0, roundness * aspect, angle];
+        return;
+    }
+    let (s, c) = degrees.to_radians().sin_cos();
+    let r2 = roundness * roundness;
+    let xx = c * c + r2 * s * s;
+    let yy = aspect * aspect * (s * s + r2 * c * c);
+    let xy = aspect * (1.0 - r2) * s * c;
+    let major = ((xx + yy + (xx - yy).hypot(2.0 * xy)) * 0.5).sqrt();
+    let angle = 0.5 * (2.0 * xy).atan2(xx - yy).to_degrees();
+    *output = [major, aspect * roundness / major, angle];
+}
+
 #[no_mangle]
 pub extern "C" fn image_canvas_matrix(values: &mut [f64; 6], scale: f64) {
     let [x, y, u, v, a, b] = *values;

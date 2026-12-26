@@ -215,6 +215,27 @@ test('smart material restores nested layers, maps and editable resources indepen
   assert.equal(new Set(Object.values(again.document.paint.imageDocuments).map(doc=>doc.name)).size,2);
 });
 
+test('smart material object filters stay with the source project while reusable masks travel',t=>{
+  const {docs,library,args}=fixture(t);
+  const geometryMask={objects:[1],exclude:false,enabled:true};
+  docs.get('a').paint.layers=[
+    {id:'folder',kind:'group',name:'覆漆',visible:true,geometryMask},
+    {id:'coat',kind:'fill',name:'面漆',parentId:'folder',visible:true,opacity:1,
+      geometryMask,maskBase:.7,channels:{color:true,metallic:false,roughness:false},
+      values:{color:'#ffffff',metallic:0,roughness:.5}}
+  ];
+  const {item}=library.save({projectId:'a',projectRevision:0,revision:0,kind:'smartMaterials',resourceId:'folder'});
+  const file=path.join(args.root,'presets',item.id+'.json'),original=fs.readFileSync(file);
+  const copy=library.importResource({projectId:'b',projectRevision:0,revision:1,id:item.id});
+  assert.match(copy.notice,/几何蒙版.*重新选择零件/);
+  assert.equal(copy.document.paint.layers.some(layer=>layer.geometryMask),false);
+  assert.equal(copy.document.paint.layers.at(-1).maskBase,.7);
+  const local=library.importResource({projectId:'a',projectRevision:0,revision:1,id:item.id});
+  assert.equal(local.notice,undefined);
+  for(const layer of local.document.paint.layers)assert.deepEqual(layer.geometryMask,geometryMask);
+  assert.deepEqual(fs.readFileSync(file),original);
+});
+
 test('each smart material instance resolves mask anchors to its own paint layer',t=>{
   const {docs,library}=fixture(t);
   const properties={visible:true,opacity:1,channels:{color:true,metallic:false,roughness:false},

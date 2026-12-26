@@ -403,6 +403,7 @@ async function api(url,data,signal){
     const result=activeStack(reply);
     if(result?.document?.paint)result.document=activeStack(result.document);
     if(id){
+      if(id===doc?.id&&url.endsWith('/library-import')&&result.notice)$('status').textContent=result.notice;
       if(id===doc?.id&&response.headers.has('X-Arachne-Draft'))draftState=response.headers.get('X-Arachne-Draft');
       projectSaveErrors.delete(id);
       if(url.endsWith('/commands')&&result.id===id&&result.revision===data.revision+1&&
@@ -826,7 +827,7 @@ const materialPanels={
   },
   names,element,localButton,button,api,run,command,refresh,render,updatePaintDraft,
   layer,lockOwner,canAddLayer,setSelection,selectMaterialLayerById,selectedEffectId,
-  saveCollapsedFolders,addAndSelect,materialLayerOperation,openMarking,
+  saveCollapsedFolders,addAndSelect,duplicateSelection,materialLayerOperation,openMarking,
   maskEditor,surfaceTools,uvSelection,meshMaps,bindEffectDrag,activateSurface
 };
 const layerStack=setupMaterialLayerStack(materialPanels,{
@@ -1414,7 +1415,9 @@ async function selectNewLayers(operations,view){
   return next;
 }
 function groupSelection(){return addAndSelect({op:'group',ids:[...selection]});}
-function duplicateSelection(){return addAndSelect(...[...selection].map(id=>({op:'duplicate',id})));}
+function duplicateSelection(ids=[...selection]){
+  return addAndSelect(ids.length===1?{op:'duplicate',id:ids[0]}:{op:'duplicate',ids});
+}
 $('add-folder').onclick=()=>run(()=>addAndSelect(materialLayerOperation('group')));
 $('marking').onclick=()=>openMarking();
 $('fill').onclick=()=>run(()=>addAndSelect(materialLayerOperation('fill')));

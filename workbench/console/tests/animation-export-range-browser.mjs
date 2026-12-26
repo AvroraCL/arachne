@@ -63,6 +63,51 @@ try{
         const red=ctx.getImageData(32,32,1,1).data[0];
         cases.push({type,step,frames,samples,layers,duration,red});
       }
+      const audioCuts=[];
+      const decoder=new OfflineAudioContext(2,1,rate);
+      for(const [fps,end,step] of [[24,1,1],[25,5,3],[60,7,4],[120,1,1]]){
+        await exportFrames({type:'webm',width:128,height:128,clip:{start:1,end,fps,sounds:[{...track,start:1}]},
+          options:{step,sound:true},audio,progress(){},cancelled:()=>false,
+          draw(_n,canvas){canvas.getContext('2d').fillRect(0,0,128,128);}
+        });
+        const bytes=await (await fetch(video.src)).arrayBuffer();
+        const decoded=await decoder.decodeAudioData(bytes);
+        audioCuts.push([fps,end,decoded.length]);
+      }
+      const resumed=[];
+      for(const type of types){
+        // After cancelling, keep a hole before a cached frame. The first
+        // uncached frame after the hit repeats the last actively drawn pose.
+        const saved=new Map(),clip={start:1,end:3,fps:25};
+        let cancel=false;
+        const cache={read:n=>saved.get(n),save(n,png){saved.set(n,png);if(n===2)cancel=true;}};
+        const draw=(n,canvas)=>{
+          if(n===3)return true;
+          const ctx=canvas.getContext('2d');
+          ctx.fillStyle=n===2?'#00ff00':'#ff0000';
+          ctx.fillRect(0,0,128,128);
+        };
+        const job={type,width:128,height:128,clip,cache,draw,progress(){},cancelled:()=>cancel};
+        try{await exportFrames(job);throw Error('expected cancellation');}
+        catch(error){if(!error.message.includes('已停止导出'))throw error;}
+        saved.delete(1);cancel=false;
+        const ready=new Promise((resolve,reject)=>{
+          video.onloadeddata=resolve;
+          video.onerror=()=>reject(Error(video.error?.message));
+        });
+        await exportFrames(job);
+        await ready;
+        const ctx=document.createElement('canvas').getContext('2d');
+        const colors=[];
+        for(const time of [.02,.06,.1]){
+          const seek=new Promise(resolve=>video.onseeked=resolve);
+          video.currentTime=time;await seek;
+          ctx.drawImage(video,0,0);
+          const [r,g]=ctx.getImageData(32,32,1,1).data;
+          colors.push(r>g?'red':'green');
+        }
+        resumed.push({type,colors});
+      }
       const {blankComposition}=await import('/composition-project.mjs');
       const {createComposition}=await import('/composition-engine.mjs');
       const formats=[];
@@ -98,7 +143,7 @@ try{
         await exportFrames({type:'mp4',width:3840,height:2160,clip:{start:0,end:1,fps:60},cancelled:()=>false});
       }catch(e){unsupported=e.message;}
       finally{VideoEncoder.isConfigSupported=support;}
-      return {results:cases,header:Array.from(mp4),formats,probes,unsupported};
+      return {results:cases,header:Array.from(mp4),formats,probes,unsupported,resumed,audioCuts};
     }finally{audio.dispose();}
   });
   const header=Buffer.from(cases.header);
@@ -112,6 +157,8 @@ try{
     assert.equal(result.layers,0);
     assert.ok(Math.abs(result.duration-.2)<.00001);
   }
+  for(const [fps,end,count] of cases.audioCuts)assert.equal(count,Math.round(48000*end/fps),'WebM sample count at '+fps+' fps');
+  for(const {type,colors} of cases.resumed)assert.deepEqual(colors,['red','green','red'],type);
   assert.deepEqual(cases.probes,['avc1.420034','avc1.42003c','avc1.42003d','avc1.42003e']);
   assert.match(cases.unsupported,/3840 × 2160.*60 fps.*H.264/);
   for(const {width,height,fps,decoded,duration,red} of cases.formats){

@@ -51,6 +51,8 @@ struct Input {
     axis: usize,
     #[serde(default)]
     angle: f64,
+    #[serde(default)]
+    legacy_bend: bool,
 }
 fn inspect(p: &[P], t: &[Tri], polygons: &[usize], detail: bool) -> Value {
     if !polygons.is_empty() && polygons.len() != t.len() {
@@ -309,7 +311,14 @@ pub(super) fn process(bytes: &[u8]) -> Value {
                     let mut v = q;
                     let (s, c) = ((q[a] - m) / r).sin_cos();
                     v[a] = m + (r - q[b]) * s;
-                    v[b] = r - (r - q[b]) * c;
+                    // A shallow bend can have a radius so large that subtracting
+                    // two radii erases the input profile. Recover 1-cos(theta)
+                    // from sin(theta) without cancellation near zero.
+                    v[b] = if !input.legacy_bend && c > 0.5 {
+                        q[b] + (r - q[b]) * (s * s / (1. + c))
+                    } else {
+                        r - (r - q[b]) * c
+                    };
                     v
                 })
                 .collect();

@@ -1,4 +1,4 @@
-import {blendData} from './mesh-corner-data.mjs';
+import {blendData,flipTangent} from './mesh-corner-data.mjs';
 import {combinePrimitives} from './mesh-boolean.mjs';
 import {capacity} from './public/uv-selection-geometry.mjs';
 // Face loops remain the source of truth for UVs, split normals and selections.
@@ -35,7 +35,7 @@ function mark(mesh,picked,marking){
   mesh.seams=[...marks.values()];
   return [...edges.values()];
 }
-function normals(type,mesh,ids){
+function normals({type,copyTriangles},mesh,ids){
   const rows=[...mesh.faces.keys()];
   const reverse=type==='flipNormals'?ids:new Set(plan(mesh,ids,type==='normalsInside'?'inside':'outside').reverse.map(i=>rows[i]));
   // A corner may also be used by an unselected face; never mutate it in place.
@@ -43,14 +43,19 @@ function normals(type,mesh,ids){
     const old=mesh.faces.get(id),flip=reverse.has(id);
     const face=old.map(c=>({...c}));
     if(flip)face.reverse();
-    if(old.sourceTriangles)face.sourceTriangles=flip?old.sourceTriangles.map(t=>t.map(i=>face.length-1-i).reverse()):old.sourceTriangles;
+    const original=old.sourceTriangles??(copyTriangles&&flip&&old.length>3?triangles(old):null);
+    if(original)face.sourceTriangles=flip?original.map(t=>t.map(i=>face.length-1-i).reverse()):original;
     const direction=polygonNormal(face);
     for(const c of face){
-      if(!c.n||c.n.lengthSq()<1e-12)c.n=direction;
-      else if(c.n.dot(direction)<0)c.n=c.n.clone().negate();
+      const missing=!c.n||c.n.lengthSq()<1e-12;
+      const invert=missing?flip:c.n.dot(direction)<0;
+      if(missing)c.n=direction;
+      else if(invert)c.n=c.n.clone().negate();
+      if(invert&&c.extra?.TANGENT)c.extra=flipTangent(c.extra);
     }
     mesh.faces.set(id,face);
   }
+  return Uint8Array.from(mesh.triFaces,id=>ids.has(id)&&reverse.has(id));
 }
 function triangulate(mesh,ids){
   let changed=0;
@@ -158,7 +163,7 @@ function extrudeEdges({node,parts,wallUV,offset:[x,y,z]},{doc,indexSelection,par
 export function editSurface(op,context){
   if(op.type==='extrudeEdges')return extrudeEdges(op,context);
   const {indexSelection,part}=context;
-  const {node,type}=op,parts=[];
+  const {node,type}=op,parts=[],reversed=new Map();
   if(['fillEdges','fillVertices','bridgeEdges'].includes(type))return closeOpening(op,context);
   let count=0;
   for(const {primitive,selected} of op.parts){
@@ -175,11 +180,11 @@ export function editSurface(op,context){
     const ids=chosen(mesh,selected);
     if(type==='triangulateFaces')count+=triangulate(mesh,ids);
     else if(type==='joinTriangles')count+=quads(mesh,ids);
-    else normals(type,mesh,ids);
+    else reversed.set(primitive,normals(op,mesh,ids));
     indexSelection(mesh);
     parts.push({primitive,triangles:mesh.triFaces.flatMap((id,row)=>ids.has(id)?[row]:[])});
   }
   if(type==='joinTriangles'&&!count)throw Error('未找到能合并的相邻三角面，请检查接缝、夹角和 UV');
   if(type==='triangulateFaces'&&!count)throw Error('所选面已经是三角面');
-  return {selection:{node,parts,...parts[0]}};
+  return {selection:{node,parts,...parts[0]},bindingFrames:reversed.size?{reversed}:undefined};
 }

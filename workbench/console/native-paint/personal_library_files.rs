@@ -24,6 +24,8 @@ const PRESET_CHANGED: &str = "智能材质的图层数据指纹变化";
 struct CopyRequest {
     source: PathBuf,
     destination: PathBuf,
+    // Linked projects can already own a verified copy under an older revision.
+    reuse: Option<PathBuf>,
     assets: Vec<Asset>,
     #[serde(default)]
     fonts: Vec<FontCopy>,
@@ -202,10 +204,23 @@ pub(crate) fn copy_resources(
     assets: &[Asset],
     fonts: &[FontCopy],
     preset: Option<TextFile>,
+    reuse: Option<&Path>,
 ) -> Result<Option<String>> {
     let mut staged = Vec::new();
     let mut buffer = vec![0; 512 * 1024];
     let mut copy = |check: Check, target: PathBuf| -> Result<()> {
+        if let Some(dir) = reuse {
+            let local = Check {
+                file: dir.join(target.file_name().ok_or(ASSET_RECORD)?),
+                sha256: check.sha256.clone(),
+                png_size: check.png_size,
+            };
+            if local.file.symlink_metadata().is_ok_and(|m| m.is_file())
+                && verify_resource(&local, None, &mut buffer).is_ok()
+            {
+                return Ok(());
+            }
+        }
         if target.try_exists()? {
             verify_resource(&check, None, &mut buffer)?;
             let target = Check {
@@ -371,12 +386,13 @@ pub fn run(input: impl Read, output: impl Write) -> Result<()> {
     let CopyRequest {
         source,
         destination,
+        reuse,
         assets,
         fonts,
     } = serde_json::from_reader(input)?;
     serde_json::to_writer(
         output,
-        &copy_resources(&source, &destination, &assets, &fonts, None)?,
+        &copy_resources(&source, &destination, &assets, &fonts, None, reuse.as_deref())?,
     )?;
     Ok(())
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 import {blankComposition,sceneShot} from '../public/composition-project.mjs';
 import {createComposition} from '../public/composition-engine.mjs';
+import {splitItem} from '../public/composition-edit.mjs';
 import {simulationClip} from '../public/physics-lab.mjs';
 
 // Keep the real scene sampler, composition draw path and WASM motion evaluator.
@@ -32,7 +33,8 @@ function sceneHost(t,clip){
   globalThis.document={
     body:{append(){}},
     createElement:()=>({view,style:{},dataset:{state:'ready'},remove(){},
-      getContext(){return {drawImage:img=>{this.source=img.source;}};}})
+      getContext(){return {canvas:this,save(){},restore(){},rotate(){},scale(){},translate(){},fillRect(){},
+        drawImage:img=>{this.source=img.source;}};}})
   };
   t.after(()=>{if(original===undefined)delete globalThis.document;else globalThis.document=original;});
   return {doc:{paint:{animation:clip}},view,frames};
@@ -102,3 +104,50 @@ for(const [fps,length,lastSource] of [[24,50,50],[60,125,50.6]]){
     }
   });
 }
+
+test('only contiguous, unedited scene splits share transition handles',async t=>{
+  const clip={start:1,end:120,fps:24,tracks:[]}, {doc}=sceneHost(t,clip);
+  doc.paint.renderLighting={world:{ocean:true}};
+  const {project,assets}=blankComposition(),base=sceneShot(clip,60);
+  project.shots=[{...base,duration:20,sourceRange:[1,9]},
+    {...base,duration:20,sourceRange:[31,39],transition:'dissolve',transitionFrames:8,
+      keys:[{frame:0,x:0},{frame:17,x:.2}]},
+    {...base,duration:20,sourceRange:[41,49],transition:'fade',transitionFrames:8}];
+  const engine=await createComposition(project,assets,()=>doc);
+  t.after(()=>engine.dispose());
+  const canvas={width:512,height:512,getContext:()=>({
+    canvas,fillRect(){},save(){},restore(){},rotate(){},scale(){},
+    translate(x){this.x=x;},
+    drawImage(img){draws.push([img.source,this.x,this.globalAlpha].map(n=>Number(n.toFixed(7))));}
+  })};
+  const draws=[];
+  async function render(){
+    const frames=[];
+    for(let i=0;i<60;i++){
+      await engine.draw(i,canvas,true);
+      frames.push(draws.splice(0));
+    }
+    return frames;
+  }
+  const original=await render();
+  splitItem(project,project.shots[2],2);
+  splitItem(project,project.shots[1],18);
+  splitItem(project,project.shots[1],2);
+  splitItem(project,project.shots[0],18);
+  assert.deepEqual(await render(),original);
+  const split=structuredClone(project.shots);
+  for(const change of [
+    shots=>{shots[3].bookmark='fit';},
+    shots=>{shots[3].keys[1].x=.8;},
+    shots=>{shots[3].sourceRange[0]++;},
+    shots=>{shots[3].transition='fade';},
+    shots=>{[shots[3],shots[4]]=[shots[4],shots[3]];},
+    shots=>{for(const shot of shots)delete shot.splitGroup;}
+  ]){
+    change(project.shots);
+    // The new boundary now limits the two-frame first part to one dissolve frame.
+    assert.equal((await render())[21].length,1);
+    project.shots=structuredClone(split);
+    assert.deepEqual(await render(),original);
+  }
+});

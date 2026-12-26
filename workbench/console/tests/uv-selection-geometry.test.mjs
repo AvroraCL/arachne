@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {documentGeometry,sampleImagePixel,combineUVSelections,transformUVSelection,uvCorners,uvBounds,
+import {documentGeometry,sampleImagePixel,combineUVSelections,transformUVSelection,uvCorners,uvBounds,imageBrushOutline,
   insideSelectionOutline,selectionDragDelta,offsetUVSelection,marqueeGeometry,dragSelectionDraft,
-  selectionDraftControls,selectionDraftPoint,selectionImageBounds,selectionImagePatch,selectionEllipse,
+  selectionDraftControls,selectionPixelAxes,selectionDraftPoint,selectionImageBounds,selectionImagePatch,selectionEllipse,
   selectionRotationHandle,selectionLassoStep,selectionPolygonCursor,selectionHasShape,
-  validSelectionGeometry,validSelectionTransformGeometry,validateSelectionSample,validBrushPathGeometry,validBrushTipGeometry,
+  validSelectionGeometry,validSelectionTransformGeometry,validateSelectionSample,validBrushPathGeometry,validBrushTipGeometry,drawingBrushLimits,
   validWorldHitGeometry,createMaskHistory} from '../public/uv-selection-geometry.mjs';
 
 const region=(...rect)=>({rect});
@@ -118,6 +118,31 @@ test('selection samples enforce source-specific options before rasterizing',()=>
   assert.throws(()=>validateSelectionSample({...wand,candidate:previous}),/选区修改参数/);
 });
 
+test('brush cursor matches rotated stamps after nonuniform image resize',()=>{
+  for(const [aspect,roundness,angle] of [[2,.5,90],[.6,.3,-45],[1,.7,37],[1.8,1,-30],[.5,.9,0]]){
+    const [w,h,rotation]=imageBrushOutline(aspect,roundness,angle);
+    const a=angle*Math.PI/180,b=rotation*Math.PI/180;
+    for(let i=0;i<32;i++){
+      const t=i*Math.PI/16,x=Math.cos(t),y=roundness*Math.sin(t);
+      const u=x*Math.cos(a)-y*Math.sin(a),v=aspect*(x*Math.sin(a)+y*Math.cos(a));
+      const distance=Math.hypot((u*Math.cos(b)+v*Math.sin(b))/w,(v*Math.cos(b)-u*Math.sin(b))/h);
+      assert.ok(Math.abs(1-distance)<1e-10);
+    }
+  }
+});
+
+test('drawing radius controls stay inside stroke limits after image resize',()=>{
+  assert.deepEqual(drawingBrushLimits(4),[.5,512]);
+  assert.deepEqual(drawingBrushLimits(.125),[2,2048]);
+  assert.deepEqual(drawingBrushLimits(.5),[.5,2048]);
+  const stroke={uv:true,hardness:1,opacity:1,flow:1,spacing:.2,stamps:[[.5,.5,.7]]};
+  for(const scale of [4,.125,.5,4096/321,427/8192,4096,1/8192,1/322]){
+    for(const px of drawingBrushLimits(scale)){
+      assert.ok(validBrushPathGeometry({...stroke,radius:px*scale/4096},true,true),String(scale));
+    }
+  }
+});
+
 test('brush command validation distinguishes UV paths, 3D hits and pressure values',()=>{
   const stroke={uv:true,radius:1/4096,hardness:0,opacity:1,flow:.01,spacing:2,pressureMode:'both',
     stamps:[[.1,.1,0],[.2,.2,1],[.4,.4,1]],breaks:[1,2]};
@@ -152,6 +177,17 @@ test('browser vector selection keeps holes, islands and exact one-texel boundari
   const filled=combineUVSelections(hole,island,'add');
   assert.deepEqual(filled.regions.map(region=>region.length).sort(),[1,2]);
   assert.deepEqual(combineUVSelections(filled,box,'intersect').rect,island.rect);
+});
+
+test('vector transforms clip the selection to the visible drawing frame',()=>{
+  const frame=[.375,.4375,.625,.5625];
+  const shape={rect:[.5,.45,.6,.55],feather:7};
+  const transform={pivot:[.55,.5],angle:0,scale:[1,1],offset:[.05,0]};
+  const moved=transformUVSelection(shape,transform,frame);
+  assert.ok(Math.abs(moved.rect[2]-.625)<1e-8);
+  assert.equal(moved.feather,7);
+  assert.equal(transformUVSelection(shape,{...transform,offset:[.2,0]},frame),null);
+  assert.ok(transformUVSelection(shape,transform).rect[2]>.625);
 });
 
 test('vector transform clips a reflected selection and retains its feather',()=>{
@@ -204,6 +240,30 @@ test('marquee keeps centered square and repositioned anchor inside the canvas',(
     {end:[.5,.75],rect:[0,.25,.5,.75]});
   assert.deepEqual(marqueeGeometry([.25,.5],[.25,.375],[.125,.125],false,true),
     {end:[0,.25],rect:[0,.25,.25,.5]});
+});
+
+test('document gestures stay inside the displayed frame and preserve sampled coverage at its edges',()=>{
+  const frame=[.375,.4375,.625,.5625];
+  const bounds=[2253,1920,2458,2176].map(v=>v/4096);
+  assert.deepEqual(selectionDragDelta(bounds,.15,-.2,true,frame),[102/4096,-128/4096]);
+  assert.deepEqual(selectionDragDelta(bounds,.15,-.2,false,frame),[102/4096,-128/4096]);
+  const halfPixel=[1536,1792,2559.5,2303.5].map(v=>v/4096);
+  assert.deepEqual(selectionDragDelta(bounds,.1,.1,true,halfPixel),[101/4096,127/4096]);
+  assert.deepEqual(marqueeGeometry([.5,.5],[.75,.75],[0,0],false,false,frame).rect,
+    [.5,.5,.625,.5625]);
+  assert.deepEqual(marqueeGeometry([.5,.5],[.75,.75],[0,0],true,true,frame).rect,
+    [.4375,.4375,.5625,.5625]);
+  assert.deepEqual(marqueeGeometry([.5,.5],[.75,.75],[0,0],false,true,frame,.5).rect,
+    [.5,.5,.53125,.5625]);
+});
+
+test('selection rulers and translations use the displayed dimensions and crop',()=>{
+  const owner={canvasRect:[0,0,1,1],canvasSize:[1024,2048]};
+  assert.deepEqual(selectionPixelAxes(owner),[1024,2048]);
+  assert.deepEqual(selectionPixelAxes({canvasRect:[.375,.4375,.625,.5625],canvasSize:[1024,512]}),[4096,4096]);
+  assert.deepEqual(selectionPixelAxes({canvasRect:[0,.25,1,.75],canvasSize:[8192,4096]}),[8192,8192]);
+  const draft={owner,region:region(.25,.25,.75,.75),offset:[24/1024,-24/2048],scale:[1,1],angle:0};
+  assert.deepEqual(selectionDraftControls(draft).slice(0,2),[[24,-2048,2048],[-24,-4096,4096]]);
 });
 
 test('UV free transform keeps Shift constraints, flipped scale and placed-image limits',()=>{

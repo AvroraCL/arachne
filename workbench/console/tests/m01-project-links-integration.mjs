@@ -47,7 +47,24 @@ const link=async request=>{
  await fs.writeFile(fontPath,bytes);
  const linked=await request();
  assert.deepEqual(await fs.readFile(png(linked)),await fs.readFile(png(document)));
- assert.deepEqual(await fs.readFile(await paintFontFile(linked,font.id)),bytes);
+ const localFont=await paintFontFile(linked,font.id);
+ assert.deepEqual(await fs.readFile(localFont),bytes);
+ // An explicit refresh must repair damaged files even when the source revision
+ // is unchanged. Verified files are reused and a repair is not an edit.
+ const refresh=()=>projectLinks(linked,{action:'refresh',id:linked.paint.assetLinks[0].id,
+  revision:linked.revision,sourceRevision:document.revision});
+ const stamp=await fs.stat(png(linked));
+ await fs.unlink(localFont);
+ assert.equal((await refresh()).revision,linked.revision);
+ assert.deepEqual(await fs.readFile(localFont),bytes);
+ assert.equal((await fs.stat(png(linked))).ino,stamp.ino);
+ await fs.appendFile(png(linked),'damaged');
+ await fs.appendFile(fontPath,'missing at source');
+ assert.equal((await refresh()).revision,linked.revision);
+ assert.deepEqual(await fs.readFile(png(linked)),await fs.readFile(png(document)));
+ assert.deepEqual(await fs.readFile(localFont),bytes);
+ assert.equal(read(linked.id).revision,linked.revision);
+ await fs.writeFile(fontPath,bytes);
  const changed=await savePaintText(linked,{textureSet:'Alloy',revision:linked.revision,layerId,
   text:{...style,content:'M01072'}});
  assert.equal(changed.document.paint.textureSets.Alloy.layers.find(l=>l.id===layerId).text.content,'M01072');

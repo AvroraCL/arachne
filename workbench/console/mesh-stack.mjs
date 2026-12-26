@@ -51,7 +51,7 @@ export function remapEdit(edit,mesh){
   return true;
 }
 
-function orderStack(steps,frames,{index,action,to,node,count}){
+function orderStack(steps,frames,{index,action,to,node,count},nodes){
   const rows=steps.map(s=>({node:s.node,kind:s.type,
     copies:!s.disabled&&s.display?.render!==false&&!s.uniqueMaterial?
       s.type==='array'?s.count:s.type==='mirror'&&!s.clip?2:undefined:undefined,
@@ -63,6 +63,17 @@ function orderStack(steps,frames,{index,action,to,node,count}){
     else if(f.changes.some(c=>c.node===node&&c.uv))uv.push(i);
   }
   const plan=modifierOrder({node,index,action,to,count,rows,uv,vertices,boundaries:frames.map(f=>f.at)});
+  // The Rust plan places each transform at the corresponding local bake
+  // boundary. A parent matrix can affect distances measured in world space.
+  const ancestors=new Set();
+  if(nodes&&frames.length){
+    const parents=new Map();
+    nodes.forEach((n,i)=>n.children?.forEach(child=>parents.set(child,i)));
+    for(let id=parents.get(node);id!=null;id=parents.get(id)){
+      if(ancestors.has(id))throw Error('物体层级无效');
+      ancestors.add(id);
+    }
+  }
   const remaining=[],bakeFrames=[];
   for(const [i,frame] of frames.entries()){
     const at=plan.bakeAt[i];
@@ -76,7 +87,7 @@ function orderStack(steps,frames,{index,action,to,node,count}){
       changes=changes.filter(c=>c.node!==node||!indexed(c));
     }
     if(at!=null){
-      const local=changes.filter(c=>c.node===node);
+      const local=changes.filter(c=>c.node===node||c.matrix&&ancestors.has(c.node));
       if(local.length)bakeFrames.push({at,changes:local});
       changes=changes.filter(c=>c.node!==node);
     }
@@ -119,7 +130,7 @@ export function planStack(previous,cmd,limit){
       throw Error('请先启用前面的修改器，并检查物体间的依赖和独立材质');
     if(prefix.some(t=>t.node===node&&t.cutter!=null)&&(prefix.some(t=>t.node!==node)||frames.length))
       throw Error('引用其他物体的修改器需要连续应用');
-    const result=orderStack(steps,frames,cmd);
+    const result=orderStack(steps,frames,cmd,previous.base.doc.nodes);
     dropOrphans(result.steps);
     return result;
   }

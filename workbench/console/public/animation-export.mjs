@@ -3,18 +3,22 @@ import {framePlan} from './animation-edit.mjs';
 import {audioTracks,mixBlock,rate} from './animation-audio.mjs';
 import {compositeAnimation,mp4Header,nextAvcLevel} from './uv-selection-geometry.mjs';
 
+const opusBlock=960,opusDelay=312;
 async function encodeSound(audio,clip,start,duration,mp4,cancelled){
   const samples=Math.round(duration*rate);
   const layers=await audio.mix(audioTracks(clip),start,clip.fps,samples,cancelled);
   if(!layers.length)return [];
   const config={codec:mp4?'mp4a.40.2':'opus',numberOfChannels:2,sampleRate:rate,bitrate:128000};
+  // Keep the leading pre-skip and end trim on separate packets. Decoders
+  // can drop one of the two trims if a very short clip uses a single block.
+  if(!mp4&&samples<=opusBlock-opusDelay)config.opus={frameDuration:10000};
   if(!globalThis.AudioEncoder||!(await AudioEncoder.isConfigSupported(config)).supported)
     throw Error('此浏览器不支持 '+(mp4?'AAC':'Opus')+' 编码，请换格式或取消混入音频');
-  const packets=[],step=mp4?1024:960;
+  const packets=[],step=mp4?1024:opusBlock;
   let failure;
   const encoder=new AudioEncoder({output(chunk){
     const data=new Uint8Array(chunk.byteLength);chunk.copyTo(data);
-    packets.push({data,time:chunk.timestamp});
+    packets.push({data,time:chunk.timestamp,duration:chunk.duration});
   },error:e=>{failure=e;}});
   try{
     encoder.configure(config);
@@ -76,19 +80,26 @@ export function webm(width,height,fps,count,packets,durationFrames=count){
     element(0x4489,new Uint8Array(duration.buffer)));
   const sampleRate=new DataView(new ArrayBuffer(8));sampleRate.setFloat64(0,rate);
   const sound=packets.length?[group(0xae,num(0xd7,2),num(0x73c5,2),num(0x83,2),element(0x86,'A_OPUS'),
-    element(0x63a2,Uint8Array.of(79,112,117,115,72,101,97,100,1,2,56,1,128,187,0,0,0,0,0)),
-    num(0x56aa,6500000),num(0x56bb,80000000),group(0xe1,element(0xb5,new Uint8Array(sampleRate.buffer)),num(0x9f,2)))]:[];
+    element(0x63a2,Uint8Array.of(79,112,117,115,72,101,97,100,1,2,opusDelay&255,opusDelay>>8,128,187,0,0,0,0,0)),
+    num(0x56aa,opusDelay*1e9/rate),num(0x56bb,80000000),group(0xe1,element(0xb5,new Uint8Array(sampleRate.buffer)),num(0x9f,2)))]:[];
   const tracks=group(0x1654ae6b,group(0xae,num(0xd7,1),num(0x73c5,1),num(0x83,1),num(0x23e383,Math.round(1e9/fps)),
     element(0x86,'V_VP8'),group(0xe0,num(0xb0,width),num(0xba,height))),...sound);
   const parts=[info,tracks],cues=[];
   let offset=info.size+tracks.size,blocks=[],start=0,written=0;
+  // Opus encodes complete packets, including the decoder pre-skip.
+  // Discard the final padding so the decoded samples end on the video cut.
+  const packetSamples=packets[0]?.duration?Math.round(packets[0].duration*rate/1e6):opusBlock;
+  const pad=packets.length*packetSamples-opusDelay-Math.round(durationFrames*rate/fps);
   let cursor=0;
   function drain(before){
     while(cursor<packets.length){
       const {data,time}=packets[cursor],ms=Math.round((time-packets[0].time)/1000);
       if(ms>=before)break;
       if(ms-start>30000){flush(false);start=ms;}
-      blocks.push(element(0xa3,new Blob([bytes(130),bytes(ms-start,2),bytes(128),data])));
+      if(cursor===packets.length-1&&pad>0){
+        const block=element(0xa1,new Blob([bytes(130),bytes(ms-start,2),bytes(0),data]));
+        blocks.push(group(0xa0,block,element(0x75a2,bytes(Math.round(pad*1e9/rate),4))));
+      }else blocks.push(element(0xa3,new Blob([bytes(130),bytes(ms-start,2),bytes(128),data])));
       cursor++;
     }
   }
@@ -126,9 +137,10 @@ export function download(blob,name){
 }
 // Keep interrupted sequences on this device. A revision, camera or render
 // setting change gets a different namespace. Never mix two revisions.
-async function checkpoint(stamp){
+async function checkpoint(stamp,video){
   if(!globalThis.caches)throw Error('浏览器存储不可用，请关闭断点续渲');
-  const id=await sequenceId(stamp);
+  // A sparse video resume used to cache stale repeats after a hit.
+  const id=await sequenceId(video?'video-v2:'+stamp:stamp);
   const prefix='arachne-sequence-v1-'+JSON.parse(stamp)[0]+'-';
   const name=prefix+id;
   const cache=await caches.open(name);
@@ -147,11 +159,12 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
   // backends after several reads can otherwise change rounding on resume.
   const composite=options.composite?.length?canvas.getContext('2d',{willReadFrequently:true}):null;
   let encoder,failure,mux,sequence;
-  cache??=!directory&&options.resume?await checkpoint(stamp):null;
+  const video=type==='webm'||type==='mp4';
+  cache??=!directory&&options.resume?await checkpoint(stamp,video):null;
   let previous;
   const check=()=>{if(cancelled())throw Error('已停止导出');if(failure)throw failure;};
   try{
-    if(type==='webm'||type==='mp4'){
+    if(video){
       const mp4=type==='mp4';
       const config={codec:'vp8',width,height,framerate:fps,bitrate:Math.max(128000,Math.round(width*height*Math.min(60,fps)*.18))};
       if(options.bitrate)config.bitrate=options.bitrate;
@@ -197,21 +210,22 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
       }
       check();
       if(encoder){
-        if(png){
-          const bitmap=await createImageBitmap(png);
-          try{
-            if(bitmap.width!==width||bitmap.height!==height)throw Error('缓存帧尺寸错误');
-            const ctx=canvas.getContext('2d');
-            ctx.clearRect(0,0,width,height);ctx.drawImage(bitmap,0,0);
-          }finally{bitmap.close();}
-        }else if(cache){
+        // The draw callback can reuse its last pose across cache hits.
+        // Encode a cached bitmap directly to preserve that canvas.
+        const bitmap=png?await createImageBitmap(png):null;
+        if(!png&&cache){
           png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
           if(!png)throw Error('帧缓存编码失败');
           await cache.save(n,png);
         }
         const timestamp=Math.round(i*1e6/fps);
         const stop=Math.min((i+1)*step,span);
-        const frame=new VideoFrame(canvas,{timestamp,duration:Math.round(stop*1e6/clip.fps)-timestamp});
+        let frame;
+        try{
+          check();
+          if(bitmap&&(bitmap.width!==width||bitmap.height!==height))throw Error('缓存帧尺寸错误');
+          frame=new VideoFrame(bitmap??canvas,{timestamp,duration:Math.round(stop*1e6/clip.fps)-timestamp});
+        }finally{bitmap?.close();}
         const partial=i===count-1&&span%step!==0;
         try{encoder.encode(frame,{keyFrame:partial||i%Math.max(1,Math.round(fps*2))===0});}finally{frame.close();}
         if(encoder.encodeQueueSize>6)await encoder.flush();

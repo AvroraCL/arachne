@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
-import {unpack,loadPart,writer,rows,boundary,triangles,encodeMesh} from '../mesh-glb.mjs';
-import {Vector2,Vector3} from 'three';
+import {unpack,loadPart,writer,rows,boundary,triangles,encodeMesh,worldMatrix} from '../mesh-glb.mjs';
+import {Vector2,Vector3,Matrix3} from 'three';
 import {chartFaces} from '../mesh-operators.mjs';
 import {previewGeometry} from '../mesh-preview.mjs';
 import {combinePrimitives} from '../mesh-boolean.mjs';
@@ -414,6 +414,32 @@ test('solidify replays thickness from source, switches direction and rim',async(
   const b=await evaluateMesh(a.bytes,{operation:{...op,mm:10,direction:'both',rim:false},index:0});
   assert.equal(boundary([...part(b.bytes).faces.values()]).length,8);
   assert.equal(meshHistory(b.bytes).length,1);
+});
+
+test('solidify measures both walls along the world normal under a reflected, scaled parent',async()=>{
+  const {doc,bin}=unpack(execFileSync(paintToolsExecutable(),['primitive-glb','plane','板']));
+  const angle=Math.PI/8;
+  doc.nodes[0].rotation=[0,0,Math.sin(angle),Math.cos(angle)];
+  doc.nodes.push({children:[0],scale:[-2,3,1],translation:[1e9,0,0]});doc.scenes[0].nodes=[1];
+  const world=worldMatrix(doc,0),linear=new Matrix3().setFromMatrix4(world);
+  const normal=new Vector3(0,1,0).applyNormalMatrix(new Matrix3().getNormalMatrix(world));
+  const bytes=writer(doc,bin).finish(),base=[...part(bytes).faces.values()][0];
+  const op={type:'solidify',node:0,mm:5,direction:'out',rim:false};
+  const outer=await edit(bytes,op);
+  const check=(result,distances)=>{
+    const walls=[...part(result.bytes).faces.values()];
+    assert.equal(walls.length,2);
+    walls.forEach((face,i)=>face.forEach(c=>{
+      const wanted=base.find(a=>a.uv.equals(c.uv)).p.clone().applyMatrix3(linear).addScaledVector(normal,distances[i]);
+      near(c.p.clone().applyMatrix3(linear).distanceTo(wanted),0);
+    }));
+  };
+  check(outer,[.005,0]);
+  check(await edit(outer.bytes,{...op,direction:'in'},0),[0,-.005]);
+  check(await edit(outer.bytes,{...op,mm:12,direction:'both'},0),[.006,-.006]);
+  const old=unpack(outer.bytes);delete old.doc.asset.extras.arachneHardSurface.steps[0].worldThickness;
+  const legacy=await edit(writer(old.doc,old.bin).finish(),op,0);
+  for(const c of [...part(legacy.bytes).faces.values()][0])near(c.p.y,.005);
 });
 
 test('dragging after a face edit reuses an immutable cage without changing later previews',async()=>{

@@ -53,6 +53,7 @@ enum Edit<'a> {
 struct Copy<'a> {
     id: &'a str,
     layer: &'a RawValue,
+    name: Option<Vec<u16>>,
     parent: Option<usize>,
     anchors: Vec<(usize, usize)>,
 }
@@ -95,12 +96,13 @@ fn apply(bytes: &[u8]) -> Result<Vec<u8>, Error> {
                         .iter()
                         .map(|&(effect, link)| Ok((effect, id_at(link)?)))
                         .collect::<Result<Vec<_>, _>>()?;
+                    let extra_name = copy.name.as_deref().map(utf16_json).transpose().map_err(|_| INVALID)?;
                     duplicate_layer(
                         copy.layer,
                         copy.id,
                         parent,
                         anchors,
-                        (index == 0).then_some(&name),
+                        if index == 0 { Some(&name) } else { extra_name.as_deref() },
                     )
                     .map_err(|_| INVALID)
                 })

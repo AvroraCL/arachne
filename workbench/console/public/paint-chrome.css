@@ -926,7 +926,7 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 .custom-select-menu.viewport-mode-menu>.custom-select-option{
   grid-template-columns:16px minmax(0,1fr) 12px;gap:7px;min-height:24px;padding:2px 6px;border-radius:3px;
 }
-.custom-select-menu.viewport-mode-menu>.custom-select-option[aria-selected=true]:enabled{
+.custom-select-menu>.custom-select-option[aria-selected=true]:enabled{
   background:var(--chrome-selected);color:white;
 }
 .viewport-mode-menu .custom-select-option>.select-option-icon{color:inherit}
@@ -988,7 +988,7 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 #workspace :is(.model-tool-rail,.uv-tool-rail,.document-tools,.area-header,.area-menu-content) button:disabled{
   opacity:.46;cursor:default
 }
-#workspace :is(.model-tool-rail,.uv-tool-rail,.document-tools,.area-header) button:enabled:not([aria-pressed=true],[aria-expanded=true]):is(:hover,:focus-visible){
+#workspace :is(.model-tool-rail,.uv-tool-rail,.document-tools,.area-header) button:enabled:not(.custom-select-option,[aria-pressed=true],[aria-expanded=true]):is(:hover,:focus-visible){
   background-color:var(--chrome-hover);color:#fff
 }
 #workspace :is(.model-tool-rail,.uv-tool-rail,.document-tools,.area-header) button:enabled:active{background-color:var(--chrome-accent)}

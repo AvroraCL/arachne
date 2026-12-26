@@ -24,6 +24,7 @@ export function assemblyStep(request,count){
      nodes.some(i=>!Number.isSafeInteger(i)||i<0||i>=count)||new Set(nodes).size!==nodes.length)
     throw Error('请重新选择要处理的网格');
   const step={type,node,nodes};
+  if(['flipNormals','normalsOutside','normalsInside'].includes(type))step.copyTriangles=true;
   // Old separation recipes used slot-local IDs and must keep their node order.
   if(type==='separateLoose')Object.assign(step,{sharedPositions:true,framePositions:true});
   // Raw glTF may repeat a position on each side of an attribute seam.

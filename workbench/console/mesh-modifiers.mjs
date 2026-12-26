@@ -165,7 +165,17 @@ function angleEdges(mesh,angle){
 function wrap(op,{doc,part,primitiveCount,hidden}){
   const node=op.cutter;
   if(doc.nodes[node]?.mesh==null||hidden.has(node)||node===op.node)throw Error('缩裹目标无效');
-  const world=worldMatrix(doc,op.node),inverse=world.clone().invert(),toWorld=worldMatrix(doc,node);
+  const world=worldMatrix(doc,op.node),toWorld=worldMatrix(doc,node);
+  // The BVH uses float32 positions. Remove the common origin before
+  // conversion while keeping both meshes in the same world-space metric.
+  if(op.targetRelative){
+    const origin=new Vector3().setFromMatrixPosition(toWorld);
+    world.setPosition(new Vector3().setFromMatrixPosition(world).sub(origin));
+    toWorld.setPosition(0,0,0);
+  }
+  const inverse=world.clone().invert();
+  // Mirroring reverses triangle winding, but not the outside of the solid.
+  const offset=(op.targetRelative&&toWorld.determinant()<0?-1:1)*(op.mm??0)/1000;
   const positions=[];
   for(let i=0;i<primitiveCount(node);i++){
     for(const f of part(node,i).faces.values())for(const tri of triangles(f))for(const j of tri)
@@ -180,17 +190,25 @@ function wrap(op,{doc,part,primitiveCount,hidden}){
     const q=hit.point;
     if(op.mm){
       const v=i=>new Vector3().fromArray(positions,9*hit.faceIndex+3*i),a=v(0);
-      q.addScaledVector(v(1).sub(a).cross(v(2).sub(a)).normalize(),op.mm/1000);
+      q.addScaledVector(v(1).sub(a).cross(v(2).sub(a)).normalize(),offset);
     }
     return q.applyMatrix4(inverse);
   };
 }
 
 function deform(inputs,op,context){
+  if(op.copyTriangles&&op.type==='curveDeform'&&(op.control?op.control.every(v=>v===0):op.angle===0))return;
   const points=[],ids=new Map();
   for(const mesh of inputs)for(const face of mesh.faces.values())for(const c of face)
     if(!ids.has(c.p))ids.set(c.p,points.push(c.p.toArray())-1);
-  const axis=['X','Y','Z'].indexOf(op.axis);
+  const axis=['X','Y','Z'].indexOf(op.axis),b=(axis+1)%3;
+  // Both a circular bend and the spline arc length depend on physical
+  // dimensions. Keep axis signs local, like the array and mirror controls.
+  const scale=op.metricBend&&new Vector3().setFromMatrixScale(worldMatrix(context.doc,op.node));
+  if(scale)for(const p of points){
+    p[axis]*=scale.getComponent(axis);
+    p[b]*=scale.getComponent(b);
+  }
   let result;
   if(op.type==='shrinkwrap'){
     const project=wrap(op,context);
@@ -199,15 +217,28 @@ function deform(inputs,op,context){
     const lo=points.reduce((m,q)=>Math.min(m,q[axis]),Infinity),hi=points.reduce((m,q)=>Math.max(m,q[axis]),-Infinity);
     if(hi-lo<1e-12)throw Error('变形轴上没有跨度');
     const curve=new CatmullRomCurve3([0,...op.control,0].map((d,i)=>new Vector3(lo+(hi-lo)*i/3,d/1000,0)));
-    const b=(axis+1)%3;
     result=points.map(q=>{
       const u=(q[axis]-lo)/(hi-lo),p=curve.getPointAt(u),t=curve.getTangentAt(u);
       const r=q.slice();r[axis]=p.x-t.y*q[b];r[b]=p.y+t.x*q[b];return new Vector3(...r);
     });
-  }else result=modelTools({mode:'bend',points,axis,angle:op.angle}).map(q=>new Vector3(...q));
+  }else result=modelTools({mode:'bend',points,axis,angle:op.angle,legacy_bend:!op.metricBend}).map(q=>new Vector3(...q));
+  if(scale)for(const p of result){
+    p.setComponent(axis,p.getComponent(axis)/scale.getComponent(axis));
+    p.setComponent(b,p.getComponent(b)/scale.getComponent(b));
+  }
+  const offset=new Vector3(),delta=new Vector3(),moved=c=>result[ids.get(c.p)];
   for(const mesh of inputs)for(const [id,face] of mesh.faces){
-    const f=face.map(c=>({...c,p:result[ids.get(c.p)],n:null}));
-    polygonNormal(f);triangles(f);mesh.faces.set(id,f);
+    // Projection can be a pure translation. Flattening its authored split
+    // normals, or changing its diagonal, alters shading on an unchanged face.
+    offset.subVectors(moved(face[0]),face[0].p);
+    const translated=op.copyTriangles&&face.every(c=>delta.subVectors(moved(c),c.p).equals(offset));
+    const f=face.map(c=>({...c,p:moved(c),n:translated?c.n:null}));
+    polygonNormal(f);
+    if(op.copyTriangles&&face.length>3){
+      f.sourceTriangles=face.sourceTriangles??triangles(face);
+      if(!translated)for(const tri of f.sourceTriangles)polygonNormal(tri.map(i=>f[i]));
+    }else triangles(f);
+    mesh.faces.set(id,f);
   }
 }
 

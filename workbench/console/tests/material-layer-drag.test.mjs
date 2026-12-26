@@ -80,6 +80,11 @@ test('material anchoring follows the stored sibling order through moves and fold
  assert.deepEqual(paintAnchorSources(anchors,anchors[3]).map(layer=>layer.id),['source']);
  const copy=planMaterialLayers('materialCopy',anchors,{targetId:'folder'});
  assert.deepEqual(copy.copies.map(({parent,anchors})=>[parent,anchors]),[[null,[]],[0,[]],[0,[[1,1]]],[0,[]]]);
+ const pair=planMaterialLayers('materialCopy',anchors,{ids:['coat','source']});
+ assert.deepEqual(pair.copies.map(({source,anchors})=>[source,anchors]),[[2,[]],[3,[[1,0]]]]);
+ const external=planMaterialLayers('materialCopy',anchors,{ids:['late','coat']});
+ assert.deepEqual(external.copies.map(({source,anchors})=>[source,anchors]),[[3,[]],[4,[]]]);
+ assert.throws(()=>planMaterialLayers('materialCopy',anchors,{ids:['folder','source']}),/同一文件夹/);
  const drop=materialLayerDrop(anchors,['source'],'coat','above');
  assert.ok(drop);
  const plan=planMaterialLayers('materialArrange',anchors,{ids:drop.ids,targetId:drop.parentId,
@@ -316,6 +321,23 @@ test('saved material masks, groups and UV edits preserve undo, reopen and previe
    const inspect=()=>livePaint({...livePaintInput(doc,{revision:doc.revision,inspectMask,
      resolution:256,format:'pbr8'}),source:surface,surfaceSources});
    const sharp=await inspect(),blur={...newMaskEffect('blur'),radius:12};
+   edit({op:'duplicate',ids:[inspectMask,label]});
+   const [originalSource,copiedSource,originalCoat,copiedCoat]=doc.paint.layers.slice(-4);
+   assert.deepEqual([originalSource.id,originalCoat.id],[label,inspectMask]);
+   assert.deepEqual([copiedSource.name,copiedCoat.name],['丝印 · 副本','磨损 · 副本']);
+   assert.equal(copiedCoat.maskEffects[0].source,copiedSource.id);
+   const inspectCopy=()=>livePaint({...livePaintInput(doc,{revision:doc.revision,inspectMask:copiedCoat.id,
+     resolution:256,format:'pbr8'}),source:surface,surfaceSources});
+   assert.deepEqual(await inspectCopy(),sharp);
+   edit({op:'stroke',id:copiedSource.id,target:'mask',stroke:{uv:true,rect:[.1,.1,.95,.95],opacity:1,value:1}});
+   const changed=await inspectCopy();
+   assert.ok(!sharp.equals(changed));
+   assert.deepEqual(await inspect(),sharp);
+   doc=travel(doc.id,doc.revision,'undo');
+   assert.deepEqual(await inspectCopy(),sharp);
+   doc=travel(doc.id,doc.revision,'redo');
+   doc=read(doc.id);
+   assert.deepEqual(await inspectCopy(),changed);
    edit({op:'update',id:label,patch:{layerEffects:[blur]}});
    const soft=await inspect();
    assert.ok(!sharp.equals(soft));

@@ -528,7 +528,7 @@ export function registerAreaEditors(registry,bridge){
     function meshActions(types){
       return types.map(type=>{
         const op=modeler.meshOperation(type);
-        return {icon:['bisect','knifeProject'].includes(type)?'knife':['geometryNodes','curveDeform','decimate','shrinkwrap'].includes(type)?'smooth':['autoBevel','vertexBevel'].includes(type)?'bevel':type==='gridFill'?'meshObject':['solidify','voxel','autoQuad','quadPatch','subdivide','weightedNormals','setNormals'].includes(type)?'smooth':['union','intersection'].includes(type)?'difference':type==='weld'?'vertex':type==='mirror'?'mirrorView':type,label:meshLabels[type]+(type==='weld'?'':'…'),enabled:!!op,
+        return {icon:['geometryNodes','curveDeform','decimate','shrinkwrap'].includes(type)?'smooth':['autoBevel','vertexBevel'].includes(type)?'bevel':type==='gridFill'?'meshObject':['solidify','voxel','autoQuad','quadPatch','subdivide','weightedNormals','setNormals'].includes(type)?'smooth':['union','intersection'].includes(type)?'difference':type==='weld'?'vertex':type==='mirror'?'mirrorView':type,label:meshLabels[type]+(type==='weld'?'':'…'),enabled:!!op,
           shortcut:{extrude:'E',inset:'I',bevel:'Ctrl B',vertexBevel:'Ctrl Shift B',loop:'Ctrl R',weld:'M'}[type],run:()=>openMesh(op)};
       });
     }
@@ -655,7 +655,7 @@ export function registerAreaEditors(registry,bridge){
         {label:'形变与简化',icon:'smooth',children:meshActions(['geometryNodes','autoBevel','decimate','curveDeform','shrinkwrap'])},
         ...meshActions(['bisect','knifeProject','solidify','mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel','autoQuad'])
       ]),null,{label:'拓扑检查…',icon:'search',enabled:modelState?.selectedIds?.length===1&&!bridge.busy(),run:checkTopology},
-      deletionAction(),null,{label:'调整上次操作…',shortcut:'F9',enabled:!!modeler.editableTransform(),run:adjustLast},
+      deletionAction(),null,{label:'调整上次操作…',icon:'lastOperation',shortcut:'F9',enabled:!!modeler.editableTransform(),run:adjustLast},
       {label:'修改器堆栈…',icon:'layers',enabled:project.document?.source.format==='glb'&&modelState?.activeId>=0&&modelState?.activeId!=null&&!bridge.busy(),
         run:()=>modifierStack.open(modelState.activeId,modelState.sceneItems)},
       {label:'建模操作栈…',icon:'layers',enabled:project.document?.source.format==='glb',run:()=>openMesh(null)}

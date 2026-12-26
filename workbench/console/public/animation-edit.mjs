@@ -1,3 +1,5 @@
+import {Euler,Matrix4,Vector3} from 'three';
+import {boneBasis} from './animation-bone-basis.mjs';
 import {hasChannel} from './animation-keys.mjs';
 
 export function framePlan(clip,{start=clip.start,end=clip.end,step=1}={}){
@@ -30,6 +32,21 @@ export function reflected(bone,bones){
   return matches.length===1?matches[0]:null;
 }
 
+function mirrorFk(bone,dst,values,axis){
+  const reflected=values.map((x,i)=>i===axis||i>=3&&i-3!==axis?-x:x);
+  if(!bone.local&&!dst.local)return reflected;
+  // Map the source channels through the mirror plane into the destination
+  // axes. The reflection acts on both sides of the rotation matrix.
+  const signs=new Vector3(1,1,1).setComponent(axis,-1);
+  const basis=boneBasis(dst).transpose().scale(signs).multiply(boneBasis(bone));
+  const offset=new Vector3().fromArray(values).applyMatrix4(basis);
+  const d=Math.PI/180;
+  const turn=new Matrix4().makeRotationFromEuler(new Euler(values[3]*d,values[4]*d,values[5]*d,'ZYX'));
+  turn.premultiply(basis).multiply(basis.transpose());
+  const e=new Euler().setFromRotationMatrix(turn,'ZYX');
+  return [...offset.toArray(),...nearbyRotation([e.x/d,e.y/d,e.z/d],reflected.slice(3))];
+}
+
 export function poseKeys(clip,frame,pose,ids,operation,axis=0){
   const tracks=clip.tracks.slice(),bones=clip.bones||[];
   for(const bone of bones.filter(b=>ids.has(b.id))){
@@ -45,7 +62,7 @@ export function poseKeys(clip,frame,pose,ids,operation,axis=0){
       if(operation==='reset')v=kind==='ik'?dst.tail:[0,0,0,0,0,0];
       if(operation==='mirror'){
         if(kind==='ik')v=v.map((x,i)=>dst.tail[i]+(x-bone.tail[i])*(i===axis?-1:1));
-        else v=v.map((x,i)=>i===axis||i>=3&&i-3!==axis?-x:x);
+        else v=mirrorFk(bone,dst,v,axis);
       }
       const prior=t.keys.find(k=>k.frame===frame);
       const key={interpolation:'smooth',...prior,frame,values:v};delete key.channels;

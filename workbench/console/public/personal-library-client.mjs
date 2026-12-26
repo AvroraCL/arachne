@@ -39,7 +39,7 @@ export function createPersonalShelf({host,read,canEdit,fillDestination,importRes
     const projectQuery=matchesSearch(name,searchTerms(originalQuery))?originalQuery:name;
     const transferFocus=focus&&(document.activeElement===focus||document.activeElement===document.body);
     const selected=active&&kind===item.kind&&query===originalQuery&&onImported?.(result,doc.id,projectQuery,transferFocus)!==false;
-    notice=item.kind==='smartMasks'?'已追加蒙版效果 · '+item.name:item.kind==='smartMaterials'?'已应用到工程 · '+item.name:
+    notice=item.kind==='smartMasks'?'已追加蒙版效果 · '+item.name:item.kind==='smartMaterials'?result.result?.notice||'已应用到工程 · '+item.name:
       selected?'':'已导入项目，保留当前选择。';
   }
   function icon(control,key,label){

@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {writeMotion} from '../public/animation-exchange.mjs';
-import {unpack,writer} from '../mesh-glb.mjs';
+import {unpack,writer,rows} from '../mesh-glb.mjs';
 import {execFileSync} from 'node:child_process';
 import {bindData} from '../public/animation-rig-data.mjs';
 import {createTestRun} from './test-run-directory.mjs';
@@ -69,6 +69,158 @@ test('mesh edits remap imported weights and shapes across split rows, material s
   t.after(stopMeshWorker);
   const file=path.join(tmp.path,'panels.glb');
   await fs.writeFile(file,riggedPanels());
+  const expanded=[0,1,2,3,2,4],parts=selected=>({nodes:[1],parts:[{primitive:0,selected}]});
+  for(const [op,order,both] of [
+    [{type:'weightedNormals'},expanded,true],
+    [{type:'curveDeform',axis:'X',angle:12},expanded,true],
+    [{type:'shrinkwrap',cutter:0,mm:2},expanded,true],
+    [{type:'setNormals',triangles:[0],axis:[0,0,1]},expanded],
+    [{type:'markSeam',...parts([0,1])},expanded],
+    [{type:'vertexPatch',moves:[[1,[1.1,0,0]]]},expanded],
+    [{type:'flipNormals',...parts([0])},[2,1,0,3,2,4]]
+  ]){
+    const {id}=await importModelProject(file,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:op.type});
+    const before=read(id),original=await bindings(before);
+    const edited=await editProjectMesh(before,{revision:before.revision,operation:{node:1,primitive:0,...op}});
+    const expected=original.map((p,j)=>j===2||j===3&&both?{...p,rows:order.map(i=>p.rows[i])}:p);
+    assert.deepEqual(await bindings(read(id)),expected,op.type);
+    const undo=travel(id,edited.revision,'undo');
+    assert.deepEqual(await bindings(read(id)),original);
+    travel(id,undo.revision,'redo');
+    assert.deepEqual(await bindings(read(id)),expected);
+  }
+  {
+    // Separate the material sheets, keeping distinct weights on coincident
+    // rows within each sheet. Both objects still instance the same mesh.
+    const {doc,bin}=unpack(riggedPanels()),out=writer(doc,bin);
+    doc.meshes[0].primitives[1].attributes.POSITION=out.attribute([2,0,0,3,0,0,3,1,0,2,0,0,2,1,0],'VEC3',5126);
+    const shell=path.join(tmp.path,'shell.glb');
+    await fs.writeFile(shell,out.finish());
+    {
+      const {id}=await importModelProject(shell,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'Subdivision'});
+      const before=read(id),original=await bindings(before);
+      const op={type:'subdivide',node:1,primitive:0,count:1};
+      const edited=await editProjectMesh(before,{revision:before.revision,operation:op});
+      function average(rows){
+        const keys=new Set(rows.flatMap(([weights])=>Object.keys(weights)));
+        const mean=pick=>rows.reduce((sum,row)=>sum+pick(row),0)/rows.length;
+        return [Object.fromEntries([...keys].map(id=>[id,mean(row=>row[0][id]??0)])),mean(row=>row[1])];
+      }
+      function refine(face){
+        return face.map((c,i)=>[c,average([c,face[(i+1)%face.length]]),average(face),average([c,face[(i+face.length-1)%face.length]])]);
+      }
+      async function verify(levels){
+        const actual=await bindings(read(id));
+        assert.deepEqual(actual.slice(0,2),original.slice(0,2));
+        for(const [j,p] of original.slice(2).entries()){
+          let faces=[[0,1,2],[3,2,4]].map(tri=>tri.map(i=>p.rows[i]));
+          for(let i=0;i<levels;i++)faces=faces.flatMap(refine);
+          const expected=faces.flat();
+          assert.equal(actual[j+2].rows.length,expected.length);
+          actual[j+2].rows.forEach(([weights,z],i)=>{
+            assert.ok(Math.abs(z-expected[i][1])<1e-6,'shape '+i+' '+z+' != '+expected[i][1]);
+            for(const key of new Set([...Object.keys(expected[i][0]),...Object.keys(weights)]))
+              assert.ok(Math.abs((weights[key]??0)-(expected[i][0][key]??0))<1e-6,'weight '+i);
+          });
+        }
+      }
+      await verify(1);
+      const undo=travel(id,edited.revision,'undo');
+      assert.deepEqual(await bindings(read(id)),original);
+      travel(id,undo.revision,'redo');await verify(1);
+      const revise=changes=>editProjectMesh(read(id),{revision:read(id).revision,index:0,operation:{...op,...changes}});
+      await revise({count:2});await verify(2);
+      await revise({count:1});await verify(1);
+      await revise({disabled:true});await verify(0);
+      await revise({count:2});await verify(2);
+      const reopened=JSON.parse(execFileSync(process.execPath,['--input-type=module','-e',
+        "import {read} from './store.mjs'; console.log(JSON.stringify(read(process.argv[1])))",id],
+        {cwd:path.resolve(import.meta.dirname,'..'),encoding:'utf8'}));
+      assert.deepEqual(await bindings(reopened),await bindings(read(id)));
+      const stack=action=>editProjectMesh(read(id),{revision:read(id).revision,stack:{action,index:0,node:1,to:0}});
+      const duplicate=await stack('duplicate');
+      await verify(4);
+      travel(id,duplicate.revision,'undo');
+      await stack('link');
+      const peers=await bindings(read(id));
+      assert.deepEqual(peers.slice(0,2),peers.slice(2).map(p=>({...p,name:'Left'})));
+      await revise({count:1});
+      const smaller=await bindings(read(id));
+      assert.deepEqual(smaller.slice(0,2),smaller.slice(2).map(p=>({...p,name:'Left'})));
+      travel(id,read(id).revision,'undo');
+      travel(id,read(id).revision,'undo');
+      const sculpted=commit(id,read(id).revision,next=>{
+        next.paint.animation.shapes.find(s=>s.object==='Right').deltas[2]=[1,2,3];
+        return next;
+      },'独立修改细分中心形态');
+      await assert.rejects(revise({disabled:true}),/独立的蒙皮权重/);
+      assert.equal(read(id).revision,sculpted.revision);
+      travel(id,sculpted.revision,'undo');
+      const changed=commit(id,read(id).revision,next=>{
+        next.paint.animation.bones[0].bindings.Right.weights[1]=.4;
+        return next;
+      },'独立绘制细分中点权重');
+      await assert.rejects(revise({count:1}),/独立的蒙皮权重/);
+      assert.equal(read(id).revision,changed.revision);
+      assert.equal(read(id).paint.animation.bones[0].bindings.Right.weights[1],.4);
+    }
+    const {id}=await importModelProject(shell,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'Shell'});
+    const before=read(id),original=await bindings(before);
+    const op={type:'solidify',node:1,primitive:0,mm:2,rim:true};
+    const edited=await editProjectMesh(before,{revision:before.revision,operation:op});
+    const outer=[0,1,2,3,2,4],inner=[2,1,0,4,2,3];
+    const rim=[1,0,0,1,3,4,4,3,2,1,1,2,4,2,2,4];
+    const expected=order=>[...original.slice(0,2),...original.slice(2).map(p=>({...p,rows:order.map(i=>p.rows[i])}))];
+    const closed=expected([...outer,...inner,...rim]);
+    assert.deepEqual(await bindings(read(id)),closed);
+    const undo=travel(id,edited.revision,'undo');
+    assert.deepEqual(await bindings(read(id)),original);
+    travel(id,undo.revision,'redo');
+    assert.deepEqual(await bindings(read(id)),closed);
+    const reopened=JSON.parse(execFileSync(process.execPath,['--input-type=module','-e',
+      "import {read} from './store.mjs'; console.log(JSON.stringify(read(process.argv[1])))",id],
+      {cwd:path.resolve(import.meta.dirname,'..'),encoding:'utf8'}));
+    assert.deepEqual(await bindings(reopened),closed);
+    const revise=changes=>editProjectMesh(read(id),{revision:read(id).revision,index:0,operation:{...op,...changes}});
+    await revise({rim:false});
+    assert.deepEqual(await bindings(read(id)),expected([...outer,...inner]));
+    await revise({mm:4});
+    assert.deepEqual(await bindings(read(id)),closed);
+    await revise({disabled:true});
+    assert.deepEqual(await bindings(read(id)),expected(outer));
+    await revise({disabled:false});
+    assert.deepEqual(await bindings(read(id)),closed);
+    const innerRim=rim.flatMap((_,i)=>i%4?[]:rim.slice(i,i+4).reverse());
+    const resultMesh=unpack(await fs.readFile(read(id).source.reviewSource));
+    const part=resultMesh.doc.meshes[resultMesh.doc.nodes[1].mesh].primitives[0];
+    const ids=rows(resultMesh,part.indices,'SCALAR',true);
+    for(const [type,selected,order] of [
+      ['normalsInside',Array.from({length:ids.length/3},(_,i)=>i),[...inner,...outer,...innerRim]],
+      ['triangulateFaces',[4],[...outer,...inner,...Array.from(ids.slice(12,18),i=>rim[i-12]),...rim.slice(4)]]
+    ]){
+      const next=await editProjectMesh(read(id),{revision:read(id).revision,operation:{type,node:1,...parts(selected)}});
+      const target=expected(order)[2];
+      assert.deepEqual(await bindings(read(id)),closed.map((p,i)=>i===2?target:p),type);
+      travel(id,next.revision,'undo');
+    }
+    const changed=commit(id,read(id).revision,next=>{
+      next.paint.animation.bones[0].bindings.Right.weights[12]=.4;
+      return next;
+    },'独立绘制封边权重');
+    await assert.rejects(revise({rim:false}),/独立的蒙皮权重/);
+    assert.equal(read(id).revision,changed.revision);
+    assert.equal(read(id).paint.animation.bones[0].bindings.Right.weights[12],.4);
+    travel(id,changed.revision,'undo');
+    const stack=action=>editProjectMesh(read(id),{revision:read(id).revision,stack:{action,index:0,node:1,to:0}});
+    const doubled=await stack('duplicate');
+    assert.deepEqual(await bindings(read(id)),expected([...outer,...inner,...rim,...inner,...outer,...innerRim]));
+    travel(id,doubled.revision,'undo');
+    await stack('link');
+    const linked=rows=>[...rows.slice(2).map(p=>({...p,name:'Left'})),...rows.slice(2)];
+    assert.deepEqual(await bindings(read(id)),linked(closed));
+    await revise({rim:false});
+    assert.deepEqual(await bindings(read(id)),linked(expected([...outer,...inner])));
+  }
   for(const uniqueMaterial of [false,true]){
     const {id}=await importModelProject(file,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'Panels'});
     const before=read(id),original=await bindings(before);
@@ -105,6 +257,10 @@ test('mesh edits remap imported weights and shapes across split rows, material s
     await editProjectMesh(read(id),{revision:restored.revision,index:0,operation:op});
     assert.deepEqual(await bindings(read(id)),expected);
     if(uniqueMaterial)continue;
+    const normal=await editProjectMesh(read(id),{revision:read(id).revision,beforeModifiers:true,
+      operation:{type:'setNormals',node:1,primitive:0,axis:[0,0,1],triangles:[0]}});
+    assert.deepEqual(await bindings(read(id)),expected);
+    travel(id,normal.revision,'undo');
     const stack=async(action,to)=>editProjectMesh(read(id),{revision:read(id).revision,stack:{action,index:0,node:1,to}});
     const doubled=await stack('duplicate');
     assert.deepEqual(await bindings(read(id)),[...expected.slice(0,2),...expected.slice(2).map(p=>({...p,rows:[...p.rows,...p.rows]}))]);

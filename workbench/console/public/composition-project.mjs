@@ -118,6 +118,7 @@ export function validateComposition(p,assets){
   for(const s of p.shots){
     if(p.profile==='layers'){
       requireValue(s.scene===true&&!s.asset&&s.mode===undefined&&frames(s.duration)&&s.duration>0&&typeof s.bookmark==='string'&&s.bookmark.length<=128,'场景镜头');
+      requireValue(s.splitGroup===undefined||typeof s.splitGroup==='string'&&s.splitGroup.length>0&&s.splitGroup.length<=64,'镜头分段');
       requireValue(s.transition===undefined||sceneTransitions.includes(s.transition),'镜头转场');
       requireValue(s.transitionFrames===undefined||(Number.isInteger(s.transitionFrames)&&s.transitionFrames>=1&&s.transitionFrames<=120),'转场时长');
       continue;
