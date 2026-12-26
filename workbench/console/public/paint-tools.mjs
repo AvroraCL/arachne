@@ -3,7 +3,7 @@ import {adjustmentKeys,relativeMotion} from './adjustment-gesture.mjs';
 import {studio,penPressure} from './studio-runtime.mjs';
 import {recordedGesture} from './ui-gesture.mjs';
 import {canvasCoordinates} from './image-canvas-coordinates.mjs';
-import {drawingBrushLimits} from './uv-selection-geometry.mjs';
+import {drawingBrushLimits,imageBrushOutline} from './uv-selection-geometry.mjs';
 import {paintChannels,effectiveValues} from './paint-channels.mjs';
 import {Vector3} from 'three';
 import {orientProjector} from './chromove-decal-chart.mjs';
@@ -199,7 +199,6 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     const radius=gesture?.uv?gesture.stroke.radius:uvBrushRadius();
     const scale=gesture?.uv&&drawingBrush&&pressureSize.checked&&penPressure!==null?Math.max(.05,penPressure):1;
     const diameter=2*radius*scale*canvasBounds.width;
-    uvCursor.style.setProperty('--brush-diameter',Math.max(3,diameter)+'px');
     setTipOutline(canvasBounds,diameter,gesture?.stroke.tip??brushTip());
     uvCursor.toggleAttribute('data-small',diameter<6);
     uvCursor.style.left=x-bounds.left+'px';
@@ -207,9 +206,12 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     setUVCursorVisible(true);
   }
   function setTipOutline(coordinates,diameter,tip){
+    const [width,height,angle]=drawingBrush
+      ?imageBrushOutline(coordinates.height/coordinates.width,tip?.roundness??1,tip?.angle??0):[1];
+    uvCursor.style.setProperty('--brush-diameter',Math.max(3,diameter*width)+'px');
     if(!drawingBrush)return;
-    uvCursor.style.setProperty('--brush-tip-height',Math.max(3,diameter*(tip?.roundness??1)*coordinates.height/coordinates.width)+'px');
-    uvCursor.style.setProperty('--brush-tip-angle',coordinates.direction(tip?.angle??0)+'deg');
+    uvCursor.style.setProperty('--brush-tip-height',Math.max(3,diameter*height)+'px');
+    uvCursor.style.setProperty('--brush-tip-angle',coordinates.direction(angle)+'deg');
   }
   function uvControl(event){return event.target.closest('.uv-controls,#uv-wipe-control');}
   function showCursor(node,point,anchor,radius){
@@ -473,10 +475,9 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     event.preventDefault();event.stopImmediatePropagation();
   }
   function drawTipGesture(){
-    const bounds=uvHost.getBoundingClientRect(),diameter=Math.max(3,2*uvBrushRadius()*canvasCoordinates(uvCanvas).width);
+    const bounds=uvHost.getBoundingClientRect(),coordinates=canvasCoordinates(uvCanvas);
     const x=tipGesture.x-bounds.left,y=tipGesture.y-bounds.top;
-    uvCursor.style.setProperty('--brush-diameter',diameter+'px');
-    setTipOutline(canvasCoordinates(uvCanvas),diameter,brushTip());
+    setTipOutline(coordinates,2*uvBrushRadius()*coordinates.width,brushTip());
     uvCursor.style.setProperty('--brush-hardness',Math.round(100*amount(hardness))+'%');
     uvCursor.removeAttribute('data-small');uvCursor.setAttribute('data-tip-adjust','');
     uvCursor.style.left=x+'px';uvCursor.style.top=y+'px';

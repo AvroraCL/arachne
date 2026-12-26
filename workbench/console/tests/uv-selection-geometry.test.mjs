@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {documentGeometry,sampleImagePixel,combineUVSelections,transformUVSelection,uvCorners,uvBounds,
+import {documentGeometry,sampleImagePixel,combineUVSelections,transformUVSelection,uvCorners,uvBounds,imageBrushOutline,
   insideSelectionOutline,selectionDragDelta,offsetUVSelection,marqueeGeometry,dragSelectionDraft,
   selectionDraftControls,selectionPixelAxes,selectionDraftPoint,selectionImageBounds,selectionImagePatch,selectionEllipse,
   selectionRotationHandle,selectionLassoStep,selectionPolygonCursor,selectionHasShape,
@@ -116,6 +116,19 @@ test('selection samples enforce source-specific options before rasterizing',()=>
   assert.throws(()=>validateSelectionSample({...path,layerId:null}),/闭合路径/);
   assert.throws(()=>validateSelectionSample({...reshape,previous:undefined}),/选区变换参数/);
   assert.throws(()=>validateSelectionSample({...wand,candidate:previous}),/选区修改参数/);
+});
+
+test('brush cursor matches rotated stamps after nonuniform image resize',()=>{
+  for(const [aspect,roundness,angle] of [[2,.5,90],[.6,.3,-45],[1,.7,37],[1.8,1,-30],[.5,.9,0]]){
+    const [w,h,rotation]=imageBrushOutline(aspect,roundness,angle);
+    const a=angle*Math.PI/180,b=rotation*Math.PI/180;
+    for(let i=0;i<32;i++){
+      const t=i*Math.PI/16,x=Math.cos(t),y=roundness*Math.sin(t);
+      const u=x*Math.cos(a)-y*Math.sin(a),v=aspect*(x*Math.sin(a)+y*Math.cos(a));
+      const distance=Math.hypot((u*Math.cos(b)+v*Math.sin(b))/w,(v*Math.cos(b)-u*Math.sin(b))/h);
+      assert.ok(Math.abs(1-distance)<1e-10);
+    }
+  }
 });
 
 test('drawing radius controls stay inside stroke limits after image resize',()=>{

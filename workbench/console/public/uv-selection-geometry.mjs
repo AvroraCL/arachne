@@ -347,6 +347,12 @@ export function imageCanvasVisiblePixels(axes,center,{left,top,right,bottom}){
 
 export const imageCanvasDirection=(angle,cos,sin,sign)=>kernel.image_canvas_direction(angle,cos,sin,sign);
 
+export function imageBrushOutline(aspect,roundness,angle){
+  const data=coordinates(3);
+  kernel.image_brush_outline(coordinatePointer,aspect,roundness,angle);
+  return [data[0],data[1],data[2]];
+}
+
 export function imageCanvasMatrix(points,size){
   const data=coordinates(6);
   writePairs(data,0,points);
