@@ -401,6 +401,7 @@ async function api(url,data,signal){
     const result=activeStack(reply);
     if(result?.document?.paint)result.document=activeStack(result.document);
     if(id){
+      if(id===doc?.id&&url.endsWith('/library-import')&&result.notice)$('status').textContent=result.notice;
       if(id===doc?.id&&response.headers.has('X-Arachne-Draft'))draftState=response.headers.get('X-Arachne-Draft');
       projectSaveErrors.delete(id);
       if(url.endsWith('/commands')&&result.id===id&&result.revision===data.revision+1&&

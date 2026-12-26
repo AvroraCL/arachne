@@ -33,6 +33,9 @@ export function createPersonalLibrary({root,readProject,projectFolder,commitProj
     const doc=project(projectId,projectRevision);
     key(resourceId);
     const {preset,...prepared}=planPersonalCapture(textureSetDocument(doc,textureSet).paint,kind,resourceId);
+    // Object indices are local to a model. Keep provenance in the saved
+    // preset, not in the public shelf metadata or the source layers.
+    if(kind==='smartMaterials'&&preset.layers.some(layer=>layer.geometryMask))preset.geometryProjectId=doc.id;
     const capture={kind,resourceId,name,...prepared,fonts:fontCopies(preset),assets:doc.paint.assets,updated:new Date().toISOString()};
     return indexOperation('save',{revision,capture,source:path.join(projectFolder(doc.id),'assets'),
       destination:blobs,presets,preset});
@@ -42,6 +45,10 @@ export function createPersonalLibrary({root,readProject,projectFolder,commitProj
     const {kind,name,graph,assets,copies,preset,resourceId:copyId}=indexOperation('import',{revision,id,existing:doc.paint.assets,presets,
       placement:placement!==undefined,placementIsObject:!!placement&&typeof placement==='object'});
     const fonts=fontCopies(preset,doc.paint.textFonts);
+    // Only change this import's decoded copy. Legacy presets without an
+    // origin cannot safely identify objects in the destination project.
+    const detachGeometry=kind==='smartMaterials'&&preset.geometryProjectId!==doc.id&&preset.layers.some(layer=>layer.geometryMask);
+    if(detachGeometry)for(const layer of preset.layers)delete layer.geometryMask;
     let resourceId=copyId,layerId;
     const document=commitProject(doc.id,projectRevision,next=>{
       next.paint.assets=assets;
@@ -60,7 +67,8 @@ export function createPersonalLibrary({root,readProject,projectFolder,commitProj
       if(copies.length||fonts.length)libraryTool('personal-library-files',{source:blobs,destination:path.join(projectFolder(doc.id),'assets'),assets:copies,fonts},64*1024);
       return next;
     },kind==='smartMasks'?'应用智能蒙版':preset?'应用智能材质':placement?'导入个人材质并创建填充层':'从个人库导入独立资源副本');
-    return {document,resource:{kind,id:resourceId},...(layerId?{layerId}:{})};
+    return {document,resource:{kind,id:resourceId},...(layerId?{layerId}:{}),
+      ...(detachGeometry?{notice:'已应用智能材质。原模型的几何蒙版已移除，请在当前模型上重新选择零件。'}:{})};
   }
   function update({revision,id,patch}){
     return indexOperation('update',{revision,id,patch:patch??null,updated:new Date().toISOString()});
