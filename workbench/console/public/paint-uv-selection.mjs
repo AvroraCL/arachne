@@ -105,8 +105,11 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
   function point(event){
     return canvasPoint(canvas,event);
   }
-  function selectionShift(selection,start,end){
-    return selectionDragDelta(selection.rect,end[0]-start[0],end[1]-start[1],!!selection.coverage);
+  function limitPoint(p,frame){
+    return frame?p.map((v,i)=>clamp(v,frame[i],frame[i+2])):p;
+  }
+  function selectionShift(selection,start,end,frame){
+    return selectionDragDelta(selection.rect,end[0]-start[0],end[1]-start[1],!!selection.coverage,frame);
   }
   function currentSelection(){
     const selected=selectedRegion(context());
@@ -396,7 +399,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
       const selected=selectedRegion(state);
       if(!selected)return false;
       const {rect}=selected;
-      const shift=selectionDragDelta(rect,move[0],move[1],false);
+      const shift=selectionDragDelta(rect,move[0],move[1],!!selected.coverage,state.canvasRect);
       if(selected.coverage){
         if(shift.some(value=>value!==0))void sample({source:'refine',operation:'reshape',
           transform:{offset:shift,scale:[1,1],angle:0,pivot:center(rect)}},state,selected);
@@ -462,7 +465,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
   });
 
   function updateLasso(end,final=false){
-    const step=selectionLassoStep(gesture.path,end,canvasCoordinates(canvas),final);
+    const step=selectionLassoStep(gesture.path,limitPoint(end,owner?.canvasRect),canvasCoordinates(canvas),final);
     gesture.path=step.path;region=step.region;
   }
 
@@ -471,7 +474,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
     const previous=gesture.last;
     gesture.last=p;
     if(gesture.reposition){
-      const shift=selectionShift(region,previous,p);
+      const shift=selectionShift(region,previous,p,owner?.canvasRect);
       gesture.start=gesture.start.map((n,i)=>n+shift[i]);
       gesture.end=gesture.end.map((n,i)=>n+shift[i]);
       region=offsetUVSelection(region,shift);
@@ -480,7 +483,9 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
     const {start,offset}=gesture;
     if(!event.altKey)gesture.altMode=false;
     const centered=event.altKey&&!gesture.altMode;
-    const {end,rect}=marqueeGeometry(start,p,offset,centered,lockShape(event));
+    const square=lockShape(event),frame=owner?.canvasRect;
+    const axes=square&&frame?canvasCoordinates(canvas):null;
+    const {end,rect}=marqueeGeometry(start,p,offset,centered,square,frame,axes?axes.height/axes.width:1);
     gesture.end=end;
     region=kind==='ellipse'?{rect,polygon:selectionEllipse(rect)}:{rect};
   }
@@ -501,9 +506,10 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
     return {mode,modifier};
   }
   function updateTrace(event){
-    const {cursor,close,append}=selectionPolygonCursor(point(event),trace.points[0],trace.points.at(-1),
+    const frame=trace.origin.canvasRect;
+    const {cursor,close,append}=selectionPolygonCursor(limitPoint(point(event),frame),trace.points[0],trace.points.at(-1),
       canvasCoordinates(canvas),trace.points.length>=3,event.shiftKey);
-    trace.cursor=cursor;trace.close=close;
+    trace.cursor=limitPoint(cursor,frame);trace.close=close;
     return append;
   }
   function renderTrace(){
@@ -545,6 +551,8 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
     if(!state.interactive||gesture||request||tool==='none'||event.button!==0||isHandHeld()||
        event.target.closest('.uv-controls,#uv-wipe-control'))return;
     const start=point(event);
+    const frame=state.canvasRect;
+    if(!draft&&!trace&&frame&&start.some((n,i)=>n<frame[i]||n>frame[i+2]))return;
     if((tool==='wand'||tool==='colorRange')&&!draft){
       if(start.every(n=>n>=0&&n<=1)){
         const selected=selectedRegion(state),{mode}=gestureCombination(event,selected),range=tool==='colorRange';
@@ -596,7 +604,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
     }else if(kind==='rect'||kind==='ellipse'){
       updateMarquee(p,event);render();
     }else if(kind==='move-selection'){
-      gesture.shift=selectionShift(before.region,start,p);
+      gesture.shift=selectionShift(before.region,start,p,before.owner.canvasRect);
       render();
     }else{
       Object.assign(draft,dragSelectionDraft(before,kind,start,p,event.shiftKey));
@@ -628,7 +636,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
       const {before,start}=previous;
       if(event.type!=='pointerup')assign(before.region,before.owner);
       else {
-        const shift=selectionShift(before.region,start,point(event));
+        const shift=selectionShift(before.region,start,point(event),before.owner.canvasRect);
         if(!before.region.coverage)region=offsetUVSelection(before.region,shift);
         else if(shift.some(n=>n!==0)){
           const state=context();

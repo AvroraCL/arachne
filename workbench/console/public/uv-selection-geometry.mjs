@@ -2787,17 +2787,23 @@ export function uvBounds(points){
   return [data[0],data[1],data[2],data[3]];
 }
 
-export function selectionDragDelta(rect,dx,dy,snapPixels){
-  const data=coordinates(4);
+export function selectionDragDelta(rect,dx,dy,snapPixels,frame){
+  const data=coordinates(frame?8:4);
   data.set(rect);
-  kernel.selection_drag_delta(coordinatePointer,dx,dy,snapPixels);
+  if(frame){
+    data.set(frame,4);
+    kernel.selection_frame_drag(coordinatePointer,dx,dy,snapPixels,coordinatePointer+32);
+  }else kernel.selection_drag_delta(coordinatePointer,dx,dy,snapPixels);
   return [data[0],data[1]];
 }
 
-export function marqueeGeometry(start,cursor,offset,centered,square){
-  const data=coordinates(6);
+export function marqueeGeometry(start,cursor,offset,centered,square,frame,aspect=1){
+  const data=coordinates(frame?10:6);
   data.set(start);data.set(offset,2);
-  kernel.selection_marquee(coordinatePointer,cursor[0],cursor[1],centered,square);
+  if(frame){
+    data.set(frame,6);
+    kernel.selection_frame_marquee(coordinatePointer,cursor[0],cursor[1],centered,square,coordinatePointer+48,aspect);
+  }else kernel.selection_marquee(coordinatePointer,cursor[0],cursor[1],centered,square);
   return {end:[data[0],data[1]],rect:[data[2],data[3],data[4],data[5]]};
 }
 

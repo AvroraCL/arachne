@@ -206,6 +206,21 @@ test('marquee keeps centered square and repositioned anchor inside the canvas',(
     {end:[0,.25],rect:[0,.25,.25,.5]});
 });
 
+test('document gestures stay inside the displayed frame and preserve sampled coverage at its edges',()=>{
+  const frame=[.375,.4375,.625,.5625];
+  const bounds=[2253,1920,2458,2176].map(v=>v/4096);
+  assert.deepEqual(selectionDragDelta(bounds,.15,-.2,true,frame),[102/4096,-128/4096]);
+  assert.deepEqual(selectionDragDelta(bounds,.15,-.2,false,frame),[102/4096,-128/4096]);
+  const halfPixel=[1536,1792,2559.5,2303.5].map(v=>v/4096);
+  assert.deepEqual(selectionDragDelta(bounds,.1,.1,true,halfPixel),[101/4096,127/4096]);
+  assert.deepEqual(marqueeGeometry([.5,.5],[.75,.75],[0,0],false,false,frame).rect,
+    [.5,.5,.625,.5625]);
+  assert.deepEqual(marqueeGeometry([.5,.5],[.75,.75],[0,0],true,true,frame).rect,
+    [.4375,.4375,.5625,.5625]);
+  assert.deepEqual(marqueeGeometry([.5,.5],[.75,.75],[0,0],false,true,frame,.5).rect,
+    [.5,.5,.53125,.5625]);
+});
+
 test('UV free transform keeps Shift constraints, flipped scale and placed-image limits',()=>{
   const draft={owner:{},region:region(.25,.25,.75,.75),offset:[0,0],scale:[-1,1],angle:0};
   assert.deepEqual(dragSelectionDraft(draft,'move',[.5,.5],[.75,.625],true).offset,[.25,0]);

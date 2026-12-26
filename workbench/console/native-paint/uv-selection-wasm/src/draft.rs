@@ -132,8 +132,26 @@ pub extern "C" fn shape_drag_placement(values: &mut [f64; 5]) {
 
 #[no_mangle]
 pub extern "C" fn selection_drag_delta(bounds: &mut [f64; 4], dx: f64, dy: f64, snap_pixels: bool) {
+    selection_frame_drag(bounds, dx, dy, snap_pixels, &[0., 0., 1., 1.]);
+}
+
+#[no_mangle]
+pub extern "C" fn selection_frame_drag(
+    bounds: &mut [f64; 4], dx: f64, dy: f64, snap_pixels: bool, frame: &[f64; 4],
+) {
+    // A sampled selection is clipped at pixel centers by the native rasterizer.
+    // Restrict movement to those same rows, even on half-pixel 8K frames.
+    let edges = if snap_pixels {
+        frame.map(|edge| (edge * RESOLUTION - 0.5).ceil() / RESOLUTION)
+    } else {
+        *frame
+    };
     for (axis, delta) in [dx, dy].into_iter().enumerate() {
-        let delta = clamp(delta, -bounds[axis], 1. - bounds[axis + 2]);
+        // A crop can leave a saved path partly outside the visible frame.
+        // Allow bringing it back without moving it on a stationary click.
+        let low = (edges[axis] - bounds[axis]).min(0.);
+        let high = (edges[axis + 2] - bounds[axis + 2]).max(0.);
+        let delta = clamp(delta, low, high);
         bounds[axis] = if snap_pixels {
             round_for_drag(delta * RESOLUTION) / RESOLUTION
         } else {
@@ -150,29 +168,50 @@ pub extern "C" fn selection_marquee(
     centered: bool,
     square: bool,
 ) {
+    selection_frame_marquee(values, x, y, centered, square, &[0., 0., 1., 1.], 1.);
+}
+
+#[no_mangle]
+pub extern "C" fn selection_frame_marquee(
+    values: &mut [f64; 6],
+    x: f64,
+    y: f64,
+    centered: bool,
+    square: bool,
+    frame: &[f64; 4],
+    aspect: f64,
+) {
     let start = [values[0], values[1]];
-    let mut end = [(x - values[2]).clamp(0., 1.), (y - values[3]).clamp(0., 1.)];
-    let limits = start.map(|n| n.min(1. - n));
-    if centered {
-        for i in 0..2 {
-            end[i] = clamp(end[i], start[i] - limits[i], start[i] + limits[i]);
-        }
+    let mut end = [x - values[2], y - values[3]];
+    let mut limits = [0.; 2];
+    for i in 0..2 {
+        let (lo, hi) = (frame[i], frame[i + 2]);
+        limits[i] = (start[i] - lo).min(hi - start[i]).max(0.);
+        end[i] = if centered {
+            clamp(end[i], start[i] - limits[i], start[i] + limits[i])
+        } else {
+            clamp(end[i], lo, hi)
+        };
     }
     if square {
+        // Constrain in displayed document pixels, not in the backing grid.
+        let scale = [1., if aspect.is_finite() && aspect > 0. { aspect } else { 1. }];
         let delta = [end[0] - start[0], end[1] - start[1]];
         let signs = delta.map(|n| if n < 0. { -1. } else { 1. });
-        let mut side = delta[0].abs().max(delta[1].abs());
+        let mut side = delta[0].abs().max(delta[1].abs() * scale[1]);
         for i in 0..2 {
             let limit = if centered {
                 limits[i]
             } else if signs[i] < 0. {
-                start[i]
+                start[i] - frame[i]
             } else {
-                1. - start[i]
+                frame[i + 2] - start[i]
             };
-            side = side.min(limit);
+            side = side.min(limit * scale[i]);
         }
-        end = [start[0] + signs[0] * side, start[1] + signs[1] * side];
+        for i in 0..2 {
+            end[i] = start[i] + signs[i] * side / scale[i];
+        }
     }
     let first = if centered {
         [2. * start[0] - end[0], 2. * start[1] - end[1]]
