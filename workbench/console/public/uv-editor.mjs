@@ -100,18 +100,20 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       command('从三维视图读取选区',()=>readScene(true),'',!!project.scene),null,...inspection.items()];
   }
   const atlasSettings={margin:8,angle:60,rotate:true,...state.uvAtlas};
+  const selectedEdgeIslands=()=>new Set([...selected].map(i=>mesh.edges[i].island));
   function atlas(method){
     if(!mesh||drag||transform||pending)return;
     const origin=project.origin(),{layout,triangles}=mesh;
+    const edgeIslands=mode===1?selectedEdgeIslands():null;
     let offset=0;
     const picked=layout.map(part=>{
       const local=new Set();
       for(const id of part.islands){
         const triangle=triangles[offset++];
-        // Islands may touch at one vertex. Use the actual island selection
-        // in island mode to avoid picking up a stationary neighbour.
+        // A selected edge belongs to one island, even if one endpoint touches
+        // a stationary neighbor. Only vertex selection can span that contact.
         if(mode===3?selected.has(triangle.island):mode===2?selected.has(triangle.face):
-          triangle.ids.some(v=>vertices.has(v)))local.add(id);
+          mode===1?edgeIslands.has(triangle.island):triangle.ids.some(v=>vertices.has(v)))local.add(id);
       }
       return [...local];
     });
@@ -340,10 +342,21 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   function selectAll(on){if(mesh)setSelection(on?allIds(mesh.groups[mode]):[]);}
   function invert(){if(mesh)setSelection(allIds(mesh.groups[mode]).filter(id=>!selected.has(id)));}
   function linked(){
-    if(!mesh)return;
-    const touched=new Set();
-    for(const group of mesh.groups[3])if(group.some(i=>vertices.has(i)))for(const id of group)touched.add(id);
-    setSelection(allIds(mesh.groups[mode]).filter(i=>mesh.groups[mode][i].every(id=>touched.has(id))));
+    if(!mesh||mode===3)return;
+    if(mode===1){
+      const islands=selectedEdgeIslands();
+      setSelection(allIds(mesh.edges).filter(i=>islands.has(mesh.edges[i].island)));
+    }else if(mode===2){
+      const islands=new Set();
+      for(const t of mesh.triangles)if(selected.has(t.face))islands.add(t.island);
+      const faces=new Set();
+      for(const t of mesh.triangles)if(islands.has(t.island))faces.add(t.face);
+      setSelection(faces);
+    }else{
+      const touched=new Set();
+      for(const group of mesh.groups[3])if(group.some(i=>vertices.has(i)))for(const id of group)touched.add(id);
+      setSelection(touched);
+    }
   }
   function sync(){
     const doc=project.document,name=material();

@@ -22,7 +22,7 @@ export function uvTopology(layout){
         const key=Math.min(a,b)*part.vertices.length+Math.max(a,b);
         const edge=byEdge.get(key);
         if(edge){edge.boundary=false;if(edge.face===face)edge.internal=true;}
-        else byEdge.set(key,{ids:[a,b],face,boundary:true});
+        else byEdge.set(key,{ids:[a,b],face,island,boundary:true});
       }
     }
     for(const edge of byEdge.values())if(!edge.internal)edges.push(edge);

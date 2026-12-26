@@ -40,7 +40,9 @@ try{
       selectComponents(){return false;}};
     const project={scene,document:{id:'uv',revision:1,paint:{},source:{format:'glb'}},origin:()=>({id:'uv',revision:1})};
     window.operations=[];
+    window.loadLayout=next=>{initial=next;project.document.source.reviewSource='point-contact';editor.sync();};
     const bridge={busy:()=>false,editMesh:async(_,request)=>{
+      if(request.preview&&request.operation)return previewAtlas(request.operation);
       if(request.preview)return structuredClone({...initial,set:request.uvSet});
       operations.push(request.operation);
     }};
@@ -81,4 +83,36 @@ try{
   await keys('a','g','1','Enter','Escape');
   assert.deepEqual(await page.evaluate(()=>operations.splice(0)),[]);
   console.log('PASS secondary UDIM edits preserve the paint UV and the primary transfer preference');
+  const model=unpack(bytes),out=writer(model.doc,model.bin);
+  const vertices=[[.5,.5],[.1,.5],[.5,.1],[.9,.5],[.5,.9]];
+  model.doc.scenes[0].nodes=[0];
+  model.doc.meshes[0].primitives=[{material:0,attributes:{
+    POSITION:out.attribute(vertices.flatMap(([u,v])=>[u,v,0]),'VEC3',5126),
+    TEXCOORD_0:out.attribute(vertices.flat(),'VEC2',5126)
+  },indices:out.attribute([0,1,2,0,3,4],'SCALAR',5125)}];
+  const touching=out.finish(),layout=read(touching);
+  let preview;
+  await page.exposeFunction('previewAtlas',async operation=>preview=await evaluateMesh(touching,{operation,preview:true}));
+  await page.evaluate(layout=>{
+    Object.assign(scene,{mode:'edit',activeId:0,element:'edge',selectComponents:()=>true,
+      readComponents:()=>({mode:'edge',node:0,parts:[{primitive:0,selected:[0,1]}]})});
+    loadLayout(layout);
+  },layout);
+  const count=()=>page.locator('main').getAttribute('data-uv-count');
+  assert.equal(await count(),'1');
+  await keys('Control+p');
+  await page.locator('.uv-atlas-dialog [type=submit]:enabled').click({timeout:4000});
+  const [pack]=await page.evaluate(()=>operations.splice(0));
+  assert.deepEqual(pack.selection,[[layout.layout[0].islands[0]]]);
+  const part=read((await evaluateMesh(touching,{operation:pack})).bytes).layout[0];
+  const corners=p=>p.corners.map(i=>p.vertices[i]);
+  assert.deepEqual(corners(part),preview.coords[0].map(pair=>pair.map(Math.fround)));
+  assert.deepEqual(corners(part).slice(3),corners(layout.layout[0]).slice(3));
+  await keys('Control+l');
+  assert.equal(await count(),'3');
+  for(const mode of ['3','4']){
+    await keys(mode,'Control+l');
+    assert.equal(await count(),'1');
+  }
+  console.log('PASS edge selection and atlas packing leave point-contact islands in place');
 }finally{await browser.close();}
