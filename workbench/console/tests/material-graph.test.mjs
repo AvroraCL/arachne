@@ -65,6 +65,36 @@ test('glass optics follow just the connected surface, including scalar math, rer
   assert.throws(()=>compileLibraryMaterial(pbr),/玻璃/);
 });
 
+test('surface mixes use each glass IOR and follow constant math through reroutes',()=>{
+  const node=(type,id,patch={})=>{
+    const n=makeNode(type,0,0,id);
+    Object.assign(n.params,patch);
+    return n;
+  };
+  const wire=(node,port,to,input)=>({from:{node,port},to:{node:to,port:input}});
+  const graph={version:1,material:'f_16xl',nodes:[
+    node('glass','a',{ior:1.1}),node('glass','b'),node('value','ior',{value:2.2}),
+    node('math','sum',{operation:'add',a:.5,b:.5}),node('reroute','fan'),
+    node('mixSurface','mix',{factor:.25}),node('output','out')
+  ],links:[
+    wire('a','surface','mix','first'),wire('b','surface','mix','second'),
+    wire('ior','value','b','ior'),wire('mix','surface','out','surface'),
+    wire('sum','value','fan','input'),wire('fan','output','mix','factor')
+  ]};
+  const doc={source:{material:'Main'},paint:{assets:{},textureSets:{Trim:{materialGraph:graph}}}};
+  const optics=()=>glassSurfaces(doc).get('Trim');
+  const original=structuredClone(graph);
+  assert.equal(optics().ior,2.2);
+  assert.deepEqual(graph,original);
+  graph.nodes[0]=node('principled','a',{ior:1.2,coat:1});
+  assert.equal(optics().coat,0);
+  graph.links.at(-1).muted=true;
+  assert.equal(optics().coat,.75);
+  assert.equal(optics().transmission,.25);
+  graph.nodes.find(n=>n.id==='mix').params.factor=0;
+  assert.equal(optics().ior,1.2);
+});
+
 test('glass keeps tint, roughness and normal maps while leaving the imported material intact',()=>{
   const source=new MeshStandardMaterial({color:0xbbddff,opacity:.25,transparent:true,metalness:1,roughness:.23});
   source.map=new Texture();source.roughnessMap=new Texture();source.normalMap=new Texture();

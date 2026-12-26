@@ -94,20 +94,16 @@ export function glassSurfaces(doc,draft){
     if(physical||mixed){
       // Physical lobes use renderer uniforms. Textured mixes are baked for
       // PBR channels, while their optical weights use the authored factor.
-      const recipes=new Map(),constants=new Map();
+      const recipes=new Map();
       const base={coat:0,coatRoughness:.1,transmission:0,sheen:0,sheenRoughness:.5,ior:1.5};
       for(const n of nodes){
         const p=n.params,source=key=>recipes.get(n.inputs[key]?.node)??base;
-        if(n.type==='value')constants.set(n.id,p.value);
-        if(n.type==='reroute'){
-          recipes.set(n.id,source('input'));
-          constants.set(n.id,constants.get(n.inputs.input?.node));
-        }
+        if(n.type==='reroute')recipes.set(n.id,source('input'));
         if(n.type==='principled')recipes.set(n.id,Object.fromEntries(Object.keys(base).map(k=>[k,p[k]])));
-        if(n.type==='glass')recipes.set(n.id,{...base,transmission:1,ior:glassIor??p.ior});
+        if(n.type==='glass')recipes.set(n.id,{...base,transmission:1,ior:p.ior});
         if(n.type==='mixSurface'||n.type==='addSurface'){
           const a=source('first'),b=source('second');
-          const t=Math.min(1,Math.max(0,constants.get(n.inputs.factor?.node)??p.factor??.5));
+          const t=Math.min(1,Math.max(0,p.factor??.5));
           recipes.set(n.id,Object.fromEntries(Object.keys(base).map(k=>[k,a[k]*(1-t)+b[k]*t])));
         }
         if(n.type==='output')surfaces.set(name,{...source('surface'),principled:true,iorMap:false,

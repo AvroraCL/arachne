@@ -205,8 +205,10 @@ fn scalar_math(operation: &str, a: f64, b: f64) -> f64 {
     }
 }
 
-// Fold uniform expressions. Spatial inputs are evaluated per texel by the baker.
-fn glass_ior(plan: &[PlanNode<'_>]) -> Result<Option<f64>, &'static str> {
+// Resolve optical parameters per surface. The baker still follows every wire
+// for per-texel inputs, and the original graph retains its authored defaults.
+fn fold_optical_inputs(plan: &mut [PlanNode<'_>]) -> Result<Option<f64>, &'static str> {
+    let mut glass_ior = None;
     let mut values = HashMap::new();
     for node in plan {
         let scalar = |key: &str| match node.inputs.get(key) {
@@ -220,8 +222,22 @@ fn glass_ior(plan: &[PlanNode<'_>]) -> Result<Option<f64>, &'static str> {
             }),
             "reroute" => scalar("input"),
             "glass" => {
-                let Some(ior) = scalar("ior") else { return Ok(None) };
-                return (0.0..=1000.0).contains(&ior).then_some(Some(ior)).ok_or("玻璃折射率须在 0 到 1000 之间");
+                glass_ior = scalar("ior");
+                if let Some(ior) = glass_ior {
+                    if !(0.0..=1000.0).contains(&ior) {
+                        return Err("玻璃折射率须在 0 到 1000 之间");
+                    }
+                    if node.inputs.contains_key("ior") {
+                        node.params.insert("ior".into(), json!(ior));
+                    }
+                }
+                None
+            }
+            "mixSurface" if node.inputs.contains_key("factor") => {
+                if let Some(factor) = scalar("factor").filter(|f| f.is_finite()) {
+                    node.params.insert("factor".into(), json!(factor.clamp(0.0, 1.0)));
+                }
+                None
             }
             _ => None,
         };
@@ -229,7 +245,7 @@ fn glass_ior(plan: &[PlanNode<'_>]) -> Result<Option<f64>, &'static str> {
             values.insert(node.id, value);
         }
     }
-    Err("玻璃材质缺少折射率")
+    Ok(glass_ior)
 }
 
 pub(super) fn process(bytes: &[u8]) -> Value {
@@ -514,10 +530,14 @@ impl Request {
         if self.action == Action::EvaluateBrush {
             return self.evaluate_brush(&plan);
         }
+        let glass = plan.iter().any(|node| node.kind == "glass");
+        let mixed = plan.iter().any(|node| matches!(node.kind, "mixSurface" | "addSurface"));
+        let ior = if glass || mixed { fold_optical_inputs(&mut plan)? } else { None };
         let mut result = json!({ "version": 1, "output": nodes[output_index].id, "nodes": plan });
         if plan.iter().any(|node|node.kind=="sourceStack"){source::lower(&mut result)?;}
-        if plan.iter().any(|node| node.kind == "glass") {
-            match glass_ior(&plan)? {
+        // A single global IOR only describes an unmixed glass output.
+        if glass && !mixed {
+            match ior {
                 Some(ior) => result["glassIor"] = json!(ior),
                 None => result["glassIorMap"] = json!(true),
             }
