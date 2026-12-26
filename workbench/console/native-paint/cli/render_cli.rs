@@ -2,6 +2,7 @@
 use super::{local_workbench::Workbench, registered_scene, Error};
 use clap::{Args, Subcommand};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 use std::{
     error::Error as StdError,
     fs,
@@ -213,16 +214,71 @@ pub(super) fn download_job_output(
     let artifact =
         find_render_artifact(job, &files_prefix).ok_or("渲染任务没有可下载的成品文件")?;
     let bytes = workbench.get_bytes(&format!("{files_prefix}{artifact}"), MAX_DOWNLOAD_BYTES)?;
+    save_artifact(output, replace, &artifact, &job["render"], &bytes)?;
+    Ok(artifact)
+}
+
+fn save_artifact(output: &Path, replace: bool, artifact: &str, render: &Value, bytes: &[u8]) -> Result<()> {
+    // An EXR job's primary digest refers to the EXR, not the PNG preview.
+    let expected = if artifact.ends_with(".png") {
+        render["pngSha256"].as_str().or_else(|| {
+            (render["fileFormat"] == "PNG").then(|| render["sha256"].as_str()).flatten()
+        })
+    } else if artifact.ends_with(".exr") {
+        render["exrSha256"].as_str()
+    } else {
+        None
+    };
+    if expected.is_some_and(|hash| arachne_paint::file_hash::digest_hex(Sha256::digest(bytes)) != hash) {
+        return Err(Error::new("render_failed", "下载的出图文件与任务指纹不一致").into());
+    }
     if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
-    let mut file = if replace {
-        fs::File::create(output)?
-    } else {
-        fs::File::create_new(output)?
-    };
-    file.write_all(&bytes)?;
-    Ok(artifact)
+    // Never truncate a prior image or its linked copies. Publish only a complete
+    // file, and keep the no-replace guarantee if another writer finishes first.
+    let pending = output.with_file_name(format!(".arachne-render-{}.tmp", Uuid::new_v4()));
+    let mut file = fs::File::create_new(&pending)?;
+    let result = (|| -> Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        if replace {
+            fs::rename(&pending, output)?;
+        } else if let Err(error) = fs::hard_link(&pending, output) {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                return Err(super::output_exists(output).into());
+            }
+            return Err(error.into());
+        }
+        Ok(())
+    })();
+    if !replace || result.is_err() {
+        let _ = fs::remove_file(pending);
+    }
+    result
+}
+
+#[test]
+fn download_protects_previous_outputs_and_checks_the_selected_render_digest() {
+    let root = std::env::temp_dir().join(format!("arachne-render-{}", Uuid::new_v4()));
+    fs::create_dir(&root).unwrap();
+    let output = root.join("render.png");
+    let backup = root.join("backup.png");
+    fs::write(&backup, b"previous").unwrap();
+    fs::hard_link(&backup, &output).unwrap();
+    let png = b"new PNG";
+    let digest = arachne_paint::file_hash::digest_hex(Sha256::digest(png));
+    let render = json!({"fileFormat":"OPEN_EXR","sha256":"exr","exrSha256":"exr","pngSha256":digest});
+    let save = |replace, data: &[u8]| save_artifact(&output, replace, "frame/render.png", &render, data);
+    assert!(save(false, png).is_err());
+    assert!(save(true, b"truncated").is_err());
+    assert_eq!(fs::read(&output).unwrap(), b"previous");
+    save(true, png).unwrap();
+    assert_eq!(fs::read(&output).unwrap(), png);
+    assert_eq!(fs::read(&backup).unwrap(), b"previous");
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
