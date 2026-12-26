@@ -50,11 +50,12 @@ export function componentSurface(surfaces){
     part.edges+=a.distanceTo(b)+b.distanceTo(c)+c.distanceTo(a);
     part.area+=b.sub(a).cross(c.sub(a)).length()/2;
   }
-  function pick(hit){
+  function face(hit){
     const i=hit?.faceIndex;
     const range=lookup.get(hit?.mesh)?.find(r=>i>=r.first&&i<r.first+r.length);
-    return range&&labels[range.offset+i-range.first];
+    return range&&range.offset+i-range.first;
   }
+  function pick(hit){return labels[face(hit)];}
   function similar(seed,all){
     const q=parts.get(seed);
     if(!q||!q.area)return [];
@@ -73,7 +74,7 @@ export function componentSurface(surfaces){
     }
     return xyz;
   }
-  return {pick,similar,positions,parts,mask:(selected,options)=>componentMask(rows,labels,selected,options)};
+  return {pick,face,similar,positions,parts,rows,labels,ranges,mask:(selected,options)=>componentMask(rows,labels,selected,options)};
 }
 
 async function encodeMask({width,height,pixels}){
@@ -85,6 +86,27 @@ async function encodeMask({width,height,pixels}){
   }
   try{return await canvas.convertToBlob({type:'image/png'});}
   finally{canvas.width=canvas.height=1;}
+}
+
+export function protectionAction(model,layer,status,apply){
+  let pending;
+  return {
+    reset(){pending=null;},
+    prepare(selected,exclude=true){
+      if(!selected.size||apply.disabled)return;
+      if(!pending){
+        const mask=model.mask(selected,{exclude});
+        if(!mask.covered){status.value=mask.shared?'选区全部共享 UV，无法单独包含':'选区缺少有效 UV 像素';return;}
+        pending=mask;
+        if(mask.shared){
+          status.value=mask.shared+' 个共享像素也将被排除';
+          apply.textContent='确认排除';return;
+        }
+      }
+      const mask=pending;
+      return {png:()=>encodeMask(mask),name:'连通块保护 · '+(exclude?'排除':'仅含')+selected.size+' 块 · '+layer.name.slice(0,32)+'.png'};
+    }
+  };
 }
 
 export function componentTool({view,tools,status,apply,layer}){
@@ -111,9 +133,10 @@ export function componentTool({view,tools,status,apply,layer}){
   }));
   overlay.raycast=()=>{};overlay.renderOrder=999;
   view.scene.add(overlay);
-  let seed,pending;
+  let seed;
+  const actionMask=protectionAction(model,layer,status,apply);
   function refresh(){
-    pending=null;apply.textContent='应用';
+    actionMask.reset();apply.textContent='应用';
     match.disabled=seed==null;apply.disabled=clear.disabled=!selected.size;
     const xyz=model.positions(selected);
     status.value=selected.size?'已选 '+selected.size+' 块 · '+xyz.length/9+' 面':'点击零件增减选择 · '+model.parts.size+' 块';
@@ -132,21 +155,7 @@ export function componentTool({view,tools,status,apply,layer}){
       else {selected.add(key);seed=key;}
       refresh();
     },
-    prepare(){
-      if(!selected.size)return;
-      const exclude=mode.selectedIndex===0;
-      if(!pending){
-        const mask=model.mask(selected,{exclude});
-        if(!mask.covered){status.value=mask.shared?'选区全部共享 UV，无法单独包含':'选区缺少有效 UV 像素';return;}
-        pending=mask;
-        if(mask.shared){
-          status.value=mask.shared+' 个共享像素也将被排除';
-          apply.textContent='确认排除';return;
-        }
-      }
-      const mask=pending;
-      return {png:()=>encodeMask(mask),name:'连通块保护 · '+(exclude?'排除':'仅含')+selected.size+' 块 · '+layer.name.slice(0,32)+'.png'};
-    },
+    prepare:()=>actionMask.prepare(selected,mode.selectedIndex===0),
     dispose(){
       view.scene.remove(overlay);overlay.geometry.dispose();overlay.material.dispose();view.request();
     }

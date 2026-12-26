@@ -904,6 +904,20 @@ export function materialComponents(faces){
     return labels;
   });
 }
+// Four floats per triangle: weakest px/m, distortion, covered and sampled texels.
+export function materialPreflight(faces,map,side,[width,height],normal,source){
+  if(!(map instanceof Uint8Array)||![256,512,2048,4096].includes(side)||map.length!==side*side||
+    ![width,height].every(n=>Number.isInteger(n)&&n>0&&n<=8192)||normal.length!==3||
+    !normal.every(Number.isFinite)||!Number.isFinite(source)||source<0)throw Error('预检参数无效');
+  return componentBuffer(faces,map.length+faces.length/16*17,(ptr,count)=>{
+    const pixels=ptr+faces.byteLength,out=pixels+map.length,flags=out+count*16;
+    new Uint8Array(kernel.memory.buffer,pixels,map.length).set(map);
+    if(!kernel.material_preflight(ptr,count,pixels,side,out,flags,width,height,...normal,source))
+      throw Error('预检失败，请检查顶点坐标或过量重叠的 UV');
+    return {metrics:new Float32Array(kernel.memory.buffer,out,count*4).slice(),
+      creases:new Uint8Array(kernel.memory.buffer,flags,count).slice()};
+  });
+}
 export function componentMask(faces,labels,selected,{width=4096,height=4096,exclude=true,padding=3}={}){
   if(![width,height].every(n=>Number.isInteger(n)&&n>0&&n<=4096)||!Number.isInteger(padding)||padding<0||padding>8||
     labels.length!==faces.length/16||!selected.size)throw Error('请选择连通块并检查蒙版尺寸');

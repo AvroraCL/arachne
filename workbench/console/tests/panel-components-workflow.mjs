@@ -15,6 +15,12 @@ export async function verifyPanelComponents({page,api,url,paint,origin,doc}){
   assert.match(await status.textContent(),/已选 1 块/);
   await page.keyboard.press('Escape');
   assert.equal((await api(url)).revision,doc.revision);
+  await section.getByRole('button',{name:'覆盖预检…'}).click();
+  await status.filter({hasText:'4K ·'}).waitFor({timeout:60000});
+  await page.mouse.click(area.x+area.width*.5,area.y+area.height*.5);
+  assert.match(await status.textContent(),/已选 1/);
+  await page.keyboard.press('Escape');
+  assert.equal((await api(url)).revision,doc.revision);
   await open();
   await page.mouse.click(area.x+area.width*.5,area.y+area.height*.5);
   const uploadedMask=page.waitForResponse(r=>r.url().includes('/paint/assets?options='));
@@ -41,6 +47,12 @@ export async function verifyPanelComponents({page,api,url,paint,origin,doc}){
   await page.reload();
   await viewport.waitFor({timeout:90000});
   assert.equal((await api(url)).paint.layers[0].maskEffects.at(-1).asset,effect.asset);
+  await page.getByRole('button',{name:'选择图层内容 · 面板漆',exact:true}).first().click();
+  if(await section.getAttribute('open')===null)await section.locator('summary').click();
+  await section.getByRole('button',{name:'覆盖预检…'}).click();
+  await status.filter({hasText:'4K ·'}).waitFor({timeout:60000});
+  await page.keyboard.press('Escape');
+  assert.equal((await api(url)).revision,redone.revision);
   const png=await fetch(origin+paint+'/assets/'+effect.asset);
   assert.ok(png.ok);
   const data=Buffer.from(await png.arrayBuffer()).toString('base64');

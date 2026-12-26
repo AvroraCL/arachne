@@ -170,6 +170,12 @@ Select the decal and open 投影 (Projection) in Material Properties. The viewpo
 - **Maximum angle**　Limit the angle between the surface normal and the projection plane normal. New viewport decals start at 60° with 16% of the decal size on each side (minimum 0.005). On a steeper front-facing surface, the new decal aligns with the hit face. Existing decals retain their depth and the original limit of about 81.37°.
 - **Occlusion**　整个模型 (Entire Model) lets foreground parts block the decal even when they cannot receive it. 仅投影范围内 (Within Projection) ignores blockers beyond the outward limit, allowing the design to continue behind a protruding part. Use Component Protection to exclude separate parts on the same plane.
 
+**Checking coverage**　On a static GLB, open 投影预检 under Projection for a spatial decal, or 覆盖预检 under Geometry Mask for the current fill mask. A quick preview appears first. Component selection becomes available after a 4K sampling pass. This does not resize the texture. The tool supports one 0–1 UV tile in the active texture set.
+
+Green shows coverage, red marks protected or shared UVs and pending exclusions, orange flags small parts for review, and violet lines mark ink crossing inward folds. Yellow flags stretch of 2× or greater, or a line that spans fewer than two pixels along the weakest axis. Hover to read density and component coverage. The estimate assumes metre units and cannot detect blur in the original artwork.
+
+Use 只看风险 to hide green. Click individual components or select the suggested parts and deselect exceptions. Folds are warnings only. Clicking a folded surface selects the entire connected component. 排除所选 adds an undoable mask, with a second confirmation for shared UVs. Escape discards the selection.
+
 - Select the decal and choose 自由变换贴花 or press `Ctrl + T`. Drag on the model or UV map, use the corners to scale and the round handle to rotate. Hold `Ctrl` to bypass snapping. Hold `Alt` while dragging one decal to copy it. Select multiple projected decals or a group containing only projected decals to transform them together.
 - Choose 替换高清原稿 and select a higher-resolution PNG with the same aspect ratio. Position, size and rotation stay intact.
 - Choose 跨缝钢笔. Place anchors on the model or UV map and drag handles to adjust curves. Paths split at seams between neighbouring faces on separate islands. Close a path to enable fill. Press `Enter` to apply or `Esc` to cancel.

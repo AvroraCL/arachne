@@ -186,6 +186,11 @@ export function createMaterialProperties(ctx,stack,{
       form.append(button);
     }
     layerRelationships(form,l,commandTarget);
+    function preflight(label){
+      const control=localButton(label,()=>startMaterialTool('preflight',l));
+      control.dataset.lockAction='view';
+      return control;
+    }
     if(!maskTarget&&session.doc.source.format==='glb'){
       const mask=l.geometryMask;
       const section=propertySection(form,'geometry-mask','几何蒙版',{open:!!mask,
@@ -194,6 +199,7 @@ export function createMaterialProperties(ctx,stack,{
       const protect=localButton('连通块保护…',()=>startMaterialTool('components',l));
       protect.title='选取物体内部独立部件，叠加可撤销的 UV 蒙版。对文件夹使用可保护其中所有图层。';
       section.append(protect);
+      if(l.kind==='fill')section.append(preflight('覆盖预检…'));
       if(mask){
         section.append(field('启用几何蒙版','checkbox',mask.enabled,enabled=>editTarget({geometryMask:{...mask,enabled}})),
           field('覆盖范围','select',mask.exclude?'exclude':'include',mode=>editTarget({geometryMask:{...mask,exclude:mode==='exclude'}}),
@@ -452,6 +458,8 @@ export function createMaterialProperties(ctx,stack,{
             {choices:[['scene','整个模型'],['volume','仅投影范围内']]}));
         const hint=element('small','减小夹角可避开陡斜面。'+(p.occlusion==='volume'?'向外深度之外的零件不会遮挡贴花。':'前方零件即使在投影范围外也会遮挡贴花。'));
         projection.append(hint);
+        if(session.doc.source.format==='glb'&&projectionIsCurrent(session.doc,l))
+          projection.append(preflight('投影预检…'));
         for(const [index,axis] of ['X','Y','Z'].entries())
           projection.append(liveField('位置 '+axis,'number',Number(l.projector.center[index].toFixed(5)),value=>{
             const center=l.projector.center.slice();center[index]=value;

@@ -118,20 +118,21 @@ export function createMaterialPropertyControls(ctx,stack,{liveContext,assetUrl,s
   function startMaterialTool(kind,l,prop,index){
     const project=session.doc,slot=session.doc.source.material,target=session.selected,focus=selectedEffectId(),side=session.paintTarget;
     try{
-      if(kind==='components'){
-        if(lockOwner(l))throw Error('请先解锁图层或所在文件夹');
-        if(l.maskEnabled===false&&hasLayerMask(l))throw Error('请先启用原有蒙版，或在上级文件夹添加保护');
-        if(l.maskStrokeOrder==='after')throw Error('手绘修正在效果之后，请改在上级文件夹添加保护');
-        if((l.maskEffects?.length??0)>=maskEffectLimit)throw Error('蒙版效果已满，请在上级文件夹添加保护');
-      }
-      const view=session.areaSystem?.deliveryViewport()?.materialToolContext(slot,kind==='components');
+      const componentEdit=kind==='components'||kind==='preflight';
+      const blocked=componentEdit&&(lockOwner(l)?'请先解锁图层或所在文件夹':
+        l.maskEnabled===false&&hasLayerMask(l)?'请先启用原有蒙版，或在上级文件夹添加保护':
+        l.maskStrokeOrder==='after'?'手绘修正在效果之后，请改在上级文件夹添加保护':
+        (l.maskEffects?.length??0)>=maskEffectLimit?'蒙版效果已满，请在上级文件夹添加保护':'');
+      if(blocked&&kind!=='preflight')throw Error(blocked);
+      const view=session.areaSystem?.deliveryViewport()?.materialToolContext(slot,componentEdit);
       if(!view)throw Error('请先打开三维视口并等待模型载入');
       const valid=()=>session.doc===project&&session.doc.source.material===slot&&!session.busy&&target===session.selected&&focus===selectedEffectId()&&side===session.paintTarget;
       const operation=patch=>({op:'update',id:l.id,patch});
-      openMaterialTool({kind,view,layer:l,prop,index,valid,
+      openMaterialTool({kind,view,layer:l,prop,index,valid,project,blocked,
         preview:patch=>updatePaintDraft(patch&&operation(patch)),
         commit:patch=>run(async()=>{
-          if(kind!=='components')return command([operation(patch)]);
+          if(!componentEdit)return command([operation(patch)]);
+          if(blocked)throw Error(blocked);
           const data=await patch.png();
           if(session.doc!==project)throw Error('工程已变化，请重新选择连通块');
           return (await api('/api/projects/'+project.id+'/paint/assets',{

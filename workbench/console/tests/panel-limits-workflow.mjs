@@ -3,6 +3,7 @@ import {execFileSync} from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {layerFootprint,preflightPlan} from '../public/material-preflight.mjs';
 
 // White panel, raised cap from a different material, two 45° slopes.
 export async function verifyProjectionLimits({page,api,url,paint,origin,folder,python}){
@@ -40,9 +41,21 @@ export async function verifyProjectionLimits({page,api,url,paint,origin,folder,p
     assert.ok(response.ok);
     const frame=Buffer.from(await response.arrayBuffer());
     assert.deepEqual([61,83,114].map(x=>frame[(128*256+x)*15+1]),expected);
+    const map=await layerFootprint(preflightPlan(doc,doc.paint.layers.at(-1)),256,undefined,origin);
+    assert.deepEqual([61,83,114].map(x=>map[128*256+x]),expected.map(green=>Number(!green)));
   }
   await open();
   await probe(initial,[255,0,0]);
+  const viewport=page.locator('.editor-viewport[data-state=ready]').first();
+  await viewport.waitFor();
+  await section.getByRole('button',{name:'投影预检…'}).click();
+  const audit=viewport.locator('.material-preflight');
+  await audit.locator('output').filter({hasText:'4K ·'}).waitFor({timeout:60000});
+  assert.match(await audit.locator('output').textContent(),/[1-9]\d* 个风险面/);
+  await audit.getByRole('button',{name:'只看风险'}).click();
+  await page.keyboard.press('Escape');
+  await audit.waitFor({state:'detached'});
+  assert.equal((await api(url)).revision,initial.revision);
   await edit(()=>section.getByRole('checkbox',{name:'分开前后深度'}).check());
   await probe(await set('向外深度',.02),[255,0,0]);
   await probe(await set('最大夹角 (°)',30),[255,0,255]);
