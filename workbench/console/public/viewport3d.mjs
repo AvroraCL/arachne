@@ -19,6 +19,7 @@ import {createToonPass} from './toon-pass.mjs';
 import {motionTools,aimPoint} from './animation-tools.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
 import {createGpuPlayback} from './animation-gpu.mjs';
+import {createMattePass} from './animation-matte.mjs';
 import {animatedLights,drawPose,unpackCamera} from './animation-view.mjs';
 import {materialImageSources} from './image-documents.mjs';
 import {prepareMoveKernel} from './image-move-kernel.mjs';
@@ -363,11 +364,12 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     const original=renderer.getSize(new THREE.Vector2()),ratio=renderer.getPixelRatio();
     const overlays=showOverlays,root=previewModel||model,background=scene.background;
     const tracer=options.trace?createViewportPathTracer({renderer,host:document.createElement('div'),request(){},onStatus(){}}):null;
+    const matte=options.matte?createMattePass(renderer,width,height):null;
     const hidden=[],hide=o=>{if(o.visible){hidden.push(o);o.visible=false;}};
     let ready=false,sceneKey,lightKey,sequenceDepth;
     function close(){
       sequenceActive=false;
-      tracer?.dispose();
+      matte?.dispose();tracer?.dispose();
       if(disposed)return;
       for(const o of hidden)o.visible=true;
       scene.background=background;
@@ -382,7 +384,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       for(const o of scene.children)if(o.userData.modelingDecorations||o.userData.isSceneHelper)hide(o);
       root.traverseVisible(o=>{if(!includedInRender(o))hide(o);});
     }catch(e){close();throw e;}
-    return {close,neuralReport:()=>tracer?.neuralReport(),textureSampling:()=>tracer?.textureSampling(),async draw(canvas,samples=options.samples,reset=false){
+    return {close,finishMatte:()=>matte.finish(),neuralReport:()=>tracer?.neuralReport(),textureSampling:()=>tracer?.textureSampling(),async draw(canvas,samples=options.samples,reset=false,poseIndex=0,poseCount=1){
       if(disposed||root!==(previewModel||model)||cancelled())throw Error('已停止导出');
       if(tracer&&!ready){await tracer.prepareSequence(options);ready=true;}
       syncProjection(width,height);
@@ -390,6 +392,13 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         appearance:doc.paint.renderAppearance,transparent:options.transparent,optics:doc.paint.renderOptics,focusTarget:controls.target.toArray()};
       // IK targets have already been resolved to bone matrices. Light-only
       // frames can update GPU uniforms without traversing or reskinning the model.
+      if(matte){
+        drawPose(root,materials,modelBounds,pose,()=>{
+          updateDepthRange(poseDepth());
+          matte.draw(root,camera,project,poseIndex,poseCount);
+        });
+        return;
+      }
       const nextKey=tracer&&(simulationSettings?worldSeconds+'|':'')+JSON.stringify(pose?.filter(t=>!['camera','light','ik'].includes(t.kind))||[]);
       const lights=tracer&&JSON.stringify(project.lighting.lights);
       if(tracer&&sceneKey===nextKey){

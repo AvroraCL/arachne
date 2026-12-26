@@ -3401,3 +3401,29 @@ export function compositeAnimation(rgba,width,height,nodes){
   if(!kernel.animation_composite(ptr,width,height,json.length))throw Error('动画合成节点参数无效');
   rgba.set(new Uint8Array(kernel.memory.buffer,ptr,rgba.byteLength));
 }
+
+export function createMatteFrame(width,height){
+  requireKernel();
+  const handle=kernel.matte_create(width,height);
+  if(!handle)throw Error('遮罩帧尺寸超出范围');
+  let closed=false;
+  return {
+    sample(pixels,weight){
+      if(closed||!(pixels instanceof Float32Array)||pixels.length!==width*height*4||
+        !Number.isFinite(weight)||weight<0||weight>1)throw Error('遮罩采样无效');
+      const a=coordinates(pixels.length/2);
+      new Float32Array(a.buffer,a.byteOffset,pixels.length).set(pixels);
+      return kernel.matte_sample(handle,a.byteOffset,weight);
+    },
+    encode(labels){
+      if(closed)throw Error('遮罩帧已关闭');
+      const json=new TextEncoder().encode(JSON.stringify(labels));
+      const a=coordinates(Math.ceil(json.length/8));
+      new Uint8Array(a.buffer,a.byteOffset,json.length).set(json);
+      const length=kernel.matte_encode(handle,a.byteOffset,json.length);
+      if(!length)throw Error('遮罩名称或索引无效');
+      return new Blob([new Uint8Array(kernel.memory.buffer,kernel.matte_bytes(handle),length)],{type:'image/x-exr'});
+    },
+    dispose(){if(!closed)kernel.matte_free(handle);closed=true;}
+  };
+}

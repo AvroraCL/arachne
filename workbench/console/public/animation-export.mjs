@@ -155,7 +155,7 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
         try{mux.output(chunk,metadata);}catch(e){failure=e;}
       },error:e=>{failure=e;}});encoder.configure(config);
     }else{
-      sequence=directory?await frameDirectory(directory,stamp,options.resume):await sequenceArchives(download);
+      sequence=directory?await frameDirectory(directory,stamp,options.resume):await sequenceArchives(download,undefined,options.matte?'exr':'png');
     }
     for(let i=0;i<count;i++){
       check();
@@ -163,7 +163,13 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
       if(directory&&await sequence.complete(n)){progress(i+1,count,'已续用');continue;}
       let png=await cache?.read(n);
       progress(i+1,count,png?'已续用':'');
-      const repeated=!png&&await draw(n,canvas);
+      const rendered=!png&&await draw(n,canvas);
+      const repeated=rendered===true;
+      if(!png&&options.matte){
+        if(!(rendered instanceof Blob))throw Error('缺少遮罩帧');
+        png=rendered;
+        await cache?.save(n,png);
+      }
       // Cached and repeated frames already include the node chain.
       if(!png&&!repeated&&options.composite?.length){
         const ctx=canvas.getContext('2d',{willReadFrequently:true});

@@ -307,7 +307,7 @@ export function createSession(project,getView,error,previewPending){
     exporting=true;cancelled=false;
     const liveCamera=clip.tracks.some(t=>t.kind==='camera'&&!t.muted&&(!clip.tracks.some(o=>o.solo)||t.solo));
     const stamp=JSON.stringify([doc().id,doc().revision,doc().textureSetName,width,height,options,clip,
-      liveCamera?null:preCut||view.readCamera(),view.animationSettings?.()]);
+      liveCamera?null:preCut||view.readCamera(),view.animationSettings?.(),doc().paint.renderOptics]);
     try{
       const {exportFrames}=await import('./animation-export.mjs');
       const stopped=()=>cancelled||disposed;
@@ -326,7 +326,7 @@ export function createSession(project,getView,error,previewPending){
       const {blur=1,shutter=.5,temporal=0}=options;
       let last='',previous,previousCamera,exposure;
       try{
-        if(blur>1||(temporal&&!useTraceHistory(options)))exposure=createExposure(width,height,blur>1,!!temporal);
+        if(!options.matte&&(blur>1||(temporal&&!useTraceHistory(options))))exposure=createExposure(width,height,blur>1,!!temporal);
         await exportFrames({type,width,height,audio,clip:snapshot,progress,cancelled:stopped,stamp,options,directory,
           draw:async(n,canvas)=>{
             frame=n;sample(options.step,options.end);
@@ -352,7 +352,7 @@ export function createSession(project,getView,error,previewPending){
             const keys=poses.map(p=>JSON.stringify(p));
             if(!clip.simulation&&keys.every(k=>k===keys[0])){poses.length=1;keys.length=1;}
             const signature=clip.simulation||doc().paint.renderLighting?.world?.ocean?String(n):keys.join('\n');
-            if(signature===last&&!temporal)return true;
+            if(signature===last&&!temporal&&!options.matte)return true;
             const ctx=exposure&&canvas.getContext('2d',{willReadFrequently:true});
             let image;
             for(const [i,p] of poses.entries()){
@@ -365,7 +365,7 @@ export function createSession(project,getView,error,previewPending){
               frame=n;
               if(stopped()||view!==getView())throw Error('已停止导出');
               const quota=j=>Math.floor(j*options.samples/poses.length);
-              await capture.draw(canvas,Math.max(1,quota(i+1)-quota(i)),reset);
+              await capture.draw(canvas,Math.max(1,quota(i+1)-quota(i)),reset,i,poses.length);
               if(ctx){
                 image=ctx.getImageData(0,0,width,height);
                 if(blur>1)exposure.add(image.data,1/poses.length);
@@ -376,6 +376,7 @@ export function createSession(project,getView,error,previewPending){
               ctx.putImageData(image,0,0);
             }
             last=signature;
+            if(options.matte)return capture.finishMatte();
           }});
       }finally{exposure?.dispose();capture.close();}
     }finally{exporting=false;if(!disposed)seek(before,'all');}

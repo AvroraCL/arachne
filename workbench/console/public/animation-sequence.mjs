@@ -42,7 +42,7 @@ export async function frameDirectory(parent,stamp,resume){
 
 // PNG is already compressed. Close each independent ZIP before the next
 // frame would exceed the working budget or the ZIP32 entry count.
-export async function sequenceArchives(deliver,budget=192*1024**2){
+export async function sequenceArchives(deliver,budget=192*1024**2,extension='png'){
   const {Zip,ZipPassThrough}=await import('three/addons/libs/fflate.module.js');
   let archive,parts,size,first,last,entries,failure;
   function close(){
@@ -62,7 +62,7 @@ export async function sequenceArchives(deliver,budget=192*1024**2){
           else{parts.push(data);size+=data.byteLength;}
         });
       }
-      const file=new ZipPassThrough(frameName(n));
+      const file=new ZipPassThrough(frameName(n).replace(/png$/,extension));
       archive.add(file);
       file.push(new Uint8Array(await png.arrayBuffer()),true);
       if(failure)throw failure;

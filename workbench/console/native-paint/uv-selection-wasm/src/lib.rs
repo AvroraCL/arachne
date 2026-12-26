@@ -15,6 +15,9 @@ mod box_pass;
 #[path = "../../frame_nodes.rs"]
 mod frame_nodes;
 mod animation_composite;
+#[path="../../matte_manifest.rs"]
+mod matte_manifest;
+mod animation_matte;
 #[path = "../../adjustment_schema.rs"]
 mod adjustment_schema;
 #[path = "../../capacity.rs"]
