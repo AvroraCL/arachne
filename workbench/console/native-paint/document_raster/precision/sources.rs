@@ -68,3 +68,132 @@ pub(super) fn finish(cache: Cache) -> Result<()> {
     }
     Ok(())
 }
+
+// A postage-stamp-sized copy of an 8K image can fit in a single output
+// tile. Split the output until its *input* footprint also fits in 16 MiB.
+// Keep the affine transform and sample coordinates unchanged at every split.
+pub(in crate::document_raster) const MAX_FLOAT_PIXELS: usize = 1024 * 1024;
+pub(in crate::document_raster) fn draw_minified(
+    source: &mut Source,
+    matrix: [f64; 6],
+    side: usize,
+    window @ [l, t, r, b]: [usize; 4],
+    paint: &mut LayerPaint<'_>,
+) -> Result<()> {
+    let rect @ [x, y, w, h] = crate::sampling::affine_window_footprint(source.size, matrix, window);
+    if w * h > MAX_FLOAT_PIXELS {
+        if r - l <= 1 && b - t <= 1 {
+            return Err("置入图像变换无效".into());
+        }
+        let (first, second) = if r - l >= b - t {
+            let m = (r + l) / 2;
+            ([l, t, m, b], [m, t, r, b])
+        } else {
+            let m = (b + t) / 2;
+            ([l, t, r, m], [l, m, r, b])
+        };
+        draw_minified(source, matrix, side, first, paint)?;
+        draw_minified(source, matrix, side, second, paint)?;
+    } else {
+        let pixels = source.crop(rect)?;
+        Canvas::draw_image_bands(
+            paint,
+            source.size,
+            &pixels,
+            [x, y, w],
+            matrix,
+            side,
+            l..r,
+            [side - b, side - t],
+        );
+    }
+    Ok(())
+}
+
+// At exact 1:1 pixel centers Canvas::image does not need the second tap.
+// Exclude that tap to keep a 1024² tile on the direct row-copy path.
+pub(in crate::document_raster) fn footprint(
+    size: [usize; 2],
+    matrix @ [a, b, x, d, e, y]: [f64; 6],
+    side: usize,
+) -> [usize; 4] {
+    if [a, b, d, e] != [1., 0., 0., 1.] || x.fract() != 0. || y.fract() != 0. {
+        return affine_footprint(size, matrix, side);
+    }
+    let clip = |offset: f64, len: usize| {
+        let start = offset.clamp(0., len as f64) as usize;
+        let end = (offset + side as f64).clamp(0., len as f64) as usize;
+        (start, end - start)
+    };
+    let (x, w) = clip(x, size[0]);
+    let (y, h) = clip(y, size[1]);
+    [x, y, w, h]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn target(pixels: &mut [Pixel]) -> LayerPaint<'_> {
+        LayerPaint {
+            channel: None,
+            target: pixels,
+            measure: None,
+            touched: None,
+            options: TileBlend::drawing(1., NORMAL, false, None),
+            mask: None,
+            store: false,
+            gates: None,
+            local: false,
+            picked: 0.,
+        }
+    }
+    #[test]
+    fn minified_windows_match_full_bilinear_samples() -> Result<()> {
+        let path =
+            std::env::temp_dir().join(format!("arachne-minify-{}.png", uuid::Uuid::new_v4()));
+        let len = 1171;
+        let pixels = (0..len * len * 4)
+            .map(|i| (i * 101 + i / 11) as u8)
+            .collect::<Vec<_>>();
+        {
+            let mut png = png::Encoder::new(std::fs::File::create_new(&path)?, len, len);
+            png.set_color(png::ColorType::Rgba);
+            png.write_header()?.write_image_data(&pixels)?;
+        }
+        let (size, full) = document_raster_plane(&path, "srgb", false, None)?;
+        let side = 49;
+        for matrix in [
+            [26.04, 0., -32.1, 0., 24.51, -5.13],
+            [17.31, 11.7, -121.66, -11.7, 17.31, 382.64],
+        ] {
+            let mut expected = vec![[0.; 4]; side * side];
+            Canvas::draw_image_bands(
+                &mut target(&mut expected),
+                size,
+                &full,
+                [0, 0, size[0]],
+                matrix,
+                side,
+                0..side,
+                [0, side],
+            );
+            assert!(expected.iter().any(|p| p[3] > 0.));
+            let mut actual = vec![[0.; 4]; side * side];
+            let mut source = Source::open(&path, "srgb", false, Some(1.), 8 << 20)?.unwrap();
+            let rect = footprint(size, matrix, side);
+            assert!(rect[2] * rect[3] > MAX_FLOAT_PIXELS);
+            source.prepare(rect)?;
+            draw_minified(
+                &mut source,
+                matrix,
+                side,
+                [0, 0, side, side],
+                &mut target(&mut actual),
+            )?;
+            source.finish()?;
+            assert!(actual == expected);
+        }
+        std::fs::remove_file(path)?;
+        Ok(())
+    }
+}

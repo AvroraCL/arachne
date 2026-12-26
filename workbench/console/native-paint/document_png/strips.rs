@@ -44,6 +44,9 @@ impl Band {
             return Err("图层读取顺序无效".into());
         }
         let next = self.top + self.data.len() / stride;
+        if end <= next {
+            return Ok(());
+        }
         if y > self.top {
             let skip = (y.min(next) - self.top) * stride;
             self.data.drain(..skip);
@@ -176,7 +179,7 @@ impl Source {
         Ok(())
     }
 
-    pub fn crop(&mut self, [x, y, w, h]: [usize; 4]) -> Result<Vec<Pixel>> {
+    pub fn prepare(&mut self, [x, y, w, h]: [usize; 4]) -> Result<()> {
         if w == 0
             || h == 0
             || w > self.size[0].saturating_sub(x)
@@ -184,14 +187,19 @@ impl Source {
         {
             return Err("置入图像取样范围无效".into());
         }
+        if let Storage::Forward(band) = &mut self.storage {
+            let bpp = self.channels * if self.wide { 2 } else { 1 };
+            band.ensure(y, y + h, self.size[0] * bpp)?;
+        }
+        Ok(())
+    }
+    pub fn crop(&mut self, rect @ [x, y, w, h]: [usize; 4]) -> Result<Vec<Pixel>> {
+        self.prepare(rect)?;
         let bpp = self.channels * if self.wide { 2 } else { 1 };
         let stride = self.size[0] * bpp;
         let mut result = Vec::new();
         result.try_reserve_exact(w * h)?;
         let mut scratch = Vec::new();
-        if let Storage::Forward(band) = &mut self.storage {
-            band.ensure(y, y + h, stride)?;
-        }
         let t = DecodeRgba {
             color: &self.table,
             alpha: &LINEAR_BYTES,

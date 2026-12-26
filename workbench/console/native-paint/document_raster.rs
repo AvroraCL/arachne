@@ -1401,7 +1401,16 @@ impl Canvas<'_> {
                                 let size = source.size;
                                 let (matrix, rows, side) = self.image_placement(size, placement, paint.local_pixel());
                                 if rows[0] >= rows[1] { return Ok(()); }
-                                let rect @ [x, y, stride, _] = affine_footprint(size, matrix, side);
+                                let rect @ [x, y, stride, height] = precision::sources::footprint(size, matrix, side);
+                                if stride == 0 || height == 0 { return Ok(()); }
+                                if stride * height > precision::sources::MAX_FLOAT_PIXELS {
+                                    // Pin the packed rows while visiting smaller windows, since
+                                    // the next horizontal window can use earlier scanlines.
+                                    source.prepare(affine_footprint(size, matrix, side))?;
+                                    return precision::sources::draw_minified(
+                                        &mut source, matrix, side, [0, side - rows[1], side, side - rows[0]], paint,
+                                    );
+                                }
                                 let pixels = source.crop(rect)?;
                                 return self.image(paint, size, &pixels, placement, None, [x, y, stride]);
                             }
@@ -1640,17 +1649,27 @@ impl Canvas<'_> {
             }
             return Ok(());
         }
-        let step = (131072 / side).max(1).min(rows[1] - rows[0]);
-        let mut ids = Vec::<isize>::with_capacity(step * side);
-        let mut values = Vec::<Pixel>::with_capacity(step * side);
+        Self::draw_image_bands(paint, size, pixels, crop, affine, side, 0..side, rows);
+        Ok(())
+    }
+
+    fn draw_image_bands(
+        paint: &mut LayerPaint<'_>, size: [usize; 2], pixels: &[Pixel], crop: [usize; 3],
+        affine: [f64; 6], side: usize, columns: std::ops::Range<usize>, rows: [usize; 2],
+    ) {
+        let sample = paint.local_pixel();
+        let width = columns.len();
+        let step = (131072 / width).max(1).min(rows[1] - rows[0]);
+        let mut ids = Vec::<isize>::with_capacity(step * width);
+        let mut values = Vec::<Pixel>::with_capacity(step * width);
         for start in (rows[0]..rows[1]).step_by(step) {
             let count = step.min(rows[1] - start);
             ids.clear();
             values.clear();
             let used = sample_affine_region(
-                pixels, size, crop, affine, [side; 2], start,
-                &mut values.spare_capacity_mut()[..count * side],
-                Some(&mut ids.spare_capacity_mut()[..count * side]),
+                pixels, size, crop, affine, [side; 2], columns.clone(), start,
+                &mut values.spare_capacity_mut()[..count * width],
+                Some(&mut ids.spare_capacity_mut()[..count * width]),
             );
             // The sampler initializes exactly the occupied prefix of both bands.
             unsafe {
@@ -1663,6 +1682,5 @@ impl Canvas<'_> {
                 .map(|(&id, &pixel)| (sample.unwrap_or(id as usize), pixel));
             paint.draw(samples);
         }
-        Ok(())
     }
 }

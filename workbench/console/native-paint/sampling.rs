@@ -1205,21 +1205,27 @@ pub unsafe extern "C" fn arachne_sample_affine_v3(
     };
     let indices = (!indices.is_null()).then(|| unsafe { from_raw_parts_mut(indices, output.len()) });
     sample_affine_region(image, [width, height], [0, 0, width], [a, b, c, d, e, f],
-        [out_width, out_height], bottom_start, output, indices)
+        [out_width, out_height], 0..out_width, bottom_start, output, indices)
 }
 
 /// Map output pixel centers to the smallest source rectangle containing
 /// both bilinear taps on each axis. Use the sampler's rounding at the corners
 /// (affine extrema); edge clamping leaves a 1px validation crop for misses.
 pub(crate) fn affine_footprint(
-    [width, height]: [usize; 2], [a, b, c, d, e, f]: [f64; 6], side: usize,
+    size: [usize; 2], affine: [f64; 6], side: usize,
+) -> [usize; 4] {
+    affine_window_footprint(size, affine, [0, 0, side, side])
+}
+
+pub(crate) fn affine_window_footprint(
+    [width, height]: [usize; 2], [a, b, c, d, e, f]: [f64; 6],
+    [left, top, right, bottom]: [usize; 4],
 ) -> [usize; 4] {
     let axis = |u: f64, v: f64, offset: f64, size: usize| {
-        let limits = [0.5, side as f64 - 0.5];
         let mut lo = size - 1;
         let mut hi = 0;
-        for x in limits {
-            for y in limits {
+        for x in [left as f64 + 0.5, right as f64 - 0.5] {
+            for y in [top as f64 + 0.5, bottom as f64 - 0.5] {
                 let pos = affine_multiply_add(u, x, v * y) + offset;
                 if !pos.is_finite() {
                     return (0, size);
@@ -1241,10 +1247,10 @@ pub(crate) fn affine_footprint(
 pub(crate) fn sample_affine_region(
     image: &[[f32; 4]], [width, height]: [usize; 2], [left_offset, top_offset, stride]: [usize; 3],
     [a, b, c, d, e, f]: [f64; 6], [out_width, out_height]: [usize; 2],
-    bottom_start: usize, output: &mut [MaybeUninit<[f32; 4]>],
+    columns: Range<usize>, bottom_start: usize, output: &mut [MaybeUninit<[f32; 4]>],
     mut indices: Option<&mut [MaybeUninit<isize>]>,
 ) -> usize {
-    let rows = output.len() / out_width;
+    let rows = output.len() / columns.len();
     let sparse = indices.is_some();
     let mut used = 0;
     for row in 0..rows {
@@ -1255,15 +1261,15 @@ pub(crate) fn sample_affine_region(
         let span = if sparse {
             let horizontal = affine_row_span(out_width, 0.0..width as f64, u);
             let vertical = affine_row_span(out_width, 0.0..height as f64, v);
-            horizontal.start.max(vertical.start)..horizontal.end.min(vertical.end)
+            horizontal.start.max(vertical.start).max(columns.start)..horizontal.end.min(vertical.end).min(columns.end)
         } else {
-            0..out_width
+            columns.clone()
         };
         for x in span {
             let (source_x, source_y) = (u(x), v(x));
             if !(0.0..width as f64).contains(&source_x) || !(0.0..height as f64).contains(&source_y) {
                 if !sparse {
-                    output[row * out_width + x].write([0.0; 4]);
+                    output[row * columns.len() + x - columns.start].write([0.0; 4]);
                 }
                 continue;
             }
@@ -1283,7 +1289,7 @@ pub(crate) fn sample_affine_region(
                     used += 1;
                 }
             } else {
-                output[row * out_width + x].write([sample(0), sample(1), sample(2), alpha]);
+                output[row * columns.len() + x - columns.start].write([sample(0), sample(1), sample(2), alpha]);
             }
         }
     }
