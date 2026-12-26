@@ -90,6 +90,7 @@ fn member(zip: &mut Archive, name: &str, limit: u64) -> Result<Vec<u8>> {
     }
     // Read through EOF to verify the ZIP checksum without trusting size hints.
     let mut bytes = Vec::new();
+    bytes.try_reserve_exact((size + 1) as usize)?;
     entry.take(size + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 != size {
         return Err("OpenRaster 条目长度不符".into());
@@ -132,6 +133,23 @@ impl Import<'_> {
         {
             return Err("请先将 OpenRaster 图层转换为 8 位静态 PNG".into());
         }
+        let filename = format!("{:04}.png", self.count - 1);
+        // Workbench RGBA8 exports already have the right pixel format. Check
+        // the full stream one row at a time and avoid a second 8K framebuffer.
+        let info = reader.info();
+        if info.color_type == png::ColorType::Rgba
+            && info.srgb.is_some()
+            && !info.interlaced
+            && info.icc_profile.is_none()
+            && info.coding_independent_code_points.is_none()
+        {
+            for _ in 0..h {
+                reader.next_row()?.ok_or("OpenRaster 图层像素不完整")?;
+            }
+            reader.finish()?;
+            File::create_new(self.dir.join(&filename))?.write_all(&bytes)?;
+            return Ok(filename);
+        }
         let mut pixels = document_png::read_png_rgba(&mut reader, false)?;
         let info = reader.info();
         let embedded = info.icc_profile.as_deref();
@@ -163,7 +181,6 @@ impl Import<'_> {
         if let Some(source) = profile {
             icc_pixels::convert_rgba_in_place(&mut pixels, source, icc::profile_bytes("srgb")?)?;
         }
-        let filename = format!("{:04}.png", self.count - 1);
         let mut file = BufWriter::new(File::create_new(self.dir.join(&filename))?);
         let info = document_png::document_png_info(w, h, png::ColorType::Rgba, 1, &[]);
         document_png::encode_scanlines(info, &mut file, |out| {
@@ -225,6 +242,7 @@ impl Import<'_> {
             layers.push(Layer {
                 name,
                 visible,
+                clipped: false,
                 opacity,
                 blend: blend.to_owned(),
                 x,
@@ -321,6 +339,9 @@ impl Export<'_> {
             self.count += 1;
             if self.count > MAX_LAYERS {
                 return Err(TOO_LARGE.into());
+            }
+            if layer.clipped {
+                return Err("OpenRaster 无法保留剪贴关系，请先合并相关图层或使用 PSD".into());
             }
             let group = layer.children.is_some();
             if !(0.0..=1.0).contains(&layer.opacity) {

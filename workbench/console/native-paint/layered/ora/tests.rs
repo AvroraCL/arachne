@@ -189,3 +189,24 @@ fn repeated_layer_references_consume_decoded_pixel_budget() -> Result<()> {
     assert!(!dir.0.join("0001.png").exists());
     Ok(())
 }
+
+#[test]
+fn clipped_layers_fail_before_publishing_a_partial_document() -> Result<()> {
+    let dir = Temp::new();
+    let png = png(3, 2, [71, 85, 109, 127]);
+    let source = dir.fixture(
+        &image(r#"<layer src="data/a.png"/>"#),
+        &[("data/a.png", &png)],
+    );
+    let mut stack = read(&source, &dir.0)?;
+    assert_eq!(fs::read(dir.0.join("0000.png"))?, png);
+    assert!(!stack.layers[0].clipped);
+    stack.layers[0].clipped = true;
+    let output = dir.0.join("clipped.ora");
+    assert!(write(&stack, &dir.0, &output)
+        .unwrap_err()
+        .to_string()
+        .contains("剪贴"));
+    assert!(!output.exists());
+    Ok(())
+}
