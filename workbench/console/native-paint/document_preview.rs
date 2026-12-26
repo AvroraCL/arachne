@@ -34,6 +34,7 @@ struct Request {
     live_resolution: usize,
     #[serde(default)]
     image_png: bool,
+    png_depth: Option<u8>,
     #[serde(default)]
     image_histogram: bool,
     image_hue_sample: Option<[f64; 2]>,
@@ -102,7 +103,18 @@ pub fn prepare_document_asset(input: impl Read, folder: &Path) -> Result<Asset> 
         return Err("图像快照格式无效".into());
     }
     let file = folder.join("document.png");
-    render(request, BufWriter::new(File::create(&file)?))?;
+    if request.png_depth == Some(16) {
+        // Bake coverage in the working space, before display conversion.
+        let mut drawing = request.document;
+        drawing.merge_documents();
+        let mut out = BufWriter::new(File::create(&file)?);
+        if !crate::document_raster::precision::write_png(&drawing, true, None, &mut out)? {
+            return Err("无法按原始精度保存蒙版结果".into());
+        }
+        out.flush()?;
+    } else {
+        render(request, BufWriter::new(File::create(&file)?))?;
+    }
     stage_project_png(&file, folder)
 }
 
