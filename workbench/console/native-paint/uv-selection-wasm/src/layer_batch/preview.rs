@@ -20,6 +20,7 @@ pub(super) struct Options {
 pub(super) struct Assets {
     asset: Option<String>,
     raster: Option<String>,
+    mask_raster: Option<String>,
     #[serde(default)]
     clone_sources: Vec<Option<String>>,
     #[serde(default)]
@@ -375,7 +376,7 @@ fn mask_fields() -> Value {
     json!({
         "always": ["id","maskBase","maskStrokes"],
         "defined": ["maskDensity","maskFeather"],
-        "enabled": ["maskGradient","selectionSources","maskTransform","maskWarpSteps","brushSources"]
+        "enabled": ["maskGradient","maskRaster","selectionSources","maskTransform","maskWarpSteps","brushSources"]
     })
 }
 
@@ -395,6 +396,9 @@ fn asset_ids<'a>(
         if let Some(source) = &layers[entry.index].preview_assets {
             if matches!(scope, AssetScope::All) {
                 assets.extend(source.asset.as_deref());
+            }
+            if !matches!(scope, AssetScope::RawPixels) {
+                assets.extend(source.mask_raster.as_deref());
             }
             if !matches!(scope, AssetScope::Mask) {
                 assets.extend(source.raster.as_deref());
@@ -723,7 +727,7 @@ pub(super) fn sampling(request: &Request) -> Result<Value, Error> {
                 .filter(|&index| {
                     let layer = &layers[index];
                     if mask {
-                        layer.mask_enabled || layer.mask_strokes || layer.mask_gradient
+                        layer.has_drawing_mask()
                     } else {
                         layer.kind != "adjustment"
                     }

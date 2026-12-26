@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {imageDocumentOperation,validateImageDocuments,hasImageLayerMask,imageLayerAssets} from '../public/image-documents.mjs';
+import {prepareImageSelection,prepareImagePreview,prepareImageSample} from '../public/image-layer-tree.mjs';
+import {imageLayoutTargets} from '../public/image-layout.mjs';
+import {processThumbnailPreview as thumbnail} from '../public/uv-selection-geometry.mjs';
 import {restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
 
 const asset='a'.repeat(64),photo='b'.repeat(64),rect=[-.2,.05,.7,1.01];
@@ -41,4 +44,92 @@ test('drawing validation rejects missing mask data and damaged coverage metadata
     paint.assets[asset].width=width;
     assert.throws(()=>validate(paint),/蒙版底图/);
   }
+});
+
+test('bitmap mask editing preserves strokes, gradients, default coverage and disabled masks',()=>{
+  const paint=fixture(),layerId='logo',layer=paint.imageDocuments.sheet.layers[0];
+  edit(paint,'updateLayer',{layerId,patch:{maskEnabled:false}});
+  assert.equal(layer.maskStrokes,undefined);
+  assert.ok(hasImageLayerMask(layer));
+  assert.throws(()=>edit(paint,'createMask',{layerId,reveal:true}),/已有蒙版/);
+  edit(paint,'updateLayer',{layerId,patch:{maskGradient:{
+    kind:'linear',start:[.2,.5],end:[.8,.5],colors:['#000000','#cccccc'],alpha:[1,.7]
+  }}});
+  edit(paint,'stroke',{layerId,target:'mask',stroke:{uv:true,rect:[.1,.2,.5,.6],value:.25,opacity:1}});
+  assert.equal(layer.maskEnabled,true);
+  const original=structuredClone(layer);
+  edit(paint,'invertMask',{layerId});
+  assert.deepEqual(layer.maskRaster,{asset,rect,inverted:true});
+  assert.equal(layer.maskBase,.75);
+  assert.equal(layer.maskStrokes[0].value,.75);
+  assert.deepEqual(layer.maskGradient.colors,['#ffffff','#333333']);
+  validate(paint);
+  edit(paint,'invertMask',{layerId});
+  assert.deepEqual(layer,original);
+  edit(paint,'removeMask',{layerId});
+  assert.equal(hasImageLayerMask(layer),false);
+  assert.deepEqual(imageLayerAssets(layer),[photo]);
+  validate(paint);
+});
+
+test('copying a bitmap mask to a group and copying the whole group keep metadata independent',()=>{
+  const paint=fixture(),layers=paint.imageDocuments.sheet.layers;
+  edit(paint,'groupLayers',{layerId:'folder',layerIds:['logo']});
+  edit(paint,'transferMask',{sourceLayerId:'logo',layerId:'folder',copy:true});
+  const group=layers.find(l=>l.id==='folder'),logo=layers.find(l=>l.id==='logo');
+  edit(paint,'invertMask',{layerId:'folder'});
+  assert.deepEqual(logo.maskRaster,{asset,rect});
+  assert.deepEqual(group.maskRaster,{asset,rect,inverted:true});
+  edit(paint,'duplicateLayers',{layerIds:['folder'],copyIds:['copy']});
+  edit(paint,'invertMask',{layerId:'copy'});
+  assert.equal(group.maskRaster.inverted,true);
+  assert.deepEqual(paint.imageDocuments.sheet.layers.find(l=>l.id==='copy').maskRaster,{asset,rect});
+  edit(paint,'transferMask',{sourceLayerId:'folder',layerId:'logo',copy:false});
+  assert.equal(hasImageLayerMask(group),false);
+  assert.equal(logo.maskRaster.inverted,true);
+  validate(paint);
+});
+
+test('disabled bitmap masks follow linked transforms and warp, and can move independently',()=>{
+  const paint=fixture(),layerId='logo',layers=paint.imageDocuments.sheet.layers,layer=layers[0];
+  const patch=patch=>edit(paint,'updateLayer',{layerId,patch});
+  patch({maskEnabled:false});
+  assert.deepEqual(imageLayoutTargets(layers,[layerId]).masks,[layer]);
+  patch({x:.625});
+  assert.deepEqual(layer.maskTransform,[1,0,0,1,.125,0]);
+  patch({warp:{mode:'distort',points:[[0,0],[1,.04],[.95,1],[.02,.96]]}});
+  assert.equal(layer.maskWarpSteps.length,1);
+  patch({maskLinked:false,x:.25});
+  assert.deepEqual(imageLayoutTargets(layers,[layerId]).masks,[]);
+  assert.deepEqual(layer.maskTransform,[1,0,0,1,.125,0]);
+  edit(paint,'transformMask',{layerId,transform:{pivot:[.5,.5],offset:[0,.25],angle:0,scale:[1,1]}});
+  assert.deepEqual(layer.maskTransform,[1,0,0,1,.125,.25]);
+  assert.deepEqual(layer.maskRaster,{asset,rect});
+  validate(paint);
+});
+
+test('preview, selection and cached thumbnails resolve the correct mask assets',()=>{
+  const paint=fixture(),layers=paint.imageDocuments.sheet.layers,layer=layers[0];
+  const input={hasBefore:false,moving:false,resolution:64,view:[4096,4096,4096,4096],isolated:'logo'};
+  assert.deepEqual(prepareImagePreview(layers,input).assets,[photo,asset]);
+  const inspect=prepareImagePreview(layers,{...input,inspect:'logo'});
+  assert.deepEqual(inspect.assets,[asset]);
+  assert.deepEqual(inspect.layers[0].maskRaster,{asset,rect});
+  const key=mask=>thumbnail({plan:{projectId:'project',documentId:'sheet',layerId:'logo',
+    layer,revision:2,mask,colorSpace:'display-p3',displaySpace:'srgb'}}).key;
+  const before=[key(false),key(true)];
+  edit(paint,'invertMask',{layerId:'logo'});
+  assert.notEqual(before[0],key(false));
+  assert.notEqual(before[1],key(true));
+  const after=key(true);
+  layer.maskRaster.rect=[0,0,.5,.5];
+  assert.notEqual(after,key(true));
+  edit(paint,'updateLayer',{layerId:'logo',patch:{maskEnabled:false}});
+  const selected=prepareImageSelection(layers,'mask','logo');
+  assert.deepEqual(selected.assets,[asset]);
+  assert.deepEqual(selected.layers[0].maskRaster,layer.maskRaster);
+  const cut=prepareImageSample([{...layer,kind:'pixel',asset:undefined,raster:photo}],
+    {kind:'clipboard',target:'logo',targetSpecified:true,merged:false,cut:true});
+  assert.deepEqual(cut.assets,[photo]);
+  assert.equal(cut.layers[0].maskRaster,undefined);
 });
