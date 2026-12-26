@@ -339,7 +339,17 @@ export function mountSheet(ctx,s,groups){
     shadeOutside(c,height,s.clip.start,s.clip.end,'#0005');
   }
   wave.onpointerdown=e=>{if(e.button===0)s.seek(inverse(e.offsetX));};
+  // A pointer can stay captured while keyboard navigation or undo replaces
+  // the active key. Never apply its value or handles to the new selection.
+  const dragOrigin=()=>({clip:s.clip,track:s.track(),frame:s.frame,selection:s.selection,component});
+  function changedTarget(){
+    const origin=drag?.origin;
+    return origin&&(origin.clip!==s.clip||origin.track!==s.track()||origin.frame!==s.frame||
+      origin.selection!==s.selection||origin.component!==component||s.playing||s.exporting);
+  }
+  function cancelDrag(){drag=null;canvas.style.cursor='crosshair';}
   function draw(reason){
+    if(drag&&(reason==='escape'||changedTarget()))cancelDrag();
     const layered=s.playing&&!graph&&!drag;
     if(layered&&reason==='frame'&&!cursor.hidden&&visible(s.frame)&&cursorScale===(devicePixelRatio||1)){
       moveCursor(s.frame);status();return;
@@ -510,7 +520,7 @@ export function mountSheet(ctx,s,groups){
       if(strip){drag={strip,start:strip.start,px};canvas.style.cursor='grabbing';return;}
     }
     const handle=handles.find(p=>hit(p,px,py));
-    if(handle){if(!s.track()?.locked)drag=handle;return;}
+    if(handle){if(!s.track()?.locked)drag={...handle,origin:dragOrigin()};return;}
     const pt=py>=top&&points.find(p=>hit(p,px,py));
     if(pt){
       if(pt.t.locked){s.seek(pt.n);return;}
@@ -525,6 +535,7 @@ export function mountSheet(ctx,s,groups){
       if(recordedGesture){drag.keyPath=[[0,pt.n]];drag.started=performance.now();}
       if(!same(pt.t,s.current))s.select(pt.t.kind,pt.t.target);
       s.seek(pt.n);
+      if(drag)drag.origin=dragOrigin();
     }else{
       if(py>=top&&(e.shiftKey||e.ctrlKey||e.metaKey)){
         drag={box:[px,py,px,py],base:e.shiftKey?s.selection:[]};return;
@@ -584,7 +595,7 @@ export function mountSheet(ctx,s,groups){
     }
   };
   canvas.onpointerup=()=>{
-    const old=drag;drag=null;canvas.style.cursor='crosshair';
+    const old=changedTarget()?null:drag;cancelDrag();
     if(old?.path)recordedGesture?.({op:'drag',target:'timeline.scrub',value:{kind:'value',path:old.path}});
     if(old?.strip&&old.start!==old.strip.start&&s.clip.strips?.includes(old.strip)){
       s.write({...s.clip,strips:s.clip.strips.map(o=>o===old.strip?{...o,start:old.start}:o)});
@@ -614,7 +625,7 @@ export function mountSheet(ctx,s,groups){
     }
     draw();
   };
-  canvas.onpointercancel=()=>{drag=null;canvas.style.cursor='crosshair';draw();};
+  canvas.onpointercancel=canvas.onlostpointercapture=()=>{if(drag){cancelDrag();draw();}};
   const observer=new ResizeObserver(()=>draw('all'));observer.observe(canvas);
   return {component(i){component=i;draw();},mode(v){graph=v!=='sheet';valueMode=v==='graph';draw();},sync:draw,dispose(){observer.disconnect();}};
 }

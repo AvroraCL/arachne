@@ -435,7 +435,7 @@ export function createSession(project,getView,error,previewPending){
     else if(mod)return;
     else if(local&&k==='a')shortcut=()=>api.selectAll();
     else if(k==='escape'&&posePreview)shortcut=()=>api.previewPose(null);
-    else if(k==='escape')shortcut=()=>{selection.clear();tool='';preview();tell('tool');};
+    else if(k==='escape')shortcut=()=>{selection.clear();tool='';preview();tell('escape');};
     else if(local&&k==='m')shortcut=()=>marker();
     else if(local&&k==='d'&&e.shiftKey)shortcut=()=>{api.copy();api.paste(1);};
     else if(!local&&!bindingEdit&&current.kind==='bone'&&['g','r'].includes(k))shortcut=()=>transform(k==='g'?'translate':'rotate');
