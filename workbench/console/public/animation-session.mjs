@@ -492,9 +492,10 @@ export function createSession(project,getView,error,previewPending){
     edit(v,indices,done=true){
       if(exporting||protect())return;
       if(!draft)rest=values().slice();
-      if(current.kind==='bone'&&track()?.limits){
+      const limits=track()?.limits;
+      if(limits){
         v=v.slice();
-        track().limits.forEach(([a,b],i)=>v[i+3]=Math.min(b,Math.max(a,v[i+3])));
+        limits.forEach(([a,b],i)=>v[i+3]=Math.min(b,Math.max(a,v[i+3])));
       }
       api.draft(v);
       if(auto&&done&&indices.length)save(indices);
