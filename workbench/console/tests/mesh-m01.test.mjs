@@ -743,3 +743,23 @@ test('M-01 共享实例只传一份网格，保存后按需独立编辑，重算
   assert.equal(c.doc.nodes[node].mesh,c.doc.nodes[other+1].mesh);
   await assert.rejects(()=>evaluateMesh(changed.bytes,{index:0,operation:{...operation,graph:[{...graph[0],count:3}]}}),/编号/);
 });
+
+test('M-01 新面能利用小于 1/128 的空隙，满图时独立，原 UV 保持不变',async()=>{
+  const node=nodeFor('Dorsal'),operation={type:'extrude',node,triangles:[22],mm:1};
+  for(const end of [.995,1]){
+    const data=unpack(source),{doc}=data,out=writer(doc,data.bin);
+    const p=doc.meshes[doc.nodes[node].mesh].primitives[0];
+    p.material=doc.materials.push({name:'UV test'})-1;
+    const uv=rows(data,p.attributes.TEXCOORD_0,'VEC2');
+    uv[0]=[0,0];uv[6]=[0,1];uv[1]=[end,0];uv[7]=[end,1];
+    p.attributes.TEXCOORD_0=out.attribute(uv.flat(),'VEC2',5126);
+    const bytes=out.finish(),result=await evaluateMesh(bytes,{operation});
+    assert.equal(!!result.isolatedUV,end===1);
+    assert.ok(!result.temporaryUV);
+    const before=loadPart(unpack(bytes),node,0),after=loadPart(unpack(result.bytes),node,0);
+    for(const id of [0,1])assert.deepEqual(after.faces.get(id).map(c=>c.uv),before.faces.get(id).map(c=>c.uv));
+    const walls=end===1?loadPart(unpack(result.bytes),node,1):after;
+    if(end===1)assert.notEqual(walls.material,after.material);
+    else for(const face of [...walls.faces.values()].slice(before.faces.size))assert.ok(face.every(c=>c.uv.x>end));
+  }
+});

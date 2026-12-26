@@ -42,7 +42,7 @@ export function splitMaterialSlots(mesh,inputs,slot,before){
 
 // Evaluate each owner in its own metric frame. Join coincident material borders
 // only for the operation, then put surviving polygons back into their slots.
-export function editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAtlas,indexSelection,onWidth}){
+export function editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAtlas,finishAtlas,indexSelection,onWidth}){
   const output=[];
   for(const [node,targets] of Map.groupBy(op.targets,t=>t.node)){
     if(doc.nodes[node]?.mesh==null)throw Error('选中的物体没有网格');
@@ -73,7 +73,7 @@ export function editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAt
     let width;
     if(op.type==='quadPatch')quadPatch(mesh,selected);
     else{
-      if(op.type!=='loop')reserveAtlas(node,slot,mesh);
+      if(op.type!=='loop')reserveAtlas(node,slot,mesh,op.uvLayout);
       transform(mesh,metric);
       width=editMesh(mesh,{...metricEdit(op,metric),
         triangles:mesh.triFaces.map((_,i)=>i),edge:mesh.renderIds.map((_,i)=>i)});
@@ -82,6 +82,7 @@ export function editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAt
     }
     if(mesh.faces.size>capacity.faces)throw Error('结果超过 本机 '+capacity.faces+' 面预算');
     splitMaterialSlots(mesh,inputs,op.type==='quadPatch'?undefined:slot,before);
+    if(mesh.atlasPlan)for(const input of inputs)finishAtlas(node,input,mesh.atlasPlan);
     for(const [primitive,input] of inputs.entries()){
       indexSelection(input);
       if(op.type==='bevel'||op.type==='gridFill'){

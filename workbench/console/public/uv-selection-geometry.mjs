@@ -2956,19 +2956,19 @@ export function weightNeighbors(source,target){
 // and reacquire the memory buffer after any call which can grow the heap.
 // Accumulate into a caller-owned tile. No scratch views escape a kernel call.
 export function allocateEditUV(cells,count){
-  if(cells.length!==16384||!Number.isSafeInteger(count)||count<1||count>capacity.faces)
+  if(![16384,262144].includes(cells.length)||!Number.isSafeInteger(count)||count<1||count>capacity.faces)
     throw Error('新增 UV 岛数量无效或超过网格预算');
-  const data=coordinates(2048+count*3),ptr=data.byteOffset;
-  new Uint8Array(data.buffer,ptr,16384).set(cells);
-  const free=kernel.edit_atlas_allocate(ptr,ptr+16384,count);
-  return {tiles:data.slice(2048),temporary:!free};
+  const data=coordinates(cells.length/8+count*3),ptr=data.byteOffset;
+  new Uint8Array(data.buffer,ptr,cells.length).set(cells);
+  const free=kernel.edit_atlas_allocate(ptr,ptr+cells.length,count,Math.sqrt(cells.length));
+  return {tiles:data.slice(cells.length/8),temporary:!free};
 }
 
 export function reserveEditUV(cells,uv,indices){
   const count=indices?.length??uv.length/2;
-  if(cells.length!==16384||count%3)throw Error('网格 UV 三角面数量无效');
-  const data=coordinates(2048*6+2048),ptr=data.byteOffset,dst=ptr+2048*6*8;
-  const mask=new Uint8Array(data.buffer,dst,16384);
+  if(![16384,262144].includes(cells.length)||count%3)throw Error('网格 UV 三角面数量无效');
+  const data=coordinates(2048*6+cells.length/8),ptr=data.byteOffset,dst=ptr+2048*6*8;
+  const mask=new Uint8Array(data.buffer,dst,cells.length);
   mask.set(cells);
   for(let start=0;start<count;start+=6144){
     const n=Math.min(count-start,6144);
@@ -2976,7 +2976,7 @@ export function reserveEditUV(cells,uv,indices){
       const row=2*(indices?indices[start+i]:start+i);
       data[2*i]=uv[row];data[2*i+1]=uv[row+1];
     }
-    if(!kernel.edit_atlas_cells(ptr,n/3,dst))throw Error('网格 UV 索引或坐标无效');
+    if(!kernel.edit_atlas_cells(ptr,n/3,dst,Math.sqrt(cells.length)))throw Error('网格 UV 索引或坐标无效');
   }
   cells.set(mask);
 }

@@ -13,6 +13,7 @@ export const objectEditLabels={
   triangulateFaces:'面三角化',joinTriangles:'三角面转四边面',markSeam:'标记缝合边',clearSeam:'清除缝合边'
 };
 export function bevelHint(op,result){
+  if(result.isolatedUV)return 'UV 已满，新增面已分配独立材质　';
   if(result.temporaryUV)return 'UV 已满，新增面使用临时重叠 UV，绘制前请重新展开　';
   return ['bevel','autoBevel'].includes(op.type)&&result.bevelMm<op.mm*(1-1e-10)?'限宽至 '+Number(result.bevelMm.toPrecision(4))+' mm　':'';
 }

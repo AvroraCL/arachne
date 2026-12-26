@@ -1,29 +1,30 @@
 //! Conservative UV occupancy of the original chart, in bounded batches.
 //! Preserve inclusive strip boundaries and the clipping order of chartFaces.
-const SIDE: usize = 128;
-fn cell(t: f64) -> usize {
-    ((t * SIDE as f64) as usize).min(SIDE - 1)
-}
-
 /// # Safety
 /// Input contains count triangles of six doubles. The disjoint destination
-/// is a zero-initialized or partially accumulated 128 x 128 byte mask.
+/// is a zero-initialized or partially accumulated 128² or 512² byte mask.
 #[no_mangle]
-pub unsafe extern "C" fn edit_atlas_cells(src: *const f64, count: usize, dst: *mut u8) -> bool {
-    if count > 2048 {
+pub unsafe extern "C" fn edit_atlas_cells(
+    src: *const f64,
+    count: usize,
+    dst: *mut u8,
+    width: usize,
+) -> bool {
+    if !matches!(width, 128 | 512) || count > 2048 {
         return false;
     }
+    let cell = |t: f64| ((t * width as f64) as usize).min(width - 1);
     let triangles = unsafe { std::slice::from_raw_parts(src.cast::<[[f64; 2]; 3]>(), count) };
-    let used = unsafe { std::slice::from_raw_parts_mut(dst, SIDE * SIDE) };
+    let used = unsafe { std::slice::from_raw_parts_mut(dst, width * width) };
     for tri in triangles {
         if !tri.iter().flatten().all(|v| v.is_finite()) {
             return false;
         }
         let ys = tri.map(|p| cell(p[1]));
         for y in *ys.iter().min().unwrap()..=*ys.iter().max().unwrap() {
-            let low = y as f64 / SIDE as f64;
-            let high = (y + 1) as f64 / SIDE as f64;
-            let mut left = SIDE;
+            let low = y as f64 / width as f64;
+            let high = (y + 1) as f64 / width as f64;
+            let mut left = width;
             let mut right = 0;
             let mut include = |x| {
                 left = left.min(cell(x));
@@ -42,7 +43,7 @@ pub unsafe extern "C" fn edit_atlas_cells(src: *const f64, count: usize, dst: *m
                 }
             }
             if left <= right {
-                used[y * SIDE + left..=y * SIDE + right].fill(1);
+                used[y * width + left..=y * width + right].fill(1);
             }
         }
     }
@@ -52,17 +53,17 @@ pub unsafe extern "C" fn edit_atlas_cells(src: *const f64, count: usize, dst: *m
 /// Reproduce the historical first-fit order exactly for existing recipes.
 /// Split only newly assigned cells, never shrink the original islands.
 /// Returns false for a provisional layout when the whole tile is occupied.
-fn allocate(used: &mut [u8], out: &mut [[f64; 3]]) -> bool {
+fn allocate(used: &mut [u8], out: &mut [[f64; 3]], width: usize) -> bool {
     let mut n = 0;
     for w in [8, 4, 2, 1] {
-        for y in (0..SIDE).step_by(w) {
-            for x in (0..SIDE).step_by(w) {
-                let start = y * SIDE + x;
-                if (0..w).any(|j| used[start + j * SIDE..][..w].iter().any(|&v| v != 0)) {
+        for y in (0..width).step_by(w) {
+            for x in (0..width).step_by(w) {
+                let start = y * width + x;
+                if (0..w).any(|j| used[start + j * width..][..w].iter().any(|&v| v != 0)) {
                     continue;
                 }
                 for j in 0..w {
-                    used[start + j * SIDE..][..w].fill(1);
+                    used[start + j * width..][..w].fill(1);
                 }
                 out[n] = [x as f64, y as f64, w as f64];
                 n += 1;
@@ -76,7 +77,7 @@ fn allocate(used: &mut [u8], out: &mut [[f64; 3]]) -> bool {
         // Keep a valid, non-degenerate chart for later unpacking, even in a
         // saturated atlas. Reserve no new UDIMs or texture files implicitly.
         let cols = (out.len() as f64).sqrt().ceil() as usize;
-        let size = SIDE as f64 / cols as f64;
+        let size = width as f64 / cols as f64;
         for (i, p) in out.iter_mut().enumerate() {
             *p = [(i % cols) as f64 * size, (i / cols) as f64 * size, size];
         }
@@ -107,11 +108,19 @@ fn allocate(used: &mut [u8], out: &mut [[f64; 3]]) -> bool {
 /// Caller provides disjoint writable buffers for the occupancy mask and
 /// count aligned triples in the shared coordinate arena.
 #[no_mangle]
-pub unsafe extern "C" fn edit_atlas_allocate(mask: *mut u8, dst: *mut f64, count: usize) -> bool {
+pub unsafe extern "C" fn edit_atlas_allocate(
+    mask: *mut u8,
+    dst: *mut f64,
+    count: usize,
+    width: usize,
+) -> bool {
+    if !matches!(width, 128 | 512) {
+        return false;
+    }
     if count == 0 {
         return true;
     }
-    let used = unsafe { std::slice::from_raw_parts_mut(mask, SIDE * SIDE) };
+    let used = unsafe { std::slice::from_raw_parts_mut(mask, width * width) };
     let out = unsafe { std::slice::from_raw_parts_mut(dst.cast::<[f64; 3]>(), count) };
-    allocate(used, out)
+    allocate(used, out, width)
 }

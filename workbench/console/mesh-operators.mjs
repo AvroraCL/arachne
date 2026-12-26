@@ -22,10 +22,10 @@ export function chartFaces(mesh,faces,{flipV=false,layout=null}={}){
   chartChannel(mesh,faces,flipV,layout);
   for(const name of Object.keys(mesh.extraCharts??{}))chartChannel(mesh,faces,flipV,layout,name);
 }
-function chartChannel(mesh,faces,flipV,layout,name){
-  const {cells,footprints}=name?mesh.extraCharts[name]:{cells:mesh.reservedCells,footprints:mesh.reservedUv};
+function chartChannel(mesh,faces,flipV,layout,name,retry){
+  const {cells,footprints}=retry??(name?mesh.extraCharts[name]:{cells:mesh.reservedCells,footprints:mesh.reservedUv});
   const point=c=>name?new Vector2(...c.extra[name]):c.uv;
-  const size=128,used=cells?.slice()??new Uint8Array(size*size),fresh=new Set(faces);
+  const size=retry?512:128,used=cells?.slice()??new Uint8Array(size*size),fresh=new Set(faces);
   // Batch the editable cage as well as the other material users. Older
   // recipes reserved entire bounding boxes and must keep that convention.
   if(!mesh.legacyAtlas){
@@ -56,7 +56,9 @@ function chartChannel(mesh,faces,flipV,layout,name){
     for(const f of mesh.faces.values())if(!fresh.has(f)&&(!name||f[0].extra?.[name]))reserve(f.map(point));
   }
   const {tiles,temporary}=allocateEditUV(used,layout?.count??faces.length);
-  if(temporary)mesh.temporaryUV=true;
+  if(temporary&&mesh.atlasPlan&&!retry)
+    return chartChannel(mesh,faces,flipV,layout,name,mesh.atlasPlan.fine(name));
+  if(temporary&&!mesh.atlasPlan)mesh.temporaryUV=true;
   faces.forEach((face,i)=>{
     const mapped=layout?.faces.get(face);
     let coords,min,max;
@@ -72,6 +74,7 @@ function chartChannel(mesh,faces,flipV,layout,name){
     const at=3*(mapped?.slot??i),x=tiles[at],y=tiles[at+1],w=tiles[at+2],gap=Math.min(.125,w*.25),scale=(w-2*gap)/size/Math.max(max.x-min.x,max.y-min.y,1e-15);
     face.forEach((c,j)=>{
       const uv=coords[j].clone().sub(min).multiplyScalar(scale).add(new Vector2((x+gap)/size,(y+gap)/size));
+      if(temporary&&mesh.atlasPlan)mesh.atlasPlan.isolate.add(name?c.uv:uv);
       face[j]=name?{...c,extra:{...c.extra,[name]:uv.toArray()}}:{...c,uv};
     });
   });

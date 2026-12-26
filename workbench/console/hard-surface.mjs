@@ -184,7 +184,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     indices.some(i=>!Number.isSafeInteger(i)||i<0)))throw Error('网格选区无效');
   if(type==='weld'&&(!vertices?.length||!Number.isFinite(mm)||mm<=0))throw Error('请选择顶点并输入大于零的合并距离');
   const uniqueMaterial=operation.uniqueMaterial===true;
-  const op={type,node,primitive,triangles:selection,edge,vertices,mm,factor,count,axis,cutter,segments,uniqueMaterial,uvLayout:2};
+  const op={type,node,primitive,triangles:selection,edge,vertices,mm,factor,count,axis,cutter,segments,uniqueMaterial,uvLayout:4};
   Object.assign(op,modifierParameters(operation));
   if(modifiers.includes(type)){
     const flags=modifierFlags(operation.display??steps[index]?.display);
@@ -612,7 +612,10 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
   const memo=simple&&(request.preview&&session?session:{});
   const slot=simple&&last.node+':'+last.primitive;
   if(memo&&(memo.source!==bytes||memo.slot!==slot)){memo.source=bytes;memo.slot=slot;memo.cage=null;memo.cells=null;}
-  function reserveAtlas(node,i,mesh){
+  function reserveAtlas(node,i,mesh,version){
+    if(version===4){
+      mesh.atlasPlan={isolate:new Set(),fine:name=>reserveChannel(node,i,mesh,name,512)};
+    }
     const sample=mesh.faces.values().next().value?.[0];
     const channels=Object.keys(sample?.extra??{}).filter(k=>k.startsWith('TEXCOORD_'));
     mesh.extraCharts={};
@@ -625,8 +628,29 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
     mesh.reservedCells=cells;
     if(memo)memo.cells=cells;
   }
-  function reserveChannel(node,i,mesh,name){
-    const cells=new Uint8Array(128*128);
+  // Split only generated charts. Never repack, resample or overwrite painted texels.
+  function finishAtlas(node,mesh,plan=mesh.atlasPlan){
+    delete mesh.atlasPlan;
+    if(!plan?.isolate.size)return;
+    const faces=new Map();
+    for(const [id,f] of mesh.faces)if(plan.isolate.has(f[0].uv)){
+      faces.set(id,f);mesh.faces.delete(id);
+    }
+    if(!faces.size)return;
+    const materials=doc.materials??=[];
+    const material=materials.push({name:'新增面 '+(materials.length+1),pbrMetallicRoughness:{
+      baseColorFactor:[.8,.8,.8,1],metallicFactor:0,roughnessFactor:1}})-1;
+    if(mesh.faces.size){
+      const i=primitiveCount(node);
+      const slot={faces,material,nextFace:mesh.nextFace,nextVertex:mesh.nextVertex,affected:new Set(faces.values())};
+      indexSelection(slot);
+      changed.set(node+':'+i,{node,i,mesh:slot});
+    }else{mesh.material=material;mesh.faces=faces;}
+    if(memo){memo.cage=null;memo.cells=null;}
+    isolatedUV=true;
+  }
+  function reserveChannel(node,i,mesh,name,width=128){
+    const cells=new Uint8Array(width*width);
     const point=c=>name?new Vector2(...c.extra[name]):c.uv;
     const footprints=[],visited=new Set();
     doc.nodes.forEach((obj,id)=>{
@@ -690,7 +714,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
     }
   }
   let selectedFaces,selectedVertices,selection,mergedCount,bevelMm,copies,materialCopies,temporaryUV;
-  let sharedFaces;
+  let sharedFaces,isolatedUV;
   const hasProvisionalCharts=()=>{
     for(const {mesh} of changed.values())if(mesh?.temporaryUV)return true;
   };
@@ -855,7 +879,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
       continue;
     }
     if(op.targets||op.type==='quadPatch'&&primitiveCount(op.node)>1){
-      const parts=editAcrossMeshes(op.targets?op:{...op,targets:[op]},{doc,primitiveCount,part,transform,reserveAtlas,indexSelection,
+      const parts=editAcrossMeshes(op.targets?op:{...op,targets:[op]},{doc,primitiveCount,part,transform,reserveAtlas,finishAtlas,indexSelection,
         onWidth:mm=>{if(step===requestedStep)bevelMm=Math.min(bevelMm??Infinity,mm);}});
       if(step===steps.length-1)selection={node:op.node,parts};
       continue;
@@ -906,8 +930,8 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
       if(op.edge)op.edge=op.edge.map(i=>renderedVertices[i]);
       if((op.triangles??op.edge).includes(undefined))throw Error('请选择原件上的面或边，再同步修改副本');
     }
-    target.legacyAtlas=op.uvLayout!==2;
-    if(['vertexBevel','gridFill','extrude','inset','bevel',...booleans].includes(op.type))reserveAtlas(op.node,op.primitive,target);
+    target.legacyAtlas=![2,4].includes(op.uvLayout);
+    if(['vertexBevel','gridFill','extrude','inset','bevel',...booleans].includes(op.type))reserveAtlas(op.node,op.primitive,target,op.uvLayout);
     if(step===steps.length-1&&op.triangles&&op.type!=='replaceTriangles')selectedFaces=new Set(op.triangles.map(i=>target.triFaces[i]));
     if(op.type==='bisect'||op.type==='knifeProject'){
       const inputs=Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
@@ -992,7 +1016,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
       if(inputs.length===1)await booleanMesh(target,cutterMesh,matrix,0,op.type,op.repair,others,op.tolerant);
       else{
         const merged=combinePrimitives(inputs);
-        merged.materials=inputs.map(m=>m.material);merged.legacyAtlas=target.legacyAtlas;merged.reservedUv=target.reservedUv;merged.reservedCells=target.reservedCells;
+        merged.atlasPlan=target.atlasPlan;merged.materials=inputs.map(m=>m.material);merged.legacyAtlas=target.legacyAtlas;merged.reservedUv=target.reservedUv;merged.reservedCells=target.reservedCells;
         await booleanMesh(merged,cutterMesh,matrix,op.primitive,op.type,op.repair,others,op.tolerant);
         const outputs=inputs.map(m=>({...m,faces:new Map(),affected:new Set(),nextFace:merged.nextFace,nextVertex:merged.nextVertex}));
         for(const [id,face] of merged.faces){
@@ -1004,7 +1028,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
         obj.mesh=doc.meshes.push({...source,primitives:survivors.map(i=>structuredClone(source.primitives[i]??{}))})-1;
         inputs.forEach((_,i)=>changed.delete(op.node+':'+i));
         for(const [i,old] of survivors.entries()){
-          indexSelection(outputs[old]);changed.set(op.node+':'+i,{node:op.node,i,mesh:outputs[old]});
+          finishAtlas(op.node,outputs[old]);indexSelection(outputs[old]);changed.set(op.node+':'+i,{node:op.node,i,mesh:outputs[old]});
         }
         target=outputs[survivors[0]];
       }
@@ -1057,6 +1081,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
       if(step===requestedStep&&op.type==='bevel')bevelMm=result;
       transform(target,metric.invert());
     }
+    finishAtlas(op.node,target);
     if(target.faces.size>capacity.faces)throw Error('结果超过 本机 '+capacity.faces+' 面预算');
     if(!booleans.includes(op.type))target.affected=new Set([...target.faces.values()].filter(face=>!beforeFaces.has(face)));
     indexSelection(target);
@@ -1084,7 +1109,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
   if(display)return {faceCount,visibleParts:visibleParts.filter(p=>overrides.has(p.node)).map(p=>({...p,mesh:{...p.mesh,affected:null}}))};
   if(independent&&!hit)cacheIndependentParts(session,bytes,request,activeNode,visibleParts,selection);
   if(!uvEdit&&requestedStep===steps.length-1)temporaryUV=hasProvisionalCharts();
-  if(request.preview)return {faceCount,mergedCount,bevelMm,steps,selection,visibleParts,temporaryUV};
+  if(request.preview)return {faceCount,mergedCount,bevelMm,steps,selection,visibleParts,isolatedUV,temporaryUV};
   // Reject ambiguous alternate topologies before writing a project. A later
   // edit by row number must never silently address another vertex.
   for(const [i,s] of steps.entries()){
@@ -1116,7 +1141,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
   if(request[stackState]?.bake)return {bytes:out.finish(),faceCount,steps:[],selection};
   doc.asset.extras={...doc.asset.extras,[key]:{version:2,base:out.append(baseMetadata),binLength:baseBinLength,steps,frames}};
   const bytesOut=out.finish((doc,parts)=>{doc.asset.extras[key].digest=sceneDigest(doc,parts);});
-  return {bytes:bytesOut,faceCount,mergedCount,steps,selection,visibleParts,transfer,copies,materialCopies,temporaryUV};
+  return {bytes:bytesOut,faceCount,mergedCount,steps,selection,visibleParts,transfer,copies,materialCopies,isolatedUV,temporaryUV};
 }
 
 function solidify(inputs,op){
