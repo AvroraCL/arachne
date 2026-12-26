@@ -595,3 +595,22 @@ test('布尔修复只在启用时封口、合并相交切割壳体，重放保�
   near(volume(part(sealed.bytes)),8-2*.6*.6);
   assert.equal(boundary([...part(sealed.bytes).faces.values()]).length,0);
 });
+
+test('modifier profiling isolates viewport replay and assigns the live checkpoint only once',async()=>{
+  const {profileModifiers}=await import('../modifier-profile.mjs');
+  const op={type:'array',axis:'X',mm:3000,count:2};
+  const a=await edit(cube(),op);
+  const b=await edit(a.bytes,{...op,axis:'Y'});
+  const session={};
+  const request={index:1,preview:true,operation:{...op,node:0,primitive:0,axis:'Y'}};
+  await evaluateMesh(b.bytes,request,null,session);
+  const checkpoint=session.prefix;
+  const {rows,cacheBytes}=await profileModifiers(b.bytes,0,session);
+  assert.ok(cacheBytes>0);
+  assert.deepEqual(rows.map(r=>r.cacheBytes),[cacheBytes,0]);
+  assert.ok(rows.every(r=>r.ms>=0));
+  assert.equal(session.prefix,checkpoint);
+  assert.equal((await profileModifiers(a.bytes,0,session)).cacheBytes,0);
+  const off=await edit(b.bytes,{...op,axis:'Y',disabled:true},1);
+  assert.equal((await profileModifiers(off.bytes,0)).rows[1].ms,null);
+});

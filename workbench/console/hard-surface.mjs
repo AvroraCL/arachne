@@ -496,7 +496,11 @@ export async function evaluateMesh(bytes,request,bakedBytes,session){
   return replayMesh(bytes,request,bakedBytes,null,session);
 }
 const stackState=Symbol('validated stack');
-async function replayMesh(bytes,request,bakedBytes,capture,session){
+// Run a cold viewport replay in isolation. Never evict the live slider checkpoint.
+export async function measureViewportSteps(bytes,measure){
+  return replayMesh(bytes,{preview:true,displayMode:'viewport'},null,null,null,measure);
+}
+async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
   const binary=request.previewEncoding==='binary32';
   const current=unpack(bytes),previous=request[stackState]??recipe(current,request.useCurrentMesh===true&&request.index==null);
   if(request.operation?.type==='uvRelax')request={...request,operation:relaxUV(current,request.operation)};
@@ -694,6 +698,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
     for(const [k,value] of copyCheckpoint(session.prefix.parts))changed.set(k,value);
   }else if(session)session.prefix=null;
   for(const [step,op] of steps.entries()){
+    measure?.finish();
     if(hit&&op.node!==activeNode){
       // Preserve insertion order and part counts used by GPU fast paths.
       for(const cachedPart of saved.parts.get(op.node)){
@@ -720,6 +725,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       }
     }
     applyFrames(step);
+    measure?.start(step,op);
     if(rebind.has(step)){
       const anchors=rebindStep(op,step,part,rebind.get(step),!!capture);
       if(capture){
@@ -1021,6 +1027,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       }
     }
   }
+  measure?.finish();
   applyFrames(steps.length);
   const faceCount=[...changed.values()].filter(p=>p.node===selection?.node).reduce((n,p)=>n+(p.cachedPart?.faces??p.mesh.faces.size),0);
   const completeNodes=new Map();

@@ -10,7 +10,16 @@ export function createModifierStack({request,focus,edit,origin,signal}){
   document.body.append(dialog);
   const list=dialog.querySelector('.paint-form-content'),status=dialog.querySelector('[role=alert]');
   let pending=false,drag=null;
-  dialog.querySelector('footer button').onclick=()=>dialog.close();
+  const close=dialog.querySelector('footer button');
+  close.onclick=()=>dialog.close();
+  const analyze=button('分析性能',null,true);
+  analyze.title='按视口设置重新计算。缓存按当前预览检查点的序列化大小估算，计入最后生成该结果的一项。';
+  close.before(analyze);
+  const size=n=>n>=1048576?(n/1048576).toFixed(2)+' MiB':n?(n/1024).toFixed(1)+' KiB':'0 B';
+  function lock(value){
+    pending=list.inert=close.disabled=value;
+    analyze.disabled=value||!list.childElementCount;
+  }
   dialog.oncancel=e=>{if(pending)e.preventDefault();};
   dialog.onclose=()=>{drag=null;focus();};
   signal.addEventListener('abort',()=>dialog.remove(),{once:true});
@@ -27,14 +36,33 @@ export function createModifierStack({request,focus,edit,origin,signal}){
       if(pending)return;
       const context=origin();
       if(context.id!==project)return dialog.close();
-      pending=true;dialog.querySelector('footer button').disabled=true;
-      list.inert=true;status.textContent=stack?'正在更新…':'正在读取…';
+      lock(true);status.textContent=stack?'正在更新…':'正在读取…';
       try{
         if(stack)await request(context,{stack});
         const current=origin();
         if(signal.aborted||current.id!==project)return dialog.close();
         const steps=await request(current,{history:true});
+        if(signal.aborted||current.id!==origin().id||current.revision!==origin().revision)return dialog.close();
         list.replaceChildren();status.textContent='';
+        const reports=new Map();
+        analyze.onclick=async()=>{
+          if(pending)return;
+          if(current.revision!==origin().revision||project!==origin().id)return refresh();
+          lock(true);status.textContent='正在重算视口修改器…';
+          try{
+            const report=await request(current,{history:true,profileNode:node});
+            if(project!==origin().id||current.revision!==origin().revision)return dialog.close();
+            for(const {index,ms,cacheBytes} of report.rows){
+              const field=reports.get(index);
+              if(!field)continue;
+              field.hidden=false;
+              field.textContent=(ms===null?'视口已停用':ms.toFixed(2)+' ms')+'　缓存约 '+size(cacheBytes);
+              field.title=analyze.title;
+            }
+            status.textContent='整栈重算 '+report.replayMs.toFixed(1)+' ms　此物体缓存约 '+size(report.cacheBytes);
+          }catch(e){status.textContent=e.message;}
+          finally{lock(false);}
+        };
         for(const [index,s] of steps.entries()){
           if(s.node!==node||!stackModifier(s))continue;
           const row=document.createElement('section'),head=document.createElement('div'),tools=document.createElement('div');
@@ -77,11 +105,13 @@ export function createModifierStack({request,focus,edit,origin,signal}){
             if(s.link)tools.append(button('取消共享',()=>run('unlink')));
             row.append(tools);
           }
+          const report=document.createElement('small');
+          report.hidden=true;reports.set(index,report);row.append(report);
           list.append(row);
         }
         if(!list.childElementCount)list.textContent='当前物体没有修改器';
       }catch(e){status.textContent=e.message;}
-      finally{pending=false;list.inert=false;dialog.querySelector('footer button').disabled=false;}
+      finally{lock(false);}
     }
     list.replaceChildren();await refresh();
   }

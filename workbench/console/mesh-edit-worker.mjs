@@ -1,3 +1,4 @@
+import {profileModifiers} from './modifier-profile.mjs';
 import {inspectObject} from './mesh-inspection.mjs';
 import fs from 'node:fs/promises';
 import readline from 'node:readline';
@@ -7,6 +8,9 @@ import {readUVLayout,analyzeUVLayout} from './mesh-uv.mjs';
 import {unpack} from './mesh-glb.mjs';
 
 const fileCache=new Map();
+// Same lifetime and invalidation as readCachedFile. Avoid re-hashing the entire
+// GLB every time the stack is reopened. Only the IPC copy leaves this worker.
+const histories=new WeakMap();
 // Only immutable input buffers owned by this worker can reuse a checkpoint.
 let lastInput,session;
 async function readCachedFile(file){
@@ -28,7 +32,14 @@ async function handleJob({file,request,output,baked}){
     if(request.uvInspect===true)return analyzeUVLayout(unpack(baked?await fs.readFile(baked):bytes),request.uvMaterial,request.uvSet,request.uvSize);
     return readUVLayout(unpack(bytes),request.uvMaterial,request.uvSet);
   }
-  if(request.history)return meshHistory(bytes);
+  if(request.history){
+    if(request.profileNode!=null)
+      return profileModifiers(bytes,request.profileNode,lastInput===bytes?session:null);
+    if(histories.has(bytes))return histories.get(bytes);
+    const steps=meshHistory(bytes);
+    if(steps.length<1024&&steps.every(s=>JSON.stringify(s).length<4096))histories.set(bytes,steps);
+    return steps;
+  }
   const bakedBytes=baked?await fs.readFile(baked):null;
   if(request.preview&&request.operation?.type==='inspectTopology')
     return {parts:[],audit:inspectObject(bakedBytes??bytes,request.operation.node,request.operation.issue)};
