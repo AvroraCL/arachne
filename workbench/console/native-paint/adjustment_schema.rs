@@ -112,6 +112,19 @@ fn schema() -> Value {
             "red": whole("红色", 21, -100, 200), "green": whole("绿色", 72, -100, 200), "blue": whole("蓝色", 7, -100, 200)}},
         "invert": {"label": "反相", "fields": {}},
         "posterize": {"label": "色调分离", "fields": {"steps": whole("色阶数", 4, 2, 256)}},
+        "halftone": {"label": "印刷网点", "filter": true, "fields": {
+            "pattern": choice("网点形状", "circle", &[("circle", "圆点"), ("diamond", "菱形"), ("line", "线条")]),
+            "period": whole("间距（像素）", 12, 2, 256),
+            "angle": options(whole("角度", 45, -180, 180), json!({"suffix": "°"})),
+            "ink": color("油墨", "#161619"), "paper": color("纸张", "#ffffff")}},
+        "linearArray": {"label": "线性阵列", "filter": true, "fields": {
+            "count": whole("总数（含原件）", 3, 1, 64),
+            "offsetX": whole("水平间距（像素）", 128, -4096, 4096),
+            "offsetY": whole("垂直间距（像素）", 0, -4096, 4096)}},
+        "motionBlur": {"label": "动感模糊", "filter": true, "fields": {
+            "direction": choice("方向", "horizontal", &[("horizontal", "水平"), ("vertical", "垂直"),
+                ("descending", "左上至右下"), ("ascending", "左下至右上")]),
+            "radius": whole("半径（像素）", 16, 0, 256)}},
         "gaussianBlur": {"label": "高斯模糊", "filter": true, "fields": {
             "radius": options(number("半径（像素）", 12.0, 0.0, 256.0, 0.1), json!({"scrubSpeed": 0.5}))}},
         "unsharpMask": {"label": "USM 锐化", "filter": true, "fields": {

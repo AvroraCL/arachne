@@ -5,6 +5,7 @@ pub(crate) use detail::render_native_region;
 mod embedded;
 pub(crate) mod precision;
 mod pixels;
+mod pattern;
 mod retouch;
 mod strokes;
 
@@ -609,7 +610,10 @@ pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: Lay
                 return Err("画布取样位置无效".into());
             }
             let [x, y] = point.map(|n| ((n * size as f64) as usize).min(size - 1));
-            let local = !authored.iter().any(|layer| spatial_adjustment(&layer["adjustment"]).is_some());
+            let local = !authored.iter().any(|layer| {
+                let adjustment = &layer["adjustment"];
+                spatial_adjustment(adjustment).is_some() || pattern::nonlocal(adjustment)
+            });
             let pick = Pick { id: (size - 1 - y) * size + x, local };
             let layers = prepare_layers(authored)?;
             let mut scratch = DrawingScratch::anonymous(size * size)?;
@@ -1273,6 +1277,13 @@ impl Canvas<'_> {
     ) -> Result<()> {
         let adjustment = &raw["adjustment"];
         let opacity = layer.opacity as f32;
+        if let Some(filter) = pattern::Filter::parse(adjustment, self.grid[1], self.transfer)? {
+            return self.with_layer_mask(raw, layer, |mask| {
+                filter.apply(target, self.grid, self.transfer, mask, opacity, layer.mode,
+                    matches!(action, Action::Clipped));
+                Ok(())
+            });
+        }
         if let Some(sharpen) = spatial_adjustment(adjustment) {
             let radius = adjustment["radius"].as_f64().ok_or("滤镜半径无效")?;
             let options = SpatialOptions {
