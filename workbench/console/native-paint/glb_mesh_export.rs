@@ -6,15 +6,18 @@ type EncodedVector = [u8; 12];
 
 pub(crate) fn append_vectors(
     points: &[Point],
-    faces: &[[u32; 3]],
+    faces: Option<&[[u32; 3]]>,
     binary: &mut Vec<u8>,
 ) -> Result<([f32; 3], [f32; 3]), &'static str> {
     let start = binary.len();
-    binary.resize(start + points.len() * 24, 0);
+    let stride = if faces.is_some() { 24 } else { 12 };
+    binary.resize(start + points.len() * stride, 0);
     let output = binary[start..].as_chunks_mut::<12>().0;
     let (positions, normals) = output.split_at_mut(points.len());
     let result = pack_positions(points, positions).and_then(|bounds| {
-        pack_normals(points, faces, normals)?;
+        if let Some(faces) = faces {
+            pack_normals(points, faces, normals)?;
+        }
         Some(bounds)
     });
     if result.is_none() {
@@ -102,7 +105,7 @@ mod tests {
     fn preserves_unused_normals_and_rejects_bad_faces_without_appending() {
         let points = [[0., 0., 0.], [1., 0., 0.], [0., 0., 1.], [4., 0., 0.]];
         let mut binary = b"original".to_vec();
-        append_vectors(&points, &[[0, 1, 2], [0, 0, 0]], &mut binary).unwrap();
+        append_vectors(&points, Some(&[[0, 1, 2], [0, 0, 0]]), &mut binary).unwrap();
         let bytes = &binary[8 + 12 * points.len()..];
         let normals: Vec<_> = bytes
             .chunks_exact(12)
@@ -122,7 +125,7 @@ mod tests {
         assert!(append_normals(&points, &[[0, 1, 4]], &mut normals_only).is_err());
         assert_eq!(normals_only, bytes);
         let before = binary.clone();
-        assert!(append_vectors(&points, &[[0, 1, 4]], &mut binary).is_err());
+        assert!(append_vectors(&points, Some(&[[0, 1, 4]]), &mut binary).is_err());
         assert_eq!(binary, before);
     }
 }

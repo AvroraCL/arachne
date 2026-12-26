@@ -741,12 +741,23 @@ fn apply_modeling(
         align(&mut textures.binary);
         let offset = textures.binary.len();
         let variants = positions.entry((part.node, part.position)).or_insert_with(Vec::new);
-        let faces = part_info.triangle_indices();
+        let mesh = &mut meshes[mesh_index];
+        let mut primitives: Vec<Object> = required(mesh, "primitives")?;
+        let primitive = &mut primitives[part.primitive];
+        let mut attributes: Object = required(primitive, "attributes")?;
+        // Morph normals and tangents are deltas from the authored base frame.
+        // Replacing that frame would change every pose, even for a translation.
+        let keep_frame = part.normal >= 0 && field::<Vec<Object>>(primitive, "targets")?
+            .is_some_and(|targets| targets.iter().any(|target|
+                target.contains_key("NORMAL") || target.contains_key("TANGENT")));
+        let faces = (!keep_frame).then(|| part_info.triangle_indices());
         let position = if let Some(&(_, index)) = variants.iter().find(|&&(prior, _)| prior == points) {
-            append_normals(points, &faces, &mut textures.binary)?;
+            if let Some(faces) = &faces {
+                append_normals(points, faces, &mut textures.binary)?;
+            }
             index
         } else {
-            let (min, max) = append_vectors(points, &faces, &mut textures.binary)?;
+            let (min, max) = append_vectors(points, faces.as_deref(), &mut textures.binary)?;
             let mut fields = accessor_metadata(&accessors[part.position]);
             set(&mut fields, "min", min)?;
             set(&mut fields, "max", max)?;
@@ -765,21 +776,20 @@ fn apply_modeling(
             variants.push((points, index));
             index
         };
-        let fields = accessors.get(part.normal as usize).map(accessor_metadata).unwrap_or_default();
-        let normal = vectors(
-            &mut accessors,
-            &mut textures.views,
-            textures.binary.len() - 12 * points.len(),
-            points.len(),
-            fields,
-        )?;
-        let mesh = &mut meshes[mesh_index];
-        let mut primitives: Vec<Object> = required(mesh, "primitives")?;
-        let mut attributes: Object = required(&primitives[part.primitive], "attributes")?;
         set(&mut attributes, "POSITION", position)?;
-        set(&mut attributes, "NORMAL", normal)?;
-        attributes.shift_remove("TANGENT");
-        set(&mut primitives[part.primitive], "attributes", attributes)?;
+        if !keep_frame {
+            let fields = accessors.get(part.normal as usize).map(accessor_metadata).unwrap_or_default();
+            let normal = vectors(
+                &mut accessors,
+                &mut textures.views,
+                textures.binary.len() - 12 * points.len(),
+                points.len(),
+                fields,
+            )?;
+            set(&mut attributes, "NORMAL", normal)?;
+            attributes.shift_remove("TANGENT");
+        }
+        set(primitive, "attributes", attributes)?;
         set(mesh, "primitives", primitives)?;
     }
     set(scene, "nodes", nodes)?;
