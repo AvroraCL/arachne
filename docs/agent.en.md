@@ -45,6 +45,17 @@ All mutations use the existing workbench write paths, so revision checks, undo/r
 
 When changing provider URLs, clear the old API key or enter a new one. If you set the key through the environment, set the endpoint there as well.
 
+## Finding material references with the CLI
+
+Run `arachne image layers --project PROJECT --json` to find the image ID. Replace the uppercase placeholders with actual values.
+
+```sh
+arachne image users --project PROJECT --document IMAGE --json
+arachne image fork --project PROJECT --document IMAGE --slot SLOT --layer LAYER --channel CHANNEL --if-revision REVISION --json
+```
+
+`users` lists matching channels and the project revision. For indirect bindings, `via` identifies the root document. Check `copies` for the document count and resolve any `blocked` reason first. Pass the slot, layer and channel from one binding and the revision from the same query to `fork`. Edit the new `document` returned by the command. If the revision changes, query again.
+
 ## Approval, pause and rollback
 
 An approval applies to the displayed project revision. Changes made while approval is pending invalidate the operation. Only the initiating panel receives UI commands. Disconnecting stops execution. Reconnecting replays activity history only.

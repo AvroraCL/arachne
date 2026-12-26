@@ -45,6 +45,17 @@
 
 更换模型服务地址时，请清除旧密钥或填写新密钥。使用环境变量配置密钥时，建议同时指定服务地址。
 
+## 用 CLI 查找材质引用
+
+先运行 `arachne image layers --project PROJECT --json` 获取图像 ID。以下命令中的大写参数要换成实际值。
+
+```sh
+arachne image users --project PROJECT --document IMAGE --json
+arachne image fork --project PROJECT --document IMAGE --slot SLOT --layer LAYER --channel CHANNEL --if-revision REVISION --json
+```
+
+`users` 只返回修订号和相关通道等摘要。对每条引用，`via` 表示中间源稿，`copies` 是独立时需复制的文档数。有 `blocked` 时先解决提示的问题。用同一条引用的纹理集、图层和通道及查询时的修订号执行 `fork`，再编辑回执中的新 `document`。修订号变化时重新查询，避免改错图层。
+
 ## 外部 CLI 的修改会显示在哪个窗口？
 
 点击顶栏「跟随智能体」旁的下拉箭头，可以查看当前工程名称、ID、工作台地址、当前修订和本次会话最近收到的 CLI 提交时间。开启后显示「等待提交」表示已连接但尚未收到修改。手动操作会暂停自动定位，仍能接收提交。断线时显示重连状态。只有同一服务的同一工程才会收到通知。
