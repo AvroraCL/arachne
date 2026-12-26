@@ -210,8 +210,13 @@ export function motionTools({scene,canvas,getCamera,navigate,request}){
       overlays.visible=visible||!!spec?.editRest;
     },
     sync(next,root,bounds){
-      if(controls.dragging&&next)return;
-      if(controls.dragging&&!next){prior=null;controls.dragging=false;navigate(true);}
+      if(controls.dragging){
+        // Keep the original drag basis while its draft is displayed. A seek,
+        // new selection or revision must not receive the final auto-key.
+        if(next&&next.current===spec.current&&next.frame===spec.frame&&next.clip===spec.clip&&
+          next.tool===spec.tool&&next.editRest===spec.editRest)return;
+        prior=null;controls.dragging=false;controls.axis=null;
+      }
       if(drag&&(!next?.editRest||next.clip!==drag.base.clip))endDrag(false);
       spec=next;basis=null;
       // Rest editing needs the orange handles even in a clean preview.

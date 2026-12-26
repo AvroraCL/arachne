@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {Box3,Group,OrthographicCamera,Scene,Vector3} from 'three';
 import {drawPose,rigOffsets} from '../public/animation-view.mjs';
 import {aimPoint,motionTools,rigGuide} from '../public/animation-tools.mjs';
+import {createSession} from '../public/animation-session.mjs';
 import {sampleAnimation} from '../public/paint-delivery-options.mjs';
 
 const move=(target,values)=>({kind:'object',target,values});
@@ -69,10 +70,12 @@ test('tracking the entire model follows its posed center and leaves the saved bo
   assert.deepEqual(bounds.getCenter(new Vector3()),rest);
 });
 
-test('object gizmos inherit parent and root animation while editing relative values',t=>{
-  const previous=globalThis.window;
-  globalThis.window=new EventTarget();
-  t.after(()=>{if(previous===undefined)delete globalThis.window;else globalThis.window=previous;});
+function sceneControls(t){
+  for(const [key,v] of Object.entries({window:new EventTarget(),cancelAnimationFrame(){}})){
+    const prior=Object.getOwnPropertyDescriptor(globalThis,key);
+    Object.defineProperty(globalThis,key,{value:v,configurable:true,writable:true});
+    t.after(()=>{if(prior)Object.defineProperty(globalThis,key,prior);else delete globalThis[key];});
+  }
   const canvas=Object.assign(new EventTarget(),{style:{},closest:()=>null});
   const scene=new Scene(),camera=new OrthographicCamera(-10,10,10,-10,.1,100);
   camera.position.z=20;
@@ -83,13 +86,19 @@ test('object gizmos inherit parent and root animation while editing relative val
   const bounds=new Box3(new Vector3(-3,-2,-4),new Vector3(3,2,4));
   const tools=motionTools({scene,canvas,getCamera:()=>camera,navigate(){},request(){}});
   t.after(()=>tools.dispose());
+  let controls;
+  scene.traverse(n=>{if(n.controls)controls=n.controls;});
+  return {scene,root,arm,bounds,tools,controls};
+}
+
+test('object gizmos inherit parent and root animation while editing relative values',t=>{
+  const {scene,root,arm,bounds,tools,controls}=sceneControls(t);
   const values=[1,0,0,0,0,0,1,1,1],clip={start:1,end:11,fps:24,tracks:[]};
   const current={kind:'object',target:'arm'};
   const pose=[move('*',values),move('base',[3,0,0,0,0,90,1,1,1]),{...current,values,parent:'base'}];
-  let saved,controls;
+  let saved;
   tools.sync({current,tool:'translate',pose,values,clip,update(v,axes,done){if(done)saved=[v,axes];}},root,bounds);
   scene.updateMatrixWorld(true);
-  scene.traverse(n=>{if(n.controls)controls=n.controls;});
   const rendered=drawPose(root,new Map(),bounds,pose,()=>arm.getWorldPosition(new Vector3()));
   assert.ok(controls.worldPosition.distanceTo(rendered)<1e-8);
   controls.axis='X';scene.updateMatrixWorld(true);
@@ -103,4 +112,40 @@ test('object gizmos inherit parent and root animation while editing relative val
   tools.sync({current,tool:'translate',pose:pose.slice(-1),values,clip},root,bounds);
   scene.updateMatrixWorld(true);
   assert.deepEqual(controls.worldPosition.toArray(),[2,2,3]);
+});
+
+test('an interrupted viewport drag cannot auto-key the newly selected frame or object',async t=>{
+  let detach;
+  t.after(()=>detach?.());
+  const {scene,root,bounds,tools,controls}=sceneControls(t);
+  const view={animationFrame(){},setAnimationPaint(){},animationTools(spec){tools.sync(spec,root,bounds);}};
+  const animation={start:1,end:8,fps:24,tracks:['*','arm'].map(target=>({kind:'object',target,keys:[
+    {frame:1,interpolation:'linear',values:[0,0,0,0,0,0,1,1,1]}
+  ]}))};
+  const writes=[],project={document:{id:'test',revision:1,paint:{animation}},scene:{sceneItems:[{label:'arm'}]},
+    subscribe:()=>()=>{},origin:()=>({}),commands:async items=>{writes.push(...items);}};
+  const s=createSession(project,()=>view,assert.fail);
+  detach=s.attach(()=>{});
+  await Promise.resolve();
+  if(!s.auto)s.toggleAuto();
+  s.transform('translate');
+  for(const action of ['seek','select','undo','commit']){
+    s.select('object','*');s.seek(1);
+    controls.axis='X';scene.updateMatrixWorld(true);
+    controls.pointerDown({x:0,y:0,button:0});
+    controls.pointerMove({x:.1,y:0,button:-1});
+    assert.equal(s.dirty,true);
+    if(action==='seek')s.seek(5);
+    if(action==='select')s.select('object','arm');
+    if(action==='undo'){
+      project.document={...structuredClone(project.document),revision:2};
+      s.sync();
+    }
+    controls.pointerUp({button:0});
+    await Promise.resolve();
+    if(action!=='commit')assert.deepEqual(writes,[],action);
+  }
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].patch[0].target,'*');
+  assert.equal(writes[0].patch[0].keys[0].frame,1);
 });
