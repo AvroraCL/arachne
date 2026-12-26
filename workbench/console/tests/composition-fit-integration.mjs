@@ -28,7 +28,9 @@ async function api(route,body,status=200){
 }
 try{
   await until(()=>fetch(base+'/api/health').then(res=>res.ok,()=>false),'本地服务');
-  const doc=await api('/api/projects',{workflowType:'pbr_paint',name:'竖屏适配',modelTemplate:'cube'},201);
+  const project=await api('/api/projects',{workflowType:'pbr_paint',name:'竖屏适配',modelTemplate:'cube'},201);
+  const doc=await api('/api/projects/'+project.id+'/paint/commands',{revision:project.revision,
+    operations:[{op:'add',kind:'fill',patch:{name:'透明度',values:{color:'#26415f',metallic:.64,roughness:.38}}}]});
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   const page=await browser.newPage({viewport:{width:1640,height:980}}),errors=[];
   page.on('pageerror',error=>{errors.push(error.message);console.error(error);});
@@ -54,6 +56,26 @@ try{
   }
   assert.ok(rows.at(-1).every((pixel,i)=>similar(pixel,rows[0][i])));
   console.log('PASS fit camera keeps both sides of the cube inside landscape and portrait composition frames');
+  const sizes=[];
+  page.on('request',request=>{
+    if(request.url().endsWith('/paint/live')){
+      const body=request.postDataJSON();
+      if(body.animationOpacity?.length)sizes.push(body.resolution);
+    }
+  });
+  await page.evaluate(async doc=>{
+    const {compositionViewport}=await import('/composition-viewport.mjs');
+    const track={kind:'opacity',target:doc.paint.layers[0].id,
+      keys:[{frame:1,values:[.2],interpolation:'linear'},{frame:2,values:[.8],interpolation:'linear'}]};
+    doc.paint.animation={start:1,end:2,fps:24,tracks:[track]};
+    const view=compositionViewport(()=>doc);
+    try{
+      for(const [source,quality] of [[1,true],[2,false],[2,true],[2,true],[2,false]])
+        await view.draw({shot:{bookmark:'fit'},source},640,320,quality);
+    }finally{view.dispose();}
+  },doc);
+  assert.deepEqual(sizes,[2048,512,2048]);
+  console.log('PASS repeated export rebakes animated paint after a low-resolution scrub and reuses full-quality frames');
   assert.deepEqual(errors,[]);
 }finally{
   try{await browser?.close();}finally{

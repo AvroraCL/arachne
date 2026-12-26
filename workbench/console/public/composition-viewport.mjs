@@ -12,7 +12,7 @@ export function compositionViewport(documentState){
   host.inert=true;
   document.body.append(host);
   const controller=new AbortController(),{signal}=controller;
-  let problem,ready,capture,initialCamera,fit,paintKey='',lastPose,materialSize=0;
+  let problem,ready,capture,initialCamera,fit,paintKey='',lastPose,materialSize=0,paintSize=0;
   const view=createViewport({host,localUI:true,onStatus:(s,kind)=>{if(kind==='error')problem=s;}});
   const {paint}=documentState();
   const clip=paint.animation&&resolveMotion(paint.animation,paint);
@@ -55,10 +55,11 @@ export function compositionViewport(documentState){
       pose.push({kind:'camera',target:'view',values:packCamera(camera)});
     }
     const signature=JSON.stringify(clip?.simulation||doc.paint.renderLighting?.world?.ocean?[at,pose]:pose);
-    if(lastPose===signature)return canvas;
+    // Scrubbing can replace the animated map with a preview-sized bake even
+    // after the base materials were upgraded. Reuse only sufficient detail.
+    const side=quality&&pose.some(t=>t.kind==='opacity')?sequenceResolution(doc,width,height,true):512;
+    if(lastPose===signature&&side<=paintSize)return canvas;
     const operations=pose.filter(t=>t.kind==='opacity').map(t=>({id:t.target,opacity:t.values[0]}));
-    // Animated opacity can require a new bake on every scrub, even after export.
-    const side=quality?sequenceResolution(doc,width,height,true):512;
     const body=operations.length?animationPaintRequest(doc,side,operations):'';
     if(body!==paintKey){
       const pixels=body?await readAnimationPaint(doc.id,body,side,signal):null;
@@ -67,7 +68,7 @@ export function compositionViewport(documentState){
     }
     view.animationFrame(pose,false,clip,at);
     await capture.draw(canvas);
-    lastPose=signature;
+    lastPose=signature;paintSize=side;
     return canvas;
   }
   return {draw,dispose(){
