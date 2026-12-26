@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
+import {evaluateMesh,meshHistory,modelRecipe} from '../hard-surface.mjs';
+import {readUVLayout} from '../mesh-uv.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 import {boundary,unpack,loadPart,writer,triangles} from '../mesh-glb.mjs';
 import {booleanMesh} from '../mesh-boolean.mjs';
@@ -70,8 +71,48 @@ test('adaptive strips add complete rings and symmetric topology to a separate me
   }
 });
 
+const stack=async(b,action,index,to,baked)=> (await evaluateMesh(b,{stack:{node:0,index,action,to}},baked)).bytes;
+const arrayOp={type:'array',axis:'X',mm:3000,count:2};
+test('dragging and stepping over a foreign row reorder only the local slots',async()=>{
+  const a=(await edit(solids(),arrayOp)).bytes;
+  const b=(await edit(a,{node:1,type:'weightedNormals'})).bytes;
+  const c=(await edit(b,{type:'weightedNormals'})).bytes;
+  for(const moved of [await stack(c,'move',2,0),(await edit(c,{type:'weightedNormals'},{index:2,move:-1})).bytes]){
+    assert.deepEqual(meshHistory(moved).map(s=>[s.node,s.type]),[[0,'weightedNormals'],[1,'weightedNormals'],[0,'array']]);
+    assert.deepEqual(meshHistory(moved)[1],meshHistory(b)[1]);
+    assert.deepEqual(meshHistory(await stack(moved,'move',0,2)).map(s=>s.type),meshHistory(c).map(s=>s.type));
+  }
+  await assert.rejects(stack(c,'move',0,1),/跨越/);
+  const dependent=(await edit(a,{node:1,type:'difference',cutter:0})).bytes;
+  for(const action of ['apply','duplicate'])await assert.rejects(stack(dependent,action,0),/依赖/);
+});
+test('foreign transforms and UV edits remain attached to their own history boundaries',async()=>{
+  const a=(await edit(solids(),arrayOp)).bytes;
+  const matrix=new Matrix4().makeTranslation(5,2,0).toArray();
+  function translated(node){
+    const {doc,bin}=unpack(a);
+    delete doc.nodes[node].translation;
+    doc.nodes[node].matrix=matrix;
+    return writer(doc,bin).finish();
+  }
+  const live=translated(1);
+  const b=(await evaluateMesh(a,{operation:{node:1,primitive:0,type:'weightedNormals'}},live)).bytes;
+  const material=unpack(a).doc.materials[0].name;
+  const uv=(await evaluateMesh(a,{operation:{type:'uvEdit',material,changes:[{node:1,primitive:0,points:[[0,.25,.25]]}]}})).bytes;
+  for(const [action,at] of [['duplicate',2],['apply',0]]){
+    const changed=unpack(await stack(b,action,0));
+    assert.equal(modelRecipe(changed).frames[0].at,at);
+    assert.deepEqual(changed.doc.nodes[1].matrix,matrix);
+    assert.deepEqual(unpack(await stack(a,action,0,undefined,live)).doc.nodes[1].matrix,matrix);
+    const result=readUVLayout(unpack(await stack(uv,action,0)),material);
+    assert.deepEqual(result.layout.find(v=>v.node===1).vertices[0],[.25,.25]);
+    await assert.rejects(stack(a,action,0,undefined,translated(0)),/变换/);
+  }
+  const changed=await evaluateMesh(a,{operation:{...arrayOp,node:0,count:3},index:0},live);
+  assert.deepEqual(unpack(changed.bytes).doc.nodes[1].matrix,matrix);
+  assert.equal(meshHistory(changed.bytes)[0].count,3);
+});
 test('linked stacks propagate parameters, detach, reorder and bake actual mesh prefixes',async()=>{
-  const stack=async(b,action,index,to)=> (await evaluateMesh(b,{stack:{node:0,index,action,to}})).bytes;
   const array={type:'array',axis:'X',mm:3000,count:2};
   const first=(await edit(solids(),array)).bytes;
   const shared=await stack(first,'link',0,1);

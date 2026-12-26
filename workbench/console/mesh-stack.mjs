@@ -1,3 +1,4 @@
+import {modifierOrder} from './public/uv-selection-geometry.mjs';
 import {stackModifier,linkable} from './public/modifier-stack-data.mjs';
 
 function depends(s,node){
@@ -29,43 +30,61 @@ export function syncLinks(steps,index,frames,baked){
 
 // Stacks share the chronological edit log. Never move row-addressed operations
 // or bake an unrelated object to make a local reorder appear to succeed.
-export function planStack(previous,cmd,baked,limit){
+function orderStack(steps,frames,{index,action,to,node}){
+  const rows=steps.map(s=>({node:s.node,movable:linkable(s),barrier:!stackModifier(s)||!!s.cageMoves,
+    dependency:!!depends(s,node)}));
+  const plan=modifierOrder({node,index,action,to,rows,boundaries:frames.map(f=>f.at)});
+  return {steps:plan.order.map(i=>steps[i]),frames:frames.map((f,i)=>({...f,at:plan.at[i]})),
+    bake:plan.bake.length?plan.bake.map(i=>steps[i]):undefined};
+}
+
+export function moveLocal(steps,index,direction,frames){
+  const node=steps[index].node;
+  let to=index+direction;
+  while(steps[to]&&steps[to].node!==node)to+=direction;
+  if(!steps[to])throw Error('只能与相邻的同物体修改器交换顺序');
+  if(frames.some(f=>f.at>Math.min(index,to)&&f.changes.some(c=>c.node===node)))
+    throw Error('修改器之后已有变换或 UV 编辑，请先撤销相关操作');
+  return orderStack(steps,frames,{action:'move',index,to,node}).steps;
+}
+
+export function planStack(previous,cmd,limit){
   const {index,action,to,node}=cmd,steps=previous?.steps.slice()??[],s=steps[index];
   if(!Number.isInteger(index)||!stackModifier(s)||s.node!==node)throw Error('修改器记录已变化');
+  const {frames}=previous;
   if(action==='unlink'&&s.link){
-    steps[index]={...s};delete steps[index].link;return {steps:dropOrphans(steps)};
+    steps[index]={...s};delete steps[index].link;return {steps:dropOrphans(steps),frames};
   }
-  if(baked||previous.frames.length)throw Error('存在后续变换或 UV 编辑，请先撤销相关操作');
+  if(frames.some(f=>f.changes.some(c=>c.node===node||action==='link'&&c.node===to)))
+    throw Error('此物体存在变换或 UV 编辑，请先撤销相关操作');
   if(action==='apply'){
     const prefix=steps.slice(0,index+1);
-    if(previous.base.doc.nodes[node]?.mesh==null||steps.some(t=>depends(t,node))||
+    if(previous.base.doc.nodes[node]?.mesh==null||
       prefix.some(t=>t.node===node&&(!stackModifier(t)||t.disabled||t.display?.render===false||t.uniqueMaterial)))
       throw Error('请先启用前面的修改器，并检查物体间的依赖和独立材质');
-    const bake=prefix.filter(t=>t.node===node);
-    if(bake.some(t=>t.cutter!=null)&&prefix.some(t=>t.node!==node))throw Error('引用其他物体的修改器需要连续应用');
-    return {bake,steps:dropOrphans(steps.filter((t,i)=>i>index||t.node!==node))};
+    if(prefix.some(t=>t.node===node&&t.cutter!=null)&&(prefix.some(t=>t.node!==node)||frames.length))
+      throw Error('引用其他物体的修改器需要连续应用');
+    const result=orderStack(steps,frames,cmd);
+    dropOrphans(result.steps);
+    return result;
   }
   if(!linkable(s))throw Error('请先解除物体引用、控制笼或独立材质');
-  if(action==='move'){
-    if(!Number.isInteger(to)||to<0||to>=steps.length)throw Error('无效的拖动目标');
-    const start=Math.min(index,to),end=Math.max(index,to);
-    checkTail(steps,start);
-    if(steps.slice(start,end+1).some(t=>t.node!==node||!linkable(t)))throw Error('不能跨越其他物体或依赖操作');
-    steps.splice(to,0,...steps.splice(index,1));
-  }else if(action==='duplicate'||action==='link'){
-    if(steps.length>=limit)throw Error('已达本机操作上限');
-    checkTail(steps,index);
-    const copy=structuredClone(s);
-    if(action==='link'){
-      if(!Number.isSafeInteger(to)||to<0||to===node||previous.base.doc.nodes[to]?.mesh==null)
-        throw Error('请选择另一个网格物体');
-      if(s.link&&steps.some(t=>t.node===to&&t.link===s.link))throw Error('此物体已有该共享修改器');
-      copy.link=s.link??(1+steps.reduce((m,t)=>Math.max(m,t.link??0),0));
-      steps[index]={...s,link:copy.link};
-      copy.node=to;copy.primitive=0;steps.push(copy);
-    }else{
-      delete copy.link;steps.splice(index+1,0,copy);
-    }
-  }else throw Error('不支持的修改器操作');
-  return {steps};
+  if(action==='move')return orderStack(steps,frames,cmd);
+  if(steps.length>=limit)throw Error('已达本机操作上限');
+  const copy=structuredClone(s);
+  if(action==='duplicate'){
+    const result=orderStack(steps,frames,cmd);
+    delete copy.link;
+    result.steps[index+1]=copy;
+    return result;
+  }
+  if(action!=='link')throw Error('不支持的修改器操作');
+  checkTail(steps,index);
+  if(!Number.isSafeInteger(to)||to<0||to===node||previous.base.doc.nodes[to]?.mesh==null)
+    throw Error('请选择另一个网格物体');
+  if(s.link&&steps.some(t=>t.node===to&&t.link===s.link))throw Error('此物体已有该共享修改器');
+  copy.link=s.link??(1+steps.reduce((m,t)=>Math.max(m,t.link??0),0));
+  steps[index]={...s,link:copy.link};
+  copy.node=to;copy.primitive=0;steps.push(copy);
+  return {steps,frames};
 }

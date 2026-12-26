@@ -1,4 +1,4 @@
-import {syncLinks,planStack} from './mesh-stack.mjs';
+import {syncLinks,planStack,moveLocal} from './mesh-stack.mjs';
 import {autoQuad} from './mesh-auto-quad.mjs';
 import {cutMeshes} from './mesh-cut.mjs';
 import {subdivisionInput,moveCage} from './mesh-subdivision-cage.mjs';
@@ -281,6 +281,8 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
       const move=request.move??0;
       if(move!==0){
         const other=steps[index+move];
+        if([-1,1].includes(move)&&other&&other.node!==node)
+          return moveLocal(steps,index,move,frames);
         if(old.cageMoves||other?.cageMoves||![-1,1].includes(move)||!modifiers.includes(other?.type)||other.node!==node)
           throw Error('只能与相邻的同物体修改器交换顺序');
         [steps[index],steps[index+move]]=[other,steps[index]];
@@ -419,18 +421,57 @@ export function directCopyPreview(bytes,request){
   return {parts:[{...part,...packed}],faceCount:result.faceCount};
 }
 
+function appendBakedFrame(current,bakedBytes,request,frames,at){
+  if(bakedBytes){
+    const baked=unpack(bakedBytes),changes=[];
+    if(baked.doc.nodes.length!==current.doc.nodes.length)throw Error('物体层级已变化');
+    for(const [node,old] of current.doc.nodes.entries()){
+      const next=baked.doc.nodes[node];
+      if(!next)throw Error('物体层级已变化');
+      if(next.matrix&&JSON.stringify(next.matrix)!==JSON.stringify(old.matrix))changes.push({node,matrix:next.matrix});
+      if(old.mesh!==next.mesh){
+        if(old.mesh==null||next.mesh==null||current.doc.meshes[old.mesh].primitives.length!==baked.doc.meshes[next.mesh].primitives.length)
+          throw Error('顶点变换与原拓扑不一致');
+        for(const [i,original] of current.doc.meshes[old.mesh].primitives.entries()){
+          const replacement=baked.doc.meshes[next.mesh].primitives[i];
+          if(original.attributes.POSITION===replacement.attributes.POSITION)continue;
+          // A centerline snap may make separate corners coincident before
+          // the weld runs. Match them by stable accessor row across the bake.
+          const welding=request.operation?.type==='weld';
+          const before=loadPart(current,node,i,welding),after=loadPart(baked,node,i,welding),offsets=[];
+          if(before.faces.size!==after.faces.size)throw Error('顶点变换与原拓扑不一致');
+          const seen=new Set();
+          for(const [k,face] of before.faces){
+            const newFace=after.faces.get(k);
+            for(const c of face){
+              if(seen.has(c.id))continue;seen.add(c.id);
+              const d=newFace?.find(v=>v.id===c.id);
+              if(!d)throw Error('顶点变换与原拓扑不一致');
+              if(!c.p.equals(d.p))offsets.push([c.id,c.p.toArray(),d.p.toArray()]);
+            }
+          }
+          if(offsets.length)changes.push({node,primitive:i,offsets});
+        }
+      }
+    }
+    if(changes.length)frames.push({at,changes});
+  }
+}
+
 export async function evaluateMesh(bytes,request,bakedBytes,session){
   if(request.stack){
     if(request.operation||request.index!=null||request.preview)throw Error('请单独执行修改器操作');
-    const previous=recipe(unpack(bytes)),{node}=request.stack;
-    const {steps,bake}=planStack(previous,request.stack,bakedBytes,capacity.steps);
+    const current=unpack(bytes),previous=recipe(current),{node}=request.stack;
+    if(!previous)throw Error('修改器记录已变化');
+    appendBakedFrame(current,bakedBytes,request,previous.frames,previous.steps.length);
+    const {steps,bake,frames}=planStack(previous,request.stack,capacity.steps);
     let base=previous.base;
     if(bake){
       const prefix=await replayMesh(bytes,{[stackState]:{base,steps:bake,frames:[],bake:true}});
-      if(!steps.length)return prefix;
+      if(!steps.length&&!frames.length)return prefix;
       base=unpack(prefix.bytes);
     }
-    const result=await replayMesh(bytes,{[stackState]:{base,steps,frames:previous.frames}},bakedBytes);
+    const result=await replayMesh(bytes,{[stackState]:{base,steps,frames,bake:!steps.length}});
     result.selection={node,primitive:0,object:true,triangles:[]};
     return result;
   }
@@ -456,6 +497,11 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   const display=request.displayMode;
   if(display!=null&&(!request.preview||!['viewport','edit','cage'].includes(display)||request.operation||!previous))
     throw Error('修改器显示仅支持预览现有操作栈');
+  // Include live viewport edits in the same per-object checks as saved edits.
+  if(bakedBytes&&request.index!=null&&modifiers.includes(previous?.steps[request.index]?.type)){
+    appendBakedFrame(current,bakedBytes,request,previous.frames,previous.steps.length);
+    bakedBytes=null;
+  }
   const steps=request[stackState]||capture||uvEdit||display?previous.steps:changeSteps(previous?.steps??[],request,current.doc.nodes.length,rebind,previous?.frames??[],!!bakedBytes);
   const overrides=display&&displayNodes(steps,display);
   if(display==='cage'&&(!binary||steps.at(-1)?.type!=='subdivide'))throw Error('需要末级细分曲面');
@@ -495,36 +541,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       for(const frame of frames)if(frame.at>insert)frame.at++;
     }
   }
-  if(bakedBytes){
-    const baked=unpack(bakedBytes),changes=[];
-    for(const [node,old] of current.doc.nodes.entries()){
-      const next=baked.doc.nodes[node];
-      if(!next)throw Error('物体层级已变化');
-      if(next.matrix&&JSON.stringify(next.matrix)!==JSON.stringify(old.matrix))changes.push({node,matrix:next.matrix});
-      if(old.mesh!==next.mesh){
-        for(const [i,original] of current.doc.meshes[old.mesh].primitives.entries()){
-          const replacement=baked.doc.meshes[next.mesh].primitives[i];
-          if(original.attributes.POSITION===replacement.attributes.POSITION)continue;
-          // A centerline snap may make separate corners coincident before
-          // the weld runs. Match them by stable accessor row across the bake.
-          const welding=request.operation?.type==='weld';
-          const before=loadPart(current,node,i,welding),after=loadPart(baked,node,i,welding),offsets=[];
-          const seen=new Set();
-          for(const [k,face] of before.faces){
-            const newFace=after.faces.get(k);
-            for(const c of face){
-              if(seen.has(c.id))continue;seen.add(c.id);
-              const d=newFace?.find(v=>v.id===c.id);
-              if(!d)throw Error('顶点变换与原拓扑不一致');
-              if(!c.p.equals(d.p))offsets.push([c.id,c.p.toArray(),d.p.toArray()]);
-            }
-          }
-          if(offsets.length)changes.push({node,primitive:i,offsets});
-        }
-      }
-    }
-    if(changes.length)frames.push({at:previous?.steps.length??0,changes});
-  }
+  appendBakedFrame(current,bakedBytes,request,frames,previous?.steps.length??0);
   if(edits)frames.push({at:steps.length,changes:edits.map(({node,primitive,offsets})=>({node,primitive,uv:offsets}))});
   // Without authored groups, the viewport identifies vertices by accessor row.
   // Follow the same rule for a weld on untouched geometry, including exact duplicates.

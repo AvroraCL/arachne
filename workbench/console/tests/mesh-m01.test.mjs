@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
 import {editTopology} from '../mesh-topology-edit.mjs';
-import {evaluateMesh} from '../hard-surface.mjs';
+import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
 import {unpack,loadPart,boundary,polygonNormal,worldMatrix} from '../mesh-glb.mjs';
 import {inspectObject} from '../mesh-inspection.mjs';
 import {createModelEditSelection} from '../public/uv-selection-geometry.mjs';
@@ -17,6 +17,21 @@ const file=unpack(source);
 const nodeFor=name=>file.doc.nodes.findIndex(n=>n.name===name);
 const parts=selected=>({parts:[{primitive:0,selected}]});
 const apply=(node,type,params,bytes=source)=>evaluateMesh(bytes,{operation:{node,primitive:0,type,...params}});
+
+test('M-01 上盖修改器可跨线束记录排序，应用后保留线束位置和修改器',async()=>{
+  const node=nodeFor('Dorsal'),other=nodeFor('LF_Harness');
+  const a=await apply(node,'weightedNormals');
+  const b=await apply(other,'weightedNormals',{},a.bytes);
+  const c=await apply(node,'array',{axis:'X',mm:500,count:2},b.bytes);
+  const moved=await evaluateMesh(c.bytes,{stack:{action:'move',node,index:2,to:0}});
+  assert.deepEqual(meshHistory(moved.bytes).map(s=>s.node),[node,other,node]);
+  assert.equal(meshHistory(moved.bytes)[0].type,'array');
+  const applied=await evaluateMesh(moved.bytes,{stack:{action:'apply',node,index:2}});
+  assert.deepEqual(meshHistory(applied.bytes),[meshHistory(b.bytes)[1]]);
+  const result=unpack(applied.bytes);
+  assert.deepEqual(worldMatrix(result.doc,other),worldMatrix(file.doc,other));
+  assert.equal(loadPart(result,node).faces.size,loadPart(file,node).faces.size*2);
+});
 
 test('M-01 上盖单边细分在 UV 缝两侧共用一个中点，环切后可直接标缝',async()=>{
   const node=nodeFor('Dorsal'),top=loadPart(file,node);

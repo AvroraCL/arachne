@@ -1729,6 +1729,7 @@ export const layoutMarking=request=>projectJSON('layout_marking',request);
 export const planArrangement=request=>projectJSON('plan_arrangement',request);
 export const planMeshFaces=request=>projectJSON('plan_mesh_faces',request);
 export const modelTools=request=>projectJSON('model_tools',request);
+export const modifierOrder=request=>projectJSON('modifier_order',request);
 export const knifeThrough=request=>projectJSON('knife_through',request);
 export const knifeScreen=request=>projectJSON('knife_screen',request);
 export const planMeshMaterial=request=>projectJSON('plan_mesh_material',request);
