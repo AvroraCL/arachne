@@ -194,7 +194,7 @@ function splitSeams(file,out,part,extra,indices,count,key){
     return doc.accessors.push(next)-1;
   }
   for(const [name,id] of Object.entries(part.attributes)){
-    if(![key,'TANGENT'].includes(name))part.attributes[name]=duplicate(id,name==='POSITION');
+    if(name!==key)part.attributes[name]=duplicate(id,name==='POSITION');
   }
   for(const target of part.targets??[])for(const [name,id] of Object.entries(target))target[name]=duplicate(id,false);
   part.indices=out.attribute(indices,'SCALAR',5125);
@@ -211,9 +211,13 @@ export function writeUVLayout(file,edits,set=0){
     const part=doc.meshes[object.mesh].primitives[primitive];
     const original=doc.accessors[part.attributes[key]??part.attributes.TEXCOORD_0];
     if((original.count+extra.length)*2!==values.length)throw Error('UV 顶点数量已变化');
+    // Only changing the normal map's source UV invalidates the tangent
+    // frame. Split a retained tangent stream along with the other attributes.
+    const normal=doc.materials?.[part.material]?.normalTexture;
+    const tangentSet=normal?.extensions?.KHR_texture_transform?.texCoord??normal?.texCoord??0;
+    if(part.attributes[key]!=null&&set===tangentSet)delete part.attributes.TANGENT;
     if(extra.length)splitSeams(file,out,part,extra,indices,original.count,key);
     part.attributes[key]=out.attribute(values,'VEC2',5126,original.extras);
-    delete part.attributes.TANGENT;
   }
   return out.finish();
 }

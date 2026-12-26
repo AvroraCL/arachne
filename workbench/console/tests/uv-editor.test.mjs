@@ -467,3 +467,29 @@ test('partial packing and unwrapping preserve stationary islands on other UDIM t
     assert.equal(!!saved.transfer,!set);
   }
 });
+
+test('copying UVs and unwrapping an unrelated channel retain authored tangents across split seams',async()=>{
+  const {doc,bin}=unpack(cube()),out=writer(doc,bin);
+  const tangents=[[1,0,0,1],[1,0,0,-1],[1,0,0,1],[1,0,0,-1]];
+  const attributes={
+    POSITION:out.attribute([0,0,0, 1,0,0, 0,1,0, 0,0,1],'VEC3',5126),
+    NORMAL:out.attribute([0,1,0, 0,1,0, 0,0,1, 0,1,0],'VEC3',5126),
+    TANGENT:out.attribute(tangents.flat(),'VEC4',5126),
+    TEXCOORD_0:out.attribute([0,0, 1,0, 0,1, 1,1],'VEC2',5126)};
+  const indices=[0,1,2,1,0,3];
+  doc.meshes[0].primitives=[{attributes,indices:out.attribute(indices,'SCALAR',5125),material:0}];
+  const material=doc.materials[0].name;
+  const copy=unpack((await evaluateMesh(out.finish(),{operation:{type:'uvCopy',material,set:1}})).bytes);
+  assert.equal(copy.doc.meshes[0].primitives[0].attributes.TANGENT,attributes.TANGENT);
+  for(const normal of [undefined,{index:0,texCoord:1},{index:0,texCoord:0,extensions:{KHR_texture_transform:{texCoord:1}}}]){
+    copy.doc.materials[0].normalTexture=normal;
+    const source=writer(copy.doc,copy.bin).finish(),set=normal?0:1;
+    const after=unpack((await evaluateMesh(source,{operation:atlas(source,'unwrap',{set})})).bytes);
+    const part=after.doc.meshes[0].primitives[0],id=part.attributes.TANGENT;
+    assert.equal(after.doc.accessors[id].count,6);
+    const rowsAfter=rows(after,id,'VEC4');
+    assert.deepEqual(rows(after,part.indices,'SCALAR',true).map(i=>rowsAfter[i]),indices.map(i=>tangents[i]));
+    const changed=unpack((await evaluateMesh(source,{operation:atlas(source,'unwrap',{set:1-set})})).bytes);
+    assert.equal(changed.doc.meshes[0].primitives[0].attributes.TANGENT,undefined);
+  }
+});
