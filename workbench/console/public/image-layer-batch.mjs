@@ -8,7 +8,7 @@ export function drawingLayerPlan(operation,layers,ids,fields,assets){
   const stretch=operation==='layoutTransforms'&&Array.isArray(fields?.transforms)&&
     fields.transforms.some(t=>Array.isArray(t?.scale));
   // Do not serialize checkpoints, masks, brushes or image contents to Wasm.
-  const copy=operation==='duplicate'||operation==='copyOne';
+  const copy=operation==='duplicate'||operation==='copyOne'||operation==='combine'&&fields?.action==='applyMaskCopy'&&fields.persist;
   const metadata=layers.map(layer=>{
     const {id,kind,parentId,clipped,locked,name}=layer;
     const item={id,kind,parentId,clipped:!!clipped,locked:!!locked};
@@ -16,6 +16,9 @@ export function drawingLayerPlan(operation,layers,ids,fields,assets){
     if(operation==='combine')Object.assign(item,{
       visible:!!layer.visible,opacity:layer.opacity,blend:layer.blend,backdrop:layer.blendIf?.backdrop,blendIf:layer.blendIf,
       hasStyle:hasImageStyle(layer),decontaminate:!!layer.edgeDecontaminate?.amount,maskEnabled:!!layer.maskEnabled
+    });
+    if(operation==='combine'&&['applyMask','applyMaskCopy'].includes(fields?.action))Object.assign(item,{
+      alphaLocked:!!layer.alphaLocked,maskStrokes:Array.isArray(layer.maskStrokes),maskGradient:!!layer.maskGradient,maskRaster:!!layer.maskRaster
     });
     if(operation==='beforeAdjustment')item.blend=layer.blend;
     const wirePreview=operation==='previewInput'||operation==='previewMoveTiles'||operation==='previewSample';

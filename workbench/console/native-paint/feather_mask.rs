@@ -11,7 +11,7 @@ use std::ffi::c_void;
 use std::ptr::null;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 mod bitmap;
-pub(crate) use bitmap::Bitmap;
+pub(crate) use bitmap::{Bitmap, BitmapCache};
 use bitmap::BitmapPlan;
 
 #[repr(C)]

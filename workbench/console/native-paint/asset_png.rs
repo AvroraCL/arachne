@@ -207,6 +207,23 @@ pub fn prepare_png_upload(input: impl Read, scratch: &Path) -> Result<Asset> {
     finish_png_upload(&source, scratch)
 }
 
+/// SVG imports must reject a broken image before committing the other layers.
+/// Keep the original PNG bytes and color metadata. CRC and dimensions alone
+/// cannot detect a truncated deflate stream in an otherwise valid container.
+pub fn prepare_svg_png(input: impl Read, scratch: &Path) -> Result<Asset> {
+    let asset = prepare_png_upload(input, scratch)?;
+    let file = File::open(scratch.join("prepared").join(format!("paint-{}.png", asset.id)))?;
+    let mut decoder = png::Decoder::new(BufReader::new(file));
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_transformations(png::Transformations::EXPAND);
+    let invalid = "内嵌 PNG 像素数据不完整或编码无效";
+    let mut image = decoder.read_info().map_err(|_| invalid)?;
+    require(image.info().animation_control.is_none(), "请将 SVG 中的动画 PNG 转为静态图片")?;
+    while image.next_row().map_err(|_| invalid)?.is_some() {}
+    image.finish().map_err(|_| invalid)?;
+    Ok(asset)
+}
+
 /// Accept a bounded binary PNG stream without materializing a Base64 string.
 pub fn prepare_binary_png(input: impl Read, scratch: &Path) -> Result<Asset> {
     let source = scratch.join("source.png");

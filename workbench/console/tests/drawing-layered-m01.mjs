@@ -3,7 +3,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import {unzipSync} from 'three/addons/libs/fflate.module.js';
+import {unzipSync,zipSync,strToU8} from 'three/addons/libs/fflate.module.js';
+
+// Deliberately omit all Arachne metadata. Half-opacity white over black is
+// 128 in code values, versus 188 when the board is blended in linear light.
+async function referenceOra(){
+  const solid=background=>sharp({create:{width:128,height:64,channels:4,background}}).png().toBuffer();
+  return Buffer.from(zipSync({
+    mimetype:strToU8('image/openraster'),
+    'stack.xml':strToU8('<image w="128" h="64"><stack><layer name="白色" opacity="0.5" src="data/white.png"/><layer name="黑色" src="data/black.png"/></stack></image>'),
+    'data/white.png':await solid('#fff'),
+    'data/black.png':await solid('#000')
+  },{level:0}));
+}
 
 export async function checkDrawingLayered({browser,origin,api,id,evidence,until}){
   const url='/api/projects/'+id,original=await api(url);
@@ -151,6 +163,7 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
       const board=doc.paint.imageDocuments[result.documentId];
       assert.deepEqual([board.width,board.height],[512,256]);
       const named=name=>board.layers.find(l=>l.name===name);
+      assert.ok(board.layers.every(l=>l.blendSpace!=='srgb'),'native linear mixing must survive a round trip');
       assert.equal(named('标志组').kind,'group');
       assert.equal(named('橙色').parentId,named('标志组').id);
       assert.ok(named('M-01 丝印').asset);
@@ -197,9 +210,48 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
       await tab('分层交付').click();
       console.log('PASS M-01 '+label+' layered export, import, group, hidden blend, PNG equality and undo');
     }
+    const externalZip=unzipSync(ora);
+    const stackXml=Buffer.from(externalZip['stack.xml']).toString().replace(/composite-op="[^"]+"/,'composite-op="svg:plus"');
+    assert.match(stackXml,/svg:plus/);
+    externalZip['stack.xml']=strToU8(stackXml);
+    const unsupported=Buffer.from(zipSync(externalZip,{level:0}));
+    const dialog=page.getByRole('dialog',{name:'打开合成副本'});
+    const attempt=async()=>{
+      const response=await open('带特殊混合.ora',unsupported,'drop');
+      assert.equal(response.status(),422);
+      assert.equal((await response.json()).code,'unsupported_layers');
+      await dialog.waitFor();
+      assert.match(await dialog.innerText(),/svg:plus/);
+      assert.equal(await button(dialog,'取消').evaluate(b=>b===document.activeElement),true);
+    };
+    const previous=await api(url);
+    await attempt();
+    await shot('layered-unsupported');
+    await button(dialog,'取消').click();
+    // The accessible role disappears on close(), before the browser
+    // dispatches the close event and the import transaction is released.
+    await page.locator('dialog[aria-label="打开合成副本"]').waitFor({state:'detached'});
+    assert.equal((await api(url)).revision,previous.revision);
+    await attempt();
+    const ready=page.waitForResponse(r=>r.url().includes('/paint/image-layered?'));
+    await button(dialog,'打开合成副本').click();
+    const response=await ready;
+    if(!response.ok())assert.fail(await response.text());
+    const copy=await response.json(),board=copy.document.paint.imageDocuments[copy.documentId];
+    assert.equal(copy.composite,true);
+    assert.equal(copy.document.revision,previous.revision+1);
+    assert.equal(board.layers.length,1);
+    assert.match(board.name,/合成副本/);
+    await editor.getByRole('tab',{name:board.name,selected:true,exact:true}).waitFor();
+    assert.ok((await readPng()).equals(reference),'merged image must be read from the file at full resolution');
+    await undo();
+    await until(async()=>!(await api(url)).paint.imageDocuments[copy.documentId],'撤销合成副本');
+    await tab('分层交付').click();
+    console.log('PASS M-01 unsupported ORA prompts, cancel is a no-op, merged copy matches reference and undoes in one step');
     const before=await api(url);
     const bad=await open('损坏.ORA',Buffer.from('PK incomplete'),'drop');
     assert.ok(!bad.ok());
+    assert.match((await bad.json()).error,/OpenRaster ZIP 文件损坏/);
     const after=await api(url);
     assert.equal(after.revision,before.revision);
     assert.deepEqual(after.paint.imageDocuments,initial.paint.imageDocuments);
@@ -210,6 +262,27 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
     await editor.getByRole('tab',{name:'从空白页打开',selected:true,exact:true}).waitFor();
     assert.deepEqual(errors,[]);
     console.log('PASS M-01 empty editor file chooser opens a layered board');
+    const external=await open('外部叠色.ora',await referenceOra(),'drop');
+    if(!external.ok())assert.fail(await external.text());
+    const {documentId}=await external.json();
+    await editor.getByRole('tab',{name:'外部叠色',selected:true,exact:true}).waitFor();
+    const layers=async()=>(await api(url)).paint.imageDocuments[documentId].layers;
+    const whiteLayer=(await layers()).find(l=>l.name==='白色');
+    assert.equal(whiteLayer.blendSpace,'srgb');
+    const red=async()=>(await readPng())[0];
+    assert.ok(Math.abs(await red()-128)<=1);
+    await page.locator('[data-image-layer-id="'+whiteLayer.id+'"] .document-layer-select').click();
+    await button(page,'图层混合空间').click();
+    await page.getByRole('option',{name:'线性光',exact:true}).click();
+    const space=async()=>(await layers()).find(l=>l.name==='白色').blendSpace;
+    await until(async()=>await space()==='linear','切换线性光混合');
+    assert.equal(await red(),188);
+    await undo();
+    await until(async()=>await space()==='srgb','撤销混合空间');
+    assert.ok(Math.abs(await red()-128)<=1);
+    await shot('foreign-blend');
+    assert.deepEqual(errors,[]);
+    console.log('PASS M-01 external untagged ORA, encoded blending, manual linear toggle and undo');
   }catch(error){
     console.error(errors,(await page.locator('body').innerText()).slice(-500));await shot('layered-failure');throw error;
   }finally{await page.close();}

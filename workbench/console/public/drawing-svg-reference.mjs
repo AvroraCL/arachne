@@ -1,13 +1,12 @@
 // SVGLoader handles shape geometry and presentation but does not model the
 // instance tree. Expand references in an inert XML tree first, so each copy
 // inherits its own transform, paint, opacity and label. No external fetches.
-import {planDrawingVector} from './uv-selection-geometry.mjs';
-import {imageLayerLimit} from './image-layer-batch.mjs';
+import {drawingLayerLimit,planDrawingVector} from './uv-selection-geometry.mjs';
 
 const xlink='http://www.w3.org/1999/xlink';
 const svg='http://www.w3.org/2000/svg';
 const inkscape='http://www.inkscape.org/namespaces/inkscape';
-const graphics=new Set(['g','use','rect','path','line','polygon','polyline','circle','ellipse']);
+const graphics=new Set(['g','use','text','image','rect','path','line','polygon','polyline','circle','ellipse']);
 const invalid='SVG 实例只能引用本文件内的图形、图层组或符号';
 const limit='SVG 实例展开后过于复杂，请拆分文件';
 const reference=node=>{
@@ -20,7 +19,7 @@ const reference=node=>{
   return value.slice(1);
 };
 
-function coordinate(node,key,extent){
+export function coordinate(node,key,extent){
   const value=node.getAttribute(key);
   if(value===null)return 0;
   const match=/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|px|pt|pc|mm|cm|in)?$/i.exec(value.trim());
@@ -89,7 +88,7 @@ export function resolvePercentages(node,width,height){
 
 export function expandSVGReferences(root,width,height){
   if(!root.querySelector('use,symbol'))return root;
-  const ids=new Map(),doc=root.ownerDocument;
+  const ids=new Map(),doc=root.ownerDocument,imageLayerLimit=drawingLayerLimit();
   for(const node of root.querySelectorAll('[id]')){
     if(ids.has(node.id))throw Error('SVG 图形标识重复，请在导出前整理 ID');
     ids.set(node.id,node);
@@ -100,12 +99,13 @@ export function expandSVGReferences(root,width,height){
   const defs=doc.createElementNS(svg,'defs');
   const copy=(node,depth,instance,width,height)=>{
     if(depth>64||++nodes>imageLayerLimit*8)throw Error(limit);
+    if(node.localName==='text'&&(bytes+=node.textContent.length)>24*1024*1024)throw Error(limit);
     for(const a of node.attributes){
       bytes+=a.name.length+a.value.length;
       if(bytes>24*1024*1024)throw Error(limit);
     }
     const isUse=node.localName==='use',isSymbol=node.localName==='symbol';
-    const result=isUse||isSymbol?doc.createElementNS(svg,'g'):node.cloneNode(false);
+    const result=isUse||isSymbol?doc.createElementNS(svg,'g'):node.cloneNode(node.localName==='text');
     if(isUse||isSymbol){
       for(const a of node.attributes){
         if(['x','y','width','height','href','viewBox','preserveAspectRatio','overflow'].includes(a.localName))continue;
@@ -129,6 +129,16 @@ export function expandSVGReferences(root,width,height){
       if(!source||!graphics.has(source.localName)&&source.localName!=='symbol')throw Error(invalid+' (#'+id.slice(0,72)+')');
       if(stack.has(id))throw Error('SVG 实例存在循环引用');
       stack.add(id);
+      if(node.closest('clipPath')&&source.localName==='text')throw Error('请将裁剪文字转为路径');
+      // A bare PNG definition has no paint or transform of its own. Keep
+      // the instance as one editable layer, even with a label or opacity.
+      if(source.localName==='image'&&[...source.attributes].every(a=>
+        ['id','width','height','preserveAspectRatio','href'].includes(a.name))){
+        const image=copy(source,depth+1,true,width,height);
+        for(const attr of result.attributes)image.setAttributeNS(attr.namespaceURI,attr.name,attr.value);
+        stack.delete(id);
+        return image;
+      }
       if(source.localName==='symbol'){
         if(node.closest('clipPath'))throw Error('请将 SVG 裁剪定义中的符号实例转为普通路径');
         result.append(symbolInstance(node,source,width,height,defs,

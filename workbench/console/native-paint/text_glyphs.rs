@@ -68,6 +68,10 @@ impl GlyphFont {
         Ok(Self(face))
     }
 
+    pub(crate) fn contains(&self, ch: char) -> bool {
+        self.0.get_char_index(ch as usize).is_some_and(|id| id != 0)
+    }
+
     pub(crate) fn metrics(&self) -> [i64; 2] {
         let metrics = self.0.size_metrics().expect("font size was set");
         [

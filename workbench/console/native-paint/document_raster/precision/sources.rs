@@ -1,0 +1,199 @@
+//! A tile can re-use packed rows across columns and overlapping layer effects.
+//! Multiple layers with the same PNG share one decoder, even after transforms.
+use super::*;
+use crate::document_png::strips::Source;
+use std::cell::RefCell;
+use std::collections::hash_map::Entry;
+
+pub(in crate::document_raster) enum CachedImage {
+    Rows(RefCell<Source>),
+    Legacy([usize; 2], Vec<Pixel>),
+}
+pub(in crate::document_raster) type Cache = HashMap<String, CachedImage>;
+
+pub(super) fn prepare(
+    sources: &[&Value],
+    assets: &IndexMap<String, PathBuf>,
+    space: &str,
+    res: usize,
+    side: usize,
+) -> Result<Option<Cache>> {
+    let mut plan = HashMap::new();
+    for &layer in sources {
+        let asset = layer["asset"].as_str().ok_or("图像素材缺失")?;
+        let authored = !layer["text"].is_null() || layer["writeChannel"].is_string();
+        let [_, y, scale, rotation, _, stretch] = Placement::deserialize(layer)?.values();
+        let forward = (rotation == 0. && scale * stretch > 0.).then_some([y, scale, stretch]);
+        match plan.entry(asset) {
+            Entry::Vacant(e) => {
+                e.insert((authored, forward));
+            }
+            Entry::Occupied(mut e) => {
+                let (other, pos) = e.get_mut();
+                if *other != authored {
+                    return Ok(None);
+                }
+                if *pos != forward {
+                    *pos = None;
+                }
+            }
+        }
+    }
+    // Keep descriptors bounded even for large imported layer stacks.
+    if plan.len() > 64 {
+        return Ok(None);
+    }
+    let budget = (96 << 20) / plan.len().max(1);
+    let mut cache = Cache::new();
+    for (asset, (authored, forward)) in plan {
+        let path = assets.get(asset).ok_or("图像素材缺失")?;
+        let span = forward.map(|[_, scale, stretch]| side as f64 / res as f64 / scale / stretch);
+        let image = match Source::open(path, space, authored, span, budget)? {
+            Some(s) => CachedImage::Rows(RefCell::new(s)),
+            None if sources.len() == 1 => {
+                let (size, pixels) = document_raster_plane(path, space, authored, None)?;
+                CachedImage::Legacy(size, pixels)
+            }
+            None => return Ok(None),
+        };
+        cache.insert(asset.to_owned(), image);
+    }
+    Ok(Some(cache))
+}
+pub(super) fn finish(cache: Cache) -> Result<()> {
+    for image in cache.into_values() {
+        if let CachedImage::Rows(rows) = image {
+            rows.into_inner().finish()?;
+        }
+    }
+    Ok(())
+}
+
+// A postage-stamp-sized copy of an 8K image can fit in a single output
+// tile. Split the output until its *input* footprint also fits in 16 MiB.
+// Keep the affine transform and sample coordinates unchanged at every split.
+pub(in crate::document_raster) const MAX_FLOAT_PIXELS: usize = 1024 * 1024;
+pub(in crate::document_raster) fn draw_minified(
+    source: &mut Source,
+    matrix: [f64; 6],
+    side: usize,
+    window @ [l, t, r, b]: [usize; 4],
+    paint: &mut LayerPaint<'_>,
+) -> Result<()> {
+    let rect @ [x, y, w, h] = crate::sampling::affine_window_footprint(source.size, matrix, window);
+    if w * h > MAX_FLOAT_PIXELS {
+        if r - l <= 1 && b - t <= 1 {
+            return Err("置入图像变换无效".into());
+        }
+        let (first, second) = if r - l >= b - t {
+            let m = (r + l) / 2;
+            ([l, t, m, b], [m, t, r, b])
+        } else {
+            let m = (b + t) / 2;
+            ([l, t, r, m], [l, m, r, b])
+        };
+        draw_minified(source, matrix, side, first, paint)?;
+        draw_minified(source, matrix, side, second, paint)?;
+    } else {
+        let pixels = source.crop(rect)?;
+        Canvas::draw_image_bands(
+            paint,
+            source.size,
+            &pixels,
+            [x, y, w],
+            matrix,
+            side,
+            l..r,
+            [side - b, side - t],
+        );
+    }
+    Ok(())
+}
+
+// At exact 1:1 pixel centers Canvas::image does not need the second tap.
+// Exclude that tap to keep a 1024² tile on the direct row-copy path.
+pub(in crate::document_raster) fn footprint(
+    size: [usize; 2],
+    matrix @ [a, b, x, d, e, y]: [f64; 6],
+    side: usize,
+) -> [usize; 4] {
+    if [a, b, d, e] != [1., 0., 0., 1.] || x.fract() != 0. || y.fract() != 0. {
+        return affine_footprint(size, matrix, side);
+    }
+    let clip = |offset: f64, len: usize| {
+        let start = offset.clamp(0., len as f64) as usize;
+        let end = (offset + side as f64).clamp(0., len as f64) as usize;
+        (start, end - start)
+    };
+    let (x, w) = clip(x, size[0]);
+    let (y, h) = clip(y, size[1]);
+    [x, y, w, h]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn target(pixels: &mut [Pixel]) -> LayerPaint<'_> {
+        LayerPaint {
+            channel: None,
+            target: pixels,
+            measure: None,
+            touched: None,
+            options: TileBlend::drawing(1., NORMAL, false, None),
+            mask: None,
+            store: false,
+            gates: None,
+            local: false,
+            picked: 0.,
+        }
+    }
+    #[test]
+    fn minified_windows_match_full_bilinear_samples() -> Result<()> {
+        let path =
+            std::env::temp_dir().join(format!("arachne-minify-{}.png", uuid::Uuid::new_v4()));
+        let len = 1171;
+        let pixels = (0..len * len * 4)
+            .map(|i| (i * 101 + i / 11) as u8)
+            .collect::<Vec<_>>();
+        {
+            let mut png = png::Encoder::new(std::fs::File::create_new(&path)?, len, len);
+            png.set_color(png::ColorType::Rgba);
+            png.write_header()?.write_image_data(&pixels)?;
+        }
+        let (size, full) = document_raster_plane(&path, "srgb", false, None)?;
+        let side = 49;
+        for matrix in [
+            [26.04, 0., -32.1, 0., 24.51, -5.13],
+            [17.31, 11.7, -121.66, -11.7, 17.31, 382.64],
+        ] {
+            let mut expected = vec![[0.; 4]; side * side];
+            Canvas::draw_image_bands(
+                &mut target(&mut expected),
+                size,
+                &full,
+                [0, 0, size[0]],
+                matrix,
+                side,
+                0..side,
+                [0, side],
+            );
+            assert!(expected.iter().any(|p| p[3] > 0.));
+            let mut actual = vec![[0.; 4]; side * side];
+            let mut source = Source::open(&path, "srgb", false, Some(1.), 8 << 20)?.unwrap();
+            let rect = footprint(size, matrix, side);
+            assert!(rect[2] * rect[3] > MAX_FLOAT_PIXELS);
+            source.prepare(rect)?;
+            draw_minified(
+                &mut source,
+                matrix,
+                side,
+                [0, 0, side, side],
+                &mut target(&mut actual),
+            )?;
+            source.finish()?;
+            assert!(actual == expected);
+        }
+        std::fs::remove_file(path)?;
+        Ok(())
+    }
+}

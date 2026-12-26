@@ -123,7 +123,8 @@ fn padded_window_at(
             .as_f64()
             .filter(|&feather| feather != 0.0)
         {
-            padding += 3 * (gaussian_box(feather).0 + 1);
+            let reach = 3 * (gaussian_box(feather * density as f64).0 + 1);
+            padding += reach.div_ceil(density);
         }
     }
     padding += filter_padding;
@@ -250,6 +251,7 @@ pub(crate) fn with_layer_mask<T>(
 ) -> Result<T> {
     let canvas = Canvas {
         image_cache: None,
+        mask_cache: None,
         tile_cache: None,
         grid: [size, size, 0, 0],
         window: None,
@@ -413,6 +415,7 @@ fn render_mask(
     };
     let canvas = Canvas {
         image_cache: None,
+        mask_cache: None,
         tile_cache: None,
         grid,
         window,
@@ -539,6 +542,7 @@ pub(crate) fn render_brush_preview(
     let tile_cache = Cell::new(None);
     let canvas = Canvas {
         image_cache: None,
+        mask_cache: None,
         tile_cache: Some(&tile_cache),
         grid: [size, EDITING_SIDE, left, EDITING_SIDE - top - size],
         window: Some(window),
@@ -580,11 +584,10 @@ fn prepare_layers<'a>(authored: &'a [Value], space: &str) -> Result<Vec<Layer<'a
     authored.iter().map(|entry| {
         let mut layer = Layer::deserialize(entry)?;
         let blend = entry["blend"].as_str().unwrap_or("normal");
-        layer.mode = if blend == "normal" && space == "srgb" && entry["blendSpace"] == "srgb" {
-            crate::composite::NORMAL_SRGB
-        } else {
-            drawing_blend_mode(blend)?
-        };
+        layer.mode = drawing_blend_mode(blend)?;
+        if space == "srgb" && entry["blendSpace"] == "srgb" && blend != "passThrough" {
+            layer.mode |= crate::composite::SRGB_BLEND;
+        }
         layer.passthrough = blend == "passThrough";
         layer.styles = layer.styles.and_then(|styles| styles.enabled(&entry["styles"]));
         Ok(layer)
@@ -608,6 +611,7 @@ pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: Lay
     let document = Document::deserialize(raw)?;
     let mut source = Canvas {
         image_cache: None,
+        mask_cache: None,
         tile_cache: None,
         grid: [size, size, 0, 0], window: None,
         space: document.color_space, transfer: WorkingTransfer::new(document.color_space),
@@ -683,6 +687,7 @@ fn render_stack<'a, T>(
     let tile_cache = Cell::new(None);
     let canvas = Canvas {
         image_cache: None,
+        mask_cache: None,
         tile_cache: window.map(|_| &tile_cache),
         grid,
         window,
@@ -818,7 +823,7 @@ fn replay_mask_group(
         .ok_or_else(|| "蒙版笔触像素超出画布".into())
 }
 
-struct CachedImage { id:String, size:[usize;2], pixels:Vec<Pixel> }
+use precision::sources::{Cache as ImageCache, CachedImage};
 
 // One recent crop per local render. The canvas grid, asset map and working
 // space are fixed for its lifetime; never reuse decoded pixels across requests.
@@ -833,7 +838,8 @@ struct DecodedTile {
 }
 
 struct Canvas<'a> {
-    image_cache: Option<&'a CachedImage>,
+    image_cache: Option<&'a ImageCache>,
+    mask_cache: Option<&'a std::cell::RefCell<crate::feather_mask::BitmapCache>>,
     tile_cache: Option<&'a Cell<Option<DecodedTile>>>,
     grid: [usize; 4],
     window: Option<[usize; 3]>,
@@ -1146,7 +1152,7 @@ impl Canvas<'_> {
         };
         let saved = raw["maskStrokes"].as_array().map_or(&[][..], Vec::as_slice);
         let strokes = decode_strokes::<MaskStroke>(saved)?;
-        let bitmap=crate::feather_mask::Bitmap::open(raw,self.assets)?;
+        let bitmap = crate::feather_mask::Bitmap::open(raw, self.assets, self.mask_cache)?;
         if let [stroke] = strokes.as_slice() {
             if bitmap.is_none() && saved[0].get("strokeBlock").is_none() && transformed {
                 if let Some(rect) = stroke.geometry.plain_rectangle() {
@@ -1387,8 +1393,31 @@ impl Canvas<'_> {
                     let image = &self.embedded[&instance];
                     self.image(paint, image.size, &image.pixels, placement, warp.as_ref(), [0, 0, image.size[0]])?;
                 } else {
-                    if let Some(image)=self.image_cache.filter(|img|raw["id"]==img.id && paint.channel.is_none()){
-                        return self.image(paint, image.size, &image.pixels, placement, warp.as_ref(), [0, 0, image.size[0]]);
+                    if let Some(cache) = self.image_cache {
+                        let key = raw["asset"].as_str().ok_or("图像素材缺失")?;
+                        match cache.get(key).ok_or("图像素材缺失")? {
+                            CachedImage::Rows(source) => {
+                                let mut source = source.borrow_mut();
+                                let size = source.size;
+                                let (matrix, rows, side) = self.image_placement(size, placement, paint.local_pixel());
+                                if rows[0] >= rows[1] { return Ok(()); }
+                                let rect @ [x, y, stride, height] = precision::sources::footprint(size, matrix, side);
+                                if stride == 0 || height == 0 { return Ok(()); }
+                                if stride * height > precision::sources::MAX_FLOAT_PIXELS {
+                                    // Pin the packed rows while visiting smaller windows, since
+                                    // the next horizontal window can use earlier scanlines.
+                                    source.prepare(affine_footprint(size, matrix, side))?;
+                                    return precision::sources::draw_minified(
+                                        &mut source, matrix, side, [0, side - rows[1], side, side - rows[0]], paint,
+                                    );
+                                }
+                                let pixels = source.crop(rect)?;
+                                return self.image(paint, size, &pixels, placement, None, [x, y, stride]);
+                            }
+                            CachedImage::Legacy(size, pixels) => {
+                                return self.image(paint, *size, pixels, placement, None, [0, 0, size[0]]);
+                            }
+                        }
                     }
                     let path = self.asset(&raw["asset"])?;
                     let authored = !raw["text"].is_null() || paint.channel.is_some();
@@ -1620,17 +1649,27 @@ impl Canvas<'_> {
             }
             return Ok(());
         }
-        let step = (131072 / side).max(1).min(rows[1] - rows[0]);
-        let mut ids = Vec::<isize>::with_capacity(step * side);
-        let mut values = Vec::<Pixel>::with_capacity(step * side);
+        Self::draw_image_bands(paint, size, pixels, crop, affine, side, 0..side, rows);
+        Ok(())
+    }
+
+    fn draw_image_bands(
+        paint: &mut LayerPaint<'_>, size: [usize; 2], pixels: &[Pixel], crop: [usize; 3],
+        affine: [f64; 6], side: usize, columns: std::ops::Range<usize>, rows: [usize; 2],
+    ) {
+        let sample = paint.local_pixel();
+        let width = columns.len();
+        let step = (131072 / width).max(1).min(rows[1] - rows[0]);
+        let mut ids = Vec::<isize>::with_capacity(step * width);
+        let mut values = Vec::<Pixel>::with_capacity(step * width);
         for start in (rows[0]..rows[1]).step_by(step) {
             let count = step.min(rows[1] - start);
             ids.clear();
             values.clear();
             let used = sample_affine_region(
-                pixels, size, crop, affine, [side; 2], start,
-                &mut values.spare_capacity_mut()[..count * side],
-                Some(&mut ids.spare_capacity_mut()[..count * side]),
+                pixels, size, crop, affine, [side; 2], columns.clone(), start,
+                &mut values.spare_capacity_mut()[..count * width],
+                Some(&mut ids.spare_capacity_mut()[..count * width]),
             );
             // The sampler initializes exactly the occupied prefix of both bands.
             unsafe {
@@ -1643,6 +1682,5 @@ impl Canvas<'_> {
                 .map(|(&id, &pixel)| (sample.unwrap_or(id as usize), pixel));
             paint.draw(samples);
         }
-        Ok(())
     }
 }

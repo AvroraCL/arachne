@@ -269,6 +269,8 @@ fn main() -> ExitCode {
             watch_owner();
             arachne_paint::prepare_glb_update(Path::new(config), io::BufWriter::new(io::stdout().lock()))
         }
+        [command, output, count] if command == "pack-drawing-boards" =>
+            arachne_paint::board_archive::pack(Path::new(output), count.to_str().unwrap_or_default()),
         [command, archive, output] if command == "unpack-release" => release_zip::extract(Path::new(archive), Path::new(output)),
         [command, directory, archive] if command == "pack-release" => release_zip::pack(Path::new(directory), Path::new(archive)),
         [command, png, ico] if command == "release-ico" => arachne_paint::write_release_ico(Path::new(png), Path::new(ico)),
@@ -383,10 +385,10 @@ fn main() -> ExitCode {
             arachne_paint::prepare_material_maps(Path::new(config))
                 .and_then(|assets| serde_json::to_writer(io::stdout().lock(), &assets).map_err(Into::into))
         }
-        [command, dir, kind, working] if command == "layers-read" => {
-            arachne_paint::layered::import(Path::new(dir),kind.to_str().unwrap_or_default(),working.to_str().unwrap_or_default())
+        [command, dir, kind, working] if command == "layers-read" || command == "layers-composite" => {
+            arachne_paint::layered::import(Path::new(dir),kind.to_str().unwrap_or_default(),working.to_str().unwrap_or_default(),command=="layers-composite")
                 .map_err(|error|format!("无法导入分层图像，{error}").into())
-                .and_then(|()|io::stdout().write_all(b"{}").map_err(Into::into))
+                .and_then(|reason|serde_json::to_writer(io::stdout().lock(),&serde_json::json!({"compositeOption":reason})).map_err(Into::into))
         }
         [command, dir, kind] if command == "layers-write" => {
             arachne_paint::layered::export(Path::new(dir),kind.to_str().unwrap_or_default(),io::stdin().lock())
@@ -411,6 +413,10 @@ fn main() -> ExitCode {
         }
         [command, scratch] if command == "prepare-png-upload" => {
             arachne_paint::asset_png::prepare_png_upload(io::stdin().lock(), Path::new(scratch))
+                .and_then(|asset| serde_json::to_writer(io::stdout().lock(), &asset).map_err(Into::into))
+        }
+        [command, scratch] if command == "prepare-svg-png" => {
+            arachne_paint::asset_png::prepare_svg_png(io::stdin().lock(), Path::new(scratch))
                 .and_then(|asset| serde_json::to_writer(io::stdout().lock(), &asset).map_err(Into::into))
         }
         [command, scratch] if command == "prepare-binary-png" => {
@@ -488,7 +494,7 @@ fn main() -> ExitCode {
         _ => Err(concat!("用法：arachne-paint-tools pack-workbench-project|paint-glb|model-glb|prepare-archive-restore ZIP STAGING PROJECTS、install-archive-registration DATA STAGING、",
             "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、uv-pick、verify-files、personal-library-files、personal-library-index、image-selection、image-selection-preview、check-runtime KERNEL [FILE ...]、",
             "demo-glb GLB、seed-native-demo CONSOLE TIMESTAMP、stage-release-demo CONSOLE WORKSPACE TIMESTAMP、install-release-demo CONSOLE DATA、primitive-glb KIND NAME、glb-register CONFIG、describe-glb-registration FOLDER INPUT、describe-glb-project FOLDER INPUT ID、install-glb-registration DATA STAGING、register-primitive DATA KIND NAME --owned、import-model-registration CONFIG --owned、gltf-embed CONFIG、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
-            "material-images|bake-material-fills|document-photo CONFIG、prepare-material-maps CONFIG --owned、prepare-document-photo CONFIG ENCODED_LENGTH、prepare-png-upload|prepare-binary-png DIRECTORY、generate-icc-profiles DIRECTORY [FAMILY]、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...] 或 claim-service-profile DATA PID URL API").into()),
+            "material-images|bake-material-fills|document-photo CONFIG、prepare-material-maps CONFIG --owned、prepare-document-photo CONFIG ENCODED_LENGTH、prepare-png-upload|prepare-svg-png|prepare-binary-png DIRECTORY、generate-icc-profiles DIRECTORY [FAMILY]、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...] 或 claim-service-profile DATA PID URL API").into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

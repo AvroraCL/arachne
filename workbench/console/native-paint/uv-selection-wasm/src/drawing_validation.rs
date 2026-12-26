@@ -62,6 +62,7 @@ const STORED_LAYER_FIELDS: &[&str] = &[
     "maskWarpSteps",
     "text",
     "textOrigin",
+    "textBaseline",
     "embedded",
     "raster",
     "cloneSources",
@@ -306,11 +307,13 @@ fn validate_layer<'a>(
     {
         return Err("蒙版链接或变换无效");
     }
-    if layer.get("textOrigin").is_some_and(|value| {
-        !layer["text"].is_object()
-            || !vector::<2>(value)
-                .is_some_and(|point| point.iter().all(|n| (0.0..=8192.0).contains(n)))
-    }) {
+    if ["textOrigin", "textBaseline"].iter().any(|&field| {
+        layer.get(field).is_some_and(|value| {
+            !layer["text"].is_object()
+                || !vector::<2>(value)
+                    .is_some_and(|point| point.iter().all(|n| (0.0..=8192.0).contains(n)))
+        })
+    }) || (layer.get("textBaseline").is_some() && layer.get("textOrigin").is_none()) {
         return Err("文字锚点无效");
     }
     if let Some(source) = layer.get("embedded") {

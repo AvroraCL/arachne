@@ -30,6 +30,7 @@ import {resolveViewLayer} from './public/render-view-layers.mjs';
 import {sha256File,verifyFileBatch,paintBakeFiles,preparePathTraceInput,publishPathTraceOutput} from './file-fingerprint.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {applySvgImport,prepareSvgImport} from './public/drawing-svg-batch.mjs';
 import {layeredImagePlan} from './public/drawing-layered-plan.mjs';
 import {constants as buffers} from 'node:buffer';
 import {isDeepStrictEqual,promisify} from 'node:util';
@@ -515,6 +516,12 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds,
       continue;
     }
     if(op==='image'){
+      if(o.action==='importSvg'){
+        if(operations.length!==1||root!==next)throw Error('SVG 只能作为单独的画板导入事务');
+        fields(o,['op','action','documentId','steps']);
+        applySvgImport(p,o);
+        continue;
+      }
       if(o.action==='unlinkRender'){
         fields(o,['op','action','documentId','layerId']);
         const {layers}=imageSourceDocument(next,o.documentId);
@@ -939,6 +946,13 @@ export async function runPaintCommands(doc,body,{receipt=false,deferred=false,si
     return restoreSlotMaps(doc,body.revision,body.operations[0]);
   if(receipt&&Array.isArray(body.operations)&&body.operations.some(o=>o?.op==='fittedText'))
     return drawWithLabels(doc,body);
+  const svg=Array.isArray(body.operations)&&body.operations.length===1&&body.operations[0];
+  if(svg?.op==='image'&&svg.action==='importSvg'&&Array.isArray(svg.steps)&&svg.steps.some(s=>s?.kind==='text'||s?.kind==='image')){
+    if(body.strokeRequestId!==undefined)throw Error('SVG 导入不支持笔触保存编号');
+    fields(svg,['op','action','documentId','steps','images']);
+    const saved=await importSvgAssets(doc,body.revision,svg,signal);
+    return receipt?{revision:saved.revision,createdLayers:[]}:saved;
+  }
   const glb=doc.source.format==='glb';
   const usesScene=body.revision===doc.revision&&Array.isArray(body.operations)&&body.operations.length<=128&&body.operations.some(command=>
     command?.op==='renderVisibility'||glb&&(command?.op==='sourceMaterial'||
@@ -1280,7 +1294,17 @@ function withBakedImageAsset(doc,input,name,signal,consume){
   return withPaintAssetStage(doc,async stage=>{
     const bytes=await livePaint({...input,imagePng:true},{signal,assetStage:stage});
     signal?.throwIfAborted();
-    return consume(stagedPaintAsset(doc,stage,JSON.parse(bytes),name));
+    const png=stagedPaintAsset(doc,stage,JSON.parse(bytes),name);
+    if(input.pngDepth===16){
+      // Older native builds ignore the precision flag. Do not commit an
+      // accidental 8-bit reduction or mismatched asset to the project.
+      const file=await fsp.open(path.join(stage,'prepared',png.entry.file),'r');
+      try{
+        const {buffer,bytesRead}=await file.read(Buffer.alloc(25),0,25,0);
+        if(bytesRead!==25||buffer[24]!==16)throw Error('当前原生组件未保留 16 位精度，请更新后重试');
+      }finally{await file.close();}
+    }
+    return consume(png);
   });
 }
 
@@ -1372,9 +1396,11 @@ export async function bakeImageLayers(doc,request,{signal}={}){
   const {revision,documentId,action,layerIds,newLayerId}=fields(request,['revision','documentId','action','layerIds','newLayerId']);
   if(doc.revision!==revision)throw revisionError(doc);
   const image=imageSourceDocument(doc,documentId);
-  const plan=planImageCombine(image.layers,action,layerIds,{persist:true,bakeInputs:true,newId:newLayerId});
-  const layers=plan.render;
-  const input=assembleImageInput(doc,documentId,image,{layers,assets:plan.assets,resolution:4096,editingGrid:true});
+  const plan=planImageCombine(image.layers,action,layerIds,{persist:true,bakeInputs:true,newId:newLayerId,image,sourceAssets:doc.paint.assets});
+  // Use the complete editing grid, including any content beyond the crop.
+  const board=plan.maskGrid?{...image,width:plan.maskGrid,height:plan.maskGrid,frame:[0,0,4096,4096]}:image;
+  const input=assembleImageInput(doc,documentId,board,{layers:plan.render,assets:plan.assets,resolution:4096,editingGrid:!plan.maskGrid});
+  if(plan.maskGrid)input.pngDepth=16;
   return withBakedImageAsset(doc,input,plan.name+' · 像素',signal,png=>
     writePaintAsset(doc,revision,png,imageCombineLabels[action],next=>{
       const target=next.paint.imageDocuments[documentId];
@@ -1459,16 +1485,19 @@ function layeredType(format){
   if(!type)throw Error('请选择 PSD 或 OpenRaster 格式');
   return type;
 }
-export async function importLayeredImage(id,{revision,name,format},scratch,{signal}={}){
+export async function importLayeredImage(id,{revision,name,format,composite=false},scratch,{signal}={}){
   layeredType(format);
+  if(typeof composite!=='boolean')throw Error('请指定是否打开合成副本');
   const before=read(id);
   if(before.revision!==revision)throw revisionError(before);
   const working=before.paint.workingColorSpace||'srgb';
-  await runAssetIntake(['layers-read',scratch,format,working],undefined,{signal});
+  const {compositeOption}=await runAssetIntake([composite?'layers-composite':'layers-read',scratch,format,working],undefined,{signal});
+  if(compositeOption)return {compositeOption};
   const {stack,assets,warnings}=JSON.parse(await fsp.readFile(path.join(scratch,'result.json'),'utf8'));
   const documentId=crypto.randomUUID();
   const label=typeof name==='string'?name.split(/[\\/]/).at(-1).replace(/\.(?:psd|ora)$/i,'').trim():'';
-  const plan=layeredImagePlan({stack,assets,documentId,name:label||'分层图像',working,makeId:crypto.randomUUID});
+  const title=composite?(label||'图像')+'（合成副本）':(label||'分层图像');
+  const plan=layeredImagePlan({stack,assets,documentId,name:title,working,makeId:crypto.randomUUID});
   // Distinct layers can reference identical pixels. Publish their PNG once,
   // after every operation has passed validation in one undoable transaction.
   const files=new Map();
@@ -1498,8 +1527,8 @@ export async function importLayeredImage(id,{revision,name,format},scratch,{sign
     if(install.length&&!publishProjectPreparedAssets(projectDir(id),path.basename(scratch),install))
       throw Error('无法安装分层图像');
     return next;
-  },'导入分层图像');
-  return {document,documentId,layerId:plan.layerId,warnings:[...new Set([...warnings,...plan.warnings])]};
+  },composite?'打开合成副本':'导入分层图像');
+  return {document,documentId,layerId:plan.layerId,composite,warnings:[...new Set([...warnings,...plan.warnings])]};
 }
 
 export async function exportLayeredImage(doc,{documentId,format},{scratch,signal}){
@@ -1990,10 +2019,10 @@ export async function importPaintFont(doc,request){
     return {document,id};
   });
 }
-function withRenderedText(doc,style,consume,{signal,previous,anchor}={}){
+function withRenderedText(doc,style,consume,{signal,previous,anchor,strictGlyphs}={}){
   return withPaintAssetStage(doc,async stage=>{
     const input=path.join(stage,'text.json');
-    await fsp.writeFile(input,JSON.stringify(style));
+    await fsp.writeFile(input,JSON.stringify(strictGlyphs?{...style,strictGlyphs:true}:style));
     const files=textFonts[style.font||'sourceHan']?.paths;
     const primary=files?path.join(ROOT,'public',files[style.weight===700&&files.length===2?1:0]):await paintFontFile(doc,style.font);
     let prepared;
@@ -2015,9 +2044,46 @@ function withRenderedText(doc,style,consume,{signal,previous,anchor}={}){
     }
     if(prepared.reusePrevious)return consume(null);
     const png=stagedPaintAsset(doc,stage,prepared.asset,textLayerName(style)+'.png');
-    return consume(png,path.join(stage,'prepared','paint-'+prepared.asset.id+'.png'),prepared.origin,prepared.anchors);
+    return consume(png,path.join(stage,'prepared','paint-'+prepared.asset.id+'.png'),prepared.origin,prepared.anchors,prepared.baseline);
   });
 }
+// Stage each distinct label and embedded PNG once, before a single undoable
+// edit. A missing font or invalid PNG never leaves a partially imported board.
+async function importSvgAssets(doc,revision,svg,signal){
+  if(doc.revision!==revision)throw revisionError(doc);
+  const {styles,bitmaps,insert}=prepareSvgImport(doc.paint,svg),prepared=new Map(),images=new Map();
+  async function stage(i){
+    signal?.throwIfAborted();
+    if(i<bitmaps.length){
+      const [key,{data,size,name}]=bitmaps[i];
+      return withPaintAssetStage(doc,async folder=>{
+        const asset=await runAssetIntake(['prepare-svg-png',folder],[data],{signal});
+        if(asset.width!==size.width||asset.height!==size.height)throw Error('内嵌 PNG 尺寸不一致');
+        const png=stagedPaintAsset(doc,folder,asset,name+'.png');
+        prepared.set(key,png);
+        images.set(asset.id,png);
+        return stage(i+1);
+      });
+    }
+    if(i===bitmaps.length+styles.length){
+      return commit(doc.id,revision,next=>{
+        for(const {entry} of images.values())next.paint.assets[entry.id]=entry;
+        insert(next.paint,prepared);
+        validate(next);
+        for(const png of images.values())ensurePaintAsset(doc,png);
+        return next;
+      },[{op:'image'}]);
+    }
+    const [key,style]=styles[i-bitmaps.length];
+    return withRenderedText(doc,style,(png,_file,origin,_anchors,baseline)=>{
+      prepared.set(key,{style,entry:png.entry,origin,baseline});
+      images.set(png.entry.id,png);
+      return stage(i+1);
+    },{signal,strictGlyphs:true});
+  }
+  return stage(0);
+}
+
 // Stage every raster and native text asset first. A poster is one undo step,
 // including when a camera view has a separate shadow pass.
 export async function savePosterDocument(doc,request,check){
@@ -2085,22 +2151,26 @@ export async function savePosterDocument(doc,request,check){
   }
   return stage(0);
 }
-function replaceTextLayer(doc,layer,style,entry,assetField,origin){
+function replaceTextLayer(doc,layer,style,entry,assetField,origin,baseline){
   const old=asset(doc,layer[assetField]);
   const prior=Math.max(old.width,old.height),edge=Math.max(entry.width,entry.height);
   const inImage=assetField==='asset',anchored=inImage&&layer.textOrigin!==undefined;
   const paragraph=inImage&&layer.text.box&&style.box;
+  const svg=anchored&&layer.textBaseline&&!style.box;
+  if(svg&&!baseline)throw Error('请更新原生文字工具后重试');
   const at=(text,asset,offset)=>warpPoint(layer.warp,offset||paragraph?
     (offset??paragraphOrigin(text)).map((value,i)=>value/(i?asset.height:asset.width)):[.5,.5],false,true);
   const before=inImage&&(anchored||paragraph||layer.warp)?
-    imagePlacement(layer,doc.paint.assets).toCanvas(at(layer.text,old,layer.textOrigin)):null;
+    imagePlacement(layer,doc.paint.assets).toCanvas(at(layer.text,old,svg?layer.textBaseline:layer.textOrigin)):null;
   layer.scale=Math.max(inImage?1/4096:.01,Math.min(4,layer.scale*edge/prior));
   if(layer.name===textLayerName(layer.text))layer.name=textLayerName(style);
   layer[assetField]=entry.id;
   layer.text=style;
   if(anchored)layer.textOrigin=style.box?paragraphOrigin(style):origin;
+  if(svg)layer.textBaseline=baseline;
+  else if(style.box)delete layer.textBaseline;
   if(before){
-    const after=imagePlacement(layer,doc.paint.assets).toCanvas(at(style,entry,layer.textOrigin));
+    const after=imagePlacement(layer,doc.paint.assets).toCanvas(at(style,entry,svg?layer.textBaseline:layer.textOrigin));
     layer.x+=before[0]-after[0];
     layer.y+=before[1]-after[1];
   }
@@ -2123,16 +2193,16 @@ export async function previewImageText(doc,request,{signal,materialInput}={}){
   }
   if(content===layer.text.content&&isDeepStrictEqual(box,layer.text.box))return livePaint(inputFor(doc),{signal});
   const style=checkedText({...textDefaults,...layer.text,content,...(box===undefined?{}:{box})},textFontRegistry(doc));
-  return withRenderedText(doc,style,(png,file,origin)=>{
+  return withRenderedText(doc,style,(png,file,origin,_anchors,baseline)=>{
     signal?.throwIfAborted();
     const next=structuredClone(doc);
     next.paint.assets[png.entry.id]=png.entry;
-    replaceTextLayer(next,next.paint.imageDocuments[documentId].layers.find(item=>item.id===layerId),style,png.entry,'asset',origin);
+    replaceTextLayer(next,next.paint.imageDocuments[documentId].layers.find(item=>item.id===layerId),style,png.entry,'asset',origin,baseline);
     const input=inputFor(next);
     if(Object.hasOwn(input.assets,png.entry.id))input.assets[png.entry.id]=file;
     // Once queued, the compositor owns this temporary PNG until it replies.
     return livePaint(input);
-  },{signal});
+  },{signal,strictGlyphs:!!layer.textBaseline});
 }
 
 export async function savePaintText(doc,request){
@@ -2158,7 +2228,7 @@ async function saveTextInStack(doc,{revision,text,placement,layerId,documentId,p
     target.text.content!==style.content&&target.text.font===style.font&&target.text.weight===style.weight&&
     [style,target.text].every(t=>!t.box&&!t.content.includes('\n'))?target.text:null;
   const previous=unchanged?asset(doc,target[assetField]):null;
-  return withRenderedText(doc,style,(png,_file,origin,anchors)=>{
+  return withRenderedText(doc,style,(png,_file,origin,anchors,baseline)=>{
     const current=read(doc.id);
     if(current.revision!==revision)throw revisionError(current);
     if(!png)return {document:current,asset:previous,layerId};
@@ -2176,7 +2246,7 @@ async function saveTextInStack(doc,{revision,text,placement,layerId,documentId,p
       if(existingLayer){
         const old=asset(p,existingLayer[assetField]);
         const unitBefore=existingLayer.scale/Math.max(old.width,old.height);
-        replaceTextLayer(p,existingLayer,style,entry,assetField,origin);
+        replaceTextLayer(p,existingLayer,style,entry,assetField,origin,baseline);
         if(fitted!==undefined){
           Object.assign(existingLayer,{x:place.x,y:place.y,scale:fitted});
           // Resize without flipping deliberately mirrored lettering.
@@ -2214,7 +2284,7 @@ async function saveTextInStack(doc,{revision,text,placement,layerId,documentId,p
       validate(p);
     }));
     return {...result,layerId:selected};
-  },{previous,anchor});
+  },{previous,anchor,strictGlyphs:!!target?.textBaseline});
 }
 
 const documentPaintChecks=doc=>[...registeredChecks(doc),...Object.keys(doc.paint.assets).map(id=>

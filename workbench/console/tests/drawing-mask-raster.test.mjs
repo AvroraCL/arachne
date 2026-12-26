@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {imageDocumentOperation,validateImageDocuments,hasImageLayerMask,imageLayerAssets} from '../public/image-documents.mjs';
 import {prepareImageSelection,prepareImagePreview,prepareImageSample} from '../public/image-layer-tree.mjs';
 import {layeredImagePlan} from '../public/drawing-layered-plan.mjs';
-import {imageLayoutTargets} from '../public/image-layout.mjs';
-import {processThumbnailPreview as thumbnail} from '../public/uv-selection-geometry.mjs';
+import {imageLayoutTargets,maskLayoutBounds,maskLayoutTransform} from '../public/image-layout.mjs';
+import {processThumbnailPreview as thumbnail,mapLayoutPoints} from '../public/uv-selection-geometry.mjs';
 import {restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
 
 const asset='a'.repeat(64),photo='b'.repeat(64),rect=[-.2,.05,.7,1.01];
@@ -193,4 +193,18 @@ test('transfer preserves the complete disabled mask and refuses to change a lock
   assert.deepEqual(fields(target),expected);
   assert.equal(hasImageLayerMask(source),false);
   validate(paint);
+});
+
+test('mask handles track the bitmap, including transformed and off-board masks',()=>{
+  const image={width:512,height:256,frame:[0,0,512,256]};
+  const layer={maskRaster:{rect:[.25,.125,.75,.625]},maskTransform:[0,1,-1,0,.5,.125]};
+  assert.deepEqual(maskLayoutBounds(layer,image),[-.125,.375,.375,.875]);
+  const edit={pivot:[-.5,1.2],offset:[.25,.15],scale:[.7,1.2],angle:33};
+  const rebased=maskLayoutTransform(edit);
+  assert.deepEqual(rebased.pivot,[0,1]);
+  const points=[[.1,.25],[.3,.4],[.5,.6]];
+  const actual=mapLayoutPoints(points,rebased).flat(),expected=mapLayoutPoints(points,edit).flat();
+  assert.ok(actual.every((v,i)=>Math.abs(v-expected[i])<1e-12));
+  for(const remainder of [{maskStrokes:[{}]},{maskGradient:{}},{maskWarpSteps:[{}]}])
+    assert.deepEqual(maskLayoutBounds({...layer,...remainder},image),[0,0,.125,.0625]);
 });

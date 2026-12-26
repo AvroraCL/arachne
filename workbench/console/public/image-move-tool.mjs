@@ -1,7 +1,7 @@
 import {installMoveOptions,pivotGrid,warpActions} from './image-move-options.mjs';
 import {recordedGesture,traceTransform} from './ui-gesture.mjs';
 import {canvasCoordinates,canvasPoint} from './image-canvas-coordinates.mjs';
-import {boundsCenter,imageLayoutTargets,layoutKinds,placedImageBounds,rootLayoutBounds,unionImageBounds,alignImageBounds} from './image-layout.mjs';
+import {boundsCenter,imageLayoutTargets,layoutKinds,maskLayoutBounds,maskLayoutTransform,placedImageBounds,rootLayoutBounds,unionImageBounds,alignImageBounds} from './image-layout.mjs';
 import {imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,layoutAxes,layoutScale,mapLayoutPoints} from './uv-selection-geometry.mjs';
 import {documentClip,documentFrame,editingSide} from './image-document-size.mjs';
 import {hasImageStyle} from './image-text-style.mjs';
@@ -108,10 +108,13 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   const selectionKey=state=>JSON.stringify([state.origin?.id,state.origin?.revision,state.origin?.documentId,
     state.ids,state.origin?.layerId,state.origin?.target]);
   const identity=(pivot=[0,0])=>({pivot,offset:[0,0],scale:1,angle:0});
-  const plan=state=>state.mask?{roots:[state.mask],targets:[]}:imageLayoutTargets(state.image.layers,state.ids);
+  // Keep focus on the mask thumbnail for both operations. The normal Rust
+  // layout plan transforms all linked masks together with the layer tree.
+  const detached=state=>state.mask?.maskLinked===false;
+  const plan=state=>detached(state)?{roots:[state.mask],targets:[]}:imageLayoutTargets(state.image.layers,state.ids);
   const boundsFor=(state,layer)=>state.pixelBounds&&state.ids[0]===layer.id?state.pixelBounds:
     placedImageBounds(layer,state.assets)??measurements.get(layer.id);
-  const selectedBounds=(state,roots)=>state.mask?[{id:state.mask.id,bounds:[0,0,1,1]}]:
+  const selectedBounds=(state,roots)=>detached(state)?[{id:state.mask.id,bounds:maskLayoutBounds(state.mask,state.image)}]:
     roots.map(root=>({id:root.id,bounds:rootLayoutBounds(state.image.layers,root,layer=>boundsFor(state,layer))})).filter(item=>item.bounds);
   const point=event=>{
     return canvasPoint(canvas,event);
@@ -132,10 +135,9 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
       return {op:'image',action:'transform',documentId:state.origin.documentId,layerId:state.ids[0],
         transform:{rect,...shape,offset:transforms[0].offset,scale:[1,1],angle:0,copy:true,interpolation:'linear'}};
     }
-    if(state.mask){
-      const {pivot,offset,scale,angle}=transforms[0];
+    if(detached(state)){
       return {op:'image',action:'transformMask',documentId:state.origin.documentId,layerId:state.mask.id,
-        transform:{pivot,offset,scale:layoutAxes(scale),angle}};
+        transform:maskLayoutTransform(transforms[0])};
     }
     return {op:'image',action:'layoutLayers',documentId:state.origin.documentId,transforms,...(copy&&{copyIds:copy.copyIds})};
   };
@@ -262,13 +264,13 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     const items=selectedBounds(state,roots);
     const bounds=draft?.bounds??unionImageBounds(items.map(item=>item.bounds));
     const ready=!!bounds&&items.length===roots.length&&!reason;
-    const status=reason||(!state.ids.length?'单击画布选择图层':state.mask?'拖动移动蒙版':
+    const status=reason||(!state.ids.length?'单击画布选择图层':state.mask?(detached(state)?'仅移动蒙版':'与图层一起移动'):
       boundsRequest&&!ready?'正在读取图层边界…':measurementError&&!ready?measurementError:
       state.ids.length>1?state.ids.length+' 层已选':'');
     count.textContent=count.title=status;
     count.hidden=!status;
     layerActions.hidden=!state.ids.length;
-    transformButton.textContent=state.mask?'变换蒙版':'联合变换';
+    transformButton.textContent=detached(state)?'变换蒙版':'联合变换';
     transformButton.disabled=!ready;transformButton.title=reason;
     snapLabel.hidden=arrangeButton.hidden=!!state.mask;
     arrangeButton.disabled=!ready||items.length<2;
@@ -399,7 +401,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     if(!active||draft||gesture)return false;
     const state=context();
     clearClicks();
-    if(state.enabled&&!state.mask&&boundsRequest){
+    if(state.enabled&&!detached(state)&&boundsRequest){
       requestedTransform={state,sequence:inputSequence};
       return true;
     }
@@ -466,7 +468,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     if(!draft)return;
     const {state,recording,copy}=draft,transform=effective(draft.transform);
     if(recording&&!copy?.region&&isChanged(transform))recordedGesture?.({op:'drag',target:'image.transform',writes:1,value:{
-      kind:'layout',ids:state.ids,mask:!!state.mask,document:state.origin.documentId,path:recording.path,...(copy&&{copy:true})
+      kind:'layout',ids:state.ids,mask:detached(state),document:state.origin.documentId,path:recording.path,...(copy&&{copy:true})
     }});
     release();draft=null;
     try{return !isChanged(transform)||await commit(command(state,[transform],copy),state.origin);}
@@ -568,7 +570,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     capture(event,'move',null,extend?'extend':'replace');
     // In an existing selection, preserve the whole set for a drag (including off-canvas bounds).
     // Outside it, resolve the hit on pointer-down so an unselected layer can be dragged.
-    gesture.manual=!picking.autoSelect()&&!event.metaKey&&!event.ctrlKey;
+    gesture.manual=!!state.mask||!picking.autoSelect()&&!event.metaKey&&!event.ctrlKey;
     if(gesture.manual||gesture.copy&&selection.hasSelection())return;
     if(!insideSelected){
       if(outside){gesture.hit=Promise.resolve(null);return;}
@@ -776,7 +778,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   return {
     async replay({ids,path,mask,copy=false},play,signal,issue){
       const state=context();
-      if(!active||!state.enabled||draft||gesture||!!state.mask!==mask||
+      if(!active||!state.enabled||draft||gesture||detached(state)!==mask||
          ids.some(id=>!state.image.layers.some(l=>l.id===id)))throw Error('图像移动目标不可用');
       plan(state);
       const duplicate=copy&&!mask?copyTarget({...state,ids}):null;

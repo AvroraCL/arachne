@@ -44,6 +44,8 @@ Open a color document and click Channels above the canvas. Select `R`, `G`, `B` 
 
 ## Quick masks and transforms
 
+**Load a selection from a layer.** Hold Ctrl (⌘ on Mac) and click a layer or mask thumbnail. Also hold Shift to add, Alt to subtract, or both to intersect. On the selection toolbar, 创建蒙版 keeps the selected area visible and 蒙版隐藏 hides it. If the layer already has a mask, 蒙版显示 or 蒙版隐藏 changes just the selected area.
+
 1. Open an image in Drawing and press Q. Paint with 选入 to include pixels or 保护 to protect them. Red marks protected areas. Press X to switch between the two modes.
 2. Press Q again to apply the selection. Test a fill on a copy to check the edges.
 3. In Free Transform, unlink width and height to enter independent percentages. Link them again to preserve the aspect ratio.
@@ -52,7 +54,13 @@ Open a color document and click Channels above the canvas. Select `R`, `G`, `B` 
 
 Right-click an existing mask and choose 替换蒙版底图 (Replace mask source) to keep its brush strokes, gradients and settings. 导出蒙版 PNG (Export mask PNG) saves a separate grayscale image at the board size, including density and feather, even when the mask is disabled.
 
+**Move a mask.** Select its thumbnail, press V and drag on the canvas. The chain links the mask and artwork so they move together. Click it to unlink and move just the mask. The transform box follows the bitmap bounds. Masks with strokes, gradients or warps use the board bounds. Shift-click the thumbnail to toggle the mask. A red cross indicates a disabled mask. Alt-click to view it on its own.
+
 **Move a mask between layers.** Drag its thumbnail onto another layer on the same board. Hold Alt (Option on Mac) to copy it. You can also right-click to choose 复制蒙版 (Copy mask), then right-click the destination and choose 粘贴蒙版 (Paste mask). Copy again if the source mask changes. Locked layers can only serve as copy sources. Overwriting an existing mask requires confirmation and can be undone.
+
+**Apply a mask.** Right-click an enabled mask and choose 应用图层蒙版 (Apply layer mask) to write coverage into transparency and remove the separate mask. Layer styles, blending and clipping remain editable. 应用到副本 (Apply to copy) hides the editable original so the copies do not overlap. Either change is one undo step.
+
+Unlock the layer and its transparency first. For text, shapes, gradients, linked content or artwork extending outside the editing grid, use a copy to retain the source. Pixel layers remain paintable. On boards exceeding 4096 pixels on either side, pixel layers can only be applied to a copy, placed as a high-resolution image. Use 盖印可见图层 (Stamp visible) for groups, adjustments and single-channel layers.
 
 For command-line export, replace `ID`, `BOARD` and `LAYER` with the project, board and layer IDs.
 
@@ -103,9 +111,15 @@ Only a successful, full-frame single still updates linked backgrounds. Retried j
 
 ## Edit and export SVG
 
-Convert text to outlines first. Open the SVG as a new board or drag it onto an existing one. Select a regular shape layer and press P to show its anchors. Hold Alt to move one handle independently. If you are editing a work path, click 编辑形状节点 (Edit shape nodes) to return to the shape.
+Open the SVG as a new board or drag it onto an existing one. Select a regular shape layer and press P to show its anchors. Hold Alt to move one handle independently. If you are editing a work path, click 编辑形状节点 (Edit shape nodes) to return to the shape.
 
-Select two closed shapes in the same group and right-click 路径布尔 (Path boolean). For example, place a circle above a shield and choose 下层减上层 (Subtract upper from lower) to cut a hole. The originals are hidden. Use the arrow beside Export PNG to choose 矢量画板 SVG (Vector board) or 选中路径 SVG (Selected paths). Use PNG for a composite with raster artwork, masks and layer effects.
+Single-line, solid-color `<text>` imports as editable type. Double-click the layer thumbnail to change the wording. The start, middle or end anchor stays on its original baseline. Use the bundled Source Han Sans SC and IBM Plex Mono faces or add a project font before import. A missing font, weight or glyph cancels the entire import. Outline multiline, path, styled-run and stroked text first. SVG export keeps these labels and their font names. Recipients need the same fonts installed.
+
+Within one SVG, `<use>` can reuse shapes in `<defs>` and symbols defined with `<symbol>`. Each instance becomes independently editable. You can recolor it, move it or edit its nodes. A simple `<clipPath>` becomes a group mask with editable paths inside. Undo once to remove the entire imported sheet.
+
+The importer reads embedded `<style>` rules for tags, classes, IDs, descendants and direct children. For example, if several shapes share the fill from `.st0`, you can recolor just one after import. Export writes each layer’s appearance without the original stylesheet or instance links. Gradients are limited to two opaque stops on a linear ramp. For external references, dynamic styles or complex clips, expand the appearance in the source editor and save a static SVG.
+
+Select two closed shapes in the same group and right-click 路径布尔 (Path boolean). For example, place a circle above a shield and choose 下层减上层 (Subtract upper from lower) to cut a hole. The originals are hidden. Use the arrow beside Export PNG to choose 矢量画板 SVG (Vector board) or 选中路径 SVG (Selected paths). Use PNG for a composite with raster artwork, bitmap masks or layer effects.
 
 ## Deliver boards and layer comps in a batch
 
@@ -115,6 +129,10 @@ Open 批量导出 (Batch export) in Board overview. Select individual comps, cur
 
 ## Exchange layered copies with PSD or OpenRaster
 
+On an sRGB board, external PSD and ORA layers blend in sRGB by default. If the source uses linear light, select the layer and set 图像属性 → 混合空间 (Image properties → Blend space) to 线性光 (Linear light). For white at 50% opacity over black, the sRGB result is about 128 and the linear result is about 188. Switching affects only that layer and can be undone.
+
+Arachne records each layer’s blend space in a layered copy. Other editors may ignore or remove this information. Compare the file to a flattened PNG in the receiving application, especially around translucent edges, overlapping colors and shadows.
+
 1. Choose 文件 → 导入图像 (File → Import image), click 打开图像 (Open image) in an empty Drawing area, or drop a `.psd` or `.ora` file onto the editor. Each import opens a new board. Undo once to remove that import.
 2. Expand groups in 图像图层 (Image layers) to check stacking order, visibility, offsets, opacity and blending. Retain the source file. Each import is limited to 512 MiB. Boards and individual layer images support up to 8192 pixels per side. Save PSD files as 8-bit RGB. Large Document Format (PSB) is unsupported. Use 8-bit still PNG layers in OpenRaster files.
 3. Click the arrow beside 导出 PNG (Export PNG) and choose 分层 PSD (Layered PSD) or 分层 OpenRaster (Layered OpenRaster). The 8-bit sRGB copy retains groups, hidden layers and common blend modes. Text, shapes and effects are rasterized per layer. Save the Arachne project to keep text and paths editable.
@@ -122,3 +140,7 @@ Open 批量导出 (Batch export) in Board overview. Select individual comps, cur
 **Choose PSD to keep bitmap masks editable.** Click the mask thumbnail on a layer or group. Paint black to hide pixels and white to reveal them, or adjust density and feather in Properties. Shift-click the thumbnail to toggle the mask. Alt-click to view it on its own. Export combines mask strokes and gradients into a grayscale bitmap that remains separate from the color layer. PSD vector masks are unsupported.
 
 OpenRaster applies a layer mask directly to its pixels and cannot preserve group masks or clipping relationships. If a blend mode or adjustment layer blocks export, duplicate the board and merge the affected layers in the copy. For a flattened result, choose 导出 PNG.
+
+**Open artwork with unsupported effects.** If the file contains a full-resolution composite, choose 打开合成副本 (Open composite copy) to view the saved appearance on a new single-layer board. Cancel leaves the project unchanged. To keep other layers editable, save a duplicate in the original application and rasterize just the unsupported layers.
+
+The CLI keeps layers by default. Add `--composite` to `image import-layered` only if a single layer is acceptable. This leaves the source file untouched and requires the saved composite at its original resolution.

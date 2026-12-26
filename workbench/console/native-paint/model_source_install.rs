@@ -195,6 +195,22 @@ pub fn register_primitive(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn refused_link_leaves_no_partial_registration() -> Result<()> {
+        let root = StageDir::create(&std::env::temp_dir(), "registration-link-test-")?;
+        let source = StageDir::create(&root.0, "scratch-")?;
+        let target = Target::unique(&root.0);
+        let parent = target.folder.parent().unwrap();
+        fs::create_dir(parent)?;
+        fs::write(source.0.join("model.glb"), b"model")?;
+        std::os::unix::fs::symlink(&root.0, source.0.join("subtree"))?;
+        assert!(target.install_from_other_volume(&source.0, parent).is_err());
+        assert_eq!(fs::read_dir(parent)?.count(), 0);
+        assert!(source.0.join("model.glb").is_file());
+        Ok(())
+    }
+
     #[test]
     fn cross_volume_install_publishes_the_whole_registration_or_nothing() -> Result<()> {
         let root = StageDir::create(&std::env::temp_dir(), "arachne-model-install-")?;

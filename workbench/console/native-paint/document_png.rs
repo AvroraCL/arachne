@@ -1,6 +1,7 @@
 //! Stream drawing PNGs, placed images and selection coverage.
 
 pub(crate) mod tile_cache;
+pub(crate) mod strips;
 
 use crate::byte_box::BoxFilter;
 use crate::color_pixels::{working_decode_table, DecodeRgba, LINEAR_BYTES};
@@ -703,48 +704,6 @@ fn decode_plane(
     checkpoint: Option<(usize, Option<[usize; 3]>)>, source: [u32; 4],
 ) -> Result<([usize; 2], Vec<[f32; 4]>), Box<dyn std::error::Error>> {
     let (width, height) = (reader.info().width, reader.info().height);
-    if checkpoint.is_none()
-        && reader.info().bit_depth == BitDepth::Sixteen
-        && !reader.info().interlaced
-        && reader.info().trns.is_none()
-    {
-        let color = raster_color(reader.info(), space, authored)?;
-        if color.conversion.is_none() {
-            crate::glb_image::checked_size(width, height)?;
-            let [x, y, w, h] = source.map(|n| n as usize);
-            let size = [w, h];
-            let decode = crate::transfer::WorkingTransfer::new(color.transfer);
-            let channels = reader.info().color_type.samples();
-            let mut pixels = Vec::new();
-            pixels.try_reserve_exact(size[0] * size[1])?;
-            for line in 0..height as usize {
-                let row = reader.next_row()?.ok_or("16 位 PNG 不完整")?;
-                if !(y..y+h).contains(&line) {
-                    continue;
-                }
-                for p in row.data().chunks_exact(channels * 2).skip(x).take(w) {
-                    let read =
-                        |i: usize| f32::from(u16::from_be_bytes([p[i * 2], p[i * 2 + 1]])) / 65535.;
-                    let rgb = if channels < 3 {
-                        [read(0); 3]
-                    } else {
-                        [read(0), read(1), read(2)]
-                    };
-                    let a = if channels % 2 == 0 {
-                        read(channels - 1)
-                    } else {
-                        1.
-                    };
-                    let [r, g, b] = decode.decode(rgb);
-                    pixels.push([r * a, g * a, b * a, a]);
-                }
-            }
-            if pixels.len() != size[0] * size[1] {
-                return Err("16 位 PNG 无效".into());
-            }
-            return Ok((size, pixels));
-        }
-    }
     let (crop, extent) = if let Some((side, window)) = checkpoint {
         let crop = window.map_or([0, 0, width, height], |[x, y, side]| {
             [x as u32, y as u32, side as u32, side as u32]
@@ -758,6 +717,44 @@ fn decode_plane(
     } else {
         (source, [source[2], source[3]])
     };
+    // Full-detail pixels and tile windows use the same 16-bit path as
+    // placed images. Reduced previews still use the box sampler below.
+    if crop[2..] == extent
+        && reader.info().bit_depth == BitDepth::Sixteen
+        && !reader.info().interlaced
+        && reader.info().trns.is_none()
+    {
+        let color = raster_color(reader.info(), space, authored)?;
+        if color.conversion.is_none() {
+            crate::glb_image::checked_size(width, height)?;
+            let [x, y, w, h] = crop.map(|n| n as usize);
+            let size = [w, h];
+            let decode = crate::transfer::WorkingTransfer::new(color.transfer);
+            let channels = reader.info().color_type.samples();
+            let mut pixels = Vec::new();
+            pixels.try_reserve_exact(size[0] * size[1])?;
+            for line in 0..height as usize {
+                let row = reader.next_row()?.ok_or("16 位 PNG 不完整")?;
+                if !(y..y+h).contains(&line) {
+                    continue;
+                }
+                for p in row.data().chunks_exact(channels * 2).skip(x).take(w) {
+                    pixels.push(strips::wide_pixel(p, &decode));
+                }
+            }
+            if pixels.len() != size[0] * size[1] {
+                return Err("16 位 PNG 无效".into());
+            }
+            if checkpoint.is_some() {
+                // The stroke engine stores rows bottom-up.
+                for row in 0..h / 2 {
+                    let (top, bottom) = pixels.split_at_mut((h - 1 - row) * w);
+                    top[row * w..(row + 1) * w].swap_with_slice(&mut bottom[..w]);
+                }
+            }
+            return Ok((size, pixels));
+        }
+    }
     let size = extent.map(|value| value as usize);
     let count = size[0].checked_mul(size[1]).ok_or("图像尺寸无效")?;
     let mut pixels = Vec::<[f32; 4]>::new();

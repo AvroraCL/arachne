@@ -32,7 +32,7 @@ import {clipboardImageLimit,copyImagePixels,copiedImage,onImageClipboardChange,i
 import {compositionKey} from './text-input.mjs';
 import {booleanActions,booleanPlan} from './drawing-vector.mjs';
 import {downloadDrawingSVG} from './drawing-svg-export.mjs';
-import {layeredFileTypes,layeredFormat,layeredChoices,layeredOutput,chooseLayeredCopy,showLayeredWarnings} from './drawing-layered.mjs';
+import {layeredFileTypes,layeredFormat,layeredChoices,layeredOutput,chooseLayeredCopy,chooseEmbeddedComposite,showLayeredWarnings} from './drawing-layered.mjs';
 import {drawingImageTypes,isDrawingSVG,chooseOpenImageSpace,brushImageTypes,acceptsDrawingImage,prepareDrawingImage} from './drawing-image-import.mjs';
 import {headerControls,chromeButton,chromeMenu,createContextActions} from './area-chrome.mjs';
 import {surfaceControls,selectionControls} from './area-paint-controls.mjs';
@@ -124,8 +124,8 @@ async function combineImageLayers(project,origin,action,ids){
   const layers=currentDocument(project)?.layers;
   if(!layers)throw Error('请先打开图像文档');
   const stamp=action==='stampVisible',layerIds=stamp?[]:ids;
-  const selected=action==='rasterize'?ids[0]:planImageCombine(layers,action,layerIds).bottom;
-  const newLayerId=stamp?crypto.randomUUID():undefined,layerId=newLayerId||selected;
+  const selected=planImageCombine(layers,action,layerIds,{image:currentDocument(project),sourceAssets:project.document.paint.assets}).bottom;
+  const newLayerId=stamp||action==='applyMaskCopy'?crypto.randomUUID():undefined,layerId=newLayerId||selected;
   await commandAt(project,origin,{action,layerIds,newLayerId});
   const current=project.imageContext;
   if(project.document?.id!==origin.id||current?.documentId!==origin.documentId)return;
@@ -231,7 +231,7 @@ export function createDocumentEditor(ctx,bridge){
     else if(file)importFile(file);
   };
   const download=button('导出 PNG',()=>downloadDocument(),'导出当前图像 PNG');
-  const batchExport=()=>{if(canSwitchImage()&&!exportRequest)showBoardExport(project,documentOutput,signal);};
+  const batchExport=()=>{if(canSwitchImage()&&!exportRequest)showBoardExport(project,signal);};
   const exportMenu=createContextActions('图像导出选项',error=>ctx.error(error));
   const exportOptions=button('',()=>{
     const image=currentDocument(project),origin=imageSelectionOrigin(project);
@@ -282,7 +282,7 @@ export function createDocumentEditor(ctx,bridge){
     const saveSVG=ids=>{
       if(!stillOnImageSelection(project,origin)||project.document.revision!==origin.revision)
         throw Error('画板或选择已变化，请重新选择导出范围');
-      downloadDrawingSVG(image,ids);
+      return downloadDrawingSVG(image,ids,project.document.paint,origin,signal);
     };
     choices.push(null,{label:'矢量画板 SVG',icon:'pen',run:()=>saveSVG()},
       {label:'选中路径 SVG',icon:'pen',enabled:!!selection.length,run:()=>saveSVG(selection)},null,...colorChoices);
@@ -1247,12 +1247,18 @@ export function createDocumentEditor(ctx,bridge){
   const selectionActions=createSelectionActions({host,enabled:state.selectionActions!==false,selection:()=>selection,
     onChange:ctx.onChange,
     fill:()=>fillRegion(selection.clip(),imageSelectionOrigin(project),colorTarget()==='mask',bridge.colorPair(colorTarget()).foreground),
-    createMask:()=>{
+    maskSelection:reveal=>{
       const origin=imageSelectionOrigin(project),layer=editableImageLayer(project),region=selection.clip();
-      if(!region||!layer||layer.locked||hasImageLayerMask(layer)||writing())return;
+      if(!region||!layer?.visible||layer.locked||writing()||selection.isDragging()||selection.isTransforming())return;
+      const existing=hasImageLayerMask(layer);
+      if(existing&&!layer.maskEnabled)return;
       const {clip:rect,...shape}=region;
-      void submitEdit({op:'image',action:'createMask',documentId:origin.documentId,layerId:layer.id,rect,...shape,reveal:true},
-        origin,()=>{if(stillOnImageSelection(project,origin))selectImage(project,{target:'mask'});});
+      // A mask stroke preserves the original bitmap, gradient, mask space
+      // and fractional coverage. No foreground-color or brush state involved.
+      const edit=existing?{action:'stroke',target:'mask',stroke:{uv:true,opacity:1,value:Number(reveal),rect,...shape}}:
+        {action:'createMask',rect,...shape,reveal};
+      void submitEdit({op:'image',documentId:origin.documentId,layerId:layer.id,...edit},
+        origin,()=>{if(origin.target!=='mask'&&stillOnImageSelection(project,origin))selectImage(project,{target:'mask'});});
     }});
   selection=bridge.createSelection({pane:stage,canvas,elements,isHandHeld:()=>space||!!nav,
     onSelectionActions:selectionActions.update,
@@ -1269,7 +1275,7 @@ export function createDocumentEditor(ctx,bridge){
         transformReason:layer?.locked?'请先解锁图层':layer&&!layer.visible?'请先显示图层':
           layer?.alphaLocked?'请先解锁透明像素':undefined,
         canClear:editable&&pixels&&layer.kind==='pixel'&&!layer.alphaLocked,
-        canFillMaterial:editable&&pixels&&layer.kind==='pixel',canFillMask:editable,hasMask:hasImageLayerMask(layer)};
+        canFillMaterial:editable&&pixels&&layer.kind==='pixel',canFillMask:editable,hasMask:hasImageLayerMask(layer),maskEnabled:layer?.maskEnabled};
     },
     startLayerTransform:startImageTransform,
     onSelectionDisplay:()=>{if(coverageToggle.getAttribute('aria-pressed')==='true')edgeTool?.sync();},
@@ -1438,8 +1444,10 @@ export function createDocumentEditor(ctx,bridge){
   function colorKey(key){bridge.colorKey(key,colorTarget());syncColors();painter.render();}
   function syncToolName(transforming=selection?.isTransforming(),boundary=selection?.isTransformingBoundary()){
     transforming||=layoutTransform;
-    const caption=space?'临时抓手':transforming?(boundary?'变换选区边界':'自由变换'):{zoom:'缩放',orbit:'抓手',rotateView:'旋转视图',move:colorTarget()==='mask'?'移动蒙版':'移动图层',warp:'图层变形',paint:elements['brush-erase'].checked?'橡皮擦':'画笔',mask:elements['brush-erase'].checked?'蒙版橡皮擦':'蒙版画笔',select:selectionNames[selectionShape],sample:'取样',refineEdge:'局部修边',pen:'钢笔',text:'文字',gradient:'渐变',bucket:'油漆桶',clone:'仿制图章',heal:'修复画笔',spot:'污点修复画笔',shape:'形状'}[mode];
     const layer=currentLayer(project);
+    const moveName=colorTarget()!=='mask'?'移动图层':layer?.maskLinked===false?'移动蒙版':'移动图层和蒙版';
+    moveButton.title=colorTarget()==='mask'?moveName+' (V)，点击链条切换联动':'移动图层 · V · Alt 拖动或方向键复制 · Shift 加选或限制方向 · 双击文字编辑';
+    const caption=space?'临时抓手':transforming?(boundary?'变换选区边界':'自由变换'):{zoom:'缩放',orbit:'抓手',rotateView:'旋转视图',move:moveName,warp:'图层变形',paint:elements['brush-erase'].checked?'橡皮擦':'画笔',mask:elements['brush-erase'].checked?'蒙版橡皮擦':'蒙版画笔',select:selectionNames[selectionShape],sample:'取样',refineEdge:'局部修边',pen:'钢笔',text:'文字',gradient:'渐变',bucket:'油漆桶',clone:'仿制图章',heal:'修复画笔',spot:'污点修复画笔',shape:'形状'}[mode];
     editTarget.hidden=!layer;
     if(layer){
       const label=project.imageContext?.target==='mask'?'蒙版':layer.writeChannel?layer.writeChannel.toUpperCase()+' 通道':'图层内容';
@@ -1481,7 +1489,6 @@ export function createDocumentEditor(ctx,bridge){
     stage.toggleAttribute('data-zoom-tool',next==='zoom');
     painter.setMode(['zoom','rotateView','select','move','warp','pen','refineEdge','text','gradient','bucket','shape'].includes(next)?'orbit':next);
     moveButton.setAttribute('aria-pressed',String(next==='move'));
-    moveButton.title=colorTarget()==='mask'?'移动蒙版 · V · 解除链接后可拖动':'移动图层 · V · Alt 拖动或方向键复制 · Shift 加选或限制方向 · 双击文字编辑';
     moveTool?.setActive(next==='move');
     if(previous!==next&&[previous,next].some(tool=>tool==='move'||tool==='warp')&&!pendingMoveWindow)live.refresh();
     warpButton.setAttribute('aria-pressed',String(next==='warp'));
@@ -1751,7 +1758,7 @@ export function createDocumentEditor(ctx,bridge){
     const run=matchesMoveRun(moveRun)?moveRun:null;
     const selectedOnly=!!run&&pendingImageEdit===run.tail;
     const reason=writing()&&!selectedOnly?'请等待当前编辑完成':mask?.locked?'请先解锁图层':
-      mask&&mask.maskLinked!==false?'请先解除蒙版与图层的链接':'';
+      mask&&layerLockOwner(image.layers,mask,'positionLocked')?'图层位置已锁定':'';
     const pixelBounds=run?.pixelBounds??(ids.length===1&&image.layers.find(layer=>layer.id===ids[0])?.kind==='pixel'&&live.preparedPixelBounds(origin));
     return {image:run?.image??image,origin:run?.origin??origin,probeRevision:origin?.revision,pixelBounds,
       pendingMove:selectedOnly?{saved:run.tail,revision:run.revision}:null,
@@ -1891,12 +1898,17 @@ export function createDocumentEditor(ctx,bridge){
     if(file.size>clipboardImageLimit)throw Error('SVG 不能超过 24 MiB');
     const [{svgPlan},text]=await Promise.all([import('./drawing-svg.mjs'),file.text()]);
     if(disposed||!stillOnImageSelection(project,origin))return;
-    const {operations,documentId,layerId}=svgPlan(text,file.name,{workingSpace:project.document.paint.workingColorSpace,...options});
+    const {operations,documentId,layerId}=svgPlan(text,file.name,{workingSpace:project.document.paint.workingColorSpace,fonts:project.document.paint.textFonts,...options});
     await project.commands(operations,origin);
     if(!disposed&&stillOnImageSelection(project,origin)){
       selectImage(project,{documentId,layerId,target:'pixels'},{reveal:true});
-      const masks=operations.filter(op=>op.action==='createMask').length;
-      reportClipboard(imageSelectionOrigin(project),'SVG 已导入为 '+operations.filter(op=>op.kind==='shape').length+' 个路径图层'+
+      const steps=operations[0]?.steps??operations;
+      const masks=steps.filter(op=>op.action==='createMask').length;
+      const summary=[['shape','路径'],['text','文字'],['image','图片']].flatMap(([kind,label])=>{
+        const count=steps.filter(op=>op.kind===kind).length;
+        return count?[count+' 个'+label+'图层']:[];
+      });
+      reportClipboard(imageSelectionOrigin(project),'SVG 已导入为 '+summary.join('、')+
         (masks?'，保留 '+masks+' 个裁剪组蒙版':''));
     }
   }
@@ -1909,12 +1921,18 @@ export function createDocumentEditor(ctx,bridge){
       if(!file.size)throw Error('分层文件为空，请检查文件');
       importing=true;syncClipboard();
       try{
-        const result=await bridge.openLayeredAsset(file,origin,format);
+        let result=await bridge.openLayeredAsset(file,origin,format);
+        if(result.compositeOption){
+          if(disposed||project.document?.id!==origin.id)return;
+          const action=await chooseEmbeddedComposite(file,result.compositeOption,signal);
+          if(action!=='composite'||disposed||signal.aborted)return;
+          result=await bridge.openLayeredAsset(file,origin,format,true);
+        }
         if(disposed||project.document?.id!==origin.id||!project.document.paint.imageDocuments?.[result.documentId])return;
         const active=project.imageContext?.documentId;
         if(active!==origin.documentId&&active!==result.documentId&&active)return;
         selectImage(project,{documentId:result.documentId,layerId:result.layerId,target:'pixels'},{reveal:true});
-        reportClipboard(imageSelectionOrigin(project),'已打开分层画板 '+file.name);
+        reportClipboard(imageSelectionOrigin(project),(result.composite?'已打开合成副本 ':'已打开分层画板 ')+file.name);
         showLayeredWarnings(result.warnings,signal);
       }finally{importing=false;if(!disposed)sync();}
       return;
@@ -2416,8 +2434,12 @@ export function createDocumentEditor(ctx,bridge){
     flushStrokeSave:()=>strokeQueue.flush(),pendingStrokeWrite:strokeQueue.pendingWrite,retryStrokeSave,
     editCommand,canCopyMerged:()=>canCopy(true),copyMerged:()=>copySelection(true),
     canCut,cutSelection,pasteSystemImage,canPasteInPlace:()=>canPaste()&&canInsertImage(project)&&!!copiedImage(),pasteInPlace:()=>pasteSelection(true),
-    getSelection(origin){return shown&&project.document?.id===origin.id&&project.imageContext?.documentId===origin.documentId&&
-      !selection.isDragging()&&!selection.isTransforming()?selection.clip():null;},
+    getSelection(origin,{waitForSample=false}={}){
+      if(!shown||project.document?.id!==origin.id||project.imageContext?.documentId!==origin.documentId)return null;
+      const pending=selection.pendingSample();
+      if(waitForSample&&pending)return pending.done;
+      return !selection.isDragging()&&!selection.isTransforming()?selection.clip():null;
+    },
     editCanvasText(origin,layerId){
       if(!shown||project.document?.id!==origin.id||project.imageContext?.documentId!==origin.documentId||
          writing()||drawingGesture()||selection.isTransforming())return false;
@@ -2759,13 +2781,29 @@ export function createImagePanel(type,ctx){
     setRowSelection(ids,ids.includes(active)?active:ids[0]);
     return true;
   }
+  // A pending sample is not an empty selection. A cancelled or stale sample
+  // must not silently turn a local mask or adjustment into a full-board edit.
+  async function selectionForMask(origin){
+    const sample=ctx.imageSelection?.(origin,{waitForSample:true});
+    if(!sample?.then)return sample;
+    const region=await sample;
+    if(disposed)return false;
+    if(!region||project.document?.revision!==origin.revision||!stillOnImageSelection(project,origin)){
+      const message='选区为空、已取消或编辑目标已变化，未创建蒙版';
+      if(feedback)noteBatch(message);else ctx.error(Error(message));
+      return false;
+    }
+    return region;
+  }
   function openAdjustments(){
     const image=currentDocument(project);
     if(!image||ctx.busy?.())return;
-    const origin=imageSelectionOrigin(project),selection=ctx.imageSelection?.(origin);
+    const origin=imageSelectionOrigin(project);
     const rect=addAdjustment.getBoundingClientRect();
     adjustmentsMenu.open({clientX:rect.left,clientY:rect.bottom},'调整与滤镜',
-      Object.entries(imageAdjustments).map(([type,{label}])=>({label,icon:'adjustment',run:()=>{
+      Object.entries(imageAdjustments).map(([type,{label}])=>({label,icon:'adjustment',run:async()=>{
+        const selection=await selectionForMask(origin);
+        if(selection===false)return;
         const layerId=crypto.randomUUID();
         const operations=[{op:'image',action:'addLayer',documentId:origin.documentId,layerId,kind:'adjustment',
           ...imageLayerInsertion(image.layers,origin.layerId),patch:{name:label,adjustment:newImageAdjustment(type),maskEnabled:!selection}}];
@@ -3020,8 +3058,9 @@ export function createImagePanel(type,ctx){
     if(!item)return;
     const hasMask=hasImageLayerMask(item);
     if(!hasMask&&(ctx.busy?.()||layerLockOwner(currentDocument(project).layers,item)))return;
-    const selection=hasMask?null:ctx.imageSelection?.(origin);
     void run(async()=>{
+      const selection=hasMask?null:await selectionForMask(origin);
+      if(selection===false)return;
       if(!hasMask)await commandAt(project,origin,{action:'createMask',layerId:item.id,reveal,
         ...(selection?{rect:selection.clip,...uvShapePayload(selection)}:{})});
       const current=project.imageContext;
@@ -3069,14 +3108,17 @@ export function createImagePanel(type,ctx){
     }))}:null;
     function combine(action,layerIds){
       const stamp=action==='stampVisible',rasterize=action==='rasterize';
+      const mask=action==='applyMask'||action==='applyMaskCopy';
       let reason;
-      try{planImageCombine(layers,action,layerIds);}
+      try{planImageCombine(layers,action,layerIds,{image:currentDocument(project),sourceAssets:project.document.paint.assets});}
       catch(error){reason=rasterize&&!editable?'请先解锁图层':error.message;}
       if(stamp&&layers.length>=imageLayerLimit)reason='请先合并图层，为盖印结果腾出空间';
       return {
-        label:imageCombineLabels[action],icon:rasterize?'brush':'copy',enabled:!reason,
-        shortcut:rasterize?undefined:stamp?menuShortcut('Mod+Alt+Shift+E'):menuShortcut('Mod+E'),
-        title:reason||(stamp?'生成像素层，暂时隐藏原图层。可撤销恢复原来的显隐状态。':undefined),
+        label:imageCombineLabels[action],icon:mask?'mask':rasterize?'brush':'copy',enabled:!reason,
+        shortcut:rasterize||mask?undefined:stamp?menuShortcut('Mod+Alt+Shift+E'):menuShortcut('Mod+E'),
+        title:reason||(action==='applyMask'?'把蒙版写入透明度，保留样式和混合设置':
+          action==='applyMaskCopy'?'生成已应用蒙版的副本，保留并隐藏原图层。仅渲染编辑区内的内容':
+          stamp?'生成像素层，暂时隐藏原图层。可撤销恢复原来的显隐状态。':undefined),
         run:()=>combineImageLayers(project,origin,action,layerIds)
       };
     }
@@ -3147,6 +3189,7 @@ export function createImagePanel(type,ctx){
         {label:'导出蒙版 PNG',icon:'download',title:'按画板尺寸导出灰度图，包括密度和羽化',
           run:()=>exportMaskBitmap(origin,item,maskLife.signal)},
         {label:'反相蒙版',icon:'invert',enabled:editable,run:maskAction('invertMask')},
+        combine('applyMask',[item.id]),combine('applyMaskCopy',[item.id]),
         {label:'删除蒙版',icon:'trash',enabled:editable,run:maskAction('removeMask')}
       ]:[{label:ctx.imageSelection?.(origin)?'用蒙版隐藏选区':'用蒙版隐藏全部',icon:'mask',enabled:editable,
         shortcut:menuShortcut('Alt+点击蒙版按钮'),run:()=>selectLayerMask(item,origin,{reveal:false})}]),
@@ -3292,7 +3335,8 @@ export function createImagePanel(type,ctx){
     eye.title=eye.getAttribute('aria-label')+'，Alt 单击单独显示或还原，拖过多行批量切换';
     labelButton(lock,inheritedLock?'由「'+lockOwner.name+'」锁定':(item.locked?'解锁 ':'锁定 ')+item.name,lockOwner?'lock':'unlock');
     labelButton(mask,'选择蒙版 '+item.name);
-    mask.title='拖动移动蒙版，Alt 拖动复制。⌘ / Ctrl 点击载入选区，Alt 点击单独查看，Shift 点击启用或停用。';
+    mask.title=(item.maskEnabled?'Shift 点击停用蒙版':'蒙版已停用，Shift 点击启用')+
+      '。Alt 点击单独查看，⌘ / Ctrl 点击载入选区。拖动移动蒙版，Alt 拖动复制。';
     if(hasMask&&!mask.contains(maskPreview))mask.replaceChildren(maskPreview);
     else if(!hasMask&&mask.contains(maskPreview)){
       pauseImageThumbnail(maskPreview);
@@ -3722,6 +3766,14 @@ export function createImagePanel(type,ctx){
       if(layer){
         body.append(el('strong','document-properties-heading',c?.target==='mask'?'图层蒙版':layer.text?'文字层':layerType[layer.kind]));
         addControl(body,'图层名称','text',layer.name,name=>command(project,{action:'updateLayer',layerId:layer.id,patch:{name}}),{disabled:!!lockOwner});addControl(body,'锁定图层','checkbox',layer.locked,locked=>command(project,{action:'updateLayer',layerId:layer.id,patch:{locked}}),{disabled:!!lockOwner&&lockOwner!==layer});
+        if(c.target!=='mask'&&imageCompositionSpace(image)==='srgb'&&layer.kind!=='adjustment'&&layer.blend!=='passThrough'){
+          const space=choice('图层混合空间',[['linear','线性光'],['srgb','sRGB']],layer.blendSpace??'linear',
+            blendSpace=>void run(()=>command(project,{action:'updateLayer',layerId:layer.id,patch:{blendSpace}})));
+          space.disabled=!!lockOwner||busy;
+          const row=el('label','document-property','混合空间');
+          row.title='仅更改本层与下方图像的混合方式。线性光适合光照叠加，sRGB 用于匹配常见的图像编辑器。';
+          row.append(space);body.append(row);enhanceSelectMenu(space);
+        }
         if(layer.adjustment&&c.target!=='mask')renderAdjustment(layer,busy);
         if(layer.shape&&c.target!=='mask')renderShape(layer,busy);
         if(c.target!=='mask'&&!['group','adjustment'].includes(layer.kind))renderBlendIf(layer,!!lockOwner||busy);

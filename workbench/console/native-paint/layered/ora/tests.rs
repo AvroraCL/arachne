@@ -46,6 +46,31 @@ fn image(children: &str) -> String {
 }
 
 #[test]
+fn offers_full_canvas_composite_only_for_unsupported_layers() -> Result<()> {
+    let dir = Temp::new();
+    let xml = image(r#"<layer src="vector.svg" composite-op="svg:plus"/>"#);
+    let source = dir.fixture(&xml, &[]);
+    let missing = open(&source, &dir.0, false).unwrap_err();
+    assert!(!missing.is::<crate::layered::Unsupported>());
+    assert!(missing.to_string().contains("没有内嵌"));
+    assert!(open(&source, &dir.0, true).is_err());
+    let source = dir.fixture(&xml, &[("mergedimage.png", &png(24, 12, [10, 20, 30, 40]))]);
+    assert!(open(&source, &dir.0, true)
+        .unwrap_err()
+        .to_string()
+        .contains("尺寸"));
+    let merged = png(320, 160, [10, 20, 30, 40]);
+    let source = dir.fixture(&xml, &[("mergedimage.png", &merged)]);
+    assert!(open(&source, &dir.0, false)
+        .unwrap_err()
+        .is::<crate::layered::Unsupported>());
+    let result = open(&source, &dir.0, true)?;
+    assert_eq!(result.layers.len(), 1);
+    assert_eq!(fs::read(dir.0.join("0000.png"))?, merged);
+    Ok(())
+}
+
+#[test]
 fn reads_top_first_stacks_and_roundtrips_names_offsets_blends_and_alpha() -> Result<()> {
     let dir = Temp::new();
     // Independent fixture. No merged image or thumbnail, as in legacy writers.
@@ -60,7 +85,9 @@ fn reads_top_first_stacks_and_roundtrips_names_offsets_blends_and_alpha() -> Res
     let top = png(1, 1, [111, 22, 33, 77]);
     let bg = png(4, 1, [1, 2, 3, 255]);
     let source = dir.fixture(&xml, &[("data/top.png", &top), ("data/bg.png", &bg)]);
-    let stack = read(&source, &dir.0)?;
+    let mut stack = read(&source, &dir.0)?;
+    assert!(stack.layers.iter().all(|l| l.srgb_blend));
+    stack.layers[0].srgb_blend = false;
     assert_eq!((stack.width, stack.height), (320, 160));
     let [bottom, group] = stack.layers.as_slice() else {
         panic!()

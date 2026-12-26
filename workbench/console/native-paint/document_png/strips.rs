@@ -1,0 +1,326 @@
+//! Exact placed-image samples for scanline-ordered drawing exports.
+//! Keep packed source rows until the compositor actually needs their floats.
+//! PNG cannot seek backwards, so non-monotone transforms use an anonymous
+//! seekable file. No cache survives this export.
+use super::{open_raster, raster_color, rgba8, BitDepth, DecodeRgba, RasterReader, LINEAR_BYTES};
+use crate::color_pixels::working_decode_table;
+use crate::drawing_scratch::{temporary_file, Pixel};
+use crate::transfer::WorkingTransfer;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::Path;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+#[inline]
+pub(super) fn wide_pixel(p: &[u8], decode: &WorkingTransfer) -> Pixel {
+    let channels = p.len() / 2;
+    let read = |i: usize| f32::from(u16::from_be_bytes([p[i * 2], p[i * 2 + 1]])) / 65535.;
+    let a = if channels % 2 == 0 {
+        read(channels - 1)
+    } else {
+        1.
+    };
+    if a == 0. {
+        return [0.; 4];
+    }
+    let rgb = if channels < 3 {
+        [read(0); 3]
+    } else {
+        [read(0), read(1), read(2)]
+    };
+    let [r, g, b] = decode.decode(rgb);
+    [r * a, g * a, b * a, a]
+}
+
+struct Band {
+    png: RasterReader,
+    top: usize,
+    data: Vec<u8>,
+}
+impl Band {
+    fn ensure(&mut self, y: usize, end: usize, stride: usize) -> Result<()> {
+        if y < self.top {
+            return Err("图层读取顺序无效".into());
+        }
+        let next = self.top + self.data.len() / stride;
+        if end <= next {
+            return Ok(());
+        }
+        if y > self.top {
+            let skip = (y.min(next) - self.top) * stride;
+            self.data.drain(..skip);
+            self.top = y;
+        }
+        self.data
+            .try_reserve_exact(end.saturating_sub(next.max(y)) * stride)?;
+        for line in next..end {
+            let row = self.png.next_row()?.ok_or("PNG 行不完整")?;
+            if line >= y {
+                self.data.extend_from_slice(row.data());
+            }
+        }
+        Ok(())
+    }
+    fn finish(&mut self) -> Result<()> {
+        while self.png.next_row()?.is_some() {}
+        self.png.finish()?;
+        Ok(())
+    }
+}
+
+enum Storage {
+    Forward(Box<Band>),
+    Random {
+        file: File,
+        offsets: Vec<Option<u64>>,
+    },
+    Packed(Vec<u8>),
+}
+
+pub(crate) struct Source {
+    pub size: [usize; 2],
+    storage: Storage,
+    channels: usize,
+    wide: bool,
+    transfer: WorkingTransfer,
+    table: [f32; 256],
+    wide_table: Vec<f32>,
+    gray: bool,
+}
+impl Source {
+    pub fn open(
+        path: &Path,
+        space: &str,
+        authored: bool,
+        span: Option<f64>,
+        budget: usize,
+    ) -> Result<Option<Self>> {
+        let mut png = open_raster(path)?;
+        let info = png.info();
+        let size = crate::glb_image::checked_size(info.width, info.height)?;
+        let color = raster_color(info, space, authored)?;
+        let (format, bits) = png.output_color_type();
+        let wide = bits == BitDepth::Sixteen;
+        // Preserve Adam7, ICC and legacy transparency handling in decode_plane.
+        if info.interlaced || color.conversion.is_some() || wide && info.trns.is_some() {
+            return Ok(None);
+        }
+        let transfer = color.transfer;
+        let channels = format.samples();
+        let stride = size[0] * channels * if wide { 2 } else { 1 };
+        // The placement scale is relative to the longest source side.
+        // Allow both bilinear taps and clamping at a fractional endpoint.
+        let max_rows =
+            span.map(|v| ((v * size[0].max(size[1]) as f64).ceil() as usize).saturating_add(3));
+        let storage = if max_rows.is_some_and(|n| n.min(size[1]) * stride <= budget) {
+            Storage::Forward(Box::new(Band {
+                png,
+                top: 0,
+                data: Vec::new(),
+            }))
+        } else {
+            let bytes = stride * size[1];
+            let storage = if bytes <= budget {
+                let mut packed = Vec::new();
+                packed.try_reserve_exact(bytes)?;
+                for _ in 0..size[1] {
+                    packed.extend_from_slice(png.next_row()?.ok_or("PNG 行不完整")?.data());
+                }
+                Storage::Packed(packed)
+            } else {
+                // Transparent gutters are common on placed artwork. Omit
+                // all-zero rows entirely, including their later disk seeks.
+                let mut file = temporary_file(&std::env::temp_dir())?;
+                let zero = vec![0; stride];
+                let mut offsets = Vec::with_capacity(size[1]);
+                let mut offset = 0;
+                for _ in 0..size[1] {
+                    let row = png.next_row()?.ok_or("PNG 行不完整")?;
+                    if channels % 2 == 0 && row.data() == zero {
+                        offsets.push(None);
+                    } else {
+                        file.write_all(row.data())?;
+                        offsets.push(Some(offset));
+                        offset += stride as u64;
+                    }
+                }
+                Storage::Random { file, offsets }
+            };
+            png.finish()?;
+            storage
+        };
+        // Evaluate exactly the original curve for every 16-bit code. Only
+        // independent channels can use this, never a grayscale conversion.
+        let gray = crate::transfer::gray_space(transfer);
+        let decode = WorkingTransfer::new(transfer);
+        let wide_table = if wide && channels == 4 && !gray && size[0] * size[1] >= 1024 * 1024 {
+            (0..=u16::MAX)
+                .map(|i| decode.decode([f32::from(i) / 65535.; 3])[0])
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Ok(Some(Self {
+            size,
+            storage,
+            channels,
+            wide,
+            transfer: decode,
+            wide_table,
+            table: working_decode_table(transfer),
+            gray,
+        }))
+    }
+    pub fn finish(&mut self) -> Result<()> {
+        if let Storage::Forward(band) = &mut self.storage {
+            band.finish()?;
+        }
+        Ok(())
+    }
+
+    pub fn prepare(&mut self, [x, y, w, h]: [usize; 4]) -> Result<()> {
+        if w == 0
+            || h == 0
+            || w > self.size[0].saturating_sub(x)
+            || h > self.size[1].saturating_sub(y)
+        {
+            return Err("置入图像取样范围无效".into());
+        }
+        if let Storage::Forward(band) = &mut self.storage {
+            let bpp = self.channels * if self.wide { 2 } else { 1 };
+            band.ensure(y, y + h, self.size[0] * bpp)?;
+        }
+        Ok(())
+    }
+    pub fn crop(&mut self, rect @ [x, y, w, h]: [usize; 4]) -> Result<Vec<Pixel>> {
+        self.prepare(rect)?;
+        let bpp = self.channels * if self.wide { 2 } else { 1 };
+        let stride = self.size[0] * bpp;
+        let mut result = Vec::new();
+        result.try_reserve_exact(w * h)?;
+        let mut scratch = Vec::new();
+        let t = DecodeRgba {
+            color: &self.table,
+            alpha: &LINEAR_BYTES,
+        };
+        for j in y..y + h {
+            let off = j * stride + x * bpp;
+            let row = match &mut self.storage {
+                Storage::Forward(band) => {
+                    let off = off - band.top * stride;
+                    &band.data[off..off + w * bpp]
+                }
+                Storage::Random { file, offsets } => {
+                    let Some(offset) = offsets[j] else {
+                        result.resize(result.len() + w, [0.; 4]);
+                        continue;
+                    };
+                    scratch.resize(w * bpp, 0);
+                    file.seek(SeekFrom::Start(offset + (x * bpp) as u64))?;
+                    file.read_exact(&mut scratch)?;
+                    &scratch[..]
+                }
+                Storage::Packed(data) => &data[off..off + w * bpp],
+            };
+            if !self.wide_table.is_empty() {
+                result.extend(row.as_chunks::<8>().0.iter().map(|p| {
+                    let alpha = u16::from_be_bytes([p[6], p[7]]);
+                    if alpha == 0 {
+                        return [0.; 4];
+                    }
+                    let a = f32::from(alpha) / 65535.;
+                    let value = |k: usize| {
+                        self.wide_table[u16::from_be_bytes([p[k], p[k + 1]]) as usize] * a
+                    };
+                    [value(0), value(2), value(4), a]
+                }));
+            } else if self.wide {
+                result.extend(row.chunks_exact(bpp).map(|p| wide_pixel(p, &self.transfer)));
+            } else {
+                let pixel = |p: &[u8]| {
+                    let v = match bpp {
+                        1 => rgba8::<1>(p, 0),
+                        2 => rgba8::<2>(p, 0),
+                        3 => rgba8::<3>(p, 0),
+                        _ => rgba8::<4>(p, 0),
+                    };
+                    if self.gray {
+                        t.pixel::<true>(v)
+                    } else {
+                        t.pixel::<false>(v)
+                    }
+                };
+                result.extend(row.chunks_exact(bpp).map(pixel));
+            }
+        }
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document_png::document_raster_plane;
+    use png::{ColorType, Encoder};
+    use std::fs;
+
+    #[test]
+    fn adjacent_overlapping_and_backward_tiles_retain_exact_samples() -> Result<()> {
+        let name =
+            std::env::temp_dir().join(format!("arachne-strips-{}.png", uuid::Uuid::new_v4()));
+        for channels in [
+            ColorType::Rgba,
+            ColorType::Rgb,
+            ColorType::GrayscaleAlpha,
+            ColorType::Grayscale,
+        ] {
+            for depth in [BitDepth::Eight, BitDepth::Sixteen] {
+                let (width, height) = if depth == BitDepth::Sixteen && channels == ColorType::Rgba {
+                    (1024, 1024)
+                } else {
+                    (49, 35)
+                };
+                let mut data = Vec::new();
+                {
+                    let mut png = Encoder::new(&mut data, width, height);
+                    png.set_color(channels);
+                    png.set_depth(depth);
+                    let mut output = png.write_header()?;
+                    let stride = width as usize
+                        * channels.samples()
+                        * if depth == BitDepth::Eight { 1 } else { 2 };
+                    let mut bytes = vec![0; stride * height as usize];
+                    for (i, b) in bytes[..stride * 19].iter_mut().enumerate() {
+                        *b = (i * 67 + i / 37) as u8;
+                    }
+                    output.write_image_data(&bytes)?;
+                }
+                File::create_new(&name)?.write_all(&data)?;
+                let (_, pixels) = document_raster_plane(&name, "srgb", false, None)?;
+                for (span, budget) in [(Some(0.5), usize::MAX), (None, usize::MAX), (None, 0)] {
+                    let mut source = Source::open(&name, "srgb", false, span, budget)?.unwrap();
+                    let mut samples = vec![
+                        [0, 2, 23, 14],
+                        [22, 2, 27, 14],
+                        [1, 14, 44, 10],
+                        [7, 32, 40, 3],
+                    ];
+                    if span.is_none() {
+                        samples.reverse();
+                    }
+                    for r @ [x, y, w, _] in samples {
+                        let crop = source.crop(r)?;
+                        for (j, row) in crop.chunks_exact(w).enumerate() {
+                            let offset = (y + j) * width as usize + x;
+                            assert_eq!(row, &pixels[offset..offset + w]);
+                        }
+                    }
+                    source.finish()?;
+                }
+                fs::remove_file(&name)?;
+            }
+        }
+        Ok(())
+    }
+}

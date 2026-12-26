@@ -2,17 +2,22 @@ import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
 import net from 'node:net';
-import {readFile} from 'node:fs/promises';
+import {readFile,writeFile} from 'node:fs/promises';
 import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import sharp from 'sharp';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
-import {checkSvgExchange} from './drawing-svg-exchange.mjs';
+import {checkSvgText} from './drawing-svg-text.mjs';
+import {checkSvgExchange,checkSvgBatch,checkSvgBitmaps} from './drawing-svg-exchange.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
 await using runDirectory=await createTestRun('arachne-vector-');
 const data=runDirectory.path;
+// Exercise the exact same project budget on low- and high-memory CI hosts.
+const imageLayers=160;
+await writeFile(path.join(data,'workbench-settings.json'),
+  JSON.stringify({revision:1,settings:{version:2,preferences:{studio:{limitImageLayers:imageLayers}}}}));
 const socket=net.createServer().listen(0,'127.0.0.1');
 await once(socket,'listening');
 const {port}=socket.address();
@@ -263,6 +268,9 @@ try{
   assert.deepEqual(angle.slice(0,2).map(Math.abs),[180,90]);
   const diagonal=Math.atan2(80,54)*180/Math.PI;
   assert.ok(Math.abs(angle[2]-diagonal)<1e-7&&Math.abs(angle[3]-diagonal+180)<1e-7);
+  const resources=[];
+  const observe=request=>{if(/(?:example\.org|file:\/\/|svg-external-probe)/.test(request.url()))resources.push(request.url());};
+  page.on('request',observe);
   const unexpected=await page.evaluate(async input=>{
     const {svgPlan}=await import('./drawing-svg.mjs');
     const invalid=['<script/>',
@@ -285,7 +293,21 @@ try{
       '<clipPath id="c">'+('<rect width="5" height="7"/>').repeat(65)+'</clipPath>'+
         '<path d="M0 0 H5 V9 Z" clip-path="url(#c)"/>',
       '<use href="#cut" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="file:///private/other.svg#cut"/>',
-      '<g style="mix-blend-mode:multiply"/>','<rect width="5" height="8" opacity="var(--unknown)"/>','<style>.a{fill:red}</style>',
+      '<g style="mix-blend-mode:multiply"/>','<rect width="5" height="8" opacity="var(--unknown)"/>','<style>.a{unknown:example}</style>',
+      '<style>.a{fill:url(file:///private/other.svg#red)}</style>',
+      '<style>.a{fill:url(/svg-external-probe#gradient)}</style>',
+      '<style>.a{clip-path:url(data:image/svg+xml,test)}</style>',
+      '<style>@font-face{font-family:x;src:url(/svg-external-probe)}</style>',
+      '<style>.a{fill:u/**/rl(/svg-external-probe)}</style>',
+      '<style>rect{fill:u\\72l(/svg-external-probe)}</style>',
+      '<style media="print">rect{fill:red}</style>',
+      '<style>.a{fill:url(https://example.org/other.svg#red)}</style>',
+      '<style>@import "https://example.org/more.css";</style>',
+      '<style>@media print{.st0{fill:red}}</style>','<style onload="alert(1)">.a{fill:red}</style>',
+      '<style>.a:hover{fill:red}</style>','<style>.a{filter:blur(3px)}</style>',
+      '<style>.a{fill:var(--dynamic)}</style>','<style>.a{fill:red;animation:blink 3s}</style>',
+      '<style>.a{fill:red</style>','<style>.a{fill:red}/*</style>',
+      '<style>'+'.a{fill:red}'.repeat(2049)+'</style>',
       '<g style="transform:translateX(50%)"/>','<g style="transform:rotateX(30deg)"/>',
       '<g transform="rotate(30)" transform-origin="center"/>'];
     return invalid.filter(tag=>{
@@ -294,7 +316,23 @@ try{
     });
   },svg);
   assert.deepEqual(unexpected,[],'每个不受支持的 SVG 都应返回可理解的拒绝原因');
+  const isolated=await page.evaluate(async()=>{
+    const {svgPlan}=await import('./drawing-svg.mjs');
+    const original=getComputedStyle(document.body).display;
+    const seen=new MutationObserver(()=>{});
+    seen.observe(document.documentElement,{childList:true,subtree:true});
+    svgPlan('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">'+
+      '<style>body{display:none!important} .a{fill:green}</style><rect class="a" width="20" height="20"/></svg>','local.svg');
+    const changes=seen.takeRecords();seen.disconnect();
+    return original===getComputedStyle(document.body).display&&changes.length===0;
+  });
+  assert.ok(isolated,'样式解析不能向工作台插入 DOM');
+  page.off('request',observe);
+  assert.deepEqual(resources,[],'外链与本地文件都不得发起请求');
   await checkSvgExchange({page,api,origin,paintRoute,projectRoute});
+  await checkSvgBatch({page,api,origin,paintRoute,projectRoute,imageLayers});
+  await checkSvgText({page,api,origin,paintRoute,projectRoute});
+  await checkSvgBitmaps({page,api,origin,paintRoute,projectRoute});
   assert.deepEqual(errors,[]);
   console.log('PASS M-01 SVG import, anchor and handle edits, boolean, selection/board SVG export, reimport, transparent holes, native PNG');
 }catch(error){

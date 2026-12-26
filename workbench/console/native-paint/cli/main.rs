@@ -111,6 +111,7 @@ const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 a
   image render-ids --project ID --job JOB
   image render --project ID --job JOB --material Porcelain --color '#f98427' --link --if-revision N
   image import-layered --project ID --from design.psd --if-revision N
+  image import-layered --project ID --from design.ora --composite --if-revision N
   image export-layered --project ID --document BOARD --output design.ora
   image export-batch --project ID --comps --output boards.zip
   export glb --project ID --size 2048 --output model.glb  贴图上限 512、1024、2048、4096、8192

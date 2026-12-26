@@ -13,34 +13,23 @@ use crate::drawing_blend_mode::{
     SOFT_LIGHT, SUBTRACT,
 };
 
-// Internal specialization selected for normal-over in an sRGB document.
-// This is not a new user-facing blend operator.
-pub(crate) const NORMAL_SRGB: u8 = 20;
+// The storage and the public blend operator codes remain linear. Only an
+// explicitly tagged paint layer can request compositing in sRGB code values.
+pub(crate) const SRGB_BLEND: u8 = 0x20;
+const NORMAL_SRGB: u8 = NORMAL | SRGB_BLEND;
+const _: () = assert!(SATURATION < SRGB_BLEND);
 
 macro_rules! dispatch {
-    ($mode:expr, $kernel:ident($($argument:expr),*)) => {
+    ($mode:expr, $kernel:ident $args:tt) => {
+        dispatch!(@modes $mode, $kernel $args; NORMAL, MULTIPLY, SCREEN, OVERLAY,
+            HARD_LIGHT, SOFT_LIGHT, DARKEN, LIGHTEN, COLOR_DODGE, COLOR_BURN,
+            LINEAR_DODGE, LINEAR_BURN, DIFFERENCE, EXCLUSION, SUBTRACT, DIVIDE,
+            COLOR, LUMINOSITY, HUE, SATURATION)
+    };
+    (@modes $mode:expr, $kernel:ident $args:tt; $($op:ident),*) => {
         match $mode {
-            NORMAL => $kernel::<NORMAL>($($argument),*),
-            NORMAL_SRGB => $kernel::<NORMAL_SRGB>($($argument),*),
-            MULTIPLY => $kernel::<MULTIPLY>($($argument),*),
-            SCREEN => $kernel::<SCREEN>($($argument),*),
-            OVERLAY => $kernel::<OVERLAY>($($argument),*),
-            HARD_LIGHT => $kernel::<HARD_LIGHT>($($argument),*),
-            SOFT_LIGHT => $kernel::<SOFT_LIGHT>($($argument),*),
-            DARKEN => $kernel::<DARKEN>($($argument),*),
-            LIGHTEN => $kernel::<LIGHTEN>($($argument),*),
-            COLOR_DODGE => $kernel::<COLOR_DODGE>($($argument),*),
-            COLOR_BURN => $kernel::<COLOR_BURN>($($argument),*),
-            LINEAR_DODGE => $kernel::<LINEAR_DODGE>($($argument),*),
-            LINEAR_BURN => $kernel::<LINEAR_BURN>($($argument),*),
-            DIFFERENCE => $kernel::<DIFFERENCE>($($argument),*),
-            EXCLUSION => $kernel::<EXCLUSION>($($argument),*),
-            SUBTRACT => $kernel::<SUBTRACT>($($argument),*),
-            DIVIDE => $kernel::<DIVIDE>($($argument),*),
-            COLOR => $kernel::<COLOR>($($argument),*),
-            LUMINOSITY => $kernel::<LUMINOSITY>($($argument),*),
-            HUE => $kernel::<HUE>($($argument),*),
-            SATURATION => $kernel::<SATURATION>($($argument),*),
+            $($op => $kernel::<$op> $args,)*
+            $(m if m == ($op | SRGB_BLEND) => $kernel::<{ $op | SRGB_BLEND }> $args,)*
             _ => unreachable!(),
         }
     }
@@ -49,8 +38,8 @@ macro_rules! dispatch {
 macro_rules! channel_blend {
     ($function:ident, $ty:ty) => {
         fn $function<const MODE: u8>(back: $ty, source: $ty) -> $ty {
-            match MODE {
-                NORMAL | NORMAL_SRGB => source,
+            match MODE & !SRGB_BLEND {
+                NORMAL => source,
                 MULTIPLY => back * source,
                 SCREEN => back + source - back * source,
                 OVERLAY if back <= 0.5 => 2.0 * back * source,
@@ -125,7 +114,7 @@ fn set_saturation(rgb: [f32; 3], desired: [f32; 3]) -> [f32; 3] {
 }
 
 fn blend<const MODE: u8>(base: [f32; 3], source: [f32; 3]) -> [f32; 3] {
-    match MODE {
+    match MODE & !SRGB_BLEND {
         COLOR => set_luminance(source, luminance(base)),
         LUMINOSITY => set_luminance(base, luminance(source)),
         HUE => set_luminance(set_saturation(source, base), luminance(base)),
@@ -152,15 +141,22 @@ pub(crate) fn composite<const MODE: u8>(
     let back_alpha = back[3];
     let source_alpha = source[3] * opacity;
     let remaining = 1.0 - source_alpha;
-    if MODE == NORMAL_SRGB && back_alpha > 0. && source_alpha > 0. && source_alpha < 1. {
-        // Storage stays linear and premultiplied. Only the overlap is
-        // computed in encoded RGB. Clipped layers retain backdrop coverage.
+    if MODE & SRGB_BLEND != 0 && back_alpha > 0. && source_alpha > 0.
+        && (MODE != NORMAL_SRGB || source_alpha < 1.) {
+        // Blend the overlap in straight, encoded colors, then factor in
+        // uncovered source pixels. A clipping base keeps its own alpha.
         let alpha = if clipped { back_alpha } else { source_alpha + back_alpha * remaining };
         let weight = if clipped { source_alpha } else { source_alpha / alpha };
         let base = straight(back).map(crate::transfer::encode_srgb);
         let ink = straight(source).map(crate::transfer::encode_srgb);
+        let mixed = blend::<MODE>(base, ink);
         for channel in 0..3 {
-            let value = base[channel] + (ink[channel] - base[channel]) * weight;
+            let color = if clipped || MODE == NORMAL_SRGB {
+                mixed[channel]
+            } else {
+                ink[channel] + back_alpha * (mixed[channel] - ink[channel])
+            };
+            let value = base[channel] + (color - base[channel]) * weight;
             back[channel] = crate::transfer::decode_srgb64(f64::from(value)) as f32 * alpha;
         }
     } else if matches!(MODE, NORMAL | NORMAL_SRGB) && !clipped {
@@ -363,7 +359,7 @@ pub(crate) fn draw_channel(
     options: &TileBlend, mask: Option<&DrawingMask>, gates: Option<&mut ToneGates>,
     channel: usize, transfer: WorkingTransfer,
 ) -> f32 {
-    let blend = match options.mode {
+    let blend = match options.mode & !SRGB_BLEND {
         HUE | COLOR | SATURATION | LUMINOSITY => blend_channel::<NORMAL> as ChannelBlend32,
         mode => select_channel_blend(mode).0,
     };
@@ -690,6 +686,31 @@ mod channel_tests {
             assert!((b - expected_blue).abs() < 1e-6);
             assert!((r + b - 1.).abs() < 1e-6);
             assert_eq!(g, 0.);
+        }
+    }
+
+    #[test]
+    fn encoded_drawing_modes_agree_with_independent_psd_samples() {
+        // RGB8 reference swatches composited with psd-tools, 128/255 opacity.
+        // Keep the list explicit: the public blend-code order is not the PSD order.
+        let reference = [
+            (NORMAL, [150,131,108]), (MULTIPLY,[46,118,80]), (SCREEN,[150,190,143]),
+            (OVERLAY,[69,164,103]), (HARD_LIGHT,[150,148,103]), (SOFT_LIGHT,[77,168,108]),
+            (DARKEN,[46,131,108]), (LIGHTEN,[150,177,115]), (COLOR_BURN,[46,100,57]),
+            (COLOR_DODGE,[150,216,154]), (LINEAR_DODGE,[150,216,166]), (LINEAR_BURN,[46,92,57]),
+            (DIFFERENCE,[127,133,63]), (EXCLUSION,[127,160,120]), (SUBTRACT,[22,133,63]),
+            (DIVIDE,[46,216,185]), (COLOR,[147,127,105]), (HUE,[133,133,109]),
+            (SATURATION,[33,183,112]), (LUMINOSITY,[49,180,118]),
+        ];
+        let transfer = WorkingTransfer::new("srgb");
+        let ink = color(transfer, [255,86,103,255]);
+        for (mode, expected) in reference {
+            let mut back = color(transfer, [46,177,115,255]);
+            dispatch!(mode | SRGB_BLEND, composite(&mut back, &ink, 128./255., false));
+            let actual = transfer.encode(straight(&back)).map(|v| (v*255.).round() as u8);
+            assert!(actual.iter().zip(expected).all(|(&a,b)| a.abs_diff(b) <= 1),
+                "mode {mode}: {actual:?} vs {expected:?}");
+            assert_eq!(back[3], 1.);
         }
     }
 

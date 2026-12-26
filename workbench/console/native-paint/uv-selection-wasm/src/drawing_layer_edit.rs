@@ -143,7 +143,7 @@ fn update_layer(request: Request) -> Result<Value, &'static str> {
         .get("asset")
         .is_some_and(|asset| Some(asset) != request.previous.get("asset"))
     {
-        clear.extend(["text", "textOrigin", "renderLink"]);
+        clear.extend(["text", "textOrigin", "textBaseline", "renderLink"]);
     }
     for key in [
         "maskGradient",

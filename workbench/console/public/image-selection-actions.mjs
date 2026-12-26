@@ -1,7 +1,7 @@
 import {maxUVFeather} from './uv-selection-region.mjs';
 
 // Overlay the canvas grid cell, outside the stage's pointer capture handlers.
-export function createSelectionActions({host,enabled,selection,fill,createMask,onChange}){
+export function createSelectionActions({host,enabled,selection,fill,maskSelection,onChange}){
   const bar=document.createElement('div');
   bar.className='document-selection-actions';bar.hidden=true;
   bar.setAttribute('role','toolbar');bar.setAttribute('aria-label','选区操作栏');
@@ -23,7 +23,8 @@ export function createSelectionActions({host,enabled,selection,fill,createMask,o
   input.onchange=()=>{input.value=selection().getFeather();onChange();};
   label.append('羽化',input);bar.append(label);
   const paint=action('填充','填充前景色',fill);
-  const mask=action('创建蒙版','从选区创建图层蒙版',createMask);
+  const mask=action('创建蒙版','从选区创建图层蒙版',event=>maskSelection(!event.altKey));
+  const hide=action('蒙版隐藏','在蒙版上隐藏选区',()=>maskSelection(false));
   const close=action('×','隐藏操作栏，可在画布视图中重新开启',()=>{check.checked=false;check.onchange();});
   close.setAttribute('aria-label','关闭选区操作栏');
   host.append(bar);
@@ -35,8 +36,12 @@ export function createSelectionActions({host,enabled,selection,fill,createMask,o
     const paintingMask=state.editTarget==='mask';
     paint.disabled=paintingMask?!state.canFillMask:!state.canFillMaterial;
     paint.title=paint.disabled?'请先选择可绘制的图层':paintingMask?'以前景色灰度填充蒙版':'填充前景色';
-    mask.disabled=!state.canFillMask||state.hasMask;
-    mask.title=state.hasMask?'当前图层已有蒙版':mask.disabled?'请先选择可编辑的图层':'从选区创建图层蒙版';
+    const reason=!state.canFillMask?'请先选择可编辑的图层':
+      state.hasMask&&!state.maskEnabled?'蒙版已停用，Shift 点击蒙版缩略图可启用':'';
+    mask.disabled=hide.disabled=!!reason;
+    mask.textContent=state.hasMask?'蒙版显示':'创建蒙版';
+    mask.title=reason||(state.hasMask?'用白色在现有蒙版上显示选区':'创建显示选区的图层蒙版');
+    hide.title=reason||(state.hasMask?'用黑色在现有蒙版上隐藏选区':'创建隐藏选区的图层蒙版');
     const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
     const w=bar.offsetWidth,h=bar.offsetHeight;
     const bottom=Math.max(...ys)+10,top=Math.min(...ys)-10-h;

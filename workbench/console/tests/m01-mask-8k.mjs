@@ -1,0 +1,99 @@
+// Optional native integration. Run with node tests/m01-mask-8k.mjs.
+// Use ARACHNE_KEEP_TEST_DATA=1 to retain export requests and 16-bit PNGs.
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import fs from 'node:fs/promises';
+import sharp from 'sharp';
+import {createTestRun} from './test-run-directory.mjs';
+
+await using tmp=await createTestRun('m01-mask-8k-');
+process.env.ARACHNE_DATA_DIR=tmp.path;
+process.env.ARACHNE_ALLOW_EXTERNAL_DATA='1';
+const {read,travel}=await import('../store.mjs');
+const {restorePaint,runPaintCommands,bakeImageLayers,imageExportInput}=await import('../paint.mjs');
+const {livePaint,stopLivePaint}=await import('../paint-live.mjs');
+const {stop}=await import('../jobs.mjs');
+const archive=path.resolve(import.meta.dirname,'../../../examples/m01/M-01.arcd');
+const {id}=await restorePaint(archive,tmp.path);
+const base=read(id),documentId='ink8k',width=8192,height=2048;
+const marks=base.paint.layers.find(layer=>layer.name.includes('丝印与腿号')).mask;
+assert.equal(base.paint.assets[marks].width,4096);
+const op=(action,fields)=>({op:'image',action,documentId,...fields});
+const board=doc=>doc.paint.imageDocuments[documentId];
+async function exportImage(doc,name){
+  const file=path.join(tmp.path,name+'.png');
+  const input=await imageExportInput(doc,{documentId,revision:doc.revision,pngDepth:16});
+  await fs.writeFile(path.join(tmp.path,name+'.json'),JSON.stringify(input));
+  await livePaint(input,{outputFile:file});
+  const info=await sharp(file).metadata();
+  assert.deepEqual([info.width,info.height,info.channels,info.depth],[width,height,4,'ushort']);
+  return file;
+}
+async function decode(file){
+  const pixels=await sharp(file).toColourspace('rgb16').raw({depth:'ushort'}).toBuffer();
+  return new Uint16Array(pixels.buffer,pixels.byteOffset,pixels.length/2);
+}
+async function compare(first,second){
+  const a=await decode(first),b=await decode(second);
+  // The engine composites in linear light. Zero-alpha RGB is undefined,
+  // so compare premultiplied linear channels and alpha independently.
+  const linear=Float64Array.from({length:65536},(_,i)=>{
+    const c=i/65535;
+    return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;
+  });
+  let maxAlpha=0,maxLinear=0,differences=0,partial=0,nonByte=0,edge=0,edgeWorst=0;
+  for(let p=0;p<a.length;p+=4){
+    const alpha=a[p+3],other=b[p+3];
+    const alphaError=Math.abs(alpha-other);
+    if(alpha&&alpha<65535)partial++;
+    if(alpha%257)nonByte++;
+    maxAlpha=Math.max(maxAlpha,alphaError);
+    let colorError=0;
+    for(let c=0;c<3;c++){
+      colorError=Math.max(colorError,Math.abs(linear[a[p+c]]*alpha-linear[b[p+c]]*other));
+    }
+    if(alphaError||colorError)differences++;
+    maxLinear=Math.max(maxLinear,colorError);
+    const x=p/4%width,y=Math.floor(p/4/width);
+    if(x%512<2||x%512>=510||y%512<2||y%512>=510){
+      if(alpha&&alpha<65535)edge++;
+      edgeWorst=Math.max(edgeWorst,alphaError,colorError);
+    }
+  }
+  console.log({partial,nonByte,edge,differences,maxAlpha,maxLinear,edgeWorst});
+  assert.ok(partial>4096&&nonByte>4096&&edge>64);
+  // A 16-bit mask bake quantizes once before reapplying both the layer
+  // shadow and the clipped highlight, then the final PNG quantizes again.
+  assert.ok(maxAlpha<=1&&maxLinear<=4);
+}
+try{
+  const doc=await runPaintCommands(base,{revision:base.revision,operations:[
+    op('create',{patch:{name:'M-01 8K',width,height,bitDepth:16}}),
+    op('addLayer',{kind:'pixel',layerId:'ink',patch:{name:'M-01 丝印',maskEnabled:true,maskBase:0,
+      maskRaster:{asset:marks,rect:[-.38,.447,.62,1.447]},maskFeather:1.75,
+      styles:{shadow:{enabled:true,color:'#080b17',opacity:66,x:18,y:13,blur:5}}}}),
+    op('stroke',{layerId:'ink',target:'pixels',stroke:{uv:true,rect:[0,0,1,1],opacity:.89325,color:'#fd692b',erase:false}}),
+    // Transparent rule crossing both axes and a tile boundary.
+    op('stroke',{layerId:'ink',target:'mask',stroke:{uv:true,rect:[.5-1/width,.41,.5+1/width,.59],opacity:.66,value:.657}}),
+    op('addLayer',{kind:'pixel',layerId:'trim',patch:{name:'剪贴高光',opacity:.63,clipped:true,blend:'screen'}}),
+    op('stroke',{layerId:'trim',target:'pixels',stroke:{uv:true,rect:[.33,.50,.67,.59],opacity:.87,color:'#4777dd',erase:false}})
+  ]});
+  const params={revision:doc.revision,documentId,layerIds:['ink']};
+  await assert.rejects(bakeImageLayers(doc,{...params,action:'applyMask'}),/高分辨率/);
+  assert.equal(read(id).revision,doc.revision);
+  const before=await exportImage(doc,'before');
+  console.log('8K reference saved');
+  const next=await bakeImageLayers(doc,{...params,action:'applyMaskCopy',newLayerId:'result'});
+  const [hidden,result,trim]=board(next).layers;
+  assert.deepEqual(hidden,{...board(doc).layers[0],visible:false});
+  assert.deepEqual(trim,board(doc).layers[1]);
+  assert.deepEqual(result.styles,hidden.styles);
+  assert.equal(result.kind,'image');assert.equal(result.maskEnabled,false);
+  assert.equal(next.paint.assets[result.asset].width,width);
+  console.log('8K mask applied');
+  const after=await exportImage(next,'after');
+  await compare(before,after);
+  const undone=travel(id,next.revision,'undo',1);
+  assert.deepEqual(board(undone),board(doc));
+  console.log('PASS M-01 8192x2048 mask, feather, clipped highlight, live shadow, hidden source, undo');
+}finally{stopLivePaint();await stop();}

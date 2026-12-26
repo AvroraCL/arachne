@@ -88,6 +88,7 @@ fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
     let png = document_png::encode(info, false, |y| &pixels.data[y * 28..(y + 1) * 28])?;
     fs::write(dir.join("merged.png"), png)?;
     let leaf = |name: &str, clipped: bool| Layer {
+        srgb_blend: clipped,
         mask: None,
         name: name.into(),
         x: -2,
@@ -103,6 +104,7 @@ fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
         width: 7,
         height: 4,
         layers: vec![Layer {
+            srgb_blend: false,
             mask: None,
             name: "标识 A".into(),
             visible: true,
@@ -119,13 +121,17 @@ fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
     write(&stack, dir, &out)?;
     let bytes = fs::read(&out)?;
     assert_eq!(
-        resources::profile(&bytes)?,
+        resources::metadata(&bytes)?.profile.as_deref(),
         Some(icc::profile_bytes("srgb")?)
     );
     let mut warnings = vec![];
     let result = read(&out, dir, &mut warnings)?;
     assert!(warnings.is_empty());
     let group = &result.layers[0];
+    assert!(!group.srgb_blend);
+    let children = group.children.as_ref().unwrap();
+    assert!(!children[0].srgb_blend);
+    assert!(children[1].srgb_blend);
     assert_eq!(
         (group.name.as_str(), group.blend.as_str()),
         ("标识 A", "passThrough")
@@ -142,6 +148,117 @@ fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
     let sample = bitmap(&dir.join(layers[0].file.as_ref().unwrap()), false)?.2;
     assert_eq!((sample.width, sample.height), (1, 1));
     assert_eq!(sample.data, [31, 201, 180, 78]);
+    Ok(())
+}
+
+#[test]
+fn composite_is_an_explicit_choice_for_unsupported_layers() -> Result<()> {
+    let temp = Scratch::new();
+    let path = temp.0.join("incoming");
+    let psd = Psd {
+        width: 5.,
+        height: 3.,
+        image_data: Some(rgba(5, 3, [64, 135, 204, 153])),
+        children: Some(vec![Source {
+            blend_mode: Some(BlendMode::Dissolve),
+            image_data: Some(rgba(5, 3, [0; 4])),
+            ..Default::default()
+        }]),
+        ..Default::default()
+    };
+    let bytes = ag_psd::write_psd(
+        &psd,
+        &WriteOptions {
+            no_background: Some(true),
+            ..Default::default()
+        },
+    );
+    fs::write(&path, &bytes)?;
+    let reason = crate::layered::import(&temp.0, "psd", "srgb", false)?.unwrap();
+    assert!(reason.contains("Dissolve"));
+    assert!(!temp.0.join("result.json").exists());
+    assert!(!temp.0.join("prepared").exists());
+    let stack = open(&path, &temp.0, &mut vec![], true)?;
+    assert_eq!(stack.layers.len(), 1);
+    let mut bitmap =
+        document_png::open_raster(&temp.0.join(stack.layers[0].file.as_ref().unwrap()))?;
+    for px in document_png::read_png_rgba(&mut bitmap, false)? {
+        assert_eq!(px[3], 153);
+        for (c, want) in px.iter().zip([64, 135, 204]) {
+            assert!(c.abs_diff(want) <= 2, "{px:?}");
+        }
+    }
+    let (prefix, resources, tail) = resources::sections(&bytes)?;
+    let mut disabled = prefix.to_vec();
+    disabled.extend_from_slice(&((resources.len() + 18) as u32).to_be_bytes());
+    disabled.extend_from_slice(resources);
+    disabled.extend_from_slice(b"8BIM\x04\x21\0\0\0\0\0\x05\0\0\0\x01\0\0");
+    disabled.extend_from_slice(tail);
+    fs::write(&path, disabled)?;
+    assert!(crate::layered::import(&temp.0, "psd", "srgb", false)
+        .unwrap_err()
+        .to_string()
+        .contains("没有内嵌"));
+    assert!(open(&path, &temp.0, &mut vec![], true)
+        .unwrap_err()
+        .to_string()
+        .contains("未保存"));
+    Ok(())
+}
+
+#[test]
+fn composite_distinguishes_saved_selection_from_transparency_and_checks_zip() -> Result<()> {
+    use flate2::{write::ZlibEncoder, Compression};
+    let compress = |input: &[u8]| -> Result<Vec<u8>> {
+        let mut out = ZlibEncoder::new(Vec::new(), Compression::fast());
+        out.write_all(input)?;
+        Ok(out.finish()?)
+    };
+    let psd = Psd {
+        width: 3.,
+        height: 2.,
+        image_data: Some(rgba(3, 2, [1, 2, 3, 255])),
+        ..Default::default()
+    };
+    let file = ag_psd::write_psd(&psd, &WriteOptions::default());
+    let (_, _, mut tail) = resources::sections(&file)?;
+    resources::section(&mut tail)?;
+    let mut prefix = file[..file.len() - tail.len()].to_vec();
+    prefix[13] = 4;
+    for compression in [0u16, 2, 3] {
+        for split in [true, false] {
+            let mut data = prefix.clone();
+            data.extend_from_slice(&compression.to_be_bytes());
+            let mut all = Vec::new();
+            for value in [32u8, 220, 64, 7] {
+                let row = if compression == 3 {
+                    [value, 5, 247]
+                } else {
+                    [value, value + 5, value - 4]
+                };
+                let plane = row.repeat(2);
+                if compression == 0 {
+                    data.extend_from_slice(&plane);
+                } else if split {
+                    data.extend_from_slice(&compress(&plane)?);
+                } else {
+                    all.extend_from_slice(&plane);
+                }
+            }
+            if !all.is_empty() {
+                data.extend_from_slice(&compress(&all)?);
+            }
+            let read = |document: &[u8]| {
+                composite::Preview::locate(document, &Default::default())?.decode(3, 2)
+            };
+            let pixels = read(&data)?;
+            assert_eq!(
+                pixels.data,
+                [32, 220, 64, 255, 37, 225, 69, 255, 28, 216, 60, 255].repeat(2)
+            );
+            assert!(read(&data[..data.len() - 1]).is_err());
+        }
+    }
     Ok(())
 }
 
@@ -184,8 +301,8 @@ fn validates_unknown_resource_padding_without_touching_image_bytes() -> Result<(
     let mut broken = bytes.clone();
     broken[45] = 127; // data length no longer fits inside the resource section
     assert!(resources::prepare(&mut broken).is_err());
-    let (clean, icc) = resources::prepare(&mut bytes)?;
-    assert!(icc.is_none());
+    let (clean, metadata) = resources::prepare(&mut bytes)?;
+    assert!(metadata.profile.is_none());
     assert_eq!(&clean[30..], b"\0\0\0\0layers");
     Ok(())
 }

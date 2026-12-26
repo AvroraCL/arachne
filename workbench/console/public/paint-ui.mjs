@@ -378,6 +378,11 @@ async function api(url,data,signal){
         method:'POST',headers:{'Content-Type':layered?'application/octet-stream':'image/png'},body,signal
       });
       if(layered&&response.status===204)throw Object.assign(Error('工程已变化，请重新打开分层文件'),{status:409});
+      if(layered&&response.status===422){
+        const choice=await response.json();
+        if(!options.composite&&typeof choice.compositeOption==='string'&&choice.compositeOption)return choice;
+        throw Error(choice.error||'无法打开分层文件');
+      }
     }else{
       response=await fetch(keep?url+'?receipt='+receipt:url,data===undefined?{signal}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal,
         ...(data?.strokeRequestId?{signal:AbortSignal.timeout(15000)}:{})});
@@ -403,7 +408,11 @@ async function api(url,data,signal){
         areaSystem?.retainMaterialForRenderEdit(id,data.revision,result.revision);
     }
     return result;
-  }catch(error){if(id&&!signal?.aborted)projectSaveErrors.set(id,error.message);throw error;}
+  }catch(error){
+    // Rejecting an external layered file does not invalidate a saved project.
+    if(id&&!signal?.aborted&&!url.endsWith('/paint/image-layered'))projectSaveErrors.set(id,error.message);
+    throw error;
+  }
   finally{if(id){projectWrites.set(id,projectWrites.get(id)-1);syncSlowWriteIndicator();renderProjectState();}}
 }
 async function responseJson(response){

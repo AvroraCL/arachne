@@ -1,16 +1,15 @@
 // Geometry and boolean operations run in the same Rust kernel used by the pen.
 // Keep source layers intact so a failed operation or undo never loses a curve.
-import {planDrawingVector} from './uv-selection-geometry.mjs';
+import {drawingLayerLimit,planDrawingVector} from './uv-selection-geometry.mjs';
 import {pathPatch,readPath,editAnchor} from './chromove-vector.mjs';
 import {imageLayerInsertion} from './image-layer-tree.mjs';
-import {imageLayerLimit} from './image-layer-batch.mjs';
 import {mapImageMaskPoints} from './image-warp.mjs';
 import {layerLockOwner,layerIsVisible} from './paint-layer-tree.mjs';
 
 export const booleanActions=[['union','并集'],['difference','下层减上层'],['intersect','交集'],['xor','排除重叠']];
 export function addVectors(documentId,layers,selectedId,patches){
   if(!patches.length)throw Error('没有可见的矢量轮廓');
-  if(layers.length+patches.length>imageLayerLimit)throw Error('矢量图层超过当前工程上限，请先拆分文件');
+  if(layers.length+patches.length>drawingLayerLimit())throw Error('矢量图层超过当前工程上限，请先拆分文件');
   const insertion=imageLayerInsertion(layers,selectedId);
   const ids=patches.map(()=>crypto.randomUUID());
   return patches.map(({kind='shape',parentIndex,...patch},i)=>{

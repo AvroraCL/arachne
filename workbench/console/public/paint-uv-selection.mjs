@@ -69,13 +69,21 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
   async function sample(spec,state=context(),before=selectedRegion(state),onResult){
     stopRequest();
     const task={state,controller:new AbortController(),clip:null};
+    if(['alpha','visibleAlpha','mask'].includes(spec.source))task.layers=[];
     let finish;
     task.done=new Promise(resolve=>{finish=resolve;});
     request=task;render();
     try{
-      const value=await requestSelection({...spec,previous:payload(before)},state,task.controller.signal);
-      const current=context();
-      if(request!==task||!sameEditOwner(state,current)||state.revision!==current.revision||!current.active)return false;
+      // A rapid series of thumbnail clicks is a single pending selection.
+      // Each Rust request consumes the preceding coverage, never a stale clip.
+      let value=before,current;
+      do{
+        value=await requestSelection({...spec,previous:payload(value)},state,task.controller.signal);
+        current=context();
+        if(request!==task||!sameEditOwner(state,current)||state.revision!==current.revision||!current.active)return false;
+        if(!task.layers?.length)break;
+        spec=task.layers.shift();
+      }while(true);
       if(!value&&onResult)throw Error('变换后的选区超出画布');
       if(spec.operation==='localEdge'){
         refinementHistory.record(current,before);
@@ -652,8 +660,14 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
       if(selected.coverage)return sample({source:'refine',operation:'reshape',transform},state,selected);
       assign(transformUVSelection(selected,transform),state);render();
     },
-    sampleLayer:(layerId,source,operation)=>{const state=context();return !draft&&!busySelection()&&state.active&&state.interactive&&
-      sample({layerId,source,operation},state);},
+    sampleLayer(layerId,source,operation){
+      const state=context(),spec={layerId,source,operation};
+      if(draft||gesture||trace||!state.active||!state.interactive)return false;
+      if(!request)return sample(spec,state);
+      if(!request.layers||!sameEditOwner(request.state,state)||request.state.revision!==state.revision)return false;
+      request.layers.push(spec);
+      return request.done.then(Boolean);
+    },
     paintMask:strokes=>{
       const state=context();
       return !draft&&!busySelection()&&state.active&&state.interactive&&

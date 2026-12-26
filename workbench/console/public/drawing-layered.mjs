@@ -1,4 +1,4 @@
-// Layered files open as boards, never as a flattened clipboard bitmap.
+// Keep layer structure by default. Reading the merged image needs consent.
 export const layeredFileTypes='.psd,.ora,image/vnd.adobe.photoshop,image/openraster';
 export function layeredFormat(file){
   const ext=/\.(ora|psd)$/i.exec(file?.name??'')?.[1];
@@ -20,7 +20,7 @@ export function layeredChoices(run){
   }));
 }
 
-function messageDialog(title,lines,actions,signal){
+function messageDialog(title,lines,actions,signal,{focusCancel=false}={}){
   if(signal.aborted)return Promise.resolve('');
   const dialog=document.createElement('dialog');
   dialog.className='image-size-dialog image-profile-dialog';dialog.setAttribute('aria-label',title);
@@ -42,8 +42,16 @@ function messageDialog(title,lines,actions,signal){
     const close=()=>dialog.close('');
     dialog.onclose=()=>{signal.removeEventListener('abort',close);dialog.remove();resolve(dialog.returnValue);};
     document.body.append(dialog);dialog.showModal();
-    signal.addEventListener('abort',close,{once:true});footer.lastElementChild.focus();
+    signal.addEventListener('abort',close,{once:true});
+    (focusCancel?footer.firstElementChild:footer.lastElementChild).focus();
   });
+}
+
+export function chooseEmbeddedComposite(file,reason,signal){
+  return messageDialog('打开合成副本',[
+    reason,
+    '可从「'+file.name+'」读取保存时的合成画面。新画板只有一层，不能单独编辑原有图层和效果。原文件保留。'
+  ],[['','取消'],['composite','打开合成副本']],signal,{focusCancel:true});
 }
 
 export function chooseLayeredCopy(image,format,signal){
