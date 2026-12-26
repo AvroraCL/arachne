@@ -24,7 +24,12 @@ function bounds(boards){
 // including negative coordinates and positions between the automatic slots.
 function arrange(boards,viewport){
   const dx=maxWidth+gap,dy=maxHeight+caption+gap;
-  const columns=Math.max(1,Math.min(boards.size,Math.round(Math.sqrt(boards.size*viewport[0]*dy/(viewport[1]*dx)))));
+  let columns=1,best=0;
+  for(let count=1;count<=boards.size;count++){
+    const rows=Math.ceil(boards.size/count);
+    const fit=fitCanvasScale(count*dx-gap,rows*dy-gap,...viewport,60);
+    if(fit>best){columns=count;best=fit;}
+  }
   const placed=[...boards.values()].filter(b=>b.position);
   let slot=0;
   for(const board of boards.values()){

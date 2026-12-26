@@ -1,3 +1,4 @@
+import {boardSpace} from './drawing-board-space.mjs';
 import {imageCompositionSpace} from './image-color-spaces.mjs';
 import {imageDisplaySpace,preferredDisplaySpace,writeDisplayRGB} from './image-display-rgb.mjs';
 import {imageViewGeometry,previewDimensions} from './image-document-size.mjs';
@@ -16,12 +17,15 @@ function button(label,action,icon){
   return node;
 }
 
-// Use the saved composite, never the possibly isolated or zoomed editor canvas.
-async function preview({id,revision},documentId,image,signal){
+// Crop windows and output sizes are independent of the 4096 editing grid.
+// Use a larger saved composite for free boards, never a full canvas for a
+// thumbnail. A zoom or pan only changes the placement of the same preview.
+function previewSize(image,free){
+  const geometry=imageViewGeometry(image),target=free?384:160;
+  return [256,512].find(size=>Math.max(...previewDimensions(geometry,size))>=target)??1024;
+}
+async function preview({id,revision},documentId,image,resolution,signal){
   const geometry=imageViewGeometry(image);
-  // Resolution is relative to the shared 4096-pixel grid. Cropped documents
-  // need a larger request to fill the same card without magnifying pixels.
-  const resolution=[256,512].find(size=>Math.max(...previewDimensions(geometry,size))>=160)??1024;
   const response=await fetch('/api/projects/'+id+'/paint/image-live',{
     method:'POST',headers:{'Content-Type':'application/json'},signal,
     body:JSON.stringify({revision,documentId,resolution,documentView:!!geometry})
@@ -42,32 +46,38 @@ async function preview({id,revision},documentId,image,signal){
 }
 
 function observePreviews(grid,doc,signal){
-  const queue=new Set();
-  let pending=0;
-  function next(){
-    if(signal.aborted||pending>=2||!queue.size)return;
-    const box=queue.values().next().value,id=box.dataset.documentId;
-    pending++;queue.delete(box);observer.unobserve(box);
-    preview(doc,id,doc.paint.imageDocuments[id],signal).then(canvas=>{
-      if(!signal.aborted)box.replaceChildren(canvas);
-    }).catch(()=>{
-      if(!signal.aborted)box.textContent='预览暂不可用';
-    }).finally(()=>{pending--;next();});
-    next();
+  const visible=new Set(),loading=new Set(),requested=new Map();
+  function refresh(){
+    if(signal.aborted)return;
+    const free=grid.closest('.board-free')!==null;
+    for(const box of visible){
+      if(loading.size>=2)break;
+      if(loading.has(box))continue;
+      const id=box.dataset.documentId,image=doc.paint.imageDocuments[id];
+      const size=previewSize(image,free);
+      if(requested.get(box)>=size)continue;
+      requested.set(box,size);loading.add(box);
+      preview(doc,id,image,size,signal).then(canvas=>{
+        if(!signal.aborted)box.replaceChildren(canvas);
+      }).catch(()=>{
+        if(!signal.aborted&&!box.childElementCount)box.textContent='预览暂不可用';
+      }).finally(()=>{loading.delete(box);refresh();});
+    }
   }
   const observer=new IntersectionObserver(entries=>{
     for(const {target,isIntersecting} of entries){
-      if(isIntersecting)queue.add(target);else queue.delete(target);
+      if(isIntersecting)visible.add(target);else visible.delete(target);
     }
-    next();
+    refresh();
   },{root:grid});
   for(const box of grid.querySelectorAll('[data-document-id]'))observer.observe(box);
-  signal.addEventListener('abort',()=>{observer.disconnect();queue.clear();},{once:true});
+  signal.addEventListener('abort',()=>{observer.disconnect();visible.clear();},{once:true});
+  return refresh;
 }
 
 // The overview is local to the editor. Browsing, switching and reopening a
 // closed tab do not issue project commands or reorder saved documents.
-export function showBoardOverview({project,signal,limit,canSwitch,open,create,edit,batchExport}){
+export function showBoardOverview({project,signal,limit,canSwitch,open,create,edit,batchExport,layouts=new Map(),onChange=()=>{}}){
   if(!canSwitch()||signal.aborted)return;
   const doc=project.document,entries=Object.entries(doc.paint.imageDocuments??{});
   const active=project.imageContext?.documentId,full=entries.length>=limit;
@@ -153,6 +163,13 @@ export function showBoardOverview({project,signal,limit,canSwitch,open,create,ed
   },{once:true});
   signal.addEventListener('abort',close,{once:true});
   document.body.append(dialog);dialog.showModal();
-  (grid.querySelector('[aria-current=true]')??grid.querySelector('button')??add).focus();
-  observePreviews(grid,doc,life.signal);
+  const refresh=observePreviews(grid,doc,life.signal);
+  if(entries.length)boardSpace({dialog,heading,grid,footer,entries,active,signal:life.signal,choose,refresh,
+    element,button,saved:layouts.get(doc.id),save(snapshot){
+      layouts.delete(doc.id);layouts.set(doc.id,snapshot);
+      if(layouts.size>32)layouts.delete(layouts.keys().next().value);
+      onChange();
+    }
+  });
+  else add.focus();
 }
