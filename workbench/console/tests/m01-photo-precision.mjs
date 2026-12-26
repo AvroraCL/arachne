@@ -24,20 +24,20 @@ function chunk(tag,bytes){
   buffer.writeUInt32BE(crc32(buffer.subarray(4,-4)),8+bytes.length);
   return buffer;
 }
-function gradient(){
+function gradient(gray=false){
   const header=Buffer.alloc(13);
   header.writeUInt32BE(width);header.writeUInt32BE(height,4);
-  header[8]=16;header[9]=6;
-  const scan=Buffer.alloc((1+width*8)*height);
+  header[8]=16;header[9]=gray?4:6;
+  const stride=gray?4:8;
+  const scan=Buffer.alloc((1+width*stride)*height);
   for(let y=0;y<height;y++)for(let x=0;x<width;x++){
-    const start=y*(1+width*8)+1+x*8;
-    const values=[0x8000+x,0x7123+x,0x6234+x,0x8901+x];
+    const start=y*(1+width*stride)+1+x*stride;
+    const values=gray?[0x8000+x,0x8901+x]:[0x8000+x,0x7123+x,0x6234+x,0x8901+x];
     values.forEach((v,i)=>scan.writeUInt16BE(v,start+2*i));
   }
   return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),
     chunk('IDAT',deflateSync(scan)),chunk('IEND',Buffer.alloc(0))]);
 }
-const source=gradient(),file={name:'gradient.png',inputFormat:'png',data:source.toString('base64')};
 async function samples(input){
   const png=sharp(input,{ignoreIcc:true});
   assert.equal((await png.metadata()).depth,'ushort');
@@ -56,7 +56,8 @@ async function checkExport(doc,documentId){
   assert.equal(bytes[24],16);
   return samples(bytes);
 }
-try{
+async function roundTrip(gray){
+  const source=gradient(gray),file={name:gray?'gray.png':'gradient.png',inputFormat:'png',data:source.toString('base64')};
   const doc=await createPaint({sourceProjectId:original.id,name:'M-01 P3',workingColorSpace:'display-p3'});
   const opened=await openDocumentPhoto(doc,{...file,revision:doc.revision,openWorkingSpace:'display-p3'});
   const {documentId}=opened;
@@ -69,7 +70,8 @@ try{
   const hidden=read(doc.id);
   const placed=await importPaint(hidden,{name:file.name,data:file.data,revision:hidden.revision,
     imageLayer:{documentId,layerId:'placed',x:0.5,y:0.5,scale:width/4096}});
-  assert.deepEqual(await checkAsset(placed.document,placed.asset),await samples(source));
+  const stored=await fs.readFile(path.join(projectDir(doc.id),'assets',placed.asset.file));
+  assert.deepEqual(stored,source);
   const converted=await checkAsset(placed.document,opened.asset);
   assert.ok(converted[0]!==0x8000,'ICC transformation was skipped');
   const before=await checkExport(placed.document,documentId);
@@ -91,8 +93,12 @@ try{
   const reopened=read(restored.id);
   assert.deepEqual(reopened.paint.imageDocuments[documentId],placed.document.paint.imageDocuments[documentId]);
   assert.deepEqual(await checkAsset(reopened,opened.asset),converted);
-  assert.deepEqual(await checkAsset(reopened,placed.asset),await samples(source));
+  assert.deepEqual(await fs.readFile(path.join(projectDir(reopened.id),'assets',placed.asset.file)),source);
   assert.deepEqual(await checkExport(reopened,documentId),before);
   console.log('PASS M-01 16-bit PNG to Display P3, placed layer, archive, reopen and export',
-    {distinctRed:reds});
+    {gray,distinctRed:reds});
+}
+try{
+  await roundTrip(false);
+  await roundTrip(true);
 }finally{await stop();}

@@ -2,10 +2,14 @@
 //! Keep packed source rows until the compositor actually needs their floats.
 //! PNG cannot seek backwards, so non-monotone transforms use an anonymous
 //! seekable file. No cache survives this export.
-use super::{open_raster, raster_color, rgba8, BitDepth, DecodeRgba, RasterReader, LINEAR_BYTES};
+mod color;
+use super::{
+    open_png_with_alpha, raster_color, rgba8, BitDepth, DecodeRgba, RasterReader, LINEAR_BYTES,
+};
 use crate::color_pixels::working_decode_table;
 use crate::drawing_scratch::{temporary_file, Pixel};
 use crate::transfer::WorkingTransfer;
+use color::Color;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -35,6 +39,7 @@ pub(super) fn wide_pixel(p: &[u8], decode: &WorkingTransfer) -> Pixel {
 
 struct Band {
     png: RasterReader,
+    convert: Color,
     top: usize,
     data: Vec<u8>,
 }
@@ -57,7 +62,7 @@ impl Band {
         for line in next..end {
             let row = self.png.next_row()?.ok_or("PNG 行不完整")?;
             if line >= y {
-                self.data.extend_from_slice(row.data());
+                self.data.extend_from_slice(self.convert.apply(row.data()));
             }
         }
         Ok(())
@@ -96,18 +101,18 @@ impl Source {
         span: Option<f64>,
         budget: usize,
     ) -> Result<Option<Self>> {
-        let mut png = open_raster(path)?;
+        let mut png = open_png_with_alpha(std::io::BufReader::new(File::open(path)?), true)?;
         let info = png.info();
         let size = crate::glb_image::checked_size(info.width, info.height)?;
         let color = raster_color(info, space, authored)?;
-        let (format, bits) = png.output_color_type();
+        let (_, bits) = png.output_color_type();
         let wide = bits == BitDepth::Sixteen;
-        // Preserve Adam7, ICC and legacy transparency handling in decode_plane.
-        if info.interlaced || color.conversion.is_some() || wide && info.trns.is_some() {
+        // Adam7 interleaves rows across several passes.
+        if info.interlaced {
             return Ok(None);
         }
         let transfer = color.transfer;
-        let channels = format.samples();
+        let (mut convert, channels) = Color::prepare(&png, &color, space, authored)?;
         let stride = size[0] * channels * if wide { 2 } else { 1 };
         // The placement scale is relative to the longest source side.
         // Allow both bilinear taps and clamping at a fractional endpoint.
@@ -116,6 +121,7 @@ impl Source {
         let storage = if max_rows.is_some_and(|n| n.min(size[1]) * stride <= budget) {
             Storage::Forward(Box::new(Band {
                 png,
+                convert,
                 top: 0,
                 data: Vec::new(),
             }))
@@ -125,7 +131,8 @@ impl Source {
                 let mut packed = Vec::new();
                 packed.try_reserve_exact(bytes)?;
                 for _ in 0..size[1] {
-                    packed.extend_from_slice(png.next_row()?.ok_or("PNG 行不完整")?.data());
+                    let row = png.next_row()?.ok_or("PNG 行不完整")?;
+                    packed.extend_from_slice(convert.apply(row.data()));
                 }
                 Storage::Packed(packed)
             } else {
@@ -137,10 +144,11 @@ impl Source {
                 let mut offset = 0;
                 for _ in 0..size[1] {
                     let row = png.next_row()?.ok_or("PNG 行不完整")?;
-                    if channels % 2 == 0 && row.data() == zero {
+                    let bytes = convert.apply(row.data());
+                    if channels % 2 == 0 && bytes == zero {
                         offsets.push(None);
                     } else {
-                        file.write_all(row.data())?;
+                        file.write_all(bytes)?;
                         offsets.push(Some(offset));
                         offset += stride as u64;
                     }
@@ -322,29 +330,58 @@ mod tests {
                     output.write_image_data(&bytes)?;
                 }
                 File::create_new(&name)?.write_all(&data)?;
-                let (_, pixels) = document_raster_plane(&name, "srgb", false, None)?;
-                for (span, budget) in [(Some(0.5), usize::MAX), (None, usize::MAX), (None, 0)] {
-                    let mut source = Source::open(&name, "srgb", false, span, budget)?.unwrap();
-                    let mut samples = vec![
-                        [0, 2, 23, 14],
-                        [22, 2, 27, 14],
-                        [1, 14, 44, 10],
-                        [7, 32, 40, 3],
-                    ];
-                    if span.is_none() {
-                        samples.reverse();
-                    }
-                    for r @ [x, y, w, _] in samples {
-                        let crop = source.crop(r)?;
-                        for (j, row) in crop.chunks_exact(w).enumerate() {
-                            let offset = (y + j) * width as usize + x;
-                            assert_eq!(row, &pixels[offset..offset + w]);
+                for space in ["srgb", "display-p3", "gray-g22"] {
+                    let (_, pixels) = document_raster_plane(&name, space, false, None)?;
+                    for (span, budget) in [(Some(0.5), usize::MAX), (None, usize::MAX), (None, 0)] {
+                        let mut source = Source::open(&name, space, false, span, budget)?.unwrap();
+                        let mut samples = vec![
+                            [0, 2, 23, 14],
+                            [22, 2, 27, 14],
+                            [1, 14, 44, 10],
+                            [7, 32, 40, 3],
+                        ];
+                        if span.is_none() {
+                            samples.reverse();
                         }
+                        for r @ [x, y, w, _] in samples {
+                            let crop = source.crop(r)?;
+                            for (j, row) in crop.chunks_exact(w).enumerate() {
+                                let offset = (y + j) * width as usize + x;
+                                assert_eq!(row, &pixels[offset..offset + w]);
+                            }
+                        }
+                        source.finish()?;
                     }
-                    source.finish()?;
                 }
                 fs::remove_file(&name)?;
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn keyed_transparency_precedes_wide_profile_conversion() -> Result<()> {
+        let name = std::env::temp_dir().join(format!("arachne-key-{}.png", uuid::Uuid::new_v4()));
+        for kind in [ColorType::Rgb, ColorType::Grayscale] {
+            let mut png = Encoder::new(File::create_new(&name)?, 3, 1);
+            png.set_color(kind);
+            png.set_depth(BitDepth::Sixteen);
+            let key = [0x44, 0x23, 0x13, 0xf5, 0x73, 0xb4][..kind.samples() * 2].to_vec();
+            png.set_trns(key.clone());
+            let mut samples = key.repeat(3);
+            samples[1] -= 1;
+            samples[4 * kind.samples() + 1] += 1;
+            png.write_header()?.write_image_data(&samples)?;
+            let (_, pixels) = document_raster_plane(&name, "display-p3", false, None)?;
+            assert_eq!(
+                pixels.iter().map(|p| p[3]).collect::<Vec<_>>(),
+                [1., 0., 1.]
+            );
+            let mut reader = Source::open(&name, "display-p3", false, Some(1.), 1024)?.unwrap();
+            assert_eq!(reader.crop([0, 0, 3, 1])?, pixels);
+            reader.finish()?;
+            drop(reader);
+            fs::remove_file(&name)?;
         }
         Ok(())
     }

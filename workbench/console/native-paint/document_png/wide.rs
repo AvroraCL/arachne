@@ -6,18 +6,13 @@ use crate::drawing_scratch::Pixel;
 use crate::icc_pixels::png16_transform;
 use crate::transfer::WorkingTransfer;
 
-pub(super) fn plane(
-    mut reader: RasterReader,
+pub(super) fn transform(
+    info: &Info<'_>,
     space: &str,
     authored: bool,
-    crop: [u32; 4],
-    bottom_up: bool,
-) -> Result<([usize; 2], Vec<Pixel>), Box<dyn std::error::Error>> {
-    let info = reader.info();
-    let [width, height] = crate::glb_image::checked_size(info.width, info.height)?;
-    let [x, y, w, h] = crop.map(|n| n as usize);
-    let (input, depth) = reader.output_color_type();
-    let color = raster_color(info, space, authored)?;
+    input: ColorType,
+    color: &RasterColor<'_, '_>,
+) -> Result<Option<(ColorType, crate::icc::Transform8)>, Box<dyn std::error::Error>> {
     let gray = matches!(input, ColorType::Grayscale | ColorType::GrayscaleAlpha);
     // Respect the strip decoder's unchanged path for aligned inputs. When a
     // transform is required, select a Gray source, just as Open Image does.
@@ -37,15 +32,30 @@ pub(super) fn plane(
     } else {
         color.conversion.map(|(source, _)| source)
     };
-    let decode = WorkingTransfer::new(if source.is_some() {
+    source
+        .map(|profile| png16_transform(profile, space, input))
+        .transpose()
+}
+
+pub(super) fn plane(
+    mut reader: RasterReader,
+    space: &str,
+    authored: bool,
+    crop: [u32; 4],
+    bottom_up: bool,
+) -> Result<([usize; 2], Vec<Pixel>), Box<dyn std::error::Error>> {
+    let info = reader.info();
+    let [width, height] = crate::glb_image::checked_size(info.width, info.height)?;
+    let [x, y, w, h] = crop.map(|n| n as usize);
+    let (input, depth) = reader.output_color_type();
+    let color = raster_color(info, space, authored)?;
+    let transform = transform(info, space, authored, input, &color)?;
+    let decode = WorkingTransfer::new(if transform.is_some() {
         space
     } else {
         color.transfer
     });
     let step = input.samples() * 2;
-    let transform = source
-        .map(|profile| png16_transform(profile, space, input))
-        .transpose()?;
     let output = transform
         .as_ref()
         .map_or(step, |(format, _)| format.samples() * 2);

@@ -207,6 +207,25 @@ fn with_transform<T>(source: &[u8], target: &[u8], apply: impl FnOnce(&RgbaTrans
     })
 }
 
+/// Stateful scanline conversion for readers that outlive a single callback.
+/// Own one transform and its gray workspace, without holding the TLS cache.
+pub(crate) struct RgbaRows {
+    transform: RgbaTransform,
+    scratch: GrayScratch,
+}
+
+impl RgbaRows {
+    pub(crate) fn new(source: &[u8], target: &[u8], width: usize) -> Result<Self, &'static str> {
+        let transform = RgbaTransform::new(source, target).ok_or(crate::icc::INVALID_ICC)?;
+        let scratch = GrayScratch::new(&transform, width, true);
+        Ok(Self { transform, scratch })
+    }
+
+    pub(crate) fn apply(&mut self, row: &mut [Rgba]) {
+        self.transform.convert_in_place(row, &mut self.scratch);
+    }
+}
+
 pub(crate) fn with_rgba_conversion<T>(
     source: &[u8], target: &[u8], row_width: usize,
     use_rows: impl FnOnce(&mut dyn FnMut(&mut [Rgba])) -> T,
