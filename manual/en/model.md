@@ -147,3 +147,11 @@ Select a static mesh and choose 实体化. Enter the thickness in local millimet
 - Select cutters first and the target last. 使用选中集合 combines the cutters before difference, union or intersection. Try 封口并合并壳体 for holes. For self-intersections or non-manifold input, optional voxel repair approximates geometry and rebuilds UVs. It may lose thin features and cannot rebuild a multi-material target.
 - In Object mode, 平面剖切 adds a cut along a local axis at an offset in millimetres, retaining both sides. 轮廓投影切割 projects another object's silhouette through the mesh along a local axis. The projector stays intact. Neither operation separates or caps the mesh.
 - Open 物体 → 修改器堆栈. Drag to reorder and click a name to edit. 复制 makes an independent copy. 共享到 links parameters across objects with independent visibility. 取消共享 retains the current values. 应用至此 bakes this object's stack up to the selected entry. Use project undo to reverse it. References to other objects, unique materials, cage edits and topology dependencies can restrict reordering and linking.
+
+{{development}}
+
+## Profile modifiers
+
+Select an object and choose Object → Modifier Stack → Analyze Performance. Each row shows the time to recompute that modifier with viewport settings. Full replay includes mesh preparation and other objects.
+
+Cache sizes estimate serialized geometry retained for preview. A shared checkpoint counts once against the last step that produced it. A row with 0 B has no separate cached result. These estimates exclude GPU memory and process overhead.

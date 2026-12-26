@@ -77,3 +77,9 @@ Choose OpenEXR in output settings and enable Multilayer EXR. Beauty keeps its se
 - `Shadow.Y` records hard occlusion toward the center of the first active light.
 
 Auxiliary channels sample meshes at pixel centers with an alpha cutoff. They exclude depth of field, procedural water, volume fog and soft penumbrae.
+
+## Pin and compare renders
+
+Open Render → Render Results. Click empty slot A, select another result and click empty slot B. Click a slot to switch or focus the image and press Shift + 1 through 4. Shift-click to replace a slot and right-click to clear it.
+
+Alt-click another slot (Option-click on Mac) to compare compatible images. Drag the divider or double-click it to center it. Both dimensions and crop must match. Slots store job IDs locally per project. Clearing a slot keeps the image. Deleting the original job makes the slot unavailable.

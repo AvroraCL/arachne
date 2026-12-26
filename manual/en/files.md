@@ -47,3 +47,9 @@ Clearing the recent list or removing an entry only changes the list. Moving a pr
 Choose File → Link project assets in the destination project. Pick a local GLB project and a static model, collection or material. Geometry keeps its source placement and GLB base materials. To reuse painted layers, link a material separately. Confirming replaces the destination texture set’s layers and nodes.
 
 Reopen the panel and refresh to pull changes. The saved copy works offline. Make local keeps that copy and breaks the link. Local geometry edits, local material changes or a changed source member list may require linking again. Bake rigs, shape keys and document-dependent or tiled materials first.
+
+## Inspect project dependencies
+
+Choose File → Project Dependencies and search for an object, material, texture or animation. Follow a reference or a user in the right pane. Use Back to return. For example, search for Porcelain in M-01 to see its masks and the objects sharing this material.
+
+Missing references lists targets absent from the project records. Use delivery checks to verify that the actual image files can be read.
