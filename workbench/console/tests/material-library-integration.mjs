@@ -938,7 +938,8 @@ try{
   ]});
   await packedPage.goto(origin+'/?project='+tiled.id);
   await packedPage.locator('[data-area-mode=material]').click();
-  await packedPage.getByRole('button',{name:'四色填充',exact:true}).click();
+  const tiledSelect=packedPage.locator('[data-layer-id="'+targetFill.id+'"] .layer-select');
+  await tiledSelect.click();
   const tilingPanel=packedPage.locator('details[data-property-section=uv]').filter({visible:true}).first();
   if(await tilingPanel.getAttribute('open')===null)await tilingPanel.locator('summary').click();
   await tilingPanel.getByRole('checkbox',{name:'重复平铺',exact:true}).check();
@@ -954,7 +955,7 @@ try{
   assert.deepEqual(turned.paint.layers[0].tiling,{repeat:2,repeatY:1,rotation:90,offsetX:0,offsetY:0});
   assert.deepEqual(turned.paint.materials,tilingSeed.paint.materials);
   await packedPage.reload();
-  await packedPage.getByRole('button',{name:'四色填充',exact:true}).click();
+  await tiledSelect.click();
   assert.equal(await tilingPanel.getByRole('spinbutton',{name:'旋转角度',exact:true}).inputValue(),'90');
   await sourceView.waitFor();
   await packedPage.locator('.editor-viewport[data-rendered-paint-revision="'+turned.revision+'"]').first().waitFor();
