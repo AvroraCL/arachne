@@ -30,7 +30,9 @@ export async function verifyPanelAnchors({page,api,url,paint,origin,folder:dataF
   await layer.getByRole('button',{name:'选择图层内容 · '+source.name,exact:true}).click();
   const publish=page.getByRole('checkbox',{name:'发布涂装锚点'});
   if(!await publish.isVisible())await page.locator('summary:visible').filter({hasText:'图层设置'}).first().click();
-  await saved(()=>publish.check());
+  const published=await saved(()=>publish.check());
+  // The HTTP reply can precede the UI commit. Mask selection ignores clicks while busy.
+  await page.locator('.editor-viewport[data-rendered-paint-revision="'+published.revision+'"][data-rendered-paint-draft=false]').first().waitFor();
   await page.getByRole('button',{name:'绘制蒙版 · '+target.name,exact:true}).click();
   await page.getByRole('button',{name:'添加效果',exact:true}).click();
   const linked=await saved(()=>page.getByRole('option',{name:'引用锚点',exact:true}).click());

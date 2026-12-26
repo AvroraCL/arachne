@@ -1604,6 +1604,24 @@ async function importSlotDecals(doc,request,png){
 }
 function applyImportedPaint(doc,{revision,maskLayerId,placement,nodeId,materialId,textureSet,imageLayer,decalTarget},png,view,write){
   if(doc.revision!==revision)throw revisionError(doc);
+  if(placement?.componentMask!==undefined){
+    const {componentMask:id}=fields(placement,['componentMask']);
+    if([maskLayerId,nodeId,materialId,imageLayer,decalTarget].some(v=>v!==undefined))throw Error('只能指定一个素材用途');
+    const layer=view.paint.layers.find(l=>l.id===id);
+    if(!layer)throw Error('蒙版图层不存在');
+    requireUnlocked(view.paint.layers,layer);
+    if(layer.maskStrokeOrder==='after'||layer.maskEnabled===false&&
+       (layer.mask||layer.maskStrokes?.length||layer.maskEffects?.length||layer.maskBase!=null))
+      throw Error('请检查已有蒙版及手绘修正的顺序');
+    const effect={kind:'texture',enabled:true,opacity:1,blend:'multiply',
+      pattern:'image',asset:png.entry.id,projection:'uv',scale:1,rotation:0,offsetX:0,offsetY:0};
+    const last=layer.maskEffects?.at(-1);
+    if(last&&Object.entries(effect).every(([key,value])=>last[key]===value))return {document:doc,asset:png.entry};
+    effect.id=crypto.randomUUID();
+    return writePaintAsset(doc,revision,png,'添加连通块保护',next=>write(next,p=>{
+      applyOperations(p,[{op:'update',id,patch:{maskEnabled:true,maskEffects:[...(layer.maskEffects||[]),effect]}}]);
+    }));
+  }
   if(decalTarget!==undefined){
     if([maskLayerId,placement,nodeId,materialId,imageLayer].some(v=>v!==undefined))throw Error('只能指定一个素材用途');
     const {id,image}=fields(decalTarget,['id','image']);

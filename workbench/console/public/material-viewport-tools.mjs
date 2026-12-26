@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {worldAxes} from './paint-model-transform.mjs';
+import {componentTool} from './material-components.mjs';
 
 let dismiss;
 const limit=(n,min,max)=>Math.max(min,Math.min(max,n));
@@ -25,7 +26,7 @@ export function openMaterialTool({kind,view,layer,prop,index,preview,commit,vali
   const listen=(type,fn)=>window.addEventListener(type,fn,{capture:true,signal:abort.signal});
   const root=node(host,'div');root.className='material-tool';
   const bar=node(root,'div');bar.className='material-tool-bar';
-  node(bar,'strong',{geometry:'几何蒙版',projection:'填充投影',paint:prop==='maskEffects'?'绘制灰度':'绘制颜色'}[kind]);
+  node(bar,'strong',{geometry:'几何蒙版',components:'连通块保护',projection:'填充投影',paint:prop==='maskEffects'?'绘制灰度':'绘制颜色'}[kind]);
   const tools=node(bar,'div'),status=node(bar,'output');
   let pending,timer,frame,pointer,tool;
   function update(patch){
@@ -37,18 +38,22 @@ export function openMaterialTool({kind,view,layer,prop,index,preview,commit,vali
   }
   function close(save=false){
     if(abort.signal.aborted)return;
+    if(save&&tool?.prepare&&valid()){
+      try{pending=tool.prepare();}catch(error){status.value=error.message;return;}
+      if(!pending)return;
+    }
     abort.abort();dismiss=null;clearTimeout(timer);cancelAnimationFrame(frame);
     if(pointer!=null&&canvas.hasPointerCapture(pointer))canvas.releasePointerCapture(pointer);
     tool?.dispose?.();root.remove();
-    if(pending)preview(null);
+    if(pending&&!tool?.prepare)preview(null);
     if(save&&pending&&valid())commit(pending);
   }
   dismiss=()=>close();
   button(bar,'取消',dismiss);
-  button(bar,'应用',()=>close(true)).className='material-tool-apply';
-  const options={view,layer,prop,index,root,tools,status,update};
+  const apply=button(bar,'应用',()=>close(true));apply.className='material-tool-apply';
+  const options={view,layer,prop,index,root,tools,status,update,apply};
   try{
-    tool={geometry:geometryTool,paint:paintTool,projection:projectionTool}[kind](options);
+    tool={geometry:geometryTool,components:componentTool,paint:paintTool,projection:projectionTool}[kind](options);
   }catch(error){close();throw error;}
   function tick(){
     if(!valid()||!host.isConnected||!canvas.clientWidth||!canvas.clientHeight)return close();
@@ -57,7 +62,7 @@ export function openMaterialTool({kind,view,layer,prop,index,preview,commit,vali
   const stop=e=>{e.preventDefault();e.stopImmediatePropagation();};
   listen('keydown',e=>{
     if(e.key==='Escape'){stop(e);close();}
-    else if(e.key==='Enter'&&!e.isComposing&&!e.target.closest('button')){stop(e);close(true);}
+    else if(e.key==='Enter'&&!e.isComposing&&!e.target.closest('button')){stop(e);if(!e.repeat)close(true);}
   });
   listen('pointerdown',e=>{
     if(pointer!=null||e.button!==0||!(e.target===canvas||e.target.closest('.material-tool-handle')?.parentNode===root))return;

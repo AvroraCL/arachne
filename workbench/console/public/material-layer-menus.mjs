@@ -3,7 +3,7 @@ import {coatDialog} from './material-recipe-dialog.mjs';
 import {instanceTargets} from './material-focus.mjs';
 import {menuShortcut} from './menu-shortcut.mjs';
 import {compositionKey} from './text-input.mjs';
-import {maskEffectLabels,maskEffectLimit,newMaskEffect} from './paint-mask-effects.mjs';
+import {maskEffectLabels,maskEffectName,maskEffectLimit,newMaskEffect} from './paint-mask-effects.mjs';
 import {createContextActions} from './area-chrome.mjs';
 import {layerParent,paintAnchorSources,hasMaterialMask as hasLayerMask} from './paint-layer-tree.mjs';
 import {markingLayer} from './marking-layer.mjs';
@@ -295,7 +295,7 @@ export function setupMaterialLayerMenus(ctx,{
     const editable=!lockOwner(item);
     const guard=action=>()=>{if(session.doc?.id!==origin.id||session.doc.revision!==origin.revision||session.busy)throw Error('工程已更新，请重新打开效果菜单');return action();};
     const edit=(label,icon,action,enabled=true,shortcut='')=>({label,icon,enabled,shortcut,run:guard(()=>run(action))});
-    const label=maskEffectLabels[effect.kind]||effect.kind;
+    const label=maskEffectName(effect,session.doc.paint.assets);
     const applyEffects=next=>command([{op:'update',id:item.id,patch:{[prop]:next}}]);
     materialLayerMenu.open(event,(color?'图层效果 ':'蒙版效果 ')+label,[
       {label:'编辑参数',icon:color?'adjustment':maskEffectIcon(effect.kind),enabled:true,run:guard(()=>focusLayerEffect(item,effectId,prop))},

@@ -1,7 +1,7 @@
 import {levelLabel} from './material-levels.mjs';
 import {createInlineBlendSelect,createInlineOpacityScrub,layerMixControls} from './material-layer-controls.mjs';
 import {compositionKey} from './text-input.mjs';
-import {maskEffectLabels,maskEffectBlends} from './paint-mask-effects.mjs';
+import {maskEffectName,maskEffectBlends} from './paint-mask-effects.mjs';
 import {paintChannels} from './paint-channels.mjs';
 import {setSelectValue} from './paint-select.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
@@ -258,7 +258,7 @@ export function setupMaterialLayerStack(ctx,{
   function renderLayerEffectRow({layer:l,depth,visible,lockOwner:owner},effect,index,prop){
     const color=prop==='layerEffects',effects=l[prop];
     const effectId=effectIdAt(effect,index);
-    const label=maskEffectLabels[effect.kind]||effect.kind;
+    const label=maskEffectName(effect,session.doc.paint.assets);
     const mode=effect.blend||'replace';
     const sub=element('div');
     sub.className='layer-effect-row';

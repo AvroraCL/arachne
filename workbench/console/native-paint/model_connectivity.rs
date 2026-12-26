@@ -7,7 +7,7 @@ use std::{
     slice::from_raw_parts,
 };
 
-fn root(parents: &mut [i32], mut vertex: usize) -> usize {
+pub(super) fn root(parents: &mut [i32], mut vertex: usize) -> usize {
     while parents[vertex] >= 0 {
         let parent = parents[vertex] as usize;
         if parents[parent] >= 0 {
@@ -18,7 +18,7 @@ fn root(parents: &mut [i32], mut vertex: usize) -> usize {
     vertex
 }
 
-fn join(parents: &mut [i32], first: usize, second: usize) {
+pub(super) fn join(parents: &mut [i32], first: usize, second: usize) {
     let (mut a, mut b) = (root(parents, first), root(parents, second));
     if a != b {
         if parents[a] > parents[b] {
