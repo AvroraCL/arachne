@@ -674,6 +674,20 @@ struct JobQueue {
 }
 
 impl JobQueue {
+    // Count only work that competes for the same slot, across all projects.
+    // Return no identities from another project.
+    fn position(&self, project: &str, id: &str) -> Option<usize> {
+        let mut waiting = [0usize; 2];
+        for item in &self.waiting {
+            let lane = item.identity.kind.slot() as usize;
+            waiting[lane] += 1;
+            if item.identity.project_id == project && item.identity.id == id {
+                return Some(waiting[lane]);
+            }
+        }
+        None
+    }
+
     fn busy(&self) -> bool {
         !self.waiting.is_empty() || self.slots.iter().any(Option::is_some)
     }
@@ -855,6 +869,9 @@ pub unsafe extern "C" fn jobs_call(operation: u32, input: *const u8, length: usi
         17 => load_snapshot(bytes),
         18 => latest_viewport_bake(bytes),
         19 => reusable_bakes(bytes),
+        20 => serde_json::from_slice(bytes).ok().and_then(|(project, id): (&str, &str)| {
+            QUEUE.with_borrow(|q| serde_json::to_vec(&q.position(project, id)).ok())
+        }),
         _ => None,
     })
 }

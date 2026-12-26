@@ -202,6 +202,9 @@ fn write_reply(result: Result<Option<Vec<u8>>, StorageError>) -> io::Result<()> 
     output.write_all(&format_reply(result)?)
 }
 
+#[path = "job_memory.rs"]
+mod job_memory;
+
 fn execute(action: &str, args: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
     fn flag(value: bool) -> Option<Vec<u8>> {
         Some(if value {
@@ -212,6 +215,10 @@ fn execute(action: &str, args: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
     }
 
     match action {
+        "owned-job-memory" => {
+            let owner: u32 = serde_json::from_slice(args).map_err(|_| Failure::Invalid)?;
+            Ok(serde_json::to_vec(&job_memory::worker_rss(owner)).ok())
+        }
         "load-settings" | "save-settings" | "load-layout" | "save-layout" => {
             desktop_profile::request(action, args).map(Some)
         }

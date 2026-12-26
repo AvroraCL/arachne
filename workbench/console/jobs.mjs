@@ -92,6 +92,27 @@ export function readJobLog(pid,jid){
   if(!tail)throw Error('无法读取任务日志');
   return {jobId:jid,...tail};
 }
+// The caller supplies a job ID, never a process ID. Read current memory
+// only on demand, without writing samples into jobs or invalidating ETags.
+export function jobUsage(pid,jid){
+  const folder=jobDir(pid,jid);
+  const entry=active.get(jid);
+  const owned=entry?.job.projectId===pid?entry:null;
+  const position=jobKernel(20,encode([pid,jid]));
+  const child=owned?.child;
+  let workerBytes=null;
+  if(child?.pid&&child.exitCode===null&&child.signalCode===null){
+    const now=performance.now();
+    if(owned.sample?.child!==child||now-owned.sample.time>=900){
+      let rss=null;
+      try{rss=callProjectStorage(folder,'owned-job-memory',child.pid);}
+      catch{/* Older tools or processes that just exited have no sample. */}
+      owned.sample={child,time:now,bytes:Number.isSafeInteger(rss)&&rss>0?rss:null};
+    }
+    workerBytes=owned.sample.bytes;
+  }
+  return {position,workerBytes,serviceBytes:process.memoryUsage.rss()};
+}
 function update(j,patch){
   const next=writeJobUpdate(jobsRoot(j.projectId),j,patch,new Date().toISOString());
   if(!next)throw Error('无法保存后台任务状态');
@@ -235,7 +256,7 @@ async function executeJob(entry){
     const renderExtension=pendingRenderers.get(job.id);
     pendingRenderers.delete(job.id);
     if(!!job.extensionRenderer!==!!renderExtension)throw Error('外部渲染任务需要重新授权');
-    update(job,transition('start'));
+    update(job,{...transition('start'),startedAt:new Date().toISOString()});
     const snapshot=path.join(jobDir(job.projectId,job.id),'snapshot.json');
     const doc=readSnapshot(job.projectId,job.id,job.revision);
     await runPaintJob(job,doc,{renderExtension,stage,update,runProcess,getJob,reusableBakeJobIds,signal,snapshot});

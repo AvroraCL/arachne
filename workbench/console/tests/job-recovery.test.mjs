@@ -474,12 +474,18 @@ test('cancelled work leaves the queue and the file lane advances independently i
   const published=callProjectStorage(directory,'job-publish',[snapshot,submissions,time]);
   assert.equal(queue(4),false);
   assert.equal(queue(3,published),true);
+  assert.equal(queue(20,['project','render']),3);
+  assert.equal(queue(20,['project','export']),2);
+  assert.equal(queue(20,['other','render']),null);
   assert.equal(queue(4),true);
   assert.deepEqual(published[0],{id:'obsolete',projectId:'project',type:'paint-export',revision:7,
     requestId:null,retryOf:null,task:{labId:'test',taskId:null},status:'queued',stage:'等待执行',created:time,updated:time});
   assert.equal(queue(8,['other-project','obsolete']),null);
   assert.deepEqual(queue(8,['project','obsolete']),published[0]);
   assert.deepEqual(queue(1),[published[1],published[3]]);
+  assert.equal(queue(20,['project','preview']),null);
+  assert.equal(queue(20,['project','render']),1);
+  assert.equal(queue(20,['project','export']),1);
   assert.deepEqual(queue(1),[]);
   assert.equal(queue(8,['project','preview']),null);
   assert.equal(queue(9,'backup'),true);

@@ -10,6 +10,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import test from 'node:test';
 import {spawnOwnedWorker,stopOwnedWorker} from '../owned-worker.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
+import {callProjectStorage} from '../project-transaction.mjs';
 
 const enabled={timeout:20000,skip:!existsSync(paintToolsPath())&&'Build the Rust workbench tools first'};
 // The Windows check observes a connection owned by the worker itself, since a
@@ -41,6 +42,21 @@ test('owned worker forwards arguments without a shell and preserves the exit sta
   assert.equal((await child.done)[0],17);
   assert.equal(child.output().trim(),argument);
   assert.equal(child.error().trim(),'worker stderr');
+});
+
+test('task memory follows the actual worker and disappears after shutdown',enabled,async()=>{
+  const worker=observe(spawnOwnedWorker(process.execPath,['--eval',hold]));
+  const sample=()=>callProjectStorage(os.tmpdir(),'owned-job-memory',worker.child.pid);
+  try{
+    await worker.match(/worker (\d+)/);
+    const bytes=sample();
+    // Restricted containers may not expose process statistics.
+    if(process.platform==='darwin'||bytes!=null)assert.ok(Number.isSafeInteger(bytes)&&bytes>0);
+  }finally{
+    stopOwnedWorker(worker.child);
+    await worker.done;
+  }
+  assert.equal(sample(),null);
 });
 
 function nativeWorker(command,args){

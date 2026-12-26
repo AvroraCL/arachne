@@ -2522,6 +2522,7 @@ const welcome=setupProjectWelcome({list:projects,open:(id,error)=>run(()=>load(i
   current:()=>doc,canOpen:canOpenProjectDialog,newProject:newProjectFromTemplate});
 taskMonitor=setupTaskMonitor({project:()=>doc,jobs:()=>jobs,busy:()=>busy,canOpen:canOpenProjectDialog,
   loadLog:(id,job)=>api('/api/projects/'+id+'/jobs/'+job+'/log'),
+  loadUsage:(id,job,signal)=>api('/api/projects/'+id+'/jobs/'+job+'/usage',undefined,signal),
   cancel:(job,error)=>run(()=>post('cancel',{jobId:job.id}),error),
   cancelWaiting:(jobIds,error)=>run(()=>post('cancel-waiting',{jobIds}),error),
   retry:async(job,error)=>{

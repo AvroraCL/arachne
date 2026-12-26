@@ -1,6 +1,7 @@
 import {renderProgressLabel,taskProgress} from './render-progress-ui.mjs';
 import {renderDownloadFilename} from './render-output-ui.mjs';
 import {jobViews,jobViewOutput} from './job-views.mjs';
+import {textureUsage,textureSize} from './texture-resources.mjs';
 
 const taskNames={
   'paint-draft':'草稿预览','paint-preview':'贴图烘焙','paint-render':'路径追踪出图',
@@ -9,13 +10,15 @@ const taskNames={
 const statusNames={queued:'排队中',running:'进行中',completed:'已完成',failed:'失败',cancelled:'已取消',interrupted:'已中断',corrupt:'记录损坏'};
 const taskTime=new Intl.DateTimeFormat('zh-CN',{timeStyle:'medium',hour12:false});
 
-export function setupTaskMonitor({project,jobs,busy,canOpen,loadLog,cancel,cancelWaiting,retry}){
+export function setupTaskMonitor({project,jobs,busy,canOpen,loadLog,loadUsage,cancel,cancelWaiting,retry}){
   const byId=id=>document.getElementById('task-monitor'+id);
   const dialog=byId(''),trigger=document.getElementById('open-task-monitor');
   const list=byId('-list'),empty=byId('-empty'),detail=byId('-detail');
   const error=byId('-error'),stage=byId('-stage'),progress=byId('-progress');
   const download=byId('-download'),cancelButton=byId('-cancel'),retryButton=byId('-retry');
   const clearWaiting=byId('-cancel-waiting');
+  const duration=byId('-duration'),worker=byId('-worker'),service=byId('-service'),textures=byId('-textures');
+  let usageKey,controller,usageTimer;
   const log=byId('-log'),logText=byId('-log-text'),logStatus=byId('-log-status');
   const indicator=document.getElementById('status-job'),meter=indicator.querySelector('progress');
   const filters=[...dialog.querySelectorAll('[data-task-filter]')];
@@ -33,6 +36,45 @@ export function setupTaskMonitor({project,jobs,busy,canOpen,loadLog,cancel,cance
     node.setAttribute('aria-label',count?.label||job.stage||'进行中');
     if(count){node.max=count.total;node.value=count.value;}
     else node.removeAttribute('value');
+  }
+
+  function stopUsage(){
+    clearTimeout(usageTimer);
+    controller?.abort();
+    controller=null;usageKey=null;
+    for(const node of [duration,worker,service,textures])setText(node,'');
+  }
+
+  function watchUsage(doc,job,active){
+    const key=job&&[doc.id,job.id,job.status].join('/');
+    if(key===usageKey)return;
+    stopUsage();
+    if(!job)return;
+    usageKey=key;
+    const start=Date.parse(job.startedAt||job.created);
+    const clock=(end,position)=>{
+      const seconds=Math.max(0,(end-start)/1000);
+      const label=job.status==='queued'?'等待':job.startedAt?'执行':'总用时';
+      setText(duration,(position?'排队第 '+position+' 位　':'')+
+        (Number.isFinite(seconds)?label+' '+seconds.toFixed(1)+' s':''));
+    };
+    if(!active){clock(Date.parse(job.updated));return;}
+    const {signal}=controller=new AbortController();
+    async function sample(){
+      if(signal.aborted||!dialog.open)return;
+      if(!document.hidden){
+        let usage;
+        try{usage=await loadUsage(doc.id,job.id,signal);}
+        catch{/* The queue remains usable even if sampling is unavailable. */}
+        if(signal.aborted||!dialog.open)return;
+        clock(Date.now(),usage?.position);
+        setText(worker,usage?.workerBytes?'任务内存 '+textureSize(usage.workerBytes):'');
+        setText(service,usage?.serviceBytes?'服务内存 '+textureSize(usage.serviceBytes):'');
+        setText(textures,'视口贴图显存 ≈ '+textureSize(textureUsage().gpu));
+      }
+      usageTimer=setTimeout(sample,1200);
+    }
+    void sample();
   }
 
   function select(id){
@@ -91,6 +133,7 @@ export function setupTaskMonitor({project,jobs,busy,canOpen,loadLog,cancel,cance
     }
     setText(empty,job?'':'没有符合条件的任务');
     detail.hidden=!job;
+    watchUsage(doc,job,plan.active);
     if(shown!==selected){
       shown=selected;logRequest++;log.open=false;logText.textContent=logStatus.textContent='';
     }
@@ -167,7 +210,7 @@ export function setupTaskMonitor({project,jobs,busy,canOpen,loadLog,cancel,cance
   }
   trigger.onclick=()=>open();
   indicator.onclick=()=>open(indicator.dataset.taskId);
-  dialog.addEventListener('close',()=>{if(!dialog.open){logRequest++;shown=null;rowKey='';}});
+  dialog.addEventListener('close',()=>{if(!dialog.open){stopUsage();logRequest++;shown=null;rowKey='';}});
   document.getElementById('close-task-monitor').onclick=()=>dialog.close();
   log.ontoggle=()=>{if(log.open)void readLog();};
   byId('-refresh-log').onclick=()=>void readLog();

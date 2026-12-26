@@ -596,7 +596,13 @@
   <p id="task-monitor-empty" class="picker-message" role="status"></p>
   <section id="task-monitor-detail" class="task-monitor-detail" aria-label="所选任务详情" hidden>
     <p id="task-monitor-stage" role="status"></p>
-    <progress id="task-monitor-progress" aria-label="采样进度" hidden></progress>
+    <progress id="task-monitor-progress" aria-label="任务进度" hidden></progress>
+    <div class="task-usage">
+      <span id="task-monitor-duration"></span>
+      <span id="task-monitor-worker" title="当前任务独立工作进程的常驻内存"></span>
+      <span id="task-monitor-service" title="所有工程共用的工作台服务进程常驻内存"></span>
+      <span id="task-monitor-textures" title="当前工作台全部视口的贴图显存估算，不含后台渲染"></span>
+    </div>
     <details id="task-monitor-log">
       <summary>运行日志</summary>
       <div><button id="task-monitor-refresh-log" type="button">刷新日志</button><output id="task-monitor-log-status"></output></div>
