@@ -14,9 +14,14 @@ const clipboardActions=new Set(['cut','copy','paste','selectAll']);
 
 export function createNativeWorkbench({window,document,status,flush,imageCommand,editorCommand,save,openImportedProject,removeRecent}){
   const composing=trackTextComposition(document);
+  function focusedControl(){
+    let focused=document.activeElement;
+    while(focused?.shadowRoot?.activeElement)focused=focused.shadowRoot.activeElement;
+    return focused;
+  }
   function command(name,{nativeEdit=false}={}){
     if(composing())return false;
-    const focused=document.activeElement;
+    const focused=focusedControl();
     const text=focused?.matches?.(textTarget),modal=document.querySelector('dialog[open]');
     if(name==='save'){
       if(modal)return false;
@@ -63,7 +68,7 @@ export function createNativeWorkbench({window,document,status,flush,imageCommand
   function prepareToClose(){
     if(composing())return {state:'editing'};
     if(document.querySelector('dialog[open]'))return status();
-    const focused=document.activeElement;
+    const focused=focusedControl();
     if(focused?.matches?.(textTarget)){
       if(focused.validity&&!focused.validity.valid)return {state:'editing'};
       focused.blur();

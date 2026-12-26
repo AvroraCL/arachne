@@ -19,6 +19,7 @@ try{
         <section class="editor-area" data-editor="scene"><button id="scene">场景</button></section>
         <section class="editor-area" data-editor="viewport"><canvas id="view" tabindex="0"></canvas></section>
       </div>`});
+    if(name==='composition-studio.css')return route.fulfill({contentType:'text/css',body:''});
     if(/^addons\/[\w/-]+\.js$/.test(name))return route.fulfill({contentType:'application/javascript',
       path:fileURLToPath(new URL('../node_modules/three/examples/jsm/'+name.slice(7),import.meta.url))});
     if(!/^[\w.-]+\.(m?js|wasm)$/.test(name))return route.abort();
@@ -58,4 +59,39 @@ try{
   const [removed]=await press('#timeline','Delete');
   assert.deepEqual(removed.patch[0].remove,[1]);
   console.log('PASS editor focus, area menus, timeline deletion and viewport insertion');
+  // Composition fields live in a shadow root. The document sees the transport div.
+  await page.evaluate(async()=>{
+    const {createStudio}=await import('/composition-studio.mjs');
+    const {blankComposition}=await import('/composition-project.mjs');
+    const {createNativeWorkbench}=await import('/native-workbench.mjs');
+    const {installKeymap}=await import('/studio-keymap.mjs');
+    const root=document.createElement('section');
+    root.className='editor-area';root.dataset.editor='sequence';
+    root.innerHTML='<header></header><main></main><button id="undo">撤销</button>';
+    document.querySelector('[data-workspace]').append(root);
+    root.querySelector('#undo').onclick=()=>commands.push('project undo');
+    const studio=await createStudio(blankComposition(),()=>{});
+    studio.mount({root,host:root.querySelector('main'),tools:root.querySelector('header'),state:{}},'sequence');
+    window.native=createNativeWorkbench({window,document,status:()=>({state:'ready'})});
+    const preferences={bindings:{},keymap:{'global.undo':'9'}};
+    installKeymap(()=>preferences,()=>'animation');
+  });
+  const field=page.locator('.sequence-transport #frame');
+  await field.focus();
+  await field.selectText();
+  await page.keyboard.press('9');
+  const typed=await field.inputValue();
+  const cut=await page.evaluate(()=>native.command('cut',{nativeEdit:true}));
+  await page.evaluate(()=>native.command('undo'));
+  const recorded=await page.evaluate(()=>commands.splice(0));
+  assert.deepEqual(recorded,[]);
+  assert.equal(cut,'native-text');
+  assert.equal(typed,'9');
+  assert.equal(await field.inputValue(),'1');
+  await field.fill('0');
+  assert.equal(await page.evaluate(()=>native.prepareToClose().state),'editing');
+  await page.locator('#scene').focus();
+  await page.evaluate(()=>native.command('undo'));
+  assert.deepEqual(await page.evaluate(()=>commands.splice(0)),['project undo']);
+  console.log('PASS native and remapped shortcuts preserve composition text editing');
 }finally{await browser.close();}
