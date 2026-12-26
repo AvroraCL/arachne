@@ -33,7 +33,7 @@ struct Merge<'a> {
     dst: Value,
     buffer: Vec<u8>,
     data: &'a [u8],
-    views: HashMap<String, usize>,
+    views: HashMap<String, Vec<usize>>,
     accessors: HashMap<Vec<u8>, usize>,
     mapped: HashMap<(&'static str, usize), usize>,
     prefix: String,
@@ -155,14 +155,17 @@ impl Merge<'_> {
                     return Err("暂不支持压缩网格".into());
                 }
                 let label = format!("{}V{}", self.prefix, i);
-                if let Some(&idx) = self.views.get(&label) {
-                    let previous = &self.dst[kind][idx];
-                    if bytes(previous, &self.buffer)? == data {
-                        v["byteOffset"] =
-                            json!(previous["byteOffset"].as_u64().unwrap_or_default());
-                        v["name"] = json!(label);
-                        if v == *previous {
+                v["name"] = json!(label);
+                // A source undo can restore any previously published version.
+                // These ranges may still be shared, so reuse only exact matches
+                // (including layout) without overwriting other versions.
+                if let Some(versions) = self.views.get(&label) {
+                    for &idx in versions.iter().rev() {
+                        let previous = &self.dst[kind][idx];
+                        v["byteOffset"] = json!(previous["byteOffset"].as_u64().unwrap_or_default());
+                        if v == *previous && bytes(previous, &self.buffer)? == data {
                             replace = Some(idx);
+                            break;
                         }
                     }
                 }
@@ -171,7 +174,6 @@ impl Merge<'_> {
                         self.buffer.push(0);
                     }
                     v["byteOffset"] = json!(self.buffer.len());
-                    v["name"] = json!(label);
                     self.buffer.extend_from_slice(data);
                 }
             }
@@ -295,7 +297,7 @@ pub fn link_geometry(config: &Path) -> Result<()> {
         if let Some(a) = merge.dst["bufferViews"].as_array() {
             for (i, v) in a.iter().enumerate() {
                 if let Some(label) = v["name"].as_str().filter(|n| n.starts_with(&merge.prefix)) {
-                    merge.views.insert(label.to_owned(), i);
+                    merge.views.entry(label.to_owned()).or_default().push(i);
                 }
             }
         }

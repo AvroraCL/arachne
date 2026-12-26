@@ -69,6 +69,36 @@ await link({action:'override',id:ref.id,overrides:{}});
 assert.ok(firstMaterial(await mesh()).includes('L'+ref.id.slice(0,8)+'_M'+slot));
 assert.ok(Math.abs(refreshed.nodes.find(n=>n.name?.endsWith('_Marker_R')).matrix[12]-.22)<.0001);
 
+// A source undo and redo must reuse the exact published vertex streams. Check
+// bytes through the selected mesh, not only the buffer size or the source ID.
+{
+ const position=(doc,node)=>{
+  const attr=doc.meshes[node.mesh].primitives[0].attributes.POSITION,accessor=doc.accessors[attr];
+  const view=doc.bufferViews[accessor.bufferView];
+  return (view.byteOffset??0)+(accessor.byteOffset??0);
+ };
+ const at=position(src.doc,last),original=src.bin.readFloatLE(at);
+ const lengths=[];
+ for(const change of [0,.0001,0,.0001]){
+  if(lengths.length){
+   src.bin.writeFloatLE(original+change,at);
+   const scratch=await fs.mkdtemp(path.join(tmp.path,'move-'));
+   const edit=path.join(scratch,'edit.glb'),current=read(id);
+   await fs.writeFile(edit,writer(src.doc,src.bin).finish());
+   await updateProjectGlb(current,current.revision,edit,scratch);
+   await link({action:'refresh',id:ref.id});
+  }
+  const {doc,bin}=unpack(await fs.readFile(target.source.reviewSource));
+  const linked=doc.nodes.find(n=>n.name===linkedName);
+  assert.equal(bin.readFloatLE(position(doc,linked)),Math.fround(original+change));
+  assert.equal(bin.readFloatLE(position(doc,doc.nodes.find(n=>n.name==='Marker_R'))),original);
+  assert.deepEqual(target.paint.animation,animation);
+  lengths.push([bin.length,doc.accessors.length,doc.bufferViews.length]);
+ }
+ assert.deepEqual(lengths[2],lengths[1]);
+ assert.deepEqual(lengths[3],lengths[1]);
+}
+
 const update=async(doc,value)=>runPaintCommands(doc,{revision:doc.revision,operations:[{op:'textureSet',name:'Signal',edit:{op:'base',patch:{roughness:value}}}]});
 for(let i=0;i<5;i++){
  await update(read(id),.23+i*.1);
