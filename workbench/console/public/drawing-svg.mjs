@@ -67,6 +67,16 @@ function gradient(root,value,matrix){
   return {fill:ink(stops[0]),fillEnd:ink(stops[1]),fillAngle:angle*180/Math.PI};
 }
 
+// SVG opacity acts on the composited element. Fill and stroke opacity inherit
+// separately and can be overridden with either a number or a percentage.
+function alpha(node,key){
+  const value=(node.style.getPropertyValue(key)||node.getAttribute(key))?.trim();
+  if(!value)return;
+  if(!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/i.test(value))
+    throw Error('请将 SVG 不透明度设为数值或百分比');
+  return Math.min(1,Math.max(0,parseFloat(value)/(value.endsWith('%')?100:1)));
+}
+
 function parseSVG(text){
   if(/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(text))throw Error(unsupported);
   const xml=new DOMParser().parseFromString(text,'image/svg+xml'),root=xml.documentElement;
@@ -82,8 +92,6 @@ function parseSVG(text){
        styles?.markerMid||styles?.markerEnd||styles?.paintOrder||
        [...node.attributes].some(a=>/^(marker(-start|-mid|-end)?|vector-effect|paint-order|mix-blend-mode)$/.test(a.localName)))
       throw Error('暂不支持此 SVG 外观，请先展开变换、混合模式、标记与描边效果');
-    if(['svg','g'].includes(node.localName)&&Number(styles?.opacity||node.getAttribute('opacity')||1)!==1)
-      throw Error('暂不支持 SVG 组透明度，请将透明度应用到单独的图形上');
     if(!allowed.has(node.nodeName)||node!==root&&node.localName==='svg'||node.namespaceURI!==root.namespaceURI||
        [...node.attributes].some(a=>/^(on|href$|filter$|clip-path$|mask$|stroke-dasharray$)/i.test(a.localName))||
        node.style?.clipPath||node.style?.mask||node.style?.filter||node.style?.strokeDasharray)
@@ -111,13 +119,34 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
   const zoom=Math.min(w/width,h/height,1)*Math.min(width/view.width,height/view.height);
   const scale=zoom/4096,offset=[(position?.x??(left+w/2)/4096)-(view.x+view.width/2)*scale,
     (position?.y??(top+h/2)/4096)-(view.y+view.height/2)*scale];
-  const patches=[];
+  const patches=[],groups=new Map();
+  // Insert each translucent group once, immediately before its first visible
+  // child. Applying its opacity to each path would darken overlapping shapes.
+  function parentOf(ancestors){
+    let parentIndex;
+    for(const [node,opacity] of ancestors.reverse()){
+      if(!groups.has(node)){
+        const name=Array.from(node.id||'SVG 组').slice(0,50).join('');
+        groups.set(node,patches.length);
+        patches.push({kind:'group',parentIndex,name,opacity,blend:'normal'});
+      }
+      parentIndex=groups.get(node);
+    }
+    return parentIndex;
+  }
   for(const path of paths){
     const {node,style}=path.userData;
     let hidden=style.visibility==='hidden';
-    const transform=new DOMMatrix();
+    const transform=new DOMMatrix(),ancestors=[];
+    let fillAlpha,strokeAlpha,opacity=1;
     for(let n=node;n;n=n.parentElement){
       if(n.getAttribute('display')==='none'||n.style.display==='none')hidden=true;
+      const amount=alpha(n,'opacity')??1;
+      if(!amount)hidden=true;
+      else if(n===node)opacity=amount;
+      else if(amount<1)ancestors.push([n,amount]);
+      fillAlpha??=alpha(n,'fill-opacity');
+      strokeAlpha??=alpha(n,'stroke-opacity');
       const matrix=n.transform?.baseVal.consolidate()?.matrix;
       if(matrix)transform.preMultiplySelf(matrix);
     }
@@ -126,8 +155,10 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
     const ink=node.localName==='line'?{fill:null}:gradient(xml,style.fill,transform);
     const stroke=style.strokeWidth?color(style.stroke):null;
     if(!stroke&&!ink.fill)continue;
-    if(stroke&&ink.fill&&style.strokeOpacity!==style.fillOpacity)throw Error('请将不同透明度的描边和填充分离');
-    const opacity=(style.opacity??1)*(stroke?style.strokeOpacity:style.fillOpacity);
+    fillAlpha??=1;
+    strokeAlpha??=1;
+    if(stroke&&ink.fill&&strokeAlpha!==fillAlpha)throw Error('请将不同透明度的描边和填充分离');
+    opacity*=stroke?strokeAlpha:fillAlpha;
     if(!opacity)continue;
     const strokeWidth=stroke?Math.max(1,Math.round(style.strokeWidth*zoom*Math.sqrt(area))):1;
     if(strokeWidth>512)throw Error('SVG 描边超过 512 像素');
@@ -145,9 +176,11 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
     const regions=compound?planDrawingVector({action:'decompose',paths:contours,evenodd:style.fillRule==='evenodd'}):
       contours.map(path=>({path}));
     if(ink.fillEnd&&regions.length>1)throw Error('暂不支持跨多个独立轮廓的连续渐变，请分离渐变');
+    if(!regions.length)continue;
+    const parentIndex=parentOf(ancestors);
     for(const [index,{path:geometry,holes}] of regions.entries()){
       const suffix=regions.length>1?' '+(index+1):'';
-      patches.push({name:Array.from(label).slice(0,50-suffix.length).join('')+suffix,opacity,holes,
+      patches.push({parentIndex,name:Array.from(label).slice(0,50-suffix.length).join('')+suffix,opacity,holes,
         ...pathPatch(geometry,{...ink,stroke,strokeWidth})});
     }
   }

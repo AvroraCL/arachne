@@ -10,9 +10,11 @@ export function addVectors(documentId,layers,selectedId,patches){
   if(!patches.length)throw Error('没有可见的矢量轮廓');
   if(layers.length+patches.length>imageLayerLimit)throw Error('矢量图层超过当前工程上限，请先拆分文件');
   const insertion=imageLayerInsertion(layers,selectedId);
-  return patches.flatMap(({holes,...patch},i)=>{
-    const base={op:'image',documentId,layerId:crypto.randomUUID()};
-    const layer={...base,action:'addLayer',kind:'shape',patch,...insertion,
+  const ids=patches.map(()=>crypto.randomUUID());
+  return patches.flatMap(({holes,kind='shape',parentIndex,...patch},i)=>{
+    const base={op:'image',documentId,layerId:ids[i]};
+    const layer={...base,action:'addLayer',kind,patch,...insertion,
+      ...(parentIndex!==undefined&&{parentId:ids[parentIndex]}),
       ...(insertion.index!==undefined&&{index:insertion.index+i})};
     if(!holes?.length)return [layer];
     // The mask is linked by default. Layer transforms move holes with their
