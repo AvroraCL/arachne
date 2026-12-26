@@ -149,3 +149,24 @@ test('an interrupted viewport drag cannot auto-key the newly selected frame or o
   assert.equal(writes[0].patch[0].target,'*');
   assert.equal(writes[0].patch[0].keys[0].frame,1);
 });
+
+test('small object rotations keep continuous angles without keying unrelated axes',t=>{
+  const {scene,root,bounds,tools,controls}=sceneControls(t);
+  const current={kind:'object',target:'*'},clip={start:1,end:11,fps:24,tracks:[]};
+  for(const rotation of [[0,350,0],[0,0,350],[0,120,0]]){
+    const values=[0,0,0,...rotation,1,1,1],pose=[{...current,values}];
+    let saved,changed;
+    tools.sync({current,tool:'rotate',pose,values,clip,update(v,axes,done){
+      if(done){saved=v;changed=axes;}
+    }},root,bounds);
+    scene.updateMatrixWorld(true);controls.axis='Z';scene.updateMatrixWorld(true);
+    controls.pointerDown({x:.2,y:0,button:0});
+    controls.pointerMove({x:.2,y:.01,button:-1});
+    controls.pointerUp({button:0});
+    assert.deepEqual(changed,[4]);
+    assert.ok(Math.abs(saved[4]-rotation[1])<6,JSON.stringify(saved));
+    const actual=drawPose(root,new Map(),bounds,[move('*',saved)],()=>root.matrix.clone());
+    controls.object.updateMatrix();
+    assert.ok(actual.elements.every((x,i)=>Math.abs(x-controls.object.matrix.elements[i])<1e-7));
+  }
+});

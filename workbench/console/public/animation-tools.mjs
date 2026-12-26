@@ -117,6 +117,17 @@ export function rigGuide(){
   return {lines,draw,pick,dispose(){dots.geometry.dispose();dots.material.dispose();lines.geometry.dispose();lines.material.dispose();}};
 }
 
+// Both FK (ZYX) and object (YZX) controls store the middle Euler axis in
+// channel 4. Choose the equivalent representation nearest the previous drag
+// sample so a small turn does not introduce a full spin in the timeline.
+function nearbyRotation(angles,previous){
+  const near=(x,i)=>x+360*Math.round((previous[i]-x)/360);
+  const a=angles.map(near);
+  const b=[a[0]+180,180-a[1],a[2]+180].map(near);
+  const dist=t=>Math.hypot(...t.map((x,i)=>x-previous[i]));
+  return dist(a)<=dist(b)?a:b;
+}
+
 export function motionTools({scene,canvas,getCamera,navigate,request}){
   const group=new T.Group(),pivot=new T.Object3D();
   // Keep control values in rig space. TransformControls converts world
@@ -129,7 +140,7 @@ export function motionTools({scene,canvas,getCamera,navigate,request}){
   const line=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:0xffb653,depthTest:false}));
   const rig=rigGuide();
   line.renderOrder=999;overlays.add(line,rig.lines);
-  let basis,spec,center,prior,object,oldClip,oldRoot,oldTarget;
+  let basis,spec,center,prior,rotation,object,oldClip,oldRoot,oldTarget;
   // Pick on the stage before the viewport's capture-phase box selection.
   const stage=canvas.closest('.editor-viewport-stage')||canvas;
   let drag,showOverlays=true;
@@ -182,11 +193,11 @@ export function motionTools({scene,canvas,getCamera,navigate,request}){
     if(basis){
       const inverse=basis.clone().invert();
       const angles=new T.Euler().setFromQuaternion(inverse.clone().multiply(pivot.quaternion),'ZYX');
-      const near=(x,i)=>x+360*Math.round((prior[i+3]-x)/360);
-      const a=[angles.x*k,angles.y*k,angles.z*k].map(near);
-      const b=[a[0]+180,180-a[1],a[2]+180].map(near);
-      const dist=t=>Math.hypot(...t.map((x,i)=>x-prior[i+3]));
-      v=[...p.applyQuaternion(inverse).toArray(),...dist(a)<=dist(b)?a:b];
+      v=[...p.applyQuaternion(inverse).toArray(),angles.x*k,angles.y*k,angles.z*k];
+    }
+    if(spec.tool==='rotate'){
+      rotation=nearbyRotation(v.slice(3,6),rotation);
+      v.splice(3,3,...rotation);
     }
     const i={translate:0,rotate:3,scale:6}[spec.tool];
     const next=prior.slice(),indices=[];
@@ -198,7 +209,7 @@ export function motionTools({scene,canvas,getCamera,navigate,request}){
   };
   controls.addEventListener('dragging-changed',e=>{
     navigate(!e.value);
-    if(e.value)prior=spec?.values.slice();
+    if(e.value){prior=spec?.values.slice();rotation=prior?.slice(3,6);}
     else{update(true);prior=null;}
   });
   controls.addEventListener('objectChange',()=>update(false));
