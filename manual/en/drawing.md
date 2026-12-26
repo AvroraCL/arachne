@@ -48,6 +48,16 @@ Open a color document and click Channels above the canvas. Select `R`, `G`, `B` 
 2. Press Q again to apply the selection. Test a fill on a copy to check the edges.
 3. In Free Transform, unlink width and height to enter independent percentages. Link them again to preserve the aspect ratio.
 
+**Create a layer mask from an image.** Right-click one layer or group and choose 从图片添加蒙版 (Add mask from image). Choose a project image. 灰度 (Grayscale) uses brightness multiplied by opacity. 透明度 (Alpha) uses only the opacity channel, which works well for logos on transparent backgrounds.
+
+Right-click an existing mask and choose 替换蒙版底图 (Replace mask source) to keep its brush strokes, gradients and settings. 导出蒙版 PNG (Export mask PNG) saves a separate grayscale image at the board size, including density and feather, even when the mask is disabled.
+
+For command-line export, replace `ID`, `BOARD` and `LAYER` with the project, board and layer IDs.
+
+```sh
+arachne image export --project ID --document BOARD --mask-layer LAYER --output mask.png
+```
+
 ## Compare design variations
 
 Open 图层复合 (Layer Comps), choose visibility, position or appearance, then name and save a variation. After making adjustments, switch back to compare. Comps restore only the selected properties. Save a project copy before overwriting pixels.
