@@ -137,9 +137,12 @@ fn validate_resources(
         let valid_rect = vector::<4>(&mask["rect"]).is_some_and(|[x0, y0, x1, y1]| {
             x0 < x1 && y0 < y1 && [x0, y0, x1, y1].iter().all(|n| n.abs() <= 32.0)
         });
-        if !exact(mask, &["asset", "rect", "inverted"])
+        if !exact(mask, &["asset", "rect", "inverted", "channel"])
             || !valid_rect
             || mask.get("inverted").is_some_and(|v| !v.is_boolean())
+            || mask
+                .get("channel")
+                .is_some_and(|v| !matches!(v.as_str(), Some("gray" | "alpha")))
             || !asset_id(&mask["asset"])
                 .and_then(|id| assets.get(id))
                 .is_some_and(dimensions)

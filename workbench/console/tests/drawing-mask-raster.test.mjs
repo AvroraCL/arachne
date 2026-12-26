@@ -35,7 +35,7 @@ test('mask coverage may extend outside the editing grid and round-trips through 
 
 test('drawing validation rejects missing mask data and damaged coverage metadata',()=>{
   for(const patch of [{asset:'../missing.png'},{asset:'c'.repeat(64)},{rect:[0,0,1,0]},{rect:[0,0,1,33]},
-    {rect:[0,0,1]},{rect:[1,0,.5,1]},{rect:[0,0,'1',1]},{inverted:1},{extra:true}]){
+    {rect:[0,0,1]},{rect:[1,0,.5,1]},{rect:[0,0,'1',1]},{inverted:1},{channel:'r'},{channel:null},{extra:true}]){
     const paint=fixture();
     Object.assign(paint.imageDocuments.sheet.layers[0].maskRaster,patch);
     assert.throws(()=>validate(paint),/蒙版底图/);
@@ -154,4 +154,19 @@ test('PSD layer and group masks retain their own offset in top-down grid coordin
   assert.equal(child.maskDensity,.9);
   assert.equal(child.maskFeather,.5);
   assert.ok(hasImageLayerMask(group));
+});
+
+test('reusing a source image as gray or alpha coverage shares the asset and invalidates both previews',()=>{
+  const paint=fixture(),layers=paint.imageDocuments.sheet.layers,layer=layers[0];
+  const set=channel=>edit(paint,'updateLayer',{layerId:'logo',patch:{maskRaster:{asset:photo,channel,rect}}});
+  const key=mask=>thumbnail({plan:{projectId:'project',documentId:'sheet',layerId:'logo',
+    layer,revision:1,mask,colorSpace:'display-p3',displaySpace:'srgb'}}).key;
+  set('gray');validate(paint);
+  const imageKey=key(false),maskKey=key(true);
+  set('alpha');validate(paint);
+  assert.notEqual(key(false),imageKey);
+  assert.notEqual(key(true),maskKey);
+  assert.deepEqual(prepareImagePreview(layers,{hasBefore:false,moving:false,resolution:256}).assets,[photo]);
+  const restored=restoreArchivedPaint(paint);
+  assert.deepEqual(restored.imageDocuments.sheet.layers[0].maskRaster,{asset:photo,channel:'alpha',rect});
 });
