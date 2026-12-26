@@ -167,3 +167,19 @@ Cache sizes estimate serialized geometry retained for preview. A shared checkpoi
 In Object → Modifier Stack, drag one array past another or increase the copy count. Vertex and UV edits follow the same copy. For example, a UV correction in the second column of the first row stays with that instance after you swap the horizontal and vertical arrays.
 
 The workbench keeps the original mesh if a shorter array would remove an edited copy or if cuts, merges or other changes prevent a reliable vertex match.
+
+## Arrange and scatter geometry
+
+Select a mesh and open Object → Deform and Simplify → Geometry Nodes. Nodes run from top to bottom. Add nodes with + and reorder them with the arrows. A ring followed by a line makes a row of rings.
+
+To scatter parts, remove the default array, add Surface Scatter and choose a different visible mesh. Sampling follows triangle area. Add Randomize for rotation and scale variation. Identical seeds, geometry and node order reproduce the layout.
+
+Preview the face count and paint layers, then apply. Press F9 to revise the modifier. Save and Load exchange a JSON chain of parameters. Choose a new surface when switching projects. The current linear chain produces real geometry at evaluation time, so copies increase the face count.
+
+## Preview physics on a model
+
+Enable Physics in the plugin center. In a real-time material viewport, enter Object mode and open Object → Physics. Choose cloth pinned at two corners, particles or shallow waves. Set the resolution and frame count, then bake. A resolution of 24 produces 576 points. Pause playback, scrub or export a ZIP file.
+
+- Opening the panel captures up to one million visible triangles. The longest model span is one unit. A top-down collision height field fills the space under overhangs. Water uses a two-dimensional height field.
+- Closing the panel clears the cache. Reopen it after changing geometry. Export first to keep the initial OBJ, matching MDD point cache and JSON settings. Particles use point vertices. Preserve vertex order and frame rate when importing elsewhere.
+- The preview stays in the panel. The project timeline and final render do not automatically include it.

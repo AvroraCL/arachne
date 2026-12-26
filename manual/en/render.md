@@ -92,3 +92,11 @@ Open Render → View Layers. In M-01, create a Body layer, select the body colle
 - Turn off Follow Scene Lighting to select individual lights. The scene environment and sky remain active.
 - Material overrides apply only to that output. UDIM atlases currently require the original materials.
 - Each job captures the submitted revision. Later edits leave queued jobs unchanged. Multilayer EXR controls the channels within each output independently of view layers.
+
+## Composite saved passes
+
+Render a multilayer OpenEXR with the built-in path tracer. Select the completed job in Render Results or Render Tasks and open Compositing Nodes. Add nodes, reorder them with the arrows and preview before downloading the PNG. Exposure, saturation, glow and depth of field reuse saved passes. The preview exports as 8-bit sRGB and leaves the original EXR intact.
+
+- For two view layers, match camera, crop, dimensions and color space. Add Depth Merge and select a second result. The nearest valid surface wins at each pixel. Use one merge per chain.
+- Select an object or material from the first result before merging. Check the names when reusing a node preset with different IDs.
+- Export Cryptomatte EXR preserves source channels and adds object and material mattes. Each pixel stores one hit. Overlapping transparency and motion-blurred edges cannot be separated. This export excludes subsequent compositing effects.
