@@ -148,6 +148,10 @@ pub(super) fn path_trace(raw: &Value, catalog: &Catalog) -> Result<Value> {
         "maxBounces": bounces, "transparent": transparent, "device": device,
         "fileFormat": format, "bitDepth": depth
     });
+    if let Some(value) = raw.get("viewLayer") {
+        let name = value.as_str().filter(|s| !s.trim().is_empty()).ok_or("视图层名称无效")?;
+        result["viewLayer"] = json!(name);
+    }
     if let Some(value)=raw.get("multilayer") {
         if value.as_bool().ok_or("多层输出设置无效")? {
             if format!="OPEN_EXR" {return Err("多层输出需要 OpenEXR".into());}

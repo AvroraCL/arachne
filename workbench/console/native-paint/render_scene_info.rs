@@ -76,6 +76,7 @@ pub(super) fn hidden_materials(
     description: &[u8],
     defaults: &Value,
     overrides: &Value,
+    included: Option<&HashSet<String>>,
 ) -> Result<BTreeSet<String>, &'static str> {
     let scene: Scene = serde_json::from_slice(description).map_err(|_| "GLB 场景描述无效")?;
     let plan = ScenePlan::parse(description, false)?;
@@ -85,13 +86,22 @@ pub(super) fn hidden_materials(
         let hidden_here = scene.nodes[node.id].name.as_deref().is_some_and(|name| {
             overrides.get(name).or_else(|| defaults.get(name)).and_then(Value::as_bool) == Some(false)
         });
-        if hidden_parent || hidden_here {
+        let object = &scene.nodes[node.id];
+        let outside_layer = object.mesh.is_some() && included.is_some_and(|names| {
+            object.name.as_ref().map_or_else(
+                || !names.contains(&format!("Node {}", node.id)),
+                |name| !names.contains(name),
+            )
+        });
+        if hidden_parent || hidden_here || outside_layer {
             hidden_nodes.insert(node.id);
         }
     }
     let mut hidden = BTreeSet::new();
     let mut visible = HashSet::new();
+    let mut plan_has_visible_geometry = false;
     for part in plan.primitives {
+        plan_has_visible_geometry |= !hidden_nodes.contains(&part.node);
         if let Some(name) = scene.materials.get(part.material as usize).and_then(|material| material.name.as_deref()) {
             if hidden_nodes.contains(&part.node) {
                 hidden.insert(name.to_owned());
@@ -99,6 +109,9 @@ pub(super) fn hidden_materials(
                 visible.insert(name);
             }
         }
+    }
+    if included.is_some() && !plan_has_visible_geometry {
+        return Err("所选视图层没有可见网格");
     }
     hidden.retain(|name| !visible.contains(name.as_str()));
     Ok(hidden)

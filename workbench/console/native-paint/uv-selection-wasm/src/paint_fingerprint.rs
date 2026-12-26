@@ -22,6 +22,7 @@ const BAKE_EXCLUDED: &[&str] = &[
     "renderOptics",
     "renderPreset",
     "renderRegion",
+    "renderViewLayers",
     "renderVisibility",
     "sourceMaterials",
     "textureSets",

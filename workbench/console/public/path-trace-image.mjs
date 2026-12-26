@@ -29,12 +29,16 @@ async function loadModel(input){
   const materials=new Map([...stacks.keys()].map(name=>[name,new Set()]));
   const registered=new Set();
   const holdoutNames=new Set(input.holdout||[]);
+  const included=input.layerObjects&&new Set(input.layerObjects);
   root.traverse(node=>{
     const binding=gltf.parser.associations.get(node);
     if(binding?.nodes!==undefined){
       const name=gltf.parser.json.nodes[binding.nodes]?.name;
       if(input.settings.multilayer)node.userData.passObject={index:binding.nodes,name:name??'Node '+binding.nodes};
-      if(binding.meshes!==undefined)node.userData.modelingObject=binding.nodes;
+      if(binding.meshes!==undefined){
+        node.userData.modelingObject=binding.nodes;
+        if(included&&!included.has(name??'Node '+binding.nodes))node.visible=false;
+      }
       if(name!==undefined&&(Object.hasOwn(input.visibility,name)?input.visibility[name]:input.defaultVisibility[name])===false)node.visible=false;
       if(name!==undefined&&holdoutNames.has(name))node.userData.arachneHoldout=true;
     }
@@ -50,11 +54,24 @@ async function loadModel(input){
   }
   const bounds=new THREE.Box3().setFromObject(root);
   // The path tracer's light collection doesn't inherit parent visibility.
+  if(input.layerMaterial){
+    // Clone once, before attaching maps. Preserve groups without changing the registered source.
+    let source;
+    root.traverse(node=>{
+      if(node.isMesh&&!source)source=[node.material].flat().find(m=>renderMaterialName(m)===input.layerMaterial);
+    });
+    if(!source)throw Error('找不到视图层材质');
+    const override=source.clone();
+    root.traverse(node=>{
+      if(node.isMesh)node.material=Array.isArray(node.material)?node.material.map(()=>override):override;
+    });
+  }
   pruneRenderHidden(root);
   await applySurfaceMarks(root,input.sourceMaterials,id=>'/input/mark-'+id+'.png');
   root.traverse(node=>{
     if(node.isMesh)for(const material of [node.material].flat()){
       const name=renderMaterialName(material);
+      if(input.layerMaterial&&materials.get(name)?.has(material))continue;
       if(name!==input.material)applySourceFactors(material,input.sourceMaterials?.[name]);
       materials.get(name)?.add(material);
     }

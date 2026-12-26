@@ -179,12 +179,19 @@ pub fn write_registered_viewport(
     let mut hidden_materials = BTreeSet::new();
     if let Some(overrides) = render_visibility {
         let defaults: Value = serde_json::from_str(viewport.render_visibility.unwrap_or(RawValue::NULL).get())?;
-        if [&defaults, &overrides].into_iter().any(|flags| {
+        // Existing requests send just the flag map. A layer adds an object allowlist.
+        let (overrides, included) = if overrides.is_array() {
+            let (flags, names): (Value, std::collections::HashSet<String>) = serde_json::from_value(overrides)?;
+            (flags, Some(names))
+        } else {
+            (overrides, None)
+        };
+        if included.is_some() || [&defaults, &overrides].into_iter().any(|flags| {
             flags.as_object().is_some_and(|flags| flags.values().any(|value| value == false))
         }) {
             let (_, description) = read_description(&mut model)?;
             model.rewind()?;
-            hidden_materials = render_scene_info::hidden_materials(&description, &defaults, &overrides)?;
+            hidden_materials = render_scene_info::hidden_materials(&description, &defaults, &overrides, included.as_ref())?;
         }
     }
     let info = Registration {

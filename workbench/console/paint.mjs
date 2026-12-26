@@ -22,6 +22,7 @@ import {modelFingerprint,validateModelState,prepareModelGeometry,preparePaintGeo
 import fs from 'node:fs';
 import {tmpdir} from 'node:os';
 import fsp from 'node:fs/promises';
+import {resolveViewLayer} from './public/render-view-layers.mjs';
 import {sha256File,verifyFileBatch,paintBakeFiles,preparePathTraceInput,publishPathTraceOutput} from './file-fingerprint.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -1959,7 +1960,7 @@ export async function restorePaint(archive,scratch){
   const {geometry}=manifest;
   const paint=restoreArchivedPaint(manifest.paint);
   // Also check the Web/WASM hand-off, including archives made before inventories.
-  for(const [key,label] of [['assetLinks','工程引用'],['sceneCollections','集合'],['objectNames','物体名称'],['objectShading','物体着色'],['textureSets','纹理集'],
+  for(const [key,label] of [['renderViewLayers','视图层'],['assetLinks','工程引用'],['sceneCollections','集合'],['objectNames','物体名称'],['objectShading','物体着色'],['textureSets','纹理集'],
       ['materials','材质'],['sourceMaterials','源材质'],['layers','材质图层'],['materialGraph','材质节点'],['uvTransfers','UV 对应表']]){
     if(manifest.paint[key]!=null&&!isDeepStrictEqual(manifest.paint[key],paint[key]))
       throw Error('工程完整性检查失败：恢复后的'+label+'与工程包不一致');
@@ -2095,20 +2096,23 @@ async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,r
 
 async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,binding,stage,update,signal}){
   const settings=j.paintSettings,bookmark=j.renderBookmark;
+  const layer=resolveViewLayer(doc,settings.viewLayer);
   const {renderLighting:lighting,renderAppearance:appearance,renderOptics:optics,renderVisibility:visibility,
     renderRegion:region,renderBookmarks:bookmarks}=doc.paint;
   const colExcluded=excludedObjectNames(doc.paint.sceneCollections);
   const colHoldout=[...holdoutObjectNames(doc.paint.sceneCollections)];
   const effectiveVisibility=colExcluded.size?{...(visibility||{}),...Object.fromEntries([...colExcluded].map(n=>[n,false]))}:visibility;
   const {renderer,files,scene,proof}=await preparePathTraceInput({
-    settings,bookmark,options:{lighting,appearance,optics,visibility:effectiveVisibility,region,bookmarks},
+    settings,bookmark,options:{lighting:layer?.lighting??lighting,appearance,optics,visibility:effectiveVisibility,region,bookmarks},
     material:doc.source.material,sourceMaterials:doc.paint.sourceMaterials,modeling:doc.modeling,
     model:{file:model.file,sha256:model.sha256,uvSha256:model.uvSha256},defaultVisibility:model.metadata.render_visibility,
     bake:report,textureSetBakes:textureSetBakes??{},textureRoot:input,
     assetRoot:path.join(projectDir(doc.id),'assets'),assets:doc.paint.assets
   },{signal});
   if(colHoldout.length)renderer.holdout=colHoldout;
-  renderer.glassSurfaces=Object.fromEntries(glassSurfaces(doc));
+  if(layer?.objects)renderer.layerObjects=layer.objects;
+  if(layer?.material)renderer.layerMaterial=layer.material;
+  renderer.glassSurfaces=Object.fromEntries([...glassSurfaces(doc)].filter(([name])=>!layer?.material||layer.material===name));
   const glassMaps=new Map();
   for(const [name,surface] of Object.entries(renderer.glassSurfaces)){
     if(!surface.iorMap)continue;
@@ -2258,10 +2262,20 @@ export async function runPaintJob(j,doc,{renderExtension,stage,update,runProcess
     if(modelFingerprint(doc))stage(j,'准备建模后的涂装表面与遮挡');
     const out=path.join(folder,'paint'),draft=j.type==='paint-draft',previous=draft?[]:reusableBakeJobIds(doc.id,doc.revision);
     const renderVisibility=!renderExtension&&doc.source.format==='glb'?doc.paint.renderVisibility??{}:undefined;
-    const model=j.type==='paint-render'?await (await import('./viewport.mjs')).registeredViewportModel(doc,{signal,renderVisibility}):null;
+    const layer=j.type==='paint-render'?resolveViewLayer(doc,j.paintSettings.viewLayer):null;
+    const model=j.type==='paint-render'?await (await import('./viewport.mjs')).registeredViewportModel(doc,{
+      signal,renderVisibility:layer?.objects?[renderVisibility??{},layer.objects]:renderVisibility
+    }):null;
     if(model&&doc.modeling?.steps?.length&&doc.modeling.modelSha256!==model.sha256)
       throw Error('工程建模绑定与登记模型不一致');
     const hidden=new Set(model?.hiddenMaterials);
+    const override=layer?.material;
+    if(layer&&Object.values(doc.paint.textureLayout??{}).some(layout=>layout.tiles?.length))hidden.clear();
+    if(override){
+      // Only this stack contributes to the override, even if its original mesh is hidden.
+      for(const name of [doc.source.material,...Object.keys(doc.paint.textureSets??{})])
+        if(name===override)hidden.delete(name);else hidden.add(name);
+    }
     const sets=draft?[]:Object.keys(doc.paint.textureSets??{}).filter(name=>!hidden.has(name));
     const total=sets.length+Number(!hidden.has(doc.source.material));
     const reusedTextureSets=[];

@@ -34,6 +34,7 @@ pub(crate) const PAINT_FIELDS: &[&str] = &[
     "renderOptics",
     "renderPreset",
     "renderRegion",
+    "renderViewLayers",
     "renderVisibility",
     "imageDocuments",
     "workingColorSpace",

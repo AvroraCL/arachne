@@ -40,7 +40,7 @@ import {StringDecoder} from 'node:string_decoder';
 const deferredPaintReplies=new Set(['image-export','image-clipboard']);
 import {ROOT,DATA,manageProject,list,read,readPreviewProject,readProjectBytes,readProjectSnapshot,currentProjectHead,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion,flushProject,flushAllProjects} from './store.mjs';
 import {draftStatus,prepareMaterialProject,editVersions,recoverEditVersion} from './store.mjs';
-import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,cancelWaiting,jobDir,jobUsage,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
+import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitViewLayers,submitRenderBatch,retryJob,cancel,cancelWaiting,jobDir,jobUsage,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
 import {metalStream} from './metalfx-stream.mjs';
 import {spawn as spawnMaterialCommand} from 'node:child_process';
 import {paintToolsExecutable as materialTool,checkWorkbenchRuntime} from './paint-tools.mjs';
@@ -1176,6 +1176,7 @@ const server=http.createServer(async(req,res)=>{
         const settings=resolvePaintRenderSettings(doc.paint,b);
         send(res,202,submit(id,'paint-render',b.revision,b.requestId,null,null,{settings}));
       }
+      else if(operation==='render-layers')send(res,202,{jobs:submitViewLayers(doc,b)});
       else if(operation==='render-batch')send(res,202,{jobs:submitRenderBatch(doc,b)});
       else if(operation==='render-retry')send(res,202,retryJob(id,b.jobId,b.requestId,null,'paint-render'));
       else if(operation==='export-retry'){

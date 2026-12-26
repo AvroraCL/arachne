@@ -14,10 +14,11 @@ type Object = Map<String, Value>;
 type Result<T> = std::result::Result<T, String>;
 
 // Command name, saved property, and command payload key.
-pub(super) const FIELDS: [(&str, &str, &str); 11] = [
+pub(super) const FIELDS: [(&str, &str, &str); 12] = [
     ("textureLayout", "textureLayout", "layout"),
     ("animation", "animation", "clip"),
     ("sceneCursor", "sceneCursor", "position"),
+    ("renderViewLayers", "renderViewLayers", "layers"),
     ("renderVisibility", "renderVisibility", "visibility"),
     ("renderCamera", "renderCamera", "camera"),
     ("renderBookmark", "renderBookmarks", "patch"),
@@ -91,6 +92,41 @@ pub(super) fn region(value: &Value) -> Result<Value> {
     Ok(json!({"enabled": enabled, "crop": crop, "x0": x0, "y0": y0, "x1": x1, "y1": y1}))
 }
 
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct ViewLayer {
+    name: String,
+    samples: u32,
+    collections: Vec<String>,
+    // None follows the whole rig. An empty group keeps the environment only.
+    lights: Option<Vec<String>>,
+    material: Option<String>,
+}
+
+fn view_layers(value: Value, catalog: &Catalog) -> Result<Value> {
+    use std::collections::HashSet;
+    let layers: Vec<ViewLayer> = serde_json::from_value(value).map_err(|_| "视图层参数无效")?;
+    let mut names = HashSet::new();
+    let valid = |s: &String| !s.trim().is_empty() && !s.chars().any(char::is_control);
+    let unique = |items: &[String]| {
+        items.iter().all(valid) && items.iter().collect::<HashSet<_>>().len() == items.len()
+    };
+    for layer in &layers {
+        if !valid(&layer.name) || layer.name.trim() != layer.name || !names.insert(&layer.name) {
+            return Err("视图层名称无效或重复".into());
+        }
+        if layer.samples == 0 || f64::from(layer.samples) > catalog.limits.max_samples {
+            return Err("视图层采样数超出范围".into());
+        }
+        if !unique(&layer.collections) || !unique(layer.lights.as_deref().unwrap_or_default())
+            || layer.material.as_ref().is_some_and(|name| !valid(name))
+        {
+            return Err("视图层集合、材质或灯光设置无效".into());
+        }
+    }
+    Ok(json!(layers))
+}
+
 fn normalize(field: &str, value: Value, catalog: &Catalog) -> Result<Value> {
     match field {
         "sceneCursor" => {
@@ -102,6 +138,7 @@ fn normalize(field: &str, value: Value, catalog: &Catalog) -> Result<Value> {
                 Err("三维游标坐标无效".into())
             }
         }
+        "renderViewLayers" => view_layers(value, catalog),
         "renderVisibility" => Ok(json!(render_visibility::checked(flags(&value)?)?)),
         "textureLayout" => super::texture_pages::normalize(value),
         "animation" => Ok(json!(crate::animation::Clip::read(value)?)),

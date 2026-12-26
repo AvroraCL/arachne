@@ -1,3 +1,4 @@
+import {resolveViewLayer} from './public/render-view-layers.mjs';
 import {PAINT,runPaintJob,paintPreviewFolder} from './paint.mjs';
 import fs from 'node:fs';
 import {constants as buffers} from 'node:buffer';
@@ -188,6 +189,25 @@ function enqueue(pid,items,{doc,retryOf,revision,renderer}){
   drain();
   return jobs.map(job=>active.get(job.id)?.job??job);
 }
+export function submitViewLayers(doc,{revision,requestId,names,settings}){
+  if(doc.workflowType!==PAINT||!Array.isArray(names)||!names.length||new Set(names).size!==names.length||
+    names.some(name=>typeof name!=='string')||typeof requestId!=='string'||!/^[a-zA-Z0-9_-]{1,80}$/.test(requestId))
+    throw Error('视图层请求无效');
+  if(revision!==doc.revision)throw Object.assign(Error('工程修订已变化'),{status:409});
+  const existing=jobsForRequest(doc.id,requestId+':','prefix');
+  const drafts=names.map((viewLayer,index)=>{
+    const {samples}=resolveViewLayer(doc,viewLayer);
+    const key=requestId+':'+index,prior=existing.find(job=>job.requestId===key);
+    const {fields}=planSubmission({kind:'single',type:'paint-render',revision,retryOf:null,previous:null,
+      prior:submissionRecord(prior),options:{settings:{...settings,viewLayer,samples}}});
+    return {type:'paint-render',requestId:key,fields,prior};
+  });
+  if(existing.length){
+    if(existing.length!==names.length||drafts.some(d=>!d.prior))throw Error('请求编号已用于其他视图层');
+    return drafts.map(d=>d.prior);
+  }
+  return enqueue(doc.id,drafts.map(({type,requestId,fields})=>({type,fields:{...fields,requestId}})),{doc});
+}
 export function submitRenderBatch(doc,{revision,requestId,bookmarkIds,settings}){
   if(doc.workflowType!==PAINT)throw Error('请选择涂装工程');
   if(revision!==doc.revision)throw Object.assign(Error('工程修订已变化'),{status:409,currentRevision:doc.revision});
@@ -208,12 +228,19 @@ function submitJob(pid,type,revision,requestId,task,previous,renderOptions,rende
   if(previous?.extensionRenderer)throw Error('请从插件重新提交外部渲染任务');
   const retryOf=previous?.id??null;
   const prior=requestId?jobsForRequest(pid,requestId,'exact'):null;
+  let doc;
+  if(!previous&&renderOptions?.settings?.viewLayer!==undefined){
+    if(renderer||type!=='paint-render')throw Error('视图层仅支持内置出图');
+    doc=read(pid);
+    if(revision!==doc.revision)throw Object.assign(Error('项目版本已改变'),{status:409});
+    const {samples}=resolveViewLayer(doc,renderOptions.settings.viewLayer);
+    renderOptions={...renderOptions,settings:{...renderOptions.settings,samples}};
+  }
   const {reuse,fields}=planSubmission({kind:'single',type,revision,retryOf,previous:submissionRecord(previous),
     prior:submissionRecord(prior),options:renderOptions});
   if(reuse)return prior;
-  let doc;
   if(!previous){
-    doc=read(pid);
+    doc??=read(pid);
     if(revision!==doc.revision)throw Object.assign(Error('项目版本已改变'),{status:409});
   }else if(fields.paintPreviewId!==undefined){
     doc=readSnapshot(pid,retryOf,revision);
