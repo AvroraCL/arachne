@@ -10,11 +10,20 @@ export function readCornerData(doc,part,skin,count,read){
     const a=doc.accessors[id],type=a?.type;
     const valid=/^TEXCOORD_[1-9]\d*$/.test(name)?type==='VEC2':
       /^COLOR_\d+$/.test(name)?['VEC3','VEC4'].includes(type):
-      ['JOINTS_0','WEIGHTS_0'].includes(name)&&type==='VEC4';
+      ['JOINTS_0','WEIGHTS_0','TANGENT'].includes(name)&&type==='VEC4';
     if(!valid||a.count!==count)throw Error('该网格的顶点属性暂不支持编辑：'+name);
     if(name==='JOINTS_0'&&(![5121,5123].includes(a.componentType)||a.normalized))
       throw Error('蒙皮骨骼索引格式无效');
     streams.push({name,data:read(id,type),size:Number(type[3])});
+  }
+  for(const [index,target] of (part.targets??[]).entries()){
+    if(!target||!Object.keys(target).length)throw Error('形态键为空');
+    for(const [key,id] of Object.entries(target)){
+      const a=doc.accessors[id];
+      if(!['POSITION','NORMAL','TANGENT'].includes(key)||a?.type!=='VEC3'||a.count!==count||a.componentType!==5126)
+        throw Error('形态键与网格不匹配');
+      streams.push({name:'$morph_'+index+'_'+key,data:read(id,'VEC3'),size:3});
+    }
   }
   if(!streams.length)return null;
   return i=>{
@@ -39,6 +48,10 @@ export function blendData(rows,weights){
   for(const name in first){
     if(name==='JOINTS_0'||name==='WEIGHTS_0')continue;
     out[name]=first[name].map((_,k)=>rows.reduce((s,row,i)=>s+row[name][k]*weights[i],0));
+  }
+  if(out.TANGENT){
+    const [x,y,z,w]=out.TANGENT,n=Math.hypot(x,y,z);
+    out.TANGENT=n?[x/n,y/n,z/n,w<0?-1:1]:first.TANGENT.slice();
   }
   if(first.JOINTS_0){
     const totals=new Map();

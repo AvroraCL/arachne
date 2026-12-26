@@ -918,6 +918,8 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
     }
     let loopEdges;
     let target=part(op.node,op.primitive);
+    if(target.channelNames?.some(name=>name.startsWith('$morph_'))&&['mirror','curveDeform','geometryNodes'].includes(op.type))
+      throw Error('该操作会改变形态键方向，请先转换为静态副本');
     if(target.channelNames?.length&&[...booleans,'replaceTriangles','dynamic','voxel'].includes(op.type))
       throw Error('该操作暂不支持转移附加顶点属性，请保留原件并使用静态副本');
     const world=worldMatrix(doc,op.node);
