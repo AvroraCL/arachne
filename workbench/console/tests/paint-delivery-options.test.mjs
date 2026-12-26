@@ -10,7 +10,7 @@ import {crc32,deflateSync,inflateSync} from 'node:zlib';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {renderPngBytes,writeRenderPng} from '../render-png-bytes.mjs';
 import {paintBakeFiles,preparePathTraceInput,publishPathTraceOutput} from '../file-fingerprint.mjs';
-import {normalizeDeliveryOptions,deliveryEditorValues,updateDeliveryOptions,captureDeliverySettings,captureRenderPreset,checkRenderPreset,renderPresetPreferences,createRenderPreferences,sameDeliveryCamera,editRenderBookmarks,checkedRenderBookmarks,renderBookmarkLimit} from '../public/paint-delivery-options.mjs';
+import {normalizeDeliveryOptions,deliveryEditorValues,updateDeliveryOptions,captureDeliverySettings,captureRenderPreset,checkRenderPreset,renderPresetPreferences,createRenderPreferences,sameDeliveryCamera,activeRenderBookmark,renderBookmarkCommands,editRenderBookmarks,checkedRenderBookmarks,renderBookmarkLimit} from '../public/paint-delivery-options.mjs';
 import {pathTraceOptions,resolvePaintRenderSettings} from '../render-options.mjs';
 import {pendingRenderFor} from '../public/paint-render-results.mjs';
 import {OrthographicCamera,PerspectiveCamera,Vector3} from 'three';
@@ -565,6 +565,22 @@ test('camera changes invalidate a reviewed view while numerical jitter does not'
   assert.equal(sameDeliveryCamera(camera,{...camera,projection:'orthographic'}),false);
   assert.equal(sameDeliveryCamera(null,null),true);
 });
+test('bookmarks with the same pose respect independent pins, inherited fields and source optics',()=>{
+  const base={id:'base',camera},pinned={id:'focus',camera,optics:renderOpticsDefaults};
+  const clear={id:'source',camera,optics:'source'};
+  const paint={renderCamera:camera,renderBookmarks:[base,pinned,clear]};
+  assert.equal(activeRenderBookmark(paint),clear);
+  assert.deepEqual(renderBookmarkCommands(pinned,paint),[{op:'renderOptics',optics:renderOpticsDefaults}]);
+  paint.renderOptics=renderOpticsDefaults;
+  assert.equal(activeRenderBookmark(paint),pinned);
+  assert.deepEqual(renderBookmarkCommands(clear,paint),[{op:'renderOptics',optics:null}]);
+  assert.deepEqual(renderBookmarkCommands(base,paint),[]);
+  paint.renderOptics={...renderOpticsDefaults,fStop:16};
+  assert.equal(activeRenderBookmark(paint),base);
+  paint.renderBookmarks=[pinned,clear];
+  assert.equal(activeRenderBookmark(paint),undefined);
+});
+
 test('camera bookmark edits preserve UTF-16 names, reject invalid replacements and clear the last bookmark',()=>{
   const add={op:'renderBookmark',action:'add',id:'side',patch:{name:'\ufeff  侧面🧵  ',camera,optics:'source'}};
   const entries=editRenderBookmarks(undefined,add);

@@ -3,7 +3,7 @@ import {worldAxes,modelPivotLabels} from './paint-model-transform.mjs';
 import {cameraPoseFromQuaternion} from './viewport-element-gizmo.mjs';
 import {parseSidebarValue,translateViewportCamera} from './uv-selection-geometry.mjs';
 import {focalLengthFromFov,fovFromFocalLength} from './render-optics.mjs';
-import {sameDeliveryCamera} from './paint-delivery-options.mjs';
+import {activeRenderBookmark} from './paint-delivery-options.mjs';
 import {renderLightRanges,resolvedLightKind} from './render-lighting.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {cameraGuideSelect,cameraGuideIcon} from './render-camera-frame.mjs';
@@ -582,7 +582,7 @@ export function createViewportSidebar({stage,areaId,project,bridge,viewport,stat
 
     const mainCam=project.document?.paint?.renderCamera;
     const bms=project.document?.paint?.renderBookmarks||[];
-    const activeBm=mainCam?bms.find(b=>sameDeliveryCamera(b.camera,mainCam)):null;
+    const activeBm=activeRenderBookmark(project.document?.paint);
     const camOpts=[];
     if(mainCam&&!activeBm)camOpts.push(['main','摄像机']);
     for(const b of bms)camOpts.push([b.id,b.name]);

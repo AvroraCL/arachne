@@ -1,0 +1,71 @@
+import {renderLightingDefaults} from '../public/render-lighting.mjs';
+import {renderOpticsDefaults} from '../public/render-optics.mjs';
+import assert from 'node:assert/strict';
+import {createTestRun} from './test-run-directory.mjs';
+import net from 'node:net';
+import {once} from 'node:events';
+import {spawn} from 'node:child_process';
+import {setTimeout as delay} from 'node:timers/promises';
+import {chromium} from 'playwright-core';
+
+await using runDirectory=await createTestRun('arachne-camera-bookmarks-');
+const data=runDirectory.path;
+const socket=net.createServer().listen(0,'127.0.0.1');
+await once(socket,'listening');
+const port=socket.address().port,base='http://127.0.0.1:'+port;
+await new Promise(resolve=>socket.close(resolve));
+const server=spawn(process.execPath,['server.mjs','--port',String(port)],{cwd:new URL('..',import.meta.url),stdio:'inherit',
+  env:{...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1',PYTHONDONTWRITEBYTECODE:'1'}});
+let browser;
+const headers={Origin:base,'Content-Type':'application/json'};
+async function until(read,label){
+  for(let i=0;i<180;i++){const result=await read();if(result)return result;await delay(100);}
+  throw Error('等待超时：'+label);
+}
+async function api(route,body,status=200){
+  const response=await fetch(base+route,body===undefined?{}:{method:'POST',headers,body:JSON.stringify(body)});
+  const result=await response.json();
+  assert.equal(response.status,status,JSON.stringify(result).slice(0,500));
+  return result;
+}
+try{
+  await until(()=>fetch(base+'/api/health').then(res=>res.ok,()=>false),'本地服务');
+  let doc=await api('/api/projects',{workflowType:'pbr_paint',name:'同机位切换布光',modelTemplate:'cube'},201);
+  const route='/api/projects/'+doc.id,paint=route+'/paint';
+  const camera={projection:'perspective',eye:[0,0,6],up:[0,1,0],target:[0,0,0],fov:38,orthoHeight:10};
+  const lighting={...renderLightingDefaults,preset:'studio'};
+  const shots=[
+    {id:'a',name:'摄影棚',lighting,optics:'source'},
+    {id:'b',name:'日光',lighting:{...lighting,preset:'daylight'},optics:{...renderOpticsDefaults,fStop:8}}
+  ];
+  doc=await api(paint+'/commands',{revision:doc.revision,operations:[
+    {op:'renderCamera',camera},{op:'renderLighting',lighting},
+    ...shots.map(({id,...patch})=>({op:'renderBookmark',action:'add',id,patch:{...patch,camera}}))
+  ]});
+  browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  const page=await browser.newPage({viewport:{width:1640,height:980}}),errors=[];
+  page.on('pageerror',error=>{errors.push(error.message);console.error(error);});
+  await page.goto(base+'/paint.html?project='+doc.id);
+
+  const stage=page.locator('.editor-viewport-stage').first();
+  await stage.locator('.editor-viewport[data-state=ready]').waitFor();
+  await stage.locator('button[title^="进入相机视图"]').click();
+  const picker=stage.locator('.camera-hud-picker');
+  assert.equal(await picker.inputValue(),'a');
+  for(const [step,index] of [['下',1],['上',0]]){
+    await stage.getByRole('button',{name:step+'一个摄像机'}).click();
+    const updated=await until(async()=>{const next=await api(route);return next.revision>doc.revision&&next;},'切换机位');
+    assert.equal(updated.revision,doc.revision+1);
+    doc=updated;
+    assert.deepEqual(doc.paint.renderCamera,camera);
+    assert.equal(doc.paint.renderLighting.preset,shots[index].lighting.preset);
+    assert.deepEqual(doc.paint.renderOptics,index?shots[index].optics:undefined);
+    await until(async()=>await picker.inputValue()===shots[index].id,'活动机位');
+  }
+  assert.deepEqual(errors,[]);
+  console.log('PASS switching cameras with identical poses restores independent lighting and optics');
+}finally{
+  try{await browser?.close();}finally{
+    if(server.exitCode===null&&server.signalCode===null){const done=once(server,'exit');server.kill();await done;}
+  }
+}

@@ -1,6 +1,6 @@
 import {sameLighting} from './lighting-state.mjs';
 import {defaultExrSpace,fillExrSpaceSelect} from './render-exr-color.mjs';
-import {sameDeliveryCamera,renderBookmarkLimit} from './paint-delivery-options.mjs';
+import {sameDeliveryCamera,renderBookmarkCommands,renderBookmarkLimit} from './paint-delivery-options.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {cameraGuideSelect,cameraGuideIcon} from './render-camera-frame.mjs';
 import {createPropertyEditorFrame} from './property-editor.mjs';
@@ -422,10 +422,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   });
   viewBookmark.title='仅切换三维视口的观察机位';
   const activateBookmark=bookmarkButton('用作出图相机',async origin=>{
-    const entry=selectedBookmark(),commands=[];
-    if(!sameDeliveryCamera(entry.camera,settings.projectCamera?.()))commands.push({op:'renderCamera',camera:entry.camera});
-    if(lightingDiffers(entry))commands.push({op:'renderLighting',lighting:entry.lighting});
-    if(opticsDiffer(entry))commands.push({op:'renderOptics',optics:entry.optics==='source'?null:entry.optics});
+    const commands=renderBookmarkCommands(selectedBookmark(),project.document.paint);
     if(commands.length)await project.commands(commands,origin);
     if(project.document?.id===origin.id)settings.set({framing:'saved'});
   });
@@ -837,9 +834,8 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   cdSetMainBtn.onclick=()=>{
     const entry=currentCameraStatus?.bookmark,origin=project.origin();
     if(!entry||!origin)return;
-    const cmds=[{op:'renderCamera',camera:entry.camera}];
-    if(lightingDiffers(entry))cmds.push({op:'renderLighting',lighting:entry.lighting});
-    if(opticsDiffer(entry))cmds.push({op:'renderOptics',optics:entry.optics==='source'?null:entry.optics});
+    const cmds=renderBookmarkCommands(entry,project.document.paint);
+    if(!cmds.length)return;
     void project.commands(cmds,origin).then(()=>{if(project.document?.id===origin.id)settings.set({framing:'saved'});}).catch(ctx.error);
   };
   const cdBatchBtn=el('button','','批量出图…');cdBatchBtn.type='button';
@@ -914,7 +910,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
     cdUpdateBtn.disabled=!settings.canUseViewport?.()||camDataPending;
     cdSetMainBtn.hidden=isMain;
     if(!isMain&&currentCameraStatus.bookmark){
-      const isAct=!!project.document?.paint.renderCamera&&sameDeliveryCamera(currentCameraStatus.bookmark.camera,project.document.paint.renderCamera);
+      const isAct=!renderBookmarkCommands(currentCameraStatus.bookmark,project.document.paint).length;
       cdSetMainBtn.disabled=isAct||camDataPending;
       cdSetMainBtn.textContent=isAct?'当前活动相机':'设为活动相机';
     }
