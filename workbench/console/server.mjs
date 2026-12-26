@@ -1,3 +1,4 @@
+import {textFonts} from './public/image-text-style.mjs';
 import {drawingUsage} from './public/drawing-links.mjs';
 import {sendWorkerBVH} from './vendor-bvh.mjs';
 import {trackReceipt} from './public/animation-receipt.mjs';
@@ -519,7 +520,8 @@ const server=http.createServer(async(req,res)=>{
         file(res,path.join(ROOT,'public',...parts));return;
       }
       if(['GET','HEAD'].includes(req.method)&&parts[0]==='fonts'&&parts.length===3&&
-         parts.slice(1).every(p=>/^[\w.-]+$/.test(p))&&/\.(woff2?|txt|json)$/.test(parts[2])){
+         parts.slice(1).every(p=>/^[\w.-]+$/.test(p))&&
+         (/\.(woff2?|txt|json)$/.test(parts[2])||Object.values(textFonts).some(font=>font.paths.includes(parts.join('/'))))){
         file(res,path.join(ROOT,'public',...parts));return;
       }
       if(url.pathname==='/vendor/oidn-webgpu/dist/oidn.js'){
