@@ -63,6 +63,17 @@ fn write_chunk(
     output.write_all(&crc.finalize().to_be_bytes())
 }
 
+pub(crate) fn write_icc_chunk(out: &mut impl Write, space: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let mut profile = ZlibEncoder::new(Vec::new(), Compression::default());
+    profile.write_all(profile_bytes(space)?)?;
+    let mut icc = space.as_bytes().to_vec();
+    icc.extend_from_slice(&[0, 0]);
+    icc.extend(profile.finish()?);
+
+    write_chunk(out, b"iCCP", &icc[..], icc.len() as u32)?;
+    Ok(())
+}
+
 pub fn write_render_png(
     scanlines: &Path,
     output: &Path,
@@ -79,12 +90,6 @@ pub fn write_render_png(
     if length == 0 || length > i32::MAX as u64 {
         return Err("PNG 压缩扫描线长度无效".into());
     }
-    let mut profile = ZlibEncoder::new(Vec::new(), Compression::default());
-    profile.write_all(profile_bytes(space)?)?;
-    let mut icc = space.as_bytes().to_vec();
-    icc.extend_from_slice(&[0, 0]);
-    icc.extend(profile.finish()?);
-
     let mut header = [0; 13];
     header[..4].copy_from_slice(&width.to_be_bytes());
     header[4..8].copy_from_slice(&height.to_be_bytes());
@@ -106,7 +111,7 @@ pub fn write_render_png(
     if let Some(cicp) = tags.cicp {
         write_chunk(&mut out, b"cICP", &cicp[..], cicp.len() as u32)?;
     }
-    write_chunk(&mut out, b"iCCP", &icc[..], icc.len() as u32)?;
+    write_icc_chunk(&mut out, space)?;
     write_chunk(&mut out, b"IDAT", input, length as u32)?;
     write_chunk(&mut out, b"IEND", &[][..], 0)?;
     Ok(out.finish()?)

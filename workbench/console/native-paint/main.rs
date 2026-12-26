@@ -411,6 +411,10 @@ fn main() -> ExitCode {
                 ))
                 .and_then(|photos| serde_json::to_writer(io::stdout().lock(), &photos).map_err(Into::into))
         }
+        [command, scratch, flag] if flag == "--drawing" && (command == "prepare-png-upload" || command == "prepare-binary-png") => {
+            arachne_paint::asset_png::prepare_drawing_png(io::stdin().lock(), Path::new(scratch), command == "prepare-binary-png")
+                .and_then(|asset| serde_json::to_writer(io::stdout().lock(), &asset).map_err(Into::into))
+        }
         [command, scratch] if command == "prepare-png-upload" => {
             arachne_paint::asset_png::prepare_png_upload(io::stdin().lock(), Path::new(scratch))
                 .and_then(|asset| serde_json::to_writer(io::stdout().lock(), &asset).map_err(Into::into))

@@ -207,6 +207,47 @@ pub fn prepare_png_upload(input: impl Read, scratch: &Path) -> Result<Asset> {
     finish_png_upload(&source, scratch)
 }
 
+/// A newly placed grayscale photo has the same source profile as Open Image.
+/// Record it in the staged copy only; leave existing projects, masks and
+/// linear data maps untouched. Preserve all compressed samples and metadata.
+pub fn prepare_drawing_png(input: impl Read, scratch: &Path, binary: bool) -> Result<Asset> {
+    let source = scratch.join("source.png");
+    if binary {
+        spool_upload(input, &source, PNG_UPLOAD_LIMIT, PNG_UPLOAD_ERROR, PNG_UPLOAD_ERROR)?;
+    } else {
+        decode_upload(input, &source, PNG_UPLOAD_LIMIT, PNG_UPLOAD_ERROR, PNG_UPLOAD_ERROR)?;
+    }
+    let mut data = BufReader::new(File::open(&source)?);
+    let mut header = [0; 33]; // PNG signature, IHDR, checksum.
+    data.read_exact(&mut header).map_err(|_| PNG_UPLOAD_ERROR)?;
+    if header[24] != 8 || !matches!(header[25], 0 | 4) {
+        drop(data);
+        return finish_png_upload(&source, scratch);
+    }
+    let mut decoder = png::Decoder::new(BufReader::new(File::open(&source)?));
+    decoder.set_ignore_text_chunk(true);
+    let png = decoder.read_info().map_err(|_| PNG_UPLOAD_ERROR)?;
+    let info = png.info();
+    if info.icc_profile.is_some() || info.srgb.is_some() || info.coding_independent_code_points.is_some() {
+        drop(png);
+        drop(data);
+        return finish_png_upload(&source, scratch);
+    }
+    let profile = if info.gama_chunk.is_some_and(|g| g.into_scaled() == 100_000) {
+        "gray-linear"
+    } else {
+        "gray-g22"
+    };
+    let tagged = scratch.join("profiled.png");
+    let mut out = BufWriter::new(File::create_new(&tagged)?);
+    out.write_all(&header)?;
+    crate::render_png::write_icc_chunk(&mut out, profile)?;
+    io::copy(&mut data, &mut out)?;
+    out.flush()?;
+    drop(out);
+    finish_png_upload(&tagged, scratch)
+}
+
 /// SVG imports must reject a broken image before committing the other layers.
 /// Keep the original PNG bytes and color metadata. CRC and dimensions alone
 /// cannot detect a truncated deflate stream in an otherwise valid container.

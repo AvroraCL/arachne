@@ -1232,6 +1232,7 @@ export async function imageExportInput(doc,request,{scratch,signal}={}){
     const image=imageSourceDocument(doc,documentId),layer=image.layers.find(item=>item.id===maskLayerId);
     if(!hasImageLayerMask(layer))throw Error('请选择带蒙版的图层');
     const input=assembleImageInput(doc,documentId,image,{layers:[layer],assets:imageLayerAssets(layer),resolution:4096},[]);
+    input.paint.imageDocuments[documentId].bitDepth=image.bitDepth??8;
     return {...input,exportDocument:true,imagePng:true,maskLayerId};
   }
   if(pngDepth!==undefined&&(![8,16].includes(pngDepth)||imageChannel!==undefined||Object.keys(settings).length))throw Error('请选择原工作空间 8 或 16 位 PNG');
@@ -1863,16 +1864,21 @@ export async function importDocumentPhoto(doc,request){
     return applyImportedPaint(current,target,stagedPaintAsset(current,stage,photo,label));
   });
 }
+function pngIntakeArgs(doc,{imageLayer},stage,command){
+  const target=imageLayer&&doc.paint?.imageDocuments?.[imageLayer.documentId];
+  const drawing=target&&imageLayer.writeChannel===undefined&&imageCompositionSpace(target)!=='linear';
+  return drawing?[command,stage,'--drawing']:[command,stage];
+}
 export async function importPaint(doc,request){
   const {revision,data}=request;
   if(doc.revision!==revision)throw revisionError(doc);
   return withPaintAssetStage(doc,async stage=>{
-    const asset=await runAssetIntake(['prepare-png-upload',stage],[typeof data==='string'?data:'']);
+    const asset=await runAssetIntake(pngIntakeArgs(doc,request,stage,'prepare-png-upload'),[typeof data==='string'?data:'']);
     return importPreparedPaint(read(doc.id),request,stage,asset);
   });
 }
 export async function importBinaryPaint(id,request,stage,chunks){
-  const asset=await runAssetIntake(['prepare-binary-png',stage],chunks);
+  const asset=await runAssetIntake(pngIntakeArgs(request.imageLayer?read(id):{},request,stage,'prepare-binary-png'),chunks);
   // A streamed upload may overlap a paint edit. Re-read before committing.
   return importPreparedPaint(read(id),request,stage,asset);
 }
