@@ -1,8 +1,7 @@
 // SVGLoader handles shape geometry and presentation but does not model the
 // instance tree. Expand references in an inert XML tree first, so each copy
 // inherits its own transform, paint, opacity and label. No external fetches.
-import {planDrawingVector} from './uv-selection-geometry.mjs';
-import {imageLayerLimit} from './image-layer-batch.mjs';
+import {drawingLayerLimit,planDrawingVector} from './uv-selection-geometry.mjs';
 
 const xlink='http://www.w3.org/1999/xlink';
 const svg='http://www.w3.org/2000/svg';
@@ -89,7 +88,7 @@ export function resolvePercentages(node,width,height){
 
 export function expandSVGReferences(root,width,height){
   if(!root.querySelector('use,symbol'))return root;
-  const ids=new Map(),doc=root.ownerDocument;
+  const ids=new Map(),doc=root.ownerDocument,imageLayerLimit=drawingLayerLimit();
   for(const node of root.querySelectorAll('[id]')){
     if(ids.has(node.id))throw Error('SVG 图形标识重复，请在导出前整理 ID');
     ids.set(node.id,node);
