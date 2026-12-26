@@ -249,6 +249,34 @@ test('zero bend and parallel shrinkwrap retain polygon interpolation and authore
   }
 });
 
+test('spline millimeters and bend radius match baked dimensions under nonuniform and reflected parent scales',async()=>{
+  const points=[[-1,0,-1],[-1,0,1],[0,0,1],[0,0,-1],[1,0,1],[1,0,-1]];
+  const faces=[[0,1,2,0,2,3,3,2,4,3,4,5]],scaled=[.5,3,1];
+  const reference=fixture(points.map(p=>p.map((x,i)=>x*scaled[i])),faces);
+  const corners=result=>[...loadPart(unpack(result.bytes),0).faces.values()].flat().map(c=>c.p.toArray());
+  for(const control of [[50,50],null]){
+    const op={type:'curveDeform',axis:'X',angle:60,control};
+    const expected=corners(await edit(reference,op));
+    for(const sign of [1,-1]){
+      const {doc,bin}=unpack(fixture(points,faces));
+      doc.nodes.push({children:[0],scale:[.5,3*sign,1]});doc.scenes[0].nodes=[1];
+      const first=await edit(writer(doc,bin).finish(),op);
+      if(control&&sign===1){
+        const legacy=unpack(first.bytes);
+        delete legacy.doc.asset.extras.arachneHardSurface.steps[0].metricBend;
+        const old=await edit(writer(legacy.doc,legacy.bin).finish(),op,{index:0});
+        assert.deepEqual(corners(old),corners(await edit(fixture(points,faces),op)));
+      }
+      for(const result of [first,await edit(first.bytes,op,{index:0})]){
+        corners(result).forEach((p,i)=>p.forEach((x,j)=>{
+          const actual=x*scaled[j]*(j===1?sign:1),wanted=expected[i][j]*(j===1?sign:1);
+          assert.ok(Math.abs(actual-wanted)<1e-6,actual+' != '+wanted);
+        }));
+      }
+    }
+  }
+});
+
 test('flipping selected normals reverses their tangent sign without changing a shared corner',async()=>{
   const {doc,bin}=unpack(fixture([[0,0,0],[1,0,0],[1,1,0],[0,1,0]],[[0,1,2,0,2,3]]));
   const w=writer(doc,bin),part=doc.meshes[0].primitives[0];

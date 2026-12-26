@@ -197,11 +197,18 @@ function wrap(op,{doc,part,primitiveCount,hidden}){
 }
 
 function deform(inputs,op,context){
-  if(op.copyTriangles&&op.type==='curveDeform'&&!op.control&&op.angle===0)return;
+  if(op.copyTriangles&&op.type==='curveDeform'&&(op.control?op.control.every(v=>v===0):op.angle===0))return;
   const points=[],ids=new Map();
   for(const mesh of inputs)for(const face of mesh.faces.values())for(const c of face)
     if(!ids.has(c.p))ids.set(c.p,points.push(c.p.toArray())-1);
-  const axis=['X','Y','Z'].indexOf(op.axis);
+  const axis=['X','Y','Z'].indexOf(op.axis),b=(axis+1)%3;
+  // Both a circular bend and the spline arc length depend on physical
+  // dimensions. Keep axis signs local, like the array and mirror controls.
+  const scale=op.metricBend&&new Vector3().setFromMatrixScale(worldMatrix(context.doc,op.node));
+  if(scale)for(const p of points){
+    p[axis]*=scale.getComponent(axis);
+    p[b]*=scale.getComponent(b);
+  }
   let result;
   if(op.type==='shrinkwrap'){
     const project=wrap(op,context);
@@ -210,12 +217,15 @@ function deform(inputs,op,context){
     const lo=points.reduce((m,q)=>Math.min(m,q[axis]),Infinity),hi=points.reduce((m,q)=>Math.max(m,q[axis]),-Infinity);
     if(hi-lo<1e-12)throw Error('变形轴上没有跨度');
     const curve=new CatmullRomCurve3([0,...op.control,0].map((d,i)=>new Vector3(lo+(hi-lo)*i/3,d/1000,0)));
-    const b=(axis+1)%3;
     result=points.map(q=>{
       const u=(q[axis]-lo)/(hi-lo),p=curve.getPointAt(u),t=curve.getTangentAt(u);
       const r=q.slice();r[axis]=p.x-t.y*q[b];r[b]=p.y+t.x*q[b];return new Vector3(...r);
     });
   }else result=modelTools({mode:'bend',points,axis,angle:op.angle}).map(q=>new Vector3(...q));
+  if(scale)for(const p of result){
+    p.setComponent(axis,p.getComponent(axis)/scale.getComponent(axis));
+    p.setComponent(b,p.getComponent(b)/scale.getComponent(b));
+  }
   const offset=new Vector3(),delta=new Vector3(),moved=c=>result[ids.get(c.p)];
   for(const mesh of inputs)for(const [id,face] of mesh.faces){
     // Projection can be a pure translation. Flattening its authored split
