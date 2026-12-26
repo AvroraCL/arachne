@@ -34,6 +34,8 @@ struct Input {
     #[serde(default)]
     triangles: Vec<Tri>,
     #[serde(default)]
+    polygons: Vec<usize>,
+    #[serde(default)]
     locked: Vec<usize>,
     #[serde(default)]
     slots: Vec<usize>,
@@ -50,7 +52,10 @@ struct Input {
     #[serde(default)]
     angle: f64,
 }
-fn inspect(p: &[P], t: &[Tri], detail: bool) -> Value {
+fn inspect(p: &[P], t: &[Tri], polygons: &[usize], detail: bool) -> Value {
+    if !polygons.is_empty() && polygons.len() != t.len() {
+        return json!({"error":"多边形与三角面数量不匹配"});
+    }
     let mut pos = BTreeMap::new();
     let ids: Vec<_> = p
         .iter()
@@ -62,7 +67,7 @@ fn inspect(p: &[P], t: &[Tri], detail: bool) -> Value {
         .collect();
     let mut used = vec![false; p.len()];
     let mut faces = BTreeMap::new();
-    let mut sides = BTreeMap::new();
+    let mut sides = Vec::with_capacity(t.len() * 3);
     let mut duplicates = Vec::new();
     let mut degenerate = Vec::new();
     for (row, &tri) in t.iter().enumerate() {
@@ -81,17 +86,27 @@ fn inspect(p: &[P], t: &[Tri], detail: bool) -> Value {
         if first != row {
             duplicates.push([first, row]);
         }
+        let polygon = polygons.get(row).copied().unwrap_or(row);
         for i in 0..3 {
-            let (a, b) = (f[i], f[(i + 1) % 3]);
-            // Store an actual render edge for selection, not the welded IDs.
-            let (counts, _) = sides
-                .entry(key(a, b))
-                .or_insert(([0usize; 2], [tri[i], tri[(i + 1) % 3]]));
-            counts[usize::from(a > b)] += 1;
+            sides.push((key(f[i], f[(i + 1) % 3]), polygon, row, i));
         }
     }
     let (mut boundary, mut nonmanifold, mut winding) = (Vec::new(), Vec::new(), Vec::new());
-    for ([a, b], edge) in sides.into_values() {
+    // Group coincident sides by authored polygon before testing incidence.
+    // An internal triangulation diagonal cannot be selected in edit mode,
+    // even if another material happens to have a real edge at that position.
+    sides.sort_unstable();
+    for incident in sides.chunk_by(|a, b| a.0 == b.0) {
+        let mut counts = [0usize; 2];
+        let mut edge = None;
+        for polygon in incident.chunk_by(|a, b| a.1 == b.1) {
+            let &[(_, _, row, i)] = polygon else { continue };
+            let (a, b) = (t[row][i], t[row][(i + 1) % 3]);
+            counts[usize::from(ids[a] > ids[b])] += 1;
+            edge.get_or_insert([a, b]);
+        }
+        let Some(edge) = edge else { continue };
+        let [a, b] = counts;
         match a + b {
             1 => boundary.push(edge),
             2 if a != b => winding.push(edge),
@@ -246,7 +261,9 @@ pub(super) fn process(bytes: &[u8]) -> Value {
         {
             strips(&input)
         }
-        "inspect" | "inspectDetails" => inspect(p, t, input.mode == "inspectDetails"),
+        "inspect" | "inspectDetails" => {
+            inspect(p, t, &input.polygons, input.mode == "inspectDetails")
+        }
         "simplify" if input.ratio > 0. && input.ratio <= 1. => simplify(p, &input),
         "normals" => {
             let mut sums = vec![[0.; 3]; p.len()];
