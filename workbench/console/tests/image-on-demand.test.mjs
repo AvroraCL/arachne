@@ -76,3 +76,34 @@ test('windowed image layers match full PNG sampling under rotation, stretch and 
     }
   }
 });
+
+test('pixel-aligned placed rows clip at every edge and reuse only identical local sources',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'arachne-aligned-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const width=97,height=50,pixels=Buffer.alloc(width*height*4);
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+    pixels.set([x*2,y*5,x^y,255],(y*width+x)*4);
+  }
+  const paths=Array.from({length:4},(_,i)=>join(dir,i+'.png'));
+  const png=sharp(pixels,{raw:{width,height,channels:4}}).png();
+  for(const path of paths)await png.toFile(path);
+  const assets={...paths},side=64;
+  const read=layers=>preview({assets,liveResolution:256,imageDocumentId:'main',
+    paint:{imageDocuments:{main:documentWith(layers)}},imageWindow:[2016,2016,side],imageWindowOnly:true});
+  const at=(dx,dy)=>({...base,id:'placed',asset:'0',scale:width/4096,
+    x:(2016+dx+width/2)/4096,y:(2016+dy+height/2)/4096});
+  for(const [dx,dy] of [[8,6],[-42,-8],[-1,48],[63,63],[-96,-49],[-97,0],[64,0]]){
+    const expected=Buffer.alloc(side*side*4);
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+      const i=x+dx,j=y+dy;
+      if(i>=0&&i<side&&j>=0&&j<side) pixels.copy(expected,(j*side+i)*4,(y*width+x)*4,(y*width+x+1)*4);
+    }
+    const bytes=read([at(dx,dy)]);
+    assert.equal(bytes[0],87);
+    assert.ok(bytes.subarray(1).equals(expected),'offset '+[dx,dy]);
+  }
+  const stack=[at(8,6),at(8,6),at(-4,6),{...at(-4,6),rotation:13}]
+    .map((layer,i)=>({...layer,id:'layer'+i,opacity:.34+i*.1}));
+  const independent=stack.map((layer,i)=>({...layer,asset:String(i)}));
+  assert.deepEqual(read(stack),read(independent));
+});

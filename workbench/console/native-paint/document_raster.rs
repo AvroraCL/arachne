@@ -250,6 +250,7 @@ pub(crate) fn with_layer_mask<T>(
 ) -> Result<T> {
     let canvas = Canvas {
         image_cache: None,
+        tile_cache: None,
         grid: [size, size, 0, 0],
         window: None,
         space: "srgb",
@@ -412,6 +413,7 @@ fn render_mask(
     };
     let canvas = Canvas {
         image_cache: None,
+        tile_cache: None,
         grid,
         window,
         space: document.color_space,
@@ -534,8 +536,10 @@ pub(crate) fn render_brush_preview(
         | u8::from(layer.mask_enabled) * MASK
         | u8::from(feather != 0.0) * FEATHER;
     let brush = BrushWindow { size, x: x - left, y: y - top, side, feather, flags };
+    let tile_cache = Cell::new(None);
     let canvas = Canvas {
         image_cache: None,
+        tile_cache: Some(&tile_cache),
         grid: [size, EDITING_SIDE, left, EDITING_SIDE - top - size],
         window: Some(window),
         space: document.color_space,
@@ -600,6 +604,7 @@ pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: Lay
     let document = Document::deserialize(raw)?;
     let mut source = Canvas {
         image_cache: None,
+        tile_cache: None,
         grid: [size, size, 0, 0], window: None,
         space: document.color_space, transfer: WorkingTransfer::new(document.color_space),
         assets: renderer.assets, embedded: Default::default(),
@@ -671,8 +676,10 @@ fn render_stack<'a, T>(
     let Plan { grid, frame, window } = plan;
     let side = grid[0];
     let transfer = WorkingTransfer::new(document.color_space);
+    let tile_cache = Cell::new(None);
     let canvas = Canvas {
         image_cache: None,
+        tile_cache: window.map(|_| &tile_cache),
         grid,
         window,
         space: document.color_space,
@@ -806,8 +813,21 @@ fn replay_mask_group(
 
 struct CachedImage { id:String, size:[usize;2], pixels:Vec<Pixel> }
 
+// One recent crop per local render. The canvas grid, asset map and working
+// space are fixed for its lifetime; never reuse decoded pixels across requests.
+struct DecodedTile {
+    path: PathBuf,
+    authored: bool,
+    placement: [f64; 6],
+    sample: Option<usize>,
+    size: [usize; 2],
+    crop: [usize; 3],
+    pixels: Vec<Pixel>,
+}
+
 struct Canvas<'a> {
     image_cache: Option<&'a CachedImage>,
+    tile_cache: Option<&'a Cell<Option<DecodedTile>>>,
     grid: [usize; 4],
     window: Option<[usize; 3]>,
     space: &'a str,
@@ -1362,9 +1382,21 @@ impl Canvas<'_> {
                     if let Some(image)=self.image_cache.filter(|img|raw["id"]==img.id && paint.channel.is_none()){
                         return self.image(paint, image.size, &image.pixels, placement, warp.as_ref(), [0, 0, image.size[0]]);
                     }
-                    let reader = crate::document_png::open_raster(self.asset(&raw["asset"])?)?;
-                    let size = [reader.info().width as usize, reader.info().height as usize];
+                    let path = self.asset(&raw["asset"])?;
+                    let authored = !raw["text"].is_null() || paint.channel.is_some();
                     let sample = paint.local_pixel();
+                    if let Some(cache) = self.tile_cache {
+                        if let Some(tile) = cache.take().filter(|tile| {
+                            warp.is_none() && tile.path == *path && tile.authored == authored
+                                && tile.placement == placement && tile.sample == sample
+                        }) {
+                            self.image(paint, tile.size, &tile.pixels, placement, None, tile.crop)?;
+                            cache.set(Some(tile));
+                            return Ok(());
+                        }
+                    }
+                    let reader = crate::document_png::open_raster(path)?;
+                    let size = [reader.info().width as usize, reader.info().height as usize];
                     let [x, y, stride, height] = if warp.is_none()
                         && (self.grid[0] < self.grid[1] || sample.is_some())
                     {
@@ -1374,10 +1406,18 @@ impl Canvas<'_> {
                         [0, 0, size[0], size[1]]
                     };
                     let pixels = crate::document_png::placed_image_pixels(
-                        reader, self.space, !raw["text"].is_null() || paint.channel.is_some(),
-                        [x, y, stride, height],
+                        reader, self.space, authored, [x, y, stride, height],
                     )?;
-                    self.image(paint, size, &pixels, placement, warp.as_ref(), [x, y, stride])?;
+                    let crop = [x, y, stride];
+                    self.image(paint, size, &pixels, placement, warp.as_ref(), crop)?;
+                    if let Some(cache) = self.tile_cache {
+                        // A typical 256px brush tile plus bilinear taps fits in 2 MiB.
+                        if warp.is_none() && pixels.len() <= 2 * 1024 * 1024 / size_of::<Pixel>() {
+                            cache.set(Some(DecodedTile {
+                                path: path.clone(), authored, placement, sample, size, crop, pixels,
+                            }));
+                        }
+                    }
                 }
             }
             Some("shape") => {
@@ -1525,33 +1565,39 @@ impl Canvas<'_> {
             )?;
             return Ok(());
         }
-        let [side, raster, left, bottom] = self.grid;
-        let top = raster - bottom - side;
         let sample = paint.local_pixel();
-        if size == [raster; 2] && placement == [0.5, 0.5, 1.0, 0.0, 1.0, 1.0] {
-            if let Some(id) = sample {
-                let offset = (top + side - 1 - id / side - oy) * stride + left + id % side - ox;
-                let ink = pixels[offset];
-                if ink[3] > 0.0 {
-                    paint.draw(std::iter::once((id, ink)));
-                }
+        let (affine, rows, side) = self.image_placement(size, placement, sample);
+        if rows[0] >= rows[1] {
+            return Ok(());
+        }
+        // A 1:1 image may occupy only part of the editing grid. At exact
+        // pixel centers both interpolation weights are zero. Intersect the
+        // source with this tile and draw its rows without staging samples.
+        let [a, b, x, d, e, y] = affine;
+        if [a, b, d, e] == [1., 0., 0., 1.] && x.fract() == 0. && y.fract() == 0. {
+            let overlap = |offset: f64, length: usize| {
+                let dst = (-offset).max(0.) as usize;
+                let src = offset.max(0.) as usize;
+                (dst, src, side.saturating_sub(dst).min(length.saturating_sub(src)))
+            };
+            let (left, sx, width) = overlap(x, size[0]);
+            let (top, sy, height) = overlap(y, size[1]);
+            if width == 0 || height == 0 {
                 return Ok(());
             }
-            for [first, last, _, _] in bands([0, side, 0, side]) {
+            let bottom = side - top - height;
+            for [first, last, _, _] in bands([0, height, 0, width]) {
                 paint.draw((first..last).flat_map(|row| {
-                    let start = (top + side - 1 - row - oy) * stride + left - ox;
-                    pixels[start..start + side]
+                    let start = (sy + height - 1 - row - oy) * stride + (sx - ox);
+                    let dst = (bottom + row) * side + left;
+                    pixels[start..start + width]
                         .iter()
                         .copied()
                         .enumerate()
                         .filter(|(_, ink)| ink[3] > 0.0)
-                        .map(move |(col, ink)| (row * side + col, ink))
+                        .map(move |(col, ink)| (sample.unwrap_or(dst + col), ink))
                 }));
             }
-            return Ok(());
-        }
-        let (affine, rows, side) = self.image_placement(size, placement, sample);
-        if rows[0] >= rows[1] {
             return Ok(());
         }
         let step = (131072 / side).max(1).min(rows[1] - rows[0]);

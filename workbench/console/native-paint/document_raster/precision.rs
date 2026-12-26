@@ -110,6 +110,7 @@ pub(crate) fn write_png(input: &DocumentInput, wide: bool, out: impl Write) -> R
         };
         let mut canvas = Canvas {
             image_cache: cached.as_ref(),
+            tile_cache: None,
             grid: [TILE, res, 0, 0],
             window: None,
             space,
