@@ -315,6 +315,14 @@ Web 顶栏、浏览器标签页、macOS 应用和 Windows 工作台都使用阿�
 
 运行 `npm test` 前，用 Python 3.12 安装 `workbench/console/requirements.txt` 中的像素参考测试依赖。使用虚拟环境时，将 `ARACHNE_PYTHON` 指向其中的解释器。可运行 `npm --prefix workbench/console run verify:native-render` 验收旧模型提示、内置视口、4K 烘焙和 PNG 出图。完整示例流程使用 `npm run verify:demo`。运行 `npm --prefix workbench/console run verify:model-import` 可从空数据目录验收 GLB 导入、原 UV 保留、编辑后重建表面、正式出图、完整 ZIP 导出及在空数据目录恢复。
 
+### macOS 开发缓存
+
+在源码目录完成默认的 `build-tools native` 构建，或成功运行工作台的 `npm test`、`npm run package:desktop`、`npm run package:mac`、`npm run package:win` 后，最多每 6 小时检查一次 Rust 调试缓存。直接执行 `cargo test`、`cargo build` 不触发维护。没有后台服务，桌面应用不执行清理。
+
+检查范围为 `workbench/console/native-paint/target/debug` 中的 `deps` 和可识别的 `incremental`。按硬链接去重，达到 30 GiB 或磁盘可用空间低于 50 GiB 时，优先回收较旧的文件，目标为 15 GiB。仅回收至少 24 小时未改动的 rustc 对象文件和至少 72 小时未改动的完整增量缓存。即使空间不足，也保留近期缓存、正在使用或内容不明的目录。不会清除工程、测试留档、安装包、可执行文件或系统临时目录。构建工具会在需要时重新生成缓存。
+
+在仓库根目录运行 `npm --prefix workbench/console run dev:clean` 仅预览，字节数按文件系统分配量估算。追加 `-- --apply` 可手动回收所有达到时间条件的缓存，仍检查 Git、打开的文件和 Cargo 锁。设置 `ARACHNE_DEV_CLEAN=0` 关闭自动检查。指定 `CARGO_TARGET_DIR` 时跳过维护。最近 64 次记录保存在 `native-paint/target/dev-clean.jsonl`，其中 `freeDeltaBytes` 是同期磁盘可用空间的变化，可能受其他任务影响。
+
 ## 许可
 
 阿拉克涅自有源码采用 **GPL-3.0-only**，详见 [LICENSE](LICENSE)。第三方依赖和字体保留各自许可证，见 [第三方说明](THIRD_PARTY.md)。

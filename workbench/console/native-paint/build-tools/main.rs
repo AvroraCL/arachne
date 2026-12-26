@@ -278,7 +278,21 @@ fn execute(mut args: impl Iterator<Item = OsString>) -> Result<()> {
             if args.next().is_some() {
                 return Err(USAGE.into());
             }
-            build.native(&destination, false)
+            build.native(&destination, false)?;
+            // Package builds have a separate post-success hook. A standalone
+            // developer build may maintain its own cache, never the output path.
+            #[cfg(target_os = "macos")]
+            if destination == workbench
+                && env::var_os("ARACHNE_DEV_CLEAN").as_deref() != Some(OsStr::new("0"))
+            {
+                let _ = Command::new("/usr/bin/python3")
+                    .args(["-I", "-B"])
+                    .arg(workbench.join("scripts/dev-clean.py"))
+                    .arg("--auto")
+                    .stdout(process::Stdio::null())
+                    .status();
+            }
+            Ok(())
         }
         Some("windows-x64") => {
             let destination = PathBuf::from(args.next().ok_or(USAGE)?);
