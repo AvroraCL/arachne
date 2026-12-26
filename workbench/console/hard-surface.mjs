@@ -509,8 +509,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
   const target=uvEdit&&bakedBytes?unpack(bakedBytes):current;
   if(atlas&&request.preview)return planUVAtlas(target,request.operation,true);
   if(uvEdit&&(request.index!=null||request.beforeModifiers||request.preview))throw Error('UV 调整只能用于当前网格');
-  if(uvEdit&&set&&previous)throw Error('附加 UV 请在无建模历史的 GLB 副本上编辑，避免覆盖修改器');
-  const edits=copy?copyUVSet(target,request.operation):atlas?planUVAtlas(target,request.operation):uvEdit?planUVEdit(current,request.operation):null;
+  const edits=copy?copyUVSet(target,request.operation,!!previous):atlas?planUVAtlas(target,request.operation):uvEdit?planUVEdit(current,request.operation):null;
   const transfer=set||copy?undefined:atlas?uvCorrespondence(edits):uvEdit&&request.operation.keepPaint===true?
     editCorrespondence(current,request.operation.material,edits):undefined;
   if(uvEdit&&!previous)return {bytes:writeUVLayout(target,edits,set),transfer};
@@ -574,7 +573,9 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
     }
   }
   appendBakedFrame(current,bakedBytes,request,frames,previous?.steps.length??0);
-  if(edits)frames.push({at:steps.length,changes:edits.map(({node,primitive,offsets})=>({node,primitive,uv:offsets}))});
+  if(edits)frames.push({at:steps.length,changes:edits.map(({node,primitive,offsets})=>({
+    node,primitive,uv:offsets??[],...set&&{set},...copy&&{from:request.operation.from??0}
+  }))});
   // Without authored groups, the viewport identifies vertices by accessor row.
   // Follow the same rule for a weld on untouched geometry, including exact duplicates.
   function part(node,i){
@@ -645,7 +646,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
   function applyFrames(at){
     for(const frame of frames.filter(f=>f.at===at))for(const edit of frame.changes){
       if(edit.uv){
-        applyUVFrame(part(edit.node,edit.primitive),edit.uv);
+        applyUVFrame(part(edit.node,edit.primitive),edit.uv,edit.set,edit.from);
       }else if(edit.matrix){
         const obj=doc.nodes[edit.node];
         if(!obj||edit.matrix.length!==16||!edit.matrix.every(Number.isFinite))throw Error('物体变换记录无效');

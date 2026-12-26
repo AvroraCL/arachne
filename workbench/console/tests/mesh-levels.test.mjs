@@ -153,3 +153,19 @@ test('M-01 上盖的集合布尔、剖切、投影和对称重拓扑保持封闭
     }else assert.ok(m.faces.size>loadPart(unpack(source),node).faces.size);
   }
 });
+
+test('M-01 array does not block an independent UV channel on another material',async()=>{
+  const operation={type:'array',node,axis:'X',count:2,mm:1500,primitive:0};
+  const {bytes}=await evaluateMesh(source,{operation});
+  const copy=await evaluateMesh(bytes,{operation:{type:'uvCopy',material:'Graphite',set:1}});
+  const updated=await evaluateMesh(copy.bytes,{index:0,operation:{...operation,count:3}});
+  const file=unpack(updated.bytes);
+  assert.equal(meshHistory(updated.bytes)[0].count,3);
+  let checked=0;
+  for(const obj of file.doc.nodes)for(const part of file.doc.meshes[obj.mesh]?.primitives??[]){
+    const {TEXCOORD_0:a,TEXCOORD_1:b}=part.attributes;
+    if(file.doc.materials[part.material].name!=='Graphite'){assert.equal(b,undefined);continue;}
+    assert.deepEqual(rows(file,a,'VEC2'),rows(file,b,'VEC2'));checked++;
+  }
+  assert.ok(checked>1);
+});

@@ -216,31 +216,50 @@ export function writeUVLayout(file,edits,set=0){
 
 // Replay edits at their exact stack position. Reject an upstream modifier
 // change if it would silently redirect the stored UV selection.
-export function applyUVFrame(mesh,offsets){
+export function applyUVFrame(mesh,offsets,set=0,from){
+  const key=coordinate(set),copy=from!==undefined;
+  const source=copy&&coordinate(from),names=mesh.channelNames??[];
+  if(copy&&(!set||names.includes(key)||set>1&&!names.includes(coordinate(set-1)))||
+     !copy&&set&&!names.includes(key))throw Error('建模操作与后续 UV 通道冲突');
+  // A copy records the channel numbers only. Upstream changes can add
+  // vertices and the new corners inherit their own source coordinates.
   const corners=[];
   for(const face of mesh.faces.values()){
-    for(let i=0;i<face.length;i++)face[i]={...face[i],uv:face[i].uv.clone()};
-    for(const tri of triangles(face))for(const i of tri)corners.push(face[i]);
+    for(let i=0;i<face.length;i++){
+      const c=face[i];
+      if(!set)face[i]={...c,uv:c.uv.clone()};
+      else{
+        const pair=copy&&!from?c.uv.toArray():c.extra?.[source||key]?.slice();
+        if(!pair)throw Error('建模操作与后续 UV 通道冲突');
+        face[i]={...c,extra:{...c.extra,[key]:pair}};
+      }
+    }
+    if(!copy)for(const tri of triangles(face))for(const i of tri)corners.push(set?face[i].extra[key]:face[i].uv);
+  }
+  if(copy){
+    mesh.channelNames=[...names,key];
+    return;
   }
   for(const [i,u,v] of offsets){
-    const p=corners[i]?.uv;
-    if(!p||Math.abs(p.x-u)>1e-6||Math.abs(p.y-v)>1e-6)throw Error('建模操作与后续 UV 调整冲突');
+    const p=corners[i];
+    if(!p||Math.abs((set?p[0]:p.x)-u)>1e-6||Math.abs((set?p[1]:p.y)-v)>1e-6)throw Error('建模操作与后续 UV 调整冲突');
   }
   const assigned=new Set();
   for(const [i,,,u,v] of offsets){
-    const p=corners[i].uv;
-    if(assigned.has(p)&&(p.x!==u||p.y!==v))throw Error('无法在同一多边形内部切分 UV 接缝');
-    p.set(u,v);assigned.add(p);
+    const p=corners[i];
+    if(assigned.has(p)&&((set?p[0]:p.x)!==u||(set?p[1]:p.y)!==v))throw Error('无法在同一多边形内部切分 UV 接缝');
+    if(set){p[0]=u;p[1]=v;}else p.set(u,v);
+    assigned.add(p);
   }
 }
 
-export function copyUVSet(file,{material,set,from=0}){
+export function copyUVSet(file,{material,set,from=0},history=false){
   const inputs=parts(file,material);
   if(!set||inputs.some(({part})=>part.attributes[coordinate(set)]!=null||
       part.attributes[coordinate(from)]==null||part.attributes[coordinate(set-1)]==null))
     throw Error('UV 通道已存在或各部件通道不一致');
   return inputs.map(({node,primitive,part})=>({node,primitive,
-    values:rows(file,part.attributes[coordinate(from)],'VEC2').flat()}));
+    values:history?undefined:rows(file,part.attributes[coordinate(from)],'VEC2').flat()}));
 }
 export function relaxUV(file,{material,set=0,selected,pins,keepPaint}){
   const changes=[];

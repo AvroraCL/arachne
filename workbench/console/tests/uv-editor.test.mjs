@@ -419,3 +419,26 @@ test('packed atlas rechecks coincident vertices, authored groups and UVs after i
   part.indices[0]=8;
   assert.throws(pack,/索引/);
 });
+
+test('array history replays secondary UV copy, edits and packing without transferring paint',async()=>{
+  const source=cube(),material=unpack(source).doc.materials[0].name;
+  const operation={type:'array',node:0,primitive:0,axis:'X',mm:3000,count:2};
+  const run=async(bytes,op)=>evaluateMesh(bytes,{operation:{material,...op}});
+  const {bytes}=await evaluateMesh(source,{operation});
+  const read=(b,set=0)=>readUVLayout(unpack(b),material,set).layout;
+  const copy=await run(bytes,{type:'uvCopy',set:1});
+  assert.deepEqual(read(copy.bytes,1),read(bytes));
+  const grown=await evaluateMesh(copy.bytes,{index:0,operation:{...operation,count:3}});
+  assert.deepEqual(read(grown.bytes,1),read(grown.bytes));
+  const move=await run(copy.bytes,{type:'uvEdit',set:1,keepPaint:true,
+    changes:[{node:0,primitive:0,points:[[0,.42,.41]]}]});
+  assert.equal(move.transfer,undefined);
+  assert.notDeepEqual(read(move.bytes,1),read(bytes));
+  const second=await run(move.bytes,{type:'uvCopy',set:2,from:1});
+  assert.deepEqual(read(second.bytes,2),read(move.bytes,1));
+  const pack=await run(second.bytes,{type:'uvAtlas',set:2,method:'pack',rotate:true,margin:5});
+  assert.equal(pack.transfer,undefined);
+  assert.deepEqual(read(pack.bytes),read(bytes));
+  assert.deepEqual(read(pack.bytes,1),read(move.bytes,1));
+  assert.notDeepEqual(read(pack.bytes,2),read(move.bytes,1));
+});
