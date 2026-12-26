@@ -68,7 +68,10 @@ impl Band {
 
 enum Storage {
     Forward(Box<Band>),
-    Random(File),
+    Random {
+        file: File,
+        offsets: Vec<Option<u64>>,
+    },
     Packed(Vec<u8>),
 }
 
@@ -79,6 +82,7 @@ pub(crate) struct Source {
     wide: bool,
     transfer: WorkingTransfer,
     table: [f32; 256],
+    wide_table: Vec<f32>,
     gray: bool,
 }
 impl Source {
@@ -114,32 +118,55 @@ impl Source {
             }))
         } else {
             let bytes = stride * size[1];
-            let mut packed = Vec::new();
-            let mut file = if bytes <= budget {
+            let storage = if bytes <= budget {
+                let mut packed = Vec::new();
                 packed.try_reserve_exact(bytes)?;
-                None
-            } else {
-                Some(temporary_file(&std::env::temp_dir())?)
-            };
-            for _ in 0..size[1] {
-                let row = png.next_row()?.ok_or("PNG 行不完整")?;
-                if let Some(f) = &mut file {
-                    f.write_all(row.data())?;
-                } else {
-                    packed.extend_from_slice(row.data());
+                for _ in 0..size[1] {
+                    packed.extend_from_slice(png.next_row()?.ok_or("PNG 行不完整")?.data());
                 }
-            }
+                Storage::Packed(packed)
+            } else {
+                // Transparent gutters are common on placed artwork. Omit
+                // all-zero rows entirely, including their later disk seeks.
+                let mut file = temporary_file(&std::env::temp_dir())?;
+                let zero = vec![0; stride];
+                let mut offsets = Vec::with_capacity(size[1]);
+                let mut offset = 0;
+                for _ in 0..size[1] {
+                    let row = png.next_row()?.ok_or("PNG 行不完整")?;
+                    if channels % 2 == 0 && row.data() == zero {
+                        offsets.push(None);
+                    } else {
+                        file.write_all(row.data())?;
+                        offsets.push(Some(offset));
+                        offset += stride as u64;
+                    }
+                }
+                Storage::Random { file, offsets }
+            };
             png.finish()?;
-            file.map_or(Storage::Packed(packed), Storage::Random)
+            storage
+        };
+        // Evaluate exactly the original curve for every 16-bit code. Only
+        // independent channels can use this, never a grayscale conversion.
+        let gray = crate::transfer::gray_space(transfer);
+        let decode = WorkingTransfer::new(transfer);
+        let wide_table = if wide && channels == 4 && !gray && size[0] * size[1] >= 1024 * 1024 {
+            (0..=u16::MAX)
+                .map(|i| decode.decode([f32::from(i) / 65535.; 3])[0])
+                .collect()
+        } else {
+            Vec::new()
         };
         Ok(Some(Self {
             size,
             storage,
             channels,
             wide,
-            transfer: WorkingTransfer::new(transfer),
+            transfer: decode,
+            wide_table,
             table: working_decode_table(transfer),
-            gray: crate::transfer::gray_space(transfer),
+            gray,
         }))
     }
     pub fn finish(&mut self) -> Result<()> {
@@ -176,15 +203,31 @@ impl Source {
                     let off = off - band.top * stride;
                     &band.data[off..off + w * bpp]
                 }
-                Storage::Random(file) => {
+                Storage::Random { file, offsets } => {
+                    let Some(offset) = offsets[j] else {
+                        result.resize(result.len() + w, [0.; 4]);
+                        continue;
+                    };
                     scratch.resize(w * bpp, 0);
-                    file.seek(SeekFrom::Start(off as u64))?;
+                    file.seek(SeekFrom::Start(offset + (x * bpp) as u64))?;
                     file.read_exact(&mut scratch)?;
                     &scratch[..]
                 }
                 Storage::Packed(data) => &data[off..off + w * bpp],
             };
-            if self.wide {
+            if !self.wide_table.is_empty() {
+                result.extend(row.as_chunks::<8>().0.iter().map(|p| {
+                    let alpha = u16::from_be_bytes([p[6], p[7]]);
+                    if alpha == 0 {
+                        return [0.; 4];
+                    }
+                    let a = f32::from(alpha) / 65535.;
+                    let value = |k: usize| {
+                        self.wide_table[u16::from_be_bytes([p[k], p[k + 1]]) as usize] * a
+                    };
+                    [value(0), value(2), value(4), a]
+                }));
+            } else if self.wide {
                 result.extend(row.chunks_exact(bpp).map(|p| wide_pixel(p, &self.transfer)));
             } else {
                 let pixel = |p: &[u8]| {
@@ -204,5 +247,72 @@ impl Source {
             }
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document_png::document_raster_plane;
+    use png::{ColorType, Encoder};
+    use std::fs;
+
+    #[test]
+    fn adjacent_overlapping_and_backward_tiles_retain_exact_samples() -> Result<()> {
+        let name =
+            std::env::temp_dir().join(format!("arachne-strips-{}.png", uuid::Uuid::new_v4()));
+        for channels in [
+            ColorType::Rgba,
+            ColorType::Rgb,
+            ColorType::GrayscaleAlpha,
+            ColorType::Grayscale,
+        ] {
+            for depth in [BitDepth::Eight, BitDepth::Sixteen] {
+                let (width, height) = if depth == BitDepth::Sixteen && channels == ColorType::Rgba {
+                    (1024, 1024)
+                } else {
+                    (49, 35)
+                };
+                let mut data = Vec::new();
+                {
+                    let mut png = Encoder::new(&mut data, width, height);
+                    png.set_color(channels);
+                    png.set_depth(depth);
+                    let mut output = png.write_header()?;
+                    let stride = width as usize
+                        * channels.samples()
+                        * if depth == BitDepth::Eight { 1 } else { 2 };
+                    let mut bytes = vec![0; stride * height as usize];
+                    for (i, b) in bytes[..stride * 19].iter_mut().enumerate() {
+                        *b = (i * 67 + i / 37) as u8;
+                    }
+                    output.write_image_data(&bytes)?;
+                }
+                File::create_new(&name)?.write_all(&data)?;
+                let (_, pixels) = document_raster_plane(&name, "srgb", false, None)?;
+                for (span, budget) in [(Some(0.5), usize::MAX), (None, usize::MAX), (None, 0)] {
+                    let mut source = Source::open(&name, "srgb", false, span, budget)?.unwrap();
+                    let mut samples = vec![
+                        [0, 2, 23, 14],
+                        [22, 2, 27, 14],
+                        [1, 14, 44, 10],
+                        [7, 32, 40, 3],
+                    ];
+                    if span.is_none() {
+                        samples.reverse();
+                    }
+                    for r @ [x, y, w, _] in samples {
+                        let crop = source.crop(r)?;
+                        for (j, row) in crop.chunks_exact(w).enumerate() {
+                            let offset = (y + j) * width as usize + x;
+                            assert_eq!(row, &pixels[offset..offset + w]);
+                        }
+                    }
+                    source.finish()?;
+                }
+                fs::remove_file(&name)?;
+            }
+        }
+        Ok(())
     }
 }
