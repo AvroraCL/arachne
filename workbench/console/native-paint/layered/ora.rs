@@ -214,21 +214,14 @@ impl Import<'_> {
             (_, Some(icc)) => icc,
             _ => icc::profile_bytes(inferred)?,
         };
-        let profile = profile.to_vec();
-        if wide {
-            let convert =
-                (profile != icc::profile_bytes(self.working)?).then_some(profile.as_slice());
-            crate::document_photo::write_png_samples(
-                &mut reader,
-                &output,
-                1,
-                self.working,
-                convert,
-            )?;
-        } else {
-            let mut pixels = document_png::read_png_rgba(&mut reader, false)?;
-            super::save_rgba8(&output, [w, h], &mut pixels, Some(&profile), self.working)?;
-        }
+        let convert = (profile != icc::profile_bytes(self.working)?).then(|| profile.to_vec());
+        crate::document_photo::write_png_samples(
+            &mut reader,
+            &output,
+            1,
+            self.working,
+            convert.as_deref(),
+        )?;
         drop(reader);
         std::fs::remove_file(packed)?;
         Ok(filename)

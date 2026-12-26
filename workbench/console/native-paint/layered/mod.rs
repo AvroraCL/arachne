@@ -1,6 +1,6 @@
 //! Native layered image interchange. Codecs work only inside a private
 //! temporary directory. Project publication is a separate, atomic step.
-use crate::{asset_png, document_png, icc};
+use crate::{asset_png, icc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -108,32 +108,6 @@ struct Mask {
     base: f64,
     density: f64,
     feather: f64,
-}
-
-// Normalize once, straight from the embedded profile to the project. An
-// intermediate 8-bit sRGB layer would discard wide-gamut paint and precision.
-fn save_rgba8(
-    dst: &Path,
-    size: [u32; 2],
-    pixels: &mut [[u8; 4]],
-    profile: Option<&[u8]>,
-    working: &str,
-) -> Result<()> {
-    let mut file = BufWriter::new(File::create_new(dst)?);
-    let source = profile.unwrap_or(icc::profile_bytes("srgb")?);
-    let target = icc::profile_bytes(working)?;
-    crate::icc_pixels::with_rgba_conversion(source, target, size[0] as usize, |convert| {
-        document_png::write_working_png(size, working, working, &mut file, |write| {
-            for row in pixels.chunks_exact_mut(size[0] as usize) {
-                convert(row);
-                write(row)?;
-            }
-            Ok(())
-        })
-    })?
-    .map_err(|_| "无法转换到工程工作色彩空间")?;
-    file.flush()?;
-    Ok(())
 }
 
 // Paths come from our codecs only. No archive name is ever extracted.
