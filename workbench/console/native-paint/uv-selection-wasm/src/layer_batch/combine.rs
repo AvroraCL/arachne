@@ -74,7 +74,7 @@ impl Combine {
                 if request.persist {
                     let root = &layers[base];
                     let mut clear = vec![
-                        "asset", "embedded", "renderLink", "text", "textOrigin",
+                        "asset", "embedded", "renderLink", "text", "textOrigin", "textBaseline",
                         "x", "y", "scale", "rotation", "stretch", "warp", "shape",
                         "gradient", "gradientTransform", "strokes", "raster", "cloneSources",
                         "selectionSources", "brushSources", "edgeDecontaminate", "alphaLocked",
@@ -138,6 +138,7 @@ impl Combine {
                         "embedded",
                         "text",
                         "textOrigin",
+                        "textBaseline",
                         "shape",
                         "x",
                         "y",

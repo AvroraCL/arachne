@@ -40,6 +40,8 @@ struct Style {
     weight: i32,
     align: Alignment,
     font: Option<String>,
+    #[serde(default)]
+    strict_glyphs: bool,
     tracking: Option<i32>,
     leading: Option<usize>,
     #[serde(rename = "box")]
@@ -200,7 +202,9 @@ fn draw_tile(
 struct RasterText {
     png: Vec<u8>,
     origin: [i64; 2],
-    baseline: i64,
+    // Pixel coordinates inside the padded PNG. Keep the horizontal
+    // text-anchor and alphabetic baseline independent of ink bearings.
+    baseline: [f64; 2],
 }
 
 impl RasterText {
@@ -219,7 +223,7 @@ impl RasterText {
         }
         Ok([
             left as f64 - f64::from(w) / 2.,
-            self.baseline as f64 - f64::from(h) / 2.,
+            self.baseline[1] - f64::from(h) / 2.,
         ])
     }
 }
@@ -232,6 +236,11 @@ fn modern(
     coverage: Option<&[u32]>,
     private_font: bool,
 ) -> GlyphResult<RasterText> {
+    if style.strict_glyphs {
+        if let Some(ch) = style.content.chars().find(|&ch| !primary.contains(ch)) {
+            return Err(format!("SVG 指定字体缺少字形 U+{:04X}，请导入匹配字体或将文字转为路径", ch as u32).into());
+        }
+    }
     if private_font {
         let missing = text_flow::missing_glyphs(&style.content, coverage.unwrap_or_default());
         if !missing.is_empty() {
@@ -360,7 +369,10 @@ fn modern(
     Ok(RasterText {
         png,
         origin: [-canvas.left, -canvas.top],
-        baseline: ascent as i64 - canvas.top,
+        baseline: [
+            width as f64 * layout.align - canvas.left as f64,
+            ascent as f64 - canvas.top as f64,
+        ],
     })
 }
 
@@ -442,7 +454,7 @@ fn legacy(style: Style, lib: &Library, font: &GlyphFont) -> GlyphResult<RasterTe
     Ok(RasterText {
         png,
         origin,
-        baseline: -canvas.top,
+        baseline: [width * style.align.fraction() - canvas.left as f64, -canvas.top as f64],
     })
 }
 
@@ -477,7 +489,10 @@ pub fn prepare_text_asset(
     if fs::metadata(&output)?.len() > 24 * 1024 * 1024 {
         return Err("素材须为完整的 PNG，且不超过 24 MiB 和 8192 像素宽高".into());
     }
-    let mut result = serde_json::json!({"origin":raster.origin,"asset":crate::asset_png::stage_project_png(&output, folder)?});
+    let mut result = serde_json::json!({
+        "origin":raster.origin, "baseline":raster.baseline,
+        "asset":crate::asset_png::stage_project_png(&output, folder)?
+    });
     if let Some(anchors) = anchors {
         result["anchors"] = serde_json::json!(anchors);
     }
