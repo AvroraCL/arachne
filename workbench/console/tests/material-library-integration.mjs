@@ -1166,6 +1166,17 @@ try{
     assert.ok(group);
     assert.deepEqual(groupDoc.paint.layers.filter(layer=>layer.parentId===group.id).map(layer=>layer.id),[copy.id,dependent.id]);
     await label(group.id).waitFor();
+    await row(last.id).click();
+    await row(last.id).dispatchEvent('keydown',{key:'Backspace',isComposing:true});
+    await page.keyboard.press(cmd+'+Backspace');
+    await label(last.id).click();
+    const removed=page.waitForResponse(r=>r.url().endsWith(paint+'/commands'));
+    await page.keyboard.press('Delete');
+    const removeDoc=await (await removed).json();
+    assert.equal(removeDoc.revision,groupDoc.revision+1);
+    assert.ok(!removeDoc.paint.layers.some(layer=>layer.id===last.id));
+    assert.ok(removeDoc.paint.layers.some(layer=>layer.id===dependent.id));
+    await label(last.id).waitFor({state:'detached'});
     await page.locator('[data-area-mode=drawing]').click();
     const editor=page.locator('.editor-area[data-editor=image]').first();
     const canvas=editor.getByLabel('图像文档画布'),overlay=editor.locator('.area-selection-overlay');
@@ -1174,7 +1185,7 @@ try{
     await overlay.waitFor();
     await page.keyboard.press(cmd+'+d');
     await overlay.waitFor({state:'hidden'});
-    assert.equal(writes,2);
+    assert.equal(writes,3);
     await page.close();
   }
   assert.deepEqual(pageErrors,[]);

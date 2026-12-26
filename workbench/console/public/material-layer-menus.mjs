@@ -218,10 +218,18 @@ export function setupMaterialLayerMenus(ctx,{
       }
       return;
     }
+    handleDeleteKey(event);
+  });
+  function handleDeleteKey(event){
     if(event.key!=='Delete'&&event.key!=='Backspace')return;
-    if(event.target.closest('input,select,textarea'))return;
+    if(event.defaultPrevented||compositionKey(event)||event.metaKey||event.ctrlKey||event.altKey||event.shiftKey||
+       event.target.closest('input,select,textarea,.custom-select,[contenteditable]'))return;
     event.preventDefault();event.stopPropagation();
-    void deleteCurrentMaterialTarget();
+    if(!event.repeat)void deleteCurrentMaterialTarget();
+  }
+  // Additional material editors are mounted outside the primary layer tree.
+  document.addEventListener('keydown',event=>{
+    if(event.target.matches?.('[data-material-layer-id] .editor-layer-name[aria-pressed=true]'))handleDeleteKey(event);
   });
 
   const materialLayerMenu=createContextActions('材质图层操作',error=>void run(()=>{throw error;}));
