@@ -221,7 +221,7 @@ test('failed deferred drafts survive a blocked snapshot directory and retry once
     import assert from 'node:assert/strict';
     import fs from 'node:fs';
     import path from 'node:path';
-    const {atomic,commitCurrent,projectDir,flushProject,flushAllProjects,draftStatus,read,travel,saveProjectCheckpoint}=
+    const {atomic,commitCurrent,projectDir,flushProject,flushAllProjects,draftStatus,read,readProjectSnapshot,travel,saveProjectCheckpoint}=
       await import(${JSON.stringify(entry)});
     const setup=id=>atomic(path.join(projectDir(id),'project.json'),{
       id,name:id,revision:0,schemaVersion:1,workflowType:'pbr_paint',
@@ -232,11 +232,14 @@ test('failed deferred drafts survive a blocked snapshot directory and retry once
     const folder=projectDir('blocked'),jam=path.join(folder,'history-snapshots');
     fs.writeFileSync(jam,'occupied');
     write('blocked',1);write('blocked',2);write('other',1);
+    assert.deepEqual(readProjectSnapshot('blocked','2'),{head:{revision:'2',paint:true}});
     assert.equal(draftStatus('blocked'),'pending');
     assert.throws(()=>flushAllProjects());
     assert.equal(draftStatus('other'),'ready');
     assert.equal(read('other').revision,1);
     assert.equal(draftStatus('blocked'),'failed');
+    assert.equal(readProjectSnapshot('blocked','2').head.revision,'2');
+    assert.throws(()=>readProjectSnapshot('blocked','1'));
     assert.throws(()=>write('blocked',3));
     assert.equal(read('blocked').name,'blocked2');
     fs.unlinkSync(jam);

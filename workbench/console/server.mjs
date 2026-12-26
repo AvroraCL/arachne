@@ -183,7 +183,7 @@ function sendPaintSnapshot(req,res,id,url){
     clientTag:req.headers["if-none-match"],progressDelta:url.searchParams.get("jobProgress")==="1"};
   let response=projectSnapshot(request);
   if(response.readDocument!==undefined){
-    try{response=snapshotWithJobs(request,response.readDocument?readProjectSnapshot(id):undefined);}
+    try{response=snapshotWithJobs(request,response.readDocument?readProjectSnapshot(id,known):undefined);}
     catch(error){res.setHeader('X-Arachne-Draft',draftStatus(id));throw error;}
   }
   const headers={"Cache-Control":"no-store"};

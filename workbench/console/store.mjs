@@ -276,7 +276,13 @@ export function readProjectBytes(id){
   flushProject(id);
   return readProjectRecordBytes(projects,id,workspacePathLayout());
 }
-export function readProjectSnapshot(id){
+export function readProjectSnapshot(id,knownRevision){
+  // A client already holding this revision only needs job and draft status.
+  // Polling must not flush a burst early or repeatedly retry a failed write.
+  const hot=hotProjects.get(id);
+  if(hot?.pending.length&&knownRevision===String(hot.doc.revision)){
+    return {head:{revision:knownRevision,paint:usesRecoveryDraft(hot.doc)}};
+  }
   flushProject(id);
   return readProjectSnapshotRecord(projects,id,workspacePathLayout());
 }
