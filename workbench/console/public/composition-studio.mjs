@@ -1,4 +1,5 @@
 import {propertyRail} from './property-rail.mjs';
+import {compositionKey} from './text-input.mjs';
 import {aspectPresets,duration,layout,localTime,parameters,sampleKeys,sceneSample,sceneShot,sceneTransitions,sourceRange,supportedFps,textAligns,textFonts,transitions,validateComposition} from './composition-project.mjs';
 import {activeItem,retime,writeKey,fitLayers,releaseImage,splitItem,trimItem,trimLimits,snapEdge,itemLength} from './composition-edit.mjs';
 import {createComposition} from './composition-engine.mjs';
@@ -853,9 +854,8 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
     };
   }
   const onKey=e=>{
-    if(!views.size||e.isComposing||document.querySelector('dialog[open]'))return;
-    const active=[...views].some(v=>v.ctx.root.contains(e.target)||v.ctx.root.hasAttribute('data-active-area')||v.ctx.root.matches(':hover'));
-    if(!active||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+    if(!views.size||e.defaultPrevented||compositionKey(e)||document.querySelector('dialog[open]'))return;
+    if(e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
     if(drag){
       if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finishTrim(false);}
       return;
@@ -864,11 +864,18 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
       if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finishStageDrag(false);}
       return;
     }
+    // A toolbar or another editor may own focus while this area remains
+    // active. Only fall back to the active area for unfocused shortcuts.
+    const unfocused=e.target===document.body||e.target===document.documentElement;
+    const active=[...views].some(v=>!v.ctx.root.closest('[inert]')&&(unfocused?
+      v.ctx.root.hasAttribute('data-active-area')||v.ctx.root.matches(':hover'):v.ctx.root.contains(e.target)));
+    if(!active)return;
     const target=e.composedPath()[0];
+    if(e.code==='Space'&&target.closest?.('button,summary,[role=button]'))return;
     if(target.tagName==='INPUT'&&e.key==='Enter'){
       e.preventDefault();e.stopPropagation();target.blur();return;
     }
-    if(target.closest?.('input,textarea,select,[contenteditable],.area-menu,.area-editor-picker,.inspector-tabs'))return;
+    if(target.closest?.('input,textarea,select,[contenteditable],[role=textbox],[role=menu],[role=listbox],.custom-select,.area-menu,.area-editor-picker,.inspector-tabs'))return;
     const fn=({Space:play,ArrowLeft:()=>stopAt(frame-1),ArrowRight:()=>stopAt(frame+1),Home:()=>stopAt(0),
       KeyK:split,KeyI:()=>selected&&change(()=>insert(sampleKeys(selected,local())))})[e.code];
     if(fn){e.preventDefault();e.stopPropagation();void guard(fn)();}
