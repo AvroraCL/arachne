@@ -1,6 +1,6 @@
 //! Orthographic placement analysis shared by the interactive tool and batch probes.
 //! Distances use the projected model scale (metres), never texture resolution.
-use super::{Scene, HEIGHT, HIDDEN, HIT, MISS, PROTECTED, SHARED, SIDE};
+use super::{raster, Scene, HEIGHT, HIDDEN, HIT, MISS, PROTECTED, SHARED, SIDE, STATE};
 const BLOCKED: u8 = 1;
 const RIM: u8 = 2;
 const STEP: u8 = 4;
@@ -49,9 +49,9 @@ fn expand(bits: &mut [u8], radius: usize) {
 
 // Largest axis-aligned clear rectangle, linear in the number of preview pixels.
 // Coordinates stay in the current frame so its centre can seed Chart::build.
-fn rectangle(bits: &[u8]) -> [u32; 4] {
+fn rectangle(bits: &[u8], aspect: Option<f32>) -> [u32; 4] {
     let mut best = [0; 4];
-    let mut area = 0;
+    let mut score = (0., 0);
     let mut heights = [0usize; SIDE + 1];
     let mut stack = Vec::<(usize, usize)>::with_capacity(SIDE);
     for (y, row) in bits.chunks_exact(SIDE).enumerate() {
@@ -62,8 +62,12 @@ fn rectangle(bits: &[u8]) -> [u32; 4] {
             while stack.last().is_some_and(|&(_, v)| v > *h) {
                 let (start, height) = stack.pop().unwrap();
                 left = start;
-                if (x - start) * height > area {
-                    area = (x - start) * height;
+                let width = x - start;
+                // Rank by the height of the inscribed subject at its current
+                // angle. Retain the full clear area for the chart-space fit.
+                let fit = aspect.map_or(0., |r| (width as f32 / r).min(height as f32));
+                if (fit, width * height) > score {
+                    score = (fit, width * height);
                     best = [start, y + 1 - height, x - start, height]
                 }
             }
@@ -76,7 +80,7 @@ fn rectangle(bits: &[u8]) -> [u32; 4] {
 }
 
 impl Scene {
-    pub(super) fn clearance(&mut self, scale: f32, min_density: f32) {
+    pub(super) fn clearance(&mut self, scale: f32, min_density: f32, panels: &[u32]) {
         let w = self.size[0] as u32;
         let pitch = scale.recip();
         let bits = &mut self.risk;
@@ -124,7 +128,7 @@ impl Scene {
                     pitch,
                     self.surface[i] - self.surface[j],
                 );
-                if self.ids[j] != id {
+                if self.ids[j] != id || (!panels.is_empty() && panels[j] != panels[i]) {
                     reason |= RIM
                 }
                 if (t % w).abs_diff(s % w) > 32 || (t / w).abs_diff(s / w) > 32 {
@@ -137,10 +141,112 @@ impl Scene {
         // Border of a cropped preview is not necessarily a part boundary.
         let radius = (CLEARANCE_M * scale).ceil().clamp(1., SIDE as f32) as usize;
         expand(bits, radius);
-        self.safe_rect = rectangle(bits);
+        self.safe_rect = rectangle(bits, None);
         self.view_scale = scale;
     }
 }
+// Three alternative landing areas, then projected sample count, risk count,
+// completeness, visible ink and whether the box spans multiple objects.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn assist_subject(
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    angle: f32,
+) -> *const u32 {
+    STATE.with_borrow_mut(|s| {
+        let [w, h] = s.source.size.map(|v| v as f32);
+        if s.risk.len() != SIDE * HEIGHT
+            || w == 0.
+            || h == 0.
+            || ![left, top, right, bottom]
+                .iter()
+                .all(|v| (0.0..=1.).contains(v))
+            || left >= right
+            || top >= bottom
+            || !(-180.0..=180.).contains(&angle)
+        {
+            return std::ptr::null();
+        }
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let (dx, dy) = ((right - left) * w, (bottom - top) * h);
+        let aspect = (cos.abs() * dx + sin.abs() * dy) / (sin.abs() * dx + cos.abs() * dy);
+        let mut free = s.risk.clone();
+        let mut report = [0; 17];
+        for slot in report[..12].chunks_exact_mut(4) {
+            let rect = rectangle(&free, Some(aspect));
+            let [x, y, rw, rh] = rect.map(|v| v as usize);
+            if rw < 4 || rh < 4 {
+                break;
+            }
+            slot.copy_from_slice(&rect);
+            for row in free.chunks_exact_mut(SIDE).skip(y).take(rh) {
+                row[x..x + rw].fill(MARGIN);
+            }
+        }
+        if let Some([c, sn, tx, ty]) = s.photo_transform {
+            // Invert the actual bake, including rotation and chart unfolding.
+            // Reproject neighbouring safe samples onto a small source-space
+            // grid. Checking only visible pixels would accept a clipped face.
+            const N: usize = 24;
+            let mut covered = [false; N * N];
+            let mut budget = 8_000_000;
+            let mut owner = 0;
+            let uv = |i: usize| {
+                let [x, y] = s.chart_xy[i];
+                [
+                    (c * x + sn * y + tx - left * w) / dx * N as f32,
+                    (c * y - sn * x + ty - top * h) / dy * N as f32,
+                    0.,
+                    0.,
+                    0.,
+                ]
+            };
+            for (i, &id) in s.ids.iter().enumerate() {
+                if id == 0 {
+                    continue;
+                }
+                let a = uv(i);
+                if (0.0..=N as f32).contains(&a[0]) && (0.0..=N as f32).contains(&a[1]) {
+                    report[12] += 1;
+                    report[13] += u32::from(s.risk[i] != 0);
+                    report[15] += u32::from(
+                        s.coverage
+                            .get(s.coords[i] as usize)
+                            .is_some_and(|&v| v != 0),
+                    );
+                    if owner != 0 && owner != id {
+                        report[16] = 1;
+                    }
+                    owner = id;
+                }
+                if i % SIDE == 0 || i < SIDE || budget == 0 {
+                    continue;
+                }
+                let corners = [i, i - 1, i - SIDE - 1, i - SIDE];
+                if corners.iter().any(|&k| s.ids[k] != id || s.risk[k] != 0) {
+                    continue;
+                }
+                let [b, d, e] = [uv(i - 1), uv(i - SIDE - 1), uv(i - SIDE)];
+                for tri in [[a, b, d], [a, d, e]] {
+                    if raster(tri, [N, N], false, &mut budget, |k, _, _, _| {
+                        covered[k] = true
+                    })
+                    .is_none()
+                    {
+                        budget = 0;
+                        break;
+                    }
+                }
+            }
+            report[14] = u32::from(budget != 0 && covered.iter().all(|&b| b));
+        }
+        s.subject_report = report;
+        s.subject_report.as_ptr()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,11 +272,24 @@ mod tests {
     #[test]
     fn panel_never_spans_a_latch() {
         let mut b = vec![RIM; SIDE * HEIGHT];
-        assert_eq!(rectangle(&b), [0; 4]);
+        assert_eq!(rectangle(&b, None), [0; 4]);
         for y in 10..60 {
             b[y * SIDE + 60..y * SIDE + 160].fill(0);
             b[y * SIDE + 90] = BLOCKED;
         }
-        assert_eq!(rectangle(&b), [91, 10, 69, 50]);
+        assert_eq!(rectangle(&b, None), [91, 10, 69, 50]);
+    }
+    #[test]
+    fn face_aspect_outweighs_strip_area() {
+        let mut b = vec![RIM; SIDE * HEIGHT];
+        for row in b.chunks_exact_mut(SIDE).take(100) {
+            row[20..120].fill(0);
+        }
+        for row in b.chunks_exact_mut(SIDE).skip(150).take(30) {
+            row[10..510].fill(0);
+        }
+        assert_eq!(rectangle(&b, None), [10, 150, 500, 30]);
+        assert_eq!(rectangle(&b, Some(1.)), [20, 0, 100, 100]);
+        assert_eq!(rectangle(&b, Some(10.)), [10, 150, 500, 30]);
     }
 }

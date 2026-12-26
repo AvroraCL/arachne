@@ -4,7 +4,7 @@ import {inventory,render,panelImage} from './wt-assist-core.mjs';
 import {scanVehicle} from './wt-vehicle-scan.mjs';
 import {inspectDDS} from './wt-quality.mjs';
 let proof,proofId;
-let scene,engine,latest,project,photoId,maskKey,existing,regions,thumbnail;
+let scene,engine,latest,project,photoId,maskKey,existing,regions,aspect;
 
 async function readMask({asset,channel},size){
   if(!/^[0-9a-f]{64}$/.test(asset))throw Error('找不到蒙版素材');
@@ -41,12 +41,14 @@ async function prepare(data){
       const thumb=new OffscreenCanvas(Math.max(1,Math.round(image.width*ratio)),Math.max(1,Math.round(image.height*ratio)));
       const ctx=thumb.getContext('2d');
       ctx.drawImage(src,0,0,thumb.width,thumb.height);
-      thumbnail=ctx.getImageData(0,0,thumb.width,thumb.height);
+      const thumbnail=ctx.getImageData(0,0,thumb.width,thumb.height);
+      aspect=image.width/image.height;
+      postMessage({type:'art',photoId:data.photoId,thumbnail},[thumbnail.data.buffer]);
       photoId=data.photoId;
     }
     p.photo=true;
   }else if(photoId!=null){
-    engine.assist_image(0,0);photoId=null;thumbnail=null;
+    engine.assist_image(0,0);photoId=null;
   }
   if(p.kind===6){
     if(!data.file||data.file.size>128+scene.size[0]*scene.size[1]*6+256)throw Error('请核对成品 DDS 文件及尺寸');
@@ -101,7 +103,7 @@ self.onmessage=async({data})=>{
       const buffers=[result.objects.buffer,result.rgba.buffer];
       if(result.fittingIds)buffers.push(result.fittingIds.buffer);
       if(result.drag){
-        result.drag.art=thumbnail;
+        result.drag.aspect=aspect;
         buffers.push(result.drag.risk.buffer,result.drag.xy.buffer,result.drag.shade.buffer,result.drag.valid.buffer);
       }
       postMessage({type,seq,...result},buffers);

@@ -1,5 +1,6 @@
 import {vehicleReport} from './wt-report.mjs';
-import {bindTransform,fitClearance} from './wt-live-transform.mjs';
+import {bindTransform,fitClearance,outlineSubject} from './wt-live-transform.mjs';
+import {markSubject} from './wt-subject.mjs';
 import {panel,field,element} from './surface-addon.mjs';
 import {textureLayout} from './texture-layout.mjs';
 import {downloadTexture} from './texture-output.mjs';
@@ -52,6 +53,61 @@ export function open(ctx){
   hardware.title='按尺寸和形状识别独立螺丝、圆盖、铰链和卡扣。仅影响本次上色。关闭后仍遵守原图保护。';
   const summary=element(controls,'p');
   const allow=new Set();
+  const fittingPanel=element(controls,'details');
+  const fittingTitle=element(fittingPanel,'summary');
+  const fittingList=element(fittingPanel,'div','','assist-parts');
+  fittingPanel.hidden=true;
+  const fittingTip='悬停定位，勾选后整组随部件填色。仅影响本次纯色蒙版。';
+  const fittingHelp=element(fittingPanel,'p',fittingTip);
+  function toggleFittings(members){
+    const remove=allow.has(members[0]);
+    for(const id of members)remove?allow.delete(id):allow.add(id);
+    update();
+  }
+  function highlightFittings(data,members){
+    if(result!==data)return;
+    const g=canvas.getContext('2d');
+    g.putImageData(new ImageData(data.rgba,width,height),0,0);
+    fittingHelp.textContent=fittingTip;
+    if(!members)return;
+    const visible=new Map(),ids=new Set(members);
+    for(let i=0;i<data.fittingIds.length;i++){
+      const id=data.fittingIds[i];
+      if(!id||!ids.has(id))continue;
+      const box=visible.get(id)??[width,height,0,0],x=i%width,y=Math.floor(i/width);
+      box[0]=Math.min(box[0],x);box[1]=Math.min(box[1],y);
+      box[2]=Math.max(box[2],x);box[3]=Math.max(box[3],y);
+      visible.set(id,box);
+    }
+    g.save();g.strokeStyle='#54ffdf';g.lineWidth=2;
+    for(const [x,y,r,b] of visible.values())g.strokeRect(x-4,y-4,r-x+9,b-y+9);
+    g.restore();
+    fittingHelp.textContent='当前方向可见 '+visible.size+' / '+members.length+' 件。勾选会处理整组。';
+  }
+  function showFittingGroups(data){
+    const scan=data.fittingGroups;
+    if(!scan)return;
+    if(scan.unavailable){summary.textContent+=' 分组超出计算预算，保留原有保护。';return;}
+    if(scan.conflicts.length)summary.textContent+=' '+scan.conflicts.length+' 件共享范围有冲突或过小，跳过分组。';
+    if(!scan.groups.length)return;
+    if(front.checked){summary.textContent+=' 关闭「仅可见面」可整组填色。';return;}
+    fittingPanel.hidden=false;
+    fittingTitle.textContent='同色紧固件 · '+scan.groups.length+' 组';
+    const scroll=fittingList.scrollTop;
+    fittingList.replaceChildren();
+    for(const {part,members,texels} of scan.groups){
+      const label=element(fittingList,'label'),box=element(label,'input');
+      box.type='checkbox';box.checked=allow.has(members[0]);
+      element(label,'span',parts[part].name);
+      element(label,'small',members.length+' 件 · '+texels+' px');
+      label.title=parts[part].name+' · 共用 '+texels+' 个贴图像素';
+      label.onmouseenter=box.onfocus=()=>highlightFittings(data,members);
+      label.onmouseleave=box.onblur=()=>highlightFittings(data);
+      box.onchange=()=>toggleFittings(members);
+    }
+    fittingList.scrollTop=scroll;
+    fittingHelp.textContent=fittingTip;
+  }
   const restore=button(controls,'恢复小件保护',()=>{allow.clear();update();});
   restore.hidden=true;
   const axes=['自动','车长 X','高度 Y','车宽 Z'];
@@ -78,7 +134,11 @@ export function open(ctx){
   const angle=numeric('最大折角 (°)',35,0,89,1);
   const source=field(controls,'图案','','file');
   source.accept='image/png,image/jpeg,image/webp';
-  const clear=button(controls,'移除图案',()=>{source.value='';photoId++;update();});
+  let subject=null,art=null;
+  const subjectRow=element(controls,'div','','assist-row');
+  const mark=button(subjectRow,'框选五官',()=>markSubject(ui.box,art,subject,rect=>{subject=rect;update();}));
+  const unmark=button(subjectRow,'清除范围',()=>{subject=null;update();});
+  const clear=button(controls,'移除图案',()=>{source.value='';source.onchange();});
   const zoom=numeric('缩放 (%)',100,10,6400,1),rotation=numeric('角度 (°)',0,-180,180,1);
   const offsetX=numeric('水平 (%)',0,-3200,3200,.1),offsetY=numeric('垂直 (%)',0,-3200,3200,.1);
   const mask=field(controls,'检查图层','选择蒙版',['选择蒙版']);
@@ -103,23 +163,51 @@ export function open(ctx){
     }
   }
   const reset=button(row,'返回部件',()=>{point=null;update();});
-  const suggest=button(row,'选取建议板面',()=>{
-    const rect=result?.audit?.clear;
+  function choosePanel(rect){
     if(!rect||point!=null||multi())return;
     point=(rect.y+Math.floor(rect.h/2))*width+rect.x+Math.floor(rect.w/2);
     update();
-  });
+  }
+  const suggest=button(row,'选取建议板面',()=>choosePanel(result?.audit?.clear));
   suggest.title='按当前投影视角选取最大连续空位的中心，仍可手动重选';
-  const fit=button(row,'图案移入空位',()=>{
+  function fitPanel(rect){
     if(!result?.drag)return;
-    const next=fitClearance(result.drag,result.audit.clear,rotation.valueAsNumber);
+    const next=fitClearance(result.drag,rect,rotation.valueAsNumber,subject,zoom.valueAsNumber);
     if(!next||Math.max(Math.abs(next.offsetX),Math.abs(next.offsetY))>3200){
       status.textContent='此处空位不足，试试旋转图案或改选更大的板面';return;
     }
     zoom.value=next.zoom;offsetX.value=next.offsetX;offsetY.value=next.offsetY;
     update();
-  });
+  }
+  const fit=button(row,'图案移入空位',()=>fitPanel(result?.audit?.clear));
   fit.title='按当前角度等比放进建议区域，重新检查后再写入';
+  const choices=element(main,'div','','assist-row');
+  function showAreas(areas){
+    choices.replaceChildren();
+    if(!areas.length||multi()&&point==null)return;
+    element(choices,'span',point==null?'选择板面':'五官移入');
+    const g=canvas.getContext('2d');
+    function highlight(index){
+      if(!result)return;
+      g.putImageData(new ImageData(result.rgba,width,height),0,0);
+      if(index<0&&point!=null&&overlay.selectedIndex!==3)return;
+      g.save();g.font='bold 16px sans-serif';g.lineWidth=2;
+      areas.forEach(({x,y,w,h},i)=>{
+        if(index>=0&&index!==i)return;
+        g.strokeStyle=g.fillStyle='#6edba7';g.setLineDash([8,4]);g.strokeRect(x,y,w,h);
+        g.fillRect(x,y,20,20);g.fillStyle='#15271c';g.fillText(i+1,x+5,y+16);
+      });
+      g.restore();
+    }
+    areas.forEach((area,i)=>{
+      const b=button(choices,(i+1)+' · '+area.widthMm+'×'+area.heightMm+' mm',()=>{
+        if(result)point==null?choosePanel(area):fitPanel(area);
+      });
+      b.onmouseenter=b.onfocus=()=>highlight(i);
+      b.onmouseleave=b.onblur=()=>highlight(-1);
+    });
+    highlight(-1);
+  }
   const acceptHidden=field(main,'已核对遮挡或断笔，保留此落点',false,'checkbox');
   acceptHidden.parentElement.hidden=true;
   acceptHidden.onchange=()=>{lock(!result?.pixels||!acceptHidden.checked);};
@@ -137,7 +225,7 @@ export function open(ctx){
     point,angle:angle.valueAsNumber,zoom:zoom.valueAsNumber,rotation:rotation.valueAsNumber,
     offsetX:offsetX.valueAsNumber,offsetY:offsetY.valueAsNumber,overlay:overlay.selectedIndex,aa:aa.checked,
     hardware:modes[hardware.selectedIndex],guard:guard.checked&&kind.selectedIndex===4,lineMm:lineMm.parentElement.hidden?5:lineMm.valueAsNumber,
-    marked:marked.checked,crop,shared:shared.checked&&kind.selectedIndex<4,front:front.checked,view:view.selectedIndex,focus:focus.checked});
+    subject:hasPhoto()?subject:null,marked:marked.checked,crop,shared:shared.checked&&kind.selectedIndex<4,front:front.checked,view:view.selectedIndex,focus:focus.checked});
   function options(){
     recipes.options.length=1;
     for(const item of entries)recipes.add(new Option(item.name));
@@ -226,23 +314,26 @@ export function open(ctx){
     const mode=kind.selectedIndex;
     const plate=mode===4,exam=mode===5,proof=mode===6;
     hardware.parentElement.hidden=exam||proof;
-    summary.hidden=true;
+    summary.hidden=true;fittingPanel.hidden=true;
     restore.hidden=!allow.size;
-    remember.title=allow.size?'单件例外仅限当前选区，恢复保护后可保存预设':'';
+    remember.title=allow.size?'小件例外仅限当前选区，恢复保护后可保存预设':'';
     guard.parentElement.hidden=!plate;
     lineMm.parentElement.hidden=!(plate&&guard.checked||(plate||exam)&&overlay.selectedIndex===4);
     dds.parentElement.hidden=marked.parentElement.hidden=overview.hidden=!proof;
     overview.disabled=!crop;
     for(const f of [axis,center,band,aa])f.parentElement.hidden=!mode||mode>=4;
     source.parentElement.hidden=!plate;
+    subjectRow.hidden=!hasPhoto();mark.disabled=!art;unmark.hidden=!subject;
+    mark.textContent=subject?'重框五官':'框选五官';
+    choices.replaceChildren();
     cross.parentElement.hidden=!plate;
     pickRow.hidden=!multi()||point!=null;
     confirm.disabled=true;
     angle.parentElement.hidden=!plate&&!exam;
     reset.hidden=point==null;
-    suggest.hidden=!plate||point!=null||multi();
+    suggest.hidden=!plate||point!=null||multi()||!!subject;
     suggest.disabled=true;
-    fit.hidden=!hasPhoto()||point==null||multi();
+    fit.hidden=!hasPhoto()||point==null||multi()||!!subject;
     fit.disabled=true;
     focus.parentElement.hidden=point!=null;
     canvas.classList.toggle('isolated',point!=null);
@@ -269,6 +360,8 @@ export function open(ctx){
       '按当前纹理集的原 UV 回投未翻转的 BGRA8 或 BC3 颜色图。检查首级贴图，结构边缘不计。疑点包括有意的硬边与渐变。'][mode];
     if(proof)hint.textContent='点击画面放大复查，Ctrl 单选部件。灰暗区域被遮挡。';
     if(plate&&guard.checked)note.textContent=guard.title;
+    if(hasPhoto()&&subject)note.textContent=guard.checked?'已同时保护五官与整张图案。若发梢允许跨缝，请关闭「保护精细图案」。':
+      '按五官比例推荐空位，预留 12 mm。青色轮廓为五官范围。换图后需重新框选。';
     canvas.classList.toggle('empty',!selected.size);
     legend.style.setProperty('--ink',color.value);
     if(!selected.size){status.textContent='请选择部件';return;}
@@ -314,8 +407,9 @@ export function open(ctx){
     if(e.altKey&&result.fittingIds){
       const part=result.fittingIds[i];
       if(!part){status.textContent='请选择当前选区内的小件候选。原图保护不能在这里解除。';return;}
-      if(!allow.delete(part))allow.add(part);
-      update();return;
+      const group=result.fittingGroups?.groups.find(g=>g.members.includes(part));
+      if(group&&front.checked){status.textContent='该组共用 UV，请关闭「仅可见面」后整组填色。';return;}
+      toggleFittings(group?.members??[part]);return;
     }
     if(!parts[id]?.active){status.textContent=id<0?'请点击模型':'该处不属于当前纹理集，请先切换纹理集';return;}
     if(kind.selectedIndex>=4&&!e.shiftKey&&!e.ctrlKey){
@@ -330,12 +424,13 @@ export function open(ctx){
   };
   group.onchange=()=>{if(group.selectedIndex)choose(groups[group.selectedIndex]);};
   kind.onchange=()=>{allow.clear();crop=null;point=null;points=[];center.value=kind.selectedIndex===3?50:85;update();};
-  for(const f of [axis,front,shared,overlay,mask,aa,guard,marked])f.onchange=update;
+  for(const f of [axis,shared,overlay,mask,aa,guard,marked])f.onchange=update;
+  front.onchange=()=>{if(kind.selectedIndex===0)allow.clear();update();};
   hardware.onchange=()=>{allow.clear();point=null;points=[];update();};
   lineMm.oninput=update;
   dds.onchange=()=>{crop=null;photoId++;update();};
   for(const f of [view,focus,cross])f.onchange=()=>{crop=null;point=null;points=[];update();};
-  source.onchange=()=>{photoId++;update();};
+  source.onchange=()=>{photoId++;art=null;subject=null;update();};
   for(const f of [angle,zoom,rotation,offsetX,offsetY])f.oninput=update;
   for(const f of [color,center,band,count])f.oninput=update;
   function init(data){
@@ -391,6 +486,10 @@ export function open(ctx){
   signal.addEventListener('abort',()=>{clearTimeout(timer);worker.terminate();rejectSave?.(signal.reason);},{once:true});
   worker.onerror=()=>{lock(true);status.textContent='助手计算失败，请重新打开';rejectSave?.(Error(status.textContent));};
   worker.onmessage=({data})=>{
+    if(data.type==='art'){
+      if(data.photoId===photoId){art=data.thumbnail;mark.disabled=false;}
+      return;
+    }
     if(data.type==='save'){
       if(data.error)rejectSave(Error(data.error));else resolveSave(data.png);
       resolveSave=rejectSave=null;return;
@@ -406,11 +505,17 @@ export function open(ctx){
       return;
     }
     result=data;objects=data.objects;live=data.drag?data:null;
+    if(data.drag){
+      data.drag.art=art;
+      outlineSubject(data.drag,data.rgba,params());
+    }
     if(data.fittings){
       const {fasteners,catches}=data.fittings;
       summary.hidden=false;
       summary.textContent='选区候选 · 紧固件 '+fasteners+(hardware.selectedIndex===2?'　铰链 / 卡扣 '+catches:'')+
-        (allow.size?'　放行 '+allow.size:'')+(fasteners+catches&&point==null?'。蓝色为保护区，Alt + 单击小件可切换放行。':'');
+        (allow.size?'　放行 '+allow.size:'')+(fasteners+catches&&point==null?'。蓝色为保护区，Alt + 单击可切换放行'+
+          (data.fittingGroups?.groups.length?'，同组紧固件一起切换。':'。'):'');
+      showFittingGroups(data);
     }
     acceptHidden.disabled=false;acceptHidden.parentElement.hidden=true;
     canvas.classList.toggle('movable',!!data.drag);
@@ -425,6 +530,7 @@ export function open(ctx){
       lock(true);return;
     }
     if(multi()&&point==null)markPicks();
+    if(data.audit?.areas)showAreas(data.audit.areas);
     const rect=data.audit?.clear;
     fit.disabled=!rect||!data.drag;
     if((!suggest.hidden||!fit.hidden&&overlay.selectedIndex===3)&&rect){
@@ -436,7 +542,8 @@ export function open(ctx){
     const n=x=>x.toLocaleString();
     status.textContent='可绘 '+n(data.pixels)+' px　共享 '+n(data.overlap)+'　其中异向 '+n(data.mirror)+
       '　保护 '+n(data.protectedPixels)+(front.checked?'　不可见 '+n(data.blocked):'')+
-      (!data.pixels?(data.overlap&&!shared.checked?'　请选齐共用部件，再勾选「允许一致复用」':'　无可绘像素，请检查选区、复用或参数'):'');
+      (!data.pixels?(data.fittingGroups?.groups.length&&!front.checked?'　可展开「同色紧固件」勾选需要填色的组':
+        data.overlap&&!shared.checked?'　请检查共用部件和保护区':'　无可绘像素，请检查选区、复用或参数'):'');
     if(data.audit){
       const {ink,hidden,structural,holes,islands,cuts}=data.audit;
       if(kind.selectedIndex===4){
@@ -459,6 +566,12 @@ export function open(ctx){
         audit.textContent='线宽 '+lineMm.value+' mm · 可见面　红 <2 px '+pct(low)+'　黄 2–3 px '+pct(marginal)+'　绿 ≥3 px　灰 遮挡';
       }
       if(data.audit.rejected)status.textContent='已阻止写入 · '+n(data.audit.rejected)+' 个纹素未满足精度或结构要求，调整落点或图案大小';
+      if(data.audit.areas&&!data.audit.areas.length)audit.textContent+='　当前视角没有连续安全区';
+      if(data.audit.subject){
+        const {reason}=data.audit.subject;
+        audit.textContent=(reason?'五官需调整 · '+reason:'五官位于安全区')+'\n'+audit.textContent;
+        if(reason)status.textContent='已阻止写入 · '+reason+'，请移动图案或换板面';
+      }
     }
     lock(!data.pixels);
     if(data.pixels&&data.audit?.ink&&(data.audit.hidden===data.audit.ink||

@@ -79,6 +79,64 @@ function fitting(length=.06,breadth=.06,depth=.01,n=8){
 }
 const plateBase=()=>({...quad(0,0),uv:[0,0,.5,0,.5,1,0,1]});
 const middle=width*height/2+width/2;
+// Same square cap, opposite diagonals, wrapped UVs and separate positions
+// within one object. Its side walls collapse to lines in this test atlas.
+function cap(x,flip=false,u=.625){
+  const positions=[],uv=[],indices=flip?[3,2,1,3,1,0]:[0,1,2,2,3,0];
+  for(const z of [.04,.02])for(const [a,b] of [[0,0],[1,0],[1,1],[0,1]]){
+    positions.push(x+a*.06,.45+b*.06,z);
+    uv.push(u+a*.125,.25+b*.25);
+  }
+  for(let i=0;i<4;i++){
+    const j=(i+1)%4;
+    indices.push(i,j,j+4,i,j+4,i+4);
+  }
+  return {...quad(0,0),positions,uv,indices:new Uint32Array(indices)};
+}
+test('flat fill toggles exactly one exclusive set of repeated fasteners without enabling global reuse',()=>{
+  const parts=[plateBase(),cap(.1),cap(.3,true,1.625),cap(.5,false,.8),cap(.7,true,.8)];
+  const original=structuredClone(parts),{draw}=setup(parts);
+  const base=draw({hardware:3});
+  assert.deepEqual(base.fittingGroups.groups,[
+    {part:0,texels:256,members:[2,3]},{part:0,texels:256,members:[4,5]}]);
+  assert.equal(base.pixels,4096);
+  const fill=draw({hardware:1,allow:[3]});
+  assert.equal(fill.pixels,4096+256);
+  assert.equal(fill.overlap,512);
+  assert.equal(fill.coverage[17*128+81],255);
+  assert.equal(fill.coverage[17*128+103],0);
+  assert.equal(draw({hardware:3,allow:[2,4]}).pixels,4096+512);
+  assert.equal(draw({hardware:3}).pixels,4096);
+  assert.equal(draw({hardware:3,allow:[3],front:true}).coverage[17*128+81],0);
+  assert.equal(draw({hardware:3,allow:[2],kind:4}).mask[17*128+81]&32,32);
+  assert.equal(draw({hardware:3,kind:3,band:100,allow:[2,3]}).coverage[17*128+81],0);
+  assert.equal(draw({hardware:0}).pixels,4096);
+  assert.deepEqual(parts,original);
+});
+test('even one outside claim vetoes the entire group, including aliases and unselected objects',()=>{
+  const pair=[cap(.1),cap(.3,true)];
+  for(const third of [cap(.5,false,.625+15/128),{...cap(.5),id:1,name:'other'},
+    {...cap(.5),id:1,name:'alias',active:false},quad(0,0)]){
+    const {draw}=setup([...pair,third]);
+    const result=draw({hardware:3,allow:[1]});
+    assert.deepEqual(result.fittingGroups.groups,[]);
+    assert.ok(result.fittingGroups.conflicts.includes(1));
+    assert.equal(result.coverage[17*128+81],0);
+  }
+  const unrelated={...cap(.5),id:1,name:'other',active:false,same:false};
+  assert.equal(setup([...pair,unrelated]).draw({hardware:3,allow:[1]}).pixels,256);
+  const locked=setup(pair,['part0']).draw({hardware:3,allow:[1,2],shared:true});
+  assert.deepEqual(locked.fittingGroups.groups,[]);
+  assert.equal(locked.pixels,0);
+});
+test('equal UV bounds with different interior coverage do not count as copies',()=>{
+  const dented=cap(.3,true);
+  dented.uv[4]=dented.uv[12]=.6875;
+  const {draw}=setup([cap(.1),dented]);
+  const result=draw({hardware:3});
+  assert.deepEqual(result.fittingGroups.groups,[]);
+  assert.deepEqual(result.fittingGroups.conflicts,[1,2]);
+});
 test('WT automatic protection groups split corners, preserves the plate and supports one temporary exception',()=>{
   const head=fitting(),split=(start,end)=>({...head,indices:head.indices.slice(start,end)});
   const {draw,engine}=setup([plateBase(),split(0,12),split(12)]);
@@ -294,6 +352,64 @@ test('registration across two stepped plates uses one projector, masks protect a
     assert.ok(Math.abs(live[4*i+j]-baked.rgba[4*i+j])<9);
   assert.throws(()=>draw({...args,point:[point,point+10]}));
   assert.equal(setup(parts,['part1']).draw({...args,photo:false}).pixels,4096);
+});
+
+test('marked eyes and mouth stay together across stepped and merged panel projections',()=>{
+  for(const merged of [true,false]){
+    const parts=[quad(0,0),quad(merged?0:1,merged?0:.15)];
+    parts.forEach((part,j)=>{
+      part.positions=part.positions.map((v,k)=>k%3?v:v+j*1.0002);
+      part.uv=part.uv.map((v,k)=>k%2?v:(v+j)/2);
+    });
+    const {draw,engine}=setup(parts);
+    panelImage(engine,128,64,new Uint8Array(128*64*4).fill(255));
+    const subject=[.42,.3,.58,.64];
+    const args={kind:4,photo:true,selected:merged?[0]:[0,1],point:[point,point+200],subject};
+    const cross=draw(args);
+    assert.equal(cross.pixels,0);
+    assert.ok(cross.audit.subject.unsafe>0);
+    assert.equal(cross.audit.areas.length,2);
+    for(const rect of cross.audit.areas){
+      const fit=fitClearance({...cross.drag,aspect:2},rect,0,subject,100);
+      assert.equal(fit.zoom,100);
+      const moved=draw({...args,...fit});
+      assert.equal(moved.audit.subject.reason,'');
+      assert.ok(moved.pixels>4096); // Artwork still extends across the seam.
+      assert.ok(moved.audit.danger>0);
+    }
+    assert.equal(draw({...args,subject:null}).pixels,8192);
+    assert.throws(()=>draw({...args,subject:[.5,.5,.5,1]}),/框选/);
+  }
+});
+test('subject placement checks crops, UV aliases, transparent marks, rotation and front occlusion',()=>{
+  const post={...quad(1,.04),active:false,same:false,uv:null};
+  post.positions=post.positions.map((v,k)=>k%3===0?.44+.08*v:k%3===1?.25+.5*v:v);
+  const {draw,engine}=setup([quad(0,0),post]);
+  const image=new Uint8Array(256*128*4).fill(255);
+  panelImage(engine,256,128,image);
+  const subject=[.35,.38,.6,.62],args={kind:4,point,photo:true,subject};
+  assert.equal(draw({...args,offsetX:200}).pixels,0);
+  for(const rotation of [0,30,90]){
+    const before=draw({...args,rotation});
+    assert.ok(before.audit.subject.unsafe>0);
+    assert.equal(before.pixels,0);
+    const fit=fitClearance({...before.drag,aspect:2},before.audit.clear,rotation,subject);
+    assert.ok(fit.zoom>=100);
+    const moved=draw({...args,rotation,...fit});
+    assert.equal(moved.audit.subject.reason,'');
+    assert.ok(moved.pixels>0);
+  }
+  const duplicate=setup([quad(0,0),{...quad(1,-1),active:false}]);
+  panelImage(duplicate.engine,256,128,image);
+  assert.equal(duplicate.draw(args).audit.areas.length,0);
+  const plain=setup([quad(0,0)]);
+  panelImage(plain.engine,256,128,image);
+  assert.equal(plain.draw({...args,offsetX:45}).pixels,0);
+  for(let y=40;y<90;y++)image.fill(0,y*256*4+75*4,y*256*4+170*4);
+  panelImage(plain.engine,256,128,image);
+  const blank=plain.draw(args);
+  assert.equal(blank.pixels,0);
+  assert.match(blank.audit.subject.reason,/可见图案/);
 });
 
 test('WASM distinguishes folded seams, clear panels and occluders, including while dragging',()=>{

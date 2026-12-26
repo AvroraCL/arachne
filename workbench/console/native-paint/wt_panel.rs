@@ -88,7 +88,7 @@ impl Image {
 type Face = Option<[Q; 3]>;
 pub(super) struct Chart {
     pub faces: Vec<Vec<Face>>,
-    transform: [f32; 4],
+    pub(super) transform: [f32; 4],
 }
 impl Chart {
     pub fn build(
