@@ -1,5 +1,5 @@
 // Optional physics plugin. Build from workbench/console with
-// rustc --edition=2021 --crate-type cdylib -O --target wasm32-unknown-unknown -C strip=symbols native-paint/physics.rs -o public/physics.wasm
+// cargo run --locked --manifest-path native-paint/build-tools/Cargo.toml -- wasm physics
 use std::cell::RefCell;
 type Point = [f32; 3];
 thread_local! {

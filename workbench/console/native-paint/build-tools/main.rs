@@ -133,11 +133,16 @@ impl Build {
                 .filter(|path| !path.is_empty())
                 .or_else(|| env::var_os("RUSTC"))
                 .unwrap_or_else(|| "rustc".into());
+            let (file, name) = match kernel.name {
+                "physics" => ("physics.rs", "arachne_physics"),
+                "image-move" => ("move_preview.rs", "arachne_move_preview"),
+                _ => return Err(USAGE.into()),
+            };
             run(Command::new(rustc)
-                .arg(self.source.join("move_preview.rs"))
+                .arg(self.source.join(file))
                 .args([
                     "--crate-name",
-                    "arachne_move_preview",
+                    name,
                     "--target",
                     WASM,
                     "--crate-type",
@@ -209,7 +214,12 @@ struct Kernel {
     filename: &'static str,
 }
 
-const KERNELS: [Kernel; 7] = [
+const KERNELS: [Kernel; 8] = [
+    Kernel {
+        name: "physics",
+        package: None,
+        filename: "physics.wasm",
+    },
     Kernel {
         name: "neural-render",
         package: Some("arachne_neural_render"),
@@ -247,7 +257,7 @@ const KERNELS: [Kernel; 7] = [
     },
 ];
 
-const USAGE: &str = "用法：arachne-build-tools native [输出目录]\n      arachne-build-tools windows-x64 <输出目录>\n      arachne-build-tools wasm <all|image-move|stroke|project-transaction|uv-selection|neural-render|chromove-dds|update-policy> [输出目录]";
+const USAGE: &str = "用法：arachne-build-tools native [输出目录]\n      arachne-build-tools windows-x64 <输出目录>\n      arachne-build-tools wasm <all|image-move|stroke|project-transaction|uv-selection|neural-render|physics|chromove-dds|update-policy> [输出目录]";
 
 fn execute(mut args: impl Iterator<Item = OsString>) -> Result<()> {
     let action = args.next();
