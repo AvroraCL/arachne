@@ -120,6 +120,10 @@ test('a compaction failure leaves the project and undo history byte-for-byte int
     const legacyRequest={revision:doc.revision-1,operations:[brush],strokeRequestId:oldReceipts.at(-1).id};
     doc={...doc,strokeSaveReceipts:oldReceipts};
     atomic(project,doc);
+    // This fixture replaces the draft outside the store. Reopen the legacy
+    // snapshot so the next commit checks the actual file identity.
+    doc=read(doc.id);
+    assert.deepEqual(doc.strokeSaveReceipts,oldReceipts);
     assert.equal(editPaint(doc,legacyRequest),doc);
     const before=[fs.readFileSync(project),fs.readFileSync(history)];
     for(const stage of ['plan','encode']){
