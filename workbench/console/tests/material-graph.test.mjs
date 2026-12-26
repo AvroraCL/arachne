@@ -131,6 +131,16 @@ test('imported maps bind by slot, respect color space and shade before paint',()
   assert.equal(view.graph.links.find(l=>l.to.node==='pbr'&&l.to.port==='normal').from.node,'source-normal-map');
   const restored=restoreSourceStack(view.graph,view);
   assert.deepEqual(compilePaintMaterials({...paint,materialGraph:restored}),compile());
+  const noUv=structuredClone(view.graph);
+  const incoming=noUv.links.find(link=>link.to.node==='source-fan');
+  incoming.muted=true;
+  for(const cut of [false,true]){
+    if(cut)noUv.links=noUv.links.filter(link=>link!==incoming);
+    const edited=compilePaintMaterials({...paint,materialGraph:restoreSourceStack(noUv,view)});
+    const sourcePlan=edited.fillMaterialPlans['@source:slot'];
+    assert.ok(sourcePlan,'an unconnected UV reroute supplies zero coordinates');
+    assert.deepEqual(sourcePlan.nodes.find(node=>node.id==='source-fan').inputs,{});
+  }
   assert.equal(sourceNodeView(graph,{...paint,layers:[source,{kind:'paint',strokes:[{}]}]}),null);
   view.graph.nodes.find(n=>n.type==='mapping').params.x=.25;
   const mapped=compilePaintMaterials({...paint,materialGraph:restoreSourceStack(view.graph,view)});
