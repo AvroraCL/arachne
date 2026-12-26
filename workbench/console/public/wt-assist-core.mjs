@@ -29,7 +29,7 @@ const hardwareLabels=[undefined,'紧固件候选','铰链或卡扣候选'];
 export function hardwareCandidate({size,count}){
   return hardwareLabels[hardwareClass(count,...size)];
 }
-function identifyHardware(engine,parts){
+export function identifyHardware(engine,parts){
   check(engine.assist_hardware,'请刷新并更新战雷计算内核');
   const n=engine.assist_hardware(),ptr=engine.assist_output(14);
   check(n&&ptr,'当前纹理集没有可分析的网格');
@@ -83,7 +83,7 @@ export function inventory(engine,regions,slot,protectedNames=[]){
   const size=regions.targets(slot,false)[0],parts=[],keep=new Set(protectedNames);
   currentScene.delete(engine);
   check(engine.assist_init(...size),'贴图尺寸无效');
-  regions.geometry(slot,({id,name,positions,uv,indices,active,same})=>{
+  regions.geometry(slot,({id,name,positions,uv,indices,active,same,protected:guarded})=>{
     const n=positions.length/3;
     const buf=input(engine,n*5+indices.length),f=new Float32Array(buf.buffer,buf.byteOffset,buf.length);
     const part=parts[id]??={id,name,min:[Infinity,Infinity,Infinity],max:[-Infinity,-Infinity,-Infinity],active:false};
@@ -97,7 +97,7 @@ export function inventory(engine,regions,slot,protectedNames=[]){
       f[i*5+3]=uv?.[2*i]??0;f[i*5+4]=uv?.[2*i+1]??0;
     }
     buf.set(indices,n*5);
-    check(engine.assist_mesh(id,(active?1:0)|(same?2:0)|(keep.has(name)?4:0),n),'部件索引、坐标或 UV 无效，无法生成蒙版');
+    check(engine.assist_mesh(id,(active?1:0)|(same?2:0)|(keep.has(name)||guarded?4:0),n),'部件索引、坐标或 UV 无效，无法生成蒙版');
   });
   for(const p of parts){
     if(!p?.active)continue;

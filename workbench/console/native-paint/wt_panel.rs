@@ -25,7 +25,7 @@ fn cross(a: P, b: P) -> P {
         a[0] * b[1] - a[1] * b[0],
     ]
 }
-fn normal([a, b, c]: [V; 3]) -> P {
+pub(super) fn normal([a, b, c]: [V; 3]) -> P {
     unit(cross(diff(b, a), diff(c, a)))
 }
 #[derive(Default)]

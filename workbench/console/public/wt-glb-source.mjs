@@ -117,7 +117,7 @@ export function originalRegions(buffer){
         const uv=same?floats(p.attributes.TEXCOORD_0,'VEC2',2):null;
         const b=attribute(p.indices,false);
         check(b.byteOffset%4===0&&(!uv||positions.length*2===uv.length*3));
-        visit({id,name:node.name,positions,uv,indices:new Uint32Array(buffer,b.byteOffset,b.length/4),
+        visit({id,name:node.name,material:gltf.materials[p.material]?.name,positions,uv,indices:new Uint32Array(buffer,b.byteOffset,b.length/4),
           active:p.material===index,same});
       }
     }
