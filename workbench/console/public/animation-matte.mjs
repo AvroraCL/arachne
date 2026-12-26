@@ -10,8 +10,14 @@ const vertexShader=`
 #include <morphtarget_pars_vertex>
 #include <skinning_pars_vertex>
 varying vec4 coords;
+#ifdef USE_COLOR_ALPHA
+  varying float vertexAlpha;
+#endif
 void main(){
   coords=vec4(MATTE_BASE_UV,MATTE_MASK_UV);
+  #ifdef USE_COLOR_ALPHA
+    vertexAlpha=color.a;
+  #endif
   #include <skinbase_vertex>
   #include <begin_vertex>
   #include <morphtarget_vertex>
@@ -25,12 +31,18 @@ uniform mat3 baseUV,maskUV;
 uniform bool peel,hasBase,hasMask,blend;
 uniform float opacity,cutoff;
 varying vec4 coords;
+#ifdef USE_COLOR_ALPHA
+  varying float vertexAlpha;
+#endif
 void main(){
   if(peel){
     vec4 front=texelFetch(previous,ivec2(gl_FragCoord.xy),0);
     if(front.b<=0.||front.b>=1.||gl_FragCoord.z<=front.a)discard;
   }
   float a=opacity;
+  #ifdef USE_COLOR_ALPHA
+    a*=vertexAlpha;
+  #endif
   if(hasBase)a*=texture2D(base,(baseUV*vec3(coords.xy,1.)).xy).a;
   if(hasMask)a*=texture2D(mask,(maskUV*vec3(coords.zw,1.)).xy).g;
   if(a<cutoff||a<=0.)discard;
@@ -90,12 +102,13 @@ export function createMattePass(renderer,width,height){
     // Base alpha and the opacity mask may sample different UV sets.
     const channel=tex=>usesAlpha(mat)&&channels[tex?.channel]||'uv';
     const base=channel(mat.map),mask=channel(mat.alphaMap);
-    const key=mat.side+'/'+base+'/'+mask;
+    const vertexColors=usesAlpha(mat)&&mat.vertexColors;
+    const key=mat.side+'/'+base+'/'+mask+'/'+vertexColors;
     if(!shaders.has(key)){
       const defines={MATTE_BASE_UV:base,MATTE_MASK_UV:mask};
       for(const uv of [base,mask])if(uv!=='uv')defines['USE_'+uv.toUpperCase()]=true;
       shaders.set(key,new T.ShaderMaterial({
-        vertexShader,fragmentShader,defines,uniforms,blending:T.NoBlending,side:mat.side
+        vertexShader,fragmentShader,defines,uniforms,vertexColors,blending:T.NoBlending,side:mat.side
       }));
     }
     return shaders.get(key);

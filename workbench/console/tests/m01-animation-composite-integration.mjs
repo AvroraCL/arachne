@@ -101,22 +101,24 @@ try{
        for(let j=0;j<uv.count;j++)uv.setXY(j,i%2 ? .75 : .25,.5);
        plane.setAttribute(i?'uv'+i:'uv',uv);
      }
+     plane.setAttribute('color',new T.Float32BufferAttribute(Array.from({length:4},()=>[1,1,1,0]).flat(),4));
      scene.add(new T.Mesh(plane,mat));
      const target=new T.WebGLRenderTarget(w,h),pixel=new Uint8Array(4);
      try{
-       for(const [base,mask,expected,cutoff=.5,transparent=false,hashed=false] of [
+       for(const [base,mask,expected,cutoff=.5,transparent=false,hashed=false,vertex=false] of [
          [0,1,1],[1,0,0],[2,3,1],[3,3,0],[0,0,0],
-         [1,0,1,0],[1,0,0,0,true],[1,0,0,0,false,true]
+         [1,0,1,0],[1,0,0,0,true],[1,0,0,0,false,true],
+         [0,1,0,.5,false,false,true],[0,1,0,0,true,false,true],[0,1,1,0,false,false,true]
        ]){
          map.channel=base;alphaMap.channel=mask;
-         mat.alphaTest=cutoff;mat.transparent=transparent;mat.alphaHash=hashed;mat.needsUpdate=true;
+         mat.alphaTest=cutoff;mat.transparent=transparent;mat.alphaHash=hashed;mat.vertexColors=vertex;mat.needsUpdate=true;
          renderer.setRenderTarget(target);renderer.render(scene,camera);
          renderer.readRenderTargetPixels(target,32,32,1,1,pixel);renderer.setRenderTarget(null);
          m.draw(scene,camera,{},0,1);
          const exr=await m.finish().arrayBuffer();
          const coverage=new DataView(exr).getFloat32(exr.byteLength-(8+32*w)*32+8+(w*6+32)*4,true);
          if(pixel[0]!==expected*255||coverage!==expected)
-           throw Error('UV mismatch '+JSON.stringify({base,mask,expected,cutoff,transparent,hashed,rendered:pixel[0],coverage}));
+           throw Error('UV mismatch '+JSON.stringify({base,mask,expected,cutoff,transparent,hashed,vertex,rendered:pixel[0],coverage}));
        }
      }finally{target.dispose();plane.dispose();mat.dispose();map.dispose();alphaMap.dispose();}
    }finally{m.dispose();renderer.dispose();}
