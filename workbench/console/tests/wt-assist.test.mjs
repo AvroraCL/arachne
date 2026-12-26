@@ -79,6 +79,64 @@ function fitting(length=.06,breadth=.06,depth=.01,n=8){
 }
 const plateBase=()=>({...quad(0,0),uv:[0,0,.5,0,.5,1,0,1]});
 const middle=width*height/2+width/2;
+// Same square cap, opposite diagonals, wrapped UVs and separate positions
+// within one object. Its side walls collapse to lines in this test atlas.
+function cap(x,flip=false,u=.625){
+  const positions=[],uv=[],indices=flip?[3,2,1,3,1,0]:[0,1,2,2,3,0];
+  for(const z of [.04,.02])for(const [a,b] of [[0,0],[1,0],[1,1],[0,1]]){
+    positions.push(x+a*.06,.45+b*.06,z);
+    uv.push(u+a*.125,.25+b*.25);
+  }
+  for(let i=0;i<4;i++){
+    const j=(i+1)%4;
+    indices.push(i,j,j+4,i,j+4,i+4);
+  }
+  return {...quad(0,0),positions,uv,indices:new Uint32Array(indices)};
+}
+test('flat fill toggles exactly one exclusive set of repeated fasteners without enabling global reuse',()=>{
+  const parts=[plateBase(),cap(.1),cap(.3,true,1.625),cap(.5,false,.8),cap(.7,true,.8)];
+  const original=structuredClone(parts),{draw}=setup(parts);
+  const base=draw({hardware:3});
+  assert.deepEqual(base.fittingGroups.groups,[
+    {part:0,texels:256,members:[2,3]},{part:0,texels:256,members:[4,5]}]);
+  assert.equal(base.pixels,4096);
+  const fill=draw({hardware:1,allow:[3]});
+  assert.equal(fill.pixels,4096+256);
+  assert.equal(fill.overlap,512);
+  assert.equal(fill.coverage[17*128+81],255);
+  assert.equal(fill.coverage[17*128+103],0);
+  assert.equal(draw({hardware:3,allow:[2,4]}).pixels,4096+512);
+  assert.equal(draw({hardware:3}).pixels,4096);
+  assert.equal(draw({hardware:3,allow:[3],front:true}).coverage[17*128+81],0);
+  assert.equal(draw({hardware:3,allow:[2],kind:4}).mask[17*128+81]&32,32);
+  assert.equal(draw({hardware:3,kind:3,band:100,allow:[2,3]}).coverage[17*128+81],0);
+  assert.equal(draw({hardware:0}).pixels,4096);
+  assert.deepEqual(parts,original);
+});
+test('even one outside claim vetoes the entire group, including aliases and unselected objects',()=>{
+  const pair=[cap(.1),cap(.3,true)];
+  for(const third of [cap(.5,false,.625+15/128),{...cap(.5),id:1,name:'other'},
+    {...cap(.5),id:1,name:'alias',active:false},quad(0,0)]){
+    const {draw}=setup([...pair,third]);
+    const result=draw({hardware:3,allow:[1]});
+    assert.deepEqual(result.fittingGroups.groups,[]);
+    assert.ok(result.fittingGroups.conflicts.includes(1));
+    assert.equal(result.coverage[17*128+81],0);
+  }
+  const unrelated={...cap(.5),id:1,name:'other',active:false,same:false};
+  assert.equal(setup([...pair,unrelated]).draw({hardware:3,allow:[1]}).pixels,256);
+  const locked=setup(pair,['part0']).draw({hardware:3,allow:[1,2],shared:true});
+  assert.deepEqual(locked.fittingGroups.groups,[]);
+  assert.equal(locked.pixels,0);
+});
+test('equal UV bounds with different interior coverage do not count as copies',()=>{
+  const dented=cap(.3,true);
+  dented.uv[4]=dented.uv[12]=.6875;
+  const {draw}=setup([cap(.1),dented]);
+  const result=draw({hardware:3});
+  assert.deepEqual(result.fittingGroups.groups,[]);
+  assert.deepEqual(result.fittingGroups.conflicts,[1,2]);
+});
 test('WT automatic protection groups split corners, preserves the plate and supports one temporary exception',()=>{
   const head=fitting(),split=(start,end)=>({...head,indices:head.indices.slice(start,end)});
   const {draw,engine}=setup([plateBase(),split(0,12),split(12)]);

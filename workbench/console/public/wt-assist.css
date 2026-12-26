@@ -24,6 +24,9 @@
   & .assist-parts label:has(:checked){background:#304767}
   & .assist-parts label:hover{background:#444}
   & .assist-parts small{flex:none;font-size:11px}
+  & section+section summary{cursor:pointer;padding:5px 0}
+  & details .assist-parts{max-height:120px}
+  & details .assist-parts label{display:flex;align-items:center}
   & canvas{display:block;width:100%;height:auto;cursor:crosshair;background:#191a1d;border-radius:5px;margin:12px 0 8px}
   & .assist-legend{gap:15px;justify-content:center;margin-bottom:5px}
   & canvas.empty{opacity:.45;filter:grayscale(1)}

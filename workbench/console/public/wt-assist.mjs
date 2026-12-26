@@ -52,6 +52,61 @@ export function open(ctx){
   hardware.title='按尺寸和形状识别独立螺丝、圆盖、铰链和卡扣。仅影响本次上色。关闭后仍遵守原图保护。';
   const summary=element(controls,'p');
   const allow=new Set();
+  const fittingPanel=element(controls,'details');
+  const fittingTitle=element(fittingPanel,'summary');
+  const fittingList=element(fittingPanel,'div','','assist-parts');
+  fittingPanel.hidden=true;
+  const fittingTip='悬停定位，勾选后整组随部件填色。仅影响本次纯色蒙版。';
+  const fittingHelp=element(fittingPanel,'p',fittingTip);
+  function toggleFittings(members){
+    const remove=allow.has(members[0]);
+    for(const id of members)remove?allow.delete(id):allow.add(id);
+    update();
+  }
+  function highlightFittings(data,members){
+    if(result!==data)return;
+    const g=canvas.getContext('2d');
+    g.putImageData(new ImageData(data.rgba,width,height),0,0);
+    fittingHelp.textContent=fittingTip;
+    if(!members)return;
+    const visible=new Map(),ids=new Set(members);
+    for(let i=0;i<data.fittingIds.length;i++){
+      const id=data.fittingIds[i];
+      if(!id||!ids.has(id))continue;
+      const box=visible.get(id)??[width,height,0,0],x=i%width,y=Math.floor(i/width);
+      box[0]=Math.min(box[0],x);box[1]=Math.min(box[1],y);
+      box[2]=Math.max(box[2],x);box[3]=Math.max(box[3],y);
+      visible.set(id,box);
+    }
+    g.save();g.strokeStyle='#54ffdf';g.lineWidth=2;
+    for(const [x,y,r,b] of visible.values())g.strokeRect(x-4,y-4,r-x+9,b-y+9);
+    g.restore();
+    fittingHelp.textContent='当前方向可见 '+visible.size+' / '+members.length+' 件。勾选会处理整组。';
+  }
+  function showFittingGroups(data){
+    const scan=data.fittingGroups;
+    if(!scan)return;
+    if(scan.unavailable){summary.textContent+=' 分组超出计算预算，保留原有保护。';return;}
+    if(scan.conflicts.length)summary.textContent+=' '+scan.conflicts.length+' 件共享范围有冲突或过小，跳过分组。';
+    if(!scan.groups.length)return;
+    if(front.checked){summary.textContent+=' 关闭「仅可见面」可整组填色。';return;}
+    fittingPanel.hidden=false;
+    fittingTitle.textContent='同色紧固件 · '+scan.groups.length+' 组';
+    const scroll=fittingList.scrollTop;
+    fittingList.replaceChildren();
+    for(const {part,members,texels} of scan.groups){
+      const label=element(fittingList,'label'),box=element(label,'input');
+      box.type='checkbox';box.checked=allow.has(members[0]);
+      element(label,'span',parts[part].name);
+      element(label,'small',members.length+' 件 · '+texels+' px');
+      label.title=parts[part].name+' · 共用 '+texels+' 个贴图像素';
+      label.onmouseenter=box.onfocus=()=>highlightFittings(data,members);
+      label.onmouseleave=box.onblur=()=>highlightFittings(data);
+      box.onchange=()=>toggleFittings(members);
+    }
+    fittingList.scrollTop=scroll;
+    fittingHelp.textContent=fittingTip;
+  }
   const restore=button(controls,'恢复小件保护',()=>{allow.clear();update();});
   restore.hidden=true;
   const axes=['自动','车长 X','高度 Y','车宽 Z'];
@@ -226,9 +281,9 @@ export function open(ctx){
     const mode=kind.selectedIndex;
     const plate=mode===4,exam=mode===5,proof=mode===6;
     hardware.parentElement.hidden=exam||proof;
-    summary.hidden=true;
+    summary.hidden=true;fittingPanel.hidden=true;
     restore.hidden=!allow.size;
-    remember.title=allow.size?'单件例外仅限当前选区，恢复保护后可保存预设':'';
+    remember.title=allow.size?'小件例外仅限当前选区，恢复保护后可保存预设':'';
     guard.parentElement.hidden=!plate;
     lineMm.parentElement.hidden=!(plate&&guard.checked||(plate||exam)&&overlay.selectedIndex===4);
     dds.parentElement.hidden=marked.parentElement.hidden=overview.hidden=!proof;
@@ -314,8 +369,9 @@ export function open(ctx){
     if(e.altKey&&result.fittingIds){
       const part=result.fittingIds[i];
       if(!part){status.textContent='请选择当前选区内的小件候选。原图保护不能在这里解除。';return;}
-      if(!allow.delete(part))allow.add(part);
-      update();return;
+      const group=result.fittingGroups?.groups.find(g=>g.members.includes(part));
+      if(group&&front.checked){status.textContent='该组共用 UV，请关闭「仅可见面」后整组填色。';return;}
+      toggleFittings(group?.members??[part]);return;
     }
     if(!parts[id]?.active){status.textContent=id<0?'请点击模型':'该处不属于当前纹理集，请先切换纹理集';return;}
     if(kind.selectedIndex>=4&&!e.shiftKey&&!e.ctrlKey){
@@ -330,7 +386,8 @@ export function open(ctx){
   };
   group.onchange=()=>{if(group.selectedIndex)choose(groups[group.selectedIndex]);};
   kind.onchange=()=>{allow.clear();crop=null;point=null;points=[];center.value=kind.selectedIndex===3?50:85;update();};
-  for(const f of [axis,front,shared,overlay,mask,aa,guard,marked])f.onchange=update;
+  for(const f of [axis,shared,overlay,mask,aa,guard,marked])f.onchange=update;
+  front.onchange=()=>{if(kind.selectedIndex===0)allow.clear();update();};
   hardware.onchange=()=>{allow.clear();point=null;points=[];update();};
   lineMm.oninput=update;
   dds.onchange=()=>{crop=null;photoId++;update();};
@@ -410,7 +467,9 @@ export function open(ctx){
       const {fasteners,catches}=data.fittings;
       summary.hidden=false;
       summary.textContent='选区候选 · 紧固件 '+fasteners+(hardware.selectedIndex===2?'　铰链 / 卡扣 '+catches:'')+
-        (allow.size?'　放行 '+allow.size:'')+(fasteners+catches&&point==null?'。蓝色为保护区，Alt + 单击小件可切换放行。':'');
+        (allow.size?'　放行 '+allow.size:'')+(fasteners+catches&&point==null?'。蓝色为保护区，Alt + 单击可切换放行'+
+          (data.fittingGroups?.groups.length?'，同组紧固件一起切换。':'。'):'');
+      showFittingGroups(data);
     }
     acceptHidden.disabled=false;acceptHidden.parentElement.hidden=true;
     canvas.classList.toggle('movable',!!data.drag);
@@ -436,7 +495,8 @@ export function open(ctx){
     const n=x=>x.toLocaleString();
     status.textContent='可绘 '+n(data.pixels)+' px　共享 '+n(data.overlap)+'　其中异向 '+n(data.mirror)+
       '　保护 '+n(data.protectedPixels)+(front.checked?'　不可见 '+n(data.blocked):'')+
-      (!data.pixels?(data.overlap&&!shared.checked?'　请选齐共用部件，再勾选「允许一致复用」':'　无可绘像素，请检查选区、复用或参数'):'');
+      (!data.pixels?(data.fittingGroups?.groups.length&&!front.checked?'　可展开「同色紧固件」勾选需要填色的组':
+        data.overlap&&!shared.checked?'　请检查共用部件和保护区':'　无可绘像素，请检查选区、复用或参数'):'');
     if(data.audit){
       const {ink,hidden,structural,holes,islands,cuts}=data.audit;
       if(kind.selectedIndex===4){

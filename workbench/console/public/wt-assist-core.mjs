@@ -42,6 +42,22 @@ function identifyHardware(engine,parts){
   }
   return {counts,n,ptr,allowed:[]};
 }
+function sharedFasteners(engine,table){
+  check(engine.assist_fitting_groups,'请刷新并更新战雷计算内核');
+  const ptr=engine.assist_fitting_groups();
+  if(!ptr)return {unavailable:true,groups:[],conflicts:[]};
+  const rows=new Uint32Array(engine.memory.buffer,table.ptr,6*table.n);
+  const pairs=new Uint32Array(engine.memory.buffer,ptr,2*table.n);
+  const byLeader=new Map(),conflicts=[];
+  for(let i=0;i<table.n;i++){
+    const leader=pairs[i*2],part=rows[i*6];
+    if(!leader)continue;
+    if(leader===0xffffffff){conflicts.push({part,id:i+1});continue;}
+    if(!byLeader.has(leader))byLeader.set(leader,{part,texels:pairs[i*2+1],members:[]});
+    byLeader.get(leader).members.push(i+1);
+  }
+  return {groups:[...byLeader.values()],conflicts};
+}
 function allowFittings(engine,table,ids,allowed){
   // WASM may grow while baking. Never retain a typed view between draws.
   const rows=new Uint32Array(engine.memory.buffer,table.ptr,6*table.n);
@@ -134,10 +150,23 @@ export function render(engine,scene,{selected,kind,axis,center,band,count,view,s
   check(Number.isFinite(lineMm)&&lineMm>=.1&&lineMm<=1000,'线宽应在 0.1 至 1000 mm 之间');
   const ids=new Set(selected);
   check(ids.size&&selected.every(i=>parts[i]?.active),'请选择当前纹理集中的部件');
-  let fittings=null;
+  let fittings=null,fittingGroups=null;
   if(hardware){
     check(currentScene.get(engine)===scene,'纹理集已切换，请重新选择部件');
     const table=scene.hardware??=identifyHardware(engine,parts);
+    if(kind===0&&table.counts.some(([fasteners])=>fasteners>0)){
+      const scan=table.scan??=sharedFasteners(engine,table);
+      const groups=scan.groups.filter(g=>ids.has(g.part));
+      fittingGroups={groups,unavailable:scan.unavailable,conflicts:scan.conflicts.filter(g=>ids.has(g.part)).map(g=>g.id)};
+      // A visible-only pass can cut a shared footprint. Do not apply a
+      // group exception there, or carry it into patterned projections.
+      const requested=new Set(allow);
+      for(const {members} of groups){
+        if(!members.some(id=>requested.has(id)))continue;
+        for(const id of members)front?requested.delete(id):requested.add(id);
+      }
+      allow=[...requested];
+    }
     allowFittings(engine,table,ids,allow);
     const classes=table.counts;
     fittings={fasteners:0,catches:0};
@@ -248,5 +277,5 @@ export function render(engine,scene,{selected,kind,axis,center,band,count,view,s
   if(kind===5&&chart)audit.panel={covered,eligible:pixels};
   if(kind===5||inspect&&!chart||audit?.rejected)pixels=0;
   const fittingIds=hardware&&!chart?new Uint32Array(mem,engine.assist_output(15),n).slice():null;
-  return {mask,coverage,atlas,audit,drag,rgba,objects:objects.slice(),pixels,overlap,mirror,protectedPixels,blocked,fittings,fittingIds};
+  return {mask,coverage,atlas,audit,drag,rgba,objects:objects.slice(),pixels,overlap,mirror,protectedPixels,blocked,fittings,fittingIds,fittingGroups};
 }

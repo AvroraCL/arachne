@@ -34,6 +34,7 @@ struct Mesh {
 struct Scene {
     meshes: Vec<Mesh>,
     hardware: Vec<[u32; 6]>,
+    fitting_groups: Vec<[u32; 2]>,
     fitting_ids: Vec<u32>,
     protected_pick: bool,
     scratch: Vec<u32>,
@@ -342,6 +343,17 @@ impl Scene {
                 let placed = flat.map(|f| chart.as_ref().unwrap().placed(f));
                 let p = tri.map(|i| m.vertices[i as usize]);
                 let hardware_id = fitting(m, ti);
+                // A group exception is local to a flat fill. Keep SHARED for
+                // diagnostics and use PAINT provisionally until all copies vote.
+                let group_fill = selected
+                    && kind == 0
+                    && flags & (2 | 8) == 0
+                    && hardware_id != 0
+                    && !guarded(hardware_id)
+                    && self
+                        .fitting_groups
+                        .get(hardware_id as usize - 1)
+                        .is_some_and(|row| row[0] != 0 && row[0] != u32::MAX);
                 let s = p.map(screen);
                 let interp = |t: &[V; 3], j: usize, f: f32, g: f32| {
                     t[0][j] + f * (t[1][j] - t[0][j]) + g * (t[2][j] - t[0][j])
@@ -357,6 +369,9 @@ impl Scene {
                         *b |= if neg { NEG } else { POS };
                         if protected {
                             *b |= PROTECTED
+                        }
+                        if group_fill {
+                            *b |= PAINT;
                         }
                         let mut alpha = 0;
                         if selected {
@@ -572,7 +587,9 @@ impl Scene {
             self.clearance(scale, min_density);
         }
         for (i, b) in self.mask.iter_mut().enumerate() {
-            if allowed(*b, flags & 1 != 0 && kind != 4, flags & 2 != 0) {
+            let reuse = *b & PAINT != 0 || (flags & 1 != 0 && kind != 4);
+            *b &= !PAINT;
+            if allowed(*b, reuse, flags & 2 != 0) {
                 *b |= PAINT
             } else {
                 self.coverage[i] = 0;
