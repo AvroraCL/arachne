@@ -18,6 +18,8 @@ const stack=(d,name)=>name===d.source.material?d.paint:
   Object.hasOwn(d.paint.textureSets??{},name)?d.paint.textureSets[name]:null;
 const material=({base,baseChannels,layers,materialGraph})=>structuredClone({base,baseChannels,layers,materialGraph});
 const fingerprint=s=>hash(JSON.stringify(material(s)));
+const fields=['base','baseChannels','layers','materialGraph'];
+const signatures=s=>Object.fromEntries(fields.map(k=>[k,hash(JSON.stringify(s[k]??null))]));
 const current=(d,rev)=>{
   if(d.revision!==rev)throw Object.assign(Error('工程修订已变化，请重新打开引用面板'),{status:409});
 };
@@ -38,13 +40,18 @@ async function geometry(source){
 async function linkStack(doc,source,record,stage){
   const {key,target}=record,from=stack(source,key),to=stack(doc,target);
   if(!from||!to)throw Error('引用的材质槽已移除');
-  if(record.digest&&record.digest!==fingerprint(to))throw Error('本地材质已修改，请先解除引用，保留当前副本');
+  const keep=record.keep??[];
+  if(record.digest&&record.digest!==fingerprint(to)){
+    const local=signatures(to);
+    if(fields.some(k=>!keep.includes(k)&&record.sections?.[k]!==local[k]))
+      throw Error('本地材质已修改，请在局部覆盖中选择要保留的部分');
+  }
   if(source.paint.workingColorSpace!==doc.paint.workingColorSpace)throw Error('引用前请统一工程工作空间');
   const copy=material(from),files=[],assets={};
-  if(copy.layers.some(l=>l.instanceId||l.documentMaps||l.materialId||l.projector||l.surfaceBinding)||
+  if(!keep.includes('layers')&&copy.layers.some(l=>l.instanceId||l.documentMaps||l.materialId||l.projector||l.surfaceBinding)||
     source.paint.textureLayout?.[key]||source.paint.uvTransfers?.some(t=>t.material===key))
     throw Error('该材质依赖源场景、图像文档或瓦片，请先烘焙为普通图层');
-  const text=JSON.stringify(copy);
+  const text=JSON.stringify(Object.fromEntries(fields.filter(k=>!keep.includes(k)).map(k=>[k,copy[k]])));
   for(const [id,entry] of Object.entries(source.paint.assets)){
     if(!text.includes(id)||Object.hasOwn(doc.paint.assets,id))continue;
     if(!/^[a-f0-9]{64}$/.test(id)||entry.file!=='paint-'+id+'.png')throw Error('素材登记无效');
@@ -55,12 +62,13 @@ async function linkStack(doc,source,record,stage){
   }
   // Keep shared node identities local to the source project.
   for(const n of copy.materialGraph?.nodes??[])if(n.ui?.group?.startsWith('shared_'))n.ui.group=hash(record.id+n.ui.group);
+  for(const k of keep)copy[k]=structuredClone(to[k]);
   current(read(source.id),source.revision);
   return commit(doc.id,doc.revision,next=>{
     const dst=stack(next,target);
     for(const k of Object.keys(copy))if(copy[k]===undefined)delete dst[k];else dst[k]=copy[k];
     Object.assign(next.paint.assets,assets);
-    record.digest=fingerprint(dst);
+    record.digest=fingerprint(dst);record.sections=signatures(dst);
     saveRecord(next,record);
     if(files.length&&!publishProjectPreparedAssets(projectDir(doc.id),path.basename(stage),files))throw Error('引用素材安装失败');
     return next;
@@ -69,6 +77,12 @@ async function linkStack(doc,source,record,stage){
 function saveRecord(next,record){
   next.paint.assetLinks=[...(next.paint.assetLinks??[]).filter(r=>r.id!==record.id),record];
   validateProjectPaint(next);
+}
+function meshSlots(model,selected){
+  const ids=new Set();
+  for(const i of selected)for(const p of model.meshes[model.nodes[i].mesh].primitives)
+    if(p.material!=null)ids.add(p.material);
+  return [...ids].map(index=>({index,name:model.materials[index]?.name||'Material '+index}));
 }
 async function linkMesh(doc,source,record,stage,refresh){
   if(doc.source.format!=='glb'||doc.modeling)throw Error('请使用已应用建模修改的 GLB 工程');
@@ -82,7 +96,20 @@ async function linkMesh(doc,source,record,stage,refresh){
     throw Error('本地几何或源成员列表已改变，请保留副本并重新引用');
   const output=path.join(stage,'linked.glb'),config=path.join(stage,'link.json');
   const prefix='L'+record.id.slice(0,8)+'_';
-  atomic(config,{source:source.source.reviewSource,target:doc.source.reviewSource,output,prefix,parts,refresh});
+  const overrides=record.overrides??{},materials=meshSlots(model,selected);
+  for(const [key,value] of Object.entries(overrides)){
+    const slot=materials.find(m=>String(m.index)===key);
+    if(!slot||slot.name!==record.materials?.find(m=>m.index===slot.index)?.name||!slots(doc).includes(value))
+      throw Error('覆盖所用的源材质或本地材质已变化，请检查引用');
+  }
+  record.materials=materials;
+  const clip=doc.paint.animation;
+  for(const p of parts){
+    const name=prefix+p.name;
+    p.bound=!!(clip?.bones?.some(b=>b.object===name||Object.hasOwn(b.bindings??{},name))||
+      clip?.shapes?.some(s=>s.object===name));
+  }
+  atomic(config,{source:source.source.reviewSource,target:doc.source.reviewSource,output,prefix,parts,refresh,overrides});
   await promisify(execFile)(paintToolsExecutable(),['link-geometry',config],{windowsHide:true})
     .catch(e=>{throw Error(e.stderr?.trim()||'引用模型失败');});
   if(refresh&&hash(await fs.readFile(output))===binding(doc)){
@@ -110,18 +137,44 @@ export async function projectLinks(doc,b){
   const source=readSource(doc,previous?.source??b.source);
   if(b.action==='catalog')return {revision:source.revision,slots:slots(source),targets:slots(doc),
     collections:(source.paint.sceneCollections?.collections??[]).map(({id,name})=>({id,name}))};
-  if(!['link','refresh'].includes(b.action)||!!previous!==(b.action==='refresh'))throw Error('工程引用不存在');
+  if(b.action==='options'&&previous){
+    let materials=previous.materials;
+    if(!materials&&previous.kind!=='material'){
+      const {doc:model,objects}=await geometry(source);
+      materials=meshSlots(model,previous.kind==='model'?objects.map(o=>o.id):collectionObjectIds(source.paint.sceneCollections,previous.key,objects));
+    }
+    return {revision:source.revision,targets:slots(doc),materials};
+  }
+  const override=b.action==='override';
+  if(!['link','refresh','override'].includes(b.action)||!!previous!==(b.action!=='link'))throw Error('工程引用不存在');
   current(source,b.sourceRevision);
   const record=previous?structuredClone(previous):{id:randomUUID(),source:source.id,kind:b.kind,key:b.key,target:b.target};
   const {kind,key,target}=record;
+  if(override){
+    if(kind==='material'){
+      if(!Array.isArray(b.keep)||b.keep.some(k=>!fields.includes(k)))throw Error('未知的材质覆盖字段');
+      record.keep=[...new Set(b.keep)];
+      // Deselecting a local field explicitly restores that field from source.
+      for(const k of previous.keep??[])if(!record.keep.includes(k)&&record.sections)
+        record.sections[k]=signatures(stack(doc,target))[k];
+    }else{
+      if(!b.overrides||Array.isArray(b.overrides)||typeof b.overrides!=='object')throw Error('材质覆盖参数无效');
+      record.overrides=b.overrides;
+      if(!record.materials)record.materials=(await projectLinks(doc,{...b,action:'options'})).materials;
+    }
+  }
   if(!['model','collection','material'].includes(kind)||!/^[-a-f0-9]{36}$/.test(record.id))throw Error('引用类型或标识无效');
   if(kind==='material'&&(typeof key!=='string'||typeof target!=='string'))throw Error('请选择源材质和目标材质');
   if(kind==='material'&&links.some(r=>r.kind==='material'&&r.target===target&&r.id!==record.id))throw Error('该材质已有引用');
   const collection=source.paint.sceneCollections?.collections.find(c=>c.id===key);
   if(kind==='collection'&&!collection)throw Error('源集合已移除');
   record.label=source.name+' / '+(kind==='model'?'模型':kind==='collection'?collection.name:key+' → '+target);
-  if(previous&&previous.revision===source.revision){
-    if(kind==='material'&&(!stack(doc,target)||fingerprint(stack(doc,target))!==record.digest))throw Error('本地材质已修改，请先解除引用，保留当前副本');
+  if(previous&&!override&&previous.revision===source.revision){
+    if(kind==='material'&&(!stack(doc,target)||fingerprint(stack(doc,target))!==record.digest)){
+      const local=signatures(stack(doc,target)??{});
+      if(fields.some(k=>!record.keep?.includes(k)&&local[k]!==record.sections?.[k]))
+        throw Error('本地材质已修改，请在局部覆盖中选择要保留的部分');
+    }
     if(kind!=='material'&&record.digest!==binding(doc))throw Error('本地几何已修改，请先解除引用，保留当前副本');
     return doc;
   }

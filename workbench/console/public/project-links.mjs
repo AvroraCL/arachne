@@ -9,6 +9,47 @@ export function setupLinks({project,projects,post,run,canOpen,closeMenus}){
     if(!active()||!dialog.open)throw Error('工程已变化，请重新打开引用面板');
     if(await run(()=>post('project-links',data),error))dialog.close();
   };
+  async function editOverrides(link,row){
+    const open=row.nextElementSibling;
+    if(open?.hasAttribute('data-overrides'))return open.remove();
+    const data=await post('project-links',{action:'options',id:link.id});
+    if(!active()||!dialog.open||!row.isConnected)return;
+    list.querySelector('[data-overrides]')?.remove();
+    const panel=document.createElement('div'),note=document.createElement('p'),save=document.createElement('button');
+    panel.dataset.overrides='';
+    panel.append(note);
+    const controls=new Map();
+    function field(key,title,input){
+      const label=document.createElement('label');
+      label.append(title,input);panel.append(label);controls.set(key,input);
+    }
+    const material=link.kind==='material';
+    if(material){
+      note.textContent='勾选要保留的本地内容。取消勾选并刷新将恢复源值。';
+      for(const [key,title] of Object.entries({base:'底色',baseChannels:'通道参数',layers:'图层',materialGraph:'材质节点'})){
+        const input=document.createElement('input');
+        input.type='checkbox';input.checked=link.keep?.includes(key)??false;
+        field(key,title,input);
+      }
+    }else{
+      note.textContent='为源材质指定本地材质。绑定和动画留在本工程，拓扑不兼容时会停止刷新。';
+      for(const {name,index} of data.materials){
+        const select=document.createElement('select');
+        select.add(new Option('跟随源材质',''));
+        for(const target of data.targets)select.add(new Option(target,target));
+        const value=link.overrides?.[index]??'';
+        if(value&&!data.targets.includes(value))select.add(new Option('已移除 / '+value,value));
+        select.value=value;field(index,name,select);
+      }
+    }
+    save.type='button';save.textContent='应用并刷新';
+    save.onclick=()=>{
+      const values=material?{keep:[...controls].filter(([,c])=>c.checked).map(([k])=>k)}:
+        {overrides:Object.fromEntries([...controls].filter(([,c])=>c.value).map(([k,c])=>[k,c.value]))};
+      apply({action:'override',id:link.id,sourceRevision:data.revision,...values}).catch(message);
+    };
+    panel.append(save);row.after(panel);
+  }
   asset.onchange=()=>{
     const paint=asset.selectedOptions[0]?.dataset.kind==='material';
     target.parentElement.hidden=!paint;
@@ -52,11 +93,11 @@ export function setupLinks({project,projects,post,run,canOpen,closeMenus}){
         const src=all.find(p=>p.id===link.source);
         const row=document.createElement('p');
         row.textContent=link.label+'　'+(!src?'源不可用':link.revision===src.revision?'已同步':'源有更新')+' ';
-        for(const [action,title] of [['refresh','刷新'],['detach','转为本地']]){
+        for(const [action,title] of [['refresh','刷新'],['override','局部覆盖'],['detach','转为本地']]){
           const button=document.createElement('button');
           button.type='button';button.textContent=title;
-          button.disabled=action==='refresh'&&!src;
-          button.onclick=()=>apply({id:link.id,action,sourceRevision:src?.revision}).catch(message);
+          button.disabled=action!=='detach'&&!src;
+          button.onclick=action==='override'?()=>editOverrides(link,row).catch(message):()=>apply({id:link.id,action,sourceRevision:src?.revision}).catch(message);
           row.append(button);
         }
         list.append(row);

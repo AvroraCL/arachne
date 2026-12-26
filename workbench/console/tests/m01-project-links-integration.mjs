@@ -29,6 +29,22 @@ for(let i=0;i<3;i++)await link({action:'refresh',id:ref.id});
 assert.equal(length,(await fs.stat(target.source.reviewSource)).size);
 await link({action:'link',kind:'material',key:'Signal',target:'Alloy'});
 const mat=target.paint.assetLinks.at(-1);
+const options=await projectLinks(target,{action:'options',id:ref.id,revision:target.revision});
+const slot=options.materials[0].index;
+const linkedName='L'+ref.id.slice(0,8)+'_Marker_R';
+const clip={start:1,end:7,fps:10,bones:[{id:'head',name:'Head',object:linkedName,
+  head:[0,0,0],tail:[0,1,0],weight:1}],tracks:[{kind:'bone',target:'head',keys:[1,7].map(frame=>({
+    frame,values:[0,0,0,0,0,frame],interpolation:'linear'}))}]};
+await runPaintCommands(target,{revision:target.revision,operations:[{op:'animation',clip}]});
+target=read(target.id);
+const animation=target.paint.animation;
+await link({action:'override',id:ref.id,overrides:{[slot]:'Signal'}});
+const firstMaterial=doc=>{
+  const n=doc.nodes.find(n=>n.name==='L'+ref.id.slice(0,8)+'_'+ref.names.find(name=>
+    doc.nodes.some(n=>n.name===name&&doc.meshes[n.mesh]?.primitives.some(p=>p.material===slot))));
+  return doc.meshes[n.mesh].primitives.map(p=>doc.materials[p.material]?.name);
+};
+assert.ok(firstMaterial(await mesh()).includes('Signal'));
 const src=unpack(await fs.readFile(d.source.reviewSource));
 const last=src.doc.nodes.find(n=>n.name==='Marker_R');
 last.translation[0]=.22;
@@ -38,6 +54,10 @@ await fs.writeFile(file,writer(src.doc,src.bin).finish());
 await updateProjectGlb(read(id),d.revision,file,dir);
 await link({action:'refresh',id:ref.id});
 const refreshed=await mesh();
+assert.deepEqual(target.paint.animation,animation);
+assert.ok(firstMaterial(refreshed).includes('Signal'));
+await link({action:'override',id:ref.id,overrides:{}});
+assert.ok(firstMaterial(await mesh()).includes('L'+ref.id.slice(0,8)+'_M'+slot));
 assert.ok(Math.abs(refreshed.nodes.find(n=>n.name?.endsWith('_Marker_R')).matrix[12]-.22)<.0001);
 
 const update=async(doc,value)=>runPaintCommands(doc,{revision:doc.revision,operations:[{op:'textureSet',name:'Signal',edit:{op:'base',patch:{roughness:value}}}]});
@@ -58,6 +78,13 @@ target=await runPaintCommands(target,local);
 await update(read(id),.83);
 await assert.rejects(link({action:'refresh',id:mat.id}),/本地材质已修改/);
 assert.equal(read(target.id).paint.textureSets.Alloy.base.roughness,.12);
+
+await link({action:'override',id:mat.id,keep:['base']});
+await update(read(id),.77);
+await link({action:'refresh',id:mat.id});
+assert.equal(target.paint.textureSets.Alloy.base.roughness,.12);
+await link({action:'override',id:mat.id,keep:[]});
+assert.equal(target.paint.textureSets.Alloy.base.roughness,.77);
 
 // A linked group has one editable definition and one undo entry, including
 // when the edit starts in a secondary texture set.

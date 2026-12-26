@@ -17,12 +17,16 @@ struct Import {
     prefix: String,
     refresh: bool,
     parts: Vec<Part>,
+    #[serde(default)]
+    overrides: HashMap<usize, String>,
 }
 #[derive(Deserialize)]
 struct Part {
     index: usize,
     matrix: [f64; 16],
     name: String,
+    #[serde(default)]
+    bound: bool,
 }
 struct Merge<'a> {
     src: Value,
@@ -144,7 +148,7 @@ impl Merge<'_> {
         *id = json!(n);
         Ok(())
     }
-    fn part(&mut self, p: Part, refresh: bool) -> Result<()> {
+    fn part(&mut self, p: Part, refresh: bool, overrides: &HashMap<usize, usize>) -> Result<()> {
         let node = &self.src["nodes"][p.index];
         if node.get("skin").is_some() {
             return Err("骨骼模型请先转为静态网格".into());
@@ -165,7 +169,12 @@ impl Merge<'_> {
                 self.remap("accessors", &mut prim["indices"])?;
             }
             if prim.get("material").is_some() {
-                self.remap("materials", &mut prim["material"])?;
+                let source = index(&prim["material"])?;
+                if let Some(local) = overrides.get(&source) {
+                    prim["material"] = json!(local);
+                } else {
+                    self.remap("materials", &mut prim["material"])?;
+                }
             }
         }
         let name = format!("{}{}", self.prefix, p.name);
@@ -180,6 +189,31 @@ impl Merge<'_> {
         }
         if let Some(n) = found {
             let m = index(&self.dst["nodes"][n]["mesh"])?;
+            if p.bound {
+                // Local weights and shape keys are indexed by primitive and vertex.
+                // Conservatively reject reordered or replaced index streams.
+                let old = self.dst["meshes"][m]["primitives"]
+                    .as_array()
+                    .ok_or("引用网格已移除")?;
+                let new = mesh["primitives"].as_array().ok_or("源网格无效")?;
+                let count = |prim: &Value| -> Result<usize> {
+                    let id = index(&prim["attributes"]["POSITION"])?;
+                    index(&self.dst["accessors"][id]["count"])
+                };
+                if old.len() != new.len() {
+                    return Err("源网格分区已改变，已保留本地绑定".into());
+                }
+                for (a, b) in old.iter().zip(new) {
+                    if a["indices"] != b["indices"]
+                        || a["mode"] != b["mode"]
+                        || count(a)? != count(b)?
+                        || (a.get("indices").is_none()
+                            && a["attributes"]["POSITION"] != b["attributes"]["POSITION"])
+                    {
+                        return Err("源网格拓扑已改变，已保留本地绑定和动画".into());
+                    }
+                }
+            }
             *self.dst["meshes"].get_mut(m).ok_or("引用网格已移除")? = mesh;
             self.dst["nodes"][n] = json!({"name":name,"mesh":m,"matrix":p.matrix});
         } else {
@@ -224,8 +258,21 @@ pub fn link_geometry(config: &Path) -> Result<()> {
             }
         }
     }
+    let mut overrides = HashMap::new();
+    for (source, name) in r.overrides {
+        let materials = merge.dst["materials"].as_array().ok_or("缺少本地材质")?;
+        let mut matching = materials
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m["name"] == name);
+        let (id, _) = matching.next().ok_or("本地覆盖材质已移除")?;
+        if matching.next().is_some() || name.starts_with(&merge.prefix) {
+            return Err("请选择名称唯一的本地材质".into());
+        }
+        overrides.insert(source, id);
+    }
     for p in r.parts {
-        merge.part(p, r.refresh)?;
+        merge.part(p, r.refresh, &overrides)?;
     }
     merge.dst["buffers"][0]["byteLength"] = json!(merge.buffer.len());
     write_glb(&r.output, &serde_json::to_vec(&merge.dst)?, &merge.buffer)?;
