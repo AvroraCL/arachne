@@ -109,8 +109,17 @@ async function verifyTraceGeometry(page){
       textures.push(t);
       return t;
     }
-    const red=texture();
-    red.image.data[0]=255;
+    const {fillLivePaintTextures}=await import('/viewport-materials.mjs');
+    function detail(height,alpha){
+      const pixels=new Uint8Array(15);
+      pixels[9]=height;pixels[13]=alpha;
+      const map=()=>new T.DataTexture(new Uint8Array(4),1,1);
+      const maps={color:map(),scalar:map(),detail:map()};
+      fillLivePaintTextures(pixels,1,maps);
+      maps.detail.needsUpdate=true;
+      textures.push(...Object.values(maps));
+      return maps.detail;
+    }
     const cases=[
       ['cutout',{map:texture(),alphaTest:.5}],
       ['shifted colour alpha',{map:texture(.5),alphaTest:.5}],
@@ -120,7 +129,10 @@ async function verifyTraceGeometry(page){
       ['mask',{alphaMap:texture(),alphaTest:.5}],
       ['uv1',{map:texture(0,1),alphaTest:.5}],
       ['vertex',{vertexColors:true,alphaTest:.5}],
-      ['red mask',{alphaMap:red,alphaTest:.5}],
+      ['painted clear',{alphaMap:detail(255,0),alphaTest:.5}],
+      ['painted solid',{alphaMap:detail(0,255),alphaTest:.5}],
+      ['painted blend clear',{alphaMap:detail(255,0),transparent:true}],
+      ['painted blend solid',{alphaMap:detail(0,255),transparent:true}],
       ['independent transforms',{map:texture(.5),alphaMap:texture(),alphaTest:.5}],
       ['transparent',{map:texture(),transparent:true}],
       ['opaque vertex',{vertexColors:true}],
@@ -155,6 +167,12 @@ async function verifyTraceGeometry(page){
         }
       });
       scene.updateMatrixWorld();camera.updateMatrixWorld();
+      const raster=new T.WebGLRenderTarget(w,h),reference=new Uint8Array(w*h*4);
+      try{
+        renderer.setRenderTarget(raster);
+        renderer.render(scene,camera);
+        renderer.readRenderTargetPixels(raster,0,0,w,h,reference);
+      }finally{renderer.setRenderTarget(null);raster.dispose();}
       engine.setScene(scene,camera);
       const start=performance.now();
       do{
@@ -169,7 +187,8 @@ async function verifyTraceGeometry(page){
         const x=i*16+8,y=8,pixel=new Float32Array(4);
         renderer.readRenderTargetPixels(engine.target,x,y,1,1,pixel);
         const id=pixels[((2*(h-1-y)+1)*w+x)*4];
-        return [name,pixel[0],pixel[1],id];
+        const at=(y*w+x)*4;
+        return [name,pixel[0],pixel[1],id,reference[at],reference[at+1]];
       });
     }finally{
       for(const mesh of meshes){mesh.geometry.dispose();mesh.material.dispose();}
@@ -178,7 +197,11 @@ async function verifyTraceGeometry(page){
       engine.dispose();renderer.dispose();
     }
   });
-  for(const [name,red,green,id] of results){
+  for(const [name,red,green,id,r,g] of results){
+    if(name.startsWith('painted')){
+      assert.equal(g>r,name.endsWith('solid'),name+' raster');
+      assert.equal(green>red,g>r,name+' should match live paint');
+    }
     assert.ok(Math.max(red,green)>.95&&Math.min(red,green)<.05,name);
     assert.equal(id,green>red?1:2,name);
   }

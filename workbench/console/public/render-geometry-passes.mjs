@@ -45,7 +45,7 @@ layout(location=1) out vec4 maskData;
 void main(){
   if(gl_FrontFacing ? facing<0. : facing>0.)discard;
   float alpha=coverage.x;
-  if(coverage.y>0.)alpha*=texture(maskMap,(maskUV*vec3(texCoord,1.)).xy).r;
+  if(coverage.y>0.)alpha*=texture(maskMap,(maskUV*vec3(texCoord,1.)).xy).g;
   if(coverage.z>0.)alpha*=texture(baseMap,(baseUV*vec3(texCoord,1.)).xy).a;
   if(coverage.w>0.)alpha*=vertexAlpha;
   if(alpha<cutoff)discard;
@@ -105,7 +105,7 @@ export async function downloadGeometryPasses(renderer,engine,scene,camera,region
         // The tracer needs both entry and exit faces for solid transmission.
         const solid=mat.transmission>0&&(mat.thickness>0||Number.isFinite(mat.attenuationDistance));
         uniforms.facing.value=solid||mat.side===T.DoubleSide?0:mat.side===T.BackSide?-1:1;
-        // Match the tracer's UV0 and red-channel alpha map. For blended
+        // Match the tracer's UV0 and green-channel alpha map. For blended
         // surfaces keep a deterministic halfway cutoff for the hard IDs.
         const cutoff=mat.alphaTest||(mat.transparent ? .5 : 0);
         const mask=cutoff&&mat.alphaMap||null,base=cutoff&&mat.map||null;
