@@ -5,7 +5,25 @@ import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {sceneOptions,SCENE_DEFAULTS} from './scene-options.mjs';
 import {createInfiniteGround, createInfiniteGrid, createWorldAxes} from './viewport-ground.mjs';
 import {processRenderLighting} from './uv-selection-geometry.mjs';
-import {renderLightPlan,resolvedLightKind} from './render-lighting.mjs';
+import {presetRenderLights,renderLightPlan,resolvedLightKind} from './render-lighting.mjs';
+import {worldTexture} from './world-texture.mjs';
+
+// Build once in the unrotated rig frame. Three rotates the reflection lookup
+// with the lights, so dragging the rotation control never rebuilds the sky.
+export function daylightReflections(){
+  const [{position:[x,y,z]}]=presetRenderLights('daylight');
+  // The rig is Z-up. The viewport maps (x,y,z) to (x,z,-y).
+  return worldTexture({sky:'daylight',haze:.25,
+    azimuth:(THREE.MathUtils.radToDeg(Math.atan2(x,-y))+360)%360,
+    elevation:THREE.MathUtils.radToDeg(Math.atan2(z,Math.hypot(x,y)))});
+}
+
+function captureDaylight(renderer){
+  const map=daylightReflections();
+  const generator=new THREE.PMREMGenerator(renderer);
+  try{return generator.fromEquirectangular(map);}
+  finally{generator.dispose();map.dispose();}
+}
 
 export function createViewportEnvironment({renderer, scene, host, bounds, request, getTarget}) {
   let settings = sceneOptions();
@@ -25,6 +43,7 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
   const room = new RoomEnvironment();
   const generator = new THREE.PMREMGenerator(renderer);
   const reflections = generator.fromScene(room, .04);
+  let sky;
   room.dispose();
   generator.dispose();
   scene.environment = reflections.texture;
@@ -48,8 +67,13 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
       : current.background === 'transparent'
         ? 'repeating-conic-gradient(#323232 0% 25%, #252525 0% 50%) 0 0 / 20px 20px'
         : current.backgroundColor;
-    scene.environment = reflections.texture;
-    scene.environmentIntensity = plan.environment;
+    const outdoors = current.environment==='daylight' && !customLighting && !!plan.model;
+    if(outdoors)sky??=captureDaylight(renderer);
+    else if(sky){sky.dispose();sky=null;}
+    scene.environment = outdoors ? sky.texture : reflections.texture;
+    // The linear sky already includes the sun and horizon. Only the room
+    // capture needs the studio's exposure compensation.
+    scene.environmentIntensity = outdoors ? current.environmentStrength : plan.environment;
     scene.environmentRotation.y = plan.rotation;
     if (ambient) ambient.intensity = plan.ambient;
     renderer.shadowMap.enabled = current.ground;
@@ -167,7 +191,8 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
         object.geometry?.dispose?.();
         object.material?.dispose?.();
       }
-      if (scene.environment === reflections.texture) scene.environment = null;
+      if (scene.environment === reflections.texture || scene.environment === sky?.texture) scene.environment = null;
+      sky?.dispose();
       reflections.dispose();
     }
   };

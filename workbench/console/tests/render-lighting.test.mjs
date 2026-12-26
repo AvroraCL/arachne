@@ -6,6 +6,25 @@ import {focalLengthFromFov,fovFromFocalLength} from '../public/render-optics.mjs
 import {projectLightRig,studioGroundVisible,createStudioGround,placeStudioGround,studioTraceCamera} from '../public/path-trace-lighting.mjs';
 import {processRenderLighting,viewportGridFade} from '../public/uv-selection-geometry.mjs';
 import {sceneOptions} from '../public/scene-options.mjs';
+import {daylightReflections} from '../public/viewport-environment.mjs';
+
+test('daylight reflection disk follows the viewport key light when rotated',()=>{
+  const sky=daylightReflections();
+  const {width,height,data}=sky.image;
+  let peak=0;
+  for(let i=0;i<data.length;i+=4)if(data[i]>data[peak])peak=i;
+  assert.ok(data[peak]>10);
+  const theta=((peak/4%width+.5)/width-.5)*2*Math.PI;
+  const phi=(Math.floor(peak/4/width)+.5)/height*Math.PI;
+  const disk=new Vector3(Math.cos(theta)*Math.sin(phi),-Math.cos(phi),Math.sin(theta)*Math.sin(phi));
+  for(const rotation of [0,90,245]){
+    const settings=sceneOptions({environment:'daylight',rotation});
+    const plan=processRenderLighting({operation:'viewport',settings,bounds:[[0,0,0],[2,4,8]]});
+    const key=new Vector3(...plan.model.lights[0].position).sub(new Vector3(...plan.model.center));
+    assert.ok(disk.clone().applyAxisAngle(new Vector3(0,1,0),plan.rotation).angleTo(key)<.012);
+  }
+  sky.dispose();
+});
 
 test('custom render lights retain project coordinates, color and enabled state across both renderers',()=>{
   assert.deepEqual(checkRenderLighting(renderLightingDefaults),renderLightingDefaults);

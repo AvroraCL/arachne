@@ -41,7 +41,7 @@ export function createMipPreview(){
     }
     overrides.clear();
   }
-  function apply(chains,slots,maxSize){
+  function apply(chains,slots,maxSize,maxAnisotropy=1){
     validateChains(chains,slots,maxSize);
     clear();
     const shared=new Map();
@@ -57,6 +57,9 @@ export function createMipPreview(){
         map.wrapS=map.wrapT=THREE.RepeatWrapping;
         map.magFilter=THREE.LinearFilter;
         map.minFilter=maps.length>1?THREE.LinearMipmapLinearFilter:THREE.LinearFilter;
+        // Keep oblique surfaces consistent with live material preview. A single
+        // supplied level must remain linear, without requesting generated mips.
+        if(maps.length>1)map.anisotropy=Math.min(8,Math.max(1,maxAnisotropy));
         map.needsUpdate=true;
         overrides.set(slot,new THREE.MeshBasicMaterial({map,side:THREE.DoubleSide,toneMapped:false}));
         shared.set(levels,overrides.get(slot));
