@@ -39,9 +39,14 @@ export function imageCompositionDocuments(documents){
   return projected??documents;
 }
 
-export function unifyProjectImageColors(paint,working=paint.workingColorSpace){
+export function projectWorkingSpace(paint){
+  return paint.workingColorSpace??processWorkingColor({action:'projectSpace',
+    spaces:Object.values(paint.imageDocuments??{}).map(doc=>doc.colorSpace)});
+}
+
+export function unifyProjectImageColors(paint,working){
   const documents=Object.values(paint.imageDocuments??{});
-  working??=processWorkingColor({action:'projectSpace',spaces:documents.map(doc=>doc.colorSpace)});
+  working??=projectWorkingSpace(paint);
   checkedProjectColorSpace(working);
   paint.workingColorSpace=working;
   for(const doc of documents){

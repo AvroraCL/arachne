@@ -104,6 +104,9 @@ async function checkRegisteredSource(doc,options){
 function paintTemplate(doc,paint){
   doc.workflowType=PAINT;doc.layers=[];doc.assets={};doc.fonts={};doc.guides={};
   delete doc.design;delete doc.imageWorkflow;delete doc.modeling;
+  // An archive may reuse the GLB registration of another local project.
+  // Only the incoming manifest can supply a sequence for that registration.
+  delete doc.composition;delete doc.untitled;
   doc.paint=paint;
   return doc;
 }

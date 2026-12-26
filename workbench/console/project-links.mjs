@@ -8,6 +8,7 @@ import {paintToolsExecutable} from './paint-tools.mjs';
 import {publishProjectPreparedAssets,publishProjectFont} from './project-transaction.mjs';
 import {validateProjectPaint,prepareLinkedMaterialFiles} from './paint.mjs';
 import {referencedFonts} from './smart-material.mjs';
+import {projectWorkingSpace} from './public/image-color-spaces.mjs';
 import {registerMeshEdit} from './model-registration.mjs';
 import {collectionObjectIds} from './public/scene-collections.mjs';
 import {unpack,worldMatrix} from './mesh-glb.mjs';
@@ -58,7 +59,7 @@ async function linkStack(doc,source,record,stage){
     if(fields.some(k=>!keep.includes(k)&&record.sections?.[k]!==local[k]))
       throw Error('本地材质已修改，请在局部覆盖中选择要保留的部分');
   }
-  if(source.paint.workingColorSpace!==doc.paint.workingColorSpace)throw Error('引用前请统一工程工作空间');
+  if(projectWorkingSpace(source.paint)!==projectWorkingSpace(doc.paint))throw Error('引用前请统一工程工作空间');
   const copy=material(from),files=[],assets={};
   if(!keep.includes('layers')&&copy.layers.some(l=>l.instanceId||l.documentMaps||l.materialId||l.projector||l.surfaceBinding)||
     source.paint.textureLayout?.[key]||source.paint.uvTransfers?.some(t=>t.material===key))
