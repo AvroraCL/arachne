@@ -252,9 +252,9 @@ with TemporaryDirectory() as d:
     }
     assert topology.read_bytes()==json.dumps(dict(modelSha256='b'*64,primitives=expected)).encode()
     standalone=Path(d)/'Rust 拓扑.json'
-    def build_native(file,digest=None):
+    def build_native(file,digest=None,out=standalone):
         digest=digest or sha256(file.read_bytes()).hexdigest()
-        return subprocess.run([sys.argv[1],'build-topology',file,digest,standalone],
+        return subprocess.run([sys.argv[1],'build-topology',file,digest,out],
             capture_output=True,text=True,encoding='utf8')
     source_hash=sha256(aliases.read_bytes()).hexdigest()
     native=build_native(aliases)
@@ -267,11 +267,21 @@ with TemporaryDirectory() as d:
     original=Model(aliases)
     named=deepcopy(aliased)
     named['materials'][1]['name']='镜座'
+    named['meshes'][0]['primitives'][0]['material']=1
+    named['accessors'][0]['name']='共用顶点'
     delivery_source=Path(d)/'可交付的接缝网格.glb'
-    write_glb(delivery_source,named,data)
+    normals=np.tile(np.array([0,1,0],dtype='<f4'),(len(points),1))
+    named['meshes'][0]['primitives'][0]['attributes']['NORMAL']=2
+    named['bufferViews'].append(dict(buffer=0,byteOffset=len(data),byteLength=normals.nbytes))
+    named['accessors'].append(dict(bufferView=2,componentType=5126,count=len(points),type='VEC3',
+        name='法线',extras=['custom']))
+    write_glb(delivery_source,named,data+normals.tobytes())
     delivery_sha=sha256(delivery_source.read_bytes()).hexdigest()
-    for name, ids, keep in [('welded',[0,3],True),('split',[3],False)]:
+    for name, ids, keep in [('welded',[0,3],True),('split',[3],False),('diverged',[0,3],True)]:
         command=dict(type='vertexPositions',targets=[dict(mesh=0,vertices=ids,positions=[0,.25,0]*len(ids))])
+        if name!='split':
+            height=.25 if name=='welded' else .5
+            command['targets'].append(dict(mesh=1,vertices=ids,positions=[0,height,0]*len(ids)))
         deliver=Path(d)/(name+'.glb')
         export=deliver.with_suffix('.json')
         export.write_text(json.dumps(dict(
@@ -300,7 +310,20 @@ with TemporaryDirectory() as d:
         assert scene_export['nodes'][3]['mesh']!=scene_export['nodes'][1]['mesh']
         np.testing.assert_array_equal(edited.primitives[2]['positions'],original.primitives[2]['positions'])
         part=edited.primitives[0]
+        shared=part['position_accessor']==edited.primitives[1]['position_accessor']
+        assert shared==(name=='welded'),(name,shared)
+        rebuilt=Path(d)/(name+'-topology.json')
+        assert build_native(deliver,out=rebuilt).returncode==0
+        topology_out=json.loads(rebuilt.read_text())['primitives']
+        mesh_id=scene_export['nodes'][3]['mesh']
+        ids_a,ids_b=[topology_out[f'{mesh_id}:{slot}']['vertices'] for slot in (0,1)]
+        assert (ids_a==ids_b)==shared
         accessor=scene_export['accessors'][part['position_accessor']]
+        attributes=scene_export['meshes'][mesh_id]['primitives'][0]['attributes']
+        normal_accessor=scene_export['accessors'][attributes['NORMAL']]
+        assert (normal_accessor['name'],normal_accessor['extras'])==('法线',['custom'])
+        assert accessor['name']=='共用顶点'
+        assert accessor['extras']['特殊\t属性']==unknown
         assert ('arachneVertexGroups' in accessor.get('extras',{}))==keep
         vertices=points.astype(float).copy()
         vertices[ids]=[0,.25,0]
