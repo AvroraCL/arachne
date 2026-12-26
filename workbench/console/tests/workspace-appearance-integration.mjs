@@ -97,6 +97,7 @@ async function verify(){
   const checks={
     'drawing-links':'checkDrawingLinks','render-drawing':'checkRenderDrawing',
     'drawing-boards':'checkDrawingBoards','drawing-cli':'checkDrawingCli',
+    'drawing-layered':'checkDrawingLayered',
     'drawing-ink':'checkDrawingInk','drawing-panels':'checkDrawingPanels',
     'drawing-gestures':'checkDrawingGestures','drawing-toolbar':'checkDrawingToolbar',
     'drawing-tabs':'checkDrawingTabs','drawing-workflow':'checkDrawingWorkflow',

@@ -106,6 +106,9 @@ const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 a
     [{"points":[[0.1,0.2],[0.8,0.5]],"radius":12,"color":"#227799"}]  左上原点，半径为像素
   image export --project ID --output canvas.png
   image import-svg --project ID --from badge.svg --if-revision N
+  image render --project ID --job JOB --passes all --link --if-revision N  拆出多层 EXR 通道并关联
+  image import-layered --project ID --from design.psd --if-revision N
+  image export-layered --project ID --document BOARD --output design.ora
   image export-batch --project ID --comps --output boards.zip
   export glb --project ID --size 2048 --output model.glb  贴图上限 512、1024、2048、4096、8192
   animation edit --project ID --camera view --frame N --fov DEGREES  自动读取原帧和修订、提交并复核，成功无需再查

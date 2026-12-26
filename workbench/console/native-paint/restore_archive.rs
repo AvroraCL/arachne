@@ -86,7 +86,7 @@ fn check_editable_manifest(manifest: &Value, project: bool) -> Result<()> {
     supported_fields(field(manifest, "paint")?, PAINT_FIELDS)
 }
 
-fn zip_count(file: &mut BufReader<File>) -> Result<usize> {
+pub(crate) fn zip_count(file: &mut BufReader<File>) -> Result<usize> {
     const END: usize = 22;
     let size = file.get_ref().metadata()?.len();
     let bytes = size.min((END + 65535 + 20) as u64);

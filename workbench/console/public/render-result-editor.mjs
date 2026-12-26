@@ -1,6 +1,6 @@
 import {renderSlots} from './render-slots.mjs';
 import {headerControls,chromeButton,createContextActions} from './area-chrome.mjs';
-import {frameActions} from './render-drawing-targets.mjs';
+import {frameActions,passActions} from './render-drawing-targets.mjs';
 import {syncSelectMenu} from './paint-select.mjs';
 import {renderProgressLabel} from './render-progress-ui.mjs';
 import {renderFormatLabel,showRenderDownload,showRenderPassDownload,showCompositor} from './render-output-ui.mjs';
@@ -75,6 +75,7 @@ export function createRenderResultEditor(ctx,source,drawRender){
     const linked=target=>sendFrame(doc,frame,{...target,link:true});
     targets.open({clientX:rect.left,clientY:rect.bottom},'送入已有画布',[
       {label:'新建关联画板',icon:'chain',run:()=>linked({}),title:'单帧重新渲染时自动更新底图，保留绘制内容。右键图层可取消关联'},
+      ...passActions(frame,doc,target=>sendFrame(doc,frame,target),size),
       ...(existing.length?[{label:'关联到已有画板',icon:'chain',children:frameActions(doc,linked,size)},null,...existing]:[])
     ]);
   }),'chevron','置入画布或替换图像层');

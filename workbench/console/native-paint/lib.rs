@@ -212,6 +212,7 @@ pub mod render_compositor;
 mod render_exr_spaces;
 pub use render_exr::check_render_exr;
 mod document_png;
+pub mod layered;
 mod framed_document;
 pub use document_png::extract_mesh_mask;
 mod document_stack;

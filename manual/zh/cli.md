@@ -548,6 +548,13 @@ arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.gl
 
 {{imageBoardRender}}
 
+用内置路径追踪输出多层 EXR 后，下面的命令会新建一张画板。成图和空白绘制层可见，世界法线、深度、主灯遮挡、物体 ID 和材质 ID 默认隐藏。
+
+{{imageBoardRenderPasses}}
+
+- 只要法线和深度时用 `--passes normal,depth`，新建的画板使用 16 位线性数据。其他可选值为 `beauty`、`shadow`、`object` 和 `material`。用 `--document DOCUMENT_ID` 置入已有画板。再加 `--layer LAYER_ID` 可替换单个图像层，一次限一个通道。
+- `--link` 让底图跟随后续完整单帧出图。缺少的通道保留原图。核对回执中的 `document` 和 `passes`，其中 `depthRange` 是该帧深度范围。深度图近白远黑，ID 图用颜色区分。请保留 EXR 获取原始浮点值。
+
 将指定形状图层导出为 SVG。省略 `--layer` 可导出整张矢量画板。
 
 {{imageBoardSvg}}
@@ -555,3 +562,17 @@ arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.gl
 将全部画板和图层复合打包成 ZIP。用 `--document A,B` 限定画板，去掉 `--comps` 仅导出当前画面。核对回执里的 `files` 数量，已有文件默认不会覆盖。
 
 {{imageBoardBatch}}
+
+### 与 Photoshop 和 Krita 交换图层
+
+导入 8 位 RGB 的 PSD，或含 8 位静态 PNG 图层的 OpenRaster 文件，新建一张画板。输入上限为 512 MiB。查看 `warnings`，再用回执中的 `documentId` 和新 `revision` 继续操作。
+
+{{imageBoardImportLayered}}
+
+输出文件扩展名决定格式。将 `poster.ora` 改为 `poster.psd` 即可交付 PSD。默认保护同名文件，确认覆盖才加 `--replace`。
+
+{{imageBoardExportLayered}}
+
+分层副本保留组和常规混合模式。文字、形状、蒙版和图层效果按层栅格化为 8 位 sRGB。保留原工程继续编辑。线性数据画板请导出 PNG 或 EXR。
+
+带剪贴关系时请用 PSD。调整图层、组蒙版或混合条件阻止导出时，在画板副本中合并相关图层，或导出合成 PNG。

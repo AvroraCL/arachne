@@ -1,4 +1,5 @@
 // Only the workbench's verified, uncompressed multi-pass EXR layout is accepted.
+pub mod drawing;
 use crate::{filters, render_exr_spaces::exr_space, render_layers::PLANES};
 use serde::Deserialize;
 use serde_json::Value;
@@ -34,8 +35,13 @@ fn text<'a>(data: &mut &'a [u8]) -> Result<&'a str> {
 fn uint(bytes: &[u8]) -> usize {
     u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize
 }
-fn parse(mut data: &[u8]) -> Result<Image<'_>> {
-    let len = data.len();
+fn parse(data: &[u8]) -> Result<Image<'_>> {
+    parse_header(data, data.len())
+}
+
+// Pass extraction needs only the header and offset table in memory.
+fn parse_header(mut data: &[u8], len: usize) -> Result<Image<'_>> {
+    let available = data.len();
     if take(&mut data, 8)? != [118, 47, 49, 1, 2, 0, 0, 0] {
         return Err(BAD.into());
     }
@@ -83,7 +89,7 @@ fn parse(mut data: &[u8]) -> Result<Image<'_>> {
         offset[k] = step;
         step += w * if short { 2 } else { 4 };
     }
-    let start = len - data.len() + h * 8;
+    let start = available - data.len() + h * 8;
     if channels != [0] || len != start + step * h {
         return Err(BAD.into());
     }

@@ -8,7 +8,7 @@ For a material layer, see [editing a mask copy](retouch.html).
 
 In Drawing (绘制), choose 新建图像. Each side supports 1–8192 pixels. For smooth gradients choose 16 in PNG 位深. Keep the gradient layer and paint on a separate layer above it. Save the project to preserve editable layers.
 
-The preview uses up to 4096 pixels per side. Choose 16 位 PNG（工作空间） to export at full resolution in the working color space. 文件 → 打开图像 accepts PNG, JPEG, WebP and single-page TIFF.
+The preview uses up to 4096 pixels per side. Choose 16 位 PNG（工作空间） to export at full resolution in the working color space. 文件 → 导入图像 accepts PNG, JPEG, WebP and single-page TIFF.
 
 | Use | Suggested space |
 | --- | --- |
@@ -79,6 +79,8 @@ Open 画板总览 (Board overview) beside the image name. Click a thumbnail to s
 
 In Render Result, click 送至绘制 (Send to Drawing) to keep a snapshot. For automatic updates, use the arrow beside it. Choose 新建关联画板 (New linked board) or 关联到已有画板 (Link to an existing board) and select a poster. Add a new layer or replace a regular image layer of the same aspect ratio to keep its position, transform and mask. Keep titles and logos on separate layers.
 
+After the built-in renderer produces a multilayer EXR, choose 分通道送至绘制 (Send passes to Drawing) in the same menu. 全部通道 (All passes) keeps the beauty image visible and adds five hidden data layers. You can also place or link a single pass for world normals, depth, key-light occlusion, object IDs or material IDs. Drawing uses 16-bit derived images. Save 通道 EXR separately to keep the original floating-point data.
+
 Only a successful, full-frame single still updates linked backgrounds. Retried jobs, region renders, separate view layers and camera batches do not trigger updates. The previous image stays in place if the layer or a parent group is locked, the aspect ratio changes, or someone edits the project during rendering. To keep the current frame, right-click its layer and choose 取消关联渲染底图 (Unlink rendered background). The image remains on the board.
 
 ## Edit and export SVG
@@ -92,3 +94,11 @@ Select two closed shapes in the same group and right-click 路径布尔 (Path bo
 Check the comp badges before exporting. 已修改 (Modified) means the recorded properties differ from the current board. Update the comp only if you want to overwrite it. Preview the result if you see 图层缺失 (Missing layers) or 含新图层 (New layers).
 
 Open 批量导出 (Batch export) in Board overview. Select individual comps, current boards or both. Keep the source bit depth or choose 8-bit or 16-bit PNG, then click 导出 ZIP (Export ZIP). Duplicate names get unique suffixes. You can cancel during export. Restart the export if the project changes. See the [board CLI examples](cli.html#s24) for automation.
+
+## Exchange layered copies with PSD or OpenRaster
+
+1. Choose 文件 → 导入图像 (File → Import image), click 打开图像 (Open image) in an empty Drawing area, or drop a `.psd` or `.ora` file onto the editor. Each import opens a new board. Undo once to remove that import.
+2. Expand groups in 图像图层 (Image layers) to check stacking order, visibility, offsets, opacity and blending. Retain the source file. Each import is limited to 512 MiB. Boards and individual layer images support up to 8192 pixels per side. Save PSD files as 8-bit RGB. Large Document Format (PSB) is unsupported. Use 8-bit still PNG layers in OpenRaster files.
+3. Click the arrow beside 导出 PNG (Export PNG) and choose 分层 PSD (Layered PSD) or 分层 OpenRaster (Layered OpenRaster). The 8-bit sRGB copy retains groups, hidden layers and common blend modes. Text, shapes, masks and effects are rasterized per layer. Save the Arachne project to keep text and paths editable.
+
+OpenRaster cannot retain clipping relationships. If a blend mode or adjustment layer blocks export, duplicate the board and merge the affected layers in the copy. For a flattened result, choose 导出 PNG.

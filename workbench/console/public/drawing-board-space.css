@@ -1,0 +1,55 @@
+.board-overview .board-modes{display:flex;gap:1px;margin-left:auto;background:var(--chrome-field);border-radius:var(--chrome-radius)}
+.board-overview .board-modes button:not(.custom-select-button){padding:2px 10px;background:transparent}
+.board-overview .board-modes button[aria-pressed=true]:not(.custom-select-button){background:var(--chrome-selected);color:#fff}
+.board-overview .board-modes+button{margin-left:0}
+dialog.image-size-dialog.board-free{width:calc(100vw / var(--studio-scale,1) - 60px);height:calc(100dvh / var(--studio-scale,1) - 60px)}
+.board-overview.board-free .board-content{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;height:100%}
+.board-overview.board-free h3,.board-overview.board-free footer{margin-block:0}
+.board-overview .board-nav:not([hidden]){display:flex;gap:4px;align-items:center;flex-wrap:wrap;padding-block:5px}
+.board-overview .board-nav .custom-select{width:clamp(120px,22vw,240px)}
+.board-overview .board-nav .board-rule{width:1px;height:18px;background:var(--chrome-line);margin-inline:4px}
+.board-overview .board-nav .board-zoom{min-width:58px;font-variant-numeric:tabular-nums}
+.board-overview .board-content .board-nav button[title]:not(.custom-select-button):hover:not(:disabled),
+.board-overview .board-content .board-actions button[title]:hover:not(:disabled){background:var(--chrome-hover)}
+.board-overview .board-help{color:#bbb;font-size:12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-right:auto}
+.board-overview footer:has(output:not(:empty)) .board-help{display:none}
+.board-overview.board-free .board-grid{
+  display:block;position:relative;overflow:clip;outline:none;max-height:none;min-height:0;margin-inline:-12px;padding:0;
+  cursor:grab;user-select:none;touch-action:none;background-color:var(--chrome-field,#202020);
+  background-image:radial-gradient(#ffffff22 1px,transparent 1px);
+  background-size:var(--space-pitch) var(--space-pitch);
+  background-position:calc(50% + var(--space-x)) calc(50% + var(--space-y))
+}
+.board-free .board-grid .board-card{
+  position:absolute;left:50%;top:50%;align-content:start;grid-template-rows:var(--sheet-height) 27px;
+  grid-template-columns:minmax(0,1fr) auto;gap:3px;cursor:default;transform-origin:center
+}
+.board-free .board-card:has([aria-pressed=true]){z-index:1}
+.board-free .board-card:focus-within{z-index:2}
+.board-free .board-card:not(:hover,:focus-within,:has([aria-pressed=true])) .board-actions{display:none}
+.board-free .board-card:not(:hover,:focus-within,:has([aria-pressed=true])) strong{grid-column:1/-1}
+.board-free .board-card strong{cursor:text}
+.board-free .board-card :is(strong,input,.board-actions){transform:scale(var(--space-ui));transform-origin:top left}
+.board-free .board-card .board-actions{transform-origin:top right}
+.board-free .board-card :is(strong,input){width:calc(100% / var(--space-ui))}
+.board-free .board-card:has([aria-pressed=true]) strong{color:var(--chrome-active-marker)}
+.board-free.board-overview .board-content .board-card button[aria-current]{
+  position:relative;display:block;padding:0;min-height:0;border:0;border-radius:0;justify-self:center;
+  width:var(--sheet-width);height:var(--sheet-height);overflow:hidden;cursor:move;
+  background:repeating-conic-gradient(#363636 0 25%,#2e2e2e 0 50%) 0 0/12px 12px
+}
+.board-free.board-overview .board-card button[aria-current] small{
+  position:absolute;bottom:4px;right:4px;padding:2px 5px;background:#161616cc;color:#eee;
+  border-radius:var(--chrome-radius);opacity:0;white-space:nowrap;transform:scale(var(--space-ui));transform-origin:bottom right
+}
+.board-free .board-card:is(:hover,:focus-within) button[aria-current] small{opacity:1}
+.board-free .board-grid .board-preview,.board-free .board-grid .board-preview canvas{width:100%;height:100%;max-height:none;background:transparent}
+.board-free .board-card button[aria-current]:is(:hover,[aria-pressed=true])::after{
+  content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 calc(1.5px * var(--space-ui)) var(--chrome-active-marker);pointer-events:none
+}
+.board-free .board-grid.board-hand button[aria-current]{cursor:grab}
+.board-free .board-grid.board-drag,.board-free .board-grid.board-drag button[aria-current]{cursor:grabbing}
+@media(max-width:640px){
+  .board-overview .board-help,.board-overview h3>span{display:none}
+  dialog.image-size-dialog.board-free{width:calc(100vw - 24px);height:calc(100dvh - 24px)}
+}

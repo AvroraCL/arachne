@@ -302,6 +302,15 @@ export function setupPaintAreas(hooks){
       });
       if(project.document?.id===id)openImage(result.documentId,result.layerId);
     },
+    async openLayeredAsset(file,{id,revision},format){
+      let receipt;
+      await write(async()=>{
+        if(project.document?.id!==id||project.document.revision!==revision)throw Error('工程已变化，请重新打开分层文件');
+        receipt=await hooks.api('/api/projects/'+id+'/paint/image-layered',{revision,name:file.name,format,data:file});
+        return receipt.document;
+      });
+      return receipt;
+    },
     openDocumentAsset:async(file,origin,inputFormat,{openWorkingSpace,sourceSpace,profile})=>{
       const [data,sourceProfile]=await Promise.all([hooks.pngData(file),profile?hooks.pngData(profile):undefined]);
       return write(()=>{
