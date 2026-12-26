@@ -3,7 +3,7 @@ import {uvTexturePages} from './uv-texture-pages.mjs';
 import {createEditorSidebar} from './editor-sidebar.mjs';
 import {createUVSidebar} from './uv-sidebar.mjs';
 import {chromeButton,createContextActions,setShortcutHints} from './area-chrome.mjs';
-import {uvTopology,pickUV,uvBounds,uvTransform,readLinkedUV,modelSelectionFromUV} from './uv-topology.mjs';
+import {uvTopology,restoreUVSelection,pickUV,uvBounds,uvTransform,readLinkedUV,modelSelectionFromUV} from './uv-topology.mjs';
 import {drawUVOverlay,disposeUVOverlay,exportUVLayout} from './uv-overlay.mjs';
 import {showUVAtlas} from './uv-atlas-dialog.mjs';
 import {markLimit} from './marking-layer.mjs';
@@ -346,9 +346,9 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       const signatureKey=JSON.stringify([doc.id,name,uvSet,layout.map(p=>[p.node,p.primitive,p.vertices.length,p.corners.length])]);
       if(pinKey!==signatureKey){pins.clear();pinKey=signatureKey;}
       mesh=uvTopology(layout);mesh.pins=pins;message='';
-      if(prior&&prior.name===name&&prior.mode===mode){
+      if(prior&&prior.name===name&&prior.mode===mode&&prior.uvSet===uvSet){
         sceneSelection=signature(project.scene);
-        setSelection(prior.ids.filter(i=>i<mesh.groups[mode].length),false);
+        setSelection(restoreUVSelection(prior.mesh,mesh,mode,prior.ids),false);
       }
       else readScene();
       refresh();
@@ -430,7 +430,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const changes=edit.changes();
     if(!changes.length){edit.restore();refresh();return;}
     const original=mesh;
-    restore={ids:[...selected],mode,name:material()};pending=true;refresh();
+    restore={mesh,ids:[...selected],mode,uvSet,name:material()};pending=true;refresh();
     try{
       await bridge.editMesh(origin,{operation:{type:'uvEdit',set:uvSet,material:material(),changes,udim:!options.keepPaint,keepPaint:!!options.keepPaint}});
     }catch(error){

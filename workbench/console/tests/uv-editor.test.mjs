@@ -24,7 +24,7 @@ test('dense UV overlays bound fill batches and keep mirrored stacks visible',()=
     if(previous===undefined)delete globalThis.Path2D;else globalThis.Path2D=previous;
   }
 });
-import {uvTopology,pickUV,uvTransform,uvBounds,readLinkedUV,modelSelectionFromUV} from '../public/uv-topology.mjs';
+import {uvTopology,restoreUVSelection,pickUV,uvTransform,uvBounds,readLinkedUV,modelSelectionFromUV} from '../public/uv-topology.mjs';
 import {readUVLayout,analyzeUVLayout} from '../mesh-uv.mjs';
 import {unpack,writer,rows} from '../mesh-glb.mjs';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
@@ -492,4 +492,22 @@ test('copying UVs and unwrapping an unrelated channel retain authored tangents a
     const changed=unpack((await evaluateMesh(source,{operation:atlas(source,'unwrap',{set:1-set})})).bytes);
     assert.equal(changed.doc.meshes[0].primitives[0].attributes.TANGENT,undefined);
   }
+});
+
+test('UV selection follows the original corners when an edited seam merges',()=>{
+  function layout(merged){
+    const positions=[[0,0,0],[1,0,0],[0,1,0],[1,0,0],[0,0,0],[1,-1,0]];
+    const uv=[[.25,.25],[.5,.25],[.25,.5],merged?[.5,.25]:[.75,.25],[.25,.25],[.75,.75]];
+    const indices=[0,1,2,3,4,5];
+    const part={node:0,primitive:0,indices,...uvMeshTopology({positions,uv,indices})};
+    return uvTopology([part,{...fixture(),node:1}]);
+  }
+  const before=layout(false),after=layout(true);
+  const restore=(mode,...ids)=>restoreUVSelection(before,after,mode,ids);
+  assert.deepEqual(restore(0,3),[1]);
+  assert.deepEqual(restore(0,1,3,4,5),[1,3,4]);
+  assert.deepEqual(restore(1,3),[0]);
+  assert.deepEqual(restore(1,5,6),[4,5]);
+  assert.deepEqual(restore(2,1,2),[1,2]);
+  assert.deepEqual(restore(3,0,1,2),[0,1]);
 });
