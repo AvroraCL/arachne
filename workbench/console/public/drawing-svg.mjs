@@ -1,0 +1,126 @@
+// Import inert SVG geometry only. Never place untrusted XML in the live DOM.
+// SVGLoader resolves group transforms. Arachne stores only editable cubic paths.
+import {SVGLoader} from 'three/addons/loaders/SVGLoader.js';
+import {planDrawingVector} from './uv-selection-geometry.mjs';
+import {pathPatch} from './chromove-vector.mjs';
+import {documentFrame,validDimensions} from './image-document-size.mjs';
+import {addVectors} from './drawing-vector.mjs';
+
+const unsupported='请导出静态 SVG，先将文字、实例、剪裁、滤镜与图像转为路径';
+const point=p=>[p.x,p.y];
+function segments(curve){
+  if(curve.isLineCurve)return [[point(curve.v1),point(curve.v2)]];
+  if(curve.isQuadraticBezierCurve)return [[point(curve.v0),point(curve.v1),point(curve.v2)]];
+  if(curve.isCubicBezierCurve)return [[point(curve.v0),point(curve.v1),point(curve.v2),point(curve.v3)]];
+  if(!curve.isEllipseCurve)throw Error('不支持此类 SVG 曲线');
+  // At most 45 degrees per cubic. Elliptical tangents include rotation and radii.
+  const {aEndAngle:end,aStartAngle:start,aClockwise:reverse,aRotation:rotation,xRadius:rx,yRadius:ry}=curve;
+  const tau=Math.PI*2;
+  let delta=((end-start)%tau+tau)%tau;
+  if(!delta&&start!==end)delta=tau;
+  if(reverse&&delta)delta=delta===tau?-tau:delta-tau;
+  const count=Math.ceil(Math.abs(delta)/(Math.PI/4)),step=delta/count,k=4/3*Math.tan(step/4);
+  const handle=(p,a,d)=>{
+    const x=-rx*Math.sin(a)*d,y=ry*Math.cos(a)*d;
+    return [p.x+x*Math.cos(rotation)-y*Math.sin(rotation),p.y+x*Math.sin(rotation)+y*Math.cos(rotation)];
+  };
+  return Array.from({length:count},(_,i)=>{
+    const a=curve.getPoint(i/count),b=curve.getPoint((i+1)/count);
+    return [point(a),handle(a,start+i*step,k),handle(b,start+(i+1)*step,-k),point(b)];
+  });
+}
+
+function color(value){
+  if(!value||value==='none')return null;
+  if(!CSS.supports('color',value)||/var\(|currentColor|inherit/i.test(value))throw Error('SVG 颜色无效，请使用不透明 RGB 颜色');
+  const ctx=document.createElement('canvas').getContext('2d');
+  ctx.fillStyle=value;
+  if(!/^#[0-9a-f]{6}$/i.test(ctx.fillStyle))throw Error('请把颜色透明度改为图层不透明度');
+  return ctx.fillStyle;
+}
+
+function gradient(root,value){
+  const id=/^url\(\s*["']?#([^"'\s)]+)["']?\s*\)$/.exec(value)?.[1];
+  if(!id)return {fill:color(value)};
+  const source=root.getElementById(id),stops=source?.children;
+  const length=(attribute,fallback)=>{
+    const v=source.getAttribute(attribute);
+    return v===null?fallback:v.endsWith('%')?parseFloat(v)/100:Number(v);
+  };
+  const x=()=>length('x2',1)-length('x1',0),y=()=>length('y2',0)-length('y1',0);
+  if(source?.localName!=='linearGradient'||stops.length!==2||source.hasAttribute('gradientTransform')||
+     source.getAttribute('gradientUnits')==='userSpaceOnUse'||!Number.isFinite(x()+y())||!Math.hypot(x(),y())||
+     [...stops].some((stop,i)=>stop.localName!=='stop'||stop.offset.baseVal!==i||
+       Number(stop.style.stopOpacity||stop.getAttribute('stop-opacity')||1)!==1))
+    throw Error('仅支持从 0% 到 100% 的不透明双色线性渐变');
+  const ink=node=>color(node.style.stopColor||node.getAttribute('stop-color')||'#000');
+  return {fill:ink(stops[0]),fillEnd:ink(stops[1]),fillAngle:Math.atan2(y(),x())*180/Math.PI};
+}
+
+function parseSVG(text){
+  if(/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(text))throw Error(unsupported);
+  const xml=new DOMParser().parseFromString(text,'image/svg+xml'),root=xml.documentElement;
+  if(root.nodeName!=='svg'||root.namespaceURI!=='http://www.w3.org/2000/svg'||xml.querySelector('parsererror'))
+    throw Error('SVG 格式无效');
+  const allowed=new Set(['svg','title','desc','g','defs','linearGradient','stop','rect','path','line','polygon','polyline','circle','ellipse']);
+  for(const node of xml.querySelectorAll('*')){
+    if(!allowed.has(node.nodeName)||node!==root&&node.localName==='svg'||node.namespaceURI!==root.namespaceURI||
+       [...node.attributes].some(a=>/^(on|href$|filter$|clip-path$|mask$|stroke-dasharray$)/i.test(a.localName))||
+       node.style?.clipPath||node.style?.mask||node.style?.filter||node.style?.strokeDasharray)
+      throw Error(unsupported);
+    let depth=0;
+    for(let p=node;p;p=p.parentElement)if(++depth>64)throw Error('SVG 嵌套层数过多');
+  }
+  const view=root.viewBox.baseVal;
+  const size=(attr,fallback)=>{
+    const v=root.getAttribute(attr);
+    return Math.round(!v||v.endsWith('%')?fallback:root[attr].baseVal.value);
+  };
+  const width=size('width',view.width),height=size('height',view.height);
+  if(!validDimensions(width,height))throw Error('请在 SVG 中设置有效的宽高或 viewBox，最长边不超过 8192');
+  if(root.hasAttribute('viewBox')&&(!view.width||!view.height))throw Error('SVG viewBox 无效');
+  if(root.hasAttribute('preserveAspectRatio')&&!/^xMidYMid(\s+meet)?$/.test(root.getAttribute('preserveAspectRatio')))
+    throw Error('请将 SVG 视框设为居中等比缩放');
+  return {width,height,view:view.width?view:{x:0,y:0,width,height}};
+}
+
+export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selectedId,position}={}){
+  const {width,height,view}=parseSVG(text);
+  const {paths,xml}=new SVGLoader().parse(text);
+  const [left,top,w,h]=documentFrame(image??{width,height});
+  const zoom=Math.min(w/width,h/height,1)*Math.min(width/view.width,height/view.height);
+  const scale=zoom/4096,offset=[(position?.x??(left+w/2)/4096)-(view.x+view.width/2)*scale,
+    (position?.y??(top+h/2)/4096)-(view.y+view.height/2)*scale];
+  const patches=[];
+  for(const path of paths){
+    const {node,style}=path.userData;
+    let hidden=style.visibility==='hidden',area=1;
+    for(let n=node;n;n=n.parentElement){
+      if(n.getAttribute('display')==='none'||n.style.display==='none')hidden=true;
+      const matrix=n.transform?.baseVal.consolidate()?.matrix;
+      if(matrix)area*=Math.abs(matrix.a*matrix.d-matrix.b*matrix.c);
+    }
+    if(hidden||area===0)continue;
+    const ink=node.localName==='line'?{fill:null}:gradient(xml,style.fill);
+    const stroke=style.strokeWidth?color(style.stroke):null;
+    if(!stroke&&!ink.fill)continue;
+    if(stroke&&ink.fill&&style.strokeOpacity!==style.fillOpacity)throw Error('请将不同透明度的描边和填充分离');
+    const opacity=(style.opacity??1)*(stroke?style.strokeOpacity:style.fillOpacity);
+    if(!opacity)continue;
+    const strokeWidth=stroke?Math.max(1,Math.round(style.strokeWidth*zoom*Math.sqrt(area))):1;
+    if(strokeWidth>512)throw Error('SVG 描边超过 512 像素');
+    if(ink.fill&&path.subPaths.length>1)throw Error('请将复合填充路径拆分为单独轮廓，暂不支持内孔');
+    for(const sub of path.subPaths){
+      if(!sub.curves.length)continue;
+      const closed=sub.autoClose||['rect','ellipse','circle','polygon'].includes(node.localName)||
+        sub.curves[0].getPoint(0).distanceTo(sub.curves.at(-1).getPoint(1))<1e-7;
+      if(!closed&&ink.fill&&stroke)throw Error('开放路径同时带有描边与填充，请先闭合或分离');
+      const geometry=planDrawingVector({action:'convert',segments:sub.curves.flatMap(segments),closed:!!(closed||ink.fill),offset,scale});
+      const label=node.getAttribute('inkscape:label')||node.id||node.closest('g[id]')?.id||'轮廓 '+(patches.length+1);
+      patches.push({name:Array.from(label).slice(0,50).join(''),opacity,...pathPatch(geometry,{...ink,stroke,strokeWidth})});
+    }
+  }
+  const added=addVectors(documentId,image?.layers??[],selectedId,patches);
+  const create={op:'image',action:'create',documentId,patch:{name:Array.from(name).slice(0,50).join(''),width,height}};
+  return {documentId,layerId:added.at(-1).layerId,operations:image?added:[create,...added]};
+}

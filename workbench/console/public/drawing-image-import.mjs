@@ -5,11 +5,16 @@ import {clipboardImageLimit} from './image-clipboard.mjs';
 import {inspectDrawingImage,supportsDrawingImageSize} from './uv-selection-geometry.mjs';
 
 export const brushImageTypes='image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp';
-export const drawingImageTypes=brushImageTypes+',image/tiff,.tif,.tiff';
+export const drawingImageTypes=brushImageTypes+',image/tiff,.tif,.tiff,image/svg+xml,.svg';
 const maxBytes=clipboardImageLimit;
 const supportedTypes=new Set(['image/png','image/jpeg','image/webp','image/tiff','image/x-tiff']);
 
+export function isDrawingSVG(file){
+  return file?.type==='image/svg+xml'||/\.svg$/i.test(file?.name??'');
+}
+
 export function acceptsDrawingImage(file){
+  if(isDrawingSVG(file))return true;
   return !!file&&(supportedTypes.has(file.type)||
     (!file.type||file.type==='application/octet-stream')&&/\.(png|jpe?g|webp|tiff?)$/i.test(file.name));
 }
@@ -33,7 +38,7 @@ async function decode(file){
 }
 
 export async function prepareDrawingImage(file,{preserveProfile=false}={}){
-  if(!acceptsDrawingImage(file))throw Error('请选择 PNG、JPEG、WebP 或 TIFF 图片');
+  if(isDrawingSVG(file)||!acceptsDrawingImage(file))throw Error('请选择 PNG、JPEG、WebP 或 TIFF 图片');
   if(file.size>maxBytes)throw Error('图片不能超过 24 MiB');
   const inspect=async length=>inspectDrawingImage(new Uint8Array(await file.slice(0,length).arrayBuffer()),file.size,preserveProfile);
   let header=await inspect(32);

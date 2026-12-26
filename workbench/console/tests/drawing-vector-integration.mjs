@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import {execFileSync,spawn} from 'node:child_process';
+import {once} from 'node:events';
+import net from 'node:net';
+import {createTestRun} from './test-run-directory.mjs';
+import path from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {chromium} from 'playwright-core';
+
+const root=path.resolve(import.meta.dirname,'..');
+await using runDirectory=await createTestRun('arachne-vector-');
+const data=runDirectory.path;
+const socket=net.createServer().listen(0,'127.0.0.1');
+await once(socket,'listening');
+const {port}=socket.address();
+await new Promise(resolve=>socket.close(resolve));
+const origin='http://127.0.0.1:'+port;
+const env={...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1',ARACHNE_BLENDER:path.join(data,'no-blender')};
+const server=spawn(process.execPath,['server.mjs','--port',String(port)],{cwd:root,env,windowsHide:true});
+let logs='',browser;
+for(const stream of [server.stdout,server.stderr])stream.on('data',chunk=>{logs=(logs+chunk).slice(-9000);});
+
+async function until(read,label,timeout=45000){
+  for(const end=Date.now()+timeout;Date.now()<end;){
+    const result=await read();
+    if(result)return result;
+    await delay(100);
+  }
+  throw Error('等待超时：'+label);
+}
+async function api(route,body,expected=200){
+  const response=await fetch(origin+route,body===undefined?{}:{method:'POST',
+    headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const result=await response.json();
+  assert.equal(response.status,expected,JSON.stringify(result));
+  return result;
+}
+
+try{
+  await until(()=>fetch(origin+'/api/health').then(response=>response.ok,()=>false),'本机服务');
+  const {project}=JSON.parse(execFileSync(path.join(root,process.platform==='win32'?'arachne.exe':'arachne'),
+    ['project','open',path.resolve(root,'../../examples/m01/M-01.arcd'),'--data-dir',data,'--json'],{env}));
+  const projectRoute='/api/projects/'+project,paintRoute=projectRoute+'/paint';
+  browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  const page=await browser.newPage({viewport:{width:1440,height:900}});
+  page.setDefaultTimeout(13000);
+  const errors=[];
+  page.on('pageerror',error=>{console.error(error.message);errors.push(error.message);});
+  await page.goto(origin+'/?project='+project);
+  await page.locator('[data-area-mode=drawing]').click();
+  const editor=page.locator('.editor-area[data-editor=image]').first();
+  const files=(text)=>({name:'vector.svg',mimeType:'image/svg+xml',buffer:Buffer.from(text)});
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 160 90">'+
+    '<defs><linearGradient id="grad"><stop offset="0%" stop-color="#0022ff"/><stop offset="100%" stop-color="#ffdd11"/></linearGradient></defs>'+
+    '<g transform="translate(10,5)"><rect id="base" width="80" height="54" fill="url(#grad)"/>'+
+    '<circle id="cut" cx="78" cy="30" r="23" fill="#00cc33"/>'+
+    '<path id="wavy" d="M5 70 Q15 56 25 71 C45 90 85 45 120 72" fill="none" stroke="#112233" stroke-width="2"/></g></svg>';
+  page.on('console',message=>{if(message.type()==='error')console.error(message.text().slice(0,210));});
+  await editor.locator('input[aria-label="选择图片作为新文档"]').setInputFiles(files(svg));
+  const read=async()=>Object.values((await api(projectRoute)).paint.imageDocuments??{}).find(d=>d.name==='vector.svg');
+  const doc=await until(read,'SVG 导入',8000);
+  assert.deepEqual([doc.width,doc.height],[320,180]);
+  const [base,cut,wavy]=doc.layers;
+  assert.deepEqual(doc.layers.map(l=>l.name),['base','cut','wavy']);
+  assert.equal(base.shape.fillEnd,'#ffdd11');
+  assert.equal(base.shape.fill,'#0022ff');
+  assert.equal(cut.shape.geometry.anchors.length,8);
+  assert.ok(wavy.shape.geometry.anchors[1].outgoing);
+  assert.equal(wavy.shape.strokeWidth,4);
+  const panel=page.locator('.editor-area[data-editor=imageLayers]').first();
+  const row=name=>panel.getByRole('button',{name,exact:true});
+  await row('base').click();
+  await row('cut').click({modifiers:['Shift']});
+  await row('cut').click({button:'right'});
+  await page.getByText('路径布尔',{exact:true}).hover();
+  await page.getByText('下层减上层',{exact:true}).click();
+  await until(async()=>(await read()).layers.length===4,'布尔运算',5000);
+  const result=await read();
+  assert.deepEqual(result.layers.map(l=>l.visible),[false,false,true,true]);
+  assert.equal(result.layers[2].shape.kind,'path');
+  assert.equal(result.layers[2].name,'下层减上层');
+  await row("下层减上层").waitFor();
+  await editor.locator("button[aria-label=导入图片至画布]:enabled").waitFor({state:"attached"});
+  await editor.locator('input[aria-label="选择要导入的图片"]').setInputFiles(files(svg));
+  await until(async()=>(await read()).layers.length===7,'在文档中再次置入',5000);
+  const {revision,paint}=await api(projectRoute);
+  const documentId=Object.keys(paint.imageDocuments).find(id=>paint.imageDocuments[id].name==='vector.svg');
+  const response=await fetch(origin+paintRoute+'/image-export',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+    body:JSON.stringify({revision,documentId})});
+  assert.equal(response.status,200,response.ok?'':await response.text());
+  const png=Buffer.from(await response.arrayBuffer());
+  assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[320,180]);
+  assert.deepEqual(errors,[]);
+  console.log('PASS M-01 layered SVG import, curve geometry, boolean difference, placement and native PNG export');
+}catch(error){
+  console.error(logs);
+  throw error;
+}finally{
+  await browser?.close();
+  if(server.exitCode===null&&server.signalCode===null){
+    const stopped=once(server,'exit');server.kill('SIGTERM');await stopped;
+  }
+}

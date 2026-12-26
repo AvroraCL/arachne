@@ -47,6 +47,9 @@ mod document;
 mod document_command;
 mod document_export;
 mod drawing_image_import;
+mod drawing_vector;
+#[path = "../../pen_geometry.rs"]
+mod pen_geometry;
 mod drawing_layer_edit;
 #[path = "../../pen_path.rs"]
 mod pen_path;
@@ -1025,6 +1028,15 @@ mod wasm {
     pub unsafe extern "C" fn clipboard_png_size(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         match super::clipboard::png_size(bytes) {
+            Ok(result) => reply(&result),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn plan_drawing_vector(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match super::drawing_vector::plan(bytes) {
             Ok(result) => reply(&result),
             Err(error) => reply(&serde_json::json!({"error": error})),
         }

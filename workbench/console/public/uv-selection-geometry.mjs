@@ -1777,6 +1777,7 @@ function projectJSON(entry,request,contents,tail){
   return projectReply(entry,request,readProjectJSON,contents,tail);
 }
 
+export const planDrawingVector=request=>projectJSON('plan_drawing_vector',request);
 export const uvMeshTopology=mesh=>projectJSON('uv_mesh_topology',mesh);
 export const uvSelectionLink=request=>projectJSON('uv_selection_link',request);
 export const layoutMarking=request=>projectJSON('layout_marking',request);
