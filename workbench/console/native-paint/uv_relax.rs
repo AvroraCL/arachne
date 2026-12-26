@@ -55,12 +55,22 @@ pub fn run(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::erro
     for t in corners.chunks_exact(3) {
         for j in 0..3 {
             let (a, b) = (t[j], t[(j + 1) % 3]);
-            *edges.entry((a.min(b), a.max(b))).or_insert(0usize) += 1
+            let edge = (a.min(b), a.max(b));
+            let (count, sides) = edges.entry(edge).or_insert((0u8, 0u8));
+            *count = count.saturating_add(1);
+            // Both faces of a folded or double-sided sheet can occupy the
+            // same side of the UV edge. Such an edge is still a boundary.
+            let signed = area(&points, &[edge.0, edge.1, t[(j + 2) % 3]]);
+            if signed > 0. {
+                *sides |= 1;
+            } else if signed < 0. {
+                *sides |= 2;
+            }
         }
     }
     let mut neighbors = vec![Vec::new(); n];
-    for ((a, b), count) in edges {
-        if count != 2 {
+    for ((a, b), (count, sides)) in edges {
+        if count != 2 || sides != 3 {
             fixed[a] = true;
             fixed[b] = true;
         }

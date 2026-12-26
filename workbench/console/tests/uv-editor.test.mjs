@@ -588,3 +588,19 @@ test('UV relaxation measures the same visible edges before and after applying re
   assert.ok(other[0]>.7);
   assert.deepEqual(await center(initial,pending),other);
 });
+
+test('UV relaxation keeps a double-sided overlapping sheet intact and relaxes a neighboring fan',async()=>{
+  const file=unpack(cube()),out=writer(file.doc,file.bin),part=file.doc.meshes[0].primitives[0];
+  const material=file.doc.materials[part.material].name;
+  delete part.extras;
+  part.attributes={
+    POSITION:out.attribute([0,0,0,1,0,0,0,1,0, 2,0,0,3,0,0,3,1,0,2,1,0,2.5,.5,0],'VEC3',5126),
+    TEXCOORD_0:out.attribute([0,0,.5,0,0,.5, .5,.5,1,.5,1,1,.5,1,.8,.7],'VEC2',5126)};
+  part.indices=out.attribute([0,1,2,2,1,0, 3,4,7,4,5,7,5,6,7,6,3,7],'SCALAR',5125);
+  const bytes=out.finish(),operation={type:'uvRelax',material,selected:[],pins:[]};
+  const {bytes:relaxed}=await evaluateMesh(bytes,{operation});
+  const {layout:[{vertices,corners}]}=readUVLayout(unpack(relaxed),material);
+  assert.deepEqual(vertices.slice(0,3),[[0,0],[.5,0],[0,.5]]);
+  assert.deepEqual(corners.slice(0,6),[0,1,2,2,1,0]);
+  assert.ok(vertices[corners[8]].every(v=>Math.abs(v-.75)<.001));
+});
