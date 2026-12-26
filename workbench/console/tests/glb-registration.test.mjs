@@ -432,3 +432,28 @@ test('OBJ RGB vertex colors survive material and UV splits without tinting uncol
   assert.ok(Number.isInteger(attrs.TEXCOORD_0));
   assert.deepEqual(rows(generated,attrs.COLOR_0,'VEC3'),[[Math.fround(1/255),0,0],[1,Math.fround(128/255),0],[0,0,0]]);
 });
+
+test('OBJ preserves a finer opacity map when packing base color and transparency',{
+  skip:!fs.existsSync(tools)
+},async t=>{
+  const {default:sharp}=await import('sharp');
+  const {unpack}=await import('../mesh-glb.mjs');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-obj-opacity-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const attachment=(name,data)=>{
+    const file=path.join(dir,name);
+    fs.writeFileSync(file,data);
+    return {name,path:file};
+  };
+  const base=await sharp(Buffer.from([255,32,17,192]),{raw:{width:1,height:1,channels:4}}).png().toBuffer();
+  const alpha=await sharp(Buffer.from([0,255]),{raw:{width:2,height:1,channels:1}}).png().toBuffer();
+  const attachments=[attachment('a.mtl','newmtl Panel\nmap_Kd base.png\nmap_d alpha.png'),
+    attachment('base.png',base),attachment('alpha.png',alpha)];
+  const {doc,bin}=unpack(importObjFixture(t,['mtllib a.mtl','v 0 0 0','v 1 0 0','v 0 1 0',
+    'vt 0 0','vt 1 0','vt 0 1','usemtl Panel','f 1/1 2/2 3/3'],{attachments}));
+  const mat=doc.materials[0],texture=doc.textures[mat.pbrMetallicRoughness.baseColorTexture.index];
+  const view=doc.bufferViews[doc.images[texture.source].bufferView];
+  const image=sharp(bin.subarray(view.byteOffset,view.byteOffset+view.byteLength));
+  assert.equal(mat.alphaMode,'BLEND');
+  assert.deepEqual([...await image.raw().toBuffer()],[255,32,17,0,255,32,17,192]);
+});
