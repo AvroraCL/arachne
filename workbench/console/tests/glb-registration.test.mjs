@@ -375,3 +375,85 @@ test('OBJ retains the first MTL and texture when the next library has a director
   assert.throws(()=>convert('missing.mtl dir/顶层.mtl',4),/缺少 MTL「missing\.mtl」/);
   assert.equal(convert('dir/"base.mtl"',5).images.length,1);
 });
+
+function importObjFixture(t,lines,{upAxis='y',attachments=[]}={}){
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-obj-mesh-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const obj=path.join(dir,'input.obj'),out=path.join(dir,'model.glb'),config=path.join(dir,'config.json');
+  fs.writeFileSync(obj,lines.join('\n'));
+  fs.writeFileSync(config,JSON.stringify({obj,out,attachments,upAxis}));
+  const result=spawnSync(tools,['obj-import',config],{encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+  return fs.readFileSync(out);
+}
+
+test('OBJ zero normals use the correct hard face or smoothing group before vertex sharing',{
+  skip:!fs.existsSync(tools)
+},async t=>{
+  const {rows,unpack}=await import('../mesh-glb.mjs');
+  const base=['v 0 0 0','v 1 0 0','v 0 1 0','v 0 0 1','vn 0 0 0',
+    'vt 0 0','vt 1 0','vt 0 1','vt 1 1'];
+  for(const smoothing of ['off','1']){
+    const file=unpack(importObjFixture(t,[...base,'s '+smoothing,'f 1/1/1 2/2/1 3/3/1','f 1/1/1 4/4/1 2/2/1']));
+    const part=file.doc.meshes[0].primitives[0];
+    const normals=rows(file,part.attributes.NORMAL,'VEC3');
+    const corners=rows(file,part.indices,'SCALAR',true).map(i=>normals[i]);
+    const k=Math.fround(Math.SQRT1_2),average=[0,k,k];
+    const z=[0,0,1],y=[0,1,0];
+    assert.deepEqual(corners,smoothing==='off'?[z,z,z,y,y,y]:[average,average,z,average,y,average]);
+  }
+});
+
+test('OBJ RGB vertex colors survive material and UV splits without tinting uncolored objects',{
+  skip:!fs.existsSync(tools)
+},async t=>{
+  const {rows,unpack}=await import('../mesh-glb.mjs');
+  for(const max of [1,255]){
+    const file=unpack(importObjFixture(t,[
+      'o 彩色板','v 0 0 0 '+max+' 0 0','v 1 0 0 0 '+max+' 0','v 1 1 0 0 0 '+max,'v 0 1 0',
+      'vt 0 0','vt 1 0','vt 1 1','vt 0 1','vt .25 0','vn 0 0 1',
+      'usemtl A','f 1/1/1 2/2/1 3/3/1','usemtl B','f -4/5/1 -2/3/1 -1/4/1',
+      'o 素板','v 0 0 2 2','v 2 0 2 2','v 0 2 2 2','f -3/1 -2/2 -1/3'
+    ],{upAxis:'z'}));
+    const [colored,plain]=file.doc.meshes;
+    const [a,b]=colored.primitives;
+    const id=a.attributes.COLOR_0;
+    assert.ok(Number.isInteger(id),'missing COLOR_0');
+    assert.equal(b.attributes.COLOR_0,id);
+    const rgb=rows(file,id,'VEC3');
+    const colors=part=>rows(file,part.indices,'SCALAR',true).map(i=>rgb[i]);
+    assert.deepEqual(colors(a),[[1,0,0],[0,1,0],[0,0,1]]);
+    assert.deepEqual(colors(b),[[1,0,0],[0,0,1],[1,1,1]]);
+    assert.equal(plain.primitives[0].attributes.COLOR_0,undefined);
+    assert.equal(rows(file,plain.primitives[0].attributes.POSITION,'VEC3')[0][1],1);
+  }
+  const generated=unpack(importObjFixture(t,['v 0 0 0 1 0 0','v 1 0 0 255 128 0','v 0 1 0 0 0 0','f 1 2 3']));
+  const attrs=generated.doc.meshes[0].primitives[0].attributes;
+  assert.ok(Number.isInteger(attrs.TEXCOORD_0));
+  assert.deepEqual(rows(generated,attrs.COLOR_0,'VEC3'),[[Math.fround(1/255),0,0],[1,Math.fround(128/255),0],[0,0,0]]);
+});
+
+test('OBJ preserves a finer opacity map when packing base color and transparency',{
+  skip:!fs.existsSync(tools)
+},async t=>{
+  const {default:sharp}=await import('sharp');
+  const {unpack}=await import('../mesh-glb.mjs');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-obj-opacity-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const attachment=(name,data)=>{
+    const file=path.join(dir,name);
+    fs.writeFileSync(file,data);
+    return {name,path:file};
+  };
+  const base=await sharp(Buffer.from([255,32,17,192]),{raw:{width:1,height:1,channels:4}}).png().toBuffer();
+  const alpha=await sharp(Buffer.from([0,255]),{raw:{width:2,height:1,channels:1}}).png().toBuffer();
+  const attachments=[attachment('a.mtl','newmtl Panel\nmap_Kd base.png\nmap_d alpha.png'),
+    attachment('base.png',base),attachment('alpha.png',alpha)];
+  const {doc,bin}=unpack(importObjFixture(t,['mtllib a.mtl','v 0 0 0','v 1 0 0','v 0 1 0',
+    'vt 0 0','vt 1 0','vt 0 1','usemtl Panel','f 1/1 2/2 3/3'],{attachments}));
+  const mat=doc.materials[0],texture=doc.textures[mat.pbrMetallicRoughness.baseColorTexture.index];
+  const view=doc.bufferViews[doc.images[texture.source].bufferView];
+  const image=sharp(bin.subarray(view.byteOffset,view.byteOffset+view.byteLength));
+  assert.equal(mat.alphaMode,'BLEND');
+  assert.deepEqual([...await image.raw().toBuffer()],[255,32,17,0,255,32,17,192]);
+});

@@ -1,5 +1,5 @@
 import {createSearchPicker,filterSearch,searchTerms} from './search-picker.mjs';
-import {compositionKey} from './text-input.mjs';
+import {compositionKey,editingField} from './text-input.mjs';
 import {currentEditorCommands} from './editor-commands.mjs';
 import {projectTemplates} from './project-templates.mjs';
 
@@ -161,7 +161,7 @@ export function setupCommandPicker({canOpen,guideCommands=()=>[]}){
   document.addEventListener('keydown',event=>{
     if(event.defaultPrevented||compositionKey(event)||event.repeat||event.altKey||event.shiftKey)return;
     const primary=event.metaKey||event.ctrlKey;
-    const typing=event.target.closest?.('input,textarea,select,[contenteditable],[role=textbox]');
+    const typing=editingField(event);
     const quickKey=!primary&&event.key.toLowerCase()==='q';
     if(quickKey&&event.target.closest?.('.document-editor[data-mask-shortcut]'))return;
     const cycle=event.ctrlKey&&!event.metaKey&&['PageUp','PageDown'].includes(event.key);

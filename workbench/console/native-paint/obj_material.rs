@@ -1,6 +1,6 @@
 //! Resolve uploaded MTL files and embed their paintable channels in the OBJ GLB.
 
-use crate::bicubic_resize::bilinear_gray;
+use crate::bicubic_resize::{bilinear_gray, resize, Kernel};
 use crate::document_png::{encode, luma_byte};
 use crate::glb_image::Image;
 use crate::obj_import::{statements, values, GlbBuilder};
@@ -130,6 +130,12 @@ fn write_rgb_texture(output: &mut GlbBuilder, name: &str, suffix: &str, img: &Im
         |row| rgb[row * width..(row + 1) * width].as_flattened())
 }
 
+// Packing maps into one texture must retain the finer grid on each axis.
+fn packed_size(a: &Option<Image>, b: &Option<Image>) -> Option<[usize; 2]> {
+    a.iter().chain(b).map(|image| image.size)
+        .reduce(|[w, h], [x, y]| [w.max(x), h.max(y)])
+}
+
 fn gray_map(image: &Image, size: [usize; 2]) -> Vec<u8> {
     bilinear_gray(image.size, size, |x, y| {
         let [r, g, b, _] = image.pixel(x, y);
@@ -160,19 +166,22 @@ pub(crate) fn write_material(
         let load = |channel| load_map(get(channel), files);
         let base = load("map_Kd")?;
         let alpha = load("map_d")?;
-        if let Some([width, height]) = base.as_ref().or(alpha.as_ref()).map(|image| image.size) {
+        if let Some([width, height]) = packed_size(&base, &alpha) {
             let mask = alpha.as_ref().map(|image| gray_map(image, [width, height]));
-            let mut rgba = Vec::with_capacity(width * height);
-            for y in 0..height {
-                for x in 0..width {
-                    let mut pixel = base.as_ref().map_or([255; 4], |image| image.pixel(x, y));
-                    if let Some(mask) = &mask {
-                        pixel[3] = (u16::from(pixel[3]) * u16::from(mask[y * width + x]) / 255) as u8;
-                    }
-                    blend |= pixel[3] < 255;
-                    rgba.push(pixel);
+            let mut rgba = vec![[255; 4]; width * height];
+            if let Some(image) = &base {
+                let [w, h] = image.size;
+                resize(|y, row| {
+                    for (x, pixel) in row.iter_mut().enumerate() { *pixel = image.pixel(x, y); }
+                }, image.size, [width, height], [0., 0., w as f32, h as f32], Kernel::Bilinear,
+                    |i, pixel| rgba[i] = pixel);
+            }
+            if let Some(mask) = mask {
+                for (pixel, value) in rgba.iter_mut().zip(mask) {
+                    pixel[3] = (u16::from(pixel[3]) * u16::from(value) / 255) as u8;
                 }
             }
+            blend |= rgba.iter().any(|pixel| pixel[3] < 255);
             pbr["baseColorTexture"] = encode_texture(output, name, "基础色", [width, height], png::ColorType::Rgba,
                 |row| rgba[row * width..(row + 1) * width].as_flattened())?;
         }
@@ -182,8 +191,7 @@ pub(crate) fn write_material(
         }
         let metal = load("map_Pm")?;
         let rough = load("map_Pr")?;
-        if metal.is_some() || rough.is_some() {
-            let [width,height] = std::array::from_fn(|axis| metal.iter().chain(&rough).map(|image| image.size[axis]).max().unwrap());
+        if let Some([width, height]) = packed_size(&metal, &rough) {
             let rough_pixels = rough.as_ref().map(|image| gray_map(image, [width, height]));
             let metal_pixels = metal.as_ref().map(|image| gray_map(image, [width, height]));
             let pixels: Vec<_> = (0..width * height).map(|id| [255,

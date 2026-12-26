@@ -1,6 +1,6 @@
 //! Read only the registered GLB fields needed for render flags and texture slots.
 
-use super::{glb_scene::ScenePlan, render_visibility};
+use super::{glb_scene::{Root, ScenePlan}, render_visibility};
 use indexmap::{IndexMap, IndexSet};
 use serde::{de::IgnoredAny, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -8,6 +8,9 @@ use std::collections::{BTreeSet, HashSet};
 
 #[derive(Deserialize)]
 struct Scene {
+    #[serde(default)]
+    scene: usize,
+    scenes: Option<Vec<Root>>,
     #[serde(default)]
     nodes: Vec<Node>,
     #[serde(default)]
@@ -20,6 +23,30 @@ struct Scene {
 struct Node {
     name: Option<String>,
     mesh: Option<usize>,
+    #[serde(default)]
+    children: Vec<usize>,
+}
+
+impl Scene {
+    // Match the registered scene without decoding mesh buffers or parsing the
+    // entire model again. Keep GLB node indices stable for recorded operations.
+    fn active_nodes(&self) -> Result<Vec<bool>, &'static str> {
+        // A legacy metadata-only inventory may contain a flat node list.
+        let Some(scenes) = &self.scenes else {
+            return Ok(vec![true; self.nodes.len()]);
+        };
+        let mut active = vec![false; self.nodes.len()];
+        let mut pending = scenes.get(self.scene).ok_or("GLB 场景无效")?.nodes.clone();
+        while let Some(id) = pending.pop() {
+            let node = self.nodes.get(id).ok_or("GLB 场景引用了无效节点")?;
+            if active[id] {
+                return Err("GLB 场景层级存在循环或重复节点");
+            }
+            active[id] = true;
+            pending.extend(&node.children);
+        }
+        Ok(active)
+    }
 }
 
 #[derive(Deserialize)]
@@ -155,8 +182,10 @@ pub(super) fn inspect<'a>(
 ) -> Result<Summary<'a>, &'static str> {
     let scene: Scene = serde_json::from_slice(description).map_err(|_| "GLB 场景描述无效")?;
     let flags: Value = serde_json::from_slice(saved_flags).map_err(|_| "物体渲染显隐无效")?;
+    let active = scene.active_nodes()?;
     let mut object_slots = Vec::new();
     for (node_index, node) in scene.nodes.iter().enumerate() {
+        if !active[node_index] { continue; }
         let Some(index) = node.mesh else { continue };
         let mesh = scene.meshes.get(index).ok_or("GLB 物体引用了无效网格")?;
         let mut slots = IndexSet::new();
@@ -170,12 +199,10 @@ pub(super) fn inspect<'a>(
         }
         object_slots.push(ObjectSlots { node_index, name: node.name.clone(), slots: slots.into_iter().collect() });
     }
-    let visibility = scene
-        .nodes
-        .into_iter()
-        .filter_map(|node| {
-            let name = node.name.filter(|name| !name.is_empty())?;
-            node.mesh?;
+    let visibility = object_slots
+        .iter()
+        .filter_map(|object| {
+            let name = object.name.clone().filter(|name| !name.is_empty())?;
             let visible = flags.get(&name) != Some(&Value::Bool(false));
             Some((name, Value::Bool(visible)))
         })

@@ -107,24 +107,29 @@ try{
   const cdp=await page.context().newCDPSession(page);
   async function pen(u,v){
     const [x,y]=await point(u,v),base={x,y,pointerType:'pen',button:'left'};
-    await cdp.send('Input.dispatchMouseEvent',{...base,type:'mousePressed',buttons:1,clickCount:1,force:.25});
+    await cdp.send('Input.dispatchMouseEvent',{...base,type:'mousePressed',buttons:1,clickCount:1,force:0});
+    for(const force of [.25,.12])
+      await cdp.send('Input.dispatchMouseEvent',{...base,type:'mouseMoved',buttons:1,force});
     await cdp.send('Input.dispatchMouseEvent',{...base,type:'mouseReleased',buttons:0,clickCount:1,force:0});
   }
-  const strokeStart=await point(.34,.35),strokeEnd=await point(.34,.435);
+  const strokeStart=await point(.34,.35),strokeMid=await point(.34,.39),strokeEnd=await point(.34,.435);
   const penBase={pointerType:'pen',button:'left'};
   await cdp.send('Input.dispatchMouseEvent',{...penBase,x:strokeStart[0],y:strokeStart[1],type:'mousePressed',buttons:1,clickCount:1,force:.1});
-  await cdp.send('Input.dispatchMouseEvent',{...penBase,x:strokeEnd[0],y:strokeEnd[1],type:'mouseMoved',buttons:1,force:.1});
+  await cdp.send('Input.dispatchMouseEvent',{...penBase,x:strokeMid[0],y:strokeMid[1],type:'mouseMoved',buttons:1,force:.1});
   await cdp.send('Input.dispatchMouseEvent',{...penBase,x:strokeEnd[0],y:strokeEnd[1],type:'mouseReleased',buttons:0,clickCount:1,force:0});
   await saved('只用压感控制大小');
   assert.equal(layer().strokes[0].pressureMode,'size');
   assert.equal(layer().strokes[0].stamps[0][2],.1);
+  const [endU,endV,endPressure]=layer().strokes[0].stamps.at(-1);
+  assert.ok(Math.hypot(endU-.34,endV-.435)<.002);
+  assert.equal(endPressure,.1);
   await popup.click();
   await tips.getByRole('checkbox',{name:'压感大小',exact:true}).uncheck();
   await tips.getByRole('checkbox',{name:'压感不透明度',exact:true}).check();
   await page.keyboard.press('Escape');
   await pen(.55,.35);await saved('只用压感控制不透明度');
   assert.equal(layer().strokes[1].pressureMode,undefined);
-  assert.equal(layer().strokes[1].stamps[0][2],.25);
+  assert.deepEqual(layer().strokes[1].stamps.map(stamp=>stamp[2]),[.25,.12]);
 
   await popup.click();await numeric(tips,'平滑',85);await page.keyboard.press('Escape');
   await page.mouse.move(...await point(.48,.53));await page.mouse.wheel(0,-830);
@@ -399,6 +404,22 @@ assert 10<patch.max()<200
   assert.ok(gray(-65,0)<32&&gray(65,0)<32);
   assert.deepEqual(layer().brushSources,[tipId,grainId,selectionTip.id]);
 
+  // Once the format's 64 breaks are occupied, a return to the canvas must
+  // never connect two disjoint marks and erase the mask between them.
+  const outside=await point(-.1,.5),arrival=await point(.65,.61);
+  await page.mouse.move(...shifted);await page.mouse.down();
+  await canvas.evaluate((el,[inside,outside,arrival])=>{
+    const move=([clientX,clientY])=>el.dispatchEvent(new PointerEvent('pointermove',{
+      bubbles:true,cancelable:true,clientX,clientY,buttons:1,pointerType:'mouse',pointerId:1}));
+    for(let i=0;i<65;i++){move(outside);move(i===64?arrival:inside);}
+  },[shifted,outside,arrival]);
+  await editor.getByText('单笔断点已达上限，请抬笔后继续绘制',{exact:true}).waitFor();
+  await page.mouse.move(...arrival);await page.mouse.up();await saved('保存分段蒙版笔触');
+  const segmented=layer().maskStrokes.at(-1);
+  assert.equal(segmented.breaks.length,64);
+  assert.equal(segmented.stamps.length,65);
+  assert.ok(segmented.stamps.every(([u,v])=>Math.hypot(u-.5,v-.5)<.002));
+
   const mod=process.platform==='darwin'?'Meta':'Control';
   await layerPanel.locator('[data-image-layer-id=ink] .document-layer-select').click();
   await view.click();
@@ -514,6 +535,26 @@ assert 10<patch.max()<200
   assert.deepEqual((await at(copy.revision+1)).paint.imageDocuments.design.layers,painted.paint.imageDocuments.design.layers);
   await high.keyboard.press(mod+'+0');
   await surface.locator('.document-native-detail').waitFor({state:'detached'});
+  // The same surface path must survive when only pointer-up carries the tail.
+  await high.locator('[data-area-mode=material]').click();
+  await high.locator('button[data-flow="viewport.paintLayer"]:visible').first().click();
+  const added=await at(copy.revision+2);
+  const surfaceId=added.paint.layers.find(l=>!copy.paint.layers.some(previous=>previous.id===l.id)).id;
+  const target=high.locator('[data-flow="viewport.brush"]:visible').first();
+  await target.locator('canvas:visible').first().waitFor();
+  const bounds=await target.boundingBox(),mouse=await high.context().newCDPSession(high);
+  const send=(type,u)=>mouse.send('Input.dispatchMouseEvent',{type,x:bounds.x+u*bounds.width,y:bounds.y+bounds.height/2,
+    pointerType:'mouse',button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+  async function trace(withMove,revision){
+    await send('mousePressed',.47);await send('mouseMoved',.5);
+    if(withMove)await send('mouseMoved',.57);
+    await send('mouseReleased',.57);
+    const result=await at(revision);
+    return result.paint.layers.find(l=>l.id===surfaceId).strokes.at(-1).stamps;
+  }
+  const released=await trace(false,added.revision+1),moved=await trace(true,added.revision+2);
+  assert.ok(moved.length>1);
+  assert.deepEqual(released,moved);
   await high.close();
   assert.deepEqual(errors,[]);
   console.log('PASS oriented canvas, independent pressure, native brush/eraser/clone pixels, custom tips, presets, and reopen');

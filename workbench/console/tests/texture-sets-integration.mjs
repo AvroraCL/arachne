@@ -430,6 +430,12 @@ async function verifyTextureCommands(doc,route){
       assert.deepEqual(render.camera,camera);
       assert.equal(render.samples,2);
       assert.equal(render.pngSha256,createHash('sha256').update(png).digest('hex'));
+      const download=async (filename,expected)=>{
+        const file=path.join(data,filename);
+        cli(['render','status','--job',job.id,'--output',file]);
+        assert.deepEqual(await fs.readFile(file),expected);
+      };
+      await download(output.fileFormat+'.png',png);
       const bytesPerPixel=png[24]===16?8:4,scanline=120*bytesPerPixel+1;
       const chunks=[];
       for(let offset=8;offset<png.length;){
@@ -473,6 +479,7 @@ async function verifyTextureCommands(doc,route){
         assert.equal(response.status,200);
         const exr=Buffer.from(await response.arrayBuffer());
         assert.equal(exr.readUInt32LE(0),20000630);
+        await download('result.EXR',exr);
         assert.equal(render.colorInteropID,'lin_ap1_scene');
         assert.equal(render.alphaMode,'premultiplied');
         assert.equal(render.exrSha256,createHash('sha256').update(exr).digest('hex'));
@@ -583,7 +590,8 @@ async function verifyTextureCommands(doc,route){
     assert.equal(backup.portable,true);
     assert.equal(backupReport.revision,doc.revision);
     assert.ok(backupReport.registration.files['registration/model.glb']);
-    const archivedPaint=JSON.parse(Buffer.from(backupZip['editable/manifest.json'])).paint;
+    const {version,paint:archivedPaint}=JSON.parse(Buffer.from(backupZip['editable/manifest.json']));
+    assert.equal(version,2,'compact strokes in a secondary texture set require version 2');
     assert.deepEqual(archivedPaint.textureSets,doc.paint.textureSets);
     const emptyVisibility=restoreArchivedPaint({...archivedPaint,renderVisibility:{}});
     assert.equal(emptyVisibility.renderVisibility,undefined);

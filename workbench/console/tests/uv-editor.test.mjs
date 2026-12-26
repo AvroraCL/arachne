@@ -381,6 +381,18 @@ test('secondary UV edits and packing preserve UV0 and do not move paint',async()
   assert.equal(pack.transfer,undefined);
 });
 
+test('a primary paint transfer preference cannot constrain a secondary UDIM edit',async()=>{
+  const source=cube(),material=unpack(source).doc.materials[0].name;
+  const {bytes}=await evaluateMesh(source,{operation:{type:'uvCopy',material,set:1}});
+  const op={...operation(unpack(bytes)),udim:true,keepPaint:true};
+  op.changes[0].points[0][1]=1.25;
+  await assert.rejects(evaluateMesh(bytes,{operation:op}),/贴图范围/);
+  const result=await evaluateMesh(bytes,{operation:{...op,set:1}});
+  assert.equal(result.transfer,undefined);
+  assert.deepEqual(readUVLayout(unpack(result.bytes),material),readUVLayout(unpack(bytes),material));
+  assert.equal(readUVLayout(unpack(result.bytes),material,1).layout[0].vertices[0][0],1.25);
+});
+
 test('native UV relaxation respects pins and restores the center of a distorted fan',async()=>{
   const file=unpack(cube()),out=writer(file.doc,file.bin),p=file.doc.meshes[0].primitives[0];
   const material=file.doc.materials[p.material].name;
@@ -510,4 +522,42 @@ test('UV selection follows the original corners when an edited seam merges',()=>
   assert.deepEqual(restore(1,5,6),[4,5]);
   assert.deepEqual(restore(2,1,2),[1,2]);
   assert.deepEqual(restore(3,0,1,2),[0,1]);
+});
+
+test('an island move splits only point contacts and transfers paint by the final corner index',async()=>{
+  for(const shared of [true,false]){
+    const {doc,bin}=unpack(cube()),out=writer(doc,bin),material=doc.materials[0].name;
+    const points=[[.5,.5],[.125,.5],[.5,.125],[.875,.5],[.5,.875]];
+    if(!shared)points.push([.5,.5]);
+    doc.meshes[0].primitives=[{material:0,attributes:{
+      POSITION:out.attribute(points.flatMap(([x,y])=>[x,y,0]),'VEC3',5126),
+      TEXCOORD_0:out.attribute(points.flat(),'VEC2',5126),
+      TEXCOORD_1:out.attribute(points.flat(),'VEC2',5126)
+    },indices:out.attribute([0,1,2,shared?0:5,3,4],'SCALAR',5125)}];
+    const source=out.finish(),read=(bytes,set)=>uvTopology(readUVLayout(unpack(bytes),material,set).layout);
+    const corners=mesh=>mesh.triangles.flatMap(t=>t.ids.map(i=>mesh.points[i]));
+    for(const set of [0,1]){
+      const mesh=read(source,set),before=corners(mesh);
+      const tx=uvTransform(mesh,mesh.groups[3][0],false,1,new Set([0]));
+      assert.ok(tx.preview([.25,0]));
+      assert.deepEqual(corners(mesh).slice(3),before.slice(3));
+      tx.restore();
+      assert.deepEqual(corners(mesh),before);
+      assert.equal(mesh.points.length,5);
+      assert.ok(tx.preview([.125,0]));
+      const operation={type:'uvEdit',material,set,keepPaint:!set,changes:tx.changes()};
+      const {bytes,transfer}=await evaluateMesh(source,{operation});
+      const saved=unpack(bytes).doc;
+      assert.equal(saved.accessors[saved.meshes[0].primitives[0].attributes.POSITION].count,6);
+      assert.deepEqual(corners(read(bytes,set)),corners(mesh));
+      assert.deepEqual(corners(read(bytes,1-set)),before);
+      if(set)assert.equal(transfer,undefined);
+      else{
+        const uv=inflateSync(Buffer.from(transfer.to,'base64'));
+        assert.deepEqual(Array.from({length:12},(_,i)=>uv.readFloatLE(i*4)),corners(mesh).flat());
+      }
+      operation.changes[0].islands=[999];
+      await assert.rejects(evaluateMesh(source,{operation}),/UV 岛选区/);
+    }
+  }
 });

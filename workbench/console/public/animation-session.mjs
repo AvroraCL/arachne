@@ -7,6 +7,7 @@ import {animationCommand,editTrack,previewTrack,blankClip,channelKey,arrangeKeys
 import {animationFrames,sampleAnimation,motionWindow,liveMotion} from './paint-delivery-options.mjs';
 import {soundtrack,audioTracks} from './animation-audio.mjs';
 import {packCamera} from './animation-view.mjs';
+import {compositionKey} from './text-input.mjs';
 
 export const labels={camera:'摄像机',object:'物体',light:'灯光',material:'材质',opacity:'图层不透明度',bone:'骨骼 · FK',ik:'末端目标 · IK',shape:'形态键'};
 export const interpolation={smooth:'缓入缓出',linear:'线性',step:'恒定',in:'缓入',out:'缓出',bezier:'贝塞尔'};
@@ -420,10 +421,12 @@ export function createSession(project,getView,error,previewPending){
   }
   function transform(v){tool=tool===v?'':v;preview();tell('tool');}
   const keys=e=>{
-    if(exporting||e.altKey||e.target.closest?.('input,textarea,select,[contenteditable=true],dialog')||document.querySelector('dialog[open]'))return;
-    if(e.target.closest?.('[role=listbox],[role=menu],.custom-select[aria-expanded=true]')||document.querySelector('.custom-select.open'))return;
-    const local=e.target.closest?.('[data-editor="timeline"],[data-editor="motion"]');
-    if(!local&&!document.querySelector('[data-workspace="animation"]'))return;
+    if(exporting||e.defaultPrevented||e.altKey||compositionKey(e)||document.querySelector('dialog[open],.custom-select.open'))return;
+    const target=e.composedPath()[0];
+    if(target.closest?.('input,textarea,select,[contenteditable],[role=textbox],dialog,[role=listbox],[role=menu],.custom-select,.area-menu,.area-corner,.area-restore'))return;
+    const area=target.closest?.('.editor-area'),local=area?.matches('[data-editor="timeline"],[data-editor="motion"]');
+    if(!local&&(!document.querySelector('[data-workspace="animation"]')||area&&area.dataset.editor!=='viewport'))return;
+    if((!area||e.key===' ')&&target.closest?.('button,summary,[role=button]'))return;
     const k=e.key.toLowerCase();
     const mod=e.ctrlKey||e.metaKey;
     let shortcut;
@@ -492,9 +495,10 @@ export function createSession(project,getView,error,previewPending){
     edit(v,indices,done=true){
       if(exporting||protect())return;
       if(!draft)rest=values().slice();
-      if(current.kind==='bone'&&track()?.limits){
+      const limits=track()?.limits;
+      if(limits){
         v=v.slice();
-        track().limits.forEach(([a,b],i)=>v[i+3]=Math.min(b,Math.max(a,v[i+3])));
+        limits.forEach(([a,b],i)=>v[i+3]=Math.min(b,Math.max(a,v[i+3])));
       }
       api.draft(v);
       if(auto&&done&&indices.length)save(indices);

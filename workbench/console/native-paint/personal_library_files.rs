@@ -1,6 +1,7 @@
-//! Persist personal library entries and stream content-addressed PNGs.
+//! Persist personal library entries and stream content-addressed images and fonts.
 use crate::file_checks::{verify_reader, Check};
 use crate::file_hash::digest_hex;
+use arachne_project_transaction::{valid_font_entry, FONT_UPLOAD_LIMIT};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -24,6 +25,24 @@ struct CopyRequest {
     source: PathBuf,
     destination: PathBuf,
     assets: Vec<Asset>,
+    #[serde(default)]
+    fonts: Vec<FontCopy>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct FontCopy {
+    id: String,
+    source: serde_json::Value,
+    destination: Option<serde_json::Value>,
+}
+
+impl FontCopy {
+    fn filename<'a>(&self, entry: &'a serde_json::Value) -> Result<&'a str> {
+        if !valid_font_entry(&self.id, entry) {
+            return Err("工程字体登记无效".into());
+        }
+        Ok(entry["file"].as_str().expect("validated font filename"))
+    }
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -50,6 +69,14 @@ pub(crate) struct Asset {
 }
 
 impl Asset {
+    pub(crate) fn from_record(id: &str, record: &RawValue) -> Result<Self> {
+        let asset: Self = serde_json::from_str(record.get()).map_err(|_| ASSET_RECORD)?;
+        if asset.id != id {
+            return Err(ASSET_RECORD.into());
+        }
+        Ok(asset)
+    }
+
     fn check(&self, directory: &Path) -> Result<Check> {
         if self.id.len() != 64
             || !self
@@ -136,13 +163,18 @@ impl Read for CopyReader<'_> {
     }
 }
 
-fn verify_png(check: &Check, destination: Option<&mut File>, buffer: &mut [u8]) -> Result<()> {
+fn verify_resource(check: &Check, destination: Option<&mut File>, buffer: &mut [u8]) -> Result<()> {
+    let (limit, changed) = if check.png_size.is_some() {
+        (MAX_PNG, ASSET_CHANGED)
+    } else {
+        (FONT_UPLOAD_LIMIT, "字体文件指纹已改变")
+    };
     let file = File::open(&check.file)?;
-    if file.metadata()?.len() > MAX_PNG {
-        return Err(ASSET_CHANGED.into());
+    if file.metadata()?.len() > limit {
+        return Err(changed.into());
     }
     let mut copy = CopyReader {
-        source: file.take(MAX_PNG + 1),
+        source: file.take(limit + 1),
         destination,
         write_error: None,
     };
@@ -150,9 +182,9 @@ fn verify_png(check: &Check, destination: Option<&mut File>, buffer: &mut [u8]) 
     if let Some(error) = copy.write_error {
         return Err(error.into());
     }
-    verified.map_err(|_| ASSET_CHANGED)?;
+    verified.map_err(|_| changed)?;
     if copy.source.limit() == 0 {
-        return Err(ASSET_CHANGED.into());
+        return Err(changed.into());
     }
     Ok(())
 }
@@ -168,26 +200,39 @@ pub(crate) fn copy_resources(
     source: &Path,
     destination: &Path,
     assets: &[Asset],
+    fonts: &[FontCopy],
     preset: Option<TextFile>,
 ) -> Result<Option<String>> {
     let mut staged = Vec::new();
     let mut buffer = vec![0; 512 * 1024];
-    for asset in assets {
-        let check = asset.check(source)?;
-        let target = destination.join(&asset.file);
+    let mut copy = |check: Check, target: PathBuf| -> Result<()> {
         if target.try_exists()? {
-            verify_png(&check, None, &mut buffer)?;
+            verify_resource(&check, None, &mut buffer)?;
             let target = Check {
                 file: target,
                 ..check
             };
-            verify_png(&target, None, &mut buffer).map_err(|_| DEST_CHANGED)?;
+            verify_resource(&target, None, &mut buffer).map_err(|_| DEST_CHANGED)?;
         } else {
             let (stage, mut file) = StagedFile::create(target)?;
-            verify_png(&check, Some(&mut file), &mut buffer)?;
+            verify_resource(&check, Some(&mut file), &mut buffer)?;
             file.sync_all()?;
             staged.push(stage);
         }
+        Ok(())
+    };
+    for asset in assets {
+        copy(asset.check(source)?, destination.join(&asset.file))?;
+    }
+    for font in fonts {
+        let check = Check {
+            file: source.join(font.filename(&font.source)?),
+            sha256: font.id.clone(),
+            png_size: None,
+        };
+        // The same font may have been registered under a different extension.
+        let entry = font.destination.as_ref().unwrap_or(&font.source);
+        copy(check, destination.join(font.filename(entry)?))?;
     }
     let digest = if let Some(preset) = preset {
         let digest = digest_hex(Sha256::digest(preset.text.as_bytes()));
@@ -215,7 +260,7 @@ pub(crate) fn copy_resources(
 
 pub(crate) fn checked_asset_path(directory: &Path, asset: &Asset) -> Result<PathBuf> {
     let check = asset.check(directory)?;
-    verify_png(&check, None, &mut [0; 64 * 1024])?;
+    verify_resource(&check, None, &mut [0; 64 * 1024])?;
     Ok(check.file)
 }
 
@@ -269,9 +314,15 @@ pub(crate) fn prepare_import(
     {
         return Err("材质的放置位置无效".into());
     }
+    if entry.kind == Kind::Images {
+        let id = entry.image.as_ref().ok_or(ASSET_RECORD)?;
+        if entry.assets.len() != 1 || !entry.assets.contains_key(id) {
+            return Err(ASSET_RECORD.into());
+        }
+    }
     let mut copies = Vec::with_capacity(entry.assets.len());
-    for content in entry.assets.into_values() {
-        let asset: Asset = serde_json::from_str(content.get())?;
+    for (id, content) in entry.assets {
+        let asset = Asset::from_record(&id, &content)?;
         if let Some(installed) = existing.get(&asset.id) {
             let installed: AssetIdentity = serde_json::from_str(installed.get())?;
             if installed.sha256.as_deref() != Some(asset.sha256.as_str())
@@ -321,10 +372,11 @@ pub fn run(input: impl Read, output: impl Write) -> Result<()> {
         source,
         destination,
         assets,
+        fonts,
     } = serde_json::from_reader(input)?;
     serde_json::to_writer(
         output,
-        &copy_resources(&source, &destination, &assets, None)?,
+        &copy_resources(&source, &destination, &assets, &fonts, None)?,
     )?;
     Ok(())
 }

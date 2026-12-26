@@ -379,10 +379,19 @@ test('interrupted edits survive restart independently of drafts, validate both f
     assert.equal(recoverEditVersion(id,saved[0]).paint.renderLighting.world.fog,5);
     assert.equal(JSON.parse(fs.readFileSync(file)).revision,0);
     assert.equal(fs.readdirSync(journal).length,6);
+  `);
+  run(`
+    // A clock correction between sessions must not immediately prune the new save.
+    const now=Date.now()-3600000;
+    Date.now=()=>now;
+    edit(6);flushProject(id);
+    const saved=editVersions(id).filter(k=>k.endsWith('.saved'));
+    assert.deepEqual(saved.map(key=>recoverEditVersion(id,key).paint.renderLighting.world.fog),[6,5]);
+    assert.equal(editVersions(id).filter(k=>k.endsWith('.pending')).length,1);
     fs.renameSync(journal,journal+'.old');
     fs.writeFileSync(journal,'unavailable');
-    edit(6);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'project-draft.json'))).paint.renderLighting.world.fog,6);
+    edit(7);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'project-draft.json'))).paint.renderLighting.world.fog,7);
   `);
 });
 

@@ -63,7 +63,7 @@ try{
   const packedFiles=JSON.parse(execFileSync(pythonExecutable(),['-X','utf8','-c',[
     'import base64,io,json',
     'from PIL import Image',
-    'from image_color_spaces import profile_bytes',
+    'from tests.python_reference.image_color_spaces import profile_bytes',
     'specs={"蓝钢_BaseColor.webp":((28,126,212,255),"WEBP",dict(lossless=True,icc_profile=profile_bytes("linear-srgb")),4096),"蓝钢_ORM.tga":((48,120,200,255),"TGA",dict(compression="tga_rle"),4096),"蓝钢_Normal.png":((128,51,230,255),"PNG",{},4096),"蓝钢_2K_BaseColor.webp":((144,47,39,255),"WEBP",dict(lossless=True),2048),"蓝钢_ORM_1K.tga":((160,40,8,255),"TGA",dict(compression="tga_rle"),1024)}',
     'files={}',
     'for name,(pixel,kind,settings,size) in specs.items():',
@@ -1042,6 +1042,67 @@ try{
   await packedShelf.getByRole('button',{name:'玻纤',exact:true}).waitFor();
   assert.deepEqual((await api(hdrpRoute)).paint.materials,hdrpDoc.paint.materials);
   console.log('PASS Unity HDRP 自动匹配、Alpha 反相粗糙度、4K 三通道出图及重开');
+
+  // One content-addressed image can have a different name in each project.
+  // Neither shelf should hide the reused destination image behind a stale filter.
+  {
+    const {revision}=await api('/api/personal-library');
+    const source=await api(tiledRoute);
+    await api('/api/personal-library/save',{revision,projectId:source.id,projectRevision:source.revision,
+      kind:'images',resourceId:patternUpload.asset.id,name:'个人标记.png'});
+    const target=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'plane'});
+    const route='/api/projects/'+target.id;
+    const {asset}=await api(route+'/paint/assets',{revision:target.revision,name:'工程色块.png',data:pattern});
+    const page=await browser.newPage({viewport:{width:1540,height:920}});
+    page.on('pageerror',e=>pageErrors.push(e.message));
+    await page.goto(origin+'/paint.html?project='+target.id);
+    await page.locator('[data-area-mode=material]').click();
+    const main=page.locator('.editor-area[data-editor=library]').first(),side=page.locator('[data-area-id=side-bottom]');
+    for(const shelf of [main,side]){
+      if(shelf===side){
+        await side.getByRole('button',{name:'编辑器类型',exact:true}).click();
+        await page.getByRole('option',{name:'资源库',exact:true}).click();
+      }
+      await shelf.getByRole('tab',{name:'图片',exact:true}).click();
+      if(shelf===main)await shelf.getByRole('searchbox',{name:'搜索素材'}).fill('旧筛选');
+      await shelf.getByRole('button',{name:'资源库范围',exact:true}).click();
+      await page.getByRole('option',{name:'个人',exact:true}).click();
+      await shelf.getByRole('searchbox',{name:'搜索资源'}).fill('个人标记');
+      await shelf.getByRole('button',{name:'个人标记.png',exact:true}).dblclick();
+      await shelf.locator('[data-asset-id="'+asset.id+'"][aria-pressed=true]:visible').waitFor();
+    }
+    assert.equal((await api(route)).paint.assets[asset.id].name,'工程色块.png');
+    await page.close();
+  }
+
+  // Cross-project smart material text remains editable without the source font registry.
+  {
+    const source=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'plane'});
+    const paint='/api/projects/'+source.id+'/paint';
+    const bytes=await fs.readFile(path.join(root,'public/fonts/ibm-plex-mono/IBMPlexMono-Bold.ttf'));
+    const font=await api(paint+'/fonts',{revision:source.revision,name:'Imported.ttf',data:bytes.toString('base64')});
+    const group=await api(paint+'/commands',{revision:font.document.revision,operations:[{op:'add',kind:'group',patch:{name:'编号涂层'}}]});
+    const resourceId=group.paint.layers.at(-1).id;
+    const style={content:'AURORA 071',font:font.id,fontSize:144,weight:700,align:'left',color:'#ffffff',tracking:8,leading:175};
+    const saved=await api(paint+'/text',{revision:group.revision,text:style,placement:{x:.38,y:.32,parentId:resourceId}});
+    const {item,state}=await api('/api/personal-library/save',{revision:(await api('/api/personal-library')).revision,
+      projectId:source.id,projectRevision:saved.document.revision,kind:'smartMaterials',resourceId});
+    const target=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'plane'});
+    const route='/api/projects/'+target.id,targetPaint=route+'/paint';
+    const request={revision:target.revision,libraryRevision:state.revision,id:item.id};
+    const file=path.join(data,'personal-library','assets',font.document.paint.textFonts[font.id].file);
+    await fs.appendFile(file,'invalid');
+    await assert.rejects(api(targetPaint+'/library-import',request),/字体文件指纹/);
+    assert.equal((await api(route)).revision,target.revision);
+    await fs.writeFile(file,bytes);
+    const {document}=await api(targetPaint+'/library-import',request);
+    const text=document.paint.layers.find(layer=>layer.text);
+    const response=await fetch(origin+targetPaint+'/fonts/'+font.id);
+    assert.equal(response.status,200);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes);
+    const edited=await api(targetPaint+'/text',{revision:document.revision,layerId:text.id,text:{...style,content:'MARS 062'}});
+    assert.equal(edited.document.paint.layers.find(layer=>layer.id===text.id).text.content,'MARS 062');
+  }
 
   assert.deepEqual(pageErrors,[]);
   await assert.rejects(fs.stat(marker),{code:'ENOENT'});

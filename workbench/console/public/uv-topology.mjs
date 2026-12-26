@@ -22,7 +22,7 @@ export function uvTopology(layout){
         const key=Math.min(a,b)*part.vertices.length+Math.max(a,b);
         const edge=byEdge.get(key);
         if(edge){edge.boundary=false;if(edge.face===face)edge.internal=true;}
-        else byEdge.set(key,{ids:[a,b],face,boundary:true});
+        else byEdge.set(key,{ids:[a,b],face,island,boundary:true});
       }
     }
     for(const edge of byEdge.values())if(!edge.internal)edges.push(edge);
@@ -117,11 +117,44 @@ export function uvBounds(points,ids){
   return {center:[(left+right)/2,(top+bottom)/2],width:right-left,height:bottom-top};
 }
 
-export function uvTransform(mesh,selection,udim=false,aspect=1){
+// A contact at one point does not join two islands. For a whole-island
+// transform keep a stationary copy of each shared point in the preview.
+function islandContacts(mesh,vertices,selected){
+  if(!selected?.size||selected.size===mesh.groups[3].length)return;
+  const copies=new Map(),first=mesh.points.length;
+  for(const [i,group] of mesh.groups[3].entries()){
+    if(selected.has(i))continue;
+    for(const id of group)if(vertices.has(id)&&!copies.has(id))copies.set(id,first+copies.size);
+  }
+  if(!copies.size)return;
+  const {edges,triangles}=mesh;
+  const detach=t=>selected.has(t.island)||!t.ids.some(i=>copies.has(i))?t:
+    {...t,ids:t.ids.map(i=>copies.get(i)??i)};
+  const fixedEdges=edges.map(detach),fixedTriangles=triangles.map(detach);
+  const scopes=new Map();
+  let offset=0;
+  for(const part of mesh.layout){
+    const ids=new Set();
+    for(const island of part.islands)if(selected.has(triangles[offset++].island))ids.add(island);
+    if(ids.size)scopes.set(part,[...ids]);
+  }
+  return {scopes,prepare(){
+    if(mesh.edges===fixedEdges)return;
+    for(const id of copies.keys())mesh.points.push(mesh.points[id]);
+    mesh.edges=fixedEdges;mesh.triangles=fixedTriangles;
+  },restore(){
+    mesh.edges=edges;mesh.triangles=triangles;mesh.points.length=first;
+  }};
+}
+
+export function uvTransform(mesh,selection,udim=false,aspect=1,islands){
   const ids=[...selection],pairs=new Float64Array(ids.length*2);
+  const contacts=islands&&islandContacts(mesh,selection instanceof Set?selection:new Set(ids),islands);
+  const prepare=()=>contacts?.prepare();
   ids.forEach((id,i)=>pairs.set(mesh.points[id],i*2));
   const {center}=uvBounds(mesh.points,ids);
   function preview([dx,dy],angle=0,sx=1,sy=sx,pivot=center){
+    prepare();
     const [x,y]=pivot,cos=Math.cos(angle),sin=Math.sin(angle);
     // Rotate in image pixels, then return to normalized UV coordinates.
     const a=sx*cos,b=sx*sin/aspect,c=-sy*sin*aspect,d=sy*cos;
@@ -141,21 +174,23 @@ export function uvTransform(mesh,selection,udim=false,aspect=1){
   function changes(){
     const updates=[];
     let base=0;
-    for(const {node,primitive,vertices} of mesh.layout){
+    for(const part of mesh.layout){
+      const {node,primitive,vertices}=part,scope=contacts?.scopes.get(part);
       const points=[];
       vertices.forEach(([x,y],i)=>{
         const [u,v]=mesh.points[base+i];
         if(Math.abs(u-x)>1e-8||Math.abs(v-y)>1e-8)
           points.push([i,edge(u),edge(v)]);
       });
-      if(points.length)updates.push({node,primitive,points});
+      if(points.length)updates.push({node,primitive,points,...scope&&{islands:scope}});
       base+=vertices.length;
     }
     return updates;
   }
   function restore(){
+    contacts?.restore();
     ids.forEach((id,i)=>{mesh.points[id]=[pairs[2*i],pairs[2*i+1]];});
     mesh.positionVersion=(mesh.positionVersion??0)+1;
   }
-  return {preview,changes,center,restore};
+  return {prepare,preview,changes,center,restore};
 }

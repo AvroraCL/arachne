@@ -3,7 +3,7 @@ use super::{access, local_workbench::Workbench, location, registered_scene, rend
 use clap::{Args, Subcommand};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{fs, io::Write, path::PathBuf};
+use std::{fs, io::{self, Write}, path::{Path, PathBuf}};
 use uuid::Uuid;
 
 #[path = "drawing_cli.rs"]
@@ -39,15 +39,49 @@ impl Output {
             file.sync_all()?;
             drop(file);
             if self.replace {
-                fs::rename(&temp, &self.output)
+                fs::rename(&temp, &self.output)?;
             } else {
-                fs::hard_link(&temp, &self.output)
-            }?;
+                self.publish_new(&temp, fs::hard_link(&temp, &self.output))?;
+            }
             Ok(output)
         })();
         let _ = fs::remove_file(&temp);
         result
     }
+
+    fn publish_new(&self, temp: &Path, linked: io::Result<()>) -> Result<()> {
+        match linked {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                return Err(super::output_exists(&self.output).into());
+            }
+            // Removable and network volumes may permit ordinary files only.
+            Err(_) => {}
+        }
+        let mut source = fs::File::open(temp)?;
+        let mut target = fs::File::create_new(&self.output)?;
+        let result = io::copy(&mut source, &mut target).and_then(|_| target.sync_all());
+        if result.is_err() {
+            drop(target);
+            let _ = fs::remove_file(&self.output);
+        }
+        Ok(result?)
+    }
+}
+
+#[test]
+fn delivery_without_hard_links_still_refuses_to_replace_a_competing_output() {
+    let root = std::env::temp_dir().join(format!("arachne-volume-{}", Uuid::new_v4()));
+    fs::create_dir(&root).unwrap();
+    let temp = root.join("staged");
+    fs::write(&temp, b"first").unwrap();
+    let output = Output { output: root.join("result.png"), replace: false };
+    let publish = || output.publish_new(&temp, Err(io::ErrorKind::Unsupported.into()));
+    publish().unwrap();
+    fs::write(&temp, b"second").unwrap();
+    assert!(publish().is_err());
+    assert_eq!(fs::read(&output.output).unwrap(), b"first");
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[derive(Subcommand)]

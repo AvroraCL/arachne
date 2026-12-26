@@ -2,10 +2,11 @@
 use super::{local_workbench::Workbench, registered_scene, Error};
 use clap::{Args, Subcommand};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 use std::{
     error::Error as StdError,
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -18,7 +19,7 @@ const MAX_DOWNLOAD_BYTES: u64 = 128 * 1024 * 1024;
 
 #[derive(Subcommand)]
 pub enum Render {
-    /// 提交单张路径追踪 3D 出图任务（可加 --wait 等待完成并下载 PNG）
+    /// 提交单张路径追踪 3D 出图任务（可加 --wait 等待完成并下载 PNG 或 EXR）
     Start(Start),
     /// 批量渲染已保存的相机机位
     Batch(Batch),
@@ -64,7 +65,7 @@ pub struct Start {
     /// 阻塞等待渲染完成
     #[arg(long)]
     wait: bool,
-    /// 渲染完成后将成品图保存到此路径（自动启用 --wait）
+    /// 渲染完成后保存 PNG 校样，指定 .exr 时下载 EXR 成片（自动启用 --wait）
     #[arg(long)]
     output: Option<PathBuf>,
     /// 允许覆盖已有的 --output 文件
@@ -80,7 +81,7 @@ pub struct Batch {
     /// 渲染设置 JSON 文件
     #[arg(long)]
     settings: Option<PathBuf>,
-    /// 指定要渲染的相机书签 ID，可重复；省略时按工作台默认书签
+    /// 指定要渲染的相机书签 ID，可重复，省略时按工程顺序渲染全部已存机位
     #[arg(long = "bookmark")]
     bookmarks: Vec<String>,
     /// 指定工程修订号
@@ -102,7 +103,7 @@ pub struct Status {
     /// 等待任务到达终态
     #[arg(long)]
     wait: bool,
-    /// 任务完成后将成品图保存到此路径（自动启用 --wait）
+    /// 任务完成后保存 PNG 校样，指定 .exr 时下载 EXR 成片（自动启用 --wait）
     #[arg(long)]
     output: Option<PathBuf>,
     /// 允许覆盖已有的 --output 文件
@@ -164,33 +165,24 @@ pub(super) fn wait_for_job(workbench: &Workbench, project_id: &str, job_id: &str
     }
 }
 
-fn find_render_artifact(job: &Value, files_prefix: &str) -> Option<String> {
-    if let Some(name) = job["renderUrl"]
+fn find_render_artifact(job: &Value, files_prefix: &str, output: &Path) -> Option<String> {
+    let exr = output.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exr"));
+    let suffix = if exr { ".exr" } else { ".png" };
+    let name = job[if exr { "outputUrl" } else { "renderUrl" }]
         .as_str()
         .and_then(|url| url.strip_prefix(files_prefix))
-    {
-        return Some(name.to_owned());
-    }
-    if let Some(files) = job["artifacts"].as_array() {
-        for item in files {
-            if let Some(name) = item["name"].as_str().or_else(|| item.as_str()) {
-                if name.ends_with(".png") {
-                    return Some(name.to_owned());
-                }
-            }
-        }
-        if let Some(first) = files.first().and_then(|item| item["name"].as_str().or_else(|| item.as_str())) {
-            return Some(first.to_owned());
-        }
-    }
-    if let Some(outputs) = job["outputs"].as_object() {
-        for key in ["png", "image", "exr"] {
-            if let Some(name) = outputs.get(key).and_then(Value::as_str) {
-                return Some(name.to_owned());
-            }
-        }
-    }
-    None
+        .filter(|name| name.ends_with(suffix));
+    // Older jobs may only list their artifacts. Never put the PNG preview
+    // or a report into a file requested as EXR.
+    name.or_else(|| {
+        job["artifacts"].as_array()?.iter()
+            .filter_map(|item| item["name"].as_str().or_else(|| item.as_str()))
+            .find(|name| name.ends_with(suffix))
+    }).or_else(|| {
+        let key = if exr { "exr" } else { "png" };
+        job["outputs"][key].as_str().or_else(|| job["outputs"]["image"].as_str())
+            .filter(|name| name.ends_with(suffix))
+    }).map(str::to_owned)
 }
 
 pub(super) fn download_job_output(
@@ -199,7 +191,7 @@ pub(super) fn download_job_output(
     job: &Value,
     output: &Path,
     replace: bool,
-) -> Result<String> {
+) -> Result<(String, String)> {
     if !replace && output.try_exists()? {
         return Err(super::output_exists(output).into());
     }
@@ -211,18 +203,81 @@ pub(super) fn download_job_output(
     let job_id = job["id"].as_str().ok_or("缺少任务 ID")?;
     let files_prefix = format!("/api/projects/{project_id}/jobs/{job_id}/files/");
     let artifact =
-        find_render_artifact(job, &files_prefix).ok_or("渲染任务没有可下载的成品文件")?;
-    let bytes = workbench.get_bytes(&format!("{files_prefix}{artifact}"), MAX_DOWNLOAD_BYTES)?;
-    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent)?;
-    }
-    let mut file = if replace {
-        fs::File::create(output)?
+        find_render_artifact(job, &files_prefix, output).ok_or("渲染任务没有所选格式的成品文件")?;
+    let digest = workbench.stream_file(&format!("{files_prefix}{artifact}"), |reader| {
+        save_artifact(output, replace, &artifact, job, reader)
+    })?;
+    Ok((artifact, digest))
+}
+
+fn save_artifact(
+    output: &Path,
+    replace: bool,
+    artifact: &str,
+    job: &Value,
+    mut reader: impl Read,
+) -> Result<String> {
+    let render = &job["render"];
+    // An EXR job's primary digest refers to the EXR, not the PNG preview.
+    let expected = if artifact.ends_with(".png") {
+        render["pngSha256"].as_str().or_else(|| {
+            (render["fileFormat"] == "PNG").then(|| render["sha256"].as_str()).flatten()
+        })
+    } else if artifact.ends_with(".exr") {
+        render["exrSha256"].as_str().or_else(|| job["outputSha256"].as_str())
     } else {
-        fs::File::create_new(output)?
+        None
     };
-    file.write_all(&bytes)?;
-    Ok(artifact)
+    super::delivery_cli::Output { output: output.to_owned(), replace }.publish(|file| {
+        let mut hash = Sha256::new();
+        let mut buffer = vec![0; 256 * 1024];
+        let mut total = 0_u64;
+        loop {
+            let count = reader.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            total += count as u64;
+            if expected.is_none() && total > MAX_DOWNLOAD_BYTES {
+                return Err("未记录指纹的渲染文件超出下载限制".into());
+            }
+            hash.update(&buffer[..count]);
+            file.write_all(&buffer[..count])?;
+        }
+        let digest = arachne_paint::file_hash::digest_hex(hash.finalize());
+        if total == 0 || expected.is_some_and(|hash| digest != hash) {
+            return Err(Error::new("render_failed", "下载的出图文件与任务指纹不一致").into());
+        }
+        Ok(digest)
+    })
+}
+
+#[test]
+fn download_protects_previous_outputs_and_checks_the_selected_render_digest() {
+    let root = std::env::temp_dir().join(format!("arachne-render-{}", Uuid::new_v4()));
+    fs::create_dir(&root).unwrap();
+    let output = root.join("render.png");
+    let backup = root.join("backup.png");
+    fs::write(&backup, b"previous").unwrap();
+    fs::hard_link(&backup, &output).unwrap();
+    let png = b"new PNG";
+    let digest = arachne_paint::file_hash::digest_hex(Sha256::digest(png));
+    let exr = b"EXR payload";
+    let primary = arachne_paint::file_hash::digest_hex(Sha256::digest(exr));
+    let job = json!({"render":{"fileFormat":"OPEN_EXR","sha256":primary,"exrSha256":primary,"pngSha256":digest}});
+    let save = |replace, data: &[u8]| save_artifact(&output, replace, "frame/render.png", &job, data);
+    assert!(save(false, png).is_err());
+    assert!(save(true, b"truncated").is_err());
+    assert_eq!(fs::read(&output).unwrap(), b"previous");
+    assert_eq!(save(true, png).unwrap(), digest);
+    assert_eq!(fs::read(&output).unwrap(), png);
+    assert_eq!(fs::read(&backup).unwrap(), b"previous");
+    let frame = root.join("image.exr");
+    assert_eq!(save_artifact(&frame, false, "render.exr", &job, &exr[..]).unwrap(), primary);
+    assert!(save_artifact(&frame, true, "render.exr", &job, &png[..]).is_err());
+    assert_eq!(fs::read(&frame).unwrap(), exr);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 3);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -230,11 +285,17 @@ fn render_url_keeps_the_path_relative_to_the_current_job() {
     let prefix = "/api/projects/p/jobs/a/files/";
     let job = json!({"renderUrl":"/api/projects/p/jobs/a/files/path-tracing/render.png"});
     assert_eq!(
-        find_render_artifact(&job, prefix).as_deref(),
+        find_render_artifact(&job, prefix, Path::new("out.png")).as_deref(),
         Some("path-tracing/render.png")
     );
+    let exr = Path::new("out.EXR");
+    assert_eq!(find_render_artifact(&job, prefix, exr), None);
+    let mut job = job;
+    job["outputUrl"] = json!(format!("{prefix}path-tracing/render.exr"));
+    assert_eq!(find_render_artifact(&job, prefix, exr).as_deref(), Some("path-tracing/render.exr"));
     let other = "/api/projects/p/jobs/b/files/";
-    assert_eq!(find_render_artifact(&job, other), None);
+    assert_eq!(find_render_artifact(&job, other, exr), None);
+    assert_eq!(find_render_artifact(&job, other, Path::new("out.png")), None);
 }
 
 #[test]
@@ -245,10 +306,33 @@ fn render_artifacts_and_outputs_still_work_without_a_render_url() {
         json!({"outputs":{"png":"render.png"}}),
     ] {
         assert_eq!(
-            find_render_artifact(&job, prefix).as_deref(),
+            find_render_artifact(&job, prefix, Path::new("out.png")).as_deref(),
             Some("render.png")
         );
     }
+}
+
+fn batch_bookmarks(doc: &Value, requested: Vec<String>) -> Result<Vec<String>> {
+    if !requested.is_empty() {
+        return Ok(requested);
+    }
+    // The workbench initially checks every stored camera. Its batch endpoint
+    // requires explicit IDs so the request stays bound to this revision.
+    let bookmarks = doc["paint"]["renderBookmarks"].as_array()
+        .filter(|items| !items.is_empty()).ok_or("请先在工程中保存相机书签")?;
+    bookmarks.iter().map(|bookmark| {
+        bookmark["id"].as_str().filter(|id| !id.is_empty())
+            .map(str::to_owned).ok_or_else(|| "相机书签缺少编号".into())
+    }).collect()
+}
+
+#[test]
+fn batch_defaults_to_saved_cameras_in_project_order() {
+    let doc = json!({"paint":{"renderBookmarks":[{"id":"side"},{"id":"front"}]}});
+    assert_eq!(batch_bookmarks(&doc, vec![]).unwrap(), ["side", "front"]);
+    assert_eq!(batch_bookmarks(&doc, vec!["front".into()]).unwrap(), ["front"]);
+    assert!(batch_bookmarks(&json!({"paint":{}}), vec![]).is_err());
+    assert!(batch_bookmarks(&json!({"paint":{"renderBookmarks":[{}]}}), vec![]).is_err());
 }
 
 pub fn run(project: Option<&str>, configured: Option<PathBuf>, command: Render) -> Result<Value> {
@@ -265,7 +349,7 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, command: Render) 
                 workbench.request(&format!("{root}/jobs/{job_id}"), None)?
             };
             if let Some(out) = &args.output {
-                let artifact = download_job_output(&workbench, &id, &job, out, args.replace)?;
+                let (artifact, _) = download_job_output(&workbench, &id, &job, out, args.replace)?;
                 job["downloadedArtifact"] = json!(artifact);
                 job["savedOutput"] = json!(out);
             }
@@ -342,7 +426,7 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, command: Render) 
             let job_id = submitted["id"].as_str().ok_or("出图接口未返回任务 ID")?;
             let mut job = wait_for_job(&workbench, &id, job_id, args.timeout)?;
             if let Some(out) = &args.output {
-                let artifact = download_job_output(&workbench, &id, &job, out, args.replace)?;
+                let (artifact, _) = download_job_output(&workbench, &id, &job, out, args.replace)?;
                 job["downloadedArtifact"] = json!(artifact);
                 job["savedOutput"] = json!(out);
             }
@@ -361,9 +445,8 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, command: Render) 
             if !settings.is_empty() {
                 body.insert("settings".into(), Value::Object(settings));
             }
-            if !args.bookmarks.is_empty() {
-                body.insert("bookmarkIds".into(), json!(args.bookmarks));
-            }
+            let ids = batch_bookmarks(&doc, args.bookmarks)?;
+            body.insert("bookmarkIds".into(), json!(ids));
             let submitted = workbench.post(&format!("{paint}/render-batch"), body)?;
             if !args.wait {
                 return Ok(submitted);

@@ -454,7 +454,8 @@ impl Clip {
             .filter(|m| m.camera.is_some() && m.frame as f64 <= frame)
             .max_by_key(|m| m.frame);
         let mut result = Vec::new();
-        for t in self.tracks.iter().filter(|t| !t.muted && (!solo || t.solo)) {
+        let active = self.tracks.iter().filter(|t| !t.muted && (!solo || t.solo));
+        for t in active.clone() {
             let mut v =
                 json!({"kind":t.kind,"target":t.target,"parent":t.parent,"values":t.at(frame)});
             if t.kind == "camera" {
@@ -469,7 +470,7 @@ impl Clip {
         if let Some(m) = cut.filter(|_| !solo && !self.tracks.iter().any(|t| t.kind == "camera")) {
             result.push(json!({"kind":"camera","target":"view","values":m.camera}));
         }
-        self.compose(frame, &mut result);
+        self.compose(frame, &mut result, active);
         Value::Array(result)
     }
 }
@@ -534,6 +535,7 @@ impl Track {
         if self.packed_only {
             return out;
         }
+        let mut orbit_segments = [None; 3];
         for (i, lane) in self.lanes.iter().enumerate() {
             if lane.is_empty() {
                 out[i] = self.rest.as_ref().unwrap_or(&self.keys[0].values)[i];
@@ -555,6 +557,9 @@ impl Track {
                 .map_or(a.interpolation.as_str(), |c| c.mode.as_str());
             let dt = (b.frame - a.frame) as f64;
             let u = (frame - a.frame as f64) / dt;
+            if i < 3 && mode == "orbit" && !self.path && lane.len() != self.keys.len() {
+                orbit_segments[i] = Some((lane[n - 1], lane[n]));
+            }
             let auto = mode == "auto" || (self.path && i < 3 && mode != "step");
             if auto {
                 let tangent = |j: usize| {
@@ -624,6 +629,22 @@ impl Track {
                 } else {
                     av + (bv - av) * w
                 };
+            }
+        }
+        // An intervening lens-only key splits the packed timeline, but not
+        // the eye's orbit. Keep independently edited XYZ channels independent.
+        if let [Some((a, b)), Some(y), Some(z)] = orbit_segments {
+            // Sparse keys may carry stale values for unkeyed target axes.
+            let has_target = |index: usize| {
+                self.keys[index]
+                    .channels
+                    .as_ref()
+                    .is_none_or(|ch| ch.starts_with(&[0, 1, 2, 3, 4, 5]))
+            };
+            if (a, b) == y && (a, b) == z && has_target(a) && has_target(b) {
+                let (a, b) = (&self.keys[a], &self.keys[b]);
+                let u = (frame - a.frame as f64) / f64::from(b.frame - a.frame);
+                orbit(&a.values, &b.values, u * u * (3. - 2. * u), &mut out);
             }
         }
         if let Some(route) = &self.route {
@@ -723,8 +744,7 @@ mod tests {
         assert!(c.clip_frame("Idle", u32::MAX).is_err());
         assert!(c.clip_frame("Missing", 0).is_err());
     }
-    #[test]
-    fn camera_orbit_preserves_radius_and_exact_keys() {
+    fn orbit_clip() -> Value {
         let mut v = clip("orbit");
         let t = &mut v["tracks"][0];
         t["kind"] = json!("camera");
@@ -732,12 +752,36 @@ mod tests {
         for (i, z) in [2, -2].iter().enumerate() {
             t["keys"][i]["values"] = json!([0, 0, z, 0, 0, 0, 0, 1, 0, 35, 2, 0]);
         }
-        let c = Clip::read(v).unwrap();
+        v
+    }
+    #[test]
+    fn camera_orbit_preserves_radius_and_exact_keys() {
+        let c = Clip::read(orbit_clip()).unwrap();
         let mid = c.tracks[0].at(13.);
         assert!((mid[0].abs() - 2.).abs() < 1e-9);
         assert_eq!(c.tracks[0].at(1.)[2], 2.);
         assert_eq!(c.tracks[0].at(25.)[2], -2.);
     }
+    #[test]
+    fn lens_only_key_preserves_the_camera_orbit() {
+        let mut v = orbit_clip();
+        let original = Clip::read(v.clone()).unwrap();
+        v["tracks"][0]["keys"].as_array_mut().unwrap().insert(
+            1,
+            json!({"frame":13,"channels":[9],"interpolation":"linear",
+                "values":[0,0,2,0,0,0,0,1,0,65,2,0]}),
+        );
+        let edited = Clip::read(v.clone()).unwrap();
+        for frame in [1., 7., 13., 19., 25.] {
+            let eye = edited.tracks[0].at(frame);
+            assert_eq!(&eye[..3], &original.tracks[0].at(frame)[..3]);
+        }
+        assert_eq!(edited.tracks[0].at(13.)[9], 65.);
+        v["tracks"][0]["keys"][1]["channels"] = json!([0, 9]);
+        v["tracks"][0]["keys"][1]["values"][0] = json!(3);
+        assert_eq!(Clip::read(v).unwrap().tracks[0].at(13.)[0], 3.);
+    }
+
     #[test]
     fn interpolation() {
         for (mode, y) in [

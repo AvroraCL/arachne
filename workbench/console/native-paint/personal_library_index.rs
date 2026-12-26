@@ -1,7 +1,7 @@
 //! Versioned personal library index and metadata edits.
 use crate::personal_library_files::{
     checked_asset_path, copy_resources, prepare_import, raw, write_index, Asset, Fields, Kind,
-    TextFile,
+    FontCopy, TextFile,
 };
 use indexmap::IndexMap;
 use crate::json_utf16::units;
@@ -111,6 +111,8 @@ struct Capture {
     source_record: Option<Box<RawValue>>,
     assets: Fields,
     dependencies: Vec<String>,
+    #[serde(default)]
+    fonts: Vec<FontCopy>,
     updated: String,
 }
 
@@ -346,7 +348,7 @@ fn execute(request: Request) -> Result<Box<RawValue>> {
         Request::Save {
             path,
             revision,
-            capture,
+            mut capture,
             source,
             destination,
             presets,
@@ -354,6 +356,7 @@ fn execute(request: Request) -> Result<Box<RawValue>> {
         } => {
             let mut state = Index::expected(&path, &revision)?;
             state.slots()?;
+            let fonts = std::mem::take(&mut capture.fonts);
             let (id, mut entry) = capture.entry(preset.as_deref())?;
             let assets: IndexMap<String, Asset> =
                 serde_json::from_str(field(&entry, "assets").unwrap_or_default())
@@ -362,9 +365,9 @@ fn execute(request: Request) -> Result<Box<RawValue>> {
                 path: presets.join(format!("{id}.json")),
                 text: recipe.get().to_owned(),
             });
-            if !assets.is_empty() || preset.is_some() {
+            if !assets.is_empty() || !fonts.is_empty() || preset.is_some() {
                 let assets: Vec<_> = assets.into_values().collect();
-                let digest = copy_resources(&source, &destination, &assets, preset)
+                let digest = copy_resources(&source, &destination, &assets, &fonts, preset)
                     .map_err(|error| LibraryError::at(400, error.to_string()))?;
                 if let Some(digest) = digest {
                     entry.insert("presetSha256".into(), raw(&digest));
@@ -418,10 +421,10 @@ fn execute(request: Request) -> Result<Box<RawValue>> {
             let asset_id = key(&asset_id)?;
             let assets: Fields = serde_json::from_str(field(&entry, "assets").unwrap_or_default())
                 .map_err(|_| LibraryError::invalid_index())?;
-            let asset: Asset = serde_json::from_str(
-                field(&assets, asset_id).ok_or_else(|| LibraryError::at(404, "资源图片不存在"))?,
-            )
-            .map_err(|_| "图片素材记录无效")?;
+            let record = assets.get(asset_id)
+                .ok_or_else(|| LibraryError::at(404, "资源图片不存在"))?;
+            let asset = Asset::from_record(asset_id, record)
+                .map_err(|_| "图片素材记录无效")?;
             match checked_asset_path(&directory, &asset) {
                 Ok(path) => Ok(raw(&path)),
                 Err(error) => {

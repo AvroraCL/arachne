@@ -72,8 +72,8 @@ struct Document {
 }
 
 #[derive(Deserialize)]
-struct Root {
-    nodes: Vec<usize>,
+pub(crate) struct Root {
+    pub(crate) nodes: Vec<usize>,
 }
 
 #[derive(Deserialize)]

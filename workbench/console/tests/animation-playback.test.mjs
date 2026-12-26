@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createSession} from '../public/animation-session.mjs';
 
 // Run the real preview sampler with deterministic browser callback times.
-async function playback(t,fps){
+async function playback(t,fps,limits){
   let now=0,next=0;
   const frames=new Map(),timers=new Map(),events=[];
   const globals={
@@ -19,12 +19,12 @@ async function playback(t,fps){
     t.after(()=>{if(prior)Object.defineProperty(globalThis,key,prior);else delete globalThis[key];});
   }
   t.mock.method(performance,'now',()=>now);
-  const clip={start:1,end:5,fps,tracks:[{kind:'object',target:'*',keys:[1,5].map(frame=>({
+  const clip={start:1,end:5,fps,tracks:[{kind:'object',target:'*',limits,keys:[1,5].map(frame=>({
     frame,interpolation:'linear',values:[frame,0,0,0,0,0,1,1,1]
   }))}]};
   const project={document:{id:'test',revision:1,paint:{animation:clip}},subscribe:()=>()=>{}};
   const view={
-    animationFrame(pose,playing){if(playing)events.push(pose[0].values[0]);},
+    animationFrame(pose,playing){this.pose=pose;if(playing)events.push(pose[0].values[0]);},
     setAnimationPaint(){},flushPlayback(){events.push('draw');}
   };
   const session=createSession(project,()=>view,assert.fail);
@@ -33,7 +33,7 @@ async function playback(t,fps){
   events.length=0;
   if(!session.loop)session.toggleLoop();
   session.play();
-  return {session,detach,events,frames,timers,async refresh(time){
+  return {session,view,detach,events,frames,timers,async refresh(time){
     assert.equal(frames.size,1);
     const [id,fn]=frames.entries().next().value;
     frames.delete(id);now=time;await fn(time);
@@ -86,4 +86,15 @@ test('background transition defers a pending deadline to the next visible refres
   await p.refresh(18);
   assert.deepEqual(p.events,[3,'draw','ui']);
   p.detach();
+});
+
+test('object rotation limits apply to live viewport drafts without mutating the input',async t=>{
+  const p=await playback(t,24,[[-15,15],[-45,45],[-30,30]]);
+  try{
+    const draft=[2,0,0,120,-90,20,1,1,1];
+    p.session.edit(draft,[3,4,5],false);
+    assert.deepEqual(p.view.pose[0].values,[2,0,0,15,-45,20,1,1,1]);
+    assert.deepEqual(p.session.values(),p.view.pose[0].values);
+    assert.deepEqual(draft,[2,0,0,120,-90,20,1,1,1]);
+  }finally{p.detach();}
 });
