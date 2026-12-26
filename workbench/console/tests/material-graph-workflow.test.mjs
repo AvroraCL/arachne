@@ -49,3 +49,26 @@ test('mute bypasses the connected source but retains editable wires',()=>{
   assert.deepEqual(muted.links,g.links);
   assert.throws(()=>compileMaterialGraph(editAppearance(g,new Set([g.nodes.find(n=>n.type==='output').id]),'mute'),{}));
 });
+
+test('shared groups propagate internal wires and parameters, preserving local boundaries',async()=>{
+  const {editSharedShader}=await import('../shared-shader.mjs');
+  const graph=defaultMaterialGraph(),slot=()=>({layers:[],materialGraph:defaultMaterialGraph()});
+  graph.nodes.push(makeNode('checker',0,0,'pattern'),makeNode('mapRange',240,0,'map'));
+  graph.links.push({from:{node:'pattern',port:'value'},to:{node:'map',port:'value'}});
+  const source=editAppearance(graph,new Set(['pattern','map']),'group','漆面');
+  const other=slot(),root={source:{material:'A'},paint:{assets:{},materialGraph:source,textureSets:{B:other}}};
+  const b={source:{material:'B'},paint:other};
+  editSharedShader(b,root,{linkFrom:'A',group:source.nodes.at(-1).ui.group});
+  const next=structuredClone(other.materialGraph);
+  next.nodes.find(n=>n.id==='pattern').params.scale=7;
+  next.nodes.at(-1).x=800;
+  root.paint.materialGraph.nodes.push(makeNode('math',600,0,'external'));
+  root.paint.materialGraph.links.push({from:{node:'map',port:'value'},to:{node:'external',port:'a'}});
+  editSharedShader(b,root,{graph:next});
+  const result=root.paint.materialGraph;
+  assert.equal(result.nodes.find(n=>n.id==='pattern').params.scale,7);
+  assert.equal(result.nodes.find(n=>n.id==='map').x,240);
+  assert.ok(result.links.some(l=>l.to.node==='external'));
+  assert.equal(result.links.filter(l=>l.to.node==='map').length,1);
+  assert.throws(()=>editSharedShader(b,root,{linkFrom:'A',group:next.nodes.at(-1).ui.group}),/已使用/);
+});

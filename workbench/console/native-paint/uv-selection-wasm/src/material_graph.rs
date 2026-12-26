@@ -5,6 +5,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 
 mod edit;
+mod shared;
 pub(super) mod library;
 pub(super) mod paint;
 mod ramp_edit;

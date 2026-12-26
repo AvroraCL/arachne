@@ -1,3 +1,4 @@
+import {editSharedShader} from './shared-shader.mjs';
 import {replacementPlan} from './public/material-dependencies.mjs';
 import {checkMaster} from './public/chromove-master.mjs';
 import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
@@ -15,7 +16,7 @@ import {validateObjectShading,changeObjectShading} from './public/object-shading
 import {validateSceneCollections,applySceneCollectionsCommand,excludedObjectNames,holdoutObjectNames} from './public/scene-collections.mjs';
 import {paintChannels,channelSpecs,activePaintChannels} from './public/paint-channels.mjs';
 import {validateLibraries,libraryOperation} from './public/paint-library.mjs';
-import {bindImportedGraph,compileMaterialGraph,compilePaintMaterials,defaultPaintStackGraph,glassSurfaces} from './public/material-graph.mjs';
+import {compileMaterialGraph,compilePaintMaterials,defaultPaintStackGraph,glassSurfaces} from './public/material-graph.mjs';
 import {pinSurfaceInputs,validateSurfaceBindings} from './paint-surface-bindings.mjs';
 import {modelFingerprint,validateModelState,prepareModelGeometry,preparePaintGeometry,surfaceWorkerFingerprint} from './project-model.mjs';
 import fs from 'node:fs';
@@ -517,10 +518,7 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds,
     }
     if(op==='library'){libraryOperation(p,o);continue;}
     if(op==='shader'){
-      if(o.graph===undefined)throw Error('请提供完整节点材质或 null');
-      const graph=bindImportedGraph(o.graph,p);
-      compileMaterialGraph(graph,p.assets);
-      if(graph==null)delete p.materialGraph;else p.materialGraph=structuredClone(graph);
+      editSharedShader(next,root,o);
       continue;
     }
     if(op==='baseChannels'||op==='base'){

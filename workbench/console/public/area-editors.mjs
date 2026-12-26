@@ -2390,7 +2390,11 @@ export function registerAreaEditors(registry,bridge){
       fields.append(message);
       return {sync};
     }
-    const editor=createShaderEditor({host:canvas,read:()=>project.document,readTarget:resource,busy:()=>bridge.busy(),viewKey:ctx.areaId,initialView:state.view,onViewChange:ctx.onChange,onIdle:()=>sync(),
+    const editor=createShaderEditor({host:canvas,
+      shareGroup:async(group,name,origin)=>{
+        const linkFrom=origin.textureSet??project.document.source.material;
+        await project.commands([{op:'textureSet',name,edit:{op:'shader',linkFrom,group}}],origin);
+      },read:()=>project.document,readTarget:resource,busy:()=>bridge.busy(),viewKey:ctx.areaId,initialView:state.view,onViewChange:ctx.onChange,onIdle:()=>sync(),
       mountEnvironment,
       saveWorld:async(world,doc)=>{
         const origin=project.origin();

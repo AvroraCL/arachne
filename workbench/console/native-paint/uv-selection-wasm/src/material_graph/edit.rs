@@ -19,6 +19,7 @@ const NO_PORTS: &str = "没有兼容且空闲的插口，无法自动插入";
     rename_all_fields = "camelCase"
 )]
 pub(super) enum Operation {
+    SyncGroup { source: Value, group: String },
     ImportedGraph {
         values: Map<String, Value>,
         channels: Vec<String>,
@@ -148,6 +149,7 @@ pub(super) struct Crossing {
 
 pub(super) fn apply(request: &Request, mut graph: Value) -> Result<Value, String> {
     match request.operation.as_ref().ok_or(GRAPH)? {
+        Operation::SyncGroup { source, group } => super::shared::synchronize(request, graph, source, group),
         Operation::Links { remove, add } => edit_links(request, graph, remove, add),
         Operation::GroupMaterialMaps { assets, aliases } => {
             Ok(texture_maps::group(assets, aliases))

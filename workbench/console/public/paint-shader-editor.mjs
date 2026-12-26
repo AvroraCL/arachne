@@ -34,7 +34,7 @@ const nodeIcons={reroute:'chain',paint:'fillLayer',color:'colorRange',value:'adj
   mix:'adjustment',math:'plus',ramp:'gradient',pbr:'material',glass:'material',brush:'brush',output:'exportFile'};
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
 // The world exposes the renderer's existing environment, whose connection is fixed.
-export function createShaderEditor({host,read,save,draft:onDraft,busy,importImage,viewAsset,mountSource,mountEnvironment,saveWorld,readTarget=()=>null,onIdle=()=>{},viewKey='',initialView=null,onViewChange=()=>{}}){
+export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy,importImage,viewAsset,mountSource,mountEnvironment,saveWorld,readTarget=()=>null,onIdle=()=>{},viewKey='',initialView=null,onViewChange=()=>{}}){
   const lifecycle=new AbortController(),signal=lifecycle.signal;let disposed=false;host.classList.add('shader-editor');
   let target=null,nodeTypes=materialNodeTypes,socketSpecs=new Map();
   const nodeWidth=node=>node.type==='reroute'?20:224;
@@ -256,6 +256,22 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
         label:(n.ui.expose?.includes(k)?'✓ ':'')+(labels[k]||k),run:()=>editUI('expose',k)
       }));
       if(!n.ui.frame&&children.length&&selection.size===1)items.push({label:'公开参数',children});
+      if(shareGroup&&!n.ui.frame&&!target?.library&&!target?.world&&!target?.source){
+        const doc=read(),expected=origin,group=n.ui.group;
+        const names=[doc.source.material,...Object.keys(doc.paint.textureSets??{})];
+        const options=names.filter(name=>name!==(expected.textureSet??doc.source.material)).map(name=>({
+          label:name,run:async()=>{
+            if(!allowed()||!originCurrent(expected))return;
+            try{await shareGroup(group,name,expected);sync();}catch(error){showError(error);}
+          }
+        }));
+        if(options.length)items.push({label:'共享到材质',children:options});
+        if(group.startsWith('shared_'))items.push({label:'转为独立节点组',run:()=>{
+          const next=structuredClone(graph),local=crypto.randomUUID();
+          for(const v of next.nodes)if(v.ui?.group===group)v.ui.group=local;
+          return commit(next,expected);
+        }});
+      }
       items.push({label:n.ui.fold?'展开组':'折叠组',shortcut:'Tab',run:()=>editUI('toggleGroup')},
         {label:'解除分组',shortcut:'Alt G',run:()=>editUI('ungroup')});
     }
@@ -269,7 +285,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     }
     for(const nodes of groups.values()){
       const {ui,id}=nodes[0],frame=el('div','shader-group');
-      const title=el('div','shader-group-title',ui.title||(ui.frame?'框架':'节点组'));
+      const title=el('div','shader-group-title',(ui.group.startsWith('shared_')?'共享 / ':'')+(ui.title||(ui.frame?'框架':'节点组')));
       title.dataset.move=id;title.dataset.group=ui.group;
       title.title='拖动整组，按 Tab 展开或折叠';frame.append(title);world.prepend(frame);
       frame.dataset.frame=ui.group;
