@@ -13,12 +13,14 @@ use std::{
     path::Path,
 };
 
-fn original(
+type Plane<const N: usize> = (i32, i32, Vec<[u8; N]>, [u32; 2]);
+
+fn original<const N: usize>(
     input: &DocumentInput,
     raw: &Value,
     frame: [f64; 4],
     size: [usize; 2],
-) -> Result<Option<(i32, i32, Vec<u8>, [u32; 2])>> {
+) -> Result<Option<Plane<N>>> {
     let raster = &raw["maskRaster"];
     if raster.is_null()
         || raw["maskStrokes"].as_array().is_some_and(|s| !s.is_empty())
@@ -43,7 +45,7 @@ fn original(
     {
         return Ok(None);
     }
-    let bytes = crate::feather_mask::Bitmap::original(&mut reader, raster)?;
+    let bytes = crate::feather_mask::Bitmap::original_samples(&mut reader, raster)?;
     Ok(Some((
         x(l).round() as i32,
         y(t).round() as i32,
@@ -52,13 +54,13 @@ fn original(
     )))
 }
 
-fn coverage(
+fn coverage<const N: usize>(
     input: &DocumentInput,
     image: &Value,
     raw: &Value,
     [x, y, w, h]: [f64; 4],
     size: [usize; 2],
-) -> Result<Vec<u8>> {
+) -> Result<Vec<[u8; N]>> {
     let [width, height] = size;
     let density = if width.max(height) > 4096 { 2.0 } else { 1.0 };
     let (x, y) = (x * density, y * density);
@@ -70,15 +72,22 @@ fn coverage(
         let side = 4096 * density as usize;
         if x >= 0. && y >= 0. && x as usize + width <= side && y as usize + height <= side {
             return with_layer_mask(raw, &input.assets, side, |mask| {
-                let mut bytes = vec![255; width * height];
+                let mut bytes = vec![[255; N]; width * height];
                 if let Some(mask) = mask {
-                    framed_document::quantize_mask(
+                    framed_document::sample_mask(
                         mask,
                         side,
                         size,
                         [x as usize, y as usize],
                         &mut bytes,
-                        |p, v| *p = v,
+                        |p, v| {
+                            if N == 2 {
+                                let value = (v.clamp(0., 1.) * 65535.).round_ties_even() as u16;
+                                p.copy_from_slice(&value.to_be_bytes());
+                            } else {
+                                p[0] = crate::color_pixels::unit_byte(v);
+                            }
+                        },
                     );
                 }
                 Ok(bytes)
@@ -92,7 +101,7 @@ fn coverage(
         single["frame"] = frame.clone();
     }
     let pixels = render_mask_preview(&single, &input.assets, OutputFrame::Canvas, id)?;
-    Ok(pixels.into_iter().map(|pixel| pixel[0]).collect())
+    Ok(pixels.into_iter().map(|pixel| [pixel[0]; N]).collect())
 }
 
 fn has_mask(raw: &Value) -> bool {
@@ -122,22 +131,85 @@ pub(crate) fn write_mask_export(
         })
         .ok_or("请选择带蒙版的图层")?;
     let (size, frame) = drawing_canvas(image)?;
-    let pixels = coverage(input, image, raw, frame, size)?;
-    let [w, h] = size.map(|d| d as u32);
-    let info = document_png::document_png_info(w, h, png::ColorType::Grayscale, 0, &[]);
-    document_png::encode_scanlines(info, &mut out, |stream| stream.write_all(&pixels))?;
+    let extent = size.map(|d| d as u32);
+    if image["bitDepth"] == 16 {
+        let direct = raw["maskFeather"].as_f64().unwrap_or(0.) == 0.
+            && raw["maskDensity"].as_f64().unwrap_or(1.) == 1.;
+        if let Some(plane) = if direct {
+            original::<2>(input, raw, frame, size)?
+        } else {
+            None
+        } {
+            let default = raw["maskBase"].as_f64().unwrap_or(1.);
+            write_original(&mut out, extent, plane, default)?;
+        } else {
+            write_grayscale(
+                &mut out,
+                extent,
+                &coverage::<2>(input, image, raw, frame, size)?,
+            )?;
+        }
+    } else {
+        write_grayscale(
+            &mut out,
+            extent,
+            &coverage::<1>(input, image, raw, frame, size)?,
+        )?;
+    }
     Ok(out.flush()?)
+}
+
+// Imported masks can be offset or extend outside a cropped board. Emit
+// clipped native rows directly, without a second 128 MiB plane for 8K.
+fn write_original(
+    out: impl Write,
+    [w, h]: [u32; 2],
+    (x, y, samples, [sw, sh]): Plane<2>,
+    base: f64,
+) -> Result<()> {
+    let mut info = document_png::document_png_info(w, h, png::ColorType::Grayscale, 0, &[]);
+    info.bit_depth = png::BitDepth::Sixteen;
+    let default = ((base.clamp(0., 1.) * 65535.).round_ties_even() as u16).to_be_bytes();
+    let mut row = vec![default; w as usize];
+    let left = x.clamp(0, w as i32) as usize;
+    let right = x.saturating_add(sw as i32).clamp(0, w as i32) as usize;
+    document_png::encode_scanlines(info, out, |stream| {
+        for j in 0..h {
+            let sy = (j as i32).saturating_sub(y);
+            if left < right && (0..sh as i32).contains(&sy) {
+                let start = sy as usize * sw as usize + (left as i32 - x) as usize;
+                row[left..right].copy_from_slice(&samples[start..start + right - left]);
+            } else if sy == sh as i32 {
+                row.fill(default);
+            }
+            stream.write_all(row.as_flattened())?;
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+fn write_grayscale<const N: usize>(
+    out: impl Write,
+    [w, h]: [u32; 2],
+    pixels: &[[u8; N]],
+) -> Result<()> {
+    let mut info = document_png::document_png_info(w, h, png::ColorType::Grayscale, 0, &[]);
+    if N == 2 {
+        info.bit_depth = png::BitDepth::Sixteen;
+    }
+    document_png::encode_scanlines(info, out, |stream| stream.write_all(pixels.as_flattened()))?;
+    Ok(())
 }
 
 // PSD defines the area outside a mask by its default byte. Only generated
 // masks may omit that constant border. Imported coverage retains its authored
 // position and dimensions, even if transparent or beyond the artboard.
-fn compact(
-    mut pixels: Vec<u8>,
+fn compact<T: Copy + PartialEq>(
+    mut pixels: Vec<T>,
     [width, height]: [usize; 2],
-    base: f64,
-) -> (i32, i32, Vec<u8>, [u32; 2]) {
-    let default = if base < 0.5 { 0 } else { 255 };
+    default: T,
+) -> (i32, i32, Vec<T>, [u32; 2]) {
     let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
     for (y, row) in pixels.chunks_exact(width).enumerate() {
         if let Some(first) = row.iter().position(|&p| p != default) {
@@ -176,6 +248,21 @@ pub(super) fn separate(
         return Ok(None);
     }
     let image = &input.embedded_documents[&input.image_document_id];
+    if image["bitDepth"] == 16 {
+        separate_depth::<2>(dir, index, input, raw, remaining)
+    } else {
+        separate_depth::<1>(dir, index, input, raw, remaining)
+    }
+}
+
+fn separate_depth<const N: usize>(
+    dir: &Path,
+    index: usize,
+    input: &DocumentInput,
+    raw: &mut Value,
+    remaining: &mut u64,
+) -> Result<Option<Mask>> {
+    let image = &input.embedded_documents[&input.image_document_id];
     let (size, frame) = drawing_canvas(image)?;
     let enabled = raw["maskEnabled"] == true;
     let base = raw["maskBase"].as_f64().unwrap_or(1.0);
@@ -183,9 +270,13 @@ pub(super) fn separate(
     let feather = raw["maskFeather"].as_f64().unwrap_or(0.) * size[0] as f64 / frame[2];
     raw["maskDensity"] = Value::from(1.);
     raw["maskFeather"] = Value::from(0.);
-    let (x, y, pixels, [w, h]) = match original(input, raw, frame, size)? {
+    let (x, y, pixels, [w, h]) = match original::<N>(input, raw, frame, size)? {
         Some(direct) => direct,
-        None => compact(coverage(input, image, raw, frame, size)?, size, base),
+        None => compact(
+            coverage(input, image, raw, frame, size)?,
+            size,
+            [if base < 0.5 { 0 } else { 255 }; N],
+        ),
     };
     // Match the PSD reader's combined mask and color pixel budget before
     // the encoder expands grayscale inputs into per-layer RGBA buffers.
@@ -194,8 +285,7 @@ pub(super) fn separate(
         .ok_or("分层图像及蒙版占用过大，请减少导出图层或缩小副本尺寸")?;
     let file = format!("mask-{index:04}.png");
     let mut out = BufWriter::new(File::create_new(dir.join(&file))?);
-    let info = document_png::document_png_info(w, h, png::ColorType::Grayscale, 0, &[]);
-    document_png::encode_scanlines(info, &mut out, |stream| stream.write_all(&pixels))?;
+    write_grayscale(&mut out, [w, h], &pixels)?;
     out.flush()?;
     // Mask remains attached to the exported layer, never multiplied twice.
     raw["maskEnabled"] = Value::Bool(false);
@@ -212,21 +302,77 @@ pub(super) fn separate(
 
 #[cfg(test)]
 mod tests {
-    use super::compact;
+    use super::*;
+    use serde_json::json;
+    use std::{fs, io::Cursor};
+
+    fn decode(bytes: Vec<u8>) -> Result<Vec<u8>> {
+        let mut reader = document_png::open_png(Cursor::new(bytes))?;
+        assert_eq!(
+            reader.output_color_type(),
+            (png::ColorType::Grayscale, png::BitDepth::Sixteen)
+        );
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut pixels)?;
+        Ok(pixels)
+    }
+
+    #[test]
+    fn clipped_rows_preserve_native_codes_and_restore_default() -> Result<()> {
+        let mut bytes = Vec::new();
+        let samples = (1u16..=6).map(u16::to_be_bytes).collect();
+        write_original(&mut bytes, [3, 4], (-1, 1, samples, [3, 2]), 1.)?;
+        let expected = [
+            65535u16, 65535, 65535, 2, 3, 65535, 5, 6, 65535, 65535, 65535, 65535,
+        ];
+        assert_eq!(
+            decode(bytes)?,
+            expected.map(u16::to_be_bytes).as_flattened()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn editable_and_original_masks_retain_every_gray_code() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("mask-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir)?;
+        let path = dir.join("source.png");
+        let samples = (0u16..=u16::MAX).map(u16::to_be_bytes).collect::<Vec<_>>();
+        write_grayscale(File::create_new(&path)?, [256, 256], &samples)?;
+        let mut raw = json!({"id":"ink","kind":"pixel","maskEnabled":false,"maskBase":0,
+            "maskRaster":{"asset":"mask","rect":[0.46875,0.46875,0.53125,0.53125]}});
+        let input: DocumentInput = serde_json::from_value(json!({
+            "imageDocumentId":"board","assets":{"mask":path},"paint":{"imageDocuments":{}},
+            "embeddedDocuments":{"board":{"width":256,"height":256,"bitDepth":16,"colorSpace":"srgb","layers":[raw]}}
+        }))?;
+        let mut bytes = Vec::new();
+        write_mask_export(&input, "ink", &mut bytes)?;
+        let image = &input.embedded_documents["board"];
+        let (size, frame) = drawing_canvas(image)?;
+        let composited = coverage::<2>(&input, image, &raw, frame, size)?;
+        let mut budget = 65536;
+        let mask = separate(&dir, 0, &input, &mut raw, &mut budget)?.unwrap();
+        let separated = fs::read(dir.join(mask.file))?;
+        fs::remove_dir_all(dir)?;
+        assert!(decode(bytes)? == samples.as_flattened());
+        assert!(decode(separated)? == samples.as_flattened());
+        assert!(composited == samples);
+        assert_eq!(budget, 0);
+        Ok(())
+    }
 
     #[test]
     fn compact_preserves_both_default_colors_and_fractional_samples() {
         for default in [0_u8, 255] {
-            let base = f64::from(default) / 255.;
             let mut full = vec![default; 90];
             assert_eq!(
-                compact(full.clone(), [10, 9], base),
+                compact(full.clone(), [10, 9], default),
                 (0, 0, vec![default], [1, 1])
             );
             full[43] = 193;
             full[65] = 27;
             full[75] = 255 - default;
-            let (x, y, pixels, [w, h]) = compact(full.clone(), [10, 9], base);
+            let (x, y, pixels, [w, h]) = compact(full.clone(), [10, 9], default);
             assert_eq!((x, y, w, h), (2, 3, 5, 6));
             let mut restored = vec![default; 90];
             for (i, row) in pixels.chunks_exact(w as usize).enumerate() {
@@ -236,7 +382,10 @@ mod tests {
             assert_eq!(full, restored);
             full[0] = 255 - default;
             full[89] = 255 - default;
-            assert_eq!(compact(full.clone(), [10, 9], base), (0, 0, full, [10, 9]));
+            assert_eq!(
+                compact(full.clone(), [10, 9], default),
+                (0, 0, full, [10, 9])
+            );
         }
     }
 }

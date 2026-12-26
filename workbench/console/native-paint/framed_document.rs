@@ -182,8 +182,14 @@ pub(crate) fn pack_mask_grid(mask: &DrawingMask, side: usize) -> Vec<u8> {
     bytes
 }
 
-pub(crate) fn quantize_mask<T>(mask: &DrawingMask, side: usize, [width, _]: [usize; 2], [left, top]: [usize; 2],
+pub(crate) fn quantize_mask<T>(mask: &DrawingMask, side: usize, size: [usize; 2], origin: [usize; 2],
     output: &mut [T], mut store: impl FnMut(&mut T, u8),
+) {
+    sample_mask(mask, side, size, origin, output, |p, v| store(p, crate::color_pixels::unit_byte(v)));
+}
+
+pub(crate) fn sample_mask<T>(mask: &DrawingMask, side: usize, [width, _]: [usize; 2], [left, top]: [usize; 2],
+    output: &mut [T], mut store: impl FnMut(&mut T, f32),
 ) {
     let mut weights = vec![0.0; output.len().min(DOCUMENT_TILE_PIXELS)];
     for (tile, pixels) in output.chunks_mut(DOCUMENT_TILE_PIXELS).enumerate() {
@@ -195,7 +201,7 @@ pub(crate) fn quantize_mask<T>(mask: &DrawingMask, side: usize, [width, _]: [usi
             ((side - 1 - top - pixel / width) * side + left + pixel % width) as isize
         }, weights) };
         for (pixel, &coverage) in pixels.iter_mut().zip(weights.iter()) {
-            store(pixel, (coverage.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8);
+            store(pixel, coverage);
         }
     }
 }

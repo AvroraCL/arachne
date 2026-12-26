@@ -1,9 +1,10 @@
 //! Grayscale raster backing for editable image masks. The bitmap is stored
 //! top-down, in its original pixel dimensions, with no color transform.
 //! Query through the same inverse transforms as authored gradients and
-//! brush strokes. Full-frame masks only need one byte per source sample.
+//! brush strokes. Keep exactly one or two bytes per source sample.
 use super::{texel, DocumentMask, MaskProjection, MaskWarpStep, DEFAULT_MASK_SPACE};
 use crate::document_png;
+mod wide;
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::Value;
@@ -44,6 +45,7 @@ struct Record<'a> {
 
 struct Plane {
     pixels: Vec<u8>,
+    wide: bool,
     size: [usize; 2],
 }
 
@@ -75,11 +77,11 @@ pub(crate) struct Bitmap {
 impl Bitmap {
     // Read once per raster. Data channels bypass the working-space transfer.
     // PSD export and brush replay must agree even for transparent color pixels.
-    fn decode(
+    fn decode<const N: usize>(
         reader: &mut document_png::RasterReader,
         channel: Channel,
         invert: bool,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<Vec<[u8; N]>> {
         let info = reader.info();
         if !(1..=8192).contains(&info.width)
             || !(1..=8192).contains(&info.height)
@@ -87,19 +89,30 @@ impl Bitmap {
         {
             return Err("蒙版底图须为 1 至 8192 像素的静态 PNG".into());
         }
+        if N == 2 && reader.output_color_type().1 == png::BitDepth::Sixteen {
+            return wide::read(reader, channel, invert);
+        }
         let xor = if invert { 255 } else { 0 };
-        Ok(
-            document_png::read_png_pixels(reader, false, |p| [channel.coverage(p) ^ xor])?
-                .into_flattened(),
-        )
+        // Repeating a byte expands 8-bit codes to their exact 16-bit value.
+        Ok(document_png::read_png_pixels(reader, false, |p| {
+            [channel.coverage(p) ^ xor; N]
+        })?)
     }
 
+    pub(crate) fn original_samples<const N: usize>(
+        reader: &mut document_png::RasterReader,
+        raster: &Value,
+    ) -> Result<Vec<[u8; N]>> {
+        let record = Record::deserialize(raster)?;
+        Self::decode(reader, record.channel, record.inverted)
+    }
+
+    #[cfg(test)]
     pub(crate) fn original(
         reader: &mut document_png::RasterReader,
         raster: &Value,
     ) -> Result<Vec<u8>> {
-        let record = Record::deserialize(raster)?;
-        Self::decode(reader, record.channel, record.inverted)
+        Ok(Self::original_samples::<1>(reader, raster)?.into_flattened())
     }
 
     pub(crate) fn open(
@@ -131,13 +144,24 @@ impl Bitmap {
         } else {
             let mut reader = document_png::open_raster(path)?;
             let (w, h) = reader.info().size();
-            let pixels = Self::decode(&mut reader, channel, false)?;
+            let wide = reader.output_color_type().1 == png::BitDepth::Sixteen;
+            let pixels = if wide {
+                Self::decode::<2>(&mut reader, channel, false)?.into_flattened()
+            } else {
+                Self::decode::<1>(&mut reader, channel, false)?.into_flattened()
+            };
             let plane = Arc::new(Plane {
                 pixels,
+                wide,
                 size: [w as usize, h as usize],
             });
             if let Some(cache) = cache {
                 let mut cache = cache.borrow_mut();
+                // An 8K/16-bit plane is 128 MiB. Keep a single such plane
+                // instead of decoding the entire PNG again for every tile.
+                if wide && cache.planes.is_empty() {
+                    cache.remaining = cache.remaining.max(plane.pixels.len());
+                }
                 if let Some(remaining) = cache.remaining.checked_sub(plane.pixels.len()) {
                     cache.planes.insert(key, Arc::clone(&plane));
                     cache.remaining = remaining;
@@ -166,13 +190,21 @@ impl Bitmap {
         };
         let (x, x1, tx) = pos((u - left) / (right - left), w);
         let (y, y1, ty) = pos((v - top) / (bottom - top), h);
+        let read = |i: usize| {
+            let p = &self.plane.pixels;
+            if self.plane.wide {
+                f32::from(u16::from_be_bytes([p[i * 2], p[i * 2 + 1]]))
+            } else {
+                f32::from(p[i])
+            }
+        };
         let row = |y: usize| {
             let base = y * w;
-            let a = f32::from(self.plane.pixels[base + x]);
-            a + (f32::from(self.plane.pixels[base + x1]) - a) * tx
+            let a = read(base + x);
+            a + (read(base + x1) - a) * tx
         };
         let a = row(y);
-        let value = (a + (row(y1) - a) * ty) / 255.;
+        let value = (a + (row(y1) - a) * ty) / if self.plane.wide { 65535. } else { 255. };
         if self.inverted {
             1. - value
         } else {
