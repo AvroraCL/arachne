@@ -94,4 +94,30 @@ try{
   await page.evaluate(()=>native.command('undo'));
   assert.deepEqual(await page.evaluate(()=>commands.splice(0)),['project undo']);
   console.log('PASS native and remapped shortcuts preserve composition text editing');
+  await page.reload();
+  await page.evaluate(async()=>{
+    const {createShaderEditor}=await import('/paint-shader-editor.mjs');
+    const host=document.createElement('section');
+    document.body.replaceChildren(host);
+    const doc={id:'shader',revision:1,paint:{layers:[],base:{},assets:{}}};
+    const editor=createShaderEditor({host,read:()=>doc,busy:()=>false,draft:()=>{}});
+    editor.sync();
+    host.querySelector('.shader-stage').style.cssText='width:600px;height:300px;overflow:hidden';
+    window.historyKeys=[];
+    host.addEventListener('keydown',e=>{
+      if(!e.defaultPrevented&&(e.ctrlKey||e.metaKey)&&e.key==='z')historyKeys.push(e.shiftKey?'redo':'undo');
+    });
+  });
+  const stage=page.locator('.shader-stage');
+  await stage.focus();
+  await stage.hover();
+  await page.mouse.down({button:'middle'});
+  assert.ok(await stage.evaluate(el=>el.hasAttribute('data-panning')));
+  await page.keyboard.press('Control+z');
+  assert.ok(!await stage.evaluate(el=>el.hasAttribute('data-panning')));
+  await page.mouse.up({button:'middle'});
+  assert.deepEqual(await page.evaluate(()=>historyKeys),[]);
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await page.evaluate(()=>historyKeys),['undo']);
+  console.log('PASS cancelling a shader gesture consumes only that undo');
 }finally{await browser.close();}

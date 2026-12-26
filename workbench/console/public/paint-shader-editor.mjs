@@ -1029,7 +1029,11 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
   stage.onkeydown=e=>{
     if(compositionKey(e)||e.target.closest('input,textarea,select,[contenteditable],.custom-select,.workspace-range-field,.shader-image-open,.shader-image-preview,.shader-ramp-editor'))return;
     const k=e.key.toLowerCase(),modifier=e.metaKey||e.ctrlKey;
-    if(gesture&&k!=='escape'){if(modifier&&k==='z'){cancelGesture();return;}e.preventDefault();e.stopPropagation();return;}
+    if(gesture&&k!=='escape'){
+      e.preventDefault();e.stopPropagation();
+      if(modifier&&k==='z')cancelGesture();
+      return;
+    }
     if(allowed()&&selection.size&&!target?.library){
       const group=graph.nodes.find(n=>n.id===selected)?.ui?.group;
       if(modifier&&k==='g')editUI('group','节点组');
