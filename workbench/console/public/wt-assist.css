@@ -64,6 +64,15 @@
   & .wt-report .assist-row select{width:90px}
   & .wt-report .assist-row{gap:14px}
   & .wt-report-note{padding:8px 14px;border-top:1px solid #414141;margin:0}
+  & .wt-sheet-form{display:grid;gap:8px;align-content:start}
+  & .wt-sheet-form label{display:grid;grid-template-columns:6em minmax(0,1fr);margin:0}
+  & .wt-sheet-form input{width:100%;min-width:0;margin:0}
+  & .wt-sheet-form p{overflow-wrap:anywhere;white-space:pre-line}
+  & .wt-sheet-preview{overflow:auto;max-height:60vh;margin:12px 0}
+  & .wt-sheet-preview canvas{background:#eeeaea;margin:0}
+  & .wt-sheet-preview canvas.original{width:auto;max-width:none;cursor:zoom-out}
+  & .wt-sheet .assist-row button[aria-pressed=true]{background:#335985}
+  & .wt-sheet .wt-subject canvas{cursor:crosshair}
   @media(max-width:760px){
     & .wt-report-main{grid-template-columns:minmax(0,1fr)}
     & .wt-report-list{max-height:20vh}

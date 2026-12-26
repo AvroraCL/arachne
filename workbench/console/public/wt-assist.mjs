@@ -1,6 +1,7 @@
 import {vehicleReport} from './wt-report.mjs';
 import {bindTransform,fitClearance,outlineSubject} from './wt-live-transform.mjs';
 import {markSubject} from './wt-subject.mjs';
+import {sheetDialog} from './wt-sheet.mjs';
 import {panel,field,element} from './surface-addon.mjs';
 import {textureLayout} from './texture-layout.mjs';
 import {downloadTexture} from './texture-output.mjs';
@@ -435,6 +436,10 @@ export function open(ctx){
   for(const f of [color,center,band,count])f.oninput=update;
   function init(data){
     const {model}=data;
+    button(headline,'三视图排版',()=>ui.run(async()=>{
+      await ui.verify();
+      sheetDialog(ui,model,{art,subject,source:source.files[0]});
+    }));
     button(headline,'全车质检',()=>ui.run(async()=>{await ui.verify();vehicleReport(ui,model);}));
     parts=data.parts;available=parts.filter(p=>p?.active);
     if(!available.length)throw Error('当前纹理集没有可定位部件');

@@ -9,10 +9,10 @@ const SEAM: u8 = 16;
 const KEEP: u8 = 32;
 const REUSED: u8 = 64;
 const MARGIN: u8 = 128;
-const CLEARANCE_M: f32 = 0.012;
+pub(super) const CLEARANCE_M: f32 = 0.012;
 pub(super) const STEP_M: f32 = 0.005;
 
-fn discontinuity(a: [f32; 3], b: [f32; 3], axis: usize, pitch: f32, dz: f32) -> u8 {
+pub(super) fn discontinuity(a: [f32; 3], b: [f32; 3], axis: usize, pitch: f32, dz: f32) -> u8 {
     // Distance from each tangent plane cancels the regular slope of angled armour.
     let residual = |n: [f32; 3]| (pitch * n[axis] + dz * n[2]).abs();
     let mut flags = 0;
@@ -26,10 +26,11 @@ fn discontinuity(a: [f32; 3], b: [f32; 3], axis: usize, pitch: f32, dz: f32) -> 
 }
 
 // Two separable passes. Keep original causes at their source, not at nearby pixels.
-fn expand(bits: &mut [u8], radius: usize) {
-    for (stride, lines, len) in [(1, HEIGHT, SIDE), (SIDE, SIDE, HEIGHT)] {
+pub(super) fn expand(bits: &mut [u8], radius: usize, width: usize) {
+    let height = bits.len() / width;
+    for (stride, lines, len) in [(1, height, width), (width, width, height)] {
         for line in 0..lines {
-            let start = if stride == 1 { line * SIDE } else { line };
+            let start = if stride == 1 { line * width } else { line };
             let mut last = None;
             for x in 0..len {
                 let i = start + x * stride;
@@ -50,14 +51,18 @@ fn expand(bits: &mut [u8], radius: usize) {
 // Largest axis-aligned clear rectangle, linear in the number of preview pixels.
 // Coordinates stay in the current frame so its centre can seed Chart::build.
 fn rectangle(bits: &[u8], aspect: Option<f32>) -> [u32; 4] {
+    clear_rect(bits, aspect, SIDE)
+}
+
+pub(super) fn clear_rect(bits: &[u8], aspect: Option<f32>, stride: usize) -> [u32; 4] {
     let mut best = [0; 4];
     let mut score = (0., 0);
-    let mut heights = [0usize; SIDE + 1];
-    let mut stack = Vec::<(usize, usize)>::with_capacity(SIDE);
-    for (y, row) in bits.chunks_exact(SIDE).enumerate() {
+    let mut heights = vec![0usize; stride + 1];
+    let mut stack = Vec::<(usize, usize)>::with_capacity(stride);
+    for (y, row) in bits.chunks_exact(stride).enumerate() {
         stack.clear();
         for (x, h) in heights.iter_mut().enumerate() {
-            *h = if x < SIDE && row[x] == 0 { *h + 1 } else { 0 };
+            *h = if x < stride && row[x] == 0 { *h + 1 } else { 0 };
             let mut left = x;
             while stack.last().is_some_and(|&(_, v)| v > *h) {
                 let (start, height) = stack.pop().unwrap();
@@ -140,7 +145,7 @@ impl Scene {
         }
         // Border of a cropped preview is not necessarily a part boundary.
         let radius = (CLEARANCE_M * scale).ceil().clamp(1., SIDE as f32) as usize;
-        expand(bits, radius);
+        expand(bits, radius, SIDE);
         self.safe_rect = rectangle(bits, None);
         self.view_scale = scale;
     }
@@ -262,7 +267,7 @@ mod tests {
         let mut b = vec![0; SIDE * HEIGHT];
         b[SIDE * 20] = STEP;
         b[SIDE * 20 + 10] = FOLD;
-        expand(&mut b, 3);
+        expand(&mut b, 3, SIDE);
         assert_eq!(b[SIDE * 23 + 3], MARGIN);
         assert_eq!(b[SIDE * 20 + 4], 0);
         assert_eq!(b[SIDE * 20 + 6], 0);

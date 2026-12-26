@@ -9,6 +9,8 @@ mod hardware;
 mod panel;
 #[path = "wt_quality.rs"]
 mod quality;
+#[path = "wt_sheet.rs"]
+mod sheet;
 
 const SIDE: usize = 960;
 const HEIGHT: usize = 600;
