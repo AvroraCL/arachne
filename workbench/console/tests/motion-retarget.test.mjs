@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
+import {sampleAnimation} from '../public/paint-delivery-options.mjs';
 import {motionSources,retargetClip} from '../public/motion-retarget.mjs';
 
 test('retarget removes source rest and rotates local deltas to target bone axes',()=>{
@@ -47,4 +48,21 @@ test('first-frame retargeting uses the source pose of ancestors and child axes w
       assert.ok(Math.abs(reference[i].values[j]-v)<1e-5,JSON.stringify([reference[i],key]));
     shoulder.quaternion.identity();tip.position.set(1,0,0);
   }
+});
+
+test('retargeted bone angles cross 90 degrees on one axis without twisting at subframes',()=>{
+  const scene=new T.Group(),arm=new T.Bone(),tip=new T.Bone();
+  scene.add(arm);arm.add(tip);arm.name='arm';tip.position.x=1;
+  const turn=a=>new T.Quaternion().setFromAxisAngle(new T.Vector3(0,0,-1),a*Math.PI/180);
+  const anim=new T.AnimationClip('turn',1/24,[
+    new T.QuaternionKeyframeTrack('arm.quaternion',[0,1/24],[...turn(80),...turn(100)])
+  ]);
+  const clip={start:1,end:2,fps:24,tracks:[],bones:[
+    {id:'dst',name:'Arm',object:'hand',head:[0,0,0],tail:[1,0,0],weight:1}
+  ]};
+  const {patch}=retargetClip(clip,1,motionSources(anim,scene),anim.duration,1,new Map([['dst','arm']]));
+  const mid=sampleAnimation({...clip,...patch},1.5)[0];
+  assert.ok(Math.abs(mid.matrix[2][0]+1)<1e-6,JSON.stringify(mid));
+  assert.ok(Math.abs(mid.values[4]-90)<1e-5);
+  assert.ok(Math.abs(mid.values[3])+Math.abs(mid.values[5])<1e-5);
 });

@@ -1,6 +1,7 @@
 // Source animation is local to each joint's rest frame. Arachne FK offsets
 // around target heads are expressed in the Z-up, unposed model frame.
 import {Quaternion,Vector3,Euler,Matrix4} from 'three';
+import {nearbyRotation} from './animation-edit.mjs';
 import {capacity} from './uv-selection-geometry.mjs';
 
 const vec=v=>new Vector3(...v);
@@ -76,10 +77,7 @@ export function retargetClip(clip,frame,sources,duration,scale,mapping,reference
       const delta=position?vec(position.evaluate(t)).sub(bind).multiply(worldScale).applyQuaternion(basis).multiplyScalar(scale):new Vector3();
       const q=quaternion?new Quaternion().fromArray(quaternion.evaluate(t)).multiply(restInv).premultiply(basis).multiply(inv).normalize():new Quaternion();
       const e=new Euler().setFromQuaternion(q,'ZYX');
-      const angles=[e.x,e.y,e.z].map((r,k)=>{
-        const a=r*180/Math.PI,prev=keys.at(-1)?.values[3+k];
-        return prev==null?a:a+360*Math.round((prev-a)/360);
-      });
+      const angles=nearbyRotation([e.x,e.y,e.z].map(r=>r*180/Math.PI),keys.at(-1)?.values.slice(3));
       keys.push({frame:frame+i,values:[...delta.toArray(),...angles],interpolation:'linear'});
     }
     added.push({...old,kind:'bone',target:id,keys});

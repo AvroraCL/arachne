@@ -1,5 +1,6 @@
 import * as T from 'three';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
+import {nearbyRotation} from './animation-edit.mjs';
 import {animationFrames} from './paint-delivery-options.mjs';
 import {moveJoint} from './character-rig.mjs';
 import {drawPose,rigOffsets} from './animation-view.mjs';
@@ -115,17 +116,6 @@ export function rigGuide(){
     return id;
   }
   return {lines,draw,pick,dispose(){dots.geometry.dispose();dots.material.dispose();lines.geometry.dispose();lines.material.dispose();}};
-}
-
-// Both FK (ZYX) and object (YZX) controls store the middle Euler axis in
-// channel 4. Choose the equivalent representation nearest the previous drag
-// sample so a small turn does not introduce a full spin in the timeline.
-function nearbyRotation(angles,previous){
-  const near=(x,i)=>x+360*Math.round((previous[i]-x)/360);
-  const a=angles.map(near);
-  const b=[a[0]+180,180-a[1],a[2]+180].map(near);
-  const dist=t=>Math.hypot(...t.map((x,i)=>x-previous[i]));
-  return dist(a)<=dist(b)?a:b;
 }
 
 export function motionTools({scene,canvas,getCamera,navigate,request}){
