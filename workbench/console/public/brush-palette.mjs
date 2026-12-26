@@ -1,3 +1,4 @@
+import {contextPopover} from './area-chrome.mjs';
 import {positionPopup} from './popup-position.mjs';
 import {drawingBrushPicker} from './drawing-brush-picker.mjs';
 import {brushPresets} from './area-paint-controls.mjs';
@@ -98,10 +99,12 @@ export function brushPalette(host,{signal,painter,bridge,project,mode,world=fals
     }
     panel.addEventListener('keydown',e=>{if(e.key!=='Escape')e.stopPropagation();});
     panel.addEventListener('toggle',e=>{if(e.newState==='closed')panel.remove();});
-    document.body.append(panel);panel.showPopover();
-    const rect=panel.getBoundingClientRect();
-    positionPopup(panel,Math.max(4,Math.min(event.clientX-32,innerWidth-rect.width-4)),
-      Math.max(4,Math.min(event.clientY-18,innerHeight-rect.height-4)));
-    panel.focus({preventScroll:true});
+    document.body.append(panel);
+    contextPopover(panel).show(event,()=>{
+      const rect=panel.getBoundingClientRect();
+      positionPopup(panel,Math.max(4,Math.min(event.clientX-32,innerWidth-rect.width-4)),
+        Math.max(4,Math.min(event.clientY-18,innerHeight-rect.height-4)));
+      panel.focus({preventScroll:true});
+    });
   },{signal});
 }
