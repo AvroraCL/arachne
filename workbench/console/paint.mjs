@@ -1637,7 +1637,7 @@ function withUploadedPhoto(doc,options,data,profileData,consume){
     return consume(photos[0],stage);
   });
 }
-export async function openDocumentPhoto(doc,request){
+export async function openDocumentPhoto(doc,request,binary){
   const {revision,name,data,inputFormat,openWorkingSpace,sourceSpace,sourceProfile:profileData}=fields(request,['revision','name','data','inputFormat','openWorkingSpace','sourceSpace','sourceProfile']);
   if(doc.revision!==revision)throw revisionError(doc);
   const working=doc.paint.workingColorSpace;
@@ -1645,10 +1645,22 @@ export async function openDocumentPhoto(doc,request){
     throw Error('请将图片导入工程工作色彩空间');
   const target=working&&openWorkingSpace!=='linear'?working:openWorkingSpace;
   const options=planFileUpload({operation:'photoOptions',open:true,inputFormat:inputFormat??null,
-    hasName:typeof name==='string',hasData:typeof data==='string',
+    hasName:typeof name==='string',hasData:!!binary||typeof data==='string',
     source:{working:target,space:sourceSpace,
-      profileLength:profileData===undefined?undefined:typeof profileData==='string'?profileData.length:null}});
-  return withUploadedPhoto(doc,{name:options.fileName,openWorkingSpace:target,sourceSpace},data,profileData,
+      profileLength:binary?.profileBytes?Math.ceil(binary.profileBytes/3)*4:
+        profileData===undefined?undefined:typeof profileData==='string'?profileData.length:null}});
+  const entry={name:options.fileName,openWorkingSpace:target,sourceSpace};
+  if(binary){
+    const {stage,chunks,signal,imageBytes,profileBytes}=binary;
+    const manifest=path.join(stage,'maps.json');
+    const config={...entry,source:path.join(stage,'source.png'),destination:path.join(stage,'picture.png'),
+      profileFile:profileBytes?path.join(stage,'source.icc'):undefined};
+    await fsp.writeFile(manifest,JSON.stringify([config]),{flag:'wx'});
+    const [photo]=await runAssetIntake(['prepare-binary-photo',manifest,String(imageBytes)],chunks,{signal});
+    signal?.throwIfAborted();
+    return createPhotoDocument(read(doc.id),revision,name,photo,stage);
+  }
+  return withUploadedPhoto(doc,entry,data,profileData,
     (photo,stage)=>createPhotoDocument(doc,revision,name,photo,stage));
 }
 
@@ -1877,8 +1889,15 @@ export async function importPaint(doc,request){
     return importPreparedPaint(read(doc.id),request,stage,asset);
   });
 }
-export async function importBinaryPaint(id,request,stage,chunks){
-  const asset=await runAssetIntake(pngIntakeArgs(request.imageLayer?read(id):{},request,stage,'prepare-binary-png'),chunks);
+export async function importBinaryPaint(id,request,stage,chunks,{signal}={}){
+  if(request.openWorkingSpace!==undefined){
+    const {imageBytes,profileBytes,...options}=request;
+    if(options.inputFormat!=='png'||options.data!==undefined||options.sourceProfile!==undefined)
+      throw Error('PNG 文件请求无效');
+    return openDocumentPhoto(read(id),options,{stage,chunks,signal,imageBytes,profileBytes});
+  }
+  const asset=await runAssetIntake(pngIntakeArgs(request.imageLayer?read(id):{},request,stage,'prepare-binary-png'),chunks,{signal});
+  signal?.throwIfAborted();
   // A streamed upload may overlap a paint edit. Re-read before committing.
   return importPreparedPaint(read(id),request,stage,asset);
 }

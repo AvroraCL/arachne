@@ -18,6 +18,7 @@ import {editProjectMesh,stopMeshWorker} from './mesh-edit.mjs';
 import {createPersonalLibrary} from './personal-library-store.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from './public/app-version.mjs';
 import {capacity,modelUploadLimit,planFileUpload} from './public/uv-selection-geometry.mjs';
+import {pngFileLimit,pngFileError,pngProfileLimit} from './public/drawing-png.mjs';
 import {stageMultipartUpload,stageRawUpload} from './file-upload.mjs';
 import {exportLayeredImage,importLayeredImage} from './paint.mjs';
 import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
@@ -479,17 +480,33 @@ const server=http.createServer(async(req,res)=>{
       }finally{res.off('close',disconnect);}
       return;
     }
-    const pngUpload=req.method==='POST'&&req.headers['content-type']==='image/png'&&
+    const pngUpload=req.method==='POST'&&['image/png','application/octet-stream'].includes(req.headers['content-type'])&&
       /^\/api\/projects\/([\w-]{1,100})\/paint\/assets$/.exec(url.pathname);
     if(pngUpload){
       const id=pngUpload[1],options=JSON.parse(url.searchParams.get('options')??'{}');
       if(!Number.isSafeInteger(options?.revision))throw Error('请提供工程修订号');
-      if(!currentProjectHead(id).paint)throw Error('请选择涂装工程');
-      const result=await withFileImport(req,24*1024*1024,'PNG 文件不能超过 24 MiB',
-        (stage,chunks)=>importBinaryPaint(id,options,stage,chunks),projectDir(id));
-      notifyCli(req,id,'asset',options,result,result.document.source.material);
-      send(res,201,url.searchParams.get('receipt')==='1'
-        ?{revision:result.document.revision,asset:result.asset}:result);
+      const head=currentProjectHead(id);
+      if(!head.paint)throw Error('请选择涂装工程');
+      if(options.revision!==head.value){send(res,409,{error:'工程修订已变化',currentRevision:head.value});return;}
+      const length=Number(req.headers['content-length']),profile=options.profileBytes??0;
+      const opening=options.openWorkingSpace!==undefined;
+      if(!Number.isSafeInteger(profile)||profile<0||profile>pngProfileLimit||
+        (profile>0)!==(req.headers['content-type']==='application/octet-stream')||
+        (opening?(!Number.isSafeInteger(options.imageBytes)||options.imageBytes<=0||options.imageBytes>pngFileLimit||
+          length!==options.imageBytes+profile):profile>0))throw Error('PNG 文件或源配置长度无效');
+      const controller=new AbortController(),disconnect=()=>{if(!res.writableEnded)controller.abort();};
+      res.on('close',disconnect);
+      try{
+        const result=await withFileImport(req,pngFileLimit+profile,pngFileError,(stage,chunks)=>{
+          if(!Number.isFinite(length)&&diskAllowance(stage,3)<pngFileLimit)throw Error('导入磁盘空间不足');
+          return importBinaryPaint(id,options,stage,chunks,{signal:controller.signal});
+        },projectDir(id));
+        const documentId=result.documentId??options.imageLayer?.documentId;
+        notifyCli(req,id,'asset',{...options,documentId},result,result.document.source.material);
+        send(res,201,url.searchParams.get('receipt')==='1'
+          ?{revision:result.document.revision,asset:result.asset,documentId,layerId:result.layerId??options.imageLayer?.layerId,
+            baseLayerId:result.baseLayerId,colorSpace:result.colorSpace}:result);
+      }finally{res.off('close',disconnect);}
       return;
     }
     const materialUpload=req.method==='POST'&&/^\/api\/projects\/([\w-]{1,100})\/paint\/material-maps$/.exec(url.pathname);

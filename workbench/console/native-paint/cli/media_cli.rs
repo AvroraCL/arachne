@@ -1,6 +1,6 @@
 //! Import PNG image assets and author editable text layers via the CLI.
 use super::{project_history, registered_scene, Error};
-use arachne_paint::asset_png::{prepare_binary_png, PNG_UPLOAD_LIMIT};
+use arachne_paint::asset_png::{prepare_binary_png, upload};
 use clap::{Args, Subcommand};
 use serde_json::{json, Map, Value};
 use std::{
@@ -65,7 +65,7 @@ pub enum Asset {
         #[arg(long)]
         wrap: bool,
     },
-    /// 导入本地 PNG 图片到工程素材库（可选直接绑定到节点或材质）
+    /// 导入 PNG 到素材库，或用 --open 新建画板、--document 置入绘制图层
     Import(AssetImport),
 }
 
@@ -74,9 +74,15 @@ pub struct AssetImport {
     /// 材质槽，省略使用主槽。贴花可重复指定 --slot，一次写入多个槽
     #[arg(long, conflicts_with = "material_id")]
     slot: Vec<String>,
-    /// 本地 PNG 图片路径（不超过 24 MiB）
+    /// 本地 PNG，最大 8192 × 8192，容量按尺寸、位深和通道计算，不超过 528 MiB
     #[arg(long)]
     file: PathBuf,
+    /// 新建绘制画板，沿用工程工作色彩空间和 PNG 位深。需要运行中的工作台
+    #[arg(long, conflicts_with_all = ["document", "placement_json", "node_id", "material_id", "slot"])]
+    open: bool,
+    /// PNG 作为独立图层放入指定画板。使用 image layers 查看画板 ID，需要运行中的工作台
+    #[arg(long, conflicts_with_all = ["placement_json", "node_id", "material_id", "slot"])]
+    document: Option<String>,
     /// 素材名称（默认使用文件名）
     #[arg(long)]
     name: Option<String>,
@@ -277,10 +283,15 @@ pub fn run_asset(
     {
         return Err(Error::new("usage", "请提供 .png 图片文件").into());
     }
-    let metadata = args.file.metadata()?;
-    if !metadata.is_file() || metadata.len() > PNG_UPLOAD_LIMIT {
-        return Err(Error::new("usage", "PNG 文件无效或超过 24 MiB").into());
+    use std::io::Seek;
+    let mut file = File::open(&args.file)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(Error::new("usage", "请提供 PNG 文件").into());
     }
+    upload::check_size(&mut file, metadata.len())
+        .map_err(|e| Error::new("usage", e.to_string()))?;
+    file.rewind()?;
     let name = args
         .name
         .filter(|n| !n.trim().is_empty())
@@ -303,6 +314,24 @@ pub fn run_asset(
         })
         .collect();
     body.insert("name".into(), Value::String(label));
+    if args.open || args.document.is_some() {
+        let (service, id, _) = registered_scene::desktop_workbench(project, configured)?;
+        let revision = match args.if_revision {
+            Some(v) => v,
+            None => registered_scene::desktop_revision(&service, &id)?,
+        };
+        body.insert("revision".into(), json!(revision));
+        if let Some(document) = args.document {
+            body.insert("imageLayer".into(), json!({"documentId":document, "layerId":uuid::Uuid::new_v4().to_string()}));
+        } else {
+            body.insert("openWorkingSpace".into(), json!("auto"));
+            body.insert("inputFormat".into(), json!("png"));
+            body.insert("imageBytes".into(), json!(metadata.len()));
+        }
+        let mut receipt = service.upload_png(&id, file, &Value::Object(body))?;
+        receipt.as_object_mut().ok_or("PNG 导入回执无效")?.insert("project".into(), json!(id));
+        return Ok(receipt);
+    }
     if let Some(path) = &args.placement_json {
         body.insert("placement".into(), placement(path, false)?);
     }
@@ -326,7 +355,7 @@ pub fn run_asset(
         body.insert("materialId".into(), json!(material_id));
     }
     let session = registered_scene::PaintSession::open(project, configured, args.if_revision)?;
-    let result = session.upload_png(File::open(&args.file)?, body)?;
+    let result = session.upload_png(file, body)?;
     Ok(json!({
         "project": session.id,
         "revision": result["revision"].as_u64().ok_or("缺少素材修订号")?,

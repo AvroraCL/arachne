@@ -182,6 +182,7 @@ impl Workbench {
     fn upload_paint_file(&self, id: &str, route: &str, mime: &str, file: File, options: &Value) -> Result<Value> {
         let mut res = self.client.post(format!("{}/api/projects/{id}/paint/{route}", self.base))
             .header("Content-Type", mime)
+            .header("Content-Length", file.metadata()?.len().to_string())
             .header("X-Arachne-Client", env!("CARGO_PKG_NAME"))
             .query("options", serde_json::to_string(options)?)
             .query("receipt", "1")
