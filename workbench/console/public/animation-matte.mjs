@@ -85,9 +85,11 @@ export function createMattePass(renderer,width,height){
   const uniforms=Object.fromEntries(['ids','base','mask','opacity','cutoff','hasBase','hasMask','blend','peel','previous',
     'baseUV','maskUV'].map(key=>[key,{value:null}]));
   const shaders=new Map(),channels=['uv','uv1','uv2','uv3'];
+  const usesAlpha=mat=>!!(mat.transparent||mat.alphaTest>0||mat.alphaHash);
   function proxy(mat){
     // Base alpha and the opacity mask may sample different UV sets.
-    const base=channels[mat.map?.channel]||'uv',mask=channels[mat.alphaMap?.channel]||'uv';
+    const channel=tex=>usesAlpha(mat)&&channels[tex?.channel]||'uv';
+    const base=channel(mat.map),mask=channel(mat.alphaMap);
     const key=mat.side+'/'+base+'/'+mask;
     if(!shaders.has(key)){
       const defines={MATTE_BASE_UV:base,MATTE_MASK_UV:mask};
@@ -121,12 +123,14 @@ export function createMattePass(renderer,width,height){
             const label=mat.userData.sourceMaterial||mat.name||'默认材质';
             const material=id(materials,label,label,labels.materials);
             uniforms.ids.value=new T.Vector2(object,material);
-            uniforms.opacity.value=mat.visible?mat.opacity:0;
+            // Opaque materials ignore texture alpha unless testing or hashing is enabled.
+            const alpha=usesAlpha(mat);
+            uniforms.opacity.value=mat.visible?(alpha?mat.opacity:1):0;
             uniforms.cutoff.value=mat.alphaTest||0;
             uniforms.blend.value=!!mat.transparent;
             for(const [key,tex,flag] of [['base',mat.map,'hasBase'],['mask',mat.alphaMap,'hasMask']]){
               if(tex?.matrixAutoUpdate)tex.updateMatrix();
-              uniforms[key].value=tex??null;uniforms[flag].value=!!tex;
+              uniforms[key].value=tex??null;uniforms[flag].value=alpha&&!!tex;
               uniforms[key+'UV'].value=tex?.matrix??new T.Matrix3();
             }
             shader.uniformsNeedUpdate=true;
