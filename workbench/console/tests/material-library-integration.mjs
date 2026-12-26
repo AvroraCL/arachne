@@ -1115,6 +1115,68 @@ try{
     assert.equal(edited.document.paint.layers.find(layer=>layer.id===text.id).text.content,'MARS 062');
   }
 
+  // Layer keyboard focus must not steal rename or drawing selection shortcuts.
+  {
+    const project=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'plane'});
+    const paint='/api/projects/'+project.id+'/paint';
+    const created=await api(paint+'/commands',{revision:project.revision,operations:[
+      {op:'image',action:'create',documentId:'design'},
+      {op:'image',action:'addLayer',documentId:'design',kind:'pixel',layerId:'art'},
+      {op:'add',kind:'fill',patch:{name:'丝印',maskBase:0,maskEnabled:true,anchorPoint:true}}
+    ]});
+    const source=created.paint.layers.at(-1).id;
+    const doc=await api(paint+'/commands',{revision:created.revision,operations:[
+      {op:'add',kind:'fill',patch:{name:'磨损',maskEffects:[{kind:'anchor',enabled:true,opacity:1,source,channel:'coverage'}]}}
+    ]});
+    const target=doc.paint.layers.at(-1).id;
+    const page=await browser.newPage({viewport:{width:1600,height:940}});
+    page.on('pageerror',error=>pageErrors.push(error.message));
+    const cmd=process.platform==='darwin'?'Meta':'Control';
+    const row=id=>page.locator('#layers [data-layer-id="'+id+'"] .layer-select');
+    let writes=0;
+    page.on('request',request=>{if(request.url().endsWith(paint+'/commands'))writes++;});
+    await page.goto(origin+'/paint.html?project='+doc.id);
+    await page.locator('[data-area-mode=material]').click();
+    await row(target).locator('.layer-title').dblclick();
+    const input=page.getByRole('textbox',{name:'重命名图层',exact:true});
+    await input.press(cmd+'+d');
+    assert.equal(await input.evaluate(el=>el===document.activeElement),true);
+    await input.press('Escape');
+    await row(target).click();
+    await row(source).click({modifiers:[cmd]});
+    const response=page.waitForResponse(r=>r.url().endsWith(paint+'/commands'));
+    await page.keyboard.press(cmd+'+d');
+    const saved=await (await response).json();
+    assert.equal(saved.revision,doc.revision+1);
+    const [first,copy,last,dependent]=saved.paint.layers.slice(-4);
+    assert.equal(first.id,source);
+    assert.equal(last.id,target);
+    assert.equal(dependent.maskEffects[0].source,copy.id);
+    await row(copy.id).waitFor();
+    const side=page.locator('[data-area-id=side-bottom]');
+    await side.getByRole('button',{name:'编辑器类型',exact:true}).click();
+    await page.getByRole('option',{name:'材质图层',exact:true}).click();
+    const label=id=>side.locator('[data-material-layer-id="'+id+'"] .editor-layer-name');
+    await label(copy.id).click();
+    await label(dependent.id).click({modifiers:[cmd]});
+    const grouped=page.waitForResponse(r=>r.url().endsWith(paint+'/commands'));
+    await page.keyboard.press(cmd+'+g');
+    const groupDoc=await (await grouped).json();
+    const group=groupDoc.paint.layers.find(layer=>layer.kind==='group');
+    assert.ok(group);
+    assert.deepEqual(groupDoc.paint.layers.filter(layer=>layer.parentId===group.id).map(layer=>layer.id),[copy.id,dependent.id]);
+    await label(group.id).waitFor();
+    await page.locator('[data-area-mode=drawing]').click();
+    const editor=page.locator('.editor-area[data-editor=image]').first();
+    const canvas=editor.getByLabel('图像文档画布'),overlay=editor.locator('.area-selection-overlay');
+    await canvas.focus();
+    await page.keyboard.press(cmd+'+a');
+    await overlay.waitFor();
+    await page.keyboard.press(cmd+'+d');
+    await overlay.waitFor({state:'hidden'});
+    assert.equal(writes,2);
+    await page.close();
+  }
   assert.deepEqual(pageErrors,[]);
   await assert.rejects(fs.stat(marker),{code:'ENOENT'});
 }finally{
