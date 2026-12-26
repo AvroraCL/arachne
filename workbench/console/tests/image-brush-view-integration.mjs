@@ -535,6 +535,26 @@ assert 10<patch.max()<200
   assert.deepEqual((await at(copy.revision+1)).paint.imageDocuments.design.layers,painted.paint.imageDocuments.design.layers);
   await high.keyboard.press(mod+'+0');
   await surface.locator('.document-native-detail').waitFor({state:'detached'});
+  // The same surface path must survive when only pointer-up carries the tail.
+  await high.locator('[data-area-mode=material]').click();
+  await high.locator('button[data-flow="viewport.paintLayer"]:visible').first().click();
+  const added=await at(copy.revision+2);
+  const surfaceId=added.paint.layers.find(l=>!copy.paint.layers.some(previous=>previous.id===l.id)).id;
+  const target=high.locator('[data-flow="viewport.brush"]:visible').first();
+  await target.locator('canvas:visible').first().waitFor();
+  const bounds=await target.boundingBox(),mouse=await high.context().newCDPSession(high);
+  const send=(type,u)=>mouse.send('Input.dispatchMouseEvent',{type,x:bounds.x+u*bounds.width,y:bounds.y+bounds.height/2,
+    pointerType:'mouse',button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+  async function trace(withMove,revision){
+    await send('mousePressed',.47);await send('mouseMoved',.5);
+    if(withMove)await send('mouseMoved',.57);
+    await send('mouseReleased',.57);
+    const result=await at(revision);
+    return result.paint.layers.find(l=>l.id===surfaceId).strokes.at(-1).stamps;
+  }
+  const released=await trace(false,added.revision+1),moved=await trace(true,added.revision+2);
+  assert.ok(moved.length>1);
+  assert.deepEqual(released,moved);
   await high.close();
   assert.deepEqual(errors,[]);
   console.log('PASS oriented canvas, independent pressure, native brush/eraser/clone pixels, custom tips, presets, and reopen');
