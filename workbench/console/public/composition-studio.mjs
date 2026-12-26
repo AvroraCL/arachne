@@ -831,6 +831,7 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
       setVisible(on){if(on&&kind==='composite')refreshTime();},
       dispose(){
         if(drag?.line===$('timeline'))finishTrim(false);
+        if(stageDrag?.stage===$('stage'))finishStageDrag(false);
         resize.disconnect();rail?.dispose();controls?.remove();host.remove();views.delete(view);
         for(const el of tools)el.remove();
         if(kind==='composite'&&!previews().length&&!busy)engine.releaseScene();
@@ -865,7 +866,7 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
     addImage,
     get sourceFrame(){return sceneSample(p,frame)?.source;},
     invalidateScene(){
-      finishTrim(false);
+      finishTrim(false);finishStageDrag(false);
       if(p.profile!=='layers'||!p.shots.length)return;
       stop();cancel=true;engine.releaseScene();render();
     },
@@ -880,11 +881,12 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
       if(name)return addImage({name,bytes:assets[key]});
     },
     async restoreProject(next){
-      finishTrim(false);stop();
+      // A captured pointer can be released after undo replaces the selected layer.
+      finishTrim(false);finishStageDrag(false);stop();
       await restore({project:next,selection:selection(),frame:Math.min(frame,duration(next)-1),assets:{...assets}});
       selected??=layout(p).find(s=>frame<=s.end)?.shot??p.layers[0];
       render();
     },
-    dispose(){disposed=true;cancel=true;stop();engine.dispose();window.removeEventListener('keydown',onKey,true);}
+    dispose(){disposed=true;cancel=true;finishTrim(false);finishStageDrag(false);stop();engine.dispose();window.removeEventListener('keydown',onKey,true);}
   };
 }

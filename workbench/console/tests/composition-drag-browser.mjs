@@ -1,0 +1,73 @@
+import {chromium} from 'playwright-core';
+import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
+
+const browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER});
+try{
+  const page=await browser.newPage();
+  await page.route('**/*',route=>{
+    const name=new URL(route.request().url()).pathname.slice(1);
+    if(!name)return route.fulfill({contentType:'text/html',body:`
+      <script type="importmap">{"imports":{"three":"/three.module.js","three/addons/":"/addons/"}}</script>
+      <style>header{height:32px}main{position:relative;width:840px;height:360px}#sequence main{height:180px}</style>
+      <section id="composite" data-active-area><header></header><main></main></section>
+      <section id="sequence"><header></header><main></main></section>`});
+    if(name==='composition-studio.css')return route.fulfill({contentType:'text/css',
+      path:fileURLToPath(new URL('../public/composition-studio.css',import.meta.url))});
+    if(/^addons\/[\w/-]+\.js$/.test(name))return route.fulfill({contentType:'application/javascript',
+      path:fileURLToPath(new URL('../node_modules/three/examples/jsm/'+name.slice(7),import.meta.url))});
+    if(!/^[\w.-]+\.(m?js|wasm)$/.test(name))return route.abort();
+    const base=name.startsWith('three.')?'../node_modules/three/build/':'../public/';
+    return route.fulfill({path:fileURLToPath(new URL(base+name,import.meta.url)),
+      contentType:name.endsWith('.wasm')?'application/wasm':'application/javascript'});
+  });
+  await page.goto('http://localhost/');
+  await page.evaluate(async()=>{
+    const {createStudio}=await import('/composition-studio.mjs');
+    const {blankComposition}=await import('/composition-project.mjs');
+    const data=blankComposition();
+    window.project=data.project;
+    project.length=100;
+    project.layers=[{start:0,end:79,name:'字幕',text:'片段',color:'#ffffff',mask:'none',blend:'normal',keys:[]}];
+    window.commits=[];
+    window.studio=await createStudio(data,p=>commits.push(structuredClone(p)));
+    for(const kind of ['sequence','composite']){
+      const root=document.getElementById(kind);
+      window[kind+'Editor']=studio.mount({root,title:document.createElement('div'),host:root.querySelector('main'),
+        tools:root.querySelector('header'),onChange(){},state:{}},kind);
+    }
+  });
+  await page.waitForFunction(()=>document.querySelector('#composite .composition-area')?.shadowRoot.styleSheets.length>0);
+  const drag=async(selector,delta)=>{
+    const box=await page.locator(selector).first().boundingBox();
+    const x=box.x+box.width/2,y=box.y+box.height/2;
+    await page.mouse.move(x,y);await page.mouse.down();
+    await page.mouse.move(x+delta,y,{steps:4});
+  };
+  const restore=()=>page.evaluate(async()=>{
+    const prior=structuredClone(project);
+    prior.layers=[{...prior.layers[0],name:'还原的字幕',text:'原稿',keys:[]}];
+    await studio.restoreProject(prior);
+  });
+  await drag('#stage .box',65);
+  assert.equal(await page.evaluate(()=>project.layers[0].keys.length),1);
+  await restore();
+  await page.mouse.up();
+  assert.deepEqual(await page.evaluate(()=>commits),[]);
+  assert.deepEqual(await page.evaluate(()=>project.layers[0].keys),[]);
+  await drag('#timeline .trim.right',-84);
+  await restore();await page.mouse.up();
+  assert.deepEqual(await page.evaluate(()=>commits),[]);
+  assert.equal(await page.evaluate(()=>project.layers[0].end),79);
+  await drag('#stage .box',40);await page.mouse.up();
+  assert.equal(await page.evaluate(()=>commits.length),1);
+  const saved=await page.evaluate(()=>structuredClone(project.layers[0].keys));
+  await drag('#stage .box',-50);
+  await page.evaluate(()=>compositeEditor.dispose());
+  await page.mouse.up();
+  assert.deepEqual(await page.evaluate(()=>project.layers[0].keys),saved);
+  await drag('#timeline .trim.right',-84);await page.mouse.up();
+  assert.equal(await page.evaluate(()=>commits.at(-1).layers[0].end),69);
+  assert.deepEqual(await page.evaluate(()=>commits.at(-1).layers[0].keys),saved);
+  console.log('PASS project restore cancels the old preview gesture before committing to another layer');
+}finally{await browser.close();}
