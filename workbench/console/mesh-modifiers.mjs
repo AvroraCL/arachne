@@ -165,7 +165,17 @@ function angleEdges(mesh,angle){
 function wrap(op,{doc,part,primitiveCount,hidden}){
   const node=op.cutter;
   if(doc.nodes[node]?.mesh==null||hidden.has(node)||node===op.node)throw Error('缩裹目标无效');
-  const world=worldMatrix(doc,op.node),inverse=world.clone().invert(),toWorld=worldMatrix(doc,node);
+  const world=worldMatrix(doc,op.node),toWorld=worldMatrix(doc,node);
+  // The BVH uses float32 positions. Remove the common origin before
+  // conversion while keeping both meshes in the same world-space metric.
+  if(op.targetRelative){
+    const origin=new Vector3().setFromMatrixPosition(toWorld);
+    world.setPosition(new Vector3().setFromMatrixPosition(world).sub(origin));
+    toWorld.setPosition(0,0,0);
+  }
+  const inverse=world.clone().invert();
+  // Mirroring reverses triangle winding, but not the outside of the solid.
+  const offset=(op.targetRelative&&toWorld.determinant()<0?-1:1)*(op.mm??0)/1000;
   const positions=[];
   for(let i=0;i<primitiveCount(node);i++){
     for(const f of part(node,i).faces.values())for(const tri of triangles(f))for(const j of tri)
@@ -180,7 +190,7 @@ function wrap(op,{doc,part,primitiveCount,hidden}){
     const q=hit.point;
     if(op.mm){
       const v=i=>new Vector3().fromArray(positions,9*hit.faceIndex+3*i),a=v(0);
-      q.addScaledVector(v(1).sub(a).cross(v(2).sub(a)).normalize(),op.mm/1000);
+      q.addScaledVector(v(1).sub(a).cross(v(2).sub(a)).normalize(),offset);
     }
     return q.applyMatrix4(inverse);
   };

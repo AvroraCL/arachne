@@ -132,3 +132,33 @@ test('grid fill accepts a boundary split at UV seams without welding unrelated c
   assert.notDeepEqual(mesh.faces.get(0)[1].uv,mesh.faces.get(1)[0].uv);
   assert.notEqual(mesh.faces.get(0)[2].id,mesh.faces.get(1)[2].id);
 });
+
+test('shrinkwrap preserves normal offset direction under a reflected target and does not rewrite it',async()=>{
+  const {doc,bin}=unpack(cube());
+  doc.nodes.push({mesh:0,scale:[.8,.8,.8]},{children:[1],scale:[-1,1,1]});
+  doc.scenes[0].nodes.push(2);
+  const source=writer(doc,bin).finish(),target=doc.meshes[0].primitives[0];
+  for(const mm of [100,-100]){
+    const operation={type:'shrinkwrap',node:0,cutter:1,mm};
+    const first=await evaluateMesh(source,{operation});
+    const next=await edit(first.bytes,{type:'weightedNormals'});
+    const adjusted=await edit(first.bytes,{...operation,mm:-mm},0);
+    const restored=await edit(adjusted.bytes,operation,0);
+    for(const bytes of [first.bytes,next.bytes,restored.bytes]){
+      for(const face of read(bytes).faces.values())for(const {p} of face)
+        assert.ok(Math.abs(p.length()-Math.hypot(.8,.8,.8+mm/1000))<1e-6,String(p.length()));
+      const after=unpack(bytes).doc;
+      assert.deepEqual(after.meshes[after.nodes[1].mesh].primitives[0],target);
+    }
+  }
+});
+
+test('shrinkwrap retains millimeter details far from the scene origin',async()=>{
+  const {doc,bin}=unpack(cube());
+  doc.nodes[0].scale=[.01,.01,.01];
+  doc.nodes.push({mesh:0,scale:[.008,.008,.008]},{children:[0,1],translation:[1e6,1e6,-1e6]});
+  doc.scenes[0].nodes=[2];
+  const result=await edit(writer(doc,bin).finish(),{type:'shrinkwrap',cutter:1,mm:0});
+  for(const face of read(result.bytes).faces.values())for(const {p} of face)
+    assert.ok(Math.abs(p.length()-Math.sqrt(3)*.8)<1e-6);
+});
