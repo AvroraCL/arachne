@@ -263,9 +263,17 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       if(scene.mode==='object'){
         const nodes=[...new Set([...vertices].map(i=>mesh.nodes[i]))];
         scene.selectMany(nodes,nodes.at(-1)??null);
+        // The modeler can reject hidden or locked objects. Keep the selected
+        // islands on accepted objects, not every island owned by those objects.
+        const accepted=new Set(project.scene?.selectedIds);
+        if(nodes.some(id=>!accepted.has(id))){
+          setSelection([...selected].filter(i=>accepted.has(mesh.nodes[mesh.groups[mode][i][0]])),false);
+          message='已排除隐藏或不可选的物体';refresh();
+        }
       }else if(scene.mode==='edit'&&scene.selectComponents&&scene.topologyState==='ready'){
         const selection=modelSelectionFromUV(mesh,mode,selected,scene.activeId);
         if(!scene.selectComponents(selection)){
+          setSelection([],false);
           message='目标物体已隐藏或不可选';refresh();
         }else if(selection.multiple){
           // Modeling edits have one active owner. Keep the two highlights in
