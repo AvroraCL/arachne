@@ -20,7 +20,8 @@ function worldToLightRelative(worldPos,center,radius,rotationDeg=0){
   const [minP,maxP]=renderLightRanges.position;
   const clamp=v=>Number(Math.max(minP,Math.min(maxP,v)).toFixed(4));
   const out=[clamp(rx),clamp(ry),clamp(dz)];
-  if(Math.hypot(...out)<.05)out[2]=.1;
+  // Only a degenerate direction is invalid (render_lighting::check_lights).
+  if(Math.hypot(...out)<.01)out[2]=.1;
   return out;
 }
 
