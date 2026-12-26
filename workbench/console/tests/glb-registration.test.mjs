@@ -340,3 +340,38 @@ test('native GLB registration preserves embedded data, selects drawable UVs and 
     assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[512,512]);
   }
 });
+
+test('OBJ retains the first MTL and texture when the next library has a directory',{
+  skip:fs.existsSync(tools)?false:'build the Rust workbench tools for OBJ import'
+},t=>{
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-mtllib-'));
+  t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
+  const write=(name,data)=>{const file=path.join(temp,name);fs.writeFileSync(file,data);return file;};
+  const attachments=[
+    {name:'Base.MTL',path:write('first','newmtl Body\nKd 1 0 0\nmap_Kd "Images/车 身.png"\n')},
+    {name:'顶层.mtl',path:write('second','newmtl Roof\nKd 0 1 0\n')},
+    {name:'车 身.png',path:write('paint',Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP8zwACTGCSAQANHQEDgslx/wAAAABJRU5ErkJggg==','base64'))}
+  ];
+  function convert(names,index){
+    const obj=write('source.obj',['mtllib '+names,'v 0 0 0','v 1 0 0','v 1 1 0','v 0 1 0',
+      'vt 0 0','vt 1 0','vt 1 1','vt 0 1','usemtl Body','f 1/1 2/2 3/3','usemtl Roof','f 1/1 3/3 4/4'].join('\n'));
+    const out=path.join(temp,index+'.glb');
+    const config=write('config.json',JSON.stringify({obj,out,attachments,upAxis:'y',preserveTextures:true}));
+    const result=spawnSync(tools,['obj-import',config],{encoding:'utf8'});
+    assert.ifError(result.error);
+    if(result.status!==0)throw Error(result.stderr);
+    const bytes=fs.readFileSync(out);
+    return JSON.parse(bytes.toString('utf8',20,20+bytes.readUInt32LE(12)));
+  }
+  for(const [i,names] of ['base.mtl dir/顶层.mtl','"base.mtl" "my dir\\顶层.mtl"', "O'Neil/base.mtl 顶层.mtl"].entries()){
+    const scene=convert(names,i);
+    const [body,roof]=scene.materials.map(m=>m.pbrMetallicRoughness);
+    assert.deepEqual(body.baseColorFactor,[1,0,0,1]);
+    assert.equal(body.baseColorTexture.index,0);
+    assert.equal(scene.images.length,1);
+    assert.deepEqual(roof.baseColorFactor,[0,1,0,1]);
+  }
+  assert.equal(convert('my dir/base.mtl',3).images.length,1);
+  assert.throws(()=>convert('missing.mtl dir/顶层.mtl',4),/缺少 MTL「missing\.mtl」/);
+  assert.equal(convert('dir/"base.mtl"',5).images.length,1);
+});

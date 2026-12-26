@@ -36,12 +36,13 @@ fn library_names(text: &str) -> Result<Vec<String>> {
     let mut quote = None;
     let mut active = false;
     // Backslashes in an OBJ library reference are Windows path separators.
-    // Recognize quotes only when the entire reference wasn't an uploaded name.
+    // A separator can precede a quoted basename. An apostrophe within a
+    // path component, as in O'Neil, belongs to the name.
     for char in text.chars() {
         if let Some(delimiter) = quote {
             if char == delimiter { quote = None; }
             else { pending.push(if char == '\\' { '/' } else { char }); }
-        } else if matches!(char, '"' | '\'') {
+        } else if char == '"' || (char == '\'' && (!active || pending.ends_with('/'))) {
             quote = Some(char);
             active = true;
         } else if matches!(char, ' ' | '\t' | '\r' | '\n') {
@@ -63,8 +64,17 @@ pub(crate) fn read_materials(
     let mut loaded = HashSet::new();
     let mut materials = HashMap::new();
     for entry in libraries.iter().filter(|entry| loaded.insert(entry.as_str())) {
-        let names = if files.contains_key(&name_key(entry)) { vec![entry.clone()] }
-            else { library_names(entry)? };
+        // A basename lookup on "a.mtl dir/b.mtl" matches b.mtl and silently
+        // skips the first library. Keep unquoted spaces in a single uploaded
+        // filename unless a preceding token already names a complete library.
+        let direct = files.contains_key(&name_key(entry));
+        let names = if direct && !entry.contains(['/', '\\']) {
+            vec![entry.clone()]
+        } else {
+            let names = library_names(entry)?;
+            let multiple = names.iter().rev().skip(1).any(|name| name_key(name).ends_with(".mtl"));
+            if direct && !multiple { vec![entry.clone()] } else { names }
+        };
         for name in names {
             let Some(path) = files.get(&name_key(&name)) else {
                 if preserve {
