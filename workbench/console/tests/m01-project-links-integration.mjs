@@ -1,5 +1,7 @@
 import {createTestRun} from './test-run-directory.mjs';
 import fs from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+import {arachneCliPath} from '../paint-tools.mjs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import {unpack,writer} from '../mesh-glb.mjs';
@@ -50,6 +52,24 @@ const link=async request=>{
   text:{...style,content:'M01072'}});
  assert.equal(changed.document.paint.textureSets.Alloy.layers.find(l=>l.id===layerId).text.content,'M01072');
  assert.equal(read(origin.id).paint.textureSets.Signal.layers.find(l=>l.id===layerId).text.content,style.content);
+
+ // Reopen a portable project containing font metadata but no font binaries.
+ // Only an exact local file may be reacquired. A damaged copy must be ignored.
+ const archive=path.join(tmp.path,'font.arcd');
+ execFileSync(arachneCliPath(),['project','save','--project',origin.id,'--data-dir',tmp.path,'--json','--output',archive]);
+ const reopen=async()=>restorePaint(archive,await fs.mkdtemp(path.join(tmp.path,'open-')));
+ const linkedPath=await paintFontFile(linked,font.id);
+ await fs.appendFile(fontPath,'changed');
+ await fs.appendFile(linkedPath,'changed');
+ const raster=await reopen();
+ await assert.rejects(paintFontFile(raster,font.id),/缺少字体/);
+ assert.deepEqual(await fs.readFile(png(raster)),await fs.readFile(png(document)));
+ await fs.writeFile(linkedPath,bytes);
+ const restored=await reopen();
+ assert.deepEqual(await fs.readFile(await paintFontFile(restored,font.id)),bytes);
+ const fork=await savePaintCopy(restored,{revision:restored.revision,name:'保留工程字体'});
+ assert.deepEqual(await fs.readFile(await paintFontFile(fork,font.id)),bytes);
+ assert.equal((await fs.stat(fontPath)).size,bytes.length+7);
 }
 await link({action:'link',kind:'collection',key:'head'});
 const mesh=async()=>unpack(await fs.readFile(target.source.reviewSource)).doc;
