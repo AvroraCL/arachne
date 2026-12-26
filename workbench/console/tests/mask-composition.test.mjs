@@ -67,6 +67,38 @@ assert group['hidden']['action']=='inspectGroup'
 assert all(row['action']=='skip' for key,row in group.items() if key!='hidden')
 assert by_id(plan(layers,inspect='empty'))['empty']['action']=='inspect'
 assert plan([])==[]
+
+# Soloing a child that reads the backdrop must never include younger
+# siblings or apply the outer folder's coverage to the selected child.
+compare=dict(kind='compare',enabled=True,opacity=1)
+layers=[
+    layer('outer','group',opacity=.25),
+    layer('blue','fill','outer'),
+    layer('red','fill','outer',maskEffects=[compare]),
+    layer('green','fill','outer'),
+    layer('inner','group','outer',maskEffects=[compare]),
+    layer('child','fill','inner'),
+    layer('later','fill','outer'),
+]
+def soloed(target,expected):
+    rows=by_id(plan(layers,isolated=target))
+    assert [key for key,row in rows.items() if row['action']!='skip']==expected
+    assert rows[target]['scope']==-1
+    return rows
+
+soloed('red',['outer','blue','red'])
+assert soloed('inner',['outer','blue','red','green','inner','child'])['child']['scope']==4
+layers[2]['maskEnabled']=False
+soloed('red',['red'])
+assert by_id(plan(layers,inspect='red'))['blue']['action']=='draw'
+layers[2].update(maskEnabled=True,maskEffects=[dict(compare,opacity=0)])
+soloed('red',['red'])
+layers[2]['channelBlend']={'roughness':'passthrough','alpha':'passthrough'}
+soloed('red',['red'])
+layers[2]['channelOpacity']['roughness']=.5
+soloed('red',['outer','blue','red'])
+layers[2].update(channelBlend={},blend='passthrough')
+soloed('red',['outer','blue','red'])
 `],{cwd:new URL('..',import.meta.url)});
 });
 

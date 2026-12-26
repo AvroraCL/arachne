@@ -48,6 +48,27 @@ struct Layer {
     channel_blend: HashMap<String,String>,
 }
 
+impl Layer {
+    fn channel_amount(&self, name: &str) -> f64 {
+        if self.channels.get(name) == Some(&true) {
+            self.channel_opacity.get(name).copied().unwrap_or(1.0)
+        } else {
+            0.0
+        }
+    }
+
+    fn passes_through(&self) -> bool {
+        CHANNELS.iter().any(|channel| {
+            let mode = if channel.name == "color" {
+                self.blend.as_deref()
+            } else {
+                self.channel_blend.get(channel.name).map(String::as_str)
+            };
+            mode == Some("passthrough") && self.channel_amount(channel.name) > 0.0
+        })
+    }
+}
+
 #[derive(Deserialize)]
 struct Effect {
     kind: String,
@@ -122,19 +143,25 @@ fn plan(stack: Stack, output: &mut [PlannedLayer]) -> Result<(), &'static str> {
     // Pass-through and compare both depend on the visible composite below.
     // Keep it alive for solo views and layer thumbnails as well as mask inspection.
     let backdrop = target.filter(|&i| {
-        let l=&layers[i];
-        l.mask_effects.iter().any(|e|e.kind=="compare" && e.enabled)
-            || isolated.is_some() && (l.blend.as_deref()==Some("passthrough")
-                || l.channel_blend.values().any(|v|v=="passthrough"))
+        let layer = &layers[i];
+        let compare = (layer.mask_enabled || inspect == Some(i))
+            && layer.mask_effects.iter().any(|effect| {
+                effect.kind == "compare" && effect.enabled && effect.opacity > 0.0
+            });
+        compare || isolated.is_some() && layer.passes_through()
     });
-    let mut wanted: Vec<_> = (0..layers.len())
-        .map(|i| target.is_none_or(|target| target == i) || backdrop.is_some_and(|end| i<end))
-        .collect();
-    if isolated.is_some() {
-        for (i, parent) in parents.iter().enumerate() {
-            wanted[i] |= parent.is_some_and(|parent| wanted[parent]);
+    // Expand the solo subtree before adding backdrop layers. A folder that
+    // contributes below the target must not pull in siblings above it.
+    let mut solo = vec![false; layers.len()];
+    if let Some(root) = isolated {
+        solo[root] = true;
+        for i in root + 1..layers.len() {
+            solo[i] = parents[i].is_some_and(|parent| solo[parent]);
         }
     }
+    let mut wanted: Vec<_> = (0..layers.len())
+        .map(|i| target.is_none_or(|target| target == i) || solo[i] || backdrop.is_some_and(|end| i < end))
+        .collect();
 
     // Effect references point down the stack. Reverse iteration expands transitive
     // dependencies before their source rows are considered for rendering.
@@ -175,9 +202,10 @@ fn plan(stack: Stack, output: &mut [PlannedLayer]) -> Result<(), &'static str> {
         let parent_visible = parent
             .and_then(|index| folder_visible[index])
             .unwrap_or(isolated.is_none() || below);
-        let visible = isolated == Some(i) || parent_visible && layer.visible;
+        let visible = isolated == Some(i)
+            || (isolated.is_none() || below || solo[i]) && parent_visible && layer.visible;
         row.scope_from = parent
-            .filter(|&id| parent_visible && id < i)
+            .filter(|&id| isolated != Some(i) && parent_visible && id < i)
             .map_or(-1, |id| id as isize);
         let inspection = inspect == Some(i);
         if layer.kind == "group" {
@@ -207,10 +235,7 @@ fn plan(stack: Stack, output: &mut [PlannedLayer]) -> Result<(), &'static str> {
             DRAW
         };
         for (value, channel) in row.channels.iter_mut().zip(CHANNELS.iter()) {
-            let name = channel.name;
-            if layer.channels.get(name) == Some(&true) {
-                *value = layer.channel_opacity.get(name).copied().unwrap_or(1.0);
-            }
+            *value = layer.channel_amount(channel.name);
         }
         if !inspection && !row.channels.iter().any(|&value| value > 0.0) {
             row.action = SKIP;
