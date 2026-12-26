@@ -86,6 +86,32 @@ export function renderPick(job,{pick,color,layerId,passes},target){
   return pick;
 }
 
+// Each matte holds a PNG writer and one 16-bit grayscale/alpha row.
+// Linked boards may outlive several edits, so refresh in bounded groups.
+export const renderPickLimit=64;
+
+export function renderTints(job,request,target,layerLimit){
+  const {pick,picks,color,colors,passes,layerId}=request;
+  if(pick===undefined&&picks===undefined&&color===undefined&&colors===undefined)return [];
+  if((picks!==undefined||colors!==undefined)&&
+      (pick!==undefined||!Array.isArray(picks)||!picks.length||picks.length>renderPickLimit)){
+    throw Error('每批请选择 1 到 '+renderPickLimit+' 个物体或材质');
+  }
+  const list=picks??[pick];
+  if(colors!==undefined&&(color!==undefined||!Array.isArray(colors)||colors.length!==list.length))
+    throw Error('请指定共用颜色，或为每个目标各指定一个颜色');
+  if((target?.layers?.length??1)+list.length>layerLimit)throw Error('目标画板图层数量已达上限');
+  const seen=new Set();
+  return list.map((item,i)=>{
+    const shade=colors===undefined?(color===undefined?'#ff7a26':color):colors[i];
+    const targetPick=renderPick(job,{pick:item,color:shade,passes,layerId},target);
+    const key=JSON.stringify([targetPick.kind,targetPick.id??targetPick.name]);
+    if(seen.has(key))throw Error('同一个目标重复选择');
+    seen.add(key);
+    return {pick:targetPick,color:shade};
+  });
+}
+
 export function pickLabel(selection){
   return (selection.kind==='object'?'物体 ':'材质 ')+Array.from(selection.name||'#'+selection.id).slice(0,45).join('');
 }
