@@ -105,6 +105,28 @@ test('workspace handoff shares decoded images but isolates transforms, edits and
   assert.equal(loads,4);
 });
 
+test('simultaneous split views decode one static source and isolate mutable geometry',async()=>{
+  const cache=workspaceViewportCache(),manifest={projectId:'p',modelUrl:'scene.glb',modelSha256:'a'.repeat(64)};
+  let calls=0;
+  const loader={async loadAsync(){
+    if(++calls===1)throw Error('decode failure');
+    const scene=new THREE.Group();
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial()));
+    return {scene,parser:{json:{},associations:new Map()}};
+  }};
+  const load=()=>cache.load(loader,manifest);
+  const failures=await Promise.allSettled([load(),load()]);
+  assert.ok(failures.every(item=>item.reason?.message==='decode failure'));
+  assert.equal(calls,1);
+  const [first,second]=await Promise.all([load(),load()]);
+  assert.equal(calls,2);
+  const a=first.scene.children[0],b=second.scene.children[0];
+  a.geometry.attributes.position.setX(0,9);
+  a.material.color.set(0);
+  assert.equal(b.geometry.attributes.position.getX(0),.5);
+  assert.equal(b.material.color.getHex(),0xffffff);
+});
+
 test('animated, externally referenced and unverified scenes are always loaded afresh',async()=>{
   const cache=workspaceViewportCache(),manifest={projectId:'p',modelUrl:'scene.glb',modelSha256:'f'.repeat(64)};
   const owner=new AbortController();

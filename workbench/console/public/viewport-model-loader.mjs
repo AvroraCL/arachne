@@ -66,11 +66,24 @@ export function workspaceViewportCache(){
       return loader.loadAsync(modelUrl);
     }
     const key=JSON.stringify([projectId,modelUrl,modelSha256]);
-    if(entry?.key===key&&entry.template)return copyScene(entry.template);
+    if(entry?.key===key){
+      const existing=entry;
+      // The owner snapshots the pristine scene before exposing it to any
+      // editor. Animated and oversized scenes still need separate loaders.
+      if(existing.pending)await existing.pending;
+      return existing.template?copyScene(existing.template):loader.loadAsync(modelUrl);
+    }
     const record=entry={key};
-    const decoded=await loader.loadAsync(modelUrl);
-    if(entry===record&&reusableScene(decoded))record.template=copyScene(decoded);
-    return decoded;
+    try{
+      record.pending=loader.loadAsync(modelUrl);
+      const decoded=await record.pending;
+      if(entry===record&&reusableScene(decoded))record.template=copyScene(decoded);
+      return decoded;
+    }finally{
+      // Do not pin the original parser or a failed promise in the cache.
+      delete record.pending;
+      if(entry===record&&!record.template)entry=null;
+    }
   }
   function reduced(frame,size,compute){
     // Frame identity changes on edits, even if the backing pixel buffer is reused.
