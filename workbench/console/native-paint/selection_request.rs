@@ -1266,7 +1266,9 @@ pub(crate) fn render_selection_preview(request: PreviewRequest, mut output: impl
     let coverage = matches!(request.view, PreviewView::Coverage);
     // Coverage uses the authored 4K grid. The mask preview uses the reduced grid.
     let size = if coverage { DOCUMENT_SIZE } else { LIMIT };
-    if !(1..=DOCUMENT_SIZE).contains(&request.width) || !(1..=DOCUMENT_SIZE).contains(&request.height) {
+    // The frame is on the 4K editing grid, but the document can be 8K.
+    // PreviewFrame still bounds the returned PNG to LIMIT on both axes.
+    if !(1..=8192).contains(&request.width) || !(1..=8192).contains(&request.height) {
         return Err(INVALID.into());
     }
     let preview = bicubic_resize::PreviewFrame::new(size, [request.width, request.height], request.frame, LIMIT)
@@ -1323,6 +1325,29 @@ pub(crate) fn render_selection_preview(request: PreviewRequest, mut output: impl
 mod refinement_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn mask_and_coverage_previews_fit_large_documents_to_the_preview_limit() {
+        for (view, width, height, stride) in [
+            ("coverage", 8192, 4096, 4),
+            ("mask", 4096, 8192, 1),
+        ] {
+            let request = json!({
+                "view":view,"width":width,"height":height,"frame":[0,0,4096,4096],
+                "assets":{},"selection":{"rect":[0.25,0.25,0.75,0.75]}
+            });
+            let mut bytes = Vec::new();
+            write_selection_preview(request.to_string().as_bytes(), &mut bytes).unwrap();
+            let mut reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().unwrap();
+            let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+            let info = reader.next_frame(&mut pixels).unwrap();
+            assert_eq!([info.width, info.height], [width / 8, height / 8]);
+            let center = (info.height / 2 * info.width + info.width / 2) as usize;
+            assert_eq!(pixels[stride - 1], 0);
+            let selected = if view == "mask" { 255 } else { edge::coverage_tint(255)[3] };
+            assert_eq!(pixels[center * stride + stride - 1], selected);
+        }
+    }
 
     fn refine(operation: &str, dimensions: Value) -> SelectionRaster {
         let config = json!({
