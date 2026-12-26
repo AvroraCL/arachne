@@ -184,6 +184,35 @@ test('stern samples stay in world space across turns, seeks and cuts',async()=>{
   assert.equal(root.position.length(),0);
 });
 
+test('soloing a camera suppresses the moving hull wake until the object is soloed too',async()=>{
+  const {Group,Box3,Vector3}=await import('three');
+  const {wakeHistory}=await import('../public/wake-history.mjs');
+  const {sampleAnimation}=await import('../public/paint-delivery-options.mjs');
+  const root=new Group(),ship=new Group();
+  root.add(ship);ship.userData.modelingObject=0;
+  const bounds=new Box3(new Vector3(-2,-2,-5),new Vector3(2,2,5));
+  const wake={anchor:0,x:0,z:0,length:10,beam:4,heading:0};
+  const hull={kind:'object',target:'*',keys:[1,91].map(frame=>({
+    frame,values:[0,(1-frame)/10,0,0,0,0,1,1,1],interpolation:'linear'
+  }))};
+  const camera={kind:'camera',target:'view',keys:[{
+    frame:1,values:[1,2,3,0,0,0,0,1,0,35,2,0],interpolation:'linear'
+  }]};
+  const clip={start:1,end:91,fps:30,tracks:[hull,camera]};
+  const trail=()=>wakeHistory({wake},root,bounds,clip,91);
+  const moving=trail();
+  assert.ok(moving.length>1);
+  camera.solo=true;
+  assert.deepEqual(sampleAnimation(clip,91).map(t=>t.kind),['camera']);
+  assert.deepEqual(trail(),[]);
+  hull.solo=true;
+  assert.deepEqual(trail(),moving);
+  hull.muted=true;
+  assert.deepEqual(trail(),[]);
+  clip.tracks=[camera];
+  assert.equal(trail(),null);
+});
+
 test('waterline follows a tapered bow at the actual water level and ignores empty cuts',async()=>{
   const {BufferGeometry,Float32BufferAttribute,Mesh}=await import('three');
   const {hullWaterline}=await import('../public/hull-waterline.mjs');

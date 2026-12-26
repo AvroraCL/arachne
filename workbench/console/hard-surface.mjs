@@ -513,10 +513,11 @@ export async function measureViewportSteps(bytes,measure){
 async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace){
   const binary=request.previewEncoding==='binary32';
   const current=unpack(bytes),previous=request[stackState]??recipe(current,request.useCurrentMesh===true&&request.index==null);
-  if(request.operation?.type==='uvRelax')request={...request,operation:relaxUV(current,request.operation)};
+  const relax=request.operation?.type==='uvRelax';
   const set=request.operation?.set??0,copy=request.operation?.type==='uvCopy';
-  const atlas=request.operation?.type==='uvAtlas',uvEdit=copy||atlas||request.operation?.type==='uvEdit';
+  const atlas=request.operation?.type==='uvAtlas',uvEdit=copy||atlas||relax||request.operation?.type==='uvEdit';
   const target=uvEdit&&bakedBytes?unpack(bakedBytes):current;
+  if(relax)request={...request,operation:relaxUV(current,request.operation,target)};
   if(atlas&&request.preview)return planUVAtlas(target,request.operation,true);
   if(uvEdit&&(request.index!=null||request.beforeModifiers||request.preview))throw Error('UV 调整只能用于当前网格');
   const edits=copy?copyUVSet(target,request.operation,!!previous):atlas?planUVAtlas(target,request.operation):uvEdit?planUVEdit(current,request.operation):null;
@@ -586,7 +587,9 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
     }
   }
   appendBakedFrame(current,bakedBytes,request,frames,previous?.steps.length??0);
-  if(edits)frames.push({at:steps.length,changes:edits.map(({node,primitive,offsets})=>({
+  // Stationary UV slots participate in paint transfer but must not trigger
+  // a topology rewrite or create a modifier dependency on unrelated objects.
+  if(edits)frames.push({at:steps.length,changes:edits.filter(e=>!e.unchanged).map(({node,primitive,offsets})=>({
     node,primitive,uv:offsets??[],...set&&{set},...copy&&{from:request.operation.from??0}
   }))});
   // Without authored groups, the viewport identifies vertices by accessor row.
@@ -693,7 +696,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       if(edit.uv){
         const mesh=part(edit.node,edit.primitive);
         remapEdit(edit,mesh);
-        applyUVFrame(mesh,edit.uv,edit.set,edit.from);
+        applyUVFrame(mesh,edit.uv,edit.set,edit.from,doc.materials?.[mesh.material]);
       }else if(edit.matrix){
         const obj=doc.nodes[edit.node];
         if(!obj||edit.matrix.length!==16||!edit.matrix.every(Number.isFinite))throw Error('物体变换记录无效');
@@ -727,6 +730,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       }
     }
   }
+  const materialFragments=new Map();
   let selectedFaces,selectedVertices,selection,mergedCount,bevelMm,copies,materialCopies,temporaryUV,bindingFrames;
   let sharedFaces,isolatedUV;
   const hasProvisionalCharts=()=>{
@@ -800,6 +804,20 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
     }
     if(assemblyTypes.has(op.type)){
       const result=assembleMesh(op,{file,doc,changed,hidden,part,primitiveCount,indexSelection,transform,reserveAtlas});
+      if(step<steps.length-1&&op.type==='duplicateObjects'){
+        for(const {from,node} of result.copies){
+          if(materialFragments.has(from))materialFragments.set(node,new Map(materialFragments.get(from)));
+        }
+      }
+      if((uvEdit||step<steps.length-1)&&op.type==='assignMaterial'){
+        // Keep original slot identity for rig remaps without persisting a
+        // second copy of the material plan in the model or the recipe.
+        for(const {primitive,slot} of result.bindingFrames.fragments){
+          if(!materialFragments.has(op.node))materialFragments.set(op.node,new Map());
+          const aliases=materialFragments.get(op.node);
+          aliases.set(slot,aliases.get(primitive)??primitive);
+        }
+      }
       if(step===steps.length-1){
         selection=result.selection;bindingFrames=result.bindingFrames;
         if(!uvEdit&&request.index==null){copies=result.copies;materialCopies=result.materialCopies;}
@@ -1163,6 +1181,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       delete source.extras.arachneSeams;
     }
     for(const name of Object.keys(source.attributes??{})){
+      if(name==='TANGENT'&&mesh.staleTangent)continue;
       if(result.attributes[name]==null)throw Error('操作无法保留附加顶点属性：'+name);
     }
     Object.assign(source,result,{extras:{...source.extras,...result.extras}});
@@ -1172,7 +1191,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
   if(request[stackState]?.bake)return {bytes:out.finish(),faceCount,steps:[],selection};
   doc.asset.extras={...doc.asset.extras,[key]:{version:2,base:out.append(baseMetadata),binLength:baseBinLength,steps,frames}};
   const bytesOut=out.finish((doc,parts)=>{doc.asset.extras[key].digest=sceneDigest(doc,parts);});
-  return {bytes:bytesOut,faceCount,mergedCount,steps,selection,visibleParts,transfer,copies,materialCopies,isolatedUV,temporaryUV,bindingFrames};
+  return {bytes:bytesOut,faceCount,mergedCount,steps,selection,visibleParts,transfer,copies,materialCopies,isolatedUV,temporaryUV,bindingFrames,materialFragments};
 }
 
 function solidify(inputs,op){

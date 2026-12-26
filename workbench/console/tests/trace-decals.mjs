@@ -60,6 +60,7 @@ export async function verifyTraceDecals(browser,origin){
     assert.equal(textures,0,'tracer should release GPU tables before the next material preview');
     for(const [x,u,red,green] of samples)
       assert.ok(green>.95&&red<.05,`backing under ${u===8?'blend':'mask'} at ${x} m has RG ${red},${green}`);
+    await verifyTraceGeometry(page);
     await verifyTraceCancellation(page);
   }finally{await page.close();}
 }
@@ -91,4 +92,117 @@ async function verifyTraceCancellation(page){
   });
   assert.deepEqual(errors,[]);
   assert.deepEqual(result,{calls:1,pending:true,finished:true});
+}
+
+// Compare the actual traced pixel with the object ID in the EXR geometry payload.
+async function verifyTraceGeometry(page){
+  const results=await page.evaluate(async()=>{
+    const T=await import('three');
+    const {createPathTracingEngine}=await import('/path-tracing-engine.mjs');
+    const {useRenderTextureAtlas}=await import('/render-texture-atlas.mjs');
+    const {downloadGeometryPasses}=await import('/render-geometry-passes.mjs');
+    const renderer=new T.WebGLRenderer(),h=16;
+    const meshes=[],textures=[];
+    function texture(offset=0,channel=0){
+      const t=new T.DataTexture(Uint8Array.from([0,0,0,0,255,255,255,255]),2,1);
+      t.offset.x=offset;t.channel=channel;t.needsUpdate=true;
+      textures.push(t);
+      return t;
+    }
+    const {fillLivePaintTextures}=await import('/viewport-materials.mjs');
+    function detail(height,alpha){
+      const pixels=new Uint8Array(15);
+      pixels[9]=height;pixels[13]=alpha;
+      const map=()=>new T.DataTexture(new Uint8Array(4),1,1);
+      const maps={color:map(),scalar:map(),detail:map()};
+      fillLivePaintTextures(pixels,1,maps);
+      maps.detail.needsUpdate=true;
+      textures.push(...Object.values(maps));
+      return maps.detail;
+    }
+    const cases=[
+      ['cutout',{map:texture(),alphaTest:.5}],
+      ['shifted colour alpha',{map:texture(.5),alphaTest:.5}],
+      ['shifted opacity mask',{alphaMap:texture(.5),alphaTest:.5}],
+      ['opaque',{map:texture()}],
+      ['opaque opacity',{opacity:.1}],
+      ['mask',{alphaMap:texture(),alphaTest:.5}],
+      ['uv1',{map:texture(0,1),alphaTest:.5}],
+      ['vertex',{vertexColors:true,alphaTest:.5}],
+      ['painted clear',{alphaMap:detail(255,0),alphaTest:.5}],
+      ['painted solid',{alphaMap:detail(0,255),alphaTest:.5}],
+      ['painted blend clear',{alphaMap:detail(255,0),transparent:true}],
+      ['painted blend solid',{alphaMap:detail(0,255),transparent:true}],
+      ['independent transforms',{map:texture(.5),alphaMap:texture(),alphaTest:.5}],
+      ['transparent',{map:texture(),transparent:true}],
+      ['opaque vertex',{vertexColors:true}],
+      ['hidden back',{side:T.FrontSide},true],
+      ['hidden front',{side:T.BackSide}],
+      ['visible back',{side:T.BackSide},true],
+      ['double-sided',{side:T.DoubleSide},true]
+    ];
+    const n=cases.length,w=n*16;
+    renderer.setSize(w,h);
+    const {engine}=await createPathTracingEngine(renderer);
+    engine.renderToCanvas=false;engine.tiles.set(1,1);
+    const atlas=useRenderTextureAtlas(engine,renderer,{fileFormat:'OPEN_EXR'});
+    const scene=new T.Scene(),camera=new T.OrthographicCamera(-n,n,1,-1,.1,20);
+    camera.position.z=3;
+    try{
+      cases.forEach(([,props,reverse],i)=>{
+        for(const front of [false,true]){
+          const plane=new T.PlaneGeometry(2,2);
+          for(const [key,u] of [['uv',.25],['uv1',.75]]){
+            const uv=plane.attributes.uv.clone();
+            for(let j=0;j<uv.count;j++)uv.setXY(j,u,.5);
+            plane.setAttribute(key,uv);
+          }
+          plane.setAttribute('color',new T.Float32BufferAttribute(Array.from({length:4},()=>[1,1,1,0]).flat(),4));
+          const mesh=new T.Mesh(plane,new T.MeshStandardMaterial({color:0,roughness:1,
+            emissive:front?0x00ff00:0xff0000,...(front?props:{})}));
+          if(front&&reverse)mesh.rotation.y=Math.PI;
+          mesh.position.set(i*2+1-n,0,front ? .2 : 0);
+          mesh.userData.passObject={index:front?0:1,name:front?'front':'back'};
+          meshes.push(mesh);scene.add(mesh);
+        }
+      });
+      scene.updateMatrixWorld();camera.updateMatrixWorld();
+      const raster=new T.WebGLRenderTarget(w,h),reference=new Uint8Array(w*h*4);
+      try{
+        renderer.setRenderTarget(raster);
+        renderer.render(scene,camera);
+        renderer.readRenderTargetPixels(raster,0,0,w,h,reference);
+      }finally{renderer.setRenderTarget(null);raster.dispose();}
+      engine.setScene(scene,camera);
+      const start=performance.now();
+      do{
+        engine.renderSample();
+        if(performance.now()-start>30000)throw Error('等待透明材质渲染超时');
+        if(engine.isCompiling)await new Promise(r=>setTimeout(r,10));
+      }while(engine.samples<1);
+      const state={};
+      await downloadGeometryPasses(renderer,engine,scene,camera,null,10,{state,size:h,height:h,last:false});
+      const pixels=new Float32Array(await new Blob(state.geometry).arrayBuffer());
+      return cases.map(([name],i)=>{
+        const x=i*16+8,y=8,pixel=new Float32Array(4);
+        renderer.readRenderTargetPixels(engine.target,x,y,1,1,pixel);
+        const id=pixels[((2*(h-1-y)+1)*w+x)*4];
+        const at=(y*w+x)*4;
+        return [name,pixel[0],pixel[1],id,reference[at],reference[at+1]];
+      });
+    }finally{
+      for(const mesh of meshes){mesh.geometry.dispose();mesh.material.dispose();}
+      atlas.dispose();
+      for(const t of textures)t.dispose();
+      engine.dispose();renderer.dispose();
+    }
+  });
+  for(const [name,red,green,id,r,g] of results){
+    if(name.startsWith('painted')){
+      assert.equal(g>r,name.endsWith('solid'),name+' raster');
+      assert.equal(green>red,g>r,name+' should match live paint');
+    }
+    assert.ok(Math.max(red,green)>.95&&Math.min(red,green)<.05,name);
+    assert.equal(id,green>red?1:2,name);
+  }
 }

@@ -159,7 +159,7 @@ export function createSession(project,getView,error,previewPending){
     if(editRest)next=next.filter(t=>t.kind==='camera'||t.kind==='light');
     view.animationFrame(next,playing,clip,frame);
     view.animationTools?.(exporting||playing||!current.target?null:{
-      editRest,saveBones:bones=>write({...clip,bones}),current,pose:next,tool:posePreview||track()?.locked||track()?.route&&tool==='translate'?'':tool,trail,clip:resolved,values:values(),
+      frame,editRest,saveBones:bones=>write({...clip,bones}),current,pose:next,tool:posePreview||track()?.locked||track()?.route&&tool==='translate'?'':tool,trail,clip:resolved,values:values(),
       joints,pickBone:(id,extend)=>{
         if(extend&&joints.has(id)&&joints.size>1){
           joints.delete(id);select('bone',joints.has(current.target)?current.target:[...joints].at(-1),true);

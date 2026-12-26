@@ -994,12 +994,15 @@ fn apply_glass_surfaces(
         ext.shift_remove("KHR_materials_unlit");
         let transmission = if glass.principled { glass.transmission } else { 1. };
         set(&mut ext, "KHR_materials_transmission", json!({"transmissionFactor":transmission}))?;
+        // Both physical variants replace the imported coat and sheen. Only
+        // the Principled surface can add either of them back.
+        ext.shift_remove("KHR_materials_clearcoat");
+        ext.shift_remove("KHR_materials_sheen");
         if glass.principled {
             for (key, enabled, value) in [
                 ("KHR_materials_clearcoat",glass.coat>0.,json!({"clearcoatFactor":glass.coat,"clearcoatRoughnessFactor":glass.coat_roughness})),
                 ("KHR_materials_sheen",glass.sheen>0.,json!({"sheenColorFactor":[glass.sheen,glass.sheen,glass.sheen],"sheenRoughnessFactor":glass.sheen_roughness}))
             ] {
-                ext.shift_remove(key);
                 if enabled {
                     set(&mut ext,key,value)?;
                     if !used.iter().any(|s|s==key) {used.push(key.to_owned());}
@@ -1081,6 +1084,32 @@ fn apply_paint_layers(
 #[cfg(test)]
 mod delivery_tests {
     use super::*;
+
+    #[test]
+    fn glass_replaces_imported_coat_and_sheen_only_on_edited_slots() {
+        let mut scene = Object::new();
+        let ext = json!({
+            "KHR_materials_clearcoat":{"clearcoatFactor":0.6},
+            "KHR_materials_sheen":{"sheenColorFactor":[1,0.5,0],"sheenRoughnessFactor":0.75}
+        });
+        let mut materials = ["Glass", "Other"].map(|name| {
+            let mut mat = Object::new();
+            set(&mut mat, "name", name).unwrap();
+            set(&mut mat, "extensions", &ext).unwrap();
+            mat
+        });
+        let surfaces = serde_json::from_value(json!({
+            "Glass":{"ior":2.2,"iorMap":false,"anisotropy":-0.5,"anisotropyRotation":0.125,
+                     "filmThickness":450,"filmIor":1.45}
+        })).unwrap();
+        apply_glass_surfaces(&mut scene, &mut materials, &surfaces).unwrap();
+        let glass = field::<serde_json::Value>(&materials[0], "extensions").unwrap().unwrap();
+        assert!(glass.get("KHR_materials_clearcoat").is_none());
+        assert!(glass.get("KHR_materials_sheen").is_none());
+        assert_eq!(glass["KHR_materials_iridescence"]["iridescenceThicknessMaximum"], 450.0);
+        assert_eq!(glass["KHR_materials_anisotropy"]["anisotropyStrength"], 0.5);
+        assert_eq!(field(&materials[1], "extensions").unwrap(), Some(ext));
+    }
 
     #[test]
     fn duplicate_generated_maps_share_an_index_without_leaving_bytes() {

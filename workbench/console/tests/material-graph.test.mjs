@@ -65,6 +65,66 @@ test('glass optics follow just the connected surface, including scalar math, rer
   assert.throws(()=>compileLibraryMaterial(pbr),/玻璃/);
 });
 
+test('surface mixes use each glass IOR and follow constant math through reroutes',()=>{
+  const node=(type,id,patch={})=>{
+    const n=makeNode(type,0,0,id);
+    Object.assign(n.params,patch);
+    return n;
+  };
+  const wire=(node,port,to,input)=>({from:{node,port},to:{node:to,port:input}});
+  const graph={version:1,material:'f_16xl',nodes:[
+    node('glass','a',{ior:1.1}),node('glass','b',{anisotropy:-.5,anisotropyRotation:.125,filmThickness:450,filmIor:1.45}),node('value','ior',{value:2.2}),
+    node('math','sum',{operation:'add',a:.5,b:.5}),node('reroute','fan'),
+    node('mixSurface','mix',{factor:.25}),node('output','out')
+  ],links:[
+    wire('a','surface','mix','first'),wire('b','surface','mix','second'),
+    wire('ior','value','b','ior'),wire('mix','surface','out','surface'),
+    wire('sum','value','fan','input'),wire('fan','output','mix','factor')
+  ]};
+  const doc={source:{material:'Main'},paint:{assets:{},textureSets:{Trim:{materialGraph:graph}}}};
+  const optics=()=>glassSurfaces(doc).get('Trim');
+  const original=structuredClone(graph);
+  assert.deepEqual(optics(),{ior:2.2,iorMap:false,anisotropy:-.5,anisotropyRotation:.125,filmThickness:450,filmIor:1.45});
+  assert.deepEqual(graph,original);
+  graph.nodes.push(node('reroute','surfaceFan'));
+  graph.links[3]=wire('mix','surface','surfaceFan','input');
+  graph.links.unshift(wire('surfaceFan','output','out','surface'));
+  assert.equal(optics().filmThickness,450);
+  graph.nodes[0]=node('principled','a',{ior:1.2,coat:1});
+  assert.equal(optics().coat??0,0);
+  graph.links.at(-2).muted=true;
+  assert.equal(optics().coat,1);
+  assert.equal(optics().ior,1.2);
+  graph.links.at(-1).muted=true;
+  assert.equal(optics().coat,.75);
+  assert.equal(optics().transmission,.25);
+  graph.nodes.find(n=>n.id==='mix').params.factor=0;
+  assert.equal(optics().ior,1.2);
+});
+
+test('uniform range, clamp and Fresnel factors use the same scalar operations as baking',()=>{
+  const wire=(node,port,to,input)=>({from:{node,port},to:{node:to,port:input}});
+  const [a,b,f,mix,out]=['principled','principled','mapRange','mixSurface','output'].map((t,i)=>makeNode(t,0,0,'n'+i));
+  b.params.coat=1;
+  const graph={version:1,material:'f_16xl',nodes:[a,b,f,mix,out],links:[
+    wire(a.id,'surface',mix.id,'first'),wire(b.id,'surface',mix.id,'second'),
+    wire(f.id,'value',mix.id,'factor'),wire(mix.id,'surface',out.id,'surface')
+  ]};
+  const doc={source:{material:'Main'},paint:{assets:{},materialGraph:graph}};
+  const coat=()=>glassSurfaces(doc).get('Main').coat;
+  Object.assign(f.params,{value:2,fromMax:4,toMax:.25});
+  assert.equal(coat(),.125);
+  graph.nodes[2]=makeNode('clamp',0,0,f.id);
+  Object.assign(graph.nodes[2].params,{value:1,lower:.75,upper:.25});
+  assert.equal(coat(),.75);
+  graph.nodes[2]=makeNode('fresnel',0,0,f.id);
+  assert.ok(Math.abs(coat()-.04)<1e-9);
+  const paint=makeNode('paint',0,0,'p');
+  graph.nodes.push(paint);
+  graph.links.push(wire(paint.id,'roughness',f.id,'cosine'));
+  assert.equal(coat(),mix.params.factor);
+});
+
 test('glass keeps tint, roughness and normal maps while leaving the imported material intact',()=>{
   const source=new MeshStandardMaterial({color:0xbbddff,opacity:.25,transparent:true,metalness:1,roughness:.23});
   source.map=new Texture();source.roughnessMap=new Texture();source.normalMap=new Texture();

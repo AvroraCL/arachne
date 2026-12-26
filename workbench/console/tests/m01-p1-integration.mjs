@@ -1,4 +1,4 @@
-// Use a local M-01 copy, no edits to the source project or its GLB.
+import {openM01Fixture} from './m01-fixture.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -15,16 +15,12 @@ import {sampleAnimation} from '../public/paint-delivery-options.mjs';
 import * as T from 'three';
 
 await using tmp=await createTestRun('m01-p1-');
-const id=process.argv[2]??'de204ee8-87b3-455e-a1f0-06c269d09156';
-assert.match(id,/^[a-zA-Z0-9_-]+$/);
-process.env.ARACHNE_DATA_DIR=tmp.path;
-process.env.ARACHNE_ALLOW_EXTERNAL_DATA='1';
+const {id}=await openM01Fixture(tmp.path,process.argv[2]);
 const {read}=await import('../store.mjs');
 const {paintToolsExecutable}=await import('../paint-tools.mjs');
 const {importModelProject}=await import('../model-registration.mjs');
 const {openDocumentPhoto,imageExportInput,meshMapOperation,runPaintCommands}=await import('../paint.mjs');
 const {livePaint,stopLivePaint}=await import('../paint-live.mjs');
-await fs.cp('data/projects/'+id,path.join(tmp.path,'projects',id),{recursive:true});
 const original=read(id),material=original.source.material;
 const bytes=await fs.readFile(original.source.reviewSource);
 const file=unpack(bytes),layout=readUVLayout(file,material).layout;

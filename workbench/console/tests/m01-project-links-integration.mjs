@@ -1,5 +1,7 @@
 import {createTestRun} from './test-run-directory.mjs';
 import fs from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+import {arachneCliPath} from '../paint-tools.mjs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import {unpack,writer} from '../mesh-glb.mjs';
@@ -20,6 +22,55 @@ const link=async request=>{
  console.log(request.action,request.kind,performance.now()-start,next.paint?.assetLinks?.length);
  target=read(next.id);
 };
+// A linked secondary stack must bring along new images and the font backing
+// editable text. A rejected transfer must leave its target at the old revision.
+{
+ const {savePaintText,importPaintFont,paintFontFile}=await import('../paint.mjs');
+ const {projectDir}=await import('../store.mjs');
+ const origin=await savePaintCopy(d,{revision:d.revision,name:'带字体的源工程'});
+ const copy=await savePaintCopy(d,{revision:d.revision,name:'引用字体与贴图'});
+ const name='IBMPlexMono-Bold.ttf';
+ const bytes=await fs.readFile(new URL('../public/fonts/ibm-plex-mono/'+name,import.meta.url));
+ const font=await importPaintFont(origin,{revision:origin.revision,name,data:bytes.toString('base64')});
+ const style={content:'M01071',font:font.id,fontSize:144,weight:700,align:'left',color:'#ffffff',tracking:8,leading:175};
+ const {document,layerId}=await savePaintText(font.document,{textureSet:'Signal',revision:font.document.revision,
+  text:style,placement:{x:.38,y:.32}});
+ const request=()=>projectLinks(copy,{action:'link',kind:'material',key:'Signal',target:'Alloy',
+  revision:copy.revision,source:origin.id,sourceRevision:document.revision});
+ const fontPath=await paintFontFile(document,font.id);
+ const {image}=document.paint.textureSets.Signal.layers.find(l=>l.id===layerId);
+ const png=doc=>path.join(projectDir(doc.id),'assets',document.paint.assets[image].file);
+ await fs.appendFile(fontPath,'bad');
+ await assert.rejects(request(),/字体文件指纹/);
+ assert.equal(read(copy.id).revision,copy.revision);
+ await assert.rejects(fs.stat(png(copy)),{code:'ENOENT'});
+ await fs.writeFile(fontPath,bytes);
+ const linked=await request();
+ assert.deepEqual(await fs.readFile(png(linked)),await fs.readFile(png(document)));
+ assert.deepEqual(await fs.readFile(await paintFontFile(linked,font.id)),bytes);
+ const changed=await savePaintText(linked,{textureSet:'Alloy',revision:linked.revision,layerId,
+  text:{...style,content:'M01072'}});
+ assert.equal(changed.document.paint.textureSets.Alloy.layers.find(l=>l.id===layerId).text.content,'M01072');
+ assert.equal(read(origin.id).paint.textureSets.Signal.layers.find(l=>l.id===layerId).text.content,style.content);
+
+ // Reopen a portable project containing font metadata but no font binaries.
+ // Only an exact local file may be reacquired. A damaged copy must be ignored.
+ const archive=path.join(tmp.path,'font.arcd');
+ execFileSync(arachneCliPath(),['project','save','--project',origin.id,'--data-dir',tmp.path,'--json','--output',archive]);
+ const reopen=async()=>restorePaint(archive,await fs.mkdtemp(path.join(tmp.path,'open-')));
+ const linkedPath=await paintFontFile(linked,font.id);
+ await fs.appendFile(fontPath,'changed');
+ await fs.appendFile(linkedPath,'changed');
+ const raster=await reopen();
+ await assert.rejects(paintFontFile(raster,font.id),/缺少字体/);
+ assert.deepEqual(await fs.readFile(png(raster)),await fs.readFile(png(document)));
+ await fs.writeFile(linkedPath,bytes);
+ const restored=await reopen();
+ assert.deepEqual(await fs.readFile(await paintFontFile(restored,font.id)),bytes);
+ const fork=await savePaintCopy(restored,{revision:restored.revision,name:'保留工程字体'});
+ assert.deepEqual(await fs.readFile(await paintFontFile(fork,font.id)),bytes);
+ assert.equal((await fs.stat(fontPath)).size,bytes.length+7);
+}
 await link({action:'link',kind:'collection',key:'head'});
 const mesh=async()=>unpack(await fs.readFile(target.source.reviewSource)).doc;
 assert.equal((await mesh()).nodes.length,92);
@@ -68,6 +119,36 @@ assert.ok(firstMaterial(refreshed).includes('Signal'));
 await link({action:'override',id:ref.id,overrides:{}});
 assert.ok(firstMaterial(await mesh()).includes('L'+ref.id.slice(0,8)+'_M'+slot));
 assert.ok(Math.abs(refreshed.nodes.find(n=>n.name?.endsWith('_Marker_R')).matrix[12]-.22)<.0001);
+
+// A source undo and redo must reuse the exact published vertex streams. Check
+// bytes through the selected mesh, not only the buffer size or the source ID.
+{
+ const position=(doc,node)=>{
+  const attr=doc.meshes[node.mesh].primitives[0].attributes.POSITION,accessor=doc.accessors[attr];
+  const view=doc.bufferViews[accessor.bufferView];
+  return (view.byteOffset??0)+(accessor.byteOffset??0);
+ };
+ const at=position(src.doc,last),original=src.bin.readFloatLE(at);
+ const lengths=[];
+ for(const change of [0,.0001,0,.0001]){
+  if(lengths.length){
+   src.bin.writeFloatLE(original+change,at);
+   const scratch=await fs.mkdtemp(path.join(tmp.path,'move-'));
+   const edit=path.join(scratch,'edit.glb'),current=read(id);
+   await fs.writeFile(edit,writer(src.doc,src.bin).finish());
+   await updateProjectGlb(current,current.revision,edit,scratch);
+   await link({action:'refresh',id:ref.id});
+  }
+  const {doc,bin}=unpack(await fs.readFile(target.source.reviewSource));
+  const linked=doc.nodes.find(n=>n.name===linkedName);
+  assert.equal(bin.readFloatLE(position(doc,linked)),Math.fround(original+change));
+  assert.equal(bin.readFloatLE(position(doc,doc.nodes.find(n=>n.name==='Marker_R'))),original);
+  assert.deepEqual(target.paint.animation,animation);
+  lengths.push([bin.length,doc.accessors.length,doc.bufferViews.length]);
+ }
+ assert.deepEqual(lengths[2],lengths[1]);
+ assert.deepEqual(lengths[3],lengths[1]);
+}
 
 const update=async(doc,value)=>runPaintCommands(doc,{revision:doc.revision,operations:[{op:'textureSet',name:'Signal',edit:{op:'base',patch:{roughness:value}}}]});
 for(let i=0;i<5;i++){

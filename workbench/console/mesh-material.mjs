@@ -72,7 +72,7 @@ export function assignMaterial(file,op,{changed,primitiveCount}){
   }
   const plan=planMeshMaterial({mode:op.mode,name:op.name,materials:materials.map(m=>m.name??null),
     parts:items.map(({node,part,selected,count})=>({node,material:part.material,count,selected,groups:selected?part.extras?.arachneFaceGroups:undefined}))});
-  const materialCopies=[];
+  const materialCopies=[],fragments=[];
   for(const {from,name} of plan.created){
     const next=from!=null?structuredClone(materials[from]):{
       pbrMetallicRoughness:{baseColorFactor:[...new Color(op.color).toArray(),1],metallicFactor:0,roughnessFactor:.5}
@@ -97,10 +97,11 @@ export function assignMaterial(file,op,{changed,primitiveCount}){
     const a=fragment(file,out,part,indices,rest),b=fragment(file,out,part,indices,picked);
     mesh.primitives[primitive]=a;b.material=to;
     const slot=mesh.primitives.push(b)-1;
+    fragments.push({primitive,slot});
     selected.push({primitive:slot,triangles:picked.map((_,i)=>i)});
   }
   if(out)file.bin=out.binary();
   if(op.parts)Object.assign(selection,selected[0],{parts:selected});
   selection.material=materials[plan.changes[0].to].name;
-  return {selection,materialCopies};
+  return {selection,materialCopies,bindingFrames:{type:op.type,node:op.node,fragments}};
 }

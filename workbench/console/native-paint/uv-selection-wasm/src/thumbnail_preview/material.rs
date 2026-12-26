@@ -119,7 +119,7 @@ fn item(
     }
     if effects
         .iter()
-        .any(|effect| matches!(raw(effect,"kind"), "\"anchor\"" | "\"compare\""))
+        .any(|effect| matches!(raw(effect,"kind"), "\"anchor\"" | "\"compare\"" | "\"microRelief\""))
         || raw(layer,"blend")=="\"passthrough\"" || raw(layer,"channelBlend").contains("\"passthrough\"")
     {
         hash_part(&mut hash, &revision.unwrap_or_default().to_string());

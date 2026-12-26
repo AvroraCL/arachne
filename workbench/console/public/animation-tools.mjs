@@ -1,5 +1,6 @@
 import * as T from 'three';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
+import {nearbyRotation} from './animation-edit.mjs';
 import {animationFrames} from './paint-delivery-options.mjs';
 import {moveJoint} from './character-rig.mjs';
 import {drawPose,rigOffsets} from './animation-view.mjs';
@@ -20,6 +21,12 @@ function origin(node,root,bounds){
 export function aimPoint(root,bounds,pose,name){
   const obj=target(root,name);
   if(!obj)return null;
+  if(name==='*'){
+    // Whole-model rotation and scale pivot around the unposed bounds center.
+    const center=origin(root,root,bounds);
+    const v=pose.find(p=>p.kind==='object'&&p.target==='*')?.values;
+    return v?center.add(new T.Vector3(v[0],v[2],-v[1])):center;
+  }
   return drawPose(root,new Map(),bounds,pose,()=>origin(obj,root,bounds));
 }
 
@@ -123,7 +130,7 @@ export function motionTools({scene,canvas,getCamera,navigate,request}){
   const line=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:0xffb653,depthTest:false}));
   const rig=rigGuide();
   line.renderOrder=999;overlays.add(line,rig.lines);
-  let basis,spec,center,prior,object,oldClip,oldRoot,oldTarget;
+  let basis,spec,center,prior,rotation,object,oldClip,oldRoot,oldTarget;
   // Pick on the stage before the viewport's capture-phase box selection.
   const stage=canvas.closest('.editor-viewport-stage')||canvas;
   let drag,showOverlays=true;
@@ -176,11 +183,11 @@ export function motionTools({scene,canvas,getCamera,navigate,request}){
     if(basis){
       const inverse=basis.clone().invert();
       const angles=new T.Euler().setFromQuaternion(inverse.clone().multiply(pivot.quaternion),'ZYX');
-      const near=(x,i)=>x+360*Math.round((prior[i+3]-x)/360);
-      const a=[angles.x*k,angles.y*k,angles.z*k].map(near);
-      const b=[a[0]+180,180-a[1],a[2]+180].map(near);
-      const dist=t=>Math.hypot(...t.map((x,i)=>x-prior[i+3]));
-      v=[...p.applyQuaternion(inverse).toArray(),...dist(a)<=dist(b)?a:b];
+      v=[...p.applyQuaternion(inverse).toArray(),angles.x*k,angles.y*k,angles.z*k];
+    }
+    if(spec.tool==='rotate'){
+      rotation=nearbyRotation(v.slice(3,6),rotation);
+      v.splice(3,3,...rotation);
     }
     const i={translate:0,rotate:3,scale:6}[spec.tool];
     const next=prior.slice(),indices=[];
@@ -192,7 +199,7 @@ export function motionTools({scene,canvas,getCamera,navigate,request}){
   };
   controls.addEventListener('dragging-changed',e=>{
     navigate(!e.value);
-    if(e.value)prior=spec?.values.slice();
+    if(e.value){prior=spec?.values.slice();rotation=prior?.slice(3,6);}
     else{update(true);prior=null;}
   });
   controls.addEventListener('objectChange',()=>update(false));
@@ -204,8 +211,13 @@ export function motionTools({scene,canvas,getCamera,navigate,request}){
       overlays.visible=visible||!!spec?.editRest;
     },
     sync(next,root,bounds){
-      if(controls.dragging&&next)return;
-      if(controls.dragging&&!next){prior=null;controls.dragging=false;navigate(true);}
+      if(controls.dragging){
+        // Keep the original drag basis while its draft is displayed. A seek,
+        // new selection or revision must not receive the final auto-key.
+        if(next&&next.current===spec.current&&next.frame===spec.frame&&next.clip===spec.clip&&
+          next.tool===spec.tool&&next.editRest===spec.editRest)return;
+        prior=null;controls.dragging=false;controls.axis=null;
+      }
       if(drag&&(!next?.editRest||next.clip!==drag.base.clip))endDrag(false);
       spec=next;basis=null;
       // Rest editing needs the orange handles even in a clean preview.
@@ -247,6 +259,13 @@ export function motionTools({scene,canvas,getCamera,navigate,request}){
       if(object&&tool){
         controls.camera=getCamera();controls.setMode(tool);controls.setSpace(tool==='translate'?'world':'local');
         center=origin(object,root,bounds);
+        if(object!==root&&next.pose.some(t=>t.kind==='object'&&t.target!==current.target)){
+          // The pivot already holds its own relative channels. Inherit only
+          // the posed ancestors, including an explicit animation parent.
+          const inherited=next.pose.map(t=>t.kind==='object'&&t.target===current.target?
+            {...t,values:[0,0,0,0,0,0,1,1,1]}:t);
+          attachment.matrix.copy(rigOffsets(root,bounds,inherited)(current.target));
+        }
         const v=values,d=Math.PI/180;
         pivot.position.copy(center).add(new T.Vector3(v[0],v[2],-v[1]));
         pivot.rotation.set(v[3]*d,v[5]*d,-v[4]*d,'YZX');

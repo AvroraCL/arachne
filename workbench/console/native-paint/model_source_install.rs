@@ -3,7 +3,7 @@
 use crate::file_hash::digest_hex;
 use crate::glb_description::project_document;
 use crate::glb_registration::{register, register_demo_glb, Config};
-use crate::glb_surface_cache::StageDir;
+use crate::glb_surface_cache::{copy_directory, StageDir};
 use crate::primitive_glb::write_editor_primitive_glb;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -40,19 +40,25 @@ impl Target {
         match fs::rename(staging, &self.folder) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
-                self.install_across_devices(staging, parent)
+                self.install_from_other_volume(staging, parent)
             }
             Err(error) => Err(error.into()),
         }
     }
 
-    // A scratch volume may differ from the project drive, notably for
-    // Windows TEMP. Keep the visible registration atomic even then. The
-    // caller owns and cleans the original scratch directory.
-    fn install_across_devices(&self, staging: &Path, parent: &Path) -> Result<()> {
+    // The scratch directory can be on another volume. Preserve atomic publication
+    // by preparing the entire registration alongside its final destination.
+    fn install_from_other_volume(&self, staging: &Path, parent: &Path) -> Result<()> {
+        if !fs::symlink_metadata(staging)?.is_dir()
+            || parent.canonicalize()?.starts_with(staging.canonicalize()?)
+        {
+            return Err("模型临时目录无效".into());
+        }
         let local = StageDir::create(parent, ".registration-")?;
-        local.copy_from(staging)?;
+        copy_directory(staging, &local.0)?;
         fs::rename(&local.0, &self.folder)?;
+        // Scratch ownership stays with the caller if immediate cleanup fails.
+        let _ = fs::remove_dir_all(staging);
         Ok(())
     }
 
@@ -83,46 +89,6 @@ struct Installed<'a, T> {
 
 pub fn install_glb_registration(data: &Path, staging: &Path, output: impl Write) -> Result<()> {
     install_checked_glb_registration(data, staging, |_| Ok(()), output)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cross_drive_publish_is_atomic_and_never_replaces_an_existing_registration() -> Result<()> {
-        let root = StageDir::create(&std::env::temp_dir(), "registration-test-")?;
-        let source = StageDir::create(&root.0, "scratch-")?;
-        let target = Target::unique(&root.0);
-        let parent = target.folder.parent().unwrap();
-        fs::create_dir(parent)?;
-        fs::write(source.0.join("model.glb"), b"model")?;
-        fs::create_dir(source.0.join("贴图"))?;
-        fs::write(source.0.join("贴图/base.png"), b"map")?;
-        target.install_across_devices(&source.0, parent)?;
-        assert_eq!(fs::read(target.folder.join("贴图/base.png"))?, b"map");
-        fs::write(source.0.join("model.glb"), b"new")?;
-        assert!(target.install_across_devices(&source.0, parent).is_err());
-        assert_eq!(fs::read(target.folder.join("model.glb"))?, b"model");
-        assert_eq!(fs::read_dir(parent)?.count(), 1);
-        assert_eq!(fs::read(source.0.join("model.glb"))?, b"new");
-        Ok(())
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn refused_link_leaves_no_partial_registration() -> Result<()> {
-        let root = StageDir::create(&std::env::temp_dir(), "registration-link-test-")?;
-        let source = StageDir::create(&root.0, "scratch-")?;
-        let target = Target::unique(&root.0);
-        let parent = target.folder.parent().unwrap();
-        fs::create_dir(parent)?;
-        fs::write(source.0.join("model.glb"), b"model")?;
-        std::os::unix::fs::symlink(&root.0, source.0.join("subtree"))?;
-        assert!(target.install_across_devices(&source.0, parent).is_err());
-        assert_eq!(fs::read_dir(parent)?.count(), 0);
-        Ok(())
-    }
 }
 
 pub fn install_checked_glb_registration(
@@ -223,4 +189,50 @@ pub fn register_primitive(
     serde_json::to_writer(&mut output, &document)?;
     output.flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn refused_link_leaves_no_partial_registration() -> Result<()> {
+        let root = StageDir::create(&std::env::temp_dir(), "registration-link-test-")?;
+        let source = StageDir::create(&root.0, "scratch-")?;
+        let target = Target::unique(&root.0);
+        let parent = target.folder.parent().unwrap();
+        fs::create_dir(parent)?;
+        fs::write(source.0.join("model.glb"), b"model")?;
+        std::os::unix::fs::symlink(&root.0, source.0.join("subtree"))?;
+        assert!(target.install_from_other_volume(&source.0, parent).is_err());
+        assert_eq!(fs::read_dir(parent)?.count(), 0);
+        assert!(source.0.join("model.glb").is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn cross_volume_install_publishes_the_whole_registration_or_nothing() -> Result<()> {
+        let root = StageDir::create(&std::env::temp_dir(), "arachne-model-install-")?;
+        let target = Target::unique(&root.0);
+        let parent = target.folder.parent().unwrap();
+        let staging = root.0.join("staging");
+        fs::create_dir_all(staging.join("guides"))?;
+        fs::write(staging.join("guides/view.png"), b"preview")?;
+        fs::write(staging.join("model.glb"), b"model")?;
+        fs::create_dir_all(&target.folder)?;
+        fs::write(target.folder.join("model.glb"), b"existing")?;
+        assert!(target.install_from_other_volume(&staging, parent).is_err());
+        assert_eq!(fs::read(target.folder.join("model.glb"))?, b"existing");
+        assert_eq!(fs::read(staging.join("model.glb"))?, b"model");
+        assert_eq!(fs::read_dir(parent)?.count(), 1);
+
+        let fresh = Target::unique(&root.0);
+        fresh.install_from_other_volume(&staging, parent)?;
+        assert_eq!(fs::read(fresh.folder.join("model.glb"))?, b"model");
+        assert_eq!(fs::read(fresh.folder.join("guides/view.png"))?, b"preview");
+        assert!(!staging.exists());
+        assert_eq!(fs::read_dir(parent)?.count(), 2);
+        Ok(())
+    }
 }

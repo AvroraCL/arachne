@@ -105,6 +105,9 @@ async function checkRegisteredSource(doc,options){
 function paintTemplate(doc,paint){
   doc.workflowType=PAINT;doc.layers=[];doc.assets={};doc.fonts={};doc.guides={};
   delete doc.design;delete doc.imageWorkflow;delete doc.modeling;
+  // An archive may reuse the GLB registration of another local project.
+  // Only the incoming manifest can supply a sequence for that registration.
+  delete doc.composition;delete doc.untitled;
   doc.paint=paint;
   return doc;
 }
@@ -1107,7 +1110,12 @@ export function livePaintInput(doc,{revision,operation,operations,glassIndexPass
   if(isolatedLayer!==undefined&&(inspectMask||!next.paint.layers.some(l=>l.id===isolatedLayer)))throw Error('独显图层无效');
   if(glassIndexPass&&(rawLayer||pickUv||inspectMask||isolatedLayer||resolution>2048))throw Error('折射率贴图请求无效');
   const input=paintInput(next,undefined,glassIndexPass);
-  if(rawLayer){input.paint={...input.paint,base:{color:'#383838',metallic:0,roughness:.5}};delete input.paint.baseChannels;delete input.paint.materialGraph;input.materialPlan=null;delete input.materialFingerprint;}
+  if(rawLayer){
+    input.paint.thumbnailBase={color:'#383838',metallic:0,roughness:.5};
+    delete input.paint.materialGraph;
+    input.materialPlan=null;
+    delete input.materialFingerprint;
+  }
   return {...input,inspectMask,isolatedLayer,uvGuide:uvGuide===true,liveResolution:resolution,liveFormat:format};
 }
 function imageSourceDocument(doc,documentId){
@@ -2300,6 +2308,16 @@ async function runPaintToolJson(args,fallback,{input,signal,maxBuffer=256*1024}=
   }
   if(sent.status==='rejected')throw Error(fallback,{cause:sent.reason});
   return result.value.stdout;
+}
+// Use the same streaming hash and dimension checks as the material library.
+// Stage outside the transaction. Publication still checks both revisions.
+export async function prepareLinkedMaterialFiles(source,stage,assets,fonts){
+  if(!assets.length&&!fonts.length)return;
+  const destination=path.join(stage,'prepared');
+  await fsp.mkdir(destination);
+  await runPaintToolJson(['personal-library-files'],'无法准备引用材质的贴图或字体',{
+    input:{source:path.join(projectDir(source.id),'assets'),destination,assets,fonts}
+  });
 }
 export async function inspectPaint(archive){
   return JSON.parse(await runPaintToolJson(['inspect-archive',archive],'工程清单无效',{maxBuffer:4*1024**2}));

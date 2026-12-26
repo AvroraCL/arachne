@@ -645,7 +645,7 @@ struct RegisteredScene {
 }
 
 impl SnapshotCheck {
-    pub(crate) fn validate(&self, snapshot: &IndexMap<String, Box<RawValue>>) -> Result<()> {
+    pub(crate) fn validate(&self, snapshot: &IndexMap<String, Box<RawValue>>) -> Result<Option<IndexMap<String, Value>>> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Source {
@@ -659,6 +659,7 @@ impl SnapshotCheck {
             #[serde(borrow)]
             texture_sets: Option<IndexMap<String, &'a RawValue>>,
             source_materials: Option<Value>,
+            text_fonts: Option<IndexMap<String, Value>>,
             surface_bindings: Option<IndexMap<String, Option<Binding>>>,
         }
         #[derive(Deserialize)]
@@ -709,7 +710,7 @@ impl SnapshotCheck {
                 return Err("建模修改指纹与工程副本不一致".into());
             }
         }
-        Ok(())
+        Ok(paint.text_fonts)
     }
 }
 

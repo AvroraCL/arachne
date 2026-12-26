@@ -3,7 +3,7 @@
 use crate::demo_project::{read_native_demo, DEMO_ID};
 use crate::file_hash::{copy_verified_file, digest_hex, HashWriter};
 use crate::glb_history::{is_digest, CORE_FILES};
-use crate::glb_surface_cache::{read_json, StageDir};
+use crate::glb_surface_cache::{copy_directory, read_json, StageDir};
 use crate::workspace_paths::Layout;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -229,7 +229,7 @@ fn install_project(
         )?;
         write_json(&staged.0.join("project.json"), &document)?;
     } else {
-        staged.copy_from(template)?;
+        copy_directory(template, &staged.0)?;
     }
     finish_project_install(&staged, target)
 }

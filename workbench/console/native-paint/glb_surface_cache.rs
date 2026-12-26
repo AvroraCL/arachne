@@ -511,6 +511,27 @@ pub(crate) fn collect_hashes(root: &Path, folder: &Path, files: &mut BTreeMap<St
     Ok(())
 }
 
+/// Copy into a new private stage only. Never follow links in the source tree.
+pub(crate) fn copy_directory(source: &Path, destination: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let target = destination.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            fs::create_dir(&target)?;
+            copy_directory(&entry.path(), &target)?;
+        } else if kind.is_file() {
+            let expected = entry.metadata()?.len();
+            if fs::copy(entry.path(), target)? != expected {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "临时文件复制不完整"));
+            }
+        } else {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "临时目录包含非普通文件"));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) struct StageDir(pub(crate) PathBuf);
 
 impl StageDir {
@@ -519,35 +540,6 @@ impl StageDir {
         let folder = out.join(format!("{prefix}{}-{id}", std::process::id()));
         fs::create_dir(&folder)?;
         Ok(Self(folder))
-    }
-
-    /// Copy only regular entries into this unpublished directory. Directory
-    /// links must not turn a staged registration into an external tree.
-    pub(crate) fn copy_from(&self, source: &Path) -> io::Result<()> {
-        fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
-            for entry in fs::read_dir(from)? {
-                let entry = entry?;
-                let path = entry.path();
-                let dest = to.join(entry.file_name());
-                let kind = entry.file_type()?;
-                if kind.is_dir() {
-                    fs::create_dir(&dest)?;
-                    copy_tree(&path, &dest)?;
-                } else if kind.is_file() {
-                    let size = entry.metadata()?.len();
-                    if fs::copy(&path, &dest)? != size {
-                        return Err(io::Error::new(ErrorKind::InvalidData, "暂存文件长度发生变化"));
-                    }
-                } else {
-                    return Err(io::Error::new(ErrorKind::InvalidData, "暂存目录中含链接或特殊文件"));
-                }
-            }
-            Ok(())
-        }
-        if !source.symlink_metadata()?.is_dir() || self.0.canonicalize()?.starts_with(source.canonicalize()?) {
-            return Err(io::Error::new(ErrorKind::InvalidInput, "暂存目录无效"));
-        }
-        copy_tree(source, &self.0)
     }
 }
 

@@ -4,6 +4,13 @@ import {assetMetadata} from './public/material-graph.mjs';
 import {libraryOperation} from './public/paint-library.mjs';
 import {planSmartMaterial} from './public/uv-selection-geometry.mjs';
 
+export function referencedFonts(paint,stacks){
+  const used=new Set();
+  for(const stack of stacks)
+    for(const layer of stack.layers)if(layer.text?.font)used.add(layer.text.font);
+  return Object.fromEntries(Object.entries(paint.textFonts??{}).filter(([id])=>used.has(id)));
+}
+
 export function planPersonalCapture(paint,kind,resourceId){
   const source=kind==='smartMaterials'||kind==='smartMasks'
     ?{layers:paint.layers,materials:paint.materials,imageDocuments:paint.imageDocuments}
@@ -12,11 +19,8 @@ export function planPersonalCapture(paint,kind,resourceId){
     kind,resourceId,paint:source,assetMetadata:assetMetadata(paint.assets)
   }});
   if(kind==='smartMaterials'&&paint.textFonts){
-    const {preset}=plan,used=new Set();
-    for(const stack of [preset,...Object.values(preset.documents)])
-      for(const layer of stack.layers)if(layer.text?.font)used.add(layer.text.font);
-    const fonts=Object.entries(paint.textFonts).filter(([id])=>used.has(id));
-    if(fonts.length)preset.textFonts=Object.fromEntries(fonts);
+    const {preset}=plan,fonts=referencedFonts(paint,[preset,...Object.values(preset.documents)]);
+    if(Object.keys(fonts).length)preset.textFonts=fonts;
   }
   return plan;
 }

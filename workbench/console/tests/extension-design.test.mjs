@@ -47,3 +47,20 @@ test('saved workbench primitives keep scale and Z-up insertion position',()=>{
   assert.deepEqual(d.parts[0].placement.map(r=>r[3]),[1,3,-2,1]);
   assert.deepEqual(d.issues,[]);
 });
+
+test('CAD collection intersections preserve reused cutters and hide tools of unsupported operations',()=>{
+  const parts=[0,1,2,3,4].map(node=>({node,id:String(node),name:'p'+node}));
+  const nodes=parts.map(p=>({mesh:p.node,name:p.name,extras:{arachnePart:{id:p.id}}}));
+  const run=(...steps)=>designOperations({parts,issues:[]},{steps,frames:[]},{nodes});
+  const intersection={type:'intersection',node:0,cutter:1,cutters:[1,2]};
+  const reuse={type:'difference',node:3,cutter:1};
+  assert.deepEqual(run(intersection,reuse).operations,[
+    {type:'union',node:2,cutter:1},{type:'intersection',node:0,cutter:2},reuse]);
+  const both=run(intersection,reuse,{type:'difference',node:4,cutter:2});
+  assert.deepEqual(both.issues.map(i=>i.node),[0]);
+  assert.deepEqual(both.operations.map(op=>op.node),[3,4]);
+  const repaired=run({...intersection,repair:true});
+  assert.deepEqual(repaired.tools,[1,2]);
+  assert.deepEqual(repaired.parts.filter(p=>!repaired.tools.includes(p.node)).map(p=>p.node),[3,4]);
+  assert.deepEqual(run({...intersection,disabled:true}).tools,[]);
+});
