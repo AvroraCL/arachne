@@ -250,6 +250,7 @@ pub(crate) fn with_layer_mask<T>(
 ) -> Result<T> {
     let canvas = Canvas {
         image_cache: None,
+        mask_cache: None,
         tile_cache: None,
         grid: [size, size, 0, 0],
         window: None,
@@ -413,6 +414,7 @@ fn render_mask(
     };
     let canvas = Canvas {
         image_cache: None,
+        mask_cache: None,
         tile_cache: None,
         grid,
         window,
@@ -539,6 +541,7 @@ pub(crate) fn render_brush_preview(
     let tile_cache = Cell::new(None);
     let canvas = Canvas {
         image_cache: None,
+        mask_cache: None,
         tile_cache: Some(&tile_cache),
         grid: [size, EDITING_SIDE, left, EDITING_SIDE - top - size],
         window: Some(window),
@@ -608,6 +611,7 @@ pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: Lay
     let document = Document::deserialize(raw)?;
     let mut source = Canvas {
         image_cache: None,
+        mask_cache: None,
         tile_cache: None,
         grid: [size, size, 0, 0], window: None,
         space: document.color_space, transfer: WorkingTransfer::new(document.color_space),
@@ -683,6 +687,7 @@ fn render_stack<'a, T>(
     let tile_cache = Cell::new(None);
     let canvas = Canvas {
         image_cache: None,
+        mask_cache: None,
         tile_cache: window.map(|_| &tile_cache),
         grid,
         window,
@@ -834,6 +839,7 @@ struct DecodedTile {
 
 struct Canvas<'a> {
     image_cache: Option<&'a CachedImage>,
+    mask_cache: Option<&'a std::cell::RefCell<crate::feather_mask::BitmapCache>>,
     tile_cache: Option<&'a Cell<Option<DecodedTile>>>,
     grid: [usize; 4],
     window: Option<[usize; 3]>,
@@ -1146,7 +1152,7 @@ impl Canvas<'_> {
         };
         let saved = raw["maskStrokes"].as_array().map_or(&[][..], Vec::as_slice);
         let strokes = decode_strokes::<MaskStroke>(saved)?;
-        let bitmap=crate::feather_mask::Bitmap::open(raw,self.assets)?;
+        let bitmap = crate::feather_mask::Bitmap::open(raw, self.assets, self.mask_cache)?;
         if let [stroke] = strokes.as_slice() {
             if bitmap.is_none() && saved[0].get("strokeBlock").is_none() && transformed {
                 if let Some(rect) = stroke.geometry.plain_rectangle() {

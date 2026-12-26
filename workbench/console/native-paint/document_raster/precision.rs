@@ -156,8 +156,10 @@ pub(crate) fn write_png(
         } else {
             None
         };
+        let masks = std::cell::RefCell::new(crate::feather_mask::BitmapCache::new());
         let mut canvas = Canvas {
             image_cache: cached.as_ref(),
+            mask_cache: Some(&masks),
             tile_cache: None,
             grid: [TILE, res, 0, 0],
             window: None,
