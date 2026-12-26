@@ -4,7 +4,7 @@ import {documentGeometry,sampleImagePixel,combineUVSelections,transformUVSelecti
   insideSelectionOutline,selectionDragDelta,offsetUVSelection,marqueeGeometry,dragSelectionDraft,
   selectionDraftControls,selectionPixelAxes,selectionDraftPoint,selectionImageBounds,selectionImagePatch,selectionEllipse,
   selectionRotationHandle,selectionLassoStep,selectionPolygonCursor,selectionHasShape,
-  validSelectionGeometry,validSelectionTransformGeometry,validateSelectionSample,validBrushPathGeometry,validBrushTipGeometry,
+  validSelectionGeometry,validSelectionTransformGeometry,validateSelectionSample,validBrushPathGeometry,validBrushTipGeometry,drawingBrushLimits,
   validWorldHitGeometry,createMaskHistory} from '../public/uv-selection-geometry.mjs';
 
 const region=(...rect)=>({rect});
@@ -116,6 +116,18 @@ test('selection samples enforce source-specific options before rasterizing',()=>
   assert.throws(()=>validateSelectionSample({...path,layerId:null}),/闭合路径/);
   assert.throws(()=>validateSelectionSample({...reshape,previous:undefined}),/选区变换参数/);
   assert.throws(()=>validateSelectionSample({...wand,candidate:previous}),/选区修改参数/);
+});
+
+test('drawing radius controls stay inside stroke limits after image resize',()=>{
+  assert.deepEqual(drawingBrushLimits(4),[.5,512]);
+  assert.deepEqual(drawingBrushLimits(.125),[2,2048]);
+  assert.deepEqual(drawingBrushLimits(.5),[.5,2048]);
+  const stroke={uv:true,hardness:1,opacity:1,flow:1,spacing:.2,stamps:[[.5,.5,.7]]};
+  for(const scale of [4,.125,.5,4096/321,427/8192,4096,1/8192,1/322]){
+    for(const px of drawingBrushLimits(scale)){
+      assert.ok(validBrushPathGeometry({...stroke,radius:px*scale/4096},true,true),String(scale));
+    }
+  }
 });
 
 test('brush command validation distinguishes UV paths, 3D hits and pressure values',()=>{

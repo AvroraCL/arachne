@@ -3,6 +3,7 @@ import {adjustmentKeys,relativeMotion} from './adjustment-gesture.mjs';
 import {studio,penPressure} from './studio-runtime.mjs';
 import {recordedGesture} from './ui-gesture.mjs';
 import {canvasCoordinates} from './image-canvas-coordinates.mjs';
+import {drawingBrushLimits} from './uv-selection-geometry.mjs';
 import {paintChannels,effectiveValues} from './paint-channels.mjs';
 import {Vector3} from 'three';
 import {orientProjector} from './chromove-decal-chart.mjs';
@@ -50,11 +51,26 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     const image=tipAsset&&Object.hasOwn(assets??{},tipAsset),texture=grain&&textureAsset&&Object.hasOwn(assets??{},textureAsset);
     return roundness<1||scatter||grain||image?{angle,roundness,scatter,grain,...(image?{tipAsset}:{}),...(texture?{textureAsset}:{})}:null;
   }
-  const readControl=control=>control.type==='checkbox'?control.checked:amount(control);
+  // Keep the requested preset radius across document changes. Only the
+  // active toolbar and brush use the range representable in the current grid.
+  let radiusScale,requestedRadius=amount(uvRadius);
+  const readControl=control=>drawingBrush&&control===uvRadius?requestedRadius:control.type==='checkbox'?control.checked:amount(control);
   const writeControl=(control,value)=>{
+    if(drawingBrush&&control===uvRadius)requestedRadius=clamp(value,.5,2048);
     if(control.type==='checkbox')control.checked=value;
     else control.value=clamp(value*factor(control),Number(control.min),Number(control.max));
   };
+  const adjustUVRadius=value=>writeControl(uvRadius,clamp(value,Number(uvRadius.min),Number(uvRadius.max)));
+  function syncDrawingRadius(){
+    const scale=uvPixelScale();
+    if(scale===radiusScale)return;
+    radiusScale=scale;
+    const [min,max]=drawingBrushLimits(scale);
+    uvRadius.min=min;uvRadius.max=max;
+    writeControl(uvRadius,requestedRadius);
+    $('brush-uv-size').textContent=uvRadius.value+' px';
+    syncPreset();
+  }
   const initialControls=savedControls.map(readControl);
   const settingsKey=customKey||'arachne-paint-brush-v1';
   let profile=drawingBrush&&eraseControl.checked?'eraser':'paint',brushAnchor=null;
@@ -128,7 +144,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     if(!brushMode()||gesture||tipGesture)return false;
     if(uv){
       const value=Number(uvRadius.value);
-      uvRadius.value=clamp(value+direction*Math.max(1,Math.round(value*.15)),Number(uvRadius.min),Number(uvRadius.max));
+      adjustUVRadius(value+direction*Math.max(1,Math.round(value*.15)));
       uvRadius.oninput();
       saveBrush();
       return true;
@@ -139,7 +155,8 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     scheduleCursors();saveBrush();return true;
   }
   radiusInput.oninput=scheduleCursors;
-  uvRadius.oninput=()=>{
+  uvRadius.oninput=event=>{
+    if(drawingBrush&&event)adjustUVRadius(amount(uvRadius));
     $('brush-uv-size').textContent=uvRadius.value+' px';
     refreshUVCursor();
   };
@@ -236,6 +253,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
   }
 
   function render(){
+    if(drawingBrush)syncDrawingRadius();
     const state=context(),{layer,enabled,uvEnabled}=state;
     const writable=layer&&!layer.locked&&!state.busy,canSample=!!layer&&!state.busy&&(sampleAnyLayer||(writable&&layer.kind==='paint'));
     const unavailable=(pixelBrush()&&(!writable||layer.kind!=='paint'))||
@@ -470,7 +488,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     tipNotice.hidden=false;
   }
   function startTipGesture(event){
-    tipGesture={pointer:event.pointerId,x:event.clientX,y:event.clientY,radius:amount(uvRadius),hardness:amount(hardness)};
+    tipGesture={pointer:event.pointerId,x:event.clientX,y:event.clientY,radius:amount(uvRadius),savedRadius:readControl(uvRadius),hardness:amount(hardness)};
     tipGesture.motion=relativeMotion(event);
     tipGesture.releaseKeys=adjustmentKeys(uvHost,commit=>{finishTipGesture(commit);onIdle();});
     uvHover=null;
@@ -481,7 +499,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
   }
   function moveTipGesture(event){
     const {dx,dy}=tipGesture.motion(event);
-    writeControl(uvRadius,Math.round(tipGesture.radius*Math.exp(dx/105)));
+    adjustUVRadius(Math.round(tipGesture.radius*Math.exp(dx/105)));
     writeControl(hardness,Math.round((tipGesture.hardness-dy/160)*100)/100);
     uvRadius.oninput();
     event.preventDefault();event.stopImmediatePropagation();
@@ -494,7 +512,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     uvCursor.removeAttribute('data-tip-adjust');
     tipNotice.hidden=true;
     if(commit)saveBrush();
-    else{writeControl(uvRadius,current.radius);writeControl(hardness,current.hardness);}
+    else{writeControl(uvRadius,current.savedRadius);writeControl(hardness,current.hardness);}
     uvRadius.oninput();clearUVCursor();
     return true;
   }
@@ -728,7 +746,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     }
   }
   return {replayStroke,dispose(){cancel();observer.disconnect();hideCursors();},render,setMode,cancel,projectorAt,toggleMirror,adjustRadius,fillUV,refreshUVCursor,pauseDrawing,isDrawing:()=>!!gesture?.isDrawing,isEditing:()=>!!gesture||!!tipGesture,
-    getSettings:()=>({worldRadius:Number(radiusInput.value),uvRadius:Number(uvRadius.value),hardness:amount(hardness),
+    getSettings:()=>({worldRadius:Number(radiusInput.value),uvRadius:readControl(uvRadius),hardness:amount(hardness),
       opacity:amount(opacity),pressure:pressureControl.checked,mirror:mirrorX,
       ...(drawingBrush?{pressureSize:pressureSize.checked,smoothing:amount(smoothing),flow:amount(flow),spacing:amount(spacingControl),
         tipAsset,textureAsset,...Object.fromEntries(Object.entries(tipControls).map(([key,control])=>[key,amount(control)]))}:{})}),
