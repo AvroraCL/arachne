@@ -378,5 +378,9 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
     added.push({op:'image',action:'createMask',documentId,layerId:added[index].layerId,reveal:!!selection,
       ...(selection&&{rect:[0,0,1,1],regions:selection.regions})});
   }
-  return {documentId,layerId,operations:image?added:[create,...added]};
+  // Keep ordinary plans portable. A larger sprite sheet needs one atomic
+  // import instead of independently committed chunks of 128 commands.
+  const steps=image?added:[create,...added];
+  const operations=steps.length>128?[{op:'image',action:'importSvg',documentId,steps}]:steps;
+  return {documentId,layerId,operations};
 }

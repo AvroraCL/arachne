@@ -5,6 +5,8 @@ use super::{FillRule, FloatOverlay, OverlayRule, Point};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+mod import;
+
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 enum Request {
@@ -42,6 +44,11 @@ enum Request {
         closed: bool,
         offset: Point,
         scale: f64,
+    },
+    Import {
+        existing: Vec<String>,
+        layers: Vec<import::Layer>,
+        masks: Vec<String>,
     },
     Clip { shapes: Vec<ClipShape> },
     Decompose {
@@ -511,6 +518,7 @@ pub(super) fn plan(bytes: &[u8]) -> Result<Value, &'static str> {
             offset,
             scale,
         } => Ok(json!(convert(segments, closed, offset, scale, MAX_PATH_ANCHORS)?)),
+        Request::Import { existing, layers, masks } => import::plan(existing, layers, masks),
         Request::Clip { shapes } => Ok(json!(clip_shapes(shapes)?)),
         Request::Decompose { paths, evenodd } => Ok(json!(decompose(paths, evenodd)?)),
         Request::Combine {

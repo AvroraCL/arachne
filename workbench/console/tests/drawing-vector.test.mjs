@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planDrawingVector as plan} from '../public/uv-selection-geometry.mjs';
+import {applyCapacity,planDrawingVector as plan} from '../public/uv-selection-geometry.mjs';
 import {pathPatch,readPath} from '../public/chromove-vector.mjs';
-import {booleanPlan,vectorPaths} from '../public/drawing-vector.mjs';
+import {applySvgImport} from '../public/drawing-svg-batch.mjs';
+import {imageLayerLimit} from '../public/image-layer-batch.mjs';
+import {imageDocumentOperation} from '../public/image-documents.mjs';
+import {addVectors,booleanPlan,vectorPaths} from '../public/drawing-vector.mjs';
 
 test('SVG straight, quadratic and cubic handles survive conversion and path editing',()=>{
   const request={action:'convert',scale:1/16,offset:[.125,.25],closed:true,
@@ -213,4 +216,44 @@ test('SVG export maps only single hard reveal selections to editable clipping gr
   for(const patch of [{maskRaster:{}},{maskDensity:.9},{maskGradient:{}},{maskFeather:2},
     {maskStrokes:[mask,mask]},{maskStrokes:[{...mask,opacity:.8}]},{maskStrokes:[{...mask,value:0}]}])
     assert.throws(()=>write(patch),/蒙版/);
+});
+
+test('large SVG importer reserves only new, consecutive, owned layers and group masks',()=>{
+  const request={action:'import',existing:['holder'],
+    layers:[{id:'a',kind:'group',parentId:'holder',index:1},{id:'b',kind:'shape',parentId:'a',index:2}],masks:['a']};
+  assert.deepEqual(plan(request),{index:1,parentId:'holder'});
+  const [group,child]=request.layers;
+  for(const extra of [
+    {layers:[group]},{layers:[group,{...child,id:'holder'}]},{layers:[group,{...child,id:'a'}]},
+    {layers:[group,{...child,kind:'pixel'}]},{layers:[group,{...child,index:4}]},
+    {layers:[group,{...child,parentId:'holder'}]},{layers:[group,{...child,parentId:'b'}]},
+    {masks:['a','a']},{masks:['b']},{masks:['holder']},{layers:[]}
+  ])assert.throws(()=>plan({...request,...extra}),/SVG/);
+  assert.throws(()=>plan({...request,existing:Array(imageLayerLimit).fill('holder')}),/容量/);
+});
+
+test('SVG batch insertion respects existing layers, parent locks and atomic rejection',t=>{
+  applyCapacity({limitImageLayers:160});
+  t.after(()=>applyCapacity({limitImageLayers:imageLayerLimit}));
+  const documentId='existing',paint={imageDocuments:{},assets:{}};
+  const edit=fields=>imageDocumentOperation(paint,{op:'image',documentId,...fields});
+  edit({action:'create',patch:{width:512,height:128}});
+  edit({action:'addLayer',kind:'group',layerId:'folder'});
+  for(const layerId of ['before','after'])edit({action:'addLayer',kind:'pixel',parentId:'folder',layerId});
+  const {x,y,scale,shape}=rectangle('tile',.2,.4,.4,.2);
+  const patches=Array.from({length:129},(_,i)=>({name:'Tile '+i,x,y,scale,shape,blendSpace:'srgb'}));
+  const steps=addVectors(documentId,paint.imageDocuments.existing.layers,'before',patches);
+  const batch={steps,documentId};
+  edit({action:'updateLayer',layerId:'folder',patch:{locked:true}});
+  assert.throws(()=>applySvgImport(paint,batch),/锁定/);
+  edit({action:'updateLayer',layerId:'folder',patch:{locked:false}});
+  assert.throws(()=>applySvgImport(paint,{...batch,steps:steps.slice(0,128)}),/SVG/);
+  const injected=structuredClone(batch);
+  injected.steps.at(-1).patch.maskRaster={asset:'non-vector'};
+  assert.throws(()=>applySvgImport(paint,injected),/SVG/);
+  assert.deepEqual(paint.imageDocuments.existing.layers.map(l=>l.id),['folder','before','after']);
+  applySvgImport(paint,batch);
+  const {layers}=paint.imageDocuments.existing;
+  assert.deepEqual(layers.map(l=>l.id),['folder','before',...steps.map(s=>s.layerId),'after']);
+  assert.ok(layers.slice(2,-1).every(l=>l.parentId==='folder'&&l.shape.kind==='path'));
 });

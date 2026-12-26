@@ -29,6 +29,7 @@ import {resolveViewLayer} from './public/render-view-layers.mjs';
 import {sha256File,verifyFileBatch,paintBakeFiles,preparePathTraceInput,publishPathTraceOutput} from './file-fingerprint.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {applySvgImport} from './public/drawing-svg-batch.mjs';
 import {layeredImagePlan} from './public/drawing-layered-plan.mjs';
 import {constants as buffers} from 'node:buffer';
 import {isDeepStrictEqual,promisify} from 'node:util';
@@ -508,6 +509,12 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds,
       continue;
     }
     if(op==='image'){
+      if(o.action==='importSvg'){
+        if(operations.length!==1||root!==next)throw Error('SVG 只能作为单独的画板导入事务');
+        fields(o,['op','action','documentId','steps']);
+        applySvgImport(p,o);
+        continue;
+      }
       if(o.action==='unlinkRender'){
         fields(o,['op','action','documentId','layerId']);
         const {layers}=imageSourceDocument(next,o.documentId);

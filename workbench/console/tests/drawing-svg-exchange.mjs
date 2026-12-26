@@ -195,3 +195,63 @@ export async function checkSvgExchange({page,api,origin,paintRoute,projectRoute}
   assert.ok(Math.abs(maxRed(encoded)-128)<=1);
   assert.ok(Math.abs(maxRed(linear)-188)<=1);
 }
+
+export async function checkSvgBatch({page,api,origin,paintRoute,projectRoute,imageLayers}){
+  const source=header+' width="256" height="192">'+
+    '<symbol id="tile" viewBox="0 0 20 20"><rect width="20" height="20" fill="currentColor"/></symbol>'+
+    Array.from({length:48},(_,i)=>'<use href="#tile" x="'+(4+i%8*32)+'" y="'+(4+Math.floor(i/8)*32)+
+      '" width="24" height="24" color="#ee4411"/>').join('')+'</svg>';
+  const [batch]=await page.evaluate(async source=>
+    (await import('./drawing-svg.mjs')).svgPlan(source,'tiles.svg').operations,source);
+  assert.equal(batch.action,'importSvg');
+  assert.equal(batch.steps.length,145);
+  const prior=await api(projectRoute);
+  async function reject(operations,reason){
+    const result=await fetch(origin+paintRoute+'/commands',{method:'POST',headers:{Origin:origin,
+      'Content-Type':'application/json'},body:JSON.stringify({revision:prior.revision,operations})});
+    assert.ok(!result.ok,'应拒绝不合法的批量图层操作');
+    assert.match(await result.text(),reason);
+  }
+  await reject(batch.steps,/128/);
+  const injected=structuredClone(batch);
+  injected.steps[1].action='remove';
+  await reject([injected],/SVG/);
+  const shape=batch.steps.find(s=>s.kind==='shape');
+  const tooMany=Array.from({length:imageLayers+1},(_,i)=>({...shape,layerId:'tile-'+i,parentId:null,index:i}));
+  await reject([{...batch,steps:[batch.steps[0],...tooMany]}],/容量/);
+  const broken=structuredClone(batch);
+  broken.steps.at(-1).regions=[{bad:true}];
+  await reject([broken],/无效|蒙版|区域|图层|参数/);
+  const checked=await api(projectRoute);
+  assert.equal(checked.revision,prior.revision);
+  assert.deepEqual(checked.paint.imageDocuments,prior.paint.imageDocuments);
+  assert.deepEqual(checked.paint.assets,prior.paint.assets);
+
+  // The PNG comparison suite used the API. Open the saved state before
+  // exercising the actual toolbar upload and workspace-independent history.
+  await page.reload();
+  await page.locator('[data-area-mode=drawing]:enabled').click({timeout:45000});
+  const changed=page.waitForResponse(r=>r.url().endsWith('/paint/commands')&&r.request().method()==='POST');
+  await page.locator('.editor-area[data-editor=image]').first().locator('input[aria-label="选择图片作为新文档"]')
+    .setInputFiles({name:'tiles.svg',mimeType:'image/svg+xml',buffer:Buffer.from(source)});
+  const reply=await changed;
+  assert.ok(reply.ok(),reply.ok()?'':(await reply.text()).slice(0,400));
+  const saved=await api(projectRoute);
+  assert.equal(saved.revision,prior.revision+1);
+  const [id,doc]=Object.entries(saved.paint.imageDocuments).find(([,doc])=>doc.name==='tiles.svg');
+  assert.equal(doc.layers.length,96);
+  assert.equal(doc.layers.filter(l=>l.kind==='shape'&&l.shape.fill==='#ee4411').length,48);
+  assert.equal(doc.layers.filter(l=>l.kind==='group'&&l.maskEnabled).length,48);
+  await page.locator('[data-area-mode=modeling]').click();
+  await page.locator('#project-history-button').click();
+  const current=page.locator('#history-dialog [aria-current=step]');
+  await current.waitFor();
+  assert.match(await current.textContent(),/tiles\.svg/);
+  await page.keyboard.press('Escape');
+  const undo=await api(paintRoute+'/undo',{revision:saved.revision});
+  assert.deepEqual(undo.paint.imageDocuments,prior.paint.imageDocuments);
+  const redo=await api(paintRoute+'/redo',{revision:undo.revision});
+  assert.deepEqual(redo.paint.imageDocuments[id],doc);
+  assert.deepEqual(redo.paint.assets,prior.paint.assets);
+  console.log('PASS M-01 SVG sprite batch, 145 steps, 96 layers, single undo and redo across workspaces');
+}

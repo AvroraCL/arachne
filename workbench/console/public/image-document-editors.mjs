@@ -1895,8 +1895,9 @@ export function createDocumentEditor(ctx,bridge){
     await project.commands(operations,origin);
     if(!disposed&&stillOnImageSelection(project,origin)){
       selectImage(project,{documentId,layerId,target:'pixels'},{reveal:true});
-      const masks=operations.filter(op=>op.action==='createMask').length;
-      reportClipboard(imageSelectionOrigin(project),'SVG 已导入为 '+operations.filter(op=>op.kind==='shape').length+' 个路径图层'+
+      const steps=operations[0]?.steps??operations;
+      const masks=steps.filter(op=>op.action==='createMask').length;
+      reportClipboard(imageSelectionOrigin(project),'SVG 已导入为 '+steps.filter(op=>op.kind==='shape').length+' 个路径图层'+
         (masks?'，保留 '+masks+' 个裁剪组蒙版':''));
     }
   }

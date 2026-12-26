@@ -2,17 +2,21 @@ import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
 import net from 'node:net';
-import {readFile} from 'node:fs/promises';
+import {readFile,writeFile} from 'node:fs/promises';
 import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import sharp from 'sharp';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
-import {checkSvgExchange} from './drawing-svg-exchange.mjs';
+import {checkSvgExchange,checkSvgBatch} from './drawing-svg-exchange.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
 await using runDirectory=await createTestRun('arachne-vector-');
 const data=runDirectory.path;
+// Exercise the exact same project budget on low- and high-memory CI hosts.
+const imageLayers=160;
+await writeFile(path.join(data,'workbench-settings.json'),
+  JSON.stringify({revision:1,settings:{version:2,preferences:{studio:{limitImageLayers:imageLayers}}}}));
 const socket=net.createServer().listen(0,'127.0.0.1');
 await once(socket,'listening');
 const {port}=socket.address();
@@ -295,6 +299,7 @@ try{
   },svg);
   assert.deepEqual(unexpected,[],'每个不受支持的 SVG 都应返回可理解的拒绝原因');
   await checkSvgExchange({page,api,origin,paintRoute,projectRoute});
+  await checkSvgBatch({page,api,origin,paintRoute,projectRoute,imageLayers});
   assert.deepEqual(errors,[]);
   console.log('PASS M-01 SVG import, anchor and handle edits, boolean, selection/board SVG export, reimport, transparent holes, native PNG');
 }catch(error){
