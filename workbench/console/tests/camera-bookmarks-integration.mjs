@@ -33,6 +33,7 @@ try{
   let doc=await api('/api/projects',{workflowType:'pbr_paint',name:'同机位切换布光',modelTemplate:'cube'},201);
   const route='/api/projects/'+doc.id,paint=route+'/paint';
   const camera={projection:'perspective',eye:[0,0,600],up:[0,1,0],target:[0,0,0],fov:38,orthoHeight:10};
+  const macro={...camera,eye:[.33333333,0,2.005],target:[.33333333,0,2]};
   const lighting={...renderLightingDefaults,preset:'studio'};
   const studio={...lighting,preset:'custom',lights:presetRenderLights('studio')};
   const shots=[
@@ -41,7 +42,8 @@ try{
   ];
   doc=await api(paint+'/commands',{revision:doc.revision,operations:[
     {op:'renderCamera',camera},{op:'renderLighting',lighting:studio},
-    ...shots.map(({id,...patch})=>({op:'renderBookmark',action:'add',id,patch:{...patch,camera}}))
+    ...shots.map(({id,...patch})=>({op:'renderBookmark',action:'add',id,patch:{...patch,camera}})),
+    {op:'renderBookmark',action:'add',id:'macro',patch:{name:'微距',camera:macro}}
   ]});
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   const page=await browser.newPage({viewport:{width:1640,height:980}}),errors=[];
@@ -127,6 +129,18 @@ try{
     previous=next;
   }
   console.log('PASS changing a bookmarked lens projection keeps its visible span');
+  await page.locator('[data-scene-camera-bookmark="macro"] .editor-layer-name').first().click();
+  const rotationX=stage.getByRole('spinbutton',{name:'旋转 X'});
+  await rotationX.click({timeout:5000});
+  await rotationX.locator('input').fill('30');
+  await rotationX.locator('input').press('Enter');
+  const rotated=await until(async()=>{const next=await api(route);return next.revision>previous.revision&&next;},'旋转微距机位');
+  const shot=rotated.paint.renderBookmarks[2].camera;
+  assert.deepEqual(shot.eye,macro.eye);
+  assert.notDeepEqual(shot.target,macro.target);
+  assert.ok(Math.abs(Math.hypot(...shot.eye.map((n,i)=>n-shot.target[i]))-.005)<1e-10);
+  assert.deepEqual(rotated.paint.renderCamera,aligned.paint.renderCamera);
+  console.log('PASS rotating a macro camera preserves the eye and target focus distance');
   assert.deepEqual(errors,[]);
 }finally{
   try{await browser?.close();}finally{

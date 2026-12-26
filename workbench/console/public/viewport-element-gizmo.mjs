@@ -42,15 +42,15 @@ export function cameraQuaternionFromPose(camData){
 export function cameraPoseFromQuaternion(camData,quatThree){
   const eye=new THREE.Vector3(...camData.eye);
   const oldTarget=new THREE.Vector3(...camData.target);
-  const dist=Math.max(eye.distanceTo(oldTarget),.05);
+  // Target distance also controls focus. Rotation must preserve it at macro scales.
+  const dist=eye.distanceTo(oldTarget);
   const forward=new THREE.Vector3(0,0,-1).applyQuaternion(quatThree).normalize();
   const up=new THREE.Vector3(0,1,0).applyQuaternion(quatThree).normalize();
   const target=eye.clone().addScaledVector(forward,dist);
   return {
     ...camData,
-    eye:eye.toArray().map(v=>Number(v.toFixed(5))),
-    target:target.toArray().map(v=>Number(v.toFixed(5))),
-    up:up.toArray().map(v=>Number(v.toFixed(5)))
+    target:target.toArray(),
+    up:up.toArray()
   };
 }
 
