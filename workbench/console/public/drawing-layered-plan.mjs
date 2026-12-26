@@ -63,6 +63,7 @@ export function layeredImagePlan({stack,assets,documentId,name,working='srgb',ma
       if(!imageBlendModes.includes(blend)&&!(group&&blend==='passThrough'))throw Error('分层图像包含不支持的混合模式');
       if(clipped&&(group||!canClip))throw Error('剪贴蒙版需要同组下方的图像底层');
       const id=makeId(),patch={name:label(layer.name,group?'图层组':'图层'),blend,opacity,visible};
+      if(layer.srgbBlend===true&&working==='srgb')patch.blendSpace='srgb';
       if(layer.mask)Object.assign(patch,maskFields(layer.mask,assets,frame,stack));
       if(typeof id!=='string'||!id||ids.has(id))throw Error('分层图像的图层编号无效或重复');
       ids.add(id);

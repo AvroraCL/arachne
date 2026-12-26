@@ -16,6 +16,9 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const MAX_LAYERS: usize = crate::capacity::IMAGE_LAYERS;
 const MAX_PIXELS: u64 = 512 * 1024 * 1024;
 const MAX_DEPTH: usize = 32;
+// Optional interoperability metadata. Other editors can ignore it and
+// still read the standard raster layers, groups and composite preview.
+const BLEND_NS: &str = "https://github.com/AvroraCL/arachne/ns/1.0/";
 fn check_size(width: u32, height: u32) -> Result<()> {
     if !(1..=8192).contains(&width) || !(1..=8192).contains(&height) {
         return Err("分层图像的宽高需在 1 至 8192 像素之间".into());
@@ -35,6 +38,8 @@ struct Stack {
 #[serde(deny_unknown_fields)]
 struct Layer {
     name: String,
+    #[serde(rename = "srgbBlend", default)]
+    srgb_blend: bool,
     #[serde(default)]
     clipped: bool,
     visible: bool,

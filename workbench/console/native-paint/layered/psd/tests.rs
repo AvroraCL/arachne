@@ -88,6 +88,7 @@ fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
     let png = document_png::encode(info, false, |y| &pixels.data[y * 28..(y + 1) * 28])?;
     fs::write(dir.join("merged.png"), png)?;
     let leaf = |name: &str, clipped: bool| Layer {
+        srgb_blend: clipped,
         mask: None,
         name: name.into(),
         x: -2,
@@ -103,6 +104,7 @@ fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
         width: 7,
         height: 4,
         layers: vec![Layer {
+            srgb_blend: false,
             mask: None,
             name: "标识 A".into(),
             visible: true,
@@ -119,13 +121,17 @@ fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
     write(&stack, dir, &out)?;
     let bytes = fs::read(&out)?;
     assert_eq!(
-        resources::profile(&bytes)?,
+        resources::metadata(&bytes)?.profile.as_deref(),
         Some(icc::profile_bytes("srgb")?)
     );
     let mut warnings = vec![];
     let result = read(&out, dir, &mut warnings)?;
     assert!(warnings.is_empty());
     let group = &result.layers[0];
+    assert!(!group.srgb_blend);
+    let children = group.children.as_ref().unwrap();
+    assert!(!children[0].srgb_blend);
+    assert!(children[1].srgb_blend);
     assert_eq!(
         (group.name.as_str(), group.blend.as_str()),
         ("标识 A", "passThrough")
@@ -184,8 +190,8 @@ fn validates_unknown_resource_padding_without_touching_image_bytes() -> Result<(
     let mut broken = bytes.clone();
     broken[45] = 127; // data length no longer fits inside the resource section
     assert!(resources::prepare(&mut broken).is_err());
-    let (clean, icc) = resources::prepare(&mut bytes)?;
-    assert!(icc.is_none());
+    let (clean, metadata) = resources::prepare(&mut bytes)?;
+    assert!(metadata.profile.is_none());
     assert_eq!(&clean[30..], b"\0\0\0\0layers");
     Ok(())
 }

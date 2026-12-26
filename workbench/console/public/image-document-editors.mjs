@@ -3727,6 +3727,14 @@ export function createImagePanel(type,ctx){
       if(layer){
         body.append(el('strong','document-properties-heading',c?.target==='mask'?'图层蒙版':layer.text?'文字层':layerType[layer.kind]));
         addControl(body,'图层名称','text',layer.name,name=>command(project,{action:'updateLayer',layerId:layer.id,patch:{name}}),{disabled:!!lockOwner});addControl(body,'锁定图层','checkbox',layer.locked,locked=>command(project,{action:'updateLayer',layerId:layer.id,patch:{locked}}),{disabled:!!lockOwner&&lockOwner!==layer});
+        if(c.target!=='mask'&&imageCompositionSpace(image)==='srgb'&&layer.kind!=='adjustment'&&layer.blend!=='passThrough'){
+          const space=choice('图层混合空间',[['linear','线性光'],['srgb','sRGB']],layer.blendSpace??'linear',
+            blendSpace=>void run(()=>command(project,{action:'updateLayer',layerId:layer.id,patch:{blendSpace}})));
+          space.disabled=!!lockOwner||busy;
+          const row=el('label','document-property','混合空间');
+          row.title='仅更改本层与下方图像的混合方式。线性光适合光照叠加，sRGB 用于匹配常见的图像编辑器。';
+          row.append(space);body.append(row);enhanceSelectMenu(space);
+        }
         if(layer.adjustment&&c.target!=='mask')renderAdjustment(layer,busy);
         if(layer.shape&&c.target!=='mask')renderShape(layer,busy);
         if(c.target!=='mask'&&!['group','adjustment'].includes(layer.kind))renderBlendIf(layer,!!lockOwner||busy);

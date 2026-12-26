@@ -7,6 +7,62 @@ use std::io::Write;
 
 const MALFORMED: &str = "PSD 图像资源不完整";
 const PROFILE: u16 = 1039;
+const XMP: u16 = 1060;
+
+#[derive(Default)]
+pub(super) struct Metadata {
+    pub(super) profile: Option<Vec<u8>>,
+    pub(super) linear: std::collections::BTreeSet<u32>,
+}
+
+// XMP is an optional hint associated with Photoshop layer IDs. Unknown
+// applications may reorder layers or drop the packet entirely. In that
+// case use the ordinary encoded RGB behavior, never an index or a name.
+pub(super) fn blend_xmp(encoded: &[bool]) -> Option<String> {
+    let ids = encoded
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &srgb)| (!srgb).then(|| (i + 1).to_string()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if ids.is_empty() {
+        return None;
+    }
+    let ns = crate::layered::BLEND_NS;
+    Some(format!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:ara="{ns}" ara:linearLayers="{ids}"/></rdf:RDF></x:xmpmeta>"#
+    ))
+}
+
+fn linear_ids(xmp: &[u8]) -> Option<std::collections::BTreeSet<u32>> {
+    if xmp.len() > 1024 * 1024 {
+        return None;
+    }
+    let xml = std::str::from_utf8(xmp).ok()?;
+    if !xml.contains(crate::layered::BLEND_NS) {
+        return None;
+    }
+    let doc = roxmltree::Document::parse_with_options(
+        xml,
+        roxmltree::ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: 4096,
+            ..Default::default()
+        },
+    )
+    .ok()?;
+    let list = doc
+        .descendants()
+        .find_map(|node| node.attribute((crate::layered::BLEND_NS, "linearLayers")))?;
+    let mut ids = std::collections::BTreeSet::new();
+    for item in list.split_ascii_whitespace() {
+        let id = item.parse::<u32>().ok()?;
+        if id == 0 || !ids.insert(id) || ids.len() > super::MAX_LAYERS {
+            return None;
+        }
+    }
+    Some(ids)
+}
 
 fn take<'a>(bytes: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
     let (value, rest) = bytes.split_at_checked(n).ok_or(MALFORMED)?;
@@ -27,9 +83,9 @@ fn sections(bytes: &[u8]) -> Result<(&[u8], &[u8], &[u8])> {
     Ok((prefix, resources, rest))
 }
 
-pub(super) fn profile(bytes: &[u8]) -> Result<Option<&[u8]>> {
+pub(super) fn metadata(bytes: &[u8]) -> Result<Metadata> {
     let (_, mut records, _) = sections(bytes)?;
-    let mut profile = None;
+    let mut result = Metadata::default();
     while !records.is_empty() {
         if !matches!(
             take(&mut records, 4)?,
@@ -43,7 +99,9 @@ pub(super) fn profile(bytes: &[u8]) -> Result<Option<&[u8]>> {
         let data = section(&mut records)?;
         take(&mut records, data.len() % 2)?;
         if id == PROFILE {
-            if data.is_empty() || data.len() > crate::icc_upload::UPLOAD_LIMIT || profile.is_some()
+            if data.is_empty()
+                || data.len() > crate::icc_upload::UPLOAD_LIMIT
+                || result.profile.is_some()
             {
                 return Err("PSD 颜色配置文件无效或重复".into());
             }
@@ -51,29 +109,33 @@ pub(super) fn profile(bytes: &[u8]) -> Result<Option<&[u8]>> {
                 return Err("PSD 不是 RGB 颜色配置文件".into());
             }
             icc::profile(data)?;
-            profile = Some(data);
+            result.profile = Some(data.to_vec());
+        } else if id == XMP {
+            if let Some(ids) = linear_ids(data) {
+                result.linear = ids;
+            }
         }
     }
-    Ok(profile)
+    Ok(result)
 }
 
 /// Strict ag-psd does not skip unknown resources (including ICC). After
 /// checking their framing and taking the ICC profile ourselves, expose only
 /// the layer records and composite. Slide the short header, not the image.
-pub(super) fn prepare(bytes: &mut [u8]) -> Result<(&[u8], Option<Vec<u8>>)> {
-    let icc = profile(bytes)?.map(<[u8]>::to_vec);
+pub(super) fn prepare(bytes: &mut [u8]) -> Result<(&[u8], Metadata)> {
+    let info = metadata(bytes)?;
     let (prefix, metadata, _) = sections(bytes)?;
     let (count, offset) = (prefix.len(), metadata.len());
     bytes.copy_within(0..count, offset);
     let shifted = &mut bytes[offset..];
     shifted[count..count + 4].fill(0);
-    Ok((shifted, icc))
+    Ok((shifted, info))
 }
 
 pub(super) fn with_profile(bytes: &[u8], mut writer: impl Write) -> Result<()> {
     let (before, resources, after) = sections(bytes)?;
     let icc = icc::profile_bytes("srgb")?;
-    if profile(bytes)?.is_some() {
+    if metadata(bytes)?.profile.is_some() {
         return Err("PSD 已包含颜色配置文件".into());
     }
     writer.write_all(before)?;

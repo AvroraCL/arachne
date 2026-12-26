@@ -3,7 +3,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import {unzipSync} from 'three/addons/libs/fflate.module.js';
+import {unzipSync,zipSync,strToU8} from 'three/addons/libs/fflate.module.js';
+
+// Deliberately omit all Arachne metadata. Half-opacity white over black is
+// 128 in code values, versus 188 when the board is blended in linear light.
+async function referenceOra(){
+  const solid=background=>sharp({create:{width:128,height:64,channels:4,background}}).png().toBuffer();
+  return Buffer.from(zipSync({
+    mimetype:strToU8('image/openraster'),
+    'stack.xml':strToU8('<image w="128" h="64"><stack><layer name="白色" opacity="0.5" src="data/white.png"/><layer name="黑色" src="data/black.png"/></stack></image>'),
+    'data/white.png':await solid('#fff'),
+    'data/black.png':await solid('#000')
+  },{level:0}));
+}
 
 export async function checkDrawingLayered({browser,origin,api,id,evidence,until}){
   const url='/api/projects/'+id,original=await api(url);
@@ -151,6 +163,7 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
       const board=doc.paint.imageDocuments[result.documentId];
       assert.deepEqual([board.width,board.height],[512,256]);
       const named=name=>board.layers.find(l=>l.name===name);
+      assert.ok(board.layers.every(l=>l.blendSpace!=='srgb'),'native linear mixing must survive a round trip');
       assert.equal(named('标志组').kind,'group');
       assert.equal(named('橙色').parentId,named('标志组').id);
       assert.ok(named('M-01 丝印').asset);
@@ -210,6 +223,27 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
     await editor.getByRole('tab',{name:'从空白页打开',selected:true,exact:true}).waitFor();
     assert.deepEqual(errors,[]);
     console.log('PASS M-01 empty editor file chooser opens a layered board');
+    const external=await open('外部叠色.ora',await referenceOra(),'drop');
+    if(!external.ok())assert.fail(await external.text());
+    const {documentId}=await external.json();
+    await editor.getByRole('tab',{name:'外部叠色',selected:true,exact:true}).waitFor();
+    const layers=async()=>(await api(url)).paint.imageDocuments[documentId].layers;
+    const whiteLayer=(await layers()).find(l=>l.name==='白色');
+    assert.equal(whiteLayer.blendSpace,'srgb');
+    const red=async()=>(await readPng())[0];
+    assert.ok(Math.abs(await red()-128)<=1);
+    await page.locator('[data-image-layer-id="'+whiteLayer.id+'"] .document-layer-select').click();
+    await button(page,'图层混合空间').click();
+    await page.getByRole('option',{name:'线性光',exact:true}).click();
+    const space=async()=>(await layers()).find(l=>l.name==='白色').blendSpace;
+    await until(async()=>await space()==='linear','切换线性光混合');
+    assert.equal(await red(),188);
+    await undo();
+    await until(async()=>await space()==='srgb','撤销混合空间');
+    assert.ok(Math.abs(await red()-128)<=1);
+    await shot('foreign-blend');
+    assert.deepEqual(errors,[]);
+    console.log('PASS M-01 external untagged ORA, encoded blending, manual linear toggle and undo');
   }catch(error){
     console.error(errors,(await page.locator('body').innerText()).slice(-500));await shot('layered-failure');throw error;
   }finally{await page.close();}

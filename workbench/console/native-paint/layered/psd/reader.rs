@@ -3,7 +3,7 @@ use ag_psd::psd::LayerMaskData;
 
 pub(super) struct Decoder<'a> {
     dir: &'a Path,
-    profile: Option<&'a [u8]>,
+    metadata: &'a resources::Metadata,
     warnings: &'a mut Vec<String>,
     remaining: u64,
     count: usize,
@@ -12,12 +12,12 @@ pub(super) struct Decoder<'a> {
 impl<'a> Decoder<'a> {
     pub(super) fn new(
         dir: &'a Path,
-        profile: Option<&'a [u8]>,
+        metadata: &'a resources::Metadata,
         warnings: &'a mut Vec<String>,
     ) -> Self {
         Self {
             dir,
-            profile,
+            metadata,
             warnings,
             remaining: MAX_PIXELS,
             count: 0,
@@ -45,7 +45,7 @@ impl<'a> Decoder<'a> {
         if data.data.len() != 4 * data.width as usize * data.height as usize {
             return Err("PSD 图层数据不完整".into());
         }
-        if let Some(source) = self.profile {
+        if let Some(source) = self.metadata.profile.as_deref() {
             let target = icc::profile_bytes("srgb")?;
             if source != target {
                 icc_pixels::convert_rgba_in_place(
@@ -67,6 +67,7 @@ impl<'a> Decoder<'a> {
         self.warn("PSD 仅包含合成图，已作为一层打开。");
         Ok(Layer {
             name: "背景".into(),
+            srgb_blend: true,
             mask: None,
             visible: true,
             opacity: 1.0,
@@ -149,6 +150,9 @@ impl<'a> Decoder<'a> {
                 .0;
             let mut layer = Layer {
                 name,
+                srgb_blend: !info
+                    .id
+                    .is_some_and(|id| self.metadata.linear.contains(&(id as u32))),
                 mask: None,
                 clipped: source.clipping.unwrap_or_default(),
                 visible: source.hidden != Some(true),

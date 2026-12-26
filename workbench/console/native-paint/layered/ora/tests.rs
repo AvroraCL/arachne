@@ -60,7 +60,9 @@ fn reads_top_first_stacks_and_roundtrips_names_offsets_blends_and_alpha() -> Res
     let top = png(1, 1, [111, 22, 33, 77]);
     let bg = png(4, 1, [1, 2, 3, 255]);
     let source = dir.fixture(&xml, &[("data/top.png", &top), ("data/bg.png", &bg)]);
-    let stack = read(&source, &dir.0)?;
+    let mut stack = read(&source, &dir.0)?;
+    assert!(stack.layers.iter().all(|l| l.srgb_blend));
+    stack.layers[0].srgb_blend = false;
     assert_eq!((stack.width, stack.height), (320, 160));
     let [bottom, group] = stack.layers.as_slice() else {
         panic!()

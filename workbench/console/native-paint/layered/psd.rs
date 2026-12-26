@@ -100,7 +100,7 @@ fn bitmap(path: &Path, crop: bool) -> Result<(i32, i32, PixelData)> {
     ))
 }
 
-fn records(dir: &Path, layers: &[Layer]) -> Result<Vec<Source>> {
+fn records(dir: &Path, layers: &[Layer], spaces: &mut Vec<bool>) -> Result<Vec<Source>> {
     layers
         .iter()
         .map(|l| {
@@ -109,9 +109,11 @@ fn records(dir: &Path, layers: &[Layer]) -> Result<Vec<Source>> {
                 .find(|(key, _)| *key == l.blend)
                 .ok_or("PSD 不支持此图层混合模式")?
                 .1;
+            spaces.push(l.srgb_blend);
             let mut record = Source {
                 additional_info: LayerAdditionalInfo {
                     name: Some(l.name.clone()),
+                    id: Some(spaces.len() as f64),
                     ..Default::default()
                 },
                 hidden: Some(!l.visible),
@@ -134,7 +136,7 @@ fn records(dir: &Path, layers: &[Layer]) -> Result<Vec<Source>> {
                 });
             }
             if let Some(children) = &l.children {
-                record.children = Some(records(dir, children)?);
+                record.children = Some(records(dir, children, spaces)?);
                 record.opened = Some(true);
             } else {
                 let (x, y, data) =
@@ -149,11 +151,17 @@ fn records(dir: &Path, layers: &[Layer]) -> Result<Vec<Source>> {
 }
 
 pub(super) fn write(stack: &Stack, dir: &Path, output: &Path) -> Result<()> {
+    let mut spaces = Vec::new();
+    let children = records(dir, &stack.layers, &mut spaces)?;
     let psd = Psd {
         width: f64::from(stack.width),
         height: f64::from(stack.height),
         image_data: Some(bitmap(&dir.join("merged.png"), false)?.2),
-        children: Some(records(dir, &stack.layers)?),
+        children: Some(children),
+        image_resources: Some(ag_psd::psd::ImageResources {
+            xmp_metadata: resources::blend_xmp(&spaces),
+            ..Default::default()
+        }),
         ..Default::default()
     };
     let bytes = ag_psd::write_psd(
@@ -179,7 +187,7 @@ pub(super) fn read(source: &Path, dir: &Path, warnings: &mut Vec<String>) -> Res
     let height = u32::from_be_bytes(bytes[14..18].try_into()?);
     let width = u32::from_be_bytes(bytes[18..22].try_into()?);
     check_size(width, height)?;
-    let (document, profile) = resources::prepare(&mut bytes)?;
+    let (document, metadata) = resources::prepare(&mut bytes)?;
     let psd = ag_psd::read_psd(
         document,
         &ReadOptions {
@@ -193,7 +201,7 @@ pub(super) fn read(source: &Path, dir: &Path, warnings: &mut Vec<String>) -> Res
         },
     )?;
     drop(bytes);
-    let mut decoder = reader::Decoder::new(dir, profile.as_deref(), warnings);
+    let mut decoder = reader::Decoder::new(dir, &metadata, warnings);
     let resolved = psd.children.as_deref().unwrap_or_default();
     let layers = if resolved.is_empty() {
         let data = ag_psd::get_composite_image_data(&psd)?.ok_or("PSD 缺少图层和合成图")?;

@@ -101,6 +101,7 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str) -> Result<Sta
         let parent = raw["parentId"].as_str().unwrap_or_default().to_owned();
         let group = raw["kind"] == "group";
         let layer = Layer {
+            srgb_blend: raw["blendSpace"] == "srgb",
             mask: if format == "psd" {
                 super::mask::separate(dir, i, &input, &mut raw)?
             } else {

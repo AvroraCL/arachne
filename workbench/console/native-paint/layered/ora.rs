@@ -240,7 +240,8 @@ impl Import<'_> {
                 (x, y, None, Some(self.raster(src)?))
             };
             layers.push(Layer {
-                mask:None,
+                mask: None,
+                srgb_blend: node.attribute((super::BLEND_NS, "blend-space")) != Some("linear"),
                 name,
                 visible,
                 clipped: false,
@@ -364,6 +365,9 @@ impl Export<'_> {
                 r#"" visibility="{visibility}" opacity="{}" composite-op="{blend}""#,
                 layer.opacity
             )?;
+            if !layer.srgb_blend {
+                self.xml.push_str(r#" ara:blend-space="linear""#);
+            }
             match (&layer.children, &layer.file) {
                 (Some(children), None) if layer.x == 0 && layer.y == 0 => {
                     let isolation = if pass { "auto" } else { "isolate" };
@@ -417,8 +421,10 @@ pub(super) fn write(stack: &Stack, dir: &Path, output: &Path) -> Result<()> {
     let mut export = Export {
         dir,
         xml: format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?><image version="0.0.6" w="{}" h="{}"><stack>"#,
-            stack.width, stack.height
+            r#"<?xml version="1.0" encoding="UTF-8"?><image version="0.0.6" w="{}" h="{}" xmlns:ara="{}"><stack>"#,
+            stack.width,
+            stack.height,
+            super::BLEND_NS
         ),
         count: 0,
         pixels: MAX_PIXELS,
