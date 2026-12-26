@@ -14,7 +14,7 @@ export async function checkDrawingLinks({browser,origin,api,id,evidence,data}){
   const ready=await api(route+'/paint/commands',{revision:initial.revision,operations:[
     image('create',{patch:{name:'共用编号',width:512,height:512}}),
     image('addLayer',{layerId:'stripe',kind:'shape',patch:{name:'色标',shape:{kind:'rectangle',width:300,height:120,fill:'#ff5500',stroke:null,strokeWidth:0,cornerRadius:0}}}),
-    bind,{op:'textureSet',name:other,edit:bind}
+    bind,{op:'textureSet',name:other,edit:{...bind,newLayerId:'signal-ink'}}
   ]});
   const usage=cli('users','--document','design');
   assert.deepEqual(usage.bindings.map(b=>b.slot).sort(),[other,primary].sort());
@@ -32,19 +32,36 @@ export async function checkDrawingLinks({browser,origin,api,id,evidence,data}){
     await row.scrollIntoViewIfNeeded();
     await page.screenshot({path:path.join(evidence,'linked-drawing.png')});
     await row.getByText('定位').click();
-    await page.locator('#layers [data-layer-id="ink"] .layer-select:visible').waitFor();
+    await page.locator('#layers [data-layer-id="signal-ink"] .layer-select:visible').waitFor();
     await show('drawing');
     const changed=page.waitForResponse(res=>res.url().endsWith('/paint/commands')&&res.request().postData()?.includes('forkBinding'));
     await row.getByText('独立').click();
     const res=await changed;
     assert.ok(res.ok(),(await res.text()).slice(0,200));
-    const forked=await api(route),copy=forked.paint.textureSets[other].layers.find(l=>l.id==='ink').documentMaps.color;
+    const forked=await api(route),copy=forked.paint.textureSets[other].layers.find(l=>l.id==='signal-ink').documentMaps.color;
     assert.notEqual(copy,'design');
     assert.equal(forked.paint.layers.find(l=>l.id==='ink').documentMaps.color,'design');
     assert.deepEqual(forked.paint.imageDocuments[copy].layers,forked.paint.imageDocuments.design.layers);
     assert.equal(forked.revision,ready.revision+1);
-    const undo=await api(route+'/paint/undo',{revision:forked.revision});
-    assert.equal(undo.paint.textureSets[other].layers.find(l=>l.id==='ink').documentMaps.color,'design');
+    const live=async(revision,textureSet)=>{
+      const r=await fetch(origin+route+'/paint/live',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+        body:JSON.stringify({revision,resolution:256,textureSet,format:'legacy'})});
+      assert.ok(r.ok,r.ok?'':await r.text());
+      const pixels=Buffer.from(await r.arrayBuffer());
+      assert.equal(pixels.length,256*256*6);
+      return pixels;
+    };
+    const original=await live(forked.revision,primary),signal=await live(forked.revision,other);
+    const edited=await api(route+'/paint/commands',{revision:forked.revision,operations:[
+      image('updateLayer',{documentId:copy,layerId:'stripe',patch:{opacity:0}})
+    ]});
+    assert.ok(original.equals(await live(edited.revision,primary)));
+    assert.ok(!signal.equals(await live(edited.revision,other)));
+    const reverted=await api(route+'/paint/undo',{revision:edited.revision});
+    assert.ok(signal.equals(await live(reverted.revision,other)));
+    console.log('PASS M-01 live pixels isolated and restored');
+    const undo=await api(route+'/paint/undo',{revision:reverted.revision});
+    assert.equal(undo.paint.textureSets[other].layers.find(l=>l.id==='signal-ink').documentMaps.color,'design');
     assert.ok(!undo.paint.imageDocuments[copy]);
     const next=cli('fork','--document','design','--layer','ink','--channel','color','--slot',primary,'--if-revision',String(undo.revision));
     assert.equal(cli('users','--document',next.document).bindings[0].slot,primary);
