@@ -57,7 +57,10 @@ export function shareInstances(doc,node,transforms){
     const id=doc.nodes.length,base=(obj.name||'实例')+'_'+id;
     let name=base,j=1;while(names.has(name))name=base+'_'+j++;
     names.add(name);
-    doc.nodes.push({name,matrix,mesh:obj.mesh});siblings.push(id);
+    // glTF node weights override the mesh defaults shared by all instances.
+    const instance={name,matrix,mesh:obj.mesh};
+    if(obj.weights)instance.weights=obj.weights.slice();
+    doc.nodes.push(instance);siblings.push(id);
     copies.push({from:node,node:id,name,sourceName:obj.name??''});
   }
   return copies;

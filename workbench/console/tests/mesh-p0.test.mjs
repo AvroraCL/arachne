@@ -245,3 +245,24 @@ test('clipped mirror interpolates authored normals and keeps diagonals on faces 
   const expected=signature(loadPart(unpack(source),0).faces.get(0));
   for(const face of loadPart(unpack(tangent.bytes),0).faces.values())assert.deepEqual(signature(face),expected);
 });
+
+test('shared geometry instances keep node morph weights on reload and after stack replay',async()=>{
+  const {doc,bin}=unpack(fixture([[0,0,0],[1,0,0],[1,1,0]],[[0,1,2]]));
+  const w=writer(doc,bin),mesh=doc.meshes[0];
+  mesh.weights=[.25];
+  doc.nodes[0].weights=[.75];
+  mesh.primitives[0].targets=[{POSITION:w.attribute([0,0,2,0,0,2,0,0,2],'VEC3',5126)}];
+  const bytes=w.finish();
+  const op={type:'geometryNodes',graph:[{type:'ring',count:3,radius:200}],shared:true};
+  const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
+  const {Vector3}=await import('three');
+  const result=await edit(bytes,op);
+  for(const {bytes:b} of [result,await edit(result.bytes,op,{index:0})]){
+    const {scene}=await new GLTFLoader().parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.length),'');
+    assert.equal(scene.children.length,3);
+    for(const obj of scene.children){
+      assert.equal(obj.morphTargetInfluences[0],.75);
+      assert.equal(obj.getVertexPosition(0,new Vector3()).z,1.5);
+    }
+  }
+});
