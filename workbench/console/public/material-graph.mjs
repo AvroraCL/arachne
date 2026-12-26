@@ -87,11 +87,11 @@ export function glassSurfaces(doc,draft){
   const inspect=(name,stack,edit)=>{
     const graph=edit?.op==='shader'?edit.graph:stack?.materialGraph;
     if(!graph?.nodes.some(node=>node.type==='glass'||node.type==='principled'))return;
-    const {nodes,glassIor,glassIorMap}=compileMaterialGraph(graph,doc.paint.assets);
+    const {nodes,glassIor,glassIorMap,glassSurface}=compileMaterialGraph(graph,doc.paint.assets);
     const physical=nodes.some(n=>n.type==='principled');
     const mixed=nodes.some(n=>['mixSurface','addSurface'].includes(n.type));
     if(!physical&&!nodes.some(n=>n.type==='glass'))return;
-    if(physical||mixed){
+    if((physical||mixed)&&!glassSurface){
       // Physical lobes use renderer uniforms. Textured mixes are baked for
       // PBR channels, while their optical weights use the authored factor.
       const recipes=new Map();
@@ -111,7 +111,7 @@ export function glassSurfaces(doc,draft){
       }
       return;
     }
-    const node=nodes.find(n=>n.type==='glass');
+    const node=nodes.find(n=>n.type==='glass'&&(!glassSurface||n.id===glassSurface));
     if(!node)return;
     const {ior,anisotropy=0,anisotropyRotation=0,filmThickness=0,filmIor=1.33}=node.params;
     surfaces.set(name,{ior:glassIor??ior,iorMap:!!glassIorMap,anisotropy,anisotropyRotation,filmThickness,filmIor});

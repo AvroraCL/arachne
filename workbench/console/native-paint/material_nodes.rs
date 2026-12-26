@@ -2,6 +2,10 @@
 //! All color math is linear. Normal maps use encoded tangent-space RGB.
 use super::{Field, Source, Tile};
 
+#[path = "material_scalar.rs"]
+mod scalar;
+use scalar::ratio;
+
 pub(super) struct Compute {
     pub op: Op,
     pub args: Vec<Source>,
@@ -126,13 +130,6 @@ fn curve(points: [f64; 5], x: f64) -> f64 {
     mix(points[j], points[j + 1], f * f * (3. - 2. * f))
         + f * (1. - f) * ((1. - f) * tangent(j) - f * tangent(j + 1))
 }
-fn ratio(a: f64, b: f64) -> f64 {
-    if b.abs() > 1e-12 {
-        a / b
-    } else {
-        0.
-    }
-}
 fn math(mode: u8, a: f64, b: f64) -> f64 {
     match mode {
         0 => a.powf(b),
@@ -192,21 +189,10 @@ impl Tile<'_> {
             let v = |k: usize| -> V { std::array::from_fn(|j| args[k].value(i, j)) };
             let one = |x| [x, 0., 0.];
             let result: V = match op.op {
-                Range(clamp) => {
-                    let t = ratio(s(0) - s(1), s(2) - s(1));
-                    one(s(3) + (s(4) - s(3)) * if clamp { t.clamp(0., 1.) } else { t })
-                }
-                Clamp => one(s(0).max(s(1).min(s(2))).min(s(1).max(s(2)))),
+                Range(clamp) => one(scalar::map_range(s(0), s(1), s(2), s(3), s(4), clamp)),
+                Clamp => one(scalar::clamp(s(0), s(1), s(2))),
                 Math(mode) => one(math(mode, s(0), s(1))),
-                Fresnel => {
-                    let n = s(0).max(1.);
-                    let c = s(1).abs().min(1.);
-                    let t = (1. - (1. - c * c) / (n * n)).sqrt();
-                    one(
-                        (ratio(c - n * t, c + n * t).powi(2) + ratio(t - n * c, t + n * c).powi(2))
-                            * 0.5,
-                    )
-                }
+                Fresnel => one(scalar::fresnel(s(0), s(1))),
                 Invert => v(0).map(|a| mix(a, 1. - a, s(1))),
                 Curve(knots) => v(0).map(|a| mix(a, curve(knots, a), s(1))),
                 Blend(mode) => std::array::from_fn(|j| {
