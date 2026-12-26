@@ -84,8 +84,7 @@ export function createSession(project,getView,error,previewPending){
     }
     return initial();
   }
-  function initial(){
-    const {kind,target}=current;
+  function initial({kind,target}=current){
     if(kind==='bone')return [0,0,0,0,0,0];
     if(kind==='shape')return [0];
     if(kind==='ik')return clip.bones?.find(b=>b.id===target)?.tail||[0,0,0];
@@ -455,7 +454,7 @@ export function createSession(project,getView,error,previewPending){
     get bindingEdit(){return bindingEdit;},
     setBindingEdit(on){if(bindingEdit!==on){bindingEdit=on;preview();}},
     get pose(){return draft?[...pose.filter(p=>!same(p,current)),{...current,values:draft}]:pose;},
-    title,entries,values,track,key,select,write,save,changeKey,play,stop,output,sync,
+    title,entries,values,initial,track,key,select,write,save,changeKey,play,stop,output,sync,
     playClip({start,end}){
       stop();seek(start);playRange([start,end]);
     },

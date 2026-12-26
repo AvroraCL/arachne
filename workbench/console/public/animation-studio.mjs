@@ -304,9 +304,14 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
       input('动作名称',entry.name,name=>name&&save({actions:library.map(a=>a===entry?{...a,name}:a)}));
       row(act('插入动作',()=>{
         const action=structuredClone(entry.track);
-        if(t?.kind===action.kind)action.target=t.target;
+        // Selection can point to a joint before its first track is keyed.
+        if(s.current.kind===action.kind&&s.current.target)action.target=s.current.target;
         let tracks=s.clip.tracks;
-        if(!tracks.some(x=>same(x,action)))tracks=[...tracks,{kind:action.kind,target:action.target,keys:[{...action.keys[0],frame:s.frame}]}];
+        if(!tracks.some(x=>same(x,action))){
+          // The new base track also drives every frame outside the strip.
+          const key={frame:s.frame,interpolation:'linear',values:[...s.initial(action)]};
+          tracks=[...tracks,{kind:action.kind,target:action.target,keys:[key]}];
+        }
         currentStrip=list.length;
         const length=action.keys.at(-1).frame-action.keys[0].frame+1;
         save({tracks,strips:[...list,{action,name:entry.name,lane:0,start:s.frame,length,repeat:1,influence:1,add:false,muted:false}]});
