@@ -362,6 +362,11 @@ pub(super) fn extract(input: &Path, out: &Path) -> Result<Option<Value>> {
     let metadata = serde_json::to_vec(&doc)?;
     let model = RegisteredGlb::parse_chunks(&metadata, bin, true, true)?;
     let rig = collect(&model, &source, labels)?;
+    // Unused resources and alternate scenes can contain rigs even when the
+    // active scene is static. Register the original GLB intact in that case.
+    if rig.bones.is_empty() && rig.shapes.is_empty() {
+        return Ok(None);
+    }
     let clip = motion::bake(&model, &source, &rig)?;
     crate::animation::Clip::read(clip.clone())?;
     write_glb(out, &metadata, bin)?;

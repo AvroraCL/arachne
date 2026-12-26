@@ -106,6 +106,21 @@ test('角色导入后保存重开，保留父子骨骼、蒙皮、形态键与�
   assert.deepEqual(moved.shapes[0].deltas,{1:actual.shapes[0].deltas[0]});
   for(const invalid of [[0,0],[2,1],[geometry.attributes.position.count]])
     await assert.rejects(sparseShape(invalid,false,4),/形态键|绑定/);
+  const multi=structuredClone(exported);
+  const panel=structuredClone(multi.meshes[0].primitives[0]);
+  delete panel.targets;
+  delete panel.attributes.JOINTS_0;
+  delete panel.attributes.WEIGHTS_0;
+  const panelMesh=multi.meshes.push({name:'Panel',primitives:[panel]})-1;
+  const panelNode=multi.nodes.push({name:'Panel',mesh:panelMesh})-1;
+  multi.scene=multi.scenes.push({nodes:[panelNode]})-1;
+  await fs.writeFile(input,writer(multi,bin).finish());
+  const staticDoc=read((await load()).id);
+  assert.ok(!staticDoc.paint.animation?.bones?.length);
+  const saved=unpack(await fs.readFile(staticDoc.source.reviewSource));
+  assert.equal(saved.doc.nodes[saved.doc.scenes[saved.doc.scene].nodes[0]].name,'Panel');
+  assert.equal(saved.doc.skins[0].joints.length,2);
+  assert.equal(saved.doc.animations.length,2);
   const attr=exported.meshes[0].primitives[0].attributes;
   bin.writeUInt16LE(60000,exported.bufferViews[exported.accessors[attr.JOINTS_0].bufferView].byteOffset);
   await fs.writeFile(input,writer(exported,bin).finish());
