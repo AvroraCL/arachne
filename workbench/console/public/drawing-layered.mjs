@@ -13,10 +13,10 @@ const exportNotes={
   psd:'位图蒙版可继续编辑。文字、形状和效果按层转为像素。',
   ora:'文字、形状、图层蒙版和效果按层转为像素。组蒙版和剪贴关系请改用 PSD。'
 };
-const outputSpace=(image,format)=>format==='ora'&&image?.bitDepth===16?'16 位 sRGB':'8 位 sRGB';
+const outputSpace=image=>image?.bitDepth===16?'16 位 sRGB':'8 位 sRGB';
 export function layeredChoices(run,image){
   return Object.entries(formats).map(([format,label])=>({
-    label:'分层 '+label,icon:'layers',shortcut:outputSpace(image,format),run:()=>run(format),
+    label:'分层 '+label,icon:'layers',shortcut:outputSpace(image),run:()=>run(format),
     title:exportNotes[format]
   }));
 }
@@ -58,7 +58,7 @@ export function chooseEmbeddedComposite(file,reason,signal){
 export function chooseLayeredCopy(image,format,signal){
   const label=formats[format];
   return messageDialog('导出分层 '+label,[
-    image.name+'　'+image.width+' × '+image.height+' px　'+outputSpace(image,format),
+    image.name+'　'+image.width+' × '+image.height+' px　'+outputSpace(image),
     '保留图层组、可见性、不透明度和常用混合模式。'+exportNotes[format],
     '工程原稿不变。只需当前合成画面时可导出 PNG。'
   ],[['','取消'],['png','导出 PNG'],[format,'导出 '+label]],signal);

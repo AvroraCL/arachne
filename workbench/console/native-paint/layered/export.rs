@@ -117,7 +117,7 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str) -> Result<Sta
                 .ok_or("分层图像占用过大，请减少导出图层或缩小副本尺寸")?;
         }
     }
-    let wide = format == "ora" && image["bitDepth"] == 16;
+    let wide = image["bitDepth"] == 16;
     render(&input, &dir.join("merged.png"), None, wide)?;
     let active = input.image_document_id.clone();
     let layers = input.embedded_documents.get_mut(&active).unwrap()["layers"].take();

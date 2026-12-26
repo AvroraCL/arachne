@@ -6,11 +6,9 @@ use ag_psd::{
     psd::{BlendMode, Layer as Source, LayerAdditionalInfo, Psd, ReadOptions, WriteOptions},
     PixelData,
 };
-use std::{
-    fs::{self, File},
-    io::{BufWriter, Write},
-    path::Path,
-};
+#[cfg(test)]
+use std::io::Write;
+use std::{fs, path::Path};
 mod composite;
 mod plane;
 mod reader;
@@ -44,140 +42,9 @@ const BLENDS: &[(&str, BlendMode)] = &[
     ("saturation", BlendMode::Saturation),
 ];
 
-fn bitmap(path: &Path, crop: bool) -> Result<(i32, i32, PixelData)> {
-    let mut reader = document_png::open_raster(path)?;
-    let (w, h) = reader.info().size();
-    check_size(w, h)?;
-    let mut pixels = document_png::read_png_rgba(&mut reader, false)?;
-    let width = w as usize;
-    if !crop {
-        return Ok((
-            0,
-            0,
-            PixelData {
-                width: w,
-                height: h,
-                data: pixels.into_flattened(),
-            },
-        ));
-    }
-    // Trimming before handing pixels to the writer saves a full canvas per
-    // small element. Keep an explicit transparent pixel for an empty layer.
-    let (mut x0, mut y0, mut x1, mut y1) = (width, h as usize, 0, 0);
-    for (y, row) in pixels.chunks_exact(width).enumerate() {
-        if let Some(left) = row.iter().position(|p| p[3] != 0) {
-            x0 = x0.min(left);
-            y0 = y0.min(y);
-            x1 = x1.max(row.iter().rposition(|p| p[3] != 0).unwrap() + 1);
-            y1 = y + 1;
-        }
-    }
-    if x1 == 0 {
-        return Ok((
-            0,
-            0,
-            PixelData {
-                width: 1,
-                height: 1,
-                data: vec![0; 4],
-            },
-        ));
-    }
-    let (w, h) = (x1 - x0, y1 - y0);
-    if w != width || h * width != pixels.len() {
-        for y in 0..h {
-            let start = (y0 + y) * width + x0;
-            pixels.copy_within(start..start + w, y * w);
-        }
-        pixels.truncate(w * h);
-        pixels.shrink_to_fit();
-    }
-    Ok((
-        x0 as i32,
-        y0 as i32,
-        PixelData {
-            width: w as u32,
-            height: h as u32,
-            data: pixels.into_flattened(),
-        },
-    ))
-}
-
-fn records(dir: &Path, layers: &[Layer], spaces: &mut Vec<bool>) -> Result<Vec<Source>> {
-    layers
-        .iter()
-        .map(|l| {
-            let mode = BLENDS
-                .iter()
-                .find(|(key, _)| *key == l.blend)
-                .ok_or("PSD 不支持此图层混合模式")?
-                .1;
-            spaces.push(l.srgb_blend);
-            let mut record = Source {
-                additional_info: LayerAdditionalInfo {
-                    name: Some(l.name.clone()),
-                    id: Some(spaces.len() as f64),
-                    ..Default::default()
-                },
-                hidden: Some(!l.visible),
-                opacity: Some(l.opacity),
-                clipping: Some(l.clipped),
-                blend_mode: Some(mode),
-                ..Default::default()
-            };
-            if let Some(mask) = &l.mask {
-                let (_, _, data) = bitmap(&dir.join(&mask.file), false)?;
-                record.additional_info.mask = Some(ag_psd::psd::LayerMaskData {
-                    top: Some(f64::from(mask.y)),
-                    left: Some(f64::from(mask.x)),
-                    disabled: Some(!mask.enabled),
-                    default_color: Some(if mask.base < 0.5 { 0.0 } else { 255.0 }),
-                    user_mask_density: (mask.density != 1.0).then_some(mask.density),
-                    user_mask_feather: (mask.feather != 0.0).then_some(mask.feather),
-                    image_data: Some(data),
-                    ..Default::default()
-                });
-            }
-            if let Some(children) = &l.children {
-                record.children = Some(records(dir, children, spaces)?);
-                record.opened = Some(true);
-            } else {
-                let (x, y, data) =
-                    bitmap(&dir.join(l.file.as_deref().ok_or("找不到图层文件")?), true)?;
-                record.left = Some(f64::from(l.x + x));
-                record.top = Some(f64::from(l.y + y));
-                record.image_data = Some(data);
-            }
-            Ok(record)
-        })
-        .collect()
-}
-
-pub(super) fn write(stack: &Stack, dir: &Path, output: &Path) -> Result<()> {
-    let mut spaces = Vec::new();
-    let children = records(dir, &stack.layers, &mut spaces)?;
-    let psd = Psd {
-        width: f64::from(stack.width),
-        height: f64::from(stack.height),
-        image_data: Some(bitmap(&dir.join("merged.png"), false)?.2),
-        children: Some(children),
-        image_resources: Some(ag_psd::psd::ImageResources {
-            xmp_metadata: resources::blend_xmp(&spaces),
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
-    let bytes = ag_psd::write_psd(
-        &psd,
-        &WriteOptions {
-            no_background: Some(true),
-            compress: Some(true),
-            ..Default::default()
-        },
-    );
-    drop(psd);
-    resources::with_profile(&bytes, BufWriter::new(File::create_new(output)?))
-}
+mod encoded;
+mod output;
+pub(super) use output::write;
 
 #[cfg(test)]
 fn read(source: &Path, dir: &Path, warnings: &mut Vec<String>) -> Result<Stack> {

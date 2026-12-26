@@ -319,6 +319,23 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
       console.log('PASS M-01 ORA16',key,'max sample difference',max);
     }
     await shot('wide-ora');
+    const psd16=await deliver('PSD','PSD','psd','精度检查',16);
+    assert.equal(psd16.readUInt16BE(22),16);
+    assert.ok(psd16.includes('8BIMLr16'));
+    const reopened16=await open('重开高精度.psd',psd16,'drop');
+    if(!reopened16.ok())assert.fail(await reopened16.text());
+    const copyId=(await reopened16.json()).documentId;
+    await editor.getByRole('tab',{name:'重开高精度',selected:true,exact:true}).waitFor();
+    const copyBoard=(await api(url)).paint.imageDocuments[copyId];
+    assert.equal(copyBoard.bitDepth,16);
+    assert.equal(copyBoard.layers[0].name,'M-01 丝印');
+    const roundtrip=unzipSync(await deliver('OpenRaster','OpenRaster','ora','重开高精度',16));
+    for(const key of ['mergedimage.png','data/layer0000.png']){
+      const decoded=await sharp(roundtrip[key]).toColourspace('rgb16').raw({depth:'ushort'}).toBuffer();
+      assert.ok(decoded.equals(Buffer.from(wide.samples.buffer)),'PSD16 changed ink or alpha in '+key);
+    }
+    await shot('wide-psd');
+    console.log('PASS M-01 PSD16 ink, alpha and PNG16 post-export samples');
     assert.deepEqual(errors,[]);
   }catch(error){
     console.error(errors,(await page.locator('body').innerText()).slice(-500));await shot('layered-failure');throw error;

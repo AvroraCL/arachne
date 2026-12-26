@@ -16,6 +16,17 @@ impl Drop for Scratch {
     }
 }
 
+fn bitmap(path: &Path) -> Result<PixelData> {
+    let mut reader = document_png::open_raster(path)?;
+    let (width, height) = reader.info().size();
+    let data = document_png::read_png_rgba(&mut reader, false)?.into_flattened();
+    Ok(PixelData {
+        width,
+        height,
+        data,
+    })
+}
+
 fn rgba(w: u32, h: u32, color: [u8; 4]) -> PixelData {
     PixelData {
         width: w,
@@ -147,7 +158,7 @@ fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
     assert_eq!(layers[1].blend, "screen");
     assert_eq!(layers[1].opacity, 0.6);
     assert_eq!((layers[0].x, layers[0].y), (1, 7));
-    let sample = bitmap(&dir.join(layers[0].file.as_ref().unwrap()), false)?.2;
+    let sample = bitmap(&dir.join(layers[0].file.as_ref().unwrap()))?;
     assert_eq!((sample.width, sample.height), (1, 1));
     assert_eq!(sample.data, [31, 201, 180, 78]);
     Ok(())
@@ -261,6 +272,91 @@ fn composite_distinguishes_saved_selection_from_transparency_and_checks_zip() ->
                 [32, 220, 64, 255, 37, 225, 69, 255, 28, 216, 60, 255].repeat(2)
             );
             assert!(read(&data[..data.len() - 1]).is_err());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn wide_psd_keeps_layer_and_group_mask_codes_and_transparent_compatibility_preview() -> Result<()> {
+    let src = Scratch::new();
+    let w = 513;
+    let h = 3;
+    let row: Vec<u8> = (0..w as u16)
+        .flat_map(|x| [x + 0x37ff, 0x7777 - x, 32768, x + 49152])
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    let mask: Vec<u8> = (0..w as u16)
+        .map(|x| x + 0x80ff)
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    for (name, color, pixels) in [
+        ("merged.png", png::ColorType::Rgba, &row),
+        ("mask.png", png::ColorType::Grayscale, &mask),
+    ] {
+        let mut info = document_png::document_png_info(w, h, color, 0, &[]);
+        info.bit_depth = png::BitDepth::Sixteen;
+        fs::write(
+            src.0.join(name),
+            document_png::encode(info, false, |_| pixels)?,
+        )?;
+    }
+    let mut leaf = Layer::composite("merged.png".into());
+    leaf.x = -2;
+    leaf.y = 4;
+    let mut group = Layer::composite(String::new());
+    group.name = "编号组".into();
+    group.x = 0;
+    group.y = 0;
+    group.file = None;
+    group.mask = Some(Mask {
+        file: "mask.png".into(),
+        x: 9,
+        y: -3,
+        enabled: false,
+        base: 1.,
+        density: 0.6,
+        feather: 1.5,
+    });
+    group.children = Some(vec![leaf]);
+    let stack = Stack {
+        width: w,
+        height: h,
+        bit_depth: 16,
+        layers: vec![group],
+    };
+    let output = src.0.join("wide.psd");
+    write(&stack, &src.0, &output)?;
+    let bytes = fs::read(&output)?;
+    assert_eq!(&bytes[22..26], &[0, 16, 0, 3]);
+    assert!(bytes.windows(8).any(|word| word == b"8BIMLr16"));
+    let preview = composite::Preview::locate(&bytes, &Default::default())?
+        .decode(w, h)?
+        .collect()?;
+    for (a, b) in preview
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .zip(row.repeat(h as usize).as_chunks::<2>().0)
+    {
+        assert!(u16::from_be_bytes(*a).abs_diff(u16::from_be_bytes(*b)) <= 1);
+    }
+    let copy = Scratch::new();
+    let reopened = read(&output, &copy.0, &mut vec![])?;
+    assert_eq!(reopened.bit_depth, 16);
+    let group = &reopened.layers[0];
+    let m = group.mask.as_ref().unwrap();
+    assert_eq!(
+        (m.x, m.y, m.enabled, m.feather, m.density),
+        (9, -3, false, 1.5, 0.6)
+    );
+    let leaf = &group.children.as_ref().unwrap()[0];
+    assert_eq!((leaf.x, leaf.y), (-2, 4));
+    for (file, expected) in [(&m.file, &mask), (leaf.file.as_ref().unwrap(), &row)] {
+        let mut png = document_png::open_raster(copy.0.join(file))?;
+        assert_eq!(png.info().bit_depth, png::BitDepth::Sixteen);
+        for _ in 0..h {
+            assert_eq!(png.next_row()?.unwrap().data(), expected);
         }
     }
     Ok(())
@@ -439,17 +535,14 @@ fn raster_mask_uses_its_own_origin_default_and_density() -> Result<()> {
     )?;
     let mut warnings = vec![];
     let stack = read(&path, &temp.0, &mut warnings)?;
-    let png = bitmap(&temp.0.join(stack.layers[0].file.as_ref().unwrap()), false)?.2;
+    let png = bitmap(&temp.0.join(stack.layers[0].file.as_ref().unwrap()))?;
     assert_eq!(
         png.data.chunks_exact(4).map(|p| p[3]).collect::<Vec<_>>(),
         [140, 140, 140, 140]
     );
     let mask = stack.layers[0].mask.as_ref().unwrap();
     assert_eq!((mask.x, mask.y, mask.base, mask.enabled), (1, 2, 1.0, true));
-    assert_eq!(
-        bitmap(&temp.0.join(&mask.file), false)?.2.data,
-        [0, 0, 0, 255]
-    );
+    assert_eq!(bitmap(&temp.0.join(&mask.file))?.data, [0, 0, 0, 255]);
     assert!(warnings.is_empty());
     Ok(())
 }
