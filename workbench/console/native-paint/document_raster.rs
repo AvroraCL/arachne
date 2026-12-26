@@ -31,7 +31,7 @@ use crate::mask::DOCUMENT_TILE_PIXELS;
 use crate::mask_replay::{MaskHistory, MaskPixels};
 use crate::preview_wire::{encode_brush_tile, BrushWindow, ABOVE, BELOW, FEATHER, MASK};
 use crate::sampling::{
-    arachne_plan_image_placement_v1, arachne_sample_affine_v3, draw_warped_layer, WarpedLayer,
+    affine_footprint, arachne_plan_image_placement_v1, sample_affine_region, draw_warped_layer, WarpedLayer,
 };
 use crate::shapes::{Shape, ShapeStyle};
 use crate::stroke_blocks::decode_strokes;
@@ -1357,18 +1357,27 @@ impl Canvas<'_> {
                 let placement = Placement::deserialize(raw)?.values();
                 if let Some(instance) = embedded::instance(raw)? {
                     let image = &self.embedded[&instance];
-                    self.image(paint, image.size, &image.pixels, placement, warp.as_ref())?;
+                    self.image(paint, image.size, &image.pixels, placement, warp.as_ref(), [0, 0, image.size[0]])?;
                 } else {
                     if let Some(image)=self.image_cache.filter(|img|raw["id"]==img.id && paint.channel.is_none()){
-                        return self.image(paint,image.size,&image.pixels,placement,warp.as_ref());
+                        return self.image(paint, image.size, &image.pixels, placement, warp.as_ref(), [0, 0, image.size[0]]);
                     }
-                    let (size, pixels) = document_raster_plane(
-                        self.asset(&raw["asset"])?,
-                        self.space,
-                        !raw["text"].is_null() || paint.channel.is_some(),
-                        None,
+                    let reader = crate::document_png::open_raster(self.asset(&raw["asset"])?)?;
+                    let size = [reader.info().width as usize, reader.info().height as usize];
+                    let sample = paint.local_pixel();
+                    let [x, y, stride, height] = if warp.is_none()
+                        && (self.grid[0] < self.grid[1] || sample.is_some())
+                    {
+                        let (matrix, _, side) = self.image_placement(size, placement, sample);
+                        affine_footprint(size, matrix, side)
+                    } else {
+                        [0, 0, size[0], size[1]]
+                    };
+                    let pixels = crate::document_png::placed_image_pixels(
+                        reader, self.space, !raw["text"].is_null() || paint.channel.is_some(),
+                        [x, y, stride, height],
                     )?;
-                    self.image(paint, size, &pixels, placement, warp.as_ref())?;
+                    self.image(paint, size, &pixels, placement, warp.as_ref(), [x, y, stride])?;
                 }
             }
             Some("shape") => {
@@ -1474,6 +1483,29 @@ impl Canvas<'_> {
         Ok(())
     }
 
+    fn image_placement(
+        &self, size: [usize; 2], placement: [f64; 6], sample: Option<usize>,
+    ) -> ([f64; 6], [usize; 2], usize) {
+        let [side, raster, left, bottom] = self.grid;
+        let top = raster - bottom - side;
+        let mut affine = [0.0; 6];
+        let mut rows = [0; 2];
+        let (side, left, top) = sample.map_or((side, left, top), |id| {
+            (1, left + id % side, top + side - 1 - id / side)
+        });
+        arachne_plan_image_placement_v1(
+            &size,
+            &[side; 2],
+            raster,
+            &placement,
+            &[0, 0, left as isize, top as isize],
+            true,
+            &mut affine,
+            &mut rows,
+        );
+        (affine, rows, side)
+    }
+
     fn image(
         &self,
         paint: &mut LayerPaint<'_>,
@@ -1481,6 +1513,7 @@ impl Canvas<'_> {
         pixels: &[Pixel],
         placement: [f64; 6],
         warp: Option<&AuthoredWarp>,
+        crop @ [ox, oy, stride]: [usize; 3],
     ) -> Result<()> {
         if let Some(warp) = warp {
             draw_warped_layer(
@@ -1497,7 +1530,7 @@ impl Canvas<'_> {
         let sample = paint.local_pixel();
         if size == [raster; 2] && placement == [0.5, 0.5, 1.0, 0.0, 1.0, 1.0] {
             if let Some(id) = sample {
-                let offset = (top + side - 1 - id / side) * raster + left + id % side;
+                let offset = (top + side - 1 - id / side - oy) * stride + left + id % side - ox;
                 let ink = pixels[offset];
                 if ink[3] > 0.0 {
                     paint.draw(std::iter::once((id, ink)));
@@ -1506,7 +1539,7 @@ impl Canvas<'_> {
             }
             for [first, last, _, _] in bands([0, side, 0, side]) {
                 paint.draw((first..last).flat_map(|row| {
-                    let start = (top + side - 1 - row) * raster + left;
+                    let start = (top + side - 1 - row - oy) * stride + left - ox;
                     pixels[start..start + side]
                         .iter()
                         .copied()
@@ -1517,45 +1550,23 @@ impl Canvas<'_> {
             }
             return Ok(());
         }
-        let mut affine = [0.0; 6];
-        let mut rows = [0; 2];
-        let (side, left, top) = sample.map_or((side, left, top), |id| {
-            (1, left + id % side, top + side - 1 - id / side)
-        });
-        arachne_plan_image_placement_v1(
-            &size,
-            &[side; 2],
-            raster,
-            &placement,
-            &[0, 0, left as isize, top as isize],
-            true,
-            &mut affine,
-            &mut rows,
-        );
-        let step = (131072 / side).max(1);
-        let [width, height] = size;
+        let (affine, rows, side) = self.image_placement(size, placement, sample);
+        if rows[0] >= rows[1] {
+            return Ok(());
+        }
+        let step = (131072 / side).max(1).min(rows[1] - rows[0]);
         let mut ids = Vec::<isize>::with_capacity(step * side);
         let mut values = Vec::<Pixel>::with_capacity(step * side);
         for start in (rows[0]..rows[1]).step_by(step) {
             let count = step.min(rows[1] - start);
             ids.clear();
             values.clear();
-            // Buffers cover the entire band. Each emitted pixel has a unique
-            // index inside this target grid.
-            let used = unsafe {
-                arachne_sample_affine_v3(
-                    pixels.as_ptr(),
-                    width,
-                    height,
-                    &affine,
-                    side,
-                    side,
-                    start,
-                    count,
-                    values.spare_capacity_mut().as_mut_ptr(),
-                    ids.spare_capacity_mut().as_mut_ptr(),
-                )
-            };
+            let used = sample_affine_region(
+                pixels, size, crop, affine, [side; 2], start,
+                &mut values.spare_capacity_mut()[..count * side],
+                Some(&mut ids.spare_capacity_mut()[..count * side]),
+            );
+            // The sampler initializes exactly the occupied prefix of both bands.
             unsafe {
                 ids.set_len(used);
                 values.set_len(used);

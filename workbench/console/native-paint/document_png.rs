@@ -677,7 +677,29 @@ pub struct RasterReply {
 pub(crate) fn document_raster_plane(
     path: &Path, space: &str, authored: bool, checkpoint: Option<(usize, Option<[usize; 3]>)>,
 ) -> Result<([usize; 2], Vec<[f32; 4]>), Box<dyn std::error::Error>> {
-    let mut reader = open_raster(path)?;
+    let reader = open_raster(path)?;
+    let size = [reader.info().width, reader.info().height];
+    decode_plane(reader, space, authored, checkpoint, [0, 0, size[0], size[1]])
+}
+
+/// Decode a top-down source crop directly to premultiplied working pixels.
+/// Checkpoint crops instead use the original bottom-up editing-grid layout.
+pub(crate) fn placed_image_pixels(
+    reader: RasterReader, space: &str, authored: bool, crop: [usize; 4],
+) -> Result<Vec<[f32; 4]>, Box<dyn std::error::Error>> {
+    let [x, y, w, h] = crop;
+    if w == 0 || h == 0 || w > (reader.info().width as usize).saturating_sub(x)
+        || h > (reader.info().height as usize).saturating_sub(y)
+    {
+        return Err("置入图像取样范围无效".into());
+    }
+    Ok(decode_plane(reader, space, authored, None, crop.map(|n| n as u32))?.1)
+}
+
+fn decode_plane(
+    mut reader: RasterReader, space: &str, authored: bool,
+    checkpoint: Option<(usize, Option<[usize; 3]>)>, source: [u32; 4],
+) -> Result<([usize; 2], Vec<[f32; 4]>), Box<dyn std::error::Error>> {
     let (width, height) = (reader.info().width, reader.info().height);
     if checkpoint.is_none()
         && reader.info().bit_depth == BitDepth::Sixteen
@@ -686,14 +708,19 @@ pub(crate) fn document_raster_plane(
     {
         let color = raster_color(reader.info(), space, authored)?;
         if color.conversion.is_none() {
-            let size = crate::glb_image::checked_size(width, height)?;
+            crate::glb_image::checked_size(width, height)?;
+            let [x, y, w, h] = source.map(|n| n as usize);
+            let size = [w, h];
             let decode = crate::transfer::WorkingTransfer::new(color.transfer);
             let channels = reader.info().color_type.samples();
             let mut pixels = Vec::new();
             pixels.try_reserve_exact(size[0] * size[1])?;
-            for _ in 0..height {
+            for line in 0..height as usize {
                 let row = reader.next_row()?.ok_or("16 位 PNG 不完整")?;
-                for p in row.data().chunks_exact(channels * 2) {
+                if !(y..y+h).contains(&line) {
+                    continue;
+                }
+                for p in row.data().chunks_exact(channels * 2).skip(x).take(w) {
                     let read =
                         |i: usize| f32::from(u16::from_be_bytes([p[i * 2], p[i * 2 + 1]])) / 65535.;
                     let rgb = if channels < 3 {
@@ -727,7 +754,7 @@ pub(crate) fn document_raster_plane(
         }
         (crop, extent)
     } else {
-        ([0, 0, width, height], [width, height])
+        (source, [source[2], source[3]])
     };
     let size = extent.map(|value| value as usize);
     let count = size[0].checked_mul(size[1]).ok_or("图像尺寸无效")?;
