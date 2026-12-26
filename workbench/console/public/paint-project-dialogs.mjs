@@ -1,3 +1,4 @@
+import {setupDependencies} from './project-dependency-dialog.mjs';
 import {setupLinks} from './project-links.mjs';
 import {compositionKey} from './text-input.mjs';
 import {setupProjectPicker,setupRecentProjectMenu} from './paint-project-picker.mjs';
@@ -10,6 +11,7 @@ export function setupPaintProjectDialogs({
   function closeMenus(){
     document.querySelectorAll('.paint-menu[open]').forEach(menu=>menu.open=false);
   }
+  setupDependencies({project,projects,canOpen,closeMenus});
   setupLinks({project,projects,post,run,canOpen,closeMenus});
   const projectDialog=$('project-dialog');
   $('open-project-details').onclick=()=>{

@@ -63,6 +63,7 @@
       </div>
       <button id="save-workbench" type="button">保存工程 <kbd data-shortcut="Mod+S" aria-hidden="true">⌘ / Ctrl + S</kbd></button>
       <button id="open-paint-import" type="button" aria-haspopup="dialog">打开工程文件</button>
+      <button id="dependencies-open" type="button" aria-haspopup="dialog">工程依赖</button>
       <button id="link-open" type="button" aria-haspopup="dialog">引用工程资产</button>
       <button id="update-project-model" type="button" hidden>更新工程模型</button>
       <input id="updated-glb-file" type="file" accept=".glb,model/gltf-binary" hidden>
@@ -838,6 +839,23 @@
     </div>
     <footer class="paint-form-footer"><output role="status"></output><button class="primary" type="submit">应用到蒙版</button></footer>
   </form>
+</dialog>
+<dialog id="dependencies-dialog" class="paint-form-dialog" aria-labelledby="dependencies-title">
+  <header><strong id="dependencies-title">工程依赖</strong><button type="button" data-close>关闭</button></header>
+  <div class="dependency-tools">
+    <input type="search" placeholder="搜索名称或标识" aria-label="搜索工程依赖" autofocus>
+    <select aria-label="筛选工程依赖">
+      <option value="">全部类型</option><option value="object">物体</option><option value="material">材质</option>
+      <option value="image">贴图</option><option value="animation">动画</option><option value="external">工程引用</option>
+      <option value="missing">缺失引用</option>
+    </select>
+    <button type="button" data-back disabled>返回上项</button>
+  </div>
+  <div class="dependency-panels">
+    <div class="editor-scroll" data-results></div>
+    <div class="editor-scroll" data-detail></div>
+  </div>
+  <footer class="paint-form-footer"><output role="status"></output></footer>
 </dialog>
 <dialog id="link-dialog" class="paint-form-dialog" aria-labelledby="link-title">
   <form id="link-form">

@@ -9,12 +9,12 @@ export function materialReferences({paint,source}){
     if(!refs.has(id))refs.set(id,{id,asset:paint.assets[id],uses:[]});
     refs.get(id).uses.push({location,owner,path,blocked});
   }
-  function graph(g,name){
+  function graph(g,name,owner){
     for(const node of g?.nodes??[])if(node.type==='image')
-      add(node.params?.asset,name+' / '+(node.label||node.id),{target:node.params},['asset']);
+      add(node.params?.asset,name+' / '+(node.label||node.id),{target:node.params,...owner},['asset']);
   }
   for(const [slot,stack] of [[source.material,paint],...Object.entries(paint.textureSets??{})]){
-    graph(stack.materialGraph,slot+' / 节点');
+    graph(stack.materialGraph,slot+' / 节点',{slot});
     for(const layer of stack.layers){
       const owner={layer,slot};
       const blocked=layerLockOwner(stack.layers,layer)?'图层已锁定':null;
@@ -27,13 +27,13 @@ export function materialReferences({paint,source}){
         layer[field]?.forEach((effect,i)=>track(effect.asset,'效果 '+(i+1),[field,i,'asset']));
     }
   }
-  for(const material of Object.values(paint.materials??{}))graph(material.graph,'材质库 / '+material.name);
+  for(const [library,material] of Object.entries(paint.materials??{}))graph(material.graph,'材质库 / '+material.name,{library});
   for(const [slot,layout] of Object.entries(paint.textureLayout??{})){
     for(const tile of layout.tiles){
       const maps={...tile.maps,color:tile};
       for(const [channel,map] of Object.entries(maps)){
         const layered=tile.layers?.some(l=>l.channel===channel);
-        add(map.asset,slot+' / '+tile.number+' / '+channel,{target:map,side:tile.size||layout.size},['asset'],layered?'含笔触，请在瓦片中编辑':null);
+        add(map.asset,slot+' / '+tile.number+' / '+channel,{slot,target:map,side:tile.size||layout.size},['asset'],layered?'含笔触，请在瓦片中编辑':null);
       }
     }
   }
