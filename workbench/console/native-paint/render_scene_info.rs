@@ -10,8 +10,7 @@ use std::collections::{BTreeSet, HashSet};
 struct Scene {
     #[serde(default)]
     scene: usize,
-    #[serde(default)]
-    scenes: Vec<Root>,
+    scenes: Option<Vec<Root>>,
     #[serde(default)]
     nodes: Vec<Node>,
     #[serde(default)]
@@ -32,8 +31,12 @@ impl Scene {
     // Match the registered scene without decoding mesh buffers or parsing the
     // entire model again. Keep GLB node indices stable for recorded operations.
     fn active_nodes(&self) -> Result<Vec<bool>, &'static str> {
+        // A legacy metadata-only inventory may contain a flat node list.
+        let Some(scenes) = &self.scenes else {
+            return Ok(vec![true; self.nodes.len()]);
+        };
         let mut active = vec![false; self.nodes.len()];
-        let mut pending = self.scenes.get(self.scene).ok_or("GLB 场景无效")?.nodes.clone();
+        let mut pending = scenes.get(self.scene).ok_or("GLB 场景无效")?.nodes.clone();
         while let Some(id) = pending.pop() {
             let node = self.nodes.get(id).ok_or("GLB 场景引用了无效节点")?;
             if active[id] {
