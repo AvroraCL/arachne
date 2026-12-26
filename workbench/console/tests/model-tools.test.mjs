@@ -50,6 +50,18 @@ test('clipped mirror welds the plane and an angle modifier can be disabled',asyn
   const disabled=await edit(bevel.bytes,{...op,disabled:true},0);
   assert.equal(read(disabled.bytes).faces.size,6);
 });
+test('shallow bends retain a submillimeter profile across the WASM boundary',()=>{
+  const points=[[-5000,0,0],[0,.0002,1],[5000,0,0]];
+  for(const angle of [1.1e-7,-1.1e-7]){
+    const op={mode:'bend',points,axis:0,angle};
+    const bent=modelTools(op),radians=angle*Math.PI/180;
+    const rise=2*10000/radians*Math.sin(radians/4)**2;
+    assert.deepEqual(bent[1],points[1]);
+    for(const i of [0,2])assert.ok(Math.abs(bent[i][1]-rise)<1e-12);
+    assert.equal(modelTools({...op,legacy_bend:true})[1][1],0);
+  }
+});
+
 test('shrinkwrap projects onto a separate object and preserves its source',async()=>{
   const {doc,bin}=unpack(cube());
   doc.nodes.push({mesh:0,scale:[.8,.8,.8]});

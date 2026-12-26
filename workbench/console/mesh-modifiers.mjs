@@ -221,7 +221,7 @@ function deform(inputs,op,context){
       const u=(q[axis]-lo)/(hi-lo),p=curve.getPointAt(u),t=curve.getTangentAt(u);
       const r=q.slice();r[axis]=p.x-t.y*q[b];r[b]=p.y+t.x*q[b];return new Vector3(...r);
     });
-  }else result=modelTools({mode:'bend',points,axis,angle:op.angle}).map(q=>new Vector3(...q));
+  }else result=modelTools({mode:'bend',points,axis,angle:op.angle,legacy_bend:!op.metricBend}).map(q=>new Vector3(...q));
   if(scale)for(const p of result){
     p.setComponent(axis,p.getComponent(axis)/scale.getComponent(axis));
     p.setComponent(b,p.getComponent(b)/scale.getComponent(b));
