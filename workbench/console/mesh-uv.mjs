@@ -66,8 +66,8 @@ export function analyzeUVLayout(file,name,set=0,size){
 }
 
 export function planUVEdit(file,{material,changes,udim,keepPaint,set=0}){
-  // Paint transfer still uses a single 0–1 atlas.
-  const tiled=udim===true&&keepPaint!==true;
+  // Only the primary UV set participates in single-tile paint transfer.
+  const transfer=set===0&&keepPaint===true,tiled=udim===true&&!transfer;
   const targets=new Map(parts(file,material).map(item=>[item.node+':'+item.primitive,item.part]));
   if(!Array.isArray(changes)||!changes.length)throw Error('请选择要调整的 UV');
   return changes.map(({node,primitive,points})=>{
@@ -79,7 +79,7 @@ export function planUVEdit(file,{material,changes,udim,keepPaint,set=0}){
       if(!Number.isSafeInteger(id)||!vertices[id]||edits.has(id))throw Error('UV 选区无效');
       if(!validUVVertex(u,v,tiled))
         throw Error(tiled?'UV 超出 UDIM 贴图范围':'请将 UV 保持在 0–1 贴图范围内');
-      if(keepPaint===true&&!validUVVertex(...vertices[id],false))
+      if(transfer&&!validUVVertex(...vertices[id],false))
         throw Error('跨瓦片移动 UV 请先关闭“移动 UV 时保持涂装”');
       edits.set(id,[Math.fround(u),Math.fround(v)]);
     }
@@ -292,5 +292,6 @@ export function relaxUV(file,{material,set=0,selected,pins,keepPaint}){
     if(points.length)changes.push({node,primitive,points});
   }
   if(!changes.length)throw Error('没有可松弛的内部顶点，边界和固定点保持不动');
-  return {type:'uvEdit',material,set,changes,udim:!keepPaint,keepPaint};
+  const transfer=set===0&&keepPaint===true;
+  return {type:'uvEdit',material,set,changes,udim:!transfer,keepPaint:transfer};
 }

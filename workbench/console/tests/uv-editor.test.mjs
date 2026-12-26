@@ -381,6 +381,18 @@ test('secondary UV edits and packing preserve UV0 and do not move paint',async()
   assert.equal(pack.transfer,undefined);
 });
 
+test('a primary paint transfer preference cannot constrain a secondary UDIM edit',async()=>{
+  const source=cube(),material=unpack(source).doc.materials[0].name;
+  const {bytes}=await evaluateMesh(source,{operation:{type:'uvCopy',material,set:1}});
+  const op={...operation(unpack(bytes)),udim:true,keepPaint:true};
+  op.changes[0].points[0][1]=1.25;
+  await assert.rejects(evaluateMesh(bytes,{operation:op}),/贴图范围/);
+  const result=await evaluateMesh(bytes,{operation:{...op,set:1}});
+  assert.equal(result.transfer,undefined);
+  assert.deepEqual(readUVLayout(unpack(result.bytes),material),readUVLayout(unpack(bytes),material));
+  assert.equal(readUVLayout(unpack(result.bytes),material,1).layout[0].vertices[0][0],1.25);
+});
+
 test('native UV relaxation respects pins and restores the center of a distorted fan',async()=>{
   const file=unpack(cube()),out=writer(file.doc,file.bin),p=file.doc.meshes[0].primitives[0];
   const material=file.doc.materials[p.material].name;

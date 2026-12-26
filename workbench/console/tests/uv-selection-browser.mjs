@@ -13,7 +13,8 @@ doc.nodes.push({mesh:0,name:'Hidden'},{mesh:0,name:'Locked'});
 doc.scenes[0].nodes.push(1,2);
 const bytes=writer(doc,bin).finish(),material=doc.materials[0].name;
 const read=(bytes,set=0)=>readUVLayout(unpack(bytes),material,set);
-const initial=read(bytes);
+const copy=(await evaluateMesh(bytes,{operation:{type:'uvCopy',material,set:1}})).bytes;
+const initial=read(copy);
 const browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER});
 try{
   const page=await browser.newPage();
@@ -40,7 +41,7 @@ try{
     const project={scene,document:{id:'uv',revision:1,paint:{},source:{format:'glb'}},origin:()=>({id:'uv',revision:1})};
     window.operations=[];
     const bridge={busy:()=>false,editMesh:async(_,request)=>{
-      if(request.preview)return structuredClone(initial);
+      if(request.preview)return structuredClone({...initial,set:request.uvSet});
       operations.push(request.operation);
     }};
     const ctx={project,areaId:'uv',root:get('section'),state:{uvOptions:{link:true}},onChange(){},error(e){throw e;}};
@@ -53,7 +54,7 @@ try{
   const keys=async(...items)=>{for(const key of items)await page.keyboard.press(key);};
   await keys('a','g','1','Enter');
   const [operation]=await page.evaluate(()=>operations.splice(0));
-  const moved=read((await evaluateMesh(bytes,{operation})).bytes);
+  const moved=read((await evaluateMesh(copy,{operation})).bytes);
   assert.deepEqual(operation.changes.map(c=>c.node),[0]);
   assert.notDeepEqual(moved.layout[0],initial.layout[0]);
   assert.deepEqual(moved.layout.slice(1),initial.layout.slice(1));
@@ -61,4 +62,23 @@ try{
   await keys('a','g','1','Enter');
   assert.deepEqual(await page.evaluate(()=>operations.splice(0)),[]);
   console.log('PASS linked island transforms leave hidden, locked and rejected targets unchanged');
+  await page.evaluate(async()=>{
+    const {currentEditorCommands}=await import('/editor-commands.mjs');
+    window.invoke=name=>currentEditorCommands().find(c=>c.name===name).invoke();
+    scene.mode='object';
+    invoke('移动 UV 时保持涂装');
+    invoke('UV 2');
+  });
+  await keys('a','g','1','Enter');
+  const [secondary]=await page.evaluate(()=>operations.splice(0));
+  assert.equal(secondary?.set,1);
+  const edited=await evaluateMesh(copy,{operation:secondary});
+  assert.equal(edited.transfer,undefined);
+  assert.deepEqual(read(edited.bytes),initial);
+  assert.notDeepEqual(read(edited.bytes,1).layout[0],initial.layout[0]);
+  assert.deepEqual(read(edited.bytes,1).layout.slice(1),initial.layout.slice(1));
+  await page.evaluate(()=>invoke('UV 1（涂装）'));
+  await keys('a','g','1','Enter','Escape');
+  assert.deepEqual(await page.evaluate(()=>operations.splice(0)),[]);
+  console.log('PASS secondary UDIM edits preserve the paint UV and the primary transfer preference');
 }finally{await browser.close();}
