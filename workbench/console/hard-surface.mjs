@@ -587,7 +587,9 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
     }
   }
   appendBakedFrame(current,bakedBytes,request,frames,previous?.steps.length??0);
-  if(edits)frames.push({at:steps.length,changes:edits.map(({node,primitive,offsets})=>({
+  // Stationary UV slots participate in paint transfer but must not trigger
+  // a topology rewrite or create a modifier dependency on unrelated objects.
+  if(edits)frames.push({at:steps.length,changes:edits.filter(e=>!e.unchanged).map(({node,primitive,offsets})=>({
     node,primitive,uv:offsets??[],...set&&{set},...copy&&{from:request.operation.from??0}
   }))});
   // Without authored groups, the viewport identifies vertices by accessor row.

@@ -604,3 +604,25 @@ test('UV relaxation keeps a double-sided overlapping sheet intact and relaxes a 
   assert.deepEqual(corners.slice(0,6),[0,1,2,2,1,0]);
   assert.ok(vertices[corners[8]].every(v=>Math.abs(v-.75)<.001));
 });
+
+test('partial UV atlas edits keep untouched indexed instances out of modifier replay',async()=>{
+  const file=unpack(cube()),out=writer(file.doc,file.bin),part=file.doc.meshes[0].primitives[0];
+  delete part.extras;
+  part.attributes={
+    POSITION:out.attribute([0,0,0,1,0,0,1,1,0,0,1,0],'VEC3',5126),
+    TEXCOORD_0:out.attribute([0,0,.25,0,.25,.25,0,.25],'VEC2',5126)};
+  part.indices=out.attribute([0,1,2,2,3,0],'SCALAR',5125);
+  const copy={type:'duplicateObjects',node:0,nodes:[0],offset:[0,0,1]};
+  const {bytes}=await evaluateMesh(out.finish(),{operation:copy});
+  const get=b=>{const {doc}=unpack(b);return doc.meshes[doc.nodes[0].mesh].primitives[0];};
+  const before=get(bytes);
+  for(const method of ['pack','unwrap']){
+    const operation=atlas(bytes,method,{selection:[[],[0]]});
+    const edited=await evaluateMesh(bytes,{operation});
+    assert.deepEqual(get(edited.bytes),before);
+    const recipe=unpack(edited.bytes).doc.asset.extras.arachneHardSurface;
+    assert.deepEqual(recipe.frames.at(-1).changes.map(c=>c.node),[1]);
+    const replay=await evaluateMesh(edited.bytes,{operation:copy});
+    assert.deepEqual(get(replay.bytes),before);
+  }
+});
