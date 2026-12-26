@@ -114,9 +114,10 @@ export function copyMaterialUsers(doc,copies=[]){
   }
 }
 
-export async function registerMeshEdit(doc,revision,input,scratch,weldStart,transfer,copies,materialCopies,beforeCommit){
+export async function registerMeshEdit(doc,revision,input,scratch,weldStart,transfer,copies,materialCopies,beforeCommit,afterMesh){
   return updateRegistration(doc,revision,input,scratch,{authoredTopology:true,weldStart,beforeCommit,
     editPaint:(next,registered)=>{
+      afterMesh?.(next,registered);
       if(transfer)bindUVLayout(next,transfer);
       if(materialCopies?.length)copyMaterialUsers(next,materialCopies);
       retainObjectSettings(next.paint,doc.source.files[doc.source.reviewSource],registered.files[registered.reviewSource],copies);

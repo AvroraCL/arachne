@@ -22,6 +22,7 @@ pub(crate) const PAINT_FIELDS: &[&str] = &[
     "sourceMaterials",
     "objectNames",
     "objectShading",
+    "assetLinks",
     "sceneCollections",
     "animation",
     "textureLayout",

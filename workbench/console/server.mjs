@@ -1169,6 +1169,7 @@ const server=http.createServer(async(req,res)=>{
           ?{revision:result.document.revision,layerId:result.layerId}:result);
       }
       else if(operation==='preview'||operation==='draft')send(res,202,submit(id,operation==='draft'?'paint-draft':'paint-preview',b.revision,b.requestId));
+      else if(operation==='project-links')send(res,200,await (await import('./project-links.mjs')).projectLinks(doc,b));
       else if(operation==='save-copy')send(res,201,await savePaintCopy(doc,b));
       else if(operation==='backup')send(res,202,submit(id,'paint-backup',b.revision,b.requestId));
       else if(operation==='render'){

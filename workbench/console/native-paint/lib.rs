@@ -308,6 +308,8 @@ mod text_flow;
 mod text_glyphs;
 mod text_asset;
 pub use text_asset::{prepare_text_asset, write_text_asset};
+mod linked_geometry;
+pub use linked_geometry::link_geometry;
 mod glb_binary;
 mod glb_header;
 mod glb_writer;

@@ -192,6 +192,7 @@ pub(super) fn restore(bytes: &[u8]) -> std::result::Result<Vec<u8>, String> {
         ("sourceMaterials", false),
         ("objectNames", false),
         ("objectShading", false),
+        ("assetLinks", false),
         ("sceneCollections", false),
     ] {
         if let Some(raw) = paint.get(name).copied() {

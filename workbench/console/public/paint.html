@@ -63,6 +63,7 @@
       </div>
       <button id="save-workbench" type="button">保存工程 <kbd data-shortcut="Mod+S" aria-hidden="true">⌘ / Ctrl + S</kbd></button>
       <button id="open-paint-import" type="button" aria-haspopup="dialog">打开工程文件</button>
+      <button id="link-open" type="button" aria-haspopup="dialog">引用工程资产</button>
       <button id="update-project-model" type="button" hidden>更新工程模型</button>
       <input id="updated-glb-file" type="file" accept=".glb,model/gltf-binary" hidden>
       <button id="open-project-copy" type="button" aria-haspopup="dialog" disabled>另存为工程</button>
@@ -835,6 +836,19 @@
       </div>
     </div>
     <footer class="paint-form-footer"><output role="status"></output><button class="primary" type="submit">应用到蒙版</button></footer>
+  </form>
+</dialog>
+<dialog id="link-dialog" class="paint-form-dialog" aria-labelledby="link-title">
+  <form id="link-form">
+    <header><strong id="link-title">引用工程资产</strong><button id="link-close" type="button">关闭</button></header>
+    <div class="paint-form-content">
+      <label>源工程 <select id="link-source" required></select></label>
+      <label>资产 <select id="link-asset"></select></label>
+      <label hidden>目标材质 <select id="link-target"></select></label>
+      <p id="link-note"></p>
+      <div id="link-list"></div>
+    </div>
+    <footer class="paint-form-footer"><p id="link-error" role="alert"></p><button id="link-submit" class="primary" disabled>引用</button></footer>
   </form>
 </dialog>
 <dialog id="project-copy-dialog" class="paint-form-dialog" aria-labelledby="project-copy-title">

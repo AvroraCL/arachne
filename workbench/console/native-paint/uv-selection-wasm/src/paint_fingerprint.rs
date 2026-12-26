@@ -10,6 +10,7 @@ const BAKE_EXCLUDED: &[&str] = &[
     "drawingPalette",
     "objectNames",
     "objectShading",
+    "assetLinks",
     "sceneCollections",
     "animation",
     "textureLayout",

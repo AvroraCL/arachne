@@ -187,6 +187,7 @@ fn main() -> ExitCode {
             println!("arachne-paint-tools {}", local_workbench::app_version());
             Ok(())
         }
+        [command, request] if command == "link-geometry" => arachne_paint::link_geometry(Path::new(request)),
         [command, request] if command == "pack-path-trace-artifacts" =>
             request.to_str().ok_or("渲染输出路径无效".into())
                 .and_then(arachne_paint::pack_path_trace_artifacts)
