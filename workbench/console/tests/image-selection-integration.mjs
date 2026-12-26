@@ -434,7 +434,10 @@ assert at(.9,.9)==(0,0,0,0),at(.9,.9)
   await saved('重做可见范围调整图层');
   assert.deepEqual(await readMask(targeted.id,checks),expected);
 
-  await canvas.focus();await page.keyboard.press('Shift+m');
+  // Shift+M toggles the remembered tool. Pick the requested shape directly
+  // from the visible marquee group, regardless of the state restored on reload.
+  await editor.locator('[data-tool-group="marquee"]:not([data-tool-hidden])').click({button:'right'});
+  await page.getByRole('menuitem',{name:'椭圆选区',exact:true}).click();
   await editor.getByRole('button',{name:'椭圆选区',exact:true,pressed:true}).waitFor();
   await editor.getByRole('button',{name:'新建选区',exact:true}).click();
   await canvas.focus();await page.keyboard.press(cmd+'+d');
