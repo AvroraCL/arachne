@@ -1,7 +1,7 @@
 //! Interchange of raster layers, clipping and groups in 8-bit RGB Photoshop
 //! documents. Decode one bitmap at a time in the short-lived intake process.
 use super::{check_size, Layer, Result, Stack, MAX_DEPTH, MAX_LAYERS, MAX_PIXELS};
-use crate::{document_png, icc, icc_pixels};
+use crate::document_png;
 use ag_psd::{
     psd::{BlendMode, Layer as Source, LayerAdditionalInfo, Psd, ReadOptions, WriteOptions},
     PixelData,
@@ -182,11 +182,17 @@ fn read(source: &Path, dir: &Path, warnings: &mut Vec<String>) -> Result<Stack> 
     open(source, dir, warnings, false)
 }
 
-pub(super) fn open(
+#[cfg(test)]
+fn open(source: &Path, dir: &Path, warnings: &mut Vec<String>, merged: bool) -> Result<Stack> {
+    open_in_space(source, dir, warnings, merged, "srgb")
+}
+
+pub(super) fn open_in_space(
     source: &Path,
     dir: &Path,
     warnings: &mut Vec<String>,
     merged: bool,
+    working: &str,
 ) -> Result<Stack> {
     let mut bytes = fs::read(source)?;
     if bytes.len() < 30 || bytes.get(..6) != Some(b"8BPS\0\x01") {
@@ -200,11 +206,12 @@ pub(super) fn open(
     check_size(width, height)?;
     let (document, metadata) = resources::prepare(&mut bytes)?;
     let preview = composite::Preview::locate(document, &metadata);
-    let mut decoder = reader::Decoder::new(dir, &metadata, warnings);
+    let mut decoder = reader::Decoder::new(dir, &metadata, warnings, working);
     if merged {
         let data = preview?.decode(width, height)?;
         drop(bytes);
         return Ok(Stack {
+            bit_depth: 8,
             width,
             height,
             layers: vec![Layer::composite(decoder.save(data)?)],
@@ -237,6 +244,7 @@ pub(super) fn open(
             .map_err(|e| if available { e } else { super::no_composite(e) })?
     };
     Ok(Stack {
+        bit_depth: 8,
         width,
         height,
         layers,

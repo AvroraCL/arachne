@@ -35,6 +35,7 @@ function maskFields(mask,assets,[left,top,w,h],{width,height}){
 
 export function layeredImagePlan({stack,assets,documentId,name,working='srgb',makeId=()=>crypto.randomUUID()}){
   if(!validDimensions(stack?.width,stack?.height))throw Error('分层图像的画板尺寸无效');
+  if(stack.bitDepth!==undefined&&![8,16].includes(stack.bitDepth))throw Error('分层图像的位深无效');
   if(!Array.isArray(stack.layers)||!stack.layers.length)throw Error('分层图像不含图层');
   const {width,height}=stack,frame=initialFrame(width,height);
   const ids=new Set(),warnings=[];
@@ -47,7 +48,8 @@ export function layeredImagePlan({stack,assets,documentId,name,working='srgb',ma
     return text.trim().slice(0,100).replace(/[\uD800-\uDBFF]$/,'');
   }
   const ops=[{op:'image',action:'create',documentId,patch:{
-    name:label(name,'分层图像'),width,height,colorSpace:checkedProjectColorSpace(working)
+    name:label(name,'分层图像'),width,height,colorSpace:checkedProjectColorSpace(working),
+    ...(stack.bitDepth===16?{bitDepth:16}:{})
   }}];
   function append(siblings,parentId,shown,depth){
     if(depth>32)throw Error('分层图像的图层组嵌套过深');

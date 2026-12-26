@@ -53,6 +53,8 @@ fn check_size(width: u32, height: u32) -> Result<()> {
 struct Stack {
     width: u32,
     height: u32,
+    #[serde(rename = "bitDepth")]
+    bit_depth: u8,
     layers: Vec<Layer>,
 }
 
@@ -108,45 +110,56 @@ struct Mask {
     feather: f64,
 }
 
+// Normalize once, straight from the embedded profile to the project. An
+// intermediate 8-bit sRGB layer would discard wide-gamut paint and precision.
+fn save_rgba8(
+    dst: &Path,
+    size: [u32; 2],
+    pixels: &mut [[u8; 4]],
+    profile: Option<&[u8]>,
+    working: &str,
+) -> Result<()> {
+    let mut file = BufWriter::new(File::create_new(dst)?);
+    let source = profile.unwrap_or(icc::profile_bytes("srgb")?);
+    let target = icc::profile_bytes(working)?;
+    crate::icc_pixels::with_rgba_conversion(source, target, size[0] as usize, |convert| {
+        document_png::write_working_png(size, working, working, &mut file, |write| {
+            for row in pixels.chunks_exact_mut(size[0] as usize) {
+                convert(row);
+                write(row)?;
+            }
+            Ok(())
+        })
+    })?
+    .map_err(|_| "无法转换到工程工作色彩空间")?;
+    file.flush()?;
+    Ok(())
+}
+
+// Paths come from our codecs only. No archive name is ever extracted.
 fn stage(
     dir: &Path,
-    working: &str,
     layers: &[Layer],
     assets: &mut BTreeMap<String, asset_png::Asset>,
     buf: &mut [u8],
 ) -> Result<()> {
     for layer in layers {
+        let mut publish = |filename: &str| -> Result<()> {
+            if !assets.contains_key(filename) {
+                let asset =
+                    asset_png::stage_asset(&dir.join(filename), &dir.join("prepared"), buf)?;
+                assets.insert(filename.into(), asset);
+            }
+            Ok(())
+        };
         if let Some(mask) = &layer.mask {
-            let asset = asset_png::stage_asset(&dir.join(&mask.file), &dir.join("prepared"), buf)?;
-            assets.insert(mask.file.clone(), asset);
+            publish(&mask.file)?;
         }
         if let Some(children) = &layer.children {
-            stage(dir, working, children, assets, buf)?;
-            continue;
+            stage(dir, children, assets, buf)?;
+        } else {
+            publish(layer.file.as_ref().ok_or("缺少图层图像")?)?;
         }
-        let filename = layer.file.as_ref().ok_or("缺少图层图像")?;
-        if assets.contains_key(filename) {
-            continue;
-        }
-        // Paths come from our codecs only. Never copy an archive path to disk.
-        let mut source = dir.join(filename);
-        if working != "srgb" {
-            let mut png = document_png::open_raster(&source)?;
-            let (width, height) = png.info().size();
-            let mut pixels = document_png::read_png_rgba(&mut png, false)?;
-            source = dir.join(format!("working-{filename}"));
-            let mut out = BufWriter::new(File::create_new(&source)?);
-            document_png::write_working_png([width, height], "srgb", working, &mut out, |write| {
-                for row in pixels.chunks_exact_mut(width as usize) {
-                    write(row)?;
-                }
-                Ok(())
-            })
-            .map_err(|_| "无法转换到工程工作色彩空间")?;
-            out.flush()?;
-        }
-        let asset = asset_png::stage_asset(&source, &dir.join("prepared"), buf)?;
-        assets.insert(filename.clone(), asset);
     }
     Ok(())
 }
@@ -159,8 +172,8 @@ pub fn import(dir: &Path, format: &str, working: &str, composite: bool) -> Resul
     }
     let mut warnings = Vec::new();
     let decoded = match format {
-        "ora" => ora::open(&source, dir, composite),
-        "psd" => psd::open(&source, dir, &mut warnings, composite),
+        "ora" => ora::open_in_space(&source, dir, composite, working),
+        "psd" => psd::open_in_space(&source, dir, &mut warnings, composite, working),
         _ => return Err("不支持的分层格式".into()),
     };
     let stack = match decoded {
@@ -173,13 +186,7 @@ pub fn import(dir: &Path, format: &str, working: &str, composite: bool) -> Resul
     };
     fs::create_dir(dir.join("prepared"))?;
     let mut assets = BTreeMap::new();
-    stage(
-        dir,
-        working,
-        &stack.layers,
-        &mut assets,
-        &mut vec![0; 65536],
-    )?;
+    stage(dir, &stack.layers, &mut assets, &mut vec![0; 65536])?;
     let mut out = BufWriter::new(File::create_new(dir.join("result.json"))?);
     serde_json::to_writer(
         &mut out,

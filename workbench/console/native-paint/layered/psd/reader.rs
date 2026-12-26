@@ -2,6 +2,7 @@ use super::*;
 use ag_psd::psd::LayerMaskData;
 
 pub(super) struct Decoder<'a> {
+    working: &'a str,
     dir: &'a Path,
     metadata: &'a resources::Metadata,
     warnings: &'a mut Vec<String>,
@@ -14,8 +15,10 @@ impl<'a> Decoder<'a> {
         dir: &'a Path,
         metadata: &'a resources::Metadata,
         warnings: &'a mut Vec<String>,
+        working: &'a str,
     ) -> Self {
         Self {
+            working,
             dir,
             metadata,
             warnings,
@@ -45,22 +48,14 @@ impl<'a> Decoder<'a> {
         if data.data.len() != 4 * data.width as usize * data.height as usize {
             return Err("PSD 图层数据不完整".into());
         }
-        if let Some(source) = self.metadata.profile.as_deref() {
-            let target = icc::profile_bytes("srgb")?;
-            if source != target {
-                icc_pixels::convert_rgba_in_place(
-                    data.data.as_chunks_mut::<4>().0,
-                    source,
-                    target,
-                )?;
-            }
-        }
         let name = format!("{:04}.png", self.count);
-        let mut out = BufWriter::new(File::create_new(self.dir.join(&name))?);
-        let info =
-            document_png::document_png_info(data.width, data.height, png::ColorType::Rgba, 1, &[]);
-        document_png::encode_scanlines(info, &mut out, |stream| stream.write_all(&data.data))?;
-        out.flush()?;
+        super::super::save_rgba8(
+            &self.dir.join(&name),
+            [data.width, data.height],
+            data.data.as_chunks_mut::<4>().0,
+            self.metadata.profile.as_deref(),
+            self.working,
+        )?;
         Ok(name)
     }
     pub(super) fn composite(&mut self, data: PixelData) -> Result<Layer> {

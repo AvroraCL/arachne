@@ -238,7 +238,7 @@ pub enum Image {
         #[arg(long)]
         if_revision: u64,
     },
-    /// 默认导出合成 PNG。输出 .psd 或 .ora 时改为分层导出（8 位 sRGB）
+    /// 默认导出合成 PNG。输出 .psd 或 .ora 时改为分层 sRGB 副本，ORA 保留 16 位画板精度
     Export {
         /// 仅适用 PNG，导出指定图层复合，保持画板不变
         #[arg(long)]

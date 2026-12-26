@@ -28,6 +28,14 @@ const create=(layers,options={})=>{
   return {...plan,paint,doc:paint.imageDocuments.doc};
 };
 
+test('layered import preserves the highest precision and rejects unrecognized sample depths',()=>{
+  const load=bitDepth=>create([],{stack:{width:81,height:37,layers:[leaf()],bitDepth}}).doc;
+  assert.equal(load(16).bitDepth,16);
+  assert.equal(load(8).bitDepth??8,8);
+  assert.equal(load(undefined).bitDepth??8,8);
+  for(const depth of [null,32,'16',0])assert.throws(()=>load(depth),/位深/);
+});
+
 test('layered import preserves bottom-up groups, visibility, clipping and duplicate sources in the project color space',()=>{
   const nested=group([leaf(),leaf({blend:'multiply',name:'阴影',opacity:.37,clipped:true})],{opacity:.5});
   const layers=[leaf(),group([nested,leaf({visible:false})],{blend:'passThrough'}),group([leaf()],{visible:false})];

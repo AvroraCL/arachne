@@ -253,7 +253,7 @@ export function createDocumentEditor(ctx,bridge){
         if(current.id!==origin.id||current.documentId!==origin.documentId||current.revision!==origin.revision)
           throw Error('画板已变化，请重新选择导出格式');
         return choice==='png'?downloadDocument():downloadDocument({layered:format});
-      }),
+      },image),
       {label:'16 位 PNG（工作空间）',icon:'image',run:()=>downloadDocument({pngDepth:16})},
       {label:'场景线性 OpenEXR…',icon:'rendered',run:async()=>{
       const exr=await chooseExrCopy(image,signal);if(!exr)return;

@@ -2,10 +2,10 @@
 //! XML orders each stack top first. Workbench stacks run bottom first.
 //! Archive names are lookup keys only. No external path is ever extracted.
 use super::{check_size, Layer, Result, Stack, MAX_DEPTH, MAX_LAYERS, MAX_PIXELS};
-use crate::{asset_png, document_png, icc, icc_pixels};
+use crate::{asset_png, document_png, icc};
 use roxmltree::{Document, Node, ParsingOptions};
 use std::fs::File;
-use std::io::{self, BufReader, BufWriter, Cursor, Read, Write};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
@@ -14,7 +14,7 @@ mod tests;
 
 const MIME: &[u8] = b"image/openraster";
 const XML_LIMIT: u64 = 2 << 20;
-const PNG_LIMIT: u64 = 8192 * 8192 * 4 + (16 << 20);
+const PNG_LIMIT: u64 = asset_png::ASSET_LIMIT;
 const LAYER_LIMIT: u64 = MAX_PIXELS * 4 + (64 << 20);
 const ARCHIVE_LIMIT: u64 = LAYER_LIMIT + PNG_LIMIT + (32 << 20);
 const TOO_LARGE: &str = "OpenRaster 图层或解压数据超出限制";
@@ -100,6 +100,9 @@ fn member(zip: &mut Archive, name: &str, limit: u64) -> Result<Vec<u8>> {
 }
 
 struct Import<'a> {
+    working: &'a str,
+    spool: crate::glb_surface_cache::StageDir,
+    depth: u8,
     zip: Archive,
     dir: &'a Path,
     count: usize,
@@ -121,10 +124,26 @@ impl Import<'_> {
 
     fn decode(&mut self, src: &str, canvas: Option<(u32, u32)>) -> Result<String> {
         // Repeated references consume the budget again, irrespective of ZIP size.
-        let bytes = member(&mut self.zip, src, self.bytes.min(PNG_LIMIT))?;
-        let size = bytes.len() as u64;
+        // A single 8K RGBA16 PNG can occupy half a GiB. Keep the compressed
+        // stream on disk and let the shared PNG reader consume one row at a time.
+        let entry = self.zip.by_name(src)?;
+        let size = entry.size();
+        if !entry.is_file() || size > self.bytes.min(PNG_LIMIT) {
+            return Err(TOO_LARGE.into());
+        }
+        let packed = self.spool.0.join("source.png");
+        let mut file = BufWriter::new(File::create_new(&packed)?);
+        if io::copy(&mut entry.take(size + 1), &mut file)? != size {
+            return Err("OpenRaster 条目长度不符".into());
+        }
+        file.flush()?;
+        drop(file);
         self.bytes -= size;
-        let (w, h) = asset_png::asset_png_dimensions(bytes.as_slice(), size, &mut [0; 8192])?;
+        let (w, h) = asset_png::asset_png_dimensions(
+            BufReader::new(File::open(&packed)?),
+            size,
+            &mut [0; 8192],
+        )?;
         if canvas.is_some_and(|size| size != (w, h)) {
             return Err("OpenRaster 合成图尺寸与画布不一致".into());
         }
@@ -132,20 +151,22 @@ impl Import<'_> {
             .pixels
             .checked_sub(u64::from(w) * u64::from(h))
             .ok_or(TOO_LARGE)?;
-        let mut decoder = png::Decoder::new(Cursor::new(&bytes));
-        decoder.set_ignore_text_chunk(true);
-        decoder.set_transformations(png::Transformations::EXPAND);
-        let mut reader = decoder.read_info()?;
-        if reader.info().animation_control.is_some()
-            || reader.info().bit_depth != png::BitDepth::Eight
-        {
-            return Err("请先将 OpenRaster 图层转换为 8 位静态 PNG".into());
+        let mut reader =
+            document_png::open_png_with_alpha(BufReader::new(File::open(&packed)?), true)?;
+        if reader.info().animation_control.is_some() {
+            return Err("请先将 OpenRaster 图层转换为静态 PNG".into());
         }
         let filename = format!("{:04}.png", self.count - 1);
-        // Workbench RGBA8 exports already have the right pixel format. Check
+        let output = self.dir.join(&filename);
+        // Workbench RGBA exports already have the right pixel format. Check
         // the full stream one row at a time and avoid a second 8K framebuffer.
         let info = reader.info();
-        if info.color_type == png::ColorType::Rgba
+        let wide = info.bit_depth == png::BitDepth::Sixteen;
+        if wide {
+            self.depth = 16;
+        }
+        if self.working == "srgb"
+            && info.color_type == png::ColorType::Rgba
             && info.srgb.is_some()
             && !info.interlaced
             && info.icc_profile.is_none()
@@ -155,10 +176,10 @@ impl Import<'_> {
                 reader.next_row()?.ok_or("OpenRaster 图层像素不完整")?;
             }
             reader.finish()?;
-            File::create_new(self.dir.join(&filename))?.write_all(&bytes)?;
+            drop(reader);
+            std::fs::rename(&packed, &output)?;
             return Ok(filename);
         }
-        let mut pixels = document_png::read_png_rgba(&mut reader, false)?;
         let info = reader.info();
         let embedded = info.icc_profile.as_deref();
         let cicp = info
@@ -176,25 +197,40 @@ impl Import<'_> {
             })
             .transpose()?
             .flatten();
-        let profile = if let Some(space) = cicp {
-            Some(icc::profile_bytes(space)?)
-        } else if embedded.is_none()
-            && info.srgb.is_none()
-            && info.gama_chunk.is_some_and(|g| g.into_scaled() == 100_000)
-        {
-            Some(icc::profile_bytes("linear-srgb")?)
-        } else {
-            embedded
+        let gray = matches!(
+            info.color_type,
+            png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha
+        );
+        let linear =
+            info.srgb.is_none() && info.gama_chunk.is_some_and(|g| g.into_scaled() == 100_000);
+        let inferred = match (gray, linear) {
+            (true, true) => "gray-linear",
+            (true, false) => "gray-g22",
+            (false, true) => "linear-srgb",
+            (false, false) => "srgb",
         };
-        if let Some(source) = profile {
-            icc_pixels::convert_rgba_in_place(&mut pixels, source, icc::profile_bytes("srgb")?)?;
+        let profile = match (cicp, embedded) {
+            (Some(space), _) => icc::profile_bytes(space)?,
+            (_, Some(icc)) => icc,
+            _ => icc::profile_bytes(inferred)?,
+        };
+        let profile = profile.to_vec();
+        if wide {
+            let convert =
+                (profile != icc::profile_bytes(self.working)?).then_some(profile.as_slice());
+            crate::document_photo::write_png_samples(
+                &mut reader,
+                &output,
+                1,
+                self.working,
+                convert,
+            )?;
+        } else {
+            let mut pixels = document_png::read_png_rgba(&mut reader, false)?;
+            super::save_rgba8(&output, [w, h], &mut pixels, Some(&profile), self.working)?;
         }
-        let mut file = BufWriter::new(File::create_new(self.dir.join(&filename))?);
-        let info = document_png::document_png_info(w, h, png::ColorType::Rgba, 1, &[]);
-        document_png::encode_scanlines(info, &mut file, |out| {
-            out.write_all(pixels.as_flattened())
-        })?;
-        file.flush()?;
+        drop(reader);
+        std::fs::remove_file(packed)?;
         Ok(filename)
     }
 
@@ -272,7 +308,17 @@ fn read(source: &Path, dir: &Path) -> Result<Stack> {
     open(source, dir, false)
 }
 
-pub(super) fn open(source: &Path, dir: &Path, composite: bool) -> Result<Stack> {
+#[cfg(test)]
+fn open(source: &Path, dir: &Path, composite: bool) -> Result<Stack> {
+    open_in_space(source, dir, composite, "srgb")
+}
+
+pub(super) fn open_in_space(
+    source: &Path,
+    dir: &Path,
+    composite: bool,
+    working: &str,
+) -> Result<Stack> {
     let mut zip = open_archive(source)?;
     if member(&mut zip, "mimetype", 64)? != MIME {
         return Err("OpenRaster 文件标识无效".into());
@@ -299,6 +345,9 @@ pub(super) fn open(source: &Path, dir: &Path, composite: bool) -> Result<Stack> 
     let height = image.attribute("h").ok_or("OpenRaster 缺少高度")?.parse()?;
     check_size(width, height)?;
     let mut import = Import {
+        working,
+        spool: crate::glb_surface_cache::StageDir::create(dir, ".ora-")?,
+        depth: 8,
         zip,
         dir,
         count: 0,
@@ -328,6 +377,7 @@ pub(super) fn open(source: &Path, dir: &Path, composite: bool) -> Result<Stack> 
         return Err("OpenRaster 不含图层".into());
     }
     Ok(Stack {
+        bit_depth: import.depth,
         width,
         height,
         layers,
@@ -440,8 +490,12 @@ fn png_size(path: &Path) -> Result<(u32, u32)> {
     let png = document_png::open_raster(path)?;
     let info = png.info();
     check_size(info.width, info.height)?;
-    if info.bit_depth != png::BitDepth::Eight || info.animation_control.is_some() {
-        return Err("OpenRaster 仅支持 8 位静态 PNG".into());
+    if !matches!(
+        info.bit_depth,
+        png::BitDepth::Eight | png::BitDepth::Sixteen
+    ) || info.animation_control.is_some()
+    {
+        return Err("OpenRaster 仅支持 8 位或 16 位静态 PNG".into());
     }
     Ok((info.width, info.height))
 }

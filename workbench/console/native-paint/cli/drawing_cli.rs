@@ -15,7 +15,7 @@ pub enum Drawing {
         #[arg(long)]
         if_revision: u64,
     },
-    /// 导出 .psd 或 .ora，保留分组及常规混合，图层栅格化为 8 位 sRGB
+    /// 分层导出 sRGB 副本，保留分组和常规混合。PSD 为 8 位，ORA 跟随画板的 8 或 16 位深度
     ExportLayered {
         /// 仅一个画板时可省略，使用 image layers 查询 ID
         #[arg(long)]

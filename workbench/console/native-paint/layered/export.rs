@@ -14,9 +14,17 @@ use std::{
     path::Path,
 };
 
-fn render(input: &DocumentInput, path: &Path, region: Option<[usize; 4]>) -> Result<()> {
+fn render(
+    input: &DocumentInput,
+    path: &Path,
+    region: Option<[usize; 4]>,
+    wide: bool,
+) -> Result<()> {
     let mut file = BufWriter::new(File::create_new(path)?);
-    if !precision::write_png_region(input, false, Some("srgb"), region, &mut file)? {
+    if !precision::write_png_region(input, wide, Some("srgb"), region, &mut file)? {
+        if wide {
+            return Err("当前图层无法按 16 位精度导出，请先检查图层效果".into());
+        }
         render_document(
             &input.image_document_id,
             &input.embedded_documents,
@@ -109,7 +117,8 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str) -> Result<Sta
                 .ok_or("分层图像占用过大，请减少导出图层或缩小副本尺寸")?;
         }
     }
-    render(&input, &dir.join("merged.png"), None)?;
+    let wide = format == "ora" && image["bitDepth"] == 16;
+    render(&input, &dir.join("merged.png"), None, wide)?;
     let active = input.image_document_id.clone();
     let layers = input.embedded_documents.get_mut(&active).unwrap()["layers"].take();
     let Value::Array(layers) = layers else {
@@ -145,7 +154,7 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str) -> Result<Sta
             raw["visible"] = Value::from(true);
             raw["blend"] = Value::from("normal");
             input.embedded_documents.get_mut(&active).unwrap()["layers"] = Value::Array(vec![raw]);
-            render(&input, &dir.join(file), region)?;
+            render(&input, &dir.join(file), region, wide)?;
         }
         tree.entry(parent).or_default().push((id, layer));
     }
@@ -154,6 +163,7 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str) -> Result<Sta
         return Err("图层组引用缺失或循环".into());
     }
     Ok(Stack {
+        bit_depth: if wide { 16 } else { 8 },
         width: w as u32,
         height: h as u32,
         layers,

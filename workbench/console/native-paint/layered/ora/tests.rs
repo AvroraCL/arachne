@@ -136,6 +136,69 @@ fn reads_top_first_stacks_and_roundtrips_names_offsets_blends_and_alpha() -> Res
 }
 
 #[test]
+fn mixed_layers_preserve_16_bit_samples_alpha_and_composite() -> Result<()> {
+    let dir = Temp::new();
+    let xml = image(r#"<layer src="low.png"/><layer src="high.png"/>"#);
+    let row: Vec<u8> = (0..320u16)
+        .flat_map(|x| [0x3200 + x, 0xb001 - x, 0x8222, 0x8020 + x])
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    let mut info = document_png::document_png_info(320, 160, png::ColorType::Rgba, 1, &[]);
+    info.bit_depth = png::BitDepth::Sixteen;
+    let wide = document_png::encode(info, false, |_| &row)?;
+    let low = png(1, 1, [17, 33, 45, 101]);
+    let source = dir.fixture(&xml, &[("high.png", &wide), ("low.png", &low)]);
+    let stack = read(&source, &dir.0)?;
+    assert_eq!(stack.bit_depth, 16);
+    fs::write(dir.0.join("merged.png"), &wide)?;
+    let output = dir.0.join("mixed.ora");
+    write(&stack, &dir.0, &output)?;
+    let thumb = member(
+        &mut open_archive(&output)?,
+        "Thumbnails/thumbnail.png",
+        PNG_LIMIT,
+    )?;
+    assert_eq!(thumb[24], 8);
+    for composite in [false, true] {
+        let copy = Temp::new();
+        let reopened = open(&output, &copy.0, composite)?;
+        assert_eq!(reopened.bit_depth, 16);
+        let mut reader =
+            document_png::open_raster(copy.0.join(reopened.layers[0].file.as_ref().unwrap()))?;
+        assert_eq!(
+            reader.output_color_type(),
+            (png::ColorType::Rgba, png::BitDepth::Sixteen)
+        );
+        assert_eq!(reader.next_row()?.unwrap().data(), row);
+    }
+    Ok(())
+}
+
+#[test]
+fn converts_wide_gray_directly_to_project_rgb() -> Result<()> {
+    let dir = Temp::new();
+    let mut info = png::Info::with_size(2, 1);
+    info.color_type = png::ColorType::GrayscaleAlpha;
+    info.bit_depth = png::BitDepth::Sixteen;
+    let gray = document_png::encode(info, false, |_| {
+        &[0x43, 0x17, 0x72, 0x11, 0x43, 0x25, 0x81, 0x33]
+    })?;
+    let source = dir.fixture(&image(r#"<layer src="gray.png"/>"#), &[("gray.png", &gray)]);
+    let stack = open_in_space(&source, &dir.0, false, "display-p3")?;
+    let mut reader = document_png::open_raster(dir.0.join(stack.layers[0].file.as_ref().unwrap()))?;
+    assert_eq!(
+        reader.output_color_type(),
+        (png::ColorType::Rgba, png::BitDepth::Sixteen)
+    );
+    let row = reader.next_row()?.unwrap();
+    let bytes = row.data();
+    assert_ne!(&bytes[..2], &bytes[8..10]);
+    assert_eq!(&bytes[6..8], &[0x72, 0x11]);
+    assert_eq!(&bytes[14..], &[0x81, 0x33]);
+    Ok(())
+}
+
+#[test]
 fn converts_rgb_and_defaults_to_isolated_groups() -> Result<()> {
     let dir = Temp::new();
     let xml = image(r#"<stack name="组"><layer src="data/rgb.png"/></stack>"#);
@@ -188,10 +251,7 @@ fn rejects_unsafe_entries_damaged_pixels_and_unrepresentable_effects() {
     }
     let mut bad_crc = bitmap.clone();
     bad_crc[29] ^= 1;
-    let mut info = document_png::document_png_info(1, 1, png::ColorType::Rgba, 1, &[]);
-    info.bit_depth = png::BitDepth::Sixteen;
-    let sixteen = document_png::encode(info, false, |_| &[255; 8]).unwrap();
-    for bad in [&bitmap[..bitmap.len() - 4], &bad_crc, &sixteen] {
+    for bad in [&bitmap[..bitmap.len() - 4], &bad_crc] {
         let source = dir.fixture(&xml, &[("data/a.png", bad)]);
         assert!(read(&source, &dir.0).is_err());
     }
@@ -204,6 +264,9 @@ fn repeated_layer_references_consume_decoded_pixel_budget() -> Result<()> {
     let bitmap = png(2, 1, [99, 0, 0, 255]);
     let source = dir.fixture(&image(""), &[("data/a.png", &bitmap)]);
     let mut import = Import {
+        working: "srgb",
+        spool: crate::glb_surface_cache::StageDir::create(&dir.0, ".ora-")?,
+        depth: 8,
         zip: open_archive(&source)?,
         dir: &dir.0,
         count: 1,

@@ -17,6 +17,24 @@ async function referenceOra(){
   },{level:0}));
 }
 
+// Use the real M-01 ink as a color reference, then vary the low bits
+// continuously. Simply expanding 8-bit channels to 16 must not pass.
+async function wideStencil(reference){
+  const samples=Uint16Array.from(reference,(color,i)=>{
+    const x=(i>>2)%512;
+    if(i%4===3)return 0xc000+x;
+    return 0x1200+color*160+x;
+  });
+  const png=await sharp(samples,{raw:{width:512,height:256,channels:4}}).toColourspace('rgb16').png().toBuffer();
+  assert.equal(png[24],16);
+  const ora=Buffer.from(zipSync({
+    mimetype:strToU8('image/openraster'),
+    'stack.xml':strToU8('<image w="512" h="256"><stack><layer name="M-01 丝印" src="data/stencil.png"/></stack></image>'),
+    'data/stencil.png':png
+  },{level:0}));
+  return {samples,ora};
+}
+
 export async function checkDrawingLayered({browser,origin,api,id,evidence,until}){
   const url='/api/projects/'+id,original=await api(url);
   const markings=original.paint.layers.find(layer=>layer.name.includes('丝印与腿号')).mask;
@@ -92,16 +110,16 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
       return expected.every((v,i)=>samples[i]===v);
     },'核对蒙版缩略图的左右覆盖度',8500).catch(e=>{throw Error(e.message+' '+JSON.stringify(samples));});
   }
-  const deliver=async(label,action,ext)=>{
+  const deliver=async(label,action,ext,title='分层交付',depth=8)=>{
     await button(editor,'图像导出选项').click();
     await page.getByRole('menuitem',{name:'分层 '+label,exact:true}).click();
     const dialog=page.getByRole('dialog',{name:'导出分层 '+label});
-    assert.match(await dialog.innerText(),/8 位 sRGB/);
+    assert.ok((await dialog.innerText()).includes(depth+' 位 sRGB'));
     if(ext==='png')await shot('layered-options');
     const ready=page.waitForEvent('download');
     await button(dialog,'导出 '+action).click();
     const download=await ready;
-    assert.equal(download.suggestedFilename(),'分层交付.'+ext);
+    assert.equal(download.suggestedFilename(),title+'.'+ext);
     return fs.readFile(await download.path());
   };
   const open=async(name,bytes,method)=>{
@@ -283,6 +301,25 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
     await shot('foreign-blend');
     assert.deepEqual(errors,[]);
     console.log('PASS M-01 external untagged ORA, encoded blending, manual linear toggle and undo');
+    const wide=await wideStencil(reference);
+    const imported=await open('精度检查.ora',wide.ora,'file');
+    if(!imported.ok())assert.fail(await imported.text());
+    const newBoard=(await imported.json()).documentId;
+    await editor.getByRole('tab',{name:'精度检查',selected:true,exact:true}).waitFor();
+    assert.equal((await api(url)).paint.imageDocuments[newBoard].bitDepth,16);
+    const result=unzipSync(await deliver('OpenRaster','OpenRaster','ora','精度检查',16));
+    for(const key of ['mergedimage.png','data/layer0000.png']){
+      assert.equal(result[key][24],16);
+      const decoded=await sharp(result[key]).toColourspace('rgb16').raw({depth:'ushort'}).toBuffer();
+      const samples=new Uint16Array(decoded.buffer,decoded.byteOffset,decoded.byteLength/2);
+      assert.equal(samples.length,wide.samples.length);
+      let max=0;
+      for(let i=0;i<samples.length;i++)max=Math.max(max,Math.abs(samples[i]-wide.samples[i]));
+      assert.ok(max<=1,key+' maximum sample error was '+max);
+      console.log('PASS M-01 ORA16',key,'max sample difference',max);
+    }
+    await shot('wide-ora');
+    assert.deepEqual(errors,[]);
   }catch(error){
     console.error(errors,(await page.locator('body').innerText()).slice(-500));await shot('layered-failure');throw error;
   }finally{await page.close();}

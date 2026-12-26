@@ -1537,6 +1537,7 @@ export async function exportLayeredImage(doc,{documentId,format},{scratch,signal
   const layers=image.layers;
   // Unlike a preview, layered copies must also retain invisible source layers.
   const input=assembleImageInput(doc,documentId,image,{layers,assets:layers.flatMap(imageLayerAssets),resolution:4096});
+  input.paint.imageDocuments[documentId].bitDepth=image.bitDepth??8;
   Object.assign(input.assets,input.embeddedAssets);
   delete input.embeddedAssets;
   await runAssetIntake(['layers-write',scratch,format],[JSON.stringify(input)],{signal});

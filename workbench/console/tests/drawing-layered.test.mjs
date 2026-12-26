@@ -18,6 +18,7 @@ test('both copy entries announce the output space and route to separate native f
   assert.match(entries[0].title,/位图蒙版可继续编辑/);
   assert.match(entries[1].title,/图层蒙版和效果按层转为像素/);
   assert.ok(entries.every(item=>item.shortcut==='8 位 sRGB'&&item.title.includes('转为像素')));
+  assert.deepEqual(layeredChoices(()=>{},{bitDepth:16}).map(item=>item.shortcut),['8 位 sRGB','16 位 sRGB']);
 });
 
 test('layered exports preserve the board revision and never offer a download for stale or failed responses',async t=>{

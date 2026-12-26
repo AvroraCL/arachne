@@ -1,4 +1,5 @@
 use super::*;
+use crate::icc;
 use std::path::PathBuf;
 
 struct Scratch(PathBuf);
@@ -101,6 +102,7 @@ fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
         children: None,
     };
     let stack = Stack {
+        bit_depth: 8,
         width: 7,
         height: 4,
         layers: vec![Layer {
