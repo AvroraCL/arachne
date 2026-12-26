@@ -69,6 +69,14 @@ pub(crate) struct Asset {
 }
 
 impl Asset {
+    pub(crate) fn from_record(id: &str, record: &RawValue) -> Result<Self> {
+        let asset: Self = serde_json::from_str(record.get()).map_err(|_| ASSET_RECORD)?;
+        if asset.id != id {
+            return Err(ASSET_RECORD.into());
+        }
+        Ok(asset)
+    }
+
     fn check(&self, directory: &Path) -> Result<Check> {
         if self.id.len() != 64
             || !self
@@ -306,9 +314,15 @@ pub(crate) fn prepare_import(
     {
         return Err("材质的放置位置无效".into());
     }
+    if entry.kind == Kind::Images {
+        let id = entry.image.as_ref().ok_or(ASSET_RECORD)?;
+        if entry.assets.len() != 1 || !entry.assets.contains_key(id) {
+            return Err(ASSET_RECORD.into());
+        }
+    }
     let mut copies = Vec::with_capacity(entry.assets.len());
-    for content in entry.assets.into_values() {
-        let asset: Asset = serde_json::from_str(content.get())?;
+    for (id, content) in entry.assets {
+        let asset = Asset::from_record(&id, &content)?;
         if let Some(installed) = existing.get(&asset.id) {
             let installed: AssetIdentity = serde_json::from_str(installed.get())?;
             if installed.sha256.as_deref() != Some(asset.sha256.as_str())

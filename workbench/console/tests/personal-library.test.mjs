@@ -36,6 +36,21 @@ test('brushes and grayscale/transparent PNGs can be reused across projects witho
   assert.equal(image.document.paint.assets[asset.id].name,renamed);
 });
 
+test('a damaged image link cannot import a different PNG or commit an empty resource',t=>{
+  const {library,args,docs,asset}=fixture(t);
+  const {item}=library.save({projectId:'a',projectRevision:0,revision:0,kind:'images',resourceId:asset.id});
+  const index=path.join(args.root,'index.json'),state=library.read();
+  const before=structuredClone(docs.get('b')),other='b'.repeat(64);
+  for(const fields of [{assets:{}},{image:other},{image:other,assets:{[other]:asset}}]){
+    state.items[item.id]={...item,...fields};
+    fs.writeFileSync(index,JSON.stringify(state));
+    assert.throws(()=>library.importResource({projectId:'b',projectRevision:0,revision:1,id:item.id}),/图片素材记录无效/);
+    if(fields.assets?.[other])assert.throws(()=>library.assetFile(item.id,other),/图片素材记录无效/);
+    assert.deepEqual(docs.get('b'),before);
+    assert.equal(fs.existsSync(args.projectFolder('b')),false);
+  }
+});
+
 test('a custom brush copies tip and texture bytes out of the source project',t=>{
   const {library,args,docs,asset,bytes}=fixture(t);
   const graph=defaultBrushGraph({tipAsset:asset.id,textureAsset:asset.id,grain:35});

@@ -421,10 +421,10 @@ fn execute(request: Request) -> Result<Box<RawValue>> {
             let asset_id = key(&asset_id)?;
             let assets: Fields = serde_json::from_str(field(&entry, "assets").unwrap_or_default())
                 .map_err(|_| LibraryError::invalid_index())?;
-            let asset: Asset = serde_json::from_str(
-                field(&assets, asset_id).ok_or_else(|| LibraryError::at(404, "资源图片不存在"))?,
-            )
-            .map_err(|_| "图片素材记录无效")?;
+            let record = assets.get(asset_id)
+                .ok_or_else(|| LibraryError::at(404, "资源图片不存在"))?;
+            let asset = Asset::from_record(asset_id, record)
+                .map_err(|_| "图片素材记录无效")?;
             match checked_asset_path(&directory, &asset) {
                 Ok(path) => Ok(raw(&path)),
                 Err(error) => {
