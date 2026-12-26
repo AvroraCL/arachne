@@ -41,11 +41,12 @@ function coverageOverlay(view,{rows,labels}){
       void main(){
         float sampleFlag=texture2D(coverage,st).r*255.;
         bool groove=any(lessThan(edge,3.*fwidth(edge)));
-        bool blocked=state>3.5||sampleFlag>1.5;
-        if(state<.5||(!blocked&&(sampleFlag<.5||(issuesOnly&&state<1.5&&!groove)))) discard;
-        vec3 color=blocked?vec3(.90,.038,.065):groove?vec3(.56,.06,1.):state>2.5?vec3(1.,.19,.01):
+        bool sharedInk=sampleFlag>2.5;
+        bool blocked=state>3.5||(sampleFlag>1.5&&!sharedInk);
+        if(state<.5||(!blocked&&!sharedInk&&(sampleFlag<.5||(issuesOnly&&state<1.5&&!groove)))) discard;
+        vec3 color=blocked?vec3(.90,.038,.065):groove?vec3(.56,.06,1.):sharedInk?vec3(.025,.56,1.):state>2.5?vec3(1.,.19,.01):
           state>1.5?vec3(1.,.73,.015):vec3(.018,.72,.32);
-        gl_FragColor=vec4(color,(blocked||groove||state>1.5) ? .85 : .56);
+        gl_FragColor=vec4(color,(blocked||sharedInk||groove||state>1.5) ? .85 : .56);
         #include <colorspace_fragment>
       }`
   });
@@ -104,30 +105,31 @@ export function preflightTool({view,project,layer,root,tools,status,apply,signal
   const line=tools.querySelector('input'),[only,pick,clear]=tools.querySelectorAll('button');
   const legend=document.createElement('div');
   legend.className='preflight-legend';
-  legend.innerHTML=`<span>覆盖</span><span>拉伸 / 欠采样</span><span>疑似误涂</span><span>保护 / 共享</span><span>跨凹边</span><small></small>`;
+  legend.innerHTML=`<span>覆盖</span><span>拉伸 / 欠采样</span><span>疑似误涂</span><span>保护</span><span>跨凹边</span><span>共享覆盖</span><small></small>`;
   root.append(legend);
   const info=legend.querySelector('small');
-  const help=plan.output.join(' × ')+' · '+(blocked?'只读 · '+blocked:'点击零件切换保护 · Esc 取消');
+  const hint=blocked?'只读 · '+blocked:'点击零件切换保护 · Esc 取消';
+  let help=plan.output.join(' × ')+' · '+hint;
   info.textContent=help;
   line.title='估算最弱方向，线宽不足 2 像素或拉伸达到 2 倍时标黄';
-  pick.title='仅选择疑似误涂的独立小件，可逐个取消。确认排除后才添加蒙版。';
+  pick.title='批量选择跳过有共享覆盖的零件。可单独点选，确认排除后才添加蒙版。';
   apply.disabled=true;apply.textContent='排除所选';
   if(blocked)apply.hidden=pick.hidden=clear.hidden=true;
   status.value='正在检查覆盖…';
-  let metrics,stats,risks=new Map(),final=false,failed=false,inspect,hoverFrame,creases;
+  let metrics,stats,risks=new Map(),batch=[],sharedCount=0,final=false,failed=false,inspect,hoverFrame,creases;
   function refresh(){
     if(!metrics||failed)return;
     const mm=line.validity.valid&&line.valueAsNumber>0?line.valueAsNumber:5;
     const low=overlay.paint(metrics,mm,new Set([...protectedKeys,...selected]),risks,only.getAttribute('aria-pressed')==='true',hidden);
     clear.disabled=!selected.size;
-    pick.disabled=!final||!risks.size;
+    pick.disabled=!final||!batch.length;
     apply.disabled=!!blocked||!final||!selected.size;
     action.reset();apply.textContent='排除所选';
-    status.value=final?'采样 4K · '+risks.size+' 个疑似件 · '+low+' 个风险面'+(blocked?' · 只读':' · 已选 '+selected.size):'快速预览 · 正在复核 4K…';
+    status.value=final?'采样 4K · '+risks.size+' 个疑似件 · '+low+' 个风险面'+(sharedCount?' · 共享覆盖 '+sharedCount+' 件':'')+(blocked?' · 只读':' · 已选 '+selected.size):'快速预览 · 正在复核 4K…';
   }
   only.onclick=()=>{only.setAttribute('aria-pressed',String(only.getAttribute('aria-pressed')!=='true'));refresh();};
   line.oninput=refresh;
-  pick.onclick=()=>{for(const key of risks.keys())selected.add(key);refresh();};
+  pick.onclick=()=>{for(const key of batch)selected.add(key);refresh();};
   clear.onclick=()=>{selected.clear();refresh();};
   function fail(error){
     if(signal.aborted)return;
@@ -148,10 +150,12 @@ export function preflightTool({view,project,layer,root,tools,status,apply,signal
     overlay.load(data.pixels,data.side,creases);
     if(final){
       worker.terminate();
-      stats=componentStats(model,metrics);
+      stats=componentStats(model,metrics,data.shared);
       risks=riskParts(stats,span,inspect);
       for(const key of protectedKeys)risks.delete(key);
       for(const key of hidden)risks.delete(key);
+      for(const [key,p] of stats)if(p.shared&&!hidden.has(key)&&!protectedKeys.has(key))sharedCount++;
+      batch=[...risks.keys()].filter(key=>!stats.get(key).shared);
     }
     refresh();
     if(!final)request(4096).catch(fail);
@@ -159,7 +163,14 @@ export function preflightTool({view,project,layer,root,tools,status,apply,signal
   async function start(){
     if(activeExtension('wt-assist')){
       const plugin=await import('./wt-assist-core.mjs').catch(()=>null);
-      if(activeExtension('wt-assist'))inspect=plugin?.hardwareCandidate;
+      if(activeExtension('wt-assist')){
+        inspect=plugin?.hardwareCandidate;
+        const target=plugin?.sourceExportSize(view.textureSource);
+        if(target){
+          plan.output=target;
+          info.textContent=help='插件默认输出 '+target.join(' × ')+' · '+hint;
+        }
+      }
     }
     if(!signal.aborted)await request(512);
   }
@@ -174,7 +185,7 @@ export function preflightTool({view,project,layer,root,tools,status,apply,signal
         const p=stats.get(key),density=metrics[4*i],ratio=metrics[4*i+1];
         const label=selected.has(key)||protectedKeys.has(key)?'保护':risks.get(key)||view.objects.get(p.id);
         const percent=p.total?(100*p.hit/p.total).toFixed(1)+'%':'无采样';
-        info.textContent=label+(creases[i]?' · 跨凹边':'')+' · 覆盖 '+percent+' · '+Math.round(density)+' px/m · 拉伸 '+ratio.toFixed(1)+'×';
+        info.textContent=label+(p.shared?' · 含共享覆盖':'')+(creases[i]?' · 跨凹边':'')+' · 覆盖 '+percent+' · '+Math.round(density)+' px/m · 拉伸 '+ratio.toFixed(1)+'×';
       });
     },
     down(e){

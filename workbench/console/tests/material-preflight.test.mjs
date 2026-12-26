@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {analyzeFootprint,componentStats,preflightPlan,qualityRisk,riskParts} from '../public/material-preflight.mjs';
-import {hardwareCandidate} from '../public/wt-assist-core.mjs';
+import {analyzeFootprint,componentStats,coverageSample,preflightPlan,qualityRisk,riskParts} from '../public/material-preflight.mjs';
+import {hardwareCandidate,sourceExportSize} from '../public/wt-assist-core.mjs';
 
 const rows=new Uint32Array(16);
 new Float32Array(rows.buffer).set([0,0,0,0,0, 1,0,0,1,0, 0,1,0,0,1],1);
@@ -10,6 +10,31 @@ const plan={normal:[0,0,1],source:0,output:[4096,2048]};
 map[50*side+40]=1; // Inside.
 map[80*side+100]=2; // Protected.
 map[200*side+100]=1; // Inside the bounding box, outside the face.
+
+test('shared fill coverage reaches both UV copies without counting empty masks, protected or rejected projections',()=>{
+  const pair=new Uint32Array(32);pair.set(rows);pair.set(rows,16);pair[16]=2;
+  const pixels=new Uint8Array(side*side);
+  pixels[0]=coverageSample(2,255,true);
+  pixels[1]=coverageSample(2,0,true);
+  pixels[2]=coverageSample(1,255,true);
+  pixels[3]=coverageSample(2,255,false);
+  assert.deepEqual([...pixels.slice(0,4)],[3,2,2,2]);
+  assert.deepEqual([0,4,7].map(f=>coverageSample(f,255,false)),[0,0,1]);
+  const {metrics,creases,shared}=analyzeFootprint(pair,pixels,side,plan);
+  assert.deepEqual([...shared],[1,1]);
+  assert.deepEqual([...creases],[0,0]);
+  const stats=componentStats({rows:pair,labels:[0,1],parts:new Map([[0,{}],[1,{}]])},metrics,shared);
+  for(const p of stats.values()){assert.equal(p.hit,1);assert.equal(p.shared,true);}
+});
+
+test('plugin uses default colour export dimensions only for a verified original',()=>{
+  for(const [colorSize,target] of [[[512,512],[1024,1024]],[[1024,512],[2048,1024]],[[1024,64],[2048,128]],[[4096,2048],[4096,2048]]]){
+    assert.deepEqual(sourceExportSize({colorSize,colorLoaded:true}),target);
+    assert.equal(sourceExportSize({colorSize,colorLoaded:false}),undefined);
+  }
+  assert.equal(sourceExportSize({colorLoaded:true,colorSize:[0,256]}),undefined);
+  assert.equal(sourceExportSize(),undefined);
+});
 
 test('preflight uses mask pixel centres and the weakest axis of a rectangular UV chart',()=>{
   const {metrics:m}=analyzeFootprint(rows,map,side,plan);

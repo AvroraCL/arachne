@@ -1,6 +1,14 @@
 import {placement} from './wt-audit.mjs';
 import {inspectSurface} from './wt-surface-check.mjs';
 import {densityMap,reviewDDS} from './wt-quality.mjs';
+import {vehicleTarget} from './vehicle-texture-source.mjs';
+
+// Only wt-assets exposes a matched embedded colour source. Keep the
+// game's default export scale out of the generic material editor.
+export function sourceExportSize(ref){
+  if(!ref?.colorLoaded||!ref.colorSize)return;
+  try{return vehicleTarget(ref.colorSize);}catch{return;}
+}
 // Coordinates are wt-assets GLB coordinates (+X forward, +Y up).
 export const width=960,height=600;
 export const patterns=['部件蒙版','轮圈','环形刻度','轴向色带','板面贴合','检查已有蒙版','成品 DDS 复核'];

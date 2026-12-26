@@ -25,8 +25,8 @@ self.onmessage=async({data})=>{
   try{
     const {analyzeFootprint}=await core;
     rows=data.rows??rows;
-    const {pixels,side,plan}=data,{metrics,creases}=analyzeFootprint(rows,pixels,side,plan);
+    const {pixels,side,plan}=data,{metrics,creases,shared}=analyzeFootprint(rows,pixels,side,plan);
     await showGuards(plan,pixels,side);
-    self.postMessage({pixels,side,metrics,creases},[pixels.buffer,metrics.buffer,creases.buffer]);
+    self.postMessage({pixels,side,metrics,creases,shared},[pixels.buffer,metrics.buffer,creases.buffer,shared.buffer]);
   }catch(e){self.postMessage({error:e.message});}
 };
