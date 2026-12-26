@@ -14,7 +14,7 @@ const BLOCK_ROWS: usize = 16;
 type ColorMatrix = [[f64; 3]; 3];
 const IDENTITY: ColorMatrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
-fn inverse([[a, b, c], [d, e, f], [g, h, i]]: ColorMatrix) -> ColorMatrix {
+pub(crate) fn inverse([[a, b, c], [d, e, f], [g, h, i]]: ColorMatrix) -> ColorMatrix {
     let adj = [
         [e * i - f * h, c * h - b * i, b * f - c * e],
         [f * g - d * i, a * i - c * g, c * d - a * f],

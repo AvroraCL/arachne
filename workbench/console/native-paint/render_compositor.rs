@@ -160,20 +160,23 @@ struct Plan {
     #[serde(default)]
     nodes: Vec<Node>,
 }
-fn pixels(image: &Image) -> Vec<[f32; 4]> {
-    let mut out = Vec::with_capacity(image.w * image.h);
-    for row in image.rows.chunks_exact(image.step) {
-        for x in 0..image.w {
-            out.push([11, 10, 9, 8].map(|k| {
-                sample(
-                    row,
-                    image.offset[k] + x * if image.half { 2 } else { 4 },
-                    image.half,
-                )
-            }));
-        }
-    }
-    out
+// Grade and glow use linear Rec.709 luminance and thresholds. Decode both
+// inputs to that space before applying nodes, retaining premultiplied alpha.
+fn pixels<'a>(image: &'a Image<'_>) -> Result<impl Iterator<Item = [f32; 4]> + 'a> {
+    let inv = exr_space(image.space).ok_or(BAD)?.matrix.map(|m| {
+        let rows = std::array::from_fn(|i| std::array::from_fn(|j| m[3 * i + j]));
+        crate::document_exr::inverse(rows).map(|row| row.map(|v| v as f32))
+    });
+    let stride = if image.half { 2 } else { 4 };
+    Ok(image.rows.chunks_exact(image.step).flat_map(move |row| {
+        (0..image.w).map(move |x| {
+            let [r, g, b, a] = [11, 10, 9, 8].map(|k| {
+                sample(row, image.offset[k] + x * stride, image.half)
+            });
+            let [r, g, b] = inv.map_or([r, g, b], |m| m.map(|[x, y, z]| r * x + g * y + b * z));
+            [r, g, b, a]
+        })
+    }))
 }
 fn plane<'a>(image: &'a Image<'a>, k: usize) -> impl Iterator<Item = f32> + 'a {
     image
@@ -225,7 +228,8 @@ impl Image<'_> {
 
 fn apply_nodes(src: &Image, other: Option<&Image>, plan: &[Node]) -> Result<Vec<u8>> {
     let (w, h) = (src.w, src.h);
-    let mut rgba = pixels(src);
+    let mut rgba = Vec::with_capacity(w * h);
+    rgba.extend(pixels(src)?);
     let mut depth = if plan.iter().any(|n| !matches!(n, Node::Grade { .. } | Node::Glow { .. })) {
         plane(src, 3).collect::<Vec<_>>()
     } else {
@@ -295,7 +299,7 @@ fn apply_nodes(src: &Image, other: Option<&Image>, plan: &[Node]) -> Result<Vec<
                 for (((p, z), q), d) in rgba
                     .iter_mut()
                     .zip(&mut depth)
-                    .zip(pixels(b))
+                    .zip(pixels(b)?)
                     .zip(plane(b, 3))
                 {
                     if d > 0. && (*z <= 0. || d < *z) {
@@ -308,22 +312,9 @@ fn apply_nodes(src: &Image, other: Option<&Image>, plan: &[Node]) -> Result<Vec<
             _ => return Err("合成参数超出范围或重复深度合成".into()),
         }
     }
-    let space = exr_space(src.space).ok_or(BAD)?;
-    let inv = space.matrix.map(|m| {
-        let mut a = [[0.; 3]; 3];
-        for i in 0..3 {
-            for j in 0..3 {
-                let at = |s: usize, t: usize| m[(j + s) % 3 * 3 + (i + t) % 3];
-                a[i][j] = at(1, 1) * at(2, 2) - at(1, 2) * at(2, 1);
-            }
-        }
-        let det = m[0] * a[0][0] + m[1] * a[1][0] + m[2] * a[2][0];
-        a.map(|row| row.map(|v| (v / det) as f32))
-    });
     let mut bytes = Vec::with_capacity(w * h * 4);
     for [r, g, b, a] in rgba {
-        let rgb = inv.map_or([r, g, b], |m| m.map(|[x, y, z]| r * x + g * y + b * z));
-        for v in rgb {
+        for v in [r, g, b] {
             let t = if a > 0. { (v / a).clamp(0., 1.) } else { 0. };
             let encoded = if t <= 0.0031308 {
                 12.92 * t
@@ -415,5 +406,43 @@ mod tests {
         assert_eq!(matte_hash("foo"), 0xf6a5c420);
         assert_eq!(matte_hash("hello"), 0x248bfa47);
         assert_eq!(matte_bits(0), 0x800000);
+    }
+
+    // Store the same premultiplied red in each supported EXR space.
+    fn render_red(space: &str, nodes: &[Node], merge: bool) -> Vec<u8> {
+        let mut row = [0u8; 48];
+        let m = exr_space(space).unwrap().matrix;
+        let mut put = |k: usize, v: f32| row[4*k..4*k+4].copy_from_slice(&v.to_le_bytes());
+        put(8, 0.5);
+        put(3, 1.);
+        for (i, v) in m.map_or([1., 0., 0.], |m| [m[0], m[3], m[6]]).into_iter().enumerate() {
+            put(11 - i, v as f32 * 0.5);
+        }
+        let image = Image {
+            attrs: vec![], rows: &row, w: 1, h: 1, step: row.len(),
+            offset: std::array::from_fn(|k| k * 4), half: false, labels: Value::Null, space,
+        };
+        if merge {
+            let empty = Image { rows: &[0; 48], ..image.clone() };
+            apply_nodes(&empty, Some(&image), nodes).unwrap()
+        } else {
+            apply_nodes(&image, None, nodes).unwrap()
+        }
+    }
+
+    #[test]
+    fn grading_is_independent_of_exr_storage_primaries() {
+        let grade = Node::Grade { exposure: 0., saturation: 0. };
+        for (space, _) in crate::render_exr_spaces::EXR_SPACES {
+            assert_eq!(render_red(space, std::slice::from_ref(&grade), false), [127, 127, 127, 128], "{space}");
+        }
+    }
+
+    #[test]
+    fn glow_threshold_uses_scene_rgb_even_after_depth_merge() {
+        let nodes = [Node::DepthMerge, Node::Glow { threshold: 0.4, radius: 1, strength: 1. }];
+        for (space, _) in crate::render_exr_spaces::EXR_SPACES {
+            assert_eq!(render_red(space, &nodes, true), [255, 0, 0, 153], "{space}");
+        }
     }
 }
