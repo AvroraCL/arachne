@@ -44,7 +44,7 @@ export async function checkMatte(origin,route,frame,layer,expected,kind){
   return {hits,partial};
 }
 
-export async function addMatte({page,layered,evidence,top}){
+export async function addMatte({page,layered,evidence,top,batch=false}){
   await page.reload();
   await page.locator('[data-area-mode=modeling]').click();
   await page.locator('.render-result-image[src="'+layered.renderUrl+'"]:visible').first().waitFor();
@@ -54,14 +54,30 @@ export async function addMatte({page,layered,evidence,top}){
   await dialog.locator('button.primary:enabled').waitFor();
   await dialog.getByRole('button',{name:'名称或 ID'}).click();
   await dialog.getByRole('option',{name:new RegExp('^#'+top+'\\s')}).click();
+  if(batch){
+    const add=dialog.getByRole('button',{name:'加入批量',exact:true});
+    await add.click();
+    await dialog.getByRole('button',{name:/移除 物体/}).click();
+    assert.equal(await dialog.getByRole('listitem').count(),0);
+    await add.click();
+    await dialog.getByRole('button',{name:'通道',exact:true}).click();
+    await dialog.getByRole('option',{name:'材质',exact:true}).click();
+    await dialog.getByRole('button',{name:'名称或 ID'}).click();
+    await dialog.getByRole('option',{name:/Porcelain$/}).click();
+    await add.click();
+    assert.equal(await dialog.getByRole('listitem').count(),2);
+    await dialog.locator('.render-id-list input').last().fill('#22aa55');
+    assert.equal(await dialog.locator('input[name=color]').inputValue(),'#22aa55');
+  }
   await dialog.getByRole('checkbox').check();
-  await page.screenshot({path:path.join(evidence,'render-id-dialog.png')});
+  const label=batch?'render-id-batch':'render-id';
+  await page.screenshot({path:path.join(evidence,label+'-dialog.png')});
   const ready=page.waitForResponse(res=>res.url().endsWith('/paint/render-to-image'));
-  await dialog.getByRole('button',{name:'创建着色层'}).click();
+  await dialog.getByRole('button',{name:batch?'创建 2 个着色层':'创建着色层'}).click();
   const res=await ready;
   const result=await res.json();
   assert.ok(res.ok(),result.error);
   await page.locator('.document-image-stage:visible').waitFor();
-  await page.screenshot({path:path.join(evidence,'render-id-board.png')});
+  await page.screenshot({path:path.join(evidence,label+'-board.png')});
   return result;
 }
