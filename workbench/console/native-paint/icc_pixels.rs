@@ -6,6 +6,39 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
+// Keep PNG big-endian 16-bit samples throughout the transform, including alpha.
+pub(crate) fn png16_transform(
+    source: &[u8], working: &str, color: png::ColorType,
+) -> Result<(png::ColorType, Transform8), Box<dyn std::error::Error>> {
+    use crate::icc::profile_bytes;
+    use png::ColorType;
+    if color == ColorType::Indexed {
+        return Err("16 位颜色转换不支持索引图".into());
+    }
+    let alpha = matches!(color, ColorType::Rgba | ColorType::GrayscaleAlpha);
+    let output = match (crate::transfer::gray_space(working), alpha) {
+        (true, true) => ColorType::GrayscaleAlpha,
+        (true, false) => ColorType::Grayscale,
+        (false, true) => ColorType::Rgba,
+        (false, false) => ColorType::Rgb,
+    };
+    let format = |kind| match (kind, cfg!(target_endian = "little")) {
+        (ColorType::Rgba, true) => PixelFormat::RGBA_16_SE,
+        (ColorType::Rgba, false) => PixelFormat::RGBA_16,
+        (ColorType::Rgb, true) => PixelFormat::RGB_16_SE,
+        (ColorType::Rgb, false) => PixelFormat::RGB_16,
+        (ColorType::GrayscaleAlpha, true) => PixelFormat::GRAYA_16_SE,
+        (ColorType::GrayscaleAlpha, false) => PixelFormat::GRAYA_16,
+        (_, true) => PixelFormat::GRAY_16_SE,
+        (_, false) => PixelFormat::GRAY_16,
+    };
+    let transform = Transform::new_flags(
+        &profile(source)?, format(color), &profile(profile_bytes(working)?)?, format(output),
+        Intent::RelativeColorimetric, if alpha { Flags::COPY_ALPHA } else { Flags::default() },
+    ).map_err(|_| "无法保留 16 位图像的颜色精度")?;
+    Ok((output, transform))
+}
+
 type Rgba = [u8; 4];
 
 const TRANSFORM_CACHE_SIZE: usize = 12;

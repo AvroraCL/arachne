@@ -352,33 +352,6 @@ fn output_format(space: &str) -> PixelFormat {
     }
 }
 
-// Keep PNG big-endian 16-bit samples throughout the transform, including alpha.
-fn render_transform(source: &[u8], working: &str, color: ColorType) -> Result<(ColorType, Transform8)> {
-    use lcms2::{Flags, Intent, Transform};
-    let alpha = matches!(color, ColorType::Rgba | ColorType::GrayscaleAlpha);
-    let output = match (output_format(working) == PixelFormat::GRAY_8, alpha) {
-        (true, true) => ColorType::GrayscaleAlpha,
-        (true, false) => ColorType::Grayscale,
-        (false, true) => ColorType::Rgba,
-        (false, false) => ColorType::Rgb,
-    };
-    let format = |kind| match (kind, cfg!(target_endian = "little")) {
-        (ColorType::Rgba, true) => PixelFormat::RGBA_16_SE,
-        (ColorType::Rgba, false) => PixelFormat::RGBA_16,
-        (ColorType::Rgb, true) => PixelFormat::RGB_16_SE,
-        (ColorType::Rgb, false) => PixelFormat::RGB_16,
-        (ColorType::GrayscaleAlpha, true) => PixelFormat::GRAYA_16_SE,
-        (ColorType::GrayscaleAlpha, false) => PixelFormat::GRAYA_16,
-        (_, true) => PixelFormat::GRAY_16_SE,
-        (_, false) => PixelFormat::GRAY_16,
-    };
-    let transform = Transform::new_flags(
-        &profile(source)?, format(color), &profile(profile_bytes(working)?)?, format(output),
-        Intent::RelativeColorimetric, if alpha { Flags::COPY_ALPHA } else { Flags::default() },
-    ).map_err(|_| "无法保留 16 位渲染图的颜色精度")?;
-    Ok((output, transform))
-}
-
 fn open_photo(mut photo: Photo, entry: &Entry, working: &str, placement: Placement) -> Result<DocumentInfo> {
     let assigned = entry.source_space.is_some() || entry.profile_file.is_some();
     let named = if assigned || working == "linear" {
@@ -499,7 +472,7 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str, placement: Placeme
                 (info.color_type, None)
             } else {
                 let source = embedded.as_deref().unwrap_or(profile_bytes(source_space)?);
-                let (color, cms) = render_transform(source, color_space, info.color_type)?;
+                let (color, cms) = crate::icc_pixels::png16_transform(source, color_space, info.color_type)?;
                 (color, Some(cms))
             };
             let mut converted = if converter.is_some() {
@@ -807,7 +780,7 @@ mod render_tests {
         let source = profile_bytes("display-p3").unwrap();
         let rgba = [0x81, 0x32, 0x48, 0x56, 0x64, 0xad, 0x12, 0x34];
         for target in ["srgb", "gray-g22"] {
-            let (format, converter) = render_transform(source, target, ColorType::Rgba).unwrap();
+            let (format, converter) = crate::icc_pixels::png16_transform(source, target, ColorType::Rgba).unwrap();
             let mut out = vec![0u8; format.samples() * 2];
             converter.transform_pixels(&rgba, &mut out);
             assert_eq!(&out[out.len() - 2..], &rgba[6..]);
