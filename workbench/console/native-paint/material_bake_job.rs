@@ -2252,4 +2252,22 @@ fn bump_samples_cross_material_tile_and_preview_band_boundaries() {
             assert_eq!(proof.maps[(y - rows.start) * side + 8], expected[y * side + 8]);
         }
     }
+
+    // At 4K the tile is only eight rows high. Compare two adjacent tiles and
+    // a single-row excerpt with an unpartitioned neighbourhood of the seam.
+    let side = 4096;
+    let indices: Vec<_> = (2046 * side as i64..2050 * side as i64).collect();
+    let paint = vec![stack.linear_base; indices.len()];
+    let mut whole = vec![[0.; 14]; indices.len()];
+    stack.graph.as_ref().unwrap().evaluate(&paint, &indices, side, None, None, &mut whole).unwrap();
+    let mut expected = vec![[0; LIVE_STRIDE]; indices.len()];
+    pack_material_pixels(&whole, &mut expected, true);
+    for rows in [2040..2056, 2047..2048, 2048..2049] {
+        let proof = stack.bake_rows::<LIVE_STRIDE>(side, None, false, rows.clone()).unwrap();
+        for y in [2047,2048].into_iter().filter(|y| rows.contains(y)) {
+            let offset = (y - rows.start) * side;
+            let start = (y - 2046) * side;
+            assert!(proof.maps[offset..offset + side] == expected[start..start + side]);
+        }
+    }
 }
