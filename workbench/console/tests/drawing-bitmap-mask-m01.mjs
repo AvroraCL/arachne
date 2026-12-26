@@ -86,8 +86,43 @@ export async function checkDrawingBitmapMask({browser,origin,api,id,evidence,unt
     await page.keyboard.press((process.platform==='darwin'?'Meta':'Control')+'+z');
     await until(async()=>(await layer()).maskRaster?.channel==='gray','撤销蒙版替换');
     assert.deepEqual(await exported(),[76,75]);
+    const target=page.locator('[data-image-layer-id=mark] .document-layer-select');
+    const alternative=button(page,'选择蒙版 M-01 丝印');
+    const states=async()=>{
+      const layers=(await api(url)).paint.imageDocuments[documentId].layers;
+      assert.deepEqual(layers.map(l=>l.id),['ink','mark']);
+      return layers;
+    };
+    const undo=async()=>{
+      await editor.getByLabel('图像文档画布',{exact:true}).focus();
+      await page.keyboard.press((process.platform==='darwin'?'Meta':'Control')+'+z');
+    };
+    await mask.click({button:'right'});await menu('复制蒙版').click();
+    await target.click({button:'right'});await menu('粘贴蒙版').click();
+    await alternative.waitFor();
+    const pasted=await states();
+    for(const l of pasted){assert.deepEqual(l.maskRaster,ink.maskRaster);assert.equal(l.maskEnabled,false);}
+    await undo();
+    await alternative.waitFor({state:'hidden'});
+    await page.keyboard.down('Alt');
+    try{await mask.dragTo(target);}finally{await page.keyboard.up('Alt');}
+    await alternative.waitFor();
+    assert.deepEqual(await states(),pasted);
+    await mask.dragTo(target);
+    const prompt=page.getByRole('dialog',{name:'替换蒙版'});
+    await prompt.waitFor();
+    await shot('mask-transfer');
+    await button(prompt,'取消').click();
+    assert.deepEqual(await states(),pasted);
+    await mask.dragTo(target);await button(prompt,'替换蒙版').click();
+    await mask.waitFor({state:'hidden'});
+    const moved=await states();
+    assert.equal(moved[0].maskRaster,undefined);assert.deepEqual(moved[1],pasted[1]);
+    await undo();
+    await mask.waitFor();
+    assert.deepEqual(await states(),pasted);
     assert.deepEqual(errors,[]);
-    console.log('PASS M-01 gray and alpha mask sources, separate grayscale PNG, cancellation, disabled state and undo');
+    console.log('PASS M-01 grayscale and alpha sources, PNG, disabled masks, paste, Alt-copy, move, cancellation and undo');
   }catch(error){
     console.error(errors,(await page.locator('body').innerText()).slice(-390));
     await shot('mask-source-failure');throw error;

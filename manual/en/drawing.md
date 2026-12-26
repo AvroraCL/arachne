@@ -52,6 +52,8 @@ Open a color document and click Channels above the canvas. Select `R`, `G`, `B` 
 
 Right-click an existing mask and choose 替换蒙版底图 (Replace mask source) to keep its brush strokes, gradients and settings. 导出蒙版 PNG (Export mask PNG) saves a separate grayscale image at the board size, including density and feather, even when the mask is disabled.
 
+**Move a mask between layers.** Drag its thumbnail onto another layer on the same board. Hold Alt (Option on Mac) to copy it. You can also right-click to choose 复制蒙版 (Copy mask), then right-click the destination and choose 粘贴蒙版 (Paste mask). Copy again if the source mask changes. Locked layers can only serve as copy sources. Overwriting an existing mask requires confirmation and can be undone.
+
 For command-line export, replace `ID`, `BOARD` and `LAYER` with the project, board and layer IDs.
 
 ```sh
