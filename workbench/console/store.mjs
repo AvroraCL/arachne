@@ -307,9 +307,36 @@ export function currentProjectHead(id){
   return readProjectHead(projects,id,workspacePathLayout());
 }
 export const currentProjectRevision=id=>currentProjectHead(id).value;
+// The catalog describes persisted files. A blocked draft must neither hide
+// other projects nor be retried on every navigation or background refresh.
+export function prepareProjectCatalog(){
+  for(const id of [...hotProjects.keys()]){
+    const entry=hotProjects.get(id);
+    if(!entry?.pending.length||entry.flushError)continue;
+    try{flushProject(id);}
+    catch(error){
+      if(!entry.flushError)throw error;
+      if(error.status!==409)scheduleDeferredFlush(id,entry,true);
+    }
+  }
+}
 export function list({includeSource=false,withSizes=false}={}){
-  flushAllProjects();
-  return withSizes?callProjectStorage(projects,'catalog-sized',null):listProjectRecords(projects,includeSource);
+  prepareProjectCatalog();
+  const rows=withSizes?callProjectStorage(projects,'catalog-sized',null):listProjectRecords(projects,includeSource);
+  for(const row of rows)if(hasPendingProjectFlush(row.id))row.draftStatus=draftStatus(row.id);
+  return rows;
+}
+
+export function prepareMaterialProject(id,request){
+  if(request.action==='projects')return prepareProjectCatalog();
+  if(id)return flushProject(id);
+  // The native CLI resolves exact names and rejects ambiguous matches.
+  // Never let a name-based write bypass a failed draft on the same project.
+  prepareProjectCatalog();
+  if(![...hotProjects.values()].some(entry=>entry.flushError))return;
+  for(const row of listProjectRecords(projects,false)){
+    if(row.name===request.name||hotProjects.get(row.id)?.doc.name===request.name)flushProject(row.id);
+  }
 }
 
 export function manageProject(id,{action,name,revision}){

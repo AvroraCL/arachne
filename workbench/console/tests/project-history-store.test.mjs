@@ -221,7 +221,7 @@ test('failed deferred drafts survive a blocked snapshot directory and retry once
     import assert from 'node:assert/strict';
     import fs from 'node:fs';
     import path from 'node:path';
-    const {atomic,commitCurrent,projectDir,flushProject,flushAllProjects,draftStatus,read,readProjectSnapshot,travel,saveProjectCheckpoint}=
+    const {atomic,commitCurrent,projectDir,flushProject,flushAllProjects,draftStatus,read,readProjectSnapshot,travel,saveProjectCheckpoint,list,prepareMaterialProject}=
       await import(${JSON.stringify(entry)});
     const setup=id=>atomic(path.join(projectDir(id),'project.json'),{
       id,name:id,revision:0,schemaVersion:1,workflowType:'pbr_paint',
@@ -234,6 +234,14 @@ test('failed deferred drafts survive a blocked snapshot directory and retry once
     write('blocked',1);write('blocked',2);write('other',1);
     assert.deepEqual(readProjectSnapshot('blocked','2'),{head:{revision:'2',paint:true}});
     assert.equal(draftStatus('blocked'),'pending');
+    const rows=list();
+    assert.equal(rows.find(p=>p.id==='blocked').draftStatus,'failed');
+    assert.equal(rows.find(p=>p.id==='other').revision,1);
+    assert.ok(list({withSizes:true}).some(p=>p.id==='other'));
+    assert.doesNotThrow(()=>prepareMaterialProject('other',{action:'inspect'}));
+    assert.doesNotThrow(()=>prepareMaterialProject('',{action:'set',name:'other1'}));
+    assert.throws(()=>prepareMaterialProject('',{action:'set',name:'blocked'}));
+    assert.throws(()=>prepareMaterialProject('blocked',{action:'inspect'}));
     assert.throws(()=>flushAllProjects());
     assert.equal(draftStatus('other'),'ready');
     assert.equal(read('other').revision,1);

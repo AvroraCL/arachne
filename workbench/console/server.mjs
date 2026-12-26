@@ -39,7 +39,7 @@ import crypto from 'node:crypto';
 import {StringDecoder} from 'node:string_decoder';
 const deferredPaintReplies=new Set(['image-export','image-clipboard']);
 import {ROOT,DATA,manageProject,list,read,readPreviewProject,readProjectBytes,readProjectSnapshot,currentProjectHead,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion,flushProject,flushAllProjects} from './store.mjs';
-import {draftStatus} from './store.mjs';
+import {draftStatus,prepareMaterialProject} from './store.mjs';
 import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
 import {metalStream} from './metalfx-stream.mjs';
 import {spawn as spawnMaterialCommand} from 'node:child_process';
@@ -55,9 +55,10 @@ import {readMachinePolicy,managedDirectory,copies,recoverySnapshot} from './stud
 
 const meshMapQueue=createGeometryQueue(),meshMapShutdown=new AbortController();
 let cliMaterialQueue=Promise.resolve();
-function runMaterialCommandAsync(args,input){
+function runMaterialCommandAsync(args,request){
   const task=cliMaterialQueue.then(()=>{
-    flushAllProjects();
+    prepareMaterialProject(args[3],request);
+    const input=JSON.stringify([request,new Date().toISOString()]);
     return new Promise((resolve,reject)=>{
     const child=spawnMaterialCommand(materialTool(),args,{stdio:['pipe','pipe','pipe'],windowsHide:true});
     const chunks=[],errChunks=[];
@@ -616,8 +617,7 @@ const server=http.createServer(async(req,res)=>{
         send(res,400,{code:'usage',message:'工程 ID 无效'});return;
       }
       // Serialized async execution preserves ordering without stalling the HTTP event loop.
-      const result=JSON.parse(await runMaterialCommandAsync(['material-command',DATA,workspaceRoot,input.project],
-        JSON.stringify([input.request,new Date().toISOString()])));
+      const result=JSON.parse(await runMaterialCommandAsync(['material-command',DATA,workspaceRoot,input.project],input.request));
       if(result.Err){const e=result.Err;send(res,e.code==='not_found'?404:['conflict','unsaved_draft'].includes(e.code)?409:422,e);}
       else{
         if(input.request.action==='projects'){
