@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
 import {editTopology} from '../mesh-topology-edit.mjs';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
-import {unpack,loadPart,boundary,polygonNormal,worldMatrix} from '../mesh-glb.mjs';
+import {unpack,writer,loadPart,boundary,polygonNormal,worldMatrix} from '../mesh-glb.mjs';
 import {inspectObject} from '../mesh-inspection.mjs';
 import {createModelEditSelection} from '../public/uv-selection-geometry.mjs';
 
@@ -17,6 +17,25 @@ const file=unpack(source);
 const nodeFor=name=>file.doc.nodes.findIndex(n=>n.name===name);
 const parts=selected=>({parts:[{primitive:0,selected}]});
 const apply=(node,type,params,bytes=source)=>evaluateMesh(bytes,{operation:{node,primitive:0,type,...params}});
+
+test('M-01 移动上盖后可以排序、复制、应用修改器，位置不变',async()=>{
+  const node=nodeFor('Dorsal');
+  const a=await apply(node,'weightedNormals');
+  const b=await apply(node,'array',{axis:'X',mm:500,count:2},a.bytes);
+  const {doc,bin}=unpack(b.bytes),target=doc.nodes[node];
+  const matrix=worldMatrix(doc,node).toArray();
+  matrix[12]+=.1;
+  delete target.translation;delete target.rotation;delete target.scale;
+  target.matrix=matrix;
+  const moved=writer(doc,bin).finish();
+  for(const action of ['move','duplicate','apply']){
+    const {bytes}=await evaluateMesh(b.bytes,{stack:{action,node,index:0,to:1}},moved);
+    assert.deepEqual(unpack(bytes).doc.nodes[node].matrix,matrix);
+    const types=meshHistory(bytes).map(s=>s.type);
+    assert.deepEqual(types,action==='move'?['array','weightedNormals']:
+      action==='duplicate'?['weightedNormals','weightedNormals','array']:['array']);
+  }
+});
 
 test('M-01 上盖修改器可跨线束记录排序，应用后保留线束位置和修改器',async()=>{
   const node=nodeFor('Dorsal'),other=nodeFor('LF_Harness');

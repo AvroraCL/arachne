@@ -106,11 +106,26 @@ test('foreign transforms and UV edits remain attached to their own history bound
     assert.deepEqual(unpack(await stack(a,action,0,undefined,live)).doc.nodes[1].matrix,matrix);
     const result=readUVLayout(unpack(await stack(uv,action,0)),material);
     assert.deepEqual(result.layout.find(v=>v.node===1).vertices[0],[.25,.25]);
-    await assert.rejects(stack(a,action,0,undefined,translated(0)),/变换/);
+    assert.deepEqual(unpack(await stack(a,action,0,undefined,translated(0))).doc.nodes[0].matrix,matrix);
+    await assert.rejects(evaluateMesh(uv,{stack:{node:1,index:0,action}}),/记录/);
   }
   const changed=await evaluateMesh(a,{operation:{...arrayOp,node:0,count:3},index:0},live);
   assert.deepEqual(unpack(changed.bytes).doc.nodes[1].matrix,matrix);
   assert.equal(meshHistory(changed.bytes)[0].count,3);
+});
+test('applying a stack retains scale-dependent spacing and protects indexed UV edits',async()=>{
+  const a=(await edit(solids(),{type:'weightedNormals'})).bytes;
+  const {doc,bin}=unpack(a);
+  const matrix=new Matrix4().makeScale(2,1,1).setPosition(3,2,1).toArray();
+  doc.nodes[0].matrix=matrix;
+  const b=(await evaluateMesh(a,{operation:{node:0,primitive:0,...arrayOp}},writer(doc,bin).finish())).bytes;
+  const baked=await stack(b,'apply',1);
+  assert.deepEqual(unpack(baked).doc.nodes[0].matrix,matrix);
+  const coords=bytes=>Array.from(read(bytes).faces.values(),face=>face.map(c=>c.p.toArray()));
+  assert.deepEqual(coords(baked),coords(b));
+  const material=unpack(a).doc.materials[0].name;
+  const uv=(await evaluateMesh(a,{operation:{type:'uvEdit',material,changes:[{node:0,primitive:0,points:[[0,.2,.3]]}]}})).bytes;
+  for(const action of ['duplicate','apply'])await assert.rejects(stack(uv,action,0),/UV/);
 });
 test('linked stacks propagate parameters, detach, reorder and bake actual mesh prefixes',async()=>{
   const array={type:'array',axis:'X',mm:3000,count:2};

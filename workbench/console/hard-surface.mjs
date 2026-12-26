@@ -1,4 +1,4 @@
-import {syncLinks,planStack,moveLocal} from './mesh-stack.mjs';
+import {syncLinks,planStack,moveLocal,geometryFrame} from './mesh-stack.mjs';
 import {autoQuad} from './mesh-auto-quad.mjs';
 import {cutMeshes} from './mesh-cut.mjs';
 import {subdivisionInput,moveCage} from './mesh-subdivision-cage.mjs';
@@ -464,10 +464,10 @@ export async function evaluateMesh(bytes,request,bakedBytes,session){
     const current=unpack(bytes),previous=recipe(current),{node}=request.stack;
     if(!previous)throw Error('修改器记录已变化');
     appendBakedFrame(current,bakedBytes,request,previous.frames,previous.steps.length);
-    const {steps,bake,frames}=planStack(previous,request.stack,capacity.steps);
+    const {steps,bake,frames,bakeFrames}=planStack(previous,request.stack,capacity.steps);
     let base=previous.base;
     if(bake){
-      const prefix=await replayMesh(bytes,{[stackState]:{base,steps:bake,frames:[],bake:true}});
+      const prefix=await replayMesh(bytes,{[stackState]:{base,steps:bake,frames:bakeFrames,bake:true}});
       if(!steps.length&&!frames.length)return prefix;
       base=unpack(prefix.bytes);
     }
@@ -524,7 +524,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   if(request.index!=null&&!updating){
     const old=previous?.steps[request.index];
     if(old&&(old.type==='addPrimitive'||old.type==='loft'||modifiers.includes(old.type))&&
-       (bakedBytes||frames.some(f=>f.at>Math.min(request.index,request.index+(request.move??0))&&f.changes.some(c=>c.node===old.node))))
+       (bakedBytes||frames.some(f=>f.at>Math.min(request.index,request.index+(request.move??0))&&geometryFrame(f,old.node))))
       throw Error('修改器之后已有变换或 UV 编辑，请先撤销相关操作');
   }
   let insert=-1;

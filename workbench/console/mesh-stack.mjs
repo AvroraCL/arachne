@@ -4,6 +4,9 @@ import {stackModifier,linkable} from './public/modifier-stack-data.mjs';
 function depends(s,node){
   return s.cutter===node||s.cutters?.includes(node)||s.nodes?.includes(node)||s.targets?.some(t=>t.node===node);
 }
+// Absolute object transforms survive a topology change. UV and point edits
+// index the old mesh and still require an explicit remap.
+export const geometryFrame=(frame,node)=>frame.changes.some(c=>c.node===node&&(!c.matrix||c.offsets||c.uv));
 function checkTail(steps,index){
   const node=steps[index].node;
   if(steps.slice(index+1).some(s=>depends(s,node)||s.node===node&&(!stackModifier(s)||s.cageMoves)))
@@ -22,7 +25,7 @@ export function syncLinks(steps,index,frames,baked){
   for(const [i,s] of steps.entries()){
     if(s.link!==source.link)continue;
     checkTail(steps,i);
-    if(s.type!==source.type||!linkable(s)||frames.some(f=>f.at>i&&f.changes.some(c=>c.node===s.node)))
+    if(s.type!==source.type||!linkable(s)||frames.some(f=>f.at>i&&geometryFrame(f,s.node)))
       throw Error('共享对象已变化，请先取消共享');
     if(i!==index)steps[i]={...structuredClone(source),node:s.node,primitive:s.primitive,display:s.display,disabled:s.disabled};
   }
@@ -34,7 +37,18 @@ function orderStack(steps,frames,{index,action,to,node}){
   const rows=steps.map(s=>({node:s.node,movable:linkable(s),barrier:!stackModifier(s)||!!s.cageMoves,
     dependency:!!depends(s,node)}));
   const plan=modifierOrder({node,index,action,to,rows,boundaries:frames.map(f=>f.at)});
-  return {steps:plan.order.map(i=>steps[i]),frames:frames.map((f,i)=>({...f,at:plan.at[i]})),
+  const remaining=[],bakeFrames=[];
+  for(const [i,frame] of frames.entries()){
+    const at=plan.bakeAt[i];
+    let {changes}=frame;
+    if(at!=null){
+      const local=changes.filter(c=>c.node===node);
+      if(local.length)bakeFrames.push({at,changes:local});
+      changes=changes.filter(c=>c.node!==node);
+    }
+    if(changes.length)remaining.push({at:plan.at[i],changes});
+  }
+  return {steps:plan.order.map(i=>steps[i]),frames:remaining,bakeFrames,
     bake:plan.bake.length?plan.bake.map(i=>steps[i]):undefined};
 }
 
@@ -43,7 +57,7 @@ export function moveLocal(steps,index,direction,frames){
   let to=index+direction;
   while(steps[to]&&steps[to].node!==node)to+=direction;
   if(!steps[to])throw Error('只能与相邻的同物体修改器交换顺序');
-  if(frames.some(f=>f.at>Math.min(index,to)&&f.changes.some(c=>c.node===node)))
+  if(frames.some(f=>f.at>Math.min(index,to)&&geometryFrame(f,node)))
     throw Error('修改器之后已有变换或 UV 编辑，请先撤销相关操作');
   return orderStack(steps,frames,{action:'move',index,to,node}).steps;
 }
@@ -55,8 +69,8 @@ export function planStack(previous,cmd,limit){
   if(action==='unlink'&&s.link){
     steps[index]={...s};delete steps[index].link;return {steps:dropOrphans(steps),frames};
   }
-  if(frames.some(f=>f.changes.some(c=>c.node===node||action==='link'&&c.node===to)))
-    throw Error('此物体存在变换或 UV 编辑，请先撤销相关操作');
+  if(frames.some(f=>geometryFrame(f,node)||action==='link'&&geometryFrame(f,to)))
+    throw Error('此物体存在顶点变换或 UV 编辑，请先撤销相关操作');
   if(action==='apply'){
     const prefix=steps.slice(0,index+1);
     if(previous.base.doc.nodes[node]?.mesh==null||

@@ -37,6 +37,7 @@ fn plan(input: Request) -> Result<Value, &'static str> {
     let mut order: Vec<_> = (0..rows.len()).collect();
     let mut at = boundaries;
     let mut bake = Vec::new();
+    let mut bake_at = Vec::new();
     match action.as_str() {
         "apply" => {
             if rows.iter().any(|r| r.dependency) {
@@ -52,7 +53,11 @@ fn plan(input: Request) -> Result<Value, &'static str> {
                 !remove
             });
             for offset in &mut at {
-                *offset = kept[*offset];
+                let remaining = kept[*offset];
+                // A local matrix active before a baked step must be replayed
+                // at its original point (array spacing uses the world scale).
+                bake_at.push((*offset <= index).then_some(*offset - remaining));
+                *offset = remaining;
             }
         }
         "duplicate" | "move" => {
@@ -97,7 +102,7 @@ fn plan(input: Request) -> Result<Value, &'static str> {
         }
         _ => return Err("不支持的修改器操作"),
     }
-    Ok(json!({"order":order,"at":at,"bake":bake}))
+    Ok(json!({"order":order,"at":at,"bake":bake,"bakeAt":bake_at}))
 }
 
 pub(super) fn process(bytes: &[u8]) -> Value {
