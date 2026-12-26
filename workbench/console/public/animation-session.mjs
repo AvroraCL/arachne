@@ -2,7 +2,7 @@ import {useTraceHistory} from './trace-temporal.mjs';
 import {studio} from './studio-runtime.mjs';
 import {sequenceResolution,animationPaintRequest,readAnimationPaint} from './sequence-paint.mjs';
 import {createExposure} from './uv-selection-geometry.mjs';
-import {poseKeys,applyPose} from './animation-edit.mjs';
+import {poseKeys,applyPose,framePlan} from './animation-edit.mjs';
 import {animationCommand,editTrack,previewTrack,blankClip,channelKey,arrangeKeys,splitKeys,keyId,hasChannel} from './animation-keys.mjs';
 import {animationFrames,sampleAnimation,motionWindow,liveMotion} from './paint-delivery-options.mjs';
 import {soundtrack,audioTracks} from './animation-audio.mjs';
@@ -42,7 +42,7 @@ export function resolveMotion(clip,paint){
     return camera?{...m,camera:packCamera(camera)}:m;
   })};
 }
-export function createSession(project,getView,error){
+export function createSession(project,getView,error,previewPending){
   let bindingEdit=false;
   let frame=1,clip=blankClip(),current={kind:'camera',target:'view'},draft=null;
   let mode='orbit',parent='',pose=[],id,revision,playing=false,loop=studio.loop,raf=0,deadline=0,disposed=false;
@@ -298,7 +298,7 @@ export function createSession(project,getView,error){
     };
     raf=requestAnimationFrame(tick);
   }
-  async function output(type,width,height,progress,options={}){
+  async function output(type,width,height,progress,options={},directory){
     stop();
     const view=getView();
     if(!view)throw Error('请等待三维视口载入');
@@ -311,12 +311,21 @@ export function createSession(project,getView,error){
     try{
       const {exportFrames}=await import('./animation-export.mjs');
       const stopped=()=>cancelled||disposed;
+      // Do not record a proxy texture into early frames or a resume receipt.
+      const started=performance.now();
+      while(previewPending?.()||view.slotPreviewPending?.()){
+        if(stopped()||view!==getView())throw Error('已停止导出');
+        if(performance.now()-started>120000)throw Error('材质仍在加载，请等待视口更新完成后重试');
+        progress(0,framePlan(snapshot,options).count,'正在载入材质');
+        await new Promise(resolve=>setTimeout(resolve,40));
+      }
+      if(stopped()||view!==getView())throw Error('已停止导出');
       const capture=view.beginAnimationExport(width,height,options,stopped);
       const {blur=1,shutter=.5,temporal=0}=options;
       let last='',previous,previousCamera,exposure;
       try{
         if(blur>1||(temporal&&!useTraceHistory(options)))exposure=createExposure(width,height,blur>1,!!temporal);
-        await exportFrames({type,width,height,audio,clip:snapshot,progress,cancelled:stopped,stamp,options,
+        await exportFrames({type,width,height,audio,clip:snapshot,progress,cancelled:stopped,stamp,options,directory,
           draw:async(n,canvas)=>{
             frame=n;sample(options.step,options.end);
             const cuts=resolved.markers.filter(m=>m.camera);

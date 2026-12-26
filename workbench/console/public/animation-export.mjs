@@ -1,4 +1,4 @@
-import {sequenceCacheVersion} from './render-validation.mjs';
+import {sequenceId,frameDirectory,sequenceArchives} from './animation-sequence.mjs';
 import {framePlan} from './animation-edit.mjs';
 import {audioTracks,mixBlock,rate} from './animation-audio.mjs';
 import {mp4Header} from './uv-selection-geometry.mjs';
@@ -122,8 +122,7 @@ export function download(blob,name){
 // setting change gets a different namespace. Never mix two revisions.
 async function checkpoint(stamp){
   if(!globalThis.caches)throw Error('浏览器存储不可用，请关闭断点续渲');
-  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sequenceCacheVersion+stamp));
-  const id=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join('');
+  const id=await sequenceId(stamp);
   const prefix='arachne-sequence-v1-'+JSON.parse(stamp)[0]+'-';
   const name=prefix+id;
   const cache=await caches.open(name);
@@ -134,12 +133,11 @@ async function checkpoint(stamp){
     async clear(){await caches.delete(name);}
   };
 }
-export async function exportFrames({type,width,height,clip,audio,progress,cancelled,draw,stamp,options={},cache}){
+export async function exportFrames({type,width,height,clip,audio,progress,cancelled,draw,stamp,options={},cache,directory}){
   const {start,end,fps,count,step}=framePlan(clip,options);
   const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
-  let encoder,failure,mux,archive,File,size=0;
-  const parts=[];
-  cache??=options.resume?await checkpoint(stamp):null;
+  let encoder,failure,mux,sequence;
+  cache??=!directory&&options.resume?await checkpoint(stamp):null;
   let previous;
   const check=()=>{if(cancelled())throw Error('已停止导出');if(failure)throw failure;};
   try{
@@ -157,17 +155,12 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
         try{mux.output(chunk,metadata);}catch(e){failure=e;}
       },error:e=>{failure=e;}});encoder.configure(config);
     }else{
-      const {Zip,ZipPassThrough}=await import('three/addons/libs/fflate.module.js');
-      File=ZipPassThrough;
-      archive=new Zip((err,data,final)=>{
-        if(err){failure=err;return;}
-        parts.push(data);size+=data.byteLength;
-        if(final)download(new Blob(parts,{type:'application/zip'}),'Arachne-'+start+'-'+end+'.zip');
-      });
+      sequence=directory?await frameDirectory(directory,stamp,options.resume):await sequenceArchives(download);
     }
     for(let i=0;i<count;i++){
       check();
       const n=start+i*step;
+      if(directory&&await sequence.complete(n)){progress(i+1,count,'已续用');continue;}
       let png=await cache?.read(n);
       progress(i+1,count,png?'已续用':'');
       const repeated=!png&&await draw(n,canvas);
@@ -196,13 +189,12 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
           previous=png;
           await cache?.save(n,png);
         }
-        const file=new File('frame_'+String(n).padStart(6,'0')+'.png');
-        archive.add(file);file.push(new Uint8Array(await png.arrayBuffer()),true);
-        if(size>1024**3)throw Error('PNG 序列超过 1 GiB，请分段导出');
+        check();
+        await sequence.save(n,png);
       }
       if(i%8===0)await new Promise(r=>setTimeout(r,0));
     }
     if(encoder){await encoder.flush();check();download(mux.finish(),'Arachne-'+start+'-'+end+'.'+type);await cache?.clear?.();}
-    else{check();archive.end();check();await cache?.clear();}
+    else{check();sequence.close?.();await cache?.clear();}
   }finally{if(encoder&&encoder.state!=='closed')encoder.close();canvas.width=canvas.height=1;}
 }
