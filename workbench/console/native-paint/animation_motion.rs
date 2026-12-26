@@ -339,7 +339,12 @@ impl Clip {
         }
         Ok(())
     }
-    pub(super) fn compose(&self, frame: f64, pose: &mut Vec<Value>) {
+    pub(super) fn compose<'a>(
+        &self,
+        frame: f64,
+        pose: &mut Vec<Value>,
+        active: impl Iterator<Item = &'a Track>,
+    ) {
         if self.strips.is_empty() && self.drivers.is_empty() && self.bones.is_empty() {
             return;
         }
@@ -420,24 +425,19 @@ impl Clip {
                 }
             }
         }
-        if !self.bones.is_empty() {
-            // Drivers and action layers run after individual track evaluation.
-            for t in self
-                .tracks
-                .iter()
-                .filter(|t| t.kind == "bone" && t.limits.is_some())
-            {
-                if let Some(p) = pose
-                    .iter_mut()
-                    .find(|p| p["kind"] == "bone" && p["target"] == t.target)
-                {
-                    for (j, [lo, hi]) in t.limits.unwrap().into_iter().enumerate() {
-                        if let Some(v) = p["values"][j + 3].as_f64() {
-                            p["values"][j + 3] = json!(v.clamp(lo, hi));
-                        }
+        // Strips and drivers can override the rotation clamped by Track::at.
+        // Reapply each affected track's limits before solving the skeleton.
+        if !self.strips.is_empty() || !self.drivers.is_empty() {
+            for (t, p) in active.zip(pose.iter_mut()) {
+                if let Some(bounds) = t.limits {
+                    for (j, [lo, hi]) in bounds.into_iter().enumerate() {
+                        let v = p["values"][j + 3].as_f64().unwrap();
+                        p["values"][j + 3] = json!(v.clamp(lo, hi));
                     }
                 }
             }
+        }
+        if !self.bones.is_empty() {
             self.solve(pose, frame)
         }
     }
@@ -738,6 +738,27 @@ mod tests {
         assert!((len(sub(end, point(ik, [1., 0., 0.]))) - 1.).abs() < 1e-6);
         raw["bones"][0]["parent"] = json!("B");
         assert!(Clip::read(raw).is_err());
+    }
+
+    #[test]
+    fn object_limits_hold_after_strips_and_drivers_without_a_rig() {
+        let raw = json!({"start":1,"end":10,"fps":24,"tracks":[
+            {"kind":"opacity","target":"hidden","muted":true,
+             "keys":[{"frame":1,"values":[0],"interpolation":"linear"}]},
+            {"kind":"object","target":"cube","limits":[[-15,15],[-45,45],[-30,30]],
+             "keys":[{"frame":1,"values":[0,0,0,0,0,0,1,1,1],"interpolation":"linear"}]}],
+            "strips":[{"name":"turn","start":1,"length":3,"repeat":1,"influence":1,"add":false,"muted":false,
+              "action":{"kind":"object","target":"cube",
+                "keys":[{"frame":1,"values":[3,0,0,0,-90,20,1,1,1],"interpolation":"linear"}]}}],
+            "drivers":[{"kind":"object","target":"cube","index":3,"sourceKind":"object",
+              "source":"cube","sourceIndex":0,"expression":"x * 40","muted":false}]
+        });
+        let clip = Clip::read(raw).unwrap();
+        assert_eq!(
+            clip.sample(2.)[0]["values"],
+            json!([3., 0., 0., 15., -45., 20., 1., 1., 1.])
+        );
+        assert_eq!(clip.sample(4.)[0]["values"][3], 0.);
     }
 
     #[test]

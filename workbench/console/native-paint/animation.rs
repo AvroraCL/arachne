@@ -454,7 +454,8 @@ impl Clip {
             .filter(|m| m.camera.is_some() && m.frame as f64 <= frame)
             .max_by_key(|m| m.frame);
         let mut result = Vec::new();
-        for t in self.tracks.iter().filter(|t| !t.muted && (!solo || t.solo)) {
+        let active = self.tracks.iter().filter(|t| !t.muted && (!solo || t.solo));
+        for t in active.clone() {
             let mut v =
                 json!({"kind":t.kind,"target":t.target,"parent":t.parent,"values":t.at(frame)});
             if t.kind == "camera" {
@@ -469,7 +470,7 @@ impl Clip {
         if let Some(m) = cut.filter(|_| !solo && !self.tracks.iter().any(|t| t.kind == "camera")) {
             result.push(json!({"kind":"camera","target":"view","values":m.camera}));
         }
-        self.compose(frame, &mut result);
+        self.compose(frame, &mut result, active);
         Value::Array(result)
     }
 }
