@@ -251,15 +251,104 @@ fn composite_distinguishes_saved_selection_from_transparency_and_checks_zip() ->
                 data.extend_from_slice(&compress(&all)?);
             }
             let read = |document: &[u8]| {
-                composite::Preview::locate(document, &Default::default())?.decode(3, 2)
+                composite::Preview::locate(document, &Default::default())?
+                    .decode(3, 2)?
+                    .collect()
             };
             let pixels = read(&data)?;
             assert_eq!(
-                pixels.data,
+                pixels,
                 [32, 220, 64, 255, 37, 225, 69, 255, 28, 216, 60, 255].repeat(2)
             );
             assert!(read(&data[..data.len() - 1]).is_err());
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn wide_layer_raw_rle_and_zip_predictor_keep_low_bits_and_reject_truncation() -> Result<()> {
+    use ag_psd::psd::{ChannelId, ColorMode, Compression, LayerRawData, LayerRawDataChannel};
+    use flate2::{write::ZlibEncoder, Compression as Level};
+    let values = [0x12ffu16, 0x1303, 0x12fe, 0x8044, 0x8000, 0x7ff1];
+    for method in [
+        Compression::RawData,
+        Compression::RleCompressed,
+        Compression::ZipWithoutPrediction,
+        Compression::ZipWithPrediction,
+    ] {
+        let channel = |id, delta: u16| -> Result<LayerRawDataChannel> {
+            let samples = values.map(|v| v + delta);
+            let mut data = Vec::new();
+            if method == Compression::RleCompressed {
+                data.extend_from_slice(&[0, 7, 0, 7]);
+            }
+            for row in samples.chunks_exact(3) {
+                if method == Compression::RleCompressed {
+                    data.push(5);
+                }
+                let mut previous = 0u16;
+                for v in row {
+                    let code = if method == Compression::ZipWithPrediction {
+                        v.wrapping_sub(previous)
+                    } else {
+                        *v
+                    };
+                    data.extend_from_slice(&code.to_be_bytes());
+                    previous = *v;
+                }
+            }
+            if matches!(
+                method,
+                Compression::ZipWithPrediction | Compression::ZipWithoutPrediction
+            ) {
+                let mut z = ZlibEncoder::new(vec![], Level::fast());
+                z.write_all(&data)?;
+                data = z.finish()?;
+            }
+            Ok(LayerRawDataChannel {
+                id,
+                compression: method,
+                data: Some(data),
+            })
+        };
+        let mut source = Source {
+            raw_data: Some(LayerRawData {
+                bits_per_channel: 16.,
+                large: false,
+                color_mode: ColorMode::Rgb,
+                channels: vec![
+                    channel(ChannelId::Transparency, 3)?,
+                    channel(ChannelId::Color0, 0)?,
+                    channel(ChannelId::Color1, 1)?,
+                    channel(ChannelId::Color2, 2)?,
+                    channel(ChannelId::UserMask, 4)?,
+                ],
+            }),
+            ..Default::default()
+        };
+        let data = |s: &Source| samples::Samples::layer(s, [3, 2], true)?.unwrap().collect();
+        let expected: Vec<_> = values
+            .iter()
+            .flat_map(|&v| [v, v + 1, v + 2, v + 3])
+            .flat_map(u16::to_be_bytes)
+            .collect();
+        assert_eq!(data(&source)?, expected);
+        let temp = Scratch::new();
+        let path = temp.0.join("mask.png");
+        samples::mask(&source, [3, 2], true, 0, &path)?;
+        let mut png = document_png::open_raster(&path)?;
+        assert_eq!(
+            png.output_color_type(),
+            (png::ColorType::Grayscale, png::BitDepth::Sixteen)
+        );
+        assert_eq!(png.next_row()?.unwrap().data(), [0x13, 3, 0x13, 7, 0x13, 2]);
+        source.raw_data.as_mut().unwrap().channels[1]
+            .data
+            .as_mut()
+            .unwrap()
+            .pop();
+        assert!(data(&source).is_err(), "{method:?}");
     }
     Ok(())
 }

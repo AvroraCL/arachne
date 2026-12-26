@@ -1,8 +1,10 @@
+use super::samples::Samples;
 use super::*;
 use ag_psd::psd::LayerMaskData;
 
 pub(super) struct Decoder<'a> {
     working: &'a str,
+    wide: bool,
     dir: &'a Path,
     metadata: &'a resources::Metadata,
     warnings: &'a mut Vec<String>,
@@ -16,9 +18,11 @@ impl<'a> Decoder<'a> {
         metadata: &'a resources::Metadata,
         warnings: &'a mut Vec<String>,
         working: &'a str,
+        wide: bool,
     ) -> Self {
         Self {
             working,
+            wide,
             dir,
             metadata,
             warnings,
@@ -43,22 +47,16 @@ impl<'a> Decoder<'a> {
             .ok_or("PSD 解码后的图像过大")?;
         Ok(())
     }
-    pub(super) fn save(&self, mut data: PixelData) -> Result<String> {
-        check_size(data.width, data.height)?;
-        if data.data.len() != 4 * data.width as usize * data.height as usize {
-            return Err("PSD 图层数据不完整".into());
-        }
+    pub(super) fn save(&self, data: Samples<'_>) -> Result<String> {
         let name = format!("{:04}.png", self.count);
-        super::super::save_rgba8(
+        data.save(
             &self.dir.join(&name),
-            [data.width, data.height],
-            data.data.as_chunks_mut::<4>().0,
             self.metadata.profile.as_deref(),
             self.working,
         )?;
         Ok(name)
     }
-    pub(super) fn composite(&mut self, data: PixelData) -> Result<Layer> {
+    pub(super) fn composite(&mut self, data: Samples<'_>) -> Result<Layer> {
         self.warn("PSD 仅包含合成图，已作为一层打开。");
         Ok(Layer {
             name: "背景".into(),
@@ -75,36 +73,14 @@ impl<'a> Decoder<'a> {
         let h = mask.bottom.unwrap_or_default() - top;
         self.reserve(w, h)?;
         let base = mask.default_color.unwrap_or(255.0);
-        let data = match ag_psd::get_layer_mask_image_data(source)? {
-            Some(bitmap) => bitmap,
-            None if w * h == 0.0 => PixelData {
-                width: 1,
-                height: 1,
-                data: vec![base as u8; 4],
-            },
-            None => return Err("PSD 缺少蒙版像素".into()),
-        };
-        check_size(data.width, data.height)?;
         let file = format!("mask-{:04}.png", self.count);
-        let info = document_png::document_png_info(
-            data.width,
-            data.height,
-            png::ColorType::Grayscale,
-            0,
-            &[],
-        );
-        let mut out = BufWriter::new(File::create_new(self.dir.join(&file))?);
-        let mut row = vec![0; data.width as usize];
-        document_png::encode_scanlines(info, &mut out, |stream| {
-            for pixels in data.data.chunks_exact(row.len() * 4) {
-                for (value, pixel) in row.iter_mut().zip(pixels.chunks_exact(4)) {
-                    *value = pixel[0];
-                }
-                stream.write_all(&row)?;
-            }
-            Ok(())
-        })?;
-        out.flush()?;
+        samples::mask(
+            source,
+            [w as u32, h as u32],
+            self.wide,
+            base as u8,
+            &self.dir.join(&file),
+        )?;
         Ok(Mask {
             file,
             x: left as i32,
@@ -187,13 +163,9 @@ impl<'a> Decoder<'a> {
                     || info.placed_layer.is_some()
                     || info.vector_fill.is_some()
                     || info.vector_stroke.is_some();
-                let pixels = match ag_psd::get_layer_image_data(source)? {
+                let pixels = match Samples::layer(source, [w as u32, h as u32], self.wide)? {
                     Some(data) => data,
-                    None if !special && (w == 0.0 || h == 0.0) => PixelData {
-                        width: 1,
-                        height: 1,
-                        data: vec![0; 4],
-                    },
+                    None if !special && (w == 0.0 || h == 0.0) => Samples::empty(self.wide),
                     None if special => {
                         return Err(super::super::unsupported(format!(
                             "“{}”没有可编辑的栅格副本",

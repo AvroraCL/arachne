@@ -1,5 +1,5 @@
-//! Interchange of raster layers, clipping and groups in 8-bit RGB Photoshop
-//! documents. Decode one bitmap at a time in the short-lived intake process.
+//! Interchange of raster layers, clipping and groups in RGB Photoshop
+//! documents. Decode one scanline at a time in the short-lived intake process.
 use super::{check_size, Layer, Result, Stack, MAX_DEPTH, MAX_LAYERS, MAX_PIXELS};
 use crate::document_png;
 use ag_psd::{
@@ -12,8 +12,10 @@ use std::{
     path::Path,
 };
 mod composite;
+mod plane;
 mod reader;
 mod resources;
+mod samples;
 use super::Mask;
 #[cfg(test)]
 mod tests;
@@ -198,20 +200,20 @@ pub(super) fn open_in_space(
     if bytes.len() < 30 || bytes.get(..6) != Some(b"8BPS\0\x01") {
         return Err("请提供有效的 PSD 文件，暂不支持大型 PSB".into());
     }
-    if bytes[22..26] != [0, 8, 0, 3] {
-        return Err("请先保存为 RGB 模式的 8 位 PSD 副本".into());
+    if !matches!(bytes[22..26], [0, 8 | 16, 0, 3]) {
+        return Err("请先保存为 RGB 模式的 8 位或 16 位 PSD 副本".into());
     }
+    let bit_depth = bytes[23];
     let height = u32::from_be_bytes(bytes[14..18].try_into()?);
     let width = u32::from_be_bytes(bytes[18..22].try_into()?);
     check_size(width, height)?;
     let (document, metadata) = resources::prepare(&mut bytes)?;
     let preview = composite::Preview::locate(document, &metadata);
-    let mut decoder = reader::Decoder::new(dir, &metadata, warnings, working);
+    let mut decoder = reader::Decoder::new(dir, &metadata, warnings, working, bit_depth == 16);
     if merged {
         let data = preview?.decode(width, height)?;
-        drop(bytes);
         return Ok(Stack {
-            bit_depth: 8,
+            bit_depth,
             width,
             height,
             layers: vec![Layer::composite(decoder.save(data)?)],
@@ -233,7 +235,6 @@ pub(super) fn open_in_space(
     let layers = if resolved.is_empty() {
         drop(psd);
         let data = preview?.decode(width, height)?;
-        drop(bytes);
         vec![decoder.composite(data)?]
     } else {
         let available = preview.is_ok();
@@ -244,7 +245,7 @@ pub(super) fn open_in_space(
             .map_err(|e| if available { e } else { super::no_composite(e) })?
     };
     Ok(Stack {
-        bit_depth: 8,
+        bit_depth,
         width,
         height,
         layers,
