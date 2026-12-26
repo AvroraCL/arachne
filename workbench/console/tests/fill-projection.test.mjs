@@ -238,6 +238,22 @@ params=dict(center=[0,0,0],normal=[0,0,1],up=[0,1,0],size=1,depth=.375,rotation=
 order,uv=project(fixture,params,(16,16))
 np.testing.assert_array_equal(order,[28,9])
 np.testing.assert_array_equal(uv,[[1,0],[.5,.5]])
+# The positive half can be clipped independently. Exclude grazing and
+# back-facing surfaces, including at a maximum angle of 90 degrees.
+np.testing.assert_array_equal(project(fixture,dict(params,frontDepth=.08),(16,16))[0],[9])
+plane=SimpleNamespace(ids=np.arange(5,dtype=np.int32),owner=np.arange(5,dtype=np.int32),
+    xyz=np.float32([[-.25,0,0],[.25,0,0],[.1,0,0],[0,0,0],[0,0,0]]),
+    normals=np.float32([[0,0,1],[0,0,1],[.8,0,.6],[1,0,0],[0,0,-1]]),
+    positions=np.empty((0,3,3),np.float32))
+np.testing.assert_array_equal(project(plane,dict(params,maxAngle=45),(16,16))[0],[0,1])
+np.testing.assert_array_equal(project(plane,dict(params,maxAngle=90),(16,16))[0],[0,1,2])
+# The intersection rises from 0.07 to 0.17 between the two rays.
+# Test the intersection itself, not the triangle bounds or centroid.
+plane.positions=np.float32([[[-1,-1,-.08],[1,-1,.32],[0,1,.12]]])
+limits=dict(params,frontDepth=.12,maxAngle=45)
+assert len(project(plane,limits,(16,16))[0])==0
+np.testing.assert_array_equal(project(plane,dict(limits,occlusion='volume'),(16,16))[0],[1])
+np.testing.assert_array_equal(project(plane,dict(limits,occlusion='volume',frontDepth=.05),(16,16))[0],[0,1])
 # Exercise both tails of the previous matrix path with all samples increasing
 # and inside the receiver. A retained slice owns the native buffer.
 front=SimpleNamespace(ids=np.arange(2049,dtype=np.int32),owner=np.zeros(2049,np.int64),

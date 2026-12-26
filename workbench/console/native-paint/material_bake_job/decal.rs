@@ -5,7 +5,7 @@ use crate::material_cache::MaterialImage;
 use crate::material_mesh::MaterialMesh;
 use crate::material_mix::FillSamples;
 use crate::material_surface::{DecalMap, PlanarSamples};
-use crate::projector::{DecalProjection, SpatialProjector};
+use crate::projector::{DecalProjection, ProjectionLimits, SpatialProjector};
 use crate::sampling::{sample_material_decal, MaterialUv};
 use serde::Deserialize;
 use serde_json::Value;
@@ -29,7 +29,7 @@ fn unit_axes() -> [f64; 2] {
 enum Placement {
     Canvas(DecalMap),
     Legacy(DecalMap),
-    Spatial(SpatialProjector),
+    Spatial(SpatialProjector, ProjectionLimits),
     Ready(DecalProjection),
 }
 
@@ -59,7 +59,8 @@ impl Decal {
         let mut full_uv = false;
         let placement = if !entry["projector"].is_null() {
             let projector: SpatialProjector = serde_json::from_value(entry["projector"].clone())?;
-            Placement::Spatial(projector.with_image(size))
+            let limits = serde_json::from_value(entry["projector"].clone())?;
+            Placement::Spatial(projector.with_image(size), limits)
         } else {
             let config: PlanarPlacement = serde_json::from_value(entry.clone())?;
             let canvas = entry["space"] == "uv";
@@ -98,7 +99,7 @@ impl Decal {
     }
 
     pub(super) fn requires_mesh(&self) -> bool {
-        matches!(self.placement, Placement::Spatial(_))
+        matches!(self.placement, Placement::Spatial(..))
     }
 
     pub(super) fn prepare(
@@ -106,9 +107,9 @@ impl Decal {
         atlas: &MaterialAtlas,
         mesh: Option<&MaterialMesh>,
     ) -> Result<()> {
-        if let Placement::Spatial(projector) = &self.placement {
+        if let Placement::Spatial(projector, limits) = &self.placement {
             let mesh = mesh.ok_or("三维贴花缺少登记模型表面")?;
-            self.placement = Placement::Ready(DecalProjection::prepare(atlas, mesh, projector)?);
+            self.placement = Placement::Ready(DecalProjection::prepare(atlas, mesh, projector, limits)?);
         }
         Ok(())
     }
@@ -215,7 +216,7 @@ impl Decal {
                     ),
                 }
             }
-            Placement::Spatial(_) => Err("三维贴花的登记表面尚未准备".into()),
+            Placement::Spatial(..) => Err("三维贴花的登记表面尚未准备".into()),
         }
     }
 

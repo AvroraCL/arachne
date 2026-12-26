@@ -27,7 +27,9 @@ export function transformDecals({doc,members,model,uv,viewport,render,update,inp
   }
   function resize(p,size){
     const next=clamp(size,group?original.size*group.low:.02,group?original.size*group.high:40);
-    return {...p,size:next,depth:clamp(original.depth*next/original.size,.005,15)};
+    const scaled=depth=>clamp(depth*next/original.size,.005,15);
+    return {...p,size:next,depth:scaled(original.depth),
+      ...(original.frontDepth!=null?{frontDepth:scaled(original.frontDepth)}:{})};
   }
   scale.onchange=()=>{if(scale.valueAsNumber>0)preview(resize(value,original.size*scale.valueAsNumber/100));else render();};
   angle.onchange=()=>{if(Number.isFinite(angle.valueAsNumber))preview({...value,rotation:original.rotation+angle.valueAsNumber%360});else render();};

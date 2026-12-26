@@ -27,6 +27,18 @@ export function decalChart(points,uv,projector){
   };
 }
 
+export function projectorCutoff(projector){
+  return projector.maxAngle==null ? .15 : Math.cos(projector.maxAngle*Math.PI/180);
+}
+
+// Keep the view orientation unless the hit face itself would be rejected.
+// Never turn a back-facing hit into a projection from behind the model.
+export function orientProjector(hit,projector){
+  if(!hit.normal)return projector;
+  const facing=new Vector3(...hit.normal).normalize().dot(new Vector3(...projector.normal).normalize());
+  return facing>0&&facing<=projectorCutoff(projector)+1e-6 ? surfaceProjector(hit,projector) : projector;
+}
+
 export function surfaceProjector(hit,projector){
   const normal=new Vector3(...hit.normal).normalize();
   const up=new Vector3(...projector.up).projectOnPlane(normal);

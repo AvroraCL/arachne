@@ -41,6 +41,15 @@ test('frame includes rotation, original aspect, mirrored stretch and crop',()=>{
   const q=groupUpdates(g,{...g.projector,rotation:-90})[0].patch.projector;
   assert.deepEqual(q.stretch,[-3,1]);assert.deepEqual(q.crop,[0,0,.5,1]);near(basis(q).right.x,1);
 });
+test('scaling preserves independent depth ratios and per-layer receiver controls',()=>{
+  const first={...a,projector:{...p,frontDepth:.1,maxAngle:42,occlusion:'volume'}};
+  const g=decalFrame([first,b],{});
+  const [x,y]=groupUpdates(g,{...g.projector,size:g.projector.size*2}).map(op=>op.patch.projector);
+  near(x.frontDepth,.2);near(x.depth,.8);
+  assert.equal(x.maxAngle,42);assert.equal(x.occlusion,'volume');
+  assert.equal(y.frontDepth,undefined);
+});
+
 test('a common scale limit prevents individual projectors from drifting out of proportion',()=>{
   const g=decalFrame([a,{...b,projector:{...b.projector,size:20}}],{});
   near(g.high,2);near(g.low,.02);

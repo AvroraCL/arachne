@@ -5,7 +5,7 @@ use crate::document_png::{encode, png_asset_rgba};
 use crate::glb_surface_cache::{load_surface, Modeling, SurfaceSettings, ATLAS};
 use crate::mesh_vectors::{difference, dot, Point};
 use crate::model_transform::Step;
-use crate::projector::{inside, MixedVisibility};
+use crate::projector::{MixedVisibility, ProjectionLimits};
 use crate::registered_glb::RegisteredGlb;
 use crate::registration_atlas::rasterize;
 use crate::sampling::sample_clamped_document_rgba;
@@ -34,6 +34,8 @@ struct Projector {
     size: f32,
     depth: f32,
     rotation: f64,
+    #[serde(flatten)]
+    limits: ProjectionLimits,
 }
 
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -101,6 +103,7 @@ fn project_mark(config: &Path) -> Result<PathBuf> {
     }
     let (size, pixels) = png_asset_rgba(&fs::read(image)?, false)?;
     let basis = projector.basis(size)?;
+    let window = projector.limits.window(projector.depth).ok_or("三维投影范围无效")?;
     let modeling = (!steps.is_empty()).then_some(Modeling { steps });
     let (surface, labels) = load_surface(&model, modeling, &SurfaceSettings::default())?;
     let material = *labels.get(name.as_str()).ok_or("目标材质没有可烘焙的 UV 像素")?;
@@ -109,9 +112,9 @@ fn project_mark(config: &Path) -> Result<PathBuf> {
     let atlas = rasterize(&surface.positions, &surface.uv, &surface.protected, &selected, ATLAS, None)?;
 
     let normal = basis[2].map(f64::from);
-    let facing: Vec<_> = surface.normals.iter().map(|&face| dot(face, normal) > 0.15).collect();
+    let facing: Vec<_> = surface.normals.iter().map(|&face| dot(face, normal) > window.cutoff).collect();
     let center = projector.center.map(|value| value as f32);
-    let radius = projector.size + projector.depth;
+    let radius = projector.size + window.reach();
     let mut samples = Vec::new();
     for (id, &owner) in atlas.owner.iter().enumerate() {
         if owner < 0 || !facing[owner as usize] || atlas.collision[id] != 0 || atlas.protected[id] != 0 {
@@ -122,7 +125,7 @@ fn project_mark(config: &Path) -> Result<PathBuf> {
         // The registered atlas keeps f32 texel centers while geometry used
         // for occlusion retains its original f64 precision.
         let point = basis.map(|[a, b, c]| x * a + y * b + z * c);
-        if inside(point, projector.depth) { samples.push((id, point)); }
+        if window.inside(point) { samples.push((id, point)); }
     }
     drop(atlas);
     if samples.is_empty() { return Err("标记没有命中可见且 UV 独立的材质表面".into()); }
@@ -138,7 +141,7 @@ fn project_mark(config: &Path) -> Result<PathBuf> {
     let mut png = vec![[0u8; 4]; ATLAS * ATLAS];
     let (mut visible, mut has_coverage) = (false, false);
     for (id, [x, y, z]) in samples {
-        if !visibility.visible([x, y, z]) { continue; }
+        if !visibility.visible_until([x, y, z], f64::from(window.ceiling)) { continue; }
         visible = true;
         let (rgb, alpha) = sample_clamped_document_rgba(&pixels, size, [x + 0.5, y + 0.5], srgb, &LINEAR_BYTES);
         let [r, g, b] = encode_rgb(rgb, [0.; 3], false).map(unit_byte);

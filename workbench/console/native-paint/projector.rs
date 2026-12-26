@@ -35,7 +35,7 @@ macro_rules! projected_occluders {
                     })
                 }
 
-                fn blocks(&self, [x, y]: [$scalar; 2], depth_limit: $scalar) -> bool {
+                fn blocks(&self, [x, y]: [$scalar; 2], depth_limit: $scalar, ceiling: $scalar) -> bool {
                     let [dx, dy] = [x - self.origin[0], y - self.origin[1]];
                     // Dividing each numerator preserves rounding at triangle edges.
                     let a = (self.weight_a[0] * dx + self.weight_a[1] * dy) / self.denominator;
@@ -43,7 +43,9 @@ macro_rules! projected_occluders {
                     let c = 1.0 - a - b;
                     if a >= -1e-6 && b >= -1e-6 && c >= -1e-6 {
                         let [za, zb, zc] = self.depths;
-                        a * za + b * zb + c * zc > depth_limit
+                        // Clip at the ray intersection, including triangles crossing the near plane.
+                        let z = a * za + b * zb + c * zc;
+                        z > depth_limit && z <= ceiling
                     } else {
                         false
                     }
@@ -92,14 +94,18 @@ macro_rules! projected_occluders {
                 }
 
                 pub(super) fn blocks(&self, [x, y, z]: Point) -> bool {
-                    let xy = [x, y];
-                    self.blocks_in_cell(xy, xy.map(|value| bin(value, self.bins)), z + 0.0002)
+                    self.blocks_until([x, y, z], <$scalar>::INFINITY)
                 }
 
-                pub(super) fn blocks_in_cell(&self, xy: [$scalar; 2], indices: [isize; 2], depth_limit: $scalar) -> bool {
+                pub(super) fn blocks_until(&self, [x, y, z]: Point, ceiling: $scalar) -> bool {
+                    let xy = [x, y];
+                    self.blocks_in_cell(xy, xy.map(|value| bin(value, self.bins)), z + 0.0002, ceiling)
+                }
+
+                pub(super) fn blocks_in_cell(&self, xy: [$scalar; 2], indices: [isize; 2], depth_limit: $scalar, ceiling: $scalar) -> bool {
                     let last = self.bins as isize - 1;
                     let [col, row] = indices.map(|index| index.clamp(0, last) as usize);
-                    self.cells[row * self.bins + col].iter().any(|&face| self.faces[face].blocks(xy, depth_limit))
+                    self.cells[row * self.bins + col].iter().any(|&face| self.faces[face].blocks(xy, depth_limit, ceiling))
                 }
             }
 
@@ -139,10 +145,10 @@ impl MixedVisibility {
         Self(double::Occluders::new(triangles, count > DENSE_SAMPLES))
     }
 
-    pub(crate) fn visible(&self, [x, y, z]: [f32; 3]) -> bool {
+    pub(crate) fn visible_until(&self, [x, y, z]: [f32; 3], ceiling: f64) -> bool {
         let xy = [x, y];
         let indices = xy.map(|value| single::bin(value, self.0.bins));
-        !self.0.blocks_in_cell(xy.map(f64::from), indices, f64::from(z + 0.0002))
+        !self.0.blocks_in_cell(xy.map(f64::from), indices, f64::from(z + 0.0002), ceiling)
     }
 }
 
@@ -163,7 +169,7 @@ pub unsafe extern "C" fn arachne_projector_visibility_f64_f32_v1(
     };
     let visibility = MixedVisibility::new(triangles.iter().copied(), point_count);
     for (&point, flag) in points.iter().zip(visible) {
-        flag.write(u8::from(visibility.visible(point)));
+        flag.write(u8::from(visibility.visible_until(point, f64::INFINITY)));
     }
 }
 
@@ -446,8 +452,58 @@ mod ao_tests {
     }
 }
 
-pub(crate) fn inside([x, y, z]: Point, depth: f32) -> bool {
-    x.abs() <= 0.5 && y.abs() <= 0.5 && z.abs() <= depth
+// Keep optional controls separate from the published v2 C layout.
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct ProjectionLimits {
+    front_depth: Option<f32>,
+    max_angle: Option<f64>,
+    occlusion: Occlusion,
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Occlusion {
+    #[default]
+    Scene,
+    Volume,
+}
+
+pub(crate) struct ProjectionWindow {
+    front: f32,
+    back: f32,
+    pub(crate) cutoff: f64,
+    pub(crate) ceiling: f32,
+}
+
+impl ProjectionLimits {
+    pub(crate) fn window(&self, back: f32) -> Option<ProjectionWindow> {
+        let front = self.front_depth.unwrap_or(back);
+        if self.front_depth.is_some() && !(0.005..=15.).contains(&front) {
+            return None;
+        }
+        let cutoff = match self.max_angle {
+            None => 0.15, // Exact legacy threshold, including f32 rounding.
+            Some(90.) => 0.,
+            Some(angle) if (1.0..90.).contains(&angle) => angle.to_radians().cos(),
+            _ => return None,
+        };
+        let ceiling = match self.occlusion {
+            Occlusion::Scene => f32::INFINITY,
+            Occlusion::Volume => front,
+        };
+        Some(ProjectionWindow { front, back, cutoff, ceiling })
+    }
+}
+
+impl ProjectionWindow {
+    pub(crate) fn inside(&self, [x, y, z]: Point) -> bool {
+        x.abs() <= 0.5 && y.abs() <= 0.5 && z >= -self.back && z <= self.front
+    }
+
+    pub(crate) fn reach(&self) -> f32 {
+        self.front.max(self.back)
+    }
 }
 
 #[repr(C)]
@@ -547,15 +603,17 @@ fn spatial_project<I: Copy + Into<i64>, O: Copy + Into<i64>>(
     normals: &[Point],
     triangles: &[Triangle],
     projector: &SpatialProjector,
+    limits: &ProjectionLimits,
 ) -> Option<(Vec<I>, Vec<[f32; 2]>)> {
     if ids.is_empty() {
         return Some((Vec::new(), Vec::new()));
     }
     let (basis, normal) = projector.basis()?;
-    let facing: Vec<_> = normals.iter().map(|&face| facing_dot(face, normal) > 0.15).collect();
+    let window = limits.window(projector.depth)?;
+    let facing: Vec<_> = normals.iter().map(|&face| facing_dot(face, normal) > window.cutoff as f32).collect();
     let mut inside_samples = Vec::new();
     let mut append = |(id, point)| {
-        if inside(point, projector.depth) {
+        if window.inside(point) {
             inside_samples.push(DecalTexel { id, point });
         }
     };
@@ -599,7 +657,7 @@ fn spatial_project<I: Copy + Into<i64>, O: Copy + Into<i64>>(
     let mut selected = Vec::new();
     let mut uv = Vec::new();
     for DecalTexel { id, point } in inside_samples {
-        if !occluders.blocks(point) {
+        if !occluders.blocks_until(point, window.ceiling) {
             selected.push(id);
             uv.push([point[0] + 0.5, point[1] + 0.5]);
         }
@@ -623,6 +681,7 @@ impl DecalProjection {
     pub(crate) fn prepare(
         atlas: &crate::material_atlas::MaterialAtlas, mesh: &crate::material_mesh::MaterialMesh,
         projector: &SpatialProjector,
+        limits: &ProjectionLimits,
     ) -> Result<Self, &'static str> {
         use crate::material_atlas::Positions;
         let geometry = atlas.geometry()?;
@@ -630,8 +689,8 @@ impl DecalProjection {
             return Err("三维贴花的表面或投影图像格式无效");
         };
         let (ids, uv) = match &atlas.owner {
-            FaceIndices::Narrow(owners) => spatial_project(&geometry.ids,owners,points,&mesh.normals,&mesh.positions,projector),
-            FaceIndices::Wide(owners) => spatial_project(&geometry.ids,owners,points,&mesh.normals,&mesh.positions,projector),
+            FaceIndices::Narrow(owners) => spatial_project(&geometry.ids,owners,points,&mesh.normals,&mesh.positions,projector,limits),
+            FaceIndices::Wide(owners) => spatial_project(&geometry.ids,owners,points,&mesh.normals,&mesh.positions,projector,limits),
         }.ok_or("三维贴花的变换或原 UV 索引无效")?;
         Ok(Self {ids:FaceIndices::Narrow(ids),uv})
     }
@@ -664,6 +723,30 @@ pub unsafe extern "C" fn arachne_project_spatial_decal_v2(
     projector: &SpatialProjector,
     view: &mut DecalView,
 ) -> *mut DecalProjection {
+    unsafe { project_samples(samples, projector, &ProjectionLimits::default(), view) }
+}
+
+/// As v2, with independent front depth, facing angle and optional near clipping.
+/// Zero selects the legacy value for either numeric option.
+/// # Safety
+/// Same buffer and lifetime contract as arachne_project_spatial_decal_v2.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_project_spatial_decal_v3(
+    samples: &ProjectorSamples, projector: &SpatialProjector, view: &mut DecalView,
+    front: f32, angle: f64, clip: bool,
+) -> *mut DecalProjection {
+    let limits = ProjectionLimits {
+        front_depth: (front != 0.).then_some(front),
+        max_angle: (angle != 0.).then_some(angle),
+        occlusion: if clip { Occlusion::Volume } else { Occlusion::Scene },
+    };
+    unsafe { project_samples(samples, projector, &limits, view) }
+}
+
+unsafe fn project_samples(
+    samples: &ProjectorSamples, projector: &SpatialProjector,
+    limits: &ProjectionLimits, view: &mut DecalView,
+) -> *mut DecalProjection {
     let (points, normals, triangles) = unsafe {
         (from_raw_parts(samples.points, samples.atlas_count), from_raw_parts(samples.normals, samples.face_count),
             from_raw_parts(samples.triangles, samples.triangle_count))
@@ -676,7 +759,7 @@ pub unsafe extern "C" fn arachne_project_spatial_decal_v2(
                     from_raw_parts(samples.owners.cast::<$owner>(), samples.atlas_count),
                 )
             };
-            spatial_project(ids, owners, points, normals, triangles, projector)
+            spatial_project(ids, owners, points, normals, triangles, projector, limits)
                 .map(|(ids, uv)| DecalProjection { ids: FaceIndices::$variant(ids), uv })
         }};
     }

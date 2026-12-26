@@ -164,6 +164,12 @@ Select a texture set in the upper right of the Material workspace. The layer lis
 
 Open 表面工具 (Surface Tools) above the 3D viewport in the Material workspace. To try this on M-01, select `Porcelain` and drop a PNG onto the body to create a projected decal.
 
+Select the decal and open 投影 (Projection) in Material Properties. The viewport previews changes to the receiving surfaces.
+
+- **Split depth**　Reduce 向外深度 toward the projector to exclude protrusions or 向内深度 into the model to exclude recesses. Turning off the split uses the inward value on both sides.
+- **Maximum angle**　Limit the angle between the surface normal and the projection plane normal. New viewport decals start at 60° with 16% of the decal size on each side (minimum 0.005). On a steeper front-facing surface, the new decal aligns with the hit face. Existing decals retain their depth and the original limit of about 81.37°.
+- **Occlusion**　整个模型 (Entire Model) lets foreground parts block the decal even when they cannot receive it. 仅投影范围内 (Within Projection) ignores blockers beyond the outward limit, allowing the design to continue behind a protruding part. Use Component Protection to exclude separate parts on the same plane.
+
 - Select the decal and choose 自由变换贴花 or press `Ctrl + T`. Drag on the model or UV map, use the corners to scale and the round handle to rotate. Hold `Ctrl` to bypass snapping. Hold `Alt` while dragging one decal to copy it. Select multiple projected decals or a group containing only projected decals to transform them together.
 - Choose 替换高清原稿 and select a higher-resolution PNG with the same aspect ratio. Position, size and rotation stay intact.
 - Choose 跨缝钢笔. Place anchors on the model or UV map and drag handles to adjust curves. Paths split at seams between neighbouring faces on separate islands. Close a path to enable fill. Press `Enter` to apply or `Esc` to cancel.

@@ -2,12 +2,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {decalChart,surfaceProjector} from '../public/chromove-decal-chart.mjs';
+import {decalChart,orientProjector,surfaceProjector} from '../public/chromove-decal-chart.mjs';
 import {Vector3} from 'three';
 
 const near=(a,b)=>assert.ok(Math.hypot(...a.map((v,i)=>v-b[i]))<1e-8,JSON.stringify({a,b}));
 const tri=[[1,2,0],[2,2,0],[1,4,0]];
 const base={center:[1,2,.5],normal:[0,0,1],up:[0,1,0],size:1,depth:1,rotation:0};
+test('steep front-facing drops stay on the hit face without flipping backfaces',()=>{
+  const p={...base,maxAngle:60,frontDepth:.04};
+  assert.equal(orientProjector({normal:[0,1,1]},p),p);
+  assert.equal(orientProjector({normal:[0,1,-1]},p),p);
+  const aligned=orientProjector({normal:[0,4,1]},p);
+  near(aligned.normal,[0,4/Math.sqrt(17),1/Math.sqrt(17)]);
+  assert.equal(aligned.frontDepth,.04);
+});
 test('UV chart maps stretched and mirrored islands without mutating the model',()=>{
   const uv=[[.9,.2],[.5,.2],[.75,.9]],before=structuredClone([tri,uv]);
   const map=decalChart(tri,uv,base);

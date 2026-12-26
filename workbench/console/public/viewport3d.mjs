@@ -1,5 +1,5 @@
 import {checkRenderedFrame} from './render-validation.mjs';
-import {decalChart} from './chromove-decal-chart.mjs';
+import {decalChart,projectorCutoff} from './chromove-decal-chart.mjs';
 import {proxyBudget,underPressure} from './texture-resources.mjs';
 import {bindResourceRenderer,onResourceBudgetChange} from './resource-budget.mjs';
 import {materialPager} from './texture-pager.mjs';
@@ -1717,13 +1717,15 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   function projectorUV(projector){
     if(!model||!manifest||host.dataset.state!=='ready')return null;
     const center=toView(projector.center),n=toView(projector.normal).normalize();
-    const ray=new THREE.Raycaster(center.clone().addScaledVector(n,projector.depth),n.clone().negate(),0,2*projector.depth);
-    const hits=ray.intersectObject(model,true).sort((a,b)=>Math.abs(a.distance-projector.depth)-Math.abs(b.distance-projector.depth));
+    const front=projector.frontDepth??projector.depth;
+    const ray=new THREE.Raycaster(center.clone().addScaledVector(n,front),n.clone().negate(),0,front+projector.depth);
+    const hits=ray.intersectObject(model,true).sort((a,b)=>Math.abs(a.distance-front)-Math.abs(b.distance-front));
+    const cutoff=projectorCutoff(projector);
     for(const {object,face} of hits){
       if(!face||!pickVisible(object,model))continue;
       const material=Array.isArray(object.material)?object.material[face.materialIndex]:object.material;
       if((material.userData.sourceMaterial||material.name)!==manifest.targetMaterial)continue;
-      if(face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(object.matrixWorld)).dot(n)<=.1)continue;
+      if(face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(object.matrixWorld)).dot(n)<=cutoff)continue;
       const {uv,position}=object.geometry.attributes;
       if(!uv)continue;
       const indices=[face.a,face.b,face.c];

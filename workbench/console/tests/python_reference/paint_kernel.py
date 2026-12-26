@@ -3178,6 +3178,9 @@ def spatial_projector_kernel():
         _fields_ = [('ids',c_void_p),('uv',c_void_p),('count',c_size_t)]
 
     solve.argtypes,solve.restype = [POINTER(Samples),POINTER(Projector),POINTER(View)],c_void_p
+    limited = getattr(library,'arachne_project_spatial_decal_v3',None)
+    if limited is not None:
+        limited.argtypes,limited.restype = [*solve.argtypes,c_float,c_double,c_bool],c_void_p
 
     def project(surface,settings,image_shape):
         ids, owners, points, normals, triangles = (surface.ids,surface.owner,surface.xyz,surface.normals,surface.positions)
@@ -3194,7 +3197,13 @@ def spatial_projector_kernel():
         projector = Projector(*(point(*settings[name]) for name in ('center','normal','up')),
                               settings['size'],settings['depth'],settings['rotation'],width,height)
         view = View()
-        handle = solve(byref(samples),byref(projector),byref(view))
+        if any(k in settings for k in ('frontDepth','maxAngle','occlusion')):
+            if limited is None:
+                raise RuntimeError('请重新构建支持投影范围的 Rust 内核')
+            handle = limited(byref(samples),byref(projector),byref(view),settings.get('frontDepth',0),
+                             settings.get('maxAngle',0),settings.get('occlusion')=='volume')
+        else:
+            handle = solve(byref(samples),byref(projector),byref(view))
         if handle is None:
             raise ValueError('三维贴花的变换或原 UV 索引无效')
         backing = _RegisteredBuffers(handle,release)
