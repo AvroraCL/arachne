@@ -1,7 +1,7 @@
 import {sequenceId,frameDirectory,sequenceArchives} from './animation-sequence.mjs';
 import {framePlan} from './animation-edit.mjs';
 import {audioTracks,mixBlock,rate} from './animation-audio.mjs';
-import {compositeAnimation,mp4Header} from './uv-selection-geometry.mjs';
+import {compositeAnimation,mp4Header,nextAvcLevel} from './uv-selection-geometry.mjs';
 
 async function encodeSound(audio,clip,start,duration,mp4,cancelled){
   const samples=Math.round(duration*rate);
@@ -155,9 +155,18 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
       const mp4=type==='mp4';
       const config={codec:'vp8',width,height,framerate:fps,bitrate:Math.max(128000,Math.round(width*height*Math.min(60,fps)*.18))};
       if(options.bitrate)config.bitrate=options.bitrate;
-      if(mp4)Object.assign(config,{codec:fps>60?'avc1.420033':'avc1.42002a',latencyMode:'realtime',avc:{format:'avc'}});
-      if(!globalThis.VideoEncoder||!(await VideoEncoder.isConfigSupported(config)).supported)
-        throw Error('此浏览器不支持 '+(mp4?'H.264':'VP8')+' 编码，请换格式或使用 PNG 序列');
+      if(!globalThis.VideoEncoder)throw Error('此浏览器不支持视频编码，请使用 PNG 序列');
+      if(mp4){
+        Object.assign(config,{latencyMode:'realtime',avc:{format:'avc'}});
+        let level=nextAvcLevel(width,height,fps,0);
+        while(level){
+          config.codec='avc1.4200'+level.toString(16);
+          if((await VideoEncoder.isConfigSupported(config)).supported)break;
+          level=nextAvcLevel(width,height,fps,level);
+        }
+        if(!level)throw Error('此浏览器不支持 '+width+' × '+height+'、'+Number(fps.toPrecision(5))+' fps 的 H.264 编码，请降低分辨率、帧率或换格式');
+      }else if(!(await VideoEncoder.isConfigSupported(config)).supported)
+        throw Error('此浏览器不支持 VP8 编码，请换格式或使用 PNG 序列');
       const packets=options.sound?await encodeSound(audio,clip,start,span/clip.fps,mp4,cancelled):[];
       check();
       mux=mp4?movie(width,height,clip.fps,step,span,packets,options.credits):webm(width,height,fps,count,packets,span/step);

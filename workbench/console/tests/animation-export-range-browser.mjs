@@ -63,7 +63,42 @@ try{
         const red=ctx.getImageData(32,32,1,1).data[0];
         cases.push({type,step,frames,samples,layers,duration,red});
       }
-      return {results:cases,header:Array.from(mp4)};
+      const {blankComposition}=await import('/composition-project.mjs');
+      const {createComposition}=await import('/composition-engine.mjs');
+      const formats=[];
+      for(const [width,height,fps,level] of [[1920,1080,24,'2a'],[1920,1440,50,'33'],
+        [3840,2160,30,'33'],[3840,2160,60,'34'],[2160,3840,25,'33']]){
+        // Skip sizes unsupported by this browser even with a sufficient level.
+        const bitrate=22000000;
+        if(!(await VideoEncoder.isConfigSupported({codec:'avc1.4200'+level,width,height,framerate:fps,
+          bitrate,latencyMode:'realtime',avc:{format:'avc'}})).supported)continue;
+        const {project,assets}=blankComposition();
+        Object.assign(project,{width,height,fps,length:1,background:'#cc3300'});
+        const engine=await createComposition(project,assets);
+        try{
+          const ready=new Promise((resolve,reject)=>{
+            video.onloadeddata=resolve;
+            video.onerror=()=>reject(Error(video.error?.message));
+          });
+          await engine.exportVideo({type:'mp4',bitrate});
+          await ready;
+          const seek=new Promise(resolve=>video.onseeked=resolve);
+          video.currentTime=.5/fps;
+          await seek;
+          const ctx=document.createElement('canvas').getContext('2d');
+          ctx.drawImage(video,0,0);
+          formats.push({width,height,fps,decoded:[video.videoWidth,video.videoHeight],
+            duration:video.duration,red:ctx.getImageData(10,10,1,1).data[0]});
+        }finally{engine.dispose();}
+      }
+      const support=VideoEncoder.isConfigSupported,probes=[];
+      let unsupported;
+      try{
+        VideoEncoder.isConfigSupported=async config=>{probes.push(config.codec);return {supported:false};};
+        await exportFrames({type:'mp4',width:3840,height:2160,clip:{start:0,end:1,fps:60},cancelled:()=>false});
+      }catch(e){unsupported=e.message;}
+      finally{VideoEncoder.isConfigSupported=support;}
+      return {results:cases,header:Array.from(mp4),formats,probes,unsupported};
     }finally{audio.dispose();}
   });
   const header=Buffer.from(cases.header);
@@ -76,6 +111,14 @@ try{
     assert.equal(result.samples,9600);
     assert.equal(result.layers,0);
     assert.ok(Math.abs(result.duration-.2)<.00001);
+  }
+  assert.deepEqual(cases.probes,['avc1.420034','avc1.42003c','avc1.42003d','avc1.42003e']);
+  assert.match(cases.unsupported,/3840 × 2160.*60 fps.*H.264/);
+  for(const {width,height,fps,decoded,duration,red} of cases.formats){
+    assert.deepEqual(decoded,[width,height]);
+    assert.ok(Math.abs(duration-1/fps)<.00001);
+    assert.ok(Math.abs(red-204)<8,JSON.stringify(cases.formats));
+    console.log('PASS MP4',width,height,fps);
   }
   console.log('PASS frame stride preserves the exact audio and video end boundary');
 }finally{await browser.close();}

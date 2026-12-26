@@ -2,6 +2,33 @@
 //! Only tables cross the WASM boundary. Encoded samples remain in browser blobs.
 use serde::Deserialize;
 
+// H.264 Table A-1, starting at the existing HD encoder level. Check both
+// MaxFS and MaxMBPS, then let WebCodecs probe the matching encoder levels.
+pub(crate) fn next_avc_level(width: u32, height: u32, fps: f64, after: u32) -> u32 {
+    const LIMITS: [(u32, u64, u64); 7] = [
+        (42, 8_704, 522_240),
+        (50, 22_080, 589_824),
+        (51, 36_864, 983_040),
+        (52, 36_864, 2_073_600),
+        (60, 139_264, 4_177_920),
+        (61, 139_264, 8_355_840),
+        (62, 139_264, 16_711_680),
+    ];
+    let x = u64::from(width.div_ceil(16));
+    let y = u64::from(height.div_ceil(16));
+    let blocks = x * y;
+    for (level, area, rate) in LIMITS {
+        if level > after
+            && blocks <= area
+            && x.max(y).pow(2) <= 8 * area
+            && blocks as f64 * fps <= rate as f64
+        {
+            return level;
+        }
+    }
+    0
+}
+
 #[derive(Deserialize)]
 struct Movie {
     width: u16,
@@ -248,6 +275,21 @@ pub(crate) fn header(bytes: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn avc_level_accounts_for_size_orientation_and_sample_rate() {
+        assert_eq!(next_avc_level(1920, 1080, 60., 0), 42);
+        assert_eq!(next_avc_level(1080, 1920, 60., 42), 50);
+        assert_eq!(next_avc_level(1920, 1440, 24., 0), 50);
+        assert_eq!(next_avc_level(1920, 1440, 60., 0), 51);
+        for (w, h) in [(3840, 2160), (2160, 3840)] {
+            assert_eq!(next_avc_level(w, h, 30., 0), 51);
+            assert_eq!(next_avc_level(w, h, 60., 0), 52);
+            assert_eq!(next_avc_level(w, h, 120., 0), 60);
+            assert_eq!(next_avc_level(w, h, 60., 62), 0);
+        }
+        assert_eq!(next_avc_level(8192, 8192, 24., 0), 0);
+    }
+
     #[test]
     fn partial_stride_keeps_the_selected_end_on_both_tracks() {
         let mut spec = serde_json::json!({"width":128,"height":128,"avcc":[1,1,1,1,1,1,1],
