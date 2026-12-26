@@ -252,7 +252,8 @@ async function verify(){
     await show('material');
     const opacity=page.locator('#layers .layer-inline-opacity input[type=range]').first();
     await opacity.waitFor();
-    assert.deepEqual(await sliderStyle(opacity),style);
+    // The narrow layer strip reserves room for reset with a smaller value label.
+    assert.deepEqual(await sliderStyle(opacity),style.with(6,'12px'));
     const original=await opacity.inputValue();
     await opacity.press('F2');
     const editor=page.locator('.layer-inline-opacity .workspace-range-editor');
@@ -403,6 +404,10 @@ async function verify(){
     const texture=uv.getByLabel('UV 画布',{exact:true});
     await texture.waitFor();
     if(size==='wide')await checkUVHeader(uv);
+    // checkUVHeader restores the pane from a synthetic 511 px width. Take the
+    // baseline only after the editor's ResizeObserver lays out the real canvas.
+    await until(()=>texture.evaluate(el=>parseFloat(el.style.left)===el.closest('.uv-stage').clientWidth/2),
+      'UV texture layout after restoring the pane');
     const bounds=await texture.boundingBox();
     const sidebar=uv.getByRole('complementary',{name:'UV 侧栏'});
     await trigger(uv,'展开UV 侧栏').click();
@@ -585,7 +590,9 @@ async function verify(){
         const icon=row.querySelector('svg.chrome-icon');
         return icon?.getBoundingClientRect().width===16&&icon.getAttribute('aria-hidden')==='true'?icon.innerHTML:null;
       }));
-      assert.ok(icons.length>0&&icons.every(Boolean),name+' has a visible icon on every item, including disabled commands');
+      assert.ok(icons.length,name+' opens its menu');
+      assert.deepEqual((await rows.allTextContents()).filter((_,i)=>!icons[i]),[],
+        name+' has a visible icon on every item, including disabled commands');
       if(name==='添加')assert.equal(new Set(icons.slice(0,4)).size,4,'mesh, loft, light and camera have distinct icons');
       await trigger(header,name).click();
       assert.equal(await rows.count(),0,name+' collapses on the second click');
