@@ -8,6 +8,21 @@ use serde_json::{json, Value};
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 enum Request {
+    Anchor {
+        mutator: String,
+        node: Anchor,
+        point: Point,
+        down: Option<Point>,
+        #[serde(default)]
+        snap: bool,
+        #[serde(default)]
+        independent: bool,
+    },
+    Project {
+        paths: Vec<PenPath>,
+        size: Point,
+        angle: f64,
+    },
     Convert {
         segments: Vec<Vec<Point>>,
         closed: bool,
@@ -283,6 +298,49 @@ fn combine(
 
 pub(super) fn plan(bytes: &[u8]) -> Result<Value, &'static str> {
     match serde_json::from_slice(bytes).map_err(|_| INVALID)? {
+        Request::Anchor {
+            mutator,
+            mut node,
+            point,
+            down,
+            snap,
+            independent,
+        } => {
+            use super::pen_gesture::AnchorDrag;
+            let drag = match mutator.as_str() {
+                "move" => AnchorDrag::Point,
+                "incoming" => AnchorDrag::Incoming,
+                "outgoing" => AnchorDrag::Outgoing,
+                _ => return Err(INVALID),
+            };
+            let origin = node.point;
+            drag.apply(
+                &mut node,
+                point,
+                down.unwrap_or(origin),
+                origin,
+                snap,
+                independent,
+            );
+            Ok(json!(node))
+        }
+        // Use the same flattened curve extrema as PathPaint when exporting a gradient.
+        Request::Project { paths, size, angle } => {
+            if paths.len() > 65 || paths.is_empty() || paths.iter().any(|p| !p.valid()) {
+                return Err(INVALID);
+            }
+            let (y, x) = angle.to_radians().sin_cos();
+            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+            for path in paths {
+                let anchors: Vec<_> = path.anchors.iter().map(Anchor::controls).collect();
+                super::pen_geometry::flatten(&anchors, path.closed, |[u, v]| {
+                    let projection = x * u * size[0] + y * v * size[1];
+                    lo = lo.min(projection);
+                    hi = hi.max(projection);
+                });
+            }
+            Ok(json!([[lo * x, lo * y], [hi * x, hi * y]]))
+        }
         Request::Convert {
             segments,
             closed,

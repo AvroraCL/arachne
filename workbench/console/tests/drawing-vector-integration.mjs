@@ -105,6 +105,42 @@ try{
   assert.ok(pixel(176,70)[1]>pixel(176,70)[0]);
   assert.ok(pixel(248,80)[0]>pixel(248,80)[2]&&pixel(248,80)[3]===255);
   assert.equal(pixel(267,100)[3],0);
+  // Edit actual shape contours (including holes), not the unrelated saved pen paths.
+  await row('ring').first().click();
+  await editor.locator('[aria-label="钢笔工具"]').click();
+  const overlay=editor.locator('[data-vector-nodes]:visible');
+  const node=overlay.locator('rect[data-contour="1"][data-anchor="0"]');
+  await node.waitFor();
+  async function drag(mark,dx,dy){
+    const box=await mark.evaluate(el=>el.getBoundingClientRect().toJSON());
+    const x=box.x+box.width/2,y=box.y+box.height/2;
+    await page.mouse.move(x,y);await page.mouse.down();
+    await page.mouse.move(x+dx,y+dy,{steps:5});await page.mouse.up();
+  }
+  await drag(node,6,3);
+  const moved=await until(async()=>{
+    const result=await api(projectRoute);
+    return result.revision>revision&&result;
+  },'拖动孔洞节点',7000);
+  await editor.getByRole('button',{name:'平滑节点'}).click();
+  const smooth=await until(async()=>{
+    const result=await api(projectRoute);
+    return result.revision>moved.revision&&result;
+  },'平滑节点',7000);
+  const handle=overlay.locator('[data-handle="outgoing"]');
+  await handle.waitFor();
+  await drag(handle,5,3);
+  const edited=await until(async()=>{
+    const result=await api(projectRoute);
+    return result.revision>smooth.revision&&result;
+  },'拖动方向柄',7000);
+  const curves=state=>state.paint.imageDocuments[documentId].layers.filter(l=>l.name==='ring').map(l=>l.shape.contours);
+  assert.notDeepEqual(curves(moved),curves({paint}));
+  assert.notDeepEqual(curves(edited),curves(smooth));
+  await editor.getByRole('button',{name:'切到工作路径'}).click();
+  await editor.getByRole('button',{name:'保存路径'}).waitFor();
+  await editor.getByRole('button',{name:'编辑形状节点'}).click();
+  await node.waitFor();
   // A translucent group is composited once even where its children overlap.
   const opacityPlan=await page.evaluate(async()=>{
     const {svgPlan}=await import('./drawing-svg.mjs');
@@ -114,7 +150,7 @@ try{
       '<rect x="45" width="25" height="50"/><rect transform="translate(1)" style="transform:translateX(50px)" width="25" height="50"/></g>'+
       '<g fill-opacity="50%"><rect x="80" width="20" height="50" opacity="50%"/></g></svg>','alpha.svg');
   });
-  const resultAlpha=await api(paintRoute+'/commands',{revision,operations:opacityPlan.operations});
+  const resultAlpha=await api(paintRoute+'/commands',{revision:edited.revision,operations:opacityPlan.operations});
   const alphaReply=await fetch(origin+paintRoute+'/image-export',{method:'POST',
     headers:{Origin:origin,'Content-Type':'application/json'},
     body:JSON.stringify({revision:resultAlpha.revision,documentId:opacityPlan.documentId})});

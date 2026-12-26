@@ -87,3 +87,30 @@ test('old vector cutouts survive boolean operations while paint masks are protec
     assert.throws(()=>subtract({...original,...patch}),/蒙版/);
   assert.deepEqual(original.maskStrokes,[mask]);
 });
+
+test('edit transformed outer and inner anchors without moving the untouched contour',async()=>{
+  const {anchorPlan}=await import('../public/drawing-vector.mjs');
+  const outer=rectangle('outer',.2,.2,.6,.6),hole=rectangle('cut',.3,.3,.1,.1);
+  const plan=booleanPlan('d',[outer,hole],['outer','cut'],'difference');
+  let layer={...plan.operations[2].patch,kind:'shape',visible:true,id:'new',rotation:18,stretch:[1.08,.92]};
+  const [saved]=vectorPaths(layer);
+  const run=edit=>{
+    const op=anchorPlan('d',[layer],layer.id,{contour:1,index:0,...edit}).operations[0];
+    layer={...layer,...op.patch};
+    const [unchanged,inner]=vectorPaths(layer);
+    assert.ok(unchanged.anchors.every((a,i)=>a.point.every((x,k)=>Math.abs(x-saved.anchors[i].point[k])<1e-10)));
+    return inner.anchors;
+  };
+  const [node]=run({action:'move',point:[.43,.36]});
+  assert.ok(Math.abs(node.point[0]-.43)<1e-10);
+  const [smooth]=run({action:'smooth'});
+  assert.ok(smooth.incoming&&smooth.outgoing);
+  const [curved]=run({action:'outgoing',point:[.45,.37]});
+  assert.ok(Math.abs(curved.outgoing[0]-.02)<1e-9);
+  assert.equal(run({action:'split'}).length,5);
+  assert.equal(run({action:'delete'}).length,4);
+  assert.equal(run({action:'corner'})[0].incoming,undefined);
+  assert.throws(()=>run({action:'move',point:[NaN,.2]}));
+  layer.maskEnabled=true;
+  assert.throws(()=>run({action:'smooth'}),/蒙版/);
+});

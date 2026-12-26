@@ -1,11 +1,11 @@
 // Geometry and boolean operations run in the same Rust kernel used by the pen.
 // Keep source layers intact so a failed operation or undo never loses a curve.
 import {planDrawingVector} from './uv-selection-geometry.mjs';
-import {pathPatch,readPath} from './chromove-vector.mjs';
+import {pathPatch,readPath,editAnchor} from './chromove-vector.mjs';
 import {imageLayerInsertion} from './image-layer-tree.mjs';
 import {imageLayerLimit} from './image-layer-batch.mjs';
 import {mapImageMaskPoints} from './image-warp.mjs';
-import {layerLockOwner} from './paint-layer-tree.mjs';
+import {layerLockOwner,layerIsVisible} from './paint-layer-tree.mjs';
 
 export const booleanActions=[['union','并集'],['difference','下层减上层'],['intersect','交集'],['xor','排除重叠']];
 export function addVectors(documentId,layers,selectedId,patches){
@@ -90,4 +90,37 @@ export function booleanPlan(documentId,layers,ids,rule){
   const added=addVectors(documentId,layers,top.id,patches);
   return {operations:[...pair.map(layer=>({op:'image',action:'updateLayer',documentId,layerId:layer.id,patch:{visible:false}})),
     ...added],ids:added.filter(item=>item.kind==='shape').map(item=>item.layerId)};
+}
+
+// UI and CLI share normalized drawing coordinates. Handles are specified by
+// endpoint, while stored incoming/outgoing vectors remain relative to the node.
+export function editVectorNode(path,{index,action,point,down,snap=false,independent=true}){
+  if(!Number.isInteger(index)||!path?.anchors[index])throw Error('请选择有效的路径节点');
+  if(['split','smooth','corner'].includes(action))return editAnchor(path,index,action);
+  const anchors=path.anchors.slice();
+  if(action==='delete'){
+    if(anchors.length<=2)throw Error('路径至少保留两个节点');
+    anchors.splice(index,1);
+    index=Math.min(index,anchors.length-1);
+  }else{
+    if(!['move','incoming','outgoing'].includes(action))throw Error('不支持的节点操作');
+    if(!Array.isArray(point)||point.length!==2||!point.every(Number.isFinite)||
+        (action==='move'&&!down&&point.some(x=>x<0||x>1)))throw Error('请提供有效的节点坐标');
+    anchors[index]=planDrawingVector({action:'anchor',mutator:action,node:anchors[index],point,down,snap,independent});
+  }
+  return {geometry:{...path,anchors},selected:index};
+}
+
+export function anchorPlan(documentId,layers,layerId,edit){
+  const layer=layers.find(item=>item.id===layerId);
+  if(!layer?.shape||!layerIsVisible(layers,layer)||layerLockOwner(layers,layer))
+    throw Error('请选择可见且未锁定的形状层');
+  if(layer.maskEnabled||layer.maskGradient||layer.maskStrokes)
+    throw Error('请先处理图层蒙版，避免移动节点时修改蒙版位置');
+  const paths=vectorPaths(layer),contour=edit.contour??0;
+  if(!Number.isInteger(contour)||!paths[contour])throw Error('轮廓不存在');
+  const {geometry,selected}=editVectorNode(paths[contour],edit);
+  paths[contour]=geometry;
+  const patch=pathPatch(paths[0],layer.shape,layer,undefined,paths.slice(1));
+  return {operations:[{op:'image',action:'updateLayer',documentId,layerId,patch}],selected};
 }
