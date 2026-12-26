@@ -21,6 +21,7 @@ export function compositionViewport(documentState){
     await view.loadProject(doc);
     signal.throwIfAborted();
     if(host.dataset.state!=='ready')throw Error(problem||'无法载入三维场景');
+    if(clip?.simulation)await view.prepareSimulation(clip);
     fit=view.readCamera();
   }
   async function loadMaterials(size){
@@ -52,7 +53,7 @@ export function compositionViewport(documentState){
       pose=pose.filter(t=>t.kind!=='camera');
       pose.push({kind:'camera',target:'view',values:packCamera(camera)});
     }
-    const signature=JSON.stringify(doc.paint.renderLighting?.world?.ocean?[at,pose]:pose);
+    const signature=JSON.stringify(clip?.simulation||doc.paint.renderLighting?.world?.ocean?[at,pose]:pose);
     if(lastPose===signature)return canvas;
     const operations=pose.filter(t=>t.kind==='opacity').map(t=>({id:t.target,opacity:t.values[0]}));
     // Animated opacity can require a new bake on every scrub, even after export.
