@@ -8,6 +8,7 @@ use std::io::{BufWriter, Read, Write};
 use std::path::Path;
 mod export;
 mod ora;
+mod psd;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const MAX_LAYERS: usize = crate::capacity::IMAGE_LAYERS;
@@ -90,9 +91,10 @@ pub fn import(dir: &Path, format: &str, working: &str) -> Result<()> {
     if source.metadata()?.len() > 512 << 20 {
         return Err("分层文件超过 512 MiB".into());
     }
-    let warnings: Vec<String> = Vec::new();
+    let mut warnings = Vec::new();
     let stack = match format {
         "ora" => ora::read(&source, dir)?,
+        "psd" => psd::read(&source, dir, &mut warnings)?,
         _ => return Err("不支持的分层格式".into()),
     };
     fs::create_dir(dir.join("prepared"))?;
@@ -117,6 +119,7 @@ pub fn export(dir: &Path, format: &str, reader: impl Read) -> Result<()> {
     let output = dir.join("output");
     match format {
         "ora" => ora::write(&export::prepare(dir, reader, format)?, dir, &output),
+        "psd" => psd::write(&export::prepare(dir, reader, format)?, dir, &output),
         _ => Err("不支持的分层格式".into()),
     }
 }

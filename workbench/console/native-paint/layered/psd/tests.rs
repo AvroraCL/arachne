@@ -1,0 +1,185 @@
+use super::*;
+use std::path::PathBuf;
+
+struct Scratch(PathBuf);
+impl Scratch {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("arachne-psd-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn rgba(w: u32, h: u32, color: [u8; 4]) -> PixelData {
+    PixelData {
+        width: w,
+        height: h,
+        data: color.repeat((w * h) as usize),
+    }
+}
+
+#[test]
+fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
+    let tmp = Scratch::new();
+    let dir = &tmp.0;
+    let mut pixels = rgba(7, 4, [0; 4]);
+    let index = 4 * (2 * 7 + 3);
+    pixels.data[index..index + 4].copy_from_slice(&[31, 201, 180, 78]);
+    let info = document_png::document_png_info(7, 4, png::ColorType::Rgba, 1, &[]);
+    let png = document_png::encode(info, false, |y| &pixels.data[y * 28..(y + 1) * 28])?;
+    fs::write(dir.join("merged.png"), png)?;
+    let leaf = |name: &str, clipped: bool| Layer {
+        name: name.into(),
+        x: -2,
+        y: 5,
+        visible: !clipped,
+        opacity: 0.6,
+        clipped,
+        blend: "screen".into(),
+        file: Some("merged.png".into()),
+        children: None,
+    };
+    let stack = Stack {
+        width: 7,
+        height: 4,
+        layers: vec![Layer {
+            name: "标识 A".into(),
+            visible: true,
+            opacity: 1.0,
+            blend: "passThrough".into(),
+            clipped: false,
+            x: 0,
+            y: 0,
+            file: None,
+            children: Some(vec![leaf("底色", false), leaf("剪贴", true)]),
+        }],
+    };
+    let out = dir.join("copy.psd");
+    write(&stack, dir, &out)?;
+    let bytes = fs::read(&out)?;
+    assert_eq!(
+        resources::profile(&bytes)?,
+        Some(icc::profile_bytes("srgb")?)
+    );
+    let mut warnings = vec![];
+    let result = read(&out, dir, &mut warnings)?;
+    assert!(warnings.is_empty());
+    let group = &result.layers[0];
+    assert_eq!(
+        (group.name.as_str(), group.blend.as_str()),
+        ("标识 A", "passThrough")
+    );
+    let layers = group.children.as_ref().unwrap();
+    assert_eq!(
+        (layers[0].name.as_str(), layers[1].name.as_str()),
+        ("底色", "剪贴")
+    );
+    assert!(!layers[1].visible && layers[1].clipped && layers[0].visible && !layers[0].clipped);
+    assert_eq!(layers[1].blend, "screen");
+    assert_eq!(layers[1].opacity, 0.6);
+    assert_eq!((layers[0].x, layers[0].y), (1, 7));
+    let sample = bitmap(&dir.join(layers[0].file.as_ref().unwrap()), false)?.2;
+    assert_eq!((sample.width, sample.height), (1, 1));
+    assert_eq!(sample.data, [31, 201, 180, 78]);
+    Ok(())
+}
+
+#[test]
+fn accepts_background_only_and_rejects_other_color_modes_and_truncation() -> Result<()> {
+    let temp = Scratch::new();
+    let path = temp.0.join("incoming");
+    let psd = Psd {
+        width: 3.,
+        height: 2.,
+        image_data: Some(rgba(3, 2, [25, 60, 70, 255])),
+        ..Default::default()
+    };
+    let bytes = ag_psd::write_psd(&psd, &WriteOptions::default());
+    fs::write(&path, &bytes)?;
+    let mut warnings = Vec::new();
+    let image = read(&path, &temp.0, &mut warnings)?;
+    assert_eq!(image.layers.len(), 1);
+    assert_eq!(image.layers[0].name, "背景");
+    assert_eq!(warnings.len(), 1);
+    let mut cmyk = bytes.clone();
+    cmyk[25] = 4;
+    fs::write(&path, cmyk)?;
+    assert!(read(&path, &temp.0, &mut vec![])
+        .unwrap_err()
+        .to_string()
+        .contains("RGB"));
+    fs::write(&path, &bytes[..bytes.len().min(31)])?;
+    assert!(read(&path, &temp.0, &mut vec![]).is_err());
+    Ok(())
+}
+
+#[test]
+fn validates_unknown_resource_padding_without_touching_image_bytes() -> Result<()> {
+    // A common vendor resource not understood by the PSD layer parser.
+    let mut bytes = vec![0; 30];
+    bytes.extend_from_slice(&16u32.to_be_bytes());
+    bytes.extend_from_slice(b"8BIM\x11\x11\x01N\0\0\0\x03abc\0");
+    bytes.extend_from_slice(b"layers");
+    let mut broken = bytes.clone();
+    broken[45] = 127; // data length no longer fits inside the resource section
+    assert!(resources::prepare(&mut broken).is_err());
+    let (clean, icc) = resources::prepare(&mut bytes)?;
+    assert!(icc.is_none());
+    assert_eq!(&clean[30..], b"\0\0\0\0layers");
+    Ok(())
+}
+
+#[test]
+fn raster_mask_uses_its_own_origin_default_and_density() -> Result<()> {
+    let temp = Scratch::new();
+    let mask = ag_psd::psd::LayerMaskData {
+        top: Some(2.),
+        left: Some(1.),
+        default_color: Some(255.),
+        user_mask_density: Some(1.),
+        image_data: Some(rgba(1, 1, [0, 0, 0, 255])),
+        ..Default::default()
+    };
+    let bottom = Source {
+        left: Some(-1.),
+        top: Some(2.),
+        image_data: Some(rgba(4, 1, [12, 24, 36, 140])),
+        additional_info: LayerAdditionalInfo {
+            mask: Some(mask),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let psd = Psd {
+        width: 5.,
+        height: 5.,
+        children: Some(vec![bottom]),
+        image_data: Some(rgba(5, 5, [0; 4])),
+        ..Default::default()
+    };
+    let path = temp.0.join("incoming");
+    fs::write(
+        &path,
+        ag_psd::write_psd(
+            &psd,
+            &WriteOptions {
+                no_background: Some(true),
+                ..Default::default()
+            },
+        ),
+    )?;
+    let mut warnings = vec![];
+    let stack = read(&path, &temp.0, &mut warnings)?;
+    let png = bitmap(&temp.0.join(stack.layers[0].file.as_ref().unwrap()), false)?.2;
+    assert_eq!(
+        png.data.chunks_exact(4).map(|p| p[3]).collect::<Vec<_>>(),
+        [140, 140, 0, 140]
+    );
+    assert_eq!(warnings.len(), 1);
+    Ok(())
+}

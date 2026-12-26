@@ -70,10 +70,7 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str) -> Result<Sta
         let group = layer["kind"] == "group";
         if layer["kind"] == "adjustment"
             || !layer["blendIf"].is_null()
-            || (group
-                && ["mask", "styles", "maskAsset"]
-                    .iter()
-                    .any(|k| !layer[k].is_null()))
+            || (group && (layer["maskEnabled"] == true || !layer["styles"].is_null()))
         {
             return Err(format!(
                 "请先合并“{}”的调整、混合条件或组蒙版，或改用 PNG 导出",
