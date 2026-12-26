@@ -83,7 +83,7 @@ Only a successful, full-frame single still updates linked backgrounds. Retried j
 
 ## Edit and export SVG
 
-Convert text to outlines first. Open the SVG as a new board or drag it onto an existing one. Select a shape layer and use 编辑形状节点 (Edit shape nodes) in the Pen tool. Hold Alt to move one handle independently.
+Convert text to outlines first. Open the SVG as a new board or drag it onto an existing one. Select a regular shape layer and press P to show its anchors. Hold Alt to move one handle independently. If you are editing a work path, click 编辑形状节点 (Edit shape nodes) to return to the shape.
 
 Select two closed shapes in the same group and right-click 路径布尔 (Path boolean). For example, place a circle above a shield and choose 下层减上层 (Subtract upper from lower) to cut a hole. The originals are hidden. Use the arrow beside Export PNG to choose 矢量画板 SVG (Vector board) or 选中路径 SVG (Selected paths). Use PNG for a composite with raster artwork, masks and layer effects.
 

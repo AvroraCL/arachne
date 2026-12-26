@@ -1,5 +1,10 @@
 import {layerLockOwner} from './paint-layer-tree.mjs';
 
+export function followsSingleFrame(doc,job){
+  return job.type==='paint-render'&&!job.renderBookmark&&!job.retryOf&&
+    !job.paintSettings?.viewLayer&&!doc.paint.renderRegion?.enabled;
+}
+
 // A text layer also has a raster asset. Replacing it would lose editable text.
 export function canReplaceFrame(layer){
   return layer?.kind==='image'&&!!layer.asset&&!layer.text&&!layer.embedded&&!layer.writeChannel;

@@ -1,8 +1,11 @@
 // node tests/workspace-appearance-integration.mjs --render-drawing-m01
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import path from 'node:path';
 
-export async function checkRenderDrawing({browser,origin,api,id,evidence,until}){
+export async function checkRenderDrawing({browser,origin,api,id,evidence,until,data}){
+  const cli=(...args)=>JSON.parse(execFileSync(path.resolve(import.meta.dirname,'..',process.platform==='win32'?'arachne.exe':'arachne'),
+    ['image',...args,'--project',id,'--data-dir',data,'--json'],{encoding:'utf8'}));
   const route='/api/projects/'+id,doc=await api(route);
   const camera={projection:'perspective',eye:[1.5,1.3,1.7],target:[0,.37,.06],up:[0,1,0],fov:38,orthoHeight:1.55};
   async function render(revision,view,pngSpace='srgb'){
@@ -96,7 +99,13 @@ export async function checkRenderDrawing({browser,origin,api,id,evidence,until})
     const unpainted=await revert(previous.revision);
     const undo=await revert(unpainted.revision);
     assert.ok(!undo.paint.imageDocuments?.[documentId]);
-    const linked=await api(route+'/paint/render-to-image',{revision:undo.revision,link:true,jobId:job.id});
+    await page.reload();
+    await page.locator('[data-area-mode=modeling]').click();
+    await page.getByRole('button',{name:'置入画布或替换图像层'}).click();
+    const responseLink=page.waitForResponse(res=>res.url().endsWith('/paint/render-to-image'));
+    await page.getByRole('menuitem',{name:'新建关联画板'}).click();
+    const linked=await (await responseLink).json();
+    assert.equal(linked.document.revision,undo.revision+1);
     const board=linked.documentId,under=linked.baseLayerId;
     const drawing=await api(route+'/paint/commands',{revision:linked.document.revision,operations:[
       {op:'image',documentId:board,layerId:under,action:'updateLayer',patch:{rotation:13,opacity:.8}},
@@ -115,9 +124,13 @@ export async function checkRenderDrawing({browser,origin,api,id,evidence,until})
     assert.deepEqual(fresh.paint.imageDocuments[board],expectedBoard);
     const original=await revert(fresh.revision);
     assert.deepEqual(original.paint.imageDocuments[board],drawing.paint.imageDocuments[board]);
-    const free=await api(route+'/paint/commands',{revision:original.revision,operations:[
-      {op:'image',documentId:board,layerId:under,action:'unlinkRender'}]});
+    cli('unlink-render','--document',board,'--layer',under,'--if-revision',String(original.revision));
+    const free=await api(route);
     assert.ok(!free.paint.imageDocuments[board].layers.find(l=>l.id===under).renderLink);
+    const relink=cli('render','--job',follow.id,'--link','--document',board,'--layer',under,'--if-revision',String(free.revision));
+    assert.equal(relink.layer,under);
+    const verified=cli('layers').documents.find(item=>item.id===board).layers.find(item=>item.id===under);
+    assert.equal(verified.renderLink.jobId,follow.id);
     console.log('PASS linked 16-bit underlay, fresh camera, preserve strokes and transforms, undo and unlink');
     assert.deepEqual(errors,[]);
     console.log('PASS M-01 render, place, replace camera view, preserve strokes and transforms, undo');

@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {canReplaceFrame,frameActions} from '../public/render-drawing-targets.mjs';
+import {canReplaceFrame,frameActions,followsSingleFrame} from '../public/render-drawing-targets.mjs';
+
+test('only full single frames may refresh linked boards',()=>{
+  const doc={paint:{renderRegion:{enabled:false}}},job={type:'paint-render'};
+  assert.ok(followsSingleFrame(doc,job));
+  for(const patch of [{type:'paint-export'},{renderBookmark:{id:'slot'}},{retryOf:'old'},{paintSettings:{viewLayer:'甲板'}}])
+    assert.ok(!followsSingleFrame(doc,{...job,...patch}));
+  doc.paint.renderRegion.enabled=true;
+  assert.ok(!followsSingleFrame(doc,job));
+});
 
 const base={id:'base',kind:'image',name:'底图',asset:'png'};
 const image={name:'渲染图',width:512,height:512,layers:[base]};

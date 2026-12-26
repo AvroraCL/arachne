@@ -4,7 +4,7 @@ import {replacementPlan} from './public/material-dependencies.mjs';
 import {checkMaster} from './public/chromove-master.mjs';
 import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
 import {documentFrame} from './public/image-document-size.mjs';
-import {canReplaceFrame} from './public/render-drawing-targets.mjs';
+import {canReplaceFrame,followsSingleFrame} from './public/render-drawing-targets.mjs';
 import {libraryFill} from './public/smart-material-placement.mjs';
 import {textDefaults,textFonts,checkedText,textLayerName,paragraphOrigin} from './public/image-text-style.mjs';
 import {materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,imageLayerAssets,imageCoverageSources} from './public/image-documents.mjs';
@@ -1564,7 +1564,7 @@ function markLinked(doc,documentId,layerId,job){
 // A single completed frame is one undo step, even if copied across boards.
 // Decode once per working space. Keep all staged files until the revision check.
 export async function refreshLinkedDrawings(doc,job,folder,signal){
-  if(job.type!=='paint-render'||job.renderBookmark||job.retryOf||job.paintSettings?.viewLayer||job.paintSettings?.region)return;
+  if(!followsSingleFrame(doc,job))return;
   const groups=new Map();
   let skipped=0;
   for(const [documentId,image] of Object.entries(doc.paint.imageDocuments??{})){
