@@ -335,6 +335,7 @@ export function createSession(project,getView,error,previewPending){
     const view=getView();
     if(!view)throw Error('请等待三维视口载入');
     const before=frame,snapshot=clip;
+    const {start,end,step,count}=framePlan(snapshot,options);
     exportSide=sequenceResolution(doc(),width,height,true);
     exporting=true;cancelled=false;
     const liveCamera=clip.tracks.some(t=>t.kind==='camera'&&!t.muted&&(!clip.tracks.some(o=>o.solo)||t.solo));
@@ -348,7 +349,7 @@ export function createSession(project,getView,error,previewPending){
       while(previewPending?.()||view.slotPreviewPending?.()){
         if(stopped()||view!==getView())throw Error('已停止导出');
         if(performance.now()-started>120000)throw Error('材质仍在加载，请等待视口更新完成后重试');
-        progress(0,framePlan(snapshot,options).count,'正在载入材质');
+        progress(0,count,'正在载入材质');
         await new Promise(resolve=>setTimeout(resolve,40));
       }
       if(stopped()||view!==getView())throw Error('已停止导出');
@@ -356,23 +357,24 @@ export function createSession(project,getView,error,previewPending){
       if(stopped()||view!==getView())throw Error('已停止导出');
       const capture=view.beginAnimationExport(width,height,options,stopped);
       const {blur=1,shutter=.5,temporal=0}=options;
+      const animatedTime=snapshot.simulation||doc().paint.renderLighting?.world?.ocean;
       let last='',previous,previousCamera,exposure;
       try{
         if(!options.matte&&(blur>1||(temporal&&!useTraceHistory(options))))exposure=createExposure(width,height,blur>1,!!temporal);
         await exportFrames({type,width,height,audio,clip:snapshot,progress,cancelled:stopped,stamp,options,directory,
           draw:async(n,canvas)=>{
-            frame=n;sample(options.step,options.end);
+            frame=n;sample(step,end);
             const cuts=resolved.markers.filter(m=>m.camera);
             const camera=pose.find(t=>t.kind==='camera')?.values;
-            const reset=resetExposure(cuts,previous,n,options.step,previousCamera,camera);
+            const reset=resetExposure(cuts,previous,n,step,previousCamera,camera);
             previousCamera=camera;
             previous=n;
-            let poses=[pose];
+            let poses=[pose],times;
             if(blur>1){
               // Batch all shutter samples in one Rust call. At the clip edges and
               // on camera cuts, hold the center pose for the unavailable half.
-              const delta=shutter/blur,holdLeft=n===clip.start||cuts.some(m=>m.frame===n);
-              const holdRight=n===clip.end,left=holdLeft?blur/2:0,right=holdRight?blur/2:0;
+              const delta=shutter/blur,holdLeft=n===start||cuts.some(m=>m.frame===n);
+              const holdRight=n===end,left=holdLeft?blur/2:0,right=holdRight?blur/2:0;
               const first=n+(left+.5-blur/2)*delta,count=blur-left-right;
               const samples=count?animationFrames(windowAt(first,count,delta),first,count,delta):[];
               if(preCut&&pose.some(p=>p.kind==='camera')){
@@ -380,19 +382,22 @@ export function createSession(project,getView,error,previewPending){
                   sub.push({kind:'camera',target:'view',values:preCut});
               }
               poses=[...Array(left).fill(pose),...samples,...Array(right).fill(pose)];
+              // Physics and ocean time follow the same shutter as the pose.
+              // A resume gap resets history, but it is not a camera cut.
+              if(animatedTime)times=[...Array(left).fill(n),...samples.map((_,i)=>first+i*delta),...Array(right).fill(n)];
             }
-            const keys=poses.map(p=>JSON.stringify(p));
-            if(!clip.simulation&&keys.every(k=>k===keys[0])){poses.length=1;keys.length=1;}
-            const signature=clip.simulation||doc().paint.renderLighting?.world?.ocean?String(n):keys.join('\n');
+            let signature=String(n);
+            if(!animatedTime){
+              const keys=poses.map(p=>JSON.stringify(p));
+              if(keys.every(k=>k===keys[0])){poses.length=1;keys.length=1;}
+              signature=keys.join('\n');
+            }
             if(signature===last&&!temporal&&!options.matte)return true;
             const ctx=exposure&&canvas.getContext('2d',{willReadFrequently:true});
             let image;
             for(const [i,p] of poses.entries()){
               pose=p;
-              if(clip.simulation&&blur>1){
-                const sub=n+((i+.5)/blur-.5)*shutter;
-                frame=reset&&sub<n||n===clip.end&&sub>n?n:Math.max(clip.start,sub);
-              }
+              if(times)frame=times[i];
               await display();
               frame=n;
               if(stopped()||view!==getView())throw Error('已停止导出');

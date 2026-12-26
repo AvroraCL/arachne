@@ -8,7 +8,9 @@ try{
   const page=await browser.newPage();
   await page.route('**/*',route=>{
     const name=new URL(route.request().url()).pathname.slice(1);
-    if(!name)return route.fulfill({contentType:'text/html',body:'<script type="importmap">{"imports":{"three":"/three.module.js"}}</script><video></video>'});
+    if(!name)return route.fulfill({contentType:'text/html',body:'<script type="importmap">{"imports":{"three":"/three.module.js","three/addons/":"/three-addons/"}}</script><video></video>'});
+    if(/^three-addons\/[\w./-]+\.js$/.test(name))return route.fulfill({contentType:'application/javascript',
+      path:fileURLToPath(new URL('../node_modules/three/examples/jsm/'+name.slice('three-addons/'.length),import.meta.url))});
     if(name==='three.module.js'||name==='three.core.js')return route.fulfill({contentType:'application/javascript',
       path:fileURLToPath(new URL('../node_modules/three/build/'+name,import.meta.url))});
     if(!/^[\w.-]+\.(mjs|wasm)$/.test(name))return route.abort();
@@ -146,6 +148,55 @@ try{
       return {results:cases,header:Array.from(mp4),formats,probes,unsupported,resumed,audioCuts};
     }finally{audio.dispose();}
   });
+  const shutter=await page.evaluate(async()=>{
+    const {createSession}=await import('/animation-session.mjs');
+    const {unzipSync}=await import('three/addons/libs/fflate.module.js');
+    let zip;
+    HTMLAnchorElement.prototype.click=function(){zip=this.href;};
+    const frames=async()=>Object.values(unzipSync(new Uint8Array(await (await fetch(zip)).arrayBuffer()))).map(b=>Array.from(b));
+    async function run(mode){
+      const animation={start:1,end:5,fps:24,tracks:[]};
+      const paint={animation};
+      if(mode==='ocean')paint.renderLighting={world:{ocean:{}}};
+      else if(mode!=='static')animation.simulation={kind:0,n:24,frames:48,fps:24,seed:1,gravity:9.81,wind:.1};
+      if(mode==='cut')animation.markers=[{name:'Cut',frame:3,camera:[2,1,2,0,0,0,0,1,0,30,2,0]}];
+      const project={document:{id:'shutter',revision:1,paint},subscribe:()=>()=>{}};
+      let times=[],time;
+      const view={readCamera:()=>({eye:[1,1,1],target:[0,0,0],up:[0,1,0],fov:40,orthoHeight:2}),prepareSimulation(){},setAnimationPaint(){},
+        animationFrame(_pose,_playing,_clip,frame){time=frame;},
+        beginAnimationExport(){return {draw(canvas){
+          times.push(time);
+          const ctx=canvas.getContext('2d');
+          ctx.fillStyle='rgb('+Math.round((mode==='static'?1:time)*40)+' 0 0)';ctx.fillRect(0,0,64,64);
+        },close(){}};}
+      };
+      const s=createSession(project,()=>view,e=>{throw e;});
+      const detach=s.attach(()=>{});
+      await Promise.resolve();
+      const render=(cancel,start=1,end=5)=>s.output('png',64,64,n=>{if(cancel&&n===3)s.cancel();},
+        {start,end,step:1,blur:2,shutter:1,samples:2,resume:true});
+      try{
+        await render(false);
+        const full=times,reference=await frames();times=[];
+        try{await render(true);throw Error('cancel ignored');}catch(e){if(!e.message.includes('已停止导出'))throw e;}
+        const partial=times;times=[];
+        await render(false);
+        const resumed=times,saved=await frames();times=[];
+        await render(false,2,4);
+        return {mode,full,partial,resumed,trim:times,matched:JSON.stringify(reference)===JSON.stringify(saved)};
+      }finally{detach();}
+    }
+    return [await run('physics'),await run('ocean'),await run('cut'),await run('static')];
+  });
+  for(const {mode,full,partial,resumed,trim,matched} of shutter){
+    assert.ok(matched,mode+' PNG data changed after resume');
+    if(mode==='static'){assert.deepEqual(full,[1]);continue;}
+    const left=mode==='cut'?3:2.75;
+    assert.deepEqual(full,[1,1.25,1.75,2.25,left,3.25,3.75,4.25,4.75,5]);
+    assert.deepEqual(partial.concat(resumed),full);
+    assert.deepEqual(trim,[2,2.25,left,3.25,3.75,4]);
+  }
+  console.log('PASS physics and ocean shutter samples respect export boundaries, cuts and interrupted PNG resumes');
   const header=Buffer.from(cases.header);
   assert.equal(header.readUInt32BE(header.indexOf('mvhd')+20),5);
   assert.deepEqual(Array.from({length:6},(_,i)=>header.readUInt32BE(header.indexOf('stts')+4+i*4)),[0,2,1,3,1,2]);
