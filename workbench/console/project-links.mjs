@@ -9,7 +9,7 @@ import {publishProjectPreparedAssets} from './project-transaction.mjs';
 import {validateProjectPaint} from './paint.mjs';
 import {registerMeshEdit} from './model-registration.mjs';
 import {collectionObjectIds} from './public/scene-collections.mjs';
-import {unpack,worldMatrix,nodeParents} from './mesh-glb.mjs';
+import {unpack,worldMatrix} from './mesh-glb.mjs';
 
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const binding=d=>d.source.files[d.source.reviewSource];
@@ -34,8 +34,19 @@ async function geometry(source){
   const bytes=await fs.readFile(source.source.reviewSource);
   if(hash(bytes)!==binding(source))throw Error('模型文件与登记版本不符');
   const {doc}=unpack(bytes);
-  const objects=doc.nodes.flatMap((n,id)=>n.mesh==null?[]:[{id,label:n.name||'Node '+id}]);
-  return {doc,objects};
+  // Match the registered scene, including its hierarchy, without bringing in
+  // unused meshes or objects belonging to alternative scenes.
+  const roots=doc.scenes?.[doc.scene??0]?.nodes;
+  if(!Array.isArray(roots))throw Error('引用工程缺少有效场景');
+  const parents=new Map(),pending=roots.map(id=>[id,null]);
+  while(pending.length){
+    const [id,parent]=pending.pop(),node=doc.nodes[id];
+    if(!node||parents.has(id))throw Error('引用工程的物体层级无效');
+    parents.set(id,parent);
+    for(const child of node.children??[])pending.push([child,id]);
+  }
+  const objects=doc.nodes.flatMap((n,id)=>n.mesh==null||!parents.has(id)?[]:[{id,label:n.name||'Node '+id}]);
+  return {doc,objects,parents};
 }
 async function linkStack(doc,source,record,stage){
   const {key,target}=record,from=stack(source,key),to=stack(doc,target);
@@ -86,9 +97,8 @@ function meshSlots(model,selected){
 }
 async function linkMesh(doc,source,record,stage,refresh){
   if(doc.source.format!=='glb'||doc.modeling)throw Error('请使用已应用建模修改的 GLB 工程');
-  const {doc:model,objects}=await geometry(source);
+  const {doc:model,objects,parents}=await geometry(source);
   const selected=record.kind==='model'?objects.map(o=>o.id):collectionObjectIds(source.paint.sceneCollections,record.key,objects);
-  const parents=nodeParents(model);
   const parts=selected.map(index=>({index,matrix:worldMatrix(model,index,parents).toArray(),name:model.nodes[index].name||'Node '+index}));
   if(!parts.length)throw Error('源集合没有可引用的网格');
   const names=parts.map(p=>p.name).sort();
