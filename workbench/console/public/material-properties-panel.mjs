@@ -186,6 +186,11 @@ export function createMaterialProperties(ctx,stack,{
       form.append(button);
     }
     layerRelationships(form,l,commandTarget);
+    function preflight(label){
+      const control=localButton(label,()=>startMaterialTool('preflight',l));
+      control.dataset.lockAction='view';
+      return control;
+    }
     if(!maskTarget&&session.doc.source.format==='glb'){
       const mask=l.geometryMask;
       const section=propertySection(form,'geometry-mask','几何蒙版',{open:!!mask,
@@ -194,6 +199,7 @@ export function createMaterialProperties(ctx,stack,{
       const protect=localButton('连通块保护…',()=>startMaterialTool('components',l));
       protect.title='选取物体内部独立部件，叠加可撤销的 UV 蒙版。对文件夹使用可保护其中所有图层。';
       section.append(protect);
+      if(l.kind==='fill')section.append(preflight('覆盖预检…'));
       if(mask){
         section.append(field('启用几何蒙版','checkbox',mask.enabled,enabled=>editTarget({geometryMask:{...mask,enabled}})),
           field('覆盖范围','select',mask.exclude?'exclude':'include',mode=>editTarget({geometryMask:{...mask,exclude:mode==='exclude'}}),
@@ -432,9 +438,28 @@ export function createMaterialProperties(ctx,stack,{
       else projection.append(field(l.space==='uv'?'画布图片':'贴花 PNG','select',l.image,image=>editTarget({image}),{choices}));
       if(l.projector){
         if(!projectionIsCurrent(session.doc,l))projection.append(element('small','贴花已随模型保留；重新放置可调整位置。'));
-        for(const [key,label,min,max] of [['size','投影尺寸',.02,40],['depth','前后深度',.005,15],['rotation','旋转角度',-36000,36000]])
+        for(const [key,label,min,max] of [['size','投影尺寸',.02,40],['rotation','旋转角度',-36000,36000]])
           projection.append(liveField(label,'number',l.projector[key],value=>({projector:{...l.projector,[key]:value}}),
             {min,max,dragSpeed:key==='rotation'?.5:undefined}));
+        const p=l.projector,split=p.frontDepth!=null;
+        const depthField=(key,label)=>liveField(label,'number',p[key],value=>({projector:{...p,[key]:value}}),
+          {min:.005,max:15,dragSpeed:.001});
+        projection.append(field('分开前后深度','checkbox',split,enabled=>{
+          const projector={...p};
+          if(enabled)projector.frontDepth=p.depth;
+          else delete projector.frontDepth;
+          return editTarget({projector});
+        }));
+        if(split)projection.append(depthField('frontDepth','向外深度'));
+        projection.append(depthField('depth',split?'向内深度':'前后深度'),
+          liveField('最大夹角 (°)','number',p.maxAngle??81.373,value=>({projector:{...p,maxAngle:value}}),
+            {min:1,max:90,dragSpeed:.5,resetValue:60}),
+          field('遮挡范围','select',p.occlusion??'scene',occlusion=>editTarget({projector:{...p,occlusion}}),
+            {choices:[['scene','整个模型'],['volume','仅投影范围内']]}));
+        const hint=element('small','减小夹角可避开陡斜面。'+(p.occlusion==='volume'?'向外深度之外的零件不会遮挡贴花。':'前方零件即使在投影范围外也会遮挡贴花。'));
+        projection.append(hint);
+        if(session.doc.source.format==='glb'&&projectionIsCurrent(session.doc,l))
+          projection.append(preflight('投影预检…'));
         for(const [index,axis] of ['X','Y','Z'].entries())
           projection.append(liveField('位置 '+axis,'number',Number(l.projector.center[index].toFixed(5)),value=>{
             const center=l.projector.center.slice();center[index]=value;

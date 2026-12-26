@@ -5,6 +5,7 @@ import {recordedGesture} from './ui-gesture.mjs';
 import {canvasCoordinates} from './image-canvas-coordinates.mjs';
 import {paintChannels,effectiveValues} from './paint-channels.mjs';
 import {Vector3} from 'three';
+import {orientProjector} from './chromove-decal-chart.mjs';
 import {setSelectValue} from './paint-select.mjs';
 import {brushTipDefaults} from './material-graph.mjs';
 import {brushInputBuffer,prepareMoveKernel,recordBrushInput,recordMaterialBrushStamp,sampleMaterialBrushSegment,thinBrushHistory} from './image-move-kernel.mjs';
@@ -302,7 +303,8 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     const view=viewport.viewFrame();
     const normal=vec(view.normal).normalize(),up=vec(view.up).normalize();
     const size=hit.extent?clamp(hit.extent*.31,.02,4):clamp(view.radius*.16,.1,4);
-    return {center:hit.point,normal:normal.toArray(),up:up.toArray(),size,depth:size*.32,rotation:0};
+    return orientProjector(hit,{center:hit.point,normal:normal.toArray(),up:up.toArray(),size,
+      depth:Math.max(.005,size*.16),maxAngle:60,rotation:0});
   }
   function stamp(g,x,y,pressure,coordinates){
     const {stamps,radius}=g.stroke;

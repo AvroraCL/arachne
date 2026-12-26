@@ -60,7 +60,7 @@ export function decalFrame(members,assets){
       min.min(local);max.max(local);
     }
     low=Math.max(low,.02/p.size);high=Math.min(high,40/p.size);
-    depth=Math.max(depth,p.depth);
+    depth=Math.max(depth,p.depth,p.frontDepth??0);
   }
   const mid=min.clone().lerp(max,.5),extent=max.clone().sub(min);
   const center=right.clone().multiplyScalar(mid.x).addScaledVector(up,mid.y).addScaledVector(normal,mid.z);
@@ -83,6 +83,7 @@ export function groupUpdates(group,value){
     if(scale!==1){
       out.size=clamp(p.size*scale,.02,40);
       out.depth=clamp(p.depth*scale,.005,15);
+      if(p.frontDepth!=null)out.frontDepth=clamp(p.frontDepth*scale,.005,15);
     }
     if(turn){
       out.normal=new Vector3(...p.normal).applyAxisAngle(normal,turn).toArray();

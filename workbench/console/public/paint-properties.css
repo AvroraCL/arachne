@@ -217,6 +217,16 @@
 .material-tool input[type=number]{width:58px}
 .material-tool input[type=range]{width:85px}
 .material-tool input[type=color]{width:42px;padding:1px 3px}
+.material-preflight .material-tool-bar{max-height:46%;overflow:auto}
+.material-preflight .material-tool-bar>div{justify-content:center}
+.material-preflight output{white-space:normal;overflow-wrap:anywhere}
+.preflight-legend{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:5px 13px;width:max-content;max-width:96%;background:#1c1c1ced;border-radius:5px;padding:7px 12px;font-size:11px}
+.preflight-legend span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;background:#25df98;margin-right:5px}
+.preflight-legend span:nth-child(2)::before{background:#ffde25}
+.preflight-legend span:nth-child(3)::before{background:#ff7920}
+.preflight-legend span:nth-child(4)::before{background:#f13549}
+.preflight-legend span:nth-child(5)::before{background:#c058fc}
+.preflight-legend small{flex-basis:100%;text-align:center;color:#ccc;font-size:11px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .material-tool-objects{top:58px;left:52px;max-height:calc(100% - 75px);width:min(220px,40%);display:flex;flex-direction:column;gap:6px}
 .material-tool-objects>div{overflow:auto;overscroll-behavior:contain}
 .material-tool-objects label{padding:4px;border-radius:4px;cursor:pointer}

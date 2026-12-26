@@ -208,7 +208,8 @@ class Surface:
         if not self.live:
             return self._project(projector,image_shape)
         key = (tuple(projector['center']),tuple(projector['normal']),tuple(projector['up']),
-               projector['size'],projector['depth'],projector['rotation'],tuple(image_shape[:2]))
+               projector['size'],projector['depth'],projector['rotation'],tuple(image_shape[:2]),
+               projector.get('frontDepth'),projector.get('maxAngle'),projector.get('occlusion'))
         if key not in self.projections:
             self.projections[key] = self._project(projector,image_shape)
             if len(self.projections)>12:

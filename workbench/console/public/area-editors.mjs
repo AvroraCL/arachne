@@ -1363,7 +1363,15 @@ export function registerAreaEditors(registry,bridge){
         if(op.op==='stroke'){bridge.materialStrokes.submit(ctx.areaId,op,origin);return;}
         void project.commands([op],origin).catch(error=>{project.draft(null);ctx.error(error);});
       },
-      sample:pickMaterial,place:(projector,hit)=>{const origin=placement;if(!origin||origin.layerId!==project.layerId)return;void bridge.validateSurface(hit,origin).then(()=>project.commands([{op:'update',id:origin.layerId,patch:{projector}}],origin)).then(()=>{placement=null;setMode('view');}).catch(ctx.error);},isHandHeld:()=>false,uvClip:()=>null
+      sample:pickMaterial,place:({center,normal,up},hit)=>{
+        const origin=placement;
+        if(!origin||origin.layerId!==project.layerId)return;
+        const previous=project.document.paint.layers.find(l=>l.id===origin.layerId)?.projector;
+        if(!previous)return;
+        const projector={...previous,center,normal,up};
+        void bridge.validateSurface(hit,origin).then(()=>project.commands([{op:'update',id:origin.layerId,patch:{projector}}],origin))
+          .then(()=>{placement=null;setMode('view');}).catch(ctx.error);
+      },isHandHeld:()=>false,uvClip:()=>null
     });
     bindGesture(view,'viewport.brush',async(value,play,signal,issue)=>{
       const doc=project.document;

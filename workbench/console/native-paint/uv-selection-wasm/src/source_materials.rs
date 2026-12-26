@@ -39,7 +39,7 @@ pub(super) fn check_projector(projector: Option<&Value>) -> Result<()> {
     const INVALID: &str = "三维投影变换无效";
     let fields = fields(
         projector,
-        &["center", "normal", "up", "size", "depth", "rotation"],
+        &["center", "normal", "up", "size", "depth", "rotation", "frontDepth", "maxAngle", "occlusion"],
     )?;
     let value = |name| fields.get(name).unwrap_or(&Value::Null);
     let normal = vector(value("normal"), 2.0).ok_or(INVALID)?;
@@ -52,6 +52,9 @@ pub(super) fn check_projector(projector: Option<&Value>) -> Result<()> {
         || (dot / (normal_length * up_length)).abs() > 0.999
         || !ranged(value("size"), 0.02, 40.0)
         || !ranged(value("depth"), 0.005, 15.0)
+        || fields.get("frontDepth").is_some_and(|v| !ranged(v, 0.005, 15.0))
+        || fields.get("maxAngle").is_some_and(|v| !ranged(v, 1.0, 90.0))
+        || fields.get("occlusion").is_some_and(|v| !matches!(v.as_str(), Some("scene" | "volume")))
         || !ranged(value("rotation"), -36000.0, 36000.0)
     {
         return Err(INVALID);

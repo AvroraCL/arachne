@@ -5,6 +5,13 @@ import {densityMap,reviewDDS} from './wt-quality.mjs';
 export const width=960,height=600;
 export const patterns=['部件蒙版','轮圈','环形刻度','轴向色带','板面贴合','检查已有蒙版','成品 DDS 复核'];
 export const views=['右侧','左侧','正面','背面','顶部','底部'];
+// wt-assets meshes use metres. A merged chassis often contains hundreds of
+// disconnected heads and catches. Names alone cannot identify those parts.
+export function hardwareCandidate({size:[length,width,depth],count}){
+  if(count<6||length<.006||depth<.001)return;
+  if(length<=.095&&width>=length*.68&&depth>=length*.09)return '紧固件候选';
+  if(length<=.24&&width>=.009&&width<=length*.58&&depth<=width*.95)return '铰链或卡扣候选';
+}
 const check=(ok,message)=>{if(!ok)throw Error(message);};
 function input(engine,length){
   const ptr=engine.assist_buffer(length);
