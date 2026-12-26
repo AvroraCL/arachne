@@ -172,15 +172,30 @@ pub(super) fn clip_bounds(clip: Bounds, matrix: Affine) -> Bounds {
         .unwrap()
 }
 
-fn arrange_layout(offsets: &mut [f64], bounds: &[Bounds], axis: usize, mode: usize) {
+fn arrange_layout(
+    offsets: &mut [f64],
+    bounds: &[Bounds],
+    axis: usize,
+    mode: usize,
+    reference: Option<Bounds>,
+) {
     let count = bounds.len();
-    if mode == 3 {
+    if mode == 3 || mode == 4 {
         let mut indices: Vec<_> = (0..count).collect();
         // Equal centers keep selection order, matching the workbench layer list.
         indices.sort_unstable_by(|&i, &j| {
             let (a, b) = (center(bounds[i], axis), center(bounds[j], axis));
             a.partial_cmp(&b).unwrap().then_with(|| i.cmp(&j))
         });
+        if mode == 4 {
+            let start = center(bounds[indices[0]], axis);
+            let end = center(bounds[indices[count - 1]], axis);
+            let pitch = (end - start) / (count - 1) as f64;
+            for (i, index) in indices.into_iter().enumerate() {
+                offsets[index] = start + i as f64 * pitch - center(bounds[index], axis);
+            }
+            return;
+        }
         let extent = |index: usize| bounds[index][axis + 2] - bounds[index][axis];
         let mut next = bounds[indices[0]][axis];
         let span = bounds[indices[count - 1]][axis + 2] - next;
@@ -196,7 +211,9 @@ fn arrange_layout(offsets: &mut [f64], bounds: &[Bounds], axis: usize, mode: usi
             1 => center(bounds, axis),
             _ => bounds[axis + 2],
         };
-        let target = measure(bounds.iter().copied().reduce(bounds_union).unwrap());
+        let target = measure(
+            reference.unwrap_or_else(|| bounds.iter().copied().reduce(bounds_union).unwrap()),
+        );
         for (offset, &bounds) in offsets.iter_mut().zip(bounds) {
             *offset = target - measure(bounds);
         }
@@ -210,44 +227,90 @@ struct AlignmentItem {
 }
 
 #[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+enum AlignReference {
+    Board { bounds: Bounds },
+    Selection { bounds: Bounds },
+    Active { id: String },
+}
+
+#[derive(Deserialize)]
 struct Alignment {
     items: Vec<AlignmentItem>,
     action: String,
+    reference: Option<AlignReference>,
 }
 
 impl Alignment {
     fn plan(self) -> Result<Value, &'static str> {
-        let axis = match self.action.as_bytes().last() {
-            Some(b'X') => 0,
-            Some(b'Y') => 1,
+        let (mode, axes): (&str, &[usize]) = match self.action.as_str() {
+            "center" => ("center", &[0, 1]),
+            s if s.ends_with('X') => (&s[..s.len() - 1], &[0]),
+            s if s.ends_with('Y') => (&s[..s.len() - 1], &[1]),
             _ => return Err("不支持的对齐方式"),
         };
-        let mode = match &self.action[..self.action.len() - 1] {
+        let mode = match mode {
             "start" => 0,
             "center" => 1,
             "end" => 2,
             "space" => 3,
+            "centers" => 4,
             _ => return Err("不支持的对齐方式"),
         };
-        if self.items.is_empty() || mode == 3 && self.items.len() < 2 {
+        if mode >= 3 && self.reference.is_some() {
+            return Err("等距分布需要以所选图层为基准");
+        }
+        if self.items.is_empty() || mode >= 3 && self.items.len() < 3 {
             return Ok(json!([]));
         }
-        let bounds: Vec<_> = self.items.iter().map(|item| item.bounds).collect();
-        let mut offsets = vec![0.0; bounds.len()];
-        arrange_layout(&mut offsets, &bounds, axis, mode);
-        let transforms: Vec<_> = self
-            .items
-            .into_iter()
-            .zip(offsets)
-            .filter_map(|(item, delta)| {
-                (delta.abs() > 1e-8).then(|| {
-                let mut offset = [0.0; 2];
-                offset[axis] = delta;
-                json!({"layerIds":[item.id], "pivot":[0,0], "offset":offset, "scale":1, "angle":0})
-            })
-            })
-            .collect();
-        Ok(json!(transforms))
+        let (reference, together) = match self.reference {
+            None => (None, false),
+            Some(AlignReference::Board { bounds } | AlignReference::Selection { bounds }) => {
+                if bounds[2] <= bounds[0] || bounds[3] <= bounds[1] {
+                    return Err("请指定有效的对齐范围");
+                }
+                (Some(bounds), true)
+            }
+            Some(AlignReference::Active { id }) => {
+                let key = self
+                    .items
+                    .iter()
+                    .find(|item| item.id == id)
+                    .ok_or("请选择活动图层")?;
+                (Some(key.bounds), false)
+            }
+        };
+        // A board or marquee is a placement target. Preserve the composition
+        // as one transform, including each group's child and linked mask.
+        let mut bounds: Vec<_> = self.items.iter().map(|item| item.bounds).collect();
+        if together {
+            let combined = bounds.iter().copied().reduce(bounds_union).unwrap();
+            bounds.clear();
+            bounds.push(combined);
+        }
+        let mut offsets = vec![[0.; 2]; bounds.len()];
+        let mut deltas = vec![0.; bounds.len()];
+        for &axis in axes {
+            arrange_layout(&mut deltas, &bounds, axis, mode, reference);
+            for (offset, delta) in offsets.iter_mut().zip(&deltas) {
+                offset[axis] = *delta;
+            }
+        }
+        let mut transforms = vec![];
+        for (i, offset) in offsets.into_iter().enumerate() {
+            if offset.iter().any(|n| n.abs() > 1e-8) {
+                let targets = if together {
+                    &self.items[..]
+                } else {
+                    &self.items[i..=i]
+                };
+                let ids: Vec<_> = targets.iter().map(|item| &item.id).collect();
+                transforms.push(
+                    json!({"layerIds":ids, "pivot":[0,0], "offset":offset, "scale":1, "angle":0}),
+                );
+            }
+        }
+        Ok(Value::Array(transforms))
     }
 }
 

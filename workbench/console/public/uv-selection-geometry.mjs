@@ -2089,7 +2089,7 @@ export function liveTileRows(window,canvas){
 }
 export const processImageMoveRun=request=>projectJSON('process_image_move_run',request);
 export const planImageLayoutDamage=request=>projectJSON('plan_image_layout_damage',request);
-export const planImageAlignment=(items,action)=>projectJSON('plan_image_alignment',{items,action});
+export const planImageAlignment=(items,action,reference)=>projectJSON('plan_image_alignment',{items,action,reference});
 export const findSavedLayoutChange=(before,after)=>projectJSON('find_saved_layout_change',{before,after});
 export function imageLayoutProperties(){
   requireKernel();

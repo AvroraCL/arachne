@@ -149,13 +149,14 @@ export function createContextActions(label,onError,menuClass,parent){
   const isOpen=()=>menu.matches(':popover-open');
   const {show,close}=contextPopover(menu);
   const closeTree=parent?.closeTree||close;
-  let child=null,branch=null,filter=null;
+  let child=null,branch=null,filter=null,releasePreview;
+  function clearPreview(){releasePreview?.();releasePreview=undefined;}
   function closeChild(){
     child?.dispose();child=null;branch?.setAttribute('aria-expanded','false');branch=null;
   }
   menu.addEventListener('beforetoggle',e=>{
     if(e.target!==menu||e.newState!=='closed')return;
-    closeChild();parent?.button.setAttribute('aria-expanded','false');
+    clearPreview();closeChild();parent?.button.setAttribute('aria-expanded','false');
   });
   menu.onkeydown=event=>{
     if(event.target.closest('[role=menu]')!==menu||event.isComposing)return;
@@ -200,6 +201,13 @@ export function createContextActions(label,onError,menuClass,parent){
       const button=document.createElement('button'),icon=document.createElement('span'),text=document.createElement('span'),shortcut=document.createElement('kbd');
       button.type='button';button.setAttribute('role','menuitem');button.setAttribute('aria-label',item.label);button.disabled=item.enabled===false;
       if(item.title)button.title=item.title;
+      if(item.onFocusPreview){
+        button.onfocus=()=>{
+          clearPreview();
+          try{releasePreview=item.onFocusPreview();}catch(error){onError(error);}
+        };
+        button.onblur=clearPreview;
+      }
       icon.className='scene-menu-icon';icon.innerHTML=workspaceIcons[item.icon]||areaIcons[item.icon]||'';text.className='scene-menu-label';text.textContent=item.label;shortcut.textContent=item.shortcut||'';shortcut.setAttribute('aria-hidden','true');button.append(icon,text,shortcut);
       if(item.children){
         button.setAttribute('aria-haspopup','menu');button.setAttribute('aria-expanded','false');shortcut.insertAdjacentHTML('beforeend',workspaceIcons.chevron);

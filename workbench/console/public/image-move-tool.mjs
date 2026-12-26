@@ -1,7 +1,8 @@
+import {alignmentActions,alignmentBounds,previewAlignment} from './image-alignment.mjs';
 import {installMoveOptions,pivotGrid,warpActions} from './image-move-options.mjs';
 import {recordedGesture,traceTransform} from './ui-gesture.mjs';
 import {canvasCoordinates,canvasPoint} from './image-canvas-coordinates.mjs';
-import {boundsCenter,imageLayoutTargets,layoutKinds,maskLayoutBounds,maskLayoutTransform,placedImageBounds,rootLayoutBounds,unionImageBounds,alignImageBounds} from './image-layout.mjs';
+import {boundsCenter,imageLayoutTargets,layoutKinds,maskLayoutBounds,maskLayoutTransform,placedImageBounds,rootLayoutBounds,unionImageBounds} from './image-layout.mjs';
 import {imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,layoutAxes,layoutScale,mapLayoutPoints} from './uv-selection-geometry.mjs';
 import {documentClip,documentFrame,editingSide} from './image-document-size.mjs';
 import {hasImageStyle} from './image-text-style.mjs';
@@ -9,11 +10,6 @@ import {layerIsVisible} from './paint-layer-tree.mjs';
 import {checkImageLayerDuplicate} from './image-layer-batch.mjs';
 import {chromeButton,createContextActions} from './area-chrome.mjs';
 
-const alignments=[
-  ['startX','左对齐'],['centerX','水平居中对齐'],['endX','右对齐'],
-  ['startY','顶对齐'],['centerY','垂直居中对齐'],['endY','底对齐'],
-  ['spaceX','水平等距分布'],['spaceY','垂直等距分布']
-];
 const svgNS='http://www.w3.org/2000/svg';
 const element=(tag,cls)=>{const node=document.createElement(tag);if(cls)node.className=cls;return node;};
 const svg=(tag,cls)=>{const node=document.createElementNS(svgNS,tag);if(cls)node.setAttribute('class',cls);return node;};
@@ -86,6 +82,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     values[key]=input;field.append(input);transformOptions.append(field);
   }
   transformOptions.append(button('应用',apply),button('取消',()=>cancel()));
+  let alignOrigin;
   const arrangeMenu=createContextActions('对齐与分布',onError);
   const guideMenu=createContextActions('参考线操作',onError);
   arrangeMenu.bindTrigger(arrangeButton);
@@ -114,8 +111,8 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   const plan=state=>detached(state)?{roots:[state.mask],targets:[]}:imageLayoutTargets(state.image.layers,state.ids);
   const boundsFor=(state,layer)=>state.pixelBounds&&state.ids[0]===layer.id?state.pixelBounds:
     placedImageBounds(layer,state.assets)??measurements.get(layer.id);
-  const selectedBounds=(state,roots)=>detached(state)?[{id:state.mask.id,bounds:maskLayoutBounds(state.mask,state.image)}]:
-    roots.map(root=>({id:root.id,bounds:rootLayoutBounds(state.image.layers,root,layer=>boundsFor(state,layer))})).filter(item=>item.bounds);
+  const selectedBounds=(state,roots,measure=layer=>boundsFor(state,layer))=>detached(state)?[{id:state.mask.id,bounds:maskLayoutBounds(state.mask,state.image)}]:
+    roots.map(root=>({id:root.id,bounds:rootLayoutBounds(state.image.layers,root,measure)})).filter(item=>item.bounds);
   const point=event=>{
     return canvasPoint(canvas,event);
   };
@@ -245,6 +242,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   }
   function layout(){
     const state=context();
+    if(arrangeMenu.isOpen()&&(!active||draft||!state.enabled||selectionKey(state)!==alignOrigin))arrangeMenu.close();
     if(!applyingClick&&clicks.length&&clicks[0].selection!==selectionKey(state))clearClicks();
     if(draft&&(!current(draft.state)||state.ids.join()!==draft.state.ids.join()||state.mask?.id!==draft.state.mask?.id)){
       release();draft=null;preview(null);
@@ -273,7 +271,8 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     transformButton.textContent=detached(state)?'变换蒙版':'联合变换';
     transformButton.disabled=!ready;transformButton.title=reason;
     snapLabel.hidden=arrangeButton.hidden=!!state.mask;
-    arrangeButton.disabled=!ready||items.length<2;
+    arrangeButton.disabled=!ready||!!state.pendingMove;
+    arrangeButton.title=reason||(state.pendingMove?'请等待移动完成':'对齐画板、选区或图层，虚线预览新位置');
     guideButton.disabled=!state.image;
     positionOverlay(bounds,overlayCoordinates());
   }
@@ -359,14 +358,22 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   }
   function openAlign(event){
     const state=context();
-    const {roots}=plan(state),items=selectedBounds(state,roots);
+    if(!state.enabled||state.pendingMove||state.mask)return;
+    const {roots}=plan(state),items=selectedBounds(state,roots,layer=>alignmentBounds(layer,l=>boundsFor(state,l)));
+    if(!items.length||items.length!==roots.length)return;
     const rect=event.currentTarget.getBoundingClientRect();
-    arrangeMenu.open({clientX:rect.left,clientY:rect.bottom},'对齐与分布',alignments.map(([action,label])=>({
-      label,icon:action,enabled:items.length>=(action.startsWith('space')?3:2),run:()=>{
-        const transforms=alignImageBounds(items,action);
+    const bounds=new Map(items.map(item=>[item.id,item.bounds]));
+    const key=alignOrigin=selectionKey(state);
+    const valid=()=>active&&!draft&&key===selectionKey(context());
+    const actions=alignmentActions({items,image:state.image,activeId:state.origin.layerId,
+      clip:selection.clip()?.clip,
+      preview:transforms=>valid()?previewAlignment(overlay,bounds,transforms,overlayCoordinates()):undefined,
+      apply:transforms=>{
+        if(!valid()||!context().enabled)throw Error('图层或画板已变化，请重新选择对齐方式');
         if(transforms.length)return commit(command(state,transforms),state.origin);
       }
-    })));
+    });
+    arrangeMenu.open({clientX:rect.left,clientY:rect.bottom},items.length>1?'对齐所选图层':'对齐画板',actions);
   }
   function openGuides(event){
     const rect=event.currentTarget.getBoundingClientRect(),point=lastPointer??[.5,.5];

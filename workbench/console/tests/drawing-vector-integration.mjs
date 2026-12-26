@@ -8,6 +8,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
+import {checkAlignment} from './drawing-alignment-m01.mjs';
 import {checkSvgText} from './drawing-svg-text.mjs';
 import {checkSvgExchange,checkSvgBatch,checkSvgBitmaps} from './drawing-svg-exchange.mjs';
 
@@ -83,6 +84,7 @@ try{
   assert.equal(wavy.shape.strokeWidth,4);
   const panel=page.locator('.editor-area[data-editor=imageLayers]').first();
   const row=name=>panel.getByRole('button',{name,exact:true});
+  await checkAlignment({page,editor,row,read,until,api,projectRoute});
   async function svgDownload(label){
     await editor.getByRole('button',{name:'图像导出选项'}).click();
     const downloaded=page.waitForEvent('download');

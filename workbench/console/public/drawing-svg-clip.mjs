@@ -3,6 +3,7 @@
 // opacity and their gradient endpoints stay fully editable after clipping.
 import {SVGLoader} from 'three/addons/loaders/SVGLoader.js';
 import {imagePlacementGeometry,planDrawingVector} from './uv-selection-geometry.mjs';
+import {pathInkBounds} from './image-path-bounds.mjs';
 import {bitmapBounds} from './drawing-svg-bitmap.mjs';
 import {resolvePercentages} from './drawing-svg-reference.mjs';
 
@@ -157,15 +158,8 @@ export function placedCrop(layout,patches,masks,images,used,composition){
     if(!item.shape)return true;
     // Editable path bitmaps include a small padding margin. Only actual ink
     // crossing the edge should introduce a new group around ordinary paths.
-    const {width,height,geometry,contours=[],stroke,strokeWidth}=item.shape;
-    return [0,1].some(i=>{
-      const x=(points[1][i]-points[0][i])/width,y=(points[3][i]-points[0][i])/height;
-      const angle=Math.atan2(y,x)*180/Math.PI;
-      const [low,high]=planDrawingVector({action:'project',paths:[geometry,...contours],size:[width,height],angle})
-        .map(([u,v])=>points[0][i]+u*x+v*y);
-      const padding=stroke?Math.hypot(x,y)*strokeWidth/2:0;
-      return low-padding<(i?top:left)-eps||high+padding>(i?bottom:right)+eps;
-    });
+    const [l,t,r,b]=pathInkBounds(item.shape,points);
+    return outside([l,t])||outside([r,b]);
   });
   if(!clips)return;
   const rect=corners.map(([u,v])=>[left+dx*u,top+dy*v]);
