@@ -174,15 +174,18 @@ try{
 
   const sourceMask=page.getByRole('button',{name:'选择蒙版 颜色层',exact:true});
   const maskTarget=page.locator('[data-image-layer-id="'+otherLayerId+'"]');
+  const confirmMask=page.getByRole('dialog',{name:'替换蒙版'}).getByRole('button',{name:'替换蒙版'});
   await page.keyboard.down('Alt');
   await sourceMask.dragTo(maskTarget);
   await page.keyboard.up('Alt');
+  await confirmMask.click();
   const copiedMask=await until(async()=>{
     const current=await api(projectRoute),layers=imageLayers(current);
     return layers[otherLayerId].maskBase===0&&layers[layerId].maskEnabled&&current;
   },'Alt 拖动复制蒙版');
   assert.deepEqual(imageLayers(copiedMask)[otherLayerId].maskStrokes,originalMask.maskStrokes);
   await sourceMask.dragTo(maskTarget);
+  await confirmMask.click();
   const movedMask=await until(async()=>{
     const current=await api(projectRoute);
     return current.revision>copiedMask.revision&&!imageLayers(current)[layerId].maskEnabled&&current;

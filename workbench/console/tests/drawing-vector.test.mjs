@@ -186,3 +186,31 @@ test('SVG stroke axes reconstruct the transformed circular pen for shear and ref
   assert.ok(Math.abs((u-v)*cos*sin-(a*b+c*d))<1e-8);
   assert.throws(()=>plan({action:'strokeAxes',matrix:[1,0,0,0],axes,thickness}),/描边/);
 });
+
+test('SVG clips union sibling silhouettes, preserve even-odd holes and intersect the editing grid',()=>{
+  const ring=(x,y,w,h)=>{
+    const points=[[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
+    return points.map((p,i)=>[p,points[(i+1)%4]]);
+  };
+  const path=(...paths)=>({paths,evenodd:true});
+  const result=plan({action:'clip',shapes:[path(ring(-.2,.1,.9,.8),ring(.1,.3,.1,.2)),path(ring(.5,.25,.7,.5))]});
+  assert.deepEqual(result.rect.map(n=>Math.round(n*100)),[0,10,100,90]);
+  assert.equal(result.regions.length,1);
+  assert.equal(result.regions[0].length,2);
+  assert.equal(plan({action:'clip',shapes:[path(ring(1.1,.1,.1,.2))]}),null);
+  assert.equal(plan({action:'clip',shapes:[]}),null);
+  assert.throws(()=>plan({action:'clip',shapes:[path(...Array(65).fill(ring(0,0,.1,.1)))]}),/裁剪/);
+});
+
+test('SVG export maps only single hard reveal selections to editable clipping groups',async()=>{
+  const {exportDrawingSVG}=await import('../public/drawing-svg-export.mjs');
+  const mask={rect:[0,0,1,1],regions:[[[[0,0],[.25,0],[.25,.25],[0,.25]]]],opacity:1,value:1,uv:true};
+  const group={kind:'group',name:'die',visible:true,id:'g',maskEnabled:true,maskBase:0,
+    maskStrokes:[mask],maskTransform:[1,0,0,1,.25,.5]};
+  const child={...rectangle('color',0,0,.5,.5),parentId:'g'};
+  const write=patch=>exportDrawingSVG({width:512,height:512,layers:[{...group,...patch},child]},['color']);
+  assert.match(write({}),/<clipPath [^>]+><path clip-rule="evenodd" d="M1024 2048 L2048 2048/);
+  for(const patch of [{maskRaster:{}},{maskDensity:.9},{maskGradient:{}},{maskFeather:2},
+    {maskStrokes:[mask,mask]},{maskStrokes:[{...mask,opacity:.8}]},{maskStrokes:[{...mask,value:0}]}])
+    assert.throws(()=>write(patch),/蒙版/);
+});

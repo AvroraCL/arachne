@@ -486,6 +486,23 @@
       ]
     },
     {
+      "id": "imageBoardTintBatch",
+      "development": true,
+      "command": "arachne image render --project PROJECT_ID --job JOB_ID --object Dorsal --material Porcelain --color '#ff7a26' --color '#22aa55' --link --if-revision REVISION --json",
+      "requires": [
+        "Select unique visible targets from the same native multilayer EXR. Use one shared color or one per object followed by one per material."
+      ],
+      "verify": [
+        "revision",
+        "document",
+        "layer",
+        "passes"
+      ],
+      "onFailure": [
+        "Check the current revision and each target name and visibility. Retry the corrected batch as one operation."
+      ]
+    },
+    {
       "id": "imageBoardImportLayered",
       "development": true,
       "command": "arachne image import-layered --project PROJECT_ID --from poster.psd --if-revision REVISION --json",

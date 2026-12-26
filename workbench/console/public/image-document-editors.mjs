@@ -1,4 +1,6 @@
 import {cropDrawing} from './drawing-crop.mjs';
+import {copyDrawingMask,copiedDrawingMask,pastedDrawingMask,maskDropTarget} from './drawing-mask-transfer.mjs';
+import {chooseMaskBitmap,exportMaskBitmap} from './drawing-bitmap-mask.mjs';
 import {quickMask} from './drawing-quick-mask.mjs';
 import {drawingSampler} from './drawing-sampler.mjs';
 import {drawingShortcuts} from './drawing-shortcuts.mjs';
@@ -221,7 +223,7 @@ export function createDocumentEditor(ctx,bridge){
   openInput.setAttribute('aria-label','选择图片作为新文档');
   openInput.onchange=()=>{const file=openInput.files[0];openInput.value='';if(file)void run(()=>openPhoto(file));};
   const importButton=chromeButton(button('导入图片至画布',()=>importInput.click()),'importImage');
-  importButton.title='图片和 SVG 置入当前画布，PSD 和 ORA 新建分层画板';
+  importButton.title='图片和 SVG 置入当前画布，SVG 实例展开为路径，裁剪保留为组蒙版。PSD 和 ORA 新建分层画板';
   importInput.onchange=()=>{
     const file=importInput.files[0];
     importInput.value='';
@@ -1893,7 +1895,9 @@ export function createDocumentEditor(ctx,bridge){
     await project.commands(operations,origin);
     if(!disposed&&stillOnImageSelection(project,origin)){
       selectImage(project,{documentId,layerId,target:'pixels'},{reveal:true});
-      reportClipboard(imageSelectionOrigin(project),'SVG 已导入为 '+operations.filter(op=>op.kind==='shape').length+' 个路径图层');
+      const masks=operations.filter(op=>op.action==='createMask').length;
+      reportClipboard(imageSelectionOrigin(project),'SVG 已导入为 '+operations.filter(op=>op.kind==='shape').length+' 个路径图层'+
+        (masks?'，保留 '+masks+' 个裁剪组蒙版':''));
     }
   }
   async function openPhoto(file){
@@ -2612,6 +2616,7 @@ export function createImagePanel(type,ctx){
     dropNote.hidden=true;host.append(dropNote,feedback,actions);
   }
   const rows=new Map();
+  const maskLife=type==='layers'?new AbortController():null;
   const menu=type==='layers'?createContextActions('图像图层操作',failure=>ctx.error(failure)):null;
   // Keep one row of previews ahead of the scroll position. Image thumbnails share
   // the worker that renders the active canvas, so offscreen rows must not queue work.
@@ -2698,7 +2703,6 @@ export function createImagePanel(type,ctx){
   const groupDialog=type==='layers'?el('dialog','paint-form-dialog'):null;
   let groupAction;
   if(groupDialog){
-    groupDialog.setAttribute('aria-label','确认图层组操作');
     const form=el('form'),header=el('header'),title=el('h2'),content=el('div','paint-form-content');
     const message=el('p','project-copy-source'),footer=el('footer','paint-form-footer');
     const cancel=button('取消',()=>groupDialog.close()),confirm=el('button','primary');
@@ -2712,7 +2716,8 @@ export function createImagePanel(type,ctx){
       groupDialog.close();
       if(action)void run(action);
     };
-    groupDialog.setAction=(label,description,action)=>{
+    groupDialog.setAction=(label,description,action,heading='确认图层组操作')=>{
+      groupDialog.setAttribute('aria-label',heading);
       groupAction=action;
       title.textContent=confirm.textContent=label;
       message.textContent=description;
@@ -2829,9 +2834,9 @@ export function createImagePanel(type,ctx){
     if(dropNote){dropNote.hidden=true;dropNote.textContent='';}
   }
   function reportDrop(target){
-    if(!dropNote||reorder?.kind!=='layer')return;
-    const {count}=reorder,description=target?.note;
-    dropNote.textContent='移动 '+count+' 项'+(description?'，'+description:'');
+    if(!dropNote||!reorder)return;
+    const {count,kind}=reorder,description=target?.note;
+    dropNote.textContent=kind==='mask'?(description||'拖动移动蒙版，按住 Alt 复制'):'移动 '+count+' 项'+(description?'，'+description:'');
     dropNote.toggleAttribute('data-blocked',!!target?.blocked);
     dropNote.hidden=false;
   }
@@ -2843,11 +2848,7 @@ export function createImagePanel(type,ctx){
     const from=image.layers.findIndex(item=>item.id===layerId),to=image.layers.findIndex(item=>item.id===view.item.id);
     if(from<0||to<0)return null;
     const source=image.layers[from],sourceLock=layerLockOwner(image.layers,source),targetLock=layerLockOwner(image.layers,view.item);
-    if(kind==='mask'){
-      const copy=event.altKey||!!sourceLock;
-      if(targetLock||!hasImageLayerMask(source))return null;
-      return {edge:'mask',copy};
-    }
+    if(kind==='mask')return maskDropTarget(source,view.item,sourceLock,targetLock,event.altKey);
     const rect=view.row.getBoundingClientRect(),fraction=(event.clientY-rect.top)/rect.height;
     const edge=view.item.kind==='group'&&fraction>=.24&&fraction<=.76?'inside':fraction<.5?'above':'below';
     try{
@@ -2921,13 +2922,23 @@ export function createImagePanel(type,ctx){
         void run(()=>moveLayerSelection(origin,ids,{anchorId:targetLayerId,placement:target.edge},count));
         return;
       }
-      void run(async()=>{
-        await commandAt(project,origin,{action:'transferMask',layerId:targetLayerId,sourceLayerId:layerId,copy:target.copy});
-        const current=project.imageContext;
-        if(project.document?.id===origin.id&&current?.documentId===origin.documentId&&current?.layerId===origin.layerId)
-          selectImage(project,{layerId:targetLayerId,target:'mask'});
-      });
+      void run(()=>transferLayerMask(origin,layerId,view.item,target.copy));
     };
+  }
+  function transferLayerMask(origin,sourceLayerId,item,copy){
+    const layerId=item.id;
+    async function apply(){
+      if(disposed)return;
+      if(!stillOnImageSelection(project,origin)||project.document.revision!==origin.revision)
+        throw Error('图层或画板已变化，请重新操作');
+      await commandAt(project,origin,{action:'transferMask',layerId,sourceLayerId,copy});
+      const current=project.imageContext;
+      if(!disposed&&project.document?.id===origin.id&&current?.documentId===origin.documentId&&current?.layerId===origin.layerId)
+        selectImage(project,{layerId,layerIds:[layerId],target:'mask',inspectMask:false});
+    }
+    if(!hasImageLayerMask(item))return apply();
+    groupDialog.setAction('替换蒙版','「'+item.name+'」已有蒙版。替换会移除原有底图、笔触和设置。'+
+      (copy?'':'源图层的蒙版也将移至这里。'),apply,'替换蒙版');
   }
   async function moveLayerSelection(origin,ids,target,count){
     await commandAt(project,origin,{action:'moveLayers',layerIds:ids,...target});
@@ -3020,6 +3031,14 @@ export function createImagePanel(type,ctx){
       }
     });
   }
+  async function setBitmapMask(item,origin){
+    const patch=await chooseMaskBitmap(project.document,currentDocument(project),item,maskLife.signal);
+    if(!patch||disposed)return;
+    if(!stillOnImageSelection(project,origin)||project.document.revision!==origin.revision)
+      throw Error('图层或画板已变化，请重新选择蒙版图片');
+    await commandAt(project,origin,{action:'updateLayer',layerId:item.id,patch});
+    if(!disposed&&stillOnImageSelection(project,origin))selectImage(project,{layerId:item.id,target:'mask',inspectMask:false});
+  }
   function openLayerMenu(event,view,anchor){
     if(ctx.busy?.()||event.target.closest('input'))return;
     const item=view.item,layers=currentDocument(project)?.layers,index=layers?.findIndex(layer=>layer.id===item.id);
@@ -3080,6 +3099,7 @@ export function createImagePanel(type,ctx){
       ]);
       return;
     }
+    const maskSource=copiedDrawingMask(project,origin);
     menu.open(position,item.name,[
       {label:item.positionLocked?'解锁位置':'锁定位置',icon:'move',enabled:editable,run:update({positionLocked:!item.positionLocked})},
       {label:'颜色标签',icon:'fillLayer',enabled:editable,children:Object.entries(layerColors).map(([key,[label]])=>({
@@ -3106,6 +3126,13 @@ export function createImagePanel(type,ctx){
         enabled:editable&&!!imageClippingBase(layers,index),
         run:()=>commandAt(project,origin,{action:'setClipping',layerId:item.id,clipped:!item.clipped})}]),
       {label:hasMask?'选择蒙版':'添加蒙版',icon:'mask',enabled:editable||hasMask,run:()=>selectLayerMask(item,origin)},
+      ...(hasMask?[{label:'复制蒙版',icon:'copy',run:()=>{
+        copyDrawingMask(project,origin,item);noteBatch('已复制蒙版，可粘贴到当前画板的其他图层');
+      }}]:[]),
+      ...(maskSource&&maskSource!==item.id?[{label:'粘贴蒙版',icon:'paste',enabled:editable,
+        run:()=>transferLayerMask(origin,pastedDrawingMask(project,origin,layers),item,true)}]:[]),
+      {label:hasMask?'替换蒙版底图…':'从图片添加蒙版…',icon:'image',enabled:editable,
+        run:()=>setBitmapMask(item,origin)},
       {label:'从透明度载入选区',icon:'marquee',enabled:item.kind!=='adjustment',
         run:()=>ctx.sampleLayerSelection?.(origin,item.id,'alpha','replace')},
       {label:'从可见范围载入选区',icon:'marquee',enabled:item.kind!=='adjustment'&&layerIsVisible(layers,item),
@@ -3117,6 +3144,8 @@ export function createImagePanel(type,ctx){
           run:update({maskLinked:item.maskLinked===false})},
         {label:'单独查看蒙版',icon:'eye',shortcut:menuShortcut('Alt+点击'),run:()=>selectLayerMask(item,origin,{inspect:true})},
         {label:item.maskEnabled?'停用蒙版':'启用蒙版',icon:'mask',enabled:editable,run:update({maskEnabled:!item.maskEnabled})},
+        {label:'导出蒙版 PNG',icon:'download',title:'按画板尺寸导出灰度图，包括密度和羽化',
+          run:()=>exportMaskBitmap(origin,item,maskLife.signal)},
         {label:'反相蒙版',icon:'invert',enabled:editable,run:maskAction('invertMask')},
         {label:'删除蒙版',icon:'trash',enabled:editable,run:maskAction('removeMask')}
       ]:[{label:ctx.imageSelection?.(origin)?'用蒙版隐藏选区':'用蒙版隐藏全部',icon:'mask',enabled:editable,
@@ -3263,7 +3292,7 @@ export function createImagePanel(type,ctx){
     eye.title=eye.getAttribute('aria-label')+'，Alt 单击单独显示或还原，拖过多行批量切换';
     labelButton(lock,inheritedLock?'由「'+lockOwner.name+'」锁定':(item.locked?'解锁 ':'锁定 ')+item.name,lockOwner?'lock':'unlock');
     labelButton(mask,'选择蒙版 '+item.name);
-    mask.title='选择蒙版 · ⌘ / Ctrl 点击载入选区 · Alt 单独查看 · Shift 启用或停用';
+    mask.title='拖动移动蒙版，Alt 拖动复制。⌘ / Ctrl 点击载入选区，Alt 点击单独查看，Shift 点击启用或停用。';
     if(hasMask&&!mask.contains(maskPreview))mask.replaceChildren(maskPreview);
     else if(!hasMask&&mask.contains(maskPreview)){
       pauseImageThumbnail(maskPreview);
@@ -3858,6 +3887,7 @@ export function createImagePanel(type,ctx){
       curveEditor?.dispose();curveEditor=null;
       if(adjustmentEditing)clearAdjustment(adjustmentEditing.owner);
       unsub();
+      maskLife?.abort();
       thumbnailObserver?.disconnect();
       finishRename({commit:false});
       clearRows();

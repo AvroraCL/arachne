@@ -1,6 +1,6 @@
 //! Open or place a photograph in an editable image document.
 
-use crate::asset_png::{decode_upload, png_budget, stage_project_png, Asset, ASSET_LIMIT};
+use crate::asset_png::{decode_upload, png_budget, stage_project_png, ASSET_LIMIT};
 use crate::document_dimensions::{default_frame, GRID};
 use crate::document_png::{encode_scanlines, open_png, read_png_rgba};
 use crate::glb_image::{checked_size, Image, ImageMetadata};
@@ -37,6 +37,8 @@ struct Entry {
     render_frame: Option<[f64; 6]>,
     render_aspect: Option<[u32; 2]>,
     #[serde(default)]
+    render_layout_only: bool,
+    #[serde(default)]
     pixel_size: bool,
 }
 
@@ -51,7 +53,7 @@ struct DocumentInfo {
 
 enum Source {
     Decoded(Image),
-    WideRender(Box<crate::document_png::RasterReader>),
+    StreamedRender(Box<crate::document_png::RasterReader>),
 }
 
 struct Photo {
@@ -172,11 +174,7 @@ impl Photo {
             if fs::metadata(path)?.len() > png_budget(w, h) {
                 return Err("渲染图超过当前尺寸的 PNG 容量".into());
             }
-            if let Some([old_w, old_h]) = entry.render_aspect {
-                if old_w == 0 || old_h == 0 || u64::from(old_w) * u64::from(h) != u64::from(old_h) * u64::from(w) {
-                    return Err("渲染图宽高比与原图不同，请置入为新图层".into());
-                }
-            }
+            check_render_aspect(entry, w, h)?;
             if let Some(frame) = entry.render_frame {
                 fit_render(frame, f64::from(w), f64::from(h))?;
             }
@@ -185,7 +183,14 @@ impl Photo {
         if wide && (info.trns.is_some() || info.interlaced) {
             return Err("暂不支持此 16 位渲染图的透明色或交错编码".into());
         }
-        let decoded = if wide {
+        // Multilayer EXRs include an 8-bit RGBA preview even when the scene
+        // is rendered in half or full float. Keep aligned previews streaming.
+        let preview = render && info.bit_depth == png::BitDepth::Eight
+            && info.color_type == ColorType::Rgba && !info.interlaced
+            && info.trns.is_none() && info.exif_metadata.is_none()
+            && entry.source_space.is_none() && entry.profile_file.is_none()
+            && entry.open_working_space.is_some();
+        let decoded = if wide || preview {
             None
         } else {
             Some(read_png_rgba(&mut reader, false).map_err(|_| UNREADABLE)?)
@@ -199,7 +204,7 @@ impl Photo {
         Ok(Self {
             source: match decoded {
                 Some(pixels) => Source::Decoded(Image::from_rgba(size, pixels)),
-                None => Source::WideRender(Box::new(reader)),
+                None => Source::StreamedRender(Box::new(reader)),
             },
             tags,
             gray,
@@ -465,9 +470,18 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str, placement: Placeme
         || (color_space == source_space
             && embedded.as_deref().is_none_or(|icc| profile_bytes(source_space).ok() == Some(icc)));
     let preserve = !assigned && image_orientation(&photo.tags) == 1;
+    // Preserve the original conversion path for non-aligned 8-bit profiles.
+    if let Source::StreamedRender(reader) = &mut photo.source {
+        if !aligned && reader.info().bit_depth == png::BitDepth::Eight {
+            let size = photo_size(reader.info().width, reader.info().height, true)?;
+            let rgba = read_png_rgba(reader, false).map_err(|_| UNREADABLE)?;
+            photo.source = Source::Decoded(Image::from_rgba(size, rgba));
+        }
+    }
+    let mut streamed = false;
     let mut reader = match &mut photo.source {
-        Source::WideRender(reader) if preserve => Some(reader.as_mut()),
-        Source::WideRender(_) => return Err("16 位渲染图需按原始方向和位深置入".into()),
+        Source::StreamedRender(reader) if preserve => Some(reader.as_mut()),
+        Source::StreamedRender(_) => return Err("16 位渲染图需按原始方向和位深置入".into()),
         Source::Decoded(_) => None,
     };
     let mut reopened;
@@ -479,7 +493,8 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str, placement: Placeme
     }
     if let Some(png) = reader {
         let info = png.info();
-        if info.bit_depth == png::BitDepth::Sixteen && info.trns.is_none() && !info.interlaced {
+        let narrow = matches!(placement, Placement::Render) && info.bit_depth == png::BitDepth::Eight;
+        if (narrow || info.bit_depth == png::BitDepth::Sixteen) && info.trns.is_none() && !info.interlaced {
             let (color, converter) = if aligned {
                 (info.color_type, None)
             } else {
@@ -487,8 +502,18 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str, placement: Placeme
                 let (color, cms) = render_transform(source, color_space, info.color_type)?;
                 (color, Some(cms))
             };
-            let mut converted = vec![0; info.width as usize * color.samples() * 2];
-            let (tag, profile) = crate::document_png::working_png_tags(color_space);
+            let mut converted = if converter.is_some() {
+                vec![0; info.width as usize * color.samples() * 2]
+            } else {
+                Vec::new()
+            };
+            // Keep the same ICC payload as Photo::write_in_space for 8-bit
+            // renders so both pixel bytes and content addresses stay identical.
+            let (tag, profile) = if narrow {
+                (0, if color_space == "linear" { &[][..] } else { profile_bytes(color_space)? })
+            } else {
+                crate::document_png::working_png_tags(color_space)
+            };
             let mut out = crate::document_png::document_png_info(
                 info.width,
                 info.height,
@@ -496,7 +521,7 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str, placement: Placeme
                 tag,
                 profile,
             );
-            out.bit_depth = png::BitDepth::Sixteen;
+            out.bit_depth = info.bit_depth;
             let height = info.height;
             let dst = BufWriter::new(File::create_new(&entry.destination)?);
             encode_scanlines(out, dst, |stream| {
@@ -519,15 +544,16 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str, placement: Placeme
                 return Err("渲染图帧数无效".into());
             }
             png.finish()?;
-            wide = true;
+            streamed = true;
+            wide = !narrow;
         }
     }
-    if !wide && color_space == "linear" {
+    if !streamed && color_space == "linear" {
         if device_color {
             return Err("CMYK 和 Lab 文件须选择颜色工作空间".into());
         }
         photo.write(&entry.destination, None, ColorType::Rgba, None)?;
-    } else if !wide {
+    } else if !streamed {
         let source = embedded.as_deref().unwrap_or(profile_bytes(source_space)?);
         photo.write_in_space(&entry.destination, source, color_space, !device_color)?;
     }
@@ -634,8 +660,10 @@ pub fn normalize_document_photo(config: &Path) -> Result<Vec<PathBuf>> {
 
 #[derive(Serialize)]
 pub struct PreparedPhoto {
-    #[serde(flatten)]
-    asset: Asset,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    width: u32,
+    height: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     document: Option<DocumentInfo>,
     x: f64,
@@ -668,6 +696,17 @@ pub fn prepare_document_photo(
     stage_photo(config, entry, Placement::Project)
 }
 
+fn check_render_aspect(entry: &Entry, w: u32, h: u32) -> Result<()> {
+    if let Some([old_w, old_h]) = entry.render_aspect {
+        if old_w == 0 || old_h == 0
+            || u64::from(old_w) * u64::from(h) != u64::from(old_h) * u64::from(w)
+        {
+            return Err("渲染图宽高比与原图不同，请置入为新图层".into());
+        }
+    }
+    Ok(())
+}
+
 /// An existing local frame needs no browser upload or base64 decoding.
 pub fn prepare_render_photo(config: &Path) -> Result<Vec<PreparedPhoto>> {
     let [entry]: [Entry; 1] = serde_json::from_slice(&fs::read(config)?)?;
@@ -678,13 +717,36 @@ pub fn prepare_render_photo(config: &Path) -> Result<Vec<PreparedPhoto>> {
     if !(1..=ASSET_LIMIT).contains(&meta.len()) {
         return Err("渲染图为空或超过 8K PNG 容量".into());
     }
+    if entry.render_layout_only {
+        // The pixels are taken from the sealed EXR. Verify the companion PNG
+        // container and geometry without decoding or writing a beauty copy.
+        let (w, h) = crate::asset_png::asset_png_dimensions(
+            BufReader::new(File::open(&entry.source)?),
+            meta.len(),
+            &mut [0; 65536],
+        )?;
+        photo_size(w, h, true)?;
+        check_render_aspect(&entry, w, h)?;
+        fs::create_dir(config.parent().ok_or(UNREADABLE)?.join("prepared"))?;
+        return positioned_photo(&entry, w, h, None, None);
+    }
     stage_photo(config, entry, Placement::Render)
 }
 
 fn stage_photo(config: &Path, entry: Entry, placement: Placement) -> Result<Vec<PreparedPhoto>> {
     let document = convert(&entry, placement)?;
     let asset = stage_project_png(&entry.destination, config.parent().ok_or(UNREADABLE)?)?;
-    let (width, height) = (f64::from(asset.width), f64::from(asset.height));
+    positioned_photo(&entry, asset.width, asset.height, Some(asset.id), document)
+}
+
+fn positioned_photo(
+    entry: &Entry,
+    w: u32,
+    h: u32,
+    id: Option<String>,
+    document: Option<DocumentInfo>,
+) -> Result<Vec<PreparedPhoto>> {
+    let (width, height) = (f64::from(w), f64::from(h));
     let ([cx, cy, side], stretch) = match entry.render_frame {
         Some(frame) => {
             let (placement, stretch) = fit_render(frame, width, height)?;
@@ -696,13 +758,15 @@ fn stage_photo(config: &Path, entry: Entry, placement: Placement) -> Result<Vec<
         }
     };
     let scale = side / GRID;
-    let scale = if entry.pixel_size || document.is_some() {
+    let scale = if entry.pixel_size || document.is_some() || id.is_none() {
         scale
     } else {
         scale.min(1.0)
     };
     Ok(vec![PreparedPhoto {
-        asset,
+        id,
+        width: w,
+        height: h,
         document,
         x: cx / GRID,
         y: cy / GRID,

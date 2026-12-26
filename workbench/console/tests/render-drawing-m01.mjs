@@ -1,3 +1,4 @@
+import {arachneCliPath} from '../paint-tools.mjs';
 // node tests/workspace-appearance-integration.mjs --render-drawing-m01
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -5,7 +6,7 @@ import path from 'node:path';
 import {idFrame,checkMatte,addMatte} from './render-id-m01.mjs';
 
 export async function checkRenderDrawing({browser,origin,api,id,evidence,until,data}){
-  const cli=(...args)=>JSON.parse(execFileSync(path.resolve(import.meta.dirname,'..',process.platform==='win32'?'arachne.exe':'arachne'),
+  const cli=(...args)=>JSON.parse(execFileSync(arachneCliPath(),
     ['image',...args,'--project',id,'--data-dir',data,'--json'],{encoding:'utf8',stdio:'pipe'}));
   const route='/api/projects/'+id,doc=await api(route);
   const camera={projection:'perspective',eye:[1.5,1.3,1.7],target:[0,.37,.06],up:[0,1,0],fov:38,orthoHeight:1.55};
@@ -28,6 +29,17 @@ export async function checkRenderDrawing({browser,origin,api,id,evidence,until,d
     await page.locator('[data-area-mode=modeling]').click();
     await page.locator('.editor-area[data-editor=viewport]:visible').first().getByRole('button',{name:'编辑器类型',exact:true}).click();
     await page.getByRole('listbox').getByRole('option',{name:'渲染结果',exact:true}).click();
+    const draw=page.getByRole('button',{name:'送至绘制',exact:true});
+    await until(()=>draw.isEnabled(),'渲染图加载');
+    const toggled=await draw.evaluate(button=>{
+      button.click();
+      const caption=button.textContent;
+      button.click();
+      return caption;
+    });
+    assert.equal(toggled,'取消置入');
+    await page.getByText('已取消置入',{exact:true}).first().waitFor();
+    assert.equal((await api(route)).revision,doc.revision);
     const response=page.waitForResponse(res=>res.url().endsWith('/paint/render-to-image'));
     await page.getByRole('button',{name:'送至绘制'}).click();
     const result=await response;
@@ -183,15 +195,36 @@ export async function checkRenderDrawing({browser,origin,api,id,evidence,until,d
     const initialMatte=await checkMatte(origin,route,frame,material,'Porcelain','material');
     assert.ok(initialMatte.hits>0&&initialMatte.partial>0);
     assert.equal(tinted.revision,pick.document.revision+1);
-    const rotated=await render(tinted.revision,{...camera,eye:[-1.5,1.3,1.7]},'srgb',true);
+    const pair=await addMatte({page,layered,evidence,top:frame.top,batch:true});
+    assert.equal(pair.document.revision,tinted.revision+1);
+    const pairLayers=pair.document.paint.imageDocuments[pair.documentId].layers;
+    assert.deepEqual(pairLayers.map(l=>l.asset),[beauty.asset,overlay.asset,material.asset]);
+    assert.deepEqual(pairLayers.slice(1).map(l=>l.styles.overlay.color),['#ff7a26','#22aa55']);
+    const back=await revert(pair.document.revision);
+    assert.deepEqual(back.paint.imageDocuments,tinted.paint.imageDocuments);
+    const request=['render','--job',layered.id,'--object',String(frame.top),'--if-revision',String(back.revision)];
+    assert.throws(()=>cli(...request,'--object',object));
+    assert.throws(()=>cli(...request,'--material','no-longer-named'));
+    assert.equal((await api(route)).revision,back.revision);
+    const many=cli(...request,'--material','Porcelain','--color','#331122','--color','#22ff77','--link');
+    const grouped=await api(route);
+    assert.equal(grouped.revision,back.revision+1);
+    assert.deepEqual(many.passes.map(p=>p.asset),pairLayers.map(l=>l.asset));
+    const groupedLayers=grouped.paint.imageDocuments[many.document].layers;
+    assert.deepEqual(groupedLayers.slice(1).map(l=>l.styles.overlay.color),['#331122','#22ff77']);
+    console.log('PASS two ID colors in one UI/CLI edit, exact single-pass pixels, rollback on missing name and duplicate ID');
+    const rotated=await render(grouped.revision,{...camera,eye:[-1.5,1.3,1.7]},'srgb',true);
     const refreshed=await api(route);
-    assert.equal(refreshed.revision,tinted.revision+1,rotated.drawingSync);
+    assert.equal(refreshed.revision,grouped.revision+1,rotated.drawingSync);
     const swapped=await idFrame(origin,rotated,cli),after=refreshed.paint.imageDocuments[pick.documentId];
     for(const [old,kind,label] of [[overlay,'object',object],[material,'material','Porcelain']]){
       const current=after.layers.find(l=>l.id===old.id);
       await checkMatte(origin,route,swapped,current,label,kind);
       assert.notEqual(current.asset,old.asset);
       assert.deepEqual(current.styles,old.styles);
+      const batchLayer=refreshed.paint.imageDocuments[many.document].layers.find(l=>l.renderLink?.pick?.kind===kind);
+      assert.equal(batchLayer.asset,current.asset);
+      assert.equal(batchLayer.styles.overlay.color,kind==='object'?'#331122':'#22ff77');
     }
     for(const {pass,layer,asset} of imported.passes){
       const item=refreshed.paint.imageDocuments[imported.documentId].layers.find(l=>l.id===layer);
@@ -201,7 +234,10 @@ export async function checkRenderDrawing({browser,origin,api,id,evidence,until,d
         assert.equal(item.renderLink.jobId,rotated.id);
       }
     }
-    const prior=await revert(refreshed.revision);
+    const groupedPrior=await revert(refreshed.revision);
+    assert.deepEqual(groupedPrior.paint.imageDocuments,grouped.paint.imageDocuments);
+    const prior=await revert(groupedPrior.revision);
+    assert.ok(!prior.paint.imageDocuments[many.document]);
     assert.deepEqual(prior.paint.imageDocuments[imported.documentId],channels);
     assert.deepEqual(prior.paint.imageDocuments[pick.documentId],before);
     console.log('PASS EXR ID mattes by object ID and material name, partial edges, occlusion, relink and undo');

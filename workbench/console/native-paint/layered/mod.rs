@@ -8,6 +8,7 @@ use std::io::{BufWriter, Read, Write};
 use std::path::Path;
 mod export;
 mod mask;
+pub(crate) use mask::write_mask_export;
 mod ora;
 mod psd;
 

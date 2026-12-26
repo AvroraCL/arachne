@@ -243,6 +243,9 @@ pub enum Image {
         /// 仅适用 PNG，导出指定图层复合，保持画板不变
         #[arg(long)]
         comp: Option<String>,
+        /// 将指定图层的蒙版单独导出为灰度 PNG（含浓度和羽化）
+        #[arg(long, conflicts_with = "comp", value_name = "LAYER_ID")]
+        mask_layer: Option<String>,
         #[arg(long)]
         document: Option<String>,
         #[arg(long)]
@@ -363,8 +366,8 @@ pub fn image(project: Option<&str>, configured: Option<PathBuf>, args: Image) ->
     match &args {
         Image::Drawing(cmd) => return cmd.run(&service,&id),
         Image::Layers => return service.post(&format!("{root}/paint/image-index"),Default::default()),
-        Image::Export { file,document,if_revision,comp } =>
-            return drawing_cli::export(&service,&id,file,document.as_deref(),*if_revision,comp.as_deref()),
+        Image::Export { file,document,if_revision,comp,mask_layer } =>
+            return drawing_cli::export(&service,&id,file,document.as_deref(),*if_revision,comp.as_deref(),mask_layer.as_deref()),
         Image::Users { document } => {
             let input = json!({"documentId":document});
             return Ok(service.post(

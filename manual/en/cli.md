@@ -571,6 +571,10 @@ List the object and material IDs for the frame, then place an independent color 
 
 {{imageBoardTint}}
 
+Repeat `--object` and `--material` for up to 64 targets in a single EXR scan. Supply one shared `--color` or one per target, objects first and then materials. Missing, duplicate or fully hidden targets stop the whole edit. Undo once to remove the batch.
+
+{{imageBoardTintBatch}}
+
 Use `--object 3` to select an object by frame ID or `--object name:123` for an object named 123. Linking tracks unique names. For duplicate names, use a numeric ID and omit `--link`. Check `selection.pixels` in the color layer entry under `passes` for the selected pixel count. The original beauty image stays intact and the overlay color remains editable.
 
 ### Exchange layers with Photoshop and Krita

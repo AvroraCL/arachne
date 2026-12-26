@@ -48,6 +48,18 @@ Open a color document and click Channels above the canvas. Select `R`, `G`, `B` 
 2. Press Q again to apply the selection. Test a fill on a copy to check the edges.
 3. In Free Transform, unlink width and height to enter independent percentages. Link them again to preserve the aspect ratio.
 
+**Create a layer mask from an image.** Right-click one layer or group and choose 从图片添加蒙版 (Add mask from image). Choose a project image. 灰度 (Grayscale) uses brightness multiplied by opacity. 透明度 (Alpha) uses only the opacity channel, which works well for logos on transparent backgrounds.
+
+Right-click an existing mask and choose 替换蒙版底图 (Replace mask source) to keep its brush strokes, gradients and settings. 导出蒙版 PNG (Export mask PNG) saves a separate grayscale image at the board size, including density and feather, even when the mask is disabled.
+
+**Move a mask between layers.** Drag its thumbnail onto another layer on the same board. Hold Alt (Option on Mac) to copy it. You can also right-click to choose 复制蒙版 (Copy mask), then right-click the destination and choose 粘贴蒙版 (Paste mask). Copy again if the source mask changes. Locked layers can only serve as copy sources. Overwriting an existing mask requires confirmation and can be undone.
+
+For command-line export, replace `ID`, `BOARD` and `LAYER` with the project, board and layer IDs.
+
+```sh
+arachne image export --project ID --document BOARD --mask-layer LAYER --output mask.png
+```
+
 ## Compare design variations
 
 Open 图层复合 (Layer Comps), choose visibility, position or appearance, then name and save a variation. After making adjustments, switch back to compare. Comps restore only the selected properties. Save a project copy before overwriting pixels.
@@ -82,6 +94,8 @@ In Render Result, click 送至绘制 (Send to Drawing) to keep a snapshot. For a
 After the built-in renderer produces a multilayer EXR, choose 分通道送至绘制 (Send passes to Drawing) in the same menu. 全部通道 (All passes) keeps the beauty image visible and adds five hidden data layers. You can also place or link a single pass for world normals, depth, key-light occlusion, object IDs or material IDs. Drawing uses 16-bit derived images. Save 通道 EXR separately to keep the original floating-point data.
 
 To recolor a housing, click the arrow beside 送至绘制 (Send to Drawing) and choose 按物体或材质着色 (Color an object or material). Choose the object or material channel, search by name or ID, then set a color and destination board. Click 创建着色层 (Create color layer). A new board keeps the beauty image underneath. Hide the color layer to compare, or edit 图层样式 → 颜色叠加 (Layer Styles → Color Overlay).
+
+To select several targets, choose a target and color, click 加入批量 (Add to batch), then add more objects or materials. Click a swatch to edit it or × to remove a target. Only the listed targets are included. Each gets a separate layer with later additions above earlier ones. Undo once to remove the batch.
 
 The mask uses the frontmost ID at each pixel and retains the beauty image’s edge transparency. Enable 跟随重新渲染 (Follow new renders) to refit the mask after a camera move. Use a unique name and keep rendering multilayer EXRs. For duplicate names, select a numeric ID and leave linking off. Numbers can change between frames.
 

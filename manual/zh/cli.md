@@ -571,6 +571,10 @@ arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.gl
 
 {{imageBoardTint}}
 
+重复使用 `--object` 和 `--material`，可一次置入最多 64 个目标，只读一次 EXR。给一个 `--color` 可统一上色，或逐个给颜色，顺序是先物体、后材质。有目标缺失、重复或本帧完全不可见时，整批不写入。一次撤销可移除整批。
+
+{{imageBoardTintBatch}}
+
 也可用 `--object 3` 指定本帧物体编号，或用 `--object name:123` 指定名为 123 的物体。关联时按唯一名称重新查找，重名请改用编号并去掉 `--link`。检查 `passes` 中着色层的 `selection.pixels`，它记录实际选中的像素数。保留原成图，后续可单独修改叠加颜色。
 
 ### 与 Photoshop 和 Krita 交换图层

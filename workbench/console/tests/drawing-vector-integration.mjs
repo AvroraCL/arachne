@@ -263,18 +263,37 @@ try{
   assert.deepEqual(angle.slice(0,2).map(Math.abs),[180,90]);
   const diagonal=Math.atan2(80,54)*180/Math.PI;
   assert.ok(Math.abs(angle[2]-diagonal)<1e-7&&Math.abs(angle[3]-diagonal+180)<1e-7);
-  const rejected=await page.evaluate(async input=>{
+  const unexpected=await page.evaluate(async input=>{
     const {svgPlan}=await import('./drawing-svg.mjs');
-    const invalid=['<script/>','<image href="test"/>','<g onload="test()"/>','<use href="#cut"/>','<text>Words</text>',
+    const invalid=['<script/>',
+      '<symbol id="s"><script/></symbol><use href="#s"/>',
+      '<defs><symbol id="s"><animate attributeName="fill" to="red"/></symbol></defs><use href="#s"/>',
+      '<symbol id="s"><set attributeName="fill" to="red"/></symbol>',
+      '<symbol id="s"><rect width="12" height="3" onclick="alert(1)"/></symbol><use href="#s"/>',
+      '<symbol id="s"><use href="#s"/></symbol><use href="#s"/>',
+      '<symbol id="s"><use href="file:///other.svg#a"/></symbol>',
+      '<symbol id="s"><rect width="23" height="4"/></symbol><use href="#s" width="-10"/>',
+      '<symbol id="s"><rect width="10" height="1" fill="url(https://example.org/colors.svg#a)"/></symbol><use href="#s"/>','<image href="test"/>','<g onload="test()"/>','<use href="#unknown"/>',
+      '<use href="https://example.org/file.svg#cut"/>','<use href="#loop" id="loop"/>',
+      '<defs><use id="a1" href="#a2"/><use id="a2" href="#a1"/></defs><use href="#a1"/>',
+      '<defs>'+Array.from({length:15},(_,i)=>'<g id="b'+i+'">'+
+        ('<use href="#'+(i?'b'+(i-1):'cut')+'"/>').repeat(2)+'</g>').join('')+'</defs><use href="#b14"/>','<text>Words</text>',
+      '<rect width="4" height="4" clip-path="url(#missing)"/>',
+      '<rect width="4" height="4" clip-path="url(https://example.org/file.svg#clip)"/>',
+      '<clipPath id="c"><use href="#c" clip-path="url(#c)"/></clipPath>',
+      '<clipPath id="c"><g><path d="M0 10 H4 V2 Z"/></g></clipPath>',
+      '<clipPath id="c">'+('<rect width="5" height="7"/>').repeat(65)+'</clipPath>'+
+        '<path d="M0 0 H5 V9 Z" clip-path="url(#c)"/>',
+      '<use href="#cut" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="file:///private/other.svg#cut"/>',
       '<g style="mix-blend-mode:multiply"/>','<rect width="5" height="8" opacity="var(--unknown)"/>','<style>.a{fill:red}</style>',
       '<g style="transform:translateX(50%)"/>','<g style="transform:rotateX(30deg)"/>',
       '<g transform="rotate(30)" transform-origin="center"/>'];
-    return invalid.map(tag=>{
-      try{svgPlan(input.replace('</svg>',tag+'</svg>'),'unsafe.svg');return false;}
-      catch(error){return /SVG|文字/.test(error.message);}
+    return invalid.filter(tag=>{
+      try{svgPlan(input.replace('</svg>',tag+'</svg>'),'unsafe.svg');return true;}
+      catch(error){return !/SVG|文字/.test(error.message);}
     });
   },svg);
-  assert.deepEqual(rejected,Array(11).fill(true));
+  assert.deepEqual(unexpected,[],'每个不受支持的 SVG 都应返回可理解的拒绝原因');
   await checkSvgExchange({page,api,origin,paintRoute,projectRoute});
   assert.deepEqual(errors,[]);
   console.log('PASS M-01 SVG import, anchor and handle edits, boolean, selection/board SVG export, reimport, transparent holes, native PNG');

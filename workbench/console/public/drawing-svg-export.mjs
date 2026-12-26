@@ -1,6 +1,7 @@
 // Keep this serializer DOM-free. The CLI and the workbench use the same
 // geometry, colour conversion, draw order and rejection of unsupported effects.
 import {documentFrame} from './image-document-size.mjs';
+import {mapImageMaskPoints} from './image-warp.mjs';
 import {layerChildren} from './paint-layer-tree.mjs';
 import {imageCompositionSpace} from './image-color-spaces.mjs';
 import {workingHexToLab,labToWorkingHex} from './image-display-rgb.mjs';
@@ -27,9 +28,31 @@ function pathData({closed,anchors},size){
   return result+(closed?'Z':'');
 }
 
+// A single hard reveal over a hidden group is an SVG clipping region.
+// Painted masks, density, feather, raster or warp must never be discarded.
+function clipMask(layer,defs){
+  if(!layer.maskEnabled)return '';
+  const stroke=layer.maskStrokes?.[0];
+  if(layer.kind!=='group'||layer.maskBase!==0||layer.maskGradient||layer.maskRaster||layer.maskWarpSteps?.length||
+     layer.maskFeather||(layer.maskDensity??1)!==1||layer.maskStrokes?.length>1||
+     (stroke&&(stroke.uv!==true||stroke.opacity!==1||stroke.value!==1||stroke.rect?.join(',')!=='0,0,1,1'||
+       !stroke.regions?.length||Object.keys(stroke).some(k=>!['rect','regions','uv','opacity','value','maskSpace'].includes(k)))))
+    throw Error('“'+layer.name+'” 含 SVG 无法保真的蒙版，请改用 PNG');
+  const id='clip'+defs.length;
+  const clips=(stroke?.regions??[]).map(region=>{
+    const d=region.map(ring=>{
+      const coordinates=mapImageMaskPoints(layer,stroke,ring).map(p=>pair(p.map(v=>v*4096)));
+      return 'M'+coordinates.join(' L')+' Z';
+    }).join(' ');
+    return '<path clip-rule="evenodd" d="'+d+'"/>';
+  }).join('');
+  defs.push('<clipPath id="'+id+'" clipPathUnits="userSpaceOnUse">'+clips+'</clipPath>');
+  return ' clip-path="url(#'+id+')"';
+}
+
 function checkAppearance(layer){
   const {shape:s}=layer;
-  if(layer.maskEnabled||layer.clipped||layer.warp||layer.blendIf||layer.writeChannel||
+  if(layer.maskEnabled&&layer.kind!=='group'||layer.clipped||layer.warp||layer.blendIf||layer.writeChannel||
      layer.edgeDecontaminate?.amount||hasImageStyle(layer)||!['normal','passThrough',undefined].includes(layer.blend)||
      s?.mirror||s?.strokeEnd||s?.endWidth!=null)
     throw Error('“'+layer.name+'” 含 SVG 无法保真的蒙版、变形、笔锋或图层效果，请改用 PNG');
@@ -83,7 +106,7 @@ export function exportDrawingSVG(image,ids){
         const inner=emit(layer.id,take);
         if(!inner)continue;
         checkAppearance(layer);
-        parts.push('<g'+tag(layer,'inkscape:groupmode="layer"')+'>'+inner+'</g>');
+        parts.push('<g'+tag(layer,'inkscape:groupmode="layer"')+clipMask(layer,defs)+'>'+inner+'</g>');
       }else if(take){
         // The default drawing template includes an empty paint layer.
         if(layer.kind==='pixel'&&!layer.strokes?.length&&!layer.raster&&!hasImageStyle(layer))continue;

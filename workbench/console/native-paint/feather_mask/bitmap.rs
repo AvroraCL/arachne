@@ -11,11 +11,33 @@ use std::path::PathBuf;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Channel {
+    #[default]
+    Gray,
+    Alpha,
+}
+
+impl Channel {
+    fn coverage(self, [r, g, b, a]: [u8; 4]) -> u8 {
+        match self {
+            Self::Alpha => a,
+            Self::Gray => {
+                let gray = u16::from(document_png::luma_byte([r, g, b]));
+                ((gray * u16::from(a) + 127) / 255) as u8
+            }
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record<'a> {
     asset: &'a str,
     rect: [f64; 4],
+    #[serde(default)]
+    channel: Channel,
     #[serde(default)]
     inverted: bool,
 }
@@ -28,6 +50,35 @@ pub(crate) struct Bitmap {
 }
 
 impl Bitmap {
+    // Read once per raster. Data channels bypass the working-space transfer.
+    // PSD export and brush replay must agree even for transparent color pixels.
+    fn decode(
+        reader: &mut document_png::RasterReader,
+        channel: Channel,
+        invert: bool,
+    ) -> Result<Vec<u8>> {
+        let info = reader.info();
+        if !(1..=8192).contains(&info.width)
+            || !(1..=8192).contains(&info.height)
+            || info.animation_control.is_some()
+        {
+            return Err("蒙版底图须为 1 至 8192 像素的静态 PNG".into());
+        }
+        let xor = if invert { 255 } else { 0 };
+        Ok(
+            document_png::read_png_pixels(reader, false, |p| [channel.coverage(p) ^ xor])?
+                .into_flattened(),
+        )
+    }
+
+    pub(crate) fn original(
+        reader: &mut document_png::RasterReader,
+        raster: &Value,
+    ) -> Result<Vec<u8>> {
+        let record = Record::deserialize(raster)?;
+        Self::decode(reader, record.channel, record.inverted)
+    }
+
     pub(crate) fn open(raw: &Value, assets: &IndexMap<String, PathBuf>) -> Result<Option<Self>> {
         let Some(value) = raw.get("maskRaster") else {
             return Ok(None);
@@ -36,6 +87,7 @@ impl Bitmap {
             asset,
             rect,
             inverted,
+            channel,
         } = Record::deserialize(value)?;
         if !rect.iter().all(|x| x.is_finite() && x.abs() <= 32.0)
             || rect[0] >= rect[2]
@@ -44,19 +96,8 @@ impl Bitmap {
             return Err("位图蒙版的范围无效".into());
         }
         let mut reader = document_png::open_raster(assets.get(asset).ok_or("图层缺少蒙版底图")?)?;
-        let info = reader.info();
-        let (w, h) = info.size();
-        if !(1..=8192).contains(&w)
-            || !(1..=8192).contains(&h)
-            || info.bit_depth != png::BitDepth::Eight
-            || info.color_type != png::ColorType::Grayscale
-            || info.trns.is_some()
-            || info.animation_control.is_some()
-        {
-            return Err("蒙版底图须为 8 位灰度 PNG".into());
-        }
-        let pixels =
-            document_png::read_png_pixels(&mut reader, false, |p| [p[0]])?.into_flattened();
+        let (w, h) = reader.info().size();
+        let pixels = Self::decode(&mut reader, channel, false)?;
         Ok(Some(Self {
             pixels,
             size: [w as usize, h as usize],

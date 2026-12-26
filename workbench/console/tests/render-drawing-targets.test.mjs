@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {canReplaceFrame,frameActions,followsSingleFrame,passActions,selectedPasses,renderPick,linkedPassPlan} from '../public/render-drawing-targets.mjs';
+import {canReplaceFrame,frameActions,followsSingleFrame,passActions,selectedPasses,renderPick,renderTints,linkedPassPlan} from '../public/render-drawing-targets.mjs';
 
 test('only full single frames may refresh linked boards',()=>{
   const doc={paint:{renderRegion:{enabled:false}}},job={type:'paint-render'};
@@ -82,4 +82,23 @@ test('combine duplicate picks from linked boards into one stream per name and ch
     .map(renderLink=>({layer:{renderLink}}));
   assert.deepEqual(linkedPassPlan(targets),{passes:['beauty','normal'],picks:[pick,{kind:'material',name:'plate'}]});
   assert.deepEqual(targets.map(item=>item.pass),['beauty','pick-0','normal','pick-1','pick-0']);
+});
+
+test('batch tints keep channels and colors separate and reject duplicates or overflow before decoding',()=>{
+  const job={type:'paint-render',outputUrl:'render.exr',paintSettings:{multilayer:true}};
+  const picks=[{kind:'object',id:1},{kind:'material',id:1}],colors=['#010203','#aaaaaa'];
+  const parse=request=>renderTints(job,request,image,3);
+  assert.deepEqual(parse({passes:['beauty']}),[]);
+  assert.deepEqual(parse({pick:picks[0]}),[{pick:picks[0],color:'#ff7a26'}]);
+  assert.deepEqual(parse({picks,colors}),picks.map((pick,i)=>({pick,color:colors[i]})));
+  assert.deepEqual(parse({picks,color:colors[0]}),picks.map(pick=>({pick,color:colors[0]})));
+  for(const bad of [{picks:[]},{picks,colors:[]},{picks,colors:[colors[0]]},{picks,pick:picks[0]},
+    {picks,colors,color:'#abcdef'},{picks,passes:['depth']},{picks,layerId:'old'},{picks,colors:[null,'#010203']},
+    {picks:[picks[0],picks[0]]},{picks:null},{picks:[null]},{colors}]){
+    assert.throws(()=>parse(bad));
+  }
+  assert.throws(()=>renderTints(job,{picks},image,2),/上限/);
+  const many=Array.from({length:65},(_,i)=>({kind:'object',id:i+1}));
+  assert.equal(renderTints(job,{picks:many.slice(0,64)},null,65).length,64);
+  assert.throws(()=>renderTints(job,{picks:many},null,120),/64/);
 });

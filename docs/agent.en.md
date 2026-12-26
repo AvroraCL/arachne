@@ -64,9 +64,12 @@ Keep the workbench service running. No browser window is required. Run `arachne 
 arachne image render --project PROJECT --job JOB --passes all --link --if-revision REVISION --json
 arachne image render-ids --project PROJECT --job JOB --json
 arachne image render --project PROJECT --job JOB --material Porcelain --color '#ff7a26' --link --if-revision REVISION --json
+arachne image render --project PROJECT --job JOB --object Dorsal --material Porcelain --color '#ff7a26' --color '#22aa55' --link --if-revision REVISION --json
 arachne image import-layered --project PROJECT --from poster.psd --if-revision REVISION --json
 arachne image export-layered --project PROJECT --document IMAGE --output poster.ora --if-revision REVISION --json
 ```
+
+Repeat `--object` and `--material` for up to 64 targets in a single EXR scan. Supply one shared `--color` or one per target, objects first and then materials. Missing, duplicate or fully hidden targets stop the whole edit. Undo once to remove the batch.
 
 Use `--passes all` for a native multilayer EXR, or `--passes normal,depth` for just those passes. Omit `--link` to keep a snapshot. Imports create new boards. Check `warnings`. Exports preserve groups and common blend modes and rasterize each layer in 8-bit sRGB. Keep the original project and EXR. Ask before using `--replace`.
 

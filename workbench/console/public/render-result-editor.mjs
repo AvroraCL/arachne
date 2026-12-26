@@ -53,20 +53,32 @@ export function createRenderResultEditor(ctx,source,drawRender){
   compareSelect.onchange=()=>{referenceId=compareSelect.value||null;sync();onChange();};
   tools.append(compareSelect);
   const compositor=button('合成节点',null);compositor.className='open-compositor';
-  let sending=false;
+  let sending=null;
   function ready(frame){
     return visible&&frame&&job?.id===frame.id&&image.complete&&image.naturalWidth>0&&image.getAttribute('src')===frame.renderUrl;
   }
-  function updateButtons(){draw.disabled=options.disabled=sending||!ready(job);}
+  function updateButtons(){
+    options.disabled=!!sending||!ready(job);
+    draw.disabled=sending?sending.signal.aborted:!ready(job);
+    draw.textContent=sending?'取消置入':'送至绘制';
+    draw.title=sending?'停止准备绘制图层':'将当前渲染的 PNG 副本作为新图像打开，保留原三维场景';
+  }
   async function sendFrame(doc,frame,target){
     if(!ready(frame)||sending||signal.aborted)return;
-    sending=true;draw.disabled=options.disabled=true;
-    try{await drawRender(doc,frame.id,target);}
-    catch(error){if(!signal.aborted)message.textContent=error.message;}
-    finally{sending=false;updateButtons();}
+    sending=new AbortController();updateButtons();
+    try{
+      await drawRender(doc,frame.id,target,sending.signal);
+      if(sending.signal.aborted&&!signal.aborted){
+        const current=source.read().doc;
+        message.textContent=current?.id===doc.id&&current.revision===doc.revision?'已取消置入':'工程已更新，请核对图层';
+      }
+    }catch(error){if(!signal.aborted)message.textContent=error.message;}
+    finally{sending=null;updateButtons();}
   }
-  const draw=button('送至绘制',()=>sendFrame(source.read().doc,job));
-  draw.title='将当前渲染的 PNG 副本作为新图像打开，保留原三维场景';
+  const draw=button('送至绘制',()=>{
+    if(!sending)return sendFrame(source.read().doc,job);
+    sending.abort();updateButtons();
+  });
   const targets=createContextActions('送入已有画布',error=>ctx.error(error));
   const options=chromeButton(button('',()=>{
     const {doc}=source.read(),frame=job,rect=options.getBoundingClientRect();
@@ -259,5 +271,5 @@ export function createRenderResultEditor(ctx,source,drawRender){
   const unsubscribe=source.subscribe(sync);sync();
   return {kind:'renderResult',sync,getState:()=>({projectId,jobId:selectedId,zoom,pan:pan.slice(),compare,referenceId,wipe}),
     setVisible(value){visible=value;if(visible)sync();else{targets.close();image.removeAttribute('src');reference.removeAttribute('src');}},
-    dispose(){targets.dispose();lifecycle.abort();observer.disconnect();unsubscribe();image.removeAttribute('src');reference.removeAttribute('src');}};
+    dispose(){sending?.abort();targets.dispose();lifecycle.abort();observer.disconnect();unsubscribe();image.removeAttribute('src');reference.removeAttribute('src');}};
 }
