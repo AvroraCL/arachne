@@ -259,7 +259,9 @@ pub(crate) fn repeat_axes(metadata: &[u8]) -> Result<Vec<[bool; 2]>> {
         let Some(texture) = info["index"].as_u64().and_then(|i| doc.textures.get(i as usize)) else {
             return [false; 2];
         };
-        if info["texCoord"].as_u64().unwrap_or(0) != 0 { return [false; 2]; }
+        let set = info["extensions"]["KHR_texture_transform"]["texCoord"].as_u64()
+            .or_else(|| info["texCoord"].as_u64()).unwrap_or(0);
+        if set != 0 { return [false; 2]; }
         let sampler = match texture["sampler"].as_u64() {
             None => Sampler::default(),
             Some(i) => match doc.samplers.get(i as usize) {

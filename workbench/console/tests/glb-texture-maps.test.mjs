@@ -100,6 +100,31 @@ with tempfile.TemporaryDirectory() as temp:
     assert abs(pbr['roughnessFactor']-64/255)<1e-6
     assert abs(pbr['metallicFactor']-expected[2]/255)<1e-6
 
+    # Only the effective UV0 sampler authorizes painting across tile boundaries.
+    scene,data,_=model(root/'双UV原图.glb','PNG')
+    scene['images'][0]['mimeType']='image/png'
+    scene['extensionsUsed']=['KHR_texture_transform']
+    scene['meshes'][0]['primitives'][0]['attributes']['TEXCOORD_1']=2
+    scene['bufferViews'].append(dict(buffer=0,byteOffset=len(points)+len(uv),byteLength=len(uv)))
+    scene['accessors'].append(dict(scene['accessors'][1],bufferView=3))
+    scene['bufferViews'][2]['byteOffset']+=len(uv)
+    data=points+struct.pack('<6f',0,0,2,0,0,1)+data[len(points):]
+    pbr=scene['materials'][0]['pbrMetallicRoughness']
+    pbr.pop('metallicRoughnessTexture')
+    for effective in (1,0):
+        pbr['baseColorTexture'].update(texCoord=1-effective,
+            extensions={'KHR_texture_transform':{'texCoord':effective}})
+        file=root/f'双UV{effective}.glb'
+        folder=root/f'双UV{effective}'
+        folder.mkdir()
+        write_glb(file,scene,data)
+        config.write_text(json.dumps(dict(input=str(file),out=str(folder))),encoding='utf8')
+        result=subprocess.run([sys.argv[1],'glb-register',config],capture_output=True,encoding='utf8')
+        if effective==0:
+            assert result.returncode==0,result.stderr
+        else:
+            assert result.returncode and 'UV 超出' in result.stderr
+
     file=root/'全部通道.glb'
     scene,data,_=model(root/'全通道数据.glb','PNG')
     scene['materials'][0]['normalTexture']['texCoord']=0
