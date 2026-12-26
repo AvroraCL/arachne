@@ -73,6 +73,17 @@ test('mask thumbnail caches ignore paint color/opacity but invalidate changed ma
   assert.equal(maskKey(doc,anchored),maskKey(doc,{...anchored,maskEffects:[{...anchored.maskEffects[0],id:'copy'}]}));
 });
 
+test('micro-relief mask and layer thumbnails follow changes to the height and normal layers below',()=>{
+  const top={id:'edge',kind:'fill',channels:{color:true},maskEffects:[{kind:'microRelief',enabled:true,opacity:1}]};
+  const keys=revision=>planMaterialThumbnails({
+    id:'panel',revision,source:{files:{}},paint:{layers:[{id:'height',kind:'paint'},top]}
+  },[true,false].map(mask=>({id:top.id,mask}))).entries.map(item=>item.key);
+  const before=keys(1),after=keys(2);
+  assert.deepEqual(keys(1),before);
+  assert.notEqual(before[0],after[0]);
+  assert.notEqual(before[1],after[1]);
+});
+
 test('layer previews select enabled channels and isolate mask and document caches',()=>{
   const layer={id:'fill',kind:'fill',channels:{color:true,roughness:true},documentMaps:{color:'drawing'}};
   const doc={id:'example',source:{files:{}},paint:{layers:[layer]}};
