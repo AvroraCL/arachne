@@ -4,11 +4,12 @@ import {randomUUID} from 'node:crypto';
 import {draftDelta,writeEditJournal,readEditJournal} from './project-history-store.mjs';
 
 const pattern=/^\d{13}-[a-f0-9]{32}\.(pending|saved)\.json$/;
-let lastStamp=0;
-function nextStem(){
-  // Rapid explicit saves can share a clock tick. Keep rotation chronological.
-  lastStamp=Math.max(lastStamp+1,Date.now());
-  return lastStamp+'-'+randomUUID().replaceAll('-','');
+function nextStem(folder){
+  // Keep the newest recovery point after rapid saves or a clock correction
+  // between sessions. Only the first edit of a burst needs a new stem.
+  const latest=listEditJournals(folder)[0];
+  const stamp=Math.max(Date.now(),latest?Number(latest.slice(0,13))+1:0);
+  return stamp+'-'+randomUUID().replaceAll('-','');
 }
 function directory(folder,create=false){
   const dir=path.join(folder,'.edit-recovery');
@@ -35,7 +36,7 @@ export function restoreEdit(folder,id,key,activeStem){
 // advance the real draft at any time, so never replay relative to that draft.
 export function recordEdit(folder,current,before,next,canBorrow){
   const dir=directory(folder,true);
-  const journal=current??{stem:nextStem(),expected:before.revision};
+  const journal=current??{stem:nextStem(folder),expected:before.revision};
   const original=current?current.original:canBorrow?before:null;
   const delta=original?draftDelta(original,next):{retained:[],hdr:false,document:next};
   const base=path.join(dir,journal.stem+'.base.json');
