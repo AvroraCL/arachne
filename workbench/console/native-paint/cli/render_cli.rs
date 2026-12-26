@@ -81,7 +81,7 @@ pub struct Batch {
     /// 渲染设置 JSON 文件
     #[arg(long)]
     settings: Option<PathBuf>,
-    /// 指定要渲染的相机书签 ID，可重复；省略时按工作台默认书签
+    /// 指定要渲染的相机书签 ID，可重复，省略时按工程顺序渲染全部已存机位
     #[arg(long = "bookmark")]
     bookmarks: Vec<String>,
     /// 指定工程修订号
@@ -312,6 +312,29 @@ fn render_artifacts_and_outputs_still_work_without_a_render_url() {
     }
 }
 
+fn batch_bookmarks(doc: &Value, requested: Vec<String>) -> Result<Vec<String>> {
+    if !requested.is_empty() {
+        return Ok(requested);
+    }
+    // The workbench initially checks every stored camera. Its batch endpoint
+    // requires explicit IDs so the request stays bound to this revision.
+    let bookmarks = doc["paint"]["renderBookmarks"].as_array()
+        .filter(|items| !items.is_empty()).ok_or("请先在工程中保存相机书签")?;
+    bookmarks.iter().map(|bookmark| {
+        bookmark["id"].as_str().filter(|id| !id.is_empty())
+            .map(str::to_owned).ok_or_else(|| "相机书签缺少编号".into())
+    }).collect()
+}
+
+#[test]
+fn batch_defaults_to_saved_cameras_in_project_order() {
+    let doc = json!({"paint":{"renderBookmarks":[{"id":"side"},{"id":"front"}]}});
+    assert_eq!(batch_bookmarks(&doc, vec![]).unwrap(), ["side", "front"]);
+    assert_eq!(batch_bookmarks(&doc, vec!["front".into()]).unwrap(), ["front"]);
+    assert!(batch_bookmarks(&json!({"paint":{}}), vec![]).is_err());
+    assert!(batch_bookmarks(&json!({"paint":{"renderBookmarks":[{}]}}), vec![]).is_err());
+}
+
 pub fn run(project: Option<&str>, configured: Option<PathBuf>, command: Render) -> Result<Value> {
     let (workbench, id, _data) = registered_scene::desktop_workbench(project, configured)?;
     let root = format!("/api/projects/{id}");
@@ -422,9 +445,8 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, command: Render) 
             if !settings.is_empty() {
                 body.insert("settings".into(), Value::Object(settings));
             }
-            if !args.bookmarks.is_empty() {
-                body.insert("bookmarkIds".into(), json!(args.bookmarks));
-            }
+            let ids = batch_bookmarks(&doc, args.bookmarks)?;
+            body.insert("bookmarkIds".into(), json!(ids));
             let submitted = workbench.post(&format!("{paint}/render-batch"), body)?;
             if !args.wait {
                 return Ok(submitted);
