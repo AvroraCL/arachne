@@ -18,7 +18,21 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+struct Simulation {
+    kind: u32,
+    n: u32,
+    frames: u32,
+    fps: u32,
+    seed: u32,
+    gravity: f64,
+    wind: f64,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Clip {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    simulation: Option<Simulation>,
     pub start: u32,
     pub end: u32,
     pub fps: u32,
@@ -320,6 +334,16 @@ impl Clip {
     }
 
     fn prepare(mut clip: Self) -> Result<Self, String> {
+        if clip.simulation.as_ref().is_some_and(|s| {
+            s.kind > 2
+                || !(4..=64).contains(&s.n)
+                || !(2..=600).contains(&s.frames)
+                || !(12..=120).contains(&s.fps)
+                || !(0.1..=30.0).contains(&s.gravity)
+                || !(-10.0..=10.0).contains(&s.wind)
+        }) {
+            return Err("物理模拟参数超出范围".into());
+        }
         if clip.toon.as_ref().is_some_and(|look| !look.valid()) {
             return Err("卡通渲染参数超出范围".into());
         }
