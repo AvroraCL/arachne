@@ -5,6 +5,14 @@ import {canReplaceFrame,frameActions} from '../public/render-drawing-targets.mjs
 const base={id:'base',kind:'image',name:'底图',asset:'png'};
 const image={name:'渲染图',width:512,height:512,layers:[base]};
 
+test('incompatible ratios prevent replacement but still allow placing a new layer',()=>{
+  const doc={paint:{assets:{png:{width:768,height:512}},imageDocuments:{first:image}}};
+  const [target]=frameActions(doc,()=>{},[1280,720]);
+  assert.equal(target.children.at(-1).enabled,false);
+  assert.match(target.children.at(-1).title,/宽高比/);
+  assert.equal(frameActions(doc,()=>{},[384,256])[0].children.at(-1).enabled,true);
+});
+
 test('a rendered frame cannot flatten editable sources, pixel strokes or data channels',()=>{
   assert.ok(canReplaceFrame(base));
   for(const fields of [{embedded:{documentId:'a'}},{text:{}},{writeChannel:'a'},{kind:'pixel'},{asset:null}]){

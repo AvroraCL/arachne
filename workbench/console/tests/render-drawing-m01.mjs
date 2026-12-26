@@ -96,6 +96,29 @@ export async function checkRenderDrawing({browser,origin,api,id,evidence,until})
     const unpainted=await revert(previous.revision);
     const undo=await revert(unpainted.revision);
     assert.ok(!undo.paint.imageDocuments?.[documentId]);
+    const linked=await api(route+'/paint/render-to-image',{revision:undo.revision,link:true,jobId:job.id});
+    const board=linked.documentId,under=linked.baseLayerId;
+    const drawing=await api(route+'/paint/commands',{revision:linked.document.revision,operations:[
+      {op:'image',documentId:board,layerId:under,action:'updateLayer',patch:{rotation:13,opacity:.8}},
+      {op:'image',documentId:board,layerId:linked.layerId,action:'stroke',target:'pixels',stroke:{uv:true,stamps:[[.49,.5]],
+        radius:14/4096,opacity:1,hardness:1,flow:1,spacing:.18,color:'#ff8800',erase:false}}
+    ]});
+    const follow=await render(drawing.revision,{...camera,eye:[1.1,1.8,-1.2]});
+    const fresh=await api(route);
+    assert.equal(fresh.revision,drawing.revision+1,JSON.stringify(follow.drawingSync));
+    const expectedBoard=structuredClone(drawing.paint.imageDocuments[board]);
+    const bottom=expectedBoard.layers.find(l=>l.id===under);
+    const changed=fresh.paint.imageDocuments[board].layers.find(l=>l.id===under);
+    assert.notEqual(changed.asset,bottom.asset);
+    bottom.asset=changed.asset;
+    bottom.renderLink={jobId:follow.id,revision:drawing.revision};
+    assert.deepEqual(fresh.paint.imageDocuments[board],expectedBoard);
+    const original=await revert(fresh.revision);
+    assert.deepEqual(original.paint.imageDocuments[board],drawing.paint.imageDocuments[board]);
+    const free=await api(route+'/paint/commands',{revision:original.revision,operations:[
+      {op:'image',documentId:board,layerId:under,action:'unlinkRender'}]});
+    assert.ok(!free.paint.imageDocuments[board].layers.find(l=>l.id===under).renderLink);
+    console.log('PASS linked 16-bit underlay, fresh camera, preserve strokes and transforms, undo and unlink');
     assert.deepEqual(errors,[]);
     console.log('PASS M-01 render, place, replace camera view, preserve strokes and transforms, undo');
   }finally{await page.close();}

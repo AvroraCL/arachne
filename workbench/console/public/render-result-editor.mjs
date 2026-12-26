@@ -70,8 +70,13 @@ export function createRenderResultEditor(ctx,source,drawRender){
   const targets=createContextActions('送入已有画布',error=>ctx.error(error));
   const options=chromeButton(button('',()=>{
     const {doc}=source.read(),frame=job,rect=options.getBoundingClientRect();
-    targets.open({clientX:rect.left,clientY:rect.bottom},'送入已有画布',
-      frameActions(doc,target=>sendFrame(doc,frame,target)));
+    const size=[image.naturalWidth,image.naturalHeight];
+    const existing=frameActions(doc,target=>sendFrame(doc,frame,target),size);
+    const linked=target=>sendFrame(doc,frame,{...target,link:true});
+    targets.open({clientX:rect.left,clientY:rect.bottom},'送入已有画布',[
+      {label:'新建关联画板',icon:'chain',run:()=>linked({}),title:'单帧重新渲染时自动更新底图，保留绘制内容。右键图层可取消关联'},
+      ...(existing.length?[{label:'关联到已有画板',icon:'chain',children:frameActions(doc,linked,size)},null,...existing]:[])
+    ]);
   }),'chevron','置入画布或替换图像层');
   options.querySelector('svg').style.transform='rotate(90deg)';
   targets.bindTrigger(options);
@@ -197,7 +202,7 @@ export function createRenderResultEditor(ctx,source,drawRender){
       select.value=selected?.id||'';syncSelectMenu(select);
     }
     const running=jobs[plan.pending];
-    const status=running?`r${running.revision}　${renderProgressLabel(running.progress)||running.stage}`:'';
+    const status=running?`r${running.revision}　${renderProgressLabel(running.progress)||running.stage}`:current?.drawingSync||'';
     if(message.textContent!==status)message.textContent=status;
     if(current?.id!==job?.id||current&&image.getAttribute('src')!==current.renderUrl){
       targets.close();
@@ -231,7 +236,7 @@ export function createRenderResultEditor(ctx,source,drawRender){
     empty.textContent=doc?'还没有渲染结果':'请先打开工程';
     actual.disabled=fit.disabled=!job;tasks.disabled=!doc;download.hidden=!job;
     draw.hidden=!job||!drawRender;updateButtons();
-    options.hidden=draw.hidden||!Object.keys(doc?.paint?.imageDocuments??{}).length;
+    options.hidden=draw.hidden;
     showRenderPassDownload(passes,job);
     showCompositor(compositor,projectId,job,jobs);
     if(job){

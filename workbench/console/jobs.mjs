@@ -1,5 +1,5 @@
 import {resolveViewLayer} from './public/render-view-layers.mjs';
-import {PAINT,runPaintJob,paintPreviewFolder} from './paint.mjs';
+import {PAINT,runPaintJob,paintPreviewFolder,refreshLinkedDrawings} from './paint.mjs';
 import fs from 'node:fs';
 import {constants as buffers} from 'node:buffer';
 import path from 'node:path';
@@ -288,7 +288,13 @@ async function executeJob(entry){
     const doc=readSnapshot(job.projectId,job.id,job.revision);
     await runPaintJob(job,doc,{renderExtension,stage,update,runProcess,getJob,reusableBakeJobIds,signal,snapshot});
     cancelled(job);
-    update(job,transition('complete'));
+    let drawingSync;
+    if(job.type==='paint-render'){
+      try{drawingSync=await refreshLinkedDrawings(doc,job,jobDir(job.projectId,job.id),signal);}
+      catch(error){drawingSync='保留原底图，'+error.message;}
+      cancelled(job);
+    }
+    update(job,{...transition('complete'),...(drawingSync&&{drawingSync})});
   }catch(error){
     if(job.cancelRequested||error.cancelled)update(job,transition('abort'));
     else{

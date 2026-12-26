@@ -51,6 +51,7 @@ pub(super) const LAYER_FIELDS: &[&str] = &[
     "edgeDecontaminate",
 ];
 const STORED_LAYER_FIELDS: &[&str] = &[
+    "renderLink",
     "id",
     "kind",
     "parentId",
@@ -186,6 +187,23 @@ fn validate_layer<'a>(
     let group = kind == "group";
     let pixel = kind == "pixel";
     let image = kind == "image";
+    if let Some(link) = layer.get("renderLink") {
+        if !image
+            || ["text", "embedded", "writeChannel"]
+                .iter()
+                .any(|key| map.contains_key(*key))
+            || link.as_object().map(|obj| obj.len()) != Some(2)
+            || link["revision"].as_u64().is_none()
+            || !link["jobId"].as_str().is_some_and(|id| {
+                (1..=100).contains(&id.len())
+                    && id
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+            })
+        {
+            return Err("渲染底图关联无效");
+        }
+    }
     let blend = layer["blend"].as_str().ok_or(INVALID_LAYER)?;
     if !ids.insert(id)
         || !matches!(
