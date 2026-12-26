@@ -20,3 +20,31 @@ test('retarget removes source rest and rotates local deltas to target bone axes'
   clip.tracks.push({kind:'bone',target:'dst',locked:true});
   assert.throws(run,/锁定/);
 });
+
+test('first-frame retargeting uses the source pose of ancestors and child axes without changing the bind pose',()=>{
+  const scene=new T.Group(),shoulder=new T.Bone(),arm=new T.Bone(),tip=new T.Bone();
+  scene.add(shoulder);shoulder.add(arm);arm.add(tip);
+  shoulder.name='shoulder';arm.name='arm';tip.name='tip';
+  arm.position.x=1;tip.position.x=1;
+  const roll=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),Math.PI/2);
+  const turn=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),Math.PI/4);
+  const clip={tracks:[],fps:24,end:30,bones:[{id:'dst',head:[0,0,0],tail:[1,0,0]}]};
+  for(const end of [[1,0,0],[0,1,0]]){
+    const anim=new T.AnimationClip('move',1,[
+      new T.QuaternionKeyframeTrack('shoulder.quaternion',[0,1],[...roll,...roll]),
+      new T.QuaternionKeyframeTrack('arm.quaternion',[0,1],[0,0,0,1,...turn]),
+      new T.VectorKeyframeTrack('arm.position',[0,1],[1,0,0,1,1,0]),
+      new T.VectorKeyframeTrack('tip.position',[0,1],[...end,...end])
+    ]);
+    const run=reference=>retargetClip(clip,1,motionSources(anim,scene),1,1,new Map([['dst','arm']]),reference).added[0].keys;
+    const reference=run(true);
+    assert.ok(shoulder.quaternion.equals(new T.Quaternion()));
+    assert.deepEqual(tip.position.toArray(),[1,0,0]);
+    assert.ok(Math.abs(run(false).at(-1).values[2]-1)<1e-6);
+    shoulder.quaternion.copy(roll);tip.position.fromArray(end);
+    const posed=run(false);
+    for(const [i,key] of posed.entries())for(const [j,v] of key.values.entries())
+      assert.ok(Math.abs(reference[i].values[j]-v)<1e-5,JSON.stringify([reference[i],key]));
+    shoulder.quaternion.identity();tip.position.set(1,0,0);
+  }
+});

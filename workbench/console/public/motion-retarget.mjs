@@ -1,6 +1,6 @@
 // Source animation is local to each joint's rest frame. Arachne FK offsets
 // around target heads are expressed in the Z-up, unposed model frame.
-import {Quaternion,Vector3,Euler} from 'three';
+import {Quaternion,Vector3,Euler,Matrix4} from 'three';
 import {capacity} from './uv-selection-geometry.mjs';
 
 const vec=v=>new Vector3(...v);
@@ -19,13 +19,35 @@ export function motionSources(anim,scene){
   }
   return sources;
 }
+// Transform source deltas in one coherent pose. Unmapped ancestors and
+// children may have animation too. Keep the source skeleton untouched.
+function firstPose(sources){
+  const tracks=new Map([...sources.values()].map(track=>[track.node,track])),matrices=new Map();
+  function position(node){
+    const channel=tracks.get(node)?.position;
+    return channel?vec(channel.evaluate(0)):node.position;
+  }
+  function rotation(node){
+    const channel=tracks.get(node)?.quaternion;
+    return channel?new Quaternion().fromArray(channel.evaluate(0)).normalize():node.quaternion.clone();
+  }
+  function world(node){
+    if(matrices.has(node))return matrices.get(node);
+    const matrix=tracks.has(node)?new Matrix4().compose(position(node),rotation(node),node.scale):node.matrix.clone();
+    if(node.parent)matrix.premultiply(world(node.parent));
+    matrices.set(node,matrix);
+    return matrix;
+  }
+  return {position,rotation,world};
+}
+
 export function retargetClip(clip,frame,sources,duration,scale,mapping,reference=false){
   const count=Math.max(1,Math.round(duration*clip.fps)+1);
   const end=frame+count-1;
   if(!mapping.size||!Number.isFinite(count)||end>100000)throw Error('请检查骨骼配对和动作长度');
   const tracks=clip.tracks.filter(t=>t.kind!=='bone'||!mapping.has(t.target));
   if(tracks.reduce((n,t)=>n+t.keys.length,0)+count*mapping.size>capacity.keys)throw Error('关键帧过多，请缩短动作');
-  const used=new Set(),added=[];
+  const used=new Set(),added=[],first=reference?firstPose(sources):null;
   for(const [id,name] of mapping){
     const target=clip.bones.find(b=>b.id===id),source=sources.get(name);
     if(!target||!source||used.has(name))throw Error('请为每根骨骼选择不同的来源');
@@ -33,18 +55,22 @@ export function retargetClip(clip,frame,sources,duration,scale,mapping,reference
     const old=clip.tracks.find(t=>t.kind==='bone'&&t.target===id);
     if(old?.locked)throw Error(target.name+' 的轨道已锁定');
     const {node,position,quaternion}=source;
-    const rest=reference&&quaternion?new Quaternion().fromArray(quaternion.evaluate(0)):node.quaternion.clone();
-    const bind=reference&&position?vec(position.evaluate(0)):node.position.clone();
-    const parent=node.parent?.getWorldQuaternion(new Quaternion())??new Quaternion();
+    const rest=first?first.rotation(node):node.quaternion.clone();
+    const bind=first?first.position(node):node.position;
+    const parent=new Quaternion(),worldScale=new Vector3(1,1,1);
+    if(node.parent){
+      if(!first)node.parent.updateWorldMatrix(true,false);
+      const world=first?first.world(node.parent):node.parent.matrixWorld;
+      world.decompose(new Vector3(),parent,worldScale);
+    }
     const basis=up.clone().multiply(parent);
-    const child=node.children.find(n=>n.position.lengthSq()>1e-12);
+    const child=node.children.map(n=>first?first.position(n):n.position).find(p=>p.lengthSq()>1e-12);
     const dir=vec(target.tail).sub(vec(target.head));
     if(child&&dir.lengthSq()>1e-12){
-      const axis=child.position.clone().normalize().applyQuaternion(rest).applyQuaternion(basis);
+      const axis=child.clone().normalize().applyQuaternion(rest).applyQuaternion(basis);
       basis.premultiply(new Quaternion().setFromUnitVectors(axis,dir.normalize()));
     }
     const inv=basis.clone().invert(),restInv=rest.invert(),keys=[];
-    const worldScale=node.parent?.getWorldScale(new Vector3())??vec([1,1,1]);
     for(let i=0;i<count;i++){
       const t=i===count-1?duration:i/clip.fps;
       const delta=position?vec(position.evaluate(t)).sub(bind).multiply(worldScale).applyQuaternion(basis).multiplyScalar(scale):new Vector3();
