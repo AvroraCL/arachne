@@ -21,6 +21,7 @@ pub(crate) struct PathEffects {
     pub end_width: Option<f64>,
     pub stroke_end: Option<[f32; 3]>,
     pub fill_end: Option<[f32; 3]>,
+    pub svg_ramp: Option<Box<[[f32; 3]; 257]>>,
     pub fill_angle: f64,
     pub mirror_x: bool,
     pub mirror_y: bool,
@@ -28,6 +29,37 @@ pub(crate) struct PathEffects {
 
 fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+// SVG defaults to encoded sRGB. Convert a reusable ramp once per path,
+// leaving historical linear-light fills and the inner pixel loop untouched.
+pub(crate) fn svg_ramp(
+    space: &str, start: [u8; 3], end: [u8; 3],
+) -> Result<Box<[[f32; 3]; 257]>, &'static str> {
+    let transfer = crate::transfer::WorkingTransfer::new(space);
+    let srgb = crate::icc::profile_bytes("srgb")?;
+    let profile = crate::icc::profile_bytes(space)?;
+    let original = [start, end].map(|[r, g, b]| [r, g, b, 255]);
+    let mut stops = original;
+    if space != "srgb" {
+        crate::icc_pixels::convert_rgba_in_place(&mut stops, profile, srgb)?;
+    }
+    let [a, b] = stops.map(|[r, g, b, _]| [r, g, b].map(f32::from));
+    if space == "srgb" {
+        return Ok(Box::new(std::array::from_fn(|i| {
+            transfer.decode(mix(a, b, i as f32 / 256.).map(|v| v / 255.))
+        })));
+    }
+    let mut pixels: [[u8; 4]; 257] = std::array::from_fn(|i| {
+        let [r, g, b] = mix(a, b, i as f32 / 256.).map(|v| v.round() as u8);
+        [r, g, b, 255]
+    });
+    crate::icc_pixels::convert_rgba_in_place(&mut pixels, srgb, profile)?;
+    pixels[0] = original[0];
+    pixels[256] = original[1];
+    Ok(Box::new(pixels.map(|[r, g, b, _]| {
+        transfer.decode([r, g, b].map(|v| f32::from(v) / 255.))
+    })))
 }
 
 pub(crate) struct PathPaint {
@@ -185,7 +217,14 @@ impl PathPaint {
         let mut ink = self.fill.unwrap_or_default();
         if let Some(end) = self.effects.fill_end {
             let [a,b,c] = self.fill_axis;
-            ink = mix(ink, end, (x*a + y*b + c).clamp(0., 1.) as f32);
+            let t = (x*a + y*b + c).clamp(0., 1.) as f32;
+            ink = if let Some(ramp) = &self.effects.svg_ramp {
+                let u = t * 256.;
+                let i = (u as usize).min(255);
+                mix(ramp[i], ramp[i + 1], u - i as f32)
+            } else {
+                mix(ink, end, t)
+            };
         }
         let color = self.effects.stroke_end.map_or(self.stroke, |end| mix(self.stroke, end, t as f32));
         [ink[0]*fill + color[0]*line, ink[1]*fill + color[1]*line,

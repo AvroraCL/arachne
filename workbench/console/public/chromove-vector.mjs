@@ -98,6 +98,7 @@ export function pathPatch(path,style,layer,canvasCenter=[.5,.5],contours=[]){
     ...(mirror&&{mirror}),
     ...(style.stroke&&style.endWidth!=null&&{endWidth:Math.round(style.endWidth/ratio)}),
     ...(style.stroke&&style.strokeEnd&&{strokeEnd:style.strokeEnd}),
-    ...(fill&&style.fillEnd&&{fillEnd:style.fillEnd,fillAngle:style.fillAngle??0}),
+    ...(fill&&style.fillEnd&&{fillEnd:style.fillEnd,fillAngle:style.fillAngle??0,
+      ...(style.fillInterpolation&&{fillInterpolation:style.fillInterpolation})}),
     fill,stroke:style.stroke,strokeWidth:Math.max(1,Math.round(style.strokeWidth/ratio))}};
 }

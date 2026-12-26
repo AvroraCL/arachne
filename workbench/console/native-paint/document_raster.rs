@@ -733,6 +733,7 @@ struct ShapeInput<'a> {
     end_width: Option<f64>,
     stroke_end: Option<&'a str>,
     fill_end: Option<&'a str>,
+    fill_interpolation: Option<&'a str>,
     fill_angle: Option<f64>,
     mirror: Option<&'a str>,
     stroke_width: f64,
@@ -1453,6 +1454,12 @@ impl Canvas<'_> {
                         end_width: stroke.and(shape.end_width),
                         stroke_end: shape.stroke_end.map(|hex| self.color(hex)).transpose()?,
                         fill_end: shape.fill_end.map(|hex| self.color(hex)).transpose()?,
+                        svg_ramp: match (shape.fill_interpolation, shape.fill, shape.fill_end) {
+                            (Some("sRGB"), Some(a), Some(b)) if self.space != "linear" => Some(
+                                crate::vector_path::svg_ramp(self.space, color_bytes(a)?, color_bytes(b)?)?,
+                            ),
+                            _ => None,
+                        },
                         fill_angle: shape.fill_angle.unwrap_or(0.),
                         mirror_x: matches!(shape.mirror, Some("x" | "xy")),
                         mirror_y: matches!(shape.mirror, Some("y" | "xy")),

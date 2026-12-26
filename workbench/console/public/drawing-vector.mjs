@@ -86,7 +86,8 @@ export function booleanPlan(documentId,layers,ids,rule){
     cutouts:pair.map(vectorCutouts),rule});
   const name=booleanActions.find(a=>a[0]===rule)[1];
   const patches=paths.map(({path,holes})=>({name,...pathPatch(path,{fill:bottom.shape.fill??bottom.shape.stroke??'#000000',
-    fillEnd:bottom.shape.fillEnd,fillAngle:bottom.shape.fillAngle,stroke:null,strokeWidth:1},null,undefined,holes)}));
+    fillEnd:bottom.shape.fillEnd,fillInterpolation:bottom.shape.fillInterpolation,
+    fillAngle:bottom.shape.fillAngle,stroke:null,strokeWidth:1},null,undefined,holes)}));
   const added=addVectors(documentId,layers,top.id,patches);
   return {operations:[...pair.map(layer=>({op:'image',action:'updateLayer',documentId,layerId:layer.id,patch:{visible:false}})),
     ...added],ids:added.filter(item=>item.kind==='shape').map(item=>item.layerId)};

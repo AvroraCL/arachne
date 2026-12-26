@@ -56,7 +56,8 @@ export function exportDrawingSVG(image,ids){
       const id='ramp'+defs.length;
       const [a,b]=planDrawingVector({action:'project',paths:contours,size:[sw,sh],angle:s.fillAngle??0});
       const gradient='gradientUnits="userSpaceOnUse" x1="'+num(a[0])+'" y1="'+num(a[1])+'" x2="'+num(b[0])+'" y2="'+num(b[1])+'"';
-      defs.push('<linearGradient id="'+id+'" '+gradient+' color-interpolation="linearRGB">'+
+      const interpolation=s.fillInterpolation==='sRGB'||space==='linear'?'sRGB':'linearRGB';
+      defs.push('<linearGradient id="'+id+'" '+gradient+' color-interpolation="'+interpolation+'">'+
         '<stop offset="0" stop-color="'+fill+'"/><stop offset="1" stop-color="'+paint(s.fillEnd)+'"/></linearGradient>');
       fill='url(#'+id+')';
     }

@@ -126,7 +126,17 @@ function gradient(root,value,matrix,path){
   // Map the gradient's normal with the inverse transpose, including reflections.
   const sign=Math.sign(matrix.a*matrix.d-matrix.b*matrix.c);
   const angle=Math.atan2(sign*(matrix.a*y-matrix.c*x),sign*(matrix.d*x-matrix.b*y));
-  return {fill:ink(stops[0]),fillEnd:ink(stops[1]),fillAngle:angle*180/Math.PI};
+  // SVG gradients inherit color-interpolation from the paint server's
+  // ancestors, not from the path referencing that paint server.
+  let linear=false;
+  for(let node=source;node;node=node.parentElement){
+    const mode=(node.style.getPropertyValue('color-interpolation')||node.getAttribute('color-interpolation'))?.trim().toLowerCase();
+    if(!mode||mode==='inherit'||mode==='unset')continue;
+    linear=mode==='linearrgb';
+    break;
+  }
+  return {fill:ink(stops[0]),fillEnd:ink(stops[1]),fillAngle:angle*180/Math.PI,
+    ...(!linear&&{fillInterpolation:'sRGB'})};
 }
 
 // SVG opacity acts on the composited element. Fill and stroke opacity inherit

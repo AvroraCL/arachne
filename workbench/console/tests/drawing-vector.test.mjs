@@ -133,6 +133,9 @@ test('export SVG for selected paths or whole groups without hidden raster fallba
   assert.doesNotMatch(single,/<script|object Object|NaN|<image|base64/);
   layers[2].visible=false;
   assert.equal(exportDrawingSVG(image),single);
+  assert.match(single,/color-interpolation="linearRGB"/);
+  bottom.shape.fillInterpolation='sRGB';
+  assert.match(exportDrawingSVG(image),/color-interpolation="sRGB"/);
   bottom.maskEnabled=true;
   assert.throws(()=>exportDrawingSVG(image),/蒙版/);
 });

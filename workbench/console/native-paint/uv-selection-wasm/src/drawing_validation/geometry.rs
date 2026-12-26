@@ -59,11 +59,12 @@ fn gradient(value: &Value, mask: bool) -> Result<(), &'static str> {
 
 fn valid_shape(value: &Value) -> bool {
     let path = value["kind"] == "path";
-    let effects = ["contours", "endWidth", "strokeEnd", "fillEnd", "fillAngle", "mirror"];
+    let effects = ["contours", "endWidth", "strokeEnd", "fillEnd", "fillAngle", "fillInterpolation", "mirror"];
     let valid_kind = if path {
         let valid_effects = value.get("endWidth").is_none_or(|v| integer(v, 0, 512))
             && ["strokeEnd", "fillEnd"].iter().all(|k| value.get(*k).is_none_or(rgb))
             && value.get("fillAngle").is_none_or(|v| v.as_f64().is_some_and(|n| n.abs() <= 180.))
+            && value.get("fillInterpolation").is_none_or(|v| v == "sRGB" && rgb(&value["fillEnd"]))
             && value.get("mirror").is_none_or(|v| matches!(v.as_str(), Some("x" | "y" | "xy")));
         valid_effects &&
         serde_json::from_value::<crate::pen_path::PenPath>(value["geometry"].clone())
@@ -87,7 +88,7 @@ fn valid_shape(value: &Value) -> bool {
             "strokeWidth",
             "cornerRadius",
             "geometry", "contours",
-            "endWidth", "strokeEnd", "fillEnd", "fillAngle", "mirror",
+            "endWidth", "strokeEnd", "fillEnd", "fillAngle", "fillInterpolation", "mirror",
         ],
     )
         && integer(&value["width"], 1, 4096)
