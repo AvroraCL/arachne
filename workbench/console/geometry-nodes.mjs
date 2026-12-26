@@ -25,19 +25,26 @@ export function generateInstances(inputs,op,{doc,part,primitiveCount,hidden}){
   }
   const rows=geometryNodes({nodes:op.graph,triangles:surface,budget:Math.floor(capacity.faces/Math.max(1,faces))});
   const local=new Matrix4().makeTranslation(-pivot.x,-pivot.y,-pivot.z).multiply(world);
+  const toLocal=new Matrix3().setFromMatrix4(inverse);
   const transforms=rows.map(([x,y,z,angle,s])=>{
+    // Pure translation needs no pivot or normal transform, including on scaled parents.
+    if(angle===0&&s===1)return {offset:new Vector3(x,y,z).applyMatrix3(toLocal)};
     const m=new Matrix4().makeRotationY(angle).scale(new Vector3(s,s,s))
       .setPosition(pivot.x+x,pivot.y+y,pivot.z+z).premultiply(inverse).multiply(local);
-    return [m,new Matrix3().getNormalMatrix(m)];
+    return {m,normal:new Matrix3().getNormalMatrix(m)};
   });
   for(const mesh of inputs){
     const original=[...mesh.faces],marks=markerCopies(mesh);
-    for(const [i,[m,normal]] of transforms.entries()){
+    for(const [i,{m,normal,offset}] of transforms.entries()){
+      if(!i&&offset?.lengthSq()===0)continue;
       const ids=new Map();
       for(const [faceId,face] of original){
         const next=face.map(c=>{
           if(!ids.has(c.id))ids.set(c.id,i?mesh.nextVertex++:c.id);
-          return {...c,id:ids.get(c.id),p:c.p.clone().applyMatrix4(m),n:c.n?.clone().applyNormalMatrix(normal)};
+          const p=c.p.clone(),n=c.n?.clone();
+          if(offset)p.add(offset);
+          else{p.applyMatrix4(m);n?.applyNormalMatrix(normal);}
+          return {...c,id:ids.get(c.id),p,n};
         });
         if(face.sourceTriangles)next.sourceTriangles=face.sourceTriangles;
         mesh.faces.set(i?mesh.nextFace++:faceId,next);
