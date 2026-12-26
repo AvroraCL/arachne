@@ -383,6 +383,10 @@ fn main() -> ExitCode {
             arachne_paint::prepare_material_maps(Path::new(config))
                 .and_then(|assets| serde_json::to_writer(io::stdout().lock(), &assets).map_err(Into::into))
         }
+        [command, config] if command == "prepare-render-passes" => {
+            arachne_paint::render_compositor::drawing::prepare(Path::new(config))
+                .and_then(|photos| serde_json::to_writer(io::stdout().lock(), &photos).map_err(Into::into))
+        }
         [command, config] if command == "prepare-render-photo" => {
             arachne_paint::prepare_render_photo(Path::new(config))
                 .and_then(|photos| serde_json::to_writer(io::stdout().lock(), &photos).map_err(Into::into))

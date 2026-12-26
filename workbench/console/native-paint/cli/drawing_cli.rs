@@ -42,6 +42,9 @@ pub enum Drawing {
         document: Option<String>,
         #[arg(long, requires = "document")]
         layer: Option<String>,
+        /// 多层 EXR 通道，以逗号分隔。all 保留成图并放入全部辅助层。替换限单通道
+        #[arg(long, value_delimiter=',', value_parser=["all","beauty","normal","depth","shadow","object","material"])]
+        passes: Vec<String>,
         /// 自动跟随后续完整单帧渲染
         #[arg(long)]
         link: bool,
@@ -197,6 +200,7 @@ impl Drawing {
                 job,
                 document,
                 layer,
+                passes,
                 link,
                 if_revision,
             } => {
@@ -206,6 +210,9 @@ impl Drawing {
                 }
                 if let Some(layer) = layer {
                     body["layerId"] = json!(layer);
+                }
+                if !passes.is_empty() {
+                    body["passes"] = json!(passes);
                 }
                 if *link {
                     body["link"] = json!(true);

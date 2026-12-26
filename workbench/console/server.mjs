@@ -967,7 +967,7 @@ const server=http.createServer(async(req,res)=>{
         const result=await openRenderedFrame(doc,b,getJob(id,b.jobId),jobDir(id,b.jobId));
         const {document,documentId,layerId,baseLayerId,asset}=result;
         send(res,201,url.searchParams.get('receipt')==='1'?
-          {project:id,revision:document.revision,document:documentId,layer:baseLayerId??layerId,asset:asset.id}:result);
+          {project:id,revision:document.revision,document:documentId,layer:baseLayerId??layerId,asset:asset.id,passes:result.passes}:result);
         return;
       }
       if(operation==='image-index'&&parts.length===5){
