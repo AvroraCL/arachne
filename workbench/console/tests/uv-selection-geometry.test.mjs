@@ -154,6 +154,17 @@ test('browser vector selection keeps holes, islands and exact one-texel boundari
   assert.deepEqual(combineUVSelections(filled,box,'intersect').rect,island.rect);
 });
 
+test('vector transforms clip the selection to the visible drawing frame',()=>{
+  const frame=[.375,.4375,.625,.5625];
+  const shape={rect:[.5,.45,.6,.55],feather:7};
+  const transform={pivot:[.55,.5],angle:0,scale:[1,1],offset:[.05,0]};
+  const moved=transformUVSelection(shape,transform,frame);
+  assert.ok(Math.abs(moved.rect[2]-.625)<1e-8);
+  assert.equal(moved.feather,7);
+  assert.equal(transformUVSelection(shape,{...transform,offset:[.2,0]},frame),null);
+  assert.ok(transformUVSelection(shape,transform).rect[2]>.625);
+});
+
 test('vector transform clips a reflected selection and retains its feather',()=>{
   const shape={rect:[.125,.25,.625,.75],feather:12};
   const clipped=transformUVSelection(shape,{pivot:[.375,.5],angle:0,scale:[-1.5,1.5],offset:[.5,.25]});

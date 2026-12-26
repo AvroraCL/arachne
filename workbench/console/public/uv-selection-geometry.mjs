@@ -2856,8 +2856,8 @@ export function offsetUVSelection(selection,[dx,dy]){
     ...(polygon?{polygon:unpack(polygon)}:{}),...(feather?{feather}:{})};
 }
 
-export function transformUVSelection(shape,transform){
-  return editSelection({operation:'transform',shape,transform});
+export function transformUVSelection(shape,transform,frame){
+  return editSelection({operation:'transform',shape,transform,frame});
 }
 
 export function nextAvcLevel(width,height,fps,after){

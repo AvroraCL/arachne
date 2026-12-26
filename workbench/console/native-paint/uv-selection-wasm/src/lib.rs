@@ -301,7 +301,7 @@ enum Request {
     Add { previous: Shape, next: Shape },
     Subtract { previous: Shape, next: Shape },
     Intersect { previous: Shape, next: Shape },
-    Transform { shape: Shape, transform: Transform },
+    Transform { shape: Shape, transform: Transform, frame: Option<[f64; 4]> },
 }
 
 #[derive(Serialize)]
@@ -437,11 +437,18 @@ fn edit(request: Request) -> Result<Option<Selection>, &'static str> {
         Request::Add { previous, next } => combine(previous, next, OverlayRule::Union),
         Request::Subtract { previous, next } => combine(previous, next, OverlayRule::Difference),
         Request::Intersect { previous, next } => combine(previous, next, OverlayRule::Intersect),
-        Request::Transform { shape, transform } => {
+        Request::Transform { shape, transform, frame } => {
+            // The visible image may occupy only part of the UV editing grid.
+            let bounds = frame.unwrap_or([0., 0., 1., 1.]);
+            if bounds.iter().any(|v| !(0.0..=1.0).contains(v))
+                || bounds[0] >= bounds[2] || bounds[1] >= bounds[3]
+            {
+                return Err(INVALID);
+            }
             let feather = shape.feather;
             let mut regions = shape.polygons()?;
             transform.apply(&mut regions)?;
-            let canvas = vec![vec![rectangle([0., 0., 1., 1.])]];
+            let canvas = vec![vec![rectangle(bounds)]];
             clip(&regions, &canvas, OverlayRule::Intersect, feather, true)
         }
     }

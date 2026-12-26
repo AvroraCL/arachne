@@ -356,7 +356,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
       try{
         const transformed=transformUVSelection(draft.region,{
           pivot:center(draft.region.rect),offset:draft.offset,scale:draft.scale,angle:draftAngle(draft)
-        });
+        },draft.owner.canvasRect);
         if(!transformed)throw Error('变换后的选区超出画布');
         const state=draft.owner;
         tool=draft.selectionTool;draft=null;
@@ -682,7 +682,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
       if(!selected)return;
       const transform={offset,scale:[1,1],angle:0,pivot:center(selected.rect)};
       if(selected.coverage)return sample({source:'refine',operation:'reshape',transform},state,selected);
-      assign(transformUVSelection(selected,transform),state);render();
+      assign(transformUVSelection(selected,transform,state.canvasRect),state);render();
     },
     sampleLayer(layerId,source,operation){
       const state=context(),spec={layerId,source,operation};
