@@ -245,7 +245,7 @@ fn present<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Result<bo
 fn modern_layers(layers: &RawValue) -> Result<bool> {
     for raw in serde_json::from_str::<Vec<&RawValue>>(layers.get())? {
         let layer: Fields<'_> = serde_json::from_str(raw.get())?;
-        if ["raster", "warp", "maskTransform"]
+        if ["raster", "warp", "maskTransform", "maskRaster"]
             .iter()
             .any(|key| layer.get(key).is_some_and(|value| truthy(value)))
             || ["maskDensity", "maskFeather", "maskLinked"]

@@ -454,6 +454,38 @@
       ]
     },
     {
+      "id": "imageBoardRenderIds",
+      "development": true,
+      "command": "arachne image render-ids --project PROJECT_ID --job JOB_ID --json",
+      "requires": [
+        "Use a completed native multilayer EXR job."
+      ],
+      "verify": [
+        "objects",
+        "materials"
+      ],
+      "onFailure": [
+        "Check the selected job and multilayer EXR output."
+      ]
+    },
+    {
+      "id": "imageBoardTint",
+      "development": true,
+      "command": "arachne image render --project PROJECT_ID --job JOB_ID --material Porcelain --color '#ff7a26' --link --if-revision REVISION --json",
+      "requires": [
+        "Use a visible, uniquely named material from image render-ids and the current project revision."
+      ],
+      "verify": [
+        "revision",
+        "document",
+        "layer",
+        "passes"
+      ],
+      "onFailure": [
+        "For duplicate names select a numeric ID without --link. Check visibility and revision."
+      ]
+    },
+    {
       "id": "imageBoardImportLayered",
       "development": true,
       "command": "arachne image import-layered --project PROJECT_ID --from poster.psd --if-revision REVISION --json",

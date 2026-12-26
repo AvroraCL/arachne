@@ -240,6 +240,7 @@ impl Import<'_> {
                 (x, y, None, Some(self.raster(src)?))
             };
             layers.push(Layer {
+                mask:None,
                 name,
                 visible,
                 clipped: false,

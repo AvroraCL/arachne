@@ -10,6 +10,9 @@ use crate::warp_setup::PackedWarp;
 use std::ffi::c_void;
 use std::ptr::null;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
+mod bitmap;
+pub(crate) use bitmap::Bitmap;
+use bitmap::BitmapPlan;
 
 #[repr(C)]
 pub struct MaskSource {
@@ -564,6 +567,15 @@ impl AuthoredMask {
         strokes: &[AuthoredMaskSource],
         use_mask: impl FnOnce(Option<&DrawingMask>) -> T,
     ) -> T {
+        self.read_with_bitmap(strokes,None,use_mask)
+    }
+
+    pub(crate) fn read_with_bitmap<T>(
+        &self,
+        strokes: &[AuthoredMaskSource],
+        bitmap: Option<&Bitmap>,
+        use_mask: impl FnOnce(Option<&DrawingMask>) -> T,
+    )->T{
         let side = self.grid[0];
         let sources: Vec<_> = strokes
             .iter()
@@ -580,7 +592,7 @@ impl AuthoredMask {
                 })
             })
             .collect();
-        if self.gradient.is_none() && self.base == 1.0 && sources.is_empty() {
+        if bitmap.is_none() && self.gradient.is_none() && self.base == 1.0 && sources.is_empty() {
             return use_mask(None);
         }
         let steps = self.packed_steps();
@@ -614,17 +626,17 @@ impl AuthoredMask {
         };
         let raster;
         let sparse;
-        let (data, kind) = if (gradient.is_some() || !sources.is_empty()) && self.feather != 0.0 {
+        let underlying;
+        let (data, kind) = if (bitmap.is_some() || gradient.is_some() || !sources.is_empty()) && self.feather != 0.0 {
             let (half, edge) = self.blur();
-            let cropped = gradient.is_none() && steps.is_empty()
+            let cropped = bitmap.is_none() && gradient.is_none() && steps.is_empty()
                 && translation_only(self.current)
                 && sources.iter().all(|source| translation_only(source.authored));
             if !cropped {
                 let mut coverage = vec![0.0; side * side];
                 // The gradient, clip and stroke data all live past this call.
-                unsafe {
-                    arachne_feather_document_mask_v1(&plan, half, edge, coverage.as_mut_ptr())
-                };
+                unsafe { plan.replay(|id| id as isize, &mut coverage, true, bitmap) };
+                blur(&mut coverage,side,side,1,half,edge);
                 raster = coverage;
                 (raster.as_ptr().cast(), 2)
             } else {
@@ -646,6 +658,9 @@ impl AuthoredMask {
                 );
                 ((&sparse as *const FeatheredMask).cast(), 1)
             }
+        } else if let Some(bitmap) = bitmap {
+            underlying = BitmapPlan { plan:&plan, bitmap };
+            ((&underlying as *const BitmapPlan).cast(), 3)
         } else {
             ((&plan as *const DocumentMask).cast(), 0)
         };
@@ -658,14 +673,18 @@ impl AuthoredMask {
 }
 
 impl DocumentMask {
-    unsafe fn replay(&self, query: impl Fn(usize) -> isize, pixels: &mut [f32], dense: bool) {
+    unsafe fn replay(&self, query: impl Fn(usize) -> isize, pixels: &mut [f32], dense: bool, bitmap:Option<&Bitmap>) {
         let (steps, sources) = unsafe {
             (
                 from_raw_parts(self.steps, self.step_count),
                 from_raw_parts(self.sources, self.source_count),
             )
         };
-        pixels.fill(self.base);
+        if let Some(bitmap)=bitmap {
+            unsafe { bitmap.fill(self,steps,&query,pixels); }
+        } else {
+            pixels.fill(self.base);
+        }
         if let Some(gradient) = unsafe { self.gradient.as_ref() } {
             unsafe { self.lay_gradient(steps, gradient, &query, pixels) };
         }
@@ -722,7 +741,6 @@ impl DocumentMask {
     ) {
         let [side, _, _, _] = self.grid;
         let gradient = Gradient::new(source.axes, source.radial);
-        let stops = [self.base, source.stops[0], source.stops[1]];
         let clip = unsafe { source.clip.as_ref() };
         let mask = clip.and_then(|clip| unsafe { UvMask::from_raw(clip.pixels, &clip.window) });
         let mapped = source.step != steps.len() || self.current != source.authored;
@@ -749,7 +767,8 @@ impl DocumentMask {
                     )
                 });
                 if !weight.is_some_and(|weight| weight <= 0.0) {
-                    band[index] = mask_gradient_value(&gradient, uv, stops, weight);
+                    band[index] = mask_gradient_value(&gradient, uv,
+                        [band[index], source.stops[0], source.stops[1]], weight);
                 }
             };
             if let Some(projection) = projection.as_mut() {
@@ -781,7 +800,7 @@ pub unsafe extern "C" fn arachne_feather_document_mask_v1(
 ) {
     let side = plan.grid[0];
     let pixels = unsafe { from_raw_parts_mut(output, side * side) };
-    unsafe { plan.replay(|id| id as isize, pixels, true) };
+    unsafe { plan.replay(|id| id as isize, pixels, true, None) };
     blur(pixels, side, side, 1, half, edge);
 }
 
@@ -829,7 +848,12 @@ impl DrawingMask {
     /// A plan obeys the invariants of arachne_feather_document_mask_v1.
     pub(crate) unsafe fn read(&self, query: impl Fn(usize) -> isize, output: &mut [f32]) {
         match self.kind {
-            0 => unsafe { (&*self.data.cast::<DocumentMask>()).replay(&query, output, false) },
+            0 => unsafe { (&*self.data.cast::<DocumentMask>()).replay(&query, output, false, None) },
+            3 => {
+                // The native read callback keeps the plan and bitmap live.
+                let raster = unsafe { &*self.data.cast::<BitmapPlan>() };
+                unsafe { raster.plan.replay(&query, output, false, Some(raster.bitmap)) };
+            }
             1 => {
                 let mask = unsafe { &*self.data.cast::<FeatheredMask>() };
                 for (index, value) in output.iter_mut().enumerate() {

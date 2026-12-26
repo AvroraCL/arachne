@@ -818,7 +818,7 @@ export function createDocumentEditor(ctx,bridge){
     const frameBox=aligned?[x,y,w,h]:null;
     return {id:project.document.id,revision:project.document.revision,doc:project.imageContext.documentId,
       layer,frameBox,radius:Number(elements['brush-uv-radius'].value)*brushGridScale(image),
-      empty:image.layers.every(l=>!l.visible||l.kind==='pixel'&&!l.raster&&!l.strokes?.length&&!l.maskStrokes?.length&&!l.maskGradient&&!l.parentId&&!Object.values(l.styles??{}).some(e=>e.enabled)),
+      empty:image.layers.every(l=>!l.visible||l.kind==='pixel'&&!l.raster&&!l.strokes?.length&&!l.maskStrokes?.length&&!l.maskGradient&&!l.maskRaster&&!l.parentId&&!Object.values(l.styles??{}).some(e=>e.enabled)),
       // A sole, unmasked pixel layer is already available in the saved native frame.
       // Its bytes are used for feedback only. The worker confirms the saved pixels.
       flatFrame:layer.kind==='pixel'&&layer.opacity===1&&layer.blend==='normal'&&!layer.maskEnabled&&

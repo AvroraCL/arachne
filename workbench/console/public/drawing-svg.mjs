@@ -101,6 +101,15 @@ function userNormal(path,matrix,x1,y1,x2,y2){
   if(Math.abs(position(points[0]))<.0001&&Math.abs(position(points[1])-1)<.0001)return [dx,dy];
 }
 
+function usesLinearRGB(element){
+  for(let node=element;node;node=node.parentElement){
+    const mode=(node.style.getPropertyValue('color-interpolation')||node.getAttribute('color-interpolation'))?.trim().toLowerCase();
+    if(!mode||mode==='inherit'||mode==='unset')continue;
+    return mode==='linearrgb';
+  }
+  return false;
+}
+
 function gradient(root,value,matrix,path){
   const id=/^url\(\s*["']?#([^"'\s)]+)["']?\s*\)$/.exec(value)?.[1];
   if(!id)return {fill:color(value)};
@@ -126,7 +135,10 @@ function gradient(root,value,matrix,path){
   // Map the gradient's normal with the inverse transpose, including reflections.
   const sign=Math.sign(matrix.a*matrix.d-matrix.b*matrix.c);
   const angle=Math.atan2(sign*(matrix.a*y-matrix.c*x),sign*(matrix.d*x-matrix.b*y));
-  return {fill:ink(stops[0]),fillEnd:ink(stops[1]),fillAngle:angle*180/Math.PI};
+  // SVG gradients inherit color-interpolation from the paint server's
+  // ancestors, not from the path referencing that paint server.
+  return {fill:ink(stops[0]),fillEnd:ink(stops[1]),fillAngle:angle*180/Math.PI,
+    ...(!usesLinearRGB(source)&&{fillInterpolation:'sRGB'})};
 }
 
 // SVG opacity acts on the composited element. Fill and stroke opacity inherit
@@ -158,6 +170,16 @@ function parseSVG(text){
     throw Error('SVG 格式无效');
   const allowed=new Set(['svg','title','desc','g','defs','linearGradient','stop','rect','path','line','polygon','polyline','circle','ellipse']);
   let normalized=false;
+  // Inkscape's editor state and RDF metadata have no painting semantics.
+  // Remove the subtrees before SVGLoader sees them. No external resources.
+  for(const node of [...root.children]){
+    if(node.namespaceURI===root.namespaceURI&&node.localName==='metadata'||
+       node.namespaceURI==='http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd'&&node.localName==='namedview'){
+      node.remove();normalized=true;
+    }
+  }
+  const neutral={'mix-blend-mode':'normal','vector-effect':'none','marker-start':'none','marker-mid':'none',
+    'marker-end':'none',marker:'none','paint-order':'normal','stroke-dasharray':'none'};
   for(const node of xml.querySelectorAll('*')){
     if(['text','tspan','textPath'].includes(node.localName))
       throw Error('SVG 含文字，请先在矢量编辑器中将文字转换为路径');
@@ -187,13 +209,14 @@ function parseSVG(text){
       if(m&&(m.a!==1||m.b!==0||m.c!==0||m.d!==1)&&!(zero&&view))
         throw Error('请先将 SVG 变换原点和独立变换展开为二维矩阵');
     }
-    if(styles?.mixBlendMode||styles?.vectorEffect||styles?.markerStart||
-       styles?.markerMid||styles?.markerEnd||styles?.paintOrder||
-       [...node.attributes].some(a=>/^(marker(-start|-mid|-end)?|vector-effect|paint-order|mix-blend-mode)$/.test(a.localName)))
+    if(Object.entries(neutral).some(([prop,initial])=>{
+      const value=styles?.getPropertyValue(prop)||node.getAttribute(prop);
+      return value&&value.trim()!==initial;
+    }))
       throw Error('暂不支持此 SVG 外观，请先展开变换、混合模式、标记与描边效果');
     if(!allowed.has(node.nodeName)||node!==root&&node.localName==='svg'||node.namespaceURI!==root.namespaceURI||
-       [...node.attributes].some(a=>/^(on|href$|filter$|clip-path$|mask$|stroke-dasharray$)/i.test(a.localName))||
-       node.style?.clipPath||node.style?.mask||node.style?.filter||node.style?.strokeDasharray)
+       [...node.attributes].some(a=>/^(on|href$|filter$|clip-path$|mask$)/i.test(a.localName))||
+       node.style?.clipPath||node.style?.mask||node.style?.filter)
       throw Error(unsupported);
     let depth=0;
     for(let p=node;p;p=p.parentElement)if(++depth>64)throw Error('SVG 嵌套层数过多');
@@ -206,25 +229,38 @@ function parseSVG(text){
   const width=size('width',view.width),height=size('height',view.height);
   if(!validDimensions(width,height))throw Error('请在 SVG 中设置有效的宽高或 viewBox，最长边不超过 8192');
   if(root.hasAttribute('viewBox')&&(!view.width||!view.height))throw Error('SVG viewBox 无效');
-  if(root.hasAttribute('preserveAspectRatio')&&!/^xMidYMid(\s+meet)?$/.test(root.getAttribute('preserveAspectRatio')))
-    throw Error('请将 SVG 视框设为居中等比缩放');
-  return {source:normalized?new XMLSerializer().serializeToString(root):text,width,height,view:view.width?view:{x:0,y:0,width,height}};
+  return {source:normalized?new XMLSerializer().serializeToString(root):text,width,height,
+    aspect:root.getAttribute('preserveAspectRatio'),view:view.width?[view.x,view.y,view.width,view.height]:[0,0,width,height]};
+}
+
+// A stroke's direction and width depend on the complete transform, not its
+// average scale. Rebase the nodes onto the ellipse axes computed by Rust.
+function strokePatch(path,holes,ink,stroke,axes,{cx,cy,sx,sy}){
+  const point=([x,y])=>[cx+(x-.5)*sx,cy+(y-.5)*sy];
+  const vector=([x,y])=>[x*sx,y*sy];
+  const map=part=>({...part,anchors:part.anchors.map(a=>({
+    point:point(a.point),...(a.incoming&&{incoming:vector(a.incoming)}),...(a.outgoing&&{outgoing:vector(a.outgoing)})
+  }))});
+  const {strokeWidth,angle,rotation,stretch,scale}=axes;
+  const layer={rotation,stretch,scale,shape:{width:1,height:1}};
+  const patch=pathPatch(map(path),{...ink,fillAngle:angle,stroke,strokeWidth},layer,undefined,holes?.map(map));
+  if(rotation)patch.rotation=rotation;
+  if(stretch.some(k=>Math.abs(k-1)>1e-10))patch.stretch=stretch;
+  return patch;
 }
 
 export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selectedId,position,workingSpace}={}){
-  const {source,width,height,view}=parseSVG(text);
+  const {source,width,height,view,aspect}=parseSVG(text);
   const {paths,xml}=new SVGLoader().parse(source);
-  const [left,top,w,h]=documentFrame(image??{width,height});
-  // Keep the temporary geometry in one square for the overlay kernel. Map the
-  // resulting placement to the target grid only after the contours are split.
-  const outW=image?.width??width,outH=image?.height??height;
-  const fit=Math.min(outW/width,outH/height,1),unit=Math.max(1,fit*Math.max(width,height)/4096);
-  const zoom=fit*Math.min(width/view.width,height/view.height)/unit,scale=zoom/4096;
-  const offset=[.5-(view.x+view.width/2)*scale,.5-(view.y+view.height/2)*scale];
-  const cx=position?.x??(left+w/2)/4096,cy=position?.y??(top+h/2)/4096;
-  const sx=w/outW*unit,sy=h/outH*unit;
+  const viewport=planDrawingVector({action:'viewport',size:[width,height],view,aspect,
+    output:[image?.width??width,image?.height??height],frame:documentFrame(image??{width,height}),
+    position:position&&[position.x,position.y]});
+  const {zoom,scale,offset,cx,cy,sx,sy}=viewport;
   const space=imageCompositionSpace(image)??workingSpace??'srgb';
   const convert=hex=>hex&&!['srgb','linear'].includes(space)?labToWorkingHex(workingHexToLab(hex,'srgb'),space).hex:hex;
+  // Keep full layer opacity editable. Normal layers and isolated groups
+  // imported from SVG composite in encoded sRGB when the document is sRGB.
+  const composition=node=>usesLinearRGB(node)?{}:{blendSpace:'srgb'};
   const patches=[],groups=new Map();
   // Insert each translucent group once, immediately before its first visible
   // child. Applying its opacity to each path would darken overlapping shapes.
@@ -234,7 +270,7 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
       if(!groups.has(node)){
         const name=Array.from(node.getAttribute('inkscape:label')||node.id||'SVG 组').slice(0,50).join('');
         groups.set(node,patches.length);
-        patches.push({kind:'group',parentIndex,name,opacity,blend:'normal'});
+        patches.push({kind:'group',parentIndex,name,opacity,blend:'normal',...composition(node)});
       }
       parentIndex=groups.get(node);
     }
@@ -250,7 +286,7 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
       const amount=alpha(n,'opacity')??1;
       if(!amount)hidden=true;
       else if(n===node)opacity=amount;
-      else if(amount<1||n.localName==='g'&&n.hasAttribute('inkscape:label'))ancestors.push([n,amount]);
+      else if(amount<1||n.localName==='g'&&(n.hasAttribute('inkscape:label')||n.id))ancestors.push([n,amount]);
       const matrix=n.transform?.baseVal.consolidate()?.matrix;
       if(matrix)transform.preMultiplySelf(matrix);
     }
@@ -266,8 +302,8 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
     if(stroke&&ink.fill&&strokeAlpha!==fillAlpha)throw Error('请将不同透明度的描边和填充分离');
     opacity*=stroke?strokeAlpha:fillAlpha;
     if(!opacity)continue;
-    const strokeWidth=stroke?Math.max(1,Math.round(style.strokeWidth*zoom*Math.sqrt(area))):1;
-    if(strokeWidth>512)throw Error('SVG 描边超过 512 像素');
+    const axes=stroke&&planDrawingVector({action:'strokeAxes',axes:[sx,sy],
+      matrix:[transform.a,transform.b,transform.c,transform.d],thickness:style.strokeWidth*zoom,angle:ink.fillAngle});
     const contours=[];
     for(const sub of path.subPaths){
       if(!sub.curves.length)continue;
@@ -288,15 +324,18 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
     const parentIndex=parentOf(ancestors);
     for(const [index,{path:geometry,holes}] of regions.entries()){
       const suffix=regions.length>1?' '+(index+1):'';
-      const patch=pathPatch(geometry,{...ink,stroke,strokeWidth},null,undefined,holes);
-      patch.x=cx+(patch.x-.5)*sx;
-      patch.y=cy+(patch.y-.5)*sy;
-      const base=Math.max(1/4096,Math.min(4,patch.scale*Math.min(Math.max(sx,sy),Math.min(sx,sy)/.05)));
-      const stretch=[sx,sy].map(k=>k*patch.scale/base);
-      if(stretch.some(k=>k<.05||k>8))throw Error('SVG 超出图层变换范围，请作为新图像打开');
-      patch.scale=base;
-      if(stretch.some(k=>Math.abs(k-1)>1e-10))patch.stretch=stretch;
-      patches.push({parentIndex,name:Array.from(label).slice(0,50-suffix.length).join('')+suffix,opacity,...patch});
+      const patch=stroke?strokePatch(geometry,holes,ink,stroke,axes,viewport):
+        pathPatch(geometry,{...ink,stroke:null,strokeWidth:1},null,undefined,holes);
+      if(!stroke){
+        patch.x=cx+(patch.x-.5)*sx;
+        patch.y=cy+(patch.y-.5)*sy;
+        const base=Math.max(1/4096,Math.min(4,patch.scale*Math.min(Math.max(sx,sy),Math.min(sx,sy)/.05)));
+        const stretch=[sx,sy].map(k=>k*patch.scale/base);
+        if(stretch.some(k=>k<.05||k>8))throw Error('SVG 超出图层变换范围，请作为新图像打开');
+        patch.scale=base;
+        if(stretch.some(k=>Math.abs(k-1)>1e-10))patch.stretch=stretch;
+      }
+      patches.push({parentIndex,name:Array.from(label).slice(0,50-suffix.length).join('')+suffix,opacity,...composition(node),...patch});
     }
   }
   const added=addVectors(documentId,image?.layers??[],selectedId,patches);

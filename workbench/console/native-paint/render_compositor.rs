@@ -400,11 +400,21 @@ fn read(path: &Path) -> Result<Vec<u8>> {
 }
 pub fn run(first: &Path, second: Option<&Path>) -> Result<()> {
     let plan: Plan = serde_json::from_reader(std::io::stdin().lock())?;
+    // Picking a name must not allocate the complete 8K image. Native labels
+    // are capped at 16 MiB and the offset table at 8192 entries.
+    if plan.action == "labels" {
+        let f = File::open(first)?;
+        let len = usize::try_from(f.metadata()?.len())?;
+        let mut bytes = Vec::new();
+        f.take(17 * 1024 * 1024).read_to_end(&mut bytes)?;
+        let image = parse_header(&bytes, len)?;
+        serde_json::to_writer(std::io::BufWriter::new(std::io::stdout().lock()), &image.labels)?;
+        return Ok(());
+    }
     let data = read(first)?;
     let image = parse(&data)?;
     let out = std::io::BufWriter::new(std::io::stdout().lock());
     match plan.action.as_str() {
-        "labels" => serde_json::to_writer(out, &image.labels)?,
         "crypto" => crypto(&image, out)?,
         "compose" => {
             let extra = second.map(read).transpose()?;

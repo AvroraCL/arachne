@@ -435,7 +435,7 @@ pub(crate) fn render_document_window(
     let raw = renderer.prepare_document(&input.image_document_id)?;
     let authored = embedded::layers(raw)?;
     let document = Document::deserialize(raw)?;
-    let layers = if inspect.is_some() { Vec::new() } else { prepare_layers(authored)? };
+    let layers = if inspect.is_some() { Vec::new() } else { prepare_layers(authored, document.color_space)? };
     let plan = document.plan(OutputFrame::GridRegion([left, top, size, size]), authored, &layers)?;
     if plan.window.is_none() {
         return Ok(false);
@@ -467,7 +467,7 @@ pub(crate) fn render_document_strip(
     let raw = renderer.prepare_document(&input.image_document_id)?;
     let authored = embedded::layers(raw)?;
     let document = Document::deserialize(raw)?;
-    let layers = prepare_layers(authored)?;
+    let layers = prepare_layers(authored, document.color_space)?;
     let mut raster = vec![[0; 4]; width * height];
     // Match the square windows used by the live compositor so masks and
     // filters keep the same neighborhood at each internal tile boundary.
@@ -510,7 +510,7 @@ pub(crate) fn render_brush_preview(
     let raw = renderer.prepare_document(&input.image_document_id)?;
     let authored = embedded::layers(raw)?;
     let document = Document::deserialize(raw)?;
-    let layers = prepare_layers(authored)?;
+    let layers = prepare_layers(authored, document.color_space)?;
     let Some(index) = authored.iter().position(|layer| layer["id"] == layer_id) else {
         return Ok(Vec::new());
     };
@@ -555,7 +555,7 @@ pub(crate) fn render_brush_preview(
     unmasked["opacity"] = Value::from(1);
     unmasked["maskEnabled"] = Value::Bool(false);
     let unmasked = [unmasked];
-    let active_layer = prepare_layers(&unmasked)?;
+    let active_layer = prepare_layers(&unmasked, document.color_space)?;
     let encode = |mask: Option<&DrawingMask>| {
         encode_brush_tile(&brush, mask, |plane, pixels| {
             let (authored, layers) = match plane {
@@ -576,11 +576,15 @@ pub(crate) fn render_brush_preview(
     }
 }
 
-fn prepare_layers(authored: &[Value]) -> Result<Vec<Layer<'_>>> {
+fn prepare_layers<'a>(authored: &'a [Value], space: &str) -> Result<Vec<Layer<'a>>> {
     authored.iter().map(|entry| {
         let mut layer = Layer::deserialize(entry)?;
         let blend = entry["blend"].as_str().unwrap_or("normal");
-        layer.mode = drawing_blend_mode(blend)?;
+        layer.mode = if blend == "normal" && space == "srgb" && entry["blendSpace"] == "srgb" {
+            crate::composite::NORMAL_SRGB
+        } else {
+            drawing_blend_mode(blend)?
+        };
         layer.passthrough = blend == "passThrough";
         layer.styles = layer.styles.and_then(|styles| styles.enabled(&entry["styles"]));
         Ok(layer)
@@ -620,7 +624,7 @@ pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: Lay
                 spatial_adjustment(adjustment).is_some() || pattern::nonlocal(adjustment)
             });
             let pick = Pick { id: (size - 1 - y) * size + x, local };
-            let layers = prepare_layers(authored)?;
+            let layers = prepare_layers(authored, document.color_space)?;
             let mut scratch = DrawingScratch::anonymous(size * size)?;
             source.embedded = renderer.prepare_visible(authored, &layers, document.color_space)?;
             let hits = source.composite_pick(authored, &layers, scratch.pixels(), Some(pick), None)?;
@@ -635,7 +639,7 @@ pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: Lay
             let mut bounds = serde_json::Map::new();
             for id in layer_ids {
                 let layer = authored.iter().find(|layer| layer["id"] == id).ok_or("图层不存在")?;
-                let mut prepared = prepare_layers(std::slice::from_ref(layer))?.remove(0);
+                let mut prepared = prepare_layers(std::slice::from_ref(layer), document.color_space)?.remove(0);
                 prepared.opacity = 1.0;
                 prepared.mode = NORMAL;
                 prepared.mask_enabled = false;
@@ -663,7 +667,7 @@ fn render<'a, T>(
 ) -> Result<T> {
     let authored = embedded::layers(document)?;
     let document = Document::deserialize(document)?;
-    let layers = prepare_layers(authored)?;
+    let layers = prepare_layers(authored, document.color_space)?;
     let plan = document.plan(output, authored, &layers)?;
     render_stack(renderer, &document, authored, &layers, plan, finish)
 }
@@ -733,6 +737,7 @@ struct ShapeInput<'a> {
     end_width: Option<f64>,
     stroke_end: Option<&'a str>,
     fill_end: Option<&'a str>,
+    fill_interpolation: Option<&'a str>,
     fill_angle: Option<f64>,
     mirror: Option<&'a str>,
     stroke_width: f64,
@@ -1141,8 +1146,9 @@ impl Canvas<'_> {
         };
         let saved = raw["maskStrokes"].as_array().map_or(&[][..], Vec::as_slice);
         let strokes = decode_strokes::<MaskStroke>(saved)?;
+        let bitmap=crate::feather_mask::Bitmap::open(raw,self.assets)?;
         if let [stroke] = strokes.as_slice() {
-            if saved[0].get("strokeBlock").is_none() && transformed {
+            if bitmap.is_none() && saved[0].get("strokeBlock").is_none() && transformed {
                 if let Some(rect) = stroke.geometry.plain_rectangle() {
                     if let Some(rectangle) = mask.translated_rectangle(
                         rect,
@@ -1177,7 +1183,7 @@ impl Canvas<'_> {
                 step,
             });
         }
-        mask.read(&replay, paint)
+        mask.read_with_bitmap(&replay, bitmap.as_ref(), paint)
     }
 
     fn draw_masked(
@@ -1453,6 +1459,12 @@ impl Canvas<'_> {
                         end_width: stroke.and(shape.end_width),
                         stroke_end: shape.stroke_end.map(|hex| self.color(hex)).transpose()?,
                         fill_end: shape.fill_end.map(|hex| self.color(hex)).transpose()?,
+                        svg_ramp: match (shape.fill_interpolation, shape.fill, shape.fill_end) {
+                            (Some("sRGB"), Some(a), Some(b)) if self.space != "linear" => Some(
+                                crate::vector_path::svg_ramp(self.space, color_bytes(a)?, color_bytes(b)?)?,
+                            ),
+                            _ => None,
+                        },
                         fill_angle: shape.fill_angle.unwrap_or(0.),
                         mirror_x: matches!(shape.mirror, Some("x" | "xy")),
                         mirror_y: matches!(shape.mirror, Some("y" | "xy")),

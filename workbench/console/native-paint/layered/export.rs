@@ -70,7 +70,9 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str) -> Result<Sta
         let group = layer["kind"] == "group";
         if layer["kind"] == "adjustment"
             || !layer["blendIf"].is_null()
-            || (group && (layer["maskEnabled"] == true || !layer["styles"].is_null()))
+            || (group
+                && ((format != "psd" && layer["maskEnabled"] == true)
+                    || !layer["styles"].is_null()))
         {
             return Err(format!(
                 "请先合并“{}”的调整、混合条件或组蒙版，或改用 PNG 导出",
@@ -99,6 +101,11 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str) -> Result<Sta
         let parent = raw["parentId"].as_str().unwrap_or_default().to_owned();
         let group = raw["kind"] == "group";
         let layer = Layer {
+            mask: if format == "psd" {
+                super::mask::separate(dir, i, &input, &mut raw)?
+            } else {
+                None
+            },
             name: raw["name"].as_str().unwrap_or("图层").to_owned(),
             visible: raw["visible"] != false,
             clipped: raw["clipped"] == true,

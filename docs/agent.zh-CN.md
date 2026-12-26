@@ -62,6 +62,8 @@ arachne image fork --project PROJECT --document IMAGE --slot SLOT --layer LAYER 
 
 ```sh
 arachne image render --project PROJECT --job JOB --passes all --link --if-revision REVISION --json
+arachne image render-ids --project PROJECT --job JOB --json
+arachne image render --project PROJECT --job JOB --material Porcelain --color '#ff7a26' --link --if-revision REVISION --json
 arachne image import-layered --project PROJECT --from poster.psd --if-revision REVISION --json
 arachne image export-layered --project PROJECT --document IMAGE --output poster.ora --if-revision REVISION --json
 ```

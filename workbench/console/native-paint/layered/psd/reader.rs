@@ -67,6 +67,7 @@ impl<'a> Decoder<'a> {
         self.warn("PSD 仅包含合成图，已作为一层打开。");
         Ok(Layer {
             name: "背景".into(),
+            mask: None,
             visible: true,
             opacity: 1.0,
             blend: "normal".into(),
@@ -77,51 +78,55 @@ impl<'a> Decoder<'a> {
             children: None,
         })
     }
-    fn mask(
-        &mut self,
-        source: &Source,
-        mask: &LayerMaskData,
-        layer: &Layer,
-        pixels: &mut PixelData,
-    ) -> Result<()> {
-        if mask.disabled == Some(true) {
-            self.warn("未应用 PSD 中已停用的蒙版。");
-            return Ok(());
-        }
-        if mask.user_mask_feather.unwrap_or_default() != 0.0 || mask.from_vector_data == Some(true)
-        {
-            return Err(format!("“{}”含羽化或矢量蒙版，请先在原软件应用蒙版", layer.name).into());
+    fn mask(&mut self, source: &Source, mask: &LayerMaskData) -> Result<Mask> {
+        if mask.from_vector_data == Some(true) {
+            return Err("请先在原文件副本中应用矢量蒙版".into());
         }
         let left = mask.left.unwrap_or_default();
         let top = mask.top.unwrap_or_default();
         let w = mask.right.unwrap_or_default() - left;
         let h = mask.bottom.unwrap_or_default() - top;
         self.reserve(w, h)?;
-        let bitmap = ag_psd::get_layer_mask_image_data(source)?;
-        if w * h != 0.0 && bitmap.is_none() {
-            return Err("PSD 缺少蒙版像素".into());
-        }
-        let default = mask.default_color.unwrap_or(255.0);
-        let density = mask.user_mask_density.unwrap_or(1.0);
-        // PSD layer and raster mask bounds use independent canvas origins.
-        for (index, pixel) in pixels.data.chunks_exact_mut(4).enumerate() {
-            let x = i64::from(layer.x) + (index % pixels.width as usize) as i64 - left as i64;
-            let y = i64::from(layer.y) + (index / pixels.width as usize) as i64 - top as i64;
-            let sample = bitmap
-                .as_ref()
-                .and_then(|data| {
-                    if x < 0 || y < 0 || x >= i64::from(data.width) || y >= i64::from(data.height) {
-                        return None;
-                    }
-                    data.data
-                        .get(4 * (y as usize * data.width as usize + x as usize))
-                })
-                .map_or(default, |&v| f64::from(v));
-            pixel[3] =
-                (f64::from(pixel[3]) * (1.0 - density * (1.0 - sample / 255.0))).round() as u8;
-        }
-        self.warn("PSD 位图蒙版已应用到各自图层的透明度。");
-        Ok(())
+        let base = mask.default_color.unwrap_or(255.0);
+        let data = match ag_psd::get_layer_mask_image_data(source)? {
+            Some(bitmap) => bitmap,
+            None if w * h == 0.0 => PixelData {
+                width: 1,
+                height: 1,
+                data: vec![base as u8; 4],
+            },
+            None => return Err("PSD 缺少蒙版像素".into()),
+        };
+        check_size(data.width, data.height)?;
+        let file = format!("mask-{:04}.png", self.count);
+        let info = document_png::document_png_info(
+            data.width,
+            data.height,
+            png::ColorType::Grayscale,
+            0,
+            &[],
+        );
+        let mut out = BufWriter::new(File::create_new(self.dir.join(&file))?);
+        let mut row = vec![0; data.width as usize];
+        document_png::encode_scanlines(info, &mut out, |stream| {
+            for pixels in data.data.chunks_exact(row.len() * 4) {
+                for (value, pixel) in row.iter_mut().zip(pixels.chunks_exact(4)) {
+                    *value = pixel[0];
+                }
+                stream.write_all(&row)?;
+            }
+            Ok(())
+        })?;
+        out.flush()?;
+        Ok(Mask {
+            file,
+            x: left as i32,
+            y: top as i32,
+            enabled: mask.disabled != Some(true),
+            base: base / 255.0,
+            density: mask.user_mask_density.unwrap_or(1.0),
+            feather: mask.user_mask_feather.unwrap_or(0.0),
+        })
     }
 
     pub(super) fn layers(&mut self, records: &[Source], depth: usize) -> Result<Vec<Layer>> {
@@ -144,6 +149,7 @@ impl<'a> Decoder<'a> {
                 .0;
             let mut layer = Layer {
                 name,
+                mask: None,
                 clipped: source.clipping.unwrap_or_default(),
                 visible: source.hidden != Some(true),
                 opacity: source.opacity.unwrap_or(1.0) * info.fill_opacity.unwrap_or(1.0),
@@ -169,11 +175,12 @@ impl<'a> Decoder<'a> {
                 )
                 .into());
             }
+            if let Some(mask) = &info.mask {
+                layer.mask = Some(self.mask(source, mask)?);
+            }
             if let Some(children) = &source.children {
-                if info.mask.is_some() || layer.clipped {
-                    return Err(
-                        format!("“{}”有组蒙版或组剪贴，请先在副本中合并该组", layer.name).into(),
-                    );
+                if layer.clipped {
+                    return Err(format!("“{}”有组剪贴，请先在副本中合并该组", layer.name).into());
                 }
                 layer.children = Some(self.layers(children, depth + 1)?);
                 layer.x = 0;
@@ -186,7 +193,7 @@ impl<'a> Decoder<'a> {
                     || info.placed_layer.is_some()
                     || info.vector_fill.is_some()
                     || info.vector_stroke.is_some();
-                let mut pixels = match ag_psd::get_layer_image_data(source)? {
+                let pixels = match ag_psd::get_layer_image_data(source)? {
                     Some(data) => data,
                     None if !special && (w == 0.0 || h == 0.0) => PixelData {
                         width: 1,
@@ -201,9 +208,6 @@ impl<'a> Decoder<'a> {
                 };
                 if special {
                     self.warn("文字、形状和智能对象使用 PSD 内已有的像素副本，未加载外部文件。");
-                }
-                if let Some(mask) = &info.mask {
-                    self.mask(source, mask, &layer, &mut pixels)?;
                 }
                 layer.file = Some(self.save(pixels)?);
             }

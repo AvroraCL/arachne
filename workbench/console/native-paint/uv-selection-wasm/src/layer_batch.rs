@@ -80,6 +80,8 @@ struct Layer {
     #[serde(default)]
     mask_gradient: bool,
     #[serde(default)]
+    mask_raster: bool,
+    #[serde(default)]
     mask_unlinked: bool,
     layout: Option<layout::Geometry>,
     #[serde(default)]
@@ -98,6 +100,10 @@ struct Layer {
 }
 
 impl Layer {
+    fn has_drawing_mask(&self) -> bool {
+        self.mask_enabled || self.mask_strokes || self.mask_gradient || self.mask_raster
+    }
+
     fn group(&self) -> bool {
         self.kind == "group"
     }

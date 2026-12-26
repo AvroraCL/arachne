@@ -13,6 +13,7 @@ use std::{
 };
 mod reader;
 mod resources;
+use super::Mask;
 #[cfg(test)]
 mod tests;
 
@@ -119,6 +120,19 @@ fn records(dir: &Path, layers: &[Layer]) -> Result<Vec<Source>> {
                 blend_mode: Some(mode),
                 ..Default::default()
             };
+            if let Some(mask) = &l.mask {
+                let (_, _, data) = bitmap(&dir.join(&mask.file), false)?;
+                record.additional_info.mask = Some(ag_psd::psd::LayerMaskData {
+                    top: Some(f64::from(mask.y)),
+                    left: Some(f64::from(mask.x)),
+                    disabled: Some(!mask.enabled),
+                    default_color: Some(if mask.base < 0.5 { 0.0 } else { 255.0 }),
+                    user_mask_density: (mask.density != 1.0).then_some(mask.density),
+                    user_mask_feather: (mask.feather != 0.0).then_some(mask.feather),
+                    image_data: Some(data),
+                    ..Default::default()
+                });
+            }
             if let Some(children) = &l.children {
                 record.children = Some(records(dir, children)?);
                 record.opened = Some(true);

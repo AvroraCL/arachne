@@ -159,6 +159,7 @@ fn update_layer(request: Request) -> Result<Value, &'static str> {
     let mut previous = request.previous;
     let empty_mask = previous["maskEnabled"] == true
         && patch.get("maskEnabled") == Some(&Value::Bool(false))
+        && !previous["maskRaster"].is_object()
         && previous["hasMaskStrokes"] != true;
     if empty_mask {
         previous["hasMaskStrokes"] = json!(true);

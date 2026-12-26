@@ -13,7 +13,7 @@ export function canReplaceFrame(layer){
 export function frameActions(doc,send,dimensions,pass){
   const documents=Object.entries(doc.paint.imageDocuments??{});
   return documents.map(([documentId,image],index)=>{
-    const layers=pass==='all'?[]:image.layers.filter(canReplaceFrame).reverse();
+    const layers=pass==='all'?[]:image.layers.filter(l=>canReplaceFrame(l)&&!l.renderLink?.pick).reverse();
     const children=[{label:pass==='all'?'置入全部通道':'置入为新图层',icon:'plus',run:()=>send({documentId})}];
     if(pass)children.push({label:'置入并关联',icon:'chain',run:()=>send({documentId,link:true})});
     const duplicate=documents.some(([id,item])=>id!==documentId&&item.name===image.name);
@@ -70,4 +70,34 @@ export function passActions(job,doc,send,size){
       title:({depth:'按本帧深度范围映射，近白远黑',normal:'世界坐标，XYZ 映射到 RGB',shadow:'白色表示主灯被遮挡'})[id]??'不同 ID 显示为不同纯色',
       children:menu(id)}))
   ]}];
+}
+
+// A numeric selection is scoped to the originating frame. Subsequent frames
+// must resolve its unique name again, since GPU material IDs depend on draw order.
+export function renderPick(job,{pick,color,layerId,passes},target){
+  if(pick===undefined&&color===undefined)return;
+  if(!hasDrawingPasses(job))throw Error('请先使用内置渲染器输出多层 EXR');
+  if(layerId!==undefined||passes!==undefined)throw Error('着色选区单独置入新图层');
+  if(target?.colorSpace==='linear')throw Error('请在颜色画板上创建着色选区');
+  if(!['object','material'].includes(pick?.kind)||Object.keys(pick).length!==2||
+      !(Number.isInteger(pick.id)&&pick.id>0&&pick.id<=16777215||typeof pick.name==='string'&&pick.name.length>0&&pick.name.length<=1024))
+    throw Error('请选择有效的物体或材质名称或 ID');
+  if(color!==undefined&&(typeof color!=='string'||!/^#[0-9a-f]{6}$/i.test(color)))throw Error('请使用 #rrggbb 格式的颜色');
+  return pick;
+}
+
+export function pickLabel(selection){
+  return (selection.kind==='object'?'物体 ':'材质 ')+Array.from(selection.name||'#'+selection.id).slice(0,45).join('');
+}
+
+export function linkedPassPlan(targets){
+  const passes=new Set(),picks=[],keys=new Map();
+  for(const item of targets){
+    const {pick,pass}=item.layer.renderLink;
+    if(!pick){item.pass=pass??'beauty';passes.add(item.pass);continue;}
+    const key=JSON.stringify([pick.kind,pick.name]);
+    if(!keys.has(key)){keys.set(key,'pick-'+picks.length);picks.push(pick);}
+    item.pass=keys.get(key);
+  }
+  return {passes:[...passes],picks};
 }

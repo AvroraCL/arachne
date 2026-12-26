@@ -81,6 +81,10 @@ In Render Result, click 送至绘制 (Send to Drawing) to keep a snapshot. For a
 
 After the built-in renderer produces a multilayer EXR, choose 分通道送至绘制 (Send passes to Drawing) in the same menu. 全部通道 (All passes) keeps the beauty image visible and adds five hidden data layers. You can also place or link a single pass for world normals, depth, key-light occlusion, object IDs or material IDs. Drawing uses 16-bit derived images. Save 通道 EXR separately to keep the original floating-point data.
 
+To recolor a housing, click the arrow beside 送至绘制 (Send to Drawing) and choose 按物体或材质着色 (Color an object or material). Choose the object or material channel, search by name or ID, then set a color and destination board. Click 创建着色层 (Create color layer). A new board keeps the beauty image underneath. Hide the color layer to compare, or edit 图层样式 → 颜色叠加 (Layer Styles → Color Overlay).
+
+The mask uses the frontmost ID at each pixel and retains the beauty image’s edge transparency. Enable 跟随重新渲染 (Follow new renders) to refit the mask after a camera move. Use a unique name and keep rendering multilayer EXRs. For duplicate names, select a numeric ID and leave linking off. Numbers can change between frames.
+
 Only a successful, full-frame single still updates linked backgrounds. Retried jobs, region renders, separate view layers and camera batches do not trigger updates. The previous image stays in place if the layer or a parent group is locked, the aspect ratio changes, or someone edits the project during rendering. To keep the current frame, right-click its layer and choose 取消关联渲染底图 (Unlink rendered background). The image remains on the board.
 
 ## Edit and export SVG
@@ -99,6 +103,8 @@ Open 批量导出 (Batch export) in Board overview. Select individual comps, cur
 
 1. Choose 文件 → 导入图像 (File → Import image), click 打开图像 (Open image) in an empty Drawing area, or drop a `.psd` or `.ora` file onto the editor. Each import opens a new board. Undo once to remove that import.
 2. Expand groups in 图像图层 (Image layers) to check stacking order, visibility, offsets, opacity and blending. Retain the source file. Each import is limited to 512 MiB. Boards and individual layer images support up to 8192 pixels per side. Save PSD files as 8-bit RGB. Large Document Format (PSB) is unsupported. Use 8-bit still PNG layers in OpenRaster files.
-3. Click the arrow beside 导出 PNG (Export PNG) and choose 分层 PSD (Layered PSD) or 分层 OpenRaster (Layered OpenRaster). The 8-bit sRGB copy retains groups, hidden layers and common blend modes. Text, shapes, masks and effects are rasterized per layer. Save the Arachne project to keep text and paths editable.
+3. Click the arrow beside 导出 PNG (Export PNG) and choose 分层 PSD (Layered PSD) or 分层 OpenRaster (Layered OpenRaster). The 8-bit sRGB copy retains groups, hidden layers and common blend modes. Text, shapes and effects are rasterized per layer. Save the Arachne project to keep text and paths editable.
 
-OpenRaster cannot retain clipping relationships. If a blend mode or adjustment layer blocks export, duplicate the board and merge the affected layers in the copy. For a flattened result, choose 导出 PNG.
+**Choose PSD to keep bitmap masks editable.** Click the mask thumbnail on a layer or group. Paint black to hide pixels and white to reveal them, or adjust density and feather in Properties. Shift-click the thumbnail to toggle the mask. Alt-click to view it on its own. Export combines mask strokes and gradients into a grayscale bitmap that remains separate from the color layer. PSD vector masks are unsupported.
+
+OpenRaster applies a layer mask directly to its pixels and cannot preserve group masks or clipping relationships. If a blend mode or adjustment layer blocks export, duplicate the board and merge the affected layers in the copy. For a flattened result, choose 导出 PNG.

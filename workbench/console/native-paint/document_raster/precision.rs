@@ -64,7 +64,7 @@ pub(crate) fn write_png(
         return Ok(false);
     }
     let layers = embedded::layers(raw)?;
-    let prepared = prepare_layers(layers)?;
+    let prepared = prepare_layers(layers, document.color_space)?;
     let space = document.color_space;
     let gray = gray_space(space);
     let encoder = Encoder {

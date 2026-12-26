@@ -34,6 +34,7 @@ fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
     let png = document_png::encode(info, false, |y| &pixels.data[y * 28..(y + 1) * 28])?;
     fs::write(dir.join("merged.png"), png)?;
     let leaf = |name: &str, clipped: bool| Layer {
+        mask: None,
         name: name.into(),
         x: -2,
         y: 5,
@@ -48,6 +49,7 @@ fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
         width: 7,
         height: 4,
         layers: vec![Layer {
+            mask: None,
             name: "标识 A".into(),
             visible: true,
             opacity: 1.0,
@@ -178,8 +180,14 @@ fn raster_mask_uses_its_own_origin_default_and_density() -> Result<()> {
     let png = bitmap(&temp.0.join(stack.layers[0].file.as_ref().unwrap()), false)?.2;
     assert_eq!(
         png.data.chunks_exact(4).map(|p| p[3]).collect::<Vec<_>>(),
-        [140, 140, 0, 140]
+        [140, 140, 140, 140]
     );
-    assert_eq!(warnings.len(), 1);
+    let mask = stack.layers[0].mask.as_ref().unwrap();
+    assert_eq!((mask.x, mask.y, mask.base, mask.enabled), (1, 2, 1.0, true));
+    assert_eq!(
+        bitmap(&temp.0.join(&mask.file), false)?.2.data,
+        [0, 0, 0, 255]
+    );
+    assert!(warnings.is_empty());
     Ok(())
 }

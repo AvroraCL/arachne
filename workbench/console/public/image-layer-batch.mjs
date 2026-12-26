@@ -22,17 +22,17 @@ export function drawingLayerPlan(operation,layers,ids,fields,assets){
     if(operation==='preview'||wirePreview)Object.assign(item,{visible:!!layer.visible,opacity:layer.opacity??0,blend:layer.blend});
     if(wirePreview||operation==='sampling'||operation==='combine'&&fields?.bakeInputs){
       const {asset,raster,cloneSources,selectionSources,brushSources}=layer;
-      item.previewAssets={asset,raster,cloneSources:cloneSources??[],selectionSources:selectionSources??[],brushSources:brushSources??[]};
+      item.previewAssets={asset,raster,maskRaster:layer.maskRaster?.asset,cloneSources:cloneSources??[],selectionSources:selectionSources??[],brushSources:brushSources??[]};
     }
     if(operation==='previewMoveTiles')item.embedded=!!layer.embedded;
     if(operation==='previewSample'&&fields?.previewSample.kind==='clipboard')item.alphaLocked=!!layer.alphaLocked;
     if(operation==='sampling')Object.assign(item,{
       visible:!!layer.visible,opacity:layer.opacity??0,maskEnabled:!!layer.maskEnabled,
-      maskStrokes:Array.isArray(layer.maskStrokes),maskGradient:!!layer.maskGradient
+      maskStrokes:Array.isArray(layer.maskStrokes),maskGradient:!!layer.maskGradient,maskRaster:!!layer.maskRaster
     });
     if(operation==='layout'||operation==='layoutTransforms')Object.assign(item,{
       positionLocked:!!layer.positionLocked,maskEnabled:!!layer.maskEnabled,maskStrokes:!!layer.maskStrokes,
-      maskGradient:!!layer.maskGradient,maskUnlinked:layer.maskLinked===false
+      maskGradient:!!layer.maskGradient,maskRaster:!!layer.maskRaster,maskUnlinked:layer.maskLinked===false
     });
     if(operation==='layoutTransforms')item.layout={
       position:['image','shape'].includes(kind)?[layer.x,layer.y,layer.scale,layer.rotation]:undefined,

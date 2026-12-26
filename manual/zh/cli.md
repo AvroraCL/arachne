@@ -563,6 +563,16 @@ arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.gl
 
 {{imageBoardBatch}}
 
+### 选中渲染物体并改色
+
+查询本帧的物体与材质编号，再把指定区域作为透明背景的独立着色层放在成图上方。
+
+{{imageBoardRenderIds}}
+
+{{imageBoardTint}}
+
+也可用 `--object 3` 指定本帧物体编号，或用 `--object name:123` 指定名为 123 的物体。关联时按唯一名称重新查找，重名请改用编号并去掉 `--link`。检查 `passes` 中着色层的 `selection.pixels`，它记录实际选中的像素数。保留原成图，后续可单独修改叠加颜色。
+
 ### 与 Photoshop 和 Krita 交换图层
 
 导入 8 位 RGB 的 PSD，或含 8 位静态 PNG 图层的 OpenRaster 文件，新建一张画板。输入上限为 512 MiB。查看 `warnings`，再用回执中的 `documentId` 和新 `revision` 继续操作。

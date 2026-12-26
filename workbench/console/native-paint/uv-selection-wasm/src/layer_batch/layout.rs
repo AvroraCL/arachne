@@ -52,8 +52,7 @@ pub(super) fn targets(tree: &Tree<'_>, batch: Batch) -> Result<Selection, Error>
         .into_iter()
         .filter(|&index| {
             let layer = &tree.layers[index];
-            !layer.mask_unlinked
-                && (layer.mask_enabled || layer.mask_strokes || layer.mask_gradient)
+            !layer.mask_unlinked && layer.has_drawing_mask()
         })
         .collect();
     Ok(Selection {

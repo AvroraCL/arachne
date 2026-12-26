@@ -101,7 +101,21 @@ export function previewImageLayers(layers,preview){
   return drawingLayerPlan('preview',layers,undefined,{preview}).map(entry=>applyPreviewLayer(layers,entry));
 }
 
+// The stack preview and its cache describe the layer's content, independently
+// of its eye and opacity controls. Leave masks, sampling and compositing alone.
+export const imageThumbnailSize=64;
+export function imageThumbnailLayer(layer){
+  return layer.visible&&layer.opacity===1?layer:{...layer,visible:true,opacity:1};
+}
+
 export function prepareImagePreview(layers,previewInput){
+  if(previewInput.view&&previewInput.isolated&&previewInput.resolution===imageThumbnailSize&&!previewInput.inspect){
+    const index=layers.findIndex(layer=>layer.id===previewInput.isolated);
+    if(index>=0){
+      const source=imageThumbnailLayer(layers[index]);
+      if(source!==layers[index]){layers=layers.slice();layers[index]=source;}
+    }
+  }
   const {entries,maskFields,...plan}=drawingLayerPlan('previewInput',layers,undefined,{previewInput});
   const selected=entries.map(entry=>maskFields?applyMaskFields(layers[entry.index],maskFields):applyPreviewLayer(layers,entry));
   return {...plan,layers:selected};

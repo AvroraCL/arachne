@@ -15,6 +15,8 @@ test('both copy entries announce the output space and route to separate native f
   const entries=layeredChoices(format=>format);
   assert.deepEqual(entries.map(item=>item.label),['分层 PSD','分层 OpenRaster']);
   assert.deepEqual(entries.map(item=>item.run()),['psd','ora']);
+  assert.match(entries[0].title,/位图蒙版可继续编辑/);
+  assert.match(entries[1].title,/图层蒙版和效果按层转为像素/);
   assert.ok(entries.every(item=>item.shortcut==='8 位 sRGB'&&item.title.includes('转为像素')));
 });
 

@@ -133,6 +133,9 @@ test('export SVG for selected paths or whole groups without hidden raster fallba
   assert.doesNotMatch(single,/<script|object Object|NaN|<image|base64/);
   layers[2].visible=false;
   assert.equal(exportDrawingSVG(image),single);
+  assert.match(single,/<linearGradient [^>]*color-interpolation="linearRGB"/);
+  bottom.shape.fillInterpolation='sRGB';
+  assert.match(exportDrawingSVG(image),/<linearGradient [^>]*color-interpolation="sRGB"/);
   bottom.maskEnabled=true;
   assert.throws(()=>exportDrawingSVG(image),/蒙版/);
 });
@@ -153,4 +156,33 @@ test('primitive paths honor layer and parent locks and avoid unrenderable stroke
   layer.shape.strokeWidth=40;
   assert.equal(editableContour(layers,layer),false);
   assert.throws(edit,/描边/);
+});
+
+test('SVG viewport aligns viewBox offsets, fits placed files and preserves slice overflow',()=>{
+  const request={action:'viewport',size:[320,180],output:[320,180],view:[10,15,100,100],
+    frame:[0,0,4096,2304],aspect:'xMaxYMin meet'};
+  const map=({scale,offset,sx,sy,cx,cy},x,y)=>[
+    0+Math.round((cx+(offset[0]+x*scale-.5)*sx)*320),
+    0+Math.round((cy+(offset[1]+y*scale-.5)*sy)*320)
+  ];
+  const meet=plan(request),slice=plan({...request,aspect:'xMaxYMax slice'});
+  assert.deepEqual(map(meet,10,15),[140,0]);
+  assert.deepEqual(map(meet,110,115),[320,180]);
+  assert.deepEqual(map(slice,10,15),[0,-140]);
+  assert.deepEqual(map(slice,110,115),[320,180]);
+  assert.deepEqual(map(plan({...request,aspect:'none'}),10,15),[0,0]);
+  assert.deepEqual(map(plan({...request,aspect:'none',position:[.75,.25]}),60,65),[240,80]);
+  assert.throws(()=>plan({...request,aspect:'xMaxYMax invalid'}),/视框/);
+});
+
+test('SVG stroke axes reconstruct the transformed circular pen for shear and reflection',()=>{
+  const matrix=[-2,.5,.4,1.2],axes=[3,2],thickness=5;
+  const {rotation,stretch,scale,strokeWidth}=plan({action:'strokeAxes',matrix,axes,thickness});
+  const [a,b,c,d]=matrix.map((x,i)=>x*axes[i%2]*thickness);
+  const [u,v]=stretch.map(k=>(k*strokeWidth*scale*4096)**2);
+  const cos=Math.cos(rotation*Math.PI/180),sin=Math.sin(rotation*Math.PI/180);
+  assert.ok(Math.abs(u*cos*cos+v*sin*sin-(a*a+c*c))<1e-8);
+  assert.ok(Math.abs(u*sin*sin+v*cos*cos-(b*b+d*d))<1e-8);
+  assert.ok(Math.abs((u-v)*cos*sin-(a*b+c*d))<1e-8);
+  assert.throws(()=>plan({action:'strokeAxes',matrix:[1,0,0,0],axes,thickness}),/描边/);
 });

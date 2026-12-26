@@ -2,10 +2,11 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import path from 'node:path';
+import {idFrame,checkMatte,addMatte} from './render-id-m01.mjs';
 
 export async function checkRenderDrawing({browser,origin,api,id,evidence,until,data}){
   const cli=(...args)=>JSON.parse(execFileSync(path.resolve(import.meta.dirname,'..',process.platform==='win32'?'arachne.exe':'arachne'),
-    ['image',...args,'--project',id,'--data-dir',data,'--json'],{encoding:'utf8'}));
+    ['image',...args,'--project',id,'--data-dir',data,'--json'],{encoding:'utf8',stdio:'pipe'}));
   const route='/api/projects/'+id,doc=await api(route);
   const camera={projection:'perspective',eye:[1.5,1.3,1.7],target:[0,.37,.06],up:[0,1,0],fov:38,orthoHeight:1.55};
   async function render(revision,view,pngSpace='srgb',multi=false){
@@ -162,9 +163,36 @@ export async function checkRenderDrawing({browser,origin,api,id,evidence,until,d
     await page.screenshot({path:path.join(evidence,'render-drawing-passes.png')});
     const depth=imported.passes.find(p=>p.pass==='depth');
     assert.ok(depth.depthRange[0]>0&&depth.depthRange[1]>depth.depthRange[0]);
-    const rotated=await render(imported.document.revision,{...camera,eye:[-1.5,1.3,1.7]},'srgb',true);
+    const frame=await idFrame(origin,layered,cli);
+    const pick=await addMatte({page,layered,evidence,top:frame.top});
+    const selected=pick.document.paint.imageDocuments[pick.documentId];
+    assert.equal(selected.layers.length,2);
+    const [beauty,overlay]=selected.layers;
+    assert.equal(beauty.asset,imported.passes[0].asset);
+    assert.equal(overlay.id,pick.layerId);
+    assert.equal(overlay.styles.overlay.color,'#ff7a26');
+    const object=frame.labels.objects[frame.top];
+    assert.deepEqual(overlay.renderLink.pick,{kind:'object',name:object});
+    assert.ok((await checkMatte(origin,route,frame,overlay,object,'object')).hits>0);
+    const args=['render','--job',layered.id,'--document',pick.documentId,'--if-revision',String(pick.document.revision)];
+    assert.throws(()=>cli(...args,'--object','missing object'));
+    const tint=cli(...args,'--material','Porcelain','--color','#22aa55','--link');
+    const tinted=await api(route),before=tinted.paint.imageDocuments[pick.documentId];
+    const material=before.layers.find(l=>l.id===tint.layer);
+    assert.equal(material.styles.overlay.color,'#22aa55');
+    const initialMatte=await checkMatte(origin,route,frame,material,'Porcelain','material');
+    assert.ok(initialMatte.hits>0&&initialMatte.partial>0);
+    assert.equal(tinted.revision,pick.document.revision+1);
+    const rotated=await render(tinted.revision,{...camera,eye:[-1.5,1.3,1.7]},'srgb',true);
     const refreshed=await api(route);
-    assert.equal(refreshed.revision,imported.document.revision+1,rotated.drawingSync);
+    assert.equal(refreshed.revision,tinted.revision+1,rotated.drawingSync);
+    const swapped=await idFrame(origin,rotated,cli),after=refreshed.paint.imageDocuments[pick.documentId];
+    for(const [old,kind,label] of [[overlay,'object',object],[material,'material','Porcelain']]){
+      const current=after.layers.find(l=>l.id===old.id);
+      await checkMatte(origin,route,swapped,current,label,kind);
+      assert.notEqual(current.asset,old.asset);
+      assert.deepEqual(current.styles,old.styles);
+    }
     for(const {pass,layer,asset} of imported.passes){
       const item=refreshed.paint.imageDocuments[imported.documentId].layers.find(l=>l.id===layer);
       assert.equal(item.renderLink.pass??'beauty',pass);
@@ -175,6 +203,8 @@ export async function checkRenderDrawing({browser,origin,api,id,evidence,until,d
     }
     const prior=await revert(refreshed.revision);
     assert.deepEqual(prior.paint.imageDocuments[imported.documentId],channels);
+    assert.deepEqual(prior.paint.imageDocuments[pick.documentId],before);
+    console.log('PASS EXR ID mattes by object ID and material name, partial edges, occlusion, relink and undo');
     const subset=cli('render','--job',rotated.id,'--passes','normal,depth','--link','--if-revision',String(prior.revision));
     assert.deepEqual(subset.passes.map(item=>item.pass),['normal','depth']);
     const asData=(await api(route)).paint.imageDocuments[subset.document];

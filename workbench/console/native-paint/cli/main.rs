@@ -107,6 +107,8 @@ const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 a
   image export --project ID --output canvas.png
   image import-svg --project ID --from badge.svg --if-revision N
   image render --project ID --job JOB --passes all --link --if-revision N  拆出多层 EXR 通道并关联
+  image render-ids --project ID --job JOB
+  image render --project ID --job JOB --material Porcelain --color '#f98427' --link --if-revision N
   image import-layered --project ID --from design.psd --if-revision N
   image export-layered --project ID --document BOARD --output design.ora
   image export-batch --project ID --comps --output boards.zip

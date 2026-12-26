@@ -19,6 +19,8 @@ struct Request {
     size: [usize; 2],
     bits: u8,
     passes: Vec<Pass>,
+    #[serde(default)]
+    picks: Vec<Pick>,
 }
 
 #[derive(Clone, Copy, Deserialize, serde::Serialize, PartialEq)]
@@ -29,6 +31,101 @@ enum Pass {
     Shadow,
     Object,
     Material,
+}
+
+#[derive(Clone, Copy, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Object,
+    Material,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pick {
+    kind: Kind,
+    id: Option<u32>,
+    name: Option<String>,
+}
+
+struct Mask<'a> {
+    kind: Kind,
+    id: u32,
+    name: &'a str,
+    unique: bool,
+    hits: usize,
+}
+
+impl Pick {
+    fn resolve<'a>(&self, labels: &'a Value) -> Result<Mask<'a>> {
+        let table = labels[match self.kind {
+            Kind::Object => "objects",
+            Kind::Material => "materials",
+        }]
+        .as_object()
+        .ok_or(BAD)?;
+        let (id, name) = match (&self.name, self.id) {
+            (Some(name), None) if !name.is_empty() => {
+                let mut matches = table.iter().filter(|(_, v)| v.as_str() == Some(name));
+                let (key, value) = matches
+                    .next()
+                    .ok_or("当前帧找不到同名目标，请重新选择物体或材质")?;
+                if matches.next().is_some() {
+                    return Err("存在多个同名目标，请按本帧 ID 选择".into());
+                }
+                (key.parse()?, value.as_str().ok_or(BAD)?)
+            }
+            (None, Some(id)) => (
+                id,
+                table
+                    .get(&id.to_string())
+                    .and_then(Value::as_str)
+                    .ok_or("当前帧没有这个 ID")?,
+            ),
+            _ => return Err("请选择物体或材质的名称或 ID".into()),
+        };
+        if !(1..=16_777_215).contains(&id) || name.len() > 1024 {
+            return Err("目标编号或名称超出范围".into());
+        }
+        let unique = !name.is_empty()
+            && table
+                .values()
+                .filter(|v| v.as_str() == Some(name))
+                .take(2)
+                .count()
+                == 1;
+        Ok(Mask {
+            kind: self.kind,
+            id,
+            name,
+            unique,
+            hits: 0,
+        })
+    }
+}
+
+impl Mask<'_> {
+    fn row(&mut self, image: &Image, row: &[u8], line: &mut Vec<u8>) {
+        let ids = image.offset[match self.kind {
+            Kind::Object => 4,
+            Kind::Material => 5,
+        }];
+        let stride = if image.half { 2 } else { 4 };
+        line.clear();
+        for x in 0..image.w {
+            // Each pixel has one frontmost geometry hit. Restrict its coverage
+            // to the actual alpha of the same (possibly half-float) beauty.
+            let alpha = if value(row, ids + x * 4) == self.id as f32 {
+                let alpha = super::sample(row, image.offset[8] + x * stride, image.half);
+                (alpha.clamp(0., 1.) * 65535.).round() as u16
+            } else {
+                0
+            };
+            self.hits += usize::from(alpha > 0);
+            line.extend_from_slice(&u16::MAX.to_be_bytes());
+            line.extend_from_slice(&alpha.to_be_bytes());
+        }
+    }
 }
 
 fn value(row: &[u8], offset: usize) -> f32 {
@@ -74,7 +171,9 @@ pub fn prepare(config: &Path) -> Result<Vec<Value>> {
     if !matches!(req.bits, 16 | 32)
         || w.min(h) == 0
         || w.max(h) > 8192
-        || !(1..=5).contains(&req.passes.len())
+        || (req.passes.is_empty() && req.picks.is_empty())
+        || req.passes.len() > 5
+        || req.picks.len() > 64
         || req
             .passes
             .iter()
@@ -138,6 +237,17 @@ pub fn prepare(config: &Path) -> Result<Vec<Value>> {
             encoder.write_header()?.into_stream_writer()?,
         ));
     }
+    let mut masks = Vec::new();
+    for (i, pick) in req.picks.iter().enumerate() {
+        let mask = pick.resolve(&image.labels)?;
+        let path = folder.join(format!("pick-{i}.png"));
+        let mut encoder =
+            png::Encoder::new(BufWriter::new(File::create_new(&path)?), w as u32, h as u32);
+        encoder.set_color(png::ColorType::GrayscaleAlpha);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        encoder.set_compression(png::Compression::Fast);
+        masks.push((mask, path, encoder.write_header()?.into_stream_writer()?));
+    }
     let mut hash = Sha256::new();
     hash.update(&header);
     let mut line = Vec::with_capacity(w * 6);
@@ -147,6 +257,10 @@ pub fn prepare(config: &Path) -> Result<Vec<Value>> {
             return Err(BAD.into());
         }
         hash.update(&row);
+        for (mask, _, stream) in &mut masks {
+            mask.row(&image, &row, &mut line);
+            stream.write_all(&line)?;
+        }
         for (pass, _, channels, stream) in &mut streams {
             line.clear();
             for x in 0..w {
@@ -173,5 +287,42 @@ pub fn prepare(config: &Path) -> Result<Vec<Value>> {
         }
         results.push(asset);
     }
+    for (i, (mask, path, stream)) in masks.into_iter().enumerate() {
+        stream.finish()?;
+        let mut asset =
+            serde_json::to_value(stage_asset(&path, &folder.join("prepared"), &mut scratch)?)?;
+        asset["pass"] = json!(format!("pick-{i}"));
+        asset["selection"] = json!({"name":mask.name,"kind":mask.kind,"id":mask.id,"unique":mask.unique,"pixels":mask.hits});
+        results.push(asset);
+    }
     Ok(results)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn link_uses_names_across_reordered_ids_and_rejects_ambiguity() {
+        let by_name = Pick {
+            kind: Kind::Material,
+            name: Some("paint".into()),
+            id: None,
+        };
+        let by_id = Pick {
+            kind: Kind::Material,
+            name: None,
+            id: Some(1),
+        };
+        let frame = json!({"materials":{"1":"paint","2":"metal"}});
+        assert_eq!(by_name.resolve(&frame).unwrap().id, 1);
+        let next = json!({"materials":{"2":"paint","1":"metal"}});
+        assert_eq!(by_name.resolve(&next).unwrap().id, 2);
+        assert_eq!(by_id.resolve(&next).unwrap().name, "metal");
+        let duplicate = json!({"materials":{"2":"paint","1":"paint"}});
+        assert!(by_name.resolve(&duplicate).is_err());
+        assert!(!by_id.resolve(&duplicate).unwrap().unique);
+        assert!(by_name
+            .resolve(&json!({"materials":{"1":"metal"}}))
+            .is_err());
+    }
 }

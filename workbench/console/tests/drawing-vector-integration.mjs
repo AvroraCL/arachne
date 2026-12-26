@@ -8,6 +8,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
+import {checkSvgExchange} from './drawing-svg-exchange.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
 await using runDirectory=await createTestRun('arachne-vector-');
@@ -274,6 +275,7 @@ try{
     });
   },svg);
   assert.deepEqual(rejected,Array(11).fill(true));
+  await checkSvgExchange({page,api,origin,paintRoute,projectRoute});
   assert.deepEqual(errors,[]);
   console.log('PASS M-01 SVG import, anchor and handle edits, boolean, selection/board SVG export, reimport, transparent holes, native PNG');
 }catch(error){

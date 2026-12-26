@@ -27,7 +27,7 @@ export function addVectors(documentId,layers,selectedId,patches){
 export function vectorCutouts(layer){
   if(!layer.maskEnabled)return [];
   const s=layer.maskStrokes?.[0];
-  if(layer.maskBase!==1||layer.maskLinked===false||layer.maskGradient||layer.maskWarpSteps?.length||
+  if(layer.maskBase!==1||layer.maskLinked===false||layer.maskGradient||layer.maskRaster||layer.maskWarpSteps?.length||
      layer.maskFeather||(layer.maskDensity??1)!==1||layer.maskStrokes?.length!==1||
      s?.uv!==true||s.opacity!==1||s.value!==0||s.rect?.join(',')!=='0,0,1,1'||
      !s.regions?.length||s.regions.some(r=>r.length!==1)||
@@ -85,8 +85,11 @@ export function booleanPlan(documentId,layers,ids,rule){
   const paths=planDrawingVector({action:'combine',paths:inputs.map(p=>p[0]),contours:inputs.map(p=>p.slice(1)),
     cutouts:pair.map(vectorCutouts),rule});
   const name=booleanActions.find(a=>a[0]===rule)[1];
-  const patches=paths.map(({path,holes})=>({name,...pathPatch(path,{fill:bottom.shape.fill??bottom.shape.stroke??'#000000',
-    fillEnd:bottom.shape.fillEnd,fillAngle:bottom.shape.fillAngle,stroke:null,strokeWidth:1},null,undefined,holes)}));
+  const patches=paths.map(({path,holes})=>({name,
+    ...(bottom.blendSpace&&{blendSpace:bottom.blendSpace}),
+    ...pathPatch(path,{fill:bottom.shape.fill??bottom.shape.stroke??'#000000',
+    fillEnd:bottom.shape.fillEnd,fillInterpolation:bottom.shape.fillInterpolation,
+    fillAngle:bottom.shape.fillAngle,stroke:null,strokeWidth:1},null,undefined,holes)}));
   const added=addVectors(documentId,layers,top.id,patches);
   return {operations:[...pair.map(layer=>({op:'image',action:'updateLayer',documentId,layerId:layer.id,patch:{visible:false}})),
     ...added],ids:added.filter(item=>item.kind==='shape').map(item=>item.layerId)};
@@ -113,7 +116,7 @@ export function editVectorNode(path,{index,action,point,down,snap=false,independ
 
 export function editableContour(layers,layer){
   const s=layer?.shape;
-  return !!s&&!s.mirror&&!layer.warp&&!layer.maskEnabled&&!layer.maskGradient&&!layer.maskStrokes&&
+  return !!s&&!s.mirror&&!layer.warp&&!layer.maskEnabled&&!layer.maskGradient&&!layer.maskRaster&&!layer.maskStrokes&&
     (s.kind==='path'||!s.stroke||s.strokeWidth<Math.min(s.width,s.height))&&
     layerIsVisible(layers,layer)&&!layerLockOwner(layers,layer)&&!layerLockOwner(layers,layer,'positionLocked');
 }
@@ -122,7 +125,7 @@ export function anchorPlan(documentId,layers,layerId,edit){
   const layer=layers.find(item=>item.id===layerId);
   if(!layer?.shape||!layerIsVisible(layers,layer)||layerLockOwner(layers,layer)||layerLockOwner(layers,layer,'positionLocked'))
     throw Error('请选择可见且未锁定的形状层');
-  if(layer.maskEnabled||layer.maskGradient||layer.maskStrokes)
+  if(layer.maskEnabled||layer.maskGradient||layer.maskRaster||layer.maskStrokes)
     throw Error('请先处理图层蒙版，避免移动节点时修改蒙版位置');
   const paths=vectorPaths(layer,{outside:true}),contour=edit.contour??0;
   if(!Number.isInteger(contour)||!paths[contour])throw Error('轮廓不存在');

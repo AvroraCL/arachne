@@ -5,7 +5,7 @@ import {replacementPlan} from './public/material-dependencies.mjs';
 import {checkMaster} from './public/chromove-master.mjs';
 import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
 import {documentFrame} from './public/image-document-size.mjs';
-import {canReplaceFrame,followsSingleFrame,drawingPasses,hasDrawingPasses,selectedPasses} from './public/render-drawing-targets.mjs';
+import {canReplaceFrame,followsSingleFrame,drawingPasses,hasDrawingPasses,selectedPasses,renderPick,pickLabel,linkedPassPlan} from './public/render-drawing-targets.mjs';
 import {libraryFill} from './public/smart-material-placement.mjs';
 import {textDefaults,textFonts,checkedText,textLayerName,paragraphOrigin} from './public/image-text-style.mjs';
 import {materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,imageLayerAssets,imageCoverageSources} from './public/image-documents.mjs';
@@ -1456,6 +1456,14 @@ export async function importLayeredImage(id,{revision,name,format},scratch,{sign
   // after every operation has passed validation in one undoable transaction.
   const files=new Map();
   const register=layer=>{
+    if(layer.mask){
+      const meta=assets[layer.mask.file];
+      if(!files.has(meta.id)){
+        const info=describePaintAsset(before,meta,layer.name+' 蒙版');
+        if(!info.existing)info.entry.purpose='selection';
+        files.set(meta.id,info);
+      }
+    }
     if(layer.children)return layer.children.forEach(register);
     const meta=assets[layer.file];
     if(!files.has(meta.id))files.set(meta.id,describePaintAsset(before,meta,layer.name));
@@ -1593,7 +1601,7 @@ export async function openDocumentPhoto(doc,request){
     (photo,stage)=>createPhotoDocument(doc,revision,name,photo,stage));
 }
 
-async function withRenderPhoto(doc,job,folder,target,{previous,place,passes=[],signal},consume){
+async function withRenderPhoto(doc,job,folder,target,{previous,place,passes=[],picks=[],signal},consume){
   const jobId=job.id;
   // Only use the registered PNG of this project's completed job, never a client path.
   const relative=['path-tracing/render.png','external-render/render.png','delivery/frame/render.png']
@@ -1611,15 +1619,15 @@ async function withRenderPhoto(doc,job,folder,target,{previous,place,passes=[],s
     await fsp.writeFile(manifest,JSON.stringify([entry]),{flag:'wx'});
     const [photo]=await runAssetIntake(['prepare-render-photo',manifest],undefined,{signal});
     const channels=new Map([['beauty',photo]]);
-    const extras=passes.filter(pass=>pass!=='beauty');
-    if(extras.length){
+    const extras=passes.filter(pass=>pass!=='beauty'&&!pass.startsWith('pick-'));
+    if(extras.length||picks.length){
       const exr=path.join(folder,'path-tracing','render.exr');
       if(!hasDrawingPasses(job)||job.outputUrl!=='/api/projects/'+doc.id+'/jobs/'+jobId+'/files/path-tracing/render.exr'||
         path.relative(await fsp.realpath(projectDir(doc.id)),await fsp.realpath(exr))!==path.join('jobs',jobId,'path-tracing','render.exr'))
         throw Error('多层 EXR 来源无效');
       const config=path.join(stage,'passes.json');
       await fsp.writeFile(config,JSON.stringify({source:exr,sha256:job.outputSha256,bits:job.paintSettings.bitDepth,
-        size:[photo.width,photo.height],passes:extras}),{flag:'wx'});
+        size:[photo.width,photo.height],passes:extras,picks}),{flag:'wx'});
       for(const asset of await runAssetIntake(['prepare-render-passes',config],undefined,{signal}))
         channels.set(asset.pass,asset);
     }
@@ -1627,9 +1635,9 @@ async function withRenderPhoto(doc,job,folder,target,{previous,place,passes=[],s
   });
 }
 
-function markLinked(doc,documentId,layerId,job,pass){
+function markLinked(doc,documentId,layerId,job,pass,pick){
   const layer=imageSourceDocument(doc,documentId).layers.find(item=>item.id===layerId);
-  layer.renderLink={jobId:job.id,revision:job.revision,...(pass&&pass!=='beauty'?{pass}:{})};
+  layer.renderLink={jobId:job.id,revision:job.revision,...(pick?{pick:{kind:pick.kind,name:pick.name}}:pass&&pass!=='beauty'?{pass}:{})};
 }
 
 // A single completed frame is one undo step, even if copied across boards.
@@ -1639,11 +1647,17 @@ export async function refreshLinkedDrawings(doc,job,folder,signal){
   const groups=new Map(),auxiliary=[];
   let skipped=0,missing=0;
   for(const [documentId,image] of Object.entries(doc.paint.imageDocuments??{})){
-    for(const layer of image.layers){
-      if(!layer.renderLink||layer.renderLink.jobId===job.id)continue;
+    // Never move the camera underneath an old tint when a matte cannot follow.
+    const linked=image.layers.filter(layer=>layer.renderLink);
+    if(linked.some(l=>l.renderLink.pick)){
+      if(!hasDrawingPasses(job)){missing+=linked.length;continue;}
+      if(linked.some(l=>!canReplaceFrame(l)||layerLockOwner(image.layers,l))){skipped+=linked.length;continue;}
+    }
+    for(const layer of linked){
+      if(layer.renderLink.jobId===job.id)continue;
       if(!canReplaceFrame(layer)||layerLockOwner(image.layers,layer)){skipped++;continue;}
       if(layer.renderLink.pass&&!hasDrawingPasses(job)){missing++;continue;}
-      if(layer.renderLink.pass){auxiliary.push({documentId,layer});continue;}
+      if(layer.renderLink.pass||layer.renderLink.pick){auxiliary.push({documentId,layer});continue;}
       const space=imageCompositionSpace(image);
       if(!groups.has(space))groups.set(space,{image,targets:[]});
       groups.get(space).targets.push({documentId,layer});
@@ -1663,11 +1677,10 @@ export async function refreshLinkedDrawings(doc,job,folder,signal){
     signal.throwIfAborted();
     const group=pending.next().value;
     if(group){
-      const passes=[...new Set(group.targets.map(({layer})=>layer.renderLink.pass??'beauty'))];
-      return withRenderPhoto(doc,job,folder,group.image,{passes,signal},(photo,stage,name,channels)=>{
-        for(const {documentId,layer} of group.targets){
-          const pass=layer.renderLink.pass??'beauty';
-          const png=stagedPaintAsset(doc,stage,channels.get(pass),pass==='beauty'?name:drawingPasses[pass]);
+      const plan=linkedPassPlan(group.targets);
+      return withRenderPhoto(doc,job,folder,group.image,{...plan,signal},(photo,stage,name,channels)=>{
+        for(const {documentId,layer,pass} of group.targets){
+          const png=stagedPaintAsset(doc,stage,channels.get(pass),layer.renderLink.pick?layer.name:pass==='beauty'?name:drawingPasses[pass]);
           const old=doc.paint.assets[layer.asset];
           if(old.width*photo.height!==old.height*photo.width){skipped++;continue;}
           if(layer.asset===png.entry.id)continue;
@@ -1682,7 +1695,7 @@ export async function refreshLinkedDrawings(doc,job,folder,signal){
       applyOperations(current,operations);
       for(const op of operations){
         const old=imageSourceDocument(doc,op.documentId).layers.find(l=>l.id===op.layerId);
-        markLinked(current,op.documentId,op.layerId,job,old.renderLink.pass);
+        markLinked(current,op.documentId,op.layerId,job,old.renderLink.pass,old.renderLink.pick);
       }
       for(const png of prepared.values())ensurePaintAsset(doc,png);
       return current;
@@ -1694,29 +1707,36 @@ export async function refreshLinkedDrawings(doc,job,folder,signal){
 }
 
 export async function openRenderedFrame(doc,request,job,folder){
-  const {revision,jobId,documentId,layerId,link}=fields(request,['revision','jobId','documentId','layerId','link','passes']);
+  const {revision,jobId,documentId,layerId,link}=fields(request,['revision','jobId','documentId','layerId','link','passes','pick','color']);
   if(doc.revision!==revision)throw revisionError(doc);
   const target=documentId===undefined?null:imageSourceDocument(doc,documentId);
   const replacing=layerId!==undefined;
   const layer=replacing&&target?.layers.find(item=>item.id===layerId);
+  if(layer?.renderLink?.pick)throw Error('请先取消着色层与渲染结果的关联');
   if(replacing&&!canReplaceFrame(layer))throw Error('请选择普通图像层，不能替换文字、通道或内嵌源稿');
   if(layer&&layerLockOwner(target.layers,layer))throw Object.assign(Error('图层或上级组已锁定'),{status:423});
   if(job.status!=='completed'||job.id!==jobId)throw Error('当前任务没有可用的渲染图');
   if(link!==undefined&&typeof link!=='boolean')throw Error('渲染关联选项无效');
   const linked=link??!!layer?.renderLink;
-  const passes=selectedPasses(job,request.passes);
+  const pick=renderPick(job,request,target);
+  const passes=pick?(target?['pick-0']:['beauty','pick-0']):selectedPasses(job,request.passes);
   if(layer&&passes.length!==1)throw Error('替换一个图层时只能指定一个通道');
   const previous=layer&&doc.paint.assets[layer.asset];
-  return withRenderPhoto(doc,job,folder,target,{previous,place:!layer,passes},(photo,stage,name,channels)=>{
+  return withRenderPhoto(doc,job,folder,target,{previous,place:!layer,passes,picks:pick?[pick]:[]},(photo,stage,name,channels)=>{
     if(!target&&passes.length===1&&passes[0]==='beauty')
       return createPhotoDocument(doc,revision,name,photo,stage,linked?job:null);
     const board=documentId??crypto.randomUUID(),operations=[],files=new Map(),outputs=[];
     const title='渲染 r'+job.revision;
     const primary=passes.includes('beauty')?'beauty':passes[0];
-    if(!target)operations.push({op:'image',action:'create',documentId:board,patch:{name:title,
+    const selection=channels.get('pick-0')?.selection;
+    if(pick&&!selection?.pixels)throw Error('本帧没有目标的可见像素，可能已被遮挡或移出画面');
+    if(pick&&linked&&(!selection.unique||selection.kind==='object'&&selection.name==='Node '+(selection.id-1)))
+      throw Error('自动关联需要唯一名称，请取消关联或先为目标改名');
+    if(!target)operations.push({op:'image',action:'create',documentId:board,patch:{name:pick?pickLabel(selection)+' r'+job.revision:title,
       colorSpace:primary==='beauty'?photo.document.colorSpace:'linear',width:photo.width,height:photo.height,bitDepth:16}});
     for(const pass of passes){
-      const asset=channels.get(pass),label=pass==='beauty'?title:drawingPasses[pass]+' r'+job.revision;
+      const asset=channels.get(pass),mask=asset.selection;
+      const label=mask?pickLabel(mask):pass==='beauty'?title:drawingPasses[pass]+' r'+job.revision;
       const png=stagedPaintAsset(doc,stage,asset,label);
       if(layer&&layer.asset===png.entry.id&&linked===!!layer.renderLink&&(!linked||(layer.renderLink.pass??'beauty')===pass))
         throw Error('图层已使用这张渲染图');
@@ -1725,22 +1745,23 @@ export async function openRenderedFrame(doc,request,job,folder){
       operations.push({op:'image',documentId:board,layerId:id,
         ...(layer?{action:'updateLayer',patch:{asset:png.entry.id}}:
           {action:'addLayer',kind:'image',patch:{asset:png.entry.id,name:label,x:photo.x,y:photo.y,
-            scale:photo.scale,stretch:photo.stretch,visible:pass===primary}})});
-      outputs.push({pass,layer:id,asset:png.entry.id,depthRange:asset.depthRange});
+            scale:photo.scale,stretch:photo.stretch,visible:!!mask||pass===primary,
+            ...(mask?{styles:{overlay:{enabled:true,color:request.color??'#ff7a26'}}}:{})}})});
+      outputs.push({pass:mask?'selection':pass,layer:id,asset:png.entry.id,depthRange:asset.depthRange,selection:mask});
     }
-    const first=outputs.find(o=>o.pass===primary);
-    const active=target?first.layer:crypto.randomUUID();
-    if(!target)operations.push({op:'image',action:'addLayer',documentId:board,layerId:active,kind:'pixel'});
+    const first=outputs.find(o=>pick?o.selection:o.pass===primary);
+    const active=target||pick?first.layer:crypto.randomUUID();
+    if(!target&&!pick)operations.push({op:'image',action:'addLayer',documentId:board,layerId:active,kind:'pixel'});
     const document=commit(doc.id,revision,current=>{
       for(const {entry} of files.values())current.paint.assets[entry.id]=entry;
       applyOperations(current,operations);
-      if(linked)for(const item of outputs)markLinked(current,board,item.layer,job,item.pass);
+      if(linked)for(const item of outputs)markLinked(current,board,item.layer,job,item.pass,item.selection);
       else if(layer?.renderLink)delete imageSourceDocument(current,board).layers.find(item=>item.id===layerId).renderLink;
       for(const file of files.values())ensurePaintAsset(doc,file);
       return current;
-    },layer?'替换渲染底图':passes.length>1?'置入渲染通道':'置入渲染图');
+    },pick?'按渲染 ID 着色':layer?'替换渲染底图':passes.length>1?'置入渲染通道':'置入渲染图');
     return {document,documentId:board,layerId:active,baseLayerId:first.layer,asset:files.get(first.asset).entry,
-      ...(request.passes?{passes:outputs}:{})};
+      ...(request.passes||pick?{passes:outputs}:{})};
   });
 }
 

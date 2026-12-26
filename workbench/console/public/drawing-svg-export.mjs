@@ -14,7 +14,8 @@ function num(value){
   return String(Number(value.toFixed(10)));
 }
 const pair=values=>values.map(num).join(' ');
-const tag=(item,attr)=>' inkscape:label="'+escape(item.name)+'" opacity="'+num(item.opacity??1)+'" '+attr;
+const tag=(item,attr)=>' inkscape:label="'+escape(item.name)+'" opacity="'+num(item.opacity??1)+
+  '" color-interpolation="'+(item.blendSpace==='srgb'?'sRGB':'linearRGB')+'" '+attr;
 function pathData({closed,anchors},size){
   const at=(node,handle)=>pair(node.point.map((v,i)=>(v+(node[handle]?.[i]??0))*size[i]));
   let result='M'+at(anchors[0]);
@@ -56,7 +57,8 @@ export function exportDrawingSVG(image,ids){
       const id='ramp'+defs.length;
       const [a,b]=planDrawingVector({action:'project',paths:contours,size:[sw,sh],angle:s.fillAngle??0});
       const gradient='gradientUnits="userSpaceOnUse" x1="'+num(a[0])+'" y1="'+num(a[1])+'" x2="'+num(b[0])+'" y2="'+num(b[1])+'"';
-      defs.push('<linearGradient id="'+id+'" '+gradient+' color-interpolation="linearRGB">'+
+      const interpolation=s.fillInterpolation==='sRGB'||space==='linear'?'sRGB':'linearRGB';
+      defs.push('<linearGradient id="'+id+'" '+gradient+' color-interpolation="'+interpolation+'">'+
         '<stop offset="0" stop-color="'+fill+'"/><stop offset="1" stop-color="'+paint(s.fillEnd)+'"/></linearGradient>');
       fill='url(#'+id+')';
     }
@@ -81,7 +83,7 @@ export function exportDrawingSVG(image,ids){
         const inner=emit(layer.id,take);
         if(!inner)continue;
         checkAppearance(layer);
-        parts.push('<g'+tag(layer,'')+'>'+inner+'</g>');
+        parts.push('<g'+tag(layer,'inkscape:groupmode="layer"')+'>'+inner+'</g>');
       }else if(take){
         // The default drawing template includes an empty paint layer.
         if(layer.kind==='pixel'&&!layer.strokes?.length&&!layer.raster&&!hasImageStyle(layer))continue;
