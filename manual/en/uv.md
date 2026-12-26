@@ -58,8 +58,16 @@ Enable the chain icon in the UV header. In Object mode the two views follow the 
 
 ## Edit separate UV sets
 
-Use the UV menu to switch sets or choose 复制为新 UV 通道 to duplicate the current set. Paint uses the first set. Move, unwrap or pack the second independently. GLB export retains source textures such as ambient occlusion on the second set. Up to eight shared sets are shown per material. Finish modeling first, then edit additional sets on a GLB copy without modifier history.
+Use the UV menu to switch sets or choose 复制为新 UV 通道 to duplicate the current set. Paint uses the first set. Move, unwrap or pack the second independently. GLB export retains source textures such as ambient occlusion on the second set. Up to eight shared sets are shown per material. In 0.4.0, finish modeling first, then edit additional sets on a GLB copy without modifier history.
 
 ## Pin a marking and relax the surrounding mesh
 
 Select the four corners, then choose UV → 固定所选顶点. Select the surrounding area and choose 松弛 UV. An empty selection relaxes all interiors. Island boundaries and pins stay in place. Pins last for the current editor session. Set them again after switching materials or UV sets.
+
+{{development}}
+
+## UV editing with modifiers and full atlases
+
+Copy, edit and pack additional sets with modifiers such as Array in the stack. An upstream change stops if edited corners can no longer be matched.
+
+When the atlas is full, extrusion keeps the existing surface UVs and assigns temporary coordinates to new faces. These can overlap. Unwrap or repack and check for overlaps before painting.

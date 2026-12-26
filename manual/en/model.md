@@ -137,18 +137,24 @@ Select a static mesh and choose 实体化. Enter the thickness in local millimet
 - Enable 封口并合并壳体 for Boolean difference, union or intersection to orient faces, seal planar openings and union intersecting solid shells. Leave it off for nested cavities. For exact surface preservation, fix branching edges and self-intersections within a single shell first.
 - A modifier dialog or F9 controls object viewport, render, edit and cage visibility. Normal selection uses the registered mesh. Match display settings before edits that depend on vertex IDs.
 - Under 物体 → 细分曲面, set viewport subdivision to 0–3 and render subdivision to 1–3. Level 0 shows the input mesh. Saved geometry uses the render level. Older projects use the same level for both until you set a viewport level.
-- With subdivision last on a single-material mesh, set the viewport level and keep render, edit and cage enabled. In Edit mode, hold `Alt` and drag a gold handle. Release to rebuild the surface or press `Esc` to cancel. Separate levels also work on meshes with multiple materials.
+- In 0.4.0, with subdivision last on a single-material mesh, set the viewport level and keep render, edit and cage enabled. In Edit mode, hold `Alt` and drag a gold handle. Release to rebuild the surface or press `Esc` to cancel. Separate levels also work on meshes with multiple materials.
 - For shared-material arrays and unclipped mirrors, click 预览 before adjusting spacing or offset continuously. Preview again after changing axis, copy count or material mode. Click 应用 to commit.
 - On macOS 14 and later with a high-refresh display, orbiting, aligning the view and adjusting mirrors or arrays can use the display clock. It stops automatically when idle. Low Power Mode and the web version use browser timing. Export frame rates are unchanged.
 - Orbiting or panning in Object mode can temporarily simplify dense static indexed meshes. Mirrors and arrays show the full mesh on first preview and can simplify it temporarily while you adjust offset or spacing. More copies can mean a sparser preview wireframe. Full detail returns about 0.1 seconds after the last input. Picking, snapping, captures and exports never use the temporary geometry.
 - Choose sculpt levels 0 through 3 on a single or multi-material mesh. Material seams share displacement. 清空当前级笔触 clears only this level. 清空更高级笔触 retains this level and all lower levels. Adjust the silhouette at a lower level and return to higher detail. Keep this step last and turn off dynamic topology. 结束分级 commits the current level for subsequent operations.
-- Select faces and use 网格 → 局部四边面重划 to rebuild a patch and split adjacent edges consistently. In Object mode, 自动四边面副本 creates a separate mesh to the right. Both work on single-material meshes and pair compatible triangles first. Check joint flow and polygon counts on the result.
+- Select faces and use 网格 → 局部四边面重划 to rebuild a patch and split adjacent edges consistently. In Object mode, 自动四边面副本 creates a separate mesh to the right. In 0.4.0 both work on single-material meshes and pair compatible triangles first. Check joint flow and polygon counts on the result.
 - For 自动四边面副本, set a target face count (0 for automatic). Higher curvature weight favours bends. X symmetry uses the positive local half and assigns separate UV regions to both halves. Feature protection and complete loops can take precedence over the target.
 - Select cutters first and the target last. 使用选中集合 combines the cutters before difference, union or intersection. Try 封口并合并壳体 for holes. For self-intersections or non-manifold input, optional voxel repair approximates geometry and rebuilds UVs. It may lose thin features and cannot rebuild a multi-material target.
 - In Object mode, 平面剖切 adds a cut along a local axis at an offset in millimetres, retaining both sides. 轮廓投影切割 projects another object's silhouette through the mesh along a local axis. The projector stays intact. Neither operation separates or caps the mesh.
 - Open 物体 → 修改器堆栈. Drag to reorder and click a name to edit. 复制 makes an independent copy. 共享到 links parameters across objects with independent visibility. 取消共享 retains the current values. 应用至此 bakes this object's stack up to the selected entry. Use project undo to reverse it. References to other objects, unique materials, cage edits and topology dependencies can restrict reordering and linking.
 
 {{development}}
+
+## Multi-material cages and retopology
+
+Keep subdivision last and enable render, edit and cage. In Edit mode, hold `Alt` and drag a gold handle. Adjacent materials share handles. Changes remain visible at viewport level 0.
+
+Select faces across materials for local quad remeshing. Triangles pair within each slot. The automatic quad copy can separate touching shells when their boundaries are unambiguous. Multi-material copies share materials with the original, so editing a material affects both.
 
 ## Profile modifiers
 
