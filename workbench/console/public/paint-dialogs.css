@@ -205,9 +205,10 @@
 #task-monitor{width:min(630px,calc(100vw - 24px));max-height:min(670px,calc(100dvh - 24px))}
 .task-monitor-filters{display:flex;align-items:center;flex-wrap:wrap;gap:2px;padding:5px 8px;border-bottom:1px solid var(--chrome-line)}
 .task-monitor-filters button[aria-pressed=true]{background:var(--chrome-selected)}
+#task-monitor-cancel-waiting{margin-left:auto}
 .task-monitor-list{list-style:none;margin:0;padding:4px 6px;min-height:0;overflow:auto;overscroll-behavior:contain}
 #task-monitor .task-monitor-list button{
-  display:grid;grid-template-columns:minmax(0,1fr) 6ch 8ch 5em;align-items:center;gap:8px;
+  display:grid;grid-template-columns:minmax(0,1fr) 6ch 8ch 7em;align-items:center;gap:8px;
   width:100%;min-height:30px;padding:3px 7px;text-align:left;
 }
 #task-monitor .task-monitor-list button[aria-pressed=true]{background:var(--chrome-selected)}

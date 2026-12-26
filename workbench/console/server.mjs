@@ -40,7 +40,7 @@ import {StringDecoder} from 'node:string_decoder';
 const deferredPaintReplies=new Set(['image-export','image-clipboard']);
 import {ROOT,DATA,manageProject,list,read,readPreviewProject,readProjectBytes,readProjectSnapshot,currentProjectHead,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion,flushProject,flushAllProjects} from './store.mjs';
 import {draftStatus,prepareMaterialProject,editVersions,recoverEditVersion} from './store.mjs';
-import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
+import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,cancelWaiting,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
 import {metalStream} from './metalfx-stream.mjs';
 import {spawn as spawnMaterialCommand} from 'node:child_process';
 import {paintToolsExecutable as materialTool,checkWorkbenchRuntime} from './paint-tools.mjs';
@@ -755,6 +755,22 @@ const server=http.createServer(async(req,res)=>{
     // Read the revision once the body is available.
     const paintWrite=action==='paint'&&req.method==='POST';
     const paintInput=paintWrite?await body(req,operation==='assets'||operation==='photo-poster'?64*1024*1024+65536:undefined):undefined;
+    // Cancelling an owned job must not depend on reading or flushing a draft.
+    if(paintWrite&&parts.length===5){
+      if(operation==='cancel'||operation==='render-cancel'){
+        if(operation==='render-cancel'&&getJob(id,paintInput.jobId).type!=='paint-render')throw Error('只能取消出图任务');
+        send(res,200,await cancel(id,paintInput.jobId));return;
+      }
+      if(operation==='cancel-waiting'){
+        send(res,200,cancelWaiting(id,paintInput.jobIds));return;
+      }
+      if(operation==='task-retry'){
+        const previous=getJob(id,paintInput.jobId);
+        if(!['paint-preview','paint-draft','paint-backup'].includes(previous.type))throw Error('仅支持重试预览或工程副本');
+        if(previous.revision!==currentProjectRevision(id))throw Object.assign(Error('工程已修改，请重新生成'),{status:409});
+        send(res,202,retryJob(id,previous.id,paintInput.requestId,null,previous.type));return;
+      }
+    }
     if(action==='paint'&&operation==='recovery'&&parts.length===5){
       const dir=projectDir(id);
       if(req.method==='GET'){
@@ -1156,12 +1172,7 @@ const server=http.createServer(async(req,res)=>{
         send(res,202,submit(id,'paint-render',b.revision,b.requestId,null,null,{settings}));
       }
       else if(operation==='render-batch')send(res,202,{jobs:submitRenderBatch(doc,b)});
-      else if(operation==='render-cancel'){
-        if(getJob(id,b.jobId).type!=='paint-render')throw Error('只能取消出图任务');
-        send(res,200,await cancel(id,b.jobId));
-      }
       else if(operation==='render-retry')send(res,202,retryJob(id,b.jobId,b.requestId,null,'paint-render'));
-      else if(operation==='cancel')send(res,200,await cancel(id,b.jobId));
       else if(operation==='export-retry'){
         if(req.headers.origin!==local&&req.headers.origin!==`http://localhost:${PORT}`)throw Error('请在工作台重试交付');
         const previous=getJob(id,b.jobId);

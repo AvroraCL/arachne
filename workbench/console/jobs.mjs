@@ -249,9 +249,32 @@ async function executeJob(entry){
     }
   }
 }
+// Only remove entries that are still waiting when the request reaches the
+// scheduler. A job may have started since the UI captured the selection.
+export function cancelWaiting(pid,ids){
+  if(!Array.isArray(ids)||!ids.every(validJobId))throw Error('排队任务列表无效');
+  const removed=[];
+  for(const id of new Set(ids)){
+    const queued=jobKernel(8,encode([pid,id]));
+    if(!queued)continue;
+    cancelQueued(queued);
+    removed.push(id);
+  }
+  drain();
+  return {cancelled:removed};
+}
+function cancelQueued(job){
+  pendingRenderers.delete(job.id);
+  try{update(job,transition('cancel',job.status));}
+  catch(error){rememberTerminal(job,'cancelled',error);return getJob(job.projectId,job.id);}
+  return job;
+}
 export async function cancel(pid,jid){
   const q=jobKernel(8,encode([pid,safe(jid)]));
-  const current=active.get(jid),live=q||(current?.job.projectId===pid?current.job:null);
+  if(q){
+    try{return cancelQueued(q);}finally{drain();}
+  }
+  const current=active.get(jid),live=current?.job.projectId===pid?current.job:null;
   const j=live||getJob(pid,jid),patch=transition('cancel',j.status);
   if(!patch)return j;
   j.cancelRequested=true;
@@ -261,12 +284,6 @@ export async function cancel(pid,jid){
   // Acknowledge the saved state. The worker keeps its queue slot until cleanup finishes.
   a?.controller?.abort();
   if(a?.child)stopOwnedWorker(a.child);
-  if(q){
-    pendingRenderers.delete(jid);
-    if(failure)rememberTerminal(j,'cancelled',failure);
-    drain();
-    if(failure)return getJob(pid,jid);
-  }
   if(failure)throw failure;
   return j;
 }

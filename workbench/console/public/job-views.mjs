@@ -6,6 +6,8 @@ export function jobViews(jobs,options){
   const metadata=jobs.map(job=>{
     const {id,type,revision,status}=job;
     const entry={id,type,revision,status,hasRender:Boolean(job.renderUrl)};
+    if(typeof job.retryOf==='string')entry.retryOf=job.retryOf;
+    if(job.extensionRenderer)entry.external=true;
     if(options.view==='result'){
       entry.pixels=job.render?.resolution||job.cycles?.resolution||[job.paintSettings?.width||0,job.paintSettings?.height||0];
       const region=job.render?.region||job.cycles?.render_region;

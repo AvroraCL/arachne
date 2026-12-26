@@ -501,7 +501,7 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     import assert from 'node:assert/strict';
     import fs from 'node:fs';
     import path from 'node:path';
-    import {cancel,hasPendingJobs,listJobs,readJobLog,retryJob,runProcess,setBaseUrl,stop,submit,submitRenderBatch} from './jobs.mjs';
+    import {cancel,cancelWaiting,hasPendingJobs,listJobs,readJobLog,retryJob,runProcess,setBaseUrl,stop,submit,submitRenderBatch} from './jobs.mjs';
     import {callProjectStorage} from './project-transaction.mjs';
     const camera={projection:'perspective',eye:[2,2,2],target:[0,0,0],up:[0,1,0],fov:50,orthoHeight:4};
     const doc={id:'batch',name:'批量取景',revision:4,workflowType:'pbr_paint',paint:{renderBookmarks:[
@@ -584,11 +584,20 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     assert.equal(running.status,'running');
     assert.equal(waiting.status,'queued');
     assert.equal(hasPendingJobs(),true);
+    assert.throws(()=>cancelWaiting(doc.id,[waiting.id,'../invalid']),/无效/);
+    assert.deepEqual(cancelWaiting('other',[waiting.id]),{cancelled:[]});
+    assert.deepEqual(cancelWaiting(doc.id,[waiting.id,running.id,waiting.id]),{cancelled:[waiting.id]});
+    assert.equal(listJobs(doc.id).find(j=>j.id===running.id).status,'running');
+    assert.equal(listJobs(doc.id).find(j=>j.id===waiting.id).status,'cancelled');
+    const frozen=retryJob(doc.id,waiting.id,'retry-backup');
+    assert.equal(frozen.retryOf,waiting.id);
+    assert.equal(fs.readFileSync(path.join(folder,frozen.id,'snapshot.json'),'utf8'),
+      fs.readFileSync(path.join(folder,waiting.id,'snapshot.json'),'utf8'));
     await stop();
     assert.equal(hasPendingJobs(),false);
-    assert.deepEqual(listJobs(doc.id).map(job=>job.status),Array(5).fill('cancelled'));
+    assert.deepEqual(listJobs(doc.id).map(job=>job.status),Array(6).fill('cancelled'));
     assert.throws(()=>submit(doc.id,'paint-backup',5,'after-stop'),{status:503});
-    assert.equal(listJobs(doc.id).length,5);
+    assert.equal(listJobs(doc.id).length,6);
   `;
   const child=spawn(process.execPath,['--input-type=module','-e',program],{
     cwd:path.resolve(import.meta.dirname,'..'),env

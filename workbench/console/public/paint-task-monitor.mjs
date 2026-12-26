@@ -9,12 +9,13 @@ const taskNames={
 const statusNames={queued:'排队中',running:'进行中',completed:'已完成',failed:'失败',cancelled:'已取消',interrupted:'已中断',corrupt:'记录损坏'};
 const taskTime=new Intl.DateTimeFormat('zh-CN',{timeStyle:'medium',hour12:false});
 
-export function setupTaskMonitor({project,jobs,busy,canOpen,loadLog,cancel,retry}){
+export function setupTaskMonitor({project,jobs,busy,canOpen,loadLog,cancel,cancelWaiting,retry}){
   const byId=id=>document.getElementById('task-monitor'+id);
   const dialog=byId(''),trigger=document.getElementById('open-task-monitor');
   const list=byId('-list'),empty=byId('-empty'),detail=byId('-detail');
   const error=byId('-error'),stage=byId('-stage'),progress=byId('-progress');
   const download=byId('-download'),cancelButton=byId('-cancel'),retryButton=byId('-retry');
+  const clearWaiting=byId('-cancel-waiting');
   const log=byId('-log'),logText=byId('-log-text'),logStatus=byId('-log-status');
   const indicator=document.getElementById('status-job'),meter=indicator.querySelector('progress');
   const filters=[...dialog.querySelectorAll('[data-task-filter]')];
@@ -72,6 +73,10 @@ export function setupTaskMonitor({project,jobs,busy,canOpen,loadLog,cancel,retry
       showMeter(meter,running);
     }
     if(!dialog.open)return;
+    const queued=records.filter(j=>j.status==='queued').length;
+    clearWaiting.hidden=!queued||!['all','active'].includes(filter);
+    clearWaiting.disabled=busy();
+    setText(clearWaiting,'取消排队 ('+queued+')');
     const plan=jobViews(records,{view:'monitor',filter,selected,revision:doc?.revision});
     const visible=plan.visible.map(index=>records[index]),job=records[plan.selected];
     const key=JSON.stringify(visible.map(job=>job.id));
@@ -89,7 +94,9 @@ export function setupTaskMonitor({project,jobs,busy,canOpen,loadLog,cancel,retry
     if(shown!==selected){
       shown=selected;logRequest++;log.open=false;logText.textContent=logStatus.textContent='';
     }
-    const stageText=job?[plan.retryNotice,job.error||(plan.active&&renderProgressLabel(job.progress))||job.stage,
+    const stale=job&&job.type!=='paint-render'&&job.revision!==doc.revision&&['failed','cancelled','interrupted'].includes(job.status);
+    const stageText=job?[plan.retryNotice||(stale?'工程已修改，请按当前版本重新生成':''),
+      job.retryOf?'重试任务 r'+job.revision:'',job.error||(plan.active&&renderProgressLabel(job.progress))||job.stage,
       job.progress?.phase==='bake'&&taskProgress(job)?.label].filter(Boolean).join('　'):'';
     const textureSampling=job?.render?.textureSampling;
     setText(stage,textureSampling?.reduced
@@ -133,6 +140,12 @@ export function setupTaskMonitor({project,jobs,busy,canOpen,loadLog,cancel,retry
     return await action(job,error);
   };
   cancelButton.onclick=()=>act(cancel);
+  clearWaiting.onclick=async()=>{
+    const ids=jobs().filter(j=>j.status==='queued').map(j=>j.id);
+    if(!ids.length||busy()||!confirm('取消本工程的 '+ids.length+' 个排队任务？已经开始的任务会继续运行。'))return;
+    error.textContent='';
+    await cancelWaiting(ids,error);
+  };
   retryButton.onclick=async()=>{
     const next=await act(retry);
     if(!next||!dialog.open)return;

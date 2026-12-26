@@ -2523,8 +2523,9 @@ const welcome=setupProjectWelcome({list:projects,open:(id,error)=>run(()=>load(i
 taskMonitor=setupTaskMonitor({project:()=>doc,jobs:()=>jobs,busy:()=>busy,canOpen:canOpenProjectDialog,
   loadLog:(id,job)=>api('/api/projects/'+id+'/jobs/'+job+'/log'),
   cancel:(job,error)=>run(()=>post('cancel',{jobId:job.id}),error),
+  cancelWaiting:(jobIds,error)=>run(()=>post('cancel-waiting',{jobIds}),error),
   retry:async(job,error)=>{
-    const operations={'paint-preview':'preview','paint-draft':'draft','paint-backup':'backup','paint-render':'render-retry'};
+    const operations={'paint-preview':'task-retry','paint-draft':'task-retry','paint-backup':'task-retry','paint-render':'render-retry'};
     const operation=isPaintExport(job)?'export-retry':operations[job.type];
     if(!operation)return null;
     let next;

@@ -210,7 +210,7 @@ export function setupPaintDelivery({
     $('cancel').hidden=!active;
     $('retry-preview').hidden=!!active||!isPreview(last||{})||last.revision!==revision||
       !['failed','cancelled','interrupted'].includes(last.status);
-    $('retry-preview').dataset.type=last?.type||'';
+    $('retry-preview').dataset.job=$('retry-preview').hidden?'':last.id;
     $('retry-export').hidden=!exportRetry?.retry;
     $('retry-export').dataset.job=$('retry-export').hidden?'':last.id;
     $('log').hidden=!last;
@@ -271,7 +271,7 @@ export function setupPaintDelivery({
   $('delivery-dialog').onclose=()=>{clearApproval();renderJobs();};
   $('delivery-preview-slot').onchange=renderJobs;
   $('delivery-preview-button').onclick=()=>run(()=>post('preview',{requestId:crypto.randomUUID()}));
-  $('retry-preview').onclick=()=>run(()=>post($('retry-preview').dataset.type==='paint-draft'?'draft':'preview',{requestId:crypto.randomUUID()}));
+  $('retry-preview').onclick=()=>run(()=>post('task-retry',{jobId:$('retry-preview').dataset.job,requestId:crypto.randomUUID()}),$('delivery-error'));
   $('retry-export').onclick=()=>run(async()=>{
     const jobId=$('retry-export').dataset.job;
     if(!jobId)return;

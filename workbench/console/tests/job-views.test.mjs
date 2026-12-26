@@ -31,6 +31,21 @@ test('monitor filters damaged and unfinished jobs and only offers valid actions'
   assert.equal(jobViewOutput(jobs[0],show('stopped','broken').output),undefined);
 });
 
+test('monitor and render results agree about plugin authorization and pending retries',()=>{
+  const jobs=[
+    {id:'plugin',type:'paint-render',status:'failed',extensionRenderer:{id:'third-party'}},
+    {id:'old',type:'paint-render',status:'interrupted'},
+    {id:'retry',type:'paint-render',status:'queued',retryOf:'old'},
+  ];
+  for(const options of [{view:'monitor',filter:'stopped'},{view:'render',details:true,project:true}]){
+    const select=selected=>jobViews(jobs,{...options,selected});
+    assert.equal(select('plugin').retry,false);
+    assert.match(select('plugin').retryNotice,/授权/);
+    assert.equal(select('old').retry,false);
+    assert.match(select('old').retryNotice,/正在重试/);
+  }
+});
+
 test('render queue announces the running job and displays the latest successful image after a failure',()=>{
   const jobs=[
     {id:'queued',type:'paint-render',status:'queued'},

@@ -72,6 +72,9 @@ struct Job<'a> {
     #[serde(default)]
     legacy_render: bool,
     #[serde(default)]
+    external: bool,
+    retry_of: Option<&'a str>,
+    #[serde(default)]
     paint_settings: Value,
 }
 
@@ -80,10 +83,18 @@ impl Job<'_> {
         matches!(self.kind, Kind::PaintRender | Kind::PaintExport)
     }
 
-    fn retry_notice(&self) -> Option<&'static str> {
-        (self.status.retryable() && self.can_render()
-            && recorded_legacy_render(self.legacy_render, &self.paint_settings))
-            .then_some(LEGACY_RENDER_RETRY)
+    fn retry_notice(&self, jobs: &[Job<'_>]) -> Option<&'static str> {
+        if !self.status.retryable() {
+            return None;
+        }
+        if self.external {
+            return Some("请从插件重新授权并提交渲染");
+        }
+        if self.can_render() && recorded_legacy_render(self.legacy_render, &self.paint_settings) {
+            return Some(LEGACY_RENDER_RETRY);
+        }
+        jobs.iter().any(|j| j.status.active() && j.retry_of == Some(self.id))
+            .then_some("此任务正在重试")
     }
 
     fn has_result(&self) -> bool {
@@ -174,7 +185,7 @@ fn monitor(
     let selected = selection(jobs, &visible, selected).or_else(|| visible.first().copied());
     let job = selected.map(|index| &jobs[index]);
     let active = job.is_some_and(|job| job.status.active());
-    let retry_notice = job.and_then(Job::retry_notice);
+    let retry_notice = job.and_then(|j| j.retry_notice(jobs));
     let retry = retry_notice.is_none() && job.is_some_and(|job| {
         job.status.retryable()
             && job.kind != Kind::Unknown
@@ -238,7 +249,7 @@ fn render(jobs: &[Job<'_>], selected: Option<&str>, project: bool, details: bool
         });
     let job = selected.map(|index| &jobs[index]);
     let active = job.is_some_and(|job| job.status.active());
-    let retry_notice = job.and_then(Job::retry_notice);
+    let retry_notice = job.and_then(|j| j.retry_notice(jobs));
     let retry = retry_notice.is_none() && job.is_some_and(|job| job.status.retryable());
     let sampling = active && job.and_then(Job::sampling).is_some();
     let pending = indices.iter().any(|&index| jobs[index].status.active());
