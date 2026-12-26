@@ -4,6 +4,7 @@ import {replacementPlan} from './public/material-dependencies.mjs';
 import {checkMaster} from './public/chromove-master.mjs';
 import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
 import {documentFrame} from './public/image-document-size.mjs';
+import {canReplaceFrame} from './public/render-drawing-targets.mjs';
 import {libraryFill} from './public/smart-material-placement.mjs';
 import {textDefaults,textFonts,checkedText,textLayerName,paragraphOrigin} from './public/image-text-style.mjs';
 import {materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,imageLayerAssets,imageCoverageSources} from './public/image-documents.mjs';
@@ -1524,8 +1525,13 @@ export async function openDocumentPhoto(doc,request){
 }
 
 export async function openRenderedFrame(doc,request,job,folder){
-  const {revision,jobId}=fields(request,['revision','jobId']);
+  const {revision,jobId,documentId,layerId}=fields(request,['revision','jobId','documentId','layerId']);
   if(doc.revision!==revision)throw revisionError(doc);
+  const target=documentId===undefined?null:imageSourceDocument(doc,documentId);
+  const replacing=layerId!==undefined;
+  const layer=replacing&&target?.layers.find(item=>item.id===layerId);
+  if(replacing&&!canReplaceFrame(layer))throw Error('请选择普通图像层，不能替换文字、通道或内嵌源稿');
+  if(layer&&layerLockOwner(target.layers,layer))throw Object.assign(Error('图层或上级组已锁定'),{status:423});
   // Only use the registered PNG of this project's completed job, never a client path.
   const relative=['path-tracing/render.png','external-render/render.png','delivery/frame/render.png']
     .find(file=>job.renderUrl==='/api/projects/'+doc.id+'/jobs/'+jobId+'/files/'+file);
@@ -1534,11 +1540,27 @@ export async function openRenderedFrame(doc,request,job,folder){
   if(path.relative(await fsp.realpath(projectDir(doc.id)),await fsp.realpath(source))!==path.join('jobs',jobId,relative))
     throw Error('渲染图路径无效');
   return withPaintAssetStage(doc,async stage=>{
-    const entry={name,source,destination:path.join(stage,'picture.png'),openWorkingSpace:doc.paint.workingColorSpace||'auto'};
+    const entry={name,source,destination:path.join(stage,'picture.png'),
+      openWorkingSpace:target?imageCompositionSpace(target):doc.paint.workingColorSpace||'auto',
+      renderFrame:target&&!replacing?[...documentFrame(target),target.width,target.height]:undefined};
     const manifest=path.join(stage,'maps.json');
     await fsp.writeFile(manifest,JSON.stringify([entry]),{flag:'wx'});
     const [photo]=await runAssetIntake(['prepare-render-photo',manifest]);
-    return createPhotoDocument(doc,revision,name,photo,stage);
+    if(!target)return createPhotoDocument(doc,revision,name,photo,stage);
+    const title='渲染 r'+job.revision;
+    const png=stagedPaintAsset(doc,stage,photo,title);
+    if(layer){
+      const previous=doc.paint.assets[layer.asset];
+      if(previous.width*photo.height!==previous.height*photo.width)
+        throw Error('渲染图宽高比与原图不同，请置入为新图层');
+      if(layer.asset===png.entry.id)throw Error('图层已使用这张渲染图');
+    }
+    const operation={op:'image',documentId,layerId:layerId??crypto.randomUUID(),
+      ...(layer?{action:'updateLayer',patch:{asset:png.entry.id}}:
+        {action:'addLayer',kind:'image',patch:{asset:png.entry.id,name:title,x:photo.x,y:photo.y,scale:photo.scale,stretch:photo.stretch}})};
+    const saved=writePaintAsset(doc,revision,png,layer?'替换渲染底图':'置入渲染图',
+      current=>applyOperations(current,[operation]));
+    return {...saved,documentId,layerId:operation.layerId};
   });
 }
 

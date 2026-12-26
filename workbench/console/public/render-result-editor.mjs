@@ -1,5 +1,6 @@
 import {renderSlots} from './render-slots.mjs';
-import {headerControls,chromeButton} from './area-chrome.mjs';
+import {headerControls,chromeButton,createContextActions} from './area-chrome.mjs';
+import {frameActions} from './render-drawing-targets.mjs';
 import {syncSelectMenu} from './paint-select.mjs';
 import {renderProgressLabel} from './render-progress-ui.mjs';
 import {renderFormatLabel,showRenderDownload,showRenderPassDownload,showCompositor} from './render-output-ui.mjs';
@@ -53,14 +54,29 @@ export function createRenderResultEditor(ctx,source,drawRender){
   tools.append(compareSelect);
   const compositor=button('合成节点',null);compositor.className='open-compositor';
   let sending=false;
-  const draw=button('送至绘制',async()=>{
-    if(!job||sending)return;
-    sending=true;draw.disabled=true;
-    try{await drawRender(source.read().doc,job.id);}
+  function ready(frame){
+    return visible&&frame&&job?.id===frame.id&&image.complete&&image.naturalWidth>0&&image.getAttribute('src')===frame.renderUrl;
+  }
+  function updateButtons(){draw.disabled=options.disabled=sending||!ready(job);}
+  async function sendFrame(doc,frame,target){
+    if(!ready(frame)||sending||signal.aborted)return;
+    sending=true;draw.disabled=options.disabled=true;
+    try{await drawRender(doc,frame.id,target);}
     catch(error){if(!signal.aborted)message.textContent=error.message;}
-    finally{sending=false;draw.disabled=!job;}
-  });
+    finally{sending=false;updateButtons();}
+  }
+  const draw=button('送至绘制',()=>sendFrame(source.read().doc,job));
   draw.title='将当前渲染的 PNG 副本作为新图像打开，保留原三维场景';
+  const targets=createContextActions('送入已有画布',error=>ctx.error(error));
+  const options=chromeButton(button('',()=>{
+    const {doc}=source.read(),frame=job,rect=options.getBoundingClientRect();
+    targets.open({clientX:rect.left,clientY:rect.bottom},'送入已有画布',
+      frameActions(doc,target=>sendFrame(doc,frame,target)));
+  }),'chevron','置入画布或替换图像层');
+  options.querySelector('svg').style.transform='rotate(90deg)';
+  targets.bindTrigger(options);
+  image.addEventListener('load',updateButtons,{signal});
+  image.addEventListener('error',updateButtons,{signal});
   const download=el('a','render-result-download','下载 PNG');download.hidden=true;tools.append(download);
   const passes=el('a','render-result-download','通道 EXR');passes.hidden=true;tools.append(passes);
   headerControls(ctx,tools);
@@ -184,6 +200,7 @@ export function createRenderResultEditor(ctx,source,drawRender){
     const status=running?`r${running.revision}　${renderProgressLabel(running.progress)||running.stage}`:'';
     if(message.textContent!==status)message.textContent=status;
     if(current?.id!==job?.id||current&&image.getAttribute('src')!==current.renderUrl){
+      targets.close();
       if(job&&current&&job.id!==current.id&&!selected){zoom=null;pan=[0,0];}
       if(current){image.src=current.renderUrl;image.alt=`工程修订 r${current.revision} 的渲染`;}
       else image.removeAttribute('src');
@@ -213,7 +230,8 @@ export function createRenderResultEditor(ctx,source,drawRender){
     syncReferenceImage();
     empty.textContent=doc?'还没有渲染结果':'请先打开工程';
     actual.disabled=fit.disabled=!job;tasks.disabled=!doc;download.hidden=!job;
-    draw.hidden=!job||!drawRender;draw.disabled=!job||sending;
+    draw.hidden=!job||!drawRender;updateButtons();
+    options.hidden=draw.hidden||!Object.keys(doc?.paint?.imageDocuments??{}).length;
     showRenderPassDownload(passes,job);
     showCompositor(compositor,projectId,job,jobs);
     if(job){
@@ -227,6 +245,6 @@ export function createRenderResultEditor(ctx,source,drawRender){
   const observer=new ResizeObserver(setImagePose);observer.observe(stage);
   const unsubscribe=source.subscribe(sync);sync();
   return {kind:'renderResult',sync,getState:()=>({projectId,jobId:selectedId,zoom,pan:pan.slice(),compare,referenceId,wipe}),
-    setVisible(value){visible=value;if(visible)sync();else{image.removeAttribute('src');reference.removeAttribute('src');}},
-    dispose(){lifecycle.abort();observer.disconnect();unsubscribe();image.removeAttribute('src');reference.removeAttribute('src');}};
+    setVisible(value){visible=value;if(visible)sync();else{targets.close();image.removeAttribute('src');reference.removeAttribute('src');}},
+    dispose(){targets.dispose();lifecycle.abort();observer.disconnect();unsubscribe();image.removeAttribute('src');reference.removeAttribute('src');}};
 }

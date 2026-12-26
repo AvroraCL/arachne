@@ -5,13 +5,16 @@ import path from 'node:path';
 export async function checkRenderDrawing({browser,origin,api,id,evidence,until}){
   const route='/api/projects/'+id,doc=await api(route);
   const camera={projection:'perspective',eye:[1.5,1.3,1.7],target:[0,.37,.06],up:[0,1,0],fov:38,orthoHeight:1.55};
-  const submitted=await api(route+'/paint/render',{revision:doc.revision,requestId:'render-into-drawing',
-    settings:{width:384,height:256,samples:2,transparent:true,camera}});
-  const job=await until(async()=>{
-    const current=await api(route+'/jobs/'+submitted.id);
-    if(['failed','interrupted','cancelled'].includes(current.status))throw Error(current.error);
-    return current.status==='completed'&&current;
-  },'M-01 渲染',180000);
+  async function render(revision,view,pngSpace='srgb'){
+    const submitted=await api(route+'/paint/render',{revision,requestId:'render-into-drawing-'+revision,
+      settings:{width:384,height:256,samples:2,transparent:true,camera:view,fileFormat:'PNG',bitDepth:16,pngSpace}});
+    return until(async()=>{
+      const current=await api(route+'/jobs/'+submitted.id);
+      if(['failed','interrupted','cancelled'].includes(current.status))throw Error(current.error);
+      return current.status==='completed'&&current;
+    },'M-01 渲染',180000);
+  }
+  const job=await render(doc.revision,camera);
   console.log('PASS render',job.renderUrl);
   const page=await browser.newPage({viewport:{width:1680,height:1000}}),errors=[];
   page.setDefaultTimeout(15000);
@@ -28,6 +31,7 @@ export async function checkRenderDrawing({browser,origin,api,id,evidence,until})
     const {documentId,layerId,asset}=await result.json(),saved=await api(route);
     const image=saved.paint.imageDocuments[documentId];
     assert.deepEqual([image.width,image.height],[384,256]);
+    assert.equal(image.bitDepth,16);
     assert.equal(image.layers.find(l=>l.kind==='image').asset,asset.id);
     assert.equal(image.layers.find(l=>l.id===layerId).kind,'pixel');
     assert.equal(saved.revision,doc.revision+1);
@@ -51,9 +55,48 @@ export async function checkRenderDrawing({browser,origin,api,id,evidence,until})
     assert.equal(stale.status,409);
     assert.equal((await api(route)).revision,saved.revision);
     await page.screenshot({path:path.join(evidence,'render-drawing.png')});
-    const undo=await api(route+'/paint/undo',{revision:saved.revision});
+    const base=image.layers.find(l=>l.kind==='image');
+    const edited=await api(route+'/paint/commands',{revision:saved.revision,operations:[
+      {op:'image',documentId,layerId:base.id,action:'updateLayer',patch:{rotation:10,x:.48,opacity:.72}},
+      {op:'image',documentId,layerId,action:'stroke',target:'pixels',stroke:{uv:true,stamps:[[.49,.5]],radius:14/4096,
+        opacity:1,hardness:1,flow:1,spacing:.18,color:'#ff8800',erase:false}}
+    ]});
+    const next=await render(edited.revision,{...camera,eye:[-1.5,1.3,1.7]},'display-p3');
+    await page.reload();
+    await page.locator('[data-area-mode=modeling]').click();
+    await page.locator('.render-result-image[src="'+next.renderUrl+'"]:visible').first().waitFor();
+    await page.getByRole('button',{name:'置入画布或替换图像层'}).click();
+    await page.getByRole('menuitem',{name:image.name,exact:true}).click();
+    const replacement=page.waitForResponse(res=>res.url().endsWith('/paint/render-to-image'));
+    await page.getByRole('menuitem',{name:'替换 '+base.name,exact:true}).click();
+    const replaced=await replacement;
+    assert.ok(replaced.ok(),replaced.ok()?'':(await replaced.text()).slice(0,200));
+    const updated=await api(route);
+    const expected=structuredClone(edited.paint.imageDocuments[documentId]);
+    const newAsset=updated.paint.imageDocuments[documentId].layers.find(l=>l.id===base.id).asset;
+    assert.notEqual(newAsset,asset.id);
+    const png=Buffer.from(await (await fetch(origin+route+'/paint/assets/'+newAsset)).arrayBuffer());
+    assert.equal(png[24],16,'preserve 16-bit channels when converting Display P3 to sRGB');
+    expected.layers.find(l=>l.id===base.id).asset=newAsset;
+    assert.deepEqual(updated.paint.imageDocuments[documentId],expected);
+    await page.locator('.document-image-stage:visible').waitFor();
+    const revert=revision=>api(route+'/paint/undo',{revision});
+    const restored=await revert(updated.revision);
+    assert.deepEqual(restored.paint.imageDocuments[documentId],edited.paint.imageDocuments[documentId]);
+    const resized=await api(route+'/paint/commands',{revision:restored.revision,operations:[
+      {op:'image',action:'resizeImage',documentId,patch:{width:768,height:256}}
+    ]});
+    const added=await api(route+'/paint/render-to-image',{revision:resized.revision,documentId,jobId:next.id});
+    const layers=added.document.paint.imageDocuments[documentId].layers;
+    assert.equal(layers.length,image.layers.length+1);
+    assert.equal(layers.find(l=>l.id===added.layerId).asset,newAsset);
+    assert.deepEqual(layers.find(l=>l.id===added.layerId).stretch,[.5,1]);
+    const placed=await revert(added.document.revision);
+    const previous=await revert(placed.revision);
+    const unpainted=await revert(previous.revision);
+    const undo=await revert(unpainted.revision);
     assert.ok(!undo.paint.imageDocuments?.[documentId]);
     assert.deepEqual(errors,[]);
-    console.log('PASS M-01 render to editable document, preserved scene and undo');
+    console.log('PASS M-01 render, place, replace camera view, preserve strokes and transforms, undo');
   }finally{await page.close();}
 }

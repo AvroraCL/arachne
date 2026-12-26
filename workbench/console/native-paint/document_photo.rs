@@ -34,6 +34,7 @@ struct Entry {
     profile_file: Option<PathBuf>,
     document_info: Option<PathBuf>,
     working_space: Option<String>,
+    render_frame: Option<[f64; 6]>,
     #[serde(default)]
     pixel_size: bool,
 }
@@ -306,6 +307,33 @@ fn output_format(space: &str) -> PixelFormat {
     }
 }
 
+// Keep PNG big-endian 16-bit samples throughout the transform, including alpha.
+fn render_transform(source: &[u8], working: &str, color: ColorType) -> Result<(ColorType, Transform8)> {
+    use lcms2::{Flags, Intent, Transform};
+    let alpha = matches!(color, ColorType::Rgba | ColorType::GrayscaleAlpha);
+    let output = match (output_format(working) == PixelFormat::GRAY_8, alpha) {
+        (true, true) => ColorType::GrayscaleAlpha,
+        (true, false) => ColorType::Grayscale,
+        (false, true) => ColorType::Rgba,
+        (false, false) => ColorType::Rgb,
+    };
+    let format = |kind| match (kind, cfg!(target_endian = "little")) {
+        (ColorType::Rgba, true) => PixelFormat::RGBA_16_SE,
+        (ColorType::Rgba, false) => PixelFormat::RGBA_16,
+        (ColorType::Rgb, true) => PixelFormat::RGB_16_SE,
+        (ColorType::Rgb, false) => PixelFormat::RGB_16,
+        (ColorType::GrayscaleAlpha, true) => PixelFormat::GRAYA_16_SE,
+        (ColorType::GrayscaleAlpha, false) => PixelFormat::GRAYA_16,
+        (_, true) => PixelFormat::GRAY_16_SE,
+        (_, false) => PixelFormat::GRAY_16,
+    };
+    let transform = Transform::new_flags(
+        &profile(source)?, format(color), &profile(profile_bytes(working)?)?, format(output),
+        Intent::RelativeColorimetric, if alpha { Flags::COPY_ALPHA } else { Flags::default() },
+    ).map_err(|_| "无法保留 16 位渲染图的颜色精度")?;
+    Ok((output, transform))
+}
+
 fn open_photo(mut photo: Photo, entry: &Entry, working: &str, placement: Placement) -> Result<DocumentInfo> {
     let assigned = entry.source_space.is_some() || entry.profile_file.is_some();
     let named = if assigned || working == "linear" {
@@ -393,24 +421,35 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str, placement: Placeme
     // Preserve the original samples for aligned, unconverted PNG imports.
     // Re-encode only the pixels so unrelated source metadata stays private.
     let mut wide = false;
-    if matches!(placement, Placement::Project)
+    let aligned = color_space == "linear"
+        || (color_space == source_space
+            && embedded.as_deref().is_none_or(|icc| profile_bytes(source_space).ok() == Some(icc)));
+    if (matches!(placement, Placement::Render) || (matches!(placement, Placement::Project) && aligned))
         && !assigned
         && entry.name.to_ascii_lowercase().ends_with(".png")
-        && (color_space == "linear"
-            || (color_space == source_space
-                && embedded
-                    .as_deref()
-                    .is_none_or(|icc| profile_bytes(source_space).ok() == Some(icc))))
         && image_orientation(&photo.tags) == 1
     {
         let mut png = open_png(BufReader::new(File::open(&entry.source)?))?;
         let info = png.info();
+        if info.bit_depth == png::BitDepth::Sixteen && (info.trns.is_some() || info.interlaced)
+            && matches!(placement, Placement::Render)
+        {
+            return Err("暂不支持此 16 位渲染图的透明色或交错编码".into());
+        }
         if info.bit_depth == png::BitDepth::Sixteen && info.trns.is_none() && !info.interlaced {
+            let (color, converter) = if aligned {
+                (info.color_type, None)
+            } else {
+                let source = embedded.as_deref().unwrap_or(profile_bytes(source_space)?);
+                let (color, cms) = render_transform(source, color_space, info.color_type)?;
+                (color, Some(cms))
+            };
+            let mut converted = vec![0; info.width as usize * color.samples() * 2];
             let (tag, profile) = crate::document_png::working_png_tags(color_space);
             let mut out = crate::document_png::document_png_info(
                 info.width,
                 info.height,
-                info.color_type,
+                color,
                 tag,
                 profile,
             );
@@ -423,7 +462,12 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str, placement: Placeme
                         .next_row()
                         .map_err(std::io::Error::other)?
                         .ok_or_else(|| std::io::Error::other("PNG 数据不完整"))?;
-                    stream.write_all(row.data())?;
+                    if let Some(cms) = &converter {
+                        cms.transform_pixels(row.data(), &mut converted);
+                        stream.write_all(&converted)?;
+                    } else {
+                        stream.write_all(row.data())?;
+                    }
                 }
                 Ok(())
             })?;
@@ -452,6 +496,7 @@ enum Placement {
     PreserveSource,
     // A newly placed document asset belongs to the requested composition space.
     Project,
+    Render,
 }
 
 fn place_photo(mut photo: Photo, entry: &Entry, placement: Placement) -> Result<()> {
@@ -543,6 +588,8 @@ pub struct PreparedPhoto {
     x: f64,
     y: f64,
     scale: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stretch: Option<[f64; 2]>,
 }
 
 pub fn prepare_document_photo(
@@ -565,7 +612,7 @@ pub fn prepare_document_photo(
     if !(1..=UPLOAD_LIMIT as u64).contains(&size) {
         return Err(UPLOAD_SIZE.into());
     }
-    stage_photo(config, entry)
+    stage_photo(config, entry, Placement::Project)
 }
 
 /// An existing local frame needs no browser upload or base64 decoding.
@@ -578,14 +625,24 @@ pub fn prepare_render_photo(config: &Path) -> Result<Vec<PreparedPhoto>> {
     if !(1..=ASSET_LIMIT).contains(&meta.len()) {
         return Err("渲染图大小须在 64 MiB 以内".into());
     }
-    stage_photo(config, entry)
+    stage_photo(config, entry, Placement::Render)
 }
 
-fn stage_photo(config: &Path, entry: Entry) -> Result<Vec<PreparedPhoto>> {
-    let document = convert(&entry, Placement::Project)?;
+fn stage_photo(config: &Path, entry: Entry, placement: Placement) -> Result<Vec<PreparedPhoto>> {
+    let document = convert(&entry, placement)?;
     let asset = stage_project_png(&entry.destination, config.parent().ok_or(UNREADABLE)?)?;
-    let [left, top, width, height] = default_frame(f64::from(asset.width), f64::from(asset.height));
-    let scale = width.max(height) / GRID;
+    let (width, height) = (f64::from(asset.width), f64::from(asset.height));
+    let ([cx, cy, side], stretch) = match entry.render_frame {
+        Some(frame) => {
+            let (placement, stretch) = fit_render(frame, width, height)?;
+            (placement, Some(stretch))
+        }
+        None => {
+            let [x, y, w, h] = default_frame(width, height);
+            ([x + w * 0.5, y + h * 0.5, w.max(h)], None)
+        }
+    };
+    let scale = side / GRID;
     let scale = if entry.pixel_size || document.is_some() {
         scale
     } else {
@@ -594,8 +651,74 @@ fn stage_photo(config: &Path, entry: Entry) -> Result<Vec<PreparedPhoto>> {
     Ok(vec![PreparedPhoto {
         asset,
         document,
-        x: (left + width / 2.0) / GRID,
-        y: (top + height / 2.0) / GRID,
+        x: cx / GRID,
+        y: cy / GRID,
         scale,
+        stretch,
     }])
+}
+
+// Fit in output pixels first. Resize Image may have changed the aspect ratio
+// independently of the editing grid, so map each axis back separately.
+fn fit_render(
+    [x, y, w, h, out_w, out_h]: [f64; 6],
+    width: f64,
+    height: f64,
+) -> Result<([f64; 3], [f64; 2])> {
+    if ![x, y, w, h, out_w, out_h, width, height].iter().all(|v| v.is_finite())
+        || w.min(h).min(out_w).min(out_h).min(width).min(height) <= 0.0
+    {
+        return Err("画布或渲染图尺寸无效".into());
+    }
+    let pixels = width.max(height) * (out_w / width).min(out_h / height);
+    let (sx, sy) = (pixels * (w / out_w), pixels * (h / out_h));
+    // Share the scale between both axes within the drawing layer's transform limits.
+    let side = sx.max(sy).min(sx.min(sy) / 0.05).clamp(1.0, 4.0 * GRID);
+    let stretch = [sx / side, sy / side];
+    if !stretch.iter().all(|v| (0.05..=8.0).contains(v)) {
+        return Err("画布比例超出图层变换范围，请将渲染图作为新图像打开".into());
+    }
+    Ok(([x + w * 0.5, y + h * 0.5, side], stretch))
+}
+
+#[cfg(test)]
+mod render_tests {
+    use super::*;
+
+    #[test]
+    fn convert_wide_render_without_quantizing_or_converting_alpha() {
+        let source = profile_bytes("display-p3").unwrap();
+        let rgba = [0x81, 0x32, 0x48, 0x56, 0x64, 0xad, 0x12, 0x34];
+        for target in ["srgb", "gray-g22"] {
+            let (format, converter) = render_transform(source, target, ColorType::Rgba).unwrap();
+            let mut out = vec![0u8; format.samples() * 2];
+            converter.transform_pixels(&rgba, &mut out);
+            assert_eq!(&out[out.len() - 2..], &rgba[6..]);
+            assert_ne!(out[0], out[1]);
+            assert_ne!(&out[..2], &rgba[..2]);
+        }
+    }
+
+    #[test]
+    fn center_and_fit_without_stretching() {
+        let cropped = [200.0, 400.0, 500.0, 500.0, 500.0, 500.0];
+        let centered = ([450.0, 650.0, 500.0], [1.0, 1.0]);
+        assert_eq!(fit_render(cropped, 800.0, 400.0).unwrap(), centered);
+        assert_eq!(fit_render(cropped, 400.0, 800.0).unwrap(), centered);
+        let [x, y, w, h] = default_frame(8192.0, 4096.0);
+        let wide = [x, y, w, h, 8192.0, 4096.0];
+        assert_eq!(fit_render(wide, 800.0, 400.0).unwrap(), ([2048.0, 2048.0, GRID], [1.0, 1.0]));
+        assert!(fit_render(cropped, 0.0, 100.0).is_err());
+    }
+
+    #[test]
+    fn resized_canvas_preserves_render_aspect_in_output_pixels() {
+        let mut frame = [20.0, 40.0, 1000.0, 1000.0, 2000.0, 1000.0];
+        let center = [520.0, 540.0, 1000.0];
+        assert_eq!(fit_render(frame, 600.0, 600.0).unwrap(), (center, [0.5, 1.0]));
+        frame.swap(4, 5);
+        assert_eq!(fit_render(frame, 600.0, 600.0).unwrap(), (center, [1.0, 0.5]));
+        frame[4] = 0.0;
+        assert!(fit_render(frame, 600.0, 600.0).is_err());
+    }
 }

@@ -295,10 +295,10 @@ export function setupPaintAreas(hooks){
       return result.asset;
     },
     importProjectMaps:hooks.importProjectMaps,
-    async drawRender({id,revision},jobId){
+    async drawRender({id,revision},jobId,target){
       const result=await write(()=>{
         if(project.document?.id!==id||project.document.revision!==revision)throw Error('工程已变化，请重新选择渲染结果');
-        return hooks.api('/api/projects/'+id+'/paint/render-to-image',{revision,jobId});
+        return hooks.api('/api/projects/'+id+'/paint/render-to-image',{revision,jobId,...target});
       });
       if(project.document?.id===id)openImage(result.documentId,result.layerId);
     },
