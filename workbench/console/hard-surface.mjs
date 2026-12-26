@@ -6,6 +6,8 @@ import {modifierFlags,displayNodes} from './public/modifier-display.mjs';
 import {updateLevels,applyLevels} from './mesh-multires.mjs';
 import {quadPatch} from './mesh-quad-patch.mjs';
 import {repeatPreview,previewIndexedCopies,previewGeometry} from './mesh-preview.mjs';
+import {matrixOf,planInstances,shareInstances} from './geometry-nodes.mjs';
+import {makePrivate} from './mesh-material.mjs';
 import {rebindStep} from './mesh-rebind.mjs';
 import {capacity} from './public/uv-selection-geometry.mjs';
 import {patchVertices,replaceTriangles} from './mesh-buffer-edit.mjs';
@@ -261,6 +263,8 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
   if(index==null)steps.push(op);
   else{
     const old=steps[index];
+    if(old?.type==='geometryNodes'&&index<steps.length-1&&!!old.shared!==!!op.shared)
+      throw Error('后续操作依赖实例编号，请保留原来的共享方式');
     if(!Number.isInteger(index)||!old||old.type!==type||old.node!==node||old.primitive!==primitive)throw Error('操作记录已变化');
     // Inset width, loop fraction and same-direction extrusion keep face and vertex numbering.
     // A boolean remesh can break that correspondence, including when this node is its cutter.
@@ -686,6 +690,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
     }
   }
   let selectedFaces,selectedVertices,selection,mergedCount,bevelMm,copies,materialCopies,temporaryUV;
+  let sharedFaces;
   const hasProvisionalCharts=()=>{
     for(const {mesh} of changed.values())if(mesh?.temporaryUV)return true;
   };
@@ -746,6 +751,9 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
         if(step===lastCapture)return;
       }
     }
+    if(op.type==='geometryNodes'&&op.shared&&(op.display||op.disabled)&&
+       (step<steps.length-1||op.display||frames.some(f=>f.at>step)))
+      throw Error('共享实例需要统一显示，且不能停用被后续步骤引用的物体');
     if(modifiers.includes(op.type)&&(op.disabled||op.display?.[channel]===false)){
       const inputs=Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
       if(op.type==='subdivide'&&!op.disabled&&op.cageMoves)subdivideSlots(inputs,{...op,count:0});
@@ -851,6 +859,33 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
         onWidth:mm=>{if(step===requestedStep)bevelMm=Math.min(bevelMm??Infinity,mm);}});
       if(step===steps.length-1)selection={node:op.node,parts};
       continue;
+    }
+    if(op.type==='geometryNodes'&&(op.shared||binary&&request.gpuInstances&&request.preview&&
+      step===steps.length-1&&!display&&!capture&&!frames.some(f=>f.at>step)&&[...changed.values()].every(p=>p.node===op.node))){
+      const node=op.node,count=primitiveCount(node);
+      const inputs=Array.from({length:count},(_,i)=>part(node,i));
+      const transforms=planInstances(inputs,op,{doc,primitiveCount,hidden,
+        part:(n,i)=>changed.get(n+':'+i)?.mesh??loadPart(file,n,i)});
+      if(op.shared&&(step<steps.length-1||frames.some(f=>f.at>step))&&op.instanceCount!==transforms.length)
+        throw Error('共享实例数量变化会影响后续物体编号，请先处理后续步骤');
+      if(op.shared)op.instanceCount=transforms.length;
+      if(binary&&request.gpuInstances&&request.preview&&!display&&!capture&&step===steps.length-1&&
+         !frames.some(f=>f.at>step)&&[...changed.values()].every(p=>p.node===node)){
+        const matrices=new Float32Array(transforms.length*16);
+        transforms.forEach((t,i)=>matrixOf(t).toArray(matrices,i*16));
+        const visibleParts=inputs.map((mesh,primitive)=>({node,primitive,replaceNode:true,
+          materialName:doc.materials?.[mesh.material]?.name,packed:{
+            ...previewGeometry({...mesh,affected:null},true,true),matrices}}));
+        return {steps,visibleParts,faceCount:inputs.reduce((n,m)=>n+m.faces.size,0)*transforms.length};
+      }
+      if(op.shared&&(!request.preview||step<steps.length-1||frames.some(f=>f.at>step))){
+        if(step===steps.length-1)sharedFaces=inputs.reduce((n,m)=>n+m.faces.size,0)*transforms.length;
+        makePrivate(file,node,changed,count);
+        const created=shareInstances(doc,node,transforms);
+        if(step===requestedStep)copies=created;
+        if(step===steps.length-1)selection={node,object:true};
+        continue;
+      }
     }
     let loopEdges;
     let target=part(op.node,op.primitive);
@@ -1041,7 +1076,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
   }
   measure?.finish();
   applyFrames(steps.length);
-  const faceCount=[...changed.values()].filter(p=>p.node===selection?.node).reduce((n,p)=>n+(p.cachedPart?.faces??p.mesh.faces.size),0);
+  const faceCount=sharedFaces??[...changed.values()].filter(p=>p.node===selection?.node).reduce((n,p)=>n+(p.cachedPart?.faces??p.mesh.faces.size),0);
   const completeNodes=new Map();
   for(const {node} of changed.values())completeNodes.set(node,(completeNodes.get(node)??0)+1);
   const visibleParts=[...changed.values()].filter(p=>!hidden.has(p.node)).map(p=>p.cachedPart?structuredClone(p.cachedPart.info):({node:p.node,primitive:p.i,mesh:p.mesh,

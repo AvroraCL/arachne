@@ -2010,7 +2010,7 @@ export function createPaintModeling(report, project = {}) {
     previewMesh(op,parts){
       const ghosts=[],hidden=new Map();
       const adjustments=[];
-      for(const {node,primitive,positions,normals,uvs,indices,affected,instances,stepPerMm,cornerRows,encoding,materialName,replaceNode} of parts){
+      for(const {node,primitive,positions,normals,uvs,indices,affected,instances,matrices,stepPerMm,cornerRows,encoding,materialName,replaceNode} of parts){
         const sources=meshes.filter(m=>ownerOf(m)?.userData.modelingId===node);
         if(replaceNode)for(const source of sources)hidden.set(source,source.visible);
         const sameSlot=m=>m.userData.original.userData.viewportOriginalMaterials?.some(mat=>(mat.userData.sourceMaterial||mat.name)===materialName);
@@ -2028,7 +2028,8 @@ export function createPaintModeling(report, project = {}) {
         if(index)geometry.setIndex(new THREE.BufferAttribute(index,1));
         const lit=mesh?.userData.original.userData.viewportOriginalMaterials;
         const paintMaterial=generated?new THREE.MeshNormalMaterial({side:THREE.DoubleSide}):lit?.find(mat=>(mat.userData.sourceMaterial||mat.name)===materialName)??lit?.[0]??mesh.material;
-        const ghost=new THREE.Mesh(geometry,paintMaterial);
+        const ghost=matrices?new THREE.InstancedMesh(geometry,paintMaterial,matrices.length/16):new THREE.Mesh(geometry,paintMaterial);
+        if(matrices)ghost.instanceMatrix.array.set(matrices);
         if(generated){
           ghost.userData.meshPaintPreview=true;ghost.userData.generatedPreview=true;
           root.add(ghost);ghosts.push(ghost);continue;
@@ -2104,6 +2105,7 @@ export function createPaintModeling(report, project = {}) {
         if(previewSources===hidden)previewSources=null;
         for(const ghost of ghosts){
           ghost.removeFromParent();
+          if(ghost.isInstancedMesh)ghost.dispose();
           if(ghost.userData.generatedPreview)ghost.material.dispose();
           for(const child of ghost.children){
             if(child.isInstancedMesh)child.dispose();

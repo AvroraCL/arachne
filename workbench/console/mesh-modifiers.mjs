@@ -13,7 +13,7 @@ export function modifierParameters(op){
   const {type}=op;
   if(type==='geometryNodes'){
     if(!Array.isArray(op.graph)||!op.graph.length||op.graph.length>128)throw Error('几何节点无效');
-    return {graph:structuredClone(op.graph)};
+    return {graph:structuredClone(op.graph),shared:op.shared===true};
   }
   if(['difference','union','intersection'].includes(type)){
     const cutters=op.cutters??[op.cutter];

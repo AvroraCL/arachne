@@ -1,10 +1,10 @@
-import {meshFields,meshMime} from './public/mesh-wire.mjs';
+import {fieldsFor,meshMime} from './public/mesh-wire.mjs';
 
 export function sendMeshPreview(res,result){
   const chunks=[];
   const parts=result.parts.map(p=>{
     const entry={...p};
-    for(const name of meshFields){
+    for(const name of fieldsFor(p)){
       const data=p[name];
       if(!ArrayBuffer.isView(data)||data.byteLength%4)throw Error('网格预览缓冲区无效');
       chunks.push(Buffer.from(data.buffer,data.byteOffset,data.byteLength));

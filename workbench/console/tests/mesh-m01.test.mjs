@@ -719,3 +719,27 @@ test('M-01 几何节点可重放、改参并按面积散布，保持原有材质
   assert.equal(geometry(changed.bytes)[1].length,uv.length*3);
   await assert.rejects(()=>evaluateMesh(source,{operation:{...operation,graph:[{type:'ring',count:1e9,radius:2}]}}),/预算/);
 });
+
+test('M-01 共享实例只传一份网格，保存后按需独立编辑，重算保留编号',async()=>{
+  const node=nodeFor('Dorsal'),graph=[{type:'ring',count:12,radius:200}],operation={type:'geometryNodes',node,graph,shared:true};
+  const preview=await evaluateMesh(source,{operation,preview:true,previewEncoding:'binary32',gpuInstances:true});
+  const {matrices,indices}=preview.visibleParts[0].packed;
+  assert.equal(matrices.length,12*16);
+  const result=await evaluateMesh(source,{operation});
+  const saved=unpack(result.bytes),first=saved.doc.nodes[node],other=file.doc.nodes.length;
+  assert.equal(result.faceCount,preview.faceCount);
+  assert.equal(indices.length/3*12,result.faceCount);
+  assert.equal(saved.doc.nodes.length,other+11);
+  assert.equal(saved.doc.nodes[other].mesh,first.mesh);
+  for(let i=0;i<12;i++){
+    const m=worldMatrix(saved.doc,i===0?node:other+i-1);
+    const expected=worldMatrix(file.doc,node);
+    expected.multiply(m.clone().fromArray(matrices,i*16));
+    assert.ok(expected.elements.every((v,k)=>Math.abs(v-m.elements[k])<1e-5));
+  }
+  const changed=await apply(other,'array',{axis:'X',mm:50,count:2},result.bytes);
+  const c=unpack(changed.bytes);
+  assert.notEqual(c.doc.nodes[node].mesh,c.doc.nodes[other].mesh);
+  assert.equal(c.doc.nodes[node].mesh,c.doc.nodes[other+1].mesh);
+  await assert.rejects(()=>evaluateMesh(changed.bytes,{index:0,operation:{...operation,graph:[{...graph[0],count:3}]}}),/编号/);
+});

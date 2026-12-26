@@ -1,9 +1,9 @@
 import {Matrix4,Matrix3,Vector3,Box3} from 'three';
 import {markerCopies} from './mesh-operators.mjs';
-import {worldMatrix,triangles} from './mesh-glb.mjs';
+import {worldMatrix,triangles,nodeParents} from './mesh-glb.mjs';
 import {capacity,geometryNodes} from './public/uv-selection-geometry.mjs';
 
-export function generateInstances(inputs,op,{doc,part,primitiveCount,hidden}){
+export function planInstances(inputs,op,{doc,part,primitiveCount,hidden}){
   const bounds=new Box3(),world=worldMatrix(doc,op.node),inverse=world.clone().invert();
   let faces=0;
   for(const mesh of inputs){
@@ -23,16 +23,47 @@ export function generateInstances(inputs,op,{doc,part,primitiveCount,hidden}){
       }
     }
   }
-  const rows=geometryNodes({nodes:op.graph,triangles:surface,budget:Math.floor(capacity.faces/Math.max(1,faces))});
+  const rows=geometryNodes({nodes:op.graph,triangles:surface,budget:op.shared?capacity.faces:Math.floor(capacity.faces/Math.max(1,faces))});
   const local=new Matrix4().makeTranslation(-pivot.x,-pivot.y,-pivot.z).multiply(world);
   const toLocal=new Matrix3().setFromMatrix4(inverse);
-  const transforms=rows.map(([x,y,z,angle,s])=>{
+  return rows.map(([x,y,z,angle,s])=>{
     // Pure translation needs no pivot or normal transform, including on scaled parents.
     if(angle===0&&s===1)return {offset:new Vector3(x,y,z).applyMatrix3(toLocal)};
     const m=new Matrix4().makeRotationY(angle).scale(new Vector3(s,s,s))
       .setPosition(pivot.x+x,pivot.y+y,pivot.z+z).premultiply(inverse).multiply(local);
     return {m,normal:new Matrix3().getNormalMatrix(m)};
   });
+}
+
+export function matrixOf({m,offset}){
+  return m??new Matrix4().makeTranslation(...offset.toArray());
+}
+
+export function shareInstances(doc,node,transforms){
+  const obj=doc.nodes[node],parent=nodeParents(doc).get(node);
+  if(obj.skin!=null||obj.children?.length||obj.camera!=null)throw Error('共享实例需要无子物体的静态网格');
+  const siblings=parent==null?doc.scenes[doc.scene??0].nodes:doc.nodes[parent].children;
+  if(!siblings.includes(node))throw Error('未找到原件所在的场景');
+  const local=worldMatrix(doc,node);
+  if(parent!=null)local.premultiply(worldMatrix(doc,parent).invert());
+  const names=new Set(doc.nodes.map(o=>o.name)),copies=[];
+  for(const [i,t] of transforms.entries()){
+    const matrix=local.clone().multiply(matrixOf(t)).toArray();
+    if(!i){
+      delete obj.translation;delete obj.scale;delete obj.rotation;obj.matrix=matrix;
+      continue;
+    }
+    const id=doc.nodes.length,base=(obj.name||'实例')+'_'+id;
+    let name=base,j=1;while(names.has(name))name=base+'_'+j++;
+    names.add(name);
+    doc.nodes.push({name,matrix,mesh:obj.mesh});siblings.push(id);
+    copies.push({from:node,node:id,name,sourceName:obj.name??''});
+  }
+  return copies;
+}
+
+export function generateInstances(inputs,op,context){
+  const transforms=planInstances(inputs,op,context);
   for(const mesh of inputs){
     const original=[...mesh.faces],marks=markerCopies(mesh);
     for(const [i,{m,normal,offset}] of transforms.entries()){

@@ -120,6 +120,10 @@ export function createMeshOperationDialog({request,preview,focus}){
       const choices=objects.filter(o=>o.id!==op.node).map(o=>[o.id,o.label]);
       const target=select('surface','散布表面',choices,op.cutter??choices[0]?.[0]);
       const show=rows=>target.closest('label').hidden=!rows.some(n=>n.type==='scatter');
+      const shared=document.createElement('input');shared.type='checkbox';
+      shared.checked=op.shared??(index==null);
+      shared.title='共享网格，单独编辑时分离。关闭后生成一个可编辑网格。';
+      field('shared','共享网格实例',shared);
       fields.chain=nodeChain(content,geometryFields,op.graph??[{type:'line',count:3,x:100,y:0,z:0}],show);
     }
     if(type==='curveDeform'){
@@ -261,7 +265,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(fields.profile)Object.assign(op,{profile:fields.profile.valueAsNumber,clampOverlap:fields.clampOverlap.checked});
     if(fields.segments)op.segments=fields.segments.valueAsNumber;
     if(fields.chain){
-      op.graph=fields.chain();
+      op.graph=fields.chain();op.shared=fields.shared.checked;
       if(op.graph.some(n=>n.type==='scatter')){
         if(!fields.surface.value)throw Error('请先选择散布表面');
         op.cutter=Number(fields.surface.value);

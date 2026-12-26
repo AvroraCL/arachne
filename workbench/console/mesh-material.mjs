@@ -14,7 +14,7 @@ export function assignmentOptions(op){
 // Flush only the selected nodes' in-flight geometry. Material-only changes
 // point at existing accessors. A face assignment appends two index streams
 // sharing every original vertex channel (including the weld IDs).
-function makePrivate(file,node,changed,count){
+export function makePrivate(file,node,changed,count){
   const {doc}=file,owner=doc.nodes[node];
   if(doc.nodes.some(other=>other!==owner&&other.mesh===owner.mesh))
     owner.mesh=doc.meshes.push(structuredClone(doc.meshes[owner.mesh]))-1;
