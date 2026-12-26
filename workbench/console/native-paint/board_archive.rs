@@ -37,20 +37,8 @@ fn write_boards(mut reader: impl BufRead, out: impl Write + Seek, count: usize) 
             return Err("画板清单不完整".into());
         }
         let (name, size): (String, u64) = serde_json::from_str(&header)?;
-        if !(45..=crate::asset_png::ASSET_LIMIT).contains(&size) {
-            return Err("画板 PNG 文件大小无效".into());
-        }
-        let mut magic = [0; 8];
-        reader.read_exact(&mut magic)?;
-        if &magic != b"\x89PNG\r\n\x1a\n" {
-            return Err("没有收到 PNG 图像".into());
-        }
         start_png(&mut zip, &name)?;
-        zip.write_all(&magic)?;
-        let remaining = size - 8;
-        if io::copy(&mut reader.by_ref().take(remaining), &mut zip)? != remaining {
-            return Err("画板 PNG 文件不完整".into());
-        }
+        crate::asset_png::copy_export_png(&mut reader, size, &mut zip)?;
     }
     if !reader.fill_buf()?.is_empty() {
         return Err("画板数量与清单不符".into());
@@ -105,6 +93,18 @@ mod tests {
         reject(&data, 1);
         reject(&data[..data.len() - 1], 2);
         reject(&first, 2);
+        let mut corrupt = first.clone();
+        *corrupt.last_mut().unwrap() ^= 1;
+        reject(&corrupt, 1);
+        // A plausible size for an 8K board is invalid for this 3 x 7 image.
+        let mut tiny = png.as_slice();
+        assert!(crate::asset_png::copy_export_png(&mut tiny, 270 << 20, io::sink()).is_err());
+        assert_eq!(tiny, &png[33..]);
+        for size in [0, 44, crate::asset_png::ASSET_LIMIT + 1] {
+            let mut next = png.as_slice();
+            assert!(crate::asset_png::copy_export_png(&mut next, size, io::sink()).is_err());
+            assert_eq!(next, png);
+        }
         reject(&packet("../unsafe.png"), 1);
         reject(&[first.clone(), first].concat(), 2);
     }

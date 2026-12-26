@@ -31,24 +31,53 @@ fn require(condition: bool, message: &'static str) -> Result<()> {
 }
 
 pub fn asset_png_dimensions(
-    mut reader: impl Read,
+    reader: impl Read,
     size: u64,
     buffer: &mut [u8],
 ) -> Result<(u32, u32)> {
+    validate_png(reader, size, buffer, io::sink())
+}
+
+/// Copy one native paint output into an unpublished file or ZIP entry. Bound
+/// its encoded size by the actual depth and channels before accepting any
+/// payload. Never consume bytes from the next entry in a board archive.
+pub fn copy_export_png(mut reader: impl Read, size: u64, out: impl Write) -> Result<u64> {
+    require((45..=ASSET_LIMIT).contains(&size), INVALID_ASSET_PNG)?;
+    let mut header = [0; 33];
+    reader.read_exact(&mut header).map_err(|_| INVALID_ASSET_PNG)?;
+    upload::check_size(header.as_slice(), size)?;
+    let mut writer = BufWriter::with_capacity(64 * 1024, out);
+    validate_png(
+        header.as_slice().chain(reader),
+        size,
+        &mut vec![0; 64 * 1024],
+        &mut writer,
+    )?;
+    writer.flush()?;
+    Ok(size)
+}
+
+fn validate_png(
+    mut reader: impl Read,
+    size: u64,
+    buffer: &mut [u8],
+    mut out: impl Write,
+) -> Result<(u32, u32)> {
+    let mut read = |bytes: &mut [u8]| -> Result<()> {
+        reader.read_exact(bytes).map_err(|_| INVALID_ASSET_PNG)?;
+        out.write_all(bytes)?;
+        Ok(())
+    };
     let mut signature = [0; 8];
     require(!buffer.is_empty() && (45..=ASSET_LIMIT).contains(&size), INVALID_ASSET_PNG)?;
-    reader
-        .read_exact(&mut signature)
-        .map_err(|_| INVALID_ASSET_PNG)?;
+    read(&mut signature)?;
     require(signature == *b"\x89PNG\r\n\x1a\n", INVALID_ASSET_PNG)?;
     let mut remaining = size - 8;
     let mut dimensions = None;
     let mut image_data = false;
     while remaining >= 12 {
         let mut header = [0; 8];
-        reader
-            .read_exact(&mut header)
-            .map_err(|_| INVALID_ASSET_PNG)?;
+        read(&mut header)?;
         let length = u32::from_be_bytes(header[..4].try_into().unwrap());
         let kind = &header[4..];
         remaining = remaining
@@ -59,9 +88,7 @@ pub fn asset_png_dimensions(
         if dimensions.is_none() {
             require(kind == b"IHDR" && length == 13, INVALID_ASSET_PNG)?;
             let mut info = [0; 13];
-            reader
-                .read_exact(&mut info)
-                .map_err(|_| INVALID_ASSET_PNG)?;
+            read(&mut info)?;
             let width = u32::from_be_bytes(info[..4].try_into().unwrap());
             let height = u32::from_be_bytes(info[4..8].try_into().unwrap());
             require(
@@ -75,17 +102,13 @@ pub fn asset_png_dimensions(
             let mut unread = length as usize;
             while unread > 0 {
                 let count = unread.min(buffer.len());
-                reader
-                    .read_exact(&mut buffer[..count])
-                    .map_err(|_| INVALID_ASSET_PNG)?;
+                read(&mut buffer[..count])?;
                 crc.update(&buffer[..count]);
                 unread -= count;
             }
         }
         let mut checksum = [0; 4];
-        reader
-            .read_exact(&mut checksum)
-            .map_err(|_| INVALID_ASSET_PNG)?;
+        read(&mut checksum)?;
         require(
             crc.finalize() == u32::from_be_bytes(checksum),
             INVALID_ASSET_PNG,

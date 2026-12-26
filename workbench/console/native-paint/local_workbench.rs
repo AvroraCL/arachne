@@ -76,19 +76,20 @@ impl Workbench {
 
     #[allow(dead_code)]
     pub(crate) fn image_png_to(&self, id: &str, body: &Value, out: &mut impl Write) -> Result<u64> {
-        use std::io::Read;
         let mut res = self.client.post(format!("{}/api/projects/{id}/paint/image-export",self.base))
             .header("Content-Type", "application/json")
             .send(serde_json::to_vec(body)?.as_slice())?;
-        if res.status().as_u16() != 200 {
-            return Err(format!("PNG 导出失败（{}）{}",res.status(),res.body_mut().read_to_string()?).into());
+        match res.status().as_u16() {
+            200 => {}
+            204 => return Err("工程修订已变化，请重新导出".into()),
+            _ => return Err(format!("PNG 导出失败（{}）{}",res.status(),res.body_mut().read_to_string()?).into()),
         }
-        let mut reader = res.body_mut().with_config().limit(256*1024*1024).reader();
-        let mut magic = [0; 8];
-        reader.read_exact(&mut magic)?;
-        if &magic != b"\x89PNG\r\n\x1a\n" { return Err("没有收到 PNG 图像".into()); }
-        out.write_all(&magic)?;
-        Ok(8 + std::io::copy(&mut reader, out)?)
+        let kind = res.headers().get("Content-Type").and_then(|v| v.to_str().ok());
+        if kind != Some("image/png") {
+            return Err("没有收到 PNG 图像".into());
+        }
+        let length = res.body().content_length().ok_or("缺少 PNG 文件长度")?;
+        arachne_paint::asset_png::copy_export_png(res.body_mut().as_reader(), length, out)
     }
 
     #[allow(dead_code)]
