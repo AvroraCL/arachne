@@ -190,9 +190,16 @@ struct Texture {
 }
 
 #[derive(Default, Deserialize)]
-struct TextureExtensions {
+pub(crate) struct TextureExtensions {
     #[serde(rename = "EXT_texture_webp")]
     webp: Option<Webp>,
+}
+
+impl TextureExtensions {
+    // The core source is the fallback for readers without WebP support.
+    pub(crate) fn image_source(&self, fallback: Option<usize>) -> Option<usize> {
+        self.webp.as_ref().map(|ext| ext.source).or(fallback)
+    }
 }
 
 #[derive(Deserialize)]
@@ -272,7 +279,7 @@ impl Default for Sampler {
 
 impl Document<'_> {
     fn image(&self, bin: &mut GlbBinary, texture: &Texture) -> Result<Image> {
-        let index = texture.source.or_else(|| texture.extensions.webp.as_ref().map(|ext| ext.source))
+        let index = texture.extensions.image_source(texture.source)
             .ok_or("所选材质含有无法读取的压缩贴图。请导出为 PNG／JPEG，或关闭「保留源贴图」")?;
         let image = self.images.get(index).ok_or(REF_ERROR)?;
         let view = self.buffer_views.get(image.buffer_view).ok_or(REF_ERROR)?;

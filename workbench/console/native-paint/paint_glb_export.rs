@@ -10,6 +10,7 @@ use crate::glb_binary::write_glb;
 use crate::glb_image::Image;
 use crate::glb_mesh_export::append_vectors;
 use crate::glb_registration::{field, set, Object, Replay};
+use crate::glb_texture_maps::TextureExtensions;
 use crate::glb_topology::{group_positions_agree, Document};
 use crate::glb_writer::{glb_lengths, write_glb_chunks};
 use crate::model_transform::Step;
@@ -260,10 +261,9 @@ impl Textures {
         }
         let index: usize = required(info, "index")?;
         let texture = self.textures.get(index).ok_or(REFERENCE)?;
-        let image = self
-            .images
-            .get(required::<usize>(texture, "source")?)
-            .ok_or(REFERENCE)?;
+        let extensions: TextureExtensions = field(texture, "extensions")?.unwrap_or_default();
+        let source = extensions.image_source(field(texture, "source")?).ok_or(REFERENCE)?;
+        let image = self.images.get(source).ok_or(REFERENCE)?;
         let view = self
             .views
             .get(required::<usize>(image, "bufferView")?)
