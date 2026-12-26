@@ -517,3 +517,51 @@ test('Rust glTF inspection and embedding preserve sidecar bindings, alignment an
     }
   }finally{await rm(folder,{recursive:true,force:true});}
 });
+
+test('UDIM delivery remaps the edited mesh instance and keeps secondary UVs intact',async t=>{
+  const executable=paintToolsPath();
+  if(!existsSync(executable))return t.skip('请先构建 Rust 工作台工具');
+  const {createHash}=await import('node:crypto');
+  const {writer,unpack,rows}=await import('../mesh-glb.mjs');
+  const folder=await mkdtemp(path.join(os.tmpdir(),'arachne-udim-export-'));
+  t.after(()=>rm(folder,{recursive:true,force:true}));
+  const file=name=>path.join(folder,name);
+  const doc={asset:{version:'2.0'},scenes:[{nodes:[0,1]}],nodes:[{mesh:0},{mesh:0,translation:[3,0,0]}],
+    materials:[{name:'双瓦片'},{name:'独立材质'}],buffers:[{uri:'mesh.bin'}],bufferViews:[],accessors:[]};
+  const mesh=writer(doc,Buffer.alloc(0));
+  const POSITION=mesh.attribute([0,0,0,1,0,0,0,1,0],'VEC3',5126);
+  const TEXCOORD_0=mesh.attribute([1,0,2,0,1,1],'VEC2',5126,{layer:'paint'});
+  const TEXCOORD_1=mesh.attribute([0,0,1,0,0,1],'VEC2',5126);
+  doc.meshes=[{primitives:[{material:0,attributes:{POSITION,TEXCOORD_0,TEXCOORD_1}},
+    {material:1,attributes:{POSITION,TEXCOORD_0:TEXCOORD_1}}]}];
+  const config=file('config.json'),input=file('mesh.gltf'),glb=file('mesh.glb'),out=file('delivery.glb');
+  await writeFile(file('mesh.bin'),mesh.binary());
+  await writeFile(input,JSON.stringify(doc));
+  await writeFile(config,JSON.stringify({input,out:glb,attachments:[{name:'mesh.bin',path:file('mesh.bin')}]}));
+  execFileSync(executable,['gltf-embed',config]);
+  const sha256=createHash('sha256').update(await readFile(glb)).digest('hex');
+  await writeFile(config,JSON.stringify({model:{file:glb,sha256,uvSha256:''},revision:1,out,textureSize:512,
+    modeling:{modelSha256:sha256,steps:[{type:'vertexPositions',targets:[{mesh:0,vertices:[0],positions:[0,0,.5]}]}]},
+    textureLayout:{双瓦片:{tiles:[{number:1001,color:'#ff0000'},{number:1002,color:'#00ffff'}]}}}));
+  execFileSync(executable,['model-glb',config]);
+  const result=unpack(await readFile(out));
+  const {default:sharp}=await import('sharp');
+  const {materials,textures,images,bufferViews}=result.doc;
+  const texture=textures[materials[0].pbrMetallicRoughness.baseColorTexture.index];
+  const view=bufferViews[images[texture.source].bufferView];
+  const atlas=result.bin.subarray(view.byteOffset,view.byteOffset+view.byteLength);
+  const pixels=await sharp(atlas).removeAlpha().raw().toBuffer();
+  assert.deepEqual([...pixels.subarray(0,3)],[255,0,0]);
+  assert.deepEqual([...pixels.subarray(-3)],[0,255,255]);
+  const [edited,original]=result.doc.nodes;
+  assert.notEqual(edited.mesh,original.mesh);
+  assert.deepEqual(original.translation,[3,0,0]);
+  for(const node of [edited,original]){
+    const [paint,other]=result.doc.meshes[node.mesh].primitives;
+    assert.deepEqual(rows(result,paint.attributes.TEXCOORD_0,'VEC2'),[[.5,0],[1,0],[.5,1]]);
+    assert.deepEqual(result.doc.accessors[paint.attributes.TEXCOORD_0].extras,{layer:'paint'});
+    assert.equal(paint.attributes.TEXCOORD_1,TEXCOORD_1);
+    assert.equal(other.attributes.TEXCOORD_0,TEXCOORD_1);
+    assert.equal(rows(result,paint.attributes.POSITION,'VEC3')[0][2],node===edited ? .5 : 0);
+  }
+});
