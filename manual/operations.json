@@ -517,7 +517,8 @@
         "warnings"
       ],
       "onFailure": [
-        "Keep the source file. Check the format and revision before trying again."
+        "Keep the source file. Check the format and revision before trying again.",
+        "For unsupported_layers, offer the full-resolution saved appearance. Add --composite only when the user accepts a new single-layer board. Never flatten silently."
       ]
     },
     {

@@ -44,6 +44,8 @@ Open a color document and click Channels above the canvas. Select `R`, `G`, `B` 
 
 ## Quick masks and transforms
 
+**Load a selection from a layer.** Hold Ctrl (⌘ on Mac) and click a layer or mask thumbnail. Also hold Shift to add, Alt to subtract, or both to intersect. On the selection toolbar, 创建蒙版 keeps the selected area visible and 蒙版隐藏 hides it. If the layer already has a mask, 蒙版显示 or 蒙版隐藏 changes just the selected area.
+
 1. Open an image in Drawing and press Q. Paint with 选入 to include pixels or 保护 to protect them. Red marks protected areas. Press X to switch between the two modes.
 2. Press Q again to apply the selection. Test a fill on a copy to check the edges.
 3. In Free Transform, unlink width and height to enter independent percentages. Link them again to preserve the aspect ratio.
@@ -51,6 +53,8 @@ Open a color document and click Channels above the canvas. Select `R`, `G`, `B` 
 **Create a layer mask from an image.** Right-click one layer or group and choose 从图片添加蒙版 (Add mask from image). Choose a project image. 灰度 (Grayscale) uses brightness multiplied by opacity. 透明度 (Alpha) uses only the opacity channel, which works well for logos on transparent backgrounds.
 
 Right-click an existing mask and choose 替换蒙版底图 (Replace mask source) to keep its brush strokes, gradients and settings. 导出蒙版 PNG (Export mask PNG) saves a separate grayscale image at the board size, including density and feather, even when the mask is disabled.
+
+**Move a mask.** Select its thumbnail, press V and drag on the canvas. The chain links the mask and artwork so they move together. Click it to unlink and move just the mask. The transform box follows the bitmap bounds. Masks with strokes, gradients or warps use the board bounds. Shift-click the thumbnail to toggle the mask. A red cross indicates a disabled mask. Alt-click to view it on its own.
 
 **Move a mask between layers.** Drag its thumbnail onto another layer on the same board. Hold Alt (Option on Mac) to copy it. You can also right-click to choose 复制蒙版 (Copy mask), then right-click the destination and choose 粘贴蒙版 (Paste mask). Copy again if the source mask changes. Locked layers can only serve as copy sources. Overwriting an existing mask requires confirmation and can be undone.
 
@@ -136,3 +140,7 @@ Arachne records each layer’s blend space in a layered copy. Other editors may 
 **Choose PSD to keep bitmap masks editable.** Click the mask thumbnail on a layer or group. Paint black to hide pixels and white to reveal them, or adjust density and feather in Properties. Shift-click the thumbnail to toggle the mask. Alt-click to view it on its own. Export combines mask strokes and gradients into a grayscale bitmap that remains separate from the color layer. PSD vector masks are unsupported.
 
 OpenRaster applies a layer mask directly to its pixels and cannot preserve group masks or clipping relationships. If a blend mode or adjustment layer blocks export, duplicate the board and merge the affected layers in the copy. For a flattened result, choose 导出 PNG.
+
+**Open artwork with unsupported effects.** If the file contains a full-resolution composite, choose 打开合成副本 (Open composite copy) to view the saved appearance on a new single-layer board. Cancel leaves the project unchanged. To keep other layers editable, save a duplicate in the original application and rasterize just the unsupported layers.
+
+The CLI keeps layers by default. Add `--composite` to `image import-layered` only if a single layer is acceptable. This leaves the source file untouched and requires the saved composite at its original resolution.
