@@ -178,6 +178,7 @@ fn arrange_layout(
     axis: usize,
     mode: usize,
     reference: Option<Bounds>,
+    gap: Option<(f64, GapOrigin)>,
 ) {
     let count = bounds.len();
     if mode == 3 || mode == 4 {
@@ -187,24 +188,21 @@ fn arrange_layout(
             let (a, b) = (center(bounds[i], axis), center(bounds[j], axis));
             a.partial_cmp(&b).unwrap().then_with(|| i.cmp(&j))
         });
-        if mode == 4 {
-            let start = center(bounds[indices[0]], axis);
-            let end = center(bounds[indices[count - 1]], axis);
-            let pitch = (end - start) / (count - 1) as f64;
-            for (i, index) in indices.into_iter().enumerate() {
-                offsets[index] = start + i as f64 * pitch - center(bounds[index], axis);
-            }
-            return;
-        }
-        let extent = |index: usize| bounds[index][axis + 2] - bounds[index][axis];
-        let mut next = bounds[indices[0]][axis];
-        let span = bounds[indices[count - 1]][axis + 2] - next;
-        let total: f64 = indices.iter().map(|&i| extent(i)).sum();
-        let gap = (span - total) / (count - 1) as f64;
-        for index in indices {
-            offsets[index] = next - bounds[index][axis];
-            next += extent(index) + gap;
-        }
+        let fixed = gap.map(|(value, origin)| {
+            let pin = match origin {
+                GapOrigin::First => indices[0],
+                GapOrigin::Last => indices[count - 1],
+                GapOrigin::Layer(index) => index,
+            };
+            (value, pin)
+        });
+        super::arrangement::distribute(
+            &indices,
+            |i| [bounds[i][axis], bounds[i][axis + 2]],
+            mode == 4,
+            fixed,
+            offsets,
+        );
     } else {
         let measure = |bounds: Bounds| match mode {
             0 => bounds[axis],
@@ -220,6 +218,21 @@ fn arrange_layout(
     }
 }
 
+#[derive(Clone, Copy)]
+enum GapOrigin {
+    First,
+    Last,
+    Layer(usize),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum GapAnchor {
+    First,
+    Last,
+    Layer(String),
+}
+
 #[derive(Deserialize)]
 struct AlignmentItem {
     id: String,
@@ -229,9 +242,21 @@ struct AlignmentItem {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 enum AlignReference {
-    Board { bounds: Bounds },
-    Selection { bounds: Bounds },
-    Active { id: String },
+    Board {
+        bounds: Bounds,
+    },
+    Selection {
+        bounds: Bounds,
+    },
+    Active {
+        id: String,
+    },
+    Gap {
+        pixels: f64,
+        size: Point,
+        frame: Bounds,
+        anchor: GapAnchor,
+    },
 }
 
 #[derive(Deserialize)]
@@ -257,13 +282,39 @@ impl Alignment {
             "centers" => 4,
             _ => return Err("不支持的对齐方式"),
         };
-        if mode >= 3 && self.reference.is_some() {
-            return Err("等距分布需要以所选图层为基准");
-        }
-        if self.items.is_empty() || mode >= 3 && self.items.len() < 3 {
-            return Ok(json!([]));
-        }
+        let mut gap = None;
         let (reference, together) = match self.reference {
+            Some(AlignReference::Gap {
+                pixels,
+                size,
+                frame,
+                anchor,
+            }) => {
+                if mode != 3
+                    || self.items.len() < 2
+                    || !super::document::valid_document_dimensions(size[0], size[1])
+                    || !super::document::valid_document_frame(&frame)
+                {
+                    return Err("请选择至少两个图层并输入像素间距");
+                }
+                let origin = match anchor {
+                    GapAnchor::First => GapOrigin::First,
+                    GapAnchor::Last => GapOrigin::Last,
+                    GapAnchor::Layer(id) => GapOrigin::Layer(
+                        self.items
+                            .iter()
+                            .position(|item| item.id == id)
+                            .ok_or("间距基准图层不存在")?,
+                    ),
+                };
+                // Canvas crops and image resizing are independent. Convert from
+                // output pixels to actual frame extents on the shared edit grid.
+                let axis = axes[0];
+                let delta = pixels * (frame[axis + 2] / size[axis] / GRID);
+                gap = Some((delta, origin));
+                (None, false)
+            }
+            Some(_) if mode >= 3 => return Err("等距分布需要以所选图层为基准"),
             None => (None, false),
             Some(AlignReference::Board { bounds } | AlignReference::Selection { bounds }) => {
                 if bounds[2] <= bounds[0] || bounds[3] <= bounds[1] {
@@ -280,6 +331,9 @@ impl Alignment {
                 (Some(key.bounds), false)
             }
         };
+        if self.items.is_empty() || mode >= 3 && self.items.len() < 3 && gap.is_none() {
+            return Ok(json!([]));
+        }
         // A board or marquee is a placement target. Preserve the composition
         // as one transform, including each group's child and linked mask.
         let mut bounds: Vec<_> = self.items.iter().map(|item| item.bounds).collect();
@@ -291,13 +345,16 @@ impl Alignment {
         let mut offsets = vec![[0.; 2]; bounds.len()];
         let mut deltas = vec![0.; bounds.len()];
         for &axis in axes {
-            arrange_layout(&mut deltas, &bounds, axis, mode, reference);
+            arrange_layout(&mut deltas, &bounds, axis, mode, reference, gap);
             for (offset, delta) in offsets.iter_mut().zip(&deltas) {
                 offset[axis] = *delta;
             }
         }
         let mut transforms = vec![];
         for (i, offset) in offsets.into_iter().enumerate() {
+            if offset.iter().any(|n| !n.is_finite() || n.abs() > 8.) {
+                return Err("图层移动超出范围，请缩小间距");
+            }
             if offset.iter().any(|n| n.abs() > 1e-8) {
                 let targets = if together {
                     &self.items[..]

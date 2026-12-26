@@ -20,6 +20,49 @@ fn midpoint([a, b]: [f64; 2]) -> f64 {
 fn size([a, b]: [f64; 2]) -> f64 {
     b - a
 }
+/// Distribute already ordered intervals. Callers keep their own tie ordering,
+/// units and snapping. For a fixed gap, pin the indicated item instead of
+/// locking the span between the first and last centers.
+pub(super) fn distribute(
+    order: &[usize],
+    interval: impl Fn(usize) -> [f64; 2],
+    centers: bool,
+    fixed: Option<(f64, usize)>,
+    moves: &mut [f64],
+) -> f64 {
+    let n = order.len();
+    let first = interval(order[0]);
+    let last = interval(order[n - 1]);
+    let distance = if let Some((gap, _)) = fixed {
+        gap
+    } else if centers {
+        (midpoint(last) - midpoint(first)) / (n - 1) as f64
+    } else {
+        let total = (0..n).map(|i| size(interval(i))).sum::<f64>();
+        (last[1] - first[0] - total) / (n - 1) as f64
+    };
+    let mut next = first[0];
+    for (k, &i) in order.iter().enumerate() {
+        let current = interval(i);
+        moves[i] = if centers {
+            midpoint(first) + distance * k as f64 - midpoint(current)
+        } else {
+            next - current[0]
+        };
+        next += size(current) + distance;
+    }
+    if let Some((_, pin)) = fixed {
+        let shift = moves[pin];
+        for value in moves {
+            *value -= shift;
+        }
+    } else {
+        moves[order[0]] = 0.;
+        moves[order[n - 1]] = 0.;
+    }
+    distance
+}
+
 fn plan(r: Request) -> Result<Value> {
     let Request {
         bounds,
@@ -69,39 +112,21 @@ fn plan(r: Request) -> Result<Value> {
                     .total_cmp(&midpoint(bounds[j]))
                     .then_with(|| bounds[i][0].total_cmp(&bounds[j][0]))
             });
-            let first = bounds[order[0]];
-            let last = bounds[order[n - 1]];
-            let distance = match action.as_str() {
-                "fixed" => gap.filter(|v| v.abs() <= 1e8).ok_or("请输入有效间隔")?,
-                "space" => {
-                    (last[1] - first[0] - bounds.iter().copied().map(size).sum::<f64>())
-                        / (n - 1) as f64
-                }
-                _ => (midpoint(last) - midpoint(first)) / (n - 1) as f64,
-            };
-            spacing = Some(distance);
-            let mut next = first[0];
-            for (k, &i) in order.iter().enumerate() {
-                moves[i] = if action == "centers" {
-                    midpoint(first) + distance * k as f64 - midpoint(bounds[i])
-                } else {
-                    next - bounds[i][0]
-                };
-                next += size(bounds[i]) + distance;
-            }
-            // Specified gaps may expand the layout. Hold the active object
-            // still, or keep the first if there is no active element.
-            let shift = if action == "fixed" {
-                moves[anchor.unwrap_or(order[0])]
+            let fixed = if action == "fixed" {
+                let gap = gap.filter(|v| v.abs() <= 1e8).ok_or("请输入有效间隔")?;
+                Some((gap, anchor.unwrap_or(order[0])))
             } else {
-                0.
+                None
             };
+            spacing = Some(distribute(
+                &order,
+                |i| bounds[i],
+                action == "centers",
+                fixed,
+                &mut moves,
+            ));
             for value in &mut moves {
-                *value = round(*value - shift);
-            }
-            if action != "fixed" {
-                moves[order[0]] = 0.;
-                moves[order[n - 1]] = 0.;
+                *value = round(*value);
             }
         }
         _ => return Err("请选择对齐或分布方式"),
