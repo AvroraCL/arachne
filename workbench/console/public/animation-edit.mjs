@@ -45,6 +45,9 @@ export function poseKeys(clip,frame,pose,ids,operation,axis=0){
 
 // Ramer-Douglas-Peucker in frame/value space. Protect handles, holds and sibling axes.
 export function simplifyChannel(track,index,tolerance){
+  // With path smoothing the sampler derives XYZ tangents from neighboring
+  // positions even when the original keys are marked as linear.
+  if(track.path&&index<3)return track.keys;
   const keys=track.keys.filter(k=>hasChannel(k,index));
   const keep=new Set([keys[0],keys.at(-1)]);
   for(let i=0;i<keys.length;i++){

@@ -46,6 +46,16 @@ test('cycle and noise sample identically in skipped frames and individual previe
   assert.deepEqual(framePlan(c,{start:2,end:7,step:9}),{start:2,end:7,step:6,fps:4,count:1});
   assert.throws(()=>framePlan(c,{end:26}));
 });
+test('linear simplification preserves the automatically smoothed path and still simplifies rotation',()=>{
+  const track={kind:'object',target:'*',path:true,keys:[1,6,11].map(n=>key(n,n-1,0,0,n-1,0,0,1,1,1))};
+  const frames=keys=>animationFrames({start:1,end:11,fps:24,tracks:[{...track,keys}]},1,11,1);
+  const original=frames(track.keys);
+  const positions=simplifyChannel(track,0,0);
+  assert.deepEqual(frames(positions),original);
+  const rotations=simplifyChannel(track,3,0);
+  assert.ok(!rotations[1].channels.includes(3));
+  assert.deepEqual(frames(rotations),original);
+});
 test('snap and simplify preserve unrelated components, holds and handles',()=>{
   const t={keys:[key(1,0,0),key(2,1,5),key(3,2,6),{...key(4,3,7),interpolation:'step'}]};
   assert.deepEqual(simplifyChannel(t,0,0)[1].channels,[1]);

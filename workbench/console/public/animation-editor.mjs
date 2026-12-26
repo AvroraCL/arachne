@@ -375,8 +375,11 @@ function openTools(ctx,s,index){
       else delete modifiers[i];
       s.patchTrack(track,{modifiers});
     }]);
-    const tol=field(body,'简化容差',num('简化容差',.001,0,10000,.001,()=>{}));
-    row(['简化线性关键帧',()=>s.patchTrack(track,{keys:simplifyChannel(track,i,+tol.value)})]);
+    if(track.path&&i<3)body.append(el('p','motion-tip','如需简化位置关键帧，请先关闭“沿位置关键帧平滑行进”。'));
+    else{
+      const tol=field(body,'简化容差',num('简化容差',.001,0,10000,.001,()=>{}));
+      row(['简化线性关键帧',()=>s.patchTrack(track,{keys:simplifyChannel(track,i,+tol.value)})]);
+    }
   }
   body.append(el('h4','','局部预览'));
   let lo=a,hi=b;
