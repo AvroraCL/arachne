@@ -1,7 +1,7 @@
 import {splitMarkers} from './mesh-topology-edit.mjs';
 import {normalOffsets,vertexBevel,gridFill} from './mesh-patch.mjs';
 import {quadPairs} from './mesh-quad-plan.mjs';
-import {blendData,tangentTransform} from './mesh-corner-data.mjs';
+import {blendData,tangentTransform,reversedShellFaces} from './mesh-corner-data.mjs';
 import {capacity,planMeshFaces,reserveEditUV,allocateEditUV} from './public/uv-selection-geometry.mjs';
 import {Matrix4,Vector2,Vector3} from 'three';
 import {bevelEdges} from './mesh-bevel.mjs';
@@ -203,7 +203,10 @@ function region(mesh,op,pending,origins){
     if((folded||depth)&&polygonNormal(cap).dot(polygonNormal(face))<=0)throw Error('内插宽度导致面翻转');
     if(!inset&&!isolated)cap.sourceTriangles=face.sourceTriangles;
     mesh.faces.set(id,isolated&&amount<0?cap.reverse():cap);
-    if(isolated)addFace(mesh,amount>0?[...face].reverse():face);
+    if(isolated){
+      addFace(mesh,amount>0?[...face].reverse():face);
+      op[reversedShellFaces]?.add(cap).add(mesh.faces.get(mesh.nextFace-1));
+    }
   }
   const walls=rim.map(([a,b])=>[outer(a),outer(b),top(b),top(a)]);
   if(op.outset||depth)for(const wall of walls){
@@ -215,6 +218,7 @@ function region(mesh,op,pending,origins){
     [edgeKey(c.id,faces[i][(j+1)%faces[i].length].id),mesh.slots.get(id)])));
   for(const wall of walls){
     if(slots)mesh.slots.set(mesh.nextFace,slots.get(edgeKey(wall[0].id,wall[1].id)));
+    if(isolated)op[reversedShellFaces]?.add(wall);
     mesh.faces.set(mesh.nextFace++,isolated&&amount<0?wall.reverse():wall);
   }
   const caps=isolated?rows.map(id=>mesh.faces.get(id)):[];

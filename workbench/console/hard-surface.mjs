@@ -816,6 +816,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       if(step===steps.length-1)selection={node:op.node,object:true};
       continue;
     }
+    if(step===(insert>=0?insert:requestedStep))trace?.region?.(op,part,primitiveCount);
     if(assemblyTypes.has(op.type)){
       const result=assembleMesh(op,{file,doc,changed,hidden,part,primitiveCount,indexSelection,transform,reserveAtlas});
       if(step<steps.length-1&&op.type==='duplicateObjects'){
@@ -1192,6 +1193,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       object.mesh=doc.meshes.push(structuredClone(doc.meshes[object.mesh]))-1;
     }
     privateNodes.add(node);
+    trace?.encoded?.(node,i,mesh);
     const source=doc.meshes[object.mesh].primitives[i]??={},result=encodeMesh(mesh,out);
     if(steps.some(s=>s.type==='replaceTriangles'&&s.node===node&&s.primitive===i)&&source.extras){
       delete source.extras.arachneSharpEdges;

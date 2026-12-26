@@ -177,6 +177,44 @@ test('mesh edits remap imported weights and shapes across split rows, material s
       await level(1);await verify(2,sculpt);
 
     }
+    // UV0 is full. New caps and walls on face edits are moved into a
+    // fresh material after the original two, including reversed bottoms.
+    const walls=[0,1,1,0,1,2,2,1,2,4,4,2,4,3,3,4],back=[2,1,0,4,2,3];
+    for(const [operation,order,isolated] of [
+      [{type:'extrude',triangles:[0,1],mm:5},back,[...expanded,...walls]],
+      [{type:'extrude',triangles:[0,1],mm:-5},expanded,[...back,...walls]],
+      [{type:'inset',triangles:[0],mm:5},expanded,[0,1,1,0,1,2,2,1,2,0,0,2]],
+      [{type:'extrudeEdges',offset:[0,-.1,0],...parts([0,1])},[...expanded,1,0,0,1]]
+    ]){
+      const {id}=await importModelProject(shell,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:operation.type});
+      const original=await bindings(read(id)),op={node:1,primitive:0,...operation};
+      const edited=await editProjectMesh(read(id),{revision:read(id).revision,operation:op});
+      const copy=ids=>({...original[2],rows:ids.map(i=>original[2].rows[i])});
+      const expected=original.map((p,j)=>j===2?copy(order):p);
+      if(isolated)expected.push(copy(isolated));
+      assert.deepEqual(await bindings(read(id)),expected,operation.type);
+      const undo=travel(id,edited.revision,'undo');
+      assert.deepEqual(await bindings(read(id)),original);
+      travel(id,undo.revision,'redo');
+      if(op.mm)await editProjectMesh(read(id),{revision:read(id).revision,index:0,operation:{...op,mm:op.mm*2}});
+      assert.deepEqual(await bindings(read(id)),expected);
+      if(op.type==='extrude'){
+        await editProjectMesh(read(id),{revision:read(id).revision,index:0,operation:{...op,mm:-op.mm}});
+        expected[2]=copy(op.mm>0?expanded:back);
+        expected[4]=copy([...(op.mm>0?back:expanded),...walls]);
+        assert.deepEqual(await bindings(read(id)),expected);
+      }
+    }
+    {
+      const {id}=await importModelProject(shell,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'Multi-extrude'});
+      const original=await bindings(read(id));
+      const targets=[0,1].map(node=>({node,primitive:0,triangles:[0,1]}));
+      const operation={type:'extrude',node:0,primitive:0,targets,mm:5};
+      await editProjectMesh(read(id),{revision:read(id).revision,operation});
+      const copy=(slot,order)=>({...original[slot],rows:order.map(i=>original[slot].rows[i])});
+      const expected=[0,2].flatMap(i=>[copy(i,back),copy(i+1,expanded),copy(i,[...expanded,...walls])]);
+      assert.deepEqual(await bindings(read(id)),expected);
+    }
     const {id}=await importModelProject(shell,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'Shell'});
     const before=read(id),original=await bindings(before);
     const op={type:'solidify',node:1,primitive:0,mm:2,rim:true};
