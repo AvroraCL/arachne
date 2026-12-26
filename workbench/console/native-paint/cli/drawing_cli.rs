@@ -67,15 +67,15 @@ pub enum Drawing {
         /// 多层 EXR 通道，以逗号分隔。all 保留成图并放入全部辅助层。替换限单通道
         #[arg(long, value_delimiter=',', value_parser=["all","beauty","normal","depth","shadow","object","material"])]
         passes: Vec<String>,
-        /// 仅给指定物体着色。使用名称或本帧序号，数字名称用 name: 前缀
-        #[arg(long, conflicts_with_all = ["material", "passes", "layer"])]
-        object: Option<String>,
-        /// 仅给指定材质着色。名称或序号见 image render-ids
+        /// 按名称或本帧 ID 选物体，数字名称用 name: 前缀。可重复，最多共 64 个目标
         #[arg(long, conflicts_with_all = ["passes", "layer"])]
-        material: Option<String>,
-        /// 选区颜色，格式 '#rrggbb'，后续可在图层样式中修改
+        object: Vec<String>,
+        /// 按名称或本帧 ID 选材质，可重复，可与 --object 一起使用。见 image render-ids
+        #[arg(long, conflicts_with_all = ["passes", "layer"])]
+        material: Vec<String>,
+        /// '#rrggbb'。单色用于全部目标，也可为每个目标重复指定，依次为物体、材质
         #[arg(long)]
-        color: Option<String>,
+        color: Vec<String>,
         /// 自动跟随后续完整单帧渲染
         #[arg(long)]
         link: bool,
@@ -166,6 +166,44 @@ fn post(service: &Workbench, id: &str, endpoint: &str, body: Value) -> Result<Va
         &format!("/api/projects/{id}/paint/{endpoint}"),
         serde_json::from_value(body)?,
     )
+}
+
+fn tint_request(
+    body: &mut Value,
+    objects: &[String],
+    materials: &[String],
+    colors: &[String],
+) -> Result<()> {
+    let count = objects.len() + materials.len();
+    if count > 64 {
+        return Err("每批最多选择 64 个物体和材质".into());
+    }
+    if count == 0 && !colors.is_empty() {
+        return Err("请使用 --object 或 --material 选择上色区域".into());
+    }
+    if colors.len() > 1 && colors.len() != count {
+        return Err("请指定一个共用颜色，或为每个物体和材质各指定一个颜色".into());
+    }
+    let mut picks = Vec::with_capacity(count);
+    for (kind, values) in [("object", objects), ("material", materials)] {
+        for value in values {
+            picks.push(match value.parse::<u32>() {
+                Ok(id) => json!({"kind":kind,"id":id}),
+                Err(_) => json!({"kind":kind,"name":value.strip_prefix("name:").unwrap_or(value)}),
+            });
+        }
+    }
+    match picks.as_slice() {
+        [] => (),
+        [one] => body["pick"] = one.clone(),
+        _ => body["picks"] = json!(picks),
+    }
+    match colors {
+        [] => (),
+        [one] => body["color"] = json!(one),
+        _ => body["colors"] = json!(colors),
+    }
+    Ok(())
 }
 
 fn layered_format(path: &std::path::Path) -> Option<&'static str> {
@@ -285,23 +323,7 @@ impl Drawing {
                 if let Some(layer) = layer {
                     body["layerId"] = json!(layer);
                 }
-                let pick = object
-                    .as_ref()
-                    .map(|value| ("object", value))
-                    .or_else(|| material.as_ref().map(|value| ("material", value)));
-                if let Some((kind, value)) = pick {
-                    body["pick"] = match value.parse::<u32>() {
-                        Ok(id) => json!({"kind":kind,"id":id}),
-                        Err(_) => {
-                            json!({"kind":kind,"name":value.strip_prefix("name:").unwrap_or(value)})
-                        }
-                    };
-                    if let Some(rgb) = color {
-                        body["color"] = json!(rgb);
-                    }
-                } else if color.is_some() {
-                    return Err("请使用 --object 或 --material 选择上色区域".into());
-                }
+                tint_request(&mut body, object, material, color)?;
                 if !passes.is_empty() {
                     body["passes"] = json!(passes);
                 }
@@ -478,4 +500,29 @@ pub(super) fn export(
     Ok(
         json!({"action":"image.export","project":id,"revision":input["revision"],"output":file.output,"bytes":bytes}),
     )
+}
+
+#[cfg(test)]
+mod tint_tests {
+    use super::*;
+
+    #[test]
+    fn single_request_is_backward_compatible_and_batch_keeps_colors_in_order() {
+        let ids = ["5".into()];
+        let colors = ["#ffffff".into(), "#ee1122".into()];
+        let mut one = json!({});
+        tint_request(&mut one, &ids, &[], &colors[..1]).unwrap();
+        assert_eq!(
+            one,
+            json!({"pick":{"kind":"object","id":5},"color":"#ffffff"})
+        );
+        let mut many = json!({});
+        tint_request(&mut many, &ids, &["name:8".into()], &colors).unwrap();
+        assert_eq!(
+            many,
+            json!({"picks":[{"kind":"object","id":5},{"kind":"material","name":"8"}],"colors":colors})
+        );
+        assert!(tint_request(&mut one, &ids, &[], &colors).is_err());
+        assert!(tint_request(&mut one, &vec![String::new(); 65], &[], &[]).is_err());
+    }
 }

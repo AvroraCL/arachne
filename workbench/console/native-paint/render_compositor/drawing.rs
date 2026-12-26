@@ -53,7 +53,6 @@ struct Mask<'a> {
     id: u32,
     name: &'a str,
     unique: bool,
-    hits: usize,
 }
 
 impl Pick {
@@ -99,31 +98,66 @@ impl Pick {
             id,
             name,
             unique,
-            hits: 0,
         })
     }
 }
 
-impl Mask<'_> {
-    fn row(&mut self, image: &Image, row: &[u8], line: &mut Vec<u8>) {
-        let ids = image.offset[match self.kind {
-            Kind::Object => 4,
-            Kind::Material => 5,
-        }];
+// Route one ID lookup per pixel per requested channel, regardless of the
+// number of masks. Two short sorted tables also handle sparse 24-bit IDs.
+#[derive(Default)]
+struct PickRows {
+    objects: Vec<(u32, usize)>,
+    materials: Vec<(u32, usize)>,
+    pixels: Vec<Vec<u8>>,
+    hits: Vec<usize>,
+}
+
+impl PickRows {
+    fn add(&mut self, mask: &Mask, width: usize) -> Result<()> {
+        let table = match mask.kind {
+            Kind::Object => &mut self.objects,
+            Kind::Material => &mut self.materials,
+        };
+        let Err(at) = table.binary_search_by_key(&mask.id, |pair| pair.0) else {
+            return Err("同一个目标重复选择，请检查名称与 ID".into());
+        };
+        table.insert(at, (mask.id, self.pixels.len()));
+        self.pixels.push(vec![0; width * 4]);
+        self.hits.push(0);
+        Ok(())
+    }
+
+    fn sample(&mut self, image: &Image, row: &[u8]) {
+        // Preserve white luminance even on transparent pixels. Copy a
+        // constant row template instead of allocating a frame per target.
+        for line in &mut self.pixels {
+            for pixel in line.chunks_exact_mut(4) {
+                pixel.copy_from_slice(&[255, 255, 0, 0]);
+            }
+        }
         let stride = if image.half { 2 } else { 4 };
-        line.clear();
-        for x in 0..image.w {
-            // Each pixel has one frontmost geometry hit. Restrict its coverage
-            // to the actual alpha of the same (possibly half-float) beauty.
-            let alpha = if value(row, ids + x * 4) == self.id as f32 {
-                let alpha = super::sample(row, image.offset[8] + x * stride, image.half);
-                (alpha.clamp(0., 1.) * 65535.).round() as u16
-            } else {
-                0
-            };
-            self.hits += usize::from(alpha > 0);
-            line.extend_from_slice(&u16::MAX.to_be_bytes());
-            line.extend_from_slice(&alpha.to_be_bytes());
+        for (table, offset) in [
+            (&self.objects, image.offset[4]),
+            (&self.materials, image.offset[5]),
+        ] {
+            if table.is_empty() {
+                continue;
+            }
+            for x in 0..image.w {
+                let id = value(row, offset + x * 4);
+                // Fractional or malformed IDs must never alias a real object.
+                let key = id as u32;
+                if key == 0 || key as f32 != id {
+                    continue;
+                }
+                if let Ok(i) = table.binary_search_by_key(&key, |pair| pair.0) {
+                    let alpha = super::sample(row, image.offset[8] + x * stride, image.half);
+                    let alpha = (alpha.clamp(0., 1.) * 65535.).round() as u16;
+                    self.hits[table[i].1] += usize::from(alpha > 0);
+                    let line = &mut self.pixels[table[i].1];
+                    line[4 * x + 2..4 * x + 4].copy_from_slice(&alpha.to_be_bytes());
+                }
+            }
         }
     }
 }
@@ -242,9 +276,11 @@ pub fn prepare(config: &Path) -> Result<Vec<Value>> {
         ));
     }
     let mut masks = Vec::new();
+    let mut masks_by_id = PickRows::default();
     for (i, pick) in req.picks.iter().enumerate() {
         let mask = pick.resolve(&image.labels)?;
-        let path = folder.join(format!("pick-{i}.png"));
+        masks_by_id.add(&mask, w)?;
+        let path = config.with_extension(format!("pick-{i}.png"));
         let mut encoder =
             png::Encoder::new(BufWriter::new(File::create_new(&path)?), w as u32, h as u32);
         encoder.set_color(png::ColorType::GrayscaleAlpha);
@@ -261,9 +297,11 @@ pub fn prepare(config: &Path) -> Result<Vec<Value>> {
             return Err(BAD.into());
         }
         hash.update(&row);
-        for (mask, _, stream) in &mut masks {
-            mask.row(&image, &row, &mut line);
-            stream.write_all(&line)?;
+        if !masks.is_empty() {
+            masks_by_id.sample(&image, &row);
+            for ((_, _, stream), pixels) in masks.iter_mut().zip(&masks_by_id.pixels) {
+                stream.write_all(pixels)?;
+            }
         }
         for (pass, _, channels, stream) in &mut streams {
             line.clear();
@@ -296,7 +334,7 @@ pub fn prepare(config: &Path) -> Result<Vec<Value>> {
         let mut asset =
             serde_json::to_value(stage_asset(&path, &folder.join("prepared"), &mut scratch)?)?;
         asset["pass"] = json!(format!("pick-{i}"));
-        asset["selection"] = json!({"name":mask.name,"kind":mask.kind,"id":mask.id,"unique":mask.unique,"pixels":mask.hits});
+        asset["selection"] = json!({"name":mask.name,"kind":mask.kind,"id":mask.id,"unique":mask.unique,"pixels":masks_by_id.hits[i]});
         results.push(asset);
     }
     Ok(results)
@@ -319,6 +357,9 @@ mod tests {
         };
         let frame = json!({"materials":{"1":"paint","2":"metal"}});
         assert_eq!(by_name.resolve(&frame).unwrap().id, 1);
+        let mut batch = PickRows::default();
+        batch.add(&by_name.resolve(&frame).unwrap(), 8).unwrap();
+        assert!(batch.add(&by_id.resolve(&frame).unwrap(), 8).is_err());
         let next = json!({"materials":{"2":"paint","1":"metal"}});
         assert_eq!(by_name.resolve(&next).unwrap().id, 2);
         assert_eq!(by_id.resolve(&next).unwrap().name, "metal");
