@@ -292,7 +292,13 @@ fn aep_action(op: &Plugin) -> Option<Aep> {
             if_preview,
             ..
         } => Some(Aep::Run {
-            command: aep_id(command),
+            // A native plugin may itself be named "aep". Strip the namespace
+            // only when both a plugin ID and a command follow it.
+            command: command
+                .strip_prefix("aep.")
+                .filter(|rest| rest.contains('.'))
+                .unwrap_or(command)
+                .to_owned(),
             from: from.clone(),
             output: output.clone(),
             preview: *preview,
