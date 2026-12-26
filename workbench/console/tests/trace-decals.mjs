@@ -123,7 +123,11 @@ async function verifyTraceGeometry(page){
       ['red mask',{alphaMap:red,alphaTest:.5}],
       ['independent transforms',{map:texture(.5),alphaMap:texture(),alphaTest:.5}],
       ['transparent',{map:texture(),transparent:true}],
-      ['opaque vertex',{vertexColors:true}]
+      ['opaque vertex',{vertexColors:true}],
+      ['hidden back',{side:T.FrontSide},true],
+      ['hidden front',{side:T.BackSide}],
+      ['visible back',{side:T.BackSide},true],
+      ['double-sided',{side:T.DoubleSide},true]
     ];
     const n=cases.length,w=n*16;
     renderer.setSize(w,h);
@@ -133,7 +137,7 @@ async function verifyTraceGeometry(page){
     const scene=new T.Scene(),camera=new T.OrthographicCamera(-n,n,1,-1,.1,20);
     camera.position.z=3;
     try{
-      cases.forEach(([,props],i)=>{
+      cases.forEach(([,props,reverse],i)=>{
         for(const front of [false,true]){
           const plane=new T.PlaneGeometry(2,2);
           for(const [key,u] of [['uv',.25],['uv1',.75]]){
@@ -144,6 +148,7 @@ async function verifyTraceGeometry(page){
           plane.setAttribute('color',new T.Float32BufferAttribute(Array.from({length:4},()=>[1,1,1,0]).flat(),4));
           const mesh=new T.Mesh(plane,new T.MeshStandardMaterial({color:0,roughness:1,
             emissive:front?0x00ff00:0xff0000,...(front?props:{})}));
+          if(front&&reverse)mesh.rotation.y=Math.PI;
           mesh.position.set(i*2+1-n,0,front ? .2 : 0);
           mesh.userData.passObject={index:front?0:1,name:front?'front':'back'};
           meshes.push(mesh);scene.add(mesh);
