@@ -85,7 +85,9 @@ export function booleanPlan(documentId,layers,ids,rule){
   const paths=planDrawingVector({action:'combine',paths:inputs.map(p=>p[0]),contours:inputs.map(p=>p.slice(1)),
     cutouts:pair.map(vectorCutouts),rule});
   const name=booleanActions.find(a=>a[0]===rule)[1];
-  const patches=paths.map(({path,holes})=>({name,...pathPatch(path,{fill:bottom.shape.fill??bottom.shape.stroke??'#000000',
+  const patches=paths.map(({path,holes})=>({name,
+    ...(bottom.blendSpace&&{blendSpace:bottom.blendSpace}),
+    ...pathPatch(path,{fill:bottom.shape.fill??bottom.shape.stroke??'#000000',
     fillEnd:bottom.shape.fillEnd,fillInterpolation:bottom.shape.fillInterpolation,
     fillAngle:bottom.shape.fillAngle,stroke:null,strokeWidth:1},null,undefined,holes)}));
   const added=addVectors(documentId,layers,top.id,patches);

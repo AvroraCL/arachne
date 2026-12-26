@@ -27,6 +27,7 @@ pub(super) const LAYER_FIELDS: &[&str] = &[
     "writeChannel",
     "opacity",
     "blend",
+    "blendSpace",
     "maskEnabled",
     "maskBase",
     "maskGradient",
@@ -243,6 +244,9 @@ fn validate_layer<'a>(
         || !["visible", "locked", "maskEnabled"]
             .iter()
             .all(|key| layer[key].is_boolean())
+        || layer.get("blendSpace").is_some_and(|space| {
+            !matches!(space.as_str(), Some("srgb" | "linear")) || kind == "adjustment"
+        })
         || drawing_blend_mode(blend).is_err()
         || blend == "passThrough" && !group
     {

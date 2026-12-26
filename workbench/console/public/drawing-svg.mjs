@@ -101,6 +101,15 @@ function userNormal(path,matrix,x1,y1,x2,y2){
   if(Math.abs(position(points[0]))<.0001&&Math.abs(position(points[1])-1)<.0001)return [dx,dy];
 }
 
+function usesLinearRGB(element){
+  for(let node=element;node;node=node.parentElement){
+    const mode=(node.style.getPropertyValue('color-interpolation')||node.getAttribute('color-interpolation'))?.trim().toLowerCase();
+    if(!mode||mode==='inherit'||mode==='unset')continue;
+    return mode==='linearrgb';
+  }
+  return false;
+}
+
 function gradient(root,value,matrix,path){
   const id=/^url\(\s*["']?#([^"'\s)]+)["']?\s*\)$/.exec(value)?.[1];
   if(!id)return {fill:color(value)};
@@ -128,15 +137,8 @@ function gradient(root,value,matrix,path){
   const angle=Math.atan2(sign*(matrix.a*y-matrix.c*x),sign*(matrix.d*x-matrix.b*y));
   // SVG gradients inherit color-interpolation from the paint server's
   // ancestors, not from the path referencing that paint server.
-  let linear=false;
-  for(let node=source;node;node=node.parentElement){
-    const mode=(node.style.getPropertyValue('color-interpolation')||node.getAttribute('color-interpolation'))?.trim().toLowerCase();
-    if(!mode||mode==='inherit'||mode==='unset')continue;
-    linear=mode==='linearrgb';
-    break;
-  }
   return {fill:ink(stops[0]),fillEnd:ink(stops[1]),fillAngle:angle*180/Math.PI,
-    ...(!linear&&{fillInterpolation:'sRGB'})};
+    ...(!usesLinearRGB(source)&&{fillInterpolation:'sRGB'})};
 }
 
 // SVG opacity acts on the composited element. Fill and stroke opacity inherit
@@ -256,6 +258,9 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
   const {zoom,scale,offset,cx,cy,sx,sy}=viewport;
   const space=imageCompositionSpace(image)??workingSpace??'srgb';
   const convert=hex=>hex&&!['srgb','linear'].includes(space)?labToWorkingHex(workingHexToLab(hex,'srgb'),space).hex:hex;
+  // Keep full layer opacity editable. Normal layers and isolated groups
+  // imported from SVG composite in encoded sRGB when the document is sRGB.
+  const composition=node=>usesLinearRGB(node)?{}:{blendSpace:'srgb'};
   const patches=[],groups=new Map();
   // Insert each translucent group once, immediately before its first visible
   // child. Applying its opacity to each path would darken overlapping shapes.
@@ -265,7 +270,7 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
       if(!groups.has(node)){
         const name=Array.from(node.getAttribute('inkscape:label')||node.id||'SVG 组').slice(0,50).join('');
         groups.set(node,patches.length);
-        patches.push({kind:'group',parentIndex,name,opacity,blend:'normal'});
+        patches.push({kind:'group',parentIndex,name,opacity,blend:'normal',...composition(node)});
       }
       parentIndex=groups.get(node);
     }
@@ -330,7 +335,7 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
         patch.scale=base;
         if(stretch.some(k=>Math.abs(k-1)>1e-10))patch.stretch=stretch;
       }
-      patches.push({parentIndex,name:Array.from(label).slice(0,50-suffix.length).join('')+suffix,opacity,...patch});
+      patches.push({parentIndex,name:Array.from(label).slice(0,50-suffix.length).join('')+suffix,opacity,...composition(node),...patch});
     }
   }
   const added=addVectors(documentId,image?.layers??[],selectedId,patches);

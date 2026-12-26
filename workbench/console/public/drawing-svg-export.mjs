@@ -14,7 +14,8 @@ function num(value){
   return String(Number(value.toFixed(10)));
 }
 const pair=values=>values.map(num).join(' ');
-const tag=(item,attr)=>' inkscape:label="'+escape(item.name)+'" opacity="'+num(item.opacity??1)+'" '+attr;
+const tag=(item,attr)=>' inkscape:label="'+escape(item.name)+'" opacity="'+num(item.opacity??1)+
+  '" color-interpolation="'+(item.blendSpace==='srgb'?'sRGB':'linearRGB')+'" '+attr;
 function pathData({closed,anchors},size){
   const at=(node,handle)=>pair(node.point.map((v,i)=>(v+(node[handle]?.[i]??0))*size[i]));
   let result='M'+at(anchors[0]);
