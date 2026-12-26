@@ -205,6 +205,47 @@ test('mesh edits remap imported weights and shapes across split rows, material s
         assert.deepEqual(await bindings(read(id)),expected);
       }
     }
+    for(const [type,uniqueMaterial] of [['array',false],['mirror',true]]){
+      const {id}=await importModelProject(shell,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'Insert'});
+      const original=await bindings(read(id));
+      const array={type,node:1,primitive:0,axis:'X',mm:5000,count:2,uniqueMaterial};
+      await editProjectMesh(read(id),{revision:read(id).revision,operation:array});
+      const changed=commit(id,read(id).revision,next=>{
+        const target=next.paint.animation.shapes.find(s=>s.object==='Right');
+        target.deltas[uniqueMaterial?13:7]=[0,0,100];
+        return next;
+      },'只修改第二份形态');
+      const operation={type:'extrude',node:1,primitive:0,triangles:[0,1],mm:5};
+      await editProjectMesh(read(id),{revision:changed.revision,beforeModifiers:true,operation});
+      const draw=(slot,rows,copy)=>{
+        const p=original[slot];
+        return {...p,rows:rows.map(i=>copy&&slot===2&&i===1?[p.rows[i][0],100]:p.rows[i])};
+      };
+      const base=[draw(2,back),draw(3,expanded),draw(2,[...expanded,...walls])];
+      const mirror=type==='mirror';
+      const copies=[draw(2,mirror?expanded:back,true),draw(3,mirror?back:expanded,true),
+        draw(2,[...(mirror?back:expanded),...walls],true)];
+      const expected=[...original.slice(0,2),...uniqueMaterial?[...base,...copies]:
+        base.map((p,i)=>({...p,rows:[...p.rows,...copies[i].rows]}))];
+      assert.deepEqual(await bindings(read(id)),expected);
+    }
+    {
+      const {id}=await importModelProject(shell,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'Nested copies'});
+      const apply=(operation,beforeModifiers)=>editProjectMesh(read(id),{revision:read(id).revision,
+        beforeModifiers,operation:{node:1,primitive:0,...operation}});
+      await apply({type:'array',axis:'X',mm:5000,count:2,uniqueMaterial:true});
+      await apply({type:'mirror',axis:'X',mm:10000});
+      commit(id,read(id).revision,next=>{
+        next.paint.animation.shapes.find(s=>s.object==='Right').deltas[31]=[0,0,111];
+        return next;
+      },'独立修改镜像中的第二份形态');
+      const edited=await apply({type:'inset',triangles:[0],mm:5},true);
+      const locations=async()=> (await bindings(read(id))).slice(2).map(p=>
+        p.rows.flatMap(([,z],i)=>z===111?[i]:[]));
+      assert.deepEqual(await locations(),[[],[],[],[7],[],[13,14,16,19]]);
+      travel(id,edited.revision,'undo');
+      assert.deepEqual(await locations(),[[],[],[7],[]]);
+    }
     {
       const {id}=await importModelProject(shell,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'Multi-extrude'});
       const original=await bindings(read(id));

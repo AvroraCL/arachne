@@ -1,7 +1,7 @@
 import {splitMarkers} from './mesh-topology-edit.mjs';
 import {normalOffsets,vertexBevel,gridFill} from './mesh-patch.mjs';
 import {quadPairs} from './mesh-quad-plan.mjs';
-import {blendData,tangentTransform,reversedShellFaces} from './mesh-corner-data.mjs';
+import {blendData,tangentTransform,reversedShellFaces,copiedRigRow} from './mesh-corner-data.mjs';
 import {capacity,planMeshFaces,reserveEditUV,allocateEditUV} from './public/uv-selection-geometry.mjs';
 import {Matrix4,Vector2,Vector3} from 'three';
 import {bevelEdges} from './mesh-bevel.mjs';
@@ -796,6 +796,7 @@ export function editMesh(mesh,op,copyPart){
         if(mirror&&n)n[axis]*=-1;
         const next={...c,p,n,id:ids.get(c.id)};
         if(mirror&&c.extra?.TANGENT)next.extra=reflect(c.extra);
+        if(op[copiedRigRow])next.rigRow=op[copiedRigRow](c.rigRow,i);
         // Record the source point and the path of copies only for a dependency replay.
         if(op.traceStep!=null&&!op.plane)next.lineage=(c.lineage??c.p.toArray().join(','))+'@'+op.traceStep+':'+i;
         return next;

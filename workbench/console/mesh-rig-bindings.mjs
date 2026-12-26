@@ -1,4 +1,4 @@
-import {reversedShellFaces} from './mesh-corner-data.mjs';
+import {reversedShellFaces,copiedRigRow} from './mesh-corner-data.mjs';
 import {refineRigRows} from './mesh-rig-subdivision.mjs';
 import {Matrix4} from 'three';
 import {isDeepStrictEqual} from 'node:util';
@@ -83,6 +83,64 @@ function markCorners(mesh,stream){
   if(k!==stream.length)mismatch();
 }
 
+// An edit inserted before copies sees only the cage, while the saved rig
+// already covers every copy. Peel the saved slots backwards, then follow
+// those exact row ranges forwards as each copy is regenerated.
+function uncopiedStreams(original,tail,node){
+  let streams=Array.from({length:original.slots},(_,i)=>original.stream(i,0));
+  for(const step of tail.toReversed()){
+    if(step.node!==node||step.disabled||step.display?.render===false)continue;
+    const mirror=step.type==='mirror',copies=mirror?2:step.count;
+    if(!mirror&&step.type!=='array'||step.clip||!Number.isInteger(copies)||copies<2)mismatch();
+    const split=step.uniqueMaterial,n=split?streams.length/copies:streams.length;
+    if(!Number.isInteger(n))mismatch();
+    const ranges=streams.slice(0,n).map((stream,i)=>{
+      const count=stream.count/(split?1:copies),length=stream.length/(split?1:copies);
+      if(!Number.isInteger(count)||length%3||!stream.groups)mismatch();
+      const offsets=[stream.start];
+      for(let j=1;j<copies;j++){
+        if(split){
+          const slot=streams[n+i*(copies-1)+j-1];
+          if(slot.count!==count||slot.length!==length)mismatch();
+          offsets.push(slot.start);
+        }else offsets.push(stream.start+j*count);
+      }
+      const reverse=mirror?new Uint32Array(count):null;
+      if(mirror){
+        let start=0;
+        for(let t=0;t<length/3;){
+          let end=t+1;
+          while(end<length/3&&stream.groups[end]===stream.groups[t])end++;
+          const width=end-t+2;
+          for(let k=0;k<width;k++)reverse[start+k]=start+width-1-k;
+          start+=width;t=end;
+        }
+        if(start!==count)mismatch();
+      }
+      return {stream:{...stream,count,length},offsets,reverse};
+    });
+    streams=ranges.map(r=>r.stream);
+    // Generated walls can switch slots even though their source stayed in
+    // place. Keep the original slot address, independent of the new atlas.
+    let last=ranges[0];
+    step[copiedRigRow]=(row,copy)=>{
+      if(!row)mismatch();
+      if(row<=last.stream.start||row>last.stream.start+last.stream.count){
+        let lo=0,hi=ranges.length;
+        while(lo+1<hi){
+          const mid=(lo+hi)>>1;
+          if(row>ranges[mid].stream.start)lo=mid;else hi=mid;
+        }
+        last=ranges[lo];
+        if(row<=last.stream.start||row>last.stream.start+last.stream.count)mismatch();
+      }
+      const index=row-last.stream.start-1;
+      return last.offsets[copy]+(last.reverse?.[index]??index)+1;
+    };
+  }
+  return streams;
+}
+
 export const regionRigSteps=new Set(['extrude','inset','extrudeEdges']);
 export function traceRigOperation(bytes,request,owners){
   const {operation:op,index,stack}=request;
@@ -98,7 +156,7 @@ export function traceRigOperation(bytes,request,owners){
   }
   if(!regions.size)return;
   const reverse=old?.type==='extrude'&&Math.sign(old.mm)!==Math.sign(op.mm)?new WeakSet():null;
-  return {regions,input,old,region(step,part,primitiveCount){
+  return {regions,input,old,region(step,part,primitiveCount,tail){
     if(old){
       const individual=s=>s.method==='individual'||!!s.individual;
       if(individual(old)!==individual(step)){
@@ -118,18 +176,22 @@ export function traceRigOperation(bytes,request,owners){
       }
       return;
     }
-    for(const [node,{original,slots}] of regions){
-      const picked=step.targets?Array.from({length:primitiveCount(node)},(_,i)=>i):
+    for(const [node,region] of regions){
+      const {original,slots}=region;
+      const streams=tail&&uncopiedStreams(original,tail,node);
+      if(streams&&streams.length!==primitiveCount(node))mismatch();
+      region.copies=!!streams;
+      const picked=step.targets||streams?Array.from({length:primitiveCount(node)},(_,i)=>i):
         step.parts?.map(p=>p.primitive)??[step.primitive];
       for(const i of picked){
-        markCorners(part(node,i),original.stream(i,0));
+        markCorners(part(node,i),streams?.[i]??original.stream(i,0));
         slots.set(i,null);
       }
     }
   },encoded(node,i,mesh){
     const region=regions.get(node);
     // Atlas isolation can move generated walls to an entirely new slot.
-    if(!region||old&&!reverse||!old&&i<region.original.slots&&!region.slots.has(i))return;
+    if(!region||old&&!reverse||!old&&!region.copies&&i<region.original.slots&&!region.slots.has(i))return;
     let n=0,changed=false;
     for(const face of mesh.faces.values()){
       n+=face.length;

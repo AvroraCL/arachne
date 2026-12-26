@@ -816,7 +816,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       if(step===steps.length-1)selection={node:op.node,object:true};
       continue;
     }
-    if(step===(insert>=0?insert:requestedStep))trace?.region?.(op,part,primitiveCount);
+    if(step===(insert>=0?insert:requestedStep))trace?.region?.(op,part,primitiveCount,insert<0?null:steps.slice(insert+1));
     if(assemblyTypes.has(op.type)){
       const result=assembleMesh(op,{file,doc,changed,hidden,part,primitiveCount,indexSelection,transform,reserveAtlas});
       if(step<steps.length-1&&op.type==='duplicateObjects'){
