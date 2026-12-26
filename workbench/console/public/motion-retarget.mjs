@@ -2,6 +2,7 @@
 // around target heads are expressed in the Z-up, unposed model frame.
 import {Quaternion,Vector3,Euler,Matrix4} from 'three';
 import {nearbyRotation} from './animation-edit.mjs';
+import {boneBasis} from './animation-bone-basis.mjs';
 import {capacity} from './uv-selection-geometry.mjs';
 
 const vec=v=>new Vector3(...v);
@@ -71,6 +72,8 @@ export function retargetClip(clip,frame,sources,duration,scale,mapping,reference
       const axis=child.clone().normalize().applyQuaternion(rest).applyQuaternion(basis);
       basis.premultiply(new Quaternion().setFromUnitVectors(axis,dir.normalize()));
     }
+    // The solver applies the target's local axes again when reading FK keys.
+    if(target.local)basis.premultiply(new Quaternion().setFromRotationMatrix(boneBasis(target)).invert());
     const inv=basis.clone().invert(),restInv=rest.invert(),keys=[];
     for(let i=0;i<count;i++){
       const t=i===count-1?duration:i/clip.fps;

@@ -66,3 +66,28 @@ test('retargeted bone angles cross 90 degrees on one axis without twisting at su
   assert.ok(Math.abs(mid.values[4]-90)<1e-5);
   assert.ok(Math.abs(mid.values[3])+Math.abs(mid.values[5])<1e-5);
 });
+
+test('retargeted local FK keys reproduce the same posed matrices, including bone roll',()=>{
+  const scene=new T.Group(),arm=new T.Bone(),tip=new T.Bone();
+  scene.add(arm);arm.add(tip);arm.name='arm';tip.position.x=1;
+  const q=new T.Quaternion().setFromEuler(new T.Euler(.42,-.37,.1));
+  const anim=new T.AnimationClip('move',1,[
+    new T.VectorKeyframeTrack('arm.position',[0,1],[0,0,0,1,0,0]),
+    new T.QuaternionKeyframeTrack('arm.quaternion',[0,1],[0,0,0,1,...q])
+  ]);
+  const sources=motionSources(anim,scene);
+  function pose(tail,local,roll){
+    const clip={start:1,end:25,fps:24,tracks:[],bones:[
+      {id:'dst',name:'Arm',object:'hand',head:[0,0,0],tail,weight:1,local,roll}
+    ]};
+    const {patch}=retargetClip(clip,1,sources,1,1,new Map([['dst','arm']]));
+    return [1,8,25].flatMap(n=>sampleAnimation({...clip,...patch},n)[0].matrix.flat());
+  }
+  for(const tail of [[1,0,0],[0,0,1],[.4,.5,-.3]]){
+    const reference=pose(tail,false,0);
+    for(const roll of [0,45,-90]){
+      const actual=pose(tail,true,roll);
+      actual.forEach((v,i)=>assert.ok(Math.abs(v-reference[i])<1e-6,JSON.stringify([tail,roll,i,v,reference[i]])));
+    }
+  }
+});
