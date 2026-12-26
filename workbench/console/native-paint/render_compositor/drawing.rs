@@ -200,10 +200,14 @@ pub fn prepare(config: &Path) -> Result<Vec<Value>> {
     let mut row = vec![0; stride];
     let mut range = [f32::MAX, 0f32];
     if req.passes.contains(&Pass::Depth) {
-        for _ in 0..h {
-            file.read_exact(&mut row)?;
+        // Range normalization only needs the Z plane. Skip the remaining
+        // 8 or 10 interleaved words per pixel on the preliminary pass.
+        for y in 0..h {
+            let offset = header_len + y * stride + image.offset[3];
+            file.seek(SeekFrom::Start(offset as u64))?;
+            file.read_exact(&mut row[..4 * w])?;
             for i in 0..w {
-                let z = value(&row, image.offset[3] + 4 * i);
+                let z = value(&row, 4 * i);
                 if z > 0. {
                     range = [range[0].min(z), range[1].max(z)];
                 }
