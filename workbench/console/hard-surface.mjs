@@ -219,6 +219,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     if(index==null){op.openStrip=true;op.loopStrip=true;op.pathStrip=true;op.junctions=true;}
   }
   if(type==='solidify'){
+    if(index==null)op.worldThickness=true;
     if(!(Number.isFinite(mm)&&mm>0))throw Error('请输入正厚度');
     op.direction=operation.direction??'in';
     if(!['in','out','both'].includes(op.direction))throw Error('厚度方向无效');
@@ -1027,7 +1028,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       if(step===requestedStep)bevelMm=value;
     }else if(op.type==='solidify'){
       const inputs=Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
-      solidify(inputs,op);
+      solidify(inputs,op,world);
       for(const input of inputs)indexSelection(input);
     }else if(op.type==='subdivide'||op.type==='weightedNormals'||op.type==='setNormals'){
       const inputs=op.type==='setNormals'?[target]:Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
@@ -1203,7 +1204,10 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
   return {bytes:bytesOut,faceCount,mergedCount,steps,selection,visibleParts,transfer,copies,materialCopies,isolatedUV,temporaryUV,bindingFrames,materialFragments};
 }
 
-function solidify(inputs,op){
+function solidify(inputs,op,world){
+  // Older stacks offset in local space. Use only the linear basis so a distant
+  // parent cannot round off small details, and weld using the original rows.
+  const metric=op.worldThickness?new Matrix3().setFromMatrix4(world):null;
   const entries=[],points=[],lookup=new Map();
   const faces=[];
   for(const mesh of inputs){
@@ -1211,17 +1215,23 @@ function solidify(inputs,op){
       entries.push({mesh,id,face});
       faces.push(face.map(c=>{
         const key=c.p.toArray().join(',');
-        if(!lookup.has(key))lookup.set(key,points.push(c.p.toArray())-1);
+        if(!lookup.has(key))lookup.set(key,points.push((metric?c.p.clone().applyMatrix3(metric):c.p).toArray())-1);
         return lookup.get(key);
       }));
     }
   }
   if(entries.length*2>capacity.faces)throw Error('实体化超出网格编辑预算');
-  const job=spawnSync(paintToolsExecutable(),['mesh-solidify'],{input:JSON.stringify({points,faces,distance:op.mm/1000}),
+  const job=spawnSync(paintToolsExecutable(),['mesh-solidify'],{input:JSON.stringify({points,faces,distance:op.mm/1000,legacy:!metric}),
     encoding:'utf8',maxBuffer:128*1024*1024,windowsHide:true});
   if(job.error)throw job.error;
   if(job.status!==0)throw Error(job.stderr.trim()||'实体化失败');
   const [offsets,rims]=JSON.parse(job.stdout);
+  if(metric){
+    // A reflection flips the winding-derived normals, not the intended side.
+    const sign=metric.determinant()<0?-1:1,offset=new Vector3();
+    metric.invert().multiplyScalar(sign);
+    for(const row of offsets)offset.fromArray(row).applyMatrix3(metric).toArray(row);
+  }
   if(2*entries.length+(op.rim?rims.length:0)>capacity.faces)throw Error('封边超出网格编辑预算');
   const sides=new Map(),factor={in:0,both:.5,out:1}[op.direction];
   entries.forEach(({mesh,id,face},f)=>{
