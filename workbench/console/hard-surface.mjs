@@ -5,7 +5,7 @@ import {subdivisionInput,moveCage} from './mesh-subdivision-cage.mjs';
 import {modifierFlags,displayNodes} from './public/modifier-display.mjs';
 import {updateLevels,applyLevels} from './mesh-multires.mjs';
 import {quadPatch} from './mesh-quad-patch.mjs';
-import {repeatPreview,previewIndexedCopies} from './mesh-preview.mjs';
+import {repeatPreview,previewIndexedCopies,previewGeometry} from './mesh-preview.mjs';
 import {rebindStep} from './mesh-rebind.mjs';
 import {capacity} from './public/uv-selection-geometry.mjs';
 import {patchVertices,replaceTriangles} from './mesh-buffer-edit.mjs';
@@ -377,6 +377,24 @@ function applyWeld({mesh,ids,points,fixed},plan){
 // graph, creates materials or hides operands. Keys use immutable GLB identity.
 const checkpointTypes=new Set(['inset','extrude','bevel','vertexBevel','gridFill','loop','solidify',
   'array','mirror','curveDeform','shrinkwrap','weightedNormals','setNormals','subdivide','autoBevel','decimate','vertexPatch']);
+// These modifiers neither read other objects nor allocate shared atlas space.
+// Cache only final preview buffers. Never feed a packed result into an edit.
+const localPreviewTypes=new Set(['array','mirror','weightedNormals','subdivide','curveDeform','decimate']);
+function cacheIndependentParts(session,bytes,request,node,visibleParts,selection){
+  const binary=request.previewEncoding==='binary32',parts=new Map();
+  let left=Math.min(32*1024**2,capacity.memoryMiB*1024**2/128);
+  for(const p of visibleParts){
+    if(p.node===node)continue;
+    const packed=previewGeometry(p.mesh,true,binary);
+    for(const v of Object.values(packed))left-=typeof v==='string'?2*v.length:v.byteLength??0;
+    if(left<0)return;
+    if(!parts.has(p.node))parts.set(p.node,[]);
+    const {mesh,...info}=p;
+    parts.get(p.node).push({info:{...info,packed},faces:mesh.faces.size});
+    p.packed=structuredClone(packed);
+  }
+  session.independent={bytes,index:request.index,encoding:request.previewEncoding,parts,selection:structuredClone(selection)};
+}
 function copyCheckpoint(parts){
   const next=new Map();
   for(const [key,p] of parts)next.set(key,{...p,mesh:copyCage(p.mesh)});
@@ -658,14 +676,32 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   let selectedFaces,selectedVertices,selection,mergedCount,bevelMm,copies,materialCopies;
   const editableTemplates=new Map();
   const requestedStep=request.index??steps.length-1;
-  const reusable=!display&&session&&request.preview&&!steps[requestedStep]?.link&&!simple&&!capture&&!frames.length&&!bakedBytes&&!uvEdit&&
-    !rebind.size&&!request.move&&!request.useCurrentMesh&&insert<0&&requestedStep>0&&
+  const activeNode=steps[requestedStep]?.node;
+  const cacheable=!display&&session&&request.preview&&!steps[requestedStep]?.link&&!simple&&!capture&&!frames.length&&!bakedBytes&&!uvEdit&&
+    !rebind.size&&!request.move&&!request.useCurrentMesh&&insert<0;
+  const independent=cacheable&&request.index!=null&&(binary||request.previewEncoding==='indexed32')&&
+    steps.some((s,i)=>i>requestedStep&&s.node!==activeNode)&&
+    steps.every(s=>localPreviewTypes.has(s.type)&&!s.uniqueMaterial&&!s.link&&!s.cageMoves&&!s.targets&&s.cutter==null);
+  const saved=independent&&session.independent;
+  const hit=saved&&saved.bytes===bytes&&saved.index===requestedStep&&saved.encoding===request.previewEncoding;
+  if(session&&!hit)session.independent=null;
+  const reusable=cacheable&&!independent&&requestedStep>0&&
     steps.slice(0,requestedStep).every(s=>checkpointTypes.has(s.type)&&!s.uniqueMaterial);
   const cached=reusable&&session.prefix?.bytes===bytes&&session.prefix.at===requestedStep;
   if(cached){
     for(const [k,value] of copyCheckpoint(session.prefix.parts))changed.set(k,value);
   }else if(session)session.prefix=null;
   for(const [step,op] of steps.entries()){
+    if(hit&&op.node!==activeNode){
+      // Preserve insertion order and part counts used by GPU fast paths.
+      for(const cachedPart of saved.parts.get(op.node)){
+        const i=cachedPart.info.primitive,k=op.node+':'+i;
+        if(!changed.has(k))changed.set(k,{node:op.node,i,cachedPart});
+      }
+      op.nodeName=doc.nodes[op.node].name;
+      if(step===steps.length-1)selection=structuredClone(saved.selection);
+      continue;
+    }
     if(cached&&step<requestedStep)continue;
     if(reusable&&!cached&&step===requestedStep){
       let faces=0,rows=0;
@@ -984,12 +1020,13 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
     }
   }
   applyFrames(steps.length);
-  const faceCount=[...changed.values()].filter(p=>p.node===selection?.node).reduce((n,p)=>n+p.mesh.faces.size,0);
+  const faceCount=[...changed.values()].filter(p=>p.node===selection?.node).reduce((n,p)=>n+(p.cachedPart?.faces??p.mesh.faces.size),0);
   const completeNodes=new Map();
   for(const {node} of changed.values())completeNodes.set(node,(completeNodes.get(node)??0)+1);
-  const visibleParts=[...changed.values()].filter(p=>!hidden.has(p.node)).map(p=>({node:p.node,primitive:p.i,mesh:p.mesh,
+  const visibleParts=[...changed.values()].filter(p=>!hidden.has(p.node)).map(p=>p.cachedPart?structuredClone(p.cachedPart.info):({node:p.node,primitive:p.i,mesh:p.mesh,
     replaceNode:completeNodes.get(p.node)===primitiveCount(p.node),materialName:doc.materials?.[p.mesh.material]?.name}));
   if(display)return {faceCount,visibleParts:visibleParts.filter(p=>overrides.has(p.node)).map(p=>({...p,mesh:{...p.mesh,affected:null}}))};
+  if(independent&&!hit)cacheIndependentParts(session,bytes,request,activeNode,visibleParts,selection);
   if(request.preview)return {faceCount,mergedCount,bevelMm,steps,selection,visibleParts};
   // Reject ambiguous alternate topologies before writing a project. A later
   // edit by row number must never silently address another vertex.

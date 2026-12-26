@@ -9,6 +9,7 @@ import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
 import {unpack,writer,loadPart,boundary,polygonNormal,worldMatrix} from '../mesh-glb.mjs';
 import {inspectObject} from '../mesh-inspection.mjs';
 import {readUVLayout} from '../mesh-uv.mjs';
+import {previewGeometry} from '../mesh-preview.mjs';
 import {createModelEditSelection} from '../public/uv-selection-geometry.mjs';
 
 const archive=readFileSync(new URL('../../../examples/m01/M-01.arcd',import.meta.url));
@@ -18,6 +19,30 @@ const file=unpack(source);
 const nodeFor=name=>file.doc.nodes.findIndex(n=>n.name===name);
 const parts=selected=>({parts:[{primitive:0,selected}]});
 const apply=(node,type,params,bytes=source)=>evaluateMesh(bytes,{operation:{node,primitive:0,type,...params}});
+
+test('M-01 修改上盖参数时复用脚垫预览，缓存与完整重算逐字节一致',async()=>{
+  const node=nodeFor('Dorsal'),other=nodeFor('LF_Sole'),session={};
+  const a=await apply(node,'array',{axis:'X',mm:400,count:2});
+  const b=await apply(other,'array',{axis:'X',mm:510,count:3},a.bytes);
+  const {bytes}=await apply(other,'weightedNormals',{},b.bytes);
+  const preview=async(source,mm,cache)=>{
+    const result=await evaluateMesh(source,{preview:true,previewEncoding:'binary32',index:0,
+      operation:{node,primitive:0,type:'array',mm,count:2,axis:'X'}},null,cache);
+    return {faces:result.faceCount,selection:result.selection,parts:result.visibleParts.map(({mesh,packed,...part})=>
+      ({...part,...(packed??previewGeometry(mesh,true,true))}))};
+  };
+  const initial=await preview(bytes,450,session);
+  const saved=session.independent;
+  assert.ok(saved.parts.has(other));
+  initial.parts.find(p=>p.node===other).positions.fill(0);
+  assert.deepEqual(await preview(bytes,520,session),await preview(bytes,520));
+  assert.equal(session.independent,saved);
+  const replacement=Buffer.from(bytes);
+  assert.deepEqual(await preview(replacement,620,session),await preview(replacement,620));
+  assert.notEqual(session.independent,saved);
+  await preview(a.bytes,650,session);
+  assert.equal(session.independent,null);
+});
 
 test('M-01 阵列增减、应用和法线排序保留 UV，删除已编辑副本会被拦截',async()=>{
   const node=nodeFor('Dorsal'),material=file.doc.materials[file.doc.meshes[file.doc.nodes[node].mesh].primitives[0].material].name;

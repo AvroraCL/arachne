@@ -10,8 +10,8 @@ const fileCache=new Map();
 // Only immutable input buffers owned by this worker can reuse a checkpoint.
 let lastInput,session;
 async function readCachedFile(file){
-  const stat=await fs.stat(file);
-  const key=`${stat.size}:${stat.mtimeMs}`;
+  const stat=await fs.stat(file,{bigint:true});
+  const key=`${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
   const hit=fileCache.get(file);
   if(hit?.key===key)return hit.bytes;
   const bytes=await fs.readFile(file);
