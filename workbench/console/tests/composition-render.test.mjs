@@ -33,7 +33,8 @@ function sceneHost(t,clip){
   globalThis.document={
     body:{append(){}},
     createElement:()=>({view,style:{},dataset:{state:'ready'},remove(){},
-      getContext(){return {drawImage:img=>{this.source=img.source;}};}})
+      getContext(){return {canvas:this,save(){},restore(){},rotate(){},scale(){},translate(){},fillRect(){},
+        drawImage:img=>{this.source=img.source;}};}})
   };
   t.after(()=>{if(original===undefined)delete globalThis.document;else globalThis.document=original;});
   return {doc:{paint:{animation:clip}},view,frames};

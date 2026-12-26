@@ -59,7 +59,7 @@ try{
     const {splitItem}=await import('/composition-edit.mjs');
     const {zipSync,unzipSync}=await import('three/addons/libs/fflate.module.js');
     const {project,assets}=blankComposition(),clip=doc.paint.animation;
-    Object.assign(project,{width:320,height:256,fps:60});
+    Object.assign(project,{width:320,height:256,fps:60,background:'#ff0055'});
     const shot=sceneShot(clip,project.fps);
     project.shots=[{...shot,duration:10,sourceRange:[1,5]},
       {...shot,sourceRange:[31,35],duration:10,transition:'dissolve',transitionFrames:4,x:.25},
@@ -69,14 +69,21 @@ try{
     const ctx=canvas.getContext('2d',{alpha:false,willReadFrequently:true});
     async function sequence(data){
       const engine=await createComposition(data.project,data.assets,()=>doc);
-      const frames=[];
+      const frames=[],border=[];
       try{
         for(let i=0;i<30;i++){
           await engine.draw(i,canvas);
           const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
           frames.push(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',pixels))).join(','));
+          border.push(pixels[(3*canvas.width+3)*4]);
         }
       }finally{engine.dispose();}
+      // A translated shot exposes the background on its left. It must
+      // dissolve to that background at the same rate as the covered pixels.
+      for(let i=1;i<=4;i++){
+        const t=i/5,expected=border[9]+(255-border[9])*t*t*(3-2*t);
+        if(Math.abs(border[9+i]-expected)>2)throw Error('叠化边缘跳变 '+border.slice(9,15));
+      }
       return frames;
     }
     const before=await sequence({project,assets});

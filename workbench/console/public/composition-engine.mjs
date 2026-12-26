@@ -231,7 +231,18 @@ export async function createComposition(project,assets,documentState){
     if(prevImage){
       drawLayer(ctx,{...prevCut.shot,start:prevCut.start,end:prevCut.end,blend:'normal',mask:'none'},prevCut.end,prevImage,1);
     }
-    if(image)drawLayer(ctx,{...cut.shot,start:cut.start,end:cut.end,blend:'normal',mask:'none'},frame,image,blendAlpha*fadeAlpha);
+    if(image){
+      const layer={...cut.shot,start:cut.start,end:cut.end,blend:'normal',mask:'none'};
+      const pose=prevImage&&sampleKeys(layer,frame-cut.start);
+      if(pose&&(pose.x||pose.y||pose.rotation||pose.scale<1||pose.opacity<1)){
+        // Dissolve the full incoming frame, including its exposed background.
+        // The outgoing copy has already been drawn, so reuse its buffer.
+        const next=blendCanvas.getContext('2d');
+        next.fillStyle=project.background;next.fillRect(0,0,w,h);
+        drawLayer(next,layer,frame,image,fadeAlpha);
+        ctx.save();ctx.globalAlpha=blendAlpha;ctx.drawImage(blendCanvas,0,0);ctx.restore();
+      }else drawLayer(ctx,layer,frame,image,blendAlpha*fadeAlpha);
+    }
     for(const item of project.layers)drawLayer(ctx,item,frame,bitmaps.get(item.asset),1,project);
     return false;
   }
