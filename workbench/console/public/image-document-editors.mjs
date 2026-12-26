@@ -32,7 +32,7 @@ import {clipboardImageLimit,copyImagePixels,copiedImage,onImageClipboardChange,i
 import {compositionKey} from './text-input.mjs';
 import {booleanActions,booleanPlan} from './drawing-vector.mjs';
 import {downloadDrawingSVG} from './drawing-svg-export.mjs';
-import {layeredFileTypes,layeredFormat,layeredChoices,layeredOutput,chooseLayeredCopy,showLayeredWarnings} from './drawing-layered.mjs';
+import {layeredFileTypes,layeredFormat,layeredChoices,layeredOutput,chooseLayeredCopy,chooseEmbeddedComposite,showLayeredWarnings} from './drawing-layered.mjs';
 import {drawingImageTypes,isDrawingSVG,chooseOpenImageSpace,brushImageTypes,acceptsDrawingImage,prepareDrawingImage} from './drawing-image-import.mjs';
 import {headerControls,chromeButton,chromeMenu,createContextActions} from './area-chrome.mjs';
 import {surfaceControls,selectionControls} from './area-paint-controls.mjs';
@@ -1915,12 +1915,18 @@ export function createDocumentEditor(ctx,bridge){
       if(!file.size)throw Error('分层文件为空，请检查文件');
       importing=true;syncClipboard();
       try{
-        const result=await bridge.openLayeredAsset(file,origin,format);
+        let result=await bridge.openLayeredAsset(file,origin,format);
+        if(result.compositeOption){
+          if(disposed||project.document?.id!==origin.id)return;
+          const action=await chooseEmbeddedComposite(file,result.compositeOption,signal);
+          if(action!=='composite'||disposed||signal.aborted)return;
+          result=await bridge.openLayeredAsset(file,origin,format,true);
+        }
         if(disposed||project.document?.id!==origin.id||!project.document.paint.imageDocuments?.[result.documentId])return;
         const active=project.imageContext?.documentId;
         if(active!==origin.documentId&&active!==result.documentId&&active)return;
         selectImage(project,{documentId:result.documentId,layerId:result.layerId,target:'pixels'},{reveal:true});
-        reportClipboard(imageSelectionOrigin(project),'已打开分层画板 '+file.name);
+        reportClipboard(imageSelectionOrigin(project),(result.composite?'已打开合成副本 ':'已打开分层画板 ')+file.name);
         showLayeredWarnings(result.warnings,signal);
       }finally{importing=false;if(!disposed)sync();}
       return;

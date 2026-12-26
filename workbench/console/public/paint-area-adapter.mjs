@@ -307,12 +307,12 @@ export function setupPaintAreas(hooks){
       });
       if(result&&project.document?.id===id)openImage(result.documentId,result.layerId);
     },
-    async openLayeredAsset(file,{id,revision},format){
+    async openLayeredAsset(file,{id,revision},format,composite=false){
       let receipt;
       await write(async()=>{
         if(project.document?.id!==id||project.document.revision!==revision)throw Error('工程已变化，请重新打开分层文件');
-        receipt=await hooks.api('/api/projects/'+id+'/paint/image-layered',{revision,name:file.name,format,data:file});
-        return receipt.document;
+        receipt=await hooks.api('/api/projects/'+id+'/paint/image-layered',{revision,name:file.name,format,composite,data:file});
+        return receipt.compositeOption ? project.document : receipt.document;
       });
       return receipt;
     },

@@ -469,6 +469,10 @@ const server=http.createServer(async(req,res)=>{
           await stageRawUpload(chunks,path.join(stage,'incoming'),limit,message);
           return importLayeredImage(id,options,stage,{signal:controller.signal});
         },projectDir(id));
+        if(result.compositeOption){
+          send(res,422,{error:result.compositeOption,code:'unsupported_layers',hint:'image import-layered --composite',...result});
+          return;
+        }
         const {document,...receipt}=result;
         notifyCli(req,id,'asset',{revision:options.revision,documentId:result.documentId},result,document.source.material);
         send(res,201,url.searchParams.get('receipt')==='1'?{revision:document.revision,...receipt}:result);

@@ -1477,16 +1477,19 @@ function layeredType(format){
   if(!type)throw Error('请选择 PSD 或 OpenRaster 格式');
   return type;
 }
-export async function importLayeredImage(id,{revision,name,format},scratch,{signal}={}){
+export async function importLayeredImage(id,{revision,name,format,composite=false},scratch,{signal}={}){
   layeredType(format);
+  if(typeof composite!=='boolean')throw Error('请指定是否打开合成副本');
   const before=read(id);
   if(before.revision!==revision)throw revisionError(before);
   const working=before.paint.workingColorSpace||'srgb';
-  await runAssetIntake(['layers-read',scratch,format,working],undefined,{signal});
+  const {compositeOption}=await runAssetIntake([composite?'layers-composite':'layers-read',scratch,format,working],undefined,{signal});
+  if(compositeOption)return {compositeOption};
   const {stack,assets,warnings}=JSON.parse(await fsp.readFile(path.join(scratch,'result.json'),'utf8'));
   const documentId=crypto.randomUUID();
   const label=typeof name==='string'?name.split(/[\\/]/).at(-1).replace(/\.(?:psd|ora)$/i,'').trim():'';
-  const plan=layeredImagePlan({stack,assets,documentId,name:label||'分层图像',working,makeId:crypto.randomUUID});
+  const title=composite?(label||'图像')+'（合成副本）':(label||'分层图像');
+  const plan=layeredImagePlan({stack,assets,documentId,name:title,working,makeId:crypto.randomUUID});
   // Distinct layers can reference identical pixels. Publish their PNG once,
   // after every operation has passed validation in one undoable transaction.
   const files=new Map();
@@ -1516,8 +1519,8 @@ export async function importLayeredImage(id,{revision,name,format},scratch,{sign
     if(install.length&&!publishProjectPreparedAssets(projectDir(id),path.basename(scratch),install))
       throw Error('无法安装分层图像');
     return next;
-  },'导入分层图像');
-  return {document,documentId,layerId:plan.layerId,warnings:[...new Set([...warnings,...plan.warnings])]};
+  },composite?'打开合成副本':'导入分层图像');
+  return {document,documentId,layerId:plan.layerId,composite,warnings:[...new Set([...warnings,...plan.warnings])]};
 }
 
 export async function exportLayeredImage(doc,{documentId,format},{scratch,signal}){

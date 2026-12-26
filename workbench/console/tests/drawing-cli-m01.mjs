@@ -109,6 +109,28 @@ export async function checkDrawingCli({api,id,evidence,data}){
     assert.equal(composite.length,original.length);
     const mismatch=composite.findIndex((value,i)=>Math.abs(value-original[i])>(i%4===3?1:0));
     assert.equal(mismatch,-1,format+' changed a color or coverage beyond one alpha step');
+    const flat=cli('import-layered','--from',name,'--composite','--if-revision',String(current));
+    assert.equal(flat.revision,++current);
+    assert.equal(flat.composite,true);
+    const merged=cli('layers').documents.find(d=>d.id===flat.documentId);
+    assert.equal(merged.layers.length,1);
+    assert.match(merged.name,/合成副本/);
+    const exported=file('embedded-'+format+'.png');
+    cli('export','--document',flat.documentId,'--output',exported,'--replace');
+    const rgb=await pixels(exported);
+    assert.equal(rgb.length,original.length);
+    // PSD stores 8-bit RGB over white. Compare 8-bit contributions, not the
+    // unassociated colors, which are undefined for a transparent pixel.
+    const coverage=(value,alpha)=>Math.round(value*alpha/255);
+    let different=0;
+    for(let i=0;i<rgb.length;i+=4){
+      if(rgb[i+3]!==original[i+3])assert.fail(format+' embedded alpha at '+(i/4));
+      let delta=0;
+      for(let c=0;c<3;c++)delta=Math.max(delta,Math.abs(coverage(rgb[i+c],rgb[i+3])-coverage(original[i+c],original[i+3])));
+      if(delta>(format==='ora'||rgb[i+3]===255?0:1))assert.fail(format+' embedded RGB at '+(i/4));
+      if(delta)different++;
+    }
+    console.log('PASS',format,'composite alpha and opaque colors exact, one-step translucent edge pixels',different);
   }
   assert.throws(()=>cli('export-layered','--document','badge','--output',file('invalid.jpg')),/psd/);
   assert.throws(()=>cli('import-layered','--from',file('png'),'--if-revision',String(current)),/psd/);
