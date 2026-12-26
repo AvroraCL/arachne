@@ -1,4 +1,4 @@
-import {renderLightingDefaults} from '../public/render-lighting.mjs';
+import {renderLightingDefaults,presetRenderLights} from '../public/render-lighting.mjs';
 import {renderOpticsDefaults} from '../public/render-optics.mjs';
 import assert from 'node:assert/strict';
 import {createTestRun} from './test-run-directory.mjs';
@@ -34,12 +34,13 @@ try{
   const route='/api/projects/'+doc.id,paint=route+'/paint';
   const camera={projection:'perspective',eye:[0,0,6],up:[0,1,0],target:[0,0,0],fov:38,orthoHeight:10};
   const lighting={...renderLightingDefaults,preset:'studio'};
+  const studio={...lighting,preset:'custom',lights:presetRenderLights('studio')};
   const shots=[
-    {id:'a',name:'摄影棚',lighting,optics:'source'},
+    {id:'a',name:'摄影棚',lighting:studio,optics:'source'},
     {id:'b',name:'日光',lighting:{...lighting,preset:'daylight'},optics:{...renderOpticsDefaults,fStop:8}}
   ];
   doc=await api(paint+'/commands',{revision:doc.revision,operations:[
-    {op:'renderCamera',camera},{op:'renderLighting',lighting},
+    {op:'renderCamera',camera},{op:'renderLighting',lighting:studio},
     ...shots.map(({id,...patch})=>({op:'renderBookmark',action:'add',id,patch:{...patch,camera}}))
   ]});
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
@@ -81,6 +82,25 @@ try{
   assert.equal(await focal.getAttribute('aria-valuenow'),'70');
   assert.equal(await focal.getAttribute('aria-disabled'),'true');
   console.log('PASS locked lens edits survive re-entering the frame and keep saved bookmarks untouched');
+  const selectLight=id=>page.locator('[data-scene-light-id="'+id+'"] .editor-layer-name').first().click({timeout:5000});
+  await selectLight('key');
+  await stage.locator('[role=tab][data-tab=item]').click({timeout:5000});
+  const lockX=stage.getByRole('button',{name:'锁定位置 X'});
+  await lockX.click({timeout:5000});
+  const positionX=stage.getByRole('spinbutton',{name:'位置 X'});
+  assert.equal(await positionX.getAttribute('aria-disabled'),'true');
+  await selectLight('fill');
+  assert.equal(await positionX.getAttribute('aria-valuenow'),String(studio.lights[1].position[0]));
+  assert.equal(await positionX.getAttribute('aria-disabled'),'false');
+  await positionX.click();
+  await positionX.locator('input').fill('-2.3');
+  await positionX.locator('input').press('Enter');
+  const modified=await until(async()=>{const next=await api(route);return next.revision>saved.revision&&next;},'补光 X 轴');
+  assert.deepEqual(modified.paint.renderLighting.lights[0],studio.lights[0]);
+  assert.equal(modified.paint.renderLighting.lights[1].position[0],-2.3);
+  await selectLight('key');
+  assert.equal(await positionX.getAttribute('aria-disabled'),'true');
+  console.log('PASS position locks stay on the targeted light');
   assert.deepEqual(errors,[]);
   console.log('PASS switching cameras with identical poses restores independent lighting and optics');
 }finally{

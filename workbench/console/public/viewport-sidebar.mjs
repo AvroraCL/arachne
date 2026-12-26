@@ -285,7 +285,7 @@ export function createViewportSidebar({stage,areaId,project,bridge,viewport,stat
     if(sel?.kind==='light'){
       const lighting=doc.paint?.renderLighting;
       const light=lighting?.preset==='custom'?lighting.lights?.find(l=>l.id===sel.id):null;
-      if(light)return {kind:'light',light,lighting};
+      if(light)return {kind:'light',id:sel.id,light,lighting};
     }
     if(sel?.kind==='camera'){
       if(sel.id==='main'&&doc.paint?.renderCamera){
