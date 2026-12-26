@@ -32,7 +32,7 @@ try{
   await until(()=>fetch(base+'/api/health').then(res=>res.ok,()=>false),'本地服务');
   let doc=await api('/api/projects',{workflowType:'pbr_paint',name:'同机位切换布光',modelTemplate:'cube'},201);
   const route='/api/projects/'+doc.id,paint=route+'/paint';
-  const camera={projection:'perspective',eye:[0,0,6],up:[0,1,0],target:[0,0,0],fov:38,orthoHeight:10};
+  const camera={projection:'perspective',eye:[0,0,600],up:[0,1,0],target:[0,0,0],fov:38,orthoHeight:10};
   const lighting={...renderLightingDefaults,preset:'studio'};
   const studio={...lighting,preset:'custom',lights:presetRenderLights('studio')};
   const shots=[
@@ -101,6 +101,10 @@ try{
   await selectLight('key');
   assert.equal(await positionX.getAttribute('aria-disabled'),'true');
   console.log('PASS position locks stay on the targeted light');
+  await stage.locator('.editor-viewport canvas').first().press('Control+Alt+Digit0');
+  const aligned=await until(async()=>{const next=await api(route);return next.revision>modified.revision&&next;},'保存远处取景');
+  assert.ok(Math.abs(aligned.paint.renderCamera.eye[2]-camera.eye[2])<1e-6,JSON.stringify(aligned.paint.renderCamera));
+  console.log('PASS distant camera stays at the saved eye when aligning to the restored view');
   assert.deepEqual(errors,[]);
   console.log('PASS switching cameras with identical poses restores independent lighting and optics');
 }finally{

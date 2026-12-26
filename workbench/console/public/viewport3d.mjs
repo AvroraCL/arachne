@@ -34,7 +34,7 @@ import {createViewportOverlap} from './viewport-overlap.mjs';
 import {glassSurfaces} from './material-graph.mjs';
 import {createViewportBounds,updateModelWorldBounds} from './model-edit-steps.mjs';
 import {fitModelBoundsGeometry} from './uv-selection-geometry.mjs';
-import {configureNavigation,attachOrbitInput,useOrbitPivot,alignedCamera,projectionCamera,movedCamera} from './viewport-navigation.mjs';
+import {configureNavigation,setOrbitDistanceLimits,attachOrbitInput,useOrbitPivot,alignedCamera,projectionCamera,movedCamera} from './viewport-navigation.mjs';
 import {compositeSurfaceMark,sameSurfaceMarkPixels,inspectSourceChannel,applySourceFactors,scalarInspectionComponent,installScalarInspection,createUnlitMaterial,updateLivePaintTextures,fillLivePaintTextures,patchLivePaintProxy,prepareLivePaintProxy,prepareLiveColor,importedMaterialInputs,glassMaterial,glassIndexTexture} from './viewport-materials.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
 import {touchingPaintBounds,installPaintContactFilter} from './viewport-uv-contact.mjs';
@@ -335,6 +335,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       axisMotion=null;
       camera.position.fromArray(c.eye);camera.up.fromArray(c.up).normalize();
       controls.target.fromArray(c.target);camera.zoom=1;
+      setOrbitDistanceLimits(controls,radius);
       perspectiveFov=camera.fov=c.fov;camera.userData.half=c.orthoHeight/2;
       camera.lookAt(controls.target);camera.updateMatrixWorld(true);syncProjection();
     }
@@ -657,7 +658,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     // before the browser presents the canvas at the new CSS size.
     drawResizedFrame();
   }
-  function bindControls(target=center){controls?.dispose();controls=new OrbitControls(camera,renderer.domElement);configureNavigation(controls);controls.enableRotate=!orbitLocked;controls.dampingFactor=.08;controls.target.copy(target);controls.minDistance=radius*.05;controls.maxDistance=radius*40;controls.addEventListener('change',()=>{if(!applyingShot)scheduleFrame(false);});controls.addEventListener('start',()=>navigation.start());controls.addEventListener('end',()=>navigation.end());controls.addEventListener('start',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:true}})));controls.addEventListener('end',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:false}})));controls.update();}
+  function bindControls(target=center){controls?.dispose();controls=new OrbitControls(camera,renderer.domElement);configureNavigation(controls);controls.enableRotate=!orbitLocked;controls.dampingFactor=.08;controls.target.copy(target);setOrbitDistanceLimits(controls,radius);controls.addEventListener('change',()=>{if(!applyingShot)scheduleFrame(false);});controls.addEventListener('start',()=>navigation.start());controls.addEventListener('end',()=>navigation.end());controls.addEventListener('start',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:true}})));controls.addEventListener('end',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:false}})));controls.update();}
   function init(){if(renderer)return;renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
     bindResourceRenderer(renderer);
     colorWatcher=watchViewportColor(renderer,displayColorPreference,space=>{

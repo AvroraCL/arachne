@@ -41,6 +41,14 @@ export function configureNavigation(controls) {
   controls.mouseButtons = {LEFT: null, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: null};
 }
 
+// OrbitControls clamps the eye on every update, even with no user input.
+// Navigation limits must include the pose just restored or sampled.
+export function setOrbitDistanceLimits(controls,radius){
+  const distance=controls.object.position.distanceTo(controls.target);
+  controls.minDistance=Math.min(radius*.05,distance);
+  controls.maxDistance=Math.max(radius*40,distance);
+}
+
 export function useOrbitPivot(controls,selectionCenter){
   if(preferences.orbitSelection){
     const center=selectionCenter?.();
