@@ -72,6 +72,9 @@ pub(super) fn commit(bytes: &[u8]) -> Option<Vec<u8>> {
         Ok(raw) => raw,
         Err(error) => return Some(error.response()),
     };
+    if !matches_base(options.expected_file.as_deref()) {
+        return Some(br#"{"baseChanged":true}"#.to_vec());
+    }
     let mut before = Cow::Borrowed(serde_json::from_slice::<&RawValue>(&previous).ok()?);
     let record = read_index_file()?;
     let mut history = read_index(&record)?;
@@ -106,7 +109,7 @@ pub(super) fn commit(bytes: &[u8]) -> Option<Vec<u8>> {
         .iter_mut()
         .map(|(n, t, fields)| (*n, t.as_str(), std::mem::take(fields)));
     publish_revision(
-        &options.layout,
+        &options,
         fields(&before)?,
         &index,
         entries,

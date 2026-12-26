@@ -289,7 +289,8 @@ function renderProjectState(){
   const strokeError=strokes.find(item=>item.failure)?.failure.message;
   const layoutError=desktopWorkspace?.failure?.message||areaSystem?.areas.layoutSaveError?.message;
   const projectError=projectSaveErrors.get(doc?.id)||checkpointError||
-    (draftState==='failed'?'修改仍在内存中，请检查磁盘后点击保存重试，暂勿关闭工程':'');
+    (draftState==='conflict'?'磁盘上的工程已被替换，已暂停写入。修改仍在内存中，请勿关闭工程':
+      draftState==='failed'?'修改仍在内存中，请检查磁盘后点击保存重试，暂勿关闭工程':'');
   const failure=strokeError||projectError||checkpointReadError||layoutError;
   const failureLabel=strokeError?'笔触未保存':projectError?'工程保存失败':checkpointReadError?'无法读取保存状态':'布局未保存';
   const dirty=!!doc&&(doc.untitled||doc.revision!==checkpoint?.revision);
@@ -1117,7 +1118,7 @@ async function flushDraft(){
     const saved=await api(route()+'/flush-draft',{});
     if(doc===current&&saved.revision===current.revision)draftState='ready';
   }catch(error){
-    if(doc===current){draftState='failed';renderProjectState();}
+    if(doc===current){if(draftState!=='conflict')draftState='failed';renderProjectState();}
     throw error;
   }
 }
@@ -2473,7 +2474,7 @@ Object.defineProperty(window,'arachneNativeHost',{value:createNativeWorkbench({w
   if(strokes.some(item=>item.failure&&!item.saving))return {state:'unsaved'};
   if(checkpointSaving||busy||hasPendingProjectWrites()||strokes.some(item=>item.saving))return {state:'saving'};
   if(desktopWorkspace?.failure||areaSystem?.areas.layoutSaveError)return {state:'unsaved'};
-  if(draftState==='failed'||checkpointError||checkpointReadError||[...projectSaveErrors.values()].some(Boolean))return {state:'error'};
+  if(draftState==='failed'||draftState==='conflict'||checkpointError||checkpointReadError||[...projectSaveErrors.values()].some(Boolean))return {state:'error'};
   if(document.querySelector('dialog[open]:not(#task-monitor,#welcome-dialog)')||hasActiveEdits())return {state:'editing'};
   if(jobs.some(job=>['queued','running'].includes(job.status)))return {state:'jobs'};
   return {state:'ready'};

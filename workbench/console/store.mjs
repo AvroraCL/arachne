@@ -12,7 +12,7 @@ import {callProjectStorage,replaceJsonFile} from './project-transaction.mjs';
 import {resolveSource,portableSource,workspacePathLayout} from './workspace-paths.mjs';
 import {listProjectRecords,readProjectRecord,readProjectRecordBytes,readProjectSnapshotRecord,readProjectHead,publishNewProject,recoverProjectTransaction} from './project-transaction.mjs';
 import {prepareProjectFork} from './file-fingerprint.mjs';
-import {commitDraftBatch,commitProjectRevision,draftDelta,listProjectHistory,moveProjectHistory} from './project-history-store.mjs';
+import {changedProjectFile,commitDraftBatch,commitProjectRevision,draftDelta,listProjectHistory,moveProjectHistory} from './project-history-store.mjs';
 
 export const ROOT=path.dirname(fileURLToPath(import.meta.url));
 export const DATA=dataDirectory(ROOT);
@@ -57,6 +57,13 @@ export function saveProjectCheckpoint(id,expected,name){
     name=name.trim();
   }
   flushProject(id);
+  const cached=hotProjects.get(id),stamp=cached?.diskStamp;
+  if(stamp&&stamp!==projectFileState(id)?.version){
+    // Preserve corrupt-file diagnostics and allow an exact draft restoration.
+    const restored=readProjectRecord(projects,id,workspacePathLayout());
+    if(!isDeepStrictEqual(restored,cached.doc)||stamp.split('|')[0]!==projectFileState(id)?.version.split('|')[0])
+      throw changedProjectFile();
+  }
   const valid=Number.isSafeInteger(expected)&&expected>=0;
   const args=[id,valid?expected:null,new Date().toISOString(),workspacePathLayout()];
   if(name!==undefined)args.push(name);
@@ -72,8 +79,10 @@ function projectFileState(id){
   recoverProjectTransaction(projectDir(id));
   const options={bigint:true,throwIfNoEntry:false};
   const draft=fs.statSync(draftFile(id),options);
-  const stat=draft??fs.statSync(projectFile(id),options);
-  return stat?.isFile()?{version:`${draft?'draft':'formal'}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`,size:stat.size}:null;
+  const formal=fs.statSync(projectFile(id),options),stat=draft??formal;
+  // Both halves matter. A draft must not hide an externally restored formal file.
+  const stamp=s=>s?`${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`:'-';
+  return stat?.isFile()?{version:stamp(formal)+'|'+stamp(draft),size:stat.size}:null;
 }
 
 const HOT_PROJECT_LIMIT=4;
@@ -155,6 +164,7 @@ export function hasPendingProjectFlush(id){
 export function draftStatus(id){
   const entry=hotProjects.get(id);
   if(!entry?.pending.length)return 'ready';
+  if(entry.flushError?.status===409)return 'conflict';
   return entry.flushError?'failed':'pending';
 }
 
@@ -173,18 +183,20 @@ export function flushProject(id){
       let count=1;
       if(item.delta)while(entry.pending[count]?.delta&&entry.pending[count].limit===item.limit)count++;
       try{
-        let saved=item.delta&&commitDraftBatch(folder,entry.pending.slice(0,count));
+        if(entry.diskStamp&&entry.diskStamp!==projectFileState(id)?.version)throw changedProjectFile();
+        let saved=item.delta&&commitDraftBatch(folder,entry.pending.slice(0,count),entry.diskStamp);
         if(!saved){
           count=1;
-          saved=commitProjectRevision(folder,item.expected,item.next,item.updated,{summary:item.summary},item.draft,item.limit,item.weldStart);
+          saved=commitProjectRevision(folder,item.expected,item.next,item.updated,{summary:item.summary},item.draft,item.limit,item.weldStart,entry.diskStamp);
         }
         finishRevision(saved);
       }catch(error){
         const last=entry.pending[count-1].next;
-        if(!entry.flushError||error.status!==409||error.currentRevision!==last.revision||
+        if(!entry.flushError||error.status!==409||(error.code!=='EBASECHANGED'&&error.currentRevision!==last.revision)||
            !isDeepStrictEqual(readProjectRecord(projects,id,workspacePathLayout()),last))throw error;
       }
       entry.pending.splice(0,count);
+      entry.diskStamp=projectFileState(id)?.version??null;
       entry.flushError=null;
     }
     const state=projectFileState(id);
@@ -224,8 +236,10 @@ export function read(id){
     if(stamp&&stamp===hot.diskStamp)return cloneProject(hot.doc);
     hotProjects.delete(id);
   }
+  const initial=projectFileState(id);
   const doc=readProjectRecord(projects,id,workspacePathLayout());
   const state=projectFileState(id);
+  if(initial?.version!==state?.version)throw changedProjectFile();
   if(doc?.workflowType==='pbr_paint'&&state&&state.size<=previewDocumentLimit)
     rememberHotProject(id,doc,state.version,state.size);
   return doc;
@@ -361,7 +375,7 @@ export function commitCurrent(before,expected,mutator,summary,weldStart,{deferre
   }
   flushProject(before.id);
   const folder=projectDir(before.id);
-  const saved=commitProjectRevision(folder,expected,next,updated,{summary},draft,historyLimit(before.id),weldStart);
+  const saved=commitProjectRevision(folder,expected,next,updated,{summary},draft,historyLimit(before.id),weldStart,hot?.diskStamp);
   next.revision=saved.revision;next.updated=updated;
   finishRevision(saved);
   if(draft){

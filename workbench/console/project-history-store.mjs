@@ -13,6 +13,7 @@ function history(folder,operation,request,receipt=false){
   if(result?.saveError==='write')throw Error('无法写入或恢复工程保存记录');
   if(result?.readError==='missing')throw Object.assign(Error('找不到该工程'),{status:404,code:'ENOENT'});
   if(result?.readError==='document')throw Object.assign(Error('工程文件损坏，无法打开'),{status:422,code:'EINVALIDPROJECT'});
+  if(result?.baseChanged)throw changedProjectFile();
   if(result?.conflict!==undefined)
     throw Object.assign(Error(operation===5?'版本已改变':'项目已被修改，请读取最新版本再操作'),
       {status:409,currentRevision:result.conflict});
@@ -33,8 +34,10 @@ export function listProjectHistory(folder,current,limit=50,readLegacy=()=>curren
 export const restoreProjectHistory=(folder,current,direction,steps=1,updated=null)=>
   history(folder,2,[options(),current,direction,steps,updated]);
 
-export const commitProjectRevision=(folder,expected,after,updated,operation,draft=false,limit=50,weldStart)=>
-  history(folder,4,[{...options(),draft,limit,weldStart},expected,after,updated,operation]);
+export const changedProjectFile=()=>Object.assign(Error('工程文件已被外部替换，已停止写入以保护原文件'),{status:409,code:'EBASECHANGED'});
+
+export const commitProjectRevision=(folder,expected,after,updated,operation,draft=false,limit=50,weldStart,expectedFile)=>
+  history(folder,4,[{...options(),draft,limit,weldStart,expectedFile},expected,after,updated,operation]);
 
 // Only an immutable scene edit may reuse fields from its immediate parent.
 // A literal null or missing property in any other edit remains a real change.
@@ -53,9 +56,9 @@ export function draftDelta(before,after){
   return {retained,hdr,document:{...after,paint}};
 }
 
-export function commitDraftBatch(folder,items){
+export function commitDraftBatch(folder,items,expectedFile){
   const edits=items.map(({expected,summary,delta})=>({expected,operation:{summary},...delta}));
-  return history(folder,6,[{...options(),draft:true,limit:items[0].limit},edits]);
+  return history(folder,6,[{...options(),draft:true,limit:items[0].limit,expectedFile},edits]);
 }
 
 export const moveProjectHistory=(folder,id,expected,direction,steps,updated,limit=50,receipt=false)=>

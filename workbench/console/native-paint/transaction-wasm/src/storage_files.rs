@@ -112,6 +112,38 @@ fn retry_sharing_violation<T>(mut operation: impl FnMut() -> io::Result<T>) -> i
 
 pub(crate) struct HostReader(File);
 
+// Compare with the stamp taken by the workbench when it loaded the base.
+// A copied or restored file can have exactly the same project revision.
+pub(crate) fn matches_base(expected: Option<&str>) -> bool {
+    let Some(stamp) = expected else { return true };
+    let matches = |path: &str, value: &str| {
+        let meta = match fs::metadata(file(path)) {
+            Ok(meta) => meta,
+            Err(err) => return value == "-" && absent(&err),
+        };
+        let Some(modified) = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()) else {
+            return false;
+        };
+        let mut parts = value.split(':');
+        let (Some(ino), Some(size), Some(time), Some(change)) =
+            (parts.next(), parts.next(), parts.next(), parts.next()) else { return false };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let ctime = meta.ctime() as i128 * 1_000_000_000 + meta.ctime_nsec() as i128;
+            if ino.parse().ok() != Some(meta.ino()) || change.parse().ok() != Some(ctime) {
+                return false;
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = (ino, change);
+        size.parse().ok() == Some(meta.len()) && time.parse().ok() == Some(modified.as_nanos())
+    };
+    stamp.split_once('|').is_some_and(|(formal, draft)| {
+        matches(super::PROJECT, formal) && matches(super::DRAFT, draft)
+    })
+}
+
 impl HostReader {
     pub(crate) fn open(path: &str) -> Result<Option<Self>, Failure> {
         let path = file(path);

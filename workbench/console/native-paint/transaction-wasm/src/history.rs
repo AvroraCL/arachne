@@ -4,7 +4,7 @@ use crate::file_hash::digest_hex;
 use crate::history_change::{changed_glb, describe, Change};
 use crate::transaction::{
     append_operation, clear_stage, create_stage, path_exists, prepare_directory, remove_file,
-    open_working_project, parse_project_revision, recover, replace, save, sync_write, take_host_error, Failure, HostReader,
+    open_working_project, parse_project_revision, recover, replace, save_if_current, matches_base, sync_write, take_host_error, Failure, HostReader,
 };
 use crate::workspace_paths::Layout;
 use flate2::{bufread::GzDecoder, write::GzEncoder, Compression};
@@ -74,6 +74,8 @@ type Document<'a> = IndexMap<String, &'a RawValue>;
 
 #[derive(Deserialize)]
 struct Options {
+    #[serde(default, rename = "expectedFile")]
+    expected_file: Option<String>,
     #[serde(default, rename = "weldStart")]
     weld_start: Option<u64>,
     layout: Layout,
@@ -394,7 +396,7 @@ fn read_working() -> Result<Vec<u8>, WorkingError> {
 type LogEntry<'a> = (u64, &'a str, BTreeMap<&'a str, &'a RawValue>);
 
 fn publish_revision<'a>(
-    layout: &Layout,
+    options: &Options,
     document: Document<'_>,
     index: &Index,
     operations: impl IntoIterator<Item = LogEntry<'a>>,
@@ -415,7 +417,7 @@ fn publish_revision<'a>(
     }
     let revision = revision(&document)?;
     let _: &str = serde_json::from_str(document.get("updated").copied()?.get()).ok()?;
-    let source = match layout.map_raw_source(document.get("source")?, true) {
+    let source = match options.layout.map_raw_source(document.get("source")?, true) {
         Some(source) => source,
         None => return history_error("登记路径无效或越出工作区"),
     };
@@ -426,8 +428,10 @@ fn publish_revision<'a>(
     document.insert("source".into(), resolved);
     let mut history = stored_index(index)?;
     history.push(b'\n');
-    let cleanup_warning = match save(&history, &project, draft) {
+    let base = options.expected_file.as_deref();
+    let cleanup_warning = match save_if_current(&history, &project, draft, base) {
         Ok(warning) => warning,
+        Err(Failure::Invalid) if !matches_base(base) => return Some(br#"{"baseChanged":true}"#.to_vec()),
         Err(Failure::Invalid) => return Some(br#"{"saveError":"pending"}"#.to_vec()),
         Err(Failure::Host) => return Some(br#"{"saveError":"write"}"#.to_vec()),
     };
@@ -468,6 +472,9 @@ fn commit(bytes: &[u8]) -> Option<Vec<u8>> {
     let before = serde_json::from_slice::<&RawValue>(&previous).ok()?;
     let current: Document<'_> = serde_json::from_str(before.get()).ok()?;
     let actual = revision(&current)?;
+    if !matches_base(options.expected_file.as_deref()) {
+        return Some(br#"{"baseChanged":true}"#.to_vec());
+    }
     if actual != expected {
         return serde_json::to_vec(&json!({"conflict":actual})).ok();
     }
@@ -496,7 +503,7 @@ fn commit(bytes: &[u8]) -> Option<Vec<u8>> {
         index.undo.last_mut()?.weld_start = Some(start);
     }
     let log = (actual + 1, serde_json::from_str(time.get()).ok()?, operation);
-    publish_revision(&options.layout, document, &index, [log], false, options.draft)
+    publish_revision(&options, document, &index, [log], false, options.draft)
 }
 
 #[path = "draft_batch.rs"]
@@ -625,7 +632,7 @@ pub(crate) fn travel(bytes: &[u8], receipt: bool) -> Option<Vec<u8>> {
                 .and_then(|raw| serde_json::from_str::<&str>(raw.get()).ok()) == Some("pbr_paint");
             let time = serde_json::from_str(restored.get("updated")?.get()).ok()?;
             let log = (revision(&restored)?, time, operation);
-            publish_revision(&options.layout, restored, &index, [log], !receipt, draft)
+            publish_revision(&options, restored, &index, [log], !receipt, draft)
         })?;
     // An offline CLI holds the store lock and needs only the actual revisions.
     // Avoid encoding a potentially large restored project for a small receipt.

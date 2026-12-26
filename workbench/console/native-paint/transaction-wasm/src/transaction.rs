@@ -173,6 +173,11 @@ fn recover_in(folder: &str, mode: ApplyMode) -> Result<bool, Failure> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn save(history: &[u8], project: &[u8], draft: bool) -> Result<Option<String>, Failure> {
+    save_if_current(history, project, draft, None)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn save_if_current(history: &[u8], project: &[u8], draft: bool, base: Option<&str>) -> Result<Option<String>, Failure> {
     recover("")?;
     let stage = create_stage()?;
     let prepare = || -> Result<Transaction, Failure> {
@@ -191,6 +196,11 @@ pub(crate) fn save(history: &[u8], project: &[u8], draft: bool) -> Result<Option
         journal.push(b'\n');
         let staged = format!("{stage}/{PENDING}");
         sync_write(&staged, &journal)?;
+        // Last check before making the journal recoverable. A failed guard
+        // only discards our private stage, never the newer source project.
+        if !matches_base(base) {
+            return Err(Failure::Invalid);
+        }
         replace(&staged, PENDING)?;
         Ok(record)
     };
