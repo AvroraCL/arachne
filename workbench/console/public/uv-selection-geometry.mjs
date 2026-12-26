@@ -1225,10 +1225,20 @@ export function dragSelectionDraft(draft,kind,start,end,constrained=false){
   return {offset:[data[4],data[5]],scale:[data[6],data[7]],angle:data[8]};
 }
 
+// UI distances are measured in document pixels. Selection coordinates stay
+// normalized to the complete editing grid, including margins around a crop.
+export function selectionPixelAxes({canvasRect,canvasSize}){
+  return canvasSize&&canvasRect?canvasSize.map((size,i)=>size/(canvasRect[i+2]-canvasRect[i])):[4096,4096];
+}
+
 export function selectionDraftControls(draft){
   const data=coordinates(selectionDraftSize+15),image=writeSelectionDraft(data,draft);
   kernel.selection_draft_controls(coordinatePointer,coordinatePointer+selectionDraftSize*8,image);
-  return Array.from({length:5},(_,i)=>Array.from(data.subarray(selectionDraftSize+i*3,selectionDraftSize+(i+1)*3)));
+  const axes=selectionPixelAxes(draft.owner);
+  return Array.from({length:5},(_,i)=>{
+    const values=Array.from(data.subarray(selectionDraftSize+i*3,selectionDraftSize+(i+1)*3));
+    return i<2?values.map(n=>n*axes[i]/4096):values;
+  });
 }
 
 export function selectionDraftPoint(draft,[x,y]){

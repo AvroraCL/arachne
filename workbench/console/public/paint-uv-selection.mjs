@@ -1,7 +1,7 @@
 import {canvasCoordinates,canvasPoint,svgCanvasMatrix} from './image-canvas-coordinates.mjs';
 import {uvShapePayload,maxUVFeather} from './uv-selection-region.mjs';
 import {canvasUVRect,uvBounds,uvCorners,uvSelectionModes,selectionContours,selectionDragDelta,marqueeGeometry,combineUVSelections,offsetUVSelection,
-  transformUVSelection,insideSelectionOutline,dragSelectionDraft,selectionDraftControls,selectionDraftPoint,selectionRotationHandle,
+  transformUVSelection,insideSelectionOutline,dragSelectionDraft,selectionDraftControls,selectionPixelAxes,selectionDraftPoint,selectionRotationHandle,
   selectionImageBounds,selectionImagePatch,selectionEllipse,selectionLassoStep,selectionPolygonCursor,
   selectionHasShape,createRefinementHistory} from './uv-selection-geometry.mjs';
 
@@ -172,8 +172,9 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
       control.disabled=busySelection();
     }
     if(featherControl)featherControl.disabled=busySelection()||!!draft||!state.active;
+    const axes=selectionPixelAxes(state);
     $('uv-selection-size').textContent=request?'正在计算选区…':trace?`${trace.points.length} 个顶点 · Enter 闭合`:selected
-      ? Math.round((rect[2]-rect[0])*resolution)+' × '+Math.round((rect[3]-rect[1])*resolution)+' px'
+      ? Math.round((rect[2]-rect[0])*axes[0])+' × '+Math.round((rect[3]-rect[1])*axes[1])+' px'
       : {lasso:'沿边缘拖动，松开闭合选区',polygon:'逐点单击 · 双击或 Enter 闭合',
         ellipse:'拖出椭圆 · Shift 正圆',rect:'拖出矩形 · Shift 正方形',wand:'点击要取样的颜色',colorRange:'点击取样 · Shift 添加 · Alt 减去'}[tool]||'';
     $('uv-selection-clear').disabled=!selected;
@@ -391,7 +392,8 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
   function nudge(dx,dy,step){
     const state=context();
     if(busySelection()||!state.interactive)return false;
-    const move=[dx,dy].map(value=>value*step/resolution);
+    const axes=selectionPixelAxes(state);
+    const move=[dx,dy].map((value,i)=>value*step/axes[i]);
     if(draft){
       Object.assign(draft,dragSelectionDraft(draft,'move',[0,0],move));
       update();
@@ -399,6 +401,11 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
       const selected=selectedRegion(state);
       if(!selected)return false;
       const {rect}=selected;
+      // Coverage masks move in whole editing pixels. Round magnitudes so
+      // opposite nudges still cancel at sub-grid output scales.
+      if(selected.coverage)for(let i=0;i<2;i++){
+        move[i]=Math.sign(move[i])*Math.max(1,Math.round(Math.abs(move[i])*resolution))/resolution;
+      }
       const shift=selectionDragDelta(rect,move[0],move[1],!!selected.coverage,state.canvasRect);
       if(selected.coverage){
         if(shift.some(value=>value!==0))void sample({source:'refine',operation:'reshape',
@@ -458,7 +465,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
   fields.forEach((field,i)=>field.oninput=()=>{
     if(!draft||!field.validity.valid||!Number.isFinite(field.valueAsNumber))return;
     const value=field.valueAsNumber;
-    if(i<2)draft.offset[i]=value/resolution;
+    if(i<2)draft.offset[i]=value/selectionPixelAxes(draft.owner)[i];
     else if(i<4)draft.scale[i-2]=Math.sign(draft.scale[i-2])*value/100;
     else draft.angle=value;
     update();

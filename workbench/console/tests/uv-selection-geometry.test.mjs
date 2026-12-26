@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {documentGeometry,sampleImagePixel,combineUVSelections,transformUVSelection,uvCorners,uvBounds,
   insideSelectionOutline,selectionDragDelta,offsetUVSelection,marqueeGeometry,dragSelectionDraft,
-  selectionDraftControls,selectionDraftPoint,selectionImageBounds,selectionImagePatch,selectionEllipse,
+  selectionDraftControls,selectionPixelAxes,selectionDraftPoint,selectionImageBounds,selectionImagePatch,selectionEllipse,
   selectionRotationHandle,selectionLassoStep,selectionPolygonCursor,selectionHasShape,
   validSelectionGeometry,validSelectionTransformGeometry,validateSelectionSample,validBrushPathGeometry,validBrushTipGeometry,
   validWorldHitGeometry,createMaskHistory} from '../public/uv-selection-geometry.mjs';
@@ -219,6 +219,15 @@ test('document gestures stay inside the displayed frame and preserve sampled cov
     [.4375,.4375,.5625,.5625]);
   assert.deepEqual(marqueeGeometry([.5,.5],[.75,.75],[0,0],false,true,frame,.5).rect,
     [.5,.5,.53125,.5625]);
+});
+
+test('selection rulers and translations use the displayed dimensions and crop',()=>{
+  const owner={canvasRect:[0,0,1,1],canvasSize:[1024,2048]};
+  assert.deepEqual(selectionPixelAxes(owner),[1024,2048]);
+  assert.deepEqual(selectionPixelAxes({canvasRect:[.375,.4375,.625,.5625],canvasSize:[1024,512]}),[4096,4096]);
+  assert.deepEqual(selectionPixelAxes({canvasRect:[0,.25,1,.75],canvasSize:[8192,4096]}),[8192,8192]);
+  const draft={owner,region:region(.25,.25,.75,.75),offset:[24/1024,-24/2048],scale:[1,1],angle:0};
+  assert.deepEqual(selectionDraftControls(draft).slice(0,2),[[24,-2048,2048],[-24,-4096,4096]]);
 });
 
 test('UV free transform keeps Shift constraints, flipped scale and placed-image limits',()=>{

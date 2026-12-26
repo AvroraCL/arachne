@@ -1268,8 +1268,9 @@ export function createDocumentEditor(ctx,bridge){
       const asset=layer?.kind==='image'?(layer.embedded??project.document.paint.assets[layer.asset]):layer?.shape;
       const image=asset?{x:layer.x,y:layer.y,scale:layer.scale,rotation:layer.rotation,
         stretch:layer.stretch,size:[asset.width,asset.height]}:null;
-      return {...origin,id:layer?.id,projectId:origin.id,active:!!currentDocument(project),interactive:!writing()&&!drawingGesture()&&!nav,image,
-        canvasRect:documentClip(currentDocument(project)),editTarget:pixels?'pixels':'mask',
+      const doc=currentDocument(project);
+      return {...origin,id:layer?.id,projectId:origin.id,active:!!doc,interactive:!writing()&&!drawingGesture()&&!nav,image,
+        canvasRect:documentClip(doc),canvasSize:doc&&[doc.width,doc.height],editTarget:pixels?'pixels':'mask',
         canSampleLayer:!!layer&&layer.kind!=='adjustment',
         canTransform:editable&&pixels&&(!!image||layer.kind==='pixel'&&!layer.alphaLocked&&!!(layer.raster||layer.strokes?.length)),
         transformReason:layer?.locked?'请先解锁图层':layer&&!layer.visible?'请先显示图层':
