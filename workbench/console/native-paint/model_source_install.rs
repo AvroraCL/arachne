@@ -3,6 +3,7 @@
 use crate::file_hash::digest_hex;
 use crate::glb_description::project_document;
 use crate::glb_registration::{register, register_demo_glb, Config};
+use crate::glb_surface_cache::{copy_directory, StageDir};
 use crate::primitive_glb::write_editor_primitive_glb;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -33,10 +34,32 @@ impl Target {
         project_document(&self.folder, staging, &self.id)
     }
 
-    fn install(&self, staging: &Path) -> io::Result<()> {
+    fn install(&self, staging: &Path) -> Result<()> {
         let parent = self.folder.parent().expect("model-sources parent");
         fs::create_dir_all(parent)?;
-        fs::rename(staging, &self.folder)
+        match fs::rename(staging, &self.folder) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
+                self.install_from_other_volume(staging, parent)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    // The scratch directory can be on another volume. Preserve atomic publication
+    // by preparing the entire registration alongside its final destination.
+    fn install_from_other_volume(&self, staging: &Path, parent: &Path) -> Result<()> {
+        if !fs::symlink_metadata(staging)?.is_dir()
+            || parent.canonicalize()?.starts_with(staging.canonicalize()?)
+        {
+            return Err("模型临时目录无效".into());
+        }
+        let local = StageDir::create(parent, ".registration-")?;
+        copy_directory(staging, &local.0)?;
+        fs::rename(&local.0, &self.folder)?;
+        // Scratch ownership stays with the caller if immediate cleanup fails.
+        let _ = fs::remove_dir_all(staging);
+        Ok(())
     }
 
     pub(crate) fn publish(
@@ -166,4 +189,34 @@ pub fn register_primitive(
     serde_json::to_writer(&mut output, &document)?;
     output.flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cross_volume_install_publishes_the_whole_registration_or_nothing() -> Result<()> {
+        let root = StageDir::create(&std::env::temp_dir(), "arachne-model-install-")?;
+        let target = Target::unique(&root.0);
+        let parent = target.folder.parent().unwrap();
+        let staging = root.0.join("staging");
+        fs::create_dir_all(staging.join("guides"))?;
+        fs::write(staging.join("guides/view.png"), b"preview")?;
+        fs::write(staging.join("model.glb"), b"model")?;
+        fs::create_dir_all(&target.folder)?;
+        fs::write(target.folder.join("model.glb"), b"existing")?;
+        assert!(target.install_from_other_volume(&staging, parent).is_err());
+        assert_eq!(fs::read(target.folder.join("model.glb"))?, b"existing");
+        assert_eq!(fs::read(staging.join("model.glb"))?, b"model");
+        assert_eq!(fs::read_dir(parent)?.count(), 1);
+
+        let fresh = Target::unique(&root.0);
+        fresh.install_from_other_volume(&staging, parent)?;
+        assert_eq!(fs::read(fresh.folder.join("model.glb"))?, b"model");
+        assert_eq!(fs::read(fresh.folder.join("guides/view.png"))?, b"preview");
+        assert!(!staging.exists());
+        assert_eq!(fs::read_dir(parent)?.count(), 2);
+        Ok(())
+    }
 }
