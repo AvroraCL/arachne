@@ -19,6 +19,8 @@ The preview uses up to 4096 pixels per side. Choose 16 位 PNG（工作空间）
 
 数据（线性）keeps channel values unchanged, so 128 in a roughness map stays 128. Use 转换为关联副本 to preserve appearance during conversion. Changing the assigned space directly reinterprets the existing values.
 
+You can open or place 8K PNGs larger than 24 MiB. Arachne checks the dimensions, channels and depth before importing. Use a 16-bit PNG for smooth transparent gradients and keep the original file and color profile.
+
 ## Draw an identification stripe
 
 1. Press `U` for shapes and `Shift + U` to switch between rectangles and ellipses. Drag a narrow rectangle.
@@ -42,9 +44,17 @@ Open a color document and click Channels above the canvas. Select `R`, `G`, `B` 
 
 ![Checking the red channel on a 512 × 512 test canvas made from the M-01 lettering artwork.](assets/manual-channels.jpg)
 
+## Arrange a set of markings
+
+1. Press V for Move. Select layers or groups and open 对齐与分布 (Align and distribute). Hover to preview or press Esc to cancel. Align one mark to the board or a selection. With multiple marks, pin the active layer or center the arrangement as a unit.
+2. Select at least two items, choose 自定义间距 (Custom spacing), pick a direction and enter the gap between edges. A gap of 8.5 px leaves space. A gap of −6 px overlaps adjacent items by six pixels. The unit is based on the board's output size.
+3. Pin the first, last or active item. A single locked item becomes the anchor automatically. The copy option duplicates only items that will move. Right-click the selection to lock positions or entire layers together. Undo restores the batch in one step.
+
 ## Quick masks and transforms
 
 **Load a selection from a layer.** Hold Ctrl (⌘ on Mac) and click a layer or mask thumbnail. Also hold Shift to add, Alt to subtract, or both to intersect. On the selection toolbar, 创建蒙版 keeps the selected area visible and 蒙版隐藏 hides it. If the layer already has a mask, 蒙版显示 or 蒙版隐藏 changes just the selected area.
+
+On boards larger than 4K, load transparency directly from an untransformed placed image fully inside the board. Creating a mask preserves the original samples, even after inverting the selection. Rotations, warps, artwork outside the board, combined selections and feathered selections use the editing grid. Inspect fine lines and text at high zoom.
 
 1. Open an image in Drawing and press Q. Paint with 选入 to include pixels or 保护 to protect them. Red marks protected areas. Press X to switch between the two modes.
 2. Press Q again to apply the selection. Test a fill on a copy to check the edges.
@@ -140,8 +150,8 @@ On an sRGB board, external PSD and ORA layers blend in sRGB by default. If the s
 Arachne records each layer’s blend space in a layered copy. Other editors may ignore or remove this information. Compare the file to a flattened PNG in the receiving application, especially around translucent edges, overlapping colors and shadows.
 
 1. Choose 文件 → 导入图像 (File → Import image), click 打开图像 (Open image) in an empty Drawing area, or drop a `.psd` or `.ora` file onto the editor. Each import opens a new board. Undo once to remove that import.
-2. Expand groups in 图像图层 (Image layers) to check stacking order, visibility, offsets, opacity and blending. Retain the source file. Each import is limited to 512 MiB. Boards and individual layer images support up to 8192 pixels per side. Save PSD files as 8-bit RGB. Large Document Format (PSB) is unsupported. OpenRaster accepts 8-bit and 16-bit still PNG layers. The highest layer precision determines the board depth.
-3. Click the arrow beside 导出 PNG (Export PNG) and choose 分层 PSD (Layered PSD) or 分层 OpenRaster (Layered OpenRaster). Both sRGB copies retain groups, hidden layers and common blend modes. PSD uses 8 bits per channel. OpenRaster follows the board depth. Text, shapes and effects are rasterized per layer. Save the Arachne project to keep text and paths editable.
+2. Expand groups in 图像图层 (Image layers) to check stacking order, visibility, offsets, opacity and blending. Retain the source file. Each import is limited to 512 MiB. Boards and individual layer images support up to 8192 pixels per side. Save PSD files as 8-bit or 16-bit RGB. Large Document Format (PSB) is unsupported. OpenRaster accepts 8-bit and 16-bit still PNG layers. The highest layer precision determines the board depth.
+3. Click the arrow beside 导出 PNG (Export PNG) and choose 分层 PSD (Layered PSD) or 分层 OpenRaster (Layered OpenRaster). Both sRGB copies use the board depth and retain groups, hidden layers and common blend modes. Text, shapes and effects are rasterized per layer. Save the Arachne project to keep text and paths editable.
 
 **Choose PSD to keep bitmap masks editable.** Click the mask thumbnail on a layer or group. Paint black to hide pixels and white to reveal them, or adjust density and feather in Properties. Shift-click the thumbnail to toggle the mask. Alt-click to view it on its own. Export combines mask strokes and gradients into a grayscale bitmap that remains separate from the color layer. PSD vector masks are unsupported.
 
