@@ -72,6 +72,8 @@ test('mesh edits remap imported weights and shapes across split rows, material s
   const expanded=[0,1,2,3,2,4],parts=selected=>({nodes:[1],parts:[{primitive:0,selected}]});
   for(const [op,order,both] of [
     [{type:'weightedNormals'},expanded,true],
+    [{type:'curveDeform',axis:'X',angle:12},expanded,true],
+    [{type:'shrinkwrap',cutter:0,mm:2},expanded,true],
     [{type:'setNormals',triangles:[0],axis:[0,0,1]},expanded],
     [{type:'markSeam',...parts([0,1])},expanded],
     [{type:'vertexPatch',moves:[[1,[1.1,0,0]]]},expanded],

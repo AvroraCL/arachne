@@ -224,6 +224,31 @@ test('array, mirror and solidify keep the source diagonal for UV and color inter
   }
 });
 
+test('zero bend and parallel shrinkwrap retain polygon interpolation and authored normals on replay',async()=>{
+  const {doc,bin}=unpack(fixture([[0,0,0],[1,0,0],[1,1,0],[0,1,0]],[[0,1,3,1,2,3]]));
+  const w=writer(doc,bin),part=doc.meshes[0].primitives[0];
+  part.extras={arachneFaceGroups:[0,0]};
+  part.attributes.NORMAL=w.attribute(Array(4).fill([0,.6,.8]).flat(),'VEC3',5126);
+  part.attributes.COLOR_0=w.attribute([1,0,0,0,1,0,1,0,0,0,1,0],'VEC3',5126);
+  part.attributes.TEXCOORD_0=w.attribute([0,0,1,0,1,1,.5,1],'VEC2',5126);
+  doc.nodes.push({mesh:0,translation:[0,0,1]});doc.scenes[0].nodes.push(1);
+  const source=w.finish();
+  function signature(bytes,node=0){
+    const face=loadPart(unpack(bytes),node).faces.get(0);
+    return triangles(face).map(tri=>tri.map(i=>[...face[i].extra.COLOR_0,...face[i].uv.toArray(),...face[i].n.toArray()]));
+  }
+  const expected=signature(source);
+  for(const op of [{type:'curveDeform',axis:'X',angle:0},{type:'shrinkwrap',cutter:1,mm:0}]){
+    const first=await edit(source,op);
+    const replay=await edit(first.bytes,op,{index:0});
+    const baked=await evaluateMesh(replay.bytes,{stack:{node:0,index:0,action:'apply'}});
+    for(const result of [first,replay,baked]){
+      assert.deepEqual(signature(result.bytes),expected,op.type);
+      assert.deepEqual(signature(result.bytes,1),expected);
+    }
+  }
+});
+
 test('flipping selected normals reverses their tangent sign without changing a shared corner',async()=>{
   const {doc,bin}=unpack(fixture([[0,0,0],[1,0,0],[1,1,0],[0,1,0]],[[0,1,2,0,2,3]]));
   const w=writer(doc,bin),part=doc.meshes[0].primitives[0];

@@ -197,6 +197,7 @@ function wrap(op,{doc,part,primitiveCount,hidden}){
 }
 
 function deform(inputs,op,context){
+  if(op.copyTriangles&&op.type==='curveDeform'&&!op.control&&op.angle===0)return;
   const points=[],ids=new Map();
   for(const mesh of inputs)for(const face of mesh.faces.values())for(const c of face)
     if(!ids.has(c.p))ids.set(c.p,points.push(c.p.toArray())-1);
@@ -215,9 +216,19 @@ function deform(inputs,op,context){
       const r=q.slice();r[axis]=p.x-t.y*q[b];r[b]=p.y+t.x*q[b];return new Vector3(...r);
     });
   }else result=modelTools({mode:'bend',points,axis,angle:op.angle}).map(q=>new Vector3(...q));
+  const offset=new Vector3(),delta=new Vector3(),moved=c=>result[ids.get(c.p)];
   for(const mesh of inputs)for(const [id,face] of mesh.faces){
-    const f=face.map(c=>({...c,p:result[ids.get(c.p)],n:null}));
-    polygonNormal(f);triangles(f);mesh.faces.set(id,f);
+    // Projection can be a pure translation. Flattening its authored split
+    // normals, or changing its diagonal, alters shading on an unchanged face.
+    offset.subVectors(moved(face[0]),face[0].p);
+    const translated=op.copyTriangles&&face.every(c=>delta.subVectors(moved(c),c.p).equals(offset));
+    const f=face.map(c=>({...c,p:moved(c),n:translated?c.n:null}));
+    polygonNormal(f);
+    if(op.copyTriangles&&face.length>3){
+      f.sourceTriangles=face.sourceTriangles??triangles(face);
+      if(!translated)for(const tri of f.sourceTriangles)polygonNormal(tri.map(i=>f[i]));
+    }else triangles(f);
+    mesh.faces.set(id,f);
   }
 }
 

@@ -97,7 +97,7 @@ export function traceClipping(bytes,node,owners){
 }
 
 export const triangleRigSteps=new Set(['weightedNormals','setNormals','markSeam','clearSeam','vertexPatch',
-  'triangulateFaces','flipNormals','normalsOutside','normalsInside']);
+  'triangulateFaces','flipNormals','normalsOutside','normalsInside','curveDeform','shrinkwrap']);
 
 export function rigBindings(before,after,request,steps,owners,frames,trace,materialFragments){
   const readInput=()=>({...unpack(before),materialFragments});
