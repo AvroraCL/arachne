@@ -107,7 +107,9 @@ try{
   const cdp=await page.context().newCDPSession(page);
   async function pen(u,v){
     const [x,y]=await point(u,v),base={x,y,pointerType:'pen',button:'left'};
-    await cdp.send('Input.dispatchMouseEvent',{...base,type:'mousePressed',buttons:1,clickCount:1,force:.25});
+    await cdp.send('Input.dispatchMouseEvent',{...base,type:'mousePressed',buttons:1,clickCount:1,force:0});
+    for(const force of [.25,.12])
+      await cdp.send('Input.dispatchMouseEvent',{...base,type:'mouseMoved',buttons:1,force});
     await cdp.send('Input.dispatchMouseEvent',{...base,type:'mouseReleased',buttons:0,clickCount:1,force:0});
   }
   const strokeStart=await point(.34,.35),strokeMid=await point(.34,.39),strokeEnd=await point(.34,.435);
@@ -127,7 +129,7 @@ try{
   await page.keyboard.press('Escape');
   await pen(.55,.35);await saved('只用压感控制不透明度');
   assert.equal(layer().strokes[1].pressureMode,undefined);
-  assert.equal(layer().strokes[1].stamps[0][2],.25);
+  assert.deepEqual(layer().strokes[1].stamps.map(stamp=>stamp[2]),[.25,.12]);
 
   await popup.click();await numeric(tips,'平滑',85);await page.keyboard.press('Escape');
   await page.mouse.move(...await point(.48,.53));await page.mouse.wheel(0,-830);

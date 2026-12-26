@@ -339,6 +339,19 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
         onStrokeLimit();
         return index>0;
       }
+      // Only the first sample of a stationary path paints. Keep its peak
+      // pressure and the latest pressure for interpolation once the pen moves.
+      if(!start&&sample.length===3&&stamps.length){
+        const first=g.stroke.breaks.at(-1)??0,head=stamps[first],last=stamps.at(-1);
+        if(stamps.length<=first+2&&head[0]===sample[0]&&head[1]===sample[1]&&
+           last[0]===sample[0]&&last[1]===sample[1]){
+          stamps.length=first+1;
+          if(sample[2]>=head[2]){
+            stamps[first]=sample;
+            continue;
+          }
+        }
+      }
       if(stamps.length>=2048)Object.assign(g.stroke,thinBrushHistory(stamps,g.stroke.breaks));
       if(start){
         breakpoint++;
