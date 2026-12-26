@@ -1151,7 +1151,8 @@ fn main() -> ExitCode {
     }
     let schema = matches!(&cli.command, Command::Studio(studio::Studio::Schema { .. }) | Command::Limits(_));
     let plugin_command = matches!(&cli.command, Command::Plugin(_) | Command::Job(_) | Command::Aep(_));
-    let checking = matches!(&cli.command, Command::Deliver(_) | Command::Check(_) | Command::Draw(_) | Command::Ui(_) | Command::Viewport(_));
+    let checking = matches!(&cli.command, Command::Deliver(_) | Command::Check(_) | Command::Draw(_) | Command::Ui(_) | Command::Viewport(_)
+        | Command::Part(scene::Edit::CheckGeometry { .. }));
     let projected = matches!(&cli.command, Command::Material(Material::Layers{query,..}|Material::Inspect{query,..}) if !query.fields.is_empty());
     // Executable recipes and plugin protocol replies have fixed JSON shapes.
     // Ordinary commands never open the plugin catalog or start its runtime.

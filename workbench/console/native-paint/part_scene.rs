@@ -1,4 +1,5 @@
 //! Compile named, editable primitive parts to the workbench's native GLB input.
+mod geometry;
 mod slots;
 use crate::{
     glb_binary::{split_glb, write_glb_stream},
@@ -6,6 +7,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+pub use geometry::check_geometry;
 pub use slots::check_materials;
 use std::{
     collections::{HashMap, HashSet},
