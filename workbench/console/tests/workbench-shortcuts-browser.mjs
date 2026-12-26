@@ -1,0 +1,61 @@
+// Exercise capture-phase listeners, native focus and default key actions without a user project.
+import {chromium} from 'playwright-core';
+import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
+
+const browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER});
+try{
+  const page=await browser.newPage();
+  await page.route('**/*',route=>{
+    const name=new URL(route.request().url()).pathname.slice(1);
+    if(!name)return route.fulfill({contentType:'text/html',body:`
+      <script type="importmap">{"imports":{"three":"/three.module.js","three/addons/":"/addons/"}}</script>
+      <div data-workspace="animation">
+        <section class="editor-area" data-editor="timeline">
+          <header class="area-header"><select><option>时间轴</option></select>
+            <details class="area-menu"><summary>区域操作</summary></details></header>
+          <canvas id="timeline" tabindex="0"></canvas>
+        </section>
+        <section class="editor-area" data-editor="scene"><button id="scene">场景</button></section>
+        <section class="editor-area" data-editor="viewport"><canvas id="view" tabindex="0"></canvas></section>
+      </div>`});
+    if(/^addons\/[\w/-]+\.js$/.test(name))return route.fulfill({contentType:'application/javascript',
+      path:fileURLToPath(new URL('../node_modules/three/examples/jsm/'+name.slice(7),import.meta.url))});
+    if(!/^[\w.-]+\.(m?js|wasm)$/.test(name))return route.abort();
+    const base=name.startsWith('three.')?'../node_modules/three/build/':'../public/';
+    return route.fulfill({path:fileURLToPath(new URL(base+name,import.meta.url)),
+      contentType:name.endsWith('.wasm')?'application/wasm':'application/javascript'});
+  });
+  await page.goto('http://localhost/');
+  await page.evaluate(async()=>{
+    const {createSession}=await import('/animation-session.mjs');
+    const {enhanceSelectMenu}=await import('/paint-select.mjs');
+    const select=document.querySelector('select');
+    enhanceSelectMenu(select);
+    select.closest('.custom-select').classList.add('area-editor-picker');
+    const animation={start:1,end:9,fps:24,tracks:[{kind:'object',target:'*',keys:[1,9].map(frame=>({
+      frame,values:[frame,0,0,0,0,0,1,1,1],interpolation:'linear'
+    }))}]};
+    window.commands=[];
+    const project={document:{id:'example',revision:1,paint:{animation}},subscribe:()=>()=>{},origin:()=>({}),
+      commands:async items=>{commands.push(...items);}};
+    window.session=createSession(project,()=>null,e=>{throw e;});
+  });
+  const press=async(selector,key)=>{
+    await page.locator(selector).press(key);
+    return page.evaluate(()=>commands.splice(0));
+  };
+  for(const [selector,key] of [['.custom-select-button','Delete'],['summary','Backspace'],['#scene','i']]){
+    assert.deepEqual(await press(selector,key),[],selector+' must not edit timeline keys');
+  }
+  await press('#scene','ArrowRight');
+  assert.equal(await page.evaluate(()=>session.frame),1);
+  await press('summary','Space');
+  assert.equal(await page.locator('details').evaluate(e=>e.open),true);
+  assert.equal(await page.evaluate(()=>session.playing),false);
+  await press('summary','Space');
+  assert.equal((await press('#view','i')).length,1);
+  const [removed]=await press('#timeline','Delete');
+  assert.deepEqual(removed.patch[0].remove,[1]);
+  console.log('PASS editor focus, area menus, timeline deletion and viewport insertion');
+}finally{await browser.close();}
