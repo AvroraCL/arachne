@@ -24,6 +24,8 @@ export function assemblyStep(request,count){
      nodes.some(i=>!Number.isSafeInteger(i)||i<0||i>=count)||new Set(nodes).size!==nodes.length)
     throw Error('请重新选择要处理的网格');
   const step={type,node,nodes};
+  // Old separation recipes used slot-local IDs and must keep their node order.
+  if(type==='separateLoose')step.sharedPositions=true;
   // Raw glTF may repeat a position on each side of an attribute seam.
   // Keep legacy recipes on their original accessor-based indexing.
   if(surfaceTypes.has(type)||topologyTypes.has(type))step.geometricEdges=true;
@@ -155,11 +157,17 @@ export function assembleMesh(op,{file,doc,changed,hidden,part,primitiveCount,ind
       centers[id]=box.getCenter(new Vector3()).toArray();
     }
   }
+  // In-flight edits can allocate new IDs independently for each slot.
+  const positions=op.sharedPositions?source(node).primitives.map((p,i)=>
+    changed.has(node+':'+i)?undefined:p.attributes?.POSITION):[];
   const inputs=partitions.has(type)?partsOf(node):[];
   if(op.parts?.some(p=>!inputs[p.primitive]))throw Error('选中的面已变化，请重新选择');
   const parts=inputs.map((mesh,i)=>{
     const out={count:mesh.faces.size,material:mesh.material};
-    if(type==='separateLoose')out.faces=Array.from(mesh.faces.values(),face=>face.map(c=>c.id));
+    if(type==='separateLoose'){
+      out.position=positions[i];
+      out.faces=Array.from(mesh.faces.values(),face=>face.map(c=>c.id));
+    }
     const picked=op.parts?.find(p=>p.primitive===i);
     if(picked){
       const rows=new Map([...mesh.faces.keys()].map((id,j)=>[id,j]));
