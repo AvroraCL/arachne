@@ -8,7 +8,7 @@ use crate::document_png::{encode_filtered_scanlines, luma_byte, open_png, read_p
 use crate::file_hash::{digest_hex, HashWriter};
 use crate::glb_binary::write_glb;
 use crate::glb_image::Image;
-use crate::glb_mesh_export::{append_normals, append_vectors};
+use crate::glb_mesh_export::{append_normals, append_vectors, translation_only};
 use crate::glb_registration::{field, set, Object, Replay};
 use crate::glb_texture_maps::TextureExtensions;
 use crate::glb_topology::{group_positions_agree, Document};
@@ -747,9 +747,10 @@ fn apply_modeling(
         let mut attributes: Object = required(primitive, "attributes")?;
         // Morph normals and tangents are deltas from the authored base frame.
         // Replacing that frame would change every pose, even for a translation.
-        let keep_frame = part.normal >= 0 && field::<Vec<Object>>(primitive, "targets")?
+        let morph_frame = field::<Vec<Object>>(primitive, "targets")?
             .is_some_and(|targets| targets.iter().any(|target|
                 target.contains_key("NORMAL") || target.contains_key("TANGENT")));
+        let keep_frame = part.normal >= 0 && (morph_frame || translation_only(&part_info.positions, points));
         let faces = (!keep_frame).then(|| part_info.triangle_indices());
         let position = if let Some(&(_, index)) = variants.iter().find(|&&(prior, _)| prior == points) {
             if let Some(faces) = &faces {

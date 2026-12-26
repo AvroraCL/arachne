@@ -504,3 +504,39 @@ test('native model and paint exports retain the authored base frame for skinned 
     assert.deepEqual(model.getVertexPosition(0,new Vector3()).toArray(),[3,0,4]);
   }
 });
+
+test('translating all skinned vertices retains custom normals and tangents, unlike deformation',{
+  skip:fs.existsSync(tools)?false:'build the Rust workbench tools for GLB delivery'
+},async t=>{
+  const {writer,unpack,rows}=await import('../mesh-glb.mjs');
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-translate-'));
+  t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
+  const doc={asset:{version:'2.0'},scene:0,scenes:[{nodes:[0,1]}],
+    nodes:[{mesh:0,skin:0},{name:'Root'}],skins:[{joints:[1]}],materials:[{name:'Body'}],
+    accessors:[],bufferViews:[],buffers:[{}]};
+  const w=writer(doc,Buffer.alloc(0)),vec=row=>w.attribute([...row,...row,...row],'VEC'+row.length,5126);
+  const attributes={POSITION:w.attribute([0,0,0,1,0,0,0,1,0],'VEC3',5126),
+    NORMAL:vec([0,.6,.8]),TANGENT:vec([1,0,0,-1]),TEXCOORD_0:w.attribute([0,0,1,0,0,1],'VEC2',5126),
+    JOINTS_0:w.attribute(Array(12).fill(0),'VEC4',5123),WEIGHTS_0:vec([1,0,0,0])};
+  doc.meshes=[{primitives:[{attributes,material:0}]}];
+  const file=path.join(temp,'input.glb'),source=w.finish(),cfg=path.join(temp,'config.json');
+  fs.writeFileSync(file,source);
+  for(const vertices of [[0,1,2],[0,1]]){
+    const out=path.join(temp,vertices.length+'.glb');
+    const steps=[{matrix:[1,0,0,0,0,1,0,0,0,0,1,0,.1,-.2,.3,1],targets:[{mesh:0,vertices}]}];
+    fs.writeFileSync(cfg,JSON.stringify({out,revision:1,model:{file,sha256:sha(source),uvSha256:''},
+      modeling:{modelSha256:sha(source),steps}}));
+    const result=spawnSync(tools,['model-glb',cfg],{encoding:'utf8'});
+    assert.equal(result.status,0,result.stderr);
+    const edited=unpack(fs.readFileSync(out)),d=edited.doc;
+    const a=d.meshes[d.nodes[0].mesh].primitives[0].attributes;
+    assert.deepEqual(rows(edited,a.POSITION,'VEC3')[0],[.1,-.2,.3].map(Math.fround));
+    if(vertices.length===3){
+      assert.equal(a.TANGENT,attributes.TANGENT);
+      assert.equal(a.NORMAL,attributes.NORMAL);
+    }else{
+      assert.equal(a.TANGENT,undefined);
+      assert.notEqual(a.NORMAL,attributes.NORMAL);
+    }
+  }
+});

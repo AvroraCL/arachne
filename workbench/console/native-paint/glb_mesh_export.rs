@@ -1,8 +1,30 @@
 //! Pack edited positions and freshly accumulated normals for GLB delivery.
 
+use crate::glb_binary::Rows;
 use crate::mesh_vectors::{cross, difference, dot, Point};
 
 type EncodedVector = [u8; 12];
+
+// Replay rounds each edited position to f32. Intersect the ranges of offsets
+// that could produce those values instead of comparing rounded deltas directly.
+pub(crate) fn translation_only(source: &Rows<'_>, points: &[Point]) -> bool {
+    let mut low = [f64::NEG_INFINITY; 3];
+    let mut high = [f64::INFINITY; 3];
+    for (row, point) in points.iter().enumerate() {
+        let original = source.vector::<3>(row);
+        for axis in 0..3 {
+            let value = point[axis] as f32;
+            let shift = point[axis] - original[axis];
+            let bound = |adjacent: f32| shift + (f64::from(adjacent) - point[axis]) * 0.5;
+            low[axis] = low[axis].max(bound(value.next_down()));
+            high[axis] = high[axis].min(bound(value.next_up()));
+            if low[axis] > high[axis] {
+                return false;
+            }
+        }
+    }
+    true
+}
 
 pub(crate) fn append_vectors(
     points: &[Point],
