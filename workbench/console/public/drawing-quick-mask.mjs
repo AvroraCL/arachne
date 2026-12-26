@@ -1,6 +1,16 @@
 import {drawingOverlay} from './drawing-overlay.mjs';
 import {documentClip,brushGridScale} from './image-document-size.mjs';
 
+// The native stencil uses a radius of 0.8 times the supplied grid units.
+// Keep both the cursor and the overlay on the quantized brush footprint.
+export function quickMaskTip(doc,value){
+  const scale=brushGridScale(doc);
+  const maximum=Math.max(1,Math.min(256,Math.round(512*.8/scale)));
+  const radius=Math.max(1,Math.min(maximum,Math.round(value)));
+  const gridRadius=Math.min(512,Math.max(1,Math.round(radius*scale/.8)));
+  return {radius,maximum,gridRadius};
+}
+
 export function quickMask(options){
   const {selection,origin,doc,brush}=options;
   const original=selection.snapshot(),strokes=[],redo=[];
@@ -17,23 +27,24 @@ export function quickMask(options){
   surface.append(overlay,cursor);
   const ctx=overlay.getContext('2d'),initial=base.getContext('2d');
   const red='#d12a31';
-  let protect=!!original,radius=brush.uvRadius,active=null;
+  let protect=!!original,settings=quickMaskTip(doc,brush.uvRadius),active=null;
   const select=button('选入',()=>setProtect(false)),exclude=button('保护',()=>setProtect(true));
   const undo=button('撤销',()=>travel(strokes,redo)),again=button('重做',()=>travel(redo,strokes));
   const label=document.createElement('label'),size=document.createElement('input');
-  Object.assign(size,{type:'number',min:1,max:256,value:radius});
+  Object.assign(size,{type:'number',min:1,max:settings.maximum,value:settings.radius});
   size.setAttribute('aria-label','蒙版半径');
-  size.onchange=()=>{radius=Math.round(Math.max(1,Math.min(256,size.valueAsNumber||radius)));size.value=radius;};
+  size.onchange=()=>{settings=quickMaskTip(doc,size.valueAsNumber||settings.radius);size.value=settings.radius;};
   label.append('半径 ',size,' px');bar.append(select,exclude,label,undo,again);
   const update=()=>{undo.disabled=!strokes.length;again.disabled=!redo.length;};
   function setProtect(value){
     protect=value;select.setAttribute('aria-pressed',String(!value));exclude.setAttribute('aria-pressed',String(value));
   }
   function local([x,y]){return [(x-l)/(r-l)*overlay.width,(y-t)/(b-t)*overlay.height];}
+  const tipWidth=gridRadius=>gridRadius*1.6*overlay.width/((r-l)*4096);
   function draw(stroke,points=stroke.points){
     ctx.save();ctx.globalCompositeOperation=stroke.protect?'source-over':'destination-out';
     ctx.strokeStyle=ctx.fillStyle=red;ctx.lineCap=ctx.lineJoin='round';
-    const width=stroke.radius*1.6*overlay.width/((r-l)*4096);
+    const width=tipWidth(stroke.radius);
     ctx.lineWidth=width;
     ctx.beginPath();
     if(points.length===1){ctx.arc(...local(points[0]),width/2,0,Math.PI*2);ctx.fill();}
@@ -49,13 +60,13 @@ export function quickMask(options){
     if(!active&&from.length){to.push(from.pop());redraw();dialog.focus({preventScroll:true});}
   }
   function tip(e){
-    const [x,y]=local(point(e)),diameter=radius*2*overlay.width/doc.width;
+    const [x,y]=local(point(e)),diameter=tipWidth(active?.stroke.radius??settings.gridRadius);
     Object.assign(cursor.style,{left:x/overlay.width*100+'%',top:y/overlay.height*100+'%',width:diameter/overlay.width*100+'%',height:diameter/overlay.height*100+'%'});
     cursor.hidden=false;
   }
   surface.onpointerdown=e=>{
     if(e.button!==0||active||confirm.disabled)return;
-    const stroke={radius:Math.min(512,Math.max(1,Math.round(radius*brushGridScale(doc)/.8))),
+    const stroke={radius:settings.gridRadius,
       points:[point(e)],opacity:255,protect:protect!==e.altKey};
     active={id:e.pointerId,stroke};surface.setPointerCapture(e.pointerId);
     draw(stroke);tip(e);e.preventDefault();
@@ -81,7 +92,7 @@ export function quickMask(options){
     if((e.metaKey||e.ctrlKey)&&key==='z'){e.preventDefault();(e.shiftKey?again:undo).click();}
     else if(e.metaKey||e.ctrlKey)return;
     else if(['x','b','e'].includes(key))setProtect(key==='x'?!protect:key==='e');
-    else if(['[',']'].includes(key)){size.value=radius*(key==='['?.85:1.15);size.onchange();}
+    else if(['[',']'].includes(key)){size.value=settings.radius*(key==='['?.85:1.15);size.onchange();}
   });
   initial.fillStyle=red;initial.fillRect(0,0,base.width,base.height);
   setProtect(protect);update();confirm.disabled=!!original;
