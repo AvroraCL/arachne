@@ -561,3 +561,30 @@ test('an island move splits only point contacts and transfers paint by the final
     }
   }
 });
+
+test('UV relaxation measures the same visible edges before and after applying reflected non-uniform scale',async()=>{
+  const file=unpack(cube()),out=writer(file.doc,file.bin),part=file.doc.meshes[0].primitives[0];
+  const material=file.doc.materials[part.material].name;
+  delete part.extras;
+  part.attributes={POSITION:out.attribute([0,0,0,1,0,0,1,1,0,0,1,0,.25,.5,0],'VEC3',5126),
+    TEXCOORD_0:out.attribute([0,0,1,0,1,1,0,1,.7,.3],'VEC2',5126)};
+  part.indices=out.attribute([0,1,4,1,2,4,2,3,4,3,0,4],'SCALAR',5125);
+  const initial=out.finish(),source=unpack(initial);
+  source.doc.nodes[0].matrix=[-4,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+  const scaled=writer(source.doc,source.bin).finish(),operation={type:'uvRelax',material,selected:[],pins:[]};
+  const baked=(await evaluateMesh(scaled,{operation:{type:'applyTransform',node:0,nodes:[0],mode:'all'}})).bytes;
+  async function center(bytes,pending){
+    const result=await evaluateMesh(bytes,{operation},pending);
+    return readUVLayout(unpack(result.bytes),material).layout[0].vertices.find(([u,v])=>u>0&&u<1&&v>0&&v<1);
+  }
+  const expected=await center(baked);
+  assert.ok(expected&&expected[0]<.3);
+  assert.deepEqual(await center(scaled),expected);
+  assert.deepEqual(await center(initial,scaled),expected);
+  const moved=unpack(scaled),out2=writer(moved.doc,moved.bin);
+  moved.doc.meshes[0].primitives[0].attributes.POSITION=
+    out2.attribute([0,0,0,1,0,0,1,1,0,0,1,0,.75,.5,0],'VEC3',5126);
+  const pending=out2.finish(),other=await center(pending);
+  assert.ok(other[0]>.7);
+  assert.deepEqual(await center(initial,pending),other);
+});

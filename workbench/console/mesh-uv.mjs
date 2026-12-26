@@ -294,14 +294,20 @@ export function copyUVSet(file,{material,set,from=0},history=false){
   return inputs.map(({node,primitive,part})=>({node,primitive,
     values:history?undefined:rows(file,part.attributes[coordinate(from)],'VEC2').flat()}));
 }
-export function relaxUV(file,{material,set=0,selected,pins,keepPaint}){
+export function relaxUV(file,{material,set=0,selected,pins,keepPaint},evaluated=file){
   const changes=[];
   let base=0;
   const wanted=new Set(selected),locked=new Set(pins);
   for(const {node,primitive,part} of parts(file,material)){
     const {vertices,corners,positions,rows:ids}=topology(file,part,set);
     const xyz=[],movable=[],fixed=[];
-    ids.forEach((id,i)=>{xyz[id]=positions[i];});
+    // Selection IDs come from the UV editor's original topology. The edge
+    // lengths include pending object and vertex edits from the viewport.
+    const matrix=worldMatrix(evaluated.doc,node).elements;
+    const live=evaluated.doc.meshes[evaluated.doc.nodes[node].mesh].primitives[primitive];
+    const points3=live===part?positions:rows(evaluated,live.attributes.POSITION,'VEC3');
+    if(points3.length!==ids.length)throw Error('UV 选区已改变');
+    ids.forEach((id,i)=>{if(id!=null)xyz[id]=points3[i];});
     vertices.forEach((_,i)=>{
       if(locked.has(base+i))fixed.push(i);
       if(!wanted.size||wanted.has(base+i))movable.push(i);
@@ -309,7 +315,7 @@ export function relaxUV(file,{material,set=0,selected,pins,keepPaint}){
     base+=vertices.length;
     if(!movable.length)continue;
     const job=spawnSync(paintToolsExecutable(),['uv-relax'],{encoding:'utf8',windowsHide:true,maxBuffer:128*1024*1024,
-      input:JSON.stringify({points:vertices,corners,positions:xyz,movable,pins:fixed})});
+      input:JSON.stringify({points:vertices,corners,positions:xyz,matrix,movable,pins:fixed})});
     if(job.error)throw job.error;
     if(job.status)throw Error(job.stderr.trim()||'UV 松弛失败');
     const points=JSON.parse(job.stdout).flatMap(([u,v],i)=>

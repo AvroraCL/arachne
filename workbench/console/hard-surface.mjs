@@ -513,10 +513,11 @@ export async function measureViewportSteps(bytes,measure){
 async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace){
   const binary=request.previewEncoding==='binary32';
   const current=unpack(bytes),previous=request[stackState]??recipe(current,request.useCurrentMesh===true&&request.index==null);
-  if(request.operation?.type==='uvRelax')request={...request,operation:relaxUV(current,request.operation)};
+  const relax=request.operation?.type==='uvRelax';
   const set=request.operation?.set??0,copy=request.operation?.type==='uvCopy';
-  const atlas=request.operation?.type==='uvAtlas',uvEdit=copy||atlas||request.operation?.type==='uvEdit';
+  const atlas=request.operation?.type==='uvAtlas',uvEdit=copy||atlas||relax||request.operation?.type==='uvEdit';
   const target=uvEdit&&bakedBytes?unpack(bakedBytes):current;
+  if(relax)request={...request,operation:relaxUV(current,request.operation,target)};
   if(atlas&&request.preview)return planUVAtlas(target,request.operation,true);
   if(uvEdit&&(request.index!=null||request.beforeModifiers||request.preview))throw Error('UV 调整只能用于当前网格');
   const edits=copy?copyUVSet(target,request.operation,!!previous):atlas?planUVAtlas(target,request.operation):uvEdit?planUVEdit(current,request.operation):null;

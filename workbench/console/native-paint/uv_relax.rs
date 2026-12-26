@@ -8,6 +8,7 @@ use std::{
 struct Input {
     points: Vec<[f64; 2]>,
     positions: Vec<[f64; 3]>,
+    matrix: Option<[f64; 16]>,
     corners: Vec<usize>,
     movable: Vec<usize>,
     pins: Vec<usize>,
@@ -19,7 +20,8 @@ fn area(p: &[[f64; 2]], t: &[usize]) -> f64 {
 pub fn run(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::error::Error>> {
     let Input {
         mut points,
-        positions,
+        mut positions,
+        matrix,
         corners,
         movable,
         pins,
@@ -30,6 +32,17 @@ pub fn run(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::erro
         || corners.iter().chain(&movable).chain(&pins).any(|&i| i >= n)
     {
         return Err("UV 选区已改变".into());
+    }
+    // Inverse-length weights use the evaluated mesh's world metric. Omit
+    // translation to avoid subtracting nearly equal, large world coordinates.
+    if let Some(m) = matrix {
+        for position in &mut positions {
+            let [x, y, z] = *position;
+            *position = std::array::from_fn(|i| m[i] * x + m[4 + i] * y + m[8 + i] * z);
+            if !position.iter().all(|v| v.is_finite()) {
+                return Err("UV 网格变换无效".into());
+            }
+        }
     }
     let mut edges = BTreeMap::new();
     let mut fixed = vec![true; n];
