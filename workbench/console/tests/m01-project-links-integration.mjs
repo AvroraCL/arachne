@@ -4,16 +4,15 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import {unpack,writer} from '../mesh-glb.mjs';
 await using tmp=await createTestRun('m01links-');
-const id=process.argv[2]??'de204ee8-87b3-455e-a1f0-06c269d09156';
-assert.match(id,/^[a-zA-Z0-9_-]+$/);
 process.env.ARACHNE_DATA_DIR=tmp.path;
 process.env.ARACHNE_ALLOW_EXTERNAL_DATA='1';
 const {read,travel}=await import('../store.mjs');
 const {updateProjectGlb}=await import('../model-registration.mjs');
-await fs.cp('data/projects/'+id,path.join(tmp.path,'projects',id),{recursive:true});
+const {restorePaint,savePaintCopy,runPaintCommands}=await import('../paint.mjs');
+const archive=path.resolve(import.meta.dirname,'../../../examples/m01/M-01.arcd');
+const {id}=await restorePaint(archive,tmp.path);
 const d=read(id);
 const {projectLinks}=await import('../project-links.mjs');
-const {savePaintCopy,runPaintCommands}=await import('../paint.mjs');
 let target=await savePaintCopy(d,{revision:d.revision,name:'测试'});
 const link=async request=>{
  const start=performance.now();
@@ -22,15 +21,12 @@ const link=async request=>{
  target=read(next.id);
 };
 await link({action:'link',kind:'collection',key:'head'});
-const mesh=()=>unpack(requireFile).doc;
-let requireFile=await fs.readFile(target.source.reviewSource);
-
-assert.ok(mesh().nodes.length>80);
-const length=requireFile.length;
+const mesh=async()=>unpack(await fs.readFile(target.source.reviewSource)).doc;
+assert.equal((await mesh()).nodes.length,92);
+const length=(await fs.stat(target.source.reviewSource)).size;
 const ref=target.paint.assetLinks[0];
 for(let i=0;i<3;i++)await link({action:'refresh',id:ref.id});
-requireFile=await fs.readFile(target.source.reviewSource);
-assert.equal(length,requireFile.length);
+assert.equal(length,(await fs.stat(target.source.reviewSource)).size);
 await link({action:'link',kind:'material',key:'Signal',target:'Alloy'});
 const mat=target.paint.assetLinks.at(-1);
 const src=unpack(await fs.readFile(d.source.reviewSource));
@@ -41,8 +37,8 @@ const file=path.join(dir,'edit.glb');
 await fs.writeFile(file,writer(src.doc,src.bin).finish());
 await updateProjectGlb(read(id),d.revision,file,dir);
 await link({action:'refresh',id:ref.id});
-requireFile=await fs.readFile(target.source.reviewSource);
-assert.ok(Math.abs(mesh().nodes.at(-1).matrix[12]-.22)<.0001);
+const refreshed=await mesh();
+assert.ok(Math.abs(refreshed.nodes.find(n=>n.name?.endsWith('_Marker_R')).matrix[12]-.22)<.0001);
 
 const update=async(doc,value)=>runPaintCommands(doc,{revision:doc.revision,operations:[{op:'textureSet',name:'Signal',edit:{op:'base',patch:{roughness:value}}}]});
 for(let i=0;i<5;i++){
@@ -56,3 +52,37 @@ travel(target.id,target.revision,'undo');
 target=read(target.id);
 assert.equal(target.paint.assetLinks.length,2);
 await link({action:'link',kind:'model'});
+assert.equal((await mesh()).nodes.length,172);
+const local={revision:target.revision,operations:[{op:'textureSet',name:'Alloy',edit:{op:'base',patch:{roughness:.12}}}]};
+target=await runPaintCommands(target,local);
+await update(read(id),.83);
+await assert.rejects(link({action:'refresh',id:mat.id}),/本地材质已修改/);
+assert.equal(read(target.id).paint.textureSets.Alloy.base.roughness,.12);
+
+// A linked group has one editable definition and one undo entry, including
+// when the edit starts in a secondary texture set.
+const {makeNode,defaultPaintStackGraph}=await import('../public/material-graph.mjs');
+const {editAppearance}=await import('../public/shader-workflow.mjs');
+const shader=(name,edit)=>({op:'textureSet',name,edit:{op:'shader',...edit}});
+const graph=structuredClone(d.paint.materialGraph??defaultPaintStackGraph(d.paint));
+graph.nodes.push(makeNode('checker',0,0,'pattern'),makeNode('mapRange',240,0,'map'));
+graph.links.push({from:{node:'pattern',port:'value'},to:{node:'map',port:'value'}});
+const group=editAppearance(graph,new Set(['pattern','map']),'group','漆面');
+const run=async(...operations)=>{
+ const doc=read(id);
+ return runPaintCommands(doc,{revision:doc.revision,operations});
+};
+const primary=d.source.material;
+let saved=await run(shader(primary,{graph:group}));
+for(const name of ['Signal','Alloy','Graphite']){
+ const key=saved.paint.materialGraph.nodes.find(n=>n.id==='pattern').ui.group;
+ saved=await run(shader(name,{linkFrom:primary,group:key}));
+}
+const edited=structuredClone(saved.paint.textureSets.Signal.materialGraph);
+edited.nodes.find(n=>n.id==='pattern').params.scale=17;
+const before=saved.paint.materialGraph;
+saved=await run(shader('Signal',{graph:edited}));
+for(const set of [saved.paint,...['Signal','Alloy','Graphite'].map(n=>saved.paint.textureSets[n])])
+ assert.equal(set.materialGraph.nodes.find(n=>n.id==='pattern').params.scale,17);
+travel(id,saved.revision,'undo');
+assert.deepEqual(read(id).paint.materialGraph,before);

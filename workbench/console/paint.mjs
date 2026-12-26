@@ -1959,7 +1959,7 @@ export async function restorePaint(archive,scratch){
   const {geometry}=manifest;
   const paint=restoreArchivedPaint(manifest.paint);
   // Also check the Web/WASM hand-off, including archives made before inventories.
-  for(const [key,label] of [['sceneCollections','集合'],['objectNames','物体名称'],['objectShading','物体着色'],['textureSets','纹理集'],
+  for(const [key,label] of [['assetLinks','工程引用'],['sceneCollections','集合'],['objectNames','物体名称'],['objectShading','物体着色'],['textureSets','纹理集'],
       ['materials','材质'],['sourceMaterials','源材质'],['layers','材质图层'],['materialGraph','材质节点'],['uvTransfers','UV 对应表']]){
     if(manifest.paint[key]!=null&&!isDeepStrictEqual(manifest.paint[key],paint[key]))
       throw Error('工程完整性检查失败：恢复后的'+label+'与工程包不一致');

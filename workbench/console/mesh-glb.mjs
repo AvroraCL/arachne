@@ -87,8 +87,12 @@ export function rows({doc,bin},id,type,flat=false){
   return range.decode(bin,range.offset,flat);
 }
 
-export function worldMatrix(doc,id){
-  const parents=new Map();doc.nodes.forEach((node,i)=>node.children?.forEach(c=>parents.set(c,i)));
+export function nodeParents(doc){
+  const parents=new Map();
+  doc.nodes.forEach((node,i)=>node.children?.forEach(c=>parents.set(c,i)));
+  return parents;
+}
+export function worldMatrix(doc,id,parents=nodeParents(doc)){
   const result=new Matrix4(),seen=new Set();
   for(let i=id;i!=null;i=parents.get(i)){
     if(seen.has(i)||!doc.nodes[i])throw Error('物体层级无效');seen.add(i);

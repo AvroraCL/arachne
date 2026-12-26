@@ -9,7 +9,7 @@ import {publishProjectPreparedAssets} from './project-transaction.mjs';
 import {validateProjectPaint} from './paint.mjs';
 import {registerMeshEdit} from './model-registration.mjs';
 import {collectionObjectIds} from './public/scene-collections.mjs';
-import {unpack,worldMatrix} from './mesh-glb.mjs';
+import {unpack,worldMatrix,nodeParents} from './mesh-glb.mjs';
 
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const binding=d=>d.source.files[d.source.reviewSource];
@@ -74,7 +74,8 @@ async function linkMesh(doc,source,record,stage,refresh){
   if(doc.source.format!=='glb'||doc.modeling)throw Error('请使用已应用建模修改的 GLB 工程');
   const {doc:model,objects}=await geometry(source);
   const selected=record.kind==='model'?objects.map(o=>o.id):collectionObjectIds(source.paint.sceneCollections,record.key,objects);
-  const parts=selected.map(index=>({index,matrix:worldMatrix(model,index).toArray(),name:model.nodes[index].name||'Node '+index}));
+  const parents=nodeParents(model);
+  const parts=selected.map(index=>({index,matrix:worldMatrix(model,index,parents).toArray(),name:model.nodes[index].name||'Node '+index}));
   if(!parts.length)throw Error('源集合没有可引用的网格');
   const names=parts.map(p=>p.name).sort();
   if(refresh&&(binding(doc)!==record.digest||JSON.stringify(names)!==JSON.stringify(record.names)))
@@ -114,11 +115,16 @@ export async function projectLinks(doc,b){
   const record=previous?structuredClone(previous):{id:randomUUID(),source:source.id,kind:b.kind,key:b.key,target:b.target};
   const {kind,key,target}=record;
   if(!['model','collection','material'].includes(kind)||!/^[-a-f0-9]{36}$/.test(record.id))throw Error('引用类型或标识无效');
+  if(kind==='material'&&(typeof key!=='string'||typeof target!=='string'))throw Error('请选择源材质和目标材质');
   if(kind==='material'&&links.some(r=>r.kind==='material'&&r.target===target&&r.id!==record.id))throw Error('该材质已有引用');
   const collection=source.paint.sceneCollections?.collections.find(c=>c.id===key);
   if(kind==='collection'&&!collection)throw Error('源集合已移除');
   record.label=source.name+' / '+(kind==='model'?'模型':kind==='collection'?collection.name:key+' → '+target);
-  if(previous&&previous.revision===source.revision)return doc;
+  if(previous&&previous.revision===source.revision){
+    if(kind==='material'&&(!stack(doc,target)||fingerprint(stack(doc,target))!==record.digest))throw Error('本地材质已修改，请先解除引用，保留当前副本');
+    if(kind!=='material'&&record.digest!==binding(doc))throw Error('本地几何已修改，请先解除引用，保留当前副本');
+    return doc;
+  }
   record.revision=source.revision;
   const stage=await fs.mkdtemp(path.join(projectDir(doc.id),'.file-import-'));
   try{return await (kind==='material'?linkStack(doc,source,record,stage):linkMesh(doc,source,record,stage,!!previous));}
