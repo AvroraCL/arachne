@@ -108,6 +108,7 @@ mod model_aliases;
 mod model_binding;
 #[path = "../../model_connectivity.rs"]
 mod model_connectivity;
+mod material_components;
 mod model_bounds;
 mod arrangement;
 mod mesh_winding;

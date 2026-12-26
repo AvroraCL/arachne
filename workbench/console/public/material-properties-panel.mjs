@@ -1,6 +1,6 @@
 import {isSelectionAsset} from './uv-selection-region.mjs';
 import {compareMaterialMask} from './material-mask-compare.mjs';
-import {maskEffectLabels,maskEffectLimit} from './paint-mask-effects.mjs';
+import {maskEffectName,maskEffectLimit} from './paint-mask-effects.mjs';
 import {paintChannels,channelSpecs,effectiveValues,channelBlendChoices,layerChannelBlend} from './paint-channels.mjs';
 import {propertyHeading,propertySection,propertyChannelSwitch,propertyColorValue} from './paint-properties.mjs';
 import {projectionIsCurrent} from './paint-surface-state.mjs';
@@ -108,7 +108,7 @@ export function createMaterialProperties(ctx,stack,{
     const focusedEffectIndex=focusedEffectId?effects.findIndex((effect,i)=>effectIdAt(effect,i)===focusedEffectId):-1;
     if(focusedEffectIndex>=0){
       const effect=effects[focusedEffectIndex];
-      const label=maskEffectLabels[effect.kind]||effect.kind;
+      const label=maskEffectName(effect,session.doc.paint.assets);
       const mode=effect.blend||'replace';
       const sources=maskTarget?paintAnchorSources(session.doc.paint.layers,l).reverse():[];
       propertyHeading(form,{name:label,type:maskTarget?'蒙版效果':'图层效果',icon:maskTarget?maskEffectIcon(effect.kind):colorEffectIcon(effect.kind),scope:undefined});
@@ -191,6 +191,9 @@ export function createMaterialProperties(ctx,stack,{
       const section=propertySection(form,'geometry-mask','几何蒙版',{open:!!mask,
         hint:mask?(mask.enabled?(mask.exclude?'排除 ':'仅包含 ')+mask.objects.length+' 个部件':'已停用'):undefined});
       section.append(localButton('选择模型部件…',()=>startMaterialTool('geometry',l)));
+      const protect=localButton('连通块保护…',()=>startMaterialTool('components',l));
+      protect.title='选取物体内部独立部件，叠加可撤销的 UV 蒙版。对文件夹使用可保护其中所有图层。';
+      section.append(protect);
       if(mask){
         section.append(field('启用几何蒙版','checkbox',mask.enabled,enabled=>editTarget({geometryMask:{...mask,enabled}})),
           field('覆盖范围','select',mask.exclude?'exclude':'include',mode=>editTarget({geometryMask:{...mask,exclude:mode==='exclude'}}),

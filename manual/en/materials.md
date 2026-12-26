@@ -71,6 +71,10 @@ Right-click a layer folder and choose 保存为智能材质. Double-click it in 
 
 **Limit coverage to parts**　In a GLB project, select a layer or folder and open Geometry Mask (几何蒙版). Click parts in the viewport or check them in the list. Choose whether to include or exclude the selection. On M-01, try selecting 陶瓷白上盖 in Porcelain. Removing this restriction leaves the grayscale mask and its strokes intact.
 
+**Protect separate pieces inside an object**　Select a layer or folder and open Geometry Mask → Component Protection (连通块保护). Click to add or remove orange highlights. Select Similar (选相似) compares triangle count, surface area and edge lengths within the same object or, optionally, the current texture set. Review the matches, choose Exclude Selected or Include Only, then apply. Press Esc to cancel.
+
+This tool supports static meshes with UVs in the 0–1 range. Both modes mask out pixels shared with unselected pieces and ask for confirmation when there is overlap. The project stores the result as a mask effect. Apply it to a folder to cover its children and keep it last in the mask processing order. After editing UVs, remove the old effect and recreate the selection.
+
 **Channel levels**　Right-click a layer and choose 添加图层效果 → 色阶. Choose a channel such as roughness, set the input black and white points, adjust gamma and set the output range. Add separate effects for individual RGB components. Masks use grayscale levels. The histogram samples eligible UV texels in a 256 px isolated preview before the effect. Normal vectors are excluded.
 
 **Color adjustments and directional blur**　Right-click a color layer and choose 添加图层效果 for HSL, gradient mapping or color replacement. Map shadows, midtones and highlights separately. For replacement, set tolerance and feather the transition. Directional blur also works on masks. A 0° angle blurs horizontally, 90° vertically. Radius scales with texture resolution.

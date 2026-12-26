@@ -884,6 +884,41 @@ export function queryNearestModelElement(position,indices,edge,world,camera,{x,y
   return Array.from(indices.slice(index*stride,(index+1)*stride));
 }
 
+// Object word followed by three XYZ/UV corners per triangle. Keep large
+// temporary meshes out of the shared high-water-mark gesture buffer.
+function componentBuffer(faces,extra,compute){
+  requireKernel();
+  if(!(faces instanceof Uint32Array)||!faces.length||faces.length%16||faces.length>32000000)throw Error('连通块网格无效或超过 200 万个三角面');
+  const count=faces.length/16,words=count*8+Math.ceil(extra/8);
+  const ptr=kernel.allocate_coordinates(words);
+  try{
+    new Uint32Array(kernel.memory.buffer,ptr,faces.length).set(faces);
+    return compute(ptr,count);
+  }finally{kernel.release_coordinates(ptr,words);}
+}
+export function materialComponents(faces){
+  return componentBuffer(faces,0,(ptr,count)=>{
+    if(!kernel.material_components(ptr,count))throw Error('模型包含无效顶点或 UV');
+    const rows=new Uint32Array(kernel.memory.buffer,ptr,faces.length),labels=new Uint32Array(count);
+    for(let i=0;i<count;i++)labels[i]=rows[i*16];
+    return labels;
+  });
+}
+export function componentMask(faces,labels,selected,{width=4096,height=4096,exclude=true,padding=3}={}){
+  if(![width,height].every(n=>Number.isInteger(n)&&n>0&&n<=4096)||!Number.isInteger(padding)||padding<0||padding>8||
+    labels.length!==faces.length/16||!selected.size)throw Error('请选择连通块并检查蒙版尺寸');
+  const length=width*height;
+  return componentBuffer(faces,length+8,(ptr,count)=>{
+    const rows=new Uint32Array(kernel.memory.buffer,ptr,faces.length);
+    for(let i=0;i<count;i++)rows[i*16]=Number(selected.has(labels[i]));
+    const out=ptr+faces.byteLength;
+    if(!kernel.component_mask(ptr,count,out,width,height,exclude,padding))throw Error('仅支持单个 0–1 UV 区域，请检查越界或大量重叠的面');
+    const stats=new DataView(kernel.memory.buffer,out+length,8);
+    return {covered:stats.getUint32(0,true),shared:stats.getUint32(4,true),width,height,
+      pixels:new Uint8Array(kernel.memory.buffer,out,length).slice()};
+  });
+}
+
 export function openModelConnectivity(parts){
   const sourceCount=parts.reduce((size,part)=>size+(part.source?.length??0),0);
   const wordCount=parts.reduce((size,part)=>size+5+(part.welds?.length??0)+(part.indices?.length??0),0);

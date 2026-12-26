@@ -2,7 +2,7 @@ import {openMaterialTool} from './material-viewport-tools.mjs';
 import {levelsHistogram,levelChannels,anchorChannels} from './material-levels.mjs';
 import {instancePeers} from './material-focus.mjs';
 import {isSelectionAsset} from './uv-selection-region.mjs';
-import {maskEffectLabels,maskEffectBlends,maskEffectBlendLabel,maskEffectLimit,maskGeneratorFields} from './paint-mask-effects.mjs';
+import {maskEffectLabels,maskEffectName,maskEffectBlends,maskEffectBlendLabel,maskEffectLimit,maskGeneratorFields} from './paint-mask-effects.mjs';
 import {channelSpecs} from './paint-channels.mjs';
 import {propertySection} from './paint-properties.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
@@ -118,13 +118,26 @@ export function createMaterialPropertyControls(ctx,stack,{liveContext,assetUrl,s
   function startMaterialTool(kind,l,prop,index){
     const project=session.doc,slot=session.doc.source.material,target=session.selected,focus=selectedEffectId(),side=session.paintTarget;
     try{
-      const view=session.areaSystem?.deliveryViewport()?.materialToolContext(slot);
+      if(kind==='components'){
+        if(lockOwner(l))throw Error('请先解锁图层或所在文件夹');
+        if(l.maskEnabled===false&&hasLayerMask(l))throw Error('请先启用原有蒙版，或在上级文件夹添加保护');
+        if(l.maskStrokeOrder==='after')throw Error('手绘修正在效果之后，请改在上级文件夹添加保护');
+        if((l.maskEffects?.length??0)>=maskEffectLimit)throw Error('蒙版效果已满，请在上级文件夹添加保护');
+      }
+      const view=session.areaSystem?.deliveryViewport()?.materialToolContext(slot,kind==='components');
       if(!view)throw Error('请先打开三维视口并等待模型载入');
       const valid=()=>session.doc===project&&session.doc.source.material===slot&&!session.busy&&target===session.selected&&focus===selectedEffectId()&&side===session.paintTarget;
       const operation=patch=>({op:'update',id:l.id,patch});
       openMaterialTool({kind,view,layer:l,prop,index,valid,
         preview:patch=>updatePaintDraft(patch&&operation(patch)),
-        commit:patch=>run(()=>command([operation(patch)]))});
+        commit:patch=>run(async()=>{
+          if(kind!=='components')return command([operation(patch)]);
+          const data=await patch.png();
+          if(session.doc!==project)throw Error('工程已变化，请重新选择连通块');
+          return (await api('/api/projects/'+project.id+'/paint/assets',{
+            revision:project.revision,name:patch.name,data,placement:{componentMask:l.id}
+          })).document;
+        })});
     }catch(error){$('status').textContent=error.message;}
   }
   function jumpMaterialLayer(item,slot=session.doc.source.material){
@@ -294,7 +307,7 @@ export function createMaterialPropertyControls(ctx,stack,{liveContext,assetUrl,s
       add.classList.add('mask-effects-add');add.firstChild.remove();header.append(add);
     }
     for(const [index,effect] of [...effects.entries()].reverse()){
-      const section=element('section'),row=element('div'),body=element('div'),label=maskEffectLabels[effect.kind];
+      const section=element('section'),row=element('div'),body=element('div'),label=maskEffectName(effect,session.doc.paint.assets);
       const state=stateKey(effect,index);
       section.className='mask-effect';row.className='mask-effect-row';body.className='mask-effect-parameters';
       section.dataset.effectId=idFor(effect,index);
