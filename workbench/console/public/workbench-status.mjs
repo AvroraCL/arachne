@@ -5,7 +5,7 @@ import {menuShortcut} from './menu-shortcut.mjs';
 import {editorNames} from './workspace-state.mjs';
 import {APP_VERSION} from './app-version.mjs';
 import {createContextActions,panelSummary} from './area-chrome.mjs';
-import {sameDeliveryCamera} from './paint-delivery-options.mjs';
+import {activeRenderBookmark} from './paint-delivery-options.mjs';
 
 const fields={hints:'操作提示',project:'工程名称',selection:'选择统计',triangles:'三角面数',resources:'贴图资源占用',version:'版本号'};
 const storageKey='arachne-status-hidden-v1';
@@ -64,7 +64,7 @@ function hint(key,label){
 export function extraObjectCount(paint){
   if(!paint)return 0;
   const shots=paint.renderBookmarks||[],camera=paint.renderCamera;
-  const separate=camera&&!shots.some(b=>sameDeliveryCamera(b.camera,camera));
+  const separate=camera&&!activeRenderBookmark(paint);
   const lights=paint.renderLighting?.preset==='custom'?paint.renderLighting.lights:[];
   return shots.length+Number(!!separate)+lights.length;
 }

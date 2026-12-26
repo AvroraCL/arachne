@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {writer,unpack,loadPart} from '../mesh-glb.mjs';
+import {writer,unpack,loadPart,triangles} from '../mesh-glb.mjs';
 import {inspectObject} from '../mesh-inspection.mjs';
 import {evaluateMesh} from '../hard-surface.mjs';
 
@@ -187,4 +187,97 @@ test('baking, realizing and mirroring keep tangent directions and handedness wit
   for(const c of await corners(w.finish(),apply))check(c,[0,0,-1,1]);
   doc.nodes[0].scale=[-2,1,3];
   for(const c of await corners(w.finish(),apply))check(c,[0,0,1,-1]);
+});
+
+test('array and mirror keep the source diagonal for UV and color interpolation after replay',async()=>{
+  // Opposite corners have the same color. Changing the diagonal changes the
+  // center from red to green, even though all four corner values survive.
+  const point=[[1,0,0],[2,0,0],[2,1,0],[1,1,0]];
+  const signature=face=>triangles(face).map(tri=>tri.map(i=>
+    [...face[i].uv.toArray(),...face[i].extra.COLOR_0].join(',')).sort());
+  for(const [type,indices] of [['array',[0,1,3,1,2,3]],['mirror',[0,1,2,0,2,3]]]){
+    const {doc,bin}=unpack(fixture(point,[indices])),w=writer(doc,bin);
+    const part=doc.meshes[0].primitives[0];
+    part.extras={arachneFaceGroups:[0,0]};
+    part.attributes.COLOR_0=w.attribute([1,0,0,0,1,0,1,0,0,0,1,0],'VEC3',5126);
+    part.attributes.TEXCOORD_0=w.attribute([0,0,1,0,1,1,.5,1],'VEC2',5126);
+    const source=w.finish(),original=signature(loadPart(unpack(source),0).faces.get(0));
+    const op={type,axis:'X',count:2,mm:3000};
+    const first=await edit(source,op);
+    const legacy=unpack(first.bytes);
+    delete legacy.doc.asset.extras.arachneHardSurface.steps[0].copyTriangles;
+    const old=await edit(writer(legacy.doc,legacy.bin).finish(),op,{index:0});
+    assert.notDeepEqual(signature([...loadPart(unpack(old.bytes),0).faces.values()][1]),original);
+    const replay=await edit(first.bytes,{...op,mm:4000},{index:0});
+    const applied=await evaluateMesh(replay.bytes,{stack:{node:0,index:0,action:'apply'}});
+    for(const {bytes} of [first,replay,applied]){
+      const faces=[...loadPart(unpack(bytes),0).faces.values()];
+      assert.equal(faces.length,2);
+      for(const face of faces){
+        assert.deepEqual(signature(face),original);
+        for(const tri of triangles(face)){
+          const [a,b,c]=tri.map(i=>face[i].p);
+          assert.ok(b.clone().sub(a).cross(c.clone().sub(a)).dot(face[tri[0]].n)>0);
+        }
+      }
+    }
+  }
+});
+
+test('clipped mirror interpolates authored normals and keeps diagonals on faces touching the plane',async()=>{
+  const {doc,bin}=unpack(fixture([[-1,0,0],[1,0,0],[1,1,0],[-1,1,0]],[[0,1,3,1,2,3]]));
+  const w=writer(doc,bin),part=doc.meshes[0].primitives[0];
+  part.extras={arachneFaceGroups:[0,0]};
+  part.attributes.NORMAL=w.attribute([0,.6,.8,0,0,1,0,0,1,0,.6,.8],'VEC3',5126);
+  const source=w.finish(),op={type:'mirror',axis:'X',mm:0,clip:true};
+  const first=await edit(source,op);
+  for(const result of [first,await edit(first.bytes,{...op,flip:true},{index:0})]){
+    const faces=loadPart(unpack(result.bytes),0).faces;
+    const cut=[...faces.values()].flat().filter(c=>c.p.x===0);
+    assert.equal(cut.length,4);
+    for(const c of cut){
+      assert.ok(Math.abs(c.n.y-1/Math.sqrt(10))<1e-6&&Math.abs(c.n.z-3/Math.sqrt(10))<1e-6);
+      assert.equal(c.uv.x,0);
+    }
+  }
+  const tangent=await edit(source,{...op,mm:-1000});
+  const signature=face=>triangles(face).map(tri=>tri.map(i=>face[i].uv.toArray().join()).sort());
+  const expected=signature(loadPart(unpack(source),0).faces.get(0));
+  for(const face of loadPart(unpack(tangent.bytes),0).faces.values())assert.deepEqual(signature(face),expected);
+});
+
+test('shared geometry instances keep node morph weights on reload and after stack replay',async()=>{
+  const {doc,bin}=unpack(fixture([[0,0,0],[1,0,0],[1,1,0]],[[0,1,2]]));
+  const w=writer(doc,bin),mesh=doc.meshes[0];
+  mesh.weights=[.25];
+  doc.nodes[0].weights=[.75];
+  mesh.primitives[0].targets=[{POSITION:w.attribute([0,0,2,0,0,2,0,0,2],'VEC3',5126)}];
+  const bytes=w.finish();
+  const op={type:'geometryNodes',graph:[{type:'ring',count:3,radius:200}],shared:true};
+  const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
+  const {Vector3}=await import('three');
+  const result=await edit(bytes,op);
+  for(const {bytes:b} of [result,await edit(result.bytes,op,{index:0})]){
+    const {scene}=await new GLTFLoader().parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.length),'');
+    assert.equal(scene.children.length,3);
+    for(const obj of scene.children){
+      assert.equal(obj.morphTargetInfluences[0],.75);
+      assert.equal(obj.getVertexPosition(0,new Vector3()).z,1.5);
+    }
+  }
+});
+
+test('independent copy labels survive material registration without invalidating the stack',async()=>{
+  const {doc,bin}=unpack(fixture([[0,0,0],[1,0,0],[0,1,0]],[[0,1,2]]));
+  const name='面板'.repeat(110);
+  doc.materials[0]={name,extras:{sourceMaterial:name,tag:'retain'}};
+  doc.materials.push({name:name.slice(0,214)+' · 1-1'});
+  for(const type of ['array','mirror']){
+    const op={type,axis:'X',count:2,mm:2000,uniqueMaterial:true};
+    const result=unpack((await edit(writer(doc,bin).finish(),op)).bytes);
+    const clone=result.doc.materials.at(-1);
+    assert.equal(Array.from(clone.name).length,220);
+    assert.ok(clone.name.endsWith(' · 1-1.1'));
+    assert.deepEqual(clone.extras,{sourceMaterial:clone.name,tag:'retain'});
+  }
 });

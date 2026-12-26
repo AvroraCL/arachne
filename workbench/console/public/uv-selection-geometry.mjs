@@ -2843,6 +2843,11 @@ export function transformUVSelection(shape,transform){
   return editSelection({operation:'transform',shape,transform});
 }
 
+export function nextAvcLevel(width,height,fps,after){
+  requireKernel();
+  return kernel.next_avc_level(width,height,fps,after);
+}
+
 export function mp4Header(spec){
   requireKernel();
   return withKernelBytes(encoder.encode(JSON.stringify(spec)),(p,len)=>kernelReply(kernel.animation_mp4(p,len),bytes=>{

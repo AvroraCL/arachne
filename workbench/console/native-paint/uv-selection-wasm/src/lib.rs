@@ -2010,6 +2010,11 @@ mod wasm {
         reply(&state.describe())
     }
 
+    #[no_mangle]
+    pub extern "C" fn next_avc_level(width: u32, height: u32, fps: f64, after: u32) -> u32 {
+        super::animation::mp4::next_avc_level(width, height, fps, after)
+    }
+
     /// # Safety
     /// The caller supplies a readable JSON sample table, never the media payload.
     #[no_mangle]

@@ -56,7 +56,7 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
   const [initW,initH]=previewDimensions(p);
   canvas.width=initW;canvas.height=initH;
   let frame=clamp(initialFrame,0,duration(p)-1),selected=layout(p).find(s=>frame<=s.end)?.shot??p.layers[0];
-  let tab='edit',panel,renderPending=false,busy=false,playing=false,raf,cancel=false,disposed=false;
+  let tab='edit',panel,renderPending=false,busy=false,playing=false,starting=null,raf,cancel=false,disposed=false;
   let snapping=true,ripple=true,drag=null,stageDrag=null;
   const outputSettings={type:'mp4',start:1,end:null,bitrate:p.profile==='interlace'?40000000:22000000};
   const syncCanvasSize=()=>{
@@ -80,7 +80,7 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
   };
   const playIcon=()=>{
     for(const {kind,$,root} of views){
-      if(kind==='sequence')$('play').textContent=playing?'Ⅱ':'▶';
+      if(kind==='sequence')$('play').textContent=playing||starting?'Ⅱ':'▶';
       if(kind==='motion')root.querySelector('section').inert=playing;
     }
   };
@@ -90,7 +90,7 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
   const startOf=item=>layout(p).find(s=>s.shot===item)?.start??item?.start??0;
   const local=()=>clamp(frame-startOf(selected),0,isShot()?selected.duration-1:selected.end-selected.start);
   function stop(){
-    playing=false;cancelAnimationFrame(raf);engine.stop();playIcon();
+    starting=null;playing=false;cancelAnimationFrame(raf);engine.stop();playIcon();
   }
   function fail(error){stop();status(error.message||String(error));}
   function guard(fn){
@@ -248,7 +248,12 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
       setHud(`缩放 ${ns.toFixed(2)}×`);
     }else if(d.mode==='rot'){
       const angle=Math.atan2(py-d.cy,px-d.cx)*180/Math.PI;
-      let nr=d.startRot+(angle-d.startAngle);
+      // Accumulate signed movement so crossing atan2's branch cut does not
+      // insert an extra revolution between neighboring keyframes.
+      const delta=angle-d.lastAngle;
+      d.lastAngle=angle;
+      d.rotation+=delta>180?delta-360:delta< -180?delta+360:delta;
+      let nr=d.rotation;
       if(!noSnap){
         const snapped=Math.round(nr/15)*15;
         if(Math.abs(nr-snapped)<=3)nr=snapped;
@@ -526,8 +531,8 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
         }),'number',0,100,5);
         if((item.boxOpacity??0)>0)input('底框颜色',item.boxColor??'#000000',v=>change(()=>item.boxColor=v),'color');
       }
-      input('起始帧',item.start+1,v=>change(()=>{item.start=v-1;frame=Math.max(frame,item.start); }),'number',1,item.end+1);
-      input('结束帧',item.end+1,v=>change(()=>{item.end=v-1;frame=Math.min(frame,item.end); }),'number',item.start+1,duration(p));
+      input('起始帧',item.start+1,v=>change(()=>{trimItem(p,item,true,v-1-item.start);frame=Math.max(frame,item.start);}),'number',1,item.end+1);
+      input('结束帧',item.end+1,v=>change(()=>{trimItem(p,item,false,v-1-item.end);frame=Math.min(frame,item.end); }),'number',item.start+1,duration(p));
       select('混合模式',['正常','滤色','正片叠底','叠加'],['normal','screen','multiply','overlay'],item.blend,v=>change(()=>item.blend=v));
       select('动态蒙版',['无','水平擦入','圆形展开'],['none','wipe','circle'],item.mask,v=>change(()=>item.mask=v));
     }
@@ -654,9 +659,17 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
     },end+1);
   }
   async function play(){
-    if(playing){stopAt(frame);return;}
-    // Do not spend the first seconds of the clip loading the scene.
-    if(pending){await pending;if(disposed||playing||busy||!views.size)return;}
+    if(playing||starting){stopAt(frame);return;}
+    // A seek, second click or history restore may cancel playback while the
+    // first scene is loading. Only the latest request may start the clock.
+    if(pending){
+      const request=Symbol();
+      starting=request;playIcon();
+      await pending;
+      if(starting!==request)return;
+      starting=null;
+      if(disposed||busy||!views.size){playIcon();return;}
+    }
     if(frame===duration(p)-1){frame=0;render();}
     const began=performance.now(),base=frame;
     playing=true;playIcon();
@@ -772,7 +785,7 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
           stageDrag={stage,pointer:e.pointerId,mode,item:selected,origKeys:structuredClone(selected.keys),
             startPx:px,startPy:py,startX:box.x,startY:box.y,cx:box.cx,cy:box.cy,
             startDist:Math.hypot(px-box.cx,py-box.cy),startScale:box.scale,
-            startAngle:Math.atan2(py-box.cy,px-box.cx)*180/Math.PI,startRot:box.rotation,moved:false,values:{}};
+            lastAngle:Math.atan2(py-box.cy,px-box.cx)*180/Math.PI,rotation:box.rotation,moved:false,values:{}};
           return;
         }
         const hit=hitTestLayer(px,py);
@@ -782,7 +795,7 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
           stage.setPointerCapture(e.pointerId);
           stageDrag={stage,pointer:e.pointerId,mode:'move',item:hit.item,origKeys:structuredClone(hit.item.keys),
             startPx:px,startPy:py,startX:hit.box.x,startY:hit.box.y,cx:hit.box.cx,cy:hit.box.cy,
-            startDist:1,startScale:hit.box.scale,startAngle:0,startRot:hit.box.rotation,moved:false,values:{}};
+            moved:false,values:{}};
         }
       };
       stage.onpointermove=e=>{if(stageDrag)previewStageMove(e);};
@@ -831,6 +844,7 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
       setVisible(on){if(on&&kind==='composite')refreshTime();},
       dispose(){
         if(drag?.line===$('timeline'))finishTrim(false);
+        if(stageDrag?.stage===$('stage'))finishStageDrag(false);
         resize.disconnect();rail?.dispose();controls?.remove();host.remove();views.delete(view);
         for(const el of tools)el.remove();
         if(kind==='composite'&&!previews().length&&!busy)engine.releaseScene();
@@ -865,7 +879,7 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
     addImage,
     get sourceFrame(){return sceneSample(p,frame)?.source;},
     invalidateScene(){
-      finishTrim(false);
+      finishTrim(false);finishStageDrag(false);
       if(p.profile!=='layers'||!p.shots.length)return;
       stop();cancel=true;engine.releaseScene();render();
     },
@@ -880,11 +894,12 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
       if(name)return addImage({name,bytes:assets[key]});
     },
     async restoreProject(next){
-      finishTrim(false);stop();
+      // A captured pointer can be released after undo replaces the selected layer.
+      finishTrim(false);finishStageDrag(false);stop();
       await restore({project:next,selection:selection(),frame:Math.min(frame,duration(next)-1),assets:{...assets}});
       selected??=layout(p).find(s=>frame<=s.end)?.shot??p.layers[0];
       render();
     },
-    dispose(){disposed=true;cancel=true;stop();engine.dispose();window.removeEventListener('keydown',onKey,true);}
+    dispose(){disposed=true;cancel=true;finishTrim(false);finishStageDrag(false);stop();engine.dispose();window.removeEventListener('keydown',onKey,true);}
   };
 }

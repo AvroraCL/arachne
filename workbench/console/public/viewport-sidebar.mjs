@@ -3,7 +3,7 @@ import {worldAxes,modelPivotLabels} from './paint-model-transform.mjs';
 import {cameraPoseFromQuaternion} from './viewport-element-gizmo.mjs';
 import {parseSidebarValue,translateViewportCamera} from './uv-selection-geometry.mjs';
 import {focalLengthFromFov,fovFromFocalLength} from './render-optics.mjs';
-import {sameDeliveryCamera} from './paint-delivery-options.mjs';
+import {activeRenderBookmark} from './paint-delivery-options.mjs';
 import {renderLightRanges,resolvedLightKind} from './render-lighting.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {cameraGuideSelect,cameraGuideIcon} from './render-camera-frame.mjs';
@@ -285,7 +285,7 @@ export function createViewportSidebar({stage,areaId,project,bridge,viewport,stat
     if(sel?.kind==='light'){
       const lighting=doc.paint?.renderLighting;
       const light=lighting?.preset==='custom'?lighting.lights?.find(l=>l.id===sel.id):null;
-      if(light)return {kind:'light',light,lighting};
+      if(light)return {kind:'light',id:sel.id,light,lighting};
     }
     if(sel?.kind==='camera'){
       if(sel.id==='main'&&doc.paint?.renderCamera){
@@ -437,7 +437,10 @@ export function createViewportSidebar({stage,areaId,project,bridge,viewport,stat
       const aspect=lensAspect();
       if(!aspect)return;
       const fov=fovFromFocalLength(mm,aspect);
-      if(Number.isFinite(fov))viewport.setFov?.(fov);
+      if(!Number.isFinite(fov))return;
+      if(actions.readFrameAspect?.()){
+        if(actions.readCameraLock?.().locked)void runEdit(()=>actions.setCameraLens({fov}));
+      }else viewport.setFov?.(fov);
     }
   });
   const focalStack=el('div','vp-npanel-axis-stack');focalStack.append(viewFocalField.el);
@@ -572,17 +575,17 @@ export function createViewportSidebar({stage,areaId,project,bridge,viewport,stat
     const vpState=viewport.getState?.();
     const aspect=lensAspect();
     const focalMm=aspect&&camState?.projection==='perspective'?focalLengthFromFov(camState.fov||38,aspect):NaN;
-    viewFocalField.set(focalMm,{isDisabled:!Number.isFinite(focalMm)});
+    const camLockInfo=actions.readCameraLock?.()||{};
+    viewFocalField.set(focalMm,{isDisabled:busy||!Number.isFinite(focalMm)||!!actions.readFrameAspect?.()&&!camLockInfo.locked});
     clipNearField.set(vpState?.clipping?.near??NaN,{isDisabled:true});
     clipFarField.set(vpState?.clipping?.far??NaN,{isDisabled:true});
-    const camLockInfo=actions.readCameraLock?.()||{};
     lockCamInput.checked=!!camLockInfo.locked;
     lockCamInput.disabled=!camLockInfo.available;
     if(guideInput.value!==project.cameraGuideMode){guideInput.value=project.cameraGuideMode;syncSelectMenu(guideInput);}
 
     const mainCam=project.document?.paint?.renderCamera;
     const bms=project.document?.paint?.renderBookmarks||[];
-    const activeBm=mainCam?bms.find(b=>sameDeliveryCamera(b.camera,mainCam)):null;
+    const activeBm=activeRenderBookmark(project.document?.paint);
     const camOpts=[];
     if(mainCam&&!activeBm)camOpts.push(['main','摄像机']);
     for(const b of bms)camOpts.push([b.id,b.name]);

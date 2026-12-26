@@ -3,6 +3,7 @@ import {hasChannel} from './animation-keys.mjs';
 export function framePlan(clip,{start=clip.start,end=clip.end,step=1}={}){
   if(![start,end,step].every(Number.isInteger)||start<clip.start||end>clip.end||start>end||step<1||step>100000)
     throw Error('请检查导出起止帧和步长');
+  step=Math.min(step,end-start+1);
   return {start,end,step,count:Math.floor((end-start)/step)+1,fps:clip.fps/step};
 }
 
@@ -44,6 +45,9 @@ export function poseKeys(clip,frame,pose,ids,operation,axis=0){
 
 // Ramer-Douglas-Peucker in frame/value space. Protect handles, holds and sibling axes.
 export function simplifyChannel(track,index,tolerance){
+  // With path smoothing the sampler derives XYZ tangents from neighboring
+  // positions even when the original keys are marked as linear.
+  if(track.path&&index<3)return track.keys;
   const keys=track.keys.filter(k=>hasChannel(k,index));
   const keep=new Set([keys[0],keys.at(-1)]);
   for(let i=0;i<keys.length;i++){

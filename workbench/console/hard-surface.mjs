@@ -202,6 +202,9 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     op.shift=operation.shift??0;
     if(index==null)op.fitGrid=true;
   }
+  // Older copy steps retriangulated polygons. Keep their triangle IDs on replay.
+  if(index==null&&(type==='array'||type==='mirror'))op.copyTriangles=true;
+  if(index==null&&type==='mirror')op.clipAttributes=true;
   if(index==null&&(type==='extrude'||type==='inset'))op.wallUV=true;
   if(type==='extrude'){
     op.method=operation.method??'region';
@@ -483,7 +486,7 @@ function appendBakedFrame(current,bakedBytes,request,frames,at){
   }
 }
 
-export async function evaluateMesh(bytes,request,bakedBytes,session){
+export async function evaluateMesh(bytes,request,bakedBytes,session,trace){
   if(request.stack){
     if(request.operation||request.index!=null||request.preview)throw Error('请单独执行修改器操作');
     const current=unpack(bytes),previous=recipe(current),{node}=request.stack;
@@ -500,14 +503,14 @@ export async function evaluateMesh(bytes,request,bakedBytes,session){
     result.selection={node,primitive:0,object:true,triangles:[]};
     return result;
   }
-  return replayMesh(bytes,request,bakedBytes,null,session);
+  return replayMesh(bytes,request,bakedBytes,null,session,null,trace);
 }
 const stackState=Symbol('validated stack');
 // Run a cold viewport replay in isolation. Never evict the live slider checkpoint.
 export async function measureViewportSteps(bytes,measure){
   return replayMesh(bytes,{preview:true,displayMode:'viewport'},null,null,null,measure);
 }
-async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
+async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace){
   const binary=request.previewEncoding==='binary32';
   const current=unpack(bytes),previous=request[stackState]??recipe(current,request.useCurrentMesh===true&&request.index==null);
   if(request.operation?.type==='uvRelax')request={...request,operation:relaxUV(current,request.operation)};
@@ -588,7 +591,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
   }))});
   // Without authored groups, the viewport identifies vertices by accessor row.
   // Follow the same rule for a weld on untouched geometry, including exact duplicates.
-  function part(node,i){
+  function part(node,i,frameOnly=false){
     const k=node+':'+i;
     if(!changed.has(k)){
       const first=steps.find(op=>{
@@ -601,8 +604,15 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
       });
       const assembly=assemblyTypes.has(first?.type);
       changed.set(k,{node,i,mesh:loadPart(file,node,i,(assembly&&!first.geometricEdges&&first.type!=='subdivideEdges')||['weld','deleteElements','vertexPatch','replaceTriangles'].includes(first?.type),assembly||first?.type==='deleteElements'||steps.some(s=>s.type==='addPrimitive'&&!s.editObject&&s.node===node))});
+      if(frameOnly){
+        const position=doc.meshes[doc.nodes[node].mesh].primitives[i].attributes.POSITION;
+        changed.get(k).mesh.framePosition=node+':'+position;
+      }
     }
-    return changed.get(k).mesh;
+    const mesh=changed.get(k).mesh;
+    // Only frame edits guarantee the original cross-slot vertex IDs.
+    if(!frameOnly&&mesh?.framePosition!=null)delete mesh.framePosition;
+    return mesh;
   }
   const primitiveCount=node=>Math.max(doc.meshes[doc.nodes[node].mesh].primitives.length,
     ...[...changed.values()].filter(p=>p.node===node).map(p=>p.i+1));
@@ -717,7 +727,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
       }
     }
   }
-  let selectedFaces,selectedVertices,selection,mergedCount,bevelMm,copies,materialCopies,temporaryUV;
+  let selectedFaces,selectedVertices,selection,mergedCount,bevelMm,copies,materialCopies,temporaryUV,bindingFrames;
   let sharedFaces,isolatedUV;
   const hasProvisionalCharts=()=>{
     for(const {mesh} of changed.values())if(mesh?.temporaryUV)return true;
@@ -791,7 +801,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
     if(assemblyTypes.has(op.type)){
       const result=assembleMesh(op,{file,doc,changed,hidden,part,primitiveCount,indexSelection,transform,reserveAtlas});
       if(step===steps.length-1){
-        selection=result.selection;
+        selection=result.selection;bindingFrames=result.bindingFrames;
         if(!uvEdit&&request.index==null){copies=result.copies;materialCopies=result.materialCopies;}
       }
       continue;
@@ -1070,14 +1080,25 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
         const input=part(op.node,i);
         const cloneSlot=copy=>{
           const base=doc.materials?.[input.material]??{},materials=doc.materials??=[];
-          const name=(base.name||'材质')+' · '+(step+1)+'-'+copy;
-          let label=name,suffix=1;while(materials.some(m=>m.name===label))label=name+'.'+suffix++;
-          const material=materials.push({...structuredClone(base),name:label})-1;
+          // Registration normalizes labels to 220 code points and mirrors
+          // them into sourceMaterial. Match it before sealing the stack digest.
+          const stem=Array.from(base.name||'材质');
+          let label,suffix=0;
+          do{
+            const tail=' · '+(step+1)+'-'+copy+(suffix?'.'+suffix:'');
+            label=stem.slice(0,220-tail.length).join('')+tail;
+            suffix++;
+          }while(materials.some(m=>m.name===label));
+          const clone=structuredClone(base);
+          clone.name=label;clone.extras={...clone.extras,sourceMaterial:label};
+          const material=materials.push(clone)-1;
           const mesh={faces:new Map(),nextFace:0,nextVertex:0,material},j=primitiveCount(op.node);
           changed.set(op.node+':'+j,{node:op.node,i:j,mesh});return mesh;
         };
         const mm=op.mm/scale;
-        const plane=op.type==='mirror'&&op.clip?clipMirror(input,'xyz'[axis],mm/1000,op.flip):null;
+        const record=step===requestedStep&&trace?.begin(input,i);
+        const plane=op.type==='mirror'&&op.clip?clipMirror(input,'xyz'[axis],mm/1000,op.flip,op.clipAttributes,record):null;
+        if(record)trace.finish(input,i);
         editMesh(input,{...op,mm,plane,traceStep:rebind.size?step:null},op.uniqueMaterial?cloneSlot:null);
       }
       for(const entry of changed.values())if(entry.node===op.node)indexSelection(entry.mesh);
@@ -1151,7 +1172,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
   if(request[stackState]?.bake)return {bytes:out.finish(),faceCount,steps:[],selection};
   doc.asset.extras={...doc.asset.extras,[key]:{version:2,base:out.append(baseMetadata),binLength:baseBinLength,steps,frames}};
   const bytesOut=out.finish((doc,parts)=>{doc.asset.extras[key].digest=sceneDigest(doc,parts);});
-  return {bytes:bytesOut,faceCount,mergedCount,steps,selection,visibleParts,transfer,copies,materialCopies,isolatedUV,temporaryUV};
+  return {bytes:bytesOut,faceCount,mergedCount,steps,selection,visibleParts,transfer,copies,materialCopies,isolatedUV,temporaryUV,bindingFrames};
 }
 
 function solidify(inputs,op){

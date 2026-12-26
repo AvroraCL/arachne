@@ -37,7 +37,7 @@ try{
   const model=fixture?await request('/api/projects/'+(await fs.readdir(path.join(data,'projects'))).find(x=>/^[a-f0-9-]{36}$/.test(x))):
     await request('/api/projects',{workflowType:'pbr_paint',modelTemplate:'cube',name:'Preferences test'});
   console.log('Fixture',model.name);
-  browser=await chromium.launch({args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   page=await browser.newPage({viewport:{width:1440,height:900}});
   page.setDefaultTimeout(15000);
   page.on('pageerror',e=>{errors.push(e.message);console.error(e.message);});

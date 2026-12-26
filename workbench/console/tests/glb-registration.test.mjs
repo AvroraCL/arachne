@@ -457,3 +457,86 @@ test('OBJ preserves a finer opacity map when packing base color and transparency
   assert.equal(mat.alphaMode,'BLEND');
   assert.deepEqual([...await image.raw().toBuffer()],[255,32,17,0,255,32,17,192]);
 });
+
+test('native model and paint exports retain the authored base frame for skinned morph deltas',{
+  skip:fs.existsSync(tools)?false:'build the Rust workbench tools for GLB delivery'
+},async t=>{
+  const {writer,unpack,rows}=await import('../mesh-glb.mjs');
+  const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
+  const {Vector3}=await import('three');
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-morph-'));
+  t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
+  const repeat=row=>[...row,...row,...row];
+  const doc={asset:{version:'2.0'},scene:0,scenes:[{nodes:[0,1]}],
+    nodes:[{name:'Panel',mesh:0,skin:0,weights:[.5]},{name:'Root',children:[2]},{name:'Tip'}],
+    skins:[{skeleton:1,joints:[1,2]}],materials:[{name:'Body'}],accessors:[],bufferViews:[],buffers:[{}]};
+  const w=writer(doc,Buffer.alloc(0)),vec=row=>w.attribute(repeat(row),'VEC'+row.length,5126);
+  const attributes={POSITION:w.attribute([0,0,0,1,0,0,0,1,0],'VEC3',5126),
+    NORMAL:vec([0,.6,.8]),TANGENT:vec([1,0,0,-1]),TEXCOORD_0:w.attribute([0,0,1,0,0,1],'VEC2',5126),
+    JOINTS_0:w.attribute(repeat([0,1,0,0]),'VEC4',5123),WEIGHTS_0:vec([.25,.75,0,0])};
+  const targets=[{POSITION:vec([0,0,2]),NORMAL:vec([0,-.6,.2]),TANGENT:vec([-1,1,0])}];
+  doc.meshes=[{weights:[0],primitives:[{attributes,targets,material:0}]}];
+  const file=path.join(temp,'input.glb'),source=w.finish(),cfg=path.join(temp,'config.json');
+  fs.writeFileSync(file,source);
+  for(const command of ['model-glb','paint-glb']){
+    const positions=[0,0,3,1,0,command==='model-glb'?3:4,0,1,3];
+    const steps=[{type:'vertexPositions',targets:[{mesh:0,vertices:[0,1,2],positions}]}];
+    const out=path.join(temp,command+'.glb');
+    fs.writeFileSync(cfg,JSON.stringify({out,revision:1,model:{file,sha256:sha(source),uvSha256:''},
+      modeling:{modelSha256:sha(source),steps},material:'Body',maps:{},activeChannels:[]}));
+    const result=spawnSync(tools,[command,cfg],{encoding:'utf8'});
+    assert.equal(result.status,0,result.stderr);
+    const bytes=fs.readFileSync(out),edited=unpack(bytes),d=edited.doc;
+    const p=d.meshes[d.nodes[0].mesh].primitives[0];
+    assert.deepEqual(d.skins,doc.skins);
+    assert.deepEqual(p.targets,targets);
+    assert.deepEqual(rows(edited,p.attributes.POSITION,'VEC3').flat(),positions);
+    for(const name of ['JOINTS_0','WEIGHTS_0','TANGENT','NORMAL']){
+      assert.notEqual(p.attributes[name],undefined,command+' lost '+name);
+      assert.deepEqual(rows(edited,p.attributes[name],doc.accessors[attributes[name]].type),
+        rows(unpack(source),attributes[name],doc.accessors[attributes[name]].type));
+    }
+    const {scene}=await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length),'');
+    const model=scene.getObjectByName('Panel');
+    assert.equal(model.skeleton.bones[1].name,'Tip');
+    model.skeleton.bones[1].position.x=4;
+    scene.updateMatrixWorld(true);
+    assert.deepEqual(model.getVertexPosition(0,new Vector3()).toArray(),[3,0,4]);
+  }
+});
+
+test('translating all skinned vertices retains custom normals and tangents, unlike deformation',{
+  skip:fs.existsSync(tools)?false:'build the Rust workbench tools for GLB delivery'
+},async t=>{
+  const {writer,unpack,rows}=await import('../mesh-glb.mjs');
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-translate-'));
+  t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
+  const doc={asset:{version:'2.0'},scene:0,scenes:[{nodes:[0,1]}],
+    nodes:[{mesh:0,skin:0},{name:'Root'}],skins:[{joints:[1]}],materials:[{name:'Body'}],
+    accessors:[],bufferViews:[],buffers:[{}]};
+  const w=writer(doc,Buffer.alloc(0)),vec=row=>w.attribute([...row,...row,...row],'VEC'+row.length,5126);
+  const attributes={POSITION:w.attribute([0,0,0,1,0,0,0,1,0],'VEC3',5126),
+    NORMAL:vec([0,.6,.8]),TANGENT:vec([1,0,0,-1]),TEXCOORD_0:w.attribute([0,0,1,0,0,1],'VEC2',5126),
+    JOINTS_0:w.attribute(Array(12).fill(0),'VEC4',5123),WEIGHTS_0:vec([1,0,0,0])};
+  doc.meshes=[{primitives:[{attributes,material:0}]}];
+  const file=path.join(temp,'input.glb'),source=w.finish(),cfg=path.join(temp,'config.json');
+  fs.writeFileSync(file,source);
+  for(const vertices of [[0,1,2],[0,1]]){
+    const out=path.join(temp,vertices.length+'.glb');
+    const steps=[{matrix:[1,0,0,0,0,1,0,0,0,0,1,0,.1,-.2,.3,1],targets:[{mesh:0,vertices}]}];
+    fs.writeFileSync(cfg,JSON.stringify({out,revision:1,model:{file,sha256:sha(source),uvSha256:''},
+      modeling:{modelSha256:sha(source),steps}}));
+    const result=spawnSync(tools,['model-glb',cfg],{encoding:'utf8'});
+    assert.equal(result.status,0,result.stderr);
+    const edited=unpack(fs.readFileSync(out)),d=edited.doc;
+    const a=d.meshes[d.nodes[0].mesh].primitives[0].attributes;
+    assert.deepEqual(rows(edited,a.POSITION,'VEC3')[0],[.1,-.2,.3].map(Math.fround));
+    if(vertices.length===3){
+      assert.equal(a.TANGENT,attributes.TANGENT);
+      assert.equal(a.NORMAL,attributes.NORMAL);
+    }else{
+      assert.equal(a.TANGENT,undefined);
+      assert.notEqual(a.NORMAL,attributes.NORMAL);
+    }
+  }
+});

@@ -1,4 +1,4 @@
-import {checkedLighting,lightingFields,retainedSky} from './lighting-state.mjs';
+import {checkedLighting,lightingFields,retainedSky,sameLighting} from './lighting-state.mjs';
 import {worldDefaults,oceanDefault} from './world-texture.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
 import {renderOptionsCatalog} from './render-limits.mjs';
@@ -55,6 +55,34 @@ export const editRenderBookmarks=(entries,command)=>decodeBookmarks(bookmarks({a
 export function sameDeliveryCamera(a,b){
   if(!a||!b)return a===b;
   return bookmarks({action:'sameCamera',a,b});
+}
+
+const differentLighting=(entry,paint)=>!!entry.lighting&&!sameLighting(entry.lighting,paint.renderLighting||renderLightingDefaults);
+const differentOptics=(entry,paint)=>!!entry.optics&&JSON.stringify(entry.optics)!==JSON.stringify(paint.renderOptics??'source');
+
+export function renderBookmarkCommands(entry,paint){
+  const commands=[];
+  if(!sameDeliveryCamera(entry.camera,paint.renderCamera))commands.push({op:'renderCamera',camera:entry.camera});
+  if(differentLighting(entry,paint))
+    commands.push({op:'renderLighting',lighting:entry.lighting});
+  if(differentOptics(entry,paint))
+    commands.push({op:'renderOptics',optics:entry.optics==='source'?null:entry.optics});
+  return commands;
+}
+
+// Several bookmarks can share a pose. Prefer a matching pinned setup over an
+// unpinned view, and keep list order for indistinguishable snapshots.
+export function activeRenderBookmark(paint){
+  if(!paint?.renderCamera)return;
+  let active,score=-1;
+  for(const entry of paint.renderBookmarks||[]){
+    const pins=Number(!!entry.lighting)+Number(!!entry.optics);
+    if(pins<=score||!sameDeliveryCamera(entry.camera,paint.renderCamera))continue;
+    if(differentOptics(entry,paint)||differentLighting(entry,paint))continue;
+    active=entry;score=pins;
+    if(pins===2)break;
+  }
+  return active;
 }
 
 const projectRender=request=>processRenderOptions({operation:'project',request,catalog:renderOptionsCatalog});

@@ -34,7 +34,7 @@ import {createViewportOverlap} from './viewport-overlap.mjs';
 import {glassSurfaces} from './material-graph.mjs';
 import {createViewportBounds,updateModelWorldBounds} from './model-edit-steps.mjs';
 import {fitModelBoundsGeometry} from './uv-selection-geometry.mjs';
-import {configureNavigation,attachOrbitInput,useOrbitPivot,alignedCamera,projectionCamera,movedCamera} from './viewport-navigation.mjs';
+import {configureNavigation,setOrbitDistanceLimits,attachOrbitInput,useOrbitPivot,alignedCamera,projectionCamera,movedCamera} from './viewport-navigation.mjs';
 import {compositeSurfaceMark,sameSurfaceMarkPixels,inspectSourceChannel,applySourceFactors,scalarInspectionComponent,installScalarInspection,createUnlitMaterial,updateLivePaintTextures,fillLivePaintTextures,patchLivePaintProxy,prepareLivePaintProxy,prepareLiveColor,importedMaterialInputs,glassMaterial,glassIndexTexture} from './viewport-materials.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
 import {touchingPaintBounds,installPaintContactFilter} from './viewport-uv-contact.mjs';
@@ -335,6 +335,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       axisMotion=null;
       camera.position.fromArray(c.eye);camera.up.fromArray(c.up).normalize();
       controls.target.fromArray(c.target);camera.zoom=1;
+      setOrbitDistanceLimits(controls,radius);
       perspectiveFov=camera.fov=c.fov;camera.userData.half=c.orthoHeight/2;
       camera.lookAt(controls.target);camera.updateMatrixWorld(true);syncProjection();
     }
@@ -657,7 +658,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     // before the browser presents the canvas at the new CSS size.
     drawResizedFrame();
   }
-  function bindControls(target=center){controls?.dispose();controls=new OrbitControls(camera,renderer.domElement);configureNavigation(controls);controls.enableRotate=!orbitLocked;controls.dampingFactor=.08;controls.target.copy(target);controls.minDistance=radius*.05;controls.maxDistance=radius*40;controls.addEventListener('change',()=>{if(!applyingShot)scheduleFrame(false);});controls.addEventListener('start',()=>navigation.start());controls.addEventListener('end',()=>navigation.end());controls.addEventListener('start',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:true}})));controls.addEventListener('end',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:false}})));controls.update();}
+  function bindControls(target=center){controls?.dispose();controls=new OrbitControls(camera,renderer.domElement);configureNavigation(controls);controls.enableRotate=!orbitLocked;controls.dampingFactor=.08;controls.target.copy(target);setOrbitDistanceLimits(controls,radius);controls.addEventListener('change',()=>{if(!applyingShot)scheduleFrame(false);});controls.addEventListener('start',()=>navigation.start());controls.addEventListener('end',()=>navigation.end());controls.addEventListener('start',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:true}})));controls.addEventListener('end',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:false}})));controls.update();}
   function init(){if(renderer)return;renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
     bindResourceRenderer(renderer);
     colorWatcher=watchViewportColor(renderer,displayColorPreference,space=>{
@@ -791,7 +792,11 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     if(name===doc.source.material&&!(includePending&&doc.pendingTextureSet))return {name,painted:true};
     if(!material.isMeshStandardMaterial||doc.source.format!=='glb')return null;
     const textureName=texture=>texture&&(texture.name||'内嵌贴图');
+    const emission=!base.emissiveMap&&base.emissive?.clone().multiplyScalar(base.emissiveIntensity);
+    const peak=emission&&Math.max(emission.r,emission.g,emission.b);
     return {name,users:materialUsers.get(name),color:'#'+base.color.getHexString(),metallic:base.metalness,roughness:base.roughness,transmission:base.transmission,
+      ...(base.alpha!==undefined?{alpha:base.alpha}:{}),
+      ...(peak>0&&peak<=1?{emission:'#'+emission.getHexString()}:{}),
       maps:{color:textureName(base.map),metallic:textureName(base.metalnessMap),roughness:textureName(base.roughnessMap),
         normal:textureName(base.normalMap),height:textureName(base.bumpMap),emission:textureName(base.emissiveMap),
         alpha:textureName(base.alphaMap),ao:textureName(base.aoMap),transmission:textureName(material.transmissionMap)}};
@@ -1446,6 +1451,9 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       shaderInputs=importedMaterialInputs(gltf.parser.json);
       meshNamesByNode=nodes.map(node=>node.mesh==null?undefined:meshes[node.mesh].name||('网格 '+(node.mesh+1)));
       const contactBounds=touchingPaintBounds(model,next.targetMaterial);
+      // Keep authored alpha even for MASK with a zero cutoff. The runtime
+      // material alone cannot distinguish this case from an opaque material.
+      const alphaMaterials=new Set((gltf.parser.json.materials||[]).filter(m=>m.alphaMode==='BLEND'||m.alphaMode==='MASK').map(m=>m.name));
       const transmissionMaterials=new Set((gltf.parser.json.materials||[]).filter(m=>m.extensions?.KHR_materials_transmission).map(m=>m.name));
       model.traverse(object => {
         const mapping=gltf.parser.associations.get(object);
@@ -1481,6 +1489,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
           if (!materials.has(name)) materials.set(name, new Set());
           materials.get(name).add(material);
           materialState.set(material, {normalMap:material.normalMap,normalScale:material.normalScale?.clone(),bumpMap:material.bumpMap,bumpScale:material.bumpScale,emissiveMap:material.emissiveMap,emissive:material.emissive?.clone(),emissiveIntensity:material.emissiveIntensity,alphaMap:material.alphaMap,aoMap:material.aoMap,aoMapIntensity:material.aoMapIntensity,metalnessMap:material.metalnessMap,roughnessMap:material.roughnessMap,metalness:material.metalness,roughness:material.roughness,map: material.map, color: material.color.clone(), opacity: material.opacity, transparent: material.transparent, depthWrite: material.depthWrite,vertexColors:material.vertexColors});
+          if(alphaMaterials.has(name)&&material.opacity<1)materialState.get(material).alpha=material.opacity;
           if(material.isMeshPhysicalMaterial&&transmissionMaterials.has(name))materialState.get(material).transmission=material.transmission;
           for (const image of Object.values(material)) if (image?.isTexture) image.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
         }
@@ -1586,6 +1595,15 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     camera.updateMatrixWorld();
     syncProjection();
     request();
+  }
+  // Offscreen output can have a different aspect than the viewport host.
+  // Use the original view direction even after a shot overrides the camera.
+  function fittedCamera(reference,width,height){
+    const direction=new THREE.Vector3().fromArray(reference.eye).sub(new THREE.Vector3().fromArray(reference.target));
+    const up=new THREE.Vector3().fromArray(reference.up);
+    const frame=fitModelBoundsGeometry(modelBounds,direction,up,width,height,reference.fov);
+    if(!frame)return reference;
+    return {...reference,target:Array.from(frame.subarray(0,3)),eye:Array.from(frame.subarray(3,6)),orthoHeight:2*frame[6]};
   }
   function frameAll(){if(camera&&model)fit(camera.position.clone().sub(controls.target),null,camera.up.clone());}
   function focusSeam(triangle){
@@ -2020,7 +2038,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     scheduleFrame(false);
   }
   return {
-    showPreviewModel,
+    showPreviewModel,fittedCamera,
     selectPreviewObject(object){
       if(!previewOnly||!model)return;
       const selected=Array.isArray(object)?object.filter(mesh=>mesh.isMesh&&mesh.parent?.parent===model):

@@ -230,7 +230,9 @@ fn identity_uv(nodes: &[Value], image: &Value) -> bool {
             return false;
         };
         match n["type"].as_str() {
-            Some("reroute") => input = &n["inputs"]["input"],
+            // An unconnected image or mapping uses the mesh UV. A typed
+            // reroute with its incoming wire muted instead supplies (0, 0).
+            Some("reroute") if !n["inputs"]["input"].is_null() => input = &n["inputs"]["input"],
             Some("uv" | "coordinates") => return input["port"] == "uv",
             Some("mapping")
                 if ["x", "y", "rotation"]

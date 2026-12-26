@@ -280,3 +280,29 @@ test('按松散部件分离跨材质追踪同一顶点表，保留独立表的�
   assert.deepEqual(materials(0),[0,1]);
   assert.deepEqual(materials(1),[0]);
 });
+
+test('应用变换和合并后的松散分离保留同物体跨材质连接，不连接共享网格的不同实例',async()=>{
+  const doc={asset:{version:'2.0'},accessors:[],bufferViews:[],buffers:[{}],
+    nodes:[{mesh:0,scale:[-1,2,1]},{mesh:0,translation:[3,0,0]}],
+    materials:[{name:'A'},{name:'B'}],meshes:[],scenes:[{nodes:[0,1]}],scene:0};
+  const out=writer(doc,Buffer.alloc(0));
+  const attributes={POSITION:out.attribute([0,0,0,1,0,0,1,1,0,0,1,0],'VEC3',5126),
+    TEXCOORD_0:out.attribute([0,0,1,0,1,1,0,1],'VEC2',5126)};
+  doc.meshes.push({primitives:[[0,1,2],[0,2,3]].map((indices,material)=>({
+    attributes,material,indices:out.attribute(indices,'SCALAR',5125)}))});
+  const bytes=out.finish(),original=unpack(bytes);
+  const baked=await edit(bytes,'applyTransform',{mode:'all',nodes:[0,1]});
+  await assert.rejects(edit(baked.bytes,'separateLoose'),/已连成一体/);
+  const centered=await edit(bytes,'setOrigin',{mode:'bounds'});
+  await assert.rejects(edit(centered.bytes,'separateLoose'),/已连成一体/);
+  for(const source of [bytes,baked.bytes]){
+    const joined=await edit(source,'joinObjects',{nodes:[0,1]});
+    const separate=await edit(joined.bytes,'separateLoose');
+    assert.deepEqual(separate.selection.nodes,[2]);
+    const result=unpack(separate.bytes);
+    for(const [from,to] of [[0,0],[1,2]])for(const slot of [0,1]){
+      assert.equal(loadPart(result,to,slot).material,slot);
+      assert.deepEqual(worldCorners(result,to,slot),worldCorners(original,from,slot));
+    }
+  }
+});

@@ -796,6 +796,10 @@ export function editMesh(mesh,op,copyPart){
         if(op.traceStep!=null&&!op.plane)next.lineage=(c.lineage??c.p.toArray().join(','))+'@'+op.traceStep+':'+i;
         return next;
       });
+      if(op.copyTriangles&&face.length>3){
+        const tris=face.sourceTriangles??triangles(face);
+        copy.sourceTriangles=mirror?tris.map(t=>t.map(k=>face.length-1-k).reverse()):tris;
+      }
       output.faces.set(output.nextFace++,mirror?copy.reverse():copy);
     }
     copyMarkers(ids,output);

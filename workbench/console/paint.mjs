@@ -1,6 +1,7 @@
 import {imageLayerLimit} from './public/image-layer-batch.mjs';
 import {forkDrawing} from './public/drawing-links.mjs';
 import {editSharedShader} from './shared-shader.mjs';
+import {initialSlotBase} from './public/material-focus.mjs';
 import {replacementPlan} from './public/material-dependencies.mjs';
 import {checkMaster} from './public/chromove-master.mjs';
 import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
@@ -246,14 +247,16 @@ export async function tileBasePreview(doc,{textureSet:name,revision}){
     return {view,assets,[Symbol.asyncDispose]:cleanup};
   }catch(error){await cleanup();throw error;}
 }
-function writeSlot(doc,scoped,{removeEmpty=false}={}){
+function writeSlot(doc,scoped,{revertBase}={}){
   if(doc===scoped)return;
   const name=scoped.textureSetName,{base,baseChannels,layers,materialGraph,surfaceBindings}=scoped.paint;
   // pinSurfaceInputs on a scoped document sees only this stack. Merge new
   // projection bindings before pruning against all stacks at commit time.
   for(const key of ['materials','imageDocuments'])if(scoped.paint[key]!==undefined)doc.paint[key]=scoped.paint[key];
   if(surfaceBindings)doc.paint.surfaceBindings={...doc.paint.surfaceBindings,...surfaceBindings};
-  if(!removeEmpty||layers.length||materialGraph){
+  // An empty layer stack may still carry authored base values and channel
+  // switches. Only drop the slot when returning to its original GLB base.
+  if(!revertBase||layers.length||materialGraph||baseChannels||!isDeepStrictEqual(base,revertBase)){
     doc.paint.textureSets[name]={base,layers,...(baseChannels?{baseChannels}:{}),...(materialGraph?{materialGraph}:{})};
   }else{
     delete doc.paint.textureSets[name];
@@ -318,7 +321,8 @@ function applyTextureSet(doc,operation,compact,seeds,registered,created){
   if(primary){applySlotEdit(doc);return;}
   const scoped=openSlotEdit(doc,name,registered,seeds,['instance','add','addMasked','base','baseChannels','shader','image'].includes(edit.op));
   applySlotEdit(scoped);
-  writeSlot(doc,scoped,{removeEmpty:edit.op==='remove'||edit.op==='shader'&&!edit.graph});
+  const reset=edit.op==='remove'||edit.op==='shader'&&!edit.graph;
+  writeSlot(doc,scoped,{revertBase:reset?initialSlotBase(doc,name,registered.textureSlots[name]):undefined});
 }
 
 function checkedTextureSetNames(sets,primary){

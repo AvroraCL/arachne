@@ -35,7 +35,7 @@ function roundedRect(ctx,x,y,w,h,r){
   ctx.closePath();
 }
 
-export function measureLayerBox(ctx,item,frame,w,h,bitmap){
+export function measureLayerBox(ctx,item,frame,w,h,bitmap,format={width:w,height:h}){
   const local=item.scene?0:frame-item.start;
   const p=sampleKeys(item,local);
   let baseW=w,baseH=h;
@@ -43,9 +43,9 @@ export function measureLayerBox(ctx,item,frame,w,h,bitmap){
     const scale=Math.min(w/bitmap.width,h/bitmap.height);
     baseW=bitmap.width*scale;baseH=bitmap.height*scale;
   }else if(!item.scene){
-    const layoutInfo=textLayout(ctx,item,w,h);
-    baseW=layoutInfo.width+layoutInfo.padX*2;
-    baseH=layoutInfo.height+layoutInfo.padY*2;
+    const layoutInfo=textLayout(ctx,item,format.width,format.height);
+    baseW=(layoutInfo.width+layoutInfo.padX*2)*w/format.width;
+    baseH=(layoutInfo.height+layoutInfo.padY*2)*h/format.height;
   }
   return {
     cx:w*(.5+p.x),cy:h*(.5+p.y),
@@ -54,15 +54,19 @@ export function measureLayerBox(ctx,item,frame,w,h,bitmap){
   };
 }
 
-function drawLayer(ctx,item,frame,bitmap,extraAlpha=1){
+function drawLayer(ctx,item,frame,bitmap,extraAlpha=1,format=ctx.canvas){
   if(item.hidden||frame<item.start||frame>item.end||extraAlpha<=0)return;
-  const {width:w,height:h}=ctx.canvas;
+  // Lay out captions once in output pixels. A reduced preview must scale the
+  // result, including minimum font sizes, strokes and rounded corners.
+  const {width:w,height:h}=bitmap?ctx.canvas:format;
+  const sx=ctx.canvas.width/w,sy=ctx.canvas.height/h;
   const local=frame-item.start,p=sampleKeys(item,local);
   const [from,to]=item.maskRange??[0,1];
   const progress=Math.max(0,Math.min(1,from+(to-from)*(local+1)/(item.end-item.start+1)));
   ctx.save();
   ctx.globalCompositeOperation=item.blend==='normal'?'source-over':item.blend;
   ctx.globalAlpha=Math.max(0,Math.min(1,p.opacity*extraAlpha));
+  if(sx!==1||sy!==1)ctx.scale(sx,sy);
   ctx.translate(w*(.5+p.x),h*(.5+p.y));
   ctx.rotate(p.rotation*Math.PI/180);
   ctx.scale(p.scale,p.scale);
@@ -95,9 +99,10 @@ function drawLayer(ctx,item,frame,bitmap,extraAlpha=1){
     const startY=-((info.lines.length-1)*info.lineHeight)/2;
     if(item.shadow){
       ctx.shadowColor='rgba(0,0,0,0.72)';
-      ctx.shadowBlur=Math.max(4,info.size*.22);
+      // Canvas shadow offsets and blur ignore the current transform.
+      ctx.shadowBlur=Math.max(4,info.size*.22)*Math.min(sx,sy);
       ctx.shadowOffsetX=0;
-      ctx.shadowOffsetY=Math.max(2,info.size*.08);
+      ctx.shadowOffsetY=Math.max(2,info.size*.08)*sy;
     }
     for(let i=0;i<info.lines.length;i++){
       const line=info.lines[i],y=startY+i*info.lineHeight;
@@ -208,13 +213,13 @@ export async function createComposition(project,assets,documentState){
       drawLayer(ctx,{...prevCut.shot,start:prevCut.start,end:prevCut.end,blend:'normal',mask:'none'},prevCut.end,prevImage,1);
     }
     if(image)drawLayer(ctx,{...cut.shot,start:cut.start,end:cut.end,blend:'normal',mask:'none'},frame,image,blendAlpha*fadeAlpha);
-    for(const item of project.layers)drawLayer(ctx,item,frame,bitmaps.get(item.asset));
+    for(const item of project.layers)drawLayer(ctx,item,frame,bitmaps.get(item.asset),1,project);
     return false;
   }
   const tracks=()=>track?[{...track,volume:project.volume}]:[];
   return {draw,dispose,music,releaseScene,
     measureLayer(ctx,item,frame,w,h){
-      return measureLayerBox(ctx,item,frame,w,h,item.asset?bitmaps.get(item.asset):undefined);
+      return measureLayerBox(ctx,item,frame,w,h,item.asset?bitmaps.get(item.asset):undefined,project);
     },
     async cover(frame){
       const canvas=document.createElement('canvas');

@@ -40,6 +40,7 @@ try{
     window.commands=[];
     const project={document:{id:'example',revision:1,paint:{animation}},subscribe:()=>()=>{},origin:()=>({}),
       commands:async items=>{commands.push(...items);}};
+    window.project=project;
     window.session=createSession(project,()=>null,e=>{throw e;});
   });
   const press=async(selector,key)=>{
@@ -59,6 +60,59 @@ try{
   const [removed]=await press('#timeline','Delete');
   assert.deepEqual(removed.patch[0].remove,[1]);
   console.log('PASS editor focus, area menus, timeline deletion and viewport insertion');
+  await page.evaluate(async()=>{
+    const {mountSheet}=await import('/animation-sheet.mjs');
+    const host=document.createElement('div');
+    document.getElementById('timeline').replaceWith(host);
+    host.innerHTML='<style>.motion-side,.motion-wave{display:none}.motion-sheet{display:block;width:800px;height:240px}</style>';
+    const sheet=mountSheet({host,tools:document.querySelector('header')},session,{object:[['X',0,-10,10]]});
+    const detach=session.attach(sheet.sync);
+    window.restoreKeys=()=>{
+      const doc=structuredClone(project.document);
+      doc.revision++;doc.paint.animation.tracks[0].keys[0].interpolation='bezier';
+      project.document=doc;session.sync();session.seek(1);
+    };
+    restoreKeys();sheet.mode('ease');
+    window.showKeys=()=>sheet.mode('sheet');
+    window.closeSheet=()=>{sheet.dispose();detach();host.remove();};
+  });
+  const box=await page.locator('.motion-sheet').boundingBox();
+  const startHandle=async()=>{
+    const x=box.x+76+(box.width-76)*(.06+1/3)/1.12,y=box.y+box.height-16;
+    await page.mouse.move(x,y);await page.mouse.down();
+    await page.mouse.move(x,y-80,{steps:3});
+  };
+  for(const action of ['Shift+ArrowRight','restore','Escape','commit']){
+    await page.evaluate(()=>session.seek(1));
+    await startHandle();
+    if(action==='restore')await page.evaluate(()=>restoreKeys());
+    else if(action!=='commit')await page.keyboard.press(action);
+    await page.mouse.up();
+    const written=await page.evaluate(()=>commands.splice(0));
+    if(action==='commit'){
+      assert.equal(written.length,1);
+      assert.equal(written[0].patch[0].keys[0].frame,1);
+      assert.ok(written[0].patch[0].keys[0].ease[0]>.4);
+    }else assert.deepEqual(written,[],action);
+  }
+  await page.evaluate(()=>showKeys());
+  for(const selectAll of [true,false]){
+    await page.evaluate(()=>{session.setSelection(new Set());session.seek(1);});
+    const x=box.x+box.width*.06/1.12,y=box.y+42;
+    await page.mouse.move(x,y);await page.mouse.down();
+    await page.mouse.move(x+box.width*.25/1.12,y,{steps:4});
+    if(selectAll)await page.keyboard.press('a');
+    await page.mouse.up();
+    const written=await page.evaluate(()=>commands.splice(0));
+    if(selectAll)assert.deepEqual(written,[]);
+    else{
+      assert.equal(written.length,1);
+      assert.deepEqual(written[0].patch[0].remove,[1]);
+      assert.equal(written[0].patch[0].keys[0].frame,3);
+    }
+  }
+  await page.evaluate(()=>closeSheet());
+  console.log('PASS timeline drags cannot commit to a different key or selection after navigation, history restore or Escape');
   // Composition fields live in a shadow root. The document sees the transport div.
   await page.evaluate(async()=>{
     const {createStudio}=await import('/composition-studio.mjs');

@@ -46,6 +46,7 @@ export function bindImportedGraph(graph,paint){
 }
 export function importedMaterialGraph(source,overrides){
   const values=Object.fromEntries(legacyChannels.map(key=>[key,overrides?.[key]??source[key]]));
+  for(const key of ['alpha','emission'])if(source[key]!==undefined)values[key]=source[key];
   return importedGraph(values,source.shaderInputs??[]);
 }
 // Only an untouched source fill plus empty paint layers is a transparent

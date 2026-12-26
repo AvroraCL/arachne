@@ -64,6 +64,63 @@ test('角色导入后保存重开，保留父子骨骼、蒙皮、形态键与�
   const again=JSON.parse(await (await writeMotion(actual,'gltf',bindData(mesh,actual))).text());
   assert.equal(again.skins[0].joints.length,2);
   assert.equal(again.animations.length,2);
+  // A shared inverse-bind accessor may include a longer skeleton's tail.
+  const extended=structuredClone(exported),out=writer(extended,bin);
+  const inverse=extended.accessors[extended.skins[0].inverseBindMatrices];
+  const view=extended.bufferViews[inverse.bufferView],start=(view.byteOffset??0)+(inverse.byteOffset??0);
+  const matrices=bin.subarray(start,start+inverse.count*64);
+  inverse.bufferView=out.append(Buffer.concat([matrices,matrices.subarray(0,64)]));
+  inverse.byteOffset=0;
+  inverse.count=3;
+  await fs.writeFile(input,out.finish());
+  assert.deepEqual(read((await load()).id).paint.animation,actual);
+  inverse.count=1;
+  await fs.writeFile(input,out.finish());
+  await assert.rejects(load(),/绑定/);
+  // A sparse shape may be entirely zero except for one edited vertex, or
+  // replace individual rows of an existing dense displacement stream.
+  const sparseShape=async (indices,base=false,width=1)=>{
+    const src=structuredClone(exported),out=writer(src,bin);
+    const a=src.accessors[src.meshes[0].primitives[0].targets[0].POSITION];
+    const offset=(src.bufferViews[a.bufferView].byteOffset??0)+(a.byteOffset??0);
+    const values=Buffer.alloc(4+indices.length*12);
+    bin.copy(values,4+(indices.length-1)*12,offset,offset+12);
+    if(!base){delete a.bufferView;delete a.byteOffset;}
+    const ids=Buffer.alloc((indices.length+1)*width);
+    indices.forEach((id,i)=>ids.writeUIntLE(id,(i+1)*width,width));
+    a.sparse={count:indices.length,
+      indices:{bufferView:out.append(ids),componentType:({1:5121,2:5123,4:5125})[width],byteOffset:width},
+      values:{bufferView:out.append(values),byteOffset:4}};
+    await fs.writeFile(input,out.finish());
+    return read((await load()).id).paint.animation;
+  };
+  assert.deepEqual(await sparseShape([0]),actual);
+  const sparse=unpack(await fs.readFile(input));
+  sparse.doc.buffers[0].uri='data:application/octet-stream;base64,'+sparse.bin.toString('base64');
+  await fs.writeFile(gltf,JSON.stringify(sparse.doc));
+  const linked=await importModelProject(gltf,await fs.mkdtemp(tmp.path+'/sparse-'),'gltf',{name:'sparse',attachments:[]});
+  assert.deepEqual(read(linked.id).paint.animation,actual);
+  const replaced=await sparseShape([1],true,2);
+  assert.deepEqual(replaced.shapes[0].deltas,{0:actual.shapes[0].deltas[0],1:actual.shapes[0].deltas[0]});
+  const moved=await sparseShape([0,1],true,4);
+  assert.deepEqual(moved.shapes[0].deltas,{1:actual.shapes[0].deltas[0]});
+  for(const invalid of [[0,0],[2,1],[geometry.attributes.position.count]])
+    await assert.rejects(sparseShape(invalid,false,4),/形态键|绑定/);
+  const multi=structuredClone(exported);
+  const panel=structuredClone(multi.meshes[0].primitives[0]);
+  delete panel.targets;
+  delete panel.attributes.JOINTS_0;
+  delete panel.attributes.WEIGHTS_0;
+  const panelMesh=multi.meshes.push({name:'Panel',primitives:[panel]})-1;
+  const panelNode=multi.nodes.push({name:'Panel',mesh:panelMesh})-1;
+  multi.scene=multi.scenes.push({nodes:[panelNode]})-1;
+  await fs.writeFile(input,writer(multi,bin).finish());
+  const staticDoc=read((await load()).id);
+  assert.ok(!staticDoc.paint.animation?.bones?.length);
+  const saved=unpack(await fs.readFile(staticDoc.source.reviewSource));
+  assert.equal(saved.doc.nodes[saved.doc.scenes[saved.doc.scene].nodes[0]].name,'Panel');
+  assert.equal(saved.doc.skins[0].joints.length,2);
+  assert.equal(saved.doc.animations.length,2);
   const attr=exported.meshes[0].primitives[0].attributes;
   bin.writeUInt16LE(60000,exported.bufferViews[exported.accessors[attr.JOINTS_0].bufferView].byteOffset);
   await fs.writeFile(input,writer(exported,bin).finish());

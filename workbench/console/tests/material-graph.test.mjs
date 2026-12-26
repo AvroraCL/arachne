@@ -110,6 +110,18 @@ test('imported slots keep original factors and connect only maps extracted by th
   }
 });
 
+test('a first shader edit preserves GLB base alpha and constant emission without a color texture',()=>{
+  for(const shaderInputs of [[],['roughness','metallic']]){
+    const source={color:'#868686',metallic:0,roughness:.65,alpha:.25,emission:'#bc5900',shaderInputs};
+    const graph=importedMaterialGraph(source);
+    const surface=graph.nodes.find(node=>node.type==='principled');
+    assert.equal(surface.params.alpha,.25);
+    assert.equal(surface.params.emission,'#bc5900');
+    surface.params.coat=.3;
+    assert.equal(compileMaterialGraph(graph).nodes.find(node=>node.type==='principled').params.alpha,.25);
+  }
+});
+
 test('imported maps bind by slot, respect color space and shade before paint',()=>{
   const maps={color:'a'.repeat(64),roughness:'b'.repeat(64),normal:'c'.repeat(64)};
   const assets=Object.fromEntries(Object.values(maps).map(id=>[id,{width:16,height:16}]));
@@ -131,6 +143,16 @@ test('imported maps bind by slot, respect color space and shade before paint',()
   assert.equal(view.graph.links.find(l=>l.to.node==='pbr'&&l.to.port==='normal').from.node,'source-normal-map');
   const restored=restoreSourceStack(view.graph,view);
   assert.deepEqual(compilePaintMaterials({...paint,materialGraph:restored}),compile());
+  const noUv=structuredClone(view.graph);
+  const incoming=noUv.links.find(link=>link.to.node==='source-fan');
+  incoming.muted=true;
+  for(const cut of [false,true]){
+    if(cut)noUv.links=noUv.links.filter(link=>link!==incoming);
+    const edited=compilePaintMaterials({...paint,materialGraph:restoreSourceStack(noUv,view)});
+    const sourcePlan=edited.fillMaterialPlans['@source:slot'];
+    assert.ok(sourcePlan,'an unconnected UV reroute supplies zero coordinates');
+    assert.deepEqual(sourcePlan.nodes.find(node=>node.id==='source-fan').inputs,{});
+  }
   assert.equal(sourceNodeView(graph,{...paint,layers:[source,{kind:'paint',strokes:[{}]}]}),null);
   view.graph.nodes.find(n=>n.type==='mapping').params.x=.25;
   const mapped=compilePaintMaterials({...paint,materialGraph:restoreSourceStack(view.graph,view)});
