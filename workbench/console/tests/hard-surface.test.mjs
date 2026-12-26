@@ -400,7 +400,9 @@ test('阵列增减后重放原面选区，移除已选副本时保留原栈并�
   const next=await edit(shell.bytes,{...op,count:3},0);
   assert.equal(meshHistory(next.bytes)[1].type,'inset');
   assert.equal(part(next.bytes).faces.size,part(shell.bytes).faces.size+6);
-  await assert.rejects(edit(next.bytes,{...op,count:3,mm:3100},0),/第 2 步/);
+  const moved=await edit(next.bytes,{...op,count:3,mm:3100},0);
+  assert.deepEqual(meshHistory(moved.bytes)[1].triangles,[12]);
+  await assert.rejects(edit(next.bytes,{...op,count:1},0),/阵列/);
   assert.equal(meshHistory(next.bytes)[0].mm,3000);
 });
 test('solidify replays thickness from source, switches direction and rim',async()=>{

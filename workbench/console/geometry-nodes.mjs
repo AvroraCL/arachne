@@ -75,7 +75,9 @@ export function generateInstances(inputs,op,context){
           const p=c.p.clone(),n=c.n?.clone();
           if(offset)p.add(offset);
           else{p.applyMatrix4(m);n?.applyNormalMatrix(normal);}
-          return {...c,id:ids.get(c.id),p,n};
+          const corner={...c,id:ids.get(c.id),p,n};
+          if(context.traceStep!=null&&i)corner.lineage=(c.lineage??c.p.toArray().join(','))+'@'+context.traceStep+':'+i;
+          return corner;
         });
         if(face.sourceTriangles)next.sourceTriangles=face.sourceTriangles;
         mesh.faces.set(i?mesh.nextFace++:faceId,next);

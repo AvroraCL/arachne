@@ -281,7 +281,7 @@ export function createMeshOperationDialog({request,preview,focus}){
         op.cutter=op.cutters[0];
       }
     }
-    return {operation:op,index,move:Number(fields.move?.value??0),beforeModifiers:fields.scope?.value==='source',useCurrentMesh:fields.reset?.checked===true};
+    return {operation:op,index,move:Number(fields.move?.value??0),beforeModifiers:fields.scope?.value==='source',recoverSelection:fields.recover?.checked===true,useCurrentMesh:fields.reset?.checked===true};
   }
   async function apply(isPreview){
     if(!source||pending||!form.reportValidity())return;
@@ -304,6 +304,10 @@ export function createMeshOperationDialog({request,preview,focus}){
     }catch(e){
       if(token===version){
         status.textContent=e.message;
+        if(index!=null&&!fields.recover&&e.message.includes('可保留')){
+          const input=document.createElement('input');input.type='checkbox';
+          field('recover','仅重放仍存在的面（跳过缺失项）',input);
+        }
         if(index==null&&source&&!fields.reset&&e.message.includes('操作栈之后源模型已更新')){
           const input=document.createElement('input');input.type='checkbox';field('reset','使用当前网格作为新起点',input);
         }

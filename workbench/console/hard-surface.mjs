@@ -769,7 +769,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
     applyFrames(step);
     measure?.start(step,op);
     if(rebind.has(step)){
-      const anchors=rebindStep(op,step,part,rebind.get(step),!!capture);
+      const anchors=rebindStep(op,step,part,rebind.get(step),!!capture,request.recoverSelection===true);
       if(capture){
         rebind.set(step,anchors);
         if(step===lastCapture)return;
@@ -976,7 +976,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
       if(step===steps.length-1)selection={node:op.output,object:true};
       continue;
     }else if(surfaceModifiers.includes(op.type)){
-      const value=applySurfaceModifier(op,{doc,primitiveCount,hidden,reserveAtlas,indexSelection,transform,
+      const value=applySurfaceModifier(op,{doc,primitiveCount,hidden,reserveAtlas,indexSelection,transform,traceStep:rebind.size?step:null,
         part:(n,i)=>n===op.node?part(n,i):changed.get(n+':'+i)?.mesh??loadPart(file,n,i)});
       if(step===requestedStep)bevelMm=value;
     }else if(op.type==='solidify'){
@@ -1068,7 +1068,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
         };
         const mm=op.mm/scale;
         const plane=op.type==='mirror'&&op.clip?clipMirror(input,'xyz'[axis],mm/1000,op.flip):null;
-        editMesh(input,{...op,mm,plane},op.uniqueMaterial?cloneSlot:null);
+        editMesh(input,{...op,mm,plane,traceStep:rebind.size?step:null},op.uniqueMaterial?cloneSlot:null);
       }
       for(const entry of changed.values())if(entry.node===op.node)indexSelection(entry.mesh);
     }else{

@@ -763,3 +763,17 @@ test('M-01 新面能利用小于 1/128 的空隙，满图时独立，原 UV 保�
     else for(const face of [...walls.faces.values()].slice(before.faces.size))assert.ok(face.every(c=>c.uv.x>end));
   }
 });
+
+test('M-01 阵列改间距和数量时按来源恢复选面，丢失部分需确认，重叠位置不串号',async()=>{
+  const node=nodeFor('Dorsal'),array={type:'array',node,axis:'X',mm:400,count:3};
+  const n=loadPart(file,node,0).triFaces.length;
+  const a=await evaluateMesh(source,{operation:array});
+  const b=await evaluateMesh(a.bytes,{operation:{type:'inset',mm:.05,node,triangles:[n+22,2*n+22]}});
+  const change={operation:{...array,count:2,mm:800},index:0};
+  await assert.rejects(evaluateMesh(b.bytes,change),/第 2 步.*缺失 1 项，可保留 1 项/);
+  const c=await evaluateMesh(b.bytes,{...change,recoverSelection:true});
+  assert.deepEqual(meshHistory(c.bytes)[1].triangles,[n+22]);
+  assert.deepEqual(meshHistory(b.bytes)[1].triangles,[n+22,2*n+22]);
+  const d=await evaluateMesh(c.bytes,{index:0,operation:{...array,mm:435}});
+  assert.deepEqual(meshHistory(d.bytes)[1].triangles,[n+22]);
+});
