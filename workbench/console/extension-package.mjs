@@ -13,6 +13,7 @@ export const limit=32*1024**2;
 export const components={
   'serial-ocr':['serial-ocr.mjs','serial-ocr-worker.mjs','serial-ocr-loader.mjs','serial-ocr.wasm'],
   'neural-render':['neural-render.mjs','neural-render.wasm'],
+  physics:['physics-lab.mjs','physics-worker.mjs','physics.wasm'],
   mmd:['mmd-dialog.mjs'],
   'wt-assist':['wt-assist.mjs','wt-assist.css','wt-assist-core.mjs','wt-assist-worker.mjs'],
   'wt-protect':['wt-protect.mjs','wt-protect.css','wt-original-source.mjs','wt-protect-worker.mjs'],

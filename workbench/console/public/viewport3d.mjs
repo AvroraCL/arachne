@@ -2017,6 +2017,10 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       model.updateMatrixWorld(true);
       return {root:model,material:manifest.targetMaterial,visible:node=>pickVisible(node,model)};
     },
+    simulationSurface(){
+      const {root,visible}=this.udimSurface();
+      return {root,visible,scene,request,valid:()=>active&&root===(previewModel||model)&&!pathTracer?.enabled()};
+    },
     udimSurface(){
       if(!model||!camera||host.dataset.state!=='ready')throw Error('请等待模型载入');
       if(pathTracer?.enabled())throw Error('请先切换至实时材质预览');

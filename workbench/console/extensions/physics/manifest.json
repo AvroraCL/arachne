@@ -1,0 +1,6 @@
+{
+  "api":1,"id":"physics","name":"物理模拟","version":"1.0.0",
+  "description":"建模工作区的物体菜单中，使用可见网格模拟布料、粒子和浅水波。可在实时视口回放，导出 OBJ 与 MDD 点缓存。",
+  "permissions":["model.read"],
+  "commands":[{"id":"inspect","kind":"host","label":"查看模拟选项"}]
+}

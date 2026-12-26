@@ -38,7 +38,7 @@ import {createModelProportional} from './model-proportional.mjs';
 import {createModelSnapping} from './model-snapping.mjs';
 import {createObjectActions} from './model-object-actions.mjs';
 import {createMeshSmoothingDialog} from './mesh-smoothing-dialog.mjs';
-import {mountAgentExtension} from './extension-center.mjs';
+import {mountAgentExtension,activeExtension} from './extension-center.mjs';
 import {modelTemplates} from './model-templates.mjs';
 import {createWeldPanel} from './mesh-weld-panel.mjs';
 import {createMeshInteraction} from './mesh-interactive.mjs';
@@ -643,6 +643,12 @@ export function registerAreaEditors(registry,bridge){
       ...(mode==='edit'?[...meshActions([...(selectedElement==='edge'?[]:['extrude']),'inset','bevel','vertexBevel','gridFill','loop','weld','subdivide','setNormals','quadPatch']),
         {label:'平滑顶点…',icon:'smooth',enabled:modeler.canSmooth(),run:()=>smoothing.open()}]:[
         moveItem(),
+        ...(activeExtension('physics')?[{label:'物理模拟…',icon:'smooth',run:async()=>{
+          try{
+            const {openPhysics}=await import('./physics-lab.mjs');
+            if(!signal.aborted&&activeExtension('physics'))openPhysics(viewport,signal);
+          }catch(e){ctx.error(e);}
+        }}]:[]),
         {label:'隐藏所选物体',icon:'hidden',shortcut:'H',enabled:!!modelState?.selectedIds.length,run:()=>modeler.hideSelection()},
         {label:'隐藏未选物体',icon:'hidden',shortcut:'Shift H',enabled:!!modelState?.selectedIds.length,run:()=>modeler.hideUnselected()},
         {label:'显示全部物体',icon:'eye',shortcut:'Alt H',enabled:!!modelState?.hasHidden,run:()=>modeler.showAll()},null,
