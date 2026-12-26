@@ -266,5 +266,9 @@ export function assembleMesh(op,{file,doc,changed,hidden,part,primitiveCount,ind
       delete item.translation;delete item.scale;delete item.rotation;item.matrix=matrix;
     }
   }
-  return {selection,copies};
+  // Reuse the exact local frame solved by the native planner for rig deltas.
+  const bindingFrames=type==='setOrigin'&&op.mode==='bounds'?
+    op.nodes.map(node=>({node,geometry:changes.find(c=>c.node===node)?.geometry})):
+    type==='setOrigin'||type==='applyTransform'?changes.filter(c=>c.geometry):undefined;
+  return {selection,copies,bindingFrames};
 }

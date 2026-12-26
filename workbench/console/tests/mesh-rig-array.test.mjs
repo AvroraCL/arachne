@@ -8,11 +8,17 @@ import {execFileSync} from 'node:child_process';
 import {bindData} from '../public/animation-rig-data.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 
-function riggedPanels(){
+function riggedPanels(scale){
   const doc={asset:{version:'2.0'},scene:0,scenes:[{nodes:[0,1,2]}],
     nodes:[{name:'Left',mesh:0,skin:0},{name:'Right',mesh:0,skin:0},{name:'Root',children:[3]},{name:'Tip'}],
     skins:[{joints:[2,3]}],materials:[{name:'A'},{name:'B'}],accessors:[],bufferViews:[],buffers:[{}]};
+  if(scale)for(const node of doc.nodes.slice(0,2))node.scale=scale;
   const w=writer(doc,Buffer.alloc(0));
+  if(scale){
+    const mat=[scale[0],0,0,0,0,scale[1],0,0,0,0,scale[2],0,0,0,0,1];
+    const bufferView=w.append(Buffer.from(new Float32Array([...mat,...mat]).buffer));
+    doc.skins[0].inverseBindMatrices=doc.accessors.push({bufferView,componentType:5126,count:2,type:'MAT4'})-1;
+  }
   // Rows 0 and 3 coincide but carry different weights and morph displacements.
   const POSITION=w.attribute([0,0,0,1,0,0,1,1,0,0,0,0,0,1,0],'VEC3',5126);
   const TEXCOORD_0=w.attribute([0,0,1,0,1,1,0,0,0,1],'VEC2',5126);
@@ -38,7 +44,7 @@ async function bindings(doc){
   });
 }
 
-test('arrays remap imported weights and shapes across split rows, material slots and shared instances',async t=>{
+test('mesh edits remap imported weights and shapes across split rows, material slots and shared instances',async t=>{
   await using tmp=await createTestRun('rig-array-');
   process.env.ARACHNE_DATA_DIR=tmp.path;process.env.ARACHNE_ALLOW_EXTERNAL_DATA='1';
   const {importModelProject}=await import('../model-registration.mjs');
@@ -93,5 +99,52 @@ test('arrays remap imported weights and shapes across split rows, material slots
     await editProjectMesh(read(id),{revision:linked.revision,index:0,operation:grow});
     const expanded=copies.map(p=>({...p,rows:[...p.rows,...p.rows,...p.rows]}));
     assert.deepEqual(await bindings(read(id)),[...expanded.map(p=>({...p,name:'Left'})),...expanded]);
+  }
+
+  for(const uniqueMaterial of [false,true]){
+    const {id}=await importModelProject(file,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'Mirror'});
+    const before=read(id),original=await bindings(before);
+    const op={type:'mirror',node:1,primitive:0,axis:'Z',mm:2000,uniqueMaterial};
+    const mirrored=await editProjectMesh(before,{revision:before.revision,operation:op});
+    const parts=original.slice(2).map(p=>({...p,rows:[0,1,2,3,2,4].map(i=>p.rows[i])}));
+    const expect=sign=>{
+      const copies=original.slice(2).map(p=>({...p,rows:[2,1,0,4,2,3].map(i=>[p.rows[i][0],sign*p.rows[i][1]])}));
+      return [...original.slice(0,2),...uniqueMaterial?[...parts,...copies]:
+        parts.map((p,i)=>({...p,rows:[...p.rows,...copies[i].rows]}))];
+    };
+    assert.deepEqual(await bindings(read(id)),expect(-1));
+    await editProjectMesh(read(id),{revision:mirrored.revision,index:0,operation:{...op,axis:'X'}});
+    assert.deepEqual(await bindings(read(id)),expect(1));
+  }
+  for(const uniqueMaterial of [false,true]){
+    const {id}=await importModelProject(file,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'Clip'});
+    const before=read(id),original=await bindings(before);
+    const operation={type:'mirror',node:1,primitive:0,axis:'X',mm:250,clip:true,uniqueMaterial};
+    const edited=await editProjectMesh(before,{revision:before.revision,operation});
+    const halves=original.slice(2).map(p=>{
+      const keys=Object.keys(p.rows[1][0]);
+      function blend(a,b){
+        const weights=Object.fromEntries(keys.map(k=>[k,(p.rows[a][0][k]??0)*.75+(p.rows[b][0][k]??0)*.25]));
+        return [weights,p.rows[a][1]*.75+p.rows[b][1]*.25];
+      }
+      return {...p,rows:[blend(0,1),p.rows[1],p.rows[2],blend(0,2),blend(3,2),p.rows[2],blend(4,2)]};
+    });
+    const mirrors=halves.map(p=>({...p,rows:[3,2,1,0,6,5,4].map(i=>p.rows[i])}));
+    const expected=[...original.slice(0,2),...uniqueMaterial?[...halves,...mirrors]:
+      halves.map((p,i)=>({...p,rows:[...p.rows,...mirrors[i].rows]}))];
+    assert.deepEqual(await bindings(read(id)),expected);
+    const undo=travel(id,edited.revision,'undo');
+    assert.deepEqual(await bindings(read(id)),original);
+    travel(id,undo.revision,'redo');
+    assert.deepEqual(await bindings(read(id)),expected);
+  }
+  await fs.writeFile(file,riggedPanels([1,1,-2]));
+  for(const [type,mode,order] of [['setOrigin','bounds',[0,1,2,3,2,4]],['applyTransform','all',[2,1,0,4,2,3]]]){
+    const {id}=await importModelProject(file,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:type});
+    const before=read(id),original=await bindings(before);
+    const operation={type,node:1,nodes:[1],mode};
+    await editProjectMesh(before,{revision:before.revision,operation});
+    const expected=original.map(p=>p.name==='Right'?{...p,rows:order.map(i=>p.rows[i])}:p);
+    assert.deepEqual(await bindings(read(id)),expected);
   }
 });

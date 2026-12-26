@@ -46,7 +46,7 @@ export function modifierParameters(op){
 }
 
 // Bisect first, sharing cut vertex IDs while retaining independent UV corners.
-export function clipMirror(mesh,axis,origin,flip,keepAttributes=false){
+export function clipMirror(mesh,axis,origin,flip,keepAttributes=false,record){
   const intersections=new Map(),onPlane=new Set();
   const side=c=>(c.p[axis]-origin)*(flip?-1:1);
   for(const [id,f] of mesh.faces){
@@ -69,6 +69,7 @@ export function clipMirror(mesh,axis,origin,flip,keepAttributes=false){
         const n=keepAttributes&&a.n&&b.n?a.n.clone().lerp(b.n,t):null;
         out.push({...cut,uv:a.uv.clone().lerp(b.uv,t),n:n&&n.lengthSq()>1e-20?n.normalize():null,
           extra:a.extra&&blendData([a.extra,b.extra],[1-t,t])});
+        if(record)record(out.at(-1),a,b,t);
       }
     });
     // Snapping existing plane vertices alone leaves the original loop intact.
