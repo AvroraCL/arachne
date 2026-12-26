@@ -20,6 +20,12 @@ function origin(node,root,bounds){
 export function aimPoint(root,bounds,pose,name){
   const obj=target(root,name);
   if(!obj)return null;
+  if(name==='*'){
+    // Whole-model rotation and scale pivot around the unposed bounds center.
+    const center=origin(root,root,bounds);
+    const v=pose.find(p=>p.kind==='object'&&p.target==='*')?.values;
+    return v?center.add(new T.Vector3(v[0],v[2],-v[1])):center;
+  }
   return drawPose(root,new Map(),bounds,pose,()=>origin(obj,root,bounds));
 }
 

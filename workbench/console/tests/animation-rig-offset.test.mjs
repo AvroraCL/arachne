@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Box3,Group,OrthographicCamera,Vector3} from 'three';
 import {drawPose,rigOffsets} from '../public/animation-view.mjs';
-import {rigGuide} from '../public/animation-tools.mjs';
+import {aimPoint,rigGuide} from '../public/animation-tools.mjs';
+import {sampleAnimation} from '../public/paint-delivery-options.mjs';
 
 const move=(target,values)=>({kind:'object',target,values});
 
@@ -44,4 +45,26 @@ test('moving a rig updates the drawn guide, the clickable segment and the rest e
   assert.equal(ends.getX(0),3);
   assert.equal(ends.getY(1),1);
   guide.dispose();
+});
+
+test('tracking the entire model follows its posed center and leaves the saved bounds unchanged',()=>{
+  const root=new Group(),part=new Group();
+  root.add(part);part.name='target';part.userData.modelingId=1;part.position.set(1,2,3);
+  const bounds=new Box3(new Vector3(1,4,-3),new Vector3(5,6,3));
+  const rest=bounds.getCenter(new Vector3());
+  const clip={start:1,end:11,fps:24,tracks:[
+    {kind:'camera',target:'view',aim:'*',keys:[
+      {frame:1,values:[10,10,10,0,0,0,0,1,0,38,2,0],interpolation:'linear'}]},
+    {kind:'object',target:'*',keys:[1,11].map(frame=>({
+      frame,values:[frame-1,2,3,0,0,90,1,2,1],interpolation:'linear'
+    }))}
+  ]};
+  for(const frame of [1,5.5,11]){
+    const pose=sampleAnimation(clip,frame);
+    const rendered=drawPose(root,new Map(),bounds,pose,()=>[root.localToWorld(rest.clone()),part.getWorldPosition(new Vector3())]);
+    assert.ok(aimPoint(root,bounds,pose,pose[0].aim).distanceTo(rendered[0])<1e-8);
+    assert.ok(aimPoint(root,bounds,pose,'target').distanceTo(rendered[1])<1e-8);
+  }
+  assert.deepEqual(aimPoint(root,bounds,[],'*'),rest);
+  assert.deepEqual(bounds.getCenter(new Vector3()),rest);
 });
