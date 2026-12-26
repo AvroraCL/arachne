@@ -1,0 +1,50 @@
+// M-01, two tiles with different material channels, no installed project needed.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {unzipSync} from 'three/addons/libs/fflate.module.js';
+import {unpack,writer,rows} from '../mesh-glb.mjs';
+import {createTestRun} from './test-run-directory.mjs';
+
+await using tmp=await createTestRun('m01-tiled-');
+process.env.ARACHNE_DATA_DIR=tmp.path;
+process.env.ARACHNE_ALLOW_EXTERNAL_DATA='1';
+const {read,commit,travel}=await import('../store.mjs');
+const {importModelProject,updateProjectGlb}=await import('../model-registration.mjs');
+const model='registration/model.glb';
+const archive=await fs.readFile(new URL('../../../examples/m01/M-01.arcd',import.meta.url));
+const source=Buffer.from(unzipSync(archive,{filter:f=>f.name===model})[model]);
+const name='Porcelain';
+const scratch=()=>fs.mkdtemp(tmp.path+'/update-');
+function coordinates(bytes,make){
+  const file=unpack(bytes),out=writer(file.doc,file.bin),uvs=[];
+  for(const m of file.doc.meshes)for(const p of m.primitives){
+    if(file.doc.materials[p.material].name!==name)continue;
+    const values=rows(file,p.attributes.TEXCOORD_0,'VEC2');
+    if(make)p.attributes.TEXCOORD_0=out.attribute(values.flatMap(([u,v])=>[u+uvs.length%2,v]),'VEC2',5126);
+    uvs.push(values);
+  }
+  return make?out.finish():uvs;
+}
+const tiled=coordinates(source,true),original=coordinates(tiled);
+assert.ok(original.flat().some(([u])=>u>1));
+const input=path.join(tmp.path,'robot.glb');
+await fs.writeFile(input,tiled);
+const {id}=await importModelProject(input,await scratch(),'glb',{name:'M-01 UDIM',preserveTextures:true});
+const layout={size:1024,tiles:[{number:1001,color:'#ff0000'},{number:1002,color:'#00ffff',maps:{roughness:{color:'#808080'}}}]};
+commit(id,read(id).revision,d=>{d.paint.textureLayout={[name]:layout};return d;},'设置瓦片');
+const before=read(id);
+const updated=path.join(tmp.path,'new.glb');
+await fs.writeFile(updated,source);
+const send=async mode=>updateProjectGlb(before,before.revision,updated,await scratch(),undefined,undefined,mode);
+const {summary,token}=await send('preview');
+assert.ok(summary.some(s=>s.tiled&&s.material===name&&!s.missed&&s.matched>0));
+assert.equal(read(id).revision,before.revision);
+await send(token);
+const after=read(id);
+assert.deepEqual(coordinates(await fs.readFile(after.source.reviewSource)),original);
+assert.deepEqual(after.paint.textureLayout[name],layout);
+assert.deepEqual(after.paint.layers,before.paint.layers);
+travel(id,after.revision,'undo');
+assert.equal(read(id).source.reviewSource,before.source.reviewSource);
+console.log('M-01 UDIM 1001/1002',summary);

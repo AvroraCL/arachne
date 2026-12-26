@@ -195,7 +195,7 @@ function exporter(ctx,s){
   const body=el('div','motion-inspector'),foot=el('footer','motion-actions');
   const info=el('output','motion-tip');
   const engine=field(body,'渲染方式',select('渲染方式',[['raster','实时材质'],['trace','GPU 路径追踪']],'raster',()=>update()));
-  const format=field(body,'格式',select('动画格式',[['mp4','MP4 (H.264)'],['webm','WebM (VP8)'],['png','PNG 序列 (ZIP)']],'webm',()=>update()));
+  const format=field(body,'格式',select('动画格式',[['mp4','MP4 (H.264)'],['webm','WebM (VP8)'],...(window.showDirectoryPicker?[['folder','PNG 序列 (文件夹)']]:[]),['png','PNG 序列 (ZIP)']],'webm',()=>update()));
   const size=field(body,'输出尺寸',select('动画输出尺寸',['1920×1080','1280×720','1080×1920','1080×1080','640×360'].map(v=>[v,v]),'1920×1080',update));
   const scale=field(body,'分辨率比例',select('分辨率比例',[[100,'100%'],[50,'50%'],[25,'25%　快速预览']],100,update));
   const start=field(body,'导出起点',num('导出起点',1,0,100000,1,update));
@@ -223,7 +223,7 @@ function exporter(ctx,s){
   let temporalPreference;
   temporal.onchange=()=>{temporalPreference=temporal.checked;update();};
   temporal.parentNode.title='追踪相邻帧的局部运动，减少明暗闪烁。切换机位时清空历史。';
-  const oidn=toggle('OIDN 降噪'),guides=toggle('保留材质细节'),alpha=toggle('透明背景'),resume=toggle('断点续渲',format.value==='png');
+  const oidn=toggle('OIDN 降噪'),guides=toggle('保留材质细节'),alpha=toggle('透明背景'),resume=toggle('断点续渲',['png','folder'].includes(format.value));
   guides.parentNode.title='采集底色和法线，减少降噪时纹理丢失。仅支持不透明画面，会增加显存占用。';
   oidn.onchange=alpha.onchange=update;
   let resumeEdited=false,addon,neural;
@@ -246,7 +246,7 @@ function exporter(ctx,s){
   resume.onchange=()=>{resumeEdited=true;};
   function update(){
     neural=null;
-    const png=format.value==='png';
+    const png=['png','folder'].includes(format.value);
     alpha.parentNode.hidden=!png;
     const useAddon=addon?.sync(engine.value==='trace'&&blur.value==='1'&&(png?!alpha.checked:upscale.value==='native'));
     count.parentNode.hidden=engine.value!=='trace';
@@ -265,7 +265,7 @@ function exporter(ctx,s){
     try{
       if(useAddon)neural=addon.value();
       const plan=framePlan(s.clip,range());
-      info.textContent=dimensions().join(' × ')+'　'+plan.count+' 帧　'+Number(plan.fps.toFixed(3))+' fps'+(png?'　保留原帧号':'')+(neural?'　神经重建':temporal.checked?'　跨帧降噪需要连续渲染':'');
+      info.textContent=dimensions().join(' × ')+'　'+plan.count+' 帧　'+Number(plan.fps.toFixed(3))+' fps'+(png?(format.value==='folder'?'　逐帧写入独立子目录':'　长序列自动分包，请允许多文件下载'):'')+(neural?'　神经重建':temporal.checked?'　跨帧降噪需要连续渲染':'');
       go.disabled=false;
     }catch(e){info.textContent=e.message;go.disabled=true;}
   }
@@ -283,14 +283,17 @@ function exporter(ctx,s){
     if(go.disabled)return;
     if(neural&&!activeExtension('neural-render')){refresh();return;}
     busy(true);info.textContent='准备渲染…';
-    const trace=engine.value==='trace',png=format.value==='png';
+    const trace=engine.value==='trace',png=['png','folder'].includes(format.value);
     const options={...range(),trace,samples:trace?samples:1,oidn:trace&&oidn.checked,
       guides:trace&&oidn.checked&&guides.checked&&!(png&&alpha.checked),transparent:png&&alpha.checked,resume:!temporal.checked&&resume.checked,
       upscale:trace&&!png&&blur.value==='1'?upscale.value:'native',
       sound:!png&&sound.checked,blur:+blur.value,shutter:+shutter.value/360,temporal:temporal.checked ? .65 : 0};
     if(neural)Object.assign(options,{neural,oidn:true,guides:true,temporal:.65,resume:false});
-    try{await s.output(format.value,w,h,(n,count,status)=>info.textContent=(status||'正在导出')+' '+n+' / '+count,options);dialog.close();}
-    catch(e){busy(false);update();info.textContent=e.message;return;}
+    try{
+      const directory=format.value==='folder'?await window.showDirectoryPicker({mode:'readwrite',id:'arachne-frames'}):undefined;
+      await s.output(png?'png':format.value,w,h,(n,count,status)=>info.textContent=(status||'正在导出')+' '+n+' / '+count,options,directory);
+      dialog.close();
+    }catch(e){busy(false);update();info.textContent=e.name==='AbortError'?'已取消导出':e.message;return;}
     busy(false);update();
   },'motion-primary');
   dialog.oncancel=e=>{if(s.exporting){e.preventDefault();s.cancel();}};
@@ -464,7 +467,7 @@ export function registerAnimation(registry,bridge){
     if(name==='motion'&&ctx.workspaceName==='animation'&&bridge.film?.active)
       return bridge.film.mount(ctx,name);
     if(!session||session.disposed){
-      session=createSession(ctx.project,bridge.animationViewport,ctx.error);
+      session=createSession(ctx.project,bridge.animationViewport,ctx.error,bridge.animationPreviewPending);
       const source=bridge.film?.editingScene?bridge.film.current?.sourceFrame:undefined;
       const created=session;
       if(source!==undefined)queueMicrotask(()=>{if(!created.disposed)created.seek(source);});

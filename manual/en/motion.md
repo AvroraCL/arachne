@@ -27,3 +27,9 @@ If both ends look identical, compare the position values at each diamond. Check 
 ## Use the move in an edit
 
 Export a small test animation first. To add a title, [create a composition](sequence.html#s2), add a 3D scene and set the camera to follow the animation. For a frozen shot, check for a fixed camera override and confirm that the source range covers the move.
+
+## Long sequences and interrupted exports
+
+Choose PNG 序列 (文件夹) and grant access to an output directory. Arachne writes each frame to a dedicated subfolder using the original frame number. With 断点续渲 enabled, keep both the frames and the checksums folder. Select the same parent directory with the same project revision, camera, frame range and settings. Arachne renders missing or damaged frames again. Temporal denoising requires an uninterrupted render.
+
+If folder access is unavailable, choose PNG 序列 (ZIP). Allow multiple downloads for long sequences. Each archive covers a separate range of frame numbers. Extract them into the same directory.

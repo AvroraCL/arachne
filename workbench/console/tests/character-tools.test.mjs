@@ -102,3 +102,20 @@ test('sparse bone search handles long segments and source-order ties across bran
   assert.deepEqual([...row.filter((_,i)=>i%2===0)],[39,6,12,18]);
   assert.deepEqual([...row.filter((_,i)=>i%2===1)],[.4,.2,.2,.2]);
 });
+
+test('多物体对称按各自局部平面处理，相同局部坐标互不串联',async()=>{
+  const {symmetricEdit}=await import('../public/character-sculpt.mjs');
+  const parts=[1,2,3].map((scale,i)=>{
+    const g=new T.BufferGeometry().setAttribute('position',new T.Float32BufferAttribute([.2,0,0,-.2,0,0,0,1,0],3));
+    const m=new T.Mesh(g);m.userData.modelingMesh=i;m.scale.setScalar(scale);m.updateMatrixWorld();return m;
+  });
+  const start=()=>symmetricEdit({parts,ownerOf:m=>m,targets:[0,1].map(mesh=>({mesh,vertices:[0]})),
+    edit:m=>m.geometry,context:{updateModelBounds(){}}});
+  for(const accept of [false,true]){
+    const g=start();g.move(new T.Matrix4().makeTranslation(0,.5,0));
+    assert.deepEqual(parts.map(p=>p.geometry.attributes.position.getY(1)),[.5,.25,0]);
+    const {step}=g.finish(accept);
+    if(accept)assert.deepEqual(step.targets.map(t=>t.mesh),[0,1]);
+    else assert.ok(parts.every(p=>p.geometry.attributes.position.getY(1)===0));
+  }
+});

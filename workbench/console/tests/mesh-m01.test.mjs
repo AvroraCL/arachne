@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
 import {editTopology} from '../mesh-topology-edit.mjs';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
-import {unpack,writer,loadPart,boundary,polygonNormal,worldMatrix} from '../mesh-glb.mjs';
+import {unpack,writer,rows,loadPart,boundary,polygonNormal,worldMatrix} from '../mesh-glb.mjs';
 import {inspectObject} from '../mesh-inspection.mjs';
 import {readUVLayout} from '../mesh-uv.mjs';
 import {previewGeometry} from '../mesh-preview.mjs';
@@ -594,4 +594,59 @@ test('M-01 顶盖多个独立开口按 F 一次补齐，边与顶点选区都保
       assert.equal(result.steps.length,cut.steps.length+1);
     }
   }
+});
+
+test('M-01 阵列重算和应用保留顶点位移，移除已改过的副本会中止',async()=>{
+  const node=nodeFor('Dorsal');
+  const array=count=>({node,type:'array',count,axis:'X',mm:400,primitive:0});
+  const a=(await evaluateMesh(source,{operation:array(2)})).bytes;
+  const part=doc=>doc.meshes[doc.nodes[node].mesh].primitives[0];
+  const positions=file=>rows(file,part(file.doc).attributes.POSITION,'VEC3');
+  function shift(bytes,index){
+    const file=unpack(bytes),{doc,bin}=file,out=writer(doc,bin),p=part(doc);
+    const pos=positions(file);
+    pos.at(index)[1]+=.0003;
+    const POSITION=out.attribute(pos.flat(),'VEC3',5126,doc.accessors[p.attributes.POSITION].extras);
+    doc.nodes[node].mesh=doc.meshes.push({primitives:[{...p,attributes:{...p.attributes,POSITION}}]})-1;
+    return out.finish();
+  }
+  const baked=shift(a,0);
+  const larger=(await evaluateMesh(a,{index:0,operation:array(3)},baked)).bytes;
+  const expected=positions(unpack(baked))[0];
+  for(const b of [larger,(await evaluateMesh(larger,{index:0,operation:array(2)})).bytes,
+    (await evaluateMesh(a,{stack:{action:'apply',node,index:0}},baked)).bytes,
+    (await evaluateMesh(a,{stack:{action:'duplicate',node,index:0}},baked)).bytes]){
+    assert.deepEqual(positions(unpack(b))[0],expected);
+  }
+  await assert.rejects(evaluateMesh(larger,{index:0,operation:array(2)},shift(larger,positions(unpack(a)).length)),/顶点/);
+});
+
+test('M-01 四只脚垫分别按自身拓扑计算比例编辑，共用一次确认',async()=>{
+  const {BufferGeometry,Float32BufferAttribute,Mesh,Matrix4,Vector3}=await import('three');
+  const {createDeformation}=await import('../public/model-deformation.mjs');
+  const primitives=['RF_Sole','LF_Sole','RR_Sole','LR_Sole'].map((name,mesh)=>{
+    const owner=nodeFor(name),p=file.doc.meshes[file.doc.nodes[owner].mesh].primitives[0];
+    const geometry=new BufferGeometry().setAttribute('position',new Float32BufferAttribute(rows(file,p.attributes.POSITION,'VEC3').flat(),3));
+    const object=new Mesh(geometry);object.matrixWorld.copy(worldMatrix(file.doc,owner));
+    const vertices=Array.from({length:geometry.attributes.position.count},(_,i)=>i);
+    const faceTriangles=p.indices==null?vertices:rows(file,p.indices,'SCALAR',true);
+    geometry.setIndex(faceTriangles);
+    const faceBoundaries=[],faceSpans=[];
+    for(let i=0;i<faceTriangles.length;i+=3){
+      const [a,b,c]=faceTriangles.slice(i,i+3);
+      faceBoundaries.push(a,b,b,c,c,a);faceSpans.push(i/3+1,i+3);
+    }
+    return {mesh,owner,object,geometry,topology:{vertices,faceTriangles,faceBoundaries,faceSpans}};
+  });
+  const run=parts=>{
+    const seeds=parts.map(p=>({mesh:p.mesh,indices:[0]}));
+    const plan=createDeformation({context:{updateModelBounds(){}},primitives:parts,seeds,mode:'proportional',edit:m=>m.geometry});
+    plan.soften(new Matrix4().makeTranslation(0,.001,0),new Vector3(),false,.02,0);
+    return plan.finish(true).targets;
+  };
+  const before=primitives.map(p=>p.geometry.attributes.position.array.slice());
+  const expected=primitives.flatMap(p=>run([p]));
+  primitives.forEach((p,i)=>p.geometry.attributes.position.array.set(before[i]));
+  assert.equal(expected.length,4);
+  assert.deepEqual(run(primitives),expected);
 });

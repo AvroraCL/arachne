@@ -10,10 +10,32 @@ function screen(camera,rect,v){
   return new Vector2((p.x+1)*rect.width/2,(1-p.y)*rect.height/2);
 }
 
+// Source vertex IDs, local mirror planes and transforms belong to one
+// object, even when several objects share a material or a GLB mesh.
+export function editIslands(primitives,seeds){
+  const owners=new Map(),parts=new Map();
+  for(const p of primitives){
+    const key=p.owner??0;
+    if(!owners.has(key))owners.set(key,{primitives:[],seeds:[]});
+    const group=owners.get(key);
+    group.primitives.push(p);parts.set(p.mesh,group);
+  }
+  for(const seed of seeds){
+    const group=parts.get(seed.mesh);
+    if(!group)throw Error('选区所属网格已不可见，请重新选择');
+    group.seeds.push(seed);
+  }
+  return [...owners.values()].filter(g=>g.seeds.length);
+}
+
 // The Rust plan is built once per gesture. Every preview starts from the same
 // position buffer, including after reversing direction or shrinking the radius.
 export function createDeformation({context,primitives,seeds,mode,edit,release}){
-  const {targets,rails}=modelDeformPlan(primitives,seeds,mode,primitives[0].object.matrixWorld);
+  const groups=editIslands(primitives,seeds);
+  if(!groups.length)throw Error('请先选择可见网格元素');
+  if(groups.length>1&&mode.endsWith('Slide'))throw Error('请逐个物体滑移');
+  const plans=groups.map(g=>modelDeformPlan(g.primitives,g.seeds,mode,g.primitives[0].object.matrixWorld));
+  const targets=plans.flatMap(p=>p.targets),rails=plans[0].rails;
   const byId=new Map(primitives.map(p=>[p.mesh,p.object]));
   const roots=[],frames=targets.map(({mesh,vertices,positions,tracks,distances})=>{
     const object=byId.get(mesh),world=object.matrixWorld.clone(),inverse=world.clone().invert();

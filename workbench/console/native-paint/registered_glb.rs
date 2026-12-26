@@ -175,7 +175,16 @@ impl GlbFile {
         self, path: &Path, json: &[u8], extra: usize,
         append: impl FnOnce(&mut BufWriter<File>) -> GeometryResult<()>,
     ) -> GeometryResult<()> {
-        let GlbBinary { mut file, start, size } = self.binary;
+        self.binary.write_extended(path,json,extra,append)
+    }
+}
+
+impl GlbBinary {
+    pub(crate) fn write_extended(
+        self, path: &Path, json: &[u8], extra: usize,
+        append: impl FnOnce(&mut BufWriter<File>) -> GeometryResult<()>,
+    ) -> GeometryResult<()> {
+        let GlbBinary { mut file, start, size } = self;
         let length = size.checked_add(extra).ok_or("GLB 数据过大")?;
         let lengths = glb_lengths(json, length)?;
         file.seek(SeekFrom::Start(start))?;
@@ -213,6 +222,7 @@ pub(crate) struct GlbBinary {
 }
 
 impl GlbBinary {
+    pub(crate) fn size(&self) -> usize { self.size }
     fn read_bytes(&mut self, count: usize) -> io::Result<Vec<u8>> {
         let mut bytes = Vec::with_capacity(count);
         (&mut self.file).take(count as u64).read_to_end(&mut bytes)?;

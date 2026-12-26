@@ -4,10 +4,11 @@ import {stackModifier,linkable} from './public/modifier-stack-data.mjs';
 function depends(s,node){
   return s.cutter===node||s.cutters?.includes(node)||s.nodes?.includes(node)||s.targets?.some(t=>t.node===node);
 }
-// Absolute object transforms survive a topology change. UV and point edits
-// index the old mesh and still require an explicit remap.
-export const geometryFrame=(frame,node,retainUV=false)=>frame.changes.some(c=>c.node===node&&
-  (c.offsets||(!c.matrix&&!(retainUV&&c.uv))));
+// UV corners and vertex deltas share the same topology boundary. Only pass
+// retainRows after proving the prefix stable or when Rust will check it.
+const indexed=c=>c.uv||c.offsets;
+export const geometryFrame=(frame,node,retainRows=false)=>frame.changes.some(c=>c.node===node&&
+  !c.matrix&&!(retainRows&&indexed(c)));
 function checkTail(steps,index){
   const node=steps[index].node;
   if(steps.slice(index+1).some(s=>depends(s,node)||s.node===node&&(!stackModifier(s)||s.cageMoves)))
@@ -37,15 +38,19 @@ export function syncLinks(steps,index,frames,baked){
 function orderStack(steps,frames,{index,action,to,node}){
   const rows=steps.map(s=>({node:s.node,kind:s.type,movable:linkable(s),barrier:!stackModifier(s)||!!s.cageMoves,
     dependency:!!depends(s,node)}));
-  const uv=frames.flatMap((f,i)=>f.changes.some(c=>c.node===node&&c.uv)?[i]:[]);
-  const plan=modifierOrder({node,index,action,to,rows,uv,boundaries:frames.map(f=>f.at)});
+  const uv=[],vertices=[];
+  for(const [i,f] of frames.entries()){
+    if(f.changes.some(c=>c.node===node&&c.offsets))vertices.push(i);
+    else if(f.changes.some(c=>c.node===node&&c.uv))uv.push(i);
+  }
+  const plan=modifierOrder({node,index,action,to,rows,uv,vertices,boundaries:frames.map(f=>f.at)});
   const remaining=[],bakeFrames=[];
   for(const [i,frame] of frames.entries()){
     const at=plan.bakeAt[i];
     let {changes}=frame;
     if(plan.uvAt[i]!==plan.at[i]){
-      remaining.push({at:plan.uvAt[i],changes:changes.filter(c=>c.node===node&&c.uv)});
-      changes=changes.filter(c=>c.node!==node||!c.uv);
+      remaining.push({at:plan.uvAt[i],changes:changes.filter(c=>c.node===node&&indexed(c))});
+      changes=changes.filter(c=>c.node!==node||!indexed(c));
     }
     if(at!=null){
       const local=changes.filter(c=>c.node===node);

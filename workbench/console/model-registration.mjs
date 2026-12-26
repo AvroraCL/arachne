@@ -129,14 +129,14 @@ async function updateRegistration(doc,revision,input,scratch,{editPaint,material
   if(authoredTopology||migration)pinSurfaceInputs(snapshot);
   const {id,workflowType,source,modeling,paint}=snapshot;
   const {sourceMaterials,surfaceBindings}=paint??{};
-  const reproject=migration?[source.material,...Object.keys(paint.textureSets??{})].filter(name=>
-    (name===source.material?paint:paint.textureSets[name]).layers?.length):undefined;
-  if(migration&&(!reproject.length||reproject.some(name=>paint.textureLayout?.[name]?.tiles?.length)))
-    throw Error('需要有图层的单瓦片纹理集才能迁移');
-  atomic(config,{reproject,workflowType,source,modeling:authoredTopology?undefined:modeling,sourceMaterials,surfaceBindings,input,scratch,materialForks,authoredTopology,data:DATA});
+  const tiled=migration?Object.keys(paint.textureLayout??{}).filter(name=>paint.textureLayout[name]?.tiles?.length):[];
+  const reproject=migration?[...new Set([source.material,...Object.keys(paint.textureSets??{}),...tiled])].filter(name=>
+    tiled.includes(name)||(name===source.material?paint:paint.textureSets[name])?.layers?.length):undefined;
+  if(migration&&!reproject.length)throw Error('需要有图层或 UDIM 瓦片的纹理集才能迁移');
+  atomic(config,{reproject,tiled,workflowType,source,modeling:authoredTopology?undefined:modeling,sourceMaterials,surfaceBindings,input,scratch,materialForks,authoredTopology,data:DATA});
   const {folder,value:{oldSha,source:registered,modeling:rebound,transfers=[]}}=await runGlbRegistration('update-model-registration',config);
   if(migration){
-    const summary=transfers.map(({material,matched,missed,removed,examples})=>({material,matched,missed,removed,examples}));
+    const summary=transfers.map(({material,matched,missed,removed,examples,tiled})=>({material,matched,missed,removed,examples,tiled}));
     const token=registered.files[registered.reviewSource];
     if(migration==='preview'||migration!==token||summary.length!==reproject.length){
       await fs.rm(folder,{recursive:true,force:true});

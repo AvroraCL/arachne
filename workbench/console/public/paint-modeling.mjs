@@ -8,7 +8,7 @@ import {duplicatePreview} from './model-duplicate-preview.mjs';
 import {createKnife} from './model-knife.mjs';
 import {bindDisplay,displayNodes} from './modifier-display.mjs';
 import {sculptTool,symmetricEdit,seamWeld} from './character-sculpt.mjs';
-import {createDeformation,proportionalPreview,slidePreview} from './model-deformation.mjs';
+import {createDeformation,editIslands,proportionalPreview,slidePreview} from './model-deformation.mjs';
 import {createGeometrySnap,snapLabels} from './model-snap-target.mjs';
 import {arrangeObjects,clearObjectTransforms} from './model-arrange.mjs';
 import {objectClickSelection} from './paint-object-selection.mjs';
@@ -1221,13 +1221,11 @@ export function createPaintModeling(report, project = {}) {
   }
 
   async function smooth(options) {
-    if(multipleOwners())throw Error('请逐个物体平滑顶点');
     if (!canSmooth()) throw Error('请选择原生 GLB 工程中的网格元素');
-    const primitives=meshes.filter(mesh=>ownerOf(mesh)===object).map(mesh=>({
-      mesh:mesh.userData.modelingMesh,geometry:mesh.geometry,topology:meshTopology(mesh)
-    }));
-    const seeds=Array.from(selected.values(),({mesh,indices})=>({mesh:mesh.userData.modelingMesh,indices}));
-    const step=smoothModelTopology(primitives,seeds,{...options,axes:[options.axes[0],options.axes[2],options.axes[1]]});
+    const {primitives,seeds}=deformationInput();
+    const args={...options,axes:[options.axes[0],options.axes[2],options.axes[1]]};
+    const step={type:'vertexPositions',targets:editIslands(primitives,seeds).flatMap(group=>
+      smoothModelTopology(group.primitives,group.seeds,args).targets)};
     if (!step.targets.length) throw Error('选中的顶点没有可平滑的位置');
     if (JSON.stringify(step).length>2*1024*1024) throw Error('平滑选区过大，请分批修改');
     applyVertexPositions(step.targets);
@@ -1254,20 +1252,23 @@ export function createPaintModeling(report, project = {}) {
     gizmo.setScaleSnap(enabled?snap.scale:null);
   }
 
-  function deformation(kind){
+  function deformationInput(){
     root.updateMatrixWorld(true);
     const primitives=editMeshes().map(mesh=>({
-      mesh:mesh.userData.modelingMesh,object:mesh,geometry:mesh.geometry,topology:meshTopology(mesh)
+      owner:ownerOf(mesh),mesh:mesh.userData.modelingMesh,object:mesh,geometry:mesh.geometry,topology:meshTopology(mesh)
     }));
     if(!primitives.length||!selected.size)throw Error('请先选择可见网格元素');
     const seeds=Array.from(selected.values(),({mesh,indices})=>({mesh:mesh.userData.modelingMesh,indices}));
-    return createDeformation({context,primitives,seeds,mode:kind,edit:editMeshGeometry,release:releaseMeshGeometry});
+    return {primitives,seeds};
+  }
+  function deformation(kind){
+    return createDeformation({context,...deformationInput(),mode:kind,edit:editMeshGeometry,release:releaseMeshGeometry});
   }
   function commitDeformation(step){
     if(!step)return;
     const doc=project.read?.(),clip=doc?.paint.animation;
     const weld=project.autoWeld?.()&&!clip?.bones?.length&&!clip?.shapes?.length&&
-      seamWeld(step,meshes,object?.userData.modelingId);
+      seamWeld(step,meshes,ownerOf(meshes[step.targets[0].mesh])?.userData.modelingId);
     const task=saveDraft([...undo,step],[],false);
     trackOperation(weld?task.then(async ok=>{
       if(!ok||!active||currentProject!==doc.id)return ok;
@@ -1297,13 +1298,12 @@ export function createPaintModeling(report, project = {}) {
     updateSelection();
   }
   function captureEdit(targets,live){
-    if(mode==='edit'&&selectedObjects.size>1)return capture(targets,live,true);
     const settings=mode==='edit'&&project.proportional?.();
     const mirror=mode==='edit'&&project.symmetry?.();
     if(!settings?.enabled&&!mirror)return capture(targets,live,true);
     const plan=settings?.enabled&&deformation(settings.connected?'connected':'proportional');
     const soft=plan&&proportionalPreview(context,plan,settings,selectionCenter(),tool);
-    return {proportional:mirror?symmetricEdit({parts:editMeshes(),targets,edit:editMeshGeometry,context,soft}):soft};
+    return {proportional:mirror?symmetricEdit({parts:editMeshes(),ownerOf,targets,edit:editMeshGeometry,context,soft}):soft};
   }
   function commitProportional(captured,accept){
     try{
