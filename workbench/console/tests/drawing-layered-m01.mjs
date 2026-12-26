@@ -1,0 +1,137 @@
+// node tests/workspace-appearance-integration.mjs --drawing-layered-m01
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import sharp from 'sharp';
+import {unzipSync} from 'three/addons/libs/fflate.module.js';
+
+export async function checkDrawingLayered({browser,origin,api,id,evidence,until}){
+  const url='/api/projects/'+id,original=await api(url);
+  const markings=original.paint.layers.find(layer=>layer.name.includes('丝印与腿号')).mask;
+  const image=(action,fields)=>({op:'image',action,documentId:'trade',...fields});
+  const initial=await api(url+'/paint/commands',{revision:original.revision,operations:[
+    image('create',{patch:{name:'分层交付',width:512,height:256,colorSpace:'srgb'}}),
+    image('addLayer',{kind:'pixel',layerId:'ink',patch:{name:'橙色'}}),
+    image('stroke',{layerId:'ink',target:'pixels',stroke:{uv:true,rect:[.25,.25,.75,.75],opacity:1,color:'#ff6633',erase:false}}),
+    image('createMask',{layerId:'ink',reveal:true}),
+    image('groupLayers',{layerId:'badge',layerIds:['ink'],patch:{name:'标志组'}}),
+    // Frame the actual M-01 shoulder stencil on its 4096² sheet at 1:1.
+    image('addLayer',{kind:'image',layerId:'mark',patch:{
+      asset:markings,name:'M-01 丝印',scale:1,x:492/4096,y:3880/4096,blend:'screen'}}),
+    image('addLayer',{kind:'pixel',layerId:'hidden',patch:{name:'隐藏备用'}}),
+    image('stroke',{layerId:'hidden',target:'pixels',stroke:{uv:true,rect:[.1,.1,.9,.9],opacity:1,color:'#001122',erase:false}}),
+    image('updateLayer',{layerId:'hidden',patch:{opacity:.6,blend:'multiply',visible:false}})
+  ]});
+  const page=await browser.newPage({viewport:{width:1570,height:970}}),errors=[];
+  page.setDefaultTimeout(20000);page.on('pageerror',e=>errors.push(e.message));
+  const editor=page.locator('.editor-area[data-editor=image]:visible').first();
+  const tab=name=>editor.getByRole('tab',{name,exact:true});
+  const button=(scope,name)=>scope.getByRole('button',{name,exact:true});
+  const canvas=editor.getByLabel('图像文档画布',{exact:true});
+  const shot=name=>page.screenshot({path:path.join(evidence,name+'.png')});
+  const pixels=async bytes=>sharp(bytes).ensureAlpha().raw().toBuffer();
+  const deliver=async(label,action,ext)=>{
+    await button(editor,'图像导出选项').click();
+    await page.getByRole('menuitem',{name:'分层 '+label,exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'导出分层 '+label});
+    assert.match(await dialog.innerText(),/8 位 sRGB/);
+    if(ext==='png')await shot('layered-options');
+    const ready=page.waitForEvent('download');
+    await button(dialog,'导出 '+action).click();
+    const download=await ready;
+    assert.equal(download.suggestedFilename(),'分层交付.'+ext);
+    return fs.readFile(await download.path());
+  };
+  const open=async(name,bytes,method)=>{
+    const ready=page.waitForResponse(r=>r.url().includes('/paint/image-layered?'));
+    if(method==='drop'){
+      const dt=await page.evaluateHandle(({name,base64})=>{
+        const data=new DataTransfer();
+        const file=new File([Uint8Array.from(atob(base64),ch=>ch.charCodeAt(0))],name,{type:'application/octet-stream'});
+        data.items.add(file);
+        return data;
+      },{name,base64:bytes.toString('base64')});
+      try{await canvas.dispatchEvent('drop',{dataTransfer:dt});}
+      finally{await dt.dispose();}
+    }else{
+      if(method!=='blank')await page.locator('.app-menus summary').filter({hasText:'文件'}).click();
+      const choose=page.waitForEvent('filechooser');
+      if(method==='blank')await button(editor,'从图片打开图像文档').click();
+      else await page.locator('#open-image-file').click();
+      const picker=await choose;
+      assert.match(await picker.element().getAttribute('accept'),/\.psd,\.ora/);
+      await picker.setFiles({name,mimeType:'application/octet-stream',buffer:bytes});
+    }
+    const response=await ready;
+    assert.equal(response.request().headers()['content-type'],'application/octet-stream');
+    return response;
+  };
+  try{
+    await page.goto(origin+'/paint.html?project='+id);
+    await page.locator('[data-area-mode=drawing]').click({timeout:35000});
+    await tab('分层交付').click();
+    const reference=await pixels(await deliver('OpenRaster','PNG','png'));
+    assert.equal(reference.length,512*256*4);
+    assert.equal(reference[(128*512+256)*4+3],255);
+    let white=0,orange=0;
+    for(let i=0;i<reference.length;i+=4){
+      if(reference[i+1]>235&&reference[i+2]>235)white++;
+      if(reference[i]>210&&reference[i+1]<145&&reference[i+2]<98)orange++;
+    }
+    assert.ok(white>5000&&orange>5000,'the real identification stencil and ink must both be visible, got '+white+' / '+orange);
+    console.log('PASS M-01 layered copy options and PNG fallback');
+    let ora;
+    for(const [ext,label] of [['ora','OpenRaster'],['psd','PSD']]){
+      const before=await api(url);
+      const bytes=await deliver(label,label,ext);
+      if(ext==='ora'){
+        ora=bytes;
+        const zip=unzipSync(bytes);
+        assert.equal(Buffer.from(zip.mimetype).toString(),'image/openraster');
+        assert.ok(zip['Thumbnails/thumbnail.png']);
+        assert.ok((await pixels(zip['mergedimage.png'])).equals(reference));
+      }else assert.equal(bytes.toString('ascii',0,4),'8BPS');
+      assert.equal((await api(url)).revision,before.revision);
+      const response=await open('重开-'+ext+'.'+ext,bytes,ext==='psd'?'drop':'file');
+      if(!response.ok())assert.fail((await response.text()).slice(0,280));
+      const result=await response.json(),doc=await api(url);
+      assert.equal(doc.revision,before.revision+1);
+      const board=doc.paint.imageDocuments[result.documentId];
+      assert.deepEqual([board.width,board.height],[512,256]);
+      const named=name=>board.layers.find(l=>l.name===name);
+      assert.equal(named('标志组').kind,'group');
+      assert.equal(named('橙色').parentId,named('标志组').id);
+      assert.ok(named('M-01 丝印').asset);
+      assert.equal(named('M-01 丝印').blend,'screen');
+      assert.equal(named('隐藏备用').visible,false);
+      assert.equal(named('隐藏备用').blend,'multiply');
+      assert.ok(Math.abs(named('隐藏备用').opacity-.6)<=1/255);
+      if(result.warnings?.length)await button(page,'知道了').click();
+      await editor.getByRole('tab',{name:board.name,selected:true,exact:true}).waitFor();
+      await shot('reopened-'+ext);
+      const saved=page.waitForEvent('download');
+      await button(editor,'导出当前图像 PNG').click();
+      const view=await pixels(await fs.readFile(await (await saved).path()));
+      assert.ok(view.equals(reference),ext+' composited pixels changed after reopening');
+      await canvas.focus();await page.keyboard.press((process.platform==='darwin'?'Meta':'Control')+'+z');
+      await until(async()=>!(await api(url)).paint.imageDocuments[result.documentId],'撤销分层导入');
+      await tab('分层交付').click();
+      console.log('PASS M-01 '+label+' layered export, import, group, hidden blend, PNG equality and undo');
+    }
+    const before=await api(url);
+    const bad=await open('损坏.ORA',Buffer.from('PK incomplete'),'drop');
+    assert.ok(!bad.ok());
+    const after=await api(url);
+    assert.equal(after.revision,before.revision);
+    assert.deepEqual(after.paint.imageDocuments,initial.paint.imageDocuments);
+    console.log('PASS M-01 malformed drop leaves the project and revision unchanged');
+    await button(page,'删除图像文档').click();
+    const reopened=await open('从空白页打开.ORA',ora,'blank');
+    assert.ok(reopened.ok());
+    await editor.getByRole('tab',{name:'从空白页打开',selected:true,exact:true}).waitFor();
+    assert.deepEqual(errors,[]);
+    console.log('PASS M-01 empty editor file chooser opens a layered board');
+  }catch(error){
+    console.error(errors,(await page.locator('body').innerText()).slice(-500));await shot('layered-failure');throw error;
+  }finally{await page.close();}
+}
