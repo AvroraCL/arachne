@@ -1183,3 +1183,6 @@ dialog.drawing-overlay::backdrop{background:transparent}
 .drawing-comp-form label{display:flex;align-items:center;gap:3px}
 .drawing-comp-form button{flex:1}
 .drawing-comp-form input[type=text]{min-width:0;width:100%}
+.document-reference>span{white-space:nowrap;color:var(--text,#ddd)}
+.document-reference>span small{display:block;overflow:hidden;text-overflow:ellipsis;color:#999;font-size:11px}
+.document-reference button{flex:none;white-space:nowrap}

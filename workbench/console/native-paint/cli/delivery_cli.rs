@@ -160,6 +160,24 @@ pub enum Image {
     },
     /// 查询文档和图层 ID
     Layers,
+    /// 精简列出直接或经内嵌对象引用此图像的材质通道
+    Users {
+        #[arg(long)]
+        document: String,
+    },
+    /// 仅让指定纹理集的单个通道使用独立副本，保留整个内嵌层级
+    Fork {
+        #[arg(long)]
+        document: String,
+        #[arg(long)]
+        slot: String,
+        #[arg(long)]
+        layer: String,
+        #[arg(long)]
+        channel: String,
+        #[arg(long)]
+        if_revision: u64,
+    },
     /// 新增像素图层
     AddLayer {
         #[arg(long)]
@@ -298,6 +316,31 @@ pub fn image(project: Option<&str>, configured: Option<PathBuf>, args: Image) ->
     }
     let (service, id, _) = registered_scene::desktop_workbench(project, configured)?;
     let root = format!("/api/projects/{id}");
+    // Query the same dependency graph as the properties panel. Do not fetch
+    // megabytes of layer/stroke data to find a single binding.
+    match &args {
+        Image::Users { document } => {
+            let input = json!({"documentId":document});
+            return Ok(service.post(
+                &format!("{root}/paint/image-users"),
+                serde_json::from_value(input)?,
+            )?);
+        }
+        Image::Fork { document, slot, layer, channel, if_revision } => {
+            let copy = Uuid::new_v4().to_string();
+            let input = json!({"revision":if_revision,"operations":[{
+                "op":"image","action":"forkBinding","documentId":document,
+                "slot":slot,"materialLayerId":layer,"channel":channel,"newDocumentId":copy
+            }]});
+            let saved = service.post(
+                &format!("{root}/paint/commands?receipt=1"),
+                serde_json::from_value(input)?,
+            )?;
+            return Ok(json!({"action":"image.fork","project":id,
+                "revision":saved["revision"],"document":copy}));
+        }
+        _ => {}
+    }
     let doc = service.request(&root, None)?;
     let revision = doc["revision"].as_u64().ok_or("缺少工程修订号")?;
     let requested = match &args {

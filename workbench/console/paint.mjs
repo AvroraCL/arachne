@@ -1,3 +1,4 @@
+import {forkDrawing} from './public/drawing-links.mjs';
 import {editSharedShader} from './shared-shader.mjs';
 import {replacementPlan} from './public/material-dependencies.mjs';
 import {checkMaster} from './public/chromove-master.mjs';
@@ -504,6 +505,11 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds,
       continue;
     }
     if(op==='image'){
+      if(o.action==='forkBinding'){
+        fields(o,['op','action','documentId','slot','materialLayerId','channel','newDocumentId']);
+        forkDrawing(next,o,crypto.randomUUID);
+        continue;
+      }
       applyImageOperation(next,o);
       if(o.action==='bind'&&o.materialLayerId){
         const layer=p.layers.find(item=>item.id===o.materialLayerId);

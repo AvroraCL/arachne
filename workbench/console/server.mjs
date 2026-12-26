@@ -1,3 +1,4 @@
+import {drawingUsage} from './public/drawing-links.mjs';
 import {sendWorkerBVH} from './vendor-bvh.mjs';
 import {trackReceipt} from './public/animation-receipt.mjs';
 import {lightingFields} from './public/lighting-state.mjs';
@@ -960,6 +961,10 @@ const server=http.createServer(async(req,res)=>{
         const action=operation==='image-layer-bake'?bakeImageLayers:captureImageCloneSource;
         const result=await action(doc,b,{signal:controller.signal});
         if(!res.destroyed)send(res,200,result);
+        return;
+      }
+      if(operation==='image-users'){
+        send(res,200,drawingUsage(doc,b.documentId));
         return;
       }
       if(operation==='image-layout-probe'){

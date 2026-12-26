@@ -94,6 +94,7 @@ async function checkDenseUV(page){
 
 async function verify(){
   await until(()=>fetch(origin+'/api/health').then(response=>response.ok,()=>false),'本机服务');
+  const drawingLinks=process.argv.includes('--drawing-links-m01');
   const copyTest=process.argv.includes('--material-copy-m01');
   const workflow=process.argv.includes('--drawing-workflow-m01');
   const drawingTabs=process.argv.includes('--drawing-tabs-m01');
@@ -101,8 +102,8 @@ async function verify(){
   const ink=process.argv.includes('--drawing-ink-m01');
   const panels=process.argv.includes('--drawing-panels-m01');
   const gestures=process.argv.includes('--drawing-gestures-m01');
-  if(ink||panels||gestures||drawingToolbar||drawingTabs||workflow||copyTest||process.argv.includes('--property-rails-m01')){
-    const check=ink?(await import('./drawing-ink-m01.mjs')).checkDrawingInk:
+  if(drawingLinks||ink||panels||gestures||drawingToolbar||drawingTabs||workflow||copyTest||process.argv.includes('--property-rails-m01')){
+    const check=drawingLinks?(await import('./drawing-links-m01.mjs')).checkDrawingLinks:ink?(await import('./drawing-ink-m01.mjs')).checkDrawingInk:
       panels?(await import('./drawing-panels-m01.mjs')).checkDrawingPanels:
       gestures?(await import('./drawing-gestures-m01.mjs')).checkDrawingGestures:
       drawingToolbar?(await import('./drawing-toolbar-m01.mjs')).checkDrawingToolbar:

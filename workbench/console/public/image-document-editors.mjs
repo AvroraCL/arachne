@@ -26,14 +26,16 @@ import {createImageCanvasText} from './image-canvas-text.mjs';
 import {createImageUVGuide} from './image-uv-guide.mjs';
 import {createImageRulers} from './image-rulers.mjs';
 import {canvasCoordinates,canvasPoint,orientImageCanvas} from './image-canvas-coordinates.mjs';
-import {copyImagePixels,copiedImage,onImageClipboardChange,imageClipboardPlacement,imageClipboardPaste} from './image-clipboard.mjs';
+import {clipboardImageLimit,copyImagePixels,copiedImage,onImageClipboardChange,imageClipboardPlacement,imageClipboardPaste} from './image-clipboard.mjs';
 import {compositionKey} from './text-input.mjs';
-import {drawingImageTypes,chooseOpenImageSpace,brushImageTypes,acceptsDrawingImage,prepareDrawingImage} from './drawing-image-import.mjs';
+import {booleanActions,booleanPlan} from './drawing-vector.mjs';
+import {drawingImageTypes,isDrawingSVG,chooseOpenImageSpace,brushImageTypes,acceptsDrawingImage,prepareDrawingImage} from './drawing-image-import.mjs';
 import {headerControls,chromeButton,chromeMenu,createContextActions} from './area-chrome.mjs';
 import {surfaceControls,selectionControls} from './area-paint-controls.mjs';
 import {createSurfaceTools} from './paint-tools.mjs';
 import {createLiveView} from './paint-live-view.mjs';
 import {imageCompositionSpace,isGraySpace} from './image-color-spaces.mjs';
+import {drawingLinks} from './drawing-links.mjs';
 import {imageColorSpaces,hasImageLayerMask,imageDocumentLimit,imageClippingBase,surfaceToImageCommand,fullBlendRange} from './image-documents.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {workspaceIcons,optionIcons} from './workspace-icons.mjs';
@@ -215,7 +217,7 @@ export function createDocumentEditor(ctx,bridge){
   openInput.setAttribute('aria-label','选择图片作为新文档');
   openInput.onchange=()=>{const file=openInput.files[0];openInput.value='';if(file)void run(()=>openPhoto(file));};
   const importButton=chromeButton(button('导入图片至画布',()=>importInput.click()),'importImage');
-  importButton.title='导入 PNG、JPEG、WebP 或 TIFF 至当前画布';
+  importButton.title='导入 PNG、JPEG、WebP、TIFF 或分层 SVG 至当前画布';
   importInput.onchange=()=>{
     const file=importInput.files[0];
     importInput.value='';
@@ -1843,9 +1845,26 @@ export function createDocumentEditor(ctx,bridge){
     }).finally(()=>{if(!disposed){copying=false;syncClipboard();}});
     return true;
   }
+  async function importVector(file,origin,options){
+    if(file.size>clipboardImageLimit)throw Error('SVG 不能超过 24 MiB');
+    const [{svgPlan},text]=await Promise.all([import('./drawing-svg.mjs'),file.text()]);
+    if(disposed||!stillOnImageSelection(project,origin))return;
+    const {operations,documentId,layerId}=svgPlan(text,file.name,options);
+    await project.commands(operations,origin);
+    if(!disposed&&stillOnImageSelection(project,origin)){
+      selectImage(project,{documentId,layerId,target:'pixels'},{reveal:true});
+      reportClipboard(imageSelectionOrigin(project),'SVG 已导入为 '+operations.filter(op=>op.kind==='shape').length+' 个路径图层');
+    }
+  }
   async function openPhoto(file){
     if(importing||writing())throw Error('请先结束当前编辑，再打开图像');
     const origin=imageSelectionOrigin(project);
+    if(isDrawingSVG(file)){
+      importing=true;syncClipboard();
+      try{await importVector(file,origin);}
+      finally{importing=false;if(!disposed)sync();}
+      return;
+    }
     const prepared=await prepareDrawingImage(file,{preserveProfile:true});
     if(disposed||signal.aborted)return;
     const space=await chooseOpenImageSpace(file,signal,project.document.paint.workingColorSpace);
@@ -1866,6 +1885,8 @@ export function createDocumentEditor(ctx,bridge){
     syncClipboard();
     void run(async()=>{
       if(!origin.documentId)throw Error('请先新建图像');
+      if(isDrawingSVG(file))return importVector(file,origin,{documentId:origin.documentId,
+        selectedId:origin.layerId,image:currentDocument(project),position});
       const prepared=await prepareDrawingImage(file,{preserveProfile:true});
       if(disposed)return;
       let placement=position??{x:.5,y:.5};
@@ -1994,7 +2015,7 @@ export function createDocumentEditor(ctx,bridge){
     if(!position){ctx.error(Error('请将图片放到画布内'));return;}
     if(transfer.types.includes('Files')){
       const files=[...transfer.files],file=files[0];
-      if(files.length!==1||!acceptsDrawingImage(file)){ctx.error(Error('每次可拖入一张 PNG、JPEG、WebP 或 TIFF 图片'));return;}
+      if(files.length!==1||!acceptsDrawingImage(file)){ctx.error(Error('每次可拖入一张 PNG、JPEG、WebP、TIFF 或 SVG 图片'));return;}
       importFile(file,position);return;
     }
     const dragged=readAssetDrag(transfer,project.document);if(!dragged){ctx.error(Error('素材所属工程或修订已变化，请重新拖动'));return;}
@@ -2969,6 +2990,17 @@ export function createImagePanel(type,ctx){
     if(selectedRows.size>1){
       menu.open(position,'已选 '+selectedRows.size+' 个图层',[
         {label:'将所选图层成组',icon:'folder',shortcut:menuShortcut('Mod+G'),enabled:editable,run:()=>createGroup(true)},
+        ...(selectedRows.size===2&&layers.filter(l=>selectedRows.has(l.id)).every(l=>l.shape?.geometry?.closed)?[
+          {label:'路径布尔',icon:'pen',enabled:editable,children:booleanActions.map(([rule,label])=>({
+            label,title:'创建填充轮廓并隐藏原图层，曲线将转为折线',run:async()=>{
+              const {operations,ids}=booleanPlan(origin.documentId,layers,[...selectedRows],rule);
+              await project.commands(operations,origin);
+              if(!disposed&&project.imageContext?.documentId===origin.documentId){
+                resetFilter();setRowSelection(ids,ids.at(-1));
+              }
+            }
+          }))}
+        ]:[]),
         combine('mergeSelected',[...selectedRows]),combine('stampVisible',[]),
         null,up,down,destination,copy,remove
       ]);
@@ -3482,7 +3514,7 @@ export function createImagePanel(type,ctx){
       selectionContext=rowKey;selectionAnchor=layer?.id??null;selectedRows=new Set(layer?[layer.id]:[]);
     }
     if(image)selectedRows=new Set(image.layers.filter(item=>(c?.layerIds??(layer?[layer.id]:[])).includes(item.id)).map(item=>item.id));
-    const targetKey=JSON.stringify([doc.id,c]),next=JSON.stringify([doc.id,doc.revision,c,!!ctx.busy?.(),filterOpen,search.value,kind.value,[...selectedRows],[...collapsedGroups]]);
+    const targetKey=JSON.stringify([doc.id,c]),next=JSON.stringify([doc.id,doc.revision,doc.source.material,c,!!ctx.busy?.(),filterOpen,search.value,kind.value,[...selectedRows],[...collapsedGroups]]);
     if(key===next){
       if(reveal)revealLayerRow(layer.id);
       return;
@@ -3674,7 +3706,7 @@ export function createImagePanel(type,ctx){
       const space=image.colorSpace==='linear'?'通道数据（线性）':
         (working?'工程工作空间':'文档色彩空间')+'　'+profile;
       body.append(el('div','document-muted',space));
-      const refs=doc.paint.layers.flatMap(layer=>Object.entries(layer.documentMaps??{}).filter(([,id])=>id===c.documentId).map(([channel])=>({layer,channel})));
+      const refs=drawingLinks(doc,c.documentId);
       const documentActions=el('div','document-property-actions');
       const duplicate=button('复制图像',()=>{
         const origin=imageSelectionOrigin(project),documentId=crypto.randomUUID();
@@ -3693,11 +3725,34 @@ export function createImagePanel(type,ctx){
       remove.disabled=!!refs.length||embeddedUsers;remove.title=embeddedUsers?'源稿仍被内嵌实例引用':refs.length?'请先解除材质通道引用':'删除图像文档';
       documentActions.append(duplicate,remove);
       body.append(el('div','document-muted',`${image.width} × ${image.height}　RGBA`),documentActions);
-      body.append(el('strong','document-properties-heading','材质引用'));for(const {layer,channel} of refs){
-        const reference=el('div','document-reference');reference.append(el('span','',layer.name+'　'+channelSpecs[channel].name));
-        reference.append(button('定位',()=>ctx.openMaterial?.(layer.id),'定位材质图层 '+layer.name));
-        const unlink=button('解除',()=>void run(()=>{const documentMaps={...layer.documentMaps};delete documentMaps[channel];return project.commands([{op:'update',id:layer.id,patch:{documentMaps}}]);}),'解除材质引用 '+layer.name+' · '+channelSpecs[channel].name);unlink.disabled=!!layerLockOwner(doc.paint.layers,layer);reference.append(unlink);body.append(reference);
-      }if(!refs.length)body.append(el('div','document-muted','尚未绑定材质通道'));
+      body.append(el('strong','document-properties-heading','材质引用'+(refs.length?'  '+refs.length:'')));
+      if(!refs.length)body.append(el('div','document-muted','尚未绑定材质通道'));
+      for(const {slot,layer,channel,root,branch,blocked,forkBlock} of refs){
+        const via=root!==c.documentId,reference=el('div','document-reference');
+        const label=el('span','',layer.name+'　'+channelSpecs[channel].name);
+        const detail=slot+(via?' / 经 '+doc.paint.imageDocuments[root].name:'');
+        label.title=detail+' / '+label.textContent;
+        label.append(el('small','',detail));
+        const locate=button('定位',()=>ctx.openMaterial?.(layer.id,slot),'定位材质图层 '+layer.name);
+        const fork=button('独立',()=>void run(async()=>{
+          const newDocumentId=crypto.randomUUID();
+          await commandAt(project,origin,{action:'forkBinding',slot,materialLayerId:layer.id,channel,newDocumentId});
+          if(!disposed&&project.document?.id===origin.id&&project.imageContext?.documentId===origin.documentId)
+            selectImage(project,{documentId:newDocumentId,layerId:origin.layerId,target:origin.target},{reveal:true});
+        }),'为 '+slot+' / '+layer.name+' / '+channelSpecs[channel].name+' 创建独立副本');
+        fork.disabled=!!forkBlock;
+        fork.title=forkBlock||'仅此通道改用独立副本，复制 '+branch.length+' 个文档并打开编辑';
+        reference.append(label,locate,fork);
+        if(!via){
+          const unlink=button('解除',()=>void run(()=>{
+            const documentMaps={...layer.documentMaps};delete documentMaps[channel];
+            return project.commands([{op:'textureSet',name:slot,edit:{op:'update',id:layer.id,patch:{documentMaps}}}],origin);
+          }),'解除材质引用 '+layer.name+' · '+channelSpecs[channel].name);
+          unlink.disabled=!!blocked;if(blocked)unlink.title=blocked;
+          reference.append(unlink);
+        }
+        body.append(reference);
+      }
       const assets=Object.entries(doc.paint.assets).filter(([,asset])=>!isSelectionAsset(asset));if(assets.length){const select=choice('图像层素材',[['','选择素材…'],...assets.map(([id,a])=>[id,a.name])],'',asset=>{if(!asset)return;const origin=imageSelectionOrigin(project),name=doc.paint.assets[asset].name;void run(()=>addImageAsset(project,origin,asset,name));});body.append(select);enhanceSelectMenu(select);}
       const mask=c?.target==='mask';
       rail?.sync(mask===editingMask?undefined:mask?'mask':'layer');
