@@ -118,6 +118,20 @@ try{
   assert.equal(alphaReply.status,200,alphaReply.ok?'':await alphaReply.text());
   const alpha=await sharp(Buffer.from(await alphaReply.arrayBuffer())).ensureAlpha().raw().toBuffer();
   assert.deepEqual([5,25,46,55,73,90].map(x=>alpha[(25*100+x)*4+3]),[0,64,128,128,128,64]);
+  const angle=await page.evaluate(async input=>{
+    const {svgPlan}=await import('./drawing-svg.mjs');
+    const plan=attrs=>svgPlan(input.replace('id="grad"','id="grad" '+attrs),'ramp.svg').operations[1].patch.shape;
+    for(const attrs of ['x2="50%"','x1="20%"','x1="25%" x2="25%"']){
+      let rejected=false;
+      try{plan(attrs);}catch(error){rejected=error.message.includes('渐变');}
+      if(!rejected)throw Error('Unexpected gradient import: '+attrs);
+    }
+    return [plan('x1="100%" x2="0%"').fillAngle,plan('x2="0%" y2="100%"').fillAngle,
+      plan('y2="100%"').fillAngle,plan('x1="100%" y1="100%" x2="0%" y2="0%"').fillAngle];
+  },svg);
+  assert.deepEqual(angle.slice(0,2).map(Math.abs),[180,90]);
+  const diagonal=Math.atan2(80,54)*180/Math.PI;
+  assert.ok(Math.abs(angle[2]-diagonal)<1e-7&&Math.abs(angle[3]-diagonal+180)<1e-7);
   const rejected=await page.evaluate(async input=>{
     const {svgPlan}=await import('./drawing-svg.mjs');
     const invalid=['<script/>','<image href="test"/>','<g onload="test()"/>','<use href="#cut"/>','<text>Words</text>',

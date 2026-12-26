@@ -46,24 +46,58 @@ function color(value){
   return ctx.fillStyle;
 }
 
-function gradient(root,value,matrix){
+// A shape layer can only span the projected extrema of its ink. Axis-aligned
+// full ramps are exact even on curves. On polygonal paths, also allow oblique
+// ramps whose projection reaches exactly 0 and 1 in objectBoundingBox space.
+function gradientNormal(path,matrix,x1,y1,x2,y2){
+  const x=x2-x1,y=y2-y1;
+  const spans=(a,b)=>a===0&&b===1||a===1&&b===0;
+  if(y===0&&spans(x1,x2)||x===0&&spans(y1,y2))return [x,y];
+  if(x&&y&&Number.isFinite(x+y)){
+    const inverse=matrix.inverse(),points=[];
+    let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+    for(const sub of path.subPaths)for(const curve of sub.curves){
+      if(!curve.isLineCurve)return;
+      for(const point of [curve.v1,curve.v2]){
+        const p=inverse.transformPoint(point);
+        points.push(p);
+        left=Math.min(left,p.x);right=Math.max(right,p.x);
+        top=Math.min(top,p.y);bottom=Math.max(bottom,p.y);
+      }
+    }
+    const width=right-left,height=bottom-top;
+    let low=Infinity,high=-Infinity;
+    for(const p of points){
+      const t=(((p.x-left)/width-x1)*x+((p.y-top)/height-y1)*y)/(x*x+y*y);
+      low=Math.min(low,t);high=Math.max(high,t);
+    }
+    if(Math.abs(low)<1e-7&&Math.abs(high-1)<1e-7)return [x/width,y/height];
+  }
+}
+
+function gradient(root,value,matrix,path){
   const id=/^url\(\s*["']?#([^"'\s)]+)["']?\s*\)$/.exec(value)?.[1];
   if(!id)return {fill:color(value)};
   const source=root.getElementById(id),stops=source?.children;
   const length=(attribute,fallback)=>{
     const v=source.getAttribute(attribute);
-    return v===null?fallback:v.endsWith('%')?parseFloat(v)/100:Number(v);
+    if(v===null)return fallback;
+    const text=v.trim();
+    if(!text)return NaN;
+    return text.endsWith('%')?Number(text.slice(0,-1))/100:Number(text);
   };
-  const x=()=>length('x2',1)-length('x1',0),y=()=>length('y2',0)-length('y1',0);
   if(source?.localName!=='linearGradient'||stops.length!==2||source.hasAttribute('gradientTransform')||
-     source.getAttribute('gradientUnits')==='userSpaceOnUse'||!Number.isFinite(x()+y())||!Math.hypot(x(),y())||
+     source.getAttribute('gradientUnits')==='userSpaceOnUse'||
      [...stops].some((stop,i)=>stop.localName!=='stop'||stop.offset.baseVal!==i||
-       Number(stop.style.stopOpacity||stop.getAttribute('stop-opacity')||1)!==1))
+       (alpha(stop,'stop-opacity')??1)!==1))
     throw Error('仅支持从 0% 到 100% 的不透明双色线性渐变');
+  const normal=gradientNormal(path,matrix,length('x1',0),length('y1',0),length('x2',1),length('y2',0));
+  if(!normal)throw Error('此 SVG 渐变无法覆盖整个轮廓，请调整渐变起止位置，或转为 PNG 后导入');
+  const [x,y]=normal;
   const ink=node=>color(node.style.stopColor||node.getAttribute('stop-color')||'#000');
   // Map the gradient's normal with the inverse transpose, including reflections.
   const sign=Math.sign(matrix.a*matrix.d-matrix.b*matrix.c);
-  const angle=Math.atan2(sign*(matrix.a*y()-matrix.c*x()),sign*(matrix.d*x()-matrix.b*y()));
+  const angle=Math.atan2(sign*(matrix.a*y-matrix.c*x),sign*(matrix.d*x-matrix.b*y));
   return {fill:ink(stops[0]),fillEnd:ink(stops[1]),fillAngle:angle*180/Math.PI};
 }
 
@@ -168,7 +202,7 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
     }
     const area=Math.abs(transform.a*transform.d-transform.b*transform.c);
     if(hidden||area===0)continue;
-    const ink=node.localName==='line'?{fill:null}:gradient(xml,style.fill,transform);
+    const ink=node.localName==='line'?{fill:null}:gradient(xml,style.fill,transform,path);
     const stroke=style.strokeWidth?color(style.stroke):null;
     if(!stroke&&!ink.fill)continue;
     fillAlpha??=1;
