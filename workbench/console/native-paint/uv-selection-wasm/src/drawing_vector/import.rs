@@ -53,8 +53,8 @@ pub(super) fn plan(
             "group" => {
                 groups.insert(layer.id.as_str());
             }
-            "shape" | "text" => {}
-            _ => return Err("SVG 只能导入路径、文字和图层组"),
+            "shape" | "text" | "image" => {}
+            _ => return Err("SVG 只能导入路径、文字、内嵌 PNG 和图层组"),
         }
     }
     if groups.len() != parents.len() {

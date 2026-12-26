@@ -224,7 +224,7 @@ test('the operation log appends compatible JSON lines for edits and undo',t=>{
     [{revision:3,time,...edit},{revision:4,time,...undo}]);
 });
 
-function pngFixtures(){
+function pngFixtures(pixels=deflateSync(Buffer.from([0,128]))){
   const signature=Buffer.from('89504e470d0a1a0a','hex');
   const chunk=(kind,bytes)=>{
     const start=Buffer.alloc(8),sum=Buffer.alloc(4);
@@ -233,7 +233,6 @@ function pngFixtures(){
     return Buffer.concat([start,bytes,sum]);
   };
   const header=Buffer.from('00000001000000010800000000','hex');
-  const pixels=deflateSync(Buffer.from([0,128]));
   const image=Buffer.concat([signature,chunk('IHDR',header),chunk('IDAT',pixels.subarray(0,2)),
     chunk('IDAT',pixels.subarray(2)),chunk('IEND',Buffer.alloc(0))]);
   return image;
@@ -246,6 +245,19 @@ function prepareUpload(dir,command,input,...args){
   if(result.error)throw result.error;
   return {folder,staging,asset:result.status===0?JSON.parse(result.stdout):undefined,error:result.stderr};
 }
+
+test('embedded SVG images retain exact bytes and reject malformed pixels even with valid CRCs',t=>{
+  const {dir}=fixture(t),image=pngFixtures();
+  const saved=prepareUpload(dir,'prepare-svg-png',image.toString('base64'));
+  const id=createHash('sha256').update(image).digest('hex');
+  assert.deepEqual(saved.asset,{id,width:1,height:1});
+  assert.deepEqual(fs.readFileSync(path.join(saved.folder,'prepared','paint-'+id+'.png')),image);
+  for(const stream of [Buffer.of(1,2,3,4),deflateSync(Buffer.of(0)),deflateSync(Buffer.of(9,255))]){
+    const invalid=prepareUpload(dir,'prepare-svg-png',pngFixtures(stream).toString('base64'));
+    assert.equal(invalid.asset,undefined);
+    assert.match(invalid.error,/内嵌 PNG/);
+  }
+});
 
 test('PNG intake preserves the asset digest, validates CRC and refuses partial or oversized uploads',t=>{
   const {dir}=fixture(t),image=pngFixtures(),sha256=createHash('sha256').update(image).digest('hex');
