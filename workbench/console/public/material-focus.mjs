@@ -44,6 +44,12 @@ export const projectDocument=doc=>originals.get(doc)??doc;
 // An untouched GLB surface is selectable, but still uses its original
 // shader. Keep the primary live texture bound until the first real edit.
 export const renderDocument=doc=>doc?.pendingTextureSet?projectDocument(doc):doc;
+export function initialSlotBase(doc,name,slot){
+  const initial={...slot?.base};
+  const override=doc.paint.sourceMaterials?.[name];
+  for(const key of ['color','metallic','roughness'])if(override?.[key]!=null)initial[key]=override[key];
+  return initial;
+}
 export function materialView(input,name,slot){
   const doc=projectDocument(input);
   if(!doc||!name||name===doc.source.material)return doc;
@@ -53,11 +59,8 @@ export function materialView(input,name,slot){
   const inactive={...textureSets,[doc.source.material]:{base,layers,
     ...(baseChannels?{baseChannels}:{}),...(materialGraph?{materialGraph}:{})}};
   delete inactive[name];
-  const initial={...slot?.base};
-  const override=doc.paint.sourceMaterials?.[name];
-  for(const key of ['color','metallic','roughness'])if(override?.[key]!=null)initial[key]=override[key];
   const view={...doc,textureSetName:name,primaryMaterial:doc.source.material,pendingTextureSet:!stack,
-    source:{...doc.source,material:name},paint:{...shared,...(stack??{base:initial,layers:[]}),textureSets:inactive}};
+    source:{...doc.source,material:name},paint:{...shared,...(stack??{base:initialSlotBase(doc,name,slot),layers:[]}),textureSets:inactive}};
   originals.set(view,doc);
   return view;
 }
