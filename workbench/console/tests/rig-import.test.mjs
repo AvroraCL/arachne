@@ -64,6 +64,19 @@ test('角色导入后保存重开，保留父子骨骼、蒙皮、形态键与�
   const again=JSON.parse(await (await writeMotion(actual,'gltf',bindData(mesh,actual))).text());
   assert.equal(again.skins[0].joints.length,2);
   assert.equal(again.animations.length,2);
+  // A shared inverse-bind accessor may include a longer skeleton's tail.
+  const extended=structuredClone(exported),out=writer(extended,bin);
+  const inverse=extended.accessors[extended.skins[0].inverseBindMatrices];
+  const view=extended.bufferViews[inverse.bufferView],start=(view.byteOffset??0)+(inverse.byteOffset??0);
+  const matrices=bin.subarray(start,start+inverse.count*64);
+  inverse.bufferView=out.append(Buffer.concat([matrices,matrices.subarray(0,64)]));
+  inverse.byteOffset=0;
+  inverse.count=3;
+  await fs.writeFile(input,out.finish());
+  assert.deepEqual(read((await load()).id).paint.animation,actual);
+  inverse.count=1;
+  await fs.writeFile(input,out.finish());
+  await assert.rejects(load(),/绑定/);
   const attr=exported.meshes[0].primitives[0].attributes;
   bin.writeUInt16LE(60000,exported.bufferViews[exported.accessors[attr.JOINTS_0].bufferView].byteOffset);
   await fs.writeFile(input,writer(exported,bin).finish());

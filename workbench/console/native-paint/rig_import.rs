@@ -80,7 +80,8 @@ fn collect(model: &RegisteredGlb<'_>, src: &Value, names: Vec<String>) -> Result
                 .transpose()?;
             if joints.is_empty()
                 || joints.len() > crate::capacity::BONES
-                || ibm.as_ref().is_some_and(|m| m.shape.count != joints.len())
+                // As in ScenePlan, only the joint-indexed prefix is required.
+                || ibm.as_ref().is_some_and(|m| m.shape.count < joints.len())
             {
                 return Err(BAD.into());
             }
