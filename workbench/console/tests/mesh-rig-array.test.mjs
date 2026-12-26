@@ -69,6 +69,58 @@ test('mesh edits remap imported weights and shapes across split rows, material s
   t.after(stopMeshWorker);
   const file=path.join(tmp.path,'panels.glb');
   await fs.writeFile(file,riggedPanels());
+  {
+    // Separate the material sheets, keeping distinct weights on coincident
+    // rows within each sheet. Both objects still instance the same mesh.
+    const {doc,bin}=unpack(riggedPanels()),out=writer(doc,bin);
+    doc.meshes[0].primitives[1].attributes.POSITION=out.attribute([2,0,0,3,0,0,3,1,0,2,0,0,2,1,0],'VEC3',5126);
+    const shell=path.join(tmp.path,'shell.glb');
+    await fs.writeFile(shell,out.finish());
+    const {id}=await importModelProject(shell,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'Shell'});
+    const before=read(id),original=await bindings(before);
+    const op={type:'solidify',node:1,primitive:0,mm:2,rim:true};
+    const edited=await editProjectMesh(before,{revision:before.revision,operation:op});
+    const outer=[0,1,2,3,2,4],inner=[2,1,0,4,2,3];
+    const rim=[1,0,0,1,3,4,4,3,2,1,1,2,4,2,2,4];
+    const expected=order=>[...original.slice(0,2),...original.slice(2).map(p=>({...p,rows:order.map(i=>p.rows[i])}))];
+    const closed=expected([...outer,...inner,...rim]);
+    assert.deepEqual(await bindings(read(id)),closed);
+    const undo=travel(id,edited.revision,'undo');
+    assert.deepEqual(await bindings(read(id)),original);
+    travel(id,undo.revision,'redo');
+    assert.deepEqual(await bindings(read(id)),closed);
+    const reopened=JSON.parse(execFileSync(process.execPath,['--input-type=module','-e',
+      "import {read} from './store.mjs'; console.log(JSON.stringify(read(process.argv[1])))",id],
+      {cwd:path.resolve(import.meta.dirname,'..'),encoding:'utf8'}));
+    assert.deepEqual(await bindings(reopened),closed);
+    const revise=changes=>editProjectMesh(read(id),{revision:read(id).revision,index:0,operation:{...op,...changes}});
+    await revise({rim:false});
+    assert.deepEqual(await bindings(read(id)),expected([...outer,...inner]));
+    await revise({mm:4});
+    assert.deepEqual(await bindings(read(id)),closed);
+    await revise({disabled:true});
+    assert.deepEqual(await bindings(read(id)),expected(outer));
+    await revise({disabled:false});
+    assert.deepEqual(await bindings(read(id)),closed);
+    const changed=commit(id,read(id).revision,next=>{
+      next.paint.animation.bones[0].bindings.Right.weights[12]=.4;
+      return next;
+    },'独立绘制封边权重');
+    await assert.rejects(revise({rim:false}),/独立的蒙皮权重/);
+    assert.equal(read(id).revision,changed.revision);
+    assert.equal(read(id).paint.animation.bones[0].bindings.Right.weights[12],.4);
+    travel(id,changed.revision,'undo');
+    const stack=action=>editProjectMesh(read(id),{revision:read(id).revision,stack:{action,index:0,node:1,to:0}});
+    const doubled=await stack('duplicate');
+    const innerRim=rim.flatMap((_,i)=>i%4?[]:rim.slice(i,i+4).reverse());
+    assert.deepEqual(await bindings(read(id)),expected([...outer,...inner,...rim,...inner,...outer,...innerRim]));
+    travel(id,doubled.revision,'undo');
+    await stack('link');
+    const linked=rows=>[...rows.slice(2).map(p=>({...p,name:'Left'})),...rows.slice(2)];
+    assert.deepEqual(await bindings(read(id)),linked(closed));
+    await revise({rim:false});
+    assert.deepEqual(await bindings(read(id)),linked(expected([...outer,...inner])));
+  }
   for(const uniqueMaterial of [false,true]){
     const {id}=await importModelProject(file,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:'Panels'});
     const before=read(id),original=await bindings(before);
