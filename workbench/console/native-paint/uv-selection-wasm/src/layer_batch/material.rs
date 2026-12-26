@@ -445,14 +445,16 @@ impl Tree<'_> {
         sources
     }
 
-    fn material_copy(&self, item: usize) -> Value {
-        let sources = self.material_subtree(item);
+    fn material_copy(&self, selected: &[usize]) -> Value {
+        // Plan all selected siblings together so links between their masks
+        // follow the copied source, just like links inside a copied folder.
+        let sources = selected.iter().flat_map(|&item| self.material_subtree(item)).collect::<Vec<_>>();
         let anchors = self.anchor_copies(&sources);
         let mut copies = vec![None; self.layers.len()];
         for (copy, &source) in sources.iter().enumerate() {
             copies[source] = Some(copy);
         }
-        let name = utf16_prefix(&self.layers[item].name, 95)
+        let name = |item: usize| utf16_prefix(&self.layers[item].name, 95)
             .iter()
             .copied()
             .chain(" · 副本".encode_utf16())
@@ -466,10 +468,14 @@ impl Tree<'_> {
                     .into_iter()
                     .map(|(effect, source)| (effect, copies[source].unwrap()))
                     .collect::<Vec<_>>();
-                json!({"source":source,"parent":parent,"anchors":anchors})
+                let mut entry = json!({"source":source,"parent":parent,"anchors":anchors});
+                if parent.is_none() && source != selected[0] {
+                    entry["name"] = json!(name(source));
+                }
+                entry
             })
             .collect::<Vec<_>>();
-        json!({"index":item+1,"copies":entries,"name":name})
+        json!({"index":selected.last().unwrap()+1,"copies":entries,"name":name(selected[0])})
     }
 
     fn has_outside_anchors(&self, sources: &[usize], anchors: &[Vec<(usize, usize)>]) -> bool {
@@ -540,6 +546,17 @@ pub(super) fn run(request: &Request) -> Result<Value, Error> {
         "materialInsert" => Ok(tree.material_insert(request).unwrap_or(Value::Null)),
         "materialAdd" => tree.add_material_layer(request),
         "materialGroup" => tree.material_group(request),
+        "materialCopy" => {
+            let selected = if request.ids.is_null() {
+                vec![tree.material_index(&request.target_id).ok_or("图层不存在")?]
+            } else {
+                tree.material_selection(&request.ids)?
+            };
+            if let Some(owner) = tree.parents[selected[0]].and_then(|parent| tree.lock_owner(parent)) {
+                return Ok(json!({"lockOwner":owner}));
+            }
+            Ok(tree.material_copy(&selected))
+        }
         "materialBindDrawing" => tree.bind_drawing_document(request),
         "materialValidate" => Ok(tree.material_validate()),
         "materialPresetAnchors" => Ok(json!(
@@ -595,15 +612,6 @@ pub(super) fn run(request: &Request) -> Result<Value, Error> {
                 } else {
                     tree.material_remove(item)
                 }),
-                "materialCopy" => Ok(
-                    if let Some(owner) =
-                        tree.parents[item].and_then(|parent| tree.lock_owner(parent))
-                    {
-                        json!({"lockOwner":owner})
-                    } else {
-                        tree.material_copy(item)
-                    },
-                ),
                 "materialMove" => {
                     if let Some(owner) = tree.lock_owner(item) {
                         return Ok(json!({"lockOwner":owner}));

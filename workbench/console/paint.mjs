@@ -611,9 +611,10 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds,
       continue;
     }
     if(op==='duplicate'){
-      const {index,copies,name}=planMaterialLayers('materialCopy',p.layers,{targetId:id});
-      const layers=applyMaterialLayers({duplicate:{name,copies:copies.map(({source,parent,anchors})=>({
-        layer:p.layers[source],id:crypto.randomUUID(),parent,anchors
+      if(o.ids!==undefined&&(!Array.isArray(o.ids)||id!==undefined||Object.hasOwn(o,'copyProjector')))throw Error('图层选择无效');
+      const {copies,name}=planMaterialLayers('materialCopy',p.layers,{targetId:id,ids:o.ids});
+      const layers=applyMaterialLayers({duplicate:{name,copies:copies.map(({source,parent,anchors,name})=>({
+        layer:p.layers[source],id:crypto.randomUUID(),parent,anchors,name
       }))}});
       editLayoutBindings(next,records=>{
         for(const [i,copy] of copies.entries()){
@@ -621,7 +622,14 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds,
           if(original)records.push({...original,id:layers[i].id});
         }
       });
-      p.layers.splice(index,0,...layers);
+      // Keep each tree directly above its source, as with an individual copy.
+      // Insert from the top so earlier source indices remain valid.
+      for(let end=copies.length;end>0;){
+        let root=end-1;
+        while(copies[root].parent!==null)root--;
+        p.layers.splice(copies[root].source+1,0,...layers.slice(root,end));
+        end=root;
+      }
       if(Object.hasOwn(o,'copyProjector')){
         const copy=layers[0];
         if(layers.length!==1||copy.kind!=='decal'||!copy.projector||copy.instanceId||!o.copyProjector)

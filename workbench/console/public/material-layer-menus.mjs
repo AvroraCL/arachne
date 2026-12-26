@@ -17,7 +17,7 @@ export function setupMaterialLayerMenus(ctx,{
 }){
   const {
     session,layer,lockOwner,canAddLayer,setSelection,selectedEffectId,command,run,render,refresh,
-    maskEditor,surfaceTools,uvSelection,meshMaps,activateSurface,openMarking,materialLayerOperation,addAndSelect
+    maskEditor,surfaceTools,uvSelection,meshMaps,activateSurface,openMarking,materialLayerOperation,addAndSelect,duplicateSelection
   }=ctx;
   let copiedMaskSource=null;
   const smartMaskPresets=[
@@ -375,7 +375,7 @@ export function setupMaterialLayerMenus(ctx,{
     const canDelete=items.every(layer=>!lockOwner(layer));
     const copy=single&&session.areaSystem?.drawingCopyAction(single,paintTarget);
     const actions=[name('重命名…','text',()=>rename(single.id),editable,'F2'),
-      edit(items.length>1?'复制所选图层':'复制图层','copy',()=>addAndSelect(...ids.map(id=>({op:'duplicate',id}))),canCopy,menuShortcut('Mod+D')),
+      edit(items.length>1?'复制所选图层':'复制图层','copy',()=>duplicateSelection(ids),canCopy,menuShortcut('Mod+D')),
       ...(copy?[{...name('在绘制工作区编辑副本','image',copy.run,copy.enabled),
         title:copy.title,reason:copy.enabled?undefined:copy.title}]:[]),
       edit('收进新文件夹','collection',()=>addAndSelect({op:'group',ids}),canGroup,menuShortcut('Mod+G')),null,
