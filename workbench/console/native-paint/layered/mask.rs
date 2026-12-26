@@ -1,9 +1,11 @@
 //! Export a separate monochrome PSD channel. Unedited imported masks keep
 //! their original bounds, including any pixels beyond the artboard.
 use super::{Mask, Result};
+use crate::bicubic_resize::PreviewFrame;
 use crate::document_raster::{
     drawing_canvas, render_mask_preview, with_layer_mask, DocumentInput, OutputFrame,
 };
+use crate::feather_mask::DrawingMask;
 use crate::{document_png, framed_document};
 use serde::Deserialize;
 use serde_json::Value;
@@ -54,54 +56,122 @@ fn original<const N: usize>(
     )))
 }
 
+fn gray<const N: usize>(v: f32) -> [u8; N] {
+    let mut pixel = [0; N];
+    if N == 2 {
+        // Same final quantization as document_raster::precision::Encoder.
+        let value = (f64::from(v.clamp(0., 1.)) * 65535.).round() as u16;
+        pixel.copy_from_slice(&value.to_be_bytes());
+    } else {
+        pixel[0] = crate::color_pixels::unit_byte(v);
+    }
+    pixel
+}
+
+fn mask_frame(bounds: [f64; 4], size: [usize; 2]) -> Result<(usize, PreviewFrame)> {
+    let side = if size[0].max(size[1]) > 4096 {
+        8192
+    } else {
+        4096
+    };
+    let frame = PreviewFrame::for_document([side; 2], size, bounds, 4096, Some(size), None)
+        .ok_or("蒙版输出范围无效")?;
+    Ok((side, frame))
+}
+
+// Like precision::encode_region, interpolate on the floating-point editing
+// grid before encoding. Avoid an extra 8K coverage raster for PNG export.
+fn rows<const N: usize>(
+    mask: Option<&DrawingMask>,
+    side: usize,
+    frame: &PreviewFrame,
+    mut emit: impl FnMut(&[[u8; N]]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let [width, height] = frame.target;
+    let [left, top] = frame.origin;
+    if !frame.resize || mask.is_none() {
+        let count = (65536 / width).min(height);
+        let mut buffer = vec![[255; N]; width * count];
+        for y in (0..height).step_by(count) {
+            let n = count.min(height - y);
+            let tile = &mut buffer[..width * n];
+            if let Some(mask) = mask {
+                framed_document::sample_mask(
+                    mask,
+                    side,
+                    [width, n],
+                    [left, top + y],
+                    tile,
+                    |p, v| *p = gray(v),
+                );
+            }
+            emit(tile)?;
+        }
+        return Ok(());
+    }
+    let [sw, sh] = frame.shape;
+    let [a, b, c, d] = frame.region;
+    let axis = |i: usize, n: usize, dim: usize, start: f32, end: f32| {
+        let x =
+            ((i as f32 + 0.5) * (end - start) / n as f32 + start - 0.5).clamp(0., (dim - 1) as f32);
+        (x as usize, (x as usize + 1).min(dim - 1), x.fract())
+    };
+    let xs: Vec<_> = (0..width).map(|x| axis(x, width, sw, a, c)).collect();
+    let mut cache = [vec![0.; sw], vec![0.; sw]];
+    let mut tags = [usize::MAX; 2];
+    let mut encoded = vec![[0; N]; width];
+    for y in 0..height {
+        let (lo, hi, fy) = axis(y, height, sh, b, d);
+        for sy in [lo, hi] {
+            let slot = sy % 2;
+            if tags[slot] != sy {
+                framed_document::sample_mask(
+                    mask.unwrap(),
+                    side,
+                    [sw, 1],
+                    [left, top + sy],
+                    &mut cache[slot],
+                    |p, v| *p = v,
+                );
+                tags[slot] = sy;
+            }
+        }
+        for (out, &(x0, x1, fx)) in encoded.iter_mut().zip(&xs) {
+            let at = |r: usize| cache[r % 2][x0] * (1. - fx) + cache[r % 2][x1] * fx;
+            *out = gray(at(lo) * (1. - fy) + at(hi) * fy);
+        }
+        emit(&encoded)?;
+    }
+    Ok(())
+}
+
 fn coverage<const N: usize>(
     input: &DocumentInput,
     image: &Value,
     raw: &Value,
-    [x, y, w, h]: [f64; 4],
+    bounds: [f64; 4],
     size: [usize; 2],
 ) -> Result<Vec<[u8; N]>> {
     let [width, height] = size;
-    let density = if width.max(height) > 4096 { 2.0 } else { 1.0 };
-    let (x, y) = (x * density, y * density);
-    if w * density == width as f64
-        && h * density == height as f64
-        && x.fract() == 0.
-        && y.fract() == 0.
-    {
-        let side = 4096 * density as usize;
-        if x >= 0. && y >= 0. && x as usize + width <= side && y as usize + height <= side {
-            return with_layer_mask(raw, &input.assets, side, |mask| {
-                let mut bytes = vec![[255; N]; width * height];
-                if let Some(mask) = mask {
-                    framed_document::sample_mask(
-                        mask,
-                        side,
-                        size,
-                        [x as usize, y as usize],
-                        &mut bytes,
-                        |p, v| {
-                            if N == 2 {
-                                let value = (v.clamp(0., 1.) * 65535.).round_ties_even() as u16;
-                                p.copy_from_slice(&value.to_be_bytes());
-                            } else {
-                                p[0] = crate::color_pixels::unit_byte(v);
-                            }
-                        },
-                    );
-                }
-                Ok(bytes)
-            });
+    let (side, frame) = mask_frame(bounds, size)?;
+    if N == 1 && frame.resize {
+        // Preserve the original 8-bit preview's bicubic reconstruction.
+        let id = raw["id"].as_str().ok_or("缺少图层标识")?;
+        let mut single = serde_json::json!({"width":width,"height":height,"colorSpace":image["colorSpace"],"layers":[raw]});
+        if let Some(frame) = image.get("frame") {
+            single["frame"] = frame.clone();
         }
+        let pixels = render_mask_preview(&single, &input.assets, OutputFrame::Canvas, id)?;
+        return Ok(pixels.into_iter().map(|p| [p[0]; N]).collect());
     }
-    // A previously cropped / resampled document uses the same frame plan as F.
-    let id = raw["id"].as_str().ok_or("缺少图层标识")?;
-    let mut single = serde_json::json!({"width":width,"height":height,"colorSpace":image["colorSpace"],"layers":[raw]});
-    if let Some(frame) = image.get("frame") {
-        single["frame"] = frame.clone();
-    }
-    let pixels = render_mask_preview(&single, &input.assets, OutputFrame::Canvas, id)?;
-    Ok(pixels.into_iter().map(|pixel| [pixel[0]; N]).collect())
+    with_layer_mask(raw, &input.assets, side, |mask| {
+        let mut pixels = Vec::with_capacity(width * height);
+        rows(mask, side, &frame, |data| {
+            pixels.extend_from_slice(data);
+            Ok(())
+        })?;
+        Ok(pixels)
+    })
 }
 
 fn has_mask(raw: &Value) -> bool {
@@ -143,11 +213,23 @@ pub(crate) fn write_mask_export(
             let default = raw["maskBase"].as_f64().unwrap_or(1.);
             write_original(&mut out, extent, plane, default)?;
         } else {
-            write_grayscale(
-                &mut out,
-                extent,
-                &coverage::<2>(input, image, raw, frame, size)?,
-            )?;
+            let (side, plan) = mask_frame(frame, size)?;
+            let mut info = document_png::document_png_info(
+                extent[0],
+                extent[1],
+                png::ColorType::Grayscale,
+                0,
+                &[],
+            );
+            info.bit_depth = png::BitDepth::Sixteen;
+            with_layer_mask(raw, &input.assets, side, |mask| {
+                document_png::encode_scanlines(info, &mut out, |stream| {
+                    rows::<2>(mask, side, &plan, |pixels| {
+                        stream.write_all(pixels.as_flattened())
+                    })
+                })?;
+                Ok(())
+            })?;
         }
     } else {
         write_grayscale(
@@ -350,6 +432,12 @@ mod tests {
         let image = &input.embedded_documents["board"];
         let (size, frame) = drawing_canvas(image)?;
         let composited = coverage::<2>(&input, image, &raw, frame, size)?;
+        let resized = coverage::<2>(&input, image, &raw, frame, [128, 128])?;
+        for (i, code) in resized.into_iter().enumerate() {
+            let expected = ((i / 128) * 512 + (i % 128) * 2 + 128) as u16;
+            let actual = u16::from_be_bytes(code);
+            assert!(actual == expected || actual == expected + 1);
+        }
         let mut budget = 65536;
         let mask = separate(&dir, 0, &input, &mut raw, &mut budget)?.unwrap();
         let separated = fs::read(dir.join(mask.file))?;
