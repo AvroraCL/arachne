@@ -174,7 +174,9 @@ Select a mesh and open Object → Deform and Simplify → Geometry Nodes. Nodes 
 
 To scatter parts, remove the default array, add Surface Scatter and choose a different visible mesh. Sampling follows triangle area. Add Randomize for rotation and scale variation. Identical seeds, geometry and node order reproduce the layout.
 
-Preview the face count and paint layers, then apply. Press F9 to revise the modifier. Save and Load exchange a JSON chain of parameters. Choose a new surface when switching projects. The current linear chain produces real geometry at evaluation time, so copies increase the face count.
+Preview the face count and paint layers, then apply. Press F9 to revise the modifier. Save and Load exchange a JSON chain of parameters. Choose a new surface when switching projects. New chains share mesh instances by default. Editing one instance separates it from the others. Turn this off to produce one editable mesh or to use an object with children or skinning. Keep the count unchanged if later edits depend on instance IDs.
+
+Changing array count and spacing remaps selections by source and copy order. If a copy disappears, review the reported step and material slot. For a partially recoverable inset or extrusion, choose to replay only surviving faces and preview before applying. Fully missing or ambiguous selections require a fresh selection.
 
 ## Preview physics on a model
 
@@ -182,4 +184,5 @@ Enable Physics in the plugin center. In a real-time material viewport, enter Obj
 
 - Opening the panel captures up to one million visible triangles. The longest model span is one unit. A top-down collision height field fills the space under overhangs. Water uses a two-dimensional height field.
 - Closing the panel clears the cache. Reopen it after changing geometry. Export first to keep the initial OBJ, matching MDD point cache and JSON settings. Particles use point vertices. Preserve vertex order and frame rate when importing elsewhere.
-- The preview stays in the panel. The project timeline and final render do not automatically include it.
+- Choose Add to Timeline, save, and switch to Animation to scrub, play or export with real-time materials or path tracing. Reopen Physics to update or remove the single simulation. Existing keys and frame rate are preserved. The end frame extends if necessary.
+- Playback reuses a cache rebuilt on reopen from the visible static mesh and seed. Geometry edits can change the result. Colliders do not follow moving objects. Keep Physics enabled for export and save the ZIP separately to retain an exact bake.

@@ -70,4 +70,4 @@ Select the four corners, then choose UV → 固定所选顶点. Select the surro
 
 Copy, edit and pack additional sets with modifiers such as Array in the stack. An upstream change stops if edited corners can no longer be matched.
 
-When the atlas is full, extrusion keeps the existing surface UVs and assigns temporary coordinates to new faces. These can overlap. Unwrap or repack and check for overlaps before painting.
+Extrusion checks narrow gaps if the first pass finds no space. If the atlas is still full, new faces get a separate material. Existing UVs stay in place. Older edit histories retain their original mapping. Check for overlaps if you see a temporary UV warning.
