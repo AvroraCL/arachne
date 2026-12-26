@@ -1620,7 +1620,12 @@ export function imageLayoutGesture(base,kind,start,pointer,shift,snap){
   const x=snap?.guides?.x??[],y=snap?.guides?.y??[],nearby=snap?.nearby??[];
   // The fixed header matches LayoutGesture, followed by the two guide lists and rectangles.
   const header=19,guideLength=x.length+y.length;
-  const data=coordinates(header+guideLength+4*nearby.length);
+  // Keep the original ABI header and source list. A separate block holds
+  // the actual document clip plus two optional pairs of spacing segments.
+  const spacing=header+guideLength+4*nearby.length;
+  const data=coordinates(spacing+12);
+  data.set(snap?.frame??[0,0,1,1],spacing);
+  data.fill(NaN,spacing+4);
   const [sx,sy]=layoutAxes(base.scale);
   data.set([...base.offset,sx,base.angle,...base.pivot,...start,...pointer]);
   data[18]=sy;
@@ -1632,8 +1637,9 @@ export function imageLayoutGesture(base,kind,start,pointer,shift,snap){
     for(let i=0;i<nearby.length;i++)data.set(nearby[i],header+guideLength+4*i);
   }
   kernel.update_image_layout_gesture(coordinatePointer,layoutGestureMode[kind],shift,!resizing&&!!snap,resizing&&!!snap.center,
-    coordinatePointer+header*8,x.length,y.length,nearby.length);
-  return {transform:{...base,offset:[data[0],data[1]],scale:layoutScale(data[2],data[18]),angle:data[3]},
+    coordinatePointer+header*8,x.length,y.length,nearby.length,coordinatePointer+spacing*8);
+  const distances=[spacing+4,spacing+8].map(i=>Number.isFinite(data[i])?Array.from(data.subarray(i,i+4)):null);
+  return {...(distances.some(Boolean)?{distances}:{}),transform:{...base,offset:[data[0],data[1]],scale:layoutScale(data[2],data[18]),angle:data[3]},
     snapped:[data[16],data[17]].map(value=>Number.isNaN(value)?null:value)};
 }
 
