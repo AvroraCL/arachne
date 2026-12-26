@@ -84,6 +84,7 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
       selected.render?`路径追踪　${selected.render.resolution.join(' × ')}　${selected.render.samples} 次采样`:selected.cycles?`${selected.cycles.device}　${selected.cycles.resolution.join(' × ')}　${selected.cycles.samples} 次采样`:selected.error,
       selected.render?`${renderFormatLabel(selected.render.fileFormat)}　${selected.render.bitDepth} 位${selected.render.fileFormat==='OPEN_EXR'?'浮点':''}`:
         selected.cycles?.render_effective?.bitDepth?`${renderFormatLabel(selected.cycles.render_effective.fileFormat)}　${selected.cycles.render_effective.bitDepth} 位`:'',
+      selected.paintSettings?.multilayer?'多层 EXR　深度 / 法线 / 主灯遮挡 / 物体与材质 ID':'',
       selected.render?.pngSpace?renderPngSpaces[selected.render.pngSpace]:'',
       selected.render?.colorInteropID?exrSpaces[selected.render.colorInteropID]?.label:'',
       selected.cycles?.gpu_fallback?'已从 GPU 切换至 CPU':'',
@@ -133,6 +134,7 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
     const output=format.value.startsWith('png')?{fileFormat:'PNG',bitDepth:format.value==='png16'?16:8}:
       {fileFormat:'OPEN_EXR',bitDepth:format.value==='exr32'?32:16};
     const requested={...camera(),...output};
+    if(output.fileFormat!=='OPEN_EXR')delete requested.multilayer;
     if(format.value.startsWith('png')&&pngSpace.value!=='srgb')requested.pngSpace=pngSpace.value;
     else delete requested.pngSpace;
     if(format.value.startsWith('png')||space.value===defaultExrSpace)delete requested.exrSpace;

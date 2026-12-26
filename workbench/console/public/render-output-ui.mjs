@@ -14,7 +14,7 @@ export function renderDownloadFilename(job,projectName){
 
 export function showRenderDownload(anchor,job,projectName){
   const {label}=job.outputUrl?renderFormats.OPEN_EXR:renderFormats.PNG;
-  anchor.textContent='下载 '+label;
+  anchor.textContent=job.paintSettings?.multilayer?'下载多层 EXR':'下载 '+label;
   anchor.href=job.outputUrl||job.renderUrl;
   anchor.download=renderDownloadFilename(job,projectName);
 }

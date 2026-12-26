@@ -660,3 +660,18 @@ test('packed map pages honour device limits and never overlap smaller neighbours
   assert.equal(low.reduced,true);
   assert.deepEqual(low.layers[4],[32,32]);
 });
+
+test('multilayer EXR survives preset and job capture, never merges with an ordinary pending job',()=>{
+  const prefs=updateDeliveryOptions({fileFormat:'OPEN_EXR',bitDepth:32},{multilayer:true});
+  const preset=checkRenderPreset(captureRenderPreset(prefs));
+  assert.equal(preset.multilayer,true);
+  const request=captureDeliverySettings(renderPresetPreferences(preset));
+  const settings=pathTraceOptions(request);
+  assert.equal(settings.multilayer,true);
+  const job={type:'paint-render',revision:8,status:'running',paintSettings:settings};
+  assert.equal(pendingRenderFor([job],8,settings),job);
+  const {multilayer,...single}=settings;
+  assert.equal(pendingRenderFor([job],8,single),undefined);
+  assert.ok(!updateDeliveryOptions(prefs,{fileFormat:'PNG'}).multilayer);
+  assert.throws(()=>pathTraceOptions({...request,fileFormat:'PNG',bitDepth:8}),/OpenEXR/);
+});

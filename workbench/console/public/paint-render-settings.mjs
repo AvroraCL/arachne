@@ -72,6 +72,8 @@ export function setupPaintRenderSettings({
     for(const [key,control] of Object.entries(deliveryControls))setSelectValue(control,preferences[key]);
     $('delivery-png-space').closest('label').hidden=values.fileFormat!=='PNG';
     setSelectValue($('delivery-png-space'),values.pngSpace??'srgb');
+    $('delivery-layers').closest('label').hidden=values.fileFormat!=='OPEN_EXR';
+    $('delivery-layers').checked=values.multilayer===true;
     $('delivery-exr-space').closest('label').hidden=values.fileFormat!=='OPEN_EXR';
     setSelectValue($('delivery-exr-space'),values.exrSpace??defaultExrSpace);
     setSelectValue($('delivery-format'),values.fileFormat==='OPEN_EXR'?'exr'+(values.bitDepth??16):values.bitDepth===16?'png16':'png');
@@ -92,6 +94,7 @@ export function setupPaintRenderSettings({
     control.onchange=()=>applyDeliveryPreferences({...workingDeliveryPreferences(),[key]:control.value});
   }
   $('delivery-png-space').onchange=()=>applyDeliveryPreferences(updateDeliveryOptions(workingDeliveryPreferences(),{pngSpace:$('delivery-png-space').value}));
+  $('delivery-layers').onchange=()=>applyDeliveryPreferences(updateDeliveryOptions(workingDeliveryPreferences(),{multilayer:$('delivery-layers').checked}));
   $('delivery-exr-space').onchange=()=>applyDeliveryPreferences(updateDeliveryOptions(workingDeliveryPreferences(),{exrSpace:$('delivery-exr-space').value}));
   $('delivery-format').onchange=()=>{
     const format=$('delivery-format').value;

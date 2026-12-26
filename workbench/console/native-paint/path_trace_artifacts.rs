@@ -12,6 +12,7 @@ struct Linear {
     file: PathBuf,
     output: Option<PathBuf>,
     color_space: Option<String>,
+    passes: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -60,6 +61,19 @@ pub fn pack_path_trace_artifacts(request: &str) -> Result<Artifacts> {
     let exr_sha256 = request
         .linear
         .map(|linear| {
+            if let Some(passes) = linear.passes {
+                return crate::render_layers::pack(
+                    &linear.file,
+                    &passes,
+                    linear.output.as_deref().ok_or("缺少多层输出路径")?,
+                    request.resolution,
+                    request.bit_depth.unwrap_or(16),
+                    linear
+                        .color_space
+                        .as_deref()
+                        .unwrap_or(crate::render_exr_spaces::DEFAULT_EXR),
+                );
+            }
             stage_path_trace_exr(
                 &linear.file,
                 linear.output.as_deref(),

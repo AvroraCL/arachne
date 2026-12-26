@@ -141,6 +141,7 @@ async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,re
     });
     const pngDownload=waitForDownload('render-scanlines.zlib');
     const exrDownload=exr?waitForDownload('render.exr'):null;
+    const auxiliary=exr&&input.settings.multilayer?waitForDownload('geometry.bin'):null;
     const render=page.evaluate(async config=>{
       const {renderImage}=await import('/path-trace-image.mjs');
       try{return await renderImage(config);}
@@ -158,15 +159,16 @@ async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,re
       }
       return result;
     });
-    const [result,png,linear]=await Promise.race([fault.promise,Promise.all([render,pngDownload,exrDownload])]);
+    const [result,png,linear,passes]=await Promise.race([fault.promise,Promise.all([render,pngDownload,exrDownload,auxiliary])]);
     signal?.throwIfAborted();
     timeout.stop();
     const scratch=pngFile?null:await fs.mkdtemp(path.join(scratchRoot(),'arachne-render-png-'));
     try{
       const output=pngFile??path.join(scratch,'render.png');
       const source=await linear?.path();
+      const destination=exrFile??(passes?path.join(path.dirname(output),'multilayer.exr'):undefined);
       const request={scanlines:await png.path(),png:output,resolution:input.region?.output??[width,height],
-        bitDepth,pngSpace,linear:source?{file:source,output:exrFile,colorSpace:exrSpace}:undefined};
+        bitDepth,pngSpace,linear:source?{file:source,output:destination,colorSpace:exrSpace,passes:await passes?.path()}:undefined};
       signal?.throwIfAborted();
       const {stdout}=await run(paintToolsExecutable(),['pack-path-trace-artifacts',JSON.stringify(request)],
         {signal,windowsHide:true}).catch(error=>{
@@ -178,7 +180,7 @@ async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,re
       else result.png=await fs.readFile(output,{signal});
       if(source){
         if(exrFile)result.exrSha256=artifacts.exrSha256;
-        else result.exr=await fs.readFile(source,{signal});
+        else result.exr=await fs.readFile(destination??source,{signal});
       }
     }finally{
       if(scratch)await fs.rm(scratch,{recursive:true,force:true});

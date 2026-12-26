@@ -33,10 +33,12 @@ async function loadModel(input){
     const binding=gltf.parser.associations.get(node);
     if(binding?.nodes!==undefined){
       const name=gltf.parser.json.nodes[binding.nodes]?.name;
+      if(input.settings.multilayer)node.userData.passObject={index:binding.nodes,name:name??'Node '+binding.nodes};
       if(binding.meshes!==undefined)node.userData.modelingObject=binding.nodes;
       if(name!==undefined&&(Object.hasOwn(input.visibility,name)?input.visibility[name]:input.defaultVisibility[name])===false)node.visible=false;
       if(name!==undefined&&holdoutNames.has(name))node.userData.arachneHoldout=true;
     }
+    if(input.settings.multilayer&&node.parent?.userData.passObject)node.userData.passObject??=node.parent.userData.passObject;
     if(node.parent?.userData?.arachneHoldout)node.userData.arachneHoldout=true;
     if(node.isMesh)for(const material of [node.material].flat()){
       registered.add(renderMaterialName(material));
@@ -229,6 +231,7 @@ async function denoiseFrame(renderer,target,transparent){
 export async function renderImage(input){
   const {settings,region}=input,appearance=input.appearance||renderAppearanceDefaults;
   const renderer=new THREE.WebGLRenderer({alpha:true,preserveDrawingBuffer:true,antialias:false});
+  const shading=createMeshShading();
   let engine,environment,textureAtlas,ground,world;
   try{
     const gl=renderer.getContext(),limit=gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
@@ -261,18 +264,22 @@ export async function renderImage(input){
     world=createTraceWorld(engine);
     world.sync(input.lighting,root,0);
     textureAtlas=useRenderTextureAtlas(engine,renderer,settings);
-    createMeshShading().draw(root,input.objectShading,()=>engine.setScene(scene,camera));
+    shading.draw(root,input.objectShading,()=>engine.setScene(scene,camera));
     syncStudioFloor(engine,ground);
     const sample=await sampleFrame(engine,gl,settings);
     checkRenderedFrame(renderer);
     if(settings.oidn)await denoiseFrame(renderer,completedPathTraceTarget(engine),settings.transparent);
+    if(exr&&settings.multilayer){
+      const {downloadGeometryPasses}=await import('./render-geometry-passes.mjs');
+      await shading.draw(root,input.objectShading,()=>downloadGeometryPasses(renderer,engine,scene,camera,region,radius));
+    }
     if(exr)await downloadLinearExr(renderer,completedPathTraceTarget(engine),settings,region);
     else setPngOutputSpace(engine._quad.material,settings.pngSpace);
     // Linear EXR data and its display-referred PNG use the same completed sample.
     await downloadPngScanlines(renderer,engine,exr?{...settings,bitDepth:8}:settings,region,appearance);
     return {camera:view,samples:sample,oidn:!!settings.oidn,textureSampling:textureAtlas.report()};
   }finally{
-    ground?.geometry.dispose();ground?.material.dispose();
+    shading.clear();ground?.geometry.dispose();ground?.material.dispose();
     world?.dispose();textureAtlas?.dispose();engine?.dispose();environment?.dispose();renderer.dispose();renderer.forceContextLoss();
   }
 }

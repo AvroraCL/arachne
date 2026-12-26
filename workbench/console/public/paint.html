@@ -744,6 +744,7 @@
       <label>质量<select id="delivery-quality" aria-label="交付质量"><option value="fast">快速</option><option value="standard" selected>标准</option><option value="high">精细</option><option value="custom" hidden>自定义采样</option></select></label>
       <label>格式<select id="delivery-format" aria-label="交付渲染格式"><option value="png">PNG 8 位</option><option value="png16">PNG 16 位</option><option value="exr16">OpenEXR 16 位浮点</option><option value="exr32">OpenEXR 32 位浮点</option></select></label>
       <label>颜色空间<select id="delivery-png-space" aria-label="交付 PNG 颜色空间"></select></label>
+      <label hidden title="增加深度、世界法线、主灯遮挡和物体、材质 ID"><input type="checkbox" id="delivery-layers"> 多层 EXR</label>
       <label hidden>颜色空间<select id="delivery-exr-space" aria-label="交付 EXR 颜色空间"></select></label>
       <small id="delivery-render-hint"></small>
     </fieldset>

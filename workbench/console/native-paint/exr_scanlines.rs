@@ -33,9 +33,6 @@ pub(crate) fn image_header<'a>(
     color_id: &[u8],
     compression: u8,
 ) -> Header<'a> {
-    let mut header = Header { bytes, used: 0 };
-    header.append(&20000630_u32.to_le_bytes());
-    header.append(&2_u32.to_le_bytes());
     let mut channels = [0_u8; 73];
     for (&name, entry) in b"ABGR".iter().zip(channels.chunks_exact_mut(18)) {
         entry[0] = name;
@@ -43,7 +40,32 @@ pub(crate) fn image_header<'a>(
         entry[10] = 1; // x sampling
         entry[14] = 1; // y sampling
     }
-    header.attribute(b"channels", b"chlist", &channels);
+    custom_header(
+        bytes,
+        width,
+        height,
+        primaries,
+        color_id,
+        compression,
+        &channels,
+        None,
+    )
+}
+
+pub(crate) fn custom_header<'a>(
+    bytes: &'a mut [u8],
+    width: u32,
+    height: u32,
+    primaries: &[f32; 8],
+    color_id: &[u8],
+    compression: u8,
+    channels: &[u8],
+    labels: Option<&[u8]>,
+) -> Header<'a> {
+    let mut header = Header { bytes, used: 0 };
+    header.append(&20000630_u32.to_le_bytes());
+    header.append(&2_u32.to_le_bytes());
+    header.attribute(b"channels", b"chlist", channels);
     header.attribute(b"compression", b"compression", &[compression]);
     let mut window = [0_u8; 16];
     window[8..12].copy_from_slice(&(width - 1).to_le_bytes());
@@ -60,6 +82,9 @@ pub(crate) fn image_header<'a>(
     }
     header.attribute(b"chromaticities", b"chromaticities", &xy);
     header.attribute(b"colorInteropID", b"string", color_id);
+    if let Some(labels) = labels {
+        header.attribute(b"arachneMasks", b"string", labels);
+    }
     header.append(&[0]);
     header
 }
@@ -114,7 +139,11 @@ pub(crate) fn pack_channels<const N: usize>(
     let (a, rgb) = row.split_at_mut(plane);
     let (b, rg) = rgb.split_at_mut(plane);
     let (g, r) = rg.split_at_mut(plane);
-    let targets = r.chunks_exact_mut(N).zip(g.chunks_exact_mut(N)).zip(b.chunks_exact_mut(N)).zip(a.chunks_exact_mut(N));
+    let targets = r
+        .chunks_exact_mut(N)
+        .zip(g.chunks_exact_mut(N))
+        .zip(b.chunks_exact_mut(N))
+        .zip(a.chunks_exact_mut(N));
     for ((((r, g), b), a), [rr, gg, bb, alpha]) in targets.zip(pixels) {
         r.copy_from_slice(&encode(rr));
         g.copy_from_slice(&encode(gg));
@@ -167,7 +196,8 @@ pub unsafe extern "C" fn write_exr_scanlines(
     transparent: bool,
     output: *mut u8,
 ) {
-    let [width, first, rows, left, source_top, source_width, source_height] = geometry.map(|v| v as usize);
+    let [width, first, rows, left, source_top, source_width, source_height] =
+        geometry.map(|v| v as usize);
     let source = unsafe { from_raw_parts(source, source_width * source_height) };
     let matrix = unsafe { matrix.as_ref() };
     let payload = width * if half { 8 } else { 16 };
@@ -183,9 +213,18 @@ pub unsafe extern "C" fn write_exr_scanlines(
             &[]
         };
         if half {
-            pack_row(&mut row[8..], src, left, matrix, transparent, |value| half_bits(value).to_le_bytes());
+            pack_row(&mut row[8..], src, left, matrix, transparent, |value| {
+                half_bits(value).to_le_bytes()
+            });
         } else {
-            pack_row(&mut row[8..], src, left, matrix, transparent, f32::to_le_bytes);
+            pack_row(
+                &mut row[8..],
+                src,
+                left,
+                matrix,
+                transparent,
+                f32::to_le_bytes,
+            );
         }
     }
 }

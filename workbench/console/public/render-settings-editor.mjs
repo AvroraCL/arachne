@@ -299,6 +299,8 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
     bitDepth.value=String(value.bitDepth??(selected==='OPEN_EXR'?16:8));
     pngSpace.closest('label').hidden=selected!=='PNG';
     pngSpace.value=value.pngSpace??'srgb';syncSelectMenu(pngSpace);
+    multilayer.checked=value.multilayer===true;
+    multilayer.closest('label').hidden=selected!=='OPEN_EXR';
     exrSpace.closest('label').hidden=selected!=='OPEN_EXR';
     exrSpace.value=value.exrSpace??defaultExrSpace;syncSelectMenu(exrSpace);
     syncSelectMenu(format);syncSelectMenu(bitDepth);
@@ -307,6 +309,8 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   row(output,'位深',bitDepth);
   row(output,'PNG 颜色空间',pngSpace);
   row(output,'EXR 颜色空间',exrSpace);
+  const multilayer=check(output,'multilayer','多层 EXR');
+  multilayer.title='增加几何深度、世界法线、主灯遮挡、物体和材质 ID。按像素中心采样静态网格，不含程序海面和景深。';
   const presets=section('output','projectPreset','工程渲染预设',false);
   const presetStatus=el('p','render-camera-state'),presetActions=el('div','render-settings-camera-actions');
   presetActions.dataset.search='保存为工程预设 恢复工程预设 移除工程预设';

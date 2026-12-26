@@ -1,0 +1,124 @@
+// Pixel-centre geometry passes. Reuse the path tracer's world-space BVH for
+// hard light visibility without tracing a second beauty or quantizing IDs.
+import * as T from 'three';
+import {BVHShaderGLSL} from 'three-mesh-bvh';
+import {processRenderOutput} from './uv-selection-geometry.mjs';
+import {checkRenderedFrame} from './render-validation.mjs';
+
+const vertexShader=`
+out vec3 worldPoint;
+out vec3 worldNormal;
+out vec2 texCoord;
+void main(){
+  worldPoint=(modelMatrix*vec4(position,1.)).xyz;
+  worldNormal=transpose(mat3(viewMatrix))*normalMatrix*normal;
+  texCoord=uv;
+  gl_Position=projectionMatrix*viewMatrix*vec4(worldPoint,1.);
+}`;
+const fragmentShader=`
+precision highp usampler2D;
+precision highp isampler2D;
+${BVHShaderGLSL.common_functions}
+${BVHShaderGLSL.bvh_struct_definitions}
+${BVHShaderGLSL.bvh_ray_functions}
+uniform BVH bvh;
+uniform vec4 lightSource;
+uniform vec2 ids;
+uniform float bias;
+uniform sampler2D maskMap;
+uniform sampler2D baseMap;
+uniform vec3 coverage;
+in vec2 texCoord;
+in vec3 worldNormal;
+in vec3 worldPoint;
+layout(location=0) out vec4 geometryData;
+layout(location=1) out vec4 maskData;
+void main(){
+  float alpha=coverage.x;
+  if(coverage.y>0.)alpha*=texture(maskMap,texCoord).g;
+  if(coverage.z>0.)alpha*=texture(baseMap,texCoord).a;
+  if(alpha<1.)discard;
+  vec3 normal=normalize(worldNormal)*(gl_FrontFacing?1.:-1.);
+  geometryData=vec4(normal,-(viewMatrix*vec4(worldPoint,1.)).z);
+  float shadow=0.;
+  if(lightSource.w>=0.){
+    vec3 delta=lightSource.xyz-worldPoint*lightSource.w;
+    vec3 ray=normalize(delta);
+    uvec4 face=uvec4(0);vec3 fn=vec3(0.),bary=vec3(0.);
+    float side=0.,distanceHit=0.;
+    if(dot(normal,ray)>0. && bvhIntersectFirstHit(bvh,worldPoint+normal*bias,ray,face,fn,bary,side,distanceHit))
+       shadow=float(lightSource.w==0.||distanceHit<length(delta)-bias);
+  }
+  maskData=vec4(ids,shadow,1.);
+}`;
+
+export async function downloadGeometryPasses(renderer,engine,scene,camera,region,radius){
+  const frame=engine._pathTracer._primaryTarget;
+  const {output,left,strips}=processRenderOutput({action:'exrStrips',frame:[frame.width,frame.height],region});
+  const light=scene.children.find(l=>l.isLight&&l.visible&&l.intensity>0);
+  const lightSource=new T.Vector4(0,0,0,-1);
+  if(light){
+    const p=light.position.clone();
+    if(light.isDirectionalLight)p.sub(light.target.position).normalize();
+    lightSource.set(p.x,p.y,p.z,light.isDirectionalLight?0:1);
+  }
+  const labels={objects:{},materials:{},shadowLight:light?.name??null};
+  const materials=new Map();
+  const uniforms={bvh:{value:engine._pathTracer.material.bvh},lightSource:{value:lightSource},
+    ids:{value:new T.Vector2()},bias:{value:Math.max(1e-6,radius*1e-4)},coverage:{value:new T.Vector3()},
+    maskMap:{value:null},baseMap:{value:null}};
+  const shader=new T.ShaderMaterial({glslVersion:T.GLSL3,vertexShader,fragmentShader,uniforms,side:T.DoubleSide,blending:T.NoBlending});
+  const target=new T.WebGLRenderTarget(frame.width,frame.height,{count:2,type:T.FloatType,minFilter:T.NearestFilter,magFilter:T.NearestFilter});
+  const layer=new T.Scene(),previous=renderer.getRenderTarget(),clear=renderer.getClearColor(new T.Color()),alpha=renderer.getClearAlpha();
+  const oldError=renderer.debug.onShaderError;
+  try{
+    renderer.debug.onShaderError=(gl,program,vs,fs)=>{throw Error('多层渲染着色器失败 '+gl.getShaderInfoLog(fs)+gl.getShaderInfoLog(vs));};
+    scene.updateMatrixWorld(true);
+    scene.traverseVisible(node=>{
+      if(!node.isMesh)return;
+      if(node.isInstancedMesh||node.isSkinnedMesh)throw Error('请先将实例或骨骼烘焙为网格');
+      const ref=node.userData.passObject,objectId=ref?ref.index+1:0;
+      if(ref)labels.objects[objectId]=ref.name;
+      const mesh=new T.Mesh(node.geometry,Array.isArray(node.material)?node.material.map(()=>shader):shader);
+      mesh.matrixAutoUpdate=false;mesh.matrix.copy(node.matrixWorld);
+      mesh.onBeforeRender=(_r,_s,_c,_g,_m,group)=>{
+        const mat=Array.isArray(node.material)?node.material[group.materialIndex]:node.material;
+        const name=mat.userData.sourceMaterial||mat.name||'默认材质';
+        if(!materials.has(name))materials.set(name,materials.size+1);
+        const id=materials.get(name);
+        if(ref)labels.materials[id]=name;
+        uniforms.ids.value.set(objectId,ref?id:0);
+        uniforms.coverage.value.set(mat.opacity/Math.max(.001,mat.alphaTest||.5),+!!mat.alphaMap,+!!mat.map);
+        uniforms.baseMap.value=mat.map??null;
+        uniforms.maskMap.value=mat.alphaMap??null;
+        shader.uniformsNeedUpdate=true;
+      };
+      layer.add(mesh);
+    });
+    renderer.setClearColor(0,0);renderer.setRenderTarget(target);renderer.clear();
+    renderer.render(layer,camera);checkRenderedFrame(renderer);
+    const metadata=new TextEncoder().encode(JSON.stringify(labels));
+    const chunks=[new Uint32Array([metadata.length]),metadata];
+    // Use the beauty's crop plan, reversing WebGL rows only within each strip.
+    for(const {first,rows,read,top} of strips){
+      const data=new Float32Array(rows*output[0]*8);
+      if(read){
+        const count=read[2]*4,pixels=new Float32Array(count*read[3]);
+        for(let attachment=0;attachment<2;attachment++){
+          await renderer.readRenderTargetPixelsAsync(target,...read,pixels,undefined,attachment);
+          for(let i=0;i<read[3];i++){
+            const row=top-first+read[3]-1-i;
+            data.set(pixels.subarray(i*count,(i+1)*count),((row*2+attachment)*output[0]+left)*4);
+          }
+        }
+      }
+      chunks.push(new Blob([data]));
+    }
+    const anchor=document.createElement('a');
+    anchor.href=URL.createObjectURL(new Blob(chunks,{type:'application/octet-stream'}));
+    anchor.download='geometry.bin';anchor.click();
+  }finally{
+    renderer.debug.onShaderError=oldError;renderer.setRenderTarget(previous);renderer.setClearColor(clear,alpha);
+    shader.dispose();target.dispose();
+  }
+}
