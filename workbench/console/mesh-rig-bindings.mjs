@@ -1,3 +1,4 @@
+import {refineRigRows} from './mesh-rig-subdivision.mjs';
 import {Matrix4} from 'three';
 import {isDeepStrictEqual} from 'node:util';
 import {accessorRange,unpack,triangles} from './mesh-glb.mjs';
@@ -99,7 +100,7 @@ export function traceClipping(bytes,node,owners){
 export const triangleRigSteps=new Set(['weightedNormals','setNormals','markSeam','clearSeam','vertexPatch',
   'triangulateFaces','flipNormals','normalsOutside','normalsInside','curveDeform','shrinkwrap']);
 
-export function rigBindings(before,after,request,steps,owners,frames,trace,materialFragments){
+export function rigBindings(before,after,request,steps,owners,frames,trace,materialFragments,cages){
   const readInput=()=>({...unpack(before),materialFragments});
   if(['uvAtlas','uvCopy','uvEdit','uvRelax'].includes(request.operation?.type)){
     const input=readInput(),output=unpack(after),plans=[];
@@ -185,7 +186,7 @@ export function rigBindings(before,after,request,steps,owners,frames,trace,mater
     if(owners.includes(unpack(before).doc.nodes[request.operation.node].name))mismatch();
     return;
   }
-  if(!['array','mirror','solidify'].includes(step?.type))return;
+  if(!['array','mirror','solidify','subdivide'].includes(step?.type))return;
   const input=readInput(),output=unpack(after),plans=[];
   for(const [i,current] of steps.entries()){
     if(i!==index&&!(request.index!=null&&step.link&&current.link===step.link))continue;
@@ -198,11 +199,17 @@ export function rigBindings(before,after,request,steps,owners,frames,trace,mater
          !!old.uniqueMaterial===!!current.uniqueMaterial)continue;
       mismatch();
     }
+    if(step.type==='subdivide'&&old&&levels(old)===levels(current))continue;
     if(step.type==='solidify'&&old&&shellState(old)===shellState(current))continue;
     if(old&&step.type!=='solidify'&&(step.type==='array'||old.axis===current.axis)&&old.count===current.count&&!!old.uniqueMaterial===!!current.uniqueMaterial&&
        !!old.disabled===!!current.disabled&&(old.display?.render===false)===(current.display?.render===false))continue;
     if(steps.slice(i+1).some(s=>s.node===current.node||s.nodes?.includes(current.node)||
        s.targets?.some(t=>t.node===current.node)))mismatch();
+    if(step.type==='subdivide'){
+      const plan=subdivisionPlan(input,output,current,old,name,cages?.get(current.node));
+      if(plan)plans.push(plan);
+      continue;
+    }
     plans.push(step.type==='solidify'?shellPlan(input,output,current,old,name):
       copyPlan(input,output,current,old,name,trace));
   }
@@ -278,6 +285,76 @@ function partitionPlan(input,output,{type,node,groups,copies},name){
   const plans=[{source,count:from.size,name,removed:from.aliases(source)}];
   if(!duplicate)plans.push({split:members});
   return plans;
+}
+
+const levels=step=>!step||step.disabled||step.display?.render===false?0:step.count;
+
+// Capture the actual face order at the first subdivision. Reopening the
+// serialized triangles could rotate a polygon or merge its split corners.
+export function traceSubdivision(bytes,request,owners){
+  const cages=new Map();
+  let file;
+  return {cages,subdivision(inputs,steps,index){
+    const target=request.stack?.action==='duplicate'?request.stack.index+1:request.index??steps.length-1;
+    const op=steps[index],node=op.node;
+    if(index!==target&&!(request.index!=null&&op.link&&op.link===steps[target]?.link))return;
+    file??=unpack(bytes);
+    if(!owners.includes(file.doc.nodes[node]?.name))return;
+    if(request.index!=null&&levels(file.doc.asset.extras?.arachneHardSurface?.steps[index]))return;
+    const a=layout(file,node);
+    if(inputs.length!==a.slots)mismatch();
+    const sizes=[],counts=[];
+    let total=0;
+    for(const mesh of inputs){
+      const first=total;
+      for(const face of mesh.faces.values()){sizes.push(face.length);total+=face.length;}
+      counts.push(total-first);
+    }
+    const source=new Uint32Array(total);
+    let base=0;
+    for(const [i,mesh] of inputs.entries()){
+      const stream=a.stream(i,0);
+      let k=0;
+      for(const face of mesh.faces.values()){
+        for(const tri of triangles(face))for(const corner of tri){
+          const row=stream.row(k++)+1,to=base+corner;
+          if(source[to]&&source[to]!==row)mismatch();
+          source[to]=row;
+        }
+        base+=face.length;
+      }
+      if(k!==stream.length)mismatch();
+    }
+    if(source.includes(0))mismatch();
+    cages.set(node,{source,counts,sizes:Uint32Array.from(sizes)});
+  }};
+}
+
+function subdivisionPlan(input,output,step,old,name,cage){
+  const before=levels(old),after=levels(step),change=after-before;
+  if(!change)return trianglePlan(input,output,step.node,name);
+  const a=layout(input,step.node),b=layout(output,step.node);
+  if(a.slots!==b.slots||!before&&!cage)mismatch();
+  const [lower,higher]=change>0?[a,b]:[b,a];
+  const factor=4**Math.abs(change),sizes=[];
+  for(let i=0;i<a.slots;i++){
+    const low=lower.stream(i,0),high=higher.stream(i,0);
+    const corners=cage?.counts[i]??low.count;
+    if(corners*factor!==high.count||high.length*2!==high.count*3)mismatch();
+    if(after===0){
+      // A disabled modifier still writes a contiguous loop per input face.
+      if(!low.groups)mismatch();
+      for(let j=0;j<low.groups.length;j++){
+        if(j&&low.groups[j]===low.groups[j-1])sizes[sizes.length-1]++;
+        else sizes.push(3);
+      }
+    }
+  }
+  const source=cage?.source,count=source?.length??lower.size;
+  const widths=cage?.sizes??(after===0?Uint32Array.from(sizes):null);
+  if(widths?widths.reduce((s,n)=>s+n,0)!==count:count%4)mismatch();
+  return {name,subdivision:change,count,widths,
+    cage:source&&{name,count:a.size,source,removed:a.aliases(source)}};
 }
 
 const shellState=step=>!step||step.disabled||step.display?.render===false?0:step.rim?2:1;
@@ -393,6 +470,10 @@ function copyPlan(input,output,step,old,name,trace,target){
 }
 
 export function applyRigBindings(clip,plan){
+  if(plan.subdivision){
+    if(plan.cage)applyRigBindings(clip,plan.cage);
+    return refineRigRows(clip,plan,checkRows,conflict);
+  }
   if(plan.join)return joinBindings(clip,plan.join);
   if(plan.split)return splitBindings(clip,plan.split,plan.duplicate);
   const {name,source,count,cuts,removed,matrix,copyRows,axis,oldAxis}=plan;

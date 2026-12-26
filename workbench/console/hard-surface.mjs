@@ -502,7 +502,7 @@ export async function evaluateMesh(bytes,request,bakedBytes,session,trace){
       if(!steps.length&&!frames.length)return prefix;
       base=unpack(prefix.bytes);
     }
-    const result=await replayMesh(bytes,{[stackState]:{base,steps,frames,bake:!steps.length}});
+    const result=await replayMesh(bytes,{[stackState]:{base,steps,frames,bake:!steps.length}},null,null,null,null,trace);
     result.selection={node,primitive:0,object:true,triangles:[]};
     return result;
   }
@@ -1034,6 +1034,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
     }else if(op.type==='subdivide'||op.type==='weightedNormals'||op.type==='setNormals'){
       const inputs=op.type==='setNormals'?[target]:Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
       if(op.type==='subdivide'){
+        trace?.subdivision?.(inputs,steps,step);
         const pack=!display&&request.preview&&(binary||request.previewEncoding==='indexed32')&&step===steps.length-1&&
           !capture&&changed.size===inputs.length&&!hidden.has(op.node)&&
           !frames.some(f=>f.at>step);
@@ -1124,7 +1125,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
           changed.set(op.node+':'+j,{node:op.node,i:j,mesh});return mesh;
         };
         const mm=op.mm/scale;
-        const record=step===requestedStep&&trace?.begin(input,i);
+        const record=step===requestedStep&&trace?.begin?.(input,i);
         const plane=op.type==='mirror'&&op.clip?clipMirror(input,'xyz'[axis],mm/1000,op.flip,op.clipAttributes,record):null;
         if(record)trace.finish(input,i);
         editMesh(input,{...op,mm,plane,traceStep:rebind.size?step:null},op.uniqueMaterial?cloneSlot:null);
