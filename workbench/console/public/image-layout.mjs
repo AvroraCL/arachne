@@ -1,8 +1,8 @@
 import {drawingLayerPlan} from './image-layer-batch.mjs';
-import {documentFrame,previewDimensions,editingSide} from './image-document-size.mjs';
+import {documentClip,documentFrame,previewDimensions,editingSide} from './image-document-size.mjs';
 import {layerTreeOrder} from './paint-layer-tree.mjs';
 import {identityImageSpace,imagePlacement,imagePlacementDimensions,quadPoints} from './image-warp.mjs';
-import {findSavedLayoutChange,imageLayoutProperties,layoutBoundsCenter,mapLayoutBounds,mapLayoutClip,planImageAlignment,planImageLayoutDamage,planImageLivePatch,
+import {findSavedLayoutChange,imageLayoutProperties,layoutBoundsCenter,layoutAxes,mapLayoutBounds,mapLayoutClip,mapLayoutPoints,planImageAlignment,planImageLayoutDamage,planImageLivePatch,
   unionLayoutBounds} from './uv-selection-geometry.mjs';
 
 // Project updates replace the document snapshot. Avoid sending layer metadata on each pointer move.
@@ -37,6 +37,24 @@ export const layoutKinds=['image','shape','pixel','gradient'];
 export const boundsCenter=layoutBoundsCenter;
 export const unionImageBounds=unionLayoutBounds;
 export const layoutBounds=mapLayoutBounds;
+// The bitmap rectangle is in the original mask coordinate system. Paint,
+// gradients and non-affine warps may extend beyond that footprint, so use
+// the visible board there instead of pretending the bitmap bounds are exact.
+export function maskLayoutBounds(layer,image){
+  if(layer.maskRaster&&!layer.maskStrokes?.length&&!layer.maskGradient&&!layer.maskWarpSteps?.length)
+    return mapLayoutClip(layer.maskRaster.rect,layer.maskTransform??identityImageSpace);
+  return documentClip(image);
+}
+// Off-canvas bitmap centers and custom pivots are valid in the tool. The
+// mask command expects a point on the editing grid. Map an equivalent one.
+export function maskLayoutTransform(edit){
+  const {pivot,offset,scale,angle}=edit;
+  const transform={pivot,offset,scale:layoutAxes(scale),angle};
+  if(pivot.every(v=>v>=0&&v<=1))return transform;
+  const anchor=pivot.map(v=>Math.max(0,Math.min(1,v)));
+  const [moved]=mapLayoutPoints([anchor],transform);
+  return {...transform,pivot:anchor,offset:moved.map((v,i)=>v-anchor[i])};
+}
 export function placedImageBounds(layer,assets){
   if(layer.kind==='gradient'){
     if(!layer.gradient.clip)return [0,0,1,1];
