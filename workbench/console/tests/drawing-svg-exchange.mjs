@@ -6,6 +6,11 @@ import {exportDrawingSVG} from '../public/drawing-svg-export.mjs';
 
 const header='<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"';
 const samples={
+  instances:header+' width="280" height="140" xmlns:xlink="http://www.w3.org/1999/xlink">'+
+    '<defs><path id="lozenge" d="M0 12 L10 0 H53 L63 12 53 24 H10 Z"/>'+
+    '<g id="badge"><use href="#lozenge"/><use x="10" y="34" xlink:href="#lozenge" opacity=".5"/></g></defs>'+
+    '<use href="#badge" x="20" y="21" fill="#dd3311"/>'+
+    '<use xlink:href="#badge" transform="translate(190 20) rotate(20)" fill="#0033ff"/></svg>',
   baseline:header+' width="280" height="170" viewBox="0 0 140 85">'+
     '<g id="rows"><rect fill="red" width="60" height="30"/><rect x="24" fill="blue" opacity="0.5" width="64" height="30"/></g>'+
     '<defs><linearGradient id="grad"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs>'+
@@ -69,8 +74,11 @@ function difference({data:a,info},{data:b,info:other}){
 export async function checkSvgExchange({page,api,origin,paintRoute,projectRoute}){
   const planFor=(name,source)=>page.evaluate(async({name,source})=>
     (await import('./drawing-svg.mjs')).svgPlan(source,name+'.svg'),{name,source});
+  let prior;
   async function exportPNG({documentId,operations}){
     const doc=await api(projectRoute);
+    if(prior&&prior!==documentId)operations=[{op:'image',documentId:prior,action:'remove'},...operations];
+    prior=documentId;
     const {revision}=await api(paintRoute+'/commands',{revision:doc.revision,operations});
     const response=await fetch(origin+paintRoute+'/image-export',{method:'POST',
       headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({revision,documentId})});
@@ -82,6 +90,12 @@ export async function checkSvgExchange({page,api,origin,paintRoute,projectRoute}
     const actual=await exportPNG(plan);
     const image=(await api(projectRoute)).paint.imageDocuments[plan.documentId];
     const exported=exportDrawingSVG(image);
+    if(name==='instances'){
+      const copies=image.layers.filter(layer=>layer.kind==='shape');
+      assert.deepEqual(copies.map(l=>l.shape.fill),['#dd3311','#dd3311','#0033ff','#0033ff']);
+      assert.equal(new Set(copies.map(l=>l.id)).size,4);
+      assert.equal(image.layers.filter(l=>l.kind==='group'&&l.name==='badge').length,2);
+    }
     if(name==='wide'||name==='inkscape'){
       const label=name==='wide'?'两块板':'印刷稿';
       assert.ok(image.layers.some(l=>l.kind==='group'&&l.name===label));

@@ -5,10 +5,11 @@ import {planDrawingVector} from './uv-selection-geometry.mjs';
 import {pathPatch} from './chromove-vector.mjs';
 import {documentFrame,validDimensions} from './image-document-size.mjs';
 import {addVectors} from './drawing-vector.mjs';
+import {expandSVGReferences} from './drawing-svg-reference.mjs';
 import {imageCompositionSpace} from './image-color-spaces.mjs';
 import {workingHexToLab,labToWorkingHex} from './image-display-rgb.mjs';
 
-const unsupported='请导出静态 SVG，先将文字、实例、剪裁、滤镜与图像转为路径';
+const unsupported='请导出静态 SVG，先将文字、剪裁、滤镜与图像转为路径';
 const point=p=>[p.x,p.y];
 function segments(curve){
   if(curve.isLineCurve)return [[point(curve.v1),point(curve.v2)]];
@@ -168,7 +169,7 @@ function parseSVG(text){
   const xml=new DOMParser().parseFromString(text,'image/svg+xml'),root=xml.documentElement;
   if(root.nodeName!=='svg'||root.namespaceURI!=='http://www.w3.org/2000/svg'||xml.querySelector('parsererror'))
     throw Error('SVG 格式无效');
-  const allowed=new Set(['svg','title','desc','g','defs','linearGradient','stop','rect','path','line','polygon','polyline','circle','ellipse']);
+  const allowed=new Set(['svg','title','desc','g','use','defs','linearGradient','stop','rect','path','line','polygon','polyline','circle','ellipse']);
   let normalized=false;
   // Inkscape's editor state and RDF metadata have no painting semantics.
   // Remove the subtrees before SVGLoader sees them. No external resources.
@@ -215,7 +216,8 @@ function parseSVG(text){
     }))
       throw Error('暂不支持此 SVG 外观，请先展开变换、混合模式、标记与描边效果');
     if(!allowed.has(node.nodeName)||node!==root&&node.localName==='svg'||node.namespaceURI!==root.namespaceURI||
-       [...node.attributes].some(a=>/^(on|href$|filter$|clip-path$|mask$)/i.test(a.localName))||
+       [...node.attributes].some(a=>/^(on|filter$|clip-path$|mask$)/i.test(a.localName)||
+         a.localName==='href'&&node.localName!=='use')||
        node.style?.clipPath||node.style?.mask||node.style?.filter)
       throw Error(unsupported);
     let depth=0;
@@ -229,7 +231,8 @@ function parseSVG(text){
   const width=size('width',view.width),height=size('height',view.height);
   if(!validDimensions(width,height))throw Error('请在 SVG 中设置有效的宽高或 viewBox，最长边不超过 8192');
   if(root.hasAttribute('viewBox')&&(!view.width||!view.height))throw Error('SVG viewBox 无效');
-  return {source:normalized?new XMLSerializer().serializeToString(root):text,width,height,
+  const scene=expandSVGReferences(root,view.width||width,view.height||height);
+  return {source:normalized||scene!==root?new XMLSerializer().serializeToString(scene):text,width,height,
     aspect:root.getAttribute('preserveAspectRatio'),view:view.width?[view.x,view.y,view.width,view.height]:[0,0,width,height]};
 }
 

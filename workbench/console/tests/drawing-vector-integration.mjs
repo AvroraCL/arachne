@@ -265,7 +265,11 @@ try{
   assert.ok(Math.abs(angle[2]-diagonal)<1e-7&&Math.abs(angle[3]-diagonal+180)<1e-7);
   const rejected=await page.evaluate(async input=>{
     const {svgPlan}=await import('./drawing-svg.mjs');
-    const invalid=['<script/>','<image href="test"/>','<g onload="test()"/>','<use href="#cut"/>','<text>Words</text>',
+    const invalid=['<script/>','<image href="test"/>','<g onload="test()"/>','<use href="#unknown"/>',
+      '<use href="https://example.org/file.svg#cut"/>','<use href="#loop" id="loop"/>',
+      '<defs><use id="a1" href="#a2"/><use id="a2" href="#a1"/></defs><use href="#a1"/>',
+      '<defs>'+Array.from({length:15},(_,i)=>'<g id="b'+i+'">'+
+        ('<use href="#'+(i?'b'+(i-1):'cut')+'"/>').repeat(2)+'</g>').join('')+'</defs><use href="#b14"/>','<text>Words</text>',
       '<g style="mix-blend-mode:multiply"/>','<rect width="5" height="8" opacity="var(--unknown)"/>','<style>.a{fill:red}</style>',
       '<g style="transform:translateX(50%)"/>','<g style="transform:rotateX(30deg)"/>',
       '<g transform="rotate(30)" transform-origin="center"/>'];
@@ -274,7 +278,7 @@ try{
       catch(error){return /SVG|文字/.test(error.message);}
     });
   },svg);
-  assert.deepEqual(rejected,Array(11).fill(true));
+  assert.deepEqual(rejected,Array(15).fill(true));
   await checkSvgExchange({page,api,origin,paintRoute,projectRoute});
   assert.deepEqual(errors,[]);
   console.log('PASS M-01 SVG import, anchor and handle edits, boolean, selection/board SVG export, reimport, transparent holes, native PNG');
