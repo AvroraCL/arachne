@@ -2,10 +2,38 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import sharp from 'sharp';
+import {unifyProjectImageColors} from '../public/image-color-spaces.mjs';
 import {imageDocumentOperation} from '../public/image-documents.mjs';
 import {imageExportInput,imageNativeRegionInput} from '../paint.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 import {brushGridScale,documentFrame,previewDimensions} from '../public/image-document-size.mjs';
+
+test('16-bit PNG converts legacy layers to the project profile without quantizing alpha',async()=>{
+  for(const [source,target] of [['srgb','display-p3'],['display-p3','srgb'],['srgb','gray-g22'],['gray-g22','display-p3']]){
+    const paint={layers:[],assets:{}},documentId='legacy';
+    const edit=op=>imageDocumentOperation(paint,{op:'image',documentId,...op});
+    edit({action:'create',patch:{width:32,height:16,bitDepth:16,colorSpace:source}});
+    edit({action:'addLayer',kind:'shape',layerId:'art',patch:{opacity:.5,shape:{kind:'rectangle',width:32,height:16,
+      fill:source==='gray-g22'?'#808080':'#ff0000',stroke:null,strokeWidth:0,cornerRadius:0}}});
+    unifyProjectImageColors(paint,target);
+    const render=async pngDepth=>{
+      const config=await imageExportInput({paint,revision:0},{documentId,revision:0,pngDepth});
+      return execFileSync(paintToolsExecutable(),['image-export'],{input:JSON.stringify(config)});
+    };
+    const narrow=await render(8),wide=await render();
+    assert.deepEqual(await render(16),wide);
+    assert.equal(wide[24],16);
+    assert.equal(wide[25],target==='gray-g22'?4:6);
+    assert.deepEqual((await sharp(wide).metadata()).icc,(await sharp(narrow).metadata()).icc);
+    const raw=png=>sharp(png,{ignoreIcc:true}).ensureAlpha();
+    const expected=await raw(narrow).raw().toBuffer();
+    const data=await raw(wide).toColourspace('rgb16').raw({depth:'ushort'}).toBuffer();
+    const samples=new Uint16Array(data.buffer,data.byteOffset,data.byteLength/2);
+    const center=(8*32+16)*4;
+    assert.equal(samples[center+3],32768);
+    for(let c=center;c<center+3;c++)assert.ok(Math.abs(samples[c]/257-expected[c])<2,source+' to '+target);
+  }
+});
 
 test('8K gradient survives document reload with 8192 distinct samples across tile edges',async()=>{
   const paint={layers:[],assets:{}};

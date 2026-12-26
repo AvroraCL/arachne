@@ -1199,7 +1199,8 @@ export async function imageExportInput(doc,request,{scratch,signal}={}){
   const image=doc.paint.imageDocuments[documentId],{width,height}=image;
   const source=imageCompositionSpace(image);
   if(!Object.keys(settings).length&&(pngDepth??image.bitDepth)===16)
-    return {...input,exportDocument:true,imagePng:true,pngDepth:16};
+    return {...input,exportDocument:true,imagePng:true,pngDepth:16,
+      ...(source!==image.colorSpace&&{exportColorSpace:image.colorSpace})};
   if(settings.outputSpace===undefined&&!settings.exr&&!settings.outputProfile&&source!==image.colorSpace)
     settings.outputSpace=image.colorSpace;
   const profile=settings.outputProfile;
