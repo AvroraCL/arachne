@@ -228,7 +228,9 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
     await attempt();
     await shot('layered-unsupported');
     await button(dialog,'取消').click();
-    await dialog.waitFor({state:'detached'});
+    // The accessible role disappears on close(), before the browser
+    // dispatches the close event and the import transaction is released.
+    await page.locator('dialog[aria-label="打开合成副本"]').waitFor({state:'detached'});
     assert.equal((await api(url)).revision,previous.revision);
     await attempt();
     const ready=page.waitForResponse(r=>r.url().includes('/paint/image-layered?'));
