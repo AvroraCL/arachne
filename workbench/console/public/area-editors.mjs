@@ -2645,7 +2645,7 @@ export function registerAreaEditors(registry,bridge){
     return legacy('library',ctx)||createLibraryEditor(ctx,bridge);
   });
   registry.register('scene',ctx=>createSceneEditor(ctx,animation));
-  registry.register('renderResult',ctx=>createRenderResultEditor(ctx,bridge.renderResults));
+  registry.register('renderResult',ctx=>createRenderResultEditor(ctx,bridge.renderResults,bridge.drawRender));
   registry.register('renderSettings',ctx=>createRenderSettingsEditor(ctx,bridge.renderSettings,{
     propertyTarget:bridge.propertyTarget,pickedSurface:bridge.pickedSurface,inspectSource:bridge.inspectSource,beginSourcePreview:bridge.beginSourcePreview,viewAsset:bridge.viewAsset,busy:bridge.busy,openMaterial:bridge.openMaterial,
     material:(host,state,scope)=>materialProperties({...ctx,host,state},scope),

@@ -295,6 +295,13 @@ export function setupPaintAreas(hooks){
       return result.asset;
     },
     importProjectMaps:hooks.importProjectMaps,
+    async drawRender({id,revision},jobId){
+      const result=await write(()=>{
+        if(project.document?.id!==id||project.document.revision!==revision)throw Error('工程已变化，请重新选择渲染结果');
+        return hooks.api('/api/projects/'+id+'/paint/render-to-image',{revision,jobId});
+      });
+      if(project.document?.id===id)openImage(result.documentId,result.layerId);
+    },
     openDocumentAsset:async(file,origin,inputFormat,{openWorkingSpace,sourceSpace,profile})=>{
       const [data,sourceProfile]=await Promise.all([hooks.pngData(file),profile?hooks.pngData(profile):undefined]);
       return write(()=>{

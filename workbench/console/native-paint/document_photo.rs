@@ -565,6 +565,23 @@ pub fn prepare_document_photo(
     if !(1..=UPLOAD_LIMIT as u64).contains(&size) {
         return Err(UPLOAD_SIZE.into());
     }
+    stage_photo(config, entry)
+}
+
+/// An existing local frame needs no browser upload or base64 decoding.
+pub fn prepare_render_photo(config: &Path) -> Result<Vec<PreparedPhoto>> {
+    let [entry]: [Entry; 1] = serde_json::from_slice(&fs::read(config)?)?;
+    let meta = fs::symlink_metadata(&entry.source)?;
+    if !meta.is_file() || entry.source.file_name() != Some("render.png".as_ref()) {
+        return Err("渲染结果不可用".into());
+    }
+    if !(1..=ASSET_LIMIT).contains(&meta.len()) {
+        return Err("渲染图大小须在 64 MiB 以内".into());
+    }
+    stage_photo(config, entry)
+}
+
+fn stage_photo(config: &Path, entry: Entry) -> Result<Vec<PreparedPhoto>> {
     let document = convert(&entry, Placement::Project)?;
     let asset = stage_project_png(&entry.destination, config.parent().ok_or(UNREADABLE)?)?;
     let [left, top, width, height] = default_frame(f64::from(asset.width), f64::from(asset.height));

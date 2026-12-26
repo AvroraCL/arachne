@@ -1519,20 +1519,42 @@ export async function openDocumentPhoto(doc,request){
     hasName:typeof name==='string',hasData:typeof data==='string',
     source:{working:target,space:sourceSpace,
       profileLength:profileData===undefined?undefined:typeof profileData==='string'?profileData.length:null}});
-  return withUploadedPhoto(doc,{name:options.fileName,openWorkingSpace:target,sourceSpace},data,profileData,(photo,stage)=>{
-    const {colorSpace,sourceProfile}=photo.document;
-    const title=(path.basename(name).replace(/\.[^.]*$/,'').trim()||'打开的图像').slice(0,100);
-    const png=stagedPaintAsset(doc,stage,photo,title);
-    const patch={name:title,colorSpace,width:photo.width,height:photo.height,...(photo.document.bitDepth===16?{bitDepth:16}:{})};
-    const documentId=crypto.randomUUID(),layerId=crypto.randomUUID();
-    const result=writePaintAsset(doc,revision,png,'打开图像 · '+title,current=>applyOperations(current,[
-      {op:'image',action:'create',documentId,patch},
-      {op:'image',action:'addLayer',documentId,layerId:crypto.randomUUID(),kind:'image',
-       patch:{asset:png.entry.id,name:title,x:photo.x,y:photo.y,scale:photo.scale}},
-      {op:'image',action:'addLayer',documentId,layerId,kind:'pixel'}
-    ]));
-    return {...result,documentId,layerId,sourceProfile,colorSpace};
+  return withUploadedPhoto(doc,{name:options.fileName,openWorkingSpace:target,sourceSpace},data,profileData,
+    (photo,stage)=>createPhotoDocument(doc,revision,name,photo,stage));
+}
+
+export async function openRenderedFrame(doc,request,job,folder){
+  const {revision,jobId}=fields(request,['revision','jobId']);
+  if(doc.revision!==revision)throw revisionError(doc);
+  // Only use the registered PNG of this project's completed job, never a client path.
+  const relative=['path-tracing/render.png','external-render/render.png','delivery/frame/render.png']
+    .find(file=>job.renderUrl==='/api/projects/'+doc.id+'/jobs/'+jobId+'/files/'+file);
+  if(job.status!=='completed'||job.id!==jobId||!relative)throw Error('当前任务没有可用的渲染图');
+  const source=path.join(folder,relative),name='渲染 r'+job.revision+'.png';
+  if(path.relative(await fsp.realpath(projectDir(doc.id)),await fsp.realpath(source))!==path.join('jobs',jobId,relative))
+    throw Error('渲染图路径无效');
+  return withPaintAssetStage(doc,async stage=>{
+    const entry={name,source,destination:path.join(stage,'picture.png'),openWorkingSpace:doc.paint.workingColorSpace||'auto'};
+    const manifest=path.join(stage,'maps.json');
+    await fsp.writeFile(manifest,JSON.stringify([entry]),{flag:'wx'});
+    const [photo]=await runAssetIntake(['prepare-render-photo',manifest]);
+    return createPhotoDocument(doc,revision,name,photo,stage);
   });
+}
+
+function createPhotoDocument(doc,revision,name,photo,stage){
+  const {colorSpace,sourceProfile}=photo.document;
+  const title=(path.basename(name).replace(/\.[^.]*$/,'').trim()||'打开的图像').slice(0,100);
+  const png=stagedPaintAsset(doc,stage,photo,title);
+  const patch={name:title,colorSpace,width:photo.width,height:photo.height,...(photo.document.bitDepth===16?{bitDepth:16}:{})};
+  const documentId=crypto.randomUUID(),layerId=crypto.randomUUID();
+  const result=writePaintAsset(doc,revision,png,'打开图像 · '+title,current=>applyOperations(current,[
+    {op:'image',action:'create',documentId,patch},
+    {op:'image',action:'addLayer',documentId,layerId:crypto.randomUUID(),kind:'image',
+     patch:{asset:png.entry.id,name:title,x:photo.x,y:photo.y,scale:photo.scale}},
+    {op:'image',action:'addLayer',documentId,layerId,kind:'pixel'}
+  ]));
+  return {...result,documentId,layerId,sourceProfile,colorSpace};
 }
 export async function importDocumentPhoto(doc,request){
   const {revision,imageLayer,inputFormat,name,data,pixelSize=false}=request;

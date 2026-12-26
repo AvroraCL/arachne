@@ -285,7 +285,7 @@ mod installed_profiles;
 pub use installed_profiles::{list_installed_profiles, read_installed_profile};
 mod document_photo;
 mod document_proof;
-pub use document_photo::{normalize_document_photo, prepare_document_photo};
+pub use document_photo::{normalize_document_photo, prepare_document_photo, prepare_render_photo};
 mod tiff_chunks;
 mod tiff_old_jpeg;
 mod tiff_legacy_gray;

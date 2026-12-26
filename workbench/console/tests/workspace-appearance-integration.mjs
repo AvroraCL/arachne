@@ -94,25 +94,19 @@ async function checkDenseUV(page){
 
 async function verify(){
   await until(()=>fetch(origin+'/api/health').then(response=>response.ok,()=>false),'本机服务');
-  const drawingLinks=process.argv.includes('--drawing-links-m01');
-  const copyTest=process.argv.includes('--material-copy-m01');
-  const workflow=process.argv.includes('--drawing-workflow-m01');
-  const drawingTabs=process.argv.includes('--drawing-tabs-m01');
-  const drawingToolbar=process.argv.includes('--drawing-toolbar-m01');
-  const ink=process.argv.includes('--drawing-ink-m01');
-  const panels=process.argv.includes('--drawing-panels-m01');
-  const gestures=process.argv.includes('--drawing-gestures-m01');
-  if(drawingLinks||ink||panels||gestures||drawingToolbar||drawingTabs||workflow||copyTest||process.argv.includes('--property-rails-m01')){
-    const check=drawingLinks?(await import('./drawing-links-m01.mjs')).checkDrawingLinks:ink?(await import('./drawing-ink-m01.mjs')).checkDrawingInk:
-      panels?(await import('./drawing-panels-m01.mjs')).checkDrawingPanels:
-      gestures?(await import('./drawing-gestures-m01.mjs')).checkDrawingGestures:
-      drawingToolbar?(await import('./drawing-toolbar-m01.mjs')).checkDrawingToolbar:
-      drawingTabs?(await import('./drawing-tabs-m01.mjs')).checkDrawingTabs:
-      workflow?(await import('./drawing-workflow-m01.mjs')).checkDrawingWorkflow:copyTest?(await import('./material-copy-m01.mjs')).checkMaterialCopy:
-      (await import('./property-rails-m01.mjs')).checkPropertyRails;
+  const checks={
+    'drawing-links':'checkDrawingLinks','render-drawing':'checkRenderDrawing',
+    'drawing-ink':'checkDrawingInk','drawing-panels':'checkDrawingPanels',
+    'drawing-gestures':'checkDrawingGestures','drawing-toolbar':'checkDrawingToolbar',
+    'drawing-tabs':'checkDrawingTabs','drawing-workflow':'checkDrawingWorkflow',
+    'material-copy':'checkMaterialCopy','property-rails':'checkPropertyRails'
+  };
+  const name=Object.keys(checks).find(key=>process.argv.includes('--'+key+'-m01'));
+  if(name){
+    const check=(await import('./'+name+'-m01.mjs'))[checks[name]];
     browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
     const id=await importProjectFile(path.resolve(import.meta.dirname,'../../../examples/m01/M-01.arcd'),origin);
-    return check({browser,origin,api,id,evidence,data});
+    return check({browser,origin,api,id,evidence,data,until});
   }
   const project=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'cube',name:'高分辨率工业外壳与防护涂层测试工程'});
   const route='/api/projects/'+project.id,paint=route+'/paint',documentId='detail-color',layerId='stripe';

@@ -11,7 +11,7 @@ const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
 const kind=job=>job.type==='paint-export'?'交付':'出图';
 const resultLabel=item=>`${item.renderBookmark?.name||kind(item)}　r${item.revision}　${new Date(item.created).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}`;
 
-export function createRenderResultEditor(ctx,source){
+export function createRenderResultEditor(ctx,source,drawRender){
   const {host,state,onChange}=ctx,lifecycle=new AbortController(),{signal}=lifecycle;
   host.classList.add('render-result-editor');
   const tools=el('div','editor-toolbar'),select=el('select');
@@ -52,6 +52,15 @@ export function createRenderResultEditor(ctx,source){
   compareSelect.onchange=()=>{referenceId=compareSelect.value||null;sync();onChange();};
   tools.append(compareSelect);
   const compositor=button('合成节点',null);compositor.className='open-compositor';
+  let sending=false;
+  const draw=button('送至绘制',async()=>{
+    if(!job||sending)return;
+    sending=true;draw.disabled=true;
+    try{await drawRender(source.read().doc,job.id);}
+    catch(error){if(!signal.aborted)message.textContent=error.message;}
+    finally{sending=false;draw.disabled=!job;}
+  });
+  draw.title='将当前渲染的 PNG 副本作为新图像打开，保留原三维场景';
   const download=el('a','render-result-download','下载 PNG');download.hidden=true;tools.append(download);
   const passes=el('a','render-result-download','通道 EXR');passes.hidden=true;tools.append(passes);
   headerControls(ctx,tools);
@@ -204,6 +213,7 @@ export function createRenderResultEditor(ctx,source){
     syncReferenceImage();
     empty.textContent=doc?'还没有渲染结果':'请先打开工程';
     actual.disabled=fit.disabled=!job;tasks.disabled=!doc;download.hidden=!job;
+    draw.hidden=!job||!drawRender;draw.disabled=!job||sending;
     showRenderPassDownload(passes,job);
     showCompositor(compositor,projectId,job,jobs);
     if(job){
