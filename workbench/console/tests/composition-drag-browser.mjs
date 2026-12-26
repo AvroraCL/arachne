@@ -114,4 +114,29 @@ try{
   assert.ok(Math.abs(rotation[1]+100)<1,JSON.stringify(rotation));
   assert.ok(Math.abs(rotation[0]+90)<1);
   console.log('PASS crossing the angle boundary keeps the intended rotation and interpolated midpoint');
+  const widths=await page.evaluate(async()=>{
+    const {createComposition}=await import('/composition-engine.mjs');
+    const {blankComposition}=await import('/composition-project.mjs');
+    const {project:p,assets}=blankComposition();
+    const title={name:'宽银幕',text:'Wide subtitle',color:'#ffffff',start:0,end:9,fontSize:.02,
+      boxColor:'#ffffff',boxOpacity:1,blend:'normal',mask:'none',keys:[]};
+    Object.assign(p,{width:3840,height:1080,layers:[title]});
+    const engine=await createComposition(p,assets),widths=[];
+    try{
+      for(const scale of [.25,1]){
+        const canvas=document.createElement('canvas');
+        canvas.width=p.width*scale;canvas.height=p.height*scale;
+        await engine.draw(1,canvas,scale===1);
+        const ctx=canvas.getContext('2d');
+        const row=ctx.getImageData(0,canvas.height/2,canvas.width,1).data;
+        const bright=row.filter((value,i)=>i%4===0&&value>128).length;
+        const box=engine.measureLayer(ctx,title,1,canvas.width,canvas.height);
+        widths.push({pixels:bright/scale,box:box.width/scale});
+      }
+    }finally{engine.dispose();}
+    return widths;
+  });
+  assert.ok(Math.abs(widths[0].pixels-widths[1].pixels)<=4,JSON.stringify(widths));
+  assert.ok(Math.abs(widths[0].box-widths[1].box)<.01);
+  console.log('PASS subtitle pixels and selection box match the full-resolution cover at preview scale');
 }finally{await browser.close();}
