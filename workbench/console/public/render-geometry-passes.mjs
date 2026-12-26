@@ -9,10 +9,16 @@ const vertexShader=`
 out vec3 worldPoint;
 out vec3 worldNormal;
 out vec2 texCoord;
+out float vertexAlpha;
 void main(){
   worldPoint=(modelMatrix*vec4(position,1.)).xyz;
   worldNormal=transpose(mat3(viewMatrix))*normalMatrix*normal;
   texCoord=uv;
+  #ifdef USE_COLOR_ALPHA
+    vertexAlpha=color.a;
+  #else
+    vertexAlpha=1.;
+  #endif
   gl_Position=projectionMatrix*viewMatrix*vec4(worldPoint,1.);
 }`;
 const fragmentShader=`
@@ -27,7 +33,10 @@ uniform vec2 ids;
 uniform float bias;
 uniform sampler2D maskMap;
 uniform sampler2D baseMap;
-uniform vec3 coverage;
+uniform mat3 maskUV,baseUV;
+uniform vec4 coverage;
+uniform float cutoff;
+in float vertexAlpha;
 in vec2 texCoord;
 in vec3 worldNormal;
 in vec3 worldPoint;
@@ -35,9 +44,10 @@ layout(location=0) out vec4 geometryData;
 layout(location=1) out vec4 maskData;
 void main(){
   float alpha=coverage.x;
-  if(coverage.y>0.)alpha*=texture(maskMap,texCoord).g;
-  if(coverage.z>0.)alpha*=texture(baseMap,texCoord).a;
-  if(alpha<1.)discard;
+  if(coverage.y>0.)alpha*=texture(maskMap,(maskUV*vec3(texCoord,1.)).xy).r;
+  if(coverage.z>0.)alpha*=texture(baseMap,(baseUV*vec3(texCoord,1.)).xy).a;
+  if(coverage.w>0.)alpha*=vertexAlpha;
+  if(alpha<cutoff)discard;
   vec3 normal=normalize(worldNormal)*(gl_FrontFacing?1.:-1.);
   geometryData=vec4(normal,-(viewMatrix*vec4(worldPoint,1.)).z);
   float shadow=0.;
@@ -67,9 +77,10 @@ export async function downloadGeometryPasses(renderer,engine,scene,camera,region
   const labels=state.labels??={objects:{},materials:{},shadowLight:light?.name??null};
   const materials=state.materials??=new Map();
   const uniforms={bvh:{value:engine._pathTracer.material.bvh},lightSource:{value:lightSource},
-    ids:{value:new T.Vector2()},bias:{value:Math.max(1e-6,radius*1e-4)},coverage:{value:new T.Vector3()},
+    ids:{value:new T.Vector2()},bias:{value:Math.max(1e-6,radius*1e-4)},coverage:{value:new T.Vector4()},
+    cutoff:{value:0},maskUV:{value:new T.Matrix3()},baseUV:{value:new T.Matrix3()},
     maskMap:{value:null},baseMap:{value:null}};
-  const shader=new T.ShaderMaterial({glslVersion:T.GLSL3,vertexShader,fragmentShader,uniforms,side:T.DoubleSide,blending:T.NoBlending});
+  const shader=new T.ShaderMaterial({glslVersion:T.GLSL3,vertexShader,fragmentShader,uniforms,vertexColors:true,side:T.DoubleSide,blending:T.NoBlending});
   const target=new T.WebGLRenderTarget(frame.width,frame.height,{count:2,type:T.FloatType,minFilter:T.NearestFilter,magFilter:T.NearestFilter});
   const layer=new T.Scene(),previous=renderer.getRenderTarget(),clear=renderer.getClearColor(new T.Color()),alpha=renderer.getClearAlpha();
   const oldError=renderer.debug.onShaderError;
@@ -90,9 +101,18 @@ export async function downloadGeometryPasses(renderer,engine,scene,camera,region
         const id=materials.get(name);
         if(ref)labels.materials[id]=name;
         uniforms.ids.value.set(objectId,ref?id:0);
-        uniforms.coverage.value.set(mat.opacity/Math.max(.001,mat.alphaTest||.5),+!!mat.alphaMap,+!!mat.map);
-        uniforms.baseMap.value=mat.map??null;
-        uniforms.maskMap.value=mat.alphaMap??null;
+        // Match the tracer's UV0 and red-channel alpha map. For blended
+        // surfaces keep a deterministic halfway cutoff for the hard IDs.
+        const cutoff=mat.alphaTest||(mat.transparent ? .5 : 0);
+        const mask=cutoff&&mat.alphaMap||null,base=cutoff&&mat.map||null;
+        if(mask?.matrixAutoUpdate)mask.updateMatrix();
+        if(base?.matrixAutoUpdate)base.updateMatrix();
+        if(mask)uniforms.maskUV.value.copy(mask.matrix);
+        if(base)uniforms.baseUV.value.copy(base.matrix);
+        uniforms.cutoff.value=cutoff;
+        uniforms.coverage.value.set(mat.opacity,+!!mask,+!!base,+!!mat.vertexColors);
+        uniforms.baseMap.value=base;
+        uniforms.maskMap.value=mask;
         shader.uniformsNeedUpdate=true;
       };
       layer.add(mesh);
