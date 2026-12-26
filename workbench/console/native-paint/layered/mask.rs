@@ -95,7 +95,7 @@ fn coverage(
     Ok(pixels.into_iter().map(|pixel| pixel[0]).collect())
 }
 
-fn has_mask(raw: &Value) -> bool {
+pub(super) fn has_mask(raw: &Value) -> bool {
     raw["maskEnabled"] == true
         || raw["maskStrokes"].is_array()
         || raw["maskGradient"].is_object()

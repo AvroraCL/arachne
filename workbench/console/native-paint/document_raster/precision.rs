@@ -1,6 +1,7 @@
 // High resolution documents keep the editable stroke coordinates and rasterize
 // directly at the delivery density. No 8-bit staging image for 16-bit PNGs.
 use super::*;
+pub(crate) mod leaf;
 pub(super) mod sources;
 mod tiles;
 use crate::document_png::{document_png_info, working_png_tags};
@@ -58,12 +59,28 @@ pub(crate) fn write_png(
     target: Option<&str>,
     out: impl Write,
 ) -> Result<bool> {
+    write_png_region(input, wide, target, None, out)
+}
+
+// Deliver only a leaf's occupied rectangle without moving the canvas or the
+// tile lattice. Re-basing affine sampling can change edge pixels by one LSB.
+pub(crate) fn write_png_region(
+    input: &DocumentInput,
+    wide: bool,
+    target: Option<&str>,
+    region: Option<[usize; 4]>,
+    out: impl Write,
+) -> Result<bool> {
     let mut renderer = embedded::Renderer::new(&input.embedded_documents, &input.assets);
     let raw = renderer.prepare_document(&input.image_document_id)?;
     let document = Document::deserialize(raw)?;
-    let ([w, h], bounds) = document.canvas()?;
-    if !wide && w.max(h) <= EDITING_SIDE {
+    let ([bw, bh], bounds) = document.canvas()?;
+    if !wide && bw.max(bh) <= EDITING_SIDE {
         return Ok(false);
+    }
+    let [ox, oy, w, h] = region.unwrap_or([0, 0, bw, bh]);
+    if w == 0 || h == 0 || w > bw || h > bh || ox > bw - w || oy > bh - h {
+        return Err("图层输出范围无效".into());
     }
     let layers = embedded::layers(raw)?;
     let prepared = prepare_layers(layers, document.color_space)?;
@@ -120,7 +137,7 @@ pub(crate) fn write_png(
             stream.write_all(rows)
         }
     };
-    let density = if w.max(h) > EDITING_SIDE { 2 } else { 1 };
+    let density = if bw.max(bh) > EDITING_SIDE { 2 } else { 1 };
     let [x, y, width, height] = bounds.map(|v| v * density as f64);
     let drawn: Vec<_> = crate::document_stack::drawn_layers(&prepared)
         .map(|index| &layers[index])
@@ -135,8 +152,8 @@ pub(crate) fn write_png(
     // by masks and styles, in native pixels, and reuse the scratch plane.
     let halo = padded_window_at([0, 0, PROBE / density], layers, &prepared, density, false)
         .map(|[_, _, side]| (side * density - PROBE) / 2);
-    let local = width == w as f64
-        && height == h as f64
+    let local = width == bw as f64
+        && height == bh as f64
         && x.fract() == 0.
         && y.fract() == 0.
         && drawn.iter().all(|l| {
@@ -152,8 +169,8 @@ pub(crate) fn write_png(
     let tiles = if let Some(pad) = halo.filter(|pad| local && PROBE + 2 * pad <= 2048) {
         let tile = tiles::core_size(
             crate::capacity::memory_mib(),
-            [w, h],
-            w * bpp,
+            [bw, bh],
+            bw * bpp,
             pad,
             !sources.is_empty(),
             pad != 0 || drawn.len() > 1,
@@ -180,20 +197,23 @@ pub(crate) fn write_png(
         };
         let mut scratch = DrawingScratch::anonymous(side * side)?;
         let mut rows = vec![0; tile * w * bpp];
-        for row in (0..h).step_by(tile) {
-            let n = tile.min(h - row);
+        for row in (oy / tile * tile..oy + h).step_by(tile) {
+            let first_y = row.max(oy);
+            let n = (row + tile).min(oy + h) - first_y;
             let top = start(y as usize + row);
-            for col in (0..w).step_by(tile) {
+            for col in (ox / tile * tile..ox + w).step_by(tile) {
+                let first_x = col.max(ox);
+                let cols = (col + tile).min(ox + w) - first_x;
                 let left = start(x as usize + col);
                 canvas.grid = [side, res, left, res - top - side];
                 let pixels = scratch.pixels();
                 pixels.fill([0.; 4]);
                 canvas.composite(layers, &prepared, pixels)?;
                 for j in 0..n {
-                    let src = (side - 1 - (y as usize + row + j - top)) * side
-                        + (x as usize + col - left);
-                    let dst = (j * w + col) * bpp;
-                    for (i, output) in rows[dst..dst + bpp * tile.min(w - col)]
+                    let src = (side - 1 - (y as usize + first_y + j - top)) * side
+                        + (x as usize + first_x - left);
+                    let dst = (j * w + first_x - ox) * bpp;
+                    for (i, output) in rows[dst..dst + bpp * cols]
                         .chunks_exact_mut(bpp)
                         .enumerate()
                     {
@@ -215,7 +235,7 @@ pub(crate) fn write_png(
                     px,
                     side,
                     frame,
-                    [0, 0, w, h],
+                    [ox, oy, w, h],
                     &encoder,
                     bpp,
                     &mut write_rows,

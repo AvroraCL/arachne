@@ -14,17 +14,33 @@ use std::{
     path::Path,
 };
 
-fn render(input: &DocumentInput, path: &Path) -> Result<()> {
+fn render(input: &DocumentInput, path: &Path, region: Option<[usize; 4]>) -> Result<()> {
     let mut file = BufWriter::new(File::create_new(path)?);
-    if !precision::write_png(input, false, Some("srgb"), &mut file)? {
+    if !precision::write_png_region(input, false, Some("srgb"), region, &mut file)? {
         render_document(
             &input.image_document_id,
             &input.embedded_documents,
             &input.assets,
             OutputFrame::Canvas,
             |pixels, side, frame, working| {
-                write_frame_png(pixels, side, frame, working, "srgb", &mut file)
-                    .map_err(|_| "无法转换分层副本的颜色".into())
+                // Keep the original placement grid. DrawingScratch is sparse;
+                // only the occupied rows need to be visited by the PNG writer.
+                let cropped = region.map(|[x, y, w, h]| crate::bicubic_resize::PreviewFrame {
+                    origin: [frame.origin[0] + x, frame.origin[1] + y],
+                    shape: [w, h],
+                    target: [w, h],
+                    region: [0., 0., w as f32, h as f32],
+                    resize: false,
+                });
+                write_frame_png(
+                    pixels,
+                    side,
+                    cropped.as_ref().unwrap_or(frame),
+                    working,
+                    "srgb",
+                    &mut file,
+                )
+                .map_err(|_| "无法转换分层副本的颜色".into())
             },
         )?;
     }
@@ -57,7 +73,7 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str) -> Result<Sta
         .embedded_documents
         .get(&input.image_document_id)
         .ok_or("找不到画板")?;
-    let ([w, h], _) = drawing_canvas(image)?;
+    let ([w, h], bounds) = drawing_canvas(image)?;
     if image["colorSpace"] == "linear" {
         return Err("请将数据贴图导出为 PNG 或 OpenEXR".into());
     }
@@ -66,6 +82,7 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str) -> Result<Sta
         return Err("分层副本的图层数量无效".into());
     }
     let mut budget = MAX_PIXELS;
+    let mut regions = Vec::with_capacity(sources.len());
     for layer in sources {
         let group = layer["kind"] == "group";
         if layer["kind"] == "adjustment"
@@ -83,20 +100,30 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str) -> Result<Sta
         if format == "ora" && layer["clipped"] == true {
             return Err("OpenRaster 无法保留剪贴关系，请先合并相关图层或使用 PSD".into());
         }
-        if !group {
+        let region = precision::leaf::region([w, h], bounds, layer)?;
+        regions.push(region);
+        // PSD masks are independent of the color rectangle. They can still
+        // cover the entire canvas even on a tiny or empty layer.
+        let masked = format == "psd" && super::mask::has_mask(layer);
+        if !group || masked {
+            let area = if masked {
+                w * h
+            } else {
+                region.map_or(w * h, |[_, _, width, height]| width * height)
+            };
             budget = budget
-                .checked_sub((w * h) as u64)
+                .checked_sub(area as u64)
                 .ok_or("分层图像占用过大，请减少导出图层或缩小副本尺寸")?;
         }
     }
-    render(&input, &dir.join("merged.png"))?;
+    render(&input, &dir.join("merged.png"), None)?;
     let active = input.image_document_id.clone();
     let layers = input.embedded_documents.get_mut(&active).unwrap()["layers"].take();
     let Value::Array(layers) = layers else {
         unreachable!()
     };
     let mut tree = Tree::new();
-    for (i, mut raw) in layers.into_iter().enumerate() {
+    for (i, (mut raw, region)) in layers.into_iter().zip(regions).enumerate() {
         let id = raw["id"].as_str().ok_or("图层缺少标识")?.to_owned();
         let parent = raw["parentId"].as_str().unwrap_or_default().to_owned();
         let group = raw["kind"] == "group";
@@ -112,8 +139,8 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str) -> Result<Sta
             clipped: raw["clipped"] == true,
             opacity: raw["opacity"].as_f64().unwrap_or(1.0),
             blend: raw["blend"].as_str().unwrap_or("normal").to_owned(),
-            x: 0,
-            y: 0,
+            x: region.map_or(0, |r| r[0] as i32),
+            y: region.map_or(0, |r| r[1] as i32),
             children: None,
             file: (!group).then(|| format!("{i:04}.png")),
         };
@@ -125,7 +152,7 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str) -> Result<Sta
             raw["visible"] = Value::from(true);
             raw["blend"] = Value::from("normal");
             input.embedded_documents.get_mut(&active).unwrap()["layers"] = Value::Array(vec![raw]);
-            render(&input, &dir.join(file))?;
+            render(&input, &dir.join(file), region)?;
         }
         tree.entry(parent).or_default().push((id, layer));
     }
