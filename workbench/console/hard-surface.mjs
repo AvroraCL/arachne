@@ -1080,9 +1080,18 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
         const input=part(op.node,i);
         const cloneSlot=copy=>{
           const base=doc.materials?.[input.material]??{},materials=doc.materials??=[];
-          const name=(base.name||'材质')+' · '+(step+1)+'-'+copy;
-          let label=name,suffix=1;while(materials.some(m=>m.name===label))label=name+'.'+suffix++;
-          const material=materials.push({...structuredClone(base),name:label})-1;
+          // Registration normalizes labels to 220 code points and mirrors
+          // them into sourceMaterial. Match it before sealing the stack digest.
+          const stem=Array.from(base.name||'材质');
+          let label,suffix=0;
+          do{
+            const tail=' · '+(step+1)+'-'+copy+(suffix?'.'+suffix:'');
+            label=stem.slice(0,220-tail.length).join('')+tail;
+            suffix++;
+          }while(materials.some(m=>m.name===label));
+          const clone=structuredClone(base);
+          clone.name=label;clone.extras={...clone.extras,sourceMaterial:label};
+          const material=materials.push(clone)-1;
           const mesh={faces:new Map(),nextFace:0,nextVertex:0,material},j=primitiveCount(op.node);
           changed.set(op.node+':'+j,{node:op.node,i:j,mesh});return mesh;
         };

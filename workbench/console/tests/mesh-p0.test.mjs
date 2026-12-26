@@ -266,3 +266,18 @@ test('shared geometry instances keep node morph weights on reload and after stac
     }
   }
 });
+
+test('independent copy labels survive material registration without invalidating the stack',async()=>{
+  const {doc,bin}=unpack(fixture([[0,0,0],[1,0,0],[0,1,0]],[[0,1,2]]));
+  const name='面板'.repeat(110);
+  doc.materials[0]={name,extras:{sourceMaterial:name,tag:'retain'}};
+  doc.materials.push({name:name.slice(0,214)+' · 1-1'});
+  for(const type of ['array','mirror']){
+    const op={type,axis:'X',count:2,mm:2000,uniqueMaterial:true};
+    const result=unpack((await edit(writer(doc,bin).finish(),op)).bytes);
+    const clone=result.doc.materials.at(-1);
+    assert.equal(Array.from(clone.name).length,220);
+    assert.ok(clone.name.endsWith(' · 1-1.1'));
+    assert.deepEqual(clone.extras,{sourceMaterial:clone.name,tag:'retain'});
+  }
+});
