@@ -31,7 +31,10 @@ const nextConsole=path.join(nextResources,'workspace/workbench/console');
 const sharedTarget=path.resolve(process.env.CARGO_TARGET_DIR||path.join(nativeSrc,'target'));
 
 console.log(`Preparing disposable ${baseInfo.version} -> ${nextVersion} candidate`);
-await fs.mkdir(path.join(nextSrc,'public'),{recursive:true});
+// Preserve the relative paths used by the Rust kernel and CLI at compile time.
+for(const rel of ['public','../../manual/src/teaching.rs','../../manual/en/teaching.md','../../manual/zh/teaching.md']){
+  await fs.cp(path.join(consoleRoot,rel),path.join(nextSrc,rel),{recursive:true});
+}
 await fs.cp(nativeSrc,path.join(nextSrc,'native-paint'),{
   recursive:true,
   filter:src=>{
