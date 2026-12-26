@@ -4,6 +4,7 @@ import * as T from 'three';
 import {readMotion,writeMotion} from '../public/animation-exchange.mjs';
 import {sampleAnimation,applyProjectRender,restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
 import {attachBindings,withSkin} from '../public/animation-skin.mjs';
+import {drawPose} from '../public/animation-view.mjs';
 import {waveform} from '../public/animation-audio.mjs';
 
 const track=(kind,target,...data)=>({kind,target,keys:data.map((values,i)=>({frame:1+i*3,values,interpolation:'linear'}))});
@@ -86,4 +87,24 @@ for(const type of ['fbx','gltf'])test(type+' motion returns to the local axes of
       matrix.flat().forEach((x,i)=>assert.ok(Math.abs(x-actual[i])<1e-5,frame+' '+target+' '+x+' != '+actual[i]));
     }
   }
+});
+
+for(const type of ['fbx','gltf'])test(type+' animation replacement preserves the destination object hierarchy',async t=>{
+  if(!globalThis.ProgressEvent){
+    globalThis.ProgressEvent=class extends Event {};
+    t.after(()=>delete globalThis.ProgressEvent);
+  }
+  const move=x=>[x,0,0,0,0,0,1,1,1];
+  const clip={start:1,end:4,fps:24,tracks:[track('object','Carrier',move(0),move(10)),
+    {...track('object','Arm',move(2),move(2)),parent:'Carrier'}]};
+  const file=new File([await writeMotion(clip,type)],'motion.'+type);
+  const state={clip,frame:1,entries:k=>k==='object'?[['Carrier','Carrier'],['Arm','Arm']]:[]};
+  const {patch}=await readMotion([file],state);
+  const root=new T.Group(),carrier=new T.Group(),arm=new T.Group();
+  for(const [node,label] of [[carrier,'Carrier'],[arm,'Arm']]){
+    node.userData.modelingObject=1;node.userData.modelingLabel=label;root.add(node);
+  }
+  const position=c=>drawPose(root,new Map(),new T.Box3(),sampleAnimation(c,4),()=>arm.getWorldPosition(new T.Vector3()).x);
+  assert.equal(position(clip),12);
+  assert.equal(position({...clip,...patch}),12);
 });

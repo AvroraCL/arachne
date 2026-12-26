@@ -353,11 +353,12 @@ export async function readMotion(files,s,retarget=false){
     }
   }
   const {clip,frame}=s;
+  const previous=new Map(clip.tracks.map(t=>[t.kind+'/'+t.target,t]));
   for(const t of anim.tracks){
     const m=/^(.*)\.(position|quaternion|scale)$/.exec(t.name);
     if(!m)continue;
     const dest=lookup.get(clean(m[1]));
-    if(!dest||clip.tracks.some(o=>o.locked&&o.kind===dest.kind&&o.target===dest.target)){
+    if(!dest||previous.get(dest.id)?.locked){
       missed.add(m[1]);continue;
     }
     if(dest.kind==='bone'&&m[2]==='scale')continue;
@@ -392,7 +393,10 @@ export async function readMotion(files,s,retarget=false){
       }
       keys.push({frame:frame+i,values,interpolation:'linear'});
     }
-    tracks.push({kind,target,keys});
+    // Motion channels are relative offsets. Replacing their keys should
+    // leave the destination's existing parent transform in place.
+    const parent=previous.get(kind+'/'+target)?.parent;
+    tracks.push({kind,target,keys,...parent&&{parent}});
   }
   return {summary:'从第 '+frame+' 帧导入 '+(frames+1)+' 帧，替换 '+groups.size+' 条同名变换轨道，跳过 '+missed.size+' 个目标。原有驱动和片段仍会生效。继续？',patch:{tracks,end}};
 }
