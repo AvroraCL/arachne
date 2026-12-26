@@ -3,6 +3,8 @@
 use std::cell::RefCell;
 #[path = "wt_clearance.rs"]
 mod clearance;
+#[path = "wt_hardware.rs"]
+mod hardware;
 #[path = "wt_panel.rs"]
 mod panel;
 #[path = "wt_quality.rs"]
@@ -26,10 +28,14 @@ struct Mesh {
     triangles: Vec<[u32; 3]>,
     index: usize,
     flags: u32, // 1 current material, 2 same source, 4 protected
+    components: Vec<u32>,
 }
 #[derive(Default)]
 struct Scene {
     meshes: Vec<Mesh>,
+    hardware: Vec<[u32; 6]>,
+    fitting_ids: Vec<u32>,
+    protected_pick: bool,
     scratch: Vec<u32>,
     size: [usize; 2],
     ids: Vec<u32>,
@@ -150,7 +156,8 @@ fn allowed(bits: u8, shared: bool, front: bool) -> bool {
 }
 impl Scene {
     fn add(&mut self, index: usize, flags: u32, vertices: usize) -> Option<()> {
-        if index >= 4096
+        if !self.hardware.is_empty()
+            || index >= 4096
             || vertices == 0
             || vertices > 2_000_000
             || self.meshes.len() >= 8192
@@ -191,6 +198,23 @@ impl Scene {
     fn draw(&mut self, view: usize, kind: u32, flags: u32, min_density: f32) -> Option<()> {
         let [w, h] = self.size;
         self.rejected = 0;
+        self.protected_pick = false;
+        let protection = (flags >> 7) & 3;
+        if protection != 0 && self.hardware.is_empty() {
+            return None;
+        }
+        let fitting = |m: &Mesh, face: usize| {
+            if protection == 0 || m.flags & 1 == 0 {
+                return 0;
+            }
+            let id = m.components[face];
+            if self.hardware[id as usize][5] & protection != 0 {
+                id + 1
+            } else {
+                0
+            }
+        };
+        let guarded = |id: u32| id != 0 && self.hardware[id as usize - 1][5] & 4 == 0;
         let guard = min_density > 0. && kind == 4;
         if w == 0 || h == 0 || view > 5 || kind > 4 {
             return None;
@@ -258,9 +282,14 @@ impl Scene {
             lo.fill(f32::INFINITY);
             hi.fill(f32::NEG_INFINITY);
             for (mesh, faces) in self.meshes.iter().zip(&chart.faces) {
-                for (t, face) in mesh.triangles.iter().zip(faces) {
+                for (ti, (t, face)) in mesh.triangles.iter().zip(faces).enumerate() {
                     if face.is_none() {
                         continue;
+                    }
+                    // Never redirect a selected fitting onto a plate behind it.
+                    if guarded(fitting(mesh, ti)) {
+                        self.protected_pick = true;
+                        return None;
                     }
                     for k in t {
                         let p = projection(mesh.vertices[*k as usize], view);
@@ -296,6 +325,11 @@ impl Scene {
         self.behind.fill(0);
         self.depth.fill(f32::NEG_INFINITY);
         self.ids.fill(0);
+        let picking = protection != 0 && chart.is_none();
+        if picking {
+            self.fitting_ids.resize(SIDE * HEIGHT, 0);
+            self.fitting_ids.fill(0);
+        }
         self.mask.fill(0);
         let mut budget = 420_000_000;
         for (mi, m) in self.meshes.iter().enumerate() {
@@ -307,11 +341,13 @@ impl Scene {
                     .and_then(|c| c.faces[mi].get(ti).copied().flatten());
                 let placed = flat.map(|f| chart.as_ref().unwrap().placed(f));
                 let p = tri.map(|i| m.vertices[i as usize]);
+                let hardware_id = fitting(m, ti);
                 let s = p.map(screen);
                 let interp = |t: &[V; 3], j: usize, f: f32, g: f32| {
                     t[0][j] + f * (t[1][j] - t[0][j]) + g * (t[2][j] - t[0][j])
                 };
                 if m.flags & 3 != 0 {
+                    let protected = m.flags & 4 != 0 || guarded(hardware_id);
                     let uv = p.map(|v| [v[3] * w as f32, v[4] * h as f32, 0., 0., 0.]);
                     raster(uv, [w, h], true, &mut budget, |i, f, g, neg| {
                         let b = &mut self.mask[i];
@@ -319,7 +355,7 @@ impl Scene {
                             *b |= SHARED
                         }
                         *b |= if neg { NEG } else { POS };
-                        if m.flags & 4 != 0 {
+                        if protected {
                             *b |= PROTECTED
                         }
                         let mut alpha = 0;
@@ -420,6 +456,13 @@ impl Scene {
                     self.surface[i] = d;
                     self.shade[i] = shade;
                     self.ids[i] = m.index as u32 + 1;
+                    if picking {
+                        self.fitting_ids[i] = if selected && m.flags & 4 == 0 {
+                            hardware_id
+                        } else {
+                            0
+                        };
+                    }
                     let texel = |j, n: usize| {
                         ((interp(&s, j, f, g).rem_euclid(1.) * n as f32) as usize).min(n - 1)
                     };
@@ -611,6 +654,8 @@ pub extern "C" fn assist_output(index: u32) -> *const u8 {
         11 => s.safe_rect.as_ptr().cast(),
         12 => s.depth.as_ptr().cast(),
         13 => s.density.as_ptr().cast(),
+        14 => s.hardware.as_ptr().cast(),
+        15 => s.fitting_ids.as_ptr().cast(),
         _ => s.shade.as_ptr(),
     })
 }

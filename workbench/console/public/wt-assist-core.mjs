@@ -15,10 +15,45 @@ export const patterns=['部件蒙版','轮圈','环形刻度','轴向色带','�
 export const views=['右侧','左侧','正面','背面','顶部','底部'];
 // wt-assets meshes use metres. A merged chassis often contains hundreds of
 // disconnected heads and catches. Names alone cannot identify those parts.
-export function hardwareCandidate({size:[length,width,depth],count}){
-  if(count<6||length<.006||depth<.001)return;
-  if(length<=.095&&width>=length*.68&&depth>=length*.09)return '紧固件候选';
-  if(length<=.24&&width>=.009&&width<=length*.58&&depth<=width*.95)return '铰链或卡扣候选';
+function hardwareClass(count,length,width,depth){
+  if(count<6||length<.006||depth<.001)return 0;
+  // Thin round caps and wider, low-profile catches need enough geometry
+  // to distinguish them from simple plate fragments and graphic cards.
+  if((length<=.095&&width>=length*.68&&depth>=length*.09)||
+     (count>=24&&length<=.105&&width>=length*.85&&depth>=length*.035))return 1;
+  if(width>=.009&&((length<=.24&&width<=length*.58&&depth<=width*.95)||
+     (count>=24&&length<=.20&&width<=length*.65&&width>=length*.45&&depth<=width*.45)))return 2;
+  return 0;
+}
+const hardwareLabels=[undefined,'紧固件候选','铰链或卡扣候选'];
+export function hardwareCandidate({size,count}){
+  return hardwareLabels[hardwareClass(count,...size)];
+}
+function identifyHardware(engine,parts){
+  check(engine.assist_hardware,'请刷新并更新战雷计算内核');
+  const n=engine.assist_hardware(),ptr=engine.assist_output(14);
+  check(n&&ptr,'当前纹理集没有可分析的网格');
+  const rows=new Uint32Array(engine.memory.buffer,ptr,6*n),sizes=new Float32Array(rows.buffer,ptr,rows.length);
+  const counts=parts.map(()=>[0,0]);
+  for(let i=0;i<rows.length;i+=6){
+    const type=hardwareClass(rows[i+1],sizes[i+2],sizes[i+3],sizes[i+4]);
+    rows[i+5]=type;
+    if(type)counts[rows[i]][type-1]++;
+  }
+  return {counts,n,ptr,allowed:[]};
+}
+function allowFittings(engine,table,ids,allowed){
+  // WASM may grow while baking. Never retain a typed view between draws.
+  const rows=new Uint32Array(engine.memory.buffer,table.ptr,6*table.n);
+  for(const id of table.allowed)rows[(id-1)*6+5]&=~4;
+  table.allowed=[];
+  for(const id of new Set(allowed)){
+    check(Number.isInteger(id)&&id>0&&id<=table.n,'小件选择已失效');
+    const at=(id-1)*6;
+    if(!ids.has(rows[at])||!rows[at+5])continue;
+    rows[at+5]|=4;
+    table.allowed.push(id);
+  }
 }
 const check=(ok,message)=>{if(!ok)throw Error(message);};
 function input(engine,length){
@@ -26,8 +61,11 @@ function input(engine,length){
   check(ptr,'模型数据过大');
   return new Uint32Array(engine.memory.buffer,ptr,length);
 }
+// Loading another slot invalidates component ids and all WASM buffer offsets.
+const currentScene=new WeakMap();
 export function inventory(engine,regions,slot,protectedNames=[]){
   const size=regions.targets(slot,false)[0],parts=[],keep=new Set(protectedNames);
+  currentScene.delete(engine);
   check(engine.assist_init(...size),'贴图尺寸无效');
   regions.geometry(slot,({id,name,positions,uv,indices,active,same})=>{
     const n=positions.length/3;
@@ -64,7 +102,9 @@ export function inventory(engine,regions,slot,protectedNames=[]){
     if(parts.some(q=>q?.active&&q!==p&&q.size.every((n,j)=>Math.abs(n-p.size[j])<.01)&&
       q.center.every((n,j)=>Math.abs((j===2?-n:n)-p.center[j])<.02)))p.label='对称小件';
   }
-  return {parts,size};
+  const scene={parts,size};
+  currentScene.set(engine,scene);
+  return scene;
 }
 export function similar(parts,seed){
   return parts.filter(p=>p.active&&p.label===seed.label&&p.size.every((n,i)=>
@@ -80,7 +120,10 @@ export function panelImage(engine,w,h,pixels){
   check(ptr,'无法分配贴图');
   new Uint8Array(engine.memory.buffer,ptr,pixels.length).set(pixels);
 }
-export function render(engine,{parts,size},{selected,kind,axis,center,band,count,view,shared,front,focus,color,point=null,angle=35,zoom=100,offsetX=0,offsetY=0,rotation=0,aa=true,overlay=0,photo=false,existing=null,probe=false,crop=null,guard=false,lineMm=5,dds=null,marked=true}){
+export function render(engine,scene,{selected,kind,axis,center,band,count,view,shared,front,focus,color,point=null,angle=35,zoom=100,offsetX=0,offsetY=0,rotation=0,aa=true,overlay=0,photo=false,existing=null,probe=false,crop=null,guard=false,lineMm=5,dds=null,marked=true,hardware=0,allow=[]}){
+  const {parts,size}=scene;
+  if(kind>=5||probe)hardware=0;
+  check([0,1,3].includes(hardware),'小件保护模式无效');
   if(kind===6){
     check(dds?.marks?.length===size[0]*size[1]&&dds?.rgba?.length===4*size[0]*size[1],'请选择成品颜色 DDS');
     // Reuse the projection buffers in place. No depth or UV arrays leave this worker.
@@ -91,6 +134,18 @@ export function render(engine,{parts,size},{selected,kind,axis,center,band,count
   check(Number.isFinite(lineMm)&&lineMm>=.1&&lineMm<=1000,'线宽应在 0.1 至 1000 mm 之间');
   const ids=new Set(selected);
   check(ids.size&&selected.every(i=>parts[i]?.active),'请选择当前纹理集中的部件');
+  let fittings=null;
+  if(hardware){
+    check(currentScene.get(engine)===scene,'纹理集已切换，请重新选择部件');
+    const table=scene.hardware??=identifyHardware(engine,parts);
+    allowFittings(engine,table,ids,allow);
+    const classes=table.counts;
+    fittings={fasteners:0,catches:0};
+    for(const id of ids){
+      fittings.fasteners+=classes[id][0];
+      if(hardware&2)fittings.catches+=classes[id][1];
+    }
+  }
   check(patterns[kind]&&views[view]&&[-1,0,1,2].includes(axis)&&Number.isInteger(count)&&count>0&&count<=128&&
     Number.isFinite(center)&&center>=0&&center<=100&&Number.isFinite(band)&&band>0&&band<=100&&/^#[0-9a-f]{6}$/i.test(color),'请检查装饰参数');
   const inspect=kind===4||kind===5,chart=inspect&&point!=null;
@@ -116,8 +171,11 @@ export function render(engine,{parts,size},{selected,kind,axis,center,band,count
   if(crop)floats.set(crop,parts.length*10);
   const limit=guard&&kind===4?2000/lineMm:0;
   check(engine.assist_draw_detail,'请刷新并更新战雷计算内核');
-  check(engine.assist_draw_detail(view,chart?4:inspect?0:kind,+shared+2*(front&&kind!==5)+4*focus+8*inspect+16*aa+32*probe+(crop?64:0),limit),
-    chart?'落点重复或没有可投射的连续面，请调整落点或最大折角':'投影面积过大或模型坐标异常');
+  const flags=+shared+2*(front&&kind!==5)+4*focus+8*inspect+16*aa+32*probe+(crop?64:0)+(hardware<<7);
+  if(!engine.assist_draw_detail(view,chart?4:inspect?0:kind,flags,limit)){
+    if(hardware&&engine.assist_protected_pick())throw Error('落点在受保护的小件上，请重选板面。要单独上色，可调整「小件保护」。');
+    throw Error(chart?'落点重复或没有可投射的连续面，请调整落点或最大折角':'投影面积过大或模型坐标异常');
+  }
   const mem=engine.memory.buffer,n=width*height,[w,h]=size;
   const mask=new Uint8Array(mem,engine.assist_output(0),w*h);
   const objects=new Uint32Array(mem,engine.assist_output(1),n);
@@ -189,5 +247,6 @@ export function render(engine,{parts,size},{selected,kind,axis,center,band,count
   }
   if(kind===5&&chart)audit.panel={covered,eligible:pixels};
   if(kind===5||inspect&&!chart||audit?.rejected)pixels=0;
-  return {mask,coverage,atlas,audit,drag,rgba,objects:objects.slice(),pixels,overlap,mirror,protectedPixels,blocked};
+  const fittingIds=hardware&&!chart?new Uint32Array(mem,engine.assist_output(15),n).slice():null;
+  return {mask,coverage,atlas,audit,drag,rgba,objects:objects.slice(),pixels,overlap,mirror,protectedPixels,blocked,fittings,fittingIds};
 }
