@@ -1,6 +1,6 @@
 import {exportFrames,download} from './animation-export.mjs';
 import {soundtrack} from './animation-audio.mjs';
-import {duration,layout,sampleKeys,sceneSample,sourceRange,validateComposition} from './composition-project.mjs';
+import {duration,layout,sampleKeys,sceneSource,validateComposition} from './composition-project.mjs';
 
 const fontStacks={
   sans:"'Sarasa UI SC','Source Han Sans SC',system-ui,sans-serif",
@@ -170,7 +170,7 @@ export async function createComposition(project,assets,documentState){
     const cutIndex=cuts.findIndex(c=>frame>=c.start&&frame<=c.end);
     const cut=cutIndex>=0&&cuts[cutIndex].shot.scene?{
       ...cuts[cutIndex],
-      source:Math.min(cuts[cutIndex].shot.end,sourceRange(cuts[cutIndex].shot)[0]+(frame-cuts[cutIndex].start)*cuts[cutIndex].rate)
+      source:sceneSource(cuts[cutIndex],frame)
     }:null;
     let image,prevImage,blendAlpha=1,fadeAlpha=1;
     if(cut&&!cut.shot.hidden){
@@ -181,7 +181,8 @@ export async function createComposition(project,assets,documentState){
         const prevCut=cuts[cutIndex-1];
         const span=Math.min(transFrames,Math.max(1,Math.floor(cut.shot.duration/2)),Math.max(1,Math.floor(prevCut.shot.duration/2)));
         if(local<span&&prevCut.shot.scene&&!prevCut.shot.hidden){
-          const prevSample={...prevCut,source:Math.min(prevCut.shot.end,sourceRange(prevCut.shot)[1])};
+          // Hold the last output sample. The source range ends at an exclusive boundary.
+          const prevSample={...prevCut,source:sceneSource(prevCut,prevCut.end)};
           const outImg=await sampleSceneImage(prevSample,w,h,quality);
           blendCanvas??=document.createElement('canvas');
           if(blendCanvas.width!==w||blendCanvas.height!==h){blendCanvas.width=w;blendCanvas.height=h;}
@@ -204,7 +205,7 @@ export async function createComposition(project,assets,documentState){
     else{ctx.fillStyle=project.background;ctx.fillRect(0,0,w,h);}
     if(prevImage){
       const prevCut=cuts[cutIndex-1];
-      drawLayer(ctx,{...prevCut.shot,start:prevCut.start,end:cut.end,blend:'normal',mask:'none'},frame,prevImage,1);
+      drawLayer(ctx,{...prevCut.shot,start:prevCut.start,end:prevCut.end,blend:'normal',mask:'none'},prevCut.end,prevImage,1);
     }
     if(image)drawLayer(ctx,{...cut.shot,start:cut.start,end:cut.end,blend:'normal',mask:'none'},frame,image,blendAlpha*fadeAlpha);
     for(const item of project.layers)drawLayer(ctx,item,frame,bitmaps.get(item.asset));

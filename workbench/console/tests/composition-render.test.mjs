@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
-import {sceneShot} from '../public/composition-project.mjs';
+import {blankComposition,sceneShot} from '../public/composition-project.mjs';
+import {createComposition} from '../public/composition-engine.mjs';
 import {simulationClip} from '../public/physics-lab.mjs';
 
 // Keep the real scene sampler, composition draw path and WASM motion evaluator.
@@ -14,7 +15,7 @@ const hook=registerHooks({resolve(id,context,next){
 const {compositionViewport}=await import('../public/composition-viewport.mjs');
 hook.deregister();
 
-function scene(t,clip){
+function sceneHost(t,clip){
   const frames=[];
   const view={
     loadProject(){},
@@ -29,10 +30,15 @@ function scene(t,clip){
   const original=globalThis.document;
   globalThis.document={
     body:{append(){}},
-    createElement:()=>({view,style:{},dataset:{state:'ready'},remove(){}})
+    createElement:()=>({view,style:{},dataset:{state:'ready'},remove(){},
+      getContext(){return {drawImage:img=>{this.source=img.source;}};}})
   };
   t.after(()=>{if(original===undefined)delete globalThis.document;else globalThis.document=original;});
-  const doc={paint:{animation:clip}};
+  return {doc:{paint:{animation:clip}},view,frames};
+}
+
+function scene(t,clip){
+  const {doc,view,frames}=sceneHost(t,clip);
   const viewport=compositionViewport(()=>doc);
   t.after(()=>viewport.dispose());
   const shot=sceneShot(clip,clip.fps);
@@ -66,3 +72,32 @@ test('static composition shots reuse a frame across source time',async t=>{
   await draw(2);
   assert.deepEqual(frames,[1]);
 });
+
+for(const [fps,length,lastSource] of [[24,50,50],[60,125,50.6]]){
+  test('dissolve holds the last visible source and transform after trimming at '+fps+' fps',async t=>{
+    const clip={start:1,end:120,fps:24,tracks:[]};
+    const {doc}=sceneHost(t,clip);
+    doc.paint.renderLighting={world:{ocean:true}};
+    const {project,assets}=blankComposition();
+    project.fps=fps;
+    project.shots=[
+      {...sceneShot(clip,fps),sourceRange:[1,51],duration:length,keys:[{frame:length-1,x:0},{frame:length,x:1}]},
+      {...sceneShot(clip,fps),sourceRange:[61,121],duration:60,transition:'dissolve',transitionFrames:6}
+    ];
+    const engine=await createComposition(project,assets,()=>doc);
+    t.after(()=>engine.dispose());
+    const draws=[];
+    const canvas={width:512,height:512,getContext:()=>({
+      canvas,fillRect(){},save(){},restore(){},rotate(){},scale(){},
+      translate(x){this.x=x;},
+      drawImage(img){draws.push([img.source,this.x,this.globalAlpha]);}
+    })};
+    for(const frame of [length,length+1]){
+      draws.length=0;
+      await engine.draw(frame,canvas,true);
+      assert.deepEqual(draws[0],[lastSource,256,1]);
+      assert.equal(draws[1][0],61+frame-length);
+      assert.ok(draws[1][2]>0&&draws[1][2]<1);
+    }
+  });
+}
