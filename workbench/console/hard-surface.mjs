@@ -202,6 +202,8 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     op.shift=operation.shift??0;
     if(index==null)op.fitGrid=true;
   }
+  // Older copy steps retriangulated polygons. Keep their triangle IDs on replay.
+  if(index==null&&(type==='array'||type==='mirror'))op.copyTriangles=true;
   if(index==null&&(type==='extrude'||type==='inset'))op.wallUV=true;
   if(type==='extrude'){
     op.method=operation.method??'region';

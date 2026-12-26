@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {writer,unpack,loadPart} from '../mesh-glb.mjs';
+import {writer,unpack,loadPart,triangles} from '../mesh-glb.mjs';
 import {inspectObject} from '../mesh-inspection.mjs';
 import {evaluateMesh} from '../hard-surface.mjs';
 
@@ -187,4 +187,39 @@ test('baking, realizing and mirroring keep tangent directions and handedness wit
   for(const c of await corners(w.finish(),apply))check(c,[0,0,-1,1]);
   doc.nodes[0].scale=[-2,1,3];
   for(const c of await corners(w.finish(),apply))check(c,[0,0,1,-1]);
+});
+
+test('array and mirror keep the source diagonal for UV and color interpolation after replay',async()=>{
+  // Opposite corners have the same color. Changing the diagonal changes the
+  // center from red to green, even though all four corner values survive.
+  const point=[[1,0,0],[2,0,0],[2,1,0],[1,1,0]];
+  const signature=face=>triangles(face).map(tri=>tri.map(i=>
+    [...face[i].uv.toArray(),...face[i].extra.COLOR_0].join(',')).sort());
+  for(const [type,indices] of [['array',[0,1,3,1,2,3]],['mirror',[0,1,2,0,2,3]]]){
+    const {doc,bin}=unpack(fixture(point,[indices])),w=writer(doc,bin);
+    const part=doc.meshes[0].primitives[0];
+    part.extras={arachneFaceGroups:[0,0]};
+    part.attributes.COLOR_0=w.attribute([1,0,0,0,1,0,1,0,0,0,1,0],'VEC3',5126);
+    part.attributes.TEXCOORD_0=w.attribute([0,0,1,0,1,1,.5,1],'VEC2',5126);
+    const source=w.finish(),original=signature(loadPart(unpack(source),0).faces.get(0));
+    const op={type,axis:'X',count:2,mm:3000};
+    const first=await edit(source,op);
+    const legacy=unpack(first.bytes);
+    delete legacy.doc.asset.extras.arachneHardSurface.steps[0].copyTriangles;
+    const old=await edit(writer(legacy.doc,legacy.bin).finish(),op,{index:0});
+    assert.notDeepEqual(signature([...loadPart(unpack(old.bytes),0).faces.values()][1]),original);
+    const replay=await edit(first.bytes,{...op,mm:4000},{index:0});
+    const applied=await evaluateMesh(replay.bytes,{stack:{node:0,index:0,action:'apply'}});
+    for(const {bytes} of [first,replay,applied]){
+      const faces=[...loadPart(unpack(bytes),0).faces.values()];
+      assert.equal(faces.length,2);
+      for(const face of faces){
+        assert.deepEqual(signature(face),original);
+        for(const tri of triangles(face)){
+          const [a,b,c]=tri.map(i=>face[i].p);
+          assert.ok(b.clone().sub(a).cross(c.clone().sub(a)).dot(face[tri[0]].n)>0);
+        }
+      }
+    }
+  }
 });
