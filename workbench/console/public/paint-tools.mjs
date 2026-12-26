@@ -15,9 +15,10 @@ await prepareMoveKernel();
 const $=id=>document.getElementById(id);
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
 const vec=v=>new Vector3(...v);
+const maxStrokeBreaks=64;
 
 export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,preview,commit,place,sample,isHandHeld,uvClip,swapInk,
-  onIdle=()=>{},elements=null,settingsKey:customKey=null,preserveUnavailableMode=false,stickySample=false,sampleAnyLayer=false,
+  onIdle=()=>{},onStrokeLimit=()=>{},elements=null,settingsKey:customKey=null,preserveUnavailableMode=false,stickySample=false,sampleAnyLayer=false,
   cloneTool=()=>null,uvBounds=null,uvPixelScale=()=>1}){
   const $=id=>elements?.[id]||document.getElementById(id);
   const gizmo=$('projector-gizmo');
@@ -315,6 +316,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     if(sample)stamps.push(sample);
   }
   function drawingSamples(g,events,x,y,pressure,finish=false){
+    if(g.breakLimit)return false;
     const coordinates=canvasCoordinates(uvCanvas);
     const bounds=uvBounds?.()??[0,0,1,1];
     function point(x,y,value){
@@ -329,17 +331,25 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     let breakpoint=0;
     for(const [index,sample] of result.stamps.entries()){
       const {stamps}=g.stroke;
+      const start=result.breaks[breakpoint]===index;
+      if(start&&g.stroke.breaks.length>=maxStrokeBreaks){
+        // Never bridge disconnected paths when the stored format is full.
+        g.breakLimit=true;
+        g.lifted=true;
+        onStrokeLimit();
+        return index>0;
+      }
       if(stamps.length>=2048)Object.assign(g.stroke,thinBrushHistory(stamps,g.stroke.breaks));
-      if(result.breaks[breakpoint]===index){
+      if(start){
         breakpoint++;
-        if(g.stroke.stamps.length&&g.stroke.breaks.length<64)g.stroke.breaks.push(g.stroke.stamps.length);
+        if(g.stroke.stamps.length)g.stroke.breaks.push(g.stroke.stamps.length);
       }
       g.stroke.stamps.push(sample);
     }
     return result.stamps.length>0;
   }
   function pauseDrawing(){
-    if(!gesture?.isDrawing||gesture.stroke.breaks.length>=64)return false;
+    if(!gesture?.isDrawing||gesture.stroke.breaks.length>=maxStrokeBreaks)return false;
     gesture.lifted=true;
     gesture.smoothPoint=null;
     gesture.anchor=null;

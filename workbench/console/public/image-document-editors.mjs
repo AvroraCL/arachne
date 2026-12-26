@@ -1030,6 +1030,7 @@ export function createDocumentEditor(ctx,bridge){
     else if(commit)void sample.done.then(apply);
   }
   painter=createSurfaceTools({viewport:{},host:controls.dummy,uvHost:stage,elements,settingsKey:'arachne-document-brush:'+ctx.areaId,preserveUnavailableMode:true,stickySample:true,sampleAnyLayer:true,isHandHeld:()=>space||!!nav,uvClip:()=>selection?.pendingSample()?null:selection?.clip(),onIdle:stroke=>{if(stroke)syncStrokeControls();else{sync();syncStrokeSave();}},
+    onStrokeLimit:()=>reportClipboard(imageSelectionOrigin(project),'单笔断点已达上限，请抬笔后继续绘制'),
     context:brushContext,uvPixelScale:()=>brushGridScale(currentDocument(project)),uvBounds:()=>documentClip(currentDocument(project)),cloneTool:()=>cloneTool,
     preview:(op,origin)=>imageStroke(op,origin,false),
     commit:(op,origin)=>imageStroke(op,origin,true),sample:sampleImage,place:()=>{}});

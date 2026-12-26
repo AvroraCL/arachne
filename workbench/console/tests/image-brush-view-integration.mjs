@@ -402,6 +402,22 @@ assert 10<patch.max()<200
   assert.ok(gray(-65,0)<32&&gray(65,0)<32);
   assert.deepEqual(layer().brushSources,[tipId,grainId,selectionTip.id]);
 
+  // Once the format's 64 breaks are occupied, a return to the canvas must
+  // never connect two disjoint marks and erase the mask between them.
+  const outside=await point(-.1,.5),arrival=await point(.65,.61);
+  await page.mouse.move(...shifted);await page.mouse.down();
+  await canvas.evaluate((el,[inside,outside,arrival])=>{
+    const move=([clientX,clientY])=>el.dispatchEvent(new PointerEvent('pointermove',{
+      bubbles:true,cancelable:true,clientX,clientY,buttons:1,pointerType:'mouse',pointerId:1}));
+    for(let i=0;i<65;i++){move(outside);move(i===64?arrival:inside);}
+  },[shifted,outside,arrival]);
+  await editor.getByText('单笔断点已达上限，请抬笔后继续绘制',{exact:true}).waitFor();
+  await page.mouse.move(...arrival);await page.mouse.up();await saved('保存分段蒙版笔触');
+  const segmented=layer().maskStrokes.at(-1);
+  assert.equal(segmented.breaks.length,64);
+  assert.equal(segmented.stamps.length,65);
+  assert.ok(segmented.stamps.every(([u,v])=>Math.hypot(u-.5,v-.5)<.002));
+
   const mod=process.platform==='darwin'?'Meta':'Control';
   await layerPanel.locator('[data-image-layer-id=ink] .document-layer-select').click();
   await view.click();
