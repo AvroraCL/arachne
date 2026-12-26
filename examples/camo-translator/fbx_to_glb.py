@@ -266,10 +266,17 @@ def primitives(geometry, materials, remaining):
         check(0 <= slot < len(materials), "材质索引越界")
         prim = result[materials[slot]]
         previous = len(prim.vertices) + len(prim.indices)
-        flat = None if normal else face_normal(*(p[1] for p in polygon[:3]))
+        flat = None
         indices = []
         for point, pos, at in polygon:
-            n = unit(normal(point, at, face)) if normal else flat
+            # Some meshes use zero placeholders among valid split normals.
+            authored = normal(point, at, face) if normal else None
+            if authored is not None and any(authored):
+                n = unit(authored)
+            else:
+                if flat is None:
+                    flat = face_normal(*(p[1] for p in polygon[:3]))
+                n = flat
             indices.append(prim.add(point, pos, n, uv(point, at, face)))
         # Use the same 0-2 diagonal as Camo's Cinema 4D snapshotter.
         prim.indices.extend(struct.pack("<III", *indices[:3]))

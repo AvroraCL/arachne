@@ -15,7 +15,7 @@ from bridge import Bridge
 from example import example
 
 
-def fixture(version=7700, *, uv=True, bad_index=False, normals=True, second="Second"):
+def fixture(version=7700, *, uv=True, bad_index=False, normals=True, second="Second", corner_normal=(0, 1, 0)):
     header = struct.Struct("<IIIB" if version < 7500 else "<QQQB")
     data = bytearray(b"Kaydara FBX Binary  \0\x1a\0" + struct.pack("<I", version))
 
@@ -52,7 +52,7 @@ def fixture(version=7700, *, uv=True, bad_index=False, normals=True, second="Sec
     if normals:
         geometry.append(("LayerElementNormal", [0], [
             ("MappingInformationType", ["ByPolygonVertex"]), ("ReferenceInformationType", ["Direct"]),
-            ("Normals", [array("d", [0, 0, 1] * 4 + [0, 1, 0] * 3)])]))
+            ("Normals", [array("d", [0, 0, 1] * 4 + list(corner_normal) + [0, 1, 0] * 2)])]))
     if uv:
         geometry.append(("LayerElementUV", [0], [
             ("MappingInformationType", ["ByPolygonVertex"]), ("ReferenceInformationType", ["IndexToDirect"]),
@@ -128,6 +128,13 @@ class PainterTests(unittest.TestCase):
         parts = doc["meshes"][0]["primitives"]
         self.assertEqual([p["material"] for p in parts], [0, 1])
         self.assertEqual([len(rows(p["indices"])) for p in parts], [6, 3])
+
+    def test_only_zero_corner_normals_use_the_geometric_normal(self):
+        doc, rows = self.convert(fixture(corner_normal=(0, 0, 0)))
+        triangle = doc["meshes"][0]["primitives"][1]
+        self.assertEqual(rows(triangle["attributes"]["NORMAL"]), [(0, 0, 1), (0, 1, 0), (0, 1, 0)])
+        with self.assertRaisesRegex(ValueError, "法线无效"):
+            self.convert(fixture(corner_normal=(float("nan"), 0, 0)))
 
     def test_no_normals_uses_geometric_normals(self):
         doc, rows = self.convert(fixture(normals=False))
