@@ -90,7 +90,7 @@ export function createMaterialProperties(ctx,stack,{
       propertyHeading(form,{name:'已选 '+session.selection.size+' 个图层',type:'多选'});
       const actions=element('div');actions.className='bar';
       for(const visible of [true,false]){
-        actions.append(button(visible?'显示所选':'隐藏所选',()=>command([...session.selection].map(id=>({op:'update',id,patch:{visible}})))));
+        actions.append(button(visible?'显示所选':'隐藏所选',()=>command([{op:'update',ids:[...session.selection],patch:{visible}}])));
       }
       const group=button('收进新文件夹',groupSelection),duplicate=button('复制所选',duplicateSelection);
       const items=session.doc.paint.layers.filter(item=>session.selection.has(item.id));

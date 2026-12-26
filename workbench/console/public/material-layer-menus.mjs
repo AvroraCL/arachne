@@ -187,7 +187,7 @@ export function setupMaterialLayerMenus(ctx,{
     if(!session.doc||!ids.length)return;
     const items=session.doc.paint.layers.filter(layer=>ids.includes(layer.id));
     if(!items.length||items.some(lockOwner))return;
-    return run(()=>command(items.map(item=>({op:'remove',id:item.id}))));
+    return run(()=>command([{op:'remove',ids}]));
   }
   function deleteCurrentMaterialTarget(){
     if(!session.doc||session.busy||!session.selection.size||maskEditor.isOpen()||surfaceTools.isEditing()||uvSelection.isTransforming())return;
@@ -387,8 +387,8 @@ export function setupMaterialLayerMenus(ctx,{
       ...(copy?[{...name('在绘制工作区编辑副本','image',copy.run,copy.enabled),
         title:copy.title,reason:copy.enabled?undefined:copy.title}]:[]),
       edit('收进新文件夹','collection',()=>addAndSelect({op:'group',ids}),canGroup,menuShortcut('Mod+G')),null,
-      edit('隐藏所选图层','hidden',()=>command(ids.map(id=>({op:'update',id,patch:{visible:false}}))),items.some(layer=>layer.visible)),
-      edit('显示所选图层','eye',()=>command(ids.map(id=>({op:'update',id,patch:{visible:true}}))),items.some(layer=>!layer.visible))];
+      edit('隐藏所选图层','hidden',()=>command([{op:'update',ids,patch:{visible:false}}]),items.some(layer=>layer.visible)),
+      edit('显示所选图层','eye',()=>command([{op:'update',ids,patch:{visible:true}}]),items.some(layer=>!layer.visible))];
     if(single){
       const target=markingLayer(single,session.doc.paint,session.doc.source.material);
       if(target)actions.unshift(name(target.convert?'转换为参数化图形…':'编辑参数化图形…','marking',
@@ -446,7 +446,7 @@ export function setupMaterialLayerMenus(ctx,{
       }
     }
     actions.push(null,edit(single?.kind==='group'?'解散文件夹':(items.length>1?'删除所选图层':'删除图层'),'trash',
-      ()=>command(ids.map(layerId=>({op:'remove',id:layerId}))),canDelete,'Delete'));
+      ()=>command([{op:'remove',ids}]),canDelete,'Delete'));
     return actions;
   }
   $('layers').addEventListener('contextmenu',event=>{
