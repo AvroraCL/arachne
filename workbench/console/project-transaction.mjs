@@ -3,7 +3,7 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {constants as buffers} from 'node:buffer';
 import {paintToolsExecutable} from './paint-tools.mjs';
-import {runStorageViaWorker, stopProjectStorageWorker} from './project-storage-worker.mjs';
+import {runStorageViaWorker, stopProjectStorageWorker, startDraftWrite} from './project-storage-worker.mjs';
 
 export {stopProjectStorageWorker as stopProjectStorage};
 
@@ -288,6 +288,10 @@ function runStorage(args,input,decode){
   // that JSON as bytes when it is only being sent to the browser.
   const raw=decode?.(output);
   if(raw!==undefined)return raw;
+  return decodeStorageReply(output);
+}
+
+function decodeStorageReply(output){
   const reply=JSON.parse(output);
   if(Array.isArray(reply))return reply[0];
   if(reply.code==='EINVALIDPROJECTTRANSACTION')throw invalidProjectTransaction();
@@ -296,6 +300,11 @@ function runStorage(args,input,decode){
 
 export const callProjectStorage=(folder,action,args)=>
   runStorage(['project-storage',folder],JSON.stringify([action,args]));
+
+export function startDraftStorage(folder,args){
+  const job=startDraftWrite(folder,['history',args]);
+  return job&&{ready:job.ready,finish:timeout=>decodeStorageReply(job.finish(timeout))};
+}
 
 export const readFrozenJob=(folder,project,revision)=>
   callProjectFileKernel(folder,'jobs_call',17,Buffer.from(JSON.stringify([project,revision,buffers.MAX_STRING_LENGTH])),

@@ -23,7 +23,7 @@ function failPending(message) {
   pending = null;
   replyPort.postMessage({id: current.id, ok: false, error: message});
   Atomics.store(signal, 0, 2);
-  Atomics.notify(signal, 0, 1);
+  Atomics.notify(signal, 0);
 }
 
 function ensureChild() {
@@ -42,7 +42,7 @@ function ensureChild() {
       replyPort.postMessage({id: pending.id, ok: true, output}, [output]);
       pending = null;
       Atomics.store(signal, 0, 1);
-      Atomics.notify(signal, 0, 1);
+      Atomics.notify(signal, 0);
     } catch (err) {
       stopChild();
       failPending(err.message);
@@ -70,7 +70,7 @@ parentPort.on('message', msg => {
   try {
     const proc = ensureChild();
     const folderBuf = Buffer.from(msg.folder, 'utf8');
-    const payloadBuf = Buffer.from(msg.payload);
+    const payloadBuf = Buffer.from(msg.request ? JSON.stringify(msg.request) : msg.payload);
     const header1 = Buffer.allocUnsafe(4);
     header1.writeUInt32BE(folderBuf.length, 0);
     const header2 = Buffer.allocUnsafe(4);

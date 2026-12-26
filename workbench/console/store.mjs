@@ -12,7 +12,7 @@ import {callProjectStorage,replaceJsonFile} from './project-transaction.mjs';
 import {resolveSource,portableSource,workspacePathLayout} from './workspace-paths.mjs';
 import {listProjectRecords,readProjectRecord,readProjectRecordBytes,readProjectSnapshotRecord,readProjectHead,publishNewProject,recoverProjectTransaction} from './project-transaction.mjs';
 import {prepareProjectFork} from './file-fingerprint.mjs';
-import {changedProjectFile,commitDraftBatch,commitProjectRevision,draftDelta,listProjectHistory,moveProjectHistory} from './project-history-store.mjs';
+import {changedProjectFile,commitDraftBatch,commitProjectRevision,draftDelta,listProjectHistory,moveProjectHistory,startDraftCommit} from './project-history-store.mjs';
 
 export const ROOT=path.dirname(fileURLToPath(import.meta.url));
 export const DATA=dataDirectory(ROOT);
@@ -148,13 +148,66 @@ function scheduleDeferredFlush(id,entry,retry=false){
   const delay=Math.min(DEFERRED_FLUSH_DEBOUNCE_MS,remaining);
   entry.timer=setTimeout(()=>{
     entry.timer=null;
-    try{flushProject(id);}
-    catch(error){
-      console.warn('延迟写入工程恢复草稿失败',id,error?.message||error);
-      if(!retry&&entry.pending.length&&error.status!==409)scheduleDeferredFlush(id,entry,true);
-    }
+    startDeferredFlush(id,entry,retry);
   },retry?2000:delay);
   entry.timer.unref?.();
+}
+
+function batchCount(pending){
+  const first=pending[0];
+  let count=1;
+  if(first.delta)while(count<16&&pending[count]?.delta&&pending[count].limit===first.limit)count++;
+  return count;
+}
+
+function markCommitted(id,entry,count){
+  entry.pending.splice(0,count);
+  const state=projectFileState(id);
+  entry.diskStamp=state?.version??null;
+  entry.bytes=Number(state?.size??0);
+  entry.flushError=null;
+  if(entry.pending.length)return;
+  if(entry.bytes>Number(previewDocumentLimit))hotProjects.delete(id);
+  trimProjects();
+}
+
+function finishBackground(id,entry,timedOut=false){
+  const {job,count}=entry.inFlight;
+  entry.inFlight=null;
+  const result=job.finish(timedOut);
+  if(!result)return false; // A legacy helper requires the single-edit path.
+  finishRevision(result);
+  markCommitted(id,entry,count);
+  return true;
+}
+
+function startDeferredFlush(id,entry,retry=false){
+  if(entry.inFlight||!entry.pending.length)return;
+  entry.firstQueuedAt=0;
+  const failed=error=>{
+    if(!entry.pending.length)return;
+    entry.flushError=error;
+    console.warn('延迟写入工程恢复草稿失败',id,error?.message||error);
+    if(!retry&&error.status!==409)scheduleDeferredFlush(id,entry,true);
+  };
+  try{
+    if(entry.flushError||process.env.ARACHNE_DISABLE_STORAGE_WORKER==='1'||!Atomics.waitAsync)
+      return flushProject(id);
+    if(entry.diskStamp&&entry.diskStamp!==projectFileState(id)?.version)throw changedProjectFile();
+    const count=batchCount(entry.pending);
+    const job=startDraftCommit(projectDir(id),entry.pending.slice(0,count),entry.diskStamp);
+    if(!job){
+      // Another project owns the single background channel.
+      entry.timer=setTimeout(()=>{entry.timer=null;startDeferredFlush(id,entry,retry);},30).unref();
+      return;
+    }
+    entry.inFlight={job,count};
+    job.ready.then(status=>{
+      if(entry.inFlight?.job!==job)return; // A synchronous save already drained it.
+      if(!finishBackground(id,entry,status==='timed-out'))return flushProject(id);
+      if(entry.pending.length&&!entry.timer)startDeferredFlush(id,entry);
+    }).catch(failed);
+  }catch(error){failed(error);}
 }
 
 export function hasPendingProjectFlush(id){
@@ -176,12 +229,12 @@ export function flushProject(id){
   const folder=projectDir(id);
   entry.firstQueuedAt=0;
   try{
+    if(entry.inFlight)finishBackground(id,entry);
     // A failed rename can leave a recoverable native journal. On retry the
     // transaction may already be installed. Never infer identity from rev alone.
     while(entry.pending.length){
       const item=entry.pending[0];
-      let count=1;
-      if(item.delta)while(entry.pending[count]?.delta&&entry.pending[count].limit===item.limit)count++;
+      let count=batchCount(entry.pending);
       try{
         if(entry.diskStamp&&entry.diskStamp!==projectFileState(id)?.version)throw changedProjectFile();
         let saved=item.delta&&commitDraftBatch(folder,entry.pending.slice(0,count),entry.diskStamp);
@@ -195,16 +248,8 @@ export function flushProject(id){
         if(!entry.flushError||error.status!==409||(error.code!=='EBASECHANGED'&&error.currentRevision!==last.revision)||
            !isDeepStrictEqual(readProjectRecord(projects,id,workspacePathLayout()),last))throw error;
       }
-      entry.pending.splice(0,count);
-      entry.diskStamp=projectFileState(id)?.version??null;
-      entry.flushError=null;
+      markCommitted(id,entry,count);
     }
-    const state=projectFileState(id);
-    entry.diskStamp=state?.version??null;
-    entry.bytes=Number(state?.size??0);
-    entry.flushError=null;
-    if(entry.bytes>Number(previewDocumentLimit))hotProjects.delete(id);
-    trimProjects();
     return true;
   }catch(error){
     if(entry.pending.length)entry.flushError=error;
@@ -394,10 +439,16 @@ export function commitCurrent(before,expected,mutator,summary,weldStart,{deferre
     // A shared panorama is one immutable string across all queued revisions.
     const shared=delta?.hdr?entry.doc.paint.renderLighting.world.hdr.length:0;
     const bytes=Math.max(0,entry.bytes-shared);
-    const flushNow=entry.bytes+bytes+entry.pending.reduce((n,item)=>n+item.bytes,0)>=DEFERRED_BYTES||entry.pending.length>=15;
+    const waiting=entry.pending.slice(entry.inFlight?.count??0);
+    const flushNow=entry.bytes+bytes+waiting.reduce((n,item)=>n+item.bytes,0)>=DEFERRED_BYTES||waiting.length>=15;
     entry.pending.push({expected,next:entry.doc,updated,summary,weldStart,draft,limit:historyLimit(before.id),delta,bytes});
-    if(flushNow)flushProject(before.id);
-    else scheduleDeferredFlush(before.id,entry);
+    // At most one batch in flight and one waiting. Explicit saves and
+    // sustained pressure apply backpressure instead of growing indefinitely.
+    if(waiting.length>=16||flushNow&&entry.inFlight&&waiting.length)flushProject(before.id);
+    else if(flushNow&&!entry.inFlight){
+      clearTimeout(entry.timer);entry.timer=null;
+      startDeferredFlush(before.id,entry);
+    }else scheduleDeferredFlush(before.id,entry);
     return next;
   }
   flushProject(before.id);

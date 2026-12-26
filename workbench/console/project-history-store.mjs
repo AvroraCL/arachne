@@ -1,11 +1,14 @@
 import {workspacePathLayout} from './workspace-paths.mjs';
-import {callProjectStorage,invalidProjectTransaction} from './project-transaction.mjs';
+import {callProjectStorage,invalidProjectTransaction,startDraftStorage} from './project-transaction.mjs';
 
 const options=()=>({layout:workspacePathLayout()});
 const invalid=()=>Object.assign(Error('工程历史记录无法读取，已保存的工程内容仍可打开'),{status:422,code:'EINVALIDHISTORY'});
 function history(folder,operation,request,receipt=false){
   const result=receipt?callProjectStorage(folder,'travel-receipt',request)
     :callProjectStorage(folder,'history',[operation,request]);
+  return historyResult(operation,result);
+}
+function historyResult(operation,result){
   // Older storage helpers return an empty envelope for unknown operations.
   if(result===undefined&&operation===6)return null;
   if(result===undefined)throw invalid();
@@ -56,9 +59,22 @@ export function draftDelta(before,after){
   return {retained,hdr,document:{...after,paint}};
 }
 
-export function commitDraftBatch(folder,items,expectedFile){
+function draftRequest(items,expectedFile){
   const edits=items.map(({expected,summary,delta})=>({expected,operation:{summary},...delta}));
-  return history(folder,6,[{...options(),draft:true,limit:items[0].limit,expectedFile},edits]);
+  return [{...options(),draft:true,limit:items[0].limit,expectedFile},edits];
+}
+
+export function commitDraftBatch(folder,items,expectedFile){
+  return history(folder,6,draftRequest(items,expectedFile));
+}
+
+export function startDraftCommit(folder,items,expectedFile){
+  const first=items[0];
+  const [operation,request]=first.delta?[6,draftRequest(items,expectedFile)]:
+    [4,[{...options(),draft:true,limit:first.limit,weldStart:first.weldStart,expectedFile},
+      first.expected,first.next,first.updated,{summary:first.summary}]];
+  const job=startDraftStorage(folder,[operation,request]);
+  return job&&{ready:job.ready,finish:timeout=>historyResult(operation,job.finish(timeout))};
 }
 
 export const moveProjectHistory=(folder,id,expected,direction,steps,updated,limit=50,receipt=false)=>

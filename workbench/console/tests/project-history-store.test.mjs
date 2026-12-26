@@ -276,6 +276,47 @@ test('failed deferred drafts survive a blocked snapshot directory and retry once
   assert.equal(run.status,0,run.stderr);
 });
 
+test('background drafts drain once on immediate save or undo and preserve newer edits',t=>{
+  const data=testFolder(t),entry=new URL('../store.mjs',import.meta.url).href;
+  const run=spawnSync(process.execPath,['--input-type=module','-e',`
+    import assert from 'node:assert/strict';
+    import fs from 'node:fs';
+    import path from 'node:path';
+    import {setTimeout as delay} from 'node:timers/promises';
+    const {atomic,projectDir,readPreviewProject,commitCurrent,draftStatus,saveProjectCheckpoint,travel,read,flushAllProjects}=
+      await import(${JSON.stringify(entry)});
+    const init=id=>{
+      atomic(path.join(projectDir(id),'project.json'),{id,name:id,revision:0,schemaVersion:1,workflowType:'pbr_paint',
+        canvas:{width:256,height:256},layers:[],assets:{},fonts:{},source:{},paint:{layers:[]}});
+    };
+    function edit(id){
+      const doc=readPreviewProject(id).document;
+      commitCurrent(doc,doc.revision,d=>({...d,name:id+(doc.revision+1)}),'edit',undefined,
+        {deferred:true,scenePatch:true,readOnlyScene:true});
+    }
+    const burst=id=>{init(id);for(let n=0;n<16;n++)edit(id);};
+    const log=id=>fs.readFileSync(path.join(projectDir(id),'operations.jsonl'),'utf8').trim().split('\\n').map(line=>JSON.parse(line).revision);
+    burst('manual');
+    assert.equal(draftStatus('manual'),'pending');
+    edit('manual');
+    assert.equal(saveProjectCheckpoint('manual',17).revision,17);
+    assert.equal(read('manual').name,'manual17');
+    assert.deepEqual(log('manual'),Array.from({length:17},(_,i)=>i+1));
+    burst('undo');
+    assert.equal(travel('undo',16,'undo').name,'undo15');
+    burst('first');edit('first');burst('second');
+    const end=Date.now()+12000;
+    while(['first','second'].some(id=>draftStatus(id)==='pending')&&Date.now()<end)await delay(10);
+    for(const [id,n] of [['first',17],['second',16]]){
+      assert.equal(draftStatus(id),'ready');
+      assert.deepEqual(log(id),Array.from({length:n},(_,i)=>i+1));
+      assert.equal(JSON.parse(fs.readFileSync(path.join(projectDir(id),'project-draft.json'))).name,id+n);
+    }
+    assert.equal(flushAllProjects(),false);
+  `],{encoding:'utf8',timeout:30000,env:{...process.env,ARACHNE_DISABLE_STORAGE_WORKER:'0',ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}});
+  assert.equal(run.status,0,run.stderr);
+});
+
 test('incremental scene drafts publish together and retain every operation, sky and undo state',t=>{
   const folder=testFolder(t),file=path.join(folder,'project.json'),draft=path.join(folder,'project-draft.json');
   const hdr='x'.repeat(128*1024);
