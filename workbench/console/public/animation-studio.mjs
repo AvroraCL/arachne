@@ -171,7 +171,7 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
         field(panel,label+' XYZ',line);
       }
       const ids=new Set(s.joints.has(active.id)?s.joints:[active.id]);
-      const pose=(op,all=false)=>s.write(poseKeys(s.clip,s.frame,s.pose,all?new Set(members.map(b=>b.id)):ids,op,settings.axis));
+      const pose=(op,all=false)=>s.write(poseKeys(s.clip,s.frame,op==='key'?s.keyPose():s.pose,all?new Set(members.map(b=>b.id)):ids,op,settings.axis));
       heading('蒙皮与权重');
       pick('权重网格',skins,source,id=>{settings.mesh=id;show();});
       scalar('过渡范围 %',settings.blend*100,1,100,1,x=>settings.blend=x/100);

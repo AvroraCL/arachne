@@ -150,6 +150,30 @@ test('an interrupted viewport drag cannot auto-key the newly selected frame or o
   assert.equal(writes[0].patch[0].keys[0].frame,1);
 });
 
+test('inserting keys on muted and non-solo bones preserves their own values without unmuting the viewport',async t=>{
+  sceneControls(t);
+  for(const muted of [true,false]){
+    const bones=['a','b'].map(id=>({id,name:id,object:'arm',head:[0,0,0],tail:[0,0,1],weight:0}));
+    const tracks=bones.map(({id},i)=>({kind:'bone',target:id,muted,keys:[{frame:1,interpolation:'linear',values:[.2,.3,i,45,15,6]}]}));
+    const animation={start:1,end:8,fps:24,bones,tracks:[...tracks,{kind:'object',target:'*',solo:!muted,
+      keys:[{frame:1,interpolation:'linear',values:[0,0,0,0,0,0,1,1,1]}]}]};
+    const writes=[],project={document:{id:'test',revision:1,paint:{animation}},scene:{sceneItems:[{label:'arm'}]},
+      subscribe:()=>()=>{},origin:()=>({}),commands:async items=>{writes.push(...items);}};
+    const view={animationFrame(pose){this.pose=pose;},setAnimationPaint(){}};
+    const s=createSession(project,()=>view,assert.fail),detach=s.attach(()=>{});
+    try{
+      await Promise.resolve();
+      s.seek(3);
+      assert.deepEqual(s.values(),tracks[0].keys[0].values);
+      assert.deepEqual(view.pose.find(t=>t.target==='a').values,[0,0,0,0,0,0]);
+      s.save();await Promise.resolve();
+      assert.deepEqual(writes[0].patch[0].keys[0].values,tracks[0].keys[0].values);
+      s.select('bone','b',true);await s.save();
+      assert.deepEqual(writes[1].patch.map(t=>t.keys[0].values),tracks.map(t=>t.keys[0].values));
+    }finally{detach();}
+  }
+});
+
 test('small object rotations keep continuous angles without keying unrelated axes',t=>{
   const {scene,root,bounds,tools,controls}=sceneControls(t);
   const current={kind:'object',target:'*'},clip={start:1,end:11,fps:24,tracks:[]};

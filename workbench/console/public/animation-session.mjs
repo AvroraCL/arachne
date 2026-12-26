@@ -73,16 +73,30 @@ export function createSession(project,getView,error,previewPending){
   }
   function title(t){return entries(t.kind).find(([v])=>v===t.target)?.[1]||'未找到 · '+t.target;}
   const camera=()=>getView()?.readCamera()||doc()?.paint.renderCamera||fallback;
+  const enabledTrack=t=>!t?.muted&&(t?.solo||!clip.tracks.some(o=>o.solo));
+  const isolated=tracks=>sampleAnimation({...clip,markers:[],strips:[],drivers:[],tracks},frame);
   function values(){
     if(draft)return draft;
     const found=pose.find(p=>same(p,current));
-    if(found)return found.values;
-    if(track()){
-      if(inactiveCache?.t!==track()||inactiveCache.frame!==frame)
-        inactiveCache={t:track(),frame,values:sampleAnimation({...clip,markers:[],strips:[],drivers:[],tracks:[{...track(),muted:false}]},frame).find(p=>same(p,current))?.values??initial()};
+    if(found&&current.kind!=='bone')return found.values;
+    // The solver emits a neutral FK row even when this track is muted.
+    const t=track();
+    if(found&&(!t||enabledTrack(t)))return found.values;
+    if(t){
+      if(inactiveCache?.t!==t||inactiveCache.frame!==frame)
+        inactiveCache={t,frame,values:isolated([{...t,muted:false}]).find(p=>same(p,current))?.values??initial()};
       return inactiveCache.values;
     }
     return initial();
+  }
+  function keyPose(){
+    const solo=clip.tracks.some(o=>o.solo);
+    const inactive=clip.tracks.filter(t=>(t.kind==='bone'||t.kind==='ik')&&(t.muted||solo&&!t.solo)&&!(draft&&same(t,current)));
+    if(!inactive.length)return api.pose;
+    // Sample all inactive joints together for multi-selection and Insert All.
+    const ids=new Set(inactive.map(t=>t.kind+'/'+t.target));
+    const rows=isolated(inactive.map(t=>({...t,muted:false,solo:false})));
+    return [...rows.filter(t=>ids.has(t.kind+'/'+t.target)),...api.pose.filter(t=>!ids.has(t.kind+'/'+t.target))];
   }
   function initial({kind,target}=current){
     if(kind==='bone')return [0,0,0,0,0,0];
@@ -125,7 +139,7 @@ export function createSession(project,getView,error,previewPending){
     if(!view||disposed||!d)return;
     if(view!==previousView){paintKey='';previousView?.animationTools?.(null);}
     previousView=view;
-    const active=track(),enabled=!active?.muted&&(active?.solo||!clip.tracks.some(t=>t.solo));
+    const active=track(),enabled=enabledTrack(active);
     let next=draft&&enabled?[...pose.filter(p=>!same(p,current)),{...current,values:draft,parent:parent||null,aim:active?.aim}]:pose;
     if(draft&&enabled&&['bone','ik'].includes(current.kind)){
       const keys=[{frame,values:draft,interpolation:'linear'}];
@@ -228,7 +242,7 @@ export function createSession(project,getView,error,previewPending){
   }
   function save(channels){
     if(current.kind==='bone'&&joints.size>1&&!Array.isArray(channels)){
-      try{return write(poseKeys(clip,frame,api.pose,joints,'key'));}catch(e){return error(e);}
+      try{return write(poseKeys(clip,frame,keyPose(),joints,'key'));}catch(e){return error(e);}
     }
     if(protect())return;
     if(!current.target)return error(Error('请先选择动画目标'));
@@ -454,7 +468,7 @@ export function createSession(project,getView,error,previewPending){
     get bindingEdit(){return bindingEdit;},
     setBindingEdit(on){if(bindingEdit!==on){bindingEdit=on;preview();}},
     get pose(){return draft?[...pose.filter(p=>!same(p,current)),{...current,values:draft}]:pose;},
-    title,entries,values,initial,track,key,select,write,save,changeKey,play,stop,output,sync,
+    title,entries,values,initial,track,key,keyPose,select,write,save,changeKey,play,stop,output,sync,
     playClip({start,end}){
       stop();seek(start);playRange([start,end]);
     },
