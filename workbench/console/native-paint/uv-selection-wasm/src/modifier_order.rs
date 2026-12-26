@@ -17,6 +17,8 @@ struct Row {
 struct Request {
     #[serde(default)]
     uv: Vec<usize>,
+    #[serde(default)]
+    vertices: Vec<usize>,
     action: String,
     node: u32,
     index: usize,
@@ -27,7 +29,8 @@ struct Request {
 
 fn plan(input: Request) -> Result<Value, &'static str> {
     let Request {
-        uv,
+        mut uv,
+        vertices,
         action,
         node,
         index,
@@ -107,12 +110,21 @@ fn plan(input: Request) -> Result<Value, &'static str> {
         }
         _ => return Err("不支持的修改器操作"),
     }
+    // Vertex deltas and UV corners must travel together. A weighting
+    // operation preserves both row identities. A curve preserves UVs but
+    // cannot move past position edits without changing the delta basis.
+    let has_points = !vertices.is_empty();
+    uv.extend(vertices);
     // UV frames address triangulated corners. Normal weighting does not
     // change them. Array duplication only appends if it is the final
     // topology operation before the edit. Baking preserves the prefix.
     let mut uv_at = at.clone();
     if action != "apply" && !uv.is_empty() {
-        let topology = |i: usize| local(i) && rows[i].kind != "weightedNormals";
+        let topology = |i: usize| {
+            local(i)
+                && rows[i].kind != "weightedNormals"
+                && (has_points || rows[i].kind != "curveDeform")
+        };
         let old: Vec<_> = (0..rows.len()).filter(|&i| topology(i)).collect();
         let new: Vec<_> = order
             .iter()
@@ -129,11 +141,19 @@ fn plan(input: Request) -> Result<Value, &'static str> {
             let n = old.partition_point(|&i| i < boundaries[frame]);
             let m = new.partition_point(|(i, _)| *i < end);
             if n > common {
-                return Err("排序会改变已编辑 UV 对应的面，请先调整 UV");
+                return Err(if has_points {
+                    "排序会改变已编辑顶点的对应关系"
+                } else {
+                    "排序会改变已编辑 UV 对应的面，请先调整 UV"
+                });
             }
             if action == "duplicate" && n != m {
                 if rows[index].kind != "array" || n == 0 || old[n - 1] != index {
-                    return Err("复制会改变已编辑 UV 对应的面");
+                    return Err(if has_points {
+                        "复制会改变已编辑顶点的对应关系"
+                    } else {
+                        "复制会改变已编辑 UV 对应的面"
+                    });
                 }
             } else if n != m {
                 // Keep the same topology prefix when a normal operation

@@ -281,7 +281,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
       const move=request.move??0;
       if(move!==0){
         const other=steps[index+move];
-        if([-1,1].includes(move)&&other&&(other.node!==node||frames.some(f=>f.changes.some(c=>c.node===node&&c.uv))))
+        if([-1,1].includes(move)&&other&&(other.node!==node||frames.some(f=>f.changes.some(c=>c.node===node&&(c.uv||c.offsets)))))
           return moveLocal(steps,index,move,frames);
         if(old.cageMoves||other?.cageMoves||![-1,1].includes(move)||!modifiers.includes(other?.type)||other.node!==node)
           throw Error('只能与相邻的同物体修改器交换顺序');
@@ -539,18 +539,20 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   const baseBinLength=file.bin.length,templates=await prepareScenePrimitives(file,steps.filter(op=>op.editObject==null));
   const frames=previous?.frames??[],changed=new Map(),hidden=new Set();
   const updating=request.index!=null&&preservesRows(previous?.steps[request.index],steps[request.index],request.move)&&stableTail(steps,request.index);
+  let rebaseRows=updating;
   if(request.index!=null&&!updating){
     const old=previous?.steps[request.index];
     // Array copies are appended in source face order. A shorter array is
     // accepted only when applyUVFrame can still verify every edited corner.
     const next=steps[request.index];
-    const retainUV=(!!request.move&&modifiers.includes(old?.type))||(!request.move&&old?.type==='array'&&next?.type==='array'&&
+    const retainRows=(!!request.move&&modifiers.includes(old?.type))||(!request.move&&old?.type==='array'&&next?.type==='array'&&
       !old.uniqueMaterial&&!next.uniqueMaterial&&!old.disabled&&!next.disabled&&
       old.display?.render!==false&&next.display?.render!==false&&
       steps.slice(request.index+1).every(s=>s.node!==old.node?s.cutter!==old.node&&!s.cutters?.includes(old.node)&&
         !s.nodes?.includes(old.node)&&!s.targets?.some(t=>t.node===old.node):s.type==='weightedNormals'));
+    rebaseRows=retainRows&&!request.move;
     if(old&&(old.type==='addPrimitive'||old.type==='loft'||modifiers.includes(old.type))&&
-       (bakedBytes||frames.some(f=>f.at>Math.min(request.index,request.index+(request.move??0))&&geometryFrame(f,old.node,retainUV))))
+       (bakedBytes||frames.some(f=>f.at>Math.min(request.index,request.index+(request.move??0))&&geometryFrame(f,old.node,retainRows))))
       throw Error('修改器之后已有变换或 UV 编辑，请先撤销相关操作');
   }
   let insert=-1;
@@ -646,7 +648,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
         delete obj.translation;delete obj.rotation;delete obj.scale;obj.matrix=edit.matrix;
       }else{
         const mesh=part(edit.node,edit.primitive),moves=new Map();
-        const rebase=updating&&at>request.index&&edit.node===steps[request.index].node;
+        const rebase=rebaseRows&&at>request.index&&edit.node===steps[request.index].node;
         const baseline=new Set();
         for(const offset of edit.offsets){
           const id=mesh.renderIds[offset[0]];
