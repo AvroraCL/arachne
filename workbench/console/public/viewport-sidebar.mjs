@@ -437,7 +437,10 @@ export function createViewportSidebar({stage,areaId,project,bridge,viewport,stat
       const aspect=lensAspect();
       if(!aspect)return;
       const fov=fovFromFocalLength(mm,aspect);
-      if(Number.isFinite(fov))viewport.setFov?.(fov);
+      if(!Number.isFinite(fov))return;
+      if(actions.readFrameAspect?.()){
+        if(actions.readCameraLock?.().locked)void runEdit(()=>actions.setCameraLens({fov}));
+      }else viewport.setFov?.(fov);
     }
   });
   const focalStack=el('div','vp-npanel-axis-stack');focalStack.append(viewFocalField.el);
@@ -572,10 +575,10 @@ export function createViewportSidebar({stage,areaId,project,bridge,viewport,stat
     const vpState=viewport.getState?.();
     const aspect=lensAspect();
     const focalMm=aspect&&camState?.projection==='perspective'?focalLengthFromFov(camState.fov||38,aspect):NaN;
-    viewFocalField.set(focalMm,{isDisabled:!Number.isFinite(focalMm)});
+    const camLockInfo=actions.readCameraLock?.()||{};
+    viewFocalField.set(focalMm,{isDisabled:busy||!Number.isFinite(focalMm)||!!actions.readFrameAspect?.()&&!camLockInfo.locked});
     clipNearField.set(vpState?.clipping?.near??NaN,{isDisabled:true});
     clipFarField.set(vpState?.clipping?.far??NaN,{isDisabled:true});
-    const camLockInfo=actions.readCameraLock?.()||{};
     lockCamInput.checked=!!camLockInfo.locked;
     lockCamInput.disabled=!camLockInfo.available;
     if(guideInput.value!==project.cameraGuideMode){guideInput.value=project.cameraGuideMode;syncSelectMenu(guideInput);}

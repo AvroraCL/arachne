@@ -62,6 +62,25 @@ try{
     assert.deepEqual(doc.paint.renderOptics,index?shots[index].optics:undefined);
     await until(async()=>await picker.inputValue()===shots[index].id,'活动机位');
   }
+  await stage.locator('.camera-hud-lock').click();
+  await stage.locator('.model-sidebar-handle').click({timeout:5000});
+  await stage.locator('[role=tab][data-tab=view]').click({timeout:5000});
+  const focal=stage.getByRole('spinbutton',{name:'视口相机焦距 (mm)'});
+  await focal.click({timeout:5000});
+  const entry=focal.locator('input');
+  await entry.fill('70');
+  await entry.press('Enter');
+  const saved=await until(async()=>{const next=await api(route);return next.revision>doc.revision&&next;},'锁定跟随时调整焦距');
+  const [w,h]=(await stage.locator('.camera-hud-size').innerText()).split(' × ').map(Number);
+  const expectedFov=360/Math.PI*Math.atan(18/Math.max(1,w/h)/70);
+  assert.ok(Math.abs(saved.paint.renderCamera.fov-expectedFov)<.00001);
+  assert.deepEqual({...saved.paint.renderCamera,fov:38},camera);
+  assert.deepEqual(saved.paint.renderBookmarks,doc.paint.renderBookmarks);
+  await stage.locator('.camera-hud-exit').click();
+  await stage.locator('button[title^="进入相机视图"]').click();
+  assert.equal(await focal.getAttribute('aria-valuenow'),'70');
+  assert.equal(await focal.getAttribute('aria-disabled'),'true');
+  console.log('PASS locked lens edits survive re-entering the frame and keep saved bookmarks untouched');
   assert.deepEqual(errors,[]);
   console.log('PASS switching cameras with identical poses restores independent lighting and optics');
 }finally{

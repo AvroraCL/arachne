@@ -1137,6 +1137,7 @@ export function registerAreaEditors(registry,bridge){
         setPivot:val=>{if(modeler.setPivot(val)){transformPivot.value=val;syncSelectMenu(transformPivot);resetNumeric();syncSceneCursor();sidebar?.sync();onChange();}},
         readCameraLock:()=>({locked:cameraLocked,available:cameraFrame&&projectCameraView}),
         readFrameAspect:()=>cameraFrame?frameAspect:null,
+        setCameraLens:patch=>bridge.renderSettings.setCameraLens(patch),
         setCameraLocked:val=>{if(cameraFrame&&projectCameraView){cameraLocked=!!val;syncCameraFrame();}},
         activateCamera:(id,opts)=>activateCamera(id,opts),
         canEditCursor:()=>canPlaceCursor(),
