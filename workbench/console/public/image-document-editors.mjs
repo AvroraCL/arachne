@@ -1438,8 +1438,10 @@ export function createDocumentEditor(ctx,bridge){
   function colorKey(key){bridge.colorKey(key,colorTarget());syncColors();painter.render();}
   function syncToolName(transforming=selection?.isTransforming(),boundary=selection?.isTransformingBoundary()){
     transforming||=layoutTransform;
-    const caption=space?'临时抓手':transforming?(boundary?'变换选区边界':'自由变换'):{zoom:'缩放',orbit:'抓手',rotateView:'旋转视图',move:colorTarget()==='mask'?'移动蒙版':'移动图层',warp:'图层变形',paint:elements['brush-erase'].checked?'橡皮擦':'画笔',mask:elements['brush-erase'].checked?'蒙版橡皮擦':'蒙版画笔',select:selectionNames[selectionShape],sample:'取样',refineEdge:'局部修边',pen:'钢笔',text:'文字',gradient:'渐变',bucket:'油漆桶',clone:'仿制图章',heal:'修复画笔',spot:'污点修复画笔',shape:'形状'}[mode];
     const layer=currentLayer(project);
+    const moveName=colorTarget()!=='mask'?'移动图层':layer?.maskLinked===false?'移动蒙版':'移动图层和蒙版';
+    moveButton.title=colorTarget()==='mask'?moveName+' (V)，点击链条切换联动':'移动图层 · V · Alt 拖动或方向键复制 · Shift 加选或限制方向 · 双击文字编辑';
+    const caption=space?'临时抓手':transforming?(boundary?'变换选区边界':'自由变换'):{zoom:'缩放',orbit:'抓手',rotateView:'旋转视图',move:moveName,warp:'图层变形',paint:elements['brush-erase'].checked?'橡皮擦':'画笔',mask:elements['brush-erase'].checked?'蒙版橡皮擦':'蒙版画笔',select:selectionNames[selectionShape],sample:'取样',refineEdge:'局部修边',pen:'钢笔',text:'文字',gradient:'渐变',bucket:'油漆桶',clone:'仿制图章',heal:'修复画笔',spot:'污点修复画笔',shape:'形状'}[mode];
     editTarget.hidden=!layer;
     if(layer){
       const label=project.imageContext?.target==='mask'?'蒙版':layer.writeChannel?layer.writeChannel.toUpperCase()+' 通道':'图层内容';
@@ -1481,7 +1483,6 @@ export function createDocumentEditor(ctx,bridge){
     stage.toggleAttribute('data-zoom-tool',next==='zoom');
     painter.setMode(['zoom','rotateView','select','move','warp','pen','refineEdge','text','gradient','bucket','shape'].includes(next)?'orbit':next);
     moveButton.setAttribute('aria-pressed',String(next==='move'));
-    moveButton.title=colorTarget()==='mask'?'移动蒙版 · V · 解除链接后可拖动':'移动图层 · V · Alt 拖动或方向键复制 · Shift 加选或限制方向 · 双击文字编辑';
     moveTool?.setActive(next==='move');
     if(previous!==next&&[previous,next].some(tool=>tool==='move'||tool==='warp')&&!pendingMoveWindow)live.refresh();
     warpButton.setAttribute('aria-pressed',String(next==='warp'));
@@ -1751,7 +1752,7 @@ export function createDocumentEditor(ctx,bridge){
     const run=matchesMoveRun(moveRun)?moveRun:null;
     const selectedOnly=!!run&&pendingImageEdit===run.tail;
     const reason=writing()&&!selectedOnly?'请等待当前编辑完成':mask?.locked?'请先解锁图层':
-      mask&&mask.maskLinked!==false?'请先解除蒙版与图层的链接':'';
+      mask&&layerLockOwner(image.layers,mask,'positionLocked')?'图层位置已锁定':'';
     const pixelBounds=run?.pixelBounds??(ids.length===1&&image.layers.find(layer=>layer.id===ids[0])?.kind==='pixel'&&live.preparedPixelBounds(origin));
     return {image:run?.image??image,origin:run?.origin??origin,probeRevision:origin?.revision,pixelBounds,
       pendingMove:selectedOnly?{saved:run.tail,revision:run.revision}:null,
@@ -3301,7 +3302,8 @@ export function createImagePanel(type,ctx){
     eye.title=eye.getAttribute('aria-label')+'，Alt 单击单独显示或还原，拖过多行批量切换';
     labelButton(lock,inheritedLock?'由「'+lockOwner.name+'」锁定':(item.locked?'解锁 ':'锁定 ')+item.name,lockOwner?'lock':'unlock');
     labelButton(mask,'选择蒙版 '+item.name);
-    mask.title='拖动移动蒙版，Alt 拖动复制。⌘ / Ctrl 点击载入选区，Alt 点击单独查看，Shift 点击启用或停用。';
+    mask.title=(item.maskEnabled?'Shift 点击停用蒙版':'蒙版已停用，Shift 点击启用')+
+      '。Alt 点击单独查看，⌘ / Ctrl 点击载入选区。拖动移动蒙版，Alt 拖动复制。';
     if(hasMask&&!mask.contains(maskPreview))mask.replaceChildren(maskPreview);
     else if(!hasMask&&mask.contains(maskPreview)){
       pauseImageThumbnail(maskPreview);

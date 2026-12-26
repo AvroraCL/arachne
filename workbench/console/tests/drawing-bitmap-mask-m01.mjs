@@ -81,6 +81,8 @@ export async function checkDrawingBitmapMask({browser,origin,api,id,evidence,unt
     await choose(true);
     await until(async()=>(await layer()).maskRaster?.channel==='alpha','替换为透明度底图');
     assert.equal((await layer()).maskEnabled,false);
+    assert.match(await mask.getAttribute('title'),/已停用/);
+    assert.notEqual(await mask.evaluate(el=>getComputedStyle(el,'::before').content),'none');
     assert.deepEqual(await exported(),[255,128]);
     await editor.getByLabel('图像文档画布',{exact:true}).focus();
     await page.keyboard.press((process.platform==='darwin'?'Meta':'Control')+'+z');
@@ -121,8 +123,72 @@ export async function checkDrawingBitmapMask({browser,origin,api,id,evidence,unt
     await undo();
     await mask.waitFor();
     assert.deepEqual(await states(),pasted);
+    // Work from the actual M-01 image layer. The pasted mask is disabled
+    // but must stay registered with the artwork until it is unlinked.
+    const board=editor.getByLabel('图像文档画布',{exact:true});
+    const mark=page.locator('[data-image-layer-id=mark]');
+    const link=mark.locator('.document-layer-mask-link');
+    const unchanged=(await api(url)).revision;
+    await alternative.click({modifiers:['Alt']});
+    await board.focus();
+    await page.keyboard.press('v');
+    await editor.getByText('与图层一起移动',{exact:true}).waitFor();
+    assert.equal((await api(url)).revision,unchanged);
+    await page.keyboard.press('Shift+ArrowRight');
+    const linked=await until(async()=>{
+      const [,l]=await states();return l.maskTransform&&l;
+    },'选中已链接蒙版后图层和蒙版一起移动');
+    assert.equal(linked.x,pasted[1].x+10/4096);
+    assert.deepEqual(linked.maskTransform,[1,0,0,1,10/4096,0]);
+    assert.equal(linked.maskEnabled,false);
+    await undo();
+    await until(async()=>!(await states())[1].maskTransform,'撤销联动');
+    await link.click();
+    await until(async()=>(await states())[1].maskLinked===false,'解除链接');
+    await alternative.click();
+    await button(editor,'移动图层').click();
+    await button(editor,'变换蒙版').click();
+    const box=editor.locator('.document-layout-outline');
+    const frame=await board.boundingBox(),outline=await box.evaluate(node=>{
+      const {width,height}=node.getBBox();
+      return {width,height};
+    });
+    assert.ok(Math.abs(outline.width-frame.width)<1&&Math.abs(outline.height-frame.height)<1,
+      JSON.stringify({outline,frame}));
+    await shot('mask-transform');
+    await page.keyboard.press('Escape');
+    const drag=async()=>{
+      const x=frame.x+frame.width*.34,y=frame.y+frame.height*.5;
+      await page.mouse.move(x,y);await page.mouse.down();
+      await page.mouse.move(x+frame.width*.08,y,{steps:4});await page.mouse.up();
+    };
+    await drag();
+    const shifted=await until(async()=>{
+      const [,l]=await states();return l.maskTransform&&l;
+    },'拖动独立蒙版');
+    assert.ok(shifted.maskTransform[4]>0);
+    assert.equal(shifted.x,pasted[1].x);
+    assert.equal(shifted.maskLinked,false);
+    assert.deepEqual(shifted.maskRaster,ink.maskRaster);
+    await alternative.click({modifiers:['Shift']});
+    await until(async()=>(await states())[1].maskEnabled,'恢复蒙版');
+    await mark.locator('.document-layer-mask:not([data-disabled])').waitFor();
+    assert.equal(await alternative.evaluate(el=>getComputedStyle(el,'::before').content),'none');
+    await link.click();
+    await until(async()=>(await states())[1].maskLinked!==false,'重新链接蒙版');
+    await editor.getByText('与图层一起移动',{exact:true}).waitFor();
+    assert.ok(await button(editor,'联合变换').isEnabled());
+    await drag();
+    const relinked=await until(async()=>{
+      const [,l]=await states();return l.x!==shifted.x&&l;
+    },'重新链接后一起移动');
+    assert.equal(relinked.maskEnabled,true);
+    assert.ok(Math.abs((relinked.x-shifted.x)-(relinked.maskTransform[4]-shifted.maskTransform[4]))<1e-10);
+    await undo();
+    await until(async()=>(await states())[1].x===shifted.x,'撤销联动拖动');
+    assert.deepEqual((await states())[1].maskTransform,shifted.maskTransform);
     assert.deepEqual(errors,[]);
-    console.log('PASS M-01 grayscale and alpha sources, PNG, disabled masks, paste, Alt-copy, move, cancellation and undo');
+    console.log('PASS M-01 grayscale and alpha sources, PNG, disabled masks, paste, Alt-copy, move, linked nudge and drag, detached bitmap frame, cancellation and undo');
   }catch(error){
     console.error(errors,(await page.locator('body').innerText()).slice(-390));
     await shot('mask-source-failure');throw error;
