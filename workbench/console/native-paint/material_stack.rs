@@ -57,6 +57,13 @@ impl Layer {
         }
     }
 
+    fn mask_reads_below(&self, inspecting: bool) -> bool {
+        (self.mask_enabled || inspecting) && self.mask_effects.iter().any(|effect| {
+            matches!(effect.kind.as_str(), "compare" | "microRelief")
+                && effect.enabled && effect.opacity > 0.0
+        })
+    }
+
     fn passes_through(&self) -> bool {
         CHANNELS.iter().any(|channel| {
             let mode = if channel.name == "color" {
@@ -97,12 +104,12 @@ pub struct PlannedLayer {
 
 pub(crate) fn plan_material(
     layers: &[serde_json::Value], inspect: Option<String>, isolated: Option<String>,
-) -> Result<Vec<PlannedLayer>, String> {
+) -> Result<(Vec<PlannedLayer>, Option<usize>), String> {
     let layers: Vec<Layer> = layers.iter().map(Layer::deserialize)
         .collect::<Result<_, _>>().map_err(|error| error.to_string())?;
     let mut output: Vec<_> = (0..layers.len()).map(|_| PlannedLayer::default()).collect();
-    plan(Stack {layers, inspect, isolated}, &mut output).map_err(str::to_owned)?;
-    Ok(output)
+    let reset = plan(Stack {layers, inspect, isolated}, &mut output).map_err(str::to_owned)?;
+    Ok((output, reset))
 }
 
 impl Default for PlannedLayer {
@@ -118,7 +125,7 @@ impl Default for PlannedLayer {
     }
 }
 
-fn plan(stack: Stack, output: &mut [PlannedLayer]) -> Result<(), &'static str> {
+fn plan(stack: Stack, output: &mut [PlannedLayer]) -> Result<Option<usize>, &'static str> {
     let Stack {
         layers,
         inspect,
@@ -142,15 +149,11 @@ fn plan(stack: Stack, output: &mut [PlannedLayer]) -> Result<(), &'static str> {
     let target = inspect.or(isolated);
     // Pass-through, comparison and micro-relief read the visible composite below.
     // Keep it alive for solo views and layer thumbnails as well as mask inspection.
-    let backdrop = target.filter(|&i| {
+    let mut backdrop = target.filter(|&i| {
         let layer = &layers[i];
-        let mask_reads_below = (layer.mask_enabled || inspect == Some(i))
-            && layer.mask_effects.iter().any(|effect| {
-                matches!(effect.kind.as_str(), "compare" | "microRelief")
-                    && effect.enabled && effect.opacity > 0.0
-            });
-        mask_reads_below || isolated.is_some() && layer.passes_through()
+        layer.mask_reads_below(inspect == Some(i)) || isolated.is_some() && layer.passes_through()
     });
+    let mut reset = None;
     // Expand the solo subtree before adding backdrop layers. A folder that
     // contributes below the target must not pull in siblings above it.
     let mut solo = vec![false; layers.len()];
@@ -169,6 +172,16 @@ fn plan(stack: Stack, output: &mut [PlannedLayer]) -> Result<(), &'static str> {
     for (i, layer) in layers.iter().enumerate().rev() {
         let mut row = PlannedLayer::default();
         row.anchors = output[i].anchors;
+        // An anchor can in turn depend on the composite beneath its source.
+        // Evaluate this prefix once, then keep only its published anchors.
+        if row.anchors != 0 && backdrop.is_none() && target.is_some_and(|root| i < root)
+            && layer.visible && layer.opacity > 0.0
+            && (layer.mask_reads_below(false) || layer.passes_through())
+        {
+            backdrop = Some(i + 1);
+            wanted[..i].fill(true);
+            reset = isolated;
+        }
         row.mask_enabled = layer.mask_enabled || inspect == Some(i);
         if row.mask_enabled {
             // Project validation limits each stack to 12 effects.
@@ -242,7 +255,7 @@ fn plan(stack: Stack, output: &mut [PlannedLayer]) -> Result<(), &'static str> {
             row.action = SKIP;
         }
     }
-    Ok(())
+    Ok(reset)
 }
 
 /// # Safety

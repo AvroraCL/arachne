@@ -1071,6 +1071,7 @@ struct Stack {
     graph: Option<BakeGraph>,
     linear_base: WorkingPixel,
     encoded_base: Pixel,
+    reset_before: Option<usize>,
 }
 
 struct StackOptions<'a> {
@@ -1320,7 +1321,7 @@ impl Stack {
         });
         let inspecting = inspect.is_some();
         let (linear_base, encoded_base) = material_base(&paint.base, &paint.base_channels)?;
-        let planned = plan_material(&paint.layers, inspect, isolated)?;
+        let (planned, reset_before) = plan_material(&paint.layers, inspect, isolated)?;
         let mut layers: Vec<Option<Layer>> = Vec::with_capacity(planned.len());
         let mut scopes: Vec<Vec<usize>> = Vec::with_capacity(planned.len());
         let mut fills = Vec::new();
@@ -1584,6 +1585,7 @@ impl Stack {
             graph,
             linear_base,
             encoded_base,
+            reset_before,
         })
     }
 
@@ -1613,7 +1615,16 @@ impl Stack {
         result.fill(base[0]);
         let mut groups: Vec<GroupFrame> = Vec::new();
         let mut available: Vec<GroupFrame> = Vec::new();
+        let mut reset = self.reset_before;
         for target in remaining.iter().map(Some).chain(std::iter::once(None)) {
+            if reset.is_some_and(|root| target.is_none_or(|&index| index >= root)) {
+                // Solo views may need a composite solely for an upstream anchor.
+                // Preserve tile.anchors, but discard its colors and folder scopes.
+                result.fill(self.linear_base);
+                written.fill(0);
+                groups.clear();
+                reset = None;
+            }
             let layer = target.and_then(|index| self.layers[*index].as_ref());
             if let Some(layer) = layer.filter(|l| l.input_only || l.data_input_only || l.color_filters.as_ref().is_some_and(|f| f.input_only)) {
                 layer.apply(result, tile, graph_work, written)?;
@@ -2237,6 +2248,52 @@ fn compare_mask_inspection_reads_the_material_before_parent_opacity() {
             let rows = stack.bake_rows::<LIVE_STRIDE>(side, Some(&scene), false, 128..129).unwrap();
             assert_eq!(rows.maps[128][..3], [expected; 3], "{kind}: {roughness}, {undercoat}");
             assert_eq!(rows.maps[128][13], 255);
+        }
+    }
+}
+
+#[test]
+fn anchor_views_keep_the_source_backdrop_out_of_the_selected_layer() {
+    use serde_json::json;
+
+    let side = 256;
+    let scene = ProjectionScene {
+        atlas: Arc::new(MaterialAtlas::test_plane(side)),
+        mesh: None, frames: None, mask_angles: Vec::new(),
+        mask_cache: Mutex::default(), references: HashMap::new(),
+    };
+    for (blend, channel, mask, solo) in [("normal", "coverage", 255, 255), ("passthrough", "luminance", 18, 76)] {
+        let mut paint = json!({
+            "base":{"color":"#000000","roughness":0.1},
+            "layers":[
+                {"id":"outer","kind":"group","visible":true,"opacity":0.25},
+                {"id":"under","kind":"fill","parentId":"outer","visible":true,
+                 "channels":{"roughness":true,"color":true},"values":{"roughness":0.9,"color":"#0000ff"}},
+                {"id":"source","kind":"fill","parentId":"outer","visible":true,"anchorPoint":true,
+                 "channels":{"color":true},"blend":blend,"values":{"color":"#ff0000"},"maskEffects":[
+                    {"kind":"compare","enabled":true,"opacity":1,"input":"roughness",
+                     "against":"value","test":"greater","threshold":0.5,"tolerance":0,
+                     "softness":0.1,"blend":"replace"}
+                 ]},
+                {"id":"target","kind":"fill","parentId":"outer","visible":true,
+                 "channels":{"color":true},"values":{"color":"#ffffff"},"maskEffects":[
+                    {"kind":"anchor","enabled":true,"opacity":1,"source":"source","channel":channel,"blend":"replace"}
+                 ]}
+            ]
+        });
+        if blend == "passthrough" { paint["layers"][2]["maskEffects"] = json!([]); }
+        for (inspecting, expected) in [(true, mask), (false, solo)] {
+            let options = StackOptions {
+                side, current:"original", inspect:inspecting.then(|| "target".into()),
+                isolated:(!inspecting).then(|| "target".into()),
+            };
+            let stack = Stack::prepare(
+                serde_json::from_value(paint.clone()).unwrap(),
+                &IndexMap::new(), None, HashMap::new(), DocumentRasters::default(), options, None,
+            ).unwrap();
+            let rows = stack.bake_rows::<LIVE_STRIDE>(side, Some(&scene), false, 128..129).unwrap();
+            assert_eq!(rows.maps[128][..3], [expected; 3], "{blend}: {inspecting}");
+            if !inspecting { assert_eq!(rows.maps[128][4], 26); }
         }
     }
 }
