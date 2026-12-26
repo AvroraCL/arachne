@@ -8,9 +8,9 @@ export async function checkRenderDrawing({browser,origin,api,id,evidence,until,d
     ['image',...args,'--project',id,'--data-dir',data,'--json'],{encoding:'utf8'}));
   const route='/api/projects/'+id,doc=await api(route);
   const camera={projection:'perspective',eye:[1.5,1.3,1.7],target:[0,.37,.06],up:[0,1,0],fov:38,orthoHeight:1.55};
-  async function render(revision,view,pngSpace='srgb'){
+  async function render(revision,view,pngSpace='srgb',multi=false){
     const submitted=await api(route+'/paint/render',{revision,requestId:'render-into-drawing-'+revision,
-      settings:{width:384,height:256,samples:2,transparent:true,camera:view,fileFormat:'PNG',bitDepth:16,pngSpace}});
+      settings:{width:384,height:256,samples:2,transparent:true,camera:view,bitDepth:16,...(multi?{fileFormat:'OPEN_EXR',multilayer:true}:{fileFormat:'PNG',pngSpace})}});
     return until(async()=>{
       const current=await api(route+'/jobs/'+submitted.id);
       if(['failed','interrupted','cancelled'].includes(current.status))throw Error(current.error);
@@ -132,6 +132,55 @@ export async function checkRenderDrawing({browser,origin,api,id,evidence,until,d
     const verified=cli('layers').documents.find(item=>item.id===board).layers.find(item=>item.id===under);
     assert.equal(verified.renderLink.jobId,follow.id);
     console.log('PASS linked 16-bit underlay, fresh camera, preserve strokes and transforms, undo and unlink');
+    const layered=await render(relink.revision,camera,'srgb',true);
+    const pre=await api(route);
+    assert.ok(layered.outputUrl&&layered.outputSha256);
+    await page.reload();
+    await page.locator('[data-area-mode=modeling]').click();
+    await page.locator('.render-result-image[src="'+layered.renderUrl+'"]:visible').first().waitFor();
+    await page.getByRole('button',{name:'置入画布或替换图像层'}).click();
+    await page.getByRole('menuitem',{name:'分通道送至绘制',exact:true}).click();
+    await page.getByRole('menuitem',{name:'全部通道',exact:true}).click();
+    const passResponse=page.waitForResponse(res=>res.url().endsWith('/paint/render-to-image'));
+    await page.getByRole('menuitem',{name:'新建关联画板',exact:true}).last().click();
+    const responsePasses=await passResponse;
+    const imported=await responsePasses.json();
+    assert.ok(responsePasses.ok(),imported.error);
+    const all=['beauty','normal','depth','shadow','object','material'];
+    assert.deepEqual(imported.passes.map(p=>p.pass),all);
+    assert.equal(imported.document.revision,pre.revision+1);
+    const channels=imported.document.paint.imageDocuments[imported.documentId];
+    assert.equal(channels.layers.length,7);
+    for(const {pass,layer,asset} of imported.passes){
+      const item=channels.layers.find(l=>l.id===layer);
+      assert.equal(item.visible,pass==='beauty');
+      assert.equal(item.renderLink.pass??'beauty',pass);
+      const file=Buffer.from(await (await fetch(origin+route+'/paint/assets/'+asset)).arrayBuffer());
+      if(pass!=='beauty')assert.equal(file[24],16);
+    }
+    await page.locator('.document-image-stage:visible').waitFor();
+    await page.screenshot({path:path.join(evidence,'render-drawing-passes.png')});
+    const depth=imported.passes.find(p=>p.pass==='depth');
+    assert.ok(depth.depthRange[0]>0&&depth.depthRange[1]>depth.depthRange[0]);
+    const rotated=await render(imported.document.revision,{...camera,eye:[-1.5,1.3,1.7]},'srgb',true);
+    const refreshed=await api(route);
+    assert.equal(refreshed.revision,imported.document.revision+1,rotated.drawingSync);
+    for(const {pass,layer,asset} of imported.passes){
+      const item=refreshed.paint.imageDocuments[imported.documentId].layers.find(l=>l.id===layer);
+      assert.equal(item.renderLink.pass??'beauty',pass);
+      if(['normal','depth','object'].includes(pass)){
+        assert.notEqual(item.asset,asset);
+        assert.equal(item.renderLink.jobId,rotated.id);
+      }
+    }
+    const prior=await revert(refreshed.revision);
+    assert.deepEqual(prior.paint.imageDocuments[imported.documentId],channels);
+    const subset=cli('render','--job',rotated.id,'--passes','normal,depth','--link','--if-revision',String(prior.revision));
+    assert.deepEqual(subset.passes.map(item=>item.pass),['normal','depth']);
+    const asData=(await api(route)).paint.imageDocuments[subset.document];
+    assert.equal(asData.colorSpace,'linear');
+    assert.equal(asData.bitDepth,16);
+    console.log('PASS EXR drawing channels, links, second camera, undo and CLI',depth.depthRange);
     assert.deepEqual(errors,[]);
     console.log('PASS M-01 render, place, replace camera view, preserve strokes and transforms, undo');
   }finally{await page.close();}

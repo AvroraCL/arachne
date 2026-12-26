@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {canReplaceFrame,frameActions,followsSingleFrame} from '../public/render-drawing-targets.mjs';
+import {canReplaceFrame,frameActions,followsSingleFrame,passActions,selectedPasses} from '../public/render-drawing-targets.mjs';
 
 test('only full single frames may refresh linked boards',()=>{
   const doc={paint:{renderRegion:{enabled:false}}},job={type:'paint-render'};
@@ -42,4 +42,25 @@ test('render destinations distinguish duplicate names and protect locked groups'
   assert.equal(top.enabled,true);
   add.run();top.run();
   assert.deepEqual(inputs,[{documentId:'second'},{documentId:'second',layerId:'top'}]);
+});
+
+test('offer only native EXR planes and never replace a single layer with a stack',()=>{
+  const multi={type:'paint-render',outputUrl:'render.exr',paintSettings:{multilayer:true}};
+  const doc={paint:{imageDocuments:{board:image}}},sent=[];
+  for(const job of [{...multi,extensionRenderer:'x'},{...multi,outputUrl:null,passesUrl:'old.exr'},{...multi,paintSettings:{}}]){
+    assert.deepEqual(passActions(job,doc,()=>{}),[]);
+    assert.throws(()=>selectedPasses(job,['depth']),/多层 EXR/);
+    assert.deepEqual(selectedPasses(job),['beauty']);
+  }
+  for(const bad of [['normal','normal'],['all','normal'],['diffuse'],['__proto__'],[],null,'depth'])
+    assert.throws(()=>selectedPasses(multi,bad));
+  assert.deepEqual(selectedPasses(multi,['all']),['beauty','normal','depth','shadow','object','material']);
+  const [{children:[all,,normal]}]=passActions(multi,doc,item=>sent.push(item));
+  all.children[1].run();
+  const existing=all.children.at(-1).children;
+  assert.equal(existing.length,2);
+  existing[1].run();
+  normal.children.at(-1).children.at(-1).run();
+  assert.deepEqual(sent,[{passes:['all'],link:true},{passes:['all'],documentId:'board',link:true},
+    {passes:['normal'],documentId:'board',layerId:'base'}]);
 });
