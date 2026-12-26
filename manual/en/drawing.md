@@ -93,6 +93,8 @@ After the built-in renderer produces a multilayer EXR, choose 分通道送至绘
 
 To recolor a housing, click the arrow beside 送至绘制 (Send to Drawing) and choose 按物体或材质着色 (Color an object or material). Choose the object or material channel, search by name or ID, then set a color and destination board. Click 创建着色层 (Create color layer). A new board keeps the beauty image underneath. Hide the color layer to compare, or edit 图层样式 → 颜色叠加 (Layer Styles → Color Overlay).
 
+To select several targets, choose a target and color, click 加入批量 (Add to batch), then add more objects or materials. Click a swatch to edit it or × to remove a target. Only the listed targets are included. Each gets a separate layer with later additions above earlier ones. Undo once to remove the batch.
+
 The mask uses the frontmost ID at each pixel and retains the beauty image’s edge transparency. Enable 跟随重新渲染 (Follow new renders) to refit the mask after a camera move. Use a unique name and keep rendering multilayer EXRs. For duplicate names, select a numeric ID and leave linking off. Numbers can change between frames.
 
 Only a successful, full-frame single still updates linked backgrounds. Retried jobs, region renders, separate view layers and camera batches do not trigger updates. The previous image stays in place if the layer or a parent group is locked, the aspect ratio changes, or someone edits the project during rendering. To keep the current frame, right-click its layer and choose 取消关联渲染底图 (Unlink rendered background). The image remains on the board.

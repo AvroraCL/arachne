@@ -64,9 +64,12 @@ arachne image fork --project PROJECT --document IMAGE --slot SLOT --layer LAYER 
 arachne image render --project PROJECT --job JOB --passes all --link --if-revision REVISION --json
 arachne image render-ids --project PROJECT --job JOB --json
 arachne image render --project PROJECT --job JOB --material Porcelain --color '#ff7a26' --link --if-revision REVISION --json
+arachne image render --project PROJECT --job JOB --object Dorsal --material Porcelain --color '#ff7a26' --color '#22aa55' --link --if-revision REVISION --json
 arachne image import-layered --project PROJECT --from poster.psd --if-revision REVISION --json
 arachne image export-layered --project PROJECT --document IMAGE --output poster.ora --if-revision REVISION --json
 ```
+
+重复使用 `--object` 和 `--material`，可一次置入最多 64 个目标，只读一次 EXR。给一个 `--color` 可统一上色，或逐个给颜色，顺序是先物体、后材质。有目标缺失、重复或本帧完全不可见时，整批不写入。一次撤销可移除整批。
 
 内置多层 EXR 支持 `--passes all`，或用 `--passes normal,depth` 只取法线和深度。去掉 `--link` 可保留快照。导入新建画板，请检查 `warnings`。导出会将图层栅格化为 8 位 sRGB，保留分组及常规混合模式。请保留原工程和 EXR，未经确认不要使用 `--replace`。
 
