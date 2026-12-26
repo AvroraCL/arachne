@@ -1688,14 +1688,18 @@ impl Stack {
         let mut depths = HashMap::new();
         let mut halo = 0;
         for layer in self.layers.iter().flatten() {
+            let graph_rows = layer.graph.as_deref().map_or(0, BakeGraph::halo);
             let prior = if layer.mask_plan.needs_below() || layer.color_filters.as_ref().is_some_and(|f|f.pass)
                 || layer.data_filters.iter().any(|f|f.pass) {halo} else {0};
             let data = layer.data_filters.iter().map(|f|f.plan.halo(side,&depths)).max().unwrap_or(0);
-            let rows = prior + layer.mask_plan.halo(side, &depths)
+            let rows = prior.max(graph_rows) + layer.mask_plan.halo(side, &depths)
                 + data.max(layer.color_filters.as_ref().map_or(0, |f| f.plan.halo(side, &depths)));
             depths.insert(layer.id.as_str(), rows.min(side));
             halo = halo.max(rows).min(side);
         }
+        // The output graph runs on the composed layer stack. Its neighbours
+        // must include those layers' own filter and graph dependencies.
+        halo = (halo + self.graph.as_ref().map_or(0, BakeGraph::halo)).min(side);
         let margin = side * halo;
         let tile_size = if halo == 0 { 32768 } else {
             side * 32768usize.div_ceil(side).max((2 * halo).min(64))
@@ -1706,11 +1710,13 @@ impl Stack {
     // Independent UV filters can read their own halo. Projected or painted
     // layers can use subsets of IDs; pass-through filters may sample the stack.
     fn independent_filters(&self) -> bool {
-        self.layers.iter().flatten().all(|l| {
-            l.local_color_filter() && l.data_filters.is_empty()
-                && (!l.mask_plan.active() || (l.mask_plan.uv_filters_only()
-                    && l.projection.is_none() && l.paint.is_none() && l.decal.is_none()))
-        })
+        self.graph.as_ref().is_none_or(|graph| graph.halo() == 0)
+            && self.layers.iter().flatten().all(|l| {
+                l.graph.as_deref().is_none_or(|graph| graph.halo() == 0)
+                    && l.local_color_filter() && l.data_filters.is_empty()
+                    && (!l.mask_plan.active() || (l.mask_plan.uv_filters_only()
+                        && l.projection.is_none() && l.paint.is_none() && l.decal.is_none()))
+            })
     }
 
     // Retain absolute texel IDs and gather filter halos outside the output band.
@@ -2203,4 +2209,47 @@ pub fn run_material_previews(mut input: impl BufRead, mut output: impl Write) ->
         }
     }
     Ok(())
+}
+
+#[test]
+fn bump_samples_cross_material_tile_and_preview_band_boundaries() {
+    use serde_json::json;
+
+    let plan = json!({"nodes":[
+        {"id":"pattern","type":"checker","params":{"scale":2},"inputs":{}},
+        {"id":"bump","type":"bump","params":{"normal":"#8080ff","height":0.5,"strength":0.01,"invert":false},
+         "inputs":{"height":{"node":"pattern","port":"value"}}},
+        {"id":"pbr","type":"principled","params":{"subsurface":0.5},"inputs":{
+            "normal":{"node":"bump","port":"normal"},"color":{"node":"pattern","port":"color"}}},
+        {"id":"output","type":"output","params":{},"inputs":{"surface":{"node":"pbr","port":"surface"}}}
+    ]});
+    let side = 256;
+    let stack = Stack::prepare(
+        serde_json::from_value(json!({"base":{},"layers":[]})).unwrap(),
+        &IndexMap::new(), Some(plan), HashMap::new(), DocumentRasters::default(),
+        StackOptions {side, current:"original", inspect:None, isolated:None}, None,
+    ).unwrap();
+    assert_eq!(stack.bake_layout(side).0, side);
+    assert!(!stack.independent_filters());
+    // The horizontal checker transition falls exactly between two 32768-texel tiles.
+    let indices: Vec<_> = (0..(side * side) as i64).collect();
+    let paint = vec![stack.linear_base; indices.len()];
+    let mut whole = vec![[0.; 14]; indices.len()];
+    stack.graph.as_ref().unwrap().evaluate(&paint, &indices, side, None, None, &mut whole).unwrap();
+    let mut expected = vec![[0; LIVE_STRIDE]; indices.len()];
+    pack_material_pixels(&whole, &mut expected, true);
+    assert_ne!(expected[127 * side + 8][7], 128);
+    let scene = ProjectionScene {
+        atlas: Arc::new(MaterialAtlas::from_coverage(side, crate::registration_atlas::Coverage {
+            owner: vec![0; indices.len()], protected: vec![0; indices.len()], collision: vec![0; indices.len()],
+        })),
+        mesh: None, frames: None, mask_angles: Vec::new(),
+        mask_cache: Mutex::default(), references: HashMap::new(),
+    };
+    for rows in [0..side, 127..128, 128..129] {
+        let proof = stack.bake_rows::<LIVE_STRIDE>(side, Some(&scene), false, rows.clone()).unwrap();
+        for y in [127,128].into_iter().filter(|y| rows.contains(y)) {
+            assert_eq!(proof.maps[(y - rows.start) * side + 8], expected[y * side + 8]);
+        }
+    }
 }
