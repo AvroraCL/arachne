@@ -2154,7 +2154,8 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
   const colHoldout=[...holdoutObjectNames(doc.paint.sceneCollections)];
   const effectiveVisibility=colExcluded.size?{...(visibility||{}),...Object.fromEntries([...colExcluded].map(n=>[n,false]))}:visibility;
   const {renderer,files,scene,proof}=await preparePathTraceInput({
-    settings,bookmark,options:{lighting:layer?.lighting??lighting,appearance,optics,visibility:effectiveVisibility,region,bookmarks},
+    settings,bookmark,options:{lighting:layer?.lighting??lighting,layerLightingOverride:layer?.overrideLighting,
+      appearance,optics,visibility:effectiveVisibility,region,bookmarks},
     material:doc.source.material,sourceMaterials:doc.paint.sourceMaterials,modeling:doc.modeling,
     model:{file:model.file,sha256:model.sha256,uvSha256:model.uvSha256},defaultVisibility:model.metadata.render_visibility,
     bake:report,textureSetBakes:textureSetBakes??{},textureRoot:input,

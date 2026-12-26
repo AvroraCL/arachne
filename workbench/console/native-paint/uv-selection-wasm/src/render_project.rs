@@ -30,7 +30,8 @@ pub(super) const FIELDS: [(&str, &str, &str); 12] = [
 ];
 
 pub(super) fn pending_job(jobs: &[Value], revision: &Value, settings: &Value) -> Option<usize> {
-    const OUTPUT: [&str; 12] = [
+    const OUTPUT: [&str; 13] = [
+        "viewLayer",
         "multilayer",
         "oidn",
         "width",

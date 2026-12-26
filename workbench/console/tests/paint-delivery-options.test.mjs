@@ -162,6 +162,11 @@ test('native render input preserves slot channel bindings and registered surface
   assert.deepEqual(files,{...Object.fromEntries(Object.entries(expected.files).map(([url,file])=>[url,path.join(textureRoot,file)])),
     ['/input/mark-'+coverage+'.png']:path.join(assetRoot,asset),'/input/model.glb':model.file});
   assert.deepEqual(renderer.lighting,{strength:2});
+  const lighting={preset:'custom',lights:[]};
+  const layered=await preparePathTraceInput({...request,settings:{...request.settings,viewLayer:'无灯'},
+    options:{...request.options,lighting,layerLightingOverride:true}});
+  assert.deepEqual(layered.renderer.lighting,lighting);
+  assert.deepEqual(layered.scene.lighting,lighting);
   assert.deepEqual(renderer.defaultVisibility,{Original:false});
   assert.deepEqual(renderer.visibility,{Hidden:false});
   assert.deepEqual(scene.region.output,[64,48]);
@@ -420,6 +425,10 @@ test('a pending shot only covers the same revision, viewpoint and output setting
   const job={type:'paint-render',revision:8,status:'running',paintSettings:settings};
   assert.equal(pendingRenderFor([job],8,structuredClone(settings)),job);
   assert.equal(pendingRenderFor([job],9,settings),undefined);
+  const layered={...job,paintSettings:{...settings,viewLayer:'机身'}};
+  assert.equal(pendingRenderFor([layered],8,settings),undefined);
+  assert.equal(pendingRenderFor([layered],8,{...settings,viewLayer:'镜头'}),undefined);
+  assert.equal(pendingRenderFor([job,layered],8,layered.paintSettings),layered);
   assert.equal(pendingRenderFor([{...job,renderBookmark:{id:'rear',name:'Rear'}}],8,settings),undefined);
   for(const patch of [{camera:{...camera,eye:[12,4,12]}},{device:'auto'},{samples:32},{fileFormat:'OPEN_EXR',bitDepth:16}]){
     assert.equal(pendingRenderFor([job],8,{...settings,...patch}),undefined);

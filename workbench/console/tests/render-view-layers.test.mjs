@@ -32,6 +32,9 @@ test('视图层按集合树和灯光 ID 筛选，保留场景原值并拒绝失�
   const result=resolve({lights:[lights[1].id]});
   assert.deepEqual(result.objects,['Cowl','Deck']);
   assert.deepEqual(result.lighting.lights,[lights[1]]);
+  assert.equal(result.overrideLighting,true);
+  assert.equal(resolve({lights:[]}).overrideLighting,true);
+  assert.equal(resolve({}).overrideLighting,false);
   assert.deepEqual(resolve({lights:[]}).lighting.lights,[]);
   assert.equal(resolve({}).lighting,rig);
   assert.equal(resolve({collections:[]}).objects,null);
