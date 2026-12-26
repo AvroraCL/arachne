@@ -56,7 +56,7 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
   const [initW,initH]=previewDimensions(p);
   canvas.width=initW;canvas.height=initH;
   let frame=clamp(initialFrame,0,duration(p)-1),selected=layout(p).find(s=>frame<=s.end)?.shot??p.layers[0];
-  let tab='edit',panel,renderPending=false,busy=false,playing=false,raf,cancel=false,disposed=false;
+  let tab='edit',panel,renderPending=false,busy=false,playing=false,starting=null,raf,cancel=false,disposed=false;
   let snapping=true,ripple=true,drag=null,stageDrag=null;
   const outputSettings={type:'mp4',start:1,end:null,bitrate:p.profile==='interlace'?40000000:22000000};
   const syncCanvasSize=()=>{
@@ -80,7 +80,7 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
   };
   const playIcon=()=>{
     for(const {kind,$,root} of views){
-      if(kind==='sequence')$('play').textContent=playing?'Ⅱ':'▶';
+      if(kind==='sequence')$('play').textContent=playing||starting?'Ⅱ':'▶';
       if(kind==='motion')root.querySelector('section').inert=playing;
     }
   };
@@ -90,7 +90,7 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
   const startOf=item=>layout(p).find(s=>s.shot===item)?.start??item?.start??0;
   const local=()=>clamp(frame-startOf(selected),0,isShot()?selected.duration-1:selected.end-selected.start);
   function stop(){
-    playing=false;cancelAnimationFrame(raf);engine.stop();playIcon();
+    starting=null;playing=false;cancelAnimationFrame(raf);engine.stop();playIcon();
   }
   function fail(error){stop();status(error.message||String(error));}
   function guard(fn){
@@ -659,9 +659,17 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
     },end+1);
   }
   async function play(){
-    if(playing){stopAt(frame);return;}
-    // Do not spend the first seconds of the clip loading the scene.
-    if(pending){await pending;if(disposed||playing||busy||!views.size)return;}
+    if(playing||starting){stopAt(frame);return;}
+    // A seek, second click or history restore may cancel playback while the
+    // first scene is loading. Only the latest request may start the clock.
+    if(pending){
+      const request=Symbol();
+      starting=request;playIcon();
+      await pending;
+      if(starting!==request)return;
+      starting=null;
+      if(disposed||busy||!views.size){playIcon();return;}
+    }
     if(frame===duration(p)-1){frame=0;render();}
     const began=performance.now(),base=frame;
     playing=true;playIcon();

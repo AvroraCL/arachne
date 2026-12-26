@@ -76,6 +76,33 @@ try{
   },doc);
   assert.deepEqual(sizes,[2048,512,2048]);
   console.log('PASS repeated export rebakes animated paint after a low-resolution scrub and reuses full-quality frames');
+  const playback=await page.evaluate(async doc=>{
+    const {createStudio}=await import('/composition-studio.mjs');
+    const {blankComposition,sceneShot}=await import('/composition-project.mjs');
+    const data=blankComposition(),root=document.createElement('div');
+    data.project.shots.push(sceneShot(null,data.project.fps));
+    const studio=await createStudio(data,()=>{},0,undefined,()=>doc);
+    document.body.append(root);
+    try{
+      for(const kind of ['sequence','composite']){
+        const tools=document.createElement('header'),host=document.createElement('main');
+        root.append(tools,host);
+        studio.mount({root,title:document.createElement('div'),tools,host,state:{}},kind);
+      }
+      await Promise.resolve();
+      const controls=root.querySelector('.sequence-transport').shadowRoot;
+      const play=controls.getElementById('play');
+      const waiting=play.onclick();
+      controls.getElementById('next').click();
+      await waiting;
+      const result=[studio.frame,play.textContent];
+      await play.onclick();
+      result.push(play.textContent);
+      return result;
+    }finally{studio.dispose();root.remove();}
+  },doc);
+  assert.deepEqual(playback,[1,'▶','Ⅱ']);
+  console.log('PASS seeking during the first scene load cancels pending playback and permits a fresh start');
   assert.deepEqual(errors,[]);
 }finally{
   try{await browser?.close();}finally{
