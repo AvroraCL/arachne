@@ -108,7 +108,7 @@ try{
     return svgPlan('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">'+
       '<g opacity="0"><rect width="100" height="50" fill="red" opacity="1"/></g>'+
       '<g style="opacity:50%"><rect x="10" width="30" height="50" fill="red" opacity="0.5"/>'+
-      '<rect x="45" width="25" height="50"/><rect x="50" width="25" height="50"/></g>'+
+      '<rect x="45" width="25" height="50"/><rect transform="translate(1)" style="transform:translateX(50px)" width="25" height="50"/></g>'+
       '<g fill-opacity="50%"><rect x="80" width="20" height="50" opacity="50%"/></g></svg>','alpha.svg');
   });
   const resultAlpha=await api(paintRoute+'/commands',{revision,operations:opacityPlan.operations});
@@ -117,17 +117,18 @@ try{
     body:JSON.stringify({revision:resultAlpha.revision,documentId:opacityPlan.documentId})});
   assert.equal(alphaReply.status,200,alphaReply.ok?'':await alphaReply.text());
   const alpha=await sharp(Buffer.from(await alphaReply.arrayBuffer())).ensureAlpha().raw().toBuffer();
-  assert.deepEqual([5,25,46,55,90].map(x=>alpha[(25*100+x)*4+3]),[0,64,128,128,64]);
+  assert.deepEqual([5,25,46,55,73,90].map(x=>alpha[(25*100+x)*4+3]),[0,64,128,128,128,64]);
   const rejected=await page.evaluate(async input=>{
     const {svgPlan}=await import('./drawing-svg.mjs');
     const invalid=['<script/>','<image href="test"/>','<g onload="test()"/>','<use href="#cut"/>','<text>Words</text>',
-      '<g style="mix-blend-mode:multiply"/>','<rect width="5" height="8" opacity="var(--unknown)"/>','<style>.a{fill:red}</style>'];
+      '<g style="mix-blend-mode:multiply"/>','<rect width="5" height="8" opacity="var(--unknown)"/>','<style>.a{fill:red}</style>',
+      '<g style="transform:translateX(50%)"/>','<g style="transform:rotateX(30deg)"/>'];
     return invalid.map(tag=>{
       try{svgPlan(input.replace('</svg>',tag+'</svg>'),'unsafe.svg');return false;}
       catch(error){return /SVG|文字/.test(error.message);}
     });
   },svg);
-  assert.deepEqual(rejected,Array(8).fill(true));
+  assert.deepEqual(rejected,Array(10).fill(true));
   assert.deepEqual(errors,[]);
   console.log('PASS M-01 layered SVG import with transparent holes, curve geometry, boolean difference, placement and native PNG export');
 }catch(error){

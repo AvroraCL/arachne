@@ -83,12 +83,28 @@ function parseSVG(text){
   if(root.nodeName!=='svg'||root.namespaceURI!=='http://www.w3.org/2000/svg'||xml.querySelector('parsererror'))
     throw Error('SVG 格式无效');
   const allowed=new Set(['svg','title','desc','g','defs','linearGradient','stop','rect','path','line','polygon','polyline','circle','ellipse']);
+  let normalized=false;
   for(const node of xml.querySelectorAll('*')){
     if(['text','tspan','textPath'].includes(node.localName))
       throw Error('SVG 含文字，请先在矢量编辑器中将文字转换为路径');
     if(node.localName==='style')throw Error('请将 SVG 样式表展开为元素的填充和描边属性');
     const styles=node.style;
-    if(styles?.transform||styles?.mixBlendMode||styles?.vectorEffect||styles?.markerStart||
+    // SVGLoader reads presentation attributes only. A CSS transform replaces
+    // the attribute, so normalize it once in this detached, inert XML document.
+    if(styles?.translate||styles?.rotate||styles?.scale||styles?.transformOrigin||
+       styles?.transformBox||node.hasAttribute('transform-origin'))
+      throw Error('请先将 SVG 变换原点和独立变换展开为二维矩阵');
+    if(styles?.transform){
+      let matrix;
+      try{matrix=styles.transform==='none'?new DOMMatrix():new DOMMatrix(styles.transform);}catch{}
+      if(!matrix?.is2D||!node.transform||node===root)
+        throw Error('请将 SVG 样式变换改为绝对长度的二维变换');
+      const {a,b,c,d,e,f}=matrix;
+      node.setAttribute('transform','matrix('+[a,b,c,d,e,f].join(' ')+')');
+      styles.removeProperty('transform');
+      normalized=true;
+    }
+    if(styles?.mixBlendMode||styles?.vectorEffect||styles?.markerStart||
        styles?.markerMid||styles?.markerEnd||styles?.paintOrder||
        [...node.attributes].some(a=>/^(marker(-start|-mid|-end)?|vector-effect|paint-order|mix-blend-mode)$/.test(a.localName)))
       throw Error('暂不支持此 SVG 外观，请先展开变换、混合模式、标记与描边效果');
@@ -109,12 +125,12 @@ function parseSVG(text){
   if(root.hasAttribute('viewBox')&&(!view.width||!view.height))throw Error('SVG viewBox 无效');
   if(root.hasAttribute('preserveAspectRatio')&&!/^xMidYMid(\s+meet)?$/.test(root.getAttribute('preserveAspectRatio')))
     throw Error('请将 SVG 视框设为居中等比缩放');
-  return {width,height,view:view.width?view:{x:0,y:0,width,height}};
+  return {source:normalized?new XMLSerializer().serializeToString(root):text,width,height,view:view.width?view:{x:0,y:0,width,height}};
 }
 
 export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selectedId,position}={}){
-  const {width,height,view}=parseSVG(text);
-  const {paths,xml}=new SVGLoader().parse(text);
+  const {source,width,height,view}=parseSVG(text);
+  const {paths,xml}=new SVGLoader().parse(source);
   const [left,top,w,h]=documentFrame(image??{width,height});
   const zoom=Math.min(w/width,h/height,1)*Math.min(width/view.width,height/view.height);
   const scale=zoom/4096,offset=[(position?.x??(left+w/2)/4096)-(view.x+view.width/2)*scale,
