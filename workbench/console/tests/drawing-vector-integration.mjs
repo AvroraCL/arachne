@@ -8,6 +8,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
+import {checkSvgText} from './drawing-svg-text.mjs';
 import {checkSvgExchange,checkSvgBatch} from './drawing-svg-exchange.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
@@ -330,6 +331,7 @@ try{
   assert.deepEqual(resources,[],'外链与本地文件都不得发起请求');
   await checkSvgExchange({page,api,origin,paintRoute,projectRoute});
   await checkSvgBatch({page,api,origin,paintRoute,projectRoute,imageLayers});
+  await checkSvgText({page,api,origin,paintRoute,projectRoute});
   assert.deepEqual(errors,[]);
   console.log('PASS M-01 SVG import, anchor and handle edits, boolean, selection/board SVG export, reimport, transparent holes, native PNG');
 }catch(error){

@@ -5,13 +5,14 @@ import {planDrawingVector} from './uv-selection-geometry.mjs';
 import {pathPatch} from './chromove-vector.mjs';
 import {documentFrame,validDimensions} from './image-document-size.mjs';
 import {addVectors} from './drawing-vector.mjs';
+import {svgItems,svgType} from './drawing-svg-text.mjs';
 import {resolveSVGStyles} from './drawing-svg-style.mjs';
 import {expandSVGReferences} from './drawing-svg-reference.mjs';
 import {clipId,clipPlanner,collectClips} from './drawing-svg-clip.mjs';
 import {imageCompositionSpace} from './image-color-spaces.mjs';
 import {workingHexToLab,labToWorkingHex} from './image-display-rgb.mjs';
 
-const unsupported='请导出静态 SVG，先将文字、滤镜与图像转为路径';
+const unsupported='请导出静态 SVG，先将复杂文字、滤镜与图像转为路径';
 const point=p=>[p.x,p.y];
 function segments(curve){
   if(curve.isLineCurve)return [[point(curve.v1),point(curve.v2)]];
@@ -189,7 +190,7 @@ function parseSVG(text){
   const xml=new DOMParser().parseFromString(text,'image/svg+xml'),root=xml.documentElement;
   if(root.nodeName!=='svg'||root.namespaceURI!=='http://www.w3.org/2000/svg'||xml.querySelector('parsererror'))
     throw Error('SVG 格式无效');
-  const allowed=new Set(['svg','style','title','desc','g','use','symbol','defs','clipPath','linearGradient','stop','rect','path','line','polygon','polyline','circle','ellipse']);
+  const allowed=new Set(['svg','style','text','title','desc','g','use','symbol','defs','clipPath','linearGradient','stop','rect','path','line','polygon','polyline','circle','ellipse']);
   let normalized=false;
   // Inkscape's editor state and RDF metadata have no painting semantics.
   // Remove the subtrees before SVGLoader sees them. No external resources.
@@ -201,8 +202,8 @@ function parseSVG(text){
   }
   // Reject active content and excessive nesting before matching CSS selectors.
   for(const node of xml.querySelectorAll('*')){
-    if(['text','tspan','textPath'].includes(node.localName))
-      throw Error('SVG 含文字，请先在矢量编辑器中将文字转换为路径');
+    if(['tspan','textPath'].includes(node.localName)||node.localName==='text'&&(node.children.length||node.closest('clipPath')))
+      throw Error('SVG 分段、沿路径或参与裁剪定义的文字请先转换为路径');
     if(!allowed.has(node.nodeName)||node!==root&&node.localName==='svg'||node.namespaceURI!==root.namespaceURI||
        [...node.attributes].some(a=>/^(on|filter$|mask$)/i.test(a.localName)||a.name==='xml:base'||
          a.localName==='href'&&node.localName!=='use'))throw Error(unsupported);
@@ -279,7 +280,7 @@ function strokePatch(path,holes,ink,stroke,axes,{cx,cy,sx,sy}){
   return patch;
 }
 
-export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selectedId,position,workingSpace}={}){
+export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selectedId,position,workingSpace,fonts={}}={}){
   const {source,width,height,view,aspect,definitions}=parseSVG(text);
   const {paths,xml}=new SVGLoader().parse(source);
   const viewport=planDrawingVector({action:'viewport',size:[width,height],view,aspect,
@@ -309,7 +310,7 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
     }
     return parentIndex;
   }
-  for(const path of paths){
+  for(const path of svgItems(xml,paths)){
     const {node,style}=path.userData;
     let hidden=style.visibility==='hidden'||style.visibility==='collapse';
     const transform=new DOMMatrix(),ancestors=[];
@@ -328,6 +329,12 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
     }
     const area=Math.abs(transform.a*transform.d-transform.b*transform.c);
     if(hidden||area===0)continue;
+    if(node.localName==='text'){
+      const label=svgType(node,transform,viewport,fonts,(value,owner)=>convert(color(value,owner)));
+      opacity*=paintAlpha(node,'fill-opacity');
+      if(label&&opacity)patches.push({parentIndex:parentOf(ancestors),opacity,...composition(node),...label});
+      continue;
+    }
     const ink=node.localName==='line'?{fill:null}:gradient(xml,style.fill,transform,path);
     ink.fill=convert(ink.fill);
     if(ink.fillEnd)ink.fillEnd=convert(ink.fillEnd);
@@ -384,6 +391,6 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
   // Keep ordinary plans portable. A larger sprite sheet needs one atomic
   // import instead of independently committed chunks of 128 commands.
   const steps=image?added:[create,...added];
-  const operations=steps.length>128?[{op:'image',action:'importSvg',documentId,steps}]:steps;
+  const operations=steps.length>128||added.some(s=>s.kind==='text')?[{op:'image',action:'importSvg',documentId,steps}]:steps;
   return {documentId,layerId,operations};
 }

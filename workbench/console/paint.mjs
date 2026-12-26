@@ -30,7 +30,7 @@ import {resolveViewLayer} from './public/render-view-layers.mjs';
 import {sha256File,verifyFileBatch,paintBakeFiles,preparePathTraceInput,publishPathTraceOutput} from './file-fingerprint.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import {applySvgImport} from './public/drawing-svg-batch.mjs';
+import {applySvgImport,prepareSvgImport} from './public/drawing-svg-batch.mjs';
 import {layeredImagePlan} from './public/drawing-layered-plan.mjs';
 import {constants as buffers} from 'node:buffer';
 import {isDeepStrictEqual,promisify} from 'node:util';
@@ -943,6 +943,13 @@ export async function runPaintCommands(doc,body,{receipt=false,deferred=false,si
     return restoreSlotMaps(doc,body.revision,body.operations[0]);
   if(receipt&&Array.isArray(body.operations)&&body.operations.some(o=>o?.op==='fittedText'))
     return drawWithLabels(doc,body);
+  const svg=Array.isArray(body.operations)&&body.operations.length===1&&body.operations[0];
+  if(svg?.op==='image'&&svg.action==='importSvg'&&Array.isArray(svg.steps)&&svg.steps.some(s=>s?.kind==='text')){
+    if(body.strokeRequestId!==undefined)throw Error('SVG 导入不支持笔触保存编号');
+    fields(svg,['op','action','documentId','steps']);
+    const saved=await importSvgText(doc,body.revision,svg,signal);
+    return receipt?{revision:saved.revision,createdLayers:[]}:saved;
+  }
   const glb=doc.source.format==='glb';
   const usesScene=body.revision===doc.revision&&Array.isArray(body.operations)&&body.operations.length<=128&&body.operations.some(command=>
     command?.op==='renderVisibility'||glb&&(command?.op==='sourceMaterial'||
@@ -2001,10 +2008,10 @@ export async function importPaintFont(doc,request){
     return {document,id};
   });
 }
-function withRenderedText(doc,style,consume,{signal,previous,anchor}={}){
+function withRenderedText(doc,style,consume,{signal,previous,anchor,strictGlyphs}={}){
   return withPaintAssetStage(doc,async stage=>{
     const input=path.join(stage,'text.json');
-    await fsp.writeFile(input,JSON.stringify(style));
+    await fsp.writeFile(input,JSON.stringify(strictGlyphs?{...style,strictGlyphs:true}:style));
     const files=textFonts[style.font||'sourceHan']?.paths;
     const primary=files?path.join(ROOT,'public',files[style.weight===700&&files.length===2?1:0]):await paintFontFile(doc,style.font);
     let prepared;
@@ -2026,9 +2033,35 @@ function withRenderedText(doc,style,consume,{signal,previous,anchor}={}){
     }
     if(prepared.reusePrevious)return consume(null);
     const png=stagedPaintAsset(doc,stage,prepared.asset,textLayerName(style)+'.png');
-    return consume(png,path.join(stage,'prepared','paint-'+prepared.asset.id+'.png'),prepared.origin,prepared.anchors);
+    return consume(png,path.join(stage,'prepared','paint-'+prepared.asset.id+'.png'),prepared.origin,prepared.anchors,prepared.baseline);
   });
 }
+// Resolve fonts exclusively through the project's checked registry and bundled
+// files. Each distinct label is rasterized once, before a single undoable edit.
+async function importSvgText(doc,revision,svg,signal){
+  if(doc.revision!==revision)throw revisionError(doc);
+  const {styles,insert}=prepareSvgImport(doc.paint,svg),prepared=new Map(),images=new Map();
+  async function stage(i){
+    signal?.throwIfAborted();
+    if(i===styles.length){
+      return commit(doc.id,revision,next=>{
+        for(const {entry} of images.values())next.paint.assets[entry.id]=entry;
+        insert(next.paint,prepared);
+        validate(next);
+        for(const png of images.values())ensurePaintAsset(doc,png);
+        return next;
+      },[{op:'image'}]);
+    }
+    const [key,style]=styles[i];
+    return withRenderedText(doc,style,(png,_file,origin,_anchors,baseline)=>{
+      prepared.set(key,{style,entry:png.entry,origin,baseline});
+      images.set(png.entry.id,png);
+      return stage(i+1);
+    },{signal,strictGlyphs:true});
+  }
+  return stage(0);
+}
+
 // Stage every raster and native text asset first. A poster is one undo step,
 // including when a camera view has a separate shadow pass.
 export async function savePosterDocument(doc,request,check){
@@ -2096,22 +2129,26 @@ export async function savePosterDocument(doc,request,check){
   }
   return stage(0);
 }
-function replaceTextLayer(doc,layer,style,entry,assetField,origin){
+function replaceTextLayer(doc,layer,style,entry,assetField,origin,baseline){
   const old=asset(doc,layer[assetField]);
   const prior=Math.max(old.width,old.height),edge=Math.max(entry.width,entry.height);
   const inImage=assetField==='asset',anchored=inImage&&layer.textOrigin!==undefined;
   const paragraph=inImage&&layer.text.box&&style.box;
+  const svg=anchored&&layer.textBaseline&&!style.box;
+  if(svg&&!baseline)throw Error('请更新原生文字工具后重试');
   const at=(text,asset,offset)=>warpPoint(layer.warp,offset||paragraph?
     (offset??paragraphOrigin(text)).map((value,i)=>value/(i?asset.height:asset.width)):[.5,.5],false,true);
   const before=inImage&&(anchored||paragraph||layer.warp)?
-    imagePlacement(layer,doc.paint.assets).toCanvas(at(layer.text,old,layer.textOrigin)):null;
+    imagePlacement(layer,doc.paint.assets).toCanvas(at(layer.text,old,svg?layer.textBaseline:layer.textOrigin)):null;
   layer.scale=Math.max(inImage?1/4096:.01,Math.min(4,layer.scale*edge/prior));
   if(layer.name===textLayerName(layer.text))layer.name=textLayerName(style);
   layer[assetField]=entry.id;
   layer.text=style;
   if(anchored)layer.textOrigin=style.box?paragraphOrigin(style):origin;
+  if(svg)layer.textBaseline=baseline;
+  else if(style.box)delete layer.textBaseline;
   if(before){
-    const after=imagePlacement(layer,doc.paint.assets).toCanvas(at(style,entry,layer.textOrigin));
+    const after=imagePlacement(layer,doc.paint.assets).toCanvas(at(style,entry,svg?layer.textBaseline:layer.textOrigin));
     layer.x+=before[0]-after[0];
     layer.y+=before[1]-after[1];
   }
@@ -2134,16 +2171,16 @@ export async function previewImageText(doc,request,{signal,materialInput}={}){
   }
   if(content===layer.text.content&&isDeepStrictEqual(box,layer.text.box))return livePaint(inputFor(doc),{signal});
   const style=checkedText({...textDefaults,...layer.text,content,...(box===undefined?{}:{box})},textFontRegistry(doc));
-  return withRenderedText(doc,style,(png,file,origin)=>{
+  return withRenderedText(doc,style,(png,file,origin,_anchors,baseline)=>{
     signal?.throwIfAborted();
     const next=structuredClone(doc);
     next.paint.assets[png.entry.id]=png.entry;
-    replaceTextLayer(next,next.paint.imageDocuments[documentId].layers.find(item=>item.id===layerId),style,png.entry,'asset',origin);
+    replaceTextLayer(next,next.paint.imageDocuments[documentId].layers.find(item=>item.id===layerId),style,png.entry,'asset',origin,baseline);
     const input=inputFor(next);
     if(Object.hasOwn(input.assets,png.entry.id))input.assets[png.entry.id]=file;
     // Once queued, the compositor owns this temporary PNG until it replies.
     return livePaint(input);
-  },{signal});
+  },{signal,strictGlyphs:!!layer.textBaseline});
 }
 
 export async function savePaintText(doc,request){
@@ -2169,7 +2206,7 @@ async function saveTextInStack(doc,{revision,text,placement,layerId,documentId,p
     target.text.content!==style.content&&target.text.font===style.font&&target.text.weight===style.weight&&
     [style,target.text].every(t=>!t.box&&!t.content.includes('\n'))?target.text:null;
   const previous=unchanged?asset(doc,target[assetField]):null;
-  return withRenderedText(doc,style,(png,_file,origin,anchors)=>{
+  return withRenderedText(doc,style,(png,_file,origin,anchors,baseline)=>{
     const current=read(doc.id);
     if(current.revision!==revision)throw revisionError(current);
     if(!png)return {document:current,asset:previous,layerId};
@@ -2187,7 +2224,7 @@ async function saveTextInStack(doc,{revision,text,placement,layerId,documentId,p
       if(existingLayer){
         const old=asset(p,existingLayer[assetField]);
         const unitBefore=existingLayer.scale/Math.max(old.width,old.height);
-        replaceTextLayer(p,existingLayer,style,entry,assetField,origin);
+        replaceTextLayer(p,existingLayer,style,entry,assetField,origin,baseline);
         if(fitted!==undefined){
           Object.assign(existingLayer,{x:place.x,y:place.y,scale:fitted});
           // Resize without flipping deliberately mirrored lettering.
@@ -2225,7 +2262,7 @@ async function saveTextInStack(doc,{revision,text,placement,layerId,documentId,p
       validate(p);
     }));
     return {...result,layerId:selected};
-  },{previous,anchor});
+  },{previous,anchor,strictGlyphs:!!target?.textBaseline});
 }
 
 const documentPaintChecks=doc=>[...registeredChecks(doc),...Object.keys(doc.paint.assets).map(id=>

@@ -2,6 +2,8 @@
 // declaration parser and selector engine there, never a live or adopted sheet.
 // Only the simple static paint subset below can reach either native parser.
 const inherited=new Map(Object.entries({
+  'font-family':'serif','font-size':'16px','font-weight':'400','font-style':'normal','text-anchor':'start',
+  'letter-spacing':'normal','word-spacing':'normal','dominant-baseline':'auto',
   color:'black',fill:'black','fill-rule':'nonzero','fill-opacity':'1','clip-rule':'nonzero',
   stroke:'none','stroke-width':'1','stroke-opacity':'1','stroke-linecap':'butt',
   'stroke-linejoin':'miter','stroke-miterlimit':'4','stroke-dasharray':'none',

@@ -43,6 +43,8 @@ async function importSVG(origin,signal,doc,{svg,name,documentId}){
   const options=image?{documentId,image:{width:image.width,height:image.height,frame:image.frame,
     colorSpace:image.colorSpace,compositionColorSpace:image.compositionColorSpace,
     layers:image.layers.map(({id})=>({id}))}}:{workingSpace:doc.paint.workingColorSpace};
+  if(doc.paint.textFonts)options.fonts=Object.fromEntries(Object.entries(doc.paint.textFonts)
+    .map(([id,{family,weights,italic}])=>[id,{family,weights,italic}]));
   if(importing)throw Error('正在导入其他 SVG，请稍后重试');
   importing=true;
   try{
@@ -72,7 +74,7 @@ export async function drawingPlan(doc,b,origin,signal){
     case 'svg': {
       const {exportDrawingSVG}=await import('./public/drawing-svg-export.mjs');
       if(layerIds?.some(id=>!layers.some(l=>l.id===id)))throw Error('找不到指定的矢量图层');
-      return {svg:exportDrawingSVG(image,layerIds)};
+      return {svg:exportDrawingSVG(image,layerIds,doc.paint)};
     }
     case 'anchor':
       return anchorPlan(documentId,layers,layerId,{index:b.index,action:b.edit,contour:b.contour,point:b.point});

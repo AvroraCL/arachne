@@ -282,7 +282,7 @@ export function createDocumentEditor(ctx,bridge){
     const saveSVG=ids=>{
       if(!stillOnImageSelection(project,origin)||project.document.revision!==origin.revision)
         throw Error('画板或选择已变化，请重新选择导出范围');
-      downloadDrawingSVG(image,ids);
+      downloadDrawingSVG(image,ids,project.document.paint);
     };
     choices.push(null,{label:'矢量画板 SVG',icon:'pen',run:()=>saveSVG()},
       {label:'选中路径 SVG',icon:'pen',enabled:!!selection.length,run:()=>saveSVG(selection)},null,...colorChoices);
@@ -1891,13 +1891,17 @@ export function createDocumentEditor(ctx,bridge){
     if(file.size>clipboardImageLimit)throw Error('SVG 不能超过 24 MiB');
     const [{svgPlan},text]=await Promise.all([import('./drawing-svg.mjs'),file.text()]);
     if(disposed||!stillOnImageSelection(project,origin))return;
-    const {operations,documentId,layerId}=svgPlan(text,file.name,{workingSpace:project.document.paint.workingColorSpace,...options});
+    const {operations,documentId,layerId}=svgPlan(text,file.name,{workingSpace:project.document.paint.workingColorSpace,fonts:project.document.paint.textFonts,...options});
     await project.commands(operations,origin);
     if(!disposed&&stillOnImageSelection(project,origin)){
       selectImage(project,{documentId,layerId,target:'pixels'},{reveal:true});
       const steps=operations[0]?.steps??operations;
       const masks=steps.filter(op=>op.action==='createMask').length;
-      reportClipboard(imageSelectionOrigin(project),'SVG 已导入为 '+steps.filter(op=>op.kind==='shape').length+' 个路径图层'+
+      const summary=[['shape','路径'],['text','文字']].flatMap(([kind,label])=>{
+        const count=steps.filter(op=>op.kind===kind).length;
+        return count?[count+' 个'+label+'图层']:[];
+      });
+      reportClipboard(imageSelectionOrigin(project),'SVG 已导入为 '+summary.join('、')+
         (masks?'，保留 '+masks+' 个裁剪组蒙版':''));
     }
   }

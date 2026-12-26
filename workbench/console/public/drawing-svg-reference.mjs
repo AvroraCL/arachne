@@ -6,7 +6,7 @@ import {drawingLayerLimit,planDrawingVector} from './uv-selection-geometry.mjs';
 const xlink='http://www.w3.org/1999/xlink';
 const svg='http://www.w3.org/2000/svg';
 const inkscape='http://www.inkscape.org/namespaces/inkscape';
-const graphics=new Set(['g','use','rect','path','line','polygon','polyline','circle','ellipse']);
+const graphics=new Set(['g','use','text','rect','path','line','polygon','polyline','circle','ellipse']);
 const invalid='SVG 实例只能引用本文件内的图形、图层组或符号';
 const limit='SVG 实例展开后过于复杂，请拆分文件';
 const reference=node=>{
@@ -99,12 +99,13 @@ export function expandSVGReferences(root,width,height){
   const defs=doc.createElementNS(svg,'defs');
   const copy=(node,depth,instance,width,height)=>{
     if(depth>64||++nodes>imageLayerLimit*8)throw Error(limit);
+    if(node.localName==='text'&&(bytes+=node.textContent.length)>24*1024*1024)throw Error(limit);
     for(const a of node.attributes){
       bytes+=a.name.length+a.value.length;
       if(bytes>24*1024*1024)throw Error(limit);
     }
     const isUse=node.localName==='use',isSymbol=node.localName==='symbol';
-    const result=isUse||isSymbol?doc.createElementNS(svg,'g'):node.cloneNode(false);
+    const result=isUse||isSymbol?doc.createElementNS(svg,'g'):node.cloneNode(node.localName==='text');
     if(isUse||isSymbol){
       for(const a of node.attributes){
         if(['x','y','width','height','href','viewBox','preserveAspectRatio','overflow'].includes(a.localName))continue;
@@ -128,6 +129,7 @@ export function expandSVGReferences(root,width,height){
       if(!source||!graphics.has(source.localName)&&source.localName!=='symbol')throw Error(invalid+' (#'+id.slice(0,72)+')');
       if(stack.has(id))throw Error('SVG 实例存在循环引用');
       stack.add(id);
+      if(node.closest('clipPath')&&source.localName==='text')throw Error('请将裁剪文字转为路径');
       if(source.localName==='symbol'){
         if(node.closest('clipPath'))throw Error('请将 SVG 裁剪定义中的符号实例转为普通路径');
         result.append(symbolInstance(node,source,width,height,defs,
