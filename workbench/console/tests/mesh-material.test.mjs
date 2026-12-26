@@ -36,11 +36,19 @@ test('independent copies follow the chosen object only and clone texture edits w
   const name=base+'.001';
   assert.deepEqual(unique.materialCopies,[{source:base,name}]);
   const project={source:{material:base},paint:{base:{color:'#222222'},baseChannels:{metallic:false},layers:[{id:'A',values:{color:'#abcdef'}}],
+    textureLayout:{[base]:{size:2048,tiles:[{number:1002,color:'#112233',maps:{roughness:{color:'#555555'}}}]}},
     uvTransfers:[{material:base,from:'a',to:'b',layers:[{id:'A'}]}],materialGraph:{nodes:[]}}};
   copyMaterialUsers(project,unique.materialCopies);
   const slot=project.paint.textureSets[name];
   assert.deepEqual(slot.layers,project.paint.layers);
   assert.equal(slot.baseChannels.metallic,false);
+  const layouts=project.paint.textureLayout;
+  assert.deepEqual(layouts[name],layouts[base]);
+  layouts[name].tiles[0].maps.roughness.color='#ffffff';
+  assert.equal(layouts[base].tiles[0].maps.roughness.color,'#555555');
+  layouts.other={size:512,tiles:[]};
+  assert.throws(()=>copyMaterialUsers(project,[{source:base,name:'other'}]),/已占用/);
+  assert.equal(layouts.other.size,512);
   slot.layers[0].values.color='#000000';slot.materialGraph.nodes.push(1);
   assert.equal(project.paint.layers[0].values.color,'#abcdef');
   assert.equal(project.paint.materialGraph.nodes.length,0);
