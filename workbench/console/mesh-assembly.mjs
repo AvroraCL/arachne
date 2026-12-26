@@ -232,7 +232,7 @@ export function assembleMesh(op,{file,doc,changed,hidden,part,primitiveCount,ind
       const triangles=duplicateFaces(input,groups[i],changes[0].geometry,transform,indexSelection);
       picked.push({primitive:i,triangles});
     }
-    return {selection:{node,parts:picked,...picked[0]}};
+    return {selection:{node,parts:picked,...picked[0]},bindingFrames:{type,node,groups,copies}};
   }else if(partitions.has(type)){
     const original=source(node);
     const targets=[node,...created.map(c=>c.node)];
@@ -270,5 +270,7 @@ export function assembleMesh(op,{file,doc,changed,hidden,part,primitiveCount,ind
   const bindingFrames=type==='setOrigin'&&op.mode==='bounds'?
     op.nodes.map(node=>({node,geometry:changes.find(c=>c.node===node)?.geometry})):
     type==='setOrigin'||type==='applyTransform'?changes.filter(c=>c.geometry):undefined;
-  return {selection,copies,bindingFrames:type==='joinObjects'?{type,node,changes}:bindingFrames};
+  const bindings=type==='joinObjects'?{type,node,changes}:
+    partitions.has(type)||type==='duplicateObjects'?{type,node,groups,copies}:bindingFrames;
+  return {selection,copies,bindingFrames:bindings};
 }

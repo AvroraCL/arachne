@@ -26,12 +26,12 @@ function layout(file,node,step,first=0,limit){
     // Rebuilding interleaved polygon groups can reorder the source triangles.
     const groups=p.extras?.arachneFaceGroups;
     if(groups?.some((g,i)=>i&&g<groups[i-1]))mismatch();
-    return {start,count,ids,length};
+    return {start,count,ids,length,groups};
   });
   function stream(slot,copy){
     const part=streams[!split||!copy?slot:slots+slot*(copies-1)+copy-1];
     const offset=split?0:part.length*copy;
-    return {start:part.start,length:part.length,row(i){
+    return {start:part.start,length:part.length,groups:part.groups,row(i){
       const id=part.ids?part.ids[offset+i]:offset+i;
       if(!Number.isInteger(id)||id<0||id>=part.count)mismatch();
       return part.start+id;
@@ -94,6 +94,16 @@ export function rigBindings(before,after,request,steps,owners,frames,trace){
       if(slot!==output.doc.meshes[output.doc.nodes[node].mesh].primitives.length)mismatch();
       return [...plans,{join:members}];
     }
+    if(frames.type==='duplicateObjects'){
+      for(const {sourceName,name} of frames.copies)if(owners.includes(sourceName))
+        plans.push({split:[{name:sourceName},{name}],duplicate:true});
+      return plans;
+    }
+    if(frames.groups){
+      const name=input.doc.nodes[frames.node].name;
+      if(owners.includes(name))return partitionPlan(input,output,frames,name);
+      return;
+    }
     for(const change of frames){
       const name=input.doc.nodes[change.node].name;
       if(owners.includes(name))plans.push(copyPlan(input,output,change,null,name));
@@ -128,6 +138,46 @@ export function rigBindings(before,after,request,steps,owners,frames,trace){
     plans.push(copyPlan(input,output,current,old,name,trace));
   }
   if(plans.length)return plans;
+}
+
+// Reuse the native polygon labels in the same slot/face order as assembleMesh.
+// Output rows are concatenated by owner for a single sparse remap.
+function partitionPlan(input,output,{type,node,groups,copies},name){
+  const from=layout(input,node),duplicate=type==='duplicateFaces';
+  const to=[node,...copies.map(c=>c.node)].map(id=>layout(output,id));
+  let size=0;
+  const members=to.map((target,i)=>{
+    const start=size;
+    size+=target.size;
+    return {start,size:target.size,name:i?copies[i-1].name:name};
+  });
+  const source=new Uint32Array(size),slots=new Uint32Array(to.length);
+  for(let i=0;i<from.slots;i++){
+    const src=from.stream(i,0),streams=new Map();
+    for(let pass=0;pass<=(duplicate?1:0);pass++){
+      let face=-1;
+      for(let k=0;k<src.length;k+=3){
+        if(!k||!src.groups||src.groups[k/3]!==src.groups[k/3-1])face++;
+        const label=groups[i][face];
+        if(pass&&!label)continue;
+        const index=duplicate?0:label;
+        if(!to[index])mismatch();
+        if(!streams.has(index))streams.set(index,{dst:to[index].stream(slots[index]++,0),cursor:0});
+        const stream=streams.get(index);
+        for(let j=0;j<3;j++){
+          const row=src.row(k+j)+1,dest=members[index].start+stream.dst.row(stream.cursor++);
+          if(source[dest]&&source[dest]!==row)mismatch();
+          source[dest]=row;
+        }
+      }
+      if(face+1!==groups[i].length)mismatch();
+    }
+    for(const {dst,cursor} of streams.values())if(cursor!==dst.length)mismatch();
+  }
+  if(source.includes(0)||to.some((target,i)=>target.slots!==slots[i]))mismatch();
+  const plans=[{source,count:from.size,name}];
+  if(!duplicate)plans.push({split:members});
+  return plans;
 }
 
 function copyPlan(input,output,step,old,name,trace,target){
@@ -182,6 +232,7 @@ function copyPlan(input,output,step,old,name,trace,target){
 
 export function applyRigBindings(clip,plan){
   if(plan.join)return joinBindings(clip,plan.join);
+  if(plan.split)return splitBindings(clip,plan.split,plan.duplicate);
   const {name,source,count,cuts,removed,matrix,copyRows,axis,oldAxis}=plan;
   // Shape displacements are vectors in the mesh's local frame, never points.
   function transform(delta,copy){
@@ -293,4 +344,79 @@ function joinBindings(clip,members){
     append(deltas,s.deltas,member);
     s.object=active;s.deltas=deltas;
   }
+}
+
+function splitBindings(clip,members,duplicate){
+  const original=members[0].name;
+  let total=0;
+  function partition(rows){
+    const result=members.map(()=>({}));
+    let i=0;
+    // Canonical vertex keys are integer indices and enumerate in numeric order.
+    for(const key of Object.keys(rows??{})){
+      if(duplicate){
+        checkRows(total+=2);
+        result[0][key]=rows[key];
+        result[1][key]=Array.isArray(rows[key])?rows[key].slice():rows[key];
+      }else{
+        checkRows(++total);
+        while(i+1<members.length&&+key>=members[i+1].start)i++;
+        result[i][+key-members[i].start]=rows[key];
+      }
+    }
+    return result;
+  }
+  const limit=()=>{throw Error('分离或复制后的绑定物体、形态键或动画轨道超出工程容量');};
+  for(const b of clip.bones??[]){
+    const skin=b.object===original?b:Object.hasOwn(b.bindings??{},original)?b.bindings[original]:null;
+    if(!skin)continue;
+    if(Object.keys(b.bindings??{}).length+members.length-1>256)limit();
+    const rows=partition(skin.weights);
+    skin.weights=rows[0];
+    for(let i=1;i<members.length;i++){
+      const value={weight:skin.weight,weights:rows[i]};
+      Object.defineProperty(b.bindings??={},members[i].name,{value,writable:true,enumerable:true,configurable:true});
+    }
+  }
+  // A shape is scoped to one object. Keep its original ID for the first
+  // surviving part, and give every other nonempty part its own matching track.
+  const ids=new Set([...(clip.bones??[]),...(clip.shapes??[])].map(item=>item.id));
+  let keys=clip.tracks?.reduce((n,t)=>n+t.keys.length,0)??0;
+  let actionKeys=(clip.actions?.reduce((n,a)=>n+a.track.keys.length,0)??0)+
+    (clip.strips?.reduce((n,a)=>n+a.action.keys.length,0)??0);
+  let n=1;
+  function cloneTracks(kind,from,target){
+    for(const [key,field,max] of [['tracks',null,capacity.bones],['actions','track',256],['strips','action',256],['drivers',null,512]]){
+      const list=clip[key];
+      if(!list)continue;
+      for(const entry of list.slice()){
+        const track=field?entry[field]:entry;
+        if(track.kind!==kind||track.target!==from)continue;
+        if(list.length>=max)limit();
+        if(key==='tracks'&&(keys+=track.keys.length)>capacity.keys)limit();
+        if(field&&(actionKeys+=track.keys.length)>capacity.keys*2)limit();
+        const copy=structuredClone(entry);
+        (field?copy[field]:copy).target=target;
+        list.push(copy);
+      }
+    }
+  }
+  for(const shape of clip.shapes?.slice()??[]){
+    if(shape.object!==original)continue;
+    const rows=partition(shape.deltas);
+    let used=false;
+    for(const [i,deltas] of rows.entries()){
+      if(!duplicate&&!Object.keys(deltas).length)continue;
+      if(!used){
+        shape.object=members[i].name;shape.deltas=deltas;used=true;
+      }else{
+        if(clip.shapes.length>=256)limit();
+        while(ids.has('shape-copy-'+n))n++;
+        const id='shape-copy-'+n++;
+        clip.shapes.push({...shape,id,object:members[i].name,deltas});
+        cloneTracks('shape',shape.id,id);
+      }
+    }
+  }
+  for(let i=1;i<members.length;i++)cloneTracks('object',original,members[i].name);
 }

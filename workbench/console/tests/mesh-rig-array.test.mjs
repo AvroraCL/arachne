@@ -183,6 +183,15 @@ test('mesh edits remap imported weights and shapes across split rows, material s
     assert.deepEqual(await bindings(read(id)),previous);
     travel(id,undo.revision,'redo');
     assert.deepEqual(await bindings(read(id)),expected);
+    await editProjectMesh(read(id),{revision:read(id).revision,operation:{type:'separateLoose',node}});
+    const reopened=JSON.parse(execFileSync(process.execPath,['--input-type=module','-e',
+      "import {read} from './store.mjs'; console.log(JSON.stringify(read(process.argv[1])))",id],
+      {cwd:path.resolve(import.meta.dirname,'..'),encoding:'utf8'}));
+    const split=expected.map((p,i)=>({...p,name:i<2?active:active+'.001'}));
+    assert.deepEqual(await bindings(reopened),split);
+    assert.deepEqual(reopened.paint.animation.tracks,before.paint.animation.tracks);
+    const output=JSON.parse(await (await writeMotion(reopened.paint.animation,'gltf',await rig(reopened))).text());
+    assert(output.meshes.every(m=>m.primitives[0].targets.length===1));
   }
 
   {
@@ -198,5 +207,34 @@ test('mesh edits remap imported weights and shapes across split rows, material s
     assert(meshes.slice(0,2).every(m=>m.weights.every(row=>row.length===1&&row[0][0]===null)));
     assert(meshes.slice(2).every(m=>m.weights.every(row=>row.length===2&&row.every(([id])=>id))));
     assert(read(id).paint.animation.bones.every(b=>b.object==='Right'&&b.weight===0));
+  }
+
+  for(const type of ['separateMaterial','separateFaces','duplicateFaces','duplicateObjects']){
+    const {id}=await importModelProject(file,await fs.mkdtemp(tmp.path+'/in-'),'glb',{name:type});
+    const before=read(id),original=await bindings(before);
+    const operation={type,node:1,nodes:[1]};
+    if(type.endsWith('Faces'))operation.parts=[{primitive:0,selected:[1]}];
+    const edited=await editProjectMesh(before,{revision:before.revision,operation});
+    const after=read(id),actual=await bindings(after);
+    const owner='Right.001',indices=[0,1,2,3,2,4];
+    const part=(p,ids=indices,name='Right')=>({name,rows:ids.map(i=>original[p].rows[i])});
+    const expected=type==='separateMaterial'?[part(2),part(3,indices,owner)]:
+      type==='separateFaces'?[part(2,[0,1,2]),part(3),part(2,[3,2,4],owner)]:
+      type==='duplicateFaces'?[part(2,[...indices,3,2,4]),part(3)]:
+      [...original.slice(2),...original.slice(2).map(p=>({...p,name:owner}))];
+    assert.deepEqual(actual,[...original.slice(0,2),...expected]);
+    const animation=after.paint.animation;
+    assert.equal(animation.shapes.length,type==='duplicateFaces'?2:3);
+    for(const shape of animation.shapes){
+      const track=animation.tracks.find(t=>t.kind==='shape'&&t.target===shape.id);
+      assert.ok(track);
+      assert.deepEqual(track.keys,before.paint.animation.tracks.find(t=>t.kind==='shape').keys);
+    }
+    const exported=JSON.parse(await (await writeMotion(animation,'gltf',await rig(after))).text());
+    assert(exported.meshes.every(m=>m.primitives[0].targets.length===1));
+    const undo=travel(id,edited.revision,'undo');
+    assert.deepEqual(await bindings(read(id)),original);
+    travel(id,undo.revision,'redo');
+    assert.deepEqual(await bindings(read(id)),actual);
   }
 });
