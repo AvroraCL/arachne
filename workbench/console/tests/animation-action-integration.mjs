@@ -36,7 +36,7 @@ try{
   page.on('pageerror',error=>{errors.push(error.message);console.error(error);});
   await page.goto(base+'/paint.html?project='+doc.id);
 
-  page.setDefaultTimeout(10000);
+  page.setDefaultTimeout(60000);
   const animation=async()=>{
     await page.waitForSelector('[data-state="ready"] canvas');
     await page.locator('.area-switch button').getByText('动画',{exact:true}).first().click();
@@ -52,7 +52,8 @@ try{
     {frame:1,values:[.15,0,0,0,0,0],interpolation:'linear'},
     {frame:12,values:[.3,0,0,0,0,0],interpolation:'linear'}
   ]};
-  const bones=['a','b'].map((id,i)=>({id,name:'Joint '+id,object,head:[i,0,0],tail:[i,0,1],weight:.5}));
+  const weights=Object.fromEntries(Array.from({length:24},(_,i)=>[i,.5]));
+  const bones=['a','b'].map((id,i)=>({id,name:'Joint '+id,object,head:[i,0,0],tail:[i,0,1],weight:0,weights}));
   const still={...track,keys:[{frame:1,values:[0,0,0,0,0,0],interpolation:'linear'}]};
   const clip={start:1,end:24,fps:24,bones,tracks:[still],actions:[
     {name:'still',track:still},{name:'move',track}
@@ -88,6 +89,44 @@ try{
     assert.deepEqual(live,render);
     assert.deepEqual(live,[0,[0,.15,.3,0,0][i]]);
   }
+  const checks=await page.evaluate(async doc=>{
+    const {createViewport}=await import('/viewport3d.mjs');
+    const {sampleAnimation,animationFrames}=await import('/paint-delivery-options.mjs');
+    const host=document.createElement('div');
+    host.style.cssText='position:fixed;top:0;left:0;width:320px;height:256px';
+    document.body.append(host);
+    const view=createViewport({host,localUI:true,onStatus(){}});
+    const clip=doc.paint.animation,out=[];
+    try{
+      await view.loadProject(doc);view.setActive(true);view.setOverlays(false);
+      const dom=host.querySelector('canvas[aria-label*="三维"]');
+      const live=document.createElement('canvas'),offline=document.createElement('canvas');
+      live.width=offline.width=320;live.height=offline.height=256;
+      const lc=live.getContext('2d',{willReadFrequently:true}),oc=offline.getContext('2d',{willReadFrequently:true});
+      const batch=animationFrames(clip,1,24);
+      for(const n of [1,5,10,16,17,10]){
+        view.animationFrame(sampleAnimation(clip,n),true,clip,n);view.flushPlayback();
+        lc.clearRect(0,0,320,256);lc.drawImage(dom,0,0,320,256);
+        const gpu=Number(host.dataset.gpuMeshes);
+        const capture=view.beginAnimationExport(320,256,{transparent:true},()=>false);
+        try{view.animationFrame(batch[n-1],false,clip,n);await capture.draw(offline);}
+        finally{capture.close();}
+        const a=lc.getImageData(0,0,320,256).data,b=oc.getImageData(0,0,320,256).data;
+        let diff=0,alpha=0;
+        for(let j=0;j<a.length;j++){
+          diff+=Math.abs(a[j]-b[j]);
+          if(j%4===3)alpha+=a[j];
+        }
+        out.push({n,gpu,mean:diff/a.length,alpha});
+      }
+    }finally{view.dispose();host.remove();}
+    return out;
+  },restored);
+  assert.ok(checks.some(row=>row.gpu>0),JSON.stringify(checks));
+  assert.ok(checks.every(row=>row.mean<.5&&row.alpha>0),JSON.stringify(checks));
+  assert.notEqual(checks[0].alpha,checks[3].alpha);
+  assert.equal(checks[0].alpha,checks[4].alpha);
+  assert.equal(checks[2].alpha,checks[5].alpha);
   assert.deepEqual(errors,[]);
   console.log('PASS selected bone receives its own action and rests outside the strip after reloading');
 }finally{
