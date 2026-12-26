@@ -205,3 +205,19 @@ test('layers compositions support vertical/4K sizes, standard fps, styled text a
     assert.throws(()=>validateComposition({...p,...bad},assets));
   }
 });
+
+test('splitting a scene keeps the transition only at its original entrance',async()=>{
+  for(const transition of ['fade','dissolve']){
+    const {project,assets}=blankComposition();
+    const first=sceneShot(null,60),shot={...sceneShot(null,60),transition,transitionFrames:6};
+    project.shots.push(first,shot);
+    const right=splitItem(project,shot,60);
+    assert.equal(right.transition??'cut','cut');
+    assert.equal(right.transitionFrames,undefined);
+    const file=new Blob([await encodeComposition(project,assets,zipSync)]);
+    const {project:{shots}}=await openComposition(file,unzipSync);
+    assert.equal(shots[1].transition,transition);
+    assert.equal(shots[1].transitionFrames,6);
+    assert.equal(shots[2].transition??'cut','cut');
+  }
+});
