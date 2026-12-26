@@ -147,20 +147,6 @@ pub fn stage_release_demo(
     Ok(())
 }
 
-pub(crate) fn copy_directory(source: &Path, destination: &Path) -> Result<()> {
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
-        let target = destination.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            fs::create_dir(&target)?;
-            copy_directory(&entry.path(), &target)?;
-        } else {
-            fs::copy(entry.path(), target)?;
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn stage_directory(target: &Path) -> Result<StageDir> {
     let parent = target.parent().ok_or("示例工程目标目录无效")?;
     fs::create_dir_all(parent)?;
@@ -243,7 +229,7 @@ fn install_project(
         )?;
         write_json(&staged.0.join("project.json"), &document)?;
     } else {
-        copy_directory(template, &staged.0)?;
+        staged.copy_from(template)?;
     }
     finish_project_install(&staged, target)
 }

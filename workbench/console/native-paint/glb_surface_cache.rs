@@ -520,6 +520,35 @@ impl StageDir {
         fs::create_dir(&folder)?;
         Ok(Self(folder))
     }
+
+    /// Copy only regular entries into this unpublished directory. Directory
+    /// links must not turn a staged registration into an external tree.
+    pub(crate) fn copy_from(&self, source: &Path) -> io::Result<()> {
+        fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+            for entry in fs::read_dir(from)? {
+                let entry = entry?;
+                let path = entry.path();
+                let dest = to.join(entry.file_name());
+                let kind = entry.file_type()?;
+                if kind.is_dir() {
+                    fs::create_dir(&dest)?;
+                    copy_tree(&path, &dest)?;
+                } else if kind.is_file() {
+                    let size = entry.metadata()?.len();
+                    if fs::copy(&path, &dest)? != size {
+                        return Err(io::Error::new(ErrorKind::InvalidData, "暂存文件长度发生变化"));
+                    }
+                } else {
+                    return Err(io::Error::new(ErrorKind::InvalidData, "暂存目录中含链接或特殊文件"));
+                }
+            }
+            Ok(())
+        }
+        if !source.symlink_metadata()?.is_dir() || self.0.canonicalize()?.starts_with(source.canonicalize()?) {
+            return Err(io::Error::new(ErrorKind::InvalidInput, "暂存目录无效"));
+        }
+        copy_tree(source, &self.0)
+    }
 }
 
 impl Drop for StageDir {
