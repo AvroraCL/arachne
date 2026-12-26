@@ -6,7 +6,8 @@ function depends(s,node){
 }
 // Absolute object transforms survive a topology change. UV and point edits
 // index the old mesh and still require an explicit remap.
-export const geometryFrame=(frame,node)=>frame.changes.some(c=>c.node===node&&(!c.matrix||c.offsets||c.uv));
+export const geometryFrame=(frame,node,retainUV=false)=>frame.changes.some(c=>c.node===node&&
+  (c.offsets||(!c.matrix&&!(retainUV&&c.uv))));
 function checkTail(steps,index){
   const node=steps[index].node;
   if(steps.slice(index+1).some(s=>depends(s,node)||s.node===node&&(!stackModifier(s)||s.cageMoves)))
@@ -34,13 +35,18 @@ export function syncLinks(steps,index,frames,baked){
 // Stacks share the chronological edit log. Never move row-addressed operations
 // or bake an unrelated object to make a local reorder appear to succeed.
 function orderStack(steps,frames,{index,action,to,node}){
-  const rows=steps.map(s=>({node:s.node,movable:linkable(s),barrier:!stackModifier(s)||!!s.cageMoves,
+  const rows=steps.map(s=>({node:s.node,kind:s.type,movable:linkable(s),barrier:!stackModifier(s)||!!s.cageMoves,
     dependency:!!depends(s,node)}));
-  const plan=modifierOrder({node,index,action,to,rows,boundaries:frames.map(f=>f.at)});
+  const uv=frames.flatMap((f,i)=>f.changes.some(c=>c.node===node&&c.uv)?[i]:[]);
+  const plan=modifierOrder({node,index,action,to,rows,uv,boundaries:frames.map(f=>f.at)});
   const remaining=[],bakeFrames=[];
   for(const [i,frame] of frames.entries()){
     const at=plan.bakeAt[i];
     let {changes}=frame;
+    if(plan.uvAt[i]!==plan.at[i]){
+      remaining.push({at:plan.uvAt[i],changes:changes.filter(c=>c.node===node&&c.uv)});
+      changes=changes.filter(c=>c.node!==node||!c.uv);
+    }
     if(at!=null){
       const local=changes.filter(c=>c.node===node);
       if(local.length)bakeFrames.push({at,changes:local});
@@ -57,9 +63,12 @@ export function moveLocal(steps,index,direction,frames){
   let to=index+direction;
   while(steps[to]&&steps[to].node!==node)to+=direction;
   if(!steps[to])throw Error('只能与相邻的同物体修改器交换顺序');
-  if(frames.some(f=>f.at>Math.min(index,to)&&geometryFrame(f,node)))
+  if(frames.some(f=>f.at>Math.min(index,to)&&geometryFrame(f,node,true)))
     throw Error('修改器之后已有变换或 UV 编辑，请先撤销相关操作');
-  return orderStack(steps,frames,{action:'move',index,to,node}).steps;
+  const result=orderStack(steps,frames,{action:'move',index,to,node});
+  frames.length=0;
+  for(const frame of result.frames)frames.push(frame);
+  return result.steps;
 }
 
 export function planStack(previous,cmd,limit){
@@ -69,7 +78,7 @@ export function planStack(previous,cmd,limit){
   if(action==='unlink'&&s.link){
     steps[index]={...s};delete steps[index].link;return {steps:dropOrphans(steps),frames};
   }
-  if(frames.some(f=>geometryFrame(f,node)||action==='link'&&geometryFrame(f,to)))
+  if(frames.some(f=>geometryFrame(f,node,action!=='link')||action==='link'&&geometryFrame(f,to)))
     throw Error('此物体存在顶点变换或 UV 编辑，请先撤销相关操作');
   if(action==='apply'){
     const prefix=steps.slice(0,index+1);

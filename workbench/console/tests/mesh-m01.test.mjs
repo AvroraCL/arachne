@@ -8,6 +8,7 @@ import {editTopology} from '../mesh-topology-edit.mjs';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
 import {unpack,writer,loadPart,boundary,polygonNormal,worldMatrix} from '../mesh-glb.mjs';
 import {inspectObject} from '../mesh-inspection.mjs';
+import {readUVLayout} from '../mesh-uv.mjs';
 import {createModelEditSelection} from '../public/uv-selection-geometry.mjs';
 
 const archive=readFileSync(new URL('../../../examples/m01/M-01.arcd',import.meta.url));
@@ -17,6 +18,27 @@ const file=unpack(source);
 const nodeFor=name=>file.doc.nodes.findIndex(n=>n.name===name);
 const parts=selected=>({parts:[{primitive:0,selected}]});
 const apply=(node,type,params,bytes=source)=>evaluateMesh(bytes,{operation:{node,primitive:0,type,...params}});
+
+test('M-01 阵列增减、应用和法线排序保留 UV，删除已编辑副本会被拦截',async()=>{
+  const node=nodeFor('Dorsal'),material=file.doc.materials[file.doc.meshes[file.doc.nodes[node].mesh].primitives[0].material].name;
+  const array=count=>({type:'array',node,primitive:0,count,mm:400,axis:'X'});
+  const layout=b=>readUVLayout(unpack(b),material).layout.find(p=>p.node===node);
+  const uv=async(b,id)=>(await evaluateMesh(b,{operation:{type:'uvEdit',material,
+    changes:[{node,primitive:0,points:[[id,.25,.375]]}]}})).bytes;
+  const a=await uv((await evaluateMesh(source,{operation:array(2)})).bytes,0);
+  const resize=async(b,count)=>(await evaluateMesh(b,{index:0,operation:array(count)})).bytes;
+  const bigger=await resize(a,3);
+  const normals=await apply(node,'weightedNormals',{},a);
+  const stack=async(b,action,index=0,to)=>(await evaluateMesh(b,{stack:{node,action,index,to}})).bytes;
+  for(const b of [bigger,await resize(bigger,2),await stack(a,'apply'),await stack(a,'duplicate'),
+    await stack(normals.bytes,'move',1,0),await stack(normals.bytes,'apply',1)]){
+    assert.deepEqual(layout(b).vertices[0],[.25,.375]);
+  }
+  const last=await uv(bigger,layout(bigger).vertices.length-1);
+  await assert.rejects(resize(last,2),/UV/);
+  const mirror=await apply(node,'mirror',{axis:'X',mm:800},a);
+  await assert.rejects(stack(mirror.bytes,'move',1,0),/UV/);
+});
 
 test('M-01 移动上盖后可以排序、复制、应用修改器，位置不变',async()=>{
   const node=nodeFor('Dorsal');

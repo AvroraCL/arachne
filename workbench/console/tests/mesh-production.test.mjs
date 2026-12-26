@@ -125,7 +125,11 @@ test('applying a stack retains scale-dependent spacing and protects indexed UV e
   assert.deepEqual(coords(baked),coords(b));
   const material=unpack(a).doc.materials[0].name;
   const uv=(await evaluateMesh(a,{operation:{type:'uvEdit',material,changes:[{node:0,primitive:0,points:[[0,.2,.3]]}]}})).bytes;
-  for(const action of ['duplicate','apply'])await assert.rejects(stack(uv,action,0),/UV/);
+  for(const action of ['duplicate','apply']){
+    const result=readUVLayout(unpack(await stack(uv,action,0)),material);
+    const [u,v]=result.layout.find(p=>p.node===0).vertices[0];
+    assert.ok(Math.abs(u-.2)<1e-6&&Math.abs(v-.3)<1e-6);
+  }
 });
 test('linked stacks propagate parameters, detach, reorder and bake actual mesh prefixes',async()=>{
   const array={type:'array',axis:'X',mm:3000,count:2};

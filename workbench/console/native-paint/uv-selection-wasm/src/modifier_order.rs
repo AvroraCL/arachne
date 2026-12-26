@@ -5,6 +5,8 @@ use serde_json::{json, Value};
 
 #[derive(Deserialize)]
 struct Row {
+    #[serde(default)]
+    kind: String,
     node: Option<u32>,
     movable: bool,
     barrier: bool,
@@ -13,6 +15,8 @@ struct Row {
 
 #[derive(Deserialize)]
 struct Request {
+    #[serde(default)]
+    uv: Vec<usize>,
     action: String,
     node: u32,
     index: usize,
@@ -23,6 +27,7 @@ struct Request {
 
 fn plan(input: Request) -> Result<Value, &'static str> {
     let Request {
+        uv,
         action,
         node,
         index,
@@ -35,7 +40,7 @@ fn plan(input: Request) -> Result<Value, &'static str> {
         return Err("修改器记录已变化");
     }
     let mut order: Vec<_> = (0..rows.len()).collect();
-    let mut at = boundaries;
+    let mut at = boundaries.clone();
     let mut bake = Vec::new();
     let mut bake_at = Vec::new();
     match action.as_str() {
@@ -102,7 +107,42 @@ fn plan(input: Request) -> Result<Value, &'static str> {
         }
         _ => return Err("不支持的修改器操作"),
     }
-    Ok(json!({"order":order,"at":at,"bake":bake,"bakeAt":bake_at}))
+    // UV frames address triangulated corners. Normal weighting does not
+    // change them. Array duplication only appends if it is the final
+    // topology operation before the edit. Baking preserves the prefix.
+    let mut uv_at = at.clone();
+    if action != "apply" && !uv.is_empty() {
+        let topology = |i: usize| local(i) && rows[i].kind != "weightedNormals";
+        let old: Vec<_> = (0..rows.len()).filter(|&i| topology(i)).collect();
+        let new: Vec<_> = order
+            .iter()
+            .enumerate()
+            .filter(|(_, i)| topology(**i))
+            .collect();
+        let common = old
+            .iter()
+            .zip(&new)
+            .take_while(|(i, (_, j))| **i == **j)
+            .count();
+        for frame in uv {
+            let end = *at.get(frame).ok_or("UV 记录已变化")?;
+            let n = old.partition_point(|&i| i < boundaries[frame]);
+            let m = new.partition_point(|(i, _)| *i < end);
+            if n > common {
+                return Err("排序会改变已编辑 UV 对应的面，请先调整 UV");
+            }
+            if action == "duplicate" && n != m {
+                if rows[index].kind != "array" || n == 0 || old[n - 1] != index {
+                    return Err("复制会改变已编辑 UV 对应的面");
+                }
+            } else if n != m {
+                // Keep the same topology prefix when a normal operation
+                // crosses a UV edit. Other objects keep their own times.
+                uv_at[frame] = if n == 0 { new[0].0 } else { new[n - 1].0 + 1 };
+            }
+        }
+    }
+    Ok(json!({"order":order,"at":at,"bake":bake,"bakeAt":bake_at,"uvAt":uv_at}))
 }
 
 pub(super) fn process(bytes: &[u8]) -> Value {
