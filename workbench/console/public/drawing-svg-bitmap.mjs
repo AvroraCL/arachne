@@ -15,6 +15,7 @@ export function pngSize(data){
   if(typeof data!=='string'||data.length<32||data.length>svgBytes||!data.startsWith('iVBORw0KGgoAAAANSUhEUg')||
     !/^[A-Za-z0-9+/]+={0,2}$/.test(data))throw Error(invalid);
   const bytes=Uint8Array.from(atob(data.slice(0,32)),c=>c.charCodeAt(0));
+  if(bytes.length!==24)throw Error(invalid);
   const view=new DataView(bytes.buffer),width=view.getUint32(16),height=view.getUint32(20);
   if(!width||!height||width>8192||height>8192)throw Error('SVG 内嵌 PNG 宽高必须为 1 至 8192 像素');
   return {width,height};
@@ -60,6 +61,10 @@ function imageFrame(node,png,w,h){
   const width=a??(b===null?png.width:b*png.width/png.height),height=b??width*png.height/png.width;
   if(width<0||height<0)throw Error('SVG 图片尺寸无效');
   return {x:coordinate(node,'x',w),y:coordinate(node,'y',h),width,height};
+}
+
+export function bitmapBounds(node,images,view){
+  return imageFrame(node,source(node,images),view[2],view[3]);
 }
 
 // A slice crops to its own viewport. Preserve the crop as a removable group

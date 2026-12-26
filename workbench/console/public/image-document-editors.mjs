@@ -284,8 +284,17 @@ export function createDocumentEditor(ctx,bridge){
         throw Error('画板或选择已变化，请重新选择导出范围');
       return downloadDrawingSVG(image,ids,project.document.paint,origin,signal);
     };
-    choices.push(null,{label:'矢量画板 SVG',icon:'pen',run:()=>saveSVG()},
-      {label:'选中路径 SVG',icon:'pen',enabled:!!selection.length,run:()=>saveSVG(selection)},null,...colorChoices);
+    const relevant=new Set(selection);
+    let boardImage=false,selectedImage=false;
+    for(const layer of image.layers){
+      if(relevant.has(layer.parentId))relevant.add(layer.id);
+      if(layer.kind!=='image'||layer.text||!layerIsVisible(image.layers,layer))continue;
+      boardImage=true;
+      if(relevant.has(layer.id))selectedImage=true;
+    }
+    const embedded=show=>show?{shortcut:'含完整原图',title:'SVG 会保留原始 PNG，画框与蒙版外的内容仍可恢复。分享前请先删除敏感像素。'}:{};
+    choices.push(null,{label:'矢量画板 SVG',icon:'pen',...embedded(boardImage),run:()=>saveSVG()},
+      {label:'选中路径 SVG',icon:'pen',enabled:!!selection.length,...embedded(selectedImage),run:()=>saveSVG(selection)},null,...colorChoices);
     exportMenu.open({clientX:rect.left,clientY:rect.bottom+4},'导出副本 · 原稿 '+label,choices);
   },'图像导出选项');
   exportOptions.classList.add('document-export-options');

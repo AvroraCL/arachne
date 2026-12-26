@@ -392,8 +392,10 @@ export async function checkSvgBitmaps({page,api,origin,paintRoute,projectRoute})
   console.log('PNG in SVG, Chromium reference',metrics);
   assert.ok(metrics.error<1&&metrics.bad<.02);
   await editor.getByRole('button',{name:'图像导出选项'}).click();
+  const saveSvg=page.getByRole('menuitem',{name:'矢量画板 SVG',exact:true});
+  assert.match(await saveSvg.getAttribute('title'),/敏感像素/);
   const downloaded=page.waitForEvent('download');
-  await page.getByRole('menuitem',{name:'矢量画板 SVG',exact:true}).click();
+  await saveSvg.click();
   const file=await downloaded;
   const exported=await readFile(await file.path(),'utf8');
   assert.ok(exported.includes(uri));
@@ -423,5 +425,49 @@ export async function checkSvgBitmaps({page,api,origin,paintRoute,projectRoute})
   const roundtrip=difference(actual,await raster(back.documentId,restored.revision));
   console.log('PNG in SVG reimport',roundtrip);
   assert.ok(roundtrip.error<.02&&roundtrip.bad<.001);
+  // Relative clips on an image use its viewport; a group's box includes
+  // both the rotated child and vector artwork. Compare with a real browser.
+  const box=header+' width="320" height="220"><defs><clipPath id="box" clipPathUnits="objectBoundingBox">'+
+    '<rect x=".18" y=".25" width=".57" height=".65"/></clipPath></defs>'+
+    '<image x="14" y="8" width="132" height="88" transform="rotate(10 50 30)" href="'+uri+'" clip-path="url(#box)"/>'+
+    '<g transform="translate(15 120)" clip-path="url(#box)"><path d="M0 0H132V90H0Z" fill="#ab4400"/>'+
+    '<image x="110" y="8" width="160" height="96" transform="rotate(-8 180 30)" href="'+uri+'"/></g></svg>';
+  const boxed=await plan(box);
+  // Chromium resolves percentages in object units against the outer viewport.
+  // Retain Arachne's existing normalized percentage semantics and use the
+  // portable decimal representation for independent browser comparison.
+  const percent=await plan(box.replace('x=".18" y=".25" width=".57" height=".65"',
+    'x="18%" y="25%" width="57%" height="65%"'));
+  const regions=plan=>plan.operations[0].steps.filter(s=>s.action==='createMask').map(s=>s.regions);
+  assert.deepEqual(regions(percent),regions(boxed));
+  const limited=await api(paintRoute+'/commands',{revision:restored.revision,operations:boxed.operations});
+  assert.equal(limited.paint.imageDocuments[boxed.documentId].layers.filter(l=>l.maskEnabled).length,2);
+  const relative=difference(await raster(boxed.documentId,limited.revision),await pixels(await render(page,box)));
+  console.log('PNG object boxes',relative);
+  assert.ok(relative.error<1&&relative.bad<.02);
+
+  // A standalone SVG has its own viewport. Placed in the larger M-01
+  // board it must retain the same hard crop, including through more edits.
+  const window=header+' width="96" height="96" viewBox="0 0 200 100" preserveAspectRatio="xMaxYMid slice">'+
+    '<image width="200" height="100" href="'+uri+'"/>'+
+    '<rect width="200" height="6" fill="#ff1133"/></svg>';
+  const dest='larger_board';
+  const canvas=await api(paintRoute+'/commands',{revision:limited.revision,operations:[
+    {op:'image',action:'create',documentId:dest,patch:{width:320,height:180,name:'置入范围'}}]});
+  const imported=await api(paintRoute+'/image-vector',{action:'import',documentId:dest,name:'placed.svg',
+    svg:window,revision:canvas.revision});
+  const state=await api(projectRoute),crop=state.paint.imageDocuments[dest].layers[0];
+  assert.equal(crop.kind,'group');assert.equal(crop.maskEnabled,true);
+  const placed=await raster(dest,imported.revision);
+  const target=await pixels(await sharp(await render(page,window)).extend({
+    left:112,right:112,top:42,bottom:42,background:'#00000000'}).png().toBuffer());
+  const placedDiff=difference(placed,target);
+  console.log('PNG placed outer crop',placedDiff);
+  assert.ok(placedDiff.error<1&&placedDiff.bad<.02);
+  const alpha=(pixels,x,y)=>pixels.data[4*(320*y+x)+3];
+  assert.equal(alpha(placed,65,90),0);
+  const removed=await api(paintRoute+'/commands',{revision:imported.revision,operations:[{
+    op:'image',action:'updateLayer',documentId:dest,layerId:crop.id,patch:{maskEnabled:false}}]});
+  assert.ok(alpha(await raster(dest,removed.revision),65,90)>100);
   console.log('PASS M-01 image, shape, editable text, reuse, meet, slice, asymmetric scaling, alpha and atomic recovery');
 }

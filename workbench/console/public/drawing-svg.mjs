@@ -9,7 +9,7 @@ import {addVectors} from './drawing-vector.mjs';
 import {svgItems,svgType} from './drawing-svg-text.mjs';
 import {resolveSVGStyles} from './drawing-svg-style.mjs';
 import {expandSVGReferences} from './drawing-svg-reference.mjs';
-import {clipId,clipPlanner,collectClips} from './drawing-svg-clip.mjs';
+import {clipId,clipPlanner,collectClips,placedCrop} from './drawing-svg-clip.mjs';
 import {imageCompositionSpace} from './image-color-spaces.mjs';
 import {workingHexToLab,labToWorkingHex} from './image-display-rgb.mjs';
 
@@ -288,16 +288,17 @@ function strokePatch(path,holes,ink,stroke,axes,{cx,cy,sx,sy}){
 export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selectedId,position,workingSpace,fonts={}}={}){
   const {source,width,height,view,aspect,definitions,images}=parseSVG(text),used=new Map();
   const {paths,xml}=new SVGLoader().parse(source);
-  const viewport=planDrawingVector({action:'viewport',size:[width,height],view,aspect,
+  const layout={action:'viewport',size:[width,height],view,aspect,
     output:[image?.width??width,image?.height??height],frame:documentFrame(image??{width,height}),
-    position:position&&[position.x,position.y]});
+    position:position&&[position.x,position.y]};
+  const viewport=planDrawingVector(layout);
   const {zoom,scale,offset,cx,cy,sx,sy}=viewport;
   const space=imageCompositionSpace(image)??workingSpace??'srgb';
   const convert=hex=>hex&&!['srgb','linear'].includes(space)?labToWorkingHex(workingHexToLab(hex,'srgb'),space).hex:hex;
   // Keep full layer opacity editable. Normal layers and isolated groups
   // imported from SVG composite in encoded sRGB when the document is sRGB.
   const composition=node=>usesLinearRGB(node)?{}:{blendSpace:'srgb'};
-  const clipFor=clipPlanner({definitions,paths,viewport,segments,projector});
+  const clipFor=clipPlanner({definitions,paths,viewport,segments,projector,images,view});
   const patches=[],groups=new Map(),masks=new Map();
   // Insert each translucent group once, immediately before its first visible
   // child. Applying its opacity to each path would darken overlapping shapes.
@@ -391,6 +392,7 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
       patches.push({parentIndex,name:Array.from(label).slice(0,50-suffix.length).join('')+suffix,opacity,...composition(node),...patch});
     }
   }
+  if(image)placedCrop(layout,patches,masks,images,used,composition(xml));
   const added=addVectors(documentId,image?.layers??[],selectedId,patches);
   const create={op:'image',action:'create',documentId,patch:{name:Array.from(name).slice(0,50).join(''),width,height}};
   const layerId=added.at(-1).layerId;
