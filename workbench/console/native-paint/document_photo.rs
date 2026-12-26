@@ -1,6 +1,6 @@
 //! Open or place a photograph in an editable image document.
 
-use crate::asset_png::{decode_upload, stage_project_png, Asset, ASSET_LIMIT};
+use crate::asset_png::{decode_upload, png_budget, stage_project_png, Asset, ASSET_LIMIT};
 use crate::document_dimensions::{default_frame, GRID};
 use crate::document_png::{encode_scanlines, open_png, read_png_rgba};
 use crate::glb_image::{checked_size, Image, ImageMetadata};
@@ -35,6 +35,7 @@ struct Entry {
     document_info: Option<PathBuf>,
     working_space: Option<String>,
     render_frame: Option<[f64; 6]>,
+    render_aspect: Option<[u32; 2]>,
     #[serde(default)]
     pixel_size: bool,
 }
@@ -48,8 +49,13 @@ struct DocumentInfo {
     bit_depth: Option<u8>,
 }
 
+enum Source {
+    Decoded(Image),
+    WideRender(Box<crate::document_png::RasterReader>),
+}
+
 struct Photo {
-    image: Image,
+    source: Source,
     tags: ImageMetadata,
     gray: bool,
     place_color: ColorType,
@@ -77,17 +83,17 @@ fn photo_read_error(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Er
 }
 
 impl Photo {
-    fn read(entry: &Entry) -> Result<Self> {
+    fn read(entry: &Entry, placement: Placement) -> Result<Self> {
         let extension = Path::new(&entry.name).extension().and_then(|e| e.to_str());
         match extension {
-            Some("png") => Self::read_png(&entry.source),
+            Some("png") => Self::read_png(entry, placement),
             Some("tif" | "tiff") => {
                 let open = entry.open_working_space.is_some();
                 let size =
                     |width, height| photo_size(width, height, open).map_err(photo_read_error);
                 let decoded = tiff_photo::decode(&entry.source, size, open)?;
                 Ok(Self {
-                    image: decoded.image,
+                    source: Source::Decoded(decoded.image),
                     tags: ImageMetadata {
                         icc: decoded.icc,
                         exif: None,
@@ -114,7 +120,7 @@ impl Photo {
                 .map_err(photo_read_error)?;
                 let color = image.color_type();
                 Ok(Self {
-                    image,
+                    source: Source::Decoded(image),
                     tags,
                     gray: color == ColorType::Grayscale,
                     place_color: color,
@@ -130,7 +136,8 @@ impl Photo {
         }
     }
 
-    fn read_png(path: &Path) -> Result<Self> {
+    fn read_png(entry: &Entry, placement: Placement) -> Result<Self> {
+        let path = &entry.source;
         let mut reader = open_png(BufReader::new(File::open(path).map_err(|_| UNREADABLE)?))
             .map_err(|_| UNREADABLE)?;
         let info = reader.info();
@@ -159,7 +166,30 @@ impl Photo {
                 u8::from(codes.is_video_full_range_image),
             ]
         });
-        let pixels = read_png_rgba(&mut reader, false).map_err(|_| UNREADABLE)?;
+        let render = matches!(placement, Placement::Render);
+        if render {
+            let (w, h) = (info.width, info.height);
+            if fs::metadata(path)?.len() > png_budget(w, h) {
+                return Err("渲染图超过当前尺寸的 PNG 容量".into());
+            }
+            if let Some([old_w, old_h]) = entry.render_aspect {
+                if old_w == 0 || old_h == 0 || u64::from(old_w) * u64::from(h) != u64::from(old_h) * u64::from(w) {
+                    return Err("渲染图宽高比与原图不同，请置入为新图层".into());
+                }
+            }
+            if let Some(frame) = entry.render_frame {
+                fit_render(frame, f64::from(w), f64::from(h))?;
+            }
+        }
+        let wide = render && info.bit_depth == png::BitDepth::Sixteen;
+        if wide && (info.trns.is_some() || info.interlaced) {
+            return Err("暂不支持此 16 位渲染图的透明色或交错编码".into());
+        }
+        let decoded = if wide {
+            None
+        } else {
+            Some(read_png_rgba(&mut reader, false).map_err(|_| UNREADABLE)?)
+        };
         let info = reader.info();
         let tags = ImageMetadata {
             icc: info.icc_profile.as_deref().map(ToOwned::to_owned),
@@ -167,7 +197,10 @@ impl Photo {
             xmp: None,
         };
         Ok(Self {
-            image: Image::from_rgba(size, pixels),
+            source: match decoded {
+                Some(pixels) => Source::Decoded(Image::from_rgba(size, pixels)),
+                None => Source::WideRender(Box::new(reader)),
+            },
             tags,
             gray,
             place_color: if alpha {
@@ -196,8 +229,12 @@ impl Photo {
         )?)
     }
 
+    fn is_cmyk(&self) -> bool {
+        matches!(&self.source, Source::Decoded(image) if image.cmyk().is_some())
+    }
+
     fn input_format(&self) -> PixelFormat {
-        if self.image.cmyk().is_some() {
+        if self.is_cmyk() {
             PixelFormat::CMYK_8
         } else if self.lab_d50.is_some() {
             PixelFormat::Lab_8
@@ -239,15 +276,18 @@ impl Photo {
         color: ColorType,
         converter: Option<&Transform8>,
     ) -> Result<()> {
+        let Source::Decoded(image) = &self.source else {
+            return Err("16 位渲染图需按原始方向和位深置入".into());
+        };
         let orientation = self
             .orientation
             .unwrap_or_else(|| image_orientation(&self.tags));
         let [width, height] = if (5..=8).contains(&orientation) {
-            [self.image.size[1], self.image.size[0]]
+            [image.size[1], image.size[0]]
         } else {
-            self.image.size
+            image.size
         };
-        let cmyk = self.image.cmyk();
+        let cmyk = image.cmyk();
         let mut info = png::Info::with_size(width as u32, height as u32);
         info.color_type = color;
         info.icc_profile = icc.map(Cow::Borrowed);
@@ -262,14 +302,14 @@ impl Photo {
             let mut row = vec![0u8; width * color.samples()];
             for y in 0..height {
                 for (x, pixel) in rgba.iter_mut().enumerate() {
-                    let [sx, sy] = source_coordinates(orientation, self.image.size, x, y);
+                    let [sx, sy] = source_coordinates(orientation, image.size, x, y);
                     if let (Some(_), Some(cmyk)) = (converter, cmyk) {
                         let start = x * input_step;
                         input[start..start + input_step]
-                            .copy_from_slice(&cmyk[sy * self.image.size[0] + sx]);
+                            .copy_from_slice(&cmyk[sy * image.size[0] + sx]);
                         *pixel = [0, 0, 0, 255];
                     } else {
-                        *pixel = self.image.pixel(sx, sy);
+                        *pixel = image.pixel(sx, sy);
                         if converter.is_some() {
                             let start = x * input_step;
                             input[start..start + input_step].copy_from_slice(&pixel[..input_step]);
@@ -358,7 +398,7 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str, placement: Placeme
     if named.is_some() {
         photo.gray = false;
     }
-    let cmyk = photo.image.cmyk().is_some();
+    let cmyk = photo.is_cmyk();
     let device_color = cmyk || photo.lab_d50.is_some();
     let (source_space, description) = if let Some(embedded) = &embedded {
         let embedded_profile = profile(embedded)?;
@@ -424,18 +464,21 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str, placement: Placeme
     let aligned = color_space == "linear"
         || (color_space == source_space
             && embedded.as_deref().is_none_or(|icc| profile_bytes(source_space).ok() == Some(icc)));
-    if (matches!(placement, Placement::Render) || (matches!(placement, Placement::Project) && aligned))
-        && !assigned
+    let preserve = !assigned && image_orientation(&photo.tags) == 1;
+    let mut reader = match &mut photo.source {
+        Source::WideRender(reader) if preserve => Some(reader.as_mut()),
+        Source::WideRender(_) => return Err("16 位渲染图需按原始方向和位深置入".into()),
+        Source::Decoded(_) => None,
+    };
+    let mut reopened;
+    if matches!(placement, Placement::Project) && aligned && preserve
         && entry.name.to_ascii_lowercase().ends_with(".png")
-        && image_orientation(&photo.tags) == 1
     {
-        let mut png = open_png(BufReader::new(File::open(&entry.source)?))?;
+        reopened = open_png(BufReader::new(File::open(&entry.source)?))?;
+        reader = Some(&mut reopened);
+    }
+    if let Some(png) = reader {
         let info = png.info();
-        if info.bit_depth == png::BitDepth::Sixteen && (info.trns.is_some() || info.interlaced)
-            && matches!(placement, Placement::Render)
-        {
-            return Err("暂不支持此 16 位渲染图的透明色或交错编码".into());
-        }
         if info.bit_depth == png::BitDepth::Sixteen && info.trns.is_none() && !info.interlaced {
             let (color, converter) = if aligned {
                 (info.color_type, None)
@@ -471,6 +514,11 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str, placement: Placeme
                 }
                 Ok(())
             })?;
+            // Do not admit a truncated stream or skip CRC checks after the last row.
+            if png.next_row()?.is_some() {
+                return Err("渲染图帧数无效".into());
+            }
+            png.finish()?;
             wide = true;
         }
     }
@@ -506,7 +554,7 @@ fn place_photo(mut photo: Photo, entry: &Entry, placement: Placement) -> Result<
         .take()
         .filter(|icc| !icc.is_empty())
         .map(Cow::Owned);
-    let device_color = photo.image.cmyk().is_some() || photo.lab_d50.is_some();
+    let device_color = photo.is_cmyk() || photo.lab_d50.is_some();
     if embedded.is_none() {
         if let Some(d50) = photo.lab_d50 {
             if !d50 {
@@ -552,14 +600,19 @@ fn place_photo(mut photo: Photo, entry: &Entry, placement: Placement) -> Result<
 
 fn convert(entry: &Entry, placement: Placement) -> Result<Option<DocumentInfo>> {
     let convert = || -> Result<Option<DocumentInfo>> {
-        let photo = Photo::read(entry)?;
+        let photo = Photo::read(entry, placement)?;
         let info = if let Some(working) = &entry.open_working_space {
             Some(open_photo(photo, entry, working, placement)?)
         } else {
             place_photo(photo, entry, placement)?;
             None
         };
-        if fs::metadata(&entry.destination)?.len() > ASSET_LIMIT {
+        let length = fs::metadata(&entry.destination)?.len();
+        if matches!(placement, Placement::Render) {
+            if length > ASSET_LIMIT {
+                return Err("转换后的渲染图超过 8K PNG 容量".into());
+            }
+        } else if length > 64 * 1024 * 1024 {
             return Err(BATCH_SIZE.into());
         }
         Ok(info)
@@ -623,7 +676,7 @@ pub fn prepare_render_photo(config: &Path) -> Result<Vec<PreparedPhoto>> {
         return Err("渲染结果不可用".into());
     }
     if !(1..=ASSET_LIMIT).contains(&meta.len()) {
-        return Err("渲染图大小须在 64 MiB 以内".into());
+        return Err("渲染图为空或超过 8K PNG 容量".into());
     }
     stage_photo(config, entry, Placement::Render)
 }

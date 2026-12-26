@@ -1,5 +1,6 @@
 //! Write the portable project ZIP with the frozen member fingerprints.
 
+use crate::asset_png::ASSET_LIMIT;
 use crate::{editable_manifest, texture_pack};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -16,7 +17,6 @@ use zip::{CompressionMethod, ZipWriter};
 const REPORT: &str = "project-report.json";
 const MIB: u64 = 1024 * 1024;
 const ARCHIVE_LIMIT: u64 = crate::capacity::ARCHIVE_MIB * MIB;
-const ASSET_LIMIT: u64 = 64 * MIB;
 const ALL_ASSETS_LIMIT: u64 = 2048 * MIB;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -383,7 +383,7 @@ fn pack(mut config: PackConfig) -> Result<()> {
         let asset = name.starts_with("editable/assets/");
         if asset {
             if !(1..=ASSET_LIMIT).contains(&length) {
-                return Err("工程副本包含超过 64 MiB 的素材".into());
+                return Err("工程副本包含超出 8K PNG 容量的素材".into());
             }
             asset_bytes += length;
             if asset_bytes > ALL_ASSETS_LIMIT {
