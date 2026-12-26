@@ -75,14 +75,20 @@ impl Workbench {
     }
 
     #[allow(dead_code)]
-    pub(crate) fn image_png(&self, id: &str, body: &Value) -> Result<Vec<u8>> {
+    pub(crate) fn image_png_to(&self, id: &str, body: &Value, out: &mut impl Write) -> Result<u64> {
+        use std::io::Read;
         let mut res = self.client.post(format!("{}/api/projects/{id}/paint/image-export",self.base))
             .header("Content-Type", "application/json")
             .send(serde_json::to_vec(body)?.as_slice())?;
         if res.status().as_u16() != 200 {
             return Err(format!("PNG 导出失败（{}）{}",res.status(),res.body_mut().read_to_string()?).into());
         }
-        Ok(res.body_mut().with_config().limit(256*1024*1024).read_to_vec()?)
+        let mut reader = res.body_mut().with_config().limit(256*1024*1024).reader();
+        let mut magic = [0; 8];
+        reader.read_exact(&mut magic)?;
+        if &magic != b"\x89PNG\r\n\x1a\n" { return Err("没有收到 PNG 图像".into()); }
+        out.write_all(&magic)?;
+        Ok(8 + std::io::copy(&mut reader, out)?)
     }
 
     pub(crate) fn stream_material<T>(

@@ -96,6 +96,7 @@ async function verify(){
   await until(()=>fetch(origin+'/api/health').then(response=>response.ok,()=>false),'本机服务');
   const checks={
     'drawing-links':'checkDrawingLinks','render-drawing':'checkRenderDrawing',
+    'drawing-boards':'checkDrawingBoards','drawing-cli':'checkDrawingCli',
     'drawing-ink':'checkDrawingInk','drawing-panels':'checkDrawingPanels',
     'drawing-gestures':'checkDrawingGestures','drawing-toolbar':'checkDrawingToolbar',
     'drawing-tabs':'checkDrawingTabs','drawing-workflow':'checkDrawingWorkflow',

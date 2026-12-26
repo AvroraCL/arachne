@@ -964,7 +964,31 @@ const server=http.createServer(async(req,res)=>{
         return;
       }
       if(operation==='render-to-image'&&parts.length===5){
-        send(res,201,await openRenderedFrame(doc,b,getJob(id,b.jobId),jobDir(id,b.jobId)));
+        const result=await openRenderedFrame(doc,b,getJob(id,b.jobId),jobDir(id,b.jobId));
+        const {document,documentId,layerId,baseLayerId,asset}=result;
+        send(res,201,url.searchParams.get('receipt')==='1'?
+          {project:id,revision:document.revision,document:documentId,layer:baseLayerId??layerId,asset:asset.id}:result);
+        return;
+      }
+      if(operation==='image-index'&&parts.length===5){
+        const {drawingIndex}=await import('./drawing-commands.mjs');
+        send(res,200,drawingIndex(doc,b));
+        return;
+      }
+      if(operation==='image-vector'&&parts.length===5){
+        const {drawingPlan}=await import('./drawing-commands.mjs');
+        const controller=new AbortController();
+        res.once('close',()=>{if(!res.writableEnded)controller.abort();});
+        const {operations,...output}=await drawingPlan(doc,b,local,controller.signal);
+        controller.signal.throwIfAborted();
+        let revision=doc.revision;
+        if(operations){
+          const input={revision,operations};
+          const saved=await runPaintCommands(doc,input,{deferred:true,receipt:true});
+          notifyCli(req,id,'commands',input,saved,doc.source.material);
+          revision=saved.revision;
+        }
+        send(res,200,{project:id,revision,...output});
         return;
       }
       if(operation==='image-users'&&parts.length===5){

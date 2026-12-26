@@ -6,6 +6,9 @@ use sha2::{Digest, Sha256};
 use std::{fs, io::Write, path::PathBuf};
 use uuid::Uuid;
 
+#[path = "drawing_cli.rs"]
+mod drawing_cli;
+
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Args)]
@@ -149,6 +152,8 @@ pub fn export(project: Option<&str>, configured: Option<PathBuf>, args: Export) 
 
 #[derive(Subcommand)]
 pub enum Image {
+    #[command(flatten)]
+    Drawing(drawing_cli::Drawing),
     /// 新建二维绘制工程
     Create {
         #[arg(long)]
@@ -201,6 +206,9 @@ pub enum Image {
     },
     /// 按画布原尺寸导出合成 PNG
     Export {
+        /// 仅导出指定图层复合，保持画板不变
+        #[arg(long)]
+        comp: Option<String>,
         #[arg(long)]
         document: Option<String>,
         #[arg(long)]
@@ -319,6 +327,10 @@ pub fn image(project: Option<&str>, configured: Option<PathBuf>, args: Image) ->
     // Query the same dependency graph as the properties panel. Do not fetch
     // megabytes of layer/stroke data to find a single binding.
     match &args {
+        Image::Drawing(cmd) => return cmd.run(&service,&id),
+        Image::Layers => return service.post(&format!("{root}/paint/image-index"),Default::default()),
+        Image::Export { file,document,if_revision,comp } =>
+            return drawing_cli::export(&service,&id,file,document.as_deref(),*if_revision,comp.as_deref()),
         Image::Users { document } => {
             let input = json!({"documentId":document});
             return Ok(service.post(
@@ -344,9 +356,7 @@ pub fn image(project: Option<&str>, configured: Option<PathBuf>, args: Image) ->
     let doc = service.request(&root, None)?;
     let revision = doc["revision"].as_u64().ok_or("缺少工程修订号")?;
     let requested = match &args {
-        Image::Layers => return summary(&doc),
         Image::Stroke { document, .. }
-        | Image::Export { document, .. }
         | Image::AddLayer { document, .. } => document,
         _ => unreachable!(),
     };
@@ -370,25 +380,6 @@ pub fn image(project: Option<&str>, configured: Option<PathBuf>, args: Image) ->
             let saved = service.post(&route, serde_json::from_value(body)?)?;
             Ok(
                 json!({"action":"image.add-layer","project":id,"revision":saved["revision"],"layer":layer}),
-            )
-        }
-        Image::Export {
-            ref file,
-            if_revision,
-            ..
-        } => {
-            file.check()?;
-            if if_revision.is_some_and(|r| r != revision) {
-                return Err("工程修订已变化".into());
-            }
-            let bytes =
-                service.image_png(&id, &json!({"documentId":document,"revision":revision}))?;
-            if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-                return Err("没有收到 PNG 图像".into());
-            }
-            file.write(&bytes)?;
-            Ok(
-                json!({"action":"image.export","project":id,"revision":revision,"output":file.output,"bytes":bytes.len()}),
             )
         }
         Image::Stroke {

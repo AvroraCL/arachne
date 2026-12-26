@@ -1,0 +1,360 @@
+//! A single revision covers all entries in a batch. Stream each PNG directly
+//! into an unpublished ZIP, so a stale revision cannot leave a half-delivery.
+use super::{json, Output, Result, Subcommand, Uuid, Value, Workbench};
+use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
+
+#[derive(Subcommand)]
+pub enum Drawing {
+    /// 导入静态 SVG，新建或放入指定画板，保留可编辑路径
+    ImportSvg {
+        #[arg(long)]
+        from: std::path::PathBuf,
+        #[arg(long)]
+        document: Option<String>,
+        #[arg(long)]
+        if_revision: u64,
+    },
+    /// 将图层或整组复制到另一画板，保留可编辑结构
+    CopyTo {
+        #[arg(long)]
+        document: String,
+        #[arg(long)]
+        target: String,
+        #[arg(long, required = true, value_delimiter = ',')]
+        layer: Vec<String>,
+        #[arg(long)]
+        if_revision: u64,
+    },
+    /// 将源画板置入目标画板，保持关联
+    Place {
+        #[arg(long)]
+        document: String,
+        #[arg(long)]
+        target: String,
+        #[arg(long)]
+        if_revision: u64,
+    },
+    /// 将已有渲染结果送至绘制，省略画板时新建，指定图层时替换
+    Render {
+        #[arg(long)]
+        job: String,
+        #[arg(long)]
+        document: Option<String>,
+        #[arg(long, requires = "document")]
+        layer: Option<String>,
+        /// 自动跟随后续完整单帧渲染
+        #[arg(long)]
+        link: bool,
+        #[arg(long)]
+        if_revision: u64,
+    },
+    /// 保留底图并取消关联
+    UnlinkRender {
+        #[arg(long)]
+        document: String,
+        #[arg(long)]
+        layer: String,
+        #[arg(long)]
+        if_revision: u64,
+    },
+    /// 读取形状轮廓和锚点。坐标基于文档归一化网格，方向柄为相对位移
+    Path {
+        #[arg(long)]
+        document: String,
+        #[arg(long)]
+        layer: String,
+    },
+    /// 修改节点。轮廓和序号从 0 开始，移动和方向柄使用绝对终点 --point U V
+    Anchor {
+        #[arg(long)]
+        document: String,
+        #[arg(long)]
+        layer: String,
+        #[arg(long, default_value_t = 0)]
+        contour: u32,
+        #[arg(long)]
+        index: u32,
+        #[arg(long,value_parser=["move","incoming","outgoing","smooth","corner","split","delete"])]
+        edit: String,
+        #[arg(long, num_args = 2, allow_negative_numbers = true)]
+        point: Option<Vec<f64>>,
+        #[arg(long)]
+        if_revision: u64,
+    },
+    /// 两个闭合形状做布尔运算，差集按图层顺序下层减上层
+    Boolean {
+        #[arg(long)]
+        document: String,
+        #[arg(long, required = true, value_delimiter = ',')]
+        layer: Vec<String>,
+        #[arg(long,value_parser=["union","difference","intersect","xor"])]
+        rule: String,
+        #[arg(long)]
+        if_revision: u64,
+    },
+    /// 导出可编辑的矢量路径，可重复 --layer 限定范围
+    Svg {
+        #[arg(long)]
+        document: String,
+        #[arg(long, value_delimiter = ',')]
+        layer: Vec<String>,
+        #[arg(long)]
+        if_revision: Option<u64>,
+        #[command(flatten)]
+        file: Output,
+    },
+    /// 批量导出画板 PNG 到 ZIP，默认全部画板，--comps 同时包含图层复合
+    ExportBatch {
+        #[arg(long, value_delimiter = ',')]
+        document: Vec<String>,
+        #[arg(long)]
+        comps: bool,
+        #[arg(long)]
+        if_revision: Option<u64>,
+        #[command(flatten)]
+        file: Output,
+    },
+    /// 保存、更新、应用或移除图层复合
+    Comp {
+        #[arg(long)]
+        document: String,
+        #[arg(long)]
+        name: String,
+        #[arg(long,value_parser=["save","update","apply","remove"])]
+        action: String,
+        #[arg(long)]
+        if_revision: u64,
+    },
+}
+
+fn post(service: &Workbench, id: &str, endpoint: &str, body: Value) -> Result<Value> {
+    service.post(
+        &format!("/api/projects/{id}/paint/{endpoint}"),
+        serde_json::from_value(body)?,
+    )
+}
+
+impl Drawing {
+    pub(super) fn run(&self, service: &Workbench, id: &str) -> Result<Value> {
+        let vector = |input| post(service, id, "image-vector", input);
+        let command = |revision: u64, op: Value| -> Result<Value> {
+            let saved = post(
+                service,
+                id,
+                "commands?receipt=1",
+                json!({"revision":revision,"operations":[op]}),
+            )?;
+            Ok(json!({"project":id,"revision":saved["revision"]}))
+        };
+        match self {
+            Self::ImportSvg {
+                from,
+                document,
+                if_revision,
+            } => {
+                use std::io::Read;
+                let mut svg = String::new();
+                const LIMIT: u64 = 24 * 1024 * 1024;
+                std::fs::File::open(from)?
+                    .take(LIMIT + 1)
+                    .read_to_string(&mut svg)?;
+                if svg.len() as u64 > LIMIT {
+                    return Err("SVG 不能超过 24 MiB".into());
+                }
+                let name = from
+                    .file_name()
+                    .and_then(|v| v.to_str())
+                    .unwrap_or("图形.svg");
+                let mut body =
+                    json!({"action":"import","revision":if_revision,"name":name,"svg":svg});
+                if let Some(id) = document {
+                    body["documentId"] = json!(id);
+                }
+                vector(body)
+            }
+            Self::CopyTo {
+                document,
+                target,
+                layer,
+                if_revision,
+            } => vector(json!({"action":"copy","documentId":document,
+                "target":target,"layerIds":layer,"revision":if_revision})),
+            Self::Place {
+                document,
+                target,
+                if_revision,
+            } => {
+                let layer = Uuid::new_v4().to_string();
+                let mut saved = command(
+                    *if_revision,
+                    json!({"op":"image","action":"placeDocument","documentId":document,
+                    "target":target,"newLayerId":layer}),
+                )?;
+                saved["layer"] = json!(layer);
+                Ok(saved)
+            }
+            Self::Render {
+                job,
+                document,
+                layer,
+                link,
+                if_revision,
+            } => {
+                let mut body = json!({"jobId":job,"revision":if_revision});
+                if let Some(doc) = document {
+                    body["documentId"] = json!(doc);
+                }
+                if let Some(layer) = layer {
+                    body["layerId"] = json!(layer);
+                }
+                if *link {
+                    body["link"] = json!(true);
+                }
+                post(service, id, "render-to-image?receipt=1", body)
+            }
+            Self::UnlinkRender {
+                document,
+                layer,
+                if_revision,
+            } => command(
+                *if_revision,
+                json!({"op":"image",
+                "action":"unlinkRender","documentId":document,"layerId":layer}),
+            ),
+            Self::Path { document, layer } => {
+                vector(json!({"action":"path","documentId":document,"layerId":layer}))
+            }
+            Self::Anchor {
+                document,
+                layer,
+                index,
+                contour,
+                edit,
+                point,
+                if_revision,
+            } => {
+                let needs_point = matches!(edit.as_str(), "move" | "incoming" | "outgoing");
+                if needs_point != point.is_some() || point.iter().flatten().any(|v| !v.is_finite())
+                {
+                    return Err("仅移动锚点或调整方向柄需要 --point U V".into());
+                }
+                vector(
+                    json!({"action":"anchor","documentId":document,"layerId":layer,"index":index,
+                    "contour":contour,"edit":edit,"point":point,"revision":if_revision}),
+                )
+            }
+            Self::Boolean {
+                document,
+                layer,
+                rule,
+                if_revision,
+            } => vector(json!({"action":"boolean",
+                "documentId":document,"layerIds":layer,"rule":rule,"revision":if_revision})),
+            Self::Svg {
+                document,
+                layer,
+                if_revision,
+                file,
+            } => {
+                file.check()?;
+                let mut body = json!({"action":"svg","documentId":document});
+                if let Some(n) = if_revision {
+                    body["revision"] = json!(n);
+                }
+                if !layer.is_empty() {
+                    body["layerIds"] = json!(layer);
+                }
+                let result = vector(body)?;
+                let svg = result["svg"].as_str().ok_or("没有可用的 SVG")?;
+                file.write(svg.as_bytes())?;
+                Ok(
+                    json!({"project":id,"revision":result["revision"],"output":file.output,"bytes":svg.len()}),
+                )
+            }
+            Self::ExportBatch {
+                document,
+                comps,
+                if_revision,
+                file,
+            } => {
+                file.check()?;
+                let mut body = json!({"boards":document,"comps":comps});
+                if let Some(n) = if_revision {
+                    body["revision"] = json!(n);
+                }
+                let plan = post(service, id, "image-index", body)?;
+                let entries = plan["files"].as_array().ok_or("缺少画板清单")?;
+                let revision = plan["revision"].as_u64().ok_or("缺少工程修订号")?;
+                let count = file.publish(|out| {
+                    let mut zip = ZipWriter::new(out);
+                    let options =
+                        SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+                    for entry in entries {
+                        let name = entry["filename"].as_str().ok_or("缺少图片名称")?;
+                        if name.contains(['/', '\\', ':']) || !name.ends_with(".png") {
+                            return Err("无效图片名称".into());
+                        }
+                        zip.start_file(name, options)?;
+                        let mut input =
+                            json!({"documentId":entry["documentId"],"revision":revision});
+                        if let Some(comp) = entry.get("comp") {
+                            input["comp"] = comp.clone();
+                        }
+                        service.image_png_to(id, &input, &mut zip)?;
+                    }
+                    zip.finish()?;
+                    Ok(entries.len())
+                })?;
+                Ok(json!({"project":id,"revision":revision,"output":file.output,"files":count}))
+            }
+            Self::Comp {
+                document,
+                name,
+                action,
+                if_revision,
+            } => {
+                let mut patch = json!({"name":name});
+                if matches!(action.as_str(), "save" | "update") {
+                    patch =
+                        json!({"name":name,"visibility":true,"position":true,"appearance":true});
+                }
+                command(
+                    *if_revision,
+                    json!({"op":"image","documentId":document,
+                   "action":format!("{action}Comp"),"patch":patch}),
+                )
+            }
+        }
+    }
+}
+
+pub(super) fn export(
+    service: &Workbench,
+    id: &str,
+    file: &Output,
+    document: Option<&str>,
+    revision: Option<u64>,
+    comp: Option<&str>,
+) -> Result<Value> {
+    file.check()?;
+    let mut input = if let (Some(board), Some(n)) = (document, revision) {
+        json!({"documentId":board,"revision":n})
+    } else {
+        let mut body = json!({"boards":document.into_iter().collect::<Vec<_>>()});
+        if let Some(n) = revision {
+            body["revision"] = json!(n);
+        }
+        let plan = post(service, id, "image-index", body)?;
+        let [one] = plan["files"].as_array().ok_or("没有画板")?.as_slice() else {
+            return Err("请用 --document 指定画板 ID".into());
+        };
+        json!({"documentId":one["documentId"],"revision":plan["revision"]})
+    };
+    if let Some(name) = comp {
+        input["comp"] = json!(name);
+    }
+    let bytes = file.publish(|out| service.image_png_to(id, &input, out))?;
+    Ok(
+        json!({"action":"image.export","project":id,"revision":input["revision"],"output":file.output,"bytes":bytes}),
+    )
+}
