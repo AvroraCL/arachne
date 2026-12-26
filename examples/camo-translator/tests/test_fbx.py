@@ -15,7 +15,7 @@ from bridge import Bridge
 from example import example
 
 
-def fixture(version=7700, *, uv=True, bad_index=False, normals=True):
+def fixture(version=7700, *, uv=True, bad_index=False, normals=True, second="Second"):
     header = struct.Struct("<IIIB" if version < 7500 else "<QQQB")
     data = bytearray(b"Kaydara FBX Binary  \0\x1a\0" + struct.pack("<I", version))
 
@@ -66,7 +66,7 @@ def fixture(version=7700, *, uv=True, bad_index=False, normals=True):
         ("Model", [202, "Root\0\x01Model", "Null"], [("Properties70", [], [
             ("P", ["Lcl Translation", "Lcl Translation", "", "A", 2.0, 3.0, 4.0])])]),
         ("Material", [301, "Swatch\0\x01Material", ""]),
-        ("Material", [302, "Second\0\x01Material", ""]),
+        ("Material", [302, second + "\0\x01Material", ""]),
         ("Video", [410, "Ignore\0\x01Video", "Clip"], [("Filename", ["../never-read.png"])])])
     node("Connections", [], [("C", ["OO", child, parent]) for child, parent in
                             [(202, 0), (201, 202), (101, 201), (301, 201), (302, 201)]])
@@ -121,6 +121,13 @@ class PainterTests(unittest.TestCase):
                 self.assertEqual(rows(attr["TEXCOORD_0"])[0], (1.25, 0.12425017356872559))
                 self.assertEqual(rows(attr["NORMAL"])[0], (0, 1, 0))
                 self.assertEqual(rows(attr["POSITION"])[1], (1, 0, 0))
+
+    def test_material_connections_with_duplicate_display_names_remain_separate(self):
+        doc, rows = self.convert(fixture(second="Swatch"))
+        self.assertEqual([m["name"] for m in doc["materials"]], ["Swatch", "Swatch"])
+        parts = doc["meshes"][0]["primitives"]
+        self.assertEqual([p["material"] for p in parts], [0, 1])
+        self.assertEqual([len(rows(p["indices"])) for p in parts], [6, 3])
 
     def test_no_normals_uses_geometric_normals(self):
         doc, rows = self.convert(fixture(normals=False))

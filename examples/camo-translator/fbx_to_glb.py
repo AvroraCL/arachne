@@ -250,7 +250,8 @@ def primitives(geometry, materials, remaining):
     layer = geometry.first("LayerElementMaterial")
     material = layer.value("Materials") if layer else [0]
     mode = layer.value("MappingInformationType") if layer else "AllSame"
-    check(mode in ("AllSame", "ByPolygon") and materials and all(materials), "材质绑定无效")
+    check(mode in ("AllSame", "ByPolygon") and materials and all(label for _, label in materials),
+          "材质绑定无效")
     result = defaultdict(Primitive)
     face = 0
     polygon = []
@@ -301,10 +302,10 @@ class GLB:
 
     def mesh(self, name, matrix, groups):
         items = []
-        for material, prim in groups.items():
+        for (material, label), prim in groups.items():
             if material not in self.ids:
                 self.ids[material] = len(self.materials)
-                self.materials.append(dict(name=material, doubleSided=True))
+                self.materials.append(dict(name=label, doubleSided=True))
             v = self.view(prim.vertices, byteStride=32, target=34962)
             n = len(prim.vertices) // 32
             fields = dict(POSITION=self.accessor(v, 5126, "VEC3", n, min=prim.low, max=prim.high),
@@ -354,7 +355,8 @@ def build(root):
             check(owner not in meshes, "一个节点绑定了多个网格")
             meshes[owner] = geometry[child]
         elif child in labels:
-            slots[owner].append(labels[child])
+            # FBX material connections use object IDs. Labels need not be unique.
+            slots[owner].append((child, labels[child]))
     check(set(geometry.values()) == set(meshes.values()), "有网格未绑定到模型节点")
     settings = root.first("GlobalSettings")
     basis = axes(settings.properties() if settings else {})
