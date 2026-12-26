@@ -95,7 +95,7 @@ fn coverage(
     Ok(pixels.into_iter().map(|pixel| pixel[0]).collect())
 }
 
-pub(super) fn has_mask(raw: &Value) -> bool {
+fn has_mask(raw: &Value) -> bool {
     raw["maskEnabled"] == true
         || raw["maskStrokes"].is_array()
         || raw["maskGradient"].is_object()
@@ -129,11 +129,48 @@ pub(crate) fn write_mask_export(
     Ok(out.flush()?)
 }
 
+// PSD defines the area outside a mask by its default byte. Only generated
+// masks may omit that constant border. Imported coverage retains its authored
+// position and dimensions, even if transparent or beyond the artboard.
+fn compact(
+    mut pixels: Vec<u8>,
+    [width, height]: [usize; 2],
+    base: f64,
+) -> (i32, i32, Vec<u8>, [u32; 2]) {
+    let default = if base < 0.5 { 0 } else { 255 };
+    let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+    for (y, row) in pixels.chunks_exact(width).enumerate() {
+        if let Some(first) = row.iter().position(|&p| p != default) {
+            left = left.min(first);
+            top = top.min(y);
+            right = right.max(row.iter().rposition(|&p| p != default).unwrap() + 1);
+            bottom = y + 1;
+        }
+    }
+    if right == 0 {
+        return (0, 0, vec![default], [1, 1]);
+    }
+    // Keep a one-sample border for bilinear mask transforms on re-import.
+    let x = left.saturating_sub(1);
+    let y = top.saturating_sub(1);
+    let w = (right + 1).min(width) - x;
+    let h = (bottom + 1).min(height) - y;
+    if w != width || h != height {
+        for row in 0..h {
+            let start = (row + y) * width + x;
+            pixels.copy_within(start..start + w, row * w);
+        }
+        pixels.truncate(w * h);
+    }
+    (x as i32, y as i32, pixels, [w as u32, h as u32])
+}
+
 pub(super) fn separate(
     dir: &Path,
     index: usize,
     input: &DocumentInput,
     raw: &mut Value,
+    remaining: &mut u64,
 ) -> Result<Option<Mask>> {
     if !has_mask(raw) {
         return Ok(None);
@@ -148,13 +185,13 @@ pub(super) fn separate(
     raw["maskFeather"] = Value::from(0.);
     let (x, y, pixels, [w, h]) = match original(input, raw, frame, size)? {
         Some(direct) => direct,
-        None => (
-            0,
-            0,
-            coverage(input, image, raw, frame, size)?,
-            size.map(|d| d as u32),
-        ),
+        None => compact(coverage(input, image, raw, frame, size)?, size, base),
     };
+    // Match the PSD reader's combined mask and color pixel budget before
+    // the encoder expands grayscale inputs into per-layer RGBA buffers.
+    *remaining = remaining
+        .checked_sub(u64::from(w) * u64::from(h))
+        .ok_or("分层图像及蒙版占用过大，请减少导出图层或缩小副本尺寸")?;
     let file = format!("mask-{index:04}.png");
     let mut out = BufWriter::new(File::create_new(dir.join(&file))?);
     let info = document_png::document_png_info(w, h, png::ColorType::Grayscale, 0, &[]);
@@ -171,4 +208,35 @@ pub(super) fn separate(
         density,
         feather,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compact;
+
+    #[test]
+    fn compact_preserves_both_default_colors_and_fractional_samples() {
+        for default in [0_u8, 255] {
+            let base = f64::from(default) / 255.;
+            let mut full = vec![default; 90];
+            assert_eq!(
+                compact(full.clone(), [10, 9], base),
+                (0, 0, vec![default], [1, 1])
+            );
+            full[43] = 193;
+            full[65] = 27;
+            full[75] = 255 - default;
+            let (x, y, pixels, [w, h]) = compact(full.clone(), [10, 9], base);
+            assert_eq!((x, y, w, h), (2, 3, 5, 6));
+            let mut restored = vec![default; 90];
+            for (i, row) in pixels.chunks_exact(w as usize).enumerate() {
+                let index = (y as usize + i) * 10 + x as usize;
+                restored[index..index + row.len()].copy_from_slice(row);
+            }
+            assert_eq!(full, restored);
+            full[0] = 255 - default;
+            full[89] = 255 - default;
+            assert_eq!(compact(full.clone(), [10, 9], base), (0, 0, full, [10, 9]));
+        }
+    }
 }

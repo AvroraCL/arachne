@@ -102,15 +102,8 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str) -> Result<Sta
         }
         let region = precision::leaf::region([w, h], bounds, layer)?;
         regions.push(region);
-        // PSD masks are independent of the color rectangle. They can still
-        // cover the entire canvas even on a tiny or empty layer.
-        let masked = format == "psd" && super::mask::has_mask(layer);
-        if !group || masked {
-            let area = if masked {
-                w * h
-            } else {
-                region.map_or(w * h, |[_, _, width, height]| width * height)
-            };
+        if !group {
+            let area = region.map_or(w * h, |[_, _, width, height]| width * height);
             budget = budget
                 .checked_sub(area as u64)
                 .ok_or("分层图像占用过大，请减少导出图层或缩小副本尺寸")?;
@@ -130,7 +123,7 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str) -> Result<Sta
         let layer = Layer {
             srgb_blend: raw["blendSpace"] == "srgb",
             mask: if format == "psd" {
-                super::mask::separate(dir, i, &input, &mut raw)?
+                super::mask::separate(dir, i, &input, &mut raw, &mut budget)?
             } else {
                 None
             },
