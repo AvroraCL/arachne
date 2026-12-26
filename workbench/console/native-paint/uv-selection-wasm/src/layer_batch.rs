@@ -141,6 +141,8 @@ struct Request {
     persist: bool,
     #[serde(default)]
     bake_inputs: bool,
+    #[serde(default)]
+    high_resolution: bool,
     preview: Option<preview::Options>,
     preview_input: Option<preview::Input>,
     preview_sample: Option<preview::Sample>,

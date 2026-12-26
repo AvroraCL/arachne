@@ -1275,7 +1275,17 @@ function withBakedImageAsset(doc,input,name,signal,consume){
   return withPaintAssetStage(doc,async stage=>{
     const bytes=await livePaint({...input,imagePng:true},{signal,assetStage:stage});
     signal?.throwIfAborted();
-    return consume(stagedPaintAsset(doc,stage,JSON.parse(bytes),name));
+    const png=stagedPaintAsset(doc,stage,JSON.parse(bytes),name);
+    if(input.pngDepth===16){
+      // Older native builds ignore the precision flag. Do not commit an
+      // accidental 8-bit reduction or mismatched asset to the project.
+      const file=await fsp.open(path.join(stage,'prepared',png.entry.file),'r');
+      try{
+        const {buffer,bytesRead}=await file.read(Buffer.alloc(25),0,25,0);
+        if(bytesRead!==25||buffer[24]!==16)throw Error('当前原生组件未保留 16 位精度，请更新后重试');
+      }finally{await file.close();}
+    }
+    return consume(png);
   });
 }
 
@@ -1367,9 +1377,11 @@ export async function bakeImageLayers(doc,request,{signal}={}){
   const {revision,documentId,action,layerIds,newLayerId}=fields(request,['revision','documentId','action','layerIds','newLayerId']);
   if(doc.revision!==revision)throw revisionError(doc);
   const image=imageSourceDocument(doc,documentId);
-  const plan=planImageCombine(image.layers,action,layerIds,{persist:true,bakeInputs:true,newId:newLayerId});
-  const layers=plan.render;
-  const input=assembleImageInput(doc,documentId,image,{layers,assets:plan.assets,resolution:4096,editingGrid:true});
+  const plan=planImageCombine(image.layers,action,layerIds,{persist:true,bakeInputs:true,newId:newLayerId,image,sourceAssets:doc.paint.assets});
+  // Use the complete editing grid, including any content beyond the crop.
+  const board=plan.maskGrid?{...image,width:plan.maskGrid,height:plan.maskGrid,frame:[0,0,4096,4096]}:image;
+  const input=assembleImageInput(doc,documentId,board,{layers:plan.render,assets:plan.assets,resolution:4096,editingGrid:!plan.maskGrid});
+  if(plan.maskGrid)input.pngDepth=16;
   return withBakedImageAsset(doc,input,plan.name+' · 像素',signal,png=>
     writePaintAsset(doc,revision,png,imageCombineLabels[action],next=>{
       const target=next.paint.imageDocuments[documentId];

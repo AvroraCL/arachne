@@ -10,6 +10,10 @@ const LOCKED: &str = "所选图层或组中有锁定的图层";
 
 enum Combine {
     Locked(usize),
+    ApplyMask {
+        base: usize,
+        copy: bool,
+    },
     Rasterize {
         base: usize,
         children: Vec<usize>,
@@ -58,6 +62,61 @@ impl Combine {
         let layers = &request.layers;
         Ok(match self {
             Self::Locked(owner) => json!({"lockOwner": owner}),
+            Self::ApplyMask { base, copy } => {
+                // Styles and gates are evaluated *after* coverage. Keep them live
+                // on the result and do not render any backdrop into its alpha.
+                let render = change(
+                    base,
+                    &["parentId", "blendIf", "blendSpace", "clipped", "styles"],
+                    json!({"visible": true, "blend":"normal", "opacity":1}),
+                );
+                let mut result = json!({"bottom":base,"render":[render]});
+                if request.persist {
+                    let root = &layers[base];
+                    let mut clear = vec![
+                        "asset", "embedded", "renderLink", "text", "textOrigin",
+                        "x", "y", "scale", "rotation", "stretch", "warp", "shape",
+                        "gradient", "gradientTransform", "strokes", "raster", "cloneSources",
+                        "selectionSources", "brushSources", "edgeDecontaminate", "alphaLocked",
+                    ];
+                    clear.extend(drawing_mask::MASK_FIELDS);
+                    let mut patch = drawing_mask::reset()["patch"].take();
+                    // A pixel checkpoint always uses the 4096 editing grid.
+                    // Larger grids must retain their full-size placed bitmap.
+                    let placed = request.high_resolution || root.kind != "pixel";
+                    if placed {
+                        patch["kind"] = json!("image");
+                        patch["x"] = json!(0.5);
+                        patch["y"] = json!(0.5);
+                        patch["scale"] = json!(1);
+                        patch["rotation"] = json!(0);
+                        patch["stretch"] = json!([1,1]);
+                    }
+                    let mut edit = change(base, &clear, patch);
+                    edit["baked"] = json!(true);
+                    if placed {
+                        edit["placed"] = json!(true);
+                    }
+                    let mut saved = (0..layers.len()).map(Value::from).collect::<Vec<_>>();
+                    if copy {
+                        let id = request.new_id.as_str()
+                            .filter(|id| identifier(id) && !layers.iter().any(|layer| layer.id == *id))
+                            .ok_or("蒙版副本图层编号无效")?;
+                        let mut used = layers.iter().filter(|layer| layer.parent_id == root.parent_id)
+                            .map(|layer| layer.name.clone()).collect();
+                        edit["copyName"] = json!(super::copy_name(&root.name, &mut used));
+                        edit["patch"]["id"] = json!(id);
+                        // Children clipped to a base continue to see the visible
+                        // result as their base. Never stack two visible copies.
+                        saved[base] = change(base, &[], json!({"visible":false}));
+                        saved.insert(base + 1, edit);
+                    } else {
+                        saved[base] = edit;
+                    }
+                    result["saved"] = Value::Array(saved);
+                }
+                result
+            }
             Self::Rasterize {
                 base,
                 children,
@@ -287,6 +346,38 @@ impl Tree<'_> {
         })
     }
 
+    fn apply_mask(&self, selection: &[Value], copy: bool, high: bool) -> Result<Combine, Error> {
+        const INVALID: &str = "请选择一个有蒙版的图层";
+        let [target] = selection else {
+            return Err(INVALID.into());
+        };
+        let base = target.as_str().and_then(|id| self.by_id.get(id)).copied().ok_or(INVALID)?;
+        let layer = &self.layers[base];
+        if let Some(owner) = self.lock_owner(base) {
+            return Ok(Combine::Locked(owner));
+        }
+        if layer.alpha_locked {
+            return Err(locked("请先解锁透明像素"));
+        }
+        if !layer.mask_enabled {
+            return Err(if layer.has_drawing_mask() { "请先启用蒙版" } else { INVALID }.into());
+        }
+        match layer.kind.as_str() {
+            "group" => return Err("组蒙版控制多层合成，请使用盖印可见图层保留源组".into()),
+            "adjustment" => return Err("调整图层依赖下方内容，请使用盖印可见图层".into()),
+            "pixel" if !copy && high =>
+                return Err("高分辨率结果需置入为图像，请应用到副本保留可绘制原件".into()),
+            "gradient" | "shape" if !copy =>
+                return Err("应用后将失去参数，请应用到副本保留原件".into()),
+            "pixel" | "image" | "gradient" | "shape" => {}
+            _ => return Err(INVALID.into()),
+        }
+        if copy && self.layers.len() >= LAYER_LIMIT {
+            return Err("请先合并图层，为蒙版副本腾出空间".into());
+        }
+        Ok(Combine::ApplyMask { base, copy })
+    }
+
     fn stamp(&self) -> Result<Combine, Error> {
         let roots = &self.children[self.layers.len()];
         if !roots.iter().any(|&index| self.layers[index].contributing()) {
@@ -428,6 +519,8 @@ pub(super) fn run(request: &Request) -> Result<Value, Error> {
         .ok_or("图层操作参数无效")?;
     let mut plan = match request.action.as_deref() {
         Some("rasterize") => tree.rasterize(selection),
+        Some(action @ ("applyMask" | "applyMaskCopy")) =>
+            tree.apply_mask(selection, action == "applyMaskCopy", request.high_resolution),
         Some("stampVisible") => tree.stamp(),
         Some(action @ ("mergeDown" | "mergeSelected")) => tree.merge(action, selection),
         _ => Err("图层操作参数无效".into()),
