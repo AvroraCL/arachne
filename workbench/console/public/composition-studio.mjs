@@ -248,7 +248,12 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
       setHud(`缩放 ${ns.toFixed(2)}×`);
     }else if(d.mode==='rot'){
       const angle=Math.atan2(py-d.cy,px-d.cx)*180/Math.PI;
-      let nr=d.startRot+(angle-d.startAngle);
+      // Accumulate signed movement so crossing atan2's branch cut does not
+      // insert an extra revolution between neighboring keyframes.
+      const delta=angle-d.lastAngle;
+      d.lastAngle=angle;
+      d.rotation+=delta>180?delta-360:delta< -180?delta+360:delta;
+      let nr=d.rotation;
       if(!noSnap){
         const snapped=Math.round(nr/15)*15;
         if(Math.abs(nr-snapped)<=3)nr=snapped;
@@ -772,7 +777,7 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
           stageDrag={stage,pointer:e.pointerId,mode,item:selected,origKeys:structuredClone(selected.keys),
             startPx:px,startPy:py,startX:box.x,startY:box.y,cx:box.cx,cy:box.cy,
             startDist:Math.hypot(px-box.cx,py-box.cy),startScale:box.scale,
-            startAngle:Math.atan2(py-box.cy,px-box.cx)*180/Math.PI,startRot:box.rotation,moved:false,values:{}};
+            lastAngle:Math.atan2(py-box.cy,px-box.cx)*180/Math.PI,rotation:box.rotation,moved:false,values:{}};
           return;
         }
         const hit=hitTestLayer(px,py);
@@ -782,7 +787,7 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
           stage.setPointerCapture(e.pointerId);
           stageDrag={stage,pointer:e.pointerId,mode:'move',item:hit.item,origKeys:structuredClone(hit.item.keys),
             startPx:px,startPy:py,startX:hit.box.x,startY:hit.box.y,cx:hit.box.cx,cy:hit.box.cy,
-            startDist:1,startScale:hit.box.scale,startAngle:0,startRot:hit.box.rotation,moved:false,values:{}};
+            moved:false,values:{}};
         }
       };
       stage.onpointermove=e=>{if(stageDrag)previewStageMove(e);};

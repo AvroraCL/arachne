@@ -91,4 +91,27 @@ try{
   const typed=await page.evaluate(()=>structuredClone(project.layers[0]));
   assert.deepEqual(typed,dragged);
   console.log('PASS numeric trim preserves the same animated keys and mask progress as timeline handles');
+  await page.evaluate(async()=>{
+    const root=document.getElementById('composite');
+    window.compositeEditor=studio.mount({root,title:document.createElement('div'),host:root.querySelector('main'),
+      tools:root.querySelector('header'),onChange(){},state:{}},'composite');
+    const next=structuredClone(project);
+    next.layers=[{name:'旋转',text:'字幕',color:'#ffffff',start:0,end:99,blend:'normal',mask:'none',
+      keys:[{frame:0,rotation:-80}],linear:true}];
+    await studio.restoreProject(next);
+  });
+  await page.waitForFunction(()=>document.querySelector('#composite .composition-area')?.shadowRoot.styleSheets.length>0);
+  const handle=await page.locator('#stage [data-handle=rot]').boundingBox();
+  const stage=await page.locator('#stage').boundingBox();
+  const x=handle.x+handle.width/2,y=handle.y+handle.height/2;
+  await page.mouse.move(x,y);await page.mouse.down();
+  await page.mouse.move(x,2*stage.y+stage.height-y,{steps:6});
+  await page.mouse.up();
+  const rotation=await page.evaluate(async()=>{
+    const {sampleKeys}=await import('/composition-project.mjs'),layer=project.layers[0];
+    return [sampleKeys(layer,studio.frame/2).rotation,sampleKeys(layer,studio.frame).rotation];
+  });
+  assert.ok(Math.abs(rotation[1]+100)<1,JSON.stringify(rotation));
+  assert.ok(Math.abs(rotation[0]+90)<1);
+  console.log('PASS crossing the angle boundary keeps the intended rotation and interpolated midpoint');
 }finally{await browser.close();}
