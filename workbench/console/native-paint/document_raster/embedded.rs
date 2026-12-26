@@ -89,9 +89,22 @@ impl<'a> Renderer<'a> {
         Ok(())
     }
 
-    pub(super) fn prepare(
+    pub(super) fn prepare_visible(
         &mut self,
         layers: &'a [Value],
+        prepared: &[crate::document_stack::Layer<'_>],
+        space: &str,
+    ) -> Result<PlacedSources<'a>> {
+        if !layers.iter().any(|layer| !layer["embedded"].is_null()) {
+            return Ok(HashMap::new());
+        }
+        let drawn = crate::document_stack::drawn_layers(prepared);
+        self.prepare(drawn.map(|index| &layers[index]), space)
+    }
+
+    pub(super) fn prepare(
+        &mut self,
+        layers: impl IntoIterator<Item = &'a Value>,
         space: &str,
     ) -> Result<PlacedSources<'a>> {
         let mut sources = HashMap::new();

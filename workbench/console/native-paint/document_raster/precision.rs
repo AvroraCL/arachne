@@ -72,16 +72,19 @@ pub(crate) fn write_png(input: &DocumentInput, wide: bool, out: impl Write) -> R
     let bpp = (if wide { 2 } else { 1 }) * (if gray { 2 } else { 4 });
     let density = if w.max(h) > EDITING_SIDE { 2 } else { 1 };
     let [x, y, width, height] = bounds.map(|v| v * density as f64);
-    let sources: Vec<_> = layers
+    let drawn: Vec<_> = crate::document_stack::drawn_layers(&prepared)
+        .map(|index| &layers[index])
+        .collect();
+    let sources: Vec<_> = drawn
         .iter()
-        .filter(|l| l["kind"] == "image" && l["visible"] == true && l["asset"].is_string())
+        .filter(|l| l["kind"] == "image" && l["asset"].is_string())
         .collect();
     let local = sources.len() <= 1
         && width == w as f64
         && height == h as f64
         && x.fract() == 0.
         && y.fract() == 0.
-        && layers.iter().all(|l| {
+        && drawn.iter().all(|l| {
             l["raster"].is_null()
                 && l["styles"].is_null()
                 && l["warp"].is_null()
@@ -112,7 +115,7 @@ pub(crate) fn write_png(input: &DocumentInput, wide: bool, out: impl Write) -> R
             space,
             transfer: WorkingTransfer::new(space),
             assets: &input.assets,
-            embedded: renderer.prepare(layers, space)?,
+            embedded: renderer.prepare(drawn, space)?,
         };
         let mut scratch = DrawingScratch::anonymous(TILE * TILE)?;
         let mut rows = vec![0; TILE * w * bpp];

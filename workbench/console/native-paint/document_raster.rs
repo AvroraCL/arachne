@@ -540,7 +540,11 @@ pub(crate) fn render_brush_preview(
         space: document.color_space,
         transfer: WorkingTransfer::new(document.color_space),
         assets: renderer.assets,
-        embedded: renderer.prepare(authored, document.color_space)?,
+        // Brush planes ignore opacity on the active layer. Groups and
+        // clipping have already been excluded by the eligibility check.
+        embedded: renderer.prepare(authored.iter().enumerate().filter_map(|(i, raw)| {
+            (index == i || layers[i].active()).then_some(raw)
+        }), document.color_space)?,
     };
     let mut unmasked = active.clone();
     unmasked["opacity"] = Value::from(1);
@@ -597,7 +601,7 @@ pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: Lay
         image_cache: None,
         grid: [size, size, 0, 0], window: None,
         space: document.color_space, transfer: WorkingTransfer::new(document.color_space),
-        assets: renderer.assets, embedded: renderer.prepare(authored, document.color_space)?,
+        assets: renderer.assets, embedded: Default::default(),
     };
     match probe {
         LayoutProbe::Hit { point, all_hits } => {
@@ -609,12 +613,16 @@ pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: Lay
             let pick = Pick { id: (size - 1 - y) * size + x, local };
             let layers = prepare_layers(authored)?;
             let mut scratch = DrawingScratch::anonymous(size * size)?;
+            source.embedded = renderer.prepare_visible(authored, &layers, document.color_space)?;
             let hits = source.composite_pick(authored, &layers, scratch.pixels(), Some(pick), None)?;
             let mut result = serde_json::json!({ "hit": hits.first() });
             if all_hits { result["hits"] = serde_json::json!(hits); }
             Ok(result)
         }
         LayoutProbe::Bounds { layer_ids } => {
+            // Explicit bounds can address a hidden layer.
+            let requested = authored.iter().filter(|layer| layer_ids.iter().any(|id| layer["id"] == *id));
+            source.embedded = renderer.prepare(requested, document.color_space)?;
             let mut bounds = serde_json::Map::new();
             for id in layer_ids {
                 let layer = authored.iter().find(|layer| layer["id"] == id).ok_or("图层不存在")?;
@@ -666,7 +674,7 @@ fn render_stack<'a, T>(
         space: document.color_space,
         transfer,
         assets: renderer.assets,
-        embedded: renderer.prepare(authored, document.color_space)?,
+        embedded: renderer.prepare_visible(authored, layers, document.color_space)?,
     };
     let mut scratch = DrawingScratch::anonymous(side * side)?;
     let pixels = scratch.pixels();
