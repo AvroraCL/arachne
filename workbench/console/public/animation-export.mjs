@@ -136,6 +136,9 @@ async function checkpoint(stamp){
 export async function exportFrames({type,width,height,clip,audio,progress,cancelled,draw,stamp,options={},cache,directory}){
   const {start,end,fps,count,step}=framePlan(clip,options);
   const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
+  // Pick a readback-friendly canvas before the first draw. Switching canvas
+  // backends after several reads can otherwise change rounding on resume.
+  const composite=options.composite?.length?canvas.getContext('2d',{willReadFrequently:true}):null;
   let encoder,failure,mux,sequence;
   cache??=!directory&&options.resume?await checkpoint(stamp):null;
   let previous;
@@ -171,11 +174,10 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
         await cache?.save(n,png);
       }
       // Cached and repeated frames already include the node chain.
-      if(!png&&!repeated&&options.composite?.length){
-        const ctx=canvas.getContext('2d',{willReadFrequently:true});
-        const image=ctx.getImageData(0,0,width,height);
+      if(!png&&!repeated&&composite){
+        const image=composite.getImageData(0,0,width,height);
         compositeAnimation(image.data,width,height,options.composite);
-        ctx.putImageData(image,0,0);
+        composite.putImageData(image,0,0);
       }
       check();
       if(encoder){

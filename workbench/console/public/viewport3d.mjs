@@ -366,7 +366,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     const tracer=options.trace?createViewportPathTracer({renderer,host:document.createElement('div'),request(){},onStatus(){}}):null;
     const matte=options.matte?createMattePass(renderer,width,height):null;
     const hidden=[],hide=o=>{if(o.visible){hidden.push(o);o.visible=false;}};
-    let ready=false,sceneKey,lightKey,sequenceDepth;
+    let ready=false,sceneKey,lightKey,sequenceDepth,backdrop;
     function close(){
       sequenceActive=false;
       matte?.dispose();tracer?.dispose();
@@ -421,12 +421,16 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       if(tracer)await tracer.sequenceRender({...options,samples},cancelled,reset);
       checkRenderedFrame(renderer);
       const ctx=canvas.getContext('2d'),settings=environment.get();
-      ctx.clearRect(0,0,width,height);
       if(!options.transparent&&!tracer&&settings.background==='gradient'){
-        const ramp=ctx.createLinearGradient(0,0,0,height);
-        ramp.addColorStop(0,settings.backgroundTop);ramp.addColorStop(1,settings.backgroundColor);
-        ctx.fillStyle=ramp;ctx.fillRect(0,0,width,height);
-      }
+        // Freeze the canvas gradient once. Browser gradient dithering can
+        // otherwise depend on the number of frames drawn before a resume.
+        if(!backdrop){
+          const ramp=ctx.createLinearGradient(0,0,0,height);
+          ramp.addColorStop(0,settings.backgroundTop);ramp.addColorStop(1,settings.backgroundColor);
+          ctx.fillStyle=ramp;ctx.fillRect(0,0,width,height);
+          backdrop=ctx.getImageData(0,0,width,height);
+        }else ctx.putImageData(backdrop,0,0);
+      }else ctx.clearRect(0,0,width,height);
       ctx.drawImage(renderer.domElement,0,0);
     }};
   }
