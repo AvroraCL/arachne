@@ -146,6 +146,21 @@ test('dense pose windows preserve Rust sampling across holds, gaps and batch bou
   }
 });
 
+test('dense motion windows retain tangent neighbors for auto curves and camera paths',async()=>{
+  const {motionWindow}=await import('../public/paint-delivery-options.mjs');
+  const keys=Array.from({length:8192},(_,i)=>({...key(i*2,i,0,0,0,0,0),curves:{0:{mode:'auto'}}}));
+  const camera=Array.from({length:64},(_,i)=>key(i*2,i,0,2,0,0,0,0,1,0,35,2,0));
+  const source={start:0,end:17000,fps:30,bones:[upper],tracks:[
+    {kind:'bone',target:upper.id,keys},{kind:'camera',target:'view',path:true,keys:camera}
+  ]};
+  const at=motionWindow(source);
+  for(const start of [0.5,40.5,124.5]){
+    const part=at(start,5,.5);
+    assert.ok(part.tracks.every(t=>t.keys.length<=6));
+    assert.deepEqual(animationFrames(part,start,5,.5),animationFrames(source,start,5,.5));
+  }
+});
+
 test('temporal exports reset on the first frame, seeks and camera cuts between steps',async()=>{
   const {resetExposure}=await import('../public/animation-session.mjs');
   const cuts=[{frame:5}];
