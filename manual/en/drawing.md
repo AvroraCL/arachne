@@ -107,7 +107,9 @@ Only a successful, full-frame single still updates linked backgrounds. Retried j
 
 ## Edit and export SVG
 
-Convert text to outlines first. Open the SVG as a new board or drag it onto an existing one. Select a regular shape layer and press P to show its anchors. Hold Alt to move one handle independently. If you are editing a work path, click 编辑形状节点 (Edit shape nodes) to return to the shape.
+Open the SVG as a new board or drag it onto an existing one. Select a regular shape layer and press P to show its anchors. Hold Alt to move one handle independently. If you are editing a work path, click 编辑形状节点 (Edit shape nodes) to return to the shape.
+
+Single-line, solid-color `<text>` imports as editable type. Double-click the layer thumbnail to change the wording. The start, middle or end anchor stays on its original baseline. Use the bundled Source Han Sans SC and IBM Plex Mono faces or add a project font before import. A missing font, weight or glyph cancels the entire import. Outline multiline, path, styled-run and stroked text first. SVG export keeps these labels and their font names. Recipients need the same fonts installed.
 
 Within one SVG, `<use>` can reuse shapes in `<defs>` and symbols defined with `<symbol>`. Each instance becomes independently editable. You can recolor it, move it or edit its nodes. A simple `<clipPath>` becomes a group mask with editable paths inside. Undo once to remove the entire imported sheet.
 
