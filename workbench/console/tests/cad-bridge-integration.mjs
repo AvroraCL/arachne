@@ -49,6 +49,11 @@ try{
     {name:'Housing',shape:'cube',size:[.05,.02,.05],bevel:.002},
     {name:'Bore',shape:'cylinder',size:[.012,.04,.012]},
     {name:'Dial',shape:'cylinder',position:[.07,0,0],size:[.02,.01,.02],bevel:.001}]);
+  const collectionOps=['difference','union','intersection'];
+  for(const type of collectionOps)await create('Collection-'+type,[
+    {name:'Base',shape:'cube',size:[.02,.02,.02]},
+    {name:'ToolA',shape:'cube',position:[-.015,0,0],size:[.02,.02,.02]},
+    {name:'ToolB',shape:'cube',position:[.015,0,0],size:[.02,.02,.02]}]);
   server=spawn(process.execPath,['server.mjs','--port',String(port)],{stdio:['pipe','inherit','inherit'],env:{...process.env,
     ...(process.env.CAD_MANAGED_TEST?{HOME:process.env.CAD_MANAGED_TEST,ARACHNE_PLUGIN_PYTHON:''}:{}),
     ARACHNE_SERVICE_STDIN:'1',ARACHNE_ALLOW_EXTERNAL_DATA:'1',ARACHNE_DATA_DIR:data}});
@@ -106,6 +111,19 @@ try{
   assert.equal(changed.partCount,0);
   assert.equal(changed.issues[0].name,'Washer');
   await assert.rejects(run(edited,'export','--output','Stale.step'));
+  for(const type of collectionOps){
+    const stem='Collection-'+type;
+    const target=(await cli('project','open',stem+'.arcd')).project;
+    await apply({type,node:0,primitive:0,cutter:1,cutters:[1,2]},target);
+    const preview=(await run(target,'check')).data;
+    assert.deepEqual(preview.issues,[]);
+    assert.deepEqual(preview.parts.map(p=>p.name),['Base']);
+    for(const ext of ['step','iges']){
+      const result=await run(target,'export','--output',stem+'.'+ext,...(ext==='iges'?['--from','iges.json']:[]));
+      assert.equal(result.data.partCount,1);
+      assert.equal(result.data.solidCount,type==='intersection'?2:1);
+    }
+  }
   const verification=await exec(process.env.ARACHNE_PLUGIN_PYTHON??'python3',['-I','tests/cad-bridge-verify.py',dir]);
   console.log(verification.stdout);
   if(process.env.CAD_BROWSER==='1'){

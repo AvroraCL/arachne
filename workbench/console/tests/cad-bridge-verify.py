@@ -98,5 +98,31 @@ assert any(abs(s.Cylinder().Radius()-6)<.0001 for f in elements(assembly,TopAbs.
            if (s:=BRepAdaptor.BRepAdaptor_Surface(TopoDS.TopoDS.Face(f))).GetType()==GeomAbs.GeomAbs_Cylinder)
 text=(root/'Assembly.step').read_text()
 assert 'Housing' in text and 'Dial' in text and text.count('NEXT_ASSEMBLY_USAGE_OCCURRENCE')>=2
+# Two 20 mm cubes centered at X=±15 mm form the cutter collection.
+# Check the actual surfaces even for IGES, which carries no closed solids.
+for operation, limits in [('difference', [(-5, 5)]), ('union', [(-25, 25)]),
+                          ('intersection', [(-10, -5), (5, 10)])]:
+    expected_area = sum(2 * (400 + 40 * (b-a)) for a, b in limits)
+    expected_volume = sum(400 * (b-a) for a, b in limits)
+    for ext in ['step', 'iges']:
+        name = f'Collection-{operation}.{ext}'
+        shape = read(name)
+        assert BRepCheck.BRepCheck_Analyzer(shape).IsValid(), name
+        props = GProp.GProp_GProps()
+        BRepGProp.BRepGProp.SurfaceProperties_s(shape, props)
+        assert abs(props.Mass()-expected_area) < 1e-5, (name, props.Mass())
+        assert math.dist(props.CentreOfMass().Coord(), (0, 0, 0)) < 1e-5
+        vertices = [BRep.BRep_Tool.Pnt_s(TopoDS.TopoDS.Vertex(v)).Coord()
+                    for v in elements(shape, TopAbs.TopAbs_VERTEX)]
+        xs = {round(p[0], 5) for p in vertices}
+        assert all(a in xs and b in xs for a, b in limits), (name, xs)
+        assert all(any(a <= x <= b for a, b in limits) for x in xs), (name, xs)
+        assert all(abs(abs(c)-10) < 1e-5 for p in vertices for c in p[1:])
+        measurements[name] = dict(surfaceMm2=props.Mass(), xBounds=sorted(xs))
+        if ext == 'step':
+            assert len(list(elements(shape, TopAbs.TopAbs_SOLID))) == len(limits)
+            BRepGProp.BRepGProp.VolumeProperties_s(shape, props)
+            assert abs(props.Mass()-expected_volume) < 1e-5
+            measurements[name]['volumeMm3'] = props.Mass()
 print(json.dumps(measurements,indent=2))
 (root/'measurements.json').write_text(json.dumps(measurements,indent=2))
