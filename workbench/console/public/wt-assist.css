@@ -70,6 +70,7 @@
   & .wt-sheet-form p{overflow-wrap:anywhere;white-space:pre-line}
   & .wt-sheet-preview{overflow:auto;max-height:60vh;margin:12px 0}
   & .wt-sheet-preview canvas{background:#eeeaea;margin:0}
+  & .wt-sheet-preview canvas.portrait:not(.original){width:auto;max-width:100%;max-height:60vh;margin:auto}
   & .wt-sheet-preview canvas.original{width:auto;max-width:none;cursor:zoom-out}
   & .wt-sheet .assist-row button[aria-pressed=true]{background:#335985}
   & .wt-sheet .wt-subject canvas{cursor:crosshair}

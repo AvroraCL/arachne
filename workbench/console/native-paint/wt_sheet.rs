@@ -53,12 +53,8 @@ impl Scene {
             if !(1..=6).contains(&role) || mesh.components.len() != mesh.triangles.len() {
                 return None;
             }
-            let project = |v: V| {
-                let [a, b, d, _, _] = projection(v, view);
-                // Landscape top sheet, nose to the right, same scale as sides.
-                let (x, y) = if view == 4 { (-b, a) } else { (a, b) };
-                [x, y, d, 0., 0.]
-            };
+            // Keep +X up in view 4, including the clearance map for upright artwork.
+            let project = |v: V| projection(v, view);
             for (tri, &component) in mesh.triangles.iter().zip(&mesh.components) {
                 let p = tri.map(|v| project(mesh.vertices[v as usize]));
                 let [a, b, c] = panel::normal(p);

@@ -22,8 +22,9 @@ function ground(g,sheet,accent){
   rectangle(g,'#302f38',0,0,w,h);
   g.save();
   if(view===1){g.translate(w,0);g.scale(-1,1);}
-  const sy=view===4?(h-88)/3.8:s;
-  const y=view===4?h/2:h-44-1.63*sy;
+  if(view===4){g.translate(0,h);g.rotate(-Math.PI/2);}
+  const sy=view===4?(w-88)/3.8:s;
+  const y=view===4?w/2:h-44-1.63*sy;
   g.translate(rear,y);g.scale(s,sy);
   polygon(g,ink,0,1.8,0,-.66,8.8,-1.52,5.1,1.8);
   polygon(g,accent,0,-.05,7.6,-1.43,5.8,-.73,2.3,-.28,0,.42);
@@ -170,12 +171,13 @@ export function makeSheets(sheets,art,{box,title,subtitle,accent,code,short,vari
     const gear=g.getImageData(0,0,w,h).data;
     rectangle(g,ink,0,0,w,h);
     if(band){
-      const {x,w:b}=band;
-      rectangle(g,accent,x,0,b,h);
-      rectangle(g,silver,x,0,3,h);rectangle(g,silver,x+b-3,0,3,h);
-      const end=view===1?44+scale*.32:w-44-scale*.32;
-      rectangle(g,silver,end-scale*.07,0,scale*.14,h);
-      rectangle(g,accent,end-scale*.052,0,scale*.104,h);
+      const x=top?band.y:band.x,b=top?band.h:band.w;
+      const stripe=(color,start,length)=>top?rectangle(g,color,0,start,w,length):rectangle(g,color,start,0,length,h);
+      stripe(accent,x,b);
+      stripe(silver,x,3);stripe(silver,x+b-3,3);
+      const end=view===0?w-44-scale*.32:44+scale*.32;
+      stripe(silver,end-scale*.07,scale*.14);
+      stripe(accent,end-scale*.052,scale*.104);
       if(!top&&short){
         const rw=Math.min(b-10,band.h*2.15);
         lettering(g,{x:x+(b-rw)/2,y:band.y+4,w:rw,h:band.h-8},short,true,accent,true);

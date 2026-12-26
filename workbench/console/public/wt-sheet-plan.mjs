@@ -40,9 +40,12 @@ export function sheetScene(engine,regions,slot,protectedNames){
 
 export function sheetView(engine,scene,view,aspect){
   const {parts,min,max,scale}=scene,top=view===4;
-  const w=2048,h=Math.ceil((max[top?2:1]-min[top?2:1])*scale)+88;
-  const x0=(w-(view===1?-1:1)*(min[0]+max[0])*scale)/2;
-  const y0=44+(top?-min[2]:max[1])*scale;
+  const axis=top?2:1;
+  const span=Math.ceil((max[axis]-min[axis])*scale)+88;
+  const w=top?span:2048,h=top?2048:span;
+  const center=(min[0]+max[0])*scale/2;
+  const x0=top?44-min[2]*scale:w/2+(view===1?center:-center);
+  const y0=top?h/2+center:44+max[1]*scale;
   const addr=engine.assist_buffer(parts.length);
   if(!addr||!engine.assist_sheet)throw Error('请更新战雷计算内核');
   new Uint32Array(engine.memory.buffer,addr,parts.length).set(parts.map(p=>p.role));
@@ -56,9 +59,10 @@ export function sheetView(engine,scene,view,aspect){
   }).filter(r=>r.w&&r.h);
   const wheels=top?[]:parts.filter(p=>p.role===WHEEL&&p.center[2]*(view===1?-1:1)>0)
     .map(p=>({x:x0+(view===1?-1:1)*p.center[0]*scale,y:y0-p.center[1]*scale,r:Math.min(...p.size.slice(0,2))*scale/2}));
-  let rear=w,front=0;
+  // Longitudinal distances always increase towards the nose.
+  let rear=top?h:w,front=0;
   for(let i=0;i<w*h;i++)if(data[4*i]===PANEL){
-    const x=view===1?w-1-i%w:i%w;
+    const x=top?h-1-Math.floor(i/w):view===1?w-1-i%w:i%w;
     rear=Math.min(rear,x);front=Math.max(front,x);
   }
   return {w,h,view,scale,data,wheels,rear,front,faces:list(0),titles:list(32)};
@@ -70,6 +74,7 @@ export function faceAspect(art,box){
   return (box[2]-box[0])*art.width/((box[3]-box[1])*art.height);
 }
 const midX=r=>r.x+r.w/2,midY=r=>r.y+r.h/2;
+const roofStation=(height,r)=>height-midY(r);
 const near=(a,b,gap)=>Math.abs(midX(a)-midX(b))<(a.w+b.w)/2+gap&&Math.abs(midY(a)-midY(b))<(a.h+b.h)/2+gap;
 function inscribe(r,ratio){
   const h=Math.min(r.h-2,(r.w-2)/ratio),w=ratio*h;
@@ -81,7 +86,7 @@ export function arrange(sheet,aspect,ratio,alternative=0,partner,options={}){
   const subjects=faces.map(r=>inscribe(r,aspect)).filter(r=>Math.min(r.w,r.h)>=Math.max(18,scale*.095));
   const labels=titles.map(r=>inscribe(r,ratio)).filter(r=>r.h>=14);
   const pairs=[];
-  const match=(a,b)=>!b?0:top?Math.max(0,1-Math.abs(midX(a)-midX(b))/scale)
+  const match=(a,b)=>!b?0:top?Math.max(0,1-Math.abs(roofStation(sheet.h,a)-midX(b))/scale)
     :Math.max(0,1-Math.hypot(midX(a)+midX(b)-sheet.w,midY(a)-midY(b))/scale);
   const opposite=options.opposite?.titles.map(r=>inscribe(r,ratio)).filter(r=>r.h>=14);
   function affinity(t,u){
@@ -125,7 +130,7 @@ export function planTriplet(sheets,aspect,ratio,variant=0,options={}){
     const layouts=[a,b,c];
     const size=layouts.reduce((sum,p)=>sum+(p.face?.h??0)+.4*(p.title?.h??0),0);
     const missing=layouts.reduce((sum,p)=>sum+(!p.face?3:0)+(!p.title?1:0),0);
-    const mismatch=crossCheck(layouts.map((layout,i)=>({layout,scale:sheets[i].scale,canvas:{width:sheets[i].w}})));
+    const mismatch=crossCheck(layouts.map((layout,i)=>({layout,scale:sheets[i].scale,canvas:{width:sheets[i].w,height:sheets[i].h}})));
     plans.push({layouts,score:size/left.scale-missing-.25*mismatch.length});
   }
   plans.sort((a,b)=>b.score-a.score);
@@ -141,30 +146,32 @@ export function crossCheck(outputs){
     if(a&&b&&(shift(a,b)>.35||Math.abs(midY(a)-midY(b))>left.scale*.2||Math.max(a.h,b.h)>Math.min(a.h,b.h)*1.35))
       notes.push('左右'+name+'位置或大小差异较大');
   }
-  if(right.layout.face&&top.layout.face&&Math.abs(midX(right.layout.face)-midX(top.layout.face))>top.scale*.85)
+  if(right.layout.face&&top.layout.face&&Math.abs(midX(right.layout.face)-roofStation(top.canvas.height,top.layout.face))>top.scale*.85)
     notes.push('俯视与侧面主像相距较远');
-  if(right.band&&(!top.band||Math.abs(midX(right.band)-midX(top.band))>top.scale*.08))
+  if(right.band&&(!top.band||Math.abs(midX(right.band)-roofStation(top.canvas.height,top.band))>top.scale*.08))
     notes.push('俯视炮管分段需核对');
   return notes;
 }
 
 // Measure the barrel silhouette, including guns merged with their breech.
 // Only place a word inside a contiguous band visible along its whole width.
-export function barrelBand({w,h,data,scale}){
+export function barrelBand({w,h,data,scale,view}){
+  const top=view===4,length=top?h:w,breadth=top?w:h;
   const columns=[];
   let peak=0;
-  for(let x=0;x<w;x++){
+  for(let x=0;x<length;x++){
     let len=0,best=0,y0=0;
-    for(let y=0;y<h;y++){
-      len=data[4*(y*w+x)]===GUN?len+1:0;
+    for(let y=0;y<breadth;y++){
+      const pixel=top?(h-1-x)*w+y:y*w+x;
+      len=data[4*pixel]===GUN?len+1:0;
       if(len>best){best=len;y0=y-len+1;}
     }
     if(best>scale*.45)best=0;
     columns.push([y0,y0+best]);peak=Math.max(peak,best);
   }
   if(peak<12)return;
-  let band,start=0,a=0,b=h;
-  for(let x=0;x<w;x++){
+  let band,start=0,a=0,b=breadth;
+  for(let x=0;x<length;x++){
     const [lo,hi]=columns[x];
     a=Math.max(a,lo);b=Math.min(b,hi);
     if(b-a<.8*peak){start=x;a=lo;b=hi;}
@@ -183,5 +190,7 @@ export function sharedBands(sheets){
   if(ranges.some(r=>!r))return bands.map(()=>null);
   const x=Math.max(...ranges.map(r=>r[0])),end=Math.min(...ranges.map(r=>r[1]));
   if(end-x<Math.max(22,...bands.map(b=>b.h)))return bands.map(()=>null);
-  return bands.map((b,i)=>({...b,x:sheets[i].view===1?sheets[i].w-end:x,w:end-x}));
+  return bands.map((b,i)=>sheets[i].view===4?
+    {x:b.y,y:sheets[i].h-end,w:b.h,h:end-x}:
+    {...b,x:sheets[i].view===1?sheets[i].w-end:x,w:end-x});
 }

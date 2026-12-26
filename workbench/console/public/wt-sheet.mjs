@@ -95,6 +95,7 @@ export function sheetDialog(ui,model,initial){
       image=await createImageBitmap(png);
       if(closed||result!==results?.[index])return;
       canvas.width=image.width;canvas.height=image.height;
+      canvas.classList.toggle('portrait',result.view===4);
       const g=canvas.getContext('2d');
       g.drawImage(image,0,0);
       if(marks.checked){
