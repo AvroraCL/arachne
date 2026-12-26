@@ -83,7 +83,7 @@ function cloneFace(face,remap=id=>id){
 }
 
 function clonePart(mesh,faces=mesh.faces){
-  return {channelNames:mesh.channelNames,material:mesh.material,nextFace:mesh.nextFace,nextVertex:mesh.nextVertex,
+  return {channelNames:mesh.channelNames,staleTangent:mesh.staleTangent,material:mesh.material,nextFace:mesh.nextFace,nextVertex:mesh.nextVertex,
     faces:new Map(Array.from(faces,([id,f])=>[id,cloneFace(f)])),
     sharpEdges:mesh.sharpEdges?.map(pair=>pair.slice()),seams:mesh.seams?.map(pair=>pair.slice())};
 }

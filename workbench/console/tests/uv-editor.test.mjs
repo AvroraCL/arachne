@@ -626,3 +626,46 @@ test('partial UV atlas edits keep untouched indexed instances out of modifier re
     assert.deepEqual(get(replay.bytes),before);
   }
 });
+
+test('UV history invalidates the same normal-map tangent stream as a direct edit',async()=>{
+  for(const normal of [undefined,{index:0,texCoord:1},{index:0,extensions:{KHR_texture_transform:{texCoord:1}}}]){
+    const file=unpack(cube()),out=writer(file.doc,file.bin),part=file.doc.meshes[0].primitives[0];
+    const mat=file.doc.materials[part.material],material=mat.name;
+    mat.normalTexture=normal;
+    part.attributes.TEXCOORD_1=part.attributes.TEXCOORD_0;
+    const count=file.doc.accessors[part.attributes.POSITION].count;
+    part.attributes.TANGENT=out.attribute(Array.from({length:count},()=>[1,0,0,1]).flat(),'VEC4',5126);
+    const original=out.finish(),copy={type:'duplicateObjects',node:0,nodes:[0],offset:[0,0,1]};
+    const {bytes}=await evaluateMesh(original,{operation:copy});
+    const has=(b,i)=>{
+      const {doc}=unpack(b);
+      return doc.meshes[doc.nodes[i].mesh].primitives[0].attributes.TANGENT!=null;
+    };
+    for(const set of [0,1]){
+      const op={type:'uvEdit',material,set,changes:[{node:0,primitive:0,points:[[0,.2,.2]]}]};
+      const direct=await evaluateMesh(original,{operation:op});
+      const changed=await evaluateMesh(bytes,{operation:op});
+      assert.equal(has(changed.bytes,0),has(direct.bytes,0));
+      assert.equal(has(changed.bytes,1),true);
+      const replay=await evaluateMesh(changed.bytes,{operation:copy});
+      assert.equal(has(replay.bytes,2),has(direct.bytes,0));
+    }
+  }
+});
+
+test('direct and replayed UV edits never orphan an authored tangent morph',async()=>{
+  const file=unpack(cube()),out=writer(file.doc,file.bin),part=file.doc.meshes[0].primitives[0];
+  const count=file.doc.accessors[part.attributes.POSITION].count;
+  part.attributes.TANGENT=out.attribute(Array.from({length:count},()=>[1,0,0,1]).flat(),'VEC4',5126);
+  part.targets=[{TANGENT:out.attribute(Array(count*3).fill(0),'VEC3',5126)}];
+  part.attributes.TEXCOORD_1=part.attributes.TEXCOORD_0;
+  const original=out.finish(),copy={type:'array',node:0,primitive:0,count:2,axis:'X',mm:3000};
+  const {bytes}=await evaluateMesh(original,{operation:copy});
+  for(const source of [original,bytes]){
+    const op=operation(file);
+    await assert.rejects(evaluateMesh(source,{operation:op}),/切线带有形态键/);
+    const {doc}=unpack((await evaluateMesh(source,{operation:{...op,set:1}})).bytes);
+    const p=doc.meshes[doc.nodes[0].mesh].primitives[0];
+    assert.equal(doc.accessors[p.attributes.TANGENT].count,doc.accessors[p.targets[0].TANGENT].count);
+  }
+});

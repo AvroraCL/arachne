@@ -696,7 +696,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       if(edit.uv){
         const mesh=part(edit.node,edit.primitive);
         remapEdit(edit,mesh);
-        applyUVFrame(mesh,edit.uv,edit.set,edit.from);
+        applyUVFrame(mesh,edit.uv,edit.set,edit.from,doc.materials?.[mesh.material]);
       }else if(edit.matrix){
         const obj=doc.nodes[edit.node];
         if(!obj||edit.matrix.length!==16||!edit.matrix.every(Number.isFinite))throw Error('物体变换记录无效');
@@ -1181,6 +1181,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       delete source.extras.arachneSeams;
     }
     for(const name of Object.keys(source.attributes??{})){
+      if(name==='TANGENT'&&mesh.staleTangent)continue;
       if(result.attributes[name]==null)throw Error('操作无法保留附加顶点属性：'+name);
     }
     Object.assign(source,result,{extras:{...source.extras,...result.extras}});
