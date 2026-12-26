@@ -20,6 +20,37 @@ const link=async request=>{
  console.log(request.action,request.kind,performance.now()-start,next.paint?.assetLinks?.length);
  target=read(next.id);
 };
+// A linked secondary stack must bring along new images and the font backing
+// editable text. A rejected transfer must leave its target at the old revision.
+{
+ const {savePaintText,importPaintFont,paintFontFile}=await import('../paint.mjs');
+ const {projectDir}=await import('../store.mjs');
+ const origin=await savePaintCopy(d,{revision:d.revision,name:'带字体的源工程'});
+ const copy=await savePaintCopy(d,{revision:d.revision,name:'引用字体与贴图'});
+ const name='IBMPlexMono-Bold.ttf';
+ const bytes=await fs.readFile(new URL('../public/fonts/ibm-plex-mono/'+name,import.meta.url));
+ const font=await importPaintFont(origin,{revision:origin.revision,name,data:bytes.toString('base64')});
+ const style={content:'M01071',font:font.id,fontSize:144,weight:700,align:'left',color:'#ffffff',tracking:8,leading:175};
+ const {document,layerId}=await savePaintText(font.document,{textureSet:'Signal',revision:font.document.revision,
+  text:style,placement:{x:.38,y:.32}});
+ const request=()=>projectLinks(copy,{action:'link',kind:'material',key:'Signal',target:'Alloy',
+  revision:copy.revision,source:origin.id,sourceRevision:document.revision});
+ const fontPath=await paintFontFile(document,font.id);
+ const {image}=document.paint.textureSets.Signal.layers.find(l=>l.id===layerId);
+ const png=doc=>path.join(projectDir(doc.id),'assets',document.paint.assets[image].file);
+ await fs.appendFile(fontPath,'bad');
+ await assert.rejects(request(),/字体文件指纹/);
+ assert.equal(read(copy.id).revision,copy.revision);
+ await assert.rejects(fs.stat(png(copy)),{code:'ENOENT'});
+ await fs.writeFile(fontPath,bytes);
+ const linked=await request();
+ assert.deepEqual(await fs.readFile(png(linked)),await fs.readFile(png(document)));
+ assert.deepEqual(await fs.readFile(await paintFontFile(linked,font.id)),bytes);
+ const changed=await savePaintText(linked,{textureSet:'Alloy',revision:linked.revision,layerId,
+  text:{...style,content:'M01072'}});
+ assert.equal(changed.document.paint.textureSets.Alloy.layers.find(l=>l.id===layerId).text.content,'M01072');
+ assert.equal(read(origin.id).paint.textureSets.Signal.layers.find(l=>l.id===layerId).text.content,style.content);
+}
 await link({action:'link',kind:'collection',key:'head'});
 const mesh=async()=>unpack(await fs.readFile(target.source.reviewSource)).doc;
 assert.equal((await mesh()).nodes.length,92);
