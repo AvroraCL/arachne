@@ -3,6 +3,7 @@ import {hasChannel} from './animation-keys.mjs';
 export function framePlan(clip,{start=clip.start,end=clip.end,step=1}={}){
   if(![start,end,step].every(Number.isInteger)||start<clip.start||end>clip.end||start>end||step<1||step>100000)
     throw Error('请检查导出起止帧和步长');
+  step=Math.min(step,end-start+1);
   return {start,end,step,count:Math.floor((end-start)/step)+1,fps:clip.fps/step};
 }
 

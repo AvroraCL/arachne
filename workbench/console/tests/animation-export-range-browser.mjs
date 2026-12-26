@@ -1,0 +1,81 @@
+// Validate in-memory video exports without writing any downloads.
+import {chromium} from 'playwright-core';
+import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
+
+const browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER});
+try{
+  const page=await browser.newPage();
+  await page.route('**/*',route=>{
+    const name=new URL(route.request().url()).pathname.slice(1);
+    if(!name)return route.fulfill({contentType:'text/html',body:'<script type="importmap">{"imports":{"three":"/three.module.js"}}</script><video></video>'});
+    if(name==='three.module.js'||name==='three.core.js')return route.fulfill({contentType:'application/javascript',
+      path:fileURLToPath(new URL('../node_modules/three/build/'+name,import.meta.url))});
+    if(!/^[\w.-]+\.(mjs|wasm)$/.test(name))return route.abort();
+    const path=name==='uv-selection-kernel.wasm'&&process.env.ARACHNE_TEST_UV_WASM||
+      fileURLToPath(new URL('../public/'+name,import.meta.url));
+    return route.fulfill({path,contentType:name.endsWith('.wasm')?'application/wasm':'application/javascript'});
+  });
+  await page.goto('http://localhost/');
+  const cases=await page.evaluate(async()=>{
+    const {exportFrames}=await import('/animation-export.mjs');
+    const {mp4Header}=await import('/uv-selection-geometry.mjs');
+    const mp4=mp4Header({width:128,height:128,fps:25,step:3,duration:5,avcc:[1,1,1,1,1,1,1],sync:[1],
+      priming:0,video:[64,32],audio:[]});
+    const {soundtrack,rate}=await import('/animation-audio.mjs');
+    // PCM silence. The sole audio clip begins immediately after the export range.
+    const wav=new Uint8Array(44+rate*2),header=new DataView(wav.buffer);
+    const put=(at,tag)=>wav.set(new TextEncoder().encode(tag),at);
+    put(0,'RIFF');header.setUint32(4,wav.length-8,true);put(8,'WAVEfmt ');
+    header.setUint32(16,16,true);header.setUint16(20,1,true);header.setUint16(22,1,true);
+    header.setUint32(24,rate,true);header.setUint32(28,2*rate,true);header.setUint16(32,2,true);
+    header.setUint16(34,16,true);put(36,'data');header.setUint32(40,2*rate,true);
+    const audio=soundtrack();
+    try{
+      const track=await audio.load(new File([wav],'silence.wav'),11,{embedded:true});
+      const video=document.querySelector('video'),cases=[];
+      HTMLAnchorElement.prototype.click=function(){video.src=this.href;};
+      const h264=await VideoEncoder.isConfigSupported({codec:'avc1.42002a',width:128,height:128,framerate:25,
+        bitrate:128000,latencyMode:'realtime',avc:{format:'avc'}});
+      const types=h264.supported?['webm','mp4']:['webm'];
+      for(const type of types)for(const step of [3,9,1]){
+        const frames=[];
+        let samples,layers;
+        const loaded=new Promise((resolve,reject)=>{
+          video.onloadedmetadata=()=>resolve(video.duration);
+          video.onerror=()=>reject(Error(video.error?.message));
+        });
+        await exportFrames({type,width:128,height:128,clip:{start:1,end:25,fps:25,sounds:[track]},
+          options:{start:6,end:10,step,sound:true},progress(){},cancelled:()=>false,
+          audio:{async mix(...args){samples=args[3];const result=await audio.mix(...args);layers=result.length;return result;}},
+          draw(frame,canvas){
+            frames.push(frame);
+            const ctx=canvas.getContext('2d');
+            ctx.fillStyle='rgb('+frame*20+' 0 0)';
+            ctx.fillRect(0,0,128,128);
+          }
+        });
+        const duration=await loaded;
+        const sought=new Promise(resolve=>video.onseeked=resolve);
+        video.currentTime=.19;await sought;
+        const ctx=document.createElement('canvas').getContext('2d');
+        ctx.drawImage(video,0,0);
+        const red=ctx.getImageData(32,32,1,1).data[0];
+        cases.push({type,step,frames,samples,layers,duration,red});
+      }
+      return {results:cases,header:Array.from(mp4)};
+    }finally{audio.dispose();}
+  });
+  const header=Buffer.from(cases.header);
+  assert.equal(header.readUInt32BE(header.indexOf('mvhd')+20),5);
+  assert.deepEqual(Array.from({length:6},(_,i)=>header.readUInt32BE(header.indexOf('stts')+4+i*4)),[0,2,1,3,1,2]);
+  console.log('Formats:',[...new Set(cases.results.map(c=>c.type))]);
+  for(const result of cases.results){
+    assert.deepEqual(result.frames,({1:[6,7,8,9,10],3:[6,9],9:[6]})[result.step]);
+    assert.ok(Math.abs(result.red-20*result.frames.at(-1))<8,JSON.stringify(result));
+    assert.equal(result.samples,9600);
+    assert.equal(result.layers,0);
+    assert.ok(Math.abs(result.duration-.2)<.00001);
+  }
+  console.log('PASS frame stride preserves the exact audio and video end boundary');
+}finally{await browser.close();}

@@ -34,7 +34,7 @@ async function encodeSound(audio,clip,start,duration,mp4,cancelled){
   }finally{if(encoder.state!=='closed')encoder.close();}
 }
 
-function movie(width,height,fps,step,count,packets,credits){
+function movie(width,height,fps,step,duration,packets,credits){
   const chunks=[],sync=[];
   let avcc,previous=-1;
   return {
@@ -48,9 +48,9 @@ function movie(width,height,fps,step,count,packets,credits){
       if(chunk.type==='key')sync.push(chunks.length);
     },
     finish(){
-      if(chunks.length!==count||!avcc)throw Error('H.264 编码不完整，请改用 WebM');
+      if(chunks.length!==Math.ceil(duration/step)||!avcc)throw Error('H.264 编码不完整，请改用 WebM');
       const priming=Math.max(0,Math.round(-(packets[0]?.time||0)*rate/1e6));
-      const header=mp4Header({width,height,fps,step,avcc,sync,priming,credits,
+      const header=mp4Header({width,height,fps,step,duration,avcc,sync,priming,credits,
         video:chunks.map(c=>c.length),audio:packets.map(p=>p.data.length)});
       return new Blob([header,...chunks,...packets.map(p=>p.data)],{type:'video/mp4'});
     }
@@ -104,7 +104,13 @@ export function webm(width,height,fps,count,packets,durationFrames=count){
       drain(time);
       if(key){flush();start=time;}
       const data=new Uint8Array(chunk.byteLength);chunk.copyTo(data);
-      blocks.push(element(0xa3,new Blob([bytes(129),bytes(time-start,2),bytes(key?128:0),data])));
+      // The last sampled frame can cover less than the track's default duration.
+      if(written===count-1&&durationFrames<count){
+        if(!key)throw Error('末帧编码失败，请调整帧步长');
+        const ms=Math.max(1,Math.round(durationFrames*1000/fps)-time);
+        const block=element(0xa1,new Blob([bytes(129),bytes(time-start,2),bytes(0),data]));
+        blocks.push(group(0xa0,block,num(0x9b,ms)));
+      }else blocks.push(element(0xa3,new Blob([bytes(129),bytes(time-start,2),bytes(key?128:0),data])));
       written++;
     },
     finish(){
@@ -135,6 +141,7 @@ async function checkpoint(stamp){
 }
 export async function exportFrames({type,width,height,clip,audio,progress,cancelled,draw,stamp,options={},cache,directory}){
   const {start,end,fps,count,step}=framePlan(clip,options);
+  const span=end-start+1;
   const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
   // Pick a readback-friendly canvas before the first draw. Switching canvas
   // backends after several reads can otherwise change rounding on resume.
@@ -151,9 +158,9 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
       if(mp4)Object.assign(config,{codec:fps>60?'avc1.420033':'avc1.42002a',latencyMode:'realtime',avc:{format:'avc'}});
       if(!globalThis.VideoEncoder||!(await VideoEncoder.isConfigSupported(config)).supported)
         throw Error('此浏览器不支持 '+(mp4?'H.264':'VP8')+' 编码，请换格式或使用 PNG 序列');
-      const packets=options.sound?await encodeSound(audio,clip,start,count/fps,mp4,cancelled):[];
+      const packets=options.sound?await encodeSound(audio,clip,start,span/clip.fps,mp4,cancelled):[];
       check();
-      mux=mp4?movie(width,height,clip.fps,step,count,packets,options.credits):webm(width,height,fps,count,packets);
+      mux=mp4?movie(width,height,clip.fps,step,span,packets,options.credits):webm(width,height,fps,count,packets,span/step);
       encoder=new VideoEncoder({output:(chunk,metadata)=>{
         try{mux.output(chunk,metadata);}catch(e){failure=e;}
       },error:e=>{failure=e;}});encoder.configure(config);
@@ -194,8 +201,10 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
           await cache.save(n,png);
         }
         const timestamp=Math.round(i*1e6/fps);
-        const frame=new VideoFrame(canvas,{timestamp,duration:Math.round((i+1)*1e6/fps)-timestamp});
-        try{encoder.encode(frame,{keyFrame:i%Math.max(1,Math.round(fps*2))===0});}finally{frame.close();}
+        const stop=Math.min((i+1)*step,span);
+        const frame=new VideoFrame(canvas,{timestamp,duration:Math.round(stop*1e6/clip.fps)-timestamp});
+        const partial=i===count-1&&span%step!==0;
+        try{encoder.encode(frame,{keyFrame:partial||i%Math.max(1,Math.round(fps*2))===0});}finally{frame.close();}
         if(encoder.encodeQueueSize>6)await encoder.flush();
       }else{
         if(!png){

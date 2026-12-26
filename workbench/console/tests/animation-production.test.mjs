@@ -43,6 +43,7 @@ test('cycle and noise sample identically in skipped frames and individual previe
   assert.deepEqual(animationFrames(c,4,6,3),Array.from({length:6},(_,i)=>sampleAnimation(c,4+3*i)));
   assert.notEqual(sampleAnimation(c,4)[0].values[0],.5);
   assert.deepEqual(framePlan(c,{start:2,end:7,step:2}),{start:2,end:7,step:2,fps:12,count:3});
+  assert.deepEqual(framePlan(c,{start:2,end:7,step:9}),{start:2,end:7,step:6,fps:4,count:1});
   assert.throws(()=>framePlan(c,{end:26}));
 });
 test('snap and simplify preserve unrelated components, holds and handles',()=>{
