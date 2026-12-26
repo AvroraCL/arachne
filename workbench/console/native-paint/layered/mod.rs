@@ -7,6 +7,7 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Read, Write};
 use std::path::Path;
 mod export;
+mod mask;
 mod ora;
 mod psd;
 
@@ -44,6 +45,21 @@ struct Layer {
     children: Option<Vec<Layer>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mask: Option<Mask>,
+}
+
+/// A separate straight coverage channel. Its position and dimensions are
+/// independent from its parent, and it must never go through ICC conversion.
+#[derive(Debug, Serialize, Deserialize)]
+struct Mask {
+    file: String,
+    x: i32,
+    y: i32,
+    enabled: bool,
+    base: f64,
+    density: f64,
+    feather: f64,
 }
 
 fn stage(
@@ -54,6 +70,10 @@ fn stage(
     buf: &mut [u8],
 ) -> Result<()> {
     for layer in layers {
+        if let Some(mask) = &layer.mask {
+            let asset = asset_png::stage_asset(&dir.join(&mask.file), &dir.join("prepared"), buf)?;
+            assets.insert(mask.file.clone(), asset);
+        }
         if let Some(children) = &layer.children {
             stage(dir, working, children, assets, buf)?;
             continue;

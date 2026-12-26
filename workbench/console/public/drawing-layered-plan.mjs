@@ -18,6 +18,21 @@ function placement({x,y},asset,[left,top,width,height],stack){
   return {asset:asset.id,x:cx,y:cy,scale:side/editingSide,stretch:[edge*dx/side,edge*dy/side]};
 }
 
+function maskFields(mask,assets,[left,top,w,h],{width,height}){
+  const asset=Object.hasOwn(assets,mask.file)?assets[mask.file]:undefined;
+  const {enabled,base,density,feather,x,y}=mask;
+  if(!asset||!validDimensions(asset.width,asset.height)||typeof enabled!=='boolean'||
+    ![x,y].every(Number.isSafeInteger)||![base,density].every(v=>Number.isFinite(v)&&v>=0&&v<=1)||
+    !Number.isFinite(feather)||feather<0)throw Error('分层图像的位图蒙版无效');
+  const u=px=>(left+px*w/width)/editingSide,v=py=>(top+py*h/height)/editingSide;
+  const rect=[u(x),v(y),u(x+asset.width),v(y+asset.height)];
+  const maskFeather=feather*w/width;
+  if(maskFeather>256||rect.some(v=>Math.abs(v)>32))
+    throw Error('PSD 蒙版羽化或位置超出画板可编辑范围，请在副本中应用该蒙版');
+  return {maskRaster:{asset:asset.id,rect},maskBase:base,maskEnabled:enabled,
+    ...(density===1?{}:{maskDensity:density}),...(maskFeather?{maskFeather}:{})};
+}
+
 export function layeredImagePlan({stack,assets,documentId,name,working='srgb',makeId=()=>crypto.randomUUID()}){
   if(!validDimensions(stack?.width,stack?.height))throw Error('分层图像的画板尺寸无效');
   if(!Array.isArray(stack.layers)||!stack.layers.length)throw Error('分层图像不含图层');
@@ -48,6 +63,7 @@ export function layeredImagePlan({stack,assets,documentId,name,working='srgb',ma
       if(!imageBlendModes.includes(blend)&&!(group&&blend==='passThrough'))throw Error('分层图像包含不支持的混合模式');
       if(clipped&&(group||!canClip))throw Error('剪贴蒙版需要同组下方的图像底层');
       const id=makeId(),patch={name:label(layer.name,group?'图层组':'图层'),blend,opacity,visible};
+      if(layer.mask)Object.assign(patch,maskFields(layer.mask,assets,frame,stack));
       if(typeof id!=='string'||!id||ids.has(id))throw Error('分层图像的图层编号无效或重复');
       ids.add(id);
       const contributing=shown&&visible&&opacity>0;

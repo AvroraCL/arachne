@@ -1452,6 +1452,14 @@ export async function importLayeredImage(id,{revision,name,format},scratch,{sign
   // after every operation has passed validation in one undoable transaction.
   const files=new Map();
   const register=layer=>{
+    if(layer.mask){
+      const meta=assets[layer.mask.file];
+      if(!files.has(meta.id)){
+        const info=describePaintAsset(before,meta,layer.name+' 蒙版');
+        if(!info.existing)info.entry.purpose='selection';
+        files.set(meta.id,info);
+      }
+    }
     if(layer.children)return layer.children.forEach(register);
     const meta=assets[layer.file];
     if(!files.has(meta.id))files.set(meta.id,describePaintAsset(before,meta,layer.name));

@@ -1146,8 +1146,9 @@ impl Canvas<'_> {
         };
         let saved = raw["maskStrokes"].as_array().map_or(&[][..], Vec::as_slice);
         let strokes = decode_strokes::<MaskStroke>(saved)?;
+        let bitmap=crate::feather_mask::Bitmap::open(raw,self.assets)?;
         if let [stroke] = strokes.as_slice() {
-            if saved[0].get("strokeBlock").is_none() && transformed {
+            if bitmap.is_none() && saved[0].get("strokeBlock").is_none() && transformed {
                 if let Some(rect) = stroke.geometry.plain_rectangle() {
                     if let Some(rectangle) = mask.translated_rectangle(
                         rect,
@@ -1182,7 +1183,7 @@ impl Canvas<'_> {
                 step,
             });
         }
-        mask.read(&replay, paint)
+        mask.read_with_bitmap(&replay, bitmap.as_ref(), paint)
     }
 
     fn draw_masked(

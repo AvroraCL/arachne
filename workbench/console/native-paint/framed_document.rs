@@ -182,7 +182,7 @@ pub(crate) fn pack_mask_grid(mask: &DrawingMask, side: usize) -> Vec<u8> {
     bytes
 }
 
-fn quantize_mask<T>(mask: &DrawingMask, side: usize, [width, _]: [usize; 2], [left, top]: [usize; 2],
+pub(crate) fn quantize_mask<T>(mask: &DrawingMask, side: usize, [width, _]: [usize; 2], [left, top]: [usize; 2],
     output: &mut [T], mut store: impl FnMut(&mut T, u8),
 ) {
     let mut weights = vec![0.0; output.len().min(DOCUMENT_TILE_PIXELS)];
