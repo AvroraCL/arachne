@@ -1,4 +1,5 @@
 import {canvasCoordinates,canvasPoint,svgCanvasMatrix} from './image-canvas-coordinates.mjs';
+import {rememberInverseSelection} from './drawing-selection-mask.mjs';
 import {uvShapePayload,maxUVFeather} from './uv-selection-region.mjs';
 import {canvasUVRect,uvBounds,uvCorners,uvSelectionModes,selectionContours,selectionDragDelta,marqueeGeometry,combineUVSelections,offsetUVSelection,
   transformUVSelection,insideSelectionOutline,dragSelectionDraft,selectionDraftControls,selectionDraftPoint,selectionRotationHandle,
@@ -85,6 +86,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
         spec=task.layers.shift();
       }while(true);
       if(!value&&onResult)throw Error('变换后的选区超出画布');
+      if(spec.operation==='invert')rememberInverseSelection(value,before);
       if(spec.operation==='localEdge'){
         refinementHistory.record(current,before);
         assign(value,current,true);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {rememberSelectionAlpha,selectionMask} from '../public/drawing-selection-mask.mjs';
+import {rememberSelectionAlpha,rememberInverseSelection,selectionMask} from '../public/drawing-selection-mask.mjs';
 
 function sample({board={},layer={},request={},image={}}={}){
   const source={id:'source',kind:'image',asset:'mark',x:.375,y:.5,scale:.5,rotation:0,stretch:[1,1],...layer};
@@ -40,4 +40,33 @@ test('coverage remains authoritative for altered masks, partial crops and unsupp
     {layer:{rotation:5}},{layer:{stretch:[-1,1]}},{layer:{styles:{shadow:{enabled:true}}}},
     {image:{width:2048,height:1024}}
   ])assert.equal(sample(options).mask().action,'createMask',JSON.stringify(options));
+});
+
+test('explicit inverse complements the saved raster and default, never the current layer or a feathered selection',()=>{
+  const {source,canvas,region,assets,mask}=sample();
+  source.x=.7;
+  const inverse={...region,outline:{},coverage:'inverse'},again={...region,outline:{}};
+  rememberInverseSelection(inverse,region);
+  assert.deepEqual(selectionMask(inverse,true,canvas,assets),mask(false));
+  assert.deepEqual(selectionMask(inverse,false,canvas,assets),mask(true));
+  rememberInverseSelection(again,inverse);
+  assert.deepEqual(selectionMask(again,true,canvas,assets),mask(true));
+  const feathered={...inverse,outline:{}};
+  rememberInverseSelection(feathered,{...region,feather:2});
+  assert.equal(selectionMask(feathered,true,canvas,assets).action,'createMask');
+});
+
+test('a native bitmap selection remembers covered and outside values even at 16-bit depth below 4K',()=>{
+  const raster={asset:'mark',rect:[.375,.375,.625,.625],channel:'gray',inverted:true};
+  const layer={kind:'pixel',maskRaster:raster,maskBase:1,maskEnabled:false,visible:false};
+  const fromMask=extra=>sample({request:{source:'mask'},board:{width:2048,height:2048,bitDepth:16},
+    layer:{...layer,...extra},image:{width:1024,height:1024}});
+  const {source,mask}=fromMask();
+  source.maskRaster={};source.maskBase=0;
+  assert.deepEqual(mask().patch,{maskEnabled:true,maskBase:1,maskRaster:raster});
+  assert.deepEqual(mask(false).patch,{maskEnabled:true,maskBase:0,
+    maskRaster:{asset:'mark',rect:raster.rect,channel:'gray'}});
+  for(const edit of [{maskFeather:2},{maskDensity:0},{maskTransform:[1,0,0,1,1,1]},
+    {maskWarpSteps:[{}]},{maskGradient:{}},{maskStrokes:[{}]}])
+    assert.equal(fromMask(edit).mask().action,'createMask');
 });

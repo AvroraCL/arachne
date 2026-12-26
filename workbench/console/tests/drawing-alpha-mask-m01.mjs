@@ -17,8 +17,8 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
     if(!response.ok)throw Error(await response.text());
     return Buffer.from(await response.arrayBuffer());
   };
-  const fill=(layerId,rect,erase=false)=>operation('stroke',{layerId,target:'pixels',
-    stroke:{rect,uv:true,color:'#f56322',opacity:1,erase}});
+  const fill=(layerId,rect,erase=false,opacity=1)=>operation('stroke',{layerId,target:'pixels',
+    stroke:{rect,uv:true,color:'#f56322',opacity,erase}});
   // Render a true 1 px line alongside M-01's reduced serials in Arachne.
   const span=height/width;
   await post(operation('create',{patch:{name:'细线校验',width,height,bitDepth:16}}),
@@ -26,7 +26,8 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
       maskRaster:{asset:marks,rect:[top,top,top+span,top+span]}}),
     fill('ink8',[0,top,1,1-top]),
     add('line8','pixel',{name:'细线'}),fill('line8',[x/width,top,(x+4)/width,1-top]),
-    fill('line8',[(x+1)/width,top,(x+5)/width,1-top],true));
+    fill('line8',[(x+1)/width,top,(x+5)/width,1-top],true),
+    fill('line8',[.25,top,.26,1-top],false,.65));
   const bytes=await write({pngDepth:8});
   const alpha=await sharp(bytes).extractChannel('alpha').raw().toBuffer();
   const at=width*height/2+x;
@@ -36,7 +37,10 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   assert.ok(alpha.filter(v=>v>0).length>height+300);
   const {asset}=await api(url+'/paint/assets',{revision:(await api(url)).revision,name:'丝印样张.png',data:bytes.toString('base64')});
   assert.equal(asset.width,width);
-  await post(add('src8','image',{name:'透明度来源',asset:asset.id}),add('dst8','pixel',{name:'接收图层'}));
+  const shifted=[.125,top+32/width,.875,1-top-64/width];
+  await post(add('src8','image',{name:'透明度来源',asset:asset.id}),
+    add('gray8','pixel',{name:'停用蒙版',visible:false,maskEnabled:false,maskBase:1,
+      maskRaster:{asset:asset.id,channel:'gray',rect:shifted}}),add('dst8','pixel',{name:'接收图层'}));
   const page=await browser.newPage({viewport:{width:1570,height:970}});
   const editor=page.locator('.editor-area[data-editor=image]:visible').first();
   const shot=name=>page.screenshot({path:path.join(evidence,name+'.png'),animations:'disabled'});
@@ -69,8 +73,39 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   await until(async()=>(await target()).maskRaster?.inverted,'从工具栏反向创建蒙版');
   const inverse=await mask();
   for(let i=0;i<alpha.length;i++)if(alpha[i]+inverse[i]!==255)assert.fail('反向透明度误差，位置 '+i);
+  await editor.getByLabel('图像文档画布',{exact:true}).focus();
+  await page.keyboard.press(cmd+'+z');
+  await until(async()=>!(await target()).maskEnabled,'撤销隐藏选区蒙版');
+  const actions=page.getByRole('toolbar',{name:'选区操作栏'});
+  await actions.getByRole('button',{name:'反选',exact:true}).click();
+  await actions.getByRole('button',{name:'创建蒙版',exact:true}).click();
+  await until(async()=>(await target()).maskEnabled,'反选后创建蒙版');
+  const invertedSelection=await mask();
+  const differences=invertedSelection.reduce((n,v,i)=>n+(v!==inverse[i]),0);
+  console.log('8K explicit inverse',probe(invertedSelection),{differences});
+  assert.equal(differences,0);
+  await editor.getByLabel('图像文档画布',{exact:true}).focus();
+  await page.keyboard.press(cmd+'+z');
+  await until(async()=>!(await target()).maskEnabled,'撤销反选结果');
+  await row('gray8').locator('.document-layer-mask').click({modifiers:[cmd]});
+  await button.click();
+  await until(async()=>(await target()).maskEnabled,'从隐藏图层停用的灰度蒙版创建蒙版',12000);
+  const shiftedMask=await target();
+  assert.equal(shiftedMask.maskBase,1);
+  assert.deepEqual(shiftedMask.maskRaster,{asset:asset.id,channel:'gray',rect:shifted});
+  const output=await mask(),sourceMask=await sharp(await write({maskLayerId:'gray8'})).greyscale().raw().toBuffer();
+  assert.ok(output.equals(sourceMask));
+  assert.equal(output[0],255);
+  assert.equal(output[at],255);
+  assert.equal(output[width*height/2+1200],0);
+  const rgba=await sharp(bytes).raw().toBuffer();
+  const [r,g,b,a]=rgba.subarray(4*(width*height/2+2080));
+  assert.ok(a>0&&a<255);
+  const expected=Math.round(((19595*r+38470*g+7471*b+32768)>>16)*a/255);
+  assert.equal(output[width*height/2+1024+2080*.75],expected);
+  console.log('8K hidden disabled mask, offset, outside white and gray times alpha',{expected});
   await page.reload();
   await editor.getByRole('tab',{name:'细线校验'}).click();
-  assert.ok((await mask()).equals(inverse));
+  assert.ok((await mask()).equals(output));
   console.log('PASS M-01 full-resolution 8K mask, inverse, undo and reload');
 }
