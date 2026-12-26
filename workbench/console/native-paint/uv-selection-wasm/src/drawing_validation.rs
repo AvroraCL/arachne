@@ -192,8 +192,14 @@ fn validate_layer<'a>(
             || ["text", "embedded", "writeChannel"]
                 .iter()
                 .any(|key| map.contains_key(*key))
-            || !link.as_object().is_some_and(|obj| obj.keys().all(|k| matches!(k.as_str(), "jobId" | "revision" | "pass")))
+            || !link.as_object().is_some_and(|obj| obj.keys().all(|k| matches!(k.as_str(), "jobId" | "revision" | "pass" | "pick")))
             || link.get("pass").is_some_and(|p| !matches!(p.as_str(), Some("normal" | "depth" | "shadow" | "object" | "material")))
+            || link.get("pick").is_some_and(|pick| {
+                link.get("pass").is_some()
+                    || !pick.as_object().is_some_and(|o| o.len() == 2)
+                    || !matches!(pick["kind"].as_str(), Some("object" | "material"))
+                    || !pick["name"].as_str().is_some_and(|name| (1..=1024).contains(&name.len()))
+            })
             || link["revision"].as_u64().is_none()
             || !link["jobId"].as_str().is_some_and(|id| {
                 (1..=100).contains(&id.len())
