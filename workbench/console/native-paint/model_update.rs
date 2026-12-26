@@ -55,6 +55,8 @@ struct Request {
     authored_topology: bool,
     reproject: Option<Vec<String>>,
     #[serde(default)]
+    tiled: Vec<String>,
+    #[serde(default)]
     material_forks: Vec<crate::glb_registration::MaterialFork>,
     input: PathBuf,
     scratch: PathBuf,
@@ -142,12 +144,26 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
             .collect(),
     });
     fs::create_dir(staging)?;
+    let mut transfers = Vec::new();
+    if config.reproject && !request.tiled.is_empty() {
+        let projected = request.scratch.join("projected.glb");
+        transfers = with_registered_geometry(&source.review_source, Some((&old_sha, INVALID_HISTORY)), |old| {
+            crate::registered_glb::with_registration_source(&config.input, |input| {
+                reprojection::retain_tiles(old, input, &request.tiled, &projected)
+            })
+        })?;
+        config.input = projected;
+    }
     let registered = register(config)?;
-    let transfers = if let Some(slots) = request.reproject {
-        with_registered_geometry(&source.review_source, Some((&old_sha,INVALID_HISTORY)), |old|
-            with_registered_geometry(&staging.join("model.glb"), None, |new|
-                reprojection::plan(old,new,&slots)))?
-    } else {Vec::new()};
+    if let Some(mut slots) = request.reproject {
+        slots.retain(|m| !request.tiled.contains(m));
+        if !slots.is_empty() {
+            let model = staging.join("model.glb");
+            transfers.extend(with_registered_geometry(&source.review_source, Some((&old_sha, INVALID_HISTORY)), |old| {
+                with_registered_geometry(&model, None, |new| reprojection::plan(old, new, &slots))
+            })?);
+        }
+    }
     let mut modeling = None;
     if let Some(raw) = request.modeling {
         let mut state: Object = serde_json::from_str(raw.get())?;

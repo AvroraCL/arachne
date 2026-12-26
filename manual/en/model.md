@@ -12,7 +12,7 @@ Use `Alt+click` for a loop and add Shift to extend. Press `Ctrl+R` and hover ove
 
 ## Multiple objects and modifiers
 
-Select meshes together before entering Edit mode to select, transform, extrude or inset across objects. Connected faces inset as a region by default. Enable 逐面内插 for individual faces. New side faces in a multi-material edit use the first selected slot. Use one object for welding, symmetry or proportional editing. Each mesh is calculated separately. One undo reverses the entire operation.
+Select meshes together before entering Edit mode to select, transform, extrude or inset across objects. Connected faces inset as a region by default. Enable 逐面内插 for individual faces. New side faces in a multi-material edit use the first selected slot. Smooth, proportional editing and X symmetry operate on each selected object in its own coordinate system. Each mesh is calculated separately. One undo reverses the entire operation.
 
 Use F9 to editprimitive size and segments, disable modifiers or swap adjacent modifiers on the same object. Later geometry edits may prevent reordering. Object mode offers Boolean difference, union and intersection. After a modifier changes, later selections replay when they can be matched uniquely. Check the affected step if a selection shifted or overlaps another.
 
@@ -115,9 +115,9 @@ Mirror, Array and Solidify carry seam and sharp edge flags onto matching copies.
 
 ## Revising a model without losing paint
 
-When revising an array or similar modifier, the workbench replays downstream selections with unique geometry matches. Changed or ambiguous selections stop the edit and identify the conflicting step. Dependent UV edits and raw vertex operations can still require undo.
+When revising an array or similar modifier, the workbench replays downstream selections with unique geometry matches. Changed or ambiguous selections stop the edit and identify the conflicting step. Resizing an array retains vertex offsets and UV edits on surviving copies. Removing an edited copy stops the operation.
 
-Update a GLB from the File menu. If the UVs, triangle indices or vertex count changed, review the matching and unmatched face counts before confirming. Keep object names, hierarchy and material slots in order and apply pending modeling transforms first. This works on a single 0–1 UV tile. A destination triangle must lie inside one unique source triangle. Check new surfaces and UV seams after transfer. Layers, masks and strokes remain editable. Cancel leaves the original untouched and an applied update can be undone.
+Update a GLB from the File menu. If the UVs, triangle indices or vertex count changed, review the matching and unmatched face counts before confirming. Keep object names, hierarchy and material slots in order and apply pending modeling transforms first. Single-tile transfers also support flipped diagonals on convex planar quads with a continuous affine UV map. For UDIM, the updated mesh inherits the original tile coordinates. Unmatched faces and vertices that merge a UV seam block the update. Check new surfaces and UV seams after transfer. Layers, masks and strokes remain editable. Cancel leaves the original untouched and an applied update can be undone.
 
 ## Add thickness to a sheet
 

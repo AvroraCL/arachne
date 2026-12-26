@@ -123,8 +123,8 @@ export function setupPaintProjectDialogs({
       }
       $('status').textContent='正在检查可迁移的涂装区域…';
       const {summary,token}=await upload('preview');
-      const lines=summary.map(({material,matched,missed,removed,examples})=>
-        material+'　匹配 '+matched+' 面，未匹配 '+missed+' 面，旧面未复用 '+removed+
+      const lines=summary.map(({material,matched,missed,removed,examples,tiled})=>
+        material+(tiled?'　沿用原 UDIM 坐标和瓦片':'')+'　匹配 '+matched+' 面，未匹配 '+missed+' 面，旧面未复用 '+removed+
         (examples.length?'\n需检查（物体 / 网格 / 面） '+examples.map(row=>row.join('/')).join('、'):''));
       if(!window.confirm(['模型拓扑或 UV 已改变。是否迁移涂装并更新模型？',...lines,
         '未匹配区域需要重新检查。原图层保留，可撤销。'].join('\n')))throw Error('已取消迁移，原工程未修改');
