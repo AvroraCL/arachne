@@ -3,18 +3,22 @@ import {framePlan} from './animation-edit.mjs';
 import {audioTracks,mixBlock,rate} from './animation-audio.mjs';
 import {compositeAnimation,mp4Header,nextAvcLevel} from './uv-selection-geometry.mjs';
 
+const opusBlock=960,opusDelay=312;
 async function encodeSound(audio,clip,start,duration,mp4,cancelled){
   const samples=Math.round(duration*rate);
   const layers=await audio.mix(audioTracks(clip),start,clip.fps,samples,cancelled);
   if(!layers.length)return [];
   const config={codec:mp4?'mp4a.40.2':'opus',numberOfChannels:2,sampleRate:rate,bitrate:128000};
+  // Keep the leading pre-skip and end trim on separate packets. Decoders
+  // can drop one of the two trims if a very short clip uses a single block.
+  if(!mp4&&samples<=opusBlock-opusDelay)config.opus={frameDuration:10000};
   if(!globalThis.AudioEncoder||!(await AudioEncoder.isConfigSupported(config)).supported)
     throw Error('此浏览器不支持 '+(mp4?'AAC':'Opus')+' 编码，请换格式或取消混入音频');
-  const packets=[],step=mp4?1024:960;
+  const packets=[],step=mp4?1024:opusBlock;
   let failure;
   const encoder=new AudioEncoder({output(chunk){
     const data=new Uint8Array(chunk.byteLength);chunk.copyTo(data);
-    packets.push({data,time:chunk.timestamp});
+    packets.push({data,time:chunk.timestamp,duration:chunk.duration});
   },error:e=>{failure=e;}});
   try{
     encoder.configure(config);
@@ -76,19 +80,26 @@ export function webm(width,height,fps,count,packets,durationFrames=count){
     element(0x4489,new Uint8Array(duration.buffer)));
   const sampleRate=new DataView(new ArrayBuffer(8));sampleRate.setFloat64(0,rate);
   const sound=packets.length?[group(0xae,num(0xd7,2),num(0x73c5,2),num(0x83,2),element(0x86,'A_OPUS'),
-    element(0x63a2,Uint8Array.of(79,112,117,115,72,101,97,100,1,2,56,1,128,187,0,0,0,0,0)),
-    num(0x56aa,6500000),num(0x56bb,80000000),group(0xe1,element(0xb5,new Uint8Array(sampleRate.buffer)),num(0x9f,2)))]:[];
+    element(0x63a2,Uint8Array.of(79,112,117,115,72,101,97,100,1,2,opusDelay&255,opusDelay>>8,128,187,0,0,0,0,0)),
+    num(0x56aa,opusDelay*1e9/rate),num(0x56bb,80000000),group(0xe1,element(0xb5,new Uint8Array(sampleRate.buffer)),num(0x9f,2)))]:[];
   const tracks=group(0x1654ae6b,group(0xae,num(0xd7,1),num(0x73c5,1),num(0x83,1),num(0x23e383,Math.round(1e9/fps)),
     element(0x86,'V_VP8'),group(0xe0,num(0xb0,width),num(0xba,height))),...sound);
   const parts=[info,tracks],cues=[];
   let offset=info.size+tracks.size,blocks=[],start=0,written=0;
+  // Opus encodes complete packets, including the decoder pre-skip.
+  // Discard the final padding so the decoded samples end on the video cut.
+  const packetSamples=packets[0]?.duration?Math.round(packets[0].duration*rate/1e6):opusBlock;
+  const pad=packets.length*packetSamples-opusDelay-Math.round(durationFrames*rate/fps);
   let cursor=0;
   function drain(before){
     while(cursor<packets.length){
       const {data,time}=packets[cursor],ms=Math.round((time-packets[0].time)/1000);
       if(ms>=before)break;
       if(ms-start>30000){flush(false);start=ms;}
-      blocks.push(element(0xa3,new Blob([bytes(130),bytes(ms-start,2),bytes(128),data])));
+      if(cursor===packets.length-1&&pad>0){
+        const block=element(0xa1,new Blob([bytes(130),bytes(ms-start,2),bytes(0),data]));
+        blocks.push(group(0xa0,block,element(0x75a2,bytes(Math.round(pad*1e9/rate),4))));
+      }else blocks.push(element(0xa3,new Blob([bytes(130),bytes(ms-start,2),bytes(128),data])));
       cursor++;
     }
   }
