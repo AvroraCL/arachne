@@ -170,3 +170,27 @@ test('reusing a source image as gray or alpha coverage shares the asset and inva
   const restored=restoreArchivedPaint(paint);
   assert.deepEqual(restored.imageDocuments.sheet.layers[0].maskRaster,{asset:photo,channel:'alpha',rect});
 });
+
+test('transfer preserves the complete disabled mask and refuses to change a locked destination',()=>{
+  const paint=fixture(),layerId='logo';
+  edit(paint,'addLayer',{layerId:'paper',kind:'pixel',patch:{locked:true}});
+  edit(paint,'updateLayer',{layerId,patch:{maskGradient:{
+    kind:'linear',start:[.2,.5],end:[.8,.5],colors:['#000000','#cccccc'],alpha:[1,.7]
+  }}});
+  edit(paint,'stroke',{layerId,target:'mask',stroke:{uv:true,rect:[.1,.2,.5,.6],value:.25,opacity:1}});
+  edit(paint,'updateLayer',{layerId,patch:{maskEnabled:false,maskLinked:false}});
+  const transfer={sourceLayerId:layerId,layerId:'paper',copy:false};
+  const [source,target]=paint.imageDocuments.sheet.layers;
+  const fields=layer=>Object.fromEntries(Object.entries(layer).filter(([key])=>key.startsWith('mask')));
+  const expected=structuredClone(fields(source));
+  assert.equal(expected.maskEnabled,false);
+  assert.equal(expected.maskLinked,false);
+  assert.ok(expected.maskRaster&&expected.maskGradient&&expected.maskStrokes.length);
+  assert.throws(()=>edit(paint,'transferMask',transfer),/锁定/);
+  assert.deepEqual(fields(source),expected);
+  edit(paint,'updateLayer',{layerId:'paper',patch:{locked:false}});
+  edit(paint,'transferMask',transfer);
+  assert.deepEqual(fields(target),expected);
+  assert.equal(hasImageLayerMask(source),false);
+  validate(paint);
+});
