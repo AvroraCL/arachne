@@ -5,6 +5,7 @@ import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import net from 'node:net';
+import {pathToFileURL} from 'node:url';
 import {setTimeout as pause} from 'node:timers/promises';
 import {zipSync,strToU8} from 'three/addons/libs/fflate.module.js';
 import {createTestRun} from './test-run-directory.mjs';
@@ -12,6 +13,7 @@ import {existsSync} from 'node:fs';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {bundledPlugins} from '../plugins/bundled.mjs';
 import {registry} from '../plugins/registry.mjs';
+import {createAgent} from '../plugins/agent/index.mjs';
 
 const spec={id:'demo.ink',name:'墨色',version:'1.0.0',api:1,point:'texture.export',permissions:['texture.read','download']};
 function archive(fields={},extra={},code='async function run(api){return {message:api.slot}}'){
@@ -207,4 +209,31 @@ test('a ZIP from a newer host remains removable without losing its saved prefere
   assert.deepEqual(store.list(),{plugins:[],errors:[]});
   const replacement=store.install(Buffer.from(archive()));
   assert.equal(store.change(spec.id,'enable',replacement.hash).enabled,true);
+});
+
+test('distribution modules obey host requirements across profile upgrades',async()=>{
+  await using run=await createTestRun('plugin-profile-version-');
+  const base=pathToFileURL(run.path+path.sep);
+  await fs.writeFile(new URL('main.mjs',base),'async function run(){}');
+  const open=async minVersion=>{
+    await fs.writeFile(new URL('plugin.json',base),JSON.stringify({...spec,requires:{minVersion}}));
+    const agent=async()=>{throw Error('adapter requires a newer host');};
+    return registry(run.path,bundledPlugins([{id:spec.id,base,agent}]));
+  };
+  const unavailable=await open('500.0.0');
+  const [plugin]=unavailable.list().plugins;
+  assert.equal(plugin.enabled,false);
+  assert.match(plugin.incompatible.join(' '),/500\.0\.0/);
+  assert.throws(()=>unavailable.change(spec.id,'enable',plugin.hash),{code:'incompatible_plugin'});
+  const agent=createAgent({data:run.path,store:unavailable});
+  try{
+    const info=await agent.dispatch({action:'describe',id:spec.id});
+    assert.equal(info.executable,false);
+    assert.deepEqual(info.commands,[]);
+  }finally{await agent.stop();}
+  const compatible=await open('0.1.0');
+  assert.equal(compatible.get(spec.id).enabled,true);
+  compatible.change(spec.id,'disable',compatible.get(spec.id).hash);
+  await open('500.0.0');
+  assert.equal((await open('0.1.0')).get(spec.id).enabled,false);
 });

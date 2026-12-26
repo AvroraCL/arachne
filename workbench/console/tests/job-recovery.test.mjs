@@ -523,6 +523,16 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     assert.deepEqual(fs.readdirSync(folder),['occupied']);
     assert.equal(listJobs(doc.id).length,0);
     fs.rmdirSync(occupied);
+    const layered={...doc,id:'layered',paint:{...doc.paint,renderViewLayers:[
+      {name:'机身',samples:3,collections:[],lights:null,material:null}
+    ]}};
+    const layerRequest={...request,settings:{viewLayer:'机身',samples:512}};
+    const shots=submitRenderBatch(layered,layerRequest);
+    assert.deepEqual(shots.map(j=>j.paintSettings.samples),[3,3]);
+    assert.deepEqual(submitRenderBatch(layered,layerRequest).map(j=>j.id),shots.map(j=>j.id));
+    assert.throws(()=>submitRenderBatch(layered,{...request,requestId:'other',settings:{viewLayer:'已删除'}}),/找不到视图层/);
+    assert.equal(listJobs(layered.id).length,2);
+    assert.equal(cancelWaiting(layered.id,shots.map(j=>j.id)).cancelled.length,2);
     const items=submitRenderBatch(doc,request);
     assert.equal(items.length,2);
     assert.deepEqual(submitRenderBatch(doc,request).map(job=>job.id),items.map(job=>job.id));

@@ -1,7 +1,7 @@
 //! Write the frozen PBR result and its UV coverage report from packed texels.
 
 use crate::material_channels::{Pixel, CHANNELS};
-use crate::document_png::encode_filtered_scanlines;
+use crate::document_png::{document_png_info, encode_filtered_scanlines};
 use png::{ColorType, Filter};
 use serde::{Deserialize, Serialize};
 use crate::file_hash::digest_hex;
@@ -122,6 +122,7 @@ fn png_file(
     path: &Path,
     [width, height]: [usize; 2],
     samples: usize,
+    tag: u8,
     filter: Filter,
     rows: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> Result<String> {
@@ -130,12 +131,12 @@ fn png_file(
         output: BufWriter::new(file),
         sha256: Sha256::new(),
     };
-    let mut info = png::Info::with_size(width as u32, height as u32);
-    info.color_type = if samples == 3 {
+    let format = if samples == 3 {
         ColorType::Rgb
     } else {
         ColorType::Grayscale
     };
+    let info = document_png_info(width as u32, height as u32, format, tag, &[]);
     encode_filtered_scanlines(info, &mut file, filter, rows)?;
     file.flush()?;
     Ok(digest_hex(file.sha256.finalize()))
@@ -162,6 +163,7 @@ fn write_maps(
             &folder.join(&file),
             size,
             channel.samples,
+            channel.png_tag(),
             Filter::Adaptive,
             |png| {
                 let mut scanline = vec![0; width * channel.samples];
@@ -210,6 +212,7 @@ fn write_support_images(
             &config.out.join(file),
             size,
             channel.samples,
+            channel.png_tag(),
             Filter::Up,
             |png| {
                 for _ in 0..height {
@@ -224,6 +227,7 @@ fn write_support_images(
         &config.out.join("coverage.png"),
         size,
         3,
+        0,
         Filter::Adaptive,
         |png| {
             let mut row = vec![[0; 3]; width];
@@ -272,7 +276,7 @@ pub(crate) fn write_bake(
             .material_fingerprint
             .as_ref()
             .map(|_| graph_source_files.unwrap_or_default()),
-        resolution: [size[1], size[0]],
+        resolution: size,
         uv_unchanged: true,
         coverage: Coverage::count(masks),
     };
@@ -327,4 +331,52 @@ pub unsafe extern "C" fn arachne_write_material_bake_v1(
         return false;
     }
     true
+}
+
+#[test]
+fn rectangular_bake_report_drives_both_engine_presets() -> Result<()> {
+    let folder = std::env::temp_dir().join(format!("arachne-bake-{}", uuid::Uuid::new_v4()));
+    let config = serde_json::from_value(serde_json::json!({
+        "out": folder, "renderView": false, "base": ([0u8; 14]), "revision": 1,
+        "bindingFingerprint": "test", "activeChannels": [], "draft": false
+    }))?;
+    let pixel = [10,20,30,40,50,60,70,80,90,100,110,120,130,140];
+    write_bake(config, [3,2], &[pixel;6], None, [&[0;6];4])?;
+    let report: serde_json::Value = serde_json::from_reader(File::open(folder.join("report.json"))?)?;
+    let resolution = serde_json::from_value(report["resolution"].clone())?;
+    let mut outputs = Vec::new();
+    for preset in ["unity-hdrp", "unreal-orm"] {
+        let sources = CHANNELS.iter().map(|c| (c.name.to_owned(), folder.join(c.file))).collect();
+        let packed = crate::texture_pack::pack_preset(
+            folder.join(preset), resolution, sources, preset.to_owned(), String::new(),
+        )?;
+        for (name, file) in packed.files {
+            let mut reader = png::Decoder::new(std::io::BufReader::new(File::open(file)?)).read_info()?;
+            let info = reader.info();
+            let space = packed.texture_output["files"][&name]["colorSpace"].as_str().unwrap();
+            let tag = if info.srgb.is_some() { "sRGB" } else if info.gama_chunk.is_some_and(|v| v.into_scaled() == 100_000) {
+                "linear"
+            } else { "untagged" };
+            let row = reader.next_row()?.unwrap().data().to_vec();
+            outputs.push((name, space.to_owned(), tag, row));
+        }
+    }
+    fs::remove_dir_all(folder)?;
+    assert_eq!(resolution, [3,2]);
+    assert_eq!(outputs.len(), 10);
+    for (name, space, tag, row) in outputs {
+        assert_eq!(tag, space, "{name}");
+        let expected: &[u8] = match name.rsplit('/').next().unwrap() {
+            "BaseColor.png" => &[10, 20, 30, 130],
+            "Height.png" => &[90],
+            "Emissive.png" => &[100, 110, 120],
+            "MaskMap.png" => &[40, 140, 0, 205],
+            "ORM.png" => &[140, 50, 40],
+            "Normal_OpenGL.png" => &[60, 70, 80],
+            "Normal_DirectX.png" => &[60, 185, 80],
+            _ => panic!("unexpected preset member {name}"),
+        };
+        assert_eq!(row, expected.repeat(3), "{name}");
+    }
+    Ok(())
 }

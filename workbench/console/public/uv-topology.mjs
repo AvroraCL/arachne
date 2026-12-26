@@ -36,6 +36,31 @@ export function uvTopology(layout){
   return {points,nodes,edges,triangles,groups,layout,links};
 }
 
+// A UV edit preserves triangle corner order, but coincident seam vertices
+// can merge and renumber every later vertex, edge and island in the layout.
+export function restoreUVSelection(before,after,mode,ids){
+  if(before.layout.length!==after.layout.length||before.layout.some((p,i)=>{
+    const q=after.layout[i];
+    return p.node!==q.node||p.primitive!==q.primitive||p.corners.length!==q.corners.length;
+  }))return [];
+  if(mode===2||before.points.length===after.points.length)return ids;
+  const map=new Uint32Array(mode===3?before.groups[3].length:before.points.length);
+  for(let i=0;i<before.triangles.length;i++){
+    const a=before.triangles[i],b=after.triangles[i];
+    if(mode===3)map[a.island]=b.island;
+    else for(let k=0;k<3;k++)map[a.ids[k]]=b.ids[k];
+  }
+  if(mode!==1)return [...new Set(ids.map(id=>map[id]))];
+  const key=(a,b)=>a<b?a+','+b:b+','+a;
+  const wanted=new Set(ids.map(id=>{
+    const [a,b]=before.groups[1][id];
+    return key(map[a],map[b]);
+  }));
+  const edges=[];
+  after.groups[1].forEach(([a,b],i)=>{if(wanted.has(key(a,b)))edges.push(i);});
+  return edges;
+}
+
 const elements=['vertex','edge','face'];
 export function readLinkedUV(mesh,{node,mode,parts}){
   const kind=elements.indexOf(mode),links=mesh.links.get(node);

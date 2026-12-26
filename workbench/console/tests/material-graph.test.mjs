@@ -202,7 +202,7 @@ with tempfile.TemporaryDirectory() as folder:
             activeChannels=['color','alpha'],assetFingerprints=['z','a'])
         write(pixels,graph,masks,config)
         report=json.loads((target/'report.json').read_text())
-        assert report['resolution']==[3,5] and report['uv_unchanged'] and report['draft'] is not render
+        assert report['uv_unchanged'] and report['draft'] is not render
         assert [report[k] for k in ('writtenTexels','eligibleTexels','protectedTexelsWritten','conflictTexelsWritten','conflictTexels')]==[3,4,1,1,3]
         assert report['assetFingerprints']==['z','a'] and report['activeChannels']==['color','alpha']
         assert report['bindingFingerprint']=='original-uv' and report['bakeFingerprint']=='frozen-stack'
@@ -213,6 +213,12 @@ with tempfile.TemporaryDirectory() as folder:
             for f,texels,hashes in [(baked,pixels,report['files']),(source,graph.reshape(3,5,14),report['graphSourceFiles'])]:
                 assert hashlib.sha256((target/f).read_bytes()).hexdigest()==hashes[f]
                 with Image.open(target/f) as png:
+                    # The archive packer takes PNG width, height, unlike NumPy's row-major shape.
+                    assert tuple(report['resolution']) == png.size == (5, 3)
+                    if name in ('color','emission'):
+                        assert 'srgb' in png.info
+                    else:
+                        assert png.info.get('gamma') == 1
                     np.testing.assert_array_equal(np.asarray(png),texels[::-1,:,part])
             if not render:
                 f='base.png' if name=='color' else f'base-{name}.png'

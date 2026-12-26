@@ -68,10 +68,6 @@ export function registry(data,bundled){
         const entry=installed(Buffer.from(saved.zip,'base64'),saved.enabled,saved.installation);
         if(entry.meta.id!==id||entry.hash!==saved.hash)throw Error('文件名或校验值不符');
         if(entry.meta.commands?.some(c=>activeNamespaces.has(id+'.'+c.id)))throw Error('命令与发行模块冲突');
-        // A host downgrade must leave an installed ZIP manageable. Keep the
-        // saved preference intact for a subsequent return to a compatible host.
-        const issues=compatibility(entry.meta.requires);
-        if(issues.length){entry.enabled=false;entry.incompatible=issues;}
         entries.set(id,entry);
       }
     }catch{
@@ -106,6 +102,12 @@ export function registry(data,bundled){
         p.enabled=enabled;
       }
     }catch{p.enabled=false;errors.push(id+' 的内置模块状态不可用');}
+  }
+  // Apply host requirements after restoring ZIP and distribution preferences.
+  // Keep the saved choice for when a compatible host returns.
+  for(const entry of entries.values()){
+    const issues=compatibility(entry.meta.requires);
+    if(issues.length){entry.enabled=false;entry.incompatible=issues;}
   }
   return {
     list(){

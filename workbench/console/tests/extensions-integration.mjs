@@ -97,6 +97,18 @@ try{
   const run=(key,...args)=>plugin('run',key,'--project',project,...args);
   const slot=(await run('tint.layers')).data.slots[0];
   assert.equal((await run('aep.tint.layers')).data.slots[0].name,slot.name);
+  const bomArgs=path.join(tmp.path,'utf8-bom.json');
+  await fs.writeFile(bomArgs,'\ufeff{}');
+  assert.equal((await run('tint.layers','--from',bomArgs)).data.slots[0].name,slot.name);
+  // "aep" is a valid native plugin ID, including without a namespace prefix.
+  const alias=await makePackage({id:'aep',api:1,name:'Alias',version:'1.0.0',permissions:['material.read'],
+    commands:[{id:'layers',kind:'inspect',label:'Layers'}]},tmp.path,[]);
+  await ui({action:'install',package:alias});
+  const aliasToken=(await ui({action:'inspect',id:'aep'})).pending.token;
+  await ui({action:'approve',id:'aep',token:aliasToken});
+  assert.equal((await run('aep.aep.layers')).data.slots[0].name,slot.name);
+  assert.equal((await run('aep.layers')).data.slots[0].name,slot.name);
+  await ui({action:'remove',id:'aep'});
   const layers=slot.layers.filter(l=>l.kind==='fill'&&l.channels.color&&!l.mapped.includes('color')).slice(0,2).map(l=>l.id);
   assert.equal(layers.length,2);
   const file=path.join(tmp.path,'args.json');

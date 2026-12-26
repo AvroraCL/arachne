@@ -211,6 +211,10 @@ export function submitViewLayers(doc,{revision,requestId,names,settings}){
 export function submitRenderBatch(doc,{revision,requestId,bookmarkIds,settings}){
   if(doc.workflowType!==PAINT)throw Error('请选择涂装工程');
   if(revision!==doc.revision)throw Object.assign(Error('工程修订已变化'),{status:409,currentRevision:doc.revision});
+  if(settings?.viewLayer!==undefined){
+    const {samples}=resolveViewLayer(doc,settings.viewLayer);
+    settings={...settings,samples};
+  }
   const existing=typeof requestId==='string'
     ?jobsForRequest(doc.id,requestId+':','prefix'):[];
   const byId=new Map(existing.map(job=>[job.id,job]));

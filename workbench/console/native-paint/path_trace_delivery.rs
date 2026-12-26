@@ -85,6 +85,8 @@ struct Scene {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub(crate) struct SceneOptions {
+    #[serde(rename = "layerLightingOverride")]
+    layer_lighting_override: bool,
     lighting: Value,
     appearance: Value,
     optics: Value,
@@ -115,7 +117,13 @@ fn freeze(options: SceneOptions, bookmark: Option<Value>, frame: [u32; 2]) -> Re
         .is_some_and(|values| !values.is_empty())
         .then_some(options.visibility);
     Ok(Scene {
-        lighting: pick("lighting", options.lighting),
+        // An explicit layer light list, including an empty one, is already
+        // filtered against the frozen scene. A camera must not restore removed lights.
+        lighting: if options.layer_lighting_override {
+            options.lighting
+        } else {
+            pick("lighting", options.lighting)
+        },
         appearance: options.appearance,
         optics: if optics == "source" {
             Value::Null
