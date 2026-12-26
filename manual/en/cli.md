@@ -563,6 +563,16 @@ Package all boards and their layer comps in a ZIP. Limit boards with `--document
 
 {{imageBoardBatch}}
 
+### Recolor a rendered object
+
+List the object and material IDs for the frame, then place an independent color layer on a transparent background above the beauty image.
+
+{{imageBoardRenderIds}}
+
+{{imageBoardTint}}
+
+Use `--object 3` to select an object by frame ID or `--object name:123` for an object named 123. Linking tracks unique names. For duplicate names, use a numeric ID and omit `--link`. Check `selection.pixels` in the color layer entry under `passes` for the selected pixel count. The original beauty image stays intact and the overlay color remains editable.
+
 ### Exchange layers with Photoshop and Krita
 
 Import an 8-bit RGB PSD or an OpenRaster file with 8-bit still PNG layers as a new board. The input limit is 512 MiB. Check `warnings`, then use the returned `documentId` and new `revision` for the next step.
