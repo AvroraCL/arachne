@@ -132,6 +132,17 @@ fn channel_value(channel: &Channel, value: &Value) -> Result<ValueInput> {
     })
 }
 
+fn material_base(base: &Value, switches: &Value) -> Result<(WorkingPixel, Pixel)> {
+    let mut linear = [0.0; 14];
+    let mut encoded = [0; 14];
+    for c in CHANNELS.iter() {
+        let value = base.get(c.name).filter(|_| switches[c.name] != false).unwrap_or(c.default);
+        let offsets = c.start..c.start + c.samples;
+        channel_value(c, value)?.store_base(&mut linear[offsets.clone()], &mut encoded[offsets]);
+    }
+    Ok((linear, encoded))
+}
+
 fn srgb(pixel: [u8; 3]) -> [f64; 3] {
     pixel.map(|byte| decode_srgb64(f64::from(byte) / 255.0))
 }
@@ -204,7 +215,7 @@ struct Layer {
     data_input_only: bool,
     anchor_channels: u8,
     input_only: bool,
-    inspection: bool,
+    inspection: Option<Box<WorkingPixel>>,
     groups: Vec<usize>,
     opacity: f64,
     mask: Option<Arc<MaterialImage>>,
@@ -751,7 +762,7 @@ impl Layer {
                 written,
             );
         }
-        if self.inspection {
+        if self.inspection.is_some() {
             return self.inspect(tile, tile.ids, None, result);
         }
         if self.anchor_channels != 0 {
@@ -1060,7 +1071,6 @@ struct Stack {
     graph: Option<BakeGraph>,
     linear_base: WorkingPixel,
     encoded_base: Pixel,
-    inspect_group: Option<usize>,
 }
 
 struct StackOptions<'a> {
@@ -1309,28 +1319,12 @@ impl Stack {
             (Some(&mut resources.images), Some(&mut resources.document))
         });
         let inspecting = inspect.is_some();
-        let mask_base = serde_json::json!({ "color": "#000000", "metallic": 0, "roughness": 0.5 });
-        let mut linear_base = [0.0; 14];
-        let mut encoded_base = [0; 14];
-        for c in CHANNELS.iter() {
-            let fallback = c.default;
-            let value = if inspecting {
-                mask_base.get(c.name).unwrap_or(fallback)
-            } else {
-                paint.base.get(c.name).filter(|_| paint.base_channels[c.name] != false).unwrap_or(fallback)
-            };
-            let offsets = c.start..c.start + c.samples;
-            channel_value(c, value)?.store_base(
-                &mut linear_base[offsets.clone()],
-                &mut encoded_base[offsets],
-            );
-        }
+        let (linear_base, encoded_base) = material_base(&paint.base, &paint.base_channels)?;
         let planned = plan_material(&paint.layers, inspect, isolated)?;
         let mut layers: Vec<Option<Layer>> = Vec::with_capacity(planned.len());
         let mut scopes: Vec<Vec<usize>> = Vec::with_capacity(planned.len());
         let mut fills = Vec::new();
         let mut spatial = material_plan.is_some() || inspecting;
-        let mut inspect_group = None;
         let mut cache = MaterialImageCache::bake_cache();
         let graph = material_plan.filter(|_| !inspecting)
             .map(|plan| BakeGraph::new(plan, assets, &mut cache, preview.as_deref_mut()))
@@ -1427,10 +1421,9 @@ impl Stack {
             } else { None };
             let has_mask_operations = geometry.is_some() || mask_plan.active() || mask_strokes.is_some();
             spatial |= has_mask_operations || paint_layer.is_some();
-            if group {
-                if inspection {
-                    inspect_group = Some(index);
-                }
+            // Inspect a folder at its position in the parent stack, before its
+            // own mask or any ancestor's opacity is applied.
+            if group && !inspection {
                 if opacity != 1.0 || mask_base != 1.0 || mask.is_some() || has_mask_operations {
                     groups.push(index);
                 }
@@ -1561,7 +1554,10 @@ impl Stack {
                 data_input_only: input_only && !data_filters.is_empty(),
                 input_only: input_only && color_filters.is_none() && data_filters.is_empty(),
                 color_filters, data_filters,
-                inspection,
+                inspection: if inspection {
+                    let neutral = serde_json::json!({"color":"#000000","metallic":0,"roughness":0.5});
+                    Some(Box::new(material_base(&neutral, &Value::Null)?.0))
+                } else { None },
                 groups,
                 opacity,
                 mask,
@@ -1588,7 +1584,6 @@ impl Stack {
             graph,
             linear_base,
             encoded_base,
-            inspect_group,
         })
     }
 
@@ -1605,7 +1600,7 @@ impl Stack {
         let mut remaining = self.fills.as_slice();
         while let Some((&idx, rest)) = remaining.split_first() {
             let Some(l) = self.layers[idx].as_ref() else { break };
-            if !l.groups.is_empty() || l.inspection || l.input_only || l.data_input_only
+            if !l.groups.is_empty() || l.inspection.is_some() || l.input_only || l.data_input_only
                 || l.anchor_channels != 0 || l.color_filters.is_some() || !l.data_filters.is_empty()
                 || l.geometry.is_some() || l.paint.is_some() || l.decal.is_some()
                 || l.mask.is_some() || l.has_mask_operations() || l.graph.is_some()
@@ -1664,14 +1659,11 @@ impl Stack {
                     .last_mut()
                     .map_or(&mut *written, |parent| parent.written.as_mut_slice());
                 layer.apply(result, tile, graph_work, layer_written)?;
+                if layer.inspection.is_some() {
+                    written.fill(0);
+                    return Ok(());
+                }
             }
-        }
-        if let Some(group) = self.inspect_group {
-            if self.layers[group].as_ref().unwrap().mask_plan.needs_below() {
-                *tile.below.borrow_mut()=result.to_vec();
-            }
-            self.layers[group].as_ref().unwrap()
-                .inspect(tile, tile.ids, None, result)?;
         }
         Ok(())
     }
@@ -2209,6 +2201,44 @@ pub fn run_material_previews(mut input: impl BufRead, mut output: impl Write) ->
         }
     }
     Ok(())
+}
+
+#[test]
+fn compare_mask_inspection_reads_the_material_before_parent_opacity() {
+    use serde_json::json;
+
+    let side = 256;
+    let scene = ProjectionScene {
+        atlas: Arc::new(MaterialAtlas::test_plane(side)),
+        mesh: None, frames: None, mask_angles: Vec::new(),
+        mask_cache: Mutex::default(), references: HashMap::new(),
+    };
+    for kind in ["fill", "group"] {
+        for (roughness, undercoat, expected) in [(0.85, false, 255), (0.1, false, 0), (0.1, true, 255)] {
+            let paint = json!({
+                "base":{"color":"#ff0000","roughness":roughness,"alpha":0.2},
+                "layers":[
+                    {"id":"outer","kind":"group","visible":true,"opacity":0.25},
+                    {"id":"under","kind":"fill","parentId":"outer","visible":undercoat,
+                     "channels":{"roughness":true},"values":{"roughness":0.9}},
+                    {"id":"target","kind":kind,"parentId":"outer","visible":true,
+                     "channels":{"color":true},"maskEffects":[
+                        {"kind":"compare","enabled":true,"opacity":1,"input":"roughness",
+                         "against":"value","test":"greater","threshold":0.5,"tolerance":0,
+                         "softness":0.1,"blend":"replace"}
+                     ]}
+                ]
+            });
+            let stack = Stack::prepare(
+                serde_json::from_value(paint).unwrap(),
+                &IndexMap::new(), None, HashMap::new(), DocumentRasters::default(),
+                StackOptions {side, current:"original", inspect:Some("target".into()), isolated:None}, None,
+            ).unwrap();
+            let rows = stack.bake_rows::<LIVE_STRIDE>(side, Some(&scene), false, 128..129).unwrap();
+            assert_eq!(rows.maps[128][..3], [expected; 3], "{kind}: {roughness}, {undercoat}");
+            assert_eq!(rows.maps[128][13], 255);
+        }
+    }
 }
 
 #[test]
