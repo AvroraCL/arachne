@@ -34,7 +34,9 @@ export function createPersonalShelf({host,read,canEdit,fillDestination,importRes
     const result=await importResource(item,state.revision,placement);
     if(result===false)return;
     // Personal tags can match a search even when the project resource's name doesn't.
-    const projectQuery=matchesSearch(item.name,searchTerms(originalQuery))?originalQuery:item.name;
+    // Reusing the same PNG keeps the destination project's own asset name.
+    const name=item.kind==='images'?doc.paint.assets[item.image]?.name??item.name:item.name;
+    const projectQuery=matchesSearch(name,searchTerms(originalQuery))?originalQuery:name;
     const transferFocus=focus&&(document.activeElement===focus||document.activeElement===document.body);
     const selected=active&&kind===item.kind&&query===originalQuery&&onImported?.(result,doc.id,projectQuery,transferFocus)!==false;
     notice=item.kind==='smartMasks'?'已追加蒙版效果 · '+item.name:item.kind==='smartMaterials'?'已应用到工程 · '+item.name:

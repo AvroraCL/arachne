@@ -1043,6 +1043,38 @@ try{
   assert.deepEqual((await api(hdrpRoute)).paint.materials,hdrpDoc.paint.materials);
   console.log('PASS Unity HDRP 自动匹配、Alpha 反相粗糙度、4K 三通道出图及重开');
 
+  // One content-addressed image can have a different name in each project.
+  // Neither shelf should hide the reused destination image behind a stale filter.
+  {
+    const {revision}=await api('/api/personal-library');
+    const source=await api(tiledRoute);
+    await api('/api/personal-library/save',{revision,projectId:source.id,projectRevision:source.revision,
+      kind:'images',resourceId:patternUpload.asset.id,name:'个人标记.png'});
+    const target=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'plane'});
+    const route='/api/projects/'+target.id;
+    const {asset}=await api(route+'/paint/assets',{revision:target.revision,name:'工程色块.png',data:pattern});
+    const page=await browser.newPage({viewport:{width:1540,height:920}});
+    page.on('pageerror',e=>pageErrors.push(e.message));
+    await page.goto(origin+'/paint.html?project='+target.id);
+    await page.locator('[data-area-mode=material]').click();
+    const main=page.locator('.editor-area[data-editor=library]').first(),side=page.locator('[data-area-id=side-bottom]');
+    for(const shelf of [main,side]){
+      if(shelf===side){
+        await side.getByRole('button',{name:'编辑器类型',exact:true}).click();
+        await page.getByRole('option',{name:'资源库',exact:true}).click();
+      }
+      await shelf.getByRole('tab',{name:'图片',exact:true}).click();
+      if(shelf===main)await shelf.getByRole('searchbox',{name:'搜索素材'}).fill('旧筛选');
+      await shelf.getByRole('button',{name:'资源库范围',exact:true}).click();
+      await page.getByRole('option',{name:'个人',exact:true}).click();
+      await shelf.getByRole('searchbox',{name:'搜索资源'}).fill('个人标记');
+      await shelf.getByRole('button',{name:'个人标记.png',exact:true}).dblclick();
+      await shelf.locator('[data-asset-id="'+asset.id+'"][aria-pressed=true]:visible').waitFor();
+    }
+    assert.equal((await api(route)).paint.assets[asset.id].name,'工程色块.png');
+    await page.close();
+  }
+
   assert.deepEqual(pageErrors,[]);
   await assert.rejects(fs.stat(marker),{code:'ENOENT'});
 }finally{

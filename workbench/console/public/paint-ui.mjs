@@ -647,7 +647,11 @@ const surfaceTools=createSurfaceTools({viewport,host:$('viewport'),uvHost:$('uv-
 libraryUI=createPaintLibrary({host:$('paint-library'),read:()=>doc,fillDestination,uploadMaps:importProjectMaps,
   saveMap:(ops,origin)=>areaSystem.project.commands(ops,origin),
   selectedImage:()=>selectedAsset,
-  onImportedImage:id=>{selectedAsset=id;renderAssets();renderAssetRoles();},
+  onImportedImage:id=>{
+    selectedAsset=id;
+    if(!filteredAssets([doc.paint.assets[id]]).length)$('asset-search').value='';
+    renderAssets();renderAssetRoles();libraryUI.sync();
+  },
   prepareSmartApply,
   importResource:async(item,libraryRevision,placement)=>{
     const origin={id:doc.id,revision:doc.revision};
