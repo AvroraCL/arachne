@@ -126,9 +126,10 @@ export function download(blob,name){
 }
 // Keep interrupted sequences on this device. A revision, camera or render
 // setting change gets a different namespace. Never mix two revisions.
-async function checkpoint(stamp){
+async function checkpoint(stamp,video){
   if(!globalThis.caches)throw Error('浏览器存储不可用，请关闭断点续渲');
-  const id=await sequenceId(stamp);
+  // A sparse video resume used to cache stale repeats after a hit.
+  const id=await sequenceId(video?'video-v2:'+stamp:stamp);
   const prefix='arachne-sequence-v1-'+JSON.parse(stamp)[0]+'-';
   const name=prefix+id;
   const cache=await caches.open(name);
@@ -147,11 +148,12 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
   // backends after several reads can otherwise change rounding on resume.
   const composite=options.composite?.length?canvas.getContext('2d',{willReadFrequently:true}):null;
   let encoder,failure,mux,sequence;
-  cache??=!directory&&options.resume?await checkpoint(stamp):null;
+  const video=type==='webm'||type==='mp4';
+  cache??=!directory&&options.resume?await checkpoint(stamp,video):null;
   let previous;
   const check=()=>{if(cancelled())throw Error('已停止导出');if(failure)throw failure;};
   try{
-    if(type==='webm'||type==='mp4'){
+    if(video){
       const mp4=type==='mp4';
       const config={codec:'vp8',width,height,framerate:fps,bitrate:Math.max(128000,Math.round(width*height*Math.min(60,fps)*.18))};
       if(options.bitrate)config.bitrate=options.bitrate;
@@ -197,21 +199,22 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
       }
       check();
       if(encoder){
-        if(png){
-          const bitmap=await createImageBitmap(png);
-          try{
-            if(bitmap.width!==width||bitmap.height!==height)throw Error('缓存帧尺寸错误');
-            const ctx=canvas.getContext('2d');
-            ctx.clearRect(0,0,width,height);ctx.drawImage(bitmap,0,0);
-          }finally{bitmap.close();}
-        }else if(cache){
+        // The draw callback can reuse its last pose across cache hits.
+        // Encode a cached bitmap directly to preserve that canvas.
+        const bitmap=png?await createImageBitmap(png):null;
+        if(!png&&cache){
           png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
           if(!png)throw Error('帧缓存编码失败');
           await cache.save(n,png);
         }
         const timestamp=Math.round(i*1e6/fps);
         const stop=Math.min((i+1)*step,span);
-        const frame=new VideoFrame(canvas,{timestamp,duration:Math.round(stop*1e6/clip.fps)-timestamp});
+        let frame;
+        try{
+          check();
+          if(bitmap&&(bitmap.width!==width||bitmap.height!==height))throw Error('缓存帧尺寸错误');
+          frame=new VideoFrame(bitmap??canvas,{timestamp,duration:Math.round(stop*1e6/clip.fps)-timestamp});
+        }finally{bitmap?.close();}
         const partial=i===count-1&&span%step!==0;
         try{encoder.encode(frame,{keyFrame:partial||i%Math.max(1,Math.round(fps*2))===0});}finally{frame.close();}
         if(encoder.encodeQueueSize>6)await encoder.flush();
