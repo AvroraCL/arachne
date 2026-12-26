@@ -8,6 +8,20 @@ use serde_json::{json, Value};
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 enum Request {
+    Viewport {
+        size: Point,
+        view: [f64; 4],
+        aspect: Option<String>,
+        output: Point,
+        frame: [f64; 4],
+        position: Option<Point>,
+    },
+    StrokeAxes {
+        matrix: [f64; 4],
+        axes: Point,
+        thickness: f64,
+        angle: Option<f64>,
+    },
     Anchor {
         mutator: String,
         node: Anchor,
@@ -50,6 +64,96 @@ enum Rule {
     Difference,
     Intersect,
     Xor,
+}
+
+// Keep the temporary geometry uniformly scaled in a square, including for
+// slice. Only after topology is established do we apply the document axes.
+fn viewport(
+    [width, height]: Point,
+    [x, y, w, h]: [f64; 4],
+    aspect: &str,
+    [out_w, out_h]: Point,
+    [left, top, fw, fh]: [f64; 4],
+    position: Option<Point>,
+) -> Result<Value, &'static str> {
+    if [width, height, w, h, out_w, out_h, fw, fh].iter().any(|n| *n <= 0.) {
+        return Err("SVG 视框尺寸无效");
+    }
+    let mut parts = aspect.split_ascii_whitespace();
+    let align = parts.next().unwrap_or("xMidYMid");
+    let fit = (out_w / width).min(out_h / height).min(1.);
+    let (rx, ry) = (width / w, height / h);
+    let mode = parts.next().unwrap_or("meet");
+    let ratio = match mode {
+        "meet" => rx.min(ry),
+        "slice" => rx.max(ry),
+        _ => return Err("SVG 视框缩放方式无效"),
+    };
+    if parts.next().is_some() {
+        return Err("SVG 视框对齐方式无效");
+    }
+    let align_axis = |value| match value {
+        "Min" => Ok(-0.5),
+        "Mid" => Ok(0.),
+        "Max" => Ok(0.5),
+        _ => Err("SVG 视框对齐方式无效"),
+    };
+    let (tx, ty, ax, ay) = if align == "none" {
+        (rx, ry, 0., 0.)
+    } else {
+        let (a, b) = align.strip_prefix('x').and_then(|s| s.split_once('Y')).ok_or("SVG 视框对齐方式无效")?;
+        (ratio, ratio, align_axis(a)?, align_axis(b)?)
+    };
+    let grid = super::document_dimensions::GRID;
+    let [px, py] = position.unwrap_or([(left + fw * 0.5) / grid, (top + fh * 0.5) / grid]);
+    let (dx, dy) = (fw / out_w, fh / out_h);
+    let cx = px + (width - w * tx) * ax * fit * dx / grid;
+    let cy = py + (height - h * ty) * ay * fit * dy / grid;
+    let unit = (fit * (w * tx).max(h * ty) / grid).max(1.);
+    let zoom = fit * tx.min(ty) / unit;
+    let sx = dx * tx * fit / zoom;
+    let sy = dy * ty * fit / zoom;
+    let scale = zoom / grid;
+    let offset = [0.5 - (x + w * 0.5) * scale, 0.5 - (y + h * 0.5) * scale];
+    if zoom <= 0. || [cx, cy, sx, sy, zoom, offset[0], offset[1]].iter().any(|n| !n.is_finite()) {
+        return Err("SVG 视框超出可编辑范围");
+    }
+    Ok(json!({ "zoom":zoom, "scale":scale, "offset":offset, "sx":sx, "sy":sy, "cx":cx, "cy":cy }))
+}
+
+// A round stroke becomes an ellipse under a general affine transform.
+// The eigenvectors of M Mᵀ give the two placement axes. The residual
+// orthogonal transform belongs to the editable Bézier nodes.
+fn stroke_axes(
+    [a, b, c, d]: [f64; 4],
+    [sx, sy]: Point,
+    thickness: f64,
+    angle: Option<f64>,
+) -> Result<Value, &'static str> {
+    let (a, b, c, d) = (a * sx, b * sy, c * sx, d * sy);
+    let determinant = (a * d - b * c).abs();
+    let (xx, yy, xy) = (a * a + c * c, b * b + d * d, a * b + c * d);
+    let length = ((xx + yy + (xx - yy).hypot(2. * xy)) / 2.).sqrt();
+    let root = determinant.sqrt();
+    let rotation = if (xx - yy).abs() + xy.abs() < 1e-10 * determinant {
+        0.
+    } else {
+        0.5 * (2. * xy).atan2(xx - yy)
+    };
+    let factor = length / root;
+    if !factor.is_finite() || factor > 8. || thickness <= 0. {
+        return Err("SVG 描边变换超出范围，请先将描边转为轮廓");
+    }
+    let width = (thickness * root).round().clamp(1., 512.);
+    let unit = thickness * root / width / super::document_dimensions::GRID;
+    let gradient = angle.map(|angle| {
+        let (y, x) = angle.to_radians().sin_cos();
+        let (x, y) = (x / sx, y / sy);
+        let (sin, cos) = rotation.sin_cos();
+        ((y * cos - x * sin) / factor).atan2((x * cos + y * sin) * factor).to_degrees()
+    });
+    Ok(json!({ "rotation":rotation.to_degrees(), "stretch":[factor,1./factor],
+        "scale":unit, "strokeWidth":width, "angle":gradient }))
 }
 
 fn anchor(point: Point) -> Anchor {
@@ -298,6 +402,10 @@ fn combine(
 
 pub(super) fn plan(bytes: &[u8]) -> Result<Value, &'static str> {
     match serde_json::from_slice(bytes).map_err(|_| INVALID)? {
+        Request::Viewport { size, view, aspect, output, frame, position } =>
+            viewport(size, view, aspect.as_deref().unwrap_or_default(), output, frame, position),
+        Request::StrokeAxes { matrix, axes, thickness, angle } =>
+            stroke_axes(matrix, axes, thickness, angle),
         Request::Anchor {
             mutator,
             mut node,

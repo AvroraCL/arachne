@@ -81,7 +81,7 @@ export function exportDrawingSVG(image,ids){
         const inner=emit(layer.id,take);
         if(!inner)continue;
         checkAppearance(layer);
-        parts.push('<g'+tag(layer,'')+'>'+inner+'</g>');
+        parts.push('<g'+tag(layer,'inkscape:groupmode="layer"')+'>'+inner+'</g>');
       }else if(take){
         // The default drawing template includes an empty paint layer.
         if(layer.kind==='pixel'&&!layer.strokes?.length&&!layer.raster&&!hasImageStyle(layer))continue;
