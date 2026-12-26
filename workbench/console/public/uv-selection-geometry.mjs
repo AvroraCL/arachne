@@ -914,8 +914,12 @@ export function materialPreflight(faces,map,side,[width,height],normal,source){
     new Uint8Array(kernel.memory.buffer,pixels,map.length).set(map);
     if(!kernel.material_preflight(ptr,count,pixels,side,out,flags,width,height,...normal,source))
       throw Error('预检失败，请检查顶点坐标或过量重叠的 UV');
-    return {metrics:new Float32Array(kernel.memory.buffer,out,count*4).slice(),
-      creases:new Uint8Array(kernel.memory.buffer,flags,count).slice()};
+    const creases=new Uint8Array(kernel.memory.buffer,flags,count).slice(),shared=new Uint8Array(count);
+    for(let i=0;i<count;i++){
+      shared[i]=(creases[i]>>3)&1;
+      creases[i]&=7;
+    }
+    return {metrics:new Float32Array(kernel.memory.buffer,out,count*4).slice(),creases,shared};
   });
 }
 export function componentMask(faces,labels,selected,{width=4096,height=4096,exclude=true,padding=3}={}){

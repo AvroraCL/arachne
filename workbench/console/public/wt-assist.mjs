@@ -25,7 +25,7 @@ export function open(ctx){
   canvas.width=width;canvas.height=height;
   canvas.setAttribute('aria-label','部件定位预览');
   const legend=element(main,'div','','assist-row assist-legend');
-  for(const name of ['上色','共享 UV','镜像风险','原图保护'])element(legend,'span',name);
+  for(const name of ['上色','共享 UV','镜像风险','受保护'])element(legend,'span',name);
   const row=element(main,'div','','assist-row');
   const view=field(row,'方向',views[0],views);
   const focus=field(row,'聚焦选中',false,'checkbox');
@@ -47,6 +47,13 @@ export function open(ctx){
   button(tools,'全选',()=>choose(available.map(p=>p.id)));
   button(tools,'清空',()=>choose([]));
   const kind=field(controls,'样式',patterns[0],patterns);
+  const modes=[0,1,3];
+  const hardware=field(controls,'小件保护','紧固件和铰链',['关闭','仅紧固件','紧固件和铰链']);
+  hardware.title='按尺寸和形状识别独立螺丝、圆盖、铰链和卡扣。仅影响本次上色。关闭后仍遵守原图保护。';
+  const summary=element(controls,'p');
+  const allow=new Set();
+  const restore=button(controls,'恢复小件保护',()=>{allow.clear();update();});
+  restore.hidden=true;
   const axes=['自动','车长 X','高度 Y','车宽 Z'];
   const axis=field(controls,'中心轴',axes[0],axes);
   function numeric(label,value,min,max,step){
@@ -129,7 +136,7 @@ export function open(ctx){
     center:center.valueAsNumber,band:band.valueAsNumber,count:count.valueAsNumber,color:color.value,
     point,angle:angle.valueAsNumber,zoom:zoom.valueAsNumber,rotation:rotation.valueAsNumber,
     offsetX:offsetX.valueAsNumber,offsetY:offsetY.valueAsNumber,overlay:overlay.selectedIndex,aa:aa.checked,
-    guard:guard.checked&&kind.selectedIndex===4,lineMm:lineMm.parentElement.hidden?5:lineMm.valueAsNumber,
+    hardware:modes[hardware.selectedIndex],guard:guard.checked&&kind.selectedIndex===4,lineMm:lineMm.parentElement.hidden?5:lineMm.valueAsNumber,
     marked:marked.checked,crop,shared:shared.checked&&kind.selectedIndex<4,front:front.checked,view:view.selectedIndex,focus:focus.checked});
   function options(){
     recipes.options.length=1;
@@ -166,6 +173,8 @@ export function open(ctx){
     center.value=p.center;band.value=p.band;count.value=p.count;color.value=p.color;
     shared.checked=p.shared;front.checked=p.front;focus.checked=p.focus;view.selectedIndex=p.view;
     aa.checked=p.aa??true;
+    // Old presets must reproduce their original unfiltered selection.
+    hardware.selectedIndex=Math.max(0,modes.indexOf(p.hardware));
     choose(p.selected);
   };
   function save(){
@@ -193,7 +202,7 @@ export function open(ctx){
     await ctx.bridge.placeCandidate(file,{id:doc.id,revision:doc.revision,textureSet:slot},hasPhoto()?{uvAtlas:true}:{maskColor:color.value});
     ui.dispose();
   },true);
-  const lock=value=>{apply.disabled=download.disabled=value;remember.disabled=value||kind.selectedIndex>=4;};
+  const lock=value=>{apply.disabled=download.disabled=value;remember.disabled=value||kind.selectedIndex>=4||!!allow.size;};
   let live;
   const resetLive=bindTransform({canvas,signal,get:()=>body.disabled?null:live,params,zoom,rotation,offsetX,offsetY,
     begin(){
@@ -216,6 +225,10 @@ export function open(ctx){
     for(const [id,box] of boxes)box.checked=selected.has(id);
     const mode=kind.selectedIndex;
     const plate=mode===4,exam=mode===5,proof=mode===6;
+    hardware.parentElement.hidden=exam||proof;
+    summary.hidden=true;
+    restore.hidden=!allow.size;
+    remember.title=allow.size?'单件例外仅限当前选区，恢复保护后可保存预设':'';
     guard.parentElement.hidden=!plate;
     lineMm.parentElement.hidden=!(plate&&guard.checked||(plate||exam)&&overlay.selectedIndex===4);
     dds.parentElement.hidden=marked.parentElement.hidden=overview.hidden=!proof;
@@ -268,13 +281,14 @@ export function open(ctx){
     if(!lineMm.parentElement.hidden)fields.push(lineMm);
     if(!fields.every(n=>n.validity.valid&&n.value)){status.textContent='请检查装饰参数范围';return;}
     status.textContent='正在计算原始 UV 与遮挡…';
-    timer=setTimeout(()=>{pending={type:'draw',seq,params:params(),asset:mask.value,file:proof?dds.files[0]:hasPhoto()?source.files[0]:null,photoId};pump();},90);
+    timer=setTimeout(()=>{pending={type:'draw',seq,params:{...params(),allow:[...allow]},asset:mask.value,file:proof?dds.files[0]:hasPhoto()?source.files[0]:null,photoId};pump();},90);
   }
   function pump(){
     if(rendering||!pending)return;
     rendering=true;worker.postMessage(pending);pending=null;
   }
   function choose(ids,add=false){
+    allow.clear();
     crop=null;point=null;points=[];
     if(!add)selected.clear();
     for(const id of ids){
@@ -297,6 +311,12 @@ export function open(ctx){
     const r=canvas.getBoundingClientRect();
     const i=Math.floor((e.clientY-r.top)*height/r.height)*width+Math.floor((e.clientX-r.left)*width/r.width);
     const id=objects[i]-1;
+    if(e.altKey&&result.fittingIds){
+      const part=result.fittingIds[i];
+      if(!part){status.textContent='请选择当前选区内的小件候选。原图保护不能在这里解除。';return;}
+      if(!allow.delete(part))allow.add(part);
+      update();return;
+    }
     if(!parts[id]?.active){status.textContent=id<0?'请点击模型':'该处不属于当前纹理集，请先切换纹理集';return;}
     if(kind.selectedIndex>=4&&!e.shiftKey&&!e.ctrlKey){
       if(kind.selectedIndex===6){magnify(i);return;}
@@ -309,8 +329,9 @@ export function open(ctx){
     choose([id],e.shiftKey||(e.ctrlKey&&kind.selectedIndex<4));boxes.get(id).scrollIntoView({block:'nearest'});
   };
   group.onchange=()=>{if(group.selectedIndex)choose(groups[group.selectedIndex]);};
-  kind.onchange=()=>{crop=null;point=null;points=[];center.value=kind.selectedIndex===3?50:85;update();};
+  kind.onchange=()=>{allow.clear();crop=null;point=null;points=[];center.value=kind.selectedIndex===3?50:85;update();};
   for(const f of [axis,front,shared,overlay,mask,aa,guard,marked])f.onchange=update;
+  hardware.onchange=()=>{allow.clear();point=null;points=[];update();};
   lineMm.oninput=update;
   dds.onchange=()=>{crop=null;photoId++;update();};
   for(const f of [view,focus,cross])f.onchange=()=>{crop=null;point=null;points=[];update();};
@@ -385,6 +406,12 @@ export function open(ctx){
       return;
     }
     result=data;objects=data.objects;live=data.drag?data:null;
+    if(data.fittings){
+      const {fasteners,catches}=data.fittings;
+      summary.hidden=false;
+      summary.textContent='选区候选 · 紧固件 '+fasteners+(hardware.selectedIndex===2?'　铰链 / 卡扣 '+catches:'')+
+        (allow.size?'　放行 '+allow.size:'')+(fasteners+catches&&point==null?'。蓝色为保护区，Alt + 单击小件可切换放行。':'');
+    }
     acceptHidden.disabled=false;acceptHidden.parentElement.hidden=true;
     canvas.classList.toggle('movable',!!data.drag);
     canvas.getContext('2d').putImageData(new ImageData(data.rgba,width,height),0,0);

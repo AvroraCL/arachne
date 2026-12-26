@@ -64,6 +64,84 @@ test('wheel rings, ticks, axial bands and invalid input',()=>{
 });
 
 const point=width*height/2+width/2-100;
+
+// Separate render corners, including across primitives of the same object.
+// The central fitting is in front of the plate but shares its object id.
+function fitting(length=.06,breadth=.06,depth=.01,n=8){
+  const positions=[],uv=[],indices=[];
+  for(let i=0;i<n;i++)for(const k of [-1,i,(i+1)%n]){
+    const x=k<0?0:Math.cos(k*2*Math.PI/n),y=k<0?0:Math.sin(k*2*Math.PI/n);
+    indices.push(indices.length);
+    positions.push(.5+x*length/2,.5+y*breadth/2,.02+(k<0?depth:0));
+    uv.push(.75+x*.2,.5+y*.4);
+  }
+  return {...quad(0,0),positions,uv,indices:new Uint32Array(indices)};
+}
+const plateBase=()=>({...quad(0,0),uv:[0,0,.5,0,.5,1,0,1]});
+const middle=width*height/2+width/2;
+test('WT automatic protection groups split corners, preserves the plate and supports one temporary exception',()=>{
+  const head=fitting(),split=(start,end)=>({...head,indices:head.indices.slice(start,end)});
+  const {draw,engine}=setup([plateBase(),split(0,12),split(12)]);
+  const base=draw({}).pixels;
+  const all=draw({shared:true}).pixels;
+  assert.ok(base>4096);
+  const protectedView=draw({hardware:3});
+  assert.deepEqual(protectedView.fittings,{fasteners:1,catches:0});
+  assert.equal(protectedView.pixels,4096);
+  // Even texels already vetoed on coincident edges are protected.
+  assert.equal(protectedView.protectedPixels,all-4096);
+  const id=protectedView.fittingIds[middle];
+  assert.ok(id);assert.equal(protectedView.fittingIds[point],0);
+  assert.equal(draw({hardware:3,allow:[id]}).pixels,base);
+  assert.equal(draw({hardware:1}).pixels,4096);
+  assert.equal(draw({hardware:0}).pixels,base);
+  assert.throws(()=>draw({hardware:3,allow:[-1]}),/选择已失效/);
+  assert.throws(()=>draw({hardware:2}),/保护模式/);
+  inventory(engine,{targets:()=>[[128,64]],geometry:(_,fn)=>fn(quad(0,0))},'other');
+  assert.throws(()=>draw({hardware:3,allow:[id]}),/纹理集已切换/);
+});
+test('WT hardware stops a multi-panel pick on a bolt and remains an occluder above the plate',()=>{
+  const {draw,engine}=setup([plateBase(),fitting()]);
+  const args={hardware:3,kind:4};
+  const overview=draw(args);
+  assert.ok(overview.audit.clear);
+  assert.throws(()=>draw({...args,point:middle}),/受保护的小件/);
+  assert.throws(()=>draw({...args,point:[point,middle]}),/受保护的小件/);
+  const art=new Uint8Array(16).fill(255);
+  panelImage(engine,2,2,art);
+  const result=draw({...args,point,photo:true});
+  assert.ok(result.audit.hidden>0);
+  assert.equal(result.fittingIds,null);
+  assert.ok(result.atlas[4*(32*128+30)+3]>0);
+  assert.equal(result.atlas[4*(32*128+96)+3],0);
+  assert.ok(draw({...args,point:middle,allow:[overview.fittingIds[middle]]}).pixels>0);
+  assert.throws(()=>draw({...args,point:middle}),/受保护的小件/);
+});
+test('WT protection vetoes shared copies even with consistent reuse, preserves original rules and leaves audits alone',()=>{
+  const pair=[fitting(),{...fitting(),id:1,name:'copy'}],all={selected:[0,1],shared:true};
+  const {draw}=setup(pair);
+  const base=draw(all).pixels;
+  assert.ok(base);
+  assert.equal(draw({...all,hardware:3,allow:[1]}).pixels,0);
+  assert.equal(draw({...all,hardware:3,allow:[1,2]}).pixels,base);
+  const kept=setup(pair,['copy']).draw({...all,hardware:3,allow:[1,2]});
+  assert.equal(kept.pixels,0);
+  const probe=draw({...all,kind:4,probe:true,hardware:3});
+  assert.deepEqual(probe.risk,draw({...all,kind:4,probe:true}).risk);
+  assert.equal(draw({...all,kind:5,hardware:3,existing:new Uint8Array(8192)}).fittings,null);
+});
+test('WT hardware modes distinguish thin caps, wide catches and structural graphics',()=>{
+  const cap=setup([fitting(.098,.098,.004,32)]);
+  assert.equal(cap.draw({hardware:1}).pixels,0);
+  for(const t of [fitting(.14,.07,.013),fitting(.195,.116,.037,32)]){
+    const {draw}=setup([t]);
+    assert.ok(draw({hardware:1}).pixels>0);
+    assert.equal(draw({hardware:3}).pixels,0);
+  }
+  const {draw}=setup([fitting(.223,.215,.074)]);
+  assert.equal(draw({hardware:3}).pixels,draw({}).pixels);
+});
+
 function hinge(){
   // Two UV islands, opposite order in the atlas. A 30° fold with duplicate seam vertices.
   return {...quad(0,0),positions:[0,0,0, 1,0,0, 1,1,0, 0,1,0,

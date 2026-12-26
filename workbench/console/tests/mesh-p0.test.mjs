@@ -96,7 +96,13 @@ test('rebase UV and dragged vertex through spacing changes, guard incompatible t
   verify(updated.bytes,3);
   const again=await edit(updated.bytes,{...array,mm:3500},{index:0});
   verify(again.bytes,3.5);
-  await assert.rejects(edit(again.bytes,{...array,count:3},{index:0}),/先撤销/);
+  const expanded=await edit(again.bytes,{...array,mm:3500,count:3},{index:0});
+  verify(expanded.bytes,3.5);
+  const grown=unpack(expanded.bytes),prim=grown.doc.meshes[grown.doc.nodes[0].mesh].primitives[0];
+  assert.deepEqual(rows(grown,prim.attributes.POSITION,'VEC3')[6],[7,0,0]);
+  const restored=await edit(expanded.bytes,array,{index:0});
+  verify(restored.bytes,2);
+  await assert.rejects(edit(again.bytes,{...array,count:3,uniqueMaterial:true},{index:0}),/先撤销/);
   verify(again.bytes,3.5);
 });
 

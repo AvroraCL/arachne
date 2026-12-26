@@ -33,6 +33,15 @@ export function preflightPlan(doc,layer){
   return {...base,isolatedLayer:layer.id,normal:[x/len,z/len,-y/len],source:Math.max(asset.width,asset.height)/p.size};
 }
 
+// Frame eligibility is for projection, not for reading a fill mask. A fill
+// can reach every copy of a shared UV. A blocked decal cannot.
+export function coverageSample(flag,maskValue,inspectMask){
+  const status=flag&3;
+  if(flag&4)return inspectMask?Number(maskValue>0):Number(status===3);
+  if(status===2&&inspectMask&&maskValue>0)return 3;
+  return status===1||status===2?2:0;
+}
+
 export async function layerFootprint({id,revision,textureSet,inspectMask,isolatedLayer},resolution,signal,origin=''){
   const res=await requestMaterial(origin+'/api/projects/'+encodeURIComponent(id)+'/paint/live',{
     method:'POST',signal,headers:{'Content-Type':'application/json'},
@@ -44,8 +53,7 @@ export async function layerFootprint({id,revision,textureSet,inspectMask,isolate
   // status 3 is an actual write, not merely inside the decal rectangle.
   await readMaterialBands(res.body,resolution,6,(bytes,top)=>{
     for(let i=0,k=top*resolution;i<bytes.length;i+=6,k++){
-      const flag=bytes[i+5],status=flag&3;
-      pixels[k]=flag&4?(inspectMask?Number(bytes[i]>0):Number(status===3)):status===1||status===2?2:0;
+      pixels[k]=coverageSample(bytes[i+5],bytes[i],inspectMask);
     }
   });
   return pixels;
@@ -57,13 +65,14 @@ export function analyzeFootprint(rows,pixels,side,{output,normal,source}){
 
 // Compute bounds only when running diagnostics. Component ids are local to
 // this exact surface and never saved as model ids or persistent selections.
-export function componentStats({rows,labels,parts},metrics){
+export function componentStats({rows,labels,parts},metrics,shared){
   const xyz=new Float32Array(rows.buffer,rows.byteOffset,rows.length);
   const stats=new Map();
   for(const [key,part] of parts)stats.set(key,{...part,hit:0,total:0,min:[Infinity,Infinity,Infinity],max:[-Infinity,-Infinity,-Infinity]});
   for(let i=0;i<labels.length;i++){
     const part=stats.get(labels[i]);
     part.hit+=metrics[i*4+2];part.total+=metrics[i*4+3];
+    if(shared?.[i])part.shared=true;
     for(let j=i*16+1;j<i*16+16;j+=5)for(let k=0;k<3;k++){
       part.min[k]=Math.min(part.min[k],xyz[j+k]);part.max[k]=Math.max(part.max[k],xyz[j+k]);
     }

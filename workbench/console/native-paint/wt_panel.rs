@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 type P = [f32; 3];
 type Q = [f32; 2];
 type Key = [i32; 3];
-fn key(v: V) -> Key {
+pub(super) fn key(v: V) -> Key {
     std::array::from_fn(|i| (v[i] * 100000.).round() as i32)
 }
 fn diff(a: V, b: V) -> P {

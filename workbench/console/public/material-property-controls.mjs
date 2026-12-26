@@ -124,8 +124,10 @@ export function createMaterialPropertyControls(ctx,stack,{liveContext,assetUrl,s
         l.maskStrokeOrder==='after'?'手绘修正在效果之后，请改在上级文件夹添加保护':
         (l.maskEffects?.length??0)>=maskEffectLimit?'蒙版效果已满，请在上级文件夹添加保护':'');
       if(blocked&&kind!=='preflight')throw Error(blocked);
-      const view=session.areaSystem?.deliveryViewport()?.materialToolContext(slot,componentEdit);
+      const viewport=session.areaSystem?.deliveryViewport();
+      const view=viewport?.materialToolContext(slot,componentEdit);
       if(!view)throw Error('请先打开三维视口并等待模型载入');
+      if(kind==='preflight')view.textureSource=viewport.textureSources?.().get(slot);
       const valid=()=>session.doc===project&&session.doc.source.material===slot&&!session.busy&&target===session.selected&&focus===selectedEffectId()&&side===session.paintTarget;
       const operation=patch=>({op:'update',id:l.id,patch});
       openMaterialTool({kind,view,layer:l,prop,index,valid,project,blocked,

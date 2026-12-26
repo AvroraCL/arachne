@@ -99,6 +99,7 @@ self.onmessage=async({data})=>{
       const {mask,atlas,coverage,...result}=render(engine,scene,data.params);
       if(result.pixels)latest={coverage,atlas,seq};
       const buffers=[result.objects.buffer,result.rgba.buffer];
+      if(result.fittingIds)buffers.push(result.fittingIds.buffer);
       if(result.drag){
         result.drag.art=thumbnail;
         buffers.push(result.drag.risk.buffer,result.drag.xy.buffer,result.drag.shade.buffer,result.drag.valid.buffer);

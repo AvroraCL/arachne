@@ -5,6 +5,9 @@ mod texel_density;
 use texel_density::{minimum, stretch};
 
 type Face = [u32; 16];
+// Bits 0..2 belong to the opposite triangle edges. Preserve a separate
+// marker for a covered collision texel through the crease matching pass.
+const SHARED_HIT: u8 = 8;
 
 fn measure(face: &Face, size: [usize; 2], axis: [f64; 3], source: f64) -> [f32; 2] {
     let at = |i: usize| f32::from_bits(face[i]) as f64;
@@ -61,8 +64,12 @@ fn samples(face: &Face, map: &[u8], side: usize, budget: &mut usize) -> Option<(
             let q = (dy * a - dx * b) / det;
             if r >= 0. && q >= 0. && r + q <= 1. {
                 total += 1;
-                if map[j * side + i] == 1 {
+                let sample = map[j * side + i];
+                if sample == 1 || sample == 3 {
                     hit += 1;
+                    if sample == 3 {
+                        edges |= SHARED_HIT;
+                    }
                     edges |= u8::from(1. - r - q <= near[0])
                         | (u8::from(r <= near[1]) << 1)
                         | (u8::from(q <= near[2]) << 2);
@@ -90,7 +97,7 @@ fn creases(faces: &[Face], flags: &mut [u8]) {
             let b = vertex(face, k + 2);
             edges.push(((face[0], a.min(b), a.max(b)), (3 * i + k) as u32));
         }
-        *mask = 0;
+        *mask &= SHARED_HIT;
     }
     edges.sort_unstable();
     let delta = |a: [u32; 3], b: [u32; 3]| {

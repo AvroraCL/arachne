@@ -226,6 +226,7 @@
 .preflight-legend span:nth-child(3)::before{background:#ff7920}
 .preflight-legend span:nth-child(4)::before{background:#f13549}
 .preflight-legend span:nth-child(5)::before{background:#c058fc}
+.preflight-legend span:nth-child(6)::before{background:#2bc5ff}
 .preflight-legend small{flex-basis:100%;text-align:center;color:#ccc;font-size:11px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .material-tool-objects{top:58px;left:52px;max-height:calc(100% - 75px);width:min(220px,40%);display:flex;flex-direction:column;gap:6px}
 .material-tool-objects>div{overflow:auto;overscroll-behavior:contain}
