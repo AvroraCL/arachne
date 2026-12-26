@@ -447,14 +447,17 @@ try{
   const initialView=await until(()=>savedView(packProject.id),'initial project camera');
   await sourceView.locator('canvas').first().hover();
   for(let i=0;i<8;i++)await packedPage.mouse.wheel(0,-600);
-  const zoomed=await until(async()=>{
+  await until(async()=>{
     const view=await savedView(packProject.id);
-    return view&&JSON.stringify(view.camera.eye)!==JSON.stringify(initialView.camera.eye)&&view;
+    return view&&JSON.stringify(view.camera.eye)!==JSON.stringify(initialView.camera.eye);
   },'zoomed project camera saved');
 
   const newProject=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'cube',name:'智能材质副本验收'});
   const newRoute='/api/projects/'+newProject.id;
   await packedPage.goto(origin+'/?project='+newProject.id);
+  // pagehide flushes the final wheel events after the first changed view.
+  const zoomed=await savedView(packProject.id);
+  assert.notDeepEqual(zoomed.camera.eye,initialView.camera.eye);
   await packedPage.locator('[data-area-mode=material]').click();
   await packedShelf.getByRole('tab',{name:'智能材质',exact:true}).click();
   await smartTile.dblclick();
@@ -517,7 +520,9 @@ try{
   assert.deepEqual(importedProject.paint,applied.paint);
   assert.equal(importedProject.source.uvSha256,applied.source.uvSha256);
   const undo=await api(newRoute+'/paint/undo',{revision:applied.revision});
-  assert.deepEqual(undo.paint,newProject.paint);
+  // Opening a legacy-color project makes its default working space explicit.
+  // Undo removes the imported material without undoing that format upgrade.
+  assert.deepEqual(undo.paint,{...newProject.paint,workingColorSpace:'srgb'});
   const redo=await api(newRoute+'/paint/redo',{revision:undo.revision});
   assert.deepEqual(redo.paint,applied.paint);
   const changed=await api(newRoute+'/paint/commands',{revision:redo.revision,operations:[
@@ -671,10 +676,14 @@ try{
   await secondTrial.waitFor();
   assert.equal(await secondQuery.inputValue(),nested.name);
   assert.equal(await firstFold.getAttribute('aria-expanded'),'false');
-  const trialOpacity=packedPage.locator('#drawing-layer-opacity');
-  await trialOpacity.fill('42');
+  await firstFold.click();
+  const trialField=packedPage.locator('[data-layer-id="'+nextTrial.id+'"] .layer-inline-opacity');
+  const trialOpacity=trialField.locator('input[type=range]');
+  await trialOpacity.press('F2');
+  const trialEditor=trialField.locator('.workspace-range-editor');
+  await trialEditor.fill('42');
   const changeOpacity=packedPage.waitForResponse(r=>r.url().endsWith('/paint/commands')&&r.request().method()==='POST');
-  await trialOpacity.press('Enter');
+  await trialEditor.press('Enter');
   const adjusted=await (await changeOpacity).json();
   assert.deepEqual(adjusted.paint.layers,kept.paint.layers.map(layer=>layer.id===nextTrial.id?{...layer,opacity:.42}:layer));
   const historyDialog=packedPage.locator('#history-dialog');
@@ -763,7 +772,8 @@ try{
   await packedPage.locator('.editor-viewport[data-material-inspection=mask]').first().waitFor();
   const titleBox=await outerRow.locator('.layer-select').boundingBox();
   const maskBox=await outerMask.boundingBox();
-  assert.ok(titleBox.width>65&&maskBox.x>titleBox.x&&Math.abs(maskBox.y-titleBox.y)<5);
+  assert.ok(titleBox.width>65&&maskBox.x+maskBox.width<=titleBox.x,'mask thumbnail precedes the layer name without overlap');
+  assert.ok(Math.abs((maskBox.y+maskBox.height/2)-(titleBox.y+titleBox.height/2))<5,'mask and name are vertically centered');
   await packedPage.screenshot({path:path.join(data,'material-folder-mask.png')});
   const inspected=await fetch(origin+maskingPaint+'/live',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
     body:JSON.stringify({revision:groupMask.revision,inspectMask:folder.id,resolution:256,format:'pbr8'})});
