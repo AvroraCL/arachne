@@ -119,6 +119,7 @@ struct Object {
 
 struct Obj {
     points: Vec<Point>,
+    colors: Vec<Option<[f32; 3]>>,
     uv: Vec<[f64; 2]>,
     normals: Vec<Point>,
     objects: Vec<Object>,
@@ -133,7 +134,7 @@ fn name_or<'a>(name: &'a str, default: &'a str) -> &'a str {
 impl Obj {
     fn read(file: &Path) -> Result<Self> {
         let mut model = Self {
-            points: Vec::new(), uv: Vec::new(), normals: Vec::new(),
+            points: Vec::new(), colors: Vec::new(), uv: Vec::new(), normals: Vec::new(),
             objects: vec![Object { name: DEFAULT_OBJECT.into(), faces: Vec::new() }],
             libraries: Vec::new(), materials: IndexMap::from([(DEFAULT_MATERIAL.into(), ())]),
         };
@@ -150,6 +151,12 @@ impl Obj {
                     let point = [coords[0] / w, coords[1] / w, coords[2] / w];
                     if point.iter().any(|value| !value.is_finite()) {
                         return Err("OBJ 顶点或 UV 超出可表示范围".into());
+                    }
+                    // The six-component XYZ RGB convention leaves the ordinary
+                    // four-component homogeneous XYZ W representation intact.
+                    if let [_, _, _, r, g, b] = coords.as_slice() {
+                        model.colors.resize(model.points.len(), None);
+                        model.colors.push(Some([*r, *g, *b].map(|v| v.clamp(0., 255.) as f32)));
                     }
                     model.points.push(point);
                 }
@@ -207,6 +214,11 @@ impl Obj {
             eprintln!("OBJ 导入：跳过 {skipped} 个无效面，保留 {count} 个三角形");
         }
         if count == 0 { return Err("OBJ 中没有网格面".into()); }
+        // Some exporters write bytes. Infer a single range for the whole
+        // model so dark values (e.g. 1 0 0) retain their scale.
+        if model.colors.iter().flatten().flatten().any(|&value| value > 1.) {
+            for value in model.colors.iter_mut().flatten().flatten() { *value /= 255.; }
+        }
         Ok(model)
     }
 }
@@ -308,6 +320,7 @@ struct Group {
 
 struct BuiltMesh {
     positions: Vec<[f32; 3]>,
+    colors: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
     normals: Vec<[f32; 3]>,
     welded: Vec<u32>,
@@ -325,7 +338,7 @@ fn mesh(model: &Obj, object: &Object, z_up: bool, generated: &mut Option<std::ve
             }
         }
     }
-    let mut result = BuiltMesh { positions: Vec::new(), uv: Vec::new(), normals: Vec::new(),
+    let mut result = BuiltMesh { positions: Vec::new(), colors: Vec::new(), uv: Vec::new(), normals: Vec::new(),
         welded: Vec::new(), primitives: IndexMap::new() };
     let (mut vertices, mut welded) = (HashMap::new(), HashMap::new());
     for (face_id, face) in object.faces.iter().enumerate() {
@@ -344,6 +357,10 @@ fn mesh(model: &Obj, object: &Object, z_up: bool, generated: &mut Option<std::ve
                 .unwrap_or(SplitNormal::Flat(face_id));
             *vertices.entry((vertex, uv, split, coord.map(f32::to_bits))).or_insert_with(|| {
                 let index = result.positions.len() as u32;
+                if let Some(&Some(rgb)) = model.colors.get(vertex) {
+                    result.colors.resize(result.positions.len(), [1.; 3]);
+                    result.colors.push(rgb);
+                }
                 result.positions.push(orient(model.points[vertex]));
                 result.uv.push(coord);
                 let value = match split {
@@ -369,6 +386,7 @@ fn mesh(model: &Obj, object: &Object, z_up: bool, generated: &mut Option<std::ve
             primitive.indices.extend(face.triangles.iter().flatten().map(|&i| references[i]));
         }
     }
+    if !result.colors.is_empty() { result.colors.resize(result.positions.len(), [1.; 3]); }
     result
 }
 
@@ -404,11 +422,13 @@ pub(crate) fn convert(config: Config) -> Result<Option<usize>> {
         let mesh = mesh(&model, object, z_up, &mut generated);
         let position = output.vectors(&mesh.positions, Some(&mesh.welded))?;
         let normal = output.vectors(&mesh.normals, None)?;
+        let color = (!mesh.colors.is_empty()).then(|| output.vectors(&mesh.colors, None)).transpose()?;
         let uv = output.vectors(&mesh.uv, None)?;
         let mut primitives = Vec::new();
         for ((key, has_uv), group) in mesh.primitives {
             let mut attributes = json!({"POSITION":position, "NORMAL":normal});
             if has_uv { attributes["TEXCOORD_0"] = json!(uv); }
+            if let Some(color) = color { attributes["COLOR_0"] = json!(color); }
             let indices = output.indices(&group.indices)?;
             let slot = if let Some(&slot) = slots.get(&(key, has_uv)) { slot } else {
                 let name = model.materials.get_index(key).unwrap().0;

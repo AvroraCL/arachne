@@ -403,3 +403,32 @@ test('OBJ zero normals use the correct hard face or smoothing group before verte
     assert.deepEqual(corners,smoothing==='off'?[z,z,z,y,y,y]:[average,average,z,average,y,average]);
   }
 });
+
+test('OBJ RGB vertex colors survive material and UV splits without tinting uncolored objects',{
+  skip:!fs.existsSync(tools)
+},async t=>{
+  const {rows,unpack}=await import('../mesh-glb.mjs');
+  for(const max of [1,255]){
+    const file=unpack(importObjFixture(t,[
+      'o 彩色板','v 0 0 0 '+max+' 0 0','v 1 0 0 0 '+max+' 0','v 1 1 0 0 0 '+max,'v 0 1 0',
+      'vt 0 0','vt 1 0','vt 1 1','vt 0 1','vt .25 0','vn 0 0 1',
+      'usemtl A','f 1/1/1 2/2/1 3/3/1','usemtl B','f -4/5/1 -2/3/1 -1/4/1',
+      'o 素板','v 0 0 2 2','v 2 0 2 2','v 0 2 2 2','f -3/1 -2/2 -1/3'
+    ],{upAxis:'z'}));
+    const [colored,plain]=file.doc.meshes;
+    const [a,b]=colored.primitives;
+    const id=a.attributes.COLOR_0;
+    assert.ok(Number.isInteger(id),'missing COLOR_0');
+    assert.equal(b.attributes.COLOR_0,id);
+    const rgb=rows(file,id,'VEC3');
+    const colors=part=>rows(file,part.indices,'SCALAR',true).map(i=>rgb[i]);
+    assert.deepEqual(colors(a),[[1,0,0],[0,1,0],[0,0,1]]);
+    assert.deepEqual(colors(b),[[1,0,0],[0,0,1],[1,1,1]]);
+    assert.equal(plain.primitives[0].attributes.COLOR_0,undefined);
+    assert.equal(rows(file,plain.primitives[0].attributes.POSITION,'VEC3')[0][1],1);
+  }
+  const generated=unpack(importObjFixture(t,['v 0 0 0 1 0 0','v 1 0 0 255 128 0','v 0 1 0 0 0 0','f 1 2 3']));
+  const attrs=generated.doc.meshes[0].primitives[0].attributes;
+  assert.ok(Number.isInteger(attrs.TEXCOORD_0));
+  assert.deepEqual(rows(generated,attrs.COLOR_0,'VEC3'),[[Math.fround(1/255),0,0],[1,Math.fround(128/255),0],[0,0,0]]);
+});
