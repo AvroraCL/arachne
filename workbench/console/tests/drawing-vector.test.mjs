@@ -39,6 +39,30 @@ test('boolean uses stack order, creates editable contours and only hides origina
     if(rule==='difference')assert.ok(operations[2].patch.x<.25);
   }
   assert.ok(layers.every(l=>l.visible));
-  assert.throws(()=>booleanPlan('doc',[layers[0],rectangle('clip',.1,.1,.1,.1)],['base','clip'],'difference'),/内孔/);
+  const punched=booleanPlan('doc',[layers[0],rectangle('clip',.1,.1,.1,.1)],['base','clip'],'difference');
+  assert.equal(punched.ids.length,1);
+  const mask=punched.operations.at(-1);
+  assert.equal(mask.action,'createMask');
+  assert.equal(mask.layerId,punched.ids[0]);
+  assert.equal(mask.reveal,false);
+  assert.equal(mask.regions[0][0].length,4);
   assert.throws(()=>booleanPlan('doc',[layers[0],rectangle('clip',.8,.8,.1,.1)],['base','clip'],'intersect'),/为空/);
+});
+
+test('compound fills use SVG winding rules, keep islands and retain original Bézier handles',()=>{
+  const outer=readPath(rectangle('outer',.1,.1,.8,.8));
+  outer.anchors[0].outgoing=[.1,-.05];
+  const hole=readPath(rectangle('inside',.2,.2,.6,.6));
+  const island=readPath(rectangle('island',.4,.4,.2,.2));
+  const rings=(paths,evenodd=false)=>plan({action:'decompose',paths,evenodd});
+  const solid=rings([outer,hole]);
+  assert.equal(solid.length,1);
+  assert.equal(solid[0].holes.length,0);
+  assert.deepEqual(solid[0].path,outer);
+  const punched=rings([outer,hole,island],true);
+  assert.equal(punched.length,2);
+  assert.equal(punched.flatMap(r=>r.holes).length,1);
+  assert.deepEqual(punched.find(r=>r.holes.length).path,outer);
+  hole.anchors.reverse();
+  assert.equal(rings([outer,hole])[0].holes.length,1);
 });

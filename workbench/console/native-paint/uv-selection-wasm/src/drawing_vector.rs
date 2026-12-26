@@ -2,7 +2,7 @@
 //! The XML tree stays in the browser. No SVG markup is stored or executed.
 use super::pen_path::{Anchor, PenPath, MAX_PATH_ANCHORS};
 use super::{FillRule, FloatOverlay, OverlayRule, Point};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 #[derive(Deserialize)]
@@ -13,6 +13,10 @@ enum Request {
         closed: bool,
         offset: Point,
         scale: f64,
+    },
+    Decompose {
+        paths: Vec<PenPath>,
+        evenodd: bool,
     },
     Combine {
         paths: [PenPath; 2],
@@ -123,7 +127,102 @@ fn outline(path: &PenPath) -> Result<Vec<Point>, &'static str> {
     Ok(ring)
 }
 
-fn combine([bottom, top]: [PenPath; 2], rule: Rule) -> Result<Vec<PenPath>, &'static str> {
+#[derive(Serialize)]
+struct Region {
+    path: PenPath,
+    holes: Vec<Vec<Point>>,
+}
+
+// Overlay may reverse or rotate rings. Reuse unchanged contours, so ordinary
+// disjoint Bézier curves and the outline of a ring retain their control points.
+fn same_ring(a: &[Point], b: &[Point]) -> bool {
+    let near = |p: Point, q: Point| (p[0] - q[0]).abs().max((p[1] - q[1]).abs()) < 1e-10;
+    if a.len() != b.len() || a.len() < 3 {
+        return false;
+    }
+    let Some(start) = b.iter().position(|&p| near(a[0], p)) else {
+        return false;
+    };
+    [1, b.len() - 1].into_iter().any(|step| {
+        a.iter()
+            .enumerate()
+            .all(|(i, &p)| near(p, b[(start + step * i) % b.len()]))
+    })
+}
+
+fn editable(
+    regions: super::Regions,
+    originals: &[(PenPath, Vec<Point>)],
+) -> Result<Vec<Region>, &'static str> {
+    if regions.is_empty() {
+        return Err("布尔结果为空，已保留原图层");
+    }
+    regions
+        .into_iter()
+        .map(|mut region| {
+            if region.is_empty() {
+                return Err(INVALID);
+            }
+            let outer = region.remove(0);
+            if region.len() > super::MAX_RINGS
+                || region.iter().map(Vec::len).sum::<usize>() > super::MAX_POINTS
+            {
+                return Err("内孔蒙版过于复杂，请先简化轮廓");
+            }
+            let path = if let Some((source, _)) = originals
+                .iter()
+                .find(|(_, points)| same_ring(&outer, points))
+            {
+                source.clone()
+            } else {
+                if outer.len() > MAX_PATH_ANCHORS {
+                    return Err(COMPLEX);
+                }
+                PenPath {
+                    closed: true,
+                    anchors: outer.into_iter().map(anchor).collect(),
+                }
+            };
+            Ok(Region {
+                path,
+                holes: region,
+            })
+        })
+        .collect()
+}
+
+fn decompose(paths: Vec<PenPath>, evenodd: bool) -> Result<Vec<Region>, &'static str> {
+    if paths.is_empty() || paths.len() > super::MAX_RINGS {
+        return Err("复合路径最多包含 64 个轮廓，请先拆分");
+    }
+    let mut contours = Vec::with_capacity(paths.len());
+    let mut count = 0;
+    for path in paths {
+        let ring = outline(&path)?;
+        count += ring.len();
+        if count > 8192 {
+            return Err("复合路径过于复杂，请先简化轮廓");
+        }
+        contours.push((path, ring));
+    }
+    let rings = contours
+        .iter()
+        .map(|(_, pts)| pts.clone())
+        .collect::<Vec<_>>();
+    let mut overlay = FloatOverlay::<Point, i64>::from_subj(&rings);
+    let rule = if evenodd {
+        FillRule::EvenOdd
+    } else {
+        FillRule::NonZero
+    };
+    let regions = overlay.overlay(OverlayRule::Subject, rule);
+    if regions.is_empty() {
+        return Err("SVG 复合路径没有填充面积");
+    }
+    editable(regions, &contours)
+}
+
+fn combine([bottom, top]: [PenPath; 2], rule: Rule) -> Result<Vec<Region>, &'static str> {
     let mut overlay =
         FloatOverlay::<Point, i64>::from_subj_and_clip(&outline(&bottom)?, &outline(&top)?);
     let op = match rule {
@@ -133,25 +232,7 @@ fn combine([bottom, top]: [PenPath; 2], rule: Rule) -> Result<Vec<PenPath>, &'st
         Rule::Xor => OverlayRule::Xor,
     };
     let regions = overlay.overlay(op, FillRule::EvenOdd);
-    if regions.is_empty() {
-        return Err("布尔结果为空，已保留原图层");
-    }
-    regions
-        .into_iter()
-        .map(|mut region| {
-            if region.len() != 1 {
-                return Err("结果包含内孔，暂不支持转换为单轮廓路径");
-            }
-            let ring = region.pop().ok_or(INVALID)?;
-            if ring.len() > MAX_PATH_ANCHORS {
-                return Err(COMPLEX);
-            }
-            Ok(PenPath {
-                closed: true,
-                anchors: ring.into_iter().map(anchor).collect(),
-            })
-        })
-        .collect()
+    editable(regions, &[])
 }
 
 pub(super) fn plan(bytes: &[u8]) -> Result<Value, &'static str> {
@@ -162,6 +243,7 @@ pub(super) fn plan(bytes: &[u8]) -> Result<Value, &'static str> {
             offset,
             scale,
         } => Ok(json!(convert(segments, closed, offset, scale)?)),
+        Request::Decompose { paths, evenodd } => Ok(json!(decompose(paths, evenodd)?)),
         Request::Combine { paths, rule } => Ok(json!(combine(paths, rule)?)),
     }
 }

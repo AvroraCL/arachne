@@ -55,14 +55,17 @@ try{
     '<defs><linearGradient id="grad"><stop offset="0%" stop-color="#0022ff"/><stop offset="100%" stop-color="#ffdd11"/></linearGradient></defs>'+
     '<g transform="translate(10,5)"><rect id="base" width="80" height="54" fill="url(#grad)"/>'+
     '<circle id="cut" cx="78" cy="30" r="23" fill="#00cc33"/>'+
+    '<path id="ring" fill="#bb1100" fill-rule="evenodd" d="M110 30 H146 V58 H110Z M120 40 H136 V52 H120Z"/>'+
     '<path id="wavy" d="M5 70 Q15 56 25 71 C45 90 85 45 120 72" fill="none" stroke="#112233" stroke-width="2"/></g></svg>';
   page.on('console',message=>{if(message.type()==='error')console.error(message.text().slice(0,210));});
   await editor.locator('input[aria-label="选择图片作为新文档"]').setInputFiles(files(svg));
   const read=async()=>Object.values((await api(projectRoute)).paint.imageDocuments??{}).find(d=>d.name==='vector.svg');
   const doc=await until(read,'SVG 导入',8000);
   assert.deepEqual([doc.width,doc.height],[320,180]);
-  const [base,cut,wavy]=doc.layers;
-  assert.deepEqual(doc.layers.map(l=>l.name),['base','cut','wavy']);
+  const [base,cut,ring,wavy]=doc.layers;
+  assert.ok(ring.maskEnabled);
+  assert.equal(ring.maskStrokes[0].regions.length,1);
+  assert.deepEqual(doc.layers.map(l=>l.name),['base','cut','ring','wavy']);
   assert.equal(base.shape.fillEnd,'#ffdd11');
   assert.equal(base.shape.fill,'#0022ff');
   assert.equal(cut.shape.geometry.anchors.length,8);
@@ -75,15 +78,15 @@ try{
   await row('cut').click({button:'right'});
   await page.getByText('路径布尔',{exact:true}).hover();
   await page.getByText('下层减上层',{exact:true}).click();
-  await until(async()=>(await read()).layers.length===4,'布尔运算',5000);
+  await until(async()=>(await read()).layers.length===5,'布尔运算',5000);
   const result=await read();
-  assert.deepEqual(result.layers.map(l=>l.visible),[false,false,true,true]);
+  assert.deepEqual(result.layers.map(l=>l.visible),[false,false,true,true,true]);
   assert.equal(result.layers[2].shape.kind,'path');
   assert.equal(result.layers[2].name,'下层减上层');
   await row("下层减上层").waitFor();
   await editor.locator("button[aria-label=导入图片至画布]:enabled").waitFor({state:"attached"});
   await editor.locator('input[aria-label="选择要导入的图片"]').setInputFiles(files(svg));
-  await until(async()=>(await read()).layers.length===7,'在文档中再次置入',5000);
+  await until(async()=>(await read()).layers.length===9,'在文档中再次置入',5000);
   const {revision,paint}=await api(projectRoute);
   const documentId=Object.keys(paint.imageDocuments).find(id=>paint.imageDocuments[id].name==='vector.svg');
   const response=await fetch(origin+paintRoute+'/image-export',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
@@ -97,17 +100,20 @@ try{
   assert.ok(pixel(25,40)[2]>pixel(25,40)[0]);
   assert.ok(pixel(119,40)[0]>pixel(119,40)[2]);
   assert.ok(pixel(176,70)[1]>pixel(176,70)[0]);
+  assert.ok(pixel(248,80)[0]>pixel(248,80)[2]&&pixel(248,80)[3]===255);
+  assert.equal(pixel(267,100)[3],0);
   const rejected=await page.evaluate(async input=>{
     const {svgPlan}=await import('./drawing-svg.mjs');
-    const invalid=['<script/>','<image href="test"/>','<g onload="test()"/>','<use href="#cut"/>'];
+    const invalid=['<script/>','<image href="test"/>','<g onload="test()"/>','<use href="#cut"/>','<text>Words</text>',
+      '<g style="mix-blend-mode:multiply"/>','<g opacity=".2"/>','<style>.a{fill:red}</style>'];
     return invalid.map(tag=>{
       try{svgPlan(input.replace('</svg>',tag+'</svg>'),'unsafe.svg');return false;}
-      catch(error){return error.message.includes('静态 SVG');}
+      catch(error){return /SVG|文字/.test(error.message);}
     });
   },svg);
-  assert.deepEqual(rejected,[true,true,true,true]);
+  assert.deepEqual(rejected,Array(8).fill(true));
   assert.deepEqual(errors,[]);
-  console.log('PASS M-01 layered SVG import, curve geometry, boolean difference, placement and native PNG export');
+  console.log('PASS M-01 layered SVG import with transparent holes, curve geometry, boolean difference, placement and native PNG export');
 }catch(error){
   console.error(logs);
   throw error;

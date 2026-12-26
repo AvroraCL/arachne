@@ -10,10 +10,16 @@ export function addVectors(documentId,layers,selectedId,patches){
   if(!patches.length)throw Error('没有可见的矢量轮廓');
   if(layers.length+patches.length>imageLayerLimit)throw Error('矢量图层超过当前工程上限，请先拆分文件');
   const insertion=imageLayerInsertion(layers,selectedId);
-  return patches.map((patch,i)=>({
-    op:'image',action:'addLayer',documentId,layerId:crypto.randomUUID(),kind:'shape',patch,...insertion,
-    ...(insertion.index!==undefined&&{index:insertion.index+i})
-  }));
+  return patches.flatMap(({holes,...patch},i)=>{
+    const base={op:'image',documentId,layerId:crypto.randomUUID()};
+    const layer={...base,action:'addLayer',kind:'shape',patch,...insertion,
+      ...(insertion.index!==undefined&&{index:insertion.index+i})};
+    if(!holes?.length)return [layer];
+    // The mask is linked by default. Layer transforms move holes with their
+    // outline and the native archive can retain them without a schema change.
+    const mask={...base,action:'createMask',reveal:false,rect:[0,0,1,1],regions:holes.map(ring=>[ring])};
+    return [layer,mask];
+  });
 }
 
 export function booleanPlan(documentId,layers,ids,rule){
@@ -24,9 +30,9 @@ export function booleanPlan(documentId,layers,ids,rule){
   if(layers.some((item,index)=>item.clipped&&pair.includes(layers[index-1])))throw Error('请先解除剪贴关系');
   const paths=planDrawingVector({action:'combine',paths:pair.map(readPath),rule});
   const name=booleanActions.find(a=>a[0]===rule)[1];
-  const patches=paths.map(path=>({name,...pathPatch(path,{fill:bottom.shape.fill??bottom.shape.stroke??'#000000',
+  const patches=paths.map(({path,holes})=>({name,holes,...pathPatch(path,{fill:bottom.shape.fill??bottom.shape.stroke??'#000000',
     stroke:null,strokeWidth:1})}));
   const added=addVectors(documentId,layers,top.id,patches);
   return {operations:[...pair.map(layer=>({op:'image',action:'updateLayer',documentId,layerId:layer.id,patch:{visible:false}})),
-    ...added],ids:added.map(item=>item.layerId)};
+    ...added],ids:added.filter(item=>item.kind==='shape').map(item=>item.layerId)};
 }

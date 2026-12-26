@@ -74,6 +74,16 @@ function parseSVG(text){
     throw Error('SVG 格式无效');
   const allowed=new Set(['svg','title','desc','g','defs','linearGradient','stop','rect','path','line','polygon','polyline','circle','ellipse']);
   for(const node of xml.querySelectorAll('*')){
+    if(['text','tspan','textPath'].includes(node.localName))
+      throw Error('SVG 含文字，请先在矢量编辑器中将文字转换为路径');
+    if(node.localName==='style')throw Error('请将 SVG 样式表展开为元素的填充和描边属性');
+    const styles=node.style;
+    if(styles?.transform||styles?.mixBlendMode||styles?.vectorEffect||styles?.markerStart||
+       styles?.markerMid||styles?.markerEnd||styles?.paintOrder||
+       [...node.attributes].some(a=>/^(marker(-start|-mid|-end)?|vector-effect|paint-order|mix-blend-mode)$/.test(a.localName)))
+      throw Error('暂不支持此 SVG 外观，请先展开变换、混合模式、标记与描边效果');
+    if(['svg','g'].includes(node.localName)&&Number(styles?.opacity||node.getAttribute('opacity')||1)!==1)
+      throw Error('暂不支持 SVG 组透明度，请将透明度应用到单独的图形上');
     if(!allowed.has(node.nodeName)||node!==root&&node.localName==='svg'||node.namespaceURI!==root.namespaceURI||
        [...node.attributes].some(a=>/^(on|href$|filter$|clip-path$|mask$|stroke-dasharray$)/i.test(a.localName))||
        node.style?.clipPath||node.style?.mask||node.style?.filter||node.style?.strokeDasharray)
@@ -121,15 +131,24 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
     if(!opacity)continue;
     const strokeWidth=stroke?Math.max(1,Math.round(style.strokeWidth*zoom*Math.sqrt(area))):1;
     if(strokeWidth>512)throw Error('SVG 描边超过 512 像素');
-    if(ink.fill&&path.subPaths.length>1)throw Error('请将复合填充路径拆分为单独轮廓，暂不支持内孔');
+    const contours=[];
     for(const sub of path.subPaths){
       if(!sub.curves.length)continue;
       const closed=sub.autoClose||['rect','ellipse','circle','polygon'].includes(node.localName)||
         sub.curves[0].getPoint(0).distanceTo(sub.curves.at(-1).getPoint(1))<1e-7;
       if(!closed&&ink.fill&&stroke)throw Error('开放路径同时带有描边与填充，请先闭合或分离');
-      const geometry=planDrawingVector({action:'convert',segments:sub.curves.flatMap(segments),closed:!!(closed||ink.fill),offset,scale});
-      const label=node.getAttribute('inkscape:label')||node.id||node.closest('g[id]')?.id||'轮廓 '+(patches.length+1);
-      patches.push({name:Array.from(label).slice(0,50).join(''),opacity,...pathPatch(geometry,{...ink,stroke,strokeWidth})});
+      contours.push(planDrawingVector({action:'convert',segments:sub.curves.flatMap(segments),closed:!!(closed||ink.fill),offset,scale}));
+    }
+    const label=node.getAttribute('inkscape:label')||node.id||node.closest('g[id]')?.id||'轮廓 '+(patches.length+1);
+    const compound=ink.fill&&contours.length>1;
+    if(compound&&stroke)throw Error('请先拆分复合路径的填充和描边，以保留所有内圈的描边');
+    const regions=compound?planDrawingVector({action:'decompose',paths:contours,evenodd:style.fillRule==='evenodd'}):
+      contours.map(path=>({path}));
+    if(ink.fillEnd&&regions.length>1)throw Error('暂不支持跨多个独立轮廓的连续渐变，请分离渐变');
+    for(const [index,{path:geometry,holes}] of regions.entries()){
+      const suffix=regions.length>1?' '+(index+1):'';
+      patches.push({name:Array.from(label).slice(0,50-suffix.length).join('')+suffix,opacity,holes,
+        ...pathPatch(geometry,{...ink,stroke,strokeWidth})});
     }
   }
   const added=addVectors(documentId,image?.layers??[],selectedId,patches);
