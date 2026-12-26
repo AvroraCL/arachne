@@ -80,6 +80,9 @@ test('a paint draft survives reopening and undo without publishing the formal pr
     import fs from 'node:fs';
     import path from 'node:path';
     import {atomic,commit,projectDir,read,readProjectCheckpoint,saveProjectCheckpoint,travel,currentProjectHead,projectHistory} from ${JSON.stringify(entry)};
+    import {copies,recoverySnapshot} from ${JSON.stringify(new URL('../studio-storage.mjs',import.meta.url).href)};
+    fs.writeFileSync(path.join(process.env.ARACHNE_DATA_DIR,'workbench-settings.json'),
+      JSON.stringify({revision:1,settings:{version:2,preferences:{studio:{copies:2}}}}));
     const id='paint',folder=projectDir(id),file=path.join(folder,'project.json'),draft=path.join(folder,'project-draft.json');
     const reviewSource=path.join(${JSON.stringify(workspaceRoot)},'examples','原稿.glb');
     atomic(file,{id,name:'正式工程',revision:0,schemaVersion:1,workflowType:'pbr_paint',canvas:{width:256,height:256},
@@ -114,7 +117,11 @@ test('a paint draft survives reopening and undo without publishing the formal pr
       ...JSON.parse(originalDraft),updated:published.savedAt,
       source:{format:'glb',reviewSource:'arachne-package:/examples/原稿.glb'}
     });
-    assert.equal(saveProjectCheckpoint(id,3).revision,3);
+    const backups=copies(folder);
+    assert.equal(backups.length,1);
+    assert.equal(recoverySnapshot(folder,id,backups[0]).revision,0);
+    for(let i=0;i<3;i++)assert.equal(saveProjectCheckpoint(id,3).revision,3);
+    assert.deepEqual(copies(folder),backups,'repeat save must not evict the only earlier revision');
     assert.deepEqual(currentProjectHead(id),{value:3,paint:true});
     assert.equal(projectHistory(id).undoCount,1);
     assert.throws(()=>travel(id,null,'undo',1,true),{status:409,currentRevision:3});
