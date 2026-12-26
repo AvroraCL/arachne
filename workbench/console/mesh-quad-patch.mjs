@@ -19,10 +19,11 @@ export function quadPatch(mesh,selection){
     if(face.length<=4)continue;
     mesh.faces.delete(id);ids.delete(id);
     for(const tri of triangles(face)){
+      mesh.slots?.set(mesh.nextFace,mesh.slots.get(id));
       ids.add(mesh.nextFace);mesh.faces.set(mesh.nextFace++,tri.map(i=>face[i]));
     }
   }
-  for(const {id,drop,quad} of quadPairs(mesh,ids)){
+  for(const {id,drop,quad} of quadPairs(mesh,ids,!selection)){
     mesh.faces.set(id,quad);mesh.faces.delete(drop);ids.delete(drop);
   }
   if(!selection&&[...mesh.faces.values()].every(f=>f.length===4))return;
@@ -39,6 +40,7 @@ export function quadPatch(mesh,selection){
     const pivot=average(center,f);
     ids.delete(id);mesh.faces.delete(id);
     for(let j=0;j<len;j++){
+      mesh.slots?.set(mesh.nextFace,mesh.slots.get(id));
       ids.add(mesh.nextFace);
       mesh.faces.set(mesh.nextFace++,[f[j],sides[j],pivot,sides[(j+len-1)%len]]);
     }

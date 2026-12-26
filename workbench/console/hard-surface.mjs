@@ -19,7 +19,7 @@ import {createHash} from 'node:crypto';
 import {unpack,writer,loadPart,encodeMesh,worldMatrix,triangles,polygonNormal,reserveOriginalUV} from './mesh-glb.mjs';
 import {deletionStep,deleteMeshParts} from './mesh-delete.mjs';
 import {assemblyTypes,assemblyStep,assembleMesh} from './mesh-assembly.mjs';
-import {editAcrossMeshes,metricEdit} from './mesh-multi-edit.mjs';
+import {editAcrossMeshes,metricEdit,joinMarkedParts,splitMaterialSlots} from './mesh-multi-edit.mjs';
 import {bevelSelection,editMesh,edgeRows,markerCopies} from './mesh-operators.mjs';
 import {combinePrimitives,booleanMesh} from './mesh-boolean.mjs';
 import {primitiveGlb} from './primitive-model.mjs';
@@ -239,7 +239,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
   }
   if(operation.targets!=null){
     const targets=operation.targets;
-    if(!['bevel','extrude','inset','loop','gridFill','weld'].includes(type)||!Array.isArray(targets)||!targets.length||targets.length>1024||
+    if(!['bevel','extrude','inset','loop','gridFill','weld','quadPatch'].includes(type)||!Array.isArray(targets)||!targets.length||targets.length>1024||
       targets[0]?.node!==node||targets[0]?.primitive!==primitive)throw Error('多网格选区无效');
     const field=type==='weld'?'vertices':type==='bevel'||type==='loop'||type==='gridFill'?'edge':'triangles';
     if(type==='weld'&&new Set(targets.map(t=>t?.node+':'+t?.primitive)).size!==targets.length)
@@ -680,7 +680,10 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
       }
     }
   }
-  let selectedFaces,selectedVertices,selection,mergedCount,bevelMm,copies,materialCopies;
+  let selectedFaces,selectedVertices,selection,mergedCount,bevelMm,copies,materialCopies,temporaryUV;
+  const hasProvisionalCharts=()=>{
+    for(const {mesh} of changed.values())if(mesh?.temporaryUV)return true;
+  };
   const editableTemplates=new Map();
   const requestedStep=request.index??steps.length-1;
   const activeNode=steps[requestedStep]?.node;
@@ -725,6 +728,10 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
         if(mesh.faces.size<=50000&&mesh.renderIds.length<=200000)memo.cage=copyCage(mesh);
       }
     }
+    // Only warn for the operation being edited, not earlier steps replayed
+    // after the user has already packed the UVs.
+    if(step===requestedStep)for(const {mesh} of changed.values())if(mesh?.temporaryUV)delete mesh.temporaryUV;
+    if(step===requestedStep+1)temporaryUV=hasProvisionalCharts();
     applyFrames(step);
     measure?.start(step,op);
     if(rebind.has(step)){
@@ -834,8 +841,8 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
       if(step===steps.length-1)selection=op.targets?{node:op.node,parts}:parts[0];
       continue;
     }
-    if(op.targets){
-      const parts=editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAtlas,indexSelection,
+    if(op.targets||op.type==='quadPatch'&&primitiveCount(op.node)>1){
+      const parts=editAcrossMeshes(op.targets?op:{...op,targets:[op]},{doc,primitiveCount,part,transform,reserveAtlas,indexSelection,
         onWidth:mm=>{if(step===requestedStep)bevelMm=Math.min(bevelMm??Infinity,mm);}});
       if(step===steps.length-1)selection={node:op.node,parts};
       continue;
@@ -887,20 +894,21 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
     }else if(op.type==='dynamic'){
       refineStroke(target,op);
     }else if(op.type==='quadPatch'){
-      if(primitiveCount(op.node)!==1)throw Error('局部重划需要单材质网格，以免材质边界出现裂缝');
       const ids=new Set(op.triangles.map(i=>target.triFaces[i]));
       quadPatch(target,ids);selectedFaces=ids;
     }else if(op.type==='voxel'||op.type==='autoQuad'){
-      if(primitiveCount(op.node)!==1)throw Error('请先选择单材质网格');
-      const auto=op.type==='autoQuad';
-      const result=auto?copyCage(target):{...target};
+      const auto=op.type==='autoQuad',count=primitiveCount(op.node);
+      if(!auto&&count!==1)throw Error('体素重构需要单材质网格');
+      const copies=auto&&count>1?Array.from({length:count},(_,i)=>copyCage(part(op.node,i))):null;
+      const result=copies?joinMarkedParts(copies):auto?copyCage(target):{...target};
       if(auto)autoQuad(result,op);else surfaceGeometry(result,op);
       transform(result,world);
       let min=Infinity,max=-Infinity;
       for(const face of result.faces.values())for(const {p} of face){min=Math.min(min,p.x);max=Math.max(max,p.x);}
       transform(result,new Matrix4().makeTranslation((max-min)*1.15,0,0));
-      indexSelection(result);
-      appendGenerated(doc,op.output,changed,(auto?'自动四边面 ':'体素重构 ')+op.output,result);
+      if(copies)splitMaterialSlots(result,copies);
+      for(const mesh of copies??[result])indexSelection(mesh);
+      appendGenerated(doc,op.output,changed,(auto?'自动四边面 ':'体素重构 ')+op.output,copies??result);
       if(step===steps.length-1)selection={node:op.output,object:true};
       continue;
     }else if(surfaceModifiers.includes(op.type)){
@@ -1035,7 +1043,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
     replaceNode:completeNodes.get(p.node)===primitiveCount(p.node),materialName:doc.materials?.[p.mesh.material]?.name}));
   if(display)return {faceCount,visibleParts:visibleParts.filter(p=>overrides.has(p.node)).map(p=>({...p,mesh:{...p.mesh,affected:null}}))};
   if(independent&&!hit)cacheIndependentParts(session,bytes,request,activeNode,visibleParts,selection);
-  const temporaryUV=visibleParts.some(p=>p.mesh?.temporaryUV)||undefined;
+  if(!uvEdit&&requestedStep===steps.length-1)temporaryUV=hasProvisionalCharts();
   if(request.preview)return {faceCount,mergedCount,bevelMm,steps,selection,visibleParts,temporaryUV};
   // Reject ambiguous alternate topologies before writing a project. A later
   // edit by row number must never silently address another vertex.

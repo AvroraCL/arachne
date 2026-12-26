@@ -650,3 +650,18 @@ test('M-01 四只脚垫分别按自身拓扑计算比例编辑，共用一次确
   assert.equal(expected.length,4);
   assert.deepEqual(run(primitives),expected);
 });
+
+test('M-01 自动四边面只在副本分开扶手上接触的独立壳体',async()=>{
+  for(const name of ['Rail_L','Rail_R']){
+    const node=nodeFor(name);
+    const r=await apply(node,'autoQuad',{});
+    const result=unpack(r.bytes);
+    assert.throws(()=>boundary([...loadPart(result,node).faces.values()]),/非流形/);
+    for(const i of [0,1]){
+      const m=loadPart(result,r.selection.node,i);
+      assert.equal(m.material,loadPart(file,node,i).material);
+      assert.ok([...m.faces.values()].every(f=>f.length===4));
+      assert.equal(boundary([...m.faces.values()]).length,0);
+    }
+  }
+});

@@ -13,13 +13,15 @@ function refine(mesh,target,curvature){
   if(quads.some(f=>f.length!==4))throw Error('需要四边面才能加密');
   const {masks,count}=modelTools({mode:'strips',points,quads,target,curvature});
   if(count===faces.length||count>capacity.faces)return false;
-  const mids=new Map(),out=new Map(),add=f=>out.set(out.size,f);
+  const mids=new Map(),out=new Map(),slots=mesh.slots&&new Map();
+  const parents=slots&&Array.from(mesh.faces.keys(),id=>mesh.slots.get(id));
   function mid(a,b){
     const key=edgeKey(a.id,b.id);
     if(!mids.has(key))mids.set(key,mesh.nextVertex++);
     return average(mids.get(key),[a,b]);
   }
   faces.forEach((f,i)=>{
+    const add=face=>{slots?.set(out.size,parents[i]);out.set(out.size,face);};
     if(!masks[i])return add(f);
     if(masks[i]===3){
       const center=average(mesh.nextVertex++,f),s=f.map((a,j)=>mid(a,f[(j+1)%4]));
@@ -33,6 +35,7 @@ function refine(mesh,target,curvature){
   for(const k of ['sharpEdges','seams'])if(mesh[k])mesh[k]=mesh[k].flatMap(([a,b])=>{
     const id=mids.get(edgeKey(a,b));return id==null?[[a,b]]:[[a,id],[id,b]];
   });
+  if(slots)mesh.slots=slots;
   mesh.faces=out;mesh.nextFace=out.size;return true;
 }
 
@@ -47,6 +50,7 @@ function mirror(mesh){
       if(!ids.has(c.id))ids.set(c.id,p.x===0?c.id:mesh.nextVertex++);
       return {...c,id:ids.get(c.id),p,n:null,uv:c.uv.clone().setX(tile+1-(c.uv.x-tile)/2)};
     }).reverse();
+    mesh.slots?.set(mesh.nextFace,mesh.slots.get(id));
     mesh.faces.set(mesh.nextFace++,opposite);
   }
   for(const k of ['sharpEdges','seams'])if(mesh[k])mesh[k].push(...mesh[k].filter(e=>e.every(v=>ids.has(v))).map(e=>e.map(v=>ids.get(v))));
@@ -60,7 +64,7 @@ export function autoQuad(mesh,op){
   if(symmetry){
     // Pair first so a diagonal crossing the plane does not generate an
     // extra vertex on every ring and force a global quad split.
-    for(const {id,drop,quad} of quadPairs(mesh,new Set(mesh.faces.keys()))){
+    for(const {id,drop,quad} of quadPairs(mesh,new Set(mesh.faces.keys()),true)){
       mesh.faces.set(id,quad);mesh.faces.delete(drop);
     }
     clipMirror(mesh,'x',0,false);
@@ -71,7 +75,7 @@ export function autoQuad(mesh,op){
     if(target<n/2){
       // A simplified patch may need more quads than the intact input when
       // locked seams prevent reduction. Keep the closer of the two layouts.
-      const reduced={...mesh,faces:new Map(mesh.faces)};
+      const reduced={...mesh,faces:new Map(mesh.faces),slots:mesh.slots&&new Map(mesh.slots)};
       reduce(reduced,target/(3*n),curvature,protect);
       if(reduced.faces.size!==mesh.faces.size||reduced.nextFace!==mesh.nextFace){
         quadPatch(reduced);

@@ -653,3 +653,25 @@ test('shared material corners use one handle and remain welded even at viewport 
     assert.equal(boundary([...combinePrimitives(pieces).faces.values()]).length,0);
   }
 });
+
+test('quad tools split shared borders without mixing the two materials',async()=>{
+  const input=splitCube(),targets=[0,1].map(primitive=>({node:0,primitive,triangles:[0]}));
+  for(const operation of [{type:'quadPatch',triangles:[0]},{type:'quadPatch',triangles:[0],targets},
+    {type:'autoQuad',targetFaces:50,protect:false},{type:'autoQuad',targetFaces:24,symmetry:true}]){
+    const result=await edit(input,operation),file=unpack(result.bytes);
+    const parts=[0,1].map(i=>loadPart(file,result.selection.node,i));
+    assert.deepEqual(parts.map(p=>p.material),[0,1]);
+    assert.equal(boundary([...combinePrimitives(parts).faces.values()]).length,0);
+    if(operation.type==='autoQuad'){
+      assert.equal(file.doc.materials.length,unpack(input).doc.materials.length);
+      assert.ok(parts.every(p=>[...p.faces.values()].every(f=>f.length===4)));
+    }else assert.equal(result.selection.parts.length,operation.targets?.length??1);
+  }
+});
+
+test('automatic quad copy rejects a branching sheet with no closed pairing',async()=>{
+  const {planMeshFaces}=await import('../public/uv-selection-geometry.mjs');
+  const faces=[[0,1,2],[1,0,3],[0,1,4]].map(row=>row.map(i=>[i,
+    [[0,0,0],[1,0,0],[0,1,0],[0,-1,0],[0,0,1]][i],[0,0]]));
+  assert.throws(()=>planMeshFaces({mode:'autoPairs',faces,selected:[0,1,2],nextVertex:5}),/非流形/);
+});

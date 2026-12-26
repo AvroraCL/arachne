@@ -17,8 +17,31 @@ function compatible(a,b){
   return !a.n||!b.n||a.n.distanceToSquared(b.n)<1e-10;
 }
 
-export function quadPairs(mesh,ids){
-  const {pairs}=plan(mesh,ids,'quads'),rows=[...mesh.faces],out=[];
+export function quadPairs(mesh,ids,copy=false){
+  const {pairs,separate,next}=plan(mesh,ids,copy?'autoPairs':'quads',[],copy?{nextVertex:mesh.nextVertex}:undefined);
+  const rows=[...mesh.faces],out=[];
+  if(separate){
+    // Keep split UVs, normals and edge marks on each independent shell.
+    const original=new Map(),changed=new Set();
+    for(const [i,j,id] of separate){
+      const row=rows[i];
+      if(!changed.has(i)){
+        const face=row[1].slice();face.sourceTriangles=row[1].sourceTriangles;
+        mesh.faces.set(row[0],face);row[1]=face;changed.add(i);
+      }
+      const c=row[1][j];original.set(id,c.id);row[1][j]={...c,id};
+    }
+    mesh.nextVertex=next;
+    for(const k of ['seams','sharpEdges'])if(mesh[k]?.length){
+      const key=(a,b)=>a<b?a+':'+b:b+':'+a;
+      const marked=new Set(mesh[k].map(([a,b])=>key(a,b))),result=new Map();
+      for(const [,face] of rows)face.forEach(({id:a},i)=>{
+        const b=face[(i+1)%face.length].id;
+        if(marked.has(key(original.get(a)??a,original.get(b)??b)))result.set(key(a,b),[a,b]);
+      });
+      mesh[k]=[...result.values()];
+    }
+  }
   for(const [a,i,b,j] of pairs){
     const [id,f]=rows[a],[drop,g]=rows[b];
     if(mesh.slots&&mesh.slots.get(id)!==mesh.slots.get(drop))continue;

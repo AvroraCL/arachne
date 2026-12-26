@@ -36,6 +36,8 @@ struct Input {
     #[serde(default)]
     locked: Vec<usize>,
     #[serde(default)]
+    slots: Vec<usize>,
+    #[serde(default)]
     ratio: f64,
     #[serde(default)]
     curvature: f64,
@@ -116,7 +118,22 @@ fn simplify(p: &[P], input: &Input) -> Value {
     let mut tris = input.triangles.clone();
     let target = ((tris.len() as f64 * input.ratio).ceil() as usize).max(1);
     let mut parent: Vec<_> = (0..p.len()).collect();
-    let fixed: BTreeSet<_> = input.locked.iter().copied().collect();
+    let mut fixed: BTreeSet<_> = input.locked.iter().copied().collect();
+    // Material interfaces stay fixed even when optional feature protection
+    // is disabled. The remaining faces can still simplify on either side.
+    if !input.slots.is_empty() {
+        if input.slots.len() != tris.len() {
+            return json!({"error":"三角面与材质分区数量不一致"});
+        }
+        let mut owner = vec![None; p.len()];
+        for (face, &slot) in tris.iter().zip(&input.slots) {
+            for &v in face {
+                if *owner[v].get_or_insert(slot) != slot {
+                    fixed.insert(v);
+                }
+            }
+        }
+    }
     while tris.len() >= target + 2 {
         let mut around = vec![Vec::new(); p.len()];
         let mut adj = vec![BTreeSet::new(); p.len()];

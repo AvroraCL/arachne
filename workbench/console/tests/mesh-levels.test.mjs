@@ -182,3 +182,21 @@ test('M-01 Keel cage edits can target the second material and persist on reload'
   assert.deepEqual(xyz(bytes,0),xyz(result.bytes,0));
   assert.notDeepEqual(xyz(bytes,1),xyz(result.bytes,1));
 });
+
+test('M-01 Keel retopology keeps source, original materials and closed boundaries',async()=>{
+  const {boundary}=await import('../mesh-glb.mjs');
+  const node=0;
+  for(const op of [{type:'quadPatch',primitive:1,triangles:[0]},...[0,160,1200].map(targetFaces=>({type:'autoQuad',targetFaces,protect:false}))]){
+    const r=await evaluateMesh(source,{operation:{node,...op}}),out=unpack(r.bytes);
+    for(const i of [0,1]){
+      const m=loadPart(out,r.selection.node,i),before=loadPart(unpack(source),node,i);
+      assert.equal(m.material,before.material);
+      assert.equal(boundary([...m.faces.values()]).length,0);
+      if(op.type==='autoQuad'){
+        assert.notEqual(r.selection.node,node);
+        assert.deepEqual(loadPart(out,node,i).triFaces,before.triFaces);
+        assert.ok([...m.faces.values()].every(f=>f.length===4));
+      }
+    }
+  }
+});

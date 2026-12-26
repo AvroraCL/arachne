@@ -82,7 +82,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(type==='subdivide'){
       numeric('viewportLevels','视口细分',op.viewportLevels??op.count??1,1,0,3);
       numeric('count','渲染细分',op.count??1,1,1,3);
-      status.textContent='末级单材质细分可在编辑模式下按 Alt 拖动控制笼顶点。';
+      status.textContent='末级细分可在编辑模式下按 Alt 拖动控制点，材质交界处同步移动。';
       if(op.edge)numeric('crease','选中边折痕',op.factor??1,'any',0,1);
     }
     if(type==='autoQuad'){

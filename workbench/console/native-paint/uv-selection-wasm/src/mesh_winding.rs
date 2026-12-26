@@ -184,7 +184,7 @@ fn winding(req: &Request, edges: &Edges) -> Result<Orientation> {
                 reverse.push(f);
             }
         }
-        if req.mode == "repairSolid" {
+        if matches!(req.mode.as_str(), "repairSolid" | "autoPairs") {
             components.push(component);
         }
     }
@@ -275,6 +275,7 @@ fn solve(req: Request) -> Result<Value> {
         "openBevel" => bevel::plan(&req, &edges),
         "loopBevel" => strip::plan(&req, &edges),
         "inset" => inset::plan(&req, &edges),
+        "autoPairs" => patch::auto_pairs(req, &edges),
         "quads" => Ok(pair(&req, &edges)),
         "dissolveVertices" | "dissolveEdges" => dissolve::plan(&req, &edges),
         "subdivideEdges" => knife::subdivide(&req, &edges),

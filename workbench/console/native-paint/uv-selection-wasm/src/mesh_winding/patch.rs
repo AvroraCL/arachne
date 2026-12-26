@@ -471,6 +471,61 @@ pub(super) fn repair(mut req: Request, edges: Edges) -> Result<Value> {
     Ok(json!({"reverse":ids,"shells":result.shells,"caps":loops}))
 }
 
+// On a generated copy only, separate shells touching along an edge.
+// Ordinary two-sided edges identify each shell unambiguously. Never guess
+// a pairing on a branching sheet or leave an extra boundary behind.
+pub(super) fn auto_pairs(mut req: Request, edges: &Edges) -> Result<Value> {
+    if edges.values().all(|v| v.len() <= 2) {
+        return Ok(super::pair(&req, edges));
+    }
+    if req.selected.len() != req.faces.len()
+        || req.faces.iter().flatten().any(|c| c.0 >= req.next_vertex)
+    {
+        return Err("请重新选择整个网格");
+    }
+    let mut result = super::pair(&req, edges);
+    let mut seen = HashSet::new();
+    let mut edits = Vec::new();
+    let mut next = req.next_vertex;
+    for shell in super::winding(&req, edges)?.shells {
+        let mut local = HashMap::new();
+        for i in shell {
+            for (j, c) in req.faces[i].iter_mut().enumerate() {
+                let id = if let Some(&id) = local.get(&c.0) {
+                    id
+                } else {
+                    let id = if seen.insert(c.0) {
+                        c.0
+                    } else {
+                        next = next.checked_add(1).ok_or("重划顶点溢出")?;
+                        next - 1
+                    };
+                    local.insert(c.0, id);
+                    id
+                };
+                if id != c.0 {
+                    edits.push((i, j, id));
+                    c.0 = id;
+                }
+            }
+        }
+    }
+    for links in edges.values().filter(|v| v.len() > 2) {
+        let mut groups = BTreeMap::new();
+        for &(i, j) in links {
+            let f = &req.faces[i];
+            let (a, b) = (f[j].0, f[(j + 1) % f.len()].0);
+            groups.entry(key(a, b)).or_insert_with(Vec::new).push(a);
+        }
+        if groups.values().any(|g| g.len() != 2 || g[0] == g[1]) {
+            return Err("请先处理非流形边");
+        }
+    }
+    result["separate"] = json!(edits);
+    result["next"] = json!(next);
+    Ok(result)
+}
+
 // Linear quad remeshing. Stencils refer to *local* corners so UVs and skin
 // weights on opposite sides of a seam can differ at the same vertex.
 pub(super) fn quads(req: &Request, edges: &Edges) -> Result<Value> {

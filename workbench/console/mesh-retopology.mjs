@@ -33,11 +33,16 @@ export function appendGenerated(doc,node,changed,name,mesh){
     return label;
   };
   name=unique(doc.nodes,name);
-  const materials=doc.materials??=[],label=unique(materials,name+' 材质');
-  const material=materials.push({name:label,extras:{sourceMaterial:label},doubleSided:true,pbrMetallicRoughness:{metallicFactor:0,roughnessFactor:.68}})-1;
-  const index=doc.meshes.push({name,primitives:[{material}]})-1;
+  let parts;
+  if(Array.isArray(mesh))parts=mesh;
+  else{
+    const materials=doc.materials??=[],label=unique(materials,name+' 材质');
+    const material=materials.push({name:label,extras:{sourceMaterial:label},doubleSided:true,pbrMetallicRoughness:{metallicFactor:0,roughnessFactor:.68}})-1;
+    parts=[{...mesh,material}];
+  }
+  const index=doc.meshes.push({name,primitives:parts.map(({material})=>({material}))})-1;
   doc.nodes.push({name,mesh:index});
   (doc.scenes[doc.scene??0].nodes??=[]).push(node);
-  changed.set(node+':0',{node,i:0,mesh:{...mesh,material}});
+  parts.forEach((mesh,i)=>changed.set(node+':'+i,{node,i,mesh}));
   return name;
 }

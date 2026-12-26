@@ -81,7 +81,8 @@ export function reduce(mesh,ratio,curvature=0,features=false){
   if(ratio===1)return;
   const points=[],ids=new Map(),refs=[],rows=[],locked=new Set();
   const protect=new Set([...(mesh.seams??[]),...(mesh.sharpEdges??[])].flat());
-  for(const f of mesh.faces.values()){
+  const slots=mesh.slots&&[];
+  for(const [id,f] of mesh.faces){
     const face=f.map(c=>{
       if(!ids.has(c.id)){
         ids.set(c.id,points.push(c.p.toArray())-1);refs.push(c);
@@ -91,7 +92,7 @@ export function reduce(mesh,ratio,curvature=0,features=false){
         JSON.stringify(other.extra)!==JSON.stringify(c.extra))locked.add(i);
       return i;
     });
-    for(const t of triangles(f))rows.push(t.map(i=>face[i]));
+    for(const t of triangles(f)){rows.push(t.map(i=>face[i]));slots?.push(mesh.slots.get(id));}
   }
   if(features){
     const normals=new Map();
@@ -104,7 +105,7 @@ export function reduce(mesh,ratio,curvature=0,features=false){
       });
     }
   }
-  const result=modelTools({mode:'simplify',points,triangles:rows,ratio,curvature,locked:[...locked]});
+  const result=modelTools({mode:'simplify',points,triangles:rows,slots,ratio,curvature,locked:[...locked]});
   if(result.faces===rows.length)return;
   const faces=new Map();
   for(const [id,f] of mesh.faces){
@@ -114,7 +115,9 @@ export function reduce(mesh,ratio,curvature=0,features=false){
         return i===parent?c:{...refs[parent],n:null};
       });
       if(new Set(tri.map(c=>c.id)).size!==3)continue;
-      polygonNormal(tri);faces.set(faces.has(id)?mesh.nextFace++:id,tri);
+      const child=faces.has(id)?mesh.nextFace++:id;
+      mesh.slots?.set(child,mesh.slots.get(id));
+      polygonNormal(tri);faces.set(child,tri);
     }
   }
   mesh.faces=faces;
