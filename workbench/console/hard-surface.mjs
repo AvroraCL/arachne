@@ -1,4 +1,4 @@
-import {syncLinks,planStack,moveLocal,geometryFrame} from './mesh-stack.mjs';
+import {syncLinks,planStack,moveLocal,geometryFrame,resizeArray,remapEdit} from './mesh-stack.mjs';
 import {autoQuad} from './mesh-auto-quad.mjs';
 import {cutMeshes} from './mesh-cut.mjs';
 import {moveCage} from './mesh-subdivision-cage.mjs';
@@ -552,7 +552,10 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
       !old.uniqueMaterial&&!next.uniqueMaterial&&!old.disabled&&!next.disabled&&
       old.display?.render!==false&&next.display?.render!==false&&
       steps.slice(request.index+1).every(s=>s.node!==old.node?s.cutter!==old.node&&!s.cutters?.includes(old.node)&&
-        !s.nodes?.includes(old.node)&&!s.targets?.some(t=>t.node===old.node):s.type==='weightedNormals'));
+        !s.nodes?.includes(old.node)&&!s.targets?.some(t=>t.node===old.node):
+        ['weightedNormals','curveDeform','array','mirror'].includes(s.type)&&!s.clip&&!s.uniqueMaterial));
+    if(retainRows&&!request.move&&frames.length&&old.count!==next.count)
+      resizeArray(previous.steps,frames,request.index,next.count);
     rebaseRows=retainRows&&!request.move;
     if(old&&(old.type==='addPrimitive'||old.type==='loft'||modifiers.includes(old.type))&&
        (bakedBytes||frames.some(f=>f.at>Math.min(request.index,request.index+(request.move??0))&&geometryFrame(f,old.node,retainRows))))
@@ -646,14 +649,16 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
   function applyFrames(at){
     for(const frame of frames.filter(f=>f.at===at))for(const edit of frame.changes){
       if(edit.uv){
-        applyUVFrame(part(edit.node,edit.primitive),edit.uv,edit.set,edit.from);
+        const mesh=part(edit.node,edit.primitive);
+        remapEdit(edit,mesh);
+        applyUVFrame(mesh,edit.uv,edit.set,edit.from);
       }else if(edit.matrix){
         const obj=doc.nodes[edit.node];
         if(!obj||edit.matrix.length!==16||!edit.matrix.every(Number.isFinite))throw Error('物体变换记录无效');
         delete obj.translation;delete obj.rotation;delete obj.scale;obj.matrix=edit.matrix;
       }else{
         const mesh=part(edit.node,edit.primitive),moves=new Map();
-        const rebase=rebaseRows&&at>request.index&&edit.node===steps[request.index].node;
+        const rebase=remapEdit(edit,mesh)||rebaseRows&&at>request.index&&edit.node===steps[request.index].node;
         const baseline=new Set();
         for(const offset of edit.offsets){
           const id=mesh.renderIds[offset[0]];

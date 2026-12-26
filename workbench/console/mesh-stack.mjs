@@ -35,19 +35,42 @@ export function syncLinks(steps,index,frames,baked){
 
 // Stacks share the chronological edit log. Never move row-addressed operations
 // or bake an unrelated object to make a local reorder appear to succeed.
-function orderStack(steps,frames,{index,action,to,node}){
-  const rows=steps.map(s=>({node:s.node,kind:s.type,movable:linkable(s),barrier:!stackModifier(s)||!!s.cageMoves,
+// This address plan is consumed on replay. Persist only the resolved rows.
+const route=Symbol('modifier address plan');
+export function remapEdit(edit,mesh){
+  const mapping=edit[route];
+  if(!mapping)return false;
+  if(mapping!==true){
+    const offsets=edit.uv??edit.offsets,length=edit.uv?mesh.triFaces.length*3:mesh.renderIds.length;
+    if(offsets.length){
+      const rows=modifierOrder({...mapping,length,indices:offsets.map(o=>o[0])});
+      for(const [i,row] of rows.entries())offsets[i][0]=row;
+    }
+  }
+  delete edit[route];
+  return true;
+}
+
+function orderStack(steps,frames,{index,action,to,node,count}){
+  const rows=steps.map(s=>({node:s.node,kind:s.type,
+    copies:!s.disabled&&s.display?.render!==false&&!s.uniqueMaterial?
+      s.type==='array'?s.count:s.type==='mirror'&&!s.clip?2:undefined:undefined,
+    movable:linkable(s),barrier:!stackModifier(s)||!!s.cageMoves,
     dependency:!!depends(s,node)}));
   const uv=[],vertices=[];
   for(const [i,f] of frames.entries()){
     if(f.changes.some(c=>c.node===node&&c.offsets))vertices.push(i);
     else if(f.changes.some(c=>c.node===node&&c.uv))uv.push(i);
   }
-  const plan=modifierOrder({node,index,action,to,rows,uv,vertices,boundaries:frames.map(f=>f.at)});
+  const plan=modifierOrder({node,index,action,to,count,rows,uv,vertices,boundaries:frames.map(f=>f.at)});
   const remaining=[],bakeFrames=[];
   for(const [i,frame] of frames.entries()){
     const at=plan.bakeAt[i];
     let {changes}=frame;
+    if(plan.routes[i]||action==='move'&&frame.at>Math.min(index,to)&&
+        steps.slice(Math.min(index,to),Math.max(index,to)+1).some(s=>s.node===node&&s.type==='curveDeform')){
+      for(const c of changes)if(c.node===node&&indexed(c))c[route]=plan.routes[i]??true;
+    }
     if(plan.uvAt[i]!==plan.at[i]){
       remaining.push({at:plan.uvAt[i],changes:changes.filter(c=>c.node===node&&indexed(c))});
       changes=changes.filter(c=>c.node!==node||!indexed(c));
@@ -61,6 +84,10 @@ function orderStack(steps,frames,{index,action,to,node}){
   }
   return {steps:plan.order.map(i=>steps[i]),frames:remaining,bakeFrames,
     bake:plan.bake.length?plan.bake.map(i=>steps[i]):undefined};
+}
+
+export function resizeArray(steps,frames,index,count){
+  orderStack(steps,frames,{action:'resize',index,count,node:steps[index].node});
 }
 
 export function moveLocal(steps,index,direction,frames){

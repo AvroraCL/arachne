@@ -665,3 +665,32 @@ test('M-01 自动四边面只在副本分开扶手上接触的独立壳体',asyn
     }
   }
 });
+
+test('M-01 双阵列按实例重排，局部顶点与 UV 留在原来的副本',async()=>{
+  const node=nodeFor('Dorsal'),axis=(axis,count)=>({type:'array',node,primitive:0,axis,mm:400,count});
+  const a=await evaluateMesh(source,{operation:axis('X',2)});
+  const b=await evaluateMesh(a.bytes,{operation:axis('Y',3)});
+  const {doc,bin}=unpack(b.bytes),obj=doc.nodes[node],primitive=doc.meshes[obj.mesh].primitives[0];
+  const points=rows({doc,bin},primitive.attributes.POSITION,'VEC3'),unit=points.length/6;
+  const out=writer(doc,bin),copy=structuredClone(doc.meshes[obj.mesh]);
+  points[unit][2]+=.0002;
+  copy.primitives[0].attributes.POSITION=out.attribute(points.flat(),'VEC3',5126);
+  obj.mesh=doc.meshes.push(copy)-1;
+  const material=doc.materials[primitive.material].name;
+  const layout=readUVLayout(unpack(b.bytes),material).layout.find(m=>m.node===node);
+  const id=layout.vertices.length/6;
+  const edit=await evaluateMesh(b.bytes,{operation:{type:'uvEdit',material,
+    changes:[{node,primitive:0,points:[[id,.31,.26]]}]}},out.finish());
+  const sample=(bytes,n)=>{
+    const f=unpack(bytes),attr=f.doc.meshes[f.doc.nodes[node].mesh].primitives[0].attributes;
+    return [rows(f,attr.POSITION,'VEC3'),rows(f,attr.TEXCOORD_0,'VEC2')].map(a=>a.slice(n*unit,n*unit+unit));
+  };
+  const expected=sample(edit.bytes,1);
+  assert.ok(expected[1].some(([u,v])=>Math.abs(u-.31)<1e-6&&Math.abs(v-.26)<1e-6));
+  const moved=await evaluateMesh(edit.bytes,{stack:{action:'move',node,index:0,to:1}});
+  assert.deepEqual(sample(moved.bytes,3),expected);
+  const resized=await evaluateMesh(moved.bytes,{index:0,operation:axis('Y',4)});
+  assert.deepEqual(sample(resized.bytes,4),expected);
+  const back=await evaluateMesh(resized.bytes,{index:1,operation:axis('X',2),move:-1});
+  assert.deepEqual(sample(back.bytes,1),expected);
+});
