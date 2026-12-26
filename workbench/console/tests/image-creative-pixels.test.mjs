@@ -3308,8 +3308,14 @@ with tempfile.TemporaryDirectory() as temp:
         alpha=gray[::-1] if explicit_alpha else np.where(values==32767,0,255).astype(np.uint8)
         expected=np.stack([gray,gray,gray,alpha],axis=1)[None,:,:]
         native_photo(dict(source=str(source),name=source.name,destination=str(dest),documentInfo=str(info),openWorkingSpace='auto'))
-        assert json.loads(info.read_text())['colorSpace']=='gray-linear'
-        with Image.open(dest) as im:np.testing.assert_array_equal(np.asarray(im.convert('RGBA')),expected)
+        meta=json.loads(info.read_text())
+        assert meta['colorSpace']=='gray-linear' and meta['bitDepth']==16
+        # The opened document now keeps 16-bit gray+alpha, with tRNS expanded
+        # before conversion. Pillow's 8-bit view exposes each high byte.
+        assert dest.read_bytes()[24:26]==bytes([16,4])
+        opened=expected.copy()
+        opened[:,:,:3]=(values >> 8)[None,:,None]
+        with Image.open(dest) as im:np.testing.assert_array_equal(np.asarray(im.convert('RGBA')),opened)
         with Image.open(source) as im:np.testing.assert_array_equal(image_input(im,'linear',(1,0,5,1))[0],expected[:,1:5])
         np.testing.assert_array_equal(decode_image(source,'RGBA'),expected)
 `,photoTool],{cwd:new URL('..',import.meta.url)});

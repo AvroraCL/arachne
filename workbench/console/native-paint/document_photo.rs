@@ -1,8 +1,11 @@
 //! Open or place a photograph in an editable image document.
 
+mod stream;
+pub(crate) use stream::write as write_png_samples;
+
 use crate::asset_png::{decode_upload, png_budget, stage_project_png, ASSET_LIMIT};
 use crate::document_dimensions::{default_frame, GRID};
-use crate::document_png::{encode_scanlines, open_png, read_png_rgba};
+use crate::document_png::{encode_scanlines, open_png_with_alpha, read_png_rgba};
 use crate::glb_image::{checked_size, Image, ImageMetadata};
 use crate::icc::{known_space, profile, profile_bytes, transform, Transform8};
 use crate::icc_upload::{output_mode, prepare_profile_upload, UPLOAD_LIMIT};
@@ -53,7 +56,7 @@ struct DocumentInfo {
 
 enum Source {
     Decoded(Image),
-    StreamedRender(Box<crate::document_png::RasterReader>),
+    StreamedPng(Box<crate::document_png::RasterReader>),
 }
 
 struct Photo {
@@ -140,7 +143,8 @@ impl Photo {
 
     fn read_png(entry: &Entry, placement: Placement) -> Result<Self> {
         let path = &entry.source;
-        let mut reader = open_png(BufReader::new(File::open(path).map_err(|_| UNREADABLE)?))
+        let project = !matches!(placement, Placement::PreserveSource) || entry.open_working_space.is_some();
+        let mut reader = open_png_with_alpha(BufReader::new(File::open(path).map_err(|_| UNREADABLE)?), project)
             .map_err(|_| UNREADABLE)?;
         let info = reader.info();
         let size = photo_size(info.width, info.height, true).map_err(photo_read_error)?;
@@ -179,10 +183,7 @@ impl Photo {
                 fit_render(frame, f64::from(w), f64::from(h))?;
             }
         }
-        let wide = render && info.bit_depth == png::BitDepth::Sixteen;
-        if wide && (info.trns.is_some() || info.interlaced) {
-            return Err("暂不支持此 16 位渲染图的透明色或交错编码".into());
-        }
+        let wide = project && info.bit_depth == png::BitDepth::Sixteen;
         // Multilayer EXRs include an 8-bit RGBA preview even when the scene
         // is rendered in half or full float. Keep aligned previews streaming.
         let preview = render && info.bit_depth == png::BitDepth::Eight
@@ -204,7 +205,7 @@ impl Photo {
         Ok(Self {
             source: match decoded {
                 Some(pixels) => Source::Decoded(Image::from_rgba(size, pixels)),
-                None => Source::StreamedRender(Box::new(reader)),
+                None => Source::StreamedPng(Box::new(reader)),
             },
             tags,
             gray,
@@ -352,7 +353,7 @@ fn output_format(space: &str) -> PixelFormat {
     }
 }
 
-fn open_photo(mut photo: Photo, entry: &Entry, working: &str, placement: Placement) -> Result<DocumentInfo> {
+fn open_photo(mut photo: Photo, entry: &Entry, working: &str) -> Result<DocumentInfo> {
     let assigned = entry.source_space.is_some() || entry.profile_file.is_some();
     let named = if assigned || working == "linear" {
         None
@@ -438,95 +439,30 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str, placement: Placeme
     };
     // Preserve the original samples for aligned, unconverted PNG imports.
     // Re-encode only the pixels so unrelated source metadata stays private.
-    let mut wide = false;
     let aligned = color_space == "linear"
         || (color_space == source_space
             && embedded.as_deref().is_none_or(|icc| profile_bytes(source_space).ok() == Some(icc)));
-    let preserve = !assigned && image_orientation(&photo.tags) == 1;
     // Preserve the original conversion path for non-aligned 8-bit profiles.
-    if let Source::StreamedRender(reader) = &mut photo.source {
+    if let Source::StreamedPng(reader) = &mut photo.source {
         if !aligned && reader.info().bit_depth == png::BitDepth::Eight {
             let size = photo_size(reader.info().width, reader.info().height, true)?;
             let rgba = read_png_rgba(reader, false).map_err(|_| UNREADABLE)?;
             photo.source = Source::Decoded(Image::from_rgba(size, rgba));
         }
     }
-    let mut streamed = false;
-    let mut reader = match &mut photo.source {
-        Source::StreamedRender(reader) if preserve => Some(reader.as_mut()),
-        Source::StreamedRender(_) => return Err("16 位渲染图需按原始方向和位深置入".into()),
-        Source::Decoded(_) => None,
-    };
-    let mut reopened;
-    if matches!(placement, Placement::Project) && aligned && preserve
-        && entry.name.to_ascii_lowercase().ends_with(".png")
-    {
-        reopened = open_png(BufReader::new(File::open(&entry.source)?))?;
-        reader = Some(&mut reopened);
-    }
-    if let Some(png) = reader {
-        let info = png.info();
-        let narrow = matches!(placement, Placement::Render) && info.bit_depth == png::BitDepth::Eight;
-        if (narrow || info.bit_depth == png::BitDepth::Sixteen) && info.trns.is_none() && !info.interlaced {
-            let (color, converter) = if aligned {
-                (info.color_type, None)
-            } else {
-                let source = embedded.as_deref().unwrap_or(profile_bytes(source_space)?);
-                let (color, cms) = crate::icc_pixels::png16_transform(source, color_space, info.color_type)?;
-                (color, Some(cms))
-            };
-            let mut converted = if converter.is_some() {
-                vec![0; info.width as usize * color.samples() * 2]
-            } else {
-                Vec::new()
-            };
-            // Keep the same ICC payload as Photo::write_in_space for 8-bit
-            // renders so both pixel bytes and content addresses stay identical.
-            let (tag, profile) = if narrow {
-                (0, if color_space == "linear" { &[][..] } else { profile_bytes(color_space)? })
-            } else {
-                crate::document_png::working_png_tags(color_space)
-            };
-            let mut out = crate::document_png::document_png_info(
-                info.width,
-                info.height,
-                color,
-                tag,
-                profile,
-            );
-            out.bit_depth = info.bit_depth;
-            let height = info.height;
-            let dst = BufWriter::new(File::create_new(&entry.destination)?);
-            encode_scanlines(out, dst, |stream| {
-                for _ in 0..height {
-                    let row = png
-                        .next_row()
-                        .map_err(std::io::Error::other)?
-                        .ok_or_else(|| std::io::Error::other("PNG 数据不完整"))?;
-                    if let Some(cms) = &converter {
-                        cms.transform_pixels(row.data(), &mut converted);
-                        stream.write_all(&converted)?;
-                    } else {
-                        stream.write_all(row.data())?;
-                    }
-                }
-                Ok(())
-            })?;
-            // Do not admit a truncated stream or skip CRC checks after the last row.
-            if png.next_row()?.is_some() {
-                return Err("渲染图帧数无效".into());
-            }
-            png.finish()?;
-            streamed = true;
-            wide = !narrow;
-        }
-    }
-    if !streamed && color_space == "linear" {
+    let mut wide = false;
+    if let Source::StreamedPng(reader) = &mut photo.source {
+        wide = reader.info().bit_depth == png::BitDepth::Sixteen;
+        let convert_from = if aligned { None } else {
+            Some(embedded.as_deref().unwrap_or(profile_bytes(source_space)?))
+        };
+        write_png_samples(reader, &entry.destination, image_orientation(&photo.tags), color_space, convert_from)?;
+    } else if color_space == "linear" {
         if device_color {
             return Err("CMYK 和 Lab 文件须选择颜色工作空间".into());
         }
         photo.write(&entry.destination, None, ColorType::Rgba, None)?;
-    } else if !streamed {
+    } else {
         let source = embedded.as_deref().unwrap_or(profile_bytes(source_space)?);
         photo.write_in_space(&entry.destination, source, color_space, !device_color)?;
     }
@@ -600,16 +536,22 @@ fn place_photo(mut photo: Photo, entry: &Entry, placement: Placement) -> Result<
 fn convert(entry: &Entry, placement: Placement) -> Result<Option<DocumentInfo>> {
     let convert = || -> Result<Option<DocumentInfo>> {
         let photo = Photo::read(entry, placement)?;
+        let wide = matches!(&photo.source, Source::StreamedPng(reader) if reader.info().bit_depth == png::BitDepth::Sixteen);
         let info = if let Some(working) = &entry.open_working_space {
-            Some(open_photo(photo, entry, working, placement)?)
+            Some(open_photo(photo, entry, working)?)
+        } else if wide {
+            // Placement retains the destination board's own output depth,
+            // but the original layer still needs every one of its 16 bits.
+            open_photo(photo, entry, entry.working_space.as_deref().unwrap_or("srgb"))?;
+            None
         } else {
             place_photo(photo, entry, placement)?;
             None
         };
         let length = fs::metadata(&entry.destination)?.len();
-        if matches!(placement, Placement::Render) {
+        if wide || matches!(placement, Placement::Render) {
             if length > ASSET_LIMIT {
-                return Err("转换后的渲染图超过 8K PNG 容量".into());
+                return Err("转换后的图像超过 8K PNG 容量".into());
             }
         } else if length > 64 * 1024 * 1024 {
             return Err(BATCH_SIZE.into());
