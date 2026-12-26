@@ -382,6 +382,9 @@ test('move gestures preserve the Shift axis lock and snap authored guides and ne
   assert.equal(imageLayoutGesture(base,'scale',[.125,0],[2,0],false).transform.scale,8);
   assert.deepEqual(imageLayoutNudge(0,1,false),[1/4096,0]);
   assert.deepEqual(imageLayoutNudge(1,-1,true),[0,-10/4096]);
+  assert.deepEqual(imageLayoutNudge(0,1,false,[1024,2048]),[1/1024,0]);
+  assert.deepEqual(imageLayoutNudge(1,-1,true,[1024,2048]),[0,-10/2048]);
+  assert.deepEqual(imageLayoutNudge(0,-1,false,[8192,8192]),[-1/8192,0]);
   assert.equal(imageLayoutGuide(401.5/4096),402/4096);
 });
 

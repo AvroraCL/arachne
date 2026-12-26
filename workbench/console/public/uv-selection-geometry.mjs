@@ -1653,9 +1653,10 @@ export function imageLayoutGesture(base,kind,start,pointer,shift,snap){
     snapped:[data[16],data[17]].map(value=>Number.isNaN(value)?null:value)};
 }
 
-export function imageLayoutNudge(axis,sign,shift){
+export function imageLayoutNudge(axis,sign,shift,pixelAxes){
   const data=coordinates(2);
   kernel.image_layout_nudge(coordinatePointer,axis,sign,shift);
+  if(pixelAxes)data[axis]*=4096/pixelAxes[axis];
   return [data[0],data[1]];
 }
 
