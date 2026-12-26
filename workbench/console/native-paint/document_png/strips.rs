@@ -193,6 +193,31 @@ impl Source {
         }
         Ok(())
     }
+    /// One forward-only row of alpha, at the same source precision as crop().
+    /// The caller retains at most two of these for bilinear filtering.
+    pub(crate) fn alpha_row(&mut self, y: usize, target: &mut [f32]) -> Result<()> {
+        let width = self.size[0];
+        self.prepare([0, y, width, 1])?;
+        let Storage::Forward(band) = &self.storage else {
+            return Err("透明度取样需要顺序读取".into());
+        };
+        let bpp = self.channels * if self.wide { 2 } else { 1 };
+        let offset = (y - band.top) * width * bpp;
+        let row = band.data[offset..offset + width * bpp].chunks_exact(bpp);
+        if self.channels % 2 != 0 {
+            target.fill(1.);
+        } else if self.wide {
+            for (out, p) in target.iter_mut().zip(row) {
+                *out = f32::from(u16::from_be_bytes([p[bpp - 2], p[bpp - 1]])) / 65535.;
+            }
+        } else {
+            for (out, p) in target.iter_mut().zip(row) {
+                *out = LINEAR_BYTES[p[bpp - 1] as usize];
+            }
+        }
+        Ok(())
+    }
+
     pub fn crop(&mut self, rect @ [x, y, w, h]: [usize; 4]) -> Result<Vec<Pixel>> {
         self.prepare(rect)?;
         let bpp = self.channels * if self.wide { 2 } else { 1 };

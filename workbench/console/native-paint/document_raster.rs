@@ -1,5 +1,7 @@
 //! Rasterize authored drawing layers on their original editing grid.
 
+mod alpha;
+pub(crate) use alpha::single_image_alpha;
 mod detail;
 pub(crate) use detail::render_native_region;
 mod embedded;

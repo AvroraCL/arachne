@@ -1037,7 +1037,7 @@ pub unsafe extern "C" fn arachne_stage_spot_repair_v2(
     }) }
 }
 
-fn affine_axis(center: f64, size: usize) -> (usize, usize, f64) {
+pub(crate) fn affine_axis(center: f64, size: usize) -> (usize, usize, f64) {
     let coordinate = center - 0.5;
     let near = coordinate.floor() as isize;
     (
@@ -1106,7 +1106,7 @@ fn affine_multiply_add(value: f64, scale: f64, offset: f64) -> f64 {
     }
 }
 
-fn affine_channel([p00, p01, p10, p11]: [f32; 4], dx: f64, dy: f64) -> f32 {
+pub(crate) fn affine_channel([p00, p01, p10, p11]: [f32; 4], dx: f64, dy: f64) -> f32 {
     // Take horizontal differences at source precision before the f64 lerps.
     let hi = affine_multiply_add(f64::from(p01 - p00), dx, f64::from(p00));
     let lo = affine_multiply_add(f64::from(p11 - p10), dx, f64::from(p10));

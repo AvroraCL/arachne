@@ -1061,6 +1061,13 @@ fn render_raster_selection(
         }
         RasterSource::Alpha | RasterSource::VisibleAlpha => {
             let AlphaInput { base, ancestors } = alpha.unwrap_or(AlphaInput { base: None, ancestors: Vec::new() });
+            if base.is_none() && ancestors.is_empty() {
+                if let Some(pixels) = crate::document_raster::single_image_alpha(
+                    document, &drawing.assets, size, raster_frame(size, request.frame),
+                )? {
+                    return finish_raster_reply(request, size, pixels);
+                }
+            }
             let groups: Vec<_> = ancestors.iter().map(|layer| AlphaAncestor {
                 opacity: layer["opacity"].as_f64().unwrap_or(1.0) as f32,
                 visible: layer["visible"].as_bool().unwrap_or(true),
