@@ -1,3 +1,4 @@
+import {arrayBindings} from './mesh-rig-array.mjs';
 import {profileModifiers} from './modifier-profile.mjs';
 import {inspectObject} from './mesh-inspection.mjs';
 import fs from 'node:fs/promises';
@@ -24,7 +25,7 @@ async function readCachedFile(file){
   return bytes;
 }
 
-async function handleJob({file,request,output,baked}){
+async function handleJob({file,request,output,baked,rigOwners}){
   const binary=request.preview&&request.previewEncoding==='binary32'&&!!process.send;
   if(!binary&&request.previewEncoding==='binary32')request.previewEncoding='indexed32';
   const bytes=await readCachedFile(file);
@@ -54,8 +55,9 @@ async function handleJob({file,request,output,baked}){
     }));
     return {parts,bevelMm:result.bevelMm,faceCount:result.faceCount,isolatedUV:result.isolatedUV,temporaryUV:result.temporaryUV,mergedCount:result.mergedCount};
   }
+  const rig=rigOwners?.length&&output?arrayBindings(bytes,result.bytes,request,result.steps,rigOwners):undefined;
   if(result.bytes&&output)await fs.writeFile(output,result.bytes);
-  return {selection:result.selection,copies:result.copies,materialCopies:result.materialCopies,transfer:result.transfer,isolatedUV:result.isolatedUV,temporaryUV:result.temporaryUV,mergedCount:result.mergedCount,index:result.steps ? result.steps.length-1 : undefined};
+  return {rig,selection:result.selection,copies:result.copies,materialCopies:result.materialCopies,transfer:result.transfer,isolatedUV:result.isolatedUV,temporaryUV:result.temporaryUV,mergedCount:result.mergedCount,index:result.steps ? result.steps.length-1 : undefined};
 }
 
 if(process.argv[2]==='--persistent'){
@@ -68,7 +70,7 @@ if(process.argv[2]==='--persistent'){
         const job=JSON.parse(line);
         id=job.id;
         const result=await handleJob(job);
-        if(job.request.previewEncoding==='binary32'&&job.request.preview&&result.parts&&process.send)
+        if(process.send&&(result.rig||job.request.previewEncoding==='binary32'&&job.request.preview&&result.parts))
           process.send({id,ok:true,result});
         else process.stdout.write(JSON.stringify({id,ok:true,result})+'\n');
       }catch(error){

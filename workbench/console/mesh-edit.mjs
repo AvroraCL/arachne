@@ -6,6 +6,7 @@ import {spawn} from 'node:child_process';
 import {scratchRoot} from './workbench-scratch.mjs';
 import {registeredViewportModel} from './viewport.mjs';
 import {writeModelGlb} from './paint.mjs';
+import {applyArrayBindings} from './mesh-rig-array.mjs';
 import {registerMeshEdit} from './model-registration.mjs';
 
 const WORKER_SCRIPT=path.join(import.meta.dirname,'mesh-edit-worker.mjs');
@@ -122,7 +123,12 @@ export async function editProjectMesh(doc,request,beforeCommit){
     const readUV=request.preview&&typeof request.uvMaterial==='string';
     const baked=doc.modeling?.steps?.length&&!request.history&&(!readUV||request.uvInspect===true)?await writeModelGlb(doc,{revision:doc.revision},dir,signal):null;
     const output=dir&&!request.preview&&!request.history?path.join(dir,'edited.glb'):null;
-    const result=await runMeshJob({file,request,output,baked});
+    const clip=doc.paint?.animation;
+    const rigOwners=output&&clip&&request.operation?.type==='array'?[...new Set([
+      ...(clip.bones??[]).flatMap(b=>[b.object,...Object.keys(b.bindings??{})]),
+      ...(clip.shapes??[]).map(s=>s.object)
+    ])]:undefined;
+    const result=await runMeshJob({file,request,output,baked,rigOwners});
     if(readUV||request.preview&&request.operation?.type==='uvAtlas')return result;
     if(request.preview){
       const layers=new Set();
@@ -137,7 +143,8 @@ export async function editProjectMesh(doc,request,beforeCommit){
     if(weldStart!=null&&!result.selection)return {revision:doc.revision,mergedCount:0};
     if(weldStart!=null&&request.index!=null&&result.index!==request.index)throw Error('只能调整最后一次焊接');
     const saved=await registerMeshEdit(doc,doc.revision,output,dir,weldStart,
-      result.transfer&&{...result.transfer,material:request.operation.material},result.copies,result.materialCopies,beforeCommit);
+      result.transfer&&{...result.transfer,material:request.operation.material},result.copies,result.materialCopies,beforeCommit,
+      result.rig?next=>applyArrayBindings(next.paint.animation,result.rig):undefined);
     return {...saved,isolatedUV:result.isolatedUV,temporaryUV:result.temporaryUV,meshSelection:result.selection,mergedCount:result.mergedCount,meshStepIndex:result.index};
   }finally{if(dir)await fs.rm(dir,{recursive:true,force:true});}
 }
