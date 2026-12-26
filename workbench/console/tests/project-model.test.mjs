@@ -685,3 +685,19 @@ test('streamed OBJ inspection keeps legacy labels, split Unicode and complete fa
   assert.deepEqual(await inspectObj(new File([coordinates,'f 1 2 3'],'no-uv.obj')),[]);
   await assert.rejects(inspectObj(new File([coordinates],'empty.obj')),/没有网格面/);
 });
+
+test('shared instances copy only edited geometry and rejoin on undo',()=>{
+  const root=new Group(),geo=new BufferGeometry().setAttribute('position',new Float32BufferAttribute([0,0,0,1,0,0,0,1,0],3));
+  const a=new Mesh(geo),b=new Mesh(geo);
+  root.add(a,b);
+  applyModelState(root,null);
+  assert.equal(a.geometry,b.geometry);
+  for(const mesh of [0,1]){
+    applyModelState(root,{steps:[{type:'vertexPositions',targets:[{mesh,vertices:[0],positions:[2,3,4]}]}]});
+    assert.equal(root.children[mesh].geometry.attributes.position.getX(0),2);
+    assert.equal(root.children[1-mesh].geometry,geo);
+    assert.equal(geo.attributes.position.getX(0),0);
+    applyModelState(root,null);
+    assert.equal(a.geometry,b.geometry);
+  }
+});

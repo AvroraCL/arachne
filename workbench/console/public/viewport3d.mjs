@@ -1,3 +1,4 @@
+import {instanceBatches} from './viewport-instances.mjs';
 import {simulationPlayer} from './animation-simulation.mjs';
 import {checkRenderedFrame} from './render-validation.mjs';
 import {decalChart,projectorCutoff} from './chromove-decal-chart.mjs';
@@ -127,12 +128,20 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
    if(showOverlays===value)return;
    showOverlays=value;tools3D?.setOverlays(value);sceneHelpers?.setVisible(showOverlays);refreshSceneHelpers();setOutlineStatus();syncEnvironment();request();
  }
- let toonPass,animationLook;
+ let toonPass,animationLook,batches;
+ function refreshBatches(root){
+   batches?.dispose();
+   batches=instanceBatches(root);
+ }
+ function drawMaterialScene(){
+   if(doc?.paint.renderLighting?.world&&!unlit&&!inspectionChannel&&!maskPreview)environment.drawWorld(camera);
+   else renderer.render(scene,camera);
+ }
  function drawRealtime(){
    environment?.followHull(previewModel||model,trail);
    if(!animationLook?.enabled||!toonPass||(!sequenceActive&&(unlit||inspectionChannel||maskPreview))){
-     if(doc?.paint.renderLighting?.world&&!unlit&&!inspectionChannel&&!maskPreview)environment.drawWorld(camera);
-     else renderer.render(scene,camera);
+     if(batches&&!unlit&&!inspectionChannel&&!maskPreview)batches.draw(scene,drawMaterialScene);
+     else drawMaterialScene();
      return;
    }
    const focus=animationLook.focus||camera.position.distanceTo(controls.target);
@@ -757,6 +766,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     if(previewModel!==preview)navigation.dispose();
     previewModel?.removeFromParent();
     previewModel = preview;
+    refreshBatches(preview||model);
     model.visible = !preview;
     if (preview) scene.add(preview);
     else applyModelState(model,doc.modeling);
@@ -820,6 +830,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
   }
   function disposeModel() {
+    refreshBatches(null);
     simulation.clear();
     overlap.clear();
     mipPreview.clear();
@@ -1361,6 +1372,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     texture?.dispose();for(const v of Object.values(scalarTextures))v.dispose();texture=loaded.color;delete loaded.color;scalarTextures=loaded;manifest=next;paintMaterials();textureStatus();
   }
   function prepareModelScene(lighting){
+    refreshBatches(model);
     measureModelBounds(model);
     modelBounds.getCenter(center);
     radius=Math.max(modelBounds.getSize(new THREE.Vector3()).length()*.5,.001);

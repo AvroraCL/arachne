@@ -63,7 +63,8 @@ export function shareInstances(doc,node,transforms){
 }
 
 export function generateInstances(inputs,op,context){
-  const transforms=planInstances(inputs,op,context);
+  // Legacy preview clients expand every copy, so enforce the expanded face budget.
+  const transforms=planInstances(inputs,{...op,shared:false},context);
   for(const mesh of inputs){
     const original=[...mesh.faces],marks=markerCopies(mesh);
     for(const [i,{m,normal,offset}] of transforms.entries()){

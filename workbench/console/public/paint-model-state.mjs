@@ -44,12 +44,15 @@ export function replayModelVertices(steps,vertices,positionFor){
 
 function captureBaseline(root){
   const history=captureModelHistory(root,node=>node.userData.modelingObject),geometries=new Set();
+  const shared=new Set();
   const meshes=history.meshNodes.map(node=>{
-    if(geometries.has(node.geometry))node.geometry=node.geometry.clone();
+    if(geometries.has(node.geometry))shared.add(node.geometry);
     geometries.add(node.geometry);
     return node.geometry;
   });
-  return {history,meshes,objects:[],edited:new Map()};
+  const sources=new Map();
+  meshes.forEach((geometry,i)=>{if(shared.has(geometry))sources.set(i,geometry);});
+  return {history,meshes,sources,objects:[],edited:new Map()};
 }
 
 function applyMatrix(node,values){
@@ -86,13 +89,23 @@ export function applyModelState(root,state){
   for(const [row,matrix] of objects)applyMatrix(history.nodes[row],matrix);
   for(const [index,original] of previous)restoreAttributes(meshes[index],original);
   replayModelVertices(steps,vertices,index=>{
+    const source=baseline.sources.get(index);
+    if(source&&meshes[index]===source)meshes[index]=history.meshNodes[index].geometry=source.clone();
     const geometry=meshes[index];
     if(!edited.has(index))edited.set(index,previous.get(index)??captureAttributes(geometry));
     return geometry.attributes.position;
   });
+  for(const index of previous.keys())if(!edited.has(index)&&baseline.sources.has(index)){
+    meshes[index].dispose();
+    meshes[index]=history.meshNodes[index].geometry=baseline.sources.get(index);
+  }
   baseline.objects=objects;
   baseline.edited=edited;
   root.updateMatrixWorld(true);
-  for(const index of (initial?meshes.keys():new Set([...previous.keys(),...edited.keys()])))
+  const rebuilt=new Set();
+  for(const index of (initial?meshes.keys():new Set([...previous.keys(),...edited.keys()]))){
+    if(rebuilt.has(meshes[index]))continue;
     rebuildModelGeometry(meshes[index],{normals:edited.has(index)});
+    rebuilt.add(meshes[index]);
+  }
 }

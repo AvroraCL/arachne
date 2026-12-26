@@ -609,7 +609,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
   const simple=!bakedBytes&&!capture&&!frames.length&&!uvEdit&&request.index==null&&insert<0&&last&&
     steps.every(s=>!s.targets&&s.node===last.node&&s.primitive===last.primitive&&
       ['extrude','inset','bevel','loop'].includes(s.type));
-  const memo=simple&&(request.preview&&session?session:{});
+  let memo=simple&&(request.preview&&session?session:{});
   const slot=simple&&last.node+':'+last.primitive;
   if(memo&&(memo.source!==bytes||memo.slot!==slot)){memo.source=bytes;memo.slot=slot;memo.cage=null;memo.cells=null;}
   function reserveAtlas(node,i,mesh,version){
@@ -646,7 +646,8 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
       indexSelection(slot);
       changed.set(node+':'+i,{node,i,mesh:slot});
     }else{mesh.material=material;mesh.faces=faces;}
-    if(memo){memo.cage=null;memo.cells=null;}
+    // A one-slot preview checkpoint cannot reproduce the extra material or its faces.
+    if(memo){memo.cage=null;memo.cells=null;memo=null;}
     isolatedUV=true;
   }
   function reserveChannel(node,i,mesh,name,width=128){
@@ -748,7 +749,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
       continue;
     }
     if(cached&&step<requestedStep)continue;
-    if(reusable&&!cached&&step===requestedStep){
+    if(reusable&&!cached&&!isolatedUV&&step===requestedStep){
       let faces=0,rows=0;
       for(const {mesh} of changed.values()){faces+=mesh.faces.size;rows+=mesh.renderIds.length;}
       if(faces<=50000&&rows<=200000)session.prefix={bytes,at:step,parts:copyCheckpoint(changed)};
@@ -887,6 +888,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
     if(op.type==='geometryNodes'&&(op.shared||binary&&request.gpuInstances&&request.preview&&
       step===steps.length-1&&!display&&!capture&&!frames.some(f=>f.at>step)&&[...changed.values()].every(p=>p.node===op.node))){
       const node=op.node,count=primitiveCount(node);
+      const dirty=Array.from({length:count},(_,i)=>changed.has(node+':'+i));
       const inputs=Array.from({length:count},(_,i)=>part(node,i));
       const transforms=planInstances(inputs,op,{doc,primitiveCount,hidden,
         part:(n,i)=>changed.get(n+':'+i)?.mesh??loadPart(file,n,i)});
@@ -904,7 +906,10 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure){
       }
       if(op.shared&&(!request.preview||step<steps.length-1||frames.some(f=>f.at>step))){
         if(step===steps.length-1)sharedFaces=inputs.reduce((n,m)=>n+m.faces.size,0)*transforms.length;
-        makePrivate(file,node,changed,count);
+        // Keep pristine attributes (including tangents) and the original GLB
+        // buffer for read-only slots. Only bake upstream edits.
+        dirty.forEach((edited,i)=>{if(!edited)changed.delete(node+':'+i);});
+        if(dirty.some(Boolean))makePrivate(file,node,changed,count);
         const created=shareInstances(doc,node,transforms);
         if(step===requestedStep)copies=created;
         if(step===steps.length-1)selection={node,object:true};
