@@ -218,10 +218,10 @@ export function setupPaintAreas(hooks){
       project.publish(result.document);
       return result;
     },
-    imageSelection(origin){
+    imageSelection(origin,options){
       const editors=areas.editors();
       const editor=preferredCanvas?.kind==='image'&&editors.includes(preferredCanvas)?preferredCanvas:editors.find(item=>item.kind==='image');
-      return editor?.getSelection?.(origin)||null;
+      return editor?.getSelection?.(origin,options)||null;
     },
     sampleLayerSelection(origin,layerId,source,operation){
       const editors=areas.editors();

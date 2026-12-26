@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import sharp from 'sharp';
+import {checkMaskSelection} from './drawing-mask-selection-m01.mjs';
 
 export async function checkDrawingBitmapMask({browser,origin,api,id,evidence,until}){
   const url='/api/projects/'+id,base=await api(url),documentId='bitmap';
@@ -187,6 +188,7 @@ export async function checkDrawingBitmapMask({browser,origin,api,id,evidence,unt
     await undo();
     await until(async()=>(await states())[1].x===shifted.x,'撤销联动拖动');
     assert.deepEqual((await states())[1].maskTransform,shifted.maskTransform);
+    await checkMaskSelection({page,editor,url,api,until,asset:asset.id,marks,rect:ink.maskRaster.rect,shot});
     assert.deepEqual(errors,[]);
     console.log('PASS M-01 grayscale and alpha sources, PNG, disabled masks, paste, Alt-copy, move, linked nudge and drag, detached bitmap frame, cancellation and undo');
   }catch(error){

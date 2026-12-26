@@ -2428,8 +2428,12 @@ export function createDocumentEditor(ctx,bridge){
     flushStrokeSave:()=>strokeQueue.flush(),pendingStrokeWrite:strokeQueue.pendingWrite,retryStrokeSave,
     editCommand,canCopyMerged:()=>canCopy(true),copyMerged:()=>copySelection(true),
     canCut,cutSelection,pasteSystemImage,canPasteInPlace:()=>canPaste()&&canInsertImage(project)&&!!copiedImage(),pasteInPlace:()=>pasteSelection(true),
-    getSelection(origin){return shown&&project.document?.id===origin.id&&project.imageContext?.documentId===origin.documentId&&
-      !selection.isDragging()&&!selection.isTransforming()?selection.clip():null;},
+    getSelection(origin,{waitForSample=false}={}){
+      if(!shown||project.document?.id!==origin.id||project.imageContext?.documentId!==origin.documentId)return null;
+      const pending=selection.pendingSample();
+      if(waitForSample&&pending)return pending.done;
+      return !selection.isDragging()&&!selection.isTransforming()?selection.clip():null;
+    },
     editCanvasText(origin,layerId){
       if(!shown||project.document?.id!==origin.id||project.imageContext?.documentId!==origin.documentId||
          writing()||drawingGesture()||selection.isTransforming())return false;
@@ -2771,14 +2775,24 @@ export function createImagePanel(type,ctx){
     setRowSelection(ids,ids.includes(active)?active:ids[0]);
     return true;
   }
+  // A pending sample is not an empty selection. A cancelled or stale sample
+  // must not silently turn a local mask or adjustment into a full-board edit.
+  async function selectionForMask(origin){
+    const sample=ctx.imageSelection?.(origin,{waitForSample:true});
+    if(!sample?.then)return sample;
+    const region=await sample;
+    if(disposed||!region||project.document?.revision!==origin.revision||!stillOnImageSelection(project,origin))
+      throw Error('选区为空、已取消或编辑目标已变化，未创建蒙版');
+    return region;
+  }
   function openAdjustments(){
     const image=currentDocument(project);
     if(!image||ctx.busy?.())return;
-    const origin=imageSelectionOrigin(project),selection=ctx.imageSelection?.(origin);
+    const origin=imageSelectionOrigin(project);
     const rect=addAdjustment.getBoundingClientRect();
     adjustmentsMenu.open({clientX:rect.left,clientY:rect.bottom},'调整与滤镜',
-      Object.entries(imageAdjustments).map(([type,{label}])=>({label,icon:'adjustment',run:()=>{
-        const layerId=crypto.randomUUID();
+      Object.entries(imageAdjustments).map(([type,{label}])=>({label,icon:'adjustment',run:async()=>{
+        const selection=await selectionForMask(origin),layerId=crypto.randomUUID();
         const operations=[{op:'image',action:'addLayer',documentId:origin.documentId,layerId,kind:'adjustment',
           ...imageLayerInsertion(image.layers,origin.layerId),patch:{name:label,adjustment:newImageAdjustment(type),maskEnabled:!selection}}];
         if(selection)operations.push({op:'image',action:'createMask',documentId:origin.documentId,layerId,reveal:true,
@@ -3032,8 +3046,8 @@ export function createImagePanel(type,ctx){
     if(!item)return;
     const hasMask=hasImageLayerMask(item);
     if(!hasMask&&(ctx.busy?.()||layerLockOwner(currentDocument(project).layers,item)))return;
-    const selection=hasMask?null:ctx.imageSelection?.(origin);
     void run(async()=>{
+      const selection=hasMask?null:await selectionForMask(origin);
       if(!hasMask)await commandAt(project,origin,{action:'createMask',layerId:item.id,reveal,
         ...(selection?{rect:selection.clip,...uvShapePayload(selection)}:{})});
       const current=project.imageContext;
