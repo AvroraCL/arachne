@@ -1,4 +1,3 @@
-@import url('./drawing-board-space.css');
 .document-editor{display:grid;grid-template-columns:48px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
 .document-tool-options{
   grid-area:1/1/2/-1;display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;
