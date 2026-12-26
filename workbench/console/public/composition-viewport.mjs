@@ -12,7 +12,7 @@ export function compositionViewport(documentState){
   host.inert=true;
   document.body.append(host);
   const controller=new AbortController(),{signal}=controller;
-  let problem,ready,capture,fit,paintKey='',lastPose,materialSize=0;
+  let problem,ready,capture,initialCamera,fit,paintKey='',lastPose,materialSize=0;
   const view=createViewport({host,localUI:true,onStatus:(s,kind)=>{if(kind==='error')problem=s;}});
   const {paint}=documentState();
   const clip=paint.animation&&resolveMotion(paint.animation,paint);
@@ -22,7 +22,7 @@ export function compositionViewport(documentState){
     signal.throwIfAborted();
     if(host.dataset.state!=='ready')throw Error(problem||'无法载入三维场景');
     if(clip?.simulation)await view.prepareSimulation(clip);
-    fit=view.readCamera();
+    initialCamera=view.readCamera();
   }
   async function loadMaterials(size){
     const doc=documentState();
@@ -35,6 +35,7 @@ export function compositionViewport(documentState){
     if(!capture||width!==canvas.width||height!==canvas.height){
       capture?.close();capture=null;
       canvas.width=width;canvas.height=height;
+      fit=view.fittedCamera(initialCamera,width,height);
       capture=view.beginAnimationExport(width,height,{},()=>signal.aborted);
       lastPose=null;
     }

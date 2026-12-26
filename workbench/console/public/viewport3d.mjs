@@ -1588,6 +1588,15 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     syncProjection();
     request();
   }
+  // Offscreen output can have a different aspect than the viewport host.
+  // Use the original view direction even after a shot overrides the camera.
+  function fittedCamera(reference,width,height){
+    const direction=new THREE.Vector3().fromArray(reference.eye).sub(new THREE.Vector3().fromArray(reference.target));
+    const up=new THREE.Vector3().fromArray(reference.up);
+    const frame=fitModelBoundsGeometry(modelBounds,direction,up,width,height,reference.fov);
+    if(!frame)return reference;
+    return {...reference,target:Array.from(frame.subarray(0,3)),eye:Array.from(frame.subarray(3,6)),orthoHeight:2*frame[6]};
+  }
   function frameAll(){if(camera&&model)fit(camera.position.clone().sub(controls.target),null,camera.up.clone());}
   function focusSeam(triangle){
     const points=triangle.map(([x,y,z])=>new THREE.Vector3(x,z,-y));
@@ -2021,7 +2030,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     scheduleFrame(false);
   }
   return {
-    showPreviewModel,
+    showPreviewModel,fittedCamera,
     selectPreviewObject(object){
       if(!previewOnly||!model)return;
       const selected=Array.isArray(object)?object.filter(mesh=>mesh.isMesh&&mesh.parent?.parent===model):

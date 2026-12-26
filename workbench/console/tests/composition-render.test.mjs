@@ -19,6 +19,7 @@ function sceneHost(t,clip){
   const frames=[];
   const view={
     loadProject(){},
+    fittedCamera:camera=>camera,
     readCamera(){return {eye:[2,1,2],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:2};},
     setAnimationPaint(){},prepareSequenceMaterials(){},
     beginAnimationExport(){
