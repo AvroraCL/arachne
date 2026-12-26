@@ -21,6 +21,22 @@ test('validate every slot and mip before allocating textures',()=>{
   assert.throws(()=>validateChains([body([large,level(2048)]),{slot:'turret',levels:[large]}],slots,8192));
 });
 
+test('oblique mip inspection respects hardware limits and explicit single levels',()=>{
+  const preview=createMipPreview();
+  const mesh=new THREE.Mesh(new THREE.PlaneGeometry(),new THREE.MeshBasicMaterial({name:'body'}));
+  for(const [limit,count,expected] of [[16,3,8],[2,2,2],[0,2,1],[8,1,1]]){
+    const levels=[level(4),level(2),level(1)].slice(0,count);
+    preview.apply([body(levels)],slots,8,limit);
+    preview.draw(mesh,()=>{
+      const {map}=mesh.material;
+      assert.equal(map.anisotropy,expected);
+      assert.equal(map.mipmaps.length,count);
+      assert.equal(map.generateMipmaps,false);
+    });
+  }
+  preview.clear();mesh.geometry.dispose();mesh.material.dispose();
+});
+
 test('shared chains restore multi-material slots on errors and release exactly once',()=>{
   const preview=createMipPreview(),levels=[level(4),level(2)];
   const materials=['body','untouched','turret'].map(name=>new THREE.MeshBasicMaterial({name}));

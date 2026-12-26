@@ -2091,7 +2091,11 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       if(!renderer||!materials.size)throw Error('请先载入模型');
       return {slots:[...materials.keys()],maxBytes:maxMipBytes,maxSize:Math.min(8192,renderer.capabilities.maxTextureSize)};
     },
-    applyMips(chains){mipPreview.apply(chains,materials,renderer.capabilities.maxTextureSize);request();},
+    applyMips(chains){
+      const caps=renderer.capabilities;
+      mipPreview.apply(chains,materials,caps.maxTextureSize,caps.getMaxAnisotropy());
+      request();
+    },
     clearMips(){mipPreview.clear();request();},
     setEnvironment(raw){displaySettings=sceneOptions(raw);syncEnvironment();},capture(){if(!renderer||!camera||host.dataset.state!=='ready')throw Error('请等待模型载入');const w=host.clientWidth,h=host.clientHeight;if(w>=2&&h>=2)syncDrawingBuffer(w,h);updateDepthRange();sceneHelpers?.setSuppressed(true);elementGizmo?.sync({visible:false});try{renderObserved();notifyCamera();return renderer.domElement.toDataURL('image/png');}finally{sceneHelpers?.setSuppressed(false);refreshSceneHelpers();request();}},getRenderSettings(samples=64){if(!manifest||host.dataset.state!=='ready'||!camera)throw Error('请等待三维模型与贴图载入');const aspect=host.clientWidth/Math.max(host.clientHeight,1),width=Math.round(Math.min(1200,1200*aspect)),height=Math.round(width/aspect);const match=manifest.textureUrl?.match(/\/jobs\/([^/]+)\/files\//);return {samples,width:Math.max(128,width),height:Math.max(128,Math.min(2048,height)),textureJobId:match?.[1]||null,camera:cameraState()};},loadProject,focusSelected,setActive(value){active=value;pageInactiveSlots();if(!value)reportMaterialFrame('');
     for(const entry of slotTextures.values()){entry.view.setVisible(value);if(value)entry.view.refresh();}
