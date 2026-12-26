@@ -58,3 +58,11 @@ impl PenPath {
             })
     }
 }
+
+/// Additional closed subpaths are interpreted together with the main contour
+/// using the even-odd fill rule. Bound the aggregate work, not just each ring.
+pub(crate) fn valid_contours(paths: &[PenPath]) -> bool {
+    paths.len() <= 64
+        && paths.iter().map(|p| p.anchors.len()).sum::<usize>() <= 2048
+        && paths.iter().all(|p| p.closed && p.valid())
+}

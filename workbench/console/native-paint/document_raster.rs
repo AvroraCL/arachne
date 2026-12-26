@@ -728,6 +728,8 @@ struct ShapeInput<'a> {
     height: f64,
     corner_radius: f64,
     geometry: Option<crate::pen_path::PenPath>,
+    #[serde(default)]
+    contours: Vec<crate::pen_path::PenPath>,
     end_width: Option<f64>,
     stroke_end: Option<&'a str>,
     fill_end: Option<&'a str>,
@@ -1441,6 +1443,11 @@ impl Canvas<'_> {
                 if shape.kind == "path" {
                     let geometry = shape.geometry.filter(|p| p.valid() && p.anchors.len() >= 2)
                         .ok_or("路径几何无效")?;
+                    if (!geometry.closed && !shape.contours.is_empty())
+                        || !crate::pen_path::valid_contours(&shape.contours)
+                    {
+                        return Err("路径内轮廓无效".into());
+                    }
                     let effects = crate::vector_path::PathEffects {
                         end_width: stroke.and(shape.end_width),
                         stroke_end: shape.stroke_end.map(|hex| self.color(hex)).transpose()?,
@@ -1450,7 +1457,7 @@ impl Canvas<'_> {
                         mirror_y: matches!(shape.mirror, Some("y" | "xy")),
                     };
                     let (path, bounds) = crate::vector_path::PathPaint::prepare(
-                        self.grid, placement, &style, &geometry, effects,
+                        self.grid, placement, &style, &geometry, &shape.contours, effects,
                     );
                     if let Some(warp) = &warp {
                         draw_warped_layer(

@@ -20,6 +20,10 @@ enum Request {
     },
     Combine {
         paths: [PenPath; 2],
+        #[serde(default)]
+        contours: [Vec<PenPath>; 2],
+        #[serde(default)]
+        cutouts: [Vec<Vec<Point>>; 2],
         rule: Rule,
     },
 }
@@ -130,7 +134,7 @@ fn outline(path: &PenPath) -> Result<Vec<Point>, &'static str> {
 #[derive(Serialize)]
 struct Region {
     path: PenPath,
-    holes: Vec<Vec<Point>>,
+    holes: Vec<PenPath>,
 }
 
 // Overlay may reverse or rotate rings. Reuse unchanged contours, so ordinary
@@ -163,30 +167,30 @@ fn editable(
             if region.is_empty() {
                 return Err(INVALID);
             }
-            let outer = region.remove(0);
-            if region.len() > super::MAX_RINGS
-                || region.iter().map(Vec::len).sum::<usize>() > super::MAX_POINTS
-            {
-                return Err("内孔蒙版过于复杂，请先简化轮廓");
-            }
-            let path = if let Some((source, _)) = originals
-                .iter()
-                .find(|(_, points)| same_ring(&outer, points))
-            {
-                source.clone()
-            } else {
-                if outer.len() > MAX_PATH_ANCHORS {
+            let restore = |ring: Vec<Point>| -> Result<PenPath, &'static str> {
+                if let Some((source, _)) = originals
+                    .iter()
+                    .find(|(_, points)| same_ring(&ring, points))
+                {
+                    return Ok(source.clone());
+                }
+                if ring.len() > MAX_PATH_ANCHORS {
                     return Err(COMPLEX);
                 }
-                PenPath {
+                Ok(PenPath {
                     closed: true,
-                    anchors: outer.into_iter().map(anchor).collect(),
-                }
+                    anchors: ring.into_iter().map(anchor).collect(),
+                })
             };
-            Ok(Region {
-                path,
-                holes: region,
-            })
+            let path = restore(region.remove(0))?;
+            let holes = region
+                .into_iter()
+                .map(restore)
+                .collect::<Result<Vec<_>, _>>()?;
+            if !super::pen_path::valid_contours(&holes) {
+                return Err("内轮廓过于复杂，请先简化轮廓");
+            }
+            Ok(Region { path, holes })
         })
         .collect()
 }
@@ -222,9 +226,51 @@ fn decompose(paths: Vec<PenPath>, evenodd: bool) -> Result<Vec<Region>, &'static
     editable(regions, &contours)
 }
 
-fn combine([bottom, top]: [PenPath; 2], rule: Rule) -> Result<Vec<Region>, &'static str> {
-    let mut overlay =
-        FloatOverlay::<Point, i64>::from_subj_and_clip(&outline(&bottom)?, &outline(&top)?);
+fn combine(
+    paths: [PenPath; 2],
+    contours: [Vec<PenPath>; 2],
+    cutouts: [Vec<Vec<Point>>; 2],
+    rule: Rule,
+) -> Result<Vec<Region>, &'static str> {
+    let mut originals = Vec::new();
+    let mut operands = Vec::new();
+    for ((path, holes), mask) in paths.into_iter().zip(contours).zip(cutouts) {
+        if !super::pen_path::valid_contours(&holes)
+            || mask.len() > super::MAX_RINGS
+            || mask.iter().map(Vec::len).sum::<usize>() > super::MAX_POINTS
+            || mask
+                .iter()
+                .any(|ring| ring.len() < 3 || ring.iter().flatten().any(|v| v.abs() > 8.))
+        {
+            return Err(INVALID);
+        }
+        let mut rings = Vec::new();
+        let mut count = 0;
+        for p in std::iter::once(path).chain(holes) {
+            let ring = outline(&p)?;
+            count += ring.len();
+            if count > 8192 {
+                return Err(COMPLEX);
+            }
+            originals.push((p, ring.clone()));
+            rings.push(ring);
+        }
+        // Old SVG imports represented interior cutouts with an opaque base
+        // and a single black vector mask. Clip, never toggle outside the path.
+        if !mask.is_empty() {
+            let mut clip = FloatOverlay::<Point, i64>::from_subj_and_clip(&rings, &mask);
+            rings = clip
+                .overlay(OverlayRule::Difference, FillRule::EvenOdd)
+                .into_iter()
+                .flatten()
+                .collect();
+            if rings.is_empty() {
+                return Err("蒙版已隐藏整个轮廓");
+            }
+        }
+        operands.push(rings);
+    }
+    let mut overlay = FloatOverlay::<Point, i64>::from_subj_and_clip(&operands[0], &operands[1]);
     let op = match rule {
         Rule::Union => OverlayRule::Union,
         Rule::Difference => OverlayRule::Difference,
@@ -232,7 +278,7 @@ fn combine([bottom, top]: [PenPath; 2], rule: Rule) -> Result<Vec<Region>, &'sta
         Rule::Xor => OverlayRule::Xor,
     };
     let regions = overlay.overlay(op, FillRule::EvenOdd);
-    editable(regions, &[])
+    editable(regions, &originals)
 }
 
 pub(super) fn plan(bytes: &[u8]) -> Result<Value, &'static str> {
@@ -244,6 +290,11 @@ pub(super) fn plan(bytes: &[u8]) -> Result<Value, &'static str> {
             scale,
         } => Ok(json!(convert(segments, closed, offset, scale)?)),
         Request::Decompose { paths, evenodd } => Ok(json!(decompose(paths, evenodd)?)),
-        Request::Combine { paths, rule } => Ok(json!(combine(paths, rule)?)),
+        Request::Combine {
+            paths,
+            contours,
+            cutouts,
+            rule,
+        } => Ok(json!(combine(paths, contours, cutouts, rule)?)),
     }
 }

@@ -59,6 +59,7 @@ impl PathPaint {
         [cx, cy, extent, angle, sx, sy]: [f64; 6],
         style: &ShapeStyle,
         geometry: &PenPath,
+        contours: &[PenPath],
         effects: PathEffects,
     ) -> (Self, [usize; 4]) {
         let [width, height] = style.dimensions;
@@ -69,48 +70,52 @@ impl PathPaint {
         let radius = style.stroke_width * 0.5;
         let max_radius = radius.max(effects.end_width.unwrap_or(0.) * 0.5);
         let pad = max_radius + aa;
-        let mut distance = 0.;
         let (fy,fx) = effects.fill_angle.to_radians().sin_cos();
         let (mut first_ink, mut last_ink) = (f64::INFINITY, f64::NEG_INFINITY);
         let mut rows = vec![Vec::new(); BINS];
         let mut segments = Vec::new();
-        let mut prev: Option<Point> = None;
         let mut lower = [f64::INFINITY; 2];
         let mut upper = [f64::NEG_INFINITY; 2];
-        let anchors: Vec<_> = geometry.anchors.iter().map(|a| a.controls()).collect();
-        crate::pen_geometry::flatten(&anchors, geometry.closed, |[u,v]| {
-            let point = [(u - 0.5) * width, (v - 0.5) * height];
-            for i in 0..2 {
-                lower[i] = lower[i].min(point[i]);
-                upper[i] = upper[i].max(point[i]);
-            }
-            let position = fx*point[0] + fy*point[1];
-            first_ink = first_ink.min(position);
-            last_ink = last_ink.max(position);
-            if let Some(start) = prev {
-                let dx = point[0] - start[0];
-                let dy = point[1] - start[1];
-                let first = bin(start[1].min(point[1]) - pad, height);
-                let last = bin(start[1].max(point[1]) + pad, height);
-                for bucket in &mut rows[first..=last] {
-                    bucket.push(segments.len() as u32);
+        // Share one parity test and fill ramp, but never join separate subpaths.
+        for contour in std::iter::once(geometry).chain(contours) {
+            let mut prev: Option<Point> = None;
+            let mut distance = 0.;
+            let first_segment = segments.len();
+            let anchors: Vec<_> = contour.anchors.iter().map(|a| a.controls()).collect();
+            crate::pen_geometry::flatten(&anchors, contour.closed, |[u,v]| {
+                let point = [(u - 0.5) * width, (v - 0.5) * height];
+                for i in 0..2 {
+                    lower[i] = lower[i].min(point[i]);
+                    upper[i] = upper[i].max(point[i]);
                 }
-                let length = dx.hypot(dy);
-                segments.push(Segment {
-                    distance, length,
-                    start, delta: [dx,dy], end_y: point[1],
-                    inv_length2: 1. / (dx*dx + dy*dy).max(1e-24),
-                    left: start[0].min(point[0]) - pad,
-                    right: start[0].max(point[0]) + pad,
-                });
-                distance += length;
+                let position = fx*point[0] + fy*point[1];
+                first_ink = first_ink.min(position);
+                last_ink = last_ink.max(position);
+                if let Some(start) = prev {
+                    let dx = point[0] - start[0];
+                    let dy = point[1] - start[1];
+                    let first = bin(start[1].min(point[1]) - pad, height);
+                    let last = bin(start[1].max(point[1]) + pad, height);
+                    for bucket in &mut rows[first..=last] {
+                        bucket.push(segments.len() as u32);
+                    }
+                    let length = dx.hypot(dy);
+                    segments.push(Segment {
+                        distance, length,
+                        start, delta: [dx,dy], end_y: point[1],
+                        inv_length2: 1. / (dx*dx + dy*dy).max(1e-24),
+                        left: start[0].min(point[0]) - pad,
+                        right: start[0].max(point[0]) + pad,
+                    });
+                    distance += length;
+                }
+                prev = Some(point);
+            });
+            // The parameter follows the actual flattened arc, not anchor indices.
+            for segment in &mut segments[first_segment..] {
+                segment.distance /= distance.max(1e-12);
+                segment.length /= distance.max(1e-12);
             }
-            prev = Some(point);
-        });
-        // The parameter follows the actual flattened arc, not anchor indices.
-        for segment in &mut segments {
-            segment.distance /= distance.max(1e-12);
-            segment.length /= distance.max(1e-12);
         }
         let range = (last_ink - first_ink).max(1e-12);
         let a = sx.abs() * (lower[0].abs().max(upper[0].abs()) + pad);

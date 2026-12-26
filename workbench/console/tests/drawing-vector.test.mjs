@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {planDrawingVector as plan} from '../public/uv-selection-geometry.mjs';
 import {pathPatch,readPath} from '../public/chromove-vector.mjs';
-import {booleanPlan} from '../public/drawing-vector.mjs';
+import {booleanPlan,vectorPaths} from '../public/drawing-vector.mjs';
 
 test('SVG straight, quadratic and cubic handles survive conversion and path editing',()=>{
   const request={action:'convert',scale:1/16,offset:[.125,.25],closed:true,
@@ -41,11 +41,17 @@ test('boolean uses stack order, creates editable contours and only hides origina
   assert.ok(layers.every(l=>l.visible));
   const punched=booleanPlan('doc',[layers[0],rectangle('clip',.1,.1,.1,.1)],['base','clip'],'difference');
   assert.equal(punched.ids.length,1);
-  const mask=punched.operations.at(-1);
-  assert.equal(mask.action,'createMask');
-  assert.equal(mask.layerId,punched.ids[0]);
-  assert.equal(mask.reveal,false);
-  assert.equal(mask.regions[0][0].length,4);
+  const added=punched.operations.at(-1);
+  assert.equal(added.action,'addLayer');
+  assert.equal(added.layerId,punched.ids[0]);
+  assert.equal(added.patch.shape.contours[0].anchors.length,4);
+  const ring={...added.patch,id:added.layerId,visible:true,kind:'shape'};
+  const twice=booleanPlan('doc',[ring,rectangle('more',.3,.3,.1,.1)],[ring.id,'more'],'difference');
+  const contours=vectorPaths(twice.operations.at(-1).patch);
+  assert.equal(contours.length,3);
+  assert.ok(Math.abs(area(contours[1])+area(contours[2])-.02)<1e-8);
+  const filled=booleanPlan('doc',[ring,rectangle('fill',.05,.05,.2,.2)],[ring.id,'fill'],'union');
+  assert.equal(filled.operations.at(-1).patch.shape.contours,undefined);
   assert.throws(()=>booleanPlan('doc',[layers[0],rectangle('clip',.8,.8,.1,.1)],['base','clip'],'intersect'),/为空/);
 });
 
@@ -65,4 +71,19 @@ test('compound fills use SVG winding rules, keep islands and retain original Bé
   assert.deepEqual(punched.find(r=>r.holes.length).path,outer);
   hole.anchors.reverse();
   assert.equal(rings([outer,hole])[0].holes.length,1);
+});
+
+test('old vector cutouts survive boolean operations while paint masks are protected',()=>{
+  const poly=[[.1,.1],[.2,.1],[.2,.2],[.1,.2]];
+  const mask={rect:[0,0,1,1],regions:[[poly]],opacity:1,value:0,uv:true};
+  const original={...rectangle('base',0,0,.5,.5),maskBase:1,maskStrokes:[mask],maskEnabled:true};
+  const subtract=layer=>booleanPlan('doc',[layer,rectangle('clip',.32,.3,.1,.1)],['base','clip'],'difference');
+  const result=subtract({...original,maskTransform:[1,0,0,1,.02,.01]});
+  const holes=vectorPaths(result.operations.at(-1).patch).slice(1);
+  assert.equal(holes.length,2);
+  assert.ok(Math.abs(Math.min(...holes.flatMap(h=>h.anchors.map(a=>a.point[0])))-.12)<1e-7);
+  for(const patch of [{maskFeather:4},{maskStrokes:[mask,mask]},{maskStrokes:[{...mask,opacity:.5}]},
+    {maskGradient:{}},{maskStrokes:[{...mask,coverage:'texture'}]},{maskLinked:false}])
+    assert.throws(()=>subtract({...original,...patch}),/蒙版/);
+  assert.deepEqual(original.maskStrokes,[mask]);
 });

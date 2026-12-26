@@ -48,11 +48,12 @@ function axes(layer){
   const local=p=>rotate(p,-angle).map((x,i)=>x/stretch[i]/unit);
   return {world,local,unit};
 }
-export function readPath(layer){
+export function readPath(layer,contour=layer.shape.geometry,{outside=false}={}){
   if(layer.warp)throw Error('请先重置网格变形，再编辑路径节点');
   const {world}=axes(layer),shape=layer.shape,size=[shape.width,shape.height];
   const vector=v=>world(v.map((x,i)=>x*size[i]));
-  const geometry=mapPath(shape.geometry,p=>add([layer.x,layer.y],vector(sub(p,[.5,.5]))),vector);
+  const geometry=mapPath(contour,p=>add([layer.x,layer.y],vector(sub(p,[.5,.5]))),vector);
+  if(outside)return geometry;
   for(const a of geometry.anchors){
     if(a.point.some(x=>x< -1e-8||x>1+1e-8))throw Error('请先把路径节点移回画布范围');
     a.point=a.point.map(x=>Math.min(1,Math.max(0,x)));
@@ -61,13 +62,14 @@ export function readPath(layer){
 }
 
 // Keep local axes for transformed layers and fit a tight editable frame.
-export function pathPatch(path,style,layer,canvasCenter=[.5,.5]){
+export function pathPatch(path,style,layer,canvasCenter=[.5,.5],contours=[]){
   if(path.anchors.length<2)throw Error('至少需要两个节点');
   const fill=path.closed?style.fill:null;
   if(!fill&&!style.stroke)throw Error('请启用描边或闭合填色');
   const {world,local,unit}=axes(layer);
   const mapped=mapPath(path,local,local),points=[];
-  for(const a of mapped.anchors){
+  const inner=contours.map(p=>mapPath(p,local,local));
+  for(const part of [mapped,...inner])for(const a of part.anchors){
     points.push(a.point);
     for(const h of ['incoming','outgoing'])if(a[h])points.push(add(a.point,a[h]));
   }
@@ -89,8 +91,10 @@ export function pathPatch(path,style,layer,canvasCenter=[.5,.5]){
   const scale=Math.max(...size)*unit*ratio;
   if(scale>4||scale<1/grid)throw Error('路径尺寸超出范围，请调整节点或缩放');
   const norm=p=>p.map((x,i)=>x/(size[i]*ratio));
-  const geometry=mapPath(mapped,p=>add(norm(sub(p,center)),[.5,.5]),norm);
+  const normalize=part=>mapPath(part,p=>add(norm(sub(p,center)),[.5,.5]),norm);
+  const geometry=normalize(mapped);
   return {x,y,scale,shape:{kind:'path',geometry,width:size[0],height:size[1],cornerRadius:0,
+    ...(inner.length&&{contours:inner.map(normalize)}),
     ...(mirror&&{mirror}),
     ...(style.stroke&&style.endWidth!=null&&{endWidth:Math.round(style.endWidth/ratio)}),
     ...(style.stroke&&style.strokeEnd&&{strokeEnd:style.strokeEnd}),

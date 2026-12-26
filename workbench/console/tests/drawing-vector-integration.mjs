@@ -66,8 +66,8 @@ try{
   const doc=await until(read,'SVG 导入',8000);
   assert.deepEqual([doc.width,doc.height],[320,180]);
   const [base,cut,ring,wavy]=doc.layers;
-  assert.ok(ring.maskEnabled);
-  assert.equal(ring.maskStrokes[0].regions.length,1);
+  assert.equal(ring.maskEnabled,false);
+  assert.equal(ring.shape.contours.length,1);
   assert.deepEqual(doc.layers.map(l=>l.name),['base','cut','ring','wavy']);
   assert.equal(base.shape.fillEnd,'#ffdd11');
   assert.equal(base.shape.fill,'#0022ff');
@@ -135,7 +135,7 @@ try{
     const image=paint.imageDocuments[documentId];
     const plan=svgPlan(svg,'nested.svg',{image,documentId,selectedId:'first'});
     for(const op of plan.operations)edit(op);
-    return image.layers.map(l=>[l.id,l.name,l.parentId,!!l.maskEnabled]);
+    return image.layers.map(l=>[l.id,l.name,l.parentId,!!l.shape?.contours?.length]);
   },svg);
   assert.deepEqual(nested.slice(2,8).map(l=>l[1]),['outer','inner','base','cut','ring','wavy']);
   assert.equal(nested[2][2],'holder');

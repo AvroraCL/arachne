@@ -249,8 +249,8 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
     const parentIndex=parentOf(ancestors);
     for(const [index,{path:geometry,holes}] of regions.entries()){
       const suffix=regions.length>1?' '+(index+1):'';
-      patches.push({parentIndex,name:Array.from(label).slice(0,50-suffix.length).join('')+suffix,opacity,holes,
-        ...pathPatch(geometry,{...ink,stroke,strokeWidth})});
+      patches.push({parentIndex,name:Array.from(label).slice(0,50-suffix.length).join('')+suffix,opacity,
+        ...pathPatch(geometry,{...ink,stroke,strokeWidth},null,undefined,holes)});
     }
   }
   const added=addVectors(documentId,image?.layers??[],selectedId,patches);
