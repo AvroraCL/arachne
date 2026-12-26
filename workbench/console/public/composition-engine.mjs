@@ -1,6 +1,6 @@
 import {exportFrames,download} from './animation-export.mjs';
 import {soundtrack} from './animation-audio.mjs';
-import {duration,layout,sampleKeys,sceneSource,validateComposition} from './composition-project.mjs';
+import {duration,keyTime,layout,sampleKeys,sceneSource,sourceRange,validateComposition} from './composition-project.mjs';
 
 const fontStacks={
   sans:"'Sarasa UI SC','Source Han Sans SC',system-ui,sans-serif",
@@ -122,6 +122,24 @@ function drawLayer(ctx,item,frame,bitmap,extraAlpha=1,format=ctx.canvas){
   ctx.restore();
 }
 
+// A split does not shorten the incoming or outgoing transition. Recombine
+// only contiguous pieces that still share the source, timing and transform.
+function continuesScene(left,right){
+  const a=left.shot,b=right.shot;
+  if(!a.splitGroup||a.splitGroup!==b.splitGroup||a.hidden||b.hidden||(b.transition??'cut')!=='cut')return false;
+  if(Math.abs(sourceRange(a)[1]-sourceRange(b)[0])>1e-8||Math.abs(left.rate-right.rate)>1e-8||
+     Math.abs(keyTime(a,a.duration)-keyTime(b,0))>1e-8||a.keyStep!==b.keyStep)return false;
+  for(const key of ['start','end','bookmark','x','y','scale','rotation','opacity','linear'])if(a[key]!==b[key])return false;
+  return a.keys.length===b.keys.length&&(!a.keys.length||JSON.stringify(a.keys)===JSON.stringify(b.keys));
+}
+function transitionSpan(cuts,index){
+  let first=index,last=index;
+  while(first>0&&continuesScene(cuts[first-1],cuts[first]))first--;
+  while(last+1<cuts.length&&continuesScene(cuts[last],cuts[last+1]))last++;
+  const start=cuts[first].start,end=cuts[last].end;
+  return {first,last,start,end,half:Math.max(1,Math.floor((end-start+1)/2))};
+}
+
 export async function createComposition(project,assets,documentState){
   validateComposition(project,assets);
   const bitmaps=new Map(),audio=soundtrack();
@@ -177,14 +195,15 @@ export async function createComposition(project,assets,documentState){
       ...cuts[cutIndex],
       source:sceneSource(cuts[cutIndex],frame)
     }:null;
-    let image,prevImage,blendAlpha=1,fadeAlpha=1;
+    let image,prevImage,prevCut,blendAlpha=1,fadeAlpha=1;
     if(cut&&!cut.shot.hidden){
-      const local=frame-cut.start;
-      const trans=cut.shot.transition||'cut';
-      const transFrames=cut.shot.transitionFrames??18;
-      if(trans==='dissolve'&&cutIndex>0){
-        const prevCut=cuts[cutIndex-1];
-        const span=Math.min(transFrames,Math.max(1,Math.floor(cut.shot.duration/2)),Math.max(1,Math.floor(prevCut.shot.duration/2)));
+      const group=transitionSpan(cuts,cutIndex),incoming=cuts[group.first].shot;
+      const local=frame-group.start;
+      const trans=incoming.transition||'cut';
+      const transFrames=incoming.transitionFrames??18;
+      if(trans==='dissolve'&&group.first>0){
+        prevCut=cuts[group.first-1];
+        const span=Math.min(transFrames,group.half,transitionSpan(cuts,group.first-1).half);
         if(local<span&&prevCut.shot.scene&&!prevCut.shot.hidden){
           // Hold the last output sample. The source range ends at an exclusive boundary.
           const prevSample={...prevCut,source:sceneSource(prevCut,prevCut.end)};
@@ -196,12 +215,13 @@ export async function createComposition(project,assets,documentState){
           blendAlpha=smooth((local+1)/(span+1));
         }
       }else if(trans==='fade'){
-        const span=Math.min(transFrames,Math.max(1,Math.floor(cut.shot.duration/2)));
+        const span=Math.min(transFrames,group.half);
         if(local<span)fadeAlpha=Math.min(fadeAlpha,smooth((local+1)/(span+1)));
       }
-      if(cutIndex<cuts.length-1&&(cuts[cutIndex+1].shot.transition||'cut')==='fade'){
-        const nextSpan=Math.min(cuts[cutIndex+1].shot.transitionFrames??18,Math.max(1,Math.floor(cut.shot.duration/2)));
-        const rem=cut.end-frame;
+      const next=cuts[group.last+1]?.shot;
+      if(next?.transition==='fade'){
+        const nextSpan=Math.min(next.transitionFrames??18,group.half);
+        const rem=group.end-frame;
         if(rem<nextSpan)fadeAlpha=Math.min(fadeAlpha,smooth((rem+1)/(nextSpan+1)));
       }
       image=await sampleSceneImage(cut,w,h,quality);
@@ -209,7 +229,6 @@ export async function createComposition(project,assets,documentState){
     if(renderer)ctx.drawImage(renderer.render(project,frame,w,h,quality),0,0);
     else{ctx.fillStyle=project.background;ctx.fillRect(0,0,w,h);}
     if(prevImage){
-      const prevCut=cuts[cutIndex-1];
       drawLayer(ctx,{...prevCut.shot,start:prevCut.start,end:prevCut.end,blend:'normal',mask:'none'},prevCut.end,prevImage,1);
     }
     if(image)drawLayer(ctx,{...cut.shot,start:cut.start,end:cut.end,blend:'normal',mask:'none'},frame,image,blendAlpha*fadeAlpha);
