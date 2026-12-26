@@ -161,3 +161,9 @@ Select faces across materials for local quad remeshing. Triangles pair within ea
 Select an object and choose Object → Modifier Stack → Analyze Performance. Each row shows the time to recompute that modifier with viewport settings. Full replay includes mesh preparation and other objects.
 
 Cache sizes estimate serialized geometry retained for preview. A shared checkpoint counts once against the last step that produced it. A row with 0 B has no separate cached result. These estimates exclude GPU memory and process overhead.
+
+## Keep local edits when reordering arrays
+
+In Object → Modifier Stack, drag one array past another or increase the copy count. Vertex and UV edits follow the same copy. For example, a UV correction in the second column of the first row stays with that instance after you swap the horizontal and vertical arrays.
+
+The workbench keeps the original mesh if a shorter array would remove an edited copy or if cuts, merges or other changes prevent a reliable vertex match.

@@ -46,7 +46,11 @@ Clearing the recent list or removing an entry only changes the list. Moving a pr
 
 Choose File → Link project assets in the destination project. Pick a local GLB project and a static model, collection or material. Geometry keeps its source placement and GLB base materials. To reuse painted layers, link a material separately. Confirming replaces the destination texture set’s layers and nodes.
 
-Reopen the panel and refresh to pull changes. The saved copy works offline. Make local keeps that copy and breaks the link. Local geometry edits, local material changes or a changed source member list may require linking again. Bake rigs, shape keys and document-dependent or tiled materials first.
+Reopen the panel and refresh to pull changes. The saved copy works offline. Make local keeps that copy and breaks the link.
+
+Choose Local Overrides to assign a local material to a linked model or collection. Rig and animate the linked parts in the destination project. The source provides static meshes. If source membership, bound topology or local geometry conflicts with an update, the workbench keeps the existing copy. Bake source deformation into a static mesh first.
+
+For a linked material, check the base color, channel values, layers or node graph you want to keep locally. Apply and Refresh updates the remaining fields. Uncheck a field and refresh to restore its source value. Bake document-dependent or tiled materials to ordinary textures before linking.
 
 ## Inspect project dependencies
 

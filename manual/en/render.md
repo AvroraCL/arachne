@@ -83,3 +83,12 @@ Auxiliary channels sample meshes at pixel centers with an alpha cutoff. They exc
 Open Render → Render Results. Click empty slot A, select another result and click empty slot B. Click a slot to switch or focus the image and press Shift + 1 through 4. Shift-click to replace a slot and right-click to clear it.
 
 Alt-click another slot (Option-click on Mac) to compare compatible images. Drag the divider or double-click it to center it. Both dimensions and crop must match. Slots store job IDs locally per project. Clearing a slot keeps the image. Deleting the original job makes the slot unavailable.
+
+## Render view layers
+
+Open Render → View Layers. In M-01, create a Body layer, select the body collection and choose Signal as the material override. Add a second layer for the binocular assembly and keep its original materials. Set samples independently and choose Render All Layers. Look for each layer by name in Render Results.
+
+- With no collection selected, all visible objects render. Parent collections include their children. Hidden objects stay hidden.
+- Turn off Follow Scene Lighting to select individual lights. The scene environment and sky remain active.
+- Material overrides apply only to that output. UDIM atlases currently require the original materials.
+- Each job captures the submitted revision. Later edits leave queued jobs unchanged. Multilayer EXR controls the channels within each output independently of view layers.
