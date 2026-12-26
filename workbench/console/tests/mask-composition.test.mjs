@@ -88,6 +88,10 @@ def soloed(target,expected):
 
 soloed('red',['outer','blue','red'])
 assert soloed('inner',['outer','blue','red','green','inner','child'])['child']['scope']==4
+layers[2]['maskEffects']=[dict(kind='microRelief',enabled=True,opacity=1)]
+soloed('red',['outer','blue','red'])
+assert by_id(plan(layers,inspect='red'))['blue']['action']=='draw'
+layers[2]['maskEffects']=[compare]
 layers[2]['maskEnabled']=False
 soloed('red',['red'])
 assert by_id(plan(layers,inspect='red'))['blue']['action']=='draw'

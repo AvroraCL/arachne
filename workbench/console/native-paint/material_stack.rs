@@ -140,15 +140,16 @@ fn plan(stack: Stack, output: &mut [PlannedLayer]) -> Result<(), &'static str> {
     let inspect = index_of(inspect.as_deref());
     let isolated = index_of(isolated.as_deref());
     let target = inspect.or(isolated);
-    // Pass-through and compare both depend on the visible composite below.
+    // Pass-through, comparison and micro-relief read the visible composite below.
     // Keep it alive for solo views and layer thumbnails as well as mask inspection.
     let backdrop = target.filter(|&i| {
         let layer = &layers[i];
-        let compare = (layer.mask_enabled || inspect == Some(i))
+        let mask_reads_below = (layer.mask_enabled || inspect == Some(i))
             && layer.mask_effects.iter().any(|effect| {
-                effect.kind == "compare" && effect.enabled && effect.opacity > 0.0
+                matches!(effect.kind.as_str(), "compare" | "microRelief")
+                    && effect.enabled && effect.opacity > 0.0
             });
-        compare || isolated.is_some() && layer.passes_through()
+        mask_reads_below || isolated.is_some() && layer.passes_through()
     });
     // Expand the solo subtree before adding backdrop layers. A folder that
     // contributes below the target must not pull in siblings above it.
