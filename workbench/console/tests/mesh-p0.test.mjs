@@ -17,6 +17,7 @@ const edit=(bytes,op,extra)=>evaluateMesh(bytes,{operation:{node:0,primitive:0,.
 test('diagnostics locate original rows, cleanup leaves other materials and reversed faces intact',async()=>{
   const b=fixture([[0,0,0],[1,0,0],[1,1,0],[2,0,0]],[[0,1,2,1,2,0,0,0,1,2,1,0],[0,1,2]]);
   assert.deepEqual(inspectObject(b,0,'degenerate').parts,[{primitive:0,selected:[2]}]);
+  assert.equal(inspectObject(b,0).isolated,1);
   assert.deepEqual(inspectObject(b,0,'isolated').parts.map(p=>p.selected),[[3],[3]]);
   const r=await edit(b,{type:'cleanTopology'});
   const report=inspectObject(r.bytes,0);
@@ -145,4 +146,19 @@ test('cold GPU copy preview preserves worker validation, ordering and stack boun
     assert.throws(()=>directCopyPreview(fixture(points,[[0,1,1,0,2,3]]),request),/退化/);
   }
   assert.deepEqual(bytes,saved);
+});
+
+
+test('isolated selection excludes shared OBJ rows and unused aliases of connected vertices',()=>{
+  const positions=[[0,0,0],[1,0,0],[1,1,0],[0,0,0],[1,1,0],[0,1,0]];
+  const {doc,bin}=unpack(fixture(positions,[[0,1,2],[3,4,5]]));
+  doc.accessors[0].extras={arachneVertexGroups:[0,1,2,0,2,5]};
+  const square=writer(doc,bin).finish();
+  assert.equal(inspectObject(square,0).isolated,0);
+  assert.deepEqual(inspectObject(square,0,'isolated').parts,[]);
+  assert.deepEqual(inspectObject(square,0,'boundary').parts.map(p=>p.primitive).sort(),[0,1]);
+  doc.meshes[0].primitives.pop();
+  const triangle=writer(doc,bin).finish();
+  assert.equal(inspectObject(triangle,0).isolated,1);
+  assert.deepEqual(inspectObject(triangle,0,'isolated').parts,[{primitive:0,selected:[5]}]);
 });

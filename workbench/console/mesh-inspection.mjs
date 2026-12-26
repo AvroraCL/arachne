@@ -7,10 +7,18 @@ export function inspectObject(bytes,node,issue){
   const file=unpack(bytes),{doc}=file;
   const parts=doc.meshes?.[doc.nodes?.[node]?.mesh]?.primitives;
   if(!Number.isInteger(node)||!parts?.length)throw Error('请选择网格物体');
-  const points=[],triangles=[],ranges=[];
+  const points=[],triangles=[],ranges=[],tables=new Map();
   for(const part of parts){
     if((part.mode??4)!==4)throw Error('拓扑检查需要三角网格');
-    const base=points.length,positions=rows(file,part.attributes.POSITION,'VEC3');
+    // Render edges need slot-local rows, but selection expands a vertex to
+    // all its aliases in every primitive sharing this POSITION accessor.
+    const base=points.length,id=part.attributes.POSITION;
+    if(!tables.has(id)){
+      const positions=rows(file,id,'VEC3'),groups=doc.accessors[id].extras?.arachneVertexGroups;
+      tables.set(id,{positions,groups,used:new Uint8Array(positions.length),slots:[]});
+    }
+    const {positions,groups,used,slots}=tables.get(id);
+    slots.push(ranges.length);
     ranges.push({vertex:base,face:triangles.length});
     for(const p of positions)points.push(p);
     const indices=part.indices==null?null:rows(file,part.indices,'SCALAR',true);
@@ -19,10 +27,27 @@ export function inspectObject(bytes,node,issue){
     for(let i=0;i<count;i+=3){
       const tri=indices?indices.slice(i,i+3):[i,i+1,i+2];
       if(tri.some(j=>!Number.isInteger(j)||j<0||j>=positions.length))throw Error('网格索引无效');
+      for(const j of tri)used[groups?.[j]??j]=1;
       triangles.push(tri.map(j=>j+base));
     }
   }
   const report=modelTools({mode:issue?'inspectDetails':'inspect',points,triangles});
+  if((!issue||issue==='isolated')&&report.isolated){
+    const parts=[];
+    report.isolated=0;
+    for(const {positions,groups,used,slots} of tables.values()){
+      const selected=[];
+      for(let i=0;i<positions.length;i++){
+        const vertex=groups?.[i]??i;
+        if(used[vertex])continue;
+        used[vertex]=1;
+        report.isolated++;
+        if(issue)selected.push(i);
+      }
+      if(selected.length)for(const primitive of slots)parts.push({primitive,selected});
+    }
+    if(issue)return {node,mode:'vertex',parts};
+  }
   if(!issue)return report;
   const {elements}=report;
   if(!Object.hasOwn(elements,issue))throw Error('未知拓扑问题');
