@@ -480,10 +480,16 @@ try{
   assert.equal(formalBefore.revision,recovered.revision);
   const reopened=await browser.newPage();
   await reopened.addInitScript(()=>localStorage.setItem('arachne-project-autosave-v1',JSON.stringify({enabled:false,minutes:1})));
-  await reopened.clock.install();
-  let checkpointReads=0;
-  await reopened.route(restored.origin+saveRoute,route=>{
-    if(route.request().method()==='GET'&&++checkpointReads===1)
+  // Keep the five-second retry from overtaking the error assertion on
+  // slow CI machines. Opening includes ?opening=1, the retry does not.
+  const epoch=Date.now();
+  await reopened.clock.install({time:epoch});
+  await reopened.clock.pauseAt(epoch+60000);
+  const checkpointReads=[];
+  await reopened.route(url=>url.origin===restored.origin&&url.pathname===saveRoute,route=>{
+    if(route.request().method()!=='GET')return route.continue();
+    checkpointReads.push(new URL(route.request().url()).searchParams.has('opening'));
+    if(checkpointReads.length===1)
       return route.fulfill({status:503,json:{error:'临时无法读取正式保存状态'}});
     return route.continue();
   });
@@ -492,7 +498,7 @@ try{
   assert.equal(await reopened.locator('#project-last-save').textContent(),'—');
   await reopened.clock.fastForward(7000);
   await reopened.locator('#project-save-state[data-state=draft]').waitFor();
-  assert.equal(checkpointReads,2);
+  assert.deepEqual(checkpointReads,[true,false]);
   await reopened.clock.fastForward(65000);
   assert.deepEqual(await read(restored.origin,saveRoute),formalBefore);
   await reopened.locator('#project-autosave').check();

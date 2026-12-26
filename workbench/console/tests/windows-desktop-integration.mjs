@@ -69,32 +69,48 @@ async function close(){
   desktop=null;
 }
 async function verifyUnresponsiveClose(page){
-  // Deliberately block only this disposable renderer. Main-process dialogs
-  // are intercepted so CI can choose both cancel and force without desktop automation.
-  await page.evaluate(()=>{setTimeout(()=>{
-    const end=performance.now()+18000;while(performance.now()<end){}
-  },50);});
-  await delay(250);
-  async function requestClose(response){
-    return Promise.race([desktop.evaluate(({dialog,BrowserWindow},choice)=>new Promise(resolve=>{
-      const original=dialog.showMessageBox,win=BrowserWindow.getAllWindows()[0],started=Date.now();
-      dialog.showMessageBox=(_parent,options)=>{
-        dialog.showMessageBox=original;
-        resolve({elapsed:Date.now()-started,detail:options.detail,buttons:options.buttons,defaultId:options.defaultId});
-        return new Promise(done=>setTimeout(()=>done({response:choice}),300));
-      };
-      win.close();
-    }),response),delay(9000,null,{ref:false})]);
-  }
-  const first=await requestClose(0);
-  assert.match(first?.detail||'',/在 4 秒内没有响应/);
+  // Wait for the disposable renderer to enter its blocking task. A timer
+  // scheduled during first paint can fire well after the close request.
+  const marker='stall-'+randomUUID();
+  const started=page.waitForEvent('console',{predicate:m=>m.text()===marker,timeout:15000});
+  await page.evaluate(token=>{setTimeout(()=>{
+    console.log(token);
+    const end=performance.now()+30000;while(performance.now()<end){}
+  },0);},marker);
+  await started;
+
+  // Hold the dialog until the test has inspected it. Acknowledge cancel
+  // after the main process has finished unwinding the close handler.
+  const requestClose=()=>desktop.evaluate(({app,dialog,BrowserWindow})=>new Promise((resolve,reject)=>{
+    const original=dialog.showMessageBox,win=BrowserWindow.getAllWindows()[0],start=Date.now();
+    const timer=setTimeout(()=>{
+      dialog.showMessageBox=original;
+      reject(Error('No close warning after '+(Date.now()-start)+' ms'));
+    },10000);
+    dialog.showMessageBox=(_parent,options)=>{
+      clearTimeout(timer);
+      dialog.showMessageBox=original;
+      resolve({elapsed:Date.now()-start,detail:options.detail,buttons:options.buttons,defaultId:options.defaultId});
+      return new Promise(done=>app.once('ci-answer-close',response=>done({response})));
+    };
+    win.close();
+  }));
+  const first=await requestClose();
+  assert.match(first.detail,/在 4 秒内没有响应/);
   assert.deepEqual(first.buttons,['继续工作','强制退出']);
   assert.equal(first.defaultId,0);
   assert.ok(first.elapsed>=3600&&first.elapsed<8500,JSON.stringify(first));
-  await delay(400);
-  assert.equal(await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().length),1);
+  const remaining=await desktop.evaluate(async({app,BrowserWindow})=>{
+    if(!app.emit('ci-answer-close',0))throw Error('Missing close dialog');
+    await new Promise(resolve=>setImmediate(resolve));
+    return BrowserWindow.getAllWindows().length;
+  });
+  assert.equal(remaining,1);
+  const second=await requestClose();
+  assert.match(second.detail,/无法确认保存状态/);
+  assert.deepEqual(second.buttons,first.buttons);
   const exited=desktop.waitForEvent('close',{timeout:16000});
-  assert.match((await requestClose(1))?.detail||'',/无法确认保存状态/);
+  await desktop.evaluate(({app})=>{setImmediate(()=>app.emit('ci-answer-close',1));});
   await exited;
   desktop=null;
   console.log('PASS a stalled Windows renderer times out, cancellation keeps the window, and explicit force closes it');
