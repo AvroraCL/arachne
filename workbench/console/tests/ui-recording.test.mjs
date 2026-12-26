@@ -63,3 +63,24 @@ test('a corrected search at the limit stays replayable',t=>{
   const {script}=session.stop();
   assert.equal(validateFlow(script).steps.at(-1).value,'b'.repeat(4096));
 });
+
+test('focus changes while awaiting a create response preserve the pending binding',t=>{
+  const {session,create,input,layers}=fixture(t);
+  create();
+  input('next');
+  layers.add('delayed');
+  const {script,warnings}=session.stop();
+  assert.deepEqual(script.steps[1],{op:'click',target:'material.fill',bind:'delayed',writes:1});
+  assert.equal(script.steps[2].value,'next');
+  assert.deepEqual(warnings,[]);
+});
+
+test('a later failure cannot discard a previously confirmed creation',t=>{
+  const {session,create,layers}=fixture(t);
+  create();
+  layers.add('committed');
+  session.commandFailed();
+  const {script,warnings}=session.stop();
+  assert.equal(script.steps[1].bind,'committed');
+  assert.deepEqual(warnings,[]);
+});

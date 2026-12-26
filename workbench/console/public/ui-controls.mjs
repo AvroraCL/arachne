@@ -359,10 +359,15 @@ export function recordFlow(host){
     }
     create=null;
   }
-  function bindCreated(){
+  function bindCreated(final=false){
     if(!create)return;
     const ids=[...host.layerIds()].filter(id=>!create.before.has(id));
-    if(!ids.length)return rejectCreation();
+    // A focus change may arrive before the server answers. Only discard a
+    // pending click when its request is settled or the recording ends.
+    if(!ids.length){
+      if(final)rejectCreation();
+      return;
+    }
     if(ids.length===1){
       bytes-=size(create.step);
       create.step.bind=ids[0];create.step.writes=1;
@@ -418,7 +423,10 @@ export function recordFlow(host){
         push({op:'set',target:id,value:state!=='true'});
       }else{
         const step={op:'click',target:id};
-        if(['viewport.paintLayer','material.paint','material.fill','material.folder'].includes(id))create={before:host.layerIds(),step};
+        if(['viewport.paintLayer','material.paint','material.fill','material.folder'].includes(id)){
+          bindCreated(true);
+          create={before:host.layerIds(),step};
+        }
         push(step);
       }
       if(id.startsWith('workspace.'))last=null;
@@ -447,9 +455,10 @@ export function recordFlow(host){
   });
   return {
     discard:()=>abort.abort(),
-    commandFailed:rejectCreation,
+    commandSucceeded:()=>bindCreated(),
+    commandFailed:()=>bindCreated(true),
     stop(){
-      abort.abort();bindCreated();capture();
+      abort.abort();bindCreated(true);capture();
       return {script:validateFlow({version:1,steps}),warnings:[...warnings]};
     }
   };

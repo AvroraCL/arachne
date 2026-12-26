@@ -1084,6 +1084,7 @@ async function runNow(action,errorOutput=null,{backgroundStroke=false,lightweigh
     }else{
       await refresh();
     }
+    uiFlow?.onCommandSuccess();
     return true;
   }
   catch(error){

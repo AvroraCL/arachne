@@ -132,5 +132,8 @@ export function connectFlow(context,ticket){
   sync();
   window.addEventListener('pagehide',close);
   window.addEventListener('keydown',stopRecording,true);
-  return {close,onCommandError(error){record?.commandFailed();controller?.abort(error);}};
+  return {close,
+    onCommandSuccess(){record?.commandSucceeded();},
+    onCommandError(error){record?.commandFailed();controller?.abort(error);}
+  };
 }
