@@ -104,6 +104,7 @@
     </div></details>
     <details class="paint-menu" name="paint-menubar-menu"><summary>渲染</summary><div class="paint-menu-content">
       <button id="open-paint-render" type="button" aria-haspopup="dialog" disabled>路径追踪出图</button>
+      <button id="open-view-layers" type="button" aria-haspopup="dialog" disabled>渲染视图层</button>
       <button id="open-render-batch" type="button" aria-haspopup="dialog" disabled>相机批量出图</button>
       <button id="open-render-results" type="button" disabled>渲染结果</button>
       <button id="open-task-monitor" type="button" aria-haspopup="dialog" disabled>后台任务</button>
@@ -922,6 +923,36 @@
     </div>
     </div>
     <div class="paint-form-footer"><span id="new-paint-error" role="alert"></span><button id="new-paint-submit" type="submit" class="primary">创建</button></div>
+  </form>
+</dialog>
+<dialog id="view-layers-dialog" class="paint-form-dialog" aria-labelledby="view-layers-title">
+  <form>
+    <header><h2 id="view-layers-title">渲染视图层</h2><button type="button" data-close>关闭</button></header>
+    <div class="paint-form-content">
+      <div class="view-layer-actions">
+        <select aria-label="视图层" name="current"></select>
+        <button type="button" data-add>新建</button><button type="button" data-remove>删除</button>
+      </div>
+      <div data-fields>
+        <div class="view-layer-actions">
+          <label>名称<input name="title" required></label>
+          <label>采样数<input name="samples" type="number" min="1" required></label>
+        </div>
+        <label>材质覆盖<select name="material"></select></label>
+        <strong>集合</strong><small>不勾选时渲染全部可见物体，包含子集合</small>
+        <div class="view-layer-checks" data-collections></div>
+        <strong>灯光组</strong>
+        <label class="view-layer-follow"><input name="follow" type="checkbox">跟随场景布光</label>
+        <div class="view-layer-checks" data-lights></div>
+      </div>
+      <small>出图时保存设置，每层生成一份独立结果。</small>
+      <output role="alert"></output>
+    </div>
+    <footer class="paint-form-footer">
+      <button type="submit" value="save">保存设置</button>
+      <button type="submit" value="one">渲染当前层</button>
+      <button type="submit" value="all" class="primary">渲染全部层</button>
+    </footer>
   </form>
 </dialog>
 <dialog id="render-batch-dialog" class="paint-form-dialog" aria-labelledby="render-batch-title">

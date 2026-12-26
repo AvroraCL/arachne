@@ -312,7 +312,7 @@ function renderProjectState(){
   $('update-project-model').hidden=doc?.source.format!=='glb';
   syncModelExportControl();
 }
-const renderOnlyOps=new Set(['environmentPatch','animationPatch','animation','renderCamera','renderBookmark','renderLighting','renderAppearance','renderPreset','renderOptics','renderRegion','renderVisibility','sceneCollections']);
+const renderOnlyOps=new Set(['environmentPatch','animationPatch','animation','renderCamera','renderBookmark','renderLighting','renderAppearance','renderPreset','renderOptics','renderRegion','renderVisibility','renderViewLayers','sceneCollections']);
 let slowProjectWrite=false,slowWriteTimer=null;
 function syncSlowWriteIndicator(){
   const active=(projectWrites.get(doc?.id)||0)>0;

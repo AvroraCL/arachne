@@ -77,7 +77,7 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
     sampling.hidden=!plan.sampling;
     if(plan.sampling){sampling.max=progress.total;sampling.value=progress.sample;}
     const detail=selected?[
-      selected.renderBookmark?.name,
+      selected.paintSettings?.viewLayer,selected.renderBookmark?.name,
       selected.extensionRenderer&&plan.retry?'请从插件重新提交渲染':plan.retryNotice,
       `r${selected.revision}　${renderProgressLabel(progress)||selected.stage||statusLabels[selected.status]}`,
       selected.render?.extension?`${selected.render.extension}　${selected.render.resolution.join(' × ')}`:
@@ -115,7 +115,7 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
         button.type='button';button.dataset.job=job.id;
         button.setAttribute('aria-pressed',String(job.id===selected?.id));
         const label=document.createElement('span'),when=document.createElement('small');
-        label.textContent=[job.extensionRenderer?.id,job.renderBookmark?.name,`r${job.revision}`,statusLabels[job.status]||job.status].filter(Boolean).join('　');
+        label.textContent=[job.extensionRenderer?.id,job.paintSettings?.viewLayer,job.renderBookmark?.name,`r${job.revision}`,statusLabels[job.status]||job.status].filter(Boolean).join('　');
         when.textContent=new Date(job.created).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
         button.append(label,when);
         button.onclick=()=>{selectedId=job.id;error.textContent='';sync();};

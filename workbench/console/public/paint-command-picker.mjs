@@ -22,6 +22,7 @@ const commands=[
   {target:'redo',name:'重做',group:'编辑',keys:'redo'},
   {target:'open-history',name:'历史记录',group:'编辑',keys:'history'},
   {target:'open-paint-render',name:'路径追踪出图',group:'渲染',keys:'render path tracing png exr'},
+  {target:'open-view-layers',name:'渲染视图层',group:'渲染',keys:'分层 材质覆盖 灯光组 view layers'},
   {target:'open-render-batch',name:'相机批量出图',group:'渲染',keys:'镜头书签 batch render cameras'},
   {target:'open-texture-sets',name:'纹理集',group:'窗口',keys:'texture sets material slots'},
   {target:'open-render-results',name:'渲染结果',group:'渲染',keys:'render results'},

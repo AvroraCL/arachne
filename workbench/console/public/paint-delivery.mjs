@@ -1,5 +1,6 @@
 import {projectDocument} from './material-focus.mjs';
 import {textureExportPresets} from './texture-export-presets.mjs';
+import {setupViewLayerDialog} from './render-view-layer-dialog.mjs';
 import {setupRenderCameraBatch} from './render-camera-batch.mjs';
 import {paintChannels,channelSpecs} from './paint-channels.mjs';
 import {jobViews} from './job-views.mjs';
@@ -52,6 +53,7 @@ export function setupPaintDelivery({
     },
     openSettings:()=>$('open-render-settings').click(),openExport:()=>$('open-delivery').click()
   });
+  const viewLayers=setupViewLayerDialog({project,canOpen,run,command,api,settings:captureRenderSettings});
   const cameraBatch=setupRenderCameraBatch({
     read:project,canOpen,
     settings:()=>captureDeliverySettings({...effectiveDeliveryPreferences(),framing:'auto'}),
@@ -90,7 +92,7 @@ export function setupPaintDelivery({
     renderPaintBackups();
     paintRenderResults.sync();
     syncMonitor();
-    cameraBatch.sync();
+    cameraBatch.sync();viewLayers.sync();
     for(const listener of renderResultsListeners)listener();
     void renderTexture(available);
   }
