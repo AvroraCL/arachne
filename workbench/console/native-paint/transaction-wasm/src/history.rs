@@ -726,8 +726,14 @@ fn restore_with(
         current_source
     };
     restored.insert("source".into(), source);
-    // Naming is project metadata, not an edit to the scene or layers.
-    if restored.contains_key("untitled") && !current_doc.contains_key("untitled") {
+    // Keep catalog renames across both sides of the history cursor. Ordinary
+    // edits that change a name inside one revision lineage still travel normally.
+    let renamed = current_doc.get("nameRevision").copied()
+        .filter(|stamp| restored.get("nameRevision").map(|raw| raw.get()) != Some(stamp.get()));
+    if let Some(stamp) = renamed {
+        restored.insert("nameRevision".into(), stamp);
+    }
+    if renamed.is_some() || (restored.contains_key("untitled") && !current_doc.contains_key("untitled")) {
         restored.shift_remove("untitled");
         restored.insert("name".into(), current_doc.get("name").copied()?);
     }
