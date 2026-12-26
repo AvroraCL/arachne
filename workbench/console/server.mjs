@@ -18,6 +18,7 @@ import {createPersonalLibrary} from './personal-library-store.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from './public/app-version.mjs';
 import {capacity,modelUploadLimit,planFileUpload} from './public/uv-selection-geometry.mjs';
 import {stageMultipartUpload,stageRawUpload} from './file-upload.mjs';
+import {exportLayeredImage,importLayeredImage} from './paint.mjs';
 import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
 import {installedUpdates} from './update-center.mjs';
 import {savePosterDocument,inspectPaint,runPaintCommands,previewDrawing,withSlotAssets,textureSetDocument,tileBasePreview,placeSourceMark,PAINT,createPaint,initializeTemplate,savePaintCopy,importPaint,importBinaryPaint,openRenderedFrame,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,glassIndexPixels,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageNativeRegionInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,imageSnapshotPath,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb,measurePanels} from './paint.mjs';
@@ -38,7 +39,7 @@ import {openScratch,scratchRoot} from './workbench-scratch.mjs';
 import {pipeline} from 'node:stream/promises';
 import crypto from 'node:crypto';
 import {StringDecoder} from 'node:string_decoder';
-const deferredPaintReplies=new Set(['image-export','image-clipboard']);
+const deferredPaintReplies=new Set(['image-export','image-clipboard','image-layered-export']);
 import {ROOT,DATA,manageProject,list,read,readPreviewProject,readProjectBytes,readProjectSnapshot,currentProjectHead,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion,flushProject,flushAllProjects} from './store.mjs';
 import {draftStatus,prepareMaterialProject,editVersions,recoverEditVersion} from './store.mjs';
 import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitViewLayers,submitRenderBatch,retryJob,cancel,cancelWaiting,jobDir,jobUsage,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
@@ -451,6 +452,27 @@ const server=http.createServer(async(req,res)=>{
       if(req.headers['content-type']!=='application/zip'){send(res,415,{error:'请选择涂装交付 ZIP'});return;}
       const inspect=url.pathname==='/api/archive-inspect';
       send(res,inspect?200:201,await receivePaintArchive(req,inspect));return;
+    }
+    const layered=req.method==='POST'&&/^\/api\/projects\/([\w-]{1,100})\/paint\/image-layered$/.exec(url.pathname);
+    if(layered){
+      if(req.headers['content-type']!=='application/octet-stream'){send(res,415,{error:'请选择分层图像文件'});return;}
+      const id=layered[1],options=JSON.parse(url.searchParams.get('options')??'{}'),head=currentProjectHead(id);
+      if(!head.paint)throw Error('请选择涂装工程');
+      if(!Number.isSafeInteger(options?.revision))throw Error('请提供工程修订号');
+      if(options.revision!==head.value){send(res,409,{error:'工程修订已变化',currentRevision:head.value});return;}
+      const limit=512*1024*1024,message='分层图像不能超过 512 MiB';
+      const controller=new AbortController(),disconnect=()=>{if(!res.writableEnded)controller.abort();};
+      res.on('close',disconnect);
+      try{
+        const result=await withFileImport(req,limit,message,async(stage,chunks)=>{
+          await stageRawUpload(chunks,path.join(stage,'incoming'),limit,message);
+          return importLayeredImage(id,options,stage,{signal:controller.signal});
+        },projectDir(id));
+        const {document,...receipt}=result;
+        notifyCli(req,id,'asset',{revision:options.revision,documentId:result.documentId},result,document.source.material);
+        send(res,201,url.searchParams.get('receipt')==='1'?{revision:document.revision,...receipt}:result);
+      }finally{res.off('close',disconnect);}
+      return;
     }
     const pngUpload=req.method==='POST'&&req.headers['content-type']==='image/png'&&
       /^\/api\/projects\/([\w-]{1,100})\/paint\/assets$/.exec(url.pathname);
@@ -1018,23 +1040,26 @@ const server=http.createServer(async(req,res)=>{
         if(!res.destroyed)send(res,200,{selection});
         return;
       }
-      if(operation==='image-export'||operation==='image-clipboard'){
+      if(deferredPaintReplies.has(operation)){
         if(b.revision!==doc.revision){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
         const controller=new AbortController(),signal=controller.signal;
         const disconnect=()=>{if(!res.writableEnded)controller.abort();};
         res.on('close',disconnect);
         const scratch=await fs.promises.mkdtemp(path.join(scratchRoot(),'arachne-image-output-'));
         try{
-          const input=operation==='image-export'?await imageExportInput(doc,b,{scratch,signal}):imageClipboardInput(doc,b);
+          const input=operation==='image-layered-export'?await exportLayeredImage(doc,b,{scratch,signal}):
+            operation==='image-export'?await imageExportInput(doc,b,{scratch,signal}):imageClipboardInput(doc,b);
           const target=path.join(scratch,'output');
           let size;
-          if(input.exportExr){
+          if(operation==='image-layered-export'){
+            size=(await fs.promises.stat(target)).size;
+          }else if(input.exportExr){
             await livePaint({...input,exportExrFile:target},{signal});
             size=(await fs.promises.stat(target)).size;
           }else size=await livePaint(input,{signal,outputFile:target});
           if(res.destroyed)return;
           if(!paintRevisionMatches(doc,version)){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
-          const type=input.exportExr?'image/x-exr':input.imageProof?.point?'application/octet-stream':
+          const type=operation==='image-layered-export'?input.type:input.exportExr?'image/x-exr':input.imageProof?.point?'application/octet-stream':
             input.imageTiff?'image/tiff':'image/png';
           res.writeHead(200,{'Content-Type':type,'Content-Length':size,'Cache-Control':'no-store',
             'X-Paint-Resolution':String(input.liveResolution),'X-Paint-Revision':String(b.revision)});

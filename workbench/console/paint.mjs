@@ -28,6 +28,7 @@ import {resolveViewLayer} from './public/render-view-layers.mjs';
 import {sha256File,verifyFileBatch,paintBakeFiles,preparePathTraceInput,publishPathTraceOutput} from './file-fingerprint.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {layeredImagePlan} from './public/drawing-layered-plan.mjs';
 import {constants as buffers} from 'node:buffer';
 import {isDeepStrictEqual,promisify} from 'node:util';
 import {execFile} from 'node:child_process';
@@ -1429,6 +1430,59 @@ async function runMeshMap(doc,request,operation,signal,highModel,write,projectio
     },plan.kind==='mesh-normal'?'烘焙高模切线法线':target?'从网格贴图提取蒙版':'烘焙网格贴图');
     return {revision:updated.revision,...(coverage?{coverage}:{}),...(projectionMap?{projectionMap}:{}),maps:Object.fromEntries(Object.entries(pictures).map(([key,png])=>[key,png.entry.id]))};
   }finally{await fsp.rm(scratch,{recursive:true,force:true});}
+}
+
+const layeredTypes=new Map([['psd','image/vnd.adobe.photoshop'],['ora','image/openraster']]);
+function layeredType(format){
+  const type=layeredTypes.get(format);
+  if(!type)throw Error('请选择 PSD 或 OpenRaster 格式');
+  return type;
+}
+export async function importLayeredImage(id,{revision,name,format},scratch,{signal}={}){
+  layeredType(format);
+  const before=read(id);
+  if(before.revision!==revision)throw revisionError(before);
+  const working=before.paint.workingColorSpace||'srgb';
+  await runAssetIntake(['layers-read',scratch,format,working],undefined,{signal});
+  const {stack,assets,warnings}=JSON.parse(await fsp.readFile(path.join(scratch,'result.json'),'utf8'));
+  const documentId=crypto.randomUUID();
+  const label=typeof name==='string'?name.split(/[\\/]/).at(-1).replace(/\.(?:psd|ora)$/i,'').trim():'';
+  const plan=layeredImagePlan({stack,assets,documentId,name:label||'分层图像',working,makeId:crypto.randomUUID});
+  // Distinct layers can reference identical pixels. Publish their PNG once,
+  // after every operation has passed validation in one undoable transaction.
+  const files=new Map();
+  const register=layer=>{
+    if(layer.children)return layer.children.forEach(register);
+    const meta=assets[layer.file];
+    if(!files.has(meta.id))files.set(meta.id,describePaintAsset(before,meta,layer.name));
+  };
+  stack.layers.forEach(register);
+  signal?.throwIfAborted();
+  const document=commit(id,revision,next=>{
+    const install=[];
+    for(const {entry,existing} of files.values()){
+      next.paint.assets[entry.id]=entry;
+      install.push([entry.id,entry.file,!!existing]);
+    }
+    for(let i=0;i<plan.ops.length;i+=128)applyOperations(next,plan.ops.slice(i,i+128));
+    validate(next);
+    if(install.length&&!publishProjectPreparedAssets(projectDir(id),path.basename(scratch),install))
+      throw Error('无法安装分层图像');
+    return next;
+  },'导入分层图像');
+  return {document,documentId,layerId:plan.layerId,warnings:[...new Set([...warnings,...plan.warnings])]};
+}
+
+export async function exportLayeredImage(doc,{documentId,format},{scratch,signal}){
+  const type=layeredType(format),image=imageSourceDocument(doc,documentId);
+  if(image.colorSpace==='linear')throw Error('数据贴图请使用 PNG 或 OpenEXR 导出');
+  const layers=image.layers;
+  // Unlike a preview, layered copies must also retain invisible source layers.
+  const input=assembleImageInput(doc,documentId,image,{layers,assets:layers.flatMap(imageLayerAssets),resolution:4096});
+  Object.assign(input.assets,input.embeddedAssets);
+  delete input.embeddedAssets;
+  await runAssetIntake(['layers-write',scratch,format],[JSON.stringify(input)],{signal});
+  return {type,liveResolution:Math.max(image.width,image.height)};
 }
 
 async function runAssetIntake(args,input,{signal}={}){
