@@ -1,5 +1,6 @@
 import {cropDrawing} from './drawing-crop.mjs';
 import {copyDrawingMask,copiedDrawingMask,pastedDrawingMask,maskDropTarget} from './drawing-mask-transfer.mjs';
+import {rememberSelectionAlpha,selectionMask} from './drawing-selection-mask.mjs';
 import {chooseMaskBitmap,exportMaskBitmap} from './drawing-bitmap-mask.mjs';
 import {quickMask} from './drawing-quick-mask.mjs';
 import {drawingSampler} from './drawing-sampler.mjs';
@@ -1265,7 +1266,7 @@ export function createDocumentEditor(ctx,bridge){
       // A mask stroke preserves the original bitmap, gradient, mask space
       // and fractional coverage. No foreground-color or brush state involved.
       const edit=existing?{action:'stroke',target:'mask',stroke:{uv:true,opacity:1,value:Number(reveal),rect,...shape}}:
-        {action:'createMask',rect,...shape,reveal};
+        selectionMask(selection.snapshot(),reveal,currentDocument(project),project.document.paint.assets);
       void submitEdit({op:'image',documentId:origin.documentId,layerId:layer.id,...edit},
         origin,()=>{if(origin.target!=='mask'&&stillOnImageSelection(project,origin))selectImage(project,{target:'mask'});});
     }});
@@ -1303,6 +1304,8 @@ export function createDocumentEditor(ctx,bridge){
         headers:{'Content-Type':'application/json'},body:JSON.stringify({...request,revision:origin.revision,documentId:origin.imageDocumentId})});
       const result=await response.json();
       if(!response.ok)throw Error(result.error||'无法计算选区');
+      if(project.document?.revision===origin.revision)
+        rememberSelectionAlpha(result.selection,request,currentDocument(project),project.document.paint.assets);
       return result.selection;
     },
     preview:op=>draft(op),commit:(op,origin)=>save(op,{...origin,id:origin.projectId}),
@@ -2078,9 +2081,8 @@ export function createDocumentEditor(ctx,bridge){
   loadMask:()=>selection.sampleLayer(currentLayer(project).id,'mask','replace'),
   saveMask:async()=>{
     const layer=currentLayer(project),origin=imageSelectionOrigin(project),region=selection.snapshot();
-    const {outline,...coverage}=region;
     const base={op:'image',documentId:origin.documentId,layerId:layer.id};
-    const operations=[...(hasImageLayerMask(layer)?[{...base,action:'removeMask'}]:[]),{...base,action:'createMask',reveal:true,...coverage}];
+    const operations=[...(hasImageLayerMask(layer)?[{...base,action:'removeMask'}]:[]),{...base,...selectionMask(region,true,currentDocument(project),project.document.paint.assets)}];
     if(layer.maskLinked===false)operations.push({...base,action:'updateLayer',patch:{maskLinked:false}});
     await project.commands(operations,origin);
   },onError:ctx.error,onChange:()=>{sync();ctx.onChange();}});
@@ -2443,11 +2445,14 @@ export function createDocumentEditor(ctx,bridge){
     flushStrokeSave:()=>strokeQueue.flush(),pendingStrokeWrite:strokeQueue.pendingWrite,retryStrokeSave,
     editCommand,canCopyMerged:()=>canCopy(true),copyMerged:()=>copySelection(true),
     canCut,cutSelection,pasteSystemImage,canPasteInPlace:()=>canPaste()&&canInsertImage(project)&&!!copiedImage(),pasteInPlace:()=>pasteSelection(true),
-    getSelection(origin,{waitForSample=false}={}){
+    getSelection(origin,{waitForSample=false,forMask=false}={}){
       if(!shown||project.document?.id!==origin.id||project.imageContext?.documentId!==origin.documentId)return null;
       const pending=selection.pendingSample();
-      if(waitForSample&&pending)return pending.done;
-      return !selection.isDragging()&&!selection.isTransforming()?selection.clip():null;
+      if(waitForSample&&pending)return forMask?pending.done.then(clip=>{
+        const snapshot=selection.snapshot();
+        return clip&&snapshot?.coverage===clip.coverage?snapshot:null;
+      }):pending.done;
+      return !selection.isDragging()&&!selection.isTransforming()?(forMask?selection.snapshot():selection.clip()):null;
     },
     editCanvasText(origin,layerId){
       if(!shown||project.document?.id!==origin.id||project.imageContext?.documentId!==origin.documentId||
@@ -2793,7 +2798,7 @@ export function createImagePanel(type,ctx){
   // A pending sample is not an empty selection. A cancelled or stale sample
   // must not silently turn a local mask or adjustment into a full-board edit.
   async function selectionForMask(origin){
-    const sample=ctx.imageSelection?.(origin,{waitForSample:true});
+    const sample=ctx.imageSelection?.(origin,{waitForSample:true,forMask:true});
     if(!sample?.then)return sample;
     const region=await sample;
     if(disposed)return false;
@@ -2816,8 +2821,8 @@ export function createImagePanel(type,ctx){
         const layerId=crypto.randomUUID();
         const operations=[{op:'image',action:'addLayer',documentId:origin.documentId,layerId,kind:'adjustment',
           ...imageLayerInsertion(image.layers,origin.layerId),patch:{name:label,adjustment:newImageAdjustment(type),maskEnabled:!selection}}];
-        if(selection)operations.push({op:'image',action:'createMask',documentId:origin.documentId,layerId,reveal:true,
-          rect:selection.clip,...uvShapePayload(selection)});
+        if(selection)operations.push({op:'image',documentId:origin.documentId,layerId,
+          ...selectionMask(selection,true,currentDocument(project),project.document.paint.assets)});
         return run(async()=>{
           resetFilter();filterChanged();
           await project.commands(operations,origin);
@@ -3070,8 +3075,8 @@ export function createImagePanel(type,ctx){
     void run(async()=>{
       const selection=hasMask?null:await selectionForMask(origin);
       if(selection===false)return;
-      if(!hasMask)await commandAt(project,origin,{action:'createMask',layerId:item.id,reveal,
-        ...(selection?{rect:selection.clip,...uvShapePayload(selection)}:{})});
+      if(!hasMask)await commandAt(project,origin,{layerId:item.id,
+        ...selectionMask(selection,reveal,currentDocument(project),project.document.paint.assets)});
       const current=project.imageContext;
       if(stillOnImageSelection(project,origin)){
         const inspectMask=inspect&&!(current.layerId===item.id&&current.inspectMask);
