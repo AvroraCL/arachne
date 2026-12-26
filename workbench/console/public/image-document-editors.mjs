@@ -300,7 +300,9 @@ export function createDocumentEditor(ctx,bridge){
     selectImage(project,{...trail.at(-1),target:'pixels',sourceTrail:trail.slice(0,-1)},{reveal:true});
   });
   backToParent.hidden=true;
+  const boardLayouts=new Map(Object.entries(state.boardLayouts??{}).slice(-32));
   const overview=chromeButton(button('画板总览',()=>showBoardOverview({
+    layouts:boardLayouts,onChange:ctx.onChange,
     project,signal,limit:imageDocumentLimit,canSwitch:canSwitchImage,batchExport,
     open:id=>tabs.open(id),create:()=>create.click(),
     async edit(documentId,operation){
@@ -312,6 +314,8 @@ export function createDocumentEditor(ctx,bridge){
     }
   })),'grid');
   overview.setAttribute('aria-haspopup','dialog');
+  overview.title='画板总览 (Shift+Home)';
+  overview.setAttribute('aria-keyshortcuts','Shift+Home');
   header.append(backToParent,picker,overview,create,dimensions,channel,destination,bind,copy,paste,importButton,exportGroup);headerControls(ctx,header);
   const options=el('div','document-tool-options'),toolName=el('strong','document-current-tool','抓手');
   const editTarget=el('span','document-edit-target'),targetLayerName=el('span'),targetKind=el('span');
@@ -2216,6 +2220,7 @@ export function createDocumentEditor(ctx,bridge){
         void run(()=>commandAt(project,origin,{action:'setClipping',layerId:layer.id,clipped:!layer.clipped}));
       }
     }else if(event.altKey)handled=false;
+    else if(key==='home'){(event.shiftKey?overview:fitCanvas).click();}
     else if(key===' '){holdHand(true);}
     else if(key==='m'){
       const elliptical=selectionShape==='ellipse';
@@ -2369,7 +2374,7 @@ export function createDocumentEditor(ctx,bridge){
     sync(event.kind==='resource');
   });
   sync();if(mode==='select')selection.choose(selectionShape,{focus:false});else setMode(mode);
-  return {kind:'image',drawingDock:dock,sync,handleKey,followMaterial,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({brushBlend:brushBlend.value,symmetry:symmetry.value,sectors:Number(sectors.value),panels:dock.state(),sampling:sampler.state(),zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,rulers:rulers.getState(),tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState(),imageTabs:tabs.getState(),selectionActions:selectionActions.enabled()}),isEditing:()=>!!pendingImageEdit||channels.pending||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
+  return {kind:'image',drawingDock:dock,sync,handleKey,followMaterial,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({brushBlend:brushBlend.value,symmetry:symmetry.value,sectors:Number(sectors.value),panels:dock.state(),sampling:sampler.state(),zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,rulers:rulers.getState(),tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState(),imageTabs:tabs.getState(),boardLayouts:Object.fromEntries(boardLayouts),selectionActions:selectionActions.enabled()}),isEditing:()=>!!pendingImageEdit||channels.pending||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
     strokeSaveStatus:()=>({pending:strokeQueue.size,saving:strokeQueue.saving,failure:strokeQueue.failure}),
     flushStrokeSave:()=>strokeQueue.flush(),pendingStrokeWrite:strokeQueue.pendingWrite,retryStrokeSave,
     editCommand,canCopyMerged:()=>canCopy(true),copyMerged:()=>copySelection(true),
