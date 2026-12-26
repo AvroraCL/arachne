@@ -1496,8 +1496,11 @@ export async function exportLayeredImage(doc,{documentId,format},{scratch,signal
 async function runAssetIntake(args,input,{signal}={}){
   signal?.throwIfAborted();
   const task=renderTextFile(paintToolsExecutable(),args,{windowsHide:true,timeout:90000,maxBuffer:64*1024,signal});
+  // On abort execFile can reject before the child has closed its output.
+  // Wait for close so the staging directory is removable on Windows too.
+  const closed=new Promise(resolve=>task.child.once('close',resolve));
   const writing=input===undefined?Promise.resolve():pipeline(Readable.from(input),task.child.stdin);
-  const [result,sent]=await Promise.allSettled([task,writing]);
+  const [result,sent]=await Promise.allSettled([task,writing,closed]);
   signal?.throwIfAborted();
   if(result.status==='rejected'){
     const error=result.reason,reason=error.stderr?.trim().split(/\r?\n/).at(-1)||error.message;
@@ -1598,6 +1601,7 @@ export async function openDocumentPhoto(doc,request){
 }
 
 async function withRenderPhoto(doc,job,folder,target,{previous,place,passes=[],picks=[],signal},consume){
+  signal?.throwIfAborted();
   const jobId=job.id;
   // Only use the registered PNG of this project's completed job, never a client path.
   const relative=['path-tracing/render.png','external-render/render.png','delivery/frame/render.png']
@@ -1607,14 +1611,15 @@ async function withRenderPhoto(doc,job,folder,target,{previous,place,passes=[],p
   if(path.relative(await fsp.realpath(projectDir(doc.id)),await fsp.realpath(source))!==path.join('jobs',jobId,relative))
     throw Error('渲染图路径无效');
   return withPaintAssetStage(doc,async stage=>{
-    const entry={name,source,destination:path.join(stage,'picture.png'),
+    const renderLayoutOnly=!passes.includes('beauty');
+    const entry={name,source,destination:path.join(stage,'picture.png'),renderLayoutOnly,
       openWorkingSpace:target?imageCompositionSpace(target):doc.paint.workingColorSpace||'auto',
       renderAspect:previous?[previous.width,previous.height]:undefined,
       renderFrame:target&&place?[...documentFrame(target),target.width,target.height]:undefined};
     const manifest=path.join(stage,'maps.json');
     await fsp.writeFile(manifest,JSON.stringify([entry]),{flag:'wx'});
     const [photo]=await runAssetIntake(['prepare-render-photo',manifest],undefined,{signal});
-    const channels=new Map([['beauty',photo]]);
+    const channels=new Map(renderLayoutOnly?[]:[['beauty',photo]]);
     const extras=passes.filter(pass=>pass!=='beauty'&&!pass.startsWith('pick-'));
     if(extras.length||picks.length){
       const exr=path.join(folder,'path-tracing','render.exr');
@@ -1627,6 +1632,7 @@ async function withRenderPhoto(doc,job,folder,target,{previous,place,passes=[],p
       for(const asset of await runAssetIntake(['prepare-render-passes',config],undefined,{signal}))
         channels.set(asset.pass,asset);
     }
+    signal?.throwIfAborted();
     return consume(photo,stage,name,channels);
   });
 }
@@ -1702,7 +1708,7 @@ export async function refreshLinkedDrawings(doc,job,folder,signal){
   return next();
 }
 
-export async function openRenderedFrame(doc,request,job,folder){
+export async function openRenderedFrame(doc,request,job,folder,signal){
   const {revision,jobId,documentId,layerId,link}=fields(request,['revision','jobId','documentId','layerId','link','passes','pick','color']);
   if(doc.revision!==revision)throw revisionError(doc);
   const target=documentId===undefined?null:imageSourceDocument(doc,documentId);
@@ -1718,7 +1724,7 @@ export async function openRenderedFrame(doc,request,job,folder){
   const passes=pick?(target?['pick-0']:['beauty','pick-0']):selectedPasses(job,request.passes);
   if(layer&&passes.length!==1)throw Error('替换一个图层时只能指定一个通道');
   const previous=layer&&doc.paint.assets[layer.asset];
-  return withRenderPhoto(doc,job,folder,target,{previous,place:!layer,passes,picks:pick?[pick]:[]},(photo,stage,name,channels)=>{
+  return withRenderPhoto(doc,job,folder,target,{signal,previous,place:!layer,passes,picks:pick?[pick]:[]},(photo,stage,name,channels)=>{
     if(!target&&passes.length===1&&passes[0]==='beauty')
       return createPhotoDocument(doc,revision,name,photo,stage,linked?job:null);
     const board=documentId??crypto.randomUUID(),operations=[],files=new Map(),outputs=[];

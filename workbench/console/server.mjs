@@ -986,7 +986,10 @@ const server=http.createServer(async(req,res)=>{
         return;
       }
       if(operation==='render-to-image'&&parts.length===5){
-        const result=await openRenderedFrame(doc,b,getJob(id,b.jobId),jobDir(id,b.jobId));
+        const controller=new AbortController();
+        res.once('close',()=>{if(!res.writableEnded)controller.abort();});
+        const result=await openRenderedFrame(doc,b,getJob(id,b.jobId),jobDir(id,b.jobId),controller.signal);
+        if(res.destroyed)return;
         const {document,documentId,layerId,baseLayerId,asset}=result;
         send(res,201,url.searchParams.get('receipt')==='1'?
           {project:id,revision:document.revision,document:documentId,layer:baseLayerId??layerId,asset:asset.id,passes:result.passes}:result);

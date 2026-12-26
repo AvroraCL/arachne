@@ -49,6 +49,25 @@ try{
   await fs.mkdir(path.dirname(frame),{recursive:true});
   await pipeline(png(),createWriteStream(frame));
   assert.ok((await fs.stat(frame)).size>64*1024*1024);
+  // Interrupt the live decoder after the native worker has created the output,
+  // then ensure its temporary files have gone before a successful retry.
+  const interrupt=new AbortController();
+  const stages=async()=>(await fs.readdir(projectDir(id))).filter(item=>item.startsWith('.file-import-'));
+  const aborted=openRenderedFrame(original,{jobId,revision},source,folder,interrupt.signal);
+  const interrupted=assert.rejects(aborted,{name:'AbortError'});
+  let decoding=false;
+  for(let i=0;i<1000&&!decoding;i++){
+    for(const dir of await stages()){
+      const output=await fs.stat(path.join(projectDir(id),dir,'picture.png')).catch(()=>null);
+      if(output?.size>0)decoding=true;
+    }
+    if(!decoding)await delay(2);
+  }
+  interrupt.abort();
+  await interrupted;
+  assert.ok(decoding);
+  assert.deepEqual(await stages(),[]);
+  assert.equal(read(id).revision,revision);
   const {documentId,asset,document}=await openRenderedFrame(original,{jobId,revision},source,folder);
   const layer=document.paint.imageDocuments[documentId];
   assert.deepEqual([layer.width,layer.height,layer.bitDepth],[width,height,16]);

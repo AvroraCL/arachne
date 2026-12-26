@@ -28,6 +28,17 @@ export async function checkRenderDrawing({browser,origin,api,id,evidence,until,d
     await page.locator('[data-area-mode=modeling]').click();
     await page.locator('.editor-area[data-editor=viewport]:visible').first().getByRole('button',{name:'编辑器类型',exact:true}).click();
     await page.getByRole('listbox').getByRole('option',{name:'渲染结果',exact:true}).click();
+    const draw=page.getByRole('button',{name:'送至绘制',exact:true});
+    await until(()=>draw.isEnabled(),'渲染图加载');
+    const toggled=await draw.evaluate(button=>{
+      button.click();
+      const caption=button.textContent;
+      button.click();
+      return caption;
+    });
+    assert.equal(toggled,'取消置入');
+    await page.getByText('已取消置入',{exact:true}).first().waitFor();
+    assert.equal((await api(route)).revision,doc.revision);
     const response=page.waitForResponse(res=>res.url().endsWith('/paint/render-to-image'));
     await page.getByRole('button',{name:'送至绘制'}).click();
     const result=await response;
