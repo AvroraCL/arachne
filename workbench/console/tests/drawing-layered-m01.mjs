@@ -14,6 +14,9 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
     image('addLayer',{kind:'pixel',layerId:'ink',patch:{name:'橙色'}}),
     image('stroke',{layerId:'ink',target:'pixels',stroke:{uv:true,rect:[.25,.25,.75,.75],opacity:1,color:'#ff6633',erase:false}}),
     image('createMask',{layerId:'ink',reveal:true}),
+    // Hide exactly the left quarter of the board. ORA bakes it into the ink
+    // but PSD must retain the underlying pixels and the editable mask.
+    image('stroke',{layerId:'ink',target:'mask',stroke:{uv:true,rect:[.4375,.46875,.46875,.53125],opacity:1,value:0}}),
     image('groupLayers',{layerId:'badge',layerIds:['ink'],patch:{name:'标志组'}}),
     // Frame the actual M-01 shoulder stencil on its 4096² sheet at 1:1.
     image('addLayer',{kind:'image',layerId:'mark',patch:{
@@ -54,6 +57,28 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
     assert.ok(samples[0][4]>samples[0][3]&&samples[0][3]>samples[0][2]);
     assert.ok(samples[2][2]>samples[2][3]&&samples[2][3]>samples[2][4]);
     return samples;
+  }
+  const readPng=async()=>{
+    const saved=page.waitForEvent('download');
+    await button(editor,'导出当前图像 PNG').click();
+    return pixels(await fs.readFile(await (await saved).path()));
+  };
+  const undo=async()=>{
+    await canvas.focus();
+    await page.keyboard.press((process.platform==='darwin'?'Meta':'Control')+'+z');
+  };
+  const maskButton=button(page,'选择蒙版 橙色');
+  async function waitMask(inverted=false){
+    const expected=inverted?[255,0]:[0,255];
+    let samples;
+    await until(async()=>{
+      samples=await maskButton.locator('canvas').evaluate(c=>{
+        if(c.width!==64||c.height!==32)return [];
+        const pixels=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+        return [8,48].map(x=>pixels[(16*c.width+x)*4]);
+      });
+      return expected.every((v,i)=>samples[i]===v);
+    },'核对蒙版缩略图的左右覆盖度',8500).catch(e=>{throw Error(e.message+' '+JSON.stringify(samples));});
   }
   const deliver=async(label,action,ext)=>{
     await button(editor,'图像导出选项').click();
@@ -96,6 +121,7 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
     await page.locator('[data-area-mode=drawing]').click({timeout:35000});
     await tab('分层交付').click();
     const sourceThumbs=await thumbnailColors(initial.paint.imageDocuments.trade);
+    await waitMask();
     const reference=await pixels(await deliver('OpenRaster','PNG','png'));
     assert.equal(reference.length,512*256*4);
     assert.equal(reference[(128*512+256)*4+3],255);
@@ -141,12 +167,32 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
       assert.deepEqual(await thumbnailColors(board),loaded);
       assert.equal(thumbs,requests,'board switching should reuse non-embedded layer thumbnails');
       console.log('PASS '+label+' thumbnails on board switch, hidden + M-01 stencil + group child',loaded);
+      const ink=named('橙色');
+      if(ext==='psd'){
+        assert.ok(ink.maskEnabled&&doc.paint.assets[ink.maskRaster.asset]);
+        await waitMask();
+      }else assert.equal(ink.maskRaster,undefined);
       await shot('reopened-'+ext);
-      const saved=page.waitForEvent('download');
-      await button(editor,'导出当前图像 PNG').click();
-      const view=await pixels(await fs.readFile(await (await saved).path()));
+      const view=await readPng();
       assert.ok(view.equals(reference),ext+' composited pixels changed after reopening');
-      await canvas.focus();await page.keyboard.press((process.platform==='darwin'?'Meta':'Control')+'+z');
+      if(ext==='psd'){
+        const current=async()=>(await api(url)).paint.imageDocuments[result.documentId].layers.find(l=>l.id===ink.id);
+        await maskButton.click();
+        await button(page,'反相蒙版').click();
+        await until(async()=>(await current()).maskRaster.inverted,'反相 PSD 位图蒙版');
+        await waitMask(true);
+        const inverted=await readPng();
+        const orange=(buf,x)=>{const i=(128*512+x)*4;return buf[i]-buf[i+1]>60;};
+        assert.deepEqual([orange(view,16),orange(view,496),orange(inverted,16),orange(inverted,496)],
+          [false,true,true,false],'inverting the mask must expose the original pixels');
+        await shot('psd-mask-inverted');
+        await undo();
+        await until(async()=>!(await current()).maskRaster.inverted,'撤销蒙版反相');
+        await waitMask();
+        assert.ok((await readPng()).equals(reference),'undo should restore the masked output');
+        console.log('PASS M-01 editable PSD mask, thumbnail invalidation, hidden pixels and undo');
+      }
+      await undo();
       await until(async()=>!(await api(url)).paint.imageDocuments[result.documentId],'撤销分层导入');
       await tab('分层交付').click();
       console.log('PASS M-01 '+label+' layered export, import, group, hidden blend, PNG equality and undo');

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {imageDocumentOperation,validateImageDocuments,hasImageLayerMask,imageLayerAssets} from '../public/image-documents.mjs';
 import {prepareImageSelection,prepareImagePreview,prepareImageSample} from '../public/image-layer-tree.mjs';
+import {layeredImagePlan} from '../public/drawing-layered-plan.mjs';
 import {imageLayoutTargets} from '../public/image-layout.mjs';
 import {processThumbnailPreview as thumbnail} from '../public/uv-selection-geometry.mjs';
 import {restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
@@ -132,4 +133,25 @@ test('preview, selection and cached thumbnails resolve the correct mask assets',
     {kind:'clipboard',target:'logo',targetSpecified:true,merged:false,cut:true});
   assert.deepEqual(cut.assets,[photo]);
   assert.equal(cut.layers[0].maskRaster,undefined);
+});
+
+test('PSD layer and group masks retain their own offset in top-down grid coordinates',()=>{
+  const paint=fixture(),documentId='psd';
+  const mask={file:'mask.png',x:0,y:5,base:0,density:.9,feather:.5,enabled:true};
+  const common={blend:'normal',visible:true,opacity:1};
+  const stack={width:18,height:14,layers:[{...common,mask:{...mask,x:-1,enabled:false},
+    children:[{...common,x:-2,y:4,file:'color.png',mask}]}]};
+  paint.assets[photo].width=11;paint.assets[photo].height=7;
+  paint.assets[asset].width=6;paint.assets[asset].height=4;
+  const assets={'mask.png':{...paint.assets[asset],id:asset},'color.png':{...paint.assets[photo],id:photo}};
+  const {ops}=layeredImagePlan({documentId,stack,assets,name:'Offset mask',working:paint.workingColorSpace});
+  for(const op of ops)imageDocumentOperation(paint,op);
+  validate(paint);
+  const [group,child]=paint.imageDocuments[documentId].layers;
+  assert.deepEqual(child.maskRaster.rect.map(v=>v*4096),[2039,2046,2045,2050]);
+  assert.deepEqual(group.maskRaster.rect.map(v=>v*4096),[2038,2046,2044,2050]);
+  assert.equal(group.maskEnabled,false);
+  assert.equal(child.maskDensity,.9);
+  assert.equal(child.maskFeather,.5);
+  assert.ok(hasImageLayerMask(group));
 });
