@@ -64,3 +64,26 @@ for(const type of ['fbx','gltf'])test(type+' baked motion preserves units, axes 
   const locked=await readMotion([file],s);
   assert.equal(locked.patch.tracks.find(v=>v.target==='Lidar'),obj);
 });
+
+for(const type of ['fbx','gltf'])test(type+' motion returns to the local axes of a rolled child bone',async t=>{
+  if(!globalThis.ProgressEvent){
+    globalThis.ProgressEvent=class extends Event {};
+    t.after(()=>delete globalThis.ProgressEvent);
+  }
+  const root={...rig.bones[0],id:'base',name:'Base',head:[1,1,0],tail:[2,1,0]};
+  const child={...rig.bones[0],parent:'base',head:root.tail,tail:[3,1,0],local:true,roll:30};
+  const clip={...rig,bones:[root,child],tracks:[
+    track('bone','base',[0,0,0,0,0,0],[1,2,-1,32,24,12]),
+    track('bone','B',[1,0,0,10,20,30],[.2,.4,1,25,30,40])
+  ]};
+  const file=new File([await writeMotion(clip,type)],'motion.'+type);
+  const state={clip,frame:1,entries:k=>k==='object'?[]:clip.bones.map(b=>[b.id,b.name])};
+  const {patch}=await readMotion([file],state);
+  for(let frame=1;frame<=4;frame++){
+    const original=sampleAnimation(clip,frame),imported=sampleAnimation({...clip,...patch},frame);
+    for(const {target,matrix} of original){
+      const actual=imported.find(p=>p.target===target).matrix.flat();
+      matrix.flat().forEach((x,i)=>assert.ok(Math.abs(x-actual[i])<1e-5,frame+' '+target+' '+x+' != '+actual[i]));
+    }
+  }
+});
