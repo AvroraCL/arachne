@@ -201,22 +201,33 @@ fn composite(src: &Image, other: Option<&Image>, plan: &[Node], out: impl Write)
     let mut encoder = png::Encoder::new(out, w as u32, h as u32);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
-    let mut writer = encoder.write_header()?;
+    // The HTTP bridge forwards stdout directly. Do not commit a PNG response
+    // until the nodes (including masks and the merge source) have succeeded.
     if w.max(h) <= 4096 {
-        writer.write_image_data(&apply_nodes(src, other, plan)?)?;
+        let bytes = apply_nodes(src, other, plan)?;
+        let mut writer = encoder.write_header()?;
+        writer.write_image_data(&bytes)?;
+        writer.finish()?;
     } else {
-        let mut stream = writer.stream_writer()?;
-        for start in (0..h).step_by(256) {
+        let band = |start: usize| -> Result<_> {
             let end = (start + 256).min(h);
             let lo = start.saturating_sub(halo);
             let hi = (end + halo).min(h);
             let b = other.map(|img| img.band(lo, hi));
             let bytes = apply_nodes(&src.band(lo, hi), b.as_ref(), plan)?;
-            stream.write_all(&bytes[(start-lo)*w*4..(end-lo)*w*4])?;
+            Ok((bytes, (start - lo) * w * 4..(end - lo) * w * 4))
+        };
+        let first = band(0)?;
+        let mut writer = encoder.write_header()?;
+        let mut stream = writer.stream_writer()?;
+        let rest = (256..h).step_by(256).map(band);
+        for result in std::iter::once(Ok(first)).chain(rest) {
+            let (bytes, range) = result?;
+            stream.write_all(&bytes[range])?;
         }
         stream.finish()?;
+        writer.finish()?;
     }
-    writer.finish()?;
     Ok(())
 }
 
@@ -443,6 +454,24 @@ mod tests {
         let nodes = [Node::DepthMerge, Node::Glow { threshold: 0.4, radius: 1, strength: 1. }];
         for (space, _) in crate::render_exr_spaces::EXR_SPACES {
             assert_eq!(render_red(space, &nodes, true), [255, 0, 0, 153], "{space}");
+        }
+    }
+
+    #[test]
+    fn invalid_nodes_do_not_publish_a_partial_png() {
+        for w in [1, 4097] {
+            let row = vec![0; w * 48];
+            let image = Image {
+                attrs: vec![], rows: &row, w, h: 1, step: row.len(),
+                offset: std::array::from_fn(|k| k * w * 4), half: false,
+                labels: Value::Null, space: crate::render_exr_spaces::DEFAULT_EXR,
+            };
+            let mut out = Vec::new();
+            let err = composite(&image, None, &[Node::Object { id: 7 }], &mut out).unwrap_err();
+            assert_eq!(err.to_string(), "遮罩编号不存在");
+            assert!(out.is_empty(), "{w}px: wrote {} bytes before error", out.len());
+            composite(&image, None, &[], &mut out).unwrap();
+            assert_eq!(&out[..8], b"\x89PNG\r\n\x1a\n");
         }
     }
 }
