@@ -1,7 +1,7 @@
 import {renderPngSpaces,fillPngSpaceSelect} from './render-limits.mjs';
 import {defaultExrSpace,exrSpaces,fillExrSpaceSelect} from './render-exr-color.mjs';
 import {renderProgressLabel} from './render-progress-ui.mjs';
-import {renderFormatLabel,showRenderDownload,showRenderPassDownload} from './render-output-ui.mjs';
+import {renderFormatLabel,showRenderDownload,showRenderPassDownload,showCompositor} from './render-output-ui.mjs';
 import {renderRegionPixels} from './render-region.mjs';
 import {setSelectValue} from './paint-select.mjs';
 import {processRenderOptions,renderSamplePercent} from './uv-selection-geometry.mjs';
@@ -98,6 +98,7 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
     if(selected)log.href=`/api/projects/${projectId}/jobs/${selected.id}/files/run.log`;
     image.hidden=download.hidden=report.hidden=!result;
     showRenderPassDownload(passes,result);
+    showCompositor($('open-compositor'),projectId,result,jobs);
     $('paint-render-placeholder').hidden=!!result;
     if(result){
       if(image.getAttribute('src')!==result.renderUrl)image.src=result.renderUrl;

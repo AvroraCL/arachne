@@ -380,3 +380,9 @@
 .chain-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px;margin-top:6px}
 .node-chain .chain-fields label{grid-template-columns:1fr 1fr;align-items:center;min-width:0;font-size:12px}
 .node-chain .chain-fields :is(input,select,.custom-select){min-width:0;width:100%}
+.paint-form-dialog.render-compositor{width:min(920px,96vw)}
+.compositor-body{display:grid;grid-template-columns:minmax(0,1fr) min(360px,48%);background:#181818}
+.compositor-body img{width:100%;height:min(60vh,520px);object-fit:contain}
+.compositor-body fieldset{align-content:start;max-height:min(60vh,520px);overflow:auto;background:var(--chrome-panel,#252525)}
+.compositor-body label[hidden]{display:none}
+.render-compositor output{flex:1;overflow-wrap:anywhere}

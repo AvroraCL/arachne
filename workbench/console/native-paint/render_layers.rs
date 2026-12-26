@@ -14,7 +14,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const INVALID: &str = "多层 EXR 数据与冻结画面不一致";
 // Source layout: [normal XYZ, depth], [object, material, shadow, reserved].
 // OpenEXR requires the physical channel order to be lexicographic.
-const PLANES: [(&str, usize); 11] = [
+pub(crate) const PLANES: [(&str, usize); 11] = [
     ("A", 8),
     ("B", 9),
     ("Depth.Z", 3),

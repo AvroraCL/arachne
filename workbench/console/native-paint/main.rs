@@ -70,6 +70,8 @@ fn main() -> ExitCode {
         });
     }
     let result = match args.as_slice() {
+        [command, first, rest @ ..] if command == "render-compose" && rest.len() <= 1 =>
+            arachne_paint::render_compositor::run(Path::new(first), rest.first().map(Path::new)),
         [command] if command == "resource-device" => {
             println!("{}", resource_device::report());
             Ok(())

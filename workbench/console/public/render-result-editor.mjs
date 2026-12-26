@@ -2,7 +2,7 @@ import {renderSlots} from './render-slots.mjs';
 import {headerControls,chromeButton} from './area-chrome.mjs';
 import {syncSelectMenu} from './paint-select.mjs';
 import {renderProgressLabel} from './render-progress-ui.mjs';
-import {renderFormatLabel,showRenderDownload,showRenderPassDownload} from './render-output-ui.mjs';
+import {renderFormatLabel,showRenderDownload,showRenderPassDownload,showCompositor} from './render-output-ui.mjs';
 import {jobViews} from './job-views.mjs';
 import {canvasDragPan,canvasWheelFactor,fitCanvasScale,renderCanvasPose,zoomCanvasPose} from './uv-selection-geometry.mjs';
 
@@ -51,6 +51,7 @@ export function createRenderResultEditor(ctx,source){
   const compareSelect=el('select');compareSelect.setAttribute('aria-label','对照参考渲染');compareSelect.dataset.searchable='false';
   compareSelect.onchange=()=>{referenceId=compareSelect.value||null;sync();onChange();};
   tools.append(compareSelect);
+  const compositor=button('合成节点',null);compositor.className='open-compositor';
   const download=el('a','render-result-download','下载 PNG');download.hidden=true;tools.append(download);
   const passes=el('a','render-result-download','通道 EXR');passes.hidden=true;tools.append(passes);
   headerControls(ctx,tools);
@@ -204,6 +205,7 @@ export function createRenderResultEditor(ctx,source){
     empty.textContent=doc?'还没有渲染结果':'请先打开工程';
     actual.disabled=fit.disabled=!job;tasks.disabled=!doc;download.hidden=!job;
     showRenderPassDownload(passes,job);
+    showCompositor(compositor,projectId,job,jobs);
     if(job){
       const [width,height]=dimensions;
       showRenderDownload(download,job,doc.name);

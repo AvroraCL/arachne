@@ -1,6 +1,8 @@
 // Run with ARACHNE_BROWSER and the built native tools. Uses the bundled
 // model for pass checks, without a user data directory or a saved project.
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {paintToolsExecutable} from '../paint-tools.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
@@ -67,5 +69,30 @@ for(const bitDepth of [16,32]){
   const region=bitDepth===32?{frame:[320,240],pixels:[50,23,288,210],output:[238,187],crop:true}:undefined;
   const settings={width:320,height:240,samples:2,maxBounces:2,transparent:false,fileFormat:'OPEN_EXR',multilayer:true,bitDepth,device:'auto'};
   const result=await renderPathTrace({material:'Porcelain',maps:{},settings,region,visibility:{},defaultVisibility:{}},{'/input/model.glb':model},{});
-  inspect(result.exr,...(region?.output??[320,240]),bitDepth);
+  const size=region?.output??[320,240];
+  inspect(result.exr,...size,bitDepth);
+  const file=path.join(tmp.path,'input.exr');
+  await fs.writeFile(file,result.exr);
+  function run(action,nodes=[],second=false,ok=true){
+    const p=spawnSync(paintToolsExecutable(),['render-compose',file,...(second?[file]:[])],{
+      input:JSON.stringify({action,nodes}),maxBuffer:16*1024*1024});
+    assert.equal(p.status===0,ok,p.stderr.toString());
+    return p.stdout;
+  }
+  const labels=JSON.parse(run('labels'));
+  assert.ok(Object.keys(labels.objects).length>1);
+  const exr=run('crypto');
+  for(const key of ['CryptoObject00.R','CryptoMaterial00.G','cryptomatte/3ae39a5/manifest','Depth.Z'])
+    assert.ok(exr.includes(key),key);
+  const png=run('compose');
+  assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],size);
+  const merge={type:'depthMerge'};
+  run('compose',[merge],false,false);
+  assert.deepEqual(run('compose',[merge],true),png);
+  const filtered=run('compose',[{type:'object',id:1},{type:'material',id:1},merge,
+    {type:'grade',exposure:-1,saturation:.5},{type:'glow',radius:3,strength:.7,threshold:.5},
+    {type:'focus',distance:1,range:.5,radius:4}],true);
+  assert.notDeepEqual(png,filtered);
+  await fs.truncate(file,100);
+  run('crypto',[],false,false);
 }

@@ -26,3 +26,9 @@ export function showRenderPassDownload(anchor,job){
     anchor.download='Cycles-r'+job.revision+'-Passes.exr';
   }else anchor.removeAttribute('href');
 }
+
+export function showCompositor(button,projectId,result,jobs){
+  if(!button)return;
+  button.hidden=!(result?.paintSettings?.multilayer&&result.outputUrl&&!result.extensionRenderer);
+  button.onclick=button.hidden?null:()=>import('./render-compositor.mjs').then(m=>m.openCompositor(projectId,result,jobs));
+}

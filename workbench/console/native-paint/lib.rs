@@ -205,6 +205,7 @@ pub use path_trace_delivery::process as process_path_trace_delivery;
 pub use path_trace_artifacts::pack_path_trace_artifacts;
 mod render_exr;
 mod render_layers;
+pub mod render_compositor;
 mod render_exr_spaces;
 pub use render_exr::check_render_exr;
 mod document_png;

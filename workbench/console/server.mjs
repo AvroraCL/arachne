@@ -761,6 +761,10 @@ const server=http.createServer(async(req,res)=>{
     const paintInput=paintWrite?await body(req,operation==='assets'||operation==='photo-poster'?64*1024*1024+65536:undefined):undefined;
     // Cancelling an owned job must not depend on reading or flushing a draft.
     if(paintWrite&&parts.length===5){
+      if(operation==='render-compose'){
+        await (await import('./render-compositor.mjs')).compose(id,paintInput,res);
+        return;
+      }
       if(operation==='cancel'||operation==='render-cancel'){
         if(operation==='render-cancel'&&getJob(id,paintInput.jobId).type!=='paint-render')throw Error('只能取消出图任务');
         send(res,200,await cancel(id,paintInput.jobId));return;
