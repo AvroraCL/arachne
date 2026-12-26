@@ -116,6 +116,7 @@ mod mesh_winding;
 mod knife_screen;
 mod model_tools;
 mod modifier_order;
+mod geometry_nodes;
 mod mesh_material;
 mod model_state;
 mod model_upload;
@@ -787,6 +788,12 @@ mod wasm {
     pub unsafe extern "C" fn plan_arrangement(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::arrangement::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn geometry_nodes(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::geometry_nodes::process(bytes))
     }
 
     #[no_mangle]

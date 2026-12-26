@@ -694,3 +694,28 @@ test('M-01 双阵列按实例重排，局部顶点与 UV 留在原来的副本',
   const back=await evaluateMesh(resized.bytes,{index:1,operation:axis('X',2),move:-1});
   assert.deepEqual(sample(back.bytes,1),expected);
 });
+
+test('M-01 几何节点可重放、改参并按面积散布，保持原有材质和 UV',async()=>{
+  const node=nodeFor('Dorsal'),cutter=nodeFor('Cowl');
+  const operation={type:'geometryNodes',node,cutter,graph:[
+    {type:'scatter',count:5,seed:77},{type:'randomize',seed:11,angle:30,scale:.2}
+  ]};
+  const result=await evaluateMesh(source,{operation});
+  const repeat=await evaluateMesh(source,{operation});
+  assert.ok(result.bytes.equals(repeat.bytes));
+  const geometry=bytes=>{
+    const f=unpack(bytes),p=f.doc.meshes[f.doc.nodes[node].mesh].primitives[0];
+    const uv=rows(f,p.attributes.TEXCOORD_0,'VEC2'),points=rows(f,p.attributes.POSITION,'VEC3');
+    const ids=p.indices==null?uv.map((_,i)=>i):rows(f,p.indices,'SCALAR',true);
+    return [p.material,Array.from(ids,i=>uv[i]),Array.from(ids,i=>points[i])];
+  };
+  const [material,uv]=geometry(source),[next,layout,positions]=geometry(result.bytes);
+  assert.equal(material,next);
+  assert.equal(layout.length,uv.length*5);
+  assert.deepEqual(layout.slice(0,uv.length),uv);
+  assert.notDeepEqual(positions[0],positions[uv.length]);
+  const ring={...operation,graph:[{type:'ring',radius:25,count:3}]};
+  const changed=await evaluateMesh(result.bytes,{index:0,operation:ring});
+  assert.equal(geometry(changed.bytes)[1].length,uv.length*3);
+  await assert.rejects(()=>evaluateMesh(source,{operation:{...operation,graph:[{type:'ring',count:1e9,radius:2}]}}),/预算/);
+});

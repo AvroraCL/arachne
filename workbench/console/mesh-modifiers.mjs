@@ -5,10 +5,16 @@ import {blendData} from './mesh-corner-data.mjs';
 import {edgeKey,polygonNormal,triangles,worldMatrix} from './mesh-glb.mjs';
 import {editMesh} from './mesh-operators.mjs';
 
-export const surfaceModifiers=['autoBevel','shrinkwrap','decimate','curveDeform'];
+import {generateInstances} from './geometry-nodes.mjs';
+
+export const surfaceModifiers=['geometryNodes','autoBevel','shrinkwrap','decimate','curveDeform'];
 
 export function modifierParameters(op){
   const {type}=op;
+  if(type==='geometryNodes'){
+    if(!Array.isArray(op.graph)||!op.graph.length||op.graph.length>128)throw Error('几何节点无效');
+    return {graph:structuredClone(op.graph)};
+  }
   if(['difference','union','intersection'].includes(type)){
     const cutters=op.cutters??[op.cutter];
     if(!Array.isArray(cutters)||!cutters.length||cutters[0]!==op.cutter||new Set(cutters).size!==cutters.length||
@@ -203,7 +209,8 @@ export function applySurfaceModifier(op,context){
   const {doc,primitiveCount,part,reserveAtlas,indexSelection,transform}=context;
   const inputs=Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
   let width;
-  if(op.type==='curveDeform'||op.type==='shrinkwrap')deform(inputs,op,context);
+  if(op.type==='geometryNodes')generateInstances(inputs,op,context);
+  else if(op.type==='curveDeform'||op.type==='shrinkwrap')deform(inputs,op,context);
   else for(const [i,mesh] of inputs.entries()){
     if(op.type==='decimate'){reduce(mesh,op.factor);continue;}
     const metric=worldMatrix(doc,op.node).setPosition(0,0,0);

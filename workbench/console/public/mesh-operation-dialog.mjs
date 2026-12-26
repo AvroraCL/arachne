@@ -16,7 +16,8 @@ export function bevelHint(op,result){
   if(result.temporaryUV)return 'UV 已满，新增面使用临时重叠 UV，绘制前请重新展开　';
   return ['bevel','autoBevel'].includes(op.type)&&result.bevelMm<op.mm*(1-1e-10)?'限宽至 '+Number(result.bevelMm.toPrecision(4))+' mm　':'';
 }
-export const meshLabels={bisect:'平面剖切',knifeProject:'轮廓投影切割',multires:'分级雕刻',autoQuad:'自动四边面副本',quadPatch:'局部四边面重划',autoBevel:'倒角修改器',decimate:'简化',curveDeform:'曲线变形',shrinkwrap:'缩裹',vertexBevel:'顶点倒角',gridFill:'栅格填充',...objectEditLabels,deleteObjects:'删除物体',deleteElements:'删除网格元素',addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',solidify:'实体化',mirror:'镜像',array:'线性阵列',difference:'布尔差集',union:'布尔并集',intersection:'布尔交集',retopology:'重拓扑',loft:'曲线放样',voxel:'体素重构副本',subdivide:'细分曲面',weightedNormals:'面积加权法线',setNormals:'设置面角法线',dynamic:'动态拓扑雕刻',weld:'按距离合并'};
+import {nodeChain,geometryFields} from './node-chain.mjs';
+export const meshLabels={geometryNodes:'几何节点',bisect:'平面剖切',knifeProject:'轮廓投影切割',multires:'分级雕刻',autoQuad:'自动四边面副本',quadPatch:'局部四边面重划',autoBevel:'倒角修改器',decimate:'简化',curveDeform:'曲线变形',shrinkwrap:'缩裹',vertexBevel:'顶点倒角',gridFill:'栅格填充',...objectEditLabels,deleteObjects:'删除物体',deleteElements:'删除网格元素',addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',solidify:'实体化',mirror:'镜像',array:'线性阵列',difference:'布尔差集',union:'布尔并集',intersection:'布尔交集',retopology:'重拓扑',loft:'曲线放样',voxel:'体素重构副本',subdivide:'细分曲面',weightedNormals:'面积加权法线',setNormals:'设置面角法线',dynamic:'动态拓扑雕刻',weld:'按距离合并'};
 
 export function createMeshOperationDialog({request,preview,focus}){
   const dialog=document.createElement('dialog');dialog.className='paint-form-dialog mesh-smoothing-dialog';
@@ -41,7 +42,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     field(name,text,input);enhanceSelectMenu(input);return input;
   }
   function controls(op){
-    source=op;fields={};
+    source=op;fields={};content.querySelector('.node-chain')?.remove();
     content.querySelectorAll('label:not([data-history]),[data-loft],[data-uv-warning],.modifier-display-options').forEach(el=>el.remove());
     const creation=op?.type==='addPrimitive';
     form.elements.preview.hidden=form.querySelector('[type=submit]').hidden=!op;
@@ -115,6 +116,12 @@ export function createMeshOperationDialog({request,preview,focus}){
       numeric('angle','最小夹角（°）',op.angle??30,'any',0,180);
       numeric('mm','倒角宽度（mm）',op.mm??1,'any',.000001);
     }
+    if(type==='geometryNodes'){
+      const choices=objects.filter(o=>o.id!==op.node).map(o=>[o.id,o.label]);
+      const target=select('surface','散布表面',choices,op.cutter??choices[0]?.[0]);
+      const show=rows=>target.closest('label').hidden=!rows.some(n=>n.type==='scatter');
+      fields.chain=nodeChain(content,geometryFields,op.graph??[{type:'line',count:3,x:100,y:0,z:0}],show);
+    }
     if(type==='curveDeform'){
       select('path','路径',[['arc','圆弧'],['curve','样条曲线']],op.control?'curve':'arc');
       numeric('angle','圆弧角度（°）',op.angle??45,'any',-360,360);
@@ -183,7 +190,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(type==='loop')numeric('factor','沿边位置（%）',100*(op.factor??.5),'any',.001,99.999);
     if(index==null&&!op.targets&&['extrude','inset','loop','bevel'].includes(type))
       select('scope','编辑范围',[['result','当前网格'],['source','原件及其镜像、阵列副本']],'result');
-    if(['autoBevel','decimate','curveDeform','shrinkwrap','solidify','array','mirror','difference','union','intersection','weightedNormals','subdivide'].includes(type)){
+    if(['autoBevel','decimate','curveDeform','geometryNodes','shrinkwrap','solidify','array','mirror','difference','union','intersection','weightedNormals','subdivide'].includes(type)){
       const group=document.createElement('fieldset');
       group.className='modifier-display-options';group.setAttribute('aria-label','修改器显示');
       fields.display={};
@@ -253,6 +260,13 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(fields.material)op.uniqueMaterial=fields.material.value==='unique';
     if(fields.profile)Object.assign(op,{profile:fields.profile.valueAsNumber,clampOverlap:fields.clampOverlap.checked});
     if(fields.segments)op.segments=fields.segments.valueAsNumber;
+    if(fields.chain){
+      op.graph=fields.chain();
+      if(op.graph.some(n=>n.type==='scatter')){
+        if(!fields.surface.value)throw Error('请先选择散布表面');
+        op.cutter=Number(fields.surface.value);
+      }else delete op.cutter;
+    }
     if(fields.cutter){
       if(fields.cutter.value==='')throw Error('需要另一个物体作为切割体');
       op.cutter=Number(fields.cutter.value);
