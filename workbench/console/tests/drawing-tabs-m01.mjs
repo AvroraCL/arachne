@@ -7,9 +7,11 @@ export async function checkDrawingTabs({browser,origin,api,id,evidence}){
   const names=['底图','编号','蒙版稿'];
   const operations=names.flatMap((name,i)=>{
     const base={op:'image',documentId:'drawing'+i};
-    return [{...base,action:'create',patch:{width:1024,height:1024,name}},
+    return [{...base,action:'create',patch:{width:1024,height:i===2?512:1024,name}},
       {...base,action:'addLayer',layerId:'ink'+i,kind:'pixel',patch:{name:'画层'+i}}];
   });
+  operations.push({op:'image',action:'stroke',documentId:'drawing2',layerId:'ink2',target:'pixels',
+    stroke:{uv:true,rect:[.2,.45,.8,.55],color:'#ff6333',opacity:1,erase:false}});
   await api(route+'/paint/commands',{revision:original.revision,operations});
   const before=await api(route),errors=[];
   const page=await browser.newPage({viewport:{width:1440,height:940}});
@@ -19,7 +21,7 @@ export async function checkDrawingTabs({browser,origin,api,id,evidence}){
   const tab=name=>editor.getByRole('tab',{name,exact:true});
   const button=name=>editor.getByRole('button',{name,exact:true});
   const open=async()=>{
-    await page.locator('[data-area-mode=drawing]').click();
+    await page.locator('[data-area-mode=drawing]').click({timeout:30000});
     await editor.waitFor();
   };
   const shot=name=>page.screenshot({path:path.join(evidence,name+'.png')});
@@ -44,7 +46,15 @@ export async function checkDrawingTabs({browser,origin,api,id,evidence}){
     await button('关闭标签 底图').click();
     await editor.getByRole('tab',{name:'编号',selected:true}).waitFor();
     await button('关闭标签 编号').click();await canvas.waitFor({state:'hidden'});
-    await picker('编号');await canvas.waitFor();
+    const boards=page.getByRole('dialog',{name:'画板总览'}),boardButton=name=>boards.getByRole('button',{name,exact:true});
+    await button('画板总览').click();
+    await boards.locator('canvas').nth(2).waitFor();
+    assert.equal(await boardButton('打开画板 蒙版稿').locator('canvas').evaluate(c=>{
+      const [r,g,b,a]=c.getContext('2d').getImageData(c.width/2,c.height/2,1,1).data;
+      return c.width===2*c.height&&r>g&&g>b&&a===255;
+    }),true);
+    await shot('board-overview');
+    await boardButton('打开画板 编号').click();await canvas.waitFor();
     await picker('底图');await tab('编号').click();
     assert.deepEqual(await labels(),['编号','底图']);
     assert.equal((await api(route)).revision,before.revision);
@@ -96,6 +106,19 @@ export async function checkDrawingTabs({browser,origin,api,id,evidence}){
     await canvas.focus();await page.keyboard.press((process.platform==='darwin'?'Meta':'Control')+'+d');
     await bar.waitFor({state:'hidden'});
     console.log('PASS contextual invert, feathered fill, matching mask, hide and restore');
+    await button('画板总览').click();
+    await boardButton('重命名 蒙版稿').click();
+    const nameInput=boards.getByLabel('画板名称');
+    await nameInput.fill('横版稿');await nameInput.press('Enter');await boards.waitFor({state:'hidden'});
+    await editor.getByRole('tab',{name:'编号',selected:true}).waitFor();
+    await button('画板总览').click();await boardButton('复制 横版稿').click();
+    await boards.waitFor({state:'hidden'});
+    const documents=(await api(route)).paint.imageDocuments;
+    assert.equal(documents.drawing2.name,'横版稿');
+    const copied=Object.entries(documents).find(([id])=>!id.startsWith('drawing'));
+    assert.equal(copied[1].height,512);
+    await editor.getByRole('tab',{name:copied[1].name,selected:true}).waitFor();
+    console.log('PASS board thumbnail geometry, saved color, reopen, rename and duplicate');
     assert.deepEqual(errors,[]);
   }catch(error){console.error(errors);await shot('tabs-failure');throw error;}
 }

@@ -52,6 +52,7 @@ import {registerEditorCommands} from './editor-commands.mjs';
 import {hasAssetDrag,readAssetDrag,assetDropHint} from './paint-asset-drag.mjs';
 import {createSelectionActions} from './image-selection-actions.mjs';
 import {createDocumentTabs} from './image-document-tabs.mjs';
+import {showBoardOverview} from './image-board-overview.mjs';
 import {createImageEditorSelection} from './image-editor-selection.mjs';
 import {pauseImageThumbnail,updateImageThumbnail} from './image-layer-thumbnails.mjs';
 import {createImageGradientTool} from './image-gradient-tool.mjs';
@@ -288,7 +289,16 @@ export function createDocumentEditor(ctx,bridge){
     selectImage(project,{...trail.at(-1),target:'pixels',sourceTrail:trail.slice(0,-1)},{reveal:true});
   });
   backToParent.hidden=true;
-  header.append(backToParent,picker,create,dimensions,channel,destination,bind,copy,paste,importButton,exportGroup);headerControls(ctx,header);
+  const overview=chromeButton(button('画板总览',()=>showBoardOverview({
+    project,signal,limit:imageDocumentLimit,canSwitch:canSwitchImage,
+    open:id=>tabs.open(id),create:()=>create.click(),
+    async edit(documentId,operation){
+      await commandAt(project,imageSelectionOrigin(project),{documentId,...operation});
+      return operation.newDocumentId;
+    }
+  })),'grid');
+  overview.setAttribute('aria-haspopup','dialog');
+  header.append(backToParent,picker,overview,create,dimensions,channel,destination,bind,copy,paste,importButton,exportGroup);headerControls(ctx,header);
   const options=el('div','document-tool-options'),toolName=el('strong','document-current-tool','抓手');
   const editTarget=el('span','document-edit-target'),targetLayerName=el('span'),targetKind=el('span');
   editTarget.append(targetLayerName,'　',targetKind);

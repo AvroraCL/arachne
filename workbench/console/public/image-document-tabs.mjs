@@ -116,5 +116,5 @@ export function createDocumentTabs({host,view,saved,canSwitch,select,readPose,re
     render(documents);
     return current;
   }
-  return {sync,getState:()=>Object.fromEntries(records)};
+  return {sync,open:change,getState:()=>Object.fromEntries(records)};
 }
