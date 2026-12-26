@@ -594,6 +594,24 @@ test('an unreadable snapshot does not modify the saved project or other undo ent
   assert.equal(restoreProjectHistory(folder,later,'undo').restored.paint.layers[0].opacity,.8);
 });
 
+test('revisiting an earlier state repairs its damaged snapshot before a new undo depends on it',t=>{
+  const folder=testFolder(t),first=project(0),changed=project(1,.8);
+  const initial=appendProjectHistory(folder,first,changed);
+  publish(folder,changed,initial);
+  const hash=initial.undo[0].hash;
+  const file=path.join(folder,'history-snapshots',hash+'.json.gz');
+  // A valid gzip stream with the wrong content also cannot be reused by hash.
+  fs.writeFileSync(file,gzipSync(JSON.stringify(changed)));
+  const revisited=project(2);
+  publish(folder,revisited,appendProjectHistory(folder,changed,revisited));
+  const last=project(3,.25),index=appendProjectHistory(folder,revisited,last);
+  publish(folder,last,index);
+  assert.equal(index.undo.at(-1).hash,hash);
+  assert.equal(restoreProjectHistory(folder,last,'undo').restored.paint.layers[0].opacity,1);
+  assert.equal(restoreProjectHistory(folder,last,'undo',3).restored.paint.layers[0].opacity,1);
+  assert.equal(createHash('sha256').update(gunzipSync(fs.readFileSync(file))).digest('hex'),hash);
+});
+
 test('history can read older gzip snapshots and respects inline saves from a downgraded app',t=>{
   const folder=testFolder(t),historyFile=path.join(folder,'history.json');
   const snapshots=path.join(folder,'history-snapshots');

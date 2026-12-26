@@ -3,7 +3,7 @@ use crate::validate_project;
 use crate::file_hash::digest_hex;
 use crate::history_change::{changed_glb, describe, Change};
 use crate::transaction::{
-    append_operation, clear_stage, create_stage, path_exists, prepare_directory, remove_file,
+    append_operation, clear_stage, create_stage, prepare_directory, remove_file,
     open_working_project, parse_project_revision, recover, replace, save_if_current, matches_base, sync_write, take_host_error, Failure, HostReader,
 };
 use crate::workspace_paths::Layout;
@@ -850,6 +850,21 @@ fn snapshot_file(hash: &str) -> String {
     format!("{SNAPSHOTS}/{hash}.json.gz")
 }
 
+// A damaged file can still have the expected content-addressed name. Compare
+// with the current bytes while we have them, without decoding a second document.
+fn matches_snapshot(file: HostReader, expected: &[u8]) -> bool {
+    let mut decoder = flate2::read::MultiGzDecoder::new(file);
+    let mut buffer = [0u8; 16 * 1024];
+    for chunk in expected.chunks(buffer.len()) {
+        let part = &mut buffer[..chunk.len()];
+        if decoder.read_exact(part).is_err() || part != chunk {
+            return false;
+        }
+    }
+    // Reading through the footer also verifies the final gzip checksum.
+    matches!(decoder.read(&mut buffer[..1]), Ok(0))
+}
+
 fn save_snapshot(document: &RawValue, layout: &Layout) -> Option<String> {
     let mut content: Document<'_> = serde_json::from_str(document.get()).ok()?;
     let source = layout.map_raw_source(content.get("source")?, true)?;
@@ -858,7 +873,7 @@ fn save_snapshot(document: &RawValue, layout: &Layout) -> Option<String> {
     let input = serde_json::to_vec(&content).ok()?;
     let hash = digest_hex(Sha256::digest(&input));
     let file = snapshot_file(&hash);
-    if path_exists(&file) {
+    if HostReader::open(&file).ok()?.is_some_and(|reader| matches_snapshot(reader, &input)) {
         return Some(hash);
     }
     let bytes = compress(&input)?;
