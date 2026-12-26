@@ -1,4 +1,5 @@
 import {cropDrawing} from './drawing-crop.mjs';
+import {chooseMaskBitmap,exportMaskBitmap} from './drawing-bitmap-mask.mjs';
 import {quickMask} from './drawing-quick-mask.mjs';
 import {drawingSampler} from './drawing-sampler.mjs';
 import {drawingShortcuts} from './drawing-shortcuts.mjs';
@@ -221,7 +222,7 @@ export function createDocumentEditor(ctx,bridge){
   openInput.setAttribute('aria-label','选择图片作为新文档');
   openInput.onchange=()=>{const file=openInput.files[0];openInput.value='';if(file)void run(()=>openPhoto(file));};
   const importButton=chromeButton(button('导入图片至画布',()=>importInput.click()),'importImage');
-  importButton.title='图片和 SVG 置入当前画布，PSD 和 ORA 新建分层画板';
+  importButton.title='图片和 SVG 置入当前画布，SVG 实例展开为路径，裁剪保留为组蒙版。PSD 和 ORA 新建分层画板';
   importInput.onchange=()=>{
     const file=importInput.files[0];
     importInput.value='';
@@ -1893,7 +1894,9 @@ export function createDocumentEditor(ctx,bridge){
     await project.commands(operations,origin);
     if(!disposed&&stillOnImageSelection(project,origin)){
       selectImage(project,{documentId,layerId,target:'pixels'},{reveal:true});
-      reportClipboard(imageSelectionOrigin(project),'SVG 已导入为 '+operations.filter(op=>op.kind==='shape').length+' 个路径图层');
+      const masks=operations.filter(op=>op.action==='createMask').length;
+      reportClipboard(imageSelectionOrigin(project),'SVG 已导入为 '+operations.filter(op=>op.kind==='shape').length+' 个路径图层'+
+        (masks?'，保留 '+masks+' 个裁剪组蒙版':''));
     }
   }
   async function openPhoto(file){
@@ -2612,6 +2615,7 @@ export function createImagePanel(type,ctx){
     dropNote.hidden=true;host.append(dropNote,feedback,actions);
   }
   const rows=new Map();
+  const maskLife=type==='layers'?new AbortController():null;
   const menu=type==='layers'?createContextActions('图像图层操作',failure=>ctx.error(failure)):null;
   // Keep one row of previews ahead of the scroll position. Image thumbnails share
   // the worker that renders the active canvas, so offscreen rows must not queue work.
@@ -3020,6 +3024,14 @@ export function createImagePanel(type,ctx){
       }
     });
   }
+  async function setBitmapMask(item,origin){
+    const patch=await chooseMaskBitmap(project.document,currentDocument(project),item,maskLife.signal);
+    if(!patch||disposed)return;
+    if(!stillOnImageSelection(project,origin)||project.document.revision!==origin.revision)
+      throw Error('图层或画板已变化，请重新选择蒙版图片');
+    await commandAt(project,origin,{action:'updateLayer',layerId:item.id,patch});
+    if(!disposed&&stillOnImageSelection(project,origin))selectImage(project,{layerId:item.id,target:'mask',inspectMask:false});
+  }
   function openLayerMenu(event,view,anchor){
     if(ctx.busy?.()||event.target.closest('input'))return;
     const item=view.item,layers=currentDocument(project)?.layers,index=layers?.findIndex(layer=>layer.id===item.id);
@@ -3106,6 +3118,8 @@ export function createImagePanel(type,ctx){
         enabled:editable&&!!imageClippingBase(layers,index),
         run:()=>commandAt(project,origin,{action:'setClipping',layerId:item.id,clipped:!item.clipped})}]),
       {label:hasMask?'选择蒙版':'添加蒙版',icon:'mask',enabled:editable||hasMask,run:()=>selectLayerMask(item,origin)},
+      {label:hasMask?'替换蒙版底图…':'从图片添加蒙版…',icon:'image',enabled:editable,
+        run:()=>setBitmapMask(item,origin)},
       {label:'从透明度载入选区',icon:'marquee',enabled:item.kind!=='adjustment',
         run:()=>ctx.sampleLayerSelection?.(origin,item.id,'alpha','replace')},
       {label:'从可见范围载入选区',icon:'marquee',enabled:item.kind!=='adjustment'&&layerIsVisible(layers,item),
@@ -3117,6 +3131,8 @@ export function createImagePanel(type,ctx){
           run:update({maskLinked:item.maskLinked===false})},
         {label:'单独查看蒙版',icon:'eye',shortcut:menuShortcut('Alt+点击'),run:()=>selectLayerMask(item,origin,{inspect:true})},
         {label:item.maskEnabled?'停用蒙版':'启用蒙版',icon:'mask',enabled:editable,run:update({maskEnabled:!item.maskEnabled})},
+        {label:'导出蒙版 PNG',icon:'download',title:'按画板尺寸导出灰度图，包括密度和羽化',
+          run:()=>exportMaskBitmap(origin,item,maskLife.signal)},
         {label:'反相蒙版',icon:'invert',enabled:editable,run:maskAction('invertMask')},
         {label:'删除蒙版',icon:'trash',enabled:editable,run:maskAction('removeMask')}
       ]:[{label:ctx.imageSelection?.(origin)?'用蒙版隐藏选区':'用蒙版隐藏全部',icon:'mask',enabled:editable,
@@ -3858,6 +3874,7 @@ export function createImagePanel(type,ctx){
       curveEditor?.dispose();curveEditor=null;
       if(adjustmentEditing)clearAdjustment(adjustmentEditing.owner);
       unsub();
+      maskLife?.abort();
       thumbnailObserver?.disconnect();
       finishRename({commit:false});
       clearRows();
