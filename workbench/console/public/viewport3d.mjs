@@ -3,6 +3,7 @@ import {decalChart,projectorCutoff} from './chromove-decal-chart.mjs';
 import {proxyBudget,underPressure} from './texture-resources.mjs';
 import {bindResourceRenderer,onResourceBudgetChange} from './resource-budget.mjs';
 import {materialPager} from './texture-pager.mjs';
+import {materialToolSurfaces} from './material-components.mjs';
 import {slotColorShape,slotCoverage,nextSlotDetail,readSlotDetail,flatSlotInfo,
   shareSlotDetails,slotGroups,detachSlotMaps,slotColorReserve,slotColorRecovery,shrinkSlotProxies} from './viewport-slot-detail.mjs';
 import {proxySize,textureLayout} from './texture-layout.mjs';
@@ -1655,17 +1656,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   const uvRay=new THREE.Raycaster(),uvPointer=new THREE.Vector2();
   function materialToolContext(slot,components=false){
     if(!model||!camera||host.dataset.state!=='ready')return null;
-    const objects=new Map(),surfaces=[],bounds=new THREE.Box3().setFromObject(model,true);
-    model.traverse(mesh=>{
-      if(!mesh.isMesh)return;
-      const materials=mesh.userData.viewportOriginalMaterials??[mesh.material].flat();
-      if(!materials.some(m=>(m.userData.sourceMaterial||m.name)===slot))return;
-      const owner=modelingOwner(mesh),id=owner?.userData.modelingObject;
-      if(!Number.isInteger(id))return;
-      const name=owner.userData.modelingLabel||owner.name;
-      objects.set(id,doc.paint.objectNames?.[name]||name||'物体 '+id);
-      if(components)surfaces.push({mesh,id,materials,slot});
-    });
+    const {objects,surfaces,bounds}=materialToolSurfaces(previewModel||model,slot,components,doc.paint.objectNames);
     return {host,canvas:renderer.domElement,getCamera:()=>camera,objects,surfaces,bounds,scene,request,
       pick(x,y){
         const hit=pickTargetUV(x,y,true,false,components);
@@ -1678,7 +1669,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     if(!rect.width||!rect.height)return null;
     uvPointer.set((clientX-rect.left)/rect.width*2-1,1-(clientY-rect.top)/rect.height*2);
     uvRay.setFromCamera(uvPointer,camera);
-    const root=includeSource&&!materialTool?(previewModel||model):model;
+    const root=includeSource?(previewModel||model):model;
     const hit=uvRay.intersectObject(root,true).find(hit=>pickVisible(hit.object,root));
     if(!hit?.uv||!hit.face)return null;
     const material=Array.isArray(hit.object.material)?hit.object.material[hit.face.materialIndex]:hit.object.material;
@@ -1689,7 +1680,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     if(!uv)return null;
     const normal=hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld));
     const extent=includeSource&&name!==doc.source.material?new THREE.Box3().setFromObject(hit.object).getSize(new THREE.Vector3()).length():null;
-    return {objectId:modelingOwner(hit.object)?.userData.modelingObject,sourceMaterial:name!==doc.source.material?name:null,extent,u:hit.uv.x,v:hit.uv.y,triangle:[hit.face.a,hit.face.b,hit.face.c].map(i=>[uv.getX(i),uv.getY(i)]),
+    return {objectId:modelingOwner(hit.object.userData.original??hit.object)?.userData.modelingObject,sourceMaterial:name!==doc.source.material?name:null,extent,u:hit.uv.x,v:hit.uv.y,triangle:[hit.face.a,hit.face.b,hit.face.c].map(i=>[uv.getX(i),uv.getY(i)]),
       ...(materialTool?{mesh:hit.object,faceIndex:hit.faceIndex}:{}),point:fromView(hit.point),normal:fromView(normal)};
   }
   function focusDistanceAt(clientX,clientY,renderVisibility={}){

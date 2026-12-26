@@ -1,6 +1,26 @@
 import * as THREE from 'three';
 import {materialComponents,componentMask} from './uv-selection-geometry.mjs';
 
+// The modeling editor hides its source root. Pick, measure and highlight the
+// displayed clone, resolving only material identity and owner from the source.
+export function materialToolSurfaces(root,slot,components,names){
+  const objects=new Map(),surfaces=[],bounds=new THREE.Box3().setFromObject(root,true);
+  root.traverse(mesh=>{
+    if(!mesh.isMesh)return;
+    const source=mesh.userData.original??mesh;
+    const materials=source.userData.viewportOriginalMaterials??[source.material].flat();
+    if(!materials.some(m=>(m.userData.sourceMaterial||m.name)===slot))return;
+    let owner=source;
+    while(owner&&owner.userData.modelingObject===undefined)owner=owner.parent;
+    const id=owner?.userData.modelingObject;
+    if(!Number.isInteger(id))return;
+    const name=owner.userData.modelingLabel||owner.name;
+    objects.set(id,names?.[name]||name||'物体 '+id);
+    if(components)surfaces.push({mesh,id,materials,slot});
+  });
+  return {objects,surfaces,bounds};
+}
+
 // Read the rendered triangles without welding, editing indices or touching UVs.
 // Lookup by the raycaster's mesh + faceIndex, including indexed material groups.
 export function componentSurface(surfaces){
@@ -8,7 +28,8 @@ export function componentSurface(surfaces){
   let count=0;
   for(const {mesh,id,materials,slot} of surfaces){
     const {index,attributes:{position,uv},groups}=mesh.geometry;
-    if(!position||!uv||mesh.isInstancedMesh||mesh.isSkinnedMesh)throw Error('连通块保护需要有 UV 的静态网格');
+    const source=mesh.userData.original??mesh;
+    if(!position||!uv||mesh.isInstancedMesh||mesh.isSkinnedMesh||source.isInstancedMesh||source.isSkinnedMesh)throw Error('连通块保护需要有 UV 的静态网格');
     const length=index?.count??position.count;
     const parts=Array.isArray(mesh.material)?groups:[{start:0,count:length,materialIndex:0}];
     for(const part of parts){

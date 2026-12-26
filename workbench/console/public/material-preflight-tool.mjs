@@ -84,7 +84,7 @@ export function preflightTool({view,project,layer,root,tools,status,apply,signal
   for(const range of model.ranges){
     const {mesh}=range;
     for(let node=mesh;node;node=node.parent){
-      if(node.visible)continue;
+      if(node.visible&&(node!==mesh||mesh.layers.test(view.getCamera().layers)))continue;
       for(let i=0;i<range.length;i++)hidden.add(model.labels[range.offset+i]);
       break;
     }

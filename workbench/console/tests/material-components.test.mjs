@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {componentSurface} from '../public/material-components.mjs';
+import {componentSurface,materialToolSurfaces} from '../public/material-components.mjs';
 
 function panel(id,x,uvX=0,uvY=.125){
   const geometry=new THREE.BufferGeometry();
@@ -17,6 +17,22 @@ function panel(id,x,uvX=0,uvY=.125){
   return {mesh,id,slot:'metal',materials:[mesh.material]};
 }
 function hit(model,p,faceIndex=0){return model.pick({mesh:p.mesh,faceIndex});}
+
+test('modeling preview picks visible clone faces with source slot and owner identities',()=>{
+  const source=new THREE.Group(),preview=new THREE.Group(),a=panel(7,0);
+  source.visible=false;source.userData.modelingObject=7;source.name='panel';source.add(a.mesh);
+  const clone=new THREE.Mesh(a.mesh.geometry,new THREE.MeshBasicMaterial());
+  clone.userData.original=a.mesh;preview.add(clone);preview.position.x=3;
+  const {objects,surfaces,bounds}=materialToolSurfaces(preview,'metal',true,{panel:'Panel A'});
+  assert.equal(objects.get(7),'Panel A');
+  assert.equal(bounds.min.x,3);
+  const model=componentSurface(surfaces);
+  assert.equal(hit(model,a),undefined);
+  const key=hit(model,{mesh:clone});
+  assert.equal(model.parts.get(key).id,7);
+  assert.equal(model.positions(new Set([key]))[0],3);
+  assert.equal(materialToolSurfaces(source,'metal',true).surfaces[0].mesh,a.mesh);
+});
 
 test('material components bridge UV splits, respect object and point boundaries, and match within scope',()=>{
   const a=panel(5,0),b=panel(5,2,.5),c=panel(6,0,.75),d=panel(5,1,.25);
