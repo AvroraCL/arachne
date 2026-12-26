@@ -12,7 +12,7 @@ import {callProjectStorage,replaceJsonFile} from './project-transaction.mjs';
 import {resolveSource,portableSource,workspacePathLayout} from './workspace-paths.mjs';
 import {listProjectRecords,readProjectRecord,readProjectRecordBytes,readProjectSnapshotRecord,readProjectHead,publishNewProject,recoverProjectTransaction} from './project-transaction.mjs';
 import {prepareProjectFork} from './file-fingerprint.mjs';
-import {commitProjectRevision,listProjectHistory,moveProjectHistory} from './project-history-store.mjs';
+import {commitDraftBatch,commitProjectRevision,draftDelta,listProjectHistory,moveProjectHistory} from './project-history-store.mjs';
 
 export const ROOT=path.dirname(fileURLToPath(import.meta.url));
 export const DATA=dataDirectory(ROOT);
@@ -170,14 +170,21 @@ export function flushProject(id){
     // transaction may already be installed. Never infer identity from rev alone.
     while(entry.pending.length){
       const item=entry.pending[0];
+      let count=1;
+      if(item.delta)while(entry.pending[count]?.delta&&entry.pending[count].limit===item.limit)count++;
       try{
-        const saved=commitProjectRevision(folder,item.expected,item.next,item.updated,{summary:item.summary},item.draft,item.limit,item.weldStart);
+        let saved=item.delta&&commitDraftBatch(folder,entry.pending.slice(0,count));
+        if(!saved){
+          count=1;
+          saved=commitProjectRevision(folder,item.expected,item.next,item.updated,{summary:item.summary},item.draft,item.limit,item.weldStart);
+        }
         finishRevision(saved);
       }catch(error){
-        if(!entry.flushError||error.status!==409||error.currentRevision!==item.next.revision||
-           !isDeepStrictEqual(readProjectRecord(projects,id,workspacePathLayout()),item.next))throw error;
+        const last=entry.pending[count-1].next;
+        if(!entry.flushError||error.status!==409||error.currentRevision!==last.revision||
+           !isDeepStrictEqual(readProjectRecord(projects,id,workspacePathLayout()),last))throw error;
       }
-      entry.pending.shift();
+      entry.pending.splice(0,count);
       entry.flushError=null;
     }
     const state=projectFileState(id);
@@ -336,8 +343,12 @@ export function commitCurrent(before,expected,mutator,summary,weldStart,{deferre
     const entry=rememberHotProject(before.id,next,undefined,undefined,{checkedScene:scenePatch,readOnly});
     // A queued revision can also reuse the private, read-only cache snapshot.
     // Following edits always replace entry.doc and leave this revision intact.
-    const flushNow=(entry.pending.length+2)*entry.bytes>=DEFERRED_BYTES||entry.pending.length>=15;
-    entry.pending.push({expected,next:entry.doc,updated,summary,weldStart,draft,limit:historyLimit(before.id)});
+    const delta=readOnly&&weldStart==null?draftDelta(before,entry.doc):null;
+    // A shared panorama is one immutable string across all queued revisions.
+    const shared=delta?.hdr?entry.doc.paint.renderLighting.world.hdr.length:0;
+    const bytes=Math.max(0,entry.bytes-shared);
+    const flushNow=entry.bytes+bytes+entry.pending.reduce((n,item)=>n+item.bytes,0)>=DEFERRED_BYTES||entry.pending.length>=15;
+    entry.pending.push({expected,next:entry.doc,updated,summary,weldStart,draft,limit:historyLimit(before.id),delta,bytes});
     if(flushNow)flushProject(before.id);
     else scheduleDeferredFlush(before.id,entry);
     return next;

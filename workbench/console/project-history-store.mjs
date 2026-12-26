@@ -6,6 +6,8 @@ const invalid=()=>Object.assign(Error('工程历史记录无法读取，已保�
 function history(folder,operation,request,receipt=false){
   const result=receipt?callProjectStorage(folder,'travel-receipt',request)
     :callProjectStorage(folder,'history',[operation,request]);
+  // Older storage helpers return an empty envelope for unknown operations.
+  if(result===undefined&&operation===6)return null;
   if(result===undefined)throw invalid();
   if(result?.saveError==='pending')throw invalidProjectTransaction();
   if(result?.saveError==='write')throw Error('无法写入或恢复工程保存记录');
@@ -33,6 +35,28 @@ export const restoreProjectHistory=(folder,current,direction,steps=1,updated=nul
 
 export const commitProjectRevision=(folder,expected,after,updated,operation,draft=false,limit=50,weldStart)=>
   history(folder,4,[{...options(),draft,limit,weldStart},expected,after,updated,operation]);
+
+// Only an immutable scene edit may reuse fields from its immediate parent.
+// A literal null or missing property in any other edit remains a real change.
+export function draftDelta(before,after){
+  const retained=Object.keys(after.paint).filter(key=>
+    after.paint[key]!==null&&typeof after.paint[key]==='object'&&before.paint[key]===after.paint[key]);
+  const sky=after.paint.renderLighting?.world?.hdr;
+  const hdr=!retained.includes('renderLighting')&&typeof sky==='string'&&sky.length>=65536&&
+    sky===before.paint.renderLighting?.world?.hdr;
+  const paint={...after.paint};
+  for(const key of retained)paint[key]=null;
+  if(hdr){
+    const light=paint.renderLighting;
+    paint.renderLighting={...light,world:{...light.world,hdr:null}};
+  }
+  return {retained,hdr,document:{...after,paint}};
+}
+
+export function commitDraftBatch(folder,items){
+  const edits=items.map(({expected,summary,delta})=>({expected,operation:{summary},...delta}));
+  return history(folder,6,[{...options(),draft:true,limit:items[0].limit},edits]);
+}
 
 export const moveProjectHistory=(folder,id,expected,direction,steps,updated,limit=50,receipt=false)=>
   history(folder,5,[{...options(),limit},id,expected??null,direction??null,steps,updated],receipt&&expected!=null);

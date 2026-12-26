@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {gzipSync,gunzipSync} from 'node:zlib';
-import {appendProjectHistory,commitProjectRevision,listProjectHistory,moveProjectHistory,restoreProjectHistory,storedProjectHistory,pruneHistorySnapshots} from '../project-history-store.mjs';
+import {appendProjectHistory,commitDraftBatch,commitProjectRevision,draftDelta,listProjectHistory,moveProjectHistory,restoreProjectHistory,storedProjectHistory,pruneHistorySnapshots} from '../project-history-store.mjs';
 import {saveProjectTransaction} from '../project-transaction.mjs';
 import {workspaceRoot} from '../workspace-paths.mjs';
 
@@ -254,6 +254,33 @@ test('failed deferred drafts survive a blocked snapshot directory and retry once
     assert.equal(JSON.parse(fs.readFileSync(external)).name,'external');
   `],{encoding:'utf8',env:{...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}});
   assert.equal(run.status,0,run.stderr);
+});
+
+test('incremental scene drafts publish together and retain every operation, sky and undo state',t=>{
+  const folder=testFolder(t),file=path.join(folder,'project.json'),draft=path.join(folder,'project-draft.json');
+  const hdr='x'.repeat(128*1024);
+  const base={...project(0),workflowType:'pbr_paint',schemaVersion:1,canvas:{width:256,height:256},layers:[],assets:{},fonts:{}};
+  base.paint.renderLighting={world:{fog:0,hdr}};
+  fs.writeFileSync(file,JSON.stringify(base));
+  const scene=n=>({...base,revision:n,updated:new Date(n).toISOString(),
+    paint:{...base.paint,renderLighting:{world:{hdr,fog:n/10}}}});
+  const first=scene(1),second=scene(2);
+  const batch=[base,first].map((doc,i)=>({expected:i,limit:50,summary:'edit'+i,delta:draftDelta(doc,scene(i+1))}));
+  assert.ok(JSON.stringify(batch).length<2048);
+  assert.throws(()=>commitDraftBatch(folder,[batch[0],{...batch[1],expected:9}]),{status:409});
+  assert.equal(fs.existsSync(draft),false);
+  assert.equal(fs.existsSync(path.join(folder,'history.json')),false);
+  assert.equal(commitDraftBatch(folder,batch).revision,2);
+  assert.deepEqual(JSON.parse(fs.readFileSync(draft)),second);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)),base);
+  const log=fs.readFileSync(path.join(folder,'operations.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
+  assert.deepEqual(log.map(op=>[op.revision,op.summary]),[[1,'edit0'],[2,'edit1']]);
+  assert.deepEqual(moveProjectHistory(folder,'work',2,'undo',1,new Date().toISOString()).restored.paint,first.paint);
+  assert.deepEqual(moveProjectHistory(folder,'work',3,'redo',1,new Date().toISOString()).restored.paint,second.paint);
+  for(const value of [null,undefined,'replaced']){
+    const changed=scene(3);changed.paint.renderLighting.world.hdr=value;
+    assert.equal(draftDelta(second,changed).hdr,false);
+  }
 });
 
 function publish(folder,doc,index){

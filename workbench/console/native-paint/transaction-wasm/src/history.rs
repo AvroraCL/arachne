@@ -391,11 +391,13 @@ fn read_working() -> Result<Vec<u8>, WorkingError> {
     Ok(bytes)
 }
 
-fn publish_revision(
+type LogEntry<'a> = (u64, &'a str, BTreeMap<&'a str, &'a RawValue>);
+
+fn publish_revision<'a>(
     layout: &Layout,
     document: Document<'_>,
     index: &Index,
-    operation: BTreeMap<&str, &RawValue>,
+    operations: impl IntoIterator<Item = LogEntry<'a>>,
     include_document: bool,
     draft: bool,
 ) -> Option<Vec<u8>> {
@@ -412,7 +414,7 @@ fn publish_revision(
         restored: Option<Document<'a>>,
     }
     let revision = revision(&document)?;
-    let time: &str = serde_json::from_str(document.get("updated").copied()?.get()).ok()?;
+    let _: &str = serde_json::from_str(document.get("updated").copied()?.get()).ok()?;
     let source = match layout.map_raw_source(document.get("source")?, true) {
         Some(source) => source,
         None => return history_error("登记路径无效或越出工作区"),
@@ -430,10 +432,12 @@ fn publish_revision(
         Err(Failure::Host) => return Some(br#"{"saveError":"write"}"#.to_vec()),
     };
     // Journaling is best-effort after the document and history are durable.
-    let log_warning = match append_operation(revision, time, operation) {
-        Ok(()) => None,
-        Err(_) => Some(take_host_error().unwrap_or_else(|| "操作日志数据无效".into())),
-    };
+    let mut log_warning = None;
+    for (number, time, operation) in operations {
+        if append_operation(number, time, operation).is_err() {
+            log_warning = Some(take_host_error().unwrap_or_else(|| "操作日志数据无效".into()));
+        }
+    }
     // The saved index is now authoritative. A cleanup error cannot fail the save.
     let prune_warning = match prune_index(index) {
         Ok(()) => None,
@@ -491,8 +495,12 @@ fn commit(bytes: &[u8]) -> Option<Vec<u8>> {
     if let Some(start) = options.weld_start {
         index.undo.last_mut()?.weld_start = Some(start);
     }
-    publish_revision(&options.layout, document, &index, operation, false, options.draft)
+    let log = (actual + 1, serde_json::from_str(time.get()).ok()?, operation);
+    publish_revision(&options.layout, document, &index, [log], false, options.draft)
 }
+
+#[path = "draft_batch.rs"]
+mod draft_batch;
 
 // The project's chosen space survives history travel. Keep the original
 // composition space of legacy images and skip linear material data.
@@ -615,7 +623,9 @@ pub(crate) fn travel(bytes: &[u8], receipt: bool) -> Option<Vec<u8>> {
             if steps > 1 { operation.insert("steps", &steps_raw); }
             let draft = current.get("workflowType")
                 .and_then(|raw| serde_json::from_str::<&str>(raw.get()).ok()) == Some("pbr_paint");
-            publish_revision(&options.layout, restored, &index, operation, !receipt, draft)
+            let time = serde_json::from_str(restored.get("updated")?.get()).ok()?;
+            let log = (revision(&restored)?, time, operation);
+            publish_revision(&options.layout, restored, &index, [log], !receipt, draft)
         })?;
     // An offline CLI holds the store lock and needs only the actual revisions.
     // Avoid encoding a potentially large restored project for a small receipt.
@@ -859,6 +869,9 @@ fn load_snapshot(hash: &str) -> Option<Vec<u8>> {
 }
 
 pub(crate) fn request(operation: u32, bytes: &[u8]) -> Option<Vec<u8>> {
+    if operation == 6 {
+        return draft_batch::commit(bytes).or_else(|| history_error("无法验证增量草稿，已保留原工程"));
+    }
     if operation == 3 {
         return prune(bytes);
     }
