@@ -116,10 +116,15 @@ export function studioSettings(form,changed,recovery){
     try{
       const info=await recovery?.();
       if(check!==generation||!info)return;
-      if(info.draft)choices.add(new Option('恢复草稿 '+new Date(info.draft).toLocaleString(),'draft'));
-      for(const version of info.versions)choices.add(new Option('保存前 '+new Date(+version.slice(0,13)).toLocaleString(),version));
+      const tr=(zh,en)=>studio.locale==='en'?en:zh;
+      const add=(label,key)=>choices.add(new Option(label+new Date(+key.slice(0,13)).toLocaleString(),key));
+      for(const key of info.edits??[])if(key.endsWith('.pending'))add(tr('异常退出前 ','Before interruption '),key);
+      if(info.draft)choices.add(new Option(tr('恢复草稿 ','Draft ')+new Date(info.draft).toLocaleString(),'draft'));
+      for(const key of info.edits??[])if(key.endsWith('.saved'))add(tr('编辑备份 ','Edit backup '),key);
+      for(const version of info.versions)add(tr('保存前 ','Before save '),version);
       recoveryBar.hidden=!choices.length;
-      recoveryNote.textContent=choices.length?'可恢复版本（只创建副本）':'当前工程没有额外的恢复版本';
+      recoveryNote.textContent=choices.length?tr('可恢复版本（只创建副本）','Recoverable versions (copies only)'):
+        tr('当前工程没有额外的恢复版本','No other versions available');
     }catch(e){recoveryNote.textContent=e.message;}
   }
   const config=note(get('settings-plugins'),'');

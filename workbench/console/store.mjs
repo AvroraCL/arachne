@@ -12,6 +12,7 @@ import {callProjectStorage,replaceJsonFile} from './project-transaction.mjs';
 import {resolveSource,portableSource,workspacePathLayout} from './workspace-paths.mjs';
 import {listProjectRecords,readProjectRecord,readProjectRecordBytes,readProjectSnapshotRecord,readProjectHead,publishNewProject,recoverProjectTransaction} from './project-transaction.mjs';
 import {prepareProjectFork} from './file-fingerprint.mjs';
+import {listEditJournals,recordEdit,finishJournal,restoreEdit} from './edit-recovery.mjs';
 import {changedProjectFile,commitDraftBatch,commitProjectRevision,draftDelta,listProjectHistory,moveProjectHistory,startDraftCommit} from './project-history-store.mjs';
 
 export const ROOT=path.dirname(fileURLToPath(import.meta.url));
@@ -98,6 +99,8 @@ const DEFERRED_BYTES=24*1024*1024;
 const DEFERRED_FLUSH_DEBOUNCE_MS=350;
 const DEFERRED_FLUSH_MAX_WAIT_MS=1500;
 const hotProjects=new Map();
+export const editVersions=id=>listEditJournals(projectDir(id),hotProjects.get(id)?.journal?.stem);
+export const recoverEditVersion=(id,key)=>restoreEdit(projectDir(id),id,key,hotProjects.get(id)?.journal?.stem);
 
 function trimProjects(){
   let bytes=0;
@@ -167,6 +170,11 @@ function markCommitted(id,entry,count){
   entry.bytes=Number(state?.size??0);
   entry.flushError=null;
   if(entry.pending.length)return;
+  if(entry.journal){
+    try{finishJournal(projectDir(id),entry.journal,readMachinePolicy(DATA).copies??2);}
+    catch(error){console.warn('草稿已保存，无法整理编辑备份',error.message);}
+    entry.journal=null;
+  }
   if(entry.bytes>Number(previewDocumentLimit))hotProjects.delete(id);
   trimProjects();
 }
@@ -432,7 +440,13 @@ export function commitCurrent(before,expected,mutator,summary,weldStart,{deferre
   const draft=usesRecoveryDraft(before);
   if(deferred&&draft){
     next.revision=expected+1;next.updated=updated;
+    const canBorrow=readOnly&&hot.bytes>=64*1024&&hot.diskStamp&&!hot.pending.length
+      ?()=>projectFileState(before.id)?.version===hot.diskStamp:null;
+    let journal;
+    try{journal=recordEdit(projectDir(before.id),hot?.journal,before,next,canBorrow);}
+    catch{/* Older helpers or unavailable recovery storage require a synchronous draft below. */}
     const entry=rememberHotProject(before.id,next,undefined,undefined,{checkedScene:scenePatch,readOnly});
+    if(journal)entry.journal=journal;
     // A queued revision can also reuse the private, read-only cache snapshot.
     // Following edits always replace entry.doc and leave this revision intact.
     const delta=readOnly&&weldStart==null?draftDelta(before,entry.doc):null;
@@ -444,7 +458,7 @@ export function commitCurrent(before,expected,mutator,summary,weldStart,{deferre
     entry.pending.push({expected,next:entry.doc,updated,summary,weldStart,draft,limit:historyLimit(before.id),delta,bytes});
     // At most one batch in flight and one waiting. Explicit saves and
     // sustained pressure apply backpressure instead of growing indefinitely.
-    if(waiting.length>=16||flushNow&&entry.inFlight&&waiting.length)flushProject(before.id);
+    if(!journal||waiting.length>=16||flushNow&&entry.inFlight&&waiting.length)flushProject(before.id);
     else if(flushNow&&!entry.inFlight){
       clearTimeout(entry.timer);entry.timer=null;
       startDeferredFlush(before.id,entry);

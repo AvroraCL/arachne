@@ -25,6 +25,8 @@ function historyResult(operation,result){
 }
 
 export const appendProjectHistory=(folder,before,after)=>history(folder,0,[options(),before,after]);
+export const writeEditJournal=(folder,key,event,hash)=>history(folder,7,[key,[event,hash??null]]);
+export const readEditJournal=(folder,key,id)=>history(folder,8,[key,id]);
 
 export function storedProjectHistory(index){
   return {version:2,undo:[],redo:[],snapshots:{undo:index.undo,redo:index.redo}};

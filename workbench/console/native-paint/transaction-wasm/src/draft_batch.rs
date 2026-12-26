@@ -3,6 +3,10 @@
 //! from the revision just checked, never from a different project or a cache.
 use super::*;
 
+#[path = "edit_journal.rs"]
+mod edit_journal;
+pub(super) use edit_journal::journal;
+
 #[derive(Deserialize)]
 struct Edit<'a> {
     expected: u64,

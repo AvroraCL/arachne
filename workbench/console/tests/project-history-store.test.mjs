@@ -317,6 +317,68 @@ test('background drafts drain once on immediate save or undo and preserve newer 
   assert.equal(run.status,0,run.stderr);
 });
 
+test('interrupted edits survive restart independently of drafts, validate both files and rotate only completed backups',t=>{
+  const data=testFolder(t),entry=new URL('../store.mjs',import.meta.url).href;
+  const run=(body,expected=0)=>{
+    const result=spawnSync(process.execPath,['--input-type=module','-e',`
+      import assert from 'node:assert/strict';
+      import fs from 'node:fs';
+      import path from 'node:path';
+      import {atomic,projectDir,readPreviewProject,commitCurrent,flushProject,read,editVersions,recoverEditVersion}
+        from ${JSON.stringify(entry)};
+      const id='work',dir=projectDir(id),file=path.join(dir,'project.json'),journal=path.join(dir,'.edit-recovery');
+      const hdr='H'.repeat(300000);
+      function edit(n){
+        const doc=readPreviewProject(id).document;
+        commitCurrent(doc,doc.revision,d=>{
+          if(n===1)d.name='first';
+          else d.paint.renderLighting={world:{hdr,fog:n}};
+          return d;
+        },'edit',undefined,{deferred:true,scenePatch:true,readOnlyScene:true});
+      }
+      ${body}
+    `],{encoding:'utf8',timeout:30000,env:{...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}});
+    assert.equal(result.status,expected,result.stderr);
+  };
+  run(`
+    atomic(file,{id,name:id,revision:0,schemaVersion:1,workflowType:'pbr_paint',source:{},assets:{},fonts:{},
+      layers:[],canvas:{width:256,height:256},paint:{layers:[],renderLighting:{world:{hdr}}}});
+    edit(1);edit(2);
+    assert.deepEqual(editVersions(id),[]);
+    process.exit(73);
+  `,73);
+  run(`
+    assert.equal(read(id).revision,0);
+    assert.equal(fs.existsSync(path.join(dir,'project-draft.json')),false);
+    const [key]=editVersions(id);
+    assert.ok(key.endsWith('.pending'));
+    const log=path.join(journal,key+'.json'),base=path.join(journal,key.split('.')[0]+'.base.json');
+    assert.ok(fs.statSync(log).size<4096);
+    assert.throws(()=>recoverEditVersion(id,'../'+key));
+    const snapshot=recoverEditVersion(id,key);
+    assert.equal(snapshot.name,'first');
+    assert.equal(snapshot.revision,2);
+    assert.deepEqual(snapshot.paint.renderLighting.world,{hdr,fog:2});
+    for(const f of [base,log]){
+      const original=fs.readFileSync(f);
+      fs.writeFileSync(f,original.toString().replace(/first|HHHH/,'oops'));
+      assert.throws(()=>recoverEditVersion(id,key),/恢复日志/);
+      fs.writeFileSync(f,original);
+    }
+    for(let n=3;n<=5;n++){edit(n);flushProject(id);}
+    const saved=editVersions(id).filter(k=>k.endsWith('.saved'));
+    assert.equal(saved.length,2);
+    assert.equal(recoverEditVersion(id,key).paint.renderLighting.world.fog,2);
+    assert.equal(recoverEditVersion(id,saved[0]).paint.renderLighting.world.fog,5);
+    assert.equal(JSON.parse(fs.readFileSync(file)).revision,0);
+    assert.equal(fs.readdirSync(journal).length,6);
+    fs.renameSync(journal,journal+'.old');
+    fs.writeFileSync(journal,'unavailable');
+    edit(6);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'project-draft.json'))).paint.renderLighting.world.fog,6);
+  `);
+});
+
 test('incremental scene drafts publish together and retain every operation, sky and undo state',t=>{
   const folder=testFolder(t),file=path.join(folder,'project.json'),draft=path.join(folder,'project-draft.json');
   const hdr='x'.repeat(128*1024);

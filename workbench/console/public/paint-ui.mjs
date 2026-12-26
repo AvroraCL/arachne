@@ -1108,8 +1108,8 @@ async function projects({manage=false}={}){
   // An untouched template has nothing to recover and should not crowd the project lists.
   return (await api('/api/projects')).filter(project=>project.workflowType==='pbr_paint'&&(!project.untitled||project.revision>0));
 }
-function readSaveCheckpoint(id){
-  return api('/api/projects/'+id+'/paint/save-checkpoint',undefined,AbortSignal.timeout(checkpointReadDelay));
+function readSaveCheckpoint(id,opening=false){
+  return api('/api/projects/'+id+'/paint/save-checkpoint'+(opening?'?opening=1':''),undefined,AbortSignal.timeout(checkpointReadDelay));
 }
 async function flushDraft(){
   if(!doc||draftState==='ready')return;
@@ -1133,7 +1133,7 @@ async function load(id,{initialLayer,restoring=false,filmAssets}={}){
   if(next.workflowType!=='pbr_paint')throw Error('请选择涂装工程');
   if(!next.paint.workingColorSpace)next=await api(url+'/paint/working-color-space',{});
   let snapshot=null,readError='';
-  try{snapshot=await readSaveCheckpoint(id);}
+  try{snapshot=await readSaveCheckpoint(id,true);}
   catch(error){readError=error.message;}
   checkpoint=snapshot;checkpointError='';nextAutoSave=0;draftState='ready';
   checkpointRead=null;checkpointReadError=readError;nextCheckpointRead=performance.now()+checkpointReadDelay;
@@ -1173,6 +1173,9 @@ async function load(id,{initialLayer,restoring=false,filmAssets}={}){
   render();
   showView(view);
   rememberProjectOpen(id,restoring);
+  if(snapshot?.interrupted)$('status').textContent=studio.locale==='en'
+    ?'Interrupted edits found. Restore a copy in Settings → Editing & Saving.'
+    :'发现未写完的编辑，可在「设置 → 编辑与保存」恢复为副本';
   void refreshRecentProjects();
   if(usesLegacyBlend(next)){
     $('legacy-model-message').textContent=legacyBlendNotice;

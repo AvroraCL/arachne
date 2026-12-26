@@ -39,7 +39,7 @@ import crypto from 'node:crypto';
 import {StringDecoder} from 'node:string_decoder';
 const deferredPaintReplies=new Set(['image-export','image-clipboard']);
 import {ROOT,DATA,manageProject,list,read,readPreviewProject,readProjectBytes,readProjectSnapshot,currentProjectHead,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion,flushProject,flushAllProjects} from './store.mjs';
-import {draftStatus,prepareMaterialProject} from './store.mjs';
+import {draftStatus,prepareMaterialProject,editVersions,recoverEditVersion} from './store.mjs';
 import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
 import {metalStream} from './metalfx-stream.mjs';
 import {spawn as spawnMaterialCommand} from 'node:child_process';
@@ -758,7 +758,10 @@ const server=http.createServer(async(req,res)=>{
       const dir=projectDir(id);
       if(req.method==='GET'){
         const draft=fs.statSync(path.join(dir,'project-draft.json'),{throwIfNoEntry:false});
-        send(res,200,{draft:draft?.mtimeMs??null,versions:copies(dir)});return;
+        let edits=[];
+        try{edits=editVersions(id);}
+        catch{/* The regular draft and formal copies can still be recovered. */}
+        send(res,200,{draft:draft?.mtimeMs??null,versions:copies(dir),edits});return;
       }
       if(!paintWrite||![local,`http://localhost:${PORT}`].includes(req.headers.origin)){
         send(res,403,{error:'请在本机工作台恢复工程'});return;
@@ -766,7 +769,8 @@ const server=http.createServer(async(req,res)=>{
       const version=paintInput?.version;
       if(version==='draft'&&!fs.lstatSync(path.join(dir,'project-draft.json'),{throwIfNoEntry:false})?.isFile())
         throw Error('恢复草稿已不存在');
-      const snapshot=version==='draft'?read(id):recoverySnapshot(dir,id,version);
+      const snapshot=version==='draft'?read(id):
+        typeof version==='string'&&/\.(pending|saved)$/.test(version)?recoverEditVersion(id,version):recoverySnapshot(dir,id,version);
       if(snapshot.workflowType!=='pbr_paint')throw Error('无法恢复此工程');
       const restored=await forkProject(id,snapshot,(snapshot.name||'工程').slice(0,72)+' (恢复副本)',{copyPaintAssets:true});
       send(res,201,{id:restored.id,name:restored.name});return;
@@ -776,7 +780,14 @@ const server=http.createServer(async(req,res)=>{
       send(res,200,{revision:currentProjectRevision(id)});return;
     }
     if(action==='paint'&&operation==='save-checkpoint'&&parts.length===5){
-      if(req.method==='GET')send(res,200,readProjectCheckpoint(id));
+      if(req.method==='GET'){
+        const checkpoint=readProjectCheckpoint(id);
+        if(url.searchParams.has('opening')){
+          try{checkpoint.interrupted=editVersions(id).find(key=>key.endsWith('.pending'));}
+          catch{/* A damaged backup directory must not prevent opening the project. */}
+        }
+        send(res,200,checkpoint);
+      }
       else if(paintWrite)send(res,200,saveProjectCheckpoint(id,paintInput?.revision,paintInput?.name));
       else send(res,405,{error:'方法不支持'});
       return;

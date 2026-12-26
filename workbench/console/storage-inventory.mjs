@@ -87,7 +87,7 @@ export function inventory(data,action='report',now=Date.now()){
         const image=/^assets\/paint-([a-f0-9]{64})\.png$/.exec(name);
         const snap=/^history-snapshots\/([a-f0-9]{64})\.json\.gz$/.exec(name);
         if(name.startsWith('assets/'))stats.assets+=st.size;
-        else if(name==='history.json'||name.startsWith('history-snapshots/')||name.startsWith('.formal-copies/'))stats.history+=st.size;
+        else if(name==='history.json'||name.startsWith('history-snapshots/')||name.startsWith('.formal-copies/')||name.startsWith('.edit-recovery/'))stats.history+=st.size;
         else stats.projects+=st.size;
         if(image&&st.nlink===1)assets.push({file,st,id:image[1]});
         else if(snap){
