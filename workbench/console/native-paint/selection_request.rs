@@ -101,7 +101,7 @@ struct MaskStroke {
 
 // The overlay is transient. Rasterize once on confirmation, reusing the same
 // 4K coverage grid and bounded brush stencil as local selection refinement.
-fn paint_mask(pixels: &mut [u8], size: usize, strokes: &[MaskStroke]) -> Result<()> {
+fn paint_mask(pixels: &mut [u8], size: usize, strokes: &[MaskStroke], aspect: f64) -> Result<()> {
     let mut budget = 256 * 1024 * 1024usize;
     if !(1..=1024).contains(&strokes.len()) {
         return Err(INVALID.into());
@@ -113,14 +113,37 @@ fn paint_mask(pixels: &mut [u8], size: usize, strokes: &[MaskStroke]) -> Result<
         {
             return Err(INVALID.into());
         }
-        let window = local_edge::window(&stroke.points, size, stroke.radius, 0);
-        let [left, top, right, bottom] = window;
+        // The editor sends a radius in horizontal grid units. After a
+        // nonuniform resize, a round output tip spans different grid radii.
+        let rx = stroke.radius;
+        let ry = (rx as f64 * aspect).round().clamp(1., DOCUMENT_SIZE as f64) as usize;
+        let [left, mut top, right, mut bottom] = local_edge::window(&stroke.points, size, rx, 0);
+        if ry != rx {
+            [_, top, _, bottom] = local_edge::window(&stroke.points, size, ry, 0);
+        }
         let shape = [right - left, bottom - top];
         let cost = shape[0] * shape[1] + stroke.points.len() * stroke.radius;
         budget = budget.checked_sub(cost).ok_or("快速蒙版笔触过多，请分批应用")?;
-        let points = local_edge::local_points(&stroke.points, size, window);
-        let mut weights = vec![0; shape[0] * shape[1]];
-        local_edge::stencil(&mut weights, &points, shape, stroke.radius as f64);
+        let mut points = local_edge::local_points(&stroke.points, size, [left, top, right, bottom]);
+        // Sweep the ordinary round stencil in a square-pixel scratch tile.
+        // Compress only the longer radius so the scratch stays within budget.
+        let radius = rx.min(ry);
+        let work = std::array::from_fn(|i| {
+            let axis = [rx, ry][i];
+            ((shape[i] * radius + axis / 2) / axis).max(1)
+        });
+        if work != shape {
+            for point in &mut points {
+                for i in 0..2 {
+                    point[i] *= work[i] as f64 / shape[i] as f64;
+                }
+            }
+        }
+        let mut weights = vec![0; work[0] * work[1]];
+        local_edge::stencil(&mut weights, &points, work, radius as f64);
+        if work != shape {
+            weights = bicubic_resize::bilinear_gray(work, shape, |x, y| weights[y * work[0] + x]);
+        }
         for (y, row) in weights.chunks_exact(shape[0]).enumerate() {
             let start = (top + y) * size + left;
             for (pixel, &weight) in pixels[start..start + shape[0]].iter_mut().zip(row) {
@@ -437,7 +460,12 @@ impl Request {
             (Source::Refine, Operation::Reshape) => self.reshape(),
             (Source::Refine, Operation::QuickMask) => {
                 let mut pixels = previous()?;
-                paint_mask(&mut pixels, self.grid.size, selection.strokes.as_deref().ok_or(INVALID)?)?;
+                let aspect = match self.output_size {
+                    Some([0, _] | [_, 0]) => return Err(INVALID.into()),
+                    Some([w, h]) => self.frame[3] * w as f64 / (self.frame[2] * h as f64),
+                    None => 1.,
+                };
+                paint_mask(&mut pixels, self.grid.size, selection.strokes.as_deref().ok_or(INVALID)?, aspect)?;
                 Ok(pixels)
             }
             (Source::Refine, Operation::LocalEdge) => {
@@ -1346,6 +1374,24 @@ mod refinement_tests {
             assert_eq!(pixels[stride - 1], 0);
             let selected = if view == "mask" { 255 } else { edge::coverage_tint(255)[3] };
             assert_eq!(pixels[center * stride + stride - 1], selected);
+        }
+    }
+
+    #[test]
+    fn quick_mask_keeps_a_round_tip_after_nonuniform_image_resize() {
+        for [width, height] in [[512,256], [256,512], [256,256]] {
+            let config = json!({
+                "size":256,"frame":[0,0,4096,4096],"assets":{},"outputSize":[width,height],
+                "selection":{"source":"refine","operation":"quickMask","strokes":[
+                    {"points":[[0.5,0.5]],"radius":32,"opacity":255,"protect":false}
+                ]}
+            });
+            let mask = read_selection(config.to_string().as_bytes()).unwrap();
+            let selected = |i: usize| mask.pixels[i] >= 128;
+            let horizontal = (0..256).filter(|x| selected(128 * 256 + x)).count() * width / 256;
+            let vertical = (0..256).filter(|y| selected(y * 256 + 128)).count() * height / 256;
+            assert!(horizontal.abs_diff(vertical) <= 2, "{width}x{height}: {horizontal}x{vertical}");
+            assert!(horizontal > 45);
         }
     }
 
