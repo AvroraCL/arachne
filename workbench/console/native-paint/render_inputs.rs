@@ -145,7 +145,7 @@ pub(crate) fn run() -> Result<()> {
     io::stdin().lock().read_line(&mut request)?;
     let manifest: Manifest = serde_json::from_str(&request)?;
     if let Some(config) = &manifest.oidn {
-        if !(1..=4096).contains(&config.width) || !(1..=4096).contains(&config.height) {
+        if !(1..=8192).contains(&config.width) || !(1..=8192).contains(&config.height) {
             return Err("降噪尺寸无效".into());
         }
         if !crate::oidn::library_path()?.is_file() {

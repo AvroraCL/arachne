@@ -162,18 +162,20 @@ function pruneRenderHidden(root){
   for(const node of hidden)node.removeFromParent();
 }
 
-async function downloadLinearExr(renderer,target,settings,region){
+import {renderBands,bandStrips} from './render-bands.mjs';
+async function downloadLinearExr(renderer,target,settings,region,band){
   const {output,left,sourceWidth,strips}=
-    processRenderOutput({action:'exrStrips',frame:[target.width,target.height],region});
+    processRenderOutput({action:'exrStrips',frame:[settings.width,settings.height],region});
   const space=settings.exrSpace??defaultExrSpace,{matrix,primaries}=exrSpaces[space];
   const encoder=await createExrScanlines(...output,settings.bitDepth!==32,
     primaries,space,matrix,settings.transparent===true);
-  const parts=[encoder.header];
-  for(const {first,rows,read,top} of strips){
+  const parts=band.state.parts??=[encoder.header];
+  for(const {first,rows,read,top} of bandStrips(strips,band)){
     const strip=encoder.strip(first,rows,sourceWidth,read?.[3]??0,left,top);
     if(read)await renderer.readRenderTargetPixelsAsync(target,...read,strip.pixels);
     parts.push(strip.finish());
   }
+  if(!band.last)return;
   // The isolated browser stays open until the worker collects the download.
   const anchor=document.createElement('a');
   anchor.href=URL.createObjectURL(new Blob(parts,{type:'application/octet-stream'}));
@@ -183,7 +185,7 @@ async function downloadLinearExr(renderer,target,settings,region){
 
 // Submission is asynchronous. Keep at most two batches in flight and
 // publish completed samples, never the number of draws queued in WebGL.
-async function sampleFrame(engine,gl,settings){
+async function sampleFrame(engine,gl,settings,index=0,total=1){
   const batch=Math.min(8,Math.max(1,Math.floor(1024*1024/(settings.width*settings.height))));
   const queue=[];
   let sample=0,reported=0,reportedAt=0,yieldedAt=0;
@@ -201,7 +203,7 @@ async function sampleFrame(engine,gl,settings){
     if(shouldReportRenderSample(reported,count,settings.samples,now-reportedAt)){
       reported=count;
       reportedAt=now;
-      await globalThis.reportRenderSample(count);
+      await globalThis.reportRenderSample(Math.floor((index*settings.samples+count)/total));
     }
   }
   try{
@@ -252,9 +254,10 @@ export async function renderImage(input){
   let engine,environment,textureAtlas,ground,world;
   try{
     const gl=renderer.getContext(),limit=gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
-    if(settings.width>limit||settings.height>limit)throw Error('当前图形设备不支持所选输出分辨率');
+    const bands=renderBands(settings,region);
+    if(settings.width>limit||bands[0].size>limit)throw Error('当前图形设备不支持所选输出分辨率');
     const exr=settings.fileFormat==='OPEN_EXR';
-    renderer.setSize(settings.width,settings.height,false);
+    renderer.setSize(settings.width,bands[0].size,false);
     const backend=await createPathTracingEngine(renderer);
     engine=backend.engine;
     // This worker publishes progress and the final image. Skip presenting each tile to its canvas.
@@ -280,20 +283,28 @@ export async function renderImage(input){
     }
     world=createTraceWorld(engine);
     world.sync(input.lighting,root,0);
-    textureAtlas=useRenderTextureAtlas(engine,renderer,settings);
+    textureAtlas=useRenderTextureAtlas(engine,renderer,{...settings,height:bands[0].size});
     shading.draw(root,input.objectShading,()=>engine.setScene(scene,camera));
     syncStudioFloor(engine,ground);
-    const sample=await sampleFrame(engine,gl,settings);
-    checkRenderedFrame(renderer);
-    if(settings.oidn)await denoiseFrame(renderer,completedPathTraceTarget(engine),settings.transparent);
-    if(exr&&settings.multilayer){
-      const {downloadGeometryPasses}=await import('./render-geometry-passes.mjs');
-      await shading.draw(root,input.objectShading,()=>downloadGeometryPasses(renderer,engine,scene,camera,region,radius));
+    let sample;
+    if(!exr)setPngOutputSpace(engine._quad.material,settings.pngSpace);
+    for(const [i,band] of bands.entries()){
+      if(band.size!==settings.height){
+        camera.setViewOffset(settings.width,settings.height,0,band.offset,settings.width,band.size);
+        camera.updateMatrixWorld();
+        engine.updateCamera();
+        engine.reset();
+      }
+      sample=await sampleFrame(engine,gl,settings,i,bands.length);
+      checkRenderedFrame(renderer);
+      if(settings.oidn)await denoiseFrame(renderer,completedPathTraceTarget(engine),settings.transparent);
+      if(exr&&settings.multilayer){
+        const {downloadGeometryPasses}=await import('./render-geometry-passes.mjs');
+        await shading.draw(root,input.objectShading,()=>downloadGeometryPasses(renderer,engine,scene,camera,region,radius,band));
+      }
+      if(exr)await downloadLinearExr(renderer,completedPathTraceTarget(engine),settings,region,band);
+      await downloadPngScanlines(renderer,engine,exr?{...settings,bitDepth:8}:settings,region,appearance,band);
     }
-    if(exr)await downloadLinearExr(renderer,completedPathTraceTarget(engine),settings,region);
-    else setPngOutputSpace(engine._quad.material,settings.pngSpace);
-    // Linear EXR data and its display-referred PNG use the same completed sample.
-    await downloadPngScanlines(renderer,engine,exr?{...settings,bitDepth:8}:settings,region,appearance);
     return {camera:view,samples:sample,oidn:!!settings.oidn,textureSampling:textureAtlas.report()};
   }finally{
     shading.clear();ground?.geometry.dispose();ground?.material.dispose();

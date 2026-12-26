@@ -11,6 +11,7 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const BAD: &str = "需要阿拉克涅生成的完整多层 EXR";
 type Attr<'a> = (&'a str, &'a str, &'a [u8]);
+#[derive(Clone)]
 struct Image<'a> {
     attrs: Vec<Attr<'a>>,
     rows: &'a [u8],
@@ -58,7 +59,7 @@ fn parse(mut data: &[u8]) -> Result<Image<'_>> {
         return Err(BAD.into());
     }
     let (w, h) = (uint(&rect[8..]) + 1, uint(&rect[12..]) + 1);
-    if w > 4096 || h > 4096 {
+    if w > 8192 || h > 8192 {
         return Err(BAD.into());
     }
     let labels = serde_json::from_slice(attr("arachneMasks")?)?;
@@ -186,6 +187,45 @@ fn composite(src: &Image, other: Option<&Image>, plan: &[Node], out: impl Write)
     if plan.len() > 128 {
         return Err("合成节点过多".into());
     }
+    if other.is_some_and(|b| (b.w, b.h) != (w, h)) {
+        return Err("合成图尺寸不同".into());
+    }
+    // Each blur is three separable box passes. Keep the combined support
+    // across successive nodes and only encode the interior once.
+    let halo: usize = plan.iter().map(|n| match n {
+        Node::Glow {radius,..} | Node::Focus {radius,..} => 3 * (radius.min(&256) + 1),
+        _ => 0,
+    }).sum();
+    let mut encoder = png::Encoder::new(out, w as u32, h as u32);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+    let mut writer = encoder.write_header()?;
+    if w.max(h) <= 4096 {
+        writer.write_image_data(&apply_nodes(src, other, plan)?)?;
+    } else {
+        let mut stream = writer.stream_writer()?;
+        for start in (0..h).step_by(256) {
+            let end = (start + 256).min(h);
+            let lo = start.saturating_sub(halo);
+            let hi = (end + halo).min(h);
+            let b = other.map(|img| img.band(lo, hi));
+            let bytes = apply_nodes(&src.band(lo, hi), b.as_ref(), plan)?;
+            stream.write_all(&bytes[(start-lo)*w*4..(end-lo)*w*4])?;
+        }
+        stream.finish()?;
+    }
+    writer.finish()?;
+    Ok(())
+}
+
+impl Image<'_> {
+    fn band(&self, lo: usize, hi: usize) -> Self {
+        Self { h: hi-lo, rows: &self.rows[lo*self.step..hi*self.step], ..self.clone() }
+    }
+}
+
+fn apply_nodes(src: &Image, other: Option<&Image>, plan: &[Node]) -> Result<Vec<u8>> {
+    let (w, h) = (src.w, src.h);
     let mut rgba = pixels(src);
     let mut depth: Vec<_> = plane(src, 3).collect();
     let mut merged = false;
@@ -301,10 +341,6 @@ fn composite(src: &Image, other: Option<&Image>, plan: &[Node], out: impl Write)
         let det = m[0] * a[0][0] + m[1] * a[1][0] + m[2] * a[2][0];
         a.map(|row| row.map(|v| (v / det) as f32))
     });
-    let mut encoder = png::Encoder::new(out, w as u32, h as u32);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
-    let mut writer = encoder.write_header()?;
     let mut bytes = Vec::with_capacity(w * h * 4);
     for [r, g, b, a] in rgba {
         let rgb = inv.map_or([r, g, b], |m| m.map(|[x, y, z]| r * x + g * y + b * z));
@@ -319,9 +355,7 @@ fn composite(src: &Image, other: Option<&Image>, plan: &[Node], out: impl Write)
         }
         bytes.push((a * 255.).round() as u8);
     }
-    writer.write_image_data(&bytes)?;
-    writer.finish()?;
-    Ok(())
+    Ok(bytes)
 }
 // Cryptomatte's specified MurmurHash3_x86_32, seed zero, on UTF-8 names.
 fn matte_hash(name: &str) -> u32 {
@@ -432,12 +466,14 @@ fn crypto(src: &Image, mut out: impl Write) -> Result<()> {
     Ok(())
 }
 fn read(path: &Path) -> Result<Vec<u8>> {
-    let mut f = File::open(path)?;
-    if f.metadata()?.len() > 850_000_000 {
+    let f = File::open(path)?;
+    if f.metadata()?.len() > 3_300_000_000 {
         return Err(BAD.into());
     }
+    let len = usize::try_from(f.metadata()?.len())?;
     let mut data = Vec::new();
-    f.read_to_end(&mut data)?;
+    data.try_reserve_exact(len)?;
+    f.take(len as u64).read_to_end(&mut data)?;
     Ok(data)
 }
 pub fn run(first: &Path, second: Option<&Path>) -> Result<()> {
