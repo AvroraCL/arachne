@@ -2,6 +2,7 @@
 // directly at the delivery density. No 8-bit staging image for 16-bit PNGs.
 use super::*;
 pub(super) mod sources;
+mod tiles;
 use crate::document_png::{document_png_info, working_png_tags};
 use crate::icc::{profile, profile_bytes};
 use crate::transfer::gray_space;
@@ -16,11 +17,11 @@ struct Encoder {
 impl Encoder {
     fn store(&self, px: Pixel, out: &mut [u8]) {
         let a = px[3].clamp(0., 1.);
-        let [r, g, b] = if a > 0. {
-            self.transfer.encode([px[0] / a, px[1] / a, px[2] / a])
-        } else {
-            [0.; 3]
-        };
+        if a == 0. {
+            out.fill(0);
+            return;
+        }
+        let [r, g, b] = self.transfer.encode([px[0] / a, px[1] / a, px[2] / a]);
         let channels = if self.gray {
             [r, a, 0., 0.]
         } else {
@@ -129,11 +130,11 @@ pub(crate) fn write_png(
         .copied()
         .filter(|l| l["kind"] == "image" && l["asset"].is_string())
         .collect();
-    const TILE: usize = 512;
+    const PROBE: usize = 512;
     // A tile writes only its center. Evaluate the full neighborhood required
     // by masks and styles, in native pixels, and reuse the scratch plane.
-    let halo = padded_window_at([0, 0, TILE / density], layers, &prepared, density, false)
-        .map(|[_, _, side]| (side * density - TILE) / 2);
+    let halo = padded_window_at([0, 0, PROBE / density], layers, &prepared, density, false)
+        .map(|[_, _, side]| (side * density - PROBE) / 2);
     let local = width == w as f64
         && height == h as f64
         && x.fract() == 0.
@@ -148,13 +149,22 @@ pub(crate) fn write_png(
         && x + width <= (EDITING_SIDE * density) as f64
         && y + height <= (EDITING_SIDE * density) as f64;
     let res = EDITING_SIDE * density;
-    let tiles = if let Some(pad) = halo.filter(|pad| local && TILE + 2 * pad <= 2048) {
-        let side = TILE + 2 * pad;
-        sources::prepare(&sources, &input.assets, space, res, side)?.map(|cache| (pad, side, cache))
+    let tiles = if let Some(pad) = halo.filter(|pad| local && PROBE + 2 * pad <= 2048) {
+        let tile = tiles::core_size(
+            crate::capacity::memory_mib(),
+            [w, h],
+            w * bpp,
+            pad,
+            !sources.is_empty(),
+            pad != 0 || drawn.len() > 1,
+        );
+        let side = tile + 2 * pad;
+        sources::prepare(&sources, &input.assets, space, res, side)?
+            .map(|cache| (tile, pad, side, cache))
     } else {
         None
     };
-    if let Some((pad, side, cached)) = tiles {
+    if let Some((tile, pad, side, cached)) = tiles {
         let start = |pos: usize| pos.saturating_sub(pad).min(res - side);
         let masks = std::cell::RefCell::new(crate::feather_mask::BitmapCache::new());
         let mut canvas = Canvas {
@@ -169,11 +179,11 @@ pub(crate) fn write_png(
             embedded: renderer.prepare(drawn, space)?,
         };
         let mut scratch = DrawingScratch::anonymous(side * side)?;
-        let mut rows = vec![0; TILE * w * bpp];
-        for row in (0..h).step_by(TILE) {
-            let n = TILE.min(h - row);
+        let mut rows = vec![0; tile * w * bpp];
+        for row in (0..h).step_by(tile) {
+            let n = tile.min(h - row);
             let top = start(y as usize + row);
-            for col in (0..w).step_by(TILE) {
+            for col in (0..w).step_by(tile) {
                 let left = start(x as usize + col);
                 canvas.grid = [side, res, left, res - top - side];
                 let pixels = scratch.pixels();
@@ -183,7 +193,7 @@ pub(crate) fn write_png(
                     let src = (side - 1 - (y as usize + row + j - top)) * side
                         + (x as usize + col - left);
                     let dst = (j * w + col) * bpp;
-                    for (i, output) in rows[dst..dst + bpp * TILE.min(w - col)]
+                    for (i, output) in rows[dst..dst + bpp * tile.min(w - col)]
                         .chunks_exact_mut(bpp)
                         .enumerate()
                     {
