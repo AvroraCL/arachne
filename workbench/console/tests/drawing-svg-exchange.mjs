@@ -25,6 +25,16 @@ const samples={
     '<clipPath id="cap"><circle cx="65" cy="70" r="55"/></clipPath>'+
     '<defs><clipPath id="bar"><rect x="52" y="0" width="33" height="160"/></clipPath></defs>'+
     '<g clip-path="url(#cap)"><rect clip-path="url(#bar)" width="160" height="160" fill="#eecf44"/></g></svg>',
+  sprite:header+' width="320" height="180">'+
+    '<symbol id="beam" viewBox="-5 -10 60 40" preserveAspectRatio="xMaxYMid slice">'+
+    '<rect x="-7" y="-8" width="100%" height="28" fill="currentColor"/><path d="M3 3 H32 V14 H3 Z"/></symbol>'+
+    '<use href="#beam" x="8" y="24" width="118" height="68" color="#cc2200" fill="#ffdd00"/>'+
+    '<use href="#beam" transform="rotate(-8 218 96)" x="149" y="40" width="134" height="94" color="#003399" fill="#44bbdd"/></svg>',
+  symbols:header+' width="250" height="170"><defs>'+
+    '<symbol id="cell" viewBox="0 0 20 20" preserveAspectRatio="none"><rect width="18" height="20"/></symbol>'+
+    '<symbol id="rack" viewBox="0 0 80 50"><use href="#cell" x="10%" y="5" width="20" height="40"/>'+
+    '<use href="#cell" x="45" y="10" width="26" height="31" fill="#334499"/></symbol></defs>'+
+    '<use href="#rack" x="25" y="15" width="180" height="126" fill="#ff6600"/></svg>',
   instances:header+' width="280" height="140" xmlns:xlink="http://www.w3.org/1999/xlink">'+
     '<defs><path id="lozenge" d="M0 12 L10 0 H53 L63 12 53 24 H10 Z"/>'+
     '<g id="badge"><use href="#lozenge"/><use x="10" y="34" xlink:href="#lozenge" opacity=".5"/></g></defs>'+
@@ -109,6 +119,10 @@ export async function checkSvgExchange({page,api,origin,paintRoute,projectRoute}
     const actual=await exportPNG(plan);
     const image=(await api(projectRoute)).paint.imageDocuments[plan.documentId];
     const exported=exportDrawingSVG(image);
+    if(name==='sprite'){
+      assert.deepEqual(image.layers.filter(l=>l.shape).map(l=>l.shape.fill),['#cc2200','#ffdd00','#003399','#44bbdd']);
+      assert.equal(image.layers.filter(layer=>layer.maskEnabled).length,2);
+    }
     if(name==='instances'){
       const copies=image.layers.filter(layer=>layer.kind==='shape');
       assert.deepEqual(copies.map(l=>l.shape.fill),['#dd3311','#dd3311','#0033ff','#0033ff']);
@@ -157,7 +171,7 @@ export async function checkSvgExchange({page,api,origin,paintRoute,projectRoute}
     // transformed holes. A browser may accept output our editor cannot read.
     const again=await planFor(name+'-roundtrip',exported);
     assert.equal(again.operations.length,plan.operations.length,name+' layer structure');
-    if(name==='brush'||name==='tall'||clipped){
+    if(name==='brush'||name==='tall'||clipped||name==='sprite'||name==='symbols'){
       const nested=await exportPNG(again);
       const metrics=difference(nested,actual);
       assert.ok(metrics.error<.55&&metrics.bad<.015,name+' SVG reimport '+JSON.stringify(metrics));

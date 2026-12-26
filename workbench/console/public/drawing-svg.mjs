@@ -36,7 +36,16 @@ function segments(curve){
 
 // Reuse a 1-pixel scratch context for CSS colour normalization across all paths.
 let scratch;
-function color(value){
+function color(value,node){
+  if(/^currentcolor$/i.test(value)){
+    value='#000000';
+    for(let n=node;n;n=n.parentElement){
+      const ink=n.style.color||n.getAttribute('color');
+      if(!ink||/^(?:currentcolor|inherit|unset)$/i.test(ink))continue;
+      value=ink;
+      break;
+    }
+  }
   if(!value||value==='none')return null;
   if(!CSS.supports('color',value)||/var\(|currentColor|inherit/i.test(value))throw Error('SVG 颜色无效，请使用不透明 RGB 颜色');
   if(!scratch){
@@ -123,7 +132,7 @@ function usesLinearRGB(element){
 
 function gradient(root,value,matrix,path){
   const id=/^url\(\s*["']?#([^"'\s)]+)["']?\s*\)$/.exec(value)?.[1];
-  if(!id)return {fill:color(value)};
+  if(!id)return {fill:color(value,path.userData.node)};
   const source=root.getElementById(id),stops=source?.children;
   const length=(attribute,fallback)=>{
     const v=source.getAttribute(attribute);
@@ -142,7 +151,7 @@ function gradient(root,value,matrix,path){
   const normal=(user?userNormal:gradientNormal)(path,matrix,length('x1',0),length('y1',0),length('x2',1),length('y2',0));
   if(!normal)throw Error('此 SVG 渐变无法覆盖整个轮廓，请调整渐变起止位置，或转为 PNG 后导入');
   const [x,y]=normal;
-  const ink=node=>color(node.style.stopColor||node.getAttribute('stop-color')||'#000');
+  const ink=node=>color(node.style.stopColor||node.getAttribute('stop-color')||'#000',node);
   // Map the gradient's normal with the inverse transpose, including reflections.
   const sign=Math.sign(matrix.a*matrix.d-matrix.b*matrix.c);
   const angle=Math.atan2(sign*(matrix.a*y-matrix.c*x),sign*(matrix.d*x-matrix.b*y));
@@ -179,7 +188,7 @@ function parseSVG(text){
   const xml=new DOMParser().parseFromString(text,'image/svg+xml'),root=xml.documentElement;
   if(root.nodeName!=='svg'||root.namespaceURI!=='http://www.w3.org/2000/svg'||xml.querySelector('parsererror'))
     throw Error('SVG 格式无效');
-  const allowed=new Set(['svg','title','desc','g','use','defs','clipPath','linearGradient','stop','rect','path','line','polygon','polyline','circle','ellipse']);
+  const allowed=new Set(['svg','title','desc','g','use','symbol','defs','clipPath','linearGradient','stop','rect','path','line','polygon','polyline','circle','ellipse']);
   let normalized=false;
   // Inkscape's editor state and RDF metadata have no painting semantics.
   // Remove the subtrees before SVGLoader sees them. No external resources.
@@ -319,7 +328,7 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
     const ink=node.localName==='line'?{fill:null}:gradient(xml,style.fill,transform,path);
     ink.fill=convert(ink.fill);
     if(ink.fillEnd)ink.fillEnd=convert(ink.fillEnd);
-    const stroke=style.strokeWidth?convert(color(style.stroke)):null;
+    const stroke=style.strokeWidth?convert(color(style.stroke,node)):null;
     if(!stroke&&!ink.fill)continue;
     const fillAlpha=ink.fill?paintAlpha(node,'fill-opacity'):1;
     const strokeAlpha=stroke?paintAlpha(node,'stroke-opacity'):1;

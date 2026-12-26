@@ -3,6 +3,7 @@
 // opacity and their gradient endpoints stay fully editable after clipping.
 import {SVGLoader} from 'three/addons/loaders/SVGLoader.js';
 import {planDrawingVector} from './uv-selection-geometry.mjs';
+import {resolvePercentages} from './drawing-svg-reference.mjs';
 
 const svg='http://www.w3.org/2000/svg';
 const property=(node,name)=>(node.style?.getPropertyValue(name)||node.getAttribute(name))?.trim();
@@ -39,12 +40,7 @@ export function collectClips(root,width,height){
     while(clip.firstElementChild)g.append(clip.firstElementChild);
     for(const node of g.querySelectorAll('*')){
       if(clipId(node))throw Error(nested);
-      const [w,h]=object?[1,1]:[width,height];
-      for(const attr of node.attributes){
-        if(!/^(?:x|y|width|height|cx|cy|rx|ry|r)$/.test(attr.name)||!attr.value.endsWith('%'))continue;
-        const extent=attr.name==='r'?Math.hypot(w,h)/Math.SQRT2:/^(?:height|y|cy|ry)$/.test(attr.name)?h:w;
-        attr.value=String(Number(attr.value.slice(0,-1))*extent/100);
-      }
+      resolvePercentages(node,object?1:width,object?1:height);
     }
     if(clip.id){
       if(definitions.has(clip.id))throw Error('SVG 裁剪标识重复');

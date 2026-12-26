@@ -265,7 +265,15 @@ try{
   assert.ok(Math.abs(angle[2]-diagonal)<1e-7&&Math.abs(angle[3]-diagonal+180)<1e-7);
   const unexpected=await page.evaluate(async input=>{
     const {svgPlan}=await import('./drawing-svg.mjs');
-    const invalid=['<script/>','<image href="test"/>','<g onload="test()"/>','<use href="#unknown"/>',
+    const invalid=['<script/>',
+      '<symbol id="s"><script/></symbol><use href="#s"/>',
+      '<defs><symbol id="s"><animate attributeName="fill" to="red"/></symbol></defs><use href="#s"/>',
+      '<symbol id="s"><set attributeName="fill" to="red"/></symbol>',
+      '<symbol id="s"><rect width="12" height="3" onclick="alert(1)"/></symbol><use href="#s"/>',
+      '<symbol id="s"><use href="#s"/></symbol><use href="#s"/>',
+      '<symbol id="s"><use href="file:///other.svg#a"/></symbol>',
+      '<symbol id="s"><rect width="23" height="4"/></symbol><use href="#s" width="-10"/>',
+      '<symbol id="s"><rect width="10" height="1" fill="url(https://example.org/colors.svg#a)"/></symbol><use href="#s"/>','<image href="test"/>','<g onload="test()"/>','<use href="#unknown"/>',
       '<use href="https://example.org/file.svg#cut"/>','<use href="#loop" id="loop"/>',
       '<defs><use id="a1" href="#a2"/><use id="a2" href="#a1"/></defs><use href="#a1"/>',
       '<defs>'+Array.from({length:15},(_,i)=>'<g id="b'+i+'">'+
