@@ -399,6 +399,8 @@ pub(crate) struct Base {
     pub(crate) roughness: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     alpha: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    emission: Option<String>,
 }
 
 fn base_material(metadata: &SceneMetadata, index: isize) -> Result<(Base, [u8; 3])> {
@@ -406,22 +408,41 @@ fn base_material(metadata: &SceneMetadata, index: isize) -> Result<(Base, [u8; 3
     material_base(metadata.materials.get(index as usize).unwrap_or(&empty))
 }
 
-pub(crate) fn material_base(material: &Object) -> Result<(Base, [u8; 3])> {
-    let pbr: Object = field(material, "pbrMetallicRoughness")?.unwrap_or_default();
-    let values: [f64; 4] = field(&pbr, "baseColorFactor")?.unwrap_or([1.; 4]);
-    let [r, g, b, a] = values.map(|value| value.clamp(0.0, 1.0));
+fn encoded_color([r, g, b]: [f64; 3]) -> (String, [u8; 3]) {
     let rgb = [r, g, b].map(|v| {
         let encoded = if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
         (encoded * 255.0).round_ties_even() as u8
     });
     let color = format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]);
+    (color, rgb)
+}
+
+// The editable emission channel stores sRGB bytes. Keep HDR on the source
+// material and let texture extraction handle factors for textured emission.
+pub(crate) fn constant_emission(factor: [f64; 3], strength: Option<f64>) -> Option<String> {
+    let rgb = factor.map(|v| v * strength.unwrap_or(1.0));
+    (rgb.iter().all(|v| (0.0..=1.0).contains(v)) && rgb.iter().any(|&v| v > 0.0))
+        .then(|| encoded_color(rgb).0)
+}
+
+pub(crate) fn material_base(material: &Object) -> Result<(Base, [u8; 3])> {
+    let pbr: Object = field(material, "pbrMetallicRoughness")?.unwrap_or_default();
+    let values: [f64; 4] = field(&pbr, "baseColorFactor")?.unwrap_or([1.; 4]);
+    let [r, g, b, a] = values.map(|value| value.clamp(0.0, 1.0));
+    let (color, rgb) = encoded_color([r, g, b]);
+    let emission = if !material.contains_key("emissiveTexture") {
+        let factor = field(material, "emissiveFactor")?.unwrap_or_default();
+        let extensions: serde_json::Value = field(material, "extensions")?.unwrap_or_default();
+        let strength = extensions["KHR_materials_emissive_strength"]["emissiveStrength"].as_f64();
+        constant_emission(factor, strength)
+    } else { None };
     let metallic = field(&pbr, "metallicFactor")?.unwrap_or(1.0);
     let roughness = field(&pbr, "roughnessFactor")?.unwrap_or(1.0);
     if ![metallic, roughness].iter().all(|v| (0.0..=1.0).contains(v)) {
         return Err("GLB 基础材质参数无效".into());
     }
     let mode: Option<String> = field(material, "alphaMode")?;
-    Ok((Base { color, metallic, roughness, alpha: (a < 1.0 && mode.is_some_and(|v| v != "OPAQUE")).then_some(a) }, rgb))
+    Ok((Base { color, metallic, roughness, emission, alpha: (a < 1.0 && mode.is_some_and(|v| v != "OPAQUE")).then_some(a) }, rgb))
 }
 
 fn write_json(path: &Path, value: impl Serialize) -> Result<()> {

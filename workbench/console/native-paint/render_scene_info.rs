@@ -75,6 +75,8 @@ struct Material {
     normal_texture: Option<IgnoredAny>,
     #[serde(rename = "occlusionTexture")]
     occlusion_texture: Option<IgnoredAny>,
+    #[serde(default, rename = "emissiveFactor")]
+    emissive_factor: [f64; 3],
     #[serde(rename = "emissiveTexture")]
     emissive_texture: Option<IgnoredAny>,
     #[serde(default)]
@@ -85,6 +87,8 @@ struct Material {
 
 #[derive(Default, Deserialize)]
 struct Extensions {
+    #[serde(default, rename = "KHR_materials_emissive_strength")]
+    emission: Value,
     #[serde(rename = "KHR_materials_unlit")]
     unlit: Option<IgnoredAny>,
     #[serde(rename = "KHR_materials_transmission")]
@@ -247,6 +251,12 @@ pub(super) fn inspect<'a>(
         if factor[3] < 1.0 && matches!(material.alpha_mode.as_deref(), Some("BLEND" | "MASK")) {
             base["alpha"] = json!(factor[3].max(0.0));
         }
+        if material.emissive_texture.is_none() {
+            let strength = material.extensions.emission["emissiveStrength"].as_f64();
+            if let Some(rgb) = crate::glb_registration::constant_emission(material.emissive_factor, strength) {
+                base["emission"] = json!(rgb);
+            }
+        }
         Some((name.clone(), json!({
             "base": base,
             "textured": pbr.base_color_texture.is_some() || pbr.metallic_roughness_texture.is_some()
@@ -275,5 +285,30 @@ fn slot_alpha_respects_the_imported_blend_mode() {
         let scene = inspect(&serde_json::to_vec(&gltf).unwrap(), b"{}", "").unwrap();
         let alpha = scene.texture_slots["Pane"]["base"]["alpha"].as_f64();
         assert_eq!(alpha, (mode != "OPAQUE").then_some(0.25));
+    }
+}
+
+#[test]
+fn primary_and_secondary_slots_encode_constant_emission_only_once() {
+    for (strength, textured, expected) in [
+        (2.0, false, Some("#bc5900")),
+        (2.0, true, None),
+        (8.0, false, None),
+        (0.0, false, None),
+    ] {
+        let mut material = json!({
+            "name":"Lamp","emissiveFactor":[0.25,0.05,0],
+            "extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":strength}},
+        });
+        if textured { material["emissiveTexture"] = json!({"index":0}); }
+        let raw = serde_json::from_str(&material.to_string()).unwrap();
+        let (primary, _) = crate::glb_registration::material_base(&raw).unwrap();
+        assert_eq!(json!(primary)["emission"].as_str(), expected);
+        let gltf = json!({
+            "materials":[material],
+            "meshes":[{"primitives":[{"attributes":{"TEXCOORD_0":0},"material":0}]}]
+        });
+        let slots = inspect(&serde_json::to_vec(&gltf).unwrap(), b"{}", "").unwrap().texture_slots;
+        assert_eq!(slots["Lamp"]["base"]["emission"].as_str(), expected);
     }
 }

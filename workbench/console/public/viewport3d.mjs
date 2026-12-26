@@ -792,8 +792,11 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     if(name===doc.source.material&&!(includePending&&doc.pendingTextureSet))return {name,painted:true};
     if(!material.isMeshStandardMaterial||doc.source.format!=='glb')return null;
     const textureName=texture=>texture&&(texture.name||'内嵌贴图');
+    const emission=!base.emissiveMap&&base.emissive?.clone().multiplyScalar(base.emissiveIntensity);
+    const peak=emission&&Math.max(emission.r,emission.g,emission.b);
     return {name,users:materialUsers.get(name),color:'#'+base.color.getHexString(),metallic:base.metalness,roughness:base.roughness,transmission:base.transmission,
       ...(base.alpha!==undefined?{alpha:base.alpha}:{}),
+      ...(peak>0&&peak<=1?{emission:'#'+emission.getHexString()}:{}),
       maps:{color:textureName(base.map),metallic:textureName(base.metalnessMap),roughness:textureName(base.roughnessMap),
         normal:textureName(base.normalMap),height:textureName(base.bumpMap),emission:textureName(base.emissiveMap),
         alpha:textureName(base.alphaMap),ao:textureName(base.aoMap),transmission:textureName(material.transmissionMap)}};
