@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>空间编辑 · Spatial Edit</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;font:12px/1.35 system-ui,sans-serif;color:#dedfe2;background:#292a2d}
+body{margin:0;min-width:335px;min-height:330px;height:100vh;display:grid;grid-template-rows:36px 1fr 48px}
+header,footer,.row,nav{display:flex;align-items:center;gap:5px}
+header,footer{padding:5px 8px;background:#242528}
+input,select,button{min-width:0;color:inherit;background:#404247;font:inherit;border:1px solid transparent;border-radius:4px;padding:3px 5px}
+button{cursor:pointer;white-space:nowrap}
+button:hover:enabled{background:#505359}
+input:focus,select:focus,button:focus-visible{outline:1px solid #79b6f7}
+button:disabled{opacity:.42;cursor:default}
+input[type=number]{width:100%;appearance:textfield;background:#1d1e21;text-align:right;font-variant-numeric:tabular-nums}
+input::-webkit-inner-spin-button{appearance:none}
+header select,nav button,.row>*{flex:1}
+#primitive{width:36px}
+main{display:grid;grid-template-columns:1fr min(43%,200px);min-height:0}
+section{position:relative;min-width:0;overflow:hidden;background:radial-gradient(ellipse at center,#34383e,#1a1c1f)}
+canvas{display:block;width:100%;height:100%;position:absolute;touch-action:none;cursor:crosshair}
+#fit{position:absolute;top:6px;right:6px;color:#d3dae4;background:#262930cf}
+#stats,#hint{pointer-events:none;position:absolute;left:6px;font-size:11px;text-shadow:0 1px 3px #000;background:#1b1c20bc;border-radius:3px;padding:3px 5px}
+#stats{top:6px;color:#ffce7a}
+#hint{bottom:5px;color:#c4c7cb}
+aside{padding:7px;overflow:auto;scrollbar-width:thin}
+nav{gap:2px;margin-bottom:5px}
+nav button[aria-pressed=true],#apply:enabled{background:#396697;color:white}
+#apply:hover:enabled{background:#437ab6}
+.group{margin-top:4px}
+.group>span,.axes,.note{color:#b5b8bf;font-size:11px}
+.axes{display:flex;text-align:center;font-weight:bold;margin-bottom:-3px}
+.axes span{flex:1}
+.axes span:nth-child(1){color:#f18c85}
+.axes span:nth-child(2){color:#94ce90}
+.axes span:nth-child(3){color:#88bafb}
+.row{gap:3px}
+.row select{width:100%}
+#space{flex:1.6}
+.options{margin-top:6px}
+.options label{display:flex;align-items:center;white-space:nowrap}
+.note{margin-top:5px}
+#status{flex:1;min-width:0;max-height:40px;overflow:auto;overflow-wrap:anywhere}
+#status[data-state=error]{color:#ffab91}
+#status[data-state=ready],#status[data-state=done]{color:#9edeb6}
+[hidden]{display:none}
+</style>
+<header>
+  <select id="objects"></select>
+  <label for="primitive" data-text="part"></label><input id="primitive" type="number" min="0" value="0">
+  <button id="load" data-text="load"></button><button id="lang"></button>
+</header>
+<main>
+  <section>
+    <canvas id="view" aria-describedby="hint"></canvas>
+    <span id="stats"></span><button id="fit" data-text="fit"></button>
+    <span id="hint" data-text="hint"></span>
+  </section>
+  <aside>
+    <nav><button id="boxTab" data-text="box"></button><button id="editTab" data-text="edit"></button></nav>
+    <div class="axes"><span>X</span><span>Y</span><span>Z</span></div>
+    <div id="range">
+      <div id="size"></div><div id="offset"></div><div id="tilt"></div>
+      <div class="row options"><label><input id="show" type="checkbox" checked><span data-text="show"></span></label>
+      <button id="reset" data-text="reset"></button></div>
+      <div class="note" data-text="basis"></div>
+    </div>
+    <div id="edit" hidden>
+      <div id="shift"></div><div id="turn"></div><div id="scale"></div>
+      <div class="row options"><label for="lift" data-text="normal"></label><input id="lift" type="number" step="any" value="0"></div>
+      <div class="row options"><select id="space"><option value="world" data-text="world"></option><option value="local" data-text="local"></option></select>
+      <button id="clear" data-text="clear"></button></div>
+    </div>
+  </aside>
+</main>
+<footer>
+  <div id="status" role="status"></div>
+  <button id="cancel" data-text="cancel"></button>
+  <button id="preview" data-text="preview" disabled></button>
+  <button id="apply" data-text="apply" disabled></button>
+</footer>
+<script id="geometry">
+'use strict';
+// Geometry and AEP receipts are independent of the DOM. GLB uses column-major metres.
+const limits={vertices:60000,triangles:80000,page:2048,moves:16384,bytes:2*1024**2};
+const axes=[[1,0,0],[0,1,0],[0,0,1]];
+const add=(a,b)=>a.map((x,i)=>x+b[i]);
+const sub=(a,b)=>a.map((x,i)=>x-b[i]);
+const mul=(a,s)=>a.map(x=>x*s);
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross=([a,b,c],[x,y,z])=>[b*z-c*y,c*x-a*z,a*y-b*x];
+const length3=a=>Math.hypot(...a);
+const index=i=>Number.isSafeInteger(i)&&i>=0;
+const vector=(v,n=3)=>Array.isArray(v)&&v.length===n&&v.every(Number.isFinite);
+const equal=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
+function check(ok,key='invalid'){
+  if(!ok)throw Error(key);
+}
+function unit(v){
+  const n=length3(v);
+  check(n>0&&Number.isFinite(n));
+  return mul(v,1/n);
+}
+function combine(columns,v){
+  return add(add(mul(columns[0],v[0]),mul(columns[1],v[1])),mul(columns[2],v[2]));
+}
+function affine(world){
+  check(vector(world,16)&&[3,7,11].every(i=>world[i]===0)&&world[15]===1);
+  const cols=[0,4,8].map(i=>world.slice(i,i+3)),origin=world.slice(12,15);
+  const cof=cols.map((_,i)=>cross(cols[(i+1)%3],cols[(i+2)%3]));
+  const det=dot(cols[0],cof[0]);
+  check(Math.abs(det)>1e-10*Math.max(...cols.map(length3))**3,'singular');
+  const inverse=v=>cof.map(c=>dot(c,v)/det);
+  return {point:p=>add(origin,combine(cols,p)),inverse};
+}
+// Extrinsic XYZ angles, in degrees, about the chosen frame's axes.
+function rotate(v,degrees){
+  let p=v;
+  for(let i=0;i<3;i++){
+    const a=degrees[i]*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+    const j=(i+1)%3,k=(i+2)%3;
+    p=p.slice();
+    [p[j],p[k]]=[p[j]*c-p[k]*s,p[j]*s+p[k]*c];
+  }
+  return p;
+}
+function normalOf([a,b,c],points){
+  return cross(sub(points[b],points[a]),sub(points[c],points[a]));
+}
+function prepare({positions,triangles,groups,world}){
+  const matrix=affine(world),points=positions.map(matrix.point);
+  const ids=[],members=new Map(),used=new Set();
+  for(const [i,p] of positions.entries()){
+    check(vector(p)&&p.every(x=>Math.abs(x)<=1e6)&&vector(points[i]));
+    // Without authored groups vertexPatch addresses accessor rows. Keep
+    // coincident seam copies together by explicitly moving each such row.
+    const id=groups?groups[i]:p.join(',');
+    check(!groups||index(id)&&id<positions.length&&equal(p,positions[id])&&groups[id]===id,'seam');
+    if(!members.has(id))members.set(id,[]);
+    const rows=members.get(id);
+    rows.push(i);
+    ids.push(id);
+  }
+  const lo=points[0].slice(),hi=lo.slice();
+  for(const p of points)for(let i=0;i<3;i++){
+    lo[i]=Math.min(lo[i],p[i]);hi[i]=Math.max(hi[i],p[i]);
+  }
+  const span=length3(sub(hi,lo));
+  check(span>0&&Number.isFinite(span));
+  for(const t of triangles){
+    check(vector(t)&&t.every(i=>index(i)&&i<points.length));
+    for(const i of t)used.add(i);
+    check(length3(normalOf(t,points))>span*span*1e-14,'degenerate');
+  }
+  check(used.size===points.length,'unused');
+  return {positions,points,triangles,ids,members,matrix,span,center:mul(add(lo,hi),.5)};
+}
+function verifyRead(r,command,snapshot){
+  check(r.command==='spatial-edit.'+command&&r.preview===true&&r.committed===false&&
+    typeof r.project==='string'&&r.project&&index(r.revision)&&r.inputRevision===r.revision&&
+    (!snapshot||r.project===snapshot.project&&r.revision===snapshot.revision),'stale');
+  return r.data;
+}
+async function readMesh(call,target,snapshot){
+  const positions=[],triangles=[],groups=[];
+  let first,offset=0;
+  do{
+    const args={...target,offset,limit:limits.page};
+    const p=verifyRead(await call('page',args,true,snapshot.revision),'page',snapshot);
+    const {node,primitive,vertexCount:v,triangleCount:t,budget,next,world}=p;
+    check(node===target.node&&primitive===target.primitive&&p.offset===offset&&index(v)&&v>=3&&
+      index(t)&&t>0&&index(budget)&&budget>0&&vector(world,16));
+    check(v<=limits.vertices&&t<=limits.triangles,'readLimit');
+    first??=p;
+    check(v===first.vertexCount&&t===first.triangleCount&&equal(world,first.world)&&
+      (p.groups===null)===(first.groups===null)&&(p.normals===null)===(first.normals===null),'stale');
+    const end=next??Math.max(v,t);
+    check(index(end)&&end>offset&&end-offset<=Math.min(budget,limits.page)&&
+      (next===null||end<Math.max(v,t)));
+    const count=n=>Math.max(0,Math.min(n,end)-offset);
+    const rows=(a,n)=>Array.isArray(a)&&a.length===count(v)&&a.every(x=>vector(x,n));
+    check(rows(p.positions,3)&&rows(p.uv,2)&&(p.normals===null||rows(p.normals,3))&&
+      Array.isArray(p.triangles)&&p.triangles.length===count(t));
+    if(p.groups!==null){
+      check(Array.isArray(p.groups)&&p.groups.length===count(v)&&p.groups.every(index),'seam');
+      groups.push(...p.groups);
+    }
+    positions.push(...p.positions);
+    triangles.push(...p.triangles);
+    offset=next;
+  }while(offset!==null);
+  return prepare({positions,triangles,world:first.world,groups:first.groups===null?null:groups});
+}
+
+// Orthographic camera. Larger view Z is closer to the eye. Both sides are
+// visible. Intersect the cursor ray with each projected triangle plane.
+function camera(yaw,pitch){
+  const right=[Math.cos(yaw),0,-Math.sin(yaw)];
+  const eye=[Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)];
+  return [right,cross(eye,right),eye];
+}
+function hitAt(points,triangles,x,y){
+  let best=null;
+  for(const t of triangles){
+    const [a,b,c]=t.map(i=>points[i]);
+    const dx=b[0]-a[0],dy=b[1]-a[1],ex=c[0]-a[0],ey=c[1]-a[1];
+    const d=dx*ey-dy*ex;
+    if(Math.abs(d)<1e-10)continue;
+    const u=((x-a[0])*ey-(y-a[1])*ex)/d,v=(dx*(y-a[1])-dy*(x-a[0]))/d;
+    if(u<0||v<0||u+v>1)continue;
+    const weights=[1-u-v,u,v],z=dot(weights,[a[2],b[2],c[2]]);
+    if(!best||z>best.z)best={t,weights,z};
+  }
+  return best;
+}
+function surface(mesh,hit){
+  const center=combine(hit.t.map(i=>mesh.points[i]),hit.weights);
+  const z=unit(normalOf(hit.t,mesh.points));
+  const ref=Math.abs(z[1])<.95?axes[1]:axes[2];
+  const x=unit(cross(ref,z));
+  return {center,basis:[x,cross(z,x),z]};
+}
+function makeBox(anchor,{size,offset,tilt}){
+  check([size,offset,tilt].every(v=>vector(v))&&size.every(x=>x>0),'parameters');
+  const center=add(anchor.center,combine(anchor.basis,mul(offset,.001)));
+  const basis=axes.map(v=>combine(anchor.basis,rotate(v,tilt)));
+  const half=mul(size,.0005);
+  const inside=p=>basis.every((axis,i)=>Math.abs(dot(axis,sub(p,center)))<=half[i]);
+  return {center,basis,half,inside};
+}
+
+// Pin a group if ANY incident triangle leaves the box. A convex box
+// contains the entire swept triangle when it contains both sets of corners.
+function select(mesh,box){
+  const {ids,triangles,points,members}=mesh,inside=points.map(box.inside);
+  const pinned=new Set(),selected=new Set();
+  for(const t of triangles)if(!t.every(i=>inside[i]))for(const i of t)pinned.add(ids[i]);
+  for(const [id,rows] of members)if(!pinned.has(id))for(const i of rows)selected.add(i);
+  const faces=triangles.reduce((n,t)=>n+Number(t.some(i=>selected.has(i))),0);
+  return {selected,faces,pinned:inside.filter(Boolean).length-selected.size};
+}
+function transform(mesh,anchor,box,selected,{space,shift,turn,scale,lift}){
+  check([shift,turn,scale].every(v=>vector(v))&&scale.every(x=>x>0)&&
+    Number.isFinite(lift)&&['local','world'].includes(space),'parameters');
+  const {positions,points,matrix,triangles}=mesh,local=space==='local';
+  const normal=matrix.inverse(mul(anchor.basis[2],lift*.001));
+  const delta=mul(shift,.001),next=points.slice(),moves=[],changed=new Set();
+  for(const i of selected){
+    const relative=sub(points[i],box.center);
+    const v=local?matrix.inverse(relative):relative;
+    const rotated=rotate(v.map((x,k)=>x*scale[k]),turn);
+    const d=add(sub(rotated,v),delta);
+    const xyz=add(positions[i],add(local?d:matrix.inverse(d),normal)).map(Math.fround);
+    check(xyz.every(x=>Math.abs(x)<=1e6),'coordinates');
+    if(equal(xyz,positions[i]))continue;
+    next[i]=matrix.point(xyz);
+    check(box.inside(next[i]),'outside');
+    check(moves.length<limits.moves,'writeLimit');
+    moves.push([i,xyz]);
+    changed.add(i);
+  }
+  let faces=0;
+  for(const t of triangles){
+    if(!t.some(i=>changed.has(i)))continue;
+    check(t.every(i=>box.inside(points[i])&&box.inside(next[i])),'outside');
+    check(length3(normalOf(t,next))>mesh.span**2*1e-14,'degenerate');
+    faces++;
+  }
+  check(JSON.stringify(moves).length<=limits.bytes,'writeLimit');
+  return {next,moves,faces};
+}
+function proofOf(r,snapshot,args,faceCount){
+  verifyRead(r,'move',snapshot);
+  const change=r.changes?.[0],op=change?.operation,parts=change?.affected;
+  const matches=o=>o?.node===args.node&&o.primitive===args.primitive;
+  check(typeof r.previewToken==='string'&&r.previewToken.length>0&&r.changes?.length===1&&
+    op?.type==='vertexPatch'&&matches(op)&&op.moves?.length===args.moves.length&&
+    op.moves.every(([i,p],j)=>i===args.moves[j][0]&&vector(p)&&equal(p.map(Math.fround),args.moves[j][1])),'stale');
+  check(parts?.length===1&&matches(parts[0])&&change.faceCount===faceCount,'scope');
+  return {project:r.project,revision:r.revision,token:r.previewToken,args};
+}
+
+</script>
+<script>
+'use strict';
+// A small software depth buffer keeps visibility and picking consistent
+// inside the sandbox, including when hardware acceleration is unavailable.
+const $=id=>document.getElementById(id);
+const canvas=$('view'),ctx=canvas.getContext('2d');
+let yaw,pitch,zoom,pan,drag,frame;
+function fit(){
+  yaw=.32;pitch=.25;zoom=1;pan=[0,0];
+  redraw();
+}
+function redraw(){
+  if(!frame)frame=requestAnimationFrame(draw);
+}
+function projection(){
+  const basis=camera(yaw,pitch),w=canvas.width,h=canvas.height;
+  const s=Math.min(w,h)*1.06*zoom/mesh.span;
+  const project=p=>{
+    const v=sub(p,mesh.center);
+    return [w*(.5+pan[0])+s*dot(v,basis[0]),h*(.5+pan[1])-s*dot(v,basis[1]),s*dot(v,basis[2])];
+  };
+  return {basis,project};
+}
+function raster(points,w,h){
+  const depth=new Float32Array(w*h).fill(-Infinity),pixels=ctx.createImageData(w,h);
+  for(const [i,j,k] of mesh.triangles){
+    const a=points[i],b=points[j],c=points[k];
+    const left=Math.max(0,Math.floor(Math.min(a[0],b[0],c[0])));
+    const right=Math.min(w-1,Math.ceil(Math.max(a[0],b[0],c[0])));
+    const top=Math.max(0,Math.floor(Math.min(a[1],b[1],c[1])));
+    const bottom=Math.min(h-1,Math.ceil(Math.max(a[1],b[1],c[1])));
+    const u=sub(b,a),v=sub(c,a),n=cross(u,v),d=n[2];
+    if(Math.abs(d)<1e-10||left>right||top>bottom)continue;
+    const light=dot(unit(n),[-.36,-.48,.8])*Math.sign(d);
+    const shade=98+85*light;
+    const alt=Math.abs(d)/Math.max(length3(u),length3(v),length3(sub(u,v)));
+    for(let y=top;y<=bottom;y++)for(let x=left;x<=right;x++){
+      const dx=x+.5-a[0],dy=y+.5-a[1];
+      const f=(dx*v[1]-dy*v[0])/d,g=(dy*u[0]-dx*u[1])/d;
+      const edge=Math.min(f,g,1-f-g);
+      if(edge<0)continue;
+      const p=y*w+x,z=a[2]+f*u[2]+g*v[2];
+      if(z<=depth[p])continue;
+      depth[p]=z;
+      const l=shade*(alt>5&&edge*alt<.8 ? .71 : 1);
+      pixels.data[p*4]=l*.85;pixels.data[p*4+1]=l;pixels.data[p*4+2]=l+19;pixels.data[p*4+3]=255;
+    }
+  }
+  ctx.putImageData(pixels,0,0);
+  return depth;
+}
+function line(a,b,color,width=2){
+  ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);
+  ctx.lineWidth=width;ctx.strokeStyle=color;ctx.stroke();
+}
+function mark([x,y],radius,color){
+  ctx.beginPath();ctx.arc(x,y,radius,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();
+}
+function draw(){
+  frame=0;
+  const w=canvas.width=2*canvas.clientWidth,h=canvas.height=2*canvas.clientHeight;
+  if(!mesh||!w||!h)return;
+  const {basis,project}=projection();
+  const points=(plan?.next??mesh.points).map(project),depth=raster(points,w,h);
+  const colors=['#fa8582','#8ddd99','#82bcff'];
+  const base=[52,h-98];
+  ctx.font='bold 19px system-ui';
+  for(const [i,c] of colors.entries()){
+    const end=add(base,[basis[0][i]*31,-basis[1][i]*31]);
+    line(base,end,c,3);ctx.fillStyle=c;ctx.fillText('XYZ'[i],end[0]-6,end[1]-5);
+  }
+  if(!box)return;
+  if($('show').checked){
+    const corners=Array.from({length:8},(_,k)=>project(add(box.center,
+      combine(box.basis,box.half.map((r,i)=>k&(1<<i)?r:-r)))));
+    for(const [k,p] of corners.entries())for(let i=0;i<3;i++)if(!(k&(1<<i)))
+      line(p,corners[k|(1<<i)],'rgba(93,214,255,.76)',2.5);
+    const a=project(anchor.center);
+    line(a,project(add(anchor.center,mul(anchor.basis[2],mesh.span*.12))),'#bcf6ff',3);
+    mark(a,6,'#fff');
+  }
+  for(const i of selection.selected){
+    const [x,y,z]=points[i],p=Math.floor(y)*w+Math.floor(x);
+    if(x>=0&&x<w&&y>=0&&y<h&&z>=depth[p]-2){
+      mark(points[i],5,'#352011');mark(points[i],3.5,'#ffc05e');
+    }
+  }
+}
+canvas.oncontextmenu=e=>e.preventDefault();
+canvas.onpointerdown=e=>{
+  if(!mesh||busy||drag)return;
+  canvas.setPointerCapture(e.pointerId);
+  drag={id:e.pointerId,x:e.clientX,y:e.clientY,yaw,pitch,pan,move:e.shiftKey||e.button!==0};
+};
+canvas.onpointermove=e=>{
+  if(drag?.id!==e.pointerId)return;
+  const x=e.clientX-drag.x,y=e.clientY-drag.y;
+  if(Math.hypot(x,y)<3&&!drag.moved)return;
+  drag.moved=true;
+  if(drag.move)pan=add(drag.pan,[x/canvas.clientWidth,y/canvas.clientHeight]);
+  else{
+    yaw=drag.yaw-x*.012;
+    pitch=Math.max(-1.56,Math.min(1.56,drag.pitch+y*.012));
+  }
+  redraw();
+};
+canvas.onlostpointercapture=()=>drag=null;
+canvas.onpointerup=e=>{
+  if(drag?.id!==e.pointerId)return;
+  const click=!drag.moved&&!drag.move;
+  drag=null;
+  if(!click||!mesh||busy)return;
+  const rect=canvas.getBoundingClientRect(),{project}=projection();
+  const hit=hitAt((plan?.next??mesh.points).map(project),mesh.triangles,
+    (e.clientX-rect.left)*2,(e.clientY-rect.top)*2);
+  if(!hit)return;
+  anchor=surface(mesh,hit);
+  resetBox();
+  tab(false);
+};
+canvas.onwheel=e=>{
+  e.preventDefault();
+  zoom=Math.min(30,Math.max(.1,zoom*Math.exp(-.0015*e.deltaY)));
+  redraw();
+};
+$('fit').onclick=fit;
+new ResizeObserver(redraw).observe(canvas);
+
+const labels={
+  part:['图元','Part'],objects:['物体','Object'],load:['读取','Load'],fit:['适配','Fit'],
+  hint:['点选表面 · 拖动旋转 · 右拖平移 · 滚轮缩放','Pick · Orbit · Right drag to pan · Wheel zoom'],
+  box:['范围框','Box'],edit:['变换','Transform'],size:['尺寸 · mm','Size · mm'],
+  offset:['表面坐标偏移 · mm','Surface offset · mm'],tilt:['框旋转 · °','Box angles · °'],
+  show:['显示','Show'],reset:['重置框','Reset box'],basis:['表面坐标 · Z 沿面法线','Surface axes · Z along normal'],
+  shift:['平移 · mm','Translate · mm'],turn:['绕框中心旋转 · °','Rotate about box center · °'],
+  scale:['缩放 · 倍','Scale · ×'],normal:['法线 mm','Normal mm'],world:['世界轴','World axes'],
+  local:['物体局部轴','Local axes'],clear:['归零','Reset'],space:['变换坐标系','Transform space'],
+  preview:['宿主预览','Preview'],apply:['应用','Apply'],cancel:['取消','Cancel'],
+  pick:['点击表面放置范围框','Click the surface to place a box'],
+  empty:['无可移动顶点，请扩大范围框','No free vertices. Enlarge the box.'],
+  idle:['在“变换”中设置位移、旋转或缩放','Set a move, rotation or scale in Transform'],
+  draft:['仅面板预览 · 尚未写入','Panel preview only'],
+  ready:['宿主已预览 · 应用时需确认','Preview verified. Confirm on Apply.'],
+  done:['已应用，可在宿主撤销。重新读取以继续。','Applied. Undo in Arachne. Reload to continue.'],
+  busy:['正在核对工程…','Checking project…'],choose:['选择物体和图元后读取','Choose object and part, then load'],
+  noObject:['没有可用物体','No objects available'],invalid:['无法可靠读取此三角网格','Invalid triangle mesh'],
+  singular:['世界变换不可可靠求逆','Unreliable world transform'],
+  unused:['网格有未引用顶点，无法无损编辑','Unreferenced vertices would be lost'],
+  seam:['接缝顶点组无效','Inconsistent seam groups'],
+  stale:['工程或预览已变化，请重新读取','Stale project or preview. Reload.'],
+  scope:['宿主影响范围或面数不符，拒绝应用','Unexpected parts or face count. Cannot apply.'],
+  degenerate:['存在退化三角面，无法编辑','Degenerate triangle detected'],
+  parameters:['请检查数值，尺寸和缩放须为正','Check inputs. Size and scale must be positive.'],
+  coordinates:['坐标超出宿主范围','Coordinates exceed host limits'],
+  outside:['移动后越界，请缩小变换','Move leaves the box. Reduce the transform.'],
+  readLimit:['超过 6 万顶点或 8 万三角面','Over 60k vertices or 80k triangles'],
+  writeLimit:['超出单次写入上限，请缩小范围','Single write too large. Reduce the box.'],
+  unknown:['未收到有效提交回执，请重新读取核对','No valid receipt. Reload to verify.'],
+  cancelled:['已取消，无修改','Cancelled. No changes.']
+};
+let en=navigator.language.startsWith('en'),message='busy',state='',detail='';
+const tr=key=>labels[key][+en];
+let port,pending,busy=true,snapshot,target,mesh,anchor,box,selection,plan,proof;
+const inputs=['size','offset','tilt','shift','turn','scale'];
+for(const id of inputs){
+  const group=$(id),title=document.createElement('span'),row=document.createElement('div');
+  title.dataset.text=id;group.className='group';row.className='row';
+  for(const axis of 'XYZ'){
+    const field=document.createElement('input');
+    field.type='number';field.step='any';field.id=id+axis;row.append(field);
+  }
+  group.append(title,row);
+}
+const fields=id=>Array.from($(id).querySelectorAll('input'));
+const values=id=>fields(id).map(f=>f.valueAsNumber);
+function fill(id,value){
+  for(const f of fields(id))f.value=value;
+}
+function status(key,kind='',text=''){
+  message=key;state=kind;detail=text;
+  const el=$('status');
+  el.dataset.state=kind;
+  el.textContent=text||tr(key);
+  el.title=el.textContent;
+  const n=selection?.selected.size??0,b=selection?.pinned??0;
+  const f=plan?.faces||selection?.faces||0;
+  $('stats').textContent=anchor?(en?n+' verts · '+f+' faces · '+b+' pinned':n+' 顶点 · '+f+(plan?.faces?' 影响面 · ':' 关联面 · ')+b+' 固定'):
+    mesh?(en?mesh.points.length+' verts · '+mesh.triangles.length+' faces':mesh.points.length+' 顶点 · '+mesh.triangles.length+' 面'):'GLB';
+  $('preview').disabled=busy||!plan?.moves.length;
+  $('apply').disabled=busy||!proof;
+  $('cancel').disabled=busy||!anchor;
+}
+function translate(){
+  document.documentElement.lang=en?'en':'zh-CN';
+  $('lang').textContent=en?'中文':'EN';
+  for(const el of document.querySelectorAll('[data-text]'))el.textContent=tr(el.dataset.text);
+  for(const id of inputs)for(const f of fields(id))f.ariaLabel=tr(id)+' '+f.id.at(-1);
+  for(const id of ['objects','space'])$(id).ariaLabel=tr(id);
+  status(message,state,detail);
+}
+function tab(edit){
+  $('range').hidden=edit;$('edit').hidden=!edit;
+  $('editTab').setAttribute('aria-pressed',edit);
+  $('boxTab').setAttribute('aria-pressed',!edit);
+}
+function clearEdit(){
+  fill('shift',0);fill('turn',0);fill('scale',1);$('lift').value=0;
+}
+function resetBox(){
+  fill('offset',0);fill('tilt',0);
+  fill('size',mesh?Number((mesh.span*340).toPrecision(5)):100);
+  $('show').checked=true;
+  clearEdit();update();
+}
+function update(){
+  proof=plan=box=selection=null;
+  redraw();
+  if(!mesh)return status('choose');
+  if(!anchor)return status('pick');
+  try{
+    box=makeBox(anchor,{size:values('size'),offset:values('offset'),tilt:values('tilt')});
+    selection=select(mesh,box);
+    if(!selection.selected.size)return status('empty');
+    plan=transform(mesh,anchor,box,selection.selected,{space:$('space').value,
+      shift:values('shift'),turn:values('turn'),scale:values('scale'),lift:$('lift').valueAsNumber});
+    status(plan.moves.length?'draft':'idle',plan.moves.length?'draft':'');
+  }catch(e){failure(e);}
+}
+function unload(){
+  mesh=target=anchor=box=selection=plan=proof=null;
+  drag=null;
+  tab(false);resetBox();fit();
+}
+function failure(e){
+  proof=null;
+  if(e.message==='已取消')return status('cancelled','cancelled');
+  if(/修订已变化|工程已切换|请重新预览/.test(e.message))return status('stale','error');
+  if(Object.hasOwn(labels,e.message))return status(e.message,'error');
+  status('invalid','error',e.message);
+}
+// AEP 1 replies have no request id. Keep one request in flight, including
+// during paging. The parent binds this private port to the open project.
+function call(command,args,preview,revision){
+  check(port&&!pending,'stale');
+  return new Promise((resolve,reject)=>{
+    pending={resolve,reject};
+    port.postMessage({command,args,preview,revision});
+  });
+}
+function setBusy(value){
+  busy=value;
+  for(const e of document.querySelectorAll('header select,header input,#load,aside input,aside select,#clear,#reset'))e.disabled=value;
+  status(value?'busy':message,value?'busy':state,value?'':detail);
+}
+async function run(task){
+  if(busy)return;
+  setBusy(true);
+  try{await task();}catch(e){failure(e);}
+  finally{setBusy(false);}
+}
+async function load(){
+  const node=$('objects').value,primitive=$('primitive').valueAsNumber;
+  unload();
+  check(index(primitive),'parameters');
+  const r=await call('objects',{},true,null);
+  const {objects}=verifyRead(r,'objects');
+  $('objects').replaceChildren();
+  for(const o of objects){
+    check(index(o.node));
+    $('objects').add(new Option(o.node+' · '+o.name,String(o.node)));
+  }
+  check(objects.length,'noObject');
+  if(node){
+    $('objects').value=node;
+    check($('objects').selectedIndex>=0,'stale');
+  }
+  snapshot={project:r.project,revision:r.revision};
+  target={node:Number($('objects').value),primitive};
+  status('busy','busy');
+  mesh=await readMesh(call,target,snapshot);
+  fit();resetBox();
+}
+async function preview(){
+  proof=null;
+  check(plan?.moves.length,'stale');
+  const args={...target,moves:plan.moves};
+  const r=await call('move',args,true,snapshot.revision);
+  proof=proofOf(r,snapshot,args,mesh.triangles.length);
+  status('ready','ready');
+}
+async function apply(){
+  const ticket=proof;
+  proof=null;
+  check(ticket?.token&&ticket.args.moves===plan?.moves&&ticket.project===snapshot.project&&
+    ticket.revision===snapshot.revision,'stale');
+  // extension-center retains this command's token and forwards it as
+  // ifPreview after native confirmation. Never issue a second write.
+  let r;
+  try{r=await call('move',ticket.args,false,ticket.revision);}
+  catch(e){
+    if(e.message!=='已取消')unload();
+    throw e;
+  }
+  unload();
+  check(r.committed===true&&!r.preview&&r.project===ticket.project&&
+    r.inputRevision===ticket.revision&&r.revision===ticket.revision+1,'unknown');
+  status('done','done');
+}
+$('load').onclick=()=>run(load);
+$('objects').onchange=$('primitive').oninput=unload;
+$('lang').onclick=()=>{en=!en;translate();};
+$('boxTab').onclick=()=>tab(false);
+$('editTab').onclick=()=>tab(true);
+$('clear').onclick=()=>{clearEdit();update();};
+$('reset').onclick=resetBox;
+$('cancel').onclick=()=>{anchor=null;tab(false);resetBox();status('cancelled','cancelled');};
+document.querySelector('aside').oninput=e=>e.target===$('show')?redraw():update();
+$('preview').onclick=()=>run(preview);
+$('apply').onclick=()=>run(apply);
+unload();translate();setBusy(true);
+addEventListener('message',event=>{
+  if(port||event.source!==parent||event.data?.api!==1||!event.ports[0])return;
+  port=event.ports[0];
+  port.onmessage=({data})=>{
+    const job=pending;
+    pending=null;
+    if(data?.error)job?.reject(Error(data.error));
+    else job?.resolve(data);
+  };
+  busy=false;run(load);
+});
+</script>
+</html>
