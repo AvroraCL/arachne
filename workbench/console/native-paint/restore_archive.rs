@@ -94,17 +94,17 @@ pub(crate) fn zip_count(file: &mut BufReader<File>) -> Result<usize> {
     file.seek(SeekFrom::Start(size - bytes))?;
     file.read_exact(&mut tail)?;
     let Some(position) = tail.windows(4).rposition(|window| window == b"PK\x05\x06") else {
-        return Err("涂装 ZIP 文件损坏".into());
+        return Err("ZIP 文件损坏".into());
     };
-    require(tail.len() - position >= END, "涂装 ZIP 文件损坏")?;
+    require(tail.len() - position >= END, "ZIP 文件损坏")?;
     let end = &tail[position..];
     let u16 = |at| u16::from_le_bytes(end[at..at + 2].try_into().unwrap()) as usize;
     let u32 = |at| u32::from_le_bytes(end[at..at + 4].try_into().unwrap()) as u64;
     let count = u16(10);
     let zip64 = position >= 20 && &tail[position - 20..position - 16] == b"PK\x06\x07";
-    require(!zip64 && count <= MAX_ENTRIES && u32(12) <= 16 * MIB, "涂装 ZIP 目录超出大小限制")?;
+    require(!zip64 && count <= MAX_ENTRIES && u32(12) <= 16 * MIB, "ZIP 目录超出大小限制")?;
     require(u16(4) == 0 && u16(6) == 0 && u16(8) == count && end.len() == END + u16(20)
-        && u32(16) + u32(12) <= size - bytes + position as u64, "涂装 ZIP 目录无效")?;
+        && u32(16) + u32(12) <= size - bytes + position as u64, "ZIP 目录无效")?;
     Ok(count)
 }
 
@@ -118,7 +118,7 @@ impl Input {
     fn open(path: &Path) -> Result<Self> {
         let mut file = BufReader::new(File::open(path)?);
         require(file.get_ref().metadata()?.len() <= crate::capacity::ARCHIVE_MIB * MIB, ENTRY_LIMIT)?;
-        let count = zip_count(&mut file)?;
+        let count = zip_count(&mut file).map_err(|error|format!("涂装 {error}"))?;
         let zip = ZipArchive::new(file).map_err(|_| BAD_ZIP)?;
         let entries: BTreeMap<_, _> = zip.file_names().enumerate().map(|(i, name)| (name.to_owned(), i)).collect();
         require(entries.len() == count && zip.len() == count, "交付包包含重名条目")?;

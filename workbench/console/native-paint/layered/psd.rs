@@ -11,6 +11,7 @@ use std::{
     io::{BufWriter, Write},
     path::Path,
 };
+mod composite;
 mod reader;
 mod resources;
 use super::Mask;
@@ -176,7 +177,17 @@ pub(super) fn write(stack: &Stack, dir: &Path, output: &Path) -> Result<()> {
     resources::with_profile(&bytes, BufWriter::new(File::create_new(output)?))
 }
 
-pub(super) fn read(source: &Path, dir: &Path, warnings: &mut Vec<String>) -> Result<Stack> {
+#[cfg(test)]
+fn read(source: &Path, dir: &Path, warnings: &mut Vec<String>) -> Result<Stack> {
+    open(source, dir, warnings, false)
+}
+
+pub(super) fn open(
+    source: &Path,
+    dir: &Path,
+    warnings: &mut Vec<String>,
+    merged: bool,
+) -> Result<Stack> {
     let mut bytes = fs::read(source)?;
     if bytes.len() < 30 || bytes.get(..6) != Some(b"8BPS\0\x01") {
         return Err("请提供有效的 PSD 文件，暂不支持大型 PSB".into());
@@ -188,6 +199,17 @@ pub(super) fn read(source: &Path, dir: &Path, warnings: &mut Vec<String>) -> Res
     let width = u32::from_be_bytes(bytes[18..22].try_into()?);
     check_size(width, height)?;
     let (document, metadata) = resources::prepare(&mut bytes)?;
+    let preview = composite::Preview::locate(document, &metadata);
+    let mut decoder = reader::Decoder::new(dir, &metadata, warnings);
+    if merged {
+        let data = preview?.decode(width, height)?;
+        drop(bytes);
+        return Ok(Stack {
+            width,
+            height,
+            layers: vec![Layer::composite(decoder.save(data)?)],
+        });
+    }
     let psd = ag_psd::read_psd(
         document,
         &ReadOptions {
@@ -200,14 +222,19 @@ pub(super) fn read(source: &Path, dir: &Path, warnings: &mut Vec<String>) -> Res
             ..Default::default()
         },
     )?;
-    drop(bytes);
-    let mut decoder = reader::Decoder::new(dir, &metadata, warnings);
     let resolved = psd.children.as_deref().unwrap_or_default();
     let layers = if resolved.is_empty() {
-        let data = ag_psd::get_composite_image_data(&psd)?.ok_or("PSD 缺少图层和合成图")?;
+        drop(psd);
+        let data = preview?.decode(width, height)?;
+        drop(bytes);
         vec![decoder.composite(data)?]
     } else {
-        decoder.layers(resolved, 0)?
+        let available = preview.is_ok();
+        drop(preview);
+        drop(bytes);
+        decoder
+            .layers(resolved, 0)
+            .map_err(|e| if available { e } else { super::no_composite(e) })?
     };
     Ok(Stack {
         width,

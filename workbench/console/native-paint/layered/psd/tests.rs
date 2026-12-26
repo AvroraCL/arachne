@@ -152,6 +152,117 @@ fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
 }
 
 #[test]
+fn composite_is_an_explicit_choice_for_unsupported_layers() -> Result<()> {
+    let temp = Scratch::new();
+    let path = temp.0.join("incoming");
+    let psd = Psd {
+        width: 5.,
+        height: 3.,
+        image_data: Some(rgba(5, 3, [64, 135, 204, 153])),
+        children: Some(vec![Source {
+            blend_mode: Some(BlendMode::Dissolve),
+            image_data: Some(rgba(5, 3, [0; 4])),
+            ..Default::default()
+        }]),
+        ..Default::default()
+    };
+    let bytes = ag_psd::write_psd(
+        &psd,
+        &WriteOptions {
+            no_background: Some(true),
+            ..Default::default()
+        },
+    );
+    fs::write(&path, &bytes)?;
+    let reason = crate::layered::import(&temp.0, "psd", "srgb", false)?.unwrap();
+    assert!(reason.contains("Dissolve"));
+    assert!(!temp.0.join("result.json").exists());
+    assert!(!temp.0.join("prepared").exists());
+    let stack = open(&path, &temp.0, &mut vec![], true)?;
+    assert_eq!(stack.layers.len(), 1);
+    let mut bitmap =
+        document_png::open_raster(&temp.0.join(stack.layers[0].file.as_ref().unwrap()))?;
+    for px in document_png::read_png_rgba(&mut bitmap, false)? {
+        assert_eq!(px[3], 153);
+        for (c, want) in px.iter().zip([64, 135, 204]) {
+            assert!(c.abs_diff(want) <= 2, "{px:?}");
+        }
+    }
+    let (prefix, resources, tail) = resources::sections(&bytes)?;
+    let mut disabled = prefix.to_vec();
+    disabled.extend_from_slice(&((resources.len() + 18) as u32).to_be_bytes());
+    disabled.extend_from_slice(resources);
+    disabled.extend_from_slice(b"8BIM\x04\x21\0\0\0\0\0\x05\0\0\0\x01\0\0");
+    disabled.extend_from_slice(tail);
+    fs::write(&path, disabled)?;
+    assert!(crate::layered::import(&temp.0, "psd", "srgb", false)
+        .unwrap_err()
+        .to_string()
+        .contains("没有内嵌"));
+    assert!(open(&path, &temp.0, &mut vec![], true)
+        .unwrap_err()
+        .to_string()
+        .contains("未保存"));
+    Ok(())
+}
+
+#[test]
+fn composite_distinguishes_saved_selection_from_transparency_and_checks_zip() -> Result<()> {
+    use flate2::{write::ZlibEncoder, Compression};
+    let compress = |input: &[u8]| -> Result<Vec<u8>> {
+        let mut out = ZlibEncoder::new(Vec::new(), Compression::fast());
+        out.write_all(input)?;
+        Ok(out.finish()?)
+    };
+    let psd = Psd {
+        width: 3.,
+        height: 2.,
+        image_data: Some(rgba(3, 2, [1, 2, 3, 255])),
+        ..Default::default()
+    };
+    let file = ag_psd::write_psd(&psd, &WriteOptions::default());
+    let (_, _, mut tail) = resources::sections(&file)?;
+    resources::section(&mut tail)?;
+    let mut prefix = file[..file.len() - tail.len()].to_vec();
+    prefix[13] = 4;
+    for compression in [0u16, 2, 3] {
+        for split in [true, false] {
+            let mut data = prefix.clone();
+            data.extend_from_slice(&compression.to_be_bytes());
+            let mut all = Vec::new();
+            for value in [32u8, 220, 64, 7] {
+                let row = if compression == 3 {
+                    [value, 5, 247]
+                } else {
+                    [value, value + 5, value - 4]
+                };
+                let plane = row.repeat(2);
+                if compression == 0 {
+                    data.extend_from_slice(&plane);
+                } else if split {
+                    data.extend_from_slice(&compress(&plane)?);
+                } else {
+                    all.extend_from_slice(&plane);
+                }
+            }
+            if !all.is_empty() {
+                data.extend_from_slice(&compress(&all)?);
+            }
+            let read = |document: &[u8]| {
+                composite::Preview::locate(document, &Default::default())?.decode(3, 2)
+            };
+            let pixels = read(&data)?;
+            assert_eq!(
+                pixels.data,
+                [32, 220, 64, 255, 37, 225, 69, 255, 28, 216, 60, 255].repeat(2)
+            );
+            assert!(read(&data[..data.len() - 1]).is_err());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn accepts_background_only_and_rejects_other_color_modes_and_truncation() -> Result<()> {
     let temp = Scratch::new();
     let path = temp.0.join("incoming");

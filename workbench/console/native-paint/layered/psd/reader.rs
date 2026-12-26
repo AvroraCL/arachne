@@ -40,7 +40,7 @@ impl<'a> Decoder<'a> {
             .ok_or("PSD 解码后的图像过大")?;
         Ok(())
     }
-    fn save(&self, mut data: PixelData) -> Result<String> {
+    pub(super) fn save(&self, mut data: PixelData) -> Result<String> {
         check_size(data.width, data.height)?;
         if data.data.len() != 4 * data.width as usize * data.height as usize {
             return Err("PSD 图层数据不完整".into());
@@ -67,21 +67,12 @@ impl<'a> Decoder<'a> {
         self.warn("PSD 仅包含合成图，已作为一层打开。");
         Ok(Layer {
             name: "背景".into(),
-            srgb_blend: true,
-            mask: None,
-            visible: true,
-            opacity: 1.0,
-            blend: "normal".into(),
-            x: 0,
-            y: 0,
-            clipped: false,
-            file: Some(self.save(data)?),
-            children: None,
+            ..Layer::composite(self.save(data)?)
         })
     }
     fn mask(&mut self, source: &Source, mask: &LayerMaskData) -> Result<Mask> {
         if mask.from_vector_data == Some(true) {
-            return Err("请先在原文件副本中应用矢量蒙版".into());
+            return Err(super::super::unsupported("暂不支持 PSD 的矢量蒙版"));
         }
         let left = mask.left.unwrap_or_default();
         let top = mask.top.unwrap_or_default();
@@ -146,7 +137,9 @@ impl<'a> Decoder<'a> {
             let blend = BLENDS
                 .iter()
                 .find(|(_, item)| *item == mode)
-                .ok_or_else(|| format!("“{name}”包含不支持的 PSD 混合模式 {mode:?}"))?
+                .ok_or_else(|| {
+                    super::super::unsupported(format!("“{name}”包含不支持的 PSD 混合模式 {mode:?}"))
+                })?
                 .0;
             let mut layer = Layer {
                 name,
@@ -173,18 +166,20 @@ impl<'a> Decoder<'a> {
                 || info.knockout == Some(true)
                 || info.filter_mask.is_some()
             {
-                return Err(format!(
-                    "“{}”含未支持的调整、蒙版或效果，请先在 PSD 副本中栅格化该层",
+                return Err(super::super::unsupported(format!(
+                    "“{}”含暂不支持的调整、蒙版或效果",
                     layer.name
-                )
-                .into());
+                )));
             }
             if let Some(mask) = &info.mask {
                 layer.mask = Some(self.mask(source, mask)?);
             }
             if let Some(children) = &source.children {
                 if layer.clipped {
-                    return Err(format!("“{}”有组剪贴，请先在副本中合并该组", layer.name).into());
+                    return Err(super::super::unsupported(format!(
+                        "暂不支持“{}”的组剪贴",
+                        layer.name
+                    )));
                 }
                 layer.children = Some(self.layers(children, depth + 1)?);
                 layer.x = 0;
@@ -204,6 +199,12 @@ impl<'a> Decoder<'a> {
                         height: 1,
                         data: vec![0; 4],
                     },
+                    None if special => {
+                        return Err(super::super::unsupported(format!(
+                            "“{}”没有可编辑的栅格副本",
+                            layer.name
+                        )))
+                    }
                     None => {
                         return Err(
                             format!("“{}”缺少栅格副本，请先在源文件栅格化此层", layer.name).into(),

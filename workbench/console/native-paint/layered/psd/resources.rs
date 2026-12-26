@@ -13,6 +13,7 @@ const XMP: u16 = 1060;
 pub(super) struct Metadata {
     pub(super) profile: Option<Vec<u8>>,
     pub(super) linear: std::collections::BTreeSet<u32>,
+    pub(super) no_preview: bool,
 }
 
 // XMP is an optional hint associated with Photoshop layer IDs. Unknown
@@ -70,12 +71,12 @@ fn take<'a>(bytes: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
     Ok(value)
 }
 
-fn section<'a>(bytes: &mut &'a [u8]) -> Result<&'a [u8]> {
+pub(super) fn section<'a>(bytes: &mut &'a [u8]) -> Result<&'a [u8]> {
     let size = u32::from_be_bytes(take(bytes, 4)?.try_into()?) as usize;
     take(bytes, size)
 }
 
-fn sections(bytes: &[u8]) -> Result<(&[u8], &[u8], &[u8])> {
+pub(super) fn sections(bytes: &[u8]) -> Result<(&[u8], &[u8], &[u8])> {
     let mut rest = bytes.get(26..).ok_or(MALFORMED)?;
     section(&mut rest)?;
     let prefix = &bytes[..bytes.len() - rest.len()];
@@ -110,6 +111,10 @@ pub(super) fn metadata(bytes: &[u8]) -> Result<Metadata> {
             }
             icc::profile(data)?;
             result.profile = Some(data.to_vec());
+        } else if id == 1057 && data.get(4) == Some(&0) {
+            // Photoshop Version Info: hasRealMergedData is false for
+            // compatibility-disabled files containing a placeholder preview.
+            result.no_preview = true;
         } else if id == XMP {
             if let Some(ids) = linear_ids(data) {
                 result.linear = ids;

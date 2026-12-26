@@ -9,6 +9,9 @@ pub enum Drawing {
     ImportLayered {
         #[arg(long)]
         from: std::path::PathBuf,
+        /// 只打开文件内嵌的合成图，新建单层画板，保留原文件
+        #[arg(long)]
+        composite: bool,
         #[arg(long)]
         if_revision: u64,
     },
@@ -228,7 +231,11 @@ impl Drawing {
             Ok(json!({"project":id,"revision":saved["revision"]}))
         };
         match self {
-            Self::ImportLayered { from, if_revision } => {
+            Self::ImportLayered {
+                from,
+                if_revision,
+                composite,
+            } => {
                 let format = layered_format(from).ok_or(LAYERED_EXTENSION)?;
                 let name = from
                     .file_name()
@@ -238,7 +245,7 @@ impl Drawing {
                 if !metadata.is_file() || !(1..=512 * 1024 * 1024).contains(&metadata.len()) {
                     return Err("请选择不超过 512 MiB 的非空分层图像文件".into());
                 }
-                let options = json!({"revision": if_revision, "format": format, "name": name});
+                let options = json!({"revision": if_revision, "format": format, "name": name, "composite":composite});
                 let mut reply = service.upload_layered(id, std::fs::File::open(from)?, &options)?;
                 let object = reply.as_object_mut().ok_or("分层导入回执无效")?;
                 object.insert("project".into(), json!(id));

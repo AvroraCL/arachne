@@ -50,7 +50,8 @@ type Archive = ZipArchive<BufReader<File>>;
 fn open_archive(source: &Path) -> Result<Archive> {
     let mut file = BufReader::new(File::open(source)?);
     let size = file.get_ref().metadata()?.len();
-    let count = crate::restore_archive::zip_count(&mut file)?;
+    let count = crate::restore_archive::zip_count(&mut file)
+        .map_err(|error| format!("OpenRaster {error}"))?;
     if size > ARCHIVE_LIMIT || count > MAX_LAYERS * 2 + 32 {
         return Err(TOO_LARGE.into());
     }
@@ -115,11 +116,18 @@ impl Import<'_> {
         {
             return Err("OpenRaster 仅支持文件内的 PNG 图层".into());
         }
+        self.decode(src, None)
+    }
+
+    fn decode(&mut self, src: &str, canvas: Option<(u32, u32)>) -> Result<String> {
         // Repeated references consume the budget again, irrespective of ZIP size.
         let bytes = member(&mut self.zip, src, self.bytes.min(PNG_LIMIT))?;
         let size = bytes.len() as u64;
         self.bytes -= size;
         let (w, h) = asset_png::asset_png_dimensions(bytes.as_slice(), size, &mut [0; 8192])?;
+        if canvas.is_some_and(|size| size != (w, h)) {
+            return Err("OpenRaster 合成图尺寸与画布不一致".into());
+        }
         self.pixels = self
             .pixels
             .checked_sub(u64::from(w) * u64::from(h))
@@ -202,7 +210,7 @@ impl Import<'_> {
             }
             let group = node.has_tag_name("stack");
             if !group && (!node.has_tag_name("layer") || node.children().any(|n| n.is_element())) {
-                return Err("OpenRaster 包含不支持的图层或滤镜，请先栅格化".into());
+                return Err(super::unsupported("OpenRaster 包含暂不支持的图层或滤镜"));
             }
             let name = node
                 .attribute("name")
@@ -228,7 +236,9 @@ impl Import<'_> {
                     .iter()
                     .find(|(_, wire)| *wire == op)
                     .map(|(local, _)| *local)
-                    .ok_or_else(|| format!("OpenRaster 不支持混合模式 {op}，请先合并相关图层"))?,
+                    .ok_or_else(|| {
+                        super::unsupported(format!("暂不支持 OpenRaster 混合模式 {op}"))
+                    })?,
             };
             // Offsets always refer to the image, never to a parent group.
             let (x, y, children, file) = if group {
@@ -257,7 +267,12 @@ impl Import<'_> {
     }
 }
 
-pub(super) fn read(source: &Path, dir: &Path) -> Result<Stack> {
+#[cfg(test)]
+fn read(source: &Path, dir: &Path) -> Result<Stack> {
+    open(source, dir, false)
+}
+
+pub(super) fn open(source: &Path, dir: &Path, composite: bool) -> Result<Stack> {
     let mut zip = open_archive(source)?;
     if member(&mut zip, "mimetype", 64)? != MIME {
         return Err("OpenRaster 文件标识无效".into());
@@ -290,7 +305,25 @@ pub(super) fn read(source: &Path, dir: &Path) -> Result<Stack> {
         bytes: LAYER_LIMIT,
         pixels: MAX_PIXELS,
     };
-    let layers = import.layers(root, 0)?;
+    const MERGED: &str = "mergedimage.png";
+    let has_composite = import.zip.index_for_name(MERGED).is_some();
+    let layers = if composite {
+        if !has_composite {
+            return Err("OpenRaster 未内嵌合成图".into());
+        }
+        import.count = 1;
+        vec![Layer::composite(
+            import.decode(MERGED, Some((width, height)))?,
+        )]
+    } else {
+        import.layers(root, 0).map_err(|error| {
+            if has_composite {
+                error
+            } else {
+                super::no_composite(error)
+            }
+        })?
+    };
     if layers.is_empty() {
         return Err("OpenRaster 不含图层".into());
     }

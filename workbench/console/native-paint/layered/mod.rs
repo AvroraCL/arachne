@@ -13,6 +13,28 @@ mod ora;
 mod psd;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+type Failure = Box<dyn std::error::Error>;
+
+// Only a known gap in layer representation may offer a composite copy.
+// A corrupt file, invalid profile or failed write remains an ordinary error.
+#[derive(Debug)]
+struct Unsupported(String);
+impl std::fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Unsupported {}
+fn unsupported(reason: impl Into<String>) -> Failure {
+    Box::new(Unsupported(reason.into()))
+}
+fn no_composite(error: Failure) -> Failure {
+    if error.is::<Unsupported>() {
+        format!("{error}。文件没有内嵌合成图，请在原软件中另存兼容副本。").into()
+    } else {
+        error
+    }
+}
 const MAX_LAYERS: usize = crate::capacity::IMAGE_LAYERS;
 const MAX_PIXELS: u64 = 512 * 1024 * 1024;
 const MAX_DEPTH: usize = 32;
@@ -53,6 +75,24 @@ struct Layer {
     file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mask: Option<Mask>,
+}
+
+impl Layer {
+    fn composite(file: String) -> Self {
+        Self {
+            name: "合成图".into(),
+            srgb_blend: true,
+            visible: true,
+            opacity: 1.0,
+            blend: "normal".into(),
+            x: 0,
+            y: 0,
+            clipped: false,
+            file: Some(file),
+            children: None,
+            mask: None,
+        }
+    }
 }
 
 /// A separate straight coverage channel. Its position and dimensions are
@@ -111,17 +151,25 @@ fn stage(
     Ok(())
 }
 
-pub fn import(dir: &Path, format: &str, working: &str) -> Result<()> {
+pub fn import(dir: &Path, format: &str, working: &str, composite: bool) -> Result<Option<String>> {
     icc::profile_bytes(working)?;
     let source = dir.join("incoming");
     if source.metadata()?.len() > 512 << 20 {
         return Err("分层文件超过 512 MiB".into());
     }
     let mut warnings = Vec::new();
-    let stack = match format {
-        "ora" => ora::read(&source, dir)?,
-        "psd" => psd::read(&source, dir, &mut warnings)?,
+    let decoded = match format {
+        "ora" => ora::open(&source, dir, composite),
+        "psd" => psd::open(&source, dir, &mut warnings, composite),
         _ => return Err("不支持的分层格式".into()),
+    };
+    let stack = match decoded {
+        Ok(stack) => stack,
+        Err(reason) if !composite && reason.is::<Unsupported>() => {
+            // No publication manifest or prepared files for an unconfirmed import.
+            return Ok(Some(reason.to_string().chars().take(350).collect()));
+        }
+        Err(error) => return Err(error),
     };
     fs::create_dir(dir.join("prepared"))?;
     let mut assets = BTreeMap::new();
@@ -138,7 +186,7 @@ pub fn import(dir: &Path, format: &str, working: &str) -> Result<()> {
         &serde_json::json!({"stack":stack,"assets":assets,"warnings":warnings}),
     )?;
     out.flush()?;
-    Ok(())
+    Ok(None)
 }
 
 pub fn export(dir: &Path, format: &str, reader: impl Read) -> Result<()> {
