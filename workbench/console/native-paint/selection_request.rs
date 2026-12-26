@@ -35,6 +35,8 @@ struct Request {
     #[serde(flatten)]
     grid: MaskGrid,
     frame: [f64; 4],
+    #[serde(rename = "outputSize")]
+    output_size: Option<[usize; 2]>,
     selection: Selection,
 }
 
@@ -340,6 +342,20 @@ fn clip(pixels: &mut [u8], size: usize, [left, top, right, bottom]: [usize; 4]) 
 }
 
 impl Request {
+    // A resize changes the output dimensions but leaves the editing frame
+    // fixed. Convert the user's pixel radius independently on each axis.
+    fn refinement_radius(&self, pixels: usize) -> Result<[usize; 2]> {
+        let Some(output) = self.output_size else { return Ok([pixels; 2]) };
+        if output.contains(&0) {
+            return Err(INVALID.into());
+        }
+        let scale = self.grid.size as f64 / DOCUMENT_SIZE as f64;
+        Ok(std::array::from_fn(|i| {
+            let radius = pixels as f64 * scale * self.frame[i + 2] / output[i] as f64;
+            (radius.round() as usize).clamp(1, self.grid.size)
+        }))
+    }
+
     fn reshape(&self) -> Result<Vec<u8>> {
         let spec = self.selection.transform.as_ref().ok_or(INVALID)?;
         if !spec.pivot.iter().copied().all(normalized) || spec.scale.iter().any(|&n| n == 0.0) {
@@ -449,22 +465,23 @@ impl Request {
                     .pixels
                     .filter(|&n| (1..=256).contains(&n))
                     .ok_or(INVALID)?;
+                let radius = self.refinement_radius(radius)?;
                 let mut pixels = previous()?;
                 if matches!(selection.operation, Operation::Smooth) {
-                    byte_mask::smooth_selection(&mut pixels, self.grid.size, radius as f32);
+                    byte_mask::smooth_selection_axes(&mut pixels, self.grid.size, radius.map(|r| r as f32));
                     return Ok(pixels);
                 }
                 let mut output = vec![0; pixels.len()];
                 let row = |y: usize| &pixels[y * self.grid.size..(y + 1) * self.grid.size];
                 if matches!(selection.operation, Operation::Expand) {
-                    morphology::morph::<true>(
+                    morphology::morph_axes::<true>(
                         row,
                         &mut output,
                         [self.grid.size, self.grid.size],
                         radius,
                     );
                 } else {
-                    morphology::morph::<false>(
+                    morphology::morph_axes::<false>(
                         row,
                         &mut output,
                         [self.grid.size, self.grid.size],
@@ -1300,4 +1317,42 @@ pub(crate) fn render_selection_preview(request: PreviewRequest, mut output: impl
         Ok(())
     })?;
     Ok(output.flush()?)
+}
+
+#[cfg(test)]
+mod refinement_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn refine(operation: &str, dimensions: Value) -> SelectionRaster {
+        let config = json!({
+            "size":64,"frame":[0,0,4096,4096],"assets":{},"outputSize":dimensions,
+            "selection":{"source":"refine","operation":operation,"pixels":2,
+                         "previous":{"rect":[0.25,0.25,0.75,0.75]}}
+        });
+        read_selection(config.to_string().as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn expand_and_contract_use_output_pixels_on_each_axis() {
+        for (operation, bounds) in [
+            ("expand", [8,12,56,52]),
+            ("contract", [24,20,40,44]),
+        ] {
+            let mask = refine(operation, json!([16,32]));
+            assert_eq!(mask.coverage().unwrap().unwrap().rect, bounds.map(|v| v as f64 / 64.));
+        }
+        for operation in ["expand", "contract", "smooth"] {
+            assert_eq!(refine(operation, json!([64,64])).pixels, refine(operation, Value::Null).pixels);
+        }
+    }
+
+    #[test]
+    fn smoothing_follows_the_resized_document_axes() {
+        let mask = refine("smooth", json!([16,32]));
+        let transposed = refine("smooth", json!([32,16]));
+        let sample = |x: usize, y: usize| mask.pixels[y * 64 + x];
+        assert!(sample(14,32) > sample(32,14));
+        assert_eq!(sample(14,32), transposed.pixels[14*64+32]);
+    }
 }

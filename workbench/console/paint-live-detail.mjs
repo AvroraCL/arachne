@@ -126,7 +126,8 @@ export function livePaintDetail(config,{signal,assetStage,outputFile,verifyInput
     executable=paintToolsExecutable();
     if(plan.command==='image-selection'||plan.command==='prepare-image-selection'){
       const document=config.paint.imageDocuments[config.imageDocumentId];
-      input={size:config.liveResolution,frame:documentFrame(document),assets:config.assets,selection};
+      const outputSize=document.width&&document.height?[document.width,document.height]:undefined;
+      input={size:config.liveResolution,frame:documentFrame(document),outputSize,assets:config.assets,selection};
     }
   }catch(error){
     state.remove(id,true);
