@@ -536,7 +536,7 @@ Check board and layer IDs and the project revision first. Each example stands al
 
 {{imageLayers}}
 
-Import a local SVG as a new board. Add `--document DOCUMENT_ID` to target an existing board.
+Import a local SVG as a new board with editable paths, single-line solid-color text and embedded static PNG layers. Add `--document DOCUMENT_ID` to target an existing board.
 
 {{imageBoardImport}}
 
@@ -555,7 +555,7 @@ After rendering a multilayer EXR with the built-in path tracer, create a board w
 - Use `--passes normal,depth` to create a 16-bit linear data board with only those two passes. Other choices are `beauty`, `shadow`, `object` and `material`. Use `--document DOCUMENT_ID` to place layers on an existing board. Add `--layer LAYER_ID` to replace one image layer with a single pass.
 - With `--link`, later full single-frame renders refresh the linked layers. Unavailable passes keep their previous images. Check `document` and `passes` in the receipt. Depth runs from near white to far black within that frame’s `depthRange`. ID maps use distinct solid colors. Keep the EXR for the original floating-point values.
 
-Export a shape layer as SVG. Omit `--layer` for the whole vector board.
+Export a layer as SVG. Omit `--layer` for the whole board. Embedded PNGs include all original pixels, even those hidden by a crop or mask.
 
 {{imageBoardSvg}}
 

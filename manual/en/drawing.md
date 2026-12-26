@@ -115,11 +115,17 @@ Open the SVG as a new board or drag it onto an existing one. Select a regular sh
 
 Single-line, solid-color `<text>` imports as editable type. Double-click the layer thumbnail to change the wording. The start, middle or end anchor stays on its original baseline. Use the bundled Source Han Sans SC and IBM Plex Mono faces or add a project font before import. A missing font, weight or glyph cancels the entire import. Outline multiline, path, styled-run and stroked text first. SVG export keeps these labels and their font names. Recipients need the same fonts installed.
 
+An embedded static PNG imports as an image layer. Move, rotate or resize each copy independently. SVG export embeds a repeated image only once. Keep the SVG within 24 MiB and each PNG within 8192 pixels on either axis. Embed the files in the source editor. Arachne will not fetch local or remote links.
+
+When placing an SVG on a larger board, the SVG 画框 (SVG frame) group mask hides artwork beyond the original frame. Disable the mask to reframe the artwork. Use `clipPathUnits="objectBoundingBox"` for an image or a group of images and paths. For browser compatibility use fractions from 0 to 1, such as `0.25` for one quarter. Use absolute clipping coordinates for groups containing text.
+
+**Check the full image before sharing.** An SVG includes the original PNG file. Recipients can recover pixels outside a crop or behind a mask. Remove sensitive pixels permanently first or share only a reviewed, flattened PNG.
+
 Within one SVG, `<use>` can reuse shapes in `<defs>` and symbols defined with `<symbol>`. Each instance becomes independently editable. You can recolor it, move it or edit its nodes. A simple `<clipPath>` becomes a group mask with editable paths inside. Undo once to remove the entire imported sheet.
 
 The importer reads embedded `<style>` rules for tags, classes, IDs, descendants and direct children. For example, if several shapes share the fill from `.st0`, you can recolor just one after import. Export writes each layer’s appearance without the original stylesheet or instance links. Gradients are limited to two opaque stops on a linear ramp. For external references, dynamic styles or complex clips, expand the appearance in the source editor and save a static SVG.
 
-Select two closed shapes in the same group and right-click 路径布尔 (Path boolean). For example, place a circle above a shield and choose 下层减上层 (Subtract upper from lower) to cut a hole. The originals are hidden. Use the arrow beside Export PNG to choose 矢量画板 SVG (Vector board) or 选中路径 SVG (Selected paths). Use PNG for a composite with raster artwork, bitmap masks or layer effects.
+Select two closed shapes in the same group and right-click 路径布尔 (Path boolean). For example, place a circle above a shield and choose 下层减上层 (Subtract upper from lower) to cut a hole. The originals are hidden. Use the arrow beside Export PNG to choose 矢量画板 SVG (Vector board) or 选中路径 SVG (Selected paths). Use PNG for a composite with brush strokes, bitmap masks or layer effects.
 
 ## Deliver boards and layer comps in a batch
 

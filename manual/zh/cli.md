@@ -536,7 +536,7 @@ arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.gl
 
 {{imageLayers}}
 
-导入本地 SVG 并新建画板。加 `--document DOCUMENT_ID` 可导入已有画板。
+导入本地 SVG 并新建画板，路径、单行纯色文字和内嵌静态 PNG 可分层编辑。加 `--document DOCUMENT_ID` 可导入已有画板。
 
 {{imageBoardImport}}
 
@@ -555,7 +555,7 @@ arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.gl
 - 只要法线和深度时用 `--passes normal,depth`，新建的画板使用 16 位线性数据。其他可选值为 `beauty`、`shadow`、`object` 和 `material`。用 `--document DOCUMENT_ID` 置入已有画板。再加 `--layer LAYER_ID` 可替换单个图像层，一次限一个通道。
 - `--link` 让底图跟随后续完整单帧出图。缺少的通道保留原图。核对回执中的 `document` 和 `passes`，其中 `depthRange` 是该帧深度范围。深度图近白远黑，ID 图用颜色区分。请保留 EXR 获取原始浮点值。
 
-将指定形状图层导出为 SVG。省略 `--layer` 可导出整张矢量画板。
+导出指定图层为 SVG。省略 `--layer` 可导出整张画板。导出的 SVG 含完整 PNG，裁剪和蒙版不会删除敏感像素。
 
 {{imageBoardSvg}}
 
