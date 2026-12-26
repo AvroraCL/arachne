@@ -113,6 +113,25 @@ export async function checkDrawingCli({api,id,evidence,data}){
   assert.throws(()=>cli('export-layered','--document','badge','--output',file('invalid.jpg')),/psd/);
   assert.throws(()=>cli('import-layered','--from',file('png'),'--if-revision',String(current)),/psd/);
   assert.equal((await api(route)).revision,current);
+  const maskArgs=['export','--document','badge','--mask-layer',layer,'--output',file('mask.png'),'--replace'];
+  assert.throws(()=>cli(...maskArgs),/蒙版/);
+  const masked=await api(route+'/paint/commands',{revision:current,operations:[
+    op('createMask',{layerId:layer,reveal:false}),
+    op('updateLayer',{layerId:layer,patch:{maskEnabled:false,maskDensity:.5,visible:false}})
+  ]});
+  const receipt=cli(...maskArgs,'--if-revision',String(masked.revision));
+  assert.equal(receipt.action,'image.export-mask');
+  assert.equal(receipt.layer,layer);
+  const gray=sharp(file('mask.png'));
+  assert.equal((await gray.metadata()).channels,1);
+  const samples=await gray.extractChannel(0).raw().toBuffer();
+  assert.equal(samples.length,512*512);
+  assert.ok(samples.every(p=>p===128),'disabled hidden mask retains its effective density');
+  assert.throws(()=>cli(...maskArgs,'--if-revision',String(current)));
+  assert.throws(()=>cli(...maskArgs,'--comp','原稿'));
+  assert.throws(()=>cli('export','--document','badge','--mask-layer',layer,'--output',file('bad.ora')),/png/i);
+  assert.equal((await api(route)).revision,masked.revision);
+  console.log('PASS M-01 CLI grayscale mask export for hidden layer and disabled mask, density and guards');
   console.log('PASS M-01 CLI PSD/ORA round trips, Unicode paths, stale revision and no-overwrite');
   console.log('PASS M-01 CLI exported SVG reopened as editable contours and inserted into an existing board');
   console.log('PASS M-01 CLI path, boolean, anchor, copy, place, comp, SVG and snapshot PNG/ZIP, stale revision');

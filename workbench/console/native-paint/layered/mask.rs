@@ -43,11 +43,7 @@ fn original(
     {
         return Ok(None);
     }
-    let invert = raster["inverted"] == true;
-    let bytes = document_png::read_png_pixels(&mut reader, false, |p| {
-        [if invert { 255 - p[0] } else { p[0] }]
-    })?
-    .into_flattened();
+    let bytes = crate::feather_mask::Bitmap::original(&mut reader, raster)?;
     Ok(Some((
         x(l).round() as i32,
         y(t).round() as i32,
@@ -99,17 +95,47 @@ fn coverage(
     Ok(pixels.into_iter().map(|pixel| pixel[0]).collect())
 }
 
+fn has_mask(raw: &Value) -> bool {
+    raw["maskEnabled"] == true
+        || raw["maskStrokes"].is_array()
+        || raw["maskGradient"].is_object()
+        || raw["maskRaster"].is_object()
+}
+
+/// Export the same coverage seen in the mask view. Visibility of the layer
+/// and temporary disabling of its mask do not change the editable data.
+pub(crate) fn write_mask_export(
+    input: &DocumentInput,
+    layer_id: &str,
+    mut out: impl Write,
+) -> Result<()> {
+    let image = input
+        .embedded_documents
+        .get(&input.image_document_id)
+        .ok_or("找不到图像文档")?;
+    let raw = image["layers"]
+        .as_array()
+        .and_then(|layers| {
+            layers
+                .iter()
+                .find(|layer| layer["id"] == layer_id && has_mask(layer))
+        })
+        .ok_or("请选择带蒙版的图层")?;
+    let (size, frame) = drawing_canvas(image)?;
+    let pixels = coverage(input, image, raw, frame, size)?;
+    let [w, h] = size.map(|d| d as u32);
+    let info = document_png::document_png_info(w, h, png::ColorType::Grayscale, 0, &[]);
+    document_png::encode_scanlines(info, &mut out, |stream| stream.write_all(&pixels))?;
+    Ok(out.flush()?)
+}
+
 pub(super) fn separate(
     dir: &Path,
     index: usize,
     input: &DocumentInput,
     raw: &mut Value,
 ) -> Result<Option<Mask>> {
-    if raw["maskEnabled"] != true
-        && raw["maskStrokes"].is_null()
-        && raw["maskGradient"].is_null()
-        && raw["maskRaster"].is_null()
-    {
+    if !has_mask(raw) {
         return Ok(None);
     }
     let image = &input.embedded_documents[&input.image_document_id];

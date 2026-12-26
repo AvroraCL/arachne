@@ -24,6 +24,60 @@ fn rgba(w: u32, h: u32, color: [u8; 4]) -> PixelData {
 }
 
 #[test]
+fn standalone_mask_matches_the_psd_channel_before_density() -> Result<()> {
+    use crate::{document_export, feather_mask::Bitmap};
+    use serde_json::json;
+    let tmp = Scratch::new();
+    let file = tmp.0.join("colored.png");
+    let info = document_png::document_png_info(2, 2, png::ColorType::Rgba, 1, &[]);
+    let pixels = [
+        255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 0, 255, 255, 255, 255,
+    ];
+    fs::write(
+        &file,
+        document_png::encode(info, false, |y| &pixels[y * 8..y * 8 + 8])?,
+    )?;
+    let mut request = json!({
+        "imageDocumentId": "board", "maskLayerId": "hidden",
+        "paint": {"imageDocuments": {"board": {
+            "colorSpace":"srgb", "width":2, "height":2, "layers":[
+                {"id":"hidden", "visible":false, "maskEnabled":false,
+                 "maskRaster":{"asset":"a","rect":[2047./4096.,2047./4096.,2049./4096.,2049./4096.]}}
+            ]
+        }}},
+        "assets":{"a":file}
+    });
+    let render = |input: &serde_json::Value| -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        document_export::write_document_export(input.to_string().as_bytes(), &mut bytes)?;
+        let mut png = document_png::open_png(std::io::Cursor::new(bytes))?;
+        assert_eq!(png.info().size(), (2, 2));
+        assert_eq!(png.info().color_type, png::ColorType::Grayscale);
+        Ok(document_png::read_png_pixels(&mut png, false, |p| [p[0]])?.into_flattened())
+    };
+    let mut layer = request["paint"]["imageDocuments"]["board"]["layers"][0].clone();
+    for (channel, inverted, bytes) in [
+        (None, false, [76, 75, 0, 255]),
+        (Some("gray"), true, [179, 180, 255, 0]),
+        (Some("alpha"), false, [255, 128, 0, 255]),
+    ] {
+        if let Some(name) = channel {
+            layer["maskRaster"]["channel"] = json!(name);
+        }
+        layer["maskRaster"]["inverted"] = json!(inverted);
+        request["paint"]["imageDocuments"]["board"]["layers"][0] = layer.clone();
+        assert_eq!(render(&request)?, bytes);
+        let mut png = document_png::open_raster(&file)?;
+        assert_eq!(Bitmap::original(&mut png, &layer["maskRaster"])?, bytes);
+    }
+    request["paint"]["imageDocuments"]["board"]["layers"][0]["maskDensity"] = json!(0.5);
+    assert_eq!(render(&request)?, [255, 192, 128, 255]);
+    request["maskLayerId"] = json!("missing");
+    assert!(render(&request).is_err());
+    Ok(())
+}
+
+#[test]
 fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
     let tmp = Scratch::new();
     let dir = &tmp.0;

@@ -18,6 +18,7 @@ struct Request {
     document: DocumentInput,
     image_proof: Option<Proof>,
     image_channel: Option<usize>,
+    mask_layer_id: Option<String>,
     png_depth: Option<u8>,
     export_color_space: Option<String>,
     export_profile: Option<ProfileOutput>,
@@ -42,6 +43,9 @@ pub fn write_document_export(input: impl Read, mut output: impl Write) -> Result
         OutputFrame::Canvas
     };
     request.document.merge_documents();
+    if let Some(id) = request.mask_layer_id {
+        return crate::layered::write_mask_export(&request.document, &id, output);
+    }
     if request.image_proof.is_none()
         && request.image_channel.is_none()
         && request.export_exr.is_none()

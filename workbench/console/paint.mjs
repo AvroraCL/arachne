@@ -7,7 +7,7 @@ import {documentFrame} from './public/image-document-size.mjs';
 import {canReplaceFrame,followsSingleFrame,drawingPasses,hasDrawingPasses,selectedPasses,renderPick,pickLabel,linkedPassPlan} from './public/render-drawing-targets.mjs';
 import {libraryFill} from './public/smart-material-placement.mjs';
 import {textDefaults,textFonts,checkedText,textLayerName,paragraphOrigin} from './public/image-text-style.mjs';
-import {materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,imageLayerAssets,imageCoverageSources} from './public/image-documents.mjs';
+import {materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,imageLayerAssets,imageCoverageSources,hasImageLayerMask} from './public/image-documents.mjs';
 import {checkedProjectColorSpace,imageCompositionSpace,imageCompositionDocuments,imageCompositionLayers,unifyProjectImageColors} from './public/image-color-spaces.mjs';
 import {imagePlacement,warpPoint} from './public/image-warp.mjs';
 import {prepareImageMoveTiles,prepareImagePreview,prepareImageSample,prepareImageSelection} from './public/image-layer-tree.mjs';
@@ -1198,7 +1198,15 @@ export function imageClipboardInput(doc,request){
   return {...input,clipboardRegion:{rect,...uvShapePayload(request)}};
 }
 export async function imageExportInput(doc,request,{scratch,signal}={}){
-  const {revision,documentId,imageChannel,pngDepth,comp,...settings}=fields(request,['revision','documentId','outputSpace','outputProfile','proof','exr','imageChannel','pngDepth','comp']);
+  const {revision,documentId,imageChannel,maskLayerId,pngDepth,comp,...settings}=fields(request,['revision','documentId','outputSpace','outputProfile','proof','exr','imageChannel','maskLayerId','pngDepth','comp']);
+  if(maskLayerId!==undefined){
+    if(doc.revision!==revision)throw revisionError(doc);
+    if([imageChannel,pngDepth,comp].some(value=>value!==undefined)||Object.keys(settings).length)throw Error('蒙版单独导出为灰度 PNG');
+    const image=imageSourceDocument(doc,documentId),layer=image.layers.find(item=>item.id===maskLayerId);
+    if(!hasImageLayerMask(layer))throw Error('请选择带蒙版的图层');
+    const input=assembleImageInput(doc,documentId,image,{layers:[layer],assets:imageLayerAssets(layer),resolution:4096},[]);
+    return {...input,exportDocument:true,imagePng:true,maskLayerId};
+  }
   if(pngDepth!==undefined&&(![8,16].includes(pngDepth)||imageChannel!==undefined||Object.keys(settings).length))throw Error('请选择原工作空间 8 或 16 位 PNG');
   const input=imageDocumentInput(doc,{revision,documentId,resolution:4096,
     operation:comp===undefined?undefined:{op:'image',documentId,action:'applyComp',patch:{name:comp}}});

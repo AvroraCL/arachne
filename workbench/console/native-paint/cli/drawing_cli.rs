@@ -213,7 +213,7 @@ impl Drawing {
                 file,
             } => {
                 layered_format(&file.output).ok_or(LAYERED_EXTENSION)?;
-                export(service, id, file, document.as_deref(), *if_revision, None)
+                export(service, id, file, document.as_deref(), *if_revision, None, None)
             }
             Self::ImportSvg {
                 from,
@@ -433,9 +433,13 @@ pub(super) fn export(
     document: Option<&str>,
     revision: Option<u64>,
     comp: Option<&str>,
+    mask_layer: Option<&str>,
 ) -> Result<Value> {
     file.check()?;
     let layered = layered_format(&file.output);
+    if mask_layer.is_some() && !file.output.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png")) {
+        return Err("单独导出图层蒙版请使用 .png 文件".into());
+    }
     if layered.is_some() && comp.is_some() {
         return Err("图层复合仅支持导出 PNG，请移除 --comp 或改用 .png 文件".into());
     }
@@ -463,7 +467,14 @@ pub(super) fn export(
     if let Some(name) = comp {
         input["comp"] = json!(name);
     }
+    if let Some(layer) = mask_layer {
+        input["maskLayerId"] = json!(layer);
+    }
     let bytes = file.publish(|out| service.image_png_to(id, &input, out))?;
+    if let Some(layer) = mask_layer {
+        return Ok(json!({"action":"image.export-mask","project":id,"revision":input["revision"],
+            "documentId":input["documentId"],"layer":layer,"output":file.output,"bytes":bytes}));
+    }
     Ok(
         json!({"action":"image.export","project":id,"revision":input["revision"],"output":file.output,"bytes":bytes}),
     )

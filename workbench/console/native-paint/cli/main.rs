@@ -105,6 +105,7 @@ const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 a
   image stroke --project ID --layer LAYER_ID --from strokes.json --if-revision N
     [{"points":[[0.1,0.2],[0.8,0.5]],"radius":12,"color":"#227799"}]  左上原点，半径为像素
   image export --project ID --output canvas.png
+  image export --project ID --document BOARD --mask-layer LAYER --output mask.png
   image import-svg --project ID --from badge.svg --if-revision N
   image render --project ID --job JOB --passes all --link --if-revision N  拆出多层 EXR 通道并关联
   image render-ids --project ID --job JOB
