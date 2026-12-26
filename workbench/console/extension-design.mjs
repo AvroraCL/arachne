@@ -6,7 +6,28 @@ import {scratchRoot} from './workbench-scratch.mjs';
 import {editRegisteredParts} from './cli-part-edit.mjs';
 
 const booleans=new Set(['difference','intersection','union']);
-export function designOperations(design,history,current){
+// Feed absolute local matrix edits back through the native part verifier.
+// The recipe base is an isolated copy. Require the final frame to agree with
+// the stored scene so an unverified edit cannot change an exact solid.
+function applyDesignMatrices(history,current){
+  const latest=new Map(),verified=new Set();
+  for(const {at,changes} of history.frames)for(const {node,matrix,uv} of changes){
+    if(!matrix||uv)continue;
+    if(!Number.isSafeInteger(at)||at<0||at>history.steps.length)throw Error('物体变换记录无效');
+    if(!latest.has(node)||latest.get(node).at<=at)latest.set(node,{at,matrix});
+  }
+  for(const [node,{matrix}] of latest){
+    const base=history.base.doc.nodes[node],saved=current.nodes[node]?.matrix;
+    if(!base||!Array.isArray(matrix)||matrix.length!==16||saved?.length!==16||
+        !matrix.every((v,i)=>Number.isFinite(v)&&v===saved[i]))continue;
+    delete base.translation;delete base.rotation;delete base.scale;
+    base.matrix=matrix;
+    verified.add(node);
+  }
+  return verified;
+}
+
+export function designOperations(design,history,current,verified=new Set()){
   const parts=new Map(design.parts.map(p=>[p.node,p]));
   const issues=new Map(design.issues.map(p=>[p.node,p]));
   const reject=(node,reason)=>{
@@ -22,9 +43,26 @@ export function designOperations(design,history,current){
       lastUse.set(tool,i);
     }
   }
+  const parents=new Map(),moves=new Map();
+  // The displayed scene removes hidden tools. The base still has their
+  // original parent links, including ancestors omitted from the part report.
+  for(const [parent,n] of (history.base?.doc.nodes??current.nodes).entries())
+    for(const child of n.children??[])parents.set(child,parent);
   for(const frame of history.frames){
     for(const edit of frame.changes){
-      if(!edit.uv)reject(edit.node,edit.matrix?'操作栈中另有变换':'操作栈中存在顶点修改');
+      if(edit.uv)continue;
+      if(!edit.matrix){reject(edit.node,'操作栈中存在顶点修改');continue;}
+      const at=verified.has(edit.node)?frame.at:Infinity;
+      moves.set(edit.node,Math.max(at,moves.get(edit.node)??0));
+    }
+  }
+  // A common ancestor may move the completed solid and all its tools
+  // together. An independently moved operand changes the cut at replay.
+  function movedAfter(node,step){
+    if(!moves.size)return;
+    for(let depth=0;node!=null;depth++,node=parents.get(node)){
+      if(depth>parents.size)throw Error('物体层级无效');
+      if(moves.get(node)>step)return node;
     }
   }
   for(const [i,op] of history.steps.entries()){
@@ -40,6 +78,11 @@ export function designOperations(design,history,current){
       parts.set(op.node,p);added.add(op.node);design.parts.push(p);
     }else if(booleans.has(op.type)&&op.repair!==true){
       const tools=op.cutters??[op.cutter];
+      const moved=movedAfter(op.node,i);
+      if(tools.some(id=>movedAfter(id,i)!==moved)){
+        reject(op.node,'布尔运算后目标与切割体发生相对变换');
+        continue;
+      }
       if(op.type==='intersection'&&tools.length>1){
         // A ∩ (B ∪ C) cannot be emitted as two intersections. CAD Bridge
         // updates its left operand in place, so only reuse a retired tool.
@@ -62,6 +105,7 @@ export function designOperations(design,history,current){
   }
   for(const [node,p] of parts){
     const now=current.nodes[node];
+    if(movedAfter(node,history.steps.length)!=null)reject(node,'部件或父物体的变换无法核验');
     if(now?.mesh==null||(!added.has(node)&&now.extras?.arachnePart?.id!==p.id))reject(node,'部件已移除或对应关系已改变');
   }
   current.nodes.forEach((node,i)=>{
@@ -103,10 +147,11 @@ export async function readDesign(doc,signal){
       const reviewSource=await writeModelGlb(doc,{revision:doc.revision},dir,signal??new AbortController().signal);
       return await inspect({...doc.source,reviewSource});
     }
+    const verified=applyDesignMatrices(history,file.doc);
     const reviewSource=path.join(dir,'base.glb');
     await fs.writeFile(reviewSource,writer(history.base.doc,history.base.bin).finish(),{signal});
     const design=await inspect({...doc.source,reviewSource});
-    const result=designOperations(design,history,file.doc);
+    const result=designOperations(design,history,file.doc,verified);
     if(pending){
       // Pending edits can move a parent or a boolean tool, affecting other solids.
       for(const {node,name} of result.parts)result.issues.push({node,name,reason:'建模操作栈后还有未合并的编辑，请先应用或撤销'});

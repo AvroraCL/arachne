@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -7,10 +7,12 @@ import {evaluateMesh} from '../hard-surface.mjs';
 import {primitiveGlb} from '../primitive-model.mjs';
 import {unpack,loadPart,triangles} from '../mesh-glb.mjs';
 
+const tmp=await createTestRun('cad-collection-');
+after(()=>tmp[Symbol.asyncDispose]());
+process.env.ARACHNE_DATA_DIR=tmp.path;process.env.ARACHNE_ALLOW_EXTERNAL_DATA='1';
+const {readDesign}=await import('../extension-design.mjs');
+
 test('CAD preflight uses the union of all hidden tools for collection booleans',async()=>{
-  await using tmp=await createTestRun('cad-collection-');
-  process.env.ARACHNE_DATA_DIR=tmp.path;process.env.ARACHNE_ALLOW_EXTERNAL_DATA='1';
-  const {readDesign}=await import('../extension-design.mjs');
   let bytes=await primitiveGlb('cube');
   for(const x of [-1.5,1.5]){
     bytes=(await evaluateMesh(bytes,{operation:{type:'addPrimitive',shape:'cube',position:[x,0,0]}})).bytes;
@@ -87,4 +89,55 @@ test('verified CAD cylinders survive UV-only splits and parameter resizing witho
     assert.equal(edit(input,design).parts.length,0);
     await fs.unlink(output);
   }
+});
+
+test('CAD uses the verified scale and placement of nested parents, including moves before a boolean',async()=>{
+  const {writer,worldMatrix}=await import('../mesh-glb.mjs');
+  const {doc,bin}=unpack(await primitiveGlb('cube'));
+  doc.nodes.push({name:'Group',children:[0]},{name:'Root',children:[1]});doc.scenes[0].nodes=[2];
+  const source=writer(doc,bin).finish(),normal={type:'weightedNormals',node:0};
+  const first=await evaluateMesh(source,{operation:normal});
+  const inspect=async bytes=>{
+    const reviewSource=path.join(tmp.path,'group.glb');
+    await fs.writeFile(reviewSource,bytes);
+    return readDesign({source:{format:'glb',reviewSource}});
+  };
+  const move=(bytes,x)=>{
+    const {doc,bin}=unpack(bytes);
+    doc.nodes[2].matrix=[2,0,0,0,0,1,0,0,0,0,1,0,x,0,0,1];
+    return writer(doc,bin).finish();
+  };
+  const added=await evaluateMesh(first.bytes,{operation:{type:'addPrimitive',shape:'cube',position:[4.5,0,0]}},move(first.bytes,3));
+  assert.equal(worldMatrix(unpack(added.bytes).doc,0).elements[12],3);
+  const design=await inspect(added.bytes);
+  assert.deepEqual(design.issues,[]);
+  assert.deepEqual(design.parts[0].size,[4,2,2]);
+  assert.equal(design.parts[0].placement[0][3],3);
+  const cut=await evaluateMesh(added.bytes,{operation:{type:'difference',node:0,cutter:3}});
+  const planned=await inspect(cut.bytes);
+  assert.deepEqual(planned.issues,[]);
+  assert.equal(planned.parts[0].placement[0][3],3);
+  // The tool is outside the moved group. A fresh cut at the final placement
+  // would remove a different region. Skip must never export the stale target.
+  const moved=await evaluateMesh(cut.bytes,{operation:normal},move(cut.bytes,9));
+  const rejected=await inspect(moved.bytes);
+  assert.deepEqual(rejected.parts.filter(p=>!rejected.tools.includes(p.node)),[]);
+  assert.equal(rejected.operations.length,0);
+  assert.ok(rejected.issues.some(issue=>issue.node===0));
+  const tampered=unpack(added.bytes);
+  tampered.doc.asset.extras.arachneHardSurface.frames[0].changes[0].matrix[12]=0;
+  const stale=await inspect(writer(tampered.doc,tampered.bin).finish());
+  assert.deepEqual(stale.parts.map(p=>p.node),[3]);
+  assert.ok(stale.issues.some(issue=>issue.node===0));
+
+  // The base hierarchy still contains a hidden cutter after a common move.
+  const tool=structuredClone(doc.nodes[0]);
+  tool.name='Cutter';tool.translation=[1.5,0,0];tool.extras.arachnePart.id='c'.repeat(64);
+  doc.nodes.push(tool);doc.nodes[1].children.push(3);
+  const grouped=await evaluateMesh(writer(doc,bin).finish(),{operation:{type:'difference',node:0,cutter:3}});
+  const together=await evaluateMesh(grouped.bytes,{operation:normal},move(grouped.bytes,9));
+  const shared=await inspect(together.bytes);
+  assert.deepEqual(shared.issues,[]);
+  assert.deepEqual(shared.operations,[{type:'difference',node:0,cutter:3}]);
+  assert.deepEqual(shared.parts.map(p=>p.placement[0][3]),[9,12]);
 });
