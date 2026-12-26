@@ -107,3 +107,47 @@ test('pixel-aligned placed rows clip at every edge and reuse only identical loca
   const independent=stack.map((layer,i)=>({...layer,asset:String(i)}));
   assert.deepEqual(read(stack),read(independent));
 });
+
+test('panning reuses decoded source windows, respects the memory budget and frees it on demand',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'arachne-pan-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const asset=join(dir,'pan.png'),size=512;
+  const pixels=Buffer.alloc(size*size*4);
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++)pixels.set([x&255,y&255,x^y,197],(y*size+x)*4);
+  await sharp(pixels,{raw:{width:size,height:size,channels:4}}).toColourspace('rgb16').png().toFile(asset);
+  const config=(x,rotation=0,colorSpace='srgb')=>({
+    assets:{a:asset},imageDocumentId:'main',liveResolution:256,imageWindow:[x,2016,64],imageWindowOnly:true,
+    paint:{imageDocuments:{main:{...documentWith([{...base,id:'image',asset:'a',scale:size/4096,rotation}]),colorSpace}}}
+  });
+  const commands=[],limit=2*1024**2;
+  function job(input,tileCacheBytes=limit){
+    const command=input?'image-preview':'image-cache';
+    commands.push({id:commands.length+1,config:{command,input,tileCacheBytes}});
+  }
+  job(config(2016));job();job(config(2048));job();
+  job(config(2048,14));job();
+  job(config(2048,14,'linear'));job();
+  job(config(1860));job();job(null,0);job(config(2048),0);job(null,0);
+  const bytes=execFileSync(paintToolsExecutable(),['image-preview-worker'],{
+    input:commands.map(c=>JSON.stringify(c)+'\n').join(''),stdio:'pipe'
+  });
+  let offset=0;
+  const results=commands.map(({id,config:{input}})=>{
+    assert.equal(bytes.readBigUInt64LE(offset),BigInt(id));
+    const field=bytes.readUInt32LE(offset+8);
+    offset+=12;
+    const reply=bytes.subarray(offset,offset+(field&0x3fffffff));
+    offset+=reply.length;
+    assert.equal(field>>>30,0,field>>>30?reply.toString():undefined);
+    if(input)assert.deepEqual(reply,preview(input));
+    else return Number(reply.toString());
+  });
+  assert.equal(offset,bytes.length);
+  assert.ok(results[1]>0);
+  assert.equal(results[3],results[1]);
+  assert.equal(results[5],results[1]); // re-sample after rotation
+  assert.ok(results[7]>results[5]); // working space is part of the key
+  assert.ok(results[9]<=limit);
+  assert.equal(results[10],0);
+  assert.equal(results[12],0);
+});

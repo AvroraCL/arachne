@@ -1,5 +1,7 @@
 //! Stream drawing PNGs, placed images and selection coverage.
 
+pub(crate) mod tile_cache;
+
 use crate::byte_box::BoxFilter;
 use crate::color_pixels::{working_decode_table, DecodeRgba, LINEAR_BYTES};
 use crate::icc::{png_cicp_space, profile_bytes};

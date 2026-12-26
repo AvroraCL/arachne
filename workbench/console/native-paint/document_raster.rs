@@ -824,7 +824,7 @@ struct DecodedTile {
     sample: Option<usize>,
     size: [usize; 2],
     crop: [usize; 3],
-    pixels: Vec<Pixel>,
+    pixels: std::sync::Arc<Vec<Pixel>>,
 }
 
 struct Canvas<'a> {
@@ -1397,7 +1397,9 @@ impl Canvas<'_> {
                             return Ok(());
                         }
                     }
-                    let reader = crate::document_png::open_raster(path)?;
+                    let (reader, stamp) = crate::document_png::tile_cache::open(
+                        path, self.tile_cache.is_some() && warp.is_none(),
+                    )?;
                     let size = [reader.info().width as usize, reader.info().height as usize];
                     let [x, y, stride, height] = if warp.is_none()
                         && (self.grid[0] < self.grid[1] || sample.is_some())
@@ -1407,10 +1409,9 @@ impl Canvas<'_> {
                     } else {
                         [0, 0, size[0], size[1]]
                     };
-                    let pixels = crate::document_png::placed_image_pixels(
-                        reader, self.space, authored, [x, y, stride, height],
+                    let (pixels, crop) = crate::document_png::tile_cache::read(
+                        reader, stamp, self.space, authored, [x, y, stride, height],
                     )?;
-                    let crop = [x, y, stride];
                     self.image(paint, size, &pixels, placement, warp.as_ref(), crop)?;
                     if let Some(cache) = self.tile_cache {
                         // A typical 256px brush tile plus bilinear taps fits in 2 MiB.

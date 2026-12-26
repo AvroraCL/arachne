@@ -15,7 +15,8 @@ await using tmp=await createTestRun('m01-wide-frame-');
 process.env.ARACHNE_DATA_DIR=tmp.path;
 process.env.ARACHNE_ALLOW_EXTERNAL_DATA='1';
 const {read,projectDir}=await import('../store.mjs');
-const {restorePaint,openRenderedFrame}=await import('../paint.mjs');
+const {livePaint,textureCacheStats,stopLivePaint}=await import('../paint-live.mjs');
+const {restorePaint,openRenderedFrame,imageDocumentInput}=await import('../paint.mjs');
 const {submit,getJob,jobDir,setBaseUrl,stop}=await import('../jobs.mjs');
 const archive=path.resolve(import.meta.dirname,'../../../examples/m01/M-01.arcd');
 const {id}=await restorePaint(archive,tmp.path);
@@ -69,7 +70,25 @@ try{
   const hash=createHash('sha256');
   for await(const block of createReadStream(file))hash.update(block);
   assert.equal(hash.digest('hex'),asset.id);
-  console.log('PASS M-01 RGBA16 fixture, native intake, project backup and verified reopen',bytes);
+  const doc=read(reopened.id);
+  const draw=x=>livePaint(imageDocumentInput(doc,{revision:doc.revision,documentId,
+    window:[x,1792,256],windowOnly:true}));
+  const first=await draw(1792),initial=await textureCacheStats();
+  const second=await draw(1824);
+  assert.equal(first.length,1+256*256*4);
+  assert.equal(first[0],87);
+  assert.equal(second[0],87);
+  for(let y=0;y<256;y++){
+    const i=1+y*256*4;
+    assert.ok(first.subarray(i+32*4,i+256*4).equals(second.subarray(i,i+224*4)));
+  }
+  assert.ok(initial.ram<=32*1024**2);
+  assert.equal((await textureCacheStats()).ram,initial.ram);
+  assert.equal((await textureCacheStats(true)).ram,0);
+  assert.deepEqual(await draw(1824),second);
+  console.log('PASS M-01 RGBA16 intake, archive, reopen, pan and clear',
+    {pngBytes:bytes,cachedBytes:initial.ram});
 }finally{
+  stopLivePaint();
   await stop();
 }
