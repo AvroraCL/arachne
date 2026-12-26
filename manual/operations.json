@@ -392,6 +392,85 @@
       ]
     },
     {
+      "id": "imageBoardImport",
+      "development": true,
+      "command": "arachne image import-svg --project PROJECT_ID --from badge.svg --if-revision REVISION --json",
+      "requires": [
+        "Read image layers for the latest revision and IDs.",
+        "A local UTF-8 SVG with text converted to paths."
+      ],
+      "verify": [
+        "revision"
+      ],
+      "onFailure": [
+        "Check the revision and error before retrying."
+      ]
+    },
+    {
+      "id": "imageBoardCopy",
+      "development": true,
+      "command": "arachne image copy-to --project PROJECT_ID --document SOURCE_ID --target TARGET_ID --layer LAYER_ID --if-revision REVISION --json",
+      "requires": [
+        "Read image layers for the latest revision and IDs.",
+        "Compatible boards in the same project. Include clipping bases."
+      ],
+      "verify": [
+        "revision"
+      ],
+      "onFailure": [
+        "Check the revision and error before retrying."
+      ]
+    },
+    {
+      "id": "imageBoardRender",
+      "development": true,
+      "command": "arachne image render --project PROJECT_ID --job JOB_ID --link --if-revision REVISION --json",
+      "requires": [
+        "Read image layers for the latest revision and IDs.",
+        "A completed render job from this project."
+      ],
+      "verify": [
+        "revision"
+      ],
+      "onFailure": [
+        "Check the revision and error before retrying."
+      ]
+    },
+    {
+      "id": "imageBoardSvg",
+      "development": true,
+      "command": "arachne image svg --project PROJECT_ID --document DOCUMENT_ID --layer LAYER_ID --output logo.svg --if-revision REVISION --json",
+      "requires": [
+        "Read image layers for the latest revision and IDs.",
+        "An editable vector shape and a new file name."
+      ],
+      "verify": [
+        "revision",
+        "output",
+        "bytes"
+      ],
+      "onFailure": [
+        "Check the revision and error before retrying."
+      ]
+    },
+    {
+      "id": "imageBoardBatch",
+      "development": true,
+      "command": "arachne image export-batch --project PROJECT_ID --comps --output boards.zip --if-revision REVISION --json",
+      "requires": [
+        "Read image layers for the latest revision and IDs.",
+        "At least one board and a new file name."
+      ],
+      "verify": [
+        "revision",
+        "output",
+        "files"
+      ],
+      "onFailure": [
+        "Check the revision and error before retrying."
+      ]
+    },
+    {
       "id": "imageAdd",
       "command": "arachne image add-layer --project PROJECT_ID --name Ink --if-revision REVISION --json",
       "requires": [

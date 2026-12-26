@@ -527,3 +527,31 @@ Run `arachne project list --json` to find the project ID, revision and total fil
 
 - Rename with `arachne project rename --project PROJECT_ID --name NewName --if-revision REVISION --json`.
 - After user confirmation, move the project to the system trash with `arachne project delete --project PROJECT_ID --if-revision REVISION --json`. If recycling is unavailable the operation fails and leaves the files in place.
+
+{{development}}
+
+## Boards, vectors and batch delivery
+
+Check board and layer IDs and the project revision first. Each example stands alone. Replace the uppercase placeholders and query again after each write for the latest `revision`.
+
+{{imageLayers}}
+
+Import a local SVG as a new board. Add `--document DOCUMENT_ID` to target an existing board.
+
+{{imageBoardImport}}
+
+Copy layers or a group to a different board. Separate multiple layer IDs with commas. To link the entire source board, use `place` and omit `--layer`.
+
+{{imageBoardCopy}}
+
+Create a linked board from a completed render job. Omit `--link` to keep a snapshot.
+
+{{imageBoardRender}}
+
+Export a shape layer as SVG. Omit `--layer` for the whole vector board.
+
+{{imageBoardSvg}}
+
+Package all boards and their layer comps in a ZIP. Limit boards with `--document A,B` or omit `--comps` for current views only. Check the `files` count in the receipt. Existing files are protected by default.
+
+{{imageBoardBatch}}

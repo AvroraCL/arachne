@@ -527,3 +527,31 @@ arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.gl
 
 - 重命名用 `arachne project rename --project PROJECT_ID --name 新名称 --if-revision REVISION --json`。
 - 经用户确认后，用 `arachne project delete --project PROJECT_ID --if-revision REVISION --json` 移入系统回收站。系统回收站不可用时操作失败，保留原文件。
+
+{{development}}
+
+## 画板、矢量图和批量交付
+
+先查询工程，核对画板、图层 ID 和修订号。以下示例可单独使用。替换所有大写占位符，每次写入后重新查询，使用最新的 `revision`。
+
+{{imageLayers}}
+
+导入本地 SVG 并新建画板。加 `--document DOCUMENT_ID` 可导入已有画板。
+
+{{imageBoardImport}}
+
+把源画板的图层或组复制到目标画板。多个图层 ID 用逗号分隔。要关联整张源稿，可改用 `place` 并去掉 `--layer`。
+
+{{imageBoardCopy}}
+
+用已完成的渲染任务新建关联画板。去掉 `--link` 只保留这一帧。
+
+{{imageBoardRender}}
+
+将指定形状图层导出为 SVG。省略 `--layer` 可导出整张矢量画板。
+
+{{imageBoardSvg}}
+
+将全部画板和图层复合打包成 ZIP。用 `--document A,B` 限定画板，去掉 `--comps` 仅导出当前画面。核对回执里的 `files` 数量，已有文件默认不会覆盖。
+
+{{imageBoardBatch}}

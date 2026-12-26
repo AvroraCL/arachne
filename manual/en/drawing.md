@@ -65,3 +65,30 @@ Shift+Tab toggles the right dock. To retouch a material layer separately, right-
 Use the overflow button on the left to customize the toolbar. Drag tools or move them with the arrows, toggle the eye and apply. Hidden tools keep their shortcuts. Clear the grouping option to display adjacent tools separately.
 
 The layout is stored locally. After restoring defaults, click Apply. If both Layers and Properties are missing on the right, press `Shift + Tab` in Drawing.
+
+{{development}}
+
+## Copy or link artwork across boards
+
+Open 画板总览 (Board overview) beside the image name. Click a thumbnail to switch boards. You can also create, duplicate or rename a board here. For landscape and portrait posters, decide which elements should stay in sync.
+
+- For independent headlines, select the layers or group, right-click and choose 复制到画板 (Copy to board), then pick the destination. Include the base of any clipping stack. Copies remain editable. Existing linked instances in a copied group still point to their originals.
+- For a shared logo, open the destination poster first. In the overview, click the chain under the logo board. Double-click the linked layer thumbnail to edit the original and update every poster that uses it. Circular references are blocked. Copying or linking between color and linear data boards is also blocked.
+
+## Link a rendered background
+
+In Render Result, click 送至绘制 (Send to Drawing) to keep a snapshot. For automatic updates, use the arrow beside it. Choose 新建关联画板 (New linked board) or 关联到已有画板 (Link to an existing board) and select a poster. Add a new layer or replace a regular image layer of the same aspect ratio to keep its position, transform and mask. Keep titles and logos on separate layers.
+
+Only a successful, full-frame single still updates linked backgrounds. Retried jobs, region renders, separate view layers and camera batches do not trigger updates. The previous image stays in place if the layer or a parent group is locked, the aspect ratio changes, or someone edits the project during rendering. To keep the current frame, right-click its layer and choose 取消关联渲染底图 (Unlink rendered background). The image remains on the board.
+
+## Edit and export SVG
+
+Convert text to outlines first. Open the SVG as a new board or drag it onto an existing one. Select a shape layer and use 编辑形状节点 (Edit shape nodes) in the Pen tool. Hold Alt to move one handle independently.
+
+Select two closed shapes in the same group and right-click 路径布尔 (Path boolean). For example, place a circle above a shield and choose 下层减上层 (Subtract upper from lower) to cut a hole. The originals are hidden. Use the arrow beside Export PNG to choose 矢量画板 SVG (Vector board) or 选中路径 SVG (Selected paths). Use PNG for a composite with raster artwork, masks and layer effects.
+
+## Deliver boards and layer comps in a batch
+
+Check the comp badges before exporting. 已修改 (Modified) means the recorded properties differ from the current board. Update the comp only if you want to overwrite it. Preview the result if you see 图层缺失 (Missing layers) or 含新图层 (New layers).
+
+Open 批量导出 (Batch export) in Board overview. Select individual comps, current boards or both. Keep the source bit depth or choose 8-bit or 16-bit PNG, then click 导出 ZIP (Export ZIP). Duplicate names get unique suffixes. You can cancel during export. Restart the export if the project changes. See the [board CLI examples](cli.html#s24) for automation.
