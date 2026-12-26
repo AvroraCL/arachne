@@ -78,7 +78,7 @@ function primitiveContour({kind,width,height,cornerRadius,stroke,strokeWidth}){
 export function booleanPlan(documentId,layers,ids,rule){
   const pair=layers.filter(layer=>ids.includes(layer.id)),[bottom,top]=pair;
   if(pair.length!==2||pair.some(layer=>!layer.shape||layer.shape.geometry?.closed===false||layer.shape.mirror||
-      layer.warp||layer.clipped||!layer.visible||layerLockOwner(layers,layer)||layer.parentId!==bottom.parentId))
+      layer.warp||layer.clipped||!layerIsVisible(layers,layer)||layerLockOwner(layers,layer)||layer.parentId!==bottom.parentId))
     throw Error('请选中同组的两条可见闭合路径，先解除锁定、镜像、变形和蒙版');
   if(layers.some((item,index)=>item.clipped&&pair.includes(layers[index-1])))throw Error('请先解除剪贴关系');
   const inputs=pair.map(layer=>vectorPaths(layer));
@@ -111,13 +111,20 @@ export function editVectorNode(path,{index,action,point,down,snap=false,independ
   return {geometry:{...path,anchors},selected:index};
 }
 
+export function editableContour(layers,layer){
+  const s=layer?.shape;
+  return !!s&&!s.mirror&&!layer.warp&&!layer.maskEnabled&&!layer.maskGradient&&!layer.maskStrokes&&
+    (s.kind==='path'||!s.stroke||s.strokeWidth<Math.min(s.width,s.height))&&
+    layerIsVisible(layers,layer)&&!layerLockOwner(layers,layer)&&!layerLockOwner(layers,layer,'positionLocked');
+}
+
 export function anchorPlan(documentId,layers,layerId,edit){
   const layer=layers.find(item=>item.id===layerId);
-  if(!layer?.shape||!layerIsVisible(layers,layer)||layerLockOwner(layers,layer))
+  if(!layer?.shape||!layerIsVisible(layers,layer)||layerLockOwner(layers,layer)||layerLockOwner(layers,layer,'positionLocked'))
     throw Error('请选择可见且未锁定的形状层');
   if(layer.maskEnabled||layer.maskGradient||layer.maskStrokes)
     throw Error('请先处理图层蒙版，避免移动节点时修改蒙版位置');
-  const paths=vectorPaths(layer),contour=edit.contour??0;
+  const paths=vectorPaths(layer,{outside:true}),contour=edit.contour??0;
   if(!Number.isInteger(contour)||!paths[contour])throw Error('轮廓不存在');
   const {geometry,selected}=editVectorNode(paths[contour],edit);
   paths[contour]=geometry;

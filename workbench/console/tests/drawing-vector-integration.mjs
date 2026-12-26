@@ -171,6 +171,32 @@ try{
   await editor.getByRole('button',{name:'保存路径'}).waitFor();
   await editor.getByRole('button',{name:'编辑形状节点'}).click();
   await node.waitFor();
+  const cutTemplate='<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100">'+
+    '<rect id="panel" width="160" height="100" fill="#1177ff"/>'+
+    '<circle id="hole1" cx="40" cy="50" r="18"/><circle id="hole2" cx="120" cy="50" r="20"/></svg>';
+  await editor.locator('input[aria-label="选择图片作为新文档"]').setInputFiles({...files(cutTemplate),name:'panel.svg'});
+  const cuts=async()=>Object.entries((await api(projectRoute)).paint.imageDocuments).find(([,d])=>d.name==='panel.svg');
+  const [panelId]=await until(cuts,'载入双孔面板');
+  let last;
+  for(const [i,name] of ['hole1','hole2'].entries()){
+    await row(i?'下层减上层':'panel').click();
+    await row(name).click({modifiers:['Shift']});
+    await row(name).click({button:'right'});
+    await page.getByText('路径布尔',{exact:true}).hover();
+    await page.getByRole('menuitem',{name:'下层减上层',exact:true}).click();
+    last=await until(async()=>{
+      const doc=await api(projectRoute);
+      const layer=doc.paint.imageDocuments[panelId].layers.find(l=>l.visible&&l.name==='下层减上层');
+      return layer?.shape.contours?.length===i+1&&doc;
+    },'连续布尔保留曲线孔洞');
+    const shapes=last.paint.imageDocuments[panelId].layers.filter(l=>l.visible&&l.name==='下层减上层');
+    assert.ok(shapes[0].shape.contours.every(c=>c.anchors.some(a=>a.outgoing)));
+  }
+  const panelPNG=await fetch(origin+paintRoute+'/image-export',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+    body:JSON.stringify({revision:last.revision,documentId:panelId})});
+  assert.equal(panelPNG.status,200,panelPNG.ok?'':await panelPNG.text());
+  const panelPixels=await sharp(Buffer.from(await panelPNG.arrayBuffer())).ensureAlpha().raw().toBuffer();
+  assert.deepEqual([40,80,120].map(x=>panelPixels[(50*160+x)*4+3]),[0,255,0]);
   // A translucent group is composited once even where its children overlap.
   const opacityPlan=await page.evaluate(async()=>{
     const {svgPlan}=await import('./drawing-svg.mjs');
@@ -180,7 +206,7 @@ try{
       '<rect x="45" width="25" height="50"/><rect transform="translate(1)" style="transform:translateX(50px)" width="25" height="50"/></g>'+
       '<g fill-opacity="50%"><rect x="80" width="20" height="50" opacity="50%"/></g></svg>','alpha.svg');
   });
-  const resultAlpha=await api(paintRoute+'/commands',{revision:edited.revision,operations:opacityPlan.operations});
+  const resultAlpha=await api(paintRoute+'/commands',{revision:last.revision,operations:opacityPlan.operations});
   const alphaReply=await fetch(origin+paintRoute+'/image-export',{method:'POST',
     headers:{Origin:origin,'Content-Type':'application/json'},
     body:JSON.stringify({revision:resultAlpha.revision,documentId:opacityPlan.documentId})});

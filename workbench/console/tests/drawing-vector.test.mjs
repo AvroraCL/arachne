@@ -136,3 +136,21 @@ test('export SVG for selected paths or whole groups without hidden raster fallba
   bottom.maskEnabled=true;
   assert.throws(()=>exportDrawingSVG(image),/蒙版/);
 });
+
+test('primitive paths honor layer and parent locks and avoid unrenderable strokes',async()=>{
+  const {editableContour,anchorPlan}=await import('../public/drawing-vector.mjs');
+  const layer={...rectangle('oval',.3,.3,.4,.4),
+    shape:{kind:'ellipse',width:70,height:40,stroke:'#221122',strokeWidth:4,fill:null},parentId:'g'};
+  const group={id:'g',kind:'group',visible:true};
+  const layers=[group,layer];
+  const edit=()=>anchorPlan('d',layers,'oval',{index:2,action:'corner'});
+  assert.equal(vectorPaths(layer)[0].anchors.length,8);
+  assert.equal(edit().operations[0].patch.shape.kind,'path');
+  group.positionLocked=true;
+  assert.equal(editableContour(layers,layer),false);
+  assert.throws(edit,/锁定/);
+  group.positionLocked=false;
+  layer.shape.strokeWidth=40;
+  assert.equal(editableContour(layers,layer),false);
+  assert.throws(edit,/描边/);
+});

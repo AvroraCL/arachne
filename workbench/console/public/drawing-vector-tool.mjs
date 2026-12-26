@@ -2,7 +2,7 @@
 // selection mode. Keep unfinished work paths in the original pen session.
 import {createImagePenTool} from './image-pen-tool.mjs';
 import {canvasCoordinates,canvasPoint} from './image-canvas-coordinates.mjs';
-import {anchorPlan,vectorPaths,editVectorNode} from './drawing-vector.mjs';
+import {anchorPlan,vectorPaths,editVectorNode,editableContour} from './drawing-vector.mjs';
 
 const add=(a,b=[0,0])=>a.map((x,i)=>x+b[i]);
 function svg(parent,tag,style,attrs={}){
@@ -43,15 +43,10 @@ export function createDrawingPenTool(options){
     .map(([label,action])=>button(label,()=>commit(context(),{...selected,action})));
   const notice=document.createElement('output');
   notice.className='document-pen-notice';tools.append(notice);
-  function usable(state){
-    const {layer}=state;
-    return layer?.shape&&state.origin.target!=='mask'&&!layer.locked&&layer.visible&&
-      !layer.maskEnabled&&!layer.maskGradient&&!layer.maskStrokes&&!layer.warp&&!layer.shape.mirror;
-  }
   function layout(){
     if(signal.aborted)return;
     const state=context(),{layer,origin}=state;
-    const available=active&&usable(state);
+    const available=active&&origin.target!=='mask'&&editableContour(state.layers,layer);
     const id=available?JSON.stringify([origin.id,origin.documentId,origin.layerId]):null;
     if(id!==source){
       release();source=id;selected=null;workPath=false;
