@@ -231,7 +231,7 @@ export function createDocumentEditor(ctx,bridge){
     else if(file)importFile(file);
   };
   const download=button('导出 PNG',()=>downloadDocument(),'导出当前图像 PNG');
-  const batchExport=()=>{if(canSwitchImage()&&!exportRequest)showBoardExport(project,documentOutput,signal);};
+  const batchExport=()=>{if(canSwitchImage()&&!exportRequest)showBoardExport(project,signal);};
   const exportMenu=createContextActions('图像导出选项',error=>ctx.error(error));
   const exportOptions=button('',()=>{
     const image=currentDocument(project),origin=imageSelectionOrigin(project);

@@ -1,27 +1,33 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {unzipSync} from 'three/addons/libs/fflate.module.js';
-import {boardExportPlan,exportBoardArchive} from '../public/drawing-board-export.mjs';
+import {planBoards} from '../drawing-board-archive.mjs';
+import {boardExportPlan,requestBoardArchive} from '../public/drawing-board-export.mjs';
 import {drawingCompStatus,imageDocumentOperation} from '../public/image-documents.mjs';
 
 const boards=['台/词','台:词','CON','a','A','a (2)','e\u0301','é','𠮷'.repeat(92)].map((name,i)=>({name,documentId:String(i)}));
-test('board ZIP names survive path separators, device names, Unicode and case-insensitive extraction',async()=>{
+test('board ZIP names survive path separators, device names, Unicode and case-insensitive extraction',()=>{
   const names=boardExportPlan(boards).map(i=>i.filename);
   assert.deepEqual(names.slice(0,5),['台_词.png','台_词 (2).png','_CON.png','a.png','A (2).png']);
   assert.equal(new Set(names.map(n=>n.toUpperCase())).size,names.length);
   assert.ok(names.every(n=>Buffer.byteLength(n)<=255));
-  const archive=await exportBoardArchive(boards,async job=>new Blob([job.documentId]),new AbortController().signal);
-  const zip=unzipSync(new Uint8Array(await archive.arrayBuffer()));
-  assert.deepEqual(Object.keys(zip),names);
-  names.forEach((name,i)=>assert.equal(new TextDecoder().decode(zip[name]),String(i)));
+  const doc={revision:1,paint:{imageDocuments:Object.fromEntries(boards.map(b=>[b.documentId,b]))}};
+  const items=boards.map(item=>({...item,name:'forged',filename:'../etc'}));
+  assert.deepEqual(planBoards(doc,{revision:1,items}).map(i=>i.filename),names);
 });
-test('aborting a drawing archive prevents subsequent requests and discards pending files',async()=>{
-  const controller=new AbortController();
-  let count=0;
-  await assert.rejects(exportBoardArchive(boards,async()=>{
-    count++;controller.abort();return new Blob(['png']);
-  },controller.signal),{name:'AbortError'});
-  assert.equal(count,1);
+test('archive planning rejects missing, stale or duplicate boards before spawning workers',()=>{
+  const doc={revision:1,paint:{imageDocuments:{x:{name:'封面',layerComps:[{name:'深色'}]}}}};
+  const items=[{documentId:'x'},{documentId:'x',comp:'深色'}];
+  const plan=options=>planBoards(doc,{revision:1,items,...options});
+  assert.deepEqual(plan({pngDepth:16}).map(i=>i.filename),['封面.png','封面 - 深色.png']);
+  assert.throws(()=>plan({revision:2}),{status:409});
+  assert.throws(()=>plan({pngDepth:24}),/位 PNG/);
+  assert.throws(()=>plan({items:[]}),/请选择/);
+  assert.throws(()=>plan({items:[...items,items[0]]}),/重复/);
+  assert.throws(()=>plan({items:[{documentId:'x',comp:'浅色'}]}),/复合不存在/);
+  assert.throws(()=>plan({items:[{documentId:'__proto__'}]}),/画板不存在/);
+});
+test('an aborted drawing archive does not begin a request',async()=>{
+  await assert.rejects(requestBoardArchive({},boards,8,AbortSignal.abort()),{name:'AbortError'});
 });
 test('comp status ignores untracked properties, recognizes edits and missing layers, never mutates',()=>{
   const paint={imageDocuments:{},assets:{}};

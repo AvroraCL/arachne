@@ -39,7 +39,7 @@ import {openScratch,scratchRoot} from './workbench-scratch.mjs';
 import {pipeline} from 'node:stream/promises';
 import crypto from 'node:crypto';
 import {StringDecoder} from 'node:string_decoder';
-const deferredPaintReplies=new Set(['image-export','image-clipboard','image-layered-export']);
+const deferredPaintReplies=new Set(['image-export','image-clipboard','image-layered-export','board-archive']);
 import {ROOT,DATA,manageProject,list,read,readPreviewProject,readProjectBytes,readProjectSnapshot,currentProjectHead,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion,flushProject,flushAllProjects} from './store.mjs';
 import {draftStatus,prepareMaterialProject,editVersions,recoverEditVersion} from './store.mjs';
 import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitViewLayers,submitRenderBatch,retryJob,cancel,cancelWaiting,jobDir,jobUsage,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
@@ -665,6 +665,10 @@ const server=http.createServer(async(req,res)=>{
       else send(res,405,{error:'方法不支持'});return;
     }
     const id=parts[2],action=parts[3],operation=parts[4];
+    if(req.method==='GET'&&action==='paint'&&operation==='board-archive'&&parts.length===6){
+      const {takeOutput}=await import('./extension-output.mjs');
+      await takeOutput(parts[5],res,id);return;
+    }
     if(action==='manage'&&parts.length===4&&req.method==='POST'){
       if(![local,`http://localhost:${PORT}`].includes(req.headers.origin)||req.headers['content-type']!=='application/json'){
         send(res,403,{error:'请通过本机工作台或 CLI 管理工程'});return;
@@ -1042,6 +1046,10 @@ const server=http.createServer(async(req,res)=>{
         const selection=await sampleImageSelection(doc,b,{signal:controller.signal});
         if(!res.destroyed)send(res,200,{selection});
         return;
+      }
+      if(operation==='board-archive'){
+        const {exportBoardArchive}=await import('./drawing-board-archive.mjs');
+        await exportBoardArchive(doc,b,res,()=>paintRevisionMatches(doc,version));return;
       }
       if(deferredPaintReplies.has(operation)){
         if(b.revision!==doc.revision){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}

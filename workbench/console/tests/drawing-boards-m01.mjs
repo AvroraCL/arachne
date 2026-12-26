@@ -62,13 +62,33 @@ export async function checkDrawingBoards({browser,origin,api,id,evidence,until})
     await button('选全部复合').click();await shot('board-export');
     const pending=page.waitForEvent('download');
     await button('导出 ZIP').click();
-    const zip=unzipSync(await fs.readFile(await (await pending).path()));
+    const downloaded=await pending;
+    assert.ok(downloaded.url().includes(route+'/paint/board-archive/'));
+    const zip=unzipSync(await fs.readFile(await downloaded.path()));
+    assert.equal((await fetch(downloaded.url())).status,404,'download capability is consumed once');
     assert.deepEqual(Object.keys(zip).sort(),['标题.png','标题 - 亮色.png','海报.png'].sort());
     for(const [name,data] of Object.entries(zip)){
+      const single=await fetch(origin+route+'/paint/image-export',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({revision:snapshot.revision,documentId:name==='海报.png'?'poster':'design',comp:name==='标题 - 亮色.png'?comp.name:undefined})});
+      assert.equal(single.status,200);
+      assert.ok(Buffer.from(data).equals(Buffer.from(await single.arrayBuffer())),name+' matches the standalone PNG');
       const {data:pixels,info}=await sharp(data).ensureAlpha().raw().toBuffer({resolveWithObject:true});
       assert.equal(info.width,512);assert.equal(info.height,name==='海报.png'?512:256);
       assert.equal(pixels[(info.height/2*info.width+256)*4+3],name==='标题 - 亮色.png'?255:0);
     }
+    const response=await fetch(origin+route+'/paint/board-archive',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+      body:JSON.stringify({revision:snapshot.revision,pngDepth:16,items:[{documentId:'design',comp:comp.name}]})});
+    assert.equal(response.status,200);
+    const [progress,ready]=(await response.text()).trim().split('\n').map(line=>JSON.parse(line));
+    assert.equal(progress.index,0);
+    assert.ok(ready.download);
+    const suffix='/paint/board-archive/'+ready.download;
+    assert.equal((await fetch(origin+'/api/extension-output/'+ready.download)).status,404);
+    assert.equal((await fetch(origin+'/api/projects/other'+suffix)).status,404);
+    const success=await fetch(origin+route+suffix);
+    assert.equal(success.status,200);
+    const archive=unzipSync(new Uint8Array(await success.arrayBuffer()));
+    assert.equal(archive['标题 - 亮色.png'][24],16,'PNG bit depth');
     assert.equal((await api(route)).revision,snapshot.revision);
     await button('画板总览').click();await button('批量导出…').click();
     // Small PNGs can complete before the second click. Hold one real request
@@ -76,12 +96,12 @@ export async function checkDrawingBoards({browser,origin,api,id,evidence,until})
     const release=Promise.withResolvers(),done=Promise.withResolvers();
     let requests=0,downloads=0;
     page.on('download',()=>downloads++);
-    await page.route('**/paint/image-export',async route=>{
+    await page.route('**/paint/board-archive',async route=>{
       requests++;
       await release.promise;
       try{await route.continue();}finally{done.resolve();}
     });
-    const request=page.waitForRequest(req=>req.url().endsWith('/paint/image-export'));
+    const request=page.waitForRequest(req=>req.url().endsWith('/paint/board-archive'));
     await button('导出 ZIP').click();await request;
     try{await dialog.getByRole('button',{name:'取消'}).click();}
     finally{release.resolve();}
