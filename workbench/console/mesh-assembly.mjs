@@ -270,5 +270,5 @@ export function assembleMesh(op,{file,doc,changed,hidden,part,primitiveCount,ind
   const bindingFrames=type==='setOrigin'&&op.mode==='bounds'?
     op.nodes.map(node=>({node,geometry:changes.find(c=>c.node===node)?.geometry})):
     type==='setOrigin'||type==='applyTransform'?changes.filter(c=>c.geometry):undefined;
-  return {selection,copies,bindingFrames};
+  return {selection,copies,bindingFrames:type==='joinObjects'?{type,node,changes}:bindingFrames};
 }

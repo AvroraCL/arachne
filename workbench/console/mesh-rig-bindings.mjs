@@ -8,8 +8,9 @@ const conflict=()=>{throw Error('要移除的副本有独立的蒙皮权重或�
 
 // The project stores authored rig rows per node, concatenating primitive
 // accessors. Copies may instead be concatenated within each material slot.
-function layout(file,node,step){
-  const {doc,bin}=file,parts=doc.meshes[doc.nodes[node].mesh].primitives;
+function layout(file,node,step,first=0,limit){
+  const {doc,bin}=file;
+  const parts=doc.meshes[doc.nodes[node].mesh].primitives.slice(first,limit);
   const copies=!step||step.disabled||step.display?.render===false?1:
     step.type==='mirror'?2:step.type==='array'?step.count:1;
   const split=step?.uniqueMaterial&&copies>1;
@@ -74,8 +75,25 @@ export function traceClipping(bytes,node,owners){
 }
 
 export function rigBindings(before,after,request,steps,owners,frames,trace){
-  if(frames){
+  if(frames&&request.index==null&&!request.stack){
     const input=unpack(before),output=unpack(after),plans=[];
+    if(frames.type==='joinObjects'){
+      const {node,changes}=frames;
+      const members=[{node},...changes].map(c=>({...c,name:input.doc.nodes[c.node].name}));
+      if(!members.some(c=>owners.includes(c.name)))return;
+      if(new Set(members.map(c=>c.name)).size!==members.length)mismatch();
+      let slot=0,start=0;
+      for(const member of members){
+        const {name,geometry}=member;
+        const count=input.doc.meshes[input.doc.nodes[member.node].mesh].primitives.length;
+        const target=layout(output,node,null,slot,slot+count);
+        if(geometry&&owners.includes(name))plans.push(copyPlan(input,output,member,null,name,null,target));
+        member.start=start;member.size=target.size;
+        start+=target.size;slot+=count;
+      }
+      if(slot!==output.doc.meshes[output.doc.nodes[node].mesh].primitives.length)mismatch();
+      return [...plans,{join:members}];
+    }
     for(const change of frames){
       const name=input.doc.nodes[change.node].name;
       if(owners.includes(name))plans.push(copyPlan(input,output,change,null,name));
@@ -112,8 +130,8 @@ export function rigBindings(before,after,request,steps,owners,frames,trace){
   if(plans.length)return plans;
 }
 
-function copyPlan(input,output,step,old,name,trace){
-  const a=trace?.original??layout(input,step.node,old),b=layout(output,step.node,step);
+function copyPlan(input,output,step,old,name,trace,target){
+  const a=trace?.original??layout(input,step.node,old),b=target??layout(output,step.node,step);
   if(a.slots!==b.slots)mismatch();
   // Follow the triangle-corner sequence produced by editMesh. Coincident
   // vertices, UV splits and different instances must never be position-welded.
@@ -162,7 +180,9 @@ function copyPlan(input,output,step,old,name,trace){
   return {name,source,count:a.size,cuts,removed,matrix,copyRows,axis,oldAxis};
 }
 
-export function applyRigBindings(clip,{name,source,count,cuts,removed,matrix,copyRows,axis,oldAxis}){
+export function applyRigBindings(clip,plan){
+  if(plan.join)return joinBindings(clip,plan.join);
+  const {name,source,count,cuts,removed,matrix,copyRows,axis,oldAxis}=plan;
   // Shape displacements are vectors in the mesh's local frame, never points.
   function transform(delta,copy){
     if(matrix)return [0,1,2].map(i=>matrix[i]*delta[0]+matrix[4+i]*delta[1]+matrix[8+i]*delta[2]);
@@ -196,7 +216,7 @@ export function applyRigBindings(clip,{name,source,count,cuts,removed,matrix,cop
     if(!old)return;
     const result={};
     function assign(to,value){
-      if(++total>capacity.weights)throw Error('编辑后的蒙皮权重和形态键超出本机工程容量');
+      checkRows(++total);
       const edge=cuts?.get(to);
       if(edge){
         const fallback=key==='weights'?record.weight??0:[0,0,0];
@@ -224,4 +244,53 @@ export function applyRigBindings(clip,{name,source,count,cuts,removed,matrix,cop
   }
   for(const b of clip.bones??[])remap(b.object===name?b:b.bindings?.[name],'weights');
   for(const s of clip.shapes??[])if(s.object===name)remap(s,'deltas');
+}
+
+function checkRows(total){
+  if(total>capacity.weights)throw Error('编辑后的蒙皮权重和形态键超出本机工程容量');
+}
+
+// Each transformed member is already in the destination's local coordinates.
+// Joining keeps every shape ID and track independent, even for matching names.
+function joinBindings(clip,members){
+  const active=members[0].name,byName=new Map(members.map(m=>[m.name,m]));
+  const affected=target=>byName.has(target);
+  const object=t=>t.kind==='object'&&(affected(t.target)||affected(t.parent));
+  if(clip.tracks?.some(object)||clip.actions?.some(a=>object(a.track))||clip.strips?.some(a=>object(a.action))||
+     clip.drivers?.some(d=>object(d)||d.sourceKind==='object'&&affected(d.source)))
+    throw Error('所选物体包含独立的物体动画，合并后无法保留各自的运动，已保留原工程');
+  let total=0;
+  function append(target,rows,member){
+    for(const key of Object.keys(rows??{})){
+      if(+key>=member.size)mismatch();
+      checkRows(++total);
+      target[member.start+Number(key)]=rows[key];
+    }
+  }
+  for(const b of clip.bones??[]){
+    const sources=members.map(m=>m.name===b.object?b:Object.hasOwn(b.bindings??{},m.name)?b.bindings[m.name]:null);
+    if(!sources.some(Boolean))continue;
+    // Preserve a shared default. Otherwise expand only nonzero defaults on
+    // the owning segment so a bone never leaks into a formerly static mesh.
+    const weight=sources.every(s=>s?.weight===sources[0]?.weight)?sources[0].weight:0;
+    const weights={};
+    for(const [i,skin] of sources.entries()){
+      if(!skin)continue;
+      const member=members[i];
+      if(skin.weight!==weight){
+        checkRows(total+=member.size);
+        for(let j=0;j<member.size;j++)weights[member.start+j]=skin.weights?.[j]??skin.weight;
+      }else append(weights,skin.weights,member);
+      if(b.bindings)delete b.bindings[member.name];
+    }
+    if(affected(b.object))Object.assign(b,{object:active,weight,weights});
+    else Object.defineProperty(b.bindings,active,{value:{weight,weights},writable:true,enumerable:true,configurable:true});
+  }
+  for(const s of clip.shapes??[]){
+    const member=byName.get(s.object);
+    if(!member)continue;
+    const deltas={};
+    append(deltas,s.deltas,member);
+    s.object=active;s.deltas=deltas;
+  }
 }

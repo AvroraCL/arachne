@@ -124,7 +124,7 @@ export async function editProjectMesh(doc,request,beforeCommit){
     const baked=doc.modeling?.steps?.length&&!request.history&&(!readUV||request.uvInspect===true)?await writeModelGlb(doc,{revision:doc.revision},dir,signal):null;
     const output=dir&&!request.preview&&!request.history?path.join(dir,'edited.glb'):null;
     const clip=doc.paint?.animation;
-    const remap=['array','mirror','setOrigin','applyTransform'].includes(request.operation?.type)||['link','duplicate'].includes(request.stack?.action);
+    const remap=['array','mirror','setOrigin','applyTransform','joinObjects'].includes(request.operation?.type)||['link','duplicate'].includes(request.stack?.action);
     const rigOwners=output&&clip&&remap?[...new Set([
       ...(clip.bones??[]).flatMap(b=>[b.object,...Object.keys(b.bindings??{})]),
       ...(clip.shapes??[]).map(s=>s.object)
