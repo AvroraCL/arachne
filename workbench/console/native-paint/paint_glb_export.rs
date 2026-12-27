@@ -71,6 +71,8 @@ struct SceneExport {
     asset_files: Option<AssetFiles>,
     #[serde(default)]
     texture_layout: HashMap<String, udim_delivery::Layout>,
+    #[serde(default)]
+    render_udim_tiles: bool,
     #[serde(default, rename = "verifyNativeUV")]
     verify_native_uv: bool,
 }
@@ -923,7 +925,7 @@ fn export_scene<T>(
         // The source UV digest was checked above. Only the output copy is remapped.
         let model = RegisteredGlb::parse(&data)?;
         udim_delivery::apply(
-            &config.texture_layout, config.asset_files.as_ref(), &model,
+            &config.texture_layout, config.render_udim_tiles, config.asset_files.as_ref(), &model,
             &mut scene, &mut meshes, &mut materials, &mut textures,
         )?;
     }

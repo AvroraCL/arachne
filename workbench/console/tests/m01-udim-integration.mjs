@@ -12,6 +12,7 @@ import {renderPathTrace} from '../path-trace-render.mjs';
 
 await using tmp=await createTestRun('m01udim-');
 const sparse=process.argv.includes('--sparse');
+const renderUdimTiles=process.argv.includes('--render-tiles');
 const d=await openM01Fixture(tmp.path,process.argv.slice(2).find(arg=>!arg.startsWith('--')));
 const file=unpack(await fs.readFile(d.source.reviewSource));
 const writerGLB=writer(file.doc,file.bin),name=d.source.material;
@@ -26,26 +27,35 @@ assert.ok(count>=2);
 const bytes=writerGLB.finish(),input=path.join(tmp.path,'two.glb'),out=path.join(tmp.path,'atlas.glb');
 const cfg=path.join(tmp.path,'in.json');
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-const cyan=await sharp({create:{width:16,height:16,channels:3,background:'#00ffff'}}).png().toBuffer();
+// A single-pixel stripe pattern disappears under nearest-neighbor halving.
+const detail=Buffer.alloc(512*512*3,255);
+for(let i=0;i<detail.length;i+=3)detail[i]=(i/3)%2?0:48;
+const cyan=await sharp(detail,{raw:{width:512,height:512,channels:3}}).png().toBuffer();
 const asset=sha(cyan);
 await fs.writeFile(path.join(tmp.path,'cyan.png'),cyan);
 await fs.writeFile(input,bytes);
-await fs.writeFile(cfg,JSON.stringify({model:{file:input,sha256:sha(bytes),uvSha256:''},revision:d.revision,out,textureSize:512,
+await fs.writeFile(cfg,JSON.stringify({model:{file:input,sha256:sha(bytes),uvSha256:''},revision:d.revision,out,textureSize:512,renderUdimTiles,
   assetFiles:{assetRoot:tmp.path,assets:{[asset]:{file:'cyan.png'}}},
   textureLayout:{[name]:{tiles:[{number:sparse?1501:1001,color:'#ff0000'},{number:sparse?1510:1002,asset,maps:{roughness:{color:'#808080'}}}]}}}));
 execFileSync(paintToolsExecutable(),['model-glb',cfg]);
 const exported=unpack(await fs.readFile(out)),{doc,bin}=exported;
-const pbr=doc.materials.find(m=>m.name===name).pbrMetallicRoughness;
-const view=doc.bufferViews[doc.images[doc.textures[pbr.baseColorTexture.index].source].bufferView];
-const image=sharp(bin.subarray(view.byteOffset,view.byteOffset+view.byteLength));
+const slots=doc.materials.flatMap((m,i)=>m.name===name?[i]:[]);
+assert.equal(slots.length,renderUdimTiles?2:1);
+function texture(slot,key){
+  const info=doc.materials[slot].pbrMetallicRoughness[key];
+  const view=doc.bufferViews[doc.images[doc.textures[info.index].source].bufferView];
+  return sharp(bin.subarray(view.byteOffset,view.byteOffset+view.byteLength));
+}
+const image=texture(slots.at(-1),'baseColorTexture');
 const {width,height}=await image.metadata();
-console.log('M-01 UDIM atlas',width,height,'pixels');
-assert.deepEqual([width,height],[512,256]);
-const pixels=await image.raw().toBuffer();
-assert.deepEqual([...pixels.slice(0,3)],[255,0,0]);
-assert.deepEqual([...pixels.slice(-4,-1)],[0,255,255]);
-const mr=doc.bufferViews[doc.images[doc.textures[pbr.metallicRoughnessTexture.index].source].bufferView];
-const roughness=await sharp(bin.subarray(mr.byteOffset,mr.byteOffset+mr.byteLength)).extractChannel(1).raw().toBuffer();
+console.log('M-01 UDIM',renderUdimTiles?'render tile':'atlas',width,height,'pixels');
+assert.deepEqual([width,height],[512,renderUdimTiles?512:256]);
+const pixels=await image.removeAlpha().raw().toBuffer();
+const redStart=await texture(slots[0],'baseColorTexture').removeAlpha().raw().toBuffer();
+assert.deepEqual([...redStart.slice(0,3)],[255,0,0]);
+if(renderUdimTiles)assert.equal(sha(pixels),sha(detail),'every stripe survives');
+else assert.deepEqual([...pixels.slice(-3)],[0,255,255]);
+const roughness=await texture(slots.at(-1),'metallicRoughnessTexture').extractChannel(1).raw().toBuffer();
 assert.equal(roughness.at(-1),128);
 assert.equal(sha(await fs.readFile(input)),sha(bytes),'source GLB was not rewritten');
 const source=unpack(bytes);
@@ -55,8 +65,9 @@ for(const [meshId,m] of doc.meshes.entries())for(const [index,p] of m.primitives
   const a=rows(exported,p.attributes.TEXCOORD_0,'VEC2');
   const original=source.doc.meshes[meshId].primitives[index];
   const b=rows(source,original.attributes.TEXCOORD_0,'VEC2');
-  const skip=sparse?(verified%2)*8:0;
-  assert.ok(a.every(([u,v],i)=>Math.abs(u*2+skip-b[i][0])<1e-6&&Math.abs(v-(sparse?50:0)-b[i][1])<1e-6));
+  assert.equal(p.material,slots[verified%slots.length]);
+  const skip=(verified%2)*((sparse?8:0)+(renderUdimTiles?1:0));
+  assert.ok(a.every(([u,v],i)=>Math.abs(u*(renderUdimTiles?1:2)+skip-b[i][0])<1e-6&&Math.abs(v-(sparse?50:0)-b[i][1])<1e-6));
   assert.ok(a.every(([u,v])=>u>=0&&v>=0&&u<=1&&v<=1));
   verified++;
 }

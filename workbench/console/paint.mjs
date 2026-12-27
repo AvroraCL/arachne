@@ -2487,7 +2487,7 @@ export async function writeModelGlb(doc,request,folder,signal){
   return out;
 }
 
-async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,run,signal}){
+async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,run,signal,renderUdimTiles=false}){
   stage(j,`写入 GLB，贴图上限 ${j.textureSize??4096} px`);
   const prefix='ARACHNE_GLB_EXPORT ';
   const highResolution=Object.create(null);
@@ -2505,7 +2505,7 @@ async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,r
     }
   }
   let result;
-  await run('glb-input',{...glbModelOptions(doc,model,out),textureLayout:doc.paint.textureLayout,textureSize:j.textureSize,material:doc.source.material,bake,
+  await run('glb-input',{...glbModelOptions(doc,model,out),textureLayout:doc.paint.textureLayout,renderUdimTiles,textureSize:j.textureSize,material:doc.source.material,bake,
     glassSurfaces:Object.fromEntries(glassSurfaces(doc)),highResolution,textureSetBakes:textureSetBakes??{},textureRoot:input},paintToolsExecutable(),['export-baked-glb'],
     {onLine:line=>{if(line.startsWith(prefix))result=JSON.parse(line.slice(prefix.length));}});
   signal?.throwIfAborted();
@@ -2559,7 +2559,9 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
         }catch(error){throw Error(error.stderr?.trim()||error.message);}
         finally{await fsp.rm(file,{force:true});}
       };
-      await writePaintGlb(doc,{bake:report??{files:{},activeChannels:[]},textureSetBakes,input,model,out:delivered,stage,j,run,signal});
+      // A view-layer override needs one unambiguous material for the entire scene.
+      await writePaintGlb(doc,{bake:report??{files:{},activeChannels:[]},textureSetBakes,input,model,out:delivered,stage,j,run,signal,
+        renderUdimTiles:!layer?.material});
       files['/input/model.glb']=delivered;
       Object.assign(renderer,{maps:{},textureSets:{},sourceMaterials:{},modeling:null,deliveredAtlas:true});
     }

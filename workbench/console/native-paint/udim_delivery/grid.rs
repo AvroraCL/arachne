@@ -9,12 +9,13 @@ pub(super) struct Grid {
 
 const EPS: f64 = 1e-6;
 
-fn cover(axis: &mut Vec<usize>, lo: f64, hi: f64, limit: usize) {
+fn cover(axis: &mut Vec<usize>, lo: f64, hi: f64, limit: usize) -> Option<usize> {
     let start = ((lo + EPS).floor() as usize).min(limit - 1);
     let end = ((hi - EPS).ceil() as usize).max(start + 1).min(limit);
     axis.extend(start..end);
     axis.sort_unstable();
     axis.dedup();
+    (end == start + 1).then_some(start)
 }
 
 fn mapped(axis: &[usize], value: f64) -> f64 {
@@ -29,7 +30,7 @@ impl Grid {
     pub(super) fn include(
         &mut self,
         points: impl Iterator<Item = [f64; 2]>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Option<usize>, &'static str> {
         let mut lo = [f64::INFINITY; 2];
         let mut hi = [f64::NEG_INFINITY; 2];
         for [u, v] in points {
@@ -44,9 +45,20 @@ impl Grid {
         if !lo[0].is_finite() {
             return Err("UDIM 网格缺少 UV");
         }
-        cover(&mut self.cols, lo[0], hi[0], 10);
-        cover(&mut self.rows, lo[1], hi[1], 100);
-        Ok(())
+        let col = cover(&mut self.cols, lo[0], hi[0], 10);
+        let row = cover(&mut self.rows, lo[1], hi[1], 100);
+        Ok(col.zip(row).map(|(u, v)| 1001 + u + 10 * v))
+    }
+
+    pub(super) fn tile(number: usize) -> Self {
+        Self {
+            cols: vec![(number - 1001) % 10],
+            rows: vec![(number - 1001) / 10],
+        }
+    }
+
+    pub(super) fn contains(&self, number: usize) -> bool {
+        self.cols.contains(&((number - 1001) % 10)) && self.rows.contains(&((number - 1001) / 10))
     }
 
     pub(super) fn size(&self) -> [usize; 2] {
@@ -69,6 +81,18 @@ impl Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_localize_an_accessor_wholly_in_one_tile() {
+        let mut grid = Grid::default();
+        let tile = grid.include([[9., -50.], [10., -49.]].into_iter()).unwrap();
+        assert_eq!(tile, Some(1510));
+        let local = Grid::tile(1510);
+        assert!(local.contains(1510));
+        assert!(!local.contains(1501));
+        assert_eq!(local.remap([9.25, -49.5]), [0.25, 0.5]);
+        assert_eq!(grid.include([[0.9, 0.5], [1.1, 0.5]].into_iter()), Ok(None));
+    }
 
     #[test]
     fn preserve_affine_interpolation_through_intermediate_cells() {

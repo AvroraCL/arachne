@@ -54,12 +54,11 @@ fn bake(
     material: &mut Object,
     layout: &Layout,
     grid: &Grid,
+    tile_limit: Option<usize>,
     assets: Option<&AssetFiles>,
     textures: &mut Textures,
 ) -> Result<()> {
     let [cols, rows] = grid.size();
-    let side = textures.side / cols.max(rows);
-    let width = cols * side;
     let mut pbr: Object = field(material, "pbrMetallicRoughness")?.unwrap_or_default();
     for (key, channels) in [
         ("baseColorTexture", &["color", "alpha"][..]),
@@ -69,7 +68,7 @@ fn bake(
         ("occlusionTexture", &["ao"]),
     ] {
         let mut pages = HashMap::new();
-        for tile in &layout.tiles {
+        for tile in layout.tiles.iter().filter(|t| grid.contains(t.number)) {
             for &ch in channels {
                 let binding = if ch == "color" {
                     Some(&tile.base)
@@ -89,10 +88,23 @@ fn bake(
             &mut *material
         };
         let info: Option<Object> = field(dst, key)?;
-        if pages.is_empty() && info.is_none() {
+        if pages.is_empty() && (info.is_none() || tile_limit.is_some()) {
             continue;
         }
         let original = info.as_ref().map(|v| textures.retained(v)).transpose()?;
+        // A tile in the render copy can keep its own native channel resolution.
+        // In particular a constant on its own only needs one texel.
+        let side = match tile_limit {
+            None => textures.side / cols.max(rows),
+            Some(limit) => pages
+                .values()
+                .chain(original.iter())
+                .flat_map(|img| img.size)
+                .max()
+                .unwrap_or(1)
+                .min(limit),
+        };
+        let width = cols * side;
         let mut factor = [1f32; 4];
         match channels[0] {
             "color" => {
@@ -185,11 +197,12 @@ fn bake(
 
 pub(super) fn apply(
     layouts: &HashMap<String, Layout>,
+    render_tiles: bool,
     assets: Option<&AssetFiles>,
     model: &RegisteredGlb<'_>,
     scene: &mut Object,
     meshes: &mut [Object],
-    materials: &mut [Object],
+    materials: &mut Vec<Object>,
     textures: &mut Textures,
 ) -> Result<()> {
     #[derive(Deserialize)]
@@ -198,8 +211,8 @@ pub(super) fn apply(
     }
     let nodes: Vec<Node> = required(scene, "nodes")?;
     let mut accessors: Vec<Object> = required(scene, "accessors")?;
-    for (slot, material) in materials.iter_mut().enumerate() {
-        let name = field::<String>(material, "name")?.unwrap_or_default();
+    for slot in 0..materials.len() {
+        let name = field::<String>(&materials[slot], "name")?.unwrap_or_default();
         let Some(layout) = layouts.get(&name).filter(|l| !l.tiles.is_empty()) else {
             continue;
         };
@@ -213,6 +226,7 @@ pub(super) fn apply(
         }
         let mut grid = Grid::default();
         let mut parts = BTreeMap::new();
+        let mut locations = BTreeMap::new();
         for part in model
             .plan
             .primitives
@@ -221,7 +235,10 @@ pub(super) fn apply(
         {
             // Modeling may clone a mesh for one node. The original and all
             // edited instances sample the same material atlas and source UV.
-            let mesh = nodes.get(part.node).and_then(|node| node.mesh).ok_or(INVALID)?;
+            let mesh = nodes
+                .get(part.node)
+                .and_then(|node| node.mesh)
+                .ok_or(INVALID)?;
             let targets = parts.entry(part.uv).or_insert_with(BTreeSet::new);
             let first = targets.is_empty();
             targets.insert((part.mesh, part.primitive));
@@ -230,16 +247,49 @@ pub(super) fn apply(
                 continue;
             }
             let uv = model.primitive(part)?.uv.ok_or("UDIM 网格缺少 UV")?;
-            grid.include((0..uv.shape.count).map(|i| uv.vector(i)))?;
+            let tile = grid.include((0..uv.shape.count).map(|i| uv.vector(i)))?;
+            locations.insert(part.uv, tile);
         }
         if parts.is_empty() {
             continue;
         }
-        bake(material, layout, &grid, assets, textures)?;
-        if grid.identity() {
-            continue;
+        // Never split a triangle or change the primitives in a user export.
+        // The temporary path tracer input can share one material per used tile.
+        let mut variants = BTreeMap::new();
+        if render_tiles && locations.values().all(Option::is_some) {
+            let used: BTreeSet<_> = locations.values().copied().flatten().collect();
+            // Bound decoded channels to two full sheets per material regardless
+            // of tile count. The GPU planner can reduce this further on upload.
+            let limit = (2 * textures.side.pow(2) / used.len())
+                .isqrt()
+                .min(textures.side);
+            let source = materials[slot].clone();
+            for tile in used {
+                let local = Grid::tile(tile);
+                let mut variant = source.clone();
+                bake(&mut variant, layout, &local, Some(limit), assets, textures)?;
+                let index = if variants.is_empty() {
+                    materials[slot] = variant;
+                    slot
+                } else {
+                    materials.push(variant);
+                    materials.len() - 1
+                };
+                variants.insert(tile, (index, local));
+            }
+        } else {
+            bake(&mut materials[slot], layout, &grid, None, assets, textures)?;
+            if grid.identity() {
+                continue;
+            }
         }
         for (id, targets) in parts {
+            let (index, grid) = locations[&id]
+                .and_then(|t| variants.get(&t))
+                .map_or((slot, &grid), |(index, local)| (*index, local));
+            if grid.identity() && index == slot {
+                continue;
+            }
             let uv = model.read(id as usize, "VEC2", 2)?;
             align(&mut textures.binary);
             let start = textures.binary.len();
@@ -257,10 +307,13 @@ pub(super) fn apply(
             set(&mut accessor, "count", uv.shape.count)?;
             set(&mut accessor, "type", "VEC2")?;
             accessors.push(accessor);
-            for (mesh, index) in targets {
+            for (mesh, primitive) in targets {
                 let m = meshes.get_mut(mesh).ok_or(INVALID)?;
                 let mut primitives: Vec<Object> = required(m, "primitives")?;
-                let part = primitives.get_mut(index).ok_or(INVALID)?;
+                let part = primitives.get_mut(primitive).ok_or(INVALID)?;
+                if index != slot {
+                    set(part, "material", index)?;
+                }
                 let mut attributes: Object = required(part, "attributes")?;
                 set(&mut attributes, "TEXCOORD_0", accessors.len() - 1)?;
                 set(part, "attributes", attributes)?;
