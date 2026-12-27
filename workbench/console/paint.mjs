@@ -38,7 +38,7 @@ import {isDeepStrictEqual,promisify} from 'node:util';
 import {execFile} from 'node:child_process';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
-import {ROOT,DATA,read,commit,commitCurrent,forkProject,projectDir,atomic} from './store.mjs';
+import {ROOT,DATA,read,commit,commitCurrent,currentProjectRevision,forkProject,projectDir,atomic} from './store.mjs';
 import {workspacePathLayout} from './workspace-paths.mjs';
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
 import {legacyBlendNotice,usesLegacyBlend} from './public/model-compatibility.mjs';
@@ -174,7 +174,13 @@ export async function savePaintCopy(doc,request){
   const title=typeof name==='string'?name.trim():'';
   if(!title||title.length>100||/[\u0000-\u001f\u007f]/.test(title))throw Error('请输入有效的工程名称');
   const {untitled,...snapshot}=doc;
-  return forkProject(doc.id,snapshot,title,{copyPaintAssets:true});
+  // The Rust fork already checks assets as it copies them. The GLB and its
+  // projection history are shared, so verify those before publishing the copy.
+  return forkProject(doc.id,snapshot,title,{copyPaintAssets:true,prepareAssets:async()=>{
+    await verifyFileBatch(registeredChecks(doc));
+    const current=currentProjectRevision(doc.id);
+    if(current!==revision)throw revisionError({revision:current});
+  }});
 }
 // The original stack stays in its on-disk location. A secondary stack shares
 // project assets and runs through the same commands, compositor and history.

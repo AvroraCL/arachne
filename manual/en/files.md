@@ -24,6 +24,8 @@ Start with a self-contained GLB when available. For glTF include the BIN and ima
 
 Use File → Save Project As to create `M01-blue`. Make larger edits there. Save locally with `Ctrl / ⌘ + S` and check the name, revision and save time in Project Details.
 
+Save Project As verifies the shared model and projection files. If a registered file has changed, restore it from a backup. If another window edits the project during the copy, check the latest revision and retry. Neither error leaves a partial project in the list.
+
 For another computer, export an archive separately. Verify the model, materials and cameras on the destination before cleaning up. Keep originals of local resources such as audio and check their links after moving.
 
 ## Sort duplicates and free space

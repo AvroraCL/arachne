@@ -45,4 +45,30 @@ test('a registered model can be reused without inheriting its project state',asy
     assert.equal(result.paint.workingColorSpace,created.paint.workingColorSpace);
     assert.equal(read(original.id).revision,original.revision);
   });
+  const files=async()=>(await fs.readdir(path.join(store.path,'projects'))).sort();
+  const save=()=>savePaintCopy(original,{revision:original.revision,name:'不能发布的副本'});
+  await t.test('Save As checks reused model inputs and never publishes a damaged copy',async()=>{
+    const folders=await files();
+    const base=original.source.baseImage;
+    const bytes=await fs.readFile(base);
+    try{
+      await fs.appendFile(base,'changed');
+      await assert.rejects(save(),/登记输入已改变.*base.png/);
+      assert.deepEqual(await files(),folders);
+      assert.deepEqual(read(original.id),original);
+    }finally{await fs.writeFile(base,bytes);}
+    const copy=await save();
+    assert.deepEqual(read(copy.id).paint.textureSets,original.paint.textureSets);
+  });
+  await t.test('a concurrent source revision cancels a pending copy and cleans the staging directory',async()=>{
+    const folders=await files();
+    const pending=save();
+    const edited=commit(original.id,original.revision,next=>{
+      next.paint.textureSets.Signal.base.roughness=.381;
+      return next;
+    });
+    await assert.rejects(pending,error=>error.status===409&&error.currentRevision===edited.revision);
+    assert.deepEqual(await files(),folders);
+    assert.deepEqual(read(original.id),edited);
+  });
 });
