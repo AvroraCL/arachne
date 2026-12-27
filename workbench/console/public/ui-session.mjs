@@ -49,6 +49,16 @@ export function connectFlow(context,ticket){
     if(studio.agentAccess==='read')throw Error('工作台仅允许智能体查询');
     if(req.action==='stop'){
       if(!record)throw Error('没有录制中的操作');
+      // The service can expose the new revision before the editor has
+      // acknowledged it and bound the recorded gesture to the saved layer.
+      // Wait for that acknowledgement without sending the write again.
+      const pending=record;
+      if(context.busy()){
+        const signal=AbortSignal.timeout(8000);
+        try{await host.idle(signal);}
+        catch(error){if(!signal.aborted)throw error;}
+        if(record!==pending)throw Error('录制已取消');
+      }
       if(context.busy())throw Error('操作尚未完成，请稍后再次停止录制');
       const session=record;record=null;sync();
       return {passed:true,...session.stop()};

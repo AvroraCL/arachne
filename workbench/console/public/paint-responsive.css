@@ -147,6 +147,10 @@
   #workspace .area-header:has(.area-section-jump) .area-caption{display:none}
 }
 /* Keep the reset affordance and two changed digits inside the compact layer strip. */
-#workspace .layer-inline-opacity.workspace-range-field>.property-reset:not([hidden]){width:14px;font-size:12px}
+#workspace .layer-inline-opacity.workspace-range-field>.property-reset:not([hidden]){
+  width:14px;min-height:0;padding:0;justify-content:center;text-align:center;overflow:hidden;
+  font-size:12px;background:transparent
+}
+#workspace .layer-inline-opacity.workspace-range-field>.property-reset:hover:not([hidden]){background:#ffffff1f}
 #workspace .layer-inline-opacity.workspace-range-field>.workspace-range-value{padding-inline:2px 3px;font-size:12px}
 #workspace .layer-inline-opacity.workspace-range-field:has(>.property-reset:not([hidden]))>.workspace-range-value{padding-left:14px}

@@ -143,6 +143,11 @@ export async function verifyGestures({page,invoke,doc,out}){
   const opacity=d=>d.paint.layers.find(l=>l.id===layerId).opacity;
   before=await doc();
   await start();
+  await field.locator('input:enabled').waitFor({state:'attached'});
+  assert.equal(await field.evaluate(el=>{
+    const {x,y,width,height}=el.getBoundingClientRect();
+    return !!document.elementFromPoint(x+width/2,y+height/2)?.closest('.property-reset');
+  }),false,'dragging from the middle must not reset opacity');
   await pathOn(field,[[.5,.5],[-.3,.5],[-.9,.5]]);
   saved=await written(before.revision);
   const slider=await stop('opacity-drag','drag');
