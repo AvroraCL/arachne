@@ -266,7 +266,9 @@ assert at(base,.717,.219)==at(paint,.717,.219)
     await view.locator('canvas').focus();
     await page.keyboard.press('Numpad7');
     try{
-      await view.locator('xpath=self::*[@data-rendered-paint-revision="'+doc.revision+'"][@data-rendered-paint-resolution="4096"][@data-rendered-paint-draft="false"]').waitFor({timeout:65000});
+      // PBR proxy resolution follows the projected size. The repaired artwork
+      // itself must be the current, non-draft 4K color texture.
+      await view.locator('xpath=self::*[@data-rendered-paint-revision="'+doc.revision+'"][@data-texture-color="4096"][@data-rendered-paint-draft="false"]').waitFor({timeout:65000});
     }catch(error){
       console.error('三维视口',await view.evaluate(node=>({state:{...node.dataset},text:node.closest('.editor-area').innerText})));
       await page.screenshot({path:path.join(data,'livery-viewport-error.png')});
