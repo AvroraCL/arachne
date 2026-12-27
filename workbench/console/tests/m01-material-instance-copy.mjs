@@ -34,7 +34,7 @@ try{
   const linked=read(instance.id);
   const original=linked.paint.layers[0];
   assert.ok(original.instanceId);
-  if(process.argv.includes('--cli'))await checkArchiveFork(linked,asset);
+  if(process.argv.includes('--cli')||process.argv.includes('--cli-delivery'))await checkArchiveFork(linked,asset);
   const result=await editProjectMesh(linked,{revision:linked.revision,operation:{
     type:'assignMaterial',node,nodes:[node],source:material,mode:'copy'
   }});
@@ -86,7 +86,7 @@ try{
 
 // Opt-in: run the real 4K bake, both delivery paths and reassign the
 // archived dormant material to a mesh after restoring the texture package.
-async function deliver(doc,idle){
+async function deliver(doc,idle,{cliFork=false}={}){
   const {setBaseUrl,submit,getJob,jobDir,stop}=await import('../jobs.mjs');
   const {previewState}=await import('../public/paint-delivery-jobs.mjs');
   const {restorePaint,checkPaintPreview}=await import('../paint.mjs');
@@ -115,7 +115,8 @@ async function deliver(doc,idle){
     const glb=await run('paint-glb-export',confirmation);
     const {doc:model}=unpack(await fs.readFile(jobDir(doc.id,glb.id)+'/model.glb'));
     const slot=model.materials.findIndex(m=>m.name===idle);
-    assert.ok(!model.meshes.some(m=>m.primitives.some(p=>p.material===slot)));
+    assert.ok(!model.nodes.some(n=>model.meshes[n.mesh]?.primitives.some(p=>p.material===slot)));
+    if(!cliFork)assert.ok(!model.meshes.some(m=>m.primitives.some(p=>p.material===slot)));
     const textures=await run('paint-texture-export',confirmation);
     const archive=jobDir(doc.id,textures.id)+'/textures/project.zip';
     const reopened=await restorePaint(archive,await fs.mkdtemp(tmp.path+'/restore-textures-'));
@@ -133,7 +134,7 @@ async function deliver(doc,idle){
     await assert.rejects(restorePaint(forged,await fs.mkdtemp(tmp.path+'/reject-')),/仍有物体使用/);
     console.log('PASS M-01 4K material bake, GLB, texture ZIP and verified dormant slot');
     return restored;
-  }finally{await stop();}
+  }finally{if(!cliFork)await stop();}
 }
 
 async function checkUnusedSlot(doc,name){
@@ -193,7 +194,11 @@ async function rework(doc,idle){
   await assert.rejects(send(doc,'preview'),/未指派的材质.*唯一同名/);
   await write((file,index)=>{file.materials.push(structuredClone(file.materials[index]));});
   await assert.rejects(send(doc,'preview'),/未指派的材质.*唯一同名|重名|重复/);
-  await write((file,index)=>{file.meshes.push({primitives:[{...file.meshes[0].primitives[0],material:index}]});});
+  await write((file,index)=>{
+    // Assign an actual user. Appending an orphan mesh alone does not
+    // reference this slot from any object (see checkArchiveFork).
+    file.meshes[file.nodes[node].mesh].primitives[0].material=index;
+  });
   await assert.rejects(send(doc,'preview'),/未指派的材质.*唯一同名/);
   assert.equal(read(doc.id).revision,doc.revision);
   await write(file=>{file.asset.generator='Direct edit';});
@@ -292,5 +297,23 @@ async function checkArchiveFork(linked,asset){
   assert.deepEqual(changed.paint.layers,original.paint.layers);
   assert.deepEqual(changed.paint.textureSets.Signal,original.paint.textureSets.Signal);
   assert.deepEqual(read(original.id).paint,original.paint);
+  // Forking the last user again leaves unreferenced mesh records in a
+  // lossless GLB. They must not reactivate the first material's bake.
+  const next=path.join(tmp.path,'second.arcd');
+  const second=await cli('part','material','--archive',output,'--output',next,
+    '--name',doc.nodes[node].name,'--make-unique','--roughness','0.64');
+  const detached=read((await restorePaint(next,await fs.mkdtemp(path.join(tmp.path,'second-')))).id);
+  await verifyPaint(detached);
+  const {renderSceneObjects}=await import('../render-scene-objects.mjs');
+  const scene=await renderSceneObjects(detached),active=second.derived[0].name;
+  assert.ok(scene.unusedTextureSlots.includes(name));
+  assert.ok(Object.hasOwn(scene.textureSlots,active));
+  assert.equal(Object.hasOwn(scene.textureSlots,name),false);
+  assert.deepEqual(detached.paint.textureSets[name],copy.paint.textureSets[name]);
+  assert.deepEqual(detached.paint.textureLayout[active],copy.paint.textureLayout[name]);
+  if(process.argv.includes('--cli-delivery')){
+    const restored=await deliver(detached,name,{cliFork:true});
+    assert.deepEqual(restored.paint.textureLayout,detached.paint.textureLayout);
+  }
   console.log('PASS M-01 CLI independent material, both UV histories, two UDIMs and original linked layers');
 }

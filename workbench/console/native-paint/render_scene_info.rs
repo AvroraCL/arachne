@@ -234,7 +234,17 @@ pub(super) fn inspect<'a>(
     // stack in the project. An unused slot differs from a mesh without UVs:
     // only the former can safely retain a dormant stack on restore.
     let mut usage = vec![None; scene.materials.len()];
-    for part in scene.meshes.iter().flat_map(|mesh| &mesh.primitives) {
+    // A material fork appends mesh metadata and redirects its nodes, leaving
+    // the previous mesh intact for independent readback. Never bake orphan
+    // meshes. Keep references in other scenes, and the legacy mesh-only view.
+    let mut referenced = vec![scene.nodes.is_empty() && scene.scenes.is_none(); scene.meshes.len()];
+    for index in scene.nodes.iter().filter_map(|node| node.mesh) {
+        if let Some(flag) = referenced.get_mut(index) {
+            *flag = true;
+        }
+    }
+    for part in scene.meshes.iter().zip(referenced)
+        .filter(|(_, used)| *used).flat_map(|(mesh, _)| &mesh.primitives) {
         if let Some(used) = part.material.and_then(|index| usage.get_mut(index)) {
             *used = Some(used.unwrap_or(false) || part.attributes.uv.is_some());
         }
@@ -344,4 +354,21 @@ fn unused_slots_exclude_ambiguous_unlit_and_unmapped_materials() {
     let scene = inspect(&serde_json::to_vec(&gltf).unwrap(), b"{}", "").unwrap();
     assert_eq!(scene.texture_slots.keys().collect::<Vec<_>>(), ["Assigned"]);
     assert_eq!(scene.unused_texture_slots, BTreeSet::from(["Spare".to_owned()]));
+}
+
+#[test]
+fn detached_mesh_metadata_cannot_make_a_slot_paintable() {
+    let gltf = json!({
+        "scene":0,"scenes":[{"nodes":[0]},{"nodes":[1]}],
+        "nodes":[{"mesh":0},{"mesh":1}],
+        "materials":[{"name":"In use"},{"name":"Other scene"},{"name":"Detached"},{"name":"No UV"}],
+        "meshes":[
+            {"primitives":[{"attributes":{"TEXCOORD_0":0},"material":0},{"attributes":{},"material":3}]},
+            {"primitives":[{"attributes":{"TEXCOORD_0":0},"material":1}]},
+            {"primitives":[{"attributes":{"TEXCOORD_0":0},"material":2},{"attributes":{"TEXCOORD_0":0},"material":3}]}
+        ]
+    });
+    let scene = inspect(&serde_json::to_vec(&gltf).unwrap(), b"{}", "").unwrap();
+    assert_eq!(scene.texture_slots.keys().collect::<Vec<_>>(), ["In use", "Other scene"]);
+    assert_eq!(scene.unused_texture_slots, BTreeSet::from(["Detached".to_owned()]));
 }

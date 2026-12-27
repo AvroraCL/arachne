@@ -112,7 +112,7 @@ struct Update {
 // material can lose its editable UV channel or become unlit on export.
 fn check_slots(
     registered: &Registration, primary: &str, sets: &[String], overrides: &IndexMap<String, Object>,
-    unused: &BTreeSet<String>,
+    unused: &BTreeSet<String>, forked: &BTreeSet<String>,
 ) -> Result<()> {
     if sets.is_empty() && overrides.is_empty() && unused.is_empty() {
         return Ok(());
@@ -127,7 +127,10 @@ fn check_slots(
         }
     }
     for name in sets {
-        if name == primary || (!unused.contains(name) && !scene.texture_slots.contains_key(name)) {
+        // Only an explicit fork, checked per primitive in verify_layout,
+        // can retire the last user of a previously active secondary slot.
+        let retired = forked.contains(name) && scene.unused_texture_slots.contains(name);
+        if name == primary || (!retired && !unused.contains(name) && !scene.texture_slots.contains_key(name)) {
             return Err(format!(
                 "纹理集「{}」已无法绘制，请保留原材质和 UV，关闭该材质的无光照选项后再导出",
                 display_label(name)
@@ -211,6 +214,7 @@ fn prepare(mut request: Request, target: &Target, staging: &Path) -> Result<Upda
             config.transmission_materials.push(name.clone());
         }
     }
+    let forked = request.material_forks.iter().map(|fork| fork.source.clone()).collect();
     config.material_forks = request.material_forks;
     config.input = request.input;
     config.out = staging.to_owned();
@@ -247,7 +251,7 @@ fn prepare(mut request: Request, target: &Target, staging: &Path) -> Result<Upda
     config.unused_texture_sets = unused.clone();
     let registered = register(config)?;
     if !request.authored_topology {
-        check_slots(&registered, &source.material, &request.texture_sets, &request.source_materials, &unused)?;
+        check_slots(&registered, &source.material, &request.texture_sets, &request.source_materials, &unused, &forked)?;
     }
     let mut animation = animation_transfer::Plan::default();
     if let Some(mut slots) = request.reproject {

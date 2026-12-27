@@ -26,7 +26,7 @@ const EDIT_TARGET: &str = "GLB 建模命令或目标索引无效";
 
 #[derive(Deserialize)]
 pub(crate) struct MaterialFork {
-    source: String,
+    pub(crate) source: String,
     name: String,
     nodes: HashSet<String>,
 }
