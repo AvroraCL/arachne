@@ -182,3 +182,32 @@ test('independent opacity replaces only coverage and keeps color-page alpha and 
     material.dispose();shared.dispose();mask.dispose();sheet.dispose();
   }
 });
+
+test('height pages reuse the normal proxy, retaining per-cell bounds and untouched fallback scales',()=>{
+  const sheet=new T.Texture(),map=new T.Texture(),shader=new PhysicalPathTracingMaterial();
+  const material=new T.MeshStandardMaterial({normalMap:map,normalScale:new T.Vector2(.5,-.5)});
+  const cache=traceTileCache(),table=tracePageTable(shader),geo=new T.PlaneGeometry();
+  try{
+    const height={number:1999,channel:'height',index:3};
+    const normal={number:1999,channel:'normal',index:1};
+    for(const pages of [[height],[normal,height],[height,normal],[normal]]){
+      tracePages(material,{atlas:sheet,cols:2,cell:8,pages,tiles:pages});
+      const active=cache.resolve(material,geo);
+      assert.notEqual(active.normalMap,map);
+      const packed=table.expand([active.normalMap]);
+      assert.deepEqual(packed.textures,[map,sheet]);
+      packed.bind({atlas:[64,64],layers:[[1,1],[15,16]],offsets:[[0,0,0],[8,0,0]]},new Int32Array(4));
+      const image=shader.uniforms.arachneUdimPages.value.image;
+      const read=(row,cell)=>[...image.data.slice((row*image.width+cell)*4,(row*image.width+cell+1)*4)];
+      assert.equal(image.height,pages.includes(height)?2:1);
+      assert.deepEqual(read(0,999),[.5,-.5,image.height,-2]);
+      assert.deepEqual(read(0,998),pages.includes(normal)?[272,0,7,8]:[0,0,0,0]);
+      if(pages.includes(height)){
+        assert.deepEqual(read(1,998),[272,8,7,8]);
+        assert.deepEqual(read(1,0),[0,0,0,0]);
+      }
+    }
+  }finally{
+    cache.prune(true);table.dispose();geo.dispose();shader.dispose();material.dispose();map.dispose();sheet.dispose();
+  }
+});

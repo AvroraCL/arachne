@@ -6,6 +6,20 @@ uniform highp sampler2D arachneUdimPages;
 vec4 arachnePage(int row, int cell) {
     return texelFetch(arachneUdimPages, ivec2(cell, row), 0);
 }
+
+// Match the raster viewport and exported glTF normal map. Use the actual
+// resident cell dimensions, clamping reads to this tile even after packing.
+vec4 arachneBump(vec4 normal, ivec4 cell, vec2 local) {
+    vec2 size = vec2(cell.zw);
+    vec2 stepUV = 1. / size;
+    float h = arachneReadRect(cell, local).r;
+    vec2 delta = vec2(arachneReadRect(cell, local + vec2(stepUV.x, 0.)).r,
+                      arachneReadRect(cell, local + vec2(0., stepUV.y)).r) - h;
+    vec3 n = normal.xyz * 2. - 1.;
+    n *= inversesqrt(max(dot(n, n), 1e-12));
+    n.xy -= delta * size * .05;
+    return vec4(.5 + .5 * n * inversesqrt(max(dot(n, n), 1e-12)), 1.);
+}
 #endif
 
 vec4 arachneSampleTexture(float wrapMode, vec3 coord) {
@@ -23,9 +37,23 @@ vec4 arachneSampleTexture(float wrapMode, vec3 coord) {
             int number = int(origin.x) + 10 * int(origin.y);
             if (number < 999) {
                 vec4 rect = arachnePage(row, number);
+                vec2 local = uv - origin;
+                local.y = 1. - local.y;
+                if (factor.w == -2. && factor.z > 1.) {
+                    ivec4 heightCell = ivec4(arachnePage(int(factor.z) - 1, number));
+                    if (heightCell.z > 0) {
+                        vec4 normal;
+                        if (rect.z > 0.) {
+                            normal = arachneReadRect(ivec4(rect), local);
+                        } else {
+                            vec2 baseUV = vec2(dot(arachnePage(row, 1000).xyz, p), dot(arachnePage(row, 1001).xyz, p));
+                            normal = arachneReadRect(tile, baseUV);
+                            normal.xy = 0.5 + (normal.xy - 0.5) * factor.xy;
+                        }
+                        return arachneBump(normal, heightCell, local);
+                    }
+                }
                 if (rect.z > 0.) {
-                    vec2 local = uv - origin;
-                    local.y = 1. - local.y;
                     vec4 value = arachneReadRect(ivec4(abs(rect)), local);
                     // The shared sheet contains both linear data and sRGB
                     // images. Opacity lives in its own channel.

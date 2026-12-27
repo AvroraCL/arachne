@@ -51,25 +51,33 @@ export function tracePageTable(material){
       textures.push(binding?.source??t);
     }
     textures.push(...sheets.keys());
+    // An auxiliary row locates height in the same packed sheet. There is no
+    // extra texture upload and original material texture IDs stay fixed.
+    let height=rows.length;
+    for(const row of rows){
+      if(row.channel==='normal'&&row.page.pages.some(t=>t.channel==='height'))row.heightRow=height++;
+    }
     function bind(plan,rects){
-      if(!table||table.image.height!==rows.length){
+      if(!table||table.image.height!==height){
         table?.dispose();
-        table=new THREE.DataTexture(new Float32Array(rows.length*stride*4),stride,rows.length,
+        table=new THREE.DataTexture(new Float32Array(height*stride*4),stride,height,
           THREE.RGBAFormat,THREE.FloatType);
         material.uniforms.arachneUdimPages={value:table};
         material.setDefine('ARACHNE_UDIM_PAGES',1);
       }
       const data=table.image.data;
       data.fill(0);
-      for(const [row,{page,channel,index,source,factor}] of rows.entries()){
+      for(const [row,{page,channel,index,source,factor,heightRow}] of rows.entries()){
         const offset=row*stride*4,slot=sheets.get(page.atlas);
         const srgb=channel==='color'||channel==='emission';
         const {layers,offsets,atlas}=plan;
         for(const [i,tile] of page.pages.entries()){
-          if(tile.channel!==channel||tile.number<1001||tile.number>1999)continue;
-          writeCell(data,offset+(tile.number-1001)*4,layers[slot],offsets[slot],atlas,page.cols,tile.index??i,srgb);
+          const target=tile.channel===channel?row:tile.channel==='height'?heightRow:null;
+          if(target==null||tile.number<1001||tile.number>1999)continue;
+          writeCell(data,(target*stride+tile.number-1001)*4,layers[slot],offsets[slot],atlas,page.cols,tile.index??i,srgb);
         }
         data.set(factor,offset+999*4);
+        if(heightRow!=null)data[offset+999*4+2]=heightRow+1; // 1 means no height row.
         if(source?.matrixAutoUpdate)source.updateMatrix();
         const e=source?.matrix.elements;
         data.set(e?[e[0],e[3],e[6],0,e[1],e[4],e[7],0]:[1,0,0,0,0,1,0,0],offset+1000*4);
