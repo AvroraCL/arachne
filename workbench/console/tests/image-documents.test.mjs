@@ -28,7 +28,7 @@ test('only independent pixel marks can skip refreshing other workspace controls'
   const paint={layers:[],imageDocuments:{ink:{layers:[{kind:'pixel',id:'stroke'}]}}};
   const operation={op:'image',action:'stroke',documentId:'ink',layerId:'stroke',target:'pixels',stroke:{stamps:[[.2,.5]]}};
   assert.ok(standaloneImageStroke(paint,operation));
-  for(const patch of [{target:'mask'},{layerId:'missing'},{action:'updateLayer'},
+  for(const patch of [{sourceLayerId:'photo'},{target:'mask'},{layerId:'missing'},{action:'updateLayer'},
     {stroke:{...operation.stroke,coverage:'snapshot'}},{stroke:{...operation.stroke,clone:{asset:'source'}}}]){
     assert.equal(standaloneImageStroke(paint,{...operation,...patch}),false);
   }
@@ -193,6 +193,38 @@ assert baseline[:,:,3].max()>100 and baseline[:,:,3].min()==0
 });
 const defaults=()=>({layers:[],assets:{}}),options={requireUnlocked:()=>{}},checks={checkStroke:s=>{assert.equal(s.uv,true);assert.ok(s.rect||s.stamps);},checkedUVTransform:t=>assert.ok(t.rect)};
 const edit=(paint,action,extra={})=>imageDocumentOperation(paint,{op:'image',documentId:'doc',action,...extra},options);
+test('a first brush dab inserts one pixel layer above editable content without touching locked groups or masks',()=>{
+ const paint=defaults();
+ edit(paint,'create');
+ edit(paint,'addLayer',{layerId:'folder',kind:'group'});
+ edit(paint,'addLayer',{layerId:'source',kind:'shape',parentId:'folder',patch:{maskEnabled:true,maskBase:0,
+   shape:{kind:'rectangle',width:32,height:16,fill:'#ba4477',stroke:null,strokeWidth:0,cornerRadius:0}}});
+ edit(paint,'addLayer',{layerId:'other',kind:'pixel'});
+ const command={target:'pixels',sourceLayerId:'source',layerId:'ink',stroke:{uv:true,stamps:[[.4,.5]],color:'#113355',radius:.02,
+   hardness:.5,opacity:.8,flow:.2,spacing:.18,erase:false}};
+ const doc=paint.imageDocuments.doc;
+ for(const props of [{locked:true},{visible:false}]){
+   for(const layer of doc.layers.slice(0,2)){
+     const saved={...layer};Object.assign(layer,props);
+     assert.throws(()=>edit(paint,'stroke',command),/锁定/);
+     Object.assign(layer,saved);
+   }
+ }
+ const before=structuredClone(doc);
+ for(const patch of [{target:'mask'},{layerId:'other'},{sourceLayerId:'missing'},{sourceLayerId:'other'},
+    ...[{erase:true},{clone:{}},{opacity:0},{stamps:[]}].map(fields=>({stroke:{...command.stroke,...fields}}))]){
+   assert.throws(()=>edit(paint,'stroke',{...command,...patch}));
+   assert.deepEqual(doc,before);
+ }
+ edit(paint,'stroke',command);
+ validateImageDocuments(paint,checks);
+ const {layers}=doc;
+ assert.deepEqual(layers.map(l=>l.id),['folder','source','ink','other']);
+ assert.equal(layers[2].parentId,'folder');assert.equal(layers[2].kind,'pixel');
+ assert.equal(layers[2].strokes[0].color,command.stroke.color);
+ assert.deepEqual(layers.filter(l=>l.id!=='ink'),before.layers);
+});
+
 test('a linked mask follows repeated perspective and mesh edits, retaining the canvas space of newer strokes',()=>{
  const paint=defaults(),layerId='shape';
  const shape={kind:'rectangle',width:1024,height:1024,fill:'#ed6a25',stroke:null,strokeWidth:0,cornerRadius:0};

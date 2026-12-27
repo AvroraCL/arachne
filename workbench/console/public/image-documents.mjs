@@ -4,9 +4,9 @@ import {isBrushImage} from './paint-library.mjs';
 // Independent RGBA image documents. Material layers reference their composite by ID.
 import {planMaterialLayers} from './material-layer-plan.mjs';
 import {imageSelectionFields as uvShapeFields,uvShapePayload} from './uv-selection-region.mjs';
-import {layerLockOwner} from './paint-layer-tree.mjs';
+import {layerIsVisible,layerLockOwner} from './paint-layer-tree.mjs';
 import {arrangeImageLayer,duplicateImageLayer,groupImageLayers,
-  imageStackBase,planImageLayerInsertion,previewImageLayers,removeImageLayer,setImageLayerClipping,ungroupImageLayer} from './image-layer-tree.mjs';
+  imageLayerInsertion,imageStackBase,planImageLayerInsertion,previewImageLayers,removeImageLayer,setImageLayerClipping,ungroupImageLayer} from './image-layer-tree.mjs';
 import {drawingLayerPlan,duplicateImageLayerBatch,planImageLayerDelete,planImageLayerMove,imageLayerLimit,imageBatchSelection,drawingDescendantIds} from './image-layer-batch.mjs';
 import {isStrokeBlock,strokeStorageEntry} from './stroke-blocks.mjs';
 import {identityImageSpace} from './image-warp.mjs';
@@ -99,7 +99,7 @@ function materialLayers(paint){
 // documents. Check inactive texture sets as well as the current stack.
 export function standaloneImageStroke(paint,operation){
   if(operation?.op!=='image'||operation.action!=='stroke'||operation.target!=='pixels'||
-    operation.stroke?.clone||imageCoverageSources(operation).length||!operation.stroke?.stamps?.length)return false;
+    operation.sourceLayerId!==undefined||operation.stroke?.clone||imageCoverageSources(operation).length||!operation.stroke?.stamps?.length)return false;
   const {documentId,layerId}=operation,images=paint.imageDocuments;
   if(!images?.[documentId]?.layers?.some(l=>l.id===layerId&&l.kind==='pixel'))return false;
   return !Object.values(images).some(image=>image.layers.some(layer=>layer.embedded?.documentId===documentId))&&
@@ -277,6 +277,22 @@ function retainCoverage(layer,sources){
 }
 const strokeCanvas=doc=>({frame:doc.frame,size:[doc.width,doc.height]});
 
+// A brush above editable content should leave the source and its mask intact.
+// The same checks apply to live preview, journal recovery and the actual save.
+export function canPaintAbove(doc,layer){
+  return ['image','adjustment','shape','gradient'].includes(layer?.kind)&&
+    doc.layers.length<imageLayerLimit&&layerIsVisible(doc.layers,layer)&&!layerLockOwner(doc.layers,layer);
+}
+function firstBrushLayer(doc,command){
+  const {sourceLayerId,layerId,target,stroke}=command;
+  const source=doc.layers.find(layer=>layer.id===sourceLayerId);
+  if(source&&layerLockOwner(doc.layers,source))throw Object.assign(Error('图像图层或上级组已锁定'),{status:423});
+  if(!canPaintAbove(doc,source)||target!=='pixels'||stroke?.erase||stroke?.clone||!stroke?.uv||
+    !Array.isArray(stroke?.stamps)||!stroke.stamps.length||!(stroke.opacity>0))
+    throw Error('请在可见、未锁定的图层上方使用画笔');
+  return {action:'addLayer',kind:'pixel',layerId,...imageLayerInsertion(doc.layers,sourceLayerId)};
+}
+
 function createImageLayer(doc,{action,patch,layerId,kind}){
   return editDrawingLayer({action,patch,layerId,kind,...strokeCanvas(doc),
     idInUse:doc.layers.some(layer=>layer.id===layerId),
@@ -429,11 +445,14 @@ export function imageDocumentOperation(paint,o){
     else Object.assign(paint.layers[plan.index],plan.patch);
     return;
   }
-  if(o.action==='addLayer'){
-    const draft=createImageLayer(doc,o);
-    const {index,parentId:parent,clipped}=planImageLayerInsertion(doc.layers,{...o,index:o.index??doc.layers.length});
+  const firstDab=action==='stroke'&&o.sourceLayerId!==undefined;
+  if(action==='addLayer'||firstDab){
+    const add=firstDab?firstBrushLayer(doc,o):o;
+    const draft=createImageLayer(doc,add);
+    const {index,parentId:parent,clipped}=planImageLayerInsertion(doc.layers,{...add,index:add.index??doc.layers.length});
     const layer={...draft.layer,...(parent?{parentId:parent}:{}),...(clipped?{clipped:true}:{}),...draft.patch};
     retainCoverage(layer,imageCoverageSources(o));
+    if(firstDab)applyImageStroke(doc,layer,o,paint.assets);
     doc.layers.splice(index,0,layer);
     return;
   }
