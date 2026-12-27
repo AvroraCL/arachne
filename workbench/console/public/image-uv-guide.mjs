@@ -1,5 +1,19 @@
+import {drawingLinks} from './drawing-links.mjs';
+import {projectDocument} from './material-focus.mjs';
+
+// Views swap the active stack into paint.layers. Resolve nested smart-image
+// references against the whole project before selecting a registered atlas.
+export function guideTarget(view,documentId){
+  const root=projectDocument(view),primary=root.source.material;
+  const names=new Set(drawingLinks(root,documentId).map(b=>b.slot));
+  const active=view.source.material;
+  const name=names.has(active)?active:names.has(primary)?primary:
+    names.values().next().value??(view.pendingTextureSet?primary:active);
+  return {primary,name};
+}
+
 export function createImageUVGuide({image,toggle,notice,read,onChange,enabled=false}){
-  let key=null,request=null,objectUrl=null,error=null;
+  let key=null,request=null,objectUrl=null,error=null,source=null;
   function clear(){
     request?.abort();request=null;
     if(objectUrl)URL.revokeObjectURL(objectUrl);
@@ -12,20 +26,29 @@ export function createImageUVGuide({image,toggle,notice,read,onChange,enabled=fa
     image.hidden=!enabled||toggle.disabled||!objectUrl;
     notice.hidden=!enabled||toggle.disabled||(!request&&!objectUrl&&!error);
     notice.dataset.error=String(!!error);
-    notice.textContent=error?'UV 参考加载失败 · 点击 UV 重试':request?'正在读取原 UV…':'UV 岛边界 · 橙色保护区 · 红色共享 UV';
+    notice.textContent=notice.hidden?'':error?'UV 参考加载失败 · 点击 UV 重试':request?'正在读取原 UV…':source.name+'  原 UV  橙色保护区  红色共享 UV';
     notice.title=error||notice.textContent;
   }
   function sync(){
-    const state=read();
-    toggle.disabled=!state?.visible;
-    if(state?.key!==key){
-      clear();key=state?.key;
+    const {doc,documentId,visible}=read();
+    toggle.disabled=!visible;
+    if(!visible||!enabled){
+      if(request){request.abort();request=null;}
+      if(source&&source.doc!==doc){clear();source=null;key=null;}
+      render();return;
     }
-    if(!state?.visible&&request){request.abort();request=null;}
-    if(!state?.visible||!enabled||request||objectUrl||error){render();return;}
+    if(doc!==source?.doc||documentId!==source?.documentId||doc.revision!==source?.revision){
+      const target=guideTarget(doc,documentId);
+      source={doc,documentId,id:doc.id,revision:doc.revision,...target};
+      const next=JSON.stringify([doc.id,target.name,doc.source.reviewSource,
+        doc.source.files?.[doc.source.reviewSource],doc.source.uvSha256,doc.modeling?.steps]);
+      if(next!==key){clear();key=next;}
+    }
+    if(request||objectUrl||error){render();return;}
     const controller=request=new AbortController();
     render();
-    void fetch('/api/projects/'+state.id+'/paint/uv-layout',{signal:controller.signal})
+    const query=source.name===source.primary?'':'?textureSet='+encodeURIComponent(source.name);
+    void fetch('/api/projects/'+doc.id+'/paint/uv-layout'+query,{signal:controller.signal})
       .then(async response=>{
         if(!response.ok)throw Error((await response.json()).error||'无法读取原 UV');
         return response.blob();

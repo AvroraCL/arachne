@@ -1605,12 +1605,8 @@ export function createDocumentEditor(ctx,bridge){
   const uvToggle=chromeButton(button('原 UV 参考',()=>{}),'grid');
   uvToggle.classList.add('document-uv-toggle');
   const uvGuide=createImageUVGuide({image:uvGuideImage,toggle:uvToggle,notice:uvGuideNotice,onChange:ctx.onChange,enabled:state.uvGuide===true,
-    read:()=>{
-      const doc=project.document;
-      if(!doc)return null;
-      return {id:doc.id,visible:shown&&!!currentDocument(project)&&!project.imageContext?.inspectMask,
-        key:JSON.stringify([doc.id,doc.source.files?.[doc.source.reviewSource],doc.source.uvSha256,doc.modeling?.steps])};
-    }});
+    read:()=>({doc:project.document,documentId:project.imageContext?.documentId,
+      visible:shown&&!!currentDocument(project)&&!project.imageContext?.inspectMask})});
   function syncRulerControls(){
     rulerToggle.setAttribute('aria-pressed',String(rulers.visible));
     rulerCheck.checked=rulers.visible;

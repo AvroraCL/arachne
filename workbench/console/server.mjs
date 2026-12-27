@@ -945,7 +945,8 @@ const server=http.createServer(async(req,res)=>{
         const disconnect=()=>{if(!res.writableEnded)controller.abort();};
         res.on('close',disconnect);
         try{
-          const geometry=await prepareModelGeometry(doc,{signal:controller.signal});
+          const scoped=textureSetDocument(doc,url.searchParams.get('textureSet')??undefined);
+          const geometry=await prepareModelGeometry(scoped,{signal:controller.signal});
           if(res.destroyed||controller.signal.aborted)return;
           const png=await liveUvGuide(geometry.source,{signal:controller.signal});
           if(res.destroyed||controller.signal.aborted)return;
