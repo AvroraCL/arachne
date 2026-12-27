@@ -56,6 +56,8 @@ Open a color document and click Channels above the canvas. Select `R`, `G`, `B` 
 
 On boards larger than 4K or at 16-bit depth, create a mask directly from a placed image’s transparency or an unmodified bitmap mask to preserve fine lines and soft edges. This works with rotated, mirrored or stretched images and inverted selections. When artwork extends beyond the board, only the visible area is saved as a 16-bit grayscale mask. Moving the mask later keeps the cropped pixels hidden. The original image layer stays intact.
 
+On a native 8K board, you can select a fine line alongside a broad shape. The selection bar reports the bounds in original pixels. The outline is a preview. Creating a mask directly uses the original transparency or grayscale values.
+
 Warped images and combined or feathered selections still use the editing grid. Layer effects, mask strokes, gradients and feathering can also require resampling. Zoom in to check fine detail.
 
 1. Open an image in Drawing and press Q. Paint with 选入 to include pixels or 保护 to protect them. Red marks protected areas. Press X to switch between the two modes.

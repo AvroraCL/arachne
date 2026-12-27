@@ -80,31 +80,74 @@ pub(crate) fn write_outline(pixels: &[u8], size: usize, top: usize, left: usize,
     write_runs::<false>(&proxy, path)
 }
 
-// A box average hides a detached thin line next to a broad selection.
-// Inspect only mixed proxy cells away from existing borders. The coverage
-// PNG and the original alpha used to make the mask stay untouched.
+// A box average can lose a detached line, or the same line as a hole
+// after reloading an inverted mask. Only repair mixed cells surrounded by
+// the same state. Evaluate neighbours against the unmodified proxy so the
+// result is independent of scan order. Never change the actual coverage.
 fn preserve_hairlines(proxy: &mut [u8], pixels: &[u8], size: usize, threshold: u8) {
     let stride = size / PROXY;
-    let mut missing = Vec::new();
+    let mut display = proxy.to_vec();
     for (i, &value) in proxy.iter().enumerate() {
-        if value == 0 || value >= threshold {
+        if value == 0 || value == 255 {
             continue;
         }
+        let selected = value >= threshold;
+        let boundary = |j: usize| (proxy[j] >= threshold) != selected;
         let (x, y) = (i % PROXY, i / PROXY);
-        let adjacent = (x > 0 && proxy[i - 1] >= threshold)
-            || (x + 1 < PROXY && proxy[i + 1] >= threshold)
-            || (y > 0 && proxy[i - PROXY] >= threshold)
-            || (y + 1 < PROXY && proxy[i + PROXY] >= threshold);
-        if adjacent {
+        if (x > 0 && boundary(i - 1)) || (x + 1 < PROXY && boundary(i + 1))
+            || (y > 0 && boundary(i - PROXY)) || (y + 1 < PROXY && boundary(i + PROXY))
+        {
             continue;
         }
         let offset = y * stride * size + x * stride;
-        if (0..stride).any(|j| pixels[offset + j * size..][..stride].iter().any(|&v| v >= threshold)) {
-            missing.push(i);
+        let (mut low, mut high) = (255, 0);
+        for j in 0..stride {
+            for &v in &pixels[offset + j * size..][..stride] {
+                low = low.min(v);
+                high = high.max(v);
+            }
+        }
+        if !selected && high >= threshold {
+            display[i] = threshold;
+        } else if selected && high == 255 && low <= 128 {
+            // One missing native pixel in a pair rounds to 128 after
+            // reduction. Require a solid surrounding cell to avoid cutting
+            // holes in a continuous, partially transparent gradient.
+            display[i] = 0;
         }
     }
-    for i in missing {
-        proxy[i] = threshold;
+    proxy.copy_from_slice(&display);
+}
+
+#[cfg(test)]
+mod contour_tests {
+    use super::*;
+
+    #[test]
+    fn native_proxy_recovers_lines_and_holes_without_expanding_edges() {
+        let size = PROXY * 2;
+        let mut pixels = vec![255; size * size];
+        let set = |pixels: &mut [u8], x: usize, a: u8, b: u8| {
+            for y in 0..size {
+                pixels[y * size + x * 2] = a;
+                pixels[y * size + x * 2 + 1] = b;
+            }
+        };
+        set(&mut pixels, 10, 128, 255); // Negative hairline.
+        set(&mut pixels, 18, 128, 136); // Low contrast ramp.
+        set(&mut pixels, 20, 128, 255); // Already next to an edge.
+        for x in 21..30 {
+            set(&mut pixels, x, 0, 0);
+        }
+        set(&mut pixels, 25, 128, 0); // Positive hairline.
+        let mut proxy = display_proxy(&pixels, size);
+        preserve_hairlines(&mut proxy, &pixels, size, 127);
+        for row in proxy.chunks_exact(PROXY) {
+            assert_eq!(row[10], 0);
+            assert_eq!(row[18], 132);
+            assert!(row[20] >= 127);
+            assert!(row[25] >= 127);
+        }
     }
 }
 

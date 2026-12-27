@@ -280,4 +280,28 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   await shot('mask-alpha-8k-reinverted');
   console.log('PASS M-01 inverse and restored native dimensions',expectedSize);
 
+  // Put the inverse back on the source layer, then reload its real mask
+  // rather than the transient selection. This also checks mask/full-image
+  // independence when the original placement changes.
+  await row('src8').locator('.document-layer-select').click();
+  await select('dst8',true);
+  await invert();
+  await actions.getByRole('button',{name:'创建蒙版',exact:true}).click();
+  const updated=async()=> (await api(url)).paint.imageDocuments[documentId].layers.find(l=>l.id==='src8');
+  await until(async()=>(await updated()).maskRaster?.inverted,'给来源图层添加反向蒙版');
+  const reverse=await samples(await write({maskLayerId:'src8'}),'grey16');
+  assert.ok(reverse.every((v,i)=>v+both[i]===65535));
+  await post(update('src8',{maskLinked:false}),update('src8',{x:placeX+128/width}));
+  await page.reload();
+  await editor.getByRole('tab',{name:'细线校验'}).click();
+  const position=await select('src8');
+  console.log('M-01 updated 8K source',position.rect[0]*width,position.nativeSize);
+  assert.equal(position.rect[0]*width,2228);
+  assert.ok((await mask16()).every((v,i)=>v===both[i]));
+  const restored=await select('src8',true);
+  console.log('M-01 inverted 8K mask after reload',restored.outline.path.slice(0,200));
+  assert.ok(restored.outline.path.includes('M131 248V264'));
+  assert.ok((await samples(await write({maskLayerId:'src8'}),'grey16')).every((v,i)=>v===reverse[i]));
+  await shot('mask-alpha-8k-inverse-reload');
+  console.log('PASS M-01 reloaded inverted mask, original layer moved independently');
 }
