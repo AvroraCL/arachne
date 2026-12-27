@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 
 
-export async function checkDrawingGestures({browser,origin,api,id,evidence,data}){
+export async function checkDrawingGestures({browser,origin,api,id,evidence,data,until}){
   const route='/api/projects/'+id,original=await api(route);
   const op=(action,args)=>({op:'image',action,documentId:'doc',...args});
   await api(route+'/paint/commands',{revision:original.revision,operations:[
@@ -132,6 +132,59 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data}
     await page.waitForFunction(()=>document.querySelectorAll('.document-editor [role=tab]').length===1);
     assert.deepEqual((await api(route)).paint.imageDocuments,before.paint.imageDocuments);
     console.log('PASS crop ratio, cancel, freehand crop, undo and straightened linked copy');
+    const source='automatic',layers=p=>p.paint.imageDocuments.doc.layers;
+    const added=await api(route+'/paint/commands',{revision:(await api(route)).revision,operations:[
+      op('addLayer',{layerId:source,kind:'adjustment',patch:{adjustment:{type:'invert'}}})
+    ]});
+    await page.reload();await page.locator('[data-area-mode=drawing]').click();await cv.waitFor();
+    await page.locator('[data-flow="image.select.'+source+'"]').click();
+    await cv.focus();await key('b');
+    assert.ok(await ctl('画笔').isEnabled(),'B should permit a brush above an adjustment');
+    assert.ok(await ctl('橡皮擦').isDisabled());
+    const surface=await cv.boundingBox();
+    const point=x=>[surface.x+x*surface.width,surface.y+surface.height*.41];
+    await page.mouse.move(...point(.31));await page.mouse.down();
+    await page.mouse.move(...point(.4),{steps:4});await key('Escape');await page.mouse.up();
+    assert.equal((await api(route)).revision,added.revision);
+    const delay=Promise.withResolvers();
+    await page.route('**/paint/commands*',async request=>{await delay.promise;await request.continue();},{times:1});
+    try{
+      for(const x of [.35,.4,.45])await page.mouse.click(...point(x));
+      await ed.locator('.document-image-stage[data-pending-strokes="3"]').waitFor();
+    }finally{delay.resolve();}
+    await ed.locator('.document-image-stage[data-pending-strokes="0"]').waitFor();
+    const painted=await api(route),overlay=layers(painted).at(-1);
+    assert.deepEqual(layers(painted).slice(0,-1),layers(added));
+    assert.equal(overlay.kind,'pixel');assert.equal(overlay.strokes.length,3);
+    await until(()=>ctl('橡皮擦').isEnabled(),'选中新增的像素层');
+    await page.keyboard.down('Shift');
+    try{await page.mouse.click(...point(.58));}finally{await page.keyboard.up('Shift');}
+    const line=await until(async()=>{const p=await api(route);return p.revision>painted.revision&&p;},'首层连续直线');
+    assert.deepEqual(layers(line).at(-1).strokes.at(-1).stamps[0],overlay.strokes.at(-1).stamps.at(-1));
+    await ed.locator('.document-image-stage[data-pending-strokes="0"]').waitFor();
+    await shot('drawing-auto-layer');
+    for(let i=3;i>=0;i--){
+      const revision=(await api(route)).revision;
+      await cv.focus();await key(mod+'+z');
+      const saved=await until(async()=>{const p=await api(route);return p.revision>revision&&p;},'撤销首笔建层');
+      if(i)assert.equal(layers(saved).at(-1).strokes.length,i);
+      else assert.deepEqual(layers(saved),layers(added));
+    }
+    await page.locator('[data-flow="image.select.'+source+'"]').click();
+    await cv.focus();await key('b');
+    await page.route('**/paint/commands*',route=>route.abort('failed'),{times:1});
+    await page.mouse.click(...point(.35));
+    await ctl('重试保存笔触').waitFor();
+    const failed=await api(route);
+    assert.deepEqual(layers(failed),layers(added));
+    await page.reload();await page.locator('[data-area-mode=drawing]').click();await cv.waitFor();
+    await ctl('重试保存笔触').click();
+    await until(()=>ctl('橡皮擦').isEnabled(),'恢复后重新选中首笔');
+    const recovered=await api(route);
+    assert.equal(recovered.revision,failed.revision+1);
+    assert.deepEqual(layers(recovered).slice(0,-1),layers(added));
+    assert.equal(layers(recovered).at(-1).strokes.length,1);
+    console.log('PASS adjustment stays editable, cancel, three quick dabs, Shift line, atomic undo and first dab recovery');
     assert.deepEqual(errors,[]);
   }finally{await page.close();}
 }

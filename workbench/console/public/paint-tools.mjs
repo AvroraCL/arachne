@@ -79,6 +79,12 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
   const repairMode=()=>['clone','heal','spot'].includes(mode);
   const brushMode=()=>mode==='paint'||mode==='mask'||repairMode();
   const pixelBrush=()=>mode==='paint'||repairMode();
+  const pixelAnchorKey=(project,document,layer,target,erase)=>JSON.stringify([project,document,layer,target,erase]);
+  function adoptBrushLayer(source,id){
+    if(brushAnchor?.key===pixelAnchorKey(source.id,source.documentId,source.layerId,'material',false))
+      brushAnchor.key=pixelAnchorKey(source.id,source.documentId,id,'material',false);
+  }
+  const canInk=state=>state.layer?.kind==='paint'||(mode==='paint'&&state.newPixel&&!eraseControl.checked);
   uvCursor.hidden=true;
   uvCursor.setAttribute('aria-hidden','true');
 
@@ -186,7 +192,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     state??=context();
     const {x,y,buttons,sampling,penPressure,overControls}=uvHover;
     if(!state.uvEnabled||!state.layer?.visible||state.layer.locked||
-       (pixelBrush()&&state.layer.kind!=='paint')||isHandHeld()||
+       (pixelBrush()&&!canInk(state))||isHandHeld()||
        (buttons&&!gesture?.uv)||overControls){
       if(repairMode())cloneTool()?.track(null);
       return setUVCursorVisible(false);
@@ -258,7 +264,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     if(drawingBrush)syncDrawingRadius();
     const state=context(),{layer,enabled,uvEnabled}=state;
     const writable=layer&&!layer.locked&&!state.busy,canSample=!!layer&&!state.busy&&(sampleAnyLayer||(writable&&layer.kind==='paint'));
-    const unavailable=(pixelBrush()&&(!writable||layer.kind!=='paint'))||
+    const unavailable=(pixelBrush()&&(!writable||!canInk(state)))||
       (mode==='sample'&&!canSample)||
       (['mask','fill'].includes(mode)&&!writable);
     if(unavailable&&!preserveUnavailableMode)mode='orbit';
@@ -273,7 +279,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     }
     if(uvHost.matches('[data-text-placement],[data-gradient-tool],[data-shape-tool],[data-fill-tool]')||
        uvHost.dataset.selectionTool&&uvHost.dataset.selectionTool!=='none')$('surface-orbit').setAttribute('aria-pressed','false');
-    $('surface-paint').disabled=!writable||layer.kind!=='paint'&&!state.maskTarget;
+    $('surface-paint').disabled=!writable||layer.kind!=='paint'&&!state.maskTarget&&!state.newPixel;
     const erasing=brushMode()&&$('brush-erase').checked;
     $('uv-eraser-tool').disabled=!writable||!state.maskTarget&&(layer.kind!=='paint'||drawingBrush&&!!layer.alphaLocked);
     $('uv-eraser-tool').setAttribute('aria-pressed',String(erasing));
@@ -436,7 +442,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
       uv:true,rect,...shape,opacity:options.opacity??amount(opacity),...params}};
   }
   function beginStroke(event,uv=false,state=context()){
-    if(!(uv?state.uvEnabled:state.enabled)||state.strokeEnabled===false||!state.layer||state.layer.locked||!brushMode()||(pixelBrush()&&state.layer.kind!=='paint')||state.layer.visible===false){
+    if(!(uv?state.uvEnabled:state.enabled)||state.strokeEnabled===false||!state.layer||state.layer.locked||!brushMode()||(pixelBrush()&&!canInk(state))||state.layer.visible===false){
       if(!uv&&brushMode()&&onBlocked){event.preventDefault();event.stopImmediatePropagation();onBlocked(event,state);}
       return;
     }
@@ -450,7 +456,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     const clip=uv?uvClip():null;
     const sizePressure=isDrawing&&pressureSize.checked;
     const pressure=event.pointerType==='pen'&&(pressureControl.checked||sizePressure)?penPressure(event.pressure):null;
-    const anchorKey=isDrawing&&!clone?JSON.stringify([state.id,state.imageDocumentId,state.layer.id,target,eraseControl.checked]):null;
+    const anchorKey=isDrawing&&!clone?pixelAnchorKey(state.id,state.imageDocumentId,state.layer.id,target,eraseControl.checked):null;
     gesture={started:recordedGesture&&performance.now(),pointer:event.pointerId,state,layerId:state.layer.id,target,uv,x:event.clientX,y:event.clientY,pressure,
       isDrawing,anchorKey,smoothing:isDrawing?Math.max(Number(smoothing.value),studio.stabilizer):0,
       anchor:event.shiftKey&&anchorKey&&brushAnchor?.key===anchorKey?brushAnchor.point:null,
@@ -726,7 +732,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
   async function replayStroke({brush,plane,layer},play,signal,issue){
     const state=context(),uv=!!brush.uv;
     if(!(uv?state.uvEnabled:state.enabled)||state.strokeEnabled===false||gesture||state.layer?.id!==layer||
-       state.layer.locked||!state.layer.visible||plane==='material'&&state.layer.kind!=='paint'||
+       state.layer.locked||!state.layer.visible||plane==='material'&&state.layer.kind!=='paint'&&(!state.newPixel||brush.erase||brush.clone)||
        (plane==='mask')!==!!state.maskTarget||state.pendingSample)
       throw Error('画笔目标不可用，请检查所选图层、蒙版及锁定状态');
     const op={op:'stroke',id:layer,target:plane,stroke:brush};
@@ -753,7 +759,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
       onIdle(true);
     }
   }
-  return {replayStroke,dispose(){cancel();observer.disconnect();hideCursors();},render,setMode,cancel,projectorAt,toggleMirror,adjustRadius,fillUV,refreshUVCursor,pauseDrawing,isDrawing:()=>!!gesture?.isDrawing,isEditing:()=>!!gesture||!!tipGesture,
+  return {adoptBrushLayer,replayStroke,dispose(){cancel();observer.disconnect();hideCursors();},render,setMode,cancel,projectorAt,toggleMirror,adjustRadius,fillUV,refreshUVCursor,pauseDrawing,isDrawing:()=>!!gesture?.isDrawing,isEditing:()=>!!gesture||!!tipGesture,
     getSettings:()=>({worldRadius:Number(radiusInput.value),uvRadius:readControl(uvRadius),hardness:amount(hardness),
       opacity:amount(opacity),pressure:pressureControl.checked,mirror:mirrorX,
       ...(drawingBrush?{pressureSize:pressureSize.checked,smoothing:amount(smoothing),flow:amount(flow),spacing:amount(spacingControl),

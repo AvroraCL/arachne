@@ -43,7 +43,7 @@ import {createSurfaceTools} from './paint-tools.mjs';
 import {createLiveView} from './paint-live-view.mjs';
 import {imageCompositionSpace,isGraySpace} from './image-color-spaces.mjs';
 import {drawingLinks} from './drawing-links.mjs';
-import {imageColorSpaces,hasImageLayerMask,imageDocumentLimit,imageClippingBase,surfaceToImageCommand,fullBlendRange} from './image-documents.mjs';
+import {canPaintAbove,imageColorSpaces,hasImageLayerMask,imageDocumentLimit,imageClippingBase,surfaceToImageCommand,fullBlendRange} from './image-documents.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {workspaceIcons,optionIcons} from './workspace-icons.mjs';
 import {layerChildren,layerIsVisible,layerLockOwner,layerParent,layerTreeOrder,layerTreeRows} from './paint-layer-tree.mjs';
@@ -821,6 +821,7 @@ export function createDocumentEditor(ctx,bridge){
   const isolated=image=>plane()!=='color'||image?.layers.some(item=>item.writeChannel);
   const usesBrushTiles=()=>{
     if(!['paint','mask'].includes(mode)||symmetry.value!=='off')return false;
+    if(mode==='paint'&&currentLayer(project)?.kind!=='pixel')return false;
     if(mode==='paint'&&!elements['brush-erase'].checked&&brushBlend.value!=='normal')return false;
     const doc=currentDocument(project),radius=Number(elements['brush-uv-radius'].value)*brushGridScale(doc);
     return radius>=1&&radius<=512&&!isolated(doc);
@@ -906,10 +907,28 @@ export function createDocumentEditor(ctx,bridge){
       previewCaption=[actual,target&&target+' 预览',suffix].filter(Boolean).join('　');status.tabIndex=phase==='error'?0:-1;if(phase==='error')status.setAttribute('role','button');else status.removeAttribute('role');updateViewStatus();}});
   updateTextureUsage(live,{get sources(){return live.pixelBuffers();},textures:[]});
   signal.addEventListener('abort',()=>updateTextureUsage(live,null),{once:true});
+  // Keep the actual selection until the new layer exists. The draft, its
+  // preview and any subsequent queued dabs share a single destination ID.
+  let pendingBrushLayer=null;
+  function brushSelectionOrigin(){
+    const origin=imageSelectionOrigin(project);
+    if(pendingBrushLayer&&stillOnImageSelection(project,pendingBrushLayer.source))
+      origin.layerId=pendingBrushLayer.id;
+    return origin;
+  }
+  function finishBrushLayer(){
+    if(!pendingBrushLayer||strokeQueue.size||strokeQueue.saving||painter.isEditing())return;
+    const {source,id}=pendingBrushLayer;
+    pendingBrushLayer=null;
+    if(shown&&stillOnImageSelection(project,source)&&currentDocument(project)?.layers.some(layer=>layer.id===id&&layer.kind==='pixel')){
+      painter.adoptBrushLayer(source,id);
+      selectImage(project,{layerId:id,target:'pixels'});
+    }
+  }
   let brushPreview=[],brushPreviewRevision=null;
   function syncStrokePreview(){
     if(disposed||!shown)return;
-    const origin=imageSelectionOrigin(project),operations=strokeQueue.operations(origin);
+    const origin=brushSelectionOrigin(),operations=strokeQueue.operations(origin);
     stage.dataset.pendingStrokes=String(strokeQueue.size);
     if(!operations.length&&!brushPreview.length)return;
     if(brushPreviewRevision===origin.revision&&operations.length===brushPreview.length&&operations.every((op,i)=>op===brushPreview[i]))return;
@@ -951,7 +970,8 @@ export function createDocumentEditor(ctx,bridge){
     if(failure){
       const [,docId,layerId,target]=strokeQueue.target;
       const layer=project.document?.paint.imageDocuments?.[docId]?.layers.find(item=>item.id===layerId);
-      saveMessage.textContent=`${layer?.name??layerId}　${target==='mask'?'蒙版':'内容'}，${strokeQueue.size} 笔待保存。 ${failure.message}${journal.unavailable?' '+unavailableStrokeJournal:''}`;
+      const name=layer?.name??(pendingBrushLayer?.id===layerId?'新建像素层':layerId);
+      saveMessage.textContent=`${name}　${target==='mask'?'蒙版':'内容'}，${strokeQueue.size} 笔待保存。 ${failure.message}${journal.unavailable?' '+unavailableStrokeJournal:''}`;
     }
     rebaseStroke.hidden=!strokeQueue.canRebase;
     retryStroke.disabled=rebaseStroke.disabled=discardStroke.disabled=drawingGesture();
@@ -964,7 +984,9 @@ export function createDocumentEditor(ctx,bridge){
     if(strokeControlsFrame)return;
     strokeControlsFrame=requestAnimationFrame(()=>{
       strokeControlsFrame=0;
-      if(disposed||!shown||!project.document)return;
+      if(disposed)return;
+      finishBrushLayer();
+      if(!shown||!project.document)return;
       if(!['paint','mask'].includes(mode)||strokeQueue.failure||!currentDocument(project)){
         sync();return;
       }
@@ -1047,19 +1069,45 @@ export function createDocumentEditor(ctx,bridge){
       layerId:currentLayer(project)?.id,before:bridge.foreground(),nativeDetail})});
   const sampleImage=sampler.sample;
   status.onclick=()=>{if(stage.dataset.previewPhase==='error')live.retryDetail();};status.onkeydown=event=>{if(stage.dataset.previewPhase==='error'&&['Enter',' '].includes(event.key)){event.preventDefault();event.stopPropagation();live.retryDetail();}};
+  function brushAbove(layer){
+    return project.imageContext?.target!=='mask'&&plane()==='color'&&!(project.imageContext?.layerIds?.length>1)&&
+      canPaintAbove(currentDocument(project),layer);
+  }
   function brushContext(){
     const layer=editableImageLayer(project),origin=imageOrigin(),maskTarget=project.imageContext?.target==='mask';
     const ink=plane()!=='color'&&!maskTarget?channels.ink:bridge.foreground();
     const busy=channels?.pending||plane()!=='color'&&!maskTarget&&layer?.writeChannel!==plane()||
-      !!pendingImageEdit||importing||cutting||bridge.busy()&&!strokeQueue.saving||!strokeQueue.accepts(imageSelectionOrigin(project));
-    return {...origin,pendingSample:selection?.pendingSample(),busy,enabled:false,uvEnabled:!!layer&&!busy,imageTool:mode,brushRadius:Number(elements['brush-uv-radius'].value)*brushGridScale(currentDocument(project))/4096,brushBlend:brushBlend.value,symmetry:brushSymmetry(),brushColor:ink,brushAssets:project.document?.paint.assets,
+      !!pendingImageEdit||importing||cutting||bridge.busy()&&!strokeQueue.saving||!strokeQueue.accepts(brushSelectionOrigin());
+    return {...origin,newPixel:brushAbove(layer),pendingSample:selection?.pendingSample(),busy,enabled:false,uvEnabled:!!layer&&!busy,imageTool:mode,brushRadius:Number(elements['brush-uv-radius'].value)*brushGridScale(currentDocument(project))/4096,brushBlend:brushBlend.value,symmetry:brushSymmetry(),brushColor:ink,brushAssets:project.document?.paint.assets,
       maskValue:maskTarget&&elements['brush-erase'].checked?maskGray(bridge.colorPair('mask').background):bridge.maskInk(),maskTarget,
       layer:layer?{...layer,kind:layer.kind==='pixel'?'paint':'image',channels:{color:true,metallic:false,roughness:false},
         values:{color:ink,metallic:0,roughness:.5}}:null};
   }
   function imageStroke(op,origin,commit){
     const operation=mapOperation(op,origin),sample=origin?.pendingSample;
-    const publish=()=>commit?strokeQueue.submit(operation,origin):strokeQueue.preview(operation,origin);
+    function publish(){
+      if(!operation){
+        strokeQueue.preview(null,origin);
+        if(pendingBrushLayer){
+          if(!pendingBrushLayer.submitted)pendingBrushLayer=null;
+          else syncStrokeControls();
+        }
+        return;
+      }
+      if(!origin.newPixel)return commit?strokeQueue.submit(operation,origin):strokeQueue.preview(operation,origin);
+      if(project.document?.id!==origin.id||project.imageContext?.documentId!==operation.documentId||
+         project.imageContext?.layerId!==operation.layerId||!brushAbove(currentLayer(project)))return;
+      const entry=pendingBrushLayer??={id:crypto.randomUUID(),source:imageSelectionOrigin(project),submitted:false};
+      if(!stillOnImageSelection(project,entry.source))return;
+      if(!entry.submitted)operation.sourceLayerId=operation.layerId;
+      operation.layerId=entry.id;
+      if(!commit)strokeQueue.preview(operation,origin);
+      else{
+        const count=strokeQueue.size;
+        strokeQueue.submit(operation,origin);
+        if(strokeQueue.size>count)entry.submitted=true;
+      }
+    }
     if(!sample||!operation){publish();return;}
     function apply(clip){
       if(!clip||disposed||project.document?.id!==origin.id||project.document.revision!==origin.revision){
@@ -1508,7 +1556,8 @@ export function createDocumentEditor(ctx,bridge){
     const caption=space?'临时抓手':transforming?(boundary?'变换选区边界':'自由变换'):{zoom:'缩放',orbit:'抓手',rotateView:'旋转视图',move:moveName,warp:'图层变形',paint:elements['brush-erase'].checked?'橡皮擦':'画笔',mask:elements['brush-erase'].checked?'蒙版橡皮擦':'蒙版画笔',select:selectionNames[selectionShape],sample:'取样',refineEdge:'局部修边',pen:'钢笔',text:'文字',gradient:'渐变',bucket:'油漆桶',clone:'仿制图章',heal:'修复画笔',spot:'污点修复画笔',shape:'形状'}[mode];
     editTarget.hidden=!layer;
     if(layer){
-      const label=project.imageContext?.target==='mask'?'蒙版':layer.writeChannel?layer.writeChannel.toUpperCase()+' 通道':'图层内容';
+      const label=project.imageContext?.target==='mask'?'蒙版':
+        mode==='paint'&&!elements['brush-erase'].checked&&brushAbove(layer)?'落笔新建像素层':layer.writeChannel?layer.writeChannel.toUpperCase()+' 通道':'图层内容';
       if(targetLayerName.textContent!==layer.name)targetLayerName.textContent=layer.name;
       if(targetKind.textContent!==label)targetKind.textContent=label;
       editTarget.title=layer.name+' · '+label;
@@ -2456,7 +2505,13 @@ export function createDocumentEditor(ctx,bridge){
       const draft=journal.read(doc.id);
       if(strokeQueue.restore(doc.id,draft)){
         const [,documentId,layerId,target]=draft.target;
-        if(doc.paint.imageDocuments?.[documentId]?.layers.some(item=>item.id===layerId))saved={documentId,layerId,target};
+        const layers=doc.paint.imageDocuments?.[documentId]?.layers;
+        const source=draft.pending[0]?.operation?.sourceLayerId;
+        if(layers?.some(item=>item.id===layerId))saved={documentId,layerId,target};
+        else if(source&&layers?.some(item=>item.id===source)){
+          saved={documentId,layerId:source,target,layerIds:[source]};
+          pendingBrushLayer={id:layerId,source:{...saved,id:doc.id},submitted:true};
+        }
         queueMicrotask(()=>{if(!disposed)syncStrokeSave();});
       }
       if(saved?.documentId&&(!project.imageContext||strokeQueue.failure))project.selectImage(saved);
