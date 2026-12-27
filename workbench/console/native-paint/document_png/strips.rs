@@ -226,6 +226,45 @@ impl Source {
         Ok(())
     }
 
+    /// Rotation can revisit a previous scanline. Preserve only the source
+    /// alpha codes inside the inverse footprint, at one or two bytes per pixel.
+    /// Opaque PNGs need no pixel storage, but must still pass the full CRC.
+    pub(crate) fn alpha_crop(
+        &mut self,
+        [left, top, w, h]: [usize; 4],
+    ) -> Result<impl Fn(usize, usize) -> f32> {
+        let mut data = Vec::new();
+        let wide = self.wide;
+        if self.channels % 2 == 0 {
+            let bytes = if wide { 2 } else { 1 };
+            let bpp = self.channels * bytes;
+            let stride = self.size[0] * bpp;
+            data.try_reserve_exact(w * h * bytes)?;
+            for y in top..top + h {
+                self.prepare([left, y, w, 1])?;
+                let Storage::Forward(band) = &self.storage else {
+                    return Err("透明度取样需要顺序读取".into());
+                };
+                let start = (y - band.top) * stride + left * bpp;
+                for pixel in band.data[start..start + w * bpp].chunks_exact(bpp) {
+                    data.extend_from_slice(&pixel[bpp - bytes..]);
+                }
+            }
+        }
+        self.finish()?;
+        Ok(move |x, y| {
+            if data.is_empty() {
+                return 1.;
+            }
+            let index = (y - top) * w + x - left;
+            if wide {
+                f32::from(u16::from_be_bytes([data[index * 2], data[index * 2 + 1]])) / 65535.
+            } else {
+                LINEAR_BYTES[data[index] as usize]
+            }
+        })
+    }
+
     pub fn crop(&mut self, rect @ [x, y, w, h]: [usize; 4]) -> Result<Vec<Pixel>> {
         self.prepare(rect)?;
         let bpp = self.channels * if self.wide { 2 } else { 1 };

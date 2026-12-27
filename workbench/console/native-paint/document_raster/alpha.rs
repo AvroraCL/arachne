@@ -38,10 +38,6 @@ pub(crate) fn single_image_alpha(
         return Ok(None);
     }
     let placement = Placement::deserialize(raw)?.values();
-    // A rotated image would need backwards seeks in a scanline PNG.
-    if placement[3] != 0. {
-        return Ok(None);
-    }
     let path = raw["asset"]
         .as_str()
         .and_then(|id| assets.get(id))
@@ -65,7 +61,13 @@ pub(crate) fn single_image_alpha(
         &mut [0; 2],
     );
     let [sx, _, ox, _, sy, oy] = matrix;
-    if !matrix.iter().all(|v| v.is_finite()) || sy == 0. || sx == 0. {
+    if !matrix.iter().all(|v| v.is_finite()) {
+        return Ok(None);
+    }
+    if placement[3] != 0. {
+        return rotated(&mut source, matrix, side, [left, top, right, bottom]).map(Some);
+    }
+    if sy == 0. || sx == 0. {
         return Ok(None);
     }
     let mut result = vec![0; side * side];
@@ -118,6 +120,38 @@ pub(crate) fn single_image_alpha(
     Ok(Some(result))
 }
 
+// Unlike an axis-aligned placement a rotated image is not monotone in Y.
+// Scan the source once, then match the full compositor's coordinates, row
+// bounds and interpolation exactly without materializing either RGBA frame.
+fn rotated(
+    source: &mut Source,
+    matrix @ [a, b, c, d, e, f]: [f64; 6],
+    side: usize,
+    frame @ [left, top, right, bottom]: [usize; 4],
+) -> Result<Vec<u8>> {
+    use crate::sampling::{affine_multiply_add, affine_row_span, affine_window_footprint};
+    let [width, height] = source.size;
+    let footprint = affine_window_footprint(source.size, matrix, frame);
+    let alpha = source.alpha_crop(footprint)?;
+    let mut result = vec![0; side * side];
+    for row in top..bottom {
+        let y = row as f64 + 0.5;
+        let u = |x: usize| affine_multiply_add(a, x as f64 + 0.5, b * y) + c;
+        let v = |x: usize| affine_multiply_add(d, x as f64 + 0.5, e * y) + f;
+        let horizontal = affine_row_span(side, 0.0..width as f64, u);
+        let vertical = affine_row_span(side, 0.0..height as f64, v);
+        let start = left.max(horizontal.start).max(vertical.start);
+        let end = right.min(horizontal.end).min(vertical.end);
+        for x in start..end {
+            let (x0, x1, dx) = affine_axis(u(x), width);
+            let (y0, y1, dy) = affine_axis(v(x), height);
+            let taps = [alpha(x0, y0), alpha(x1, y0), alpha(x0, y1), alpha(x1, y1)];
+            result[row * side + x] = unit_byte(affine_channel(taps, dx, dy));
+        }
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,11 +179,15 @@ mod tests {
             ColorType::Grayscale,
         ] {
             for depth in [BitDepth::Eight, BitDepth::Sixteen] {
-                for (w, h, x, y, scale, stretch) in [
-                    (64, 64, 0.5, 0.5, 1., [1., 1.]),
-                    (128, 128, 0.5, 0.5, 1., [1., 1.]),
-                    (53, 71, 0.329, 0.63, 1.1, [-0.75, 1.42]),
-                    (73, 43, 0.87, 0.41, 0.42, [1.6, -1.3]),
+                for (w, h, x, y, scale, stretch, angle) in [
+                    (64, 64, 0.5, 0.5, 1., [1., 1.], 0.),
+                    (128, 128, 0.5, 0.5, 1., [1., 1.], 0.),
+                    (53, 71, 0.329, 0.63, 1.1, [-0.75, 1.42], 0.),
+                    (73, 43, 0.87, 0.41, 0.42, [1.6, -1.3], 0.),
+                    (77, 130, 0.4, 0.27, 0.52, [1., -1.5], 90.),
+                    (98, 45, 0.75, 0.84, 1.4, [-1.3, 0.43], 32.8),
+                    (129, 67, 0.2, 0.1, 0.93, [1., 1.], -180.),
+                    (610, 32, 0.43, 0.7, 7.3, [1., 1.], -45.),
                 ] {
                     let mut png = Encoder::new(fs::File::create(&path)?, w, h);
                     png.set_color(format);
@@ -166,6 +204,7 @@ mod tests {
                     raw["y"] = json!(y);
                     raw["scale"] = json!(scale);
                     raw["stretch"] = json!(stretch);
+                    raw["rotation"] = json!(angle);
                     let got = single_image_alpha(&board, &assets, SIDE, [2, 3, 61, 60])?.unwrap();
                     let docs = HashMap::from([("board".to_string(), board.clone())]);
                     render_document(
@@ -195,7 +234,6 @@ mod tests {
             }
         }
         for (key, value) in [
-            ("rotation", json!(90)),
             ("maskEnabled", json!(true)),
             ("opacity", json!(0.8)),
             ("warp", json!({})),

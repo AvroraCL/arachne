@@ -1060,7 +1060,7 @@ fn lower_x(width: usize, before: impl Fn(usize) -> bool) -> usize {
     start
 }
 
-fn affine_row_span(width: usize, span: Range<f64>, coordinate: impl Fn(usize) -> f64) -> Range<usize> {
+pub(crate) fn affine_row_span(width: usize, span: Range<f64>, coordinate: impl Fn(usize) -> f64) -> Range<usize> {
     let (min, max) = (span.start, span.end);
     let (first, last) = (coordinate(0), coordinate(width - 1));
     if (first < min && last < min) || (first >= max && last >= max) {
@@ -1096,7 +1096,7 @@ fn affine_row_span(width: usize, span: Range<f64>, coordinate: impl Fn(usize) ->
 }
 
 #[inline]
-fn affine_multiply_add(value: f64, scale: f64, offset: f64) -> f64 {
+pub(crate) fn affine_multiply_add(value: f64, scale: f64, offset: f64) -> f64 {
     // Match the packaged Pillow wheel: Apple Clang contracts these operations
     // on arm64. Windows x64 MSVC uses separate operations under /fp:precise.
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
