@@ -27,3 +27,14 @@ test('only an exact UV round trip can remove its transfer boundary',()=>{
   move(corrupt.toString('base64'),moved);
   assert.equal(doc.paint.uvTransfers.length,5);
 });
+
+test('adding or rebinding one map keeps a UV boundary and snapshots only its active source',()=>{
+  const material='Shell',layer={id:'ink',kind:'fill',maps:{color:'old',metallic:null}};
+  const doc={source:{material},paint:{layers:[layer]}};
+  bindUVLayout(doc,{material,from:'initial',to:'intermediate'});
+  layer.maps.metallic='foil';
+  layer.documentMaps={color:'board'};
+  bindUVLayout(doc,{material,from:'intermediate',to:'initial'});
+  assert.deepEqual(doc.paint.uvTransfers.map(r=>r.layers[0].map_sources),
+    [{color:'old'},{color:'@board',metallic:'foil'}]);
+});

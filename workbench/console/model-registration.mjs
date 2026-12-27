@@ -76,10 +76,24 @@ function sameCorners(left,right){
   }catch{return false;}
 }
 
+// The absence of a channel is meaningful. A new map added to an existing
+// fill after this edit is already in the new UV space. Legacy records without
+// map_sources keep their original layer-wide mapping.
+function uvLayerBoundary(layer){
+  const {id,mask,strokes,maskStrokes,kind,maps,documentMaps}=layer;
+  const record={id,mask:mask??null,paint:strokeCount(strokes),strokes:strokeCount(maskStrokes)};
+  if(kind==='fill'){
+    record.map_sources=Object.fromEntries(Object.entries(maps??{}).filter(([,id])=>id));
+    for(const [key,value] of Object.entries(documentMaps??{}))if(value)
+      record.map_sources[key]='@'+value;
+  }
+  return record;
+}
+
 export function bindUVLayout(doc,{material,from,to}){
   const stack=material===doc.source.material?doc.paint:doc.paint.textureSets?.[material];
   if(!stack?.layers?.length||sameCorners(from,to))return;
-  const layers=stack.layers.map(l=>({id:l.id,mask:l.mask??null,paint:strokeCount(l.strokes),strokes:strokeCount(l.maskStrokes)}));
+  const layers=stack.layers.map(uvLayerBoundary);
   const records=doc.paint.uvTransfers??=[];
   const index=records.findLastIndex(item=>item.material===material);
   const last=records[index];

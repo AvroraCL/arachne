@@ -8,6 +8,7 @@ import {openM01Fixture} from './m01-fixture.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 import {unpack,writer,rows} from '../mesh-glb.mjs';
 import {readUVLayout} from '../mesh-uv.mjs';
+import {reopenTransfer} from './model-transfer-archive.mjs';
 
 await using tmp=await createTestRun('m01-uv-roundtrip-');
 const original=await openM01Fixture(tmp.path);
@@ -15,7 +16,7 @@ const {read,travel}=await import('../store.mjs');
 const {updateProjectGlb}=await import('../model-registration.mjs');
 const {editProjectMesh,stopMeshWorker}=await import('../mesh-edit.mjs');
 const {preparePaintGeometry}=await import('../project-model.mjs');
-const {livePaintInput,verifyPaint}=await import('../paint.mjs');
+const {livePaintInput,verifyPaint,editPaint}=await import('../paint.mjs');
 const {livePaint,stopLivePaint}=await import('../paint-live.mjs');
 const file=unpack(await fs.readFile(original.source.reviewSource));
 const {material}=original.source,{layout}=readUVLayout(file,material);
@@ -89,4 +90,51 @@ try{
   travel(restored.id,restored.revision,'undo');
   assert.deepEqual(read(original.id).paint,reduced.paint);
   console.log('PASS M-01 GLB → local UV edit: exact round trip, undo, '+before.length+' PBR preview bytes unchanged');
+  await verifyMapOrigins(read(original.id));
 }finally{stopMeshWorker();stopLivePaint();}
+
+// One fill, two maps. Metallic was applied before the GLB update and
+// roughness after it. Both deliberately reference the same PNG.
+async function verifyMapOrigins(reduced){
+  const id=reduced.paint.layers[0].id,asset=original.paint.layers.find(l=>l.mask).mask;
+  const attach=(doc,maps)=>editPaint(doc,{revision:doc.revision,operations:[
+    {op:'update',id,patch:{maps}}
+  ]});
+  const fresh=attach(reduced,{roughness:asset});
+  const withoutMapping=doc=>{
+    const d=structuredClone(doc);
+    for(const change of d.paint.uvTransfers)change.layers=change.layers.filter(l=>l.id!==id);
+    return d;
+  };
+  assert.ok((await render(fresh)).equals(await render(withoutMapping(fresh))));
+  travel(fresh.id,fresh.revision,'undo');
+  travel(fresh.id,read(fresh.id).revision,'undo');
+  const start=read(fresh.id);
+  assert.deepEqual(start.paint,original.paint);
+  const previous=attach(start,{metallic:asset});
+  const update=async mode=>updateProjectGlb(previous,previous.revision,input,
+    await fs.mkdtemp(path.join(tmp.path,'remap-')),undefined,undefined,mode);
+  const migrated=await update((await update('preview')).token);
+  const mixed=attach(migrated,{metallic:asset,roughness:asset});
+  const allOld=structuredClone(mixed);
+  for(const change of allOld.paint.uvTransfers)for(const layer of change.layers)delete layer.map_sources;
+  const oldFrame=await render(allOld);
+  const newFrame=await render(withoutMapping(mixed));
+  const actual=await render(mixed);
+  // Form the reference from two independent single-layout renders.
+  const expected=Buffer.from(newFrame);
+  let metal=0,rough=0;
+  for(let i=0;i<actual.length;i+=15){
+    metal+=oldFrame[i+3]!==newFrame[i+3];
+    rough+=oldFrame[i+4]!==newFrame[i+4];
+    expected[i+3]=oldFrame[i+3];
+  }
+  assert.ok(metal>0&&rough>0);
+  assert.ok(actual.equals(expected));
+  assert.ok((await render(await reopenTransfer(mixed,tmp.path))).equals(expected));
+  travel(mixed.id,mixed.revision,'undo');
+  assert.deepEqual(read(mixed.id).paint,migrated.paint);
+  travel(mixed.id,read(mixed.id).revision,'redo');
+  assert.ok((await render(read(mixed.id))).equals(expected));
+  console.log('PASS M-01 independent map origins, legacy records, archive, undo and redo',{metal,rough});
+}

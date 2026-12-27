@@ -878,10 +878,6 @@ impl Layer {
                 return Ok(());
             }
         }
-        let transferred = self.layout.image.as_ref()
-            .filter(|_| self.graph.is_some() || fills.iter().any(Fill::has_map))
-            .map(|map| (0..tile.uv.len()).map(|i|map.uv(tile.start+i).unwrap_or([0.;2])).collect::<Vec<_>>());
-        let uv = transferred.as_deref().unwrap_or(tile.uv);
         let ids = tile.ids;
         let weights = self.weights(tile, ids)?;
         if self.mask_plan.generated() {
@@ -890,6 +886,9 @@ impl Layer {
             }
         }
         if let Some(graph) = &self.graph {
+            let transferred = self.layout.image.as_ref()
+                .map(|map| (0..tile.uv.len()).map(|i|map.uv(tile.start+i).unwrap_or([0.;2])).collect::<Vec<_>>());
+            let uv = transferred.as_deref().unwrap_or(tile.uv);
             let mapped = if transferred.is_some() {
                 let rotation = self.tiling.as_ref().map(Tiling::rotation);
                 Some(uv.iter().map(|&pair|{
@@ -905,7 +904,9 @@ impl Layer {
                 tile.surface.and_then(|scene| scene.atlas.positions()),
                 graph_work,
             )?;
+            let mut overlays = uv_transfer::ChannelUvs::new(&self.layout, tile.uv, tile.start, None);
             for fill in fills {
+                let uv = if fill.document.is_some() { overlays.for_channel(fill.index) } else { tile.uv };
                 match fill.constant {
                     ValueInput::Scalar(_) => fill.apply_ink_with_overlay::<1>(
                         result,
@@ -925,15 +926,14 @@ impl Layer {
             }
             return Ok(());
         }
-        let mapped = self.tiling.as_ref().map(|tiling| {
-            let rotation = tiling.rotation();
-            uv.iter()
-                .map(|&uv| tiling.transform(uv, rotation))
-                .collect::<Vec<_>>()
-        });
-        let repeat = mapped.is_some();
-        let uv = mapped.as_deref().unwrap_or(uv);
+        let repeat = self.tiling.is_some();
+        let mut maps = uv_transfer::ChannelUvs::new(&self.layout, tile.uv, tile.start, self.tiling.as_ref());
         for fill in fills {
+            if !fill.has_map() {
+                fill.apply_constant(result, ids, &weights);
+                continue;
+            }
+            let uv = maps.for_channel(fill.index);
             let blend = &fill.blend;
             if let Some(document) = &fill.document {
                 match fill.constant {
@@ -970,7 +970,6 @@ impl Layer {
                 }
                 continue;
             }
-            fill.apply_constant(result, ids, &weights);
         }
         Ok(())
     }
@@ -1543,7 +1542,9 @@ impl Stack {
             if !paint.uv_transfers.is_empty() {
                 // Planar decals sample their mask in decal-local coordinates.
                 transfers.insert(id.clone(), uv_transfer::Usage {
-                    image: decal.is_some() || layer_graph.is_some() || channels.iter().any(Fill::has_map),
+                    image: decal.is_some() || layer_graph.is_some(),
+                    maps: channels.iter().filter(|fill| fill.has_map())
+                        .filter_map(|fill| uv_transfer::MapSource::from_layer(&entry, fill.index)).collect(),
                     mask: if mask.is_some() && !planar {
                         entry["mask"].as_str().map(str::to_owned)
                     } else { None },

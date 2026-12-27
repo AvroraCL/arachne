@@ -1,6 +1,8 @@
 //! Pull authored samples through corresponding triangle corners. The input
 //! pictures and stroke lists stay editable. Each paint revision remembers how
 //! many strokes existed before that change of coordinates.
+mod channels;
+pub(super) use channels::{ChannelUvs, MapSource};
 mod history;
 mod tile;
 pub use tile::prepare_uv_tile;
@@ -22,6 +24,9 @@ struct Boundary {
     id: String,
     #[serde(default)]
     mask_only: bool,
+    map_sources: Option<HashMap<String, String>>,
+    #[serde(skip)]
+    selected_maps: u8,
     mask: Option<String>,
     strokes: usize,
     paint: usize,
@@ -29,6 +34,7 @@ struct Boundary {
 #[derive(Default)]
 pub(super) struct Binding {
     pub image: Option<Arc<Lookup>>,
+    pub maps: Vec<(u8, Arc<Lookup>)>,
     pub mask: Option<Arc<Lookup>>,
     pub strokes: Vec<(usize, Arc<Lookup>)>,
     pub paint: Vec<(usize, Arc<Lookup>)>,
@@ -163,6 +169,7 @@ impl Lookup {
     }
 }
 pub(super) struct Usage {
+    pub maps: Vec<MapSource>,
     pub image: bool,
     pub mask: Option<String>,
     pub strokes: bool,
@@ -173,8 +180,15 @@ pub(super) struct Usage {
 // in order. A replacement mask must not inherit the mapping of a different asset.
 fn select(changes: &mut [LayoutChange], mut uses: HashMap<String, Usage>) {
     let mut latest = HashMap::new();
-    for change in changes.iter() {
+    for (index, change) in changes.iter().enumerate() {
         for boundary in &change.layers {
+            if !boundary.mask_only {
+                if let Some(usage) = uses.get_mut(&boundary.id) {
+                    for map in &mut usage.maps {
+                        map.consider(index, boundary.map_sources.as_ref());
+                    }
+                }
+            }
             if let Some(mask) = &boundary.mask {
                 latest.insert(&boundary.id, mask);
             }
@@ -185,13 +199,15 @@ fn select(changes: &mut [LayoutChange], mut uses: HashMap<String, Usage>) {
             usage.mask = None;
         }
     }
-    for change in changes {
+    for (index, change) in changes.iter_mut().enumerate() {
         change.layers.retain_mut(|boundary| {
             let Some(usage) = uses.get_mut(&boundary.id) else {
                 return false;
             };
             if !boundary.mask_only {
-                boundary.mask_only = !std::mem::take(&mut usage.image);
+                boundary.selected_maps = MapSource::selected(&usage.maps, index);
+                boundary.mask_only =
+                    !std::mem::take(&mut usage.image) && boundary.selected_maps == 0;
             }
             if boundary.mask.is_some() && boundary.mask == usage.mask {
                 usage.mask = None;
@@ -277,6 +293,11 @@ pub(super) fn bindings(
         for boundary in change.layers {
             let layer = result.entry(boundary.id).or_default();
             if !boundary.mask_only {
+                if boundary.selected_maps != 0 {
+                    layer
+                        .maps
+                        .push((boundary.selected_maps, image.clone().expect("map lookup")));
+                }
                 layer.image = image.clone();
             }
             if boundary.mask.is_some() {
@@ -384,6 +405,7 @@ mod tests {
         ]))
         .unwrap();
         let usage = Usage {
+            maps: Vec::new(),
             image: true,
             mask: Some("new".into()),
             strokes: true,
