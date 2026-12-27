@@ -20,6 +20,8 @@ Pairing stays within one mesh primitive. Use 选择未配对边界 to inspect bo
 
 ### Stitch two islands
 
+Press `Alt + V` to find a stitch that fits in place, then press it again for the next one. Use `Alt + Shift + V` to go back. Directions with the smallest relative texel-density change come first. The search keeps both islands in one tile, avoids overlaps and respects pins. For complex meshes, 部分结果 means only the checked subset is shown.
+
 In edge mode, pick a seam and press `V` or choose UV → 缝合 UV 岛. The blue island stays put. The orange island rotates and scales uniformly in texture pixels to match both ends of the green edge. Check 交换固定侧 to move the other island instead. The percentage shows the moving island’s texel density relative to its original density.
 
 Pinned islands cannot move. The editor blocks overlaps, moves outside the allowed texture range and openings within one island. To preserve patterns on the primary UV set, first enable UV → 移动 UV 时保持涂装. Press `Esc` to discard the preview. Undo restores the entire edit in one step.

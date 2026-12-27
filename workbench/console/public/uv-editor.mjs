@@ -6,6 +6,7 @@ import {createUVSidebar} from './uv-sidebar.mjs';
 import {chromeButton,createContextActions,setShortcutHints} from './area-chrome.mjs';
 import {uvTopology,restoreUVSelection,pickUV,uvBounds,uvTransform,readLinkedUV,pairedUVSelection,modelSelectionFromUV} from './uv-topology.mjs';
 import {drawUVOverlay,disposeUVOverlay,exportUVLayout} from './uv-overlay.mjs';
+import {createStitchSearch} from './uv-stitch-search.mjs';
 import {showUVStitch} from './uv-stitch-dialog.mjs';
 import {showUVRelax} from './uv-relax-dialog.mjs';
 import {showUVAtlas} from './uv-atlas-dialog.mjs';
@@ -125,6 +126,8 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       command('反选',invert,'Ctrl I',!!mesh),null,command('选择相连 UV',linked,'Ctrl L',!!selected.size),
       command('选择全部 UV 接缝',()=>selectSeam('all'),'',available),
       command('选择未配对边界',()=>selectSeam('unpaired'),'',available),
+      command('定位下一处可缝合接缝',()=>findStitch(1),'Alt V',available),
+      command('定位上一处可缝合接缝',()=>findStitch(-1),'Alt Shift V',available),
       command('切换到接缝另一侧',()=>selectSeam('other'),'Alt L',edge),
       command('扩选接缝两侧',()=>selectSeam('extend'),'Alt Shift L',edge),
       command('选择固定点',selectPins,'Shift P',!!mesh&&!!pins.size&&!pending,'pin'),
@@ -207,8 +210,12 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   });
   function pin(flag,all=false){
     if(!mesh||pending||transform||drag||!all&&!vertices.size)return;
-    if(all)pins.clear();
-    else for(const id of vertices)if(flag)pins.add(id);else pins.delete(id);
+    // Previews and seam-search results retain the previous pin snapshot.
+    // Never mutate that snapshot in place when editing the local view.
+    mesh.pins=pins=all?new Set():new Set(pins);
+    if(!all){
+      for(const id of vertices)if(flag)pins.add(id);else pins.delete(id);
+    }
     message=pinStore.save(pins);
     refresh();
   }
@@ -216,6 +223,34 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(!mesh||pending||transform||drag||!pins.size)return;
     if(mode!==0){mode=0;ctx.onChange();}
     setSelection([...pins]);
+  }
+  const stitchSearch=createStitchSearch(signal);
+  const searching='正在查找可原地缝合的接缝…';
+  let searchVersion=0;
+  async function findStitch(direction){
+    if(!mesh||pending||drag||transform||bridge.busy()||message===searching)return;
+    const before=mesh,snapshot=pins,selection=selected,size=[resolution(),resolution(1)],paint=keepPaint();
+    const version=++searchVersion;
+    message=searching;refresh();
+    try{
+      const result=await stitchSearch.find(before,size,paint);
+      if(!result||version!==searchVersion||signal.aborted||mesh!==before||pins!==snapshot||selected!==selection||drag||pending||transform||
+        size.some((px,i)=>px!==resolution(i))||paint!==keepPaint()||message!==searching)return;
+      const {hits,complete}=result;
+      if(!hits.length){
+        message=complete?'当前没有可原地缝合的同瓦片接缝':'仅检查了部分接缝，尚未找到可原地缝合的位置';
+        return;
+      }
+      const at=mode===1&&selected.size===1?hits.findIndex(([id])=>selected.has(id)):-1;
+      const next=at<0?(direction>0?0:hits.length-1):(at+hits.length+direction)%hits.length;
+      const [id,ratio]=hits[next];
+      mode=1;options.overlay=true;setSelection([id]);ctx.onChange();focus();
+      if(selected.has(id)){
+        frameSelection();
+        message=(complete?'':'部分结果　')+(next+1)+' / '+hits.length+'　密度 '+(100*ratio).toFixed(1)+'%　V 预览缝合　Alt V 下一处';
+      }
+    }catch(e){if(!signal.aborted)ctx.error(e);}
+    finally{if(version===searchVersion&&message===searching)message='';if(!signal.aborted)refresh();}
   }
   function stitch(){
     if(!mesh||pending||drag||transform||bridge.busy())return;
@@ -483,6 +518,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(scope!==channelScope){channelScope=scope;uvSet=channels.get(scope)??0;}
     const key=JSON.stringify([doc?.id,doc?.source.reviewSource,name,uvSet]);
     if(key===sourceKey){if(!drag&&!transform)readScene();inspection.sync();return;}
+    stitchSearch.cancel();
     if(transform)cancel();
     sourceKey=key;const ticket=++generation;
     const prior=pending?restore:null;
@@ -741,6 +777,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       return true;
     }
     if(mod&&key!=='i'&&key!=='l')return false;
+    if(!mod&&event.altKey&&(key==='v'||event.code==='KeyV')){if(!event.repeat)void findStitch(event.shiftKey?-1:1);return true;}
     if(!mod&&!event.altKey&&!event.shiftKey&&key==='v'){if(!event.repeat)stitch();return true;}
     if(!mod&&event.shiftKey&&key==='w'){if(!event.repeat)arrange();return true;}
     const nudge={arrowleft:[-1,0],arrowright:[1,0],arrowup:[0,-1],arrowdown:[0,1]}[key];

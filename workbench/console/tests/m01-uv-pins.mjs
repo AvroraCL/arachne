@@ -319,6 +319,20 @@ try{
   await a.load(other);
   const revOther=async()=>(await (await fetch(base+'/api/projects/'+other)).json()).revision;
   const oldRevision=await revOther();
+  const note=a.stage.locator('.uv-notice');
+  await a.key('Alt+v');
+  await until(async()=>/1 \/ 67/.test(await note.textContent()),'首处可缝合接缝');
+  assert.equal(await a.stage.getAttribute('data-uv-count'),'1');
+  await a.key('Alt+v');assert.match(await note.textContent(),/^2 \/ 67/);
+  await a.key('Shift+Alt+v');assert.match(await note.textContent(),/^1 \/ 67/);
+  await a.key('v');await atlas.waitFor();
+  assert.ok(await apply.isEnabled());await page.keyboard.press('Escape');await atlas.waitFor({state:'detached'});
+  await a.key('1');await a.key('a');await a.key('p');
+  await a.key('Alt+v');
+  await until(async()=>/没有可原地缝合/.test(await note.textContent()),'保护全部固定岛');
+  await a.menu('清除固定点');await a.key('Alt+v');
+  await until(async()=>/1 \/ 67/.test(await note.textContent()),'恢复可缝合接缝');
+  assert.equal(await revOther(),oldRevision);
   await a.key('2');await a.key('Alt+a');await a.key('Home');
   const initialBounds=await bounds();
   // RF thigh plate. Hit the midpoint of the confirmed pair in UV space.

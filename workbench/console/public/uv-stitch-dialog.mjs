@@ -64,7 +64,7 @@ export function showUVStitch({mesh,ids,set,material,size,signal,focus,keepPaint,
   const cancel=el('[type=button]'),apply=el('[type=submit]'),error=el('[role=alert]');
   el('header span').textContent='UV '+(set+1)+'　'+size.join(' × ');
   el('strong').textContent=material;
-  el('.uv-atlas-warning').textContent=keepPaint?'移动时保持涂装。':set?'不影响主 UV 的涂装。':'未开启保持涂装，原贴图不会随岛移动。';
+  const warning=keepPaint?'移动时保持涂装。':set?'不影响主 UV 的涂装。':'未开启保持涂装，原贴图不会随岛移动。';
   let plan,writing=false;
   function display(){
     const target=mesh.edges[swap.checked?peer:edge],source=mesh.edges[swap.checked?edge:peer];
@@ -78,6 +78,7 @@ export function showUVStitch({mesh,ids,set,material,size,signal,focus,keepPaint,
     }catch(e){
       el('output').textContent='仅显示原布局';error.textContent=e.message;
     }
+    el('.uv-atlas-warning').textContent=(plan?.tiled?'结果含 0–1 之外的 UV，请核对瓦片。':'')+warning;
     original.disabled=apply.disabled=!plan;
     original.checked=false;
     display();
