@@ -303,7 +303,7 @@ async function verifyTraceBinding(page){
     geometry.setAttribute('uv',new T.Float32BufferAttribute(new Float32Array(n*2).fill(.25),2));
     geometry.setAttribute('uv1',new T.Float32BufferAttribute(new Float32Array(n*2).fill(.75),2));
     const tex=new T.DataTexture(new Uint8Array([255,0,0,255,0,255,0,255]),2,1);
-    tex.channel=1;tex.needsUpdate=true;
+    tex.channel=1;tex.wrapS=T.RepeatWrapping;tex.needsUpdate=true;
     const scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,.01,10);
     const material=new T.MeshStandardMaterial({color:0,map:tex,side:T.DoubleSide,emissive:0xffffff,emissiveMap:tex});
     const mesh=new T.Mesh(geometry,material);
@@ -314,11 +314,18 @@ async function verifyTraceBinding(page){
     scene.updateMatrixWorld();
     const readings=[];
     try{
-      for(const channel of [1,0,1,0]){
+      for(const channel of [1,0,1,0,0,0,0]){
         // One texture source shared by UV0 emission and UV1 cutout: the
         // green sample must pass the mask and the red one must emit.
         if(readings.length===3){
           material.alphaMap=tex.clone();material.alphaMap.channel=1;material.alphaTest=.5;
+        }
+        // Same image, but U=1.25 is green for clamped and mirrored
+        // cutouts, red for repeating ones. Never upload a second copy.
+        if(readings.length>=4){
+          material.alphaMap.channel=0;
+          material.alphaMap.offset.x=1;
+          material.alphaMap.wrapS=[T.ClampToEdgeWrapping,T.RepeatWrapping,T.MirroredRepeatWrapping][readings.length-4];
         }
         tex.channel=channel;
         if(!readings.length)engine.setScene(scene,camera);
@@ -336,11 +343,15 @@ async function verifyTraceBinding(page){
           if(pixels[i]>.95&&pixels[i+1]<.05)red++;
           if(pixels[i+1]>.95&&pixels[i]<.05)green++;
         }
-        readings.push({red,green});
+        readings.push({red,green,layers:atlas.report().sources.length});
       }
     }finally{geometry.dispose();material.alphaMap?.dispose();material.dispose();tex.dispose();atlas.dispose();engine.dispose();renderer.dispose();}
     return readings;
   });
-  console.log('M-01 trace UV1 / UV0 / UV1 / UV0+UV1',JSON.stringify(result));
-  for(const [i,{red,green}] of result.entries())assert.ok(i%2?red>5&&green===0:green>5&&red===0);
+  console.log('M-01 trace UV1 / UV0 / UV1 / UV0+UV1 / clamp / repeat / mirror',JSON.stringify(result));
+  const expected=['green','red','green','red','red','none','red'];
+  for(const [i,{red,green,layers}] of result.entries()){
+    assert.equal(layers,1);
+    assert.ok(expected[i]==='red'?red>5&&green===0:expected[i]==='green'?green>5&&red===0:red+green===0);
+  }
 }

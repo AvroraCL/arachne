@@ -1,7 +1,14 @@
 // Adapter for three-gpu-pathtracer 0.0.24. ATTR_UV is already RGBA32F.
 // Put a second coordinate pair in zw, and a per-map selector in the unused
 // fourth component of its first affine row. No new sampler or geometry copy.
+import {ClampToEdgeWrapping,MirroredRepeatWrapping} from 'three';
 import {traceMapChannels} from './trace-map-usage.mjs';
+
+// The tracer deduplicates sources by UUID + color space. Two glTF
+// samplers of the same image still need independent edge addressing.
+const axis=mode=>mode===ClampToEdgeWrapping?1:mode===MirroredRepeatWrapping?2:0;
+export const traceWrapCode=t=>axis(t.wrapS)+3*axis(t.wrapT);
+const sourceKey=t=>t.source.uuid+':'+t.colorSpace;
 
 const incompatible='路径追踪的 UV 属性或材质布局已变化，请检查渲染器版本';
 const requireLayout=value=>{if(!value)throw Error(incompatible);};
@@ -10,9 +17,10 @@ export function installSecondaryUv(shader){
   const {MATERIAL_PIXELS:pixels,ATTR_UV:layer}=shader.defines;
   const shaderText=shader.fragmentShader;
   const affine='textureTransform[0] = vec3(row1.r, row2.r, 0.0);';
+  const axisY='textureTransform[1] = vec3(row1.g, row2.g, 0.0);';
   const pair='textureSampleBarycoord( attributesArray, ATTR_UV, surfaceHit.barycoord, surfaceHit.faceIndices.xyz )';
   const read='vec2 uv = '+pair+'.xy;';
-  requireLayout(pixels===47&&layer===2&&shaderText.includes(affine)&&shaderText.split(read).length===3&&
+  requireLayout(pixels===47&&layer===2&&shaderText.includes(affine)&&shaderText.includes(axisY)&&shaderText.split(read).length===3&&
     shaderText.includes('uint firstTextureTransformIdx = i + 15u;'));
   const offsets=new Map();
   for(const [,name,n] of shaderText.matchAll(/m\.(\w+)Transform = m\.\1 == - 1 .*readTextureTransform\( tex, firstTextureTransformIdx(?: \+ (\d+)u)? \);/g))
@@ -21,33 +29,44 @@ export function installSecondaryUv(shader){
     [...offsets.values()].every(offset=>offset<pixels*4)&&new Set(offsets.values()).size===16);
   const flags=traceMapChannels.map(key=>offsets.get(key));
   let samples=0;
-  const source=shaderText.replace(affine,'textureTransform[0] = vec3(row1.r, row2.r, row1.a);')
+  const source=shaderText.replace(affine,'textureTransform[0] = vec3(row1.r, row2.r, mod(row1.a,2.));')
+    .replace(axisY,'textureTransform[1] = vec3(row1.g, row2.g, floor(0.5 * row1.a));')
     .replaceAll(read,'vec4 arachneUv = '+pair+'; vec2 uv = arachneUv.xy;')
     .replace(/material\.(\w+)Transform \* vec3\( uv, 1 \)/g,(_,name)=>{
       requireLayout(offsets.has(name));samples++;
       const matrix='material.'+name+'Transform';
-      return matrix+' * vec3((ARACHNE_SECONDARY_UV != 0 && '+matrix+'[0].z > 0.5) ? arachneUv.zw : uv, 1)';
+      const coords=matrix+' * vec3((ARACHNE_SECONDARY_UV != 0 && '+matrix+'[0].z > 0.5) ? arachneUv.zw : uv, 1)';
+      return 'vec3(('+coords+').xy, '+matrix+'[1].z)';
     });
   requireLayout(samples===20); // sixteen surface and four shadow lookups
   shader.fragmentShader=source;
   shader.defines.ARACHNE_SECONDARY_UV=0;
+  shader.defines.ARACHNE_ALIAS_WRAP=0;
   const table=shader.materials,update=table.updateFrom;
   table.updateFrom=function(materials,textures){
     const changed=update.call(this,materials,textures);
-    let active=false,dirty=false;
+    const modes=new Map();
+    for(const texture of textures)modes.set(sourceKey(texture),traceWrapCode(texture));
+    let active=false,dirty=false,aliases=false;
     for(let i=0;i<materials.length;i++){
       const material=materials[i];
       for(let j=0;j<traceMapChannels.length;j++){
         const map=material[traceMapChannels[j]];
         if(!map?.isTexture)continue;
-        const value=Number(map.channel>0);
+        let value=Number(map.channel>0);
         if(value)active=true;
+        const mode=traceWrapCode(map);
+        if(mode!==modes.get(sourceKey(map))){
+          value+=2*(1+mode);
+          aliases=true;
+        }
         const k=i*pixels*4+flags[j];
         if(this.image.data[k]!==value){this.image.data[k]=value;dirty=true;}
       }
     }
     if(dirty&&!changed)this.needsUpdate=true;
     shader.setDefine('ARACHNE_SECONDARY_UV',Number(active));
+    shader.setDefine('ARACHNE_ALIAS_WRAP',Number(aliases));
     return changed||dirty;
   };
 }

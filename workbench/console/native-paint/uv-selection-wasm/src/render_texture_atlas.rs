@@ -214,8 +214,18 @@ pub(super) fn sampling_shader(source: &str, layers: usize, sequence: bool) -> Op
         .replacen(UNIFORM, &sampler, 1);
     // Only filter the visible hit. Shadow rays and secondary bounces keep
     // the original addressing and cost. Shader patches are keyed to 0.0.24.
+    // The UV adapter carries an optional sampler override in uvPrime.z.
+    // Use the upstream form unchanged when the adapter is absent.
+    let overrides = shader.contains("vec4 arachneUv = textureSampleBarycoord(");
+    let bind_samplers = |source: String| {
+        if !overrides { return source; }
+        source.replace(
+            "arachneSampleTexture( vec3( uvPrime.xy, material.",
+            "arachneSampleTexture(uvPrime.z, vec3( uvPrime.xy, material.",
+        )
+    };
     if !sequence {
-        return Some(shader);
+        return Some(bind_samplers(shader));
     }
     let (prefix, rest) = shader.split_at(shader.find("int getSurfaceRecord(")?);
     let call = rest.rfind("getSurfaceRecord(")?;
@@ -249,16 +259,17 @@ pub(super) fn sampling_shader(source: &str, layers: usize, sequence: bool) -> Op
         } else {
             "footprint".to_owned()
         };
-        let filtered = format!("arachneFiltered(vec3(uvPrime.xy, material.{map}), mat2(material.{map}Transform) * {axes})");
+        let mode = if overrides { "uvPrime.z" } else { "0." };
+        let filtered = format!("arachneFiltered(vec3(uvPrime.xy, material.{map}), mat2(material.{map}Transform) * {axes}, {mode})");
         if !surface.contains(&sample) {
             return None;
         }
         surface = surface.replacen(&sample, &filtered, 1);
     }
-    Some(format!(
+    Some(bind_samplers(format!(
         "{prefix}{}\n{surface}",
         include_str!("sequence_texture.glsl")
-    ))
+    )))
 }
 
 /// A composited paint slot holds the CPU frame, scalar/colour channels and

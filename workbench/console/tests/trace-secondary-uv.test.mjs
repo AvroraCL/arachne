@@ -28,6 +28,8 @@ test('the animation atlas uses the selected UV axes for each map after installin
       assert.ok(film.includes('material.'+key+'Transform[0].z > 0.5 ? secondaryFootprint : footprint'));
     const still=renderTextureShader(shader.fragmentShader,2);
     assert.doesNotMatch(still,/secondaryFootprint/);
+    assert.equal(still.split('arachneSampleTexture(uvPrime.z,').length-1,20);
+    assert.equal(film.split('arachneSampleTexture(uvPrime.z,').length-1,16);
   }finally{shader.dispose();}
 });
 
@@ -54,6 +56,28 @@ test('secondary maps read a per-transform selector for both surface and shadow r
   assert.equal(data[23*4+3],0);
   assert.equal(data[(47+15)*4+3],0);
   m.dispose();
+});
+
+test('one texture can be sampled with different UV sets and masks without duplicating atlas data',()=>{
+  const m=material();
+  const repeated=new T.Texture();
+  repeated.wrapS=repeated.wrapT=T.RepeatWrapping;
+  const cutout=repeated.clone();
+  cutout.channel=1;cutout.wrapS=T.MirroredRepeatWrapping;cutout.wrapT=T.ClampToEdgeWrapping;
+  const paint=new T.MeshPhysicalMaterial({map:repeated,emissiveMap:cutout});
+  try{
+    m.materials.updateFrom([paint],[repeated]);
+    assert.equal(m.defines.ARACHNE_ALIAS_WRAP,1);
+    assert.equal(m.materials.image.data[23*4+3],1+2*(1+2+3));
+    m.materials.updateFrom([paint],[cutout]);
+    assert.equal(m.materials.image.data[15*4+3],2);
+    assert.equal(m.materials.image.data[23*4+3],1);
+    cutout.wrapS=cutout.wrapT=T.RepeatWrapping;
+    m.materials.updateFrom([paint],[cutout]);
+    assert.equal(m.defines.ARACHNE_ALIAS_WRAP,0);
+    assert.equal(m.materials.image.data[15*4+3],0);
+    assert.equal(m.materials.image.data[23*4+3],1);
+  }finally{m.dispose();paint.dispose();repeated.dispose();cutout.dispose();}
 });
 
 test('merged BVH keeps true vertex order, normalized interleaved data, and uploads only changed UVs',()=>{

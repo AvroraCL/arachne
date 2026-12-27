@@ -8,7 +8,7 @@ vec4 arachnePage(int row, int cell) {
 }
 #endif
 
-vec4 arachneSampleTexture(vec3 coord) {
+vec4 arachneSampleTexture(float wrapMode, vec3 coord) {
     ivec4 tile = arachneTiles[int(coord.z)];
     #ifdef ARACHNE_UDIM_PAGES
     int flag = textureSize(textures, 0).x * 9;
@@ -37,5 +37,15 @@ vec4 arachneSampleTexture(vec3 coord) {
         return arachneReadRect(tile, baseUV) * arachnePage(row, 999);
     }
     #endif
+    #if defined(ARACHNE_ALIAS_WRAP) && ARACHNE_ALIAS_WRAP
+    if (wrapMode > 0.) {
+        int width = textureSize(textures, 0).x;
+        tile.x = tile.x % width + width * (int(wrapMode) - 1);
+    }
+    #endif
     return arachneReadRect(tile, coord.xy);
+}
+
+vec4 arachneSampleTexture(vec3 coord) {
+    return arachneSampleTexture(0., coord);
 }

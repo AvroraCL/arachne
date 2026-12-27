@@ -3,8 +3,7 @@ import {tracePageTable} from './trace-page-table.mjs';
 import {resourceBudget} from './resource-budget.mjs';
 import {FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
 import {capacity,planRenderTextures,renderTextureShader} from './uv-selection-geometry.mjs';
-
-const wrapCode=mode=>mode===THREE.ClampToEdgeWrapping?1:mode===THREE.MirroredRepeatWrapping?2:0;
+import {traceWrapCode} from './trace-secondary-uv.mjs';
 
 function resizeTexture(source,width,height){
   // Typed/float and compressed maps cannot be drawn into a canvas. Let the
@@ -101,7 +100,7 @@ export function useRenderTextureAtlas(engine,renderer,settings,{shared=false,seq
       for(const [index,source] of textures.entries()){
         const [width,height]=plan.layers[index],size=sources[index];
         const [x,y,page]=plan.offsets[index];
-        const modes=wrapCode(source.wrapS)+3*wrapCode(source.wrapT);
+        const modes=traceWrapCode(source);
         const rect=[x+modes*plan.atlas[0],y+page*plan.atlas[1],width,height];
         if(index<layerCount)material.uniforms.arachneTiles.value.set(rect,index*4);
         const key=[source.id,source.version,source.source?.version,...rect].join('/');

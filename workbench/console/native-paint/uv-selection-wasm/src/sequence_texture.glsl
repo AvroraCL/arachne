@@ -29,16 +29,16 @@ mat2 arachneFootprint(SurfaceHit hit, Ray cameraRay, out mat2 secondary) {
     return mat2(abUV.xy, acUV.xy) * inv * pixel;
 }
 
-vec4 arachneFiltered(vec3 coord, mat2 footprint) {
+vec4 arachneFiltered(vec3 coord, mat2 footprint, float wrapMode) {
     vec2 size = vec2(arachneTiles[int(coord.z)].zw);
     vec2 span = vec2(length(footprint[0] * size), length(footprint[1] * size));
-    if (max(span.x, span.y) <= 1.25) return arachneSampleTexture(coord);
+    if (max(span.x, span.y) <= 1.25) return arachneSampleTexture(wrapMode,coord);
     // Four subpixel taps in the local UV axes. Fade in at minification,
     // cap reach at grazing angles and wrap each tap inside its own tile.
     vec2 weight = smoothstep(vec2(1.25), vec2(2.5), span) * min(vec2(1.), 12. / max(span, vec2(1.)));
     vec2 dx = footprint[0] * weight.x, dy = footprint[1] * weight.y;
     vec3 a = vec3(.375 * dx + .125 * dy, 0.);
     vec3 b = vec3(.375 * dy - .125 * dx, 0.);
-    return .25 * (arachneSampleTexture(coord + a) + arachneSampleTexture(coord - a)
-                + arachneSampleTexture(coord + b) + arachneSampleTexture(coord - b));
+    return .25 * (arachneSampleTexture(wrapMode,coord + a) + arachneSampleTexture(wrapMode,coord - a)
+                + arachneSampleTexture(wrapMode,coord + b) + arachneSampleTexture(wrapMode,coord - b));
 }
