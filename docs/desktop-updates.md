@@ -68,7 +68,9 @@ node tests/update-network-integration.mjs "$RESOURCES" "$NEW_PACKAGE"
 node tests/update-desktop-integration.mjs "$RESOURCES" "$NEW_PACKAGE" "$BROKEN_TEST_PACKAGE"
 ```
 
-[候选工作流](../.github/workflows/desktop-updates.yml) 在主分支及 PR 执行两平台回归。以下流程由维护者单独批准。
+[候选工作流](../.github/workflows/desktop-updates.yml) 在主分支及 PR 验证 Windows、Ubuntu 和 macOS。日常验证优先使用 Apple 芯片的 Mac。若最近 6 小时内 main 上的任务未获分配就失败，或排队已满 10 分钟，新一轮验证会改用 Intel Mac。Intel 也无法分配时会切回 Apple 芯片。已启动的测试失败或手动取消不会触发切换。
+
+切换只影响新任务，不会重启此前的检查。手动验证可通过 `macos_runner` 指定机器。勾选 `prepare` 时，macOS 验证和签名候选包始终使用 ARM64。以下流程由维护者单独批准。
 
 1. 配置 desktop-signing 环境并设置必需审核人。将 Ed25519 公钥 PEM 放入变量 ARACHNE_UPDATE_PUBLIC_KEY，PKCS#8 PEM 私钥放入秘密 ARACHNE_UPDATE_PRIVATE_KEY。私钥不入仓库、不进入构建步骤。密钥泄露需停止发布并通过可信渠道重新安装换钥的宿主。
 2. 将独立的 RSA 审核证书（X.509 PEM）存入环境变量 ARACHNE_REVIEW_CERT。解密私钥仅由审核人在本机保管。审核 main 的提交、版本和日志，手动启动工作流并勾选 prepare。双平台验证通过后在 GitHub 审批签名任务。公开仓库的 Actions 附件仅含加密的 .cms 文件，保留 7 天。工作流无发布写权限。
