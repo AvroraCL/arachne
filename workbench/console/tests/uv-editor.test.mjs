@@ -1076,3 +1076,24 @@ test('manual maps use the selected tile resolution and cannot move across tile b
   edit.restore();
   assert.deepEqual(mesh.points[1],[8.5,-98.5]);
 });
+
+test('frame all UDIM pages, navigate to a single chart, and skip straddling islands on select',async()=>{
+  const {navigationPages,pageIslands,centeredPage,pagePosition,pageDimensions}=await import('../public/uv-page-navigation.mjs');
+  const mesh={points:[[0,0],[1,1],[1,0],[2,-1],[1.4,.1]],groups:[[],[],[],[[0,1],[2,3],[0,4]]]};
+  const layout={size:512,tiles:[{number:1012,size:4096},{number:1999}]};
+  assert.deepEqual(navigationPages(mesh,layout),[1001,1002,1012,1999]);
+  assert.deepEqual(pageIslands(mesh,1001),[0]);
+  assert.deepEqual(pageIslands(mesh,1012),[1]);
+  assert.deepEqual(pageIslands(mesh,1002),[]);
+  assert.deepEqual(pageDimensions(layout,1012,[512,256]),[4096,4096]);
+  assert.deepEqual(pageDimensions(layout,1001,[512,256]),[512,256]);
+  const view={extent:600,width:800,height:400};
+  assert.deepEqual(pagePosition([1001],view,.5),[1,[0,0]]);
+  const [zoom,pan]=pagePosition([1999],view,.5,8192);
+  assert.equal(centeredPage({size:zoom*600,sizeY:zoom*300,pan}),1999);
+  const [all,offset]=pagePosition([1001,1999],view,.5);
+  assert.ok(all*600*9<view.width&&all*300*100<view.height);
+  assert.ok(offset[0]<0&&offset[1]>0);
+  mesh.positionVersion=1;mesh.points[3]=[2,1];
+  assert.deepEqual(pageIslands(mesh,1012),[]);
+});

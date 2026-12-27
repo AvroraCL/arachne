@@ -3,6 +3,7 @@ import {validUVVertex,textureLayout,tileSize} from './texture-layout.mjs';
 import {atlasTiles} from './uv-atlas-tiles.mjs';
 import {selectionPage,editScope} from './uv-edit-scope.mjs';
 import {tilePaintBindings,insideTile} from './uv-tile-paint.mjs';
+import {navigationPages,pageIslands,centeredPage,pagePosition,pageDimensions} from './uv-page-navigation.mjs';
 import {uvTexturePages} from './uv-texture-pages.mjs';
 import {createEditorSidebar} from './editor-sidebar.mjs';
 import {createUVSidebar} from './uv-sidebar.mjs';
@@ -76,10 +77,36 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       const r=b.getBoundingClientRect();list.open({clientX:r.left,clientY:r.bottom},null,items());
     });list.bindTrigger(b);b.classList.add(cls);start.append(b);return b;
   }
-  const fit=()=>setView(1,[0,0]);
+  const layout=()=>textureLayout(project.document,material());
+  const dimensions=n=>pageDimensions(layout(),n,[resolution(),resolution(1)]);
+  const pages=()=>navigationPages(mesh,layout());
+  const fit=()=>setView(...pagePosition(pages(),view(),aspect()));
   const aspect=()=>resolution(1)/resolution();
   const drawTiles=uvTexturePages(signal,schedule);
-  const actual=()=>setView(resolution()/view().extent,[0,0]);
+  function showPage(n,actual=false){
+    setView(...pagePosition([n],view(),aspect(),actual?dimensions(n)[0]:0));
+  }
+  const actual=()=>{
+    const n=centeredPage(view());
+    showPage(n&&pages().includes(n)?n:currentPage()??1001,true);
+  };
+  function pageStatus(){
+    const page=centeredPage(view());
+    if(page>1001&&layout().tiles.some(t=>t.number===page))return {page,size:dimensions(page)[0]};
+  }
+  function pageMenu(){
+    const tiles=pages();
+    if(tiles.length===1)return [];
+    const current=centeredPage(view());
+    return [{label:'定位瓦片',icon:'grid',search:tiles.length>12?'搜索瓦片编号':undefined,
+      children:tiles.map(n=>command('UDIM '+n,()=>showPage(n),dimensions(n).join(' × '),true,n===current?'eye':undefined))}];
+  }
+  function selectPage(page){
+    if(!mesh||pending||drag||transform)return;
+    const ids=pageIslands(mesh,page);
+    if(!ids.length){message='瓦片 '+page+' 内没有完整的 UV 岛';refresh();return;}
+    mode=3;options.overlay=true;setSelection(ids);ctx.onChange();focus();
+  }
   function frameSelection(){
     if(!vertices.size)return;
     const {center:[x,y],width,height}=uvBounds(mesh.points,vertices);
@@ -99,7 +126,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   const check=(label,key,shortcut)=>command(label,()=>toggle(key),shortcut,true,options[key]?'eye':'hidden');
   const heatmaps=[['stretch','显示拉伸'],['density','显示相对密度'],['minimum','显示细节密度']];
   const viewItems=()=>[command('适应全部',fit,'Home',true,'fit'),command('聚焦所选',frameSelection,'F',!!vertices.size,'focus'),
-    command('实际大小',actual,'100%'),null,check('工具栏','tools','T'),check('侧栏','panel','N'),
+    command('实际大小',actual,'100%'),...pageMenu(),null,check('工具栏','tools','T'),check('侧栏','panel','N'),
     check('显示网格','grid'),check('显示贴图','image'),check('固定当前贴图','pinImage'),check('显示内部边','wire'),check('显示 UV','overlay','Shift Z'),null,
     command('检查 UV',showInspection,'',!!mesh,'uv'),
     ...heatmaps.map(([key,label])=>
@@ -126,8 +153,11 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   function selectionItems(){
     const available=!!mesh&&!pending&&!drag&&!transform;
     const edge=available&&mode===1&&!!selected.size;
+    const page=available&&centeredPage(view()),tiles=page&&pages();
+    const inPage=tiles&&tiles.length>1&&tiles.includes(page)?
+      [command('选择瓦片 '+page+' 内的岛',()=>selectPage(page),'',true,'uv')]:[];
     return [command('全选',()=>selectAll(true),'A',!!mesh),command('取消选择',()=>selectAll(false),'Alt A',!!selected.size),
-      command('反选',invert,'Ctrl I',!!mesh),null,command('选择相连 UV',linked,'Ctrl L',!!selected.size),
+      command('反选',invert,'Ctrl I',!!mesh),...inPage,null,command('选择相连 UV',linked,'Ctrl L',!!selected.size),
       command('选择全部 UV 接缝',()=>selectSeam('all'),'',available),
       command('选择未配对边界',()=>selectSeam('unpaired'),'',available),
       command('定位下一处可缝合接缝',()=>findStitch(1),'Alt V',available),
@@ -194,10 +224,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       },
       applied:tile=>{
         options.overlay=true;
-        if(tile>1001){
-          const offset=tile-1001,side=view().extent;
-          setView(1,[-(offset%10)*side,Math.floor(offset/10)*side*aspect()]);
-        }else fit();
+        showPage(tile??1001);
         refresh();
       }
     });
@@ -890,6 +917,6 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   window.addEventListener('blur',()=>{if(drag||transform)cancel();},{signal});
   signal.addEventListener('abort',()=>{cancelAnimationFrame(frame);disposeUVOverlay(overlay);frameSidebar.dispose();menus.forEach(menu=>menu.dispose());});
   refresh();
-  return {sync,schedule,refresh,keydown,pan:()=>tool==='pan',busy:()=>!!drag||!!transform||pending,
+  return {sync,schedule,refresh,keydown,pageStatus,pan:()=>tool==='pan',busy:()=>!!drag||!!transform||pending,
     state:()=>({uvOptions:{...options},uvMode:mode,uvChannel:{scope:channelScope,set:uvSet},uvCursor:cursor.slice(),uvAtlas:{...atlasSettings}})};
 }

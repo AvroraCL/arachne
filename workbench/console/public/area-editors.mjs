@@ -2857,9 +2857,11 @@ function createImageEditor(ctx,bridge,uv){
   });
   function updateStatus(size=extent()){
     const {inspection,status:preview}=uv?uvMaterial():{};
-    const width=uv?imageWidth:textureLayout(project.document,project.document?.source.material).size;
+    const page=uv&&!inspection&&uvEditor?.pageStatus();
+    const width=uv?page?.size??imageWidth:textureLayout(project.document,project.document?.source.material).size;
     const original=sourceSize&&`原图 ${sourceSize[0]} × ${sourceSize[1]}`;
-    const label=original&&!inspection&&!preview?.error&&preview?.phase!=='error'
+    const label=page?'UDIM '+page.page+'　'+page.size+' × '+page.size:
+      original&&!inspection&&!preview?.error&&preview?.phase!=='error'
       ?original+(imageWidth!==sourceSize[0]||imageHeight!==sourceSize[1]?`　画布 ${imageWidth} × ${imageHeight}`:'')
       :materialPreviewText(frame,inspection,preview,project.document?.revision);
     const text=`${Math.round(size*zoom/width*1000)/10}%　${label}`;

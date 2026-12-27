@@ -30,14 +30,17 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   await a.load(project);
   const revision=async()=>(await doc()).revision,initial=await revision();
   await a.menu('移动 UV 时保持涂装');
+  const item=name=>page.getByRole('menuitem',{name,exact:true});
+  const openMenu=label=>a.editor.locator('.uv-toolbar button:visible').filter({hasText:label}).first().click();
   const selectTile=async()=>{
-    await a.key('Home');await a.key('4');await a.key('Alt+a');
-    const {x,y,width,height}=await a.stage.boundingBox(),cx=x+width/2,cy=y+height/2,side=Math.min(width,height)*.2;
-    await delay(500);
-    await page.mouse.move(cx-side,cy-side);await page.mouse.down();
-    await page.mouse.move(cx+side,cy+side,{steps:3});await page.mouse.up();
-    await a.key('Control+i');
+    await a.key('Home');await a.key('Alt+a');
+    await openMenu('视图');await item('定位瓦片').click();await item('UDIM 1012').click();
+    await openMenu('选择');await item('选择瓦片 1012 内的岛').click();
     assert.match(await a.summary.textContent(),/75 \/ 78/);
+    await openMenu('视图');await item('实际大小').click();
+    const status=a.editor.locator('.editor-status-text').first();
+    assert.match(await status.textContent(),/^100%.*UDIM 1012.*4096 × 4096/);
+    await a.key('f');
   };
   await selectTile();
   let prompts=0;
