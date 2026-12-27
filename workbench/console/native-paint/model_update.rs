@@ -63,6 +63,8 @@ struct Request {
     #[serde(default)]
     tiled: Vec<String>,
     #[serde(default)]
+    target_tiles: Vec<u16>,
+    #[serde(default)]
     material_forks: Vec<crate::glb_registration::MaterialFork>,
     input: PathBuf,
     scratch: PathBuf,
@@ -149,6 +151,7 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
         return Err("迁移前请先应用建模变换，并保留材质槽".into());
     }
     config.authored_topology = request.authored_topology;
+    config.target_tiles = request.target_tiles.into_iter().filter(|n| (1002..=1999).contains(n)).collect();
     config.primary_channels = request.primary_channels;
     let mut needs_topology = false;
     if let Some(raw) = &request.modeling {

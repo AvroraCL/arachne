@@ -47,6 +47,8 @@ pub(crate) struct Config {
     pub(crate) retention: Option<Retention>,
     pub(crate) target_material: Option<String>,
     #[serde(skip)]
+    pub(crate) target_tiles: HashSet<u16>,
+    #[serde(skip)]
     pub(crate) primary_channels: Vec<String>,
     texture_import: Option<TextureImport>,
     #[serde(skip)]
@@ -199,7 +201,17 @@ struct Summary {
     maximum: Point,
 }
 
-fn summarize(model: &RegisteredGlb<'_>, metadata: &[u8]) -> Result<Summary> {
+// During an update, the primary stack may no longer touch 1001. Only
+// accept this fallback when every drawable triangle fits entirely inside
+// a configured page. This is not permission to repeat arbitrary UVs.
+fn registered_page(uv: [[f64; 2]; 3], tiles: &HashSet<u16>) -> bool {
+    if !crate::registration_surface::valid_udim_triangle(uv.map(paint_uv)) { return false; }
+    let [x, y] = [0, 1].map(|i| ((uv[0][i] + uv[1][i] + uv[2][i]) / 3.).floor());
+    let number = 1001 + x as u16 + 10 * y as u16;
+    tiles.contains(&number) && uv.iter().all(|&[u, v]| (x..=x + 1.).contains(&u) && (y..=y + 1.).contains(&v))
+}
+
+fn summarize(model: &RegisteredGlb<'_>, metadata: &[u8], mut target: Option<isize>, tiles: &HashSet<u16>) -> Result<Summary> {
     let hierarchy = Hierarchy::from_model(model);
     let worlds = hierarchy.worlds()?;
     let mut digest = Sha256::new();
@@ -236,12 +248,20 @@ fn summarize(model: &RegisteredGlb<'_>, metadata: &[u8]) -> Result<Summary> {
                     let axes = repeat.get(binding.material as usize).copied().unwrap_or_default();
                     if drawable_uv(unit(cross(difference(b, a), difference(c, a))), uv) {
                         usable = accepts_uv(uv, axes);
-                        if !usable { outside.insert(binding.material); }
+                        if !usable {
+                            outside.insert(binding.material);
+                            if target == Some(binding.material) && !registered_page(uv, tiles) {
+                                target = None;
+                            }
+                        }
                     }
                 }
             }
         }
         if usable && known.insert(binding.material) { eligible.push(binding.material); }
+    }
+    if let Some(slot) = target {
+        if !known.contains(&slot) && outside.contains(&slot) { eligible.push(slot); }
     }
     if model.plan.primitives.is_empty() {
         minimum = [-0.5; 3];
@@ -338,7 +358,9 @@ fn prepare_metadata(
         set(&mut metadata.document, "materials", &metadata.materials)?;
     }
     let normalized = serde_json::to_vec(&metadata.document)?;
-    let summary = summarize(model, &normalized)?;
+    let target = config.target_material.as_ref().filter(|_| !config.target_tiles.is_empty())
+        .and_then(|label| metadata.names.iter().position(|n| n == label)).map(|i| i as isize);
+    let summary = summarize(model, &normalized, target, &config.target_tiles)?;
     if let (Some(previous), Some(doc)) = (previous, original) {
         verify_layout(config, previous, model, metadata, &summary.uv, &doc)?;
     }
@@ -461,6 +483,10 @@ fn choose_material(config: &Config, metadata: &SceneMetadata, summary: &Summary,
         if let Some(i) = metadata.names.iter().position(|n| Some(n) == config.target_material.as_ref()) {
             if model.detached_material(&metadata.names[i]) {
                 return Ok(i as isize);
+            }
+            let slot = i as isize;
+            if summary.outside.contains(&slot) && !summary.eligible.contains(&slot) {
+                return Err("原涂装材质已无有效 UV 面。移出 1001 前，请在纹理集添加目标 UDIM 瓦片，并确保每个面都落在已配置的瓦片内".into());
             }
         }
     }
@@ -701,4 +727,20 @@ fn register_source(config: Config, mut input: RegistrationSource<'_>) -> Result<
             "projection_exclude_regions":[],"projection_exclude_materials":[],"guide":{"facing_power":3}}
     }))?;
     Ok(Registration { metadata: normalized, sha, paint })
+}
+
+#[cfg(test)]
+mod udim_registration {
+    use super::*;
+
+    #[test]
+    fn require_configured_page_even_at_shared_udim_edges() {
+        let tiles = HashSet::from([1012, 1999]);
+        assert!(registered_page([[1., 1.], [1., 2.], [2., 2.]], &tiles));
+        assert!(registered_page([[8., 99.], [9., 100.], [9., 99.]], &tiles));
+        assert!(!registered_page([[0., 1.], [0., 2.], [1., 2.]], &tiles));
+        assert!(!registered_page([[1., 1.], [1., 2.], [2.01, 2.]], &tiles));
+        assert!(!registered_page([[9., 99.], [10., 100.], [10., 99.]], &tiles));
+        assert!(!registered_page([[1., 1.], [1., 2.], [2., 2.]], &HashSet::new()));
+    }
 }
