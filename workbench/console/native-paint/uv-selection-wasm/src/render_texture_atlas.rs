@@ -263,6 +263,8 @@ pub(super) fn sequence_paint_size(edge: u32, slots: u32, memory_mib: u32, animat
         4096
     } else if edge > 512 && fits(2048) {
         2048
+    } else if edge > 512 && fits(1024) {
+        1024
     } else {
         512
     }

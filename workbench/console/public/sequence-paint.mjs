@@ -1,8 +1,12 @@
 import {pbrStride} from './material-frame.mjs';
 import {sequencePaintSize} from './uv-selection-geometry.mjs';
 
-export function sequenceResolution(doc,width,height,animated=false){
-  const slots=1+Object.keys(doc.paint.textureSets||{}).length;
+export function sequenceResolution(doc,width,height,animated=false,view){
+  // Detached stacks stay in the archive for future reassignment, but the
+  // viewport only uploads maps for materials still bound to the model.
+  const bound=view?.animationMaterials?.();
+  const sets=doc.paint.textureSets||{};
+  const slots=1+(bound?bound.filter(name=>Object.hasOwn(sets,name)):Object.keys(sets)).length;
   return sequencePaintSize(Math.max(width,height),slots,animated);
 }
 

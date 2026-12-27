@@ -42,7 +42,7 @@ export function compositionViewport(documentState){
     // Upgrade once per scene, not once per frame. Keep the high-resolution
     // maps for subsequent captures until this viewport is released.
     const doc=documentState();
-    const size=quality?sequenceResolution(doc,width,height):512;
+    const size=quality?sequenceResolution(doc,width,height,false,view):512;
     if(materialSize<size)await loadMaterials(size);
     const at=clip?Math.max(clip.start,Math.min(clip.end,source)):0;
     let pose=clip?sampleAnimation(clip,at):[];
@@ -57,7 +57,7 @@ export function compositionViewport(documentState){
     const signature=JSON.stringify(clip?.simulation||doc.paint.renderLighting?.world?.ocean?[at,pose]:pose);
     // Scrubbing can replace the animated map with a preview-sized bake even
     // after the base materials were upgraded. Reuse only sufficient detail.
-    const side=quality&&pose.some(t=>t.kind==='opacity')?sequenceResolution(doc,width,height,true):512;
+    const side=quality&&pose.some(t=>t.kind==='opacity')?sequenceResolution(doc,width,height,true,view):512;
     if(lastPose===signature&&side<=paintSize)return canvas;
     const operations=pose.filter(t=>t.kind==='opacity').map(t=>({id:t.target,opacity:t.values[0]}));
     const body=operations.length?animationPaintRequest(doc,side,operations):'';

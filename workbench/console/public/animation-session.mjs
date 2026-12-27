@@ -336,7 +336,7 @@ export function createSession(project,getView,error,previewPending){
     if(!view)throw Error('请等待三维视口载入');
     const before=frame,snapshot=clip;
     const {start,end,step,count}=framePlan(snapshot,options);
-    exportSide=sequenceResolution(doc(),width,height,true);
+    exportSide=sequenceResolution(doc(),width,height,true,view);
     exporting=true;cancelled=false;
     const liveCamera=clip.tracks.some(t=>t.kind==='camera'&&!t.muted&&(!clip.tracks.some(o=>o.solo)||t.solo));
     const stamp=JSON.stringify([doc().id,doc().revision,doc().textureSetName,width,height,options,clip,

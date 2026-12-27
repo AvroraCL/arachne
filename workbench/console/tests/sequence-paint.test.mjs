@@ -24,6 +24,10 @@ test('sequence composites adapt to texture count and the draft resolution contra
   assert.equal(sequencePaintSize(3840,1,false,16384),4096);
   assert.equal(sequencePaintSize(3840,1,true,16384),2048);
   assert.equal(sequencePaintSize(1920,1,false,4096),2048);
+  assert.equal(sequencePaintSize(1920,8,false,4096),1024);
+  assert.equal(sequencePaintSize(1920,8,true,4096),1024);
+  assert.equal(sequencePaintSize(512,8,false,4096),512);
+  assert.equal(sequencePaintSize(1920,9,false,4096),512);
   assert.equal(sequencePaintSize(1920,32,false,4096),512);
   assert.equal(sequenceResolution({paint:{textureSets:{hull:{}}}},256,256),512);
   const input={revision:7,textureSetName:'Deck'};
@@ -34,4 +38,12 @@ test('cancelled offscreen preparation cannot issue a late paint request',async()
   const signal=AbortSignal.abort();
   const view={setAnimationPaint(){},prepareSequenceMaterials(read){return read('deck',512);}};
   await assert.rejects(prepareSequencePaint(view,{revision:2,id:'p'},512,signal),{name:'AbortError'});
+});
+
+test('detached copies must not reduce resolution on the remaining mesh',()=>{
+  const textureSets=Object.fromEntries(Array.from({length:60},(_,i)=>['old'+i,{}]));
+  const doc={paint:{textureSets}};
+  const view={animationMaterials:()=>['hull','other-glb-only']};
+  assert.equal(sequenceResolution(doc,1920,1080,true),512);
+  assert.equal(sequenceResolution(doc,1920,1080,true,view),2048);
 });

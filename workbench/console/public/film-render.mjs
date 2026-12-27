@@ -72,8 +72,8 @@ export async function renderFilm(job){
     capture=view.beginAnimationExport(width,height,options,()=>false);
     const motion=resolveMotion(clip,doc.paint),windowAt=motionWindow(motion);
     const fallback=packCamera(doc.paint.renderCamera||view.readCamera());
-    const paintSize=sequenceResolution(doc,width,height);
-    const dynamicSize=sequenceResolution(doc,width,height,true);
+    const paintSize=sequenceResolution(doc,width,height,false,view);
+    const dynamicSize=sequenceResolution(doc,width,height,true,view);
     const cuts=motion.markers.filter(m=>m.camera);
     if(movie&&options.temporal&&!useTraceHistory(options))exposure=createExposure(width,height,false,true);
     let previous,previousCamera,paintKey,prepared=false;
