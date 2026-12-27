@@ -1,5 +1,6 @@
 import {readTile,tileMap,textureLayout} from './texture-layout.mjs';
-import {textureInk} from './paint-channels.mjs';
+import {scalarBitmap} from './texture-scalar-bitmap.mjs';
+import {channelSpecs,textureInk} from './paint-channels.mjs';
 import {updateTextureUsage} from './texture-resources.mjs';
 
 // UV pages are disk-backed by the project's source PNGs. Keep only visible
@@ -24,7 +25,9 @@ export function uvTexturePages(signal,refresh){
       try{
         const blob=await readTile(id,asset,controller.signal);
         controller.signal.throwIfAborted();
-        const bitmap=await createImageBitmap(blob,x,y,w,h,{resizeWidth:Math.min(w,side),resizeHeight:Math.min(h,side),resizeQuality:'high'});
+        const resize={resizeWidth:Math.min(w,side),resizeHeight:Math.min(h,side),resizeQuality:'high'};
+        const bitmap=entry.scalar?await scalarBitmap(blob,{...resize,crop:[x,y,w,h],signal:controller.signal}):
+          await createImageBitmap(blob,x,y,w,h,resize);
         if(images.get(key)!==entry)bitmap.close();
         else{entry.bitmap=bitmap;report();refresh();}
       }catch(e){if(!controller.signal.aborted)console.warn(e.message);}
@@ -65,10 +68,11 @@ export function uvTexturePages(signal,refresh){
         // Respect the independent page resolution. Retain the decoder's
         // existing per-crop memory cap, even on a large or 2x display.
         const side=Math.min(2048,tile.size??layout.size,projected);
-        const key=[doc.id,t.asset,x,y,w,h,side].join('/');
+        const scalar=channelSpecs[channel].type==='scalar';
+        const key=[doc.id,t.asset,x,y,w,h,side,scalar].join('/');
         keep.add(key);
         if(!images.has(key)){
-          images.set(key,{id:doc.id,asset:t.asset,x,y,w,h,side,controller:new AbortController()});pending=true;
+          images.set(key,{id:doc.id,asset:t.asset,x,y,w,h,side,scalar,controller:new AbortController()});pending=true;
         }
         const bmp=images.get(key).bitmap;
         if(bmp)g.drawImage(bmp,l+x*size/source.width,b+y*sizeY/source.height,w*size/source.width,h*sizeY/source.height);
