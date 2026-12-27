@@ -20,6 +20,7 @@ export async function scalarBrush(base,channel,side,signal){
   }
   return {
     fitMask:blob=>send({blob,maskSide:side}),
+    fitOverlay:blob=>send({blob,overlaySide:side}),
     async repair(runs,mode,donor){
       // Never transfer the original run buffer. Other synchronized
       // channels in the same stroke may still need it.

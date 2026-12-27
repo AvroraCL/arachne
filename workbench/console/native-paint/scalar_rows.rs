@@ -1,5 +1,5 @@
 //! Shared native/WASM scalar resampling. R is data, not color. Only stroke
-//! masks multiply R by alpha, and that product is filtered before rounding.
+//! masks and overlays filter the product of R and alpha before rounding.
 use super::filter::{windows, Kernel, Window};
 use png::BitDepth;
 use std::{
@@ -26,6 +26,27 @@ pub(super) fn write<R: BufRead + Seek>(
     coverage: bool,
     stream: &mut dyn Write,
 ) -> io::Result<()> {
+    write_rows::<1, _>(reader, side, coverage, stream)
+}
+
+// Only the brush codec needs a separate alpha plane. The same resampling
+// code handles the opaque R and coverage-only native paths without paying
+// for a second component on those paths.
+#[allow(dead_code)]
+pub(super) fn write_overlay<R: BufRead + Seek>(
+    reader: &mut png::Reader<R>,
+    side: usize,
+    stream: &mut dyn Write,
+) -> io::Result<()> {
+    write_rows::<2, _>(reader, side, true, stream)
+}
+
+fn write_rows<const N: usize, R: BufRead + Seek>(
+    reader: &mut png::Reader<R>,
+    side: usize,
+    coverage: bool,
+    stream: &mut dyn Write,
+) -> io::Result<()> {
     let src = reader.info();
     let (w, h) = (src.width as usize, src.height as usize);
     let (color, depth) = reader.output_color_type();
@@ -47,7 +68,8 @@ pub(super) fn write<R: BufRead + Seek>(
         }
     }
     let weighted = coverage && color.samples() % 2 == 0;
-    let red = |pixel: &[u8]| {
+    let full = if bytes == 1 { 255. } else { 65535. };
+    let component = |pixel: &[u8], k: usize| {
         let value = |offset| {
             if bytes == 1 {
                 pixel[offset] as f64
@@ -55,8 +77,14 @@ pub(super) fn write<R: BufRead + Seek>(
                 u16::from_be_bytes([pixel[offset], pixel[offset + 1]]) as f64
             }
         };
-        if weighted {
-            value(0) * value(stride - bytes) / (if bytes == 1 { 255. } else { 65535. })
+        if k == 1 {
+            if weighted {
+                value(stride - bytes)
+            } else {
+                full
+            }
+        } else if weighted {
+            value(0) * value(stride - bytes) / full
         } else {
             value(0)
         }
@@ -90,13 +118,19 @@ pub(super) fn write<R: BufRead + Seek>(
         y += 1;
         Ok(())
     };
-    let mut out = vec![0; side * bytes];
+    let mut out = vec![0; side * bytes * N];
     if w == side && h == side {
         for _ in 0..side {
             read(&mut |row| {
-                for (dest, src) in out.chunks_exact_mut(bytes).zip(row.chunks_exact(stride)) {
-                    if weighted {
-                        store(dest, red(src));
+                for (dest, src) in out
+                    .chunks_exact_mut(bytes * N)
+                    .zip(row.chunks_exact(stride))
+                {
+                    if N == 2 {
+                        dest[..bytes].copy_from_slice(&src[..bytes]);
+                        store(&mut dest[bytes..], component(src, 1));
+                    } else if weighted {
+                        store(dest, component(src, 0));
                     } else {
                         dest.copy_from_slice(&src[..bytes]);
                     }
@@ -109,7 +143,7 @@ pub(super) fn write<R: BufRead + Seek>(
     // Only hold horizontal rows still needed by the vertical filter.
     let axis = |n| windows(n, side, 0.0, n as f32, Kernel::Lanczos, |v| v);
     let xs = axis(w);
-    let mut band = VecDeque::<Vec<f64>>::new();
+    let mut band = VecDeque::<Vec<[f64; N]>>::new();
     let mut top = 0;
     for window in axis(h) {
         while top < window.start {
@@ -118,12 +152,31 @@ pub(super) fn write<R: BufRead + Seek>(
         }
         while band.len() < window.weights.len() {
             read(&mut |row| {
-                let data = |i: usize| red(&row[i * stride..]);
-                band.push_back(xs.iter().map(|x| filter(x, data)).collect());
+                band.push_back(
+                    xs.iter()
+                        .map(|x| {
+                            std::array::from_fn(|k| filter(x, |i| component(&row[i * stride..], k)))
+                        })
+                        .collect(),
+                );
             })?;
         }
-        for (x, dest) in out.chunks_exact_mut(bytes).enumerate() {
-            store(dest, filter(&window, |j| band[j - top][x]));
+        for (x, dest) in out.chunks_exact_mut(bytes * N).enumerate() {
+            let at = |k: usize| filter(&window, |j| band[j - top][x][k]);
+            if N == 2 {
+                // Filter associated values first. Dividing before the
+                // vertical pass would bleed hidden RGB into the edges.
+                let alpha = at(1);
+                let value = if alpha >= 0.5 {
+                    at(0) * full / alpha
+                } else {
+                    0.
+                };
+                store(&mut dest[..bytes], value);
+                store(&mut dest[bytes..], alpha);
+            } else {
+                store(dest, at(0));
+            }
         }
         stream.write_all(&out)?;
     }

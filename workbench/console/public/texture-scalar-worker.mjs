@@ -20,7 +20,7 @@ function sendFile(codec,ptr){
   if(!ptr||!size)throw Error('无法写入 16 位瓦片');
   self.postMessage({file:new Blob([new Uint8Array(codec.memory.buffer,ptr,size)],{type:'image/png'})});
 }
-self.onmessage=async({data:{blob,side,opacity,mask,maskSide,repairSide,smear,donor,donorSide,repairFinish}})=>{
+self.onmessage=async({data:{blob,side,opacity,mask,maskSide,overlaySide,repairSide,smear,donor,donorSide,repairFinish}})=>{
   try{
     const {encoder:codec}=await import('./texture-codec.mjs');
     if(repairFinish)return sendFile(codec,codec.paint16_repair_finish());
@@ -35,9 +35,9 @@ self.onmessage=async({data:{blob,side,opacity,mask,maskSide,repairSide,smear,don
         self.postMessage({next});
         return;
       }
-      if(maskSide){
-        const image=codec.paint16_fit_mask(maskSide);
-        if(!image)throw Error('无法适配蒙版，请使用不超过 8192 像素的单帧 16 位 PNG');
+      if(maskSide||overlaySide){
+        const image=maskSide?codec.paint16_fit_mask(maskSide):codec.paint16_fit_overlay(overlaySide);
+        if(!image)throw Error('无法适配'+(maskSide?'蒙版':'笔触')+'，请使用不超过 8192 像素的单帧 16 位 PNG');
         return sendFile(codec,image);
       }
       if(mask)await stage(codec.memory,ptr+blob.size,mask);

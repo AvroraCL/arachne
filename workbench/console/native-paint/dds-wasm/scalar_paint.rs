@@ -195,6 +195,10 @@ impl Layer {
     }
 
     fn fit_mask(&mut self, side: usize) -> Option<()> {
+        self.fit_layer(side, false)
+    }
+
+    fn fit_layer(&mut self, side: usize, overlay: bool) -> Option<()> {
         if self.done
             || self.file.len() > MAX_FILE
             || !matches!(side, 512 | 1024 | 2048 | 4096 | 8192)
@@ -219,13 +223,21 @@ impl Layer {
         let mut out = Vec::new();
         let mut encoder = png::Encoder::new(&mut out, side as u32, side as u32);
         encoder.set_depth(png::BitDepth::Sixteen);
-        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_color(if overlay {
+            png::ColorType::GrayscaleAlpha
+        } else {
+            png::ColorType::Grayscale
+        });
         encoder.set_filter(png::Filter::Up);
         encoder.set_compression(png::Compression::Fast);
         let mut writer = encoder.write_header().ok()?;
         {
             let mut stream = writer.stream_writer().ok()?;
-            scanlines::write(&mut reader, side, true, &mut stream).ok()?;
+            if overlay {
+                scanlines::write_overlay(&mut reader, side, &mut stream).ok()?;
+            } else {
+                scanlines::write(&mut reader, side, true, &mut stream).ok()?;
+            }
             stream.finish().ok()?;
         }
         writer.finish().ok()?;
@@ -268,6 +280,17 @@ pub extern "C" fn paint16_stroke(opacity: u32, mask_offset: usize) -> bool {
 pub extern "C" fn paint16_fit_mask(side: usize) -> *const u8 {
     LAYER.with_borrow_mut(|layer| {
         if layer.fit_mask(side).is_some() {
+            layer.file.as_ptr()
+        } else {
+            ptr::null()
+        }
+    })
+}
+
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn paint16_fit_overlay(side: usize) -> *const u8 {
+    LAYER.with_borrow_mut(|layer| {
+        if layer.fit_layer(side, true).is_some() {
             layer.file.as_ptr()
         } else {
             ptr::null()
@@ -375,6 +398,31 @@ mod tests {
         let mut bytes = vec![0; 512 * 512 * 2];
         reader.next_frame(&mut bytes).unwrap();
         assert_eq!(bytes, expected.to_be_bytes().repeat(512 * 512));
+    }
+
+    #[test]
+    fn resize_overlay_filters_coverage_before_unassociating_height() {
+        let mut layer = Layer::default();
+        let mut png = png::Encoder::new(&mut layer.file, 2, 1);
+        png.set_color(png::ColorType::GrayscaleAlpha);
+        png.set_depth(png::BitDepth::Sixteen);
+        let mut writer = png.write_header().unwrap();
+        writer
+            .write_image_data(&[255, 255, 0, 0, 0x13, 0x5c, 255, 255])
+            .unwrap();
+        writer.finish().unwrap();
+        layer.fit_layer(512, true).unwrap();
+        let (mut reader, stride, sample) = plane(&layer.file, 512).unwrap();
+        assert_eq!((stride, sample), (4, 2));
+        let mut edge = false;
+        for px in reader.next_row().unwrap().unwrap().data().chunks_exact(4) {
+            let a = u16::from_be_bytes([px[2], px[3]]);
+            if a > 0 {
+                assert_eq!(&px[..2], &[0x13, 0x5c]);
+                edge |= a < 65535;
+            }
+        }
+        assert!(edge);
     }
 
     #[test]

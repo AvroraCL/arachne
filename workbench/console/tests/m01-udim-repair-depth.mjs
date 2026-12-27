@@ -72,7 +72,24 @@ await withUVBrowser(async({base,project,page})=>{
     const hidden=await pixels();
     await save('smear');
     const smeared=await pixels();
-    return {painted,partial,hidden,smeared};
+    // Cover a whole tile with a constant donor. Changing the destination
+    // size must not quantize the editable overlay on its next recomposite.
+    const all=new DataView(new ArrayBuffer(512*512*11));
+    for(let i=0;i<512*512;i++){
+      all.setUint16(i*11,i>>9,true);all.setUint16(i*11+2,i&511,true);
+      all.setUint16(i*11+4,1012,true);all.setUint8(i*11+10,255);
+    }
+    tile.runs=all;
+    await save(mode);
+    const layout=structuredClone(doc.paint.textureLayout);
+    layout[slot].tiles.find(t=>t.number===1001).size=1024;
+    const changed=await fetch(endpoint+'/paint/commands',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({revision:doc.revision,operations:[{op:'textureLayout',layout}]})});
+    if(!changed.ok)throw Error((await changed.text()).slice(0,240));
+    doc=await (await fetch(endpoint)).json();
+    await updateStroke(doc,slot,channel,1001,2,{opacity:100},bridge,signal);
+    const resized=await pixels();
+    return {painted,partial,hidden,smeared,resized};
   },{project,slot,channel,mode});
   for(const [name,scale] of [['painted',1],['partial',.37],['hidden',0],['smeared',.58]]){
     const png=Buffer.from(images[name],'base64');
@@ -87,4 +104,8 @@ await withUVBrowser(async({base,project,page})=>{
     console.log(name,'donor',actual.readUInt16LE(4),'expected',expected.readUInt16LE(4));
     assert.equal(actual.compare(expected),0,name);
   }
+  const resized=await sharp(Buffer.from(images.resized,'base64')).toColourspace('grey16').raw({depth:'ushort'}).toBuffer();
+  assert.equal(resized.length,1024*1024*2);
+  console.log('resized',resized.readUInt16LE(0),'expected',donor);
+  assert.ok(new Uint16Array(resized.buffer,resized.byteOffset,resized.length/2).every(v=>v===donor));
 });
