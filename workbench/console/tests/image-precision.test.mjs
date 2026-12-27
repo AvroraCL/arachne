@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import sharp from 'sharp';
 import {unifyProjectImageColors} from '../public/image-color-spaces.mjs';
 import {imageDocumentOperation} from '../public/image-documents.mjs';
-import {imageExportInput,imageNativeRegionInput} from '../paint.mjs';
+import {imageDocumentInput,imageExportInput,imageNativeRegionInput} from '../paint.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 import {brushGridScale,documentFrame,previewDimensions} from '../public/image-document-size.mjs';
 
@@ -194,6 +194,29 @@ test('maximum blur keeps the full halo on a wide draft and odd-origin native det
         assert.ok(tile.subarray(1).equals(expected));
       }
     }
+  }
+});
+
+test('dropper windows and partial move strips preserve blur, masks and samples against the editing-grid edge',async()=>{
+  const paint={layers:[],assets:{}},doc={paint,revision:1},request={revision:1,documentId:'art'};
+  const edit=operation=>imageDocumentOperation(paint,{op:'image',documentId:'art',...operation});
+  edit({action:'create',patch:{width:4096,height:256}});
+  edit({action:'addLayer',kind:'pixel',layerId:'ink'});
+  edit({action:'stroke',layerId:'ink',target:'pixels',stroke:{uv:true,stamps:[[.5,.5],[.99,.5],[1,.5]],
+    radius:28/4096,opacity:.92,hardness:.73,spacing:.18,flow:.7,color:'#e53b26',erase:false}});
+  edit({action:'addLayer',kind:'adjustment',layerId:'blur',patch:{adjustment:{type:'gaussianBlur',radius:12.25}}});
+  Object.assign(paint.imageDocuments.art.layers.at(-1),{opacity:.75,maskEnabled:true,maskBase:.6});
+  const invoke=(cmd,input)=>execFileSync(paintToolsExecutable(),[cmd],{input:JSON.stringify(input),maxBuffer:8388608});
+  const png=invoke('image-export',await imageExportInput(doc,request,{}));
+  const plain={...doc,paint:structuredClone(paint)};plain.paint.imageDocuments.art.layers.pop();
+  const ink=invoke('image-export',await imageExportInput(plain,request,{}));
+  for(const window of [[2048,2048,1,1],[4095,2048,1,1],[4045,1998,51,101],[3071,2041,1025,13]]){
+    const [left,top,width,height]=window;
+    const query={...request,window,windowOnly:true,...(width<=101?{sampleScope:'merged'}:{isolatedImageLayer:'ink'})};
+    const tile=invoke('image-preview',imageDocumentInput(doc,query));
+    const expected=await sharp(width<=101?png:ink).extract({left,top:top-1920,width,height}).ensureAlpha().raw().toBuffer();
+    assert.equal(tile[0],87);assert.ok(expected.some(Boolean));
+    assert.ok(tile.subarray(1).equals(expected),'dropper mismatch at '+window);
   }
 });
 

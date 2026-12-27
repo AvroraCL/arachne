@@ -455,24 +455,20 @@ pub(crate) fn render_document_strip(
     let document = Document::deserialize(raw)?;
     let layers = prepare_layers(authored, document.color_space)?;
     let mut raster = vec![[0; 4]; width * height];
-    // Match the square windows used by the live compositor so masks and
-    // filters keep the same neighborhood at each internal tile boundary.
+    // The dropper uses this same route for one pixel or an edge-clipped
+    // average. Plan only the requested area plus the stack's filter halo;
+    // TILE caps large move strips, it isn't a minimum sampling footprint.
     for row in (0..height).step_by(TILE) {
         for col in (0..width).step_by(TILE) {
             let x = left + col;
             let y = top + row;
             let size = [(width - col).min(TILE), (height - row).min(TILE)];
-            let [tile_x, tile_y] = [x, y].map(|n| n.min(EDITING_SIDE - TILE));
-            let mut plan = document.plan(
-                OutputFrame::GridRegion([tile_x, tile_y, TILE, TILE]), authored, &layers,
+            let plan = document.plan(
+                OutputFrame::GridRegion([x, y, size[0], size[1]]), authored, &layers,
             )?;
-            let Some([px, py, side]) = plan.window else {
+            if plan.window.is_none() {
                 return Ok(());
-            };
-            plan.frame = PreviewFrame::for_document(
-                [side; 2], size, [x, y, size[0], size[1]].map(|n| n as f64),
-                EDITING_SIDE, Some(size), Some([px, py]),
-            ).ok_or("图像文档输出范围无效")?;
+            }
             render_stack(&mut renderer, &document, authored, &layers, plan,
                 |pixels, side, frame, space| {
                     write_native_frame_region(pixels, side, frame, space, &mut raster[row * width + col..], width);
