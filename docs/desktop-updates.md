@@ -53,11 +53,13 @@ Rust 桌面管理器持有启动锁，在安装包原有的 Node 运行时中执
 ```sh
 node scripts/build-paint-kernel.mjs
 node --test tests/update.test.mjs tests/animation.test.mjs
-cargo test --locked --release --manifest-path native-paint/Cargo.toml --lib restore_archive
 node tests/project-compatibility-integration.mjs
+cargo test --locked --release --manifest-path native-paint/Cargo.toml --lib restore_archive --config profile.release.package.arachne_paint.opt-level=1
 ```
 
 M-01 归档和插件测试各自使用独立的工作目录、服务和端口。至少有 3 个可用逻辑处理器和 6 GiB 内存时，两组测试并行运行。插件联调和空间编辑仍按顺序执行。排查并发问题时设置环境变量 `ARACHNE_SERIAL_COMPAT=1` 即可串行复测。两种方式执行相同的检查。
+
+工作台和 CLI 使用标准 Release 构建。最后一条命令只在编译归档测试程序时把 `arachne_paint` 的优化级别调为 1，保留原有测试和断言。删除末尾的 `--config` 参数及其值即可按默认优化级别复核。
 
 Rust 验证仓库中 M-01、R17、汐羽及两份 Mavic 工程的预览、展开、模型指纹和原文件完整性。M-01 用例固定旧工程的几何和 UV 指纹，检查只读预览无写入，在副本增加动画，导出、重启、重开，对比材质、图层、蒙版、灯光、动画采样及两次 CPU 渲染的 PNG 摘要。只在该回归进程固定随机数。同机前后对照不保证跨平台像素相同。
 

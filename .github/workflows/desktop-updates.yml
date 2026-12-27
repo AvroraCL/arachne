@@ -85,7 +85,10 @@ jobs:
       - run: node scripts/build-paint-kernel.mjs
       - run: node --test tests/update.test.mjs tests/animation.test.mjs
       - run: node tests/project-compatibility-integration.mjs
-      - run: cargo test --locked --release --manifest-path native-paint/Cargo.toml --lib restore_archive
+      # Cargo links a separate libtest executable for all core tests before
+      # filtering. Keep release semantics and dependency optimizations, but
+      # spend less time optimizing that executable. M-01 uses the stock build.
+      - run: cargo test --locked --release --manifest-path native-paint/Cargo.toml --lib restore_archive --config profile.release.package.arachne_paint.opt-level=1
   candidates:
     needs: verify
     if: github.event_name == 'workflow_dispatch' && inputs.prepare && github.ref == 'refs/heads/main'
