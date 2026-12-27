@@ -1,6 +1,6 @@
 //! Keep stationary islands in place. For a partial pack use maximal empty
 //! rectangles so that gaps above, below and between locked charts are usable.
-use super::uv_atlas::{Chart, Placement, SIDE};
+use super::uv_atlas::{Chart, Placement};
 
 #[derive(Clone, Copy)]
 struct Rect {
@@ -22,16 +22,16 @@ impl Rect {
 }
 pub(super) struct Space(Vec<Rect>);
 impl Space {
-    pub(super) fn reserve(stationary: &[Chart], pad: f64) -> Option<Self> {
+    pub(super) fn reserve(stationary: &[Chart], pad: f64, size: [f64; 2]) -> Option<Self> {
         let mut room = Self(vec![Rect {
             l: pad,
             t: pad,
-            r: SIDE,
-            b: SIDE,
+            r: size[0],
+            b: size[1],
         }]);
         for chart in stationary {
-            let [x, y] = chart.min.map(|v| v * SIDE);
-            let [w, h] = chart.size.map(|v| v * SIDE);
+            let [x, y] = [chart.min[0] * size[0], chart.min[1] * size[1]];
+            let [w, h] = [chart.size[0] * size[0], chart.size[1] * size[1]];
             room.subtract(
                 Rect {
                     l: x.floor(),

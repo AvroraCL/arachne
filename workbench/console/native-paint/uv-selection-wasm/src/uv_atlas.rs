@@ -31,6 +31,7 @@ struct Request {
     parts: Vec<Part>,
     angle: Option<f64>,
     margin: u32,
+    size: Option<[u32; 2]>,
     rotate: bool,
     #[serde(default)]
     normalize: bool,
@@ -265,10 +266,9 @@ pub(super) struct Placement {
     pub(super) y: f64,
     pub(super) turn: bool,
 }
-pub(super) const SIDE: f64 = 4096.0;
 // Integer pixel skyline. A single gap is reserved between neighbors and
 // on the tile boundary. Try both orientations without reflecting the UVs.
-fn place(charts: &[Chart], scale: f64, pad: f64, rotate: bool) -> Option<Vec<Placement>> {
+fn place(charts: &[Chart], scale: f64, pad: f64, rotate: bool, size: Uv) -> Option<Vec<Placement>> {
     let mut skyline = vec![(pad, pad)];
     let mut result = Vec::with_capacity(charts.len());
     for c in charts {
@@ -284,7 +284,7 @@ fn place(charts: &[Chart], scale: f64, pad: f64, rotate: bool) -> Option<Vec<Pla
                 (width, height)
             };
             for (i, &(x, y)) in skyline.iter().enumerate() {
-                if x + w > SIDE {
+                if x + w > size[0] {
                     break;
                 }
                 let mut top = y;
@@ -294,7 +294,7 @@ fn place(charts: &[Chart], scale: f64, pad: f64, rotate: bool) -> Option<Vec<Pla
                     }
                     top = top.max(base);
                 }
-                if top + h > SIDE {
+                if top + h > size[1] {
                     continue;
                 }
                 let candidate = (top + h, x, turn, i, x + w, top);
@@ -307,7 +307,7 @@ fn place(charts: &[Chart], scale: f64, pad: f64, rotate: bool) -> Option<Vec<Pla
         let j = skyline.partition_point(|&(a, _)| a < end);
         let tail = skyline[j - 1].1;
         skyline.splice(i..j, [(x, height)]);
-        if end < SIDE && skyline.get(i + 1).is_none_or(|s| s.0 > end) {
+        if end < size[0] && skyline.get(i + 1).is_none_or(|s| s.0 > end) {
             skyline.insert(i + 1, (end, tail));
         }
         result.push(Placement { x, y, turn });
@@ -333,7 +333,7 @@ pub(crate) fn unwrap_mesh(positions: Vec<Point>, indices: Vec<usize>) -> Result<
         seams: Vec::new(), selected: None,
     };
     let layout = layout(Request {
-        parts: vec![part], angle: Some(55.), margin: 2, rotate: true,
+        parts: vec![part], angle: Some(55.), margin: 2, size: None, rotate: true,
         normalize: false, correct: false, keep_size: false,
     }, 1024)?;
     Ok(layout.coords.into_iter().next().unwrap())
@@ -342,6 +342,16 @@ pub(crate) fn unwrap_mesh(positions: Vec<Point>, indices: Vec<usize>) -> Result<
 fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
     if !(1..=128).contains(&req.margin) || req.angle.is_some_and(|a| !(1.0..=85.0).contains(&a)) {
         return Err("请检查切分角度和 UV 间距");
+    }
+    // Legacy atlas jobs and native model import use a square 4K reference.
+    let pixels = req.size.unwrap_or([4096, 4096]);
+    if !pixels.iter().all(|n| (1..=65536).contains(n)) {
+        return Err("贴图尺寸无效");
+    }
+    let size = pixels.map(f64::from);
+    let longest_side = size[0].max(size[1]);
+    if size[0].min(size[1]) <= 2. * f64::from(req.margin) {
+        return Err("间距大于贴图可用空间，请减小间距");
     }
     let mut coords = Vec::new();
     let mut charts = Vec::new();
@@ -375,6 +385,17 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
                 if p.selected.as_ref().is_some_and(|ids| !ids.contains(&id)) {
                     stationary.push(chart(part, faces, &out));
                 } else if req.angle.is_none() {
+                    // Keep stationary corners bit-exact. Move and rotate the
+                    // others in pixel aspect, including proportional scaling
+                    // and chart correction on a non-square texture.
+                    if size[0] != size[1] {
+                        for &face in &faces {
+                            for point in &mut out[3 * face..3 * face + 3] {
+                                point[0] *= size[0] / longest_side;
+                                point[1] *= size[1] / longest_side;
+                            }
+                        }
+                    }
                     charts.push(chart(part, faces, &out));
                 }
             }
@@ -442,16 +463,16 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
         if charts.len() > 4096 || stationary.len() > 8192 {
             return Err("局部布局过于复杂，请分批选择或改为全部打包");
         }
-        Some(Space::reserve(&stationary, pad).ok_or("空闲区域过碎，请减小间距或改为全部打包")?)
+        Some(Space::reserve(&stationary, pad, size).ok_or("空闲区域过碎，请减小间距或改为全部打包")?)
     };
-    let (mut lo, mut hi) = (0., SIDE / extent);
+    let (mut lo, mut hi) = (0., longest_side / extent);
     let mut result = None;
     for _ in 0..if req.keep_size { 1 } else { 22 } {
-        let scale = if req.keep_size { SIDE } else { (lo + hi) * 0.5 };
+        let scale = if req.keep_size { longest_side } else { (lo + hi) * 0.5 };
         let placed = if let Some(space) = &reserved {
             space.pack(&charts, scale, pad, req.rotate)
         } else {
-            place(&charts, scale, pad, req.rotate)
+            place(&charts, scale, pad, req.rotate, size)
         };
         if let Some(placed) = placed {
             lo = scale;
@@ -476,7 +497,7 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
             for pt in tri.iter_mut() {
                 let (a, b) = (pt[0] - c.min[0], pt[1] - c.min[1]);
                 let (x, y) = if pos.turn { (c.size[1] - b, a) } else { (a, b) };
-                *pt = [(pos.x + x * lo) / SIDE, (pos.y + y * lo) / SIDE];
+                *pt = [(pos.x + x * lo) / size[0], (pos.y + y * lo) / size[1]];
             }
             coverage += area(tri[0], tri[1], tri[2]).abs() * 0.5;
         }

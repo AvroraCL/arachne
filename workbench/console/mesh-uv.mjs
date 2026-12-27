@@ -121,7 +121,9 @@ export function planUVEdit(file,{material,changes,udim,keepPaint,set=0}){
 
 // Generate and preview exactly the same layout as the final write. No
 // client-supplied triangle indices or projected coordinates are trusted.
-export function planUVAtlas(file,{material,set=0,method,angle,rotate,margin,selection,normalize=false,keepSize=false,correct=false},preview=false){
+export function planUVAtlas(file,{material,set=0,method,angle,rotate,margin,size,selection,normalize=false,keepSize=false,correct=false},preview=false){
+  if(size!==undefined&&(!Array.isArray(size)||size.length!==2||size.some(n=>!Number.isInteger(n)||n<1||n>65536)))
+    throw Error('贴图尺寸无效');
   if(!['unwrap','pack'].includes(method)||[rotate,normalize,keepSize,correct].some(v=>typeof v!=='boolean')||!Number.isSafeInteger(margin)||margin<1||margin>128||
     (method==='unwrap'&&!Number.isFinite(angle)))throw Error('UV 布局参数无效');
   const targets=parts(file,material);
@@ -137,7 +139,7 @@ export function planUVAtlas(file,{material,set=0,method,angle,rotate,margin,sele
     const matrix=method==='unwrap'||normalize||correct?worldMatrix(file.doc,node).elements:undefined;
     return {part,positions,indices,groups,uv,matrix,selected:selection?.[i],seams:part.extras?.arachneSeams};
   });
-  const {coords,count,area,fixed,adjusted}=packedUVAtlas({parts:input,margin,rotate,angle:method==='unwrap'?angle:null,normalize,keepSize,correct});
+  const {coords,count,area,fixed,adjusted}=packedUVAtlas({parts:input,margin,size,rotate,angle:method==='unwrap'?angle:null,normalize,keepSize,correct});
   if(preview)return {coords:coords.map(a=>Array.from({length:a.length/2},(_,i)=>[a[i*2],a[i*2+1]])),
     count,area,...fixed&&{fixed},...adjusted&&{adjusted}};
   return targets.map(({node,primitive},i)=>{

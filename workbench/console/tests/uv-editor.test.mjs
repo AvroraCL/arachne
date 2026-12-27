@@ -186,6 +186,57 @@ test('auto unwrap previews match the saved cube, with padded non-overlapping isl
     await assert.rejects(evaluateMesh(bytes,{operation:{...operation,...options}}),/参数|间距/);
 });
 
+test('tile pixels determine real pack and unwrap gaps, legacy commands retain 4096 behavior',async()=>{
+  const bytes=cube();
+  for(const method of ['pack','unwrap']){
+    const run=size=>evaluateMesh(bytes,{operation:atlas(bytes,method,{size})});
+    assert.deepEqual((await run(undefined)).bytes,(await run([4096,4096])).bytes);
+    for(const side of [1024,8192]){
+      const {bytes:output,transfer}=await run([side,side]);
+      const {layout}=readUVLayout(unpack(output),atlas(bytes).material);
+      const mesh=uvTopology(layout);
+      checkPacking(mesh,8/side);
+      assert.equal(Math.min(...mesh.points.flat())*side,8);
+      assert.equal(inflateSync(Buffer.from(transfer.to,'base64')).length,layout[0].corners.length*8);
+    }
+    for(const size of [[],null,[512,0],[1024,1024.5],[2048,65537]])await assert.rejects(run(size),/尺寸/);
+    await assert.rejects(run([512,16]),/间距/);
+  }
+});
+
+test('rectangular texture packing rotates in pixel space and preserves untouched corners during a partial pack',async()=>{
+  const {doc,bin}=unpack(cube()),out=writer(doc,bin),part=doc.meshes[0].primitives[0];
+  delete part.extras;
+  part.attributes={
+    POSITION:out.attribute([0,0,0,2,0,0,2,1,0,0,1,0],'VEC3',5126),
+    TEXCOORD_0:out.attribute([.1,.1,.9,.1,.9,.14,.1,.14],'VEC2',5126)};
+  part.indices=out.attribute([0,1,2,2,3,0],'SCALAR',5125);
+  const bytes=out.finish(),size=[256,1024],material=atlas(bytes).material;
+  const pack=async opts=>unpack((await evaluateMesh(bytes,{operation:atlas(bytes,'pack',{size,...opts})})).bytes);
+  const spans=file=>{
+    const [p]=readUVLayout(file,material).layout;
+    return size.map((scale,k)=>{
+      const values=p.vertices.map(pair=>pair[k]*scale);
+      assert.ok(Math.min(...values)>=8-1e-4&&Math.max(...values)<=scale-8+1e-4);
+      return Math.max(...values)-Math.min(...values);
+    });
+  };
+  const [width,height]=spans(await pack({}));
+  assert.ok(height>1007&&Math.abs(height/width-5)<.001);
+  const [w,h]=spans(await pack({keepSize:true,rotate:false}));
+  assert.ok(Math.abs(w-204.8)<.001&&Math.abs(h-40.96)<.001);
+  const fixed=await pack({correct:true});
+  assert.deepEqual(analyzeUVLayout(fixed,material,0,size).stretch,[1000,1000]);
+  const input=cube(),original=readUVLayout(unpack(input),material).layout[0];
+  const island=original.islands[0];
+  const op=atlas(input,'pack',{size:[8192,2048],selection:[[island]]});
+  const result=await evaluateMesh(input,{operation:op,preview:true});
+  assert.equal(result.fixed,5);
+  original.corners.forEach((id,i)=>{
+    if(original.islands[Math.floor(i/3)]!==island)assert.deepEqual(result.coords[0][i],original.vertices[id]);
+  });
+});
+
 test('partial UV layout keeps other islands stationary and preserves unchanged mesh instances',async()=>{
   const raw=cube(),initial=atlas(raw,'pack'),{doc,bin}=unpack(raw);
   doc.nodes.push({name:'副本',mesh:0});doc.scenes[0].nodes.push(1);

@@ -1,12 +1,12 @@
 // Preview a complete texture set including islands held in place. A settings change invalidates Apply until
 // that exact preview has returned from the mesh worker.
-export function showUVAtlas({method,material,request,signal,focus,settings,applied,layout,selection,count,repair,originalArea,protectedCharts,set=0}){
+export function showUVAtlas({method,material,size=[4096,4096],request,signal,focus,settings,applied,layout,selection,count,repair,originalArea,protectedCharts,set=0}){
   const unwrap=method==='unwrap',title=repair?'校正整岛':unwrap?'自动展开':'自动打包';
   const dialog=document.createElement('dialog');
   dialog.className='paint-form-dialog uv-atlas-dialog';
   dialog.setAttribute('aria-label',title);
   dialog.innerHTML=`<form>
-    <header><h2>${title}</h2><span>4096 × 4096</span></header>
+    <header><h2>${title}</h2><span></span></header>
     <div class="uv-atlas-body">
       <canvas width="768" height="768" aria-label="UV 布局预览"></canvas>
       <section>
@@ -31,6 +31,12 @@ export function showUVAtlas({method,material,request,signal,focus,settings,appli
   document.body.append(dialog);
   dialog.querySelector('strong').textContent=material;
   const form=dialog.querySelector('form'),fields=form.elements,canvas=form.querySelector('canvas');
+  form.querySelector('header span').textContent=size.join(' × ');
+  const aspect=size[0]/size[1];
+  canvas.width=Math.max(1,Math.round(768*Math.min(1,aspect)));
+  canvas.height=Math.max(1,Math.round(768*Math.min(1,1/aspect)));
+  canvas.style.justifySelf='center';
+  canvas.style.width=Math.min(1,aspect)*100+'%';
   const output=form.querySelector('output'),error=form.querySelector('[role=alert]');
   const cancel=form.querySelector('[type=button]'),apply=form.querySelector('[type=submit]');
   fields.margin.value=settings.margin;fields.rotate.checked=settings.rotate;
@@ -51,7 +57,7 @@ export function showUVAtlas({method,material,request,signal,focus,settings,appli
       (set?'本次调整仅更改 UV '+(set+1)+'，不转移涂装。':'贴图、蒙版和笔触会随模型表面重新定位。');
     if(!form.checkValidity()){output.textContent='请检查输入范围';return;}
     output.textContent='正在计算布局…';
-    const op={type:'uvAtlas',method,material,margin:fields.margin.valueAsNumber,rotate:fields.rotate.checked};
+    const op={type:'uvAtlas',method,material,size,margin:fields.margin.valueAsNumber,rotate:fields.rotate.checked};
     if(partial)op.selection=selection;
     if(protect){
       op.selection=protectedCharts.selection(op.selection);
@@ -117,12 +123,12 @@ export function showUVAtlas({method,material,request,signal,focus,settings,appli
 }
 
 function drawAtlas(canvas,parts,layout,selection){
-  const g=canvas.getContext('2d'),s=canvas.width;
-  g.clearRect(0,0,s,s);
+  const g=canvas.getContext('2d'),w=canvas.width,h=canvas.height;
+  g.clearRect(0,0,w,h);
   g.strokeStyle='#363636';g.lineWidth=1;g.beginPath();
   for(let i=1;i<16;i++){
-    const t=i*s/16;
-    g.moveTo(0,t);g.lineTo(s,t);g.moveTo(t,0);g.lineTo(t,s);
+    const t=i/16;
+    g.moveTo(0,t*h);g.lineTo(w,t*h);g.moveTo(t*w,0);g.lineTo(t*w,h);
   }
   g.stroke();
   const picked=selection?.map(ids=>new Set(ids));
@@ -131,8 +137,8 @@ function drawAtlas(canvas,parts,layout,selection){
       g.beginPath();
       for(let i=0;i<coords.length;i+=3){
         if(picked&&picked[k].has(layout[k].islands[i/3])===fixed)continue;
-        const [u,v]=coords[i];g.moveTo(u*s,v*s);
-        for(let j=1;j<3;j++){const [x,y]=coords[i+j];g.lineTo(x*s,y*s);}
+        const [u,v]=coords[i];g.moveTo(u*w,v*h);
+        for(let j=1;j<3;j++){const [x,y]=coords[i+j];g.lineTo(x*w,y*h);}
         g.closePath();
       }
       g.fillStyle=fixed?'#373737':'#61472f';g.fill();

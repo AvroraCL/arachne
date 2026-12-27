@@ -138,13 +138,14 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       return [...local];
     });
     const count=picked.reduce((n,ids)=>n+ids.length,0);
-    const set=uvSet,before=mesh,snapshot=pins;
+    const set=uvSet,before=mesh,snapshot=pins,size=[resolution(),resolution(1)];
     if(repair&&count!==1)return;
     const settings=repair?{...atlasSettings,correct:true,normalize:false,keepSize:false}:atlasSettings;
-    showUVAtlas({method,material:material(),settings,focus,signal,layout,set,repair,originalArea,
+    showUVAtlas({method,material:material(),size,settings,focus,signal,layout,set,repair,originalArea,
       selection:repair||count&&count<mesh.groups[3].length?picked:null,count,protectedCharts:pinnedCharts(before),
       async request(operation,preview,protect){
-        if(mesh!==before||pins!==snapshot)throw Error('UV 或固定点已变化，请重新打开布局预览');
+        if(mesh!==before||pins!==snapshot||resolution()!==size[0]||resolution(1)!==size[1])
+          throw Error('UV、贴图尺寸或固定点已变化，请重新打开布局预览');
         if(!preview&&protect)atlasTransfer={before,pins:snapshot,origin,set,material:operation.material};
         try{return await bridge.editMesh(origin,{operation:{...operation,set},preview});}
         catch(error){if(!preview)atlasTransfer=null;throw error;}

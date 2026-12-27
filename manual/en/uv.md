@@ -16,7 +16,7 @@ Open the editor-type menu and choose UV 编辑器. Select the set and channel at
 2. Focus the UV canvas and press `Ctrl / ⌘ + P`, or choose UV → 自动打包.
 3. Set the gap and decide whether to allow rotation. Inspect the spacing and wait for the latest preview before clicking 应用.
 
-Packing preserves island shapes and relative sizes and scales them together to fit. Gaps range from 1 to 128 pixels on a 4096 × 4096 map.
+Packing preserves island shapes and relative sizes and scales them together to fit. Gaps range from 1 to 128 pixels on the current texture. An 8 px margin on an 8K texture stays 8 px when exported at 8K. Rotation preserves proportions on rectangular textures. Older scripts that omit texture dimensions retain the 4096 × 4096 reference.
 
 ## Unwrap
 
