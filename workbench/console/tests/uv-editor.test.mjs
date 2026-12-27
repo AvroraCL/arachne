@@ -910,3 +910,29 @@ test('UV seams pair only manifold sides in the same primitive and leave unmatche
     assert.equal(uvSeamPartners(uvTopology([part(0,opt)])).size,0);
   }
 });
+
+test('stitching matches seam endpoints at f32 precision, respects rectangular texels and avoids occupied or pinned islands',async()=>{
+  const {stitchUVIsland}=await import('../public/uv-stitch.mjs');
+  function mesh(occupied=false){
+    const positions=[[0,0,0],[1,0,0],[0,1,0],[1,0,0],[0,0,0],[0,-1,0]];
+    const uv=[[.25,.5],[.5,.5],[.25,.875],[.875,.75],[.875,.25],[1,.25]];
+    if(occupied){
+      positions.push([0,0,2],[1,0,2],[0,1,2]);
+      uv.push([.25,.5],[.5,.5],[.25,.25]);
+    }
+    const indices=positions.map((_,i)=>i);
+    return uvTopology([{node:0,primitive:0,indices,...uvMeshTopology({positions,uv,indices})}]);
+  }
+  const shape=mesh(),size=[4096,2048],original=structuredClone(shape.points);
+  const {changes,scale,angle,next}=stitchUVIsland(shape,0,size,{pins:new Set([0])});
+  assert.deepEqual(shape.points,original);
+  assert.equal(scale,1);
+  assert.equal(angle,-90);
+  assert.deepEqual(next.get(3),original[1]);
+  assert.deepEqual(next.get(4),original[0]);
+  assert.deepEqual(next.get(5),[.25,.25]);
+  assert.deepEqual(changes[0].islands,[1]);
+  assert.throws(()=>stitchUVIsland(shape,0,size,{pins:new Set([5])}),/固定点/);
+  assert.throws(()=>stitchUVIsland(shape,1,size),/配对接缝/);
+  assert.throws(()=>stitchUVIsland(mesh(true),0,size),/重叠/);
+});

@@ -3,6 +3,8 @@
 use super::{area, overlap, Point, Uv};
 #[path = "../../texel_density.rs"]
 mod texel_density;
+#[path = "uv_stitch.rs"]
+mod stitch;
 pub(super) use texel_density::{minimum, stretch};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -91,14 +93,20 @@ impl Tree {
 
 #[derive(Deserialize)]
 struct Request {
-    parts: Vec<Input>,
+    parts: Option<Vec<Input>>,
+    stitch: Option<stitch::Stitch>,
     size: [u32; 2],
 }
 
-fn inspect(Request { parts, size }: Request) -> Result<Value, &'static str> {
+fn inspect(Request { parts, size, stitch }: Request) -> Result<Value, &'static str> {
     if !size.iter().all(|n| (1..=65536).contains(n)) {
         return Err("贴图尺寸无效");
     }
+    let parts = match (parts, stitch) {
+        (Some(parts), None) => parts,
+        (None, Some(request)) => return stitch::plan(request, size),
+        _ => return Err("UV 检查数据无效"),
+    };
     let [w, h] = size.map(f64::from);
     let mut minimum = Vec::new();
     let mut triangles = Vec::new();

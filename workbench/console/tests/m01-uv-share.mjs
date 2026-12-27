@@ -88,5 +88,31 @@ try{
   assert.ok(saved.paint.uvTransfers.some(t=>t.material===material));
   travel(id,saved.revision,'undo');
   assert.deepEqual(readUVLayout(await source(read(id)),material).layout.map(corners),layout.map(corners));
+  const {stitchUVIsland}=await import('../public/uv-stitch.mjs');
+  const {transferAtlasPins}=await import('../public/uv-pins.mjs');
+  const edge=3577,peer=links.get(edge),pins=new Set([...mesh.edges[edge].ids,mesh.points.length-1]);
+  assert.throws(()=>stitchUVIsland(mesh,peer,size,{keepPaint:true}),/重叠/);
+  const stitch=stitchUVIsland(mesh,edge,size,{keepPaint:true,pins});
+  const current=read(id);
+  await editProjectMesh(current,{operation:{type:'uvEdit',set:0,material,keepPaint:true,changes:stitch.changes},revision:current.revision});
+  const welded=read(id),joinedFile=await source(welded),joined=uvTopology(readUVLayout(joinedFile,material).layout);
+  assert.equal(joined.groups[3].length,mesh.groups[3].length-1);
+  assert.equal(joined.points.length,mesh.points.length-2);
+  assert.equal(uvSeamPartners(joined).size,links.size-2);
+  assert.equal(transferAtlasPins(layout,joined.layout,pins).size,pins.size);
+  const report=inspect(joinedFile);
+  assert.equal(report.overlap.length,0);
+  assert.equal(report.outside.length,0);
+  for(const [i,t] of mesh.triangles.entries()){
+    for(const [k,v] of t.ids.entries()){
+      const want=t.island===stitch.source.island?stitch.next.get(v):mesh.points[v];
+      assert.deepEqual(joined.points[joined.triangles[i].ids[k]],want);
+    }
+  }
+  assert.deepEqual(welded.paint.layers,original.paint.layers);
+  assert.ok(welded.paint.uvTransfers.some(t=>t.material===material));
+  travel(id,welded.revision,'undo');
+  assert.deepEqual(readUVLayout(await source(read(id)),material).layout.map(corners),layout.map(corners));
+  console.log('PASS M-01 stitch and undo',edge,peer,stitch.angle,stitch.scale);
   console.log('PASS M-01 paired correction, area x'+(candidate.area/baseline.area).toFixed(3),candidate.report);
 }finally{stopMeshWorker();}
