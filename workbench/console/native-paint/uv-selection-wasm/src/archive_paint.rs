@@ -79,7 +79,9 @@ fn layers(input: Option<&RawValue>) -> Result<()> {
             .and_then(|raw| serde_json::from_str::<String>(raw.get()).ok());
         let group = kind.as_deref() == Some("group");
         for key in layer.keys() {
-            if !matches!(key.as_str(), "id" | "kind" | "parentId" | "maskStrokes")
+            // Instance membership is authored by the host, not a patchable
+            // material attribute. Restore it for folders and their children.
+            if !matches!(key.as_str(), "id" | "kind" | "parentId" | "maskStrokes" | "instanceId")
                 && !material_edit_field(key, group)
                 && (group || !matches!(key.as_str(), "strokes" | "text" | "surfaceBinding"))
             {
@@ -89,6 +91,9 @@ fn layers(input: Option<&RawValue>) -> Result<()> {
         let valid_id = |value: &&RawValue| {
             serde_json::from_str::<String>(value.get()).is_ok_and(|id| identifier(&id))
         };
+        if layer.get("instanceId").is_some_and(|id| !valid_id(id)) {
+            return Err("图层实例编号无效");
+        }
         if !layer.get("id").is_some_and(valid_id)
             || layer
                 .get("parentId")
