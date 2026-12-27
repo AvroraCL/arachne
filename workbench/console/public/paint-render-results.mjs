@@ -63,7 +63,7 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
     const plan=jobViews(jobs,{view:'render',selected:selectedId,project:Boolean(doc),details:dialog.open});
     syncBackground(doc,jobs,plan.background);
     if(!dialog.open)return;
-    const selected=jobs[plan.selected],result=jobs[plan.result];
+    const selected=jobs[plan.selected],result=plan.result===plan.selected?selected:null;
     const values=settings(),blocked=busy||pending;
     const framing=framingLabel[values.framing];
     const region=renderRegionPixels(doc?.paint.renderRegion,values.width,values.height);
@@ -150,8 +150,9 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
     const job=await post('render-retry',{jobId,requestId:crypto.randomUUID()});
     selectedId=job.id;
   });
-  $('open-paint-render').onclick=()=>{
+  function open(jobId){
     if(!read().doc||dialog.open)return;
+    selectedId=jobId??null;
     $('open-paint-render').closest('details').open=false;
     const preferences=settings();
     setSelectValue(format,preferences.fileFormat==='OPEN_EXR'?(preferences.bitDepth===32?'exr32':'exr16'):preferences.bitDepth===16?'png16':'png');
@@ -159,12 +160,12 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
     setSelectValue(space,preferences.exrSpace??defaultExrSpace);
     viewer.showTasks(false);
     dialog.showModal();sync();
-  };
+  }
+  $('open-paint-render').onclick=()=>open();
   background.onclick=()=>{
     if(!backgroundJob||backgroundJob.projectId!==read().doc?.id)return;
     if(backgroundJob.type==='paint-export'){openExport();return;}
-    selectedId=backgroundJob.id;
-    $('open-paint-render').click();
+    open(backgroundJob.id);
   };
   $('close-paint-render').onclick=()=>dialog.close();
   $('paint-render-settings').onclick=()=>{dialog.close();openSettings();};

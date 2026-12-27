@@ -5,8 +5,11 @@ import {projectTone} from './path-trace-lighting.mjs';
 // Use the same display transform as the final frame, before PNG quantization.
 // Only the small display copy leaves WebGL. Never read back the float atlas.
 export function createSamplePreview(renderer,engine,settings,region,appearance,bands){
-  let pending=false,canvas,material;
-  const quad=engine._quad,DisplayMaterial=quad.material.constructor;
+  let pending=false,canvas;
+  // Three.js allocates UUIDs from the same random stream used by the
+  // stratified sampler. Never create a material in response to a viewer.
+  // Clone before PNG profiles and band-specific packing change the shader.
+  const quad=engine._quad,material=quad.material.clone();
   const {width,height}=settings;
   const scale=Math.min(1,1600/Math.max(width,height));
   const w=Math.max(1,Math.round(width*scale)),h=Math.max(1,Math.round(height*scale));
@@ -21,10 +24,6 @@ export function createSamplePreview(renderer,engine,settings,region,appearance,b
     if(!sh)return false;
     canvas??=new OffscreenCanvas(region?.crop?sw:w,region?.crop?rows:h);
     const ctx=canvas.getContext('2d'),original=quad.material;
-    // Output may already have a wide-gamut or 16-bit packing shader from
-    // a preceding band. Keep the preview's sRGB display shader independent.
-    material??=new DisplayMaterial({transparent:true,blending:THREE.NoBlending,
-      premultipliedAlpha:renderer.getContextAttributes().premultipliedAlpha});
     const {toneMapping,toneMappingExposure,autoClear}=renderer;
     const target=renderer.getRenderTarget();
     const viewport=renderer.getViewport(new THREE.Vector4()),scissor=renderer.getScissorTest();

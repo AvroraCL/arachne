@@ -83,6 +83,8 @@ export function createRenderViewer(dialog){
     }
     items.push(renderPhase(job));
     if(frame&&active)items.push('预览 '+frame+' 次');
+    if(active&&job.paintSettings?.width&&job.paintSettings.height)
+      items.push(job.paintSettings.width+' × '+job.paintSettings.height);
     if(job.render)items.push(job.render.resolution.join(' × '),job.render.samples+' 次采样',job.render.oidn?'OIDN':'');
     const text=items.filter(Boolean).join('　│　');
     if(stats.textContent!==text)stats.textContent=text;
@@ -103,7 +105,9 @@ export function createRenderViewer(dialog){
         const band=response.headers.get('X-Render-Band');
         release();blob=next;tag=response.headers.get('ETag');
         frame=(band?'分区 '+band+' · ':'')+response.headers.get('X-Render-Sample');
-        image.alt='当前渲染预览';image.src=next;image.hidden=false;empty.hidden=true;
+        image.alt='当前渲染预览';
+        image.title='实时预览 '+decoded.naturalWidth+' × '+decoded.naturalHeight+'，完成后显示原图';
+        image.src=next;image.hidden=false;empty.hidden=true;
         updateStats();
       }finally{if(blob!==next)URL.revokeObjectURL(next);}
     }catch(e){if(!signal.aborted)console.debug('等待下一帧',e);}
@@ -113,7 +117,7 @@ export function createRenderViewer(dialog){
   function stop(){
     controller?.abort();controller=null;clearTimeout(timer);clearInterval(clock);
     release();key=job=baseline=eta=drag=null;
-    image.hidden=true;image.removeAttribute('src');empty.hidden=false;reset();
+    image.hidden=true;image.removeAttribute('src');image.removeAttribute('title');empty.hidden=false;reset();
   }
   dialog.addEventListener('close',()=>{if(!dialog.open)stop();});
   function show(project,selected,result,notice){
