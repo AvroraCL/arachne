@@ -465,3 +465,24 @@ test('reversible changes swap only affected GPU rows and leave normal and scalar
     assert.equal(maps.normal.updateRanges.length,0);
   }
 });
+
+test('GLB texture transform order agrees with UV0 seeding across differently scaled axes',async()=>{
+  const loader=createViewportModelLoader();
+  const source=new THREE.Texture();
+  loader.register(()=>({name:'testSource',loadTexture:async()=>source}));
+  const ext='KHR_texture_transform';
+  const {parser}=await loader.parseAsync({
+    asset:{version:'2.0'},scenes:[{}],extensionsUsed:[ext],textures:[{source:0}],images:[{}],
+    materials:[{pbrMetallicRoughness:{baseColorTexture:{index:0,extensions:{[ext]:{
+      texCoord:1,offset:[.8,.3],scale:[.5,-.25],rotation:Math.PI/2
+    }}}},normalTexture:{index:0}}]
+  },'');
+  const {map,normalMap}=await parser.getDependency('material',0);
+  if(map.matrixAutoUpdate)map.updateMatrix();
+  const sample=new THREE.Vector2(.2,.6).applyMatrix3(map.matrix);
+  assert.ok(sample.distanceTo(new THREE.Vector2(.95,.4))<1e-10,JSON.stringify(sample.toArray()));
+  assert.equal(map.channel,1);
+  assert.equal(normalMap.channel,0);
+  assert.deepEqual(normalMap.matrix.elements,[1,0,0,0,1,0,0,0,1]);
+  assert.deepEqual(map.clone().matrix.elements,map.matrix.elements);
+});

@@ -157,6 +157,7 @@ async function verifyBinding(project,packed){
           window.lastSignal=args[4];
           window.lastBinding={
             color:this.map?.channel,metal:this.metalnessMap?.channel,rough:this.roughnessMap?.channel,
+            matrix:this.map?.matrix.toArray(),
             metalFactor:this.metalness,roughFactor:this.roughness,
             liveNormal:this.normalMap?.isDataTexture===true,liveColor:this.map?.isDataTexture===true
           };
@@ -174,7 +175,12 @@ async function verifyBinding(project,packed){
       if(packed){
         assert.equal(binding.metal,1);
         assert.equal(binding.rough,1);
-      }else assert.equal(binding.color,1);
+      }else{
+        assert.equal(binding.color,1);
+        const {offset:[x,y],scale:[u,v],rotation}=transform;
+        const c=Math.cos(rotation),s=Math.sin(rotation);
+        assert.deepEqual(binding.matrix,[c*u,s*u,0,-s*v,c*v,0,x,y,1]);
+      }
       assert.equal(binding.metalFactor,pbr.metallicFactor);
       assert.equal(binding.roughFactor,pbr.roughnessFactor);
     }

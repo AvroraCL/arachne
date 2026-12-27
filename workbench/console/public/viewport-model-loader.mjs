@@ -143,6 +143,27 @@ export function workspaceViewportCache(){
   return {connect,load,reduced,readSlot,rememberSlot,loadSlot};
 }
 
+// KHR_texture_transform applies scale, rotation and translation in that
+// order, as does glb_texture_maps.rs. Three's generic UV matrix instead
+// rotates in the opposite direction and scales after rotation. Keep its
+// loader's per-use clone and channel selection, and supply the glTF matrix.
+// https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_texture_transform
+function installTextureTransform(parser){
+  const extension=parser.extensions.KHR_texture_transform;
+  if(!extension)return;
+  const extend=extension.extendTexture;
+  if(typeof extend!=='function')throw Error('GLB 贴图变换接口已变化，请检查加载器版本');
+  extension.extendTexture=function(texture,transform){
+    const map=extend.call(this,texture,transform);
+    if(!transform.rotation)return map;
+    const {rotation,scale:[u,v]=[1,1],offset:[x,y]=[0,0]}=transform;
+    const c=Math.cos(rotation),s=Math.sin(rotation);
+    map.matrixAutoUpdate=false;
+    map.matrix.set(c*u,-s*v,x, s*u,c*v,y, 0,0,1);
+    return map;
+  };
+}
+
 export function createViewportModelLoader({embeddedOnly=false}={}){
   const manager=embeddedOnly?new LoadingManager().setURLModifier(url=>{
     // GLTFLoader uses temporary object URLs to decode image buffer views.
@@ -152,6 +173,7 @@ export function createViewportModelLoader({embeddedOnly=false}={}){
   const loader=new GLTFLoader(manager);
   loader.register(parser=>({name:'ArachneProjectScene',beforeRoot(){
     const json=parser.json;
+    installTextureTransform(parser);
     if(embeddedOnly){
       if(json.buffers?.some(b=>b.uri!==undefined)||
         json.images?.some(i=>i.uri!==undefined||!Number.isInteger(i.bufferView)))
