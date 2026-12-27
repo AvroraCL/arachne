@@ -165,11 +165,19 @@ mod tests {
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Block {
-    stroke_block: String,
-    count: usize,
+pub(crate) struct Block<'a> {
+    pub stroke_block: &'a str,
+    pub count: usize,
     #[serde(default)]
-    inverted: bool,
+    pub inverted: bool,
+}
+
+impl Block<'_> {
+    pub(crate) fn read<T: serde::de::DeserializeOwned>(&self) -> Result<Vec<T>, Box<dyn std::error::Error>> {
+        let json = decode(self.stroke_block.as_bytes(), self.count, self.inverted)
+            .ok_or("无法读取压实蒙版笔触")?;
+        Ok(serde_json::from_slice(&json)?)
+    }
 }
 
 pub(crate) fn decode_strokes<T: serde::de::DeserializeOwned>(
@@ -178,10 +186,7 @@ pub(crate) fn decode_strokes<T: serde::de::DeserializeOwned>(
     let mut result = Vec::new();
     for item in strokes {
         if item.get("strokeBlock").is_some() {
-            let block = Block::deserialize(item)?;
-            let json = decode(block.stroke_block.as_bytes(), block.count, block.inverted)
-                .ok_or("无法读取压实蒙版笔触")?;
-            result.extend(serde_json::from_slice::<Vec<T>>(&json)?);
+            result.extend(Block::deserialize(item)?.read::<T>()?);
         } else {
             result.push(T::deserialize(item)?);
         }

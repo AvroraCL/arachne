@@ -66,7 +66,7 @@ async function brushBurst(id,initial){
     drainMs:Math.round(saved-end),totalMs:Math.round(saved-begin),strokeHash:latest}));
 }
 
-async function preview(doc){
+async function preview(id,doc){
   const hashes=createHash('sha256'),elapsed={window:[],brush:[],thumbnail:[]};
   const request=options=>livePaint(imageDocumentInput(doc,{revision:doc.revision,documentId,resolution:256,...options}));
   const outputs=[];
@@ -86,8 +86,20 @@ async function preview(doc){
     }
   }
   const ram=(await textureCacheStats()).ram;
-  await textureCacheStats(true);
-  for(const [options,before] of outputs)assert.deepEqual(await request(options),before);
+  assert.ok(ram<=32*1024**2,'the drawing worker must stay within its tile budget');
+  const [thumb,before]=outputs.at(-1);
+  const stroke={uv:true,opacity:1,flow:1,spacing:.18,hardness:1,radius:256/8192,
+    color:'#3377ef',erase:false,stamps:[[.22,.51]]};
+  doc=await run(doc,[op('stroke',{layerId,target:'pixels',stroke})]);
+  const changed=await request(thumb);
+  assert.notDeepEqual(changed,before,'a new brush mark must not use stale samples');
+  doc=travel(id,doc.revision,'undo');
+  assert.deepEqual(await request(thumb),before);
+  doc=travel(id,doc.revision,'redo');
+  assert.deepEqual(await request(thumb),changed);
+  doc=travel(id,doc.revision,'undo');
+  assert.equal((await textureCacheStats(true)).ram,0);
+  for(const [options,original] of outputs)assert.deepEqual(await request(options),original);
   console.log(JSON.stringify({archive:path.basename(archive),strokes:count,pointsPerStroke:points,ram,
     medianMs:Object.fromEntries(Object.entries(elapsed).map(([k,v])=>[k,median(v)])),
     pixelHash:hashes.digest('hex')}));
@@ -98,7 +110,7 @@ async function benchmark(){
   let doc=await run(read(id),packedBrushes(count));
   const expected=signature(doc);
   assert.ok(ink(doc).strokes.some(s=>s.strokeBlock),'exercise packed brush data');
-  if(args.includes('--preview'))return preview(doc);
+  if(args.includes('--preview'))return preview(id,doc);
   if(burst)return brushBurst(id,doc);
   const values=[1,.75,.835,.8,.4795,.18,.7,.46,.1605];
   for(const value of values.slice(1)){

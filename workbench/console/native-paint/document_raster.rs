@@ -7,6 +7,7 @@ pub(crate) use detail::render_native_region;
 mod embedded;
 pub(crate) mod precision;
 mod pixels;
+pub(crate) use pixels::set_preview_cache_limit;
 mod placed_preview;
 mod pattern;
 mod retouch;

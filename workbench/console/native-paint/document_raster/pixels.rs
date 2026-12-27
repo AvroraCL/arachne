@@ -8,12 +8,14 @@ use crate::mask::DOCUMENT_TILE_PIXELS;
 use crate::paint_batch::{Ink, PaintChannel, PaintSamples, SparsePaint};
 use crate::paint_sample::{clear_coverage, AffineUv, AuthoredTransform, PaintFrame, VirtualFrame};
 use crate::selection::{sparse_bucket_samples, Bucket};
-use crate::stroke_blocks::decode_strokes;
 use crate::uv_selection::SelectionShape;
 use serde::Deserialize;
 use serde_json::Value;
+use std::rc::Rc;
 
 mod fills;
+mod packed;
+pub(crate) use packed::set_preview_cache_limit;
 
 const BATCH_PIXELS: usize = 1024 * 1024;
 
@@ -25,7 +27,7 @@ enum Edit {
         #[serde(rename = "transformUV")]
         uv: AuthoredTransform,
     },
-    Stroke(Stroke),
+    Stroke(#[serde(deserialize_with = "packed::stroke")] Rc<Stroke>),
 }
 
 #[derive(Deserialize)]
@@ -106,7 +108,7 @@ enum CoalescedEdit {
     Clear(Clear),
     WholeTransform(AffineUv),
     SelectionTransform(AuthoredTransform),
-    Stroke(Stroke),
+    Stroke(Rc<Stroke>),
 }
 
 fn coalesce_edits(edits: Vec<Edit>) -> Result<Vec<CoalescedEdit>> {
@@ -214,7 +216,7 @@ pub(super) struct WindowPadding {
 pub(super) fn window_padding(
     layer: &Value, strokes: &[Value], mut feather: f64, density: usize, require_projection: bool,
 ) -> Option<WindowPadding> {
-    let edits = coalesce_edits(decode_strokes::<Edit>(strokes).ok()?).ok()?;
+    let edits = coalesce_edits(packed::decode(strokes).ok()?).ok()?;
     // Both pre- and post-transform selections have their own halo.
     // Raster checkpoints still use the legacy editing-grid translation.
     if layer["raster"].is_null() {
@@ -382,7 +384,7 @@ pub(super) fn draw(
     strokes: &[Value],
     checkpoint: Option<Vec<Pixel>>,
 ) -> Result<()> {
-    let edits = coalesce_edits(decode_strokes::<Edit>(strokes)?)?;
+    let edits = coalesce_edits(packed::decode(strokes)?)?;
     if checkpoint.is_none() && fills::draw(canvas, layer, &edits)? {
         return Ok(());
     }

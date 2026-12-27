@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 type Pixels = Arc<Vec<[f32; 4]>>;
 type Rect = [usize; 4];
-const MAX_BYTES: usize = 32 << 20;
+pub(crate) const MAX_BYTES: usize = 32 << 20;
 const MAX_ENTRIES: usize = 64;
 
 #[derive(PartialEq)]
@@ -125,6 +125,20 @@ pub(crate) fn set_limit(limit: u64) -> usize {
         cache.limit = limit.min(MAX_BYTES as u64) as usize;
         cache.reserve(0);
         cache.bytes
+    })
+}
+
+/// Borrow part of this worker's existing budget for decoded brush paths.
+/// Active image sources cannot be displaced by another layer in this frame.
+pub(crate) fn resize(limit: usize) -> bool {
+    CACHE.with_borrow_mut(|cache| {
+        let old = cache.limit;
+        cache.limit = limit.min(MAX_BYTES);
+        if cache.reserve(0) {
+            return true;
+        }
+        cache.limit = old;
+        false
     })
 }
 

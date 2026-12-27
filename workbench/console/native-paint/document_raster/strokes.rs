@@ -289,6 +289,20 @@ impl<'a> StrokeSources<'a> {
 }
 
 impl UvStroke {
+    // Cache immutable point data only. Complex selection payloads have their
+    // own lifetimes and can be larger than the stroke itself.
+    pub(super) fn brush_bytes(&self) -> Option<usize> {
+        let path = self.path.as_ref()?;
+        if self.selection != SelectionShape::default() {
+            return None;
+        }
+        Some(path.stamps.capacity() * size_of::<[f64; 3]>()
+            + path.breaks.capacity() * size_of::<usize>()
+            + path.tip.tip_asset.as_ref().map_or(0, String::capacity)
+            + path.tip.texture_asset.as_ref().map_or(0, String::capacity)
+            + path.symmetry.as_ref().map_or(0, |s| s.mode.capacity()))
+    }
+
     pub(super) fn plain_rectangle(&self) -> Option<[f64; 4]> {
         self.rect
             .filter(|_| self.selection == SelectionShape::default())
