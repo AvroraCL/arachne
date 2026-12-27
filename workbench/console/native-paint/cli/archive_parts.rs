@@ -95,6 +95,20 @@ pub fn edit_archive(input: &Path, output: &Path, request: Value) -> Result<Value
     let check = tmp.0.join("readback");
     let copied = restore(&archive, &check)?;
     let (reopened, _) = registered_scene::snapshot(Some(&copied), Some(check))?;
+    if original["paint"]["surfaceBindings"]
+        .get("original")
+        .is_some()
+    {
+        let sha = model_digest(&original)?.to_owned();
+        if model_digest(&reopened)? != sha
+            && !reopened["source"]["history"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(|id| id == &sha))
+        {
+            return Err("工程回读缺少笔触所用的历史模型".into());
+        }
+        arachne_paint::pin_verified_surfaces(&mut original["paint"], &reopened["paint"], &sha)?;
+    }
     rekey_transform_locks(&mut original, &reopened)?;
     let verification = if request["action"] == "material" {
         let mut witness = arachne_paint::part_edit::verify_material(
@@ -161,6 +175,12 @@ pub fn edit_archive(input: &Path, output: &Path, request: Value) -> Result<Value
     Ok(result)
 }
 
+fn model_digest(doc: &Value) -> Result<&str> {
+    let src = &doc["source"];
+    let path = src["reviewSource"].as_str().ok_or("工程缺少 GLB")?;
+    Ok(src["files"][path].as_str().ok_or("无法核对原模型版本")?)
+}
+
 // The editor scopes transform locks to the model digest. A GLB edit
 // changes this namespace even when the locked node itself was untouched.
 // Only re-key existing locks. The complete paint comparison below catches
@@ -169,15 +189,8 @@ fn rekey_transform_locks(original: &mut Value, reopened: &Value) -> Result<()> {
     if original["paint"]["sceneCollections"]["transformLocks"].is_null() {
         return Ok(());
     }
-    fn digest(doc: &Value) -> Result<&str> {
-        let src = &doc["source"];
-        let path = src["reviewSource"].as_str().ok_or("工程缺少 GLB")?;
-        Ok(src["files"][path]
-            .as_str()
-            .ok_or("无法核对变换锁的模型版本")?)
-    }
-    let old = format!("{}:", digest(original)?);
-    let new = digest(reopened)?;
+    let old = format!("{}:", model_digest(original)?);
+    let new = model_digest(reopened)?;
     let locks = original["paint"]["sceneCollections"]["transformLocks"]
         .as_object_mut()
         .ok_or("变换锁记录无效")?;

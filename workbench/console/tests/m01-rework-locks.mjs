@@ -58,15 +58,24 @@ if(process.argv.includes('--cli')){
   const {promisify}=await import('node:util');
   const {execFile}=await import('node:child_process');
   const {arachneCliPath}=await import('../paint-tools.mjs');
-  const {restorePaint}=await import('../paint.mjs');
+  const {restorePaint,editPaint,verifyPaint}=await import('../paint.mjs');
   const {flushProject}=await import('../store.mjs');
-  const origin=commit(sample.id,again.revision,d=>{
+  const stack=editPaint(again,{revision:again.revision,operations:[
+    {op:'add',kind:'fill',patch:{name:'历史投影',maskEnabled:true,maskBase:.6}}
+  ]});
+  const stroke=n=>({op:'stroke',target:'mask',id:stack.paint.layers.at(-1).id,stroke:{
+    radius:.12,opacity:1,hardness:.9,value:1,stamps:Array.from({length:n},()=>[.30,0,.225,0,0,1])
+  }});
+  const painted=editPaint(stack,{revision:stack.revision,operations:[stroke(1024),stroke(1)]});
+  const origin=commit(sample.id,painted.revision,d=>{
     d.paint.sceneCollections=applySceneCollectionsCommand(d.paint.sceneCollections,{
       action:'setTransformLock',bit:5,value:true,key:hash(d)+':2',
     });
     return d;
   },'锁定 Z 旋转');
   flushProject(origin.id);
+  assert.deepEqual(origin.paint.layers.at(-1).maskStrokes[0].bindings,['original']);
+  assert.equal(origin.paint.layers.at(-1).maskStrokes[1].surfaceBinding,'original');
   const cli=async(...args)=>JSON.parse((await promisify(execFile)(arachneCliPath(),[...args,'--json'],
     {env:{...process.env,ARACHNE_NODE:process.execPath}})).stdout);
   const input=path.join(tmp.path,'original.arcd'),output=path.join(tmp.path,'result.arcd');
@@ -89,7 +98,14 @@ if(process.argv.includes('--cli')){
     '--name',name,'--make-unique','--roughness','.27');
   assert.equal(changed.verification.originalPaintAndMasksUnchanged,true);
   const saved=read((await restorePaint(fork,await fs.mkdtemp(path.join(tmp.path,'readback-')))).id);
+  await verifyPaint(saved);
   assert.notEqual(hash(saved),hash(origin));
+  assert.ok(saved.source.history.includes(hash(origin)));
+  for(const stack of [saved.paint,saved.paint.textureSets[changed.derived[0].name]]){
+    const strokes=stack.layers.at(-1).maskStrokes;
+    assert.deepEqual(strokes[0].bindings,[hash(origin)]);
+    assert.equal(strokes[1].surfaceBinding,hash(origin));
+  }
   assert.deepEqual(saved.paint.sceneCollections.transformLocks,{[hash(saved)+':1']:1,[hash(saved)+':2']:290});
   assert.deepEqual(await fs.readFile(input),source);
   console.log('PASS M-01 CLI project and archive lock checks, allowed movement and material fork preserve inspector axes');
