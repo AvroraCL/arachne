@@ -87,6 +87,10 @@ await withUVBrowser(async ({base,project,page,until})=>{
     const bounds=await ruler.boundingBox();
     assert.ok((await info.boundingBox()).y>=bounds.y+bounds.height);
   }
+  const meshReads=[];
+  page.on('request',r=>{
+    if(r.url().endsWith('/paint/mesh-edit')&&r.postDataJSON()?.preview)meshReads.push(r.postDataJSON().uvSet);
+  });
   await choose('当前 UV 轮廓');
   const outlines=updated.edges.filter(e=>e.boundary);
   assert.ok(outlines.length&&outlines.length<updated.edges.length);
@@ -98,9 +102,11 @@ await withUVBrowser(async ({base,project,page,until})=>{
   if(process.env.UV_GUIDE_CAPTURE)await editor.screenshot({path:process.env.UV_GUIDE_CAPTURE});
   await choose('当前 UV 线稿');
   await verify(updated);
+  assert.deepEqual(meshReads,[],'switching contours and wire should reuse the encoded edge list');
   await choose('UV 通道','UV 2');
   await verify(second);
   assert.match(await info.textContent(),/Signal.*当前 UV 2/);
+  assert.deepEqual(meshReads,[1]);
   await choose('原 UV 参考');
   const registered=await png('?textureSet=Signal');
   assert.ok((await blob()).equals(registered));

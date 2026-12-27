@@ -52,33 +52,68 @@ export async function layoutPng(points,edges,page,[width,height]){
 
 // Keep exports editable: the Rust kernel walks the edge graph and
 // returns compact SVG paths rather than a layer per triangle edge.
-export async function layoutSvg(points,edges,page,size,check=()=>{},guide=false){
-  if(!edges?.length)throw Error('瓦片 '+page+' 内没有可导出的 UV 线');
-  const [x,y]=tileOrigin(page),[w,h]=size;
+const limit=32768,stride=28;
+function packLines(data,points,edges,start,count,[x,y],[w,h],boundary){
+  for(let j=0;j<count;j++){
+    const edge=edges[start+j],{island,ids:[a,b]}=edge,i=j*stride;
+    data.setUint32(i,island,true);
+    data.setUint32(i+4,a,true);data.setUint32(i+8,b,true);
+    data.setFloat32(i+12,(points[a][0]-x)*w,true);
+    data.setFloat32(i+16,(points[a][1]-y)*h,true);
+    data.setFloat32(i+20,(points[b][0]-x)*w,true);
+    data.setFloat32(i+24,(points[b][1]-y)*h,true);
+    if(boundary&&edge.boundary)boundary.ids[boundary.count++]=start+j;
+  }
+}
+
+async function writeSVG(page,size,length,check,guide,read){
+  const [w,h]=size;
   const chunks=[`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" fill="none" stroke="${guide?'#a7dbfd':'#191919'}" stroke-width="1.5" stroke-linejoin="round">
 `];
-  const limit=32768,stride=28;
-  const bytes=new Uint8Array(Math.min(limit,edges.length)*stride);
-  const data=new DataView(bytes.buffer);
-  for(let start=0;start<edges.length;start+=limit){
+  for(let start=0;start<length;start+=limit){
     if(start)await new Promise(resolve=>setTimeout(resolve,0));
     check();
-    const count=Math.min(limit,edges.length-start);
-    for(let j=0;j<count;j++){
-      const {island,ids:[a,b]}=edges[start+j],i=j*stride;
-      data.setUint32(i,island,true);
-      data.setUint32(i+4,a,true);data.setUint32(i+8,b,true);
-      data.setFloat32(i+12,(points[a][0]-x)*w,true);
-      data.setFloat32(i+16,(points[a][1]-y)*h,true);
-      data.setFloat32(i+20,(points[b][0]-x)*w,true);
-      data.setFloat32(i+24,(points[b][1]-y)*h,true);
-    }
-    const result=uvSVGPaths(size,start,bytes.subarray(0,count*stride));
+    const result=uvSVGPaths(size,start,read(start,Math.min(limit,length-start)));
     if(result.length)chunks.push(result);
   }
   if(chunks.length===1)throw Error('瓦片 '+page+' 内没有可导出的 UV 线');
   chunks.push('</svg>');
   return new Blob(chunks,{type:'image/svg+xml'});
+}
+
+export async function layoutSvg(points,edges,page,size,check=()=>{},guide=false){
+  if(!edges?.length)throw Error('瓦片 '+page+' 内没有可导出的 UV 线');
+  const origin=tileOrigin(page);
+  const bytes=new Uint8Array(Math.min(limit,edges.length)*stride);
+  const data=new DataView(bytes.buffer);
+  return writeSVG(page,size,edges.length,check,guide,(start,count)=>{
+    packLines(data,points,edges,start,count,origin,size);
+    return bytes.subarray(0,count*stride);
+  });
+}
+
+// One visible sheet only. Keep the kernel input, not JS mesh objects or
+// both SVG/bitmap variants. Bigger sheets stay on the streaming path above.
+export function packedGuide(points,lines,page,size){
+  if(!lines.length||lines.length*(stride+4)>4*1024*1024)return;
+  const bytes=new Uint8Array(lines.length*stride);
+  const boundary={ids:new Uint32Array(lines.length),count:0};
+  packLines(new DataView(bytes.buffer),points,lines,0,lines.length,tileOrigin(page),size,boundary);
+  return {bytes,indices:boundary.ids.subarray(0,boundary.count),page,size};
+}
+
+export function packedGuideSVG({bytes,indices,page,size},outline,check){
+  if(!outline)return writeSVG(page,size,bytes.length/stride,check,true,
+    (start,count)=>bytes.subarray(start*stride,(start+count)*stride));
+  if(!indices.length)throw Error('当前瓦片没有岛边界，请切换到线稿');
+  const block=new Uint8Array(Math.min(limit,indices.length)*stride);
+  return writeSVG(page,size,indices.length,check,true,(start,count)=>{
+    for(let j=0;j<count;j++){
+      const offset=indices[start+j]*stride;
+      block.set(bytes.subarray(offset,offset+stride),j*stride);
+    }
+    return block.subarray(0,count*stride);
+  });
 }
 
 export async function exportLayouts({mesh,name,layout,base,page,single,scope,format='png',check,progress}){

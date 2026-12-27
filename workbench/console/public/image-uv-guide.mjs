@@ -38,18 +38,19 @@ export function guideSource(doc,documentId,saved){
   const layout=current?textureLayout(doc,name):undefined;
   // A brush stroke or a new layer must not cause a mesh read. Include only
   // the tile numbers, not their pixel edits, masks or history.
-  const key=JSON.stringify([doc.id,name,doc.source.reviewSource,doc.source.files?.[doc.source.reviewSource],
-    doc.source.uvSha256,doc.modeling?.steps,current,outline,size,set,page,layout?.tiles.map(t=>t.number)]);
+  const wireKey=JSON.stringify([doc.id,name,doc.source.reviewSource,doc.source.files?.[doc.source.reviewSource],
+    doc.source.uvSha256,doc.modeling?.steps,current,size,set,page,layout?.tiles.map(t=>t.number)]);
+  const key=wireKey+String(outline);
   return {doc,id:doc.id,revision:doc.revision,documentId,scope,slots,primary,auto,slot,name,
-    supported,current,outline,opacity,set,page,size,layout,key};
+    supported,current,outline,opacity,set,page,size,layout,key,wireKey};
 }
 
-async function load(source,signal,choices){
+async function load(source,signal,choices,previous){
   if(source.current){
     const wire=openingWire(source);
     const {currentGuide}=await import('./image-uv-current.mjs');
     signal.throwIfAborted();
-    return currentGuide(source,signal,choices,wire);
+    return currentGuide(source,signal,choices,wire,previous);
   }
   const query=source.name===source.primary?'':'?textureSet='+encodeURIComponent(source.name);
   const response=await fetch('/api/projects/'+source.id+'/paint/uv-layout'+query,{signal});
@@ -118,7 +119,11 @@ export function createImageUVGuide({submitEdit,writing,image,toggle,notice,optio
   function resolve({doc,documentId},force=false){
     if(!force&&doc===source?.doc&&documentId===source?.documentId&&doc.revision===source?.revision)return;
     const next=guideSource(doc,documentId,saved);
-    if(next.key!==source?.key)clear();
+    if(next.key!==source?.key){
+      const reuse=next.wireKey===source?.wireKey&&choices?.packed?choices:null;
+      clear();
+      choices=reuse;
+    }
     source=next;
   }
   function sync(){
@@ -127,6 +132,7 @@ export function createImageUVGuide({submitEdit,writing,image,toggle,notice,optio
     options.disabled=toggle.disabled=!state.visible;
     if(!state.visible||!enabled){
       if(request){request.abort();request=null;}
+      if(choices?.packed)delete choices.packed;
       if(source&&(source.doc!==state.doc||source.documentId!==state.documentId)){clear();source=null;}
       render();return;
     }
@@ -136,7 +142,7 @@ export function createImageUVGuide({submitEdit,writing,image,toggle,notice,optio
     render();
     void load(source,controller.signal,available=>{
       if(request===controller)choices=available;
-    }).then(blob=>{
+    },choices).then(blob=>{
       if(request!==controller)return;
       objectUrl=URL.createObjectURL(blob);
       image.src=objectUrl;

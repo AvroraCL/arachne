@@ -39,11 +39,15 @@ test('only a matching project and drawing can reuse a wire override, with no mes
   assert.equal(guide().key,first.key);
   prefs.outline=true;
   assert.notEqual(guide().key,first.key);
+  assert.equal(guide().wireKey,first.wireKey);
+  for(const patch of [{set:0},{page:1001},{current:false},{slot:'Main'}])
+    assert.notEqual(guideSource(doc,'board',{...prefs,...patch}).wireKey,first.wireKey);
   prefs.outline=false;
   doc.revision++;
   paint.imageDocuments.board.layers.push({kind:'pixel',id:'ink'});
   assert.equal(guide().key,first.key);
   doc.source.reviewSource='unwrapped';
+  assert.notEqual(guide().wireKey,first.wireKey);
   assert.notEqual(guide().key,first.key);
   paint.imageDocuments.copy=structuredClone(paint.imageDocuments.board);
   assert.equal(guideSource(doc,'copy',prefs).current,false);

@@ -82,3 +82,22 @@ test('UV wire import groups per island or per sheet without adjoining disconnect
   assert.equal(split.single,false);
   assert.throws(()=>split.materialize(true),/按岛导入/);
 });
+
+test('a cached guide keeps the export writer’s clipped coordinates and split order, even across packets',async()=>{
+  const {layoutSvg,packedGuide,packedGuideSVG}=await import('../public/uv-layout-export.mjs');
+  const page=1012,size=[8192,2048];
+  const count=34883;
+  const points=Array.from({length:count+1},(_,i)=>[.99+1.02*i/count,-.5+(i%7)*1e-6]);
+  const lines=Array.from({length:count},(_,i)=>({ids:[i,i+1],island:2,boundary:i%37!==0}));
+  const ready=packedGuide(points,lines,page,size);
+  for(const outline of [true,false]){
+    const selected=outline?lines.filter(e=>e.boundary):lines;
+    const expected=await layoutSvg(points,selected,page,size,()=>{},true);
+    const actual=await packedGuideSVG(ready,outline,()=>{});
+    assert.ok((await expected.text())===(await actual.text()));
+  }
+  await assert.rejects(()=>packedGuideSVG(ready,false,()=>{throw Error('cancel');}),/cancel/);
+  assert.equal(packedGuide(points,{length:131073},page,size),undefined);
+  const inner=packedGuide(points,[lines[0]],page,size);
+  assert.throws(()=>packedGuideSVG(inner,true,()=>{}),/没有岛边界/);
+});

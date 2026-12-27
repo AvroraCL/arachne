@@ -3,7 +3,7 @@
 import {uvTopology} from './uv-topology.mjs';
 import {navigationPages,layoutEdges} from './uv-page-navigation.mjs';
 import {wireSignature} from './uv-drawing-reference.mjs';
-import {layoutSvg} from './uv-layout-export.mjs';
+import {layoutSvg,packedGuide,packedGuideSVG} from './uv-layout-export.mjs';
 
 export async function readGuideMesh({id,name,revision,set},signal){
   const response=await fetch('/api/projects/'+id+'/paint/mesh-edit',{
@@ -16,20 +16,23 @@ export async function readGuideMesh({id,name,revision,set},signal){
   return result;
 }
 
-function wireSVG(points,lines,page,size,signal,outline){
+function wireSVG(points,lines,page,size,signal,outline,packed){
+  if(packed)return packedGuideSVG(packed,outline,()=>signal.throwIfAborted());
   const edges=outline?lines.filter(e=>e.boundary):lines;
   if(!edges.length)throw Error('当前瓦片没有岛边界，请切换到线稿');
   return layoutSvg(points,edges,page,size,()=>signal.throwIfAborted(),true);
 }
 
-export async function currentGuide(source,signal,choices,opening){
+export async function currentGuide(source,signal,choices,opening,previous){
+  if(previous?.packed&&!opening)return packedGuideSVG(previous.packed,source.outline,()=>signal.throwIfAborted());
   if(opening&&opening.mesh.positionVersion===opening.version){
     const {mesh,lines,page,sets,set,pages,wire}=opening;
-    const svg=await wireSVG(mesh.points,lines,page,source.size,signal,source.outline);
+    const packed=packedGuide(mesh.points,lines,page,source.size);
+    const svg=await wireSVG(mesh.points,lines,page,source.size,signal,source.outline,packed);
     signal.throwIfAborted();
     // Large pages yield while encoding. Drop a wire changed mid-export.
     if(mesh.positionVersion===opening.version){
-      choices({sets,set,pages,page,wire});
+      choices({sets,set,pages,page,wire,packed});
       return svg;
     }
   }
@@ -48,11 +51,12 @@ export function currentGuideLines(result,layout,size,page,signal,choices,outline
   if(!available.length)throw Error('没有可显示的 UV 线');
   if(!groups.has(selected))throw Error('当前瓦片为空，请切换到其他瓦片');
   const lines=groups.get(selected);
-  const svg=wireSVG(mesh.points,lines,selected,size,signal,outline);
+  const packed=checkReference?packedGuide(mesh.points,lines,selected,size):undefined;
+  const svg=wireSVG(mesh.points,lines,selected,size,signal,outline,packed);
   if(!checkReference)return svg;
   return Promise.all([svg,wireSignature(mesh,lines,signal)]).then(([blob,wire])=>{
     signal.throwIfAborted();
-    choices({...selection,wire});
+    choices({...selection,wire,packed});
     return blob;
   });
 }
