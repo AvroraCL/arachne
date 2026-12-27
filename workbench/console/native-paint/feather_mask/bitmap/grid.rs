@@ -5,7 +5,7 @@
 use super::{taps, texel, wide, Record, Result};
 use crate::document_png::{rgba8, RasterReader};
 use crate::feather_mask::{AuthoredMask, DEFAULT_MASK_SPACE};
-use crate::sampling::{from_space, to_space};
+use crate::sampling::{from_space, to_space, MaskProjection};
 
 pub(super) fn read(
     reader: &mut RasterReader,
@@ -68,7 +68,7 @@ pub(super) fn read(
         let first = p(l);
         first + (p(r) - first) * t
     };
-    if mask.current[1] == 0. && mask.current[2] == 0. {
+    if mask.warps.is_empty() && mask.current[1] == 0. && mask.current[2] == 0. {
         // A negative Y scale reverses the order of the projected rows.
         let columns: Vec<_> = (0..side)
             .filter_map(|x| {
@@ -100,11 +100,29 @@ pub(super) fn read(
             }
         }
     } else {
+        // Evaluate a linked warp just once, in destination order. Re-use
+        // those coordinates after reordering taps for the PNG scan.
+        let mut projected = Vec::new();
+        if !mask.warps.is_empty() {
+            projected.reserve_exact(side * side);
+            let steps = mask.packed_steps();
+            // The packed descriptors borrow mask until the projection ends.
+            let mut projection =
+                unsafe { MaskProjection::new(grid, mask.current, DEFAULT_MASK_SPACE, &steps) };
+            projection.coordinates(0..(side * side) as isize, |_, point| projected.push(point));
+        }
+        let point = |id: usize| {
+            if projected.is_empty() {
+                uv(id % side, id / side)
+            } else {
+                projected[id]
+            }
+        };
         // Skewed / rotated taps aren't separable. Group destination IDs
         // by the top source row instead of retaining the whole image.
         let mut bins = vec![Vec::<u32>::new(); height];
         for id in 0..side * side {
-            let (u, v) = uv(id % side, id / side);
+            let (u, v) = point(id);
             if (left..right).contains(&u) && (top..bottom).contains(&v) {
                 let (a, _, _) = taps((v - top) / (bottom - top), height);
                 bins[a].push(id as u32);
@@ -119,7 +137,7 @@ pub(super) fn read(
             through(a, b, &mut |line, row| rows[line].copy_from_slice(row))?;
             for index in ids {
                 let id = index as usize;
-                let (u, v) = uv(id % side, id / side);
+                let (u, v) = point(id);
                 let px = taps((u - left) / (right - left), width);
                 let (_, _, t) = taps((v - top) / (bottom - top), height);
                 out[id] = normalize(

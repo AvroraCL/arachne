@@ -156,8 +156,12 @@ try{
   console.log('PASS M-01 8K alpha mask, rotation, local brush window, single-point sample and undo');
   const warp={mode:'perspective',points:[[.12,.04],[.92,.09],[1,1],[0,1]]};
   const warped=await runPaintCommands(restoredMask,{revision:restoredMask.revision,operations:[
+    op('updateLayer',{layerId:result.id,patch:{maskEnabled:true,maskLinked:true,maskBase:0,
+      maskRaster:{asset:result.asset,rect:[0,0,1,1],channel:'alpha'}}}),
     op('updateLayer',{layerId:result.id,patch:{warp}})
   ]});
+  assert.equal(board(warped).layers.find(layer=>layer.id===result.id).maskWarpSteps?.length,1);
+  await checkMask(warped,'warpedMask');
   const warpPreview=doc=>imageDocumentInput(doc,{documentId,revision:doc.revision,resolution:256,
     isolatedImageLayer:result.id,documentView:true});
   const warpedInput=warpPreview(warped),projected=await livePaint(warpedInput);
@@ -167,7 +171,7 @@ try{
   const unwarped=travel(id,warped.revision,'undo',1);
   assert.deepEqual(board(unwarped),board(restoredMask));
   assert.ok(!projected.equals(await livePaint(warpPreview(unwarped))));
-  console.log('PASS M-01 perspective on 8K placed image, thumbnail, export, adjoining native tiles and undo');
+  console.log('PASS M-01 perspective on 8K placed image and linked mask, thumbnail, export, adjoining native tiles and undo');
   const unadjusted=travel(id,unwarped.revision,'undo',2);
   assert.deepEqual(board(unadjusted),board(next));
   const undone=travel(id,unadjusted.revision,'undo',1);

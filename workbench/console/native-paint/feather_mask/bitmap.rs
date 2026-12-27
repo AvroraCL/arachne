@@ -152,6 +152,8 @@ impl Bitmap {
         let plane = if let Some(plane) = cached {
             plane
         } else {
+            // Warp history isn't part of MaskKey. Render it directly even
+            // when a cached affine viewport for this asset happens to fit.
             let local = cache.is_none()
                 && mask.is_some_and(|m| {
                     m.grid[0] <= 512 && m.grid[0] < m.grid[1] && m.warps.is_empty()
@@ -161,7 +163,13 @@ impl Bitmap {
             let wide = reader.output_color_type().1 == png::BitDepth::Sixteen;
             if let Some(mask) = mask.filter(|mask| {
                 cache.is_none()
-                    && mask.warps.is_empty()
+                    // Limit inverse-coordinate storage to 512² × 16 bytes.
+                    // Smooth solvers depend on the previous sample in each
+                    // replay band, so keep their original query order.
+                    && (mask.warps.is_empty()
+                        || (mask.grid[0] <= 512 && mask.warps.iter().all(|step| {
+                            step.inverse.knots == [0; 2] && step.forward.knots == [0; 2]
+                        })))
                     && (1..=8192).contains(&w)
                     && (1..=8192).contains(&h)
                     && reader.info().animation_control.is_none()

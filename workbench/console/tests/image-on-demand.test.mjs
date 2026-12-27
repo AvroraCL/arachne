@@ -257,6 +257,23 @@ test('small previews match full Adam7 decoding for placed images, bounds and mas
         assert.ok(read(normal,region).equals(read(adam,region)),'mask '+depth+' bits after '+transform);
       }
     }
+    // A linked raster mask must follow every saved transform, including
+    // inverses of older warps. Compare scanline sampling to Adam7 decoding.
+    const identity=[1,0,0,1,0,0];
+    const perspective={mode:'perspective',points:[[.22,.04],[.92,.12],[1,1],[0,1]]};
+    const first={space:identity,placement:identity,from:null,to:perspective};
+    const second={space:identity,placement:identity,from:perspective,to:{mode:'mesh',points}};
+    delete mask.maskTransform;
+    mask.maskRaster={asset:'source',channel:'alpha',rect:[0,0,1,1]};
+    const unwarped=read(normal);
+    for(const steps of [[first],[first,second]]){
+      mask.maskWarpSteps=steps;
+      for(const region of [null,[1981,1984,77,68],[2023,2048,1,1]]){
+        const actual=read(normal,region);
+        if(!region)assert.ok(!actual.equals(unwarped));
+        assert.ok(actual.equals(read(adam,region)),steps.length+' linked steps at '+depth+' bits, '+region);
+      }
+    }
   }
   // Even a clipped source with unused scanlines must validate its PNG tail.
   const normal=join(dir,'16normal.png');
