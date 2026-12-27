@@ -96,3 +96,25 @@ export function viewportChannels(material,original){
   }
   return bindings;
 }
+
+// A panel can choose settings from the host catalog. Never resolve a module
+// from a panel message or forward a rendering object over its MessagePort.
+export function viewportPreset(message){
+  if(message?.type!=='viewport.preset'||Object.getPrototypeOf(message)!==Object.prototype||
+     Object.keys(message).some(key=>!['adapter','settings','type'].includes(key)))throw Error('无效的视口预设');
+  const {adapter,settings}=message;
+  const item=viewportAdapters.find(a=>a.id===adapter);
+  if(!item)throw Error('不支持此预览后端');
+  if(!settings||Object.getPrototypeOf(settings)!==Object.prototype)throw Error('需要预设参数');
+  for(const [key,input] of Object.entries(settings)){
+    const spec=item.fields.find(f=>f.key===key);
+    if(!spec||(typeof spec.value==='boolean'?typeof input!=='boolean':
+       !Number.isFinite(input)||input<spec.min||input>spec.max))throw Error('无效的预设参数');
+  }
+  return {adapter:item,values:parameters(item,settings)};
+}
+
+export function channelMetadata(bindings){
+  return Object.fromEntries(Object.entries(bindings).map(([key,{texture,source,space,version,scaleY}])=>
+    [key,texture?{source,space,version,scaleY,width:texture.image?.width,height:texture.image?.height}:{source}]));
+}

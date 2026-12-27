@@ -303,14 +303,29 @@ function commandSummary(def,args,result){
 // A panel receives only a private message port, never a project object or
 // installation API. Every dispatch is bound to this package and project.
 // A reserved inspect command lets AEP 1 panels opt in without a new native permission.
-export function mipProviders(){
+function viewportProviders(command){
   return [...store.values()].filter(({enabled,manifest:m})=>enabled&&m.panel&&
-    m.permissions.includes('material.read')&&m.commands.some(c=>c.id==='viewport-mips'&&c.kind==='inspect'));
+    m.permissions.includes('material.read')&&m.commands.some(c=>c.id===command&&c.kind==='inspect'));
 }
+export const mipProviders=()=>viewportProviders('viewport-mips');
+export const presetProviders=()=>viewportProviders('viewport-preset');
 export function openMipPanel(provider,signal,preview){
-  if(!signal.aborted&&mipProviders().includes(provider))return openCommands(provider,signal,preview);
+  if(!signal.aborted&&mipProviders().includes(provider))return openCommands(provider,signal,{
+    init:{mips:preview.info},receive(data){
+      if(data?.type!=='viewport.mips')throw Error('需要提交底色 Mip 链');
+      preview.apply(data.chains);
+    }
+  });
 }
-async function openCommands(p,parent,mips){
+export function openPresetPanel(provider,signal,preview){
+  if(!signal.aborted&&presetProviders().includes(provider))return openCommands(provider,signal,{
+    init:{viewport:preview.info},receive(data){
+      if(data?.type!=='viewport.preset')throw Error('请选择视口预设');
+      preview.apply(data);
+    }
+  });
+}
+async function openCommands(p,parent,preview){
   const doc=host?.read();
   if(!doc){host?.report('请先打开工程');return;}
   const d=el('dialog',null,'extension-dialog'),head=el('header',p.manifest.name),body=el('div');
@@ -353,24 +368,29 @@ async function openCommands(p,parent,mips){
   if(p.manifest.panel){
     try{
       const {html}=await request({action:'panel',id:p.id,packageDigest:p.digest},signal);
+      function currentPanel(){
+        const current=host.read();
+        return !signal.aborted&&!parent?.aborted&&d.open&&doc.id===current?.id&&
+          (!preview?.init.viewport||current.revision===revision)&&
+          store.get(p.id)?.digest===p.digest&&activeExtension(p.id);
+      }
       const frame=el('iframe');frame.title=pluginLabel(p.manifest.name);frame.sandbox='allow-scripts';frame.referrerPolicy='no-referrer';
       frame.onload=()=>{
         if(port){port.close();frame.remove();return;}
+        if(!currentPanel()){d.close();return;}
         const ch=new MessageChannel();port=ch.port1;
         port.onmessage=async({data})=>{
           try{
-            if(mips){
-              if(signal.aborted||parent.aborted||!d.open||doc.id!==host.read()?.id||
-                 store.get(p.id)?.digest!==p.digest||!activeExtension(p.id))return;
-              if(data?.type!=='viewport.mips')throw Error('需要提交底色 Mip 链');
-              mips.apply(data.chains);
+            if(preview){
+              if(!currentPanel()){d.close();return;}
+              preview.receive(data);
               d.close();
               return;
             }
             port.postMessage(await run(data));
           }catch(e){port.postMessage({error:e.message});}
         };
-        frame.contentWindow.postMessage(mips?{api:1,mips:mips.info}:{api:1},'*',[ch.port2]);
+        frame.contentWindow.postMessage({api:1,...preview?.init},'*',[ch.port2]);
       };
       frame.srcdoc='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'; form-action \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:">'+html;
       body.append(frame);

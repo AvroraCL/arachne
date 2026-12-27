@@ -51,7 +51,7 @@ import {createViewportPathTracer} from './viewport-path-tracer.mjs';
 import {watchViewportColor} from './viewport-display-color.mjs';
 import {watchViewportScale} from './viewport-display-scale.mjs';
 import {createMipPreview,maxMipBytes} from './viewport-mipmaps.mjs';
-import {createViewportAdapters,viewportChannels} from './viewport-adapters.mjs';
+import {createViewportAdapters,viewportChannels,channelMetadata} from './viewport-adapters.mjs';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {createViewportModelLoader} from './viewport-model-loader.mjs';
@@ -212,7 +212,6 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   }
   const adapters=createViewportAdapters({request,fallback:resetAdapter});
   function clearAdapter(){
-    if(!adapters.id)return;
     adapters.clear();
     resetAdapter();
   }
@@ -2202,6 +2201,17 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       request();
     },
     clearMips(){mipPreview.clear();request();},
+    previewSlots(){
+      if(!renderer||!materials.size||host.dataset.state!=='ready')throw Error('请先载入模型');
+      const slots=[];
+      for(const [name,uses] of materials){
+        const material=uses.values().next().value;
+        if(!material)continue;
+        slots.push({name,channels:channelMetadata(channelBindings(material))});
+        if(slots.length>=128)break;
+      }
+      return {slots,total:materials.size,revision:doc.revision};
+    },
     setPreviewAdapter(id,values){
       if(id!==adapters.id)delete host.dataset.previewBackend;
       adapters.select(id,values);request();

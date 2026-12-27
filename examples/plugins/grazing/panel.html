@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>低角度验漆</title>
+<style>
+  body { color:#ddd; background:#252525; font:13px system-ui; margin:14px }
+  label, output { display:block; margin:14px 0 }
+  button { background:#404040; color:inherit; font:inherit; border:0; border-radius:4px; padding:6px 16px }
+  button:hover { background:#42699e }
+</style>
+<p id="note">请从三维视口的「着色设置」打开此预设。</p>
+<section hidden>
+  <label><input type="checkbox"> 反转法线 Y</label>
+  <button type="button" value="270">左侧掠光</button>
+  <button type="button" value="90">右侧掠光</button>
+  <output role="status"></output>
+</section>
+<script>
+const adapter='arachne.paint-proof';
+let port;
+window.addEventListener('message',event=>{
+  if(port||event.source!==parent||!event.ports[0])return;
+  port=event.ports[0];
+  const preview=event.data?.viewport;
+  if(!preview?.adapters.some(item=>item.id===adapter))return;
+  const normals=preview.slots.filter(slot=>slot.channels.normal.source!=='missing');
+  document.getElementById('note').textContent='当前显示 '+preview.slots.length+' / '+preview.total+
+    ' 个材质槽，其中 '+normals.length+' 个绑定了法线贴图。';
+  const flip=document.querySelector('input');
+  flip.disabled=!normals.length;
+  document.querySelector('section').hidden=false;
+  port.onmessage=({data})=>{document.querySelector('output').textContent=data.error||'';};
+  for(const button of document.querySelectorAll('button')){
+    button.onclick=()=>port.postMessage({type:'viewport.preset',adapter,
+      settings:{azimuth:Number(button.value),elevation:12,intensity:4,invertY:flip.checked}});
+  }
+});
+</script>
+</html>

@@ -1,0 +1,12 @@
+{
+  "api": 1,
+  "id": "grazing",
+  "name": "低角度验漆",
+  "version": "1.0.0",
+  "description": "在当前机位用两侧的掠射光检查凹凸和漆面接缝。",
+  "permissions": ["material.read", "panel"],
+  "panel": "panel.html",
+  "commands": [
+    {"id": "viewport-preset", "kind": "inspect", "label": "查看材质槽"}
+  ]
+}

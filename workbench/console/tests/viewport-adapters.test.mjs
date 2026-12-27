@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as T from 'three';
-import {createViewportAdapters,viewportAdapters,parameters,viewportChannels} from '../public/viewport-adapters.mjs';
+import {createViewportAdapters,viewportAdapters,parameters,viewportChannels,channelMetadata,viewportPreset} from '../public/viewport-adapters.mjs';
 import {createPaintProof} from '../public/viewport-paint-proof.mjs';
 
 test('switching or closing a viewport cancels late loads without scheduling their frames',async()=>{
@@ -97,4 +97,26 @@ test('frame bindings retain texture identity, edits, color spaces and individual
   const b=viewportChannels(material,base);
   assert.equal(b.roughness.version,a.roughness.version+1);
   assert.equal(b.color.version,a.color.version);
+  color.image={width:4096,height:2048,src:'private-url'};
+  const slots=structuredClone(channelMetadata(b));
+  assert.equal(slots.color.width,4096);
+  assert.equal(slots.color.height,2048);
+  assert.equal(slots.normal.scaleY,1);
+  assert.deepEqual(slots.height,{source:'missing'});
+  assert.ok(!Object.hasOwn(slots.roughness,'texture'));
+  assert.ok(!JSON.stringify(slots).includes('private-url'));
+});
+
+test('AEP presets only accept registered preview fields with valid types and limits',()=>{
+  const message={type:'viewport.preset',adapter:'arachne.paint-proof',settings:{azimuth:270,invertY:true}};
+  const result=viewportPreset(message);
+  assert.equal(result.adapter,viewportAdapters[0]);
+  assert.deepEqual(result.values,{azimuth:270,elevation:26,intensity:3,invertY:true});
+  for(const settings of [[],null,1,{shader:'file://'},{intensity:Infinity},{invertY:1},{azimuth:-1},
+      {elevation:'12'},{elevation:4},{azimuth:361},{intensity:NaN},JSON.parse('{"__proto__":{}}')]){
+    assert.throws(()=>viewportPreset({...message,settings}),/预设参数/);
+  }
+  assert.throws(()=>viewportPreset({...message,adapter:'https://example.invalid/renderer'}),/后端/);
+  assert.throws(()=>viewportPreset({...message,shader:'unknown'}),/无效/);
+  assert.throws(()=>viewportPreset({...message,type:'viewport.mips'}),/无效/);
 });

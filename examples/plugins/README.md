@@ -2,6 +2,10 @@
 
 从「窗口 → 插件管理 → 安装 ZIP」选择一个包，点击「启用」。插件出现在视口侧栏的「视图」下方。管理器仅显示名称和启停操作。卸载、查看权限与校验值通过 CLI 进行。更多接口及适配器边界见[社区开发指南](../../docs/community-plugins.zh-CN.md)。
 
+## AEP 1 视口预设
+
+[低角度验漆](./grazing/) 在「着色设置」里提供左、右掠射光，便于观察凹凸和接缝。执行 `arachne plugin pack examples/plugins/grazing --output grazing.arcplugin`，安装并启用后，在三维视口里打开。见[面板消息协议](../../docs/extensions.zh-CN.md#同机位漆面校对预设)。
+
 ## 可直接打包的示例
 
 第一次写 API 2 插件，可从[源码安装目录中的两个模板](../../workbench/console/data/plugins-v1/examples/)开始。复制其中一个目录即可修改，模板不会自动出现在插件列表中。

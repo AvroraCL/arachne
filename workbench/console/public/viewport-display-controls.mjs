@@ -145,14 +145,6 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
     buttons.set(value,button);shading.append(button);
   }
   const shadingMenu=menu(shading,'着色设置');
-  const backend=previewControls({parent:shadingMenu.content,viewport,activate(value){
-    if(value!=='adapter'){buttons.get(value).click();return;}
-    mode=value;channel='';update();onMode();
-  }});
-  view.addEventListener('viewport-adapter-clear',event=>{
-    if(mode==='adapter')buttons.get('material').click();
-    if(event.detail)ctx.error(Error('已恢复实时材质。'+(event.detail.message||'视口预览失败')));
-  },{signal});
   let mipOwner,mipSession;
   const mipButton=toggle('Mipmap 预览',icon('<path d="m2 6 8-4 8 4-8 4zM2 10l8 4 8-4M2 14l8 4 8-4"/>'),()=>{
     if(mode==='mipmap'){buttons.get('material').click();return;}
@@ -208,6 +200,15 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
   channelLabel.append('查看通道',channelSelect);shadingMenu.content.append(channelLabel);
   channelSelect.onchange=()=>setChannel(channelSelect.value);
   enhanceSelectMenu(channelSelect,{menuIcon:channelMenuIcon});
+  const backend=previewControls({parent:shadingMenu.content,viewport,signal,report:ctx.error,activate(value){
+    if(value!=='adapter'){buttons.get(value).click();return;}
+    mode=value;channel='';update();onMode();
+  }});
+  view.addEventListener('viewport-adapter-clear',event=>{
+    backend.closePanel();
+    if(mode==='adapter')buttons.get('material').click();
+    if(event.detail)ctx.error(Error('已恢复实时材质。'+(event.detail.message||'视口预览失败')));
+  },{signal});
   const colorRow=el('label','viewport-display-field'),colorSelect=document.createElement('select');
   colorSelect.setAttribute('aria-label','视口显示空间');
   const autoColor=new Option('跟随屏幕','auto');

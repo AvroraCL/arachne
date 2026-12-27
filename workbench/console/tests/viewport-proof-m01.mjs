@@ -1,7 +1,9 @@
 // node tests/workspace-appearance-integration.mjs --viewport-proof-m01
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {readFile} from 'node:fs/promises';
 import sharp from 'sharp';
+import {makePackage} from '../extension-package.mjs';
 
 export async function checkViewportProof({browser,origin,api,id,evidence}){
   const page=await browser.newPage({viewport:{width:1472,height:920}});
@@ -11,6 +13,7 @@ export async function checkViewportProof({browser,origin,api,id,evidence}){
   const before=await api('/api/projects/'+id);
   const shot=name=>path.join(evidence,'proof-'+name+'.png');
   try{
+    const preset=await installPreset(origin);
     await page.goto(origin+'/paint.html?project='+id);
     await page.locator('[data-area-mode=material]:enabled').first().click();
     const view=page.locator('.editor-viewport[data-state=ready]:visible').first();
@@ -50,6 +53,29 @@ export async function checkViewportProof({browser,origin,api,id,evidence}){
     assert.ok(diff(lit,rotated)>1);
     assert.ok(diff(first,after)<.7);
     assert.equal(await view.getAttribute('data-preview-backend'),null);
+    await settings();
+    const entry=pop.getByRole('button',{name:'低角度验漆'});
+    await entry.click();
+    const dialog=page.locator('dialog.extension-dialog[open]');
+    const panel=dialog.frameLocator('iframe');
+    const left=panel.getByRole('button',{name:'左侧掠光'});
+    await left.waitFor();
+    assert.match(await panel.locator('#note').textContent(),/8 \/ 8/);
+    await dialog.screenshot({path:shot('plugin')});
+    await left.click();
+    await dialog.waitFor({state:'hidden'});
+    await page.locator('[data-preview-backend="arachne.paint-proof"]:visible').first().waitFor();
+    await settings();
+    assert.equal(await angle.inputValue(),'270');
+    assert.equal(await pop.locator('input[aria-label="太阳高度"]').inputValue(),'12');
+    await page.evaluate(async plugin=>{
+      const {toggleAep}=await import('/extension-center.mjs');
+      await toggleAep(plugin,'disable');
+    },preset);
+    await entry.waitFor({state:'hidden'});
+    assert.equal(await view.getAttribute('data-preview-backend'),null);
+    assert.equal(await view.getAttribute('data-shading'),'material');
+    console.log('PASS M-01 AEP catalog, isolated lighting preset, disable and restore');
     await verifyUploads(page);
     assert.equal((await api('/api/projects/'+id)).revision,before.revision);
     assert.deepEqual(errors,[]);
@@ -57,6 +83,23 @@ export async function checkViewportProof({browser,origin,api,id,evidence}){
     await page.screenshot({path:shot('failure')}).catch(()=>{});
     throw error;
   }finally{await page.close();}
+}
+
+async function installPreset(origin){
+  async function extensions(input){
+    const res=await fetch(origin+'/api/extensions',{method:'POST',headers:{
+      Origin:origin,'Content-Type':'application/json','X-Arachne-Panel':'extensions'},body:JSON.stringify(input)});
+    const body=await res.json();
+    assert.ok(res.ok,JSON.stringify(body));
+    return body;
+  }
+  const folder=path.resolve(import.meta.dirname,'../../../examples/plugins/grazing');
+  const m=JSON.parse(await readFile(path.join(folder,'manifest.json')));
+  await extensions({action:'install',package:await makePackage(m,folder,[m.panel])});
+  const {pending}=await extensions({action:'inspect',id:m.id});
+  await extensions({action:'approve',id:m.id,token:pending.token});
+  const installed=await extensions({action:'inspect',id:m.id});
+  return {native_id:m.id,hash:installed.digest};
 }
 
 async function verifyUploads(page){

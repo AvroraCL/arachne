@@ -194,6 +194,21 @@ arachne plugin run clay.render --project ID --from size.json --if-revision N --j
 
 运行 `node --test tests/extensions.test.mjs`、`npm run verify:extensions`。设置好 Camo Python 后运行 `npm run verify:extensions-camo` 验证交接。完整 DDS 和 BLK 导出需配置实际转换器并运行 `node tests/camo-live-integration.mjs`。
 
+## 同机位漆面校对预设
+
+在「着色设置 → 预览后端 → 漆面校对」转动光线，或从「着色设置」打开已启用的[低角度验漆示例](../examples/plugins/grazing/)。切换回实时材质即可对照原效果。工程、相机、贴图和出图灯光保持原样。
+
+在 AEP 1 清单中声明 `material.read`、`panel` 权限，提供面板和 `id` 为 `viewport-preset`、`kind` 为 `inspect` 的命令。由视口打开时，隔离面板收到 `viewport`，里面有修订号 `revision`、材质槽总数 `total`、按名称分组的前 128 个槽 `slots` 和可用后端 `adapters`。各槽列出首份材质的通道来源、尺寸、色彩空间和贴图版本。缺失通道只返回 `source: 'missing'`。面板拿不到文件路径、像素或 GPU 句柄。
+
+通过私有 MessagePort 选择工作台登记的后端和参数。以收到的 `fields` 为准，省略的参数采用默认值。
+
+~~~js
+port.postMessage({type: 'viewport.preset', adapter: 'arachne.paint-proof',
+  settings: {azimuth: 270, elevation: 12, intensity: 4, invertY: false}})
+~~~
+
+无效参数会返回 `error`，成功后面板自动关闭。切换工程、修订过期或停用插件会使旧请求失效。该入口只接受预设，不能提交工程命令、脚本或着色器。
+
 ## 视口底色 Mip 预览
 
 带有 `panel` 和 `material.read` 权限的面板可声明 `{"id":"viewport-mips","kind":"inspect","label":"查询材质槽"}`。此保留命令 ID 用于注册着色工具栏入口，正常的窗口入口和 inspect 行为不变。多个插件同时启用时在着色设置中选择。

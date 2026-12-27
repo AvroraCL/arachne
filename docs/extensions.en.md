@@ -198,6 +198,21 @@ The [community plugin catalog](community-plugins.zh-CN.md) exposes AEP commands 
 
 Run `node --test tests/extensions.test.mjs` and `npm run verify:extensions`. With the Camo Python environment configured, run `npm run verify:extensions-camo` to check handoff. Full DDS and BLK conversion requires the external converter and `node tests/camo-live-integration.mjs`.
 
+## Paint inspection presets
+
+Choose Paint Proof in the viewport shading settings to move the light without moving the camera. You can also enable the [grazing light example](../examples/plugins/grazing/) and open it from the same settings. Switch back to material preview to compare. This leaves the project, textures and final render lighting unchanged.
+
+Declare `material.read` and `panel`, supply a panel and reserve the AEP 1 inspect command `viewport-preset`. When opened from shading settings, the isolated panel receives `viewport` with the project `revision`, the `total` number of named material slots, up to 128 `slots` and a catalog of `adapters`. Each slot describes the first material's channels by source, size, color space and texture version. Missing maps only have `source: 'missing'`. File paths, pixels and GPU handles stay in the host.
+
+Use the private MessagePort to select a registered adapter and settings. Follow its advertised `fields`. Omitted fields use their defaults.
+
+~~~js
+port.postMessage({type: 'viewport.preset', adapter: 'arachne.paint-proof',
+  settings: {azimuth: 270, elevation: 12, intensity: 4, invertY: false}})
+~~~
+
+Invalid settings return `error`. Success closes the panel. A different project, a stale revision or disabling the plugin invalidates pending requests. This port accepts presets only. It cannot run project commands, scripts or shaders.
+
 ## Viewport base color mip preview
 
 A panel with `panel` and `material.read` can declare `{"id":"viewport-mips","kind":"inspect","label":"Inspect slots"}`. This reserved command ID opts into the shading toolbar. Normal window launches and inspect commands still work. Choose between multiple providers in shading settings.

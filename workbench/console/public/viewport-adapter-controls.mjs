@@ -1,7 +1,8 @@
-import {viewportAdapters,parameters} from './viewport-adapters.mjs';
+import {viewportAdapters,parameters,viewportPreset} from './viewport-adapters.mjs';
+import {openPresetPanel,presetProviders} from './extension-center.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 
-export function previewControls({parent,viewport,activate}){
+export function previewControls({parent,viewport,activate,signal,report}){
   const label=document.createElement('label');
   label.className='viewport-display-field';
   const select=document.createElement('select');
@@ -13,16 +14,52 @@ export function previewControls({parent,viewport,activate}){
   const panel=document.createElement('div');
   panel.className='viewport-display-fields';
   panel.hidden=true;
-  parent.append(label,panel);
+  const presets=document.createElement('div');
+  presets.className='viewport-display-fields';
+  parent.append(label,panel,presets);
   enhanceSelectMenu(select);
-  let current;
+  let current,owner,dialog;
+  function closePanel(){dialog?.abort();dialog=undefined;}
+  function showPresets(){
+    const providers=presetProviders();
+    if(owner&&!providers.some(p=>p.id===owner.id&&p.digest===owner.digest))activate('material');
+    presets.replaceChildren();
+    presets.hidden=label.hidden||!providers.length;
+    for(const provider of providers){
+      const option=document.createElement('button');
+      option.type='button';
+      option.textContent=provider.manifest.name;
+      option.title='插件预设（'+provider.id+'）';
+      option.dataset.flow='viewport.preset.'+provider.id;
+      option.onclick=()=>{
+        try{
+          const adapters=viewportAdapters.map(({id,label,fields})=>({id,label,fields}));
+          const info={...viewport.previewSlots(),adapters};
+          closePanel();
+          dialog=new AbortController();
+          openPresetPanel(provider,dialog.signal,{info,apply(data){
+            const {adapter,values}=viewportPreset(data);
+            start(adapter,values,provider);
+          }});
+        }catch(error){report(error);}
+      };
+      presets.append(option);
+    }
+  }
+  showPresets();
+  window.addEventListener('arachne-extensions',showPresets,{signal});
+  signal.addEventListener('abort',closePanel,{once:true});
   const settings=new Map();
   select.onchange=()=>{
     const adapter=viewportAdapters.find(a=>a.id===select.value);
     if(!adapter){activate(select.value);return;}
-    current=adapter;
     const values=settings.get(adapter.id)??parameters(adapter);
     settings.set(adapter.id,values);
+    start(adapter,values);
+  };
+  function start(adapter,values,provider){
+    current=adapter;
+    owner=provider;
     panel.replaceChildren();
     for(const {key,label,min,max,step,unit,value} of adapter.fields){
       const row=document.createElement('label'),input=document.createElement('input');
@@ -48,18 +85,20 @@ export function previewControls({parent,viewport,activate}){
     }
     activate('adapter');
     viewport.setPreviewAdapter(adapter.id,values);
-  };
+  }
   function reset(){
     if(current)viewport.setPreviewAdapter(null);
     current=undefined;
+    owner=undefined;
     panel.hidden=true;
   }
   return {
-    reset,
-    get label(){return current?.label;},
+    reset,closePanel,
+    get label(){return owner?.manifest.name??current?.label;},
     sync(mode){
       if(mode!=='adapter')reset();
       label.hidden=!['material','path-traced','adapter'].includes(mode);
+      presets.hidden=label.hidden||!presets.childElementCount;
       panel.hidden=!current;
       const value=current?.id??mode;
       if(select.value!==value&&!label.hidden){select.value=value;syncSelectMenu(select);}
