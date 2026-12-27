@@ -16,7 +16,6 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::mem::MaybeUninit;
 use std::ptr::null;
-use std::rc::Rc;
 
 #[derive(Deserialize)]
 pub(super) struct Retouch {
@@ -35,7 +34,7 @@ enum Repair {
 }
 
 enum Frozen {
-    Packed(Rc<Stamp>),
+    Packed(Box<Stamp>),
     Float(Vec<Pixel>, [usize; 2]),
 }
 
@@ -52,15 +51,11 @@ impl Frozen {
             Self::Float(_, size) => *size,
         }
     }
-    fn open(canvas: &Canvas<'_>, id: &str, path: &std::path::Path) -> Result<Self> {
+    fn open(canvas: &Canvas<'_>, path: &std::path::Path) -> Result<Self> {
         let side = canvas.grid[1].min(EDITING_SIDE);
         if side == EDITING_SIDE {
-            let stamp = match canvas.image_cache {
-                Some(cache) => cache.stamp(id, path, canvas.space)?,
-                None => Stamp::open(path, canvas.space, side)?.map(Rc::new),
-            };
-            if let Some(stamp) = stamp {
-                return Ok(Self::Packed(stamp));
+            if let Some(stamp) = Stamp::open(path, canvas.space, side)? {
+                return Ok(Self::Packed(Box::new(stamp)));
             }
         }
         let (size, pixels) = document_raster_plane(path, canvas.space, false, Some((side, None)))?;
@@ -68,16 +63,16 @@ impl Frozen {
     }
 }
 
-enum Snapshot<'a> {
+enum Snapshot {
     Frozen(Frozen),
     Repair {
         size: [usize; 2],
         pixels: Vec<[u8; 4]>,
-        transfer: &'a str,
+        transfer: String,
     },
 }
 
-impl Snapshot<'_> {
+impl Snapshot {
     fn repair(&self) -> Result<RepairInput> {
         match self {
             Self::Repair {
@@ -91,12 +86,12 @@ impl Snapshot<'_> {
 }
 
 #[derive(Default)]
-pub(super) struct RetouchSources<'a> {
-    snapshots: HashMap<String, Snapshot<'a>>,
+pub(super) struct RetouchSources {
+    snapshots: HashMap<String, Snapshot>,
 }
 
-impl<'a> RetouchSources<'a> {
-    fn prepare(&mut self, canvas: &Canvas<'a>, stroke: &Retouch) -> Result<()> {
+impl RetouchSources {
+    fn prepare(&mut self, canvas: &Canvas<'_>, stroke: &Retouch) -> Result<()> {
         let repair = stroke.kind.is_some();
         let ids = [stroke.asset.as_deref(), stroke.backdrop.as_deref()];
         // Retain only the one or two images used by this stroke. A 4K frozen
@@ -115,10 +110,10 @@ impl<'a> RetouchSources<'a> {
                 Snapshot::Repair {
                     size,
                     pixels,
-                    transfer,
+                    transfer: transfer.to_owned(),
                 }
             } else {
-                Snapshot::Frozen(Frozen::open(canvas, id, path)?)
+                Snapshot::Frozen(Frozen::open(canvas, path)?)
             };
             self.snapshots.insert(id.to_owned(), snapshot);
         }
@@ -195,19 +190,31 @@ impl<T> SampledStroke<T> {
 }
 
 impl Retouch {
-    pub(super) fn frozen_stamp(&self) -> bool {
-        self.kind.is_none() && self.asset.is_some()
+    pub(super) fn window_padding(&self, geometry: &UvStroke) -> Option<usize> {
+        // In-layer clones read unfrozen pixels outside the destination.
+        self.asset.as_ref()?;
+        match self.kind {
+            // Healing compares full source/backdrop images in global UVs.
+            None | Some(Repair::Heal) => Some(0),
+            // Spot repair must see the occupied path at every search step,
+            // including portions behind a clipping selection.
+            Some(Repair::Spot) => {
+                let radius = geometry.brush_path().ok()?.radius;
+                let reach = radius * EDITING_SIDE as f64 * crate::sampling::SPOT_LIMIT;
+                (reach <= 1024.).then(|| reach.ceil() as usize + 1)
+            }
+        }
     }
 
-    pub(super) fn apply<'a>(
+    pub(super) fn apply(
         &self,
-        canvas: &Canvas<'a>,
+        canvas: &Canvas<'_>,
         frame: &PaintFrame,
         paint: &mut SparsePaint,
         stroke: &UvStroke,
         preserve_alpha: bool,
         sources: &mut StrokeSources<'_>,
-        cache: &mut RetouchSources<'a>,
+        cache: &mut RetouchSources,
     ) -> Result<()> {
         if paint.ids.is_empty() && (preserve_alpha || self.asset.is_none()) {
             return Ok(());
@@ -218,6 +225,8 @@ impl Retouch {
             return Ok(());
         }
         // Empty tiles never need to decode the snapshot.
+        let mut shared = canvas.image_cache.map(|images| images.retouch.borrow_mut());
+        let cache = shared.as_deref_mut().unwrap_or(cache);
         cache.prepare(canvas, self)?;
         let atlas = frame.width * frame.height;
         let (targets, coverage) = (ids.as_ptr(), weights.as_ptr());

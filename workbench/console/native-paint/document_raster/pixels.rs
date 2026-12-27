@@ -234,14 +234,16 @@ pub(super) fn window_padding(
     }
     let destination = translated_fill_bounds(layer, &edits);
     let mut padding = 0;
+    let mut retouch_margin = 0;
     for edit in edits {
         match edit {
             CoalescedEdit::Clear(clear) => feather = feather.max(clear.selection.feather),
             CoalescedEdit::Stroke(stroke) => {
-                // A captured source is independent of nearby layers and uses
-                // global UVs. In-layer clones still need the whole source.
-                if stroke.retouch.as_ref().is_some_and(|r| !r.frozen_stamp()) || stroke.flood.is_some() {
+                if stroke.flood.is_some() {
                     return None;
+                }
+                if let Some(retouch) = &stroke.retouch {
+                    retouch_margin = retouch_margin.max(retouch.window_padding(&stroke.geometry)?);
                 }
                 feather = feather.max(stroke.geometry.selection.feather);
             }
@@ -272,7 +274,7 @@ pub(super) fn window_padding(
     if feather > 256.0 {
         return None;
     }
-    padding += super::selection_halo(feather);
+    padding += super::selection_halo(feather) + retouch_margin;
     Some(WindowPadding { reach: padding, destination, max_side: usize::MAX })
 }
 

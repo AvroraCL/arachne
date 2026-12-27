@@ -59,17 +59,18 @@ try{
   assert.deepEqual(await pixel(2048,1024-80),orange);
   assert.deepEqual(await pixel(2048,1024+80),black);
   assert.deepEqual(await pixel(6144+500,1024),[0,0,0,0]);
-  // Each dab crosses two tile seams. Its preview must keep the original
-  // sampling coordinates, including the rotated stamp and antialiased edge.
-  for(const left of [2048,6144]){
+  async function comparePreview(doc,file,left){
     const region=[left-90,941,180,166];
-    const tile=await livePaint(imageNativeRegionInput(clone,{revision:clone.revision,documentId,nativeRegion:region}));
+    const tile=await livePaint(imageNativeRegionInput(doc,{revision:doc.revision,documentId,nativeRegion:region}));
     assert.equal(tile[0],78,'native-detail preview');
-    const expected=await strip(after,...region);
+    const expected=await strip(file,...region);
     assert.equal(tile.length,expected.length+1);
     // The viewer rounds directly to 8 bits, whereas sharp drops the low byte.
     assert.ok(expected.every((value,i)=>Math.abs(tile[i+1]-value)<=1));
   }
+  // Each dab crosses two tile seams. Its preview must keep the original
+  // sampling coordinates, including the rotated stamp and antialiased edge.
+  for(const left of [2048,6144])await comparePreview(clone,after,left);
   const file=path.join(tmp.path,'cloned.arcd');
   execFileSync(arachneCliPath(),['project','save','--project',id,'--data-dir',tmp.path,'--json','--output',file]);
   const folder=await fs.mkdtemp(path.join(tmp.path,'restore-'));
@@ -80,4 +81,28 @@ try{
   const undone=travel(id,clone.revision,'undo',1);
   assert.deepEqual(board(undone),board(start));
   console.log('PASS M-01 cross-layer clone, transformed stamp, native preview, 8K 16-bit export, archive and undo');
+  // A narrow defect on an otherwise flat patch crosses the board center.
+  const scratched=await runPaintCommands(undone,{revision:undone.revision,operations:[
+    op('stroke',{layerId:'color',target:'pixels',stroke:{uv:true,rect:[.49,.49,.51,.51],opacity:1,color:'#364887',erase:false}}),
+    op('stroke',{layerId:'color',target:'pixels',stroke:{uv:true,rect:[.499,.4995,.501,.5005],opacity:1,color:'#ffffff',erase:false}})
+  ]});
+  const {asset:backdrop}=await captureImageCloneSource(scratched,{revision:scratched.revision,documentId,layerId:'retouch',mode:'visible'});
+  const repair=(kind,fields)=>op('stroke',{layerId:'retouch',target:'pixels',stroke:{
+    uv:true,stamps:[[.498,.5,1],[.502,.5,1]],radius:.002,hardness:1,opacity:1,flow:1,spacing:.18,
+    color:'#227799',erase:false,clone:{kind,...fields},
+    ...(kind==='spot'?{clip:[.4998,.48,.525,.524]}:{feather:2,clip:[.499,.48,.525,.524]})}});
+  let current=scratched;
+  for(const [kind,fields] of [['heal',{asset,backdrop,offset:[-.012,0]}],['spot',{asset:backdrop,offset:[0,0]}]]){
+    const result=await runPaintCommands(current,{revision:current.revision,operations:[repair(kind,fields)]});
+    const repaired=await exportImage(result,kind);
+    assert.notDeepEqual(Array.from(await strip(repaired,4096,1024,1,1)),[255,255,255,255]);
+    if(kind==='spot'){
+      assert.deepEqual(Array.from(await strip(repaired,4090,1024,1,1)),[255,255,255,255]);
+      assert.deepEqual(Array.from(await strip(repaired,4099,1024,1,1)),[54,72,135,255]);
+    }
+    await comparePreview(result,repaired,4096);
+    current=travel(id,result.revision,'undo',1);
+    assert.deepEqual(board(current),board(scratched));
+    console.log('PASS M-01 8K',kind,'across tile seams, matching preview and undo');
+  }
 }finally{stopLivePaint();await stop();}

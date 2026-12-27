@@ -999,20 +999,25 @@ impl SpotMask<'_> {
     }
 }
 
+pub(crate) const SPOT_LIMIT: f64 = 5.;
+
 struct SpotRepair<'a> {
     image: RepairImage<'a>,
     occupied: SpotMask<'a>,
     mask_width: usize,
     mask_height: usize,
+    window: [usize; 4],
 }
 
 impl SpotRepair<'_> {
     fn neighbor(&self, [u, v]: [f64; 2], [dx, dy]: [f64; 2]) -> Option<([f32; 3], f32)> {
-        for step in [1.0, 1.5, 2.25, 3.5, 5.0] {
+        let [width, height, left, bottom] = self.window;
+        for step in [1.0, 1.5, 2.25, 3.5, SPOT_LIMIT] {
             let x = u + dx * step;
             let y = v + dy * step;
-            let col = (x * self.mask_width as f64).floor() as isize;
-            let row = ((1.0 - y) * self.mask_height as f64).floor() as isize;
+            // The mask occupies a tile, but source lookup stays in global UVs.
+            let col = ((x * width as f64).floor() as isize).saturating_sub(left as isize);
+            let row = (((1.0 - y) * height as f64).floor() as isize).saturating_sub(bottom as isize);
             if !(0..self.mask_width as isize).contains(&col) || !(0..self.mask_height as isize).contains(&row)
                 || self.occupied.contains(row as usize * self.mask_width + col as usize)
             {
@@ -1070,7 +1075,8 @@ pub unsafe extern "C" fn arachne_spot_repair_v2(
 ) -> bool {
     let Some(image) = (unsafe { RepairImage::new(input) }) else { return false };
     let occupied = unsafe { from_raw_parts(occupied, mask_width * mask_height) };
-    let source = SpotRepair { image, occupied: SpotMask::Bytes(occupied), mask_width, mask_height };
+    let source = SpotRepair { image, occupied: SpotMask::Bytes(occupied), mask_width, mask_height,
+        window: [mask_width, mask_height, 0, 0] };
     let (u, v, alpha, color) = unsafe {
         (from_raw_parts(u, count), from_raw_parts(v, count),
          from_raw_parts_mut(alpha, count), from_raw_parts_mut(color, count))
@@ -1107,7 +1113,8 @@ pub unsafe extern "C" fn arachne_stage_spot_repair_v2(
         let i = id as usize;
         mask[i / 64] |= 1 << (i % 64);
     }
-    let source = SpotRepair { image, occupied: SpotMask::Bits(&mask), mask_width, mask_height };
+    let source = SpotRepair { image, occupied: SpotMask::Bits(&mask), mask_width, mask_height,
+        window: frame.raster_window() };
     unsafe { stage_samples(frame, targets, coverage, count, output, |u, v, coverage| {
         let (alpha, color) = source.repair(u, v, radius);
         (alpha > 0.0).then(|| (alpha * coverage, color.map(|value| value * coverage)))

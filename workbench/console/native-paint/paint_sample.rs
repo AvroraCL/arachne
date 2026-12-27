@@ -70,6 +70,10 @@ impl PaintFrame {
         Self { width: side, height: side, raster_width: raster, raster_height: raster, left, bottom }
     }
 
+    pub(crate) fn raster_window(&self) -> [usize; 4] {
+        [self.raster_width, self.raster_height, self.left, self.bottom]
+    }
+
     pub(crate) fn uv(&self, col: usize, row: usize) -> (f64, f64) {
         (((col + self.left) as f64 + 0.5) / self.raster_width as f64,
          1.0 - ((row + self.bottom) as f64 + 0.5) / self.raster_height as f64)
