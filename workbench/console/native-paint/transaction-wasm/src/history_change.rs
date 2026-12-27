@@ -40,6 +40,16 @@ fn token<'a>(record: &Object<'a>, field: &str) -> &'a str {
     record.get(field).map_or("null", |value| value.get())
 }
 
+// Both arrays are already valid raw JSON. When an editor has appended a
+// mark after a byte-identical prefix, the prior entries cannot affect either
+// equality or the change in the total number of strokes.
+fn appended<'a>(before: &str, after: &'a str) -> Option<&'a str> {
+    if !before.starts_with('[') || before.len() >= after.len() {
+        return None;
+    }
+    after.strip_prefix(before.strip_suffix(']')?)?.strip_prefix(',')?.strip_suffix(']')
+}
+
 // A previous revision read from disk can contain legacy spellings that
 // JSON.stringify would normalize. Compare their values without decoding
 // unchanged stroke blocks or losing unpaired UTF-16 code units.
@@ -60,6 +70,9 @@ fn same_json(a: &str, b: &str) -> bool {
                 }
             }
             (Some(b'['), Some(b'[')) => {
+                if appended(a, b).is_some() || appended(b, a).is_some() {
+                    return false;
+                }
                 let (Ok(a), Ok(b)) = (serde_json::from_str::<Vec<&RawValue>>(a), serde_json::from_str::<Vec<&RawValue>>(b)) else {
                     return false;
                 };
@@ -194,6 +207,13 @@ fn adjustment(value: &Object<'_>) -> Option<(&'static str, bool)> {
     Some((spec["label"].as_str()?, spec["filter"] == true))
 }
 
+fn added_stroke<'a>(a: &Object<'_>, b: &Object<'a>, key: &str) -> Option<&'a RawValue> {
+    let suffix = appended(token(a, key), token(b, key))?;
+    // Batched edits, compaction and legacy reordering use the full comparison.
+    let stroke = serde_json::from_str::<&RawValue>(suffix).ok()?;
+    (stroke_count(&[stroke]) > 0).then_some(stroke)
+}
+
 fn image_layer(
     a: Option<&Object<'_>>,
     b: Option<&Object<'_>>,
@@ -229,6 +249,9 @@ fn image_layer(
     };
     if differs(a, b, "kind") && truthy(token(b, "raster")) {
         return Ok("栅格化图层".into());
+    }
+    if let Some(stroke) = added_stroke(a, b, "strokes") {
+        return Ok(stroke_label(Some(&stroke))?.into());
     }
     if changed(a, b, "strokes") {
         let strokes = array(b.get("strokes"))?;
@@ -289,6 +312,9 @@ fn image_layer(
     if changed(a, b, "maskGradient") {
         return Ok("编辑渐变蒙版".into());
     }
+    if added_stroke(a, b, "maskStrokes").is_some() {
+        return Ok("绘制蒙版".into());
+    }
     let mask_changed = changed(a, b, "maskStrokes");
     if mask_changed
         && stroke_count(&array(b.get("maskStrokes"))?) > stroke_count(&array(a.get("maskStrokes"))?)
@@ -335,10 +361,11 @@ fn image_layer(
 }
 
 fn layer_records<'a>(value: Option<&&'a RawValue>) -> Result<Vec<Object<'a>>> {
-    array(value)?
-        .into_iter()
-        .map(|layer| object(Some(layer)))
-        .collect()
+    match value.map(|raw| raw.get()) {
+        None | Some("null") => Ok(Vec::new()),
+        Some(raw) => Ok(serde_json::from_str::<Vec<Option<Object<'a>>>>(raw)?
+            .into_iter().map(Option::unwrap_or_default).collect()),
+    }
 }
 
 fn indexed_image_layers<'a>(value: Option<&&'a RawValue>) -> Result<IndexMap<Vec<u16>, Object<'a>>> {
@@ -644,4 +671,30 @@ pub(super) fn describe(
         },
         detail,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn appended_marks_keep_exact_labels_and_legacy_fallbacks() {
+        let first: Object<'_> = serde_json::from_str(
+            r#"{"strokes":[{"strokeBlock":"opaque","count":12}],"maskStrokes":[{}]}"#,
+        ).unwrap();
+        for (keys, expected) in [
+            (r#"{"strokes":[{"strokeBlock":"opaque","count":12},{"erase":true}]}"#, "橡皮擦"),
+            (r#"{"strokes":[{"strokeBlock":"opaque","count":12},{"rect":true},{}]}"#, "画笔"),
+            (r#"{"strokes":[{"count":12,"strokeBlock":"opaque"},{"flood":true}]}"#, "油漆桶"),
+            (r#"{"strokes":[{"strokeBlock":"new","count":14}]}"#, "绘制记录"),
+            (r#"{"maskStrokes":[{},{"erase":true}]}"#, "绘制蒙版"),
+        ] {
+            let mut second = first.clone();
+            second.extend(serde_json::from_str::<Object<'_>>(keys).unwrap());
+            assert_eq!(image_layer(Some(&first), Some(&second)).unwrap(), expected);
+        }
+        assert!(same_json(r#"[{"n":1}]"#, r#"[{"n":1.0}]"#));
+        assert!(!same_json("[1]", "[1,2]"));
+        assert!(!same_json("[1,2]", "[1]"));
+    }
 }
