@@ -152,11 +152,13 @@ impl Bitmap {
         let plane = if let Some(plane) = cached {
             plane
         } else {
-            // Warp history isn't part of MaskKey. Render it directly even
-            // when a cached affine viewport for this asset happens to fit.
+            // Leave room for the pan cache's 64px margin on both sides
+            // without exceeding the inverse-coordinate scratch limit.
             let local = cache.is_none()
                 && mask.is_some_and(|m| {
-                    m.grid[0] <= 512 && m.grid[0] < m.grid[1] && m.warps.is_empty()
+                    m.grid[0] <= 512
+                        && m.grid[0] < m.grid[1]
+                        && (m.warps.is_empty() || (m.grid[0] <= 384 && m.warps.len() <= 64))
                 });
             let (mut reader, stamp) = tile_cache::open(path, local)?;
             let (w, h) = reader.info().size();
@@ -177,15 +179,22 @@ impl Bitmap {
                     && mask.grid[0] <= 1024
                     && w as usize * h as usize >= 16 * mask.grid[0].pow(2)
             }) {
+                let stamp = stamp.filter(|_| w * h >= 512 * 512);
                 let key = tile_cache::MaskKey {
                     resolution: mask.grid[1],
+                    // Match the complete history, including intermediate
+                    // coordinate spaces, even if two final warps look alike.
+                    warps: if stamp.is_some() && !mask.warps.is_empty() {
+                        serde_json::to_vec(&raw["maskWarpSteps"])?.into_boxed_slice()
+                    } else {
+                        Box::default()
+                    },
                     current: mask.current,
                     rect,
                     alpha: channel == Channel::Alpha,
                     inverted,
                     base: mask.base as f32,
                 };
-                let stamp = stamp.filter(|_| w * h >= 512 * 512);
                 let samples = tile_cache::mask(stamp, mask.grid, key, |grid| {
                     grid::read(&mut reader, mask, grid, record)
                 })?;

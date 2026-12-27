@@ -18,6 +18,7 @@ const MAX_ENTRIES: usize = 64;
 #[derive(PartialEq)]
 pub(crate) struct MaskKey {
     pub resolution: usize,
+    pub warps: Box<[u8]>,
     pub current: [f64; 6],
     pub rect: [f64; 4],
     pub alpha: bool,
@@ -40,7 +41,9 @@ impl Plane {
     fn cost(&self) -> usize {
         match self {
             Self::Color { pixels, .. } => pixels.capacity() * size_of::<[f32; 4]>(),
-            Self::Coverage { samples, .. } => samples.capacity() * size_of::<f32>(),
+            Self::Coverage { key, samples } => {
+                samples.capacity() * size_of::<f32>() + key.warps.len()
+            }
         }
     }
 }
@@ -232,7 +235,7 @@ pub(crate) fn mask(
         return Ok(hit);
     }
     let span = (side + 128).min(resolution);
-    let bytes = span * span * size_of::<f32>();
+    let bytes = span * span * size_of::<f32>() + key.warps.len();
     if !CACHE.with_borrow_mut(|cache| bytes <= cache.limit / 2 && cache.reserve(bytes)) {
         return read(grid);
     }

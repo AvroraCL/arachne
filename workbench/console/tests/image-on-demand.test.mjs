@@ -151,6 +151,16 @@ test('panning reuses decoded source windows, respects the memory budget and free
   const changed=sample(2048,{maskBase:.25});
   const small=sample(2048,{}, {},32*1024);
   const off=sample(2048,{}, {},0);
+  const identity=[1,0,0,1,0,0];
+  const warpSample=(x,offset)=>sample(x,{maskWarpSteps:[{
+    space:identity,placement:[1,0,0,1,offset,0],from:null,
+    to:{mode:'perspective',points:[[.15,.05],[.9,.13],[1,1],[0,1]]}
+  }]},{channel:'gray'});
+  const first=warpSample(2016,0);
+  const next=warpSample(2048,0);
+  const relocated=warpSample(2048,.035);
+  const restored=warpSample(2048,0);
+  const cleared=sample(2048,{}, {},0);
   const bytes=execFileSync(paintToolsExecutable(),['image-preview-worker'],{
     input:commands.map(c=>JSON.stringify(c)+'\n').join(''),stdio:'pipe'
   });
@@ -181,6 +191,11 @@ test('panning reuses decoded source windows, respects the memory budget and free
   }
   assert.ok(results[small]<=32*1024);
   assert.equal(results[off],0);
+  assert.ok(results[first]>results[1]);
+  assert.equal(results[next],results[first]);
+  assert.ok(results[relocated]>results[next]&&results[relocated]<=limit);
+  assert.equal(results[restored],results[relocated]);
+  assert.equal(results[cleared],0);
 });
 
 test('small previews match full Adam7 decoding for placed images, bounds and mask taps',async t=>{
