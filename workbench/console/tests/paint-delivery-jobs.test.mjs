@@ -24,6 +24,11 @@ test('a secondary material view still requires every original texture set for ap
     assert.equal(previewState(target,[partial]).ready,undefined);
     assert.equal(previewState(target,[partial,complete]).ready,complete);
     assert.equal(previewState({...target,revision:2},[complete]).ready,undefined);
+    const idle={...partial,unusedTextureSets:['Alloy']};
+    assert.equal(previewState(target,[idle]).ready,idle);
+    for(const unusedTextureSets of [['Signal'],['Missing'],['Alloy','Alloy'],'Alloy']){
+      assert.equal(previewState(target,[{...partial,unusedTextureSets}]).ready,undefined);
+    }
   }
 });
 

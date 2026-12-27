@@ -66,10 +66,62 @@ try{
   const scene=await renderSceneObjects(idle);
   assert.ok(!Object.hasOwn(scene.textureSlots,name));
   assert.ok(scene.unusedTextureSlots.includes(name));
-  const reopened=await reopenTransfer(idle,tmp.path);
+  const reopened=process.argv.includes('--delivery')?await deliver(idle,name):await reopenTransfer(idle,tmp.path);
   verify(reopened);
   const reused=await assign(reopened,material,name);
   verify(reused);
   assert.ok(Object.hasOwn((await renderSceneObjects(reused)).textureSlots,name));
   console.log('PASS M-01 independent material edit, original instances, two UDIMs, idle slot backup and reassignment, undo and redo');
 }finally{stopMeshWorker();}
+
+// Opt-in: run the real 4K bake, both delivery paths and reassign the
+// archived dormant material to a mesh after restoring the texture package.
+async function deliver(doc,idle){
+  const {setBaseUrl,submit,getJob,jobDir,stop}=await import('../jobs.mjs');
+  const {previewState}=await import('../public/paint-delivery-jobs.mjs');
+  const {restorePaint,checkPaintPreview}=await import('../paint.mjs');
+  const {setTimeout:delay}=await import('node:timers/promises');
+  setBaseUrl('http://127.0.0.1/');
+  async function run(type,options){
+    const job=submit(doc.id,type,doc.revision,crypto.randomUUID(),null,null,options);
+    const deadline=Date.now()+180000;
+    for(;;){
+      const state=getJob(doc.id,job.id);
+      if(state.status==='completed')return state;
+      assert.ok(state.status!=='failed'&&Date.now()<deadline,state.error??state.status);
+      await delay(100);
+    }
+  }
+  try{
+    const preview=await run('paint-preview');
+    assert.deepEqual(preview.unusedTextureSets,[idle]);
+    assert.ok(!Object.hasOwn(preview.textureSetBakes,idle));
+    assert.equal(previewState(doc,[preview]).ready,preview);
+    const partial=structuredClone(preview);
+    delete partial.textureSetBakes.Signal;
+    partial.unusedTextureSets.push('Signal');
+    await assert.rejects(checkPaintPreview(doc,partial),/材质指派已变化/);
+    const confirmation={previewId:preview.id,confirmed:true};
+    const glb=await run('paint-glb-export',confirmation);
+    const {doc:model}=unpack(await fs.readFile(jobDir(doc.id,glb.id)+'/model.glb'));
+    const slot=model.materials.findIndex(m=>m.name===idle);
+    assert.ok(!model.meshes.some(m=>m.primitives.some(p=>p.material===slot)));
+    const textures=await run('paint-texture-export',confirmation);
+    const archive=jobDir(doc.id,textures.id)+'/textures/project.zip';
+    const reopened=await restorePaint(archive,await fs.mkdtemp(tmp.path+'/restore-textures-'));
+    const restored=read(reopened.id);
+    assert.deepEqual(restored.paint.textureSets,doc.paint.textureSets);
+    const {unzipSync,zipSync}=await import('three/addons/libs/fflate.module.js');
+    const files=unzipSync(await fs.readFile(archive));
+    const report=JSON.parse(Buffer.from(files['project-report.json']));
+    assert.deepEqual(report.unusedTextureSets,[idle]);
+    delete report.textureSets.Signal;
+    report.unusedTextureSets.push('Signal');
+    files['project-report.json']=Buffer.from(JSON.stringify(report));
+    const forged=tmp.path+'/forged.zip';
+    await fs.writeFile(forged,zipSync(files,{level:0}));
+    await assert.rejects(restorePaint(forged,await fs.mkdtemp(tmp.path+'/reject-')),/仍有物体使用/);
+    console.log('PASS M-01 4K material bake, GLB, texture ZIP and verified dormant slot');
+    return restored;
+  }finally{await stop();}
+}

@@ -88,6 +88,8 @@ struct TextureSource {
     bake: BakeInput,
     #[serde(default)]
     texture_set_bakes: IndexMap<String, SetBake>,
+    #[serde(default)]
+    unused_texture_sets: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -313,7 +315,7 @@ fn pack_project_from(
         if plan.primary.sources.is_some() {
             println!("ARACHNE_ARCHIVE_STAGE 生成 {} 贴图并打包", plan.label);
         }
-        Ok::<_, &'static str>((source.root, source.bake, sets, plan))
+        Ok::<_, &'static str>((source.root, source.bake, sets, plan, source.unused_texture_sets))
     }).transpose()?;
     fs::create_dir_all(&out)?;
     let scratch = out.join(".archive-assets");
@@ -322,7 +324,11 @@ fn pack_project_from(
         prepare(&scratch)?;
     let portable = registration.is_some();
     let mut report = json!({ "format":editable_manifest::PROJECT_FORMAT, "revision":revision, "editable":editable });
-    if let Some((root, bake, sets, plan)) = textures {
+    if let Some((root, bake, sets, plan, unused)) = textures {
+        if !unused.is_empty() {
+            report["unusedTextureSets"] = json!(unused);
+            report["textureSets"] = json!({});
+        }
         if let Some(delivery) = delivery {
             let prepared = prepare_delivery(&out, delivery, revision, &bake, &sets, &plan)?;
             files.extend(prepared.files);

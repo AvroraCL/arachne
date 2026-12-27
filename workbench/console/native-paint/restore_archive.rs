@@ -267,13 +267,16 @@ fn project_textures(input: &mut Input, report: &Value, hashes: &Object, revision
     Ok(())
 }
 
-fn texture_sets(input: &mut Input, report: &Value, paint: &Value, hashes: &Object) -> Result<()> {
+fn texture_sets(
+    input: &mut Input, report: &Value, paint: &Value, hashes: &Object, unused: &BTreeSet<&str>,
+) -> Result<()> {
     let revision = field(report, "revision")?;
     project_textures(input, report, hashes, revision, "")?;
     if let Some(stacks) = report.get("textureSets") {
         let stacks = object(stacks)?;
         let slots = paint.get("textureSets").map(object).transpose()?;
-        require(stacks.len() == slots.map_or(0, Object::len)
+        require(stacks.len() + unused.len() == slots.map_or(0, Object::len)
+            && unused.iter().all(|&name| !stacks.contains_key(name) && slots.is_some_and(|map| map.contains_key(name)))
             && stacks.keys().all(|name| slots.is_some_and(|map| map.contains_key(name))),
             "交付纹理集与可编辑工程的材质槽不一致")?;
         let preview = field(field(report, "bake")?, "previewId")?;
@@ -492,8 +495,16 @@ fn check_archive<T>(
     }
     let paint = field(&manifest, "paint")?;
     if project {
+        let mut unused = BTreeSet::new();
+        if let Some(list) = report.get("unusedTextureSets") {
+            let list = list.as_array().ok_or(INVALID)?;
+            require(report.get("bake").is_some() && report.get("textureSets").is_some(), INVALID)?;
+            for name in list {
+                require(unused.insert(text(name)?), INVALID)?;
+            }
+        }
         if report.get("bake").is_some() {
-            texture_sets(&mut input, &report, paint, hashes)?;
+            texture_sets(&mut input, &report, paint, hashes, &unused)?;
         }
         let geometry = field(&manifest, "geometry")?;
         if let Some(delivery) = report.get("delivery") {
@@ -509,6 +520,16 @@ fn check_archive<T>(
             require(object(entry)?.len() == 3 && field(entry, "version")? == 1, "工程副本的登记清单无效")?;
             registration(&mut input, output, geometry, hashes, object(field(entry, "files")?)?,
                 digest(field(entry, "uvSha256")?)?)?;
+        }
+        // A report cannot opt a visible surface out of the verified delivery.
+        // Validate any claimed exceptions against the embedded GLB itself.
+        if !unused.is_empty() {
+            require(report.get("registration").is_some() || report["delivery"].get("registration").is_some(), INVALID)?;
+            let scene = crate::model_file_binding::read_render_scene_info(
+                &output.join("registration/model.glb"), digest(field(geometry, "modelSha256")?)?,
+            )?;
+            require(unused.iter().all(|&name| scene.unused_texture_slots.contains(name)),
+                "交付包跳过了仍有物体使用的纹理集")?;
         }
     }
     if let Some(composition) = manifest.get("composition") {

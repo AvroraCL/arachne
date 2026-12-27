@@ -173,7 +173,14 @@ export function setupPaintDelivery({
     $('delivery-atlas-hint').hidden=!Object.values(projectDocument(doc).paint.textureLayout??{}).some(s=>s.tiles?.length);
     const scope=$('delivery-set-scope');
     scope.hidden=!Object.keys(projectDocument(doc).paint.textureSets??{}).length;
-    if(!scope.hidden)scope.textContent=`共 ${1+Object.keys(projectDocument(doc).paint.textureSets).length} 套纹理。贴图 ZIP 按材质槽分目录，GLB 和正式出图使用全部已绘制的槽。`;
+    if(!scope.hidden){
+      const unused=ready?.unusedTextureSets??[];
+      const total=1+Object.keys(projectDocument(doc).paint.textureSets).length;
+      scope.textContent=unused.length?
+        `导出 ${total-unused.length} 套纹理。${unused.length} 套未指派的材质保留在工程中，重新指派后可烘焙。`:
+        `共 ${total} 套纹理。贴图 ZIP 按材质槽分目录，GLB 和正式出图使用已指派的槽。`;
+      scope.title=unused.join('、');
+    }
     for(const select of [$('delivery-texture-preset'),$('delivery-glb-size')]){
       select.disabled=isPaintExport(active);
       syncSelectMenu(select);

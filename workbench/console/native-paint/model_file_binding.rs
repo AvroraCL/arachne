@@ -236,7 +236,7 @@ pub(crate) fn registered_material_slots(
     }))
 }
 
-fn read_render_scene_info<'a>(file: &Path, source_sha256: &'a str) -> Result<render_scene_info::Summary<'a>> {
+pub(crate) fn read_render_scene_info<'a>(file: &Path, source_sha256: &'a str) -> Result<render_scene_info::Summary<'a>> {
     let mut model = open_registered(file)?;
     let registration = read_registration(file.parent().ok_or(MISSING_MODEL)?)?;
     let viewport = registered_viewport::check(&registration, source_sha256)?;

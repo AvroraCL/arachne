@@ -2,6 +2,7 @@ import {imageLayerLimit} from './public/image-layer-batch.mjs';
 import {forkDrawing} from './public/drawing-links.mjs';
 import {editSharedShader} from './shared-shader.mjs';
 import {initialSlotBase} from './public/material-focus.mjs';
+import {previewCoversSets} from './public/paint-delivery-jobs.mjs';
 import {replacementPlan} from './public/material-dependencies.mjs';
 import {checkMaster} from './public/chromove-master.mjs';
 import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
@@ -2491,14 +2492,24 @@ export async function restorePaint(archive,scratch){
   throw Error('本机没有与交付包模型和 UV 缓存一致的登记工程');
 }
 const setBakeDirectory=name=>processMaterialDelivery({action:'directory',name});
+// Keep unassigned stacks and tile data in the editable snapshot. There is
+// no surface to bake for these slots until they are assigned to a mesh again.
+async function unusedTextureSlots(doc){
+  if(doc.source.format!=='glb'||(!doc.paint.textureSets&&!doc.paint.textureLayout))return [];
+  return (await renderSceneObjects(doc)).unusedTextureSlots??[];
+}
 export function paintPreviewFolder(doc,j){
   if(j?.type!=='paint-preview'||j.status!=='completed'||j.revision!==doc.revision)throw Error('请先生成当前修订的有效预览');
-  if(!isDeepStrictEqual(Object.keys(doc.paint.textureSets??{}).sort(),Object.keys(j.textureSetBakes??{}).sort()))
+  if(!previewCoversSets(doc,j))
     throw Error('请重新生成包含全部纹理集的 4K 预览');
   return path.join(projectDir(doc.id),'jobs',j.id,'paint');
 }
 export async function checkPaintPreview(doc,j,options){
   const folder=paintPreviewFolder(doc,j);
+  if(j.unusedTextureSets?.length){
+    const unused=new Set(await unusedTextureSlots(doc));
+    if(j.unusedTextureSets.some(name=>!unused.has(name)))throw Error('材质指派已变化，请重新生成 4K 预览');
+  }
   await verifyPaintBake(doc,j.paintReport,folder,options);
   for(const [name,{report}] of Object.entries(j.textureSetBakes??{})){
     const scoped=textureSetDocument(doc,name);
@@ -2581,8 +2592,11 @@ async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,r
     }
   }
   let result;
-  await run('glb-input',{...glbModelOptions(doc,model,out),textureLayout:renderTiles??doc.paint.textureLayout,renderUdimTiles:!!renderTiles,renderMaterial,textureSize:j.textureSize,material:doc.source.material,bake,
-    glassSurfaces:Object.fromEntries(glassSurfaces(doc)),highResolution,textureSetBakes:textureSetBakes??{},textureRoot:input},paintToolsExecutable(),['export-baked-glb'],
+  const unused=new Set(await unusedTextureSlots(doc));
+  const textureLayout=renderTiles??(unused.size?
+    Object.fromEntries(Object.entries(doc.paint.textureLayout??{}).filter(([name])=>!unused.has(name))):doc.paint.textureLayout);
+  await run('glb-input',{...glbModelOptions(doc,model,out),textureLayout,renderUdimTiles:!!renderTiles,renderMaterial,textureSize:j.textureSize,material:doc.source.material,bake,
+    glassSurfaces:Object.fromEntries([...glassSurfaces(doc)].filter(([name])=>!unused.has(name))),highResolution,textureSetBakes:textureSetBakes??{},textureRoot:input},paintToolsExecutable(),['export-baked-glb'],
     {onLine:line=>{if(line.startsWith(prefix))result=JSON.parse(line.slice(prefix.length));}});
   signal?.throwIfAborted();
   if(!result)throw Error('GLB 导出未返回文件校验值');
@@ -2605,11 +2619,12 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
   },{signal});
   if(colHoldout.length)renderer.holdout=colHoldout;
   if(layer?.objects)renderer.layerObjects=layer.objects;
-  const renderTiles=renderLayouts(doc.paint,layer?.material,model.hiddenMaterials);
+  const hidden=[...(model.hiddenMaterials??[]),...await unusedTextureSlots(doc)];
+  const renderTiles=renderLayouts(doc.paint,layer?.material,hidden);
   const tiles=Object.keys(renderTiles).length>0;
   if(layer?.material&&!tiles)renderer.layerMaterial=layer.material;
   renderer.glassSurfaces=Object.fromEntries([...glassSurfaces(doc)].filter(([name])=>
-    layer?.material?layer.material===name:!model.hiddenMaterials?.includes(name)));
+    layer?.material?layer.material===name:!hidden.includes(name)));
   const glassMaps=new Map();
   for(const [name,surface] of Object.entries(renderer.glassSurfaces)){
     if(!surface.iorMap)continue;
@@ -2713,7 +2728,8 @@ export async function runPaintJob(j,doc,{renderExtension,stage,update,runProcess
     await runProcess(j,exe,[...args,file],options);
   };
   const archiveTextureInputs=(preview,root)=>({
-    root,previewId:preview.id,preset:j.texturePreset,bake:preview.paintReport,textureSetBakes:preview.textureSetBakes
+    root,previewId:preview.id,preset:j.texturePreset,bake:preview.paintReport,textureSetBakes:preview.textureSetBakes,
+    unusedTextureSets:preview.unusedTextureSets
   });
   async function packArchive(out,textures,delivery){
     const progress='ARACHNE_ARCHIVE_STAGE ',summary='ARACHNE_ARCHIVE_RESULT ';
@@ -2771,9 +2787,11 @@ export async function runPaintJob(j,doc,{renderExtension,stage,update,runProcess
     }):null;
     if(model&&doc.modeling?.steps?.length&&doc.modeling.modelSha256!==model.sha256)
       throw Error('工程建模绑定与登记模型不一致');
-    const hidden=new Set(model?.hiddenMaterials);
+    const unused=draft?[]:(await unusedTextureSlots(doc)).filter(name=>Object.hasOwn(doc.paint.textureSets??{},name));
+    const hidden=new Set([...(model?.hiddenMaterials??[]),...unused]);
     const override=layer?.material;
     if(override){
+      if(unused.includes(override))throw Error('视图层覆盖材质「'+override+'」未指派给网格，请先重新指派或更换覆盖材质');
       // Only this stack contributes to the override, even if its original mesh is hidden.
       for(const name of [doc.source.material,...Object.keys(doc.paint.textureSets??{})])
         if(name===override)hidden.delete(name);else hidden.add(name);
@@ -2818,6 +2836,7 @@ export async function runPaintJob(j,doc,{renderExtension,stage,update,runProcess
     stage(j,'核对烘焙结果',bakeProgress());
     await verifyPaint(doc,{signal});
     const extra=Object.keys(textureSetBakes).length?{textureSetBakes}:{};
+    if(unused.length)extra.unusedTextureSets=unused;
     if(reusedTextureSets.length)extra.reusedTextureSets=reusedTextureSets;
     if(model&&renderExtension){
       const render=await renderExternalFrame(j,doc,{folder,stage,renderExtension,runProcess,signal,
