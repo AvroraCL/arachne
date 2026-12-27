@@ -365,6 +365,12 @@ impl Layer {
     }
 }
 
+// Reuse the same normal convention and tie rounding when a delivery atlas
+// must bake source scale into unpainted cells next to authored normals.
+pub(crate) fn scaled_normal(pixel: [u8; 4], scale: f64) -> Result<[u8; 3]> {
+    Layer::Normal(scale).direct(pixel.map(|v| f32::from(v) / 255.))
+}
+
 fn rgb<T: Copy>(pixels: [T; 3], factors: [f32; 3], apply: impl Fn(T, f32) -> T) -> [T; 3] {
     std::array::from_fn(|i| apply(pixels[i], factors[i]))
 }
@@ -459,7 +465,7 @@ fn maps_for_texture(
     let columns: Vec<_> = (0..out_w).map(|i| ((i as f32 + 0.5) / out_w as f32) * su).collect();
     for y in 0..out_h {
         let v = ((y as f32 + 0.5) / out_h as f32) * sv;
-        for (x, &u) in columns.iter().enumerate() {
+        for &u in &columns {
             let tx = (c * u - s * v + du) * width as f32 - 0.5;
             let ty = (s * u + c * v + dv) * height as f32 - 0.5;
             let wrap_x = |x| wrap(x, width, sampler.wrap_s);

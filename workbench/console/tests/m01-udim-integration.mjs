@@ -27,19 +27,29 @@ for(const m of file.doc.meshes)for(const p of m.primitives){
     sparse?[u+shift*9,v-50]:[u+(crossing&&count===1?index%2:shift),v]),'VEC2',5126);
 }
 assert.ok(count>=2);
+const shell=file.doc.materials.find(m=>m.name===name);
+const maps={roughness:{color:'#808080'}};
+async function sampleTexture(rgb){
+  const png=await sharp(Buffer.from(rgb),{raw:{width:1,height:1,channels:3}}).png().toBuffer();
+  const source=(file.doc.images??=[]).push({bufferView:writerGLB.append(png),mimeType:'image/png'})-1;
+  return (file.doc.textures??=[]).push({source})-1;
+}
 const aoPage=process.argv.includes('--ao');
 if(aoPage){
-  const black=await sharp(Buffer.from([0,0,0]),{raw:{width:1,height:1,channels:3}}).png().toBuffer();
-  const source=(file.doc.images??=[]).push({bufferView:writerGLB.append(black),mimeType:'image/png'})-1;
-  const index=(file.doc.textures??=[]).push({source})-1;
-  file.doc.materials.find(m=>m.name===name).occlusionTexture={index,strength:.5};
+  shell.occlusionTexture={index:await sampleTexture([0,0,0]),strength:.5};
+  maps.ao={color:'#404040'};
 }
 const hdr=process.argv.includes('--hdr'),emissive='KHR_materials_emissive_strength';
 if(hdr){
   file.doc.extensionsUsed=[...new Set([...(file.doc.extensionsUsed??[]),emissive])];
-  const shell=file.doc.materials.find(m=>m.name===name);
   shell.emissiveFactor=[1,0,0];
   (shell.extensions??={})[emissive]={emissiveStrength:4};
+  maps.emission={color:'#40ffff'};
+}
+const normalPage=process.argv.includes('--normal');
+if(normalPage){
+  shell.normalTexture={index:await sampleTexture([213,128,224]),scale:0};
+  maps.normal={color:'#d580e0'};
 }
 const bytes=writerGLB.finish(),input=path.join(tmp.path,'two.glb'),out=path.join(tmp.path,'atlas.glb');
 const cfg=path.join(tmp.path,'in.json');
@@ -54,7 +64,7 @@ await fs.writeFile(input,bytes);
 await fs.writeFile(cfg,JSON.stringify({model:{file:input,sha256:sha(bytes),uvSha256:''},revision:d.revision,out,textureSize:512,renderUdimTiles,
   material:name,bake:{files:{},activeChannels:[]},textureRoot:tmp.path,textureSetBakes:{},
   assetFiles:{assetRoot:tmp.path,assets:{[asset]:{file:'cyan.png'}}},
-  textureLayout:{[name]:{tiles:[{number:sparse?1501:1001,color:'#ff0000'},{number:sparse?1510:1002,asset,maps:{roughness:{color:'#808080'},...aoPage&&{ao:{color:'#404040'}},...hdr&&{emission:{color:'#40ffff'}}}}]}}}));
+  textureLayout:{[name]:{tiles:[{number:sparse?1501:1001,color:'#ff0000'},{number:sparse?1510:1002,asset,maps}]}}}));
 // Exercise the same verified bake delivery path used by renderPaintFrame.
 execFileSync(paintToolsExecutable(),[renderUdimTiles?'export-baked-glb':'model-glb',cfg]);
 const exported=unpack(await fs.readFile(out)),{doc,bin}=exported;
@@ -103,6 +113,17 @@ if(hdr){
   console.log('M-01 HDR shared / local',shared,local);
   for(const [i,expected] of [4,0,0].entries())assert.ok(Math.abs(shared[i]-expected)<.01);
   for(const [i,code] of [64,255,255].entries())assert.ok(Math.abs(local[i]-linear(code))<.006);
+}
+if(normalPage){
+  async function readNormal(slot,last){
+    const {scale=1}=doc.materials[slot].normalTexture;
+    const pixels=await texture(slot,'normalTexture').removeAlpha().raw().toBuffer();
+    const n=[0,1,2].map(i=>(pixels.at(last?i-3:i)*2-255)*(i===2?1:scale));
+    return n[0]/Math.hypot(...n);
+  }
+  const shared=await readNormal(slots[0],false),local=await readNormal(slots.at(-1),true);
+  console.log('M-01 tangent X shared / local',shared,local);
+  assert.ok(Math.abs(shared)<.005&&Math.abs(local-171/Math.hypot(171,1,193))<.005);
 }
 assert.equal(sha(await fs.readFile(input)),sha(bytes),'source GLB was not rewritten');
 const source=unpack(bytes);

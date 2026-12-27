@@ -223,22 +223,21 @@ impl Channel {
             }
             _ => {}
         }
-        // A local AO replaces the source value. glTF has only one strength
-        // per texture, so bake it into the fallback texels of a mixed atlas
-        // before applying the overrides. Untouched variants keep their factor.
-        let local_ao = channels[0] == "ao" && !pages.is_empty();
-        let strength = if local_ao {
-            info.as_ref()
-                .map(|map| field::<f32>(map, "strength"))
-                .transpose()?
-                .flatten()
-                .unwrap_or(1.)
-        } else {
-            1.
+        // A local AO or normal replaces the shared value. glTF applies its
+        // multiplier to the whole texture, so bake it into fallback texels
+        // before painting the override. Untouched variants keep their factor.
+        let parameter = match channels[0] {
+            "ao" if !pages.is_empty() => Some("strength"),
+            "normal" if !pages.is_empty() => Some("scale"),
+            _ => None,
+        };
+        let multiplier = match (parameter, &info) {
+            (Some(key), Some(map)) => field::<f64>(map, key)?.unwrap_or(1.),
+            _ => 1.,
         };
         let alpha = channels[0] == "color";
         let color = alpha || channels[0] == "emission";
-        let texel = |cell: &[(&str, Image)], x: usize, y: usize| {
+        let texel = |cell: &[(&str, Image)], x: usize, y: usize| -> Result<[u8; 4]> {
             let mut pixel = original.as_ref().map_or(
                 if channels[0] == "normal" {
                     [128, 128, 255, 255]
@@ -256,8 +255,13 @@ impl Channel {
                     };
                 }
             }
-            if strength != 1. {
-                pixel[0] = unit_byte(1. + (pixel[0] as f32 / 255. - 1.) * strength);
+            if multiplier != 1. {
+                if channels[0] == "ao" {
+                    pixel[0] = unit_byte(1. + (pixel[0] as f32 / 255. - 1.) * multiplier as f32);
+                } else if !cell.iter().any(|(ch, _)| *ch == "normal") {
+                    let n = crate::glb_texture_maps::scaled_normal(pixel, multiplier)?;
+                    pixel[..3].copy_from_slice(&n);
+                }
             }
             for (ch, page) in cell {
                 let v = sample(page, x, y, side);
@@ -288,7 +292,7 @@ impl Channel {
                     _ => pixel[..3].copy_from_slice(&v[..3]),
                 }
             }
-            pixel
+            Ok(pixel)
         };
         let channels_out = if alpha { 4 } else { 3 };
         let mut repeat = false;
@@ -322,14 +326,15 @@ impl Channel {
                     }
                 }
                 for x in 0..side {
-                    row.extend_from_slice(&texel(cell, x, y)[..channels_out]);
+                    let p = texel(cell, x, y).map_err(|e| std::io::Error::other(e.to_string()))?;
+                    row.extend_from_slice(&p[..channels_out]);
                 }
             }
             Ok(())
         })?;
         if let Some(info) = info {
             for k in ["scale", "strength"] {
-                if local_ao && k == "strength" {
+                if parameter == Some(k) {
                     continue;
                 }
                 if let Some(v) = field::<Value>(&info, k)? {
@@ -539,16 +544,20 @@ pub(super) fn apply(
 mod tests {
     use super::*;
 
-    #[test]
-    fn ambient_strength_only_applies_to_unpainted_udim_cells() -> Result<()> {
-        let mut textures = Textures {
+    fn fixture() -> Textures {
+        Textures {
             side: 4,
             generated: HashMap::new(),
             binary: Vec::new(),
             views: Vec::new(),
             images: Vec::new(),
             textures: Vec::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn ambient_strength_only_applies_to_unpainted_udim_cells() -> Result<()> {
+        let mut textures = fixture();
         let mut ao = textures.png("ao", [1, 1], false, |_| [0, 12, 37, 255])?;
         let mut grid = Grid::tile(1001);
         grid.retain_tile(1002);
@@ -576,15 +585,43 @@ mod tests {
     }
 
     #[test]
+    fn normal_scale_never_flattens_authored_udim_normals() -> Result<()> {
+        let mut textures = fixture();
+        let sample = [213, 128, 224, 255];
+        let mut normal = textures.png("normal", [1, 1], false, |_| sample)?;
+        let mut grid = Grid::tile(1001);
+        grid.retain_tile(1002);
+        let layout: Layout = serde_json::from_value(json!({"tiles":[
+            {"number":1002,"maps":{"normal":{"color":"#d580e0"}}}
+        ]}))?;
+        for scale in [0., -0.5, 1.] {
+            normal["scale"] = json!(scale);
+            let mut variants = [object(json!({"normalTexture":normal}))?];
+            bake(
+                &mut variants,
+                &layout,
+                std::slice::from_ref(&grid),
+                None,
+                None,
+                &mut textures,
+            )?;
+            let info: Object = required(&variants[0], "normalTexture")?;
+            assert!(!info.contains_key("scale"));
+            let packed = textures.retained(&info)?;
+            assert_eq!(packed.pixel(2, 0), sample);
+            let expected = if scale == 1. {
+                [213, 128, 224]
+            } else {
+                crate::glb_texture_maps::scaled_normal(sample, scale)?
+            };
+            assert_eq!(packed.pixel(0, 0)[..3], expected);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn tile_variants_share_the_original_but_never_each_others_overrides() -> Result<()> {
-        let mut textures = Textures {
-            side: 4,
-            generated: HashMap::new(),
-            binary: Vec::new(),
-            views: Vec::new(),
-            images: Vec::new(),
-            textures: Vec::new(),
-        };
+        let mut textures = fixture();
         let base = textures.png("base", [4, 4], true, |i| [4, 5, 6, 100 + i as u8])?;
         let mr = textures.png("mr", [4, 4], false, |_| [10, 33, 66, 255])?;
         let source = object(json!({
