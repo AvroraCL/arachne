@@ -1216,7 +1216,7 @@ export function imageNativeRegionInput(doc,{revision,documentId,nativeRegion,exa
   return {...imageDocumentInput(doc,{revision,documentId,resolution:256,inspectMask,isolatedImageLayer}),...sample,imageNativeRegion:nativeRegion};
 }
 
-export function imageDocumentInput(doc,{revision,documentId,sampleScope,sampleLayer,operation,operations,inspectMask,isolatedImageLayer,beforeImageLayer,window,windowOnly=false,movePlane,brushTile,opacityLayer,documentView=false,resolution=256,histogram=false,hueSample}){
+export function imageDocumentInput(doc,{revision,documentId,sampleScope,sampleLayer,operation,operations,inspectMask,isolatedImageLayer,beforeImageLayer,window,windowOnly=false,movePlane,brushTile,opacityLayer,documentView=false,resolution=256,histogram=false,levelInputs=false,hueSample}){
   if(doc.revision!==revision)throw revisionError(doc);
   if(sampleScope){
     if(!Array.isArray(window)||window.length!==4||!window.every(Number.isSafeInteger)||
@@ -1241,7 +1241,8 @@ export function imageDocumentInput(doc,{revision,documentId,sampleScope,sampleLa
   return {
     ...assembleImageInput(next,documentId,image,{layers,assets,resolution},image.layers),
     ...(thumbnail?{imageThumbnail:true}:{}),...(size?{imageViewSize:size}:{}),
-    imageInspectMask:inspectMask,...(histogram?{imageHistogram:true}:{}),...(hueSample!==undefined?{imageHueSample:hueSample}:{}),
+    imageInspectMask:inspectMask,...(histogram?{imageHistogram:true}:{}),
+    ...(histogram&&levelInputs===true?{imageLevelInputs:true}:{}),...(hueSample!==undefined?{imageHueSample:hueSample}:{}),
     ...(brushTile?{imageBrushTile:brushTile}:{}),...(window?{imageWindow:window}:{}),...(windowOnly?{imageWindowOnly:true}:{}),
     ...(opacityPlan?{imageOpacityPlanes:opacityPlan.planes}:{})
   };

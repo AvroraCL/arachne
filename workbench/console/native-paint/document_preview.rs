@@ -39,6 +39,8 @@ struct Request {
     native_mask_stack: Option<crate::selection_request::NativeStack>,
     #[serde(default)]
     image_histogram: bool,
+    #[serde(default)]
+    image_level_inputs: bool,
     image_hue_sample: Option<[f64; 2]>,
     image_inspect_mask: Option<String>,
     clipboard_region: Option<ClipboardRegion>,
@@ -341,7 +343,7 @@ fn render(mut request: Request, mut output: impl Write) -> Result<()> {
                     serde_json::to_writer(&mut output, &sample_hue(pixels, side, working, point))?;
                 } else if request.image_histogram {
                     let rgba = pack_frame(pixels, side, frame, working);
-                    write_histogram(&rgba, &mut output)?;
+                    write_histogram(&rgba, request.image_level_inputs, &mut output)?;
                 } else if request.image_png {
                     write_frame_png(pixels, side, frame, working, working, &mut output)
                         .map_err(|_| "无法编码图像快照")?;
