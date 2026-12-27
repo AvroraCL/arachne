@@ -286,6 +286,16 @@ fn execute(projects: &Path, mut request: Request) -> Result<Fork> {
     let assets = stage.directory.as_ref().unwrap().join("assets");
     fs::create_dir(&assets)?;
     materialize_assets(&request, &assets)?;
+    let audio = crate::archive_sound::from_paint(request.snapshot.get("paint").map(Box::as_ref))?;
+    if !audio.is_empty() {
+        let source = request.restored_paint_source.as_ref().unwrap_or(&request.source_assets);
+        let files = audio.into_iter().map(|id| CopyFile {
+            file: crate::archive_sound::file(id).into(), sha256: id.to_owned(), sidecar: false,
+        }).collect::<Vec<_>>();
+        if copy_files(source, &assets, &files).is_some() {
+            return Err("工程音频缺失或已改变".into());
+        }
+    }
     if let Some(fonts) = fonts {
         recover_archived_fonts(projects, &assets, fonts)?;
     }

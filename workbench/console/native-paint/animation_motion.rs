@@ -123,6 +123,8 @@ struct JointPose {
 #[serde(deny_unknown_fields)]
 pub(super) struct Sound {
     pub(super) id: String,
+    #[serde(default, skip_serializing_if = "super::is_false")]
+    packed: bool,
     name: String,
     start: i32,
     volume: f64,
@@ -327,6 +329,7 @@ impl Clip {
         for a in self.audio.iter().chain(&self.sounds) {
             if a.id.len() != 64
                 || !a.id.bytes().all(|c| c.is_ascii_hexdigit())
+                || a.packed && a.id.bytes().any(|c| c.is_ascii_uppercase())
                 || !name(&a.name)
                 || a.start.unsigned_abs() > 100000
                 || !(0.0..=1.).contains(&a.volume)

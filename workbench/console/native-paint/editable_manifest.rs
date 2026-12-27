@@ -385,6 +385,15 @@ pub(crate) fn prepare(json: &[u8], asset_root: &Path, out: &Path) -> Result<Prep
     } = serde_json::from_slice(json)?;
     let version = version(&paint)?;
     let mut files = Files::new();
+    let sounds = crate::archive_sound::from_clip(paint.get("animation").copied())?;
+    for id in &sounds {
+        let path = asset_root.join(crate::archive_sound::file(id));
+        let meta = fs::symlink_metadata(&path).map_err(|_| "工程音频缺失，请重新关联后再保存")?;
+        if !meta.is_file() || !(1..=crate::archive_sound::MAX_BYTES).contains(&meta.len()) {
+            return Err("工程音频文件无效".into());
+        }
+        files.insert(crate::archive_sound::member(id), path);
+    }
     if let Some(value) = &composition {
         for sha in composition_hashes(value)? {
             let file = format!("composition-{sha}");
@@ -484,7 +493,8 @@ pub(crate) fn prepare(json: &[u8], asset_root: &Path, out: &Path) -> Result<Prep
         asset_count: assets.len(),
         inventory,
         environment: serde_json::json!({
-            "schema":if panorama.is_some(){2}else{1}, "format":version, "storage":1, "api":crate::WORKBENCH_API,
+            "schema":if !sounds.is_empty(){crate::archive_sound::SCHEMA}else if panorama.is_some(){2}else{1},
+            "format":version, "storage":1, "api":crate::WORKBENCH_API,
             "application":include_str!("../public/app-version.mjs").lines().next().unwrap().split("'").nth(1),
             "build":std::env::var("ARACHNE_BUILD_ID").ok(),
             "platform":std::env::consts::OS, "arch":std::env::consts::ARCH,
@@ -496,6 +506,9 @@ pub(crate) fn prepare(json: &[u8], asset_root: &Path, out: &Path) -> Result<Prep
         .map(|(name, sha)| (name.clone(), (*sha).to_owned())).collect();
     if let Some((_,sha)) = panorama {
         expected.insert(crate::archive_panorama::MEMBER.into(),sha);
+    }
+    for id in sounds {
+        expected.insert(crate::archive_sound::member(id),id.to_owned());
     }
     Ok(Prepared {
         revision,

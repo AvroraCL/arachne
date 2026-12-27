@@ -179,6 +179,7 @@ pub mod file_hash;
 mod archive_json;
 mod compact_json;
 mod archive_panorama;
+mod archive_sound;
 mod editable_manifest;
 pub mod file_checks;
 mod json_utf16;

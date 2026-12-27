@@ -51,7 +51,8 @@ pub(crate) fn detach(lighting: &RawValue, out: &Path) -> Result<Option<(Box<RawV
 // arbitrary size. Legacy readers reject the schema before creating a project.
 pub(crate) fn reference<'a>(manifest: &'a Value, report: &Value) -> Result<Option<&'a str>> {
     let hdr = &manifest["paint"]["renderLighting"]["world"]["hdr"];
-    if report["editable"]["environment"]["schema"] != 2 {
+    let schema = &report["editable"]["environment"]["schema"];
+    if *schema != 2 && !(*schema == crate::archive_sound::SCHEMA && hdr.is_object()) {
         return if hdr.is_object() {
             Err(ERROR.into())
         } else {

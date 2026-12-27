@@ -1,6 +1,6 @@
 //! Restore portable project and historical delivery ZIPs into a staging directory.
 
-use crate::{archive_json, archive_panorama};
+use crate::{archive_json, archive_panorama, archive_sound};
 use crate::archive_json::is_digest;
 use crate::editable_manifest::{MANIFEST, PAINT_FIELDS, PROJECT_FORMAT, REGISTRATION, SURFACE};
 use crate::registration_fingerprint::{find_archive_project, ArchiveGeometry, Source};
@@ -462,8 +462,9 @@ fn unpack(archive: &Path, output: &Path) -> Result<Box<RawValue>> {
 fn compatible(manifest:&Value, report:&Value) -> bool {
     matches!(manifest["version"].as_u64(), Some(1 | 2))
         && archive_panorama::reference(manifest,report).is_ok()
+        && archive_sound::references(manifest,report).is_ok()
         && report["editable"].get("environment").is_none_or(|env|
-            matches!(env["schema"].as_u64(),Some(1 | 2)) && env["format"] == manifest["version"] && env["storage"] == 1
+            matches!(env["schema"].as_u64(),Some(1 | 2 | archive_sound::SCHEMA)) && env["format"] == manifest["version"] && env["storage"] == 1
             && env["api"].as_u64().is_some_and(|api| api <= crate::WORKBENCH_API as u64))
 }
 
@@ -530,6 +531,17 @@ fn check_archive<T>(
             )?;
             require(unused.iter().all(|&name| scene.unused_texture_slots.contains(name)),
                 "交付包跳过了仍有物体使用的纹理集")?;
+        }
+    }
+    for id in archive_sound::references(&manifest,&report)? {
+        let member = archive_sound::member(id);
+        require(hash_of(hashes, &member)? == id, "工程音频校验失败")?;
+        let size = input.size(&member)?;
+        require((1..=archive_sound::MAX_BYTES).contains(&size), ENTRY_LIMIT)?;
+        if let Some(dir) = asset_dir {
+            input.extract(&member, size, id, &dir.join(archive_sound::file(id)))?;
+        } else {
+            input.transfer(&member, size, Some(id), &mut io::sink())?;
         }
     }
     if let Some(composition) = manifest.get("composition") {
