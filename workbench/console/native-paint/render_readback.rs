@@ -58,6 +58,54 @@ impl Frame {
     }
 }
 
+// Keep one GPU allocation across all strips. Crop coordinates always live
+// in the original camera frame, including the denoiser's guard pixels.
+#[derive(Serialize)]
+pub(crate) struct TraceWindow {
+    left: u32,
+    span: u32,
+    y: u32,
+    rows: u32,
+    step: u32,
+    size: u32,
+    pad: u32,
+}
+
+pub(crate) fn trace_window(
+    size: [u32; 2],
+    region: Option<Region>,
+    oidn: bool,
+) -> Result<TraceWindow, &'static str> {
+    let frame = Frame::checked(size, region)?;
+    let [width, height] = size;
+    let [x, y] = if frame.crop {
+        [frame.pixels[0], frame.pixels[1]]
+    } else {
+        [0, 0]
+    };
+    let [columns, rows] = frame.output;
+    let pad = if oidn { 128 } else { 0 };
+    // Three also allocates a quarter-scale draft target, even for stills.
+    let span = (columns + 2 * pad).max(4).min(width);
+    let left = x.saturating_sub(pad).min(width - span);
+    let padded_rows = (rows + 2 * pad).min(height);
+    // All PNG/EXR strip sizes divide 128. Align internal cuts to both.
+    let step = if span.max(padded_rows) <= 4096 {
+        rows
+    } else {
+        ((4 * 1024 * 1024 / span / 128).max(1) * 128).min(rows)
+    };
+    Ok(TraceWindow {
+        left,
+        span,
+        y,
+        rows,
+        step,
+        size: (step + 2 * pad).max(4).min(height),
+        pad,
+    })
+}
+
 #[derive(Serialize)]
 pub(crate) struct PngStrip {
     read: [u32; 4],
@@ -158,6 +206,46 @@ pub(crate) fn exr(size: [u32; 2], region: Option<Region>) -> Result<ExrReadback,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detail_render_uses_only_the_crop_and_neighbouring_filter_samples() {
+        let size = [8192, 4320];
+        let area = || {
+            Some(Region {
+                frame: size,
+                pixels: [1200, 513, 1391, 677],
+                output: [191, 164],
+                crop: true,
+            })
+        };
+        let exact = trace_window(size, area(), false).unwrap();
+        assert_eq!(
+            [exact.left, exact.y, exact.span, exact.size],
+            [1200, 513, 191, 164]
+        );
+        assert_eq!(exact.step, exact.rows);
+        let padded = trace_window(size, area(), true).unwrap();
+        assert_eq!(
+            [padded.left, padded.span, padded.size, padded.pad],
+            [1072, 447, 420, 128]
+        );
+        let full = trace_window(size, None, true).unwrap();
+        assert_eq!([full.left, full.step, full.size], [0, 512, 768]);
+    }
+
+    #[test]
+    fn near_edge_detail_stays_in_frame_and_invalid_extents_are_rejected() {
+        let size = [200, 137];
+        let last = Some(Region {
+            frame: size,
+            pixels: [199, 136, 200, 137],
+            output: [1, 1],
+            crop: true,
+        });
+        let w = trace_window(size, last, false).unwrap();
+        assert_eq!([w.left, w.span, w.size, w.step], [196, 4, 4, 1]);
+        assert!(trace_window([0, 20], None, true).is_err());
+    }
 
     #[test]
     fn png_strip_coordinates_keep_crop_and_bottom_up_readback_aligned() {

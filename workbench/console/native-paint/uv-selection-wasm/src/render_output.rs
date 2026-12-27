@@ -1,8 +1,8 @@
 //! Color metadata and final framebuffer output for the built-in renderer.
 
-use crate::render_readback::{self, Region};
 pub(super) use crate::render_exr_spaces::exr_space;
 use crate::render_exr_spaces::{DEFAULT_EXR, EXR_SPACES};
+use crate::render_readback::{self, Region};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -38,10 +38,19 @@ fn png_profile(fragment: &str, space: &str) -> Result<String, &'static str> {
 }
 
 fn png_quantize(fragment: &str, wide: bool, transparent: bool) -> Result<String, &'static str> {
+    // The display quad interpolates four texels for a scaled viewport. PNG
+    // export is 1:1. Interpolating here can round differently at crop edges
+    // and bleeds neighbouring pixels into otherwise exact high-bit exports.
+    const FETCH: &str = "vec2 size = vec2( textureSize( map, 0 ) );";
+    const OPACITY: &str = "gl_FragColor.a *= opacity;";
     const ANCHOR: &str = "#include <premultiplied_alpha_fragment>";
-    if !fragment.contains(ANCHOR) {
-        return Err("路径追踪输出着色器不兼容");
+    const ERROR: &str = "路径追踪输出着色器不兼容";
+    let (head, body) = fragment.split_once(FETCH).ok_or(ERROR)?;
+    let (_, tail) = body.split_once(OPACITY).ok_or(ERROR)?;
+    if !tail.contains(ANCHOR) || !head.contains("clampedTexelFatch(") {
+        return Err(ERROR);
     }
+    let fragment = format!("{head}gl_FragColor = clampedTexelFatch( map, ivec2( gl_FragCoord.xy ), 0 );\n{OPACITY}{tail}");
     let alpha = if transparent { "gl_FragColor.a" } else { "1.0" };
     let scale = if wide { "65535.0" } else { "255.0" };
     let code = if wide {
@@ -68,6 +77,11 @@ fn png_quantize(fragment: &str, wide: bool, transparent: bool) -> Result<String,
 #[serde(tag = "action", rename_all = "camelCase")]
 pub(super) enum Request {
     ExrCatalog,
+    TraceWindow {
+        frame: [u32; 2],
+        region: Option<Region>,
+        oidn: bool,
+    },
     ExrStrips {
         frame: [u32; 2],
         region: Option<Region>,
@@ -91,6 +105,11 @@ impl Request {
     pub(super) fn apply(self) -> Result<Value, &'static str> {
         match self {
             Self::ExrCatalog => Ok(exr_catalog()),
+            Self::TraceWindow {
+                frame,
+                region,
+                oidn,
+            } => Ok(json!(render_readback::trace_window(frame, region, oidn)?)),
             Self::ExrStrips { frame, region } => Ok(json!(render_readback::exr(frame, region)?)),
             Self::PngStrips { frame, region } => Ok(json!(render_readback::png(frame, region)?)),
             Self::PngProfile { fragment, space } => Ok(json!(png_profile(&fragment, &space)?)),

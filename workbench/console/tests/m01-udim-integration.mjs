@@ -84,7 +84,7 @@ assert.equal(verified,count);
 console.log('PASS M-01 GLB',count,'parts');
 const settings={width:384,height:288,samples:3,maxBounces:2,transparent:false,fileFormat:'PNG',bitDepth:8,
   device:'cpu',camera:{projection:'orthographic',eye:[2,1.7,3],target:[0,.36,0],up:[0,1,0],orthoHeight:1.65}};
-const render=()=>renderPathTrace({settings,material:name,maps:{},visibility:{},defaultVisibility:{}},{'/input/model.glb':out},{onSample(){}});
+const render=region=>renderPathTrace({settings,region,material:name,maps:{},visibility:{},defaultVisibility:{}},{'/input/model.glb':out},{onSample(){}});
 const result=await render();
 await fs.writeFile(path.join(tmp.path,'render.png'),result.png);
 const rgb=await sharp(result.png).removeAlpha().raw().toBuffer();
@@ -101,4 +101,12 @@ if(process.argv.includes('--repeat')){
   const delta=rgb.reduce((sum,v,i)=>sum+Math.abs(v-again[i]),0)/rgb.length;
   console.log('M-01 repeat RGB',sha(rgb),sha(again),'mean absolute error',delta);
   assert.equal(sha(rgb),sha(again),'same rig and camera should render the same samples');
+}
+if(process.argv.includes('--crop')){
+  const region={frame:[384,288],pixels:[107,67,268,182],output:[161,115],crop:true};
+  const detail=await render(region);
+  const actual=await sharp(detail.png).ensureAlpha().raw().toBuffer();
+  const expected=await sharp(result.png).extract({left:107,top:67,width:161,height:115}).ensureAlpha().raw().toBuffer();
+  assert.equal(sha(actual),sha(expected),'detail must retain full-frame rays, sample positions and quantization');
+  console.log('PASS M-01 odd-sized crop matches the same pixels of the full image',sha(actual));
 }

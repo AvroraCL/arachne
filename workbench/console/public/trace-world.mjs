@@ -81,7 +81,11 @@ const segment=`
     bool occluded=dot(sunColor,sunColor)>0.&&traceScene(Ray(hit+vec3(0.,.002,0.),sunDir),state.fogMaterial,shadow)!=NO_HIT;
     vec3 normal,sea;
     float reflection;
+    #ifdef ARACHNE_FRAME_WINDOW
+    float spread=abs(invProjectionMatrix[1][1])*2./arachneFrame.y;
+    #else
     float spread=abs(invProjectionMatrix[1][1])*2./resolution.y;
+    #endif
     #if CAMERA_TYPE != 1
     spread*=tSea;
     #endif

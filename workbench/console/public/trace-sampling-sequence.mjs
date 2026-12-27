@@ -13,19 +13,26 @@ export function stableTraceSamples(engine){
 // A band camera starts at the top, WebGL numbers pixels from the bottom.
 // Neighbouring bands (including their denoise overlap) must address the
 // same sequence as the corresponding pixels of a single full-size frame.
-export function imageTraceSamples(engine,bands){
+export function imageTraceSamples(engine){
   stableTraceSamples(engine);
-  if(bands[0].size===bands[0].height)return ()=>{};
   const m=engine._pathTracer.material;
-  const offset={value:0};
+  const frame=new Float32Array(4);
   const start='rng_initialize( gl_FragCoord.xy, seed );';
-  const line='uint( gl_FragCoord.y )';
-  if(!m.fragmentShader.includes(start)||!m.fragmentShader.includes(line))throw Error('路径追踪分块采样接口不兼容');
-  m.uniforms.arachneSampleRow=offset;
-  m.fragmentShader='uniform float arachneSampleRow;\n'+m.fragmentShader
-    .replace(start,'rng_initialize( gl_FragCoord.xy + vec2(0., arachneSampleRow), seed );')
-    .replace(line,'uint( gl_FragCoord.y + arachneSampleRow )');
-  return band=>{offset.value=band.height-band.offset-band.size;};
+  const x='uint( gl_FragCoord.x )',y='uint( gl_FragCoord.y )';
+  const jitter='vec2 jitteredUv = vUv +',pixel='vec2( 1.0 ) / resolution';
+  if(![start,x,y,jitter,pixel].every(code=>m.fragmentShader.includes(code)))
+    throw Error('路径追踪分块采样接口不兼容');
+  // Derive both the ray and the sample index from the original pixel. A
+  // cropped projection or interpolated UV changes grazing rays on thin edges.
+  m.defines.ARACHNE_FRAME_WINDOW=1;
+  m.uniforms.arachneFrame={value:frame};
+  m.fragmentShader='uniform vec4 arachneFrame;\n'+m.fragmentShader
+    .replace(start,'rng_initialize( gl_FragCoord.xy + arachneFrame.zw, seed );')
+    .replace(x,'uint( gl_FragCoord.x + arachneFrame.z )')
+    .replace(y,'uint( gl_FragCoord.y + arachneFrame.w )')
+    .replace(pixel,'vec2( 1.0 ) / arachneFrame.xy')
+    .replace(jitter,'vec2 jitteredUv = (gl_FragCoord.xy + arachneFrame.zw) / arachneFrame.xy +');
+  return band=>frame.set([band.width,band.height,band.left,band.height-band.offset-band.size]);
 }
 
 // three-gpu-pathtracer 0.0.24 borrows the full-size material for a

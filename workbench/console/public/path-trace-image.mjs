@@ -263,16 +263,17 @@ export async function renderImage(input){
   try{
     const gl=renderer.getContext(),limit=gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
     const bands=renderBands(settings,region);
-    if(settings.width>limit||bands[0].size>limit)throw Error('当前图形设备不支持所选输出分辨率');
+    const {span,size}=bands[0];
+    if(span>limit||size>limit)throw Error('当前图形设备不支持所选输出分辨率');
     const exr=settings.fileFormat==='OPEN_EXR';
-    renderer.setSize(settings.width,bands[0].size,false);
+    renderer.setSize(span,size,false);
     const backend=await createPathTracingEngine(renderer);
     engine=backend.engine;
-    const setSampleBand=imageTraceSamples(engine,bands);
+    const setSampleBand=imageTraceSamples(engine);
     // This worker publishes progress and the final image. Skip presenting each tile to its canvas.
     engine.renderToCanvas=false;
     // Keep large frames tiled without paying 16 draw calls per thumbnail.
-    const tiles=Math.min(4,Math.ceil(Math.max(settings.width,settings.height)/640));
+    const tiles=Math.min(4,Math.ceil(Math.max(span,size)/640));
     engine.tiles.set(tiles,tiles);
     engine.bounces=Math.max(1,settings.maxBounces);
     engine.transmissiveBounces=settings.maxBounces;
@@ -292,7 +293,8 @@ export async function renderImage(input){
     }
     world=createTraceWorld(engine);
     world.sync(input.lighting,root,0);
-    textureAtlas=useRenderTextureAtlas(engine,renderer,{...settings,height:bands[0].size});
+    const allocation={...settings,width:span,height:size};
+    textureAtlas=useRenderTextureAtlas(engine,renderer,allocation);
     shading.draw(root,input.objectShading,()=>engine.setScene(scene,camera));
     syncStudioFloor(engine,ground);
     let sample;
@@ -300,18 +302,16 @@ export async function renderImage(input){
     if(!exr)setPngOutputSpace(engine._quad.material,settings.pngSpace);
     for(const [i,band] of bands.entries()){
       setSampleBand(band);
-      if(band.size!==settings.height){
-        camera.setViewOffset(settings.width,settings.height,0,band.offset,settings.width,band.size);
-        camera.updateMatrixWorld();
-        engine.updateCamera();
-        engine.reset();
-      }
-      sample=await sampleFrame(engine,gl,settings,i,bands.length,count=>preview(i,count));
+      if(i)engine.reset();
+      sample=await sampleFrame(engine,gl,allocation,i,bands.length,count=>preview(i,count));
       checkRenderedFrame(renderer);
       if(settings.oidn)await denoiseFrame(renderer,completedPathTraceTarget(engine),settings.transparent);
       if(exr&&settings.multilayer){
         const {downloadGeometryPasses}=await import('./render-geometry-passes.mjs');
-        await shading.draw(root,input.objectShading,()=>downloadGeometryPasses(renderer,engine,scene,camera,region,radius,band));
+        // Geometry passes are rasterized and need their own off-axis view.
+        const viewCamera=camera.clone();
+        viewCamera.setViewOffset(settings.width,settings.height,band.left,band.offset,span,size);
+        await shading.draw(root,input.objectShading,()=>downloadGeometryPasses(renderer,engine,scene,viewCamera,region,radius,band));
       }
       if(exr)await downloadLinearExr(renderer,completedPathTraceTarget(engine),settings,region,band);
       await downloadPngScanlines(renderer,engine,exr?{...settings,bitDepth:8}:settings,region,appearance,band);

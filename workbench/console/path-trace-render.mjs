@@ -74,7 +74,8 @@ async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,re
   try{
     const {width,height,bitDepth,pngSpace,exrSpace,fileFormat,oidn,device}=input.settings;
     const cpu=device==='cpu';
-    inputs=await openRenderInputs(files,{signal,oidn:oidn?{width,height:renderBands(input.settings,input.region)[0].size,cpu}:undefined});
+    const window=oidn?renderBands(input.settings,input.region)[0]:null;
+    inputs=await openRenderInputs(files,{signal,oidn:window?{width:window.span,height:window.size,cpu}:undefined});
     browser=await launchRenderBrowser({
       ...(process.env.ARACHNE_BROWSER?{executablePath:process.env.ARACHNE_BROWSER}:{}),
       args:cpu?['--enable-unsafe-swiftshader','--use-angle=swiftshader']:

@@ -6,8 +6,6 @@ import {projectTone} from './path-trace-lighting.mjs';
 // Only the small display copy leaves WebGL. Never read back the float atlas.
 export function createSamplePreview(renderer,engine,settings,region,appearance,bands){
   let pending=false,canvas;
-  // Three.js allocates UUIDs from the same random stream used by the
-  // stratified sampler. Never create a material in response to a viewer.
   // Clone before PNG profiles and band-specific packing change the shader.
   const quad=engine._quad,material=quad.material.clone();
   const {width,height}=settings;
@@ -16,7 +14,7 @@ export function createSamplePreview(renderer,engine,settings,region,appearance,b
   const [x,y,right,bottom]=region?.pixels??[0,0,width,height];
   const left=Math.floor(x*w/width),origin=Math.floor(y*h/height);
   const sw=Math.ceil(right*w/width)-left,rows=Math.ceil(bottom*h/height)-origin;
-  function draw({start,end,offset,size}){
+  function draw({start,end,offset,size,left:windowLeft,span}){
     const first=Math.max(start,y),last=Math.min(end,bottom);
     if(first>=last)return false;
     const top=Math.floor(first*h/height);
@@ -31,16 +29,18 @@ export function createSamplePreview(renderer,engine,settings,region,appearance,b
       setPathTraceDisplay(material,appearance);
       Object.assign(renderer,projectTone(appearance),{autoClear:false});
       renderer.setRenderTarget(null);
-      // Shift the scaled band down to exclude the top denoising overlap.
+      // Read within the allocated window, excluding any denoising overlap.
+      const scaledWidth=Math.ceil(span*w/width);
+      const sourceX=Math.max(0,Math.min(scaledWidth-1,Math.round((x-windowLeft)*w/width)));
       const scaledSize=Math.ceil(size*h/height),skip=Math.round((first-offset)*h/height);
-      renderer.setViewport(0,sh+skip-scaledSize,w,scaledSize);
+      renderer.setViewport(0,sh+skip-scaledSize,scaledWidth,scaledSize);
       renderer.setScissorTest(false);
       material.map=completedPathTraceTarget(engine).texture;
       quad.material=material;
       quad.render(renderer);
       const dx=region?.crop?0:left,dy=region?.crop?top-origin:top;
       ctx.clearRect(dx,dy,sw,sh);
-      ctx.drawImage(renderer.domElement,left,size-sh,sw,sh,dx,dy,sw,sh);
+      ctx.drawImage(renderer.domElement,sourceX,size-sh,Math.min(sw,scaledWidth-sourceX),sh,dx,dy,sw,sh);
       return true;
     }finally{
       quad.material=original;

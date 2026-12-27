@@ -67,7 +67,7 @@ import {bandStrips} from './render-bands.mjs';
 export async function downloadGeometryPasses(renderer,engine,scene,camera,region,radius,band){
   const state=band?.state??{};
   const frame=engine._pathTracer._primaryTarget;
-  const {output,left,strips}=processRenderOutput({action:'exrStrips',frame:[frame.width,band?.height??frame.height],region});
+  const {output,left,strips}=processRenderOutput({action:'exrStrips',frame:[band?.width??frame.width,band?.height??frame.height],region});
   const light=scene.children.find(l=>l.isLight&&l.visible&&l.intensity>0);
   const lightSource=new T.Vector4(0,0,0,-1);
   if(light){
