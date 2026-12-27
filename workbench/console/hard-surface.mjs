@@ -58,7 +58,11 @@ function recipe(file,reset=false){
     throw Error('工程中的建模操作记录无效');
   const data=file.bin.subarray(view.byteOffset??0,(view.byteOffset??0)+view.byteLength);
   const base=recipe.version===1?unpack(data):{doc:JSON.parse(data),bin:file.bin.subarray(0,recipe.binLength)};
-  return {steps:recipe.steps,base,frames:recipe.frames??[]};
+  // Existing files used the original stack position in painted copy labels.
+  // Capture it before any insert, reorder or bake can renumber the steps.
+  const steps=recipe.steps.map((op,i)=>op.uniqueMaterial&&['array','mirror'].includes(op.type)&&
+    !(Number.isSafeInteger(op.materialStep)&&op.materialStep>0)?{...op,materialStep:i+1}:op);
+  return {steps,base,frames:recipe.frames??[]};
 }
 export function meshHistory(bytes){return recipe(unpack(bytes))?.steps??[];}
 function collectDependencies(steps,index,rebind,stable=false){
@@ -267,6 +271,12 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     op.useUnselected=operation.useUnselected===true;
     op.sharpEdges=operation.sharpEdges===true;
   }
+  // A new copy can occupy an earlier copy's original stack position after a bake.
+  if(uniqueMaterial&&['array','mirror'].includes(type)&&!steps[index]?.materialStep){
+    op.materialStep=(index??steps.length)+1;
+    const reserved=new Set(steps.map(s=>s.materialStep));
+    while(reserved.has(op.materialStep))op.materialStep++;
+  }
   if(index==null)steps.push(op);
   else{
     const old=steps[index];
@@ -279,6 +289,8 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     const stable=rowEdit||type==='setNormals'||type==='weightedNormals'&&!request.move||type==='inset'&&!!old.individual===!!op.individual||type==='loop'&&(count??1)===(old.count??1)||type==='extrude'&&(old.method??'region')===op.method&&Math.sign(mm)===Math.sign(old.mm);
     collectDependencies(steps,index,rebind,stable);
     steps[index]={...old,mm,factor,count,axis,cutter,segments,uniqueMaterial,...modifierParameters(operation)};
+    if(op.materialStep)steps[index].materialStep=op.materialStep;
+    else if(!uniqueMaterial)delete steps[index].materialStep;
     if(type==='vertexBevel')steps[index].roundCorners=true;
     if(type==='gridFill')steps[index].shift=op.shift;
     if(type==='extrude')steps[index].method=op.method;
@@ -1120,7 +1132,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
           const stem=Array.from(base.name||'材质');
           let label,suffix=0;
           do{
-            const tail=' · '+(step+1)+'-'+copy+(suffix?'.'+suffix:'');
+            const tail=' · '+op.materialStep+'-'+copy+(suffix?'.'+suffix:'');
             label=stem.slice(0,220-tail.length).join('')+tail;
             suffix++;
           }while(materials.some(m=>m.name===label));

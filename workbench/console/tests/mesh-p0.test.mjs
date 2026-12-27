@@ -390,3 +390,12 @@ test('independent copy labels survive material registration without invalidating
     assert.deepEqual(clone.extras,{sourceMaterial:clone.name,tag:'retain'});
   }
 });
+
+test('legacy arrays retain the painted step number when the base mesh is edited',async()=>{
+  const input=fixture([[0,0,0],[1,0,0],[0,1,0]],[[0,1,2]]);
+  const op={type:'array',axis:'X',count:2,mm:2000,uniqueMaterial:true};
+  const {doc,bin}=unpack((await edit(input,op)).bytes);
+  delete doc.asset.extras.arachneHardSurface.steps[0].materialStep;
+  const result=await edit(writer(doc,bin).finish(),{type:'extrude',triangles:[0],mm:12},{beforeModifiers:true});
+  assert.equal(unpack(result.bytes).doc.materials[1].name,doc.materials[1].name);
+});
