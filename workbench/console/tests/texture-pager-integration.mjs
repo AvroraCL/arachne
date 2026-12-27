@@ -26,8 +26,13 @@ async function verifyTileValues(page,origin){
 
 async function verifyRepaint(page,origin){
   const url=origin+'/api/projects/probe/paint/assets/slot-*';
-  const images=await Promise.all(Array.from({length:10},(_,i)=>
-    sharp({create:{width:512,height:512,channels:4,background:{r:20*i,g:30,b:40,alpha:i===9?0:1}}}).png().toBuffer()));
+  const images=await Promise.all(Array.from({length:9},(_,i)=>
+    sharp({create:{width:512,height:512,channels:4,background:{r:20*i,g:30,b:40,alpha:1}}}).png().toBuffer()));
+  // The replacement carries hidden RGB only inside a small transparent patch.
+  // All other texels are empty and must not retain the previous page.
+  const next=Buffer.alloc(512*512*4);
+  for(let y=0;y<20;y++)for(let x=0;x<20;x++)next.set([180,30,40,0],4*(y*512+x));
+  images.push(await sharp(next,{raw:{width:512,height:512,channels:4}}).png().toBuffer());
   const reads=[];
   const send=async route=>{
     const i=Number(route.request().url().split('-').at(-1));
@@ -57,7 +62,8 @@ async function verifyRepaint(page,origin){
           const data=g.getImageData((i%3)*512+12,Math.floor(i/3)*512+12,1,1).data;
           return [data[0],data[3]];
         });
-        return {id:atlas.id,pixels,ms:Math.round(performance.now()-start)};
+        const outside=[...g.getImageData(256,512+256,1,1).data];
+        return {id:atlas.id,pixels,outside,ms:Math.round(performance.now()-start)};
       }
       try{
         const initial=await draw();
@@ -78,7 +84,9 @@ async function verifyRepaint(page,origin){
     assert.equal(patch.id,transparent.id);
     assert.deepEqual(initial.pixels,Array.from({length:8},(_,i)=>[20*i,255]));
     assert.deepEqual(patch.pixels,initial.pixels.with(3,[160,255]));
-    assert.deepEqual(transparent.pixels,initial.pixels.with(3,[0,0]));
+    assert.deepEqual(transparent.pixels,initial.pixels.with(3,[180,255]));
+    assert.deepEqual(patch.outside,[160,30,40,255]);
+    assert.deepEqual(transparent.outside,[0,0,0,255]);
   }finally{await page.unroute(url,send);}
 }
 

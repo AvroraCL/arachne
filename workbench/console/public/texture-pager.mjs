@@ -5,7 +5,7 @@ import {updateTextureUsage} from './texture-resources.mjs';
 import {resourceBudget} from './resource-budget.mjs';
 import {planTexturePages} from './uv-selection-geometry.mjs';
 import {channelSpecs,textureInk,textureLabel} from './paint-channels.mjs';
-import {scalarBitmap} from './texture-scalar-bitmap.mjs';
+import {rgbBitmap,scalarBitmap} from './texture-scalar-bitmap.mjs';
 
 const pageSide=512;
 function pageTexture(canvas){
@@ -73,17 +73,18 @@ async function overview(id,entry,signal,request){
     const x=i%cols*cell,y=Math.floor(i/cols)*cell;
     if(t.color){ctx.fillStyle=textureInk(t.channel,t.color);ctx.fillRect(x,y,cell,cell);}
     else{
-      // A UI thumbnail has already premultiplied transparent pixels, losing
-      // data stored in R. Decode scalar maps before applying alpha or color.
+      // Each material page has its own coverage map. Ordinary UI previews
+      // premultiply hidden RGB, so request the independent material variant.
       const scalar=channelSpecs[t.channel].type==='scalar';
       const preview=!scalar&&!!request&&cell===128;
       try{
-        const blob=await readTile(id,t.asset,signal,preview);
+        const blob=await readTile(id,t.asset,signal,preview?'rgb':false);
         const resize={resizeWidth:cell,resizeHeight:cell,resizeQuality:'high'};
-        const bmp=scalar?await scalarBitmap(blob,{...resize,signal}):await createImageBitmap(blob,preview?{}:resize);
+        const bmp=preview?await createImageBitmap(blob,{colorSpaceConversion:'none'}):
+          await (scalar?scalarBitmap:rgbBitmap)(blob,{...resize,signal});
         try{
           if(signal.aborted)return;
-          // Transparent source pixels must erase the preceding edit.
+          // Clear all of the preceding edit before reusing its atlas cell.
           ctx.clearRect(x,y,cell,cell);
           ctx.drawImage(bmp,x,y,cell,cell);
         }
@@ -306,8 +307,8 @@ export function materialPager(host,request,hitAt){
       const blob=await readTile(doc.id,item.asset,job.controller.signal);
       if(focus!==job)return;
       const asset=doc.paint.assets[item.asset],sx=asset.width/side,sy=asset.height/side;
-      const bmp=await createImageBitmap(blob,Math.floor(x*sx),Math.floor(y*sy),Math.max(1,Math.round(edge*sx)),Math.max(1,Math.round(edge*sy)),
-        {resizeWidth:edge,resizeHeight:edge,resizeQuality:'high'});
+      const crop=[Math.floor(x*sx),Math.floor(y*sy),Math.max(1,Math.round(edge*sx)),Math.max(1,Math.round(edge*sy))];
+      const bmp=await rgbBitmap(blob,{crop,resizeWidth:edge,resizeHeight:edge,signal:job.controller.signal});
       try{if(focus!==job)return;ctx.drawImage(bmp,0,0);}finally{bmp.close();}
       detail.value=pageTexture(canvas);usage();
     }

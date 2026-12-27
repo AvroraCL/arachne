@@ -131,10 +131,10 @@ await withUVBrowser(async({base,project,page,a,until})=>{
     }finally{controller.abort();}
   },project);
   const samples=await page.evaluate(async({id,asset})=>{
-    const {scalarBitmap}=await import('/texture-scalar-bitmap.mjs');
+    const {scalarBitmap,rgbBitmap}=await import('/texture-scalar-bitmap.mjs');
     const blob=await (await fetch('/api/projects/'+id+'/paint/assets/'+asset)).blob();
-    const decode=async options=>{
-      const image=await scalarBitmap(blob,options),c=document.createElement('canvas');
+    const decode=async(options,read=scalarBitmap)=>{
+      const image=await read(blob,options),c=document.createElement('canvas');
       try{
         c.width=image.width;c.height=image.height;
         const ctx=c.getContext('2d');
@@ -146,21 +146,45 @@ await withUVBrowser(async({base,project,page,a,until})=>{
     const thumb=await decode({crop:[0,0,2,2],resizeWidth:1,resizeHeight:1});
     // Exercise the real WebGL fallback without changing the browser settings.
     const frame=Object.getOwnPropertyDescriptor(globalThis,'VideoFrame');
-    let fallback;
+    let fallback,rgbFallback;
     try{
       delete globalThis.VideoFrame;
       fallback=await decode({crop:[0,0,17,65]});
+      rgbFallback=await decode({crop:[0,0,17,65]},rgbBitmap);
     }finally{if(frame)Object.defineProperty(globalThis,'VideoFrame',frame);}
-    return {full,crop,thumb,fallback};
+    return {full,crop,thumb,fallback,rgbFallback};
   },{id:project,asset:art.id});
   const row=[211,211,211,255,200,200,200,255];
   assert.deepEqual(samples.full,[512,512,...row]);
   assert.deepEqual(samples.crop,[17,65,...row]);
   assert.deepEqual(samples.fallback,samples.crop);
+  assert.deepEqual(samples.rgbFallback,[17,65,211,60,176,255,200,41,190,255]);
   assert.deepEqual(samples.thumb,[1,1,135,135,135,255]);
   console.log('M-01 reference PNG as color and metallic',crop);
   assert.ok(crop.opaque>1000);assert.equal(crop.invalid,0);
 
+  const atlas=await page.evaluate(async({id,asset})=>{
+    const {loadStaticPages,tilePages}=await import('/texture-pager.mjs');
+    const layout={size:512,tiles:[{number:1001,asset,maps:{normal:{asset},emission:{asset}}}]};
+    const sheet=await loadStaticPages(id,layout,tilePages(layout),512,AbortSignal.timeout(10000));
+    try{
+      return {cells:sheet.cells.length,bytes:[...sheet.atlas.image.getContext('2d').getImageData(0,0,2,1).data]};
+    }finally{sheet.atlas.dispose();}
+  },{id:project,asset:art.id});
+  assert.deepEqual(atlas,{cells:1,bytes:[211,60,176,255,200,41,190,255]});
+  // Reading a raw UI thumbnail and an RGB-only material thumbnail in
+  // either order must not share their pending jobs or cached results.
+  async function preview(asset,rgb){
+    const response=await fetch(endpoint+'/paint/assets/'+asset+'/preview'+(rgb?'?channels=rgb':''));
+    assert.ok(response.ok);
+    const image=await sharp(Buffer.from(await response.arrayBuffer())).raw().toBuffer();
+    return [...image.subarray(4*(64*128+64),4*(64*128+65))];
+  }
+  const [data,ui]=await Promise.all([preview(height.id,true),preview(height.id,false)]);
+  assert.deepEqual(data,[126,17,188,255]);
+  assert.equal(ui[3],0);
+  assert.deepEqual(await preview(height.id,false),ui);
+  assert.deepEqual(await preview(height.id,true),data);
   const exported=await page.evaluate(async id=>{
     const {tilePng,bitmapForTile}=await import('/texture-output.mjs');
     const doc=await (await fetch('/api/projects/'+id)).json();
