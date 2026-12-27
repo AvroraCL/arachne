@@ -146,7 +146,7 @@ pub unsafe extern "C" fn material_preflight(
 ) -> bool {
     if n == 0
         || n > 2_000_000
-        || !matches!(side, 256 | 512 | 2048 | 4096)
+        || !crate::material_resolution::PREVIEW_SIDES.contains(&side)
         || !(1..=8192).contains(&w)
         || !(1..=8192).contains(&h)
         || ![x, y, z, source].iter().all(|v| v.is_finite())

@@ -74,7 +74,7 @@ pub(crate) fn read_atlas_mask(
 ) -> Result<([usize; 2], Vec<u8>, bool)> {
     let mut png = open_png(reader)?;
     let info = png.info();
-    if matches!(side, 256 | 512 | 2048)
+    if crate::material_resolution::proxy(side)
         && !info.interlaced
         && [info.width as usize, info.height as usize] == [crate::glb_surface_cache::ATLAS; 2]
         && png.output_color_type() == (png::ColorType::Grayscale, png::BitDepth::Eight)
@@ -250,7 +250,7 @@ mod tests {
             let expected = bilinear_thumbnail(pixels.iter().map(|&v| [v]).collect(), shape, target);
             assert!(actual == expected.as_flattened(), "mask {shape:?}");
             assert!(read_material(Cursor::new(&encoded), 1, 0, "").unwrap().1 == pixels);
-            for side in [256, 512, 2048] {
+            for side in [256, 512, 1024, 2048] {
                 let (dims, samples, atlas) = read_atlas_mask(Cursor::new(&encoded), side).unwrap();
                 assert_eq!(atlas, shape == [crate::glb_surface_cache::ATLAS; 2]);
                 if atlas {

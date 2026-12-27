@@ -293,6 +293,8 @@ impl PreviewSurface {
                 &f.points, &f.uv, &f.protected, &selected, side, None),
             512 => registration_atlas::rasterize_grid::<{ ATLAS / 512 }>(
                 &f.points, &f.uv, &f.protected, &selected, side, None),
+            1024 => registration_atlas::rasterize_grid::<{ ATLAS / 1024 }>(
+                &f.points, &f.uv, &f.protected, &selected, side, None),
             2048 => registration_atlas::rasterize_grid::<{ ATLAS / 2048 }>(
                 &f.points, &f.uv, &f.protected, &selected, side, None),
             _ => return Ok(None),

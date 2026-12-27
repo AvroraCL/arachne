@@ -282,6 +282,7 @@ pub mod texture_archive_plan;
 pub mod texture_presets;
 pub use material_images::{normalize_material_images, prepare_material_maps};
 mod material_raster;
+pub mod material_resolution;
 mod material_cache;
 mod icc_upload;
 pub use icc_upload::prepare_profile_upload;

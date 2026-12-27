@@ -913,7 +913,7 @@ export function materialComponents(faces){
 }
 // Four floats per triangle: weakest px/m, distortion, covered and sampled texels.
 export function materialPreflight(faces,map,side,[width,height],normal,source){
-  if(!(map instanceof Uint8Array)||![256,512,2048,4096].includes(side)||map.length!==side*side||
+  if(!(map instanceof Uint8Array)||![256,512,1024,2048,4096].includes(side)||map.length!==side*side||
     ![width,height].every(n=>Number.isInteger(n)&&n>0&&n<=8192)||normal.length!==3||
     !normal.every(Number.isFinite)||!Number.isFinite(source)||source<0)throw Error('预检参数无效');
   return componentBuffer(faces,map.length+faces.length/16*17,(ptr,count)=>{

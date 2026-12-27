@@ -156,7 +156,8 @@ impl Workbench {
             "live"
         };
         let side = match body["resolution"].as_u64() {
-            Some(n @ (256 | 512 | 2048 | 4096)) => n,
+            Some(n) if usize::try_from(n).is_ok_and(|side|
+                arachne_paint::material_resolution::PREVIEW_SIDES.contains(&side)) => n,
             None if route == "draw-preview" => 512,
             _ => return Err("预览分辨率无效".into()),
         };

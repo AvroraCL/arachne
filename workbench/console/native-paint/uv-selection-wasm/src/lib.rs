@@ -121,6 +121,8 @@ mod model_binding;
 mod model_connectivity;
 mod material_components;
 mod material_preflight;
+#[path = "../../material_resolution.rs"]
+mod material_resolution;
 mod model_bounds;
 mod arrangement;
 mod mesh_winding;

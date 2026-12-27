@@ -50,6 +50,14 @@ test('preflight uses mask pixel centres and the weakest axis of a rectangular UV
   assert.throws(()=>analyzeFootprint(rows,map,512,plan),/预检参数/);
 });
 
+test('the 1K preview mask uses the same face coverage and target metrics as other proxy sizes',()=>{
+  const pixels=new Uint8Array(1024*1024);
+  pixels[200*1024+160]=1;
+  pixels[320*1024+400]=2;
+  assert.deepEqual([...analyzeFootprint(rows,pixels,1024,plan).metrics],[2048,2,1,1024*1025/2]);
+  assert.throws(()=>analyzeFootprint(rows,new Uint8Array(1025**2),1025,plan),/预检参数/);
+});
+
 test('overlay density includes source resolution and grazing angles, independently of viewport size',()=>{
   const p={...plan,source:800,normal:[Math.sqrt(15)/4,0,.25]};
   const [density,stretch]=analyzeFootprint(rows,map,side,p).metrics;

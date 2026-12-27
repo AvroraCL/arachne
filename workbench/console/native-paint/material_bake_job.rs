@@ -566,7 +566,7 @@ impl Layer {
                 MaterialUv::Wide(&mapped)
             } else if let Some(uv) = local_uv {
                 uv
-            } else if matches!(tile.side, 256 | 512 | 2048) {
+            } else if crate::material_resolution::proxy(tile.side) {
                 mapped = ids.iter().map(|&id| crate::surface_levels::mask_uv(
                     tile.start + id as usize, tile.side,
                 )).collect();
@@ -2065,7 +2065,7 @@ struct PreparedPreview {
     gutter: usize,
 }
 
-const PREVIEW_SIDES: [usize; 4] = [256, 512, 2048, 4096];
+use crate::material_resolution::PREVIEW_SIDES;
 
 impl MaterialPreview {
     fn write(self, mut resources: Option<&mut PreviewResources>, output: impl Write) -> Result<()> {

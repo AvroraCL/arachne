@@ -70,10 +70,12 @@ impl LiveCoverage {
             serde_json::from_value(config["source"].clone()).map_err(|_| NEED_SURFACE)?;
         let preview: MaterialPreview = serde_json::from_value(config)?;
         let side = preview.live_resolution;
-        if !matches!(
-            (side, resources.is_some()),
-            (256 | 512 | 2048, true) | (4096, false)
-        ) || preview.source.preserved_surface
+        let supported = if resources.is_some() {
+            crate::material_resolution::proxy(side)
+        } else {
+            side == 4096
+        };
+        if !supported || preview.source.preserved_surface
             || preview.source.format.as_deref() != Some("glb")
             || preview.model_fingerprint.is_some()
             || !preview.paint.uv_transfers.is_empty()

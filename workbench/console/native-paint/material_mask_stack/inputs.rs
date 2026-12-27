@@ -46,7 +46,7 @@ impl MaskPlan {
 }
 
 fn uv(id: usize, side: usize) -> [f64; 2] {
-    if matches!(side, 256 | 512 | 2048) {
+    if crate::material_resolution::proxy(side) {
         return crate::surface_levels::mask_uv(id, side);
     }
     let n = (side - 1).max(1) as f64;
