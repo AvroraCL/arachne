@@ -116,7 +116,15 @@ impl<'a> Decoder<'a> {
                     super::super::unsupported(format!("“{name}”包含不支持的 PSD 混合模式 {mode:?}"))
                 })?
                 .0;
+            let position = info
+                .id
+                .is_some_and(|id| self.metadata.position.contains(&(id as u32)));
+            let (editing, partial) = crate::layered::Editing::psd(source, position);
+            if partial {
+                self.warn("已作为置入图像导入，PSD 单独的像素或透明度锁定未保留。");
+            }
             let mut layer = Layer {
+                editing,
                 keep_extent: false,
                 name,
                 srgb_blend: !info

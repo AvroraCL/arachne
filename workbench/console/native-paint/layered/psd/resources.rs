@@ -14,12 +14,14 @@ pub(super) struct Metadata {
     pub(super) profile: Option<Vec<u8>>,
     pub(super) linear: std::collections::BTreeSet<u32>,
     pub(super) unlinked: std::collections::BTreeSet<u32>,
+    pub(super) position: std::collections::BTreeSet<u32>,
     pub(super) no_preview: bool,
 }
 
 pub(super) struct Hint {
     pub(super) linear: bool,
     pub(super) unlinked: bool,
+    pub(super) position: bool,
 }
 
 // XMP is an optional hint associated with Photoshop layer IDs. Unknown
@@ -42,6 +44,8 @@ pub(super) fn layer_xmp(hints: &[Hint]) -> Option<String> {
     };
     list("linearLayers", |hint| hint.linear);
     list("unlinkedMasks", |hint| hint.unlinked);
+    // PSD full locks include the position bit. Retain an independent lock after unlocking.
+    list("separatePositionLocks", |hint| hint.position);
     if attrs.is_empty() {
         return None;
     }
@@ -141,6 +145,9 @@ pub(super) fn metadata(bytes: &[u8]) -> Result<Metadata> {
                 }
                 if let Some(ids) = layer_ids(&doc, "unlinkedMasks") {
                     result.unlinked = ids;
+                }
+                if let Some(ids) = layer_ids(&doc, "separatePositionLocks") {
+                    result.position = ids;
                 }
             }
         }

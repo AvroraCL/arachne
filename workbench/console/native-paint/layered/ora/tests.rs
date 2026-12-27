@@ -76,8 +76,8 @@ fn reads_top_first_stacks_and_roundtrips_names_offsets_blends_and_alpha() -> Res
     // Independent fixture. No merged image or thumbnail, as in legacy writers.
     let xml = image(
         r#"
-      <stack name="标志 &amp; &quot;编号&quot;&#10;版本" isolation="auto" opacity="0.625">
-        <layer src="data/top.png" name="hidden" x="-7" y="15" opacity="0.5" visibility="hidden" composite-op="svg:soft-light"/>
+      <stack name="标志 &amp; &quot;编号&quot;&#10;版本" isolation="auto" opacity="0.625" edit-locked="1">
+        <layer src="data/top.png" name="hidden" edit-locked="true" x="-7" y="15" opacity="0.5" visibility="hidden" composite-op="svg:soft-light"/>
         <layer src="data/bg.png" name="line" composite-op="svg:color-burn"/>
       </stack>
       <layer src="data/bg.png" name="bottom"/>"#,
@@ -88,6 +88,8 @@ fn reads_top_first_stacks_and_roundtrips_names_offsets_blends_and_alpha() -> Res
     let mut stack = read(&source, &dir.0)?;
     assert!(stack.layers.iter().all(|l| l.srgb_blend));
     stack.layers[0].srgb_blend = false;
+    stack.layers[0].editing.position_locked = true;
+    stack.layers[0].editing.color_tag = Some("red".into());
     assert_eq!((stack.width, stack.height), (320, 160));
     let [bottom, group] = stack.layers.as_slice() else {
         panic!()
@@ -108,6 +110,8 @@ fn reads_top_first_stacks_and_roundtrips_names_offsets_blends_and_alpha() -> Res
     assert_eq!((hidden.x, hidden.y), (-7, 15));
     assert_eq!(hidden.opacity, 0.5);
     assert!(!hidden.visible);
+    assert!(group.editing.locked && hidden.editing.locked);
+    assert!(!line.editing.locked);
     let bytes = fs::read(dir.0.join(hidden.file.as_ref().unwrap()))?;
     assert_eq!(document_png::glb_png_rgba(&bytes)?.1, [[111, 22, 33, 77]]);
 

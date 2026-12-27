@@ -127,3 +127,26 @@ test('native 8K crop keeps a 1×1 image in the final odd scanline',async t=>{
   const pixels=await livePaint(input);
   assert.deepEqual([...pixels],[78,...Array(32).fill(0),0,255,0,255]);
 });
+
+test('nested edit locks apply from the inside out, independent of clipping and position',()=>{
+  const base=leaf({editing:{locked:true,colorTag:'gray'}});
+  const top=leaf({clipped:true,editing:{positionLocked:true,colorTag:'purple'}});
+  const stack=group([group([base,top],{editing:{locked:true}})],{editing:{locked:true}});
+  const {doc,paint}=create([stack]);
+  const [outer,inner,ink,stamp]=doc.layers;
+  assert.equal(ink.colorTag,'gray');
+  assert.equal(stamp.colorTag,'purple');
+  assert.equal(stamp.clipped,true);
+  const update=(l,patch)=>imageDocumentOperation(paint,{op:'image',action:'updateLayer',documentId:'doc',layerId:l.id,patch});
+  for(const layer of [outer,inner]){
+    assert.equal(layer.locked,true);
+    assert.throws(()=>update(stamp,{opacity:.2}),/锁定/);
+    update(layer,{locked:false});
+  }
+  assert.throws(()=>update(ink,{opacity:.2}),/锁定/);
+  update(stamp,{opacity:.2});
+  assert.throws(()=>update(stamp,{x:.5}),/位置已锁定/);
+  update(stamp,{positionLocked:false});
+  update(stamp,{x:.5});
+  assert.throws(()=>create([leaf({editing:{locked:'no'}})]),/锁定/);
+});

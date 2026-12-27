@@ -30,15 +30,19 @@ impl Encoder<'_> {
             .1;
         self.hints.push(resources::Hint {
             linear: !l.srgb_blend,
+            position: l.editing.locked && l.editing.position_locked,
             unlinked: l.mask.as_ref().is_some_and(|mask| mask.unlinked),
         });
         let mut record = Source {
             additional_info: LayerAdditionalInfo {
                 name: Some(l.name.clone()),
+                protected_info: l.editing.protection(),
+                layer_color: l.editing.label(),
                 id: Some(self.hints.len() as f64),
                 ..Default::default()
             },
             hidden: Some(!l.visible),
+            transparency_protected: Some(l.editing.locked || l.editing.alpha_locked),
             opacity: Some(l.opacity),
             clipping: Some(l.clipped),
             blend_mode: Some(mode),

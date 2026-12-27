@@ -157,6 +157,7 @@ pub(super) fn prepare(
             .unwrap_or_else(|| region.map_or([0, 0], |r| [r[0] as i32, r[1] as i32]));
         let layer = Layer {
             keep_extent: placed.is_some(),
+            editing: super::Editing::source(&raw),
             srgb_blend: raw["blendSpace"] == "srgb",
             mask: if format == "psd" {
                 super::mask::separate(dir, i, &input, &mut raw, &mut budget)?

@@ -280,6 +280,7 @@ impl Import<'_> {
             };
             layers.push(Layer {
                 keep_extent: false,
+                editing: super::Editing::ora(node)?,
                 mask: None,
                 srgb_blend: node.attribute((super::BLEND_NS, "blend-space")) != Some("linear"),
                 name,
@@ -442,6 +443,7 @@ impl Export<'_> {
                 r#"" visibility="{visibility}" opacity="{}" composite-op="{blend}""#,
                 layer.opacity
             )?;
+            layer.editing.write_ora(&mut self.xml)?;
             if !layer.srgb_blend {
                 self.xml.push_str(r#" ara:blend-space="linear""#);
             }

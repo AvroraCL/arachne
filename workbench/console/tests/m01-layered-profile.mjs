@@ -113,7 +113,9 @@ async function checkPlaced(){
   let doc=await runPaintCommands(current,{revision:current.revision,operations:[
     op('create',{patch:{name:'M-01 画板外像素',width,height,colorSpace:'srgb'}}),
     op('addLayer',{kind:'image',layerId:'ink',patch:{asset:stencil,name:'M-01 丝印',scale:1,x:492/4096,y:3880/4096}}),
-    op('groupLayers',{layerId:'printed',layerIds:['ink'],patch:{name:'丝印'}})
+    op('groupLayers',{layerId:'printed',layerIds:['ink'],patch:{name:'丝印'}}),
+    op('updateLayer',{layerId:'ink',patch:{positionLocked:true,colorTag:'purple'}}),
+    op('updateLayer',{layerId:'printed',patch:{locked:true,colorTag:'green'}})
   ]});
   const before=await samples(doc,documentId);
   for(const format of ['psd','ora']){
@@ -127,17 +129,23 @@ async function checkPlaced(){
     assert.ok(before.raw.equals(restored.raw),'initial placement differs');
     const layers=result.document.paint.imageDocuments[result.documentId].layers;
     const layer=layers.find(l=>l.kind==='image'),info=result.document.paint.assets[layer.asset];
-    assert.equal(layer.parentId,layers.find(l=>l.kind==='group').id);
+    const group=layers.find(l=>l.kind==='group');
+    assert.equal(layer.parentId,group.id);
+    assert.deepEqual([group.locked,group.colorTag,layer.positionLocked,layer.colorTag],[true,'green',true,'purple']);
     assert.deepEqual([info.width,info.height,layer.x,layer.y],[4096,4096,492/4096,3880/4096]);
+    const move=(documentId,parent,ink)=>[
+      op('updateLayer',{documentId,layerId:parent,patch:{locked:false}}),
+      op('updateLayer',{documentId,layerId:ink,patch:{positionLocked:false}}),
+      op('updateLayer',{documentId,layerId:ink,patch:{x:.5,y:.5}})
+    ];
     const shifted=await runPaintCommands(result.document,{revision:result.document.revision,operations:[
-      op('updateLayer',{layerId:'ink',patch:{x:.5,y:.5}}),
-      op('updateLayer',{documentId:result.documentId,layerId:layer.id,patch:{x:.5,y:.5}})
+      ...move(documentId,'printed','ink'),...move(result.documentId,group.id,layer.id)
     ]});
     const source=await samples(shifted,documentId),copy=await samples(shifted,result.documentId);
     assert.ok(!before.raw.equals(source.raw),'reframing must expose different pixels');
     assert.ok(source.raw.equals(copy.raw),'off-board pixels lost on reopening and reframing');
     doc=travel(doc.id,shifted.revision,'undo',2);
-    console.log('PASS M-01',format,'full-size 4K grouped stencil, exact placement and recentered samples');
+    console.log('PASS M-01',format,'protected and tagged 4K grouped stencil, exact placement and recentered samples');
   }
 }
 try{

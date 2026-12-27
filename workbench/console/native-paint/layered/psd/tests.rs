@@ -100,6 +100,12 @@ fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
     let png = document_png::encode(info, false, |y| &pixels.data[y * 28..(y + 1) * 28])?;
     fs::write(dir.join("merged.png"), png)?;
     let leaf = |name: &str, clipped: bool| Layer {
+        editing: crate::layered::Editing {
+            position_locked: true,
+            locked: clipped,
+            color_tag: Some("purple".to_owned()),
+            ..Default::default()
+        },
         keep_extent: clipped,
         srgb_blend: clipped,
         mask: None,
@@ -119,6 +125,10 @@ fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
         height: 4,
         layers: vec![Layer {
             keep_extent: false,
+            editing: crate::layered::Editing {
+                locked: true,
+                ..Default::default()
+            },
             srgb_blend: false,
             mask: None,
             name: "标识 A".into(),
@@ -145,6 +155,10 @@ fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
     let group = &result.layers[0];
     assert!(!group.srgb_blend);
     let children = group.children.as_ref().unwrap();
+    assert!(group.editing.locked && !group.editing.position_locked);
+    assert!(!children[0].editing.locked && children[0].editing.position_locked);
+    assert!(children[1].editing.locked && children[1].editing.position_locked);
+    assert_eq!(children[1].editing.color_tag.as_deref(), Some("purple"));
     assert!(!children[0].srgb_blend);
     assert!(children[1].srgb_blend);
     assert_eq!(

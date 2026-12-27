@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Write};
 use std::path::Path;
+mod editing;
 mod export;
+use editing::Editing;
 mod mask;
 pub(crate) use mask::write_mask_export;
 mod ora;
@@ -64,6 +66,8 @@ struct Layer {
     // Retain the complete placed image, including transparent margins.
     #[serde(skip)]
     keep_extent: bool,
+    #[serde(default)]
+    editing: Editing,
     name: String,
     #[serde(rename = "srgbBlend", default)]
     srgb_blend: bool,
@@ -87,6 +91,7 @@ impl Layer {
         Self {
             name: "合成图".into(),
             keep_extent: false,
+            editing: Editing::default(),
             srgb_blend: true,
             visible: true,
             opacity: 1.0,

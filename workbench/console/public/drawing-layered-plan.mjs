@@ -65,6 +65,11 @@ export function layeredImagePlan({stack,assets,documentId,name,working='srgb',ma
       if(!imageBlendModes.includes(blend)&&!(group&&blend==='passThrough'))throw Error('分层图像包含不支持的混合模式');
       if(clipped&&(group||!canClip))throw Error('剪贴蒙版需要同组下方的图像底层');
       const id=makeId(),patch={name:label(layer.name,group?'图层组':'图层'),blend,opacity,visible};
+      const {locked=false,positionLocked=false,colorTag}=layer.editing??{};
+      if(typeof locked!=='boolean'||typeof positionLocked!=='boolean')throw Error('分层图像的锁定属性无效');
+      if(positionLocked)patch.positionLocked=true;
+      if(colorTag)patch.colorTag=colorTag;
+      if(locked&&!group)patch.locked=true;
       if(layer.srgbBlend===true&&working==='srgb')patch.blendSpace='srgb';
       if(layer.mask)Object.assign(patch,maskFields(layer.mask,assets,frame,stack));
       if(typeof id!=='string'||!id||ids.has(id))throw Error('分层图像的图层编号无效或重复');
@@ -75,6 +80,9 @@ export function layeredImagePlan({stack,assets,documentId,name,working='srgb',ma
         canClip=false;
         if(!layer.children.length)empty++;
         append(layer.children,id,contributing,depth+1);
+        // Do not lock a group before inserting its children. This runs in
+        // the import transaction and observes the normal ancestor guards.
+        if(locked)ops.push({op:'image',action:'updateLayer',documentId,layerId:id,patch:{locked:true}});
       }else{
         const asset=assets&&Object.hasOwn(assets,layer.file)?assets[layer.file]:null;
         Object.assign(patch,placement(layer,asset,frame,stack));
