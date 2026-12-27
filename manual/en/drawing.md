@@ -29,6 +29,10 @@ You can open or place 8K PNGs larger than 24 MiB. Arachne checks the dimensions,
 2. Change width, height, radius and fill in image properties. Select the region for the transition and press `G` to drag a gradient. Hold `Shift` for 45° increments.
 3. Hide the gradient layer to verify that the shape remains. Adjust gradient endpoints or use image properties to refine the transition.
 
+**Paint over editable artwork.** In the color view, select one visible, unlocked text, placed image, shape, adjustment or gradient layer. Press `B` and paint. The first stroke creates a transparent pixel layer above the artwork. Press `Esc` before releasing the pointer to cancel without leaving an empty layer. Undoing the first stroke also removes the new layer. When the mask thumbnail is selected, the brush still paints directly on the mask.
+
+**Draw a straight line.** After painting, hold `Shift` and move the pointer on the same board and layer. A dashed guide shows the line from the previous endpoint. Click to paint the line or release `Shift` to dismiss the guide.
+
 ## Assign to a material
 
 Apply the document to the desired material channel and check seams in 3D. Try an obvious color change to check the binding. For an independent experiment use 图像属性 → 复制图像. The material still references the original.
