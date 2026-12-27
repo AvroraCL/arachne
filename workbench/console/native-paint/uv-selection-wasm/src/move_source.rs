@@ -387,8 +387,14 @@ impl Request {
 
     fn plan(&self) -> Option<Value> {
         let [x, y, w, h] = self.frame;
-        if w != self.width
-            || h != self.height
+        // The drag shader samples the saved editing frame, never output
+        // pixels. An integral 2:1 canvas has the same exact preview grid
+        // as a native 4K board. Keep resized and half-pixel crops on the
+        // compositor when their source and preview origins may differ.
+        let native = w == self.width && h == self.height;
+        let double = self.width.max(self.height) > GRID
+            && w * 2. == self.width && h * 2. == self.height;
+        if !(native || double)
             || self.frame.into_iter().any(|n| n.fract() != 0.0)
             || !matches!(self.color_space.as_str(), "srgb" | "linear")
             || self.ids.is_empty()

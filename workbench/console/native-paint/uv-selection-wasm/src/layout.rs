@@ -534,6 +534,8 @@ pub unsafe extern "C" fn update_image_layout_gesture(
     y_count: usize,
     nearby_count: usize,
     spacing: *mut [Bounds; 3],
+    pixels_x: f64,
+    pixels_y: f64,
 ) {
     gesture.snapped = [f64::NAN; 2];
     if mode == 0 || mode == 3 {
@@ -582,12 +584,18 @@ pub unsafe extern "C" fn update_image_layout_gesture(
                 }
             }
         }
-        // Direct bitmap drags use the same integer displacement as the
-        // preview surface. A snapped guide keeps its exact coordinate.
+        // Snap to whole *output* pixels, even on a half-size preview or
+        // resized board. A snapped guide keeps its exact coordinate.
         if mode == 3 {
             for (axis, delta) in gesture.offset.iter_mut().enumerate() {
                 if gesture.snapped[axis].is_nan() {
-                    *delta = (*delta * GRID + 0.5).floor() / GRID;
+                    let axis_pixels = [pixels_x, pixels_y][axis];
+                    let pixels = if axis_pixels.is_finite() && axis_pixels > 0. {
+                        axis_pixels
+                    } else {
+                        GRID
+                    };
+                    *delta = (*delta * pixels + 0.5).floor() / pixels;
                 }
             }
         }

@@ -245,6 +245,16 @@ test('an editable cover title with a solid color overlay can use native move pix
   assert.equal(plan(),undefined);
 });
 
+test('8K drag planning requires an exact integral editing frame',()=>{
+  const mark={id:'mark',kind:'image',asset:'logo',visible:true,opacity:1,blend:'normal',x:.5,y:.5,scale:.2,rotation:0,stretch:[1,1]};
+  const plan=(width,height,frame)=>moveSource({width,height,frame,colorSpace:'srgb',layers:[mark]},['mark'],{logo:{width:640,height:480}});
+  assert.deepEqual(plan(8192,4608).bounds,plan(4096,2304).bounds);
+  assert.deepEqual(plan(7198,5120).bounds,plan(8192,4608).bounds);
+  assert.equal(plan(7199,5120),undefined,'fractional crop');
+  assert.equal(plan(8192,4608,[0,896.5,4096,2304]),undefined,'fractional offset');
+  assert.equal(plan(6000,4500,[0,512,4096,3072]),undefined,'arbitrary canvas resize');
+});
+
 test('native drag planning preserves overlapping movers around a wide overlay',()=>{
   const mover={kind:'shape',visible:true,locked:false,blend:'normal',opacity:1,x:.45,y:.5,
     scale:.1,rotation:0,stretch:[1,1],shape:{width:200,height:160}};
@@ -377,6 +387,12 @@ test('move gestures preserve the Shift axis lock and snap authored guides and ne
   const precise=[.12517,-.07113];
   assert.deepEqual(imageLayoutGesture(base,'move',start,precise,false).transform.offset,precise);
   assert.deepEqual(imageLayoutGesture(base,'movePixels',start,precise,false).transform.offset,[513/4096,-291/4096]);
+  for(const axes of [[8192,8192],[7155,4978],[2048,2048]]){
+    const step=[1/axes[0],-1/axes[1]];
+    assert.deepEqual(imageLayoutGesture(base,'movePixels',start,step,false,null,axes).transform.offset,step);
+    assert.deepEqual(imageLayoutGesture(base,'movePixels',start,[1.4/axes[0],-1.36/axes[1]],false,null,axes).transform.offset,step);
+    assert.deepEqual(imageLayoutGesture({...base,offset:step},'movePixels',start,step.map(n=>-n),false,null,axes).transform.offset,[0,0]);
+  }
   const guided=imageLayoutGesture(base,'movePixels',start,precise,false,{...snap,guides:{x:[.251]}});
   assert.equal(guided.snapped[0],.251);
   assert.equal(guided.transform.offset[0],.251-.125);

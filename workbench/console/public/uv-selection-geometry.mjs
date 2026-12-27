@@ -1633,7 +1633,7 @@ export function snapLayoutAxis(bounds,guides,nearby,axis,limit){
 }
 
 const layoutGestureMode={move:0,scale:1,rotate:2,movePixels:3,corner:4,width:5,height:6};
-export function imageLayoutGesture(base,kind,start,pointer,shift,snap){
+export function imageLayoutGesture(base,kind,start,pointer,shift,snap,pixelAxes){
   const x=snap?.guides?.x??[],y=snap?.guides?.y??[],nearby=snap?.nearby??[];
   // The fixed header matches LayoutGesture, followed by the two guide lists and rectangles.
   const header=19,guideLength=x.length+y.length;
@@ -1654,7 +1654,7 @@ export function imageLayoutGesture(base,kind,start,pointer,shift,snap){
     for(let i=0;i<nearby.length;i++)data.set(nearby[i],header+guideLength+4*i);
   }
   kernel.update_image_layout_gesture(coordinatePointer,layoutGestureMode[kind],shift,!resizing&&!!snap,resizing&&!!snap.center,
-    coordinatePointer+header*8,x.length,y.length,nearby.length,coordinatePointer+spacing*8);
+    coordinatePointer+header*8,x.length,y.length,nearby.length,coordinatePointer+spacing*8,pixelAxes?.[0],pixelAxes?.[1]);
   const distances=[spacing+4,spacing+8].map(i=>Number.isFinite(data[i])?Array.from(data.subarray(i,i+4)):null);
   return {...(distances.some(Boolean)?{distances}:{}),transform:{...base,offset:[data[0],data[1]],scale:layoutScale(data[2],data[18]),angle:data[3]},
     snapped:[data[16],data[17]].map(value=>Number.isNaN(value)?null:value)};

@@ -501,7 +501,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
     const layer=draft.targets.length===1&&draft.targets[0];
     const pixels=gesture?.operation!=='transform'&&!state.mask&&layer&&!layer.maskEnabled&&
       (layer.kind==='image'||layer.kind==='pixel')&&!layer.warp&&!layer.embedded;
-    const {transform,snapped:matches,distances:gaps}=imageLayoutGesture(base,pixels?'movePixels':'move',start,pointer,shift,snapInput);
+    const {transform,snapped:matches,distances:gaps}=imageLayoutGesture(base,pixels?'movePixels':'move',start,pointer,shift,snapInput,pixels?pixelAxes(state):null);
     snapped=matches;distances=gaps;
     return transform;
   }
