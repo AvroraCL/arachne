@@ -1,4 +1,6 @@
-import {paintChannels} from './public/paint-channels.mjs';
+import {paintChannels,channelSpecs} from './public/paint-channels.mjs';
+import {textureLayout,tileMap,tileSize} from './public/texture-layout.mjs';
+import {projectDir} from './store.mjs';
 import {spawn} from 'node:child_process';
 import {pipeline} from 'node:stream/promises';
 import fs from 'node:fs';
@@ -8,37 +10,55 @@ import {paintToolsExecutable} from './paint-tools.mjs';
 import {livePaintInput,textureSetDocument,tileBasePreview} from './paint.mjs';
 import {preparePaintGeometry} from './project-model.mjs';
 
+// The browser selects a registered page. Never take a path, asset ID or
+// output size from the request, and do not rebuild shared scene geometry.
+function scalarTileInput(doc,{textureSet,channel,tile,inspectionPixels}){
+  if(!Number.isInteger(tile)||inspectionPixels!==undefined||channelSpecs[channel].type!=='scalar'||
+    (textureSet!==undefined&&typeof textureSet!=='string'))throw Error('需要单通道瓦片');
+  const layout=textureLayout(doc,textureSet??doc.source.material);
+  const id=tileMap(layout.tiles.find(t=>t.number===tile),channel)?.asset;
+  const file='paint-'+id+'.png';
+  if(typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id)||doc.paint.assets[id]?.file!==file)
+    throw Error('瓦片缺少已登记的单通道贴图');
+  return {channel,scalarTile:{id,size:tileSize(layout,tile),file:path.join(projectDir(doc.id),'assets',file)}};
+}
+
 // One atlas at a time across all windows. Never return a partial file on a
 // revision race, and keep the compressed image out of the server JS heap.
 let running=false;
 export async function exportChannel(doc,body,res,current){
-  if(running)throw Error('另一个 8K 导出仍在进行');
+  if(running)throw Error('另一个贴图导出仍在进行');
   if(body.revision!==doc.revision)throw Error('工程已更新，请重新导出');
   if(!paintChannels.includes(body.channel))
     throw Error('无效的贴图通道');
   const samples=body.inspectionPixels;
-  if(samples!==undefined){
+  const scalar=body.tile===undefined?null:scalarTileInput(doc,body);
+  if(!scalar&&samples!==undefined){
     if(body.channel!=='color'||!Array.isArray(samples)||!samples.length||samples.length>16384||
       samples.some(n=>!Number.isSafeInteger(n)||n<0||n>=8192**2))throw Error('8K 采样位置无效');
-  }else{
+  }else if(!scalar){
     const layout=doc.paint.textureLayout?.[body.textureSet??doc.source.material];
     if(layout?.size!==8192&&!layout?.tiles.some(t=>t.size===8192))throw Error('请先选择 8K 纹理集');
   }
-  if(doc.source.format!=='glb'||doc.source.preservedSurface)throw Error('8K 烘焙需要已登记的 GLB 模型');
+  if(!scalar&&(doc.source.format!=='glb'||doc.source.preservedSurface))throw Error('8K 烘焙需要已登记的 GLB 模型');
   const controller=new AbortController(),{signal}=controller;
   const cancel=()=>{if(!res.writableEnded)controller.abort();};
   res.on('close',cancel);
   running=true;
   let dir,child;
   try{
-    await using base=await tileBasePreview(doc,body);
-    const scoped=base?.view??textureSetDocument(doc,body.textureSet);
-    const input=livePaintInput(scoped,{revision:body.revision,format:'pbr8',resolution:4096});
-    if(base)Object.assign(input.assets,base.assets);
-    const {source,surfaceSources}=await preparePaintGeometry(scoped,{signal});
-    signal.throwIfAborted();
-    const json=JSON.stringify({...input,source,surfaceSources,modeling:doc.modeling,
-      registration:doc.source,channel:body.channel,inspectionPixels:samples});
+    await using base=scalar?null:await tileBasePreview(doc,body);
+    let json;
+    if(scalar)json=JSON.stringify(scalar);
+    else{
+      const scoped=base?.view??textureSetDocument(doc,body.textureSet);
+      const input=livePaintInput(scoped,{revision:body.revision,format:'pbr8',resolution:4096});
+      if(base)Object.assign(input.assets,base.assets);
+      const {source,surfaceSources}=await preparePaintGeometry(scoped,{signal});
+      signal.throwIfAborted();
+      json=JSON.stringify({...input,source,surfaceSources,modeling:doc.modeling,
+        registration:doc.source,channel:body.channel,inspectionPixels:samples});
+    }
     dir=await fs.promises.mkdtemp(path.join(scratchRoot(),'arachne-tex-'));
     const file=path.join(dir,'channel.png');
     child=spawn(paintToolsExecutable(),['texture-export'],{stdio:['pipe','pipe','pipe'],windowsHide:true,signal});
@@ -46,7 +66,7 @@ export async function exportChannel(doc,body,res,current){
     child.stderr.on('data',chunk=>{if(error.length<2048)error+=chunk;});
     const done=new Promise((resolve,reject)=>{
       child.on('error',reject);
-      child.on('close',code=>code===0?resolve():reject(Error(error.trim()||'8K 贴图导出失败')));
+      child.on('close',code=>code===0?resolve():reject(Error(error.trim()||'贴图导出失败')));
     });
     child.stdin.on('error',()=>{});child.stdin.end(json);
     await Promise.all([done,pipeline(child.stdout,fs.createWriteStream(file,{flags:'wx'}),{signal})]);

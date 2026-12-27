@@ -1,13 +1,19 @@
 import {readTile,tileMap,tileSize,textureLayout} from './texture-layout.mjs';
-import {tilePng} from './texture-output.mjs';
+import {bitmapForTile,tilePng} from './texture-output.mjs';
+import {channelSpecs} from './paint-channels.mjs';
+import {scalarBitmap} from './texture-scalar-bitmap.mjs';
 
 export function pageCanvas(side){
   const canvas=document.createElement('canvas');
   canvas.width=canvas.height=side;
   return canvas;
 }
-async function draw(ctx,blob){
-  const image=await createImageBitmap(blob);
+async function draw(ctx,blob,channel,source){
+  // The immutable original may be colored RGBA while brush overlays
+  // deliberately retain alpha for blending.
+  const image=source&&channelSpecs[channel].type==='scalar'
+    ?await scalarBitmap(blob,{resizeWidth:ctx.canvas.width,resizeHeight:ctx.canvas.height,signal:source.signal})
+    :await bitmapForTile(blob,channel);
   try{ctx.drawImage(image,0,0,ctx.canvas.width,ctx.canvas.height);}
   finally{image.close();}
 }
@@ -29,7 +35,7 @@ export async function appendStroke(doc,slot,channel,number,overlay,mode,files,si
     const base=await tilePng(doc,slot,number,channel,signal);
     const edit={number,channel,mode};
     if(!tileMap(tile,channel)?.asset)edit.source=add(files,base,'base.'+name);
-    await draw(ctx,base);
+    await draw(ctx,base,channel);
     edit.overlay=await save(files,overlay,'stroke.'+name);
     ctx.drawImage(overlay,0,0);
     edit.output=await save(files,canvas,name);
@@ -54,7 +60,7 @@ export async function updateStroke(doc,slot,channel,number,index,change,bridge,s
   const canvas=pageCanvas(side),ctx=canvas.getContext('2d'),overlay=pageCanvas(side);
   const read=id=>readTile(doc.id,id,signal);
   try{
-    await draw(ctx,await read(layers[0].source));
+    await draw(ctx,await read(layers[0].source),channel,{signal});
     if(change.remove)layers.splice(index,1);
     else layers[index]={...layers[index],...change};
     if(change.mask){
@@ -66,7 +72,7 @@ export async function updateStroke(doc,slot,channel,number,index,change,bridge,s
       if(!layer.visible||!layer.opacity)continue;
       overlay.width=side;
       const ink=overlay.getContext('2d');
-      await draw(ink,await read(layer.asset));
+      await draw(ink,await read(layer.asset),channel);
       if(layer.mask){
         const mask=pageCanvas(side);
         try{

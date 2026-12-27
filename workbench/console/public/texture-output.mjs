@@ -1,7 +1,7 @@
 import {bandRows,pbrStride,readMaterialBands} from './material-frame.mjs';
 import {reduceMaterial} from './uv-selection-geometry.mjs';
 import {textureLayout,readTile,tileMap,tileSize} from './texture-layout.mjs';
-import {channelSpecs} from './paint-channels.mjs';
+import {channelSpecs,textureInk} from './paint-channels.mjs';
 
 function toPng(canvas){
   return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error('无法写入 PNG')),'image/png'));
@@ -36,14 +36,22 @@ export function downloadTexture(blob,file){
   setTimeout(()=>URL.revokeObjectURL(a.href),60000);
 }
 
+// Exported scalar maps already contain opaque R samples. A linear PNG
+// gamma tag must not convert those samples to display RGB on re-edit.
+export function bitmapForTile(blob,channel,{crop=[],...options}={}){
+  if(channelSpecs[channel]?.type==='scalar')options.colorSpaceConversion='none';
+  return createImageBitmap(blob,...crop,options);
+}
+
 export async function tilePng(doc,name,number,channel,signal){
   const layout=textureLayout(doc,name),{tiles}=layout,size=tileSize(layout,number);
   const map=tileMap(tiles.find(t=>t.number===number),channel);
-  if(!map&&size===8192){
+  const scalar=map?.asset&&channelSpecs[channel].type==='scalar';
+  if(scalar||!map&&size===8192){
     const r=await fetch('/api/projects/'+doc.id+'/paint/texture-export',{method:'POST',signal,
       headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:doc.revision,
-        textureSet:name===doc.source.material?undefined:name,channel})});
-    if(!r.ok)throw Error((await r.json()).error||'8K 贴图导出失败');
+        textureSet:name===doc.source.material?undefined:name,channel,tile:scalar?number:undefined})});
+    if(!r.ok)throw Error((await r.json()).error||'贴图导出失败');
     return r.blob();
   }
   const asset=map?.asset&&doc.paint.assets[map.asset];
@@ -56,7 +64,7 @@ export async function tilePng(doc,name,number,channel,signal){
       const bitmap=await createImageBitmap(blob,{resizeWidth:size,resizeHeight:size,resizeQuality:'high'});
       try{ctx.drawImage(bitmap,0,0,size,size);}finally{bitmap.close();}
     }else if(map?.color){
-      ctx.fillStyle=map.color;ctx.fillRect(0,0,size,size);
+      ctx.fillStyle=textureInk(channel,map.color);ctx.fillRect(0,0,size,size);
     }else await stackImage(doc,name,ctx,size,channel,signal);
     return await toPng(canvas);
   }finally{canvas.width=canvas.height=1;}

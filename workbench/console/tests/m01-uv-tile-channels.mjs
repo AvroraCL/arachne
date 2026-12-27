@@ -16,18 +16,27 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   }
   pixels.set([211,60,176,0,200,41,190,1]);
   const png=await sharp(pixels,{raw:{width:512,height:512,channels:4}}).png().toBuffer();
-  const options=encodeURIComponent(JSON.stringify({revision:doc.revision,name:'UV-channel-reference.png'}));
-  const upload=await fetch(endpoint+'/paint/assets?options='+options,{method:'POST',
-    headers:{Origin:base,'Content-Type':'image/png'},body:png});
-  if(!upload.ok)throw Error((await upload.text()).slice(0,220));
-  const {asset:art,document}=await upload.json();
+  async function add(revision,name,body){
+    const options=encodeURIComponent(JSON.stringify({revision,name}));
+    const upload=await fetch(endpoint+'/paint/assets?options='+options,{method:'POST',
+      headers:{Origin:base,'Content-Type':'image/png'},body});
+    if(!upload.ok)throw Error((await upload.text()).slice(0,220));
+    return upload.json();
+  }
+  const {asset:art,document:updated}=await add(doc.revision,'UV-channel-reference.png',png);
+  // Preserve low bytes of R, independently of G/B and even at A=0.
+  const wide=new Uint16Array(512*512*4);
+  for(let i=0;i<wide.length;i+=4)wide.set([0x7ef5,0x11aa,0xbcc8,0],i);
+  wide.set([0x1314,0x3311,0xff22,0,0x13f3,0x813c,0x121b,1]);
+  const deep=await sharp(wide,{raw:{width:512,height:512,channels:4}}).toColourspace('rgb16').png().toBuffer();
+  const {asset:height,document}=await add(updated.revision,'UV-channel-16.png',deep);
   const stored=await fetch(endpoint+'/paint/assets/'+art.id);
   const raw=await sharp(Buffer.from(await stored.arrayBuffer())).raw().toBuffer();
   assert.deepEqual(raw.subarray(0,8),pixels.subarray(0,8));
   const result=await fetch(endpoint+'/paint/commands',{method:'POST',
     headers:{Origin:base,'Content-Type':'application/json'},
     body:JSON.stringify({revision:document.revision,operations:[{op:'textureLayout',layout:{
-      Porcelain:{size:512,tiles:[{number:1001,asset:art.id,size:512,maps:{metallic:{asset:art.id}}},{number:1012,maps:{
+      Porcelain:{size:512,tiles:[{number:1001,asset:art.id,size:512,maps:{metallic:{asset:art.id},height:{asset:height.id}}},{number:1012,size:1024,maps:{height:{asset:height.id},
         alpha:{color:'#60a0ff'},roughness:{color:'#20ff40'}}}]}
     }}]})
   });
@@ -151,4 +160,81 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   assert.deepEqual(samples.thumb,[1,1,135,135,135,255]);
   console.log('M-01 reference PNG as color and metallic',crop);
   assert.ok(crop.opaque>1000);assert.equal(crop.invalid,0);
+
+  const exported=await page.evaluate(async id=>{
+    const {tilePng,bitmapForTile}=await import('/texture-output.mjs');
+    const doc=await (await fetch('/api/projects/'+id)).json();
+    let brush;
+    const png=async(tile,channel)=>{
+      const blob=await tilePng(doc,'Porcelain',tile,channel,AbortSignal.timeout(10000));
+      if(channel==='metallic'){
+        const image=await bitmapForTile(blob,channel),canvas=document.createElement('canvas');
+        try{
+          const ctx=canvas.getContext('2d');
+          ctx.drawImage(image,0,0);
+          brush=Array.from(ctx.getImageData(0,0,2,1).data);
+        }finally{image.close();}
+      }
+      return await new Promise(resolve=>{
+        const reader=new FileReader();
+        reader.onload=()=>resolve(reader.result.split(',')[1]);
+        reader.readAsDataURL(blob);
+      });
+    };
+    return {rgb:await png(1001,'color'),metal:await png(1001,'metallic'),
+      height:await png(1001,'height'),scaled:await png(1012,'height'),constant:await png(1012,'roughness'),brush};
+  },project);
+  const bytes=name=>Buffer.from(exported[name],'base64');
+  assert.ok(bytes('rgb').equals(png));
+  assert.deepEqual(exported.brush,row);
+  const metal=await sharp(bytes('metal')).raw().toBuffer();
+  const constant=await sharp(bytes('constant')).ensureAlpha().raw().toBuffer();
+  assert.deepEqual(Array.from(metal.subarray(0,6)),[211,211,211,200,200,200]);
+  assert.deepEqual(Array.from(constant.subarray(0,4)),[32,32,32,255]);
+  for(const [name,side] of [['height',512],['scaled',1024]]){
+    const file=bytes(name);
+    assert.deepEqual([file.readUInt32BE(16),file.readUInt32BE(20),file[24],file[25]],[side,side,16,0]);
+    const raw=await sharp(file).toColourspace('grey16').raw({depth:'ushort'}).toBuffer();
+    if(name==='height')assert.deepEqual([raw.readUInt16LE(0),raw.readUInt16LE(2)],[0x1314,0x13f3]);
+    assert.equal(raw.readUInt16LE(side*side),0x7ef5);
+  }
+  console.log('PASS: preserved color, scalar R beneath alpha, grayscale constants and 16-bit raw/resized height');
+
+  const painted=await page.evaluate(async id=>{
+    const {pageCanvas,appendStroke,updateStroke}=await import('/texture-layers.mjs');
+    const {tilePng,bitmapForTile}=await import('/texture-output.mjs');
+    const endpoint='/api/projects/'+id;
+    const signal=AbortSignal.timeout(30000),slot='Porcelain',channel='metallic';
+    let doc=await (await fetch(endpoint)).json();
+    const importProjectMaps=async(files,origin,{edits})=>{
+      const params=new URLSearchParams({revision:origin.revision,udimSlot:slot,udimChannel:channel});
+      const body=new FormData();
+      for(const file of files)body.append('image',file);
+      const response=await fetch(endpoint+'/paint/material-maps?'+params,{method:'POST',signal,body,
+        headers:{'X-UDIM-Edits':JSON.stringify(edits)}});
+      if(!response.ok)throw Error((await response.text()).slice(0,200));
+      doc=(await response.json()).document;
+    };
+    const read=async()=>{
+      const blob=await tilePng(doc,slot,1001,channel,signal);
+      const image=await bitmapForTile(blob,channel,{crop:[0,0,3,1]});
+      try{
+        const ctx=pageCanvas(3).getContext('2d');
+        ctx.drawImage(image,0,0);
+        return Array.from(ctx.getImageData(0,0,3,1).data);
+      }finally{image.close();}
+    };
+    const overlay=pageCanvas(512),ink=overlay.getContext('2d');
+    ink.fillStyle='#adadad';ink.fillRect(2,0,1,1);
+    const batch=[];
+    const edit=await appendStroke(doc,slot,channel,1001,overlay,'paint',batch,signal);
+    await importProjectMaps(batch,doc,{edits:[edit]});
+    const on=await read();
+    await updateStroke(doc,slot,channel,1001,0,{visible:false},{importProjectMaps},signal);
+    const off=await read();
+    return {on,off};
+  },project);
+  assert.deepEqual(painted.on,[...row,173,173,173,255]);
+  assert.deepEqual(painted.off,[...row,64,64,64,255]);
+  console.log('PASS: UDIM painting and re-compositing preserve the untouched transparent red samples');
 });

@@ -17,6 +17,8 @@ use std::{
     sync::Arc,
 };
 
+mod scalar;
+
 const SIDE: usize = 8192;
 
 fn write_channel<const N: usize>(
@@ -118,6 +120,9 @@ pub fn export_texture(input: impl Read, output: impl Write) -> Result<()> {
 pub(crate) fn export_texture_value(mut config: Value, output: impl Write) -> Result<()> {
     let map =
         ChannelPng::new(config["channel"].as_str().unwrap_or_default()).ok_or("贴图通道无效")?;
+    if config.get("scalarTile").is_some() {
+        return scalar::export(&config, &map, output);
+    }
     let samples = config
         .get("inspectionPixels")
         .map(|v| serde_json::from_value::<Vec<usize>>(v.clone()))

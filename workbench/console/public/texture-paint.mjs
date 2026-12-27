@@ -1,5 +1,5 @@
 import {textureInk,textureLabel} from './paint-channels.mjs';
-import {tilePng} from './texture-output.mjs';
+import {bitmapForTile,tilePng} from './texture-output.mjs';
 import {textureLayout,tileSize} from './texture-layout.mjs';
 
 function trace(ctx,stroke){
@@ -21,7 +21,7 @@ export async function paintTile(doc,name,number,channel,initial,signal){
   const size=tileSize(textureLayout(doc,name),number),edge=Math.min(1024,size);
   const blob=await tilePng(doc,name,number,channel,signal);
   signal.throwIfAborted();
-  const proof=await createImageBitmap(blob,{resizeWidth:edge,resizeHeight:edge,resizeQuality:'high'});
+  const proof=await bitmapForTile(blob,channel,{resizeWidth:edge,resizeHeight:edge,resizeQuality:'high'});
   const dialog=document.createElement('dialog');
   dialog.className='udim-paint';
   dialog.innerHTML=`<header><strong></strong><span></span></header>
