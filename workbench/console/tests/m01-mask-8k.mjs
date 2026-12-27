@@ -126,25 +126,35 @@ try{
   }
   console.log('PASS M-01 8K placed layer preview, hue and visible bounds');
   const masked=await runPaintCommands(adjusted,{revision:adjusted.revision,operations:[
-    op('addLayer',{kind:'pixel',layerId:'proof',patch:{maskEnabled:true,maskBase:0,maskFeather:1.25,
+    op('addLayer',{kind:'pixel',layerId:'proof',patch:{maskEnabled:true,maskLinked:false,maskBase:0,maskFeather:1.25,
       maskRaster:{asset:result.asset,rect:[0,0,1,1],channel:'alpha'}}}),
     op('stroke',{layerId:'proof',target:'pixels',stroke:{uv:true,rect:[0,0,1,1],opacity:.9,color:'#6ff7cc',erase:false}})
   ]});
-  const region=async(name,window)=>{
-    const input=imageDocumentInput(masked,{revision:masked.revision,documentId,window,
-      windowOnly:true,...(window.length===4?{sampleScope:'merged'}:{})});
-    await fs.writeFile(path.join(tmp.path,name+'.json'),JSON.stringify(input));
-    const reply=await livePaint(input);
-    assert.equal(reply[0],87);
-    return reply.subarray(1);
+  const turnedMask=await runPaintCommands(masked,{revision:masked.revision,operations:[
+    op('transformMask',{layerId:'proof',transform:{pivot:[.5,.5],offset:[.002,.002],scale:[1,.96],angle:16}})
+  ]});
+  const checkMask=async(doc,prefix)=>{
+    const region=async(name,window)=>{
+      const input=imageDocumentInput(doc,{revision:doc.revision,documentId,window,
+        windowOnly:true,...(window.length===4?{sampleScope:'merged'}:{})});
+      await fs.writeFile(path.join(tmp.path,prefix+name+'.json'),JSON.stringify(input));
+      const reply=await livePaint(input);
+      assert.equal(reply[0],87);
+      return reply.subarray(1);
+    };
+    const proof=await region('Window',[1920,1920,256]);
+    const point=await region('Point',[2048,2048,1,1]);
+    const center=(128*256+128)*4;
+    assert.ok(proof.some(v=>v>0));
+    assert.deepEqual(proof.subarray(center,center+4),point);
+    return proof;
   };
-  const proof=await region('maskWindow',[1920,1920,256]);
-  const point=await region('maskPoint',[2048,2048,1,1]);
-  const center=(128*256+128)*4;
-  assert.ok(proof.some(v=>v>0));
-  assert.deepEqual(proof.subarray(center,center+4),point);
-  console.log('PASS M-01 8K alpha mask, local brush window and single-point sample');
-  const unadjusted=travel(id,masked.revision,'undo',2);
+  const turnedWindow=await checkMask(turnedMask,'rotatedMask');
+  const restoredMask=travel(id,turnedMask.revision,'undo',1);
+  assert.deepEqual(board(restoredMask),board(masked));
+  assert.ok(!turnedWindow.equals(await checkMask(restoredMask,'mask')));
+  console.log('PASS M-01 8K alpha mask, rotation, local brush window, single-point sample and undo');
+  const unadjusted=travel(id,restoredMask.revision,'undo',2);
   assert.deepEqual(board(unadjusted),board(next));
   const undone=travel(id,unadjusted.revision,'undo',1);
   assert.deepEqual(board(undone),board(doc));

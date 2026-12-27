@@ -1,10 +1,11 @@
 //! A small preview or a brush window only needs a few taps from a large
 //! raster mask. Walk destination rows in PNG order, retaining at most two
-//! rows of horizontally interpolated values. The resulting grid is the raw
+//! source rows. The resulting grid is the raw
 //! input to the usual gradient, stroke, feather and density replay.
 use super::{taps, texel, wide, Record, Result};
 use crate::document_png::{rgba8, RasterReader};
-use crate::feather_mask::AuthoredMask;
+use crate::feather_mask::{AuthoredMask, DEFAULT_MASK_SPACE};
+use crate::sampling::{from_space, to_space};
 
 pub(super) fn read(
     reader: &mut RasterReader,
@@ -32,38 +33,101 @@ pub(super) fn read(
         };
         f32::from(record.channel.coverage(pixel))
     };
-    let columns: Vec<_> = (0..side)
-        .filter_map(|x| {
-            let u = texel(grid, x, 0).0;
-            (left..right)
-                .contains(&u)
-                .then(|| (x, taps((u - left) / (right - left), width)))
-        })
-        .collect();
     let mut out = vec![mask.base as f32; side * side];
-    let mut rows = [vec![0.; side], vec![0.; side]];
-    let mut next = 0;
-    for y in (0..side).rev() {
-        let v = texel(grid, 0, y).1;
-        if !(top..bottom).contains(&v) || columns.is_empty() {
-            continue;
+    let normalize = |a: f32, b: f32, t: f32| {
+        let value = (a + (b - a) * t) / if wide { 65535. } else { 255. };
+        if record.inverted {
+            1. - value
+        } else {
+            value
         }
-        let (a, b, t) = taps((v - top) / (bottom - top), height);
+    };
+    let uv = |x: usize, y: usize| {
+        let (u, v) = texel(grid, x, y);
+        if mask.current == DEFAULT_MASK_SPACE {
+            return (u, v);
+        }
+        // Same order of operations as MaskProjection::coordinates without
+        // mesh warp steps. A mask's original space is always the identity.
+        let (u, v) = to_space(u, v, mask.current);
+        from_space(u, v, DEFAULT_MASK_SPACE)
+    };
+    let mut next = 0;
+    let mut through = |a: usize, b: usize, visit: &mut dyn FnMut(usize, &[u8])| -> Result<()> {
         while next <= b {
             let line = reader.next_row()?.ok_or("蒙版缺少像素行")?;
             if next >= a {
-                let p = |i: usize| weight(&line.data()[i * bpp..(i + 1) * bpp]);
-                for &(x, (l, r, dx)) in &columns {
-                    let first = p(l);
-                    rows[next % 2][x] = first + (p(r) - first) * dx;
-                }
+                visit(next % 2, line.data());
             }
             next += 1;
         }
-        for &(x, _) in &columns {
-            let first = rows[a % 2][x];
-            let value = (first + (rows[b % 2][x] - first) * t) / if wide { 65535. } else { 255. };
-            out[y * side + x] = if record.inverted { 1. - value } else { value };
+        Ok(())
+    };
+    let horizontal = |row: &[u8], (l, r, t): (usize, usize, f32)| {
+        let p = |i: usize| weight(&row[i * bpp..(i + 1) * bpp]);
+        let first = p(l);
+        first + (p(r) - first) * t
+    };
+    if mask.current[1] == 0. && mask.current[2] == 0. {
+        // A negative Y scale reverses the order of the projected rows.
+        let columns: Vec<_> = (0..side)
+            .filter_map(|x| {
+                let u = uv(x, 0).0;
+                (left..right)
+                    .contains(&u)
+                    .then(|| (x, taps((u - left) / (right - left), width)))
+            })
+            .collect();
+        let mut rows = [vec![0.; side], vec![0.; side]];
+        for n in 0..side {
+            let y = if mask.current[3] < 0. {
+                n
+            } else {
+                side - 1 - n
+            };
+            let v = uv(0, y).1;
+            if !(top..bottom).contains(&v) || columns.is_empty() {
+                continue;
+            }
+            let (a, b, t) = taps((v - top) / (bottom - top), height);
+            through(a, b, &mut |line, row| {
+                for &(x, px) in &columns {
+                    rows[line][x] = horizontal(row, px);
+                }
+            })?;
+            for &(x, _) in &columns {
+                out[y * side + x] = normalize(rows[a % 2][x], rows[b % 2][x], t);
+            }
+        }
+    } else {
+        // Skewed / rotated taps aren't separable. Group destination IDs
+        // by the top source row instead of retaining the whole image.
+        let mut bins = vec![Vec::<u32>::new(); height];
+        for id in 0..side * side {
+            let (u, v) = uv(id % side, id / side);
+            if (left..right).contains(&u) && (top..bottom).contains(&v) {
+                let (a, _, _) = taps((v - top) / (bottom - top), height);
+                bins[a].push(id as u32);
+            }
+        }
+        let mut rows = [vec![0; width * bpp], vec![0; width * bpp]];
+        for (a, ids) in bins.into_iter().enumerate() {
+            if ids.is_empty() {
+                continue;
+            }
+            let b = (a + 1).min(height - 1);
+            through(a, b, &mut |line, row| rows[line].copy_from_slice(row))?;
+            for index in ids {
+                let id = index as usize;
+                let (u, v) = uv(id % side, id / side);
+                let px = taps((u - left) / (right - left), width);
+                let (_, _, t) = taps((v - top) / (bottom - top), height);
+                out[id] = normalize(
+                    horizontal(&rows[a % 2], px),
+                    horizontal(&rows[b % 2], px),
+                    t,
+                );
+            }
         }
     }
     // Check the complete payload even for clipped or fully transparent masks.

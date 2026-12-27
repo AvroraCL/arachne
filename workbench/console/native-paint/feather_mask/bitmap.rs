@@ -157,7 +157,6 @@ impl Bitmap {
             let wide = reader.output_color_type().1 == png::BitDepth::Sixteen;
             if let Some(mask) = mask.filter(|mask| {
                 cache.is_none()
-                    && mask.current == DEFAULT_MASK_SPACE
                     && mask.warps.is_empty()
                     && (1..=8192).contains(&w)
                     && (1..=8192).contains(&h)

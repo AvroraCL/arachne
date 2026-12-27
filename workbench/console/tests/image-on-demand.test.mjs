@@ -206,6 +206,13 @@ test('small previews match full Adam7 decoding for placed images, bounds and mas
         }
       }
     }
+    for(const transform of [[1,0,0,1,-.006,.001],[-1.2,0,0,-.85,1.1,.935],[1.01,-.16,.16,.93,-.09,.15]]){
+      mask.maskTransform=transform;
+      mask.maskFeather=1.75;
+      for(const region of [null,[1981,1984,77,68]]){
+        assert.ok(read(normal,region).equals(read(adam,region)),'mask '+depth+' bits after '+transform);
+      }
+    }
   }
   // Even a clipped source with unused scanlines must validate its PNG tail.
   const normal=join(dir,'16normal.png');
