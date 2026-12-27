@@ -602,7 +602,11 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds,
       continue;
     }
     if(op==='remove'){
-      const plan=planMaterialLayers('materialRemove',p.layers,{targetId:id});
+      if(o.ids!==undefined){
+        fields(o,['op','ids']);
+        if(!Array.isArray(o.ids))throw Error('图层选择无效');
+      }
+      const plan=planMaterialLayers('materialRemove',p.layers,{targetId:id,ids:o.ids});
       p.layers=applyMaterialLayerArrangement(p.layers,plan);
       editLayoutBindings(next,records=>{
         const kept=new Set(p.layers.map(layer=>layer.id));
@@ -643,6 +647,14 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds,
     if(op==='move'){
       const order=planMaterialLayers('materialMove',p.layers,{targetId:id,index:o.index});
       p.layers=order.map(index=>p.layers[index]);
+      continue;
+    }
+    if(op==='update'&&o.ids!==undefined){
+      // Visibility, including on locked layers, is local to this stack.
+      fields(o,['op','ids','patch']);
+      if(typeof fields(patch,['visible']).visible!=='boolean')throw Error('图层可见性无效');
+      const selected=planMaterialLayers('materialVisibility',p.layers,{ids:o.ids});
+      for(const index of selected)p.layers[index].visible=patch.visible;
       continue;
     }
     if(op==='update'){

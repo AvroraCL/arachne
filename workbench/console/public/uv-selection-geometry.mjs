@@ -2515,6 +2515,8 @@ export function validateModelStateGeometry(state,pendingBinding){
   return projectJSON('validate_model_state',state??null,Uint8Array.of(Number(Boolean(pendingBinding))));
 }
 
+export const remapGeometryMasks=request=>projectJSON('remap_geometry_masks',request);
+
 export function processSurfaceBindingsGeometry(bindings,inputs,pin){
   const snapshots=encoder.encode(JSON.stringify(bindings));
   const metadata=encoder.encode(JSON.stringify(inputs));

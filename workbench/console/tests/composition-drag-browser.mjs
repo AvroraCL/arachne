@@ -139,4 +139,41 @@ try{
   assert.ok(Math.abs(widths[0].pixels-widths[1].pixels)<=4,JSON.stringify(widths));
   assert.ok(Math.abs(widths[0].box-widths[1].box)<.01);
   console.log('PASS subtitle pixels and selection box match the full-resolution cover at preview scale');
+  await page.evaluate(()=>{
+    const other=document.createElement('section');
+    other.className='app-toolbar';
+    other.innerHTML='<button id="foreign">Other editor</button><input id="foreign-input">';
+    document.body.append(other);
+    for(const name of ['sequence','motion','composite']){
+      const node=document.getElementById(name);
+      node.classList.add('editor-area');node.tabIndex=0;
+    }
+  });
+  await page.locator('#frame').fill('12');await page.locator('#frame').press('Enter');
+  const before=await page.evaluate(()=>commits.length);
+  await page.locator('#foreign').press('k');
+  await page.waitForFunction(()=>!studio.busy);
+  assert.equal(await page.evaluate(()=>commits.length),before);
+  await page.locator('#foreign-input').press('Enter');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'foreign-input');
+  await page.locator('#composite').focus();
+  await page.evaluate(()=>{
+    for(const key of ['Process','k']){
+      const event=new KeyboardEvent('keydown',{key,code:'KeyK',bubbles:true,cancelable:true});
+      if(key==='k')event.preventDefault();
+      document.activeElement.dispatchEvent(event);
+    }
+  });
+  assert.equal(await page.evaluate(()=>commits.length),before);
+  await page.locator('#composite').press('k');
+  await page.waitForFunction(()=>!studio.busy);
+  assert.equal(await page.evaluate(()=>commits.length),before+1);
+  const snap=page.locator('#snap');
+  const initialSnap=await snap.getAttribute('aria-pressed');
+  await snap.press('Space');
+  assert.notEqual(await snap.getAttribute('aria-pressed'),initialSnap);
+  const prior=await page.evaluate(()=>{document.activeElement.blur();return studio.frame;});
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(()=>studio.frame),prior+1);
+  console.log('PASS an active sequence leaves shortcuts in the focused app toolbar and Space activates the focused button');
 }finally{await browser.close();}

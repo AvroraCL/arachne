@@ -139,7 +139,11 @@ export function applyPose(clip,frame,asset){
     const {fk,ik,blend}=asset.joints[b.id];
     pose.push({kind:'bone',target:b.id,values:fk});
     if(ik&&b.chain)pose.push({kind:'ik',target:b.id,values:ik});
-    return blend==null||!b.chain?b:{...b,mixes:{...b.mixes,[frame]:blend}};
+    if(blend==null||!b.chain)return b;
+    // A bare two-link chain uses CCD. Even a redundant 100% mix key
+    // switches it to the pole solver for every frame of the clip.
+    if(b.chain===2&&blend===1&&b.blend==null&&!b.pole&&!b.bend&&!Object.keys(b.mixes||{}).length)return b;
+    return {...b,mixes:{...b.mixes,[frame]:blend}};
   });
   return poseKeys({...clip,bones},frame,pose,ids,'key');
 }

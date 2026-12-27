@@ -1,3 +1,4 @@
+import {reversedShellFaces,copiedRigRow} from './mesh-corner-data.mjs';
 import {refineRigRows} from './mesh-rig-subdivision.mjs';
 import {Matrix4} from 'three';
 import {isDeepStrictEqual} from 'node:util';
@@ -63,21 +64,194 @@ function layout(file,node,step,first=0,limit){
   return {size,slots,copies,stream,aliases};
 }
 
+function markCorners(mesh,stream){
+  let k=0;
+  for(const face of mesh.faces.values()){
+    const rows=[];
+    for(const tri of triangles(face))for(const i of tri){
+      const row=stream.row(k++)+1;
+      if(rows[i]&&rows[i]!==row)mismatch();
+      rows[i]=row;
+    }
+    for(let i=0;i<face.length;i++){
+      if(!rows[i])mismatch();
+      const c=face[i];
+      if(c.rigRow&&c.rigRow!==rows[i])face[i]={...c,rigRow:rows[i]};
+      else c.rigRow=rows[i];
+    }
+  }
+  if(k!==stream.length)mismatch();
+}
+
+// An edit inserted before copies sees only the cage, while the saved rig
+// already covers every copy. Peel the saved slots backwards, then follow
+// those exact row ranges forwards as each copy is regenerated.
+function uncopiedStreams(original,tail,node){
+  let streams=Array.from({length:original.slots},(_,i)=>original.stream(i,0));
+  for(const step of tail.toReversed()){
+    if(step.node!==node||step.disabled||step.display?.render===false)continue;
+    const mirror=step.type==='mirror',copies=mirror?2:step.count;
+    if(!mirror&&step.type!=='array'||step.clip||!Number.isInteger(copies)||copies<2)mismatch();
+    const split=step.uniqueMaterial,n=split?streams.length/copies:streams.length;
+    if(!Number.isInteger(n))mismatch();
+    const ranges=streams.slice(0,n).map((stream,i)=>{
+      const count=stream.count/(split?1:copies),length=stream.length/(split?1:copies);
+      if(!Number.isInteger(count)||length%3||!stream.groups)mismatch();
+      const offsets=[stream.start];
+      for(let j=1;j<copies;j++){
+        if(split){
+          const slot=streams[n+i*(copies-1)+j-1];
+          if(slot.count!==count||slot.length!==length)mismatch();
+          offsets.push(slot.start);
+        }else offsets.push(stream.start+j*count);
+      }
+      const reverse=mirror?new Uint32Array(count):null;
+      if(mirror){
+        let start=0;
+        for(let t=0;t<length/3;){
+          let end=t+1;
+          while(end<length/3&&stream.groups[end]===stream.groups[t])end++;
+          const width=end-t+2;
+          for(let k=0;k<width;k++)reverse[start+k]=start+width-1-k;
+          start+=width;t=end;
+        }
+        if(start!==count)mismatch();
+      }
+      return {stream:{...stream,count,length},offsets,reverse};
+    });
+    streams=ranges.map(r=>r.stream);
+    // Generated walls can switch slots even though their source stayed in
+    // place. Keep the original slot address, independent of the new atlas.
+    let last=ranges[0];
+    step[copiedRigRow]=(row,copy)=>{
+      if(!row)mismatch();
+      if(row<=last.stream.start||row>last.stream.start+last.stream.count){
+        let lo=0,hi=ranges.length;
+        while(lo+1<hi){
+          const mid=(lo+hi)>>1;
+          if(row>ranges[mid].stream.start)lo=mid;else hi=mid;
+        }
+        last=ranges[lo];
+        if(row<=last.stream.start||row>last.stream.start+last.stream.count)mismatch();
+      }
+      const index=row-last.stream.start-1;
+      return last.offsets[copy]+(last.reverse?.[index]??index)+1;
+    };
+  }
+  return streams;
+}
+
+export const regionRigSteps=new Set(['extrude','inset','extrudeEdges']);
+export function traceRigOperation(bytes,request,owners){
+  const {operation:op,index,stack}=request;
+  if(op?.type==='mirror'&&op.clip&&index==null)return traceClipping(bytes,op.node,owners);
+  if(['subdivide','multires'].includes(op?.type)||stack)return traceSubdivision(bytes,request,owners);
+  if(!regionRigSteps.has(op?.type))return;
+  const input=unpack(bytes),regions=new Map();
+  const old=previousModifier(input,request,index);
+  const nodes=new Set((old?.targets??op.targets)?.map(t=>t.node)??[op.node]);
+  for(const node of nodes){
+    const name=input.doc.nodes[node]?.name;
+    if(owners.includes(name))regions.set(node,{name,original:layout(input,node),slots:new Map()});
+  }
+  if(!regions.size)return;
+  const reverse=old?.type==='extrude'&&Math.sign(old.mm)!==Math.sign(op.mm)?new WeakSet():null;
+  return {regions,input,old,region(step,part,primitiveCount,tail){
+    if(old){
+      const individual=s=>s.method==='individual'||!!s.individual;
+      if(individual(old)!==individual(step)){
+        const selected=new Set();
+        for(const t of old.targets??[old]){
+          const mesh=part(t.node,t.primitive);
+          for(const i of t.triangles)selected.add(mesh.faces.get(mesh.triFaces[i]));
+        }
+        if(selected.size>1)mismatch();
+      }
+      if(reverse){
+        // Only isolated shells reverse when the extrusion switches side.
+        // Each original row may have been independently painted since then.
+        if(input.doc.asset.extras.arachneHardSurface.steps.slice(index+1).some(s=>
+          regions.has(s.node)||s.nodes?.some(n=>regions.has(n))||s.targets?.some(t=>regions.has(t.node))))mismatch();
+        step[reversedShellFaces]=reverse;
+      }
+      return;
+    }
+    for(const [node,region] of regions){
+      const {original,slots}=region;
+      const streams=tail&&uncopiedStreams(original,tail,node);
+      if(streams&&streams.length!==primitiveCount(node))mismatch();
+      region.copies=!!streams;
+      const picked=step.targets||streams?Array.from({length:primitiveCount(node)},(_,i)=>i):
+        step.parts?.map(p=>p.primitive)??[step.primitive];
+      for(const i of picked){
+        markCorners(part(node,i),streams?.[i]??original.stream(i,0));
+        slots.set(i,null);
+      }
+    }
+  },encoded(node,i,mesh){
+    const region=regions.get(node);
+    // Atlas isolation can move generated walls to an entirely new slot.
+    if(!region||old&&!reverse||!old&&!region.copies&&i<region.original.slots&&!region.slots.has(i))return;
+    let n=0,changed=false;
+    for(const face of mesh.faces.values()){
+      n+=face.length;
+      if(reverse?.has(face))changed=true;
+    }
+    if(old&&!changed)return;
+    const rows=new Uint32Array(n);
+    let row=0;
+    if(reverse){
+      if(i>=region.original.slots)mismatch();
+      const src=region.original.stream(i,0);
+      if(src.count!==n)mismatch();
+      for(const face of mesh.faces.values()){
+        const flip=reverse.has(face);
+        for(let j=0;j<face.length;j++)rows[row+j]=src.start+row+(flip?face.length-j-1:j)+1;
+        row+=face.length;
+      }
+    }else for(const face of mesh.faces.values())for(const c of face)rows[row++]=c.rigRow;
+    region.slots.set(i,rows);
+  }};
+}
+
+function regionPlans(trace,after,materialFragments){
+  const output=unpack(after),plans=[];
+  trace.input.materialFragments=materialFragments;
+  for(const [node,{name,original:a,slots}] of trace.regions){
+    const b=layout(output,node);
+    if(trace.old&&!slots.size){
+      if(a.slots!==b.slots)mismatch();
+      for(let i=0;i<b.slots;i++)if(a.stream(i,0).count!==b.stream(i,0).count)mismatch();
+      continue;
+    }
+    const source=new Uint32Array(b.size);
+    for(let i=0;i<b.slots;i++){
+      const dst=b.stream(i,0);
+      if(slots.has(i)){
+        const rows=slots.get(i);
+        if(rows?.length!==dst.count)mismatch();
+        source.set(rows,dst.start);
+      }else{
+        if(i>=a.slots)mismatch();
+        const src=a.stream(i,0);
+        if(src.count!==dst.count)mismatch();
+        for(let j=0;j<src.count;j++)source[dst.start+j]=src.start+j+1;
+      }
+    }
+    if(a.slots>b.slots||source.includes(0))mismatch();
+    plans.push({name,source,count:a.size,removed:a.aliases(source)});
+  }
+  return plans;
+}
+
 // Read the actual edge fractions used by the clipper. Recomputing cuts
 // from serialized float positions could change which side a vertex is on.
-export function traceClipping(bytes,node,owners){
+function traceClipping(bytes,node,owners){
   const file=unpack(bytes);
   if(!owners.includes(file.doc.nodes[node]?.name))return;
   const original=layout(file,node),slots=[];
   return {original,slots,begin(mesh,slot){
-    const stream=original.stream(slot,0);
-    let k=0;
-    for(const face of mesh.faces.values())for(const tri of triangles(face))for(const i of tri){
-      const row=stream.row(k++)+1;
-      if(face[i].rigRow&&face[i].rigRow!==row)mismatch();
-      face[i].rigRow=row;
-    }
-    if(k!==stream.length)mismatch();
+    markCorners(mesh,original.stream(slot,0));
     return (cut,a,b,t)=>{
       cut.rigRow=a.rigRow;
       cut.rigEdge={second:b.rigRow,t};
@@ -100,7 +274,9 @@ export function traceClipping(bytes,node,owners){
 export const triangleRigSteps=new Set(['weightedNormals','setNormals','markSeam','clearSeam','vertexPatch',
   'triangulateFaces','flipNormals','normalsOutside','normalsInside','curveDeform','shrinkwrap']);
 
-export function rigBindings(before,after,request,steps,owners,frames,trace,materialFragments,cages){
+export function rigBindings(before,after,request,steps,owners,frames,operationTrace,materialFragments){
+  if(regionRigSteps.has(request.operation?.type))return operationTrace&&regionPlans(operationTrace,after,materialFragments);
+  const cages=operationTrace?.cages,trace=cages?undefined:operationTrace;
   const readInput=()=>({...unpack(before),materialFragments});
   if(['uvAtlas','uvCopy','uvEdit','uvRelax'].includes(request.operation?.type)){
     const input=readInput(),output=unpack(after),plans=[];
@@ -186,26 +362,27 @@ export function rigBindings(before,after,request,steps,owners,frames,trace,mater
     if(owners.includes(unpack(before).doc.nodes[request.operation.node].name))mismatch();
     return;
   }
-  if(!['array','mirror','solidify','subdivide'].includes(step?.type))return;
+  const subdivision=['subdivide','multires'].includes(step?.type);
+  if(!subdivision&&!['array','mirror','solidify'].includes(step?.type))return;
   const input=readInput(),output=unpack(after),plans=[];
   for(const [i,current] of steps.entries()){
     if(i!==index&&!(request.index!=null&&step.link&&current.link===step.link))continue;
     const name=input.doc.nodes[current.node].name;
     if(!owners.includes(name))continue;
-    const old=request.index==null?null:input.doc.asset.extras?.arachneHardSurface?.steps[i];
+    const old=previousModifier(input,request,i);
     if((current.clip||old?.clip)&&!trace){
       if(old?.clip&&current.clip&&old.axis===current.axis&&old.mm===current.mm&&old.flip===current.flip&&
          !!old.disabled===!!current.disabled&&(old.display?.render===false)===(current.display?.render===false)&&
          !!old.uniqueMaterial===!!current.uniqueMaterial)continue;
       mismatch();
     }
-    if(step.type==='subdivide'&&old&&levels(old)===levels(current))continue;
+    if(subdivision&&old&&levels(old)===levels(current))continue;
     if(step.type==='solidify'&&old&&shellState(old)===shellState(current))continue;
     if(old&&step.type!=='solidify'&&(step.type==='array'||old.axis===current.axis)&&old.count===current.count&&!!old.uniqueMaterial===!!current.uniqueMaterial&&
        !!old.disabled===!!current.disabled&&(old.display?.render===false)===(current.display?.render===false))continue;
     if(steps.slice(i+1).some(s=>s.node===current.node||s.nodes?.includes(current.node)||
        s.targets?.some(t=>t.node===current.node)))mismatch();
-    if(step.type==='subdivide'){
+    if(subdivision){
       const plan=subdivisionPlan(input,output,current,old,name,cages?.get(current.node));
       if(plan)plans.push(plan);
       continue;
@@ -287,11 +464,18 @@ function partitionPlan(input,output,{type,node,groups,copies},name){
   return plans;
 }
 
+function previousModifier(file,request,index){
+  const old=file.doc.asset.extras?.arachneHardSurface?.steps[index];
+  if(request.index!=null)return old;
+  // Multires switches rewrite the terminal operation until it is finished.
+  if(request.operation?.type==='multires'&&old?.type==='multires'&&!old.finished&&
+      old.node===request.operation.node)return old;
+}
 const levels=step=>!step||step.disabled||step.display?.render===false?0:step.count;
 
 // Capture the actual face order at the first subdivision. Reopening the
 // serialized triangles could rotate a polygon or merge its split corners.
-export function traceSubdivision(bytes,request,owners){
+function traceSubdivision(bytes,request,owners){
   const cages=new Map();
   let file;
   return {cages,subdivision(inputs,steps,index){
@@ -300,7 +484,7 @@ export function traceSubdivision(bytes,request,owners){
     if(index!==target&&!(request.index!=null&&op.link&&op.link===steps[target]?.link))return;
     file??=unpack(bytes);
     if(!owners.includes(file.doc.nodes[node]?.name))return;
-    if(request.index!=null&&levels(file.doc.asset.extras?.arachneHardSurface?.steps[index]))return;
+    if(!levels(op)||levels(previousModifier(file,request,index)))return;
     const a=layout(file,node);
     if(inputs.length!==a.slots)mismatch();
     const sizes=[],counts=[];

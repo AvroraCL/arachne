@@ -171,7 +171,7 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
         field(panel,label+' XYZ',line);
       }
       const ids=new Set(s.joints.has(active.id)?s.joints:[active.id]);
-      const pose=(op,all=false)=>s.write(poseKeys(s.clip,s.frame,s.pose,all?new Set(members.map(b=>b.id)):ids,op,settings.axis));
+      const pose=(op,all=false)=>s.write(poseKeys(s.clip,s.frame,op==='key'?s.keyPose():s.pose,all?new Set(members.map(b=>b.id)):ids,op,settings.axis));
       heading('蒙皮与权重');
       pick('权重网格',skins,source,id=>{settings.mesh=id;show();});
       scalar('过渡范围 %',settings.blend*100,1,100,1,x=>settings.blend=x/100);
@@ -278,12 +278,14 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
     row(act('删除'+word,async()=>{
       if(!shape&&items.some(b=>b.parent===active.id))throw Error('请先解除子骨骼的父级');
       if(!confirm('删除「'+active.name+'」及关联的动画？'))return;
-      const keep=o=>o.target!==active.id;
+      const removed=(type,id)=>id===active.id&&(type===kind||!shape&&type==='ik');
+      const keep=o=>!removed(o.kind,o.target);
       const poses=shape?s.clip.poses:s.clip.poses?.map(p=>{
         const joints={...p.joints};delete joints[active.id];return {...p,joints};
       }).filter(p=>Object.keys(p.joints).length);
       if(await save({poses,[prop]:items.filter(o=>o!==active),tracks:s.clip.tracks.filter(keep),
-        actions:(s.clip.actions||[]).filter(o=>keep(o.track)),strips:(s.clip.strips||[]).filter(o=>keep(o.action)),drivers:(s.clip.drivers||[]).filter(o=>keep(o)&&o.source!==active.id)})){
+        actions:(s.clip.actions||[]).filter(o=>keep(o.track)),strips:(s.clip.strips||[]).filter(o=>keep(o.action)),
+        drivers:(s.clip.drivers||[]).filter(o=>keep(o)&&!removed(o.sourceKind,o.source))})){
         s.select('object',active.object);
       }
     }));

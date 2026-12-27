@@ -112,6 +112,18 @@ test('pose assets round trip, respect locks and leave the source timeline alone'
   assert.throws(()=>applyPose({...c,tracks:[{...c.tracks[0],locked:true}]},12,asset),/解锁/);
   assert.throws(()=>applyProjectRender(paint,{op:'animation',clip:{...c,poses:[{...asset,joints:{gone:asset.joints.R}}]}}),/姿态/);
 });
+test('previewing and applying a pose preserves a two-link chain using default IK',async()=>{
+  const {capturePose,applyPose}=await import('../public/animation-edit.mjs');
+  const asset=capturePose(clip,5,sampleAnimation(clip,5),'Rest');
+  const paint={base:{color:'#111111',metallic:0,roughness:.5},layers:[],assets:[]};
+  applyProjectRender(paint,{op:'animation',clip:{...clip,poses:[asset]}});
+  const saved=paint.animation;
+  const next=applyPose(saved,5,saved.poses[0]);
+  const matrices=(c,f)=>sampleAnimation(c,f).filter(t=>t.kind==='bone').map(t=>t.matrix);
+  for(const frame of [1,5,25])assert.deepEqual(matrices(next,frame),matrices(saved,frame));
+  const keyed=applyPose({...saved,bones:[upper,{...lower,mixes:{1:.4}}]},5,saved.poses[0]);
+  assert.equal(keyed.bones[1].mixes[5],1);
+});
 test('legacy audio, multiple tracks and sample offsets survive editing',async()=>{
   const {audioTracks,mixBlock}=await import('../public/animation-audio.mjs');
   const t={id:'a'.repeat(64),name:'tone',start:1,volume:.5,muted:false,duration:1,peaks:[.2]};

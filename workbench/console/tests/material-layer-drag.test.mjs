@@ -69,6 +69,27 @@ test('material drag rejects locked branches, mixed parents and descendant cycles
   assert.equal(materialLayerDrop(layers,['folder'],'child','above'),null);
 });
 
+test('bulk visibility and removal handle the material layer limit, locks and folder promotion',()=>{
+  const dense=Array.from({length:4096},(_,i)=>({id:'p'+i,kind:'fill'}));
+  const all={ids:dense.map(l=>l.id).reverse()};
+  assert.equal(planMaterialLayers('materialVisibility',dense,all).length,dense.length);
+  assert.deepEqual(planMaterialLayers('materialRemove',dense,all).order,[]);
+  assert.throws(()=>planMaterialLayers('materialRemove',layers,{ids:['locked','bottom']}),{status:423});
+  assert.throws(()=>planMaterialLayers('materialRemove',layers,{ids:['bottom','child']}),/同一文件夹/);
+  assert.throws(()=>planMaterialLayers('materialVisibility',layers,{ids:['bottom','bottom']}),/选择无效/);
+  const stack=[
+    {id:'root',kind:'group'},
+    {id:'a',kind:'group',parentId:'root'},{id:'x',kind:'fill',parentId:'a'},
+    {id:'b',kind:'fill',parentId:'root'},
+    {id:'c',kind:'group',parentId:'root'},{id:'y',kind:'group',parentId:'c'},
+    {id:'keep',kind:'fill',parentId:'y'}
+  ];
+  const plan=planMaterialLayers('materialRemove',stack,{ids:['c','a']});
+  const after=applyMaterialLayerArrangement(stack,plan);
+  assert.deepEqual(after.map(l=>l.id),['root','x','b','y','keep']);
+  assert.deepEqual(after.slice(1).map(l=>l.parentId),['root','root','root','y']);
+});
+
 test('material anchoring follows the stored sibling order through moves and folder copies',()=>{
  const anchors=[
    {id:'outside',kind:'paint',anchorPoint:true},
@@ -357,6 +378,24 @@ test('saved material masks, groups and UV edits preserve undo, reopen and previe
    assert.ok(!data.some((v,i)=>i%15===0&&v>85));
    assert.throws(()=>edit({op:'update',id:label,patch:{layerEffects:[{...levels,outBlack:1.1}]}}),/色阶/);
   }finally{stopLivePaint();}
+  const prior=structuredClone(doc.paint.layers);
+  const addFill={op:'add',kind:'fill'};
+  edit(...Array(128).fill(addFill));
+  edit(addFill);
+  const ids=doc.paint.layers.slice(-129).map(l=>l.id);
+  const select={op:'update',ids,patch:{visible:false}};
+  assert.throws(()=>edit({...select,patch:{visible:false,opacity:0}}),/不支持/);
+  edit(select);
+  assert.ok(doc.paint.layers.slice(-129).every(l=>!l.visible));
+  edit({op:'remove',ids});
+  assert.deepEqual(doc.paint.layers,prior);
+  doc=travel(doc.id,doc.revision,'undo');
+  assert.ok(ids.every(id=>layer(id).visible===false));
+  doc=travel(doc.id,doc.revision,'undo');
+  assert.ok(ids.every(id=>layer(id).visible));
+  doc=travel(doc.id,doc.revision,'redo');
+  doc=travel(doc.id,doc.revision,'redo');
+  assert.deepEqual(doc.paint.layers,prior);
  `;
  const result=spawnSync(process.execPath,['--input-type=module','-e',program],{
   cwd:path.resolve(import.meta.dirname,'..'),encoding:'utf8',

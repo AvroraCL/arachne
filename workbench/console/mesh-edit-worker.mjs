@@ -1,4 +1,4 @@
-import {rigBindings,traceClipping,traceSubdivision} from './mesh-rig-bindings.mjs';
+import {rigBindings,traceRigOperation} from './mesh-rig-bindings.mjs';
 import {profileModifiers} from './modifier-profile.mjs';
 import {inspectObject} from './mesh-inspection.mjs';
 import fs from 'node:fs/promises';
@@ -47,11 +47,8 @@ async function handleJob({file,request,output,baked,rigOwners}){
   if(lastInput!==bytes){
     lastInput=bytes;session={};
   }
-  const trace=rigOwners?.length&&request.operation?.type==='mirror'&&request.operation.clip&&request.index==null
-    ?traceClipping(bytes,request.operation.node,rigOwners):undefined;
-  const cage=rigOwners?.length&&(request.operation?.type==='subdivide'||request.stack)
-    ?traceSubdivision(bytes,request,rigOwners):undefined;
-  const result=await evaluateMesh(bytes,request,bakedBytes,session,trace??cage);
+  const trace=rigOwners?.length?traceRigOperation(bytes,request,rigOwners):undefined;
+  const result=await evaluateMesh(bytes,request,bakedBytes,session,trace);
   if(request.preview&&request.operation?.type==='uvAtlas')return result;
   if(request.preview){
     const parts=result.visibleParts.map(({node,primitive,mesh,packed,materialName,replaceNode})=>({
@@ -59,7 +56,7 @@ async function handleJob({file,request,output,baked,rigOwners}){
     }));
     return {parts,bevelMm:result.bevelMm,faceCount:result.faceCount,isolatedUV:result.isolatedUV,temporaryUV:result.temporaryUV,mergedCount:result.mergedCount};
   }
-  const rig=rigOwners?.length&&output?rigBindings(bytes,result.bytes,request,result.steps,rigOwners,result.bindingFrames,trace,result.materialFragments,cage?.cages):undefined;
+  const rig=rigOwners?.length&&output?rigBindings(bytes,result.bytes,request,result.steps,rigOwners,result.bindingFrames,trace,result.materialFragments):undefined;
   if(result.bytes&&output)await fs.writeFile(output,result.bytes);
   return {rig,selection:result.selection,copies:result.copies,materialCopies:result.materialCopies,transfer:result.transfer,isolatedUV:result.isolatedUV,temporaryUV:result.temporaryUV,mergedCount:result.mergedCount,index:result.steps ? result.steps.length-1 : undefined};
 }

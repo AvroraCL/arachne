@@ -222,13 +222,6 @@ impl Tree<'_> {
             .as_array()
             .filter(|list| !list.is_empty() && list.len() <= LAYER_LIMIT)
             .ok_or("图层选择无效")?;
-        if list
-            .iter()
-            .enumerate()
-            .any(|(i, id)| list[..i].contains(id))
-        {
-            return Err("图层选择无效".into());
-        }
         let mut selected = list
             .iter()
             .map(|id| self.material_index(id).ok_or("请选择同一文件夹内的图层"))
@@ -238,6 +231,9 @@ impl Tree<'_> {
             return Err("请选择同一文件夹内的图层".into());
         }
         selected.sort_unstable();
+        if selected.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err("图层选择无效".into());
+        }
         Ok(selected)
     }
 
@@ -426,17 +422,25 @@ impl Tree<'_> {
         Ok(json!({"selected":selected,"index":index,"layer":folder}))
     }
 
-    fn material_remove(&self, item: usize) -> Value {
-        let kids = &self.children[item];
-        let mut order = Vec::with_capacity(self.layers.len() - 1);
+    fn material_remove(&self, selected: &[usize]) -> Value {
+        // Removing a folder promotes its children in place. All selected
+        // siblings share a parent, including the folders we dissolve here.
+        let mut removed = vec![false; self.layers.len()];
+        let mut promoted = Vec::new();
+        for &index in selected {
+            removed[index] = true;
+            promoted.extend_from_slice(&self.children[index]);
+        }
+        let mut order = Vec::with_capacity(self.layers.len() - selected.len());
         for index in 0..self.layers.len() {
-            if index == item {
-                order.extend_from_slice(kids);
-            } else if self.parents[index] != Some(item) {
+            if removed[index] {
+                order.extend_from_slice(&self.children[index]);
+            } else if !self.parents[index].is_some_and(|parent| removed[parent]) {
                 order.push(index);
             }
         }
-        json!({"order":order,"selected":kids,"parentId":self.material_id(self.parents[item])})
+        let parent = self.material_id(self.parents[selected[0]]);
+        json!({"order":order,"selected":promoted,"parentId":parent})
     }
 
     fn material_subtree(&self, item: usize) -> Vec<usize> {
@@ -546,12 +550,19 @@ pub(super) fn run(request: &Request) -> Result<Value, Error> {
         "materialInsert" => Ok(tree.material_insert(request).unwrap_or(Value::Null)),
         "materialAdd" => tree.add_material_layer(request),
         "materialGroup" => tree.material_group(request),
-        "materialCopy" => {
+        "materialVisibility" => Ok(json!(tree.material_selection(&request.ids)?)),
+        "materialCopy" | "materialRemove" => {
             let selected = if request.ids.is_null() {
                 vec![tree.material_index(&request.target_id).ok_or("图层不存在")?]
             } else {
                 tree.material_selection(&request.ids)?
             };
+            if request.operation == "materialRemove" {
+                if let Some(owner) = selected.iter().find_map(|&item| tree.lock_owner(item)) {
+                    return Ok(json!({"lockOwner":owner}));
+                }
+                return Ok(tree.material_remove(&selected));
+            }
             if let Some(owner) = tree.parents[selected[0]].and_then(|parent| tree.lock_owner(parent)) {
                 return Ok(json!({"lockOwner":owner}));
             }
@@ -607,11 +618,6 @@ pub(super) fn run(request: &Request) -> Result<Value, Error> {
                     )?;
                     Ok(json!({"index":item,"stroke":stroke}))
                 }
-                "materialRemove" => Ok(if let Some(owner) = tree.lock_owner(item) {
-                    json!({"lockOwner":owner})
-                } else {
-                    tree.material_remove(item)
-                }),
                 "materialMove" => {
                     if let Some(owner) = tree.lock_owner(item) {
                         return Ok(json!({"lockOwner":owner}));

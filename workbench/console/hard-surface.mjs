@@ -657,7 +657,11 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
     }
     if(!faces.size)return;
     const materials=doc.materials??=[];
-    const material=materials.push({name:'新增面 '+(materials.length+1),pbrMetallicRoughness:{
+    // Registration records the material label. Set it before computing the
+    // stack digest and keep isolated walls separate from any existing paint.
+    let serial=materials.length+1,name;
+    do name='新增面 '+serial++;while(materials.some(m=>m.name===name||m.extras?.sourceMaterial===name));
+    const material=materials.push({name,extras:{sourceMaterial:name},pbrMetallicRoughness:{
       baseColorFactor:[.8,.8,.8,1],metallicFactor:0,roughnessFactor:1}})-1;
     if(mesh.faces.size){
       const i=primitiveCount(node);
@@ -812,6 +816,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       if(step===steps.length-1)selection={node:op.node,object:true};
       continue;
     }
+    if(step===(insert>=0?insert:requestedStep))trace?.region?.(op,part,primitiveCount,insert<0?null:steps.slice(insert+1));
     if(assemblyTypes.has(op.type)){
       const result=assembleMesh(op,{file,doc,changed,hidden,part,primitiveCount,indexSelection,transform,reserveAtlas});
       if(step<steps.length-1&&op.type==='duplicateObjects'){
@@ -1001,6 +1006,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       replaceTriangles(target,op);
     }else if(op.type==='multires'){
       const inputs=Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
+      trace?.subdivision?.(inputs,steps,step);
       applyLevels(inputs,op,indexSelection);
       for(const m of inputs)if(m!==target)indexSelection(m);
     }else if(op.type==='dynamic'){
@@ -1187,6 +1193,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       object.mesh=doc.meshes.push(structuredClone(doc.meshes[object.mesh]))-1;
     }
     privateNodes.add(node);
+    trace?.encoded?.(node,i,mesh);
     const source=doc.meshes[object.mesh].primitives[i]??={},result=encodeMesh(mesh,out);
     if(steps.some(s=>s.type==='replaceTriangles'&&s.node===node&&s.primitive===i)&&source.extras){
       delete source.extras.arachneSharpEdges;

@@ -1,5 +1,9 @@
 import {Vector3} from 'three';
 
+// Ephemeral per-replay marker, never serialized into the mesh recipe.
+export const reversedShellFaces=Symbol('reversed extrusion shell faces');
+export const copiedRigRow=Symbol('original binding of a copied corner');
+
 // Tangents follow the linear transform. A reflection also changes the
 // handedness of the tangent frame. Source attributes may belong to other faces.
 export function tangentTransform(matrix){

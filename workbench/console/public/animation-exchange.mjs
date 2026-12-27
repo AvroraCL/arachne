@@ -1,3 +1,4 @@
+import {boneBasis} from './animation-bone-basis.mjs';
 import {base64Blocks} from './base64-blocks.mjs';
 import {capacity} from './uv-selection-geometry.mjs';
 import * as T from 'three';
@@ -352,11 +353,12 @@ export async function readMotion(files,s,retarget=false){
     }
   }
   const {clip,frame}=s;
+  const previous=new Map(clip.tracks.map(t=>[t.kind+'/'+t.target,t]));
   for(const t of anim.tracks){
     const m=/^(.*)\.(position|quaternion|scale)$/.exec(t.name);
     if(!m)continue;
     const dest=lookup.get(clean(m[1]));
-    if(!dest||clip.tracks.some(o=>o.locked&&o.kind===dest.kind&&o.target===dest.target)){
+    if(!dest||previous.get(dest.id)?.locked){
       missed.add(m[1]);continue;
     }
     if(dest.kind==='bone'&&m[2]==='scale')continue;
@@ -368,25 +370,33 @@ export async function readMotion(files,s,retarget=false){
   const frames=Math.round(anim.duration*clip.fps),end=Math.max(clip.end,frame+frames);
   if(!Number.isFinite(frames)||frames<0||end>100000||tracks.reduce((n,t)=>n+t.keys.length,0)+(frames+1)*groups.size>capacity.keys)
     throw Error('导入后将超出工程关键帧限制，请缩短动作或降低帧率');
+  const bones=new Map(clip.bones?.map(b=>[b.id,b]));
   for(const {kind,target,curves:c} of groups.values()){
-    const keys=[];
+    const keys=[],bone=kind==='bone',joint=bone&&bones.get(target);
+    // Motion-only files store solved parent-space offsets in Y-up axes.
+    // Local FK channels also need the inverse of the joint's rest basis.
+    const basis=joint?.local?new T.Quaternion().setFromRotationMatrix(boneBasis(joint)).invert().multiply(zUp):zUp;
+    const inverse=basis===zUp?yUp:basis.clone().invert();
     for(let i=0;i<=frames;i++){
       const sec=i===frames?anim.duration:i/clip.fps;
       const [x,y,z]=c.position?.evaluate(sec)??[0,0,0];
       const q=new T.Quaternion();
       if(c.quaternion)q.fromArray(c.quaternion.evaluate(sec)).normalize();
-      const bone=kind==='bone';
-      if(bone)q.premultiply(zUp).multiply(yUp);
+      if(bone)q.premultiply(basis).multiply(inverse);
       const e=new T.Euler().setFromQuaternion(q,bone?'ZYX':'YZX');
       const angles=bone?[e.x,e.y,e.z]:[e.x,-e.z,e.y];
-      const values=[x*scale,-z*scale,y*scale,...angles.map((a,j)=>unwrap(a/RAD,keys.at(-1)?.values[j+3]))];
+      const offset=joint?.local?new T.Vector3(x,y,z).applyQuaternion(basis).multiplyScalar(scale).toArray():[x*scale,-z*scale,y*scale];
+      const values=[...offset,...angles.map((a,j)=>unwrap(a/RAD,keys.at(-1)?.values[j+3]))];
       if(!bone){
         const [u,v,w]=c.scale?.evaluate(sec)??[1,1,1];
         values.push(u,w,v);
       }
       keys.push({frame:frame+i,values,interpolation:'linear'});
     }
-    tracks.push({kind,target,keys});
+    // Motion channels are relative offsets. Replacing their keys should
+    // leave the destination's existing parent transform in place.
+    const parent=previous.get(kind+'/'+target)?.parent;
+    tracks.push({kind,target,keys,...parent&&{parent}});
   }
   return {summary:'从第 '+frame+' 帧导入 '+(frames+1)+' 帧，替换 '+groups.size+' 条同名变换轨道，跳过 '+missed.size+' 个目标。原有驱动和片段仍会生效。继续？',patch:{tracks,end}};
 }

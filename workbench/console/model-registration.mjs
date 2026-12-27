@@ -68,6 +68,29 @@ export function bindUVLayout(doc,{material,from,to}){
   }else records.push({material,from,to,layers});
 }
 
+function copyGeometryMasks({source,paint},copies){
+  if(!copies?.length)return;
+  const bySource=new Map();
+  for(const copy of copies){
+    if(!bySource.has(copy.from))bySource.set(copy.from,[]);
+    bySource.get(copy.from).push(copy);
+  }
+  for(const [slot,stack] of [[source.material,paint],...Object.entries(paint.textureSets??{})]){
+    for(const {geometryMask:mask} of stack.layers){
+      if(!mask?.objects.some(id=>bySource.has(id)))continue;
+      // Include and exclude masks both inherit membership, even if disabled.
+      const next=new Set();
+      for(const id of mask.objects){
+        const parts=bySource.get(id);
+        if(!parts?.[0].keptSlots||parts[0].keptSlots.includes(slot))next.add(id);
+        for(const part of parts??[])if(!part.slots||part.slots.includes(slot))next.add(part.node);
+      }
+      if(next.size>65536)throw Error('复制后几何蒙版的部件数量超过工程格式上限');
+      mask.objects=[...next];
+    }
+  }
+}
+
 function retainObjectSettings(paint,before,after,copies=[]){
   const collections=paint.sceneCollections,locks=collections?.transformLocks;
   // Topology editing keeps node numbers stable and only appends nodes.
@@ -122,6 +145,7 @@ export async function registerMeshEdit(doc,revision,input,scratch,weldStart,tran
       afterMesh?.(next,registered);
       if(transfer)bindUVLayout(next,transfer);
       if(materialCopies?.length)copyMaterialUsers(next,materialCopies);
+      copyGeometryMasks(next,copies);
       retainObjectSettings(next.paint,doc.source.files[doc.source.reviewSource],registered.files[registered.reviewSource],copies);
     }});
 }

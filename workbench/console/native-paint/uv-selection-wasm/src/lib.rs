@@ -125,6 +125,7 @@ mod model_bounds;
 mod arrangement;
 mod mesh_winding;
 mod knife_screen;
+mod geometry_mask_links;
 mod model_tools;
 mod modifier_order;
 mod geometry_nodes;
@@ -1797,6 +1798,15 @@ mod wasm {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::registered_model_transform::viewport_replay(bytes)
             .unwrap_or_else(|| serde_json::json!({"error": "工程建模命令与模型绑定不一致"})))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn remap_geometry_masks(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match super::geometry_mask_links::remap(bytes) {
+            Ok(result) => reply(&result),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
     }
 
     #[no_mangle]

@@ -150,6 +150,30 @@ test('an interrupted viewport drag cannot auto-key the newly selected frame or o
   assert.equal(writes[0].patch[0].keys[0].frame,1);
 });
 
+test('inserting keys on muted and non-solo bones preserves their own values without unmuting the viewport',async t=>{
+  sceneControls(t);
+  for(const muted of [true,false]){
+    const bones=['a','b'].map(id=>({id,name:id,object:'arm',head:[0,0,0],tail:[0,0,1],weight:0}));
+    const tracks=bones.map(({id},i)=>({kind:'bone',target:id,muted,keys:[{frame:1,interpolation:'linear',values:[.2,.3,i,45,15,6]}]}));
+    const animation={start:1,end:8,fps:24,bones,tracks:[...tracks,{kind:'object',target:'*',solo:!muted,
+      keys:[{frame:1,interpolation:'linear',values:[0,0,0,0,0,0,1,1,1]}]}]};
+    const writes=[],project={document:{id:'test',revision:1,paint:{animation}},scene:{sceneItems:[{label:'arm'}]},
+      subscribe:()=>()=>{},origin:()=>({}),commands:async items=>{writes.push(...items);}};
+    const view={animationFrame(pose){this.pose=pose;},setAnimationPaint(){}};
+    const s=createSession(project,()=>view,assert.fail),detach=s.attach(()=>{});
+    try{
+      await Promise.resolve();
+      s.seek(3);
+      assert.deepEqual(s.values(),tracks[0].keys[0].values);
+      assert.deepEqual(view.pose.find(t=>t.target==='a').values,[0,0,0,0,0,0]);
+      s.save();await Promise.resolve();
+      assert.deepEqual(writes[0].patch[0].keys[0].values,tracks[0].keys[0].values);
+      s.select('bone','b',true);await s.save();
+      assert.deepEqual(writes[1].patch.map(t=>t.keys[0].values),tracks.map(t=>t.keys[0].values));
+    }finally{detach();}
+  }
+});
+
 test('small object rotations keep continuous angles without keying unrelated axes',t=>{
   const {scene,root,bounds,tools,controls}=sceneControls(t);
   const current={kind:'object',target:'*'},clip={start:1,end:11,fps:24,tracks:[]};
@@ -168,5 +192,38 @@ test('small object rotations keep continuous angles without keying unrelated axe
     const actual=drawPose(root,new Map(),bounds,[move('*',saved)],()=>root.matrix.clone());
     controls.object.updateMatrix();
     assert.ok(actual.elements.every((x,i)=>Math.abs(x-controls.object.matrix.elements[i])<1e-7));
+  }
+});
+
+test('inserting a key does not bake strip, driver or noise results into the base a second time',async t=>{
+  sceneControls(t);
+  for(const kind of ['object','bone']){
+    const key=(frame,x)=>({frame,interpolation:'linear',values:[x,0,0,0,0,0,...(kind==='object'?[1,1,1]:[])]});
+    const track={kind,target:'arm',keys:[key(1,.2)],modifiers:{2:{noise:.1,period:8}}};
+    const bones=[{id:'arm',name:'Arm',object:'arm',head:[0,0,0],tail:[0,0,1],weight:1}];
+    const animation={start:1,end:8,fps:24,bones,tracks:[track],
+      drivers:[{kind,target:'arm',index:1,sourceKind:kind,source:'arm',sourceIndex:1,expression:'x+.1',muted:false}],
+      strips:[{name:'delta',action:{kind,target:'arm',keys:[key(1,0),key(8,.7)]},lane:0,start:1,length:8,repeat:1,influence:1,add:true,muted:false}]};
+    const writes=[],project={document:{id:'test',revision:1,paint:{animation}},scene:{sceneItems:[{label:'arm'}]},
+      subscribe:()=>()=>{},origin:()=>({}),commands:async items=>{writes.push(...items);}};
+    const view={animationFrame(){},setAnimationPaint(){}};
+    const s=createSession(project,()=>view,assert.fail),detach=s.attach(()=>{});
+    try{
+      await Promise.resolve();
+      s.seek(5);
+      const before=sampleAnimation(animation,5);
+      assert.equal(before[0].values[0],.6);
+      s.save();await Promise.resolve();
+      const inserted=writes[0].patch[0].keys[0];
+      assert.deepEqual(inserted.values,track.keys[0].values);
+      const updated={...animation,tracks:[{...track,keys:[...track.keys,inserted]}]};
+      assert.deepEqual(sampleAnimation(updated,5),before);
+      if(s.auto)s.toggleAuto();
+      const changed=s.values().slice();changed[3]=15;
+      s.edit(changed,[3]);s.save();await Promise.resolve();
+      const expected=track.keys[0].values.slice();expected[3]=15;
+      assert.deepEqual(writes[1].patch[0].keys[0].values,expected);
+      if(kind==='bone')assert.deepEqual(s.keyPose().find(t=>t.kind==='bone').values,expected);
+    }finally{detach();}
   }
 });

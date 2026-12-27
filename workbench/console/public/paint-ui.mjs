@@ -1577,10 +1577,21 @@ function navigateViewport(event){
 }
 document.addEventListener('keydown',event=>{
   if(compositionKey(event))return;
-  if(areaSystem&&!areaSystem.legacyKeyboard(event))return;
+  // A material row can be focused in either layer list, independently of
+  // the last canvas used. Keep text fields and canvas shortcuts local.
+  const layerAction=(event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&
+    ['d','j','g'].includes(event.key.toLowerCase())&&event.target.matches?.(
+      '#layers .layer-select[aria-pressed=true],[data-material-layer-id] .editor-layer-name[aria-pressed=true]');
+  if(areaSystem&&!layerAction&&!areaSystem.legacyKeyboard(event))return;
   if(!doc||historyPanel?.isOpen()||assetViewer.isOpen||paintTextEditor.isOpen||newPaintDialog.open||importDialog.open||$('mask-editor').open||$('delivery-dialog').open||$('settings-dialog').open||$('project-dialog').open||event.defaultPrevented||
      event.target.closest?.('input,textarea,select,.custom-select,[contenteditable]'))return;
   const key=event.key.toLowerCase();
+  if(layerAction){
+    event.preventDefault();
+    if(!event.repeat&&selection.size&&!modelMarquee&&!uvSelection.isTransforming())
+      void run(key==='g'?groupSelection:duplicateSelection);
+    return;
+  }
   if(key==='escape'&&locatingUV){event.preventDefault();setUVLocateMode(false);return;}
   if(key==='escape'&&marqueeArmed){event.preventDefault();setModelMarquee(false);return;}
   if(modelMarquee)return;

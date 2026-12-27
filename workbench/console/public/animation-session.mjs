@@ -73,16 +73,47 @@ export function createSession(project,getView,error,previewPending){
   }
   function title(t){return entries(t.kind).find(([v])=>v===t.target)?.[1]||'未找到 · '+t.target;}
   const camera=()=>getView()?.readCamera()||doc()?.paint.renderCamera||fallback;
+  const enabledTrack=t=>!t?.muted&&(t?.solo||!clip.tracks.some(o=>o.solo));
+  const isolated=tracks=>sampleAnimation({...clip,markers:[],strips:[],drivers:[],tracks},frame);
   function values(){
     if(draft)return draft;
     const found=pose.find(p=>same(p,current));
-    if(found)return found.values;
-    if(track()){
-      if(inactiveCache?.t!==track()||inactiveCache.frame!==frame)
-        inactiveCache={t:track(),frame,values:sampleAnimation({...clip,markers:[],strips:[],drivers:[],tracks:[{...track(),muted:false}]},frame).find(p=>same(p,current))?.values??initial()};
+    if(found&&current.kind!=='bone')return found.values;
+    // The solver emits a neutral FK row even when this track is muted.
+    const t=track();
+    if(found&&(!t||enabledTrack(t)))return found.values;
+    if(t){
+      if(inactiveCache?.t!==t||inactiveCache.frame!==frame)
+        inactiveCache={t,frame,values:isolated([{...t,muted:false}]).find(p=>same(p,current))?.values??initial()};
       return inactiveCache.values;
     }
     return initial();
+  }
+  const rowId=t=>t.kind+'/'+t.target;
+  function baseRows(tracks){
+    // A key is written before strips, drivers and noise. Recover untouched
+    // channels from that stage, or inserting a key applies these effects twice.
+    const layered=new Set();
+    for(const s of clip.strips||[])if(!s.muted)layered.add(rowId(s.action));
+    for(const d of clip.drivers||[])if(!d.muted)layered.add(rowId(d));
+    const solo=clip.tracks.some(o=>o.solo);
+    const source=tracks.filter(t=>t.muted||solo&&!t.solo||layered.has(rowId(t))||Object.values(t.modifiers||{}).some(m=>m.noise));
+    if(!source.length)return [];
+    const ids=new Set(source.map(rowId));
+    const rows=isolated(source.map(t=>{
+      const modifiers=Object.fromEntries(Object.entries(t.modifiers||{}).map(([i,m])=>[i,{...m,noise:0}]));
+      return {...t,muted:false,solo:false,modifiers};
+    }));
+    return rows.filter(t=>ids.has(rowId(t))).map(t=>{
+      if(!draft||!same(t,current))return t;
+      return {...t,values:rest?draft.map((v,i)=>v===rest[i]?t.values[i]:v):draft};
+    });
+  }
+  function keyPose(){
+    const rows=baseRows(clip.tracks.filter(t=>t.kind==='bone'||t.kind==='ik'));
+    if(!rows.length)return api.pose;
+    const ids=new Set(rows.map(rowId));
+    return [...rows,...api.pose.filter(t=>!ids.has(rowId(t)))];
   }
   function initial({kind,target}=current){
     if(kind==='bone')return [0,0,0,0,0,0];
@@ -125,7 +156,7 @@ export function createSession(project,getView,error,previewPending){
     if(!view||disposed||!d)return;
     if(view!==previousView){paintKey='';previousView?.animationTools?.(null);}
     previousView=view;
-    const active=track(),enabled=!active?.muted&&(active?.solo||!clip.tracks.some(t=>t.solo));
+    const active=track(),enabled=enabledTrack(active);
     let next=draft&&enabled?[...pose.filter(p=>!same(p,current)),{...current,values:draft,parent:parent||null,aim:active?.aim}]:pose;
     if(draft&&enabled&&['bone','ik'].includes(current.kind)){
       const keys=[{frame,values:draft,interpolation:'linear'}];
@@ -228,11 +259,12 @@ export function createSession(project,getView,error,previewPending){
   }
   function save(channels){
     if(current.kind==='bone'&&joints.size>1&&!Array.isArray(channels)){
-      try{return write(poseKeys(clip,frame,api.pose,joints,'key'));}catch(e){return error(e);}
+      try{return write(poseKeys(clip,frame,keyPose(),joints,'key'));}catch(e){return error(e);}
     }
     if(protect())return;
     if(!current.target)return error(Error('请先选择动画目标'));
-    const v=current.kind==='camera'&&!draft?packCamera(camera()):values();
+    const source=track();
+    const v=current.kind==='camera'&&!draft?packCamera(camera()):(source&&baseRows([source])[0]?.values)??values();
     const ease=key()?.ease;
     const k={frame,values:v,interpolation:mode,...(ease?{ease}:{}),...(key()?.curves?{curves:key().curves}:{})};
     if(Array.isArray(channels)){
@@ -303,6 +335,7 @@ export function createSession(project,getView,error,previewPending){
     const view=getView();
     if(!view)throw Error('请等待三维视口载入');
     const before=frame,snapshot=clip;
+    const {start,end,step,count}=framePlan(snapshot,options);
     exportSide=sequenceResolution(doc(),width,height,true);
     exporting=true;cancelled=false;
     const liveCamera=clip.tracks.some(t=>t.kind==='camera'&&!t.muted&&(!clip.tracks.some(o=>o.solo)||t.solo));
@@ -316,7 +349,7 @@ export function createSession(project,getView,error,previewPending){
       while(previewPending?.()||view.slotPreviewPending?.()){
         if(stopped()||view!==getView())throw Error('已停止导出');
         if(performance.now()-started>120000)throw Error('材质仍在加载，请等待视口更新完成后重试');
-        progress(0,framePlan(snapshot,options).count,'正在载入材质');
+        progress(0,count,'正在载入材质');
         await new Promise(resolve=>setTimeout(resolve,40));
       }
       if(stopped()||view!==getView())throw Error('已停止导出');
@@ -324,23 +357,24 @@ export function createSession(project,getView,error,previewPending){
       if(stopped()||view!==getView())throw Error('已停止导出');
       const capture=view.beginAnimationExport(width,height,options,stopped);
       const {blur=1,shutter=.5,temporal=0}=options;
+      const animatedTime=snapshot.simulation||doc().paint.renderLighting?.world?.ocean;
       let last='',previous,previousCamera,exposure;
       try{
         if(!options.matte&&(blur>1||(temporal&&!useTraceHistory(options))))exposure=createExposure(width,height,blur>1,!!temporal);
         await exportFrames({type,width,height,audio,clip:snapshot,progress,cancelled:stopped,stamp,options,directory,
           draw:async(n,canvas)=>{
-            frame=n;sample(options.step,options.end);
+            frame=n;sample(step,end);
             const cuts=resolved.markers.filter(m=>m.camera);
             const camera=pose.find(t=>t.kind==='camera')?.values;
-            const reset=resetExposure(cuts,previous,n,options.step,previousCamera,camera);
+            const reset=resetExposure(cuts,previous,n,step,previousCamera,camera);
             previousCamera=camera;
             previous=n;
-            let poses=[pose];
+            let poses=[pose],times;
             if(blur>1){
               // Batch all shutter samples in one Rust call. At the clip edges and
               // on camera cuts, hold the center pose for the unavailable half.
-              const delta=shutter/blur,holdLeft=n===clip.start||cuts.some(m=>m.frame===n);
-              const holdRight=n===clip.end,left=holdLeft?blur/2:0,right=holdRight?blur/2:0;
+              const delta=shutter/blur,holdLeft=n===start||cuts.some(m=>m.frame===n);
+              const holdRight=n===end,left=holdLeft?blur/2:0,right=holdRight?blur/2:0;
               const first=n+(left+.5-blur/2)*delta,count=blur-left-right;
               const samples=count?animationFrames(windowAt(first,count,delta),first,count,delta):[];
               if(preCut&&pose.some(p=>p.kind==='camera')){
@@ -348,19 +382,22 @@ export function createSession(project,getView,error,previewPending){
                   sub.push({kind:'camera',target:'view',values:preCut});
               }
               poses=[...Array(left).fill(pose),...samples,...Array(right).fill(pose)];
+              // Physics and ocean time follow the same shutter as the pose.
+              // A resume gap resets history, but it is not a camera cut.
+              if(animatedTime)times=[...Array(left).fill(n),...samples.map((_,i)=>first+i*delta),...Array(right).fill(n)];
             }
-            const keys=poses.map(p=>JSON.stringify(p));
-            if(!clip.simulation&&keys.every(k=>k===keys[0])){poses.length=1;keys.length=1;}
-            const signature=clip.simulation||doc().paint.renderLighting?.world?.ocean?String(n):keys.join('\n');
+            let signature=String(n);
+            if(!animatedTime){
+              const keys=poses.map(p=>JSON.stringify(p));
+              if(keys.every(k=>k===keys[0])){poses.length=1;keys.length=1;}
+              signature=keys.join('\n');
+            }
             if(signature===last&&!temporal&&!options.matte)return true;
             const ctx=exposure&&canvas.getContext('2d',{willReadFrequently:true});
             let image;
             for(const [i,p] of poses.entries()){
               pose=p;
-              if(clip.simulation&&blur>1){
-                const sub=n+((i+.5)/blur-.5)*shutter;
-                frame=reset&&sub<n||n===clip.end&&sub>n?n:Math.max(clip.start,sub);
-              }
+              if(times)frame=times[i];
               await display();
               frame=n;
               if(stopped()||view!==getView())throw Error('已停止导出');
@@ -454,7 +491,7 @@ export function createSession(project,getView,error,previewPending){
     get bindingEdit(){return bindingEdit;},
     setBindingEdit(on){if(bindingEdit!==on){bindingEdit=on;preview();}},
     get pose(){return draft?[...pose.filter(p=>!same(p,current)),{...current,values:draft}]:pose;},
-    title,entries,values,initial,track,key,select,write,save,changeKey,play,stop,output,sync,
+    title,entries,values,initial,track,key,keyPose,select,write,save,changeKey,play,stop,output,sync,
     playClip({start,end}){
       stop();seek(start);playRange([start,end]);
     },

@@ -4,6 +4,7 @@ import * as T from 'three';
 import {readMotion,writeMotion} from '../public/animation-exchange.mjs';
 import {sampleAnimation,applyProjectRender,restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
 import {attachBindings,withSkin} from '../public/animation-skin.mjs';
+import {drawPose} from '../public/animation-view.mjs';
 import {waveform} from '../public/animation-audio.mjs';
 
 const track=(kind,target,...data)=>({kind,target,keys:data.map((values,i)=>({frame:1+i*3,values,interpolation:'linear'}))});
@@ -63,4 +64,47 @@ for(const type of ['fbx','gltf'])test(type+' baked motion preserves units, axes 
   obj.locked=true;
   const locked=await readMotion([file],s);
   assert.equal(locked.patch.tracks.find(v=>v.target==='Lidar'),obj);
+});
+
+for(const type of ['fbx','gltf'])test(type+' motion returns to the local axes of a rolled child bone',async t=>{
+  if(!globalThis.ProgressEvent){
+    globalThis.ProgressEvent=class extends Event {};
+    t.after(()=>delete globalThis.ProgressEvent);
+  }
+  const root={...rig.bones[0],id:'base',name:'Base',head:[1,1,0],tail:[2,1,0]};
+  const child={...rig.bones[0],parent:'base',head:root.tail,tail:[3,1,0],local:true,roll:30};
+  const clip={...rig,bones:[root,child],tracks:[
+    track('bone','base',[0,0,0,0,0,0],[1,2,-1,32,24,12]),
+    track('bone','B',[1,0,0,10,20,30],[.2,.4,1,25,30,40])
+  ]};
+  const file=new File([await writeMotion(clip,type)],'motion.'+type);
+  const state={clip,frame:1,entries:k=>k==='object'?[]:clip.bones.map(b=>[b.id,b.name])};
+  const {patch}=await readMotion([file],state);
+  for(let frame=1;frame<=4;frame++){
+    const original=sampleAnimation(clip,frame),imported=sampleAnimation({...clip,...patch},frame);
+    for(const {target,matrix} of original){
+      const actual=imported.find(p=>p.target===target).matrix.flat();
+      matrix.flat().forEach((x,i)=>assert.ok(Math.abs(x-actual[i])<1e-5,frame+' '+target+' '+x+' != '+actual[i]));
+    }
+  }
+});
+
+for(const type of ['fbx','gltf'])test(type+' animation replacement preserves the destination object hierarchy',async t=>{
+  if(!globalThis.ProgressEvent){
+    globalThis.ProgressEvent=class extends Event {};
+    t.after(()=>delete globalThis.ProgressEvent);
+  }
+  const move=x=>[x,0,0,0,0,0,1,1,1];
+  const clip={start:1,end:4,fps:24,tracks:[track('object','Carrier',move(0),move(10)),
+    {...track('object','Arm',move(2),move(2)),parent:'Carrier'}]};
+  const file=new File([await writeMotion(clip,type)],'motion.'+type);
+  const state={clip,frame:1,entries:k=>k==='object'?[['Carrier','Carrier'],['Arm','Arm']]:[]};
+  const {patch}=await readMotion([file],state);
+  const root=new T.Group(),carrier=new T.Group(),arm=new T.Group();
+  for(const [node,label] of [[carrier,'Carrier'],[arm,'Arm']]){
+    node.userData.modelingObject=1;node.userData.modelingLabel=label;root.add(node);
+  }
+  const position=c=>drawPose(root,new Map(),new T.Box3(),sampleAnimation(c,4),()=>arm.getWorldPosition(new T.Vector3()).x);
+  assert.equal(position(clip),12);
+  assert.equal(position({...clip,...patch}),12);
 });
