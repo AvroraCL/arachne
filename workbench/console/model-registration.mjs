@@ -1,4 +1,4 @@
-import {animationVertices,transferAnimationVertices} from './model-animation-transfer.mjs';
+import {animationVertices,checkAnimationWelds,transferAnimationVertices} from './model-animation-transfer.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {execFile} from 'node:child_process';
@@ -185,8 +185,10 @@ async function updateRegistration(doc,revision,input,scratch,{editPaint,material
   const textureSets=authoredTopology?undefined:Object.keys(paint.textureSets??{});
   const primaryChannels=authoredTopology?undefined:primaryInputs(paint,source.material);
   atomic(config,{reproject,tiled,textureSets,primaryChannels,animationVertices:migration?animationVertices(paint.animation):undefined,transferPreview:migration==='preview',workflowType,source,modeling:authoredTopology?undefined:modeling,sourceMaterials,surfaceBindings,input,scratch,materialForks,authoredTopology,data:DATA});
-  const {folder,value:{oldSha,source:registered,modeling:rebound,transfers=[],vertexRemap,remappedObjects,restoredOrder,orderChanges,orderChangeTotal}}=await runGlbRegistration('update-model-registration',config);
+  const {folder,value:{oldSha,source:registered,modeling:rebound,transfers=[],vertexRemap,vertexWelds,remappedObjects,restoredOrder,orderChanges,orderChangeTotal}}=await runGlbRegistration('update-model-registration',config);
   if(migration){
+    try{checkAnimationWelds(paint.animation,vertexWelds);}
+    catch(error){await fs.rm(folder,{recursive:true,force:true});throw error;}
     const summary=transfers.map(({material,matched,missed,removed,examples,tiled,checks})=>
       ({material,matched,missed,removed,examples,tiled,...checks?.length&&{checks}}));
     const token=registered.files[registered.reviewSource];

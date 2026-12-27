@@ -8,6 +8,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub(super) type Requests = BTreeMap<String, Vec<usize>>;
 pub(super) type Remap = BTreeMap<String, Vec<(usize, usize)>>;
+pub(super) type Welds = BTreeMap<String, BTreeSet<(usize, usize)>>;
+
+#[derive(Default)]
+pub(super) struct Plan {
+    pub(super) remap: Remap,
+    // Pairs of OLD indices. Before approval the caller must prove that
+    // all their sparse entries agree, including explicit zero overrides.
+    pub(super) welds: Welds,
+}
 
 #[derive(Deserialize)]
 struct Scene {
@@ -25,6 +34,7 @@ fn changed_rows(
     start: usize,
     dest: usize,
     changes: &mut Vec<(usize, usize)>,
+    welds: &mut BTreeSet<(usize, usize)>,
 ) -> std::result::Result<(), &'static str> {
     // Keeping the same index stream preserves vertex edits and UV changes.
     if before.positions.shape.count == after.positions.shape.count
@@ -56,22 +66,34 @@ fn changed_rows(
     if seen.len() != bound.len() {
         return Err("有绑定的顶点未出现在三角面中");
     }
-    if before
-        .vertex_order()
-        .zip(after.vertex_order())
-        .any(|(a, b)| targets.get(&b).is_some_and(|&old| old != a))
-    {
-        return Err("绑定顶点被合并");
+    let mut extra = BTreeSet::new();
+    for (a, b) in before.vertex_order().zip(after.vertex_order()) {
+        let Some(&owner) = targets.get(&b) else {
+            continue;
+        };
+        if owner != a {
+            if bound.binary_search(&(a + start)).is_err() {
+                return Err("绑定顶点与未绑定顶点被合并，请分开这些顶点");
+            }
+            // Winding and corner positions already match. Keep each
+            // source only once per target even if it spans many triangles.
+            extra.insert((b, a));
+            welds.insert((owner + start, a + start));
+        }
     }
     // A split may keep the source index on one side of a seam. Include
     // that self-map as the caller replaces all destinations of a changed row.
     seen.clear();
-    seen.extend(
-        targets
-            .iter()
-            .filter_map(|(&b, &a)| (a + start != b + dest).then_some(a)),
-    );
-    for (b, a) in targets {
+    let pairs = targets
+        .iter()
+        .map(|(&b, &a)| (b, a))
+        .chain(extra.iter().copied());
+    for (b, a) in pairs.clone() {
+        if a + start != b + dest {
+            seen.insert(a);
+        }
+    }
+    for (b, a) in pairs {
         if seen.contains(&a) {
             changes.push((a + start, b + dest));
         }
@@ -83,8 +105,8 @@ pub(super) fn plan(
     old: &RegisteredGlb<'_>,
     new: &RegisteredGlb<'_>,
     mut bound: Requests,
-) -> Result<Remap> {
-    let mut remap = Remap::new();
+) -> Result<Plan> {
+    let mut plan = Plan::default();
     let scene: Scene = serde_json::from_slice(old.metadata)?;
     let mut offsets = HashMap::new();
     for indices in bound.values_mut() {
@@ -111,8 +133,10 @@ pub(super) fn plan(
         let keys = &indices
             [indices.partition_point(|&i| i < *start)..indices.partition_point(|&i| i < end)];
         if !keys.is_empty() {
-            let changes = remap.entry(name.clone()).or_default();
-            changed_rows(&before,&after,keys,*start,*dest,changes).map_err(|reason|format!(
+            let changes = plan.remap.entry(name.clone()).or_default();
+            let welds = plan.welds.entry(name.clone()).or_default();
+            changed_rows(&before, &after, keys, *start, *dest, changes, welds)
+                .map_err(|reason| format!(
                 "「{}」图元 #{} {}，无法确认骨骼权重或形态偏移。请保留三角面顺序，分开更新顶点位置与拓扑",
                 display_label(name),left.primitive,reason))?;
         }
@@ -131,6 +155,7 @@ pub(super) fn plan(
             .into());
         }
     }
-    remap.retain(|_, changes| !changes.is_empty());
-    Ok(remap)
+    plan.remap.retain(|_, changes| !changes.is_empty());
+    plan.welds.retain(|_, pairs| !pairs.is_empty());
+    Ok(plan)
 }

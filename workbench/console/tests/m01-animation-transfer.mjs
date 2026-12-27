@@ -11,7 +11,7 @@ import {transferReport} from '../public/model-transfer-report.mjs';
 
 await using tmp=await createTestRun('m01-animation-transfer-');
 const sample=await openM01Fixture(tmp.path);
-const {read,travel}=await import('../store.mjs');
+const {read,travel,forkProject}=await import('../store.mjs');
 const {updateProjectGlb}=await import('../model-registration.mjs');
 const {runPaintCommands,verifyPaint}=await import('../paint.mjs');
 const clip={start:1,end:4,fps:24,
@@ -81,6 +81,23 @@ assert.deepEqual(b.shapes[0].deltas,{0:[2,0,0],1:[1,0,1],216:[1,0,1]});
 const reopened=await reopenTransfer(split,tmp.path);
 assert.deepEqual(reopened.paint.animation,b);
 await fs.writeFile(input,original);
-await assert.rejects(send(reopened,'preview'),/Service.*绑定顶点被合并/);
-assert.deepEqual(read(reopened.id),reopened);
-console.log('PASS M-01 sparse bone/shape transfer, cross-object bindings, zeroes, permutation, split, material offsets, conflict, undo and reopen');
+for(const [edit,reason] of [
+  [clip=>clip.bones[0].weights[216]=.450001,/骨骼权重不同/],
+  [clip=>delete clip.bones[1].bindings.Service.weights[1],/骨骼权重不同/],
+  [clip=>clip.shapes[0].deltas[1][0]+=.000001,/形态偏移不同/],
+  [clip=>{
+    delete clip.shapes[0].deltas[1];delete clip.bones[0].weights[1];delete clip.bones[1].bindings.Service.weights[1];
+  },/绑定顶点与未绑定顶点/],
+]){
+  const changed=structuredClone(reopened.paint.animation);
+  edit(changed);
+  const copy=await forkProject(reopened.id,reopened,'M-01 weld conflict',{copyPaintAssets:true});
+  const conflict=await runPaintCommands(copy,{revision:copy.revision,operations:[{op:'animation',clip:changed}]});
+  await assert.rejects(send(conflict,'preview'),e=>e.message.includes('Service')&&reason.test(e.message));
+  assert.deepEqual(read(conflict.id),conflict);
+}
+const welded=await transfer(reopened);
+assert.deepEqual(welded.paint.animation,rig.paint.animation);
+travel(welded.id,welded.revision,'undo');
+assert.deepEqual(read(welded.id).paint.animation,b);
+console.log('PASS M-01 sparse bone/shape transfer, cross-object bindings, zeroes, permutation, split, material offsets, welds, conflicts, undo and reopen');
