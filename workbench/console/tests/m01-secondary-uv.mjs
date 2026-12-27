@@ -228,6 +228,36 @@ try{
     });
   }
   console.log('PASS UV0 repaint keeps clamp, mirror and filters without doubling texture transforms');
+
+  // Even a white opacity layer cannot override vertex alpha. Verify both
+  // sides of a multi-slot registration after baking and GLB compaction.
+  pbr.baseColorTexture={index};
+  signalMaterial.alphaMode='MASK';signalMaterial.alphaCutoff=.75;
+  doc.materials[other].alphaMode='BLEND';
+  const slots=new Set([signal,other]);
+  for(const mesh of doc.meshes)for(const part of mesh.primitives)if(slots.has(part.material)){
+    const count=doc.accessors[part.attributes.POSITION].count;
+    part.attributes.COLOR_0=model.attribute(Array.from({length:count},(_,i)=>[1,1,1,i%2]).flat(),'VEC4',5126);
+  }
+  const base=await open('Signal');
+  const white={op:'add',kind:'fill',patch:{name:'White alpha',
+    values:{color:'#ffffff',metallic:0,roughness:.5,alpha:1},
+    channels:{color:false,metallic:false,roughness:false,alpha:true}}};
+  const painted=await runPaintCommands(base,{revision:base.revision,
+    operations:[white,{op:'textureSet',name:'Porcelain',edit:white}]});
+  const out=await deliver(painted);
+  for(const slot of slots){
+    const original=doc.materials[slot],id=out.doc.materials.findIndex(m=>m.name===original.name);
+    assert.equal(out.doc.materials[id].alphaMode,original.alphaMode);
+    assert.equal(out.doc.materials[id].alphaCutoff,original.alphaCutoff);
+    const primitives=out.doc.meshes.flatMap(mesh=>mesh.primitives).filter(part=>part.material===id);
+    assert.ok(primitives.length);
+    for(const p of primitives){
+      const colors=rows(out,p.attributes.COLOR_0,'VEC4');
+      assert.ok(colors.every((v,i)=>v[3]===i%2));
+    }
+  }
+  console.log('PASS white painted opacity retains MASK cutoff, BLEND and per-vertex alpha');
 }finally{await stop();}
 
 // Observe the real Three materials on rendered mesh draws. Both the secondary

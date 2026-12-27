@@ -471,15 +471,15 @@ fn replace_color(
     };
     if paint_alpha {
         let baked = stack.gray("alpha")?;
+        // White paint removes the need for a texture alpha channel, not
+        // vertex opacity. COLOR_0.a still uses the material's mode and cutoff.
         if baked.iter().any(|&value| value < 255) {
             alpha = Some(baked);
-            if mode.as_deref() != Some("MASK") {
+        }
+        if mode.as_deref() != Some("MASK") {
+            if alpha.is_some() {
                 set(material, "alphaMode", "BLEND")?;
             }
-        } else {
-            material.shift_remove("alphaMode");
-        }
-        if field::<String>(material, "alphaMode")?.as_deref() != Some("MASK") {
             material.shift_remove("alphaCutoff");
         }
         factor[3] = 1.0;
