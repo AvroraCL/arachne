@@ -27,6 +27,13 @@ for(const m of file.doc.meshes)for(const p of m.primitives){
     sparse?[u+shift*9,v-50]:[u+(crossing&&count===1?index%2:shift),v]),'VEC2',5126);
 }
 assert.ok(count>=2);
+const aoPage=process.argv.includes('--ao');
+if(aoPage){
+  const black=await sharp(Buffer.from([0,0,0]),{raw:{width:1,height:1,channels:3}}).png().toBuffer();
+  const source=(file.doc.images??=[]).push({bufferView:writerGLB.append(black),mimeType:'image/png'})-1;
+  const index=(file.doc.textures??=[]).push({source})-1;
+  file.doc.materials.find(m=>m.name===name).occlusionTexture={index,strength:.5};
+}
 const bytes=writerGLB.finish(),input=path.join(tmp.path,'two.glb'),out=path.join(tmp.path,'atlas.glb');
 const cfg=path.join(tmp.path,'in.json');
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -40,14 +47,14 @@ await fs.writeFile(input,bytes);
 await fs.writeFile(cfg,JSON.stringify({model:{file:input,sha256:sha(bytes),uvSha256:''},revision:d.revision,out,textureSize:512,renderUdimTiles,
   material:name,bake:{files:{},activeChannels:[]},textureRoot:tmp.path,textureSetBakes:{},
   assetFiles:{assetRoot:tmp.path,assets:{[asset]:{file:'cyan.png'}}},
-  textureLayout:{[name]:{tiles:[{number:sparse?1501:1001,color:'#ff0000'},{number:sparse?1510:1002,asset,maps:{roughness:{color:'#808080'}}}]}}}));
+  textureLayout:{[name]:{tiles:[{number:sparse?1501:1001,color:'#ff0000'},{number:sparse?1510:1002,asset,maps:{roughness:{color:'#808080'},...aoPage&&{ao:{color:'#404040'}}}}]}}}));
 // Exercise the same verified bake delivery path used by renderPaintFrame.
 execFileSync(paintToolsExecutable(),[renderUdimTiles?'export-baked-glb':'model-glb',cfg]);
 const exported=unpack(await fs.readFile(out)),{doc,bin}=exported;
 const slots=doc.materials.flatMap((m,i)=>m.name===name?[i]:[]);
 assert.equal(slots.length,split?2:1);
 function texture(slot,key){
-  const info=doc.materials[slot].pbrMetallicRoughness[key];
+  const material=doc.materials[slot],info=material.pbrMetallicRoughness[key]??material[key];
   const view=doc.bufferViews[doc.images[doc.textures[info.index].source].bufferView];
   return sharp(bin.subarray(view.byteOffset,view.byteOffset+view.byteLength));
 }
@@ -66,6 +73,17 @@ else {
 }
 const roughness=await texture(slots.at(-1),'metallicRoughnessTexture').extractChannel(1).raw().toBuffer();
 assert.equal(roughness.at(-1),128);
+if(aoPage){
+  async function readAo(slot,at){
+    const {strength=1}=doc.materials[slot].occlusionTexture;
+    const pixels=await texture(slot,'occlusionTexture').extractChannel(0).raw().toBuffer();
+    return Math.round(255+(pixels.at(at)-255)*strength);
+  }
+  const shared=await readAo(slots[0],0),local=await readAo(slots.at(-1),-1);
+  console.log('M-01 AO shared / local',shared,local);
+  assert.equal(shared,128);
+  assert.equal(local,64);
+}
 assert.equal(sha(await fs.readFile(input)),sha(bytes),'source GLB was not rewritten');
 const source=unpack(bytes);
 let verified=0;

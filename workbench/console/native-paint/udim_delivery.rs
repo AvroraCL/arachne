@@ -217,6 +217,19 @@ impl Channel {
             }
             _ => {}
         }
+        // A local AO replaces the source value. glTF has only one strength
+        // per texture, so bake it into the fallback texels of a mixed atlas
+        // before applying the overrides. Untouched variants keep their factor.
+        let local_ao = channels[0] == "ao" && !pages.is_empty();
+        let strength = if local_ao {
+            info.as_ref()
+                .map(|map| field::<f32>(map, "strength"))
+                .transpose()?
+                .flatten()
+                .unwrap_or(1.)
+        } else {
+            1.
+        };
         let alpha = channels[0] == "color";
         let color = alpha || channels[0] == "emission";
         let texel = |cell: &[(&str, Image)], x: usize, y: usize| {
@@ -236,6 +249,9 @@ impl Channel {
                         unit_byte(pixel[k] as f32 / 255. * factor[k])
                     };
                 }
+            }
+            if strength != 1. {
+                pixel[0] = unit_byte(1. + (pixel[0] as f32 / 255. - 1.) * strength);
             }
             for (ch, page) in cell {
                 let v = sample(page, x, y, side);
@@ -302,6 +318,9 @@ impl Channel {
         })?;
         if let Some(info) = info {
             for k in ["scale", "strength"] {
+                if local_ao && k == "strength" {
+                    continue;
+                }
                 if let Some(v) = field::<Value>(&info, k)? {
                     result[k] = v;
                 }
@@ -508,6 +527,42 @@ pub(super) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ambient_strength_only_applies_to_unpainted_udim_cells() -> Result<()> {
+        let mut textures = Textures {
+            side: 4,
+            generated: HashMap::new(),
+            binary: Vec::new(),
+            views: Vec::new(),
+            images: Vec::new(),
+            textures: Vec::new(),
+        };
+        let mut ao = textures.png("ao", [1, 1], false, |_| [0, 12, 37, 255])?;
+        let mut grid = Grid::tile(1001);
+        grid.retain_tile(1002);
+        let layout: Layout = serde_json::from_value(json!({"tiles":[
+            {"number":1002,"maps":{"ao":{"color":"#404040"}}}
+        ]}))?;
+        for (strength, expected) in [(0., 255), (0.5, 128), (1., 0)] {
+            ao["strength"] = json!(strength);
+            let mut variants = [object(json!({"occlusionTexture":ao}))?];
+            bake(
+                &mut variants,
+                &layout,
+                std::slice::from_ref(&grid),
+                None,
+                None,
+                &mut textures,
+            )?;
+            let info: Object = required(&variants[0], "occlusionTexture")?;
+            assert!(!info.contains_key("strength"));
+            let packed = textures.retained(&info)?;
+            assert_eq!(packed.pixel(0, 0)[0], expected);
+            assert_eq!(packed.pixel(2, 0)[0], 64);
+        }
+        Ok(())
+    }
 
     #[test]
     fn tile_variants_share_the_original_but_never_each_others_overrides() -> Result<()> {
