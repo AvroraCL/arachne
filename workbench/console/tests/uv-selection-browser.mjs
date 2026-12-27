@@ -40,6 +40,9 @@ try{
       selectComponents(){return false;}};
     const project={scene,document:{id:'uv',revision:1,paint:{},source:{format:'glb'}},origin:()=>({id:'uv',revision:1})};
     window.operations=[];
+    window.normalTile=on=>{
+      project.document.paint.textureLayout=on?{[material]:{size:1024,tiles:[{number:1001,maps:{normal:{asset:'f'.repeat(64)}}}]}}:{};
+    };
     window.loadLayout=next=>{initial=next;project.document.source.reviewSource='point-contact';editor.sync();};
     const bridge={busy:()=>false,editMesh:async(_,request)=>{
       if(request.preview&&request.operation)return previewAtlas(request.operation);
@@ -108,6 +111,27 @@ try{
   const corners=p=>p.corners.map(i=>p.vertices[i]);
   assert.deepEqual(corners(part),preview.coords[0].map(pair=>pair.map(Math.fround)));
   assert.deepEqual(corners(part).slice(3),corners(layout.layout[0]).slice(3));
+  await page.evaluate(()=>normalTile(true));
+  await keys('Control+p');
+  const dialog=page.locator('.uv-atlas-dialog[open]'),transfer=dialog.locator('[name=transferTile]');
+  const rotate=dialog.locator('[name=rotate]'),correct=dialog.locator('[name=correct]');
+  assert.ok(await rotate.isDisabled()&&!await rotate.isChecked());
+  assert.ok(await correct.isDisabled()&&!await correct.isChecked());
+  assert.match(await dialog.textContent(),/保持法线方向/);
+  await transfer.uncheck();
+  assert.ok(await rotate.isEnabled()&&await rotate.isChecked());
+  await correct.check();
+  await transfer.check();
+  assert.ok(!await correct.isChecked());
+  await dialog.locator('[type=submit]:enabled').click({timeout:4000});
+  const [safe]=await page.evaluate(()=>operations.splice(0));
+  assert.deepEqual([safe.rotate,safe.correct,safe.transferTile],[false,false,true]);
+  await page.evaluate(()=>normalTile(false));
+  await keys('Control+p');
+  assert.ok(await rotate.isEnabled()&&await rotate.isChecked());
+  assert.ok(await correct.isEnabled()&&await correct.isChecked());
+  await dialog.locator('footer [type=button]').click();
+  console.log('PASS independent normal maps protect orientation without changing other tile preferences');
   await keys('Control+l');
   assert.equal(await count(),'3');
   for(const mode of ['3','4']){

@@ -44,7 +44,7 @@ A density of 99% means a pattern uses about 1% fewer pixels along each axis. Che
 
 If the layout spans tiles, choose 处理瓦片 in the packing or unwrapping dialog. Margins use the selected tile’s own dimensions. A 2K tile 1012 uses 2K spacing even with a 4K base map. Islands crossing a tile edge, islands on other tiles and protected islands stay put. Choose 集中至 1001 only to collect the moving islands on the base tile.
 
-**Independent maps.** On UV 1, 转移独立贴图 resamples the current tile’s channels, layer sources, strokes and masks to the new layout. Original assets and other tiles remain unchanged. This supports single-frame 8-bit or 16-bit PNGs matching the tile’s dimensions. A dedicated normal map requires packing with rotation and island correction off.
+**Independent maps.** On UV 1, 转移独立贴图 resamples the current tile’s channels, layer sources, strokes and masks to the new layout. Original assets and other tiles remain unchanged. This supports single-frame 8-bit or 16-bit PNGs matching the tile’s dimensions. For a dedicated normal map, choose 自动打包. To preserve tangent directions, the preview temporarily disables rotation and island correction. Your choices return on other tiles without normal maps. Scripts must set `"rotate":false` and leave `correct` off.
 
 When you repack the same faces, Arachne samples the original maps directly to preserve fine lettering and sharp mask edges. Painting on a map or replacing it resets just that map. Other channels and masks still use their originals. Moving a different set of faces starts a new baseline from the current maps. Clearing the preview cache leaves the originals intact.
 

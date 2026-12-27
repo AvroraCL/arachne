@@ -175,9 +175,9 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       const n=tileSize(layout,number);
       return [n,n];
     };
-    const paintedTiles=new Set();
+    const paintedTiles=new Map();
     if(!set)for(const tile of textureLayout(project.document,material()).tiles){
-      if(tilePaintBindings(tile).length)paintedTiles.add(tile.number);
+      if(tilePaintBindings(tile).length)paintedTiles.set(tile.number,tile);
     }
     showUVAtlas({method,material:material(),size,settings,focus,signal,layout,set,repair,joint,originalArea,
       tiles:atlasTiles(before),tileDimensions,paintedTiles,

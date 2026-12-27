@@ -16,7 +16,7 @@ function layoutArea(layout){
 
 // Preview a complete texture set including islands held in place. A settings change invalidates Apply until
 // that exact preview has returned from the mesh worker.
-export function showUVAtlas({method,material,size=[4096,4096],request,signal,focus,settings,applied,layout,selection,count,repair,joint=false,originalArea,protectedCharts,set=0,tiles,tileDimensions,paintedTiles=new Set()}){
+export function showUVAtlas({method,material,size=[4096,4096],request,signal,focus,settings,applied,layout,selection,count,repair,joint=false,originalArea,protectedCharts,set=0,tiles,tileDimensions,paintedTiles=new Map()}){
   const unwrap=method==='unwrap',targeted=joint||repair;
   const tileControls=tiles||paintedTiles.has(1001);
   const title=joint?'联合校正':repair?'校正整岛':unwrap?'自动展开':'自动打包';
@@ -70,6 +70,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
   dimensions(size);
   if(tiles)enhanceSelectMenu(fields.tile);
   const report=form.querySelector('.uv-atlas-report');
+  const help=form.querySelector('.uv-atlas-body section p'),description=help.textContent;
   const output=form.querySelector('output'),error=form.querySelector('[role=alert]');
   const cancel=form.querySelector('footer [type=button]'),apply=form.querySelector('[type=submit]');
   fields.margin.value=settings.margin;fields.rotate.checked=settings.rotate;
@@ -99,7 +100,19 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
       fields.angle.dispatchEvent(new Event('input',{bubbles:true}));
     }finally{changingPreset=false;}
   };
-  let tileScope;
+  let tileScope,frameSettings;
+  // The CLI rejects rotations and stretch correction on tangent maps.
+  // A normal pack can use a safe temporary configuration instead of
+  // opening on an error. Keep the user's choices for other UDIM tiles.
+  function lockFrame(active){
+    if(active===!!frameSettings)return;
+    if(active)frameSettings={rotate:fields.rotate.checked,correct:fields.correct.checked};
+    for(const key of ['rotate','correct']){
+      fields[key].disabled=active;
+      fields[key].checked=active?false:frameSettings[key];
+    }
+    if(!active)frameSettings=null;
+  }
   function chooseTile(op,event){
     const target=event?.target,select=fields.tile,accept=fields.confirmTile;
     const warning=form.querySelector('.uv-atlas-warning');
@@ -123,6 +136,10 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
     const independent=!flatten&&paintedTiles.has(number);
     fields.transferTile.closest('label').hidden=!independent;
     if(independent&&fields.transferTile.checked)op.transferTile=true;
+    if(!targeted&&!unwrap){
+      lockFrame(!!(op.transferTile&&paintedTiles.get(number)?.maps?.normal?.asset));
+      op.rotate=fields.rotate.checked;
+    }
     const uvOnly=number>1001||flatten;
     const confirm=flatten||(!set&&uvOnly)||independent&&!op.transferTile;
     const label=accept.closest('label');
@@ -186,9 +203,10 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
       if(fields.share.checked){
         fields.normalize.checked=false;
         op.share=true;
-        form.querySelector('.uv-atlas-body section p').textContent='只移动选中的岛，优先保留原密度。勾选校正岛比例可减少拉伸。';
-      }else form.querySelector('.uv-atlas-body section p').textContent='在可用空间内排列。需要减少拉伸时，勾选校正岛比例。';
+      }
     }
+    help.textContent=frameSettings?'保持法线方向，暂不旋转或校正。':
+      fields.share?.checked?'只移动选中的岛，优先保留原密度。勾选校正岛比例可减少拉伸。':description;
     if(unwrap)op.angle=fields.angle.valueAsNumber;
     else if(!targeted){
       if(event?.target===fields.keepSize&&fields.keepSize.checked){
@@ -267,9 +285,9 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
       const {op,protect}=ready;
       await request(op,false,protect);
       if(signal.aborted)return;
-      settings.margin=op.margin;settings.rotate=op.rotate;
+      settings.margin=op.margin;settings.rotate=frameSettings?.rotate??op.rotate;
       if(fields.compact&&!op.selection)settings.compact=fields.compact.checked;
-      settings.normalize=op.normalize;settings.correct=op.correct;
+      settings.normalize=op.normalize;settings.correct=frameSettings?.correct??op.correct;
       if(unwrap)settings.angle=op.angle;else settings.keepSize=op.keepSize;
       dialog.close();applied(op.tile);
     }catch(e){
