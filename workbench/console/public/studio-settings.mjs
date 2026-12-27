@@ -122,7 +122,7 @@ export function studioSettings(form,changed,recovery){
     const issue=tr(broken+' 个文件异常',broken+' missing or changed '+(broken===1?'file':'files'));
     return issue+' ('+files+(examples.length<broken?'…':'')+') '+(proof?
       tr('已找到全部匹配文件，可恢复为副本。','All files matched. Recover an independent copy.'):
-      tr('仅找到 '+found+' 项，请打开完好的 .arcd 工程包。','Matched '+found+'. Open an intact .arcd archive.'));
+      tr('仅找到 '+found+' 项，请打开完好的 .arcd 工程包，再回到此工程检查。','Matched '+found+'. Open an intact .arcd archive, then check this project again.'));
   }
   async function submitRecovery(checkModel){
     if(!choices.value||choices.disabled)return;
