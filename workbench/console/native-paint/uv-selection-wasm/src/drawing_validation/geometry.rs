@@ -70,9 +70,9 @@ fn valid_shape(value: &Value) -> bool {
         serde_json::from_value::<crate::pen_path::PenPath>(value["geometry"].clone())
             .is_ok_and(|p| p.valid() && p.anchors.len() >= 2
                 && (p.closed || value["fill"].is_null()) && value["cornerRadius"] == 0
-                && value.get("contours").is_none_or(|extra| p.closed &&
+                && value.get("contours").is_none_or(|extra|
                     serde_json::from_value::<Vec<crate::pen_path::PenPath>>(extra.clone())
-                        .is_ok_and(|paths| crate::pen_path::valid_contours(&paths))))
+                        .is_ok_and(|paths| crate::pen_path::valid_shape_contours(&p, &paths, !value["fill"].is_null()))))
     } else {
         effects.iter().all(|k| value.get(*k).is_none()) && value.get("geometry").is_none()
             && matches!(value["kind"].as_str(), Some("rectangle" | "ellipse"))

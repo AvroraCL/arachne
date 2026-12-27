@@ -15,6 +15,7 @@ struct Segment {
     length: f64,
     left: f64,
     right: f64,
+    closed: bool,
 }
 
 pub(crate) struct PathEffects {
@@ -64,7 +65,6 @@ pub(crate) fn svg_ramp(
 
 pub(crate) struct PathPaint {
     effects: PathEffects,
-    closed: bool,
     max_radius: f64,
     fill_axis: [f64; 3],
     ink_bounds: [f64; 4],
@@ -133,7 +133,7 @@ impl PathPaint {
                     }
                     let length = dx.hypot(dy);
                     segments.push(Segment {
-                        distance, length,
+                        distance, length, closed: contour.closed,
                         start, delta: [dx,dy], end_y: point[1],
                         inv_length2: 1. / (dx*dx + dy*dy).max(1e-24),
                         left: start[0].min(point[0]) - pad,
@@ -158,7 +158,7 @@ impl PathPaint {
         (Self {
             grid, center:[cx,cy], angle:[cos,sin], scale:[sx,sy],
             segments, rows, height, aa, radius,
-            effects, closed: geometry.closed, max_radius,
+            effects, max_radius,
             fill_axis: [fx/range, fy/range, -first_ink/range],
             ink_bounds: [lower[0]-pad,lower[1]-pad,upper[0]+pad,upper[1]+pad],
             fill: (style.filled && geometry.closed).then_some(style.fill),
@@ -187,6 +187,7 @@ impl PathPaint {
         let mut inside = false;
         let mut d2 = (self.max_radius + self.aa).powi(2);
         let mut progress = 0.;
+        let mut closed = false;
         for &i in &self.rows[bin(y, self.height)] {
             let s = &self.segments[i as usize];
             if x > s.right { continue; }
@@ -201,12 +202,13 @@ impl PathPaint {
             if sq < d2 {
                 d2 = sq;
                 progress = s.distance + t * s.length;
+                closed = s.closed;
             }
         }
         let distance = d2.sqrt();
         let edge = |d:f64| (0.5 + d/self.aa).clamp(0.,1.) as f32;
         // On a loop return to the starting style at the closing seam.
-        let t = if self.closed { 1. - (2.*progress - 1.).abs() } else { progress };
+        let t = if closed { 1. - (2.*progress - 1.).abs() } else { progress };
         let radius = self.effects.end_width.map_or(self.radius, |w| self.radius + (w * 0.5 - self.radius) * t);
         let line = edge(radius - distance) - edge(-radius - distance);
         let fill = self.fill.map_or(0., |_| {

@@ -270,3 +270,25 @@ test('embedded SVG PNG budget uses dimensions, encoded total and unique image co
   assert.throws(()=>checkSvgPngs([header.toString('base64')]),/8192/);
   assert.throws(()=>checkSvgPngs(Array(imageLayerLimit+1).fill(data)),/容量/);
 });
+
+test('separate wire strokes stay editable without a fill, joining segments or boolean flattening',async()=>{
+  const {anchorPlan,fillableShape}=await import('../public/drawing-vector.mjs');
+  const {pathInkBounds}=await import('../public/image-path-bounds.mjs');
+  const outer=rectangle('UV',.2,.2,.6,.6),stroke={stroke:'#222222',strokeWidth:2,fill:null};
+  const line={closed:false,anchors:[{point:[.32,.12]},{point:[.67,.11]}]};
+  const lines=Array.from({length:421},()=>line);
+  const layer={...outer,...pathPatch(vectorPaths(outer)[0],stroke,null,undefined,lines)};
+  const pair=[layer,rectangle('second',.3,.3,.6,.6)];
+  assert.ok(fillableShape(outer.shape));
+  assert.ok(!fillableShape(layer.shape));
+  assert.throws(()=>booleanPlan('d',pair,['UV','second'],'union'),/闭合/);
+  const bounds=pathInkBounds(layer.shape,[[0,0],[1,0],[1,1],[0,1]]);
+  assert.ok(bounds.every(Number.isFinite)&&bounds[1]<.01);
+  const [op]=anchorPlan('d',[layer],layer.id,{contour:421,index:0,action:'move',point:[.5,.42]}).operations;
+  const edited=vectorPaths(op.patch);
+  assert.equal(edited.length,422);
+  assert.equal(edited[0].closed,true);
+  assert.ok(edited.slice(1).every(p=>!p.closed&&p.anchors.length===2));
+  assert.ok(Math.abs(edited[420].anchors[0].point[1]-.12)<1e-10);
+  assert.ok(Math.abs(edited[421].anchors[0].point[1]-.42)<1e-10);
+});

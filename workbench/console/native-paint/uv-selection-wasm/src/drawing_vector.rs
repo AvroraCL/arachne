@@ -497,7 +497,9 @@ pub(super) fn plan(bytes: &[u8]) -> Result<Value, &'static str> {
         }
         // Use the same flattened curve extrema as PathPaint when exporting a gradient.
         Request::Project { paths, size, angle } => {
-            if paths.len() > 65 || paths.is_empty() || paths.iter().any(|p| !p.valid()) {
+            if paths.is_empty() || paths.iter().any(|p| !p.valid())
+                || (paths.len() > 65 && !super::pen_path::valid_shape_contours(&paths[0], &paths[1..], false))
+            {
                 return Err(INVALID);
             }
             let (y, x) = angle.to_radians().sin_cos();

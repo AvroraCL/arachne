@@ -74,9 +74,19 @@ function primitiveContour({kind,width,height,cornerRadius,stroke,strokeWidth}){
   return {closed:true,anchors};
 }
 
+// Fill and boolean operations require polygon rings. Only strokes can
+// contain independent open subpaths or exceed the closed contour budget.
+export function fillableShape(shape){
+  if(!shape)return false;
+  if(shape.kind!=='path')return true;
+  const parts=shape.contours??[];
+  return !!shape.geometry.closed&&parts.length<=64&&parts.every(p=>p.closed)&&
+    parts.reduce((n,p)=>n+p.anchors.length,0)<=2048;
+}
+
 export function booleanPlan(documentId,layers,ids,rule){
   const pair=layers.filter(layer=>ids.includes(layer.id)),[bottom,top]=pair;
-  if(pair.length!==2||pair.some(layer=>!layer.shape||layer.shape.geometry?.closed===false||layer.shape.mirror||
+  if(pair.length!==2||pair.some(layer=>!fillableShape(layer.shape)||layer.shape.mirror||
       layer.warp||layer.clipped||!layerIsVisible(layers,layer)||layerLockOwner(layers,layer)||layer.parentId!==bottom.parentId))
     throw Error('请选中同组的两条可见闭合路径，先解除锁定、镜像、变形和蒙版');
   if(layers.some((item,index)=>item.clipped&&pair.includes(layers[index-1])))throw Error('请先解除剪贴关系');

@@ -1541,10 +1541,8 @@ impl Canvas<'_> {
                 if shape.kind == "path" {
                     let geometry = shape.geometry.filter(|p| p.valid() && p.anchors.len() >= 2)
                         .ok_or("路径几何无效")?;
-                    if (!geometry.closed && !shape.contours.is_empty())
-                        || !crate::pen_path::valid_contours(&shape.contours)
-                    {
-                        return Err("路径内轮廓无效".into());
+                    if !crate::pen_path::valid_shape_contours(&geometry, &shape.contours, style.filled) {
+                        return Err("路径子轮廓无效".into());
                     }
                     let effects = crate::vector_path::PathEffects {
                         end_width: stroke.and(shape.end_width),
