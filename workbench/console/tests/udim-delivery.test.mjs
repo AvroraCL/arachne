@@ -12,6 +12,54 @@ import {createTestRun} from './test-run-directory.mjs';
 
 const sha=data=>createHash('sha256').update(data).digest('hex');
 
+test('an override reads each receiving primitive’s own tile before splitting the render copy',async t=>{
+  const exe=paintToolsPath();
+  if(!existsSync(exe))return t.skip('请先构建 Rust 工作台工具');
+  await using tmp=await createTestRun('view-layer-tiles-');
+  const file=name=>path.join(tmp.path,name);
+  const doc={asset:{version:'2.0'},scenes:[{nodes:[0]}],nodes:[{mesh:0}],materials:[{name:'Base'},{name:'Signal'}],
+    buffers:[{}],bufferViews:[],accessors:[]};
+  const writerGLB=writer(doc,Buffer.alloc(0));
+  doc.meshes=[{primitives:[0,1,0].map((material,i)=>{
+    const u=i===0?0:9;
+    return {material,attributes:{
+      POSITION:writerGLB.attribute([i,0,0,i+1,0,0,i,1,0],'VEC3',5126),
+      TEXCOORD_0:writerGLB.attribute([u,0,u+1,0,u,1],'VEC2',5126)
+    }};
+  })}];
+  const bytes=writerGLB.finish(),bake={files:{},activeChannels:[]};
+  await writeFile(file('in.glb'),bytes);
+  const request={model:{file:file('in.glb'),sha256:sha(bytes),uvSha256:''},revision:5,textureSize:512,
+    material:'Base',bake,textureRoot:tmp.path,textureSetBakes:{Signal:{report:bake}},
+    renderUdimTiles:true,renderMaterial:'Signal',
+    textureLayout:{Signal:{tiles:[{number:1001,color:'#ff0000'},{number:1010,color:'#00ff00'}]},
+      Base:{tiles:[{number:1001,color:'#0000ff'}]}}};
+  const out=file('render.glb');
+  const make=()=>execFileSync(exe,['export-baked-glb',file('input.json')],{stdio:'pipe'});
+  for(const invalid of [{renderUdimTiles:false},{textureSetBakes:{}},{renderMaterial:'gone'}]){
+    await writeFile(file('input.json'),JSON.stringify({...request,out,...invalid}));
+    assert.throws(make,/视图层/);
+    assert.equal(existsSync(out),false);
+  }
+  await writeFile(file('input.json'),JSON.stringify({...request,out}));
+  make();
+  const result=unpack(await readFile(out)),{materials,meshes,images,textures,bufferViews}=result.doc;
+  const parts=meshes[0].primitives;
+  assert.notEqual(parts[0].material,parts[1].material);
+  assert.equal(parts[1].material,parts[2].material);
+  for(const [i,part] of parts.entries()){
+    assert.deepEqual(rows(result,part.attributes.TEXCOORD_0,'VEC2'),[[0,0],[1,0],[0,1]]);
+    const material=materials[part.material];
+    assert.equal(material.name,'Signal');
+    const info=material.pbrMetallicRoughness.baseColorTexture;
+    const view=bufferViews[images[textures[info.index].source].bufferView];
+    const pixel=await sharp(result.bin.subarray(view.byteOffset,view.byteOffset+view.byteLength))
+      .extract({left:0,top:0,width:1,height:1}).removeAlpha().raw().toBuffer();
+    assert.deepEqual([...pixel],i?[0,255,0]:[255,0,0]);
+  }
+  assert.equal(sha(await readFile(file('in.glb'))),sha(bytes));
+});
+
 test('reject an edge through missing tile 2000 while accepting the rim and corner of 1999',async t=>{
   const exe=paintToolsPath();
   if(!existsSync(exe))return t.skip('请先构建 Rust 工作台工具');

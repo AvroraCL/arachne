@@ -15,8 +15,6 @@ export function resolveViewLayer(doc,name){
   const {material,samples}=layer;
   if(material&&material!==doc.source.material&&!Object.hasOwn(paint.textureSets??{},material))
     throw Error('视图层覆盖材质已移除，请重新选择');
-  if(material&&Object.values(paint.textureLayout??{}).some(layout=>layout.tiles?.length))
-    throw Error('UDIM 合图暂不支持视图层材质覆盖，请使用原始材质');
   let objects=null,lighting=paint.renderLighting;
   if(layer.collections.length){
     const {collections=[],members={}}=paint.sceneCollections??{};

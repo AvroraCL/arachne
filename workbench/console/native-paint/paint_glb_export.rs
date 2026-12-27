@@ -73,6 +73,7 @@ struct SceneExport {
     texture_layout: HashMap<String, udim_delivery::Layout>,
     #[serde(default)]
     render_udim_tiles: bool,
+    render_material: Option<String>,
     #[serde(default, rename = "verifyNativeUV")]
     verify_native_uv: bool,
 }
@@ -865,6 +866,18 @@ fn export_scene<T>(
     paint: Option<PaintLayers>,
     write: impl FnOnce(&Path, &[u8], &[u8]) -> io::Result<T>,
 ) -> Result<(T, Vec<udim_delivery::Atlas>)> {
+    if let Some(name) = &config.render_material {
+        // A material override belongs only to an internal view-layer copy.
+        // Never flatten the source or a user's regular GLB export.
+        if !config.render_udim_tiles || paint.is_none()
+            || !config.texture_layout.get(name).is_some_and(|l| l.active())
+        {
+            return Err("视图层 UDIM 材质覆盖缺少瓦片或临时渲染输入".into());
+        }
+        config.texture_layout.retain(|id, _| id == name);
+        config.source_materials.retain(|id, _| id == name);
+        config.glass_surfaces.retain(|id, _| id == name);
+    }
     let data = checked(&config.model.file, &config.model.sha256)?;
     let model = RegisteredGlb::parse(&data)?;
     let check_uv = config.verify_native_uv
@@ -931,6 +944,12 @@ fn export_scene<T>(
     if let Some(paint) = paint {
         let mut stacks = IndexMap::from([(paint.material, paint.primary)]);
         stacks.extend(paint.texture_sets);
+        if let Some(name) = &config.render_material {
+            stacks.retain(|id, _| id == name);
+            if stacks.is_empty() {
+                return Err(format!("缺少视图层材质烘焙结果：{name}").into());
+            }
+        }
         for (name, stack) in &stacks {
             if (side == 8192) != stack.high_resolution.is_some() {
                 return Err(format!("材质 {name} 缺少匹配的原生烘焙输入").into());
@@ -945,7 +964,11 @@ fn export_scene<T>(
     let tiled = atlas_source.is_some();
     let atlases = if let Some(data) = atlas_source {
         // The source UV digest was checked above. Only the output copy is remapped.
-        let model = RegisteredGlb::parse(&data)?;
+        let mut model = RegisteredGlb::parse(&data)?;
+        if let Some(name) = &config.render_material {
+            let slot = paint_material_slot(&materials, name)?;
+            udim_delivery::override_slot(&mut model, &mut meshes, slot)?;
+        }
         udim_delivery::apply(
             &config.texture_layout, config.render_udim_tiles, config.asset_files.as_ref(), &model,
             &mut scene, &mut meshes, &mut materials, &mut textures,
@@ -1067,6 +1090,16 @@ fn apply_glass_surfaces(
     Ok(())
 }
 
+fn paint_material_slot(materials: &[Object], name: &str) -> Result<usize> {
+    let mut matches = materials.iter().enumerate().filter_map(|(i, material)| {
+        (field::<String>(material, "name").ok().flatten().as_deref() == Some(name)).then_some(i)
+    });
+    match (matches.next(), matches.next()) {
+        (Some(index), None) => Ok(index),
+        _ => Err(format!("无法唯一定位登记涂装材质：{name}").into()),
+    }
+}
+
 fn apply_paint_layers(
     stacks: IndexMap<String, Stack>,
     materials: &mut [Object],
@@ -1074,24 +1107,11 @@ fn apply_paint_layers(
     textures: &mut Textures,
 ) -> Result<()> {
     for (name, stack) in stacks {
-        let matching: Vec<_> = materials
-            .iter()
-            .enumerate()
-            .filter_map(|(i, material)| {
-                field::<String>(material, "name")
-                    .ok()
-                    .flatten()
-                    .filter(|m| m == &name)
-                    .map(|_| i)
-            })
-            .collect();
-        let [index] = matching.as_slice() else {
-            return Err(format!("无法唯一定位登记涂装材质：{name}").into());
-        };
+        let index = paint_material_slot(materials, &name)?;
         let mut present = false;
         for mesh in meshes {
             for part in required::<Vec<Object>>(mesh, "primitives")? {
-                if field::<usize>(&part, "material")? == Some(*index) {
+                if field::<usize>(&part, "material")? == Some(index) {
                     present = true;
                     if !required::<Object>(&part, "attributes")?.contains_key("TEXCOORD_0") {
                         return Err(format!("登记涂装材质缺少原 UV：{name}").into());
@@ -1102,7 +1122,7 @@ fn apply_paint_layers(
         if !present {
             return Err(format!("登记涂装材质缺少原 UV：{name}").into());
         }
-        paint_material(&mut materials[*index], textures, &stack)?;
+        paint_material(&mut materials[index], textures, &stack)?;
     }
     Ok(())
 }

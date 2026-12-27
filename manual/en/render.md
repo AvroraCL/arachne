@@ -96,7 +96,7 @@ Open Render → View Layers. In M-01, create a Body layer, select the body colle
 
 - With no collection selected, all visible objects render. Parent collections include their children. Hidden objects stay hidden.
 - Turn off Follow Scene Lighting to select individual lights. The scene environment and sky remain active.
-- Material overrides apply only to that output. UDIM atlases currently require the original materials.
+- A material override affects only that output. A UDIM override reads the tile under each part’s own UVs. A regular material override skips the other materials’ tile atlases.
 - Each job captures the submitted revision. Later edits leave queued jobs unchanged. Multilayer EXR controls the channels within each output independently of view layers.
 
 ## Composite saved passes

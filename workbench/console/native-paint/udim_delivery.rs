@@ -318,6 +318,33 @@ impl Channel {
     }
 }
 
+// Route original primitives and any per-instance modeling copies through
+// the chosen layer before splitting into tile variants. Overriding after
+// packing would sample the wrong tile whenever two materials share a UV.
+pub(super) fn override_slot(
+    model: &mut RegisteredGlb<'_>,
+    meshes: &mut [Object],
+    slot: usize,
+) -> Result<()> {
+    for binding in &mut model.plan.primitives {
+        if binding.uv < 0 {
+            return Err(format!(
+                "视图层 UDIM 覆盖需要 UV，节点 {} 的图元 {} 缺少 UV",
+                binding.node, binding.primitive
+            ).into());
+        }
+        binding.material = slot as isize;
+    }
+    for mesh in meshes {
+        let mut primitives: Vec<Object> = required(mesh, "primitives")?;
+        for part in &mut primitives {
+            set(part, "material", slot)?;
+        }
+        set(mesh, "primitives", primitives)?;
+    }
+    Ok(())
+}
+
 pub(super) fn apply(
     layouts: &HashMap<String, Layout>,
     render_tiles: bool,
