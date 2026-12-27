@@ -87,6 +87,14 @@ pub(crate) fn write_png(
     target: Option<&str>,
     out: impl Write,
 ) -> Result<bool> {
+    // Explicit 8-bit delivery in the original profile goes through the
+    // legacy framed encoder. Keep its ties-to-even quantization.
+    if !wide && target.is_some_and(|target| {
+        input.embedded_documents.get(&input.image_document_id)
+            .is_none_or(|doc| doc["colorSpace"].as_str().unwrap_or("srgb") == target)
+    }) {
+        return Ok(false);
+    }
     write_png_region(input, wide, target, None, out)
 }
 
@@ -135,10 +143,14 @@ fn write_png_output(
     };
     let target = target.unwrap_or(space);
     let target_gray = gray_space(target);
-    let conversion: Option<Transform<u8, u8>> = if target != space {
-        if !wide {
-            return Ok(false);
-        }
+    // Converted 8-bit copies used to materialize a complete floating-point
+    // canvas before write_frame_png. Keep its quantizer, ICC transform and
+    // adaptive filter, but transform complete rows directly in the tile band.
+    let convert_bytes = !wide && target != space;
+    if convert_bytes && (gray || target_gray) {
+        return Ok(false);
+    }
+    let conversion: Option<Transform<u8, u8>> = if wide && target != space {
         Some(Transform::new_flags(
             &profile(profile_bytes(space)?)?,
             png_format(gray),
@@ -170,10 +182,11 @@ fn write_png_output(
     // Legacy 4K transforms used full rows. A fractional box blur is
     // mathematically local, but re-starting its prefix sum can change the
     // unassociated RGB of pixels whose alpha rounds to zero in a PNG.
-    let preserve_blur_rows = (density == 1 || channel.is_some()) && drawn.clone().any(|l| matches!(
+    let use_editing_color = editing_png || convert_bytes || channel.is_some();
+    let preserve_blur_rows = (density == 1 || use_editing_color) && drawn.clone().any(|l| matches!(
         l["adjustment"]["type"].as_str(), Some("gaussianBlur" | "unsharpMask")
     ));
-    if (editing_png || channel.is_some()) && preserve_blur_rows {
+    if use_editing_color && preserve_blur_rows {
         return Ok(false);
     }
     let local = width == bw as f64
@@ -223,11 +236,15 @@ fn write_png_output(
     // Decide on the fallback before writing a PNG header. Editing PNGs
     // round ties to even, unlike high-resolution output. Reuse the original
     // quantizer and adaptive filter so saved bytes stay identical.
-    let use_editing_color = editing_png || channel.is_some();
     if use_editing_color && tiles.is_none() {
         return Ok(false);
     }
     let editing_color = use_editing_color.then(|| crate::color_pixels::ColorEncoding::working(space));
+    let output_icc = if convert_bytes {
+        Some((profile_bytes(space)?, profile_bytes(target)?))
+    } else {
+        None
+    };
     let compose = |write_rows: &mut dyn FnMut(&[u8]) -> std::io::Result<()>| -> Result<()> {
         if let Some((tile, pad, side, cached)) = tiles {
             let start = |pos: usize| pos.saturating_sub(pad).min(res - side);
@@ -280,7 +297,17 @@ fn write_png_output(
                         }
                     }
                 }
-                write_rows(&rows[..n * w * bpp])?;
+                let band = &mut rows[..n * w * bpp];
+                if let Some((source, target)) = output_icc {
+                    // Borrow the cached transform only after compositing. An
+                    // image inside a tile may use the same ICC cache itself.
+                    crate::icc_pixels::with_rgba_conversion(source, target, w, |convert| {
+                        for row in band.as_chunks_mut::<4>().0.chunks_exact_mut(w) {
+                            convert(row);
+                        }
+                    })?;
+                }
+                write_rows(band)?;
             }
             sources::finish(cached)?;
         } else {
@@ -324,7 +351,7 @@ fn write_png_output(
         info.bit_depth = png::BitDepth::Sixteen;
     }
     let mut png = png::Encoder::with_info(out, info)?;
-    png.set_filter(if editing_png { png::Filter::Adaptive } else { png::Filter::Sub });
+    png.set_filter(if editing_png || convert_bytes { png::Filter::Adaptive } else { png::Filter::Sub });
     png.set_deflate_compression(png::DeflateCompression::Level(3));
     let mut writer = png.write_header()?;
     let mut stream = writer.stream_writer()?;

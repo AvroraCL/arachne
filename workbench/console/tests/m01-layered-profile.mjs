@@ -15,8 +15,8 @@ const {createPaint,runPaintCommands,exportLayeredImage,importLayeredImage,imageE
 const {stop}=await import('../jobs.mjs');
 const {paintToolsExecutable}=await import('../paint-tools.mjs');
 
-async function samples(doc,documentId){
-  const input=await imageExportInput(doc,{documentId,revision:doc.revision});
+async function samples(doc,documentId,settings={}){
+  const input=await imageExportInput(doc,{documentId,revision:doc.revision,...settings});
   const png=execFileSync(paintToolsExecutable(),['image-export'],{input:JSON.stringify(input)});
   return readSamples(png);
 }
@@ -68,6 +68,10 @@ async function check(space,bitDepth,width){
       const converted=await readSamples(path.join(scratch,'merged.png'));
       assert.equal(converted.next[3],ref.next[3]);
       assert.notDeepEqual(converted.next,ref.next,'compatibility copy must actually convert to sRGB');
+      if(bitDepth===8){
+        const png=await samples(doc,documentId,{outputSpace:'srgb'});
+        assert.ok(converted.raw.equals(png.raw),'PNG and layered delivery must use the same RGB and alpha');
+      }
       await assert.rejects(exportLayeredImage(doc,{documentId,format,colorSpace:'unknown'},{scratch}),/颜色空间/);
     }
   }

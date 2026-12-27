@@ -113,6 +113,39 @@ mod tests {
     }
 
     #[test]
+    fn converted_8k_leaf_matches_legacy_icc_rows_across_a_tile_boundary() -> Result<()> {
+        // Two green and two clear columns straddle the center of the 8K grid.
+        // Alpha 0.3 encodes to 76.5 before the old framed quantizer rounds.
+        let mut input: DocumentInput = serde_json::from_value(json!({
+            "imageDocumentId":"board","assets":{},
+            "paint":{"imageDocuments":{"board":{"width":8192,"height":128,"colorSpace":"display-p3",
+            "layers":[{"id":"ink","kind":"pixel","visible":true,"opacity":1,"blend":"normal",
+                "maskEnabled":false,"maskBase":1,
+                "strokes":[{"uv":true,"rect":[0.48,0.49,0.5,0.51],"color":"#00ff00",
+                    "opacity":0.3,"erase":false}]}]}}}
+        }))?;
+        input.merge_documents();
+        let mut actual = Vec::new();
+        assert!(write_png_region(
+            &input,
+            false,
+            Some("srgb"),
+            Some([4094, 62, 4, 3]),
+            &mut actual
+        )?);
+        let expected =
+            crate::document_png::encode_working_png([4, 3], "display-p3", "srgb", |write| {
+                for _ in 0..3 {
+                    write(&mut [[0, 255, 0, 76], [0, 255, 0, 76], [0; 4], [0; 4]])?;
+                }
+                Ok(())
+            })
+            .map_err(|_| "ICC encoding failed")?;
+        assert_eq!(actual, expected);
+        Ok(())
+    }
+
+    #[test]
     fn crossing_tile_edges_uses_identical_native_pixels() -> Result<()> {
         // A short wide board exercises the 8K path without allocating an 8K test image.
         let (width, height) = (4101, 123);

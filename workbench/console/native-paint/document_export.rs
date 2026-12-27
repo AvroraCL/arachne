@@ -56,7 +56,6 @@ pub fn write_document_export(input: impl Read, mut output: impl Write) -> Result
     } else if request.image_proof.is_none()
         && request.export_exr.is_none()
         && request.export_profile.is_none()
-        && (request.export_color_space.is_none() || request.png_depth == Some(16))
         && request.document.image_view_size.is_none()
         && crate::document_raster::precision::write_png(
             &request.document,
