@@ -348,12 +348,35 @@ test('8K transformed gradient samples its original polygon and feather in both n
   const {paint,edit,check}=nativeSelectionBoard();
   edit({action:'addLayer',kind:'gradient',layerId:'ramp',patch:{gradient:{
     kind:'linear',start:[.25,.48],end:[.76,.59],colors:['#f58967','#5d3daf'],alpha:[.8,.38],
-    clip:[.35,.42,.65,.58],polygon:[[.35,.42],[.65,.58],[.35,.58]],feather:9.25
+    clip:[.35,.42,.65,.58],polygon:[[.35,.42],[.65,.58],[.35,.58]],feather:9
   }}});
   const layer=paint.imageDocuments.art.layers[0];
   for(const gradientTransform of [[.9,.07,-.03,.81,.065,.06],[-1,0,0,1,1,0]]){
     layer.gradientTransform=gradientTransform;
     await check([[4009,9,87,81],[4096,9,97,81],[4095,63,3,3]]);
+  }
+});
+
+test('affine and warped mask gradient clips keep the original nearest coverage at 8K',async()=>{
+  const {imageLivePatchPlan}=await import('../public/image-layout.mjs');
+  const {paint,edit,check}=nativeSelectionBoard();
+  const maskGradient={kind:'radial',start:[.5,.52],end:[.35,.41],colors:['#151515','#ededed'],
+    alpha:[.95,.88],clip:[.42,.4,.50,.6]};
+  edit({action:'addLayer',kind:'pixel',layerId:'ink',patch:{maskEnabled:true,maskBase:.55,maskGradient}});
+  edit({action:'stroke',target:'pixels',layerId:'ink',stroke:{uv:true,rect:[.3,.43,.7,.57],opacity:.83,color:'#af3689',erase:false}});
+  const image=paint.imageDocuments.art,layer=image.layers[0],identity=[1,0,0,1,0,0];
+  const placement=[.35,0,0,.31,.325,.345];
+  const to={mode:'smooth',u:[0,.5,1],v:[0,.5,1],points:[
+    [0,0],[.5,0],[1,0],[0,.5],[.502,.51],[1,.5],[0,1],[.5,1],[1,1]]};
+  layer.maskTransform=[1.01,-.03,.03,.977,-.02,.0265];
+  for(const warped of [false,true]){
+    if(warped){
+      layer.maskWarpSteps=[{space:identity,placement,to}];
+      layer.maskFeather=2.4;
+      layer.maskGradient={...maskGradient,feather:4};
+    }
+    assert.equal(imageLivePatchPlan({...image}).localEdits,true);
+    await check([[4017,9,79,81],[4096,9,103,81],[4059,17,121,85]]);
   }
 });
 
@@ -373,15 +396,15 @@ test('native zoom skips hidden stacks while a mask-only request can inspect thei
   assert.ok(pixels.subarray(1).every((v,i)=>v===(i%4===3||(i>>2)%79===33?255:0)));
 
   // Standalone renderer callers may submit the whole stack without the
-  // workbench's visibility filtering. The disabled group owns a global clip.
+  // workbench's visibility filtering. A hidden rotation needs no global replay.
   const input=imageNativeRegionInput(doc,origin);
   const group={id:'g',kind:'group',visible:false,opacity:1,blend:'normal',maskEnabled:false};
-  const gradient={...group,id:'ramp',kind:'gradient',parentId:'g',visible:true,
-    gradientTransform:[1,0,0,1,.2,0],gradient:{kind:'linear',start:[.2,.5],end:[.8,.5],
-      colors:['#d08022','#2d63c0'],alpha:[1,0],clip:[.15,.15,.85,.85]}};
+  const transformed={...group,id:'moved',kind:'pixel',parentId:'g',visible:true,strokes:[{
+    transformUV:{rect:[0,0,1,1],offset:[.1,0],scale:[1,1],angle:31,interpolation:'nearest'}
+  }]};
   const blank=preview(input);
   assert.equal(blank[0],78);
-  input.paint.imageDocuments.art.layers=[group,gradient];
+  input.paint.imageDocuments.art.layers=[group,transformed];
   assert.deepEqual(preview(input),blank);
   group.visible=true;
   group.opacity=0;

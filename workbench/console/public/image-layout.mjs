@@ -16,8 +16,7 @@ export function imageLivePatchPlan(image){
     const {patchable,localEdits,bleed,detailTile}=planImageLivePatch({width,height,frame,
       layers:layers.map(layer=>({id:layer.id,kind:layer.kind,parentId:layer.parentId,
         needsStack:Boolean(layer.clipped||layer.edgeDecontaminate||layer.warp&&!layer.maskWarpSteps?.length||
-          layer.maskWarpSteps?.some(step=>!step.space||!step.placement)||
-          (layer.maskTransform||layer.maskWarpSteps?.length)&&layer.maskGradient?.clip),
+          layer.maskWarpSteps?.some(step=>!step.space||!step.placement)),
         adjustment:layer.kind==='adjustment'?{
           type:layer.adjustment?.type,radius:layer.adjustment?.radius,count:layer.adjustment?.count,
           offsetX:layer.adjustment?.offsetX,offsetY:layer.adjustment?.offsetY

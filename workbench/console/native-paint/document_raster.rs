@@ -53,12 +53,6 @@ fn pixel_strokes(layer: &Value) -> &[Value] {
     layer["strokes"].as_array().map_or(&[], Vec::as_slice)
 }
 
-fn has_mask_warps(layer: &Value) -> bool {
-    layer["maskWarpSteps"]
-        .as_array()
-        .is_some_and(|steps| !steps.is_empty())
-}
-
 fn spatial_adjustment(adjustment: &Value) -> Option<bool> {
     match adjustment["type"].as_str() {
         Some("gaussianBlur") => Some(false),
@@ -79,11 +73,6 @@ fn padded_window_at<'a>(
     let mut moved = Vec::new();
     for (index, entry) in authored {
         filter_padding += crate::filter_footprint::filter_margin(&entry["adjustment"], density)?;
-        if (has_mask_warps(entry) || !entry["maskTransform"].is_null())
-            && !entry["maskGradient"]["clip"].is_null()
-        {
-            return None;
-        }
         let mut feather = entry["maskGradient"]["feather"].as_f64().unwrap_or(0.0);
         if entry["gradientTransform"].is_null() {
             feather = feather.max(entry["gradient"]["feather"].as_f64().unwrap_or(0.0));
@@ -1110,33 +1099,6 @@ impl Canvas<'_> {
         }
         let mut sources = StrokeSources::new(self.assets);
         let base = raw["maskBase"].as_f64().unwrap_or(1.0);
-        let ramp = &raw["maskGradient"];
-        let gradient = if ramp.is_null() {
-            None
-        } else {
-            let spec = GradientInput::deserialize(ramp)?;
-            let stop = |i: usize| -> Result<f32> {
-                let ink = f64::from(color_bytes(spec.colors[i])?[0]) / 255.0;
-                let alpha = spec.alpha[i];
-                Ok((ink * alpha + base * (1.0 - alpha)) as f32)
-            };
-            Some(AuthoredGradient {
-                axes: [spec.start[0], spec.start[1], spec.end[0], spec.end[1]],
-                stops: [stop(0)?, stop(1)?],
-                radial: spec.kind == "radial",
-                space: Option::<[f64; 6]>::deserialize(&ramp["maskSpace"])?
-                    .unwrap_or(DEFAULT_MASK_SPACE),
-                step: Option::<usize>::deserialize(&ramp["maskWarpIndex"])?.unwrap_or(0),
-                clip: spec
-                    .clip
-                    .map(|rect| {
-                        sources
-                            .take_selection(self.grid, rect, &spec.selection)
-                            .map(|clip| (rect, clip))
-                    })
-                    .transpose()?,
-            })
-        };
         let warps = raw["maskWarpSteps"]
             .as_array()
             .into_iter()
@@ -1159,24 +1121,47 @@ impl Canvas<'_> {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        if gradient
-            .as_ref()
-            .is_some_and(|gradient| gradient.step > warps.len())
-        {
-            return Err("渐变蒙版变形起点无效".into());
-        }
         let transformed = raw.get("maskTransform").is_some() || !warps.is_empty();
-        let mask = AuthoredMask {
+        let mut mask = AuthoredMask {
             grid: self.grid,
             current: Option::<[f64; 6]>::deserialize(&raw["maskTransform"])?
                 .unwrap_or(DEFAULT_MASK_SPACE),
-            gradient,
+            gradient: None,
             base,
             density,
             feather: raw["maskFeather"].as_f64().unwrap_or(0.0),
             transformed,
             warps,
         };
+        let ramp = &raw["maskGradient"];
+        if !ramp.is_null() {
+            let spec = GradientInput::deserialize(ramp)?;
+            let stop = |i: usize| -> Result<f32> {
+                let ink = f64::from(color_bytes(spec.colors[i])?[0]) / 255.0;
+                let alpha = spec.alpha[i];
+                Ok((ink * alpha + base * (1.0 - alpha)) as f32)
+            };
+            let space = Option::<[f64; 6]>::deserialize(&ramp["maskSpace"])?
+                .unwrap_or(DEFAULT_MASK_SPACE);
+            let step = Option::<usize>::deserialize(&ramp["maskWarpIndex"])?.unwrap_or(0);
+            if step > mask.warps.len() {
+                return Err("渐变蒙版变形起点无效".into());
+            }
+            let mapped = space != mask.current || step != mask.warps.len();
+            let clip = spec.clip.map(|rect| {
+                let grid = mask.source_grid(space, step);
+                gradient_selection(&mut sources, rect, &spec.selection, grid, mapped)
+                    .map(|selection| (rect, selection))
+            }).transpose()?;
+            mask.gradient = Some(AuthoredGradient {
+                axes: [spec.start[0], spec.start[1], spec.end[0], spec.end[1]],
+                stops: [stop(0)?, stop(1)?],
+                radial: spec.kind == "radial",
+                space,
+                step,
+                clip,
+            });
+        }
         let saved = raw["maskStrokes"].as_array().map_or(&[][..], Vec::as_slice);
         let strokes = decode_strokes::<MaskStroke>(saved)?;
         let bitmap = crate::feather_mask::Bitmap::open(raw, self.assets, self.mask_cache)?;

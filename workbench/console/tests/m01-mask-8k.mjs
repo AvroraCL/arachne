@@ -29,6 +29,19 @@ async function exportImage(doc,name){
   assert.deepEqual([info.width,info.height,info.channels,info.depth],[width,height,4,'ushort']);
   return file;
 }
+async function checkTiles(doc,name){
+  const revision=doc.revision;
+  const file=path.join(tmp.path,name+'.png');
+  await livePaint(await imageExportInput(doc,{revision,documentId,pngDepth:8}),{outputFile:file});
+  for(const nativeRegion of [[3837,935,259,172],[4096,935,179,172],[4011,965,149,126]]){
+    const [left,top,width,height]=nativeRegion;
+    const crop=await sharp(file).extract({left,top,width,height}).ensureAlpha().raw().toBuffer();
+    const tile=await livePaint(imageNativeRegionInput(doc,{revision,documentId,nativeRegion}));
+    assert.equal(tile[0],78);
+    assert.ok(crop.some(byte=>byte>0));
+    assert.ok(tile.subarray(1).equals(crop),name+' detail mismatch at '+nativeRegion);
+  }
+}
 async function decode(file){
   const pixels=await sharp(file).toColourspace('rgb16').raw({depth:'ushort'}).toBuffer();
   return new Uint16Array(pixels.buffer,pixels.byteOffset,pixels.length/2);
@@ -105,16 +118,23 @@ try{
     op('stroke',{layerId:'ink',target:'mask',stroke:{...pathStroke,value:.75}}),
     op('stroke',{layerId:'trim',target:'pixels',stroke:{...pathStroke,color:'#ef6b41',erase:false}})
   ]});
-  const revision=brushed.revision;
-  const file=path.join(tmp.path,'brushed.png');
-  await livePaint(await imageExportInput(brushed,{revision,documentId,pngDepth:8}),{outputFile:file});
-  for(const nativeRegion of [[3837,935,259,172],[4096,935,179,172],[4011,965,149,126]]){
-    const [left,top,width,height]=nativeRegion;
-    const crop=await sharp(file).extract({left,top,width,height}).ensureAlpha().raw().toBuffer();
-    const tile=await livePaint(imageNativeRegionInput(brushed,{revision,documentId,nativeRegion}));
-    assert.equal(tile[0],78);
-    assert.ok(crop.some(byte=>byte>0));
-    assert.ok(tile.subarray(1).equals(crop),'brush detail mismatch at '+nativeRegion);
-  }
+  await checkTiles(brushed,'brushed');
   console.log('PASS M-01 feathered brush and mask strokes with live shadow match the adjoining native regions');
+
+  const ramp=await runPaintCommands(brushed,{revision:brushed.revision,operations:[
+    op('addLayer',{kind:'gradient',layerId:'ramp',patch:{
+      gradient:{kind:'linear',start:[.26,.45],end:[.76,.57],colors:['#9859d6','#4a88f0'],alpha:[.85,.38],
+        clip:[.35,.42,.65,.58],polygon:[[.35,.42],[.65,.58],[.35,.58]],feather:9},
+      maskEnabled:true,maskBase:.55,maskFeather:2.4,
+      maskGradient:{kind:'radial',start:[.5,.52],end:[.35,.41],colors:['#151515','#ededed'],
+        alpha:[.95,.88],clip:[.42,.4,.50,.6],feather:4}
+    }}),
+    op('layoutLayers',{transforms:[{layerIds:['ramp'],pivot:[.5,.5],offset:[.001,0],scale:.87,angle:11}]})
+  ]});
+  const layer=board(ramp).layers.find(l=>l.id==='ramp');
+  assert.ok(layer.gradientTransform&&layer.maskTransform);
+  await exportImage(ramp,'ramp16');
+  await checkTiles(ramp,'ramp');
+  assert.deepEqual(board(travel(id,ramp.revision,'undo',1)),board(brushed));
+  console.log('PASS M-01 transformed gradient, mask, adjacent native tiles and undo');
 }finally{stopLivePaint();await stop();}

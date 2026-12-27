@@ -237,13 +237,6 @@ impl Bitmap {
     }
 }
 
-/// Rust-only descriptor for the duration of the drawing callback. Older
-/// callers continue to pass identical DocumentMask and DrawingMask records.
-pub(super) struct BitmapPlan<'a> {
-    pub(super) plan: &'a DocumentMask,
-    pub(super) bitmap: &'a Bitmap,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
