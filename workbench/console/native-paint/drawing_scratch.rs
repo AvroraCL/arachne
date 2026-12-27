@@ -29,6 +29,12 @@ impl DrawingScratch {
         let bytes = length.checked_mul(size_of::<Pixel>())
             .filter(|&bytes| bytes <= isize::MAX as usize)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "drawing scratch is too large"))?;
+        // Top-level groups and clipping stacks often cover just a small
+        // part of a large canvas. Leave untouched zero pages to the OS.
+        // Nested composites retain their existing file-backed spill policy.
+        if !spill && bytes >= FILE_THRESHOLD {
+            return Self::anonymous(length);
+        }
         let storage = if spill && bytes >= FILE_THRESHOLD {
             let mut file = temporary_file(&std::env::temp_dir())?;
             // Extending by a write also defines the unwritten bytes on Windows.
@@ -132,6 +138,12 @@ mod tests {
         assert!(matches!(small.storage, Storage::Memory(_)));
         assert_eq!(small.pixels(), &[[0.0; 4]; 16]);
         let count = FILE_THRESHOLD / size_of::<Pixel>();
+        let mut top = DrawingScratch::new(count, false).unwrap();
+        assert!(matches!(top.storage, Storage::Mapped(_)));
+        assert_eq!(top.pixels()[0], [0.0; 4]);
+        top.pixels()[count / 2] = [1.; 4];
+        assert_eq!(top.pixels()[count - 1], [0.0; 4]);
+        drop(top);
         let mut mapped = DrawingScratch::new(count, true).unwrap();
         assert!(matches!(mapped.storage, Storage::Mapped(_)));
         assert_eq!(mapped.pixels().len(), count);
