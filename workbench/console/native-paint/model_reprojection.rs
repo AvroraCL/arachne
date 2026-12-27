@@ -293,29 +293,71 @@ fn match_faces(
     Ok(())
 }
 
+// A second material can need an update while this one is periodic and
+// completely untouched. Verify its exact binding before bypassing the 0–1
+// projection and its potentially large pair of compressed identity tables.
+fn same_surface(a: &ValidPrimitive<'_>, b: &ValidPrimitive<'_>) -> bool {
+    let (Some(left), Some(right)) = (&a.uv, &b.uv) else {
+        return false;
+    };
+    let n = a.positions.shape.count;
+    n == b.positions.shape.count
+        && (0..n).all(|i| {
+            left.vector::<2>(i) == right.vector::<2>(i)
+                && a.positions.vector::<3>(i) == b.positions.vector::<3>(i)
+        })
+        && a.vertex_order().eq(b.vertex_order())
+}
+
 pub(super) fn plan(
     old: &RegisteredGlb<'_>,
     new: &RegisteredGlb<'_>,
     materials: &[String],
 ) -> Result<Vec<Transfer>> {
-    let mut changes = std::collections::BTreeMap::<String, Acc>::new();
+    let mut changes = std::collections::BTreeMap::<String, Vec<_>>::new();
     for (a, b) in old.plan.primitives.iter().zip(&new.plan.primitives) {
         let name = old.material_label(a.material);
-        if !materials.iter().any(|m| m == name) {
-            continue;
+        if materials.iter().any(|m| m == name) {
+            changes.entry(name.into()).or_default().push((a, b));
         }
-        let acc = changes.entry(name.into()).or_default();
-        match_faces(
-            &faces(&old.primitive(a)?, false)?,
-            &faces(&new.primitive(b)?, false)?,
-            b.node,
-            b.primitive,
-            acc,
-        )?;
     }
     let mut out = Vec::new();
     let labels = std::cell::LazyCell::new(|| Labels::read(new));
-    for (material, a) in changes {
+    for (material, parts) in changes {
+        let mut unchanged = true;
+        let mut matched = 0;
+        for &(left, right) in &parts {
+            let src = old.primitive(left)?;
+            if !same_surface(&src, &new.primitive(right)?) {
+                unchanged = false;
+                break;
+            }
+            matched += src.triangle_count();
+        }
+        if unchanged && matched > 0 {
+            out.push(Transfer {
+                material,
+                tiled: false,
+                matched,
+                missed: 0,
+                removed: 0,
+                examples: vec![],
+                checks: vec![],
+                from: String::new(),
+                to: String::new(),
+            });
+            continue;
+        }
+        let mut a = Acc::default();
+        for (left, right) in parts {
+            match_faces(
+                &faces(&old.primitive(left)?, false)?,
+                &faces(&new.primitive(right)?, false)?,
+                right.node,
+                right.primitive,
+                &mut a,
+            )?;
+        }
         if a.from.is_empty() {
             return Err(format!(
                 "「{material}」没有可安全迁移的面，未替换模型{}",

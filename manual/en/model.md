@@ -121,6 +121,8 @@ Save a copy, apply pending modeling transforms and update the GLB from the File 
 
 If the original material is missing, restore its name in the source file. If it still exists, assign it to the indicated object and primitive again. Unresolved names or assignments block the update.
 
+A slot with the same name and no base color texture retains its repeat-UV setting. An explicit opt-out or the new texture’s sampler takes priority. Updating another material’s UVs leaves untouched repeating surfaces in place. Changing a repeating layout itself still requires 0–1 UVs for paint transfer.
+
 If some faces are unmatched, select a sample in 迁移涂装. Each material lists up to eight examples, prioritizing distinct objects, primitives and reasons. The preview isolates the new primitive and highlights the affected triangle in orange. Drag to rotate, scroll to zoom, use 聚焦问题面 for a close-up and 查看图元 for an overview. A small face has an orange ring. Click it to zoom in. Cancel leaves the project unchanged. If a primitive is too large or 3D preview is unavailable, open 迁移报告 for the locations and reasons.
 
 - Shared UVs are safe when they sample the same original coordinates. If two different paint regions would land in the same place, or a destination triangle collapses to a point or line, the update stops. Use the object and face numbers to separate the islands or unwrap the affected faces again.

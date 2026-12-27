@@ -278,19 +278,46 @@ impl Replay {
     }
 }
 
-fn verify_update(config: &Config, model: &RegisteredGlb<'_>, metadata: &SceneMetadata, uv: &str) -> Result<()> {
-    let Some(previous_path) = &config.previous_model else { return Ok(()) };
-    with_registered_geometry(previous_path, None, |previous| {
-        verify_replacement(config, previous, model, metadata, uv)
-    })
+// Standalone GLB exports from other DCCs have no record of the user's
+// repeat-UV choice. Match it by normalized material name, never by index.
+// An explicit opt-out or a source image with its own sampler takes priority.
+fn prepare_metadata(
+    config: &Config, model: &RegisteredGlb<'_>, metadata: &mut SceneMetadata, previous: Option<&RegisteredGlb<'_>>,
+) -> Result<(Vec<u8>, Summary)> {
+    let original = previous.filter(|_| !config.authored_topology)
+        .map(|old| serde_json::from_slice::<Object>(old.metadata)).transpose()?;
+    let mut repeating = HashSet::new();
+    if let Some(doc) = &original {
+        for slot in field::<Vec<Object>>(doc, "materials")?.unwrap_or_default() {
+            if let Some(extras) = field::<Object>(&slot, "extras")? {
+                if field::<serde_json::Value>(&extras, "arachneRepeatUV")? == Some(json!(true)) {
+                    if let Some(name) = field::<String>(&slot, "name")? { repeating.insert(name); }
+                }
+            }
+        }
+    }
+    if config.repeat_uv || !repeating.is_empty() {
+        for (name, slot) in metadata.names.iter().zip(&mut metadata.materials) {
+            if !config.repeat_uv && !repeating.contains(name) { continue; }
+            let pbr: Object = field(slot, "pbrMetallicRoughness")?.unwrap_or_default();
+            if pbr.contains_key("baseColorTexture") { continue; }
+            let mut extras: Object = field(slot, "extras")?.unwrap_or_default();
+            if !config.repeat_uv && extras.contains_key("arachneRepeatUV") { continue; }
+            set(&mut extras, "arachneRepeatUV", true)?;
+            set(slot, "extras", extras)?;
+        }
+        set(&mut metadata.document, "materials", &metadata.materials)?;
+    }
+    let normalized = serde_json::to_vec(&metadata.document)?;
+    let summary = summarize(model, &normalized)?;
+    if let (Some(previous), Some(doc)) = (previous, original) {
+        verify_layout(config, previous, model, metadata, &summary.uv, &doc)?;
+    }
+    if previous.is_some() { verify_materials(config, metadata)?; }
+    Ok((normalized, summary))
 }
 
-fn verify_replacement(
-    config: &Config, previous: &RegisteredGlb<'_>, model: &RegisteredGlb<'_>, metadata: &SceneMetadata, uv: &str,
-) -> Result<()> {
-    if !config.authored_topology {
-        verify_layout(config, previous, model, metadata, uv)?;
-    }
+fn verify_materials(config: &Config, metadata: &SceneMetadata) -> Result<()> {
     for (name, material) in metadata.names.iter().zip(&metadata.materials) {
         if config.transmission_materials.contains(name)
             && !field::<Object>(material, "extensions")?.unwrap_or_default().contains_key("KHR_materials_transmission")
@@ -316,10 +343,9 @@ fn display_label(name: &str) -> String {
 }
 
 fn verify_layout(
-    config: &Config, previous: &RegisteredGlb<'_>, model: &RegisteredGlb<'_>, metadata: &SceneMetadata, uv: &str,
+    config: &Config, previous: &RegisteredGlb<'_>, model: &RegisteredGlb<'_>, metadata: &SceneMetadata, uv: &str, old_doc: &Object,
 ) -> Result<()> {
-    let old_doc: Object = serde_json::from_slice(previous.metadata)?;
-    let names: Vec<Object> = field(&old_doc, "nodes")?.ok_or(LAYOUT_CHANGED)?;
+    let names: Vec<Object> = field(old_doc, "nodes")?.ok_or(LAYOUT_CHANGED)?;
     if previous.plan.nodes.len() != model.plan.nodes.len()
         || previous.plan.primitives.len() != model.plan.primitives.len()
     {
@@ -568,20 +594,11 @@ pub(crate) fn register(config: Config) -> Result<Registration> {
 fn register_source(config: Config, mut input: RegistrationSource<'_>) -> Result<Registration> {
     let model = &input.model;
     let mut metadata = SceneMetadata::prepare(model)?;
-    if config.repeat_uv {
-        for slot in &mut metadata.materials {
-            let pbr: Object = field(slot, "pbrMetallicRoughness")?.unwrap_or_default();
-            if pbr.contains_key("baseColorTexture") { continue; }
-            let mut extras: serde_json::Value = field(slot, "extras")?.unwrap_or(json!({}));
-            if !extras.is_object() { return Err("材质 extras 不是对象，无法记录 UV 平铺设置".into()); }
-            extras["arachneRepeatUV"] = json!(true);
-            set(slot, "extras", extras)?;
-        }
-        set(&mut metadata.document, "materials", &metadata.materials)?;
-    }
-    let normalized = serde_json::to_vec(&metadata.document)?;
-    let summary = summarize(model, &normalized)?;
-    verify_update(&config, model, &metadata, &summary.uv)?;
+    let (normalized, summary) = if let Some(path) = &config.previous_model {
+        with_registered_geometry(path, None, |old| prepare_metadata(&config, model, &mut metadata, Some(old)))?
+    } else {
+        prepare_metadata(&config, model, &mut metadata, None)?
+    };
     let selected = choose_material(&config, &metadata, &summary, model)?;
     let (base, rgb) = base_material(&metadata, selected)?;
     let output = config.out.join("model.glb");
