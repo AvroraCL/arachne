@@ -881,3 +881,32 @@ test('UV alignment uses axis-specific pixels and exact typed gaps, leaving model
   assert.ok(Math.abs(.25-.075-world.moves[0]-.008)<1e-8);
   assert.equal(world.spacing,8);
 });
+
+test('UV seams pair only manifold sides in the same primitive and leave unmatched selections intact',async()=>{
+  const {uvSeamPartners,pairedUVSelection}=await import('../public/uv-topology.mjs');
+  function part(primitive,options={}){
+    const positions=[[0,0,0],[1,0,0],[0,1,0],[1,0,0],[0,0,0],[0,-1,0]];
+    const uv=[[0,0],[.5,0],[0,.5],[.7,.5],[.5,.5],[.7,1]];
+    if(options.third){
+      positions.push([0,0,0],[1,0,0],[0,0,1]);uv.push([0,.8],[.5,.8],[0,1]);
+    }
+    const indices=positions.map((_,i)=>i);
+    if(options.groups)options.groups=indices;
+    if(options.unsplit){uv[3]=uv[1];uv[4]=uv[0];}
+    if(options.reversed)[indices[3],indices[4]]=[4,3];
+    return {node:0,primitive,indices,...uvMeshTopology({positions,uv,indices,groups:options.groups})};
+  }
+  const mesh=uvTopology([part(0),part(1)]);
+  const links=uvSeamPartners(mesh);
+  assert.deepEqual([...links],[[0,3],[3,0],[6,9],[9,6]]);
+  assert.equal(links,uvSeamPartners(mesh));
+  const ids=[0,1,9];
+  const peers=pairedUVSelection(mesh,ids,'other');
+  assert.deepEqual(peers,[3,1,6]);
+  assert.deepEqual(pairedUVSelection(mesh,peers,'other'),ids);
+  assert.deepEqual(pairedUVSelection(mesh,ids,'extend'),[0,1,9,3,6]);
+  assert.deepEqual(pairedUVSelection(mesh,[],'unpaired'),[1,2,4,5,7,8,10,11]);
+  for(const opt of [{third:true},{groups:true},{unsplit:true},{reversed:true}]){
+    assert.equal(uvSeamPartners(uvTopology([part(0,opt)])).size,0);
+  }
+});

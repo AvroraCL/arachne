@@ -26,6 +26,15 @@ function worst(stretch){
   }).sort((a,b)=>b.peak-a.peak).slice(0,2);
 }
 try{
+  const {uvTopology,uvSeamPartners,pairedUVSelection}=await import('../public/uv-topology.mjs');
+  const mesh=uvTopology(layout),links=uvSeamPartners(mesh);
+  assert.equal(links.size,2456);
+  assert.equal(pairedUVSelection(mesh,[],'unpaired').length,80);
+  for(const [id,other] of links){
+    assert.equal(links.get(other),id);
+    assert.ok(mesh.edges[id].boundary);
+    assert.notEqual(id,other);
+  }
   const top=worst(inspect(file).stretch);
   const selection=layout.map((p,i)=>top.filter(t=>t.part===i).map(t=>t.island));
   const op={type:'uvAtlas',method:'pack',material,margin:8,rotate:true,correct:true,size,selection};

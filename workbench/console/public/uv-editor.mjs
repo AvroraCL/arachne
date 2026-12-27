@@ -4,7 +4,7 @@ import {uvTexturePages} from './uv-texture-pages.mjs';
 import {createEditorSidebar} from './editor-sidebar.mjs';
 import {createUVSidebar} from './uv-sidebar.mjs';
 import {chromeButton,createContextActions,setShortcutHints} from './area-chrome.mjs';
-import {uvTopology,restoreUVSelection,pickUV,uvBounds,uvTransform,readLinkedUV,modelSelectionFromUV} from './uv-topology.mjs';
+import {uvTopology,restoreUVSelection,pickUV,uvBounds,uvTransform,readLinkedUV,pairedUVSelection,modelSelectionFromUV} from './uv-topology.mjs';
 import {drawUVOverlay,disposeUVOverlay,exportUVLayout} from './uv-overlay.mjs';
 import {showUVRelax} from './uv-relax-dialog.mjs';
 import {showUVAtlas} from './uv-atlas-dialog.mjs';
@@ -102,9 +102,30 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     options.panel=true;options.tab=3;options.compact=false;
     refresh();ctx.onChange();focus();
   }
+  function selectSeam(action){
+    if(!mesh||pending||transform||drag)return;
+    const paired=action==='extend'||action==='other';
+    if(paired&&(mode!==1||!selected.size))return;
+    try{
+      const ids=pairedUVSelection(mesh,selected,action);
+      if(!ids.length){
+        message=paired?'选中的边没有可配对的 UV 接缝':action==='all'?'没有可配对的 UV 接缝':'没有未配对的 UV 边界';
+        refresh();return;
+      }
+      mode=1;options.overlay=true;setSelection(ids);
+      if(paired&&selected.size)frameSelection();
+      ctx.onChange();focus();
+    }catch(error){ctx.error(error);}
+  }
   function selectionItems(){
+    const available=!!mesh&&!pending&&!drag&&!transform;
+    const edge=available&&mode===1&&!!selected.size;
     return [command('全选',()=>selectAll(true),'A',!!mesh),command('取消选择',()=>selectAll(false),'Alt A',!!selected.size),
       command('反选',invert,'Ctrl I',!!mesh),null,command('选择相连 UV',linked,'Ctrl L',!!selected.size),
+      command('选择全部 UV 接缝',()=>selectSeam('all'),'',available),
+      command('选择未配对边界',()=>selectSeam('unpaired'),'',available),
+      command('切换到接缝另一侧',()=>selectSeam('other'),'Alt L',edge),
+      command('扩选接缝两侧',()=>selectSeam('extend'),'Alt Shift L',edge),
       command('选择固定点',selectPins,'Shift P',!!mesh&&!!pins.size&&!pending,'pin'),
       command('从三维视图读取选区',()=>readScene(true),'',!!project.scene),null,...inspection.items()];
   }
@@ -715,6 +736,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     else if(key==='a')selectAll(!event.altKey);
     else if(key==='i'&&mod)invert();
     else if(key==='l'&&mod)linked();
+    else if(key==='l'&&event.altKey){if(!event.repeat)selectSeam(event.shiftKey?'extend':'other');}
     else if(key==='l'&&mesh&&pointer){
       const id=pick(pointer,3);
       if(id>=0){

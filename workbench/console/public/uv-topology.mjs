@@ -69,6 +69,39 @@ export function readLinkedUV(mesh,{node,mode,parts}){
   return uvSelectionLink({mode:kind,parts:links.filter(p=>rows.has(p.primitive))
     .map(p=>({...p,selected:rows.get(p.primitive)}))}).ids;
 }
+// Aliases are local to each mesh primitive. Compute links only on demand,
+// keep them through display-only changes and discard them with the mesh.
+const seams=new WeakMap();
+export function uvSeamPartners(mesh){
+  if(!seams.has(mesh)){
+    const pairs=new Map();
+    for(const parts of mesh.links.values()){
+      for(const [a,b] of uvSelectionLink({mode:1,seams:true,parts}).pairs){
+        pairs.set(a,b);pairs.set(b,a);
+      }
+    }
+    seams.set(mesh,pairs);
+  }
+  return seams.get(mesh);
+}
+
+export function pairedUVSelection(mesh,selected,action){
+  const links=uvSeamPartners(mesh);
+  if(action==='all')return [...links.keys()];
+  if(action==='unpaired'){
+    const ids=[];
+    mesh.edges.forEach(({boundary},id)=>{if(boundary&&!links.has(id))ids.push(id);});
+    return ids;
+  }
+  const peers=[];
+  for(const id of selected)if(links.has(id))peers.push(links.get(id));
+  if(!peers.length)return [];
+  if(action==='extend')return [...new Set([...selected,...peers])];
+  // Repeating the command returns to the original side. Unpaired members
+  // of a mixed selection remain selected throughout the round trip.
+  return [...selected].map(id=>links.get(id)??id);
+}
+
 export function modelSelectionFromUV(mesh,mode,selected,active){
   // As in the 3D edit tools, a component edit has exactly one owner. An
   // island selects its complete faces, never a box of overlapping UV points.

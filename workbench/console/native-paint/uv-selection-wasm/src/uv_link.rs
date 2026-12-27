@@ -22,6 +22,8 @@ struct Part {
 #[derive(Deserialize)]
 struct Request {
     mode: u8,
+    #[serde(default)]
+    seams: bool,
     // Some(empty) deselects in the model. None reads the model selection.
     uv: Option<HashSet<usize>>,
     parts: Vec<Part>,
@@ -35,8 +37,49 @@ fn pair<T: Ord>(a: T, b: T) -> (T, T) {
     }
 }
 
+// A UV seam is exactly two visible UV edges sharing one model edge,
+// not merely a pair of coincident UV coordinates. Count hidden polygon
+// diagonals as incident faces too, so a third face cannot pass this check.
+fn seam_pairs(p: &Part, exposed: &HashMap<(usize, usize), usize>, pairs: &mut Vec<[usize; 2]>) {
+    enum Link {
+        First(u32, usize),
+        Pair([usize; 2]),
+        Invalid,
+    }
+    let mut links = HashMap::new();
+    for (tri, corners) in p.indices.chunks_exact(3).zip(p.corners.chunks_exact(3)) {
+        for i in 0..3 {
+            let j = (i + 1) % 3;
+            let a = p.aliases[tri[i]];
+            let b = p.aliases[tri[j]];
+            if a == b {
+                continue;
+            }
+            let edge = exposed.get(&pair(corners[i], corners[j])).copied();
+            links
+                .entry(pair(a, b))
+                .and_modify(|link| {
+                    *link = match (&*link, edge) {
+                        (Link::First(start, first), Some(second))
+                            if *start != a && *first != second =>
+                        {
+                            Link::Pair([(*first).min(second), (*first).max(second)])
+                        }
+                        _ => Link::Invalid,
+                    };
+                })
+                .or_insert_with(|| edge.map_or(Link::Invalid, |id| Link::First(a, id)));
+        }
+    }
+    pairs.extend(links.into_values().filter_map(|link| match link {
+        Link::Pair(edges) => Some(edges),
+        _ => None,
+    }));
+}
+
 fn translate(req: Request) -> Option<Value> {
     let mut result = Vec::new();
+    let mut pairs = Vec::new();
     let mut uv_ids = BTreeSet::new();
     for p in req.parts {
         if p.indices.len() != p.corners.len()
@@ -78,6 +121,10 @@ fn translate(req: Request) -> Option<Value> {
                 for (i, &[a, b]) in p.edges.iter().enumerate() {
                     matched.insert(pair(a, b), p.edge_base.checked_add(i)?);
                 }
+                if req.seams {
+                    seam_pairs(&p, &matched, &mut pairs);
+                    continue;
+                }
                 for (tri, uv_tri) in p.indices.chunks_exact(3).zip(p.corners.chunks_exact(3)) {
                     for i in 0..3 {
                         let j = (i + 1) % 3;
@@ -113,6 +160,10 @@ fn translate(req: Request) -> Option<Value> {
         if !rows.is_empty() {
             result.push(json!({"primitive":p.primitive,"selected":rows}));
         }
+    }
+    if req.seams {
+        pairs.sort_unstable();
+        return Some(json!({"pairs":pairs}));
     }
     Some(json!({"ids":uv_ids,"parts":result}))
 }

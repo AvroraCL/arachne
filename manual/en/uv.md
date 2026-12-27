@@ -12,6 +12,12 @@ Open the editor-type menu and choose UV 编辑器. Select the set and channel at
 
 Select islands, vertices or edges and press `Shift + W` for alignment and distribution. Fixed gaps use texture width on U and height on V. A gap of 8 on an 8K texture remains 8 pixels after saving. Pixel snapping does not round a manually entered gap again.
 
+### Find both sides of a seam
+
+Use 选择 → 选择全部 UV 接缝 to select pairs of split UV edges that share a single model edge. Press `2` for edge selection. Pick one seam edge and press `Alt + L` to switch to the other side. Press again to return or use `Alt + Shift + L` to select both sides. These actions only change the selection. They do not move or weld UVs.
+
+Pairing stays within one mesh primitive. Use 选择未配对边界 to inspect boundaries left unpaired, including open edges, ambiguous non-manifold junctions, inconsistent winding and primitive boundaries.
+
 ## Pack islands
 
 1. Make a working copy with 文件 → 另存为工程. Pick a camera and a recognizable detail for comparison.
