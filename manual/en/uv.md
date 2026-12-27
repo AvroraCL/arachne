@@ -10,6 +10,8 @@ Open the editor-type menu and choose UV 编辑器. Select the set and channel at
 
 In a multi-tile project, press `Home` for an overview or use 视图 → 定位瓦片 to jump to one tile. Choose 实际大小 to inspect it at its own resolution. The status bar shows the tile and zoom level. 选择 → 选择瓦片 1012 内的岛 selects only islands contained in tile 1012. Islands crossing a border stay out of the selection. Press `F` to frame the selection.
 
+Use UV → 导出 UV 布局 PNG to download a single tile or a ZIP of all tiles containing UV lines. Each transparent PNG uses its own tile resolution. Edges crossing tile borders are clipped separately on each page. Single-tile 1001 projects still download a PNG directly.
+
 `Shift + Z` toggles the overlay. `N` shows a floating sidebar with selection data, keeping the canvas in place. Use `G`, `R` or `S` to move, rotate or scale a selection.
 
 Select islands, vertices or edges and press `Shift + W` for alignment and distribution. Fixed gaps use texture width on U and height on V. A gap of 8 on an 8K texture remains 8 pixels after saving. Pixel snapping does not round a manually entered gap again.

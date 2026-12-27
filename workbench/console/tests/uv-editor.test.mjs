@@ -1097,3 +1097,17 @@ test('frame all UDIM pages, navigate to a single chart, and skip straddling isla
   mesh.positionVersion=1;mesh.points[3]=[2,1];
   assert.deepEqual(pageIslands(mesh,1012),[]);
 });
+
+test('UV outline export covers intermediate tiles without duplicating edges of adjacent whole islands',async()=>{
+  const {navigationPages,layoutEdges}=await import('../public/uv-page-navigation.mjs');
+  const across={island:0,ids:[0,1]},border={island:1,ids:[2,3]},diagonal={island:2,ids:[4,5]};
+  const mesh={points:[[.2,.3],[3.3,.4],[1,.2],[1,.8],[.5,.5],[1.5,-.5],[.5,.2]],
+    groups:[[],[],[],[[0,1],[2,3,6],[4,5]]],edges:[across,border,diagonal]};
+  const pages=layoutEdges(mesh);
+  assert.deepEqual(navigationPages(mesh,{tiles:[]}),[1001,1002,1003,1004,1012]);
+  assert.deepEqual(pages.get(1001),[across,border,diagonal]);
+  assert.deepEqual(pages.get(1002),[across]);
+  assert.deepEqual(pages.get(1003),[across]);
+  assert.deepEqual(pages.get(1012),[diagonal]);
+  assert.deepEqual([...layoutEdges(mesh,1012).values()],[[diagonal]]);
+});

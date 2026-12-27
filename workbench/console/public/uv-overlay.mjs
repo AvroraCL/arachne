@@ -136,21 +136,3 @@ export function drawUVOverlay(canvas,{width,height,size,sizeY=size,left,top},mes
     g.setLineDash([5,4]);g.strokeStyle='white';g.strokeRect(...box);g.setLineDash([]);
   }
 }
-
-export function exportUVLayout(mesh,name,size=4096,height=size){
-  const canvas=document.createElement('canvas');
-  canvas.width=size;canvas.height=height;
-  const g=canvas.getContext('2d');
-  g.beginPath();
-  for(const {ids:[a,b]} of mesh.edges){
-    const [x,y]=mesh.points[a],[u,v]=mesh.points[b];
-    g.moveTo(x*size,y*height);g.lineTo(u*size,v*height);
-  }
-  g.strokeStyle='#191919';g.lineWidth=1.5;g.stroke();
-  canvas.toBlob(blob=>{
-    if(!blob)return;
-    const a=document.createElement('a');
-    a.href=URL.createObjectURL(blob);a.download=name+'-UV.png';a.click();
-    setTimeout(()=>URL.revokeObjectURL(a.href),30000);
-  });
-}

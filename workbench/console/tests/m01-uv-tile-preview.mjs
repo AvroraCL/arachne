@@ -1,9 +1,12 @@
 // Render a crop of M-01's real 4K markings through the UV canvas. A small
 // shared material must not downsample a larger, independent texture at 1:1.
+import {readFile} from 'node:fs/promises';
+import {unzipSync} from 'three/addons/libs/fflate.module.js';
+import sharp from 'sharp';
 import assert from 'node:assert/strict';
 import {withUVBrowser} from './m01-uv-browser.mjs';
 
-await withUVBrowser(async({base,project,page})=>{
+await withUVBrowser(async({base,project,page,a})=>{
   const doc=await (await fetch(base+'/api/projects/'+project)).json();
   const asset=Object.values(doc.paint.assets).find(a=>a.name.includes('M-01'));
   assert.equal(asset.width,4096);
@@ -14,7 +17,20 @@ await withUVBrowser(async({base,project,page})=>{
     }}]})
   });
   assert.ok(response.ok);
-  await page.goto(base+'/paint.html?project='+project,{waitUntil:'domcontentloaded'});
+  const update=async data=>{
+    const revision=(await (await fetch(base+'/api/projects/'+project)).json()).revision;
+    const response=await fetch(base+'/api/projects/'+project+'/paint/mesh-edit',{
+      method:'POST',headers:{Origin:base,'Content-Type':'application/json'},body:JSON.stringify({revision,...data})
+    });
+    assert.ok(response.ok);
+    return response.json();
+  };
+  const {layout}=await update({preview:true,uvMaterial:'Porcelain',uvSet:0});
+  const first=layout[0];
+  await update({operation:{type:'uvEdit',material:'Porcelain',udim:true,changes:[{
+    node:first.node,primitive:first.primitive,points:first.vertices.map(([u,v],i)=>[i,u+1,v-1])
+  }]}});
+  await a.load(project);
   const result=await page.evaluate(async({id,asset})=>{
     const {uvTexturePages}=await import('/uv-texture-pages.mjs');
     const {readTile}=await import('/texture-layout.mjs');
@@ -61,4 +77,28 @@ await withUVBrowser(async({base,project,page})=>{
   console.log('M-01 4K decal at 1:1 over a 512 base',result);
   assert.ok(result.ink>1000);
   assert.equal(result.different,0);
+  async function save(label){
+    await a.menu('导出 UV 布局 PNG');
+    const pending=page.waitForEvent('download');
+    await page.getByRole('menuitem',{name:label,exact:true}).click();
+    const file=await pending;
+    return {name:file.suggestedFilename(),bytes:await readFile(await file.path())};
+  }
+  const single=await save('UDIM 1012');
+  assert.equal(single.name,'Porcelain-UV.1012.png');
+  const archive=await save('全部有线稿的瓦片 (.zip)');
+  const files=unzipSync(archive.bytes);
+  assert.deepEqual(Object.keys(files),['Porcelain-UV.1001.png',single.name]);
+  assert.ok(Buffer.from(files[single.name]).equals(single.bytes));
+  const alpha=async(file,size)=>{
+    const {data,info}=await sharp(file).extractChannel('alpha').raw().toBuffer({resolveWithObject:true});
+    assert.deepEqual([info.width,info.height],[size,size]);
+    assert.ok(data.some(Boolean));
+    return data;
+  };
+  await alpha(files['Porcelain-UV.1001.png'],512);
+  const outline=await alpha(single.bytes,4096);
+  const vertex=first.vertices[first.corners[0]];
+  assert.ok(outline[Math.floor(vertex[1]*4096)*4096+Math.floor(vertex[0]*4096)]>0);
+  console.log('PASS M-01: exported native-size 512 and 4K UV outlines, exact 1012 vertex location and ZIP round-trip');
 });

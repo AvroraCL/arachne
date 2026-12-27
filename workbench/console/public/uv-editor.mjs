@@ -9,7 +9,7 @@ import {createEditorSidebar} from './editor-sidebar.mjs';
 import {createUVSidebar} from './uv-sidebar.mjs';
 import {chromeButton,createContextActions,setShortcutHints} from './area-chrome.mjs';
 import {uvTopology,restoreUVSelection,pickUV,uvBounds,uvTransform,readLinkedUV,pairedUVSelection,modelSelectionFromUV} from './uv-topology.mjs';
-import {drawUVOverlay,disposeUVOverlay,exportUVLayout} from './uv-overlay.mjs';
+import {drawUVOverlay,disposeUVOverlay} from './uv-overlay.mjs';
 import {createStitchSearch} from './uv-stitch-search.mjs';
 import {showUVStitch} from './uv-stitch-dialog.mjs';
 import {showUVRelax} from './uv-relax-dialog.mjs';
@@ -394,6 +394,34 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     }catch(e){ctx.error(e);}
     finally{pending=false;refresh();}
   }
+  let exporting=false;
+  function exportMenu(){
+    const tiles=pages(),enabled=!!mesh&&!pending&&!transform&&!drag&&!exporting;
+    async function output(page){
+      if(!mesh||pending||transform||drag||exporting)return;
+      const before=mesh,name=material(),version=mesh.positionVersion;
+      const origin=project.origin();
+      exporting=true;
+      try{
+        const {exportLayouts}=await import('./uv-layout-export.mjs');
+        await exportLayouts({mesh:before,name,layout:layout(),base:[resolution(),resolution(1)],page,single:tiles.length===1,
+          check(){
+            signal.throwIfAborted();
+            const current=project.origin();
+            if(mesh!==before||material()!==name||version!==mesh.positionVersion||origin.id!==current.id||origin.revision!==current.revision)
+              throw Error('UV 数据已改变，请重新导出');
+          },progress(n,i,total){message='正在导出 UV '+n+'　'+i+' / '+total;refresh();}
+        });
+      }catch(e){if(!signal.aborted)ctx.error(e);}
+      finally{exporting=false;if(!signal.aborted&&message.startsWith('正在导出 UV ')){message='';refresh();}}
+    }
+    const item=command('导出 UV 布局 PNG',()=>output(1001),'',enabled,'download');
+    if(tiles.length>1){
+      item.children=[command('全部有线稿的瓦片 (.zip)',()=>output(),'',enabled,'download'),null,
+        ...tiles.map(n=>command('UDIM '+n,()=>output(n),dimensions(n).join(' × '),enabled))];
+    }
+    return item;
+  }
   function editItems(){
     const enabled=!!vertices.size&&!pending;
     const available=!!mesh&&!pending&&!transform&&!drag;
@@ -417,7 +445,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       command('游标到所选',()=>{cursor.splice(0,2,...uvBounds(mesh.points,vertices).center);refresh();ctx.onChange();},'',enabled),
       command('游标到原点',()=>{cursor.splice(0,2,0,1);refresh();ctx.onChange();}),null,
       command(vertices.size?'从所选 UV 创建参数化图形':'新建参数化图形',marking,'',available,'marking'),
-      command('导出 UV 布局 PNG',()=>exportUVLayout(mesh,material(),resolution(),resolution(1)),'',!!mesh,'download')];
+      exportMenu()];
   }
   const modeItems=()=>[...modes.map((name,i)=>command('UV '+name+'选择',()=>chooseMode(i),
     String(i+1),true,modeIcons[i])),null,check('同步选择','link')];

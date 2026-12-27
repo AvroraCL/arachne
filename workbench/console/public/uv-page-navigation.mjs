@@ -1,4 +1,4 @@
-import {udimAt,tileSize} from './texture-layout.mjs';
+import {udimAt,tileSize,validUVVertex} from './texture-layout.mjs';
 import {chartTile} from './uv-stitch.mjs';
 import {uvBounds} from './uv-topology.mjs';
 
@@ -23,6 +23,13 @@ function chartPages(mesh){
         const vertex=udimAt(interior(u,x),interior(v,y));
         if(vertex)occupied.add(vertex.number);
       }
+    }
+  }
+  if(ids.includes(undefined)){
+    for(const edge of mesh.edges??[]){
+      if(ids[edge.island])continue;
+      const [a,b]=edge.ids;
+      crossed(mesh.points[a],mesh.points[b],n=>occupied.add(n));
     }
   }
   const result={version:mesh.positionVersion,ids,occupied};
@@ -62,4 +69,42 @@ export function pageDimensions(layout,page,base){
   if(page===1001||!layout.tiles.some(t=>t.number===page))return base;
   const side=tileSize(layout,page);
   return [side,side];
+}
+
+// Partition only straddling edges. A line may cross a page without either
+// endpoint being in it. Its midpoint between successive grid crossings
+// identifies that page; exact border edges of whole charts stay with them.
+function crossed(first,last,emit){
+  if(!validUVVertex(...first,true)||!validUVVertex(...last,true))return;
+  const stops=[0,1];
+  for(const axis of [0,1]){
+    const a=first[axis],b=last[axis];
+    for(let k=Math.floor(Math.min(a,b))+1;k<Math.max(a,b);k++)stops.push((k-a)/(b-a));
+  }
+  stops.sort((a,b)=>a-b);
+  for(let i=1;i<stops.length;i++){
+    if(stops[i]-stops[i-1]<1e-12)continue;
+    const t=(stops[i]+stops[i-1])/2;
+    const [x,y]=first.map((a,j)=>a+t*(last[j]-a));
+    const tile=udimAt(x,y)??udimAt(x-1e-8,y+1e-8);
+    if(tile)emit(tile.number);
+  }
+}
+
+export function layoutEdges(mesh,only){
+  const {ids}=chartPages(mesh),pages=new Map();
+  const add=(n,e)=>{
+    if(only&&only!==n)return;
+    if(!pages.has(n))pages.set(n,[]);
+    pages.get(n).push(e);
+  };
+  for(const edge of mesh.edges){
+    const page=ids[edge.island];
+    if(page)add(page,edge);
+    else{
+      const [a,b]=edge.ids;
+      crossed(mesh.points[a],mesh.points[b],n=>add(n,edge));
+    }
+  }
+  return pages;
 }
