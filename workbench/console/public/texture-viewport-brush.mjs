@@ -74,7 +74,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
       if(last&&Math.hypot(x-last.x,y-last.y)<1)return;
       if(s.points.length>=8192){s.tooLong=true;return;}
       s.points.push([x,y]);s.last={x,y};
-      if(!s.frame)s.frame=requestAnimationFrame(()=>{
+      if(!s.playback&&!s.frame)s.frame=requestAnimationFrame(()=>{
         s.frame=0;
         if(stroke===s)try{previewPath(s);}catch(e){status.textContent=e.message;}
       });
@@ -98,6 +98,16 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     drawPath(s.ctx,stamps,2*s.radius,s.pattern,s.channel,s.ink);
     s.stamps=stamps;
   }
+  function preparePath(s){
+    if(!s.pattern)return;
+    if(s.tooLong)throw Error('路径过长，请分段绘制');
+    previewPath(s);
+    for(const [x,y,,scale] of s.stamps){
+      const r=s.radius*scale*1.5+2;
+      s.left=Math.min(s.left,x-r);s.right=Math.max(s.right,x+r);
+      s.top=Math.min(s.top,y-r);s.bottom=Math.max(s.bottom,y+r);
+    }
+  }
   function pointer(e,view,viewport){
     if(!active())return false;
     if(e.type==='pointermove')cursor.move(e,view,stroke?.pointer===e.pointerId&&stroke.view===view);
@@ -118,7 +128,6 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
       if(mode==='clone'&&source?.view!==view){status.textContent='请先按 Alt 单击取样';return true;}
       const anchor=mode==='clone'?source.locate():null;
       if(mode==='clone'&&!anchor){status.textContent='取样点已不可见，请转回原视角或按 Alt 重新取样';return true;}
-      if(mode!=='paint'&&recordedGesture){status.textContent='录制期间仅支持绘制笔刷';return true;}
       // Pointer capture prevents the browser's normal focus transfer. Leave
       // numeric controls before painting so undo targets the project.
       if(!view.hasAttribute('tabindex'))view.tabIndex=-1;
@@ -149,19 +158,14 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
       const done=stroke;stroke=null;
       if(done.offset)source?.locate(false);
       try{
-        if(done.pattern){
-          if(done.tooLong)throw Error('路径过长，请分段绘制');
-          previewPath(done);
-          for(const [x,y,,scale] of done.stamps){
-            const r=done.radius*scale*1.5+2;
-            done.left=Math.min(done.left,x-r);done.right=Math.max(done.right,x+r);
-            done.top=Math.min(done.top,y-r);done.bottom=Math.max(done.bottom,y+r);
-          }
-        }
+        preparePath(done);
         const tiles=projectStroke(done);
         if(!tiles.length)throw Error('请在「'+done.slot+'」的可见 UV 表面绘制');
         if(done.path)recordedGesture?.({op:'stroke',target:'texture.brush',writes:1,value:{
           slot:done.slot,channel:done.channel,ink:done.ink,diameter:2*done.radius,
+          ...(done.mode==='paint'?{}:{mode:done.mode,channels:done.channels}),
+          ...(done.offset?{offset:done.offset}:{}),
+          ...(done.pattern?{pattern:done.pattern}:{}),
           width:done.canvas.width,height:done.canvas.height,path:done.path,
           scale:done.viewport.udimSurface().camera.projectionMatrix.elements[0]
         }});
@@ -248,35 +252,51 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     const {doc,slot,channel,locked}=read();
     if(!editor||locked||pending||stroke||slot!==value.slot||channel!==value.channel)
       throw Error('请确认当前纹理集、通道和三维视口');
-    const {width,height,path,diameter,ink,scale}=value;
+    const {width,height,path,diameter,ink,scale,channels,offset,pattern,mode='paint'}=value;
     const viewport=editor.viewport,view=editor.flowSurface;
     const canvas=document.createElement('canvas');
     canvas.width=width;canvas.height=height;
     const ctx=canvas.getContext('2d',{willReadFrequently:true});
     ctx.strokeStyle=ctx.fillStyle=ink;ctx.lineWidth=diameter;ctx.lineCap='round';
-    const saved={slot,doc,viewport,scale,canvas,ctx,radius:diameter/2,left:width,top:height,right:0,bottom:0};
+    const saved={slot,doc,viewport,scale,canvas,ctx,radius:diameter/2,left:width,top:height,right:0,bottom:0,
+      channel,ink,mode,channels,offset,pattern,points:[],playback:true};
     let next=0;
+    const marker=offset?document.createElement('span'):null;
+    if(marker){
+      marker.className='udim-clone-source';
+      marker.setAttribute('aria-hidden','true');
+    }
     function advance(index){
+      const previous=next;
       while(next<=index){
         const [,u,v]=path[next++];
         appendPoint(saved,u*width,v*height);
       }
+      if(pattern&&next!==previous)previewPath(saved);
       const r=view.getBoundingClientRect(),[,u,v]=path[index];
-      return [r.left+r.width*(.5+(u-.5)*viewport.udimSurface().camera.projectionMatrix.elements[0]/scale),r.top+r.height*v];
+      const sx=viewport.udimSurface().camera.projectionMatrix.elements[0]/scale;
+      const x=r.width*(.5+(u-.5)*sx),y=r.height*v;
+      if(marker){
+        marker.style.left=(x+r.width*sx*offset[0]/width)+'px';
+        marker.style.top=(y+r.height*offset[1]/height)+'px';
+      }
+      return [r.left+x,r.top+y];
     }
     try{
       canvas.className='udim-stroke-preview';
       canvas.style.transform='scaleX('+viewport.udimSurface().camera.projectionMatrix.elements[0]/scale+')';
       view.append(canvas);
+      if(marker)view.append(marker);
       await play(advance);
       signal.throwIfAborted();
       advance(path.length-1);
+      preparePath(saved);
       const tiles=projectStroke(saved);
       if(!tiles.length)throw Error('回放笔触没有覆盖目标材质');
       if(read().doc?.revision!==doc.revision)throw Error('工程已变化');
       issue();
-      if(!await run(()=>finish(doc,{slot,channel,tiles,ink},signal)))throw Error('回放笔触未保存');
-    }finally{canvas.remove();}
+      if(!await run(()=>finish(doc,{...saved,tiles},signal)))throw Error('回放笔触未保存');
+    }finally{canvas.remove();marker?.remove();}
   });
   return {disarm,clearSource,isEditing:()=>!!pending||!!stroke,async flush(){
     if(stroke)throw Error('请先结束当前笔触');

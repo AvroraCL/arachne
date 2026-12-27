@@ -205,8 +205,44 @@ export async function verifyGestures({page,invoke,doc,out}){
   assert.deepEqual(tile(saved),tile(await doc()));
   await check('udim-replayed');
   await undo();await page.setViewportSize({width:1600,height:960});
+  // Each repair must be self-contained: clear the selected tool and donor,
+  // change the view dimensions, then verify the actual per-channel asset IDs.
+  const tools=page.locator('.texture-pages:visible').first();
+  const tool=tools.locator('select[aria-label="三维笔刷"]');
+  for(const mode of ['clone','smear','path']){
+    await tool.selectOption(mode,{force:true});
+    const sync=tools.locator('details[data-sync]');
+    if(!await sync.evaluate(e=>e.open))await sync.locator('summary').click();
+    await sync.locator('input[value="roughness"]').check();
+    if(mode==='path'){
+      await tools.locator('select[aria-label="路径图案"]').selectOption('stitch',{force:true});
+      await tools.locator('[data-path] summary').click();
+      await tools.locator('[data-path] button',{hasText:'添加节点'}).click();
+    }
+    before=await doc();
+    await start();
+    if(mode==='clone'){
+      const r=await surface.boundingBox();
+      await page.keyboard.down('Alt');
+      try{await page.mouse.click(r.x+r.width*.50,r.y+r.height*.40);}
+      finally{await page.keyboard.up('Alt');}
+      await page.locator('.udim-clone-source:visible').waitFor();
+    }
+    await pathOn(surface,curve);
+    saved=await written(before.revision);
+    const repair=await stop('texture-'+mode,'stroke');
+    assert.notDeepEqual(tile(saved),tile(before));
+    await undo();
+    await tool.selectOption('paint',{force:true});
+    await page.setViewportSize({width:1480,height:920});
+    await repair();
+    assert.deepEqual((await doc()).paint.textureLayout,saved.paint.textureLayout);
+    await check('texture-'+mode+'-replayed');
+    await undo();
+    await page.setViewportSize({width:1600,height:960});
+  }
   await run({op:'set',target:'texture.brush',value:false});
 
-  console.log('M-01 关键帧、时间轴、数值、图层排序、物体变换、图像移动与三种自由笔触、Esc 中断通过');
+  console.log('M-01 关键帧、时间轴、数值、图层排序、物体变换、图像移动、自由笔触、多通道仿制、涂抹、路径与 Esc 中断通过');
   return cases;
 }

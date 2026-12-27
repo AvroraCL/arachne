@@ -94,6 +94,8 @@ Esc or `arachne ui cancel --project PROJECT_ID --json` stops playback. Committed
 
 Check availability with `arachne image --help`. For unattended drawing use `image layers`, `image stroke` and `image export` as described in [drawing and delivery](https://avroracl.github.io/arachne/en/cli.md). Use UI playback to show the actual interface.
 
+A viewport tile stroke uses `op:stroke`, `target:texture.brush` and `writes:1`. Keep the recorded camera, canvas dimensions and `scale`. Clone stores the donor offset from the start of the stroke in pixels in `offset`. Smear follows the drag direction. Path material stores the shape, seed and links in `pattern`. The active channel comes first in `channels`, followed by the synchronized maps. One undo reverts all affected tiles and channels. Match the model, base maps, UVs and channel before replaying on a project copy.
+
 A recorded 2D stroke uses `op:stroke`, `target:image.brush` and `writes:1`. Keep the recorded value fields document, layer, plane (material or mask), duration in milliseconds and brush. Keep uv true, radius, opacity, hardness, stamps and breaks. Recorded coordinates use the internal 4096 grid. Canvas-relative points and pixel radii require conversion.
 
 Use `arachne ui status --project PROJECT_ID --json`. An unacknowledged cancellation disconnects after five seconds. Disconnect also requests cancellation. Verify the current revision before reconnecting.
