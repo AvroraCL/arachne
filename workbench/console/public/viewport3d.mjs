@@ -1427,10 +1427,12 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       const tiled=textureLayout(doc,name).tiles.length>0;
       // Preserve the source glTF sampler when replacing its images with live
       // or baked PBR maps. Explicit UDIM layouts have their own tile lookup.
-      const wrap=(map,channel)=>{
-        if(map)bindPaintSampler(map,paintSampler(first,channel,tiled));
+      const wrap=(map,channel,wrapOnly=false)=>{
+        if(map)bindPaintSampler(map,paintSampler(first,channel,tiled),wrapOnly);
       };
       if(name===doc.source.material){
+        wrap(maskPreview,'color',true);
+        wrap(inspectionMap,inspectionChannel,true);
         for(const [key,map] of Object.entries(livePaint??{}))wrap(map,key);
         if(preview){wrap(texture,'color');for(const [key,map] of Object.entries(scalarTextures))wrap(map,key);}
       }
@@ -1638,7 +1640,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
           material.userData.sourceMaterial = name;
           if (!materials.has(name)) materials.set(name, new Set());
           materials.get(name).add(material);
-          materialState.set(material, {normalMap:material.normalMap,normalScale:material.normalScale?.clone(),bumpMap:material.bumpMap,bumpScale:material.bumpScale,emissiveMap:material.emissiveMap,emissive:material.emissive?.clone(),emissiveIntensity:material.emissiveIntensity,alphaMap:material.alphaMap,aoMap:material.aoMap,aoMapIntensity:material.aoMapIntensity,metalnessMap:material.metalnessMap,roughnessMap:material.roughnessMap,metalness:material.metalness,roughness:material.roughness,map: material.map, color: material.color.clone(), opacity: material.opacity, transparent: material.transparent, depthWrite: material.depthWrite,vertexColors:material.vertexColors});
+          materialState.set(material, {userData:material.userData,normalMap:material.normalMap,normalScale:material.normalScale?.clone(),bumpMap:material.bumpMap,bumpScale:material.bumpScale,emissiveMap:material.emissiveMap,emissive:material.emissive?.clone(),emissiveIntensity:material.emissiveIntensity,alphaMap:material.alphaMap,aoMap:material.aoMap,aoMapIntensity:material.aoMapIntensity,metalnessMap:material.metalnessMap,roughnessMap:material.roughnessMap,metalness:material.metalness,roughness:material.roughness,map: material.map, color: material.color.clone(), opacity: material.opacity, transparent: material.transparent, depthWrite: material.depthWrite,vertexColors:material.vertexColors});
           if(alphaMaterials.has(name)&&material.opacity<1)materialState.get(material).alpha=material.opacity;
           if(material.isMeshPhysicalMaterial&&transmissionMaterials.has(name))materialState.get(material).transmission=material.transmission;
           for (const image of Object.values(material)) if (image?.isTexture) image.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());

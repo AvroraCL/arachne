@@ -1,11 +1,12 @@
 // A baked UV0 texture replaces pixels, not their sampler. Do not copy the
 // source UV matrix: KHR_texture_transform has already been rasterized.
-import {ClampToEdgeWrapping,LinearFilter,LinearMipmapLinearFilter} from 'three';
+import {ClampToEdgeWrapping,LinearFilter,LinearMipmapLinearFilter,RepeatWrapping} from 'three';
 
 const primary=t=>t&&!t.channel?t:null;
 const packed=m=>primary(m.metalnessMap)||primary(m.roughnessMap);
 const empty=[ClampToEdgeWrapping,ClampToEdgeWrapping,LinearFilter,LinearMipmapLinearFilter];
 
+const repeat=[RepeatWrapping,RepeatWrapping,LinearFilter,LinearMipmapLinearFilter];
 export function paintSampler(material,channel,tiled=false){
   if(!material||tiled)return empty;
   const base=primary(material.map);
@@ -20,10 +21,14 @@ export function paintSampler(material,channel,tiled=false){
     default:source=base; // colour and alpha share the glTF base colour texture
   }
   if(source)return [source.wrapS,source.wrapT,source.magFilter,source.minFilter];
+  // Registration stores the user's repeat choice only for a surface
+  // without a base map. Never override a glTF sampler or a UDIM binding.
+  if(!material.map&&material.userData?.arachneRepeatUV===true)return repeat;
   return base?[base.wrapS,base.wrapT,empty[2],empty[3]]:empty;
 }
 
-export function bindPaintSampler(texture,[wrapS,wrapT,magFilter,minFilter]){
+export function bindPaintSampler(texture,[wrapS,wrapT,magFilter,minFilter],wrapOnly=false){
+  if(wrapOnly){magFilter=texture.magFilter;minFilter=texture.minFilter;}
   if(texture.wrapS===wrapS&&texture.wrapT===wrapT&&texture.magFilter===magFilter&&texture.minFilter===minFilter)return;
   Object.assign(texture,{wrapS,wrapT,magFilter,minFilter});
   texture.needsUpdate=true;

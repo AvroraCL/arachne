@@ -105,3 +105,35 @@ await fs.writeFile(input,shift.finish());
 const current=read(imported.id);
 await assert.rejects(updateProjectGlb(current,current.revision,input,await scratch(),undefined,undefined,'preview'),/仅适用于 0–1 UV/);
 assert.deepEqual(read(imported.id),current);
+
+// All UVs of Alloy are in the next period. A successful registration
+// must also wrap the textures Three actually draws after the replacement.
+if(process.argv.includes('--browser')){
+  const {withTransferBrowser}=await import('./model-transfer-browser.mjs');
+  await withTransferBrowser(tmp.path,current.id,async({page,serverRead,serverBefore,until})=>{
+    await page.evaluate(async()=>{
+      const T=await import('three'),original=T.Material.prototype.onBeforeRender;
+      T.Material.prototype.onBeforeRender=function(...args){
+        if(this.userData?.sourceMaterial==='Alloy'&&this.map?.isDataTexture){
+          const key=this.isMeshBasicMaterial?'inspection':'surface';
+          window[key]=this.map.wrapS===T.RepeatWrapping&&this.map.wrapT===T.RepeatWrapping?'repeat':'clamp';
+        }
+        return original.apply(this,args);
+      };
+    });
+    await page.locator('[data-area-mode=material]:enabled').click();
+    const viewport=page.locator('.editor-viewport[data-state=ready]:visible').first();
+    await viewport.hover();
+    assert.equal(await until(()=>page.evaluate(()=>window.surface),'读取平铺材质'),'repeat');
+    const canvas=viewport.locator('canvas').first();
+    await viewport.and(page.locator('[data-material-inspection]')).waitFor();
+    await canvas.press('c');
+    await viewport.and(page.locator('[data-inspected-channel=color]')).waitFor();
+    await page.evaluate(()=>{window.inspection=null;});
+    await canvas.press('c');
+    await viewport.and(page.locator('[data-inspected-channel=metallic]')).waitFor();
+    assert.equal(await until(()=>page.evaluate(()=>window.inspection),'读取金属度贴图'),'repeat');
+    assert.deepEqual(await serverRead(),serverBefore);
+  });
+  console.log('PASS M-01 repeat UV after replacement: rendered material and single-channel inspection');
+}

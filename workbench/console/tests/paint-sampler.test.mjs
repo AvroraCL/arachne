@@ -42,3 +42,16 @@ test('traced alpha and normal can share a decoded PNG without changing each othe
   assert.equal(a.normal.wrapS,T.RepeatWrapping);
   assert.equal(a.alpha.wrapT,T.MirroredRepeatWrapping);
 });
+
+test('explicit repeat survives registration without a base map, including single-channel inspection',()=>{
+  const source={userData:{arachneRepeatUV:true}};
+  const inspection=new T.DataTexture(new Uint8Array(4),1,1);
+  bindPaintSampler(inspection,paintSampler(source,'metallic'),true);
+  assert.deepEqual([inspection.wrapS,inspection.wrapT],[T.RepeatWrapping,T.RepeatWrapping]);
+  assert.equal(inspection.minFilter,T.NearestFilter,'the inspection map has no mip levels');
+  assert.notDeepEqual(paintSamplerKey(source),paintSamplerKey({}));
+  assert.equal(paintSampler(source,'color',true)[0],T.ClampToEdgeWrapping);
+  assert.equal(paintSampler({...source,map:new T.Texture()},'color')[0],T.ClampToEdgeWrapping);
+  assert.equal(paintSampler({...source,normalMap:new T.Texture()},'normal')[0],T.ClampToEdgeWrapping);
+  assert.equal(paintSampler({userData:{arachneRepeatUV:false}},'alpha')[0],T.ClampToEdgeWrapping);
+});

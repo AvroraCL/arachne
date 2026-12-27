@@ -143,7 +143,7 @@ When you move material slots up or down in Blender, preflight compares the geome
 
 If the original material is missing, restore its name in the source file. If it still exists, assign it to the indicated object and primitive again. Unresolved names or assignments block the update.
 
-A slot with the same name and no base color texture retains its repeat-UV setting. An explicit opt-out or the new texture’s sampler takes priority. Updating another material’s UVs leaves untouched repeating surfaces in place. Changing a repeating layout itself still requires 0–1 UVs for paint transfer.
+A slot with the same name and no base color texture retains its repeat-UV setting. An explicit opt-out or the new texture’s sampler takes priority. Updating another material’s UVs leaves untouched repeating surfaces in place. Changing a repeating layout itself still requires 0–1 UVs for paint transfer. Press C in the material viewport to check base color and metallic separately. On a surface without a source base color map, Repeat UVs tiles the painted pattern in both the viewport and the final render.
 
 If some faces are unmatched, select a sample in 迁移涂装. Each material lists up to eight examples, prioritizing distinct objects, primitives and reasons. The preview isolates the new primitive and highlights the affected triangle in orange. Drag to rotate, scroll to zoom, use 聚焦问题面 for a close-up and 查看图元 for an overview. A small face has an orange ring. Click it to zoom in. Cancel leaves the project unchanged. If a primitive is too large or 3D preview is unavailable, open 迁移报告 for the locations and reasons.
 
