@@ -45,9 +45,9 @@ export function traceTileCache(){
     if(!page?.atlas||!geometry.attributes.uv)return source;
     const stamp=[page.atlas.id,page.atlas.version,revision(source)].join('/');
     let item=variants.get(source);
-    if(item?.stamp!==stamp){
+    if(item?.page!==page||item.stamp!==stamp){
       item?.dispose();
-      item={...variant(source,page),stamp};
+      item={...variant(source,page),stamp,page};
       variants.set(source,item);
     }
     item.used=true;

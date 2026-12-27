@@ -20,12 +20,14 @@ function surface(size){
 export function tilePages(layout,assets){
   let target=0;
   function row(tile,map,channel){
+    let side=0;
     if(map.asset){
       const asset=assets?.[map.asset],edge=tile.size??layout.size??4096;
       const source=Math.max(asset?.width||0,asset?.height||0)||edge;
-      target=Math.max(target,Math.min(source,edge));
+      side=Math.min(source,edge);
+      target=Math.max(target,side);
     }
-    return {...map,number:tile.number,channel};
+    return {...map,number:tile.number,channel,side};
   }
   const pages=layout.tiles.flatMap(t=>[
     ...(tileMap(t,'color')?[row(t,tileMap(t,'color'),'color')]:[]),
@@ -42,6 +44,7 @@ export function tilePages(layout,assets){
       cells.push(p);
     }
     p.index=indices.get(key);
+    p.sourceKey=key;
   }
   return {pages,cells,target,cols:Math.ceil(Math.sqrt(cells.length))};
 }
@@ -50,11 +53,23 @@ function overviewTexture(cols,cell){
   atlas.colorSpace=THREE.NoColorSpace;
   return atlas;
 }
+// A repaint changes the image, not the UV-to-cell mapping. Reuse a sheet
+// only when every channel still points at the same physical position.
+function sameSheet(old,project,plan,cell){
+  return old?.atlas&&old.project===project&&old.cell===cell&&old.cols===plan.cols&&
+    old.pages.length===plan.pages.length&&old.pages.every((page,i)=>{
+      const next=plan.pages[i];
+      return page.number===next.number&&page.channel===next.channel&&page.index===next.index;
+    });
+}
+
 async function overview(id,entry,signal,request){
   const {cells,atlas,cols,cell}=entry;
   const ctx=atlas.image.getContext('2d');
+  const loaded=entry.loaded??=[];
   for(const [i,t] of cells.entries()){
     if(signal.aborted)return;
+    if(loaded[i]===t.sourceKey)continue;
     const x=i%cols*cell,y=Math.floor(i/cols)*cell;
     if(t.color){ctx.fillStyle=textureInk(t.channel,t.color);ctx.fillRect(x,y,cell,cell);}
     else{
@@ -66,13 +81,19 @@ async function overview(id,entry,signal,request){
         const blob=await readTile(id,t.asset,signal,preview);
         const resize={resizeWidth:cell,resizeHeight:cell,resizeQuality:'high'};
         const bmp=scalar?await scalarBitmap(blob,{...resize,signal}):await createImageBitmap(blob,preview?{}:resize);
-        try{if(signal.aborted)return;ctx.drawImage(bmp,x,y,cell,cell);}
+        try{
+          if(signal.aborted)return;
+          // Transparent source pixels must erase the preceding edit.
+          ctx.clearRect(x,y,cell,cell);
+          ctx.drawImage(bmp,x,y,cell,cell);
+        }
         finally{bmp.close();}
       }catch(cause){
         if(signal.aborted)throw cause;
         throw Error('无法载入 UDIM '+t.number+' 的'+textureLabel(t.channel)+'贴图',{cause});
       }
     }
+    loaded[i]=t.sourceKey;
     if(request){atlas.needsUpdate=true;request();}
   }
   if(!request)atlas.needsUpdate=true;
@@ -104,18 +125,20 @@ export function materialPager(host,request,hitAt){
     focus?.controller.abort();focus=null;
     detail.value?.dispose();detail.value=null;delete host.dataset.texturePage;
   }
-  function remove(name){
+  function remove(name,retainSheet=false){
     const old=entries.get(name);
     if(!old)return;
     if(focus?.owner===old)dropFocus();
-    old.controller.abort();old.atlas?.dispose();entries.delete(name);
+    old.controller.abort();
+    if(!retainSheet)old.atlas?.dispose();
+    entries.delete(name);
   }
   function usage(){
     const textures=[],sources=[];
     local=false;remote=false;
     for(const entry of entries.values()){
-      if(entry.raw&&!entry.tiles.length)local=true;
-      if(entry.atlas)remote=true;
+      if(entry.raw&&!entry.overridesBase)local=true;
+      if(entry.remoteDetail.size)remote=true;
       if(entry.atlas)textures.push(entry.atlas);
       for(const map of Object.values(entry.maps||{}))textures.push(map);
       if(entry.pixels)sources.push(entry.pixels);
@@ -138,7 +161,7 @@ export function materialPager(host,request,hitAt){
     if(!enabled){schedule();return;}
     clearTimeout(timer);timer=null;
     // A high-detail patch under the mouse must not travel into the film.
-    dropFocus();usage();
+    if(focus){dropFocus();usage();}
     for(const entry of entries.values())if(entry.retry) {
       entry.retry=false;load(entry);
     }
@@ -147,17 +170,26 @@ export function materialPager(host,request,hitAt){
     const started=performance.now();
     for(;;){
       if(disposed||!exporting||cancelled())throw Error('已停止导出');
-      let loading=false;
+      const loading=[];
       for(const [name,entry] of entries){
         if(entry.failed){
           entry.retry=true;
           throw Error(name+'　'+entry.failed.message,{cause:entry.failed});
         }
-        if(entry.loading)loading=true;
+        if(entry.loading)loading.push(entry.loading);
       }
-      if(!loading)return;
+      if(!loading.length)return;
       if(performance.now()-started>120000)throw Error('UDIM 贴图仍在加载，请稍后重试');
-      await new Promise(resolve=>setTimeout(resolve,40));
+      // Resolve on actual decode completion. Poll only while a blocked
+      // request would otherwise prevent the user cancelling an export.
+      let timer;
+      try{
+        await Promise.race([Promise.all(loading),new Promise(resolve=>{
+          timer=setInterval(()=>{
+            if(disposed||!exporting||cancelled()||performance.now()-started>120000)resolve();
+          },50);
+        })]);
+      }finally{clearInterval(timer);}
     }
   }
   let lastBudget='';
@@ -187,11 +219,15 @@ export function materialPager(host,request,hitAt){
     for(const {name,old,key,layout,plan} of plans){
       const cell=plan.cols?sizes[i++]:0;
       if(old?.key===key&&old.cell===cell)continue;
-      remove(name);
-      const entry={key,...layout,plan,...plan,cell,maps:old?.maps,pixels:old?.pixels,raw:old?.raw,controller:new AbortController()};
+      const reuse=sameSheet(old,doc.id,plan,cell);
+      remove(name,reuse);
+      const entry={key,project:doc.id,...layout,plan,...plan,cell,maps:old?.maps,pixels:old?.pixels,raw:old?.raw,controller:new AbortController()};
+      entry.remoteDetail=new Set(plan.pages.filter(p=>p.channel==='color'&&p.side>cell).map(p=>p.number));
+      entry.overridesBase=plan.pages.some(p=>p.channel==='color'&&p.number===1001);
       entries.set(name,entry);
       if(plan.cols){
-        entry.atlas=overviewTexture(plan.cols,cell);
+        entry.atlas=reuse?old.atlas:overviewTexture(plan.cols,cell);
+        entry.loaded=reuse?old.loaded:[];
         load(entry);
       }
       stamp='';
@@ -235,7 +271,7 @@ export function materialPager(host,request,hitAt){
     const raw=!item&&tile?.number===1001?owner?.raw:null;
     if(!owner?.region||!tile||(!item?.asset&&!raw)){if(focus)reset();return;}
     const side=raw?.side||owner.tiles.find(t=>t.number===tile.number)?.size||owner.size;
-    if(!raw&&side<=owner.cell){if(focus)reset();return;}
+    if(!raw&&!owner.remoteDetail.has(tile.number)){if(focus)reset();return;}
     const edge=Math.min(side,pageSide),step=edge/2;
     const offset=v=>Math.max(0,Math.min(side-edge,Math.round((v*side-step)/step)*step));
     const x=offset(tile.u),y=offset(tile.v),key=[tile.number,x,y].join('/');

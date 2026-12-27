@@ -24,9 +24,68 @@ async function verifyTileValues(page,origin){
   }finally{await page.unroute(url,send);}
 }
 
+async function verifyRepaint(page,origin){
+  const url=origin+'/api/projects/probe/paint/assets/slot-*';
+  const images=await Promise.all(Array.from({length:10},(_,i)=>
+    sharp({create:{width:512,height:512,channels:4,background:{r:20*i,g:30,b:40,alpha:i===9?0:1}}}).png().toBuffer()));
+  const reads=[];
+  const send=async route=>{
+    const i=Number(route.request().url().split('-').at(-1));
+    reads.push(i);
+    await route.fulfill({body:images[i],contentType:'image/png'});
+  };
+  await page.route(url,send);
+  try{
+    const result=await page.evaluate(async()=>{
+      const {materialPager}=await import('/texture-pager.mjs');
+      const {MeshStandardMaterial}=await import('three');
+      const material=new MeshStandardMaterial(),host=document.createElement('div');
+      let picks=0;
+      const pager=materialPager(host,()=>{},()=>{picks++;return null;});
+      const tiles=Array.from({length:8},(_,i)=>({number:1001+i,asset:'slot-'+i}));
+      async function draw(){
+        const start=performance.now();
+        pager.sync({id:'probe',source:{material:'trim'},paint:{textureLayout:{trim:{size:512,tiles}}}});
+        pager.bind(material,'trim',true);
+        pager.setExporting(true);
+        await pager.ready(()=>false);
+        pager.setExporting(false);
+        const shader={uniforms:{},vertexShader:'',fragmentShader:''};
+        material.onBeforeCompile(shader);
+        const atlas=shader.uniforms.pageOverview.value,g=atlas.image.getContext('2d');
+        const pixels=tiles.map((_,i)=>{
+          const data=g.getImageData((i%3)*512+12,Math.floor(i/3)*512+12,1,1).data;
+          return [data[0],data[3]];
+        });
+        return {id:atlas.id,pixels,ms:Math.round(performance.now()-start)};
+      }
+      try{
+        const initial=await draw();
+        tiles[3]={number:1004,asset:'slot-8'};
+        const patch=await draw();
+        tiles[3]={number:1004,asset:'slot-9'};
+        const transparent=await draw();
+        pager.camera('already-sharp',1200);
+        await new Promise(resolve=>setTimeout(resolve,175));
+        return {initial,patch,transparent,picks};
+      }finally{pager.dispose();material.dispose();}
+    });
+    const {initial,patch,transparent}=result;
+    console.log('UDIM 8 pages and two single-page edits',{reads:reads.length,ms:[initial.ms,patch.ms,transparent.ms]});
+    assert.deepEqual(reads,[0,1,2,3,4,5,6,7,8,9]);
+    assert.equal(result.picks,0,'full-size pages do not need a mesh hit test');
+    assert.equal(initial.id,patch.id);
+    assert.equal(patch.id,transparent.id);
+    assert.deepEqual(initial.pixels,Array.from({length:8},(_,i)=>[20*i,255]));
+    assert.deepEqual(patch.pixels,initial.pixels.with(3,[160,255]));
+    assert.deepEqual(transparent.pixels,initial.pixels.with(3,[0,0]));
+  }finally{await page.unroute(url,send);}
+}
+
 export async function verifyPager(page,origin){
   await page.goto(origin+'/paint.html');
   await verifyTileValues(page,origin);
+  await verifyRepaint(page,origin);
   const results=await page.evaluate(async()=>{
     const T=await import('three');
     const {materialPager}=await import('/texture-pager.mjs');
