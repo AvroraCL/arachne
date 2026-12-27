@@ -133,6 +133,9 @@ async function verifyTraceGeometry(page){
       ['uv1 mixed solid',{map:texture(.5),alphaMap:texture(0,1),alphaTest:.5}],
       ['uv1 mixed clear',{map:texture(0,1),alphaMap:texture(),alphaTest:.5}],
       ['uv1 shifted clear',{map:texture(-.5,1),alphaMap:texture(0,1),alphaTest:.5}],
+      ['unlit UV1 solid',{map:texture(0,1),alphaTest:.5}],
+      ['unlit UV0 clear',{map:texture(),alphaTest:.5}],
+      ['unlit vertex clear',{map:texture(0,1),vertexColors:true,alphaTest:.5}],
       ['vertex',{vertexColors:true,alphaTest:.5}],
       ['painted clear',{alphaMap:detail(255,0),alphaTest:.5}],
       ['painted solid',{alphaMap:detail(0,255),alphaTest:.5}],
@@ -154,7 +157,7 @@ async function verifyTraceGeometry(page){
     const scene=new T.Scene(),camera=new T.OrthographicCamera(-n,n,1,-1,.1,20);
     camera.position.z=3;
     try{
-      cases.forEach(([,props,reverse],i)=>{
+      cases.forEach(([name,props,reverse],i)=>{
         for(const front of [false,true]){
           const plane=new T.PlaneGeometry(2,2);
           for(const [key,u] of [['uv',.25],['uv1',.75]]){
@@ -163,8 +166,9 @@ async function verifyTraceGeometry(page){
             plane.setAttribute(key,uv);
           }
           plane.setAttribute('color',new T.Float32BufferAttribute(Array.from({length:4},()=>[1,1,1,0]).flat(),4));
-          const mesh=new T.Mesh(plane,new T.MeshStandardMaterial({color:0,roughness:1,
-            emissive:front?0x00ff00:0xff0000,...(front?props:{})}));
+          const material=front&&name.startsWith('unlit')?new T.MeshBasicMaterial({color:0x00ff00,...props}):
+            new T.MeshStandardMaterial({color:0,roughness:1,emissive:front?0x00ff00:0xff0000,...(front?props:{})});
+          const mesh=new T.Mesh(plane,material);
           if(front&&reverse)mesh.rotation.y=Math.PI;
           mesh.position.set(i*2+1-n,0,front ? .2 : 0);
           mesh.userData.passObject={index:front?0:1,name:front?'front':'back'};
@@ -220,7 +224,7 @@ async function verifyTraceGeometry(page){
   });
   assert.ok(results.green[0]<.05&&results.green[1]>.95,'changing map usage must refresh the traced material '+results.green);
   for(const [name,red,green,id,r,g] of results.initial){
-    if(name.startsWith('uv1')){
+    if(name.startsWith('uv1')||name.startsWith('unlit')){
       assert.equal(g>r,!name.endsWith('clear'),name+' raster');
       assert.equal(green>red,g>r,name+' should match the rasterized foreground');
     }

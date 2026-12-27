@@ -4,6 +4,7 @@ import * as T from 'three';
 import {PhysicalPathTracingMaterial} from 'three-gpu-pathtracer';
 import {PathTracingSceneGenerator} from 'three-gpu-pathtracer/src/core/PathTracingSceneGenerator.js';
 import {installSecondaryUv,updateSecondaryUv} from '../public/trace-secondary-uv.mjs';
+import {installTraceUnlit} from '../public/trace-unlit.mjs';
 import {installGlassOptics} from '../public/path-trace-glass.mjs';
 import {installTraceMapUsage} from '../public/trace-map-usage.mjs';
 import {refreshFrameAttributes} from '../public/trace-frame-attributes.mjs';
@@ -12,6 +13,7 @@ import {traceGeometryRevisions} from '../public/trace-geometry-state.mjs';
 function material(){
   const shader=new PhysicalPathTracingMaterial();
   installGlassOptics(shader);
+  installTraceUnlit(shader);
   installTraceMapUsage(shader);
   installSecondaryUv(shader);
   return shader;
@@ -128,4 +130,20 @@ test('unrecognized path tracer layouts fail explicitly',()=>{
   m.defines.MATERIAL_PIXELS=48;
   assert.throws(()=>installSecondaryUv(m),/材质布局/);
   m.dispose();
+});
+
+
+test('unlit flags preserve vertex alpha and do not survive reuse by a lit slot',()=>{
+  const m=material(),basic=new T.MeshBasicMaterial({vertexColors:true}),lit=new T.MeshStandardMaterial();
+  const field=i=>m.materials.image.data[(47*i+14)*4+2];
+  try{
+    m.materials.updateFrom([basic,lit],[]);
+    assert.equal(field(0),9);
+    assert.equal(field(1),0);
+    m.materials.updateFrom([lit,basic],[]);
+    assert.equal(field(0),0);
+    assert.equal(field(1),9);
+    m.materials.updateFrom([lit,lit],[]);
+    assert.equal(field(1),0);
+  }finally{m.dispose();basic.dispose();lit.dispose();}
 });

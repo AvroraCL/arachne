@@ -92,15 +92,18 @@ async function loadModel(input){
     const targets=materials.get(name);
     if(!registered.has(name))throw Error('登记 GLB 中找不到工程涂装材质：'+name);
     if(!targets.size)continue;
-    const sources=Object.fromEntries(await Promise.all(Object.entries(paths).map(async ([channel,url])=>
+    const unlitOnly=[...targets].every(material=>material.isMeshBasicMaterial);
+    const entries=Object.entries(paths).filter(([channel])=>!unlitOnly||channel==='color'||channel==='alpha');
+    const sources=Object.fromEntries(await Promise.all(entries.map(async ([channel,url])=>
       [channel,await loadTexture(channel,url)])));
     for(const material of targets){
       const maps=bindTextures(sources,material);
+      const lit=!material.isMeshBasicMaterial;
       if(maps.color){material.map=maps.color;material.color.set(0xffffff);}
-      if(maps.metallic){material.metalnessMap=maps.metallic;material.metalness=1;}
-      if(maps.roughness){material.roughnessMap=maps.roughness;material.roughness=1;}
-      if(maps.normal){material.normalMap=maps.normal;material.normalScale.set(1,1);}
-      if(maps.emission){
+      if(lit&&maps.metallic){material.metalnessMap=maps.metallic;material.metalness=1;}
+      if(lit&&maps.roughness){material.roughnessMap=maps.roughness;material.roughness=1;}
+      if(lit&&maps.normal){material.normalMap=maps.normal;material.normalScale.set(1,1);}
+      if(lit&&maps.emission){
         material.emissiveMap=maps.emission;material.emissive.set(0xffffff);material.emissiveIntensity=1;
       }
       if(maps.alpha){material.alphaMap=maps.alpha;material.opacity=1;material.transparent=material.alphaTest===0;material.depthWrite=!material.transparent;}

@@ -189,6 +189,10 @@ Import a GLB with textures and edit a different texture set. The viewport and ex
 
 Path tracing supports UV0 and one additional UV set per mesh. Each mesh may use a different additional set. If maps on the same mesh reference a third set, bake them onto one of the first two before rendering.
 
+For cutouts such as wire mesh, compare the image with the object ID pass in a multilayer EXR. Base color and opacity maps can use different UVs and transforms. IDs sample the pixel center and use a 50% threshold on blended surfaces, so antialiased edges can differ slightly.
+
+An unlit GLB material (`KHR_materials_unlit`) shows its base color, texture and vertex colors even in a dark scene. To make lighting affect it, disable unlit shading in the source model. Painting opacity solid white still preserves vertex opacity and the material’s original cutoff in the exported GLB.
+
 ## Align decals and draw across UV seams
 
 Open 表面工具 (Surface Tools) above the 3D viewport in the Material workspace. To try this on M-01, select `Porcelain` and drop a PNG onto the body to create a projected decal.

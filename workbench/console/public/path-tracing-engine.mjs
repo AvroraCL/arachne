@@ -1,4 +1,5 @@
 import {installSecondaryUv,updateSecondaryUv} from './trace-secondary-uv.mjs';
+import {installTraceUnlit} from './trace-unlit.mjs';
 import {installGlassOptics} from './path-trace-glass.mjs';
 import {installTraceMapUsage} from './trace-map-usage.mjs';
 import {useFrameAttributes} from './trace-frame-attributes.mjs';
@@ -107,6 +108,7 @@ export async function createPathTracingEngine(renderer){
   installThinSurfaceStep(engine._pathTracer.material);
   installPaintOpacity(engine._pathTracer.material);
   installGlassOptics(engine._pathTracer.material);
+  installTraceUnlit(engine._pathTracer.material);
   installTraceMapUsage(engine._pathTracer.material);
   installSecondaryUv(engine._pathTracer.material);
   // In 0.0.24 a fresh gradient reports a white top but has empty pixels.
