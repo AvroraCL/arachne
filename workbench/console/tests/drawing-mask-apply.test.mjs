@@ -54,3 +54,27 @@ test('8K pixel mask baking keeps its editable source and places the full grid',(
   assert.equal(copy.kind,'image');assert.equal(copy.asset,'png');
   assert.deepEqual([copy.x,copy.y,copy.scale,copy.rotation,...copy.stretch],[.5,.5,1,0,1,1]);
 });
+
+test('high-resolution merges and stamps preserve a full-grid bitmap using the existing image type',()=>{
+  const lower={...layer,id:'base',maskEnabled:false,blend:'normal',opacity:1};
+  const layers=[lower,{...lower,id:'top'}];
+  for(const [action,ids] of [['stampVisible',[]],['mergeDown',['top']],['mergeSelected',['base','top']]]){
+    for(const height of [4096,4097,8192]){
+      const p=planImageCombine(layers,action,ids,{image:{width:1024,height},persist:true,newId:'stamp'});
+      const result=applyImageCombine(layers,p,'png').at(-1);
+      if(height===4096){
+        assert.equal(p.maskGrid,undefined);
+        assert.equal(result.kind,'pixel');assert.equal(result.raster,'png');
+      }else{
+        assert.equal(p.maskGrid,8192);
+        assert.equal(result.kind,'image');assert.equal(result.asset,'png');
+        assert.deepEqual([result.x,result.y,result.scale,result.rotation,...result.stretch],[.5,.5,1,0,1,1]);
+      }
+    }
+  }
+  const styled={...lower,id:'art',raster:'old',alphaLocked:false,cloneSources:['old'],styles:{shadow:{enabled:true}}};
+  const p=plan(styled,'rasterize',{image:{width:8192,height:2048}});
+  const [result]=applyImageCombine([styled],p,'png');
+  for(const key of ['raster','cloneSources','strokes','alphaLocked','styles'])assert.ok(!(key in result));
+  assert.equal(result.kind,'image');assert.equal(result.asset,'png');
+});

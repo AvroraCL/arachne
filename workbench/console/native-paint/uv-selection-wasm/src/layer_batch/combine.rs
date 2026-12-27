@@ -33,6 +33,23 @@ fn change(index: usize, clear: &[&str], patch: Value) -> Value {
     json!({"index": index, "clear": clear, "patch": patch})
 }
 
+// Pixel checkpoints are always 4096 square. A high-resolution bake uses
+// the existing full-grid image placement, readable by older applications.
+fn baked(mut edit: Value, placed: bool) -> Value {
+    edit["baked"] = json!(true);
+    if placed {
+        edit["placed"] = json!(true);
+        let patch = &mut edit["patch"];
+        patch["kind"] = json!("image");
+        patch["x"] = json!(0.5);
+        patch["y"] = json!(0.5);
+        patch["scale"] = json!(1);
+        patch["rotation"] = json!(0);
+        patch["stretch"] = json!([1, 1]);
+    }
+    edit
+}
+
 fn pixel_layer(id: &str, base: Option<&Layer>) -> Value {
     let mut layer = drawing_layer_edit::defaults();
     layer["id"] = json!(id);
@@ -80,23 +97,9 @@ impl Combine {
                         "selectionSources", "brushSources", "edgeDecontaminate", "alphaLocked",
                     ];
                     clear.extend(drawing_mask::MASK_FIELDS);
-                    let mut patch = drawing_mask::reset()["patch"].take();
-                    // A pixel checkpoint always uses the 4096 editing grid.
-                    // Larger grids must retain their full-size placed bitmap.
+                    let patch = drawing_mask::reset()["patch"].take();
                     let placed = request.high_resolution || root.kind != "pixel";
-                    if placed {
-                        patch["kind"] = json!("image");
-                        patch["x"] = json!(0.5);
-                        patch["y"] = json!(0.5);
-                        patch["scale"] = json!(1);
-                        patch["rotation"] = json!(0);
-                        patch["stretch"] = json!([1,1]);
-                    }
-                    let mut edit = change(base, &clear, patch);
-                    edit["baked"] = json!(true);
-                    if placed {
-                        edit["placed"] = json!(true);
-                    }
+                    let mut edit = baked(change(base, &clear, patch), placed);
                     let mut saved = (0..layers.len()).map(Value::from).collect::<Vec<_>>();
                     if copy {
                         let id = request.new_id.as_str()
@@ -136,6 +139,7 @@ impl Combine {
                     let mut clear = vec![
                         "asset",
                         "embedded",
+                        "renderLink",
                         "text",
                         "textOrigin",
                         "textBaseline",
@@ -162,8 +166,13 @@ impl Combine {
                     if root.blend == PASS_THROUGH {
                         patch["blend"] = json!("normal");
                     }
-                    let mut edit = change(base, &clear, patch);
-                    edit["baked"] = json!(true);
+                    if request.high_resolution {
+                        clear.extend(["raster", "alphaLocked", "cloneSources"]);
+                        if styled {
+                            clear.extend(["selectionSources", "brushSources"]);
+                        }
+                    }
+                    let edit = baked(change(base, &clear, patch), request.high_resolution);
                     result["saved"] = json!(replace(layers.len(), base, &children, edit));
                 }
                 result
@@ -188,7 +197,7 @@ impl Combine {
                             }
                         })
                         .collect::<Vec<_>>();
-                    saved.push(json!({"patch": pixel_layer(id, None), "baked": true}));
+                    saved.push(baked(json!({"patch": pixel_layer(id, None)}), request.high_resolution));
                     result["saved"] = json!(saved);
                 }
                 result
@@ -221,7 +230,7 @@ impl Combine {
                         layers.len(),
                         base,
                         &indices,
-                        json!({"patch": patch, "baked": true})
+                        baked(json!({"patch": patch}), request.high_resolution)
                     ));
                 }
                 result
@@ -246,7 +255,7 @@ impl Combine {
                         layers.len(),
                         base,
                         &render,
-                        json!({"patch": patch, "baked": true})
+                        baked(json!({"patch": patch}), request.high_resolution)
                     ));
                 }
                 result

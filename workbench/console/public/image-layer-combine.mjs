@@ -21,7 +21,7 @@ function applyLayers(layers,entries,name,raster){
 
 export function planImageCombine(layers,action,layerIds,{image,sourceAssets,...options}={}){
   const mask=action==='applyMask'||action==='applyMaskCopy';
-  const highResolution=mask&&Math.max(image?.width??4096,image?.height??4096)>4096;
+  const highResolution=Math.max(image?.width??4096,image?.height??4096)>4096;
   const plan=drawingLayerPlan('combine',layers,layerIds,{action,highResolution,...options});
   if(plan.lockOwner!==undefined)
     throw Object.assign(Error('「'+layers[plan.lockOwner].name+'」已锁定'),{status:423});
@@ -46,7 +46,8 @@ export function planImageCombine(layers,action,layerIds,{image,sourceAssets,...o
     throw Error('单通道依赖下方合成结果，请使用盖印可见图层');
   }
   return {
-    ...(mask?{maskGrid:highResolution?8192:4096}:{}),
+    // All high-resolution bakes use the same uncropped 16-bit route as masks.
+    ...(mask||highResolution?{maskGrid:highResolution?8192:4096}:{}),
     bottom:bottom?.id,
     name,
     render,

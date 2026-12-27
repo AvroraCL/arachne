@@ -72,4 +72,29 @@ try{
   assert.deepEqual(board(undone),board(wide));
   assert.ok((await crop(await exportImage(undone,'undone'))).equals(upscaled));
   console.log('PASS 4K checkpoint on 8K board, local preview, paint, export, archive and undo');
+
+  const first=travel(id,undone.revision,'undo',2);
+  assert.deepEqual(board(first),board(formed));
+  const start=await run(first,
+    op('resizeImage',{patch:{width,height}}),
+    op('addLayer',{kind:'pixel',layerId:'trim'}),
+    op('stroke',{layerId:'trim',target:'pixels',stroke:{
+      uv:true,rect:[.5,.41,.5+3/width,.59],opacity:.875,color:'#4777dd',erase:false}})
+  );
+  const reference=await fs.readFile(await exportImage(start,'before'));
+  let current=start;
+  for(const [action,layerIds,index] of [['stampVisible',[],2],['mergeDown',['trim'],0],['rasterize',['mark'],0]]){
+    const baked=action==='stampVisible'?await stamp(current):
+      await bakeImageLayers(current,{revision:current.revision,documentId,action,layerIds});
+    const target=board(baked).layers[index];
+    assert.equal(target.kind,'image');
+    const {width:w,height:h}=baked.paint.assets[target.asset];
+    assert.deepEqual([w,h],[8192,8192]);
+    const actual=await fs.readFile(await exportImage(baked,action));
+    assert.ok(reference.equals(actual),action+' changed native 16-bit samples');
+    if(action==='stampVisible')await reopen(baked,'stamp');
+    current=travel(id,baked.revision,'undo',1);
+    assert.deepEqual(board(current),board(start));
+    console.log('PASS M-01 8K',action,'16-bit output and undo');
+  }
 }finally{stopLivePaint();await stop();}
