@@ -3283,8 +3283,11 @@ export function createImagePanel(type,ctx){
     function combine(action,layerIds){
       const stamp=action==='stampVisible',rasterize=action==='rasterize';
       const mask=action==='applyMask'||action==='applyMaskCopy';
-      let reason;
-      try{planImageCombine(layers,action,layerIds,{image:currentDocument(project),sourceAssets:project.document.paint.assets});}
+      let reason,highResolution;
+      try{
+        const plan=planImageCombine(layers,action,layerIds,{image:currentDocument(project),sourceAssets:project.document.paint.assets});
+        highResolution=plan.maskGrid===8192;
+      }
       catch(error){reason=rasterize&&!editable?'请先解锁图层':error.message;}
       if(stamp&&layers.length>=imageLayerLimit)reason='请先合并图层，为盖印结果腾出空间';
       return {
@@ -3292,6 +3295,7 @@ export function createImagePanel(type,ctx){
         shortcut:rasterize||mask?undefined:stamp?menuShortcut('Mod+Alt+Shift+E'):menuShortcut('Mod+E'),
         title:reason||(action==='applyMask'?'把蒙版写入透明度，保留样式和混合设置':
           action==='applyMaskCopy'?'生成已应用蒙版的副本，保留并隐藏原图层。仅渲染编辑区内的内容':
+          highResolution?(stamp?'暂时隐藏原图层。':'')+'保留原分辨率，生成 16 位图像层。按 B 落笔时自动在上方新建像素层':
           stamp?'生成像素层，暂时隐藏原图层。可撤销恢复原来的显隐状态。':undefined),
         run:()=>combineImageLayers(project,origin,action,layerIds)
       };

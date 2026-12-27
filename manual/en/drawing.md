@@ -31,6 +31,8 @@ You can open or place 8K PNGs larger than 24 MiB. Arachne checks the dimensions,
 
 **Paint over editable artwork.** In the color view, select one visible, unlocked text, placed image, shape, adjustment or gradient layer. Press `B` and paint. The first stroke creates a transparent pixel layer above the artwork. Press `Esc` before releasing the pointer to cancel without leaving an empty layer. Undoing the first stroke also removes the new layer. When the mask thumbnail is selected, the brush still paints directly on the mask.
 
+**Merge large boards.** If the long edge exceeds 4096 pixels, Merge Down, Merge Selected Layers, Rasterize Layer and Stamp Visible keep the original resolution in a 16-bit image layer. Press `B` and paint to create a pixel layer above it. Use Stamp Visible to keep the original layers hidden in the document.
+
 **Draw a straight line.** After painting, hold `Shift` and move the pointer on the same board and layer. A dashed guide shows the line from the previous endpoint. Click to paint the line or release `Shift` to dismiss the guide.
 
 ## Assign to a material
