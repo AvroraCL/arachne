@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {nativeSelectionBounds,nativeSelectionDelta,nativeSelectionMove,nativeSelectionSize,nativeSelectionStack,rememberSelectionAlpha,rememberInverseSelection,selectionMask} from '../public/drawing-selection-mask.mjs';
+import {nativeSelectionBounds,nativeSelectionDelta,nativeSelectionMove,nativeSelectionSize,nativeSelectionStack,rememberSelectionAlpha,rememberInverseSelection,savedSelectionMask,savedSelectionStack,selectionMask} from '../public/drawing-selection-mask.mjs';
 
 function sample({board={},layer={},request={},image={},nativeSize}={}){
   const source={id:'source',kind:'image',asset:'mark',x:.375,y:.5,scale:.5,rotation:0,stretch:[1,1],...layer};
@@ -216,4 +216,25 @@ test('native feather remains editable without blurring the stored source or indi
   assert.equal(capture.patch.maskFeather,2);
   assert.ok(capture.nativeStack.every(step=>step.mask.maskFeather===undefined));
   assert.equal(selectionMask({...soft,coverage:'other'},true,canvas,assets).action,'createMask');
+});
+
+test('named selections retain source precision only for native, unmodified board snapshots',()=>{
+  const {region,canvas,assets}=sample({nativeSize:[677,256]});
+  const stack=savedSelectionStack({...region,feather:4},canvas);
+  assert.equal(stack.length,1);
+  assert.equal(stack[0].mask.maskRaster.asset,'mark');
+  assert.equal(stack[0].mask.maskFeather,undefined);
+  assert.equal(savedSelectionStack({...region,coverage:'changed'},canvas),undefined);
+  assert.equal(savedSelectionStack(region,{...canvas,width:4096}),undefined);
+  assert.equal(savedSelectionStack(region,{...canvas,width:7680}),undefined);
+  assert.equal(savedSelectionMask(region,canvas,assets),undefined);
+  const asset='f'.repeat(64),frame=[0,.25,1,.75];
+  const saved={...region,outline:{nativeMask:{asset,frame,coverage:region.coverage}}};
+  assert.throws(()=>savedSelectionMask(saved,canvas,assets),/原精度蒙版/);
+  assets[asset]={id:asset,sha256:asset,width:8192,height:4096};
+  assert.deepEqual(savedSelectionMask(saved,canvas,assets),{maskRaster:{asset,channel:'gray',rect:frame}});
+  assert.throws(()=>savedSelectionMask({...saved,coverage:'new'},canvas,assets),/原精度蒙版/);
+  assert.throws(()=>savedSelectionMask(saved,{...canvas,frame:[0,0,4096,2048]},assets),/画布尺寸/);
+  assets[asset].sha256='0'.repeat(64);
+  assert.throws(()=>savedSelectionMask(saved,canvas,assets),/原精度蒙版/);
 });
