@@ -1,0 +1,12 @@
+{
+  "api":1,"id":"spatial-edit","version":"0.1.0","name":"空间编辑 · Spatial Edit",
+  "description":"在静态 GLB 的表面范围框内移动顶点。Move vertices inside a surface box on a static GLB.",
+  "requires":{"capabilities":["mesh.page","preview.token"]},
+  "permissions":["panel","model.read","mesh.read","mesh.write"],
+  "panel":"panel.html",
+  "commands":[
+    {"id":"objects","kind":"model.list","label":"物体 / Objects"},
+    {"id":"page","kind":"mesh.page","label":"读取 / Read","parameters":{"node":"number","primitive":"number","offset":"number","limit":"number"}},
+    {"id":"move","kind":"mesh.move","label":"移动 / Move","parameters":{"node":"number","primitive":"number","moves":"array"}}
+  ]
+}

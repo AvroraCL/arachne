@@ -241,9 +241,23 @@ function pngFixtures(pixels=deflateSync(Buffer.from([0,128]))){
 function prepareUpload(dir,command,input,...args){
   const folder=fs.mkdtempSync(path.join(dir,'.file-import-'));
   const staging=path.basename(folder);
-  const result=spawnSync(paintToolsPath(),[command,folder,...args],{input,encoding:'utf8',windowsHide:true});
-  // A malformed IHDR can be rejected before the pipe receives the remaining payload.
-  if(result.error&&!(result.error.code==='EPIPE'&&result.stderr))throw result.error;
+  // Rust can reject a malformed PNG header before a large pipe write finishes.
+  // Feed large fixtures from a file so spawnSync captures the child's actual
+  // exit code and diagnostic instead of EPIPE (Unix) or EOF (Windows).
+  const options={encoding:'utf8',windowsHide:true};
+  let fd,result;
+  try{
+    if(input.length>64*1024){
+      const source=folder+'.stdin';
+      fs.writeFileSync(source,input,{flag:'wx'});
+      fd=fs.openSync(source,'r');
+      options.stdio=[fd,'pipe','pipe'];
+    }else options.input=input;
+    result=spawnSync(paintToolsPath(),[command,folder,...args],options);
+  }finally{
+    if(fd!==undefined)fs.closeSync(fd);
+  }
+  if(result.error)throw result.error;
   return {folder,staging,asset:result.status===0?JSON.parse(result.stdout):undefined,error:result.stderr};
 }
 

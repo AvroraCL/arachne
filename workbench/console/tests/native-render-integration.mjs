@@ -168,8 +168,13 @@ try{
   const viewport=page.locator('.editor-viewport').first();
   await viewport.locator('xpath=self::*[@data-state="ready"][@data-shading="path-traced"]').waitFor();
   await page.getByRole('button',{name:'继续路径追踪',exact:true}).click();
-  await viewport.locator('xpath=self::*[@data-render-backend="path-tracer"][@data-render-phase="ready"]').waitFor({timeout:renderTimeout});
-  assert.match(await page.locator('.editor-area[data-editor="viewport"]').first().innerText(),/4 \/ 4 采样/);
+  // A late texture update can restart sampling between two Playwright calls.
+  // Read the finished frame and its visible counter in one browser turn.
+  await page.waitForFunction(()=>{
+    const view=document.querySelector('.editor-viewport');
+    return view?.dataset.renderBackend==='path-tracer'&&view.dataset.renderPhase==='ready'&&
+      view.dataset.renderSamples==='4'&&/4 \/ 4 采样/.test(view.closest('.editor-area').innerText);
+  },null,{timeout:renderTimeout});
   async function job(action,input={}){
     const queued=await api(route+'/paint/'+action,{revision:model.revision,requestId:randomUUID(),...input},202);
     return until(async()=>{
