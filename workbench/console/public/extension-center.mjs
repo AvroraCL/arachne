@@ -419,7 +419,7 @@ async function openCommands(p,parent,mips){
       if(options||selector){
         c.dataset.noCustomSelect='';
         const items=selector?(choices[selector]??[]):options.map(v=>[v,String(v)]);
-        if(selector)c.add(new Option(tr('请选择','Select…'),''));
+        if(selector)c.add(new Option(tr('请选择','Select'),''));
         for(const [id,name] of items){
           const entry=selector==='object'&&type==='string'?name:id;
           c.add(new Option(selector&&id!==name?name+'  ('+id+')':name,String(entry)));

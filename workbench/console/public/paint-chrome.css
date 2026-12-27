@@ -913,9 +913,11 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 }
 .transform-tool-menu .chrome-icon{display:block;width:16px;height:16px}
 .custom-select-menu.transform-tool-menu{--select-menu-width:144px;--select-menu-gap:3px;gap:1px;padding:4px}
-.scene-context-menu.model-command-list,.scene-context-menu.recent-project-actions{min-width:166px}
+.scene-context-menu.recent-project-actions{min-width:166px}
+.scene-context-menu.model-command-list{width:max-content;min-width:min(186px,calc(100vw - 12px))}
 .model-command-list button[role=menuitem]{grid-template-columns:var(--menu-icon) minmax(0,1fr) auto;min-height:24px;padding:2px 10px}
 .model-command-list button[role=menuitem]>kbd{grid-column:3}
+.model-command-list button[role=menuitem]>kbd:not(:empty){padding-inline-start:6px}
 .model-command-list hr{margin:3px 4px}
 
 /* Mode selection in the 3D viewport. */

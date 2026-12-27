@@ -71,10 +71,10 @@ function buildMenus(){
         ...Object.entries(projectTemplates).map(([key,{label}])=>command(label,'newProject:'+key)),
         separator,command('自定义','newProject','CmdOrCtrl+N')
       ]},
-      command('打开工程…','openProject','CmdOrCtrl+O'),command('打开图像…','openImageFile'),
-      command('打开工程文件…','importArchive'),separator,command('保存工程','save','CmdOrCtrl+S'),
-      command('另存为工程…','saveProjectCopy','CmdOrCtrl+Shift+S'),command('导出工程文件 (.arcd)','createBackup'),command('下载工程文件…','downloadBackup'),
-      command('工程详情…','projectDetails'),command('导出…','export','CmdOrCtrl+Alt+E'),separator,
+      command('打开工程','openProject','CmdOrCtrl+O'),command('打开图像','openImageFile'),
+      command('打开工程文件','importArchive'),separator,command('保存工程','save','CmdOrCtrl+S'),
+      command('另存为工程','saveProjectCopy','CmdOrCtrl+Shift+S'),command('导出工程文件 (.arcd)','createBackup'),command('下载工程文件','downloadBackup'),
+      command('工程详情','projectDetails'),command('导出','export','CmdOrCtrl+Alt+E'),separator,
       {label:'显示工程目录',click:()=>void shell.openPath(service.data)},{label:'退出',role:'quit'}
     ]},
     {label:'编辑',submenu:[
@@ -82,10 +82,10 @@ function buildMenus(){
       command('剪切','cut','CmdOrCtrl+X'),command('复制','copy','CmdOrCtrl+C'),command('粘贴','paste','CmdOrCtrl+V'),
       command('合并复制','copyMerged','CmdOrCtrl+Shift+C'),
       command('原位粘贴','pasteInPlace','CmdOrCtrl+Shift+V'),command('全选','selectAll','CmdOrCtrl+A'),
-      separator,command('历史记录…','history'),command('搜索命令…','searchCommands','CmdOrCtrl+K'),command('设置…','settings')
+      separator,command('历史记录','history'),command('搜索命令','searchCommands','CmdOrCtrl+K'),command('设置','settings')
     ]},
-    {label:'渲染',submenu:[command('渲染设置…','renderSettings'),command('后台任务…','renderTasks')]},
-    {label:'窗口',submenu:[command('工作区布局…','workspaceLayouts'),separator,{label:'最小化',role:'minimize'},{label:'切换全屏',role:'togglefullscreen'},{label:'关闭窗口',role:'close'}]}
+    {label:'渲染',submenu:[command('渲染设置','renderSettings'),command('后台任务','renderTasks')]},
+    {label:'窗口',submenu:[command('工作区布局','workspaceLayouts'),separator,{label:'最小化',role:'minimize'},{label:'切换全屏',role:'togglefullscreen'},{label:'关闭窗口',role:'close'}]}
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
 }

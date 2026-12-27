@@ -362,7 +362,7 @@ export function setupMaterialLayerMenus(ctx,{
       const createLayer=kind=>selectNewLayers([materialLayerOperation(kind)],view);
       return [
         edit('新建填充层','fillLayer',()=>createLayer('fill'),canAdd),
-        {label:'新建参数化图形…',icon:'marking',enabled:canAdd,run:guard(()=>openMarking())},
+        {label:'新建参数化图形',icon:'marking',enabled:canAdd,run:guard(()=>openMarking())},
         edit('新建材质绘制层','brush',async()=>{
           const docId=session.doc.id,existing=new Set(session.doc.paint.layers.map(l=>l.id));
           const result=await createLayer('paint');
@@ -382,7 +382,7 @@ export function setupMaterialLayerMenus(ctx,{
     const canCopy=items.every(layer=>{const owner=lockOwner(layer);return !owner||owner===layer;});
     const canDelete=items.every(layer=>!lockOwner(layer));
     const copy=single&&session.areaSystem?.drawingCopyAction(single,paintTarget);
-    const actions=[name('重命名…','text',()=>rename(single.id),editable,'F2'),
+    const actions=[name('重命名','text',()=>rename(single.id),editable,'F2'),
       edit(items.length>1?'复制所选图层':'复制图层','copy',()=>duplicateSelection(ids),canCopy,menuShortcut('Mod+D')),
       ...(copy?[{...name('在绘制工作区编辑副本','image',copy.run,copy.enabled),
         title:copy.title,reason:copy.enabled?undefined:copy.title}]:[]),
@@ -391,7 +391,7 @@ export function setupMaterialLayerMenus(ctx,{
       edit('显示所选图层','eye',()=>command([{op:'update',ids,patch:{visible:true}}]),items.some(layer=>!layer.visible))];
     if(single){
       const target=markingLayer(single,session.doc.paint,session.doc.source.material);
-      if(target)actions.unshift(name(target.convert?'转换为参数化图形…':'编辑参数化图形…','marking',
+      if(target)actions.unshift(name(target.convert?'转换为参数化图形':'编辑参数化图形','marking',
         ()=>openMarking({layer:single}),editable&&!target.blocked));
       actions.push(name(session.isolatedLayerId===single.id?'退出图层独显':'独显图层','eye',()=>toggleLayerIsolation(single),true,menuShortcut('Alt+点击眼睛')));
       const owner=lockOwner(single),inheritedLock=!!owner&&owner!==single;
@@ -400,9 +400,9 @@ export function setupMaterialLayerMenus(ctx,{
     }
     const applyRecipe=ops=>guard(()=>run(()=>command(ops)))();
     if(single&&['fill','paint','decal'].includes(single.kind))
-      actions.push(name('蒙版立体边缘…','mask',()=>coatDialog(single,applyRecipe),editable&&canAddLayer()));
+      actions.push(name('蒙版立体边缘','mask',()=>coatDialog(single,applyRecipe),editable&&canAddLayer()));
     if(single?.kind==='group')actions.push(null,
-      name('智能材质参数…','material',()=>parameterDialog(session.doc.paint.layers,single,applyRecipe),editable),
+      name('智能材质参数','material',()=>parameterDialog(session.doc.paint.layers,single,applyRecipe),editable),
       name('保存为智能材质','material',()=>{
       session.areaSystem?.areas.openEditor('library');
       return session.libraryUI.saveSmart(single.id);

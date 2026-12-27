@@ -61,7 +61,7 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
   const apply=button('应用文字',commit),cancel=button('取消文字',close);
   apply.title='应用文字 · Ctrl / ⌘ + Enter';cancel.title='放弃本次编辑 · Esc';
   const edit=button('编辑文字',()=>editLayer(context().layer));
-  const properties=button('文字设置…',async()=>{
+  const properties=button('文字设置',async()=>{
     if(session&&!await commit())return;
     const state=context();
     if(!signal.aborted&&state.editable)openProperties(state.origin,state.layer);

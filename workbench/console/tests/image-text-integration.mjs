@@ -156,7 +156,7 @@ try{
   await input.press('Escape');
   await toggle('显示','显示文字');
   async function styleDialog(){
-    await editor.getByRole('button',{name:'文字设置…',exact:true}).click();
+    await editor.getByRole('button',{name:'文字设置',exact:true}).click();
     await properties.waitFor();
   }
   await styleDialog();
@@ -263,7 +263,7 @@ assert np.count_nonzero((number[:,:,3]>0)&(number[:,:,3]<150))>500
   await thumb(numberId).dblclick();
   await input.waitFor({timeout:5000});
   assert.equal(await input.inputValue(),'073');
-  await editor.getByRole('button',{name:'文字设置…',exact:true}).click();
+  await editor.getByRole('button',{name:'文字设置',exact:true}).click();
   await properties.waitFor();
   assert.equal(await properties.locator('input[name=fontSize]').inputValue(),'176');
   await properties.getByRole('button',{name:'关闭',exact:true}).click();

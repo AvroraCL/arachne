@@ -35,7 +35,7 @@ export function alignmentActions({items,image,activeId,clip,preview,apply,fixed,
       onFocusPreview:()=>preview(plan()),run:()=>apply(plan())};
   }
   const targeted=ref=>[centers,...alignment].map(item=>action(item,ref));
-  const custom={label:'自定义间距…',icon:'spaceX',run:spacing};
+  const custom={label:'自定义间距',icon:'spaceX',run:spacing};
   if(fixed)return [custom,null,...targeted({kind:'active',id:fixed.id})];
   const rows=multi?alignment.map(item=>action(item)):targeted(board);
   if(multi){

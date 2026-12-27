@@ -30,7 +30,7 @@ export function createMaterialLayerEditor(ctx,bridge){
   const add=element('select');
   add.setAttribute('aria-label','新建材质图层');
   add.title='新建材质图层';
-  for(const [value,label] of [['','＋'],['paint','材质绘制层'],['fill','填充层'],['marking','参数化图形…'],['group','文件夹']]){
+  for(const [value,label] of [['','＋'],['paint','材质绘制层'],['fill','填充层'],['marking','参数化图形'],['group','文件夹']]){
     add.append(new Option(label,value));
   }
   add.options[0].hidden=true;

@@ -48,7 +48,7 @@ export async function verifyProjectionLimits({page,api,url,paint,origin,folder,p
   await probe(initial,[255,0,0]);
   const viewport=page.locator('.editor-viewport[data-state=ready]').first();
   await viewport.waitFor();
-  await section.getByRole('button',{name:'投影预检…'}).click();
+  await section.getByRole('button',{name:'投影预检'}).click();
   const audit=viewport.locator('.material-preflight');
   await audit.locator('output').filter({hasText:'4K ·'}).waitFor({timeout:60000});
   assert.match(await audit.locator('output').textContent(),/[1-9]\d* 个风险面/);

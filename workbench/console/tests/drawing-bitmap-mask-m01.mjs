@@ -33,7 +33,7 @@ export async function checkDrawingBitmapMask({browser,origin,api,id,evidence,unt
   async function choose(replace,cancel=false){
     const action=replace?'替换蒙版底图':'从图片添加蒙版';
     await (replace?mask:page.locator('[data-image-layer-id=ink] .document-layer-select')).click({button:'right'});
-    await menu(action+'…').click();
+    await menu(action).click();
     const dialog=page.getByRole('dialog',{name:action,exact:true});
     if(!replace){
       await button(dialog,'工程图片').click();

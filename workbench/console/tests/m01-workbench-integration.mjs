@@ -63,7 +63,7 @@ try{
   assert.ok(await page.locator('[data-binding="modeling.translate"]').isVisible());
   await page.locator('#cancel-settings').click();
 
-  await by('建模选择').click();await by('按名称选择…','menuitem').click();
+  await by('建模选择').click();await by('按名称选择','menuitem').click();
   const find=by('按名称选择','dialog');
   await find.locator('input').fill('陶瓷');
   assert.match(await find.innerText(),/匹配 1 个可见物体/);

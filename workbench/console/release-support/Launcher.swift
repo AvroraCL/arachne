@@ -89,7 +89,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
         }
         let app=group("阿拉克涅")
         app.addItem(withTitle:"关于阿拉克涅",action:#selector(about),keyEquivalent:"").target=self
-        command(app,"设置…","settings",",")
+        command(app,"设置","settings",",")
         app.addItem(.separator())
         openItem=app.addItem(withTitle:"打开工作台",action:#selector(openWorkspace),keyEquivalent:"");openItem?.target=self;openItem?.isEnabled=false
         dataItem=app.addItem(withTitle:"显示工程目录",action:#selector(showData),keyEquivalent:"");dataItem?.target=self;dataItem?.isEnabled=false
@@ -100,25 +100,25 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
         file.addItem(withTitle:templates.title,action:nil,keyEquivalent:"").submenu=templates
         for (label,action) in projectTemplateCommands { command(templates,label,action) }
         templates.addItem(.separator());command(templates,"自定义","newProject","n")
-        command(file,"打开工程…","openProject","o")
+        command(file,"打开工程","openProject","o")
         file.addItem(withTitle:recentMenu.title,action:nil,keyEquivalent:"").submenu=recentMenu
         recentMenu.autoenablesItems=false
         updateRecentProjects([])
-        command(file,"打开图像…","openImageFile")
-        command(file,"打开工程文件…","importArchive")
+        command(file,"打开图像","openImageFile")
+        command(file,"打开工程文件","importArchive")
         file.addItem(.separator());command(file,"保存工程","save","s")
-        command(file,"另存为工程…","saveProjectCopy","s",[.command,.shift])
-        command(file,"导出工程文件 (.arcd)","createBackup");command(file,"下载工程文件…","downloadBackup")
-        command(file,"工程详情…","projectDetails");file.addItem(.separator());command(file,"导出…","export","e",[.command,.option])
+        command(file,"另存为工程","saveProjectCopy","s",[.command,.shift])
+        command(file,"导出工程文件 (.arcd)","createBackup");command(file,"下载工程文件","downloadBackup")
+        command(file,"工程详情","projectDetails");file.addItem(.separator());command(file,"导出","export","e",[.command,.option])
         let edit=group("编辑")
         command(edit,"撤销","undo","z");command(edit,"重做","redo","z",[.command,.shift]);edit.addItem(.separator())
         command(edit,"剪切","cut","x")
         command(edit,"拷贝","copy","c");command(edit,"粘贴","paste","v");command(edit,"全选","selectAll","a")
         command(edit,"合并复制","copyMerged","c",[.command,.shift])
         command(edit,"原位粘贴","pasteInPlace","v",[.command,.shift])
-        edit.addItem(.separator());command(edit,"历史记录…","history");command(edit,"搜索命令…","searchCommands","k")
-        let render=group("渲染");command(render,"渲染设置","renderSettings");command(render,"后台任务…","renderTasks")
-        let window=group("窗口");command(window,"工作区布局…","workspaceLayouts");window.addItem(.separator())
+        edit.addItem(.separator());command(edit,"历史记录","history");command(edit,"搜索命令","searchCommands","k")
+        let render=group("渲染");command(render,"渲染设置","renderSettings");command(render,"后台任务","renderTasks")
+        let window=group("窗口");command(window,"工作区布局","workspaceLayouts");window.addItem(.separator())
         window.addItem(withTitle:"最小化",action:#selector(NSWindow.performMiniaturize(_:)),keyEquivalent:"m")
         window.addItem(withTitle:"关闭窗口",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
         let full=window.addItem(withTitle:"切换全屏",action:#selector(NSWindow.toggleFullScreen(_:)),keyEquivalent:"f");full.keyEquivalentModifierMask=[.control,.command]

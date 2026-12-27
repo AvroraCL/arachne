@@ -503,7 +503,7 @@
       <button id="settings-tab-preview" type="button" role="tab" data-settings-tab="preview" aria-controls="settings-preview" aria-selected="false" tabindex="-1">性能与预览</button>
       <button id="settings-tab-shortcuts" type="button" role="tab" data-settings-tab="shortcuts" aria-controls="settings-shortcuts" aria-selected="false" tabindex="-1">快捷键</button>
       <button id="settings-tab-updates" type="button" role="tab" data-settings-tab="updates" aria-controls="settings-updates" aria-selected="false" tabindex="-1">更新中心</button>
-      <div class="settings-transfer"><button id="import-settings" type="button">导入设置…</button><button id="export-settings" type="button">导出设置</button><input id="settings-file" type="file" accept=".json,application/json" aria-label="导入设置文件" hidden></div>
+      <div class="settings-transfer"><button id="import-settings" type="button">导入设置</button><button id="export-settings" type="button">导出设置</button><input id="settings-file" type="file" accept=".json,application/json" aria-label="导入设置文件" hidden></div>
     </nav>
     <form id="settings-form">
       <section id="settings-interface" role="tabpanel" aria-labelledby="settings-tab-interface" data-settings-section="interface">
@@ -630,7 +630,7 @@
     <p id="workspace-layout-error" role="alert"></p>
     <input id="workspace-layout-file" type="file" accept=".json,application/json" aria-label="工作区布局文件" hidden>
     <button id="export-workspace-layouts" type="button">导出当前布局</button>
-    <button id="import-workspace-layouts" type="button">选择布局文件…</button>
+    <button id="import-workspace-layouts" type="button">选择布局文件</button>
     <button id="apply-workspace-layouts" class="primary" type="button" hidden>应用布局</button>
   </footer>
 </dialog>
@@ -905,7 +905,7 @@
       <label hidden>画布高度（px）<input id="new-canvas-height" type="number" min="1" max="8192" required></label>
       <div id="new-paint-model-drop" class="project-file-drop" role="group" aria-label="模型来源">
         <div><strong id="new-paint-model-label">导入自有模型</strong><small id="new-paint-model-size">拖入 GLB、glTF、OBJ 或 SVG 轮廓</small></div>
-        <button id="choose-new-paint-model" type="button">选择模型…</button>
+        <button id="choose-new-paint-model" type="button">选择模型</button>
         <button id="clear-new-paint-model" type="button" hidden>使用模板</button>
         <input id="new-paint-model" type="file" accept=".svg,.glb,.gltf,.obj,.bin,.mtl,.png,.jpg,.jpeg,.webp" aria-label="选择模型与配套文件" multiple hidden>
       </div>
@@ -922,7 +922,7 @@
           <label>金属度<input type="number" data-profile="metalness" step="any" aria-label="金属度"></label>
           <label>粗糙度<input type="number" data-profile="roughness" step="any" aria-label="粗糙度"></label>
         </div>
-        <div class="profile-source"><small>高度、厚度和倒角使用 SVG 单位</small><button id="save-profile-source" type="button">保存轮廓设置…</button></div>
+        <div class="profile-source"><small>高度、厚度和倒角使用 SVG 单位</small><button id="save-profile-source" type="button">保存轮廓设置</button></div>
       </fieldset>
       <label class="new-paint-material-row" hidden>涂装材质<select id="new-paint-material" aria-label="涂装材质"></select></label>
       <label class="new-paint-material-row" hidden>向上轴<select id="new-paint-up-axis" aria-label="向上轴"><option value="y">Y 向上</option><option value="z">Z 向上</option></select></label>
@@ -984,7 +984,7 @@
     <div class="paint-form-content">
       <div id="paint-import-drop" class="project-file-drop" role="group" aria-label="工程文件">
         <div><strong id="paint-import-label">拖入工程或模型</strong><small id="paint-import-size">ARCD、ZIP、OBJ、GLB、glTF</small></div>
-        <button id="choose-paint-import" type="button">选择文件…</button>
+        <button id="choose-paint-import" type="button">选择文件</button>
         <input id="paint-import-file" type="file" accept=".arcd,.zip,application/zip,.obj,.glb,.gltf,.mtl,.bin,.png,.jpg,.jpeg,.webp" aria-label="选择工程文件" multiple hidden>
       </div>
       <div id="archive-preview" hidden><img alt="登记模型预览" hidden><div><strong></strong><p></p><small></small></div></div>

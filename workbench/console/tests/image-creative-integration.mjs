@@ -104,7 +104,7 @@ tip.filter(ImageFilter.GaussianBlur(3)).save(sys.argv[2])`,markFile,path.join(da
   const point=async(x,y)=>{const b=await canvas.boundingBox();return [b.x+x*b.width,b.y+y*b.height];};
   await canvas.waitFor();await wait4K();
   await select(title);
-  await properties.getByRole('button',{name:'编辑文字…',exact:true}).click();
+  await properties.getByRole('button',{name:'编辑文字',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'编辑文字',exact:true});
   if(process.env.ARACHNE_TEST_OTF){
     await dialog.getByLabel('添加工程字体',{exact:true}).setInputFiles(process.env.ARACHNE_TEST_OTF);
@@ -309,7 +309,7 @@ print(json.dumps([int(error[:,:,3].max()),int(np.max(error[a[:,:,3]>64])),int((a
   await page.locator('[data-area-mode=drawing]').click();await canvas.waitFor();await wait4K();
   await editor.getByRole('button',{name:'适应画布',exact:true}).click();
   await select(title);
-  await properties.getByRole('button',{name:'编辑文字…',exact:true}).click();
+  await properties.getByRole('button',{name:'编辑文字',exact:true}).click();
   await dialog.getByRole('textbox',{name:'文字',exact:true}).fill('AURORA 073');
   await dialog.getByRole('button',{name:'应用',exact:true}).click();await saved('查看模型后返回修改编号');
   await wait4K();assert.equal(layer(title).text.content,'AURORA 073');

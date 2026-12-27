@@ -69,7 +69,7 @@ export function createPaintLibrary({host,read,write,saveMap,uploadMaps,canEdit,s
     const t=visibleTarget();
     if(t&&canEdit())return write([{op:'library',library:'materials',id:t.id,action:'update',patch:{favorite:!t.favorite}}]);
   });
-  const classify=button('分类…',()=>{
+  const classify=button('分类',()=>{
     const t=visibleTarget();if(!t||!canEdit())return;
     editField(categoryDialog,classify,categoryName,t.category||'');
   },'设置材质分类');

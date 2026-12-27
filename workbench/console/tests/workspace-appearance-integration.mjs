@@ -127,6 +127,9 @@ async function verify(){
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   const page=await browser.newPage({viewport:{width:1440,height:940},deviceScaleFactor:1});
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
+  if(process.argv.includes('--mode-menu-smoke'))await page.addInitScript(()=>{
+    localStorage.setItem('arachne-command-favorites-v1',JSON.stringify([JSON.stringify(['物体','建模操作栈…'])]));
+  });
   await page.goto(origin+'/?project='+project.id);
   await page.evaluate(()=>document.fonts.ready);
   const viewport=page.locator('.editor-viewport[data-state=ready]').first();
@@ -177,6 +180,17 @@ async function verify(){
     await page.keyboard.press('End');
     assert.equal(await menu.locator('.active').innerText(),'查看');
   }
+  async function checkObjectCommands(header){
+    await header.getByRole('button',{name:'物体',exact:true}).click();
+    const menu=page.getByRole('menu',{name:'建模操作',exact:true});
+    const labels=await menu.locator(':scope > button > .scene-menu-label').evaluateAll(nodes=>nodes.map(node=>({
+      text:node.textContent,name:node.parentElement.getAttribute('aria-label'),
+      clipped:node.scrollWidth>node.clientWidth||node.offsetHeight>parseFloat(getComputedStyle(node).lineHeight)+1
+    })));
+    assert.ok(labels.some(row=>row.text==='自动四边面副本'));
+    assert.deepEqual(labels.filter(row=>row.clipped||row.text!==row.name||/…$|\.{3}$/.test(row.text)),[]);
+    await page.keyboard.press('Escape');
+  }
   if(process.argv.includes('--mode-menu-smoke')){
     const mode=page.getByRole('button',{name:'交互模式',exact:true}).first();
     for(const dimensions of [{width:1440,height:940},{width:900,height:630}]){
@@ -184,8 +198,14 @@ async function verify(){
       await mode.click();await checkModeMenu();
       await page.keyboard.press('Escape');
       assert.equal(await mode.getAttribute('aria-expanded'),'false');
+      await checkObjectCommands(page.locator('[data-editor=viewport]>.area-header').first());
     }
-    assert.deepEqual(errors,[]);console.log('PASS viewport mode menu');return;
+    await viewport.hover();
+    await page.keyboard.press('q');
+    const favorite=page.locator('#command-picker .picker-row-name');
+    await favorite.waitFor({timeout:5000});
+    assert.equal(await favorite.innerText(),'建模操作栈');
+    assert.deepEqual(errors,[]);console.log('PASS viewport mode, object commands and legacy favorites');return;
   }
   if(process.argv.includes('--motion-rail-smoke')){
     await page.setViewportSize({width:900,height:630});
@@ -584,6 +604,7 @@ async function verify(){
     await show('modeling');
     const model=page.locator('.editor-area[data-editor=viewport]').first();
     const header=model.locator(':scope > .area-header');
+    await checkObjectCommands(header);
     const missing=await page.locator('.app-menus .paint-menu-content :is(button,a)').evaluateAll(rows=>
       rows.filter(row=>!row.querySelector(':scope > svg.chrome-icon')).map(row=>row.id));
     assert.deepEqual(missing,[],'Every top-level command and import format has artwork');
@@ -663,7 +684,7 @@ async function verify(){
     await selectMenu.click();
     assert.equal(await selectMenu.getAttribute('aria-expanded'),'true');
     assert.equal((await surface(selectMenu))[2],reference[2],size+' expanded selection menu keeps its chevron');
-    assert.ok(await page.getByRole('menu',{name:'建模选择'}).getByRole('menuitem',{name:'按名称选择…'}).isVisible());
+    assert.ok(await page.getByRole('menu',{name:'建模选择'}).getByRole('menuitem',{name:'按名称选择'}).isVisible());
     await selectMenu.click();
     assert.equal(await selectMenu.getAttribute('aria-expanded'),'false');
     assert.equal(await page.getByRole('menu',{name:'建模选择'}).isVisible(),false);
@@ -773,7 +794,7 @@ async function verify(){
         });
         assert.ok(fit,'all eight layer actions fit inside the footer');
         await page.getByRole('button',{name:'图像尺寸操作',exact:true}).click();
-        await page.getByRole('option',{name:'画布尺寸…',exact:true}).click();
+        await page.getByRole('option',{name:'画布尺寸',exact:true}).click();
         const dialog=page.getByRole('dialog',{name:'画布尺寸',exact:true});
         const left=dialog.getByRole('button',{name:'左中',exact:true});
         await left.click();

@@ -247,7 +247,7 @@ export function createDocumentEditor(ctx,bridge){
         return downloadDocument({outputSpace:space});
       }
     }));
-    const choices=[{label:'批量导出画板…',icon:'exportFile',run:batchExport},
+    const choices=[{label:'批量导出画板',icon:'exportFile',run:batchExport},
       ...layeredChoices(async format=>{
         const choice=await chooseLayeredCopy(image,format,signal);
         if(!choice||disposed)return;
@@ -257,7 +257,7 @@ export function createDocumentEditor(ctx,bridge){
         return choice==='png'?downloadDocument():downloadDocument({layered:format});
       },image),
       {label:'16 位 PNG（工作空间）',icon:'image',run:()=>downloadDocument({pngDepth:16})},
-      {label:'场景线性 OpenEXR…',icon:'rendered',run:async()=>{
+      {label:'场景线性 OpenEXR',icon:'rendered',run:async()=>{
       const exr=await chooseExrCopy(image,signal);if(!exr)return;
       const current=imageSelectionOrigin(project);
       if(current.id!==origin.id||current.documentId!==origin.documentId||current.revision!==origin.revision)throw Error('图像已变化，请重新选择输出配置');
@@ -271,7 +271,7 @@ export function createDocumentEditor(ctx,bridge){
         throw Error('图像已变化，请重新选择输出空间');
       return downloadDocument({profile:{file:profile,mode:'LAB',intent:'relative'}});
     }});
-    choices.push({label:'按 ICC 导出副本…',icon:'exportFile',run:async()=>{
+    choices.push({label:'按 ICC 导出副本',icon:'exportFile',run:async()=>{
       const profile=await chooseOutputProfile(image,label,signal,(profile,proof,previewSignal)=>
         documentOutput(origin,{profile,proof},previewSignal));
       if(!profile)return;
@@ -309,7 +309,7 @@ export function createDocumentEditor(ctx,bridge){
   copy.title='复制图像选区 · ⌘ / Ctrl + C';paste.title='粘贴为图像层 · ⌘ / Ctrl + V';
   copy.disabled=paste.disabled=importButton.disabled=download.disabled=true;
   let copying=false,cutting=false,importing=false,exportRequest=null;
-  const dimensions=choice('图像尺寸操作',[['','尺寸'],['resizeCanvas','画布尺寸…'],['cropCanvas','裁切…'],['resizeImage','图像尺寸…']],'',action=>{
+  const dimensions=choice('图像尺寸操作',[['','尺寸'],['resizeCanvas','画布尺寸'],['cropCanvas','裁切'],['resizeImage','图像尺寸']],'',action=>{
     dimensions.value='';syncSelectMenu(dimensions);if(!action)return;
     const origin=imageSelectionOrigin(project),doc=currentDocument(project);
     void run(async()=>{
@@ -416,12 +416,12 @@ export function createDocumentEditor(ctx,bridge){
   rail.setAttribute('aria-label','图像绘制工具');canvas.setAttribute('aria-label','图像文档画布');canvas.tabIndex=0;stage.tabIndex=0;stage.append(canvas,uvGuideImage,uvGuideNotice,empty,compass);
   const startActions=el('div','document-start-actions');
   const symbol=el('span','document-start-icon');symbol.innerHTML=workspaceIcons.image;
-  startActions.append(button('新建图像',()=>create.click(),'创建第一个图像文档'),button('打开图像…',()=>openInput.click(),'从图片打开图像文档'));
+  startActions.append(button('新建图像',()=>create.click(),'创建第一个图像文档'),button('打开图像',()=>openInput.click(),'从图片打开图像文档'));
   empty.append(symbol,startActions,el('span','','可拖入 PSD 或 ORA，也可从材质通道打开图像'));
   registerEditorCommands(ctx,signal,()=>stage.focus({preventScroll:true}),()=>writing()||importing?[]:[
     ['绘制',[
       {label:'新建图像',keys:'new image',run:()=>create.click()},
-      {label:'打开图像…',keys:'open image PSD ORA OpenRaster 分层',run:()=>openInput.click()},
+      {label:'打开图像',keys:'open image PSD ORA OpenRaster 分层',run:()=>openInput.click()},
       {label:'画笔',keys:'笔刷 brush',shortcut:'B',enabled:!!currentDocument(project)&&!elements['surface-paint'].disabled,
         reason:currentDocument(project)?'选择可绘制的像素层':'先新建图像',prepare:()=>currentDocument(project)?stage.focus():create.click(),
         run:()=>elements['surface-paint'].click()}
@@ -490,7 +490,7 @@ export function createDocumentEditor(ctx,bridge){
     field.append(select);brushPopup.append(field);enhanceSelectMenu(select);
     const file=el('input');file.type='file';file.accept=brushImageTypes;file.hidden=true;
     file.setAttribute('aria-label','选择'+title+'文件');host.append(file);
-    const upload=button('导入'+title+'…',()=>file.click());
+    const upload=button('导入'+title,()=>file.click());
     upload.title='导入不超过 1024 × 1024 的图片';
     file.onchange=()=>{
       const image=file.files[0],origin=project.origin();
@@ -3023,7 +3023,7 @@ export function createImagePanel(type,ctx){
     const top=layerChildren(layers,null).filter(layer=>!batch.removed.has(layer.id)).at(-1);
     if(top)add('顶层',{anchorId:top.id,placement:'above'});
     for(const layer of batch.ordered)if(layer.kind==='group')add(folderPath(layer),{anchorId:layer.id,placement:'inside'});
-    return {label:'移动到…',icon:'folder',enabled:destinations.length>0,
+    return {label:'移动到',icon:'folder',enabled:destinations.length>0,
       run:()=>menu.open(position,'移动 '+count+' 项到',destinations)};
   }
   function stackActions(item,layers,origin,editable){
@@ -3179,7 +3179,7 @@ export function createImagePanel(type,ctx){
         [{label:'转换为内嵌对象',icon:'image',enabled:editable&&item.kind!=='adjustment',
           run:()=>commandAt(project,origin,{action:'embedLayer',layerId:item.id,newDocumentId:crypto.randomUUID()})}]),
       ...(item.kind==='group'?[{label:'解散图层组',icon:'folder',shortcut:menuShortcut('Mod+Shift+G'),enabled:editable,run:()=>ungroup(item,origin)}]:[]),
-      ...(item.text?[{label:'编辑文字…',icon:'text',enabled:editable,run:()=>editText(item,origin)}]:[]),
+      ...(item.text?[{label:'编辑文字',icon:'text',enabled:editable,run:()=>editText(item,origin)}]:[]),
       ...(['image','shape'].includes(item.kind)||hasImageStyle(item)||item.edgeDecontaminate?[combine('rasterize',[item.id])]:[]),
       combine('mergeDown',[item.id]),combine('stampVisible',[]),
       copy,transfer,
@@ -3197,7 +3197,7 @@ export function createImagePanel(type,ctx){
       }}]:[]),
       ...(maskSource&&maskSource!==item.id?[{label:'粘贴蒙版',icon:'paste',enabled:editable,
         run:()=>transferLayerMask(origin,pastedDrawingMask(project,origin,layers),item,true)}]:[]),
-      {label:hasMask?'替换蒙版底图…':'从图片添加蒙版…',icon:'image',enabled:editable,
+      {label:hasMask?'替换蒙版底图':'从图片添加蒙版',icon:'image',enabled:editable,
         run:()=>setBitmapMask(item,origin)},
       {label:'从透明度载入选区',icon:'marquee',enabled:item.kind!=='adjustment',
         run:()=>ctx.sampleLayerSelection?.(origin,item.id,'alpha','replace')},
@@ -3802,7 +3802,7 @@ export function createImagePanel(type,ctx){
         if(layer.shape&&c.target!=='mask')renderShape(layer,busy);
         if(c.target!=='mask'&&!['group','adjustment'].includes(layer.kind))renderBlendIf(layer,!!lockOwner||busy);
         if(c.target!=='mask'&&imageStyleKinds.includes(layer.kind))renderStyles(layer,!!lockOwner||busy);
-        if(layer.text&&c.target!=='mask'){const edit=button('编辑文字…',()=>editText(layer));edit.disabled=layer.locked;body.append(edit);}
+        if(layer.text&&c.target!=='mask'){const edit=button('编辑文字',()=>editText(layer));edit.disabled=layer.locked;body.append(edit);}
         if(layer.gradient&&c.target!=='mask'){
           const disabled=!!lockOwner||busy;
           const property=(key,index,value)=>({gradient:{...layer.gradient,[key]:layer.gradient[key].map((prior,i)=>i===index?value:prior)}});
@@ -3934,7 +3934,7 @@ export function createImagePanel(type,ctx){
         }
         body.append(reference);
       }
-      const assets=Object.entries(doc.paint.assets).filter(([,asset])=>!isSelectionAsset(asset));if(assets.length){const select=choice('图像层素材',[['','选择素材…'],...assets.map(([id,a])=>[id,a.name])],'',asset=>{if(!asset)return;const origin=imageSelectionOrigin(project),name=doc.paint.assets[asset].name;void run(()=>addImageAsset(project,origin,asset,name));});body.append(select);enhanceSelectMenu(select);}
+      const assets=Object.entries(doc.paint.assets).filter(([,asset])=>!isSelectionAsset(asset));if(assets.length){const select=choice('图像层素材',[['','选择素材'],...assets.map(([id,a])=>[id,a.name])],'',asset=>{if(!asset)return;const origin=imageSelectionOrigin(project),name=doc.paint.assets[asset].name;void run(()=>addImageAsset(project,origin,asset,name));});body.append(select);enhanceSelectMenu(select);}
       const mask=c?.target==='mask';
       rail?.sync(mask===editingMask?undefined:mask?'mask':'layer');
       editingMask=mask;

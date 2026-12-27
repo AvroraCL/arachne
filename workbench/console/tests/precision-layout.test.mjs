@@ -47,7 +47,7 @@ test('同一分布算法按顺序计算不等宽间隙，保留固定参照',()=
 });
 
 test('参数化图形可用新旧名称和英文关键词搜索',()=>{
-  const [action]=flattenCommands([['材质',[{label:'新建参数化图形…',run(){}}]]]);
+  const [action]=flattenCommands([['材质',[{label:'新建参数化图形',run(){}}]]]);
   for(const term of ['参数化图形','精密标识','marking','parametric shape'])assert.ok(action.search.includes(term));
 });
 

@@ -87,7 +87,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   const viewItems=()=>[command('适应全部',fit,'Home',true,'fit'),command('聚焦所选',frameSelection,'F',!!vertices.size,'focus'),
     command('实际大小',actual,'100%'),null,check('工具栏','tools','T'),check('侧栏','panel','N'),
     check('显示网格','grid'),check('显示贴图','image'),check('固定当前贴图','pinImage'),check('显示内部边','wire'),check('显示 UV','overlay','Shift Z'),null,
-    command('检查 UV…',showInspection,'',!!mesh,'uv'),
+    command('检查 UV',showInspection,'',!!mesh,'uv'),
     ...heatmaps.map(([key,label])=>
       command(label,()=>inspection.toggle(inspection.active()===key?'off':key),'',!!mesh,inspection.active()===key?'eye':'hidden'))];
   function showInspection(){
@@ -164,19 +164,19 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       command('固定所选顶点',()=>pin(true),'',enabled),command('取消固定所选',()=>pin(false),'',enabled&&!!pins.size),
       command('清除固定点',()=>{pins.clear();refresh();},'',!!pins.size),
       command('松弛 UV',()=>editSet(false),'',available),null,
-      command('自动展开…',()=>atlas('unwrap'),'U',available,'uv'),
-      command('自动打包…',()=>atlas('pack'),'Ctrl P',available,'grid'),null,
+      command('自动展开',()=>atlas('unwrap'),'U',available,'uv'),
+      command('自动打包',()=>atlas('pack'),'Ctrl P',available,'grid'),null,
       command('移动',()=>beginTransform('move'),'G',enabled,'move'),command('旋转',()=>beginTransform('rotate'),'R',enabled,'rotate'),
       command('缩放',()=>beginTransform('scale'),'S',enabled,'scale'),null,
       command('顺时针旋转 90°',()=>apply([0,0],Math.PI/2),'',enabled,'rotate'),
       command('沿 U 镜像',()=>apply([0,0],0,-1,1),'',enabled,'mirrorView'),
       command('沿 V 镜像',()=>apply([0,0],0,1,-1),'',enabled,'mirrorView'),
-      command('对齐与分布…',arrange,'Shift W',enabled,'centerX'),
+      command('对齐与分布',arrange,'Shift W',enabled,'centerX'),
       uvSet===0?check('移动 UV 时保持涂装','keepPaint'):null,
       null,check('使用二维游标作为变换中心','cursorPivot'),check('吸附到像素','snap'),
       command('游标到所选',()=>{cursor.splice(0,2,...uvBounds(mesh.points,vertices).center);refresh();ctx.onChange();},'',enabled),
       command('游标到原点',()=>{cursor.splice(0,2,0,1);refresh();ctx.onChange();}),null,
-      command(vertices.size?'从所选 UV 创建参数化图形…':'新建参数化图形…',marking,'',available,'marking'),
+      command(vertices.size?'从所选 UV 创建参数化图形':'新建参数化图形',marking,'',available,'marking'),
       command('导出 UV 布局 PNG',()=>exportUVLayout(mesh,material(),resolution(),resolution(1)),'',!!mesh,'download')];
   }
   const modeItems=()=>[...modes.map((name,i)=>command('UV '+name+'选择',()=>chooseMode(i),
@@ -193,7 +193,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   compact.textContent='UV';compact.setAttribute('aria-label','UV 菜单');compact.title='视图、选择与 UV 操作';
   registerEditorCommands(ctx,signal,focus,()=>pending||transform||drag?[]:[
     ['UV',editItems()],['UV 选择',selectionItems()],['UV 视图',[
-      command('检查 UV…',showInspection,'',!!mesh),command('适应全部',fit,'Home'),command('聚焦所选',frameSelection,'F',!!vertices.size),
+      command('检查 UV',showInspection,'',!!mesh),command('适应全部',fit,'Home'),command('聚焦所选',frameSelection,'F',!!vertices.size),
       ...heatmaps.map(([key,label])=>command(label,()=>inspection.toggle(key),'',!!mesh)),
       command('关闭 UV 热图',()=>inspection.toggle('off'),'',inspection.active()!=='off')
     ]]

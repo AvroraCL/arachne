@@ -177,7 +177,7 @@ export function showMarkingDialog({project,slot,layer,regions=[],foreground,pare
 
   function feedStyles(){
     const previous=usedStyle;
-    library.replaceChildren(new Option('套用样式…',''));
+    library.replaceChildren(new Option('套用样式',''));
     const add=(label,styles,prefix)=>{
       if(!styles.length)return;
       const group=document.createElement('optgroup');group.label=label;

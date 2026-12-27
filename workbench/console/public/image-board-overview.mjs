@@ -92,7 +92,7 @@ export function showBoardOverview({project,signal,limit,canSwitch,open,create,ed
   add.className='primary';add.disabled=full;
   if(full)add.title='已达工程图像文档上限';
   heading.append(element('span',null,entries.length+' / '+limit),button('关闭画板总览',close,'close'));
-  const batch=button('批量导出…',()=>{if(canSwitch()){close();batchExport();}});
+  const batch=button('批量导出',()=>{if(canSwitch()){close();batchExport();}});
   batch.disabled=!entries.length;
   footer.append(status,batch,add);
   content.append(heading,grid,footer);dialog.append(content);

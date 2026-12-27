@@ -217,7 +217,7 @@ export function createObjectPropertyEditor({host,project,state={},onChange,error
   surface.open=true;surface.append(surfaceTitle,surfaceBody);root.insertBefore(surface,transform);
   const slot=el('select');slot.setAttribute('aria-label','物体材质槽');row(surfaceBody,'材质',slot);
   const singleSlot=row(surfaceBody,'材质',el('span','render-settings-readout'));
-  const assign=el('button','','指定材质…');assign.type='button';
+  const assign=el('button','','指定材质');assign.type='button';
   assign.onclick=async()=>{
     const scene=project.scene,target=getTarget();
     if(!scene?.assignMaterial||scene.activeId!==target?.id)return;

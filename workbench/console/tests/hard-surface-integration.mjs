@@ -89,7 +89,7 @@ try{
     await curvePage.goto(origin+'/paint.html?project='+curveProject.id);
     const canvas=curvePage.locator('.editor-viewport[data-state=ready] canvas').first();
     await canvas.press('Shift+a');
-    await curvePage.getByRole('menuitem',{name:'曲线放样…'}).click();
+    await curvePage.getByRole('menuitem',{name:'曲线放样'}).click();
     const dialog=curvePage.locator('dialog.mesh-smoothing-dialog[open]');
     await dialog.getByRole('button',{name:'添加截面'}).click();
     await dialog.getByRole('button',{name:'预览',exact:true}).click();
@@ -123,7 +123,7 @@ try{
   assert.equal(await pressed.getAttribute('aria-label'),'选择面');
   await until(async()=>{await canvas.click();return (await area.locator('.editor-message').innerText()).includes('已选 1 面');});
   await area.getByRole('button',{name:'网格',exact:true}).click();
-  await page.getByRole('menuitem',{name:'挤出面区域…'}).click();
+  await page.getByRole('menuitem',{name:'挤出面区域'}).click();
   const dialog=page.getByRole('dialog',{name:'挤出面区域'});
   await page.evaluate(async()=>{
     const {Mesh}=await import('three'),before=Mesh.prototype.onBeforeRender;

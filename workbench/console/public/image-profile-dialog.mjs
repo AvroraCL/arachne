@@ -10,9 +10,9 @@ export function chooseOutputProfile(image,sourceLabel,signal,requestProof){
   dialog.innerHTML=`<form>
     <h3>按 ICC 导出副本</h3>
     <p class="profile-source"></p>
-    <label class="profile-installed" hidden>本机配置<select aria-label="本机 ICC 配置"><option value="">选择已安装的配置…</option></select></label>
+    <label class="profile-installed" hidden>本机配置<select aria-label="本机 ICC 配置"><option value="">选择已安装的配置</option></select></label>
     <div class="profile-file"><label for="output-device-profile">目标 ICC</label>
-      <button type="button" class="profile-choose-file">选择配置文件…</button>
+      <button type="button" class="profile-choose-file">选择配置文件</button>
       <input id="output-device-profile" type="file" accept=".icc,.icm" hidden></div>
     <label>渲染意图<select aria-label="渲染意图"><option value="relative">相对色度</option><option value="perceptual">感知</option><option value="saturation">饱和度</option><option value="absolute">绝对色度</option></select></label>
     <label class="profile-black-point">黑点补偿<input type="checkbox"></label>
@@ -149,11 +149,11 @@ export function chooseOutputProfile(image,sourceLabel,signal,requestProof){
   file.onchange=()=>{
     installed.value='';syncSelectMenu(installed);
     const selected=file.files[0];
-    chooseFile.title=selected?.name||'选择 ICC 或 ICM 文件';chooseFile.textContent=selected?.name||'选择配置文件…';
+    chooseFile.title=selected?.name||'选择 ICC 或 ICM 文件';chooseFile.textContent=selected?.name||'选择配置文件';
     void choose(()=>selected);
   };
   installed.onchange=()=>{
-    file.value='';chooseFile.title=chooseFile.textContent='选择配置文件…';
+    file.value='';chooseFile.title=chooseFile.textContent='选择配置文件';
     const id=installed.value;
     void choose(async()=>{
       if(!id)return null;

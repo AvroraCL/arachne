@@ -214,7 +214,7 @@ try{
     ['long-25','long-26']);
   await select('long-26').focus();
   await select('long-26').press('Shift+F10');
-  await page.getByRole('menuitem',{name:'移动到…',exact:true}).click();
+  await page.getByRole('menuitem',{name:'移动到',exact:true}).click();
   await page.getByRole('menuitem',{name:'顶层',exact:true}).click();
   const top=await atRevision(scrolled.revision+1,'用菜单移动同一批所选图层到顶层');
   assert.deepEqual(top.paint.imageDocuments[scrollId].layers.slice(-2).map(layer=>[layer.id,layer.parentId]),

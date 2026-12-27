@@ -93,7 +93,7 @@ try{
   await row(instanceIds[1]).dblclick();
   await editor.getByRole('button',{name:'返回原稿',exact:true}).waitFor();
   await row(textId).click();
-  await props.getByRole('button',{name:'编辑文字…',exact:true}).click();
+  await props.getByRole('button',{name:'编辑文字',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'编辑文字',exact:true});
   await dialog.locator('textarea').fill('STUDIO 02');
   await dialog.getByRole('button',{name:'应用',exact:true}).click();await saved('从第二个实例修改共享源稿');

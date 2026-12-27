@@ -134,7 +134,7 @@ export function studioSettings(form,changed,recovery){
     catch{config.textContent=JSON.stringify(obj);}
   });
   const profiles=document.createElement('div');profiles.className='studio-row';
-  profiles.innerHTML='<select aria-label="工作环境方案"><option value="">套用工作环境…</option><option value="modeling">建模</option><option value="drawing">插画</option><option value="material">涂装</option></select>';
+  profiles.innerHTML='<select aria-label="工作环境方案"><option value="">套用工作环境</option><option value="modeling">建模</option><option value="drawing">插画</option><option value="material">涂装</option></select>';
   get('settings-interface').querySelector('h2').after(profiles);
   const profile=profiles.firstChild;
   profile.onchange=()=>{

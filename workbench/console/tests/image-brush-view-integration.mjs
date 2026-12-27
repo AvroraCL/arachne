@@ -274,11 +274,11 @@ grain.save(sys.argv[2])
     const digest=createHash('sha256').update(original).digest('hex');
     assert.deepEqual(await fs.readFile(path.join(data,'projects',doc.id,'assets','paint-'+digest+'.png')),original);
   }
-  await importBrushImage('导入图片笔尖…',tipFile);
+  await importBrushImage('导入图片笔尖',tipFile);
   await saved('导入自定义笔尖');
   const tipId=Object.keys(doc.paint.assets).find(id=>doc.paint.assets[id].name==='双齿磨损笔尖.png');
   assert.ok(tipId);
-  await importBrushImage('导入笔刷纹理…',grainFile);
+  await importBrushImage('导入笔刷纹理',grainFile);
   await saved('导入纹理');
   const grainId=Object.keys(doc.paint.assets).find(id=>doc.paint.assets[id].name==='交替明暗纹理.png');
   assert.ok(grainId);

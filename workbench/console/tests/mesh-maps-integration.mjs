@@ -78,7 +78,7 @@ try{
   const normalTrial=await api(url);await api(paint+'/undo',{revision:normalTrial.revision});await page.reload();
   await page.locator('[data-area-mode=material]').click();
   await page.getByRole('button',{name:'绘制蒙版 · 面板漆',exact:true}).click();
-  const meshButton=page.getByRole('button',{name:'网格贴图…'}).first();
+  const meshButton=page.getByRole('button',{name:'网格贴图'}).first();
   const inspector=page.locator('form.editor-properties').filter({has:meshButton}).first();
   const maskPreview=page.locator('.texture-slot-properties:visible').first();
   await maskPreview.waitFor();

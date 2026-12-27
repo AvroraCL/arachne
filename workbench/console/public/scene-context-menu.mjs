@@ -125,7 +125,7 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
       menu.replaceChildren();menu.setAttribute('role','menu');menu.setAttribute('aria-label','集合操作');
       menu.append(el('div','scene-context-title','集合 · '+col.name));
       item('新建子集合','collectionNew',()=>project.commands([{op:'sceneCollections',action:'add',parentId:col.id}],origin),true,'',{requireIds:false});
-      item('重命名集合…','text',()=>openSimpleRename({
+      item('重命名集合','text',()=>openSimpleRename({
         titleText:'重命名集合',labelText:'集合名称',initial:col.name,
         onSubmit:name=>project.commands([{op:'sceneCollections',action:'rename',id:col.id,name}],origin)
       }),true,'F2',{keepOpen:true});
@@ -174,7 +174,7 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
         const camera=current(false).readCamera?.();
         if(camera)return project.commands([{op:'renderBookmark',action:'update',id:entry.id,patch:{camera}}],origin);
       },true,'',{requireIds:false});
-      item('重命名机位…','text',()=>openSimpleRename({
+      item('重命名机位','text',()=>openSimpleRename({
         titleText:'重命名机位',labelText:'机位名称',initial:entry.name,maxLength:80,
         onSubmit:name=>project.commands([{op:'renderBookmark',action:'update',id:entry.id,patch:{name}}],origin)
       }),true,'F2',{keepOpen:true});
@@ -194,7 +194,7 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
       menu.replaceChildren();menu.setAttribute('role','menu');menu.setAttribute('aria-label','灯光操作');
       menu.append(el('div','scene-context-title','灯光 · '+light.name));
       item(light.enabled?'停用灯光':'启用灯光',light.enabled?'hidden':'eye',()=>patchLights(lighting.lights.map(l=>l.id===light.id?{...l,enabled:!l.enabled}:l)),true,'',{requireIds:false});
-      item('重命名灯光…','text',()=>openSimpleRename({
+      item('重命名灯光','text',()=>openSimpleRename({
         titleText:'重命名灯光',labelText:'灯光名称',initial:light.name,maxLength:60,
         onSubmit:name=>patchLights(lighting.lights.map(l=>l.id===light.id?{...l,name}:l))
       }),true,'F2',{keepOpen:true});
@@ -218,13 +218,13 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
     if(ids.length){
       for(const entry of shadingMenu(project,ids,origin))item(entry.label,entry.icon,entry.run,true,'',{hint:entry.shortcut});
       menu.append(el('hr'));
-      item(ids.length>1?'批量重命名…':'重命名…','text',rename,true,'F2',{keepOpen:true});
+      item(ids.length>1?'批量重命名':'重命名','text',rename,true,'F2',{keepOpen:true});
       item('复制物体','copy',()=>current().editObjects('duplicateObjects',ids),!!scene.editObjects,'Shift+D');
       if(ids.length>1)item('合并到活动物体','meshObject',()=>current().editObjects('joinObjects',ids),!!scene.editObjects,'Ctrl+J');
       item('聚焦选中物体','focus',()=>current().frameObjects(ids),true);
       menu.append(el('hr'));
       item('新建集合','collectionNew',()=>project.commands([{op:'sceneCollections',action:'add',parentId:null,objects:sourceNames}],origin),true,'',{requireIds:false});
-      item('移至集合…','collection',()=>openAssignPicker(sourceNames),true,'M',{keepOpen:true});
+      item('移至集合','collection',()=>openAssignPicker(sourceNames),true,'M',{keepOpen:true});
       menu.append(el('hr'));
       item('隐藏选中物体','hidden',()=>current().setVisibility(visible,false),visible.length>0);
       item('显示选中物体','eye',()=>current().setVisibility(hidden,true),hidden.length>0);

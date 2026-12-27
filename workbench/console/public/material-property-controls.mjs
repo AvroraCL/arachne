@@ -216,7 +216,7 @@ export function createMaterialPropertyControls(ctx,stack,{liveContext,assetUrl,s
         chip.disabled=effect.colors.length===1;chip.style.backgroundColor=hex;
         chip.title=chip.disabled?hex:'移除 '+hex;chip.setAttribute('aria-label',chip.title);chips.append(chip);
       }
-      body.append(chips,localButton('编辑 ID 选色…',()=>meshMaps.open(l,index)),
+      body.append(chips,localButton('编辑 ID 选色',()=>meshMaps.open(l,index)),
         numeric('tolerance','ID 容差',{min:0,max:255,step:1,dragSpeed:1}));
     }else if(effect.kind==='compare'){
       const channels=scalarChannels.map(k=>[k,channelSpecs[k].name]);
@@ -230,7 +230,7 @@ export function createMaterialPropertyControls(ctx,stack,{liveContext,assetUrl,s
       body.append(color?field('填充颜色','color',effect.color,color=>change({color})):
         numeric('value','填充灰度',{min:0,max:1,dragSpeed:.01}));
     }else if(effect.kind==='paint'){
-      const draw=localButton('视口绘制…',()=>startMaterialTool('paint',l,prop,index));
+      const draw=localButton('视口绘制',()=>startMaterialTool('paint',l,prop,index));
       draw.disabled=!effect.enabled;
       body.append(draw);
       if(effect.brushes.length)body.append(button('清空 '+effect.brushes.length+' 笔',()=>change({brushes:[]})));
@@ -306,7 +306,7 @@ export function createMaterialPropertyControls(ctx,stack,{liveContext,assetUrl,s
         if(l.id===session.selected&&effectProp(session.paintTarget)===prop)session.activeEffect={layerId:l.id,effectId:effect.id,prop};
         if(!color&&kind==='paint'&&!hasLayerMask(l))return editTarget({maskEffects:[effect],maskBase:0,maskEnabled:true});
         return applyEffects([...effects,effect]);
-      },{choices:[['','添加效果…'],...Object.entries(maskEffectLabels).filter(([kind])=>color?layerEffectKinds(l).includes(kind):!colorAdjustments.includes(kind))]});
+      },{choices:[['','添加效果'],...Object.entries(maskEffectLabels).filter(([kind])=>color?layerEffectKinds(l).includes(kind):!colorAdjustments.includes(kind))]});
       add.classList.add('mask-effects-add');add.firstChild.remove();header.append(add);
     }
     for(const [index,effect] of [...effects.entries()].reverse()){

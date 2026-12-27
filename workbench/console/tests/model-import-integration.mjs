@@ -655,7 +655,7 @@ async function verifyGltfSidecars(reopened,texturedFile,textured,bakedSource){
   const gltfDialog=reopened.locator('#new-paint-dialog');
   const gltfInput=gltfDialog.locator('#new-paint-model');
   await gltfDialog.getByText('缺少 glTF 配套文件：'+bufferName).waitFor();
-  assert.equal(await gltfDialog.getByRole('button',{name:'添加文件…',exact:true}).isVisible(),true);
+  assert.equal(await gltfDialog.getByRole('button',{name:'添加文件',exact:true}).isVisible(),true);
   await gltfInput.setInputFiles(sidecarPaths.slice(0,2));
   await gltfDialog.getByText('缺少 glTF 配套文件：'+imageName).waitFor();
   assert.equal(await gltfDialog.locator('#new-paint-submit').isDisabled(),true);
@@ -1516,7 +1516,7 @@ async function verifyModelEditing(reopened,cube){
   const smoothDialog=reopened.getByRole('dialog',{name:'平滑顶点',exact:true});
   async function openSmooth(){
     await cubeEditor.getByRole('button',{name:'网格',exact:true}).click();
-    await reopened.getByRole('menuitem',{name:'平滑顶点…',exact:true}).click();
+    await reopened.getByRole('menuitem',{name:'平滑顶点',exact:true}).click();
     await smoothDialog.waitFor();
   }
   await openSmooth();
@@ -1577,7 +1577,7 @@ async function verifyModelWorkflows(){
   await profileOptions.getByLabel('倒角',{exact:true}).fill('.7');
   await profileOptions.getByLabel('仅看当前部件').check();
   const profileDownload=page.waitForEvent('download');
-  await profileOptions.getByRole('button',{name:'保存轮廓设置…'}).click();
+  await profileOptions.getByRole('button',{name:'保存轮廓设置'}).click();
   const sourceFile=await (await profileDownload).path();
   const savedProfile=await fs.readFile(sourceFile,'utf8');
   await newDialog.getByRole('button',{name:'清除'}).click();
