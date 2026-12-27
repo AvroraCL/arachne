@@ -121,3 +121,27 @@ test('only pixel-aligned original selections display their measured 8K footprint
   rememberInverseSelection(inverse,region);
   assert.equal(nativeSelectionSize(inverse,state),undefined);
 });
+
+test('inverse keeps detached lines, and double inversion restores native dimensions only for matching coverage',()=>{
+  const {region,mask,canvas,assets}=sample({nativeSize:[677,256]});
+  Object.assign(region.outline,{path:'M131 248V264M132 248V264',size:512});
+  const state={canvasRect:[0,.25,1,.75],canvasSize:[8192,4096]};
+  const inverse={outline:{path:'fallback',size:512},coverage:'inverse',rect:state.canvasRect};
+  rememberInverseSelection(inverse,region,state.canvasRect);
+  assert.equal(inverse.outline.path,'M0 128H512M0 384H512M0 128V384M512 128V384'+region.outline.path);
+  assert.deepEqual(selectionMask(inverse,true,canvas,assets),mask(false));
+  const twice={...region,outline:{path:'coarse',size:512}};
+  rememberInverseSelection(twice,inverse,state.canvasRect);
+  assert.deepEqual(nativeSelectionSize(twice,state),[677,256]);
+  assert.deepEqual(twice.outline,region.outline);
+  const edited={...twice,coverage:'modified',outline:{path:'edited',size:512}};
+  rememberInverseSelection(edited,inverse,state.canvasRect);
+  assert.equal(edited.outline.path,'edited');
+  assert.equal(selectionMask(edited,true,canvas,assets).action,'createMask');
+  const edge={...inverse,outline:{path:'touching',size:512}};
+  rememberInverseSelection(edge,{...region,rect:[0,.25,1,.5]},state.canvasRect);
+  assert.equal(edge.outline.path,'touching');
+  const changed={...inverse,outline:{path:'cropped',size:512}};
+  rememberInverseSelection(changed,region,[0,0,1,1]);
+  assert.equal(selectionMask(changed,true,canvas,assets).action,'createMask');
+});

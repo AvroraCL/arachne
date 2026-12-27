@@ -86,7 +86,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
         spec=task.layers.shift();
       }while(true);
       if(!value&&onResult)throw Error('变换后的选区超出画布');
-      if(spec.operation==='invert')rememberInverseSelection(value,before);
+      if(spec.operation==='invert')rememberInverseSelection(value,before,current.canvasRect);
       if(spec.operation==='localEdge'){
         refinementHistory.record(current,before);
         assign(value,current,true);

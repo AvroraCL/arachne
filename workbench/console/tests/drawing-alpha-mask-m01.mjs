@@ -264,4 +264,20 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   assert.deepEqual(await select('dst8',true),pairSelection);
   await shot('mask-alpha-8k-mixed');
   console.log('PASS M-01 mixed 8K hairlines with the exact native alpha and width',expectedSize);
+
+  const invert=async()=>{
+    const result=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/paint/image-select'));
+    await actions.getByRole('button',{name:'反选',exact:true}).click();
+    await result;
+    await editor.getByText('正在计算选区…',{exact:true}).waitFor({state:'hidden'});
+    return editor.locator('[data-pixel-outline]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('d')));
+  };
+  const inversePaths=await invert();
+  assert.ok(inversePaths.some(p=>p.includes('M131 248V264')&&p.includes('M0 240H512')));
+  const directPaths=await invert();
+  assert.ok(directPaths.includes(pairSelection.outline.path));
+  await editor.getByText(expectedSize.join(' × ')+' px',{exact:true}).waitFor({timeout:5000});
+  await shot('mask-alpha-8k-reinverted');
+  console.log('PASS M-01 inverse and restored native dimensions',expectedSize);
+
 }

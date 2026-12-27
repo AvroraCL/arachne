@@ -68,13 +68,39 @@ export function nativeSelectionSize(region,{canvasRect,canvasSize}){
     canvasSize.every((v,i)=>v===(canvasRect[i+2]-canvasRect[i])*side))return ref.nativeSize;
 }
 
-// Inverting only complements the existing values. All other refinements,
-// transforms and resampling produce an unrelated outline and use coverage.
-export function rememberInverseSelection(region,previous){
+// For an interior selection the inverse boundary is exactly the same
+// runs plus the board edges. The hit-test kernel uses even-odd crossings.
+// Leave touching edges and non-integral proxy frames to the compositor.
+function invertedPath(region,previous,frame){
+  const {path,size}=previous.outline;
+  if(!path||size!==region.outline.size||!same(frame,region.rect))return;
+  const bounds=frame.map(v=>v*size);
+  if(!bounds.every(Number.isInteger))return;
+  const [l,t,r,b]=bounds;
+  const [x,y,u,v]=previous.rect.map(n=>n*size);
+  if(x<l+1||y<t+1||u>r-1||v>b-1)return;
+  return `M${l} ${t}H${r}M${l} ${b}H${r}M${l} ${t}V${b}M${r} ${t}V${b}`+path;
+}
+
+// Retain one immutable source snapshot. Two inversions restore it only if
+// the actual coverage matches, never after a resize or other refinement.
+export function rememberInverseSelection(region,previous,canvasRect){
   const ref=original(previous);
-  if(ref&&region?.outline&&region.coverage){
-    sources.set(region.outline,{...ref,nativeSize:undefined,coverage:region.coverage,base:1-ref.base,inverted:!ref.inverted});
+  if(!ref||!region?.outline||!region.coverage||canvasRect&&!same(ref.frame,canvasRect))return;
+  if(ref.direct){
+    if(region.coverage!==ref.direct.coverage)return;
+    region.outline={...ref.directOutline};
+    sources.set(region.outline,ref.direct);
+    return;
   }
+  const inverse={...ref,nativeSize:undefined,coverage:region.coverage,base:1-ref.base,inverted:!ref.inverted};
+  if(ref.nativeSize){
+    inverse.direct=ref;
+    inverse.directOutline={...previous.outline};
+    const path=invertedPath(region,previous,ref.frame);
+    if(path)region.outline={...region.outline,path};
+  }
+  sources.set(region.outline,inverse);
 }
 
 export function selectionMask(region,reveal,board,assets){
