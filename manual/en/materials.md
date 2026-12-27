@@ -178,6 +178,14 @@ Select a texture set in the upper right of the Material workspace. The layer lis
 
 ![The Signal texture set on M-01 with the reflective strip and paint layers on the right.](assets/manual-signal.jpg)
 
+### Preserve a second UV set in a GLB
+
+Painting uses the first UV set (`TEXCOORD_0`). If base color uses a second set, turn off **Base Color** and **Opacity** on the fill layer and enable only **Roughness** or **Metallic** to adjust reflections. If the packed metallic and roughness map uses the second set, turn both channels off when recoloring.
+
+For a layer stack without UDIM tiles, unedited maps on the second UV set keep their original coordinates and texture transforms. Check the viewport after switching sets, or inspect the exported GLB. To paint those maps directly, first bake them onto the first UV set in an external tool. Separate paint PNGs use the first set. Use GLB to transfer both coordinate sets.
+
+Path tracing supports UV0 and one additional UV set per mesh. Each mesh may use a different additional set. If maps on the same mesh reference a third set, bake them onto one of the first two before rendering.
+
 ## Align decals and draw across UV seams
 
 Open 表面工具 (Surface Tools) above the 3D viewport in the Material workspace. To try this on M-01, select `Porcelain` and drop a PNG onto the body to create a projected decal.

@@ -1,7 +1,7 @@
 // three-gpu-pathtracer's MeshDiff checks BufferAttribute versions. Two
 // different attributes may have the same version, particularly after undo.
 // In that case the tracer must also forget the old borrowed surface.
-const channels=['position','normal','tangent','uv','color'];
+const channels=['position','normal','tangent','uv','uv1','uv2','uv3','color'];
 export const attributeVersion=attr=>attr?.isInterleavedBufferAttribute?attr.data.version:attr?.version;
 
 export function traceGeometryRevisions(surfaces){

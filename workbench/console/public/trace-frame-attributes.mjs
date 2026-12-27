@@ -4,14 +4,14 @@
 const words=array=>new Uint32Array(array.buffer,array.byteOffset,array.length);
 const ONE=0x3f800000;
 
-function updateLayer(data,start,end,attribute){
+function updateLayer(data,start,end,attribute,keepPair){
   const source=words(attribute.array),stride=attribute.itemSize;
   const alpha=stride===3?ONE:0;
   let i=0,j=start;
   for(;i<source.length;i+=stride,j+=4){
     if(data[j]!==source[i]||data[j+1]!==source[i+1]||
-       data[j+2]!==(stride===2?0:source[i+2])||
-       data[j+3]!==(stride===4?source[i+3]:alpha))break;
+       !keepPair&&(data[j+2]!==(stride===2?0:source[i+2])||
+        data[j+3]!==(stride===4?source[i+3]:alpha)))break;
   }
   const tail=start+attribute.count*4;
   if(i===source.length){
@@ -23,14 +23,14 @@ function updateLayer(data,start,end,attribute){
   }else{
     for(;i<source.length;i+=stride,j+=4){
       data[j]=source[i];data[j+1]=source[i+1];
-      data[j+2]=stride===2?0:source[i+2];data[j+3]=alpha;
+      if(!keepPair){data[j+2]=stride===2?0:source[i+2];data[j+3]=alpha;}
     }
   }
   data.fill(0,tail,end);
   return true;
 }
 
-export function refreshFrameAttributes(texture,attributes){
+export function refreshFrameAttributes(texture,attributes,secondary=false){
   const {data,width,height,depth}=texture.image;
   const count=attributes[0]?.count,layer=width*height*4;
   if(!texture.isDataArrayTexture||!texture.addLayerUpdate||texture.internalFormat!=='RGBA32F'||
@@ -42,7 +42,9 @@ export function refreshFrameAttributes(texture,attributes){
   const target=words(data);
   let changed=false;
   for(let i=0;i<depth;i++){
-    if(updateLayer(target,i*layer,(i+1)*layer,attributes[i])){
+    // The secondary UV writer compares zw separately after the refit.
+    const keepPair=secondary&&i===2&&attributes[i].itemSize===2;
+    if(updateLayer(target,i*layer,(i+1)*layer,attributes[i],keepPair)){
       texture.addLayerUpdate(i);
       changed=true;
     }
@@ -56,7 +58,7 @@ export function useFrameAttributes(engine,renderer){
   table.updateFrom=function(...attributes){
     // A new texture, a pending upload, or a lost context needs all layers.
     if(engine.frameReuse&&renderer.properties.get(this).__version===this.version&&
-        refreshFrameAttributes(this,attributes))return;
+        refreshFrameAttributes(this,attributes,engine._pathTracer.material.defines?.ARACHNE_SECONDARY_UV))return;
     this.clearLayerUpdates?.();
     return upload.apply(this,attributes);
   };

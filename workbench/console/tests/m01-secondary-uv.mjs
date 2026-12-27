@@ -154,6 +154,7 @@ async function verifyBinding(project,packed){
       const {Material}=await import('three'),original=Material.prototype.onBeforeRender;
       Material.prototype.onBeforeRender=function(...args){
         if(this.userData?.sourceMaterial==='Signal'&&this.isMeshStandardMaterial){
+          window.lastSignal=args[4];
           window.lastBinding={
             color:this.map?.channel,metal:this.metalnessMap?.channel,rough:this.roughnessMap?.channel,
             metalFactor:this.metalness,roughFactor:this.roughness,
@@ -187,6 +188,66 @@ async function verifyBinding(project,packed){
       await page.mouse.wheel(0,45);
       await check();
     }
+    if(!packed)await verifyTraceBinding(page);
     assert.deepEqual(await serverRead(),serverBefore);
   });
+}
+
+// Diagnostic emission on the actual M-01 mesh in isolation. The UV0 sample
+// must be red, the UV1 sample green, regardless of the lights in the project.
+async function verifyTraceBinding(page){
+  const result=await page.evaluate(async()=>{
+    const T=await import('three');
+    const {createPathTracingEngine}=await import('/path-tracing-engine.mjs');
+    const renderer=new T.WebGLRenderer();
+    renderer.setSize(40,40);
+    const {engine}=await createPathTracingEngine(renderer);
+    engine.renderToCanvas=false;engine.tiles.set(1,1);engine.textureSize.set(64,64);
+    const {geometry:source,matrixWorld}=window.lastSignal;
+    const geometry=source.clone().applyMatrix4(matrixWorld);
+    const n=geometry.attributes.position.count;
+    if(!source.attributes.uv1)throw Error('缺少 M-01 副 UV');
+    geometry.setAttribute('uv',new T.Float32BufferAttribute(new Float32Array(n*2).fill(.25),2));
+    geometry.setAttribute('uv1',new T.Float32BufferAttribute(new Float32Array(n*2).fill(.75),2));
+    const tex=new T.DataTexture(new Uint8Array([255,0,0,255,0,255,0,255]),2,1);
+    tex.channel=1;tex.needsUpdate=true;
+    const scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,.01,10);
+    const material=new T.MeshStandardMaterial({color:0,side:T.DoubleSide,emissive:0xffffff,emissiveMap:tex});
+    const mesh=new T.Mesh(geometry,material);
+    geometry.center();geometry.computeBoundingSphere();
+    mesh.scale.setScalar(.95/geometry.boundingSphere.radius);
+    scene.add(mesh);
+    camera.position.set(1,2,3);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+    scene.updateMatrixWorld();
+    const readings=[];
+    try{
+      for(const channel of [1,0,1,0]){
+        // One texture source shared by UV0 emission and UV1 cutout: the
+        // green sample must pass the mask and the red one must emit.
+        if(readings.length===3){
+          material.alphaMap=tex.clone();material.alphaMap.channel=1;material.alphaTest=.5;
+        }
+        tex.channel=channel;
+        if(!readings.length)engine.setScene(scene,camera);
+        else engine.updateMaterials();
+        const start=performance.now();
+        do{
+          engine.renderSample();
+          if(performance.now()-start>60000)throw Error('等待 M-01 光追超时');
+          if(engine.isCompiling)await new Promise(r=>setTimeout(r,12));
+        }while(engine.samples<1);
+        const pixels=new Float32Array(40*40*4);
+        renderer.readRenderTargetPixels(engine.target,0,0,40,40,pixels);
+        let red=0,green=0;
+        for(let i=0;i<pixels.length;i+=4){
+          if(pixels[i]>.95&&pixels[i+1]<.05)red++;
+          if(pixels[i+1]>.95&&pixels[i]<.05)green++;
+        }
+        readings.push({red,green});
+      }
+    }finally{geometry.dispose();material.alphaMap?.dispose();material.dispose();tex.dispose();engine.dispose();renderer.dispose();}
+    return readings;
+  });
+  console.log('M-01 trace UV1 / UV0 / UV1 / UV0+UV1',JSON.stringify(result));
+  for(const [i,{red,green}] of result.entries())assert.ok(i%2?red>5&&green===0:green>5&&red===0);
 }

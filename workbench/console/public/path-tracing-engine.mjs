@@ -1,3 +1,4 @@
+import {installSecondaryUv,updateSecondaryUv} from './trace-secondary-uv.mjs';
 import {installGlassOptics} from './path-trace-glass.mjs';
 import {installTraceMapUsage} from './trace-map-usage.mjs';
 import {useFrameAttributes} from './trace-frame-attributes.mjs';
@@ -95,6 +96,7 @@ export async function createPathTracingEngine(renderer){
     updateMaterials(){
       const old=this.frameReuse?.materials;
       if(!old||old.length!==this._materials.length||old.some((m,i)=>m!==this._materials[i]))super.updateMaterials();
+      updateSecondaryUv(this);
     }
     updateEnvironment(){if(!this.frameReuse?.lights)super.updateEnvironment();}
     updateLights(){if(!this.frameReuse?.lights)super.updateLights();}
@@ -106,6 +108,7 @@ export async function createPathTracingEngine(renderer){
   installPaintOpacity(engine._pathTracer.material);
   installGlassOptics(engine._pathTracer.material);
   installTraceMapUsage(engine._pathTracer.material);
+  installSecondaryUv(engine._pathTracer.material);
   // In 0.0.24 a fresh gradient reports a white top but has empty pixels.
   // Seed both poles so the first white backdrop survives the cache check.
   const background=new library.GradientEquirectTexture(16);
