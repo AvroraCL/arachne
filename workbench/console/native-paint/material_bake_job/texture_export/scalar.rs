@@ -1,10 +1,11 @@
 //! Independent UDIM data maps read R even when source alpha is zero.
 //! Preserve the source precision and avoid an RGBA canvas round-trip.
 use super::{ChannelPng, LiveFiles, Path, Result, Value, Write, SIDE};
-use crate::bicubic_resize::{windows, Kernel, Window};
+use crate::bicubic_resize as filter;
+#[path = "../../scalar_rows.rs"]
+mod scanlines;
 use crate::document_png::{encode_scanlines, open_raster, RasterReader};
-use png::{BitDepth, ColorType};
-use std::{collections::VecDeque, io};
+use png::ColorType;
 
 pub(super) fn export(config: &Value, map: &ChannelPng, output: impl Write) -> Result<()> {
     let tile = &config["scalarTile"];
@@ -20,19 +21,6 @@ pub(super) fn export(config: &Value, map: &ChannelPng, output: impl Write) -> Re
     write(open_raster(path)?, map, side as usize, output)
 }
 
-fn invalid() -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, "瓦片贴图行不完整")
-}
-
-fn filter(window: &Window<f64>, value: impl Fn(usize) -> f64) -> f64 {
-    window
-        .weights
-        .iter()
-        .enumerate()
-        .map(|(i, w)| w * value(window.start + i))
-        .sum()
-}
-
 fn write(
     mut reader: RasterReader,
     map: &ChannelPng,
@@ -44,94 +32,10 @@ fn write(
     if w.max(h) > SIDE || w.min(h) == 0 {
         return Err("瓦片尺寸无效".into());
     }
-    let (color, depth) = reader.output_color_type();
-    let bytes = match depth {
-        BitDepth::Eight => 1,
-        BitDepth::Sixteen => 2,
-        _ => return Err("瓦片贴图位深无效".into()),
-    };
-    let stride = bytes * color.samples();
-    // Adam7 rows are not ordered. Only that case needs a complete frame.
-    let mut frame = Vec::new();
-    if src.interlaced {
-        let len = reader.output_buffer_size().ok_or_else(invalid)?;
-        frame.try_reserve_exact(len)?;
-        frame.resize(len, 0);
-        let info = reader.next_frame(&mut frame)?;
-        if info.buffer_size() != w * h * stride {
-            return Err(invalid().into());
-        }
-    }
     let mut info = map.info(side as u32, side as u32);
-    info.bit_depth = depth;
+    info.bit_depth = reader.output_color_type().1;
     encode_scanlines(info, output, |stream| {
-        let mut y = 0;
-        let mut read = |consume: &mut dyn FnMut(&[u8])| -> io::Result<()> {
-            if frame.is_empty() {
-                let row = reader
-                    .next_row()
-                    .map_err(io::Error::other)?
-                    .ok_or_else(invalid)?;
-                if row.data().len() != w * stride {
-                    return Err(invalid());
-                }
-                consume(row.data());
-            } else {
-                consume(
-                    frame
-                        .get(y * w * stride..(y + 1) * w * stride)
-                        .ok_or_else(invalid)?,
-                );
-            }
-            y += 1;
-            Ok(())
-        };
-        let mut out = vec![0; side * bytes];
-        if w == side && h == side {
-            for _ in 0..side {
-                read(&mut |row| {
-                    for (dest, src) in out.chunks_exact_mut(bytes).zip(row.chunks_exact(stride)) {
-                        dest.copy_from_slice(&src[..bytes]);
-                    }
-                })?;
-                stream.write_all(&out)?;
-            }
-            return Ok(());
-        }
-        // Only hold horizontal rows still needed by the vertical filter.
-        let axis = |n| windows(n, side, 0.0, n as f32, Kernel::Lanczos, |v| v);
-        let xs = axis(w);
-        let mut band = VecDeque::<Vec<f64>>::new();
-        let mut top = 0;
-        for window in axis(h) {
-            while top < window.start {
-                band.pop_front();
-                top += 1;
-            }
-            while band.len() < window.weights.len() {
-                read(&mut |row| {
-                    let red = |i: usize| {
-                        let j = i * stride;
-                        if bytes == 1 {
-                            row[j] as f64
-                        } else {
-                            u16::from_be_bytes([row[j], row[j + 1]]) as f64
-                        }
-                    };
-                    band.push_back(xs.iter().map(|x| filter(x, red)).collect());
-                })?;
-            }
-            for (x, dest) in out.chunks_exact_mut(bytes).enumerate() {
-                let n = filter(&window, |j| band[j - top][x]).round();
-                if bytes == 1 {
-                    dest[0] = n as u8;
-                } else {
-                    dest.copy_from_slice(&(n as u16).to_be_bytes());
-                }
-            }
-            stream.write_all(&out)?;
-        }
-        Ok(())
+        scanlines::write(&mut reader, side, false, stream)
     })?;
     reader.finish()?;
     Ok(())
@@ -141,6 +45,7 @@ fn write(
 mod tests {
     use super::*;
     use crate::{document_png::open_png, drawing_scratch::temporary_file};
+    use png::BitDepth;
     use std::io::{BufReader, Cursor, Seek};
 
     #[test]
