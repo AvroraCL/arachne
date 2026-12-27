@@ -316,6 +316,9 @@ pub(super) fn apply(
         if parts.is_empty() {
             continue;
         }
+        if grid.touches_final_corner() {
+            islands::check_terminal_corner(model, slot)?;
+        }
         // Never split a triangle or change the primitives in a user export.
         // The temporary path tracer input can share one material per used tile.
         let mut variants = BTreeMap::new();

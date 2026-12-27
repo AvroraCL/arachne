@@ -110,6 +110,10 @@ impl Grid {
         self.cols.contains(&((number - 1001) % 10)) && self.rows.contains(&((number - 1001) / 10))
     }
 
+    pub(super) fn touches_final_corner(&self) -> bool {
+        self.cols.last() == Some(&9) && self.rows.last() == Some(&99)
+    }
+
     /// Only fold when this increases resolution. Keep existing placements
     /// at equal density, including single columns and hand-arranged squares.
     pub(super) fn pack(&mut self, used: BTreeSet<usize>) -> bool {

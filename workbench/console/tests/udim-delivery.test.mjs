@@ -12,6 +12,48 @@ import {createTestRun} from './test-run-directory.mjs';
 
 const sha=data=>createHash('sha256').update(data).digest('hex');
 
+test('reject an edge through missing tile 2000 while accepting the rim and corner of 1999',async t=>{
+  const exe=paintToolsPath();
+  if(!existsSync(exe))return t.skip('请先构建 Rust 工作台工具');
+  await using tmp=await createTestRun('udim-terminal-');
+  const file=name=>path.join(tmp.path,name);
+  const cases={
+    last:[8.75,-98.75,9,-99,8.25,-98.875],
+    tangent:[8.5,-98.5,9.5,-97.5,8.05,-97.6],
+    crosses:[8.75,-98.75,9.75,-97.75,8.05,-97.6],
+  };
+  for(const [key,uv] of Object.entries(cases)){
+    const doc={asset:{version:'2.0'},scenes:[{nodes:[0]}],nodes:[{mesh:0}],materials:[{name:'A'}],
+      buffers:[{}],bufferViews:[],accessors:[]};
+    const mesh=writer(doc,Buffer.alloc(0));
+    doc.meshes=[{primitives:[{material:0,attributes:{
+      POSITION:mesh.attribute([0,0,0,1,0,0,0,1,0],'VEC3',5126),
+      TEXCOORD_0:mesh.attribute(uv,'VEC2',5126)
+    }}]}];
+    const bytes=mesh.finish();
+    await writeFile(file('in.glb'),bytes);
+    for(const separate of [false,true]){
+      const out=file(key+separate+'.glb');
+      await writeFile(file('config.json'),JSON.stringify({
+        model:{file:file('in.glb'),sha256:sha(bytes),uvSha256:''},revision:1,out,textureSize:512,
+        material:'A',bake:{files:{},activeChannels:[]},textureRoot:tmp.path,textureSetBakes:{},
+        renderUdimTiles:separate,textureLayout:{A:{tiles:[{number:1999,color:'#204080'}]}}
+      }));
+      const run=()=>execFileSync(exe,['export-baked-glb',file('config.json')],{stdio:'pipe'});
+      if(key==='crosses'){
+        assert.throws(run,/1999/);
+        assert.equal(existsSync(out),false);
+      }else{
+        run();
+        const copy=unpack(await readFile(out));
+        const mapped=rows(copy,copy.doc.meshes[0].primitives[0].attributes.TEXCOORD_0,'VEC2');
+        assert.ok(mapped.flat().every(n=>n>=0&&n<=1));
+        if(key==='last')assert.deepEqual(mapped[1],[1,0]);
+      }
+    }
+  }
+});
+
 test('stream UDIM bands without leaking embedded alpha, reusing the previous band, or leaving a partial GLB',async t=>{
   const exe=paintToolsPath();
   if(!existsSync(exe))return t.skip('请先构建 Rust 工作台工具');

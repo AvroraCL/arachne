@@ -5,6 +5,36 @@ use super::{BTreeMap, BTreeSet, Grid, Layout, RegisteredGlb, Result};
 
 type Owners = BTreeMap<isize, Vec<u16>>;
 
+/// The last UDIM row is one tile shorter. A triangle can cross the
+/// missing corner even when all three of its vertices are legal.
+pub(super) fn check_terminal_corner(model: &RegisteredGlb<'_>, slot: usize) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for part in model
+        .plan
+        .primitives
+        .iter()
+        .filter(|p| p.material == slot as isize)
+    {
+        if !seen.insert((part.uv, part.indices)) {
+            continue;
+        }
+        let primitive = model.primitive(part)?;
+        let uv = primitive.uv.as_ref().ok_or("UDIM 网格缺少 UV")?;
+        let mut vertices = primitive.vertex_order();
+        for _ in 0..primitive.triangle_count() {
+            let triangle = std::array::from_fn(|_| uv.vector(vertices.next().unwrap()));
+            if !crate::registration_surface::valid_udim_triangle(triangle) {
+                return Err(format!(
+                    "网格 {} 图元 {} 的三角面越过 UDIM 1999 边界",
+                    part.mesh, part.primitive
+                )
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn fold(
     model: &RegisteredGlb<'_>,
     slot: usize,
