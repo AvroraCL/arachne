@@ -55,7 +55,7 @@ import {renderPathTrace} from './path-trace-render.mjs';
 import {projectTemplates} from './public/project-templates.mjs';
 import {renderLightingDefaults,presetRenderLights,studioGroundDefaults} from './public/render-lighting.mjs';
 import {captureRenderPreset,applyCheckedTrackPatch,applyProjectRender,isProjectRenderCommand,validateProjectRender,restoreArchivedPaint} from './public/paint-delivery-options.mjs';
-import {commitTileEdits} from './tile-edits.mjs';
+import {commitTileEdits,tileUploads} from './tile-edits.mjs';
 import {patchTiles,textureLayout,tileFiles,tileSize} from './public/texture-layout.mjs';
 import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,
   validateSelectionTransform,validateSelectionSample,validatePaintStroke,planFileUpload,planDocumentExport,
@@ -1700,6 +1700,7 @@ export async function importPaintMaps(id,revision,files,scratch,stroke=null){
   const before=read(id);
   if(before.revision!==revision)throw revisionError(before);
   const manifest=path.join(scratch,'maps.json');
+  if(stroke?.edits)files=tileUploads(textureLayout(before,stroke.slot),stroke.edits,files);
   await fsp.writeFile(manifest,JSON.stringify({files,existing:before.paint.assets}),{flag:'wx'});
   const {uploaded,entries,install,changed}=await runAssetIntake(['prepare-material-maps',manifest,'--owned']);
   const current=read(id);

@@ -1,7 +1,32 @@
 // Uploaded indices belong to this single, revision-checked multipart request.
 // Never allow the client to attach arbitrary project asset IDs to a layer.
-import {editStrokeStack,maxTileEdits,patchTiles,tileMap,tileSize} from './public/texture-layout.mjs';
+import {editStrokeStack,maxStrokePadding,maxTileEdits,patchTiles,tileMap,tileSize} from './public/texture-layout.mjs';
 import {paintChannels} from './public/paint-channels.mjs';
+
+// Only a new layer can carry a small PNG. Determine the target size from
+// the current revision, never from the upload. File names remain host-owned.
+export function tileUploads(layout,edits,files){
+  if(!Array.isArray(edits)||!edits.length||edits.length>maxTileEdits)throw Error('瓦片编辑数量无效');
+  const planned=files.slice(),used=new Set();
+  let remaining=maxStrokePadding;
+  for(const {source,mask,output,overlay,origin} of edits){
+    used.add(source);used.add(mask);used.add(output);
+    if(origin===undefined)used.add(overlay);
+  }
+  for(const {number,channel,overlay,index,origin} of edits){
+    if(origin===undefined)continue;
+    const side=tileSize(layout,number);
+    if(index!==undefined||!Number.isInteger(number)||number<1001||number>1999||!paintChannels.includes(channel)
+      ||!Number.isInteger(overlay)||!files[overlay]||used.has(overlay)
+      ||!Array.isArray(origin)||origin.length!==2||!origin.every(v=>Number.isInteger(v)&&v>=0&&v<side))
+      throw Error('瓦片笔触区域无效');
+    remaining-=side**2;
+    if(remaining<0)throw Error('瓦片笔触区域过多');
+    used.add(overlay);
+    planned[overlay]={...files[overlay],patch:[side,...origin]};
+  }
+  return planned;
+}
 
 export function commitTileEdits(layout,edits,uploaded,lookup){
   if(!Array.isArray(edits)||!edits.length||edits.length>maxTileEdits)throw Error('瓦片编辑数量无效');

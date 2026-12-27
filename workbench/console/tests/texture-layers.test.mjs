@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {commitTileEdits} from '../tile-edits.mjs';
+import {commitTileEdits,tileUploads} from '../tile-edits.mjs';
 import {applyProjectRender,restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
 import {resizeTile,tileSize,patchTiles} from '../public/texture-layout.mjs';
 
@@ -8,6 +8,25 @@ const files=Array.from({length:8},(_,i)=>({id:String(i).repeat(64)}));
 const add={number:1002,channel:'color',mode:'paint',source:0,overlay:1,output:2};
 const commit=(layout,...edits)=>commitTileEdits(layout,edits,files,()=>({width:512,height:512}));
 const layout=resizeTile({size:4096,tiles:[]},1002,512);
+test('only a dedicated new stroke image can request transparent padding at the actual tile size',()=>{
+  const small={...add,origin:[511,10]};
+  const plan=tileUploads(layout,[small],files);
+  assert.deepEqual(plan[1],{...files[1],patch:[512,511,10]});
+  assert.deepEqual(files[1],{id:'1'.repeat(64)});
+  assert.deepEqual(commit(layout,small),commit(layout,add));
+  assert.deepEqual(tileUploads(layout,[add],files),files);
+  for(const invalid of [{origin:[512,0]},{origin:[1,0,4]},{origin:[1.1,2]},{origin:[-1,0]},
+    {origin:null},{overlay:0},{overlay:2},{overlay:8},{index:0},{number:1000}]){
+    assert.throws(()=>tileUploads(layout,[{...small,...invalid}],files),/区域无效/);
+  }
+  for(const other of [{source:1},{mask:1},{output:1},{overlay:1},{overlay:1,origin:[0,0]}]){
+    assert.throws(()=>tileUploads(layout,[{...add,number:1003,overlay:3,...other},small],files),/区域无效/);
+  }
+  const wide={size:8192,tiles:[]};
+  const batch=[1,3,5].map(overlay=>({...small,overlay,output:overlay+1,number:1001+overlay}));
+  assert.throws(()=>tileUploads(wide,batch,files),/区域过多/);
+  assert.equal(tileUploads(wide,batch.slice(0,2),files)[3].patch[0],8192);
+});
 function restore(set){
   const paint={base:{color:'#111111',metallic:0,roughness:.5},layers:[],assets:{}};
   applyProjectRender(paint,{op:'textureLayout',layout:{Shell:set}});

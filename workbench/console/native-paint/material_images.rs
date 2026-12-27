@@ -2,6 +2,8 @@
 
 #[path = "material_upload_budget.rs"]
 mod budget;
+#[path = "material_stroke_patch.rs"]
+mod stroke_patch;
 
 use crate::asset_png::{stage_asset, Asset};
 use crate::document_png::encode_scanlines;
@@ -25,6 +27,8 @@ struct Entry {
     name: String,
     source: PathBuf,
     destination: PathBuf,
+    #[serde(default)]
+    patch: Option<[u32; 3]>,
 }
 
 fn size(width: u32, height: u32) -> Result<[usize; 2]> {
@@ -154,6 +158,13 @@ fn convert(entry: &Entry, bytes: u64) -> Result<PathBuf> {
     let extension = Path::new(&name).extension().and_then(|e| e.to_str()).ok_or(UNREADABLE)?;
     if bytes > budget::source(extension == "png") {
         return Err(budget::source_error().into());
+    }
+    if let Some(patch) = entry.patch {
+        if extension != "png" { return Err(UNREADABLE.into()); }
+        let input = BufReader::new(File::open(&entry.source)?);
+        let output = BufWriter::new(OpenOptions::new().write(true).create_new(true).open(&entry.destination)?);
+        stroke_patch::expand(input, output, patch)?;
+        return Ok(entry.destination.clone());
     }
     if extension == "png" {
         verify_png(&entry.source, bytes)?;

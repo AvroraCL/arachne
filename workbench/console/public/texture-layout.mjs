@@ -1,6 +1,9 @@
 export const sizes=[512,1024,2048,4096,8192];
 // A single revision can carry up to three uploaded images per channel edit.
 export const maxTileEdits=128;
+// Cap the amount of transparent padding we generate from small uploads.
+// Extra pages in a large gesture still travel as ordinary full-sized PNGs.
+export const maxStrokePadding=2*8192**2;
 export const sizeLabel=n=>n===512?'512':n/1024+'K';
 export function textureLayout(doc,name){
   const layouts=doc?.paint?.textureLayout;
