@@ -52,10 +52,10 @@ export async function layoutPng(points,edges,page,[width,height]){
 
 // Keep exports editable: the Rust kernel walks the edge graph and
 // returns compact SVG paths rather than a layer per triangle edge.
-export async function layoutSvg(points,edges,page,size,check=()=>{}){
+export async function layoutSvg(points,edges,page,size,check=()=>{},guide=false){
   if(!edges?.length)throw Error('瓦片 '+page+' 内没有可导出的 UV 线');
   const [x,y]=tileOrigin(page),[w,h]=size;
-  const chunks=[`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" fill="none" stroke="#191919" stroke-width="1.5" stroke-linejoin="round">
+  const chunks=[`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" fill="none" stroke="${guide?'#a7dbfd':'#191919'}" stroke-width="1.5" stroke-linejoin="round">
 `];
   const limit=32768,stride=28;
   const bytes=new Uint8Array(Math.min(limit,edges.length)*stride);

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {withUVBrowser} from './m01-uv-browser.mjs';
+import {layoutSvg} from '../public/uv-layout-export.mjs';
 import {uvTopology} from '../public/uv-topology.mjs';
 
 await withUVBrowser(async ({base,project,page,until})=>{
@@ -47,5 +48,52 @@ await withUVBrowser(async ({base,project,page,until})=>{
   assert.ok(!original.equals(signal),'不同材质的 UV 参考应独立');
   assert.ok(displayed.equals(signal),'图像绑定的材质应优先于工程主材质');
   await toggle.click();await overlay.waitFor({state:'hidden'});
+  const options=editor.getByRole('button',{name:'UV 参考选项',exact:true});
+  const choose=async(...items)=>{
+    await options.click();
+    for(const name of items)await page.getByRole('menuitem',{name,exact:true}).click({timeout:5000});
+  };
+  const verify=async mesh=>{
+    const expected=await (await layoutSvg(mesh.points,mesh.edges,1001,[1024,512])).text();
+    const actual=(await blob()).toString().replace('#a7dbfd','#191919');
+    assert.ok(actual===expected,'绘制叠图必须与导出的 SVG 路径逐字节一致');
+    const canvas=editor.getByLabel('图像文档画布');
+    assert.equal(await overlay.evaluate(e=>e.style.transform),await canvas.evaluate(e=>e.style.transform));
+  };
+  await choose('当前 UV 线稿');
+  await verify(second);
+  await choose('纹理集',main);
+  await verify(first);
+  await choose('原 UV 参考');
+  assert.ok((await blob()).equals(original));
+  await choose('纹理集','跟随图像绑定');
+  assert.ok((await blob()).equals(signal));
+  await toggle.click();
   assert.equal((await read()).revision,revision);
+  await write('mesh-edit',{operation:{type:'uvCopy',material:other,set:1,from:0}});
+  await write('mesh-edit',{operation:{type:'uvAtlas',method:'unwrap',material:other,margin:8,
+    angle:48,rotate:true,keepPaint:true,size:[4096,4096]}});
+  const after=(await read()).revision;
+  const updated=await mesh(other);
+  assert.notDeepEqual(updated.points[0],second.points[0]);
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.locator('[data-area-mode=drawing]:enabled').click();
+  await choose('当前 UV 线稿');
+  await verify(updated);
+  const info=editor.locator('.document-uv-guide-notice');
+  assert.match(await info.textContent(),/Signal.*当前 UV 1/);
+  const ruler=editor.locator('.document-ruler-top:visible');
+  if(await ruler.count()){
+    const bounds=await ruler.boundingBox();
+    assert.ok((await info.boundingBox()).y>=bounds.y+bounds.height);
+  }
+  if(process.env.UV_GUIDE_CAPTURE)await editor.screenshot({path:process.env.UV_GUIDE_CAPTURE});
+  await choose('UV 通道','UV 2');
+  await verify(second);
+  assert.match(await info.textContent(),/Signal.*当前 UV 2/);
+  await choose('原 UV 参考');
+  const registered=await png('?textureSet=Signal');
+  assert.ok((await blob()).equals(registered));
+  assert.equal((await read()).revision,after);
+  console.log('UV 线稿与导出一致，展开前后岛数',second.groups[3].length,updated.groups[3].length);
 });

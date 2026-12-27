@@ -147,6 +147,8 @@
 }
 #workspace .document-view-options>button:hover{background:var(--chrome-hover);color:#fff}
 #workspace .document-view-options>.document-uv-toggle{width:26px;min-width:26px;padding:0}
+#workspace .document-view-options>.document-uv-options{min-width:16px;width:16px;padding:0;margin-inline-start:-2px}
+.document-uv-options .chrome-icon{transform:rotate(90deg);width:13px;height:13px}
 #workspace .document-view-options>.document-uv-toggle[aria-pressed=true]{background:var(--chrome-accent);color:#fff}
 @container (max-width:420px){
   .document-current-tool{width:64px}
@@ -190,8 +192,10 @@
 }
 .document-uv-guide-notice{
   position:absolute;z-index:6;right:10px;top:10px;padding:4px 7px;pointer-events:none;
+  max-width:calc(100% - 44px);white-space:nowrap;text-overflow:ellipsis;overflow:hidden;
   border-radius:3px;background:#191919d9;color:#e3e3e3;font-size:11px;
 }
+.document-image-stage[data-rulers-visible]>.document-uv-guide-notice{top:26px}
 .document-uv-guide-notice[data-error=true]{color:#f4be91}
 .document-uv-guide[hidden],.document-uv-guide-notice[hidden]{display:none}
 .document-save-recovery{position:absolute;inset:auto 10px 10px;z-index:5;display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 8px;background:#302a24;border:1px solid transparent;border-radius:5px;font-size:12px}
