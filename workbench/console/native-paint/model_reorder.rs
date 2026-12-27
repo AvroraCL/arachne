@@ -5,6 +5,7 @@ use super::Result;
 use crate::{
     glb_history::INVALID_HISTORY,
     glb_registration::{display_label, field, set, Object},
+    glb_scene::PrimitiveBinding,
     mesh_vectors::{cross, difference, dot, Point},
     registered_glb::{
         with_registered_geometry, with_registration_source, GlbFile, RegisteredGlb, ValidPrimitive,
@@ -31,6 +32,7 @@ pub(crate) fn blender(doc: &Object) -> bool {
 enum Kind {
     Positions,
     Uv,
+    Slots,
 }
 #[derive(serde::Serialize)]
 pub(super) struct Change {
@@ -235,6 +237,60 @@ fn supported(doc: &Object, nodes: Vec<Object>) -> Result<Flat> {
     })
 }
 
+// Each primitive belongs to the same object before and after Blender's
+// slot move. Never search another object for the missing material.
+fn slot_order(
+    before: &[PrimitiveBinding],
+    after: &[PrimitiveBinding],
+    old: &Flat,
+    new: &Flat,
+) -> Result<Option<Vec<usize>>> {
+    let node = before[0].node;
+    let mismatch = || {
+        format!(
+            "「{}」物体 #{node} 的图元或材质分配有变化，请恢复原材质槽",
+            display_label(&old.names[node])
+        )
+    };
+    if before.len() != after.len() {
+        return Err(mismatch().into());
+    }
+    fn names<'a>(parts: &[PrimitiveBinding], table: &'a Flat) -> Option<Vec<&'a str>> {
+        parts
+            .iter()
+            .map(|p| table.slots.get(p.material as usize).map(String::as_str))
+            .collect()
+    }
+    let a = names(before, old).ok_or_else(mismatch)?;
+    let b = names(after, new).ok_or_else(mismatch)?;
+    if a == b {
+        return Ok(None);
+    }
+    let mismatch = || {
+        let i = a.iter().zip(&b).position(|(x, y)| x != y).unwrap();
+        format!(
+            "「{}」物体 #{node} 图元 #{i} 原为「{}」，现在使用「{}」，请恢复原材质槽顺序及分配",
+            display_label(&old.names[node]),
+            display_label(a[i]),
+            display_label(b[i])
+        )
+    };
+    let by_name: HashMap<_, _> = b
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(i, name)| (name, i))
+        .collect();
+    if by_name.len() != b.len() || a.iter().collect::<HashSet<_>>().len() != a.len() {
+        return Err(mismatch().into());
+    }
+    let order = a
+        .iter()
+        .map(|&n| by_name.get(n).copied().ok_or_else(mismatch))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(Some(order))
+}
+
 fn restore(old: &RegisteredGlb<'_>, new: &RegisteredGlb<'_>) -> Result<Option<(Vec<u8>, Changes)>> {
     let mut dest: Object = serde_json::from_slice(new.metadata)?;
     if !blender(&dest) {
@@ -259,7 +315,14 @@ fn restore(old: &RegisteredGlb<'_>, new: &RegisteredGlb<'_>) -> Result<Option<(V
             break;
         }
     }
-    if !reordered {
+    if !reordered
+        && !old
+            .plan
+            .primitives
+            .iter()
+            .zip(&new.plan.primitives)
+            .any(|(a, b)| old.material_label(a.material) != new.material_label(b.material))
+    {
         return Ok(None);
     }
     let mut a = supported(&original, source)?;
@@ -295,44 +358,79 @@ fn restore(old: &RegisteredGlb<'_>, new: &RegisteredGlb<'_>) -> Result<Option<(V
             .into());
         }
     }
+    // ScenePlan enumerates all primitives of each mesh in file order.
     let parts: HashMap<_, _> = new
         .plan
         .primitives
-        .iter()
-        .map(|p| ((p.node, p.primitive), p))
+        .chunk_by(|x, y| x.node == y.node)
+        .map(|group| (group[0].node, group))
         .collect();
-    if parts.len() != old.plan.primitives.len() {
+    if old.plan.primitives.len() != new.plan.primitives.len() {
         return Err(CONTENT.into());
     }
     let mut changes = Changes::new();
-    for x in &old.plan.primitives {
-        let at = |reason: &str| {
-            format!(
-                "「{}」物体 #{} 图元 #{}：{reason}",
-                display_label(&a.names[x.node]),
-                x.node,
-                x.primitive
-            )
-        };
-        let y = parts
-            .get(&(permutation[x.node], x.primitive))
-            .ok_or_else(|| at("请恢复原图元顺序"))?;
-        let material = a.slots.get(x.material as usize);
-        if material.is_none() || material != b.slots.get(y.material as usize) {
-            return Err(at("材质分配已变化，请恢复原材质槽").into());
-        }
-        if let Some(kind) = change(&old.primitive(x)?, &new.primitive(y)?).map_err(at)? {
-            if changes
-                .entry(x.node)
-                .or_insert_with(|| Change {
-                    object: a.names[x.node].clone(),
-                    kind,
-                })
-                .kind
-                != kind
-            {
-                return Err(at(BOTH).into());
+    for before in old.plan.primitives.chunk_by(|x, y| x.node == y.node) {
+        let node = before[0].node;
+        let target = permutation[node];
+        let after = parts.get(&target).ok_or(CONTENT)?;
+        let order = slot_order(before, after, &a, &b)?;
+        let mut kind = order.as_ref().map(|_| Kind::Slots);
+        let mut shapes = HashSet::new();
+        for x in before {
+            let at = |reason: &str| {
+                format!(
+                    "「{}」物体 #{node} 图元 #{}：{reason}",
+                    display_label(&a.names[node]),
+                    x.primitive
+                )
+            };
+            let id = order.as_ref().map_or(x.primitive, |v| v[x.primitive]);
+            let y = &after[id];
+            let src = old.primitive(x)?;
+            let dst = new.primitive(y)?;
+            if order.is_some() {
+                // A slot swap on identical stacked surfaces is ambiguous.
+                // A hash collision can only cause a conservative refusal.
+                use std::hash::{DefaultHasher, Hasher};
+                let mut hash = DefaultHasher::new();
+                for index in src.vertex_order() {
+                    for value in src.positions.vector::<3>(index) {
+                        hash.write_u64(if value == 0. { 0 } else { value.to_bits() });
+                    }
+                }
+                if !shapes.insert(hash.finish()) {
+                    return Err(at("材质槽对应的几何重复，请恢复原材质槽顺序").into());
+                }
+                if !matches!(change(&src, &dst), Ok(None)) {
+                    return Err(at("材质和网格对应关系变化，请恢复材质分配，或将槽位调整与顶点、UV 编辑分开更新").into());
+                }
+            } else if let Some(edit) = change(&src, &dst).map_err(at)? {
+                if kind.is_some_and(|k| k != edit) {
+                    return Err(at(BOTH).into());
+                }
+                kind = Some(edit);
             }
+        }
+        if let Some(kind) = kind {
+            changes.insert(
+                node,
+                Change {
+                    object: a.names[node].clone(),
+                    kind,
+                },
+            );
+        }
+        if let Some(indices) = order {
+            let mesh = &mut b.meshes[b.mesh_ids[target]];
+            let mut raw = field::<Vec<Object>>(mesh, "primitives")?.ok_or(UNSAFE)?;
+            if raw.len() != indices.len() {
+                return Err(CONTENT.into());
+            }
+            let sorted: Vec<_> = indices
+                .into_iter()
+                .map(|i| std::mem::take(&mut raw[i]))
+                .collect();
+            set(mesh, "primitives", sorted)?;
         }
     }
     for (i, j) in permutation.into_iter().enumerate() {

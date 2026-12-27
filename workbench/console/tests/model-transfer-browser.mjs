@@ -104,7 +104,7 @@ export async function verifyTransferDialog(directory,id,next,areas,renamed){
   });
 }
 
-export async function verifyBlenderReorder(directory,id,moved,uv,both){
+export async function verifyBlenderReorder(directory,id,moved,uv,both,slots){
   await withTransferBrowser(directory,id,async({page,choose,until,requests,serverBefore,serverRead})=>{
     const status=page.locator('#status');
     async function confirm(data,accept){
@@ -122,12 +122,15 @@ export async function verifyBlenderReorder(directory,id,moved,uv,both){
     await choose('双重改动.glb',both);
     await until(async()=>/Dorsal.*位置和 UV 同时变化/.test(await status.textContent()),'阻止双重改动');
     assert.deepEqual(await serverRead(),serverBefore);
+    assert.match(await confirm(slots,false),/物体 #3.*恢复材质槽顺序/);
+    await until(async()=>await status.textContent()==='已取消迁移，原工程未修改','取消材质槽恢复');
+    assert.deepEqual(await serverRead(),serverBefore);
     assert.match(await confirm(uv,true),/物体 #2.*UV 调整/);
     await until(async()=>await status.textContent()==='工程模型已更新，可撤销','确认 UV 更新');
     const saved=await serverRead();
     assert.equal(saved.revision,serverBefore.revision+1);
     assert.equal(saved.paint.uvTransfers.at(-1).material,'Porcelain');
-    assert.equal(requests.length,7);
+    assert.equal(requests.length,9);
     console.log('PASS M-01 Blender GLB cancel, reject, confirm');
   });
 }

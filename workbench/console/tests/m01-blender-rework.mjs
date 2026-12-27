@@ -20,6 +20,7 @@ const original=await fs.readFile(before.source.reviewSource),old=unpack(original
 const edited=process.argv[2]||path.join(tmp.path,'blender.glb');
 const moved=process.argv[2]?process.argv[3]:edited+'-moved.glb';
 const mapped=process.argv[2]?process.argv[4]:edited+'-uv.glb';
+const slots=process.argv[2]?process.argv[5]:edited+'-slots.glb';
 if(!process.argv[2]){
   await promisify(execFile)(process.env.ARACHNE_BLENDER||'blender',
     ['-b','-t','2','--factory-startup','--disable-autoexec','--python-exit-code','1','--python-expr',`
@@ -34,9 +35,17 @@ mesh.vertices[0].co.x+=.00001
 mesh.update()
 assert 'FINISHED' in bpy.ops.export_scene.gltf(filepath=target+'-moved.glb')
 mesh.vertices[0].co.x=old
+saved_u=mesh.uv_layers.active.data[0].uv.x
 mesh.uv_layers.active.data[0].uv.x+=.00001
 mesh.update()
 assert 'FINISHED' in bpy.ops.export_scene.gltf(filepath=target+'-uv.glb')
+mesh.uv_layers.active.data[0].uv.x=saved_u
+mesh.update()
+service=bpy.data.objects['Service']
+bpy.context.view_layer.objects.active=service
+service.active_material_index=0
+assert 'FINISHED' in bpy.ops.object.material_slot_move(direction='DOWN')
+assert 'FINISHED' in bpy.ops.export_scene.gltf(filepath=target+'-slots.glb')
 `,'--',before.source.reviewSource,edited]);
 }
 const bytes=await fs.readFile(edited),incoming=unpack(bytes);
@@ -73,16 +82,32 @@ const invalid={
     const p=d.meshes.find(m=>m.primitives.length>1).primitives[1];
     p.material=(p.material+1)%d.materials.length;
   },
+  // The first two Service slots both have 300 triangles, but exchanging
+  // only their materials changes the actual surface binding.
+  reassigned:d=>{
+    const {primitives:[a,b]}=d.meshes[d.nodes.find(n=>n.name==='Service').mesh];
+    assert.equal(d.accessors[a.indices].count,d.accessors[b.indices].count);
+    [a.material,b.material]=[b.material,a.material];
+  },
   animations:d=>d.animations=[],
 };
 function variant(which){
-  const f=unpack(bytes),out=writer(f.doc,f.bin);
+  const f=unpack(which==='slotsOnly'?original:bytes),out=writer(f.doc,f.bin);
+  if(which==='slotsOnly'||which==='slotsAndEdit'){
+    f.doc.asset.generator=incoming.doc.asset.generator;
+    const parts=f.doc.meshes[f.doc.nodes.find(n=>n.name==='Service').mesh].primitives;
+    [parts[0],parts[1]]=[parts[1],parts[0]];
+  }
   const index=f.doc.nodes.find(n=>n.name==='Dorsal').mesh;
   let attrs=f.doc.meshes[index].primitives[0].attributes;
   function edit(key,map){
     const type=f.doc.accessors[attrs[key]].type;
     const data=rows(f,attrs[key],type);
     attrs[key]=out.attribute(data.flatMap(map),type,5126);
+  }
+  if(which==='slotsAndEdit'){
+    attrs=f.doc.meshes[f.doc.nodes.find(n=>n.name==='Service').mesh].primitives[1].attributes;
+    edit('POSITION',([x,y,z])=>[x+.00001,y,z]);
   }
   if(invalid[which])invalid[which](f.doc);
   if(['collapsed','both','manyPositions'].includes(which)){
@@ -98,10 +123,11 @@ function variant(which){
   }
   return out.finish();
 }
-for(const which of [...Object.keys(invalid),'collapsed','collapsedUV','both']){
+for(const which of [...Object.keys(invalid),'slotsAndEdit','collapsed','collapsedUV','both']){
   await fs.writeFile(file,variant(which));
   await assert.rejects(send('preview'),err=>{
     report.rejected[which]=err.message;
+    if(which==='slotsAndEdit'||which==='reassigned')return /Service.*图元.*材质和网格对应关系变化/.test(err.message);
     if(which==='both')return /Dorsal.*位置和 UV 同时变化/.test(err.message);
     if(which==='collapsed')return /Dorsal.*三角面塌陷/.test(err.message);
     if(which==='collapsedUV')return /Dorsal.*UV 已退化/.test(err.message);
@@ -144,13 +170,15 @@ async function check(label,kind,source,tiled=false){
     return d;
   },'检查 UDIM'):current;
   await fs.writeFile(file,source);
+  if(label==='slotsOnly')await assert.rejects(send(undefined,start),/材质槽顺序已改变/);
   const {restoredOrder,summary,token,orderChanges}=await send('preview',start);
   assert.ok(restoredOrder);
-  const expected={2:{object:'Dorsal',kind}};
+  const expected=kind==='slots'?{3:{object:'Service',kind}}:{2:{object:'Dorsal',kind}};
   if(label==='mixed')expected[3]={object:'Service',kind:'positions'};
   assert.deepEqual(orderChanges,expected);
   const detail=transferReport(summary,{Dorsal:'陶瓷上盖'},restoredOrder,orderChanges);
-  assert.match(detail,kind==='uv'?/陶瓷上盖.*UV 调整/:/陶瓷上盖.*顶点移动/);
+  if(kind==='slots')assert.match(detail,/Service.*恢复材质槽顺序/);
+  else assert.match(detail,kind==='uv'?/陶瓷上盖.*UV 调整/:/陶瓷上盖.*顶点移动/);
   assert.ok(summary.every(s=>!s.missed&&!s.removed));
   assert.deepEqual(read(before.id),start);
   await send(token,start);
@@ -163,6 +191,13 @@ async function check(label,kind,source,tiled=false){
   assert.deepEqual(updated.paint.textureSets,start.paint.textureSets);
   assert.deepEqual(updated.paint.textureLayout,start.paint.textureLayout);
   assert.deepEqual(updated.paint.objectNames,start.paint.objectNames);
+  if(kind==='slots'){
+    const labels=d=>d.meshes[d.nodes[3].mesh].primitives.map(p=>d.materials[p.material].name);
+    assert.deepEqual(labels(model.doc),labels(old));
+    const raw=unpack(source).doc;
+    const parts=raw.meshes[raw.nodes.find(n=>n.name==='Service').mesh].primitives;
+    assert.deepEqual(model.doc.meshes[model.doc.nodes[3].mesh].primitives,[parts[1],parts[0],parts[2]]);
+  }
   if(tiled){
     const uv=f=>{
       const p=f.doc.meshes[f.doc.nodes[2].mesh].primitives[0];
@@ -187,6 +222,8 @@ async function check(label,kind,source,tiled=false){
 }
 if(moved)await check('singlePosition','positions',await fs.readFile(moved));
 if(mapped)await check('singleUv','uv',await fs.readFile(mapped));
+if(slots)await check('blenderSlots','slots',await fs.readFile(slots));
+await check('slotsOnly','slots',variant('slotsOnly'));
 await check('manyPositions','positions',variant('manyPositions'));
 await check('manyUv','uv',variant('manyUv'));
 await check('mixed','uv',variant('mixed'));
@@ -204,5 +241,5 @@ console.log(report);
 if(process.env.ARACHNE_VERIFY_BROWSER==='1'){
   const {verifyBlenderReorder}=await import('./model-transfer-browser.mjs');
   await verifyBlenderReorder(tmp.path,before.id,moved?await fs.readFile(moved):variant('manyPositions'),
-    mapped?await fs.readFile(mapped):variant('manyUv'),variant('both'));
+    mapped?await fs.readFile(mapped):variant('manyUv'),variant('both'),variant('slotsOnly'));
 }

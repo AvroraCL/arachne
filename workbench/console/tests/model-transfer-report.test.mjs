@@ -42,3 +42,8 @@ test('Blender edit summary lists examples without splitting lines on model names
   assert.match(report,/另有 3 个物体/);
   assert.doesNotMatch(report,/Part 8/);
 });
+test('a verified slot move is distinct from a UV edit or changed face assignment',()=>{
+  const report=transferReport([base],{},true,{3:{object:'Service',kind:'slots'}});
+  assert.match(report,/Service.*恢复材质槽顺序，保留原分配/);
+  assert.doesNotMatch(report,/顶点移动|UV 调整/);
+});

@@ -123,6 +123,8 @@ Blender may reorder objects on export. If the preview offers to restore the proj
 
 In Blender Edit Mode, moving vertices on an object preserves paint when UVs are unchanged. Editing only its UVs allows paint transfer after preflight. You can make the two kinds of edits on different objects in one update. Check the object examples in the confirmation prompt. For both edits on the same object, update in two passes. If correspondence is ambiguous or a triangle collapses or flips, inspect the indicated object and primitive. Restore the original order first for shared meshes.
 
+When you move material slots up or down in Blender, preflight compares the geometry, UVs and material for each primitive on that object. Confirm to restore the original slot order in the project. Repeated material assignments across slots, changed face assignments or simultaneous vertex or UV edits on that object stop automatic recovery. Restore the slot order in Blender or update in separate passes.
+
 If the original material is missing, restore its name in the source file. If it still exists, assign it to the indicated object and primitive again. Unresolved names or assignments block the update.
 
 A slot with the same name and no base color texture retains its repeat-UV setting. An explicit opt-out or the new texture’s sampler takes priority. Updating another material’s UVs leaves untouched repeating surfaces in place. Changing a repeating layout itself still requires 0–1 UVs for paint transfer.

@@ -379,6 +379,10 @@ fn verify_layout(
                 return Err(format!("缺少原材质「{}」。{at} 当前使用「{}」，请恢复原材质名后再更新",
                     display_label(original), display_label(assigned)).into());
             }
+            if !config.reproject && crate::model_update::reorder::blender(&metadata.document)
+                && model.plan.primitives.iter().any(|p|p.node==new.node && metadata.label(p.material)==original) {
+                return Err("材质槽顺序已改变。请先预检 Blender 回传模型".into());
+            }
             return Err(format!("{at} 当前使用「{}」，请重新指定原材质「{}」后再更新",
                 display_label(assigned), display_label(original)).into());
         }
