@@ -129,6 +129,10 @@ async function verifyTraceGeometry(page){
       ['opaque opacity',{opacity:.1}],
       ['mask',{alphaMap:texture(),alphaTest:.5}],
       ['uv1',{map:texture(0,1),alphaTest:.5}],
+      ['uv1 mask',{alphaMap:texture(0,1),alphaTest:.5}],
+      ['uv1 mixed solid',{map:texture(.5),alphaMap:texture(0,1),alphaTest:.5}],
+      ['uv1 mixed clear',{map:texture(0,1),alphaMap:texture(),alphaTest:.5}],
+      ['uv1 shifted clear',{map:texture(-.5,1),alphaMap:texture(0,1),alphaTest:.5}],
       ['vertex',{vertexColors:true,alphaTest:.5}],
       ['painted clear',{alphaMap:detail(255,0),alphaTest:.5}],
       ['painted solid',{alphaMap:detail(0,255),alphaTest:.5}],
@@ -216,6 +220,10 @@ async function verifyTraceGeometry(page){
   });
   assert.ok(results.green[0]<.05&&results.green[1]>.95,'changing map usage must refresh the traced material '+results.green);
   for(const [name,red,green,id,r,g] of results.initial){
+    if(name.startsWith('uv1')){
+      assert.equal(g>r,!name.endsWith('clear'),name+' raster');
+      assert.equal(green>red,g>r,name+' should match the rasterized foreground');
+    }
     if(name.startsWith('painted')){
       assert.equal(g>r,name.endsWith('solid'),name+' raster');
       assert.equal(green>red,g>r,name+' should match live paint');

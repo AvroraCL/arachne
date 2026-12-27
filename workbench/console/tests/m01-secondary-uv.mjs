@@ -291,6 +291,8 @@ async function verifyTraceBinding(page){
     const T=await import('three');
     const {createPathTracingEngine}=await import('/path-tracing-engine.mjs');
     const {useRenderTextureAtlas}=await import('/render-texture-atlas.mjs');
+    const {downloadGeometryPasses}=await import('/render-geometry-passes.mjs');
+    const {renderBands}=await import('/render-bands.mjs');
     const renderer=new T.WebGLRenderer();
     renderer.setSize(40,40);
     const {engine}=await createPathTracingEngine(renderer);
@@ -307,6 +309,7 @@ async function verifyTraceBinding(page){
     const scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,.01,10);
     const material=new T.MeshStandardMaterial({color:0,map:tex,side:T.DoubleSide,emissive:0xffffff,emissiveMap:tex});
     const mesh=new T.Mesh(geometry,material);
+    mesh.userData.passObject={index:0,name:'Signal'};
     geometry.center();geometry.computeBoundingSphere();
     mesh.scale.setScalar(.95/geometry.boundingSphere.radius);
     scene.add(mesh);
@@ -326,6 +329,7 @@ async function verifyTraceBinding(page){
           material.alphaMap.channel=0;
           material.alphaMap.offset.x=1;
           material.alphaMap.wrapS=[T.ClampToEdgeWrapping,T.RepeatWrapping,T.MirroredRepeatWrapping][readings.length-4];
+          material.alphaMap.needsUpdate=true;
         }
         tex.channel=channel;
         if(!readings.length)engine.setScene(scene,camera);
@@ -343,14 +347,21 @@ async function verifyTraceBinding(page){
           if(pixels[i]>.95&&pixels[i+1]<.05)red++;
           if(pixels[i+1]>.95&&pixels[i]<.05)green++;
         }
-        readings.push({red,green,layers:atlas.report().sources.length});
+        const [band]=renderBands({width:40,height:40});
+        await downloadGeometryPasses(renderer,engine,scene,camera,null,1,{...band,last:false});
+        const ids=new Float32Array(await new Blob(band.state.geometry).arrayBuffer());
+        let foreground=0;
+        for(let y=0;y<40;y++)for(let x=0;x<40;x++)if(ids[((2*y+1)*40+x)*4]===1)foreground++;
+        readings.push({red,green,foreground,layers:atlas.report().sources.length});
       }
     }finally{geometry.dispose();material.alphaMap?.dispose();material.dispose();tex.dispose();atlas.dispose();engine.dispose();renderer.dispose();}
     return readings;
   });
   console.log('M-01 trace UV1 / UV0 / UV1 / UV0+UV1 / clamp / repeat / mirror',JSON.stringify(result));
   const expected=['green','red','green','red','red','none','red'];
-  for(const [i,{red,green,layers}] of result.entries()){
+  assert.ok(result[0].foreground>5);
+  for(const [i,{red,green,foreground,layers}] of result.entries()){
+    assert.equal(foreground,expected[i]==='none'?0:result[0].foreground,'EXR object ID '+i);
     assert.equal(layers,1);
     assert.ok(expected[i]==='red'?red>5&&green===0:expected[i]==='green'?green>5&&red===0:red+green===0);
   }
