@@ -5,6 +5,7 @@ import {accessorRange,rows,writer,triangles,worldMatrix} from './mesh-glb.mjs';
 import {uvMeshTopology,packedUVAtlas,inspectUV} from './public/uv-selection-geometry.mjs';
 import {Vector3} from 'three';
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {deflateSync} from 'node:zlib';
 
@@ -35,20 +36,25 @@ export function uvSets(file,name){
   const slots=parts(file,name);
   return Array.from({length:8},(_,i)=>i).filter(i=>slots.every(s=>s.part.attributes[coordinate(i)]!=null));
 }
-function topology(file,part,set=0){
+function topology(file,part,set=0,pinTopology=false){
   const {POSITION,[coordinate(set)]:TEXCOORD_0}=part.attributes;
   const positions=rows(file,POSITION,'VEC3'),uv=rows(file,TEXCOORD_0,'VEC2');
   const indices=part.indices==null?positions.map((_,i)=>i):rows(file,part.indices,'SCALAR',true);
   const groups=file.doc.accessors[POSITION].extras?.arachneVertexGroups;
-  return {...uvMeshTopology({positions,uv,indices,groups}),uv,positions,indices,groups};
+  return {...uvMeshTopology({positions,uv,indices,groups,pinTopology}),uv,positions,indices,groups};
 }
 export function readUVLayout(file,name,set=0){
   const sets=uvSets(file,name);
   if(!sets.includes(set))set=0;
-  return {sets,set,layout:parts(file,name).map(({node,primitive,name,part})=>{
-    const {vertices,corners,islands,indices,aliases}=topology(file,part,set);
-    return {node,primitive,name,vertices,corners,islands,indices,aliases,faces:part.extras?.arachneFaceGroups};
-  })};
+  const key=createHash('sha256');
+  const layout=parts(file,name).map(({node,primitive,name,part})=>{
+    const faces=part.extras?.arachneFaceGroups;
+    const {vertices,corners,islands,indices,aliases,pinTopology}=topology(file,part,set,true);
+    if(!pinTopology)throw Error('请更新 UV 编辑内核后重新加载');
+    key.update(JSON.stringify([node,primitive,pinTopology,faces]));
+    return {node,primitive,name,vertices,corners,islands,indices,aliases,faces};
+  });
+  return {sets,set,layout,pinTopology:key.digest('hex')};
 }
 
 function toScene(file,node,positions){

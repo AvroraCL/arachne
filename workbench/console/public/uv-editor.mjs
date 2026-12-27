@@ -1,3 +1,4 @@
+import {watchUVPins} from './uv-pins.mjs';
 import {validUVVertex} from './texture-layout.mjs';
 import {uvTexturePages} from './uv-texture-pages.mjs';
 import {createEditorSidebar} from './editor-sidebar.mjs';
@@ -97,6 +98,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   function selectionItems(){
     return [command('全选',()=>selectAll(true),'A',!!mesh),command('取消选择',()=>selectAll(false),'Alt A',!!selected.size),
       command('反选',invert,'Ctrl I',!!mesh),null,command('选择相连 UV',linked,'Ctrl L',!!selected.size),
+      command('选择固定点',selectPins,'Shift P',!!mesh&&!!pins.size&&!pending,'pin'),
       command('从三维视图读取选区',()=>readScene(true),'',!!project.scene),null,...inspection.items()];
   }
   const atlasSettings={margin:8,angle:60,rotate:true,...state.uvAtlas};
@@ -136,14 +138,35 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(regions.some(([l,t,r,b])=>r-l<1/4096||b-t<1/4096)){ctx.error(Error('请先选中有面积的 UV 区域'));return;}
     bridge.openMarking({slot:material(),regions});
   }
-  let uvSet=0,sets=[0],pinKey='';
+  let uvSet=0,sets=[0],channelScope;
+  const channels=new Map();
+  if(state.uvChannel&&Number.isInteger(state.uvChannel.set)&&state.uvChannel.set>=0&&state.uvChannel.set<8)
+    channels.set(state.uvChannel.scope,state.uvChannel.set);
+  function chooseChannel(set){
+    uvSet=set;channels.set(channelScope,set);
+    sync();ctx.onChange();
+  }
   // Paint transfer is only defined on TEXCOORD_0. Keep the user's choice
   // when switching channels without constraining a secondary UV set.
   const keepPaint=()=>uvSet===0&&!!options.keepPaint;
-  const pins=new Set();
-  function pin(flag){
-    for(const id of vertices)if(flag)pins.add(id);else pins.delete(id);
+  let pins=new Set();
+  const pinStore=watchUVPins(signal,(restored,note)=>{
+    if(!mesh)return;
+    mesh.pins=pins=restored;
+    if(!transform&&!drag&&!pending)message=note;
     refresh();
+  });
+  function pin(flag,all=false){
+    if(!mesh||pending||transform||drag||!all&&!vertices.size)return;
+    if(all)pins.clear();
+    else for(const id of vertices)if(flag)pins.add(id);else pins.delete(id);
+    message=pinStore.save(pins);
+    refresh();
+  }
+  function selectPins(){
+    if(!mesh||pending||transform||drag||!pins.size)return;
+    if(mode!==0){mode=0;ctx.onChange();}
+    setSelection([...pins]);
   }
   async function editSet(copy){
     const set=copy?sets.length:uvSet;
@@ -152,17 +175,18 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       const operation=copy?{type:'uvCopy',set,from:uvSet,material:material()}:
         {type:'uvRelax',material:material(),set,selected:[...vertices],pins:[...pins],keepPaint:keepPaint()};
       await bridge.editMesh(project.origin(),{operation});
-      if(copy){uvSet=set;sync();}
+      if(copy)chooseChannel(set);
     }catch(e){ctx.error(e);}
     finally{pending=false;refresh();}
   }
   function editItems(){
     const enabled=!!vertices.size&&!pending;
     const available=!!mesh&&!pending&&!transform&&!drag;
-    return [...sets.map(i=>command('UV '+(i+1)+(i?'':'（涂装）'),()=>{uvSet=i;sync();},'',available,i===uvSet?'eye':'uv')),
+    return [...sets.map(i=>command('UV '+(i+1)+(i?'':'（涂装）'),()=>chooseChannel(i),'',available,i===uvSet?'eye':'uv')),
       command('复制为新 UV 通道',()=>editSet(true),'',available&&sets.length<8),null,
-      command('固定所选顶点',()=>pin(true),'',enabled),command('取消固定所选',()=>pin(false),'',enabled&&!!pins.size),
-      command('清除固定点',()=>{pins.clear();refresh();},'',!!pins.size),
+      command('固定所选顶点',()=>pin(true),'P',available&&enabled,'pin'),
+      command('取消固定所选',()=>pin(false),'Alt P',available&&enabled&&!!pins.size),
+      command('清除固定点',()=>pin(false,true),'',available&&!!pins.size),
       command('松弛 UV',()=>editSet(false),'',available),null,
       command('自动展开…',()=>atlas('unwrap'),'U',available,'uv'),
       command('自动打包…',()=>atlas('pack'),'Ctrl P',available,'grid'),null,
@@ -360,26 +384,30 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   }
   function sync(){
     const doc=project.document,name=material();
+    const scope=JSON.stringify([doc?.id,name]);
+    if(scope!==channelScope){channelScope=scope;uvSet=channels.get(scope)??0;}
     const key=JSON.stringify([doc?.id,doc?.source.reviewSource,name,uvSet]);
     if(key===sourceKey){if(!drag&&!transform)readScene();inspection.sync();return;}
     if(transform)cancel();
     sourceKey=key;const ticket=++generation;
     const prior=pending?restore:null;
+    pinStore.detach();pins=new Set();
     mesh=null;sceneSelection='';faceHighlight=false;drag=null;selected.clear();vertices.clear();
     const supported=doc?.source.format==='glb'&&!doc.source.preservedSurface;
     message=supported?'正在读取 UV…':'';refresh();
     if(!supported){summary.textContent='UV 预览';return;}
-    bridge.editMesh(project.origin(),{preview:true,uvMaterial:name,uvSet}).then(({layout,sets:available,set})=>{
+    bridge.editMesh(project.origin(),{preview:true,uvMaterial:name,uvSet}).then(({layout,sets:available,set,pinTopology})=>{
       if(ticket!==generation||signal.aborted)return;
       sets=available??[0];uvSet=set??0;
-      const signatureKey=JSON.stringify([doc.id,name,uvSet,layout.map(p=>[p.node,p.primitive,p.vertices.length,p.corners.length])]);
-      if(pinKey!==signatureKey){pins.clear();pinKey=signatureKey;}
+      channels.set(channelScope,uvSet);
+      sourceKey=JSON.stringify([doc.id,doc.source.reviewSource,name,uvSet]);
       mesh=uvTopology(layout);mesh.pins=pins;message='';
       if(prior&&prior.name===name&&prior.mode===mode&&prior.uvSet===uvSet){
         sceneSelection=signature(project.scene);
         setSelection(restoreUVSelection(prior.mesh,mesh,mode,prior.ids),false);
       }
       else readScene();
+      if(ticket===generation)pinStore.bind(doc.id,name,uvSet,pinTopology,mesh.points.length);
       refresh();
     }).catch(e=>{
       if(ticket!==generation||signal.aborted)return;
@@ -608,6 +636,10 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       if(!event.repeat)atlas(mod?'pack':'unwrap');
       return true;
     }
+    if(!mod&&key==='p'){
+      if(!event.repeat){if(event.shiftKey)selectPins();else pin(!event.altKey);}
+      return true;
+    }
     if(mod&&key!=='i'&&key!=='l')return false;
     if(!mod&&event.shiftKey&&key==='w'){if(!event.repeat)arrange();return true;}
     const nudge={arrowleft:[-1,0],arrowright:[1,0],arrowup:[0,-1],arrowdown:[0,1]}[key];
@@ -643,5 +675,5 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   signal.addEventListener('abort',()=>{cancelAnimationFrame(frame);disposeUVOverlay(overlay);frameSidebar.dispose();menus.forEach(menu=>menu.dispose());});
   refresh();
   return {sync,schedule,refresh,keydown,pan:()=>tool==='pan',busy:()=>!!drag||!!transform||pending,
-    state:()=>({uvOptions:{...options},uvMode:mode,uvCursor:cursor.slice(),uvAtlas:{...atlasSettings}})};
+    state:()=>({uvOptions:{...options},uvMode:mode,uvChannel:{scope:channelScope,set:uvSet},uvCursor:cursor.slice(),uvAtlas:{...atlasSettings}})};
 }

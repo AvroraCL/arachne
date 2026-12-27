@@ -1,6 +1,8 @@
 //! Map a glTF primitive to UV vertices, edges and edge-connected islands.
+use crate::file_hash::digest_hex;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
 #[derive(Deserialize)]
@@ -9,6 +11,8 @@ struct Mesh {
     uv: Vec<[f64; 2]>,
     indices: Vec<usize>,
     groups: Option<Vec<usize>>,
+    #[serde(default, rename = "pinTopology")]
+    pin_key: bool,
 }
 
 fn root(parents: &mut [usize], mut i: usize) -> usize {
@@ -25,6 +29,7 @@ pub(super) fn process(bytes: &[u8]) -> Value {
         uv,
         indices,
         groups,
+        pin_key,
     }) = serde_json::from_slice(bytes)
     else {
         return json!({"error":"UV 网格格式无效"});
@@ -43,7 +48,27 @@ pub(super) fn process(bytes: &[u8]) -> Value {
         islands,
         aliases,
     } = topology(&positions, &uv, &indices, groups.as_deref());
-    json!({"vertices":vertices,"rows":rows,"corners":corners,"islands":islands,"aliases":groups.unwrap_or_else(||aliases.into_iter().map(|i|i as usize).collect())})
+    let aliases = groups.unwrap_or_else(|| aliases.into_iter().map(|i| i as usize).collect());
+    let mut reply = json!({"vertices":vertices,"rows":rows,"corners":corners,"islands":islands,"aliases":aliases});
+    if pin_key {
+        reply["pinTopology"] = json!(pin_topology([&indices, &aliases, &corners]));
+    }
+    reply
+}
+
+// Pin IDs refer to the first encounter of each UV vertex, not to coordinates.
+// Keep them across an ordinary move or relaxation. Reject reordered faces,
+// seam splits, weld changes and rewiring even when all counts are unchanged.
+fn pin_topology(parts: [&[usize]; 3]) -> String {
+    let mut hash = Sha256::new();
+    hash.update(b"arachne-uv-pins-v1");
+    for part in parts {
+        hash.update((part.len() as u64).to_le_bytes());
+        for &index in part {
+            hash.update((index as u64).to_le_bytes());
+        }
+    }
+    digest_hex(hash.finalize())
 }
 
 pub(super) struct Topology {
