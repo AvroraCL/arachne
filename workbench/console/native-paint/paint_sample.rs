@@ -348,6 +348,22 @@ pub unsafe extern "C" fn arachne_stage_clone_v1(
     unsafe {stage_transformed_clone(frame,offset,None,targets,coverage,count,frozen,texels,alpha,color,source_len,output)}
 }
 
+/// Destination to source, also used to bound the dependency of a cropped
+/// current-layer clone on its earlier strokes.
+pub(crate) fn clone_coordinates(
+    offset: [f64; 2],
+    transform: Option<[f64; 4]>,
+) -> impl Fn(f64, f64) -> (f64, f64) {
+    let [sx, sy, scale, degrees] = transform.unwrap_or([0., 0., 1., 0.]);
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    move |u, v| {
+        let (u, v) = (u + offset[0], v + offset[1]);
+        if transform.is_none() { return (u, v); }
+        let (x, y) = ((u - sx) / scale, (v - sy) / scale);
+        (sx + cos * x + sin * y, sy - sin * x + cos * y)
+    }
+}
+
 pub(crate) unsafe fn stage_transformed_clone(
     frame: &PaintFrame,
     offset: &[f64; 2],
@@ -362,14 +378,7 @@ pub(crate) unsafe fn stage_transformed_clone(
     source_len: usize,
     output: &CloneSamples,
 ) -> usize {
-    let [sx,sy,scale,degrees]=transform.unwrap_or([0.,0.,1.,0.]);
-    let (sin,cos)=degrees.to_radians().sin_cos();
-    let source=|u:f64,v:f64|{
-        let (u,v)=(u+offset[0],v+offset[1]);
-        if transform.is_none(){return (u,v);}
-        let (x,y)=((u-sx)/scale,(v-sy)/scale);
-        (sx+cos*x+sin*y,sy-sin*x+cos*y)
-    };
+    let source = clone_coordinates(*offset, transform);
     // A frozen source describes the full editing grid, not the destination
     // tile. Resolve its own pixel centers *after* applying the clone transform.
     if let Some((read, [w, h])) = frozen {

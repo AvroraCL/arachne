@@ -316,6 +316,26 @@ impl UvStroke {
         self.sample(grid, sources, self.clip, &self.selection)
     }
 
+    // Conservative bounds for rotated clone sources. The tip may be square
+    // and scattered, and dabs interpolate between authored points. Symmetry
+    // may place copies anywhere on the grid.
+    pub(super) fn brush_bounds(&self) -> [f64; 4] {
+        let full = [0., 0., 1., 1.];
+        let Some(path) = &self.path else { return full };
+        if self.rect.is_some() || path.symmetry.is_some() || path.stamps.is_empty() {
+            return full;
+        }
+        let mut bounds = [1_f64, 1_f64, 0_f64, 0_f64];
+        let r = path.radius * (std::f64::consts::SQRT_2 + path.tip.scatter) + 1. / EDITING_SIDE as f64;
+        for &[x, y, _] in &path.stamps {
+            bounds[0] = bounds[0].min(x - r);
+            bounds[1] = bounds[1].min(y - r);
+            bounds[2] = bounds[2].max(x + r);
+            bounds[3] = bounds[3].max(y + r);
+        }
+        bounds
+    }
+
     pub(super) fn brush_path(&self) -> Result<&BrushPath> {
         self.path
             .as_ref()

@@ -243,7 +243,13 @@ pub(super) fn window_padding(
                     return None;
                 }
                 if let Some(retouch) = &stroke.retouch {
-                    retouch_margin = retouch_margin.max(retouch.window_padding(&stroke.geometry)?);
+                    let reach = retouch.window_padding(&stroke.geometry)?;
+                    if retouch.reads_current() {
+                        // A clone can sample the result of the previous clone.
+                        padding += reach;
+                    } else {
+                        retouch_margin = retouch_margin.max(reach);
+                    }
                 }
                 feather = feather.max(stroke.geometry.selection.feather);
             }

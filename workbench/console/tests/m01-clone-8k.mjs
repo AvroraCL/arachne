@@ -59,8 +59,7 @@ try{
   assert.deepEqual(await pixel(2048,1024-80),orange);
   assert.deepEqual(await pixel(2048,1024+80),black);
   assert.deepEqual(await pixel(6144+500,1024),[0,0,0,0]);
-  async function comparePreview(doc,file,left){
-    const region=[left-90,941,180,166];
+  async function comparePreview(doc,file,left,region=[left-90,941,180,166]){
     const tile=await livePaint(imageNativeRegionInput(doc,{revision:doc.revision,documentId,nativeRegion:region}));
     assert.equal(tile[0],78,'native-detail preview');
     const expected=await strip(file,...region);
@@ -81,8 +80,22 @@ try{
   const undone=travel(id,clone.revision,'undo',1);
   assert.deepEqual(board(undone),board(start));
   console.log('PASS M-01 cross-layer clone, transformed stamp, native preview, 8K 16-bit export, archive and undo');
+  // The last clone can reach its original source only through three prior
+  // edits. Its narrow preview must include the *sum* of all source offsets.
+  const chain=await runPaintCommands(undone,{revision:undone.revision,operations:
+    [.5,.505,.51,.515].map((x,i)=>op('stroke',{layerId:'color',target:'pixels',stroke:{
+      uv:true,stamps:[[x,.5,1]],radius:.0015,hardness:1,opacity:1,flow:1,spacing:.18,
+      color:'#227799',erase:false,clone:{offset:[-.005,0],...(i===3?{transform:[.51,.5,1.25,37]}:{})}}}))
+  });
+  const chainPng=await exportImage(chain,'chain');
+  assert.deepEqual(Array.from(await strip(chainPng,4219,1024,1,1)),orange);
+  await comparePreview(chain,chainPng,4219,[4207,1011,25,26]);
+  const original=travel(id,chain.revision,'undo',1);
+  assert.deepEqual(board(original),board(start));
+  console.log('PASS M-01 multistage current-layer clone, transformed sampling, native preview and undo');
+
   // A narrow defect on an otherwise flat patch crosses the board center.
-  const scratched=await runPaintCommands(undone,{revision:undone.revision,operations:[
+  const scratched=await runPaintCommands(original,{revision:original.revision,operations:[
     op('stroke',{layerId:'color',target:'pixels',stroke:{uv:true,rect:[.49,.49,.51,.51],opacity:1,color:'#364887',erase:false}}),
     op('stroke',{layerId:'color',target:'pixels',stroke:{uv:true,rect:[.499,.4995,.501,.5005],opacity:1,color:'#ffffff',erase:false}})
   ]});

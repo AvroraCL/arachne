@@ -190,9 +190,29 @@ impl<T> SampledStroke<T> {
 }
 
 impl Retouch {
+    pub(super) fn reads_current(&self) -> bool {
+        self.asset.is_none()
+    }
+
     pub(super) fn window_padding(&self, geometry: &UvStroke) -> Option<usize> {
-        // In-layer clones read unfrozen pixels outside the destination.
-        self.asset.as_ref()?;
+        if self.reads_current() {
+            // A transformed clone's displacement is affine, so its greatest
+            // magnitude on each axis occurs at one of these four corners.
+            let distance = if self.transform.is_none() {
+                self.offset[0].abs().max(self.offset[1].abs())
+            } else {
+                let source = crate::paint_sample::clone_coordinates(self.offset, self.transform);
+                let [x0, y0, x1, y1] = geometry.brush_bounds();
+                let mut reach = 0_f64;
+                for (x, y) in [(x0, y0), (x1, y0), (x1, y1), (x0, y1)] {
+                    let (u, v) = source(x, y);
+                    reach = reach.max((x - u).abs()).max((y - v).abs());
+                }
+                reach
+            };
+            // Keep both bilinear taps. Distant sources use full replay.
+            return (distance <= 0.25).then(|| (distance * EDITING_SIDE as f64).ceil() as usize + 1);
+        }
         match self.kind {
             // Healing compares full source/backdrop images in global UVs.
             None | Some(Repair::Heal) => Some(0),
