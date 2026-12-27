@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub(crate) type Object = IndexMap<String, Box<RawValue>>;
+pub(crate) const NAME_CHARS: usize = 220;
 const LAYOUT_CHANGED: &str = "物体层级、网格或材质槽已改变。请从同一源稿导出并保持原有名称和顺序";
 const EDIT_TARGET: &str = "GLB 建模命令或目标索引无效";
 
@@ -108,7 +109,7 @@ pub(crate) fn names(items: &mut [Object], prefix: &str, material: bool) -> Resul
     for (i, item) in items.iter_mut().enumerate() {
         let value = field::<String>(item, "name").ok().flatten().unwrap_or_default();
         let stripped: String = value.chars().filter(|&c| c >= ' ' && c != '\x7f').collect();
-        let base: String = stripped.trim().chars().take(220).collect();
+        let base: String = stripped.trim().chars().take(NAME_CHARS).collect();
         let base = if base.is_empty() || matches!(base.as_str(), "constructor" | "prototype" | "__proto__") {
             format!("{prefix} {}", i + 1)
         } else { base };

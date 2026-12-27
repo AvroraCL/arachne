@@ -384,6 +384,30 @@ pub fn verify_translation(
     )
 }
 
+// Registration normalizes imported names before verifying the fork. Reserve
+// space for a disambiguator here, and keep the node suffix (often L/R or an
+// index). Never alter the original node or material to fit the derived slot.
+fn fork_name(source: &str, node: &str, used: &mut HashSet<String>) -> String {
+    const JOIN: &str = " · ";
+    let left = source.chars().count();
+    let right = node.chars().count();
+    let mut suffix = String::new();
+    let mut index = 1usize;
+    loop {
+        let room = crate::glb_registration::NAME_CHARS - JOIN.chars().count() - suffix.len();
+        let head = left.min(room.saturating_sub(right).max(room / 2));
+        let tail = right.saturating_sub(room - head);
+        let stem: String = source.chars().take(head).collect();
+        let user: String = node.chars().skip(tail).collect();
+        let candidate = format!("{}{JOIN}{}{suffix}", stem.trim_end(), user.trim_start());
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+        index += 1;
+        suffix = format!(" {index}");
+    }
+}
+
 fn material(
     doc: &mut Value,
     plan: &ScenePlan,
@@ -404,6 +428,10 @@ fn material(
     }
     let rgb = color.as_deref().map(crate::part_scene::color).transpose()?;
     let selected = selection(doc, plan, names)?;
+    let mut used: HashSet<_> = doc["materials"]
+        .as_array().into_iter().flatten()
+        .filter_map(|item| item["name"].as_str().map(str::to_owned))
+        .collect();
     let mut derived = HashMap::new();
     let mut remapped_mesh = HashMap::new();
     let mut copies = Vec::new();
@@ -422,14 +450,7 @@ fn material(
             let dest = *derived.entry(slot).or_insert_with(|| {
                 let mut copy = mats[slot].clone();
                 let source = copy["name"].as_str().unwrap_or("").to_owned();
-                let base = format!("{} · {}", source, names[0]);
-                let mut name = base.clone();
-                for i in 2.. {
-                    if !mats.iter().any(|m| m["name"] == name) {
-                        break;
-                    }
-                    name = format!("{base} {i}")
-                }
+                let name = fork_name(&source, &names[0], &mut used);
                 copy["name"] = json!(name);
                 let p = &mut copy["pbrMetallicRoughness"];
                 let before = p.clone();
@@ -721,6 +742,23 @@ mod tests {
     use super::*;
     use crate::glb_binary::{split_glb, write_glb_stream};
     use std::fs;
+
+    #[test]
+    fn material_labels_survive_registration_and_collisions() {
+        let mut used = HashSet::new();
+        assert_eq!(fork_name("Metal", "Wing", &mut used), "Metal · Wing");
+        assert_eq!(fork_name("Metal", "Wing", &mut used), "Metal · Wing 2");
+        let long = "模型".repeat(110);
+        let node = format!("{}左舷", "舷".repeat(218));
+        let first = fork_name(&long, &node, &mut used);
+        let second = fork_name(&long, &node, &mut used);
+        assert_ne!(first, second);
+        assert!(first.starts_with("模型") && first.ends_with("左舷"));
+        assert!(second.ends_with("左舷 2"));
+        for name in [first, second] {
+            assert_eq!(name.chars().count(), crate::glb_registration::NAME_CHARS);
+        }
+    }
 
     #[test]
     fn streamed_edit_preserves_payload_and_checks_the_last_chunk() {

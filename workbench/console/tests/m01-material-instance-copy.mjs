@@ -272,6 +272,7 @@ async function checkArchiveFork(linked,asset){
   const original=read(start.id),input=path.join(tmp.path,'source.arcd'),output=path.join(tmp.path,'fork.arcd');
   const cli=async(...args)=>JSON.parse((await promisify(execFile)(arachneCliPath(),[...args,'--json'],
     {env:{...process.env,ARACHNE_NODE:process.execPath}})).stdout);
+  await checkLongSlotNames(cli);
   await cli('project','save','--project',original.id,'--output',input);
   const result=await cli('part','material','--archive',input,'--output',output,
     '--name',doc.nodes[node].name,'--make-unique','--roughness','0.37');
@@ -316,4 +317,26 @@ async function checkArchiveFork(linked,asset){
     assert.deepEqual(restored.paint.textureLayout,detached.paint.textureLayout);
   }
   console.log('PASS M-01 CLI independent material, both UV histories, two UDIMs and original linked layers');
+}
+
+// CAD names can each fit independently but exceed the GLB name budget when
+// combined. A second fork must not rename either the node or the first slot.
+async function checkLongSlotNames(cli){
+  const model=unpack(await fs.readFile(sample.source.reviewSource));
+  const index=model.doc.materials.findIndex(m=>m.name===material);
+  const name='M-01-'+('上甲板机电系统'.repeat(29))+'左舷-01';
+  model.doc.nodes[node].name=name;
+  const pathGLB=path.join(tmp.path,'long.glb');
+  await fs.writeFile(pathGLB,writer(model.doc,model.bin).finish());
+  const {project}=await cli('project','open',pathGLB,'--material',String(index));
+  const first=await cli('part','material','--project',project,'--name',name,'--make-unique','--roughness','0.32');
+  const input=path.join(tmp.path,'long.arcd'),output=path.join(tmp.path,'long-second.arcd');
+  await cli('project','save','--project',project,'--output',input);
+  const second=await cli('part','material','--archive',input,'--output',output,
+    '--name',name,'--make-unique','--metallic','0.8');
+  assert.equal(second.verification.originalPaintAndMasksUnchanged,true);
+  assert.equal(first.derived[0].name,second.derived[0].source);
+  assert.notEqual(first.derived[0].name,second.derived[0].name);
+  assert.ok(second.derived[0].name.startsWith(material));
+  assert.ok(second.derived[0].name.endsWith('左舷-01'));
 }
