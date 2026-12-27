@@ -1803,6 +1803,8 @@ function projectJSON(entry,request,contents,tail){
 export const planDrawingVector=request=>projectJSON('plan_drawing_vector',request);
 export const uvMeshTopology=mesh=>projectJSON('uv_mesh_topology',mesh);
 export const uvSelectionLink=request=>projectJSON('uv_selection_link',request);
+export const uvSVGPaths=(size,offset,edges)=>projectReply('uv_svg_paths',[...size,offset],
+  bytes=>bytes[0]===123?readProjectJSON(bytes):bytes.slice(),edges);
 export const layoutMarking=request=>projectJSON('layout_marking',request);
 export const planArrangement=request=>projectJSON('plan_arrangement',request);
 export const planMeshFaces=request=>projectJSON('plan_mesh_faces',request);

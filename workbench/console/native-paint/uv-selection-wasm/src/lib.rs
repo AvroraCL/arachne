@@ -233,6 +233,7 @@ mod render_visibility;
 mod selection_command;
 mod scene_outline;
 mod uv_link;
+mod uv_svg;
 mod uv_mesh;
 mod uv_atlas;
 mod uv_space;
@@ -652,6 +653,16 @@ mod wasm {
     pub unsafe extern "C" fn plan_layer_stack(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&layer_batch::plan(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn uv_svg_paths(pointer: *const u8, length: usize, header: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        let Some((options, edges)) = bytes.split_at_checked(header) else { return 0 };
+        match super::uv_svg::paths(options, edges) {
+            Ok(paths) => reply_bytes(paths),
+            Err(message) => reply(&serde_json::json!({"error":message})),
+        }
     }
 
     #[no_mangle]
