@@ -85,33 +85,51 @@ pub(in crate::document_raster) fn draw_warped(
     const BLOCK: usize = 512;
     let [width, height] = source.size;
     let columns = width.div_ceil(BLOCK);
-    let mut bins = vec![Vec::new(); columns * height.div_ceil(BLOCK)];
+    // Source axes are bounded by 8192, tile IDs by 2048². Keep the exact
+    // subpixel weights so the inverse map and floor run only once per tap.
+    struct Tap {
+        id: u32,
+        x: u16,
+        y: u16,
+        dx: f64,
+        dy: f64,
+    }
+    let mut bins: Vec<_> = (0..columns * height.div_ceil(BLOCK))
+        .map(|_| ([width, height, 0, 0], Vec::<Tap>::new()))
+        .collect();
     visit_image_warp(grid, placement, warp, source.size, |id, u, v| {
-        let (x, _, _) = sample_axis(u, width);
-        let (y, _, _) = sample_axis(v, height);
-        bins[(y / BLOCK) * columns + x / BLOCK].push((id, u, v));
+        let (x, x1, dx) = sample_axis(u, width);
+        let (y, y1, dy) = sample_axis(v, height);
+        let ([left, top, right, bottom], taps) = &mut bins[(y / BLOCK) * columns + x / BLOCK];
+        *left = (*left).min(x);
+        *top = (*top).min(y);
+        *right = (*right).max(x1);
+        *bottom = (*bottom).max(y1);
+        taps.push(Tap {
+            id: id as u32,
+            x: x as u16,
+            y: y as u16,
+            dx,
+            dy,
+        });
     })?;
     let mut batch = Vec::with_capacity(8192);
-    for taps in bins.into_iter().filter(|v| !v.is_empty()) {
-        let [mut left, mut top, mut right, mut bottom] = [width, height, 0, 0];
-        for &(_, u, v) in &taps {
-            let (x, x1, _) = sample_axis(u, width);
-            let (y, y1, _) = sample_axis(v, height);
-            left = left.min(x);
-            top = top.min(y);
-            right = right.max(x1);
-            bottom = bottom.max(y1);
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact((BLOCK + 1).min(width) * (BLOCK + 1).min(height))?;
+    for ([left, top, right, bottom], taps) in bins {
+        if taps.is_empty() {
+            continue;
         }
         let stride = right - left + 1;
-        let pixels = source.crop([left, top, stride, bottom - top + 1])?;
+        source.crop_into([left, top, stride, bottom - top + 1], &mut pixels)?;
         let read = |x: usize, y: usize| pixels[(y - top) * stride + x - left];
-        for (id, u, v) in taps {
-            let (x, x1, dx) = sample_axis(u, width);
-            let (y, y1, dy) = sample_axis(v, height);
+        for Tap { id, x, y, dx, dy } in taps {
+            let (x, y) = (usize::from(x), usize::from(y));
+            let (x1, y1) = ((x + 1).min(right), (y + 1).min(bottom));
             let (sample, keep) =
                 bilinear_taps([read(x, y), read(x1, y), read(x, y1), read(x1, y1)], dx, dy);
             if keep {
-                batch.push((id, sample));
+                batch.push((id as usize, sample));
                 if batch.len() == batch.capacity() {
                     paint.draw(batch.iter().copied());
                     batch.clear();

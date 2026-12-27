@@ -311,11 +311,21 @@ impl Source {
         })
     }
 
-    pub fn crop(&mut self, rect @ [x, y, w, h]: [usize; 4]) -> Result<Vec<Pixel>> {
+    pub fn crop(&mut self, rect: [usize; 4]) -> Result<Vec<Pixel>> {
+        let mut result = Vec::new();
+        self.crop_into(rect, &mut result)?;
+        Ok(result)
+    }
+
+    pub(crate) fn crop_into(
+        &mut self,
+        rect @ [x, y, w, h]: [usize; 4],
+        result: &mut Vec<Pixel>,
+    ) -> Result<()> {
         self.prepare(rect)?;
         let bpp = self.channels * if self.wide { 2 } else { 1 };
         let stride = self.size[0] * bpp;
-        let mut result = Vec::new();
+        result.clear();
         result.try_reserve_exact(w * h)?;
         let mut scratch = Vec::new();
         let t = DecodeRgba {
@@ -357,7 +367,7 @@ impl Source {
                 );
             }
         }
-        Ok(result)
+        Ok(())
     }
 }
 
