@@ -3155,7 +3155,7 @@ function createLibraryEditor(ctx,bridge,film=false){
           card.append(resourcePreview('images',item,()=>'/api/projects/'+doc.id+'/composition/'+item.sha),el('span','library-name',item.name));
           card.ondblclick=()=>bridge.film.current?.insertMedia(id);
           card.title=item.name+'　双击加入序列';
-        }else card.append(resourcePreview(image?'images':kind,item,asset=>'/api/projects/'+doc.id+'/paint/assets/'+asset),el('span','library-name',item.name));
+        }else card.append(resourcePreview(image?'images':kind,item,asset=>'/api/projects/'+doc.id+'/paint/assets/'+asset+(image?'/preview':'')),el('span','library-name',item.name));
         if(image){
           card.ondblclick=()=>viewAsset(id,card);
           card.draggable=true;

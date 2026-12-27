@@ -53,6 +53,17 @@ export async function checkPropertyRails({browser,origin,api,id,evidence}){
   await button(shelf,'assets').click();
   await shelf.locator('#image-library').waitFor();
   await shot(shelf,'assetRail');
+  const card=shelf.locator('#assets button[data-asset-id]').first(),thumb=card.locator('img');
+  const full='/paint/assets/'+await card.getAttribute('data-asset-id');
+  await thumb.evaluate(img=>img.decode());
+  assert.equal(await thumb.evaluate(img=>Math.max(img.naturalWidth,img.naturalHeight)<=128),true);
+  assert.ok((await thumb.getAttribute('src')).endsWith(full+'/preview'));
+  await card.dblclick();
+  const original=page.locator('.image-viewer[open] img').first();
+  await original.evaluate(img=>img.decode());
+  assert.ok((await original.getAttribute('src')).endsWith(full));
+  await page.keyboard.press('Escape');
+  await original.waitFor({state:'hidden'});
   await textures.locator('.texture-set-row[aria-pressed=true]').waitFor();
   await shot(textures,'textureRail');
   await check(textures,5);

@@ -964,7 +964,8 @@ function renderAssets(){
   if(key===assetGridKey){syncAssetSelection();return;}
   assetGridKey=key;
   const tiles=displayed.map(a=>{
-    const img=element('img');img.alt='';img.src=route()+'/assets/'+a.id;img.draggable=false;img.loading='lazy';
+    const img=element('img');img.alt='';img.draggable=false;img.loading='lazy';img.decoding='async';
+    img.src=route()+'/assets/'+a.id+'/preview';
     const tile=element('button');tile.type='button';tile.draggable=true;tile.dataset.assetId=a.id;
     tile.onclick=()=>{
       selectedAsset=a.id;
