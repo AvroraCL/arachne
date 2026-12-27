@@ -16,6 +16,8 @@ struct Header {
     rotate: bool,
     normalize: bool,
     correct: bool,
+    #[serde(default)]
+    repair: bool,
     keep_size: bool,
 }
 #[derive(Deserialize)]
@@ -114,6 +116,7 @@ pub fn pack(bytes: &[u8], header: usize) -> Result<Vec<u8>> {
             rotate: h.rotate,
             normalize: h.normalize,
             correct: h.correct,
+            repair: h.repair,
             keep_size: h.keep_size,
         },
         usize::MAX,

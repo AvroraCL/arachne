@@ -11,7 +11,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
       <canvas width="768" height="768" aria-label="UV 布局预览"></canvas>
       <section>
         <strong></strong>
-        <p>${repair?'只校正当前岛的比例并重新打包，其他岛保持原位。':unwrap?'按转角和缝合边切分网格，展开后自动排列。':'在可用空间内排列。需要减少拉伸时，勾选校正岛比例。'}</p>
+        <p>${repair?'在空隙中尽量保留当前岛的贴图面积，其他岛保持原位。':unwrap?'按转角和缝合边切分网格，展开后自动排列。':'在可用空间内排列。需要减少拉伸时，勾选校正岛比例。'}</p>
         <fieldset>
           ${selection&&!repair?'<label>只处理选中的 '+count+' 个岛<input type="checkbox" name="partial" checked></label>':''}
           ${protectedCharts?'<label>保留含固定点的 '+protectedCharts.count+' 个岛<input type="checkbox" name="protect" checked></label>':''}
@@ -59,6 +59,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
     output.textContent='正在计算布局…';
     const op={type:'uvAtlas',method,material,size,margin:fields.margin.valueAsNumber,rotate:fields.rotate.checked};
     if(partial)op.selection=selection;
+    if(repair)op.repair=true;
     if(protect){
       op.selection=protectedCharts.selection(op.selection);
       if(!op.selection.some(ids=>ids.length)){

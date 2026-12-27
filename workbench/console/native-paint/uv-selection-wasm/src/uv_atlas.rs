@@ -7,6 +7,8 @@ use std::collections::{HashMap, HashSet};
 
 #[path = "uv_correction.rs"]
 mod correction;
+#[path = "uv_gap.rs"]
+mod gap;
 #[cfg(target_arch = "wasm32")]
 #[path = "uv_atlas_wire.rs"]
 pub(super) mod wire;
@@ -37,6 +39,8 @@ struct Request {
     normalize: bool,
     #[serde(default)]
     correct: bool,
+    #[serde(default)]
+    repair: bool,
     #[serde(default, rename = "keepSize")]
     keep_size: bool,
 }
@@ -334,7 +338,7 @@ pub(crate) fn unwrap_mesh(positions: Vec<Point>, indices: Vec<usize>) -> Result<
     };
     let layout = layout(Request {
         parts: vec![part], angle: Some(55.), margin: 2, size: None, rotate: true,
-        normalize: false, correct: false, keep_size: false,
+        normalize: false, correct: false, repair: false, keep_size: false,
     }, 1024)?;
     Ok(layout.coords.into_iter().next().unwrap())
 }
@@ -408,6 +412,9 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
     if charts.is_empty() {
         return Err("请先选择需要排列的 UV 岛");
     }
+    if req.repair && (charts.len() != 1 || !req.correct || req.normalize || req.angle.is_some()) {
+        return Err("校正整岛需要单独选择一个 UV 岛，不能同时展开或统一密度");
+    }
     let mut adjusted = [0usize; 2];
     if req.correct {
         for c in &mut charts {
@@ -480,6 +487,23 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
         } else {
             hi = scale;
         }
+    }
+    // Single-island repair is area preserving before packing. Never enlarge
+    // it to fill the atlas. Only spend the extra work if density would drop
+    // or if the regular, fixed-size pack failed on a dimension-aware job.
+    if !stationary.is_empty() && charts.len() == 1
+        && ((req.repair && lo < longest_side)
+            || (req.keep_size && req.size.is_some() && result.is_none()))
+    {
+        if let Some((scale, pos)) = gap::fit(&charts[0], &stationary, &coords, size, pad, req.rotate) {
+            if scale > lo && (!req.keep_size || scale >= longest_side) {
+                lo = scale.min(longest_side);
+                result = Some(vec![pos]);
+            }
+        }
+    }
+    if req.repair {
+        lo = lo.min(longest_side);
     }
     if result.is_none() && req.keep_size {
         return Err("放不下原尺寸，请减小间距或允许缩放");

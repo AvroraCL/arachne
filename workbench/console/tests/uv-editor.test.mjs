@@ -790,3 +790,39 @@ test('direct and replayed UV edits never orphan an authored tangent morph',async
     assert.equal(doc.accessors[p.attributes.TANGENT].count,doc.accessors[p.targets[0].TANGENT].count);
   }
 });
+
+test('single-chart repairs use triangular voids conservatively without enlarging the corrected island',async()=>{
+  const {packedUVAtlas}=await import('../public/uv-selection-geometry.mjs');
+  const fixed=[0,0,1,0,0,1];
+  const sheet=(width,height,opts={})=>{
+    const part={part:{},positions:[0,0,0,1,0,0,0,1,0,2,0,0,3,0,0,3,1,0,2,1,0],
+      indices:[0,1,2,3,4,5,5,6,3],uv:[...fixed,0,0,width,0,width,height,0,height],selected:[1]};
+    return packedUVAtlas({parts:[part],margin:8,angle:null,rotate:false,normalize:false,
+      keepSize:false,correct:true,repair:true,...opts});
+  };
+  const size=[1024,1024],select=()=>sheet(.25,.125,{size});
+  const result=select(),coords=result.coords[0];
+  assert.deepEqual(result,select());
+  assert.equal(result.fixed,1);
+  assert.deepEqual([...coords.slice(0,6)],fixed);
+  assert.ok(Math.abs(result.area-.25*.125)<1e-8);
+  const checkGap=([width,height],points)=>{
+    for(let i=6;i<points.length;i+=2){
+      const u=points[i],v=points[i+1];
+      assert.ok(u<=1-8/width&&v<=1-8/height);
+      assert.ok(u-8/width+v-8/height>=1);
+    }
+  };
+  checkGap(size,coords);
+  const keep={correct:false,repair:false,keepSize:true};
+  // A legacy command and a locked orientation still reject insufficient room.
+  assert.throws(()=>sheet(.25,.125,keep),/放不下原尺寸/);
+  const rect=[1024,256],pack=rotate=>sheet(100/1024,220/256,{...keep,size:rect,rotate});
+  assert.throws(()=>pack(false),/放不下原尺寸/);
+  const rotated=pack(true).coords[0];
+  assert.equal((rotated[9]-rotated[7])*256,100);
+  assert.equal((rotated[8]-rotated[10])*1024,220);
+  checkGap(rect,rotated);
+  assert.throws(()=>sheet(.25,.125,{size,normalize:true}),/校正整岛/);
+  assert.throws(()=>sheet(.25,.125,{size,correct:false}),/校正整岛/);
+});

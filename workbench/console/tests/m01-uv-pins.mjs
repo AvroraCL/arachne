@@ -250,7 +250,9 @@ try{
   console.log('Correct',result);
   assert.match(result,/固定 77 岛/);
   assert.match(result,/264 → 0/);
-  assert.match(result,/校正后面积/);
+  // Bounding boxes alone leave ~14% of the original area. Curved
+  // neighbours have room for more without changing their UVs.
+  assert.ok(Number(/校正后面积约为原来的 (\d+)%/.exec(result)?.[1])>=20);
   assert.equal(await atlas.locator('[name=partial]').count(),0);
   await atlas.getByRole('button',{name:'取消'}).click();
   await previous.click();
