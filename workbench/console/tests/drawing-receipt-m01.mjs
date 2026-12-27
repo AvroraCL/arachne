@@ -27,9 +27,9 @@ export async function checkDrawingReceipt({browser,origin,api,id,evidence,data})
     await page.locator('[data-flow="image.select.ink"]').click();
     await ed.getByRole('button',{name:'画笔',exact:true}).click();
   }
-  async function dot(x){
+  async function dot(x,y=.7){
     const box=await cv.boundingBox();
-    await page.mouse.click(box.x+x*box.width,box.y+.7*box.height);
+    await page.mouse.click(box.x+x*box.width,box.y+y*box.height);
   }
   async function paint(before,x){
     const wait=page.waitForResponse(r=>r.url().includes(command)&&!!r.request().postDataJSON().strokeRequestId);
@@ -61,7 +61,12 @@ export async function checkDrawingReceipt({browser,origin,api,id,evidence,data})
     });
     await open();
     await page.waitForFunction(()=>globalThis.brushStats.thumbnail>0);
-    await page.evaluate(()=>{brushStats.thumbnail=0;});
+    await ed.locator('.document-image-stage[data-preview-revision="'+seed.revision+'"][data-preview-phase="ready"]').waitFor();
+    await page.evaluate(()=>{
+      brushStats.thumbnail=0;
+      brushStats.materialRefreshes=0;
+      new MutationObserver(()=>brushStats.materialRefreshes++).observe(document.querySelector('#asset-role'),{childList:true});
+    });
     const settled=[];
     for(let i=0;i<5;i++){
       const response=page.waitForResponse(r=>r.url().includes(command)&&!!r.request().postDataJSON().strokeRequestId);
@@ -71,13 +76,32 @@ export async function checkDrawingReceipt({browser,origin,api,id,evidence,data})
       await ed.locator('.document-image-stage[data-pending-strokes="0"]').waitFor();
       settled.push(Math.round(performance.now()-begin));
     }
-    const {bind,thumbnail}=await page.evaluate(()=>brushStats);
     const saved=await api(base);
+    await ed.locator('.document-image-stage[data-preview-revision="'+saved.revision+'"]').waitFor();
+    const {bind,thumbnail,materialRefreshes}=await page.evaluate(()=>brushStats);
     assert.deepEqual(strokes(saved).slice(0,-5),strokes(seed));
     assert.equal(strokes(saved).length,strokes(seed).length+5);
     assert.deepEqual(errors,[]);
-    console.log('Brush timings in ms and largest JSON character counts',JSON.stringify({settled,bind,thumbnail}));
+    console.log('Brush timings in ms and largest JSON character counts',JSON.stringify({settled,bind,thumbnail,materialRefreshes}));
+    assert.equal(materialRefreshes,0,'an unbound drawing stroke must not rebuild hidden material controls');
     assert.ok(bind>0&&bind<2048&&thumbnail>0&&thumbnail<65536);
+    await ed.locator('.area-menu>summary').click();
+    await ed.getByRole('button',{name:'左右分割',exact:true}).click();
+    const both=revision=>page.locator('.editor-area[data-editor=image]:visible .document-image-stage[data-preview-revision="'+revision+'"]').nth(1).waitFor();
+    await both(saved.revision);
+    await ed.getByRole('button',{name:'画笔',exact:true}).click();
+    const stroke=page.waitForResponse(r=>r.url().includes(command)&&!!r.request().postDataJSON().strokeRequestId);
+    await dot(.52,.5);
+    assert.ok((await stroke).ok());
+    await both(saved.revision+1);
+    await ed.locator('.document-image-stage[data-pending-strokes="0"]').waitFor();
+    await page.locator('[data-area-mode=material]').click();
+    await ed.waitFor({state:'hidden'});
+    await page.locator('[data-area-mode=drawing]').click();
+    await both(saved.revision+1);
+    assert.equal(strokes(await api(base)).length,strokes(saved).length+1);
+    assert.deepEqual(errors,[]);
+    console.log('PASS two drawing views receive the same edit across workspace switches');
   }
   try{
     if(profile)return await profileBrush();

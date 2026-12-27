@@ -9,7 +9,7 @@ import {gunzipSync} from 'node:zlib';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {encodeStrokeBlock,unpackStrokeBlock} from '../stroke-compaction.mjs';
 import {livePaint,stopLivePaint} from '../paint-live.mjs';
-import {imageDocumentOperation,validateImageDocuments,surfaceToImageCommand,hasImageLayerMask,imageDocumentLimit,imageClippingBase,materialImageSources} from '../public/image-documents.mjs';
+import {imageDocumentOperation,validateImageDocuments,surfaceToImageCommand,hasImageLayerMask,imageDocumentLimit,imageClippingBase,materialImageSources,standaloneImageStroke} from '../public/image-documents.mjs';
 import {unifyProjectImageColors} from '../public/image-color-spaces.mjs';
 import {imageDocumentInput,imageExportInput,imageLayoutProbeInput,imageMoveTilesInput,livePaintInput,materialFingerprint,paintBakeFingerprint,paintInput} from '../paint.mjs';
 import {surfaceWorkerFingerprint} from '../project-model.mjs';
@@ -23,6 +23,21 @@ import {documentClip,initialFrame,previewDimensions,resizedDocument,thumbnailDim
 import {applyImageCombine,planImageCombine} from '../public/image-layer-combine.mjs';
 import {restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
 import {imageLayersBeforeAdjustment,imageLayersThrough,prepareImageSelection} from '../public/image-layer-tree.mjs';
+
+test('only independent pixel marks can skip refreshing other workspace controls',()=>{
+  const paint={layers:[],imageDocuments:{ink:{layers:[{kind:'pixel',id:'stroke'}]}}};
+  const operation={op:'image',action:'stroke',documentId:'ink',layerId:'stroke',target:'pixels',stroke:{stamps:[[.2,.5]]}};
+  assert.ok(standaloneImageStroke(paint,operation));
+  for(const patch of [{target:'mask'},{layerId:'missing'},{action:'updateLayer'},
+    {stroke:{...operation.stroke,coverage:'snapshot'}},{stroke:{...operation.stroke,clone:{asset:'source'}}}]){
+    assert.equal(standaloneImageStroke(paint,{...operation,...patch}),false);
+  }
+  const binding={documentMaps:{color:'ink'}};
+  assert.equal(standaloneImageStroke({...paint,layers:[binding]},operation),false);
+  assert.equal(standaloneImageStroke({...paint,textureSets:{side:{layers:[binding]}}},operation),false);
+  paint.imageDocuments.parent={layers:[{embedded:{documentId:'ink'}}]};
+  assert.equal(standaloneImageStroke(paint,operation),false);
+});
 
 test('image selection resolves the clipped base, masked ancestors and raw edge pixels',()=>{
  const layers=[

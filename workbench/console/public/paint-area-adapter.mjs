@@ -11,7 +11,7 @@ import {createProjectState} from './project-state.mjs';
 import {createEditorRegistry} from './editor-registry.mjs';
 import {createAreaWorkspace} from './area-workspace.mjs';
 import {registerAreaEditors} from './area-editors.mjs';
-import {materialImageSources,imageDocumentLimit} from './image-documents.mjs';
+import {materialImageSources,imageDocumentLimit,standaloneImageStroke} from './image-documents.mjs';
 import {drawingCopyPlan,drawingCopySource} from './drawing-material-source.mjs';
 import {createLiveView} from './paint-live-view.mjs';
 import {createUVSelection} from './paint-uv-selection.mjs';
@@ -66,7 +66,15 @@ export function setupPaintAreas(hooks){
         return hooks.api(endpoint+'commands',{revision:origin.revision,operations,
           ...(origin.strokeRequestId?{strokeRequestId:origin.strokeRequestId}:{})});
       },origin.strokeRequestId?false:undefined,{backgroundStroke:isBgStroke,lightweight:!isBake&&!isBgStroke,
-        imageLayout:operation?.op==='image'&&operation.action==='layoutLayers'&&!operation.copyIds});
+        imageLayout:operation?.op==='image'&&operation.action==='layoutLayers'&&!operation.copyIds,
+        // Check at receipt time: a save can finish after a workspace switch.
+        localStroke:isBgStroke&&operation?next=>areas.name==='drawing'&&
+          project.document?.id===origin.id&&project.document.revision===origin.revision&&
+          project.imageContext?.documentId===operation.documentId&&
+          next.strokeSaveReceipts?.some(r=>r.id===origin.strokeRequestId&&r.revision===next.revision)&&
+          visibleEditors.some(e=>e.type==='image')&&
+          visibleEditors.every(e=>['image','library','imageLayers','imageProperties'].includes(e.type))&&
+          standaloneImageStroke(next.paint,operation):null});
     },
     beforeTravel:async()=>{
       await Promise.all(areas.editors().map(editor=>editor.finishWeld?.()));

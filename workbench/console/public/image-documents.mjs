@@ -95,6 +95,17 @@ function materialLayers(paint){
   return paint.layers.concat(Object.values(paint.textureSets??{}).flatMap(set=>set.layers));
 }
 
+// An ordinary dab on a standalone board changes no materials or placed
+// documents. Check inactive texture sets as well as the current stack.
+export function standaloneImageStroke(paint,operation){
+  if(operation?.op!=='image'||operation.action!=='stroke'||operation.target!=='pixels'||
+    operation.stroke?.clone||imageCoverageSources(operation).length||!operation.stroke?.stamps?.length)return false;
+  const {documentId,layerId}=operation,images=paint.imageDocuments;
+  if(!images?.[documentId]?.layers?.some(l=>l.id===layerId&&l.kind==='pixel'))return false;
+  return !Object.values(images).some(image=>image.layers.some(layer=>layer.embedded?.documentId===documentId))&&
+    !materialLayers(paint).some(layer=>Object.values(layer.documentMaps??{}).includes(documentId));
+}
+
 // A source can be shared across channels and can contain nested instances.
 export function materialImageSources(documents,layers){
   const roots=layers.flatMap(layer=>Object.values(layer.documentMaps??{}));

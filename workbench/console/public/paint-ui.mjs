@@ -1002,8 +1002,8 @@ function applyDocumentUpdate(nextDoc,{checkCheckpoint=false,imageLayout=false}={
     delivery.invalidatePreview();
     snapshotTag=null;
     if(checkCheckpoint&&!checkpointSaving)void refreshSaveCheckpoint();
-    // A single image transform changes no geometry, asset list or material
-    // stack. Publish it once to image editors and any dependent live views.
+    // A simple image transform or isolated brush mark changes no geometry,
+    // assets or material stack. Notify every drawing view once.
     if(imageLayout&&nextDoc.revision===doc.revision+1){
       doc=nextDoc;
       if(viewportReady())viewport.syncDocument(doc);
@@ -1080,15 +1080,15 @@ async function refreshGeometry(){
   }else showGeometryStatus(geometryStatusNodes,null);
 }
 let lightRunQueue=Promise.resolve();
-async function run(action,errorOutput=null,{backgroundStroke=false,lightweight=false,imageLayout=false}={}){
+async function run(action,errorOutput=null,{backgroundStroke=false,lightweight=false,imageLayout=false,localStroke}={}){
   if(lightweight){
     const task=lightRunQueue.then(()=>runNow(action,errorOutput,{backgroundStroke:false,lightweight:true,imageLayout}));
     lightRunQueue=task.catch(()=>{});
     return task;
   }
-  return runNow(action,errorOutput,{backgroundStroke,lightweight:false});
+  return runNow(action,errorOutput,{backgroundStroke,lightweight:false,localStroke});
 }
-async function runNow(action,errorOutput=null,{backgroundStroke=false,lightweight=false,imageLayout=false}={}){
+async function runNow(action,errorOutput=null,{backgroundStroke=false,lightweight=false,imageLayout=false,localStroke}={}){
   if(busy)return;
   if(savingImageStroke){
     if(errorOutput!==false)(errorOutput||$('status')).textContent='正在保存笔触，请稍后再试';
@@ -1108,7 +1108,7 @@ async function runNow(action,errorOutput=null,{backgroundStroke=false,lightweigh
     const result=await action();
     const returnedDoc=result&&typeof result==='object'&&result.id===doc?.id&&Number.isInteger(result.revision)&&result.paint?result:null;
     if(returnedDoc){
-      const layoutOnly=imageLayout&&returnedDoc.revision===doc.revision+1;
+      const layoutOnly=returnedDoc.revision===doc.revision+1&&(imageLayout||localStroke?.(returnedDoc));
       applyDocumentUpdate(returnedDoc,{imageLayout:layoutOnly});
       publishedLayout=layoutOnly;
       if(!layoutOnly)void refreshGeometry();
