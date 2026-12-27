@@ -4,7 +4,7 @@ use crate::document_exr::ExrOutput;
 use crate::document_png::PngOutputError;
 use crate::document_proof::{ProfileOutput, Proof};
 use crate::document_raster::{render_document, DocumentInput, OutputFrame};
-use crate::framed_document::{pack_frame, write_frame_png};
+use crate::framed_document::{pack_channel, pack_frame, write_channel_png, write_frame_png};
 use serde::Deserialize;
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -46,8 +46,14 @@ pub fn write_document_export(input: impl Read, mut output: impl Write) -> Result
     if let Some(id) = request.mask_layer_id {
         return crate::layered::write_mask_export(&request.document, &id, output);
     }
-    if request.image_proof.is_none()
-        && request.image_channel.is_none()
+    if let Some(channel) = request.image_channel {
+        if channel > 3 { return Err("无效的 RGBA 通道".into()); }
+        if request.image_proof.is_none() && request.document.image_view_size.is_none()
+            && crate::document_raster::precision::write_channel(&request.document, channel, &mut output)?
+        {
+            return Ok(output.flush()?);
+        }
+    } else if request.image_proof.is_none()
         && request.export_exr.is_none()
         && request.export_profile.is_none()
         && (request.export_color_space.is_none() || request.png_depth == Some(16))
@@ -69,15 +75,8 @@ pub fn write_document_export(input: impl Read, mut output: impl Write) -> Result
         |pixels, side, frame, working| {
             let mut size = frame.target;
             if let Some(channel) = request.image_channel {
-                if channel > 3 { return Err("无效的 RGBA 通道".into()); }
-                let pixels = pack_frame(pixels, side, frame, working);
-                let plane: Vec<_> = pixels.iter().map(|pixel| pixel[channel]).collect();
-                let mut encoder = png::Encoder::new(&mut output, size[0] as u32, size[1] as u32);
-                encoder.set_color(png::ColorType::Grayscale);
-                encoder.set_depth(png::BitDepth::Eight);
-                let mut writer = encoder.write_header()?;
-                writer.write_image_data(&plane)?;
-                writer.finish()?;
+                let plane = pack_channel(pixels, side, frame, working, channel);
+                write_channel_png(&plane, size, &mut output)?;
             } else if let Some(exr) = request.export_exr {
                 let path = request.export_exr_file.ok_or("缺少 OpenEXR 输出路径")?;
                 let pixels = pack_frame(pixels, side, frame, working);

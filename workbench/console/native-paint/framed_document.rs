@@ -121,6 +121,36 @@ pub(crate) fn pack_frame(source: &[[f32; 4]], side: usize, frame: &PreviewFrame,
     pixels
 }
 
+// Channel export is untagged 8-bit grayscale, even on a 16-bit board.
+// Preserve the original byte quantization and bicubic reconstruction
+// without allocating a second image containing all four channels.
+pub(crate) fn pack_channel(
+    source: &[[f32; 4]], side: usize, frame: &PreviewFrame, space: &str, channel: usize,
+) -> Vec<u8> {
+    let document = Document { source, side, frame, color: &ColorEncoding::working(space) };
+    let [width, height] = frame.target;
+    let mut plane = vec![0; width * height];
+    if frame.resize {
+        document.resample(|index, pixel| plane[index] = pixel[channel]);
+    } else {
+        for (y, row) in plane.chunks_exact_mut(width).enumerate() {
+            document.write_row(y, row, |out, pixel| *out = pixel[channel]);
+        }
+    }
+    plane
+}
+
+pub(crate) fn write_channel_png(
+    plane: &[u8], [width, height]: [usize; 2], output: impl Write,
+) -> Result<(), png::EncodingError> {
+    let mut encoder = png::Encoder::new(output, width as u32, height as u32);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(plane)?;
+    writer.finish()
+}
+
 pub(crate) fn write_rgba_frame(
     source: &[[f32; 4]], side: usize, frame: &PreviewFrame, space: &str,
     mut output: impl std::io::Write,

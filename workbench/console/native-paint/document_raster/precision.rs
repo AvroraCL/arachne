@@ -99,6 +99,17 @@ pub(crate) fn write_png_region(
     region: Option<[usize; 4]>,
     out: impl Write,
 ) -> Result<bool> {
+    write_png_output(input, wide, target, region, None, out)
+}
+
+pub(crate) fn write_channel(input: &DocumentInput, channel: usize, out: impl Write) -> Result<bool> {
+    write_png_output(input, false, None, None, Some(channel), out)
+}
+
+fn write_png_output(
+    input: &DocumentInput, wide: bool, target: Option<&str>, region: Option<[usize; 4]>,
+    channel: Option<usize>, out: impl Write,
+) -> Result<bool> {
     let mut renderer = embedded::Renderer::new(&input.embedded_documents, &input.assets);
     let raw = renderer.prepare_document(&input.image_document_id)?;
     let document = Document::deserialize(raw)?;
@@ -139,7 +150,9 @@ pub(crate) fn write_png_region(
     } else {
         None
     };
-    let bpp = (if wide { 2 } else { 1 }) * (if gray { 2 } else { 4 });
+    let bpp = if channel.is_some() { 1 } else {
+        (if wide { 2 } else { 1 }) * (if gray { 2 } else { 4 })
+    };
     let density = if bw.max(bh) > EDITING_SIDE { 2 } else { 1 };
     let [x, y, width, height] = bounds.map(|v| v * density as f64);
     let indices: Vec<_> = crate::document_stack::drawn_layers(&prepared).collect();
@@ -156,10 +169,10 @@ pub(crate) fn write_png_region(
     // Legacy 4K transforms used full rows. A fractional box blur is
     // mathematically local, but re-starting its prefix sum can change the
     // unassociated RGB of pixels whose alpha rounds to zero in a PNG.
-    let preserve_blur_rows = density == 1 && drawn.clone().any(|l| matches!(
+    let preserve_blur_rows = (density == 1 || channel.is_some()) && drawn.clone().any(|l| matches!(
         l["adjustment"]["type"].as_str(), Some("gaussianBlur" | "unsharpMask")
     ));
-    if editing_png && preserve_blur_rows {
+    if (editing_png || channel.is_some()) && preserve_blur_rows {
         return Ok(false);
     }
     let local = width == bw as f64
@@ -193,7 +206,7 @@ pub(crate) fn write_png_region(
         // with the original single pass. Count partial tiles and overlap
         // as real work. Placed images benefit from row decoding even on
         // full 4K boards, so retain tiling there.
-        if editing_png && sources.is_empty()
+        if editing_png && channel.is_none() && sources.is_empty()
             && w.div_ceil(tile) * h.div_ceil(tile) * side * side > EDITING_SIDE * EDITING_SIDE / 2
         {
             return Ok(false);
@@ -206,10 +219,96 @@ pub(crate) fn write_png_region(
     // Decide on the fallback before writing a PNG header. Editing PNGs
     // round ties to even, unlike high-resolution output. Reuse the original
     // quantizer and adaptive filter so saved bytes stay identical.
-    if editing_png && tiles.is_none() {
+    let use_editing_color = editing_png || channel.is_some();
+    if use_editing_color && tiles.is_none() {
         return Ok(false);
     }
-    let editing_color = editing_png.then(|| crate::color_pixels::ColorEncoding::working(space));
+    let editing_color = use_editing_color.then(|| crate::color_pixels::ColorEncoding::working(space));
+    let compose = |write_rows: &mut dyn FnMut(&[u8]) -> std::io::Result<()>| -> Result<()> {
+        if let Some((tile, pad, side, cached)) = tiles {
+            let start = |pos: usize| pos.saturating_sub(pad).min(res - side);
+            let masks = std::cell::RefCell::new(crate::feather_mask::BitmapCache::new());
+            let mut canvas = Canvas {
+                image_cache: Some(&cached),
+                mask_cache: Some(&masks),
+                tile_cache: None,
+                grid: [side, res, 0, 0],
+                window: None,
+                space,
+                transfer: WorkingTransfer::new(space),
+                assets: &input.assets,
+                embedded: renderer.prepare(drawn, space)?,
+            };
+            let mut scratch = DrawingScratch::anonymous(side * side)?;
+            let mut rows = vec![0; tile * w * bpp];
+            for row in (oy / tile * tile..oy + h).step_by(tile) {
+                let first_y = row.max(oy);
+                let n = (row + tile).min(oy + h) - first_y;
+                let top = start(y as usize + row);
+                for col in (ox / tile * tile..ox + w).step_by(tile) {
+                    let first_x = col.max(ox);
+                    let cols = (col + tile).min(ox + w) - first_x;
+                    let left = start(x as usize + col);
+                    canvas.grid = [side, res, left, res - top - side];
+                    let pixels = scratch.pixels();
+                    pixels.fill([0.; 4]);
+                    canvas.composite(layers, &prepared, pixels)?;
+                    for j in 0..n {
+                        let src = (side - 1 - (y as usize + first_y + j - top)) * side
+                            + (x as usize + first_x - left);
+                        let dst = (j * w + first_x - ox) * bpp;
+                        let output = &mut rows[dst..dst + bpp * cols];
+                        if let Some(color) = &editing_color {
+                            let row = &pixels[src..src + cols];
+                            if let Some(channel) = channel {
+                                color.write(row, output, |out, rgba| *out = rgba[channel]);
+                            } else if gray {
+                                color.write(row, output.as_chunks_mut::<2>().0,
+                                    |out, [v, _, _, a]| *out = [v, a]);
+                            } else {
+                                color.write(row, output.as_chunks_mut::<4>().0,
+                                    |out, rgba| *out = rgba);
+                            }
+                        } else {
+                            for (i, out) in output.chunks_exact_mut(bpp).enumerate() {
+                                encoder.store(pixels[src + i], out);
+                            }
+                        }
+                    }
+                }
+                write_rows(&rows[..n * w * bpp])?;
+            }
+            sources::finish(cached)?;
+        } else {
+            // Global effects, resampling and raster checkpoints still need the complete canvas.
+            render(
+                &mut renderer,
+                raw,
+                OutputFrame::Canvas,
+                |px, side, frame, _| {
+                    encode_region(
+                        px,
+                        side,
+                        frame,
+                        [ox, oy, w, h],
+                        &encoder,
+                        bpp,
+                        &mut *write_rows,
+                    )?;
+                    Ok(())
+                },
+            )?;
+        }
+        Ok(())
+    };
+    if channel.is_some() {
+        // Keep the one-channel scanline ordering and original PNG encoder.
+        // No full RGBA frame or 8K floating-point workspace is retained.
+        let mut plane = Vec::with_capacity(w * h);
+        compose(&mut |rows| plane.write_all(rows))?;
+        crate::framed_document::write_channel_png(&plane, [w, h], out)?;
+        return Ok(true);
+    }
     let channels = if target_gray {
         png::ColorType::GrayscaleAlpha
     } else {
@@ -238,78 +337,7 @@ pub(crate) fn write_png_region(
             stream.write_all(rows)
         }
     };
-    if let Some((tile, pad, side, cached)) = tiles {
-        let start = |pos: usize| pos.saturating_sub(pad).min(res - side);
-        let masks = std::cell::RefCell::new(crate::feather_mask::BitmapCache::new());
-        let mut canvas = Canvas {
-            image_cache: Some(&cached),
-            mask_cache: Some(&masks),
-            tile_cache: None,
-            grid: [side, res, 0, 0],
-            window: None,
-            space,
-            transfer: WorkingTransfer::new(space),
-            assets: &input.assets,
-            embedded: renderer.prepare(drawn, space)?,
-        };
-        let mut scratch = DrawingScratch::anonymous(side * side)?;
-        let mut rows = vec![0; tile * w * bpp];
-        for row in (oy / tile * tile..oy + h).step_by(tile) {
-            let first_y = row.max(oy);
-            let n = (row + tile).min(oy + h) - first_y;
-            let top = start(y as usize + row);
-            for col in (ox / tile * tile..ox + w).step_by(tile) {
-                let first_x = col.max(ox);
-                let cols = (col + tile).min(ox + w) - first_x;
-                let left = start(x as usize + col);
-                canvas.grid = [side, res, left, res - top - side];
-                let pixels = scratch.pixels();
-                pixels.fill([0.; 4]);
-                canvas.composite(layers, &prepared, pixels)?;
-                for j in 0..n {
-                    let src = (side - 1 - (y as usize + first_y + j - top)) * side
-                        + (x as usize + first_x - left);
-                    let dst = (j * w + first_x - ox) * bpp;
-                    let output = &mut rows[dst..dst + bpp * cols];
-                    if let Some(color) = &editing_color {
-                        let row = &pixels[src..src + cols];
-                        if gray {
-                            color.write(row, output.as_chunks_mut::<2>().0,
-                                |out, [v, _, _, a]| *out = [v, a]);
-                        } else {
-                            color.write(row, output.as_chunks_mut::<4>().0,
-                                |out, rgba| *out = rgba);
-                        }
-                    } else {
-                        for (i, out) in output.chunks_exact_mut(bpp).enumerate() {
-                            encoder.store(pixels[src + i], out);
-                        }
-                    }
-                }
-            }
-            write_rows(&rows[..n * w * bpp])?;
-        }
-        sources::finish(cached)?;
-    } else {
-        // Global effects, resampling and raster checkpoints still need the complete canvas.
-        render(
-            &mut renderer,
-            raw,
-            OutputFrame::Canvas,
-            |px, side, frame, _| {
-                encode_region(
-                    px,
-                    side,
-                    frame,
-                    [ox, oy, w, h],
-                    &encoder,
-                    bpp,
-                    &mut write_rows,
-                )?;
-                Ok(())
-            },
-        )?;
-    }
+    compose(&mut write_rows)?;
     stream.finish()?;
     writer.finish()?;
     Ok(true)

@@ -11,6 +11,7 @@ Then pass a trusted request (paths in its assets must still exist):
     --native 4096 1024 1 1
 
 Default: image-export. Use --preview for a captured image-preview request.
+Use --channel r, g, b or a for a raw 8-bit grayscale PNG from a board.
 --grid uses 4096 editing coordinates; --native uses the high-resolution board.
 Results include startup, asset reads and output writes. Peak RSS is available
 on macOS and Linux. A changed output digest fails the comparison.
@@ -60,6 +61,7 @@ def main():
     parser.add_argument('--blur', type=float, help='add a Gaussian adjustment in editing pixels')
     action = parser.add_mutually_exclusive_group()
     action.add_argument('--preview', action='store_true')
+    action.add_argument('--channel', choices=tuple('rgba'))
     action.add_argument('--native', type=int, nargs=4, metavar=('X', 'Y', 'W', 'H'))
     action.add_argument('--grid', type=int, nargs=4, metavar=('X', 'Y', 'W', 'H'))
     args = parser.parse_args()
@@ -73,6 +75,9 @@ def main():
         board['layers'].append(dict(kind='adjustment', id='bench-blur', visible=True,
                                     maskEnabled=False, maskBase=1, opacity=1, blend='normal',
                                     adjustment=dict(type='gaussianBlur', radius=args.blur)))
+    if args.channel:
+        payload.pop('pngDepth', None)
+        payload['imageChannel'] = 'rgba'.index(args.channel)
     if args.grid or args.native:
         for key in ('imageWindow', 'imageWindowOnly', 'imageNativeRegion', 'imageExactSample',
                     'imagePng', 'exportDocument', 'pngDepth'):

@@ -165,6 +165,19 @@ try{
   ]});
   await exportImage(painted,'painted16');
   await checkTiles(painted,'painted');
+  const alpha=await imageExportInput(painted,{revision:painted.revision,documentId,imageChannel:'a'});
+  const alphaFile=path.join(tmp.path,'painted-alpha.png');
+  await livePaint(alpha,{outputFile:alphaFile});
+  const info=await sharp(alphaFile).metadata();
+  assert.deepEqual([info.width,info.height,info.channels,info.depth,info.hasProfile],
+    [width,height,1,'uchar',false]);
+  const crop={left:3837,top:935,width:438,height:172};
+  const coverage=await sharp(alphaFile).extract(crop).greyscale().raw().toBuffer();
+  const referenceAlpha=await sharp(path.join(tmp.path,'painted.png')).extract(crop).extractChannel(3).raw().toBuffer();
+  assert.ok(coverage.some(a=>a>0&&a<255));
+  // A raw channel rounds ties to even. Native 8K display PNGs round up.
+  assert.ok(coverage.every((a,i)=>Math.abs(referenceAlpha[i]-a)<=1));
+  console.log('PASS M-01 raw alpha across an 8K boundary, untagged 8-bit grayscale');
   const resized=await runPaintCommands(painted,{revision:painted.revision,operations:[
     op('resizeImage',{patch:{width:width/2,height:height/2}})
   ]});

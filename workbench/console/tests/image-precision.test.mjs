@@ -61,6 +61,37 @@ test('4K tiled PNGs retain editing-grid rounding, profiles and transparent bytes
   }
 });
 
+test('raw RGBA planes preserve the editing quantizer, hidden colors and grayscale PNG layout',async()=>{
+  const documentId='art',layerId='ink';
+  for(const [width,colorSpace] of [[4096,'display-p3'],[8192,'srgb'],[4096,'gray-linear']]){
+    const paint={layers:[],assets:{}};
+    const edit=op=>imageDocumentOperation(paint,{op:'image',documentId,...op});
+    edit({action:'create',patch:{width,height:8,bitDepth:16,colorSpace}});
+    edit({action:'addLayer',layerId,kind:'pixel'});
+    for(const [x,opacity] of [[.125,.3],[.625,.001]]){
+      edit({action:'stroke',target:'pixels',layerId,stroke:{uv:true,opacity,color:'#f33664',erase:false,
+        rect:[x,0,x+.25,1]}});
+    }
+    for(const imageChannel of ['r','g','b','a']){
+      const input=await imageExportInput({paint,revision:1},{documentId,revision:1,imageChannel});
+      const bytes=execFileSync(paintToolsExecutable(),['image-export'],{input:JSON.stringify(input)});
+      const image=sharp(bytes);
+      const info=await image.metadata();
+      assert.deepEqual([info.width,info.height,info.depth,info.channels,info.hasProfile],
+        [width,8,'uchar',1,false]);
+      const pixels=await image.greyscale().raw().toBuffer();
+      assert.equal(pixels[0],0);
+      assert.ok(pixels[width/4]>0);
+      if(imageChannel==='a'){
+        assert.equal(pixels[width/4],76,'use ties-to-even when opacity is 30%');
+        assert.equal(pixels[width*3/4],0);
+      }else{
+        assert.equal(pixels[width/4],pixels[width*3/4],'keep color when tiny alpha rounds to zero');
+      }
+    }
+  }
+});
+
 test('8K gradient survives document reload with 8192 distinct samples across tile edges',async()=>{
   const paint={layers:[],assets:{}};
   const edit=operation=>imageDocumentOperation(paint,{op:'image',documentId:'test',...operation});
