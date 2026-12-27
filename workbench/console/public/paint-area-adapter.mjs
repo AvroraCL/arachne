@@ -642,7 +642,8 @@ export function setupPaintAreas(hooks){
     acceptExternalDraft:operation=>project.acceptExternalDraft(operation),draftPreview:operation=>activePreview().update(operation),
     busyChanged(){
       for(const editor of areas.editors()){
-        if(['imageLayers','imageProperties','shader','layers'].includes(editor.kind))editor.sync?.();
+        if(editor.busyChanged)editor.busyChanged();
+        else if(['imageLayers','imageProperties','shader','layers'].includes(editor.kind))editor.sync?.();
       }
     },
     resourceChanged(options){if(applying)return;const t=hooks.resource();project.selectedResource(t?{library:t.library,id:t.id}:null,undefined,options);},

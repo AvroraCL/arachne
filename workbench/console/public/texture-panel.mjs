@@ -14,7 +14,7 @@ import {mountTexturePlugins} from './texture-plugins.mjs';
 import {createContextActions} from './area-chrome.mjs';
 
 export function texturePanel(root,project,bridge,visit){
-  const panel=document.createElement('div');
+  const panel=document.createElement('fieldset');
   panel.className='texture-pages';
   panel.innerHTML=`<div class="texture-line" data-pages="slots resolution udim output"><label>分辨率</label><select aria-label="纹理集分辨率"></select>
     <button type="button" aria-expanded="false">UDIM</button></div>
@@ -71,6 +71,15 @@ export function texturePanel(root,project,bridge,visit){
       apply:find('[data-add]'),remove:find('[data-remove]'),diameter:find('[aria-label="视口画笔直径"]')}))
     control.dataset.flow='texture.'+key;
   let slot,identity,renderKey,locked=false,abort,dead=false,strokeMenu;
+  // Project history may already have changed a layer's index on the server.
+  // Disable the group without rebuilding rows or losing per-button state.
+  // A local job manages its own controls, including the cancel action.
+  function busyChanged(){
+    const writing=bridge.busy();
+    panel.disabled=writing&&!locked;
+    panel.setAttribute('aria-busy',String(writing||locked));
+    if(writing)strokeMenu?.close();
+  }
   const read=()=>projectDocument(project.document);
   const layout=()=>textureLayout(read(),slot);
   find('[data-manage]').onclick=async()=>{
@@ -145,7 +154,7 @@ export function texturePanel(root,project,bridge,visit){
       const actions=row.querySelector('[data-actions]');
       function open(event){
         event.preventDefault();event.stopPropagation();
-        if(locked||!row.isConnected)return;
+        if(locked||bridge.busy()||!row.isConnected)return;
         strokeMenu??=createContextActions('瓦片笔触操作',error=>status.textContent=error.message);
         const revision=read()?.revision,apply=patch=>()=>change(patch,revision);
         strokeMenu.open(event,name,[
@@ -174,6 +183,7 @@ export function texturePanel(root,project,bridge,visit){
     find('[data-remove]').textContent=value===1001?'还原':'移除';
   }
   function sync(name){
+    busyChanged();
     const doc=read();
     panel.hidden=!doc||!name;
     if(panel.hidden){plugins.close();brush.disarm();return;}
@@ -315,7 +325,7 @@ export function texturePanel(root,project,bridge,visit){
     window.dispatchEvent(new CustomEvent('texture-cache-change',{detail:{cleared:true}}));
     status.textContent='已清理预览缓存';
   });
-  return {sync,show,isEditing:brush.isEditing,flush:brush.flush,setVisible(value){if(!value){strokeMenu?.close();brush.disarm();}},
+  return {sync,show,busyChanged,isEditing:brush.isEditing,flush:brush.flush,setVisible(value){if(!value){strokeMenu?.close();brush.disarm();}},
     dispose(){
       dead=true;
       window.removeEventListener('texture-cache-change',releasePatches);

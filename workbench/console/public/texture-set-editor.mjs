@@ -137,7 +137,7 @@ export function mountTextureSets(ctx,bridge){
     ctx.title.textContent=available?(page==='slots'?rows.size+' 个纹理集':slot||''):'';
   }
   const unsub=project.subscribe(({kind})=>{if(kind==='project'||kind==='textureSelection'||kind==='textureView'||kind==='selection')sync();});sync();
-  return {domain:'material',sync,isEditing:pages.isEditing,setVisible:pages.setVisible,flushUdim:pages.flush,
+  return {domain:'material',sync,busyChanged:pages.busyChanged,isEditing:pages.isEditing,setVisible:pages.setVisible,flushUdim:pages.flush,
     getState:()=>({page,projectId,slot,layerId:currentLayer.get(slot)?.id,target:currentLayer.get(slot)?.target}),
     dispose(){pages.dispose();slotRequest?.abort();unsub();rail.dispose();}};
 }

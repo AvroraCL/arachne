@@ -81,7 +81,16 @@ await withUVBrowser(async({page,project,base,until})=>{
   const restored=await write(undo);
   assert.deepEqual(tile(restored),tile(blue));
   await page.locator('#redo:enabled').waitFor({state:'attached'});
+  // Hold the actual response after the server advances the revision. Until
+  // the workbench sees it, the stroke indices still describe the old order.
+  let blocked;
+  await page.route('**/paint/redo',async route=>{
+    const response=await route.fetch();
+    blocked=await row(1).locator('input[type=number]').isDisabled();
+    await route.fulfill({response});
+  },{times:1});
   const redone=await write(()=>page.keyboard.press('Control+Shift+z'));
+  assert.equal(blocked,true,'stroke opacity accepted edits against a stale revision');
   assert.deepEqual(tile(redone),tile(moved));
   // Recompose once from the returned rectangles and once from disk. Both
   // should preserve partial alpha and the same immutable background.
