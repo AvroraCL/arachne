@@ -1,0 +1,53 @@
+// The compositor publishes RGB/metal/rough even for an empty stack. These
+// are UV0 defaults, not proof that a registered UV1 texture was repainted.
+// Decide from this revision's visible stack, never from stale baked pixels.
+import {initialSlotBase} from './material-focus.mjs';
+
+const pairs=[['color','alpha'],['metallic','roughness']];
+export function retainedSourceChannels(doc,name,slot,stack){
+  const uv=slot?.secondaryUv;
+  if(!uv||!stack||doc.paint.textureLayout?.[name]?.tiles?.length)return null;
+  const original=initialSlotBase(doc,name,slot),retained=new Set();
+  for(const [index,pair] of pairs.entries()){
+    // An existing UV0 map was seeded as a layer. Removing, muting or masking
+    // it intentionally reveals the base, so never reinstate it here.
+    if((index===0?uv.color:uv.packed)===0)continue;
+    for(const key of pair){
+      const value=stack.base[key],expected=original[key];
+      if(stack.baseChannels?.[key]!==undefined)continue;
+      if(value===expected||(typeof value==='number'&&typeof expected==='number'&&Math.fround(value)===Math.fround(expected)))
+        retained.add(key);
+    }
+  }
+  if(stack.materialGraph)return null;
+  const hidden=new Set();
+  for(const layer of stack.layers){
+    if(layer.visible===false||layer.opacity===0||hidden.has(layer.parentId)){
+      if(layer.kind==='group')hidden.add(layer.id);
+      continue;
+    }
+    if(layer.kind==='group'||layer.kind==='paint'&&!layer.strokes?.length)continue;
+    for(const key of retained)if(layer.channels?.[key])retained.delete(key);
+    if(!retained.size)break;
+  }
+  return retained.size?retained:null;
+}
+
+// Keep existing stacks editable, but never silently flatten a newly targeted
+// UV1 input into its constant factor. Other UV0 channels remain available.
+export function overriddenSourceMaps(doc,name,slot,stack){
+  if(!slot?.secondaryUv||!stack)return 0;
+  const keep=retainedSourceChannels(doc,name,slot,stack);
+  const {color,packed}=slot.secondaryUv;
+  return (color>0&&(!keep?.has('color')||!keep?.has('alpha'))?1:0) |
+    (packed>0&&(!keep?.has('metallic')||!keep?.has('roughness'))?2:0);
+}
+
+export function checkSourceChannels(doc,name,slot,prior,stack){
+  if(!slot?.secondaryUv)return;
+  const changed=overriddenSourceMaps(doc,name,slot,stack)&~prior;
+  if(!changed)return;
+  const rgba=changed&1,uv=rgba?slot.secondaryUv.color:slot.secondaryUv.packed;
+  const label=rgba?'底色与透明度':'金属度与粗糙度';
+  throw Error('材质「'+name+'」的'+label+'贴图使用 TEXCOORD_'+uv+'。请关闭这些绘制通道，或先把贴图转到 TEXCOORD_0');
+}

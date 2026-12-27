@@ -101,8 +101,15 @@ struct Pbr {
     base_color_factor: Option<[f64; 4]>,
     roughness_factor: Option<f64>,
     metallic_factor: Option<f64>,
-    base_color_texture: Option<IgnoredAny>,
-    metallic_roughness_texture: Option<IgnoredAny>,
+    base_color_texture: Option<Value>,
+    metallic_roughness_texture: Option<Value>,
+}
+
+// An absent texture is a scalar factor. A present texture defaults to UV0,
+// except when KHR_texture_transform supplies its own coordinate set.
+fn texture_coordinate(info: &Value) -> u64 {
+    info["extensions"]["KHR_texture_transform"]["texCoord"].as_u64()
+        .or_else(|| info["texCoord"].as_u64()).unwrap_or(0)
 }
 
 pub(super) fn hidden_materials(
@@ -283,12 +290,18 @@ pub(super) fn inspect<'a>(
                 base["emission"] = json!(rgb);
             }
         }
-        Some((name.clone(), json!({
+        let mut slot = json!({
             "base": base,
             "textured": pbr.base_color_texture.is_some() || pbr.metallic_roughness_texture.is_some()
                 || material.normal_texture.is_some() || material.occlusion_texture.is_some()
                 || material.emissive_texture.is_some(),
-        })))
+        });
+        let color = pbr.base_color_texture.as_ref().map(texture_coordinate);
+        let packed = pbr.metallic_roughness_texture.as_ref().map(texture_coordinate);
+        if color.unwrap_or(0) != 0 || packed.unwrap_or(0) != 0 {
+            slot["secondaryUv"] = json!({ "color": color, "packed": packed });
+        }
+        Some((name.clone(), slot))
     }).collect();
     Ok(Summary {
         source_sha256,
@@ -299,6 +312,29 @@ pub(super) fn inspect<'a>(
         materials,
         transmission_materials,
     })
+}
+
+#[test]
+fn secondary_uv_respects_transform_overrides_and_distinguishes_constants() {
+    let info = |set, override_uv| json!({
+        "index":0, "texCoord":set,
+        "extensions":{"KHR_texture_transform":{"texCoord":override_uv}}
+    });
+    let gltf = json!({
+        "materials":[
+            {"name":"A","pbrMetallicRoughness":{"baseColorTexture":info(0,1)}},
+            {"name":"B","pbrMetallicRoughness":{"baseColorTexture":info(1,0),
+                "metallicRoughnessTexture":{"index":0,"texCoord":2}}},
+            {"name":"C","pbrMetallicRoughness":{"baseColorTexture":info(1,0)}}
+        ],
+        "meshes":[{"primitives":(0..3).map(|i| json!({
+            "attributes":{"TEXCOORD_0":0},"material":i
+        })).collect::<Vec<_>>()}]
+    });
+    let scene = inspect(&serde_json::to_vec(&gltf).unwrap(), b"{}", "").unwrap();
+    assert_eq!(scene.texture_slots["A"]["secondaryUv"], json!({"color":1,"packed":null}));
+    assert_eq!(scene.texture_slots["B"]["secondaryUv"], json!({"color":0,"packed":2}));
+    assert!(scene.texture_slots["C"].get("secondaryUv").is_none());
 }
 
 #[test]

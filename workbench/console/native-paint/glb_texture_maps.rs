@@ -560,13 +560,11 @@ pub(crate) fn registration_maps(
 
 impl Material {
     fn check_retained(&self, textures: usize) -> Result<()> {
-        // Legacy base channels are always baked. Never replace an unconverted
-        // colour or metallic/roughness source with its constant factors.
-        if self.pbr_metallic_roughness.base_color_texture.is_some()
-            || self.pbr_metallic_roughness.metallic_roughness_texture.is_some() {
-            return Err("底色或金属度、粗糙度贴图使用其他 UV，首次绘制前请先将这些贴图转换到 TEXCOORD_0".into());
-        }
-        let retained = [&self.normal_texture, &self.occlusion_texture, &self.emissive_texture];
+        // UV1 inputs stay attached to the registered material. The delivery
+        // and viewport bindings suppress unedited UV0 defaults for these maps.
+        let pbr = &self.pbr_metallic_roughness;
+        let retained = [&self.normal_texture, &self.occlusion_texture, &self.emissive_texture,
+            &pbr.base_color_texture, &pbr.metallic_roughness_texture];
         if retained.iter().all(|info| info.is_none())
             || retained.into_iter().flatten().any(|info| info.index >= textures) {
             return Err(REF_ERROR.into());
@@ -596,6 +594,7 @@ fn convert_maps(doc: &Document<'_>, binary: &mut GlbBinary, material: &RawValue,
             // glTF material instead of silently baking their pixels onto UV0.
             let set = info.extensions.transform.as_ref().and_then(|v| v.tex_coord).unwrap_or(info.tex_coord);
             if set != 0 {
+                if info.index >= doc.textures.len() { return Err(REF_ERROR.into()); }
                 let key = format!("TEXCOORD_{set}");
                 let mut found = false;
                 for raw in &doc.meshes {

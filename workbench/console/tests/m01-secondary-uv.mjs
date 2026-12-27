@@ -79,7 +79,7 @@ function verify(model){
 const reopened=await reopenTransfer(updated,tmp.path,{keepOpen:true});
 verify(unpack(await fs.readFile(reopened.source.reviewSource)));
 const {submit,getJob,jobDir,stop}=await import('../jobs.mjs');
-try{
+async function deliver(reopened){
   async function run(type,options){
     const job=submit(reopened.id,type,reopened.revision,crypto.randomUUID(),null,null,options);
     const deadline=Date.now()+180000;
@@ -92,13 +92,49 @@ try{
   }
   const preview=await run('paint-preview');
   const glb=await run('paint-glb-export',{previewId:preview.id,confirmed:true});
-  verify(unpack(await fs.readFile(path.join(jobDir(reopened.id,glb.id),'model.glb'))));
-}finally{await stop();}
-console.log('PASS M-01 UV1-only AO with KHR transform, mixed UV0 seed, undo, source refresh, reopen and GLB');
+  return unpack(await fs.readFile(path.join(jobDir(reopened.id,glb.id),'model.glb')));
+}
+try{
+  verify(await deliver(reopened));
+  console.log('PASS M-01 UV1-only AO with KHR transform, mixed UV0 seed, undo, source refresh, reopen and GLB');
 
-delete doc.materials[signal].occlusionTexture;
-doc.materials[signal].pbrMetallicRoughness.baseColorTexture=ao;
-const blocked=await open();
-await assert.rejects(runPaintCommands(blocked,{revision:blocked.revision,operations:[edit('Signal')]}),/底色.*TEXCOORD_0/);
-assert.deepEqual(read(blocked.id),blocked);
-console.log('PASS UV1 base colour cannot silently become a constant on first edit');
+  delete doc.materials[signal].occlusionTexture;
+  doc.materials[signal].pbrMetallicRoughness.baseColorTexture=ao;
+  const blocked=await open();
+  await assert.rejects(runPaintCommands(blocked,{revision:blocked.revision,operations:[edit('Signal')]}),/底色.*TEXCOORD_0/);
+  assert.deepEqual(read(blocked.id),blocked);
+  console.log('PASS UV1 base colour cannot silently become a constant on first edit');
+
+  const signalMaterial=doc.materials[signal],pbr=signalMaterial.pbrMetallicRoughness;
+  signalMaterial.alphaMode='BLEND';
+  pbr.baseColorFactor[3]=.37;
+  pbr.baseColorTexture={index,extensions:{[ext]:transform}};
+  signalMaterial.normalTexture={index};
+  const mixed=await open();
+  const empty={op:'textureSet',name:'Signal',edit:{op:'add',kind:'paint',patch:{name:'Empty'}}};
+  const prepared=await runPaintCommands(mixed,{revision:mixed.revision,operations:[empty]});
+  const copy=await reopenTransfer(prepared,tmp.path,{keepOpen:true});
+  const output=await deliver(copy);
+  const found=output.doc.materials.find(m=>m.name==='Signal');
+  assert.deepEqual(found.pbrMetallicRoughness,pbr);
+  assert.equal(found.alphaMode,'BLEND');
+  assert.ok(found.normalTexture);
+  const view=output.doc.bufferViews[output.doc.images[output.doc.textures[found.pbrMetallicRoughness.baseColorTexture.index].source].bufferView];
+  assert.ok(output.bin.subarray(view.byteOffset??0,(view.byteOffset??0)+view.byteLength).equals(png));
+  console.log('PASS mixed UV1 RGBA + UV0 normal: retained original factors, image bytes and sampler');
+
+  delete signalMaterial.normalTexture;
+  delete signalMaterial.alphaMode;
+  delete pbr.baseColorTexture;
+  pbr.baseColorFactor[3]=1;
+  pbr.metallicRoughnessTexture={index,texCoord:1};
+  const packed=await open();
+  const tinted=await runPaintCommands(packed,{revision:packed.revision,operations:[edit('Signal')]});
+  const tintedGlb=await deliver(tinted);
+  const tintedPbr=tintedGlb.doc.materials.find(m=>m.name==='Signal').pbrMetallicRoughness;
+  assert.deepEqual(tintedPbr.metallicRoughnessTexture,pbr.metallicRoughnessTexture);
+  assert.equal(tintedPbr.metallicFactor,pbr.metallicFactor);
+  assert.equal(tintedPbr.roughnessFactor,pbr.roughnessFactor);
+  assert.notDeepEqual(tintedPbr.baseColorFactor,pbr.baseColorFactor);
+  console.log('PASS UV1 packed metallic/roughness retained alongside UV0 recolour');
+}finally{await stop();}

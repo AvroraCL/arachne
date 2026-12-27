@@ -1,6 +1,8 @@
 import {imageLayerLimit} from './public/image-layer-batch.mjs';
 import {forkDrawing} from './public/drawing-links.mjs';
 import {editSharedShader} from './shared-shader.mjs';
+import {checkSourceChannels,overriddenSourceMaps} from './public/source-uv-channels.mjs';
+import {sourceUvDelivery} from './source-uv-delivery.mjs';
 import {initialSlotBase} from './public/material-focus.mjs';
 import {previewCoversSets} from './public/paint-delivery-jobs.mjs';
 import {replacementPlan} from './public/material-dependencies.mjs';
@@ -292,7 +294,9 @@ export async function withSlotAssets(doc,request,action){
     const view=openSlotEdit({...doc,paint:{...doc.paint,assets:{...doc.paint.assets}}},name,registered,seeds,true);
     return await action(view,(next,edit)=>{
       const scoped=openSlotEdit(next,name,registered,seeds,true);
+      const slot=registered?.textureSlots[name],prior=overriddenSourceMaps(next,name,slot,scoped.paint);
       edit(scoped);
+      checkSourceChannels(next,name,slot,prior,scoped.paint);
       writeSlot(next,scoped);
       pinSurfaceInputs(next);
       validate(next);
@@ -335,7 +339,9 @@ function applyTextureSet(doc,operation,compact,seeds,registered,created){
   }
   if(primary){applySlotEdit(doc);return;}
   const scoped=openSlotEdit(doc,name,registered,seeds,['instance','add','addMasked','base','baseChannels','shader','image'].includes(edit.op));
+  const slot=registered?.textureSlots[name],prior=overriddenSourceMaps(doc,name,slot,scoped.paint);
   applySlotEdit(scoped);
+  checkSourceChannels(doc,name,slot,prior,scoped.paint);
   const reset=edit.op==='remove'||edit.op==='shader'&&!edit.graph;
   writeSlot(doc,scoped,{revertBase:reset?initialSlotBase(doc,name,registered.textureSlots[name]):undefined});
 }
@@ -2592,6 +2598,7 @@ export async function writeModelGlb(doc,request,folder,signal){
 
 async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,run,signal,renderTiles,renderMaterial}){
   stage(j,`写入 GLB，贴图上限 ${j.textureSize??4096} px`);
+  ({bake,textureSetBakes}=await sourceUvDelivery(doc,bake,textureSetBakes));
   const prefix='ARACHNE_GLB_EXPORT ';
   const highResolution=Object.create(null);
   if(j.textureSize===8192){
@@ -2625,6 +2632,7 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
   const {renderLighting:lighting,renderAppearance:appearance,renderOptics:optics,
     renderRegion:region,renderBookmarks:bookmarks}=doc.paint;
   const {visibility:effectiveVisibility,holdout:colHoldout}=renderScope(doc.paint);
+  ({bake:report,textureSetBakes}=await sourceUvDelivery(doc,report,textureSetBakes));
   const {renderer,files,scene,proof}=await preparePathTraceInput({
     settings,bookmark,options:{lighting:layer?.lighting??lighting,layerLightingOverride:layer?.overrideLighting,
       appearance,optics,visibility:effectiveVisibility,region,bookmarks},
