@@ -9,6 +9,7 @@ import {traceTileCache} from './trace-tiles.mjs';
 import {worldKey} from './world-texture.mjs';
 import * as THREE from 'three';
 import {createPathTracingEngine} from './path-tracing-engine.mjs';
+import {stableTraceSamples,isolateTraceDraft} from './trace-sampling-sequence.mjs';
 import {createStudioGround,placeStudioGround,studioGroundVisible,studioTraceCamera,syncStudioFloor,projectLightRig,projectEnvironment} from './path-trace-lighting.mjs';
 import {renderAppearanceDefaults} from './render-appearance.mjs';
 import {completedPathTraceTarget,drawPathTrace,setPathTraceDisplay} from './path-trace-display.mjs';
@@ -90,13 +91,17 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     publish('error','路径追踪不可用，'+error.message);
   }
 
-  function prepare(){
+  function prepare(offline=false){
     if(loading||failed)return;
     loading=true;
     publish('loading','路径追踪，正在准备');
     return createPathTracingEngine(renderer).then(({engine:prepared,library:backend})=>{
       if(disposed||!options.enabled){prepared.dispose();return;}
       engine=prepared;
+      if(!offline){
+        stableTraceSamples(engine);
+        isolateTraceDraft(engine);
+      }
       world=createTraceWorld(engine);
       library=backend;
       engine.tiles.set(2,2);
@@ -312,7 +317,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     async prepareSequence(config={}){
       const {guides,transparent}=config;
       options={enabled:true};
-      await prepare();
+      await prepare(true);
       if(!engine)throw Error(status.text||'无法启动路径追踪');
       const history=useTraceHistory(config);
       if(guides||history){
@@ -332,17 +337,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
           display.fragmentShader=display.fragmentShader.replace('return linearToOutputTexel( res );','res.a=1.; return linearToOutputTexel( res );');
         }
       }
-      // Only the exporter owns this engine. Reset each pixel's scrambled
-      // Sobol sequence on every frame, including the first and resumed frames.
-      // Resetting the default stratified texture alone leaves its first
-      // shuffle different and enumerates correlated 4-D bins at low spp.
-      engine.stableNoise=true;
-      const material=engine._pathTracer.material;
-      material.defines.RANDOM_TYPE=1;
-      // The renderer increments seed before each draw. Start at index zero
-      // to keep power-of-two sample counts aligned with Sobol blocks.
-      material.fragmentShader=material.fragmentShader.replace('sobolPathIndex = uint( seed );','sobolPathIndex = uint( seed - 1 );');
-      material.needsUpdate=true;
+      stableTraceSamples(engine);
       sequence=true;
       engine.renderToCanvas=false;engine.dynamicLowRes=false;
       engine.tiles.set(1,1);engine.renderScale=traceScale(config);

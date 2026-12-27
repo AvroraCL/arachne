@@ -1,6 +1,7 @@
 import {installGlassOptics} from './path-trace-glass.mjs';
 import {useFrameAttributes} from './trace-frame-attributes.mjs';
 import {traceCompiler} from './trace-compiler.mjs';
+import {stableTraceLights} from './trace-sampling-sequence.mjs';
 let backend;
 
 // In 0.0.24 all discarded faces advance by 1e-4 * max(abs(world point)).
@@ -98,6 +99,7 @@ export async function createPathTracingEngine(renderer){
     updateLights(){if(!this.frameReuse?.lights)super.updateLights();}
   }
   const engine=new SequenceTracer(renderer);
+  stableTraceLights(engine);
   useFrameAttributes(engine,renderer);
   installThinSurfaceStep(engine._pathTracer.material);
   installPaintOpacity(engine._pathTracer.material);
