@@ -19,9 +19,9 @@ export async function scalarBrush(base,channel,side,signal){
     });
   }
   return {
-    async stroke(blob,opacity){
+    async stroke(blob,opacity,mask){
       if(!worker)await send({blob:base,side});
-      await send({blob,opacity});
+      await send({blob,opacity,mask});
     },
     finish:()=>worker?send({}):base,
     close:()=>worker?.terminate()

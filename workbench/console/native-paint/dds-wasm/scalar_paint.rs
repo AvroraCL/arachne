@@ -1,6 +1,6 @@
 //! Keep unassociated grayscale data above 8-bit precision while painting.
 //! A worker owns a single big-endian grayscale plane and receives one
-//! compressed brush overlay at a time. Never flatten the base in Canvas.
+//! compressed brush overlay and its optional mask at a time.
 use std::{cell::RefCell, io::Cursor, ptr};
 
 #[derive(Default)]
@@ -16,7 +16,12 @@ thread_local! {static LAYER:RefCell<Layer>=RefCell::default();}
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn paint16_file(size: usize) -> *mut u8 {
     LAYER.with_borrow_mut(|layer| {
-        if layer.done || !(1..=320 * 1024 * 1024).contains(&size) {
+        let limit = if layer.side == 0 {
+            MAX_FILE
+        } else {
+            2 * MAX_FILE
+        };
+        if layer.done || !(1..=limit).contains(&size) {
             return ptr::null_mut();
         }
         layer.file.clear();
@@ -26,6 +31,51 @@ pub extern "C" fn paint16_file(size: usize) -> *mut u8 {
         layer.file.resize(size, 0);
         layer.file.as_mut_ptr()
     })
+}
+
+const MAX_FILE: usize = 320 * 1024 * 1024;
+
+// Decode paired rows in lockstep. A canvas-side destination-in pass would
+// quantize both alpha and red before the high-precision blend.
+fn plane(bytes: &[u8], side: usize) -> Option<(png::Reader<Cursor<&[u8]>>, usize, usize)> {
+    if bytes.is_empty() || bytes.len() > MAX_FILE {
+        return None;
+    }
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND);
+    let png = decoder.read_info().ok()?;
+    let info = png.info();
+    if info.interlaced
+        || info.width != info.height
+        || info.width as usize != side
+        || info.animation_control.is_some()
+        || info.frame_control.is_some()
+    {
+        return None;
+    }
+    let (color, depth) = png.output_color_type();
+    let sample = match depth {
+        png::BitDepth::Eight => 1,
+        png::BitDepth::Sixteen => 2,
+        _ => return None,
+    };
+    Some((png, color.samples() * sample, sample))
+}
+
+fn coverage(mask: &[u8], sample: usize) -> u64 {
+    let value = |s: &[u8]| {
+        if sample == 1 {
+            u64::from(s[0]) * 257
+        } else {
+            u64::from(u16::from_be_bytes([s[0], s[1]]))
+        }
+    };
+    let alpha = if mask.len() % (2 * sample) == 0 {
+        value(&mask[mask.len() - sample..])
+    } else {
+        65535
+    };
+    value(mask) * alpha
 }
 
 impl Layer {
@@ -55,33 +105,44 @@ impl Layer {
         Some(())
     }
 
-    fn stroke(&mut self, opacity: u32) -> Option<()> {
-        if self.done || self.side == 0 || opacity > 100 {
+    fn stroke(&mut self, opacity: u32, mask_offset: usize) -> Option<()> {
+        if self.done || self.side == 0 || opacity > 100 || mask_offset >= self.file.len() {
             return None;
         }
-        let mut decoder = png::Decoder::new(Cursor::new(&self.file));
-        decoder.set_transformations(png::Transformations::EXPAND);
-        let mut png = decoder.read_info().ok()?;
-        let info = png.info();
-        let (color, depth) = png.output_color_type();
-        if info.interlaced
-            || info.width != info.height
-            || info.width as usize != self.side
-            || depth != png::BitDepth::Eight
-            || info.frame_control.is_some()
-        {
+        let split = if mask_offset == 0 {
+            self.file.len()
+        } else {
+            mask_offset
+        };
+        let (overlay, mask) = self.file.split_at(split);
+        let (mut png, stride, 1) = plane(overlay, self.side)? else {
             return None;
-        }
-        let stride = color.samples();
-        const MAX: u32 = 255 * 100;
+        };
+        let mut mask = if mask.is_empty() {
+            None
+        } else {
+            Some(plane(mask, self.side)?)
+        };
+        const FULL_MASK: u64 = 65535 * 65535;
+        const MAX: u64 = 255 * 100 * FULL_MASK;
         for row in self.pixels.chunks_exact_mut(self.side * 2) {
             let overlay = png.next_row().ok()??;
             if overlay.data().len() != self.side * stride {
                 return None;
             }
-            for (dst, src) in row
+            let mask_row = if let Some((reader, step, sample)) = &mut mask {
+                let row = reader.next_row().ok()??;
+                if row.data().len() != self.side * *step {
+                    return None;
+                }
+                Some((row, *step, *sample))
+            } else {
+                None
+            };
+            for (x, (dst, src)) in row
                 .chunks_exact_mut(2)
                 .zip(overlay.data().chunks_exact(stride))
+                .enumerate()
             {
                 let alpha = if stride % 2 == 0 {
                     src[stride - 1]
@@ -91,14 +152,25 @@ impl Layer {
                 if alpha == 0 {
                     continue;
                 }
-                let a = u32::from(alpha) * opacity;
-                let base = u32::from(u16::from_be_bytes([dst[0], dst[1]]));
-                let ink = u32::from(src[0]) * 257;
+                let cover = match &mask_row {
+                    Some((row, step, sample)) => {
+                        coverage(&row.data()[x * step..(x + 1) * step], *sample)
+                    }
+                    None => FULL_MASK,
+                };
+                // 16-bit red * 8-bit stroke alpha * 16-bit mask *
+                // 16-bit mask alpha * percent opacity fits in 63 bits.
+                let a = u64::from(alpha) * u64::from(opacity) * cover;
+                let base = u64::from(u16::from_be_bytes([dst[0], dst[1]]));
+                let ink = u64::from(src[0]) * 257;
                 let value = (ink * a + base * (MAX - a) + MAX / 2) / MAX;
                 dst.copy_from_slice(&(value as u16).to_be_bytes());
             }
         }
         png.finish().ok()?;
+        if let Some((mut reader, _, _)) = mask {
+            reader.finish().ok()?;
+        }
         Some(())
     }
 
@@ -127,8 +199,8 @@ pub extern "C" fn paint16_load(side: usize) -> bool {
 }
 
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
-pub extern "C" fn paint16_stroke(opacity: u32) -> bool {
-    LAYER.with_borrow_mut(|layer| layer.stroke(opacity).is_some())
+pub extern "C" fn paint16_stroke(opacity: u32, mask_offset: usize) -> bool {
+    LAYER.with_borrow_mut(|layer| layer.stroke(opacity, mask_offset).is_some())
 }
 
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
@@ -177,10 +249,10 @@ mod tests {
         let mut overlay = vec![0; 512 * 512 * 4];
         overlay[0..8].copy_from_slice(&[0x91, 0x13, 0x4a, 255, 0x11, 0xff, 0xff, 98]);
         layer.file = file(&overlay, false);
-        assert!(layer.stroke(101).is_none());
-        layer.stroke(47).unwrap();
+        assert!(layer.stroke(101, 0).is_none());
+        layer.stroke(47, 0).unwrap();
         layer.finish().unwrap();
-        assert!(layer.stroke(100).is_none());
+        assert!(layer.stroke(100, 0).is_none());
         let mut png = png::Decoder::new(Cursor::new(&layer.file))
             .read_info()
             .unwrap();
@@ -203,5 +275,43 @@ mod tests {
             samples,
             [expected(0x9191, 255), expected(0x1111, 98), 0x32cd]
         );
+    }
+
+    #[test]
+    fn apply_data_masks_before_rounding_the_stroke() {
+        let mut layer = Layer {
+            file: file(&[0x7e, 0xf5].repeat(512 * 512), true),
+            ..Layer::default()
+        };
+        layer.load(512).unwrap();
+        let overlay = file(&[173, 173, 173, 255].repeat(512 * 512), false);
+        let offset = overlay.len();
+        layer.file = overlay.clone();
+        assert!(layer.stroke(100, offset).is_none());
+        assert!(layer.stroke(100, usize::MAX).is_none());
+        layer
+            .file
+            .extend(file(&[1, 66, 55, 255].repeat(512 * 512), false));
+        layer.stroke(100, offset).unwrap();
+        assert_eq!(
+            u16::from_be_bytes([layer.pixels[0], layer.pixels[1]]),
+            32548
+        );
+        layer.file = overlay;
+        layer
+            .file
+            .extend(file(&[0x18, 0x17].repeat(512 * 512), true));
+        layer.stroke(100, offset).unwrap();
+        let expected =
+            (32548.0_f64 + (0xadad as f64 - 32548.0) * 0x1817 as f64 / 65535.).round() as u16;
+        assert_eq!(
+            u16::from_be_bytes([layer.pixels[0], layer.pixels[1]]),
+            expected
+        );
+        assert_eq!(
+            coverage(&[0x18, 0x17, 0x24, 0x22, 0x33, 0x99, 0xb2, 0x02], 2),
+            0x1817 * 0xb202
+        );
+        assert_eq!(coverage(&[0x88, 0x11, 0, 0], 2), 0);
     }
 }

@@ -60,6 +60,13 @@ async function maskPage(canvas,blob){
     ctx.putImageData(row,0,y);
   }
 }
+// Use matching data masks directly. Canvas changes low bytes and premultiplies
+// faint coverage. Resized masks and non-PNG imports retain the normal fit path.
+async function fitsMask(blob,side){
+  const header=new DataView(await blob.slice(0,29).arrayBuffer());
+  return header.byteLength===29&&header.getUint32(0)===0x89504e47&&header.getUint32(4)===0x0d0a1a0a&&
+    header.getUint32(12)===0x49484452&&header.getUint32(16)===side&&header.getUint32(20)===side&&header.getUint8(28)===0;
+}
 export async function updateStroke(doc,slot,channel,number,index,change,bridge,signal){
   const layout=textureLayout(doc,slot),side=tileSize(layout,number);
   const layers=layout.tiles.find(t=>t.number===number).layers.filter(l=>l.channel===channel);
@@ -68,38 +75,55 @@ export async function updateStroke(doc,slot,channel,number,index,change,bridge,s
   const base=channelSpecs[channel].type==='scalar'
     ?await tilePng(doc,slot,number,channel,signal,true):await read(layers[0].source);
   const brush=await scalarBrush(base,channel,side,signal);
-  const overlay=pageCanvas(side),canvas=brush?null:pageCanvas(side),ctx=canvas?.getContext('2d');
+  const canvas=brush?null:pageCanvas(side),ctx=canvas?.getContext('2d');
+  let overlay;
+  const raster=async(blob,key)=>{
+    if(!overlay)overlay=pageCanvas(side);
+    else overlay.width=side;
+    const ink=overlay.getContext('2d');
+    await draw(ink,blob,key);
+    return ink;
+  };
+  const fittedMask=async blob=>{
+    if(brush&&await fitsMask(blob,side))return blob;
+    await raster(blob,brush?channel:undefined);
+    return png(overlay);
+  };
   try{
     if(!brush)await draw(ctx,base,channel);
     if(change.remove)layers.splice(index,1);
     else layers[index]={...layers[index],...change};
     if(change.mask){
-      await draw(overlay.getContext('2d'),change.mask);
-      edit.mask=await save(files,overlay,'mask.'+number);
+      edit.mask=add(files,await fittedMask(change.mask),'mask.'+number);
       layers[index].mask=files[edit.mask];
     }
     for(const layer of layers){
       if(!layer.visible||!layer.opacity)continue;
       const source=await read(layer.asset),asset=doc.paint.assets[layer.asset];
-      if(brush&&!layer.mask&&asset.width===side&&asset.height===side){
-        await brush.stroke(source,layer.opacity);
+      const maskFile=layer.mask&&(layer.mask instanceof Blob?layer.mask:await read(layer.mask));
+      if(brush){
+        const mask=maskFile&&await fittedMask(maskFile);
+        let stroke=source;
+        if(asset.width!==side||asset.height!==side){
+          await raster(source,channel);
+          stroke=await png(overlay);
+        }
+        await brush.stroke(stroke,layer.opacity,mask);
         continue;
       }
-      overlay.width=side;
-      const ink=overlay.getContext('2d');
-      await draw(ink,source,channel);
-      if(layer.mask){
+      const ink=await raster(source,channel);
+      if(maskFile){
         const mask=pageCanvas(side);
         try{
-          await maskPage(mask,layer.mask instanceof Blob?layer.mask:await read(layer.mask));
+          await maskPage(mask,maskFile);
           ink.globalCompositeOperation='destination-in';ink.drawImage(mask,0,0);
         }finally{mask.width=1;}
       }
-      if(brush)await brush.stroke(await png(overlay),layer.opacity);
-      else{ctx.globalAlpha=layer.opacity/100;ctx.drawImage(overlay,0,0);}
+      ctx.globalAlpha=layer.opacity/100;
+      ctx.drawImage(overlay,0,0);
     }
     edit.output=add(files,brush?await brush.finish():await png(canvas),channel+'.'+number);
     signal.throwIfAborted();
     await bridge.importProjectMaps(files,{id:doc.id,revision:doc.revision},{slot,channel,edits:[edit]});
-  }finally{brush?.close();if(canvas)canvas.width=1;overlay.width=1;}
+  }finally{brush?.close();if(canvas)canvas.width=1;if(overlay)overlay.width=1;}
 }

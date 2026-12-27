@@ -42,15 +42,18 @@ async function image(name,data){
   }
   return key;
 }
-const mix=(value,ink,cover,mask)=>Math.round(value+(ink*257-value)*cover*mask*47/(255*255*100));
+const mix=(value,ink,cover,weight)=>Math.round(value+(ink*257-value)*cover*weight*47/(255*100));
 async function makePage(number){
   const source=new Uint16Array(count*4),combined=new Uint16Array(count*4);
-  const stroke=Buffer.alloc(count*4),mask=Buffer.alloc(count*4);
+  const wide=number===1012;
+  const stroke=Buffer.alloc(count*4),mask=wide?new Uint16Array(count*4):Buffer.alloc(count*4);
   for(let i=0;i<count;i++){
     const v=(i*71+number*213)&65535,r=(i*3+19)&255,a=i%7?255:0,m=(i*13+1)&255;
     source.set([v,0x2301,0x4988,i%9?65535:0],4*i);
-    stroke.set([r,r,r,a],4*i);mask.set([m,m,m,255],4*i);
-    const h=mix(v,r,a,m);
+    stroke.set([r,r,r,a],4*i);
+    const red=wide?(i*821+1)&65535:m,alpha=wide?(i*117+31)&65535:255;
+    mask.set([red,red,red,alpha],4*i);
+    const h=mix(v,r,a,wide?red*alpha/65535**2:m/255);
     combined.set([h,h,h,65535],4*i);
   }
   return {number,size:side,maps:{height:{asset:await image('Height '+number,combined)}},layers:[{
@@ -66,10 +69,11 @@ async function verify(doc,n){
     return sharp(bytes).toColourspace(wide?'rgb16':'srgb').raw({depth:wide?'ushort':'uchar'}).toBuffer();
   };
   const [base,ink,mask,out]=await Promise.all([pixels(layer.source,true),pixels(layer.asset,false),
-    pixels(layer.mask,false),pixels(maps.height.asset,true)]);
+    pixels(layer.mask,n===1012),pixels(maps.height.asset,true)]);
   let diff=0,low=0;
   for(let i=0;i<count;i++){
-    const expected=mix(base.readUInt16LE(i*8),ink[i*4],ink[i*4+3],mask[i*4]);
+    const weight=n===1012?mask.readUInt16LE(i*8)*mask.readUInt16LE(i*8+6)/65535**2:mask[i*4]/255;
+    const expected=mix(base.readUInt16LE(i*8),ink[i*4],ink[i*4+3],weight);
     const actual=out.readUInt16LE(i*8);
     if(expected!==actual)diff++;
     if(actual%257)low++;
