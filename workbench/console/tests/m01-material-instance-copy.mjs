@@ -1,5 +1,10 @@
 // Making a material independent must not introduce another synchronized user.
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import {promisify} from 'node:util';
+import {execFile} from 'node:child_process';
+import {arachneCliPath} from '../paint-tools.mjs';
+import {readUVLayout} from '../mesh-uv.mjs';
 import fs from 'node:fs/promises';
 import {unpack,writer} from '../mesh-glb.mjs';
 import {openM01Fixture} from './m01-fixture.mjs';
@@ -29,6 +34,7 @@ try{
   const linked=read(instance.id);
   const original=linked.paint.layers[0];
   assert.ok(original.instanceId);
+  if(process.argv.includes('--cli'))await checkArchiveFork(linked,asset);
   const result=await editProjectMesh(linked,{revision:linked.revision,operation:{
     type:'assignMaterial',node,nodes:[node],source:material,mode:'copy'
   }});
@@ -240,4 +246,51 @@ async function checkReassignment(doc,name){
     console.log('PASS M-01 reassign only after explicit confirmation of mesh history reset');
   });
   return read(doc.id);
+}
+
+// A CLI fork must behave exactly like Make Independent in the mesh editor,
+// including UV history for both the painted material and the UDIM bitmap.
+async function checkArchiveFork(linked,asset){
+  const {forkProject}=await import('../store.mjs');
+  const {restorePaint,verifyPaint}=await import('../paint.mjs');
+  const start=await forkProject(linked.id,linked,'M-01 CLI fork',{copyPaintAssets:true});
+  const layout=structuredClone(start.paint.textureLayout);
+  layout[material].tiles[0]={number:1001,asset};
+  await runPaintCommands(start,{revision:start.revision,operations:[{op:'textureLayout',layout}]});
+  const p=readUVLayout(unpack(await fs.readFile(start.source.reviewSource)),material).layout[0];
+  const [x,y]=p.vertices.reduce(([a,b],[u,v])=>[a+u/p.vertices.length,b+v/p.vertices.length],[0,0]);
+  const points=p.vertices.map(([u,v],i)=>[i,x+(u-x)*.65,y+(v-y)*.65]);
+  const before=read(start.id);
+  await editProjectMesh(before,{revision:before.revision,operation:{
+    type:'uvEdit',material,keepPaint:true,changes:[{node:p.node,primitive:p.primitive,points}]
+  }});
+  const original=read(start.id),input=path.join(tmp.path,'source.arcd'),output=path.join(tmp.path,'fork.arcd');
+  const cli=async(...args)=>JSON.parse((await promisify(execFile)(arachneCliPath(),[...args,'--json'],
+    {env:{...process.env,ARACHNE_NODE:process.execPath}})).stdout);
+  await cli('project','save','--project',original.id,'--output',input);
+  const result=await cli('part','material','--archive',input,'--output',output,
+    '--name',doc.nodes[node].name,'--make-unique','--roughness','0.37');
+  assert.equal(result.verification.originalPaintAndMasksUnchanged,true);
+  const name=result.derived[0].name;
+  const copy=read((await restorePaint(output,await fs.mkdtemp(path.join(tmp.path,'fork-')))).id);
+  await verifyPaint(copy);
+  assert.equal(copy.paint.textureSets[name].base.roughness,.37);
+  assert.deepEqual(copy.paint.textureLayout[name],original.paint.textureLayout[material]);
+  assert.equal(copy.paint.textureSets[name].layers[0].instanceId,undefined);
+  for(const key of ['material','tileMaterial']){
+    const from=original.paint.uvTransfers.find(row=>row[key]===material);
+    const to=copy.paint.uvTransfers.find(row=>row[key]===name);
+    assert.ok(from&&to);
+    assert.equal(to.from,from.from);
+    if(key==='tileMaterial'){
+      assert.match(to.checksum,/^[a-f0-9]{64}$/);
+      assert.notEqual(to.checksum,from.checksum);
+    }
+  }
+  const changed=await edit(copy,name,update('#773311'));
+  assert.equal(changed.paint.textureSets[name].layers[0].values.color,'#773311');
+  assert.deepEqual(changed.paint.layers,original.paint.layers);
+  assert.deepEqual(changed.paint.textureSets.Signal,original.paint.textureSets.Signal);
+  assert.deepEqual(read(original.id).paint,original.paint);
+  console.log('PASS M-01 CLI independent material, both UV histories, two UDIMs and original linked layers');
 }

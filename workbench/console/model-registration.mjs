@@ -190,14 +190,17 @@ function retainObjectSettings(paint,before,after,copies=[]){
 
 // Texture stacks are scoped by slot. Keep immutable media references, but
 // snapshot editable layer, node and UV history state for each new user.
-export function copyMaterialUsers(doc,copies=[]){
+export function copyMaterialUsers(doc,copies=[],{skipBlankPrimary=false}={}){
   const {paint}=doc;
   for(const {source,name} of copies){
     if(name===doc.source.material||Object.hasOwn(paint.textureSets??{},name)||Object.hasOwn(paint.sourceMaterials??{},name)||
       Object.hasOwn(paint.textureLayout??{},name))
       throw Error('独立材质名称已占用，请先检查现有材质');
     const stack=source===doc.source.material?paint:paint.textureSets?.[source];
-    if(stack?.layers){
+    // A factor-only CLI material has no paint stack to bake. Secondary
+    // stacks, even without layers, may have a separately authored base.
+    const blank=skipBlankPrimary&&stack===paint&&!stack.layers?.length&&!stack.materialGraph&&!stack.baseChannels;
+    if(stack?.layers&&!blank){
       const {base,layers,materialGraph,baseChannels}=stack;
       paint.textureSets??={};
       const copy=structuredClone({base,layers,...materialGraph&&{materialGraph},...baseChannels&&{baseChannels}});

@@ -4,7 +4,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {DATA} from './store.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
-import {updateProjectGlb} from './model-registration.mjs';
+import {copyMaterialUsers,updateProjectGlb} from './model-registration.mjs';
 const execute=promisify(execFile);
 
 // The native command accepts paths only from the registered document and
@@ -22,17 +22,13 @@ export async function editRegisteredParts(doc,request,onCommit){
     const receipt=JSON.parse(stdout);
     if(request.action==='list'||request.action==='design')return {...receipt,project:doc.id,revision:doc.revision};
     const saved=await updateProjectGlb(doc,doc.revision,output,scratch,(next)=>{
+      copyMaterialUsers(next,receipt.derived??[],{skipBlankPrimary:true});
+      const paint=next.paint;
+      const patch=Object.fromEntries(['color','metallic','roughness'].filter(k=>request[k]!=null).map(k=>[k,request[k]]));
       for(const {source,name} of receipt.derived??[]){
-        const paint=next.paint;
-        if(Object.hasOwn(paint.textureSets??{},name)||Object.hasOwn(paint.sourceMaterials??{},name))throw Error('派生材质名已被使用');
-        const patch=Object.fromEntries(['color','metallic','roughness'].filter(k=>request[k]!=null).map(k=>[k,request[k]]));
         const primary=source===doc.source.material;
-        const stack=primary?paint:paint.textureSets?.[source];
-        if(stack&&(stack.layers.length||stack.materialGraph)){
-          const copy=structuredClone({base:stack.base,layers:stack.layers,...(stack.materialGraph?{materialGraph:stack.materialGraph}:{})});
-          Object.assign(copy.base,patch);
-          paint.textureSets={...paint.textureSets,[name]:copy};
-        }
+        const copy=paint.textureSets?.[name];
+        if(copy)Object.assign(copy.base,patch);
         const overrides=paint.sourceMaterials?.[source];
         if(overrides||primary){
           paint.sourceMaterials={...paint.sourceMaterials,[name]:{...(primary?Object.fromEntries(['color','metallic','roughness'].filter(k=>paint.base[k]!=null).map(k=>[k,paint.base[k]])):{}),...structuredClone(overrides),...patch}};

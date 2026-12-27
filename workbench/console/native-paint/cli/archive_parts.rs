@@ -1,6 +1,7 @@
 //! Edit a self-contained archive without registering copies in the user's workspace.
 use super::{registered_scene, scene};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     error::Error,
     fs,
@@ -159,6 +160,47 @@ pub fn edit_archive(input: &Path, output: &Path, request: Value) -> Result<Value
     Ok(result)
 }
 
+// Keep the witness independent from the editor. Tile histories sign the
+// material name as part of the JSON tuple in uv-tile-transfer.mjs.
+fn tile_checksum(row: &Value) -> Result<String> {
+    let bytes = serde_json::to_vec(
+        &[
+            "tileMaterial",
+            "tile",
+            "side",
+            "from",
+            "at",
+            "assets",
+            "current",
+        ]
+        .map(|key| &row[key]),
+    )?;
+    Ok(arachne_paint::file_hash::digest_hex(Sha256::digest(bytes)))
+}
+
+fn append_origins(paint: &mut Value, src: &str, dest: &str, tile: bool) -> Result<()> {
+    let Some(rows) = paint.get_mut("uvTransfers").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    let field = if tile { "tileMaterial" } else { "material" };
+    for i in 0..rows.len() {
+        if rows[i][field] != src {
+            continue;
+        }
+        let mut copy = rows[i].clone();
+        copy[field] = json!(dest);
+        if tile {
+            if rows[i]["checksum"] == tile_checksum(&rows[i])? {
+                copy["checksum"] = json!(tile_checksum(&copy)?);
+            } else if let Some(row) = copy.as_object_mut() {
+                row.remove("checksum");
+            }
+        }
+        rows.push(copy);
+    }
+    Ok(())
+}
+
 fn verify_fork_paint(
     original: &Value,
     reopened: &Value,
@@ -188,15 +230,31 @@ fn verify_fork_paint(
                 }
             }
         };
-        if stack["layers"].as_array().is_some_and(|l| !l.is_empty())
-            || !stack["materialGraph"].is_null()
-        {
+        if stack["layers"].as_array().is_some_and(|layers| {
+            !primary
+                || !layers.is_empty()
+                || !stack["materialGraph"].is_null()
+                || !stack["baseChannels"].is_null()
+        }) {
             let mut copy = json!({"base":stack["base"],"layers":stack["layers"]});
-            if !stack["materialGraph"].is_null() {
-                copy["materialGraph"] = stack["materialGraph"].clone();
+            for layer in copy["layers"].as_array_mut().ok_or("材质层列表无效")? {
+                layer
+                    .as_object_mut()
+                    .ok_or("材质层无效")?
+                    .remove("instanceId");
+            }
+            for key in ["materialGraph", "baseChannels"] {
+                if !stack[key].is_null() {
+                    copy[key] = stack[key].clone();
+                }
             }
             patch(&mut copy["base"]);
             expected["textureSets"][dest] = copy;
+            append_origins(&mut expected, src, dest, false)?;
+        }
+        if let Some(layout) = paint["textureLayout"].get(src) {
+            expected["textureLayout"][dest] = layout.clone();
+            append_origins(&mut expected, src, dest, true)?;
         }
         let overrides = &paint["sourceMaterials"][src];
         if primary || !overrides.is_null() {
