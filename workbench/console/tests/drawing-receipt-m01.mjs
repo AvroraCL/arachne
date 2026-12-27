@@ -65,9 +65,16 @@ export async function checkDrawingReceipt({browser,origin,api,id,evidence,data})
     await page.evaluate(()=>{
       brushStats.thumbnail=0;
       brushStats.materialRefreshes=0;
+      brushStats.titleWrites=0;
+      new MutationObserver(()=>brushStats.titleWrites++).observe(document.querySelector('.editor-area[data-editor=image] .area-local-title'),{childList:true});
       new MutationObserver(()=>brushStats.materialRefreshes++).observe(document.querySelector('#asset-role'),{childList:true});
     });
     const settled=[],confirmed=[];
+    const session=await page.context().newCDPSession(page);
+    await session.send('Performance.enable');
+    const metrics=async()=>Object.fromEntries((await session.send('Performance.getMetrics')).metrics
+      .filter(m=>/^(Layout|RecalcStyle)(Count|Duration)$/.test(m.name)).map(m=>[m.name,m.value]));
+    const before=await metrics();
     page.on('request',request=>{
       if(!request.url().endsWith('/paint/image-live'))return;
       const {revision,documentView,operation,operations,window}=request.postDataJSON();
@@ -84,6 +91,9 @@ export async function checkDrawingReceipt({browser,origin,api,id,evidence,data})
     const saved=await api(base);
     const finalFrame=ed.locator('.document-image-stage[data-preview-revision="'+saved.revision+'"][data-preview-phase="ready"]');
     await finalFrame.waitFor();
+    const layouts=await metrics();
+    await session.detach();
+    for(const key in layouts)layouts[key]=Math.round((layouts[key]-before[key])*(key.endsWith('Duration')?1000:1));
     const last=(await finalFrame.getAttribute('data-stroke-window')).split(',').map(Number);
     assert.ok(confirmed.length>0&&confirmed.every(w=>w.length===4&&w[3]<128),'horizontal dabs must not fetch square tiles');
     assert.deepEqual(last,confirmed.at(-1));
@@ -103,11 +113,13 @@ export async function checkDrawingReceipt({browser,origin,api,id,evidence,data})
       return count;
     },{url:base+'/paint/image-live',revision:saved.revision});
     assert.equal(differences,0,'saved brush strips and the full native render must match');
-    const {bind,thumbnail,materialRefreshes}=await page.evaluate(()=>brushStats);
+    const {bind,thumbnail,materialRefreshes,titleWrites}=await page.evaluate(()=>brushStats);
     assert.deepEqual(strokes(saved).slice(0,-5),strokes(seed));
     assert.equal(strokes(saved).length,strokes(seed).length+5);
     assert.deepEqual(errors,[]);
-    console.log('Brush timings in ms and largest JSON character counts',JSON.stringify({settled,bind,thumbnail,materialRefreshes,confirmed,differences}));
+    console.log('Brush timings in ms and largest JSON character counts',JSON.stringify({settled,bind,thumbnail,materialRefreshes,confirmed,differences,layouts,titleWrites}));
+    assert.equal(titleWrites,0,'a confirmed brush mark must not rebuild the entire drawing toolbar');
+    assert.ok(await ed.getByRole('button',{name:'导出当前图像 PNG',exact:true}).isEnabled());
     assert.equal(materialRefreshes,0,'an unbound drawing stroke must not rebuild hidden material controls');
     assert.ok(bind>0&&bind<2048&&thumbnail>0&&thumbnail<65536);
     await ed.locator('.area-menu>summary').click();

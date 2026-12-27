@@ -940,10 +940,13 @@ export function createDocumentEditor(ctx,bridge){
     if(saved)bridge.strokeSaveSettled(id);
     return saved;
   }
+  let pendingCaption=false;
   function syncStrokeSave(){
     const failure=strokeQueue.failure;
     ctx.root.toggleAttribute('data-saving-strokes',strokeQueue.saving);
-    if(shown)updateViewStatus();
+    const caption=!!failure||strokeQueue.size>1;
+    if(shown&&(caption||pendingCaption))updateViewStatus();
+    pendingCaption=caption;
     recovery.hidden=!failure;
     if(failure){
       const [,docId,layerId,target]=strokeQueue.target;
@@ -961,7 +964,16 @@ export function createDocumentEditor(ctx,bridge){
     if(strokeControlsFrame)return;
     strokeControlsFrame=requestAnimationFrame(()=>{
       strokeControlsFrame=0;
-      if(!disposed)sync();
+      if(disposed||!shown||!project.document)return;
+      if(!['paint','mask'].includes(mode)||strokeQueue.failure||!currentDocument(project)){
+        sync();return;
+      }
+      // Pixel feedback and project revisions already have separate listeners.
+      // A queue notification only changes which controls can accept edits.
+      painter.render();
+      channels.sync();
+      syncImageActions(currentDocument(project),project.imageContext,currentLayer(project));
+      selection.sync();renderSelectionLibrary();syncClipboard();
     });
   }
   const strokeQueue=createImageStrokeQueue({read:()=>project.document,readLatest:bridge.readStrokeProject,
@@ -2485,6 +2497,16 @@ export function createDocumentEditor(ctx,bridge){
     // The matching save finishes this editor's sync immediately after the
     // receipt. Do not rebuild it between publishing and promoting its pixels.
     if(event.imageLayout&&pendingImageEdit&&matchesMoveRun(moveRun))return;
+    if(event.imageLayout&&mode==='paint'&&shown&&brushPreview.length){
+      const mark=strokeQueue.confirmedOperation(project.document.revision);
+      const target=project.imageContext;
+      // This editor's own standalone stroke cannot change the layer tree,
+      // assets or geometry. Other canvases and external revisions still sync.
+      if(mark&&mark.documentId===target?.documentId&&mark.layerId===target.layerId&&target.target!=='mask'){
+        syncStrokePreview();brushTiles.prepare();uvGuide.sync();
+        return;
+      }
+    }
     sync(event.kind==='resource');
   });
   sync();if(mode==='select')selection.choose(selectionShape,{focus:false});else setMode(mode);
