@@ -26,7 +26,7 @@ use crate::feather_mask::{
     AuthoredGradient, AuthoredMask,
     AuthoredMaskSource, AuthoredMaskWarp, DrawingMask, DEFAULT_MASK_SPACE,
 };
-use crate::filters::{alpha_bounds_over, apply_spatial_filter, gaussian_box, plan_spatial_filter, SpatialOptions};
+use crate::filters::{alpha_bounds_over, apply_spatial_filter, plan_spatial_filter, SpatialOptions};
 use crate::framed_document::{pack_frame, pack_mask_frame, pack_mask_grid, write_native_frame_region};
 use crate::image_gradient::{gradient_bounds, gradient_pixels, Clip, Gradient};
 use crate::layer_styles::{apply_styles, StyleBlend};
@@ -112,12 +112,8 @@ fn padded_window_at<'a>(
         if let Some(styles) = layers.get(index).and_then(|layer| layer.styles.as_ref()) {
             padding += styles.window_padding()?;
         }
-        if let Some(feather) = entry["maskFeather"]
-            .as_f64()
-            .filter(|&feather| feather != 0.0)
-        {
-            let reach = 3 * (gaussian_box(feather * density as f64).0 + 1);
-            padding += reach.div_ceil(density);
+        if let Some(feather) = entry["maskFeather"].as_f64() {
+            padding += crate::filter_footprint::mask_margin(feather, density);
         }
     }
     padding += filter_padding;

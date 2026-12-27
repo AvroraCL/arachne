@@ -215,6 +215,21 @@ test('transformed masks sample the original ink across displaced and warped wind
 });
 
 
+test('native tile budget includes layer effects and feather but skips hidden folders',async()=>{
+  const {imageLivePatchPlan}=await import('../public/image-layout.mjs');
+  const shadow={enabled:true,x:18,y:13,blur:5};
+  const blur={id:'soft',kind:'adjustment',adjustment:{type:'gaussianBlur',radius:256}};
+  const ink={id:'ink',kind:'image',styles:{shadow},maskFeather:1.25};
+  const tile=(...layers)=>imageLivePatchPlan({width:8192,height:2048,layers}).detailTile;
+  assert.equal(tile(ink),1280);
+  assert.equal(tile(blur),1022);
+  // 35 editing pixels for the shifted shadow and 5 for the feather.
+  assert.equal(tile(ink,blur),1022-4*(35+5));
+  assert.equal(tile({...ink,styles:{...ink.styles,outline:{enabled:true,width:1.5}}},blur),854);
+  assert.equal(tile({...ink,opacity:0},blur),1022);
+  assert.equal(tile({id:'hidden',kind:'group',visible:false},{...ink,parentId:'hidden'},blur),1022);
+});
+
 test('maximum blur keeps the full halo on a wide draft and odd-origin native detail',async()=>{
   const {imageLivePatchPlan}=await import('../public/image-layout.mjs');
   const {detailRegions}=await import('../public/image-native-detail.mjs');

@@ -188,7 +188,20 @@ try{
     const start=1+((624+y)*1280+624)*4;
     assert.ok(fullBlur.subarray(start,start+128).equals(smallBlur.subarray(1+y*128,1+(y+1)*128)));
   }
-  const unwarped=travel(id,blurred.revision,'undo',2);
+  const maximum=await runPaintCommands(blurred,{revision:blurred.revision,operations:[
+    op('updateLayer',{layerId:'blur',patch:{adjustment:{type:'gaussianBlur',radius:256}}})
+  ]});
+  const {imageLivePatchPlan}=await import('../public/image-layout.mjs');
+  const {detailTile}=imageLivePatchPlan(board(maximum));
+  assert.equal(detailTile,862);
+  const maxRequest=imageNativeRegionInput(maximum,{revision:maximum.revision,documentId,
+    nativeRegion:[3585,513,detailTile,detailTile]});
+  await fs.writeFile(path.join(tmp.path,'nativeDetailMax.json'),JSON.stringify(maxRequest));
+  const maxTile=await livePaint(maxRequest);
+  assert.equal(maxTile[0],78);
+  assert.equal(maxTile.length,1+detailTile*detailTile*4);
+  assert.ok(maxTile.subarray(1).some(byte=>byte!==0));
+  const unwarped=travel(id,maximum.revision,'undo',3);
   assert.deepEqual(board(unwarped),board(restoredMask));
   assert.ok(!projected.equals(await livePaint(warpPreview(unwarped))));
   console.log('PASS M-01 perspective on 8K placed image and linked mask, thumbnail, export, adjoining native tiles and undo');

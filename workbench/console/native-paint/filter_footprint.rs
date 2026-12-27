@@ -48,6 +48,21 @@ pub(crate) fn filter_margin(adjustment: &Value, density: usize) -> Option<usize>
     }
 }
 
+/// Styles and mask blur consume the same margin on top of spatial
+/// adjustments. Keep native and browser tile planning in editing pixels.
+pub(crate) fn style_margin(outline: f64, shadow: Option<[f64; 3]>) -> usize {
+    let shifted = shadow.map_or(0., |[x, y, blur]| x.abs().max(y.abs()) + 3. * blur + 2.);
+    (outline + shifted).ceil() as usize
+}
+
+pub(crate) fn mask_margin(feather: f64, density: usize) -> usize {
+    if feather <= 0. {
+        return 0;
+    }
+    let reach = 3 * (gaussian_box(feather * density as f64).0 + 1);
+    reach.div_ceil(density)
+}
+
 /// Sizes in editing-grid units. Keep the base budget at 2048 physical
 /// pixels and reserve at most one max-radius halo on each side. A scratch
 /// plane must never exceed a full editing grid, even in a magnified view.

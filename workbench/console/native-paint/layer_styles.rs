@@ -32,8 +32,8 @@ impl StyleSpec {
     pub(crate) fn window_padding(&self) -> Option<usize> {
         if self.gradient.is_some() { return None; }
         let outline = self.outline.as_ref().map_or(0.0, |effect| effect.width);
-        let shadow = self.shadow.as_ref().map_or(0.0, |effect| effect.x.abs().max(effect.y.abs()) + 3.0 * effect.blur + 2.0);
-        Some((outline + shadow).ceil() as usize)
+        let shadow = self.shadow.as_ref().map(|effect| [effect.x, effect.y, effect.blur]);
+        Some(crate::filter_footprint::style_margin(outline, shadow))
     }
 }
 

@@ -50,6 +50,8 @@ struct Layer {
     parent_id: Option<String>,
     needs_stack: bool,
     #[serde(default)]
+    hidden: bool,
+    #[serde(default)]
     adjustment: Value,
     #[serde(default)]
     mask_feather: f64,
@@ -66,6 +68,14 @@ impl Layer {
                 effect.x.abs().max(effect.y.abs()) + 3.0 * effect.blur
             })
             + 3.0 * self.mask_feather
+    }
+
+    fn detail_margin(&self) -> usize {
+        let effect = |key: &str| self.styles.get(key).filter(|effect| effect.enabled);
+        let outline = effect("outline").map_or(0., |style| style.width);
+        let shadow = effect("shadow").map(|s| [s.x, s.y, s.blur]);
+        crate::filter_footprint::style_margin(outline, shadow)
+            + crate::filter_footprint::mask_margin(self.mask_feather, 2)
     }
 
     fn supports_local_edits(&self) -> bool {
@@ -96,35 +106,47 @@ pub(super) fn plan(bytes: &[u8]) -> Value {
         && request.frame.into_iter().all(|value| value.fract() == 0.0);
     let mut local_edits = patchable && request.layers.iter().all(Layer::supports_local_edits);
     let mut bleed = vec![0.0; request.layers.len()];
-    if patchable {
-        let layers: HashMap<_, _> = request
-            .layers
-            .iter()
-            .map(|layer| (layer.id.as_str(), (layer, layer.padding())))
-            .collect();
-        // A change can propagate through every spatial adjustment above it.
-        // The renderer separately expands its input around this output region.
-        let mut reach = 0;
-        for (index, layer) in request.layers.iter().enumerate().rev() {
+    let layers: HashMap<_, _> = request
+        .layers
+        .iter()
+        .map(|layer| (layer.id.as_str(), (layer, layer.padding())))
+        .collect();
+    let (mut reach, mut margin, mut extra) = (0, 0, 0);
+    for (index, layer) in request.layers.iter().enumerate().rev() {
+        // Damage propagates through spatial adjustments above the edit.
+        if patchable {
             bleed[index] = reach as f64;
             match crate::filter_footprint::filter_margin(&layer.adjustment, 1) {
-                Some(margin) => reach += margin,
+                Some(radius) => reach += radius,
                 None => local_edits = false,
             }
-            let mut cursor = layers.get(layer.id.as_str());
-            while let Some((layer, padding)) = cursor {
+        }
+        let mut hidden = false;
+        let mut cursor = layers.get(layer.id.as_str());
+        for _ in 0..layers.len() {
+            let Some((node, padding)) = cursor else { break };
+            hidden |= node.hidden;
+            if patchable {
                 bleed[index] += padding;
-                cursor = layer.parent_id.as_deref().and_then(|id| layers.get(id));
             }
+            cursor = node.parent_id.as_deref().and_then(|id| layers.get(id));
+        }
+        if cursor.is_some() {
+            return json!({ "error": "图层父级关系存在循环" });
+        }
+        // Native detail is independent of the active layer. Exclude
+        // hidden folders and their children from the composite margin.
+        if !hidden {
+            margin += crate::filter_footprint::filter_margin(&layer.adjustment, 2).unwrap_or(0);
+            extra += layer.detail_margin();
         }
     }
-    // 8K detail can be requested independently of the active layer.
-    // Allow for the extra editing pixel needed at odd output origins.
-    let margin: usize = request.layers.iter()
-        .filter_map(|layer| crate::filter_footprint::filter_margin(&layer.adjustment, 2))
-        .sum();
-    let room = crate::filter_footprint::preview_limit(margin, 2).saturating_sub(2 * margin);
-    let detail_tile = (room * 2).saturating_sub(2).clamp(1022, 1280);
+    // Only the filter halo can expand the scratch limit. Outline, shadow
+    // and feather must fit inside it. Avoid a flood of tiny jobs on stacks
+    // whose dependencies alone would exceed the renderer's budget.
+    let room = crate::filter_footprint::preview_limit(margin, 2)
+        .saturating_sub(2 * (margin + extra));
+    let detail_tile = (room * 2).saturating_sub(2).clamp(512, 1280);
     json!({ "patchable": patchable, "localEdits": local_edits, "bleed": bleed, "detailTile": detail_tile })
 }
 
