@@ -306,6 +306,15 @@ fn verify_replacement(
     Ok(())
 }
 
+// Keep both names visible in the short registration error receipt, even for
+// long imported identifiers. Do not let a model name split the error line.
+fn display_label(name: &str) -> String {
+    let mut chars = name.chars().filter(|c| !c.is_control() && !matches!(*c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'));
+    let mut label: String = chars.by_ref().take(48).collect();
+    if chars.next().is_some() { label.push('…'); }
+    label
+}
+
 fn verify_layout(
     config: &Config, previous: &RegisteredGlb<'_>, model: &RegisteredGlb<'_>, metadata: &SceneMetadata, uv: &str,
 ) -> Result<()> {
@@ -319,8 +328,12 @@ fn verify_layout(
     for (old, new) in previous.plan.nodes.iter().zip(&model.plan.nodes) {
         let old_name = field::<String>(&names[old.id], "name")?.filter(|name| !name.is_empty())
             .unwrap_or_else(|| format!("Node {}", old.id));
-        if (old.id, old.parent, old_name.as_str()) != (new.id, new.parent, metadata.node_name(new.id)) {
+        if (old.id, old.parent) != (new.id, new.parent) {
             return Err(LAYOUT_CHANGED.into());
+        }
+        if old_name != metadata.node_name(new.id) {
+            return Err(format!("物体 #{} 为「{}」，应为「{}」。请恢复原物体名称和顺序后再更新",
+                new.id, display_label(metadata.node_name(new.id)), display_label(&old_name)).into());
         }
     }
     for (old, new) in previous.plan.primitives.iter().zip(&model.plan.primitives) {
@@ -328,11 +341,26 @@ fn verify_layout(
         let assigned = metadata.label(new.material);
         let derived = config.material_forks.iter().any(|fork|
             fork.source == original && fork.name == assigned && fork.nodes.contains(metadata.node_name(new.node)));
-        if (old.node, old.primitive) != (new.node, new.primitive)
-            || (!derived && (old.mesh != new.mesh || original != assigned))
-            || !config.reproject && previous.primitive(old)?.positions.shape.count != model.primitive(new)?.positions.shape.count
-        {
+        if (old.node, old.primitive) != (new.node, new.primitive) || !derived && old.mesh != new.mesh {
             return Err(LAYOUT_CHANGED.into());
+        }
+        if !derived && original != assigned {
+            let at = format!("{} 图元 #{}", display_label(metadata.node_name(new.node)), new.primitive);
+            if !metadata.names.iter().any(|name| name == original) {
+                return Err(format!("缺少原材质「{}」。{at} 当前使用「{}」，请恢复原材质名后再更新",
+                    display_label(original), display_label(assigned)).into());
+            }
+            return Err(format!("{at} 当前使用「{}」，请重新指定原材质「{}」后再更新",
+                display_label(assigned), display_label(original)).into());
+        }
+    }
+    // Material mismatches cannot be repaired by a topology retry. Diagnose
+    // them before suggesting reprojection for a vertex-count change.
+    if !config.reproject {
+        for (old, new) in previous.plan.primitives.iter().zip(&model.plan.primitives) {
+            if previous.primitive(old)?.positions.shape.count != model.primitive(new)?.positions.shape.count {
+                return Err(LAYOUT_CHANGED.into());
+            }
         }
     }
     if !config.reproject && previous.uv_digest()? != uv {

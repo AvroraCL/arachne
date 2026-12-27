@@ -18,15 +18,26 @@ async function test(kind){
   const uv=rows(model,lid.attributes.TEXCOORD_0,'VEC2');
   const attr=hatch.attributes;
   switch(kind){
+    case 'renamed': model.doc.materials[lid.material].name='Porcelain v2';break;
+    case 'swapped': hatch.material=model.doc.materials.findIndex(m=>m.name==='Alloy');break;
+    case 'object': model.doc.nodes[2].name='Dorsal revision';break;
     case 'shared': attr.TEXCOORD_0=lid.attributes.TEXCOORD_0;break;
     case 'overlap': attr.TEXCOORD_0=out.attribute(uv.flatMap(([u,v])=>[u+.0003,v]),'VEC2',5126);break;
     case 'collapsed': attr.TEXCOORD_0=out.attribute(uv.flatMap(()=>[.2,.2]),'VEC2',5126);break;
   }
   await fs.writeFile(input,out.finish());
   const send=async mode=>updateProjectGlb(doc,doc.revision,input,await fs.mkdtemp(tmp.path+'/glb-'),undefined,undefined,mode);
-  await assert.rejects(send('preview'),kind==='collapsed'
+  const mismatch={
+    renamed:/缺少原材质.*Porcelain.*Dorsal.*图元 #0.*Porcelain v2/,
+    swapped:/Service.*图元 #0.*Alloy.*Porcelain/,
+    object:/物体 #2.*Dorsal revision.*Dorsal/
+  }[kind];
+  if(mismatch){
+    await assert.rejects(send(),mismatch);
+    await assert.rejects(send('preview'),mismatch);
+  }else await assert.rejects(send('preview'),kind==='collapsed'
     ? /Porcelain.*Service.*面 #0.*UV 已退化/
     : /Porcelain.*UV 重叠.*Service.*面 #0.*Dorsal.*面 #0/);
   assert.deepEqual(read(doc.id),doc);
 }
-for(const kind of ['shared','overlap','collapsed'])await test(kind);
+for(const kind of ['renamed','swapped','object','shared','overlap','collapsed'])await test(kind);

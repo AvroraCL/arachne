@@ -119,6 +119,8 @@ When revising an array or similar modifier, the workbench replays downstream sel
 
 Save a copy, apply pending modeling transforms and update the GLB from the File menu. Keep object names, hierarchy and material slots in order. If the UVs, triangle indices or vertex count changed, review the matched and unmatched face counts before confirming. Layers, masks and strokes remain editable. Cancel leaves the original untouched and you can undo an applied update.
 
+If the original material is missing, restore its name in the source file. If it still exists, assign it to the indicated object and primitive again. Unresolved names or assignments block the update.
+
 If some faces are unmatched, select a sample in 迁移涂装. Each material lists up to eight examples, prioritizing distinct objects, primitives and reasons. The preview isolates the new primitive and highlights the affected triangle in orange. Drag to rotate, scroll to zoom, use 聚焦问题面 for a close-up and 查看图元 for an overview. A small face has an orange ring. Click it to zoom in. Cancel leaves the project unchanged. If a primitive is too large or 3D preview is unavailable, open 迁移报告 for the locations and reasons.
 
 - Shared UVs are safe when they sample the same original coordinates. If two different paint regions would land in the same place, or a destination triangle collapses to a point or line, the update stops. Use the object and face numbers to separate the islands or unwrap the affected faces again.

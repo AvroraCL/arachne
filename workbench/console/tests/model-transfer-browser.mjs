@@ -6,7 +6,7 @@ import net from 'node:net';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 
-export async function verifyTransferDialog(directory,id,next,areas){
+export async function verifyTransferDialog(directory,id,next,areas,renamed){
   const socket=net.createServer().listen(0,'127.0.0.1');
   await once(socket,'listening');
   const {port}=socket.address(),base='http://127.0.0.1:'+port;
@@ -35,13 +35,15 @@ export async function verifyTransferDialog(directory,id,next,areas){
     await page.goto(base+'/paint.html?project='+id,{waitUntil:'domcontentloaded'});
     await page.locator('[data-area-mode=modeling]:enabled').click();
     await page.locator('.editor-viewport[data-state=ready]:visible').first().waitFor();
-    await page.locator('.paint-menu summary').getByText('文件',{exact:true}).click();
     const serverRead=async()=>(await fetch(base+'/api/projects/'+id)).json();
     const serverBefore=await serverRead();
-    const choosing=page.waitForEvent('filechooser');
-    await page.locator('#update-project-model').click();
-
-    await (await choosing).setFiles({name:'换模检查.glb',mimeType:'model/gltf-binary',buffer:next});
+    async function choose(name,buffer){
+      await page.locator('.paint-menu summary').getByText('文件',{exact:true}).click();
+      const chooser=page.waitForEvent('filechooser');
+      await page.locator('#update-project-model').click();
+      await (await chooser).setFiles({name,mimeType:'model/gltf-binary',buffer});
+    }
+    await choose('换模检查.glb',next);
     const dialog=page.locator('.transfer-review');
     await dialog.waitFor();
     const msg=await dialog.locator('details div').textContent();
@@ -61,10 +63,7 @@ export async function verifyTransferDialog(directory,id,next,areas){
     assert.equal(requests.length,2);
     assert.ok(requests[1].endsWith('migration=preview'));
     assert.deepEqual(await serverRead(),serverBefore);
-    await page.locator('.paint-menu summary').getByText('文件',{exact:true}).click();
-    const other=page.waitForEvent('filechooser');
-    await page.locator('#update-project-model').click();
-    await (await other).setFiles({name:'检查多个物体.glb',mimeType:'model/gltf-binary',buffer:areas});
+    await choose('检查多个物体.glb',areas);
     await dialog.locator('[data-focus]:enabled').waitFor();
     const samples=dialog.locator('.transfer-list button');
     assert.equal(await samples.count(),8);
@@ -84,6 +83,13 @@ export async function verifyTransferDialog(directory,id,next,areas){
     await dialog.locator('[data-cancel]').click();
     await dialog.waitFor({state:'detached'});
     assert.equal(requests.length,4);
+    assert.deepEqual(await serverRead(),serverBefore);
+    // This file has *both* a removed triangle and a renamed material.
+    // A topology retry cannot resolve the latter. Never upload it twice.
+    await choose('缺少原材质.glb',renamed);
+    await until(async()=>/缺少原材质.*Porcelain.*Dorsal.*Porcelain v2/.test(await page.locator('#status').textContent()),'原材质名');
+    assert.equal(requests.length,5);
+    assert.equal(await dialog.count(),0);
     assert.deepEqual(await serverRead(),serverBefore);
     assert.deepEqual(errors,[]);
     console.log('PASS M-01 transfer inspector cancel preserved revision',serverBefore.revision);

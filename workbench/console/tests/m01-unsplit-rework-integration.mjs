@@ -130,7 +130,9 @@ async function check(kind){
   assert.equal(read(id).revision,before.revision);
   if(kind==='overlay'&&process.argv.includes('--browser')){
     const {verifyTransferDialog}=await import('./model-transfer-browser.mjs');
-    await verifyTransferDialog(tmp.path,id,await fs.readFile(input),edit('areas'));
+    const renamed=unpack(bytes);
+    renamed.doc.materials.find(m=>m.name===material).name='Porcelain v2';
+    await verifyTransferDialog(tmp.path,id,await fs.readFile(input),edit('areas'),writer(renamed.doc,renamed.bin).finish());
   }
   if(kind==='distort'||kind==='overlay'){
     checkIssue(result,kind);

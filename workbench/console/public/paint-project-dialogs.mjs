@@ -124,7 +124,7 @@ export function setupPaintProjectDialogs({
         (migration?'&migration='+migration:''),{method:'POST',headers:{'Content-Type':'model/gltf-binary'},body:file}).then(responseJson);
       try{return await upload();}
       catch(error){
-        if(!/三角形索引或原 UV 已改变|物体层级、网格或材质槽已改变/.test(error.message))throw error;
+        if(!/^(?:三角形索引或原 UV 已改变|物体层级、网格或材质槽已改变)/.test(error.message))throw error;
       }
       $('status').textContent='正在检查可迁移的涂装区域…';
       const {summary,token}=await upload('preview');
