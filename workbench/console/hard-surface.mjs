@@ -540,7 +540,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
   // The shared paint lookup is normalized to 1001. Other tiles can opt
   // into independent PNG transfer after planUVAtlas validates consent.
   const coordinatesOnly=atlas&&!request.operation.transferTile&&(request.operation.tile>1001||request.operation.flatten===true);
-  const transfer=set||copy||coordinatesOnly?undefined:atlas?uvCorrespondence(edits):uvEdit&&request.operation.keepPaint===true?
+  const transfer=set||copy||coordinatesOnly?undefined:atlas?uvCorrespondence(edits):uvEdit&&(request.operation.keepPaint===true||request.operation.transferTile===true)?
     editCorrespondence(current,request.operation.material,edits):undefined;
   if(uvEdit&&!previous)return {bytes:writeUVLayout(target,edits,set),transfer};
   const rebind=capture??new Map();

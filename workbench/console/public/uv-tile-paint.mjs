@@ -16,3 +16,20 @@ export function tilePaintWarning(tile,{method,rotate,correct}){
     return '独立法线贴图需要保持切线方向。请使用打包并关闭旋转和比例校正。';
   }
 }
+
+// Keep legacy keepPaint:true scoped to 1001. A different tile requires
+// explicit consent to leave the material's shared paint stack in place.
+export function manualMapTile({transferTile=false,keepPaint,set=0,tile,size}){
+  if(transferTile===false)return;
+  if(transferTile!==true||set!==0||!Number.isInteger(tile)||tile<1002||tile>1999||
+      keepPaint!==false||!Array.isArray(size)||size.length!==2||size[0]!==size[1]||
+      ![512,1024,2048,4096,8192].includes(size[0])){
+    throw Error('请指定 UV 1 的原瓦片 tile、像素尺寸 size、transferTile:true 和 keepPaint:false。共享涂装不会随动。');
+  }
+  return tile;
+}
+
+export function insideTile(tile,u,v,epsilon=0){
+  const x=(tile-1001)%10,y=-Math.floor((tile-1001)/10);
+  return u>=x-epsilon&&u<=x+1+epsilon&&v>=y-epsilon&&v<=y+1+epsilon;
+}

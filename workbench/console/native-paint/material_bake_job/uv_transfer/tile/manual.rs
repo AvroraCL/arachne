@@ -24,18 +24,39 @@ fn preserves_basis(from: &[Point], to: &[Point]) -> bool {
     let b = coefficients(to);
     let length = a.iter().map(|x| x * x).sum::<f64>();
     let scale = a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>() / length;
+    // Far UDIM rows have coarser f32 spacing than the first row.
+    let magnitude = from
+        .iter()
+        .chain(to)
+        .flatten()
+        .map(|x| x.abs())
+        .fold(1., f64::max);
     scale.is_finite()
         && scale > 0.
-        && a.iter()
-            .zip(b)
-            .all(|(x, y)| (x * scale - y).abs() <= 2. * f32::EPSILON as f64 * (1. + scale))
+        && a.iter().zip(b).all(|(x, y)| {
+            (x * scale - y).abs() <= 2. * f32::EPSILON as f64 * magnitude * (1. + scale)
+        })
 }
 
 impl Guard {
-    pub(super) fn new(src: &[Point], dst: &[Point], side: usize, tangents: bool) -> Result<Self> {
+    pub(super) fn new(
+        src: &[Point],
+        dst: &[Point],
+        side: usize,
+        tangents: bool,
+        tile: usize,
+    ) -> Result<Self> {
         let faces = || src.chunks_exact(3).zip(dst.chunks_exact(3));
-        let mut region = [[1., 0.]; 2];
+        let origin = [((tile - 1001) % 10) as f64, -(((tile - 1001) / 10) as f64)];
+        let mut region = origin.map(|n| [n + 1., n]);
         for (from, to) in faces().filter(|(a, b)| a != b) {
+            if from
+                .iter()
+                .chain(to)
+                .any(|p| (0..2).any(|i| !(origin[i]..=origin[i] + 1.).contains(&p[i])))
+            {
+                return Err("保持独立贴图时，请在同一瓦片内调整整张 UV 面".into());
+            }
             if tangents && !preserves_basis(from, to) {
                 return Err("为保持独立法线贴图方向，请只平移或等比缩放整岛".into());
             }
@@ -59,12 +80,13 @@ impl Guard {
             }
             work += bounds
                 .iter()
-                .map(|b| (b[1].min(1.) - b[0].max(0.)) * side as f64 + 1.)
+                .zip(origin)
+                .map(|(b, n)| (b[1].min(n + 1.) - b[0].max(n)) * side as f64 + 1.)
                 .product::<f64>();
             if work > (side * side * 64) as f64 {
                 return Err("未选中的 UV 过于密集，无法安全转移瓦片贴图".into());
             }
-            let face = [0, 1, 2].map(|i| [to[i][0], 1. - to[i][1]]);
+            let face = [0, 1, 2].map(|i| [to[i][0] - origin[0], 1. - (to[i][1] - origin[1])]);
             visit_face(&face, side, |i, w| {
                 if w.iter().all(|x| *x > 1e-8) {
                     occupied[i / 64] |= 1 << (i % 64);
@@ -105,7 +127,25 @@ mod tests {
     fn protect_unmoved_face_with_top_left_coordinates() {
         let left = [[0., 0.], [0.5, 0.], [0., 0.5]];
         let right = [[0.5, 0.], [1., 0.], [0.5, 0.5]];
-        let mask = Guard::new(&[left, right].concat(), &[right, right].concat(), 8, false).unwrap();
+        let mask = Guard::new(
+            &[left, right].concat(),
+            &[right, right].concat(),
+            8,
+            false,
+            1001,
+        )
+        .unwrap();
+        let far = |p: [Point; 3]| p.map(|[u, v]| [u + 8., v - 99.]);
+        let other = Guard::new(
+            &[far(left), far(right)].concat(),
+            &[far(right), far(right)].concat(),
+            8,
+            false,
+            1999,
+        )
+        .unwrap();
+        assert_eq!(mask.0, other.0);
+        assert!(Guard::new(&far(left), &right, 8, false, 1999).is_err());
         assert!(mask.check(4, [0.5, 0.2, 0.3], [EMPTY; 2], [0; 2]).is_err());
         assert!(mask.check(60, [0.5, 0.2, 0.3], [EMPTY; 2], [0; 2]).is_ok());
         assert!(mask.check(0, [0.5, 0.2, 0.3], [1; 2], [0; 2]).is_err());

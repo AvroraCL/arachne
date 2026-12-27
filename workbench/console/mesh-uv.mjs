@@ -1,5 +1,6 @@
 // The worker reads only the active material. Keep glTF's top-left convention
 // throughout the round trip. The editor converts V for display and input.
+import {insideTile,manualMapTile} from './public/uv-tile-paint.mjs';
 import {validUVVertex} from './public/texture-layout.mjs';
 import {accessorRange,rows,writer,triangles,worldMatrix} from './mesh-glb.mjs';
 import {uvMeshTopology,packedUVAtlas,inspectUV} from './public/uv-selection-geometry.mjs';
@@ -71,9 +72,10 @@ export function analyzeUVLayout(file,name,set=0,size){
   }),size);
 }
 
-export function planUVEdit(file,{material,changes,udim,keepPaint,set=0}){
-  // Only the primary UV set participates in single-tile paint transfer.
-  const transfer=set===0&&keepPaint===true,tiled=udim===true&&!transfer;
+export function planUVEdit(file,operation){
+  const {material,changes,udim,keepPaint,set=0}=operation;
+  const tile=manualMapTile(operation),transfer=set===0&&keepPaint===true;
+  const tiled=!!tile||udim===true&&!transfer;
   const targets=new Map(parts(file,material).map(item=>[item.node+':'+item.primitive,item.part]));
   if(!Array.isArray(changes)||!changes.length)throw Error('请选择要调整的 UV');
   return changes.map(({node,primitive,points,islands:scope})=>{
@@ -85,6 +87,8 @@ export function planUVEdit(file,{material,changes,udim,keepPaint,set=0}){
       if(!Number.isSafeInteger(id)||!vertices[id]||edits.has(id))throw Error('UV 选区无效');
       if(!validUVVertex(u,v,tiled))
         throw Error(tiled?'UV 超出 UDIM 贴图范围':'请将 UV 保持在 0–1 贴图范围内');
+      if(tile&&(!insideTile(tile,...vertices[id])||!insideTile(tile,u,v)))
+        throw Error('保持独立贴图时，原始和移动后的 UV 必须位于瓦片 '+tile+' 内');
       if(transfer&&!validUVVertex(...vertices[id],false))
         throw Error('跨瓦片移动 UV 请先关闭“移动 UV 时保持涂装”');
       edits.set(id,[Math.fround(u),Math.fround(v)]);
@@ -368,7 +372,8 @@ function relaxReport(){
     }
   };
 }
-export function relaxUV(file,{material,set=0,selected,pins,keepPaint},evaluated=file,preview,adaptive=false){
+export function relaxUV(file,operation,evaluated=file,preview,adaptive=false){
+  const {material,set=0,selected,pins,keepPaint}=operation,tile=manualMapTile(operation);
   if(preview!==undefined&&(!Array.isArray(preview)||preview.length!==2||
       preview.some(n=>!Number.isInteger(n)||n<1||n>65536)))throw Error('贴图尺寸无效');
   const report=preview&&relaxReport(),adjusted=preview&&adaptive&&relaxReport();
@@ -385,7 +390,12 @@ export function relaxUV(file,{material,set=0,selected,pins,keepPaint},evaluated=
     const points3=live===part?positions:rows(evaluated,live.attributes.POSITION,'VEC3');
     if(points3.length!==ids.length)throw Error('UV 选区已改变');
     ids.forEach((id,i)=>{if(id!=null)xyz[id]=points3[i];});
-    vertices.forEach((_,i)=>{
+    vertices.forEach((point,i)=>{
+      if(tile&&!insideTile(tile,...point)){
+        if(wanted.has(base+i))throw Error('请只松弛瓦片 '+tile+' 内的 UV');
+        fixed.push(i);
+        return;
+      }
       if(locked.has(base+i))fixed.push(i);
       if(!wanted.size||wanted.has(base+i))movable.push(i);
     });
@@ -412,5 +422,6 @@ export function relaxUV(file,{material,set=0,selected,pins,keepPaint},evaluated=
   if(report)return adjusted?{...report.finish(),adaptive:adjusted.finish()}:report.finish();
   if(!changes.length)throw Error('没有可松弛的内部顶点，边界和固定点保持不动');
   const transfer=set===0&&keepPaint===true;
-  return {type:'uvEdit',material,set,changes,udim:!transfer,keepPaint:transfer};
+  return {type:'uvEdit',material,set,changes,udim:!transfer,keepPaint:transfer,
+    ...tile&&{tile,size:operation.size,transferTile:true}};
 }

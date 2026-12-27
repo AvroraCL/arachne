@@ -54,7 +54,7 @@ pub(super) fn compact(job: &Job) -> Result<Moved> {
     }
     let guard = job
         .manual
-        .then(|| super::manual::Guard::new(&src, &dst, job.side, job.tangents))
+        .then(|| super::manual::Guard::new(&src, &dst, job.side, job.tangents, job.tile))
         .transpose()?;
     let (mut before, mut after) = (Sha256::new(), Sha256::new());
     let mut count = 0;

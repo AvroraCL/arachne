@@ -193,7 +193,7 @@ pub fn prepare_uv_tile(config: &Path) -> Result<Vec<Asset>> {
     if !(1001..=1999).contains(&job.tile)
         || !matches!(job.side, 512 | 1024 | 2048 | 4096 | 8192)
         || !(1..=128).contains(&job.margin)
-        || job.manual && (job.tile != 1001 || job.margin != 1)
+        || job.manual && job.margin != 1
     {
         return Err("瓦片编号、间距或分辨率无效".into());
     }

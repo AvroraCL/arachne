@@ -7,7 +7,7 @@ import {projectDir} from './store.mjs';
 import {publishProjectPreparedAssets} from './project-transaction.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {textureLayout,tileSize} from './public/texture-layout.mjs';
-import {tilePaintBindings,tilePaintWarning} from './public/uv-tile-paint.mjs';
+import {tilePaintBindings,tilePaintWarning,manualMapTile} from './public/uv-tile-paint.mjs';
 
 // Shared UV history tracks material layers. Independent UDIM origins are
 // deliberately keyed by tileMaterial so older shared-stack readers skip them.
@@ -85,18 +85,20 @@ function remember(paint,material,plan,origins,output){
 }
 
 export function tileTransferPlan(doc,op){
-  const manual=(op?.type==='uvEdit'||op?.type==='uvRelax')&&op.keepPaint===true&&(op.set??0)===0;
+  const free=op?.type==='uvEdit'||op?.type==='uvRelax';
+  const local=free?manualMapTile(op):undefined;
+  const manual=!!local||free&&op.keepPaint===true&&(op.set??0)===0;
   if(!manual&&(op?.type!=='uvAtlas'||op.transferTile!==true))return;
-  // Free edits already validate their source and destination in 1001.
+  // Free edits validate their source and destination in the same tile.
   // They have no guaranteed gutter, so never bleed into adjacent charts.
-  const {size,material}=op,number=manual?1001:op.tile;
+  const {size,material}=op,number=manual?(local??1001):op.tile;
   const layout=textureLayout(doc,material),side=tileSize(layout,number);
-  if(!manual&&(!Array.isArray(size)||size[0]!==side||size[1]!==side))throw Error('瓦片尺寸已改变，请重新预览');
+  if((!manual||local)&&(!Array.isArray(size)||size[0]!==side||size[1]!==side))throw Error('瓦片尺寸已改变，请重新预览');
   const tile=layout.tiles.find(t=>t.number===number);
   const warning=!manual&&tilePaintWarning(tile,op);
   if(warning)throw Error(warning);
   const assets=[...new Set(tilePaintBindings(tile).map(([obj,key])=>obj[key]))];
-  if(!assets.length&&manual)return;
+  if(!assets.length&&manual&&!local)return;
   if(!assets.length)throw Error('当前瓦片没有独立贴图');
   for(const id of assets){
     const item=registered(doc,id);
