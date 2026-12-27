@@ -15,6 +15,19 @@ export function matchesOriginalPaint(doc,metadata,sha,equal){
   return equal(paint.base,metadata.base)&&equal(paint.layers[0],metadata.importedLayer);
 }
 
+// Request the native channel catalogue only for registered surfaces
+// that cannot be represented by the standard UV0 paint outputs.
+export function needsSourceChannels(doc,materials){
+  if(doc.source.format!=='glb')return false;
+  for(const list of materials.values()){
+    const m=list.values().next().value,e=m.emissive;
+    if(m.map?.channel>0||m.metalnessMap?.channel>0||m.normalMap?.channel>0||
+      m.aoMap?.channel>0||m.emissiveMap?.channel>0||
+      e&&Math.max(e.r,e.g,e.b)*m.emissiveIntensity>1)return true;
+  }
+  return false;
+}
+
 const pairs=[['color','alpha'],['metallic','roughness']];
 export function retainedSourceChannels(doc,name,slot,stack){
   const uv=slot?.secondaryUv;

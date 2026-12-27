@@ -1,5 +1,5 @@
 import {readTextureCatalogue,projectDocument} from './material-focus.mjs';
-import {retainedSourceChannels,matchesOriginalPaint} from './source-uv-channels.mjs';
+import {retainedSourceChannels,matchesOriginalPaint,needsSourceChannels} from './source-uv-channels.mjs';
 import {instanceBatches} from './viewport-instances.mjs';
 import {simulationPlayer} from './animation-simulation.mjs';
 import {checkRenderedFrame} from './render-validation.mjs';
@@ -1661,13 +1661,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       });
       // Fetch the same native source factors used for export only when
       // materials actually use secondary texture coordinates or HDR emission.
-      if(doc.source.format==='glb'&&[...materials.values()].some(list=>{
-        const material=list.values().next().value;
-        const e=material.emissive;
-        return material.map?.channel>0||material.metalnessMap?.channel>0||material.normalMap?.channel>0||
-          material.aoMap?.channel>0||material.emissiveMap?.channel>0||
-          e&&Math.max(e.r,e.g,e.b)*material.emissiveIntensity>1;
-      })){
+      if(needsSourceChannels(doc,materials)){
         const slots=await readTextureCatalogue(doc);
         if(token!==sequence)return;
         secondaryUvSlots=slots.textureSlots;

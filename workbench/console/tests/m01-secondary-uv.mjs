@@ -338,8 +338,9 @@ async function verifyBinding(project,packed,pristine=false){
       }
       assert.equal(binding.metalFactor,pbr.metallicFactor);
       assert.equal(binding.roughFactor,pbr.roughnessFactor);
+      return binding;
     }
-    await check();
+    const visible=await check();
     for(const name of pristine?['Graphite','Signal']:['Signal','Graphite','Signal']){
       const slot=page.locator('.texture-set-row[aria-label="'+name+'"]:visible');
       await slot.click();
@@ -354,6 +355,20 @@ async function verifyBinding(project,packed,pristine=false){
       await verifyOcclusion(page);
       await verifyPageOpacity(page);
     }
+    const studio=await page.evaluate(async doc=>{
+      const answer=await fetch('/api/extensions',{method:'POST',headers:{'Content-Type':'application/json','X-Arachne-Panel':'extensions'},
+        body:JSON.stringify({action:'enable',id:'photo-studio'})});
+      if(!answer.ok)throw Error(await answer.text());
+      const {createStudio}=await import('/chromove-studio-renderer.mjs');
+      const session=await createStudio(doc,{finish:'paint',size:256},new AbortController().signal);
+      const old=window.lastBinding,last=window.lastSignal;
+      try{
+        window.lastBinding=null;
+        session.draw({pitch:20,yaw:40,light:60,lens:50,roll:0,distance:3,intensity:1,transparent:true},128);
+        return window.lastBinding;
+      }finally{session.dispose();window.lastBinding=old;window.lastSignal=last;}
+    },serverBefore);
+    assert.deepEqual(studio,visible,'摄影棚应保留工作台正在使用的原始 UV、增益和通道');
     assert.deepEqual(await serverRead(),serverBefore);
     if(pristine){
       const unused=await page.evaluate(urls=>performance.getEntriesByType('resource')

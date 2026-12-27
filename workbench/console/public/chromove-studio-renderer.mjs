@@ -4,6 +4,9 @@ import * as T from 'three';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {createViewportModelLoader} from './viewport-model-loader.mjs';
 import {applySurfaceMarks,applySourceFactors,fillLivePaintTextures,updateLivePaintTextures,livePaintTextureSpaces} from './viewport-materials.mjs';
+import {readTextureCatalogue} from './material-focus.mjs';
+import {needsSourceChannels,retainedSourceChannels} from './source-uv-channels.mjs';
+import {paintSampler,bindPaintSampler} from './paint-sampler.mjs';
 import {activePaintChannels} from './paint-channels.mjs';
 import {tilePages,loadStaticPages} from './texture-pager.mjs';
 import {pageBindings} from './texture-page-bindings.mjs';
@@ -30,8 +33,19 @@ function texture(space,size){
 function reportTextures(resources){
   updateTextureUsage(resources,{textures:[...resources].filter(t=>t.isTexture),sources:[]});
 }
+async function originalPrimary(doc,signal){
+  // The server verifies the saved stack and the registered model digest.
+  // Reusing its exact GLB avoids resampling the editable 4K seed.
+  if(doc.source.format!=='glb'||doc.paint.layers.length!==1||!doc.paint.layers[0].maps)return false;
+  const res=await fetch('/api/projects/'+doc.id+'/viewport',{signal});
+  if(!res.ok)throw Error('无法核对原始材质');
+  const info=await res.json();
+  if(info.revision!==doc.revision)throw Error('工程已变化，请关闭摄影棚重新打开');
+  return info.sourcePaintUnchanged&&info.targetMaterial===doc.source.material;
+}
+
 async function applyPaint(model,doc,settings,signal,resources,materialsJson){
-  const opaque=new Set(materialsJson.filter(m=>!m.alphaMode||m.alphaMode==='OPAQUE').map(m=>m.name));
+  const modes=new Map(materialsJson.map(m=>[m.name,m.alphaMode??'OPAQUE']));
   const {paint}=doc,byName=new Map();
   model.traverseVisible(node=>{
     if(!node.isMesh)return;
@@ -50,29 +64,46 @@ async function applyPaint(model,doc,settings,signal,resources,materialsJson){
     const plan=tilePages(layout);
     if(plan.cols)tiled.push({layout,plan,materials,images:plan.pages.some(p=>p.asset)});
   }
-  const stacks=[[doc.source.material,paint],...Object.entries(paint.textureSets??{})]
-    .filter(([name])=>byName.has(name))
-    .map(([name,stack])=>({name,channels:activePaintChannels(stack),materials:byName.get(name)}));
+  const [original,catalogue]=await Promise.all([
+    originalPrimary(doc,signal),
+    needsSourceChannels(doc,byName)?readTextureCatalogue(doc):null
+  ]);
+  signal.throwIfAborted();
+  const stacks=[];
+  for(const [name,stack] of [[doc.source.material,paint],...Object.entries(paint.textureSets??{})]){
+    if(!byName.has(name)||original&&name===doc.source.material)continue;
+    const keep=retainedSourceChannels(doc,name,catalogue?.textureSlots?.[name],stack);
+    const channels=activePaintChannels(stack).filter(key=>!keep?.has(key));
+    if(channels.length)stacks.push({name,channels,materials:byName.get(name),keep});
+  }
   const count=stacks.reduce((sum,s)=>sum+Object.keys(livePaintTextureSpaces(s.channels)).length,0);
   reportTextures(resources);
   const {size,cells}=studioTexturePlan(settings.size,count,tiled,
     resourceBudget.gpuMiB*1024**2,textureUsage().gpu,settings.fixed);
-  for(const {name,channels,materials} of stacks){
+  for(const {name,channels,materials,keep} of stacks){
     const pixels=new Uint8Array(await fetchBytes(doc,'live',{textureSet:name,resolution:size,format:'pbr8',tileBase:true},signal));
     if(pixels.length!==size*size*15)throw Error('材质数据不完整');
     const {maps}=updateLivePaintTextures(null,size,channels,space=>texture(space,size));
     fillLivePaintTextures(pixels,size,maps);
-    for(const t of Object.values(maps)){resources.add(t);t.needsUpdate=true;}
+    const base=materials.values().next().value,hasTiles=textureLayout(doc,name).tiles.length>0;
+    for(const [key,t] of Object.entries(maps)){
+      resources.add(t);t.needsUpdate=true;
+      bindPaintSampler(t,paintSampler(base,key,hasTiles));
+    }
     for(const m of materials){
-      m.color.set(0xffffff);m.map=maps.color;
+      if(!keep?.has('color')){m.color.set(0xffffff);m.map=maps.color;}
       if(m.isMeshStandardMaterial){
-        m.metalnessMap=m.roughnessMap=maps.scalar;m.metalness=m.roughness=1;
-        if(channels.includes('ao'))m.aoMap=maps.scalar;
+        if(!keep?.has('metallic')){m.metalnessMap=maps.scalar;m.metalness=1;}
+        if(!keep?.has('roughness')){m.roughnessMap=maps.scalar;m.roughness=1;}
+        if(channels.includes('ao')){m.aoMap=maps.scalar;m.aoMapIntensity=1;}
         if(maps.normal){m.normalMap=maps.normal;m.normalScale.set(1,1);}
-        if(channels.includes('height')){m.bumpMap=maps.detail;m.bumpScale=.04;}
-        if(maps.emission){m.emissiveMap=maps.emission;m.emissive.set(0xffffff);}
+        if(channels.includes('height')){m.bumpMap=maps.detail;m.bumpScale=.05;}
+        if(maps.emission){m.emissiveMap=maps.emission;m.emissive.set(0xffffff);m.emissiveIntensity=1;}
       }
-      if(channels.includes('alpha')){m.alphaMap=maps.detail;m.transparent=true;m.opacity=1;}
+      if(channels.includes('alpha')){
+        m.alphaMap=maps.detail;m.opacity=1;
+        if(modes.get(name)!=='MASK'){m.transparent=true;m.depthWrite=false;}
+      }
       m.needsUpdate=true;
     }
   }
@@ -83,8 +114,9 @@ async function applyPaint(model,doc,settings,signal,resources,materialsJson){
     resources.add(entry.atlas);
     const alpha=plan.pages.some(p=>p.channel==='alpha');
     for(const m of materials){
-      if(alpha&&!m.alphaTest){m.transparent=true;m.depthWrite=false;}
-      bind(m,entry,'',1,alpha&&!m.alphaMap&&opaque.has(m.userData.sourceMaterial||m.name));
+      const mode=modes.get(m.userData.sourceMaterial||m.name);
+      if(alpha&&mode!=='MASK'){m.transparent=true;m.depthWrite=false;}
+      bind(m,entry,'',1,alpha&&!m.alphaMap&&mode==='OPAQUE');
     }
   }
   return size;
