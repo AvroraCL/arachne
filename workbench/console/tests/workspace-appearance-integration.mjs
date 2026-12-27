@@ -76,7 +76,21 @@ async function checkDenseUV(page){
     draw(1);
     const wideEdge=pixel(50,21);
     disposeUVOverlay(canvas);
-    return {panReads,wire,hidden,before,active,moved,old,restored,dot,filled,overlap,wideFill,outside,wideEdge};
+    // An open center remains empty even under three stacked rings (one
+    // mirrored). A fourth island occupies only the hole. Test both backends.
+    const ring=[[0,1,5],[5,4,0],[1,2,6],[6,5,1],[2,3,7],[7,6,2],[3,0,4],[4,7,3]];
+    const triangles=[0,1,2].flatMap(island=>ring.map(ids=>({island,ids:island===1?ids.toReversed():ids})));
+    triangles.push({island:3,ids:[4,5,6]},{island:3,ids:[6,7,4]});
+    const stack=[];
+    for(const edges of [[],Array(21000).fill({ids:[0,1]})]){
+      const mesh={edges,triangles,points:[[0,0],[1,0],[1,1],[0,1],[.3,.3],[.7,.3],[.7,.7],[.3,.7]]};
+      for(const ids of [[0],[0,1],[0,1,2],[0,1,2,3],[]]){
+        drawUVOverlay(canvas,{width:128,height:128,size:100,left:0,top:0},mesh,3,new Set(ids),vertices,options,null,[0,0]);
+        stack.push([pixel(15,47)[3],pixel(46,52)[3]]);
+      }
+      disposeUVOverlay(canvas);
+    }
+    return {panReads,wire,hidden,before,active,moved,old,restored,dot,filled,overlap,wideFill,outside,wideEdge,stack};
   });
   assert.equal(result.panReads,0,'panning and zooming a dense UV overlay must reuse geometry');
   assert.ok(result.wire[3]>0&&result.hidden[3]===0);
@@ -86,7 +100,9 @@ async function checkDenseUV(page){
   assert.deepEqual(result.restored,result.active);
   assert.ok(result.dot[0]>220&&result.dot[1]>160);
   assert.equal(result.filled[3],88);
-  assert.equal(result.overlap[3],0,'overlapping selected triangles keep even-odd fill');
+  assert.deepEqual(result.overlap,result.filled,'stacked UVs retain a single selection highlight');
+  const expected=[[88,0],[88,0],[88,0],[88,88],[0,0]];
+  assert.deepEqual(result.stack,[...expected,...expected]);
   assert.equal(result.wideFill[3],88);
   assert.equal(result.outside[3],0);
   assert.ok(result.wideEdge[0]>result.wideEdge[2]+100,'2:1 selection follows the shorter V axis');

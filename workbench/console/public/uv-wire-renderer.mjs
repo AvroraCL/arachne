@@ -119,15 +119,11 @@ export function createUVRenderer(){
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,counts[i]);
   }
   function drawSelection(){
-    // Match Canvas evenodd: toggle parity, then shade odd pixels only once.
+    // Shade the first triangle at each pixel and skip all overlapping ones.
     gl.uniform1i(uniform.fillFaces,1);
     gl.vertexAttribDivisor(0,0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,fillStart*4);
     gl.enable(gl.STENCIL_TEST);gl.clear(gl.STENCIL_BUFFER_BIT);
-    gl.colorMask(false,false,false,false);
-    gl.stencilFunc(gl.ALWAYS,0,1);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INVERT);
-    gl.drawArrays(gl.TRIANGLES,0,fillCount);
-    gl.colorMask(true,true,true,true);
-    gl.stencilFunc(gl.NOTEQUAL,0,1);gl.stencilOp(gl.KEEP,gl.KEEP,gl.ZERO);
+    gl.stencilFunc(gl.EQUAL,0,1);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);
     gl.drawArrays(gl.TRIANGLES,0,fillCount);
     gl.disable(gl.STENCIL_TEST);gl.vertexAttribDivisor(0,1);
     gl.uniform1i(uniform.fillFaces,0);

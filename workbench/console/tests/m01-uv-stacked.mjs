@@ -30,6 +30,11 @@ await withUVBrowser(async({base,project,page,a})=>{
   await a.key('Home');
   const box=await a.editor.getByLabel('UV 画布').boundingBox(),x=box.x+u*box.width,y=box.y+v*box.height;
   const click=button=>page.mouse.click(x,y,{button});
+  const center=()=>a.editor.locator('.uv-lines').evaluate(async(canvas,[x,y])=>{
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    const r=canvas.getBoundingClientRect(),g=canvas.getContext('2d');
+    return Array.from(g.getImageData((x-r.x)*canvas.width/r.width,(y-r.y)*canvas.height/r.height,1,1).data);
+  },[x,y]);
   const selected=async part=>{
     const summary=await a.summary.textContent();
     console.log(summary);
@@ -38,6 +43,7 @@ await withUVBrowser(async({base,project,page,a})=>{
   };
   for(const [key,mode] of [['4','岛'],['3','面']]){
     await a.key(key);await click('left');await selected(right);
+    const single=key==='4'&&await center();
     await page.keyboard.down('Alt');await click('left');await page.keyboard.up('Alt');
     await selected(left);
     assert.ok((await a.stage.locator('.uv-notice').textContent()).includes('2 / 2'));
@@ -47,6 +53,12 @@ await withUVBrowser(async({base,project,page,a})=>{
     await click('right');
     await page.getByRole('menuitem',{name:'选择此处全部重叠'+mode,exact:true}).click({timeout:4000});
     assert.equal(await a.stage.getAttribute('data-uv-count'),'2');
+    if(single){
+      const double=await center();
+      console.log('Stack fill',single,double);
+      assert.equal(single[3],88);
+      assert.deepEqual(double,single);
+    }
   }
   assert.equal((await read()).revision,revision+1);
 });

@@ -1,3 +1,5 @@
+import {appendUVTriangle} from './uv-fill-path.mjs';
+
 // Keep the worker's triangle order and map hits back to authored polygon IDs.
 const tests=[
   ['stretch','拉伸 ≥ 1.5 倍','同一面的最大和最小缩放比例'],
@@ -45,10 +47,7 @@ export function inspectionPaths(mesh,result,mode,target){
       Math.max(0,Math.min(8,Math.round(4+Math.log2(value/1000)*4)));
     const group=paths[bin],[a,b,c]=mesh.triangles[i].ids;
     if(counts[bin]++%512===0)group.push(new Path2D());
-    const path=group.at(-1),p=mesh.points[a],q=mesh.points[b],r=mesh.points[c];
-    // Keep mirrored overlaps from cancelling under the nonzero fill rule.
-    const flip=(q[0]-p[0])*(r[1]-p[1])<(r[0]-p[0])*(q[1]-p[1]);
-    path.moveTo(...p);path.lineTo(...(flip?r:q));path.lineTo(...(flip?q:r));path.closePath();
+    appendUVTriangle(group.at(-1),mesh.points[a],mesh.points[b],mesh.points[c]);
   }
   return paths;
 }

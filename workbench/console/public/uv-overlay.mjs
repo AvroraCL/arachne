@@ -1,3 +1,4 @@
+import {appendUVTriangle} from './uv-fill-path.mjs';
 import {uvBounds} from './uv-topology.mjs';
 import {createUVRenderer} from './uv-wire-renderer.mjs';
 
@@ -24,7 +25,7 @@ function geometry(canvas,mesh,mode,selected,vertices){
 function selectionPath({points,triangles},mode,selected){
   const path=new Path2D();
   for(const {ids,face,island} of triangles)if(selected.has(mode===2?face:island)){
-    path.moveTo(...points[ids[0]]);path.lineTo(...points[ids[1]]);path.lineTo(...points[ids[2]]);path.closePath();
+    appendUVTriangle(path,points[ids[0]],points[ids[1]],points[ids[2]]);
   }
   return path;
 }
@@ -125,7 +126,7 @@ export function drawUVOverlay(canvas,{width,height,size,sizeY=size,left,top},mes
     drawInspection?.(g);
     if(!cached?.renderer?.draw(g,ratio,left,top,size,sizeY,mode,options)){
       if(selected.size&&mode>=2){
-        g.fillStyle='#ff922d58';g.fill(selectionPath(mesh,mode,selected),'evenodd');
+        g.fillStyle='#ff922d58';g.fill(selectionPath(mesh,mode,selected));
       }
       g.scale(1/size,1/sizeY);
       drawWires(g,size,sizeY,mesh,mode,selected,vertices,options);
