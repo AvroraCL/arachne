@@ -26,7 +26,7 @@ const dictionary=new Map(Object.entries({
   '无小键盘视图快捷键':'Laptop views','全分辨率预览':'Full resolution preview','材质预览停笔等待':'Preview delay',
   '全局':'Global','全部工作区':'All workspaces','默认操作参考':'Default controls','应用常用键位预设':'Apply keymap preset',
   '套用工作环境':'Workspace preset','插画':'Illustration','涂装':'Texturing','清理贴图缓存':'Clear texture cache',
-  '恢复为副本':'Recover a Copy','清空操作记录':'Clear activity','复制外部工具路径配置':'Copy tool paths',
+  '检查模型':'Check Model','恢复为副本':'Recover a Copy','清空操作记录':'Clear activity','复制外部工具路径配置':'Copy tool paths',
   '发布渠道':'Channel','更新方式':'Update policy','稳定版':'Stable','预览版':'Preview','手动检查':'Manual',
   '每天检查':'Daily','自动下载，重启更新':'Download and update on restart','检查更新':'Check for updates',
   '导入离线包':'Import offline package','下载源与本机版本':'Sources and installed versions','首选镜像':'Primary mirror',

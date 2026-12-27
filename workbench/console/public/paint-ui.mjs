@@ -2326,10 +2326,10 @@ setupPaintSettings({
   apply:applySettings,
   save:desktopSettings.save,
   refresh:refreshSettings,
-  recovery:async token=>{
+  recovery:async(token,options)=>{
     if(!doc)return null;
     const id=doc.id;
-    const data=await api(route()+'/recovery',token?{version:token}:undefined);
+    const data=await api(route()+'/recovery',token?{version:token,...options}:undefined);
     if(doc?.id!==id)throw Error('当前工程已切换，请重新打开设置');
     return data;
   },

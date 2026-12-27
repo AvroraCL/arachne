@@ -6,7 +6,7 @@ import net from 'node:net';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 
-async function withTransferBrowser(directory,id,check){
+export async function withTransferBrowser(directory,id,check){
   const socket=net.createServer().listen(0,'127.0.0.1');
   await once(socket,'listening');
   const {port}=socket.address(),base='http://127.0.0.1:'+port;

@@ -116,6 +116,8 @@
 #settings-form h2{margin-bottom:14px}
 #settings-form h3{margin:16px 0 6px;font-size:13px;color:#acacac}
 #settings-form .studio-row{display:flex;gap:10px;margin:10px 0}
+#settings-form #settings-saving .studio-row>.custom-select{flex:1;min-width:0}
+#settings-form #settings-saving .studio-row>button{flex:none;white-space:nowrap}
 #settings-form .studio-row select{min-width:0;flex:1;padding:6px 9px;background:#323232;border:none}
 .studio-binding{display:grid;grid-template-columns:1fr 1.4fr 26px;gap:8px;align-items:center;margin-bottom:3px;font-size:var(--paint-font-ui,13px)}
 #settings-form .studio-binding button{min-height:27px;padding:4px 8px;border:0}

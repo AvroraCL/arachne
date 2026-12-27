@@ -100,32 +100,62 @@ export function studioSettings(form,changed,recovery){
   const recoveryBar=document.createElement('div'),choices=document.createElement('select');
   recoveryBar.className='studio-row';choices.setAttribute('aria-label','当前工程的可恢复版本');
   recoveryBar.append(choices);savePanel.append(recoveryBar);
-  const restore=button(recoveryBar,'恢复为副本',async()=>{
-    if(!choices.value)return;
-    restore.disabled=true;
+  const tr=(zh,en)=>studio.locale==='en'?en:zh;
+  let generation=0,report=null;
+  const inspect=button(recoveryBar,'检查模型',()=>submitRecovery(true));
+  const restore=button(recoveryBar,'恢复为副本',()=>submitRecovery(false));
+  recoveryNote.setAttribute('role','status');
+  function recoveryBusy(busy){
+    inspect.disabled=choices.disabled=busy;
+    restore.disabled=busy||!choices.value||(choices.value==='current'&&!report?.proof)||Boolean(report?.broken&&!report.proof);
+  }
+  function resetReport(){
+    report=null;
+    recoveryBusy(false);
+    recoveryNote.textContent=choices.value==='current'?tr('检查模型文件。找到缺失文件后，可恢复为独立副本。','Check model files. When missing files are found, recover an independent copy.'):
+      tr('恢复只创建副本，原工程保持不变。','Recovery creates a copy and leaves the original untouched.');
+  }
+  choices.onchange=resetReport;
+  function describeCheck({broken,found,total,proof,examples}){
+    if(!broken)return tr('模型完整，已核对 '+total+' 个文件。','Model verified. Checked '+total+' files.');
+    const files=examples.map(name=>name.replace(/^history\/([0-9a-f]{8})[0-9a-f]+\//,tr('历史 ','History ')+'$1/')).join(', ');
+    const issue=tr('缺失或已变化的文件共 '+broken+' 项','Missing or changed files: '+broken);
+    return issue+' ('+files+(examples.length<broken?'…':'')+') '+(proof?
+      tr('已找到全部匹配文件，可恢复为独立副本。','All files matched. Recover an independent copy.'):
+      tr('仅找到 '+found+' 项，请打开完好的 .arcd 工程包。','Matched '+found+'. Open an intact .arcd archive.'));
+  }
+  async function submitRecovery(checkModel){
+    if(!choices.value||choices.disabled)return;
+    const check=++generation;
+    const options=checkModel?{checkModel}:report?{revision:report.revision,repair:report.proof??undefined}:undefined;
+    recoveryBusy(true);
+    recoveryNote.textContent=checkModel?tr('正在核对本机模型及历史投影…','Checking local models and projection history…'):
+      tr('正在创建恢复副本…','Creating a recovery copy…');
     try{
-      const result=await recovery(choices.value);
-      recoveryNote.textContent='已创建 '+result.name+'，可从文件菜单打开，当前工程保持不变';
-    }catch(e){recoveryNote.textContent=e.message;}
-    finally{restore.disabled=false;}
-  });
-  let generation=0;
+      const result=await recovery(choices.value,options);
+      if(check!==generation)return;
+      report=checkModel?result:null;
+      recoveryNote.textContent=checkModel?describeCheck(result):
+        tr('已创建 '+result.name+'，可从文件菜单打开，当前工程保持不变','Created '+result.name+'. Open it from File. The original is unchanged.');
+    }catch(e){
+      if(check===generation){report=null;recoveryNote.textContent=e.message;}
+    }finally{if(check===generation)recoveryBusy(false);}
+  }
   async function showRecovery(){
     const check=++generation;
     recoveryBar.hidden=true;choices.replaceChildren();recoveryNote.textContent='';
     try{
       const info=await recovery?.();
       if(check!==generation||!info)return;
-      const tr=(zh,en)=>studio.locale==='en'?en:zh;
       const add=(label,key)=>choices.add(new Option(label+new Date(+key.slice(0,13)).toLocaleString(),key));
       for(const key of info.edits??[])if(key.endsWith('.pending'))add(tr('异常退出前 ','Before interruption '),key);
       if(info.draft)choices.add(new Option(tr('恢复草稿 ','Draft ')+new Date(info.draft).toLocaleString(),'draft'));
       for(const key of info.edits??[])if(key.endsWith('.saved'))add(tr('编辑备份 ','Edit backup '),key);
       for(const version of info.versions)add(tr('保存前 ','Before save '),version);
-      recoveryBar.hidden=!choices.length;
-      recoveryNote.textContent=choices.length?tr('可恢复版本（只创建副本）','Recoverable versions (copies only)'):
-        tr('当前工程没有额外的恢复版本','No other versions available');
-    }catch(e){recoveryNote.textContent=e.message;}
+      if(!info.draft)choices.add(new Option(tr('当前工程','Current project'),'current'));
+      recoveryBar.hidden=false;
+      resetReport();
+    }catch(e){if(check===generation)recoveryNote.textContent=e.message;}
   }
   const config=note(get('settings-plugins'),'');
   button(get('settings-plugins'),'复制外部工具路径配置',async()=>{
