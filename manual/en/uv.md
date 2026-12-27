@@ -34,6 +34,10 @@ Pinned islands cannot move. The editor blocks overlaps, moves outside the allowe
 
 Packing preserves island shapes and relative sizes and scales them together to fit. Gaps range from 1 to 128 pixels on the current texture. An 8 px margin on an 8K texture stays 8 px when exported at 8K. Rotation preserves proportions on rectangular textures. Older scripts that omit texture dimensions retain the 4096 × 4096 reference.
 
+Full unwraps and packs enable 紧凑打包 by default. With 2 to 256 islands, the editor compares layouts and keeps the one with more room for texture detail. Plain packs also try tightening the existing layout. Uncheck the option to use the fast arrangement. Partial and pin-protected operations keep their local placement rules.
+
+A density of 99% means a pattern uses about 1% fewer pixels along each axis. Check 保持原尺寸 to require the original scale. If the layout does not fit, reduce the margin or increase the texture resolution.
+
 ### Pack selected islands together
 
 Select at least two islands and leave at least one unselected. Open 自动打包, keep 只处理选中 on, then enable 局部互让. The packer tries to retain the selected islands’ density while leaving unselected islands and protected pins in place. Enable 校正岛比例 to reduce stretch. If space is tight the packer shrinks the selected islands together first. 逐岛利用余量, enabled by default, then uses any remaining room to grow individual islands towards their original size. Disable it to maintain relative sizes. Enable 保持原尺寸 to forbid shrinking and stop when they cannot fit.

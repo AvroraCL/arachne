@@ -1,5 +1,18 @@
 import {showAtlasReport} from './uv-atlas-report.mjs';
 
+// On a plain pack every moved chart has the same pixel scale. Summed
+// triangle areas include the same stacked corners on both sides.
+function layoutArea(layout){
+  let total=0;
+  for(const {vertices,corners} of layout){
+    for(let i=0;i<corners.length;i+=3){
+      const [x,y]=vertices[corners[i]],[a,b]=vertices[corners[i+1]],[c,d]=vertices[corners[i+2]];
+      total+=Math.abs((a-x)*(d-y)-(b-y)*(c-x));
+    }
+  }
+  return total/2;
+}
+
 // Preview a complete texture set including islands held in place. A settings change invalidates Apply until
 // that exact preview has returned from the mesh worker.
 export function showUVAtlas({method,material,size=[4096,4096],request,signal,focus,settings,applied,layout,selection,count,repair,joint=false,originalArea,protectedCharts,set=0}){
@@ -25,6 +38,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
           ${joint||selection&&!repair&&!unwrap&&count>1?'<label class="uv-recover" hidden title="利用剩余空隙尽量恢复各岛的原始大小，岛间相对密度可能不同">逐岛利用余量<input type="checkbox" name="recover" checked></label>':''}
           ${unwrap?'<label>切分角度 (°)<input name="angle" type="number" min="1" max="85" required></label>':''}
           <label>岛间距 (px)<input name="margin" type="number" min="1" max="128" required></label>
+          ${targeted?'':'<label title="完整布局含 2 至 256 个岛时，额外比较空隙中的排列，仅在可容纳更大布局时采用">紧凑打包<input type="checkbox" name="compact"></label>'}
           <label>允许旋转<input type="checkbox" name="rotate"></label>
           <label title="按三维表面的实际比例，整体校正每个岛的拉伸和倾斜">校正岛比例<input type="checkbox" name="correct"></label>
           <label title="相同的表面面积分配相同的贴图面积">统一纹素密度<input type="checkbox" name="normalize"></label>
@@ -49,6 +63,8 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
   const output=form.querySelector('output'),error=form.querySelector('[role=alert]');
   const cancel=form.querySelector('[type=button]'),apply=form.querySelector('[type=submit]');
   fields.margin.value=settings.margin;fields.rotate.checked=settings.rotate;
+  let priorArea;
+  if(fields.compact)fields.compact.checked=settings.compact!==false;
   fields.correct.checked=!!settings.correct;
   fields.normalize.checked=!!settings.normalize;
   if(unwrap)fields.angle.value=settings.angle;
@@ -69,6 +85,10 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
     if(!form.checkValidity()){output.textContent='请检查输入范围';return;}
     output.textContent='正在计算布局…';
     const op={type:'uvAtlas',method,material,size,margin:fields.margin.valueAsNumber,rotate:fields.rotate.checked};
+    if(fields.compact){
+      fields.compact.closest('label').hidden=!!(partial||protect);
+      if(!partial&&!protect&&fields.compact.checked)op.compact=true;
+    }
     if(partial)op.selection=selection;
     if(repair)op.repair=true;
     if(protect){
@@ -122,6 +142,15 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
         drawAtlas(canvas,result.coords,layout,op.selection);
         output.textContent=result.fixed?'移动 '+result.count+' 岛，固定 '+result.fixed+' 岛':
           result.count+' 个 UV 岛 · 占用 '+(result.area*100).toFixed(1)+'%';
+        if(!result.fixed&&!unwrap&&!op.correct&&!op.normalize){
+          priorArea??=layoutArea(layout);
+          if(priorArea>0){
+            const density=100*Math.sqrt(result.area/priorArea);
+            output.append(document.createElement('br'),'像素密度为原来的 '+density.toFixed(1)+'%');
+            if(density<99.95)form.querySelector('.uv-atlas-warning').textContent+='勾选保持原尺寸可禁止缩小。';
+          }
+        }
+        if(op.compact&&result.count>256)form.querySelector('.uv-atlas-warning').textContent+='超过 256 个岛，已使用快速排列。';
         if(result.adjusted)output.append(document.createElement('br'),'拉伸 ≥ 1.5 倍的三角面 '+result.adjusted.join(' → '));
         if(result.report?.length){
           showAtlasReport(report,result.report,layout,result.coords,canvas);
@@ -149,6 +178,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
       await request(op,false,protect);
       if(signal.aborted)return;
       settings.margin=op.margin;settings.rotate=op.rotate;
+      if(fields.compact&&!op.selection)settings.compact=fields.compact.checked;
       settings.normalize=op.normalize;settings.correct=op.correct;
       if(unwrap)settings.angle=op.angle;else settings.keepSize=op.keepSize;
       dialog.close();applied();
