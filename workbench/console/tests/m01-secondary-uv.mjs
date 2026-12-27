@@ -92,7 +92,7 @@ async function deliver(reopened){
     }
   }
   const preview=await run('paint-preview');
-  if(process.argv.includes('--browser')&&reopened.source.material==='Signal'){
+  if(process.argv.includes('--browser')&&reopened.source.material==='Signal'&&!previewUrls){
     previewUrls=[preview.colorUrl,...Object.values(preview.materialUrls??{})];
     setBaseUrl('http://127.0.0.1/');
     const frame=await run('paint-render',{settings:{width:320,height:240,samples:2,maxBounces:2}});
@@ -174,6 +174,9 @@ try{
   console.log('PASS UV1 packed metallic/roughness retained alongside UV0 recolour');
   delete pbr.metallicRoughnessTexture;
   pbr.baseColorTexture={index,extensions:{[ext]:{...transform,texCoord:0}}};
+  const originalSampler={wrapS:33071,wrapT:33648,magFilter:9728,minFilter:9729};
+  const sampler=(doc.samplers??=[]).push(originalSampler)-1;
+  doc.textures[index].sampler=sampler;
   signalMaterial.normalTexture={index,scale:.65};
   const original=await open('Signal');
   const otherEdit=await runPaintCommands(original,{revision:original.revision,operations:[edit('Graphite')]});
@@ -188,6 +191,18 @@ try{
     await verifyBinding(tinted,true);
     console.log('PASS UV1 source channels across material workspace switches');
   }
+  const latest=read(plain.id);
+  const blended=await runPaintCommands(latest,{revision:latest.revision,operations:[
+    {op:'update',id:latest.paint.layers[0].id,patch:{opacity:.59}}
+  ]});
+  const baked=(await deliver(blended)).doc;
+  const material=baked.materials.find(m=>m.name==='Signal');
+  for(const map of [material.pbrMetallicRoughness.baseColorTexture,material.normalTexture]){
+    assert.notEqual(map.index,index);
+    assert.equal(map.extensions?.[ext],undefined,'贴图变换已烘焙，不可再应用');
+    assert.deepEqual(baked.samplers[baked.textures[map.index].sampler],originalSampler);
+  }
+  console.log('PASS UV0 repaint keeps clamp, mirror and filters without doubling texture transforms');
 }finally{await stop();}
 
 // Observe the real Three materials on rendered mesh draws. Both the secondary

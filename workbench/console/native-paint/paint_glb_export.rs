@@ -1,5 +1,6 @@
 //! Export edits to a registered GLB, with optional baked textures for delivery.
 
+mod samplers;
 #[path = "udim_delivery.rs"]
 mod udim_delivery;
 use crate::bicubic_resize::{bilinear_gray, bilinear_rgb_pixels};
@@ -976,6 +977,7 @@ fn export_scene<T>(
     } else {
         Vec::new()
     };
+    samplers::restore(&scene, &mut materials, &mut textures, &config.texture_layout)?;
     let mut asset: Object = required(&scene, "asset")?;
     let mut extras: Object = field(&asset, "extras")?.unwrap_or_default();
     set(
