@@ -8,16 +8,19 @@ export function pageCanvas(width,height=width){
   canvas.width=width;canvas.height=height;
   return canvas;
 }
+export const fullStrokeSurface=side=>({surface:pageCanvas(side),left:0,top:0});
 // Allocate once per gesture, shared by all touched channels and tiles.
 // A precision worker still needs the entire page for its 16-bit blend.
 export function strokeSurfaces(){
-  let remaining=maxStrokePadding;
+  let remaining=maxStrokePadding,regions=0;
   return (side,left,top,width,height)=>{
-    if(side>=1024&&remaining>=side**2&&width>0&&height>0&&width*height<=side**2/2){
+    // Keep room for ordinary edits in the same X-UDIM-Edits header.
+    if(side>=1024&&remaining>=side**2&&regions<32&&width>0&&height>0&&width*height<=side**2/2){
       remaining-=side**2;
+      regions++;
       return {surface:pageCanvas(width,height),left,top};
     }
-    return {surface:pageCanvas(side),left:0,top:0};
+    return fullStrokeSurface(side);
   };
 }
 async function draw(ctx,blob,channel){

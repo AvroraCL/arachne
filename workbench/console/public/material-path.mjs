@@ -1,6 +1,6 @@
 import {CatmullRomCurve3,Vector3} from 'three';
 import {pathStamps} from './uv-selection-geometry.mjs';
-import {pageCanvas} from './texture-layers.mjs';
+import {fullStrokeSurface} from './texture-layers.mjs';
 import {textureInk} from './paint-channels.mjs';
 import {enhanceSelectMenu} from './paint-select.mjs';
 
@@ -59,22 +59,23 @@ export function drawPath(ctx,stamps,diameter,config,channel,ink){
 
 // An 11-byte sample carries UV destination and screen source. Reuse visibility
 // and projection across channels, including changes in tile resolution.
-export function stampOverlay(side,{runs},image){
-  const canvas=pageCanvas(side),ctx=canvas.getContext('2d');
+export function stampOverlay(side,{runs},image,allocate=fullStrokeSurface){
   let x0=side,y0=side,x1=0,y1=0;
   const word=i=>runs.getUint16(i,true);
   for(let i=0;i<runs.byteLength;i+=11){
     const y=word(i),x=word(i+2);
     x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);
   }
+  const layer=allocate(side,x0,y0,x1-x0+1,y1-y0+1);
+  const ctx=layer.surface.getContext('2d',{willReadFrequently:side>=2048});
   const out=ctx.createImageData(x1-x0+1,y1-y0+1);
   for(let i=0;i<runs.byteLength;i+=11){
     const a=4*((word(i)-y0)*out.width+word(i+2)-x0);
     const b=4*(word(i+6)*image.width+word(i+4));
     for(let k=0;k<4;k++)out.data[a+k]=image.data[b+k];
   }
-  ctx.putImageData(out,x0,y0);
-  return canvas;
+  ctx.putImageData(out,x0-layer.left,y0-layer.top);
+  return layer;
 }
 
 // Each row is a link from a signal node to a stamp property. The Rust planner

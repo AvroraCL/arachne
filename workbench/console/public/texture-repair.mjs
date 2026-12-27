@@ -1,21 +1,21 @@
 import {tileSize,textureLayout} from './texture-layout.mjs';
 import {bitmapForTile} from './texture-output.mjs';
-import {pageCanvas} from './texture-layers.mjs';
+import {fullStrokeSurface,pageCanvas} from './texture-layers.mjs';
 
 // Defer reading donors until appendStroke knows the precision of the base.
 // A same-tile clone must use the immutable pixels from before this stroke.
-export function repairOverlay(doc,slot,channel,tile,mode,signal,sources){
+export function repairOverlay(doc,slot,channel,tile,mode,signal,sources,allocate=fullStrokeSurface){
   const layout=textureLayout(doc,slot);
   return (brush,base)=>{
     const read=id=>id===tile.number?base:sources.read(id);
     if(brush)return brush.repair(tile.runs,mode,async id=>({blob:await read(id),donorSide:tileSize(layout,id)}));
-    return repairCanvas(layout,channel,tile,mode,signal,read);
+    return repairCanvas(layout,channel,tile,mode,signal,read,allocate);
   };
 }
 
 // The Rust projector returns 11 bytes per visible texel. Read only the
 // bounding region on each source page and release it before opening the next.
-async function repairCanvas(layout,channel,{number,runs},mode,signal,read){
+async function repairCanvas(layout,channel,{number,runs},mode,signal,read,allocate){
   const side=tileSize(layout,number);
   const pages=new Map();
   let left=side,top=side,right=0,bottom=0;
@@ -31,12 +31,13 @@ async function repairCanvas(layout,channel,{number,runs},mode,signal,read){
     page.x0=Math.min(page.x0,u);page.x1=Math.max(page.x1,u);
     page.y0=Math.min(page.y0,v);page.y1=Math.max(page.y1,v);
   }
-  const canvas=pageCanvas(side),ctx=canvas.getContext('2d');
+  const layer=allocate(side,left,top,right-left+1,bottom-top+1);
+  const ctx=layer.surface.getContext('2d',{willReadFrequently:side>=2048});
   const image=ctx.createImageData(right-left+1,bottom-top+1),out=image.data;
   for(const [id,{x0,y0,x1,y1,n}] of pages){
     signal.throwIfAborted();
     const src=await bitmapForTile(await read(id),channel,{crop:[x0,y0,x1-x0+1,y1-y0+1]});
-    const crop=pageCanvas(src.width);crop.height=src.height;
+    const crop=pageCanvas(src.width,src.height);
     try{
       const c=crop.getContext('2d',{willReadFrequently:true});
       c.drawImage(src,0,0);
@@ -50,6 +51,6 @@ async function repairCanvas(layout,channel,{number,runs},mode,signal,read){
       }
     }finally{src.close();crop.width=1;}
   }
-  ctx.putImageData(image,left,top);
-  return canvas;
+  ctx.putImageData(image,left-layer.left,top-layer.top);
+  return layer;
 }
