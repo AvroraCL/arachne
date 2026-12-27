@@ -60,10 +60,12 @@ export async function editRegisteredParts(doc,request,onCommit){
           paint.sourceMaterials={...paint.sourceMaterials,[name]:{...(primary?Object.fromEntries(['color','metallic','roughness'].filter(k=>paint.base[k]!=null).map(k=>[k,paint.base[k]])):{}),...structuredClone(overrides),...patch}};
         }
       }
-    },receipt.derived?.map(({source,name})=>({source,name,nodes:request.names})));
+    },receipt.derived?.map(({source,name},i)=>({
+      source,name,nodes:receipt.forkUsers?receipt.forkUsers[i].map(index=>request.names[index]):request.names,
+    })));
     // The workbench follows the exact GLB nodes resolved by Rust. Keep their
     // numeric IDs internal so the CLI receipt stays compact.
-    const {nodeIds,lockFrames,...fields}=receipt;
+    const {nodeIds,lockFrames,forkUsers,...fields}=receipt;
     onCommit?.({revision:saved.revision,nodeIds});
     return {...fields,project:saved.id,revision:saved.revision};
   }finally{await fs.rm(scratch,{recursive:true,force:true})}

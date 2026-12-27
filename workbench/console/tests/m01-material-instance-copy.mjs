@@ -274,6 +274,14 @@ async function checkArchiveFork(linked,asset){
     {env:{...process.env,ARACHNE_NODE:process.execPath}})).stdout);
   await checkLongSlotNames(cli);
   await cli('project','save','--project',original.id,'--output',input);
+  const names=doc.nodes.filter(n=>n.mesh!=null&&n.name!=='Service').map(n=>n.name);
+  const many=await cli('part','material','--archive',input,'--output',path.join(tmp.path,'many.arcd'),
+    ...names.flatMap(n=>['--name',n]),'--make-unique','--metallic','0.3');
+  assert.equal(many.forkUsers,undefined);
+  for(const {source,name} of many.derived){
+    const users=new Set(many.verification.bindings.filter(b=>b.source===source).map(b=>b.object));
+    assert.equal(name,source+' · '+names.find(n=>users.has(n)));
+  }
   const result=await cli('part','material','--archive',input,'--output',output,
     '--name',doc.nodes[node].name,'--make-unique','--roughness','0.37');
   assert.equal(result.verification.originalPaintAndMasksUnchanged,true);

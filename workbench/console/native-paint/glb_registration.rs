@@ -419,11 +419,13 @@ fn verify_layout(
                 new.id, display_label(metadata.node_name(new.id)), display_label(&old_name)).into());
         }
     }
+    let forks: HashSet<_> = config.material_forks.iter().flat_map(|fork| {
+        fork.nodes.iter().map(move |node| (fork.source.as_str(), fork.name.as_str(), node.as_str()))
+    }).collect();
     for (old, new) in previous.plan.primitives.iter().zip(&model.plan.primitives) {
         let original = previous.material_label(old.material);
         let assigned = metadata.label(new.material);
-        let derived = config.material_forks.iter().any(|fork|
-            fork.source == original && fork.name == assigned && fork.nodes.contains(metadata.node_name(new.node)));
+        let derived = !forks.is_empty() && forks.contains(&(original, assigned, metadata.node_name(new.node)));
         if (old.node, old.primitive) != (new.node, new.primitive) || !derived && old.mesh != new.mesh {
             return Err(LAYOUT_CHANGED.into());
         }

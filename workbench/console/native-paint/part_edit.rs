@@ -435,7 +435,20 @@ fn material(
     let mut derived = HashMap::new();
     let mut remapped_mesh = HashMap::new();
     let mut copies = Vec::new();
-    for &id in &selected {
+    let mut users: Vec<Vec<usize>> = Vec::new();
+    // Store indices into the selection, not every name for every material.
+    // Shared meshes still have one fork per source, with all actual users.
+    let selected_index: HashMap<_, _> = selected.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+    let mut owners: HashMap<isize, Vec<usize>> = HashMap::new();
+    for primitive in &plan.primitives {
+        if let Some(&index) = selected_index.get(&primitive.node) {
+            let items = owners.entry(primitive.material).or_default();
+            if items.last() != Some(&index) {
+                items.push(index);
+            }
+        }
+    }
+    for (node, &id) in selected.iter().enumerate() {
         let old = doc["nodes"][id]["mesh"]
             .as_u64()
             .ok_or("所选物体不包含网格")? as usize;
@@ -450,7 +463,7 @@ fn material(
             let dest = *derived.entry(slot).or_insert_with(|| {
                 let mut copy = mats[slot].clone();
                 let source = copy["name"].as_str().unwrap_or("").to_owned();
-                let name = fork_name(&source, &names[0], &mut used);
+                let name = fork_name(&source, &names[node], &mut used);
                 copy["name"] = json!(name);
                 let p = &mut copy["pbrMetallicRoughness"];
                 let before = p.clone();
@@ -464,6 +477,7 @@ fn material(
                 if let Some(v) = roughness {
                     p["roughnessFactor"] = json!(v)
                 }
+                users.push(owners.remove(&(slot as isize)).unwrap_or_default());
                 copies.push(json!({"source":source,"name":name,"before":before,"after":p}));
                 mats.push(copy);
                 mats.len() - 1
@@ -476,7 +490,10 @@ fn material(
         doc["nodes"][id]["mesh"] = json!(index);
         remapped_mesh.insert(old, index);
     }
-    Ok(json!({"selected":names,"nodeIds":selected,"derived":copies}))
+    if users.iter().any(Vec::is_empty) {
+        return Err("派生材质缺少对应物体".into());
+    }
+    Ok(json!({"selected":names,"nodeIds":selected,"derived":copies,"forkUsers":users}))
 }
 
 /// Reconstruct the original GLB from the independently reopened copy. Only
@@ -742,6 +759,37 @@ mod tests {
     use super::*;
     use crate::glb_binary::{split_glb, write_glb_stream};
     use std::fs;
+
+    #[test]
+    fn shared_mesh_reports_each_fork_user_once_including_instances() {
+        let mut bytes = Vec::new();
+        crate::primitive_glb::write_primitive_glb("cube", "Body", &mut bytes).unwrap();
+        let (meta, _) = split_glb(&bytes).unwrap();
+        let mut doc: Value = serde_json::from_slice(meta).unwrap();
+        doc["scenes"][0]["nodes"] = json!([0, 1, 2]);
+        doc["nodes"] = json!([
+            {"name":"Left","mesh":0},
+            {"name":"Right","mesh":0},
+            {"name":"Tail","mesh":1}
+        ]);
+        doc["materials"] = json!([{"name":"Shell"},{"name":"Fin"}]);
+        let mut primitive = doc["meshes"][0]["primitives"][0].clone();
+        primitive["material"] = json!(0);
+        doc["meshes"] = json!([
+            {"primitives":[primitive,primitive]},
+            {"primitives":[primitive]}
+        ]);
+        doc["meshes"][1]["primitives"][0]["material"] = json!(1);
+        let scene = ScenePlan::parse(&serde_json::to_vec(&doc).unwrap(), false).unwrap();
+        let names = ["Right".into(), "Tail".into(), "Left".into()];
+        let reply = material(&mut doc, &scene, &names, None, None, Some(0.5)).unwrap();
+        let mut ids = reply["forkUsers"][0].as_array().unwrap().clone();
+        ids.sort_by_key(Value::as_u64);
+        assert_eq!(ids, [json!(0), json!(2)]);
+        assert_eq!(reply["forkUsers"][1], json!([1]));
+        assert_eq!(reply["derived"][0]["name"], "Shell · Right");
+        assert_eq!(reply["derived"][1]["name"], "Fin · Tail");
+    }
 
     #[test]
     fn material_labels_survive_registration_and_collisions() {
