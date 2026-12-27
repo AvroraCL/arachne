@@ -63,13 +63,25 @@ export async function verifyPager(page,origin){
     for(let i=0;i<10;i++)pager.camera('resident'+i,1200);
     await new Promise(r=>setTimeout(r,160));
     const extraPicks=picks-before;
+    const {textureUsage}=await import('/texture-resources.mjs');
+    const doc={id:'probe',source:{material:'Detached'},paint:{textureLayout:{
+      Detached:{size:512,tiles:[{number:1002,color:'#00ff00'}]}
+    }}};
+    pager.sync(doc,new Map());
+    const idle=textureUsage().gpu;
+    pager.sync(doc,new Map([['Detached',true]]));
+    const restored=textureUsage().gpu;
+    pager.sync(doc,new Map());
+    const detached=textureUsage().gpu;
     pager.dispose();material.dispose();geo.dispose();map.dispose();renderer.dispose();
-    return {first,off,again,repeated,duringOrbit,elapsed,movedPage,extraPicks};
+    return {first,off,again,repeated,duringOrbit,elapsed,movedPage,extraPicks,idle,restored,detached};
   });
   console.log('WebGL page samples',results);
   assert.ok(results.duringOrbit,'camera motion must not starve local texture detail');
   assert.equal(results.movedPage,'1001/0/0');
   assert.equal(results.extraPicks,0,'native color must retire pending picks and avoid new ones');
+  assert.ok(results.restored>results.idle);
+  assert.equal(results.idle,results.detached);
   for(const key of ['first','again','repeated'])assert.ok(results[key][1]>200&&results[key][0]<60,key);
   assert.ok(results.off[0]>200&&results.off[1]<60);
 }

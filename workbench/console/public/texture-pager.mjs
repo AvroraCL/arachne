@@ -92,9 +92,12 @@ export function materialPager(host,request,hitAt){
     if(detail.value)textures.push(detail.value);
     updateTextureUsage(entries,entries.size?{textures,sources,slots:entries}:null);
   }
-  function sync(next){
+  function sync(next,materials){
     doc=next;
     const slots=new Set([doc.source.material,...Object.keys(doc.paint.textureSets||{}),...Object.keys(doc.paint.textureLayout||{})]);
+    // A detached stack remains editable, but has no mesh to sample a page.
+    // Keep hidden meshes in the set so toggling visibility requires no fetch.
+    if(materials)for(const name of slots)if(!materials.has(name))slots.delete(name);
     for(const name of entries.keys())if(!slots.has(name))remove(name);
     for(const name of slots){
       const active=name===doc.source.material;
@@ -125,7 +128,8 @@ export function materialPager(host,request,hitAt){
   }
   function bind(material,name,enabled,inspection=''){
     const entry=entries.get(name);
-    const present=inspection?entry?.pages.some(p=>p.channel===inspection):entry?.tiles.length||entry?.raw;
+    const present=inspection?entry?.pages.some(p=>p.channel===inspection):
+      entry?.tiles.length?entry.pages.length:entry?.raw;
     const page=enabled&&present?entry:null;
     apply(material,page,inspection);
   }
