@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {nativeSelectionMove,nativeSelectionSize,rememberSelectionAlpha,rememberInverseSelection,selectionMask} from '../public/drawing-selection-mask.mjs';
+import {nativeSelectionDelta,nativeSelectionMove,nativeSelectionSize,rememberSelectionAlpha,rememberInverseSelection,selectionMask} from '../public/drawing-selection-mask.mjs';
 
 function sample({board={},layer={},request={},image={},nativeSize}={}){
   const source={id:'source',kind:'image',asset:'mark',x:.375,y:.5,scale:.5,rotation:0,stretch:[1,1],...layer};
@@ -151,6 +151,7 @@ test('native nudges retain image and mask precision and never uncover an initial
   const step=1/8192;
   const options={nativeSize:[1,256],layer:{x:.5,scale:1},image:{width:8192,height:4096}};
   const {canvas,assets,region}=sample(options);
+  assert.deepEqual(nativeSelectionDelta(region,state,78.5*step,-78.5*step),[79*step,-79*step]);
   const shift=nativeSelectionMove(region,state,[step,0]);
   assert.deepEqual(shift.nativeMask.maskRaster.rect,[step,.25,1+step,.75]);
   const moved={...region,outline:{}};

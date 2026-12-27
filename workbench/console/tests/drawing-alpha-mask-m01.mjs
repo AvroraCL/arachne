@@ -332,6 +332,34 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   assert.deepEqual(back.selection,position);
   const final=await moveLine('ArrowRight');
   assert.deepEqual(final.selection,right.selection);
+  // Drag the broad area by an odd number of native pixels. Returning
+  // along the same path must preserve the fine line as well.
+  const canvas=await editor.getByLabel('图像文档画布',{exact:true}).boundingBox();
+  const dx=Array.from({length:40},(_,n)=>n+10).find(n=>{
+    const pixels=n*width/canvas.width;
+    return Math.round(pixels)%2===1&&Math.abs(Math.round(pixels)-pixels)<.2;
+  });
+  assert.ok(dx);
+  const start=Math.round(canvas.x+(bounds[1]+129-20)*canvas.width/width);
+  const drag=async (from,to)=>{
+    const pending=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/paint/image-select'),{timeout:5000});
+    const y=Math.round(canvas.y+canvas.height/2);
+    await page.mouse.move(from,y);
+    await page.mouse.down();
+    await page.mouse.move(to,y,{steps:4});
+    await page.mouse.up();
+    const result=await pending;
+    if(!result.ok())throw Error(await result.text());
+    await editor.getByText('正在计算选区…',{exact:true}).waitFor({state:'hidden'});
+    return {input:result.request().postDataJSON(),selection:(await result.json()).selection};
+  };
+  const movedByMouse=await drag(start,start+dx);
+  const expectedDrag=Math.round(dx*width/canvas.width);
+  const actualDrag=(movedByMouse.input.nativeMask.maskRaster.rect[0]-final.input.nativeMask.maskRaster.rect[0])*width;
+  assert.equal(actualDrag,expectedDrag);
+  console.log('M-01 drag by native pixels',{expectedDrag,actualDrag,size:movedByMouse.selection.nativeSize});
+  assert.deepEqual(movedByMouse.selection.nativeSize,expectedSize);
+  assert.deepEqual((await drag(start+dx,start)).selection,right.selection);
   await button.click();
   await until(async()=>(await target()).maskEnabled,'创建微移蒙版');
   const nudged=await mask16();

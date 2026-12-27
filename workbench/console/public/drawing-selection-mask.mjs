@@ -74,12 +74,18 @@ export function nativeSelectionSize(region,{canvasRect,canvasSize}){
 // Free-standing selections move against their frozen source, never a
 // resampled copy of the previous position. Cropped/white-base sources need
 // an explicit snapshot before they can move without exposing hidden data.
-export function nativeSelectionMove(region,state,[dx,dy]){
+export function nativeSelectionDelta(region,state,dx,dy){
   if(!nativeSelectionSize(region,state))return;
   const ref=original(region);
   if(ref.base!==0||(ref.clipped&&!ref.moved)||ref.direct)return;
-  const {asset,channel,inverted,rect,transform}=ref;
-  const delta=[dx,dy].map(v=>Math.round(v*editingSide*2)/(editingSide*2));
+  const side=editingSide*2;
+  return [dx,dy].map(v=>Math.sign(v)*Math.round(Math.abs(v)*side)/side);
+}
+
+export function nativeSelectionMove(region,state,[dx,dy]){
+  const delta=nativeSelectionDelta(region,state,dx,dy);
+  if(!delta)return;
+  const {asset,channel,inverted,rect,transform}=original(region);
   const maskRaster={asset,rect:rect.slice(),...(channel&&{channel}),...(inverted&&{inverted})};
   const nativeMask={maskRaster};
   if(transform)nativeMask.maskTransform=transform.map((v,i)=>i<4?v:v+delta[i-4]);
