@@ -35,7 +35,7 @@ function comparison(canvas,layout,changes,size){
 }
 
 const ratio=value=>value==null||value===0?'—':value.toFixed(3)+'×';
-export function showUVRelax({material,set,layout,size,selected,preview,commit,focus,signal}){
+export function showUVRelax({material,set,tile,layout,size,selected,preview,commit,focus,signal}){
   const dialog=document.createElement('dialog');
   dialog.className='paint-form-dialog uv-atlas-dialog uv-relax-dialog';
   dialog.setAttribute('aria-label','松弛 UV');
@@ -69,7 +69,8 @@ export function showUVRelax({material,set,layout,size,selected,preview,commit,fo
   const apply=el('[type=submit]'),cancel=el('[type=button]');
   el('header span').textContent='UV '+(set+1);
   el('strong').textContent=material;
-  el('p').textContent=(selected?'已选 '+selected+' 个顶点':'全部内部顶点')+'，固定点和边界不动。';
+  el('p').textContent=(selected?'已选 '+selected+' 个顶点':'全部内部顶点')+'，固定点和边界不动。'+
+    (tile?'仅转移瓦片 '+tile+' 的独立贴图和蒙版，共享涂装不会随动。':'');
   let changes,writing=false,confirm=false;
   function display(classic){
     const result=adaptive.checked&&classic.adaptive||classic;

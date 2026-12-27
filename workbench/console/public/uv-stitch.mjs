@@ -1,14 +1,17 @@
+import {insideTile} from './uv-tile-paint.mjs';
 import {validUVVertex,udimAt} from './texture-layout.mjs';
 import {findUVStitches,stitchUV} from './uv-selection-geometry.mjs';
 import {uvSeamPartners} from './uv-topology.mjs';
 
 // Pair by source edge identity before comparing any coordinates. Do not
 // guess the partner from a nearby UV, even for apparently identical shells.
-export function stitchUVIsland(mesh,edge,size,{pins=mesh.pins,keepPaint=false}={}){
+export function stitchUVIsland(mesh,edge,size,{pins=mesh.pins,keepPaint=false,tile}={}){
   const peer=uvSeamPartners(mesh).get(edge);
   if(peer==null)throw Error('请选择两座 UV 岛之间的一条配对接缝');
   const target=mesh.edges[edge],source=mesh.edges[peer],island=source.island;
   if(island===target.island)throw Error('同一座岛的开口无法通过整岛变换缝合');
+  if(tile&&[target,source].some(edge=>chartTile(mesh,mesh.groups[3][edge.island])!==tile))
+    throw Error('保持独立贴图时，两座岛需在同一瓦片内');
   if(pins?.size&&mesh.groups[3][island].some(i=>pins.has(i)))throw Error('移动岛上有固定点，请交换方向或先取消固定');
   const moving=[],triangles=mesh.triangles.map((t,i)=>{
     if(t.island===island)moving.push(i);
@@ -18,6 +21,7 @@ export function stitchUVIsland(mesh,edge,size,{pins=mesh.pins,keepPaint=false}={
   const next=new Map();
   let tiled=false;
   for(const [i,u,v] of points){
+    if(tile&&!insideTile(tile,u,v))throw Error('缝合后超出瓦片 '+tile+'，请交换固定侧');
     if(keepPaint&&!validUVVertex(...mesh.points[i],false))throw Error('保持涂装时，原始岛需位于 0–1 范围内');
     if(!validUVVertex(u,v,!keepPaint))throw Error(keepPaint?'保持涂装时，缝合后需位于 0–1 范围内':'缝合后超出 UDIM 贴图范围');
     if(!validUVVertex(u,v,false))tiled=true;
@@ -56,15 +60,15 @@ export function chartTile(mesh,ids){
   return udimAt(u+.5,v-.5)?.number;
 }
 
-export function stitchCandidates(mesh,size,{pins=mesh.pins,keepPaint=false}={}){
-  const edges=[],protectedIslands=new Set();
+export function stitchCandidates(mesh,size,{pins=mesh.pins,keepPaint=false,independent=[]}={}){
+  const edges=[],protectedIslands=new Set(),enabled=new Set(independent);
   const tiles=mesh.groups[3].map((ids,i)=>{
     if(pins?.size&&ids.some(id=>pins.has(id)))protectedIslands.add(i);
     return chartTile(mesh,ids);
   });
   for(const [id,peer] of uvSeamPartners(mesh)){
     const target=mesh.edges[id],source=mesh.edges[peer],tile=tiles[target.island];
-    if(!tile||tile!==tiles[source.island]||keepPaint&&tile!==1001)continue;
+    if(!tile||tile!==tiles[source.island]||keepPaint&&tile!==1001&&!enabled.has(tile))continue;
     if(source.island===target.island||protectedIslands.has(source.island))continue;
     edges.push([id,source.island,...source.ids,...target.ids,tile]);
   }

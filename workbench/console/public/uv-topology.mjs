@@ -1,3 +1,4 @@
+import {insideTile} from './uv-tile-paint.mjs';
 import {validUVVertex} from './texture-layout.mjs';
 import {transformUVPairs,uvSelectionLink} from './uv-selection-geometry.mjs';
 
@@ -180,7 +181,7 @@ function islandContacts(mesh,vertices,selected){
   }};
 }
 
-export function uvTransform(mesh,selection,udim=false,aspect=1,islands){
+export function uvTransform(mesh,selection,udim=false,aspect=1,islands,tile){
   const ids=[...selection],pairs=new Float64Array(ids.length*2);
   const contacts=islands&&islandContacts(mesh,selection instanceof Set?selection:new Set(ids),islands);
   const prepare=()=>contacts?.prepare();
@@ -195,7 +196,7 @@ export function uvTransform(mesh,selection,udim=false,aspect=1,islands){
     let valid=true;
     ids.forEach((id,i)=>{
       const u=result[i*2],v=result[i*2+1];
-      if(!validUVVertex(u,v,udim,1e-8))valid=false;
+      if(!validUVVertex(u,v,udim,1e-8)||tile&&!insideTile(tile,u,v,1e-8))valid=false;
       mesh.points[id]=[u,v];
     });
     mesh.positionVersion=(mesh.positionVersion??0)+1;

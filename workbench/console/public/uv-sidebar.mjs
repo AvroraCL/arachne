@@ -24,10 +24,11 @@ export function createUVSidebar({resolution,pages,options,cursor,button,make,tog
   };
   const check=(parent,key,title)=>{
     const input=field(parent,title,{type:'checkbox'},()=>toggle(key));
-    if(key==='keepPaint')input.title='仅限 UV 1 的 1001 瓦片，包含独立贴图和蒙版。其他瓦片请用自动打包。';
+    if(key==='keepPaint')input.title='UV 1 在同一瓦片内随动。1001 以外仅保留独立贴图和蒙版。';
     toggles.push([input,key]);
   };
-  const unit=i=>options.pixelUnits?resolution(i):1;
+  let tilePixels;
+  const unit=i=>options.pixelUnits?tilePixels??resolution(i):1;
   let bounds,ready=false;
   const transform=section(0,'UV 顶点'),summary=make('div','uv-panel-text');
   transform.append(summary);
@@ -90,14 +91,15 @@ export function createUVSidebar({resolution,pages,options,cursor,button,make,tog
       input.value=next;input.dispatchEvent(new Event('range-ui'));
     }
   }
-  return ({mesh,vertices,keepPaint,pending,material,tool})=>{
-    dimensions.textContent=resolution()+' × '+resolution(1)+' px';
+  return ({mesh,vertices,keepPaint,pending,material,tool,tile,side})=>{
+    tilePixels=side;
+    dimensions.textContent=tile?'UDIM '+tile+'　'+side+' × '+side+' px':resolution()+' × '+resolution(1)+' px';
     ready=!!mesh&&!pending;
     bounds=vertices.size?uvBounds(mesh.points,vertices):null;
     summary.textContent=bounds?'已选 '+vertices.size+' 个顶点':'未选择 UV';
     const values=bounds?[bounds.center[0],1-bounds.center[1],bounds.width,bounds.height]:[];
     inputs.forEach((input,i)=>{
-      input.max=String(unit(i)*(keepPaint?1:i%2?100:10));
+      input.max=String(unit(i)*(keepPaint&&!tile?1:i%2?100:10));
       input.dataset.scrubSpeed=options.pixelUnits?'1':'.01';
       input.dataset.scrubDisplayMax=String(unit(i)*Math.max(1,Math.ceil(values[i]??1)));
       input.disabled=!ready||!bounds||(i>=2&&!values[i]);

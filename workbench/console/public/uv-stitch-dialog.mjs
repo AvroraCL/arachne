@@ -36,7 +36,7 @@ function draw(canvas,mesh,size,target,source,next){
   }
 }
 
-export function showUVStitch({mesh,ids,set,material,size,signal,focus,keepPaint,commit}){
+export function showUVStitch({mesh,ids,set,material,size,signal,focus,keepPaint,tile,commit}){
   const [edge,second]=ids,peer=uvSeamPartners(mesh).get(edge);
   if(peer==null||ids.length>2||second!=null&&second!==peer)throw Error('请选择一条接缝或同一条接缝的两侧');
   if(mesh.edges[edge].island===mesh.edges[peer].island)throw Error('同一座岛的开口无法通过整岛变换缝合');
@@ -64,7 +64,7 @@ export function showUVStitch({mesh,ids,set,material,size,signal,focus,keepPaint,
   const cancel=el('[type=button]'),apply=el('[type=submit]'),error=el('[role=alert]');
   el('header span').textContent='UV '+(set+1)+'　'+size.join(' × ');
   el('strong').textContent=material;
-  const warning=keepPaint?'移动时保持涂装。':set?'不影响主 UV 的涂装。':'未开启保持涂装，原贴图不会随岛移动。';
+  const warning=tile?'仅转移瓦片 '+tile+' 的独立贴图和蒙版，共享涂装不会随动。':keepPaint?'移动时保持涂装。':set?'不影响主 UV 的涂装。':'未开启保持涂装，原贴图不会随岛移动。';
   let plan,writing=false;
   function display(){
     const target=mesh.edges[swap.checked?peer:edge],source=mesh.edges[swap.checked?edge:peer];
@@ -73,12 +73,12 @@ export function showUVStitch({mesh,ids,set,material,size,signal,focus,keepPaint,
   function preview(){
     error.textContent='';plan=null;
     try{
-      plan=stitchUVIsland(mesh,swap.checked?peer:edge,size,{keepPaint});
+      plan=stitchUVIsland(mesh,swap.checked?peer:edge,size,{keepPaint,tile});
       el('output').textContent='旋转 '+plan.angle.toFixed(1)+'°　像素密度 '+(plan.scale*100).toFixed(1)+'%';
     }catch(e){
       el('output').textContent='仅显示原布局';error.textContent=e.message;
     }
-    el('.uv-atlas-warning').textContent=(plan?.tiled?'结果含 0–1 之外的 UV，请核对瓦片。':'')+warning;
+    el('.uv-atlas-warning').textContent=(plan?.tiled&&!tile?'结果含 0–1 之外的 UV，请核对瓦片。':'')+warning;
     original.disabled=apply.disabled=!plan;
     original.checked=false;
     display();

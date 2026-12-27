@@ -88,7 +88,9 @@ Across 78 islands in this example, the number of triangles with stretch of at le
 
 - Unwrap and Pack use whole islands. Partial packing reserves space for untouched islands. If space runs out, reduce the margin or turn off 保持原尺寸. To guide an unwrap, select edges in the 3D viewport and use `Ctrl / ⌘ + E` to mark or clear seams.
 - Use `Shift + W` to align or distribute. Arrow keys nudge by 1 pixel. Hold `Shift` for 10 pixels. During a move, press `P` to switch between UV and pixel units. Constrain an axis with `X / Y` or `U / V`.
-- For manual edits, enable 移动 UV 时保持涂装 to keep existing textures and strokes on the same surfaces. The default is off, so moving UVs changes where the model samples the image. When enabled, moving, scaling, stitching or relaxing UV 1 transfers shared paint and tile 1001’s independent maps, layers and masks. Edits that would overwrite another face’s map are blocked. With independent normal maps, translate or uniformly scale entire islands. Use Pack for other tiles.
+- For manual edits, enable 移动 UV 时保持涂装 in the UV menu. The default is off, so moving UVs changes where the model samples the image. When enabled, move, scale, stitch or relax UV 1 within one tile. Tile 1001 transfers shared paint and its independent maps, layers and masks.
+- On any other tile only its independent maps, layers and masks follow. Confirm before the first change. Shared paint stays in place and may no longer line up. The arrow keys nudge by one pixel at that tile’s actual resolution. Hold Shift for ten pixels. Press Ctrl / ⌘ + Z to undo UV and map changes together.
+- Edits that would overwrite an unmoved face’s map are blocked. With independent normal maps, translate or uniformly scale entire islands. For scripted `uvEdit` or `uvRelax` on 1001 pass `"keepPaint":true`. For other tiles explicitly pass the tile and actual resolution, for example `"tile":1012,"size":[4096,4096],"transferTile":true,"keepPaint":false`.
 
 ## Sync selection with the 3D viewport
 

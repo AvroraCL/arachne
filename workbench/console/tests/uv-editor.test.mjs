@@ -941,6 +941,9 @@ test('stitching matches seam endpoints at f32 precision, respects rectangular te
   for(const p of shape.points){p[0]+=8;p[1]-=99;}
   assert.ok(stitchCandidates(shape,size).hits.some(([id])=>id===0));
   assert.equal(stitchCandidates(shape,size,{keepPaint:true}).hits.length,0);
+  assert.ok(stitchCandidates(shape,size,{keepPaint:true,independent:[1999]}).hits.some(([id])=>id===0));
+  assert.throws(()=>stitchUVIsland(shape,0,size,{tile:1998}),/同一瓦片/);
+  assert.ok(stitchUVIsland(shape,0,size,{tile:1999}).changes.length);
   for(const p of shape.points)p[0]+=1;
   assert.equal(stitchCandidates(shape,size).hits.length,0);
 });
@@ -1051,4 +1054,25 @@ test('tile classification preserves repeated chart IDs, edge vertices and cross-
   assert.equal(all.outside,1);
   assert.deepEqual(all.select(1002),[[0],[],[]]);
   assert.deepEqual(scope([[],[0],[0]]).options,[1001]);
+});
+
+test('manual maps use the selected tile resolution and cannot move across tile borders',async()=>{
+  const {uvTransform}=await import('../public/uv-topology.mjs');
+  const {selectionPage,editScope}=await import('../public/uv-edit-scope.mjs');
+  const mesh={points:[[1,0],[8.5,-98.5],[9,-99]],layout:[]},ids=new Set([1,2]);
+  const base=[4096,2048],layout={size:8192,tiles:[{number:1999,size:2048,layers:[{mask:'a'}]}]};
+  assert.equal(selectionPage(mesh,new Set([0])),1001);
+  assert.equal(selectionPage(mesh,new Set()),undefined);
+  assert.equal(selectionPage(mesh,ids),1999);
+  assert.throws(()=>editScope(layout,undefined,base,true),/同一瓦片/);
+  assert.throws(()=>editScope(layout,1998,base,true),/没有独立贴图/);
+  assert.deepEqual(editScope(layout,undefined,base,false).size,base);
+  const {size,operation}=editScope(layout,1999,base,true);
+  assert.deepEqual(size,[2048,2048]);
+  assert.deepEqual(operation,{tile:1999,size,keepPaint:false,udim:true,transferTile:true});
+  const edit=uvTransform(mesh,ids,true,1,null,1999);
+  assert.equal(edit.preview([-.6,0]),false);
+  assert.equal(edit.preview([-.5,0]),true);
+  edit.restore();
+  assert.deepEqual(mesh.points[1],[8.5,-98.5]);
 });
