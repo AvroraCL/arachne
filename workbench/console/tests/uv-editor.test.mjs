@@ -5,7 +5,7 @@ import {inflateSync} from 'node:zlib';
 import {bindUVLayout} from '../model-registration.mjs';
 import {restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
-import {uvMeshTopology,inspectUV} from '../public/uv-selection-geometry.mjs';
+import {uvMeshTopology,inspectUV,rasterLiveChannel} from '../public/uv-selection-geometry.mjs';
 import {classifyUV,inspectionPaths} from '../public/uv-inspection.mjs';
 
 test('dense UV overlays bound fill batches and keep mirrored stacks visible',()=>{
@@ -1118,6 +1118,16 @@ test('tile classification preserves repeated chart IDs, edge vertices and cross-
   assert.equal(all.outside,1);
   assert.deepEqual(all.select(1002),[[0],[],[]]);
   assert.deepEqual(scope([[],[0],[0]]).options,[1001]);
+});
+
+test('scalar UDIM previews read red in place across WASM bands, independent of green, blue and PNG alpha',()=>{
+  const count=65544,data=new Uint8ClampedArray(4*count);
+  for(let i=0;i<count;i++)data.set([i%256,70,210,i%3?0:180],i*4);
+  rasterLiveChannel(data,data,4,0,count,0,1,0,0,0);
+  for(let i=0;i<count;i++){
+    const v=i%256,k=i*4;
+    assert.ok(data[k]===v&&data[k+1]===v&&data[k+2]===v&&data[k+3]===255);
+  }
 });
 
 test('UDIM boundary selections resolve the owning chart, including re-layouts and shared points',async()=>{

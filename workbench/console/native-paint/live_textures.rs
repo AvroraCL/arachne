@@ -470,7 +470,8 @@ fn outline<const STRIDE: usize>(
 }
 
 /// # Safety
-/// Source holds `records` packed pixels with stride 6 or 15. Its interior
+/// Source holds `records` packed material pixels with stride 6 or 15, or
+/// RGBA with stride 4 for scalar page inspection only. Its interior
 /// starts at `first` and covers `count` pixels. For outlines, source starts
 /// at a row boundary and includes all touched rows and their neighboring
 /// rows, where present. The output holds `count` pixels and is disjoint.
@@ -496,7 +497,11 @@ pub unsafe extern "C" fn raster_live_channel(
         )
     };
     let interior = &source[first * stride..(first + count) * stride];
-    if stride == 15 {
+    if stride == 4 {
+        // The independent scalar texture sampler reads R, not luminance
+        // or PNG alpha. Match it even if the source map is full RGB.
+        channel_rgba::<4>(interior, output, 0, 1, [0; 4]);
+    } else if stride == 15 {
         channel_rgba::<15>(
             interior,
             output,
