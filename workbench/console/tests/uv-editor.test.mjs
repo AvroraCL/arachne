@@ -1121,6 +1121,9 @@ test('tile classification preserves repeated chart IDs, edge vertices and cross-
 });
 
 test('scalar UDIM previews read red in place across WASM bands, independent of green, blue and PNG alpha',()=>{
+  const bgra=new Uint8ClampedArray([176,60,211,0,190,41,200,1]);
+  rasterLiveChannel(bgra,bgra,4,0,2,2,1,0,0,0);
+  assert.deepEqual([...bgra],[211,211,211,255,200,200,200,255]);
   const count=65544,data=new Uint8ClampedArray(4*count);
   for(let i=0;i<count;i++)data.set([i%256,70,210,i%3?0:180],i*4);
   rasterLiveChannel(data,data,4,0,count,0,1,0,0,0);

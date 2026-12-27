@@ -500,7 +500,8 @@ pub unsafe extern "C" fn raster_live_channel(
     if stride == 4 {
         // The independent scalar texture sampler reads R, not luminance
         // or PNG alpha. Match it even if the source map is full RGB.
-        channel_rgba::<4>(interior, output, 0, 1, [0; 4]);
+        // WebCodecs keeps unassociated RGB only in its native byte order.
+        channel_rgba::<4>(interior, output, offset, 1, [0; 4]);
     } else if stride == 15 {
         channel_rgba::<15>(
             interior,
