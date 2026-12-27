@@ -385,7 +385,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
         return commit(command(state,transforms),state.origin);
       }
     };
-    const actions=alignmentActions({...align,clip:selection.clip()?.clip,spacing:()=>{
+    const actions=alignmentActions({...align,clip:selection.bounds(),spacing:()=>{
       if(!valid())return;
       spacingPanel=openSpacing({...align,trigger:arrangeButton,stage,onClose(){spacingPanel=null;},onError});
     }});

@@ -121,8 +121,8 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
       source:'refine',operation:'reshape',transform:{offset,scale:[1,1],angle:0,pivot:center(selected.rect)}
     },state,selected);
   }
-  function currentSelection(){
-    const selected=selectedRegion(context());
+  function currentSelection(state=context()){
+    const selected=selectedRegion(state);
     return selected&&!selected.coverage&&gesture?.kind==='move-selection'
       ? offsetUVSelection(selected,gesture.shift):selected;
   }
@@ -720,6 +720,12 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
     refine:(operation,pixels)=>{const state=context(),selected=selectedRegion(state);return !!selected&&!busySelection()&&!draft&&state.interactive&&
       sample({source:'refine',operation,pixels},state,selected);},
     setFeather,getFeather:()=>feather,isTracing:()=>!!trace,finishTrace,removeTracePoint,repositionMarquee,
+    // Positioning uses the measured native extent, while paint commands
+    // still address the coverage raster in its own editing-grid coordinates.
+    bounds:()=>{
+      const state=context(),selected=!trace&&currentSelection(state);
+      return selected?(nativeSelectionBounds(selected,state)??selected.rect.slice()):null;
+    },
     clip:()=>{const selected=!trace&&currentSelection();return selected?{clip:selected.rect.slice(),...uvShapePayload(selected)}:null;},
     snapshot:()=>{const selected=currentSelection();return selected?{...payload(selected),...(selected.outline?{outline:selected.outline}:{})}:null;},
     pendingSample:()=>request,

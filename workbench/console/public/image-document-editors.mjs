@@ -1675,9 +1675,9 @@ export function createDocumentEditor(ctx,bridge){
     }
   });
   function fitSelection(){
-    const region=selection.clip();
-    if(!region||selection.isDragging()||selection.isTransforming())return false;
-    const [left,top,right,bottom]=region.clip,doc=currentDocument(project);
+    const bounds=selection.bounds();
+    if(!bounds||selection.isDragging()||selection.isTransforming())return false;
+    const [left,top,right,bottom]=bounds,doc=currentDocument(project);
     const [x,y,fw,fh]=documentFrame(doc),scale=fitScale(),width=extent(),height=scale*doc.height*editingSide/fh;
     const center=[((left+right)/2-(x+fw/2)/editingSide)*width,((top+bottom)/2-(y+fh/2)/editingSide)*height];
     [zoom,pan]=fitOrientedCanvasRegion([(right-left)*width,(bottom-top)*height],

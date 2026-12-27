@@ -269,6 +269,48 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   await shot('mask-alpha-8k-thin');
   console.log('PASS M-01 isolated 8K line selected from layer and mask, exact 16-bit alpha');
 
+  await editor.getByRole('button',{name:'适应选区',exact:true}).click();
+  const boardCanvas=editor.getByLabel('图像文档画布',{exact:true});
+  const focusedX=()=>boardCanvas.evaluate((canvas,width)=>{
+    const board=canvas.getBoundingClientRect(),stage=canvas.closest('.document-image-stage').getBoundingClientRect();
+    return (stage.left+stage.width/2-board.left)*width/board.width;
+  },width);
+  const focused=await focusedX();
+  assert.ok(Math.abs(focused-2100.5)<.25,'selection center at '+focused);
+  const beforeSave=await api(url),checkpoint=page.waitForResponse(r=>r.request().method()==='POST'&&
+    new URL(r.url()).pathname.endsWith('/paint/save-checkpoint'));
+  await boardCanvas.focus();
+  await page.keyboard.press(cmd+'+s');
+  assert.ok((await checkpoint).ok());
+  const saved=await api(url);
+  assert.equal(saved.revision,beforeSave.revision);
+  assert.deepEqual(saved.paint.imageDocuments[documentId],beforeSave.paint.imageDocuments[documentId]);
+  await dimensions.waitFor({timeout:5000});
+  assert.equal(await focusedX(),focused);
+  assert.ok(await boardCanvas.evaluate(canvas=>canvas===document.activeElement));
+  const alignRight=async label=>{
+    await boardCanvas.focus();
+    await page.keyboard.press('v');
+    await editor.getByRole('button',{name:'对齐与分布',exact:true}).click();
+    await page.getByRole('menuitem',{name:label,exact:true}).hover();
+    await page.getByRole('menu',{name:label,exact:true}).getByRole('menuitem',{name:'右对齐',exact:true}).click();
+  };
+  // The editing proxy occupies two columns but the measured right edge
+  // of the mask is at 2101. Align the half-width source and undo the move.
+  const sourceX=async()=>(await api(url)).paint.imageDocuments[documentId].layers.find(l=>l.id==='src8').x;
+  await row('src8').locator('.document-layer-select').click();
+  await alignRight('对齐选区');
+  await until(async()=>(await sourceX())!==placeX,'对齐单像素选区');
+  const alignedRight=((await sourceX())+.25)*width;
+  assert.equal(alignedRight,2101);
+  await editor.getByLabel('图像文档画布',{exact:true}).focus();
+  await page.keyboard.press(cmd+'+z');
+  await until(async()=>(await sourceX())===placeX,'撤销单像素选区对齐');
+  await editor.getByLabel('图像文档画布',{exact:true}).focus();
+  await page.keyboard.press(cmd+'+0');
+  await page.keyboard.press('m');
+  console.log('PASS M-01 native selection zoom, alignment and undo',{focused,alignedRight});
+
   // A broad neighbour is visible at the ordinary grid centres. The fine
   // stripe still needs its own contour and its contribution to the bounds.
   await post(operation('removeMask',{layerId:'dst8'}),update('src8',{visible:false}),
@@ -611,4 +653,26 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
     return v===(j<0||j%width===width-1?0:Math.min(joinedMask[j+1],65535-both[j]));
   }));
   console.log('PASS M-01 shifted clipped and compound masks stay lossless across repeated moves and further edits');
+
+  await post(...['left8','right8'].map((key,i)=>add(key,'image',{name:key,asset:pair.id,
+    x:.375+i*.25,y:.5,scale:.25})));
+  await page.reload();
+  await editor.getByRole('tab',{name:'细线校验'}).click();
+  const pairX=async()=>(await api(url)).paint.imageDocuments[documentId].layers.slice(-2).map(l=>l.x*width);
+  const originalPair=await pairX();
+  for(const reversed of [false,true]){
+    await row('left8').locator('.document-layer-select').click();
+    await row('right8').locator('.document-layer-select').click({modifiers:['Shift']});
+    await select('src8');
+    if(reversed)await invert();
+    await alignRight('整体对齐选区');
+    await until(async()=>(await pairX())[1]!==originalPair[1],'多选对齐');
+    const [a,b]=await pairX();
+    assert.equal(b-a,originalPair[1]-originalPair[0]);
+    assert.equal(b+width/8,reversed?width:bounds[1]);
+    await undo();
+    await until(async()=>(await pairX())[1]===originalPair[1],'撤销多选对齐');
+    assert.deepEqual(await pairX(),originalPair);
+  }
+  console.log('PASS M-01 multiple layers keep their spacing across direct and inverse selection alignment');
 }
