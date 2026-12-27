@@ -120,6 +120,15 @@ function sameUVBoundary(previous,current){
   });
 }
 
+// A verified move inside a secondary UDIM page cannot affect the shared
+// 1001 image. Its corners are still present in the material-wide stream.
+// Carry the exact endpoint forward so the next 1001 edit can compose with
+// the previous one. Never advance across an unrecognized topology change.
+export function advanceSharedUVEndpoint(doc,material,{from,to}){
+  const last=doc.paint.uvTransfers?.findLast(item=>item.material===material);
+  if(last&&sameCorners(last.to,from))last.to=to;
+}
+
 export function bindUVLayout(doc,{material,from,to}){
   const stack=material===doc.source.material?doc.paint:doc.paint.textureSets?.[material];
   if(!stack?.layers?.length||sameCorners(from,to))return;

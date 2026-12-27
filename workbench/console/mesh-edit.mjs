@@ -7,7 +7,7 @@ import {scratchRoot} from './workbench-scratch.mjs';
 import {registeredViewportModel} from './viewport.mjs';
 import {writeModelGlb} from './paint.mjs';
 import {applyRigBindings,triangleRigSteps,regionRigSteps} from './mesh-rig-bindings.mjs';
-import {registerMeshEdit} from './model-registration.mjs';
+import {advanceSharedUVEndpoint,registerMeshEdit} from './model-registration.mjs';
 import {textureLayout} from './public/texture-layout.mjs';
 import {tileTransferPlan,withTileTransfer} from './uv-tile-transfer.mjs';
 
@@ -165,6 +165,7 @@ export async function editProjectMesh(doc,request,beforeCommit){
       next=>{
         result.rig?.forEach(plan=>applyRigBindings(next.paint.animation,plan));
         install?.(next);
+        if(tilePlan?.tile>1001)advanceSharedUVEndpoint(next,request.operation.material,result.transfer);
       });
     const saved=tilePlan?
       await withTileTransfer(doc,request.operation.material,tilePlan,result.transfer,signal,save):await save();

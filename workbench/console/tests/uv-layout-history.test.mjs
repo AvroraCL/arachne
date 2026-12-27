@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {deflateSync} from 'node:zlib';
-import {bindUVLayout,rememberUVMapSources} from '../model-registration.mjs';
+import {advanceSharedUVEndpoint,bindUVLayout,rememberUVMapSources} from '../model-registration.mjs';
 
 test('only an exact UV round trip can remove its transfer boundary',()=>{
   const material='Shell',layer={id:'ink',strokes:[]};
@@ -70,4 +70,23 @@ test('legacy layout edits continue without an extra resample unless a channel ch
   layer.maps.roughness='fresh';
   bindUVLayout(changed,{material:'A',from:'b',to:'a'});
   assert.equal(changed.paint.uvTransfers.length,2);
+});
+
+
+test('verified secondary edits advance matching primary endpoints only, across no brush boundary',()=>{
+  const material='Shell',layer={id:'ink',strokes:[]};
+  const slot={tile:1012,tileMaterial:material,checksum:'saved'};
+  const doc={source:{material},paint:{layers:[layer],uvTransfers:[slot]}};
+  const apply=(from,to)=>bindUVLayout(doc,{material,from,to});
+  const shift=(from,to)=>advanceSharedUVEndpoint(doc,material,{from,to});
+  shift('origin','A');
+  assert.deepEqual(doc.paint.uvTransfers,[slot]);
+  apply('A','B');shift('other','C');
+  assert.equal(doc.paint.uvTransfers[1].to,'B');
+  shift('B','C');apply('C','D');
+  assert.deepEqual(doc.paint.uvTransfers.map(t=>t.to),[undefined,'D']);
+  layer.strokes.push({});
+  shift('D','E');apply('E','F');
+  assert.deepEqual(doc.paint.uvTransfers.map(t=>t.to),[undefined,'E','F']);
+  assert.deepEqual(slot,{tile:1012,tileMaterial:material,checksum:'saved'});
 });

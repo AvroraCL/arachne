@@ -1,5 +1,7 @@
 //! Compose compatible historical UV operations before building large pixel maps.
 //! Never modify the project or discard an intervening paint/mask boundary.
+#[path = "history_pages.rs"]
+mod pages;
 use super::{LayoutChange, Result, LIMIT};
 use base64::{engine::general_purpose::STANDARD, read::DecoderReader, Engine};
 use flate2::read::ZlibDecoder;
@@ -80,7 +82,11 @@ pub(super) fn reduce(changes: Vec<LayoutChange>) -> Result<Vec<LayoutChange>> {
             continue;
         }
         let Some(middle) = shared_corners(&last.to, &current.from)? else {
-            kept.push(current);
+            if pages::continuous(last, &current)? {
+                last.to = current.to;
+            } else {
+                kept.push(current);
+            }
             continue;
         };
         // No stroke count, mask or layer changed in the intermediate layout.
