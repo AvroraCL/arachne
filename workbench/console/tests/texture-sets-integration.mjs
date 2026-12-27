@@ -1169,7 +1169,8 @@ async function verifyBrowser(doc,route){
     const layers=page.locator('[data-editor=layers]'),props=page.locator('[data-editor=properties] form.editor-properties');
     await written(()=>layers.getByRole('button',{name:'新建填充层',exact:true}).click());
     await written(()=>props.locator('[data-channel=color] input[type=color]').fill(color));
-    if(!(primary?doc.paint:doc.paint.textureSets[name]).layers.at(-1).channels.roughness)await written(()=>props.getByLabel('启用粗糙度',{exact:true}).click({force:true}));
+    if(!(primary?doc.paint:doc.paint.textureSets[name]).layers.at(-1).channels.roughness)await written(()=>props.locator('.property-channel-switch').filter({hasText:'粗糙度'}).click());
+    const originalRoughness=(primary?doc.paint:doc.paint.textureSets[name]).layers.at(-1).values.roughness;
     await written(async()=>{
       const input=props.locator('[data-channel=roughness] input[type=number]');
       await input.fill(String(roughness));await input.blur();
@@ -1182,6 +1183,7 @@ async function verifyBrowser(doc,route){
     const box=await canvas.boundingBox();
     await written(async()=>{await page.mouse.move(box.x+x*box.width,box.y+box.height*.4);
       await page.mouse.down();await page.mouse.move(box.x+x*box.width,box.y+box.height*.6,{steps:12});await page.mouse.up();});
+    return originalRoughness;
   }
   const channels=async (name,format='legacy')=>{
     const r=await fetch(origin+route+'/paint/live',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
@@ -1191,7 +1193,7 @@ async function verifyBrowser(doc,route){
   const sample=(pixels,x,y)=>Array.from(pixels.subarray((y*256+x)*6,(y*256+x)*6+5));
   await modify('Shell','#d92820',.17,.27);
   const shell=structuredClone(doc.paint.layers),originalPixels=await channels('Shell');
-  await modify('Latch','#1876eb',.81,.73);
+  const latchRoughness=await modify('Latch','#1876eb',.81,.73);
   assert.deepEqual(doc.paint.layers,shell);
   const latch=structuredClone(doc.paint.textureSets.Latch);
   assert.equal(latch.layers[0].name,'源材质贴图');assert.ok(latch.layers[0].maps.color&&latch.layers[0].maps.roughness);
@@ -1235,7 +1237,7 @@ async function verifyBrowser(doc,route){
     assert.equal(doc.paint.textureSets.Latch.layers.at(-1).maskStrokes.length,2);
     await written(()=>stackPanel.getByRole('button',{name:'新建填充层'}).click());
     const added=doc.paint.textureSets.Latch.layers.at(-1);
-    if(!added.channels.roughness)await written(()=>page.locator('[data-editor=properties] form.editor-properties').getByLabel('启用粗糙度',{exact:true}).click({force:true}));
+    if(!added.channels.roughness)await written(()=>page.locator('[data-editor=properties] form.editor-properties').locator('.property-channel-switch').filter({hasText:'粗糙度'}).click());
     const row=stackPanel.locator('[data-layer-id="'+added.id+'"].layer-row');
     const mix=row.getByRole('button',{name:added.name+' · 颜色混合模式',exact:true});
     await mix.click();
@@ -1315,7 +1317,7 @@ print(json.dumps([int(red.sum()),int(blue.sum()),*points]))`,path.join(data,'bot
   // Adding the white mask is its own edit, between roughness and the UV stroke.
   await travel('+z');assert.ok(!doc.paint.textureSets.Latch.layers.at(-1).maskEnabled);
   assert.equal(doc.paint.textureSets.Latch.layers.at(-1).values.roughness,.81);
-  await travel('+z');assert.equal(doc.paint.textureSets.Latch.layers.at(-1).values.roughness,.5);
+  await travel('+z');assert.equal(doc.paint.textureSets.Latch.layers.at(-1).values.roughness,latchRoughness);
   assert.deepEqual(await channels('Shell'),originalPixels);
   await travel('+Shift+z');assert.equal(doc.paint.textureSets.Latch.layers.at(-1).values.roughness,.81);
   assert.ok(!doc.paint.textureSets.Latch.layers.at(-1).maskEnabled);
@@ -1459,11 +1461,13 @@ with ZipFile(sys.argv[1]) as z:
   await choose('Latch');
   // The selected mask survives a reload. Map sources belong to the layer content.
   await page.getByRole('button',{name:'选择图层内容 · '+latch.layers.at(-1).name,exact:true}).click();
-  for(const name of ['纹理集颜色来源','纹理集粗糙度来源']){
+  const mapForm=page.locator('[data-editor=properties] form.editor-properties');
+  for(const channel of ['color','roughness']){
     await written(async()=>{
-      await panel.getByRole('button',{name,exact:true}).click();
-      await page.getByRole('option',{name:'机身标记',exact:true}).click();
+      await mapForm.locator('[data-channel='+channel+'] .property-map-picker button.custom-select-button').click();
+      await page.getByRole('option',{name:'图像文档 · 机身标记',exact:true}).click();
     });
+    assert.equal(doc.paint.textureSets.Latch.layers.at(-1).documentMaps[channel],'banner');
   }
   // Wait for the actual viewport upload before requesting independent comparison frames.
   async function viewportBand(band){
