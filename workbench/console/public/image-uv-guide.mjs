@@ -1,5 +1,6 @@
 import {createContextActions} from './area-chrome.mjs';
 import {textureLayout} from './texture-layout.mjs';
+import {boardUVReference,referenceState,referenceWarning} from './uv-drawing-reference.mjs';
 import {boardGuide,rememberBoardGuide} from './uv-drawing-board.mjs';
 import {drawingLinks} from './drawing-links.mjs';
 import {projectDocument} from './material-focus.mjs';
@@ -69,7 +70,9 @@ export function createImageUVGuide({image,toggle,notice,options,read,onChange,re
     if(force)resolve(state,true);
   }
   function changed(){
-    if(saved?.scope===lastScope&&saved.material)rememberBoardGuide(lastScope,{...saved,enabled});
+    if(saved?.scope===lastScope&&saved.material){
+      if(!rememberBoardGuide(lastScope,{...saved,enabled}))report(Error('无法保存到本机，UV 参考设置仅本次有效'));
+    }
     else{normalEnabled=enabled;normalTarget=saved;}
     onChange();
   }
@@ -80,6 +83,13 @@ export function createImageUVGuide({image,toggle,notice,options,read,onChange,re
     if(objectUrl)URL.revokeObjectURL(objectUrl);
     objectUrl=null;error=null;choices=null;
     image.removeAttribute('src');
+  }
+  function reference(doc=source.doc){
+    const active=source?.doc===doc&&source?.current&&source.scope===lastScope;
+    const slot=active?source.name:saved?.slot??saved?.material;
+    const set=(active?choices?.set:undefined)??saved?.set??0;
+    const page=(active?choices?.page:undefined)??saved?.page??1001;
+    return boardUVReference(doc,{slot,set,page},active?choices?.wire:undefined);
   }
   function render(){
     const label=source?.outline?'当前 UV 轮廓':source?.current?'当前 UV 线稿':'原 UV 参考';
@@ -93,6 +103,11 @@ export function createImageUVGuide({image,toggle,notice,options,read,onChange,re
     if(notice.hidden)return;
     const info=source.current?'当前 UV '+((choices?.set??source.set)+1)+'  UDIM '+(choices?.page??1001)+(source.outline?'  仅轮廓':''):'原 UV  橙色保护区  红色共享 UV';
     notice.textContent=source.name+'  '+(error?'UV 参考加载失败，单击重试':request?'正在读取'+label+'…':info);
+    if(source.current&&!request&&!error&&referenceState(saved?.anchor,reference())==='changed'){
+      notice.dataset.error='true';
+      notice.textContent='UV 已变化，请检查对齐　'+notice.textContent;
+      toggle.title='画板与当前 UV 不同，请核对图层和已存选区后在参考选项中更新基准';
+    }
     notice.title=error||notice.textContent;
     if(error)toggle.title=error+'，单击重试';
   }
@@ -156,6 +171,16 @@ export function createImageUVGuide({image,toggle,notice,options,read,onChange,re
       label:'UDIM 瓦片',shortcut:String(choices.page),children:choices.pages.map(n=>item(String(n),n===choices.page,{page:n}))});
     if(current)actions.push(null,{label:'参考不透明度',shortcut:opacity+'%',
       children:strengths.map(n=>item(n+'%',n===opacity,{opacity:n}))});
+    if(current&&choices?.wire&&!request&&!error){
+      const mark=reference(),aligned=referenceState(saved?.anchor,mark)==='same';
+      actions.push({label:'以当前 UV 为画板基准',enabled:!aligned,shortcut:aligned?'✓':'',
+        title:'确认图层对齐后更新本机基准，不修改画板或已存选区',run:()=>{
+          const now=read();
+          if(!now.visible||now.doc!==source?.doc||source?.scope!==scope||choices?.wire!==mark.wire)return;
+          if(!confirm('已核对画板与 '+mark.slot+' UV '+(mark.set+1)+' / '+mark.page+' 的对齐？只更新本机基准，不移动图层或已存选区。'))return;
+          select({material:mark.slot,slot:mark.slot,anchor:mark,set:mark.set,page:mark.page})();
+        }});
+    }
     const rect=options.getBoundingClientRect();
     if(error)actions.push(null,{label:'隐藏参考',run:()=>{enabled=false;clear();sync();changed();}});
     menu.open({clientX:rect.left,clientY:rect.bottom+3},'UV 参考选项',actions);
@@ -168,11 +193,9 @@ export function createImageUVGuide({image,toggle,notice,options,read,onChange,re
     get enabled(){return normalEnabled;},get target(){return normalTarget;},
     bindingWarning(target){
       if(saved?.scope!==lastScope||!saved.material)return '';
-      const name=saved.slot??source?.name??saved.material;
-      const set=choices?.set??saved.set??0,page=choices?.page??saved.page??1001;
-      if(name===target&&set===0&&page===1001)return '';
-      return '画板参考为 '+name+' UV '+(set+1)+' / '+page+'。应用至材质会绑定到 '+target+
-        ' 的共享涂装通道（UV 1），不会单独替换此瓦片。是否继续？';
+      const {doc,documentId}=read();
+      if(!doc||JSON.stringify([doc.id,documentId])!==saved.scope)return '';
+      return referenceWarning(saved.anchor,reference(doc),target);
     },
     dispose(){menu.dispose();clear();}};
 }

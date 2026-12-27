@@ -22,6 +22,8 @@ Select faces with `3` or islands with `4`, then choose UV → 所选 UV 转绘�
 
 The board travels with the project as an ordinary image. Its guide settings stay on this device. After switching machines or opening an archive copy, select the material, UV channel and tile again in the guide menu. 应用至材质 links the image to the active material’s shared paint stack on UV 1. To replace a single independent tile, export a PNG and import it in Texture Sets.
 
+When you create a board from UVs, this device remembers a layout fingerprint for its material, UV set and tile. After repacking, the current UV overlay warns you to check alignment, and applying the image to a material asks for confirmation. Once aligned, open the guide options and set the current UVs as the board reference. This updates only the local record. It never moves layers or saved selections. Set the reference again for older boards, project copies and other devices.
+
 In Drawing, click the grid button beside the ruler to show or hide the UV guide. Use its arrow to switch modes. The guide stays out of both the artwork and its exports.
 
 - 原 UV 参考 shows the registered atlas with protected areas and shared UVs. It follows the texture set bound to the drawing. When several materials share the drawing, the active one takes priority. Use 纹理集 to choose another set.
