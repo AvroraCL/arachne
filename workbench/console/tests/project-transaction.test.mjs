@@ -224,7 +224,7 @@ test('the operation log appends compatible JSON lines for edits and undo',t=>{
     [{revision:3,time,...edit},{revision:4,time,...undo}]);
 });
 
-function pngFixtures(pixels=deflateSync(Buffer.from([0,128]))){
+function pngFixtures(pixels=deflateSync(Buffer.from([0,128])),width=1,height=1){
   const signature=Buffer.from('89504e470d0a1a0a','hex');
   const chunk=(kind,bytes)=>{
     const start=Buffer.alloc(8),sum=Buffer.alloc(4);
@@ -233,6 +233,8 @@ function pngFixtures(pixels=deflateSync(Buffer.from([0,128]))){
     return Buffer.concat([start,bytes,sum]);
   };
   const header=Buffer.from('00000001000000010800000000','hex');
+  header.writeUInt32BE(width,0);
+  header.writeUInt32BE(height,4);
   const image=Buffer.concat([signature,chunk('IHDR',header),chunk('IDAT',pixels.subarray(0,2)),
     chunk('IDAT',pixels.subarray(2)),chunk('IEND',Buffer.alloc(0))]);
   return image;
@@ -245,19 +247,24 @@ function prepareUpload(dir,command,input,...args){
   // Feed large fixtures from a file so spawnSync captures the child's actual
   // exit code and diagnostic instead of EPIPE (Unix) or EOF (Windows).
   const options={encoding:'utf8',windowsHide:true};
+  const source=folder+'.stdin';
   let fd,result;
   try{
-    if(input.length>64*1024){
-      const source=folder+'.stdin';
+    if(Buffer.byteLength(input)>64*1024){
       fs.writeFileSync(source,input,{flag:'wx'});
       fd=fs.openSync(source,'r');
       options.stdio=[fd,'pipe','pipe'];
     }else options.input=input;
     result=spawnSync(paintToolsPath(),[command,folder,...args],options);
   }finally{
-    if(fd!==undefined)fs.closeSync(fd);
+    if(fd!==undefined){
+      fs.closeSync(fd);
+      fs.unlinkSync(source);
+    }
   }
   if(result.error)throw result.error;
+  assert.ok(result.status===0||result.status===1,
+    `${command} exited abnormally: ${result.signal??result.status} ${result.stderr}`);
   return {folder,staging,asset:result.status===0?JSON.parse(result.stdout):undefined,error:result.stderr};
 }
 
@@ -285,13 +292,31 @@ test('PNG intake preserves the asset digest, validates CRC and refuses partial o
   assert.deepEqual(fs.readFileSync(path.join(binary.folder,'prepared','paint-'+sha256+'.png')),image);
   const corrupt=Buffer.from(image);
   corrupt[41]^=1;
-  for(const bytes of [corrupt,image.subarray(0,-1),Buffer.concat([image,Buffer.of(0)]),Buffer.alloc(24*1024*1024+1)]){
+  for(const bytes of [corrupt,image.subarray(0,-1),Buffer.concat([image,Buffer.of(0)]),Buffer.alloc(128*1024)]){
     const failure=prepareUpload(dir,'prepare-png-upload',bytes.toString('base64'));
     assert.equal(failure.asset,undefined);
     assert.match(failure.error,/完整的 PNG/);
     const raw=prepareUpload(dir,'prepare-binary-png',bytes);
     assert.equal(raw.asset,undefined);
     assert.match(raw.error,/完整的 PNG/);
+  }
+  // A zero-filled input fails at the signature, before the size guard runs.
+  const oversized=Buffer.alloc(24*1024*1024+1);
+  image.copy(oversized);
+  assert.match(prepareUpload(dir,'prepare-png-upload',oversized.toString('base64')).error,/24 MiB/);
+  assert.match(prepareUpload(dir,'prepare-binary-png',oversized).error,/文件容量/);
+});
+
+test('file-backed PNG stdin preserves large valid binary and base64 payloads on Windows',t=>{
+  const {dir}=fixture(t);
+  const image=pngFixtures(deflateSync(Buffer.alloc(257*256),{level:0}),256,256);
+  assert.ok(image.length>64*1024);
+  const id=createHash('sha256').update(image).digest('hex');
+  for(const [command,input] of [['prepare-binary-png',image],['prepare-png-upload',image.toString('base64')]]){
+    const result=prepareUpload(dir,command,input);
+    assert.deepEqual(result.asset,{id,width:256,height:256});
+    assert.deepEqual(fs.readFileSync(path.join(result.folder,'prepared','paint-'+id+'.png')),image);
+    assert.equal(fs.existsSync(result.folder+'.stdin'),false);
   }
 });
 
