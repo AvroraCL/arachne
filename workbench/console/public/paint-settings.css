@@ -151,7 +151,8 @@
 .extension-dialog{width:min(480px,88vw);font-size:var(--paint-font-body);font-weight:400;background:var(--outline-background);color:var(--chrome-text,#e2e2e2);border:0;border-radius:var(--chrome-dialog-radius,8px);margin:auto;padding:0;box-shadow:var(--chrome-dialog-shadow,0 16px 44px #00000088,0 0 0 1px #ffffff10);overflow:hidden}
 .extension-dialog::backdrop{background:var(--chrome-backdrop,#0000007a)}
 .extension-dialog header{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:var(--chrome-header);border-bottom:1px solid var(--chrome-line);font-size:14px;font-weight:600}
-.extension-dialog iframe{display:block;width:100%;height:min(360px,65vh);border:none}
+.extension-panel-host{height:min(360px,65vh)}
+.extension-dialog iframe{display:block;width:100%;height:100%;border:none}
 .extension-dialog pre{white-space:pre-wrap;overflow:auto;max-height:235px;margin:10px}
 .extension-dialog fieldset{border:0;padding:12px}
 .extension-dialog label{display:flex;gap:8px;align-items:center;margin:4px 0}

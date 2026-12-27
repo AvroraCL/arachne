@@ -329,6 +329,9 @@ async function openCommands(p,parent,preview){
   const doc=host?.read();
   if(!doc){host?.report('请先打开工程');return;}
   const d=el('dialog',null,'extension-dialog'),head=el('header',p.manifest.name),body=el('div');
+  // Reserve the iframe's footprint before centering the modal. A slow panel
+  // request must not move the frame or the close button under the pointer.
+  if(p.manifest.panel)body.className='extension-panel-host';
   const output=el('pre');d.append(head,body,output);document.body.append(d);
   const controller=new AbortController();
   const {signal}=controller;
@@ -368,6 +371,7 @@ async function openCommands(p,parent,preview){
   if(p.manifest.panel){
     try{
       const {html}=await request({action:'panel',id:p.id,packageDigest:p.digest},signal);
+      if(signal.aborted||parent?.aborted||!d.open)return;
       function currentPanel(){
         const current=host.read();
         return !signal.aborted&&!parent?.aborted&&d.open&&doc.id===current?.id&&
@@ -394,7 +398,7 @@ async function openCommands(p,parent,preview){
       };
       frame.srcdoc='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'; form-action \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:">'+html;
       body.append(frame);
-    }catch(e){output.textContent=e.message;}
+    }catch(e){body.classList.remove('extension-panel-host');output.textContent=e.message;}
   }else{
     details=el('details');raw=el('pre');
     details.hidden=true;

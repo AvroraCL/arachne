@@ -180,22 +180,42 @@ try{
   const begin=async()=>{
     if(!await tab.isVisible())await viewport.locator('.model-sidebar-handle:visible').click();
     await tab.click();
+    await dialog.locator('iframe').waitFor();
     await panel.locator('#load:enabled').waitFor();
     console.log('Panel',await el('status').textContent(),await el('stats').textContent());
     assert.equal(await el('objects').inputValue(),'0');
     assert.equal(await el('status').getAttribute('data-state'),'');
-    if(await el('lang').textContent()==='中文')await click('lang');
+    if(await el('lang').textContent()==='中文'){
+      await el('lang').hover();
+      await panel.locator('#lang:hover').waitFor();
+      await click('lang');
+    }
+    await panel.locator('html[lang="zh-CN"] #lang').waitFor();
   };
+  // Measure the real modal on both sides of the panel fetch. This exercises
+  // a slow host independently of the speed of the local plugin backend.
+  let loading;
+  const inspectPanel=async route=>{
+    if(route.request().postDataJSON()?.action==='panel')loading=await dialog.boundingBox();
+    await route.continue();
+  };
+  await page.route('**/api/extensions',inspectPanel);
   await begin();
+  await page.unroute('**/api/extensions',inspectPanel);
+  assert.deepEqual(await dialog.boundingBox(),loading,'the panel must not recenter after the sandbox loads');
   assert.ok(runs.filter(r=>r.command==='spatial-edit.page').length>=2);
   const view=el('view'),bounds=await view.boundingBox();
+  const placeBox=async()=>{
+    await view.click();
+    await panel.locator('#cancel:enabled').waitFor();
+  };
   const x=bounds.x+bounds.width/2,y=bounds.y+bounds.height/2;
   for(const button of ['left','right']){
     await page.mouse.move(x,y);await page.mouse.down({button});
     await page.mouse.move(x+22,y-15,{steps:4});await page.mouse.up({button});
   }
   await page.mouse.wheel(0,-80);await click('fit');
-  await view.click();await fill('sizeX',1);
+  await placeBox();await fill('sizeX',1);
   assert.match(await el('stats').textContent(),/^0 /);
   assert.ok(await el('preview').isDisabled());
   await click('reset');await fill('sizeX',170);await fill('sizeY',130);await fill('sizeZ',80);
@@ -215,12 +235,12 @@ try{
   console.log('PASS paging, orbit, pan, zoom, empty and outgoing selection, parameter invalidation, dismissed host confirmation');
   await click('preview');await state('ready');await click('cancel');
   assert.ok(await el('apply').isDisabled());
-  await view.click();await click('editTab');await fill('lift',8);
+  await placeBox();await click('editTab');await fill('lift',8);
   await click('preview');await state('ready');
   await el('objects').selectOption('1');
   assert.ok(await el('apply').isDisabled());
   await click('load');await panel.locator('#load:enabled').waitFor();
-  await view.click();await click('editTab');await fill('lift',8);
+  await placeBox();await click('editTab');await fill('lift',8);
   await click('preview');await state('ready');
   const other=await (await post('/api/projects/model-import?name=Other.glb&projectTemplate=texture',fixture())).json();
   await open(other.id);await begin();
@@ -230,7 +250,7 @@ try{
   assert.ok(!runs.some(r=>!r.preview));
   console.log('PASS panel cancellation, model change and project switch invalidate approval');
   await open(id);await begin();
-  await view.click();await click('editTab');await fill('lift',8);
+  await placeBox();await click('editTab');await fill('lift',8);
   await click('preview');await state('ready');
   await post('/api/projects/'+id+'/paint/commands',{revision,operations:[{op:'sceneCursor',position:[1,2,3]}]});
   page.once('dialog',d=>d.accept());
@@ -240,7 +260,7 @@ try{
   console.log('PASS native revision conflict, no mesh write');
   await dialog.locator('header button').click();
   await open(id);await begin();
-  await view.click();await fill('sizeX',170);await fill('sizeY',130);await fill('sizeZ',80);await fill('tiltZ',15);
+  await placeBox();await fill('sizeX',170);await fill('sizeY',130);await fill('sizeZ',80);await fill('tiltZ',15);
   await click('editTab');await fill('lift',8);await click('preview');await state('ready');
   await shot('02-preview-zh',dialog);await shot('03-workbench');
   await click('lang');await shot('04-preview-en',dialog);
