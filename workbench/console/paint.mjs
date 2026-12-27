@@ -2601,7 +2601,7 @@ export async function writeModelGlb(doc,request,folder,signal){
 
 async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,run,signal,renderTiles,renderMaterial}){
   stage(j,`写入 GLB，贴图上限 ${j.textureSize??4096} px`);
-  ({bake,textureSetBakes}=await sourceUvDelivery(doc,bake,textureSetBakes));
+  ({bake,textureSetBakes}=await sourceUvDelivery(doc,bake,textureSetBakes,model));
   const prefix='ARACHNE_GLB_EXPORT ';
   const highResolution=Object.create(null);
   if(j.textureSize===8192){
@@ -2635,13 +2635,15 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
   const {renderLighting:lighting,renderAppearance:appearance,renderOptics:optics,
     renderRegion:region,renderBookmarks:bookmarks}=doc.paint;
   const {visibility:effectiveVisibility,holdout:colHoldout}=renderScope(doc.paint);
-  ({bake:report,textureSetBakes}=await sourceUvDelivery(doc,report,textureSetBakes));
+  // Only change bindings for the renderer. The publication proof must
+  // still verify the complete unmodified bake reports against disk.
+  const delivery=await sourceUvDelivery(doc,report,textureSetBakes,model);
   const {renderer,files,scene,proof}=await preparePathTraceInput({
     settings,bookmark,options:{lighting:layer?.lighting??lighting,layerLightingOverride:layer?.overrideLighting,
       appearance,optics,visibility:effectiveVisibility,region,bookmarks},
     material:doc.source.material,sourceMaterials:doc.paint.sourceMaterials,modeling:doc.modeling,
     model:{file:model.file,sha256:model.sha256,uvSha256:model.uvSha256},defaultVisibility:model.metadata.render_visibility,
-    bake:report,textureSetBakes:textureSetBakes??{},textureRoot:input,
+    bake:delivery.bake,textureSetBakes:delivery.textureSetBakes??{},textureRoot:input,
     assetRoot:path.join(projectDir(doc.id),'assets'),assets:doc.paint.assets
   },{signal});
   if(colHoldout.length)renderer.holdout=colHoldout;

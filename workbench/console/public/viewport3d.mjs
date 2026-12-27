@@ -1,5 +1,5 @@
-import {readTextureCatalogue} from './material-focus.mjs';
-import {retainedSourceChannels} from './source-uv-channels.mjs';
+import {readTextureCatalogue,projectDocument} from './material-focus.mjs';
+import {retainedSourceChannels,matchesOriginalPaint} from './source-uv-channels.mjs';
 import {instanceBatches} from './viewport-instances.mjs';
 import {simulationPlayer} from './animation-simulation.mjs';
 import {checkRenderedFrame} from './render-validation.mjs';
@@ -1258,7 +1258,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     const stack=doc?.paint.textureSets?.[name];if(!stack||slotTextures.get(name)!==entry)return;
     viewportCache?.rememberSlot(stack,request,pixels);
     entry.revision=request.operation?null:request.revision;
-    if(entry.pixels===pixels){if(secondaryUvSlots?.[name]?.secondaryUv)paintMaterials(name);scheduleFrame(false);scheduleSlotDetail();return;}
+    if(entry.pixels===pixels){if(secondaryUvSlots?.[name]?.secondaryUv||name===manifest?.targetMaterial)paintMaterials(name);scheduleFrame(false);scheduleSlotDetail();return;}
     if(slotTask?.entry===entry)cancelSlotDetail();
     entry.attempted=!request.textureSet||!!request.operation;
     const paint=request.operation?.op==='shader'?{...stack,materialGraph:request.operation.graph}:stack;
@@ -1379,7 +1379,28 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       if(JSON.stringify(previous.get(name))!==JSON.stringify(next.get(name)))paintMaterials(name);
     }
   }
+  const originalChannels=new Set(Object.keys(channelSpecs));
+  function originalBinding(next){
+    if(!next||textureOverride||!next.metadata?.importedLayer)return false;
+    if(next.revision===doc.revision)return !!next.sourcePaintUnchanged;
+    // A slot edit or undo may arrive before a new manifest. Compare only
+    // the original GLB layer and base, never the potentially large project.
+    return matchesOriginalPaint(projectDocument(doc),next.metadata,next.modelSha256,
+      (a,b)=>JSON.stringify(a)===JSON.stringify(b));
+  }
   function retainedFor(name){
+    // The registration proves equality only for the saved primary stack.
+    // Drafts, isolation, explicit texture comparisons and animation need
+    // their own live pixels even if the saved revision is still unchanged.
+    if(name===manifest?.targetMaterial&&originalBinding(manifest)){
+      if(name!==doc.source.material){
+        if(!slotTextures.get(name)?.draft)return originalChannels;
+      }else{
+        const request=savedPaint?.[3]?.cacheFrame?.request;
+        if(!interimPaint&&!paintFrame?.draft&&!savedPaint?.[2]&&!request?.inspectMask&&!request?.isolatedLayer)
+          return originalChannels;
+      }
+    }
     if(!secondaryUvSlots)return null;
     const stack=name===doc.source.material?doc.paint:doc.paint.textureSets?.[name];
     return retainedSourceChannels(doc,name,secondaryUvSlots[name],stack);
@@ -1508,7 +1529,13 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     request();
   }
   function textureStatus(){if(!manifest)return;if(['image_generation','pbr_paint'].includes(doc?.workflowType)){host.dataset.textureKind=manifest.textureRevision===null?'original':'baked';host.dataset.textureRevision=String(manifest.textureRevision);state(manifest.textureLabel,'ready');return;}host.dataset.textureKind=manifest.textureRevision===null?'original':'baked';host.dataset.textureRevision=String(manifest.textureRevision);const current=manifest.textureRevision===doc?.revision;state(manifest.textureLabel+(current?'　与当前版本一致':'　画板修改尚未烘焙到此贴图'),current?'ready':'notice');}
-  function resolvedTexture(next){return textureOverride?{...next,...textureOverride}:next;}
+  function resolvedTexture(next){
+    if(textureOverride)return {...next,...textureOverride};
+    // Do not download the verified stack's 4K bake just to discard it.
+    // Keep the actual binding in the cache so a later manual preview loads.
+    return originalBinding(next)?{...next,textureUrl:null,materialUrls:null,textureRevision:null,
+      textureLabel:'原始 GLB 材质',activeChannels:[]}:next;
+  }
   async function applyTexture(next,token,textureToken=++textureSequence){
     const slots=[...(next.textureUrl?[['color',next.textureUrl]]:[]),...Object.entries(next.materialUrls||{})];
     const results=await Promise.allSettled(slots.map(async([name,url])=>[name,await new THREE.TextureLoader().loadAsync(url)]));
@@ -2023,7 +2050,9 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     // A metadata-only revision must not replace a sharp color map with a proxy.
     if(metadata.samePixels&&livePaint&&(paintFrame?.size===size||!playingTexture()&&livePaint.color.image.width===size)){
       paintFrame={...paintFrame,revision:metadata.revision,draft:metadata.draft===true};
-      request();return;
+      const usage=liveBindingKey(activePaintChannels(doc.paint),livePaint.scalar.image.width!==size);
+      if(usage!==liveUsageKey){liveUsageKey=usage;paintMaterials();}else request();
+      return;
     }
     const original=size,raw=pixels;
     if(size>512&&!solo&&!playingTexture()){
@@ -2196,8 +2225,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         if(disposed||doc!==target)throw Error('场景已改变');
         applySlotFrame(name,entry,{pixels,request:{size,revision:doc.revision}});
       }
-      if(manifest.sourcePaintUnchanged&&manifest.revision===target.revision&&!manifest.textureUrl&&
-        !doc.textureSetName&&!textureOverride&&!savedPaint)return;
+      if(originalBinding(manifest)&&!doc.textureSetName&&!savedPaint)return;
       const pixels=await read(doc.textureSetName,size);
       if(disposed||doc!==target)throw Error('场景已改变');
       showLivePaint(pixels,size,null,{revision:doc.revision});

@@ -35,10 +35,10 @@ for(const mesh of doc.meshes)for(const part of mesh.primitives)if(part.material=
 assert.ok(signalUV.length>0);
 doc.materials[signal].occlusionTexture=ao;
 doc.materials[other].pbrMetallicRoughness.baseColorTexture={index};
-const open=async()=>{
+const open=async(primary='Graphite')=>{
   await fs.writeFile(input,model.finish());
   const project=await importModelProject(input,await scratch(),'glb',{
-    name:'M-01 AO',material:slot('Graphite'),preserveTextures:true
+    name:'M-01 AO',material:slot(primary),preserveTextures:true
   });
   return read(project.id);
 };
@@ -78,7 +78,8 @@ function verify(model){
 }
 const reopened=await reopenTransfer(updated,tmp.path,{keepOpen:true});
 verify(unpack(await fs.readFile(reopened.source.reviewSource)));
-const {submit,getJob,jobDir,stop}=await import('../jobs.mjs');
+const {submit,getJob,jobDir,stop,setBaseUrl}=await import('../jobs.mjs');
+let previewUrls;
 async function deliver(reopened){
   async function run(type,options){
     const job=submit(reopened.id,type,reopened.revision,crypto.randomUUID(),null,null,options);
@@ -91,6 +92,13 @@ async function deliver(reopened){
     }
   }
   const preview=await run('paint-preview');
+  if(process.argv.includes('--browser')&&reopened.source.material==='Signal'){
+    previewUrls=[preview.colorUrl,...Object.values(preview.materialUrls??{})];
+    setBaseUrl('http://127.0.0.1/');
+    const frame=await run('paint-render',{settings:{width:320,height:240,samples:2,maxBounces:2}});
+    assert.ok(frame.renderUrl);
+    assert.ok(frame.paintReport.activeChannels.includes('color'));
+  }
   const glb=await run('paint-glb-export',{previewId:preview.id,confirmed:true});
   return unpack(await fs.readFile(path.join(jobDir(reopened.id,glb.id),'model.glb')));
 }
@@ -164,7 +172,18 @@ try{
   assert.equal(tintedPbr.roughnessFactor,pbr.roughnessFactor);
   assert.notDeepEqual(tintedPbr.baseColorFactor,pbr.baseColorFactor);
   console.log('PASS UV1 packed metallic/roughness retained alongside UV0 recolour');
+  delete pbr.metallicRoughnessTexture;
+  pbr.baseColorTexture={index,extensions:{[ext]:{...transform,texCoord:0}}};
+  signalMaterial.normalTexture={index,scale:.65};
+  const original=await open('Signal');
+  const otherEdit=await runPaintCommands(original,{revision:original.revision,operations:[edit('Graphite')]});
+  const plain=await reopenTransfer(otherEdit,tmp.path,{keepOpen:true});
+  const preserved=await deliver(plain);
+  assert.deepEqual(preserved.doc.materials.find(m=>m.name==='Signal'),signalMaterial);
+  assert.notDeepEqual(preserved.doc.materials.find(m=>m.name==='Graphite'),doc.materials[slot('Graphite')]);
+  console.log('PASS untouched primary UV0 image, transform, factors and normal scale while repainting another slot');
   if(process.argv.includes('--browser')){
+    await verifyBinding(plain,false,true);
     await verifyBinding(copy,false);
     await verifyBinding(tinted,true);
     console.log('PASS UV1 source channels across material workspace switches');
@@ -173,7 +192,7 @@ try{
 
 // Observe the real Three materials on rendered mesh draws. Both the secondary
 // stack proxy and the active live buffer must respect the source UV binding.
-async function verifyBinding(project,packed){
+async function verifyBinding(project,packed,pristine=false){
   const pbr=doc.materials[signal].pbrMetallicRoughness;
   const {withTransferBrowser}=await import('./model-transfer-browser.mjs');
   await withTransferBrowser(tmp.path,project.id,async({page,serverRead,serverBefore,until})=>{
@@ -198,16 +217,21 @@ async function verifyBinding(project,packed){
     async function check(){
       const binding=await until(async()=>{
         const result=await page.evaluate(()=>window.lastBinding);
-        return (packed?result?.liveColor:result?.liveNormal)&&result;
+        return (pristine?result?.matrix:packed?result?.liveColor:result?.liveNormal)&&result;
       },'读取 M-01 着色器实际使用的材质和 UV 通道');
       if(packed){
         assert.equal(binding.metal,1);
         assert.equal(binding.rough,1);
       }else{
-        assert.equal(binding.color,1);
-        assert.equal(binding.emissionUv,1);
-        assert.deepEqual(binding.emission,[.3,.6,.7]);
-        assert.equal(binding.strength,6);
+        assert.equal(binding.color,pristine?0:1);
+        if(pristine){
+          assert.equal(binding.liveColor,false);
+          assert.equal(binding.liveNormal,false);
+        }else{
+          assert.equal(binding.emissionUv,1);
+          assert.deepEqual(binding.emission,[.3,.6,.7]);
+          assert.equal(binding.strength,6);
+        }
         const {offset:[x,y],scale:[u,v],rotation}=transform;
         const c=Math.cos(rotation),s=Math.sin(rotation);
         assert.deepEqual(binding.matrix,[c*u,s*u,0,-s*v,c*v,0,x,y,1]);
@@ -216,7 +240,7 @@ async function verifyBinding(project,packed){
       assert.equal(binding.roughFactor,pbr.roughnessFactor);
     }
     await check();
-    for(const name of ['Signal','Graphite','Signal']){
+    for(const name of pristine?['Graphite','Signal']:['Signal','Graphite','Signal']){
       const slot=page.locator('.texture-set-row[aria-label="'+name+'"]:visible');
       await slot.click();
       await until(async()=>await slot.getAttribute('aria-pressed')==='true','切换材质 '+name);
@@ -225,8 +249,23 @@ async function verifyBinding(project,packed){
       await page.mouse.wheel(0,45);
       await check();
     }
-    if(!packed)await verifyTraceBinding(page);
+    if(!packed&&!pristine)await verifyTraceBinding(page);
     assert.deepEqual(await serverRead(),serverBefore);
+    if(pristine){
+      const unused=await page.evaluate(urls=>performance.getEntriesByType('resource')
+        .filter(e=>e.initiatorType==='img'&&urls.includes(new URL(e.name).pathname)).map(e=>e.name),previewUrls);
+      assert.deepEqual(unused,[],'不重复加载已保留的主材质烘焙贴图');
+      await page.locator('button.layer-visibility:visible').first().click();
+      await until(async()=>(await serverRead()).paint.layers[0].visible===false,'隐藏主材质原图');
+      await until(()=>page.evaluate(()=>window.lastBinding?.liveColor),'隐藏后显示编辑结果');
+      await page.locator('.editor-viewport[data-state=ready]:visible').first().hover();
+      await page.keyboard.press('Control+z');
+      await until(async()=>(await serverRead()).paint.layers[0].visible===true,'撤销原图修改');
+      await until(()=>page.evaluate(()=>window.lastBinding?.liveColor===false),'撤销后恢复原生采样器');
+      await check();
+      assert.deepEqual((await serverRead()).paint,serverBefore.paint);
+      console.log('PASS primary layer editing, undo and 320 x 240 final render without duplicate baked texture loads');
+    }
   });
 }
 

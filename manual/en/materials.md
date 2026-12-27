@@ -184,6 +184,8 @@ Painting uses the first UV set (`TEXCOORD_0`). If base color uses a second set, 
 
 For a layer stack without UDIM tiles, unedited maps on the second UV set keep their original coordinates and texture transforms. Check the viewport after switching sets, or inspect the exported GLB. To paint those maps directly, first bake them onto the first UV set in an external tool. Separate paint PNGs use the first set. Use GLB to transfer both coordinate sets.
 
+Import a GLB with textures and edit a different texture set. The viewport and exported GLB keep the primary material’s original images, rotation, scale and normal strength while its imported layer, model, color space and texture layout stay unchanged. Hiding or editing the imported layer switches to the painted result. Undo restores the source material. Hiding a new emission layer also restores the original HDR glow.
+
 Path tracing supports UV0 and one additional UV set per mesh. Each mesh may use a different additional set. If maps on the same mesh reference a third set, bake them onto one of the first two before rendering.
 
 ## Align decals and draw across UV seams

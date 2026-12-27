@@ -3,6 +3,18 @@
 // Decide from this revision's visible stack, never from stale baked pixels.
 import {initialSlotBase} from './material-focus.mjs';
 
+// A name or a layer count alone cannot establish that these are the maps
+// from this GLB. Older registrations have no seed, so bake them normally.
+export function matchesOriginalPaint(doc,metadata,sha,equal){
+  const {paint,source}=doc;
+  if(!sha||metadata?.source_sha256!==sha||!metadata.importedLayer||
+      source.format!=='glb'||metadata.material!==source.material||
+      !paint||paint.layers?.length!==1||paint.materialGraph||paint.baseChannels||
+      paint.surfaceBindings||paint.textureLayout||doc.modeling||
+      (paint.workingColorSpace&&paint.workingColorSpace!=='srgb'))return false;
+  return equal(paint.base,metadata.base)&&equal(paint.layers[0],metadata.importedLayer);
+}
+
 const pairs=[['color','alpha'],['metallic','roughness']];
 export function retainedSourceChannels(doc,name,slot,stack){
   const uv=slot?.secondaryUv;
