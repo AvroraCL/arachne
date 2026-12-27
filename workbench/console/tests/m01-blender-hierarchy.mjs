@@ -18,9 +18,6 @@ const {editPaint}=await import('../paint.mjs');
 const {importModelProject,updateProjectGlb}=await import('../model-registration.mjs');
 const {doc,bin}=unpack(await fs.readFile(sample.source.reviewSource));
 const group=doc.nodes.length,root=group+1;
-// Keep child Z exactly representable through Blender's parent transform
-// recomputation. A one-ulp drift is tested separately as a rejection.
-doc.nodes[2].translation[2]=-1/128;
 doc.nodes[1].children=[3,2]; // Spine > Service, Dorsal
 doc.nodes.push({name:'Assembly',children:[1,0],scale:[1,.5,2]});
 doc.nodes.push({name:'Robot',translation:[.125,-.25,0],children:[group,4]});
@@ -77,7 +74,9 @@ const rejects={
   swapped:/恢复原网格/,
   animation:/不能自动恢复/,
   rounding:/Robot.*变换已变化/,
-  childRounding:/Dorsal.*变换已变化/,
+  childRounding:/Dorsal.*变换已变化.*Z/,
+  childWrongWay:/Dorsal.*变换已变化.*Z/,
+  scale:/Assembly.*旋转或缩放/,
 };
 for(const [tag,reason] of Object.entries(rejects)){
   const f=unpack(incoming),d=f.doc;
@@ -94,6 +93,8 @@ for(const [tag,reason] of Object.entries(rejects)){
     case 'animation':d.animations=[];break;
     case 'detached':d.scenes[0].nodes.pop();break;
     case 'childRounding':byName(d,'Dorsal').translation[2]-=2**-30;break;
+    case 'childWrongWay':byName(d,'Dorsal').translation[2]=doc.nodes[2].translation[2]+2**-31;break;
+    case 'scale':byName(d,'Assembly').scale[1]+=2**-23;break;
     case 'rounding':byName(d,'Robot').translation[1]+=Number.EPSILON;break;
   }
   await fs.writeFile(file,raw||writer(d,f.bin).finish());

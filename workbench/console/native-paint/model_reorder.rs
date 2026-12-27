@@ -7,6 +7,7 @@ use crate::{
     glb_registration::{display_label, field, set, Object},
     glb_scene::PrimitiveBinding,
     mesh_vectors::{cross, difference, dot, Point},
+    model_matrix::{multiply, Matrix, IDENTITY},
     registered_glb::{
         with_registered_geometry, with_registration_source, GlbFile, RegisteredGlb, ValidPrimitive,
     },
@@ -363,6 +364,78 @@ pub(crate) fn check_parents(
     Ok(())
 }
 
+// For an unchanged local transform Blender can still round the world origin to f32
+// before recovering a child's local position. Track only ancestor frames for which
+// the composition is exact: translations and positive powers of two, no rotation.
+fn simple_frame(m: Matrix) -> bool {
+    m[3] == IDENTITY[3]
+        && (0..3).all(|i| {
+            let scale = m[i][i] as f32;
+            scale > 0.
+                && scale.is_normal()
+                && scale.to_bits() & 0x7f_ffff == 0
+                && (0..3).all(|j| i == j || m[i][j] == 0.)
+                && m[i].iter().all(|&x| x == (x as f32) as f64)
+        })
+}
+
+fn exact_frame(parent: Matrix, local: Matrix) -> Option<Matrix> {
+    if !simple_frame(local) {
+        return None;
+    }
+    let world = multiply(parent, local);
+    (simple_frame(world)
+        && (0..3).all(|i| {
+            let scaled = parent[i][i] * local[i][3];
+            let base = parent[i][3];
+            world[i][3] - base == scaled && world[i][3] - scaled == base
+        }))
+    .then_some(world)
+}
+
+fn round_trip(parent: Matrix, old: Matrix, new: Matrix) -> bool {
+    if !simple_frame(old) || !simple_frame(new) {
+        return false;
+    }
+    (0..3).all(|i| {
+        if old[i] == new[i] {
+            return true;
+        }
+        let x = old[i][3] as f32;
+        let y = new[i][3] as f32;
+        let k = parent[i][i] as f32;
+        let p = parent[i][3] as f32;
+        let world = p + k * x;
+        old[i][i] == new[i][i]
+            && x.is_normal()
+            && y.is_normal()
+            && x.to_bits().abs_diff(y.to_bits()) == 1
+            && (k * x).is_normal()
+            && (k * y).is_normal()
+            && world.is_normal()
+            && world == p + k * y
+            && (world - p) / k == y
+    })
+}
+
+fn transform_error(name: &str, old: Matrix, new: Matrix) -> String {
+    let change = if (0..3).any(|i| old[i][..3] != new[i][..3]) {
+        "局部旋转或缩放不同".to_string()
+    } else if let Some(i) = (0..3).find(|&i| old[i][3] != new[i][3]) {
+        format!(
+            "局部 {} 位移差 {:+.3e}（GLB）",
+            ["X", "Y", "Z"][i],
+            new[i][3] - old[i][3]
+        )
+    } else {
+        "局部矩阵不同".to_string()
+    };
+    format!(
+        "「{}」的物体变换已变化，{change}。请保留原变换后导出",
+        display_label(name)
+    )
+}
+
 fn restore(old: &RegisteredGlb<'_>, new: &RegisteredGlb<'_>) -> Result<Option<(Vec<u8>, Changes)>> {
     let mut dest: Object = serde_json::from_slice(new.metadata)?;
     if !blender(&dest) {
@@ -412,15 +485,27 @@ fn restore(old: &RegisteredGlb<'_>, new: &RegisteredGlb<'_>) -> Result<Option<(V
         })
         .collect::<std::result::Result<_, _>>()?;
     let transforms: HashMap<_, _> = new.plan.nodes.iter().map(|n| (n.id, n.local)).collect();
+    // ScenePlan visits parents first. Never relax a parent transform, even when
+    // its rounded origin would happen to coincide with the old one.
+    let mut frames = vec![None; a.nodes.len()];
     for node in &old.plan.nodes {
         let i = node.id;
         let j = permutation[i];
-        if transforms.get(&j) != Some(&node.local) {
-            return Err(format!(
-                "「{}」的物体变换已变化，请恢复原位置、旋转和缩放",
-                display_label(&a.names[i])
-            )
-            .into());
+        let incoming = *transforms.get(&j).ok_or(UNSAFE)?;
+        let parent = frames.get(node.parent as usize).copied().flatten();
+        let leaf = !a.nodes[i].contains_key("children");
+        if incoming != node.local
+            && !(leaf && parent.is_some_and(|p| round_trip(p, node.local, incoming)))
+        {
+            return Err(transform_error(&a.names[i], node.local, incoming).into());
+        }
+        if !leaf {
+            let base = if node.parent < 0 {
+                Some(IDENTITY)
+            } else {
+                parent
+            };
+            frames[i] = base.and_then(|p| exact_frame(p, node.local));
         }
         match (a.mesh_ids[i], b.mesh_ids[j]) {
             (None, None) => {}
@@ -551,4 +636,31 @@ pub(super) fn prepare(
             Ok(Some(changes))
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blender_leaf_rounding_requires_a_reversible_f32_world_position() {
+        // Blender 5.2.3, M-01: Robot > Assembly > Spine > Dorsal.
+        let mut parent = IDENTITY;
+        parent[2][2] = 2.;
+        parent[2][3] = 2. * -0.007500000298023224;
+        let mut original = IDENTITY;
+        original[2][3] = -0.005000000353902578;
+        let mut incoming = original;
+        incoming[2][3] = -0.005000000819563866;
+        assert!(round_trip(parent, original, incoming));
+        assert!(!round_trip(IDENTITY, original, incoming));
+        assert!(!round_trip(parent, incoming, original));
+        incoming[2][3] += f64::EPSILON;
+        assert!(!round_trip(parent, original, incoming));
+        let mut rotated = parent;
+        rotated[0][1] = 1e-7;
+        assert!(exact_frame(IDENTITY, rotated).is_none());
+        parent[2][2] = 1.5;
+        assert!(exact_frame(IDENTITY, parent).is_none());
+    }
 }
