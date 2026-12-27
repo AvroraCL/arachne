@@ -279,6 +279,7 @@ impl Import<'_> {
                 (x, y, None, Some(self.raster(src)?))
             };
             layers.push(Layer {
+                keep_extent: false,
                 mask: None,
                 srgb_blend: node.attribute((super::BLEND_NS, "blend-space")) != Some("linear"),
                 name,

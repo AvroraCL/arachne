@@ -55,18 +55,22 @@ impl Encoder<'_> {
             record.opened = Some(true);
         } else {
             let path = self.dir.join(l.file.as_deref().ok_or("找不到图层文件")?);
-            let [x, y, w, h] = self
-                .channels
-                .layer(&path, self.wide, false, &mut channels)?;
+            let [x, y, w, h] =
+                self.channels
+                    .layer(&path, self.wide, false, l.keep_extent, &mut channels)?;
             record.left = Some(f64::from(l.x + x));
             record.top = Some(f64::from(l.y + y));
             record.right = Some(f64::from(l.x + x + w));
             record.bottom = Some(f64::from(l.y + y + h));
         }
         if let Some(mask) = &l.mask {
-            let [_, _, w, h] =
-                self.channels
-                    .layer(&self.dir.join(&mask.file), self.wide, true, &mut channels)?;
+            let [_, _, w, h] = self.channels.layer(
+                &self.dir.join(&mask.file),
+                self.wide,
+                true,
+                true,
+                &mut channels,
+            )?;
             record.additional_info.mask = Some(LayerMaskData {
                 top: Some(f64::from(mask.y)),
                 left: Some(f64::from(mask.x)),

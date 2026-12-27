@@ -10,7 +10,7 @@ import sharp from 'sharp';
 
 await using run=await createTestRun('m01-layered-profile-');
 const original=await openM01Fixture(run.path);
-const {projectDir,travel}=await import('../store.mjs');
+const {projectDir,travel,read}=await import('../store.mjs');
 const {createPaint,runPaintCommands,exportLayeredImage,importLayeredImage,imageExportInput}=await import('../paint.mjs');
 const {stop}=await import('../jobs.mjs');
 const {paintToolsExecutable}=await import('../paint-tools.mjs');
@@ -103,8 +103,46 @@ async function checkMask(){
   assert.ok(restored.raw.equals(ref.raw),'reopening PSD changed masked ink');
   console.log('PASS M-01 16-bit PSD mask, independent placement and partial gray outside the stencil');
 }
+// Compare both immediately after opening and after the user reframes the
+// imported stencil. A cropped copy can match the first check and lose the rest.
+async function checkPlaced(){
+  const documentId='offboard',width=512,height=256;
+  const stencil=original.paint.layers.find(l=>l.name.includes('丝印与腿号')).mask;
+  const op=(action,fields)=>({op:'image',documentId,action,...fields});
+  const current=read(original.id);
+  let doc=await runPaintCommands(current,{revision:current.revision,operations:[
+    op('create',{patch:{name:'M-01 画板外像素',width,height,colorSpace:'srgb'}}),
+    op('addLayer',{kind:'image',layerId:'ink',patch:{asset:stencil,name:'M-01 丝印',scale:1,x:492/4096,y:3880/4096}}),
+    op('groupLayers',{layerId:'printed',layerIds:['ink'],patch:{name:'丝印'}})
+  ]});
+  const before=await samples(doc,documentId);
+  for(const format of ['psd','ora']){
+    const scratch=await fs.mkdtemp(path.join(run.path,'placed-'));
+    const receipt=await exportLayeredImage(doc,{documentId,format,keepPlaced:true},{scratch});
+    assert.equal(receipt.keptPlaced,1);
+    const stage=await fs.mkdtemp(path.join(projectDir(doc.id),'.file-import-'));
+    await fs.copyFile(path.join(scratch,'output'),path.join(stage,'incoming'));
+    const result=await importLayeredImage(doc.id,{revision:doc.revision,name:'Placed.'+format,format},stage);
+    const restored=await samples(result.document,result.documentId);
+    assert.ok(before.raw.equals(restored.raw),'initial placement differs');
+    const layers=result.document.paint.imageDocuments[result.documentId].layers;
+    const layer=layers.find(l=>l.kind==='image'),info=result.document.paint.assets[layer.asset];
+    assert.equal(layer.parentId,layers.find(l=>l.kind==='group').id);
+    assert.deepEqual([info.width,info.height,layer.x,layer.y],[4096,4096,492/4096,3880/4096]);
+    const shifted=await runPaintCommands(result.document,{revision:result.document.revision,operations:[
+      op('updateLayer',{layerId:'ink',patch:{x:.5,y:.5}}),
+      op('updateLayer',{documentId:result.documentId,layerId:layer.id,patch:{x:.5,y:.5}})
+    ]});
+    const source=await samples(shifted,documentId),copy=await samples(shifted,result.documentId);
+    assert.ok(!before.raw.equals(source.raw),'reframing must expose different pixels');
+    assert.ok(source.raw.equals(copy.raw),'off-board pixels lost on reopening and reframing');
+    doc=travel(doc.id,shifted.revision,'undo',2);
+    console.log('PASS M-01',format,'full-size 4K grouped stencil, exact placement and recentered samples');
+  }
+}
 try{
   await checkMask();
+  await checkPlaced();
   for(const depth of [8,16]){
     await check('display-p3',depth,8192);
     await check('adobe-rgb',depth,1024);

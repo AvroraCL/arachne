@@ -1664,10 +1664,11 @@ export async function importLayeredImage(id,{revision,name,format,composite=fals
   return {document,documentId,layerId:plan.layerId,composite,warnings:[...new Set([...warnings,...plan.warnings])]};
 }
 
-export async function exportLayeredImage(doc,{documentId,format,colorSpace='srgb'},{scratch,signal}){
+export async function exportLayeredImage(doc,{documentId,format,colorSpace='srgb',keepPlaced=false},{scratch,signal}){
   const type=layeredType(format),image=imageSourceDocument(doc,documentId);
   if(image.colorSpace==='linear')throw Error('数据贴图请使用 PNG 或 OpenEXR 导出');
   if(!['srgb','document'].includes(colorSpace))throw Error('请选择 sRGB 或保留画板颜色空间');
+  if(typeof keepPlaced!=='boolean')throw Error('请指定是否保留画板外的图层像素');
   const target=colorSpace==='document'?(image.colorSpace??'srgb'):'srgb';
   const layers=image.layers;
   // Unlike a preview, layered copies must also retain invisible source layers.
@@ -1676,9 +1677,12 @@ export async function exportLayeredImage(doc,{documentId,format,colorSpace='srgb
   Object.assign(input.assets,input.embeddedAssets);
   delete input.embeddedAssets;
   const args=['layers-write',scratch,format];
-  if(target!=='srgb')args.push(target);
-  await runAssetIntake(args,[JSON.stringify(input)],{signal});
-  return {type,liveResolution:Math.max(image.width,image.height),layeredSpace:target};
+  if(target!=='srgb'||keepPlaced)args.push(target);
+  if(keepPlaced)args.push('--keep-placed');
+  const {keptPlaced}=await runAssetIntake(args,[JSON.stringify(input)],{signal});
+  if(keepPlaced&&(!Number.isSafeInteger(keptPlaced)||keptPlaced<1||keptPlaced>layers.length))
+    throw Error('无法核对保留的原尺寸图层，请更新工作台后重试');
+  return {type,liveResolution:Math.max(image.width,image.height),layeredSpace:target,keptPlaced};
 }
 
 async function runAssetIntake(args,input,{signal,maxBuffer=64*1024}={}){

@@ -1127,6 +1127,7 @@ const server=http.createServer(async(req,res)=>{
             input.imageTiff?'image/tiff':'image/png';
           res.writeHead(200,{'Content-Type':type,'Content-Length':size,'Cache-Control':'no-store',
             ...(input.layeredSpace&&{'X-Paint-Color-Space':input.layeredSpace}),
+            ...(input.keptPlaced&&{'X-Paint-Kept-Placed':String(input.keptPlaced)}),
             'X-Paint-Resolution':String(input.liveResolution),'X-Paint-Revision':String(b.revision)});
           await pipeline(fs.createReadStream(target),res,{signal});
         }finally{

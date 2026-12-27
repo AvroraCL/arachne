@@ -100,6 +100,7 @@ fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
     let png = document_png::encode(info, false, |y| &pixels.data[y * 28..(y + 1) * 28])?;
     fs::write(dir.join("merged.png"), png)?;
     let leaf = |name: &str, clipped: bool| Layer {
+        keep_extent: clipped,
         srgb_blend: clipped,
         mask: None,
         name: name.into(),
@@ -117,6 +118,7 @@ fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
         width: 7,
         height: 4,
         layers: vec![Layer {
+            keep_extent: false,
             srgb_blend: false,
             mask: None,
             name: "标识 A".into(),
@@ -158,6 +160,9 @@ fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
     assert_eq!(layers[1].blend, "screen");
     assert_eq!(layers[1].opacity, 0.6);
     assert_eq!((layers[0].x, layers[0].y), (1, 7));
+    assert_eq!((layers[1].x, layers[1].y), (-2, 5));
+    let whole = bitmap(&dir.join(layers[1].file.as_ref().unwrap()))?;
+    assert_eq!((whole.width, whole.height), (7, 4));
     let sample = bitmap(&dir.join(layers[0].file.as_ref().unwrap()))?;
     assert_eq!((sample.width, sample.height), (1, 1));
     assert_eq!(sample.data, [31, 201, 180, 78]);

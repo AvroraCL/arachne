@@ -1,6 +1,7 @@
 //! Render an appearance copy with the drawing renderer, including masks,
 //! embedded boards and vector paths. Opacity, blend and clipping belong to
 //! the exported stack, so remove them from each isolated leaf before drawing.
+mod placed;
 use super::{Layer, Result, Stack, MAX_DEPTH, MAX_LAYERS, MAX_PIXELS};
 use crate::document_raster::{
     drawing_canvas, precision, render_document, DocumentInput, OutputFrame,
@@ -75,7 +76,13 @@ fn nest(by_parent: &mut Tree, parent: &str, depth: usize) -> Result<Vec<Layer>> 
         .collect()
 }
 
-pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str, target: &str) -> Result<Stack> {
+pub(super) fn prepare(
+    dir: &Path,
+    reader: impl Read,
+    format: &str,
+    target: &str,
+    keep: bool,
+) -> Result<(Stack, usize)> {
     let mut input: DocumentInput = serde_json::from_reader(reader)?;
     input.merge_documents();
     let image = input
@@ -90,6 +97,7 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str, target: &str)
     if sources.is_empty() || sources.len() > MAX_LAYERS {
         return Err("分层副本的图层数量无效".into());
     }
+    let mut count = 0;
     let mut budget = MAX_PIXELS;
     let mut regions = Vec::with_capacity(sources.len());
     for layer in sources {
@@ -110,13 +118,26 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str, target: &str)
             return Err("OpenRaster 无法保留剪贴关系，请先合并相关图层或使用 PSD".into());
         }
         let region = precision::leaf::region([w, h], bounds, layer)?;
-        regions.push(region);
+        let placed = if keep {
+            placed::plan(&input, [w, h], bounds, layer, format)?
+        } else {
+            None
+        };
         if !group {
-            let area = region.map_or(w * h, |[_, _, width, height]| width * height);
+            let area = if let Some(full) = &placed {
+                count += 1;
+                full.size[0] * full.size[1]
+            } else {
+                region.map_or(w * h, |[_, _, width, height]| width * height)
+            };
             budget = budget
                 .checked_sub(area as u64)
                 .ok_or("分层图像占用过大，请减少导出图层或缩小副本尺寸")?;
         }
+        regions.push((region, placed));
+    }
+    if keep && count == 0 {
+        return Err("没有可完整保留的原尺寸置入图层，请检查缩放、旋转、像素对齐和图层效果".into());
     }
     let wide = image["bitDepth"] == 16;
     render(&input, &dir.join("merged.png"), None, wide, target)?;
@@ -126,11 +147,16 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str, target: &str)
         unreachable!()
     };
     let mut tree = Tree::new();
-    for (i, (mut raw, region)) in layers.into_iter().zip(regions).enumerate() {
+    for (i, (mut raw, (region, placed))) in layers.into_iter().zip(regions).enumerate() {
         let id = raw["id"].as_str().ok_or("图层缺少标识")?.to_owned();
         let parent = raw["parentId"].as_str().unwrap_or_default().to_owned();
         let group = raw["kind"] == "group";
+        let [x, y] = placed
+            .as_ref()
+            .map(|full| full.origin)
+            .unwrap_or_else(|| region.map_or([0, 0], |r| [r[0] as i32, r[1] as i32]));
         let layer = Layer {
+            keep_extent: placed.is_some(),
             srgb_blend: raw["blendSpace"] == "srgb",
             mask: if format == "psd" {
                 super::mask::separate(dir, i, &input, &mut raw, &mut budget)?
@@ -142,8 +168,8 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str, target: &str)
             clipped: raw["clipped"] == true,
             opacity: raw["opacity"].as_f64().unwrap_or(1.0),
             blend: raw["blend"].as_str().unwrap_or("normal").to_owned(),
-            x: region.map_or(0, |r| r[0] as i32),
-            y: region.map_or(0, |r| r[1] as i32),
+            x,
+            y,
             children: None,
             file: (!group).then(|| format!("{i:04}.png")),
         };
@@ -154,8 +180,13 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str, target: &str)
             raw["opacity"] = Value::from(1.);
             raw["visible"] = Value::from(true);
             raw["blend"] = Value::from("normal");
-            input.embedded_documents.get_mut(&active).unwrap()["layers"] = Value::Array(vec![raw]);
-            render(&input, &dir.join(file), region, wide, target)?;
+            if let Some(full) = placed {
+                placed::render(&mut input, raw, full.size, &dir.join(file), wide, target)?;
+            } else {
+                input.embedded_documents.get_mut(&active).unwrap()["layers"] =
+                    Value::Array(vec![raw]);
+                render(&input, &dir.join(file), region, wide, target)?;
+            }
         }
         tree.entry(parent).or_default().push((id, layer));
     }
@@ -163,10 +194,13 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str, target: &str)
     if !tree.is_empty() {
         return Err("图层组引用缺失或循环".into());
     }
-    Ok(Stack {
-        bit_depth: if wide { 16 } else { 8 },
-        width: w as u32,
-        height: h as u32,
-        layers,
-    })
+    Ok((
+        Stack {
+            bit_depth: if wide { 16 } else { 8 },
+            width: w as u32,
+            height: h as u32,
+            layers,
+        },
+        count,
+    ))
 }

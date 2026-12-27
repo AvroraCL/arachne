@@ -139,10 +139,11 @@ impl Channels {
         path: &Path,
         wide: bool,
         mask: bool,
+        keep_extent: bool,
         channels: &mut Vec<LayerRawDataChannel>,
     ) -> Result<[i32; 4]> {
         let mut image = Raster::open(path, wide, mask)?;
-        let [x, y, w, h] = if mask {
+        let [x, y, w, h] = if mask || keep_extent {
             [0, 0, image.size[0], image.size[1]]
         } else {
             let rect = image.bounds()?;

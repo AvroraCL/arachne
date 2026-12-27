@@ -61,6 +61,9 @@ struct Stack {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Layer {
+    // Retain the complete placed image, including transparent margins.
+    #[serde(skip)]
+    keep_extent: bool,
     name: String,
     #[serde(rename = "srgbBlend", default)]
     srgb_blend: bool,
@@ -83,6 +86,7 @@ impl Layer {
     fn composite(file: String) -> Self {
         Self {
             name: "合成图".into(),
+            keep_extent: false,
             srgb_blend: true,
             visible: true,
             opacity: 1.0,
@@ -179,19 +183,29 @@ pub fn export(dir: &Path, format: &str, reader: impl Read) -> Result<()> {
 /// All layer colors and the compatibility preview share the same profile.
 /// PSD mode 3 has three color channels. Never describe those as grayscale.
 pub fn export_rgb(dir: &Path, format: &str, reader: impl Read, target: &str) -> Result<()> {
+    export_copy(dir, format, reader, target, false).map(|_| ())
+}
+
+pub fn export_copy(
+    dir: &Path,
+    format: &str,
+    reader: impl Read,
+    target: &str,
+    keep: bool,
+) -> Result<usize> {
     let profile = icc::profile_bytes(target)?;
     if profile.get(16..20) != Some(b"RGB ") {
         return Err("分层副本仅支持 RGB 配置文件".into());
     }
-    let output = dir.join("output");
-    match format {
-        "ora" => ora::write(&export::prepare(dir, reader, format, target)?, dir, &output),
-        "psd" => psd::write(
-            &export::prepare(dir, reader, format, target)?,
-            dir,
-            &output,
-            profile,
-        ),
-        _ => Err("不支持的分层格式".into()),
+    if !matches!(format, "ora" | "psd") {
+        return Err("不支持的分层格式".into());
     }
+    let output = dir.join("output");
+    let (stack, count) = export::prepare(dir, reader, format, target, keep)?;
+    if format == "psd" {
+        psd::write(&stack, dir, &output, profile)?;
+    } else {
+        ora::write(&stack, dir, &output)?;
+    }
+    Ok(count)
 }

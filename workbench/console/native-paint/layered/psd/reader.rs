@@ -117,6 +117,7 @@ impl<'a> Decoder<'a> {
                 })?
                 .0;
             let mut layer = Layer {
+                keep_extent: false,
                 name,
                 srgb_blend: !info
                     .id
