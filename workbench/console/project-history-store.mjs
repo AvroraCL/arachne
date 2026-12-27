@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto';
+import {denseDrawing,drawingReceipt} from './public/drawing-receipt.mjs';
 import {workspacePathLayout} from './workspace-paths.mjs';
 import {callProjectStorage,invalidProjectTransaction,startDraftStorage} from './project-transaction.mjs';
 
@@ -10,7 +12,7 @@ function history(folder,operation,request,receipt=false){
 }
 function historyResult(operation,result){
   // Older storage helpers return an empty envelope for unknown operations.
-  if(result===undefined&&operation===6)return null;
+  if(result===undefined&&(operation===6||operation===9))return null;
   if(result===undefined)throw invalid();
   if(result?.saveError==='pending')throw invalidProjectTransaction();
   if(result?.saveError==='write')throw Error('无法写入或恢复工程保存记录');
@@ -61,18 +63,33 @@ export function draftDelta(before,after){
   return {retained,hdr,document:{...after,paint}};
 }
 
+// On the private worker wire only. Older tools reject operation 9 and
+// flushProject falls back to complete, independently validated edits.
+export function brushDraft(before,after){
+  if(!denseDrawing(before?.paint?.imageDocuments))return null;
+  let shared=0;
+  const reply=drawingReceipt(before,after,text=>createHash('sha256').update(text).digest('hex'),(stroke,old)=>{
+    // Only the private snapshot receives the identical immutable string.
+    // Even a structuredClone fallback must not queue full copies of it.
+    stroke.strokeBlock=old.strokeBlock;
+    shared+=old.strokeBlock.length;
+  });
+  return reply?{shared,delta:{retained:[],hdr:false,packed:true,document:reply.retainedDrawing}}:null;
+}
+const batchOperation=items=>items.some(item=>item.delta?.packed)?9:6;
+
 function draftRequest(items,expectedFile){
   const edits=items.map(({expected,summary,delta})=>({expected,operation:{summary},...delta}));
   return [{...options(),draft:true,limit:items[0].limit,expectedFile},edits];
 }
 
 export function commitDraftBatch(folder,items,expectedFile){
-  return history(folder,6,draftRequest(items,expectedFile));
+  return history(folder,batchOperation(items),draftRequest(items,expectedFile));
 }
 
 export function startDraftCommit(folder,items,expectedFile){
   const first=items[0];
-  const [operation,request]=first.delta?[6,draftRequest(items,expectedFile)]:
+  const [operation,request]=first.delta?[batchOperation(items),draftRequest(items,expectedFile)]:
     [4,[{...options(),draft:true,limit:first.limit,weldStart:first.weldStart,expectedFile},
       first.expected,first.next,first.updated,{summary:first.summary}]];
   const job=startDraftStorage(folder,[operation,request]);

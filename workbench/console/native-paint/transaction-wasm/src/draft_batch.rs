@@ -3,6 +3,8 @@
 //! from the revision just checked, never from a different project or a cache.
 use super::*;
 
+#[path = "draft_strokes.rs"]
+mod draft_strokes;
 #[path = "edit_journal.rs"]
 mod edit_journal;
 pub(super) use edit_journal::journal;
@@ -15,6 +17,8 @@ struct Edit<'a> {
     operation: BTreeMap<&'a str, &'a RawValue>,
     retained: Vec<String>,
     hdr: bool,
+    #[serde(default)]
+    packed: bool,
 }
 
 fn fields(raw: &RawValue) -> Option<Document<'_>> {
@@ -30,13 +34,20 @@ fn sky<'a>(paint: &Document<'a>) -> Option<&'a RawValue> {
 // Borrowed RawValues point inside the exact input. Substitute only complete
 // validated JSON values, in document order, without decoding large strings.
 fn expand<'a>(previous: &Document<'_>, edit: &Edit<'a>) -> Option<Cow<'a, RawValue>> {
-    if edit.retained.is_empty() && !edit.hdr {
+    if edit.retained.is_empty() && !edit.hdr && !edit.packed {
         return Some(Cow::Borrowed(edit.document));
     }
     let before = fields(previous.get("paint")?)?;
     let after = fields(fields(edit.document)?.get("paint")?)?;
     let input = edit.document.get();
-    let mut slots = Vec::new();
+    let mut slots = if edit.packed {
+        if !edit.retained.is_empty() || edit.hdr {
+            return None;
+        }
+        draft_strokes::slots(&before, &after)?
+    } else {
+        Vec::new()
+    };
     for key in &edit.retained {
         slots.push((*after.get(key)?, *before.get(key)?));
     }
@@ -56,7 +67,7 @@ fn expand<'a>(previous: &Document<'_>, edit: &Edit<'a>) -> Option<Cow<'a, RawVal
     let mut cursor = 0;
     for (slot, source) in slots {
         let start = (slot.get().as_ptr() as usize).checked_sub(input.as_ptr() as usize)?;
-        if slot.get() != "null" || !input.get(start..)?.starts_with("null") {
+        if (!edit.packed && slot.get() != "null") || !input.get(start..)?.starts_with(slot.get()) {
             return None;
         }
         result.push_str(input.get(cursor..start)?);
@@ -67,9 +78,12 @@ fn expand<'a>(previous: &Document<'_>, edit: &Edit<'a>) -> Option<Cow<'a, RawVal
     Some(Cow::Owned(RawValue::from_string(result).ok()?))
 }
 
-pub(super) fn commit(bytes: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn commit(bytes: &[u8], packed: bool) -> Option<Vec<u8>> {
     let (options, edits): (Options, Vec<Edit<'_>>) = serde_json::from_slice(bytes).ok()?;
     if !options.draft || options.weld_start.is_some() || !(1..=16).contains(&edits.len()) {
+        return None;
+    }
+    if edits.iter().any(|e| e.packed) != packed {
         return None;
     }
     let previous = match read_working() {

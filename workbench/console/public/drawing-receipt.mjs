@@ -23,7 +23,7 @@ const fields=['strokes','maskStrokes'];
 
 // Only the compressed string is retained. All other fields, including the
 // stroke request ledger, masks and new checkpoints, come from the server.
-export function drawingReceipt(before,after,digest){
+export function drawingReceipt(before,after,digest,onRetain){
   if(after.id!==before.id||after.revision!==before.revision+1)return;
   const images={...after.paint.imageDocuments};
   let saved=0;
@@ -40,6 +40,7 @@ export function drawingReceipt(before,after,digest){
         for(const [i,stroke] of list.entries()){
           const bytes=stroke.strokeBlock;
           if(typeof bytes!=='string'||bytes.length<4096||old[i]?.strokeBlock!==bytes)continue;
+          onRetain?.(stroke,old[i]);
           saved+=bytes.length;
           copy??=list.slice();
           copy[i]={...stroke,strokeBlock:{sha256:digest(bytes)}};

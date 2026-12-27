@@ -913,8 +913,8 @@ pub(crate) fn request(operation: u32, bytes: &[u8]) -> Option<Vec<u8>> {
         return draft_batch::journal(operation, bytes)
             .or_else(|| history_error("恢复日志损坏或与工程不匹配，原工程未修改"));
     }
-    if operation == 6 {
-        return draft_batch::commit(bytes).or_else(|| history_error("无法验证增量草稿，已保留原工程"));
+    if matches!(operation, 6 | 9) {
+        return draft_batch::commit(bytes, operation == 9).or_else(|| history_error("无法验证增量草稿，已保留原工程"));
     }
     if operation == 3 {
         return prune(bytes);

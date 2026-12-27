@@ -32,6 +32,9 @@ pub(crate) fn journal(operation: u32, bytes: &[u8]) -> Option<Vec<u8>> {
         }
         let (event, previous): (&RawValue, Option<&str>) = serde_json::from_str(arg.get()).ok()?;
         let edit: Edit<'_> = serde_json::from_str(event.get()).ok()?;
+        if edit.packed {
+            return None;
+        }
         let base = if edit.retained.is_empty() && !edit.hdr {
             None
         } else {
@@ -67,6 +70,9 @@ pub(crate) fn journal(operation: u32, bytes: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let edit: Edit<'_> = serde_json::from_str(event.get()).ok()?;
+    if edit.packed {
+        return None;
+    }
     let base_bytes;
     let parent = if let Some(expected) = base {
         base_bytes = regular(&base_path)?;

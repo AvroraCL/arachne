@@ -14,7 +14,7 @@ import {resolveSource,portableSource,workspacePathLayout} from './workspace-path
 import {listProjectRecords,readProjectRecord,readProjectRecordBytes,readProjectSnapshotRecord,readProjectHead,publishNewProject,recoverProjectTransaction} from './project-transaction.mjs';
 import {prepareProjectFork} from './file-fingerprint.mjs';
 import {listEditJournals,recordEdit,finishJournal,restoreEdit} from './edit-recovery.mjs';
-import {changedProjectFile,commitDraftBatch,commitProjectRevision,draftDelta,listProjectHistory,moveProjectHistory,startDraftCommit} from './project-history-store.mjs';
+import {brushDraft,changedProjectFile,commitDraftBatch,commitProjectRevision,draftDelta,listProjectHistory,moveProjectHistory,startDraftCommit} from './project-history-store.mjs';
 
 export const ROOT=path.dirname(fileURLToPath(import.meta.url));
 export const DATA=dataDirectory(ROOT);
@@ -441,21 +441,25 @@ export function commitCurrent(before,expected,mutator,summary,weldStart,{deferre
     let journal;
     try{journal=recordEdit(projectDir(before.id),hot?.journal,before,next,canBorrow);}
     catch{/* Older helpers or unavailable recovery storage require a synchronous draft below. */}
+    const previous=hot?.doc;
     const entry=rememberHotProject(before.id,next,undefined,undefined,{checkedScene:scenePatch,readOnly});
     if(journal)entry.journal=journal;
     // A queued revision can also reuse the private, read-only cache snapshot.
     // Following edits always replace entry.doc and leave this revision intact.
-    const delta=readOnly&&weldStart==null?draftDelta(before,entry.doc):null;
-    // A shared panorama is one immutable string across all queued revisions.
-    const shared=delta?.hdr?entry.doc.paint.renderLighting.world.hdr.length:0;
-    const bytes=Math.max(0,entry.bytes-shared);
+    const brush=!readOnly&&weldStart==null&&Array.isArray(summary)&&summary.some(item=>item?.op==='image')
+      ?brushDraft(previous,entry.doc):null;
+    const delta=readOnly&&weldStart==null?draftDelta(before,entry.doc):brush?.delta;
+    // Charge retained brush blocks or panorama data just once per queue.
+    const shared=delta?.hdr?entry.doc.paint.renderLighting.world.hdr.length:(brush?.shared??0);
+    const bytes=brush?Buffer.byteLength(JSON.stringify(delta.document)):Math.max(0,entry.bytes-shared);
     const waiting=entry.pending.slice(entry.inFlight?.count??0);
-    const flushNow=entry.bytes+bytes+waiting.reduce((n,item)=>n+item.bytes,0)>=DEFERRED_BYTES||waiting.length>=15;
+    const flushNow=Math.max(entry.bytes,shared)+bytes+waiting.reduce((n,item)=>n+item.bytes,0)>=DEFERRED_BYTES||waiting.length>=15;
     entry.pending.push({expected,next:entry.doc,updated,summary,weldStart,draft,limit:historyLimit(before.id),delta,bytes});
     // At most one batch in flight and one waiting. Explicit saves and
     // sustained pressure apply backpressure instead of growing indefinitely.
     if(!journal||waiting.length>=16||flushNow&&entry.inFlight&&waiting.length)flushProject(before.id);
-    else if(flushNow&&!entry.inFlight){
+    else if(!entry.inFlight&&(flushNow||brush&&waiting.length>=2)){
+      // Start a small brush batch while the next strokes are still arriving.
       clearTimeout(entry.timer);entry.timer=null;
       startDeferredFlush(before.id,entry);
     }else scheduleDeferredFlush(before.id,entry);
