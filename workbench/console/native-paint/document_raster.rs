@@ -1442,6 +1442,9 @@ impl Canvas<'_> {
                         match cache.get(key).ok_or("图像素材缺失")? {
                             CachedImage::Rows(source) => {
                                 let mut source = source.borrow_mut();
+                                if let Some(warp) = warp.as_ref() {
+                                    return precision::sources::draw_warped(&mut source, self.grid, placement, warp, paint);
+                                }
                                 let size = source.size;
                                 let (matrix, rows, side) = self.image_placement(size, placement, paint.local_pixel());
                                 if rows[0] >= rows[1] { return Ok(()); }
@@ -1459,7 +1462,7 @@ impl Canvas<'_> {
                                 return self.image(paint, size, &pixels, placement, None, [x, y, stride]);
                             }
                             CachedImage::Legacy(size, pixels) => {
-                                return self.image(paint, *size, pixels, placement, None, [0, 0, size[0]]);
+                                return self.image(paint, *size, pixels, placement, warp.as_ref(), [0, 0, size[0]]);
                             }
                         }
                     }

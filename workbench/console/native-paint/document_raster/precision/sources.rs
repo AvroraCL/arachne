@@ -23,7 +23,9 @@ pub(super) fn prepare(
         let asset = layer["asset"].as_str().ok_or("图像素材缺失")?;
         let authored = !layer["text"].is_null() || layer["writeChannel"].is_string();
         let [_, y, scale, rotation, _, stretch] = Placement::deserialize(layer)?.values();
-        let forward = (rotation == 0. && scale * stretch > 0.).then_some([y, scale, stretch]);
+        // A projective or triangular tile can return to any input row.
+        let forward = (layer["warp"].is_null() && rotation == 0. && scale * stretch > 0.)
+            .then_some([y, scale, stretch]);
         match plan.entry(asset) {
             Entry::Vacant(e) => {
                 e.insert((authored, forward));
@@ -65,6 +67,60 @@ pub(super) fn finish(cache: Cache) -> Result<()> {
         if let CachedImage::Rows(rows) = image {
             rows.into_inner().finish()?;
         }
+    }
+    Ok(())
+}
+
+/// One output tile can cover a full minified, projectively warped image.
+/// Bin its exact inverse coordinates by 512² input blocks. Only request the
+/// occupied rectangle plus the second bilinear tap within each block.
+pub(in crate::document_raster) fn draw_warped(
+    source: &mut Source,
+    grid: [usize; 4],
+    placement: [f64; 6],
+    warp: &AuthoredWarp,
+    paint: &mut LayerPaint<'_>,
+) -> Result<()> {
+    use crate::sampling::{bilinear_taps, sample_axis, visit_image_warp};
+    const BLOCK: usize = 512;
+    let [width, height] = source.size;
+    let columns = width.div_ceil(BLOCK);
+    let mut bins = vec![Vec::new(); columns * height.div_ceil(BLOCK)];
+    visit_image_warp(grid, placement, warp, source.size, |id, u, v| {
+        let (x, _, _) = sample_axis(u, width);
+        let (y, _, _) = sample_axis(v, height);
+        bins[(y / BLOCK) * columns + x / BLOCK].push((id, u, v));
+    })?;
+    let mut batch = Vec::with_capacity(8192);
+    for taps in bins.into_iter().filter(|v| !v.is_empty()) {
+        let [mut left, mut top, mut right, mut bottom] = [width, height, 0, 0];
+        for &(_, u, v) in &taps {
+            let (x, x1, _) = sample_axis(u, width);
+            let (y, y1, _) = sample_axis(v, height);
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x1);
+            bottom = bottom.max(y1);
+        }
+        let stride = right - left + 1;
+        let pixels = source.crop([left, top, stride, bottom - top + 1])?;
+        let read = |x: usize, y: usize| pixels[(y - top) * stride + x - left];
+        for (id, u, v) in taps {
+            let (x, x1, dx) = sample_axis(u, width);
+            let (y, y1, dy) = sample_axis(v, height);
+            let (sample, keep) =
+                bilinear_taps([read(x, y), read(x1, y), read(x, y1), read(x1, y1)], dx, dy);
+            if keep {
+                batch.push((id, sample));
+                if batch.len() == batch.capacity() {
+                    paint.draw(batch.iter().copied());
+                    batch.clear();
+                }
+            }
+        }
+    }
+    if !batch.is_empty() {
+        paint.draw(batch.iter().copied());
     }
     Ok(())
 }

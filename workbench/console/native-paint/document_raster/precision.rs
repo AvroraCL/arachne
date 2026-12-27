@@ -182,7 +182,10 @@ fn write_png_output(
         && drawn.clone().all(|l| {
             l["raster"].is_null()
                 && (!preserve_blur_rows || !pixel_strokes(l).iter().any(|s| s.get("transformUV").is_some()))
-                && l["warp"].is_null()
+                // Smooth mesh inversions retain a cell hint within each band;
+                // a changed tile boundary could alter their chosen solution.
+                && (l["warp"].is_null() || (l["kind"] == "image" && l["asset"].is_string()
+                    && matches!(l["warp"]["mode"].as_str(), Some("perspective" | "distort" | "skew" | "mesh"))))
                 && l["edgeDecontaminate"].is_null()
         })
         && x >= 0. && y >= 0.

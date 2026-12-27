@@ -221,6 +221,16 @@ test('small previews match full Adam7 decoding for placed images, bounds and mas
       const readWindow=source=>preview({...cfg,assets:{source},imageWindow:[1984,1920,177],imageWindowOnly:true});
       assert.ok(render(normal).equals(render(adam)),warp.mode+' preview at '+depth+' bits');
       assert.ok(readWindow(normal).equals(readWindow(adam)),warp.mode+' tile at '+depth+' bits');
+      if(warp.mode!=='smooth'){
+        // The explicit profile path forces the legacy full editing grid.
+        // Use a small, rotated instance so all source quadrants can land
+        // in one output tile, including bilinear taps across source seams.
+        const source={...layer,scale:.085,x:.48,y:.5};
+        const config={assets:{source:normal},imageDocumentId:'main',
+          paint:{imageDocuments:{main:{...main,height:256,layers:[source]}}}};
+        const frame=preview({...config,exportColorSpace:'srgb'},'image-export');
+        assert.ok(frame.equals(preview(config,'image-export')),warp.mode+' tiled export, '+depth+'-bit source');
+      }
     }
     delete layer.warp;
     const mask={...base,id:'ink',kind:'pixel',maskEnabled:true,maskDensity:.71,maskBase:.31,

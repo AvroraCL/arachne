@@ -163,10 +163,11 @@ try{
   const warpedInput=warpPreview(warped),projected=await livePaint(warpedInput);
   await fs.writeFile(path.join(tmp.path,'perspective.json'),JSON.stringify(warpedInput));
   assert.ok(projected.some(v=>v>0));
+  await checkTiles(warped,'perspective');
   const unwarped=travel(id,warped.revision,'undo',1);
   assert.deepEqual(board(unwarped),board(restoredMask));
   assert.ok(!projected.equals(await livePaint(warpPreview(unwarped))));
-  console.log('PASS M-01 perspective on 8K placed image, thumbnail and undo');
+  console.log('PASS M-01 perspective on 8K placed image, thumbnail, export, adjoining native tiles and undo');
   const unadjusted=travel(id,unwarped.revision,'undo',2);
   assert.deepEqual(board(unadjusted),board(next));
   const undone=travel(id,unadjusted.revision,'undo',1);
