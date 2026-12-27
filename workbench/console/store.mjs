@@ -225,6 +225,9 @@ export function draftStatus(id){
 }
 
 export function flushProject(id){
+  return drainProject(id,false);
+}
+function drainProject(id,resumeBrush){
   const entry=hotProjects.get(id);
   if(!entry)return false;
   if(entry.timer){clearTimeout(entry.timer);entry.timer=null;}
@@ -232,7 +235,13 @@ export function flushProject(id){
   const folder=projectDir(id);
   entry.firstQueuedAt=0;
   try{
-    if(entry.inFlight)finishBackground(id,entry);
+    if(entry.inFlight&&finishBackground(id,entry)&&resumeBrush&&entry.pending.length){
+      // Under sustained painting the previous batch may still be writing.
+      // Wait for that one, then hand the bounded next batch to the worker.
+      // Explicit saves, storage failures and byte pressure always drain all.
+      startDeferredFlush(id,entry);
+      return true;
+    }
     // A failed rename can leave a recoverable native journal. On retry the
     // transaction may already be installed. Never infer identity from rev alone.
     while(entry.pending.length){
@@ -453,12 +462,14 @@ export function commitCurrent(before,expected,mutator,summary,weldStart,{deferre
     const shared=delta?.hdr?entry.doc.paint.renderLighting.world.hdr.length:(brush?.shared??0);
     const bytes=brush?Buffer.byteLength(JSON.stringify(delta.document)):Math.max(0,entry.bytes-shared);
     const waiting=entry.pending.slice(entry.inFlight?.count??0);
-    const flushNow=Math.max(entry.bytes,shared)+bytes+waiting.reduce((n,item)=>n+item.bytes,0)>=DEFERRED_BYTES||waiting.length>=15;
+    const full=Math.max(entry.bytes,shared)+bytes+waiting.reduce((n,item)=>n+item.bytes,0)>=DEFERRED_BYTES;
+    const flushNow=full||waiting.length>=15;
     entry.pending.push({expected,next:entry.doc,updated,summary,weldStart,draft,limit:historyLimit(before.id),delta,bytes});
     // At most one batch in flight and one waiting. Explicit saves and
     // sustained pressure apply backpressure instead of growing indefinitely.
-    if(!journal||waiting.length>=16||flushNow&&entry.inFlight&&waiting.length)flushProject(before.id);
-    else if(!entry.inFlight&&(flushNow||brush&&waiting.length>=2)){
+    if(!journal||waiting.length>=16||flushNow&&entry.inFlight&&waiting.length){
+      drainProject(before.id,Boolean(journal&&brush&&!full&&waiting.length===15));
+    }else if(!entry.inFlight&&(flushNow||brush&&waiting.length>=2)){
       // Start a small brush batch while the next strokes are still arriving.
       clearTimeout(entry.timer);entry.timer=null;
       startDeferredFlush(before.id,entry);

@@ -1,4 +1,4 @@
-// Run with node tests/bench-drawing-history.mjs [project.arcd] [stroke count] [--burst].
+// Run with node tests/bench-drawing-history.mjs [project.arcd] [stroke count] [--burst[=12]].
 // --burst tests a continuous series of deferred brush edits and explicit save.
 // Set ARACHNE_PAINT_KERNEL to compare native builds on the same input.
 import assert from 'node:assert/strict';
@@ -8,7 +8,9 @@ import {createHash} from 'node:crypto';
 import {points,packedBrushes} from './drawing-history-fixture.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 
-const [archiveArg,countArg]=process.argv.slice(2).filter(arg=>arg!=='--burst');
+const args=process.argv.slice(2);
+const burst=args.find(arg=>arg==='--burst'||arg.startsWith('--burst='));
+const [archiveArg,countArg]=args.filter(arg=>arg!==burst);
 const archive=path.resolve(archiveArg||path.resolve(import.meta.dirname,'../../../examples/m01/M-01.arcd'));
 const count=Number(countArg??96);
 assert.ok(Number.isInteger(count)&&count>=1&&count<=126,'choose 1–126 strokes');
@@ -27,12 +29,14 @@ const run=(doc,operations)=>runPaintCommands(doc,{revision:doc.revision,operatio
 const signature=doc=>createHash('sha256').update(JSON.stringify(ink(doc).strokes)).digest('hex');
 const durations={edit:[],undo:[],redo:[]};
 function median(times){
-  const sorted=times.toSorted((a,b)=>a-b),mid=sorted.length/2;
+  const sorted=times.toSorted((a,b)=>a-b),mid=Math.floor(sorted.length/2);
+  if(sorted.length%2)return Math.round(sorted[mid]*10)/10;
   return Math.round((sorted[mid-1]+sorted[mid])*5)/10;
 }
 async function brushBurst(id,initial){
   let doc=initial;
-  const elapsed=[],total=12,begin=performance.now();
+  const elapsed=[],total=Number(burst.split('=')[1]??12),begin=performance.now();
+  assert.ok(Number.isInteger(total)&&total>0&&total<=50,'choose 1–50 deferred strokes');
   for(let i=0;i<total;i++){
     const now=performance.now();
     const stroke={uv:true,opacity:.81,flow:.36,spacing:.18,hardness:.78,radius:25/8192,
@@ -40,6 +44,9 @@ async function brushBurst(id,initial){
     doc=await runPaintCommands(read(id),{revision:doc.revision,strokeRequestId:crypto.randomUUID(),
       operations:[op('stroke',{layerId,target:'pixels',stroke})]},{deferred:true});
     elapsed.push(performance.now()-now);
+    // Each real workbench request gets a separate turn. Let background
+    // storage replies arrive while the user continues to paint.
+    await new Promise(resolve=>setImmediate(resolve));
   }
   const end=performance.now();
   flushProject(id);
@@ -63,7 +70,7 @@ async function benchmark(){
   let doc=await run(read(id),packedBrushes(count));
   const expected=signature(doc);
   assert.ok(ink(doc).strokes.some(s=>s.strokeBlock),'exercise packed brush data');
-  if(process.argv.includes('--burst'))return brushBurst(id,doc);
+  if(burst)return brushBurst(id,doc);
   const values=[1,.75,.835,.8,.4795,.18,.7,.46,.1605];
   for(const value of values.slice(1)){
     const now=performance.now();
