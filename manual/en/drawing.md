@@ -58,6 +58,8 @@ On boards larger than 4K or at 16-bit depth, create a mask directly from a place
 
 On a native 8K board, you can select a fine line alongside a broad shape. The selection bar reports the bounds in original pixels. The outline is a preview. Creating a mask directly uses the original transparency or grayscale values.
 
+**Fill fine detail.** After loading a selection, press M and open 修改选区 (Modify Selection). When available, 新建精确填充层 (New Precise Fill Layer) creates a solid shape in the foreground color and uses the original transparency or grayscale as its mask. You can then edit the color and mask separately. Regular Fill still paints on the current layer’s editing grid.
+
 For a transparent image fully inside a native 8K board, drag the loaded selection or nudge it by one pixel with an arrow key. Hold Shift to move ten pixels. The selection retains the source transparency. Cropped sources, white-base masks and feathered selections still move on the editing grid.
 
 Warped images and combined or feathered selections still use the editing grid. Layer effects, mask strokes, gradients and feathering can also require resampling. Zoom in to check fine detail.

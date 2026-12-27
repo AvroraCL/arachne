@@ -155,6 +155,11 @@ export async function addImageAsset(project,origin,asset,name,position){
   selectAddedLayer(project,origin,layerId);
 }
 function remember(project){try{localStorage.setItem('arachne-image-selection:'+project.document.id,JSON.stringify(project.imageContext));}catch{}}
+function solidBoardLayer(board,name,fill){
+  const [left,top,width,height]=documentFrame(board);
+  return {name,x:(left+width/2)/editingSide,y:(top+height/2)/editingSide,scale:Math.max(width,height)/editingSide,
+    shape:{kind:'rectangle',width:Math.ceil(width),height:Math.ceil(height),fill,stroke:null,strokeWidth:0,cornerRadius:0}};
+}
 export function createDocumentEditor(ctx,bridge){
   bridge={...bridge,...bridge.imageColors};
   const {host,state}=ctx,life=new AbortController(),signal=life.signal,imageView=createImageEditorSelection(ctx.project,{areaId:ctx.areaId,saved:state.imageSelections,onChange:ctx.onChange}),project=imageView.project;
@@ -169,12 +174,8 @@ export function createDocumentEditor(ctx,bridge){
     const settings=await editDocumentSize('create',null,{signal,defaultName,workingSpace:project.document.paint.workingColorSpace});if(!settings)return;
     const {background,...patch}=settings;
     const operations=[{op:'image',action:'create',documentId,patch}];
-    if(background){
-      const [left,top,width,height]=documentFrame(patch);
-      operations.push({op:'image',action:'addLayer',documentId,layerId:crypto.randomUUID(),kind:'shape',
-        patch:{name:'背景',x:(left+width/2)/editingSide,y:(top+height/2)/editingSide,scale:Math.max(width,height)/editingSide,
-          shape:{kind:'rectangle',width:Math.ceil(width),height:Math.ceil(height),fill:background,stroke:null,strokeWidth:0,cornerRadius:0}}});
-    }
+    if(background)operations.push({op:'image',action:'addLayer',documentId,layerId:crypto.randomUUID(),kind:'shape',
+      patch:solidBoardLayer(patch,'背景',background)});
     operations.push({op:'image',action:'addLayer',documentId,layerId,kind:'pixel'});
     await project.commands(operations,origin);
     const c=project.imageContext;if(!disposed&&project.document?.id===origin.id&&c?.documentId===origin.documentId&&c?.layerId===origin.layerId&&c?.target===origin.target)selectImage(project,{documentId,layerId,target:'pixels'});
@@ -688,7 +689,7 @@ export function createDocumentEditor(ctx,bridge){
     pendingMoveWindow=savedWindow;
     const task=(async()=>{
       try{
-        const saved=await project.commands([operation],origin);
+        const saved=await project.commands(Array.isArray(operation)?operation:[operation],origin);
         if(!disposed){live.finishMove(savedWindow,saved?.revision);await onSaved?.();}
         return true;
       }catch(error){if(!disposed)ctx.error(error);return false;}
@@ -1173,11 +1174,33 @@ export function createDocumentEditor(ctx,bridge){
       refineMenu.open=false;stage.focus({preventScroll:true});
     }));
   const selectionBrush=button('从选区创建笔尖',()=>{refineMenu.open=false;void brushTipFromSelection();});
-  refinePopup.append(selectionBrush);
+  // Pixel fills use editable brush coverage. A separate solid layer keeps
+  // the original alpha mask editable without constraining future strokes.
+  function exactFillMask(){
+    const board=currentDocument(project),region=selection.snapshot();
+    if(!board||!region||writing()||selection.isDragging()||selection.isTransforming())return;
+    const mask=selectionMask(region,true,board,project.document.paint.assets);
+    if(mask.action!=='createMask')return mask;
+  }
+  const exactFill=button('新建精确填充层',()=>{
+    refineMenu.open=false;
+    const mask=exactFillMask();
+    if(!mask||!canInsertImage(project))return;
+    const origin=imageSelectionOrigin(project),layerId=crypto.randomUUID();
+    const base={op:'image',documentId:origin.documentId,layerId};
+    const patch=solidBoardLayer(currentDocument(project),'纯色填充',bridge.colorPair('paint').foreground);
+    void submitEdit([{...base,action:'addLayer',kind:'shape',...imageInsertion(project),patch},{...base,...mask}],
+      origin,()=>selectAddedLayer(project,origin,layerId));
+  });
+  exactFill.title='以前景色新建纯色图层，用原图透明度或蒙版保留细节';
+  exactFill.hidden=true;
+  refinePopup.append(exactFill,selectionBrush);
   refineMenu.append(refineSummary,refinePopup);chromeMenu(refineMenu,refinePopup);
   refineMenu.addEventListener('toggle',()=>{
     refineSummary.setAttribute('aria-expanded',String(refineMenu.open));
     if(refineMenu.open){
+      exactFill.hidden=!exactFillMask();
+      exactFill.disabled=!canInsertImage(project);
       selectionBrush.disabled=brushImageBusy||!selection.clip()||!canCopy(true);
       selectionBrush.title=selectionBrush.disabled?'请先选取包含可见像素的区域':'使用选区内的深色像素创建笔尖';
     }

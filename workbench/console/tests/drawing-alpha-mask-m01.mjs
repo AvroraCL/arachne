@@ -384,4 +384,56 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   assert.equal(out[width*height/2+bounds[1]+128-20],both[width*height/2+bounds[1]-20]);
   assert.ok(out.subarray(0,width*height/4).every(v=>v===0));
   console.log('PASS M-01 tiled foreground fill export',Array.from(out.subarray(k-2,k+4)));
+
+  const undo=async()=>{
+    await editor.getByLabel('图像文档画布',{exact:true}).focus();
+    await page.keyboard.press(cmd+'+z');
+  };
+  await undo();
+  await until(async()=>!(await target()).strokes?.length,'撤销普通填充');
+  const exact=async()=>{
+    await editor.getByLabel('图像文档画布',{exact:true}).focus();
+    await page.keyboard.press('m');
+    await editor.locator('.document-selection-library>summary',{hasText:'修改选区'}).click();
+    const precise=editor.getByRole('button',{name:'新建精确填充层',exact:true});
+    await precise.waitFor({timeout:4000});
+    await shot('mask-alpha-8k-exact-fill');
+    const pending=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/paint/commands'),{timeout:6000});
+    await precise.click();
+    const response=await pending;
+    if(!response.ok())throw Error(await response.text());
+    const {operations,revision}=response.request().postDataJSON();
+    const board=await api(url);
+    assert.equal(board.revision,revision+1);
+    const shape=board.paint.imageDocuments[documentId].layers.find(l=>l.id===operations[0].layerId);
+    assert.equal(shape.kind,'shape');
+    assert.ok(shape.maskEnabled);
+    return shape;
+  };
+  await select('src8');
+  const prior=await target();
+  const solid=await exact();
+  assert.deepEqual(await target(),prior);
+  assert.equal(solid.maskRaster.asset,pair.id);
+  const exactOutput=(await samples(await write({pngDepth:16}),'rgb16')).filter((_,i)=>i%4===3);
+  const diff=exactOutput.reduce((n,v,i)=>n+(v!==(i%width<128?0:both[i-128])),0);
+  console.log('M-01 exact foreground fill',Array.from(exactOutput.subarray(k-2,k+4)),{diff});
+  assert.equal(diff,0);
+  await undo();
+  await until(async()=>!(await api(url)).paint.imageDocuments[documentId].layers.some(l=>l.id===solid.id),'一次撤销精确填充');
+  assert.deepEqual(await target(),prior);
+  console.log('PASS M-01 exact fill layer and undo');
+
+  await post(update('src8',{asset:asset.id,x:.18,scale:.68,rotation:1.8,stretch:[1,.78]}));
+  await page.reload();
+  await editor.getByRole('tab',{name:'细线校验'}).click();
+  await row('dst8').locator('.document-layer-select').click();
+  await select('src8');
+  const croppedFill=await exact();
+  assert.equal(croppedFill.maskRaster.channel,'gray');
+  const applied=(await samples(await write({pngDepth:16}),'rgb16')).filter((_,i)=>i%4===3);
+  assert.ok(applied.every((v,i)=>v===cropped[i]));
+  await undo();
+  await until(async()=>!(await api(url)).paint.imageDocuments[documentId].layers.some(l=>l.id===croppedFill.id),'撤销裁切精确填充层');
+  console.log('PASS M-01 exact 16-bit fill from clipped artwork');
 }

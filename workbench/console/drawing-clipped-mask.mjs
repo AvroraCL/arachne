@@ -10,13 +10,13 @@ export async function captureClippedMask(doc,body,operation,signal,
   const {documentId,layerId,patch}=fields(operation,['op','action','documentId','layerId','patch']);
   fields(patch,['maskEnabled','maskBase','maskRaster','maskTransform']);
   const {operations,revision}=body;
-  // The UI may first remove the old mask or add a new adjustment, and may
+  // The UI may first remove the old mask or add an adjustment or fill, and may
   // restore an unlinked mask after the change. Never run unrelated edits.
   const at=operations.indexOf(operation),after=operations[at+1];
   if(body.strokeRequestId!==undefined||at>1||operations.length>at+2||
     operations.some(o=>o?.op!=='image'||o.documentId!==documentId||o.layerId!==layerId)||
     at===1&&operations[0].action!=='removeMask'&&
-      !(operations[0].action==='addLayer'&&operations[0].kind==='adjustment'&&!hasImageLayerMask(operations[0].patch))||
+      !(operations[0].action==='addLayer'&&['adjustment','shape'].includes(operations[0].kind)&&!hasImageLayerMask(operations[0].patch))||
     after&&(after.action!=='updateLayer'||fields(after.patch,['maskLinked']).maskLinked!==false)||
     !patch.maskRaster||patch.maskEnabled!==true)throw Error('请单独从选区创建蒙版');
   const original=doc.paint.imageDocuments?.[documentId]?.layers?.find(layer=>layer.id===layerId);
