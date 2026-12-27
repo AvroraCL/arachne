@@ -18,6 +18,8 @@ For a decal on one armor panel, press `4`, select its island and choose UV → �
 
 To paint on a blank image, choose your material and UV channel, then choose UV → 按 UV 新建画板. For a multi-tile map, pick a tile that contains UV lines. Drawing opens a transparent board at that tile’s dimensions with an island outline overlay. One undo removes both the new board and its pixel layer. The original material stays untouched.
 
+Select faces with `3` or islands with `4`, then choose UV → 所选 UV 转绘制选区. For UDIMs, pick a tile. 按所选 UV 新建画板 opens a new board with the selection active. Paint inside it or press `Alt + Backspace` to fill with the foreground color. 存为已有画板选区 maps the selection to an existing board’s dimensions and appends it to 已存选区 in Drawing. Existing selections and layers stay intact. This snapshot preserves holes and does not follow later UV edits. If a contour exceeds the limit, select fewer faces or islands at a time.
+
 The board travels with the project as an ordinary image. Its guide settings stay on this device. After switching machines or opening an archive copy, select the material, UV channel and tile again in the guide menu. 应用至材质 links the image to the active material’s shared paint stack on UV 1. To replace a single independent tile, export a PNG and import it in Texture Sets.
 
 In Drawing, click the grid button beside the ruler to show or hide the UV guide. Use its arrow to switch modes. The guide stays out of both the artwork and its exports.

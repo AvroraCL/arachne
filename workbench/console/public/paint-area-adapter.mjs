@@ -185,7 +185,7 @@ export function setupPaintAreas(hooks){
     setForeground:value=>changeImageColors(()=>imagePalette.set('paint','foreground',value)),setColor:(target,slot,value)=>changeImageColors(()=>imagePalette.set(target,slot,value)),
     colorKey:(key,target)=>changeImageColors(()=>key==='x'?imagePalette.swap(target):imagePalette.reset(target))};
   const registry=createEditorRegistry({decorate:ctx=>{ctx.root.querySelectorAll('select').forEach(select=>{enhanceSelectMenu(select);if(select.hidden)select.closest('.custom-select').hidden=true;});for(const input of ctx.root.querySelectorAll('input[type=number]')){input.dataset.scrubNumber='';input.dataset.scrubSpeed??=input.max==='1'?'.01':'1';}}});
-  function openImage(documentId,layerId=null,{uvBoard=false}={}){
+  function openImage(documentId,layerId=null,{uvBoard=false,selectionName}={}){
     if(documentId&&!areas.switchWorkspace('drawing')){
       if(uvBoard)throw Error('已新建 UV 画板，请结束当前操作后到绘制工作区查看');
       return;
@@ -194,12 +194,16 @@ export function setupPaintAreas(hooks){
     if(uvBoard){
       const editor=imageEditor();
       if(!editor)throw Error('已新建 UV 画板，请在二维图像编辑器中查看');
-      editor.openUVBoard(documentId,layerId);
+      editor.openUVBoard(documentId,layerId,selectionName);
     }
     else if(documentId)project.selectImage({documentId,layerId,target:'pixels'});
     project.setEditorDomain('image');
   }
-  const bridge={openImage,openTexturePaint:()=>areas.openEditor('texturePaint',{placement:'beside'}),film:hooks.film,imageColors,materialStrokes,readStrokeProject:hooks.readStrokeProject,strokeSaveSettled:hooks.strokeSaveSettled,
+  function confirmUVBoard(){
+    return !areas.editors().some(e=>e.hasDrawingSelection?.())||
+      confirm('切换画板会清除当前临时绘制选区。继续新建画板？');
+  }
+  const bridge={openImage,confirmUVBoard,openTexturePaint:()=>areas.openEditor('texturePaint',{placement:'beside'}),film:hooks.film,imageColors,materialStrokes,readStrokeProject:hooks.readStrokeProject,strokeSaveSettled:hooks.strokeSaveSettled,
     flushMaterialChanges,
     pickedSurface:()=>preferredViewport?.pickedSurface()||null,
     beginSourcePreview:name=>{

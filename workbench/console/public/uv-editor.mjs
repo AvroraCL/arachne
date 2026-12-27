@@ -417,25 +417,46 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       }catch(e){if(!signal.aborted)ctx.error(e);}
       finally{exporting=false;if(!signal.aborted&&message.startsWith('正在导出 UV ')){message='';refresh();}}
     }
-    const createBoard=async page=>{
+    const createBoard=async(page,selection=false,target=null)=>{
       if(!mesh||pending||transform||drag||exporting||bridge.busy())return;
+      if(!target&&bridge.confirmUVBoard?.()===false)return;
       const origin=project.origin(),before=mesh,slot=material(),set=uvSet,size=dimensions(page);
+      const scope={slot,set,page,size,mode,ids:selected},version=mesh.positionVersion;
       pending=true;
       try{
         const {drawingBoardPlan,rememberBoardGuide}=await import('./uv-drawing-board.mjs');
+        const transfer=selection&&await import('./uv-drawing-selection.mjs');
         if(signal.aborted)return;
-        if(before!==mesh||slot!==material()||set!==uvSet||project.document?.id!==origin.id||
+        if(before!==mesh||version!==mesh.positionVersion||slot!==material()||set!==uvSet||
+            selection&&(mode!==scope.mode||scope.ids!==selected)||project.document?.id!==origin.id||
             project.document.revision!==origin.revision||dimensions(page).some((n,i)=>n!==size[i]))
-          throw Error('UV 数据已改变，请重新新建画板');
+          throw Error('UV 数据已改变，请重试');
+        if(target){
+          const image=project.document.paint.imageDocuments?.[target];
+          if(!image)throw Error('目标画板已改变');
+          const op=transfer.uvSelectionCommand(mesh,scope,target,image);
+          await project.commands([op],origin);
+          if(!signal.aborted){
+            message='已保存至「'+image.name+'」的已存选区：'+op.patch.name;
+            refresh();
+          }
+          return;
+        }
         const edges=tiles.length===1?mesh.edges:layoutEdges(mesh,page).get(page);
-        if(!edges?.length)throw Error('该瓦片没有可参考的 UV 线');
-        const {documentId,layerId,operations}=drawingBoardPlan(project.document,{slot,set,page,size});
-        const prefs={material:slot,slot,set,page,current:true,outline:edges.some(e=>e.boundary),enabled:true};
+        if(!selection&&!edges?.length)throw Error('该瓦片没有可参考的 UV 线');
+        const {documentId,layerId,operations}=drawingBoardPlan(project.document,scope);
+        let selectionName;
+        if(selection){
+          const op=transfer.uvSelectionCommand(mesh,scope,documentId,operations[0].patch);
+          selectionName=op.patch.name;
+          operations.push(op);
+        }
+        const prefs={material:slot,slot,set,page,current:true,outline:!!edges?.some(e=>e.boundary),enabled:!!edges?.length};
         await project.commands(operations,origin);
         const persistent=rememberBoardGuide(JSON.stringify([origin.id,documentId]),prefs);
         if(signal.aborted||project.document?.id!==origin.id)return;
         pending=false;
-        bridge.openImage(documentId,layerId,{uvBoard:true});
+        bridge.openImage(documentId,layerId,{uvBoard:true,selectionName});
         if(!persistent)ctx.error(Error('已创建画板，本机存储不足，UV 参考设置仅在当前窗口生效'));
       }finally{pending=false;}
     };
@@ -460,7 +481,24 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
         children.push(command(label,()=>output(undefined,format,{mode,ids:selected,outline}),'',canExport,'download'));
       }
     }
-    return [board,...items,{label:'导出所选 UV',icon:'download',enabled:canExport,children}];
+    const canTransfer=enabled&&mode>=2&&!!selected.size;
+    const destinations=page=>{
+      const create=command('按所选 UV 新建画板',()=>createBoard(page,true),dimensions(page).join(' × '),canTransfer,'image');
+      create.title='新建透明画板并载入所选 UV 面或岛的绘制选区';
+      const docs=Object.entries(project.document?.paint?.imageDocuments??{});
+      if(!docs.length)return [create];
+      const save=command('存为已有画板选区',null,'',canTransfer,'marquee');
+      save.title='按画板尺寸映射，只追加已存选区，不切换画板或替换当前选区';
+      save.children=docs.map(([id,image])=>command(image.name,()=>createBoard(page,true,id),
+        image.width+' × '+image.height,canTransfer));
+      return [create,save];
+    };
+    const selection={label:'所选 UV 转绘制选区',icon:'marquee',enabled:canTransfer,
+      title:'选择 UV 面或岛，按瓦片生成绘制选区',
+      children:tiles.length===1?destinations(1001):tiles.map(page=>({
+        label:'UDIM '+page,enabled:canTransfer,children:destinations(page)
+      }))};
+    return [board,selection,...items,{label:'导出所选 UV',icon:'download',enabled:canExport,children}];
   }
   function editItems(){
     const enabled=!!vertices.size&&!pending;
