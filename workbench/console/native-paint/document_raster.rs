@@ -67,17 +67,9 @@ fn spatial_adjustment(adjustment: &Value) -> Option<bool> {
     }
 }
 
-fn padded_window(
+fn padded_window_at<'a>(
     [left, top, side]: [usize; 3],
-    authored: &[Value],
-    layers: &[Layer<'_>],
-) -> Option<[usize; 3]> {
-    padded_window_at([left, top, side], authored, layers, 1, false)
-}
-
-fn padded_window_at(
-    [left, top, side]: [usize; 3],
-    authored: &[Value],
+    authored: impl Iterator<Item = (usize, &'a Value)>,
     layers: &[Layer<'_>],
     density: usize,
     preview: bool,
@@ -85,7 +77,7 @@ fn padded_window_at(
     let mut filter_padding = 0;
     let mut padding = 0;
     let mut moved = Vec::new();
-    for (index, entry) in authored.iter().enumerate() {
+    for (index, entry) in authored {
         filter_padding += crate::filter_footprint::filter_margin(&entry["adjustment"], density)?;
         // Without a clip, the gradient already uses full-raster UVs. A
         // transformed clip still needs its original selection coordinates.
@@ -332,7 +324,7 @@ impl Document<'_> {
             exact_window(bounds, resolution)
                 .and_then(|window| {
                     let preview = matches!(output, OutputFrame::GridRegion(_));
-                    padded_window_at(window, authored, layers, 1, preview)
+                    padded_window_at(window, authored.iter().enumerate(), layers, 1, preview)
                 })
         };
         let point_bounds = match output {
@@ -520,7 +512,9 @@ pub(crate) fn render_brush_preview(
     {
         return Ok(Vec::new());
     }
-    let Some(window @ [left, top, size]) = padded_window([x, y, side], authored, &layers)
+    // An active brush plane is still editable at zero opacity.
+    let planes = authored.iter().enumerate().filter(|&(i, _)| i == index || layers[i].active());
+    let Some(window @ [left, top, size]) = padded_window_at([x, y, side], planes, &layers, 1, false)
         .filter(|window| window[2] <= 1024) else {
         return Ok(Vec::new());
     };

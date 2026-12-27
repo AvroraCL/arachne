@@ -167,24 +167,22 @@ pub(crate) fn write_png_region(
     };
     let density = if bw.max(bh) > EDITING_SIDE { 2 } else { 1 };
     let [x, y, width, height] = bounds.map(|v| v * density as f64);
-    let drawn: Vec<_> = crate::document_stack::drawn_layers(&prepared)
-        .map(|index| &layers[index])
-        .collect();
-    let sources: Vec<_> = drawn
-        .iter()
-        .copied()
+    let indices: Vec<_> = crate::document_stack::drawn_layers(&prepared).collect();
+    let drawn = indices.iter().map(|&index| &layers[index]);
+    let sources: Vec<_> = drawn.clone()
         .filter(|l| l["kind"] == "image" && l["asset"].is_string())
         .collect();
     const PROBE: usize = 512;
     // A tile writes only its center. Evaluate the full neighborhood required
     // by masks and styles, in native pixels, and reuse the scratch plane.
-    let halo = padded_window_at([0, 0, PROBE / density], layers, &prepared, density, false)
+    let active = indices.iter().copied().zip(drawn.clone());
+    let halo = padded_window_at([0, 0, PROBE / density], active, &prepared, density, false)
         .map(|[_, _, side]| (side * density - PROBE) / 2);
     let local = width == bw as f64
         && height == bh as f64
         && x.fract() == 0.
         && y.fract() == 0.
-        && drawn.iter().all(|l| {
+        && drawn.clone().all(|l| {
             l["raster"].is_null()
                 && !pixel_strokes(l).iter().any(|s| s.get("transformUV").is_some())
                 && l["warp"].is_null()

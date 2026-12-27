@@ -30,10 +30,22 @@ pub(crate) fn render_native_region(
     {
         return Ok(());
     }
-    let layers = prepare_layers(authored, document.color_space)?;
+    // Mask-only requests contain just the mask fields. A layer can also
+    // be inspected while hidden, independently of the composite.
+    let (layers, indices) = if let Some(id) = inspect {
+        let Some(index) = authored.iter().position(|layer| layer["id"] == id) else {
+            return Ok(());
+        };
+        (Vec::new(), vec![index])
+    } else {
+        let layers = prepare_layers(authored, document.color_space)?;
+        let indices = crate::document_stack::drawn_layers(&layers).collect();
+        (layers, indices)
+    };
+    let drawn = indices.iter().map(|&index| (index, &authored[index]));
     // Checkpoints use the original editing grid. Translated virtual fills
     // have grid-relative bounds too. Neither can be cropped as 8K bytes.
-    if authored.iter().any(|layer| {
+    if drawn.clone().any(|(_, layer)| {
         !layer["raster"].is_null()
             || pixel_strokes(layer)
                 .iter()
@@ -49,7 +61,7 @@ pub(crate) fn render_native_region(
         (top / 2).min(EDITING_SIDE - span),
         span,
     ];
-    let Some([gx, gy, n]) = padded_window_at(tile, authored, &layers, 2, true) else {
+    let Some([gx, gy, n]) = padded_window_at(tile, drawn, &layers, 2, true) else {
         return Ok(());
     };
     let [px, py, side] = [gx * 2, gy * 2, n * 2];

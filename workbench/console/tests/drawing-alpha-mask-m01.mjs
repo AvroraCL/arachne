@@ -72,6 +72,19 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   console.log('8K selection mask',probe(gray),{bad,max});
   assert.equal(bad,0);
   assert.equal((await target()).maskRaster.asset,asset.id);
+  // The workbench sends only the mask, not the owning layer's full type,
+  // visibility or blend settings. Zoom must still resolve single-pixel detail.
+  const nativeRegion=[x-13,171,37,81];
+  const live=await fetch(origin+url+'/paint/image-live',{method:'POST',
+    headers:{Origin:origin,'Content-Type':'application/json'},
+    body:JSON.stringify({revision:(await api(url)).revision,documentId,inspectMask:'dst8',nativeRegion})});
+  if(!live.ok)throw Error(await live.text());
+  assert.equal(live.headers.get('X-Paint-Native-Region'),nativeRegion.join(','));
+  const pixels=new Uint8Array(await live.arrayBuffer());
+  const [left,y0,w,h]=nativeRegion;
+  assert.equal(pixels.length,w*h*4);
+  assert.ok(pixels.every((v,i)=>v===(i%4===3?255:gray[(y0+Math.floor(i/(w*4)))*width+left+(i>>2)%w])));
+  console.log('PASS M-01 native 8K mask zoom matches the exported hairline');
   await shot('mask-alpha-8k');
   await editor.getByLabel('图像文档画布',{exact:true}).focus();
   await page.keyboard.press(cmd+'+z');

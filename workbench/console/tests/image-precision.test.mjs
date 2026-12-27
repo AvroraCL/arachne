@@ -320,3 +320,34 @@ test('native gradient detail keeps feathered color and mask clips across adjoini
     await check([0,4069,4096,8063].map(x=>[x,13,129,101]));
   }
 });
+
+test('native zoom skips hidden stacks while a mask-only request can inspect their original pixels',()=>{
+  const {paint,edit}=nativeSelectionBoard();
+  const doc={paint,revision:1},origin={documentId:'art',revision:1,nativeRegion:[4063,23,79,83]};
+  const layerId='ink';
+  edit({action:'addLayer',kind:'pixel',layerId,patch:{maskEnabled:true,maskBase:0}});
+  edit({action:'stroke',target:'mask',layerId,stroke:{uv:true,rect:[.5,.47,.5+1/8192,.53],opacity:1,value:1}});
+  edit({action:'updateLayer',layerId,patch:{visible:false}});
+  const preview=data=>execFileSync(paintToolsExecutable(),['image-preview'],{input:JSON.stringify(data)});
+  const only=imageNativeRegionInput(doc,{...origin,inspectMask:layerId});
+  assert.equal(only.paint.imageDocuments.art.layers[0].kind,undefined);
+  const pixels=preview(only);
+  assert.equal(pixels[0],78);
+  assert.equal(pixels.length,1+79*83*4);
+  assert.ok(pixels.subarray(1).every((v,i)=>v===(i%4===3||(i>>2)%79===33?255:0)));
+
+  // Standalone renderer callers may submit the whole stack without the
+  // workbench's visibility filtering. The disabled group owns a global clip.
+  const input=imageNativeRegionInput(doc,origin);
+  const group={id:'g',kind:'group',visible:false,opacity:1,blend:'normal',maskEnabled:false};
+  const gradient={...group,id:'ramp',kind:'gradient',parentId:'g',visible:true,
+    gradientTransform:[1,0,0,1,.2,0],gradient:{kind:'linear',start:[.2,.5],end:[.8,.5],
+      colors:['#d08022','#2d63c0'],alpha:[1,0],clip:[.15,.15,.85,.85]}};
+  const blank=preview(input);
+  assert.equal(blank[0],78);
+  input.paint.imageDocuments.art.layers=[group,gradient];
+  assert.deepEqual(preview(input),blank);
+  group.visible=true;
+  group.opacity=0;
+  assert.deepEqual(preview(input),blank);
+});
