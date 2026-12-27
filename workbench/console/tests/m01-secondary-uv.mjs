@@ -349,7 +349,10 @@ async function verifyBinding(project,packed,pristine=false){
       await page.mouse.wheel(0,45);
       await check();
     }
-    if(!packed&&!pristine)await verifyTraceBinding(page);
+    if(!packed&&!pristine){
+      await verifyTraceBinding(page);
+      await verifyOcclusion(page);
+    }
     assert.deepEqual(await serverRead(),serverBefore);
     if(pristine){
       const unused=await page.evaluate(urls=>performance.getEntriesByType('resource')
@@ -450,4 +453,78 @@ async function verifyTraceBinding(page){
     assert.equal(layers,1);
     assert.ok(expected[i]==='red'?red>5&&green===0:expected[i]==='green'?green>5&&red===0:red+green===0);
   }
+}
+
+async function verifyOcclusion(page){
+  const result=await page.evaluate(async()=>{
+    const T=await import('three');
+    const {createPathTracingEngine}=await import('/path-tracing-engine.mjs');
+    const {useRenderTextureAtlas}=await import('/render-texture-atlas.mjs');
+    const renderer=new T.WebGLRenderer();
+    renderer.setSize(40,40);
+    const {engine}=await createPathTracingEngine(renderer);
+    const atlas=useRenderTextureAtlas(engine,renderer,null,{shared:true,sequence:true});
+    engine.renderToCanvas=false;engine.tiles.set(1,1);engine.textureSize.set(64,64);
+    const {geometry:source,matrixWorld}=window.lastSignal;
+    const geometry=source.clone().applyMatrix4(matrixWorld);
+    const n=geometry.attributes.position.count;
+    if(!source.attributes.uv1)throw Error('缺少 M-01 副 UV');
+    geometry.setAttribute('uv',new T.Float32BufferAttribute(new Float32Array(n*2).fill(.25),2));
+    geometry.setAttribute('uv1',new T.Float32BufferAttribute(new Float32Array(n*2).fill(.75),2));
+    const tex=new T.DataTexture(new Uint8Array([255,0,0,255,0,255,0,255]),2,1);
+    tex.channel=1;tex.wrapS=T.RepeatWrapping;tex.needsUpdate=true;
+    const scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,.01,10);
+    const material=new T.MeshStandardMaterial({color:0xffffff,side:T.DoubleSide,roughness:1,aoMap:tex});
+    const env=new T.DataTexture(new Float32Array(16*8*4).fill(1),16,8,T.RGBAFormat,T.FloatType);
+    env.mapping=T.EquirectangularReflectionMapping;
+    env.needsUpdate=true;
+    scene.environment=env;
+    engine.stableNoise=true;
+    const lamp=new T.DirectionalLight(0xffffff,3);
+    lamp.position.set(1,2,3);
+    const mesh=new T.Mesh(geometry,material);
+    geometry.center();geometry.computeBoundingSphere();
+    mesh.scale.setScalar(.95/geometry.boundingSphere.radius);
+    scene.add(mesh);
+    camera.position.set(1,2,3);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+    scene.updateMatrixWorld();
+    const readings=[];
+    try{
+      for(const [channel,intensity,offset,emit] of [[1,1,0,0],[0,1,0,0],[1,0,0,0],[1,.5,0,0],[0,1,.5,0],[1,1,0,1],[1,1,0,0],[0,1,0,0],[1,0,0,0],[1,1,0,0]]){
+        tex.channel=channel;
+        tex.offset.x=offset;
+        material.aoMapIntensity=intensity;
+        material.emissive.r=emit;
+        if(readings.length===6){
+          engine.bounces=1;
+          scene.environment=null;
+          scene.add(lamp);
+          scene.updateMatrixWorld();
+          engine.setScene(scene,camera);
+        }else if(!readings.length)engine.setScene(scene,camera);
+        else engine.updateMaterials();
+        const start=performance.now();
+        do{
+          engine.renderSample();
+          if(performance.now()-start>60000)throw Error('等待 M-01 光追超时');
+          if(engine.isCompiling)await new Promise(r=>setTimeout(r,12));
+        }while(engine.samples<2);
+        const pixels=new Float32Array(40*40*4);
+        renderer.readRenderTargetPixels(engine.target,0,0,40,40,pixels);
+        let red=0,green=0;
+        for(let i=0;i<pixels.length;i+=4){red+=pixels[i];green+=pixels[i+1];}
+        readings.push({red,green,layers:atlas.report().sources.length});
+      }
+    }finally{geometry.dispose();env.dispose();material.dispose();tex.dispose();atlas.dispose();engine.dispose();renderer.dispose();}
+    return readings;
+  });
+  // Stable noise after a scene reset. The first direct-only sample warms
+  // up the new environment and light table. Compare subsequent frames.
+  const [black,white,disabled,half,offset,emission,,direct,zero,full]=result;
+  assert.ok(result.every(row=>row.layers===1));
+  assert.ok(white.red>10&&black.red<.01&&offset.red<.01,'red AO on UV1 and transformed UV0');
+  assert.ok(Math.abs(white.red-disabled.red)<.01&&Math.abs(half.red/white.red-.5)<.01);
+  assert.ok(emission.red>10&&emission.green<.01,'AO must preserve self-emission');
+  assert.ok(direct.red>10&&Math.abs(direct.red-full.red)<.01&&Math.abs(zero.red-full.red)<.01,'AO must preserve direct light');
+  console.log('M-01 AO environment / direct',result.map(row=>row.red.toFixed(2)).join(' '));
 }

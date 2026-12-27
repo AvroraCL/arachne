@@ -102,6 +102,7 @@ async function loadModel(input){
       if(maps.color){material.map=maps.color;material.color.set(0xffffff);}
       if(lit&&maps.metallic){material.metalnessMap=maps.metallic;material.metalness=1;}
       if(lit&&maps.roughness){material.roughnessMap=maps.roughness;material.roughness=1;}
+      if(lit&&maps.ao){material.aoMap=maps.ao;material.aoMapIntensity=1;}
       if(lit&&maps.normal){material.normalMap=maps.normal;material.normalScale.set(1,1);}
       if(lit&&maps.emission){
         material.emissiveMap=maps.emission;material.emissive.set(0xffffff);material.emissiveIntensity=1;

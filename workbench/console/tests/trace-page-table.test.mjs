@@ -55,3 +55,26 @@ test('disconnected UDIM islands and multiple channels share one overview and ret
     source.dispose();base.dispose();overview.dispose();
   }
 });
+
+test('a painted AO tile is a linear red channel with a white fallback and a revision-aware proxy',()=>{
+  const source=new T.MeshStandardMaterial(),overview=new T.Texture();
+  const pages=[{number:1002,channel:'ao'}];
+  tracePages(source,{atlas:overview,pages,cols:1,tiles:pages});
+  const cache=traceTileCache(),shader=new PhysicalPathTracingMaterial(),table=tracePageTable(shader);
+  const geo=new T.PlaneGeometry();
+  try{
+    const active=cache.resolve(source,geo);
+    assert.deepEqual([...active.aoMap.image.data],[255,255,255,255]);
+    const packed=table.expand([active.aoMap]);
+    assert.deepEqual(packed.textures,[active.aoMap,overview]);
+    const rects=new Int32Array(4);
+    packed.bind({atlas:[64,64],layers:[[1,1],[8,8]],offsets:[[0,0,0],[8,0,0]]},rects);
+    const row=shader.uniforms.arachneUdimPages.value.image.data;
+    assert.deepEqual([...row.slice(4,8)],[264,0,8,8]);
+    source.aoMapIntensity=.5;
+    assert.notEqual(cache.resolve(source,geo),active);
+  }finally{
+    cache.prune(true);table.dispose();shader.dispose();geo.dispose();
+    source.dispose();overview.dispose();
+  }
+});

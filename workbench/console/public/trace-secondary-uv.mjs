@@ -2,6 +2,7 @@
 // Put a second coordinate pair in zw, and a per-map selector in the unused
 // fourth component of its first affine row. No new sampler or geometry copy.
 import {ClampToEdgeWrapping,MirroredRepeatWrapping} from 'three';
+import {writeTraceOcclusion} from './trace-occlusion.mjs';
 import {traceMapChannels} from './trace-map-usage.mjs';
 
 // The tracer deduplicates sources by UUID + color space. Two glTF
@@ -10,6 +11,7 @@ const axis=mode=>mode===ClampToEdgeWrapping?1:mode===MirroredRepeatWrapping?2:0;
 export const traceWrapCode=t=>axis(t.wrapS)+3*axis(t.wrapT);
 const sourceKey=t=>t.source.uuid+':'+t.colorSpace;
 
+const uvChannels=[...traceMapChannels,'aoMap'];
 const incompatible='路径追踪的 UV 属性或材质布局已变化，请检查渲染器版本';
 const requireLayout=value=>{if(!value)throw Error(incompatible);};
 
@@ -45,26 +47,37 @@ export function installSecondaryUv(shader){
   const table=shader.materials,update=table.updateFrom;
   table.updateFrom=function(materials,textures){
     const changed=update.call(this,materials,textures);
-    const modes=new Map();
-    for(const texture of textures)modes.set(sourceKey(texture),traceWrapCode(texture));
-    let active=false,dirty=false,aliases=false;
+    const indices=new Map();
+    textures.forEach((texture,i)=>indices.set(sourceKey(texture),i));
+    let active=false,dirty=false,aliases=false,ao=false;
+    const supportsAo='ARACHNE_AO' in shader.defines;
     for(let i=0;i<materials.length;i++){
       const material=materials[i];
-      for(let j=0;j<traceMapChannels.length;j++){
-        const map=material[traceMapChannels[j]];
+      for(let j=0;j<(supportsAo?uvChannels:traceMapChannels).length;j++){
+        const key=uvChannels[j],map=material[key];
+        if(key==='aoMap'&&(!map?.isTexture||material.isMeshBasicMaterial||material.aoMapIntensity===0)){
+          if(writeTraceOcclusion(this.image.data,i*pixels*4,null))dirty=true;
+          continue;
+        }
         if(!map?.isTexture)continue;
         let value=Number(map.channel>0);
         if(value)active=true;
-        const mode=traceWrapCode(map);
-        if(mode!==modes.get(sourceKey(map))){
+        const mode=traceWrapCode(map),index=indices.get(sourceKey(map));
+        if(index!==undefined&&mode!==traceWrapCode(textures[index])){
           value+=2*(1+mode);
           aliases=true;
+        }
+        if(key==='aoMap'){
+          ao=true;
+          if(writeTraceOcclusion(this.image.data,i*pixels*4,map,index,material.aoMapIntensity??1,value))dirty=true;
+          continue;
         }
         const k=i*pixels*4+flags[j];
         if(this.image.data[k]!==value){this.image.data[k]=value;dirty=true;}
       }
     }
     if(dirty&&!changed)this.needsUpdate=true;
+    if(supportsAo)shader.setDefine('ARACHNE_AO',Number(ao));
     shader.setDefine('ARACHNE_SECONDARY_UV',Number(active));
     shader.setDefine('ARACHNE_ALIAS_WRAP',Number(aliases));
     return changed||dirty;
@@ -87,7 +100,8 @@ export function updateSecondaryUv(engine){
     const attrs=mesh.geometry.attributes;
     let channel=0;
     for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material]){
-      for(const name of traceMapChannels){
+      for(const name of shader.defines.ARACHNE_AO?uvChannels:traceMapChannels){
+        if(name==='aoMap'&&(material.isMeshBasicMaterial||material.aoMapIntensity===0))continue;
         const map=material[name];
         if(!map?.isTexture||!map.channel)continue;
         if(channel&&channel!==map.channel)throw Error('同一网格使用了多套附加 UV。路径追踪支持 UV0 与一套附加 UV，请先合并其余通道');

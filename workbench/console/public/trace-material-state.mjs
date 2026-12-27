@@ -20,7 +20,7 @@ export function traceMaterialRevisions(){
       i++;
     }
     add(material.version);add(material.roughness);add(material.metalness);
-    add(material.emissiveIntensity);add(material.ior);add(material.transmission);
+    add(material.aoMapIntensity);add(material.emissiveIntensity);add(material.ior);add(material.transmission);
     add(material.opacity);add(material.alphaTest);add(material.transparent);
     add(material.side);add(material.flatShading);add(material.vertexColors);
     add(material.clearcoat);add(material.clearcoatRoughness);add(material.sheen);

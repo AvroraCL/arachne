@@ -4,6 +4,8 @@ Choose a texture set, then a layer and channel. On M-01, `Porcelain` controls th
 
 If a secondary material has only an occlusion map on UV1, paint color on UV0 directly. GLB export keeps the original occlusion texture on UV1 with its transform. Enabling the AO channel replaces it with the painted result.
 
+Path tracing reads ambient occlusion from the linear red channel. White leaves lighting unchanged. Black darkens environment light and indirect reflections while preserving direct lamp light and surface emission. Switch the scene lights off and leave the environment on to check seams and grooves. If the base color already includes baked shading, adding AO can make it too dark.
+
 Try the [material node exercise](nodes.html) to adjust highlights. [Inspect seams and markings](inspection.html) before delivery.
 
 ## Texture set resolution and UDIM

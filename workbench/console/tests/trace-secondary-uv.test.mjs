@@ -147,3 +147,40 @@ test('unlit flags preserve vertex alpha and do not survive reuse by a lit slot',
     assert.equal(field(1),0);
   }finally{m.dispose();basic.dispose();lit.dispose();}
 });
+
+test('AO occupies only second-row padding, tracks UV and strength, and does not alter the base map',async()=>{
+  const {installTraceOcclusion}=await import('../public/trace-occlusion.mjs');
+  const {renderTextureShader}=await import('../public/uv-selection-geometry.mjs');
+  const {traceMaterialRevisions}=await import('../public/trace-material-state.mjs');
+  const shader=material(),map=new T.Texture(),aoMap=map.clone();
+  map.wrapS=T.RepeatWrapping;
+  map.offset.x=.125;
+  aoMap.channel=1;
+  aoMap.offset.x=.25;
+  const paint=new T.MeshStandardMaterial({map,aoMap,aoMapIntensity:.75});
+  const version=traceMaterialRevisions();
+  try{
+    installTraceOcclusion(shader);
+    const compile=()=>shader.materials.updateFrom([paint],[map]);
+    compile();
+    assert.equal(shader.defines.ARACHNE_AO,1);
+    assert.equal(shader.defines.ARACHNE_SECONDARY_UV,1);
+    assert.equal(shader.defines.ARACHNE_ALIAS_WRAP,1);
+    const packed=shader.materials.image.data;
+    assert.deepEqual([...packed.slice(60,64)],[1,0,.125,0]);
+    assert.equal(packed[16*4+3],1);
+    assert.equal(packed[18*4+3],.75);
+    assert.equal(packed[20*4+3],1+2*(1+1+3));
+    assert.equal(packed[26*4+3],.25);
+    for(const sequence of [false,true]){
+      const src=renderTextureShader(shader.fragmentShader,1,sequence);
+      assert.match(src,/arachneSampleTexture\(uvPrime.z, vec3\( uvPrime.xy, material.aoMap \) \).r/);
+    }
+    const start=version(paint);
+    paint.aoMapIntensity=0;
+    assert.notEqual(version(paint),start);
+    compile();
+    assert.equal(packed[16*4+3],0);
+    for(const feature of ['ARACHNE_AO','ARACHNE_SECONDARY_UV','ARACHNE_ALIAS_WRAP'])assert.equal(shader.defines[feature],0);
+  }finally{paint.dispose();map.dispose();aoMap.dispose();shader.dispose();}
+});

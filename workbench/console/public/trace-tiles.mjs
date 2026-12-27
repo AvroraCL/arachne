@@ -8,7 +8,7 @@ export function tracePages(material,page){
   if(page?.tiles.length)pages.set(material,page);
   else pages.delete(material);
 }
-const maps={color:'map',metallic:'metalnessMap',roughness:'roughnessMap',emission:'emissiveMap',normal:'normalMap',alpha:'alphaMap'};
+const maps={color:'map',metallic:'metalnessMap',roughness:'roughnessMap',emission:'emissiveMap',normal:'normalMap',alpha:'alphaMap',ao:'aoMap'};
 
 function variant(source,page){
   const material=source.clone(),textures=[];
