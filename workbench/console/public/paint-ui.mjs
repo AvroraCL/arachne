@@ -1,6 +1,7 @@
 import {pngFileLimit,pngFileError,pngProfileLimit} from './drawing-png.mjs';
 import {decodeMesh,meshMime} from './mesh-wire.mjs';
 import {mergeTrackReceipt} from './animation-receipt.mjs';
+import {denseDrawing,mergeDrawingReceipt} from './drawing-receipt.mjs';
 import {applyStudio,studio} from './studio-runtime.mjs';
 import {refreshResourceDevice} from './resource-budget.mjs';
 import {setupLanguage} from './studio-language.mjs';
@@ -367,7 +368,8 @@ async function api(url,data,signal){
   try{
     const op=data?.operations?.length===1?data.operations[0]?.op:null;
     const receipt=op==='environmentPatch'&&doc?.paint.renderLighting?.world?.hdr?'environment':
-      op==='animationPatch'&&doc?.paint.animation?'animation':null;
+      op==='animationPatch'&&doc?.paint.animation?'animation':
+      op==='image'&&globalThis.crypto?.subtle&&denseDrawing(doc?.paint.imageDocuments)?'drawing':null;
     const keep=receipt&&id&&id===doc?.id&&url.endsWith('/paint/commands')&&data.revision===doc.revision?projectDocument(doc):null;
     let response;
     const layered=url.endsWith('/paint/image-layered');
@@ -391,6 +393,14 @@ async function api(url,data,signal){
     }
     if(response.ok&&response.headers.get('content-type')===meshMime)return decodeMesh(await response.arrayBuffer());
     let reply=await responseJson(response);
+    if(keep&&receipt==='drawing'&&reply.retainedDrawing){
+      const merged=await mergeDrawingReceipt(keep,reply);
+      // The write has already succeeded. Refresh, never resubmit, if
+      // this tab lacks any retained block or cannot verify it.
+      reply=merged??await responseJson(await fetch('/api/projects/'+id,{signal}));
+      if(doc?.id!==id||doc.revision!==keep.revision||reply.id!==id||reply.revision!==keep.revision+1)
+        throw Object.assign(Error('工程修订已变化'),{status:409});
+    }
     if(keep&&(reply.retainedPanorama||reply.animationTracks)){
       if(reply.id!==id||reply.revision!==keep.revision+1||doc?.id!==id||doc.revision!==keep.revision)
         throw Object.assign(Error('工程修订已变化'),{status:409});

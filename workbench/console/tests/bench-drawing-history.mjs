@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import {createHash} from 'node:crypto';
+import {points,packedBrushes} from './drawing-history-fixture.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 
 const archive=path.resolve(process.argv[2]||path.resolve(import.meta.dirname,'../../../examples/m01/M-01.arcd'));
@@ -22,13 +23,6 @@ const op=(action,fields)=>({op:'image',documentId,action,...fields});
 const ink=doc=>doc.paint.imageDocuments[documentId].layers.find(l=>l.id===layerId);
 const run=(doc,operations)=>runPaintCommands(doc,{revision:doc.revision,operations});
 const signature=doc=>createHash('sha256').update(JSON.stringify(ink(doc).strokes)).digest('hex');
-const points=2000;
-let seed=2525;
-const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
-const stroke=i=>op('stroke',{layerId,target:'pixels',stroke:{
-  uv:true,opacity:.81,flow:.36,spacing:.18,hardness:.78,radius:4/8192,color:'#ef6b41',erase:false,
-  stamps:Array.from({length:points},(_,j)=>[(j+rand())/points,.42+.13*(i+rand())/count])
-}});
 const durations={edit:[],undo:[],redo:[]};
 function median(times){
   const sorted=times.toSorted((a,b)=>a-b),mid=sorted.length/2;
@@ -36,11 +30,7 @@ function median(times){
 }
 try{
   const {id}=await restorePaint(archive,tmp.path);
-  let doc=await run(read(id),[
-    op('create',{patch:{name:'8K history',width:8192,height:2048,bitDepth:16}}),
-    op('addLayer',{kind:'pixel',layerId}),
-    ...Array.from({length:count},(_,i)=>stroke(i))
-  ]);
+  let doc=await run(read(id),packedBrushes(count));
   const expected=signature(doc);
   assert.ok(ink(doc).strokes.some(s=>s.strokeBlock),'exercise packed brush data');
   const values=[1,.75,.835,.8,.4795,.18,.7,.46,.1605];

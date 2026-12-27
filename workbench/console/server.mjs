@@ -2,6 +2,7 @@ import {textFonts} from './public/image-text-style.mjs';
 import {drawingUsage} from './public/drawing-links.mjs';
 import {sendWorkerBVH} from './vendor-bvh.mjs';
 import {trackReceipt} from './public/animation-receipt.mjs';
+import {drawingReceipt} from './public/drawing-receipt.mjs';
 import {lightingFields} from './public/lighting-state.mjs';
 import {sceneSummary,sceneState} from './scene-summary.mjs';
 import {syncCapacity,atomic} from './store.mjs';
@@ -992,6 +993,11 @@ const server=http.createServer(async(req,res)=>{
         const result=await runPaintCommands(doc,b,{deferred:true,receipt:url.searchParams.get('receipt')==='1',readOnlyScene:scenePatch});
         res.setHeader('X-Arachne-Draft',draftStatus(id));
         notifyCli(req,id,'commands',b,result,doc.source.material);
+        if(url.searchParams.get('receipt')==='drawing'&&b.operations?.length===1&&
+            b.operations[0]?.op==='image'&&b.revision===doc.revision){
+          const receipt=drawingReceipt(doc,result,bytes=>crypto.createHash('sha256').update(bytes).digest('hex'));
+          if(receipt){send(res,200,receipt);return;}
+        }
         if(scenePatch&&b.operations[0].op==='animationPatch'&&b.strokeRequestId===undefined&&
             url.searchParams.get('receipt')==='animation'){
           const receipt=trackReceipt(doc,result);

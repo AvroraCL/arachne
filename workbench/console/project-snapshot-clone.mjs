@@ -1,26 +1,8 @@
+import {denseDrawing} from './public/drawing-receipt.mjs';
+
 // A brush checkpoint can contain several MiB of immutable base64. V8's
 // structuredClone copies those bytes on every read, edit and undo. Use a
 // bounded record walk only for dense JSON drafts. Never share a mutable node.
-function denseDrawing(images){
-  if(!images||typeof images!=='object')return false;
-  let chars=0,visited=0;
-  for(const doc of Object.values(images)){
-    if(!Array.isArray(doc?.layers))continue;
-    for(const layer of doc.layers){
-      for(const strokes of [layer?.strokes,layer?.maskStrokes]){
-        if(!Array.isArray(strokes))continue;
-        for(const stroke of strokes){
-          // A long stack of tiny vector marks is better left to V8.
-          if(++visited>1024)return false;
-          if(typeof stroke?.strokeBlock==='string')chars+=stroke.strokeBlock.length;
-          if(chars>=256*1024)return true;
-        }
-      }
-    }
-  }
-  return false;
-}
-
 const fallback=Symbol('structured clone');
 function copyRecords(value,seen,depth){
   if(typeof value==='symbol'||typeof value==='function')throw fallback;

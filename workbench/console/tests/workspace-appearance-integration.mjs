@@ -103,6 +103,7 @@ async function verify(){
     'drawing-boards':'checkDrawingBoards','drawing-cli':'checkDrawingCli',
     'drawing-layered':'checkDrawingLayered','drawing-bitmap-mask':'checkDrawingBitmapMask',
     'drawing-mask-apply':'checkDrawingMaskApply','drawing-alpha-mask':'checkLargeSelection',
+    'drawing-receipt':'checkDrawingReceipt',
     'drawing-ink':'checkDrawingInk','drawing-panels':'checkDrawingPanels',
     'drawing-gestures':'checkDrawingGestures','drawing-toolbar':'checkDrawingToolbar',
     'drawing-tabs':'checkDrawingTabs','drawing-workflow':'checkDrawingWorkflow',
