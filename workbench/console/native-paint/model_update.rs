@@ -1,5 +1,7 @@
 //! Stage an updated GLB, keeping authored surface and modeling bindings intact.
 
+#[path = "model_animation_transfer.rs"]
+mod animation_transfer;
 #[path = "model_reprojection.rs"]
 mod reprojection;
 #[path = "model_reorder.rs"]
@@ -75,6 +77,8 @@ struct Request {
     #[serde(default)]
     primary_channels: Vec<String>,
     #[serde(default)]
+    animation_vertices: animation_transfer::Requests,
+    #[serde(default)]
     surface_bindings: IndexMap<String, Option<Surface>>,
 }
 
@@ -82,6 +86,10 @@ struct Request {
 #[serde(rename_all = "camelCase")]
 struct Update {
     restored_order: bool,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    vertex_remap: animation_transfer::Remap,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remapped_objects: Option<usize>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     order_changes: reorder::Changes,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -207,15 +215,26 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
     if !request.authored_topology {
         check_slots(&registered, &source.material, &request.texture_sets, &request.source_materials)?;
     }
+    let mut vertex_remap = animation_transfer::Remap::new();
     if let Some(mut slots) = request.reproject {
         slots.retain(|m| !request.tiled.contains(m));
-        if !slots.is_empty() {
+        if !slots.is_empty() || !request.animation_vertices.is_empty() {
             let model = staging.join("model.glb");
-            transfers.extend(with_registered_geometry(&source.review_source, Some((&old_sha, INVALID_HISTORY)), |old| {
-                with_registered_geometry(&model, None, |new| reprojection::plan(old, new, &slots, request.transfer_preview, restored_order))
-            })?);
+            with_registered_geometry(&source.review_source, Some((&old_sha, INVALID_HISTORY)), |old| {
+                with_registered_geometry(&model, None, |new| {
+                    if !request.animation_vertices.is_empty() {
+                        vertex_remap = animation_transfer::plan(old, new, request.animation_vertices)?;
+                    }
+                    if !slots.is_empty() {
+                        transfers.extend(reprojection::plan(old, new, &slots, request.transfer_preview, restored_order)?);
+                    }
+                    Ok(())
+                })
+            })?;
         }
     }
+    let remapped_objects = (!vertex_remap.is_empty()).then_some(vertex_remap.len());
+    if request.transfer_preview {vertex_remap.clear();}
     let mut modeling = None;
     if let Some(raw) = request.modeling {
         let mut state: Object = serde_json::from_str(raw.get())?;
@@ -240,6 +259,8 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
     let changes = changes.filter(|_|request.transfer_preview).unwrap_or_default();
     Ok(Update {
         restored_order,
+        vertex_remap,
+        remapped_objects,
         order_change_total: (changes.len()>EXAMPLES).then_some(changes.len()),
         order_changes: changes.into_iter().take(EXAMPLES).collect(),
         transfers,

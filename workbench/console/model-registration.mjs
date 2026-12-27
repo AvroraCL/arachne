@@ -1,3 +1,4 @@
+import {animationVertices,transferAnimationVertices} from './model-animation-transfer.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {execFile} from 'node:child_process';
@@ -183,8 +184,8 @@ async function updateRegistration(doc,revision,input,scratch,{editPaint,material
   // Include base-only and node-only material stacks even when no paint is reprojected.
   const textureSets=authoredTopology?undefined:Object.keys(paint.textureSets??{});
   const primaryChannels=authoredTopology?undefined:primaryInputs(paint,source.material);
-  atomic(config,{reproject,tiled,textureSets,primaryChannels,transferPreview:migration==='preview',workflowType,source,modeling:authoredTopology?undefined:modeling,sourceMaterials,surfaceBindings,input,scratch,materialForks,authoredTopology,data:DATA});
-  const {folder,value:{oldSha,source:registered,modeling:rebound,transfers=[],restoredOrder,orderChanges,orderChangeTotal}}=await runGlbRegistration('update-model-registration',config);
+  atomic(config,{reproject,tiled,textureSets,primaryChannels,animationVertices:migration?animationVertices(paint.animation):undefined,transferPreview:migration==='preview',workflowType,source,modeling:authoredTopology?undefined:modeling,sourceMaterials,surfaceBindings,input,scratch,materialForks,authoredTopology,data:DATA});
+  const {folder,value:{oldSha,source:registered,modeling:rebound,transfers=[],vertexRemap,remappedObjects,restoredOrder,orderChanges,orderChangeTotal}}=await runGlbRegistration('update-model-registration',config);
   if(migration){
     const summary=transfers.map(({material,matched,missed,removed,examples,tiled,checks})=>
       ({material,matched,missed,removed,examples,tiled,...checks?.length&&{checks}}));
@@ -193,7 +194,7 @@ async function updateRegistration(doc,revision,input,scratch,{editPaint,material
       await fs.rm(folder,{recursive:true,force:true});
       if(summary.length!==reproject.length)throw Error('新模型缺少待迁移材质，请检查材质槽');
       if(migration!=='preview')throw Error('迁移预览已变化，请重新选择文件');
-      return {summary,token,...restoredOrder&&{restoredOrder,orderChanges,orderChangeTotal}};
+      return {summary,token,...remappedObjects&&{remappedObjects},...restoredOrder&&{restoredOrder,orderChanges,orderChangeTotal}};
     }
   }
   return publishWithRegistration(folder,()=>commit(id,revision,next=>{
@@ -201,6 +202,7 @@ async function updateRegistration(doc,revision,input,scratch,{editPaint,material
     if(authoredTopology||migration)pinSurfaceInputs(next);
     if(authoredTopology)delete next.modeling;
     freezeOriginalBinding(next.paint,oldSha);
+    transferAnimationVertices(next.paint.animation,vertexRemap);
     for(const transfer of transfers)if(transfer.from!==transfer.to)bindUVLayout(next,transfer);
     // Authored topology handles appended objects alongside their source locks.
     if(!authoredTopology)retainObjectSettings(next.paint,oldSha,registered.files[registered.reviewSource]);

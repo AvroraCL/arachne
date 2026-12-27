@@ -23,10 +23,11 @@ export function transferCoverage(summary){
   return '涂装面匹配 '+matched.toLocaleString('zh-CN')+' / '+total.toLocaleString('zh-CN')+'（'+percent+'%）';
 }
 
-export function transferReport(summary,objectNames={},restoredOrder=false,orderChanges={},orderChangeTotal){
+export function transferReport(summary,objectNames={},restoredOrder=false,orderChanges={},orderChangeTotal,remappedObjects){
   const lines=[restoredOrder?'Blender 改变了物体或材质槽顺序。已核对几何、变换、材质分配和 UV。是否按原工程顺序更新模型？'
     :'模型拓扑或 UV 已改变。是否迁移涂装并更新模型？'];
   lines.push(transferCoverage(summary)+'，涉及 '+summary.length+' 个材质');
+  if(remappedObjects)lines.push('将同步迁移 '+remappedObjects+' 个物体的动画顶点绑定');
   if(restoredOrder){
     const entries=Object.entries(orderChanges);
     const count=orderChangeTotal??entries.length;
