@@ -74,7 +74,7 @@ import {createImageWarpTool} from './image-warp-tool.mjs';
 import {createImageStrokeQueue} from './image-stroke-queue.mjs';
 import {createStrokeDraftJournal,unavailableStrokeJournal} from './stroke-draft-journal.mjs';
 import {createImageShapeTool} from './image-shape-tool.mjs';
-import {imageShapeKinds,imageShapeSize} from './image-shapes.mjs';
+import {imageShapeKinds,imageShapeSize,pathStrokeUnit} from './image-shapes.mjs';
 import {uvShapePayload,maxUVFeather,isSelectionAsset} from './uv-selection-region.mjs';
 import {imageAdjustments,newImageAdjustment,imageBlendGroups,imageAdjustmentBanks,imageAdjustmentRamp,validImageAdjustmentField} from './image-adjustments.mjs';
 import {drawingNavigator} from './drawing-navigator.mjs';
@@ -3636,8 +3636,12 @@ export function createImagePanel(type,ctx){
       strokeWidth:enabled?shape.strokeWidth||16:shape.strokeWidth}}));
     if(shape.stroke){
       control('描边颜色','color',shape.stroke,value=>style('stroke',value));
-      const width=control('描边宽度','number',shape.strokeWidth,value=>style('strokeWidth',value),{min:0,max:512,step:1});
-      width.dataset.scrubSpeed='2';width.dataset.scrubSuffix=' px';
+      const unit=path?pathStrokeUnit(layer,currentDocument(project)):1;
+      const size=Number((shape.strokeWidth*unit).toPrecision(7));
+      const width=control('描边宽度','number',size,value=>style('strokeWidth',Math.min(512,value/unit)),
+        {min:0,max:Math.max(size,512*unit),step:path?'any':1});
+      if(path)width.title='画板像素，非等比缩放时按等面积笔尖直径显示';
+      width.dataset.scrubSpeed=path?'.1':'2';width.dataset.scrubSuffix=' px';
     }
     if(shape.kind==='rectangle'){
       const radius=control('圆角','number',shape.cornerRadius,value=>style('cornerRadius',value),{min:0,max:2048,step:1});
