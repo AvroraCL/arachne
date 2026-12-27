@@ -22,6 +22,8 @@ Use F9 to editprimitive size and segments, disable modifiers or swap adjacent mo
 
 1. Choose 文件 → 新建工程 → 常规 to start with a cube. To add a separate object, switch to Object mode, press `Shift + A` and choose 网格 → 立方体.
 2. `Shift` and right-click to set the 3D cursor. New objects appear there. Use `Shift + S` to return it to the world origin.
+
+Lock individual position, rotation or scale axes in the modeling sidebar. CLI `part transform` uses these same local axes and the default XYZ Euler order. If a move or pivot rotation would change a locked value, the whole command stops. `part material --make-unique` keeps the locks and copies the material’s layers, UV history and UDIM tiles. Editing the new layers leaves the originals intact.
 3. Select the object. Use `G` to move, `R` to rotate or `S` to scale. Click to confirm or press `Esc` to cancel the transform.
 
 ## Loft, subdivision and sculpting

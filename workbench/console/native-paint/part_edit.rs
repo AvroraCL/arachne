@@ -31,12 +31,16 @@ enum Edit {
         names: Vec<String>,
         delta: [f64; 3],
         reference: Option<String>,
+        #[serde(default)]
+        locks: HashSet<usize>,
     },
     Rotate {
         names: Vec<String>,
         pivot: String,
         axis: String,
         degrees: f64,
+        #[serde(default)]
+        locks: HashSet<usize>,
     },
     Material {
         names: Vec<String>,
@@ -649,9 +653,13 @@ pub fn list(input: &Path) -> Result<Value> {
 }
 
 pub fn run(input: &Path, output: &Path, request: impl Read, reply: impl Write) -> Result<()> {
-    let op: Edit = serde_json::from_reader(request)?;
+    let mut op: Edit = serde_json::from_reader(request)?;
+    let locks = match &mut op {
+        Edit::Translate { locks, .. } | Edit::Rotate { locks, .. } => std::mem::take(locks),
+        _ => HashSet::new(),
+    };
     let (source, plan, mut doc) = read_scene(input)?;
-    let result = match op {
+    let mut result = match op {
         Edit::Design => {
             let inventory = design::inspect(input, &doc, &plan)?;
             serde_json::to_writer(reply, &inventory)?;
@@ -672,12 +680,14 @@ pub fn run(input: &Path, output: &Path, request: impl Read, reply: impl Write) -
             names,
             delta,
             reference,
+            ..
         } => translate(&mut doc, &plan, &names, delta, reference.as_deref())?,
         Edit::Rotate {
             names,
             pivot,
             axis,
             degrees,
+            ..
         } => rotate(&mut doc, &plan, &names, &pivot, &axis, degrees)?,
         Edit::Material {
             names,
@@ -686,6 +696,21 @@ pub fn run(input: &Path, output: &Path, request: impl Read, reply: impl Write) -
             roughness,
         } => material(&mut doc, &plan, &names, color, metallic, roughness)?,
     };
+    // The workbench enforces constraints in inspector axes. Only send it
+    // parent-local frames for selected, locked nodes. Nested selections can
+    // move with a parent even when the child's local frame is unchanged.
+    if !locks.is_empty() {
+        let selected: HashSet<usize> = serde_json::from_value(result["nodeIds"].clone())?;
+        let mut checked = Vec::new();
+        for node in &plan.nodes {
+            if locks.contains(&node.id) && selected.contains(&node.id) {
+                let current = &doc["nodes"][node.id];
+                let after = crate::glb_scene::transform(&serde_json::from_value(current.clone())?)?;
+                checked.push(json!([node.id, node.local, after]));
+            }
+        }
+        result["lockFrames"] = Value::Array(checked);
+    }
     source.write_with_metadata(output, &serde_json::to_vec(&doc)?)?;
     serde_json::to_writer(reply, &result)?;
     Ok(())

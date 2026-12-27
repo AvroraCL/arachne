@@ -79,7 +79,7 @@ pub fn edit_archive(input: &Path, output: &Path, request: Value) -> Result<Value
     let tmp = Scratch::new(parent)?;
     let data = tmp.0.join("data");
     let id = restore(input, &data)?;
-    let (original, _) = registered_scene::snapshot(Some(&id), Some(data.clone()))?;
+    let (mut original, _) = registered_scene::snapshot(Some(&id), Some(data.clone()))?;
     let changed = registered_scene::edit(Some(&id), Some(data.clone()), request.clone())?;
     let archive = tmp.0.join("edited.zip");
     scene::save(
@@ -95,6 +95,7 @@ pub fn edit_archive(input: &Path, output: &Path, request: Value) -> Result<Value
     let check = tmp.0.join("readback");
     let copied = restore(&archive, &check)?;
     let (reopened, _) = registered_scene::snapshot(Some(&copied), Some(check))?;
+    rekey_transform_locks(&mut original, &reopened)?;
     let verification = if request["action"] == "material" {
         let mut witness = arachne_paint::part_edit::verify_material(
             model(&original)?,
@@ -158,6 +159,38 @@ pub fn edit_archive(input: &Path, output: &Path, request: Value) -> Result<Value
         receipt.insert("units".into(), json!("m"));
     }
     Ok(result)
+}
+
+// The editor scopes transform locks to the model digest. A GLB edit
+// changes this namespace even when the locked node itself was untouched.
+// Only re-key existing locks. The complete paint comparison below catches
+// missing masks, changed bits, moved node IDs and any unexpected new locks.
+fn rekey_transform_locks(original: &mut Value, reopened: &Value) -> Result<()> {
+    if original["paint"]["sceneCollections"]["transformLocks"].is_null() {
+        return Ok(());
+    }
+    fn digest(doc: &Value) -> Result<&str> {
+        let src = &doc["source"];
+        let path = src["reviewSource"].as_str().ok_or("工程缺少 GLB")?;
+        Ok(src["files"][path]
+            .as_str()
+            .ok_or("无法核对变换锁的模型版本")?)
+    }
+    let old = format!("{}:", digest(original)?);
+    let new = digest(reopened)?;
+    let locks = original["paint"]["sceneCollections"]["transformLocks"]
+        .as_object_mut()
+        .ok_or("变换锁记录无效")?;
+    for (key, value) in std::mem::take(locks) {
+        let target = match key.strip_prefix(&old) {
+            Some(id) => format!("{new}:{id}"),
+            None => key,
+        };
+        if locks.insert(target, value).is_some() {
+            return Err("模型版本的变换锁存在冲突".into());
+        }
+    }
+    Ok(())
 }
 
 // Keep the witness independent from the editor. Tile histories sign the

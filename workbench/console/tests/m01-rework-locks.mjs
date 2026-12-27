@@ -53,3 +53,44 @@ const again=read(sample.id);
 assert.equal(hash(again),hash(next));
 verify(again);
 console.log('PASS M-01 direct GLB refresh: two revisions, three axis locks, archive, undo and redo');
+
+if(process.argv.includes('--cli')){
+  const {promisify}=await import('node:util');
+  const {execFile}=await import('node:child_process');
+  const {arachneCliPath}=await import('../paint-tools.mjs');
+  const {restorePaint}=await import('../paint.mjs');
+  const {flushProject}=await import('../store.mjs');
+  const origin=commit(sample.id,again.revision,d=>{
+    d.paint.sceneCollections=applySceneCollectionsCommand(d.paint.sceneCollections,{
+      action:'setTransformLock',bit:5,value:true,key:hash(d)+':2',
+    });
+    return d;
+  },'锁定 Z 旋转');
+  flushProject(origin.id);
+  const cli=async(...args)=>JSON.parse((await promisify(execFile)(arachneCliPath(),[...args,'--json'],
+    {env:{...process.env,ARACHNE_NODE:process.execPath}})).stdout);
+  const input=path.join(tmp.path,'original.arcd'),output=path.join(tmp.path,'result.arcd');
+  await cli('project','save','--project',origin.id,'--output',input);
+  const source=await fs.readFile(input),name=unpack(await fs.readFile(origin.source.reviewSource)).doc.nodes[2].name;
+  const move=(...args)=>cli('part','transform','--archive',input,'--output',output,'--name',name,...args);
+  // Arachne's inspector axes are Z-up. CLI translations and pivot axes
+  // are glTF Y-up. The lock applies to the parent's local coordinates.
+  await assert.rejects(move('--translate','0,0,.004'),/变换轴已锁定/);
+  await assert.rejects(move('--pivot',name,'--axis','y','--degrees','15'),/变换轴已锁定/);
+  await assert.rejects(cli('part','transform','--project',origin.id,'--name',name,
+    '--translate','0,0,.004'),/变换轴已锁定/);
+  await assert.rejects(fs.stat(output),{code:'ENOENT'});
+  assert.equal(read(origin.id).revision,origin.revision);
+  const moved=await move('--translate','0,.004,0');
+  assert.equal(moved.verification.paintUnchanged,true);
+  assert.equal(moved.lockFrames,undefined);
+  const fork=path.join(tmp.path,'material.arcd');
+  const changed=await cli('part','material','--archive',output,'--output',fork,
+    '--name',name,'--make-unique','--roughness','.27');
+  assert.equal(changed.verification.originalPaintAndMasksUnchanged,true);
+  const saved=read((await restorePaint(fork,await fs.mkdtemp(path.join(tmp.path,'readback-')))).id);
+  assert.notEqual(hash(saved),hash(origin));
+  assert.deepEqual(saved.paint.sceneCollections.transformLocks,{[hash(saved)+':1']:1,[hash(saved)+':2']:290});
+  assert.deepEqual(await fs.readFile(input),source);
+  console.log('PASS M-01 CLI project and archive lock checks, allowed movement and material fork preserve inspector axes');
+}

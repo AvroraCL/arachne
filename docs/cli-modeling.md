@@ -107,6 +107,10 @@ arachne part transform --archive scene.zip --output revised.zip --name Badge --n
 
 可从缓存清单反复筛选 `name`、`materials`、`localDimensions` 和 `worldPosition`。部件清单的 `worldMatrix` 按行排列，前三列给出局部坐标轴，最后一列给出世界位置（米）。平移命令在独立数据目录重开待交付的包，比较实存世界位移、相机和灯光、其余 GLB 属性及涂装。回执的 `verification.positions` 列出直接移动和随父物体移动的部件。`unchangedNodes` 和 `unchangedMaterials` 列出核对过的其他部件与材质名称，`cameras` 和 `lights` 记录各设备的变换状态。核对通过才发布新文件。
 
+`part transform` 对 `--project` 和 `--archive` 均检查建模侧栏的变换锁。平移和绕支点旋转会先换算为父级局部变换，再按侧栏的 Z 向上坐标和默认 XYZ 欧拉顺序核对。如果任一物体将改变已锁定的轴值，整个命令取消，请改用其他轴或在侧栏解锁。随父级移动但局部坐标未变的子物体仍保留锁定。
+
+`part material --make-unique` 在工程中复制已有图层、材质节点、各 UDIM 瓦片和 UV 迁移记录。副本内图层解除与原层的实例同步，原有实例之间仍同步。只改局部底色时，覆盖它的填充图层仍然有效。
+
 同一个 ZIP 也可以直接派生材质，或用另一个部件的原点与局部轴作支点。每条命令写入一个新工程包。材质回执的 `bindings` 逐物体给出新槽与参数，`unchangedUsersOfSourceSlots` 列出继续使用原槽的物体。旋转角以度计，按局部轴的右手方向取正值。
 
 ```sh
