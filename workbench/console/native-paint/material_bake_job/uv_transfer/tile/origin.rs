@@ -1,5 +1,6 @@
 //! Record just the moved triangles, shared by all channels on one tile.
 //! The old PNGs are already registered, so retain references, never copies.
+use super::scope::{Scope, Selection};
 use super::{decode, valid_sha256, Job, Result};
 use crate::file_hash::digest_hex;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -14,6 +15,8 @@ pub(super) struct Origin {
     pub from: String,
     pub at: String,
     pub assets: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scope: Option<Scope>,
 }
 
 fn encode(points: &[[f64; 2]]) -> Result<String> {
@@ -42,6 +45,7 @@ pub(super) struct Moved {
     pub guard: Option<super::manual::Guard>,
     pub src: Vec<[f64; 2]>,
     pub dst: Vec<[f64; 2]>,
+    selection: Option<Selection>,
     before: String,
     legacy_before: Option<String>,
     after: String,
@@ -64,6 +68,7 @@ pub(super) fn compact(job: &Job) -> Result<Moved> {
     .then(Sha256::new);
     let all = [[0, 0, src.len()]];
     let parts = if keyed { job.parts.as_slice() } else { &all };
+    let mut selection = Selection::new(job, &src, &dst);
     let mut seen = HashSet::new();
     let mut count = 0;
     let mut start = 0;
@@ -79,6 +84,9 @@ pub(super) fn compact(job: &Job) -> Result<Moved> {
         for i in (start..end).step_by(3) {
             if src[i..i + 3] == dst[i..i + 3] {
                 continue;
+            }
+            if let Some(selection) = &mut selection {
+                selection.include(i);
             }
             if job.remember {
                 if keyed {
@@ -112,6 +120,7 @@ pub(super) fn compact(job: &Job) -> Result<Moved> {
     dst.shrink_to_fit();
     Ok(Moved {
         guard,
+        selection,
         src,
         dst,
         before: digest_hex(before.finalize()),
@@ -124,6 +133,40 @@ pub(super) fn compact(job: &Job) -> Result<Moved> {
 pub(super) struct Group {
     pub indices: Vec<usize>,
     pub origin: Option<Origin>,
+}
+
+impl Origin {
+    fn advance(&mut self, moved: &Moved) -> Result<bool> {
+        let verified = moved
+            .selection
+            .as_ref()
+            .zip(self.scope.as_ref())
+            .filter(|(s, prior)| s.matches(prior, &self.at));
+        if self.at != moved.before && moved.legacy_before.as_ref() != Some(&self.at) {
+            let Some(offsets) = verified.and_then(|(s, prior)| s.offsets(prior)) else {
+                return Ok(false);
+            };
+            let prior = decode(&self.from)?;
+            if prior.len() >= moved.src.len()
+                || offsets.iter().map(|[a, b]| b - a).sum::<usize>() != prior.len()
+            {
+                return Ok(false);
+            }
+            // New charts still use their original coordinates. Replace only
+            // the older, already-resampled charts with their authored UVs.
+            let mut source = moved.src.clone();
+            let mut cursor = 0;
+            for [a, b] in offsets {
+                let end = cursor + (b - a);
+                source[a..b].copy_from_slice(&prior[cursor..end]);
+                cursor = end;
+            }
+            self.from = encode(&source)?;
+        }
+        self.scope = verified.and_then(|(s, _)| s.record(&moved.after));
+        self.at.clone_from(&moved.after);
+        Ok(true)
+    }
 }
 
 pub(super) fn groups(job: &mut Job, moved: &Moved) -> Result<Vec<Group>> {
@@ -148,18 +191,14 @@ pub(super) fn groups(job: &mut Job, moved: &Moved) -> Result<Vec<Group>> {
             group.origin = None;
             continue;
         }
-        match group.origin.as_mut() {
-            Some(prior)
-                if prior.at == moved.before || moved.legacy_before.as_ref() == Some(&prior.at) =>
+        if let Some(prior) = group.origin.as_mut() {
+            if !prior.advance(moved)? {
+                group.origin = None;
+            } else if prior.assets.len() != group.indices.len()
+                || prior.assets.iter().any(|id| !valid_sha256(id))
             {
-                if prior.assets.len() != group.indices.len()
-                    || prior.assets.iter().any(|id| !valid_sha256(id))
-                {
-                    return Err("瓦片原图登记无效".into());
-                }
-                prior.at.clone_from(&moved.after);
+                return Err("瓦片原图登记无效".into());
             }
-            _ => group.origin = None,
         }
     }
     if claimed.len() != job.assets.len() {
@@ -175,6 +214,10 @@ impl Group {
         }
         Ok(Origin {
             from: encode(&moved.src)?,
+            scope: moved
+                .selection
+                .as_ref()
+                .and_then(|s| s.record(&moved.after)),
             at: moved.after.clone(),
             assets: self
                 .indices
@@ -254,6 +297,58 @@ mod tests {
         current.parts = vec![[5, 0, 6]];
         assert!(lookup(current).unwrap().0.is_none());
     }
+    #[test]
+    fn expanding_selection_keeps_original_uvs_for_interleaved_faces() {
+        let parts = vec![[7, 1, 9], [8, 0, 6]];
+        let mut first = job(&[A, B, A, B, A], &[A, C, A, C, A], None);
+        first.parts = parts.clone();
+        first.assets[0] = "a".repeat(64);
+        let original = lookup(first).unwrap().1;
+        let mut next = job(&[A, C, A, C, A], &[B, A, A, A, C], original);
+        next.parts = parts.clone();
+        let record = lookup(next).unwrap().1.unwrap();
+        assert_eq!(record.assets, ["a".repeat(64)]);
+        assert_eq!(decode(&record.from).unwrap(), [A, B, B, A].concat());
+        let mut restore = job(&[B, A, A, A, C], &[A, B, C, B, A], Some(record));
+        restore.parts = parts;
+        let record = lookup(restore).unwrap().1.unwrap();
+        assert_eq!(record.assets, ["a".repeat(64)]);
+        assert_eq!(decode(&record.from).unwrap(), [A, B, A, B, A].concat());
+    }
+
+    #[test]
+    fn expanding_selection_requires_verified_scope_and_all_previous_faces() {
+        for scenario in [
+            "disjoint",
+            "partial",
+            "other part",
+            "changed",
+            "legacy",
+            "damaged",
+        ] {
+            let mut first = job(&[A, B, A], &[C, B, C], None);
+            first.parts = vec![[7, 1, 9]];
+            first.assets[0] = "a".repeat(64);
+            let mut origin = lookup(first).unwrap().1.unwrap();
+            let mut src = [C, B, C];
+            let mut dst = [A, C, A];
+            let mut parts = vec![[7, 1, 9]];
+            match scenario {
+                "disjoint" => dst = [C, C, C],
+                "partial" => dst[0] = C,
+                "other part" => parts[0][1] = 0,
+                "changed" => src[1] = A,
+                "legacy" => origin.scope = None,
+                "damaged" => origin.at = "e".repeat(64),
+                _ => unreachable!(),
+            }
+            let mut next = job(&src, &dst, Some(origin));
+            next.parts = parts;
+            let record = lookup(next).unwrap().1.unwrap();
+            assert_eq!(record.assets, ["b".repeat(64)], "{scenario}");
+        }
+    }
+
     #[test]
     fn malformed_part_ranges_are_rejected() {
         for parts in [

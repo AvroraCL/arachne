@@ -53,7 +53,12 @@ function resume(doc,material,plan){
       }
       indices.push(pending.get(id));original.push(assets[i]);pending.delete(id);
     }
-    if(indices.length)groups.push({indices,origin:{from,at,assets:original}});
+    if(indices.length){
+      const origin={from,at,assets:original},scope=row.scope;
+      if(scope&&digest(scope.id)&&Array.isArray(scope.runs)&&scope.runs.length<=4096&&
+          scope.runs.every(r=>Array.isArray(r)&&r.length===2&&r.every(n=>Number.isSafeInteger(n)&&n>=0)))origin.scope=scope;
+      groups.push({indices,origin});
+    }
   }
   if(pending.size)groups.push({indices:[...pending.values()]});
   plan.groups=groups;
@@ -80,6 +85,10 @@ function remember(paint,material,plan,origins,output){
     if(typeof from!=='string'||!from||!digest(at)||!Array.isArray(assets)||assets.length!==current.length||
         assets.some((id,j)=>id!==plan.assets[group.indices[j]]&&id!==group.origin?.assets[j]))throw Error('瓦片原图记录无效');
     const row=merged.get(from)??{tileMaterial:material,tile:plan.tile,side:plan.side,from,at,current:[],assets:[]};
+    // The optional selection proof has its own native digest. If two
+    // identical histories merge, both must qualify before broadening them.
+    if(!merged.has(from)&&origin.scope)row.scope=origin.scope;
+    else if(!origin.scope)delete row.scope;
     for(const [j,id] of current.entries())if(!ambiguous.has(id)){
       row.current.push(id);row.assets.push(assets[j]);
     }

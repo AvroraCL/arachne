@@ -130,6 +130,14 @@ try{
   console.log('M-01 restored primary', {mismatch,total:result.length});
   assert.equal(mismatch,0);
   for(let i=0;i<3;i++)travel(id,read(id).revision,'undo');
+  // Move one component before the first full 1001 pack. No intermediate
+  // downscaled image may become the source for the full-sheet projection.
+  const {node,primitive,vertices}=part1001[0];
+  const [cx,cy]=vertices.reduce(([x,y],[u,v])=>[x+u/vertices.length,y+v/vertices.length],[0,0]);
+  const local={node,primitive,points:vertices.map(([u,v],i)=>[i,cx+.65*(u-cx),cy+.65*(v-cy)])};
+  const doc=read(id);
+  await editProjectMesh(doc,{operation:{type:'uvEdit',material,changes:[local],keepPaint:true},revision:doc.revision});
+  await verify(read(id),1001);
   const first=await repack(read(id),1001,4);
   const second=await repack(first,1012,8);
   travel(id,second.revision,'undo');

@@ -48,14 +48,14 @@ const pattern=async n=>{
 };
 // A fresh, history-free native job from the initial GLB to the *actual*
 // final GLB is the oracle. Each repack produces slightly different UVs.
-const direct=async(origin,target,id,margin)=>{
+const direct=async(origin,target,id,margin,page=tile)=>{
   const root=await fs.mkdtemp(path.join(tmp.path,'reference-'));
   const file=path.join(root,'reference.json');
   const coords=uvCorrespondence(origin.map((p,i)=>{
     const dest=corners(target[i]);
     return {offsets:corners(p).map((xy,j)=>[j,...xy,...dest[j]])};
   }));
-  await fs.writeFile(file,JSON.stringify({...coords,assets:[id],tile,side:size,margin,root:dir}));
+  await fs.writeFile(file,JSON.stringify({...coords,assets:[id],tile:page,side:size,margin,root:dir}));
   const [{id:expected}]=JSON.parse((await promisify(execFile)(paintToolsExecutable(),['prepare-uv-tile',file,'--owned'])).stdout);
   return path.join(root,'prepared','paint-'+expected+'.png');
 };
@@ -116,6 +116,31 @@ try{
   assert.ok(drift.worst<=2&&error(original,scaledLayout,startPixels,startPixels,1001).worst>20);
   for(const [i,key] of bindings(mapped).entries())assert.notEqual(key,entries[i].id);
   assert.deepEqual(scaledLayout.slice(1),original.slice(1));
+  // A common edit sequence: resize one part, duplicate, then repack the full sheet.
+  // Even when the second selection grows, the initial 1px strokes and mask
+  // must come straight from their authored textures rather than the downscale.
+  {
+    const branch=await forkProject(id,scaled,'M-01 repack',{copyPaintAssets:true});
+    const operation={type:'uvAtlas',method:'pack',material,margin:4,compact:true,rotate:true,
+      selection:scaledLayout.map(p=>[...new Set(p.islands)]),tile:1001,
+      size:[size,size],transferTile:true,keepPaint:true};
+    await editProjectMesh(branch,{operation,revision:branch.revision});
+    const packed=read(branch.id),layout=await load(packed);
+    const ids=bindings(packed.paint.textureLayout[material].tiles[0]);
+    const mismatches=[];
+    for(const i of [3,4]){
+      const expected=await sharp(await direct(original,layout,entries[i].id,4,1001)).raw().toBuffer();
+      const actual=await sharp(file(packed,ids[i])).raw().toBuffer();
+      assert.equal(actual.length,expected.length);
+      let diff=0;
+      for(let k=0;k<expected.length;k++)if(expected[k]!==actual[k])diff++;
+      mismatches.push(diff);
+    }
+    console.log('M-01 resize then pack, differing stroke and mask bytes',mismatches);
+    assert.deepEqual(mismatches,[0,0]);
+    travel(branch.id,packed.revision,'undo');
+    assert.deepEqual(read(branch.id).paint,branch.paint);
+  }
   // The second part moves to offset zero in its independent material.
   // Its old local corner IDs must still locate the five original images.
   async function restoreDetached(part,source){

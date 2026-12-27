@@ -3,6 +3,7 @@
 //! No conversion through RGBA8 or working-space color is involved.
 mod manual;
 mod origin;
+mod scope;
 use super::{decode, edge, Lookup, Result, EMPTY};
 use crate::asset_png::{stage_asset, Asset, ASSET_LIMIT};
 use crate::document_png::encode_scanlines;
