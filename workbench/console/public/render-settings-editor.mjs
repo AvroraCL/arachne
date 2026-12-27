@@ -436,7 +436,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   const updateBookmarkOptics=bookmarkButton('更新镜头景深',origin=>updateSnapshot(origin,{optics:currentOptics()}));
   const deleteBookmark=bookmarkButton('删除',origin=>project.commands([{op:'renderBookmark',action:'remove',id:bookmarkId}],origin));
   deleteBookmark.setAttribute('aria-label','删除镜头');
-  const batchBookmarks=el('button','','相机批量出图…');
+  const batchBookmarks=el('button','','相机批量出图');
   batchBookmarks.type='button';batchBookmarks.onclick=()=>settings.openBatch();
   bookmarkActions.append(batchBookmarks);
   let bookmarkId=state.cameraBookmark||'',bookmarkListKey='',nameKey='',bookmarkPending=false;
@@ -841,7 +841,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
     if(!cmds.length)return;
     void project.commands(cmds,origin).then(()=>{if(project.document?.id===origin.id)settings.set({framing:'saved'});}).catch(ctx.error);
   };
-  const cdBatchBtn=el('button','','批量出图…');cdBatchBtn.type='button';
+  const cdBatchBtn=el('button','','批量出图');cdBatchBtn.type='button';
   cdBatchBtn.onclick=()=>settings.openBatch();
   const cdRemoveBtn=el('button','','删除机位');cdRemoveBtn.type='button';
   cdRemoveBtn.onclick=()=>{

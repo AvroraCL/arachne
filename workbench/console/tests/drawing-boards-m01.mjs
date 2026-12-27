@@ -57,7 +57,7 @@ export async function checkDrawingBoards({browser,origin,api,id,evidence,until})
     await editor.locator('[data-comp-status="已修改"]').waitFor();
     await shot('board-dirty');
     const snapshot=await api(route);
-    await button('画板总览').click();await button('批量导出…').click();
+    await button('画板总览').click();await button('批量导出').click();
     const dialog=page.getByRole('dialog',{name:'批量导出画板'});
     await button('选全部复合').click();await shot('board-export');
     const pending=page.waitForEvent('download');
@@ -90,7 +90,7 @@ export async function checkDrawingBoards({browser,origin,api,id,evidence,until})
     const archive=unzipSync(new Uint8Array(await success.arrayBuffer()));
     assert.equal(archive['标题 - 亮色.png'][24],16,'PNG bit depth');
     assert.equal((await api(route)).revision,snapshot.revision);
-    await button('画板总览').click();await button('批量导出…').click();
+    await button('画板总览').click();await button('批量导出').click();
     // Small PNGs can complete before the second click. Hold one real request
     // until Cancel has aborted it, then verify no next export or ZIP follows.
     const release=Promise.withResolvers(),done=Promise.withResolvers();

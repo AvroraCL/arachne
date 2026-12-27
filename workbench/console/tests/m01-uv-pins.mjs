@@ -212,7 +212,7 @@ try{
   const pinned=original.layout.flatMap(p=>p.vertices)[id];
   console.log('M-01 protected vertex',id,pinned);
   await a.key('Alt+a');
-  for(const command of ['自动打包…','自动展开…']){
+  for(const command of ['自动打包','自动展开']){
     const start=await revision();
     await a.menu(command);
     assert.ok(await atlas.locator('[name=protect]').isChecked());

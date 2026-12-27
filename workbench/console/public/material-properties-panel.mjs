@@ -48,7 +48,7 @@ export function createMaterialProperties(ctx,stack,{
       };
       actions.append(
         makeBtn('新建填充层','fillLayer',()=>void run(()=>addAndSelect(materialLayerOperation('fill')))),
-        makeBtn('参数化图形…','marking',()=>openMarking()),
+        makeBtn('参数化图形','marking',()=>openMarking()),
         makeBtn('新建绘制层','brush',()=>void run(async()=>{
           const docId=session.doc.id,existing=new Set(session.doc.paint.layers.map(item=>item.id));
           const result=await addAndSelect(materialLayerOperation('paint'));
@@ -181,7 +181,7 @@ export function createMaterialProperties(ctx,stack,{
       button.className='marking-edit-action';
       button.disabled=!!lockOwner(l)||!!marking.blocked;
       button.innerHTML=workspaceIcons.marking;
-      button.append(element('span','编辑参数化图形…'),element('small',markKinds[info.kind]));
+      button.append(element('span','编辑参数化图形'),element('small',markKinds[info.kind]));
       if(marking.blocked)button.title=marking.blocked;
       form.append(button);
     }
@@ -195,11 +195,11 @@ export function createMaterialProperties(ctx,stack,{
       const mask=l.geometryMask;
       const section=propertySection(form,'geometry-mask','几何蒙版',{open:!!mask,
         hint:mask?(mask.enabled?(mask.exclude?'排除 ':'仅包含 ')+mask.objects.length+' 个部件':'已停用'):undefined});
-      section.append(localButton('选择模型部件…',()=>startMaterialTool('geometry',l)));
-      const protect=localButton('连通块保护…',()=>startMaterialTool('components',l));
+      section.append(localButton('选择模型部件',()=>startMaterialTool('geometry',l)));
+      const protect=localButton('连通块保护',()=>startMaterialTool('components',l));
       protect.title='选取物体内部独立部件，叠加可撤销的 UV 蒙版。对文件夹使用可保护其中所有图层。';
       section.append(protect);
-      if(l.kind==='fill')section.append(preflight('覆盖预检…'));
+      if(l.kind==='fill')section.append(preflight('覆盖预检'));
       if(mask){
         section.append(field('启用几何蒙版','checkbox',mask.enabled,enabled=>editTarget({geometryMask:{...mask,enabled}})),
           field('覆盖范围','select',mask.exclude?'exclude':'include',mode=>editTarget({geometryMask:{...mask,exclude:mode==='exclude'}}),
@@ -225,8 +225,8 @@ export function createMaterialProperties(ctx,stack,{
       if(hasLayerMask(l))mask.append(field('使用蒙版','checkbox',l.maskEnabled!==false,maskEnabled=>editTarget({maskEnabled})));
       if(hasLayerMask(l))mask.append(localButton('蒙版对比',()=>compareMaterialMask(session.doc,l)));
       if(l.maskEffects?.length)mask.append(localButton('保存为智能蒙版',()=>session.libraryUI.saveSmart(l.id,'smartMasks')));
-      mask.append(localButton('网格贴图…',()=>{if(!session.busy)meshMaps.open(l);}));
-      mask.append(button('编辑图片蒙版…',()=>maskEditor.open(maskOptions(l))));
+      mask.append(localButton('网格贴图',()=>{if(!session.busy)meshMaps.open(l);}));
+      mask.append(button('编辑图片蒙版',()=>maskEditor.open(maskOptions(l))));
       mask.append(localButton(session.areaSystem?'在三维视口中绘制蒙版':session.workArea==='drawing'?'在画布上绘制蒙版':'在模型上绘制蒙版',()=>{
         ensureSelected();
         if(session.areaSystem)void selectMaskTarget(l);
@@ -269,7 +269,7 @@ export function createMaterialProperties(ctx,stack,{
       group.append(field('投影方式','select',projection.mode,mode=>editTarget({fillProjection:{...projection,mode}}),
         {choices:[['uv','UV'],['triplanar','三平面'],['cylindrical','圆柱'],['spherical','球形'],['warp','变形']]}));
       if(tri){
-        group.append(localButton('视口调整投影…',()=>startMaterialTool('projection',l)));
+        group.append(localButton('视口调整投影',()=>startMaterialTool('projection',l)));
         group.append(liveField('投影缩放','number',projection.scale,scale=>({fillProjection:{...projection,scale}}),
           {min:.03125,max:20,dragSpeed:.01}));
         for(const [i,axis] of ['X','Y','Z'].entries()){
@@ -434,7 +434,7 @@ export function createMaterialProperties(ctx,stack,{
     }));
     if(!maskTarget&&l.kind==='decal'){
       const projection=propertySection(form,'projection',l.space==='uv'?'图像变换':'投影');
-      if(l.text)projection.append(localButton('编辑文字…',()=>editTextLayer(l)));
+      if(l.text)projection.append(localButton('编辑文字',()=>editTextLayer(l)));
       else projection.append(field(l.space==='uv'?'画布图片':'贴花 PNG','select',l.image,image=>editTarget({image}),{choices}));
       if(l.projector){
         if(!projectionIsCurrent(session.doc,l))projection.append(element('small','贴花已随模型保留；重新放置可调整位置。'));
@@ -459,7 +459,7 @@ export function createMaterialProperties(ctx,stack,{
         const hint=element('small','减小夹角可避开陡斜面。'+(p.occlusion==='volume'?'向外深度之外的零件不会遮挡贴花。':'前方零件即使在投影范围外也会遮挡贴花。'));
         projection.append(hint);
         if(session.doc.source.format==='glb'&&projectionIsCurrent(session.doc,l))
-          projection.append(preflight('投影预检…'));
+          projection.append(preflight('投影预检'));
         for(const [index,axis] of ['X','Y','Z'].entries())
           projection.append(liveField('位置 '+axis,'number',Number(l.projector.center[index].toFixed(5)),value=>{
             const center=l.projector.center.slice();center[index]=value;

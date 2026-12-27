@@ -54,7 +54,7 @@ try{
   }
   async function exrCopy(expectedDefault,spaceLabel,depth){
     await editor.getByRole('button',{name:'图像导出选项',exact:true}).click();
-    await page.getByRole('menuitem',{name:'场景线性 OpenEXR…'}).click();
+    await page.getByRole('menuitem',{name:'场景线性 OpenEXR'}).click();
     const options=page.getByRole('dialog',{name:'导出 OpenEXR',exact:true});
     const spaces=options.getByRole('button',{name:'EXR 输出颜色空间'});
     assert.equal(await spaces.innerText(),expectedDefault);
@@ -264,7 +264,7 @@ im=Image.open(sys.argv[1]);assert im.info['icc_profile']==profile_bytes('display
     await openProject('srgb');
     const inputs=[['RGB','Display P3',path.resolve('public/color-profiles/DisplayP3-v4.icc')]];
     const ink=process.env.ARACHNE_TEST_CMYK_PROFILE||'/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc';
-    if(await fs.access(ink).then(()=>true,()=>false))inputs.push(['CMYK','指定 ICC 文件…',ink]);
+    if(await fs.access(ink).then(()=>true,()=>false))inputs.push(['CMYK','指定 ICC 文件',ink]);
     for(const [mode,label,profile] of inputs){
       const file=path.join(data,'未标记-'+mode+'.tif'),png=path.join(data,'源配置-'+mode+'.png');
       execFileSync(pythonExecutable(),['-B','-c',`import sys
@@ -443,7 +443,7 @@ print(*im.getpixel((30,15)))`,converted],{encoding:'utf8'}).trim().split(/\s+/).
       ])if(await fs.access(file).then(()=>true,()=>false))profiles.push([file,mode,ext]);
       for(const [profile,mode,ext] of profiles){
         await editor.getByRole('button',{name:'图像导出选项',exact:true}).click();
-        await page.getByRole('menuitem',{name:'按 ICC 导出副本…',exact:true}).click();
+        await page.getByRole('menuitem',{name:'按 ICC 导出副本',exact:true}).click();
         const profileDialog=page.getByRole('dialog',{name:'按 ICC 导出副本'});
         const chooser=profileDialog.getByLabel('目标 ICC');
         const confirm=profileDialog.getByRole('button',{name:'导出副本',exact:true});
@@ -557,7 +557,7 @@ print(json.dumps([original,screen(device,file.info['icc_profile'],1),screen(devi
       }
       if(process.platform==='darwin'){
         await editor.getByRole('button',{name:'图像导出选项'}).click();
-        await page.getByRole('menuitem',{name:'按 ICC 导出副本…'}).click();
+        await page.getByRole('menuitem',{name:'按 ICC 导出副本'}).click();
         const sysDialog=page.getByRole('dialog',{name:'按 ICC 导出副本'});
         await sysDialog.getByRole('button',{name:'本机 ICC 配置',exact:true}).click();
         await sysDialog.getByRole('searchbox',{name:'搜索本机 ICC 配置'}).fill('Generic CMYK Profile');
@@ -696,9 +696,9 @@ assert result.size==(63,31) and result.info['icc_profile']==target and result.to
   const thumbnail=stack.locator('[data-image-layer-id="'+pixelId+'"] .document-layer-thumb');
   await until(()=>thumbnail.evaluate(c=>c.width===64&&c.height===16),'横幅图层缩略图');
   await png('original');
-  await size('画布尺寸…',[['宽度',2304]],'左中');await png('extended');
+  await size('画布尺寸',[['宽度',2304]],'左中');await png('extended');
   await editor.getByRole('button',{name:'图像尺寸操作',exact:true}).click();
-  await page.getByRole('option',{name:'裁切…',exact:true}).click();
+  await page.getByRole('option',{name:'裁切',exact:true}).click();
   const cropBox=await dialog.locator('.image-crop-preview').boundingBox();
   await page.mouse.move(cropBox.x+8,cropBox.y+10);await page.mouse.down();
   await page.mouse.move(cropBox.x+cropBox.width-16,cropBox.y+cropBox.height-6,{steps:4});await page.mouse.up();
@@ -709,12 +709,12 @@ assert result.size==(63,31) and result.info['icc_profile']==target and result.to
   assert.ok(Number(await dialog.getByLabel('宽度（像素）').inputValue())<firstWidth);
   await dialog.getByRole('button',{name:'取消'}).click();
   assert.equal((await api(route)).revision,doc.revision);
-  await size('裁切…',[['左边距',128],['宽度',2176]]);await png('cut');
+  await size('裁切',[['左边距',128],['宽度',2176]]);await png('cut');
   await canvas.focus();await page.keyboard.press(mod+'+z');await saved('撤销裁切');
   assert.equal(image().width,2304);await png('undo');
   await canvas.focus();await page.keyboard.press(mod+'+Shift+z');await saved('重做裁切');
-  await size('画布尺寸…',[['宽度',2304]],'右中');await png('restored');
-  await size('图像尺寸…',[['宽度',1152]]);assert.equal(image().height,256);await png('half');
+  await size('画布尺寸',[['宽度',2304]],'右中');await png('restored');
+  await size('图像尺寸',[['宽度',1152]]);assert.equal(image().height,256);await png('half');
   await page.reload();await detailed();await png('reopened');
   assert.deepEqual(await canvas.evaluate(c=>[c.width,c.height]),[1152,256]);
   await editor.getByRole('button',{name:'实际像素',exact:true}).click();
@@ -740,7 +740,7 @@ assert np.array_equal(np.asarray(Image.fromarray(half).convert('RGBa')),np.asarr
 assert np.array_equal(half,np.asarray(Image.fromarray(ext).resize((1152,256),Image.Resampling.BICUBIC)))
 `,data],{stdio:'inherit'});
   await editor.getByRole('button',{name:'图像尺寸操作',exact:true}).click();
-  await page.getByRole('option',{name:'图像尺寸…',exact:true}).click();
+  await page.getByRole('option',{name:'图像尺寸',exact:true}).click();
   await dialog.getByLabel('锁定宽高比').uncheck();
   await dialog.getByLabel('宽度（像素）').fill('256');await dialog.getByLabel('高度（像素）').fill('512');
   await dialog.getByRole('button',{name:'应用',exact:true}).click();await saved('分别缩放宽高为竖图');
@@ -748,7 +748,7 @@ assert np.array_equal(half,np.asarray(Image.fromarray(ext).resize((1152,256),Ima
   await canvas.focus();await page.keyboard.press(mod+'+z');await saved('撤销非等比缩放');await detailed();
   const title=image().layers.find(layer=>layer.text);
   await stack.locator('[data-image-layer-id="'+title.id+'"] .document-layer-select').click();
-  await page.locator('[data-editor=imageProperties]').first().getByRole('button',{name:'编辑文字…',exact:true}).click();
+  await page.locator('[data-editor=imageProperties]').first().getByRole('button',{name:'编辑文字',exact:true}).click();
   const textDialog=page.getByRole('dialog',{name:'编辑文字',exact:true});
   await textDialog.locator('textarea').fill('BANNER 02');
   await textDialog.getByRole('button',{name:'应用',exact:true}).click();await saved('缩放后重开并修改标题');

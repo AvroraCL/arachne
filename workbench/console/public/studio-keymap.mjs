@@ -59,7 +59,7 @@ export function keymapEditor(panel,onChange){
   ref.innerHTML='<summary>默认操作参考</summary>';dl.replaceWith(ref);ref.append(dl);
   const bar=document.createElement('div');
   bar.className='studio-row';
-  bar.innerHTML='<select aria-label="键位预设"><option value="">应用常用键位预设…</option><option>Arachne</option><option>Blender</option><option value="Painter">Substance 3D Painter</option><option>Photoshop</option></select><select aria-label="快捷键工作区"><option value="">全部工作区</option></select>';
+  bar.innerHTML='<select aria-label="键位预设"><option value="">应用常用键位预设</option><option>Arachne</option><option>Blender</option><option value="Painter">Substance 3D Painter</option><option>Photoshop</option></select><select aria-label="快捷键工作区"><option value="">全部工作区</option></select>';
   panel.insertBefore(bar,ref);
   const [preset,scope]=bar.children,rows=[],sections=new Map();
   const conflicts=document.createElement('div');

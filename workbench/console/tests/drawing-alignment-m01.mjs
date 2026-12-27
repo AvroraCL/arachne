@@ -93,7 +93,7 @@ export async function checkAlignment({page,editor,row,read,until,api,projectRout
   const option=name=>dialog.getByRole('button',{name,exact:true});
   const spacing=async()=>{
     await row('base').click();await row('cut').click({modifiers:['Shift']});
-    await key('v');await align.click();await menu('自定义间距…').click();await dialog.waitFor();
+    await key('v');await align.click();await menu('自定义间距').click();await dialog.waitFor();
   };
   const initial=await revision();
   await spacing();await gap.fill('8.5');await outline.waitFor({state:'attached'});

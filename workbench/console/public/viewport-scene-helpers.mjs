@@ -6,10 +6,10 @@ import {renderSceneLightPlan,resolvedLightKind} from './render-lighting.mjs';
 
 const SELECTED_COLOR=0xffa028;
 const HOVER_COLOR=0xffcb78;
-const LIGHT_COLOR=0xdcc174;
+const LIGHT_COLOR=0x161616;
 const LIGHT_DISABLED_COLOR=0x6b6b6b;
-const CAMERA_ACTIVE_COLOR=0xd5dbe3;
-const CAMERA_IDLE_COLOR=0x8d97a4;
+const CAMERA_ACTIVE_COLOR=0x141414;
+const CAMERA_IDLE_COLOR=0x242424;
 
 function makeFatSegments(points,{color,linewidth=1.6,opacity=.94,dashed=false,dashSize=.08,gapSize=.055}={}){
   const positions=[];
@@ -25,6 +25,7 @@ function makeFatSegments(points,{color,linewidth=1.6,opacity=.94,dashed=false,da
     dashSize,
     gapSize,
     dashScale:1,
+    toneMapped:false,
     depthWrite:false,
     resolution:new THREE.Vector2(1280,720)
   });
@@ -47,21 +48,29 @@ function circlePoints(radius,segments=32,plane='xy'){
   return pts;
 }
 
-function makeOriginDot(radius,color,selected){
-  const group=new THREE.Group();
-  const outer=new THREE.Mesh(
-    new THREE.CircleGeometry(radius*(selected?1.35:1.05),16),
-    new THREE.MeshBasicMaterial({color:0x171717,transparent:true,opacity:.9,side:THREE.DoubleSide,depthWrite:false})
-  );
-  outer.renderOrder=5;
-  const inner=new THREE.Mesh(
-    new THREE.CircleGeometry(radius*(selected?.92:.68),16),
-    new THREE.MeshBasicMaterial({color,side:THREE.DoubleSide,depthWrite:false})
-  );
-  inner.position.z=.0002;
-  inner.renderOrder=6;
-  group.add(outer,inner);
-  return group;
+// Icon vertices are in CSS pixels. Only the emitter shape lives in world units.
+function makeScreenIcon(color,selected,kind){
+  const icon=new THREE.Group();
+  icon.userData.isBillboard=true;
+  const points=[];
+  if(kind){
+    for(const [radius,count] of [[9,12],[12,16]]){
+      const circle=circlePoints(radius,count*2);
+      for(let i=0;i<circle.length;i+=4)points.push(circle[i],circle[i+1]);
+    }
+    if(kind==='sun'){
+      for(let i=0;i<8;i++){
+        const a=i*Math.PI/4,p=new THREE.Vector3(Math.cos(a),Math.sin(a),0);
+        points.push(p.clone().multiplyScalar(14),p.multiplyScalar(19));
+      }
+    }
+    icon.add(makeFatSegments(points,{color,linewidth:selected?1.5:1,opacity:.93}));
+  }
+  const dot=new THREE.Mesh(new THREE.CircleGeometry(selected?3:2,16),
+    new THREE.MeshBasicMaterial({color,toneMapped:false,depthWrite:false,transparent:true}));
+  dot.renderOrder=5;
+  icon.add(dot);
+  return icon;
 }
 
 function collectPickObjects(object,out){
@@ -79,127 +88,61 @@ function attachPickSegments(object,points){
 function buildLightHelper(spec,center,radius,floorY,{selected,hovered}){
   const kind=resolvedLightKind(spec);
   const color=selected?SELECTED_COLOR:hovered?HOVER_COLOR:spec.enabled?LIGHT_COLOR:LIGHT_DISABLED_COLOR;
-  const width=selected?2.15:hovered?1.95:1.55;
-  const opacity=selected?1:hovered?.98:spec.enabled?.9:.48;
-  const scale=Math.max(radius*.095,.065);
-  const dash=scale*.55,gap=scale*.42;
+  const linewidth=selected?1.65:hovered?1.4:1;
+  const opacity=spec.enabled||selected||hovered ? .95 : .52;
   const group=new THREE.Group();
   group.position.fromArray(spec.position);
   group.userData.sceneHelperTarget={kind:'light',id:spec.id};
+  group.add(makeScreenIcon(color,selected,kind));
 
-  // Orient local -Z toward scene center for directional light shapes.
+  // Match the renderer's light.lookAt(center), including the vertical case.
   const oriented=new THREE.Group();
-  const dir=new THREE.Vector3().subVectors(center,group.position);
-  const dist=Math.max(dir.length(),scale);
-  if(dir.lengthSq()>1e-10){
-    oriented.lookAt(center.clone().sub(group.position));
-    oriented.rotateY(Math.PI);
-  }
+  oriented.quaternion.setFromRotationMatrix(new THREE.Matrix4().lookAt(group.position,center,oriented.up));
   group.add(oriented);
+  const dist=group.position.distanceTo(center);
+  const span=Math.max(.0001,Math.min(radius,dist||radius));
+  const line=(points,options={})=>makeFatSegments(points,{color,linewidth,opacity,...options});
+  const shape=points=>oriented.add(attachPickSegments(line(points),points));
+  const guide={linewidth:1,opacity:opacity*.66,dashed:true,dashSize:span*.014,gapSize:span*.013};
+  const axis=length=>[new THREE.Vector3(),new THREE.Vector3(0,0,-length)];
 
-  // Billboarded Blender light emblem (faces the viewport camera every frame).
-  const billboard=new THREE.Group();
-  billboard.userData.isBillboard=true;
-  group.add(billboard);
-
-  const dotColor=selected?SELECTED_COLOR:hovered?HOVER_COLOR:spec.enabled?new THREE.Color(spec.color||'#fff6dc').lerp(new THREE.Color(LIGHT_COLOR),.35).getHex():LIGHT_DISABLED_COLOR;
-  billboard.add(makeOriginDot(scale*.24,dotColor,selected));
-
-  const innerRingR=scale*.54;
-  const outerRingR=scale*.88;
-  const innerCircle=circlePoints(innerRingR,28,'xy');
-  const outerCircle=circlePoints(outerRingR,32,'xy');
-
-  if(kind==='point'){
-    const softR=Math.max(outerRingR*1.12,Math.min(radius*.45,(spec.width||.2)*.5));
-    billboard.add(attachPickSegments(makeFatSegments(innerCircle,{color,linewidth:width,opacity}),innerCircle));
-    billboard.add(attachPickSegments(makeFatSegments(circlePoints(softR,36,'xy'),{color,linewidth:Math.max(1.25,width-.2),opacity:opacity*.85,dashed:true,dashSize:dash,gapSize:gap}),circlePoints(softR,16,'xy')));
-  }else if(kind==='sun'){
-    billboard.add(attachPickSegments(makeFatSegments(innerCircle,{color,linewidth:width,opacity}),innerCircle));
-    billboard.add(makeFatSegments(outerCircle,{color,linewidth:Math.max(1.25,width-.25),opacity:opacity*.75,dashed:true,dashSize:dash*.75,gapSize:gap*.75}));
-    const rays=[];
-    for(let i=0;i<8;i++){
-      const a=i/8*Math.PI*2,c=Math.cos(a),s=Math.sin(a);
-      rays.push(new THREE.Vector3(c*outerRingR*1.12,s*outerRingR*1.12,0),new THREE.Vector3(c*outerRingR*1.68,s*outerRingR*1.68,0));
-    }
-    billboard.add(attachPickSegments(makeFatSegments(rays,{color,linewidth:width,opacity}),rays));
-    const beam=[new THREE.Vector3(0,0,0),new THREE.Vector3(0,0,-Math.min(dist*.82,radius*2.0))];
-    oriented.add(attachPickSegments(makeFatSegments(beam,{color,linewidth:Math.max(1.3,width-.25),opacity:opacity*.82,dashed:true,dashSize:dash*1.4,gapSize:gap*1.1}),beam));
+  if(kind==='area'){
+    const x=spec.width/2,y=spec.height/2;
+    const a=new THREE.Vector3(-x,-y,0),b=new THREE.Vector3(x,-y,0);
+    const c=new THREE.Vector3(x,y,0),d=new THREE.Vector3(-x,y,0);
+    shape([a,b,b,c,c,d,d,a]);
   }else if(kind==='spot'){
-    billboard.add(attachPickSegments(makeFatSegments(innerCircle,{color,linewidth:width,opacity}),innerCircle));
-    billboard.add(makeFatSegments(outerCircle,{color,linewidth:Math.max(1.2,width-.3),opacity:opacity*.7,dashed:true,dashSize:dash*.7,gapSize:gap*.7}));
-    const angleDeg=spec.spotAngle??45;
-    const blend=Math.max(0,Math.min(1,spec.spotBlend??.15));
-    const coneLen=Math.min(dist*.62,Math.max(scale*4.2,radius*.82));
-    const halfRad=THREE.MathUtils.degToRad(Math.max(2,Math.min(85,angleDeg/2)));
-    const baseR=Math.tan(halfRad)*coneLen;
-    const conePts=[];
-    for(const [sx,sy] of [[1,0],[-1,0],[0,1],[0,-1]]){
-      conePts.push(new THREE.Vector3(0,0,0),new THREE.Vector3(sx*baseR,sy*baseR,-coneLen));
+    const length=span*.62;
+    const angle=THREE.MathUtils.clamp(spec.spotAngle??45,1,175);
+    const r=Math.tan(THREE.MathUtils.degToRad(angle/2))*length;
+    const ring=radius=>circlePoints(radius,48).map(p=>p.setZ(-length));
+    const edges=ring(r);
+    for(const [x,y] of [[1,0],[-1,0],[0,1],[0,-1]]){
+      edges.push(new THREE.Vector3(),new THREE.Vector3(x*r,y*r,-length));
     }
-    const baseCircle=circlePoints(baseR,40,'xy').map(p=>p.clone().setZ(-coneLen));
-    conePts.push(...baseCircle);
-    oriented.add(attachPickSegments(makeFatSegments(conePts,{color,linewidth:width,opacity}),conePts));
-    if(blend>.02&&blend<.98){
-      const innerR=baseR*(1-blend);
-      const innerPts=circlePoints(innerR,32,'xy').map(p=>p.clone().setZ(-coneLen));
-      oriented.add(makeFatSegments(innerPts,{color,linewidth:Math.max(1.2,width-.4),opacity:opacity*.55,dashed:true,dashSize:dash,gapSize:gap}));
-    }
-    const axisPts=[new THREE.Vector3(0,0,0),new THREE.Vector3(0,0,-coneLen)];
-    oriented.add(makeFatSegments(axisPts,{color,linewidth:Math.max(1.2,width-.4),opacity:opacity*.58,dashed:true,dashSize:dash*1.2,gapSize:gap}));
-    if(selected||hovered){
-      const coneGeo=new THREE.ConeGeometry(baseR,coneLen,32,1,true);
-      coneGeo.translate(0,-coneLen/2,0);
-      coneGeo.rotateX(Math.PI/2);
-      const coneMesh=new THREE.Mesh(coneGeo,new THREE.MeshBasicMaterial({
-        color,transparent:true,opacity:selected?.085:.045,side:THREE.DoubleSide,depthWrite:false
-      }));
-      coneMesh.renderOrder=3;
-      oriented.add(coneMesh);
-    }
-  }else{
-    // Blender Area Light: crisp rectangle + dashed normal ray + optional subtle fill on selection.
-    const hw=Math.max(scale*.75,(spec.width||scale*3)*.5);
-    const hh=Math.max(scale*.75,(spec.height||scale*3)*.5);
-    const c=[
-      new THREE.Vector3(-hw,-hh,0),new THREE.Vector3(hw,-hh,0),
-      new THREE.Vector3(hw,hh,0),new THREE.Vector3(-hw,hh,0)
-    ];
-    const rectPts=[c[0],c[1],c[1],c[2],c[2],c[3],c[3],c[0]];
-    oriented.add(attachPickSegments(makeFatSegments(rectPts,{color,linewidth:width,opacity}),rectPts));
-    const normalLen=Math.min(dist*.46,Math.max(scale*3.2,radius*.58));
-    const normalPts=[new THREE.Vector3(0,0,0),new THREE.Vector3(0,0,-normalLen)];
-    oriented.add(attachPickSegments(makeFatSegments(normalPts,{color,linewidth:Math.max(1.3,width-.25),opacity:opacity*.8,dashed:true,dashSize:dash*1.2,gapSize:gap}),normalPts));
-    if(selected||hovered){
-      const quad=new THREE.Mesh(
-        new THREE.PlaneGeometry(hw*2,hh*2),
-        new THREE.MeshBasicMaterial({color,transparent:true,opacity:selected?.09:.05,side:THREE.DoubleSide,depthWrite:false})
-      );
-      quad.renderOrder=3;
-      oriented.add(quad);
-    }
+    shape(edges);
+    const blend=spec.spotBlend??.15;
+    if(blend>0&&blend<1)oriented.add(line(ring(length*Math.tan(THREE.MathUtils.degToRad(angle/2)*(1-blend))),guide));
   }
-
-  // Blender vertical dashed drop line to floor plane with crisp ground anchor cross.
+  if(kind!=='point'&&dist>0){
+    // Distinguish the aiming axis from the ground construction line. Neither
+    // is a hit target: clicking the subject must not pick a distant light.
+    const length=kind==='spot'?span*.62:span*.42;
+    const tip=axis(length);
+    oriented.add(line(tip,{linewidth:1,opacity:opacity*.86}));
+    if(length<dist)oriented.add(line([tip[1],axis(dist)[1]],{...guide,color:0x37689e}));
+  }
   const dropY=floorY-group.position.y;
-  if(Math.abs(dropY)>scale*.35){
-    const dropPts=[new THREE.Vector3(0,0,0),new THREE.Vector3(0,dropY,0)];
-    group.add(makeFatSegments(dropPts,{color,linewidth:1.2,opacity:opacity*.45,dashed:true,dashSize:dash*1.25,gapSize:gap*1.1}));
-    const tick=scale*.34;
-    const crossPts=[
-      new THREE.Vector3(-tick,dropY,0),new THREE.Vector3(tick,dropY,0),
-      new THREE.Vector3(0,dropY,-tick),new THREE.Vector3(0,dropY,tick)
-    ];
-    group.add(makeFatSegments(crossPts,{color,linewidth:1.25,opacity:opacity*.55}));
+  if(Math.abs(dropY)>span*.01){
+    group.add(line([new THREE.Vector3(),new THREE.Vector3(0,dropY,0)],{...guide,opacity:opacity*.38}));
   }
-
   return group;
 }
 
 function buildCameraHelper(camData,radius,{id,activeCamera,selected,hovered,aspect=16/9}){
   if(!camData?.eye||!camData?.target)return null;
   const color=selected?SELECTED_COLOR:hovered?HOVER_COLOR:activeCamera?CAMERA_ACTIVE_COLOR:CAMERA_IDLE_COLOR;
-  const width=selected?2.15:hovered?1.95:activeCamera?1.7:1.45;
+  const width=selected?1.7:hovered?1.45:activeCamera?1.25:1;
   const opacity=selected?1:hovered?.98:activeCamera?.94:.72;
   const group=new THREE.Group();
   const eye=new THREE.Vector3(...camData.eye);
@@ -219,7 +162,7 @@ function buildCameraHelper(camData,radius,{id,activeCamera,selected,hovered,aspe
   group.quaternion.setFromRotationMatrix(basis);
 
   // Compact Blender-proportioned camera pyramid (clean, never bloated).
-  const len=Math.max(radius*.22,.13);
+  const len=Math.min(radius*.22,eye.distanceTo(target)*.15);
   const clampedAspect=Math.max(.65,Math.min(2.1,aspect));
   const hh=len*.44;
   const hw=hh*clampedAspect;
@@ -244,11 +187,7 @@ function buildCameraHelper(camData,radius,{id,activeCamera,selected,hovered,aspe
     group.add(tri);
   }
 
-  // Blender origin dot at camera apex (billboarded).
-  const dotGroup=new THREE.Group();
-  dotGroup.userData.isBillboard=true;
-  dotGroup.add(makeOriginDot(len*.085,selected?SELECTED_COLOR:color,selected));
-  group.add(dotGroup);
+  if(selected||hovered)group.add(makeScreenIcon(color,selected));
 
   return group;
 }
@@ -292,8 +231,7 @@ export function createViewportSceneHelpers(scene){
     const {lighting,renderCamera,bookmarks,activeElement,inCameraView,currentCamera,bounds,aspect=16/9}=args;
     const empty=bounds?.isEmpty?.()!==false;
     const center=empty?new THREE.Vector3():bounds.getCenter(new THREE.Vector3());
-    const size=empty?new THREE.Vector3(2,2,2):bounds.getSize(new THREE.Vector3());
-    const radius=Math.max(size.length()*.5,.5);
+    const radius=empty?1:Math.max(bounds.getSize(new THREE.Vector3()).length()*.5,1e-5);
     const floorY=empty?0:bounds.min.y;
     const customLights=lighting?.preset==='custom'&&Array.isArray(lighting.lights)?lighting.lights:[];
     const nextSig=JSON.stringify([
@@ -377,8 +315,15 @@ export function createViewportSceneHelpers(scene){
       resolution.set(width,height);
       for(const mat of lineMaterials)mat.resolution.copy(resolution);
     }
+    if(!billboards.length||height<=0)return;
+    camera.updateWorldMatrix(true,false);
+    const px=2/(height*camera.projectionMatrix.elements[5]);
+    const rotation=camera.getWorldQuaternion(new THREE.Quaternion());
     for(const node of billboards){
-      node.quaternion.copy(camera.quaternion);
+      const parent=node.parent;
+      const depth=-scratchA.copy(parent.position).applyMatrix4(camera.matrixWorldInverse).z;
+      node.scale.setScalar(px*(camera.isOrthographicCamera?1:Math.max(depth,camera.near)));
+      node.quaternion.copy(parent.quaternion).invert().multiply(rotation);
     }
   }
 

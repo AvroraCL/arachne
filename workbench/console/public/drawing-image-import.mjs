@@ -74,7 +74,7 @@ export function chooseOpenImageSpace(file,signal,workingSpace){
   dialog.className='image-size-dialog image-profile-dialog';dialog.setAttribute('aria-label','打开图像');
   dialog.innerHTML=`<form><h3>打开图像</h3><p class="profile-source"></p>
     <label>源配置<select aria-label="打开图像的源配置"></select></label>
-    <div class="profile-file" hidden><label>自定 ICC</label><button type="button" class="profile-choose-file">选择配置文件…</button><input type="file" accept=".icc,.icm" hidden></div>
+    <div class="profile-file" hidden><label>自定 ICC</label><button type="button" class="profile-choose-file">选择配置文件</button><input type="file" accept=".icc,.icm" hidden></div>
     <label>${workingSpace?'导入用途':'文档空间'}<select aria-label="打开图像的颜色空间"></select></label>
     <p class="profile-source profile-open-note"></p>
     <footer><button type="button">取消</button><button class="primary" type="submit">打开</button></footer></form>`;
@@ -85,7 +85,7 @@ export function chooseOpenImageSpace(file,signal,workingSpace){
   const source=dialog.querySelector('[aria-label=打开图像的源配置]'),fileRow=dialog.querySelector('.profile-file');
   const fileInput=fileRow.querySelector('input'),choose=fileRow.querySelector('button'),submit=dialog.querySelector('[type=submit]');
   fillWorkingSpaces(source,'auto',id=>id!=='linear');
-  source.prepend(new Option('读取文件配置','auto'),new Option('指定 ICC 文件…','file'));source.value='auto';
+  source.prepend(new Option('读取文件配置','auto'),new Option('指定 ICC 文件','file'));source.value='auto';
   let profile;
   function update(){
     const raw=select.value==='linear',custom=!raw&&source.value==='file';
@@ -102,7 +102,7 @@ export function chooseOpenImageSpace(file,signal,workingSpace){
   choose.onclick=()=>fileInput.click();
   fileInput.onchange=async()=>{
     const picked=fileInput.files[0];
-    profile=null;choose.textContent=picked?.name||'选择配置文件…';update();
+    profile=null;choose.textContent=picked?.name||'选择配置文件';update();
     if(!picked)return;
     try{
       outputProfileMode(new Uint8Array(await picked.slice(0,128).arrayBuffer()),picked.size);

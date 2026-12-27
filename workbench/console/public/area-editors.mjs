@@ -445,7 +445,7 @@ export function registerAreaEditors(registry,bridge){
           enabled:canAddPrimitive()&&!bridge.busy(),
           run:()=>addPrimitive(shape)
         }))},
-        {label:'曲线放样…',icon:'loft',enabled:canAddPrimitive()&&!bridge.busy()&&mode==='object',
+        {label:'曲线放样',icon:'loft',enabled:canAddPrimitive()&&!bridge.busy()&&mode==='object',
           run:()=>openMesh({type:'loft',position:project.document.paint.sceneCursor??[0,0,0]})},
         {label:'灯光',icon:'lightSun',children:[
           ...blenderLightTemplates.map(spec=>({
@@ -462,7 +462,7 @@ export function registerAreaEditors(registry,bridge){
           {label:cameraFrame?'退出相机视图':'进入相机视图',icon:'renderCamera',shortcut:'小键盘 0',enabled:!frameButton.disabled,run:()=>toggleProjectFrame()}
         ]},null,
         {label:'材质绘制层',icon:'layers',enabled:!createPaintLayer.disabled&&!bridge.busy(),run:addPaintLayer},
-        {label:'参数化图形…',icon:'marking',enabled:!!project.document&&!bridge.busy(),
+        {label:'参数化图形',icon:'marking',enabled:!!project.document&&!bridge.busy(),
           run:()=>bridge.openMarking({slot:project.textureSelection?.name})}
       ];
     };
@@ -528,7 +528,7 @@ export function registerAreaEditors(registry,bridge){
     function meshActions(types){
       return types.map(type=>{
         const op=modeler.meshOperation(type);
-        return {icon:['geometryNodes','curveDeform','decimate','shrinkwrap'].includes(type)?'smooth':['autoBevel','vertexBevel'].includes(type)?'bevel':type==='gridFill'?'meshObject':['solidify','voxel','autoQuad','quadPatch','subdivide','weightedNormals','setNormals'].includes(type)?'smooth':['union','intersection'].includes(type)?'difference':type==='weld'?'vertex':type==='mirror'?'mirrorView':type,label:meshLabels[type]+(type==='weld'?'':'…'),enabled:!!op,
+        return {icon:['geometryNodes','curveDeform','decimate','shrinkwrap'].includes(type)?'smooth':['autoBevel','vertexBevel'].includes(type)?'bevel':type==='gridFill'?'meshObject':['solidify','voxel','autoQuad','quadPatch','subdivide','weightedNormals','setNormals'].includes(type)?'smooth':['union','intersection'].includes(type)?'difference':type==='weld'?'vertex':type==='mirror'?'mirrorView':type,label:meshLabels[type],enabled:!!op,
           shortcut:{extrude:'E',inset:'I',bevel:'Ctrl B',vertexBevel:'Ctrl Shift B',loop:'Ctrl R',weld:'M'}[type],run:()=>openMesh(op)};
       });
     }
@@ -641,9 +641,9 @@ export function registerAreaEditors(registry,bridge){
     const meshItems=()=>[
       ...objectActions.items(),null,
       ...(mode==='edit'?[...meshActions([...(selectedElement==='edge'?[]:['extrude']),'inset','bevel','vertexBevel','gridFill','loop','weld','subdivide','setNormals','quadPatch']),
-        {label:'平滑顶点…',icon:'smooth',enabled:modeler.canSmooth(),run:()=>smoothing.open()}]:[
+        {label:'平滑顶点',icon:'smooth',enabled:modeler.canSmooth(),run:()=>smoothing.open()}]:[
         moveItem(),
-        ...(activeExtension('physics')?[{label:'物理模拟…',icon:'smooth',run:async()=>{
+        ...(activeExtension('physics')?[{label:'物理模拟',icon:'smooth',run:async()=>{
           try{
             const {openPhysics}=await import('./physics-lab.mjs');
             if(!signal.aborted&&activeExtension('physics'))openPhysics(viewport,signal,project);
@@ -654,11 +654,11 @@ export function registerAreaEditors(registry,bridge){
         {label:'显示全部物体',icon:'eye',shortcut:'Alt H',enabled:!!modelState?.hasHidden,run:()=>modeler.showAll()},null,
         {label:'形变与简化',icon:'smooth',children:meshActions(['geometryNodes','autoBevel','decimate','curveDeform','shrinkwrap'])},
         ...meshActions(['bisect','knifeProject','solidify','mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel','autoQuad'])
-      ]),null,{label:'拓扑检查…',icon:'search',enabled:modelState?.selectedIds?.length===1&&!bridge.busy(),run:checkTopology},
-      deletionAction(),null,{label:'调整上次操作…',icon:'lastOperation',shortcut:'F9',enabled:!!modeler.editableTransform(),run:adjustLast},
-      {label:'修改器堆栈…',icon:'layers',enabled:project.document?.source.format==='glb'&&modelState?.activeId>=0&&modelState?.activeId!=null&&!bridge.busy(),
+      ]),null,{label:'拓扑检查',icon:'search',enabled:modelState?.selectedIds?.length===1&&!bridge.busy(),run:checkTopology},
+      deletionAction(),null,{label:'调整上次操作',icon:'lastOperation',shortcut:'F9',enabled:!!modeler.editableTransform(),run:adjustLast},
+      {label:'修改器堆栈',icon:'layers',enabled:project.document?.source.format==='glb'&&modelState?.activeId>=0&&modelState?.activeId!=null&&!bridge.busy(),
         run:()=>modifierStack.open(modelState.activeId,modelState.sceneItems)},
-      {label:'建模操作栈…',icon:'layers',enabled:project.document?.source.format==='glb',run:()=>openMesh(null)}
+      {label:'建模操作栈',icon:'layers',enabled:project.document?.source.format==='glb',run:()=>openMesh(null)}
     ];
     const meshButton=commandHeading('物体',meshMenu,meshItems);
     const selectButton=button('选择',openSelectionMenu,'建模选择');
@@ -1583,7 +1583,7 @@ export function registerAreaEditors(registry,bridge){
         {label:'反选',icon:'invert',shortcut:'Ctrl I',run:apply(()=>modeler.invertSelection())},
         null,{label:'框选',icon:'boxTool',shortcut:'B',run:apply(()=>{if(!marquee.isArmed())marquee.toggle();})},null,
         edit?{label:'选择关联',icon:'shader',shortcut:'Ctrl L',enabled:!!modelState.elementCount,run:apply(()=>modeler.selectLinked())}
-          :{label:'按名称选择…',icon:'search',run:openNameSelection},
+          :{label:'按名称选择',icon:'search',run:openNameSelection},
         ...(!edit||selectedElement==='face'?[{label:edit?'选择同材质面':'选择同材质物体',icon:'material',shortcut:'Shift G',
           keys:'select similar material 相同材质 按材质选择',enabled:edit?!!modelState.elementCount:Number.isInteger(modelState.activeId)&&!project.sceneElement,
           run:apply(()=>modeler.selectSameMaterial())}]:[]),
@@ -1608,7 +1608,7 @@ export function registerAreaEditors(registry,bridge){
             const guides=[];
             for(const [type,element] of [['extrude','face'],['inset','face'],['bevel','edge'],['loop','edge'],['vertexBevel','vertex'],['weld','vertex']]){
               const label=meshLabels[type];
-              if(menu.some(item=>item?.enabled!==false&&item?.label?.replace(/…$/,'')===label))continue;
+              if(menu.some(item=>item?.enabled!==false&&item?.label===label))continue;
               const selected=!!modelState.selectedIds.length;
               const need=type==='loop'?'选择一条边':element==='face'?'选择面':element==='edge'?'选择边':'选择顶点';
               const reason=!selected?'先在视口选择网格物体':mode==='object'?'进入编辑模式，再'+need:'编辑模式，需'+need;

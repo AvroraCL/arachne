@@ -8,7 +8,7 @@ import {renderSceneLightPlan,renderLightRanges} from './render-lighting.mjs';
 const INV_WORLD_AXES=worldAxes.clone().invert();
 
 function worldToLightRelative(worldPos,center,radius,rotationDeg=0){
-  const r=Math.max(radius,.001);
+  const r=Math.max(radius,1e-5);
   // Three.js Y-up [x, y, z] -> Blender Z-up [x, -z, y]
   const dx=(worldPos.x-center.x)/r;
   const dy=-(worldPos.z-center.z)/r;
@@ -129,7 +129,7 @@ export function createElementGizmo({scene,domElement,getCamera,setNavigation,req
     }
     const empty=bounds?.isEmpty?.()!==false;
     const center=empty?new THREE.Vector3():bounds.getCenter(new THREE.Vector3());
-    const radius=empty?1:Math.max(bounds.getSize(new THREE.Vector3()).length()*.5,.5);
+    const radius=empty?1:Math.max(bounds.getSize(new THREE.Vector3()).length()*.5,1e-5);
 
     if(activeElement.kind==='light'&&lighting?.preset==='custom'){
       const planned=renderSceneLightPlan(lighting,center.toArray(),radius);

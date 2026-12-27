@@ -209,7 +209,7 @@ export function createModelFileBrowser(host,{receive,confirm}){
     star.disabled=!here();
     const link=v=>locationButton(v.name,()=>visit(v));
     section('书签',sorted.filter(v=>v.star).map(link),star);
-    section('位置',[locationButton('文件位置',()=>go([]),'grid'),...(window.showDirectoryPicker?places.map(([id,name])=>locationButton(name,()=>pick(id))):[]),locationButton('打开文件夹…',()=>pick())]);
+    section('位置',[locationButton('文件位置',()=>go([]),'grid'),...(window.showDirectoryPicker?places.map(([id,name])=>locationButton(name,()=>pick(id))):[]),locationButton('打开文件夹',()=>pick())]);
     section('最近目录',sorted.slice(0,8).map(link));
   }
   function isSelected(entry){
@@ -276,7 +276,7 @@ export function createModelFileBrowser(host,{receive,confirm}){
       if(window.showDirectoryPicker)for(const [id,name] of places){
         if(matches(name))items.append(card({name},'directory',()=>pick(id)));
       }
-      if(!q&&!window.showDirectoryPicker)items.append(card({name:'打开文件夹…'},'directory',()=>pick()));
+      if(!q&&!window.showDirectoryPicker)items.append(card({name:'打开文件夹'},'directory',()=>pick()));
     }else for(const entry of entries.filter(v=>matches(v.name))){
       const folder=entry.kind==='directory',isModel=suffix(entry.name)===format;
       items.append(card(entry,folder?'directory':isModel?'model':'sidecar',()=>go([...trail,entry])));

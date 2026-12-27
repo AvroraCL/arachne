@@ -33,7 +33,7 @@ export function createChannelPanel({el,button,stage,toolbar,signal,context,chang
   }),'复制通道到工作台剪贴板');
   const paste=button('粘贴替换',()=>void execute(()=>insert(clipboard.blob,clipboard.source.toUpperCase())),'粘贴并替换当前通道');
   const file=el('input');file.type='file';file.accept='image/png,.png';file.hidden=true;
-  const load=button('从 PNG 替换…',()=>{file.value='';file.click();},'以 PNG 灰度替换当前通道，透明区域保留原值');
+  const load=button('从 PNG 替换',()=>{file.value='';file.click();},'以 PNG 灰度替换当前通道，透明区域保留原值');
   file.onchange=()=>{const src=file.files[0];if(src)void execute(()=>insert(src,src.name.replace(/\.png$/i,'')));};
   const save=button('导出 PNG',()=>void execute(async()=>{
     const label=context().image.name,channel=key;

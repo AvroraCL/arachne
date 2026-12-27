@@ -56,7 +56,11 @@ export function setupCommandPicker({canOpen,guideCommands=()=>[]}){
   const favorites=new Set();
   try{
     const saved=JSON.parse(localStorage.getItem(storageKey));
-    if(Array.isArray(saved))for(const key of saved)if(typeof key==='string')favorites.add(key);
+    // Editor favorites store [menu path, label]. Keep existing pins and their
+    // order when opening workspaces saved before command suffixes were removed.
+    if(Array.isArray(saved))for(const key of saved)if(typeof key==='string'){
+      favorites.add(key.startsWith('["')?key.replace(/…(?= › |"\]$)/g,''):key);
+    }
   }catch{}
   function persist(){
     try{localStorage.setItem(storageKey,JSON.stringify([...favorites]));}

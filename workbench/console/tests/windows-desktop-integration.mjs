@@ -207,7 +207,7 @@ try{
   console.log('PASS Windows formal PNG and eight-channel 4K bake');
   await desktop.evaluate(({Menu,BrowserWindow})=>{
     const item=Menu.getApplicationMenu().items.find(group=>group.label==='文件')
-      .submenu.items.find(item=>item.label==='导出…');
+      .submenu.items.find(item=>item.label==='导出');
     item.click(item,BrowserWindow.getAllWindows()[0],{});
   });
   await page.locator('#export-glb').click();

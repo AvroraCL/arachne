@@ -185,7 +185,7 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
     shadingMenu.content.prepend(providersBox);
     for(const p of providers){
       const item=el('button','viewport-display-render-settings');
-      item.type='button';item.textContent=p.manifest.name+'…';
+      item.type='button';item.textContent=p.manifest.name;
       item.onclick=()=>startMip(p);providersBox.append(item);
     }
   }

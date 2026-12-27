@@ -107,7 +107,7 @@ function fileDialog({dialog,input,drop,label,size,choose,clear,close,submit,erro
     const file=selected?.file||(!validating&&staged.find(item=>modelExtension.test(item.name)));
     label.textContent=file?.name||(optional&&requiresFile()?'尚未选择模型':defaultLabel);
     label.title=file?.name||'';
-    if(optional)choose.textContent=file&&!/\.(glb|svg)$/i.test(file.name)?'添加文件…':chooseLabel;
+    if(optional)choose.textContent=file&&!/\.(glb|svg)$/i.test(file.name)?'添加文件':chooseLabel;
     size.textContent=validating?'正在检查文件…':selected?
       [fileSize(selected.size),selected.attachments?.length?selected.attachments.length+' 个配套文件':''].filter(Boolean).join('　'):
       optional&&requiresFile()?'可将文件拖入窗口':defaultHint;

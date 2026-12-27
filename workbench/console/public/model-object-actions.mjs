@@ -101,7 +101,7 @@ export function createObjectActions({openMesh,read,project,bridge,view,menu,setM
   const edgeItems=()=>[extrudeEdge(),elementAction('subdivideEdges'),fill(),elementAction('bridgeEdges'),null,elementAction('markSeam'),elementAction('clearSeam')];
   const copyItem=()=>action(read().mode==='edit'?faces:copy,read().mode==='edit'?'复制选中面':'复制物体','copy','Shift D');
   const joinItem=()=>action('joinObjects','合并到活动物体','meshObject','Ctrl J');
-  const assignItem=slot=>action('assignMaterial','指定材质…','material','',slot);
+  const assignItem=slot=>action('assignMaterial','指定材质','material','',slot);
   function layout(kind,label,icon,shortcut=''){
     return {label,icon,shortcut,enabled:available()&&!!read().modelState?.selectedIds.length,run:()=>{
       if(!available())throw Error('请先选择物体');
@@ -121,7 +121,7 @@ export function createObjectActions({openMesh,read,project,bridge,view,menu,setM
       ]:[fill()])]:[
       copyItem(),joinItem(),assignItem(),group('父子关系','collection',hierarchy()),
       group('设置原点','pivot',origins()),group('应用变换','transform',transform(),'Ctrl A'),
-      group('清除变换','undo',clear()),layout('arrange','对齐与分布…','centerX'),layout('ground','底面贴地','endY')
+      group('清除变换','undo',clear()),layout('arrange','对齐与分布','centerX'),layout('ground','底面贴地','endY')
     ];
   }
   function open(title,items){

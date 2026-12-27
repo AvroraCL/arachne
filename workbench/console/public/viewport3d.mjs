@@ -39,6 +39,7 @@ import {compositeSurfaceMark,sameSurfaceMarkPixels,inspectSourceChannel,applySou
 import {layerIsVisible} from './paint-layer-tree.mjs';
 import {touchingPaintBounds,installPaintContactFilter} from './viewport-uv-contact.mjs';
 import {createViewportEnvironment} from './viewport-environment.mjs';
+import {createSolidMaterial,createSolidOutline} from './viewport-solid.mjs';
 import {createViewportSceneHelpers} from './viewport-scene-helpers.mjs';
 import {createElementGizmo} from './viewport-element-gizmo.mjs';
 import {sceneOptions} from './scene-options.mjs';
@@ -98,8 +99,8 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
  const modelBounds=new THREE.Box3(),depthForward=new THREE.Vector3();
  let worldBounds=null,boundsRoot=null;
  let objectOutline=null,showOverlays=true,outlineCount=0,displayMode=null,xray=false;
- const solidMaterial=new THREE.MeshStandardMaterial({color:0x9a9a9a,roughness:.74});
- const solidFlatMaterial=new THREE.MeshStandardMaterial({color:0x9a9a9a,roughness:.74,flatShading:true});
+ const solidMaterial=createSolidMaterial(),solidFlatMaterial=createSolidMaterial(true);
+ let solidOutline=null;
  let faceOrientation=false;
  // Diagnostic only: gl_FrontFacing follows winding, even on meshes without
  // normals. Never replace a material in the saved scene or exported GLB.
@@ -171,7 +172,16 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
        object.material=slots;
      }else object.material=noNormals||original?.flatShading?solidFlatMaterial:solidMaterial;
    });
-   try{renderer.render(scene,camera);}finally{for(const [object,original] of saved)object.material=original;}
+   try{
+     if(solid)environment.drawSolid(()=>{
+       renderer.render(scene,camera);
+       if(showOverlays&&!orient&&!xray&&saved.length){
+         solidOutline??=createSolidOutline();
+         solidOutline.render(renderer,previewModel||model,camera);
+       }
+     });
+     else renderer.render(scene,camera);
+   }finally{for(const [object,original] of saved)object.material=original;}
  }
  function drawOutline(){if(showOverlays)objectOutline?.render(camera);}
 
@@ -2000,6 +2010,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     faceOrientation=orientation;
     if(displayMode!==mode||xray!==nextXray){
       displayMode=mode;xray=nextXray;host.toggleAttribute('data-xray',xray);
+      if(mode!=='solid'||xray){solidOutline?.dispose();solidOutline=null;}
       for(const m of [solidMaterial,solidFlatMaterial]){
         m.opacity=xray ? .22 : 1;m.transparent=xray;m.depthWrite=!xray;m.needsUpdate=true;
       }
@@ -2138,7 +2149,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       colorWatcher?.dispose();controls?.dispose();tools3D?.dispose();
       pathTracer?.dispose();disposeModel();objectOutline?.dispose();
       elementGizmo?.dispose();sceneHelpers?.dispose();environment?.dispose();
-      solidMaterial.dispose();solidFlatMaterial.dispose();faceMaterial.dispose();wireDisplay.dispose();
+      solidOutline?.dispose();solidMaterial.dispose();solidFlatMaterial.dispose();faceMaterial.dispose();wireDisplay.dispose();
       // An editor owns its canvas. Release the drawing buffer and driver
       // resources on permanent removal, not when hiding a still-live area.
       renderer?.dispose();renderer?.forceContextLoss();

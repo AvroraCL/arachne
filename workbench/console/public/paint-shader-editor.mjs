@@ -557,7 +557,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
           input=el('select');
           if(param==='asset'){
             const key=node.id.slice(7);
-            const placeholder=sourceImage&&target?.source?target.source.maps?.[key]||'原模型贴图':'选择素材…';
+            const placeholder=sourceImage&&target?.source?target.source.maps?.[key]||'原模型贴图':'选择素材';
             input.append(new Option(placeholder,''));
             for(const [id,asset] of Object.entries(read().paint.assets)){
               const label=sourceImage?asset.name.replace(/^源材质_/,''):asset.name;
@@ -624,7 +624,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
           const caption=el('span','',asset.name),dimensions=el('small','',`${asset.width} × ${asset.height}`);preview.append(image,caption,dimensions);preview.title=`${asset.name} · ${asset.width} × ${asset.height}`;
           preview.onclick=()=>viewAsset?.(node.params.asset,preview);params.append(preview);
         }
-        const open=el('button','shader-image-open',asset||sourceImage?'替换图像…':'打开图像…');open.type='button';open.disabled=!importImage;
+        const open=el('button','shader-image-open',asset||sourceImage?'替换图像':'打开图像');open.type='button';open.disabled=!importImage;
         if(sourceImage){
           open.title='替换图像';open.setAttribute('aria-label',open.title);
           open.innerHTML=workspaceIcons.folder||'↥';
@@ -918,7 +918,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
         {label:'粘贴',icon:'paste',shortcut:'Ctrl V',run:()=>pasteSelection(at)},null);
     }
     if(!node){
-      items.push({label:'查找…',icon:'search',shortcut:'Ctrl F',run:()=>findNode(e)});
+      items.push({label:'查找',icon:'search',shortcut:'Ctrl F',run:()=>findNode(e)});
       if(allowed())items.push(null,
         {label:'切断连接',icon:'cut',shortcut:'Ctrl 拖动右键',run:()=>armWire('cut')},
         {label:'屏蔽连接',icon:'chain',shortcut:'Ctrl Alt 拖动右键',run:()=>armWire('mute')});
