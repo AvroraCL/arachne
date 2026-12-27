@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {nativeSelectionSize,rememberSelectionAlpha,rememberInverseSelection,selectionMask} from '../public/drawing-selection-mask.mjs';
+import {nativeSelectionMove,nativeSelectionSize,rememberSelectionAlpha,rememberInverseSelection,selectionMask} from '../public/drawing-selection-mask.mjs';
 
 function sample({board={},layer={},request={},image={},nativeSize}={}){
   const source={id:'source',kind:'image',asset:'mark',x:.375,y:.5,scale:.5,rotation:0,stretch:[1,1],...layer};
@@ -144,4 +144,24 @@ test('inverse keeps detached lines, and double inversion restores native dimensi
   const changed={...inverse,outline:{path:'cropped',size:512}};
   rememberInverseSelection(changed,region,[0,0,1,1]);
   assert.equal(selectionMask(changed,true,canvas,assets).action,'createMask');
+});
+
+test('native nudges retain image and mask precision and never uncover an initially cropped source',()=>{
+  const state={canvasRect:[0,.25,1,.75],canvasSize:[8192,4096]};
+  const step=1/8192;
+  const options={nativeSize:[1,256],layer:{x:.5,scale:1},image:{width:8192,height:4096}};
+  const {canvas,assets,region}=sample(options);
+  const shift=nativeSelectionMove(region,state,[step,0]);
+  assert.deepEqual(shift.nativeMask.maskRaster.rect,[step,.25,1+step,.75]);
+  const moved={...region,outline:{}};
+  rememberSelectionAlpha(moved,shift,canvas,assets);
+  assert.equal(selectionMask(moved,true,canvas,assets).action,'captureClippedMask');
+  assert.deepEqual(nativeSelectionMove(moved,state,[-step,0]).nativeMask.maskRaster.rect,state.canvasRect);
+  const cropped=sample({...options,layer:{x:.49,scale:1}});
+  assert.equal(nativeSelectionMove(cropped.region,state,[step,0]),undefined);
+  assert.equal(nativeSelectionMove({...region,feather:2},state,[step,0]),undefined);
+  const turned=sample({...options,layer:{rotation:20,stretch:[-1,.5],scale:.27}});
+  const draft=nativeSelectionMove(turned.region,state,[-step,step]);
+  const matrix=turned.mask().patch.maskTransform;
+  assert.deepEqual(draft.nativeMask.maskTransform,matrix.map((n,i)=>n+(i===4?-step:i===5?step:0)));
 });

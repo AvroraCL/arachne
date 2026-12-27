@@ -35,7 +35,7 @@ export function rememberSelectionAlpha(region,request,board,assets){
   if(!region?.outline||!region.coverage||request.operation!=='replace'||!board)return;
   const highDepth=board.bitDepth===16;
   if(!highDepth&&Math.max(board.width,board.height)<=editingSide)return;
-  const layer=board.layers.find(l=>l.id===request.layerId);
+  const layer=request.nativeMask?{...request.nativeMask,maskBase:0}:board.layers.find(l=>l.id===request.layerId);
   const raster=sourceRaster(layer,request.source,assets),source=raster&&assets[raster.asset];
   if(!source)return;
   const {width,height}=source,{rect,transform}=raster,frame=documentClip(board);
@@ -50,7 +50,10 @@ export function rememberSelectionAlpha(region,request,board,assets){
   // A rotated or mirrored grid may land between canvas pixels even if
   // the source itself is smaller than the 4K selection grid.
   if(!highDepth&&!transform&&!clipped&&width<=(rect[2]-rect[0])*editingSide&&height<=(rect[3]-rect[1])*editingSide)return;
-  sources.set(region.outline,{...raster,width,height,clipped,rect:rect.slice(),frame,coverage:region.coverage,nativeSize:region.nativeSize});
+  // A layer initially contained in the frame can acquire transparent
+  // overhangs while nudging. Its original silhouette remains safe to move.
+  sources.set(region.outline,{...raster,width,height,clipped,moved:!!request.nativeMask,
+    rect:rect.slice(),frame,coverage:region.coverage,nativeSize:region.nativeSize});
 }
 
 function original(region){
@@ -66,6 +69,22 @@ export function nativeSelectionSize(region,{canvasRect,canvasSize}){
   const side=editingSide*2;
   if(canvasRect.every(v=>Number.isInteger(v*side))&&
     canvasSize.every((v,i)=>v===(canvasRect[i+2]-canvasRect[i])*side))return ref.nativeSize;
+}
+
+// Free-standing selections move against their frozen source, never a
+// resampled copy of the previous position. Cropped/white-base sources need
+// an explicit snapshot before they can move without exposing hidden data.
+export function nativeSelectionMove(region,state,[dx,dy]){
+  if(!nativeSelectionSize(region,state))return;
+  const ref=original(region);
+  if(ref.base!==0||(ref.clipped&&!ref.moved)||ref.direct)return;
+  const {asset,channel,inverted,rect,transform}=ref;
+  const delta=[dx,dy].map(v=>Math.round(v*editingSide*2)/(editingSide*2));
+  const maskRaster={asset,rect:rect.slice(),...(channel&&{channel}),...(inverted&&{inverted})};
+  const nativeMask={maskRaster};
+  if(transform)nativeMask.maskTransform=transform.map((v,i)=>i<4?v:v+delta[i-4]);
+  else maskRaster.rect=rect.map((v,i)=>v+delta[i%2]);
+  return {source:'mask',operation:'replace',layerId:'nativeSelection',nativeMask};
 }
 
 // For an interior selection the inverse boundary is exactly the same

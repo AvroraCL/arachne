@@ -1,5 +1,5 @@
 import {canvasCoordinates,canvasPoint,svgCanvasMatrix} from './image-canvas-coordinates.mjs';
-import {nativeSelectionSize,rememberInverseSelection} from './drawing-selection-mask.mjs';
+import {nativeSelectionMove,nativeSelectionSize,rememberInverseSelection} from './drawing-selection-mask.mjs';
 import {uvShapePayload,maxUVFeather} from './uv-selection-region.mjs';
 import {canvasUVRect,uvBounds,uvCorners,uvSelectionModes,selectionContours,selectionDragDelta,marqueeGeometry,combineUVSelections,offsetUVSelection,
   transformUVSelection,insideSelectionOutline,dragSelectionDraft,selectionDraftControls,selectionPixelAxes,selectionDraftPoint,selectionRotationHandle,
@@ -79,7 +79,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
       // Each Rust request consumes the preceding coverage, never a stale clip.
       let value=before,current;
       do{
-        value=await requestSelection({...spec,previous:payload(value)},state,task.controller.signal);
+        value=await requestSelection({...spec,previous:spec.nativeMask?undefined:payload(value)},state,task.controller.signal);
         current=context();
         if(request!==task||!sameEditOwner(state,current)||state.revision!==current.revision||!current.active)return false;
         if(!task.layers?.length)break;
@@ -405,6 +405,14 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
       const selected=selectedRegion(state);
       if(!selected)return false;
       const {rect}=selected;
+      if(selected.coverage){
+        const offset=selectionDragDelta(rect,move[0],move[1],false,state.canvasRect);
+        const native=nativeSelectionMove(selected,state,offset);
+        if(native){
+          if(offset.some(n=>n!==0))void sample(native,state,selected);
+          return true;
+        }
+      }
       // Coverage masks move in whole editing pixels. Round magnitudes so
       // opposite nudges still cancel at sub-grid output scales.
       if(selected.coverage)for(let i=0;i<2;i++){

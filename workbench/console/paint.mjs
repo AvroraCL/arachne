@@ -1394,14 +1394,37 @@ export function imageEdgeViewInput(doc,request){
   Object.assign(input.assets,selectionAssets);
   return {...input,imageEdgeView:{view,selection}};
 }
+// A translated selection is a frozen bitmap, not a reference to the
+// currently active layer. Validate it as a single disposable layer using
+// the same Rust commands as a real document, without copying the board.
+function selectionSampleLayers(doc,image,request){
+  if(request.nativeMask===undefined)return image.layers;
+  const {documentId,layerId,source,operation,nativeMask}=request;
+  fields(nativeMask,['maskRaster','maskTransform']);
+  const id=nativeMask.maskRaster?.asset;
+  if(source!=='mask'||operation!=='replace'||layerId!=='nativeSelection'||request.previous!==undefined||
+    Math.max(image.width,image.height)<=4096||typeof id!=='string'||!Object.hasOwn(doc.paint.assets,id))
+    throw Error('高精度选区来源无效');
+  const draft={layers:[],imageDocuments:{},assets:{[id]:doc.paint.assets[id]}};
+  imageDocumentOperation(draft,{op:'image',documentId,action:'create',patch:{name:'选区',width:image.width,height:image.height}});
+  imageDocumentOperation(draft,{op:'image',documentId,action:'addLayer',layerId,kind:'pixel',
+    patch:{name:'选区',maskEnabled:true,maskBase:0,...nativeMask}});
+  validateImageDocuments(draft,{checkStroke:validatePaintStroke,checkedUVTransform:validateSelectionTransform});
+  return draft.imageDocuments[documentId].layers;
+}
 export async function sampleImageSelection(doc,request,{signal}={}){
-  validateSelectionSample(request);
+  if(request?.nativeMask===undefined)validateSelectionSample(request);
+  else{
+    const {nativeMask,...sample}=request;
+    validateSelectionSample(sample);
+  }
   const {revision,documentId,layerId,source,point,tolerance,contiguous,operation,previous,pixels,candidate,transform,path:curve,feather,edge}=request;
   const pen=source==='path';
   if(doc.revision!==revision)throw revisionError(doc);
   const image=imageSourceDocument(doc,documentId);
-  const sampling=edge?.layerId===undefined?prepareImageSelection(image.layers,source,layerId):
-    prepareImageSelection(image.layers,'edge',edge.layerId);
+  const sources=selectionSampleLayers(doc,image,request);
+  const sampling=edge?.layerId===undefined?prepareImageSelection(sources,source,layerId):
+    prepareImageSelection(sources,'edge',edge.layerId);
   const {layers,base,ancestors,maskId}=sampling;
   const input=assembleImageInput(doc,documentId,image,sampling,[...layers,...(base??[]),...(ancestors??[])]);
   for(const shape of [previous,candidate])if(shape!==undefined){

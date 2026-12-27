@@ -304,4 +304,38 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   assert.ok((await samples(await write({maskLayerId:'src8'}),'grey16')).every((v,i)=>v===reverse[i]));
   await shot('mask-alpha-8k-inverse-reload');
   console.log('PASS M-01 reloaded inverted mask, original layer moved independently');
+
+  await post(operation('removeMask',{layerId:'dst8'}));
+  await page.reload();
+  await editor.getByRole('tab',{name:'细线校验'}).click();
+  await row('dst8').locator('.document-layer-select').click();
+  await select('src8');
+  const moveLine=async key=>{
+    const pending=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/paint/image-select'),{timeout:5000});
+    await editor.getByLabel('图像文档画布',{exact:true}).focus();
+    await page.keyboard.press(key);
+    const result=await pending;
+    await editor.getByText('正在计算选区…',{exact:true}).waitFor({state:'hidden'});
+    if(!result.ok())throw Error(await result.text());
+    return {input:result.request().postDataJSON(),selection:(await result.json()).selection};
+  };
+  const right=await moveLine('ArrowRight');
+  assert.deepEqual(right.selection.nativeSize,expectedSize);
+  const {input}=right;
+  const absent={...input.nativeMask.maskRaster,asset:'f'.repeat(64)};
+  await assert.rejects(api(url+'/paint/image-select',{...input,nativeMask:{maskRaster:absent}}),/来源无效/);
+  await assert.rejects(api(url+'/paint/image-select',{...input,nativeMask:{...input.nativeMask,opacity:.7}}),/不支持/);
+  assert.equal((await api(url)).revision,input.revision);
+  await moveLine('Shift+ArrowUp');
+  await moveLine('Shift+ArrowDown');
+  const back=await moveLine('ArrowLeft');
+  assert.deepEqual(back.selection,position);
+  const final=await moveLine('ArrowRight');
+  assert.deepEqual(final.selection,right.selection);
+  await button.click();
+  await until(async()=>(await target()).maskEnabled,'创建微移蒙版');
+  const nudged=await mask16();
+  console.log('M-01 ArrowRight mask',Array.from(nudged.subarray(width*height/2+2226,width*height/2+2233)));
+  assert.ok(nudged.every((v,i)=>v===(i%width<129?0:both[i-129])));
+  console.log('PASS M-01 8K one-pixel nudge, reverse, reapply and exact native mask');
 }
