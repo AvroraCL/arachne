@@ -324,6 +324,8 @@ fn wide_psd_keeps_layer_and_group_mask_codes_and_transparent_compatibility_previ
     leaf.x = -2;
     leaf.y = 4;
     let mut group = Layer::composite(String::new());
+    leaf.opacity = 0.5;
+    group.opacity = 0.65;
     group.name = "编号组".into();
     group.x = 0;
     group.y = 0;
@@ -335,7 +337,7 @@ fn wide_psd_keeps_layer_and_group_mask_codes_and_transparent_compatibility_previ
         enabled: false,
         unlinked: true,
         base: 1.,
-        density: 0.6,
+        density: 0.375,
         feather: 1.5,
     });
     group.children = Some(vec![leaf]);
@@ -368,10 +370,11 @@ fn wide_psd_keeps_layer_and_group_mask_codes_and_transparent_compatibility_previ
     let m = group.mask.as_ref().unwrap();
     assert_eq!(
         (m.x, m.y, m.enabled, m.unlinked, m.feather, m.density),
-        (9, -3, false, true, 1.5, 0.6)
+        (9, -3, false, true, 1.5, 0.375)
     );
     let leaf = &group.children.as_ref().unwrap()[0];
     assert_eq!((leaf.x, leaf.y), (-2, 4));
+    assert_eq!((leaf.opacity, group.opacity), (0.5, 0.65));
     for (file, expected) in [(&m.file, &mask), (leaf.file.as_ref().unwrap(), &row)] {
         let mut png = document_png::open_raster(copy.0.join(file))?;
         assert_eq!(png.info().bit_depth, png::BitDepth::Sixteen);

@@ -29,6 +29,8 @@ impl Encoder<'_> {
             .ok_or("PSD 不支持此图层混合模式")?
             .1;
         self.hints.push(resources::Hint {
+            opacity: l.opacity,
+            density: l.mask.as_ref().map_or(1., |mask| mask.density),
             linear: !l.srgb_blend,
             position: l.editing.locked && l.editing.position_locked,
             unlinked: l.mask.as_ref().is_some_and(|mask| mask.unlinked),

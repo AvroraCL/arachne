@@ -148,8 +148,41 @@ async function checkPlaced(){
     console.log('PASS M-01',format,'protected and tagged 4K grouped stencil, exact placement and recentered samples');
   }
 }
+// PSD layer opacity and mask density have byte storage, even when the
+// channel data is 16-bit. Confirm both the clipping graph and raw result.
+async function checkClippedOpacity(){
+  const documentId='overprint',format='psd';
+  const asset=original.paint.layers.find(l=>l.name.includes('丝印与腿号')).mask;
+  const op=(action,fields)=>({op:'image',documentId,action,...fields});
+  const current=read(original.id);
+  const doc=await runPaintCommands(current,{revision:current.revision,operations:[
+    op('create',{patch:{name:'半透明剪贴',width:512,height:256,bitDepth:16}}),
+    op('addLayer',{kind:'image',layerId:'ink',patch:{asset,name:'丝印',scale:1,x:492/4096,y:3880/4096,opacity:.5}}),
+    op('groupLayers',{layerId:'group',layerIds:['ink'],patch:{name:'印刷'}}),
+    op('addLayer',{kind:'pixel',parentId:'group',layerId:'mark',patch:{
+      name:'过印',clipped:true,opacity:.73,maskEnabled:true,maskDensity:.375,maskBase:0}}),
+    op('stroke',{layerId:'mark',target:'pixels',stroke:{
+      uv:true,rect:[.45,.48,.55,.52],opacity:1,color:'#ff0000',erase:false}}),
+    op('stroke',{layerId:'mark',target:'mask',stroke:{
+      uv:true,rect:[.48,.475,.52,.525],opacity:1,value:1}}),
+    op('updateLayer',{layerId:'group',patch:{opacity:.65}})
+  ]});
+  const before=await samples(doc,documentId);
+  const scratch=await fs.mkdtemp(path.join(run.path,'overprint-'));
+  await exportLayeredImage(doc,{documentId,format},{scratch});
+  const stage=await fs.mkdtemp(path.join(projectDir(doc.id),'.file-import-'));
+  await fs.copyFile(path.join(scratch,'output'),path.join(stage,'incoming'));
+  const result=await importLayeredImage(doc.id,{revision:doc.revision,name:'Overprint.psd',format},stage);
+  const [group,base,mark]=result.document.paint.imageDocuments[result.documentId].layers;
+  assert.deepEqual([group.opacity,base.opacity,mark.opacity,mark.maskDensity],[.65,.5,.73,.375]);
+  assert.ok(mark.clipped&&mark.parentId===group.id&&base.parentId===group.id);
+  const restored=await samples(result.document,result.documentId);
+  assert.ok(before.raw.equals(restored.raw),'16-bit clipped layer changed appearance');
+  console.log('PASS M-01 16-bit PSD grouped overprint, opacity, clipping, mask density and samples');
+}
 try{
   await checkMask();
+  await checkClippedOpacity();
   await checkPlaced();
   for(const depth of [8,16]){
     await check('display-p3',depth,8192);

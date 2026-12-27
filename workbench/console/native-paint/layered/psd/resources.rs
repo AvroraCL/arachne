@@ -1,6 +1,7 @@
 //! ag-psd handles the document, layer and channel records. Preserve a
 //! color-managed exchange via Adobe image resource 1039, which is not
 //! exposed by the library. All offsets are local to the two outer sections.
+mod fractions;
 use super::Result;
 use crate::icc;
 use std::io::Write;
@@ -16,9 +17,22 @@ pub(super) struct Metadata {
     pub(super) unlinked: std::collections::BTreeSet<u32>,
     pub(super) position: std::collections::BTreeSet<u32>,
     pub(super) no_preview: bool,
+    opacity: fractions::Fractions,
+    density: fractions::Fractions,
+}
+
+impl Metadata {
+    pub(super) fn opacity(&self, id: Option<f64>, value: Option<f64>) -> f64 {
+        self.opacity.get(id, value)
+    }
+    pub(super) fn density(&self, id: Option<f64>, value: Option<f64>) -> f64 {
+        self.density.get(id, value)
+    }
 }
 
 pub(super) struct Hint {
+    pub(super) opacity: f64,
+    pub(super) density: f64,
     pub(super) linear: bool,
     pub(super) unlinked: bool,
     pub(super) position: bool,
@@ -46,6 +60,8 @@ pub(super) fn layer_xmp(hints: &[Hint]) -> Option<String> {
     list("unlinkedMasks", |hint| hint.unlinked);
     // PSD full locks include the position bit. Retain an independent lock after unlocking.
     list("separatePositionLocks", |hint| hint.position);
+    fractions::append(&mut attrs, "opacity", hints, |hint| hint.opacity);
+    fractions::append(&mut attrs, "maskDensity", hints, |hint| hint.density);
     if attrs.is_empty() {
         return None;
     }
@@ -140,6 +156,9 @@ pub(super) fn metadata(bytes: &[u8]) -> Result<Metadata> {
             result.no_preview = true;
         } else if id == XMP {
             if let Some(doc) = hints(data) {
+                result.opacity = fractions::Fractions::parse(&doc, "opacity").unwrap_or_default();
+                result.density =
+                    fractions::Fractions::parse(&doc, "maskDensity").unwrap_or_default();
                 if let Some(ids) = layer_ids(&doc, "linearLayers") {
                     result.linear = ids;
                 }

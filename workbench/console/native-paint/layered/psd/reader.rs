@@ -91,7 +91,9 @@ impl<'a> Decoder<'a> {
                 .id
                 .is_some_and(|id| self.metadata.unlinked.contains(&(id as u32))),
             base: base / 255.0,
-            density: mask.user_mask_density.unwrap_or(1.0),
+            density: self
+                .metadata
+                .density(source.additional_info.id, mask.user_mask_density),
             feather: mask.user_mask_feather.unwrap_or(0.0),
         })
     }
@@ -133,7 +135,8 @@ impl<'a> Decoder<'a> {
                 mask: None,
                 clipped: source.clipping.unwrap_or_default(),
                 visible: source.hidden != Some(true),
-                opacity: source.opacity.unwrap_or(1.0) * info.fill_opacity.unwrap_or(1.0),
+                opacity: self.metadata.opacity(info.id, source.opacity)
+                    * info.fill_opacity.unwrap_or(1.0),
                 blend: blend.into(),
                 x: source.left.unwrap_or_default() as i32,
                 y: source.top.unwrap_or_default() as i32,
