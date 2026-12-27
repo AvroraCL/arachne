@@ -2,11 +2,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {DATA,read} from './store.mjs';
-import {restorePaint,runPaintCommands,previewDrawing,importPreparedPaint,savePaintText,textureSetDocument,livePaintInput} from './paint.mjs';
+import {restorePaint,runPaintCommands,previewDrawing,importPreparedPaint,savePaintText,textureSetDocument,tileBasePreview,livePaintInput} from './paint.mjs';
 import {importModelProject} from './model-registration.mjs';
 import {planFileUpload} from './public/uv-selection-geometry.mjs';
 import {preparePaintGeometry} from './project-model.mjs';
-import {livePaint,stopLivePaint} from './paint-live.mjs';
+import {livePaint,stopLivePaint,tryCoveragePreview} from './paint-live.mjs';
 import {editRegisteredParts} from './cli-part-edit.mjs';
 
 async function openModel({format,params,paths}){
@@ -59,9 +59,17 @@ async function execute(){
     console.log(JSON.stringify(await runPaintCommands(read(request.id),request.commands,{receipt:true})));
   }else if(request.preview){
     const body=request.preview;
-    const doc=textureSetDocument(read(request.id),body.textureSet);
+    const sourceDoc=read(request.id);
+    await using base=body.tileBase===true?await tileBasePreview(sourceDoc,body):null;
+    const doc=base?.view??textureSetDocument(sourceDoc,body.textureSet);
     const input=livePaintInput(doc,body);
+    if(base)Object.assign(input.assets,base.assets);
     try{
+      if(base){
+        // A fresh GLB source stack normally needs only a coverage atlas.
+        const direct=await tryCoveragePreview(doc,input);
+        if(direct!==null)return void process.stdout.write(direct);
+      }
       const {source,surfaceSources}=await preparePaintGeometry(doc);
       process.stdout.write(await livePaint({...input,source,surfaceSources}));
     }finally{stopLivePaint();}

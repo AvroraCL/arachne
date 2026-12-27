@@ -322,6 +322,7 @@ arachne limits --reset
 - 用 `material layers --slot Latch --brief` 查图层 ID。用 `text set --slot Latch --layer-id ID --text B14` 修改文字。
 - 用 `material layer --slot Latch --layer-id ID --x 0.4 --scale 0.25 --rotation 15` 原位调整 UV 贴花。把变换参数换成 `--hide`、`--show` 或 `--delete` 可隐藏、显示或删除图层。删除组会同时删除子层。
 - 旧工程若缺图，先备份，再对副槽的源材质贴图层执行 `material layer --slot Latch --layer-id ID --restore-maps`。命令从原始 GLB 补回缺失的法线、环境遮蔽和自发光贴图，跳过已配置的通道，可撤销。
+- 指定 `material preview --slot 槽名` 可直接查看尚未绘制的 GLB 材质，包括底色、透明度与嵌入贴图。预览只临时读取原始材质，不创建图层和撤销记录。此时 `--size original` 若无已登记的贴图尺寸，按 512×512 回退。
 - 用 `material preview --all-slots --channel all --size original --output maps` 导出已建纹理集。每槽按首个带贴图的填充层取尺寸，优先用底色，最长边 4096。找不到尺寸时按 512×512 导出，回执标记 `sizeFallback`。也可指定 `1024`、`2048` 或 `2048x1024`。
 
 0.4.0 每个材质槽按内存支持 128 至 1,024 层。用 `material slots` 查看剩余层数 `remainingLayers`。还需用 0.2.5 打开工程时，请在超过 64 层前保留一份副本。

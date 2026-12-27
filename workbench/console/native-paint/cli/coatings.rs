@@ -141,7 +141,7 @@ pub fn edit_layer(project: Option<&str>, data: Option<PathBuf>, args: LayerEdit)
 
 #[derive(Args)]
 pub struct Preview {
-    /// 指定材质槽，可重复传入，按传入顺序导出
+    /// 指定材质槽，可重复传入。尚未绘制的 GLB 材质按源贴图预览
     #[arg(
         long,
         required_unless_present = "all_slots",

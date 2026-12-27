@@ -133,10 +133,13 @@ impl<'a> OfflinePreviews<'a> {
         let secondary = source.material != slot;
         let mut fields = self.base.clone();
         if secondary {
-            let stack = self
-                .sets
-                .get(slot)
-                .ok_or("找不到指定的纹理集")?
+            // A named GLB material can be paintable before the first user
+            // edit. Let the workbench validate the slot and resolve its
+            // embedded source maps without adding layers to this project.
+            let Some(value) = self.sets.get(slot) else {
+                return Ok(None);
+            };
+            let stack = value
                 .as_object()
                 .ok_or("纹理集无效")?;
             for name in ["materialGraph", "baseChannels", "sourceMaterials"] {

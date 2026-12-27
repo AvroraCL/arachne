@@ -380,7 +380,8 @@ impl PaintSession {
         &self, slots: &[String], side: u32, mut emit: impl FnMut(&str, &[u8]) -> Result<()>,
     ) -> Result<()> {
         let body = |slot:&str| json!({
-            "revision":self.revision,"textureSet":slot,"format":"pbr8","resolution":side
+            "revision":self.revision,"textureSet":slot,"format":"pbr8","resolution":side,
+            "tileBase":!slots.is_empty()
         });
         match &self.service {
             PaintService::Desktop(client) => {

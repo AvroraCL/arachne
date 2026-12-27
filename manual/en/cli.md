@@ -322,6 +322,7 @@ Version 0.4.0 supports trials, decals and editable text on secondary slots of re
 - Find IDs with `material layers --slot Latch --brief`. Edit a label with `text set --slot Latch --layer-id ID --text B14`.
 - Adjust a UV decal in place with `material layer --slot Latch --layer-id ID --x 0.4 --scale 0.25 --rotation 15`. Replace the transform options with `--hide`, `--show` or `--delete` to change visibility or remove a layer. Deleting a group removes its children.
 - For older projects, make a backup and run `material layer --slot Latch --layer-id ID --restore-maps` on the secondary source layer. This undoable operation recovers missing normal, ambient occlusion and emission maps from the original GLB. It skips configured channels.
+- Use `material preview --slot NAME` to preview an unpainted GLB material, including its color, opacity and embedded maps. This temporary read adds no layers or undo steps. With no registered map dimensions, `--size original` falls back to 512×512.
 - Export existing texture sets with `material preview --all-slots --channel all --size original --output maps`. Each slot uses its first mapped fill, preferring base color, with a 4096-pixel long edge limit. Missing dimensions fall back to 512×512 and set `sizeFallback` in the receipt. Explicit sizes include `1024`, `2048` and `2048x1024`.
 
 Version 0.4.0 allows 128 to 1,024 layers per material slot depending on memory. Check `remainingLayers` with `material slots`. Keep a copy before exceeding 64 layers if you need to reopen the project in 0.2.5.
