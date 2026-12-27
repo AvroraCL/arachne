@@ -350,6 +350,27 @@ mod tests {
     }
 
     #[test]
+    fn only_moves_wholly_inside_the_same_other_page_can_be_skipped() {
+        let primary = |face: Face| face.map(|[u, v]| [u - 1., v + 1.]);
+        let crossing = [[0.9, 0.6], [1.1, 0.6], [0.9, 0.8]];
+        for (other, allowed) in [
+            (primary(C), true),
+            (A, false),
+            (A.map(|[u, v]| [u, v + 1.]), false),
+            (crossing, false),
+        ] {
+            let mut first = job(&[A, primary(A), B], &[C, primary(A), B], None);
+            first.parts = vec![[7, 1, 9]];
+            first.assets[0] = "a".repeat(64);
+            let prior = lookup(first).unwrap().1;
+            let mut next = job(&[C, other, B], &[B, other, A], prior);
+            next.parts = vec![[7, 1, 9]];
+            let record = lookup(next).unwrap().1.unwrap();
+            assert_eq!(record.assets[0], if allowed { "a" } else { "b" }.repeat(64));
+        }
+    }
+
+    #[test]
     fn malformed_part_ranges_are_rejected() {
         for parts in [
             vec![[2, 1, 3]],

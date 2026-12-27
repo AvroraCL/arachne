@@ -68,6 +68,19 @@ fn decode(data: &str) -> Result<Vec<Point>> {
         })
         .collect()
 }
+// Accept only whole triangles on a single legal UDIM. The centroid
+// resolves vertices exactly on the page boundary without a tolerance.
+fn face_page(face: [Point; 3]) -> Option<u32> {
+    let u = face.map(|xy| xy[0]);
+    let v = face.map(|xy| 1. - xy[1]);
+    let axis = |p: [f64; 3], max: f64| {
+        let start = (p.iter().sum::<f64>() / 3.).floor();
+        ((0.0..max).contains(&start) && p.iter().all(|x| (start..=start + 1.).contains(x)))
+            .then_some(start as u32)
+    };
+    let tile = 1001 + axis(u, 10.)? + 10 * axis(v, 100.)?;
+    (tile <= 1999).then_some(tile)
+}
 fn edge(a: Point, b: Point, p: Point) -> f64 {
     (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
 }

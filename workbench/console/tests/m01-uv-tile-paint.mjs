@@ -1,8 +1,6 @@
 // M-01. Bake independent, editable material channels on 1012 rather than
 // relying on a flat-color swatch, which cannot expose a mapping error.
 import assert from 'node:assert/strict';
-import {promisify} from 'node:util';
-import {execFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -11,8 +9,8 @@ import {reopenTransfer} from './model-transfer-archive.mjs';
 import {openM01Fixture} from './m01-fixture.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 import {unpack} from '../mesh-glb.mjs';
-import {readUVLayout,uvCorrespondence} from '../mesh-uv.mjs';
-import {paintToolsExecutable} from '../paint-tools.mjs';
+import {readUVLayout} from '../mesh-uv.mjs';
+import {referenceTile} from './uv-tile-reference.mjs';
 
 await using tmp=await createTestRun('m01-tile-transfer-');
 const initial=await openM01Fixture(tmp.path);
@@ -46,18 +44,10 @@ const pattern=async n=>{
   await fs.writeFile(path.join(dir,file),bytes,{flag:'wx'});
   return {id,file,name:'Tile '+n,sha256:id,width:size,height:size};
 };
-// A fresh, history-free native job from the initial GLB to the *actual*
-// final GLB is the oracle. Each repack produces slightly different UVs.
 const direct=async(origin,target,id,margin,page=tile)=>{
-  const root=await fs.mkdtemp(path.join(tmp.path,'reference-'));
-  const file=path.join(root,'reference.json');
-  const coords=uvCorrespondence(origin.map((p,i)=>{
-    const dest=corners(target[i]);
-    return {offsets:corners(p).map((xy,j)=>[j,...xy,...dest[j]])};
-  }));
-  await fs.writeFile(file,JSON.stringify({...coords,assets:[id],tile:page,side:size,margin,root:dir}));
-  const [{id:expected}]=JSON.parse((await promisify(execFile)(paintToolsExecutable(),['prepare-uv-tile',file,'--owned'])).stdout);
-  return path.join(root,'prepared','paint-'+expected+'.png');
+  const [expected]=await referenceTile({directory:tmp.path,root:dir,origin,target,
+    assets:[id],tile:page,side:size,margin});
+  return expected.file;
 };
 const colors=async doc=>await sharp(file(doc,slot(doc).asset)).ensureAlpha().raw().toBuffer();
 function error(old,now,source,target,page=tile){

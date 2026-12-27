@@ -1,6 +1,6 @@
 //! Sparse proof for growing selections. Reuse old pixels only if every
 //! previously edited triangle is selected again and the complete intervening
-//! material layout still agrees. A missing proof keeps exact-set reuse intact.
+//! tile layout still agrees. A missing proof keeps exact-set reuse intact.
 use super::Job;
 use crate::file_hash::digest_hex;
 use serde::{Deserialize, Serialize};
@@ -24,9 +24,22 @@ fn layout(job: &Job, positions: &[[f64; 2]]) -> [u8; 32] {
     for &n in job.parts.iter().flatten() {
         h.update((n as u64).to_le_bytes());
     }
-    for &[u, v] in positions {
-        h.update((u as f32).to_le_bytes());
-        h.update((v as f32).to_le_bytes());
+    for face in positions.chunks_exact(3) {
+        // UVs on an independent page may vary but its tile ID and corner
+        // ordering must agree. Use a non-finite marker impossible in a GLB
+        // accepted by decode(). Crossing or ambiguous faces still hash raw.
+        let mut block = [0; 24];
+        if let Some(other) = super::super::face_page([face[0], face[1], face[2]])
+            .filter(|&page| page as usize != job.tile)
+        {
+            block[..4].copy_from_slice(&f32::NAN.to_le_bytes());
+            block[4..8].copy_from_slice(&other.to_le_bytes());
+        } else {
+            for (bytes, &v) in block.chunks_exact_mut(4).zip(face.iter().flatten()) {
+                bytes.copy_from_slice(&(v as f32).to_le_bytes());
+            }
+        }
+        h.update(block);
     }
     h.finalize().into()
 }

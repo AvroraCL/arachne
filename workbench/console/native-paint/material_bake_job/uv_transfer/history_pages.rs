@@ -8,19 +8,8 @@ use std::io::Read;
 
 fn page(face: &[u8]) -> Option<u32> {
     let read = |p: &[u8]| f32::from_le_bytes(p.try_into().unwrap()) as f64;
-    let mut u = [0.; 3];
-    let mut v = [0.; 3];
-    for (i, p) in face.chunks_exact(8).enumerate() {
-        u[i] = read(&p[..4]);
-        v[i] = 1. - read(&p[4..]);
-    }
-    let axis = |p: [f64; 3], max: f64| {
-        let start = (p.iter().sum::<f64>() / 3.).floor();
-        ((0.0..max).contains(&start) && p.iter().all(|x| (start..=start + 1.).contains(x)))
-            .then_some(start as u32)
-    };
-    let tile = 1001 + axis(u, 10.)? + 10 * axis(v, 100.)?;
-    (tile <= 1999).then_some(tile)
+    let coords = [0, 8, 16].map(|i| [read(&face[i..i + 4]), read(&face[i + 4..i + 8])]);
+    super::super::face_page(coords)
 }
 
 // Only a discontinuity *entirely* in the same secondary page at all

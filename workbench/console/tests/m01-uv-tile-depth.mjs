@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import sharp from 'sharp';
 import {reopenTransfer} from './model-transfer-archive.mjs';
+import {referenceTile} from './uv-tile-reference.mjs';
 import {openM01Fixture} from './m01-fixture.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 import {unpack} from '../mesh-glb.mjs';
@@ -29,6 +30,7 @@ const render=async doc=>{
 const side=512,count=side*side;
 const load=async doc=>readUVLayout(unpack(await fs.readFile(doc.source.reviewSource)),material).layout;
 const page=(doc,n)=>doc.paint.textureLayout[material].tiles.find(t=>t.number===n);
+const bindings=({layers:[l],maps})=>[l.source,l.asset,l.mask,maps.height.asset];
 const entries=new Map();
 const digest=data=>createHash('sha256').update(data).digest('hex');
 async function image(name,data,png={}){
@@ -89,8 +91,7 @@ async function repack(doc,tile,margin){
   await editProjectMesh(doc,{operation:op,revision:doc.revision});
   const next=read(doc.id),other=tile===1001?1012:1001;
   assert.deepEqual(page(next,other),page(doc,other));
-  const ids=({layers:[layer],maps})=>[layer.source,layer.asset,layer.mask,maps.height.asset];
-  ids(page(next,tile)).forEach((key,i)=>assert.notEqual(key,ids(page(doc,tile))[i]));
+  bindings(page(next,tile)).forEach((key,i)=>assert.notEqual(key,bindings(page(doc,tile))[i]));
   await verify(next,tile);
   return next;
 }
@@ -138,7 +139,8 @@ try{
   const doc=read(id);
   await editProjectMesh(doc,{operation:{type:'uvEdit',material,changes:[local],keepPaint:true},revision:doc.revision});
   await verify(read(id),1001);
-  const first=await repack(read(id),1001,4);
+  const adjacent=await repack(read(id),1012,6);
+  const first=await repack(adjacent,1001,4);
   const second=await repack(first,1012,8);
   travel(id,second.revision,'undo');
   assert.deepEqual(read(id).paint,first.paint);assert.deepEqual(await load(read(id)),await load(first));
@@ -152,8 +154,7 @@ try{
   console.log('M-01 origins',last.paint.uvTransfers.map(t=>[t.material||t.tile,t.assets?.length]));
   for(const n of [1001,1012]){
     const origins=last.paint.uvTransfers.filter(t=>t.tile===n).flatMap(t=>t.assets);
-    const {maps,layers:[brush]}=page(before,n);
-    for(const asset of [brush.source,brush.asset,brush.mask,maps.height.asset])
+    for(const asset of bindings(page(before,n)))
       assert.ok(origins.includes(asset),'missing original '+n+' '+asset.slice(0,8));
   }
   const shared=doc=>doc.paint.uvTransfers.filter(t=>t.material===material);
@@ -161,6 +162,14 @@ try{
   // Compare with a direct projection from the original geometry. The
   // secondary page never contributes a texel to the shared 1001 stack.
   const old=await load(before),now=await load(last);
+  // The first component is on 1012. Freeze the other page in each direct
+  // projection and compare every PNG, including packed mask and low bytes.
+  for(const [tile,margin] of [[1001,3],[1012,9]]){
+    const target=now.map((part,i)=>(i===0)===(tile===1012)?part:old[i]);
+    const once=await referenceTile({directory:tmp.path,root:path.join(projectDir(id),'assets'),
+      origin:old,target,assets:bindings(page(before,tile)),tile,side,margin});
+    assert.deepEqual(bindings(page(last,tile)),once.map(r=>r.id),'direct PNGs on '+tile);
+  }
   const direct=uvCorrespondence(old.map((part,k)=>({
     offsets:part.corners.map((v,j)=>[j,...part.vertices[v],...now[k].vertices[now[k].corners[j]]])
   })));
