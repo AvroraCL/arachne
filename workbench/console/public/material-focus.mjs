@@ -10,7 +10,7 @@ export function readTextureCatalogue(doc){
   const promise=fetch('/api/projects/'+doc.id+'/paint/render-objects').then(async response=>{
     const info=await response.json();
     if(!response.ok)throw Error(info.error);
-    return {textureSlots:info.textureSlots,materials:info.materials};
+    return {textureSlots:info.textureSlots,materials:info.materials,unusedTextureSlots:info.unusedTextureSlots};
   }).finally(()=>{if(slotRequest?.promise===promise)slotRequest=null;});
   slotRequest={key,promise};
   return promise;

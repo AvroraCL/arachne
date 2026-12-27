@@ -1264,10 +1264,15 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   }
   function syncSlotTextures(){
     if(pagedOut&&!active)return;
-    pager.sync(doc);
+    pager.sync(doc,materials);
     const sets=doc.paint.textureSets??{};
-    for(const name of slotTextures.keys())if(!Object.hasOwn(sets,name)){removeSlotTextures(name);paintMaterials(name);}
+    // A retained stack may have no mesh users after the last face is
+    // reassigned. Hidden objects still have material bindings in this map.
+    for(const name of slotTextures.keys())if(!Object.hasOwn(sets,name)||!materials.has(name)){
+      removeSlotTextures(name);paintMaterials(name);
+    }
     for(const [name,set] of Object.entries(sets)){
+      if(!materials.has(name))continue;
       let entry=slotTextures.get(name);
       if(!entry){
         entry={budget:proxyBudget()};

@@ -10,6 +10,8 @@
 - **回 Blender 继续建模**　GLB 用三角面表示网格；Arachne 内部的四边面和多边面分组不是通用 glTF 编辑拓扑，其他导入器可能将其读成三角面。UV、法线或材质处的顶点分裂也不一定是几何开裂。若仅做涂装，保留原始拓扑与修改器的 `.blend` 工程，导出贴图并回接对应 UV 与材质槽。若 UV 或几何已经改动，先核对对应关系，再决定是否替换。需要恢复四边面时，可用 [Blender 面组还原示例](https://github.com/AvroraCL/arachne/tree/main/examples/blender/quad-roundtrip)。它只合并有明确面组记录、角点和材质一致的三角面。保留 `.arcd` 供后续编辑图层与 Arachne 网格。
 - **交付画面**　[静帧](render.html#s3)可选 PNG 或线性 EXR。[视频序列](sequence.html#s3)可交付影片或无声 PNG 序列。零件尺寸和实体交接见 [CAD](cad.html)。
 
+如果把最后一个使用某材质的面改成了其他材质，纹理集会把旧材质标为「未指派」。图层和瓦片仍保存在可编辑工程里，交付时会跳过这套贴图。要恢复它，在建模工作区选中物体或面，打开「指定材质 → 已有材质」，选回原来的名称，再生成 4K 预览。
+
 ## 对齐贴图通道
 
 在 ZIP 的 `presets/` 找预设结果，`textures/` 找原始通道。Unreal ORM 的红、绿、蓝分别放环境遮蔽、粗糙度、金属度。Unreal 预设使用 DirectX 法线，Unity HDRP 预设使用 OpenGL 法线。

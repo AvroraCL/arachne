@@ -38,10 +38,11 @@ export function mountTextureSets(ctx,bridge){
     try{
       const info=await readTextureCatalogue(doc);
       if(controller.signal.aborted)return;
-      installSlots(doc,info.textureSlots,info.materials);
+      installSlots(doc,info.textureSlots,info.materials,info.unusedTextureSlots);
     }catch(error){if(!controller.signal.aborted){loadError=error.message;sync();}}
   }
-  function installSlots(doc,slots,names=Object.keys(slots)){
+  function installSlots(doc,slots,names=Object.keys(slots),unused=[]){
+    const idle=new Set(unused);
     available=slots;
     registerTextureSlots(doc,slots);
     if(!Object.hasOwn(slots,slot))slot=Object.hasOwn(slots,doc.source.material)?doc.source.material:Object.keys(slots)[0];
@@ -52,12 +53,17 @@ export function mountTextureSets(ctx,bridge){
       row.type='button';row.className='texture-set-row';row.setAttribute('aria-label',name);
       row.innerHTML=workspaceIcons.material;
       row.firstElementChild.style.color=info?.base?.color??'';
-      label.textContent=name;tag.textContent=!editable?'无 UV':name===doc.source.material?'主材质':'';
+      label.textContent=name;tag.textContent=idle.has(name)?'未指派':!editable?'无 UV':name===doc.source.material?'主材质':'';
       row.disabled=!editable;
       const entry=document.createElement('div'),eye=document.createElement('button');
       entry.className='texture-set-entry';eye.type='button';eye.className='texture-set-eye';
-      eye.onclick=()=>project.toggleTextureVisibility(name);
-      row.title=editable?name:name+' · 缺少可绘制的 UV，可切换视口可见性';row.append(label,tag);rows.set(name,{entry,row,eye});
+      if(idle.has(name)){
+        eye.disabled=true;eye.setAttribute('aria-hidden','true');
+        entry.title='在建模工作区选中物体或面，通过「指定材质 → 已有材质」重新使用「'+name+'」';
+        row.setAttribute('aria-description','未指派。'+entry.title);
+      }else eye.onclick=()=>project.toggleTextureVisibility(name);
+      row.title=entry.title||(editable?name:name+' 缺少可绘制的 UV，可切换视口可见性');
+      row.append(label,tag);rows.set(name,{entry,row,eye});
       entry.append(eye,row);list.append(entry);
       if(editable){
         entry.ondragover=event=>{
@@ -119,6 +125,7 @@ export function mountTextureSets(ctx,bridge){
       const active=project.document.source.material===name;
       if(active&&row.getAttribute('aria-pressed')!=='true')row.scrollIntoView({block:'nearest',inline:'nearest'});
       row.setAttribute('aria-pressed',String(active));
+      if(eye.disabled)continue;
       const visible=!project.textureView.hidden.has(name),action=(visible?'隐藏 ':'显示 ')+name;
       if(eye.title!==action){
         eye.title=action;eye.setAttribute('aria-label',action);eye.innerHTML=workspaceIcons[visible?'eye':'hidden'];

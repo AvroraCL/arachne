@@ -34,7 +34,12 @@ export async function showAssignMaterial({doc,current,objects,faces,slot,focus,s
   source.append(new Option('所选物体的全部材质',''));
   for(const name of current)source.append(new Option('仅替换 · '+name,name));
   if(scoped&&slot&&current.includes(slot))source.value=slot;
-  for(const name of names)target.append(new Option(name,name));
+  const idle=new Set(info.unusedTextureSlots);
+  for(const name of names){
+    const option=new Option(name,name);
+    if(idle.has(name))option.dataset.detail='未指派';
+    target.append(option);
+  }
   let name='材质',n=1;
   while(names.includes(name))name='材质.'+String(n++).padStart(3,'0');
   label.value=name;

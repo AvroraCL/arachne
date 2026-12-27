@@ -71,6 +71,7 @@ try{
   const reused=await assign(reopened,material,name);
   verify(reused);
   assert.ok(Object.hasOwn((await renderSceneObjects(reused)).textureSlots,name));
+  if(process.argv.includes('--browser'))await checkUnusedSlot(idle,name);
   console.log('PASS M-01 independent material edit, original instances, two UDIMs, idle slot backup and reassignment, undo and redo');
 }finally{stopMeshWorker();}
 
@@ -124,4 +125,44 @@ async function deliver(doc,idle){
     console.log('PASS M-01 4K material bake, GLB, texture ZIP and verified dormant slot');
     return restored;
   }finally{await stop();}
+}
+
+async function checkUnusedSlot(doc,name){
+  const {withTransferBrowser}=await import('./model-transfer-browser.mjs');
+  await withTransferBrowser(tmp.path,doc.id,async({page,serverRead,until})=>{
+    const requests=[];
+    page.on('request',request=>{
+      if(request.url().includes('/paint/live'))requests.push(request.postDataJSON()?.textureSet);
+    });
+    await page.reload({waitUntil:'domcontentloaded'});
+    await page.locator('[data-area-mode=material]:enabled').click();
+    await page.locator('.editor-viewport[data-state=ready]:visible').first().waitFor();
+    const slot=page.locator('.texture-set-row[aria-label="'+name+'"]:visible');
+    await slot.waitFor();
+    await slot.scrollIntoViewIfNeeded();
+    await until(()=>requests.some(Boolean),'活动材质预览请求');
+    const active=page.locator('.texture-set-row[aria-label=Signal]:visible');
+    await active.click();
+    await page.locator('.texture-set-row[aria-label=Signal][aria-pressed=true]:visible').waitFor();
+    if(process.env.ARACHNE_IDLE_SLOT_SCREENSHOT){
+      await slot.scrollIntoViewIfNeeded();
+      await page.locator('.editor-area[data-editor=textureSets]:visible').screenshot({path:process.env.ARACHNE_IDLE_SLOT_SCREENSHOT});
+    }
+    assert.equal((await serverRead()).revision,doc.revision);
+    assert.equal(await slot.locator('small').textContent(),'未指派');
+    assert.ok(await slot.isDisabled());
+    assert.match(await slot.getAttribute('title'),/指定材质 → 已有材质/);
+    assert.ok(await slot.locator('..').locator('.texture-set-eye').isDisabled());
+    assert.ok(!requests.includes(name));
+    await page.locator('.editor-viewport[data-state=ready]:visible').first().hover();
+    await page.keyboard.press('Control+z');
+    await until(async()=>await slot.isEnabled()&&requests.includes(name),'撤销后恢复材质和预览');
+    await slot.click();
+    await until(async()=>await slot.getAttribute('aria-pressed')==='true','选择恢复的材质');
+    await page.locator('.editor-viewport[data-state=ready]:visible').first().hover();
+    await page.keyboard.press('Control+Shift+z');
+    await until(async()=>await slot.isDisabled()&&(await slot.locator('small').textContent())==='未指派','重做后不再使用此材质');
+    await page.locator('.texture-set-row[aria-pressed=true]:enabled:visible').waitFor();
+    console.log('PASS M-01 idle slot, undo / redo and active requests for reassigned materials only');
+  });
 }
