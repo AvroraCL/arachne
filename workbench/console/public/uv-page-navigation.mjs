@@ -109,14 +109,14 @@ function crossed(first,last,emit){
   }
 }
 
-export function layoutEdges(mesh,only){
+export function layoutEdges(mesh,only,edges=mesh.edges){
   const {ids}=chartPages(mesh),pages=new Map();
   const add=(n,e)=>{
     if(only&&only!==n)return;
     if(!pages.has(n))pages.set(n,[]);
     pages.get(n).push(e);
   };
-  for(const edge of mesh.edges){
+  for(const edge of edges){
     const page=ids[edge.island];
     if(page)add(page,edge);
     else{

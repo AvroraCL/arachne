@@ -398,17 +398,18 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   let exporting=false;
   function exportMenu(){
     const tiles=pages(),enabled=!!mesh&&!pending&&!transform&&!drag&&!exporting;
-    async function output(page){
+    async function output(page,scope){
       if(!mesh||pending||transform||drag||exporting)return;
       const before=mesh,name=material(),version=mesh.positionVersion;
       const origin=project.origin();
       exporting=true;
       try{
         const {exportLayouts}=await import('./uv-layout-export.mjs');
-        await exportLayouts({mesh:before,name,layout:layout(),base:[resolution(),resolution(1)],page,single:tiles.length===1,
+        await exportLayouts({mesh:before,name,layout:layout(),base:[resolution(),resolution(1)],page,scope,single:tiles.length===1,
           check(){
             signal.throwIfAborted();
             const current=project.origin();
+            if(scope&&(selected!==scope.ids||mode!==scope.mode))throw Error('UV 选区已改变，请重新导出');
             if(mesh!==before||material()!==name||version!==mesh.positionVersion||origin.id!==current.id||origin.revision!==current.revision)
               throw Error('UV 数据已改变，请重新导出');
           },progress(n,i,total){message='正在导出 UV '+n+'　'+i+' / '+total;refresh();}
@@ -421,7 +422,11 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       item.children=[command('全部有线稿的瓦片 (.zip)',()=>output(),'',enabled,'download'),null,
         ...tiles.map(n=>command('UDIM '+n,()=>output(n),dimensions(n).join(' × '),enabled))];
     }
-    return item;
+    const canExport=enabled&&selected.size>(mode===0?1:0);
+    const selectedItem={label:'导出所选 UV',icon:'download',enabled:canExport,
+      children:[command('线稿 PNG',()=>output(undefined,{mode,ids:selected}),'',canExport,'download')]};
+    if(mode>=2)selectedItem.children.push(command('仅轮廓 PNG',()=>output(undefined,{mode,ids:selected,outline:true}),'',canExport,'download'));
+    return [item,selectedItem];
   }
   function editItems(){
     const enabled=!!vertices.size&&!pending;
@@ -446,7 +451,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       command('游标到所选',()=>{cursor.splice(0,2,...uvBounds(mesh.points,vertices).center);refresh();ctx.onChange();},'',enabled),
       command('游标到原点',()=>{cursor.splice(0,2,0,1);refresh();ctx.onChange();}),null,
       command(vertices.size?'从所选 UV 创建参数化图形':'新建参数化图形',marking,'',available,'marking'),
-      exportMenu()];
+      ...exportMenu()];
   }
   const modeItems=()=>[...modes.map((name,i)=>command('UV '+name+'选择',()=>chooseMode(i),
     String(i+1),true,modeIcons[i])),null,check('同步选择','link')];
