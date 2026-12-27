@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as T from 'three';
+import {PhysicalPathTracingMaterial} from 'three-gpu-pathtracer';
+import {tracePages,traceTileCache} from '../public/trace-tiles.mjs';
+import {tracePageTable} from '../public/trace-page-table.mjs';
+
+test('disconnected UDIM islands and multiple channels share one overview and retain each fallback transform',()=>{
+  const source=new T.MeshStandardMaterial({color:0x808080,roughness:.5});
+  const base=new T.Texture();
+  base.offset.set(.375,.125);
+  source.map=base;
+  const overview=new T.Texture(),pages=[{number:1001,channel:'color'},{number:1999,channel:'roughness'},
+    {number:1999,channel:'color'}];
+  tracePages(source,{atlas:overview,pages,cols:2,tiles:pages});
+  const geo=new T.PlaneGeometry(),other=new T.PlaneGeometry();
+  const uv=other.attributes.uv;
+  for(let i=0;i<uv.count;i++)uv.setXY(i,8+uv.getX(i),uv.getY(i)-99);
+  const cache=traceTileCache(),shader=new PhysicalPathTracingMaterial(),table=tracePageTable(shader);
+  try{
+    const m=cache.resolve(source,geo);
+    assert.equal(cache.resolve(source,other),m);
+    assert.notEqual(m,source);
+    assert.equal(m.roughness,1);
+    assert.equal(source.roughness,.5);
+    assert.equal(source.map,base);
+    const packed=table.expand([m.map,m.roughnessMap]);
+    assert.deepEqual(packed.textures,[base,m.roughnessMap,overview]);
+    const plan={atlas:[1024,1024],layers:[[1,1],[1,1],[511,511]],offsets:[[0,0,0],[1,0,0],[31,33,2]]};
+    const rects=new Int32Array(8);
+    packed.bind(plan,rects);
+    assert.equal(shader.defines.ARACHNE_UDIM_PAGES,1);
+    assert.deepEqual([rects[0],rects[4]],[9*1024,18*1024]);
+    const {data,width,height}=shader.uniforms.arachneUdimPages.value.image;
+    const read=(row,index)=>[...data.subarray(4*(row*width+index),4*(row*width+index+1))];
+    assert.equal(height,2);
+    assert.deepEqual(read(0,0),[4127,2081,256,-256]);
+    assert.deepEqual(read(1,0),[0,0,0,0]);
+    assert.deepEqual(read(0,998),[4127,2337,256,-255]);
+    assert.deepEqual(read(1,998),[4383,2081,255,256]);
+    assert.deepEqual(read(1,999),[.5,.5,.5,1]);
+    assert.deepEqual(read(0,1000),[1,0,.375,0]);
+    assert.deepEqual(read(0,1001).map(x=>x+0),[0,1,.125,0]);
+    assert.ok(Math.abs(read(0,999)[0]-source.color.r)<1e-6);
+    base.offset.x=.125;
+    assert.notEqual(cache.resolve(source,other),m);
+    tracePages(source,null);
+    assert.equal(cache.resolve(source,other),source);
+    assert.equal(table.expand([base]),null);
+    assert.equal(shader.defines.ARACHNE_UDIM_PAGES,undefined);
+    assert.equal(shader.uniforms.arachneUdimPages,undefined);
+  }finally{
+    cache.prune(true);table.dispose();shader.dispose();geo.dispose();other.dispose();
+    source.dispose();base.dispose();overview.dispose();
+  }
+});

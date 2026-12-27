@@ -1,0 +1,41 @@
+// The packet is present only for live materials with independent UDIM
+// channels. Its first 999 cells point into the existing packed atlas. The
+// three tail cells carry the shared map's original multiplier and transform.
+#ifdef ARACHNE_UDIM_PAGES
+uniform highp sampler2D arachneUdimPages;
+vec4 arachnePage(int row, int cell) {
+    return texelFetch(arachneUdimPages, ivec2(cell, row), 0);
+}
+#endif
+
+vec4 arachneSampleTexture(vec3 coord) {
+    ivec4 tile = arachneTiles[int(coord.z)];
+    #ifdef ARACHNE_UDIM_PAGES
+    int flag = textureSize(textures, 0).x * 9;
+    int row = tile.x / flag - 1;
+    if (row >= 0) {
+        tile.x %= flag;
+        vec2 uv = vec2(coord.x, 1. - coord.y);
+        vec2 origin = floor(uv);
+        if (all(greaterThanEqual(origin, vec2(0.))) && origin.x < 10. && origin.y < 100.) {
+            int number = int(origin.x) + 10 * int(origin.y);
+            if (number < 999) {
+                vec4 rect = arachnePage(row, number);
+                if (rect.z > 0.) {
+                    vec2 local = uv - origin;
+                    local.y = 1. - local.y;
+                    vec4 value = arachneReadRect(ivec4(abs(rect)), local);
+                    // The shared sheet contains both linear data and sRGB
+                    // images. Opacity lives in its own channel.
+                    if (rect.w < 0.) value = sRGBTransferEOTF(value);
+                    return vec4(value.rgb, 1.);
+                }
+            }
+        }
+        vec3 p = vec3(coord.xy, 1.);
+        vec2 baseUV = vec2(dot(arachnePage(row, 1000).xyz, p), dot(arachnePage(row, 1001).xyz, p));
+        return arachneReadRect(tile, baseUV) * arachnePage(row, 999);
+    }
+    #endif
+    return arachneReadRect(tile, coord.xy);
+}

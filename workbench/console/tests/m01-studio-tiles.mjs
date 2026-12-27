@@ -6,6 +6,8 @@ import path from 'node:path';
 import sharp from 'sharp';
 
 await withUVBrowser(async({base,project,page})=>{
+  const far=process.argv.includes('--trace-far');
+  const [du,dv]=far?[8,99]:[1,1];
   const route=base+'/api/projects/'+project;
   const read=async()=> (await fetch(route)).json();
   async function run(op,data){
@@ -17,12 +19,12 @@ await withUVBrowser(async({base,project,page})=>{
   }
   const ink=Object.values((await read()).paint.assets).find(asset=>asset.name.includes('M-01'));
   const layout={
-    Porcelain:{size:512,tiles:[{number:1012,size:4096,color:'#ef1010',maps:{roughness:{asset:ink.id}}}]},
+    Porcelain:{size:512,tiles:[{number:1001+du+dv*10,size:4096,color:'#ef1010',maps:{roughness:{asset:ink.id}}}]},
     Signal:{size:512,tiles:[{number:1001,color:'#10ef10'}]}
   };
   await run('commands',{operations:[{op:'textureLayout',layout}]});
   const {layout:parts}=await run('mesh-edit',{preview:true,uvMaterial:'Porcelain',uvSet:0});
-  const changes=parts.map(({node,primitive,vertices})=>({node,primitive,points:vertices.map(([u,v],i)=>[i,u+1,v-1])}));
+  const changes=parts.map(({node,primitive,vertices})=>({node,primitive,points:vertices.map(([u,v],i)=>[i,u+du,v-dv])}));
   await run('mesh-edit',{operation:{type:'uvEdit',material:'Porcelain',udim:true,changes}});
   const before=await read();
   const answer=await fetch(base+'/api/extensions',{method:'POST',headers:{Origin:base,'Content-Type':'application/json','X-Arachne-Panel':'extensions'},
@@ -37,6 +39,8 @@ await withUVBrowser(async({base,project,page})=>{
     }
   });
   page.on('console',msg=>{if(msg.type()==='error')console.log(msg.text().slice(0,300));});
+  if(far)await page.addInitScript(()=>localStorage.setItem('arachne-viewport-sampling-v1',
+    JSON.stringify({maxSamples:2,denoise:false,adaptive:false})));
   await page.goto(base+'/paint.html?project='+project);
   await page.locator('[data-area-mode=material]:enabled').first().click();
   await page.locator('.editor-viewport[data-state=ready]:visible').first().waitFor();
@@ -73,6 +77,25 @@ await withUVBrowser(async({base,project,page})=>{
   }
   console.log('Studio UDIM PNG',info.width,info.height,{red,green,clear});
   assert.ok(red>5000&&green>250&&clear>20000);
+  if(far){
+    await studio.getByRole('button',{name:'关闭',exact:true}).click();
+    await page.setViewportSize({width:1100,height:720});
+    const view=page.locator('.editor-viewport[data-state=ready]:visible').first();
+    await page.locator('[data-flow="viewport.shading.path-traced"]:visible').first().click();
+    await page.mouse.move(2,2);
+    await view.locator('xpath=self::*[@data-render-phase="ready"]').waitFor({timeout:120000});
+    const bytes=await view.locator(':scope > canvas').first().screenshot();
+    if(process.env.ARACHNE_ADDON_SHOTS)await fs.writeFile(path.join(process.env.ARACHNE_ADDON_SHOTS,'trace-1999.png'),bytes);
+    const samples=await sharp(bytes).removeAlpha().raw().toBuffer();
+    let shell=0,trim=0;
+    for(let i=0;i<samples.length;i+=3){
+      const r=samples[i],g=samples[i+1],b=samples[i+2];
+      if(r>60&&r>g*1.6&&r>b*1.6)shell++;
+      if(g>60&&g>r*1.6&&g>b*1.6)trim++;
+    }
+    console.log('M-01 traced UDIM 1999 and 1001',{shell,trim});
+    assert.ok(shell>900&&trim>180);
+  }
   assert.equal((await read()).revision,before.revision);
   assert.deepEqual(bad,[]);
 });

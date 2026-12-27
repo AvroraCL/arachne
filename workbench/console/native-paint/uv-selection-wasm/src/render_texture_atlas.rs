@@ -171,8 +171,7 @@ pub(super) fn sampling_shader(source: &str, layers: usize, sequence: bool) -> Op
         r#"
         uniform sampler2DArray textures;
         uniform highp ivec4 arachneTiles[{layers}];
-        vec4 arachneSampleTexture(vec3 coord) {{
-          ivec4 tile = arachneTiles[int(coord.z)];
+        vec4 arachneReadRect(ivec4 tile, vec2 uvCoord) {{
           ivec2 extent = textureSize(textures,0).xy;
           int layer = tile.y / extent.y;
           int modes = tile.x / extent.x;
@@ -183,14 +182,14 @@ pub(super) fn sampling_shader(source: &str, layers: usize, sequence: bool) -> Op
           if (modes != 0) {{
             vec2 halfPixel = .5/vec2(size);
             ivec2 mode = ivec2(modes%3,modes/3);
-            vec2 mirrored = 1.-abs(mod(coord.xy,2.)-1.);
-            vec2 uv = mix(coord.xy,mirrored,equal(mode,ivec2(2)));
-            coord.xy = mix(uv,clamp(uv,halfPixel,1.-halfPixel),notEqual(mode,ivec2(0)));
+            vec2 mirrored = 1.-abs(mod(uvCoord,2.)-1.);
+            vec2 uv = mix(uvCoord,mirrored,equal(mode,ivec2(2)));
+            uvCoord = mix(uv,clamp(uv,halfPixel,1.-halfPixel),notEqual(mode,ivec2(0)));
           }}
           #ifndef ARACHNE_PRECISE_MAPS
-          if (all(equal(size,extent))) return texture(textures,vec3(coord.xy,float(layer)));
+          if (all(equal(size,extent))) return texture(textures,vec3(uvCoord,float(layer)));
           #endif
-          vec2 pos = fract(coord.xy) * vec2(size) - .5;
+          vec2 pos = fract(uvCoord) * vec2(size) - .5;
           ivec2 lo = ivec2(floor(pos));
           #ifndef ARACHNE_PRECISE_MAPS
           // Hardware bilinear away from seams. At a seam the neighbouring
@@ -206,7 +205,9 @@ pub(super) fn sampling_shader(source: &str, layers: usize, sequence: bool) -> Op
           vec4 top = mix(texelFetch(textures,ivec3(a,layer),0),texelFetch(textures,ivec3(b.x,a.y,layer),0),f.x);
           vec4 bottom = mix(texelFetch(textures,ivec3(a.x,b.y,layer),0),texelFetch(textures,ivec3(b,layer),0),f.x);
           return mix(top,bottom,f.y);
-        }}"#
+        }}
+        {}"#,
+        include_str!("udim_sampling.glsl")
     );
     let shader = source
         .replace(SAMPLE, "arachneSampleTexture(")

@@ -63,10 +63,42 @@ export async function checkTraceEdits(page){
       for(let i=0;i<packed.count;i++)packed.setX(i,.25);
       packed.needsUpdate=true;
       const packedEdit=await sample();
-      return {base,tint,map,offset,back,uvEdit,replaced,interleaved,packedEdit};
+      const {tracePages}=await import('/trace-tiles.mjs');
+      const canvas=document.createElement('canvas');
+      canvas.width=canvas.height=512;
+      const ctx=canvas.getContext('2d');
+      ctx.fillStyle='#00ff00';ctx.fillRect(0,0,256,256);
+      // A four-pixel stripe on the last valid UDIM page. Packing the entire
+      // numerical span into 2048 px destroys the stripe before tracing.
+      ctx.fillStyle='#fff';ctx.fillRect(256,0,256,256);
+      ctx.fillStyle='#f00';ctx.fillRect(382,0,4,256);
+      const atlas=new T.CanvasTexture(canvas);
+      atlas.flipY=false;atlas.generateMipmaps=false;atlas.minFilter=T.LinearFilter;
+      const pages=[1001,1999].map(number=>({number,channel:'emission'}));
+      const at=async(x,y)=>{
+        for(let i=0;i<packed.count;i++)packed.setXY(i,x+(.5-i%2)*.01,y+(.5-(i>>1))*.01);
+        packed.needsUpdate=true;
+        return sample();
+      };
+      try{
+        material.emissiveMap=null;material.emissive.set(0x0000ff);
+        tracePages(material,{pages,tiles:pages,cols:2,cell:256,atlas});
+        const last=await at(8.5,-98.5),size=trace.textureSampling().sources;
+        const missing=await at(4.5,-6.5),first=await at(.5,.5);
+        ctx.fillStyle='#0f0';ctx.fillRect(382,0,4,256);atlas.needsUpdate=true;
+        const repainted=await at(8.5,-98.5);
+        tracePages(material,null);
+        const cleared=await sample();
+        return {base,tint,map,offset,back,uvEdit,replaced,interleaved,packedEdit,
+          last,missing,first,repainted,cleared,size};
+      }finally{atlas.dispose();}
     }finally{trace.dispose();texture.dispose();material.dispose();mesh.geometry.dispose();renderer.dispose();}
   });
   console.log('Live trace edits',samples);
   for(const key of ['base','map','back','replaced','packedEdit'])assert.ok(samples[key][0]-samples[key][1]>128,key);
   for(const key of ['tint','offset','uvEdit','interleaved'])assert.ok(samples[key][1]-samples[key][0]>128,key);
+  assert.ok(samples.last[0]>180&&samples.last[1]<30&&samples.last[2]<30,'last tile stripe');
+  assert.ok(samples.size.every(([w,h])=>w<=512&&h<=512),'unused rows must not consume atlas space');
+  for(const key of ['first','repainted'])assert.ok(samples[key][1]>180&&samples[key][2]<30,key);
+  for(const key of ['missing','cleared'])assert.ok(samples[key][2]>180&&samples[key][1]<30,key);
 }

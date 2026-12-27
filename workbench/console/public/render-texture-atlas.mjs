@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {tracePageTable} from './trace-page-table.mjs';
 import {resourceBudget} from './resource-budget.mjs';
 import {FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
 import {capacity,planRenderTextures,renderTextureShader} from './uv-selection-geometry.mjs';
@@ -27,6 +28,7 @@ function resizeTexture(source,width,height){
 // while sharing pages. Normals and scalar maps are never colour-converted.
 export function useRenderTextureAtlas(engine,renderer,settings,{shared=false,sequence=false}={}){
   const material=engine._pathTracer.material;
+  const pageTable=tracePageTable(material);
   const originalTexture=material.textures;
   if(settings?.bitDepth>8||settings?.fileFormat==='OPEN_EXR')material.defines.ARACHNE_PRECISE_MAPS=1;
   const target=new THREE.WebGLArrayRenderTarget(1,1,1,{
@@ -49,7 +51,8 @@ export function useRenderTextureAtlas(engine,renderer,settings,{shared=false,seq
   const reset=()=>{uploaded=[];};
   renderer.domElement.addEventListener('webglcontextrestored',reset);
   let plan={atlas:[1,1],layers:[],reduced:false},sources=[];
-  target.texture.setTextures=(output,textures)=>{
+  target.texture.setTextures=(output,input)=>{
+    const tiled=pageTable.expand(input),textures=tiled?.textures??input;
     sources=textures.map(texture=>[texture.image?.width,texture.image?.height]);
     const previous=output.getRenderTarget(),autoClear=output.autoClear;
     const face=output.getActiveCubeFace(),mip=output.getActiveMipmapLevel();
@@ -77,14 +80,14 @@ export function useRenderTextureAtlas(engine,renderer,settings,{shared=false,seq
         maxEdge=Math.max(1,Math.floor(edge/2));
       }
     }finally{output.setRenderTarget(previous,face,mip);}
-    if(textures.length&&textures.length!==layerCount){
+    if(input.length&&input.length!==layerCount){
       // Other extensions (ocean, studio floor) may have patched this shader
       // after the first upload. Resize only our uniform on subsequent loads.
       const current=material.fragmentShader;
       material.fragmentShader=layerCount?
-        current.replace('arachneTiles['+layerCount+']','arachneTiles['+textures.length+']'):
-        renderTextureShader(current,textures.length,sequence);
-      layerCount=textures.length;
+        current.replace('arachneTiles['+layerCount+']','arachneTiles['+input.length+']'):
+        renderTextureShader(current,input.length,sequence);
+      layerCount=input.length;
       material.uniforms.arachneTiles={value:new Int32Array(4*layerCount)};
       material.needsUpdate=true;
     }
@@ -100,7 +103,7 @@ export function useRenderTextureAtlas(engine,renderer,settings,{shared=false,seq
         const [x,y,page]=plan.offsets[index];
         const modes=wrapCode(source.wrapS)+3*wrapCode(source.wrapT);
         const rect=[x+modes*plan.atlas[0],y+page*plan.atlas[1],width,height];
-        material.uniforms.arachneTiles.value.set(rect,index*4);
+        if(index<layerCount)material.uniforms.arachneTiles.value.set(rect,index*4);
         const key=[source.id,source.version,source.source?.version,...rect].join('/');
         if(shared&&uploaded[index]===key&&!source.isVideoTexture&&!source.isRenderTargetTexture)continue;
         const texture=width===size[0]&&height===size[1]?source:resizeTexture(source,width,height);
@@ -122,6 +125,7 @@ export function useRenderTextureAtlas(engine,renderer,settings,{shared=false,seq
           if(!shared||texture!==source)texture.dispose();
         }
       }
+      if(tiled)tiled.bind(plan,material.uniforms.arachneTiles.value);
     }finally{
       quad.material.uniforms.sourceImage.value=null;
       output.setRenderTarget(previous,face,mip);
@@ -133,6 +137,7 @@ export function useRenderTextureAtlas(engine,renderer,settings,{shared=false,seq
     report:()=>({...plan,sources,pages,uploads}),
     dispose(){
       renderer.domElement.removeEventListener('webglcontextrestored',reset);
+      pageTable.dispose();
       material.textures=originalTexture;target.dispose();quad.material.dispose();quad.dispose();
     }
   };
