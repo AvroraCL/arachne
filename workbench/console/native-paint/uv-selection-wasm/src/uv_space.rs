@@ -72,9 +72,9 @@ impl Space {
         // Fall back to the full-atlas packer via the UI on highly fragmented UVs.
         (self.0.len() <= 4096).then_some(())
     }
-    pub(super) fn pack(
+    pub(super) fn pack<'a>(
         &self,
-        charts: &[Chart],
+        charts: impl ExactSizeIterator<Item = &'a Chart>,
         scale: f64,
         pad: f64,
         rotate: bool,
@@ -118,4 +118,163 @@ impl Space {
         }
         Some(placed)
     }
+}
+
+// Skyline placement cannot use cavities under an overhanging rectangle.
+// Reuse the partial packer's empty-rectangle index for modest full layouts,
+// trying the long-side order and an alternative biased toward bulkier charts.
+// The skyline scale is a lower bound throughout. No change for equal fits.
+pub(super) fn improve_skyline(
+    charts: &[Chart],
+    size: [f64; 2],
+    pad: f64,
+    rotate: bool,
+    keep_size: bool,
+    baseline: f64,
+) -> Option<(f64, Vec<Placement>)> {
+    if !(2..=256).contains(&charts.len()) || keep_size && baseline > 0. {
+        return None;
+    }
+    let mut area = 0.;
+    let mut border = 0.;
+    for c in charts {
+        area += c.size[0] * c.size[1];
+        border += pad * (c.size[0] + c.size[1]);
+    }
+    // Sum of padded rectangle areas is a hard bound on usable scale:
+    // sum((w*s+pad)*(h*s+pad)) <= (width-pad)*(height-pad).
+    let capacity = (size[0] - pad) * (size[1] - pad) - pad * pad * charts.len() as f64;
+    if capacity <= 0. {
+        return None;
+    }
+    let bound = 2. * capacity / (border + (border * border + 4. * area * capacity).sqrt());
+    let original = size[0].max(size[1]);
+    if keep_size && bound < original * (1. - 1e-12) {
+        return None;
+    }
+    let space = Space::reserve(&[], pad, size)?;
+    let mut floor = baseline;
+    let mut best = None;
+    let mut order: Vec<_> = (0..charts.len()).collect();
+    for bulky_first in [false, true] {
+        if bulky_first {
+            let score = |i: usize| {
+                let [w, h] = charts[i].size;
+                w + h + w.min(h)
+            };
+            order.sort_by(|&a, &b| score(b).total_cmp(&score(a)));
+            if order.iter().copied().eq(0..charts.len()) {
+                break;
+            }
+        }
+        let mut ceiling = bound;
+        for _ in 0..if keep_size { 1 } else { 10 } {
+            if !keep_size && ceiling <= floor * 1.0001 {
+                break;
+            }
+            let scale = if keep_size {
+                original
+            } else {
+                (floor + ceiling) * 0.5
+            };
+            if let Some(placed) = space.pack(order.iter().map(|&i| &charts[i]), scale, pad, rotate)
+            {
+                let mut restored = vec![placed[0]; placed.len()];
+                for (&index, p) in order.iter().zip(placed) {
+                    restored[index] = p;
+                }
+                if keep_size {
+                    return Some((scale, restored));
+                }
+                floor = scale;
+                best = Some((scale, restored));
+            } else {
+                ceiling = scale;
+            }
+        }
+    }
+    best
+}
+
+// A carefully laid out sheet can beat both greedy packers. Preserve at
+// least one separating axis per pair and tighten the same layout before
+// trying to reorder it. The two dependency graphs run left-to-right and
+// top-to-bottom, so a single pass per axis yields the shortest feasible span.
+pub(super) fn compact_existing(
+    charts: &[Chart],
+    size: [f64; 2],
+    pad: f64,
+    keep_size: bool,
+    baseline: f64,
+) -> Option<(f64, Vec<Placement>)> {
+    if !(2..=256).contains(&charts.len()) {
+        return None;
+    }
+    let mut previous = vec![[Vec::new(), Vec::new()]; charts.len()];
+    let mut upper = f64::INFINITY;
+    let original = size[0].max(size[1]);
+    for (i, a) in charts.iter().enumerate() {
+        for k in 0..2 {
+            if a.size[k] <= 0. {
+                return None;
+            }
+            upper = upper.min((size[k] - 2. * pad) / a.size[k]);
+        }
+        for (j, b) in charts[..i].iter().enumerate() {
+            let delta = [0, 1]
+                .map(|k| (a.min[k] - b.min[k] - b.size[k]).max(b.min[k] - a.min[k] - a.size[k]));
+            let axis = usize::from(delta[1] > delta[0]);
+            if delta[axis] < 0. {
+                return None;
+            }
+            if a.min[axis] > b.min[axis] {
+                previous[i][axis].push(j);
+            } else {
+                previous[j][axis].push(i);
+            }
+        }
+    }
+    let order = [0, 1].map(|k| {
+        let mut ids: Vec<_> = (0..charts.len()).collect();
+        ids.sort_by(|&i, &j| charts[i].min[k].total_cmp(&charts[j].min[k]));
+        ids
+    });
+    let fit = |scale: f64| -> Option<Vec<Placement>> {
+        let mut points = vec![[0.; 2]; charts.len()];
+        let mut ends = vec![0.; charts.len()];
+        for k in 0..2 {
+            for &i in &order[k] {
+                let start = previous[i][k].iter().fold(pad, |a, &j| a.max(ends[j]));
+                points[i][k] = start;
+                ends[i] = start + (charts[i].size[k] * scale).ceil() + pad;
+                if ends[i] > size[k] {
+                    return None;
+                }
+            }
+        }
+        Some(
+            points
+                .into_iter()
+                .map(|[x, y]| Placement { x, y, turn: false })
+                .collect(),
+        )
+    };
+    if keep_size {
+        return fit(original).map(|positions| (original, positions));
+    }
+    let mut lower = baseline;
+    let mut result = None;
+    for _ in 0..16 {
+        if upper <= lower * 1.00001 {
+            break;
+        }
+        let scale = (upper + lower) * 0.5;
+        if let Some(positions) = fit(scale) {
+            lower = scale;
+            result = Some((scale, positions));
+        } else {
+            upper = scale;
+        }
+    }
+    result
 }

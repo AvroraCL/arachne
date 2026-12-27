@@ -23,6 +23,8 @@ struct Header {
     #[serde(default)]
     recover: bool,
     #[serde(default)]
+    compact: bool,
+    #[serde(default)]
     report: bool,
     keep_size: bool,
 }
@@ -125,6 +127,7 @@ pub fn pack(bytes: &[u8], header: usize) -> Result<Vec<u8>> {
             repair: h.repair,
             share: h.share,
             recover: h.recover,
+            compact: h.compact,
             report: h.report,
             keep_size: h.keep_size,
         },

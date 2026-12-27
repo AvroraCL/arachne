@@ -11,7 +11,7 @@ const {id,revision,source:{material}}=original;
 const {read,travel}=await import('../store.mjs');
 const {editProjectMesh,stopMeshWorker}=await import('../mesh-edit.mjs');
 const {unpack}=await import('../mesh-glb.mjs');
-const {readUVLayout,analyzeUVLayout}=await import('../mesh-uv.mjs');
+const {readUVLayout,analyzeUVLayout,planUVAtlas}=await import('../mesh-uv.mjs');
 const size=[4096,4096];
 const source=async project=>unpack(await readFile(project.source.reviewSource));
 const file=await source(original),{layout}=readUVLayout(file,material);
@@ -127,6 +127,42 @@ try{
   assert.ok(welded.paint.uvTransfers.some(t=>t.material===material));
   travel(id,welded.revision,'undo');
   assert.deepEqual(readUVLayout(await source(read(id)),material).layout.map(corners),layout.map(corners));
+  for(const dims of [[4096,4096],[8192,8192],[8192,2048],[2048,8192]]){
+    for(const method of ['pack','unwrap']){
+      const config={type:'uvAtlas',method,size:dims,material,margin:8,rotate:true,angle:60};
+      const fast=planUVAtlas(file,config,true);
+      const compact=planUVAtlas(file,{...config,compact:true},true);
+      assert.equal(compact.count,fast.count);
+      assert.ok(compact.area>fast.area+.015,method+" "+dims+" "+fast.area+" → "+compact.area);
+      if(method==='pack'&&dims[0]===dims[1])assert.ok(compact.area>.90);
+      const boxes=[];
+      for(const [k,part] of compact.coords.entries()){
+        if(method==='unwrap')continue;
+        const charts=new Map();
+        for(const [j,[u,v]] of part.entries()){
+          const island=layout[k].islands[Math.floor(j/3)],x=u*dims[0],y=v*dims[1];
+          const b=charts.get(island)??[Infinity,Infinity,-Infinity,-Infinity];
+          charts.set(island,[Math.min(b[0],x),Math.min(b[1],y),Math.max(b[2],x),Math.max(b[3],y)]);
+        }
+        boxes.push(...charts.values());
+      }
+      for(const [i,[l,t,r,b]] of boxes.entries()){
+        assert.ok(Math.min(l,t,dims[0]-r,dims[1]-b)>=7.9999);
+        for(const [x,y,u,v] of boxes.slice(0,i))assert.ok(Math.max(x-r,y-b,l-u,t-v)>=7.9999);
+      }
+    }
+  }
+  const exact={type:'uvAtlas',method:'pack',material,margin:8,rotate:true,keepSize:true,size:[8192,8192]};
+  assert.throws(()=>planUVAtlas(file,exact,true),/原尺寸/);
+  const requested={...exact,compact:true},expected=planUVAtlas(file,requested,true);
+  const active=read(id);
+  await editProjectMesh(active,{operation:requested,revision:active.revision});
+  const compactDoc=read(id),newFile=await source(compactDoc);
+  assert.equal(inspect(newFile).overlap.length,0);
+  assert.deepEqual(readUVLayout(newFile,material).layout.map(corners),expected.coords.map(p=>p.map(v=>v.map(Math.fround))));
+  travel(id,compactDoc.revision,'undo');
+  assert.deepEqual(readUVLayout(await source(read(id)),material).layout.map(corners),layout.map(corners));
+  console.log('PASS M-01 compact rectangular and square pack, unwrap and 8K original scale');
   console.log('PASS M-01 stitch and undo',edge,peer,stitch.angle,stitch.scale);
   console.log('PASS M-01 paired correction, area x'+(candidate.area/baseline.area).toFixed(3),candidate.report);
 }finally{stopMeshWorker();}

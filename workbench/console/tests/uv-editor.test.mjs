@@ -944,3 +944,30 @@ test('stitching matches seam endpoints at f32 precision, respects rectangular te
   for(const p of shape.points)p[0]+=1;
   assert.equal(stitchCandidates(shape,size).hits.length,0);
 });
+
+test('compact placement can use cavities with rotation disabled and preserve the requested texel scale',async()=>{
+  const {uvAtlas}=await import('../public/uv-selection-geometry.mjs');
+  const rects=[[1,6],[6,1],[5,6],[1,7]];
+  const parts=rects.map(([w,h])=>({
+    uv:[[0,0],[w/8,0],[w/8,h/8],[0,h/8]],positions:[[0,0,0],[w,0,0],[w,h,0],[0,h,0]],
+    indices:[0,1,2,0,2,3],islands:[0,0]
+  }));
+  const request={margin:8,size:[512,512],rotate:false,keepSize:true,parts};
+  assert.throws(()=>uvAtlas(request),/放不下原尺寸/);
+  const packed=uvAtlas({...request,compact:true});
+  assert.equal(packed.area,49/64);
+  const mesh=uvTopology(packed.coords.map(vertices=>({vertices,corners:[0,1,2,3,4,5],islands:[0,0]})));
+  checkPacking(mesh,8/512);
+  for(const [i,points] of packed.coords.entries()){
+    assert.deepEqual(points[2].map((v,k)=>v-points[0][k]),rects[i].map(n=>n/8));
+  }
+  const cubeBytes=cube();
+  for(const method of ['pack','unwrap']){
+    const baseline=atlas(cubeBytes,method,{size:[2048,1024]});
+    const run=op=>evaluateMesh(cubeBytes,{operation:op,preview:true});
+    const fast=await run(baseline),best=await run({...baseline,compact:true});
+    assert.ok(best.area>=fast.area);
+    assert.deepEqual(await run({...baseline,compact:false}),fast);
+    await assert.rejects(run({...baseline,compact:'1'}),/布局参数/);
+  }
+});

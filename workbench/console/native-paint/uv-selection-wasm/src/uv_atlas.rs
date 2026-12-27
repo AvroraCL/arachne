@@ -46,6 +46,8 @@ struct Request {
     #[serde(default)]
     recover: bool,
     #[serde(default)]
+    compact: bool,
+    #[serde(default)]
     report: bool,
     #[serde(default, rename = "keepSize")]
     keep_size: bool,
@@ -345,7 +347,7 @@ pub(crate) fn unwrap_mesh(positions: Vec<Point>, indices: Vec<usize>) -> Result<
     };
     let layout = layout(Request {
         parts: vec![part], angle: Some(55.), margin: 2, size: None, rotate: true,
-        normalize: false, correct: false, repair: false, share: false, recover: false, report: false, keep_size: false,
+        normalize: false, correct: false, repair: false, share: false, recover: false, compact: false, report: false, keep_size: false,
     }, 1024)?;
     Ok(layout.coords.into_iter().next().unwrap())
 }
@@ -490,7 +492,7 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
     for _ in 0..if req.keep_size { 1 } else { 22 } {
         let scale = if req.keep_size { longest_side } else { (lo + hi) * 0.5 };
         let placed = if let Some(space) = &reserved {
-            space.pack(&charts, scale, pad, req.rotate)
+            space.pack(charts.iter(), scale, pad, req.rotate)
         } else {
             place(&charts, scale, pad, req.rotate, size)
         };
@@ -499,6 +501,24 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
             result = Some(placed);
         } else {
             hi = scale;
+        }
+    }
+    // Never discard a successful skyline candidate for a smaller one.
+    // Omitted size is the legacy packing convention (including model import).
+    if req.compact && req.size.is_some() && reserved.is_none() && !(req.keep_size && result.is_some()) {
+        if req.angle.is_none() && !req.normalize && !req.correct {
+            if let Some((scale, placed)) = super::uv_space::compact_existing(
+                &charts, size, pad, req.keep_size, lo,
+            ) {
+                lo = scale;
+                result = Some(placed);
+            }
+        }
+        if let Some((scale, placed)) = super::uv_space::improve_skyline(
+            &charts, size, pad, req.rotate, req.keep_size, lo,
+        ) {
+            lo = scale;
+            result = Some(placed);
         }
     }
     // Correction preserves chart area. Prefer the existing density over
