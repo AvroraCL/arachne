@@ -180,7 +180,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const before=mesh,origin=project.origin(),snapshot=pins,size=[resolution(),resolution(1)];
     const operation={type:'uvRelax',material:material(),set:uvSet,selected:[...vertices],pins:[...pins],keepPaint:keepPaint()};
     showUVRelax({material:operation.material,set:uvSet,layout:mesh.layout,size,selected:vertices.size,signal,focus,
-      preview:()=>bridge.editMesh(origin,{operation,preview:true,uvSize:size}),
+      preview:()=>bridge.editMesh(origin,{operation,preview:true,uvSize:size,uvAdaptive:true}),
       async commit(changes){
         const current=project.origin();
         if(current.id!==origin.id||current.revision!==origin.revision||mesh!==before||snapshot!==pins||

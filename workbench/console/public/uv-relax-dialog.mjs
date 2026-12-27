@@ -21,6 +21,7 @@ function comparison(canvas,layout,changes,size){
     }
   }
   const g=canvas.getContext('2d');
+  g.resetTransform();
   const scale=Math.min((canvas.width-56)/(right-left),(canvas.height-56)/(bottom-top));
   if(!Number.isFinite(scale))return ()=>{};
   g.translate(canvas.width/2,canvas.height/2);
@@ -45,6 +46,9 @@ export function showUVRelax({material,set,layout,size,selected,preview,commit,fo
       <section>
         <strong></strong>
         <p></p>
+        <fieldset hidden>
+          <label title="沿松弛方向尝试不同距离，只保留改善拉伸的移动。取消勾选使用原步长。">自适应步长<input type="checkbox" name="adaptive" checked></label>
+        </fieldset>
         <output aria-live="polite">正在计算局部拉伸…</output>
         <table hidden>
           <thead><tr><th>拉伸</th><th>当前</th><th>松弛后</th></tr></thead>
@@ -60,15 +64,28 @@ export function showUVRelax({material,set,layout,size,selected,preview,commit,fo
     </div>
     <footer class="paint-form-footer"><span role="alert"></span><button type="button">取消</button><button type="submit" disabled>应用</button></footer>
   </form>`;
-  const el=q=>dialog.querySelector(q),form=el('form'),{original,override}=form.elements;
+  const el=q=>dialog.querySelector(q),form=el('form'),{original,override,adaptive}=form.elements;
   const output=el('output'),message=el('.uv-atlas-warning'),error=el('[role=alert]');
   const apply=el('[type=submit]'),cancel=el('[type=button]');
   el('header span').textContent='UV '+(set+1);
   el('strong').textContent=material;
   el('p').textContent=(selected?'已选 '+selected+' 个顶点':'全部内部顶点')+'，固定点和边界不动。';
   let changes,writing=false,confirm=false;
-  function display(result){
+  function display(classic){
+    const result=adaptive.checked&&classic.adaptive||classic;
     const {moved,faces,before,after}=result;
+    changes=null;apply.disabled=true;override.checked=original.checked=confirm=false;
+    el('table').hidden=override.closest('fieldset').hidden=original.closest('fieldset').hidden=true;
+    el('tbody').replaceChildren();
+    message.textContent=error.textContent='';
+    adaptive.closest('fieldset').hidden=!classic.adaptive||!classic.moved;
+    adaptive.onchange=()=>display(classic);
+    if(!moved&&classic.moved){
+      output.textContent='本次未找到降低拉伸的步长';
+      message.textContent='已保留原布局。可取消勾选自适应步长，检查原松弛结果。';
+      comparison(el('canvas'),layout,classic.changes,size)(true);
+      return;
+    }
     if(!moved){
       output.textContent='没有可移动的内部顶点';
       message.textContent='检查选区和固定点。已均匀分布的顶点也可能无需调整。';
@@ -99,9 +116,9 @@ export function showUVRelax({material,set,layout,size,selected,preview,commit,fo
   form.onsubmit=async event=>{
     event.preventDefault();
     if(!changes||writing||confirm&&!override.checked)return;
-    writing=true;apply.disabled=cancel.disabled=override.disabled=true;error.textContent='';
+    writing=true;apply.disabled=cancel.disabled=adaptive.disabled=override.disabled=true;error.textContent='';
     try{await commit(changes);dialog.close();}
-    catch(e){writing=false;apply.disabled=cancel.disabled=override.disabled=false;error.textContent=e.message;}
+    catch(e){writing=false;apply.disabled=cancel.disabled=adaptive.disabled=override.disabled=false;error.textContent=e.message;}
   };
   const close=()=>dialog.close();
   cancel.onclick=close;

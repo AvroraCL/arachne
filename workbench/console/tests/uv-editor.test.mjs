@@ -425,6 +425,44 @@ test('native UV relaxation respects pins and restores the center of a distorted 
   await assert.rejects(evaluateMesh(bytes,{operation:{...operation,pins:[center]}}),/内部顶点/);
 });
 
+test('adaptive UV relaxation limits overshoot, skips a correct map and keeps legacy writes unchanged',async()=>{
+  function fan(x,y){
+    const file=unpack(cube()),out=writer(file.doc,file.bin),part=file.doc.meshes[0].primitives[0];
+    const material=file.doc.materials[part.material].name;
+    delete part.extras;
+    part.attributes={POSITION:out.attribute([0,0,0,1,0,0,1,1,0,0,1,0,x,y,0],'VEC3',5126),
+      TEXCOORD_0:out.attribute([0,0,1,0,1,1,0,1,.7,.3],'VEC2',5126)};
+    part.indices=out.attribute([0,1,4,1,2,4,2,3,4,3,0,4],'SCALAR',5125);
+    const bytes=out.finish(),operation={type:'uvRelax',material,selected:[2],pins:[]};
+    const preview=()=>evaluateMesh(bytes,{operation,preview:true,uvAdaptive:true});
+    return {bytes,operation,preview};
+  }
+  const {bytes,operation,preview}=fan(.63,.37);
+  const result=await preview(),adjusted=result.adaptive;
+  assert.deepEqual(await preview(),result);
+  assert.equal(adjusted.moved,1);
+  assert.equal(adjusted.faces,4);
+  assert.ok(adjusted.after.mean<adjusted.before.mean);
+  assert.ok(adjusted.after.mean<result.after.mean);
+  assert.ok(adjusted.after.severe<=adjusted.before.severe);
+  const [center,x,y]=adjusted.changes[0].points[0];
+  assert.equal(center,2);
+  assert.ok(Math.abs(x-.63)<.01&&Math.abs(y-.37)<.01);
+  const classic=await evaluateMesh(bytes,{operation});
+  assert.deepEqual(readUVLayout(unpack(classic.bytes),operation.material).layout[0].vertices[center],
+    result.changes[0].points[0].slice(1));
+  const pinned=await evaluateMesh(bytes,{operation:{...operation,pins:[center]},preview:true,uvAdaptive:true});
+  assert.equal(pinned.adaptive.moved,0);
+  const untouched=await fan(.7,.3).preview();
+  assert.equal(untouched.moved,1);
+  assert.equal(untouched.adaptive.moved,0);
+  assert.deepEqual(untouched.adaptive.changes,[]);
+  const {editProjectMesh}=await import('../mesh-edit.mjs');
+  await assert.rejects(editProjectMesh({revision:7},{
+    revision:6,operation:{type:'uvEdit',material:operation.material,changes:adjusted.changes}
+  }),{status:409});
+});
+
 test('packed atlas rechecks coincident vertices, authored groups and UVs after in-place edits',async()=>{
   const {packedUVAtlas}=await import('../public/uv-selection-geometry.mjs');
   const positions=new Float32Array([0,0,0,1,0,0,1,1,0,0,0,0,1,1,0,0,1,0]);

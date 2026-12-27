@@ -16,6 +16,8 @@ struct Input {
     movable: Vec<usize>,
     pins: Vec<usize>,
     preview: Option<[u32; 2]>,
+    #[serde(default)]
+    adaptive: bool,
 }
 fn area(p: &[[f64; 2]], t: &[usize]) -> f64 {
     let [a, b, c] = [p[t[0]], p[t[1]], p[t[2]]];
@@ -30,6 +32,7 @@ pub fn run(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::erro
         movable,
         pins,
         preview,
+        adaptive,
     } = serde_json::from_reader(input)?;
     let n = points.len();
     if positions.len() != n
@@ -130,13 +133,16 @@ pub fn run(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::erro
         if !size.iter().all(|n| (1..=65536).contains(n)) {
             return Err("贴图尺寸无效".into());
         }
-        let changes = measure(
-            &positions,
-            &corners,
-            &original,
-            &mut points,
-            size.map(f64::from),
-        );
+        drop(neighbors);
+        let size = size.map(f64::from);
+        let mut changes = measure(&positions, &corners, &original, &mut points, size);
+        if adaptive && !changes.points.is_empty() {
+            next.copy_from_slice(&original);
+            adapt(&positions, &corners, &mut next, &points, size);
+            changes.adaptive = Some(Box::new(measure(
+                &positions, &corners, &original, &mut next, size,
+            )));
+        }
         return Ok(serde_json::to_writer(output, &changes)?);
     }
     Ok(serde_json::to_writer(output, &points)?)
@@ -169,6 +175,8 @@ struct Preview {
     faces: usize,
     before: Stretch,
     after: Stretch,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    adaptive: Option<Box<Preview>>,
 }
 
 // Compare only incident triangles. Averaging over the entire texture set
@@ -203,4 +211,62 @@ fn measure(
         out.after.add(xyz, ids.map(|i| relaxed[i]), size);
     }
     out
+}
+
+// Reuse the Jacobi directions. Each corner is visited a bounded number of
+// times, including on highly connected meshes. Score candidates against the
+// latest accepted neighbors, so improvements cannot cancel in the final mesh.
+fn adapt(
+    positions: &[[f64; 3]],
+    corners: &[usize],
+    current: &mut [[f64; 2]],
+    targets: &[[f64; 2]],
+    size: [f64; 2],
+) {
+    let mut incident = vec![Vec::new(); current.len()];
+    for tri in corners.chunks_exact(3) {
+        for &id in tri {
+            if current[id] != targets[id] {
+                incident[id].push(tri);
+            }
+        }
+    }
+    for (id, triangles) in incident.into_iter().enumerate() {
+        if triangles.is_empty() {
+            continue;
+        }
+        let origin = current[id];
+        let score = |p: [f64; 2]| -> Option<Stretch> {
+            let mut stats = Stretch::default();
+            for tri in &triangles {
+                let ids = [tri[0], tri[1], tri[2]];
+                let points = ids.map(|i| if i == id { p } else { current[i] });
+                let signed = area(current, tri);
+                if signed == 0. || area(&points, &[0, 1, 2]) / signed <= 0.05 {
+                    return None;
+                }
+                stats.add(ids.map(|i| positions[i]), points, size);
+            }
+            (stats.invalid == 0).then_some(stats)
+        };
+        let Some(initial) = score(origin) else {
+            continue;
+        };
+        let (mut best, mut chosen) = (initial.sum, origin);
+        for step in [1., 0.5, 0.25, 0.125, 0.0625] {
+            let p = std::array::from_fn(|k| {
+                (origin[k] + step * (targets[id][k] - origin[k])) as f32 as f64
+            });
+            if (p[0] - origin[0]).abs() + (p[1] - origin[1]).abs() <= 1e-7 {
+                break;
+            }
+            if let Some(stats) = score(p) {
+                if stats.severe <= initial.severe && stats.sum < best - 1e-9 {
+                    best = stats.sum;
+                    chosen = p;
+                }
+            }
+        }
+        current[id] = chosen;
+    }
 }

@@ -320,11 +320,35 @@ export function copyUVSet(file,{material,set,from=0},history=false){
   return inputs.map(({node,primitive,part})=>({node,primitive,
     values:history?undefined:rows(file,part.attributes[coordinate(from)],'VEC2').flat()}));
 }
-export function relaxUV(file,{material,set=0,selected,pins,keepPaint},evaluated=file,preview){
+function relaxReport(){
+  const totals=()=>({sum:0,peak:0,severe:0,invalid:0});
+  const report={before:totals(),after:totals(),faces:0,moved:0,changes:[]};
+  return {
+    add(node,primitive,result){
+      if(result.points.length)report.changes.push({node,primitive,points:result.points});
+      report.faces+=result.faces;
+      report.moved+=result.points.length;
+      for(const key of ['before','after']){
+        const total=report[key],local=result[key];
+        total.sum+=local.sum;
+        total.peak=Math.max(total.peak,local.peak);
+        total.severe+=local.severe;
+        total.invalid+=local.invalid;
+      }
+    },
+    finish(){
+      for(const key of ['before','after']){
+        const {sum,invalid,...rest}=report[key],count=report.faces-invalid;
+        report[key]={...rest,invalid,mean:count?sum/count:null};
+      }
+      return report;
+    }
+  };
+}
+export function relaxUV(file,{material,set=0,selected,pins,keepPaint},evaluated=file,preview,adaptive=false){
   if(preview!==undefined&&(!Array.isArray(preview)||preview.length!==2||
       preview.some(n=>!Number.isInteger(n)||n<1||n>65536)))throw Error('贴图尺寸无效');
-  const totals=()=>({sum:0,peak:0,severe:0,invalid:0});
-  const report={before:totals(),after:totals(),faces:0,moved:0};
+  const report=preview&&relaxReport(),adjusted=preview&&adaptive&&relaxReport();
   const changes=[];
   let base=0;
   const wanted=new Set(selected),locked=new Set(pins);
@@ -345,21 +369,16 @@ export function relaxUV(file,{material,set=0,selected,pins,keepPaint},evaluated=
     base+=vertices.length;
     if(!movable.length)continue;
     const job=spawnSync(paintToolsExecutable(),['uv-relax'],{encoding:'utf8',windowsHide:true,maxBuffer:128*1024*1024,
-      input:JSON.stringify({points:vertices,corners,positions:xyz,matrix,movable,pins:fixed,preview})});
+      input:JSON.stringify({points:vertices,corners,positions:xyz,matrix,movable,pins:fixed,preview,adaptive})});
     if(job.error)throw job.error;
     if(job.status)throw Error(job.stderr.trim()||'UV 松弛失败');
     const result=JSON.parse(job.stdout);
     if(preview){
       if(!result.before)throw Error('请更新 Rust 工具后再预览 UV 松弛');
-      if(result.points.length)changes.push({node,primitive,points:result.points});
-      report.faces+=result.faces;
-      report.moved+=result.points.length;
-      for(const key of ['before','after']){
-        const total=report[key],local=result[key];
-        total.sum+=local.sum;
-        total.peak=Math.max(total.peak,local.peak);
-        total.severe+=local.severe;
-        total.invalid+=local.invalid;
+      report.add(node,primitive,result);
+      if(adjusted&&result.points.length){
+        if(!result.adaptive)throw Error('请更新 Rust 工具后再使用自适应松弛');
+        adjusted.add(node,primitive,result.adaptive);
       }
       continue;
     }
@@ -367,13 +386,7 @@ export function relaxUV(file,{material,set=0,selected,pins,keepPaint},evaluated=
       Math.abs(vertices[i][0]-u)+Math.abs(vertices[i][1]-v)>1e-7?[[i,u,v]]:[]);
     if(points.length)changes.push({node,primitive,points});
   }
-  if(preview){
-    for(const key of ['before','after']){
-      const {sum,invalid,...rest}=report[key],count=report.faces-invalid;
-      report[key]={...rest,invalid,mean:count?sum/count:null};
-    }
-    return {changes,...report};
-  }
+  if(report)return adjusted?{...report.finish(),adaptive:adjusted.finish()}:report.finish();
   if(!changes.length)throw Error('没有可松弛的内部顶点，边界和固定点保持不动');
   const transfer=set===0&&keepPaint===true;
   return {type:'uvEdit',material,set,changes,udim:!transfer,keepPaint:transfer};

@@ -99,9 +99,20 @@ try{
   await a.key('1');await a.key('Alt+a');
   await a.menu('松弛 UV');
   await relax.locator('table').waitFor();
-  console.log('All Porcelain',await relax.locator('output').textContent(),await relax.locator('tr').nth(1).innerText());
+  const adaptive=relax.locator('[name=adaptive]');
+  assert.ok(await adaptive.isChecked());
+  const means=async()=>(await relax.locator('tr').nth(1).locator('td').allTextContents()).slice(1).map(s=>parseFloat(s));
+  const [before,after]=await means();
+  console.log('Adaptive Porcelain',await relax.locator('output').textContent(),before,after);
+  assert.ok(after<before);
+  assert.ok(await apply.isEnabled());
+  await adaptive.uncheck();
+  console.log('Original Porcelain',await relax.locator('output').textContent(),await relax.locator('tr').nth(1).innerText());
   assert.equal(await apply.isDisabled(),true);
   await override.check();assert.equal(await apply.isEnabled(),true);
+  await adaptive.check();await adaptive.uncheck();
+  assert.ok(await apply.isDisabled()&&!await override.isChecked());
+  await override.check();
   await b.key('1');await b.key('a');await b.key('p');
   await until(async()=>await a.pins()===full,'预览期间固定点已变更');
   await apply.click();
@@ -145,7 +156,16 @@ try{
   const initial=(await layout()).layout.flatMap(p=>p.vertices);
   const target=2113; // LF_Guard, one interior vertex with six incident triangles.
   const box=await bounds();
-  await page.mouse.click(box.x+initial[target][0]*box.width,box.y+initial[target][1]*box.height);
+  const selectVertex=i=>page.mouse.click(box.x+initial[i][0]*box.width,box.y+initial[i][1]*box.height);
+  await selectVertex(1839); // LF_Shoulder, all sampled steps worsen stretch.
+  await a.menu('松弛 UV');
+  await relax.getByText('本次未找到降低拉伸的步长').waitFor();
+  assert.ok(await apply.isDisabled());
+  await adaptive.uncheck();
+  assert.ok(await override.isVisible());
+  await relax.getByRole('button',{name:'取消'}).click();
+  assert.equal(await revision(),rev);
+  await selectVertex(target);
   await a.key('p');
   await a.menu('松弛 UV');
   await relax.getByText('没有可移动的内部顶点').waitFor();
@@ -154,6 +174,22 @@ try{
   await a.key('Alt+p');
   await a.menu('松弛 UV');
   await relax.locator('table').waitFor();
+  assert.ok(await adaptive.isChecked());
+  const previewPixels=()=>relax.locator('canvas').evaluate(canvas=>{
+    const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+    let visible=0;
+    for(let i=3;i<pixels.length;i+=4)if(pixels[i])visible++;
+    return visible;
+  });
+  const lines=await previewPixels();
+  assert.ok(lines>0);
+  const improved=await means();
+  assert.ok(improved[1]<improved[0]);
+  await adaptive.uncheck();
+  assert.ok((await means())[1]>=improved[1]);
+  await adaptive.check();
+  assert.deepEqual(await means(),improved);
+  assert.equal(await previewPixels(),lines);
   console.log('Local',await relax.locator('output').textContent(),await relax.locator('tr').nth(1).innerText());
   assert.equal(await apply.isEnabled(),true);
   await relax.locator('[name=original]').check();
