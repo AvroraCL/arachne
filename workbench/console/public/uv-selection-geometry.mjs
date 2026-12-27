@@ -1814,7 +1814,7 @@ export const knifeScreen=request=>projectJSON('knife_screen',request);
 export const planMeshMaterial=request=>projectJSON('plan_mesh_material',request);
 export const convertMarkingUnits=(request,unit)=>projectJSON('convert_marking_units',{request,unit});
 export const uvAtlas=request=>projectJSON('uv_atlas',request);
-export const inspectUV=(parts,size=[1,1])=>projectJSON('inspect_uv',{parts,size});
+export const inspectUV=(parts,size=[1,1],tiles)=>projectJSON('inspect_uv',{parts,size,tiles});
 export const findUVStitches=(candidates,size)=>projectJSON('inspect_uv',{candidates,size});
 export const stitchUV=(stitch,size)=>projectJSON('inspect_uv',{stitch,size});
 export function transformUVPairs(pairs,matrix){

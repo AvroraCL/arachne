@@ -3,6 +3,8 @@
 use super::{area, overlap, Point, Uv};
 #[path = "uv_stitch.rs"]
 mod stitch;
+#[path = "uv_tile_metrics.rs"]
+mod tile_metrics;
 #[path = "../../texel_density.rs"]
 mod texel_density;
 use serde::Deserialize;
@@ -109,6 +111,8 @@ struct Request {
     stitch: Option<stitch::Stitch>,
     candidates: Option<stitch::Search>,
     size: [u32; 2],
+    #[serde(default)]
+    tiles: Vec<[u32; 2]>,
 }
 
 fn inspect(request: Request) -> Result<Value, &'static str> {
@@ -122,12 +126,11 @@ fn inspect(request: Request) -> Result<Value, &'static str> {
         (None, None, Some(request)) => return stitch::find(request, size),
         _ => return Err("UV 检查数据无效"),
     };
-    let [w, h] = size.map(f64::from);
+    let mut pages = tile_metrics::Pages::new(size, &request.tiles)?;
     let mut minimum = Vec::new();
     let mut triangles = Vec::new();
     let mut ratio = Vec::new();
     let mut mirrored = Vec::new();
-    let mut outside = Vec::new();
     let mut densities = Vec::new();
     let (mut world, mut atlas) = (0., 0.);
     for part in parts {
@@ -146,18 +149,14 @@ fn inspect(request: Request) -> Result<Value, &'static str> {
             let index = ratio.len();
             let mut uv = [0, 1, 2].map(|i| part.uv[tri[i]]);
             let positions = [0, 1, 2].map(|i| part.positions[tri[i]]);
-            if uv.iter().flatten().any(|v| !(0.0..=1.0).contains(v)) {
-                outside.push(index);
-            }
-            let pixels = uv.map(|[u, v]| [u * w, v * h]);
-            let Some((s, a, b)) = stretch(positions, pixels) else {
+            let Some((s, a, b, weak)) = pages.face(index, positions, uv)? else {
                 minimum.push(0u32);
                 ratio.push(0u16);
                 densities.push(0.);
                 continue;
             };
             world += a;
-            minimum.push(texel_density::minimum((s, a, b)).round() as u32);
+            minimum.push(weak.round() as u32);
             atlas += b;
             densities.push((b / a).sqrt());
             ratio.push((s * 1000.).round() as u16);
@@ -209,7 +208,8 @@ fn inspect(request: Request) -> Result<Value, &'static str> {
         .map(|v| (1000. * v / mean).round() as u16)
         .collect::<Vec<_>>();
     Ok(
-        json!({"stretch":ratio,"density":density,"mirrored":mirrored,"outside":outside,
+        json!({"stretch":ratio,"density":density,"mirrored":mirrored,"outside":pages.outside,
+        "pageCount":1+request.tiles.len(),"missingTiles":pages.missing,"crossing":pages.crossing,
         "overlap":overlapping,"complete":budget>0,"minimum":minimum,"size":size,"texels":if world>0.{mean}else{0.}}),
     )
 }

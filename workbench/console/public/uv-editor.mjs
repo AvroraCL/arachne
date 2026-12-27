@@ -485,7 +485,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     refresh,onChange:ctx.onChange});
   frameSidebar.panel.classList.add('uv-details');
   const inspection=createUVInspection({stage,body:frameSidebar.pages.get(3).body,make,project,signal,refresh,focus,onChange:ctx.onChange,
-    read:()=>({mesh,options,faces:mode===2?selected:null,busy:pending||!!transform||!!drag,size:[resolution(),resolution(1)]}),
+    read:()=>({mesh,options,material:material(),faces:mode===2?selected:null,busy:pending||!!transform||!!drag,size:[resolution(),resolution(1)]}),
     request:()=>bridge.editMesh(project.origin(),{preview:true,uvMaterial:material(),uvSet,uvInspect:true,uvSize:[resolution(),resolution(1)]}),
     relax,correct:island=>atlas('pack',island),
     joint:()=>atlas('pack',undefined,true),

@@ -100,6 +100,49 @@ test('UV diagnostics use rectangular pixel dimensions and report the weakest axi
   assert.equal(narrow.texels,512);
   assert.throws(()=>inspectUV([part],[0,512]));
 });
+test('UV diagnostics measure each registered UDIM at its own size without wrapping missing pages',()=>{
+  const part=uv=>({uv,positions:[[0,0,0],[2,0,0],[0,1,0]],indices:[0,1,2]});
+  const size=[1024,512],tiles=[[1012,2048],[1999,4096]];
+  const secondary=part([[1,0],[2,0],[1,-1]]);
+  assert.deepEqual(inspectUV([secondary],size).outside,[0]);
+  const report=inspectUV([secondary],size,tiles);
+  assert.deepEqual(report.stretch,[2000]);
+  assert.deepEqual(report.minimum,[1024]);
+  assert.equal(report.texels,Math.sqrt(2048*1024));
+  assert.deepEqual(report.outside,[]);
+  assert.deepEqual(report.crossing,[]);
+  const pages=inspectUV([part([[0,0],[1,0],[0,1]]),secondary,part([[8,-98],[9,-98],[8,-99]]),
+    part([[2,0],[3,0],[2,-1]]),part([[-1,0],[0,0],[-1,1]]),part([[9,-98],[10,-98],[9,-99]])],size,tiles);
+  assert.deepEqual(pages.minimum,[512,1024,2048,512,512,512]);
+  assert.deepEqual(pages.outside,[3,4,5]);
+  assert.deepEqual(pages.missingTiles,[1013]);
+  assert.deepEqual(pages.overlap,[]);
+  assert.equal(pages.pageCount,3);
+  for(const bad of [[[1001,512]],[[1012,0]],[[2000,512]],[[1012,512],[1012,512]]])
+    assert.throws(()=>inspectUV([secondary],size,bad),/瓦片/);
+});
+test('UDIM seams use the exact covered area per page and the weakest sample across a face',()=>{
+  const part={uv:[[.5,0],[1.5,0],[.5,1]],positions:[[0,0,0],[1,0,0],[0,1,0]],indices:[0,1,2]};
+  const result=inspectUV([part],[512,512],[[1002,2048]]);
+  assert.deepEqual(result.crossing,[0]);
+  assert.deepEqual(result.outside,[]);
+  assert.deepEqual(result.minimum,[512]);
+  assert.equal(result.texels,Math.sqrt((3*512**2+2048**2)/4));
+  const missed=inspectUV([part],[512,512],[[1012,2048]]);
+  assert.deepEqual(missed.missingTiles,[1002]);
+  assert.deepEqual(missed.outside,[0]);
+  const corner=inspectUV([{...part,uv:[[.5,.5],[1.5,.5],[.5,-.5]]}],[512,512],[[1002,512],[1011,512]]);
+  assert.deepEqual(corner.crossing,[0]);
+  assert.deepEqual(corner.outside,[]);
+  assert.equal(corner.texels,512);
+  // Both windings, thin triangles and several borders. Splitting across
+  // equally sized pages must leave the original density exactly unchanged.
+  const tiles=[1002,1003,1011,1012,1013,1021,1022,1023].map(id=>[id,512]);
+  const samples=Array.from({length:149},(_,i)=>({...part,uv:[[0,1],[3,-(i%7)/3],[(i%23)/8,1-(i%13)/4]]}));
+  const tiled=inspectUV(samples,[512,512],tiles);
+  assert.ok(Math.abs(tiled.texels-inspectUV(samples,[512,512]).texels)<1e-7);
+  assert.deepEqual(tiled.missingTiles,[]);
+});
 test('transforms preview from the starting state, restore on cancel and reject out-of-range UVs',()=>{
   const mesh=uvTopology([fixture()]),original=structuredClone(mesh.points);
   const tx=uvTransform(mesh,[0,1,2,3]);

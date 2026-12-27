@@ -30,7 +30,7 @@ async function handleJob({file,request,output,baked,rigOwners}){
   if(!binary&&request.previewEncoding==='binary32')request.previewEncoding='indexed32';
   const bytes=await readCachedFile(file);
   if(request.preview&&typeof request.uvMaterial==='string'){
-    if(request.uvInspect===true)return analyzeUVLayout(unpack(baked?await fs.readFile(baked):bytes),request.uvMaterial,request.uvSet,request.uvSize);
+    if(request.uvInspect===true)return analyzeUVLayout(unpack(baked?await fs.readFile(baked):bytes),request.uvMaterial,request.uvSet,request.uvSize,request.uvTiles);
     return readUVLayout(unpack(bytes),request.uvMaterial,request.uvSet);
   }
   if(request.history){

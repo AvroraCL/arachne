@@ -2,7 +2,8 @@
 const tests=[
   ['stretch','拉伸 ≥ 1.5 倍','同一面的最大和最小缩放比例'],
   ['overlap','重叠','有真实面积的交叠，不含共边和点接触'],
-  ['outside','超出贴图','顶点超出 0–1 范围'],
+  ['outside','超出贴图','超出主贴图或已配置的 UDIM 瓦片'],
+  ['crossing','跨瓦片','一个三角面占用多张瓦片，不含仅接触边界的面'],
   ['flat','退化','UV 或模型上的面积为零'],
   ['mirrored','镜像','UV 方向反转，可能是有意镜像']
 ];
@@ -24,8 +25,8 @@ export function classifyUV(mesh,result){
       issue.faces.add(face);issue.peak=Math.max(issue.peak,ratio);
     }
   }
-  for(const key of ['overlap','outside','mirrored']){
-    for(const i of result[key])hits[key].add(mesh.triangles[i].face);
+  for(const key of ['overlap','outside','mirrored','crossing']){
+    for(const i of result[key]??[])hits[key].add(mesh.triangles[i].face);
   }
   // A chart can contain many triangulated polygons. Collapse duplicates
   // before presenting one navigable entry per affected island.
@@ -133,6 +134,10 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
   function reset(){
     generation++;waiting=result=hits=paths=null;error=shown='';region=-1;batch=null;
   }
+  function signature(doc){
+    const layout=doc?.paint?.textureLayout?.[read().material];
+    return JSON.stringify([doc?.modeling?.steps??[],layout?.size,layout?.tiles?.map(t=>[t.number,t.size])]);
+  }
   function sync(){
     const state=read(),doc=project.document;
     const size=state.size.join('×');
@@ -143,7 +148,7 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
     const mode=active(),visible=state.options.panel&&state.options.tab===3;
     if(!buttons.has(mode)){state.options.heatmap='off';return sync();}
     if((visible||mode!=='off'||result)&&doc!==source){
-      const next=JSON.stringify(doc?.modeling?.steps??[]);
+      const next=signature(doc);
       if(steps!==next||waiting||error){steps=next;reset();}
       source=doc;
     }
@@ -159,9 +164,15 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
       low.textContent='选择低于目标的面 · '+(hits?.low?.size??'—');
       for(const [key,b] of buttons)b.setAttribute('aria-pressed',String(mode===key));
       status.textContent=error||(!mesh?'暂无网格':waiting?'正在检查 UV…':result?
-        size+' · 平均 '+Number(result.texels.toFixed(1))+' px/m':'等待编辑完成');
-      warning.textContent=result&&!result.complete?'重叠检查未完成，只列出已定位的面。':'镜像或重叠也可用于复用贴图。';
+        (result.pageCount>1?result.pageCount+' 张瓦片':size)+'　平均 '+Number(result.texels.toFixed(1))+' px/m':'等待编辑完成');
+      const missing=result?.missingTiles??[];
+      const notices=[];
+      if(result&&!result.complete)notices.push('重叠检查未完成，只列出已定位的面。');
+      if(missing.length)notices.push('未配置 '+missing.slice(0,4).join('、')+(missing.length>4?' 等瓦片':'')+'。');
+      if(result?.pageCount>1&&hits?.outside.size)notices.push('超出贴图的面按主贴图估算。');
+      warning.textContent=notices.join('')||'镜像或重叠也可用于复用贴图。';
       for(const [key,{b,count}] of actions){
+        if(key==='crossing')b.hidden=!hits?.crossing.size;
         b.disabled=state.busy||!hits?.[key].size;
         count.textContent=hits?hits[key].size:'—';
       }
@@ -203,7 +214,7 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
     if(waiting)return waiting;
     if(result)return result;
     const id=++generation;
-    source=project.document;steps=JSON.stringify(source?.modeling?.steps??[]);
+    source=project.document;steps=signature(source);
     waiting=Promise.resolve().then(request).then(data=>{
       if(id!==generation||signal.aborted)return;
       if(data.size?.join('×')!==extent||data.minimum?.length!==mesh.triangles.length)
@@ -230,7 +241,7 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
     if(signal.aborted||read().mesh!==state.mesh||read().busy)return;
     if(data&&hits?.[key].size){
       if(key==='stretch')region=-1;
-      state.options.overlay=true;selectFaces([...hits[key]],key==='stretch');
+      state.options.overlay=true;selectFaces([...hits[key]],['stretch','outside','crossing'].includes(key));
     }else{
       state.options.panel=true;state.options.tab=3;state.options.compact=false;refresh();onChange();
     }

@@ -8,6 +8,7 @@ import {registeredViewportModel} from './viewport.mjs';
 import {writeModelGlb} from './paint.mjs';
 import {applyRigBindings,triangleRigSteps,regionRigSteps} from './mesh-rig-bindings.mjs';
 import {registerMeshEdit} from './model-registration.mjs';
+import {textureLayout} from './public/texture-layout.mjs';
 import {tileTransferPlan,withTileTransfer} from './uv-tile-transfer.mjs';
 
 const WORKER_SCRIPT=path.join(import.meta.dirname,'mesh-edit-worker.mjs');
@@ -137,6 +138,12 @@ export async function editProjectMesh(doc,request,beforeCommit){
       ...(clip.shapes??[]).map(s=>s.object)
     ])]:undefined;
     const tilePlan=tileTransferPlan(doc,request.operation);
+    if(readUV&&request.uvInspect===true){
+      const layout=textureLayout(doc,request.uvMaterial);
+      // Measure against the project's declared pages, ignoring any stale client snapshot.
+      const uvTiles=layout.tiles.filter(t=>t.number!==1001).map(t=>[t.number,t.size??layout.size]);
+      request={...request,uvTiles};
+    }
     const result=await runMeshJob({file,request,output,baked,rigOwners});
     if(request.preview&&tilePlan?.warning)result.tileWarning=tilePlan.warning;
     if(readUV||request.preview&&['uvAtlas','uvRelax'].includes(request.operation?.type))return result;

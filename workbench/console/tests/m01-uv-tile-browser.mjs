@@ -32,6 +32,12 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   await a.menu('移动 UV 时保持涂装');
   const item=name=>page.getByRole('menuitem',{name,exact:true});
   const openMenu=label=>a.editor.locator('.uv-toolbar button:visible').filter({hasText:label}).first().click();
+  await a.key('n');
+  await a.editor.getByRole('tab',{name:'检查'}).click();
+  const outside=a.editor.locator('button.uv-issue').filter({hasText:'超出贴图'});
+  await a.editor.getByText(/2 张瓦片.*平均 .*px\/m/).waitFor({state:'visible'});
+  assert.equal(await outside.locator('span').textContent(),'0');
+  await a.key('n');
   const selectTile=async()=>{
     await a.key('Home');await a.key('Alt+a');
     await openMenu('视图');await item('定位瓦片').click();await item('UDIM 1012').click();

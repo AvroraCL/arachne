@@ -39,6 +39,18 @@ try{
   assert.equal(relocated.source.material,material);
   assert.deepEqual(relocated.paint.layers,configured.paint.layers);
   assert.ok(local.every(p=>p.vertices.every(([u,v])=>u>=1&&u<=2&&v>=-1&&v<=0)));
+  const inspect=doc=>editProjectMesh(doc,{revision:doc.revision,preview:true,uvInspect:true,
+    uvSet:0,uvMaterial:material,uvSize:[8192,8192],uvTiles:[[1012,8192]]});
+  const before=await inspect(configured),after=await inspect(relocated);
+  assert.deepEqual(after.outside,[]);
+  assert.deepEqual(after.crossing,[]);
+  console.log('M-01 average px/m: primary 8K',before.texels,'1012 4K',after.texels);
+  assert.ok(Math.abs(after.texels*2/before.texels-1)<1e-5);
+  const missing=structuredClone(relocated);
+  missing.paint.textureLayout[material].tiles[0].number=1013;
+  const fallback=await inspect(missing);
+  assert.equal(fallback.outside.length,after.stretch.length);
+  assert.deepEqual(fallback.missingTiles,[1012]);
   const reopened=await reopenTransfer(relocated,tmp.path);
   assert.deepEqual(await layout(reopened),local);
   await move(reopened,local,1/4096,0,{tile,size:[4096,4096],transferTile:true,keepPaint:false});
