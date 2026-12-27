@@ -1136,6 +1136,18 @@ test('tile classification preserves repeated chart IDs, edge vertices and cross-
   assert.deepEqual(scope([[],[0],[0]]).options,[1001]);
 });
 
+test('three-channel UDIM previews retain hidden RGB and reorder BGRA across WASM bands',()=>{
+  for(const offset of [0,2]){
+    const count=65544,data=new Uint8ClampedArray(4*count);
+    for(let i=0;i<count;i++)data.set(offset?[176,60,i%256,i%2]:[i%256,60,176,i%2],i*4);
+    rasterLiveChannel(data,data,4,0,count,offset,3,0,0,0);
+    for(let i=0;i<count;i++){
+      const k=i*4;
+      assert.ok(data[k]===i%256&&data[k+1]===60&&data[k+2]===176&&data[k+3]===255);
+    }
+  }
+});
+
 test('scalar UDIM previews read red in place across WASM bands, independent of green, blue and PNG alpha',()=>{
   const bgra=new Uint8ClampedArray([176,60,211,0,190,41,200,1]);
   rasterLiveChannel(bgra,bgra,4,0,2,2,1,0,0,0);

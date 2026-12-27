@@ -501,7 +501,15 @@ pub unsafe extern "C" fn raster_live_channel(
         // The independent scalar texture sampler reads R, not luminance
         // or PNG alpha. Match it even if the source map is full RGB.
         // WebCodecs keeps unassociated RGB only in its native byte order.
-        channel_rgba::<4>(interior, output, offset, 1, [0; 4]);
+        if components == 3 && offset == 2 {
+            // BGRA input from WebCodecs. A is independent of all RGB maps.
+            for (bgra, rgba) in interior.chunks_exact(4).zip(output) {
+                *rgba = [bgra[2], bgra[1], bgra[0], 255];
+            }
+        } else {
+            let rgb = components == 3 && offset == 0;
+            channel_rgba::<4>(interior, output, offset, if rgb { 3 } else { 1 }, [0; 4]);
+        }
     } else if stride == 15 {
         channel_rgba::<15>(
             interior,
