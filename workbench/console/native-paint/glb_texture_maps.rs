@@ -19,6 +19,9 @@ const REF_ERROR: &str = "GLB 引用超出范围";
 const VALUE_ERROR: &str = "GLB 源材质贴图含有无效数值";
 const MAP_SIDE: usize = 4096;
 
+mod dimensions;
+pub use dimensions::embedded_map_sizes;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Config {
@@ -280,7 +283,7 @@ impl Default for Sampler {
 }
 
 impl Document<'_> {
-    fn image(&self, bin: &mut GlbBinary, texture: &Texture) -> Result<Image> {
+    fn image_range(&self, texture: &Texture) -> Result<std::ops::Range<usize>> {
         let index = texture.extensions.image_source(texture.source)
             .ok_or("所选材质含有无法读取的压缩贴图。请导出为 PNG／JPEG，或关闭「保留源贴图」")?;
         let image = self.images.get(index).ok_or(REF_ERROR)?;
@@ -288,7 +291,11 @@ impl Document<'_> {
         let start = view.byte_offset;
         let end = start.checked_add(view.byte_length).filter(|_| view.buffer == 0)
             .ok_or("GLB 内嵌贴图数据越界")?;
-        Image::decode(&bin.read_image(start..end)?)
+        Ok(start..end)
+    }
+
+    fn image(&self, bin: &mut GlbBinary, texture: &Texture) -> Result<Image> {
+        Image::decode(&bin.read_image(self.image_range(texture)?)?)
     }
 }
 
@@ -430,11 +437,7 @@ fn maps_for_texture(
         return Err("GLB 源贴图的采样器无效".into());
     }
     let [width, height] = image.size;
-    let largest = width.max(height);
-    let identity = transform.offset == [0.0; 2] && transform.scale == unit() && transform.rotation == 0.0;
-    let size = if !identity { [MAP_SIDE; 2] } else if largest <= MAP_SIDE { image.size } else {
-        image.size.map(|value| ((value * MAP_SIDE) as f64 / largest as f64).round_ties_even().max(1.0) as usize)
-    };
+    let size = dimensions::converted_size(transform, image.size);
     fs::create_dir_all(out)?;
     let mut writers = layers.iter().map(|&layer| MapWriter::new(layer, size, out)).collect::<Result<Vec<_>>>()?;
     let lut: [f32; 256] = std::array::from_fn(|byte| decode32(byte as f32 / 255.0));
@@ -449,7 +452,7 @@ fn maps_for_texture(
     let [du, dv] = transform.offset.map(|v| v as f32);
     let [out_w, out_h] = size;
     let columns: Vec<_> = (0..out_w).map(|i| ((i as f32 + 0.5) / out_w as f32) * su).collect();
-    let direct = identity && size == image.size;
+    let direct = transform.identity() && size == image.size;
     for y in 0..out_h {
         let v = ((y as f32 + 0.5) / out_h as f32) * sv;
         for (x, &u) in columns.iter().enumerate() {
@@ -563,6 +566,15 @@ pub(crate) fn registration_maps(
     })
 }
 
+impl Material {
+    fn paint_emission(&self) -> Option<(&TextureInfo, f64)> {
+        let info = self.emissive_texture.as_ref()?;
+        let strength = self.extensions.emissive_strength.as_ref().map_or(1.0, |ext| ext.emissive_strength);
+        let peak = self.emissive_factor.into_iter().reduce(f32::max).unwrap();
+        (f64::from(peak) * strength <= 1.0).then_some((info, strength))
+    }
+}
+
 fn convert_maps(doc: &Document<'_>, binary: &mut GlbBinary, material: &RawValue, config: Options) -> Result<Vec<&'static str>> {
     let slot = doc.materials.iter().position(|raw| std::ptr::eq(*raw, material));
     let material: Material = serde_json::from_str(material.get())?;
@@ -604,10 +616,8 @@ fn convert_maps(doc: &Document<'_>, binary: &mut GlbBinary, material: &RawValue,
     if config.all_channels {
         if let Some(info) = &material.normal_texture { convert(Some(info), &[Layer::Normal(info.scale)], false)?; }
         if let Some(info) = &material.occlusion_texture { convert(Some(info), &[Layer::Ao(info.strength)], false)?; }
-        let strength = material.extensions.emissive_strength.map_or(1.0, |ext| ext.emissive_strength);
-        let peak = material.emissive_factor.into_iter().reduce(f32::max).unwrap();
-        if f64::from(peak) * strength <= 1.0 {
-            convert(material.emissive_texture.as_ref(), &[Layer::Emission(material.emissive_factor, strength)], true)?;
+        if let Some((info, strength)) = material.paint_emission() {
+            convert(Some(info), &[Layer::Emission(material.emissive_factor, strength)], true)?;
         }
     }
     if let Some(base) = config.base_path.filter(|_| output.contains(&"color")) {

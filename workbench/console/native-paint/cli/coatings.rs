@@ -356,10 +356,21 @@ pub fn preview(project: Option<&str>, data: Option<PathBuf>, args: Preview) -> R
         if args.all_slots {
             slots = registered_scene::all_texture_sets(&doc)?;
         }
+        let mut embedded = Vec::new();
         for slot in &slots {
             if let Some(size) = original_size(&doc, slot) {
                 originals.insert(slot.as_str(), size);
+            } else if doc["source"]["format"] == "glb" && doc["source"]["material"] != *slot
+                && doc["paint"]["textureSets"][slot].is_null()
+            {
+                embedded.push(slot.as_str());
             }
+        }
+        if !embedded.is_empty() {
+            let source = &doc["source"];
+            let path = source["reviewSource"].as_str().ok_or("缺少登记模型")?;
+            let digest = source["files"][path].as_str().ok_or("缺少模型校验信息")?;
+            originals.extend(arachne_paint::embedded_map_sizes(Path::new(path), digest, &embedded)?);
         }
     }
     let size_for = |slot: &str| match args.size {

@@ -49,6 +49,12 @@ async function firstPixel(png){
   return Array.from(data.subarray(0,4));
 }
 const original=await files('standalone');
+const rawSize=path.join(tmp.path,'original.png');
+const sourceSize=async output=>cli('material','preview','--project',project,'--slot','Signal',
+  '--channel','color','--size','original','--output',output);
+const source=await sourceSize(rawSize);
+assert.deepEqual(source.size,[80,40]);
+assert.ok(!source.sizeFallback);
 assert.deepEqual(await Promise.all(original.map(firstPixel)),[
   [48,176,94,96],[96,96,96,255],[64,64,64,255],[64,64,64,255]
 ]);
@@ -64,6 +70,9 @@ if(process.argv.includes('--browser')){
     assert.ok((await cli('project','list')).workbench?.service);
     assert.equal(serverBefore.revision,fresh.revision);
     const online=await files('online');
+    const onlineSize=path.join(tmp.path,'online-original.png');
+    assert.deepEqual((await sourceSize(onlineSize)).size,[80,40]);
+    assert.ok((await fs.readFile(rawSize)).equals(await fs.readFile(onlineSize)));
     for(const [i,png] of online.entries())assert.ok(png.equals(original[i]));
     assert.deepEqual(await serverRead(),serverBefore);
     assert.ok(!(await fs.readdir(folder)).some(f=>f.startsWith('slot-maps-')));
