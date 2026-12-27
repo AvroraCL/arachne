@@ -31,8 +31,7 @@ function sourceRaster(layer,source,assets){
   if(pose)return {...raster,rect:[0,0,1,1],transform:pose.matrix};
 }
 
-export function rememberSelectionAlpha(region,request,board,assets){
-  if(!region?.outline||!region.coverage||request.operation!=='replace'||!board)return;
+function sourceReference(request,board,assets){
   const highDepth=board.bitDepth===16;
   if(!highDepth&&Math.max(board.width,board.height)<=editingSide)return;
   const layer=request.nativeMask?{...request.nativeMask,maskBase:0}:board.layers.find(l=>l.id===request.layerId);
@@ -52,8 +51,43 @@ export function rememberSelectionAlpha(region,request,board,assets){
   if(!highDepth&&!transform&&!clipped&&width<=(rect[2]-rect[0])*editingSide&&height<=(rect[3]-rect[1])*editingSide)return;
   // A layer initially contained in the frame can acquire transparent
   // overhangs while nudging. Its original silhouette remains safe to move.
-  sources.set(region.outline,{...raster,width,height,clipped,moved:!!request.nativeMask,
-    rect:rect.slice(),frame,coverage:region.coverage,nativeSize:region.nativeSize});
+  return {...raster,width,height,clipped,moved:!!request.nativeMask,rect:rect.slice(),frame};
+}
+
+function maskPatch(ref,reveal){
+  const maskRaster={asset:ref.asset,rect:ref.rect.slice(),...(ref.channel&&{channel:ref.channel})};
+  if(!!ref.inverted!==!reveal)maskRaster.inverted=true;
+  return {maskEnabled:true,maskBase:reveal?ref.base:1-ref.base,maskRaster,
+    ...(ref.transform&&{maskTransform:ref.transform.slice()})};
+}
+
+// Keep a short description, never a sequence of resampled mask assets.
+// An invert applies to the result of its step, not just that step's input.
+function stackWithInversion(stack,invert){
+  if(!invert)return stack;
+  const last=stack.at(-1);
+  return [...stack.slice(0,-1),{...last,invert:!last.invert}];
+}
+
+export function nativeSelectionStack(previous,request,board,assets){
+  if(!board||!['add','subtract','intersect'].includes(request.operation)||
+    !['alpha','mask'].includes(request.source))return;
+  const ref=original(previous),side=editingSide*2;
+  if(!ref||!same(ref.frame,documentClip(board))||!ref.frame.every(v=>Number.isInteger(v*side))||
+    ![board.width,board.height].every((n,i)=>n===(ref.frame[i+2]-ref.frame[i])*side)||
+    Math.max(board.width,board.height)<=editingSide)return;
+  const next=sourceReference(request,board,assets);
+  if(!next)return;
+  const stack=ref.stack?stackWithInversion(ref.stack,ref.inverted):
+    [{operation:'replace',invert:false,mask:maskPatch(ref,true)}];
+  return [...stack,{operation:request.operation,invert:false,mask:maskPatch(next,true)}];
+}
+
+export function rememberSelectionAlpha(region,request,board,assets){
+  if(!region?.outline||!region.coverage||!board)return;
+  const ref=request.nativeStack?{stack:request.nativeStack,frame:documentClip(board),base:0}:
+    request.operation==='replace'?sourceReference(request,board,assets):null;
+  if(ref)sources.set(region.outline,{...ref,coverage:region.coverage,nativeSize:region.nativeSize});
 }
 
 function original(region){
@@ -77,7 +111,7 @@ export function nativeSelectionSize(region,{canvasRect,canvasSize}){
 export function nativeSelectionDelta(region,state,dx,dy){
   if(!nativeSelectionSize(region,state))return;
   const ref=original(region);
-  if(ref.base!==0||(ref.clipped&&!ref.moved)||ref.direct)return;
+  if(ref.stack||ref.base!==0||(ref.clipped&&!ref.moved)||ref.direct)return;
   const side=editingSide*2;
   return [dx,dy].map(v=>Math.sign(v)*Math.round(Math.abs(v)*side)/side);
 }
@@ -129,12 +163,15 @@ export function rememberInverseSelection(region,previous,canvasRect){
 }
 
 export function selectionMask(region,reveal,board,assets){
-  const ref=original(region),image=ref&&assets[ref.asset];
-  if(image&&image.width===ref.width&&image.height===ref.height&&same(ref.frame,documentClip(board))){
-    const maskRaster={asset:ref.asset,rect:ref.rect.slice(),...(ref.channel&&{channel:ref.channel})};
-    if(!!ref.inverted!==!reveal)maskRaster.inverted=true;
-    return {action:ref.clipped?'captureClippedMask':'updateLayer',patch:{maskEnabled:true,maskBase:reveal?ref.base:1-ref.base,maskRaster,
-      ...(ref.transform&&{maskTransform:ref.transform.slice()})}};
+  const ref=original(region);
+  if(ref&&same(ref.frame,documentClip(board))){
+    if(ref.stack){
+      const nativeStack=stackWithInversion(ref.stack,!!ref.inverted!==!reveal);
+      return {action:'captureClippedMask',nativeStack,patch:nativeStack[0].mask};
+    }
+    const image=assets[ref.asset];
+    if(image&&image.width===ref.width&&image.height===ref.height)
+      return {action:ref.clipped?'captureClippedMask':'updateLayer',patch:maskPatch(ref,reveal)};
   }
   return {action:'createMask',reveal,...(region&&{rect:region.rect,...uvShapePayload(region)})};
 }

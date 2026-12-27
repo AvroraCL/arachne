@@ -79,7 +79,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
       // Each Rust request consumes the preceding coverage, never a stale clip.
       let value=before,current;
       do{
-        value=await requestSelection({...spec,previous:spec.nativeMask?undefined:payload(value)},state,task.controller.signal);
+        value=await requestSelection({...spec,previous:spec.nativeMask?undefined:payload(value)},state,task.controller.signal,value);
         current=context();
         if(request!==task||!sameEditOwner(state,current)||state.revision!==current.revision||!current.active)return false;
         if(!task.layers?.length)break;

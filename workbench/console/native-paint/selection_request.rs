@@ -20,6 +20,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod native_stack;
+pub(crate) use native_stack::NativeStack;
+
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const DOCUMENT_SIZE: usize = 4096;
 const INVALID: &str = "选区修改参数无效";
@@ -679,6 +682,7 @@ pub(crate) struct RasterOptions {
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub(crate) enum ComposedSelection {
+    Native(NativeStack),
     Raster(RasterOptions),
     Guided(GuidedOptions),
 }
@@ -1210,6 +1214,7 @@ pub(crate) fn render_composed_selection(
     drawing: &DocumentInput, selection: ComposedSelection, size: usize,
 ) -> Result<SelectionRaster> {
     match selection {
+        ComposedSelection::Native(stack) => stack.preview(drawing, size),
         ComposedSelection::Raster(options) => render_raster_selection(drawing, options, size),
         ComposedSelection::Guided(options) => render_guided_selection(drawing, options, size),
     }

@@ -972,7 +972,7 @@ export async function runPaintCommands(doc,body,{receipt=false,deferred=false,si
   if(capture){
     if(body.revision!==doc.revision)throw revisionError(doc);
     const saved=await captureClippedMask(doc,body,capture,signal,{
-      fields,applyImageDrafts,imageExportInput,withBakedImageAsset,writePaintAsset,applyOperations});
+      fields,applyImageDrafts,imageExportInput,withBakedImageAsset,writePaintAsset,applyOperations,selectionStackInput});
     return receipt?{revision:saved.revision,createdLayers:[]}:saved;
   }
   const svg=Array.isArray(body.operations)&&body.operations.length===1&&body.operations[0];
@@ -1412,10 +1412,35 @@ function selectionSampleLayers(doc,image,request){
   validateImageDocuments(draft,{checkStroke:validatePaintStroke,checkedUVTransform:validateSelectionTransform});
   return draft.imageDocuments[documentId].layers;
 }
+// Synthetic mask layers exist only for this request. Validate placement,
+// channel and asset membership exactly like a real, editable mask.
+function selectionStackInput(doc,documentId,nativeStack){
+  const image=imageSourceDocument(doc,documentId);
+  if(!Array.isArray(nativeStack)||nativeStack.length<2||nativeStack.length>imageLayerLimit||
+    Math.max(image.width,image.height)<=4096)throw Error('高精度选区组合无效');
+  const draft={layers:[],imageDocuments:{},assets:{}};
+  imageDocumentOperation(draft,{op:'image',documentId,action:'create',patch:{name:'选区',width:image.width,height:image.height}});
+  const operations=nativeStack.map((item,index)=>{
+    const {operation,invert,mask}=fields(item,['operation','invert','mask']);
+    fields(mask,['maskEnabled','maskBase','maskRaster','maskTransform']);
+    if(!(index===0?operation==='replace':['add','subtract','intersect'].includes(operation))||
+      typeof invert!=='boolean'||mask.maskEnabled!==true||!asset(doc,mask.maskRaster?.asset))throw Error('高精度选区来源无效');
+    const id=mask.maskRaster.asset;
+    draft.assets[id]=doc.paint.assets[id];
+    imageDocumentOperation(draft,{op:'image',documentId,action:'addLayer',layerId:'source'+index,kind:'pixel',
+      patch:{name:'选区',...mask}});
+    return {operation,invert};
+  });
+  validateImageDocuments(draft,{checkStroke:validatePaintStroke,checkedUVTransform:validateSelectionTransform});
+  const lookup=new Map(draft.imageDocuments[documentId].layers.map(l=>[l.id,l]));
+  const layers=operations.map((_,i)=>lookup.get('source'+i));
+  const input=assembleImageInput(doc,documentId,image,{layers,assets:Object.keys(draft.assets),resolution:4096},[]);
+  return {input,stack:{nativeMaskOps:operations}};
+}
 export async function sampleImageSelection(doc,request,{signal}={}){
-  if(request?.nativeMask===undefined)validateSelectionSample(request);
+  if(request?.nativeMask===undefined&&request?.nativeStack===undefined)validateSelectionSample(request);
   else{
-    const {nativeMask,...sample}=request;
+    const {nativeMask,nativeStack,...sample}=request;
     validateSelectionSample(sample);
   }
   const {revision,documentId,layerId,source,point,tolerance,contiguous,operation,previous,pixels,candidate,transform,path:curve,feather,edge}=request;
@@ -1426,11 +1451,18 @@ export async function sampleImageSelection(doc,request,{signal}={}){
   const sampling=edge?.layerId===undefined?prepareImageSelection(sources,source,layerId):
     prepareImageSelection(sources,'edge',edge.layerId);
   const {layers,base,ancestors,maskId}=sampling;
-  const input=assembleImageInput(doc,documentId,image,sampling,[...layers,...(base??[]),...(ancestors??[])]);
+  let combined;
+  if(request.nativeStack!==undefined){
+    if(request.nativeMask!==undefined||!['alpha','mask'].includes(source)||!previous?.coverage||
+      !Array.isArray(request.nativeStack)||request.nativeStack.at(-1)?.operation!==operation)
+      throw Error('高精度选区组合无效');
+    combined=selectionStackInput(doc,documentId,request.nativeStack);
+  }
+  const input=combined?.input??assembleImageInput(doc,documentId,image,sampling,[...layers,...(base??[]),...(ancestors??[])]);
   for(const shape of [previous,candidate])if(shape!==undefined){
     if(shape.coverage)input.assets[shape.coverage]=imageSnapshotPath(doc,shape.coverage,'选区覆盖图',true);
   }
-  const imageSelectionSample={strokes:request.strokes,source,point,tolerance,contiguous,operation,previous,pixels,candidate,transform,edge,
+  const imageSelectionSample=combined?.stack??{strokes:request.strokes,source,point,tolerance,contiguous,operation,previous,pixels,candidate,transform,edge,
     ...(pen?{path:curve,feather}:{}),...(maskId?{maskId}:{}),
     ...(ancestors?{alphaInput:{base:base&&imageCompositionLayers(base),ancestors:imageCompositionLayers(ancestors)}}:{})};
   return withPaintAssetStage(doc,async stage=>{

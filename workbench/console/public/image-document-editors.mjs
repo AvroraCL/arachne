@@ -1,6 +1,6 @@
 import {cropDrawing} from './drawing-crop.mjs';
 import {copyDrawingMask,copiedDrawingMask,pastedDrawingMask,maskDropTarget} from './drawing-mask-transfer.mjs';
-import {rememberSelectionAlpha,selectionMask} from './drawing-selection-mask.mjs';
+import {nativeSelectionStack,rememberSelectionAlpha,selectionMask} from './drawing-selection-mask.mjs';
 import {chooseMaskBitmap,exportMaskBitmap} from './drawing-bitmap-mask.mjs';
 import {quickMask} from './drawing-quick-mask.mjs';
 import {drawingSampler} from './drawing-sampler.mjs';
@@ -1324,7 +1324,9 @@ export function createDocumentEditor(ctx,bridge){
       }
     },selectionMode:state.selectionMode,selectionFeather:state.selectionFeather,onMode:ctx.onChange,onError:ctx.error,
     wandOptions:{host:wandOptions,read:readWand,rangeHost:rangeOptions,readRange,refine:refineMenu},
-    requestSelection:async(request,origin,signal)=>{
+    requestSelection:async(request,origin,signal,previous)=>{
+      const nativeStack=nativeSelectionStack(previous,request,currentDocument(project),project.document.paint.assets);
+      if(nativeStack)request={...request,nativeStack};
       const response=await fetch('/api/projects/'+origin.projectId+'/paint/image-select',{method:'POST',signal,
         headers:{'Content-Type':'application/json'},body:JSON.stringify({...request,revision:origin.revision,documentId:origin.imageDocumentId})});
       const result=await response.json();

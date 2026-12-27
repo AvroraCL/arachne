@@ -247,10 +247,13 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   await page.reload();
   await editor.getByRole('tab',{name:'细线校验'}).click();
   await row('dst8').locator('.document-layer-select').click();
-  const select=async (key,mask=false)=>{
+  const select=async (key,mask=false,extra=[])=>{
     const result=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/paint/image-select'));
-    await row(key).locator(mask?'.document-layer-mask':'.document-layer-thumb').click({modifiers:[cmd]});
-    return (await (await result).json()).selection;
+    await row(key).locator(mask?'.document-layer-mask':'.document-layer-thumb').click({modifiers:[cmd,...extra]});
+    const response=await result;
+    if(!response.ok())throw Error(await response.text());
+    await editor.getByText('正在计算选区…',{exact:true}).waitFor({state:'hidden'});
+    return (await response.json()).selection;
   };
   const pairSelection=await select('src8');
   console.log('M-01 mixed 8K lines',{bounds,editingLeft:pairSelection.rect[0]*width,
@@ -436,4 +439,84 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   await undo();
   await until(async()=>!(await api(url)).paint.imageDocuments[documentId].layers.some(l=>l.id===croppedFill.id),'撤销裁切精确填充层');
   console.log('PASS M-01 exact 16-bit fill from clipped artwork');
+
+  // Both 1px lines occupy a single editing cell but distinct native pixels.
+  await post(update('src8',{asset:pair.id,x:placeX,y:.5,scale:.5,rotation:0,stretch:[1,1]}),
+    add('twin8','image',{name:'右移一像素',asset:pair.id,x:placeX+1/width,y:.5,scale:.5,visible:false}));
+  await page.reload();
+  await editor.getByRole('tab',{name:'细线校验'}).click();
+  await row('dst8').locator('.document-layer-select').click();
+  await select('src8');
+  const combine=page.waitForRequest(r=>new URL(r.url()).pathname.endsWith('/paint/image-select'));
+  const joined=await select('twin8',false,['Shift']);
+  const joinInput=(await combine).postDataJSON();
+  const invalid=structuredClone(joinInput);
+  invalid.nativeStack[1].mask.maskRaster.asset='f'.repeat(64);
+  await assert.rejects(api(url+'/paint/image-select',invalid),/来源无效/);
+  invalid.nativeStack=structuredClone(joinInput.nativeStack);
+  invalid.nativeStack[0].mask.opacity=.5;
+  await assert.rejects(api(url+'/paint/image-select',invalid),/不支持/);
+  assert.equal((await api(url)).revision,joinInput.revision);
+  assert.deepEqual(joined.nativeSize,[expectedSize[0]+1,expectedSize[1]]);
+  await shot('mask-alpha-8k-joined');
+  await actions.getByRole('button',{name:'创建蒙版',exact:true}).click();
+  await until(async()=>(await target()).maskEnabled,'合并选区创建蒙版');
+  const joinedMask=await mask16();
+  const joinDiff=joinedMask.reduce((n,v,i)=>n+(v!==Math.max(both[i],i%width?both[i-1]:0)),0);
+  const px=width*height/2+2100;
+  console.log('M-01 native union',joined?.nativeSize,Array.from(joinedMask.subarray(px-1,px+3)),{joinDiff});
+  assert.equal(joinDiff,0);
+
+  assert.equal((await api(url)).revision,joinInput.revision+1);
+  await undo();
+  await until(async()=>!(await target()).maskEnabled,'撤销合并选区蒙版');
+  const offset=i=>i%width?both[i-1]:0;
+  const checkCombined=async(modifiers,expected,tag)=>{
+    await row('dst8').locator('.document-layer-select').click();
+    await select('src8');
+    await select('twin8',false,modifiers);
+    await actions.getByRole('button',{name:'创建蒙版',exact:true}).click();
+    await until(async()=>(await target()).maskEnabled,'创建选区蒙版 '+tag);
+    const actual=await mask16();
+    assert.ok(actual.every((v,i)=>v===expected(both[i],offset(i))),tag);
+    await undo();
+    await until(async()=>!(await target()).maskEnabled,'撤销蒙版 '+tag);
+  };
+  await checkCombined(['Alt'],(a,b)=>Math.min(a,65535-b),'减去');
+  await checkCombined(['Shift','Alt'],Math.min,'交集');
+  await row('dst8').locator('.document-layer-select').click();
+  await select('src8');
+  await select('twin8',false,['Shift']);
+  await invert();
+  await select('src8',false,['Shift','Alt']);
+  const comboFill=await exact();
+  const combined=(await samples(await write({pngDepth:16}),'rgb16')).filter((_,i)=>i%4===3);
+  assert.ok(combined.some(v=>v>0));
+  assert.ok(combined.every((v,i)=>v===Math.min(65535-Math.max(both[i],offset(i)),both[i])));
+  await page.reload();
+  await editor.getByRole('tab',{name:'细线校验'}).click();
+  assert.ok((await samples(await write({maskLayerId:comboFill.id}),'grey16')).every((v,i)=>v===combined[i]));
+  console.log('PASS M-01 8K native add, subtract, intersect, chained inverse fill, undo and reload');
+
+  // Force the bounded spill path with a tall frame. Mix a 16-bit mask
+  // containing fractional edge values with a shifted image's alpha.
+  const spill='largeStack',tall=1536;
+  await post(...[operation('create',{patch:{name:'跨块合并',width,height:tall,bitDepth:16}}),
+    add('stackBase','pixel',{name:'原蒙版',maskEnabled:true,maskBase:0,maskRaster:croppedFill.maskRaster}),
+    add('stackLine','image',{name:'细线',asset:pair.id,x:placeX,y:.5,scale:.5,visible:false}),
+    add('stackTarget','pixel',{name:'合成蒙版'})].map(o=>({...o,documentId:spill})));
+  await page.reload();
+  await editor.getByRole('tab',{name:'跨块合并'}).click();
+  await row('stackTarget').locator('.document-layer-select').click();
+  await select('stackBase',true);
+  await select('stackLine',false,['Shift']);
+  const save=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/paint/commands'));
+  await actions.getByRole('button',{name:'创建蒙版',exact:true}).click();
+  const responseStack=await save;
+  if(!responseStack.ok())throw Error(await responseStack.text());
+  const across=await samples(await write({documentId:spill,maskLayerId:'stackTarget'}),'grey16');
+  const padding=(tall-height)*width/2;
+  assert.ok(across.subarray(0,padding).every(v=>v===0)&&across.subarray(padding+both.length).every(v=>v===0));
+  assert.ok(cropped.every((v,i)=>across[padding+i]===Math.max(v,both[i])));
+  console.log('PASS M-01 streamed 8K 16-bit mask/alpha union on a 24 MiB plane');
 }

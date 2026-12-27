@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {nativeSelectionDelta,nativeSelectionMove,nativeSelectionSize,rememberSelectionAlpha,rememberInverseSelection,selectionMask} from '../public/drawing-selection-mask.mjs';
+import {nativeSelectionDelta,nativeSelectionMove,nativeSelectionSize,nativeSelectionStack,rememberSelectionAlpha,rememberInverseSelection,selectionMask} from '../public/drawing-selection-mask.mjs';
 
 function sample({board={},layer={},request={},image={},nativeSize}={}){
   const source={id:'source',kind:'image',asset:'mark',x:.375,y:.5,scale:.5,rotation:0,stretch:[1,1],...layer};
@@ -165,4 +165,29 @@ test('native nudges retain image and mask precision and never uncover an initial
   const draft=nativeSelectionMove(turned.region,state,[-step,step]);
   const matrix=turned.mask().patch.maskTransform;
   assert.deepEqual(draft.nativeMask.maskTransform,matrix.map((n,i)=>n+(i===4?-step:i===5?step:0)));
+});
+
+
+test('native mask combination preserves frozen transforms and applies inverse to the combined result',()=>{
+  const {source,region,canvas,assets}=sample({nativeSize:[677,256]});
+  const request={source:'alpha',operation:'add',layerId:'source'};
+  source.x+=1/8192;
+  const nativeStack=nativeSelectionStack(region,request,canvas,assets);
+  assert.equal(nativeStack.length,2);
+  assert.equal(nativeStack[1].mask.maskRaster.rect[0]-nativeStack[0].mask.maskRaster.rect[0],1/8192);
+  const joined={...region,outline:{},nativeSize:[678,256]};
+  rememberSelectionAlpha(joined,{...request,nativeStack},canvas,assets);
+  const inverse={...joined,outline:{},coverage:'inverse'};
+  rememberInverseSelection(inverse,joined);
+  const next=nativeSelectionStack(inverse,{...request,operation:'subtract'},canvas,assets);
+  assert.deepEqual(next.map(s=>[s.operation,s.invert]),[['replace',false],['add',true],['subtract',false]]);
+  assert.equal(nativeStack[1].invert,false);
+  const hide=selectionMask(joined,false,canvas,assets);
+  assert.equal(hide.action,'captureClippedMask');
+  assert.deepEqual(hide,selectionMask(inverse,true,canvas,assets));
+  assert.equal(nativeSelectionStack({...region,feather:2},request,canvas,assets),undefined);
+  assert.equal(nativeSelectionStack(region,request,{...canvas,width:4096},assets),undefined);
+  assert.equal(nativeSelectionStack(region,request,{...canvas,width:7680},assets),undefined);
+  assert.equal(nativeSelectionStack(region,{...request,source:'visibleAlpha'},canvas,assets),undefined);
+  assert.equal(nativeSelectionMove(joined,{canvasRect:[0,.25,1,.75],canvasSize:[8192,4096]},[1/8192,0]),undefined);
 });

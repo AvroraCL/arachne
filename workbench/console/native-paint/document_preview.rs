@@ -36,6 +36,7 @@ struct Request {
     image_png: bool,
     png_depth: Option<u8>,
     mask_layer_id: Option<String>,
+    native_mask_stack: Option<crate::selection_request::NativeStack>,
     #[serde(default)]
     image_histogram: bool,
     image_hue_sample: Option<[f64; 2]>,
@@ -114,7 +115,12 @@ pub fn prepare_document_asset(input: impl Read, folder: &Path) -> Result<Asset> 
         // Commit only visible coverage. Reuse PSD/PNG's native grayscale
         // sampler, including row streaming, offsets and the outside default.
         let mut out = BufWriter::new(File::create(&file)?);
-        crate::layered::write_mask_export(&drawing, id, &mut out)?;
+        if let Some(stack) = request.native_mask_stack {
+            stack.write_png(&drawing, &mut out)?;
+        } else {
+            crate::layered::write_mask_export(&drawing, id, &mut out)?;
+        }
+        out.flush()?;
     } else if request.png_depth == Some(16) {
         // Bake coverage in the working space, before display conversion.
         let mut drawing = request.document;
