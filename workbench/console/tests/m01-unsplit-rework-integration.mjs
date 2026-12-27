@@ -1,3 +1,4 @@
+import {transferReport} from '../public/model-transfer-report.mjs';
 // Reverse a local planar subdivision in a copy of M-01. Keep all editable
 // paint (including the lettering mask) and the old UV for every corner.
 import {openM01Fixture} from './m01-fixture.mjs';
@@ -11,7 +12,7 @@ import assert from 'node:assert/strict';
 
 await using tmp=await createTestRun('m01-unsplit-');
 const {id}=await openM01Fixture(tmp.path);
-const {read,travel}=await import('../store.mjs');
+const {read,travel,commit}=await import('../store.mjs');
 const {updateProjectGlb}=await import('../model-registration.mjs');
 const original=read(id);
 const input=path.join(tmp.path,'edit.glb');
@@ -69,6 +70,14 @@ function edit(kind){
 async function send(d,mode){
   return updateProjectGlb(d,d.revision,input,await fs.mkdtemp(tmp.path+'/glb-'),undefined,undefined,mode);
 }
+function checkIssue(result,kind){
+  assert.equal(result.missed,1);
+  assert.deepEqual(result.examples,[[2,0,224]]);
+  assert.equal(result.checks[0].object,unpack(bytes).doc.nodes[2].name);
+  const description=transferReport([result],{[result.checks[0].object]:'陶瓷上盖'});
+  assert.match(description,/陶瓷上盖（物体 #2），图元 #0，三角面 #224/);
+  assert.match(description,{raise:/悬空/,distort:/原 UV 映射不一致/,overlay:/旧面重叠/}[kind]);
+}
 async function check(kind){
   await fs.writeFile(input,edit(kind));
   const current=read(id);
@@ -76,10 +85,16 @@ async function check(kind){
   if(kind==='raise'){
     const result=split.summary.find(s=>s.material===material);
     console.log(kind,result);
-    assert.equal(result.missed,1);
-    assert.deepEqual(result.examples,[[2,0,224]]);
+    checkIssue(result,kind);
     assert.equal(result.removed,1);
     assert.equal(read(id).revision,current.revision);
+    const tiled=commit(id,current.revision,d=>{
+      d.paint.textureLayout={[material]:{size:1024,tiles:[{number:1001,color:'#ffffff'},{number:1002,color:'#808080'}]}};
+      return d;
+    },'检查 UDIM 未匹配面');
+    await assert.rejects(send(tiled,'preview'),/UDIM 面无法唯一匹配，未更新.*图元 #0，三角面 #224.*悬空/);
+    assert.equal(read(id).revision,tiled.revision);
+    travel(id,tiled.revision,'undo');
     return;
   }
   assert.ok(split.summary.every(s=>!s.missed&&!s.removed));
@@ -91,12 +106,12 @@ async function check(kind){
   console.log(kind,result);
   assert.equal(read(id).revision,before.revision);
   if(kind==='distort'||kind==='overlay'){
-    assert.equal(result.missed,1);
-    assert.deepEqual(result.examples,[[2,0,224]]);
+    checkIssue(result,kind);
     assert.equal(result.removed,kind==='overlay'?2:3);
     travel(id,before.revision,'undo');
     return;
   }
+  assert.equal(Object.hasOwn(result,'checks'),false);
   assert.equal(result.missed,0);
   assert.equal(result.removed,0);
   await send(before,token);

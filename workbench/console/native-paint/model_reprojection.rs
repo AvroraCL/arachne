@@ -90,7 +90,47 @@ struct Acc {
     missed: usize,
     removed: usize,
     examples: Vec<[usize; 3]>,
+    reasons: Vec<&'static str>,
 }
+#[derive(Serialize)]
+struct Check {
+    object: String,
+    reason: &'static str,
+}
+// Parse only names, and only on a failed match. Material summaries without
+// exceptions keep the original receipt and avoid a second metadata scan.
+#[derive(serde::Deserialize, Default)]
+struct Labels {
+    nodes: Vec<Label>,
+}
+#[derive(serde::Deserialize)]
+struct Label {
+    name: Option<String>,
+}
+impl Labels {
+    fn read(model: &RegisteredGlb<'_>) -> Self {
+        serde_json::from_slice(model.metadata).unwrap_or_default()
+    }
+    fn name(&self, node: usize) -> String {
+        self.nodes
+            .get(node)
+            .and_then(|n| n.name.as_deref())
+            .filter(|n| !n.is_empty())
+            .map(|s| s.chars().filter(|c| !c.is_control()).take(200).collect())
+            .unwrap_or_else(|| format!("物体 #{node}"))
+    }
+    fn first_issue(&self, acc: &Acc) -> String {
+        let Some(&[node, primitive, face]) = acc.examples.first() else {
+            return String::new();
+        };
+        format!(
+            "。{}，图元 #{primitive}，三角面 #{face}：{}",
+            self.name(node),
+            acc.reasons[0]
+        )
+    }
+}
+
 fn encode(bytes: &[u8]) -> Result<String> {
     let mut z = ZlibEncoder::new(Vec::new(), Compression::fast());
     z.write_all(bytes)?;
@@ -106,6 +146,8 @@ pub(super) struct Transfer {
     missed: usize,
     removed: usize,
     examples: Vec<[usize; 3]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    checks: Vec<Check>,
 }
 // Non-manifold edges do not define a unique neighboring surface.
 fn neighbors(old: &[Face]) -> Vec<[Option<usize>; 3]> {
@@ -151,7 +193,7 @@ fn match_faces(
         let src = match (hits.next(), hits.next()) {
             (Some((i, Some(uv))), None) => {
                 used[i] = true;
-                Some(uv)
+                Ok(uv)
             }
             (Some((_, None)), Some((_, None))) => patch::recover(
                 f,
@@ -160,21 +202,27 @@ fn match_faces(
                 tree.query(f),
                 &mut used,
             ),
-            _ => None,
+            (None, _) => Err("无对应旧面，请检查新增、移位或悬空的面"),
+            (Some((_, None)), None) => Err(patch::GAP),
+            _ => Err(patch::OVERLAP),
         };
-        if let Some(src) = src {
-            if acc.from.len() + 24 > 128 << 20 {
-                return Err("UV 对应表超过 128 MiB".into());
-            }
-            for (buf, points) in [(&mut acc.from, src), (&mut acc.to, f.uv)] {
-                for v in points.into_iter().flatten() {
-                    buf.extend((v as f32).to_le_bytes())
+        match src {
+            Ok(src) => {
+                if acc.from.len() + 24 > 128 << 20 {
+                    return Err("UV 对应表超过 128 MiB".into());
+                }
+                for (buf, points) in [(&mut acc.from, src), (&mut acc.to, f.uv)] {
+                    for v in points.into_iter().flatten() {
+                        buf.extend((v as f32).to_le_bytes())
+                    }
                 }
             }
-        } else {
-            acc.missed += 1;
-            if acc.examples.len() < 8 {
-                acc.examples.push([node, primitive, index]);
+            Err(reason) => {
+                acc.missed += 1;
+                if acc.examples.len() < 8 {
+                    acc.examples.push([node, primitive, index]);
+                    acc.reasons.push(reason);
+                }
             }
         }
     }
@@ -203,9 +251,14 @@ pub(super) fn plan(
         )?;
     }
     let mut out = Vec::new();
+    let labels = std::cell::LazyCell::new(|| Labels::read(new));
     for (material, a) in changes {
         if a.from.is_empty() {
-            return Err(format!("「{material}」没有可安全迁移的面，未替换模型").into());
+            return Err(format!(
+                "「{material}」没有可安全迁移的面，未替换模型{}",
+                labels.first_issue(&a)
+            )
+            .into());
         }
         out.push(Transfer {
             material,
@@ -213,6 +266,15 @@ pub(super) fn plan(
             matched: a.from.len() / 24,
             missed: a.missed,
             removed: a.removed,
+            checks: a
+                .examples
+                .iter()
+                .zip(a.reasons)
+                .map(|(ids, reason)| Check {
+                    object: labels.name(ids[0]),
+                    reason,
+                })
+                .collect(),
             examples: a.examples,
             from: encode(&a.from)?,
             to: encode(&a.to)?,
@@ -382,6 +444,29 @@ mod tests {
     }
 
     #[test]
+    fn diagnostics_stay_bounded_and_hard_stops_name_the_first_face() {
+        let old = planar([[0., 0.], [1., 0.], [0., 1.]]);
+        let new: Vec<_> = (0..12)
+            .map(|_| planar([[2., 2.], [3., 2.], [2., 3.]]))
+            .collect();
+        let mut acc = Acc::default();
+        match_faces(&[old], &new, 0, 2, &mut acc).unwrap();
+        assert_eq!(
+            (acc.missed, acc.examples.len(), acc.reasons.len()),
+            (12, 8, 8)
+        );
+        let labels = Labels {
+            nodes: vec![Label {
+                name: Some("Housing".to_string()),
+            }],
+        };
+        let message = labels.first_issue(&acc);
+        assert!(message.contains("Housing，图元 #2，三角面 #0"));
+        assert!(message.contains("悬空"));
+        assert!(!message.contains("["));
+    }
+
+    #[test]
     fn tilted_nearby_sheets_keep_their_own_uv() {
         let layer = |offset: f64| {
             let mut t = planar([[0., 0.], [1., 0.], [0., 1.]]);
@@ -494,18 +579,23 @@ pub(super) fn retain_tiles(
             match_faces(&from, &to, b.node, b.primitive, &mut part)?;
             if part.missed > 0 {
                 return Err(format!(
-                    "「{name}」有 {} 个 UDIM 面无法唯一匹配，未更新。请检查物体 / 图元 / 面 {:?}",
-                    part.missed, part.examples
+                    "「{name}」有 {} 个 UDIM 面无法唯一匹配，未更新{}",
+                    part.missed,
+                    Labels::read(old).first_issue(&part)
                 )
                 .into());
             }
             let mut visited = vec![false; values.len()];
-            for (i, bytes) in target.vertex_order().zip(part.from.chunks_exact(8)) {
+            for (corner, (i, bytes)) in target
+                .vertex_order()
+                .zip(part.from.chunks_exact(8))
+                .enumerate()
+            {
                 let uv =
                     [0, 4].map(|k| f32::from_le_bytes(bytes[k..k + 4].try_into().unwrap()) as f64);
                 if visited[i] && (0..2).any(|j| (values[i][j] - uv[j]).abs() > 1e-6) {
                     return Err(
-                        format!("「{name}」新网格合并了 UDIM 接缝，请先拆分接缝顶点").into(),
+                        format!("「{name}」新网格合并了 UDIM 接缝，请先拆分接缝顶点。{}，图元 #{}，三角面 #{}",Labels::read(old).name(b.node),b.primitive,corner/3).into(),
                     );
                 }
                 values[i] = uv;
@@ -557,6 +647,7 @@ pub(super) fn retain_tiles(
             removed,
             missed: 0,
             examples: vec![],
+            checks: vec![],
             from: String::new(),
             to: String::new(),
         })

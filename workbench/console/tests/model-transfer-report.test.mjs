@@ -1,0 +1,24 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {transferReport} from '../public/model-transfer-report.mjs';
+
+const base={material:'Porcelain',matched:5516,missed:0,removed:0,examples:[]};
+test('clean migration previews do not include advice about missing faces',()=>{
+  const report=transferReport([{...base,tiled:true}]);
+  assert.match(report,/沿用原 UDIM/);
+  assert.doesNotMatch(report,/检查|补绘|编号从/);
+});
+test('older preview receipts still identify the primitive and face',()=>{
+  const report=transferReport([{...base,missed:1,examples:[[2,0,224]]}]);
+  assert.match(report,/物体 #2，图元 #0，三角面 #224/);
+  assert.doesNotMatch(report,/2\/0\/224|undefined/);
+});
+test('combine examples with the same cause but keep other locations separate',()=>{
+  const overlap={object:'Dorsal',reason:'旧面重叠'};
+  const report=transferReport([{...base,missed:10,examples:[[2,0,8],[2,0,9],[2,0,11],[2,1,8]],
+    checks:[overlap,overlap,{...overlap,reason:'原 UV 映射不一致'},overlap]}],{Dorsal:'陶瓷\n上盖'});
+  assert.match(report,/陶瓷 上盖（物体 #2），图元 #0，三角面 #8、#9　旧面重叠/);
+  assert.match(report,/三角面 #11　原 UV 映射不一致/);
+  assert.match(report,/图元 #1，三角面 #8　旧面重叠/);
+  assert.match(report,/另有 6 面/);
+});

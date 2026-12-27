@@ -92,13 +92,17 @@ pub(super) fn intersection(f: &Face, t: &Face) -> Option<[UV; 3]> {
     Some(tri)
 }
 
+pub(super) const OVERLAP: &str = "旧面重叠，请检查重复面或贴片";
+pub(super) const GAP: &str = "旧面未完整覆盖，请检查缺口或移位";
+const CONNECTION: &str = "旧面连接不唯一，请检查断边或重边";
+
 pub(super) fn recover(
     f: &Face,
     old: &[Face],
     links: &[[Option<usize>; 3]],
     candidates: impl Iterator<Item = usize>,
     used: &mut [bool],
-) -> Option<[UV; 3]> {
+) -> Result<[UV; 3], &'static str> {
     let mut pieces = Vec::new();
     let mut corners = [None; 3];
     let mut area = 0.;
@@ -108,11 +112,11 @@ pub(super) fn recover(
             continue;
         };
         if pieces.len() == LIMIT {
-            return None;
+            return Err("单面跨越的旧面超过 64 个，请减少一次合并的面数");
         }
         for &(_, other) in &pieces {
             if !outside(other, tri) && !outside(tri, other) {
-                return None;
+                return Err(OVERLAP);
             }
         }
         for (k, p) in f.p.iter().enumerate() {
@@ -122,14 +126,14 @@ pub(super) fn recover(
                 corners[k] = t.project(*p);
             }
         }
-        area += clipped_area(tri)?;
+        area += clipped_area(tri).ok_or(GAP)?;
         pieces.push((i, tri));
     }
     if pieces.len() < 2 || (area - 1.).abs() > 1e-6 {
-        return None;
+        return Err(GAP);
     }
     let [Some(a), Some(b), Some(c)] = corners else {
-        return None;
+        return Err(GAP);
     };
     let mapping = Face {
         p: f.p,
@@ -142,18 +146,22 @@ pub(super) fn recover(
         for k in 0..3 {
             let uv = mapping.sample(tri[k]);
             if (0..2).any(|d| (uv[d] - t.uv[k][d]).abs() > 1e-6) {
-                return None;
+                return Err("原 UV 映射不一致，请检查接缝和已删除的 UV 顶点");
             }
             let l = (k + 1) % 3;
             if crosses(tri[k], tri[l]) {
-                let j = links[i][k]?;
+                let j = links[i][k].ok_or(CONNECTION)?;
                 if !pieces.iter().any(|&(n, _)| n == j) {
-                    return None;
+                    return Err(CONNECTION);
                 }
                 for v in [k, l] {
-                    let u = old[j].p.iter().position(|&p| p == t.p[v])?;
+                    let u = old[j]
+                        .p
+                        .iter()
+                        .position(|&p| p == t.p[v])
+                        .ok_or(CONNECTION)?;
                     if old[j].uv[u] != t.uv[v] {
-                        return None;
+                        return Err("新面跨过原 UV 接缝，请保留接缝边");
                     }
                 }
             }
@@ -162,5 +170,5 @@ pub(super) fn recover(
     for (i, _) in pieces {
         used[i] = true;
     }
-    Some(mapping.uv)
+    Ok(mapping.uv)
 }

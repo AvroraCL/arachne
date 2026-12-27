@@ -163,7 +163,8 @@ async function updateRegistration(doc,revision,input,scratch,{editPaint,material
   atomic(config,{reproject,tiled,workflowType,source,modeling:authoredTopology?undefined:modeling,sourceMaterials,surfaceBindings,input,scratch,materialForks,authoredTopology,data:DATA});
   const {folder,value:{oldSha,source:registered,modeling:rebound,transfers=[]}}=await runGlbRegistration('update-model-registration',config);
   if(migration){
-    const summary=transfers.map(({material,matched,missed,removed,examples,tiled})=>({material,matched,missed,removed,examples,tiled}));
+    const summary=transfers.map(({material,matched,missed,removed,examples,tiled,checks})=>
+      ({material,matched,missed,removed,examples,tiled,...checks?.length&&{checks}}));
     const token=registered.files[registered.reviewSource];
     if(migration==='preview'||migration!==token||summary.length!==reproject.length){
       await fs.rm(folder,{recursive:true,force:true});
