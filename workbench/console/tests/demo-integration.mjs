@@ -12,7 +12,7 @@ import {nativeDemoProjectId} from '../demo-source.mjs';
 import {defaultLibraryMaterial} from '../public/paint-library.mjs';
 import {nativeModelSteps} from '../model-binding.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
-import {findNode} from '../public/workspace-state.mjs';
+import {findNode,workspaceNames} from '../public/workspace-state.mjs';
 import {captureRenderPreset,updateDeliveryOptions} from '../public/paint-delivery-options.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
@@ -195,6 +195,10 @@ try{
   await assert.rejects(fs.stat(blenderMarker),{code:'ENOENT'});
   assert.deepEqual(errors,[]);
   console.log('PASS progressive path tracing, orbit, pan, wheel zoom and pause/resume without starting Blender');
+  // Finish the preview exercise before opening a different project. Otherwise
+  // SwiftShader compiles a new scene while we measure dialog responsiveness.
+  await page.getByRole('button',{name:'材质预览',exact:true}).first().click();
+  await viewport.locator('xpath=self::*[@data-shading="material"]').waitFor();
   let doc=await api('/api/projects',{workflowType:'pbr_paint',name:'公开示例验收'},201);
   await page.keyboard.press('F3');
   const commands=page.locator('#command-picker');
@@ -209,6 +213,7 @@ try{
   assert.equal(await picker.getByRole('option').count(),2);
   assert.match(await picker.getByRole('option').first().textContent(),/公开示例验收/);
   assert.match(await picker.getByRole('option').last().textContent(),/当前工程/);
+  assert.ok(await projectSearch.evaluate(node=>node===document.activeElement));
   await page.keyboard.press('ArrowDown');
   assert.match(await picker.locator('[aria-selected=true]').textContent(),/当前工程/);
   await projectSearch.fill('找不到的工程');
@@ -239,10 +244,12 @@ try{
   await page.keyboard.press('Enter');
   const layouts=page.locator('#workspace-layouts');
   await layouts.waitFor();
-  assert.equal(await layouts.getByRole('img').count(),3);
+  assert.equal(await layouts.getByRole('img').count(),Object.keys(workspaceNames).length);
+  assert.deepEqual(await layouts.locator('.workspace-layout-caption strong').allTextContents(),Object.values(workspaceNames));
   const [layoutDownload]=await Promise.all([page.waitForEvent('download'),layouts.locator('#export-workspace-layouts').click()]);
   const layoutFile=JSON.parse(await fs.readFile(await layoutDownload.path(),'utf8'));
   assert.equal(layoutFile.format,'arachne-workspaces');
+  assert.deepEqual(Object.keys(layoutFile.layouts).sort(),Object.keys(workspaceNames).sort());
   const modeling=layoutFile.layouts.modeling;
   modeling.ratio=.67;
   modeling.second.first.editor='console';
@@ -298,12 +305,23 @@ try{
   await inspectView.locator('[data-camera-frame]').waitFor();
   const seen=inspectView.locator('.editor-viewport canvas').first();
   const firstView=await seen.screenshot();
+  // Viewing a bookmark leaves the output camera alone. Explicitly
+  // activating a different camera in the viewport changes it once.
+  const afterLook=await api(project(doc.id));
+  assert.equal(afterLook.revision,beforeLook.revision);assert.deepEqual(afterLook.paint,beforeLook.paint);
   await inspectView.getByRole('button',{name:'视图',exact:true}).click();
   await page.getByRole('menuitem',{name:'摄像机'}).hover();
   await page.getByRole('menuitem',{name:secondShot.name,exact:true}).click();
   await waitFor(async()=>!(await seen.screenshot()).equals(firstView),'从视口切换已存机位');
-  const afterLook=await api(project(doc.id));
-  assert.equal(afterLook.revision,beforeLook.revision);assert.deepEqual(afterLook.paint,beforeLook.paint);
+  const activated=await waitFor(async()=>{
+    const state=await api(project(doc.id));
+    return state.revision>afterLook.revision&&state;
+  },'从视图菜单激活第二个镜头');
+  assert.equal(activated.revision,afterLook.revision+1);
+  assert.deepEqual(activated.paint.renderCamera,secondShot.camera);
+  assert.deepEqual(activated.paint.renderBookmarks,afterLook.paint.renderBookmarks);
+  await renderProperties.getByRole('tab',{name:'摄像机属性',selected:true}).waitFor();
+  await renderProperties.getByRole('tab',{name:'输出属性'}).click();
   await bookmarkPanel.getByRole('button',{name:'用作出图相机',exact:true}).click();
   doc=await waitFor(async()=>{
     const state=await api(project(doc.id));
@@ -376,12 +394,15 @@ try{
     const material=model.scene.getObjectByName('Housing').material;
     return {
       transparent:material.transparent,
-      sizes:[material.map,material.roughnessMap,material.metalnessMap,material.normalMap,material.aoMap,material.emissiveMap]
-        .map(map=>[map.image.width,map.image.height])
+      color:material.color.getHexString(),opacity:material.opacity,
+      metal:material.metalness,rough:material.roughness,emission:material.emissive.getHexString(),
+      maps:[material.map,material.roughnessMap,material.metalnessMap,material.normalMap,material.aoMap,material.emissiveMap].map(Boolean)
     };
   },exported.glbUrl);
-  assert.equal(maps.transparent,true);
-  assert.deepEqual(maps.sizes,Array.from({length:6},()=>[4096,4096]));
+  // The eight baked channels above are uniform. glTF keeps their values as
+  // factors and the neutral normal/AO channels cost no texture allocation.
+  assert.deepEqual(maps,{transparent:true,color:'386d87',opacity:.8,metal:.2,rough:.6,
+    emission:'000000',maps:Array(6).fill(false)});
   const lighting={preset:'soft',lightStrength:1.5,environmentStrength:1.1,rotation:33,environmentColor:'#a1a8bb'};
   const camera={projection:'orthographic',eye:[4,3,5],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:5};
   const preset=captureRenderPreset(updateDeliveryOptions({},{
@@ -453,7 +474,7 @@ try{
   await browser.close();
   browser=null;
   console.log('PASS web viewport, eight 4K textures and editable ZIP round trip without Blender');
-  console.log('PASS Blender-free GLB with embedded PBR maps and byte-identical mesh/UV buffers');
+  console.log('PASS Blender-free GLB with compact PBR factors and byte-identical mesh/UV buffers');
 
   const json=JSON.parse(glb.toString('utf8',20,20+glb.readUInt32LE(12)));
   const index=json.nodes.findIndex(node=>node.name==='Housing');
@@ -737,7 +758,7 @@ try{
   console.log('PASS Shift circle marquee, selection after cancelled free transform and exact polygon mask fill');
   const maskThumb=page.locator('[data-image-layer-id="'+clipboardLayer+'"] .document-layer-mask');
   await maskThumb.click({modifiers:['Alt']});
-  await imageEditor.locator('.editor-message').filter({hasText:'蒙版 ·'}).waitFor();
+  await imageEditor.locator('.editor-message').filter({hasText:/\s蒙版\s/}).waitFor();
   await imageCanvas.focus();
   await page.keyboard.press('Control+i');
   async function sourceLayer(){
@@ -882,7 +903,7 @@ try{
   const limit=settings.getByRole('spinbutton',{name:'历史记录上限'});
   assert.equal(await limit.evaluate(input=>input===document.activeElement),true);
   await settings.getByRole('tab',{name:'界面'}).click();
-  await settings.getByRole('button',{name:'界面密度'}).click();
+  await settings.getByRole('button',{name:'界面密度',exact:true}).click();
   await page.getByRole('option',{name:'舒适',exact:true}).click();
   await settings.getByRole('button',{name:'保存设置',exact:true}).click();
   await settings.waitFor({state:'hidden'});
