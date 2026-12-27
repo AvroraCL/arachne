@@ -138,3 +138,6 @@ label.uv-mirror input{width:6em;min-width:0}
 .uv-relax-dialog :is(th,td):first-child{text-align:left}
 .uv-relax-dialog th{font-weight:400;color:#bcbcbc}
 .uv-relax-dialog td:last-child{color:#ffbc7d}
+.uv-issue-nav:not([hidden]){display:grid;grid-template-columns:26px minmax(0,1fr) 26px;font-variant-numeric:tabular-nums}
+.uv-issue-nav button:last-child{grid-column:1/-1}
+.uv-issue-nav button:is(:first-child,:nth-child(3)){font-size:17px}

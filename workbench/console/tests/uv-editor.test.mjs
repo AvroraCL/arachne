@@ -79,6 +79,15 @@ test('UV inspection measures anisotropy independently of scale and distinguishes
   assert.deepEqual(before.stretch,after.stretch);
   assert.equal(after.texels*2,before.texels);
 });
+test('stretch navigation ranks islands by peak and counts split polygons only once',()=>{
+  const triangles=[[9,1],[9,1],[8,1],[3,2],[2,3],[4,4],[5,5]].map(([face,island])=>({face,island}));
+  const result={stretch:[1900,2100,1500,2600,2100,1499,0],density:Array(7),overlap:[],outside:[],mirrored:[]};
+  const hits=classifyUV({triangles},result);
+  assert.deepEqual([...hits.stretch],[9,8,3,2]);
+  assert.deepEqual(hits.regions.map(r=>[r.island,r.peak,...r.faces]),[[2,2600,3],[1,2100,9,8],[3,2100,2]]);
+  assert.deepEqual([...hits.flat],[5]);
+});
+
 test('UV diagnostics use rectangular pixel dimensions and report the weakest axis in px/m',()=>{
   const part={uv:[[0,0],[1,0],[0,1]],positions:[[0,0,0],[2,0,0],[0,1,0]],indices:[0,1,2]};
   const even=inspectUV([part],[1024,512]);

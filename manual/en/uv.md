@@ -33,6 +33,8 @@ Layer maps, masks and strokes follow the surface. Compare lettering, seams and t
 
 Open a fresh copy of M-01 and select `Porcelain`. Choose 视图 → 检查 UV and click 拉伸. Blue indicates little stretch. Warm colors indicate higher stretch. Click a problem row to select the affected area. The inspector also shows overlap, out-of-bounds faces, degeneracy, mirrored triangles and texel density.
 
+Click 拉伸 ≥ 1.5 倍 to select every high-stretch face. Choose 定位最严重处 and use the arrows to visit islands in descending order of peak stretch. The center shows the current index, island count and peak ratio. Choose 松弛此处高拉伸面 to preview relaxation on the flagged faces of that island before applying.
+
 1. Deselect all. Open Pack, keep an 8 px margin and rotation enabled, and check 校正岛比例 and 统一纹素密度.
 2. Review the stretch count and spacing before applying. Switch between the three stages below.
 

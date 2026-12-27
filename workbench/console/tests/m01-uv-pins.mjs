@@ -232,6 +232,32 @@ try{
   await until(async()=>await a.pins()===full,'其他通道切缝不影响原固定点');
   assert.deepEqual(errors,[]);
   console.log('PASS M-01 protects a complete island during pack and unwrap, preserving pins across channel-specific row splits');
+  await a.menu('清除固定点');
+  await a.key('n');
+  await a.editor.getByRole('tab',{name:'检查'}).click();
+  const issues=a.editor.locator('.uv-issue-nav'),jump=issues.getByLabel('定位高拉伸岛');
+  const next=issues.getByLabel('下一个高拉伸岛'),previous=issues.getByLabel('上一个高拉伸岛');
+  const local=issues.getByLabel('预览当前岛高拉伸面的松弛');
+  const startRevision=await revision();
+  await jump.click();
+  console.log('Stretch',await jump.innerText(),await a.summary.innerText());
+  assert.match(await jump.innerText(),/^1 \/ 64/);
+  assert.equal(await a.stage.getAttribute('data-uv-count'),'264');
+  await previous.click();
+  assert.match(await jump.innerText(),/^64 \/ 64/);
+  await next.click();await next.click();await next.click();
+  assert.match(await jump.innerText(),/^3 \/ 64/);
+  assert.equal(await a.stage.getAttribute('data-uv-count'),'50');
+  await local.click();
+  await relax.locator('table').waitFor();
+  console.log('Local high stretch',await relax.locator('output').textContent(),await means());
+  assert.ok(await apply.isEnabled());
+  await relax.getByRole('button',{name:'取消'}).click();
+  assert.equal(await revision(),startRevision);
+  await a.editor.locator('button.uv-issue').filter({hasText:'拉伸 ≥'}).click();
+  assert.equal(await a.stage.getAttribute('data-uv-count'),'4263');
+  assert.deepEqual(errors,[]);
+  console.log('PASS M-01 highest-stretch chart navigation, local relaxation and all high-stretch faces');
 }finally{
   await browser?.close();server.stdin.end();await stopped;
 }

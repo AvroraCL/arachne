@@ -77,8 +77,14 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   function frameSelection(){
     if(!vertices.size)return;
     const {center:[x,y],width,height}=uvBounds(mesh.points,vertices);
-    const {extent}=view(),zoom=Math.min(40,.84/Math.max(.001,width,height));
-    setView(zoom,[(.5-x)*extent*zoom,(.5-y)*extent*zoom*aspect()]);
+    const {extent,width:w,height:h}=view();
+    // Center on the exposed canvas only when explicitly framing a selection.
+    // Opening the floating sidebar itself must never move the image.
+    const covered=frameSidebar.panel.offsetWidth;
+    const usable=Math.max(1,w-covered);
+    const zoom=Math.min(40,.84*Math.min(Math.max(usable-88,usable*.7)/(extent*Math.max(.001,width)),
+      Math.max(h-40,h*.7)/(extent*aspect()*Math.max(.001,height))));
+    setView(zoom,[(.5-x)*extent*zoom-covered/2,(.5-y)*extent*zoom*aspect()]);
   }
   function zoomBy(factor){
     const {zoom,pan}=view(),next=Math.min(40,Math.max(.03,zoom*factor));
@@ -267,7 +273,12 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   const inspection=createUVInspection({stage,body:frameSidebar.pages.get(3).body,make,project,signal,refresh,focus,onChange:ctx.onChange,
     read:()=>({mesh,options,busy:pending||!!transform||!!drag,size:[resolution(),resolution(1)]}),
     request:()=>bridge.editMesh(project.origin(),{preview:true,uvMaterial:material(),uvSet,uvInspect:true,uvSize:[resolution(),resolution(1)]}),
-    selectFaces:ids=>{mode=2;setSelection(ids);ctx.onChange();}
+    relax,
+    selectFaces:(ids,frame=false)=>{
+      mode=2;setSelection(ids);ctx.onChange();
+      if(frame)frameSelection();
+      return !!vertices.size;
+    }
   });
   const sidebar=createUVSidebar({resolution,pages:frameSidebar.pages,options,cursor,button,make,toggle,toggles,apply,atlas,arrange,marking,fit,frameSelection,actual,
     update:()=>{refresh();ctx.onChange();}

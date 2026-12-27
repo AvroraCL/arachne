@@ -13,13 +13,23 @@ export function classifyUV(mesh,result){
   if(result.stretch.length!==mesh.triangles.length||result.density.length!==mesh.triangles.length)
     throw Error('网格与 UV 不一致，请重新加载');
   const hits=Object.fromEntries(tests.map(([name])=>[name,new Set()]));
+  const islands=new Map();
   for(const [i,ratio] of result.stretch.entries()){
     if(!ratio)hits.flat.add(mesh.triangles[i].face);
-    else if(ratio>=1500)hits.stretch.add(mesh.triangles[i].face);
+    else if(ratio>=1500){
+      const {island,face}=mesh.triangles[i];
+      hits.stretch.add(face);
+      if(!islands.has(island))islands.set(island,{island,faces:new Set(),peak:ratio});
+      const issue=islands.get(island);
+      issue.faces.add(face);issue.peak=Math.max(issue.peak,ratio);
+    }
   }
   for(const key of ['overlap','outside','mirrored']){
     for(const i of result[key])hits[key].add(mesh.triangles[i].face);
   }
+  // A chart can contain many triangulated polygons. Collapse duplicates
+  // before presenting one navigable entry per affected island.
+  hits.regions=[...islands.values()].sort((a,b)=>b.peak-a.peak||a.island-b.island);
   return hits;
 }
 
@@ -42,7 +52,7 @@ export function inspectionPaths(mesh,result,mode,target){
   return paths;
 }
 
-export function createUVInspection({stage,body,make,read,project,request,signal,refresh,focus,selectFaces,onChange}){
+export function createUVInspection({stage,body,make,read,project,request,signal,refresh,focus,selectFaces,relax,onChange}){
   const section=title=>{
     const block=make('details');block.open=true;
     block.append(make('summary','',title));body.append(block);return block;
@@ -77,12 +87,35 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
     b.type='button';b.title=title;b.append(count);b.onclick=()=>pick(key);
     actions.set(key,{b,count});audit.append(b);
   }
+  const navigation=make('div','uv-mirror uv-issue-nav');
+  let region=-1;
+  function locate(index,preview=false){
+    if(!hits?.regions.length||read().busy)return;
+    region=(index+hits.regions.length)%hits.regions.length;
+    const {options}=read();
+    options.overlay=true;
+    const accepted=selectFaces([...hits.regions[region].faces],true);
+    // A hidden object can reject every face. An empty relaxation selection
+    // would instead edit the entire material.
+    if(accepted&&preview)relax();
+    else focus();
+  }
+  const locateButton=(label,title,action)=>{
+    const b=make('button','',label);
+    b.type='button';b.title=title;b.setAttribute('aria-label',title);b.onclick=action;
+    navigation.append(b);return b;
+  };
+  locateButton('‹','上一个高拉伸岛',()=>locate(region<0?-1:region-1));
+  const current=locateButton('','定位高拉伸岛',()=>locate(Math.max(region,0)));
+  locateButton('›','下一个高拉伸岛',()=>locate(region+1));
+  const local=locateButton('松弛此处高拉伸面','预览当前岛高拉伸面的松弛',()=>locate(Math.max(region,0),true));
+  actions.get('stretch').b.after(navigation);
   const retry=make('button','','重新检查');
   retry.type='button';retry.onclick=()=>{reset();refresh();};
   audit.append(warning,retry);
 
   function reset(){
-    generation++;waiting=result=hits=paths=null;error=shown='';
+    generation++;waiting=result=hits=paths=null;error=shown='';region=-1;
   }
   function sync(){
     const state=read(),doc=project.document;
@@ -114,6 +147,15 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
       for(const [key,{b,count}] of actions){
         b.disabled=state.busy||!hits?.[key].size;
         count.textContent=hits?hits[key].size:'—';
+      }
+      navigation.hidden=!hits?.regions.length;
+      if(!navigation.hidden){
+        const selectedRegion=hits.regions[region];
+        current.textContent=selectedRegion?(region+1)+' / '+hits.regions.length+'　'+
+          (selectedRegion.peak===65535?'≥65.535':Number((selectedRegion.peak/1000).toFixed(3)))+'×':'定位最严重处';
+        current.title=selectedRegion?'定位此岛的 '+selectedRegion.faces.size+' 个高拉伸面':'按最大拉伸从高到低逐岛定位';
+        local.textContent=selectedRegion?'松弛此处高拉伸面':'松弛最严重处';
+        for(const b of navigation.children)b.disabled=state.busy||hits.regions.length===1&&b!==current&&b!==local;
       }
       retry.disabled=!!waiting||state.busy||!mesh;
     }
@@ -167,7 +209,8 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
     const data=await fetchResult();
     if(signal.aborted||read().mesh!==state.mesh||read().busy)return;
     if(data&&hits?.[key].size){
-      state.options.overlay=true;selectFaces([...hits[key]]);
+      if(key==='stretch')region=-1;
+      state.options.overlay=true;selectFaces([...hits[key]],key==='stretch');
     }else{
       state.options.panel=true;state.options.tab=3;state.options.compact=false;refresh();onChange();
     }
