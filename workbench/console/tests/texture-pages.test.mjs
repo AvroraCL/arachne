@@ -219,6 +219,34 @@ test('one viewport footprint reaches all four UDIM corners with continuous cover
   mask.data.fill(0);
   assert.deepEqual(projectUdimStroke(512,new Float32Array(faces),mask),[]);
 });
+test('mixed tile sizes match independent passes for paint, stamp, clone and smear',()=>{
+  const a=[0,0,0,1,.98,-.02],b=[8,0,0,1,1.02,-.02],c=[8,8,0,1,1.02,.02],d=[0,8,0,1,.98,.02];
+  const mask={width:8,height:8,data:new Uint8Array(8*8*4).fill(255)};
+  const faces=new Float32Array([1,...a,...b,...c,1,...a,...c,...d]);
+  const tileSizes=[[1002,1024],[1011,2048],[1012,4096],[1999,8192]],sides=new Map(tileSizes);
+  for(const options of [{},{stamp:true},{offset:[-.2,.1]},{smear:.2}]){
+    const tiles=projectUdimStroke(512,faces,mask,{...options,tileSizes});
+    assert.deepEqual(tiles.map(t=>t.number),[1001,1002,1011,1012]);
+    for(const {number,runs} of tiles){
+      const expected=projectUdimStroke(sides.get(number)??512,faces,mask,options).find(t=>t.number===number);
+      assert.deepEqual(new Uint8Array(runs.buffer),new Uint8Array(expected.runs.buffer));
+    }
+  }
+  for(const invalid of [[[1000,512]],[[2000,512]],[[1001,37]],[[1002,512],[1002,1024]]])
+    assert.throws(()=>projectUdimStroke(512,faces,mask,{tileSizes:invalid}),/笔触数据无效/);
+});
+
+test('a single small stroke can reach the full texture set without splitting undo history',()=>{
+  const mask={width:202,height:2,data:new Uint8Array(202*2*4).fill(255)};
+  const faces=Array.from({length:101},(_,i)=>{
+    const x=i*2,u=i%10+.1,v=.1-Math.floor(i/10);
+    return [1,x,0,0,1,u,v,x+2,0,0,1,u+.02,v,x,2,0,1,u,v+.02];
+  });
+  const tiles=projectUdimStroke(512,new Float32Array(faces.slice(0,100).flat()),mask);
+  assert.deepEqual(tiles.map(t=>t.number),Array.from({length:100},(_,i)=>1001+i));
+  assert.throws(()=>projectUdimStroke(512,new Float32Array(faces.flat()),mask),/100 个瓦片/);
+});
+
 test('perspective stroke leaves gaps between disconnected UV islands and clips outside the viewport',()=>{
   const face=(u,w)=>[1,-2,-2,0,1,u,.1, 6*w,-2*w,0,w,u+.1,.1, -2,6,0,1,u,.2];
   const mask={width:4,height:4,data:new Uint8Array(64).fill(130)};

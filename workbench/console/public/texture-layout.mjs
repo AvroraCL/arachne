@@ -1,4 +1,6 @@
 export const sizes=[512,1024,2048,4096,8192];
+// A single revision can carry up to three uploaded images per channel edit.
+export const maxTileEdits=128;
 export const sizeLabel=n=>n===512?'512':n/1024+'K';
 export function textureLayout(doc,name){
   const layouts=doc?.paint?.textureLayout;

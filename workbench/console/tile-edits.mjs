@@ -1,10 +1,10 @@
 // Uploaded indices belong to this single, revision-checked multipart request.
 // Never allow the client to attach arbitrary project asset IDs to a layer.
-import {patchTiles,tileMap,tileSize} from './public/texture-layout.mjs';
+import {maxTileEdits,patchTiles,tileMap,tileSize} from './public/texture-layout.mjs';
 import {paintChannels} from './public/paint-channels.mjs';
 
 export function commitTileEdits(layout,edits,uploaded,lookup){
-  if(!Array.isArray(edits)||!edits.length||edits.length>128)throw Error('瓦片编辑数量无效');
+  if(!Array.isArray(edits)||!edits.length||edits.length>maxTileEdits)throw Error('瓦片编辑数量无效');
   const seen=new Set();
   for(const {number,channel,output,overlay,source,mode,index,remove,visible,opacity,mask} of edits){
     const key=number+'/'+channel;
