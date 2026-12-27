@@ -2,6 +2,8 @@
 
 Choose a texture set, then a layer and channel. On M-01, `Porcelain` controls the shell, `Signal` the orange guards and `Photon` the illuminated rings.
 
+If a secondary material has only an occlusion map on UV1, paint color on UV0 directly. GLB export keeps the original occlusion texture on UV1 with its transform. Enabling the AO channel replaces it with the painted result.
+
 Try the [material node exercise](nodes.html) to adjust highlights. [Inspect seams and markings](inspection.html) before delivery.
 
 ## Texture set resolution and UDIM

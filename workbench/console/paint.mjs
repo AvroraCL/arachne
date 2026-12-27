@@ -224,15 +224,19 @@ async function extractSlotMaps(doc,registered,candidates){
 }
 function installSlotSeeds(doc,seeds){
   if(!seeds)return;
-  const files=Array.from(seeds.slots.values(),({directory,paint})=>[directory,Object.keys(paint.assets)]);
-  if(!installProjectSlotAssets(projectDir(doc.id),path.basename(seeds.folder),files))
+  const files=Array.from(seeds.slots.values()).filter(s=>!s.sourceOnly)
+    .map(({directory,paint})=>[directory,Object.keys(paint.assets)]);
+  if(files.length&&!installProjectSlotAssets(projectDir(doc.id),path.basename(seeds.folder),files))
     throw Error('无法安装原材质贴图');
 }
 function openSlotEdit(doc,name,registered,seeds,addingLayer){
   const glb=doc.source.format==='glb',slot=registered?.textureSlots[name];
-  const seed=seeds?.slots.get(name)?.paint;
+  const source=seeds?.slots.get(name),seed=source?.paint;
+  // Only the native extractor can confirm that a textured slot has no
+  // editable UV0 bitmap. Missing or failed extractions must still block.
+  const editable=slot&&source?.sourceOnly===true?{...slot,textured:false}:slot;
   const existingAssets=Object.fromEntries(Object.values(seed?.assets??{}).map(({id})=>[id,asset(doc,id)]));
-  const setup=processTextureSets({action:'initialize',glb,slot,addingLayer,
+  const setup=processTextureSets({action:'initialize',glb,slot:editable,addingLayer,
     existing:Object.hasOwn(doc.paint.textureSets??{},name),overrides:doc.paint.sourceMaterials?.[name],seed,existingAssets});
   if(setup){
     Object.assign(doc.paint.assets,setup.assets);
@@ -253,7 +257,7 @@ export async function tileBasePreview(doc,{textureSet:name,revision}){
   try{
     const view=openSlotEdit({...doc,paint:{...doc.paint,assets:{...doc.paint.assets}}},name,registered,seeds,true);
     const seed=seeds?.slots.get(name),assets={};
-    for(const entry of Object.values(seed?.paint.assets??{}))
+    for(const entry of Object.values(seed?.paint?.assets??{}))
       assets[entry.id]=path.join(seeds.folder,String(seed.directory),entry.file);
     return {view,assets,[Symbol.asyncDispose]:cleanup};
   }catch(error){await cleanup();throw error;}

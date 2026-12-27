@@ -59,9 +59,10 @@ struct Slot {
 }
 
 #[derive(Serialize)]
-pub struct SlotMaps {
-    directory: usize,
-    paint: ImportedPaint,
+#[serde(untagged)]
+pub enum SlotMaps {
+    Editable { directory: usize, paint: ImportedPaint },
+    Retained { #[serde(rename = "sourceOnly")] source_only: bool },
 }
 
 #[derive(Default, Deserialize)]
@@ -525,9 +526,17 @@ pub fn seed_glb_slot_maps(config_file: &Path) -> Result<IndexMap<String, SlotMap
             let channels = convert_maps(&doc, binary, material, Options {
                 out: out.clone(), overrides: slot.overrides, all_channels: true, base_path: None,
             })?;
+            // Normal, AO and emission maps on a secondary UV set are retained on
+            // the source mesh. There is no UV0 bitmap to seed in this case.
+            if channels.is_empty() {
+                let original: Material = serde_json::from_str(material.get())?;
+                original.check_retained(doc.textures.len())?;
+                result.insert(slot.name, SlotMaps::Retained { source_only: true });
+                continue;
+            }
             // The host supplies the effective base from the edited project revision.
             let paint = import_paint(&out, &slot.layer_id, &channels, (), Some(&slot.name))?;
-            result.insert(slot.name, SlotMaps { directory, paint });
+            result.insert(slot.name, SlotMaps::Editable { directory, paint });
         }
         Ok(result)
     })
@@ -550,6 +559,21 @@ pub(crate) fn registration_maps(
 }
 
 impl Material {
+    fn check_retained(&self, textures: usize) -> Result<()> {
+        // Legacy base channels are always baked. Never replace an unconverted
+        // colour or metallic/roughness source with its constant factors.
+        if self.pbr_metallic_roughness.base_color_texture.is_some()
+            || self.pbr_metallic_roughness.metallic_roughness_texture.is_some() {
+            return Err("底色或金属度、粗糙度贴图使用其他 UV，首次绘制前请先将这些贴图转换到 TEXCOORD_0".into());
+        }
+        let retained = [&self.normal_texture, &self.occlusion_texture, &self.emissive_texture];
+        if retained.iter().all(|info| info.is_none())
+            || retained.into_iter().flatten().any(|info| info.index >= textures) {
+            return Err(REF_ERROR.into());
+        }
+        Ok(())
+    }
+
     fn paint_emission(&self) -> Option<(&TextureInfo, f64)> {
         let info = self.emissive_texture.as_ref()?;
         let strength = self.extensions.emissive_strength.as_ref().map_or(1.0, |ext| ext.emissive_strength);

@@ -1,0 +1,104 @@
+// A material may have textures but no editable UV0 bitmaps. Keep its UV1
+// lighting untouched across the first UV0 edit, source refresh and delivery.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import sharp from 'sharp';
+import {openM01Fixture} from './m01-fixture.mjs';
+import {createTestRun} from './test-run-directory.mjs';
+import {reopenTransfer} from './model-transfer-archive.mjs';
+import {unpack,writer,rows} from '../mesh-glb.mjs';
+
+await using tmp=await createTestRun('m01-secondary-uv-');
+const sample=await openM01Fixture(tmp.path);
+const {read,travel}=await import('../store.mjs');
+const {importModelProject,updateProjectGlb}=await import('../model-registration.mjs');
+const {runPaintCommands,tileBasePreview}=await import('../paint.mjs');
+const src=unpack(await fs.readFile(sample.source.reviewSource));
+const {doc,bin}=src,model=writer(doc,bin),input=path.join(tmp.path,'dual.glb');
+const scratch=()=>fs.mkdtemp(path.join(tmp.path,'import-'));
+const slot=name=>doc.materials.findIndex(m=>m.name===name);
+const signal=slot('Signal'),other=slot('Porcelain');
+const png=await sharp(Buffer.from([12,34,55,87,93,75]),{raw:{width:2,height:1,channels:3}}).png().toBuffer();
+const source=(doc.images??=[]).push({bufferView:model.append(png),mimeType:'image/png'})-1;
+const index=(doc.textures??=[]).push({source})-1;
+const ext='KHR_texture_transform',transform={offset:[.1,.2],scale:[.8,.7],rotation:.2,texCoord:1};
+doc.extensionsUsed=[...new Set([...(doc.extensionsUsed??[]),ext])];
+const ao={index,strength:.78,extensions:{[ext]:transform}};
+const signalUV=[];
+for(const mesh of doc.meshes)for(const part of mesh.primitives)if(part.material===signal){
+  const uv=rows(src,part.attributes.TEXCOORD_0,'VEC2').flatMap(([u,v])=>[v,1-u]);
+  part.attributes.TEXCOORD_1=model.attribute(uv,'VEC2',5126);
+  signalUV.push(uv.map(Math.fround));
+}
+assert.ok(signalUV.length>0);
+doc.materials[signal].occlusionTexture=ao;
+doc.materials[other].pbrMetallicRoughness.baseColorTexture={index};
+const open=async()=>{
+  await fs.writeFile(input,model.finish());
+  const project=await importModelProject(input,await scratch(),'glb',{
+    name:'M-01 AO',material:slot('Graphite'),preserveTextures:true
+  });
+  return read(project.id);
+};
+const edit=name=>({op:'textureSet',name,edit:{op:'add',kind:'fill',patch:{
+  name:'UV0 test',values:{color:'#dc2030',metallic:.32,roughness:.71},channels:{color:true,metallic:false,roughness:false}
+}}});
+const project=await open();
+{
+  await using base=await tileBasePreview(project,{textureSet:'Signal',revision:project.revision});
+  assert.deepEqual(base.assets,{});
+  assert.deepEqual(base.view.paint.layers,[]);
+  assert.deepEqual(read(project.id),project);
+}
+const edited=await runPaintCommands(project,{revision:project.revision,operations:[edit('Signal'),edit('Porcelain')]});
+assert.equal(edited.paint.textureSets.Signal.layers.length,1);
+assert.ok(edited.paint.textureSets.Porcelain.layers[0].maps.color);
+travel(edited.id,edited.revision,'undo');
+const undone=read(project.id);
+assert.deepEqual(undone.paint.textureSets,project.paint.textureSets);
+travel(project.id,undone.revision,'redo');
+const redone=read(project.id);
+assert.deepEqual(redone.paint.textureSets,edited.paint.textureSets);
+transform.rotation=.31;
+await fs.writeFile(input,model.finish());
+const updated=await updateProjectGlb(redone,redone.revision,input,await scratch());
+assert.deepEqual(updated.paint.textureSets,edited.paint.textureSets);
+function verify(model){
+  const {doc,bin}=model;
+  const slot=doc.materials.findIndex(m=>m.name==='Signal');
+  const info=doc.materials[slot].occlusionTexture;
+  assert.deepEqual(info,{...ao,index:info.index});
+  const view=doc.bufferViews[doc.images[doc.textures[info.index].source].bufferView];
+  assert.ok(bin.subarray(view.byteOffset??0,(view.byteOffset??0)+view.byteLength).equals(png));
+  const uvs=doc.meshes.flatMap(m=>m.primitives).filter(p=>p.material===slot)
+    .map(p=>rows(model,p.attributes.TEXCOORD_1,'VEC2').flat());
+  assert.deepEqual(uvs,signalUV);
+}
+const reopened=await reopenTransfer(updated,tmp.path,{keepOpen:true});
+verify(unpack(await fs.readFile(reopened.source.reviewSource)));
+const {submit,getJob,jobDir,stop}=await import('../jobs.mjs');
+try{
+  async function run(type,options){
+    const job=submit(reopened.id,type,reopened.revision,crypto.randomUUID(),null,null,options);
+    const deadline=Date.now()+180000;
+    for(;;){
+      const state=getJob(reopened.id,job.id);
+      if(state.status==='completed')return state;
+      assert.ok(state.status!=='failed'&&Date.now()<deadline,state.error??state.status);
+      await delay(100);
+    }
+  }
+  const preview=await run('paint-preview');
+  const glb=await run('paint-glb-export',{previewId:preview.id,confirmed:true});
+  verify(unpack(await fs.readFile(path.join(jobDir(reopened.id,glb.id),'model.glb'))));
+}finally{await stop();}
+console.log('PASS M-01 UV1-only AO with KHR transform, mixed UV0 seed, undo, source refresh, reopen and GLB');
+
+delete doc.materials[signal].occlusionTexture;
+doc.materials[signal].pbrMetallicRoughness.baseColorTexture=ao;
+const blocked=await open();
+await assert.rejects(runPaintCommands(blocked,{revision:blocked.revision,operations:[edit('Signal')]}),/底色.*TEXCOORD_0/);
+assert.deepEqual(read(blocked.id),blocked);
+console.log('PASS UV1 base colour cannot silently become a constant on first edit');
