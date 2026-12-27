@@ -1483,13 +1483,14 @@ impl Canvas<'_> {
                         path, self.tile_cache.is_some(),
                     )?;
                     let size = [reader.info().width as usize, reader.info().height as usize];
-                    // Include 1280px native windows and their effect margin.
+                    // Judge the whole padded tile, including the filter halo.
+                    // At 8K this limits warped windows to 4096 and drafts to 2048.
                     // A 4:1 source/window area ratio leaves 64 float RGBA
                     // bytes per output tap for its 24-byte (id,u,v) record
                     // plus row bins, including wide and portrait sources.
                     let ratio = if warp.is_some() && self.grid[0] < self.grid[1] { 4 } else { 16 };
                     if (warp.is_some() || sample.is_none() && self.grid[0] == self.grid[1])
-                        && !reader.info().interlaced && side <= 2048
+                        && !reader.info().interlaced
                         && size.iter().all(|&n| n <= 8192)
                         && size[0] * size[1] >= ratio * side * side
                     {

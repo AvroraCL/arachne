@@ -173,7 +173,22 @@ try{
   await fs.writeFile(path.join(tmp.path,'perspective.json'),JSON.stringify(warpedInput));
   assert.ok(projected.some(v=>v>0));
   await checkTiles(warped,'perspective');
-  const unwarped=travel(id,warped.revision,'undo',1);
+  // A filter halo can expand a default viewport past 2048px. Its center
+  // must match a small exact request even when different PNG decoders run.
+  const blurred=await runPaintCommands(warped,{revision:warped.revision,operations:[
+    op('addLayer',{kind:'adjustment',layerId:'blur',patch:{adjustment:{type:'gaussianBlur',radius:80.5}}})
+  ]});
+  const detail=nativeRegion=>imageNativeRegionInput(blurred,{revision:blurred.revision,documentId,nativeRegion});
+  const requestBlur=detail([3456,384,1280,1280]);
+  await fs.writeFile(path.join(tmp.path,'nativeDetailBlur.json'),JSON.stringify(requestBlur));
+  const fullBlur=await livePaint(requestBlur),smallBlur=await livePaint(detail([4080,1008,32,32]));
+  assert.equal(fullBlur.length,1+1280*1280*4);
+  assert.equal(smallBlur.length,1+32*32*4);
+  for(let y=0;y<32;y++){
+    const start=1+((624+y)*1280+624)*4;
+    assert.ok(fullBlur.subarray(start,start+128).equals(smallBlur.subarray(1+y*128,1+(y+1)*128)));
+  }
+  const unwarped=travel(id,blurred.revision,'undo',2);
   assert.deepEqual(board(unwarped),board(restoredMask));
   assert.ok(!projected.equals(await livePaint(warpPreview(unwarped))));
   console.log('PASS M-01 perspective on 8K placed image and linked mask, thumbnail, export, adjoining native tiles and undo');
