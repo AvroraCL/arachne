@@ -103,7 +103,10 @@ pub(crate) fn write_png_region(
     let raw = renderer.prepare_document(&input.image_document_id)?;
     let document = Document::deserialize(raw)?;
     let ([bw, bh], bounds) = document.canvas()?;
-    if !wide && bw.max(bh) <= EDITING_SIDE {
+    // The ordinary 8-bit exporter already handles small windows. Keep its
+    // custom-profile and isolated-layer paths, including any explicit crop.
+    let editing_png = !wide && bw.max(bh) <= EDITING_SIDE;
+    if editing_png && (bw.max(bh) <= 2048 || target.is_some() || region.is_some()) {
         return Ok(false);
     }
     let [ox, oy, w, h] = region.unwrap_or([0, 0, bw, bh]);
@@ -136,35 +139,7 @@ pub(crate) fn write_png_region(
     } else {
         None
     };
-    let channels = if target_gray {
-        png::ColorType::GrayscaleAlpha
-    } else {
-        png::ColorType::Rgba
-    };
-    let (tag, profile) = working_png_tags(target);
-    let mut info = document_png_info(w as u32, h as u32, channels, tag, profile);
-    if wide {
-        info.bit_depth = png::BitDepth::Sixteen;
-    }
-    let mut png = png::Encoder::with_info(out, info)?;
-    png.set_filter(png::Filter::Sub);
-    png.set_deflate_compression(png::DeflateCompression::Level(3));
-    let mut writer = png.write_header()?;
-    let mut stream = writer.stream_writer()?;
     let bpp = (if wide { 2 } else { 1 }) * (if gray { 2 } else { 4 });
-    let mut converted = Vec::new();
-    let mut write_rows = |rows: &[u8]| -> std::io::Result<()> {
-        if let Some(transform) = &conversion {
-            converted.resize(w * if target_gray { 4 } else { 8 }, 0);
-            for row in rows.chunks_exact(w * bpp) {
-                transform.transform_pixels(row, &mut converted);
-                stream.write_all(&converted)?;
-            }
-            Ok(())
-        } else {
-            stream.write_all(rows)
-        }
-    };
     let density = if bw.max(bh) > EDITING_SIDE { 2 } else { 1 };
     let [x, y, width, height] = bounds.map(|v| v * density as f64);
     let indices: Vec<_> = crate::document_stack::drawn_layers(&prepared).collect();
@@ -184,6 +159,9 @@ pub(crate) fn write_png_region(
     let preserve_blur_rows = density == 1 && drawn.clone().any(|l| matches!(
         l["adjustment"]["type"].as_str(), Some("gaussianBlur" | "unsharpMask")
     ));
+    if editing_png && preserve_blur_rows {
+        return Ok(false);
+    }
     let local = width == bw as f64
         && height == bh as f64
         && x.fract() == 0.
@@ -211,10 +189,54 @@ pub(crate) fn write_png_region(
             tile /= 2;
         }
         let side = tile + 2 * pad;
+        // Large, almost-square boards without placed images are faster
+        // with the original single pass. Count partial tiles and overlap
+        // as real work. Placed images benefit from row decoding even on
+        // full 4K boards, so retain tiling there.
+        if editing_png && sources.is_empty()
+            && w.div_ceil(tile) * h.div_ceil(tile) * side * side > EDITING_SIDE * EDITING_SIDE / 2
+        {
+            return Ok(false);
+        }
         sources::prepare(&sources, &input.assets, space, res, side)?
             .map(|cache| (tile, pad, side, cache))
     } else {
         None
+    };
+    // Decide on the fallback before writing a PNG header. Editing PNGs
+    // round ties to even, unlike high-resolution output. Reuse the original
+    // quantizer and adaptive filter so saved bytes stay identical.
+    if editing_png && tiles.is_none() {
+        return Ok(false);
+    }
+    let editing_color = editing_png.then(|| crate::color_pixels::ColorEncoding::working(space));
+    let channels = if target_gray {
+        png::ColorType::GrayscaleAlpha
+    } else {
+        png::ColorType::Rgba
+    };
+    let (tag, profile) = working_png_tags(target);
+    let mut info = document_png_info(w as u32, h as u32, channels, tag, profile);
+    if wide {
+        info.bit_depth = png::BitDepth::Sixteen;
+    }
+    let mut png = png::Encoder::with_info(out, info)?;
+    png.set_filter(if editing_png { png::Filter::Adaptive } else { png::Filter::Sub });
+    png.set_deflate_compression(png::DeflateCompression::Level(3));
+    let mut writer = png.write_header()?;
+    let mut stream = writer.stream_writer()?;
+    let mut converted = Vec::new();
+    let mut write_rows = |rows: &[u8]| -> std::io::Result<()> {
+        if let Some(transform) = &conversion {
+            converted.resize(w * if target_gray { 4 } else { 8 }, 0);
+            for row in rows.chunks_exact(w * bpp) {
+                transform.transform_pixels(row, &mut converted);
+                stream.write_all(&converted)?;
+            }
+            Ok(())
+        } else {
+            stream.write_all(rows)
+        }
     };
     if let Some((tile, pad, side, cached)) = tiles {
         let start = |pos: usize| pos.saturating_sub(pad).min(res - side);
@@ -248,11 +270,20 @@ pub(crate) fn write_png_region(
                     let src = (side - 1 - (y as usize + first_y + j - top)) * side
                         + (x as usize + first_x - left);
                     let dst = (j * w + first_x - ox) * bpp;
-                    for (i, output) in rows[dst..dst + bpp * cols]
-                        .chunks_exact_mut(bpp)
-                        .enumerate()
-                    {
-                        encoder.store(pixels[src + i], output);
+                    let output = &mut rows[dst..dst + bpp * cols];
+                    if let Some(color) = &editing_color {
+                        let row = &pixels[src..src + cols];
+                        if gray {
+                            color.write(row, output.as_chunks_mut::<2>().0,
+                                |out, [v, _, _, a]| *out = [v, a]);
+                        } else {
+                            color.write(row, output.as_chunks_mut::<4>().0,
+                                |out, rgba| *out = rgba);
+                        }
+                    } else {
+                        for (i, out) in output.chunks_exact_mut(bpp).enumerate() {
+                            encoder.store(pixels[src + i], out);
+                        }
                     }
                 }
             }

@@ -64,6 +64,12 @@ test('windowed image layers match full PNG sampling under rotation, stretch and 
     for(const rotation of [0,31.45,90]){
       layer.rotation=rotation;
       layer.stretch=[1.25,.81];
+      if(rotation===31.45){
+        const config={assets:{source:asset},imageDocumentId:'main',
+          paint:{imageDocuments:{main:{...documentWith([layer]),width:4096,height:128}}}};
+        const framed=preview({...config,exportColorSpace:'srgb'},'image-export');
+        assert.ok(framed.equals(preview(config,'image-export')),'4K tiled placement at '+depth+' bits');
+      }
       const full=read(1792,1792,512);
       assert.ok(full.some(v=>v!==0));
       for(const [x,y] of [[1,1],[103,189],[202,211],[344,201]]){

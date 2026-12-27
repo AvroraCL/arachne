@@ -36,6 +36,31 @@ test('16-bit PNG converts legacy layers to the project profile without quantizin
   }
 });
 
+test('4K tiled PNGs retain editing-grid rounding, profiles and transparent bytes',async()=>{
+  const documentId='art';
+  for(const colorSpace of ['srgb','linear','display-p3','gray-g22','rec709']){
+    const paint={layers:[],assets:{}};
+    const edit=op=>imageDocumentOperation(paint,{op:'image',documentId,...op});
+    edit({action:'create',patch:{width:4096,height:128,colorSpace}});
+    edit({action:'addLayer',kind:'gradient',layerId:'ramp',patch:{gradient:{
+      kind:'linear',start:[.22,.51],end:[.72,.5],colors:['#010101','#ededed'],alpha:[.3,.63]}}});
+    edit({action:'addLayer',kind:'pixel',layerId:'ink'});
+    edit({action:'stroke',target:'pixels',layerId:'ink',stroke:{uv:true,opacity:.65,
+      color:'#b0b0b0',erase:false,rect:[.14,.497,.67,.506],feather:9}});
+    edit({action:'transform',layerId:'ink',transform:{rect:[0,0,1,1],offset:[0,0],
+      scale:[-.75,.97],angle:5,interpolation:'linear'}});
+    const input=await imageExportInput({paint,revision:1},{documentId,revision:1,pngDepth:8});
+    const png=overrides=>execFileSync(paintToolsExecutable(),['image-export'],{
+      input:JSON.stringify({...input,...overrides}),maxBuffer:4*1024*1024});
+    // An explicit output space uses the original framed exporter, even
+    // when no profile conversion is necessary.
+    const actual=png({});
+    assert.equal(actual[24],8);
+    assert.equal(actual[25],colorSpace.startsWith('gray-')?4:6);
+    assert.ok(actual.equals(png({exportColorSpace:colorSpace})),colorSpace);
+  }
+});
+
 test('8K gradient survives document reload with 8192 distinct samples across tile edges',async()=>{
   const paint={layers:[],assets:{}};
   const edit=operation=>imageDocumentOperation(paint,{op:'image',documentId:'test',...operation});
