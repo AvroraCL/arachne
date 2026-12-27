@@ -91,6 +91,13 @@
 #delivery-dialog :is(#delivery-reference,#downloads){display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}
 #delivery-dialog :is(#delivery-reference,#downloads) a{padding:3px 7px;border:0;border-radius:2px;font-size:12px;background:transparent}
 #delivery-dialog :is(#delivery-reference,#downloads) a:hover{background:var(--chrome-item-hover);text-decoration:none}
+#delivery-dialog .delivery-atlases{min-width:0;max-width:100%;font-size:12px;color:var(--ui-secondary)}
+#delivery-dialog .delivery-atlases[open]{flex-basis:100%}
+#delivery-dialog .delivery-atlases summary{cursor:pointer;padding:3px 7px;width:fit-content;border-radius:var(--chrome-radius)}
+#delivery-dialog .delivery-atlases summary:hover{background:var(--chrome-item-hover)}
+#delivery-dialog .delivery-atlases div{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;padding:5px 8px;background:var(--chrome-button);font-variant-numeric:tabular-nums}
+#delivery-dialog .delivery-atlases strong{font-weight:500;overflow-wrap:anywhere;flex:1 1 84px}
+#delivery-dialog .delivery-atlases span{white-space:nowrap}
 #delivery-dialog .delivery-footer label{display:flex;align-items:flex-start;gap:7px;min-width:0;font-size:12px;line-height:1.6}
 #delivery-dialog .delivery-footer input{margin-top:3px}
 #delivery-dialog .delivery-footer button{margin-left:auto;flex:none}

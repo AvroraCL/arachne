@@ -170,6 +170,7 @@ export function setupPaintDelivery({
     $('export-textures').disabled=!ready||!!active;
     $('export-glb').disabled=!ready||!!active;
     $('export-glb').title='导出建模结果，纯色通道自动使用材质参数';
+    $('delivery-atlas-hint').hidden=!Object.values(projectDocument(doc).paint.textureLayout??{}).some(s=>s.tiles?.length);
     const scope=$('delivery-set-scope');
     scope.hidden=!Object.keys(projectDocument(doc).paint.textureSets??{}).length;
     if(!scope.hidden)scope.textContent=`共 ${1+Object.keys(projectDocument(doc).paint.textureSets).length} 套纹理。贴图 ZIP 按材质槽分目录，GLB 和正式出图使用全部已绘制的槽。`;
@@ -226,6 +227,7 @@ export function setupPaintDelivery({
       const entries=[];
       if(model)entries.push(Object.assign(link('模型 GLB　r'+model.revision,model.glbUrl),
         {download:'Arachne-r'+model.revision+'.glb'}));
+      if(model?.udimAtlases?.length)entries.push(atlasDetails(model));
       if(textures){
         const packed=textureExportPresets[textures.texturePreset]?.files;
         entries.push(Object.assign(link('工程与贴图 ZIP　r'+textures.revision+(packed?'　'+textureExportPresets[textures.texturePreset].label:''),
@@ -235,6 +237,7 @@ export function setupPaintDelivery({
         const name=`Arachne-r${delivered.revision}`;
         entries.push(Object.assign(link('交付 ZIP　r'+delivered.revision,delivered.packageUrl),{download:name+'.zip'}));
         if(delivered.glbUrl)entries.push(Object.assign(link('模型 GLB',delivered.glbUrl),{download:name+'.glb'}));
+        if(delivered.udimAtlases?.length)entries.push(atlasDetails(delivered));
         if(delivered.materialUrl)entries.push(deliveryLink('材质清单',delivered.materialUrl));
         if(delivered.renderUrl)entries.push(deliveryLink('渲染 PNG',delivered.renderUrl));
         if(delivered.render?.textureSampling?.reduced)
@@ -245,6 +248,18 @@ export function setupPaintDelivery({
       }
       $('downloads').replaceChildren(...(entries.length?entries:[element('small','尚无导出')]));
     }
+  }
+  function atlasDetails(job){
+    const panel=element('details');
+    panel.className='delivery-atlases';
+    panel.append(element('summary','UDIM 图集尺寸'));
+    for(const {material,grid:[x,y],tileSize,folded} of job.udimAtlases){
+      const row=element('div');
+      row.append(element('strong',material),element('span',x*tileSize+' × '+y*tileSize+' px'),
+        element('span',x+' 列 '+y+' 行'+(folded?'，紧凑排列':'')),element('span','每块 '+tileSize+' px'));
+      panel.append(row);
+    }
+    return panel;
   }
   function link(text,url){
     const node=element('a',text);

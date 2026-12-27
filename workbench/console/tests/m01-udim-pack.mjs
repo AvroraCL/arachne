@@ -89,3 +89,9 @@ for(const [i,p] of targets.entries()){
 }
 assert.equal(sha(await readFile(file('source.glb'))),sha(input));
 console.log('PASS M-01',verified,'UV vertices and two channels');
+
+if(process.argv.includes('--workbench')){
+  const {verifyAtlasReceipt}=await import('./udim-delivery-browser.mjs');
+  const layout=JSON.parse(await readFile(config,'utf8')).textureLayout;
+  await verifyAtlasReceipt(tmp.path,file('source.glb'),layout,summary.udimAtlases);
+}
