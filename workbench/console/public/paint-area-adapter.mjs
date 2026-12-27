@@ -185,10 +185,18 @@ export function setupPaintAreas(hooks){
     setForeground:value=>changeImageColors(()=>imagePalette.set('paint','foreground',value)),setColor:(target,slot,value)=>changeImageColors(()=>imagePalette.set(target,slot,value)),
     colorKey:(key,target)=>changeImageColors(()=>key==='x'?imagePalette.swap(target):imagePalette.reset(target))};
   const registry=createEditorRegistry({decorate:ctx=>{ctx.root.querySelectorAll('select').forEach(select=>{enhanceSelectMenu(select);if(select.hidden)select.closest('.custom-select').hidden=true;});for(const input of ctx.root.querySelectorAll('input[type=number]')){input.dataset.scrubNumber='';input.dataset.scrubSpeed??=input.max==='1'?'.01':'1';}}});
-  function openImage(documentId,layerId=null){
-    if(documentId&&!areas.switchWorkspace('drawing'))return;
+  function openImage(documentId,layerId=null,{uvBoard=false}={}){
+    if(documentId&&!areas.switchWorkspace('drawing')){
+      if(uvBoard)throw Error('已新建 UV 画板，请结束当前操作后到绘制工作区查看');
+      return;
+    }
     areas.openEditor('image');
-    if(documentId)project.selectImage({documentId,layerId,target:'pixels'});
+    if(uvBoard){
+      const editor=imageEditor();
+      if(!editor)throw Error('已新建 UV 画板，请在二维图像编辑器中查看');
+      editor.openUVBoard(documentId,layerId);
+    }
+    else if(documentId)project.selectImage({documentId,layerId,target:'pixels'});
     project.setEditorDomain('image');
   }
   const bridge={openImage,openTexturePaint:()=>areas.openEditor('texturePaint',{placement:'beside'}),film:hooks.film,imageColors,materialStrokes,readStrokeProject:hooks.readStrokeProject,strokeSaveSettled:hooks.strokeSaveSettled,

@@ -3,7 +3,7 @@ import {validUVVertex,textureLayout,tileSize,tileMap} from './texture-layout.mjs
 import {atlasTiles} from './uv-atlas-tiles.mjs';
 import {selectionPage,editScope} from './uv-edit-scope.mjs';
 import {tilePaintBindings,insideTile} from './uv-tile-paint.mjs';
-import {navigationPages,pageIslands,centeredPage,pagePosition,pageDimensions,pixelReadout,tileOrigin} from './uv-page-navigation.mjs';
+import {layoutEdges,navigationPages,pageIslands,centeredPage,pagePosition,pageDimensions,pixelReadout,tileOrigin} from './uv-page-navigation.mjs';
 import {uvTexturePages} from './uv-texture-pages.mjs';
 import {createEditorSidebar} from './editor-sidebar.mjs';
 import {createUVSidebar} from './uv-sidebar.mjs';
@@ -417,6 +417,31 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       }catch(e){if(!signal.aborted)ctx.error(e);}
       finally{exporting=false;if(!signal.aborted&&message.startsWith('正在导出 UV ')){message='';refresh();}}
     }
+    const createBoard=async page=>{
+      if(!mesh||pending||transform||drag||exporting||bridge.busy())return;
+      const origin=project.origin(),before=mesh,slot=material(),set=uvSet,size=dimensions(page);
+      pending=true;
+      try{
+        const {drawingBoardPlan,rememberBoardGuide}=await import('./uv-drawing-board.mjs');
+        if(signal.aborted)return;
+        if(before!==mesh||slot!==material()||set!==uvSet||project.document?.id!==origin.id||
+            project.document.revision!==origin.revision||dimensions(page).some((n,i)=>n!==size[i]))
+          throw Error('UV 数据已改变，请重新新建画板');
+        const edges=tiles.length===1?mesh.edges:layoutEdges(mesh,page).get(page);
+        if(!edges?.length)throw Error('该瓦片没有可参考的 UV 线');
+        const {documentId,layerId,operations}=drawingBoardPlan(project.document,{slot,set,page,size});
+        const prefs={material:slot,slot,set,page,current:true,outline:edges.some(e=>e.boundary),enabled:true};
+        await project.commands(operations,origin);
+        const persistent=rememberBoardGuide(JSON.stringify([origin.id,documentId]),prefs);
+        if(signal.aborted||project.document?.id!==origin.id)return;
+        pending=false;
+        bridge.openImage(documentId,layerId,{uvBoard:true});
+        if(!persistent)ctx.error(Error('已创建画板，本机存储不足，UV 参考设置仅在当前窗口生效'));
+      }finally{pending=false;}
+    };
+    const board=command('按 UV 新建画板',()=>createBoard(1001),tiles.length===1?dimensions(1001).join(' × '):'',enabled,'image');
+    board.title='按贴图尺寸新建透明画板，参考线仅供查看，不修改材质';
+    if(tiles.length>1)board.children=tiles.map(n=>command('UDIM '+n,()=>createBoard(n),dimensions(n).join(' × '),enabled));
     const formats=['png','svg'];
     const items=formats.map(format=>{
       const item=command('导出 UV 布局 '+format.toUpperCase(),()=>output(1001,format),'',enabled,'download');
@@ -435,7 +460,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
         children.push(command(label,()=>output(undefined,format,{mode,ids:selected,outline}),'',canExport,'download'));
       }
     }
-    return [...items,{label:'导出所选 UV',icon:'download',enabled:canExport,children}];
+    return [board,...items,{label:'导出所选 UV',icon:'download',enabled:canExport,children}];
   }
   function editItems(){
     const enabled=!!vertices.size&&!pending;

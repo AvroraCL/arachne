@@ -1,5 +1,6 @@
 import {createContextActions} from './area-chrome.mjs';
 import {textureLayout} from './texture-layout.mjs';
+import {boardGuide,rememberBoardGuide} from './uv-drawing-board.mjs';
 import {drawingLinks} from './drawing-links.mjs';
 import {projectDocument} from './material-focus.mjs';
 
@@ -24,6 +25,9 @@ export function guideSource(doc,documentId,saved){
   const opacity=current&&strengths.includes(prefs.opacity)?prefs.opacity:100;
   const root=projectDocument(doc),{primary,name:auto}=guideTarget(doc,documentId);
   const slots=[primary,...Object.keys(root.paint.textureSets??{})];
+  // A GLB texture set without an authored stack is still available in the UV editor.
+  if(supported&&typeof prefs.material==='string'&&prefs.material&&!slots.includes(prefs.material))
+    slots.push(prefs.material);
   const slot=slots.includes(prefs.slot)?prefs.slot:undefined;
   const name=slot??auto;
   const set=current&&Number.isSafeInteger(prefs.set)&&prefs.set>=0?prefs.set:0;
@@ -53,6 +57,22 @@ async function load(source,signal,choices){
 
 export function createImageUVGuide({image,toggle,notice,options,read,onChange,report,saved,enabled=false}){
   let request=null,objectUrl=null,error=null,source=null,choices=null;
+  let normalEnabled=enabled,normalTarget=saved,lastScope=null;
+  function restoreTarget(state,force=false){
+    if(!state.doc||!state.documentId)return;
+    const scope=JSON.stringify([state.doc.id,state.documentId]);
+    if(scope===lastScope&&!force)return;
+    lastScope=scope;
+    const local=boardGuide(scope);
+    enabled=local?local.enabled!==false:normalEnabled;
+    saved=local??normalTarget;
+    if(force)resolve(state,true);
+  }
+  function changed(){
+    if(saved?.scope===lastScope&&saved.material)rememberBoardGuide(lastScope,{...saved,enabled});
+    else{normalEnabled=enabled;normalTarget=saved;}
+    onChange();
+  }
   const menu=createContextActions('UV 参考选项',report);
   menu.bindTrigger(options);
   function clear(){
@@ -84,6 +104,7 @@ export function createImageUVGuide({image,toggle,notice,options,read,onChange,re
   }
   function sync(){
     const state=read();
+    restoreTarget(state);
     options.disabled=toggle.disabled=!state.visible;
     if(!state.visible||!enabled){
       if(request){request.abort();request=null;}
@@ -115,7 +136,7 @@ export function createImageUVGuide({image,toggle,notice,options,read,onChange,re
       const now=read();
       if(!now.visible||now.doc.id!==state.doc.id||now.documentId!==state.documentId)return;
       saved={...(saved?.scope===scope?saved:{}),scope,...patch};
-      resolve(now,true);enabled=true;sync();onChange();
+      resolve(now,true);enabled=true;sync();changed();
     };
     const item=(label,active,patch)=>({label,shortcut:active?'✓':'',run:select(patch)});
     const actions=[
@@ -136,12 +157,22 @@ export function createImageUVGuide({image,toggle,notice,options,read,onChange,re
     if(current)actions.push(null,{label:'参考不透明度',shortcut:opacity+'%',
       children:strengths.map(n=>item(n+'%',n===opacity,{opacity:n}))});
     const rect=options.getBoundingClientRect();
-    if(error)actions.push(null,{label:'隐藏参考',run:()=>{enabled=false;clear();sync();onChange();}});
+    if(error)actions.push(null,{label:'隐藏参考',run:()=>{enabled=false;clear();sync();changed();}});
     menu.open({clientX:rect.left,clientY:rect.bottom+3},'UV 参考选项',actions);
   };
   toggle.onclick=()=>{
     if(error){error=null;sync();return;}
-    enabled=!enabled;sync();onChange();
+    enabled=!enabled;sync();changed();
   };
-  return {sync,get enabled(){return enabled;},get target(){return saved;},dispose(){menu.dispose();clear();}};
+  return {sync,restore(){restoreTarget(read(),true);sync();},
+    get enabled(){return normalEnabled;},get target(){return normalTarget;},
+    bindingWarning(target){
+      if(saved?.scope!==lastScope||!saved.material)return '';
+      const name=saved.slot??source?.name??saved.material;
+      const set=choices?.set??saved.set??0,page=choices?.page??saved.page??1001;
+      if(name===target&&set===0&&page===1001)return '';
+      return '画板参考为 '+name+' UV '+(set+1)+' / '+page+'。应用至材质会绑定到 '+target+
+        ' 的共享涂装通道（UV 1），不会单独替换此瓦片。是否继续？';
+    },
+    dispose(){menu.dispose();clear();}};
 }
