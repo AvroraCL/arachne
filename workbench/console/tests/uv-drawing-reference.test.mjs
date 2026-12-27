@@ -64,3 +64,25 @@ test('A copied project or board never inherits a local reference from the origin
   assert.equal(boardGuide(key('p1','d2')),null);
   assert.equal(boardGuide(key('p2','d1')),null);
 });
+
+test('a read-only guide skips edit data but retains polygon boundaries, page crossings and digest',async()=>{
+  const {uvWireTopology}=await import('../public/uv-topology.mjs');
+  const {navigationPages}=await import('../public/uv-page-navigation.mjs');
+  const parts=[{...quad(0,.1,.1),faces:[91,91]},
+    {...quad(7,1.875,-.75),aliases:[0,1,2,3],indices:[0,1,2,0,3,2]},
+    {...quad(7,1.75,-.25),primitive:2,faces:undefined}];
+  const edit=uvTopology(parts),wire=uvWireTopology(parts);
+  assert.equal(wire.links,undefined);
+  assert.equal(wire.triangles,undefined);
+  assert.equal(wire.layout,undefined);
+  assert.equal(wire.edges.length,14);
+  assert.deepEqual(navigationPages(wire,{tiles:[]}),navigationPages(edit,{tiles:[]}));
+  const expected=layoutEdges(edit);
+  for(const [page,lines] of expected){
+    const occupied=new Set();
+    const current=layoutEdges(wire,page,wire.edges,occupied);
+    assert.equal(current.size,1);
+    assert.deepEqual(occupied,new Set(expected.keys()));
+    assert.equal(await wireSignature(wire,current.get(page)),await wireSignature(edit,lines));
+  }
+});

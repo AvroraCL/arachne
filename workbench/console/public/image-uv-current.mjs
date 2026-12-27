@@ -1,6 +1,6 @@
 // The same page partition, clipping and Rust path writer as UV > Export.
 // Only a wire overlay is kept, never a second editable mesh or an 8K canvas.
-import {uvTopology} from './uv-topology.mjs';
+import {uvWireTopology} from './uv-topology.mjs';
 import {navigationPages,layoutEdges} from './uv-page-navigation.mjs';
 import {wireSignature} from './uv-drawing-reference.mjs';
 import {layoutSvg,packedGuide,packedGuideSVG} from './uv-layout-export.mjs';
@@ -41,10 +41,11 @@ export async function currentGuide(source,signal,choices,opening,previous){
 }
 
 export function currentGuideLines(result,layout,size,page,signal,choices,outline=false,checkReference=false){
-  const mesh=uvTopology(result.layout);
+  const mesh=uvWireTopology(result.layout);
   const pages=navigationPages(mesh,layout);
-  const groups=pages.length===1?new Map([[1001,mesh.edges]]):layoutEdges(mesh);
-  const available=pages.filter(n=>groups.get(n)?.length);
+  const occupied=new Set();
+  const groups=pages.length===1?new Map([[1001,mesh.edges]]):layoutEdges(mesh,page,mesh.edges,occupied);
+  const available=pages.filter(n=>occupied.has(n)||groups.get(n)?.length);
   const selected=page??available[0];
   const selection={sets:result.sets??[0],set:result.set??0,pages:available,page:selected};
   choices(selection);

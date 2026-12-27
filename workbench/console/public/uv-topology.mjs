@@ -2,7 +2,13 @@ import {insideTile} from './uv-tile-paint.mjs';
 import {validUVVertex} from './texture-layout.mjs';
 import {transformUVPairs,uvSelectionLink} from './uv-selection-geometry.mjs';
 
-export function uvTopology(layout){
+export function uvTopology(layout){return topology(layout,false);}
+
+// Read-only overlays use the same edge order and island IDs but never edit
+// vertices, resolve 3D aliases or select individual faces and triangles.
+export function uvWireTopology(layout){return topology(layout,true);}
+
+function topology(layout,wireOnly){
   const points=[],edges=[],faces=[],islands=[],triangles=[],nodes=[],links=new Map();
   for(const part of layout){
     const base=points.length,edgeBase=edges.length,faceIds=[],byEdge=new Map(),byFace=new Map(),byIsland=new Map();
@@ -12,13 +18,15 @@ export function uvTopology(layout){
       return map.get(id);
     }
     for(let i=0;i<part.corners.length;i+=3){
-      const ids=part.corners.slice(i,i+3).map(id=>id+base);
-      const face=group(byFace,faces,part.faces?.[i/3]??i/3);
+      const ids=[part.corners[i]+base,part.corners[i+1]+base,part.corners[i+2]+base];
+      const faceId=part.faces?.[i/3]??i/3;
+      const face=wireOnly?faceId:group(byFace,faces,faceId);
       const island=group(byIsland,islands,part.islands[i/3]);
-      triangles.push({ids,face,island});faceIds.push(face);
+      if(!wireOnly){triangles.push({ids,face,island});faceIds.push(face);}
       for(let j=0;j<3;j++){
         const a=ids[j],b=ids[(j+1)%3];
-        faces[face].add(a);islands[island].add(a);
+        if(!wireOnly)faces[face].add(a);
+        islands[island].add(a);
         if(a===b)continue;
         const key=Math.min(a,b)*part.vertices.length+Math.max(a,b);
         const edge=byEdge.get(key);
@@ -27,12 +35,13 @@ export function uvTopology(layout){
       }
     }
     for(const edge of byEdge.values())if(!edge.internal)edges.push(edge);
-    if(part.indices&&part.aliases){
+    if(!wireOnly&&part.indices&&part.aliases){
       if(!links.has(part.node))links.set(part.node,[]);
       links.get(part.node).push({primitive:part.primitive,indices:part.indices,aliases:part.aliases,corners:part.corners,
         vertexBase:base,edgeBase,edges:edges.slice(edgeBase).map(edge=>edge.ids.map(i=>i-base)),faces:faceIds});
     }
   }
+  if(wireOnly)return {points,nodes,edges,groups:[[],[],[],islands]};
   const groups=[points.map((_,i)=>[i]),edges.map(e=>e.ids),faces.map(set=>[...set]),islands.map(set=>[...set])];
   return {points,nodes,edges,triangles,groups,layout,links};
 }
