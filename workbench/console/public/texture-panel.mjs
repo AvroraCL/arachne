@@ -85,6 +85,7 @@ export function texturePanel(root,project,bridge,visit){
   }
   const path=find('[data-path]'),settings=pathControls(path);
   tool.onchange=()=>{
+    brush.clearSource();
     path.hidden=tool.value!=='path';
     syncChannels.hidden=tool.value==='paint';
     status.textContent=tool.value==='clone'?'按 Alt 单击取样，拖动仿制':'';

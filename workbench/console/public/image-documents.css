@@ -872,6 +872,10 @@
 .texture-pages .texture-line>button[data-surface][aria-pressed=true]{background:var(--chrome-item-selected,#395579);color:white}
 #workspace[data-texture-brush] .editor-viewport>canvas{cursor:crosshair;touch-action:none}
 .editor-viewport>.udim-stroke-preview{position:absolute;inset:0;pointer-events:none;opacity:.75;z-index:2}
+.editor-viewport>.udim-clone-source{position:absolute;z-index:3;width:17px;height:17px;transform:translate(-50%,-50%);pointer-events:none;color:#fff;filter:drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000)}
+.udim-clone-source::before,.udim-clone-source::after{content:"";position:absolute;background:currentColor}
+.udim-clone-source::before{inset:8px 0}
+.udim-clone-source::after{inset:0 8px}
 .texture-pages input[type=color]{width:30px;padding:2px}
 .texture-config,.texture-tile-tools,.texture-plugin-actions{display:grid;min-width:0;gap:6px}
 .texture-plugin-actions:empty{display:none}

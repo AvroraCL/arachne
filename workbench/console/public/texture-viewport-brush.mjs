@@ -5,6 +5,7 @@ import {projectedFaces} from './texture-projection.mjs';
 import {projectUdimStroke} from './uv-selection-geometry.mjs';
 import {maxTileEdits,tileSize,textureLayout} from './texture-layout.mjs';
 import {repairOverlay} from './texture-repair.mjs';
+import {cloneSource} from './texture-clone-source.mjs';
 import {appendStroke,pageCanvas,strokeSources} from './texture-layers.mjs';
 
 function paintOverlay(size,ink,{runs}){
@@ -21,12 +22,14 @@ function paintOverlay(size,ink,{runs}){
 export function viewportBrush({bridge,button,diameter,status,read,run}){
   let stroke,pending,controller,workspace;
   let source;
+  function clearSource(){source?.dispose();source=null;}
   const queue=[];
   const brush={pointer,disarm};
   const active=()=>bridge.textureSetBrush===brush;
   function cancel(){
     const s=stroke;stroke=null;
     if(!s)return;
+    if(s.offset)source?.locate();
     if(s.view.hasPointerCapture(s.pointer))s.view.releasePointerCapture(s.pointer);
     s.canvas.remove();status.textContent='已取消笔触';
   }
@@ -36,7 +39,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     if(stroke)cancel();else disarm(false);
   }
   function disarm(abort=true){
-    source=null;cancel();if(abort)controller?.abort();
+    clearSource();cancel();if(abort)controller?.abort();
     if(!active())return;
     bridge.textureSetBrush=null;button.setAttribute('aria-pressed','false');
     workspace?.removeAttribute('data-texture-brush');workspace=null;
@@ -56,6 +59,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
   };
   function append(s,e){
     appendPoint(s,e.clientX-s.rect.left,e.clientY-s.rect.top);
+    if(s.offset)source?.place(s.last.x+s.offset[0],s.last.y+s.offset[1]);
   }
   function appendPoint(s,x,y){
     const {ctx,last,radius}=s;
@@ -98,12 +102,16 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
       if(pattern&&Array.from(button.closest('.texture-pages').querySelectorAll('[data-path] input')).some(n=>!n.closest('[hidden]')&&!n.reportValidity()))return true;
       if(e.altKey){
         if(mode!=='clone')return false;
-        const rect=view.getBoundingClientRect();
-        source={view,x:e.clientX-rect.left,y:e.clientY-rect.top};
-        status.textContent='已设定仿制起点，保持视角并拖动绘制';
+        if(stroke)return true;
+        clearSource();
+        const {doc,slot}=read();
+        source=cloneSource(view,viewport,doc.source.material,slot,e.clientX,e.clientY);
+        status.textContent=source?'已取样，拖动仿制':'请在「'+slot+'」的可见表面取样';
         return true;
       }
       if(mode==='clone'&&source?.view!==view){status.textContent='请先按 Alt 单击取样';return true;}
+      const anchor=mode==='clone'?source.locate():null;
+      if(mode==='clone'&&!anchor){status.textContent='取样点已不可见，请转回原视角或按 Alt 重新取样';return true;}
       if(mode!=='paint'&&recordedGesture){status.textContent='录制期间仅支持绘制笔刷';return true;}
       // Pointer capture prevents the browser's normal focus transfer. Leave
       // numeric controls before painting so undo targets the project.
@@ -120,7 +128,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
       ctx.strokeStyle=ctx.fillStyle=ink;ctx.lineWidth=2*radius;ctx.lineCap='round';
       canvas.className='udim-stroke-preview';view.append(canvas);
       view.setPointerCapture(e.pointerId);
-      const offset=mode==='clone'?[source.x-e.clientX+rect.left,source.y-e.clientY+rect.top]:undefined;
+      const offset=anchor?[anchor[0]-e.clientX+rect.left,anchor[1]-e.clientY+rect.top]:undefined;
       stroke={view,viewport,mode,offset,channels,pattern,points:[],pointer:e.pointerId,doc,slot,channel,ink:pattern?color:ink,rect,canvas,ctx,radius,
         left:canvas.width,top:canvas.height,right:0,bottom:0};
       status.textContent=slot+' · '+textureLabel(channel)+' · Esc 取消笔触';
@@ -133,6 +141,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     append(stroke,e);
     if(e.type==='pointerup'){
       const done=stroke;stroke=null;
+      if(done.offset)source?.locate(false);
       try{
         if(done.pattern){
           if(done.tooLong)throw Error('路径过长，请分段绘制');
@@ -263,7 +272,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
       if(!await run(()=>finish(doc,{slot,channel,tiles,ink},signal)))throw Error('回放笔触未保存');
     }finally{canvas.remove();}
   });
-  return {disarm,isEditing:()=>!!pending||!!stroke,async flush(){
+  return {disarm,clearSource,isEditing:()=>!!pending||!!stroke,async flush(){
     if(stroke)throw Error('请先结束当前笔触');
     if(pending&&!await pending)throw Error('笔触未保存，未切换历史记录');
   }};

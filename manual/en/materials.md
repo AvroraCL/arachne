@@ -31,7 +31,8 @@ If a tile fails to load, this panel identifies the material, tile and channel. C
 
 - Set 当前瓦片 to override the texture set resolution for painting and export. Original layer images are kept. Select 跟随纹理集 to inherit the set size again.
 - A viewport stroke or an Apply action in Paint Tile creates a layer per affected tile and channel. The first stroke captures the current background. Toggle visibility, adjust opacity or add a grayscale mask. Black hides the stroke and white reveals it. Use Restore or Remove to return to the shared material.
-- Choose 仿制 (Clone) under 三维笔刷, enable viewport painting and Alt-click a source. Keep the view fixed and drag over the destination. 涂抹 (Smear) blends nearby pixels along the drag. Expand 同步修复通道 to include other channels. Sampling stays within the current texture set. Pick a new source after moving the camera.
+- Choose 仿制 (Clone) under 三维笔刷, enable viewport painting and Alt-click a visible surface in the current texture set. Drag over the destination. A crosshair tracks the source through orbits, zooms and viewport resizes. If the point becomes occluded, bring it back into view or pick a new source.
+- 涂抹 (Smear) blends nearby pixels along the drag. Expand 同步修复通道 to include other channels.
 - Clone and Smear preserve 16-bit precision on 16-bit data tiles such as height and roughness. They can sample across tiles of different sizes. The upload limit per save varies from about 1 to 2 GiB with available memory.
 
 ## Edit a fill layer
