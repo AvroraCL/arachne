@@ -313,6 +313,7 @@ pub(super) fn plan(
     old: &RegisteredGlb<'_>,
     new: &RegisteredGlb<'_>,
     materials: &[String],
+    preview: bool,
 ) -> Result<Vec<Transfer>> {
     let mut changes = std::collections::BTreeMap::<String, Vec<_>>::new();
     for (a, b) in old.plan.primitives.iter().zip(&new.plan.primitives) {
@@ -368,6 +369,13 @@ pub(super) fn plan(
         if let Some(problem) = destination::validate(&a.from, &a.to) {
             return Err(problem.report(&material, &a.origins, &labels).into());
         }
+        // Preflight still performs full correspondence and conflict checks.
+        // The workbench consumes the encoded tables only on a confirmed edit.
+        let (from, to) = if preview || a.from == a.to {
+            (String::new(), String::new())
+        } else {
+            (encode(&a.from)?, encode(&a.to)?)
+        };
         out.push(Transfer {
             material,
             tiled: false,
@@ -384,8 +392,8 @@ pub(super) fn plan(
                 })
                 .collect(),
             examples: a.examples,
-            from: encode(&a.from)?,
-            to: encode(&a.to)?,
+            from,
+            to,
         });
     }
     Ok(out)

@@ -55,6 +55,8 @@ struct Request {
     authored_topology: bool,
     reproject: Option<Vec<String>>,
     #[serde(default)]
+    transfer_preview: bool,
+    #[serde(default)]
     tiled: Vec<String>,
     #[serde(default)]
     material_forks: Vec<crate::glb_registration::MaterialFork>,
@@ -160,7 +162,7 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
         if !slots.is_empty() {
             let model = staging.join("model.glb");
             transfers.extend(with_registered_geometry(&source.review_source, Some((&old_sha, INVALID_HISTORY)), |old| {
-                with_registered_geometry(&model, None, |new| reprojection::plan(old, new, &slots))
+                with_registered_geometry(&model, None, |new| reprojection::plan(old, new, &slots, request.transfer_preview))
             })?);
         }
     }
