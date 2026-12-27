@@ -209,7 +209,9 @@ export function setupProjectPicker({list,current,open,canOpen,manage,create}){
       }
       render();
       search.disabled=false;
-      if(document.activeElement===close||document.activeElement===dialog)search.focus();
+      // Disabling the autofocus field during the list request can leave
+      // focus on body. Preserve a deliberate move to another control.
+      if([close,dialog,document.body].includes(document.activeElement))search.focus();
     }catch(failure){
       if(!dialog.open||token!==request)return;
       picker.setItems([],'工程列表暂时不可用');
