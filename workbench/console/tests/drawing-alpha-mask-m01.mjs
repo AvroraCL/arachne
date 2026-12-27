@@ -108,4 +108,43 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   await editor.getByRole('tab',{name:'细线校验'}).click();
   assert.ok((await mask()).equals(output));
   console.log('PASS M-01 full-resolution 8K mask, inverse, undo and reload');
+  // The original serials are now rotated, mirrored and anisotropically
+  // scaled. Compare the mask to what the renderer actually put on canvas.
+  const update=(layerId,patch)=>operation('updateLayer',{layerId,patch});
+  await post(operation('removeMask',{layerId:'dst8'}),
+    update('ink8',{visible:false}),update('line8',{visible:false}),
+    update('src8',{scale:.63,rotation:1.8,stretch:[-1,.78]}));
+  const samples=async (png,model)=>{
+    const image=sharp(png,{ignoreIcc:true});
+    assert.equal((await image.metadata()).depth,'ushort');
+    const raw=await image.toColourspace(model).raw({depth:'ushort'}).toBuffer();
+    return new Uint16Array(raw.buffer,raw.byteOffset,raw.byteLength/2);
+  };
+  const rgba16=await samples(await write({pngDepth:16}),'rgb16');
+  const visible=rgba16.filter((_,i)=>i%4===3);
+  assert.equal(visible.length,width*height);
+  assert.ok(visible.some(v=>v>0&&v%257!==0));
+  await page.reload();
+  await editor.getByRole('tab',{name:'细线校验'}).click();
+  await row('dst8').locator('.document-layer-select').click();
+  await row('src8').locator('.document-layer-thumb').click({modifiers:[cmd]});
+  await button.click();
+  await until(async()=>(await target()).maskEnabled,'旋转后创建高精度蒙版',20000);
+  const mask16=async()=>samples(await write({maskLayerId:'dst8'}),'grey16');
+  const affine=await target(),sampled=await mask16();
+  assert.equal(sampled.length,visible.length);
+  const delta=sampled.reduce((n,v,i)=>n+(v!==visible[i]),0);
+  console.log('M-01 rotated and mirrored 8K alpha',{delta,max:sampled.reduce((m,v,i)=>Math.max(m,Math.abs(v-visible[i])),0)});
+  assert.equal(delta,0);
+  assert.equal(affine.maskRaster.asset,asset.id);
+  assert.equal(affine.maskTransform.length,6);
+  await editor.getByLabel('图像文档画布',{exact:true}).focus();
+  await page.keyboard.press(cmd+'+z');
+  await until(async()=>!(await target()).maskRaster,'撤销旋转后创建的蒙版');
+  await actions.getByRole('button',{name:'创建蒙版',exact:true}).click();
+  await until(async()=>(await target()).maskTransform,'撤销后从保留的高精度选区创建蒙版');
+  await page.reload();
+  await editor.getByRole('tab',{name:'细线校验'}).click();
+  assert.ok((await mask16()).every((v,i)=>v===visible[i]));
+  console.log('PASS M-01 transformed 8K native alpha and reload');
 }

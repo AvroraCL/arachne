@@ -4,6 +4,8 @@
 // pixels. Nothing extra is serialized into clips or history.
 import {documentClip,editingSide} from './image-document-size.mjs';
 import {placedImageBounds} from './image-layout.mjs';
+import {imagePlacement} from './image-warp.mjs';
+import {mapLayoutClip} from './uv-selection-geometry.mjs';
 import {uvShapePayload} from './uv-selection-region.mjs';
 
 const sources=new WeakMap();
@@ -12,15 +14,21 @@ const same=(a,b)=>a.every((v,i)=>v===b[i]);
 function sourceRaster(layer,source,assets){
   if(source==='mask'){
     // A disabled mask or hidden layer is still an editable selection source.
-    // Refinements and transforms need the compositor's actual coverage.
-    if(!layer?.maskRaster||layer.maskTransform||layer.maskGradient||layer.maskStrokes?.length||
+    // Only affine placement can be replayed without baking a new raster.
+    if(!layer?.maskRaster||layer.maskGradient||layer.maskStrokes?.length||
        layer.maskWarpSteps?.length||layer.maskFeather||(layer.maskDensity??1)!==1)return;
-    return {...layer.maskRaster,base:layer.maskBase??1};
+    return {...layer.maskRaster,base:layer.maskBase??1,transform:layer.maskTransform?.slice()};
   }
-  if(source!=='alpha'||layer?.kind!=='image'||layer.embedded||layer.warp||layer.rotation!==0||
-     layer.stretch.some(v=>v<=0)||layer.blendIf||layer.writeChannel||
+  if(source!=='alpha'||layer?.kind!=='image'||layer.embedded||layer.warp||
+     layer.blendIf||layer.writeChannel||
      Object.values(layer.styles??{}).some(effect=>effect?.enabled))return;
-  return {asset:layer.asset,channel:'alpha',rect:placedImageBounds(layer,assets),base:0};
+  const raster={asset:layer.asset,channel:'alpha',base:0};
+  if(layer.rotation===0&&layer.stretch.every(v=>v>0))
+    return {...raster,rect:placedImageBounds(layer,assets)};
+  // Keep local texels instead of stretching the raster into its rotated
+  // bounding box. Placement and mask editing use the same Rust affine basis.
+  const pose=imagePlacement(layer,assets);
+  if(pose)return {...raster,rect:[0,0,1,1],transform:pose.matrix};
 }
 
 export function rememberSelectionAlpha(region,request,board,assets){
@@ -30,12 +38,17 @@ export function rememberSelectionAlpha(region,request,board,assets){
   const layer=board.layers.find(l=>l.id===request.layerId);
   const raster=sourceRaster(layer,request.source,assets),source=raster&&assets[raster.asset];
   if(!source)return;
-  const {width,height}=source,{rect}=raster,frame=documentClip(board);
+  const {width,height}=source,{rect,transform}=raster,frame=documentClip(board);
+  if(!rect||rect.some(v=>!Number.isFinite(v)||Math.abs(v)>32)||rect[2]<=rect[0]||rect[3]<=rect[1])return;
+  const [a,b,c,d]=transform??[1,0,0,1];
+  if(transform&&(transform.some(v=>!Number.isFinite(v)||Math.abs(v)>editingSide)||Math.abs(a*d-b*c)<=1e-12))return;
+  const [x0,y0,x1,y1]=transform?mapLayoutClip(rect,transform):rect;
   // Outside samples must not reappear after moving the resulting mask.
-  if(!rect||rect[0]<frame[0]||rect[1]<frame[1]||rect[2]>frame[2]||rect[3]>frame[3]||
-     rect.some(v=>!Number.isFinite(v)||Math.abs(v)>32)||rect[2]<=rect[0]||rect[3]<=rect[1])return;
-  // A standard byte selection retains all samples unless downscaled.
-  if(!highDepth&&width<=(rect[2]-rect[0])*editingSide&&height<=(rect[3]-rect[1])*editingSide)return;
+  const epsilon=Number.EPSILON*8;
+  if(x0<frame[0]-epsilon||y0<frame[1]-epsilon||x1>frame[2]+epsilon||y1>frame[3]+epsilon)return;
+  // A rotated or mirrored grid may land between canvas pixels even if
+  // the source itself is smaller than the 4K selection grid.
+  if(!highDepth&&!transform&&width<=(rect[2]-rect[0])*editingSide&&height<=(rect[3]-rect[1])*editingSide)return;
   sources.set(region.outline,{...raster,width,height,rect:rect.slice(),frame,coverage:region.coverage});
 }
 
@@ -58,7 +71,8 @@ export function selectionMask(region,reveal,board,assets){
   if(image&&image.width===ref.width&&image.height===ref.height&&same(ref.frame,documentClip(board))){
     const maskRaster={asset:ref.asset,rect:ref.rect.slice(),...(ref.channel&&{channel:ref.channel})};
     if(!!ref.inverted!==!reveal)maskRaster.inverted=true;
-    return {action:'updateLayer',patch:{maskEnabled:true,maskBase:reveal?ref.base:1-ref.base,maskRaster}};
+    return {action:'updateLayer',patch:{maskEnabled:true,maskBase:reveal?ref.base:1-ref.base,maskRaster,
+      ...(ref.transform&&{maskTransform:ref.transform.slice()})}};
   }
   return {action:'createMask',reveal,...(region&&{rect:region.rect,...uvShapePayload(region)})};
 }

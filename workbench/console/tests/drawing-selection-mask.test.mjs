@@ -37,7 +37,7 @@ test('coverage remains authoritative for altered masks, partial crops and unsupp
     {request:{operation:'add'}},{request:{operation:'intersect'}},{request:{operation:'subtract'}},
     {request:{source:'visibleAlpha'}},{request:{source:'mask'}},{board:{width:4096}},
     {layer:{x:.05}},{layer:{warp:{}}},{layer:{embedded:{}}},{layer:{kind:'pixel'}},
-    {layer:{rotation:5}},{layer:{stretch:[-1,1]}},{layer:{styles:{shadow:{enabled:true}}}},
+    {layer:{rotation:45}},{layer:{stretch:[-2,1]}},{layer:{styles:{shadow:{enabled:true}}}},
     {image:{width:2048,height:1024}}
   ])assert.equal(sample(options).mask().action,'createMask',JSON.stringify(options));
 });
@@ -69,4 +69,32 @@ test('a native bitmap selection remembers covered and outside values even at 16-
   for(const edit of [{maskFeather:2},{maskDensity:0},{maskTransform:[1,0,0,1,1,1]},
     {maskWarpSteps:[{}]},{maskGradient:{}},{maskStrokes:[{}]}])
     assert.equal(fromMask(edit).mask().action,'createMask');
+});
+
+test('rotation, reflection and nonuniform scaling retain the original local alpha and frozen pose',()=>{
+  const {source,mask}=sample({layer:{rotation:90,stretch:[-1,.6]},image:{width:1024,height:512}});
+  const patch=mask().patch;
+  assert.deepEqual(patch.maskRaster,{asset:'mark',rect:[0,0,1,1],channel:'alpha'});
+  const pose=patch.maskTransform;
+  for(const [i,n] of [0,-.5,-.15,0,.45,.75].entries())assert.ok(Math.abs(pose[i]-n)<1e-12);
+  source.rotation=0;source.stretch=[1,1];source.asset='changed';
+  const hidden=mask(false).patch;
+  assert.deepEqual(hidden.maskTransform,pose);
+  assert.equal(hidden.maskBase,1);
+  assert.equal(hidden.maskRaster.inverted,true);
+  pose[0]=5;
+  assert.deepEqual(mask().patch.maskTransform,hidden.maskTransform);
+});
+
+test('a transformed bitmap can be sampled again, but never leaks pixels outside the crop',()=>{
+  const {mask}=sample({layer:{rotation:18,scale:.34,stretch:[.65,-1.12]}});
+  const patch=mask().patch;
+  const fromMask=board=>sample({request:{source:'mask'},layer:{kind:'pixel',...patch},board});
+  const {source,mask:copy}=fromMask();
+  const retained=copy().patch;
+  assert.deepEqual(retained,patch);
+  source.maskTransform[4]=.8;
+  assert.deepEqual(copy().patch,retained);
+  assert.equal(fromMask({frame:[1440,1440,1240,1240]}).mask().action,'createMask');
+  assert.equal(sample({layer:{rotation:90,stretch:[1,1]},board:{frame:[0,1200,4096,1600]}}).mask().action,'createMask');
 });
