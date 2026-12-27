@@ -191,4 +191,38 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   const doc=(await api(url)).paint.imageDocuments[documentId];
   assert.equal(doc.layers.find(l=>l.id==='src8').asset,asset.id);
   console.log('PASS M-01 move clipped 8K mask without exposing previously hidden image data');
+
+  // A single thin stripe between the centres of two selection-grid samples.
+  await post(operation('removeMask',{layerId:'dst8'}),update('src8',{visible:false}),
+    update('line8',{visible:true}),fill('line8',[.22,top,.3,1-top],true));
+  const isolated=await write({pngDepth:8});
+  const stripe=await sharp(isolated).extractChannel('alpha').raw().toBuffer();
+  assert.deepEqual(probe(stripe),[0,255,0,0]);
+  assert.equal(stripe.filter(v=>v>0).length,height);
+  const {asset:one}=await api(url+'/paint/assets',{revision:(await api(url)).revision,
+    name:'一像素.png',data:isolated.toString('base64')});
+  const placeX=(2100.5-(x+.5-width/2)*.5)/width;
+  await post(update('line8',{visible:false}),update('src8',{asset:one.id,visible:true,
+    x:placeX,y:.5,scale:.5,rotation:0,stretch:[1,1]}));
+  const fine=(await samples(await write({pngDepth:16}),'rgb16')).filter((_,i)=>i%4===3);
+  assert.equal(fine[width*height/2+2100],65535);
+  assert.equal(fine.filter(v=>v>0).length,height/2);
+  await page.reload();
+  await editor.getByRole('tab',{name:'细线校验'}).click();
+  await row('dst8').locator('.document-layer-select').click();
+  const sample=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/paint/image-select'));
+  await row('src8').locator('.document-layer-thumb').click({modifiers:[cmd]});
+  const reply=await (await sample).json();
+  console.log('M-01 isolated 8K line',fine.filter(v=>v>0).length,reply.selection?.rect);
+  assert.ok(reply.selection?.outline?.path);
+  assert.deepEqual(reply.selection.rect,[2100/width,.484375,2102/width,.515625]);
+  await button.click();
+  await until(async()=>(await target()).maskRaster?.asset===one.id,'从单像素细线创建蒙版');
+  assert.ok((await mask16()).every((v,i)=>v===fine[i]));
+  const loaded=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/paint/image-select'));
+  await row('dst8').locator('.document-layer-mask').click({modifiers:[cmd]});
+  const again=await (await loaded).json();
+  assert.deepEqual(again.selection,reply.selection);
+  await shot('mask-alpha-8k-thin');
+  console.log('PASS M-01 isolated 8K line selected from layer and mask, exact 16-bit alpha');
 }

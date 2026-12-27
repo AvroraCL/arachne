@@ -1,7 +1,6 @@
 //! Load a single placed image's transparency without allocating the source
 //! and the entire destination as working-color float RGBA frames.
 use super::{embedded, prepare_layers, Document, Placement, Result};
-use crate::color_pixels::unit_byte;
 use crate::document_png::strips::Source;
 use crate::sampling::{affine_axis, affine_channel, arachne_plan_image_placement_v1};
 use indexmap::IndexMap;
@@ -9,14 +8,17 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::path::PathBuf;
 
+/// Emit visible samples in monotone row order (decreasing for Y flips).
+/// Return false when this layer needs the regular compositor instead.
 pub(crate) fn single_image_alpha(
     document: &Value,
     assets: &IndexMap<String, PathBuf>,
     side: usize,
     [left, top, right, bottom]: [usize; 4],
-) -> Result<Option<Vec<u8>>> {
+    mut put: impl FnMut(usize, usize, f32),
+) -> Result<bool> {
     let layers = embedded::layers(document)?;
-    let [raw] = layers else { return Ok(None) };
+    let [raw] = layers else { return Ok(false) };
     if raw["kind"] != "image"
         || !raw["embedded"].is_null()
         || !raw["warp"].is_null()
@@ -25,7 +27,7 @@ pub(crate) fn single_image_alpha(
         || raw["clipped"] == true
         || raw["blend"] != "normal"
     {
-        return Ok(None);
+        return Ok(false);
     }
     let space = Document::deserialize(document)?.color_space;
     let layer = &prepare_layers(layers, space)?[0];
@@ -35,7 +37,7 @@ pub(crate) fn single_image_alpha(
         || layer.styles.is_some()
         || layer.blend_if.is_some()
     {
-        return Ok(None);
+        return Ok(false);
     }
     let placement = Placement::deserialize(raw)?.values();
     let path = raw["asset"]
@@ -46,7 +48,7 @@ pub(crate) fn single_image_alpha(
     // largest legal RGBA16 input needs at most 192 KiB for three rows.
     let Some(mut source) = Source::open(path, space, !raw["text"].is_null(), Some(0.), 192 * 1024)?
     else {
-        return Ok(None);
+        return Ok(false);
     };
     let [w, h] = source.size;
     let mut matrix = [0.; 6];
@@ -62,28 +64,27 @@ pub(crate) fn single_image_alpha(
     );
     let [sx, _, ox, _, sy, oy] = matrix;
     if !matrix.iter().all(|v| v.is_finite()) {
-        return Ok(None);
+        return Ok(false);
     }
     if placement[3] != 0. {
-        return rotated(&mut source, matrix, side, [left, top, right, bottom]).map(Some);
+        rotated(&mut source, matrix, side, [left, top, right, bottom], put)?;
+        return Ok(true);
     }
     if sy == 0. || sx == 0. {
-        return Ok(None);
+        return Ok(false);
     }
-    let mut result = vec![0; side * side];
     // At integer placement centers interpolation is the source texel itself.
     // An uncropped board and a full-sized PNG are a frequent combination.
     if [sx, ox, sy, oy] == [1., 0., 1., 0.] && [w, h] == [side; 2] {
         let mut row = vec![0.; w];
         for y in top..bottom {
             source.alpha_row(y, &mut row)?;
-            let dest = &mut result[y * side + left..y * side + right];
-            for (out, &alpha) in dest.iter_mut().zip(&row[left..right]) {
-                *out = unit_byte(alpha);
+            for (x, &alpha) in (left..right).zip(&row[left..right]) {
+                put(x, y, alpha);
             }
         }
         source.finish()?;
-        return Ok(Some(result));
+        return Ok(true);
     }
     let xs: Vec<_> = (left..right)
         .filter_map(|x| {
@@ -111,13 +112,12 @@ pub(crate) fn single_image_alpha(
         }
         next = last + 1;
         let (a, b) = (&rows[first % 2], &rows[last % 2]);
-        let out = &mut result[y * side..][..side];
         for &(x, (i, j, dx)) in &xs {
-            out[x] = unit_byte(affine_channel([a[i], a[j], b[i], b[j]], dx, dy));
+            put(x, y, affine_channel([a[i], a[j], b[i], b[j]], dx, dy));
         }
     }
     source.finish()?;
-    Ok(Some(result))
+    Ok(true)
 }
 
 // Unlike an axis-aligned placement a rotated image is not monotone in Y.
@@ -128,12 +128,12 @@ fn rotated(
     matrix @ [a, b, c, d, e, f]: [f64; 6],
     side: usize,
     frame @ [left, top, right, bottom]: [usize; 4],
-) -> Result<Vec<u8>> {
+    mut put: impl FnMut(usize, usize, f32),
+) -> Result<()> {
     use crate::sampling::{affine_multiply_add, affine_row_span, affine_window_footprint};
     let [width, height] = source.size;
     let footprint = affine_window_footprint(source.size, matrix, frame);
     let alpha = source.alpha_crop(footprint)?;
-    let mut result = vec![0; side * side];
     for row in top..bottom {
         let y = row as f64 + 0.5;
         let u = |x: usize| affine_multiply_add(a, x as f64 + 0.5, b * y) + c;
@@ -146,15 +146,16 @@ fn rotated(
             let (x0, x1, dx) = affine_axis(u(x), width);
             let (y0, y1, dy) = affine_axis(v(x), height);
             let taps = [alpha(x0, y0), alpha(x1, y0), alpha(x0, y1), alpha(x1, y1)];
-            result[row * side + x] = unit_byte(affine_channel(taps, dx, dy));
+            put(x, row, affine_channel(taps, dx, dy));
         }
     }
-    Ok(result)
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::color_pixels::unit_byte;
     use crate::document_raster::{render_document, OutputFrame};
     use png::{BitDepth, ColorType, Encoder};
     use serde_json::json;
@@ -205,7 +206,14 @@ mod tests {
                     raw["scale"] = json!(scale);
                     raw["stretch"] = json!(stretch);
                     raw["rotation"] = json!(angle);
-                    let got = single_image_alpha(&board, &assets, SIDE, [2, 3, 61, 60])?.unwrap();
+                    let mut got = vec![0; SIDE * SIDE];
+                    assert!(single_image_alpha(
+                        &board,
+                        &assets,
+                        SIDE,
+                        [2, 3, 61, 60],
+                        |x, y, value| got[y * SIDE + x] = unit_byte(value)
+                    )?);
                     let docs = HashMap::from([("board".to_string(), board.clone())]);
                     render_document(
                         "board",
@@ -247,14 +255,20 @@ mod tests {
             let mut styled = board.clone();
             styled["layers"][0][key] = value;
             assert!(
-                single_image_alpha(&styled, &assets, SIDE, [0, 0, SIDE, SIDE])?.is_none(),
+                !single_image_alpha(
+                    &styled,
+                    &assets,
+                    SIDE,
+                    [0, 0, SIDE, SIDE],
+                    |_, _, _| unreachable!()
+                )?,
                 "{key}"
             );
         }
         // Rows below the document frame still have to pass the PNG checks.
         let bytes = fs::read(&path)?;
         fs::write(&path, &bytes[..bytes.len() - 16])?;
-        assert!(single_image_alpha(&board, &assets, SIDE, [1, 1, 2, 2]).is_err());
+        assert!(single_image_alpha(&board, &assets, SIDE, [1, 1, 2, 2], |_, _, _| {}).is_err());
         fs::remove_file(path)?;
         Ok(())
     }
