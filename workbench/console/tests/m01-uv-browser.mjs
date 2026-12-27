@@ -63,7 +63,7 @@ export async function withUVBrowser(run){
       return {editor,key,pins,menu,slot,load,stage,summary};
     };
     const a=ui(page);
-    await run({base,project,page,a,until,ctx,ui,open,errors});
+    await run({base,project,page,a,until,ctx,ui,open,errors,data:store.path});
     assert.deepEqual(errors,[]);
   }finally{
     await browser?.close();server.stdin.end();await stopped;

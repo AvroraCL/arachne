@@ -1681,7 +1681,8 @@ export function createDocumentEditor(ctx,bridge){
     setMode('paint');
     if(selectionName){
       const saved=currentDocument(project)?.selections?.find(item=>item.name===selectionName);
-      if(!saved||!selection.loadSelection(saved))throw Error('已保存 UV 选区，请到绘制工作区从「已存选区」载入');
+      const mask=savedSelectionMask(saved,currentDocument(project),project.document.paint.assets);
+      if(!saved||!selection.loadSelection(saved,mask))throw Error('已保存 UV 选区，请到绘制工作区从「已存选区」载入');
     }
     stage.focus({preventScroll:true});
   }

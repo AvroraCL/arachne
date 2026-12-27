@@ -66,3 +66,18 @@ test('Unusable UV selections stop before submitting a partial drawing',()=>{
   assert.throws(()=>command(mesh,{mode:1}),/面或岛/);
   assert.throws(()=>command(mesh,{ids:new Set(mesh.groups[3].keys())}),/分批保存/);
 });
+
+test('Dense masks require consent, clip at tile boundaries and retain an open center',()=>{
+  const pieces=[quad(.5,-1.5,2,.75),quad(.5,-.25,2,.75),quad(.5,-.75,.75,.5),quad(1.75,-.75,.75,.5)];
+  for(let i=0;i<65;i++)pieces.push(quad(1.3+i/180,-.7,1/360,.05));
+  const mesh=uvTopology(pieces.map((p,i)=>({...p,node:i})));
+  const choose={...scope,ids:new Set(mesh.groups[3].keys())};
+  const board={width:8192,height:8192};
+  const make=accept=>uvSelectionCommand(mesh,choose,'doc',board,()=>accept);
+  assert.equal(make(false),null);
+  const result=make(true);
+  assert.equal(result.action,'saveUVSelection');
+  assert.equal(result.parts.length,2);
+  assert.equal(result.parts[0].regions[0].length,2);
+  for(const {regions} of result.parts)for(const n of regions.flat(3))assert.ok(n>=0&&n<=1);
+});

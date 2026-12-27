@@ -431,10 +431,12 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
             selection&&(mode!==scope.mode||scope.ids!==selected)||project.document?.id!==origin.id||
             project.document.revision!==origin.revision||dimensions(page).some((n,i)=>n!==size[i]))
           throw Error('UV 数据已改变，请重试');
+        const allowMask=()=>confirm('所选 UV 超出单个矢量选区的容量。改为保存灰度选区？8K 画板将保留原尺寸蒙版，画笔选区使用 4096 编辑网格。');
         if(target){
           const image=project.document.paint.imageDocuments?.[target];
           if(!image)throw Error('目标画板已改变');
-          const op=transfer.uvSelectionCommand(mesh,scope,target,image);
+          const op=transfer.uvSelectionCommand(mesh,scope,target,image,allowMask);
+          if(!op)return;
           await project.commands([op],origin);
           if(!signal.aborted){
             message='已保存至「'+image.name+'」的已存选区：'+op.patch.name;
@@ -447,7 +449,8 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
         const {documentId,layerId,operations}=drawingBoardPlan(project.document,scope);
         let selectionName;
         if(selection){
-          const op=transfer.uvSelectionCommand(mesh,scope,documentId,operations[0].patch);
+          const op=transfer.uvSelectionCommand(mesh,scope,documentId,operations[0].patch,allowMask);
+          if(!op)return;
           selectionName=op.patch.name;
           operations.push(op);
         }

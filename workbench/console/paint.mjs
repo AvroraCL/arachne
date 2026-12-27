@@ -9,6 +9,7 @@ import {replacementPlan} from './public/material-dependencies.mjs';
 import {checkMaster} from './public/chromove-master.mjs';
 import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
 import {documentFrame} from './public/image-document-size.mjs';
+import {saveUVSelection} from './uv-drawing-coverage.mjs';
 import {captureClippedMask,saveNativeSelection} from './drawing-clipped-mask.mjs';
 import {canReplaceFrame,followsSingleFrame,drawingPasses,hasDrawingPasses,selectedPasses,renderTints,renderPickLimit,pickLabel,linkedPassPlan} from './public/render-drawing-targets.mjs';
 import {libraryFill} from './public/smart-material-placement.mjs';
@@ -991,6 +992,12 @@ export async function runPaintCommands(doc,body,{receipt=false,deferred=false,si
     if(body.revision!==doc.revision)throw revisionError(doc);
     const saved=await captureClippedMask(doc,body,capture,signal,{
       fields,applyImageDrafts,imageExportInput,withBakedImageAsset,writePaintAsset,applyOperations,selectionStackInput});
+    return receipt?{revision:saved.revision,createdLayers:[]}:saved;
+  }
+  if(Array.isArray(body.operations)&&body.operations.at(-1)?.action==='saveUVSelection'){
+    if(body.revision!==doc.revision)throw revisionError(doc);
+    const saved=await saveUVSelection(doc,body,signal,{
+      fields,sampleImageSelection,editPaint,imageExportInput,withBakedImageAsset,writePaintAsset,applyOperations});
     return receipt?{revision:saved.revision,createdLayers:[]}:saved;
   }
   const single=Array.isArray(body.operations)&&body.operations.length===1&&body.operations[0];
