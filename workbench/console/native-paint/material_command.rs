@@ -22,6 +22,8 @@ pub enum Request {
         slot: String,
     },
     Set {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        draft: bool,
         name: Option<String>,
         slot: Option<String>,
         #[serde(rename = "expectRoughness")]
@@ -187,6 +189,14 @@ fn verify_edit(
             "只有填充层支持直接修改 PBR 参数",
         ));
     }
+    // Direct assignment verifies that every other slot stays untouched. A
+    // linked instance needs a different operation that updates its peers.
+    if !target["instanceId"].is_null() {
+        return Err(Error::new(
+            "linked_instance",
+            "此填充层与其他图层联动。请在材质面板同步修改，或先选择「解除实例关联」",
+        ));
+    }
     if target["channels"][field] != true {
         return Err(Error::new(
             "inactive_channel",
@@ -293,8 +303,8 @@ pub fn execute(
         .then(|| {
             Error::new(
                 "unsaved_draft",
-                "有未保存草稿，仅 material set 写入正式工程受限。可继续用 studio run 编辑草稿，或先在工作台保存。",
-            ).with(json!({"command":"material set"}))
+                "有未保存草稿。继续编辑请使用 material set --draft --if-revision N 并指定当前修订号，写入正式工程请先在工作台保存。",
+            ).with(json!({"command":"material set","revision":revision}))
         });
     let source = &doc["source"];
     let primary = source["material"]
@@ -429,6 +439,7 @@ pub fn execute(
         );
     }
     let Request::Set {
+        draft,
         layer,
         layer_id,
         color,
@@ -479,7 +490,11 @@ pub fn execute(
     if if_revision.is_some_and(|expected| expected != revision) {
         return Err(Error::new("conflict", "工程修订已变化").with(json!({"revision":revision})));
     }
-    if let Some(blocker) = write_blocker {
+    if *draft {
+        if if_revision.is_none() {
+            return Err(Error::new("usage", "写入草稿请用 --if-revision 指定当前修订号"));
+        }
+    } else if let Some(blocker) = write_blocker {
         return Err(blocker);
     }
     let mut matches = Vec::new();
@@ -525,6 +540,9 @@ pub fn execute(
     let changes:Vec<_>=patch.iter().filter(|(k,v)|target["values"][**k]!=**v).map(|(k,v)|
         json!({"slot":slot,"layerId":target["id"],"layer":target["name"],"field":format!("values.{k}"),"before":target["values"][*k],"after":v})).collect();
     let mut receipt = json!({"project":id,"slot":slot,"layerId":target["id"],"layer":target["name"],"changed":false,"revision":revision,"previousRevision":revision,"changes":changes});
+    if *draft {
+        receipt["draft"] = json!(true);
+    }
     if patch.len() == 1 {
         let (&field, value) = patch.first_key_value().unwrap();
         receipt["field"] = json!(format!("values.{field}"));
@@ -566,7 +584,8 @@ pub fn execute(
         }))
     };
     if changes.is_empty() {
-        receipt["verification"] = verification(&doc, "currentFormalProject")?;
+        let source = if *draft { "currentWorkingCopy" } else { "currentFormalProject" };
+        receipt["verification"] = verification(&doc, source)?;
         return Ok(receipt);
     }
     let paint = &mut doc["paint"];
@@ -593,7 +612,7 @@ pub fn execute(
     let edited = crate::project_patch::assign(
         &source_doc, &path, patch.iter().map(|(&field, value)| (field, value)),
     ).map_err(Error::io)?;
-    let options = json!({"layout":layout,"limit":limit,"draft":false});
+    let options = json!({"layout":layout,"limit":limit,"draft":draft});
     let result = storage_value(&folder, "history", (
         4, (options, revision, edited, updated, json!({"summary":summary})),
     )).map_err(Error::io)?;
@@ -615,7 +634,8 @@ pub fn execute(
                 "回读修订或涂装数据不一致",
             ));
         }
-        verification(&saved, "formalProjectReadback")
+        let source = if *draft { "draftReadback" } else { "formalProjectReadback" };
+        verification(&saved, source)
     });
     receipt["verification"] = persisted.map_err(|err| {
         Error::new(
@@ -632,4 +652,30 @@ pub fn execute(
         }
     }
     Ok(receipt)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fill_guards_apply_to_both_checkpoint_and_draft_edits() {
+        let mut target = json!({"kind":"fill","channels":{"color":true}});
+        verify_edit(&[], &target, "color", true).unwrap();
+        target["instanceId"] = json!("linked");
+        assert_eq!(verify_edit(&[], &target, "color", true).unwrap_err().code, "linked_instance");
+        target["instanceId"] = Value::Null;
+        target["maps"] = json!({"color":"image"});
+        assert_eq!(verify_edit(&[], &target, "color", true).unwrap_err().code, "driven_channel");
+        target["parentId"] = json!("group");
+        let group = json!({"id":"group","locked":true});
+        assert_eq!(verify_edit(&[group], &target, "color", true).unwrap_err().code, "locked");
+    }
+
+    #[test]
+    fn old_material_requests_stay_checkpoint_only() {
+        let request: Request = serde_json::from_value(json!({"action":"set","color":"#112233"})).unwrap();
+        assert!(matches!(request, Request::Set { draft:false, .. }));
+        assert!(serde_json::to_value(request).unwrap().get("draft").is_none());
+    }
 }

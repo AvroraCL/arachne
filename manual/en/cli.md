@@ -286,7 +286,7 @@ For duplicate names use `"replace":{"id":"LAYER_ID"}`. Supply the full new layer
 
 **Dial orientation**　Run `layout --islands --slot Dial --project ID --brief` and identify the front disk by `world.normal` in Y-up camera coordinates. Disk dimensions in `mm` are diameters. Corners are outside the surface. Pass the disk's region to the layer and its `clock` object to `ticks.clock`. Set `count` to 1 and both `start` and `end` to 90 for a three o'clock pointer. Inspect with `view --project ID --focus Dial --views front --output dial.png`.
 
-Continue editing drafts with `studio run`. Save first when writing directly to the checkpoint with `material set`.
+Use `studio run` to keep editing a draft. For one fill, run `arachne material set --project ID --slot Shell --layer-id LAYER_ID --color "#92552f" --draft --if-revision N`. Replace N with the current revision. This creates one undo step and leaves the saved checkpoint untouched. Without `--draft`, the command writes the checkpoint directly, so save any pending draft first. For linked fills, edit the instances together in the material panel or detach the target layer first.
 
 For multiple materials use `slots`, each with a unique `slot`, a `layers` array and optional local `regions`. Use `fill.edgeWidth` for edge wear. Older single-slot recipes still work. A batch can append up to 512 layers and 128 scene operations. Capacity per slot depends on the host memory budget. Preview validates without writing or rendering. Use `--brief` for counts by slot or `--json` for layer IDs.
 

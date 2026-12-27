@@ -128,6 +128,7 @@ const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 a
   animation --project ID [--frame 24 | --frames 1:240:2 | --clip Walk --frame 0 | --from clip.json [--if-revision N]] --json
   material layers --slot Shell --project ID --kind text --fields id,color,bounds,content,editable --brief
   text set --project ID --layer-id ID --text A12 --tracking 4
+  material set --project ID --slot Shell --layer-id FILL_ID --color "#123456" --draft --if-revision N  只改草稿
   material layer --project ID --slot Shell --layer-id LAYER_ID --hide  也可用 --show、--delete 或 --x 0.4 --scale 0.25
   material layer --project ID --slot Latch --layer-id SOURCE_LAYER_ID --restore-maps  补回旧版 GLB 副槽缺失的原始贴图
   material preview --project ID --all-slots --channel all --size original --output textures
@@ -324,7 +325,7 @@ enum Material {
         #[arg(long)]
         slot: String,
     },
-    /// 一次修改同一填充层的颜色、金属度或粗糙度。整体校验，一次保存、一次撤销
+    /// 更新填充层颜色、金属度或粗糙度。默认写入正式工程，--draft 编辑草稿
     Set(Set),
     /// 新建可编辑填充层，可用几何边缘蒙版限制到折角
     Fill(coatings::Fill),
@@ -335,6 +336,9 @@ enum Material {
 }
 #[derive(Args)]
 struct Set {
+    /// 编辑工作副本，须指定 --if-revision。省略时只写无草稿的正式工程
+    #[arg(long, requires = "if_revision")]
+    draft: bool,
     /// 工程全名。与 --project 二选一
     #[arg(long, conflicts_with = "project")]
     name: Option<String>,
@@ -654,6 +658,7 @@ fn run(cli: Cli) -> Result<Value, Error> {
             Request::Layers { slot }
         }
         Command::Material(Material::Set(Set {
+            draft,
             name,
             expect_roughness,
             slot,
@@ -665,6 +670,7 @@ fn run(cli: Cli) -> Result<Value, Error> {
             verify_slots,
             if_revision,
         })) => Request::Set {
+            draft,
             name,
             expect_roughness,
             slot,
@@ -875,7 +881,7 @@ fn output(value: &Value, json_output: bool) {
             value["layer"],
             value["revision"],
             if value["changed"] == true {
-                "已保存"
+                if value["draft"] == true { "已更新草稿" } else { "已保存" }
             } else {
                 "值相同"
             }
@@ -889,7 +895,8 @@ fn output(value: &Value, json_output: bool) {
         let verification = &value["verification"];
         if verification["otherPaintUnchanged"] == true {
             println!(
-                "已核对正式修订 r{}，其余涂装数据一致",
+                "已核对{}修订 r{}，其余涂装数据一致",
+                if value["draft"] == true { "工作副本" } else { "正式" },
                 verification["revision"]
             );
             if let Some(digest) = verification["mask"]["after"]["sha256"].as_str() {

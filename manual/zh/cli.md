@@ -286,7 +286,7 @@ arachne limits --reset
 
 **旋钮方向**　用 `layout --islands --slot Dial --project ID --brief` 找圆盘。看 `world.normal` 区分正面与背面，`world` 沿用相机的 Y 向上坐标。圆盘的 `mm` 是两轴直径，四角没有可绘制表面。把端面的 `region` 和 `clock` 分别传给图层和 `ticks.clock`，设 `count` 为 1，`start`、`end` 都为 90 即指向三点钟。用 `view --project ID --focus Dial --views front --output dial.png` 单独查看物体。
 
-草稿状态下可继续使用 `studio run`。直接写入正式工程的 `material set` 需要先保存。
+草稿状态下可继续使用 `studio run`。只改一个填充层时，可用 `arachne material set --project ID --slot Shell --layer-id LAYER_ID --color "#92552f" --draft --if-revision N`。将 N 换成当前修订号。修改可撤销，正式工程保持原样。省略 `--draft` 会直接写入正式工程，此时需要先保存已有草稿。实例层请在材质面板同步修改，或先解除实例关联。
 
 多个材质一起改时，用 `slots` 数组，每项填写唯一槽名 `slot`、图层 `layers` 和可选区域表 `regions`。区域名只在本槽有效。`fill.edgeWidth` 控制边缘磨损。单槽旧清单仍可用。每槽上限由本机内存决定，整批最多新增 512 层，另可提交 128 项场景设置。预检不写入也不出图。用 `--brief` 看各槽操作数量和替换总数，用 `--json` 查新增和替换图层的 ID。
 
