@@ -11,6 +11,7 @@ use std::thread;
 const MIB: usize = 1024 * 1024;
 const CHUNK: usize = 2 * MIB;
 const CAP: usize = 32 * MIB;
+const WINDOW: std::ops::RangeInclusive<usize> = 4 * MIB..=128 * MIB;
 type Compressor = fn(&[u8]) -> Option<Vec<u8>>;
 type Hash = [u8; 32];
 type Cache = HashMap<Hash, Arc<[u8]>>;
@@ -58,6 +59,25 @@ fn blocks(input: &[u8]) -> Vec<Block<'_>> {
             gzip: None,
         })
         .collect()
+}
+
+// Match only the same member position, never search the other blocks.
+// Unchanged ranges borrow the working document; there is no decoded cache.
+pub(super) fn members(input: &[u8]) -> impl Iterator<Item = Option<(&[u8], Arc<[u8]>)>> {
+    let mut hints = Vec::new();
+    if WINDOW.contains(&input.len()) {
+        PREVIOUS.with(|cache| {
+            let cache = cache.borrow();
+            if !cache.is_empty() {
+                hints.extend(blocks(input).into_iter().map(|block| {
+                    cache
+                        .get(&block.key)
+                        .map(|bytes| (block.input, bytes.clone()))
+                }));
+            }
+        });
+    }
+    hints.into_iter()
 }
 
 fn fill(batch: &mut [&mut Block<'_>], gzip: Compressor) -> Option<()> {
@@ -118,7 +138,7 @@ fn encode(input: &[u8], cache: &mut Cache, gzip: Compressor) -> Option<Vec<u8>> 
 pub(super) fn compress(input: &[u8], gzip: Compressor) -> Option<Vec<u8>> {
     // Keep the original streaming cost for small documents and limit peak
     // memory for exceptional sizes. A failed worker allocation is recoverable.
-    if (4 * MIB..=128 * MIB).contains(&input.len()) {
+    if WINDOW.contains(&input.len()) {
         if let Some(output) = PREVIOUS.with(|cache| encode(input, &mut cache.borrow_mut(), gzip)) {
             return Some(output);
         }
@@ -161,6 +181,32 @@ mod tests {
     }
 
     #[test]
+    fn undo_reuses_only_intact_members_and_validates_the_whole_snapshot() {
+        use super::super::{decompress, packed_gzip};
+        let stroke = format!(r#"{{"strokeBlock":"H4sI{}"}}"#, "AG3y".repeat(MIB / 4));
+        let saved = format!(r#"{{"opacity":0.8,"strokes":[{stroke},{stroke},{stroke},{stroke}]}}"#);
+        let current = saved.replacen("0.8", "0.623", 1);
+        let hash = crate::file_hash::digest_hex(Sha256::digest(saved.as_bytes()));
+        let mut packed = compress(saved.as_bytes(), packed_gzip).unwrap();
+        let hints: Vec<_> = members(current.as_bytes()).collect();
+        assert!(hints[0].is_none());
+        assert!(hints[1..].iter().all(Option::is_some));
+        assert_eq!(
+            decompress(&hash, &packed, current.as_bytes()).unwrap(),
+            saved.as_bytes()
+        );
+        assert!(decompress(&"a".repeat(64), &packed, current.as_bytes()).is_none());
+        let legacy = packed_gzip(saved.as_bytes()).unwrap();
+        assert_eq!(
+            decompress(&hash, &legacy, current.as_bytes()).unwrap(),
+            saved.as_bytes()
+        );
+        let last = packed.len() - 8;
+        packed[last] ^= 1;
+        assert!(decompress(&hash, &packed, current.as_bytes()).is_none());
+    }
+
+    #[test]
     fn members_survive_length_changes_eviction_and_damage() {
         let mut cache = Cache::new();
         let sky = "aQrf".repeat(1_100_000);
@@ -178,7 +224,7 @@ mod tests {
             previous = Some(block);
             let hash = crate::file_hash::digest_hex(Sha256::digest(data.as_bytes()));
             assert_eq!(
-                super::super::decompress(&hash, &output).unwrap(),
+                super::super::decompress(&hash, &output, &[]).unwrap(),
                 data.as_bytes()
             );
             let mut standalone = Vec::new();
@@ -186,7 +232,7 @@ mod tests {
                 .read_to_end(&mut standalone)
                 .unwrap();
             assert_eq!(standalone, data.as_bytes());
-            assert!(super::super::decompress(&hash, &output[..output.len() - 5]).is_none());
+            assert!(super::super::decompress(&hash, &output[..output.len() - 5], &[]).is_none());
             assert!(cache.values().map(|b| b.len()).sum::<usize>() <= CAP);
         }
     }

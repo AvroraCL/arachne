@@ -710,7 +710,7 @@ fn restore_with(
         Direction::Undo => (&mut index.undo, &mut index.redo),
         Direction::Redo => (&mut index.redo, &mut index.undo),
     };
-    let snapshot = load_snapshot(&from.get(start)?.hash)?;
+    let snapshot = load_snapshot(&from.get(start)?.hash, current.get().as_bytes())?;
     let mut restored: Document<'_> = serde_json::from_slice(&snapshot).ok()?;
     let current_doc: Document<'_> = serde_json::from_str(current.get()).ok()?;
     if document_id(&restored)? != document_id(&current_doc)? {
@@ -841,10 +841,18 @@ fn packed_strokes_dominate(input: &[u8]) -> bool {
     false
 }
 
-fn decompress(hash: &str, mut gzip: &[u8]) -> Option<Vec<u8>> {
+fn decompress(hash: &str, mut gzip: &[u8], current: &[u8]) -> Option<Vec<u8>> {
     let mut json = Vec::new();
+    let mut hints = chunks::members(current);
     while !gzip.is_empty() {
-        GzDecoder::new(&mut gzip).read_to_end(&mut json).ok()?;
+        // Only skip inflation if every gzip byte, including the footer,
+        // matches a member generated from this working document's bytes.
+        if let Some((raw, packed)) = hints.next().flatten().filter(|(_, b)| gzip.starts_with(b)) {
+            json.extend_from_slice(raw);
+            gzip = &gzip[packed.len()..];
+        } else {
+            GzDecoder::new(&mut gzip).read_to_end(&mut json).ok()?;
+        }
         gzip = &gzip[gzip.iter().take_while(|&&byte| byte == 0).count()..];
     }
     (digest_hex(Sha256::digest(&json)) == hash).then_some(json)
@@ -890,14 +898,14 @@ fn save_snapshot(document: &RawValue, layout: &Layout) -> Option<String> {
     Some(hash)
 }
 
-fn load_snapshot(hash: &str) -> Option<Vec<u8>> {
+fn load_snapshot(hash: &str, current: &[u8]) -> Option<Vec<u8>> {
     if !valid_hash(hash) {
         return None;
     }
     let mut file = HostReader::open(&snapshot_file(hash)).ok()??;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).ok()?;
-    decompress(hash, &bytes)
+    decompress(hash, &bytes, current)
 }
 
 pub(crate) fn request(operation: u32, bytes: &[u8]) -> Option<Vec<u8>> {
