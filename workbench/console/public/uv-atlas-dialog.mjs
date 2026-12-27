@@ -252,6 +252,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
           output.textContent='当前布局已符合间距，无需移动';
           return;
         }
+        if(result.tileWarning)form.querySelector('.uv-atlas-warning').textContent+=result.tileWarning;
         if(confirmed){ready={op,protect};apply.disabled=false;}
       }catch(e){if(id===ticket){output.textContent='';error.textContent=e.message;}}
     },120);

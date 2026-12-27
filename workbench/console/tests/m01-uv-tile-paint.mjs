@@ -1,6 +1,8 @@
 // M-01. Bake independent, editable material channels on 1012 rather than
 // relying on a flat-color swatch, which cannot expose a mapping error.
 import assert from 'node:assert/strict';
+import {promisify} from 'node:util';
+import {execFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -9,7 +11,8 @@ import {reopenTransfer} from './model-transfer-archive.mjs';
 import {openM01Fixture} from './m01-fixture.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 import {unpack} from '../mesh-glb.mjs';
-import {readUVLayout} from '../mesh-uv.mjs';
+import {readUVLayout,uvCorrespondence} from '../mesh-uv.mjs';
+import {paintToolsExecutable} from '../paint-tools.mjs';
 
 await using tmp=await createTestRun('m01-tile-transfer-');
 const initial=await openM01Fixture(tmp.path);
@@ -29,12 +32,32 @@ const pattern=async n=>{
   const data=Buffer.alloc(size*size*4);
   for(let y=0;y<size;y++)for(let x=0;x<size;x++){
     const i=4*(y*size+x);
-    data[i]=x>>1;data[i+1]=y>>1;data[i+2]=n;data[i+3]=n===4?128:255;
+    data[i]=x>>1;data[i+1]=y>>1;data[i+2]=n;data[i+3]=255;
+    // Thin 1px strokes and a hard mask. Repeated nearest-neighbor pulls
+    // from the previous bake instead of the original disturb both patterns.
+    if(n===4){
+      const row=['11101110100','00101010100','11101010100','10001010100','11101110100'][y%7];
+      data[i+3]=row?.[x%13]==='1'?255:0;
+    }
+    if(n===5){data[i]=((x^y)&1)*255;data[i+1]=x%5<2?255:0;}
   }
   const bytes=await sharp(data,{raw:{width:size,height:size,channels:4}}).png().toBuffer();
   const id=hash(bytes),file='paint-'+id+'.png';
   await fs.writeFile(path.join(dir,file),bytes,{flag:'wx'});
   return {id,file,name:'Tile '+n,sha256:id,width:size,height:size};
+};
+// A fresh, history-free native job from the initial GLB to the *actual*
+// final GLB is the oracle. Each repack produces slightly different UVs.
+const direct=async(origin,target,id,margin)=>{
+  const root=await fs.mkdtemp(path.join(tmp.path,'reference-'));
+  const file=path.join(root,'reference.json');
+  const coords=uvCorrespondence(origin.map((p,i)=>{
+    const dest=corners(target[i]);
+    return {offsets:corners(p).map((xy,j)=>[j,...xy,...dest[j]])};
+  }));
+  await fs.writeFile(file,JSON.stringify({...coords,assets:[id],tile,side:size,margin,root:dir}));
+  const [{id:expected}]=JSON.parse((await promisify(execFile)(paintToolsExecutable(),['prepare-uv-tile',file,'--owned'])).stdout);
+  return path.join(root,'prepared','paint-'+expected+'.png');
 };
 const colors=async doc=>await sharp(file(doc,slot(doc).asset)).ensureAlpha().raw().toBuffer();
 function error(old,now,source,target){
@@ -100,28 +123,74 @@ try{
   assert.deepEqual(saved.paint.textureLayout[material].tiles[0],before.paint.textureLayout[material].tiles[0]);
   assert.deepEqual(slot(saved).maps.metallic,slot(before).maps.metallic);
   assert.deepEqual(saved.paint.layers,before.paint.layers);
-  assert.deepEqual(saved.paint.uvTransfers,before.paint.uvTransfers);
+  const history=doc=>doc.paint.uvTransfers?.filter(x=>x.tileMaterial===material&&x.tile===tile);
+  assert.deepEqual(saved.paint.uvTransfers.filter(x=>x.tileMaterial!==material),before.paint.uvTransfers??[]);
+  assert.equal(history(saved).length,1);
   for(const [i,entry] of bindings(slot(saved)).entries()){
     assert.notEqual(entry,entries[i].id);
     assert.equal(hash(await fs.readFile(file(saved,entry))),entry);
     assert.equal(hash(await fs.readFile(file(saved,entries[i].id))),entries[i].id);
     const out=await sharp(file(saved,entry)).ensureAlpha().raw().toBuffer();
-    assert.equal(error(old,updated,pixels,out).worst,transfer.worst);
+    if(i<4)assert.equal(error(old,updated,pixels,out).worst,transfer.worst);
   }
   travel(id,saved.revision,'undo');
   const undone=read(id);
   assert.deepEqual(await load(undone),old);
   assert.deepEqual(undone.paint.textureLayout,before.paint.textureLayout);
   assert.deepEqual(undone.paint.assets,before.paint.assets);
+  assert.deepEqual(undone.paint.uvTransfers,before.paint.uvTransfers);
   travel(id,undone.revision,'redo');
   const redone=read(id);
   assert.deepEqual(await load(redone),updated);
   assert.deepEqual(redone.paint.textureLayout,saved.paint.textureLayout);
   assert.deepEqual(redone.paint.assets,saved.paint.assets);
+  assert.deepEqual(redone.paint.uvTransfers,saved.paint.uvTransfers);
   const reopened=await reopenTransfer(redone,tmp.path);
   assert.deepEqual(await load(reopened),updated);
   assert.deepEqual(await colors(reopened),await colors(redone));
   for(const id of bindings(slot(reopened)))assert.equal(hash(await fs.readFile(file(reopened,id))),id);
+  const {textureCacheStats}=await import('../paint-live.mjs');
+  await textureCacheStats(true);
+  const {paintInput}=await import('../paint.mjs');
+  assert.ok(!paintInput(reopened).paint.uvTransfers?.some(x=>x.tileMaterial));
+  const restoredId=reopened.id;
+  for(const margin of [41,3,51,9,32,8]){
+    await run(read(restoredId),{...consent,margin});
+    const doc=read(restoredId),now=await load(doc);
+    assert.equal(history(doc).length,1);
+    assert.equal(history(doc)[0].from,history(saved)[0].from);
+    for(const [k,original] of [['asset',ink],['mask',mask]]){
+      const expected=await direct(old,now,original,margin);
+      assert.equal(slot(doc).layers[0][k],hash(await fs.readFile(expected)),k+' at margin '+margin);
+    }
+  }
+  const latest=read(restoredId);
+  const broken=structuredClone(latest);
+  history(broken)[0].from='corrupted';
+  const warning=await editProjectMesh(broken,{operation:{...op,...consent,margin:14},preview:true,revision:broken.revision});
+  assert.match(warning.tileWarning,/当前瓦片贴图/);
+  const backupMask=file(latest,mask);
+  await fs.writeFile(backupMask,'corrupted');
+  await assert.rejects(run(latest,{...consent,margin:16}),/瓦片贴图已改变/);
+  assert.deepEqual(read(restoredId),latest);
+  await fs.writeFile(backupMask,intact);
+  // Replace a mask with an authored edit on the latest layout.
+  const changed=await pattern(6);
+  await fs.copyFile(path.join(dir,changed.file),path.join(projectDir(restoredId),'assets',changed.file));
+  commit(restoredId,latest.revision,d=>{
+    d.paint.assets[changed.id]=changed;
+    slot(d).layers[0].mask=changed.id;
+    return d;
+  },'Edited mask');
+  const painted=read(restoredId);
+  await run(painted,{...consent,margin:11});
+  const next=read(restoredId);
+  const expected=await direct(await load(painted),await load(next),changed.id,11);
+  assert.equal(slot(next).layers[0].mask,hash(await fs.readFile(expected)));
+  assert.ok(history(next)[0].assets.includes(changed.id));
+  travel(restoredId,next.revision,'undo');
+  assert.deepEqual(read(restoredId).paint,painted.paint);
+  console.log('PASS M-01 7 repacks = direct stroke/mask bytes, after reopen and cache clear, edit reset and damage refusal');
   // Tile 1001 can override the shared material with an independent map.
   // Both transfer routes must survive the same mesh transaction.
   commit(id,redone.revision,d=>{

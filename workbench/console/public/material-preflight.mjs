@@ -16,7 +16,7 @@ export function preflightPlan(doc,layer){
   // Only an unmodified trailing multiply can guarantee exclusion. A later
   // paint operation or mask remap may deliberately restore the component.
   const guards=[];
-  if(layer.maskEnabled!==false&&layer.maskStrokeOrder!=='after'&&!layer.surfaceBinding&&!doc.paint.uvTransfers){
+  if(layer.maskEnabled!==false&&layer.maskStrokeOrder!=='after'&&!layer.surfaceBinding&&!doc.paint.uvTransfers?.some(change=>change.material===slot)){
     for(const fx of [...(layer.maskEffects??[])].reverse()){
       if(!fx.enabled)continue;
       if(fx.blend!=='multiply')break;

@@ -138,6 +138,7 @@ export async function editProjectMesh(doc,request,beforeCommit){
     ])]:undefined;
     const tilePlan=tileTransferPlan(doc,request.operation);
     const result=await runMeshJob({file,request,output,baked,rigOwners});
+    if(request.preview&&tilePlan?.warning)result.tileWarning=tilePlan.warning;
     if(readUV||request.preview&&['uvAtlas','uvRelax'].includes(request.operation?.type))return result;
     if(request.preview){
       const layers=new Set();
@@ -160,6 +161,6 @@ export async function editProjectMesh(doc,request,beforeCommit){
       });
     const saved=tilePlan?
       await withTileTransfer(doc,request.operation.material,tilePlan,result.transfer,signal,save):await save();
-    return {...saved,isolatedUV:result.isolatedUV,temporaryUV:result.temporaryUV,meshSelection:result.selection,mergedCount:result.mergedCount,meshStepIndex:result.index};
+    return {...saved,...tilePlan?.warning&&{tileWarning:tilePlan.warning},isolatedUV:result.isolatedUV,temporaryUV:result.temporaryUV,meshSelection:result.selection,mergedCount:result.mergedCount,meshStepIndex:result.index};
   }finally{if(dir)await fs.rm(dir,{recursive:true,force:true});}
 }

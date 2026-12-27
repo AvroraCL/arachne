@@ -1,6 +1,7 @@
 //! Reuse the paint correspondence raster for independent channel assets.
 //! Pull the same source texel for the composite, masks and editable layers.
 //! No conversion through RGBA8 or working-space color is involved.
+mod origin;
 use super::{decode, edge, Lookup, Result, EMPTY};
 use crate::asset_png::{stage_asset, Asset, ASSET_LIMIT};
 use crate::document_png::encode_scanlines;
@@ -19,9 +20,12 @@ struct Job {
     margin: usize,
     assets: Vec<String>,
     root: PathBuf,
+    #[serde(default)]
+    remember: bool,
+    origin: Option<origin::Origin>,
 }
 
-fn lookup(job: &Job) -> Result<Lookup> {
+fn lookup(job: &Job) -> Result<(Option<Lookup>, Option<origin::Origin>)> {
     if !(1001..=1999).contains(&job.tile)
         || !matches!(job.side, 512 | 1024 | 2048 | 4096 | 8192)
         || !(1..=128).contains(&job.margin)
@@ -33,6 +37,7 @@ fn lookup(job: &Job) -> Result<Lookup> {
     if source.len() != dest.len() {
         return Err("UV 对应表面数不匹配".into());
     }
+    let origin = origin::compact(job, &mut source, &mut dest)?;
     let col = ((job.tile - 1001) % 10) as f64;
     let row = ((job.tile - 1001) / 10) as f64;
     let mut count = 0;
@@ -63,7 +68,8 @@ fn lookup(job: &Job) -> Result<Lookup> {
         count += 3;
     }
     if count == 0 {
-        return Err("瓦片布局没有变化".into());
+        // Returning every selected face to its authored UV uses the original bytes.
+        return Ok((None, origin));
     }
     if cost > (job.side * job.side * 64) as f64 {
         return Err("瓦片 UV 过于密集，请分批整理".into());
@@ -76,7 +82,7 @@ fn lookup(job: &Job) -> Result<Lookup> {
     if job.margin >= 2 {
         bleed(&mut map);
     }
-    Ok(map)
+    Ok((Some(map), origin))
 }
 
 fn bleed(map: &mut Lookup) {
@@ -109,12 +115,17 @@ fn bleed(map: &mut Lookup) {
     }
 }
 
-fn warp(input: &Path, hash: &str, output: &Path, map: &Lookup) -> Result<()> {
-    let mut file = File::open(input)?;
+fn verified(input: &Path, hash: &str) -> Result<File> {
+    let mut file = File::open(input).map_err(|_| "找不到瓦片贴图，请恢复工程素材")?;
     if file.metadata()?.len() > ASSET_LIMIT || sha256_reader(&mut file)? != hash {
         return Err("瓦片贴图已改变，请重新载入".into());
     }
     file.rewind()?;
+    Ok(file)
+}
+
+fn warp(input: &Path, hash: &str, output: &Path, map: &Lookup) -> Result<()> {
+    let file = verified(input, hash)?;
     let mut reader = png::Decoder::new(BufReader::new(file)).read_info()?;
     let mut info = reader.info().clone();
     let side = map.side;
@@ -169,17 +180,36 @@ pub fn prepare_uv_tile(config: &Path) -> Result<Vec<Asset>> {
     if job.assets.is_empty() || job.assets.iter().any(|id| !valid_sha256(id)) {
         return Err("瓦片素材登记无效".into());
     }
-    let map = lookup(&job)?;
+    let (map, origin) = lookup(&job)?;
     let dir = config.parent().ok_or("临时目录无效")?;
     let stage = dir.join("prepared");
     fs::create_dir(&stage)?;
     let mut scratch = vec![0; 64 * 1024];
-    job.assets
+    if job.remember {
+        // Use a sidecar for the compressed correspondence, never the stdout pipe.
+        let file = File::create_new(dir.join("origin.json"))?;
+        serde_json::to_writer(file, &map.as_ref().and(origin.as_ref()))?;
+    }
+    let assets = origin.as_ref().map_or(&job.assets, |item| &item.assets);
+    assets
         .iter()
         .enumerate()
         .map(|(i, id)| {
+            let latest = &job.assets[i];
+            if latest != id {
+                verified(&job.root.join(format!("paint-{latest}.png")), latest)?;
+            }
+            let input = job.root.join(format!("paint-{id}.png"));
+            let Some(map) = &map else {
+                verified(&input, id)?;
+                return Ok(Asset {
+                    id: id.clone(),
+                    width: job.side as u32,
+                    height: job.side as u32,
+                });
+            };
             let output = dir.join(format!("uv-{i}.png"));
-            warp(&job.root.join(format!("paint-{id}.png")), id, &output, &map)?;
+            warp(&input, id, &output, map)?;
             stage_asset(&output, &stage, &mut scratch)
         })
         .collect()

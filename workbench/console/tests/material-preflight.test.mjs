@@ -88,6 +88,11 @@ test('only enabled, unchanged terminal protection masks are displayed as protect
   const doc={source:{material:'A'},paint:{assets:{m:{name:'连通块保护 · 排除1 块'}},layers:[]}};
   const layer={id:'fill',maskEffects:[fx]};
   assert.deepEqual(preflightPlan(doc,layer).guards,['m']);
+  doc.paint.uvTransfers=[{tileMaterial:'A',tile:1012},{material:'B'}];
+  assert.deepEqual(preflightPlan(doc,layer).guards,['m']);
+  doc.paint.uvTransfers.push({material:'A'});
+  assert.deepEqual(preflightPlan(doc,layer).guards,[]);
+  delete doc.paint.uvTransfers;
   layer.maskEffects.push({kind:'paint',enabled:true,blend:'replace'});
   assert.deepEqual(preflightPlan(doc,layer).guards,[]);
   layer.maskEffects.pop();fx.rotation=90;
