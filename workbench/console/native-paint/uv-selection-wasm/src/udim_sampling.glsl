@@ -43,6 +43,9 @@ vec4 arachneSampleTexture(float wrapMode, vec3 coord) {
                 }
             }
         }
+        // glTF OPAQUE ignores the base texture's fourth byte. Adding
+        // opacity on another page must not reinterpret it as coverage.
+        if (factor.w == -3. && factor.y == 0.) return vec4(0., factor.x, 0., -1.);
         vec2 baseUV = vec2(dot(arachnePage(row, 1000).xyz, p), dot(arachnePage(row, 1001).xyz, p));
         vec4 sampleValue = arachneReadRect(tile, baseUV);
         // Negative alpha tags per-channel fallbacks. Only the shared texture

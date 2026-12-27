@@ -30,7 +30,8 @@ function texture(space,size){
 function reportTextures(resources){
   updateTextureUsage(resources,{textures:[...resources].filter(t=>t.isTexture),sources:[]});
 }
-async function applyPaint(model,doc,settings,signal,resources){
+async function applyPaint(model,doc,settings,signal,resources,materialsJson){
+  const opaque=new Set(materialsJson.filter(m=>!m.alphaMode||m.alphaMode==='OPAQUE').map(m=>m.name));
   const {paint}=doc,byName=new Map();
   model.traverseVisible(node=>{
     if(!node.isMesh)return;
@@ -83,7 +84,7 @@ async function applyPaint(model,doc,settings,signal,resources){
     const alpha=plan.pages.some(p=>p.channel==='alpha');
     for(const m of materials){
       if(alpha&&!m.alphaTest){m.transparent=true;m.depthWrite=false;}
-      bind(m,entry);
+      bind(m,entry,'',1,alpha&&!m.alphaMap&&opaque.has(m.userData.sourceMaterial||m.name));
     }
   }
   return size;
@@ -97,7 +98,7 @@ export async function createStudio(doc,settings,signal){
     return url;
   });
   const bytes=await fetchBytes(doc,'model-glb',{},signal);
-  const {scene:model}=await loader.parseAsync(bytes,'');
+  const {scene:model,parser}=await loader.parseAsync(bytes,'');
   const resources=new Set(),scene=new T.Scene(),camera=new T.PerspectiveCamera();
   let renderer,environment;
   function dispose(){
@@ -120,7 +121,7 @@ export async function createStudio(doc,settings,signal){
         for(const t of Object.values(m))if(t?.isTexture)resources.add(t);
       }
     });
-    const paintSize=settings.finish==='paint'?await applyPaint(model,doc,settings,signal,resources):null;
+    const paintSize=settings.finish==='paint'?await applyPaint(model,doc,settings,signal,resources,parser.json.materials??[]):null;
     if(settings.finish==='clay'){
       const clay=new T.MeshStandardMaterial({color:0xdad6cd,roughness:.64,side:T.DoubleSide});
       resources.add(clay);for(const node of meshes)node.material=clay;

@@ -32,9 +32,17 @@ assert.ok(count>=2);
 const shell=file.doc.materials.find(m=>m.name===name);
 const maps={roughness:{color:'#808080'}};
 async function sampleTexture(rgb){
-  const png=await sharp(Buffer.from(rgb),{raw:{width:1,height:1,channels:3}}).png().toBuffer();
+  const png=await sharp(Buffer.from(rgb),{raw:{width:1,height:1,channels:rgb.length}}).png().toBuffer();
   const source=(file.doc.images??=[]).push({bufferView:writerGLB.append(png),mimeType:'image/png'})-1;
   return (file.doc.textures??=[]).push({source})-1;
+}
+const opacityPage=process.argv.includes('--opacity');
+if(opacityPage){
+  // OPAQUE ignores both the hidden source byte and factor until a mask is painted.
+  shell.pbrMetallicRoughness.baseColorFactor=[1,1,1,.03];
+  shell.pbrMetallicRoughness.baseColorTexture={index:await sampleTexture([255,30,45,0])};
+  shell.alphaMode='OPAQUE';
+  maps.alpha={color:'#bbbbbb'};
 }
 const aoPage=process.argv.includes('--ao');
 if(aoPage){
@@ -87,6 +95,14 @@ const image=texture(slots.at(-1),'baseColorTexture');
 const {width,height}=await image.metadata();
 console.log('M-01 UDIM',split?'render tile':crossing?'crossing atlas':'atlas',width,height,'pixels');
 assert.deepEqual([width,height],[512,split?512:256]);
+if(opacityPage){
+  const shared=await texture(slots[0],'baseColorTexture').ensureAlpha().raw().toBuffer();
+  const local=await texture(slots.at(-1),'baseColorTexture').ensureAlpha().raw().toBuffer();
+  console.log('M-01 source and local coverage',shared[3],local.at(-1));
+  assert.equal(shared[3],255);
+  assert.equal(local.at(-1),187);
+  assert.equal(doc.materials[slots.at(-1)].alphaMode,'BLEND');
+}
 const pixels=await image.removeAlpha().raw().toBuffer();
 const redStart=await texture(slots[0],'baseColorTexture').removeAlpha().raw().toBuffer();
 assert.deepEqual([...redStart.slice(0,3)],[255,0,0]);

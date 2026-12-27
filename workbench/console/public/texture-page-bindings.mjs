@@ -22,12 +22,12 @@ function pageOcclusion(){
 // and in photo exports. Only the live viewport follows the cursor for detail.
 export function pageBindings(detail={value:null}){
   const hooks=new WeakMap();
-  return function bind(material,page,inspection='',displayOpacity=1){
+  return function bind(material,page,inspection='',displayOpacity=1,opaqueFallback=false){
     if(page&&!page.tiles.length){
       page.repeatS=material.map?.wrapS===THREE.RepeatWrapping;
       page.repeatT=material.map?.wrapT===THREE.RepeatWrapping;
     }
-    tracePages(material,inspection?null:page,displayOpacity);
+    tracePages(material,inspection?null:page,displayOpacity,opaqueFallback);
     let hook=hooks.get(material);
     if(!hook&&!page)return;
     const base=baseShader(material);
@@ -35,7 +35,7 @@ export function pageBindings(detail={value:null}){
       const compile=base.onBeforeCompile,key=hook?.key??base.customProgramCacheKey.call(base);
       // Three may reuse a program when only the image on a tile changes.
       // Keep the uniform wrappers stable across replacements and undo.
-      hook={key,displayOpacity:{value:1},region:{value:null},atlas:{value:null}};hooks.set(material,hook);
+      hook={key,displayOpacity:{value:1},opaqueFallback:{value:false},region:{value:null},atlas:{value:null}};hooks.set(material,hook);
       base.customProgramCacheKey=()=>key+'|pages:'+hook.page?.cell+'|'+hook.inspection+'|'+
         (hook.page?.tiles.length?hook.page.pages.map(t=>t.channel+t.number+'='+t.index).join(','):
           hook.page?'raw'+Number(hook.page.repeatS)+Number(hook.page.repeatT):'off');
@@ -45,6 +45,7 @@ export function pageBindings(detail={value:null}){
         // returns. Keep these bindings even in variants that do not sample them.
         shader.uniforms.pageRegion=hook.region;
         shader.uniforms.pageOpacity=hook.displayOpacity;
+        shader.uniforms.pageOpaque=hook.opaqueFallback;
         shader.uniforms.pageDetail=detail;
         shader.uniforms.pageOverview=hook.atlas;
         const owner=hook.page;if(!owner)return;
@@ -81,12 +82,16 @@ export function pageBindings(detail={value:null}){
             shader.fragmentShader=shader.fragmentShader.replace(mark,before?code+mark:mark+code);
           }
           if(names.has('alpha')){
-            declarations+='uniform float pageOpacity;\n';
-            override('alpha','alphamap_fragment',`
-              diffuseColor.a=pageOpacity*pageValue.r;
-              #ifdef USE_COLOR_ALPHA
-                diffuseColor.a*=vColor.a;
-              #endif
+            declarations+='uniform float pageOpacity; uniform bool pageOpaque;\n';
+            const mark='#include <alphamap_fragment>';
+            shader.fragmentShader=shader.fragmentShader.replace(mark,mark+`
+              if(cell_alpha>=0. || pageOpaque){
+                diffuseColor.a=pageOpacity;
+                if(cell_alpha>=0.)diffuseColor.a*=udimFetch(cell_alpha,localUV).r;
+                #ifdef USE_COLOR_ALPHA
+                  diffuseColor.a*=vColor.a;
+                #endif
+              }
             `);
           }
           override('metallic','metalnessmap_fragment','metalnessFactor=pageValue.r;');
@@ -122,6 +127,7 @@ export function pageBindings(detail={value:null}){
     }
     if(page)page.region??={value:new THREE.Vector4(0,0,1,-1)};
     hook.displayOpacity.value=displayOpacity;
+    hook.opaqueFallback.value=opaqueFallback;
     hook.region.value=page?.region.value??null;
     hook.atlas.value=page?.atlas??null;
     hook.page=page;hook.inspection=inspection;

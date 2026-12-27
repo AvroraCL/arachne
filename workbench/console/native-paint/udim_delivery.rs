@@ -158,6 +158,14 @@ impl Channel {
                 }
             }
         }
+        // In OPAQUE materials neither baseColorFactor.a nor the texture's
+        // fourth byte is coverage. An independent opacity page can switch the
+        // entire output atlas to BLEND. Never revive those unused bytes elsewhere.
+        let opaque = channels[0] == "color"
+            && field::<String>(material, "alphaMode")?
+                .as_deref()
+                .unwrap_or("OPAQUE")
+                == "OPAQUE";
         let dst = if matches!(channels[0], "color" | "metallic") {
             pbr
         } else {
@@ -176,7 +184,7 @@ impl Channel {
                     textures.retained(input)?,
                     max_side,
                     channels[0],
-                    channels[0] == "color",
+                    channels[0] == "color" && !opaque,
                 ));
             }
         }
@@ -221,6 +229,9 @@ impl Channel {
         match channels[0] {
             "color" => {
                 factor = field(dst, "baseColorFactor")?.unwrap_or(factor);
+                if opaque {
+                    factor[3] = 1.;
+                }
                 dst.shift_remove("baseColorFactor");
             }
             "metallic" => {
@@ -262,6 +273,9 @@ impl Channel {
                 },
                 |img| sample(img, x, y, side),
             );
+            if opaque {
+                pixel[3] = 255;
+            }
             for k in 0..4 {
                 if factor[k] != 1. {
                     pixel[k] = if color && k < 3 {
@@ -670,6 +684,49 @@ mod tests {
                 crate::glb_texture_maps::scaled_normal(sample, scale)?
             };
             assert_eq!(packed.pixel(0, 0)[..3], expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn opacity_page_does_not_unhide_unused_source_alpha_or_bias_rgb_filtering() -> Result<()> {
+        let mut textures = fixture();
+        let base = textures.png("base", [4, 4], true, |i| {
+            if i % 2 == 0 {
+                [255, 0, 0, 0]
+            } else {
+                [0, 0, 255, 255]
+            }
+        })?;
+        let mut grid = Grid::tile(1001);
+        grid.retain_tile(1002);
+        let layout = serde_json::from_value(json!({"tiles":[
+            {"number":1002,"maps":{"alpha":{"color":"#333333"}}}
+        ]}))?;
+        for (mode, expected) in [
+            (None, [188, 0, 188, 255]),
+            (Some("OPAQUE"), [188, 0, 188, 255]),
+            (Some("MASK"), [0, 0, 255, 32]),
+            (Some("BLEND"), [0, 0, 255, 32]),
+        ] {
+            let mut material = object(json!({"pbrMetallicRoughness":{
+                "baseColorTexture":base,"baseColorFactor":[1,1,1,0.25]
+            }}))?;
+            if let Some(mode) = mode {
+                set(&mut material, "alphaMode", mode)?;
+            }
+            bake(
+                std::slice::from_mut(&mut material),
+                &layout,
+                std::slice::from_ref(&grid),
+                None,
+                None,
+                &mut textures,
+            )?;
+            let pbr = required(&material, "pbrMetallicRoughness")?;
+            let color = textures.retained(&required(&pbr, "baseColorTexture")?)?;
+            assert_eq!(color.pixel(0, 0), expected);
+            assert_eq!(color.pixel(2, 0)[3], 51);
         }
         Ok(())
     }

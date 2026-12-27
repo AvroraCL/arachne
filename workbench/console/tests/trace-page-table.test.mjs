@@ -153,7 +153,7 @@ test('independent opacity replaces only coverage and keeps color-page alpha and 
     bind(material,page);
     const raster={fragmentShader:T.ShaderLib.standard.fragmentShader,vertexShader:T.ShaderLib.standard.vertexShader,uniforms:{}};
     material.onBeforeCompile(raster);
-    assert.match(raster.fragmentShader,/diffuseColor.a=pageOpacity\*pageValue.r;/);
+    assert.match(raster.fragmentShader,/diffuseColor.a=pageOpacity;/);
     assert.match(raster.fragmentShader,/diffuseColor.a\*=vColor.a;/);
     const original=cache.resolve(material,geo);
     assert.equal(raster.uniforms.pageOpacity.value,1);
@@ -170,6 +170,13 @@ test('independent opacity replaces only coverage and keeps color-page alpha and 
     const {width,data}=shader.uniforms.arachneUdimPages.value.image;
     assert.deepEqual([...data.slice(4*999,4*1000)],[1,1,1,-4]);
     assert.deepEqual([...data.slice(4*(width+999),4*(width+1000))],[.125,1,1,-3]);
+    bind(material,page,'',.125,true);
+    assert.equal(raster.uniforms.pageOpaque.value,true);
+    const opaque=cache.resolve(material,geo);
+    assert.notEqual(opaque,active);
+    table.expand([opaque.map,opaque.alphaMap]).bind(
+      {atlas:[64,64],layers:[[1,1],[1,1],[16,16]],offsets:[[0,0,0],[1,0,0],[8,0,0]]},new Int32Array(8));
+    assert.deepEqual([...data.slice(4*(width+999),4*(width+1000))],[.125,0,1,-3]);
   }finally{
     cache.prune(true);table.dispose();geo.dispose();shader.dispose();
     material.dispose();shared.dispose();mask.dispose();sheet.dispose();

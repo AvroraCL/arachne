@@ -560,12 +560,13 @@ async function verifyPageOpacity(page){
     scene.updateMatrixWorld();
     const bind=pageBindings(),cache=traceTileCache(),readings=[];
     try{
-      for(const [channel,tile,vertexColors,alphaTest,front,displayOpacity=1] of [
+      for(const [channel,tile,vertexColors,alphaTest,front,displayOpacity=1,opaque=false] of [
         ['alpha',1001,false,.7,false],['alpha',1001,false,.9,false],
         ['alpha',1001,true,.5,false],['alpha',1001,true,.3,true],
         ['alpha',1002,false,.2,false],['alpha',1002,false,.1,false],
         ['color',1001,false,.2,false],['color',1001,false,.1,false],
-        ['alpha',1001,false,.3,false,.12],['alpha',1001,false,.09,false,.12]
+        ['alpha',1001,false,.3,false,.12],['alpha',1001,false,.09,false,.12],
+        ['alpha',1002,false,.9,false,1,true],['alpha',1001,false,.9,false,1,true]
       ]){
         const mat=new T.MeshStandardMaterial({color:0,emissive:0xff0000,side:front?T.FrontSide:T.DoubleSide,
           map:base,opacity:.25,alphaTest,vertexColors});
@@ -573,7 +574,7 @@ async function verifyPageOpacity(page){
           shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>','gl_FragColor=vec4(1.,0.,0.,1.);return;');
         };
         const pages=[{number:tile,channel,index:0}];
-        bind(mat,{pages,tiles:pages,cols:1,cell:1,atlas:sheet},'',displayOpacity);
+        bind(mat,{pages,tiles:pages,cols:1,cell:1,atlas:sheet},'',displayOpacity,opaque);
         mesh.material=mat;
         renderer.setRenderTarget(target);renderer.render(scene,camera);
         const raster=new Uint8Array(40*40*4);
@@ -600,7 +601,7 @@ async function verifyPageOpacity(page){
     return readings;
   });
   console.log('M-01 UDIM cutout raster / traced pixels',JSON.stringify(frames));
-  const expected=[true,false,false,true,false,true,false,true,false,true];
+  const expected=[true,false,false,true,false,true,false,true,false,true,true,false];
   for(const [i,counts] of frames.entries())for(const c of counts)
     assert.ok(expected[i]?c>100:c===0,'UDIM cutout '+i+' '+counts);
 }

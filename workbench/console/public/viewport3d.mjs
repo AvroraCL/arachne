@@ -1510,7 +1510,8 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
           inspectSourceChannel(material,paintedScalar?{...sourcePbr,metalnessMap:slotMaps.scalar,roughnessMap:slotMaps.scalar,
             roughness:1,metalness:1}:sourcePbr,paintedScalar?null:factors,inspectionChannel);
         }
-        pager.bind(material,name,!maskPreview&&(!inspectionChannel||inspecting),inspectionChannel,displayOpacity);
+        pager.bind(material,name,!maskPreview&&(!inspectionChannel||inspecting),inspectionChannel,displayOpacity,
+          tileAlpha&&!alpha&&!original.alphaMap&&original.opaque);
         const variant=glassVariants.get(material);
         if(glass.has(name)&&!sourcePbr&&!inspectionChannel&&!maskPreview&&!dimmed){
           const indexMap=glassMaps.get(name)?.texture;
@@ -1642,6 +1643,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
           if (!materials.has(name)) materials.set(name, new Set());
           materials.get(name).add(material);
           materialState.set(material, {userData:material.userData,normalMap:material.normalMap,normalScale:material.normalScale?.clone(),bumpMap:material.bumpMap,bumpScale:material.bumpScale,emissiveMap:material.emissiveMap,emissive:material.emissive?.clone(),emissiveIntensity:material.emissiveIntensity,alphaMap:material.alphaMap,aoMap:material.aoMap,aoMapIntensity:material.aoMapIntensity,metalnessMap:material.metalnessMap,roughnessMap:material.roughnessMap,metalness:material.metalness,roughness:material.roughness,map: material.map, color: material.color.clone(), opacity: material.opacity, transparent: material.transparent, depthWrite: material.depthWrite,vertexColors:material.vertexColors});
+          materialState.get(material).opaque=!alphaMaterials.has(name);
           if(alphaMaterials.has(name)&&material.opacity<1)materialState.get(material).alpha=material.opacity;
           if(material.isMeshPhysicalMaterial&&transmissionMaterials.has(name))materialState.get(material).transmission=material.transmission;
           for (const image of Object.values(material)) if (image?.isTexture) image.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
