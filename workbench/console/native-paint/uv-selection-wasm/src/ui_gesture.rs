@@ -99,36 +99,97 @@ fn stamps(v: &Value, image: bool) -> Result<Vec<f64>> {
     Ok(lengths)
 }
 
+fn rgb(value: &Value) -> Result<()> {
+    let ink = text(value)?;
+    if ink.len() != 7 || !ink.starts_with('#') || !ink[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(BAD);
+    }
+    Ok(())
+}
+
+// A repair is one atomic revision, even when it targets several maps.
+// Validate the entire channel list and the source in the recorded camera
+// before allowing any earlier action in the script to run.
+fn texture_stroke(v: &Value) -> Result<Vec<f64>> {
+    use crate::material_graph::{paint_channels, valid_paint_channel};
+    text(&v["slot"])?;
+    let channel = text(&v["channel"])?;
+    if !valid_paint_channel(channel) {
+        return Err(BAD);
+    }
+    rgb(&v["ink"])?;
+    let side = |key: &str| {
+        v[key]
+            .as_u64()
+            .filter(|&n| (1..=8192).contains(&n))
+            .ok_or(BAD)
+    };
+    let (w, h) = (side("width")?, side("height")?);
+    if w * h > 16_777_216 {
+        return Err(BAD);
+    }
+    number(&v["diameter"], 1., 512.)?;
+    number(&v["scale"], 1e-10, 1e10)?;
+    let ms = path(&v["path"], 2)?;
+    let mode = v.get("mode").map(text).transpose()?.unwrap_or("paint");
+    if (mode == "clone") != v.get("offset").is_some()
+        || (mode == "path") != v.get("pattern").is_some()
+        || (mode != "paint") != v.get("channels").is_some()
+    {
+        return Err(BAD);
+    }
+    if mode == "paint" {
+        return Ok(ms);
+    }
+    let channels = v["channels"].as_array().ok_or(BAD)?;
+    if channels.first().and_then(Value::as_str) != Some(channel)
+        || channels.len() > paint_channels().len()
+    {
+        return Err(BAD);
+    }
+    for (i, c) in channels.iter().enumerate() {
+        if !valid_paint_channel(text(c)?) || channels[..i].contains(c) {
+            return Err(BAD);
+        }
+    }
+    match mode {
+        "clone" => {
+            let offset = v["offset"].as_array().filter(|a| a.len() == 2).ok_or(BAD)?;
+            for (i, n) in [w as f64, h as f64].into_iter().enumerate() {
+                let origin = number(&v["path"][0][i + 1], 0., 1. + 0.5 / n)? * n;
+                // The CSS viewport is rounded to integer canvas pixels.
+                number(&offset[i], -origin, n + 0.5 - origin)?;
+            }
+        }
+        "smear" if ms.len() >= 2 => {}
+        "path" => {
+            let p = &v["pattern"];
+            if !matches!(
+                text(&p["shape"])?,
+                "rivet" | "stitch" | "weld" | "stripe" | "rain" | "mud" | "flow"
+            ) || !p["smooth"].is_boolean()
+                || p["seed"].as_u64().is_none_or(|s| s > u32::MAX as u64)
+                || !crate::path_brush::valid_links(&p["nodes"])
+            {
+                return Err(BAD);
+            }
+            rgb(&p["tint"])?;
+            number(&p["spacing"], 5., 800.)?;
+            number(&p["angle"], -360., 360.)?;
+            number(&p["spread"], 0., 400.)?;
+            number(&p["gravity"], 0., 400.)?;
+        }
+        _ => return Err(BAD),
+    }
+    Ok(ms)
+}
+
 pub fn plan(input: &[u8]) -> Result<Vec<(usize, u32)>> {
     let step: Value = serde_json::from_slice(input).map_err(|_| BAD)?;
     let target = text(&step["target"])?;
     let v = &step["value"];
     let ms = match text(&step["op"])? {
-        "stroke" if target == "texture.brush" => {
-            text(&v["slot"])?;
-            text(&v["channel"])?;
-            let ink = text(&v["ink"])?;
-            if ink.len() != 7
-                || !ink.starts_with('#')
-                || !ink[1..].bytes().all(|b| b.is_ascii_hexdigit())
-            {
-                return Err(BAD);
-            }
-            let w = v["width"]
-                .as_u64()
-                .filter(|&n| (1..=8192).contains(&n))
-                .ok_or(BAD)?;
-            let h = v["height"]
-                .as_u64()
-                .filter(|&n| (1..=8192).contains(&n))
-                .ok_or(BAD)?;
-            if w * h > 16_777_216 {
-                return Err(BAD);
-            }
-            number(&v["diameter"], 1., 512.)?;
-            number(&v["scale"], 1e-10, 1e10)?;
-            path(&v["path"], 2)?
-        }
+        "stroke" if target == "texture.brush" => texture_stroke(v)?,
         "stroke" if matches!(target, "viewport.brush" | "image.brush") => {
             stamps(v, target == "image.brush")?
         }

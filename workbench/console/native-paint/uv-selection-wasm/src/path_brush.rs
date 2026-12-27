@@ -43,6 +43,18 @@ struct Node {
     period: f64,
 }
 
+fn valid_nodes(nodes: &[Node]) -> bool {
+    nodes.len() <= 16
+        && nodes
+            .iter()
+            .all(|n| n.gain.abs() <= 1. && (1.0..=4096.).contains(&n.period))
+}
+
+pub(super) fn valid_links(value: &serde_json::Value) -> bool {
+    value.as_array().is_some_and(|nodes| nodes.len() <= 16)
+        && Vec::<Node>::deserialize(value).is_ok_and(|nodes| valid_nodes(&nodes))
+}
+
 fn random(mut n: u32) -> f64 {
     n ^= n >> 16;
     n = n.wrapping_mul(0x7feb352d);
@@ -56,10 +68,7 @@ pub fn plan(bytes: &[u8]) -> Result<Vec<[f64; 7]>, &'static str> {
     if !(1..=32768).contains(&p.points.len())
         || !(1.0..=8192.).contains(&p.step)
         || p.angle.abs() > 360.
-        || p.nodes.len() > 16
-        || p.nodes
-            .iter()
-            .any(|n| n.gain.abs() > 1. || !(1.0..=4096.).contains(&n.period))
+        || !valid_nodes(&p.nodes)
         || p.points.iter().flatten().any(|x| x.abs() > 65536.)
     {
         return Err(INVALID);

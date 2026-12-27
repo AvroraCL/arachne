@@ -174,6 +174,23 @@ test('invalid canvas geometry, wrong controls and unsafe transforms fail preflig
   ])assert.throws(()=>validateFlow(flow(bad)));
 });
 
+test('preflight checks the recorded clone donor, synchronized channels and path graph',()=>{
+  const clone={ink:'#aabbcc',slot:'Porcelain',channel:'color',width:800,height:600,scale:1,
+    diameter:12,path:[[0,.4,.5],[50,.45,.6]],mode:'clone',channels:['color','height'],offset:[-50,34]};
+  const validate=patch=>validateFlow(flow({op:'stroke',target:'texture.brush',writes:1,value:{...clone,...patch}}));
+  const smear={mode:'smear',offset:undefined};
+  const pattern={shape:'rivet',seed:123,tint:'#cdcdcd',angle:90,spacing:85,spread:0,gravity:300,
+    smooth:true,nodes:[{source:'random',target:'tint',gain:1,period:2}]};
+  const path={mode:'path',offset:undefined,pattern};
+  for(const patch of [{},smear,path])assert.doesNotThrow(()=>validate(patch));
+  for(const patch of [{mode:'paint'},{mode:'eraser'}, {offset:[0,301]}, {offset:[-321,0]}, {offset:[11]},
+      {channels:['color','color']},{channels:['roughness']},{channels:['color','other']},
+      {...smear,path:[[0,.4,.5]]}, {mode:'smear'}, {...path,pattern:{...pattern,seed:-1}},
+      {...path,pattern:{...pattern,nodes:[{...pattern.nodes[0],target:'unknown'}]}},
+      {...path,pattern:{...pattern,shape:'unknown'}}])
+    assert.throws(()=>validate(patch));
+});
+
 test('both agent manuals contain equivalent executable demos without project edits',async()=>{
   let previous;
   for(const lang of ['zh','en']){
