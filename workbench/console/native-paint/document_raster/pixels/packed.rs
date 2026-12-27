@@ -1,11 +1,12 @@
 //! Reuse validated drawing paths across tiles, pressure previews and thumbnails.
 //! Only immutable authored brush samples are retained. Brush assets, colors,
 //! clipping, transforms and all pixel math still follow normal layer replay.
-use super::super::DocumentInput;
+use super::super::{DocumentInput, MaskStroke};
 use super::{Edit, Result, Stroke};
 use crate::document_png::tile_cache;
-use crate::stroke_blocks::{decode_strokes, Block};
+use crate::stroke_blocks::Block;
 use indexmap::IndexMap;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -18,10 +19,77 @@ pub(super) fn stroke<'de, D: Deserializer<'de>>(
     Stroke::deserialize(de).map(Rc::new)
 }
 
-type Key = ([u8; 32], usize, bool);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Target {
+    Ink,
+    Mask,
+}
+
+type Key = ([u8; 32], usize, bool, Target);
+
+enum Paths {
+    Ink(Box<[Rc<Stroke>]>),
+    Mask(Box<[Rc<MaskStroke>]>),
+}
+
+trait Saved: From<Self::Source> {
+    type Source: DeserializeOwned;
+    const TARGET: Target;
+    fn retain(items: &[Self]) -> Option<(Paths, usize)>;
+    fn append(paths: &Paths, out: &mut Vec<Self>) -> Result<()>;
+}
+
+impl Saved for Edit {
+    type Source = Edit;
+    const TARGET: Target = Target::Ink;
+    fn retain(items: &[Self]) -> Option<(Paths, usize)> {
+        let mut bytes = 0;
+        let mut strokes = Vec::with_capacity(items.len());
+        for edit in items {
+            let Edit::Stroke(s) = edit else { return None };
+            if s.retouch.is_some() || s.flood.is_some() {
+                return None;
+            }
+            bytes += size_of::<Stroke>()
+                + s.color.capacity()
+                + s.brush_blend.as_ref().map_or(0, String::capacity)
+                + s.geometry.brush_bytes()?;
+            strokes.push(s.clone());
+        }
+        Some((Paths::Ink(strokes.into_boxed_slice()), bytes))
+    }
+
+    fn append(paths: &Paths, out: &mut Vec<Self>) -> Result<()> {
+        let Paths::Ink(ink) = paths else {
+            return Err(MISS.into());
+        };
+        out.extend(ink.iter().cloned().map(Edit::Stroke));
+        Ok(())
+    }
+}
+
+impl Saved for Rc<MaskStroke> {
+    type Source = MaskStroke;
+    const TARGET: Target = Target::Mask;
+    fn retain(items: &[Self]) -> Option<(Paths, usize)> {
+        let mut bytes = items.len() * size_of::<MaskStroke>();
+        for mark in items {
+            bytes += mark.geometry.brush_bytes()?;
+        }
+        Some((Paths::Mask(items.into()), bytes))
+    }
+
+    fn append(paths: &Paths, out: &mut Vec<Self>) -> Result<()> {
+        let Paths::Mask(mask) = paths else {
+            return Err(MISS.into());
+        };
+        out.extend_from_slice(mask);
+        Ok(())
+    }
+}
 
 struct Entry {
-    strokes: Box<[Rc<Stroke>]>,
+    paths: Paths,
     bytes: usize,
     touched: bool,
 }
@@ -49,30 +117,22 @@ impl Cache {
         true
     }
 
-    fn insert(&mut self, key: Key, edits: &[Edit]) -> Option<()> {
-        // Account for the entry, map bucket, references and both Rc counters.
-        let mut bytes = size_of::<Entry>() + size_of::<Key>() + 64;
-        let mut strokes = Vec::with_capacity(edits.len());
-        for edit in edits {
-            let Edit::Stroke(s) = edit else { return None };
-            if s.retouch.is_some() || s.flood.is_some() {
-                return None;
-            }
-            bytes += size_of::<Stroke>()
-                + 3 * size_of::<usize>()
-                + s.color.capacity()
-                + s.brush_blend.as_ref().map_or(0, String::capacity)
-                + s.geometry.brush_bytes()?;
-            if bytes > self.budget / 2 {
-                return None;
-            }
-            strokes.push(s.clone());
+    fn insert<T: Saved>(&mut self, key: Key, items: &[T]) -> Option<()> {
+        let (paths, storage) = T::retain(items)?;
+        // Entry, bucket, sample storage and both Rc counters per retained path.
+        let bytes = size_of::<Entry>()
+            + size_of::<Key>()
+            + 64
+            + storage
+            + items.len() * 3 * size_of::<usize>();
+        if bytes > self.budget / 2 {
+            return None;
         }
         if self.evict(bytes) && tile_cache::resize(self.budget - self.bytes - bytes) {
             self.entries.insert(
                 key,
                 Entry {
-                    strokes: strokes.into_boxed_slice(),
+                    paths,
                     bytes,
                     touched: true,
                 },
@@ -82,20 +142,25 @@ impl Cache {
         Some(())
     }
 
-    fn block(&mut self, block: Block<'_>, result: &mut Vec<Edit>) -> Result<()> {
+    fn block<T: Saved>(&mut self, block: Block<'_>, result: &mut Vec<T>) -> Result<()> {
+        if self.budget == 0 {
+            result.extend(block.read::<T::Source>()?.into_iter().map(T::from));
+            return Ok(());
+        }
         let key = (
             Sha256::digest(block.stroke_block.as_bytes()).into(),
             block.count,
             block.inverted,
+            T::TARGET,
         );
         if let Some(mut entry) = self.entries.shift_remove(&key) {
-            result.extend(entry.strokes.iter().cloned().map(Edit::Stroke));
+            T::append(&entry.paths, result)?;
             entry.touched = true;
             self.entries.insert(key, entry);
         } else {
-            let edits = block.read::<Edit>()?;
-            self.insert(key, &edits);
-            result.extend(edits);
+            let start = result.len();
+            result.extend(block.read::<T::Source>()?.into_iter().map(T::from));
+            self.insert(key, &result[start..]);
         }
         Ok(())
     }
@@ -114,7 +179,7 @@ pub(crate) fn set_preview_cache_limit(limit: u64) -> usize {
 
 const MISS: &str = "ARACHNE_NEED_BRUSH_PATHS";
 
-fn linked_key(item: &Value) -> Option<Key> {
+fn linked_key(item: &Value, target: Target) -> Option<Key> {
     let hash = item.get("strokeBlock")?.get("sha256")?.as_str()?;
     if hash.len() != 64 || !hash.is_ascii() {
         return None;
@@ -125,7 +190,7 @@ fn linked_key(item: &Value) -> Option<Key> {
     }
     let count = usize::try_from(item.get("count")?.as_u64()?).ok()?;
     let inverted = item.get("inverted").map_or(Some(false), Value::as_bool)?;
-    Some((bytes, count, inverted))
+    Some((bytes, count, inverted, target))
 }
 
 /// A compact request may only borrow paths for this one render on the same
@@ -150,15 +215,23 @@ pub(crate) fn preview_links(input: &DocumentInput) -> Result<PreviewLinks> {
     CACHE.with_borrow_mut(|cache| {
         let mut count = 0;
         for layer in layers {
-            for item in super::super::pixel_strokes(layer) {
-                if item.get("strokeBlock").is_none_or(Value::is_string) {
-                    continue;
+            let masks = layer["maskStrokes"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice);
+            for (items, target) in [
+                (super::super::pixel_strokes(layer), Target::Ink),
+                (masks, Target::Mask),
+            ] {
+                for item in items {
+                    if item.get("strokeBlock").is_none_or(Value::is_string) {
+                        continue;
+                    }
+                    let key = linked_key(item, target).ok_or(MISS)?;
+                    let mut entry = cache.entries.shift_remove(&key).ok_or(MISS)?;
+                    entry.touched = true;
+                    cache.entries.insert(key, entry);
+                    count += 1;
                 }
-                let key = linked_key(item).ok_or(MISS)?;
-                let mut entry = cache.entries.shift_remove(&key).ok_or(MISS)?;
-                entry.touched = true;
-                cache.entries.insert(key, entry);
-                count += 1;
             }
         }
         if count == 0 {
@@ -170,22 +243,27 @@ pub(crate) fn preview_links(input: &DocumentInput) -> Result<PreviewLinks> {
 }
 
 pub(super) fn decode(strokes: &[Value]) -> Result<Vec<Edit>> {
+    decode_paths(strokes)
+}
+
+pub(in crate::document_raster) fn decode_mask(strokes: &[Value]) -> Result<Vec<Rc<MaskStroke>>> {
+    decode_paths(strokes)
+}
+
+fn decode_paths<T: Saved>(strokes: &[Value]) -> Result<Vec<T>> {
     CACHE.with_borrow_mut(|cache| {
-        if cache.budget == 0 {
-            return decode_strokes(strokes);
-        }
         let mut result = Vec::with_capacity(strokes.len());
         for item in strokes {
             if cache.links && item.get("strokeBlock").is_some_and(Value::is_object) {
                 let entry = cache
                     .entries
-                    .get(&linked_key(item).ok_or(MISS)?)
+                    .get(&linked_key(item, T::TARGET).ok_or(MISS)?)
                     .ok_or(MISS)?;
-                result.extend(entry.strokes.iter().cloned().map(Edit::Stroke));
+                T::append(&entry.paths, &mut result)?;
             } else if item.get("strokeBlock").is_some() {
                 cache.block(Block::deserialize(item)?, &mut result)?;
             } else {
-                result.push(Edit::deserialize(item)?);
+                result.push(T::from(T::Source::deserialize(item)?));
             }
         }
         Ok(result)
@@ -216,6 +294,48 @@ mod tests {
             panic!("expected a brush")
         };
         s
+    }
+
+    #[test]
+    fn masks_share_the_budget_but_not_ink_paths_or_inverted_values() {
+        let mut mark = brush("#abcdef");
+        mark["value"] = json!(0.25);
+        mark["maskWarpIndex"] = json!(2);
+        let mut item = packed(&[mark]);
+        let mask = |v: &Value| decode_mask(std::slice::from_ref(v)).unwrap().remove(0);
+        set_preview_cache_limit(1 << 20);
+        let original = mask(&item);
+        assert_eq!(original.mask_warp_index, 2);
+        assert_eq!(original.value, 0.25);
+        assert!(Rc::ptr_eq(&original, &mask(&item)));
+        let one = set_preview_cache_limit(1 << 20);
+        assert!(one > 0);
+        let ink = first(std::slice::from_ref(&item));
+        assert_eq!(ink.color, "#abcdef");
+        assert!(set_preview_cache_limit(1 << 20) > one);
+        item["inverted"] = json!(true);
+        assert_eq!(mask(&item).value, 0.75);
+        item["inverted"] = json!(false);
+        assert!(Rc::ptr_eq(&original, &mask(&item)));
+        let digest = Sha256::digest(item["strokeBlock"].as_str().unwrap().as_bytes());
+        let mut reference = item.clone();
+        reference["strokeBlock"] =
+            json!({"sha256":digest.iter().map(|b| format!("{b:02x}")).collect::<String>()});
+        let drawing = |v: &Value| {
+            serde_json::from_value::<DocumentInput>(json!({
+                "assets":{},"imageDocumentId":"doc",
+                "paint":{"imageDocuments":{"doc":{"layers":[{"kind":"group","maskStrokes":[v]}]}}}
+            }))
+            .unwrap()
+        };
+        assert!(decode_mask(std::slice::from_ref(&reference)).is_err());
+        {
+            let _guard = preview_links(&drawing(&reference)).unwrap();
+            assert!(Rc::ptr_eq(&original, &mask(&reference)));
+        }
+        assert_eq!(set_preview_cache_limit(0), 0);
+        assert!(!Rc::ptr_eq(&original, &mask(&item)));
+        assert!(preview_links(&drawing(&reference)).is_err());
     }
 
     #[test]

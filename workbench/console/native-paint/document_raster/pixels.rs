@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 mod fills;
 mod packed;
+pub(super) use packed::decode_mask;
 pub(crate) use packed::{preview_links, set_preview_cache_limit};
 
 const BATCH_PIXELS: usize = 1024 * 1024;

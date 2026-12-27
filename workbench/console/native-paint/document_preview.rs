@@ -154,7 +154,7 @@ enum PreviewInput {
     Selection(PreviewRequest),
     #[serde(rename = "image-preview")]
     Drawing(Request),
-    #[serde(rename = "image-preview-paths")]
+    #[serde(rename = "image-preview-paths", alias = "image-preview-mask-paths")]
     Paths(Request),
     #[serde(rename = "image-move-tiles")]
     MoveTiles(MoveTiles),

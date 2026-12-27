@@ -38,7 +38,6 @@ use crate::sampling::{
     affine_footprint, arachne_plan_image_placement_v1, sample_affine_region, draw_warped_layer, WarpedLayer,
 };
 use crate::shapes::{Shape, ShapeStyle};
-use crate::stroke_blocks::decode_strokes;
 use crate::transfer::WorkingTransfer;
 use crate::uv_selection::{uv_pixel_bounds, Selection, SelectionShape};
 use crate::warp_setup::AuthoredWarp;
@@ -47,6 +46,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use strokes::{StrokeSources, UvStroke};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -98,7 +98,7 @@ fn padded_window_at<'a>(
             feather = feather.max(entry["gradient"]["feather"].as_f64().unwrap_or(0.0));
         }
         if let Some(strokes) = entry["maskStrokes"].as_array() {
-            let strokes = decode_strokes::<MaskStroke>(strokes).ok()?;
+            let strokes = pixels::decode_mask(strokes).ok()?;
             feather = feather.max(mask_selection_feather(&strokes));
         }
         let pixels::WindowPadding { reach, destination, max_side: limit } =
@@ -777,7 +777,7 @@ impl MaskStroke {
     }
 }
 
-fn mask_selection_feather(strokes: &[MaskStroke]) -> f64 {
+fn mask_selection_feather(strokes: &[Rc<MaskStroke>]) -> f64 {
     strokes.iter().map(|s| s.geometry.selection.feather).fold(0., f64::max)
 }
 
@@ -788,7 +788,7 @@ fn selection_halo(feather: f64) -> usize {
 }
 
 fn mask_stroke_grid(
-    mask: &AuthoredMask, space: [f64; 6], step: usize, group: &[MaskStroke],
+    mask: &AuthoredMask, space: [f64; 6], step: usize, group: &[Rc<MaskStroke>],
 ) -> [usize; 4] {
     let grid @ [side, raster, ..] = mask.source_grid(space, step);
     // Direct replay uses destination IDs and its halo is already included.
@@ -833,7 +833,7 @@ struct SavedMaskWarp {
 }
 
 fn replay_mask_group(
-    strokes: &[MaskStroke],
+    strokes: &[Rc<MaskStroke>],
     grid: [usize; 4],
     sources: &mut StrokeSources<'_>,
 ) -> Result<MaskPixels> {
@@ -1192,7 +1192,7 @@ impl Canvas<'_> {
             });
         }
         let saved = raw["maskStrokes"].as_array().map_or(&[][..], Vec::as_slice);
-        let strokes = decode_strokes::<MaskStroke>(saved)?;
+        let strokes = pixels::decode_mask(saved)?;
         let bitmap = crate::feather_mask::Bitmap::open(raw, self.assets, self.mask_cache, Some(&mask))?;
         if let [stroke] = strokes.as_slice() {
             if bitmap.is_none() && saved[0].get("strokeBlock").is_none() && transformed {
