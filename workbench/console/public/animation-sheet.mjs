@@ -1,5 +1,5 @@
 import {bindGesture,recordedGesture} from './ui-gesture.mjs';
-import {audioTracks,soundWindow,rate as audioRate} from './animation-audio.mjs';
+import {mountWaveform} from './animation-wave.mjs';
 import {snapFrame} from './animation-edit.mjs';
 import {hasChannel,keyId} from './animation-keys.mjs';
 import {animationCurve} from './paint-delivery-options.mjs';
@@ -311,51 +311,7 @@ export function mountSheet(ctx,s,groups){
     context.fillRect(left,y,a-left,height-y);
     context.fillRect(b,y,w-b,height-y);
   }
-  let waveKey,previousAudio;
-  function drawWave(){
-    const tracks=audioTracks(s.clip);
-    wave.hidden=sound.hidden=!tracks.length||graph;
-    if(wave.hidden)return;
-    const token=[w,range.start,range.end,s.clip.fps,left].join('/');
-    if(s.clip===previousAudio&&token===waveKey)return;
-    previousAudio=s.clip;waveKey=token;
-    const lane=Math.min(38,Math.floor(90/tracks.length)),height=lane*tracks.length;
-    body.style.setProperty('--wave-height',height+'px');
-    sound.replaceChildren();sound.title=tracks.map(a=>a.name).join('\n');
-    wave.width=w;wave.height=height;
-    const c=wave.getContext('2d');
-    tracks.forEach((a,row)=>{
-      if(lane>=14){
-        const label=el('div','','♫  '+a.name);
-        label.style.lineHeight=lane+'px';if(a.muted)label.style.opacity=.55;sound.append(label);
-      }else sound.textContent=tracks.length+' 条音轨';
-      const {length,head,fadeIn,fadeOut}=soundWindow(a);
-      const px=span*s.clip.fps/audioRate,start=x(a.start),end=start+length*px;
-      if(end<=0||start>=w||!length)return;
-      const y=lane*row,color=a.muted?'#888':row%2?'#7db2e2':'#6ecab0';
-      c.save();c.beginPath();c.rect(start,y,end-start,lane);c.clip();
-      c.fillStyle=color+'29';c.fillRect(start,y,end-start,lane);
-      const scale=span*s.clip.fps*a.duration/Math.max(1,a.peaks.length);
-      const origin=start-head*px;
-      c.fillStyle=color;
-      for(let i=0;i<a.peaks.length;i++){
-        const left=origin+i*scale;
-        if(left+scale<start)continue;
-        if(left>=end)break;
-        const amp=(lane/2-2)*a.peaks[i];
-        c.fillRect(left,y+lane/2-amp,Math.max(1,scale),1+2*amp);
-      }
-      if((fadeIn||fadeOut)&&lane>=10){
-        const high=y+2,low=y+lane-2;
-        c.beginPath();c.moveTo(start,fadeIn?low:high);
-        c.lineTo(start+fadeIn*px,high);c.lineTo(end-fadeOut*px,high);c.lineTo(end,fadeOut?low:high);
-        c.strokeStyle='#fff9';c.stroke();
-      }
-      c.restore();
-    });
-    shadeOutside(c,height,s.clip.start,s.clip.end,'#0005');
-  }
-  wave.onpointerdown=e=>{if(e.button===0)s.seek(inverse(e.offsetX));};
+  const waves=mountWaveform({body,wave,sound,plot,s,x,inverse,shadeOutside});
   // A pointer can stay captured while keyboard navigation or undo replaces
   // the active key. Never apply its value or handles to the new selection.
   const dragOrigin=()=>({clip:s.clip,track:s.track(),frame:s.frame,selection:s.selection,component});
@@ -369,7 +325,7 @@ export function mountSheet(ctx,s,groups){
     if(drag&&(reason==='escape'||changedTarget()))cancelDrag();
     const layered=s.playing&&!graph&&!drag;
     if(layered&&reason==='frame'&&!cursor.hidden&&visible(s.frame)&&cursorScale===(devicePixelRatio||1)){
-      moveCursor(s.frame);status();return;
+      moveCursor(s.frame);waves.cursor();status();return;
     }
     cursor.hidden=true;
     labelsAt.length=0;keysAt.clear();
@@ -386,7 +342,7 @@ export function mountSheet(ctx,s,groups){
     }
     left=graph?Math.min(76,w*.25):0;
     span=(w-left)/(range.end-range.start);
-    drawWave();syncList(reason==='all');handles=[];points=[];
+    waves.draw({graph,w,span,range,reason});syncList(reason==='all');handles=[];points=[];
     const here=drag?.n!=null?drag.next:s.frame;
     rect(0,0,w,h,'#212122');
     g.save();g.beginPath();g.rect(0,top,w,h-top);g.clip();
@@ -461,7 +417,7 @@ export function mountSheet(ctx,s,groups){
   }
   plot.onwheel=e=>{
     e.preventDefault();
-    if(!range||drag)return;
+    if(!range||drag||waves.active)return;
     const unit=e.deltaMode===1?16:e.deltaMode===2?w:1;
     const horizontal=Math.abs(e.deltaX)>Math.abs(e.deltaY);
     if(!e.ctrlKey&&(e.shiftKey||horizontal)){
@@ -476,7 +432,7 @@ export function mountSheet(ctx,s,groups){
   plot.onauxclick=e=>{if(e.button===1)e.preventDefault();};
   const hit=(p,px,py)=>Math.hypot(px-p.px,py-p.py)<=8;
   plot.addEventListener('pointerdown',e=>{
-    if(e.button!==1||!range||drag||s.exporting)return;
+    if(e.button!==1||!range||drag||waves.active||s.exporting)return;
     e.preventDefault();canvas.setPointerCapture(e.pointerId);canvas.focus();s.stop();hover=null;
     drag={pan:e.clientX,y:e.clientY,scroll:list.scrollTop,range,span,anchor:e.ctrlKey?anchorAt(e.offsetX):null};
     canvas.style.cursor=e.ctrlKey?'ew-resize':'grabbing';
@@ -644,5 +600,5 @@ export function mountSheet(ctx,s,groups){
   };
   canvas.onpointercancel=canvas.onlostpointercapture=()=>{if(drag){cancelDrag();draw();}};
   const observer=new ResizeObserver(()=>draw('all'));observer.observe(canvas);
-  return {component(i){component=i;draw();},mode(v){graph=v!=='sheet';valueMode=v==='graph';draw();},sync:draw,dispose(){observer.disconnect();}};
+  return {component(i){component=i;draw();},mode(v){graph=v!=='sheet';valueMode=v==='graph';draw();},sync:draw,dispose(){waves.dispose();observer.disconnect();}};
 }

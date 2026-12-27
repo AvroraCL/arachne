@@ -19,7 +19,7 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
   panel.hidden=true;rail.main.append(inspector,actions,panel);
   let selectedRig,selectedSurface;
   let tab='keys',currentBone,currentShape,currentStrip=0,currentDriver=0,brush,oldClip,oldId,oldTarget;
-  let currentClip=0,currentAction=0,oldFrame,currentSound=0,currentPose=0,oldPreview;
+  let currentClip=0,currentAction=0,oldFrame,currentPose=0,oldPreview;
   let packAudio=true;
   const settings={limit:4,threshold:.01,blend:.10,radius:36,value:1,amount:.015,axis:0,normalize:true,smooth:false,mirror:false};
   const closeBrush=()=>{if(brush){brush.close();brush=null;s.preview();}};
@@ -385,7 +385,7 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
     if(item)row(act(item.muted?'启用驱动':'静音驱动',()=>save({drivers:list.map(d=>d===item?{...d,muted:!d.muted}:d)})),
       act('删除驱动',()=>save({drivers:list.filter(d=>d!==item)})));
   }
-  function files(text,accept,fn,multiple=false){
+  function files(text,accept,fn,multiple=false,after){
     const file=el('input','');file.type='file';file.accept=accept;file.hidden=true;file.multiple=multiple;
     file.setAttribute('aria-label',text+'文件');
     file.onchange=async()=>{
@@ -394,7 +394,9 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
       const revision=s.document.revision,id=s.document.id;
       try{
         const result=await fn(files);
-        if(result&&s.document.id===id&&s.document.revision===revision)await save(result);
+        if(result&&s.document.id===id&&s.document.revision===revision){
+          if(await save(result))after?.();
+        }
         else if(result)throw Error('工程已变化，请重新导入');
       }catch(e){s.error(e);}
     };
@@ -409,13 +411,12 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
       if(tracks.length+files.length>16)throw Error('最多支持 16 条音轨');
       const sounds=tracks.slice(),start=s.frame,project=destination();
       for(const f of files)sounds.push(await s.audio.load(f,start,{project}));
-      currentSound=tracks.length;
       return {audio:undefined,sounds};
-    },true));
+    },true,()=>s.focusSound(tracks.length)));
     if(tracks.length){
-      currentSound=Math.min(currentSound,tracks.length-1);
+      const currentSound=s.soundIndex;
       const a=tracks[currentSound];
-      pick('当前音轨',tracks.map((t,i)=>[i,(i+1)+'　'+t.name]),currentSound,v=>{currentSound=+v;show();});
+      pick('当前音轨',tracks.map((t,i)=>[i,(i+1)+'　'+t.name]),currentSound,v=>s.focusSound(+v));
       const patch=p=>update(tracks.map(t=>t===a?{...a,...p}:t));
       const trim=soundWindow(a);
       heading(a.name+'　'+(trim.length/rate).toFixed(3)+' s　'+(a.packed?'随工程保存':'仅本机'));
@@ -563,8 +564,9 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
     if(b){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)b.click();}
   };
   window.addEventListener('keydown',extrudeKey,true);
-  return {sync(){
-    if(oldId!==s.document?.id){oldId=s.document?.id;selectedRig=undefined;currentBone=currentShape=null;currentClip=currentDriver=currentStrip=currentPose=currentSound=0;}
+  return {sync(reason){
+    if(reason==='sound'){if(tab!=='sound')visit('sound');else show();return;}
+    if(oldId!==s.document?.id){oldId=s.document?.id;selectedRig=undefined;currentBone=currentShape=null;currentClip=currentDriver=currentStrip=currentPose=0;}
     if(oldPreview!==s.posePreview||oldClip!==s.clip||oldTarget!==s.current||brush&&(s.playing||s.exporting)||tab==='rig'&&!brush&&!s.playing&&oldFrame!==s.frame){
       oldPreview=s.posePreview;oldFrame=s.frame;
       closeBrush();oldClip=s.clip;oldTarget=s.current;

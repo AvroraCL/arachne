@@ -64,6 +64,31 @@ export function cutToFrame(track,edge,frame,fps){
     {cut:soundEdit(track,{tail:tail+length-n})};
 }
 
+// Edge drags move in timeline frames but retain sub-frame source offsets.
+export function dragSound(track,part,frames,fps){
+  if(!Number.isInteger(frames)||!frames||!(fps>0))return track;
+  const {head,tail,length}=soundWindow(track);
+  const limit=(n,min,max)=>Math.max(min,Math.min(max,n));
+  const position=limit(track.start+frames,-100000,100000);
+  if(part==='move')return position===track.start?track:{...track,start:position};
+  // Round the two directions symmetrically. At 29 or 59 fps a rounded
+  // sample count divided by the rate can sit just below a whole frame.
+  const samples=n=>Math.sign(n)*Math.round(Math.abs(n)*rate/fps);
+  const whole=n=>{const q=Math.floor(n*fps/rate);return samples(q+1)<=n?q+1:q;};
+  const available=whole(length-1);
+  if(part==='head'){
+    const delta=limit(position-track.start,-whole(head),available);
+    if(!delta)return track;
+    return {...track,start:track.start+delta,cut:soundEdit(track,{head:head+samples(delta)})};
+  }
+  if(part==='tail'){
+    const delta=limit(frames,-available,whole(tail));
+    if(!delta)return track;
+    return {...track,cut:soundEdit(track,{tail:tail-samples(delta)})};
+  }
+  return track;
+}
+
 // A linear ramp has the same endpoints in Web Audio and exported PCM.
 // The index is always relative to the cut, including when seeking or looping.
 function gainAt(n,length,fadeIn,fadeOut){

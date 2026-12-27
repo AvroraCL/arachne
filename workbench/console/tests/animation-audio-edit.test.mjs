@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mixBlock,rate,soundEdit,soundWindow,scheduleGain} from '../public/animation-audio.mjs';
+import {mixBlock,rate,dragSound,soundEdit,soundWindow,scheduleGain} from '../public/animation-audio.mjs';
 
 test('cut and fades are sample-accurate over seeks, stereo, block boundaries and silence',()=>{
   const buffer={length:12,numberOfChannels:2,getChannelData:c=>new Float32Array(12).fill(c?-.5:1)};
@@ -39,4 +39,20 @@ test('a non-destructive edit preserves the source and clips a fade at a new edge
   assert.equal(a.cut.head,0);
   assert.throws(()=>soundEdit(a,{head:rate}));
   assert.throws(()=>soundEdit(a,{tail:-1}));
+});
+
+test('reversing an edge drag recovers every sample including at odd frame rates',()=>{
+  for(const fps of [23,24,25,29,30,50,59,60,120,239]){
+    for(const part of ['head','tail'])for(const frames of [1,2,7,19]){
+      const a={duration:4,start:1,cut:undefined};
+      const change=part==='head'?frames:-frames;
+      const cut=dragSound(a,part,change,fps);
+      assert.equal(cut.cut[part],Math.round(frames*rate/fps));
+      assert.deepEqual(dragSound(cut,part,-change,fps),a);
+    }
+  }
+  const short={start:99999,duration:1/48000};
+  assert.equal(dragSound(short,'move',2,24).start,100000);
+  assert.equal(dragSound(short,'head',1,24),short);
+  assert.equal(dragSound(short,'tail',-1,24),short);
 });

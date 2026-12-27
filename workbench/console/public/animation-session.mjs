@@ -52,7 +52,7 @@ export function createSession(project,getView,error,previewPending){
   let auto=studio.autoKey,tool='',trail=false,batch,paintKey='',resolved,windowAt,live,rest,readyTargets;
   let selection=new Set(),clipboard=[],preCut,posePreview=null;
   let joints=new Set(),snap=studio.frameSnap;
-  let inactiveCache,filter='';
+  let inactiveCache,filter='',soundIndex=0;
   const audio=soundtrack(()=>id);
   const listeners=new Set(),doc=()=>project.document;
   const track=()=>clip.tracks.find(t=>same(t,current));
@@ -237,6 +237,7 @@ export function createSession(project,getView,error,previewPending){
       live?.close();clip=d.paint.animation??blankClip();batch=resolved=readyTargets=null;
       if(!writing)selection.clear();
       if(id!==d.id){
+        soundIndex=0;
         frame=clip.start;current=clip.tracks.length?{kind:clip.tracks[0].kind,target:clip.tracks[0].target}:{kind:'camera',target:'view'};
         focus='';preCut=null;clipboard=[];tool='';joints.clear();
         if(['bone','ik'].includes(current.kind))joints.add(current.target);
@@ -496,6 +497,8 @@ export function createSession(project,getView,error,previewPending){
       stop();seek(start);playRange([start,end]);
     },
     audio,getView,error,preview,
+    get soundIndex(){return Math.min(soundIndex,Math.max(0,audioTracks(clip).length-1));},
+    focusSound(i){soundIndex=i;tell('sound');},
     get posePreview(){return posePreview;},
     previewPose(asset){
       if(exporting)return;

@@ -150,10 +150,14 @@ dialog.motion-export{color:var(--chrome-text,#e2e2e2);background:var(--chrome-di
 .motion-studio input[type=text]{background:var(--chrome-field,#1d1d1d);border:none;outline:none;box-shadow:none;border-radius:var(--chrome-radius,4px);color:#eee;padding:6px;min-width:0}
 .motion-studio h4{overflow-wrap:anywhere}
 .motion-brush{position:absolute;inset:0;z-index:20;width:100%;height:100%;touch-action:none;cursor:crosshair}
-.motion-sound>div{overflow:hidden;text-overflow:ellipsis}
+#workspace .motion-sound>button{display:block;background:transparent;color:inherit;padding:0 8px;border-radius:0;min-height:0;line-height:1;width:100%;font-size:12px;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#workspace .motion-sound>button[aria-pressed=true]{background:#7bd4ba20;color:#cdfff1}
+#workspace .motion-sound>button:hover{background:#ffffff1a}
+.motion-wave-head{position:absolute;left:0;bottom:0;pointer-events:none;width:1px;height:var(--wave-height);background:#69a6ed}
 .motion-wave,.motion-sound{height:var(--wave-height,38px);flex:none;background:#203735}
-.motion-sound{font:12px/38px var(--ui-font);color:#97dcc7;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding-left:10px}
-.motion-wave{position:absolute;left:0;bottom:0;width:100%;cursor:crosshair}
+.motion-sound{font:12px/38px var(--ui-font);color:#97dcc7;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.motion-wave:focus-visible{background:#253f3d}
+.motion-wave{outline:none;touch-action:none;position:absolute;left:0;bottom:0;width:100%;cursor:crosshair}
 .motion-plot:has(.motion-wave:not([hidden])) .motion-sheet{height:calc(100% - var(--wave-height,38px))}
 .motion-inspector[hidden],.motion-wave[hidden],.motion-sound[hidden]{display:none}
 
