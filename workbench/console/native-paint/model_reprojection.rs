@@ -9,6 +9,7 @@ mod spatial;
 use super::Result;
 use crate::mesh_vectors::{cross, difference, dot, Point};
 use crate::registered_glb::{RegisteredGlb, ValidPrimitive};
+use crate::registration_surface::valid_udim_triangle;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use flate2::{write::ZlibEncoder, Compression};
 use serde::Serialize;
@@ -66,16 +67,13 @@ fn faces(part: &ValidPrimitive<'_>, tiled: bool) -> Result<Vec<Face>> {
     let uv = part.uv.as_ref().ok_or("待迁移网格缺少 UV")?;
     part.triangle_indices()
         .into_iter()
-        .map(|ids| {
+        .enumerate()
+        .map(|(face, ids)| {
             let p = ids.map(|i| part.positions.vector(i as usize));
             let uv = ids.map(|i| uv.vector(i as usize));
             if tiled {
-                if uv.iter().any(|&[u, v]| {
-                    !(-1e-6..=10.000001).contains(&u)
-                        || !(-99.000001..=1.000001).contains(&v)
-                        || u > 9.000001 && v < -98.000001
-                }) {
-                    return Err("UV 超出 UDIM 1001–1999 范围".into());
+                if !valid_udim_triangle(uv) {
+                    return Err(format!("三角面 #{face} 的 UV 超出 UDIM 1001–1999 范围").into());
                 }
             } else if uv.iter().flatten().any(|v| !(-1e-6..=1.000001).contains(v)) {
                 return Err("涂装迁移仅适用于 0–1 UV".into());
@@ -655,8 +653,15 @@ pub(super) fn retain_tiles(
         let source = old.primitive(a)?;
         let target = new.primitive(b)?;
         let mut part = Acc::default();
-        let from = faces(&source, true)?;
-        let to = tile_destination(&target)?;
+        let issue = |side: &str, error: Box<dyn std::error::Error>| {
+            format!(
+                "「{name}」{side}模型 {} 图元 #{}：{error}",
+                Labels::read(old).name(b.node),
+                b.primitive
+            )
+        };
+        let from = faces(&source, true).map_err(|e| issue("原", e))?;
+        let to = tile_destination(&target).map_err(|e| issue("新", e))?;
         // Unchanged position and index rows give direct correspondence,
         // including intentional coincident shells.
         let direct = source.positions.shape.count == target.positions.shape.count

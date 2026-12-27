@@ -91,3 +91,27 @@ for(const mode of ['intact','rotate','weld','move']){
   travel(id,result.revision,'undo');
   assert.equal(read(id).source.reviewSource,current.source.reviewSource);
 }
+
+// UDIM 2000 is outside the L-shaped atlas even when every corner of
+// a crossing triangle lands on a valid tile.
+for(const [edge,triangle] of [
+  ['1999',[[8.75,-98.75],[9,-99],[8.25,-98.875]]],
+  ['touch',[[8.5,-98.5],[9.5,-97.5],[8.05,-97.6]]],
+  ['cross',[[8.75,-98.75],[9.75,-97.75],[8.05,-97.6]]]
+]){
+  const file=unpack(tiled),out=writer(file.doc,file.bin),p=file.doc.meshes[file.doc.nodes[2].mesh].primitives[0];
+  const uv=rows(file,p.attributes.TEXCOORD_0,'VEC2'),index=rows(file,p.indices,'SCALAR',true);
+  triangle.forEach((xy,k)=>uv[index[k]]=xy);
+  p.attributes.TEXCOORD_0=out.attribute(uv.flat(),'VEC2',5126);
+  await fs.writeFile(input,out.finish());
+  await fs.writeFile(updated,source);
+  const project=await importModelProject(input,await scratch(),'glb',{name:'M-01 '+edge,preserveTextures:true});
+  const current=commit(project.id,project.revision,d=>{
+    d.paint.textureLayout={[name]:{size:1024,tiles:[...layout.tiles,{number:1999,color:'#8070ff'}]}};
+    return d;
+  },'设置 UDIM 边界');
+  const preview=updateProjectGlb(current,current.revision,updated,await scratch(),undefined,undefined,'preview');
+  if(edge==='cross')await assert.rejects(preview,/Porcelain.*原模型 Dorsal 图元 #0.*三角面 #0.*UDIM 1001–1999/);
+  else assert.ok((await preview).summary.some(s=>s.tiled&&s.material===name&&!s.missed));
+  assert.deepEqual(read(project.id),current);
+}

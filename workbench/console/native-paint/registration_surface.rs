@@ -168,6 +168,27 @@ pub(crate) fn paint_uv([u, v]: [f64; 2]) -> [f64; 2] {
     [u + 0., 1. - v]
 }
 
+/// The 1001–1999 atlas omits the upper-right tile. Work in glTF
+/// coordinates (V down), allowing an edge that only touches the corner.
+pub(crate) fn valid_udim_triangle(uv: [[f64; 2]; 3]) -> bool {
+    const EPS: f64 = 1e-6;
+    const X: f64 = 9.0 + EPS;
+    const Y: f64 = -98.0 - EPS;
+    for [u, v] in uv {
+        if !(-EPS..=10.0 + EPS).contains(&u) || !(-99.0 - EPS..=1.0 + EPS).contains(&v) {
+            return false;
+        }
+        if u > X {
+            // Every edge from the right column into the last row must
+            // cross the line V=Y at or left of X. Avoid division at a rim.
+            if v < Y || uv.iter().any(|&[x, y]| y < Y && (u - X) * (Y - y) > (X - x) * (v - Y)) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 pub(crate) fn accepts_uv(uv: Uv, repeat: [bool; 2]) -> bool {
     uv.iter().all(|p| p.iter().enumerate().all(|(i, v)| {
         v.is_finite() && (repeat[i] || (0.0..=1.0).contains(v))
@@ -331,4 +352,28 @@ pub(crate) fn align_tangent_frames(
         frames[row] = corners.map(|index| tangents[index as usize]);
     }
     true
+}
+
+#[cfg(test)]
+mod udim_bounds {
+    use super::valid_udim_triangle;
+
+    #[test]
+    fn permit_edges_but_exclude_every_open_segment_inside_tile_2000() {
+        let valid = [[8.75, -98.75], [9., -99.], [8.25, -98.875]];
+        let touch = [[8.5, -98.5], [9.5, -97.5], [8.05, -97.6]];
+        let cross = [[8.75, -98.75], [9.75, -97.75], [8.05, -97.6]];
+        for (mut tri, expected) in [(valid, true), (touch, true), (cross, false)] {
+            for _ in 0..3 {
+                assert_eq!(valid_udim_triangle(tri), expected);
+                assert_eq!(valid_udim_triangle([tri[2], tri[1], tri[0]]), expected);
+                tri.rotate_left(1);
+            }
+        }
+        assert!(valid_udim_triangle([[0., 1.], [10., 1.], [10., -98.]]));
+        assert!(valid_udim_triangle([[0., 1.], [9., -99.], [0., -99.]]));
+        for outside in [[9.5, -98.5], [-0.1, 0.], [10.1, 0.], [0., -99.1], [0., 1.01], [f64::NAN, 0.]] {
+            assert!(!valid_udim_triangle([outside, valid[0], valid[1]]));
+        }
+    }
 }
