@@ -217,7 +217,30 @@
 .document-image-stage[data-image-warp] .area-selection-overlay{pointer-events:none}
 .document-layout-handle{fill:#313131;stroke:#d5d5d5;stroke-width:1.3;pointer-events:all;cursor:crosshair}
 .document-snap-line{stroke:#e08dc5;stroke-width:1}
-.document-layout-options label>input[type=number]{width:64px}
+/* Free transform keeps the same widths while scrubbing. Reserve both the
+   sign and the units of a native 8K offset, even on the smaller toolbar. */
+#workspace .document-tool-parameters>.document-layout-options{gap:4px}
+.document-tool-parameters .document-layout-options label{gap:3px}
+.document-tool-parameters .document-layout-options label>.workspace-range-field{
+  flex:none;width:8.8ch;min-width:64px;
+}
+.document-tool-parameters .document-layout-options .document-layout-offset>.workspace-range-field{
+  width:10.5ch;min-width:88px;
+}
+.document-layout-options .workspace-range-field>.workspace-range-value{
+  padding-inline:3px;font-size:12px;
+}
+@container (max-width:1220px){
+  .document-tool-options:has(.document-layout-options:not([hidden])){
+    gap:4px;padding-inline:5px;
+    & .document-current-tool{min-width:0;width:auto;padding-inline-end:5px}
+    & .document-edit-target{font-size:0;gap:0;padding-inline:5px}
+    & .document-edit-target>span:first-child,& .document-fit-label{display:none}
+    & .document-edit-target>span:last-child{font-size:11.5px}
+    & .document-view-options{padding-inline-start:3px;gap:1px}
+    & .document-view-options>button{padding-inline:3px}
+  }
+}
 .document-layout-options .area-icon-button[aria-pressed=true]{background:var(--chrome-accent,#4772b3);color:#fff}
 .document-layout-handles[data-transforming] .document-layout-handle[hidden]{display:none}
 .document-image-stage[data-image-move] .area-selection-overlay{pointer-events:none}

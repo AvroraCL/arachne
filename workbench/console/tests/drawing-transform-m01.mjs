@@ -75,6 +75,14 @@ export async function checkDrawingTransform({browser,origin,api,id,evidence,unti
     const rotation=await drag('rotate',57,22);
     await page.screenshot({path:path.join(evidence,'drawing-transform-8k.png')});
     console.log('8K scale/rotate',JSON.stringify([scale,rotation]));
+    const controls=ed.locator('.document-layout-options');
+    const labels=controls.locator('.workspace-range-value');
+    assert.equal(await labels.count(),5);
+    assert.deepEqual(await labels.evaluateAll(values=>values.filter(v=>v.scrollWidth>v.clientWidth).map(v=>v.textContent)),[]);
+    assert.ok(await controls.evaluate(toolbar=>{
+      const strip=toolbar.closest('.document-tool-parameters');
+      return strip.scrollWidth<=strip.clientWidth+1;
+    }),'normal-width transform controls must expose Apply and Cancel without scrolling');
     await button('应用').click();const transformed=await saved(seed);
     console.log('Saved pose',JSON.stringify([layer(transformed).x,layer(transformed).y,layer(transformed).scale,layer(transformed).rotation]));
     const pose=layer(transformed);

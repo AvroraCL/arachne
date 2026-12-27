@@ -53,7 +53,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
   }
   setLinked(true);
   for(const [key,label,step,suffix] of [['x','水平位移',1,' px'],['y','垂直位移',1,' px'],['width','宽度缩放',.1,'%'],['height','高度缩放',.1,'%'],['angle','旋转',.1,'°']]){
-    const field=element('label'),input=element('input');
+    const field=element('label',key==='x'||key==='y'?'document-layout-offset':''),input=element('input');
     const axis=key==='width'?0:key==='height'?1:-1;
     if(axis===1)transformOptions.append(link);
     field.textContent=({x:'X',y:'Y',width:'宽',height:'高'})[key]??label;field.title=label;input.type='number';input.step=step;input.setAttribute('aria-label',label);
