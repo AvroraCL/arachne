@@ -100,8 +100,8 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   assert.ok(u>0&&v>0&&border>0);
   assert.equal(empty+outside,0);
   assert.deepEqual(guides.hidden,[0,0,0,0,0]);
-  async function save(label){
-    await a.menu('导出 UV 布局 PNG');
+  async function save(label,format='PNG'){
+    await a.menu('导出 UV 布局 '+format);
     const pending=page.waitForEvent('download');
     await page.getByRole('menuitem',{name:label,exact:true}).click();
     const file=await pending;
@@ -128,6 +128,16 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   const vertex=first.vertices[first.corners[0]];
   assert.ok(outline[Math.floor(vertex[1]*4096)*4096+Math.floor(vertex[0]*4096)]>0);
   console.log('PASS M-01: exported native-size 512 and 4K UV outlines, exact 1012 vertex location and ZIP round-trip');
+  const vector=await save('全部有线稿的瓦片 (.zip)','SVG');
+  const sheets=unzipSync(vector.bytes);
+  assert.deepEqual(Object.keys(sheets),['Porcelain-UV.1001.svg','Porcelain-UV.1012.svg']);
+  for(const [n,size] of [[1001,512],[1012,4096]]){
+    const svg=Buffer.from(sheets['Porcelain-UV.'+n+'.svg']);
+    assert.ok(svg.toString().includes('viewBox="0 0 '+size+' '+size+'"'));
+    const ink=await alpha(svg,size);
+    if(n===1012)assert.ok(ink[Math.floor(vertex[1]*size)*size+Math.floor(vertex[0]*size)]>0);
+  }
+  console.log('PASS M-01: SVG tiles retain each sheet size and use local drawing coordinates');
   // Place a real, isolated chart against the page's far edge. A point on
   // U=2 is owned by the triangles on 1012, not undeclared page 1013.
   const edge=Math.max(...first.vertices.map(p=>p[0]));

@@ -398,14 +398,14 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   let exporting=false;
   function exportMenu(){
     const tiles=pages(),enabled=!!mesh&&!pending&&!transform&&!drag&&!exporting;
-    async function output(page,scope){
+    async function output(page,format,scope){
       if(!mesh||pending||transform||drag||exporting)return;
       const before=mesh,name=material(),version=mesh.positionVersion;
       const origin=project.origin();
       exporting=true;
       try{
         const {exportLayouts}=await import('./uv-layout-export.mjs');
-        await exportLayouts({mesh:before,name,layout:layout(),base:[resolution(),resolution(1)],page,scope,single:tiles.length===1,
+        await exportLayouts({mesh:before,name,layout:layout(),base:[resolution(),resolution(1)],page,scope,format,single:tiles.length===1,
           check(){
             signal.throwIfAborted();
             const current=project.origin();
@@ -417,16 +417,25 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       }catch(e){if(!signal.aborted)ctx.error(e);}
       finally{exporting=false;if(!signal.aborted&&message.startsWith('正在导出 UV ')){message='';refresh();}}
     }
-    const item=command('导出 UV 布局 PNG',()=>output(1001),'',enabled,'download');
-    if(tiles.length>1){
-      item.children=[command('全部有线稿的瓦片 (.zip)',()=>output(),'',enabled,'download'),null,
-        ...tiles.map(n=>command('UDIM '+n,()=>output(n),dimensions(n).join(' × '),enabled))];
-    }
+    const formats=['png','svg'];
+    const items=formats.map(format=>{
+      const item=command('导出 UV 布局 '+format.toUpperCase(),()=>output(1001,format),'',enabled,'download');
+      if(tiles.length>1){
+        item.children=[command('全部有线稿的瓦片 (.zip)',()=>output(undefined,format),'',enabled,'download'),null,
+          ...tiles.map(n=>command('UDIM '+n,()=>output(n,format),dimensions(n).join(' × '),enabled))];
+      }
+      return item;
+    });
     const canExport=enabled&&selected.size>(mode===0?1:0);
-    const selectedItem={label:'导出所选 UV',icon:'download',enabled:canExport,
-      children:[command('线稿 PNG',()=>output(undefined,{mode,ids:selected}),'',canExport,'download')]};
-    if(mode>=2)selectedItem.children.push(command('仅轮廓 PNG',()=>output(undefined,{mode,ids:selected,outline:true}),'',canExport,'download'));
-    return [item,selectedItem];
+    const children=[];
+    for(const format of formats){
+      if(children.length)children.push(null);
+      for(const outline of mode>=2?[false,true]:[false]){
+        const label=(outline?'仅轮廓 ':'线稿 ')+format.toUpperCase();
+        children.push(command(label,()=>output(undefined,format,{mode,ids:selected,outline}),'',canExport,'download'));
+      }
+    }
+    return [...items,{label:'导出所选 UV',icon:'download',enabled:canExport,children}];
   }
   function editItems(){
     const enabled=!!vertices.size&&!pending;

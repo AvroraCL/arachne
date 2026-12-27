@@ -1,5 +1,6 @@
 import {downloadTexture} from './texture-output.mjs';
-import {layoutEdges,pageDimensions} from './uv-page-navigation.mjs';
+import {uvSVGPaths} from './uv-selection-geometry.mjs';
+import {layoutEdges,pageDimensions,tileOrigin} from './uv-page-navigation.mjs';
 
 // Work on the UV editor's existing topology only on explicit export. Reuse
 // its visible edges to omit triangulation diagonals inside a single polygon.
@@ -49,8 +50,40 @@ export async function layoutPng(points,edges,page,[width,height]){
   }finally{canvas.width=canvas.height=1;}
 }
 
-export async function exportLayouts({mesh,name,layout,base,page,single,scope,check,progress}){
+// Keep exports editable: the Rust kernel walks the edge graph and
+// returns compact SVG paths rather than a layer per triangle edge.
+export async function layoutSvg(points,edges,page,size,check=()=>{}){
+  if(!edges?.length)throw Error('瓦片 '+page+' 内没有可导出的 UV 线');
+  const [x,y]=tileOrigin(page),[w,h]=size;
+  const chunks=[`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" fill="none" stroke="#191919" stroke-width="1.5" stroke-linejoin="round">
+`];
+  const limit=32768,stride=28;
+  const bytes=new Uint8Array(Math.min(limit,edges.length)*stride);
+  const data=new DataView(bytes.buffer);
+  for(let start=0;start<edges.length;start+=limit){
+    if(start)await new Promise(resolve=>setTimeout(resolve,0));
+    check();
+    const count=Math.min(limit,edges.length-start);
+    for(let j=0;j<count;j++){
+      const {island,ids:[a,b]}=edges[start+j],i=j*stride;
+      data.setUint32(i,island,true);
+      data.setUint32(i+4,a,true);data.setUint32(i+8,b,true);
+      data.setFloat32(i+12,(points[a][0]-x)*w,true);
+      data.setFloat32(i+16,(points[a][1]-y)*h,true);
+      data.setFloat32(i+20,(points[b][0]-x)*w,true);
+      data.setFloat32(i+24,(points[b][1]-y)*h,true);
+    }
+    const result=uvSVGPaths(size,start,bytes.subarray(0,count*stride));
+    if(result.length)chunks.push(result);
+  }
+  if(chunks.length===1)throw Error('瓦片 '+page+' 内没有可导出的 UV 线');
+  chunks.push('</svg>');
+  return new Blob(chunks,{type:'image/svg+xml'});
+}
+
+export async function exportLayouts({mesh,name,layout,base,page,single,scope,format='png',check,progress}){
   check();
+  const encode=format==='svg'?layoutSvg:layoutPng;
   const edges=scope?selectionEdges(mesh,scope):mesh.edges;
   if(!edges.length)throw Error(scope?.mode===0?'请选择一条边的两个端点':'没有可导出的 UV 线');
   const groups=single?new Map([[1001,edges]]):layoutEdges(mesh,page,edges);
@@ -62,9 +95,9 @@ export async function exportLayouts({mesh,name,layout,base,page,single,scope,che
   for(const [i,n] of pages.entries()){
     check();
     progress(n,i+1,pages.length);
-    const file=await layoutPng(mesh.points,groups.get(n),n,pageDimensions(layout,n,base));
+    const file=await encode(mesh.points,groups.get(n),n,pageDimensions(layout,n,base),check);
     check();
-    const path=single?stem+'.png':stem+'.'+n+'.png';
+    const path=stem+(single?'':'.'+n)+'.'+format;
     if(page||scope&&pages.length===1){downloadTexture(file,path);return;}
     if((total+=file.size)>512*1024**2)throw Error('瓦片压缩包超过 512 MiB，请分别导出');
     files[path]=new Uint8Array(await file.arrayBuffer());

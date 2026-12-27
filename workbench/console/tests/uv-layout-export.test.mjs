@@ -35,3 +35,21 @@ test('selected outlines use only occupied tiles and keep exact right edges insid
   assert.deepEqual([...both.values()].map(x=>x.length),[4,4]);
   assert.equal(layoutEdges(mesh,1012,lines(3,[0])).size,0);
 });
+
+test('SVG wire paths preserve page-local dimensions and clip overhanging edges',async()=>{
+  const {layoutSvg}=await import('../public/uv-layout-export.mjs');
+  const text=await (await layoutSvg([[.4,-.5],[2.5,-.5]],[{ids:[0,1],island:7}],1012,[800,400])).text();
+  assert.match(text,/viewBox="0 0 800 400"/);
+  assert.match(text,/id="UV-8-1"/);
+  assert.match(text,/0\.0000 200\.0000/);
+  assert.match(text,/800\.0000 200\.0000/);
+  assert.equal(text.match(/<path /g).length,1);
+});
+
+test('all edges of a selected quad become one closed, editable SVG ring',async()=>{
+  const {layoutSvg}=await import('../public/uv-layout-export.mjs');
+  const data=await (await layoutSvg(mesh.points,lines(3,[1],true),1012,[4096,4096])).text();
+  assert.equal(data.match(/<path /g).length,1);
+  assert.equal(data.match(/L/g).length,3);
+  assert.match(data,/Z"\/>/);
+});

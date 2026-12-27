@@ -10,7 +10,9 @@ Open the editor-type menu and choose UV 编辑器. Select the set and channel at
 
 In a multi-tile project, press `Home` for an overview or use 视图 → 定位瓦片 to jump to one tile. Choose 实际大小 to inspect it at its own resolution. The status bar shows the tile and zoom level. 选择 → 选择瓦片 1012 内的岛 selects only islands contained in tile 1012. Islands crossing a border stay out of the selection. Press `F` to frame the selection.
 
-Use UV → 导出 UV 布局 PNG to download a single tile or a ZIP of all tiles containing UV lines. Each transparent PNG uses its own tile resolution. Edges crossing tile borders are clipped separately on each page. Single-tile 1001 projects still download a PNG directly.
+In the UV menu choose 导出 UV 布局 PNG for transparent line art or 导出 UV 布局 SVG for editable paths. Download one tile or a ZIP of all tiles that contain lines. Each file keeps its tile’s pixel dimensions. Edges crossing tile borders are clipped on each page.
+
+For a decal on one armor panel, press `4`, select its island and choose UV → 导出所选 UV → 仅轮廓 SVG. Open it in Drawing and drag anchors with the Pen tool. The outline preserves holes and its position on the sheet. You can also export outlines of selected faces. Choose 线稿 to include interior edges. In vertex mode select both ends of an edge. Selections spanning multiple tiles download as a ZIP.
 
 `Shift + Z` toggles the overlay. `N` shows a floating sidebar with selection data, keeping the canvas in place. Use `G`, `R` or `S` to move, rotate or scale a selection.
 
