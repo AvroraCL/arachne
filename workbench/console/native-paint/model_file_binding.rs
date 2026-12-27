@@ -219,8 +219,18 @@ pub fn write_render_scene_info(
 pub fn read_registered_material_slots(
     file: &Path, source_sha256: &str,
 ) -> Result<(std::collections::BTreeSet<String>, crate::RegisteredSourceMaterials)> {
+    registered_material_slots(file, source_sha256, false)
+}
+
+pub(crate) fn registered_material_slots(
+    file: &Path, source_sha256: &str, include_unused: bool,
+) -> Result<(BTreeSet<String>, crate::RegisteredSourceMaterials)> {
     let scene = read_render_scene_info(file, source_sha256)?;
-    Ok((scene.texture_slots.into_keys().collect(), crate::RegisteredSourceMaterials {
+    let mut slots: BTreeSet<_> = scene.texture_slots.into_keys().collect();
+    if include_unused {
+        slots.extend(scene.unused_texture_slots);
+    }
+    Ok((slots, crate::RegisteredSourceMaterials {
         materials: scene.materials,
         transmission_materials: scene.transmission_materials,
     }))

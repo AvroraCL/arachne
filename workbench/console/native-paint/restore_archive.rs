@@ -672,8 +672,8 @@ impl SnapshotCheck {
         let glb = source.format.as_deref() == Some("glb");
         let native_scene = if glb && (paint.texture_sets.is_some() || paint.source_materials.is_some()) {
             let folder = self.glb_source.as_deref().and_then(Path::parent).ok_or(INVALID)?;
-            let (texture_slots, source_materials) = crate::read_registered_material_slots(
-                &folder.join("model.glb"), model,
+            let (texture_slots, source_materials) = crate::model_file_binding::registered_material_slots(
+                &folder.join("model.glb"), model, true,
             )?;
             Some(RegisteredScene { texture_slots, source_materials })
         } else { None };

@@ -48,12 +48,28 @@ try{
     assert.equal(d.paint.textureSets[name].layers[0].values.color,'#991122');
   }
   verify(synced);
-  verify(await reopenTransfer(synced,tmp.path));
   for(const expected of [changed,copy,linked]){
     travel(sample.id,read(sample.id).revision,'undo');
     assert.deepEqual(read(sample.id).paint,expected.paint);
   }
   for(let i=0;i<3;i++)travel(sample.id,read(sample.id).revision,'redo');
-  verify(read(sample.id));
-  console.log('PASS M-01 independent material edit, original instances, two UDIMs, backup, undo and redo');
+  const active=read(sample.id);
+  verify(active);
+  async function assign(doc,source,name){
+    await editProjectMesh(doc,{revision:doc.revision,operation:{
+      type:'assignMaterial',node,nodes:[node],source,name,mode:'existing'
+    }});
+    return read(doc.id);
+  }
+  const idle=await assign(active,name,material);
+  const {renderSceneObjects}=await import('../render-scene-objects.mjs');
+  const scene=await renderSceneObjects(idle);
+  assert.ok(!Object.hasOwn(scene.textureSlots,name));
+  assert.ok(scene.unusedTextureSlots.includes(name));
+  const reopened=await reopenTransfer(idle,tmp.path);
+  verify(reopened);
+  const reused=await assign(reopened,material,name);
+  verify(reused);
+  assert.ok(Object.hasOwn((await renderSceneObjects(reused)).textureSlots,name));
+  console.log('PASS M-01 independent material edit, original instances, two UDIMs, idle slot backup and reassignment, undo and redo');
 }finally{stopMeshWorker();}

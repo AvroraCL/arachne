@@ -167,6 +167,8 @@ fn color([r, g, b, _alpha]: [f64; 4]) -> String {
 pub(crate) struct Summary<'a> {
     source_sha256: &'a str,
     pub(crate) texture_slots: IndexMap<String, Value>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) unused_texture_slots: BTreeSet<String>,
     visibility: render_visibility::Flags,
     object_slots: Vec<ObjectSlots>,
     pub(crate) materials: Vec<String>,
@@ -228,17 +230,31 @@ pub(super) fn inspect<'a>(
         .filter(|material| material.extensions.transmission.is_some())
         .map(|material| material.name.clone())
         .collect();
-    let uv_materials: HashSet<_> = scene
-        .meshes
-        .iter()
-        .flat_map(|mesh| &mesh.primitives)
-        .filter(|primitive| primitive.attributes.uv.is_some())
-        .filter_map(|primitive| primitive.material)
-        .collect();
+    // Reassigning the last face leaves the old material and its editable
+    // stack in the project. An unused slot differs from a mesh without UVs:
+    // only the former can safely retain a dormant stack on restore.
+    let mut usage = vec![None; scene.materials.len()];
+    for part in scene.meshes.iter().flat_map(|mesh| &mesh.primitives) {
+        if let Some(used) = part.material.and_then(|index| usage.get_mut(index)) {
+            *used = Some(used.unwrap_or(false) || part.attributes.uv.is_some());
+        }
+    }
+    let mut unused_texture_slots = BTreeSet::new();
+    if usage.contains(&None) {
+        let mut seen = HashSet::new();
+        for (material, used) in scene.materials.iter().zip(&usage) {
+            let Some(name) = material.name.as_ref().filter(|name| !name.is_empty()) else { continue };
+            if !seen.insert(name) {
+                unused_texture_slots.remove(name);
+            } else if used.is_none() && material.extensions.unlit.is_none() {
+                unused_texture_slots.insert(name.clone());
+            }
+        }
+    }
     let lit_names: HashSet<_> = materials.iter().map(String::as_str).collect();
     let texture_slots = scene.materials.iter().enumerate().filter_map(|(index, material)| {
         let name = material.name.as_ref()?;
-        if !uv_materials.contains(&index) || !lit_names.contains(name.as_str()) {
+        if usage[index] != Some(true) || !lit_names.contains(name.as_str()) {
             return None;
         }
         let pbr = &material.pbr;
@@ -267,6 +283,7 @@ pub(super) fn inspect<'a>(
     Ok(Summary {
         source_sha256,
         texture_slots,
+        unused_texture_slots,
         visibility,
         object_slots,
         materials,
@@ -311,4 +328,20 @@ fn primary_and_secondary_slots_encode_constant_emission_only_once() {
         let slots = inspect(&serde_json::to_vec(&gltf).unwrap(), b"{}", "").unwrap().texture_slots;
         assert_eq!(slots["Lamp"]["base"]["emission"].as_str(), expected);
     }
+}
+
+#[test]
+fn unused_slots_exclude_ambiguous_unlit_and_unmapped_materials() {
+    let gltf = json!({
+        "materials":[{"name":"Assigned"},{"name":"No UV"},{"name":"Spare"},
+            {"name":"Unlit","extensions":{"KHR_materials_unlit":{}}},
+            {"name":"Duplicate"},{"name":"Duplicate"},{"name":""},{}],
+        "meshes":[{"primitives":[
+            {"attributes":{"TEXCOORD_0":0},"material":0},
+            {"attributes":{},"material":0},{"attributes":{},"material":1}
+        ]}]
+    });
+    let scene = inspect(&serde_json::to_vec(&gltf).unwrap(), b"{}", "").unwrap();
+    assert_eq!(scene.texture_slots.keys().collect::<Vec<_>>(), ["Assigned"]);
+    assert_eq!(scene.unused_texture_slots, BTreeSet::from(["Spare".to_owned()]));
 }
