@@ -2,8 +2,10 @@
 //! complete, unambiguous planar patch with one continuous affine UV map.
 #[path = "model_reprojection/patch.rs"]
 mod patch;
+#[path = "model_reprojection/spatial.rs"]
+mod spatial;
 use super::Result;
-use crate::mesh_vectors::{difference, dot, Point};
+use crate::mesh_vectors::{cross, difference, dot, Point};
 use crate::registered_glb::{RegisteredGlb, ValidPrimitive};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use flate2::{write::ZlibEncoder, Compression};
@@ -39,11 +41,23 @@ impl Face {
         let [x, y] = self.bary(p)?;
         (x.min(y).min(1. - x - y) >= -1e-6).then(|| self.sample([x, y]))
     }
-    fn contains(&self, p: Point) -> bool {
-        (0..3).all(|k| {
-            let [a, b, c] = self.p.map(|v| v[k]);
-            p[k] >= a.min(b).min(c) - 1e-6 && p[k] <= a.max(b).max(c) + 1e-6
-        })
+    // The projection epsilon absorbs small rounding errors on an edge.
+    // Do not let it bridge a real gap to a separate thin panel.
+    fn off_plane(&self, other: &Self) -> bool {
+        let [a, b, c] = self.p;
+        let (u, v) = (difference(b, a), difference(c, a));
+        let n = cross(u, v);
+        let eps = 32. * f64::EPSILON * (dot(u, u) * dot(v, v) * dot(u, u).max(dot(v, v))).sqrt();
+        let distances = other.p.map(|p| dot(difference(p, a), n));
+        distances.iter().all(|&d| d > eps) || distances.iter().all(|&d| d < -eps)
+    }
+    fn project_face(&self, f: &Face) -> Option<[UV; 3]> {
+        if self.p == f.p && self.bary(f.p[0]).is_some() {
+            return Some(self.uv);
+        }
+        let [a, b, c] = f.p;
+        let uv = [self.project(a)?, self.project(b)?, self.project(c)?];
+        (!self.off_plane(f)).then_some(uv)
     }
 }
 fn faces(part: &ValidPrimitive<'_>, tiled: bool) -> Result<Vec<Face>> {
@@ -114,7 +128,6 @@ fn neighbors(old: &[Face]) -> Vec<[Option<usize>; 3]> {
     links
 }
 
-// Spatial bins along the widest axis, with a bounded fallback for large faces.
 fn match_faces(
     old: &[Face],
     new: &[Face],
@@ -122,73 +135,32 @@ fn match_faces(
     primitive: usize,
     acc: &mut Acc,
 ) -> Result<()> {
-    let bounds = [0, 1, 2].map(|k| {
-        old.iter()
-            .flat_map(|f| f.p)
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
-                (a.min(p[k]), b.max(p[k]))
-            })
-    });
-    let axis = (0..3)
-        .max_by(|&a, &b| (bounds[a].1 - bounds[a].0).total_cmp(&(bounds[b].1 - bounds[b].0)))
-        .unwrap();
-    let (lo, hi) = bounds[axis];
-    let n = (old.len() as f64).sqrt().ceil().clamp(1., 1024.) as usize;
-    let bin = |v: f64| (((v - lo) / (hi - lo) * n as f64) as usize).min(n - 1);
-    let mut bins = vec![Vec::new(); n];
-    let mut wide = Vec::new();
+    let tree = spatial::Index::new(old);
     let mut used = vec![false; old.len()];
-    for (i, f) in old.iter().enumerate() {
-        let ids = f.p.map(|p| bin(p[axis]));
-        let (a, b) = (*ids.iter().min().unwrap(), *ids.iter().max().unwrap());
-        if b - a > 16 {
-            wide.push(i)
-        } else {
-            for row in &mut bins[a..=b] {
-                row.push(i)
-            }
-        }
-    }
     let mut adjacency = None;
     for (index, f) in new.iter().enumerate() {
-        let mid = f.p.iter().map(|p| p[axis]).sum::<f64>() / 3.;
-        let center = std::array::from_fn(|k| f.p.iter().map(|p| p[k]).sum::<f64>() / 3.);
-        let nearby = || {
-            bins[bin(mid)]
-                .iter()
-                .chain(&wide)
-                .copied()
-                .filter(|&i| old[i].contains(center))
-        };
-        let mut candidates = nearby().filter_map(|i| {
-            let [Some(a), Some(b), Some(c)] = f.p.map(|p| old[i].project(p)) else {
-                return None;
-            };
-            Some((i, [a, b, c]))
-        });
-        let first = candidates.next();
-        let src = if let Some((i, src)) = first {
-            if candidates.next().is_some() {
-                None
+        // Count partial sheets too. A unique triangle covering all three
+        // corners can still hide another surface away from the centroid.
+        let mut hits = tree.query(f).filter_map(|i| {
+            if let Some(uv) = old[i].project_face(f) {
+                Some((i, Some(uv)))
             } else {
-                used[i] = true;
-                Some(src)
+                patch::intersection(f, &old[i]).map(|_| (i, None))
             }
-        } else if nearby().any(|i| old[i].project(center).is_some()) {
-            // Scan only the local interval, including sheets that do not
-            // cover the centroid. Each intersecting triangle is counted once.
-            let ids = f.p.map(|p| bin(p[axis]));
-            let (a, b) = (*ids.iter().min().unwrap(), *ids.iter().max().unwrap());
-            let local = bins[a..=b].iter().flatten().chain(&wide).copied();
-            patch::recover(
+        });
+        let src = match (hits.next(), hits.next()) {
+            (Some((i, Some(uv))), None) => {
+                used[i] = true;
+                Some(uv)
+            }
+            (Some((_, None)), Some((_, None))) => patch::recover(
                 f,
                 old,
                 adjacency.get_or_insert_with(|| neighbors(old)),
-                local,
+                tree.query(f),
                 &mut used,
-            )
-        } else {
-            None
+            ),
+            _ => None,
         };
         if let Some(src) = src {
             if acc.from.len() + 24 > 128 << 20 {
@@ -391,6 +363,68 @@ mod tests {
         extra.p[2][2] = 1.;
         nonmanifold.push(extra);
         check(&nonmanifold, 1);
+    }
+
+    #[test]
+    fn direct_projection_rejects_off_center_partial_cover_and_disjoint_thin_sheets() {
+        let base = || planar([[0., 0.], [1., 0.], [0., 1.]]);
+        let mut cover = planar([[0.02, 0.02], [0.1, 0.02], [0.02, 0.1]]);
+        cover.uv = [[0.8, 0.8], [1., 0.8], [0.8, 1.]];
+        let mut raised = base();
+        for p in &mut raised.p {
+            p[2] = 5e-7
+        }
+        let mut acc = Acc::default();
+        match_faces(&[base(), cover], &[base(), raised], 1, 0, &mut acc).unwrap();
+        assert_eq!(acc.examples, vec![[1, 0, 0], [1, 0, 1]]);
+        assert_eq!(acc.removed, 2);
+        assert!(acc.from.is_empty());
+    }
+
+    #[test]
+    fn tilted_nearby_sheets_keep_their_own_uv() {
+        let layer = |offset: f64| {
+            let mut t = planar([[0., 0.], [1., 0.], [0., 1.]]);
+            for p in &mut t.p {
+                p[2] = p[0] + p[1] + offset;
+            }
+            if offset > 0. {
+                t.uv.reverse();
+            }
+            t
+        };
+        let mut acc = Acc::default();
+        match_faces(
+            &[layer(0.), layer(0.0000002)],
+            &[layer(0.0000002), layer(0.), layer(0.0000004)],
+            2,
+            0,
+            &mut acc,
+        )
+        .unwrap();
+        assert_eq!((acc.removed, acc.examples), (0, vec![[2, 0, 2]]));
+        assert_eq!(acc.from, acc.to);
+    }
+
+    #[test]
+    fn spatial_search_visits_long_strips_only_once_and_keeps_non_center_overlaps() {
+        let mut old: Vec<_> = (0..128)
+            .map(|i| {
+                let x = i as f64 / 128.;
+                planar([[x, 0.], [x + 1. / 128., 0.], [x, 1.]])
+            })
+            .collect();
+        old.push(planar([[0.98, 0.01], [0.99, 0.01], [0.98, 0.02]]));
+        let tree = spatial::Index::new(&old);
+        for (i, f) in old[..128].iter().enumerate() {
+            let selected: Vec<_> = tree.query(f).collect();
+            assert!(selected.contains(&i));
+            assert!(selected.len() <= 2);
+        }
+        let all = planar([[0., 0.], [1., 0.], [0., 1.]]);
+        let mut ids: Vec<_> = tree.query(&all).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, (0..old.len()).collect::<Vec<_>>());
     }
 
     #[test]

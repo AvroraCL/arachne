@@ -76,6 +76,22 @@ fn crosses(a: UV, b: UV) -> bool {
     lo < hi
 }
 
+pub(super) fn intersection(f: &Face, t: &Face) -> Option<[UV; 3]> {
+    let [Some(a), Some(b), Some(c)] = t.p.map(|p| f.bary(p)) else {
+        return None;
+    };
+    let tri = [a, b, c];
+    if side(a, b, c).abs() <= EPS
+        || outside(UNIT, tri)
+        || outside(tri, UNIT)
+        || f.off_plane(t)
+        || t.off_plane(f)
+    {
+        return None;
+    }
+    Some(tri)
+}
+
 pub(super) fn recover(
     f: &Face,
     old: &[Face],
@@ -86,29 +102,11 @@ pub(super) fn recover(
     let mut pieces = Vec::new();
     let mut corners = [None; 3];
     let mut area = 0.;
-    let bounds = [0, 1, 2].map(|k| {
-        let [a, b, c] = f.p.map(|p| p[k]);
-        (a.min(b).min(c), a.max(b).max(c))
-    });
     for i in candidates {
         let t = &old[i];
-        if bounds
-            .iter()
-            .enumerate()
-            .any(|(k, &(lo, hi))| t.p.iter().all(|p| p[k] < lo) || t.p.iter().all(|p| p[k] > hi))
-        {
-            continue;
-        }
-        let [Some(a), Some(b), Some(c)] = t.p.map(|p| f.bary(p)) else {
+        let Some(tri) = intersection(f, t) else {
             continue;
         };
-        let tri = [a, b, c];
-        if side(a, b, c).abs() <= EPS || outside(UNIT, tri) || outside(tri, UNIT) {
-            continue;
-        }
-        if pieces.iter().any(|&(j, _)| i == j) {
-            continue;
-        }
         if pieces.len() == LIMIT {
             return None;
         }

@@ -38,12 +38,25 @@ function edit(kind){
   const corners=indices.slice(face,face+3),[x,y,z]=corners,c=points.length;
   for(const [key,accessor] of Object.entries(a)){
     const {type}=file.doc.accessors[accessor],values=rows(file,accessor,type);
+    if(kind==='overlay'||kind==='raise'){
+      const extra=corners.flatMap(i=>values[i].map((v,k)=>{
+        if(kind==='raise')return key==='POSITION'&&k===1?v+1e-7:v;
+        // A tiny second skin with its own UV island, clear of the
+        // centroid but inside one corner of the old triangle.
+        if(key==='TEXCOORD_0')return 0.7+0.1*v;
+        return values[x][k]+(v-values[x][k])*0.125;
+      }));
+      a[key]=out.attribute([...values.flat(),...extra],type,5126);
+      continue;
+    }
     const center=values[x].map((_,k)=>corners.reduce((s,i)=>s+values[i][k],0)/3);
     if(key==='NORMAL')new Vector3(...center).normalize().toArray(center);
     if(key==='TEXCOORD_0'&&kind==='distort')center[0]=center[0]<.5?center[0]+.01:center[0]-.01;
     a[key]=out.attribute([...values.flat(),...center],type,5126);
   }
-  if(kind==='quad'){
+  if(kind==='overlay')indices.push(c,c+1,c+2);
+  else if(kind==='raise')indices.splice(face,3,c,c+1,c+2);
+  else if(kind==='quad'){
     // Restore a whole quad after a DCC replaced the diagonal with an
     // off-center four-triangle fan. The old faces straddle the new edge.
     assert.deepEqual(indices.slice(face+3,face+5),[z,y]);
@@ -60,6 +73,15 @@ async function check(kind){
   await fs.writeFile(input,edit(kind));
   const current=read(id);
   const split=await send(current,'preview');
+  if(kind==='raise'){
+    const result=split.summary.find(s=>s.material===material);
+    console.log(kind,result);
+    assert.equal(result.missed,1);
+    assert.deepEqual(result.examples,[[2,0,224]]);
+    assert.equal(result.removed,1);
+    assert.equal(read(id).revision,current.revision);
+    return;
+  }
   assert.ok(split.summary.every(s=>!s.missed&&!s.removed));
   await send(current,split.token);
   const before=read(id);
@@ -68,9 +90,11 @@ async function check(kind){
   const result=summary.find(s=>s.material===material);
   console.log(kind,result);
   assert.equal(read(id).revision,before.revision);
-  if(kind==='distort'){
+  if(kind==='distort'||kind==='overlay'){
     assert.equal(result.missed,1);
-    assert.equal(result.removed,3);
+    assert.deepEqual(result.examples,[[2,0,224]]);
+    assert.equal(result.removed,kind==='overlay'?2:3);
+    travel(id,before.revision,'undo');
     return;
   }
   assert.equal(result.missed,0);
@@ -90,6 +114,8 @@ async function check(kind){
   assert.equal(read(id).source.reviewSource,before.source.reviewSource);
   travel(id,read(id).revision,'undo');
 }
+await check('overlay');
+await check('raise');
 await check('split');
 await check('quad');
 await check('distort');
