@@ -2,10 +2,21 @@ import {tileSize,textureLayout} from './texture-layout.mjs';
 import {bitmapForTile} from './texture-output.mjs';
 import {pageCanvas} from './texture-layers.mjs';
 
+// Defer reading donors until appendStroke knows the precision of the base.
+// A same-tile clone must use the immutable pixels from before this stroke.
+export function repairOverlay(doc,slot,channel,tile,mode,signal,sources){
+  const layout=textureLayout(doc,slot);
+  return (brush,base)=>{
+    const read=id=>id===tile.number?base:sources.read(id);
+    if(brush)return brush.repair(tile.runs,mode,async id=>({blob:await read(id),donorSide:tileSize(layout,id)}));
+    return repairCanvas(layout,channel,tile,mode,signal,read);
+  };
+}
+
 // The Rust projector returns 11 bytes per visible texel. Read only the
 // bounding region on each source page and release it before opening the next.
-export async function repairOverlay(doc,slot,channel,{number,runs},mode,signal,sources){
-  const layout=textureLayout(doc,slot),side=tileSize(layout,number);
+async function repairCanvas(layout,channel,{number,runs},mode,signal,read){
+  const side=tileSize(layout,number);
   const pages=new Map();
   let left=side,top=side,right=0,bottom=0;
   const word=i=>runs.getUint16(i,true);
@@ -24,7 +35,7 @@ export async function repairOverlay(doc,slot,channel,{number,runs},mode,signal,s
   const image=ctx.createImageData(right-left+1,bottom-top+1),out=image.data;
   for(const [id,{x0,y0,x1,y1,n}] of pages){
     signal.throwIfAborted();
-    const src=await bitmapForTile(await sources.read(id),channel,{crop:[x0,y0,x1-x0+1,y1-y0+1]});
+    const src=await bitmapForTile(await read(id),channel,{crop:[x0,y0,x1-x0+1,y1-y0+1]});
     const crop=pageCanvas(src.width);crop.height=src.height;
     try{
       const c=crop.getContext('2d',{willReadFrequently:true});

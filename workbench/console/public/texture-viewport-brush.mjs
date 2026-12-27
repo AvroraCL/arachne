@@ -219,7 +219,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
         signal.throwIfAborted();
         status.textContent='正在绘制 '+tile.number+' '+textureLabel(key)+'　'+(edits.length+1)+' / '+(tiles.length*targets.length);
         const overlay=pattern?stampOverlay(tileSize(layout,tile.number),tile,image):mode==='paint'?paintOverlay(tileSize(layout,tile.number),ink,tile)
-          :await repairOverlay(doc,slot,key,tile,mode,signal,sources);
+          :repairOverlay(doc,slot,key,tile,mode,signal,sources);
         edits.push(await appendStroke(doc,slot,key,tile.number,overlay,pattern?'paint':mode,files,signal,sources));
       }
     }

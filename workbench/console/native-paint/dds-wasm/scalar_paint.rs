@@ -5,6 +5,8 @@ use std::{cell::RefCell, io::Cursor, ptr};
 #[path = "../resize_windows.rs"]
 #[allow(dead_code)]
 mod filter;
+#[path = "scalar_repair.rs"]
+mod repair;
 #[path = "../scalar_rows.rs"]
 mod scanlines;
 
@@ -14,6 +16,7 @@ struct Layer {
     pixels: Vec<u8>,
     file: Vec<u8>,
     done: bool,
+    repair: Option<repair::Repair>,
 }
 
 thread_local! {static LAYER:RefCell<Layer>=RefCell::default();}
@@ -121,9 +124,7 @@ impl Layer {
             mask_offset
         };
         let (overlay, mask) = self.file.split_at(split);
-        let (mut png, stride, 1) = plane(overlay, self.side)? else {
-            return None;
-        };
+        let (mut png, stride, depth) = plane(overlay, self.side)?;
         let mut mask = if mask.is_empty() {
             None
         } else {
@@ -150,10 +151,11 @@ impl Layer {
                 .zip(overlay.data().chunks_exact(stride))
                 .enumerate()
             {
-                let alpha = if stride % 2 == 0 {
-                    src[stride - 1]
-                } else {
-                    255
+                let alpha = match (stride / depth, depth) {
+                    (2 | 4, 2) => u64::from(u16::from_be_bytes([src[stride - 2], src[stride - 1]])),
+                    (2 | 4, _) => u64::from(src[stride - 1]),
+                    (_, 2) => 65535,
+                    _ => 255,
                 };
                 if alpha == 0 {
                     continue;
@@ -164,13 +166,25 @@ impl Layer {
                     }
                     None => FULL_MASK,
                 };
-                // 16-bit red * 8-bit stroke alpha * 16-bit mask *
-                // 16-bit mask alpha * percent opacity fits in 63 bits.
-                let a = u64::from(alpha) * u64::from(opacity) * cover;
+                let a = alpha * u64::from(opacity) * cover;
                 let base = u64::from(u16::from_be_bytes([dst[0], dst[1]]));
-                let ink = u64::from(src[0]) * 257;
-                let value = (ink * a + base * (MAX - a) + MAX / 2) / MAX;
-                dst.copy_from_slice(&(value as u16).to_be_bytes());
+                let value = if depth == 1 {
+                    let ink = u64::from(src[0]) * 257;
+                    ((ink * a + base * (MAX - a) + MAX / 2) / MAX) as u16
+                } else {
+                    // A 16-bit overlay, opacity and two 16-bit mask terms
+                    // can overflow u64. Quantize only the final value.
+                    let ink = u16::from_be_bytes([src[0], src[1]]);
+                    const TOTAL: u128 = (MAX as u128) * 257;
+                    let a = u128::from(a);
+                    if a == TOTAL {
+                        ink
+                    } else {
+                        ((u128::from(ink) * a + u128::from(base) * (TOTAL - a) + TOTAL / 2) / TOTAL)
+                            as u16
+                    }
+                };
+                dst.copy_from_slice(&value.to_be_bytes());
             }
         }
         png.finish().ok()?;

@@ -55,8 +55,10 @@ export async function appendStroke(doc,slot,channel,number,overlay,mode,files,si
     const base=await sources.read(number);
     const edit={number,channel,mode};
     if(!tileMap(tile,channel)?.asset)edit.source=sources.sourceIndex(base,name);
-    edit.overlay=await save(files,overlay,'stroke.'+name);
     brush=await scalarBrush(base,channel,side,signal);
+    // Repairs are sampled only after the destination precision is known.
+    if(typeof overlay==='function')overlay=await overlay(brush,base);
+    edit.overlay=overlay instanceof Blob?add(files,overlay,'stroke.'+name):await save(files,overlay,'stroke.'+name);
     if(brush){
       await brush.stroke(files[edit.overlay],100);
       edit.output=add(files,await brush.finish(),name);
@@ -68,7 +70,7 @@ export async function appendStroke(doc,slot,channel,number,overlay,mode,files,si
       edit.output=await save(files,canvas,name);
     }
     return edit;
-  }finally{brush?.close();if(canvas)canvas.width=1;overlay.width=1;}
+  }finally{brush?.close();if(canvas)canvas.width=1;if(overlay?.getContext)overlay.width=1;}
 }
 
 // Grayscale masks multiply the stroke alpha. Convert in short bands.

@@ -20,14 +20,21 @@ function sendFile(codec,ptr){
   if(!ptr||!size)throw Error('无法写入 16 位瓦片');
   self.postMessage({file:new Blob([new Uint8Array(codec.memory.buffer,ptr,size)],{type:'image/png'})});
 }
-self.onmessage=async({data:{blob,side,opacity,mask,maskSide}})=>{
+self.onmessage=async({data:{blob,side,opacity,mask,maskSide,repairSide,smear,donor,donorSide,repairFinish}})=>{
   try{
     const {encoder:codec}=await import('./texture-codec.mjs');
+    if(repairFinish)return sendFile(codec,codec.paint16_repair_finish());
     if(blob){
       const bytes=blob.size+(mask?.size||0);
       const ptr=bytes<2**31&&codec.paint16_file(bytes);
       if(!ptr)throw Error('16 位瓦片超出编码容量');
       await stage(codec.memory,ptr,blob);
+      if(repairSide||donor){
+        const next=repairSide?codec.paint16_repair_begin(repairSide,smear):codec.paint16_repair_read(donor,donorSide);
+        if(next<0)throw Error(donor?'无法读取取样瓦片 '+donor:'瓦片取样数据无效');
+        self.postMessage({next});
+        return;
+      }
       if(maskSide){
         const image=codec.paint16_fit_mask(maskSide);
         if(!image)throw Error('无法适配蒙版，请使用不超过 8192 像素的单帧 16 位 PNG');
