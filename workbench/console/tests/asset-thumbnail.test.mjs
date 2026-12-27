@@ -52,6 +52,14 @@ with tempfile.TemporaryDirectory() as folder:
         im.save(file,**options)
         compare(file)
 
+    hidden=root/'隐藏色.png'
+    Image.new('RGBA',(512,512),(110,21,13,0)).save(hidden,icc_profile=icc)
+    compare(hidden)
+    data=subprocess.run([sys.argv[1],'asset-thumbnail',hidden,'--rgb'],capture_output=True,check=True).stdout
+    with Image.open(io.BytesIO(data)) as visible:
+        assert visible.size==(128,128) and visible.getpixel((0,0))==(110,21,13,255)
+        assert 'icc_profile' not in visible.info
+
     indexed=Image.fromarray(rng.integers(0,4,(183,913),np.uint8)).convert('P')
     indexed.putpalette([255,0,0,0,255,0,0,0,255,255,255,255])
     palette=root/'调色板.png'

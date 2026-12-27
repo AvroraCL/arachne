@@ -45,10 +45,11 @@ fn pixel(format: (ColorType, BitDepth), row: &[u8], x: usize) -> Pixel {
         (ColorType::Rgb, BitDepth::Eight) => rgba8::<3>(row, x),
         (ColorType::GrayscaleAlpha, BitDepth::Eight) => rgba8::<2>(row, x),
         (ColorType::Grayscale, BitDepth::Eight) => rgba8::<1>(row, x),
+        (ColorType::Grayscale, BitDepth::Sixteen) => [row[2 * x], row[2 * x], row[2 * x], 255],
         (ColorType::Rgba, BitDepth::Sixteen) => [row[8 * x], row[8 * x + 2], row[8 * x + 4], row[8 * x + 6]],
         (ColorType::Rgb, BitDepth::Sixteen) => [row[6 * x], row[6 * x + 2], row[6 * x + 4], 255],
         (ColorType::GrayscaleAlpha, BitDepth::Sixteen) => [row[4 * x], row[4 * x], row[4 * x], row[4 * x + 2]],
-        _ => unreachable!("the PNG decoder expands palette/packed rows and handles Gray16 separately"),
+        _ => unreachable!("the PNG decoder expands palette and packed rows"),
     }
 }
 
@@ -149,6 +150,16 @@ fn gray16(png: &mut RasterReader, [width, height]: [usize; 2], target: [usize; 2
 }
 
 pub fn asset_thumbnail(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    thumbnail(path, false)
+}
+
+// Independent material maps store opacity separately. Drop A before
+// filtering so hidden RGB does not disappear in the distant tile sheet.
+pub fn asset_rgb_thumbnail(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    thumbnail(path, true)
+}
+
+fn thumbnail(path: &Path, rgb: bool) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut png = open_raster(path)?;
     let info = png.info();
     // Project PNGs are limited by asset import to 8192 pixels on either axis.
@@ -160,11 +171,11 @@ pub fn asset_thumbnail(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error
     let key = rgb_key(info);
     let icc = info.icc_profile.as_deref().map(<[u8]>::to_vec);
     let gray = info.color_type == ColorType::Grayscale;
-    let has_alpha = matches!(info.color_type, ColorType::Rgba | ColorType::GrayscaleAlpha);
+    let has_alpha = !rgb && matches!(info.color_type, ColorType::Rgba | ColorType::GrayscaleAlpha);
     let palette = info.color_type == ColorType::Indexed;
     let gray_16 = gray && info.bit_depth == BitDepth::Sixteen;
     let nearest_only = palette || gray && info.bit_depth == BitDepth::One;
-    let mut pixels = if gray_16 {
+    let mut pixels = if gray_16 && !rgb {
         gray16(&mut png, size, target)?
     } else if target == size || nearest_only {
         nearest(&mut png, size, target)?
@@ -183,7 +194,9 @@ pub fn asset_thumbnail(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error
         }
         preview
     };
-    if !has_alpha && !palette {
+    if rgb {
+        pixels.iter_mut().for_each(|pixel| pixel[3] = 255);
+    } else if !has_alpha && !palette {
         for [r, g, b, a] in &mut pixels {
             *a = if key == Some([*r, *g, *b]) { 0 } else { 255 };
         }
@@ -191,7 +204,9 @@ pub fn asset_thumbnail(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error
     let [width, height] = target;
     let mut info = Info::with_size(width as u32, height as u32);
     info.color_type = ColorType::Rgba;
-    info.icc_profile = icc.map(Cow::Owned);
+    if !rgb {
+        info.icc_profile = icc.map(Cow::Owned);
+    }
     let bytes = pixels.as_flattened();
     Ok(encode(info, false, |y| &bytes[y * width * 4..(y + 1) * width * 4])?)
 }
