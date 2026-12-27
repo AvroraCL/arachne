@@ -159,4 +159,12 @@ try{
   await exportImage(turned,'turned16');
   await checkTiles(turned,'turned');
   console.log('PASS M-01 mirrored, rotated and scaled ink at native resolution');
+  const painted=await runPaintCommands(turned,{revision:turned.revision,operations:[
+    op('stroke',{layerId:'trim',target:'pixels',stroke:{...pathStroke,color:'#f19566',erase:false}}),
+    op('clear',{layerId:'trim',rect:[.499,.498,.525,.52],feather:7})
+  ]});
+  await exportImage(painted,'painted16');
+  await checkTiles(painted,'painted');
+  assert.deepEqual(board(travel(id,painted.revision,'undo',1)),board(turned));
+  console.log('PASS M-01 painting and clearing after a transform, native zoom and undo');
 }finally{stopLivePaint();await stop();}

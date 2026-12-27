@@ -137,6 +137,8 @@ fn coalesce_edits(edits: Vec<Edit>) -> Result<Vec<CoalescedEdit>> {
 struct Projection {
     source: [f64; 6],
     feather: f64,
+    // Index and destination feather of any edits after the transform.
+    trailing: Option<(usize, f64)>,
 }
 
 impl Projection {
@@ -176,12 +178,9 @@ impl Projection {
     }
 }
 
-fn final_projection(edits: &[CoalescedEdit]) -> Option<Projection> {
-    let (CoalescedEdit::WholeTransform(affine), history) = edits.split_last()? else {
-        return None;
-    };
+fn local_feather(edits: &[CoalescedEdit]) -> Option<f64> {
     let mut feather = 0.0_f64;
-    for edit in history {
+    for edit in edits {
         let selection = match edit {
             CoalescedEdit::Stroke(s) if s.flood.is_none() && s.retouch.is_none() => &s.geometry.selection,
             CoalescedEdit::Clear(c) => &c.selection,
@@ -189,7 +188,21 @@ fn final_projection(edits: &[CoalescedEdit]) -> Option<Projection> {
         };
         feather = feather.max(selection.feather);
     }
-    (feather <= 256.).then_some(Projection { source: affine.source_space()?, feather })
+    (feather <= 256.).then_some(feather)
+}
+
+fn projection(edits: &[CoalescedEdit]) -> Option<Projection> {
+    // A single affine checkpoint is safe to crop: later strokes/clears
+    // cannot pull hidden off-canvas pixels back into the destination.
+    let index = edits.iter().position(|e| matches!(e, CoalescedEdit::WholeTransform(_)))?;
+    let CoalescedEdit::WholeTransform(affine) = &edits[index] else { return None };
+    let after = &edits[index + 1..];
+    let reach = local_feather(after)?;
+    Some(Projection {
+        source: affine.source_space()?,
+        feather: local_feather(&edits[..index])?,
+        trailing: (!after.is_empty()).then_some((index + 1, reach)),
+    })
 }
 
 pub(super) struct WindowPadding {
@@ -205,9 +218,11 @@ pub(super) fn window_padding(
     if native && edits.iter().any(|edit| matches!(edit,
         CoalescedEdit::SelectionTransform(_) | CoalescedEdit::WholeTransform(_)))
     {
-        // Selection moves and edits straddling a transform still require
-        // full replay. The final transform supplies its own source-side halo.
-        let projection = final_projection(&edits)?;
+        // Both pre- and post-transform selections have their own halo.
+        let projection = projection(&edits)?;
+        if let Some((_, after)) = projection.trailing {
+            feather = feather.max(after);
+        }
         return (feather <= 256.).then(|| WindowPadding {
             reach: super::selection_halo(feather),
             destination: None,
@@ -374,7 +389,7 @@ pub(super) fn draw(
     let [side, resolution, ox, oy] = canvas.grid;
     let output = VirtualFrame::from_grid(canvas.grid);
     if resolution > EDITING_SIDE && side != resolution && checkpoint.is_none() {
-        if let Some(projection) = final_projection(&edits) {
+        if let Some(projection) = projection(&edits) {
             // Only split this layer. Each destination ID belongs to one
             // rectangle; source windows may overlap for filtering.
             let limit = projection.limit().clamp(1, side);
@@ -388,11 +403,22 @@ pub(super) fn draw(
                         height: (side - y).min(span),
                         ..output
                     };
-                    if let Some(source) = projection.grid([
+                    let cell = [
                         span, resolution, (ox + x).min(resolution - span),
                         (oy + y).min(resolution - span),
-                    ]) {
-                        replay(canvas, layer, &edits, None, None, source, tile)?;
+                    ];
+                    let trailing = projection.trailing.map(|(_, feather)| {
+                        let [extent, _, left, bottom] = super::padded_source_grid(cell, feather);
+                        // The outer window already includes a destination
+                        // halo. Only interior splits need their own overlap.
+                        let n = extent.min(side);
+                        [n, resolution, left.clamp(ox, ox + side - n), bottom.clamp(oy, oy + side - n)]
+                    });
+                    if let Some(source) = projection.grid(cell) {
+                        replay(canvas, layer, &edits, None, None, source, Some((tile, trailing)))?;
+                    } else if let Some(((start, _), grid)) = projection.trailing.zip(trailing) {
+                        // Fresh paint can exist outside the rotated layer.
+                        replay(canvas, layer, &edits[start..], None, None, grid, Some((tile, None)))?;
                     }
                 }
             }
@@ -424,17 +450,18 @@ pub(super) fn draw(
     } else {
         canvas.grid
     };
-    replay(canvas, layer, &edits, checkpoint, sample, grid, output)
+    replay(canvas, layer, &edits, checkpoint, sample, grid, None)
 }
 
 fn replay(
     canvas: &Canvas<'_>, layer: &mut LayerPaint<'_>, edits: &[CoalescedEdit],
     checkpoint: Option<Vec<Pixel>>, sample: Option<usize>,
-    grid: [usize; 4], output_frame: VirtualFrame,
+    mut grid: [usize; 4], projected: Option<(VirtualFrame, Option<[usize; 4]>)>,
 ) -> Result<()> {
     let [side, _, ox, oy] = canvas.grid;
-    let frame = PaintFrame::from_grid(grid);
-    let real_frame = VirtualFrame::from_grid(grid);
+    let (output_frame, trailing) = projected.unwrap_or((VirtualFrame::from_grid(canvas.grid), None));
+    let mut frame = PaintFrame::from_grid(grid);
+    let mut real_frame = VirtualFrame::from_grid(grid);
     let mut vframe = real_frame;
     let mut paint = checkpoint.map(checkpoint_paint).unwrap_or_default();
     let mut sources = StrokeSources::new(canvas.assets);
@@ -459,9 +486,16 @@ fn replay(
                     }
                     CoalescedEdit::WholeTransform(affine) => {
                         let is_last = edit_index + 1 == edit_count;
-                        let clip = (is_last && layer.measure.is_none() && sample.is_none())
+                        let clip = ((is_last || trailing.is_some()) && layer.measure.is_none() && sample.is_none())
                             .then_some(output_frame);
                         vframe = affine.apply_virtual(&mut paint, vframe, clip, None)?;
+                        if let Some(destination) = trailing {
+                            // Subsequent brushes use destination UVs and
+                            // feather in their own padded selection grid.
+                            grid = destination;
+                            frame = PaintFrame::from_grid(grid);
+                            real_frame = VirtualFrame::from_grid(grid);
+                        }
                     }
                     CoalescedEdit::SelectionTransform(uv) => {
                         if vframe != real_frame {
@@ -596,7 +630,8 @@ fn replay(
         let ox_i = ox as isize;
         let oy_i = oy as isize;
         let side_i = side as isize;
-        let same_output = vframe == VirtualFrame::from_grid(canvas.grid) && sample.is_none();
+        let same_output = vframe == output_frame
+            && output_frame == VirtualFrame::from_grid(canvas.grid) && sample.is_none();
         for (tile, ids) in paint.ids.chunks(DOCUMENT_TILE_PIXELS).enumerate() {
             let start = tile * DOCUMENT_TILE_PIXELS;
             let stop = start + ids.len();
@@ -616,7 +651,9 @@ fn replay(
                         } else {
                             let rx = vframe.left + (id % vframe.width) as isize;
                             let ry = vframe.bottom + (id / vframe.width) as isize;
-                            if rx < ox_i || rx >= ox_i + side_i || ry < oy_i || ry >= oy_i + side_i {
+                            if rx < output_frame.left || rx >= output_frame.left + output_frame.width as isize
+                                || ry < output_frame.bottom || ry >= output_frame.bottom + output_frame.height as isize
+                            {
                                 return None;
                             }
                             ((ry - oy_i) * side_i + (rx - ox_i)) as usize

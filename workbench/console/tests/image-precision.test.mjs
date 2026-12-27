@@ -372,6 +372,23 @@ test('8K whole-layer scaling, rotation and mirroring keep local brush detail and
   assert.equal(preview([4096,64,1,1]).length,5,'a tiny footprint still fits');
 });
 
+test('painting, erasing and clearing after a transform use destination UV even outside the transformed layer',async()=>{
+  const {edit,check}=nativeSelectionBoard();
+  const layerId='ink';
+  edit({action:'addLayer',kind:'pixel',layerId});
+  const dab={uv:true,opacity:.65,erase:false,color:'#4789dc'};
+  const add=stroke=>edit({action:'stroke',target:'pixels',layerId,stroke:{...dab,...stroke}});
+  add({rect:[.45,.48,.55,.52],feather:6});
+  edit({action:'transform',layerId,transform:{rect:[0,0,1,1],offset:[0,0],scale:[-.22,.22],angle:19,interpolation:'linear'}});
+  const center=[[4095,53,5,17],[3661,0,839,128],[4078,17,97,83]];
+  add({rect:[.001,.493,.502,.508],color:'#f19566',feather:5});
+  await check([...center,[0,0,153,128]]);
+  add({stamps:[[.45,.497],[.55,.505]],radius:18/8192,opacity:.8,hardness:.8,flow:1,spacing:.18,
+    clip:[.475,.477,.502,.509],feather:5,erase:true});
+  edit({action:'clear',layerId,rect:[.499,.498,.525,.52],feather:7});
+  await check([...center,[0,0,153,128]]);
+});
+
 test('native gradient detail keeps feathered color and mask clips across adjoining 8K regions',async()=>{
   const {paint,edit,check}=nativeSelectionBoard();
   const ramp={kind:'linear',start:[.25,.48],end:[.76,.59],colors:['#f58967','#5d3daf'],alpha:[1,.38]};
