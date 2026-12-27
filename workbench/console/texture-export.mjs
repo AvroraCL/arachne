@@ -12,11 +12,12 @@ import {preparePaintGeometry} from './project-model.mjs';
 
 // The browser selects a registered page. Never take a path, asset ID or
 // output size from the request, and do not rebuild shared scene geometry.
-function scalarTileInput(doc,{textureSet,channel,tile,inspectionPixels}){
+function scalarTileInput(doc,{textureSet,channel,tile,inspectionPixels,strokeBase}){
   if(!Number.isInteger(tile)||inspectionPixels!==undefined||channelSpecs[channel].type!=='scalar'||
     (textureSet!==undefined&&typeof textureSet!=='string'))throw Error('需要单通道瓦片');
   const layout=textureLayout(doc,textureSet??doc.source.material);
-  const id=tileMap(layout.tiles.find(t=>t.number===tile),channel)?.asset;
+  const page=layout.tiles.find(t=>t.number===tile);
+  const id=strokeBase===true?page?.layers?.find(l=>l.channel===channel)?.source:tileMap(page,channel)?.asset;
   const file='paint-'+id+'.png';
   if(typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id)||doc.paint.assets[id]?.file!==file)
     throw Error('瓦片缺少已登记的单通道贴图');
@@ -25,7 +26,7 @@ function scalarTileInput(doc,{textureSet,channel,tile,inspectionPixels}){
 
 // One atlas at a time across all windows. Never return a partial file on a
 // revision race, and keep the compressed image out of the server JS heap.
-let running=false;
+let running=null;
 export async function exportChannel(doc,body,res,current){
   if(running)throw Error('另一个贴图导出仍在进行');
   if(body.revision!==doc.revision)throw Error('工程已更新，请重新导出');
@@ -44,7 +45,7 @@ export async function exportChannel(doc,body,res,current){
   const controller=new AbortController(),{signal}=controller;
   const cancel=()=>{if(!res.writableEnded)controller.abort();};
   res.on('close',cancel);
-  running=true;
+  running=controller;
   let dir,child;
   try{
     await using base=scalar?null:await tileBasePreview(doc,body);
@@ -72,10 +73,13 @@ export async function exportChannel(doc,body,res,current){
     await Promise.all([done,pipeline(child.stdout,fs.createWriteStream(file,{flags:'wx'}),{signal})]);
     if(!current())throw Error('工程已更新，请重新导出');
     const {size}=await fs.promises.stat(file);
+    // The atlas and encoder are now released. A browser can request its
+    // next page as soon as the last byte arrives, before pipeline resolves.
+    running=null;
     res.writeHead(200,{'Content-Type':samples?'application/json':'image/png','Content-Length':size,'Cache-Control':'no-store'});
     await pipeline(fs.createReadStream(file),res,{signal});
   }finally{
-    running=false;
+    if(running===controller)running=null;
     if(child?.exitCode===null)child.kill();
     res.off('close',cancel);
     if(dir)await fs.promises.rm(dir,{recursive:true,force:true,maxRetries:3});

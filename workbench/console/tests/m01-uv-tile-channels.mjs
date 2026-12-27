@@ -204,7 +204,8 @@ await withUVBrowser(async({base,project,page,a,until})=>{
     const {pageCanvas,appendStroke,updateStroke}=await import('/texture-layers.mjs');
     const {tilePng,bitmapForTile}=await import('/texture-output.mjs');
     const endpoint='/api/projects/'+id;
-    const signal=AbortSignal.timeout(30000),slot='Porcelain',channel='metallic';
+    const signal=AbortSignal.timeout(30000),slot='Porcelain';
+    let channel='metallic';
     let doc=await (await fetch(endpoint)).json();
     const importProjectMaps=async(files,origin,{edits})=>{
       const params=new URLSearchParams({revision:origin.revision,udimSlot:slot,udimChannel:channel});
@@ -232,9 +233,47 @@ await withUVBrowser(async({base,project,page,a,until})=>{
     const on=await read();
     await updateStroke(doc,slot,channel,1001,0,{visible:false},{importProjectMaps},signal);
     const off=await read();
-    return {on,off};
+    channel='height';
+    const file=async()=>{
+      const blob=await tilePng(doc,slot,1001,channel,signal);
+      return new Promise(resolve=>{
+        const reader=new FileReader();
+        reader.onload=()=>resolve(reader.result.split(',')[1]);
+        reader.readAsDataURL(blob);
+      });
+    };
+    const dab=async x=>{
+      const overlay=pageCanvas(512),ink=overlay.getContext('2d'),batch=[];
+      ink.fillStyle='#adadad';ink.fillRect(x,0,1,1);
+      const edit=await appendStroke(doc,slot,channel,1001,overlay,'paint',batch,signal);
+      await importProjectMaps(batch,doc,{edits:[edit]});
+    };
+    await dab(2);await dab(3);
+    const marked=await file();
+    await updateStroke(doc,slot,channel,1001,0,{opacity:47},{importProjectMaps},signal);
+    const mixed=await file();
+    const mask=pageCanvas(512),maskCtx=mask.getContext('2d');
+    maskCtx.fillStyle='#808080';maskCtx.fillRect(3,0,1,1);
+    await updateStroke(doc,slot,channel,1001,1,{mask:await new Promise(r=>mask.toBlob(r))},{importProjectMaps},signal);
+    const masked=await file();
+    await updateStroke(doc,slot,channel,1001,0,{remove:true},{importProjectMaps},signal);
+    await updateStroke(doc,slot,channel,1001,0,{visible:false},{importProjectMaps},signal);
+    const restored=await file();
+    return {on,off,marked,mixed,masked,restored};
   },project);
   assert.deepEqual(painted.on,[...row,173,173,173,255]);
   assert.deepEqual(painted.off,[...row,64,64,64,255]);
   console.log('PASS: UDIM painting and re-compositing preserve the untouched transparent red samples');
+  const original=await sharp(bytes('height')).toColourspace('grey16').raw({depth:'ushort'}).toBuffer();
+  const blend=t=>Math.round(0x7ef5+(0xadad-0x7ef5)*t);
+  for(const [name,w0,w1] of [['marked',1,1],['mixed',.47,1],['masked',.47,128/255],['restored',0,0]]){
+    const file=Buffer.from(painted[name],'base64');
+    assert.equal(file[24],16);
+    const raw=await sharp(file).toColourspace('grey16').raw({depth:'ushort'}).toBuffer();
+    const expected=Buffer.from(original);
+    expected.writeUInt16LE(blend(w0),4);
+    expected.writeUInt16LE(blend(w1),6);
+    assert.equal(raw.compare(expected),0,name+' must retain 16-bit texels outside the two strokes');
+  }
+  console.log('PASS: M-01 height painted twice, opacity, mask and hidden original match every 16-bit texel');
 });

@@ -1,19 +1,15 @@
 import {readTile,tileMap,tileSize,textureLayout} from './texture-layout.mjs';
 import {bitmapForTile,tilePng} from './texture-output.mjs';
 import {channelSpecs} from './paint-channels.mjs';
-import {scalarBitmap} from './texture-scalar-bitmap.mjs';
+import {scalarBrush} from './texture-scalar-brush.mjs';
 
 export function pageCanvas(side){
   const canvas=document.createElement('canvas');
   canvas.width=canvas.height=side;
   return canvas;
 }
-async function draw(ctx,blob,channel,source){
-  // The immutable original may be colored RGBA while brush overlays
-  // deliberately retain alpha for blending.
-  const image=source&&channelSpecs[channel].type==='scalar'
-    ?await scalarBitmap(blob,{resizeWidth:ctx.canvas.width,resizeHeight:ctx.canvas.height,signal:source.signal})
-    :await bitmapForTile(blob,channel);
+async function draw(ctx,blob,channel){
+  const image=await bitmapForTile(blob,channel);
   try{ctx.drawImage(image,0,0,ctx.canvas.width,ctx.canvas.height);}
   finally{image.close();}
 }
@@ -21,8 +17,11 @@ function add(files,blob,name){
   if(!blob)throw Error('无法编码瓦片');
   return files.push(new File([blob],name+'.png',{type:'image/png'}))-1;
 }
+function png(canvas){
+  return new Promise((resolve,reject)=>canvas.toBlob(file=>file?resolve(file):reject(Error('无法编码瓦片')),'image/png'));
+}
 async function save(files,canvas,name){
-  return add(files,await new Promise(resolve=>canvas.toBlob(resolve,'image/png')),name);
+  return add(files,await png(canvas),name);
 }
 
 // Each channel keeps its immutable background once. The flattened PNG lets
@@ -30,17 +29,25 @@ async function save(files,canvas,name){
 export async function appendStroke(doc,slot,channel,number,overlay,mode,files,signal){
   const layout=textureLayout(doc,slot),side=tileSize(layout,number);
   const tile=layout.tiles.find(t=>t.number===number),name=channel+'.'+number;
-  const canvas=pageCanvas(side),ctx=canvas.getContext('2d');
+  let canvas,brush;
   try{
     const base=await tilePng(doc,slot,number,channel,signal);
     const edit={number,channel,mode};
     if(!tileMap(tile,channel)?.asset)edit.source=add(files,base,'base.'+name);
-    await draw(ctx,base,channel);
     edit.overlay=await save(files,overlay,'stroke.'+name);
-    ctx.drawImage(overlay,0,0);
-    edit.output=await save(files,canvas,name);
+    brush=await scalarBrush(base,channel,side,signal);
+    if(brush){
+      await brush.stroke(files[edit.overlay],100);
+      edit.output=add(files,await brush.finish(),name);
+    }else{
+      canvas=pageCanvas(side);
+      const ctx=canvas.getContext('2d');
+      await draw(ctx,base,channel);
+      ctx.drawImage(overlay,0,0);
+      edit.output=await save(files,canvas,name);
+    }
     return edit;
-  }finally{canvas.width=overlay.width=1;}
+  }finally{brush?.close();if(canvas)canvas.width=1;overlay.width=1;}
 }
 
 // Grayscale masks multiply the stroke alpha. Convert in short bands.
@@ -57,10 +64,13 @@ export async function updateStroke(doc,slot,channel,number,index,change,bridge,s
   const layout=textureLayout(doc,slot),side=tileSize(layout,number);
   const layers=layout.tiles.find(t=>t.number===number).layers.filter(l=>l.channel===channel);
   const files=[],edit={number,channel,index,...change};
-  const canvas=pageCanvas(side),ctx=canvas.getContext('2d'),overlay=pageCanvas(side);
   const read=id=>readTile(doc.id,id,signal);
+  const base=channelSpecs[channel].type==='scalar'
+    ?await tilePng(doc,slot,number,channel,signal,true):await read(layers[0].source);
+  const brush=await scalarBrush(base,channel,side,signal);
+  const overlay=pageCanvas(side),canvas=brush?null:pageCanvas(side),ctx=canvas?.getContext('2d');
   try{
-    await draw(ctx,await read(layers[0].source),channel,{signal});
+    if(!brush)await draw(ctx,base,channel);
     if(change.remove)layers.splice(index,1);
     else layers[index]={...layers[index],...change};
     if(change.mask){
@@ -70,9 +80,14 @@ export async function updateStroke(doc,slot,channel,number,index,change,bridge,s
     }
     for(const layer of layers){
       if(!layer.visible||!layer.opacity)continue;
+      const source=await read(layer.asset),asset=doc.paint.assets[layer.asset];
+      if(brush&&!layer.mask&&asset.width===side&&asset.height===side){
+        await brush.stroke(source,layer.opacity);
+        continue;
+      }
       overlay.width=side;
       const ink=overlay.getContext('2d');
-      await draw(ink,await read(layer.asset),channel);
+      await draw(ink,source,channel);
       if(layer.mask){
         const mask=pageCanvas(side);
         try{
@@ -80,10 +95,11 @@ export async function updateStroke(doc,slot,channel,number,index,change,bridge,s
           ink.globalCompositeOperation='destination-in';ink.drawImage(mask,0,0);
         }finally{mask.width=1;}
       }
-      ctx.globalAlpha=layer.opacity/100;ctx.drawImage(overlay,0,0);
+      if(brush)await brush.stroke(await png(overlay),layer.opacity);
+      else{ctx.globalAlpha=layer.opacity/100;ctx.drawImage(overlay,0,0);}
     }
-    edit.output=await save(files,canvas,channel+'.'+number);
+    edit.output=add(files,brush?await brush.finish():await png(canvas),channel+'.'+number);
     signal.throwIfAborted();
     await bridge.importProjectMaps(files,{id:doc.id,revision:doc.revision},{slot,channel,edits:[edit]});
-  }finally{canvas.width=overlay.width=1;}
+  }finally{brush?.close();if(canvas)canvas.width=1;overlay.width=1;}
 }

@@ -370,3 +370,7 @@ mod archive;
 
 #[path = "dds-wasm/template.rs"]
 mod template;
+
+#[cfg(any(target_arch = "wasm32", test))]
+#[path = "dds-wasm/scalar_paint.rs"]
+mod scalar_paint;

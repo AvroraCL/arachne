@@ -43,14 +43,14 @@ export function bitmapForTile(blob,channel,{crop=[],...options}={}){
   return createImageBitmap(blob,...crop,options);
 }
 
-export async function tilePng(doc,name,number,channel,signal){
+export async function tilePng(doc,name,number,channel,signal,strokeBase){
   const layout=textureLayout(doc,name),{tiles}=layout,size=tileSize(layout,number);
   const map=tileMap(tiles.find(t=>t.number===number),channel);
   const scalar=map?.asset&&channelSpecs[channel].type==='scalar';
   if(scalar||!map&&size===8192){
     const r=await fetch('/api/projects/'+doc.id+'/paint/texture-export',{method:'POST',signal,
       headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:doc.revision,
-        textureSet:name===doc.source.material?undefined:name,channel,tile:scalar?number:undefined})});
+        textureSet:name===doc.source.material?undefined:name,channel,tile:scalar?number:undefined,strokeBase})});
     if(!r.ok)throw Error((await r.json()).error||'贴图导出失败');
     return r.blob();
   }
