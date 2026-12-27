@@ -2489,7 +2489,7 @@ export function createDocumentEditor(ctx,bridge){
     if(!currentDocument(project).layers.some(l=>l.embedded))return;
     void run(async()=>{
       const response=await fetch('/api/projects/'+origin.id+'/paint/image-layout-probe',{method:'POST',signal,
-        headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:origin.revision,documentId:origin.documentId,point,layerIds:[],resolution:512})});
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:origin.revision,documentId:origin.documentId,point,layerIds:[],resolution:512,nativePixel:true})});
       if(response.status===204||disposed)return;
       const result=await response.json();
       if(!response.ok)throw Error(result.error);

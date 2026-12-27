@@ -54,6 +54,14 @@ await withUVBrowser(async({base,project,page})=>{
     if(backing)assert.deepEqual(bounds.ink.map(n=>n*width),[0,(width-height)/2,width,(width+height)/2]);
     else if(column<0)assert.equal(bounds.ink,null);
     else assert.deepEqual(bounds.ink.map(n=>n*width),[column,(width-height)/2,column+1,(width+height)/2]);
+    for(const resolution of [256,512,1024]){
+      for(const target of [col-1,col,col+1]){
+        const hit=await (await send('image-layout-probe',{documentId,layerIds:[],point:[(target+0.5)/width,0.5],resolution,allHits:true,nativePixel:true})).json();
+        const covered=expected(target)>0;
+        assert.equal(hit.hit,covered?'ink':null,key+' hit '+target+' at '+resolution);
+        assert.deepEqual(hit.hits,covered?['ink']:[]);
+      }
+    }
     const nativeRegion=[col-3,0,10,height];
     const detail=await send('image-live',{documentId,nativeRegion});
     assert.equal(detail.headers.get('X-Paint-Native-Region'),nativeRegion.join(','));
@@ -73,4 +81,24 @@ await withUVBrowser(async({base,project,page})=>{
   assert.ok((await metrics()).includes('1 × 128 px'));
   await sample('Alt+Backspace',col+1);
   await sample((process.platform==='darwin'?'Meta':'Control')+'+z',-1);
+  if(!backing){
+    await sample('Alt+Backspace',col+1);
+    await editor.getByRole('button',{name:'移动图层',exact:true}).click();
+    await editor.getByRole('button',{name:'实际像素',exact:true}).click();
+    const rect=await cv.boundingBox();
+    await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);
+    for(let i=0;i<4;i++)await page.mouse.wheel(0,-400);
+    await page.waitForFunction(()=>document.querySelector('.document-image-stage canvas').getBoundingClientRect().width>16384);
+    const view=await cv.boundingBox();
+    for(const target of [col,col+1]){
+      const reply=page.waitForResponse(r=>r.url().endsWith('/image-layout-probe')&&r.request().postDataJSON().point);
+      await page.mouse.click(view.x+view.width*(target+0.5)/width,view.y+view.height/2);
+      const response=await reply;
+      const body=response.request().postDataJSON();
+      assert.equal(body.nativePixel,true);
+      assert.equal(Math.floor(body.point[0]*width),target);
+      assert.equal((await response.json()).hit,target===col?null:'ink');
+    }
+    await page.locator('[data-image-layer-id="ink"][data-active]').waitFor();
+  }
 });

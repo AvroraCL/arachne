@@ -605,8 +605,44 @@ fn prepare_layers<'a>(authored: &'a [Value], space: &str) -> Result<Vec<Layer<'a
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub(crate) enum LayoutProbe {
-    Hit { point: [f64; 2], #[serde(default, rename = "allHits")] all_hits: bool },
+    Hit {
+        point: [f64; 2],
+        #[serde(default, rename = "allHits")]
+        all_hits: bool,
+        #[serde(default, rename = "nativePixel")]
+        native_pixel: bool,
+    },
     Bounds { #[serde(rename = "layerIds")] layer_ids: Vec<String> },
+}
+
+// A click on a one-pixel stripe must sample the requested output pixel,
+// not the center of a cell in the coarse layout preview. Reuse the native
+// tile planner, including layer masks and effect halos. A nonlocal stack or
+// oversized halo keeps the original probe and its bounded scratch budget.
+fn layout_hit_window(
+    document: &Document<'_>, authored: &[Value], layers: &[Layer<'_>],
+    point: [f64; 2], limit: usize,
+) -> Option<([usize; 4], [usize; 3], usize)> {
+    let (size, [x, y, w, h]) = document.canvas().ok()?;
+    let density = if document.native_preview() {
+        2
+    } else if [w, h] == size.map(|v| v as f64) && x.fract() == 0. && y.fract() == 0. {
+        1
+    } else {
+        return None;
+    };
+    let resolution = EDITING_SIDE * density;
+    let [u, v] = point.map(|p| ((p * resolution as f64) as usize).min(resolution - 1));
+    let tile = [u / density, v / density, 1];
+    let drawn = crate::document_stack::drawn_layers(layers).map(|i| (i, &authored[i]));
+    let window = padded_window_at(tile, drawn, layers, density, WindowPurpose::Preview)?;
+    let [left, bottom, side] = window.bounds.map(|n| n * density);
+    if side > limit {
+        return None;
+    }
+    let row = resolution - bottom - side;
+    let id = (bottom + side - 1 - v) * side + u - left;
+    Some(([side, resolution, left, row], [left, bottom, side], id))
 }
 
 pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: LayoutProbe) -> Result<Value> {
@@ -627,7 +663,7 @@ pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: Lay
         assets: renderer.assets, embedded: Default::default(),
     };
     match probe {
-        LayoutProbe::Hit { point, all_hits } => {
+        LayoutProbe::Hit { point, all_hits, native_pixel } => {
             if !point.into_iter().all(|n| (0.0..=1.0).contains(&n)) {
                 return Err("画布取样位置无效".into());
             }
@@ -636,11 +672,19 @@ pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: Lay
                 let adjustment = &layer["adjustment"];
                 spatial_adjustment(adjustment).is_some() || pattern::nonlocal(adjustment)
             });
-            let pick = Pick { id: (size - 1 - y) * size + x, local };
             let layers = prepare_layers(authored, document.color_space)?;
-            let mut scratch = DrawingScratch::anonymous(size * size)?;
+            // Existing scripted probes intentionally request a coarse sample.
+            let detail = native_pixel.then(|| layout_hit_window(&document, authored, &layers, point, size)).flatten();
+            let id = if let Some((grid, window, id)) = detail {
+                source.grid = grid;
+                source.window = Some(window);
+                id
+            } else {
+                (size - 1 - y) * size + x
+            };
+            let mut scratch = DrawingScratch::anonymous(source.grid[0] * source.grid[0])?;
             source.embedded = renderer.prepare_visible(authored, &layers, document.color_space)?;
-            let hits = source.composite_pick(authored, &layers, scratch.pixels(), Some(pick), None)?;
+            let hits = source.composite_pick(authored, &layers, scratch.pixels(), Some(Pick { id, local }), None)?;
             let mut result = serde_json::json!({ "hit": hits.first() });
             if all_hits { result["hits"] = serde_json::json!(hits); }
             Ok(result)

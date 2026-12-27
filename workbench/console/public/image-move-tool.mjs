@@ -144,7 +144,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
   async function probe(state,fields,controller){
     const response=await fetch('/api/projects/'+state.origin.id+'/paint/image-layout-probe',{
       method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,
-      body:JSON.stringify({revision:state.probeRevision??state.origin.revision,documentId:state.origin.documentId,layerIds:[],...fields})
+      body:JSON.stringify({revision:state.probeRevision??state.origin.revision,documentId:state.origin.documentId,layerIds:[],nativePixel:fields.point?true:undefined,...fields})
     });
     const result=await response.json();
     if(!response.ok)throw Error(result.error);

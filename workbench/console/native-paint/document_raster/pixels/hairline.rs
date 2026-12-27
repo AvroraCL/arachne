@@ -161,4 +161,44 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    fn native_auto_select_obeys_one_pixel_masks_at_each_corner_and_interior() -> Result<()> {
+        use crate::document_raster::{render_layout_probe, DocumentInput, LayoutProbe};
+        for size in [4096, 8192] {
+            let n = size - 1;
+            for (x, y) in [(0, 0), (0, n), (n, n), (n, 0), (125, 907), (2062, 2030)] {
+                let uv = |v: usize| v as f64 / size as f64;
+                let pixel = [x, y, x + 1, y + 1].map(uv);
+                let layer = |id: &str, rect| {
+                    json!({
+                        "id":id,"kind":"pixel","visible":true,"opacity":1,"blend":"normal",
+                        "maskEnabled":false,"strokes":[{"rect":rect,"color":"#334455","opacity":1,"erase":false}]
+                    })
+                };
+                let base = layer("back", [0., 0., 1., 1.]);
+                let mut masked = layer("masked", [0., 0., 1., 1.]);
+                masked["maskEnabled"] = json!(true);
+                masked["maskBase"] = json!(1.);
+                masked["maskStrokes"] = json!([{"rect":pixel,"uv":true,"value":0,"opacity":1}]);
+                let layers = [base, layer("dot", pixel), masked];
+                let mut input: DocumentInput = serde_json::from_value(json!({
+                    "imageDocumentId":"doc","assets":{},"paint":{"imageDocuments":{"doc":{
+                        "width":size,"height":size,"colorSpace":"srgb","layers":layers
+                    }}}
+                }))?;
+                input.merge_documents();
+                for (col, top) in [(x, "dot"), (if x < n { x + 1 } else { x - 1 }, "masked")] {
+                    let probe = LayoutProbe::Hit {
+                        point: [col, y].map(|v| uv(v) + 0.5 / size as f64),
+                        all_hits: true,
+                        native_pixel: true,
+                    };
+                    let got = render_layout_probe(&input, 256, probe)?;
+                    assert_eq!(got, json!({"hit":top,"hits":[top,"back"]}));
+                }
+            }
+        }
+        Ok(())
+    }
 }
