@@ -7,11 +7,11 @@ import {maxTileEdits,tileSize,textureLayout} from './texture-layout.mjs';
 import {repairOverlay} from './texture-repair.mjs';
 import {cloneSource} from './texture-clone-source.mjs';
 import {textureBrushCursor} from './texture-brush-cursor.mjs';
-import {appendStroke,fullStrokeSurface,pageCanvas,strokeSources,strokeSurfaces} from './texture-layers.mjs';
+import {appendStroke,pageCanvas,strokeSources,strokeSurfaces} from './texture-layers.mjs';
 
 function paintOverlay(size,ink,{runs},allocate){
   let x0=size,y0=size,x1=0,y1=0;
-  if(allocate!==fullStrokeSurface&&size>=1024){
+  if(size>=1024){
     for(let i=0;i<runs.byteLength;i+=7){
       const y=runs.getUint16(i,true);
       x0=Math.min(x0,runs.getUint16(i+2,true));x1=Math.max(x1,runs.getUint16(i+4,true));
@@ -247,10 +247,9 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
         signal.throwIfAborted();
         status.textContent='正在绘制 '+tile.number+' '+textureLabel(key)+'　'+(edits.length+1)+' / '+(tiles.length*targets.length);
         const side=tileSize(layout,tile.number);
-        const overlay=pattern||mode==='paint'?brush=>{
-          const make=brush?fullStrokeSurface:allocate;
-          return pattern?stampOverlay(side,tile,image,make):paintOverlay(side,ink,tile,make);
-        }:repairOverlay(doc,slot,key,tile,mode,signal,sources,allocate);
+        const overlay=pattern?()=>stampOverlay(side,tile,image,allocate)
+          :mode==='paint'?()=>paintOverlay(side,ink,tile,allocate)
+          :repairOverlay(doc,slot,key,tile,mode,signal,sources,allocate);
         edits.push(await appendStroke(doc,slot,key,tile.number,overlay,pattern?'paint':mode,files,signal,sources));
       }
     }

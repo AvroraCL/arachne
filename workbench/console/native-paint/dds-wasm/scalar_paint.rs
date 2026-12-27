@@ -47,6 +47,12 @@ const MAX_FILE: usize = 8192 * 8192 * 8 + 16 * 1024 * 1024;
 // Decode paired rows in lockstep. A canvas-side destination-in pass would
 // quantize both alpha and red before the high-precision blend.
 fn plane(bytes: &[u8], side: usize) -> Option<(png::Reader<Cursor<&[u8]>>, usize, usize)> {
+    placed_plane(bytes, side, None)
+}
+
+fn placed_plane(
+    bytes: &[u8], side: usize, origin: Option<[usize; 2]>,
+) -> Option<(png::Reader<Cursor<&[u8]>>, usize, usize)> {
     if bytes.is_empty() || bytes.len() > MAX_FILE {
         return None;
     }
@@ -54,12 +60,12 @@ fn plane(bytes: &[u8], side: usize) -> Option<(png::Reader<Cursor<&[u8]>>, usize
     decoder.set_transformations(png::Transformations::EXPAND);
     let png = decoder.read_info().ok()?;
     let info = png.info();
-    if info.interlaced
-        || info.width != info.height
-        || info.width as usize != side
-        || info.animation_control.is_some()
-        || info.frame_control.is_some()
-    {
+    let (w, h) = (info.width as usize, info.height as usize);
+    let fits = match origin {
+        Some([x, y]) => x.checked_add(w)? <= side && y.checked_add(h)? <= side,
+        None => w == side && h == side,
+    };
+    if !fits || info.interlaced || info.animation_control.is_some() || info.frame_control.is_some() {
         return None;
     }
     let (color, depth) = png.output_color_type();
@@ -115,7 +121,16 @@ impl Layer {
     }
 
     fn stroke(&mut self, opacity: u32, mask_offset: usize) -> Option<()> {
+        self.blend(opacity, mask_offset, None)
+    }
+
+    fn blend(&mut self, opacity: u32, mask_offset: usize, origin: Option<[usize; 2]>) -> Option<()> {
         if self.done || self.side == 0 || opacity > 100 || mask_offset >= self.file.len() {
+            return None;
+        }
+        // A downloaded layer (and any mask) is always a complete page.
+        // Only the fresh unmasked brush can be a cropped rectangle.
+        if origin.is_some() && mask_offset != 0 {
             return None;
         }
         let split = if mask_offset == 0 {
@@ -124,7 +139,9 @@ impl Layer {
             mask_offset
         };
         let (overlay, mask) = self.file.split_at(split);
-        let (mut png, stride, depth) = plane(overlay, self.side)?;
+        let (mut png, stride, depth) = placed_plane(overlay, self.side, origin)?;
+        let [left, top] = origin.unwrap_or_default();
+        let (width, height) = (png.info().width as usize, png.info().height as usize);
         let mut mask = if mask.is_empty() {
             None
         } else {
@@ -132,9 +149,9 @@ impl Layer {
         };
         const FULL_MASK: u64 = 65535 * 65535;
         const MAX: u64 = 255 * 100 * FULL_MASK;
-        for row in self.pixels.chunks_exact_mut(self.side * 2) {
+        for row in self.pixels.chunks_exact_mut(self.side * 2).skip(top).take(height) {
             let overlay = png.next_row().ok()??;
-            if overlay.data().len() != self.side * stride {
+            if overlay.data().len() != width * stride {
                 return None;
             }
             let mask_row = if let Some((reader, step, sample)) = &mut mask {
@@ -146,7 +163,7 @@ impl Layer {
             } else {
                 None
             };
-            for (x, (dst, src)) in row
+            for (x, (dst, src)) in row[left * 2..(left + width) * 2]
                 .chunks_exact_mut(2)
                 .zip(overlay.data().chunks_exact(stride))
                 .enumerate()
@@ -277,6 +294,11 @@ pub extern "C" fn paint16_stroke(opacity: u32, mask_offset: usize) -> bool {
 }
 
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn paint16_patch(left: usize, top: usize) -> bool {
+    LAYER.with_borrow_mut(|layer| layer.blend(100, 0, Some([left, top])).is_some())
+}
+
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn paint16_fit_mask(side: usize) -> *const u8 {
     LAYER.with_borrow_mut(|layer| {
         if layer.fit_mask(side).is_some() {
@@ -331,6 +353,36 @@ mod tests {
         writer.write_image_data(pixels).unwrap();
         writer.finish().unwrap();
         encoded
+    }
+
+    #[test]
+    fn cropped_stroke_matches_a_whole_layer_and_rejects_overflow_before_writing() {
+        let base = || {
+            let mut layer = Layer {
+                file: file(&[0x32, 0xcd].repeat(512 * 512), true),
+                ..Layer::default()
+            };
+            layer.load(512).unwrap();
+            layer
+        };
+        let mut small = base();
+        small.file.clear();
+        let mut png = png::Encoder::new(&mut small.file, 2, 1);
+        png.set_color(png::ColorType::Rgba);
+        let dots = [145, 0, 0, 25, 11, 12, 13, 255];
+        png.write_header().unwrap().write_image_data(&dots).unwrap();
+        let mut large = base();
+        let mut overlay = vec![0; 512 * 512 * 4];
+        overlay[512 * 512 * 4 - dots.len()..].copy_from_slice(&dots);
+        large.file = file(&overlay, false);
+        assert!(small.stroke(100, 0).is_none());
+        for position in [[511, 511], [0, 512], [usize::MAX, 0]] {
+            assert!(small.blend(100, 0, Some(position)).is_none());
+        }
+        assert_eq!(small.pixels, large.pixels);
+        small.blend(100, 0, Some([510, 511])).unwrap();
+        large.stroke(100, 0).unwrap();
+        assert_eq!(small.pixels, large.pixels);
     }
 
     #[test]

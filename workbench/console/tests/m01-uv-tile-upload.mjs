@@ -38,13 +38,14 @@ await withUVBrowser(async({base,project,page})=>{
   await page.goto(base+'/api/health');
   const edit=await page.evaluate(async({id,slot})=>{
     const endpoint='/api/projects/'+id;
-    const {appendStroke,pageCanvas}=await import('/texture-layers.mjs');
+    const {appendStroke,strokeSurfaces}=await import('/texture-layers.mjs');
     const signal=AbortSignal.timeout(120000),files=[];
     const doc=await (await fetch(endpoint)).json();
-    const overlay=pageCanvas(8192),ctx=overlay.getContext('2d');
+    const overlay=strokeSurfaces()(8192,5,0,1,1),ctx=overlay.surface.getContext('2d');
     ctx.fillStyle='#929292';
-    ctx.fillRect(5,0,1,1);
+    ctx.fillRect(0,0,1,1);
     const stroke=await appendStroke(doc,slot,'height',1012,overlay,'paint',files,signal);
+    if(stroke.origin?.[0]!==5||files[stroke.overlay].size>=1024)throw Error('expected a cropped dab');
     const params=new URLSearchParams({revision:doc.revision,udimSlot:slot,udimChannel:'height'});
     const body=new FormData();
     for(const file of files)body.append('image',file);

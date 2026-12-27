@@ -10,7 +10,7 @@ export function pageCanvas(width,height=width){
 }
 export const fullStrokeSurface=side=>({surface:pageCanvas(side),left:0,top:0});
 // Allocate once per gesture, shared by all touched channels and tiles.
-// A precision worker still needs the entire page for its 16-bit blend.
+// Only unmasked new strokes use this path. Replay reads full layers.
 export function strokeSurfaces(){
   let remaining=maxStrokePadding,regions=0;
   return (side,left,top,width,height)=>{
@@ -80,7 +80,7 @@ export async function appendStroke(doc,slot,channel,number,overlay,mode,files,si
     }
     edit.overlay=overlay instanceof Blob?add(files,overlay,'stroke.'+name):await save(files,overlay,'stroke.'+name);
     if(brush){
-      await brush.stroke(files[edit.overlay],100);
+      await brush.stroke(files[edit.overlay],100,undefined,edit.origin);
       edit.output=add(files,await brush.finish(),name);
     }else{
       canvas=pageCanvas(side);

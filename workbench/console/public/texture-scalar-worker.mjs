@@ -20,7 +20,7 @@ function sendFile(codec,ptr){
   if(!ptr||!size)throw Error('无法写入 16 位瓦片');
   self.postMessage({file:new Blob([new Uint8Array(codec.memory.buffer,ptr,size)],{type:'image/png'})});
 }
-self.onmessage=async({data:{blob,side,opacity,mask,maskSide,overlaySide,repairSide,smear,donor,donorSide,repairFinish}})=>{
+self.onmessage=async({data:{blob,side,opacity,mask,origin,maskSide,overlaySide,repairSide,smear,donor,donorSide,repairFinish}})=>{
   try{
     const {encoder:codec}=await import('./texture-codec.mjs');
     if(repairFinish)return sendFile(codec,codec.paint16_repair_finish());
@@ -39,6 +39,11 @@ self.onmessage=async({data:{blob,side,opacity,mask,maskSide,overlaySide,repairSi
         const image=maskSide?codec.paint16_fit_mask(maskSide):codec.paint16_fit_overlay(overlaySide);
         if(!image)throw Error('无法适配'+(maskSide?'蒙版':'笔触')+'，请使用不超过 8192 像素的单帧 16 位 PNG');
         return sendFile(codec,image);
+      }
+      if(origin){
+        if(side||mask||opacity!==100||!codec.paint16_patch(...origin))throw Error('无法合成局部瓦片笔触');
+        self.postMessage({});
+        return;
       }
       if(mask)await stage(codec.memory,ptr+blob.size,mask);
       if(side?!codec.paint16_load(side):!codec.paint16_stroke(opacity,mask?blob.size:0))

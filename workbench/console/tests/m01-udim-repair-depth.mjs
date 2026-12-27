@@ -89,7 +89,18 @@ await withUVBrowser(async({base,project,page})=>{
     doc=await (await fetch(endpoint)).json();
     await updateStroke(doc,slot,channel,1001,2,{opacity:100},bridge,signal);
     const resized=await pixels();
-    return {painted,partial,hidden,smeared,resized};
+    // A cropped 8-bit dab touches the last two samples of a 16-bit page.
+    // Replaying the stored layer must exactly match the worker's fresh edit.
+    const {strokeSurfaces}=await import('/texture-layers.mjs');
+    const patch=strokeSurfaces()(1024,1022,1023,2,1),files=[];
+    const ctx=patch.surface.getContext('2d');
+    ctx.fillStyle='#aaaaaa';ctx.fillRect(0,0,1,1);
+    ctx.fillStyle='rgba(255,255,255,0.498)';ctx.fillRect(1,0,1,1);
+    const edit=await appendStroke(doc,slot,channel,1001,patch,'paint',files,signal);
+    await bridge.importProjectMaps(files,doc,{edits:[edit]});
+    const fresh=await pixels();
+    await updateStroke(doc,slot,channel,1001,3,{opacity:100},bridge,signal);
+    return {painted,partial,hidden,smeared,resized,fresh,replayed:await pixels(),origin:edit.origin};
   },{project,slot,channel,mode});
   for(const [name,scale] of [['painted',1],['partial',.37],['hidden',0],['smeared',.58]]){
     const png=Buffer.from(images[name],'base64');
@@ -108,4 +119,14 @@ await withUVBrowser(async({base,project,page})=>{
   assert.equal(resized.length,1024*1024*2);
   console.log('resized',resized.readUInt16LE(0),'expected',donor);
   assert.ok(new Uint16Array(resized.buffer,resized.byteOffset,resized.length/2).every(v=>v===donor));
+  assert.deepEqual(images.origin,[1022,1023]);
+  resized.writeUInt16LE(0xaaaa,resized.length-4);
+  resized.writeUInt16LE(Math.round(donor+(65535-donor)*127/255),resized.length-2);
+  for(const mode of ['fresh','replayed']){
+    const data=Buffer.from(images[mode],'base64');
+    assert.equal(data[24],16);
+    const pixels=await sharp(data).toColourspace('grey16').raw({depth:'ushort'}).toBuffer();
+    assert.equal(pixels.compare(resized),0,mode);
+  }
+  console.log('PASS M-01 cropped height stroke and full layer replay agree at all 1,048,576 samples');
 });
