@@ -410,6 +410,7 @@ mod mesh_smoothing;
 #[path = "uv-selection-wasm/src"]
 mod viewport_tests {
     mod model_smoothing;
+    mod udim_tip;
 }
 mod model_matrix;
 mod model_transform;

@@ -207,6 +207,18 @@ test('a soft UDIM tip is independent of event density and overlapping passes',()
   assert.throws(()=>blendUdimTip(a,0,0,1,1,2,101,0));
 });
 
+test('a pen can vary size, opacity or both without building opacity on stationary samples',()=>{
+  for(const [axes,center,edge] of [[1,255,0],[2,128,128],[3,128,0]]){
+    const mask={width:21,height:21,data:new Uint8ClampedArray(21*21*4)};
+    const point=(a,b)=>blendUdimTip(mask,10.5,10.5,10.5,10.5,8,100,0x123abc,axes,a,b);
+    point(.2,.5);point(.5,.5);
+    assert.equal(mask.data[(10*21+10)*4+3],center);
+    assert.equal(mask.data[(10*21+16)*4+3],edge);
+    assert.throws(()=>point(.5,1.1));
+    assert.throws(()=>point(NaN,0));
+  }
+});
+
 test('one viewport footprint reaches all four UDIM corners with continuous coverage',()=>{
   const a=[0,0,0,1,.75,-.25],b=[8,0,0,1,1.25,-.25],c=[8,8,0,1,1.25,.25],d=[0,8,0,1,.75,.25];
   const mask={width:8,height:8,data:new Uint8Array(8*8*4).fill(255)};

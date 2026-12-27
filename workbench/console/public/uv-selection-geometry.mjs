@@ -2929,13 +2929,15 @@ export function reduceMaterial(pixels,side,target,rows=side){
   return result;
 }
 
-export function blendUdimTip({width,height,data},x0,y0,x1,y1,radius,hardness,ink){
+export function blendUdimTip({width,height,data},x0,y0,x1,y1,radius,hardness,ink,axes=0,start=1,end=1){
   if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>8192||height>8192||
       width*height*4!==data.length||!Number.isInteger(hardness)||hardness<0||hardness>100)throw Error('视口笔触区域无效');
   const bytes=materialBuffer(data.length);
   bytes.set(data);
-  if(!kernel.udim_round_tip(bytes.byteOffset,width,height,x0,y0,x1,y1,radius,hardness,ink))
-    throw Error('视口笔尖参数无效');
+  const ok=axes
+    ?kernel.udim_pen_tip(bytes.byteOffset,width,height,x0,y0,x1,y1,radius,hardness,ink,axes,start,end)
+    :kernel.udim_round_tip(bytes.byteOffset,width,height,x0,y0,x1,y1,radius,hardness,ink);
+  if(!ok)throw Error('视口笔尖参数无效');
   data.set(bytes);
 }
 

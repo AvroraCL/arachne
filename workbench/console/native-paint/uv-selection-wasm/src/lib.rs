@@ -2108,7 +2108,23 @@ mod wasm {
             return false;
         }
         let pixels = unsafe { std::slice::from_raw_parts_mut(pointer, width * height) };
-        super::udim_tip::draw(pixels, width, [x0, y0], [x1, y1], radius, hardness, ink)
+        super::udim_tip::draw(pixels, width, [x0, y0], [x1, y1], radius, hardness, ink, None)
+    }
+
+    /// # Safety
+    /// As for udim_round_tip, the buffer is writable RGBA for this rectangle.
+    #[no_mangle]
+    pub unsafe extern "C" fn udim_pen_tip(
+        pointer: *mut [u8; 4], width: usize, height: usize,
+        x0: f64, y0: f64, x1: f64, y1: f64, radius: f64, hardness: u32, ink: u32,
+        axes: u32, start: f64, end: f64,
+    ) -> bool {
+        if !(1..=8192).contains(&width) || !(1..=8192).contains(&height) {
+            return false;
+        }
+        let Some(pen) = super::udim_tip::Pen::from_flags(axes, [start, end]) else { return false };
+        let pixels = unsafe { std::slice::from_raw_parts_mut(pointer, width * height) };
+        super::udim_tip::draw(pixels, width, [x0, y0], [x1, y1], radius, hardness, ink, Some(pen))
     }
 
     /// # Safety

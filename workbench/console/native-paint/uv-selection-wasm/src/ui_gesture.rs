@@ -16,6 +16,10 @@ fn text(v: &Value) -> Result<&str> {
 }
 
 fn path(value: &Value, dimensions: usize) -> Result<Vec<f64>> {
+    sampled_path(value, dimensions, false)
+}
+
+fn sampled_path(value: &Value, dimensions: usize, pressure: bool) -> Result<Vec<f64>> {
     let rows = value
         .as_array()
         .filter(|p| (1..=8192).contains(&p.len()))
@@ -24,16 +28,19 @@ fn path(value: &Value, dimensions: usize) -> Result<Vec<f64>> {
     for row in rows {
         let row = row
             .as_array()
-            .filter(|r| r.len() == dimensions + 1)
+            .filter(|r| r.len() == dimensions + 1 + usize::from(pressure))
             .ok_or(BAD)?;
         let t = number(&row[0], *ms.last().unwrap_or(&0.0), 120_000.0)?;
         if ms.is_empty() && t != 0.0 {
             return Err(BAD);
         }
         ms.push(t);
-        for n in &row[1..] {
+        for n in &row[1..=dimensions] {
             let limit = if dimensions == 2 { 8.0 } else { 1e12 };
             number(n, -limit, limit)?;
+        }
+        if pressure {
+            number(&row[dimensions + 1], 0., 1.)?;
         }
     }
     Ok(ms)
@@ -130,8 +137,13 @@ fn texture_stroke(v: &Value) -> Result<Vec<f64>> {
     }
     number(&v["diameter"], 1., 512.)?;
     number(&v["scale"], 1e-10, 1e10)?;
-    let ms = path(&v["path"], 2)?;
     let mode = v.get("mode").map(text).transpose()?.unwrap_or("paint");
+    let pressure = match v.get("pressure").map(text).transpose()? {
+        None => false,
+        Some("size" | "opacity" | "both") if mode != "path" => true,
+        _ => return Err(BAD),
+    };
+    let ms = sampled_path(&v["path"], 2, pressure)?;
     for (key, minimum) in [("opacity", 1), ("hardness", 0)] {
         if let Some(value) = v.get(key) {
             if (mode == "path" && key == "hardness")
