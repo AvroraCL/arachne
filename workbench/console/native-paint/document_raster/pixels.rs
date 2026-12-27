@@ -238,7 +238,9 @@ pub(super) fn window_padding(
         match edit {
             CoalescedEdit::Clear(clear) => feather = feather.max(clear.selection.feather),
             CoalescedEdit::Stroke(stroke) => {
-                if stroke.retouch.is_some() || stroke.flood.is_some() {
+                // A captured source is independent of nearby layers and uses
+                // global UVs. In-layer clones still need the whole source.
+                if stroke.retouch.as_ref().is_some_and(|r| !r.frozen_stamp()) || stroke.flood.is_some() {
                     return None;
                 }
                 feather = feather.max(stroke.geometry.selection.feather);

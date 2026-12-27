@@ -83,6 +83,44 @@ enum Storage {
     Packed(Vec<u8>),
 }
 
+/// Small random-access stamp sources stay packed. Only the taps touched by
+/// the brush become floating point RGBA. Rows on disk are top-down.
+pub(crate) struct Stamp(Source);
+
+impl Stamp {
+    pub(crate) fn open(path: &Path, space: &str, side: usize) -> Result<Option<Self>> {
+        let png = open_png_with_alpha(std::io::BufReader::new(File::open(path)?), true)?;
+        if [png.info().width as usize, png.info().height as usize] != [side; 2] {
+            return Ok(None);
+        }
+        // No forward span and sufficient space for the entire source force
+        // Packed. Interlaced PNGs retain the existing whole-image fallback.
+        Ok(Source::from_reader(png, space, false, None, side * side * 8)?.map(Self))
+    }
+
+    pub(crate) fn pixel(&self, row: usize, col: usize) -> Pixel {
+        let s = &self.0;
+        let Storage::Packed(data) = &s.storage else {
+            unreachable!()
+        };
+        let bpp = s.channels * if s.wide { 2 } else { 1 };
+        let index = ((s.size[1] - 1 - row) * s.size[0] + col) * bpp;
+        let p = &data[index..index + bpp];
+        if s.wide {
+            wide_pixel(p, &s.transfer)
+        } else {
+            narrow_pixel(
+                p,
+                &DecodeRgba {
+                    color: &s.table,
+                    alpha: &LINEAR_BYTES,
+                },
+                s.gray,
+            )
+        }
+    }
+}
+
 pub(crate) struct Source {
     pub size: [usize; 2],
     storage: Storage,
@@ -438,6 +476,16 @@ mod tests {
                 File::create_new(&name)?.write_all(&data)?;
                 for space in ["srgb", "display-p3", "gray-g22"] {
                     let (_, pixels) = document_raster_plane(&name, space, false, None)?;
+                    let stamp =
+                        Stamp(Source::open(&name, space, false, None, usize::MAX)?.unwrap());
+                    for y in 0..21 {
+                        for x in 0..49 {
+                            assert_eq!(
+                                stamp.pixel(height as usize - 1 - y, x),
+                                pixels[y * width as usize + x]
+                            );
+                        }
+                    }
                     for (span, budget) in [(Some(0.5), usize::MAX), (None, usize::MAX), (None, 0)] {
                         let mut source = Source::open(&name, space, false, span, budget)?.unwrap();
                         let mut samples = vec![

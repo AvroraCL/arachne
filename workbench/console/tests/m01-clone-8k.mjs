@@ -12,7 +12,7 @@ await using tmp=await createTestRun('m01-clone-8k-');
 process.env.ARACHNE_DATA_DIR=tmp.path;
 process.env.ARACHNE_ALLOW_EXTERNAL_DATA='1';
 const {read,travel,projectDir}=await import('../store.mjs');
-const {restorePaint,runPaintCommands,captureImageCloneSource,imageExportInput}=await import('../paint.mjs');
+const {restorePaint,runPaintCommands,captureImageCloneSource,imageExportInput,imageNativeRegionInput}=await import('../paint.mjs');
 const {livePaint,stopLivePaint}=await import('../paint-live.mjs');
 const {stop}=await import('../jobs.mjs');
 const archive=path.resolve(import.meta.dirname,'../../../examples/m01/M-01.arcd');
@@ -59,6 +59,17 @@ try{
   assert.deepEqual(await pixel(2048,1024-80),orange);
   assert.deepEqual(await pixel(2048,1024+80),black);
   assert.deepEqual(await pixel(6144+500,1024),[0,0,0,0]);
+  // Each dab crosses two tile seams. Its preview must keep the original
+  // sampling coordinates, including the rotated stamp and antialiased edge.
+  for(const left of [2048,6144]){
+    const region=[left-90,941,180,166];
+    const tile=await livePaint(imageNativeRegionInput(clone,{revision:clone.revision,documentId,nativeRegion:region}));
+    assert.equal(tile[0],78,'native-detail preview');
+    const expected=await strip(after,...region);
+    assert.equal(tile.length,expected.length+1);
+    // The viewer rounds directly to 8 bits, whereas sharp drops the low byte.
+    assert.ok(expected.every((value,i)=>Math.abs(tile[i+1]-value)<=1));
+  }
   const file=path.join(tmp.path,'cloned.arcd');
   execFileSync(arachneCliPath(),['project','save','--project',id,'--data-dir',tmp.path,'--json','--output',file]);
   const folder=await fs.mkdtemp(path.join(tmp.path,'restore-'));
@@ -68,5 +79,5 @@ try{
   assert.ok((await fs.readFile(after)).equals(await fs.readFile(restored)));
   const undone=travel(id,clone.revision,'undo',1);
   assert.deepEqual(board(undone),board(start));
-  console.log('PASS M-01 cross-layer clone, transformed stamp, 8K 16-bit export, archive and undo');
+  console.log('PASS M-01 cross-layer clone, transformed stamp, native preview, 8K 16-bit export, archive and undo');
 }finally{stopLivePaint();await stop();}

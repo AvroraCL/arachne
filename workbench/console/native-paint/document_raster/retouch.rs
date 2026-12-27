@@ -2,6 +2,7 @@
 
 use super::{Canvas, Result, StrokeSources, UvStroke};
 use crate::document_dimensions::EDITING_SIDE;
+use crate::document_png::strips::Stamp;
 use crate::document_png::{document_raster_plane, document_snapshot};
 use crate::drawing_scratch::Pixel;
 use crate::paint_batch::{PaintChannel, SparsePaint};
@@ -15,6 +16,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::mem::MaybeUninit;
 use std::ptr::null;
+use std::rc::Rc;
 
 #[derive(Deserialize)]
 pub(super) struct Retouch {
@@ -32,8 +34,42 @@ enum Repair {
     Spot,
 }
 
+enum Frozen {
+    Packed(Rc<Stamp>),
+    Float(Vec<Pixel>, [usize; 2]),
+}
+
+impl Frozen {
+    fn read(&self, row: usize, col: usize) -> Pixel {
+        match self {
+            Self::Packed(stamp) => stamp.pixel(row, col),
+            Self::Float(pixels, [w, _]) => pixels[row * w + col],
+        }
+    }
+    fn size(&self) -> [usize; 2] {
+        match self {
+            Self::Packed(_) => [EDITING_SIDE; 2],
+            Self::Float(_, size) => *size,
+        }
+    }
+    fn open(canvas: &Canvas<'_>, id: &str, path: &std::path::Path) -> Result<Self> {
+        let side = canvas.grid[1].min(EDITING_SIDE);
+        if side == EDITING_SIDE {
+            let stamp = match canvas.image_cache {
+                Some(cache) => cache.stamp(id, path, canvas.space)?,
+                None => Stamp::open(path, canvas.space, side)?.map(Rc::new),
+            };
+            if let Some(stamp) = stamp {
+                return Ok(Self::Packed(stamp));
+            }
+        }
+        let (size, pixels) = document_raster_plane(path, canvas.space, false, Some((side, None)))?;
+        Ok(Self::Float(pixels, size))
+    }
+}
+
 enum Snapshot<'a> {
-    Frozen(Vec<Pixel>, [usize; 2]),
+    Frozen(Frozen),
     Repair {
         size: [usize; 2],
         pixels: Vec<[u8; 4]>,
@@ -82,10 +118,7 @@ impl<'a> RetouchSources<'a> {
                     transfer,
                 }
             } else {
-                let side = canvas.grid[1].min(EDITING_SIDE);
-                let (size, pixels) =
-                    document_raster_plane(path, canvas.space, false, Some((side, None)))?;
-                Snapshot::Frozen(pixels, size)
+                Snapshot::Frozen(Frozen::open(canvas, id, path)?)
             };
             self.snapshots.insert(id.to_owned(), snapshot);
         }
@@ -162,6 +195,10 @@ impl<T> SampledStroke<T> {
 }
 
 impl Retouch {
+    pub(super) fn frozen_stamp(&self) -> bool {
+        self.kind.is_none() && self.asset.is_some()
+    }
+
     pub(super) fn apply<'a>(
         &self,
         canvas: &Canvas<'a>,
@@ -188,7 +225,9 @@ impl Retouch {
             None => {
                 let frozen = match self.asset.as_deref() {
                     Some(id) => match &cache.snapshots[id] {
-                        Snapshot::Frozen(pixels, size) => Some((pixels.as_slice(), *size)),
+                        Snapshot::Frozen(source) => {
+                            Some((|row, col| source.read(row, col), source.size()))
+                        }
                         _ => return Err("仿制取样格式无效".into()),
                     },
                     None => None,

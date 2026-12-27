@@ -2,14 +2,45 @@
 //! Multiple layers with the same PNG share one decoder, even after transforms.
 use super::*;
 use crate::document_png::strips::Source;
+use crate::document_png::strips::Stamp;
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
+use std::rc::Rc;
 
 pub(in crate::document_raster) enum CachedImage {
     Rows(RefCell<Source>),
     Legacy([usize; 2], Vec<Pixel>),
 }
-pub(in crate::document_raster) type Cache = HashMap<String, CachedImage>;
+pub(in crate::document_raster) struct Cache {
+    layers: HashMap<String, CachedImage>,
+    // A stroke can straddle several tiles. Never accumulate stamp sources
+    // across an entire history of retouches.
+    stamp: RefCell<Option<(String, Rc<Stamp>)>>,
+}
+
+impl Cache {
+    pub(in crate::document_raster) fn get(&self, id: &str) -> Option<&CachedImage> {
+        self.layers.get(id)
+    }
+
+    pub(in crate::document_raster) fn stamp(
+        &self,
+        id: &str,
+        path: &std::path::Path,
+        space: &str,
+    ) -> Result<Option<Rc<Stamp>>> {
+        let mut last = self.stamp.borrow_mut();
+        if let Some((key, source)) = last.as_ref() {
+            if key == id {
+                return Ok(Some(source.clone()));
+            }
+        }
+        *last = None;
+        let stamp = Stamp::open(path, space, EDITING_SIDE)?.map(Rc::new);
+        *last = stamp.as_ref().map(|s| (id.to_owned(), s.clone()));
+        Ok(stamp)
+    }
+}
 
 pub(super) fn prepare(
     sources: &[&Value],
@@ -53,7 +84,7 @@ pub(super) fn prepare(
         return Ok(None);
     }
     let budget = (96 << 20) / plan.len().max(1);
-    let mut cache = Cache::new();
+    let mut layers = HashMap::new();
     for (asset, (authored, forward)) in plan {
         let path = assets.get(asset).ok_or("图像素材缺失")?;
         let span = forward.map(|[_, scale, stretch]| side as f64 / res as f64 / scale / stretch);
@@ -65,12 +96,15 @@ pub(super) fn prepare(
             }
             None => return Ok(None),
         };
-        cache.insert(asset.to_owned(), image);
+        layers.insert(asset.to_owned(), image);
     }
-    Ok(Some(cache))
+    Ok(Some(Cache {
+        layers,
+        stamp: RefCell::default(),
+    }))
 }
 pub(super) fn finish(cache: Cache) -> Result<()> {
-    for image in cache.into_values() {
+    for image in cache.layers.into_values() {
         if let CachedImage::Rows(rows) = image {
             rows.into_inner().finish()?;
         }
