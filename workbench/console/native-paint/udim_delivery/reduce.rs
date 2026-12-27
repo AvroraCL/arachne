@@ -21,24 +21,50 @@ pub(super) fn fit(image: Image, side: usize, channel: &str, alpha: bool) -> Imag
     }
     let srgb = matches!(channel, "color" | "emission");
     let table = texture_decode_table(srgb);
+    // For integral reductions of a color/data tile the weight is constant.
+    // Fold it into the transfer table and stream contiguous RGBA scanlines
+    // in the same accumulation order as the fractional coverage path.
+    let uniform =
+        (!alpha && w % width == 0 && h % height == 0 && image.color_type() == png::ColorType::Rgba)
+            .then(|| table.map(|c| f64::from(c) * ((width * height) as f64 * 255.)));
     let mut pixels = vec![[0; 4]; width * height];
     let render = |first: usize, buffer: &mut [[u8; 4]]| {
+        let mut sums = vec![[0.; 3]; if uniform.is_some() { width } else { 0 }];
         for (row, dst) in buffer.chunks_exact_mut(width).enumerate() {
             let y = first + row;
-            for (x, result) in dst.iter_mut().enumerate() {
-                let mut rgb = [0.; 3];
-                let mut total = 0.;
-                for (v, wy) in footprint(y, h, height) {
-                    for (u, wx) in footprint(x, w, width) {
-                        let pixel = image.pixel(u, v);
-                        let a = if alpha { pixel[3] } else { 255 };
-                        let weight = wx * wy * f64::from(a);
-                        total += weight;
-                        for c in 0..3 {
-                            rgb[c] += f64::from(table[pixel[c] as usize]) * weight;
+            if let Some(values) = &uniform {
+                sums.fill([0.; 3]);
+                let rows = h / height;
+                for v in y * rows..(y + 1) * rows {
+                    let source = image.direct_row(v).unwrap().as_chunks::<4>().0;
+                    for (sum, block) in sums.iter_mut().zip(source.chunks_exact(w / width)) {
+                        for pixel in block {
+                            for c in 0..3 {
+                                sum[c] += values[pixel[c] as usize];
+                            }
                         }
                     }
                 }
+            }
+            for (x, result) in dst.iter_mut().enumerate() {
+                let (rgb, total) = if let Some(sum) = sums.get(x) {
+                    (*sum, (w * h) as f64 * 255.)
+                } else {
+                    let mut rgb = [0.; 3];
+                    let mut total = 0.;
+                    for (v, wy) in footprint(y, h, height) {
+                        for (u, wx) in footprint(x, w, width) {
+                            let pixel = image.pixel(u, v);
+                            let a = if alpha { pixel[3] } else { 255 };
+                            let weight = wx * wy * f64::from(a);
+                            total += weight;
+                            for c in 0..3 {
+                                rgb[c] += f64::from(table[pixel[c] as usize]) * weight;
+                            }
+                        }
+                    }
+                    (rgb, total)
+                };
                 if total == 0. {
                     continue;
                 }
@@ -103,6 +129,25 @@ mod tests {
         assert_eq!(reduced.size, [2, 1]);
         assert_eq!(reduced.pixel(0, 0), [85, 85, 85, 255]);
         assert_eq!(reduced.pixel(1, 0), [85, 85, 85, 255]);
+    }
+
+    #[test]
+    fn integral_rows_match_full_coverage_on_rectangular_sources() {
+        let image = || {
+            Image::from_rgba(
+                [132, 66],
+                (0..132 * 66)
+                    .map(|i| [(i * 17) as u8, (i * 13) as u8, (i * 29) as u8, 255])
+                    .collect(),
+            )
+        };
+        for channel in ["color", "normal", "roughness"] {
+            let rows = fit(image(), 33, channel, false);
+            let weighted = fit(image(), 33, channel, true);
+            for y in 0..33 {
+                assert_eq!(rows.direct_row(y), weighted.direct_row(y));
+            }
+        }
     }
 
     #[test]

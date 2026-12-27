@@ -50,6 +50,9 @@ impl Binding {
 }
 fn sample(image: &Image, x: usize, y: usize, side: usize) -> [u8; 4] {
     let [w, h] = image.size;
+    if [w, h] == [side; 2] {
+        return image.pixel(x, y);
+    }
     image.pixel((2 * x + 1) * w / (2 * side), (2 * y + 1) * h / (2 * side))
 }
 fn bake(
@@ -134,9 +137,20 @@ fn bake(
         }
         let alpha = channels[0] == "color";
         let color = alpha || channels[0] == "emission";
+        // Resolve page bindings once per cell, in channel order (height
+        // modifies the normal). Do not hash channel strings per output texel.
+        let cells: Vec<Vec<_>> = (0..rows * cols)
+            .map(|cell| {
+                let number = grid.number(cell % cols, cell / cols);
+                channels
+                    .iter()
+                    .filter_map(|&ch| pages.get(&(number, ch)).map(|page| (ch, page)))
+                    .collect()
+            })
+            .collect();
         let mut result = textures.png(key, [width, rows * side], alpha, |i| {
             let (x, y) = (i % width, i / width);
-            let number = grid.number(x / side, y / side);
+            let cell = &cells[y / side * cols + x / side];
             let (x, y) = (x % side, y % side);
             let mut pixel = original.as_ref().map_or(
                 if channels[0] == "normal" {
@@ -155,10 +169,7 @@ fn bake(
                     };
                 }
             }
-            for &ch in channels {
-                let Some(page) = pages.get(&(number, ch)) else {
-                    continue;
-                };
+            for &(ch, page) in cell {
                 let v = sample(page, x, y, side);
                 match ch {
                     "alpha" => pixel[3] = v[0],
