@@ -733,17 +733,14 @@ fn register_source(config: Config, mut input: RegistrationSource<'_>) -> Result<
         }
     }
     let base_image = config.out.join("base.png");
-    if config.previous_model.is_none() {
-        let mut info = png::Info::with_size(4096, 4096);
-        info.color_type = png::ColorType::Rgb;
-        let row = rgb.repeat(4096);
-        fs::write(&base_image, encode(info, false, |_| &row)?)?;
-    }
+    // A UV0 colour texture writes the complete registration base below.
+    let mut flat_base = config.previous_model.is_none();
     let paint = if let Some(textures) = &config.texture_import {
         let channels = registration_maps(&normalized, &mut input.binary, selected, &textures.out, &base_image)?;
         if channels.is_empty() {
             None
         } else {
+            flat_base &= !channels.contains(&"color");
             definition["importedMaps"] = json!(channels);
             let imported = import_paint(&textures.out, &textures.layer_id, &channels, &base, None)?;
             // A seed layer is editable. Preserve a small reference to its
@@ -755,6 +752,12 @@ fn register_source(config: Config, mut input: RegistrationSource<'_>) -> Result<
     } else {
         None
     };
+    if flat_base {
+        let mut info = png::Info::with_size(4096, 4096);
+        info.color_type = png::ColorType::Rgb;
+        let row = rgb.repeat(4096);
+        fs::write(&base_image, encode(info, false, |_| &row)?)?;
+    }
     write_json(&config.out.join("metadata.json"), definition)?;
     let center: Point = std::array::from_fn(|i| (summary.minimum[i] + summary.maximum[i]) / 2.0);
     let diagonal = difference(summary.maximum, summary.minimum);

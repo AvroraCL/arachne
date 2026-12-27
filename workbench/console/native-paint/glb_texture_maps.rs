@@ -1,7 +1,5 @@
 //! Convert embedded GLB material maps to the paint stack's UV0 PNG assets.
 
-use crate::bicubic_resize::bilinear_rgb;
-use crate::document_png::{encode, glb_png_rgba};
 use crate::glb_image::Image;
 use crate::glb_registration::{import_paint, ImportedPaint};
 use crate::registered_glb::{with_registered_resources, GlbBinary};
@@ -19,6 +17,7 @@ const REF_ERROR: &str = "GLB 引用超出范围";
 const VALUE_ERROR: &str = "GLB 源材质贴图含有无效数值";
 const MAP_SIDE: usize = 4096;
 
+mod base;
 mod dimensions;
 pub use dimensions::embedded_map_sizes;
 
@@ -495,21 +494,6 @@ fn color_override(value: &str) -> Result<[f32; 3]> {
     }))
 }
 
-fn base_image(source: &Path, output: &Path) -> Result<()> {
-    let bytes = fs::read(source)?;
-    let (size, pixels) = glb_png_rgba(&bytes)?;
-    if size == [MAP_SIDE; 2] {
-        fs::copy(source, output)?;
-        return Ok(());
-    }
-    let rgb = bilinear_rgb(&pixels, size, [MAP_SIDE; 2]);
-    let mut info = png::Info::with_size(MAP_SIDE as u32, MAP_SIDE as u32);
-    info.color_type = ColorType::Rgb;
-    let bytes = rgb.as_flattened();
-    fs::write(output, encode(info, false, |y| &bytes[y * MAP_SIDE * 3..(y + 1) * MAP_SIDE * 3])?)?;
-    Ok(())
-}
-
 pub fn extract_glb_texture_maps(path: &Path) -> Result<Vec<&'static str>> {
     let config: Config = serde_json::from_reader(BufReader::new(File::open(path)?))?;
     with_registered_resources(&config.input, |metadata, plan, binary| {
@@ -621,7 +605,7 @@ fn convert_maps(doc: &Document<'_>, binary: &mut GlbBinary, material: &RawValue,
         }
     }
     if let Some(base) = config.base_path.filter(|_| output.contains(&"color")) {
-        base_image(&config.out.join("color.png"), &base)?;
+        base::write(&config.out.join("color.png"), &base)?;
     }
     Ok(output)
 }

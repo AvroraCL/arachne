@@ -228,6 +228,7 @@ pub(crate) fn lanczos_rgba(
     output
 }
 
+#[cfg(test)]
 pub(crate) fn bilinear_rgb(
     source: &[[u8; 4]], shape: [usize; 2], target: [usize; 2],
 ) -> Vec<[u8; 3]> {
