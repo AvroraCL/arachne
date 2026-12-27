@@ -44,6 +44,7 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
     image('addLayer',{kind:'pixel',layerId:'ink',patch:{name:'橙色'}}),
     image('stroke',{layerId:'ink',target:'pixels',stroke:{uv:true,rect:[.25,.25,.75,.75],opacity:1,color:'#ff6633',erase:false}}),
     image('createMask',{layerId:'ink',reveal:true}),
+    image('updateLayer',{layerId:'ink',patch:{maskLinked:false}}),
     // Hide exactly the left quarter of the board. ORA bakes it into the ink
     // but PSD must retain the underlying pixels and the editable mask.
     image('stroke',{layerId:'ink',target:'mask',stroke:{uv:true,rect:[.4375,.46875,.46875,.53125],opacity:1,value:0}}),
@@ -201,6 +202,7 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
       const ink=named('橙色');
       if(ext==='psd'){
         assert.ok(ink.maskEnabled&&doc.paint.assets[ink.maskRaster.asset]);
+        assert.equal(ink.maskLinked,false,'PSD mask must remain independent after re-opening');
         await waitMask();
       }else assert.equal(ink.maskRaster,undefined);
       await shot('reopened-'+ext);

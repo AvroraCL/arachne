@@ -314,6 +314,7 @@ fn wide_psd_keeps_layer_and_group_mask_codes_and_transparent_compatibility_previ
         x: 9,
         y: -3,
         enabled: false,
+        unlinked: true,
         base: 1.,
         density: 0.6,
         feather: 1.5,
@@ -347,8 +348,8 @@ fn wide_psd_keeps_layer_and_group_mask_codes_and_transparent_compatibility_previ
     let group = &reopened.layers[0];
     let m = group.mask.as_ref().unwrap();
     assert_eq!(
-        (m.x, m.y, m.enabled, m.feather, m.density),
-        (9, -3, false, 1.5, 0.6)
+        (m.x, m.y, m.enabled, m.unlinked, m.feather, m.density),
+        (9, -3, false, true, 1.5, 0.6)
     );
     let leaf = &group.children.as_ref().unwrap()[0];
     assert_eq!((leaf.x, leaf.y), (-2, 4));

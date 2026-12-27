@@ -76,7 +76,35 @@ async function check(space,bitDepth,width){
     }
   }
 }
+// Upper edge of the stencil crosses the board. Its off-board samples
+// remain editable, while the exposed strip must keep its fractional alpha.
+async function checkMask(){
+  const documentId='ink-mask',format='psd';
+  const stencil=original.paint.layers.find(l=>l.name.includes('丝印与腿号')).mask;
+  const op=(action,fields)=>({op:'image',documentId,action,...fields});
+  const rect=[2048-3604,2048-216,2048+492,2048+3880].map(v=>v/4096);
+  const doc=await runPaintCommands(original,{revision:original.revision,operations:[
+    op('create',{patch:{name:'局部蒙版',width:512,height:512,bitDepth:16}}),
+    op('addLayer',{kind:'pixel',layerId:'ink',patch:{maskEnabled:true,maskBase:.35,
+      maskLinked:false,maskRaster:{asset:stencil,rect}}}),
+    op('stroke',{layerId:'ink',target:'pixels',stroke:{uv:true,rect:[.44,.44,.56,.56],
+      opacity:1,color:'#00ff00',erase:false}})
+  ]});
+  const ref=await samples(doc,documentId);
+  assert.equal(new Uint16Array(ref.raw.buffer,ref.raw.byteOffset,ref.raw.length/2)[(20*512+256)*4+3],22937);
+  const scratch=await fs.mkdtemp(path.join(run.path,'mask-'));
+  await exportLayeredImage(doc,{documentId,format},{scratch});
+  const stage=await fs.mkdtemp(path.join(projectDir(doc.id),'.file-import-'));
+  await fs.copyFile(path.join(scratch,'output'),path.join(stage,'incoming'));
+  const result=await importLayeredImage(doc.id,{revision:doc.revision,name:'Mask.psd',format},stage);
+  const ink=result.document.paint.imageDocuments[result.documentId].layers.at(-1);
+  assert.equal(ink.maskLinked,false);
+  const restored=await samples(result.document,result.documentId);
+  assert.ok(restored.raw.equals(ref.raw),'reopening PSD changed masked ink');
+  console.log('PASS M-01 16-bit PSD mask, independent placement and partial gray outside the stencil');
+}
 try{
+  await checkMask();
   for(const depth of [8,16]){
     await check('display-p3',depth,8192);
     await check('adobe-rgb',depth,1024);

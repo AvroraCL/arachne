@@ -30,7 +30,7 @@ function maskFields(mask,assets,[left,top,w,h],{width,height}){
   if(maskFeather>256||rect.some(v=>Math.abs(v)>32))
     throw Error('PSD 蒙版羽化或位置超出画板可编辑范围，请在副本中应用该蒙版');
   return {maskRaster:{asset:asset.id,rect},maskBase:base,maskEnabled:enabled,
-    ...(density===1?{}:{maskDensity:density}),...(maskFeather?{maskFeather}:{})};
+    ...(mask.unlinked===true?{maskLinked:false}:{}),...(density===1?{}:{maskDensity:density}),...(maskFeather?{maskFeather}:{})};
 }
 
 export function layeredImagePlan({stack,assets,documentId,name,working='srgb',makeId=()=>crypto.randomUUID()}){

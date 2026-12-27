@@ -105,6 +105,8 @@ struct Mask {
     x: i32,
     y: i32,
     enabled: bool,
+    #[serde(default)]
+    unlinked: bool,
     base: f64,
     density: f64,
     feather: f64,
@@ -184,7 +186,12 @@ pub fn export_rgb(dir: &Path, format: &str, reader: impl Read, target: &str) -> 
     let output = dir.join("output");
     match format {
         "ora" => ora::write(&export::prepare(dir, reader, format, target)?, dir, &output),
-        "psd" => psd::write(&export::prepare(dir, reader, format, target)?, dir, &output, profile),
+        "psd" => psd::write(
+            &export::prepare(dir, reader, format, target)?,
+            dir,
+            &output,
+            profile,
+        ),
         _ => Err("不支持的分层格式".into()),
     }
 }

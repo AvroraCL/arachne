@@ -13,29 +13,45 @@ const XMP: u16 = 1060;
 pub(super) struct Metadata {
     pub(super) profile: Option<Vec<u8>>,
     pub(super) linear: std::collections::BTreeSet<u32>,
+    pub(super) unlinked: std::collections::BTreeSet<u32>,
     pub(super) no_preview: bool,
+}
+
+pub(super) struct Hint {
+    pub(super) linear: bool,
+    pub(super) unlinked: bool,
 }
 
 // XMP is an optional hint associated with Photoshop layer IDs. Unknown
 // applications may reorder layers or drop the packet entirely. In that
-// case use the ordinary encoded RGB behavior, never an index or a name.
-pub(super) fn blend_xmp(encoded: &[bool]) -> Option<String> {
-    let ids = encoded
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &srgb)| (!srgb).then(|| (i + 1).to_string()))
-        .collect::<Vec<_>>()
-        .join(" ");
-    if ids.is_empty() {
+// case keep ordinary encoded RGB and linked masks. Never guess by
+// position or name, and do not change the PSD mask coordinate flags.
+pub(super) fn layer_xmp(hints: &[Hint]) -> Option<String> {
+    let mut attrs = String::new();
+    let mut list = |name: &str, selected: fn(&Hint) -> bool| {
+        let ids = hints
+            .iter()
+            .enumerate()
+            .filter(|(_, hint)| selected(hint))
+            .map(|(i, _)| (i + 1).to_string())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !ids.is_empty() {
+            attrs.push_str(&format!(r#" ara:{name}="{ids}""#));
+        }
+    };
+    list("linearLayers", |hint| hint.linear);
+    list("unlinkedMasks", |hint| hint.unlinked);
+    if attrs.is_empty() {
         return None;
     }
     let ns = crate::layered::BLEND_NS;
     Some(format!(
-        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:ara="{ns}" ara:linearLayers="{ids}"/></rdf:RDF></x:xmpmeta>"#
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:ara="{ns}"{attrs}/></rdf:RDF></x:xmpmeta>"#
     ))
 }
 
-fn linear_ids(xmp: &[u8]) -> Option<std::collections::BTreeSet<u32>> {
+fn hints(xmp: &[u8]) -> Option<roxmltree::Document<'_>> {
     if xmp.len() > 1024 * 1024 {
         return None;
     }
@@ -43,7 +59,7 @@ fn linear_ids(xmp: &[u8]) -> Option<std::collections::BTreeSet<u32>> {
     if !xml.contains(crate::layered::BLEND_NS) {
         return None;
     }
-    let doc = roxmltree::Document::parse_with_options(
+    roxmltree::Document::parse_with_options(
         xml,
         roxmltree::ParsingOptions {
             allow_dtd: false,
@@ -51,10 +67,13 @@ fn linear_ids(xmp: &[u8]) -> Option<std::collections::BTreeSet<u32>> {
             ..Default::default()
         },
     )
-    .ok()?;
+    .ok()
+}
+
+fn layer_ids(doc: &roxmltree::Document<'_>, attr: &str) -> Option<std::collections::BTreeSet<u32>> {
     let list = doc
         .descendants()
-        .find_map(|node| node.attribute((crate::layered::BLEND_NS, "linearLayers")))?;
+        .find_map(|node| node.attribute((crate::layered::BLEND_NS, attr)))?;
     let mut ids = std::collections::BTreeSet::new();
     for item in list.split_ascii_whitespace() {
         let id = item.parse::<u32>().ok()?;
@@ -116,8 +135,13 @@ pub(super) fn metadata(bytes: &[u8]) -> Result<Metadata> {
             // compatibility-disabled files containing a placeholder preview.
             result.no_preview = true;
         } else if id == XMP {
-            if let Some(ids) = linear_ids(data) {
-                result.linear = ids;
+            if let Some(doc) = hints(data) {
+                if let Some(ids) = layer_ids(&doc, "linearLayers") {
+                    result.linear = ids;
+                }
+                if let Some(ids) = layer_ids(&doc, "unlinkedMasks") {
+                    result.unlinked = ids;
+                }
             }
         }
     }

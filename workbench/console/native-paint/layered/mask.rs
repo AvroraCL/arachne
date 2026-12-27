@@ -411,6 +411,7 @@ fn separate_depth<const N: usize>(
         x: left,
         y: top,
         enabled,
+        unlinked: raw["maskLinked"] == false,
         base,
         density,
         feather,

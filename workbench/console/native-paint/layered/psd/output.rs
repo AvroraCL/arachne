@@ -17,7 +17,7 @@ use std::{
 struct Encoder<'a> {
     dir: &'a Path,
     channels: Channels,
-    spaces: Vec<bool>,
+    hints: Vec<resources::Hint>,
     wide: bool,
 }
 
@@ -28,11 +28,14 @@ impl Encoder<'_> {
             .find(|(key, _)| *key == l.blend)
             .ok_or("PSD 不支持此图层混合模式")?
             .1;
-        self.spaces.push(l.srgb_blend);
+        self.hints.push(resources::Hint {
+            linear: !l.srgb_blend,
+            unlinked: l.mask.as_ref().is_some_and(|mask| mask.unlinked),
+        });
         let mut record = Source {
             additional_info: LayerAdditionalInfo {
                 name: Some(l.name.clone()),
-                id: Some(self.spaces.len() as f64),
+                id: Some(self.hints.len() as f64),
                 ..Default::default()
             },
             hidden: Some(!l.visible),
@@ -160,7 +163,12 @@ fn records(body: &[u8], wide: bool, channels: &mut Channels, out: &mut impl Writ
     Ok(())
 }
 
-pub(in crate::layered) fn write(stack: &Stack, dir: &Path, output: &Path, profile: &[u8]) -> Result<()> {
+pub(in crate::layered) fn write(
+    stack: &Stack,
+    dir: &Path,
+    output: &Path,
+    profile: &[u8],
+) -> Result<()> {
     super::check_size(stack.width, stack.height)?;
     if !matches!(stack.bit_depth, 8 | 16) || stack.layers.is_empty() {
         return Err(INVALID.into());
@@ -169,7 +177,7 @@ pub(in crate::layered) fn write(stack: &Stack, dir: &Path, output: &Path, profil
     let mut encoder = Encoder {
         dir,
         channels: Channels::new(dir)?,
-        spaces: vec![],
+        hints: vec![],
         wide,
     };
     let children = stack
@@ -195,7 +203,7 @@ pub(in crate::layered) fn write(stack: &Stack, dir: &Path, output: &Path, profil
         }),
         children: Some(children),
         image_resources: Some(ag_psd::psd::ImageResources {
-            xmp_metadata: resources::blend_xmp(&encoder.spaces),
+            xmp_metadata: resources::layer_xmp(&encoder.hints),
             ..Default::default()
         }),
         ..Default::default()

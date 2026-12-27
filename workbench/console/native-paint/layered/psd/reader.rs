@@ -86,6 +86,10 @@ impl<'a> Decoder<'a> {
             x: left as i32,
             y: top as i32,
             enabled: mask.disabled != Some(true),
+            unlinked: source
+                .additional_info
+                .id
+                .is_some_and(|id| self.metadata.unlinked.contains(&(id as u32))),
             base: base / 255.0,
             density: mask.user_mask_density.unwrap_or(1.0),
             feather: mask.user_mask_feather.unwrap_or(0.0),
