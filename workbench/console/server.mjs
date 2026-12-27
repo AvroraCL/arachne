@@ -533,7 +533,9 @@ const server=http.createServer(async(req,res)=>{
       /^\/api\/projects\/[\w-]{1,100}\/delivery\/dds$/.test(url.pathname);
     const compositionUpload=req.method==='POST'&&req.headers['content-type']==='application/zip'&&
       /^\/api\/projects\/[\w-]{1,100}\/composition$/.test(url.pathname);
-    if(!ddsUpload&&!compositionUpload&&!fleetUpload&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!String(req.headers['content-type']).startsWith('application/json')){send(res,415,{error:'写操作需要JSON'});return;}
+    const trackUpload=req.method==='POST'&&req.headers['content-type']==='application/octet-stream'&&
+      /^\/api\/projects\/[\w-]{1,100}\/soundtrack\/[0-9a-f]{64}$/.test(url.pathname);
+    if(!ddsUpload&&!compositionUpload&&!fleetUpload&&!trackUpload&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!String(req.headers['content-type']).startsWith('application/json')){send(res,415,{error:'写操作需要JSON'});return;}
     const parts=url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
     if(parts.some(p=>p==='..'||p==='.'||p.includes('/')||p.includes('\\')||p.includes('\0')))throw Error('路径无效');
     if(parts[0]!=='api'){
@@ -748,6 +750,16 @@ const server=http.createServer(async(req,res)=>{
       if(currentProjectRevision(id)!==revision){send(res,409,{error:'工程修订已变化'});return;}
       const {deliverFromPanel}=await import('./delivery-service.mjs');
       await deliverFromPanel({id,data:DATA,revision,preset,scan:scan===true,res});return;
+    }
+    if(action==='soundtrack'&&parts.length===5){
+      const {storeTrack,trackFile}=await import('./animation-audio-storage.mjs');
+      if(req.method==='GET'){
+        file(res,trackFile(id,operation));return;
+      }
+      if(!trackUpload||![local,`http://localhost:${PORT}`].includes(req.headers.origin)){
+        send(res,403,{error:'请在本机动画工作区添加音频'});return;
+      }
+      send(res,201,await storeTrack(req,id,operation,url.searchParams.get('revision')));return;
     }
     if(action==='composition'){
       if(req.method!=='GET'&&!extensions.enabled('video'))throw Error('请先启用视频剪辑插件，原有合成仍会保留');

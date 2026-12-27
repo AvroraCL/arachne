@@ -28,6 +28,10 @@ If both ends look identical, compare the position values at each diamond. Check 
 
 Export a small test animation first. To add a title, [create a composition](sequence.html#s2), add a 3D scene and set the camera to follow the animation. For a frozen shot, check for a fixed camera override and confirm that the source range covers the move.
 
+Load a sound under Animation Properties → Audio. New tracks include the original file in editable projects and editable deliveries by default. Identical files are stored once. Check what you intend to share before handing over the project. Muting a track only affects playback and mixing.
+
+Choose Local cache only before importing, or move a selected track to local storage to omit its file from the next archive. Keep the source file because clearing browser data removes local copies. Older projects still use their original browser cache. Choose Collect into project in that browser before saving a portable copy. If the cache is gone, Replace audio keeps the start frame, volume and mute setting.
+
 ## Long sequences and interrupted exports
 
 Choose PNG 序列 (文件夹) and grant access to an output directory. Arachne writes each frame to a dedicated subfolder using the original frame number. With 断点续渲 enabled, keep both the frames and the checksums folder. Select the same parent directory with the same project revision, camera, frame range and settings. Arachne renders missing or damaged frames again. Temporal denoising requires an uninterrupted render.

@@ -1,0 +1,123 @@
+// A short PCM measurement pulse. No external recordings or media tools.
+import {withUVBrowser} from './m01-uv-browser.mjs';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {unzipSync,zipSync} from 'three/addons/libs/fflate.module.js';
+function pulse(){
+  const b=Buffer.alloc(44+9600);
+  b.write('RIFF');b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);
+  b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(48000,24);b.writeUInt32LE(96000,28);
+  b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(9600,40);
+  b.writeInt16LE(8192,44+2*64);
+  return b;
+}
+await withUVBrowser(async({base,project,until,page,errors})=>{
+  const url=id=>base+'/api/projects/'+id;
+  const read=async(id=project)=>(await fetch(url(id))).json();
+  const goto=async(p,id)=>{
+    await p.goto(base+'/paint.html?project='+id,{waitUntil:'domcontentloaded'});
+    await p.locator('[data-area-mode=animation]:enabled').click({timeout:45000});
+    await p.locator('.motion-tabs [data-tab=sound]:visible').first().click();
+  };
+  await goto(page,project);
+  const original=await read(),bytes=pulse();
+  const picker=page.locator('input[aria-label="载入音频文件"]').first();
+  await picker.setInputFiles({name:'脉冲.wav',mimeType:'audio/wav',buffer:bytes});
+  const edited=await until(async()=>{const d=await read();return d.revision===original.revision+1&&d;},'写入音轨');
+  const track=edited.paint.animation.sounds[0];
+  console.log('input',track.name,track.start,track.duration,track.id,track.packed);
+  assert.equal(track.packed,true);
+  const media=id=>url(id)+'/soundtrack/'+track.id;
+  const post=(revision,body)=>fetch(media(project)+'?revision='+revision,{
+    method:'POST',body,headers:{'Content-Type':'application/octet-stream',Origin:base}
+  });
+  const bad=Buffer.from(bytes);bad[100]^=1;
+  assert.equal((await post(original.revision,bytes)).status,409);
+  assert.equal((await post(edited.revision,bad)).status,400);
+  assert.ok(Buffer.from(await (await fetch(media(project))).arrayBuffer()).equals(bytes));
+  if(process.env.ARACHNE_SOUND_EVIDENCE)await page.screenshot({path:process.env.ARACHNE_SOUND_EVIDENCE+'.png'});
+  async function transfer(name){
+    const before=await read();
+    await page.getByRole('button',{name,exact:true}).first().click();
+    const d=await until(async()=>{const p=await read();return p.revision===before.revision+1&&p;},name);
+    return d;
+  }
+  async function archive(d){
+    const job=await (await fetch(url(project)+'/paint/backup',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
+      body:JSON.stringify({revision:d.revision,requestId:'m01-audio-archive-'+d.revision})})).json();
+    assert.ok(job.id,job.error);
+    const done=await until(async()=>{
+      const r=await (await fetch(url(project)+'/jobs/'+job.id)).json();
+      if(r.error||r.status==='failed')throw Error(r.error||'归档失败');
+      return r.status==='completed'&&r;
+    },'归档音轨');
+    return new Uint8Array(await(await fetch(new URL(done.archiveUrl,base))).arrayBuffer());
+  }
+  const local=await transfer('转为仅本机');
+  const {packed,...legacy}=track;
+  assert.deepEqual(local.paint.animation.sounds,[legacy]);
+  assert.equal((await fetch(media(project))).status,404);
+  assert.equal(Object.keys(unzipSync(await archive(local),{filter:f=>f.name.startsWith('editable/audio/')})).length,0);
+  const collected=await transfer('收集到工程');
+  assert.deepEqual(collected.paint.animation.sounds,[track]);
+  const zip=await archive(collected);
+  const entry='editable/audio/'+track.id;
+  const members=unzipSync(zip,{filter:f=>f.name.startsWith('editable/audio/')});
+  assert.deepEqual(Object.keys(members),[entry]);
+  assert.ok(bytes.equals(members[entry]));
+  console.log('PASS cache-only opt-out, collect, exact archive bytes, digest and revision checks');
+  const restore=async blob=>fetch(base+'/api/projects/paint-import',{method:'POST',headers:{'Content-Type':'application/zip',Origin:base},body:blob});
+  const r=await restore(zip);
+  if(!r.ok)throw Error(await r.text());
+  const {id}=await r.json();
+  const reopened=await read(id);
+  assert.deepEqual(reopened.paint.animation.sounds,[track]);
+  const clean=await page.context().browser().newContext({viewport:{width:1570,height:940}});
+  const fresh=await clean.newPage();
+  await goto(fresh,id);
+  const mixed=await fresh.evaluate(async({id,clip})=>{
+    const {soundtrack,audioTracks}=await import('/animation-audio.mjs');
+    const a=soundtrack(()=>id);
+    try{
+      const [layer]=await a.mix(audioTracks(clip),1,clip.fps,4800);
+      return [layer.buffer.length,layer.buffer.getChannelData(0)[64],layer.offset,layer.volume];
+    }finally{a.dispose();}
+  },{id,clip:reopened.paint.animation});
+  assert.equal(mixed[0],4800);
+  assert.ok(Math.abs(mixed[1]-.25)<1/32767);
+  assert.deepEqual(mixed.slice(2),[0,.75]);
+  const dialog=fresh.locator('.motion-export[open]');
+  await fresh.locator('.motion-output').first().click();
+  const set=(name,value)=>dialog.locator('[aria-label="'+name+'"]:is(select,input)').evaluate((el,v)=>{
+    el.value=v;el.dispatchEvent(new Event('change',{bubbles:true}));
+  },value);
+  await set('动画格式','webm');await set('动画输出尺寸','640×360');await set('导出终点','5');
+  const download=fresh.waitForEvent('download',{timeout:60000});
+  await dialog.getByRole('button',{name:'开始导出'}).click();
+  const video=await download;
+  if(process.env.ARACHNE_SOUND_EVIDENCE)await video.saveAs(process.env.ARACHNE_SOUND_EVIDENCE+'.webm');
+  const movie=await readFile(await video.path());
+  const peak=await fresh.evaluate(async bytes=>{
+    const context=new AudioContext({sampleRate:48000});
+    try{
+      const decoded=await context.decodeAudioData(Uint8Array.from(bytes).buffer);
+      return Math.max(...decoded.getChannelData(0).subarray(0,4800).map(Math.abs));
+    }finally{await context.close();}
+  },Array.from(movie));
+  assert.ok(peak>.01);
+  console.log('PASS fresh browser and 5-frame M-01 WebM export, source samples',mixed[0],'audio peak',peak);
+  await clean.close();
+
+  // Damage the member, then recompute ZIP CRCs to exercise the independent archive checksum.
+  const all=unzipSync(zip);
+  all[entry]=bad;
+  const corrupted=await restore(zipSync(all,{level:0}));
+  assert.ok(!corrupted.ok);
+  assert.match((await corrupted.json()).error,/指纹|校验/);
+  delete all[entry];
+  const missing=await restore(zipSync(all,{level:0}));
+  assert.ok(!missing.ok);
+  assert.match((await missing.json()).error,/损坏|缺少|缺失/);
+  console.log('PASS changed and missing audio rejected before opening');
+  assert.deepEqual(errors,[]);
+});

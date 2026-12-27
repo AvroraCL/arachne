@@ -43,6 +43,7 @@ import {execFile} from 'node:child_process';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {ROOT,DATA,read,commit,commitCurrent,currentProjectRevision,forkProject,projectDir,atomic} from './store.mjs';
+import {checkNewSounds} from './animation-audio-storage.mjs';
 import {workspacePathLayout} from './workspace-paths.mjs';
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
 import {legacyBlendNotice,usesLegacyBlend} from './public/model-compatibility.mjs';
@@ -1057,10 +1058,13 @@ export function editPaint(doc,{revision,operations,strokeRequestId},registered,t
   return commitCurrent(doc,revision,(next,checked)=>{
     if(scenePatch){
       if(!checked||!applyCheckedTrackPatch(next.paint,operations[0]))applyProjectRender(next.paint,operations[0]);
+      if(operations[0].op==='animationPatch')checkNewSounds(doc.id,doc.paint.animation,next.paint.animation);
       if(!checked)validate(next,{checkPending:false,checkedPatch:operations[0].op});
       return next;
     }
     const edited=applyOperations(next,operations,registered,{compact:true,textureSeeds,created:options.created});
+    if(operations.some(o=>o.op==='animation'||o.op==='animationPatch'))
+      checkNewSounds(doc.id,doc.paint.animation,edited.paint.animation);
     installSlotSeeds(doc,textureSeeds);
     if(receipt)edited.strokeSaveReceipts=processStrokeQueue({check:'appendReceipt',receipt,receipts:next.strokeSaveReceipts??[]});
     return edited;

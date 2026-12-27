@@ -46,6 +46,8 @@ Signed-feed desktop builds expose **Settings → Update Center**. Source workben
 
 ## Project compatibility
 
+Projects with embedded animation audio use asset schema 3. Open them in the version that saved them if an older reader cannot load the media. To omit audio for an older reader, switch all tracks to local storage, save a separate copy and supply the sound files separately.
+
 Selecting a file displays a read-only summary and, where available, a model thumbnail without painted materials. Open an upgraded copy to create a local project. The original file is preserved. Export a separate `.arcd` and keep the matching application before editing across versions.
 
 - Formats v1 and v2 open after validation. Older files may lack environment metadata. Some delivery archives require an existing registered model.

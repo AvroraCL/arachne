@@ -20,6 +20,7 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
   let selectedRig,selectedSurface;
   let tab='keys',currentBone,currentShape,currentStrip=0,currentDriver=0,brush,oldClip,oldId,oldTarget;
   let currentClip=0,currentAction=0,oldFrame,currentSound=0,currentPose=0,oldPreview;
+  let packAudio=true;
   const settings={limit:4,threshold:.01,blend:.10,radius:36,value:1,amount:.015,axis:0,normalize:true,smooth:false,mirror:false};
   const closeBrush=()=>{if(brush){brush.close();brush=null;s.preview();}};
   const visit=key=>{
@@ -402,10 +403,12 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
   function sound(){
     const tracks=audioTracks(s.clip);
     const update=sounds=>save({audio:undefined,sounds});
+    const destination=()=>packAudio?s.document:undefined;
+    pick('导入方式',[[1,'随工程保存'],[0,'仅本机缓存']],+packAudio,v=>packAudio=!!+v);
     row(files('载入音频','audio/*',async files=>{
       if(tracks.length+files.length>16)throw Error('最多支持 16 条音轨');
-      const sounds=tracks.slice(),start=s.frame;
-      for(const f of files)sounds.push(await s.audio.load(f,start));
+      const sounds=tracks.slice(),start=s.frame,project=destination();
+      for(const f of files)sounds.push(await s.audio.load(f,start,{project}));
       currentSound=tracks.length;
       return {audio:undefined,sounds};
     },true));
@@ -414,12 +417,23 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
       const a=tracks[currentSound];
       pick('当前音轨',tracks.map((t,i)=>[i,(i+1)+'　'+t.name]),currentSound,v=>{currentSound=+v;show();});
       const patch=p=>update(tracks.map(t=>t===a?{...a,...p}:t));
-      heading(a.name+'　'+a.duration.toFixed(2)+' s');
+      heading(a.name+'　'+a.duration.toFixed(2)+' s　'+(a.packed?'随工程保存':'仅本机'));
       scalar('音频起点',a.start,-100000,100000,1,start=>patch({start}));
       scalar('音量',a.volume,0,1,.01,volume=>patch({volume}));
       row(act(a.muted?'取消静音':'静音',()=>patch({muted:!a.muted})),act('移除音频',()=>update(tracks.filter(t=>t!==a))));
+      const replace=files('替换音频','audio/*',async([file])=>{
+        const t=await s.audio.load(file,a.start,{project:destination()});
+        return {audio:undefined,sounds:tracks.map(old=>old===a?{...t,volume:a.volume,muted:a.muted}:old)};
+      });
+      const collect=act(a.packed?'转为仅本机':'收集到工程',async()=>{
+        const {id,revision}=s.document;
+        const t=await s.audio.changeStorage(s.document,a);
+        if(s.document?.id!==id||s.document.revision!==revision)throw Error('工程已变化，请重新选择音轨');
+        await patch(t);
+      });
+      row(collect,replace);
     }
-    tip('可多选文件从当前帧开始混音。波形随工程保存，原音频缓存在本机浏览器中。');
+    tip('可多选文件从当前帧开始混音。随工程保存会将原音频写入交付包，分享前请检查。仅本机的音频可手动收集。');
   }
   function clipRanges(){
     const {clips=[],start,end,preview}=s.clip;

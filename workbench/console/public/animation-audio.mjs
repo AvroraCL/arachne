@@ -9,6 +9,29 @@ export function waveform(channels,length,count=2048){
   return peaks;
 }
 const url=id=>new URL('/animation-audio/'+id,location.origin).href;
+const trackURL=(project,id)=>'/api/projects/'+encodeURIComponent(project)+'/soundtrack/'+encodeURIComponent(id);
+async function fingerprint(bytes){
+  const digest=await crypto.subtle.digest('SHA-256',bytes);
+  return [...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join('');
+}
+async function attach(doc,id,blob){
+  const response=await fetch(trackURL(doc.id,id)+'?revision='+doc.revision,{
+    method:'POST',headers:{'Content-Type':'application/octet-stream'},body:blob
+  });
+  if(!response.ok)throw Error((await response.json()).error||'无法在工程内保存音频');
+}
+async function local(id,name){
+  const response=await (await caches.open('arachne-soundtrack-v1')).match(url(id));
+  if(!response)throw Error('本机缺少音频，请替换或静音 '+name);
+  return response;
+}
+async function packedBytes(project,track){
+  const response=await fetch(trackURL(project,track.id));
+  if(!response.ok)throw Error('工程缺少音频，请替换或静音 '+track.name);
+  const bytes=await response.arrayBuffer();
+  if(await fingerprint(bytes)!==track.id)throw Error('工程音频校验失败，请重新选择文件 '+track.name);
+  return bytes;
+}
 export const audioTracks=clip=>clip.sounds?.length?clip.sounds:clip.audio?[clip.audio]:[];
 export const rate=48000;
 
@@ -25,41 +48,55 @@ export function mixBlock(layers,first,count){
   for(let i=0;i<data.length;i++)data[i]=Math.min(1,Math.max(-1,data[i]));
   return data;
 }
-export function soundtrack(){
+export function soundtrack(projectId=()=>null){
   let ctx,token=0;
   const nodes=[],decoded=new Map();
   function context(){return ctx??=new AudioContext({sampleRate:rate});}
-  async function load(file,start,{embedded=false}={}){
+  async function load(file,start,{embedded=false,project}={}){
     if(file.size>64*1024*1024)throw Error('音频超过 64 MiB，请先裁剪');
     const bytes=await file.arrayBuffer();
-    const digest=await crypto.subtle.digest('SHA-256',bytes);
-    const id=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join('');
+    const id=await fingerprint(bytes);
     const audio=await context().decodeAudioData(bytes);
     const peaks=waveform(Array.from({length:audio.numberOfChannels},(_,i)=>audio.getChannelData(i)),audio.length);
-    if(embedded){
+    if(project){
+      await attach(project,id,file);
+    }else if(embedded){
       decoded.clear();
       decoded.set(id,audio);
     }else{
       const store=await caches.open('arachne-soundtrack-v1');
       await store.put(url(id),new Response(file));
     }
-    return {id,name:file.name,peaks,start,volume:.75,muted:false,duration:audio.duration};
+    return {id,name:file.name,peaks,start,volume:.75,muted:false,duration:audio.duration,...(project?{packed:true}:{})};
+  }
+  async function changeStorage(doc,track){
+    if(track.packed){
+      const bytes=await packedBytes(doc.id,track);
+      const store=await caches.open('arachne-soundtrack-v1');
+      await store.put(url(track.id),new Response(bytes));
+      return {...track,packed:undefined};
+    }
+    const blob=await (await local(track.id,track.name)).blob();
+    await attach(doc,track.id,blob);
+    return {...track,packed:true};
   }
   async function mix(tracks,start,fps,samples,cancelled=()=>false){
-    const layers=[];
-    for(const key of decoded.keys())if(!tracks.some(t=>t.id===key))decoded.delete(key);
+    const layers=[],project=projectId();
+    const key=t=>t.packed?project+'/'+t.id:t.id;
+    for(const k of decoded.keys())if(!tracks.some(t=>key(t)===k))decoded.delete(k);
     for(const t of tracks){
       const offset=Math.round((t.start-start)*rate/fps);
       if(t.muted||!t.volume||offset>=samples||offset+t.duration*rate<=0)continue;
       if(cancelled())break;
-      if(!decoded.has(t.id)){
-        const response=await (await caches.open('arachne-soundtrack-v1')).match(url(t.id));
-        if(!response)throw Error('本机缺少音频，请重新载入或静音 · '+t.name);
-        const buffer=await context().decodeAudioData(await response.arrayBuffer());
+      const k=key(t);
+      if(!decoded.has(k)){
+        const bytes=t.packed?await packedBytes(project,t):await (await local(t.id,t.name)).arrayBuffer();
         if(cancelled())break;
-        decoded.set(t.id,buffer);
+        const buffer=await context().decodeAudioData(bytes);
+        if(cancelled())break;
+        decoded.set(k,buffer);
       }
-      layers.push({buffer:decoded.get(t.id),offset,volume:t.volume});
+      layers.push({buffer:decoded.get(k),offset,volume:t.volume});
     }
     return layers;
   }
@@ -83,5 +120,5 @@ export function soundtrack(){
       source.start(now+(when-elapsed),skip,length-when);
     }
   }
-  return {load,start,stop,mix,dispose(){stop();ctx?.close();decoded.clear();}};
+  return {load,changeStorage,start,stop,mix,dispose(){stop();ctx?.close();decoded.clear();}};
 }

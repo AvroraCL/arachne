@@ -53,7 +53,7 @@ export function createSession(project,getView,error,previewPending){
   let selection=new Set(),clipboard=[],preCut,posePreview=null;
   let joints=new Set(),snap=studio.frameSnap;
   let inactiveCache,filter='';
-  const audio=soundtrack();
+  const audio=soundtrack(()=>id);
   const listeners=new Set(),doc=()=>project.document;
   const track=()=>clip.tracks.find(t=>same(t,current));
   const key=()=>track()?.keys.find(k=>k.frame===frame);
