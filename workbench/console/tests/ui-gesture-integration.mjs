@@ -227,11 +227,26 @@ export async function verifyGestures({page,invoke,doc,out}){
   await repeatPen();
   assert.deepEqual(tile(saved),tile(await doc()));
   await check('texture-pen-replayed');
+  const tools=page.locator('.texture-pages:visible').first();
+  await page.setViewportSize({width:1600,height:960});
+  await tools.locator('[data-stroke-index] label').first().click({button:'right'});
+  await page.getByRole('menuitem',{name:'在视口编辑蒙版'}).click();
+  before=await doc();await start();await pathOn(surface,curve);
+  saved=await written(before.revision);
+  await tools.locator('[data-surface]:enabled').waitFor();
+  assert.ok(tile(saved).layers.at(-1).mask);
+  const repeatMask=await stop('texture-mask','stroke');
+  await page.keyboard.press('Escape');
+  await undo();await page.setViewportSize({width:1480,height:920});
+  await repeatMask();
+  assert.deepEqual(tile(saved),tile(await doc()));
+  await check('texture-mask-replayed');
+  await undo();
+  await run({op:'set',target:'texture.brush',value:true});
   await undo();await page.setViewportSize({width:1600,height:960});
   await run({op:'set',target:'texture.opacity',value:73},{op:'set',target:'texture.hardness',value:42});
   // Each repair must be self-contained: clear the selected tool and donor,
   // change the view dimensions, then verify the actual per-channel asset IDs.
-  const tools=page.locator('.texture-pages:visible').first();
   const tool=tools.locator('select[aria-label="三维笔刷"]');
   await run({op:'set',target:'texture.tool',value:'path'},
     {op:'set',target:'texture.pattern.shape',value:'rain'},

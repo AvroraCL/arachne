@@ -1,11 +1,8 @@
 import {channelSpecs} from './paint-channels.mjs';
 
-// tilePng has already validated the file and normalized R as opaque gray.
-// Read only IHDR. Ordinary 8-bit edits never spawn a codec worker.
-export async function scalarBrush(base,channel,side,signal){
-  if(channelSpecs[channel].type!=='scalar'||new Uint8Array(await base.slice(24,25).arrayBuffer())[0]!==16)return;
+function codecSession(signal){
   signal.throwIfAborted();
-  let worker,loaded=false;
+  let worker;
   function send(message){
     signal.throwIfAborted();
     return new Promise((resolve,reject)=>{
@@ -18,6 +15,24 @@ export async function scalarBrush(base,channel,side,signal){
       try{worker.postMessage(message);}catch(e){clear();reject(e);}
     });
   }
+  return {send,close:()=>worker?.terminate()};
+}
+
+// The mask worker streams a row at a time. A null result means remove the
+// mask; false means a repeated stroke had no effect and needs no undo step.
+export async function paintStrokeMask(side,runs,previous,reveal,signal){
+  const {send,close}=codecSession(signal);
+  try{
+    return await send({blob:new Blob(previous?[runs,previous]:[runs]),editMask:side,split:runs.byteLength,reveal});
+  }finally{close();}
+}
+
+// tilePng has already validated the file and normalized R as opaque gray.
+// Read only IHDR. Ordinary 8-bit edits never spawn a codec worker.
+export async function scalarBrush(base,channel,side,signal){
+  if(channelSpecs[channel].type!=='scalar'||new Uint8Array(await base.slice(24,25).arrayBuffer())[0]!==16)return;
+  const {send,close}=codecSession(signal);
+  let loaded=false;
   return {
     fitMask:blob=>send({blob,maskSide:side}),
     fitOverlay:blob=>send({blob,overlaySide:side}),
@@ -36,6 +51,6 @@ export async function scalarBrush(base,channel,side,signal){
       await send({blob,opacity,mask,origin});
     },
     finish:()=>loaded?send({}):base,
-    close:()=>worker?.terminate()
+    close
   };
 }

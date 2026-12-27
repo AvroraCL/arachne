@@ -34,6 +34,11 @@ export function texturePanel(root,project,bridge,visit){
       <div class="texture-line"><label>三维笔刷</label><select aria-label="三维笔刷">
         <option value="paint">绘制</option><option value="path">路径材质</option><option value="clone">仿制 (Alt 取样)</option><option value="smear">涂抹</option>
       </select></div>
+      <div class="texture-line" data-mask-tool hidden>
+        <span></span>
+        <button type="button" data-erase aria-pressed="true" title="在模型上隐藏这条笔触的局部">擦除</button>
+        <button type="button" data-restore aria-pressed="false" title="在模型上恢复这条笔触的局部">恢复</button>
+      </div>
       <div data-path hidden></div>
       <details data-sync hidden><summary>同步修复通道</summary><div></div></details>
       <div class="texture-line"><button type="button" data-surface aria-pressed="false" title="拖动笔刷跨瓦片绘制，松开保存，Esc 退出">视口绘制</button>
@@ -107,19 +112,46 @@ export function texturePanel(root,project,bridge,visit){
     syncChannels.querySelector('div').append(label);
   }
   const path=find('[data-path]'),settings=pathControls(path);
+  const maskTool=find('[data-mask-tool]'),surface=find('[data-surface]');
+  const surfaceLabel=surface.textContent,surfaceHint=surface.title;
+  let maskTarget,maskChannel;
+  function setMaskMode(reveal){
+    if(!maskTarget)return;
+    // Replace rather than mutate the target. In-flight strokes keep their mode.
+    maskTarget={...maskTarget,reveal};
+    maskTool.querySelector('[data-erase]').setAttribute('aria-pressed',String(!reveal));
+    maskTool.querySelector('[data-restore]').setAttribute('aria-pressed',String(reveal));
+  }
+  maskTool.querySelector('[data-erase]').onclick=()=>setMaskMode(false);
+  maskTool.querySelector('[data-restore]').onclick=()=>setMaskMode(true);
+  function brushOptions(){
+    const mode=maskTarget?'paint':tool.value;
+    maskTool.hidden=!maskTarget;
+    tool.closest('.texture-line').hidden=!!maskTarget;
+    surface.textContent=maskTarget?'完成':surfaceLabel;
+    surface.title=maskTarget?'退出蒙版编辑 (Esc)':surfaceHint;
+    path.hidden=mode!=='path';
+    find('[data-pen]').hidden=find('[data-hardness]').hidden=hardness.hidden=!path.hidden;
+    syncChannels.hidden=mode==='paint';
+  }
+  function leaveMask(){
+    if(!maskTarget)return;
+    maskTarget=maskChannel=null;
+    panel.querySelector('[data-editing-mask]')?.removeAttribute('data-editing-mask');
+    brushOptions();
+  }
   tool.onchange=()=>{
     brush.clearSource();
-    path.hidden=tool.value!=='path';
-    find('[data-pen]').hidden=find('[data-hardness]').hidden=hardness.hidden=!path.hidden;
-    syncChannels.hidden=tool.value==='paint';
+    brushOptions();
     status.textContent=tool.value==='clone'?'按 Alt 单击取样，拖动仿制':'';
   };
   const patches=strokeCache();
   const releasePatches=event=>{if(event.detail?.cleared)patches.clear();};
   updateTextureUsage(patches,{textures:[],sources:[],get images(){return patches.size;}});
   window.addEventListener('texture-cache-change',releasePatches);
-  const brush=viewportBrush({bridge,patches,button:find('[data-surface]'),diameter:find('[aria-label="视口画笔直径"]'),opacity,hardness,status,run,
-    read:()=>({doc:read(),slot,channel:channel.value,color:color.value,locked,mode:tool.value,pressure:pressure.value,pattern:tool.value==='path'?settings():null,
+  const brush=viewportBrush({bridge,patches,button:surface,diameter:find('[aria-label="视口画笔直径"]'),opacity,hardness,status,run,onDisarm:leaveMask,
+    read:()=>({doc:read(),slot,channel:channel.value,color:color.value,locked,maskTarget,mode:maskTarget?'paint':tool.value,
+      pressure:pressure.value,pattern:!maskTarget&&tool.value==='path'?settings():null,
       channels:[...new Set([channel.value,...Array.from(syncChannels.querySelectorAll('input:checked'),n=>n.value)])]})});
   function select(value,loadColor=true){
     number.value=value;
@@ -132,6 +164,11 @@ export function texturePanel(root,project,bridge,visit){
     strokeMenu?.close();
     rows.replaceChildren();
     const layers=current?.layers?.filter(l=>l.channel===channel.value)??[];
+    if(maskTarget){
+      const layer=layers[maskTarget.index];
+      if(value!==maskTarget.number||maskChannel!==channel.value||layer?.asset!==maskTarget.asset||!layer.visible||!layer.opacity)
+        brush.disarm(false);
+    }
     layers.forEach((layer,index)=>{
       const row=document.createElement('div');
       row.className='texture-line';
@@ -144,10 +181,12 @@ export function texturePanel(root,project,bridge,visit){
       const name=({clone:'仿制',smear:'涂抹',paint:'笔触'})[layer.mode]+' '+(index+1);
       row.querySelector('span').textContent=name;
       row.dataset.strokeIndex=index;
+      if(maskTarget?.index===index)row.dataset.editingMask='';
       const change=async (patch,revision)=>{
         if(!row.isConnected||panel.hidden||revision!==undefined&&read()?.revision!==revision){
           status.textContent='笔触已变化，请重新选择';return;
         }
+        if(maskTarget&&(patch.duplicate||patch.remove||patch.moveTo!==undefined))brush.disarm(false);
         if(await run(async()=>{
           abort=new AbortController();
           await updateStroke(read(),slot,channel.value,value,index,patch,bridge,abort.signal,patches);
@@ -163,6 +202,19 @@ export function texturePanel(root,project,bridge,visit){
         strokeMenu??=createContextActions('瓦片笔触操作',error=>status.textContent=error.message);
         const revision=read()?.revision,apply=patch=>()=>change(patch,revision);
         strokeMenu.open(event,name,[
+          {label:'在视口编辑蒙版',icon:'brush',enabled:layer.visible&&layer.opacity>0,run:()=>{
+            if(!row.isConnected||panel.hidden||locked||bridge.busy()||read()?.revision!==revision){
+              status.textContent='笔触已变化，请重新选择';return;
+            }
+            brush.disarm(false);
+            maskChannel=channel.value;
+            maskTarget={number:value,index,asset:layer.asset,reveal:false};
+            maskTool.querySelector('span').textContent=name+' 蒙版';
+            row.dataset.editingMask='';
+            setMaskMode(false);brushOptions();brush.arm();
+            maskTool.scrollIntoView({block:'nearest'});
+          }},
+          null,
           {label:'上移一层',icon:'moveUp',enabled:index<layers.length-1,run:apply({moveTo:index+1})},
           {label:'下移一层',icon:'moveDown',enabled:index>0,run:apply({moveTo:index-1})},
           {label:'复制笔触',icon:'copy',run:apply({duplicate:true})},

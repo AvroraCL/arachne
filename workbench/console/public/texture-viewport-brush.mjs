@@ -7,7 +7,7 @@ import {maxTileEdits,tileSize,textureLayout} from './texture-layout.mjs';
 import {repairOverlay} from './texture-repair.mjs';
 import {cloneSource} from './texture-clone-source.mjs';
 import {textureBrushCursor} from './texture-brush-cursor.mjs';
-import {appendStroke,pageCanvas,strokeSources,strokeSurfaces} from './texture-layers.mjs';
+import {appendStroke,pageCanvas,strokeSources,strokeSurfaces,updateStroke} from './texture-layers.mjs';
 import {penPressure} from './studio-runtime.mjs';
 
 const pressureAxes={size:1,opacity:2,both:3};
@@ -49,7 +49,7 @@ function softSegment(s,x,y,ink,pressure){
   }
 }
 
-export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,status,read,run}){
+export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,status,read,run,onDisarm}){
   let stroke,pending,controller,workspace;
   let source,cursor;
   function clearSource(){source?.dispose();source=null;}
@@ -78,9 +78,10 @@ export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,s
     window.removeEventListener('keydown',escape,true);
     window.removeEventListener('blur',cancel);
     status.textContent='';
+    onDisarm?.();
   }
-  button.onclick=()=>{
-    if(active()){disarm();return;}
+  function arm(){
+    if(active())return;
     bridge.textureSetBrush?.disarm();
     bridge.textureSetBrush=brush;button.setAttribute('aria-pressed','true');
     cursor=textureBrushCursor(diameter,()=>!!stroke,hardness);
@@ -88,8 +89,11 @@ export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,s
     workspace=button.closest('#workspace');workspace?.setAttribute('data-texture-brush','');
     window.addEventListener('keydown',escape,true);
     window.addEventListener('blur',cancel);
-    status.textContent=read().mode==='clone'?'Alt 单击取样，拖动仿制':'在三维视口拖动绘制，Esc 退出';
-  };
+    const {maskTarget,mode}=read();
+    status.textContent=maskTarget?'在模型上拖动修改蒙版，Esc 退出':
+      mode==='clone'?'Alt 单击取样，拖动仿制':'在三维视口拖动绘制，Esc 退出';
+  }
+  button.onclick=()=>active()?disarm(false):arm();
   function append(s,e){
     // A release reports zero even on a hard stroke. Keep the last contact
     // value, and record calibrated samples so another tablet can replay them.
@@ -160,7 +164,7 @@ export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,s
     if(e.type==='pointerdown'&&e.button!==0)cursor.hide();
     if(e.type==='pointerdown'){
       if(e.button!==0||e.target.tagName!=='CANVAS')return false;
-      const {mode,channels,pattern}=read();
+      const {mode,channels,pattern,maskTarget}=read();
       if(pattern&&Array.from(button.closest('.texture-pages').querySelectorAll('[data-path] input')).some(n=>!n.closest('[hidden]')&&!n.reportValidity()))return true;
       if(e.altKey){
         if(mode!=='clone')return false;
@@ -185,14 +189,14 @@ export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,s
       const rect=view.getBoundingClientRect(),canvas=document.createElement('canvas');
       canvas.width=Math.round(rect.width);canvas.height=Math.round(rect.height);
       const ctx=canvas.getContext('2d',{willReadFrequently:true});
-      const ink=textureInk(channel,color);
+      const ink=maskTarget?(maskTarget.reveal?'#ffffff':'#000000'):textureInk(channel,color);
       const radius=diameter.valueAsNumber/2;
       ctx.strokeStyle=ctx.fillStyle=ink;ctx.lineWidth=2*radius;ctx.lineCap='round';
       canvas.className='udim-stroke-preview';canvas.style.opacity=String(.75*opacity.valueAsNumber/100);view.append(canvas);
       view.setPointerCapture(e.pointerId);
       const offset=anchor?[anchor[0]-e.clientX+rect.left,anchor[1]-e.clientY+rect.top]:undefined;
       const axes=!pattern&&e.pointerType==='pen'?pressureAxes[pressure]:0;
-      stroke={view,viewport,mode,offset,channels,pattern,points:[],pointer:e.pointerId,doc,slot,channel,ink:pattern?color:ink,rect,canvas,ctx,radius,
+      stroke={view,viewport,mode,offset,channels,pattern,maskTarget,points:[],pointer:e.pointerId,doc,slot,channel,ink:pattern?color:ink,rect,canvas,ctx,radius,
         opacity:opacity.valueAsNumber,hardness:pattern?100:hardness.valueAsNumber,pressure,axes,
         left:canvas.width,top:canvas.height,right:0,bottom:0};
       status.textContent=slot+'　'+textureLabel(channel)+'　Esc 取消笔触';
@@ -213,8 +217,9 @@ export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,s
         preparePath(done);
         const tiles=projectStroke(done);
         if(!tiles.length)throw Error('请在「'+done.slot+'」的可见 UV 表面绘制');
-        if(done.path)recordedGesture?.({op:'stroke',target:'texture.brush',writes:1,value:{
+        const gesture=done.path&&{op:'stroke',target:'texture.brush',writes:1,value:{
           slot:done.slot,channel:done.channel,ink:done.ink,diameter:2*done.radius,
+          ...(done.maskTarget?{maskTarget:done.maskTarget}:{}),
           ...(done.opacity===100?{}:{opacity:done.opacity}),
           ...(done.hardness===100?{}:{hardness:done.hardness}),
           ...(done.axes?{pressure:done.pressure}:{}),
@@ -223,7 +228,13 @@ export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,s
           ...(done.pattern?{pattern:done.pattern}:{}),
           width:done.canvas.width,height:done.canvas.height,path:done.path,
           scale:done.viewport.udimSurface().camera.projectionMatrix.elements[0]
-        }});
+        }};
+        if(gesture){
+          // Only a changed mask consumes an undo step. Record it on success.
+          const capture=recordedGesture;
+          if(done.maskTarget)done.record=()=>{if(capture===recordedGesture)capture?.(gesture);};
+          else capture?.(gesture);
+        }
         queue.push({...done,tiles});
         // Capture projection now, then composite against the previous stroke's
         // saved result. Never reproject a queued stroke after the camera moves.
@@ -258,7 +269,11 @@ export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,s
     const mask=s.ctx.getImageData(x,y,width,height);
     if(s.pattern)s.crop=[x,y,width,height];
     const tileSizes=layout.tiles.filter(t=>t.size&&t.size!==layout.size).map(t=>[t.number,t.size]);
-    return projectUdimStroke(layout.size,triangles,mask,{offset:s.offset,smear,stamp:!!s.pattern,tileSizes,opacity:s.opacity});
+    const tiles=projectUdimStroke(layout.size,triangles,mask,{offset:s.offset,smear,stamp:!!s.pattern,tileSizes,opacity:s.opacity});
+    if(!s.maskTarget)return tiles;
+    const hit=tiles.filter(t=>t.number===s.maskTarget.number);
+    if(!hit.length)throw Error('请在瓦片 '+s.maskTarget.number+' 对应的模型表面绘制');
+    return hit;
   }
   async function drain(first,signal){
     let revision=first.revision;
@@ -266,14 +281,23 @@ export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,s
       const {doc,slot}=read(),item=queue[0];
       if(slot!==item.slot||doc?.id!==first.id||doc.revision!==revision)
         throw Error('工程已更新，未写入剩余笔触');
-      await finish(doc,item,signal);
+      const changed=await finish(doc,item,signal);
       queue.shift().canvas.remove();
+      if(changed===false)continue;
+      item.record?.();
       revision++;
       if(stroke?.doc.revision===revision-1)stroke.doc=read().doc;
     }
   }
   async function finish(doc,item,signal){
     const {slot,channel,tiles,ink,mode='paint',channels,pattern}=item;
+    if(item.maskTarget){
+      const {number,index,reveal}=item.maskTarget;
+      const changed=await updateStroke(doc,slot,channel,number,index,null,bridge,signal,patches,
+        {...item.maskTarget,runs:tiles[0].runs});
+      if(!signal.aborted)status.textContent=changed?'已'+(reveal?'恢复':'擦除')+'笔触 '+(index+1)+' 的局部':'蒙版无变化';
+      return changed;
+    }
     const layout=textureLayout(doc,slot);
     if(new Set([...layout.tiles,...tiles].map(t=>t.number)).size>100)throw Error('最多 100 个瓦片');
     const files=[],edits=[],allocate=strokeSurfaces(),targets=mode==='paint'?[channel]:channels;
@@ -317,7 +341,7 @@ export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,s
     const ctx=canvas.getContext('2d',{willReadFrequently:true});
     ctx.strokeStyle=ctx.fillStyle=ink;ctx.lineWidth=diameter;ctx.lineCap='round';
     const saved={slot,doc,viewport,scale,canvas,ctx,radius:diameter/2,left:width,top:height,right:0,bottom:0,
-      channel,ink,mode,channels,offset,pattern,opacity,hardness,axes:pressureAxes[value.pressure],points:[],playback:true};
+      channel,ink,mode,channels,maskTarget:value.maskTarget,offset,pattern,opacity,hardness,axes:pressureAxes[value.pressure],points:[],playback:true};
     let next=0;
     const marker=offset?document.createElement('span'):null;
     if(marker){
@@ -354,10 +378,12 @@ export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,s
       if(!tiles.length)throw Error('回放笔触没有覆盖目标材质');
       if(read().doc?.revision!==doc.revision)throw Error('工程已变化');
       issue();
-      if(!await run(()=>finish(doc,{...saved,tiles},signal)))throw Error('回放笔触未保存');
+      if(!await run(async()=>{
+        if(await finish(doc,{...saved,tiles},signal)===false)throw Error('回放未改变蒙版');
+      }))throw Error(status.textContent||'回放笔触未保存');
     }finally{canvas.remove();marker?.remove();}
   });
-  return {disarm,clearSource,isEditing:()=>!!pending||!!stroke,async flush(){
+  return {arm,disarm,clearSource,isEditing:()=>!!pending||!!stroke,async flush(){
     if(stroke)throw Error('请先结束当前笔触');
     if(pending&&!await pending)throw Error('笔触未保存，未切换历史记录');
   }};

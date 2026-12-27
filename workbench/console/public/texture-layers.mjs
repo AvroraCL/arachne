@@ -1,7 +1,7 @@
 import {editStrokeStack,maxStrokePadding,readTile,tileMap,tileSize,textureLayout} from './texture-layout.mjs';
 import {bitmapForTile,tilePng} from './texture-output.mjs';
 import {channelSpecs} from './paint-channels.mjs';
-import {scalarBrush} from './texture-scalar-brush.mjs';
+import {paintStrokeMask,scalarBrush} from './texture-scalar-brush.mjs';
 
 export function pageCanvas(width,height=width){
   const canvas=document.createElement('canvas');
@@ -114,12 +114,20 @@ async function scalarLayer(blob,side,fit){
   if(header.getUint32(16)===side&&header.getUint32(20)===side&&header.getUint8(28)===0)return blob;
   if(header.getUint8(24)===16)return fit(blob);
 }
-export async function updateStroke(doc,slot,channel,number,index,change,bridge,signal,patches){
+export async function updateStroke(doc,slot,channel,number,index,change,bridge,signal,patches,maskStroke){
   const layout=textureLayout(doc,slot),side=tileSize(layout,number);
   const previous=layout.tiles.find(t=>t.number===number)?.layers?.filter(l=>l.channel===channel)??[];
+  const read=id=>readTile(doc.id,id,signal);
+  if(maskStroke){
+    const target=previous[index];
+    if(!target?.visible||!target.opacity||target.asset!==maskStroke.asset)throw Error('请重新选择可见笔触');
+    const old=target.mask&&await read(target.mask);
+    const mask=await paintStrokeMask(side,maskStroke.runs,old,maskStroke.reveal,signal);
+    if(mask===false)return false;
+    change={mask};
+  }
   const layers=editStrokeStack(previous,index,change);
   const files=[],edit={number,channel,index,...change};
-  const read=id=>readTile(doc.id,id,signal);
   const base=channelSpecs[channel].type==='scalar'
     ?await tilePng(doc,slot,number,channel,signal,true):await read(previous[0].source);
   const brush=await scalarBrush(base,channel,side,signal);
@@ -145,7 +153,7 @@ export async function updateStroke(doc,slot,channel,number,index,change,bridge,s
   try{
     if(!brush)await draw(ctx,base,channel);
     if(change.mask){
-      edit.mask=add(files,await fittedMask(change.mask),'mask.'+number);
+      edit.mask=add(files,maskStroke?change.mask:await fittedMask(change.mask),'mask.'+number);
       layers[index].mask=files[edit.mask];
     }
     for(const layer of layers){
@@ -188,5 +196,6 @@ export async function updateStroke(doc,slot,channel,number,index,change,bridge,s
     edit.output=add(files,brush?await brush.finish():await png(canvas),channel+'.'+number);
     signal.throwIfAborted();
     await bridge.importProjectMaps(files,{id:doc.id,revision:doc.revision},{slot,channel,edits:[edit]});
+    return true;
   }finally{brush?.close();if(canvas)canvas.width=1;if(overlay)overlay.width=1;}
 }

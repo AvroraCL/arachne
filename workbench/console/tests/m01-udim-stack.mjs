@@ -118,4 +118,52 @@ await withUVBrowser(async({page,project,base,until})=>{
   assert.equal((await pixels(warm)).compare(await pixels(cold)),0);
   console.log('PASS M-01 opacity edit with hot and empty stroke caches');
   console.log('PASS M-01 reorder',overlap,'opaque pixels, duplicate, independent visibility and three undos');
+
+  await write(undo);
+  const diameter=panel.locator('[aria-label="视口画笔直径"]');
+  const maskTool=panel.locator('[data-mask-tool]');
+  const edit=async()=>{
+    await row(1).locator('label').click({button:'right'});
+    await item('在视口编辑蒙版').click();
+    await maskTool.waitFor();
+    assert.equal(await armed.textContent(),'完成');
+    assert.ok(await row(1).getAttribute('data-editing-mask')!==null);
+  };
+  const dab=()=>page.mouse.click(box.x+box.width*.55,box.y+box.height*.44);
+  await edit();
+  await diameter.fill('10');
+  const cut=await write(dab);
+  const mask=tile(cut).layers[1].mask;
+  assert.ok(mask);
+  assert.deepEqual(tile(cut).layers,[b,{...a,mask}]);
+  const png=new Uint8Array(await (await fetch(url+'/paint/assets/'+mask)).arrayBuffer());
+  assert.equal(png[24],16);
+  const masked=await pixels(cut);
+  let removed=0,kept=0;
+  for(let i=0;i<third.length;i+=4){
+    if(third[i]===255&&third[i+2]===0&&second[i]===0&&second[i+2]===255){
+      if(masked[i]===0&&masked[i+2]===255)removed++;
+      if(masked[i]===255&&masked[i+2]===0)kept++;
+    }
+  }
+  assert.ok(removed>0&&kept>0);
+  if(process.env.ARACHNE_BRUSH_EVIDENCE)await page.screenshot({path:process.env.ARACHNE_BRUSH_EVIDENCE+'-mask.png'});
+  await page.keyboard.press('Escape');
+  assert.equal(await armed.getAttribute('aria-pressed'),'false');
+  assert.ok(await maskTool.isHidden());
+  assert.deepEqual(tile(await write(undo)),tile(redone));
+  await page.locator('#redo:enabled').waitFor({state:'attached'});
+  assert.deepEqual(tile(await write(()=>page.keyboard.press('Control+Shift+z'))),tile(cut));
+  await edit();
+  await maskTool.locator('[data-restore]').click();
+  await diameter.fill('30');
+  const clean=await write(dab);
+  assert.deepEqual(tile(clean).layers,[b,a]);
+  assert.equal((await pixels(clean)).compare(third),0);
+  await dab();
+  await until(async()=>(await panel.locator('output').textContent())==='蒙版无变化','unchanged mask');
+  assert.equal((await doc()).revision,clean.revision);
+  await armed.click();
+  assert.ok(await maskTool.isHidden());
+  console.log('PASS M-01 viewport mask erased',removed,'pixels, kept',kept,'and restored the original after undo/redo');
 });

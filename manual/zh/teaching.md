@@ -100,6 +100,8 @@ Esc 或 `arachne ui cancel --project PROJECT_ID --json` 可中止回放。已提
 
 三维笔刷用 `texture.pressure` 选择 `none`、`size`、`opacity` 或 `both`。只有实际使用笔压时，录制的 `value` 才包含 `pressure`（`size`、`opacity` 或 `both`）。此时 `path` 每一行为 `[毫秒, u, v, 已校准压力]`，压力范围为 0 到 1。回放直接使用记录值，不再套用本机曲线。鼠标和不启用笔压的脚本继续使用三列。`texture.opacity` 范围为 1 到 100，`texture.hardness` 为 0 到 100。路径印章不接受笔压和硬度。
 
+编辑笔触蒙版时，保留 `texture.brush` 录制的 `maskTarget`。`number` 是瓦片编号，`index` 是同通道自底向上的笔触序号（从 0 开始），`asset` 是原笔触的资源标识。`reveal` 为 `false` 时擦除，`true` 时恢复。目标已被替换或隐藏时回放会停止。没有改变蒙版的动作不会产生版本，也不会写进脚本。
+
 回放二维笔触用 `op:stroke`、`target:image.brush`、`writes:1`。保留录制的 `value.document`、`layer`、`plane`（material 或 mask）、`duration`（毫秒）和 `brush`。画笔包含 `uv:true`、`radius`、`opacity`、`hardness`、`stamps` 和原有的断笔位置。录制坐标属于内部 4096 网格，不能直接套用画布相对坐标或像素半径。
 
 可用 `arachne ui status --project PROJECT_ID --json` 查看连接状态。取消后 5 秒未获确认会断开连接。主动断开也会请求中止，重新连接前先检查工程修订。

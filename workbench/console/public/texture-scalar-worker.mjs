@@ -20,7 +20,7 @@ function sendFile(codec,ptr){
   if(!ptr||!size)throw Error('无法写入 16 位瓦片');
   self.postMessage({file:new Blob([new Uint8Array(codec.memory.buffer,ptr,size)],{type:'image/png'})});
 }
-self.onmessage=async({data:{blob,side,opacity,mask,origin,maskSide,overlaySide,repairSide,smear,donor,donorSide,repairFinish}})=>{
+self.onmessage=async({data:{blob,side,opacity,mask,origin,maskSide,overlaySide,repairSide,smear,donor,donorSide,repairFinish,editMask,split,reveal}})=>{
   try{
     const {encoder:codec}=await import('./texture-codec.mjs');
     if(repairFinish)return sendFile(codec,codec.paint16_repair_finish());
@@ -29,6 +29,14 @@ self.onmessage=async({data:{blob,side,opacity,mask,origin,maskSide,overlaySide,r
       const ptr=bytes<2**31&&codec.paint16_file(bytes);
       if(!ptr)throw Error('16 位瓦片超出编码容量');
       await stage(codec.memory,ptr,blob);
+      if(editMask){
+        switch(codec.paint16_edit_mask(editMask,split,reveal)){
+          case 1:return self.postMessage({file:false});
+          case 2:return self.postMessage({file:null});
+          case 3:return sendFile(codec,codec.paint16_mask_bytes());
+          default:throw Error('无法修改笔触蒙版，请检查瓦片尺寸和原蒙版');
+        }
+      }
       if(repairSide||donor){
         const next=repairSide?codec.paint16_repair_begin(repairSide,smear):codec.paint16_repair_read(donor,donorSide);
         if(next<0)throw Error(donor?'无法读取取样瓦片 '+donor:'瓦片取样数据无效');
