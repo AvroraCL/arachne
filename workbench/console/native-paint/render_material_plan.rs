@@ -16,6 +16,7 @@ const PATH_TRACE: &[&str] = &[
     "normal",
     "emission",
     "alpha",
+    "ao",
 ];
 #[derive(Deserialize)]
 struct Catalog {

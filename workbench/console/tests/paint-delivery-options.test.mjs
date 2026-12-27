@@ -120,11 +120,15 @@ test('baked channel delivery keeps slot paths, hashes and destination-specific c
   const plan=processMaterialDelivery({action:'render',report,sets:{[slot]:secondary}});
   assert.deepEqual(Object.keys(plan.maps),['color','metallic','roughness']);
   const shared=report.files[names.color];
-  assert.deepEqual(plan.textureSets[slot],{color:'/input/texture-srgb-'+shared+'.png',alpha:'/input/texture-linear-'+shared+'.png'});
+  assert.deepEqual(plan.textureSets[slot],{color:'/input/texture-srgb-'+shared+'.png',alpha:'/input/texture-linear-'+shared+'.png',
+    ao:'/input/texture-linear-'+report.files[names.ao]+'.png'});
+  assert.equal(plan.files[plan.textureSets[slot].ao],directory+'/'+names.ao);
+  assert.equal(plan.textureSetHashes[slot].ao,report.files[names.ao]);
+  assert.deepEqual(processMaterialDelivery({action:'render',report:secondary,sets:{}}).maps,plan.textureSets[slot]);
   assert.equal(plan.textureSets[slot].color,plan.maps.color);
   assert.equal(plan.files[plan.maps.color],names.color);
   assert.equal(plan.files[plan.textureSets[slot].alpha],directory+'/'+names.alpha);
-  assert.equal(Object.keys(plan.files).length,4);
+  assert.equal(Object.keys(plan.files).length,5);
   assert.equal(plan.textureSetHashes[slot].color,report.files[names.color]);
   assert.equal(Object.hasOwn(plan.textureSetHashes[slot],'height'),false);
   const {maps,activeChannels}=processMaterialDelivery({action:'maps',report:secondary});
