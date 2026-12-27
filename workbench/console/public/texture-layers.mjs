@@ -1,12 +1,24 @@
-import {editStrokeStack,readTile,tileMap,tileSize,textureLayout} from './texture-layout.mjs';
+import {editStrokeStack,maxStrokePadding,readTile,tileMap,tileSize,textureLayout} from './texture-layout.mjs';
 import {bitmapForTile,tilePng} from './texture-output.mjs';
 import {channelSpecs} from './paint-channels.mjs';
 import {scalarBrush} from './texture-scalar-brush.mjs';
 
-export function pageCanvas(side){
+export function pageCanvas(width,height=width){
   const canvas=document.createElement('canvas');
-  canvas.width=canvas.height=side;
+  canvas.width=width;canvas.height=height;
   return canvas;
+}
+// Allocate once per gesture, shared by all touched channels and tiles.
+// A precision worker still needs the entire page for its 16-bit blend.
+export function strokeSurfaces(){
+  let remaining=maxStrokePadding;
+  return (side,left,top,width,height)=>{
+    if(side>=1024&&remaining>=side**2&&width>0&&height>0&&width*height<=side**2/2){
+      remaining-=side**2;
+      return {surface:pageCanvas(width,height),left,top};
+    }
+    return {surface:pageCanvas(side),left:0,top:0};
+  };
 }
 async function draw(ctx,blob,channel){
   const image=await bitmapForTile(blob,channel);
@@ -56,17 +68,24 @@ export async function appendStroke(doc,slot,channel,number,overlay,mode,files,si
     const edit={number,channel,mode};
     if(!tileMap(tile,channel)?.asset)edit.source=sources.sourceIndex(base,name);
     brush=await scalarBrush(base,channel,side,signal);
-    // Repairs are sampled only after the destination precision is known.
+    // Sample only after the destination precision is known.
     if(typeof overlay==='function')overlay=await overlay(brush,base);
+    if(overlay?.surface){
+      const {surface,left,top}=overlay;
+      if(surface.width!==side||surface.height!==side)edit.origin=[left,top];
+      overlay=surface;
+    }
     edit.overlay=overlay instanceof Blob?add(files,overlay,'stroke.'+name):await save(files,overlay,'stroke.'+name);
     if(brush){
       await brush.stroke(files[edit.overlay],100);
       edit.output=add(files,await brush.finish(),name);
     }else{
       canvas=pageCanvas(side);
-      const ctx=canvas.getContext('2d');
+      // This canvas is encoded once, never displayed. Avoid allocating a
+      // second GPU page and reading it back just to produce the PNG.
+      const ctx=canvas.getContext('2d',{willReadFrequently:side>=2048});
       await draw(ctx,base,channel);
-      ctx.drawImage(overlay,0,0);
+      ctx.drawImage(overlay,...(edit.origin??[0,0]));
       edit.output=await save(files,canvas,name);
     }
     return edit;

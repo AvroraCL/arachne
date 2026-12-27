@@ -7,17 +7,26 @@ import {maxTileEdits,tileSize,textureLayout} from './texture-layout.mjs';
 import {repairOverlay} from './texture-repair.mjs';
 import {cloneSource} from './texture-clone-source.mjs';
 import {textureBrushCursor} from './texture-brush-cursor.mjs';
-import {appendStroke,pageCanvas,strokeSources} from './texture-layers.mjs';
+import {appendStroke,pageCanvas,strokeSources,strokeSurfaces} from './texture-layers.mjs';
 
-function paintOverlay(size,ink,{runs}){
-    const canvas=pageCanvas(size),ctx=canvas.getContext('2d');
-    ctx.fillStyle=ink;
+function paintOverlay(size,ink,{runs},allocate){
+  let x0=size,y0=size,x1=0,y1=0;
+  if(allocate&&size>=1024){
     for(let i=0;i<runs.byteLength;i+=7){
-      const y=runs.getUint16(i,true),x=runs.getUint16(i+2,true),end=runs.getUint16(i+4,true);
-      ctx.globalAlpha=runs.getUint8(i+6)/255;
-      ctx.fillRect(x,y,end-x,1);
+      const y=runs.getUint16(i,true);
+      x0=Math.min(x0,runs.getUint16(i+2,true));x1=Math.max(x1,runs.getUint16(i+4,true));
+      y0=Math.min(y0,y);y1=Math.max(y1,y+1);
     }
-    return canvas;
+  }
+  const layer=allocate?allocate(size,x0,y0,x1-x0,y1-y0):{surface:pageCanvas(size),left:0,top:0};
+  const ctx=layer.surface.getContext('2d',{willReadFrequently:size>=2048});
+  ctx.fillStyle=ink;
+  for(let i=0;i<runs.byteLength;i+=7){
+    const y=runs.getUint16(i,true),x=runs.getUint16(i+2,true),end=runs.getUint16(i+4,true);
+    ctx.globalAlpha=runs.getUint8(i+6)/255;
+    ctx.fillRect(x-layer.left,y-layer.top,end-x,1);
+  }
+  return layer;
 }
 
 export function viewportBrush({bridge,button,diameter,status,read,run}){
@@ -221,7 +230,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     const {slot,channel,tiles,ink,mode='paint',channels,pattern}=item;
     const layout=textureLayout(doc,slot);
     if(new Set([...layout.tiles,...tiles].map(t=>t.number)).size>100)throw Error('最多 100 个瓦片');
-    const files=[],edits=[],targets=mode==='paint'?[channel]:channels;
+    const files=[],edits=[],allocate=strokeSurfaces(),targets=mode==='paint'?[channel]:channels;
     if(targets.length*tiles.length>maxTileEdits)
       throw Error('本笔覆盖 '+tiles.length+' 块瓦片和 '+targets.length+' 个通道，请减少同步通道或分笔绘制');
     for(const key of targets){
@@ -229,7 +238,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
       let image;
       if(pattern){
         const [x,y,w,h]=item.crop;
-        const buffer=pageCanvas(w);buffer.height=h;
+        const buffer=pageCanvas(w,h);
         const ctx=buffer.getContext('2d');
         drawPath(ctx,item.stamps.map(([u,v,...rest])=>[u-x,v-y,...rest]),item.radius*2,pattern,key,ink);
         image=ctx.getImageData(0,0,w,h);buffer.width=1;
@@ -237,7 +246,8 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
       for(const tile of tiles){
         signal.throwIfAborted();
         status.textContent='正在绘制 '+tile.number+' '+textureLabel(key)+'　'+(edits.length+1)+' / '+(tiles.length*targets.length);
-        const overlay=pattern?stampOverlay(tileSize(layout,tile.number),tile,image):mode==='paint'?paintOverlay(tileSize(layout,tile.number),ink,tile)
+        const side=tileSize(layout,tile.number);
+        const overlay=pattern?stampOverlay(side,tile,image):mode==='paint'?brush=>paintOverlay(side,ink,tile,!brush&&allocate)
           :repairOverlay(doc,slot,key,tile,mode,signal,sources);
         edits.push(await appendStroke(doc,slot,key,tile.number,overlay,pattern?'paint':mode,files,signal,sources));
       }

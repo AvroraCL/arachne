@@ -9,7 +9,7 @@ await withUVBrowser(async({page,project,base,until})=>{
   const doc=async()=> (await fetch(url)).json();
   const initial=await doc(),slot=initial.source.material;
   const r=await fetch(url+'/paint/commands',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
-    body:JSON.stringify({revision:initial.revision,operations:[{op:'textureLayout',layout:{[slot]:{size:512,tiles:[]}}}]})});
+    body:JSON.stringify({revision:initial.revision,operations:[{op:'textureLayout',layout:{[slot]:{size:1024,tiles:[]}}}]})});
   assert.ok(r.ok);
   const tile=d=>d.paint.textureLayout[slot].tiles.find(t=>t.number===1001);
   const pixels=async d=>{
@@ -36,7 +36,15 @@ await withUVBrowser(async({page,project,base,until})=>{
     await panel.locator('[data-flow="texture.color"]').evaluate((el,value)=>{
       el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));
     },ink);
-    return write(()=>page.mouse.click(box.x+box.width*.55,box.y+box.height*.44));
+    const submitted=page.waitForRequest(r=>r.url().includes('/paint/material-maps?'));
+    const result=await write(()=>page.mouse.click(box.x+box.width*.55,box.y+box.height*.44));
+    const [edit]=JSON.parse((await submitted).headers()['x-udim-edits']);
+    assert.equal(edit.origin.length,2);
+    const layer=tile(result).layers.at(-1);
+    assert.ok(!('origin' in layer));
+    const {width,height}=result.paint.assets[layer.asset];
+    assert.deepEqual([width,height],[1024,1024]);
+    return result;
   }
   const red=await paint('#ff0000'),blue=await paint('#0000ff');
   const [a,b]=tile(blue).layers;
