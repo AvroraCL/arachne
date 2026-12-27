@@ -255,4 +255,6 @@ In Material Preview or Render Preview, open the arrow beside the shading icons a
 
 If a groove looks raised, toggle 反转法线 Y to compare the green channel direction of tangent-space normal maps. This leaves geometry, textures and the saved project untouched. It has no effect on a height map alone.
 
-Switch back to 实时材质 (real-time material) or 路径追踪 (path tracing) in the same menu. The proof light only affects this viewport. Final renders and animation exports keep their own settings.
+Enable 左右对照 to compare the real-time material on the left with proof lighting on the right. Both sides share the current camera. Drag the divider over a highlight or double-click to center it. With the divider focused, arrow keys move it by 2%. Hold Shift to move by 10%.
+
+Switch back to 实时材质 (real-time material) or 路径追踪 (path tracing) to exit. The proof light only affects this viewport. Final renders and animation exports keep their own settings.

@@ -46,7 +46,36 @@ export async function checkViewportProof({browser,origin,api,id,evidence}){
     const angle=pop.locator('input[aria-label="太阳方位"]');
     await angle.fill('265');
     const rotated=await sample('west');
+    await settings();
+    await pop.getByRole('checkbox',{name:'左右对照'}).check();
+    const divider=view.getByRole('slider',{name:'材质对照分隔线'});
+    await divider.waitFor();
+    const divided=await sample('split');
+    const compare=(split,image)=>{
+      let sum=0,count=0;
+      for(let i=0;i<image.length;i++){
+        const x=Math.floor(i/3)%360;
+        if(Math.abs(x-split)<8)continue;
+        sum+=Math.abs(image[i]-(x<split?first:rotated)[i]);count++;
+      }
+      console.log('M-01 split residual',split,sum/count);
+      assert.ok(sum/count<.7);
+    };
+    compare(180,divided);
+    const rect=await canvas.boundingBox();
+    await divider.hover();
+    await view.screenshot({path:shot('divider')});
+    await page.mouse.down();
+    await page.mouse.move(rect.x+rect.width*.3,rect.y+rect.height*.5,{steps:5});
+    await page.mouse.up();
+    assert.equal(await divider.getAttribute('aria-valuenow'),'30');
+    compare(108,await sample('moved'));
+    await divider.press('Shift+ArrowRight');
+    assert.equal(await divider.getAttribute('aria-valuenow'),'40');
+    await divider.dblclick();
+    assert.equal(await divider.getAttribute('aria-valuenow'),'50');
     await choose('实时材质');
+    assert.equal(await divider.count(),0);
     const after=await sample('returned');
     const diff=(a,b)=>a.reduce((n,v,i)=>n+Math.abs(v-b[i]),0)/a.length;
     console.log('M-01 preview deltas',diff(lit,first),diff(lit,rotated),diff(after,first));

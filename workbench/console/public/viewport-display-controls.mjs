@@ -200,7 +200,7 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
   channelLabel.append('查看通道',channelSelect);shadingMenu.content.append(channelLabel);
   channelSelect.onchange=()=>setChannel(channelSelect.value);
   enhanceSelectMenu(channelSelect,{menuIcon:channelMenuIcon});
-  const backend=previewControls({parent:shadingMenu.content,viewport,signal,report:ctx.error,activate(value){
+  const backend=previewControls({parent:shadingMenu.content,view,viewport,signal,report:ctx.error,activate(value){
     if(value!=='adapter'){buttons.get(value).click();return;}
     mode=value;channel='';update();onMode();
   }});

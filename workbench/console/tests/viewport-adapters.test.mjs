@@ -1,6 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as T from 'three';
+import {drawComparedPreview} from '../public/viewport-compare.mjs';
+
+test('live comparison covers odd drawing buffers and restores the clip even on failure',()=>{
+  const clip=new T.Vector4(2,4,6,8);
+  const renderer={domElement:{width:1501,height:883},test:false,getPixelRatio:()=>1.3,
+    getScissor:v=>v.copy(clip),getScissorTest(){return this.test;},setScissorTest(on){this.test=on;},
+    setScissor(x,y,w,h){if(x?.isVector4)clip.copy(x);else clip.set(x,y,w,h);}
+  };
+  const areas=[],take=()=>{assert.ok(renderer.test);areas.push(clip.clone().multiplyScalar(1.3));};
+  assert.throws(()=>drawComparedPreview(renderer,.5,take,()=>{take();throw Error('aborted');}),/aborted/);
+  for(const round of ['floor','round']){
+    assert.deepEqual(areas.map(r=>r.clone()[round]().toArray()),[[0,0,751,883],[751,0,750,883]]);
+  }
+  assert.equal(renderer.test,false);
+  assert.deepEqual(clip.toArray(),[2,4,6,8]);
+  assert.equal(drawComparedPreview(renderer,undefined,assert.fail,()=>false),false);
+  assert.equal(drawComparedPreview(renderer,1,()=>{},assert.fail),true);
+});
 import {createViewportAdapters,viewportAdapters,parameters,viewportChannels,channelMetadata,viewportPreset} from '../public/viewport-adapters.mjs';
 import {createPaintProof} from '../public/viewport-paint-proof.mjs';
 

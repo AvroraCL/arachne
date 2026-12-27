@@ -52,6 +52,7 @@ import {watchViewportColor} from './viewport-display-color.mjs';
 import {watchViewportScale} from './viewport-display-scale.mjs';
 import {createMipPreview,maxMipBytes} from './viewport-mipmaps.mjs';
 import {createViewportAdapters,viewportChannels,channelMetadata} from './viewport-adapters.mjs';
+import {drawComparedPreview} from './viewport-compare.mjs';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {createViewportModelLoader} from './viewport-model-loader.mjs';
@@ -207,7 +208,9 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   const markedMaps=new Map();
   let sourcePreview=null;
   const mipPreview=createMipPreview();
+  let previewSplit;
   function resetAdapter(error){
+    previewSplit=undefined;
     delete host.dataset.previewBackend;
     if(!disposed)host.dispatchEvent(new CustomEvent('viewport-adapter-clear',{detail:error}));
   }
@@ -523,8 +526,9 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         if(interactive&&displayMode==='adapter'&&adapters.ready&&root&&!sequenceActive&&!unlit&&
           !maskPreview&&!inspectionChannel&&!pathTracer?.enabled()){
           const {width,height}=renderer.domElement;
-          if(adapters.draw({scene,root,camera,width,height,render:renderAdapter,
-            revision:doc?.revision,project:doc?.id,channels:channelBindings})){
+          if(drawComparedPreview(renderer,previewSplit,drawRealtime,()=>adapters.draw({
+            scene,root,camera,width,height,render:renderAdapter,
+            revision:doc?.revision,project:doc?.id,channels:channelBindings}))){
             if(host.dataset.previewBackend!==adapters.id)host.dataset.previewBackend=adapters.id;
             drawOutline();return;
           }
@@ -2248,7 +2252,11 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       }
       return {slots,total:materials.size,revision:doc.revision};
     },
+    setPreviewSplit(fraction){
+      if(previewSplit!==fraction){previewSplit=fraction;request();}
+    },
     setPreviewAdapter(id,values){
+      if(!id)previewSplit=undefined;
       if(id!==adapters.id)delete host.dataset.previewBackend;
       adapters.select(id,values);request();
     },

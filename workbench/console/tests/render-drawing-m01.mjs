@@ -81,6 +81,17 @@ export async function checkRenderDrawing({browser,origin,api,id,evidence,until,d
     await page.reload();
     await page.locator('[data-area-mode=modeling]').click();
     await page.locator('.render-result-image[src="'+next.renderUrl+'"]:visible').first().waitFor();
+    const compare=page.getByRole('button',{name:'对照',exact:true});
+    await compare.click();
+    const wipe=page.getByRole('slider',{name:'渲染对照分隔线'});
+    await wipe.waitFor();
+    await wipe.press('Shift+ArrowLeft');
+    assert.equal(await wipe.getAttribute('aria-valuenow'),'40');
+    await wipe.dblclick();
+    assert.equal(await wipe.getAttribute('aria-valuenow'),'50');
+    await compare.click();
+    await wipe.waitFor({state:'hidden'});
+    console.log('PASS compare rendered frames before sending to drawing');
     await page.getByRole('button',{name:'置入画布或替换图像层'}).click();
     await page.getByRole('menuitem',{name:image.name,exact:true}).click();
     const replacement=page.waitForResponse(res=>res.url().endsWith('/paint/render-to-image'));

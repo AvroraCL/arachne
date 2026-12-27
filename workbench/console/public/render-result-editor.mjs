@@ -1,3 +1,4 @@
+import {bindCompareWipe} from './compare-wipe.mjs';
 import {renderSlots} from './render-slots.mjs';
 import {headerControls,chromeButton,createContextActions} from './area-chrome.mjs';
 import {frameActions,passActions,hasDrawingPasses} from './render-drawing-targets.mjs';
@@ -20,10 +21,8 @@ export function createRenderResultEditor(ctx,source,drawRender){
   const stage=el('div','render-result-stage'),image=el('img','render-result-image'),empty=el('p','render-result-empty');
   stage.tabIndex=0;stage.setAttribute('aria-label','渲染图像，滚轮缩放，拖动平移');
   image.alt='渲染结果';image.draggable=false;image.decoding='async';image.hidden=true;
-  const reference=el('img','render-result-image render-result-reference'),wipeHandle=el('div','render-result-wipe');
+  const reference=el('img','render-result-image render-result-reference'),wipeHandle=el('div','compare-wipe render-result-wipe');
   reference.draggable=false;reference.decoding='async';reference.hidden=wipeHandle.hidden=true;
-  wipeHandle.tabIndex=0;wipeHandle.setAttribute('role','slider');wipeHandle.setAttribute('aria-label','渲染对照分隔线');
-  wipeHandle.setAttribute('aria-valuemin','0');wipeHandle.setAttribute('aria-valuemax','100');
   const labels=el('div','render-result-compare-labels'),left=el('span'),right=el('span');labels.hidden=true;labels.append(left,right);
   stage.append(image,reference,empty,wipeHandle,labels);
   const bar=el('div','editor-status-bar render-result-status'),message=el('output','editor-status-text'),meta=el('span','editor-status-value'),zoomStatus=el('output','render-result-zoom');
@@ -38,7 +37,7 @@ export function createRenderResultEditor(ctx,source,drawRender){
   }});
   bar.append(slots.group,slots.notice,message,meta,zoomStatus);host.append(stage,bar);
   let projectId=state.projectId||null,selectedId=state.jobId||null,key='',job=null,drag=null,visible=true;
-  let compare=state.compare===true,referenceId=state.referenceId||null,referenceJob=null,referenceKey='',wipeDrag=null;
+  let compare=state.compare===true,referenceId=state.referenceId||null,referenceJob=null,referenceKey='';
   let wipe=Number.isFinite(state.wipe)?clamp(state.wipe,0,1):.5;
   let zoom=Number.isFinite(state.zoom)&&state.zoom>=.01&&state.zoom<=16?state.zoom:null;
   let pan=Array.isArray(state.pan)&&state.pan.length===2&&state.pan.every(Number.isFinite)?state.pan.slice():[0,0];
@@ -126,32 +125,11 @@ export function createRenderResultEditor(ctx,source,drawRender){
     if(compareButton.disabled)return;
     compare=!compare;sync();onChange();
   }
-  function setWipe(value){wipe=clamp(value,0,1);setImagePose();}
-  wipeHandle.addEventListener('pointerdown',event=>{
-    if(event.button!==0||!referenceJob)return;
-    event.preventDefault();event.stopPropagation();
-    wipeDrag={id:event.pointerId,x:event.clientX,wipe};wipeHandle.focus({preventScroll:true});
-    wipeHandle.setPointerCapture(event.pointerId);
-  },{signal});
-  wipeHandle.addEventListener('pointermove',event=>{
-    if(wipeDrag?.id!==event.pointerId)return;
-    setWipe(wipeDrag.wipe+(event.clientX-wipeDrag.x)/(dimensions[0]*(zoom??fitted())));
-  },{signal});
-  function endWipe(event){
-    if(wipeDrag?.id!==event.pointerId)return;
-    wipeDrag=null;event.stopPropagation();onChange();
-  }
-  for(const event of ['pointerup','pointercancel','lostpointercapture'])wipeHandle.addEventListener(event,endWipe,{signal});
-  wipeHandle.addEventListener('dblclick',event=>{event.stopPropagation();setWipe(.5);onChange();},{signal});
-  wipeHandle.addEventListener('keydown',event=>{
-    const step=event.shiftKey?.1:.02;
-    if(event.key==='Home')setWipe(0);
-    else if(event.key==='End')setWipe(1);
-    else if(['ArrowLeft','ArrowDown','ArrowRight','ArrowUp'].includes(event.key))
-      setWipe(wipe+(['ArrowLeft','ArrowDown'].includes(event.key)?-step:step));
-    else return;
-    event.preventDefault();event.stopPropagation();onChange();
-  },{signal});
+  const divider=bindCompareWipe(wipeHandle,{
+    label:'渲染对照分隔线',signal,canStart:()=>!!referenceJob&&!drag,
+    getValue:()=>wipe,width:()=>dimensions[0]*(zoom??fitted()),
+    apply(value){wipe=value;setImagePose();},commit:onChange
+  });
   function reset(next){
     zoom=next;pan=[0,0];setImagePose();onChange();
   }
@@ -169,7 +147,7 @@ export function createRenderResultEditor(ctx,source,drawRender){
       event.clientX-rect.left-rect.width/2,event.clientY-rect.top-rect.height/2);
   },{passive:false,signal});
   stage.addEventListener('pointerdown',event=>{
-    if(!job||drag||wipeDrag||![0,1].includes(event.button))return;
+    if(!job||drag||divider.dragging||![0,1].includes(event.button))return;
     stage.focus({preventScroll:true});
     if(event.button===0&&zoom===null)return;
     if(zoom===null)zoom=fitted();
