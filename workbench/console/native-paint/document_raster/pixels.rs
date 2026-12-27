@@ -132,16 +132,37 @@ fn coalesce_edits(edits: Vec<Edit>) -> Result<Vec<CoalescedEdit>> {
     Ok(out)
 }
 
-// After a whole-layer move the destination needs only the original
-// neighborhood under it, even if the two windows are far apart. Coalescing
-// above preserves a sequence of consecutive moves as a single resampling.
-fn final_move(edits: &[CoalescedEdit]) -> Option<([f64; 2], f64)> {
+// Only the source neighborhood mapped to the requested output is needed.
+// Coalescing preserves consecutive transforms as a single resampling.
+struct Projection {
+    source: [f64; 6],
+    feather: f64,
+}
+
+impl Projection {
+    fn limit(&self) -> usize {
+        // Absolute row sums bound each side of the inverse-mapped square.
+        // Reserve both bilinear neighbors, rounding and feather in source
+        // pixels so zooming out cannot turn a small tile into an 8K plane.
+        let [a, b, c, d, ..] = self.source;
+        let expansion = (a.abs() + c.abs()).max(b.abs() + d.abs());
+        let halo = super::selection_halo(self.feather * 2.);
+        let budget = super::MAX_TILE_SIDE.saturating_sub(2 * halo + 4);
+        (budget as f64 / expansion).floor() as usize
+    }
+
+    fn grid(&self, grid: [usize; 4]) -> [usize; 4] {
+        let mapped = crate::sampling::MaskProjection::affine_source_grid(
+            grid, crate::feather_mask::DEFAULT_MASK_SPACE, self.source,
+        );
+        super::padded_source_grid(mapped, self.feather)
+    }
+}
+
+fn final_projection(edits: &[CoalescedEdit]) -> Option<Projection> {
     let (CoalescedEdit::WholeTransform(affine), history) = edits.split_last()? else {
         return None;
     };
-    if !affine.is_translation_only() {
-        return None;
-    }
     let mut feather = 0.0_f64;
     for edit in history {
         let selection = match edit {
@@ -151,20 +172,30 @@ fn final_move(edits: &[CoalescedEdit]) -> Option<([f64; 2], f64)> {
         };
         feather = feather.max(selection.feather);
     }
-    (feather <= 256.).then_some((affine.translation(), feather))
+    (feather <= 256.).then_some(Projection { source: affine.source_space()?, feather })
+}
+
+pub(super) struct WindowPadding {
+    pub(super) reach: usize,
+    pub(super) destination: Option<[f64; 4]>,
+    pub(super) max_side: usize,
 }
 
 pub(super) fn window_padding(
     layer: &Value, strokes: &[Value], mut feather: f64, native: bool,
-) -> Option<(usize, Option<[f64; 4]>)> {
+) -> Option<WindowPadding> {
     let edits = coalesce_edits(decode_strokes::<Edit>(strokes).ok()?).ok()?;
     if native && edits.iter().any(|edit| matches!(edit,
         CoalescedEdit::SelectionTransform(_) | CoalescedEdit::WholeTransform(_)))
     {
         // Selection moves and edits straddling a transform still require
-        // full replay. The final move supplies its own source-side halo.
-        final_move(&edits)?;
-        return (feather <= 256.).then(|| (super::selection_halo(feather), None));
+        // full replay. The final transform supplies its own source-side halo.
+        let projection = final_projection(&edits)?;
+        return (feather <= 256.).then(|| WindowPadding {
+            reach: super::selection_halo(feather),
+            destination: None,
+            max_side: projection.limit(),
+        });
     }
     let destination = translated_fill_bounds(layer, &edits);
     let mut padding = 0;
@@ -205,7 +236,7 @@ pub(super) fn window_padding(
         return None;
     }
     padding += super::selection_halo(feather);
-    Some((padding, destination))
+    Some(WindowPadding { reach: padding, destination, max_side: usize::MAX })
 }
 
 fn translated_fill_bounds(layer: &Value, edits: &[CoalescedEdit]) -> Option<[f64; 4]> {
@@ -324,12 +355,12 @@ pub(super) fn draw(
         return Ok(());
     }
     let [side, resolution, ox, oy] = canvas.grid;
-    let moved = if resolution > EDITING_SIDE && side != resolution && checkpoint.is_none() {
-        final_move(&edits)
+    let projection = if resolution > EDITING_SIDE && side != resolution && checkpoint.is_none() {
+        final_projection(&edits)
     } else {
         None
     };
-    let destination = canvas.window.filter(|_| moved.is_none())
+    let destination = canvas.window.filter(|_| projection.is_none())
         .and_then(|_| translated_fill_bounds(raw, &edits));
     if let Some(([left, top, width], [x0, y0, x1, y1])) = canvas.window.zip(destination) {
         if x0 >= (left + width) as f64 || x1 <= left as f64
@@ -348,9 +379,8 @@ pub(super) fn draw(
             };
             selection.coverage.is_none() && selection.feather == 0.0
         }));
-    let grid = if let Some((shift, feather)) = moved {
-        let source = crate::feather_mask::translated_source_grid(canvas.grid, shift, [0.; 2]);
-        super::padded_source_grid(source, feather)
+    let grid = if let Some(projection) = projection {
+        projection.grid(canvas.grid)
     } else if replay_full {
         [resolution, resolution, 0, 0]
     } else if let Some(id) = sample {

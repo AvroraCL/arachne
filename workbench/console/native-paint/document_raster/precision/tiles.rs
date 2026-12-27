@@ -13,7 +13,7 @@ pub(super) fn core_size(
     let bytes_per_pixel = if effects { 64 } else { 40 };
     // One unscaled 16-bit RGBA source fits 1536 8K rows in 96 MiB.
     // Leave four rows for rounding and interpolation around the band.
-    let max_side = if has_images { 1536 - 4 } else { 2560 };
+    let max_side = if has_images { 1536 - 4 } else { super::super::MAX_TILE_SIDE };
     for tile in [2048usize, 1024] {
         let side = tile + pad * 2;
         if tile <= width.min(height)

@@ -61,13 +61,24 @@ fn spatial_adjustment(adjustment: &Value) -> Option<bool> {
     }
 }
 
+// Include the source-side selection halo and bilinear neighbors in the
+// same scratch budget used by precision export.
+const MAX_TILE_SIDE: usize = 2560;
+
+struct PaddedWindow {
+    bounds: [usize; 3],
+    // Maximum padded destination size in physical pixels.
+    max_side: usize,
+}
+
 fn padded_window_at<'a>(
     [left, top, side]: [usize; 3],
     authored: impl Iterator<Item = (usize, &'a Value)>,
     layers: &[Layer<'_>],
     density: usize,
     preview: bool,
-) -> Option<[usize; 3]> {
+) -> Option<PaddedWindow> {
+    let mut max_side = usize::MAX;
     let mut filter_padding = 0;
     let mut padding = 0;
     let mut moved = Vec::new();
@@ -81,7 +92,9 @@ fn padded_window_at<'a>(
             let strokes = decode_strokes::<MaskStroke>(strokes).ok()?;
             feather = feather.max(mask_selection_feather(&strokes));
         }
-        let (reach, destination) = pixels::window_padding(entry, pixel_strokes(entry), feather, density > 1)?;
+        let pixels::WindowPadding { reach, destination, max_side: limit } =
+            pixels::window_padding(entry, pixel_strokes(entry), feather, density > 1)?;
+        max_side = max_side.min(limit);
         if let Some(bounds) = destination.filter(|_| reach != 0) {
             moved.push((reach, bounds));
         } else {
@@ -120,9 +133,9 @@ fn padded_window_at<'a>(
     } else {
         2048
     };
-    (padded <= limit).then(|| {
+    (padded <= limit && padded * density <= max_side).then(|| {
         let origin = |offset: usize| offset.saturating_sub(padding).min(EDITING_SIDE - padded);
-        [origin(left), origin(top), padded]
+        PaddedWindow { bounds: [origin(left), origin(top), padded], max_side }
     })
 }
 
@@ -313,6 +326,7 @@ impl Document<'_> {
                 .and_then(|window| {
                     let preview = matches!(output, OutputFrame::GridRegion(_));
                     padded_window_at(window, authored.iter().enumerate(), layers, 1, preview)
+                        .map(|plan| plan.bounds)
                 })
         };
         let point_bounds = match output {
@@ -499,7 +513,7 @@ pub(crate) fn render_brush_preview(
     // An active brush plane is still editable at zero opacity.
     let planes = authored.iter().enumerate().filter(|&(i, _)| i == index || layers[i].active());
     let Some(window @ [left, top, size]) = padded_window_at([x, y, side], planes, &layers, 1, false)
-        .filter(|window| window[2] <= 1024) else {
+        .map(|plan| plan.bounds).filter(|window| window[2] <= 1024) else {
         return Ok(Vec::new());
     };
     let feather = if layer.mask_enabled { active["maskFeather"].as_f64().unwrap_or(0.0) } else { 0.0 };

@@ -348,6 +348,25 @@ test('native detail follows distant, fractional and reversed pixel moves without
   await check([[edge-27,17,87,91]]);
 });
 
+test('8K whole-layer scaling, rotation and mirroring keep local brush detail and bounded footprints',async()=>{
+  const {paint,edit,check}=nativeSelectionBoard();
+  const layerId='ink';
+  edit({action:'addLayer',kind:'pixel',layerId});
+  edit({action:'stroke',target:'pixels',layerId,stroke:{uv:true,rect:[.45,.48,.55,.52],feather:6,
+    color:'#4789dc',opacity:.67,erase:false}});
+  const strokes=paint.imageDocuments.art.layers[0].strokes;
+  for(const [scale,angle,interpolation] of [[[-1,1],90,'nearest'],[[.53,.84],-37,'linear'],[[1.45,-.6],11,'linear']]){
+    strokes.push({transformUV:{rect:[0,0,1,1],offset:[17.5/8192,0],scale,angle,interpolation}});
+    await check([[4025,0,71,128],[4096,5,91,121],[4095,53,5,17]]);
+    strokes.pop();
+  }
+  strokes.push({transformUV:{rect:[0,0,1,1],offset:[0,0],scale:[.05,.05],angle:0,interpolation:'linear'}});
+  const preview=nativeRegion=>execFileSync(paintToolsExecutable(),['image-preview'],{input:JSON.stringify(
+    imageNativeRegionInput({paint,revision:1},{revision:1,documentId:'art',nativeRegion}))});
+  assert.equal(preview([3996,0,200,128]).length,0,'oversized source must not flatten the whole board for zoom');
+  assert.equal(preview([4096,64,1,1]).length,5,'a tiny footprint still fits');
+});
+
 test('native gradient detail keeps feathered color and mask clips across adjoining 8K regions',async()=>{
   const {paint,edit,check}=nativeSelectionBoard();
   const ramp={kind:'linear',start:[.25,.48],end:[.76,.59],colors:['#f58967','#5d3daf'],alpha:[1,.38]};
@@ -417,7 +436,7 @@ test('native zoom skips hidden stacks while a mask-only request can inspect thei
   const input=imageNativeRegionInput(doc,origin);
   const group={id:'g',kind:'group',visible:false,opacity:1,blend:'normal',maskEnabled:false};
   const transformed={...group,id:'moved',kind:'pixel',parentId:'g',visible:true,strokes:[{
-    transformUV:{rect:[0,0,1,1],offset:[.1,0],scale:[1,1],angle:31,interpolation:'nearest'}
+    transformUV:{rect:[.1,.1,.9,.9],offset:[.1,0],scale:[1,1],angle:31,interpolation:'nearest'}
   }]};
   const blank=preview(input);
   assert.equal(blank[0],78);

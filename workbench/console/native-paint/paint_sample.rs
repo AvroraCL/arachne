@@ -864,6 +864,14 @@ impl AffineUv {
         Some([ia, ib, ic, id, itx, ity])
     }
 
+    /// Destination UV to authored UV in the column-major convention used
+    /// by the shared sampling footprint planner. Keep the replay's inverse.
+    pub(crate) fn source_space(&self) -> Option<[f64; 6]> {
+        let [a, b, c, d, tx, ty] = self.inverse()?;
+        let space = [a, c, b, d, tx, ty];
+        space.iter().all(|n| n.is_finite()).then_some(space)
+    }
+
     pub(crate) fn apply_virtual(
         &self,
         paint: &mut SparsePaint,

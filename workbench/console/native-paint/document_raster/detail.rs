@@ -56,9 +56,10 @@ pub(crate) fn render_native_region(
         (top / 2).min(EDITING_SIDE - span),
         span,
     ];
-    let Some([gx, gy, n]) = padded_window_at(tile, drawn, &layers, 2, true) else {
+    let Some(window) = padded_window_at(tile, drawn, &layers, 2, true) else {
         return Ok(());
     };
+    let [gx, gy, n] = window.bounds;
     let [px, py, side] = [gx * 2, gy * 2, n * 2];
     let frame = PreviewFrame::for_document(
         [side; 2],

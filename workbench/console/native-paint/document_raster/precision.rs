@@ -177,7 +177,7 @@ pub(crate) fn write_png_region(
     // by masks and styles, in native pixels, and reuse the scratch plane.
     let active = indices.iter().copied().zip(drawn.clone());
     let halo = padded_window_at([0, 0, PROBE / density], active, &prepared, density, false)
-        .map(|[_, _, side]| (side * density - PROBE) / 2);
+        .map(|window| ((window.bounds[2] * density - PROBE) / 2, window.max_side));
     let local = width == bw as f64
         && height == bh as f64
         && x.fract() == 0.
@@ -192,8 +192,8 @@ pub(crate) fn write_png_region(
         && x + width <= (EDITING_SIDE * density) as f64
         && y + height <= (EDITING_SIDE * density) as f64;
     let res = EDITING_SIDE * density;
-    let tiles = if let Some(pad) = halo.filter(|pad| local && PROBE + 2 * pad <= 2048) {
-        let tile = tiles::core_size(
+    let tiles = if let Some((pad, limit)) = halo.filter(|(pad, _)| local && PROBE + 2 * pad <= 2048) {
+        let mut tile = tiles::core_size(
             crate::capacity::memory_mib(),
             [bw, bh],
             bw * bpp,
@@ -201,6 +201,9 @@ pub(crate) fn write_png_region(
             !sources.is_empty(),
             pad != 0 || drawn.len() > 1,
         );
+        while tile > PROBE && tile + 2 * pad > limit {
+            tile /= 2;
+        }
         let side = tile + 2 * pad;
         sources::prepare(&sources, &input.assets, space, res, side)?
             .map(|cache| (tile, pad, side, cache))

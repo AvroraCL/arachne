@@ -147,6 +147,16 @@ try{
   ]});
   await exportImage(moved,'moved16');
   await checkTiles(moved,'moved');
-  assert.deepEqual(board(travel(id,moved.revision,'undo',1)),board(previous));
+  const restored=travel(id,moved.revision,'undo',1);
+  assert.deepEqual(board(restored),board(previous));
   console.log('PASS M-01 consecutive subpixel moves, native zoom and undo');
+
+  const turned=await runPaintCommands(restored,{revision:restored.revision,operations:[
+    op('transform',{layerId:'trim',transform:{
+      rect:[0,0,1,1],offset:[.001,-.002],scale:[-.85,1.1],angle:19,interpolation:'linear'
+    }})
+  ]});
+  await exportImage(turned,'turned16');
+  await checkTiles(turned,'turned');
+  console.log('PASS M-01 mirrored, rotated and scaled ink at native resolution');
 }finally{stopLivePaint();await stop();}
