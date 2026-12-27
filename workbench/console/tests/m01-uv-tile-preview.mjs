@@ -77,6 +77,29 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   console.log('M-01 4K decal at 1:1 over a 512 base',result);
   assert.ok(result.ink>1000);
   assert.equal(result.different,0);
+  const guides=await page.evaluate(async id=>{
+    const {uvTexturePages}=await import('/uv-texture-pages.mjs');
+    const {drawUVOverlay}=await import('/uv-overlay.mjs');
+    const doc=await (await fetch('/api/projects/'+id)).json();
+    const view={width:256,height:176,size:192,sizeY:128,left:-172,top:148};
+    const controller=new AbortController();
+    try{
+      const pages=uvTexturePages(controller.signal,()=>{});
+      const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
+      const draw=grid=>{
+        drawUVOverlay(canvas,view,null,0,null,null,{grid,fixedGrid:true,divisions:8},null,null,null,null,512,
+          g=>pages(g,doc,'Porcelain',view,0,null));
+        const alpha=(x,y)=>ctx.getImageData(x,y,1,1).data[3];
+        return [alpha(116,62),alpha(62,84),alpha(42,62),alpha(212,62),alpha(222,62)];
+      };
+      return {shown:draw(true),hidden:draw(false)};
+    }finally{controller.abort();}
+  },project);
+  console.log('M-01 1012 fixed grid alpha',guides);
+  const [u,v,empty,border,outside]=guides.shown;
+  assert.ok(u>0&&v>0&&border>0);
+  assert.equal(empty+outside,0);
+  assert.deepEqual(guides.hidden,[0,0,0,0,0]);
   async function save(label){
     await a.menu('导出 UV 布局 PNG');
     const pending=page.waitForEvent('download');

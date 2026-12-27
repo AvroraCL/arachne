@@ -67,7 +67,7 @@ export function drawUVOverlay(canvas,{width,height,size,sizeY=size,left,top},mes
   if(canvas.height!==Math.round(height*ratio))canvas.height=Math.round(height*ratio);
   g.setTransform(ratio,0,0,ratio,0,0);g.clearRect(0,0,width,height);
   if(!width||!height)return;
-  drawTiles?.(g);
+  const pages=drawTiles?.(g);
   const X=u=>left+u*size,Y=v=>top+v*sizeY;
   const line=(x,y,x1,y1)=>{g.moveTo(x,y);g.lineTo(x1,y1);};
   const stroke=(color,weight=1)=>{g.strokeStyle=color;g.lineWidth=weight;g.stroke();};
@@ -81,6 +81,20 @@ export function drawUVOverlay(canvas,{width,height,size,sizeY=size,left,top},mes
         if((i%4===0)===major)line(crisp(X(i*step)),0,crisp(X(i*step)),height);
       for(let i=options.fixedGrid?0:Math.ceil(-top/(stepY*sizeY));i<=(options.fixedGrid?options.divisions:(height-top)/(stepY*sizeY));i++)
         if((i%4===0)===major)line(0,crisp(Y(i*stepY)),width,crisp(Y(i*stepY)));
+      if(options.fixedGrid&&pages?.length){
+        const n=options.divisions;
+        for(const {number,x,y} of pages){
+          // The primary grid already spans its entire row and column.
+          // Skip subpixel divisions rather than tinting zoomed-out pages.
+          const vertical=(number-1001)%10!==0&&size>=n;
+          const horizontal=number>=1011&&sizeY>=n;
+          if(!vertical&&!horizontal)continue;
+          for(let i=1;i<n;i++)if((i%4===0)===major){
+            if(vertical)line(crisp(x+i*size/n),y,crisp(x+i*size/n),y+sizeY);
+            if(horizontal)line(x,crisp(y+i*sizeY/n),x+size,crisp(y+i*sizeY/n));
+          }
+        }
+      }
       stroke(major?'#98989834':'#9898981a');
     }
     g.beginPath();line(0,crisp(Y(1)),width,crisp(Y(1)));stroke('#ae5256');
@@ -94,6 +108,17 @@ export function drawUVOverlay(canvas,{width,height,size,sizeY=size,left,top},mes
     }
   }
   g.strokeStyle='#9999';g.strokeRect(crisp(left),crisp(top),Math.round(size),Math.round(sizeY));
+  if(pages?.length&&(options.grid||options.image&&options.opacity>0)){
+    g.save();g.font='12px system-ui';
+    for(const {number,x,y} of pages){
+      if(number!==1001)g.strokeRect(crisp(x),crisp(y),Math.round(size),Math.round(sizeY));
+      if(size>64&&sizeY>24){
+        g.fillStyle='#161719ce';g.fillRect(x+4,y+4,44,19);
+        g.fillStyle='#fff';g.fillText(number,x+10,y+18);
+      }
+    }
+    g.restore();
+  }
   if(mesh&&options.overlay){
     const cached=mesh.edges.length>=20000?geometry(canvas,mesh,mode,selected,vertices):null;
     g.save();g.translate(left,top);g.scale(size,sizeY);g.lineJoin='round';

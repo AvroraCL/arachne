@@ -32,18 +32,20 @@ export function uvTexturePages(signal,refresh){
   return (g,doc,name,view,opacity,channel)=>{
     const layout=textureLayout(doc,name);
     const {left,top,width,height,size,sizeY=size}=view;
-    const keep=new Set();
+    const keep=new Set(),visible=[];
     // The overlay's backing buffer can be denser than its CSS pixels.
     const ratio=layout.tiles.length?g.getTransform().a:1;
     const projected=2**Math.ceil(Math.log2(Math.max(64,size*ratio,sizeY*ratio)));
     let pending=false;
     g.save();g.globalAlpha=opacity;
-    if(channel&&opacity>0&&size>0)for(const tile of layout.tiles){
-      const binding=tileMap(tile,channel);
-      if(!binding)continue;
-      const t={number:tile.number,...binding};
-      const n=t.number-1001,l=left+(n%10)*size,b=top-Math.floor(n/10)*sizeY;
+    if(size>0&&sizeY>0)for(const tile of layout.tiles){
+      const n=tile.number-1001,l=left+(n%10)*size,b=top-Math.floor(n/10)*sizeY;
       if(l>=width||b>=height||l+size<=0||b+sizeY<=0)continue;
+      // Grid and page labels are independent of texture visibility or
+      // channel availability. Never request an image just for a guide.
+      visible.push({number:tile.number,x:l,y:b});
+      const t=channel&&opacity>0&&tileMap(tile,channel);
+      if(!t)continue;
       if(t.color){g.fillStyle=t.color;g.fillRect(l,b,size,sizeY);}
       else{
         const source=doc.paint.assets[t.asset];if(!source)continue;
@@ -64,13 +66,10 @@ export function uvTexturePages(signal,refresh){
         const bmp=images.get(key).bitmap;
         if(bmp)g.drawImage(bmp,l+x*size/source.width,b+y*sizeY/source.height,w*size/source.width,h*sizeY/source.height);
       }
-      if(size>64){
-        g.fillStyle='#161719ce';g.fillRect(l+4,b+4,44,19);
-        g.fillStyle='#fff';g.font='12px system-ui';g.fillText(t.number,l+10,b+18);
-      }
     }
     g.restore();
     for(const [key,entry] of images)if(!keep.has(key)){release(entry);images.delete(key);report();}
     if(pending){clearTimeout(timer);timer=setTimeout(load,110);}
+    return visible;
   };
 }
