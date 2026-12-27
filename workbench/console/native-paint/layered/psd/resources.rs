@@ -19,9 +19,13 @@ pub(super) struct Metadata {
     pub(super) no_preview: bool,
     opacity: fractions::Fractions,
     density: fractions::Fractions,
+    base: fractions::Fractions<1>,
 }
 
 impl Metadata {
+    pub(super) fn mask_base(&self, id: Option<f64>, value: Option<f64>) -> f64 {
+        self.base.get(id, value.map(|v| v / 255.))
+    }
     pub(super) fn opacity(&self, id: Option<f64>, value: Option<f64>) -> f64 {
         self.opacity.get(id, value)
     }
@@ -33,6 +37,7 @@ impl Metadata {
 pub(super) struct Hint {
     pub(super) opacity: f64,
     pub(super) density: f64,
+    pub(super) base: f64,
     pub(super) linear: bool,
     pub(super) unlinked: bool,
     pub(super) position: bool,
@@ -60,8 +65,9 @@ pub(super) fn layer_xmp(hints: &[Hint]) -> Option<String> {
     list("unlinkedMasks", |hint| hint.unlinked);
     // PSD full locks include the position bit. Retain an independent lock after unlocking.
     list("separatePositionLocks", |hint| hint.position);
-    fractions::append(&mut attrs, "opacity", hints, |hint| hint.opacity);
-    fractions::append(&mut attrs, "maskDensity", hints, |hint| hint.density);
+    fractions::append::<255>(&mut attrs, "opacity", hints, |hint| hint.opacity);
+    fractions::append::<255>(&mut attrs, "maskDensity", hints, |hint| hint.density);
+    fractions::append::<1>(&mut attrs, "maskBases", hints, |hint| hint.base);
     if attrs.is_empty() {
         return None;
     }
@@ -159,6 +165,7 @@ pub(super) fn metadata(bytes: &[u8]) -> Result<Metadata> {
                 result.opacity = fractions::Fractions::parse(&doc, "opacity").unwrap_or_default();
                 result.density =
                     fractions::Fractions::parse(&doc, "maskDensity").unwrap_or_default();
+                result.base = fractions::Fractions::parse(&doc, "maskBases").unwrap_or_default();
                 if let Some(ids) = layer_ids(&doc, "linearLayers") {
                     result.linear = ids;
                 }

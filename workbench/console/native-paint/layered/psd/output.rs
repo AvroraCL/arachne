@@ -30,6 +30,7 @@ impl Encoder<'_> {
             .1;
         self.hints.push(resources::Hint {
             opacity: l.opacity,
+            base: l.mask.as_ref().map_or(1., |mask| mask.base),
             density: l.mask.as_ref().map_or(1., |mask| mask.density),
             linear: !l.srgb_blend,
             position: l.editing.locked && l.editing.position_locked,

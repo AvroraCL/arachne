@@ -90,7 +90,11 @@ impl<'a> Decoder<'a> {
                 .additional_info
                 .id
                 .is_some_and(|id| self.metadata.unlinked.contains(&(id as u32))),
-            base: base / 255.0,
+            // The exported PSD has explicit coverage under the visible
+            // board. A later mask move can reveal the authored exterior.
+            base: self
+                .metadata
+                .mask_base(source.additional_info.id, mask.default_color),
             density: self
                 .metadata
                 .density(source.additional_info.id, mask.user_mask_density),

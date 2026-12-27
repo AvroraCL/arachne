@@ -101,7 +101,16 @@ async function checkMask(){
   assert.equal(ink.maskLinked,false);
   const restored=await samples(result.document,result.documentId);
   assert.ok(restored.raw.equals(ref.raw),'reopening PSD changed masked ink');
-  console.log('PASS M-01 16-bit PSD mask, independent placement and partial gray outside the stencil');
+  assert.equal(ink.maskBase,.35);
+  const shift=(documentId,layerId)=>op('transformMask',{documentId,layerId,
+    transform:{pivot:[.5,.5],offset:[0,80/4096],scale:[1,1],angle:0}});
+  const moved=await runPaintCommands(result.document,{revision:result.document.revision,operations:[
+    shift(documentId,'ink'),shift(result.documentId,ink.id)
+  ]});
+  const source=await samples(moved,documentId),copy=await samples(moved,result.documentId);
+  assert.ok(!source.raw.equals(ref.raw),'moving the mask must expose its exterior');
+  assert.ok(copy.raw.equals(source.raw),'mask movement exposed a different background');
+  console.log('PASS M-01 16-bit PSD mask, independent placement and fractional exterior after moving');
 }
 // Compare both immediately after opening and after the user reframes the
 // imported stencil. A cropped copy can match the first check and lose the rest.
