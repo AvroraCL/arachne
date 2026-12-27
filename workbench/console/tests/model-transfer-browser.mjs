@@ -73,6 +73,14 @@ export async function verifyTransferDialog(directory,id,next,areas){
     await dialog.locator('[data-focus]:enabled').waitFor();
     assert.notEqual(await dialog.locator('[aria-pressed=true] b').textContent(),first);
     if(process.env.ARACHNE_REPORT_SCREENSHOT)await dialog.screenshot({path:process.env.ARACHNE_REPORT_SCREENSHOT.replace('.png','-areas.png')});
+    const pin=dialog.locator('.transfer-pin');
+    const circle=await pin.boundingBox();
+    assert.equal(circle?.height,22);assert.equal(circle.width,circle.height);
+    await pin.click({timeout:3500});
+    assert.ok(await pin.isHidden());
+    if(process.env.ARACHNE_REPORT_SCREENSHOT)await dialog.screenshot({path:process.env.ARACHNE_REPORT_SCREENSHOT.replace('.png','-focus.png')});
+    await dialog.locator('[data-fit]').click();
+    assert.ok(await pin.isVisible());
     await dialog.locator('[data-cancel]').click();
     await dialog.waitFor({state:'detached'});
     assert.equal(requests.length,4);

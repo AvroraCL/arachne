@@ -39,3 +39,15 @@ test('transfer inspection rejects malformed files, external buffers and invalid 
     await assert.rejects(read(0,0),/GLB/);
   }
 });
+
+test('framing excludes positions used only by another primitive',async()=>{
+  const read=await transferSource(sample((doc,data)=>{
+    doc.bufferViews[0].byteStride=12;
+    doc.accessors[0].count=4;
+    new Float32Array(data.buffer,data.byteOffset,12).set([0,0,1, 0,1,0, 1,0,0, 500,100,200]);
+  }));
+  const geometry=await read(0,0);
+  assert.deepEqual(geometry.boundingSphere.center.toArray(),[.5,.5,.5]);
+  assert.ok(geometry.boundingSphere.radius<=1);
+  geometry.dispose();
+});

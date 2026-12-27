@@ -7,7 +7,11 @@ export function transferView(host,file){
   const renderer=new T.WebGLRenderer({antialias:true,alpha:true});
   const canvas=renderer.domElement;
   canvas.setAttribute('aria-label','新模型图元，拖动旋转，滚轮缩放');
-  host.append(canvas);
+  const pin=document.createElement('button');
+  pin.className='transfer-pin';pin.hidden=true;
+  pin.setAttribute('aria-label','聚焦高亮的小面');
+  pin.onclick=()=>fit(true);
+  host.append(canvas,pin);
   renderer.setPixelRatio(Math.min(devicePixelRatio,2));
   const controls=new OrbitControls(camera,canvas);
   const target=new T.Mesh(new T.BufferGeometry(),new T.MeshStandardMaterial({color:0xa3a7ad,
@@ -19,11 +23,26 @@ export function transferView(host,file){
   const lamp=new T.DirectionalLight(0xffffff,2.2);
   lamp.position.set(2,3,1);
   scene.add(target,marker,lamp,new T.HemisphereLight(0xf8fbff,0xaaa9a2,1.75));
-  const render=()=>renderer.render(scene,camera);
+  const center=new T.Vector3(),projected=new T.Vector3();
+  let height=0;
+  function render(){
+    renderer.render(scene,camera);
+    if(!marker.visible)return;
+    // A millimetre-wide triangle can cover less than a screen pixel.
+    // Keep a clickable guide at its center until the triangle is legible.
+    projected.copy(center).applyMatrix4(camera.matrixWorldInverse);
+    const diameter=marker.geometry.boundingSphere.radius*camera.projectionMatrix.elements[5]*height/-projected.z;
+    projected.applyMatrix4(camera.projectionMatrix);
+    const {x,y,z}=projected;
+    pin.hidden=!(diameter>=0&&diameter<14&&Math.max(Math.abs(x),Math.abs(y),Math.abs(z))<=1);
+    if(!pin.hidden){
+      pin.style.left=50*(1+x)+'%';pin.style.top=50*(1-y)+'%';
+    }
+  }
   const resize=()=>{
     const {clientWidth:w,clientHeight:h}=host;
     if(!w||!h)return;
-    camera.aspect=w/h;camera.updateProjectionMatrix();
+    height=h;camera.aspect=w/h;camera.updateProjectionMatrix();
     renderer.setSize(w,h,false);render();
   };
   const observer=new ResizeObserver(resize);
@@ -59,6 +78,7 @@ export function transferView(host,file){
     const {index,attributes:{position}}=target.geometry;
     if(!Number.isSafeInteger(face)||face<0||3*face+2>=(index??position).count)throw Error('检查记录与新模型不一致');
     const points=[0,1,2].map(k=>new T.Vector3().fromBufferAttribute(position,index?index.getX(face*3+k):face*3+k));
+    center.copy(points[0]).add(points[1]).add(points[2]).multiplyScalar(1/3);
     marker.geometry.dispose();marker.geometry=new T.BufferGeometry().setFromPoints(points);
     marker.geometry.computeVertexNormals();marker.geometry.computeBoundingSphere();
     target.visible=marker.visible=true;
@@ -66,6 +86,6 @@ export function transferView(host,file){
   },dispose(){
     request?.abort();observer.disconnect();controls.dispose();
     for(const mesh of [target,marker]){mesh.geometry.dispose();mesh.material.dispose();}
-    renderer.dispose();renderer.forceContextLoss();canvas.remove();
+    renderer.dispose();renderer.forceContextLoss();canvas.remove();pin.remove();
   }};
 }

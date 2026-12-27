@@ -1,6 +1,6 @@
 // Inspect the uploaded GLB, never the current viewport. The report's face
 // indices refer to the new primitive; the original can have different edges.
-import {BufferAttribute,BufferGeometry} from 'three';
+import {Box3,BufferAttribute,BufferGeometry,Sphere,Vector3} from 'three';
 
 const types=new Map([[5120,Int8Array],[5121,Uint8Array],[5122,Int16Array],[5123,Uint16Array],[5125,Uint32Array],[5126,Float32Array]]);
 const valid=n=>Number.isSafeInteger(n)&&n>=0;
@@ -49,10 +49,18 @@ export async function transferSource(file){
     // transferred by the native matcher and have a textual diagnosis.
     if(pos.length+(idx?.length??0)>128*1024*1024)throw Error('图元过大，仅显示检查记录');
     const position=await load(pos,signal),index=idx?await load(idx,signal):null;
-    if(index)check(!index.array.some(i=>i>=position.count));
     check(position.array.every(Number.isFinite));
     const geometry=new BufferGeometry().setAttribute('position',position).setIndex(index);
-    geometry.computeBoundingSphere();
+    if(index){
+      // glTF can share one position accessor across material slots.
+      // Fit only the referenced vertices without expanding triangle soup.
+      const bounds=new Box3(),point=new Vector3();
+      for(const i of index.array){
+        check(i<position.count);
+        bounds.expandByPoint(point.fromBufferAttribute(position,i));
+      }
+      geometry.boundingSphere=bounds.getBoundingSphere(new Sphere());
+    }else geometry.computeBoundingSphere();
     check(geometry.boundingSphere.radius>0&&Number.isFinite(geometry.boundingSphere.radius));
     return geometry;
   };
