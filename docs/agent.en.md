@@ -71,7 +71,7 @@ arachne image export-layered --project PROJECT --document IMAGE --output poster.
 
 Repeat `--object` and `--material` for up to 64 targets in a single EXR scan. Supply one shared `--color` or one per target, objects first and then materials. Missing, duplicate or fully hidden targets stop the whole edit. Undo once to remove the batch.
 
-Use `--passes all` for a native multilayer EXR, or `--passes normal,depth` for just those passes. Omit `--link` to keep a snapshot. Imports create new boards. Check `warnings`. Exports preserve groups and common blend modes and rasterize each layer in 8-bit sRGB. Keep the original project and EXR. Ask before using `--replace`.
+Use `--passes all` for a native multilayer EXR, or `--passes normal,depth` for just those passes. Omit `--link` to keep a snapshot. Imports create new boards. Check `warnings`. Layered copies preserve depth, groups and common blend modes. The default is sRGB. To keep the board RGB profile, add `--color-space document` to `export-layered` and check `colorSpace` in the receipt. Keep the original project and EXR. Ask before using `--replace`.
 
 ## Approval, pause and rollback
 

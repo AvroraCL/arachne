@@ -71,7 +71,7 @@ arachne image export-layered --project PROJECT --document IMAGE --output poster.
 
 重复使用 `--object` 和 `--material`，可一次置入最多 64 个目标，只读一次 EXR。给一个 `--color` 可统一上色，或逐个给颜色，顺序是先物体、后材质。有目标缺失、重复或本帧完全不可见时，整批不写入。一次撤销可移除整批。
 
-内置多层 EXR 支持 `--passes all`，或用 `--passes normal,depth` 只取法线和深度。去掉 `--link` 可保留快照。导入新建画板，请检查 `warnings`。导出会将图层栅格化为 8 位 sRGB，保留分组及常规混合模式。请保留原工程和 EXR，未经确认不要使用 `--replace`。
+内置多层 EXR 支持 `--passes all`，或用 `--passes normal,depth` 只取法线和深度。去掉 `--link` 可保留快照。导入新建画板，请检查 `warnings`。分层导出保留位深、组和常规混合模式，默认转为 sRGB。需要保留画板 RGB 配置时给 `export-layered` 加 `--color-space document`，核对回执中的 `colorSpace`。请保留原工程和 EXR，未经确认不要使用 `--replace`。
 
 ## 外部 CLI 的修改会显示在哪个窗口？
 

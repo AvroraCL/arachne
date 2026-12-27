@@ -580,7 +580,7 @@ arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.gl
 
 ### 与 Photoshop 和 Krita 交换图层
 
-导入 8 位 RGB 的 PSD，或含 8 位静态 PNG 图层的 OpenRaster 文件，新建一张画板。输入上限为 512 MiB。查看 `warnings`，再用回执中的 `documentId` 和新 `revision` 继续操作。
+导入 8 或 16 位 RGB 的 PSD，或含 8 或 16 位静态 PNG 图层的 OpenRaster 文件，新建一张画板。输入上限为 512 MiB。查看 `warnings`，再用回执中的 `documentId` 和新 `revision` 继续操作。
 
 {{imageBoardImportLayered}}
 
@@ -588,6 +588,6 @@ arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.gl
 
 {{imageBoardExportLayered}}
 
-分层副本保留组和常规混合模式。文字、形状、蒙版和图层效果按层栅格化为 8 位 sRGB。保留原工程继续编辑。线性数据画板请导出 PNG 或 EXR。
+分层副本沿用画板位深，默认转为 sRGB。宽色域 RGB 画板可加 `--color-space document` 嵌入原配置。用回执中的 `colorSpace` 核对输出。副本保留组和常规混合模式，文字、形状和效果按层栅格化。保留原工程继续编辑。线性数据画板请导出 PNG 或 EXR。
 
-带剪贴关系时请用 PSD。调整图层、组蒙版或混合条件阻止导出时，在画板副本中合并相关图层，或导出合成 PNG。
+保留剪贴关系和独立位图蒙版时请用 PSD。调整图层或混合条件阻止导出时，在画板副本中合并相关图层，或导出合成 PNG。

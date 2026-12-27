@@ -527,12 +527,13 @@
       "command": "arachne image export-layered --project PROJECT_ID --document DOCUMENT_ID --output poster.ora --if-revision REVISION --json",
       "requires": [
         "A color board ID and its current revision from image layers.",
-        "Use a new .ora or .psd output name. Layers are rasterized to 8-bit sRGB."
+        "Use a new .ora or .psd output name. Output uses the board depth and defaults to sRGB. Add --color-space document to embed the board RGB profile."
       ],
       "verify": [
         "revision",
         "documentId",
         "format",
+        "colorSpace",
         "output",
         "bytes"
       ],

@@ -580,7 +580,7 @@ Use `--object 3` to select an object by frame ID or `--object name:123` for an o
 
 ### Exchange layers with Photoshop and Krita
 
-Import an 8-bit RGB PSD or an OpenRaster file with 8-bit still PNG layers as a new board. The input limit is 512 MiB. Check `warnings`, then use the returned `documentId` and new `revision` for the next step.
+Import an 8- or 16-bit RGB PSD or an OpenRaster file with 8- or 16-bit still PNG layers as a new board. The input limit is 512 MiB. Check `warnings`, then use the returned `documentId` and new `revision` for the next step.
 
 {{imageBoardImportLayered}}
 
@@ -588,6 +588,6 @@ The output extension selects the format. Change `poster.ora` to `poster.psd` for
 
 {{imageBoardExportLayered}}
 
-The layered copy retains groups and common blend modes. Text, shapes, masks and effects are rasterized per layer in 8-bit sRGB. Keep the original project for further editing. Use PNG or EXR for linear data boards.
+The layered copy uses the board depth and defaults to sRGB. For a wide-gamut RGB board, add `--color-space document` to embed its profile. Check `colorSpace` in the receipt. The copy retains groups and common blend modes. Text, shapes and effects are rasterized per layer. Keep the original project for further editing. Use PNG or EXR for linear data boards.
 
-OpenRaster cannot keep clipping relationships. Use PSD for clipped layers. If an adjustment, group mask or conditional blend blocks export, merge the affected layers on a duplicate board or export a flattened PNG.
+Choose PSD to retain clipping and separate bitmap masks. If an adjustment or conditional blend blocks export, merge the affected layers on a duplicate board or export a flattened PNG.
