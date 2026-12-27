@@ -316,6 +316,29 @@ try{
   assert.equal(await revision(),startRevision);
   assert.deepEqual(errors,[]);
   console.log('PASS M-01 highest-stretch chart navigation, local relaxation and all high-stretch faces');
+  await a.load(other);
+  const revOther=async()=>(await (await fetch(base+'/api/projects/'+other)).json()).revision;
+  const oldRevision=await revOther();
+  await a.key('2');await a.key('Alt+a');await a.key('Home');
+  const initialBounds=await bounds();
+  // RF thigh plate. Hit the midpoint of the confirmed pair in UV space.
+  await page.mouse.click(initialBounds.x+.8939151168*initialBounds.width,initialBounds.y+.38434744*initialBounds.height);
+  assert.equal(await a.stage.getAttribute('data-uv-count'),'1');
+  await a.key('v');await atlas.waitFor();
+  assert.ok(await apply.isEnabled());
+  await atlas.locator('[name=swap]').check();
+  assert.ok(await apply.isDisabled());assert.match(await atlas.textContent(),/重叠/);
+  await page.keyboard.press('Escape');await atlas.waitFor({state:'detached'});
+  assert.equal(await revOther(),oldRevision);
+  await a.key('p');assert.equal(await a.pins(),2);
+  await a.key('v');await apply.click();await atlas.waitFor({state:'hidden'});
+  await until(async()=>(await a.summary.textContent()).includes('9541'),'缝合后的边数');
+  assert.equal(await a.pins(),2);assert.equal(await revOther(),oldRevision+1);
+  await a.key('Control+z');
+  await until(async()=>(await a.summary.textContent()).includes('9542'),'撤销缝合');
+  assert.equal(await a.pins(),2);
+  assert.deepEqual(errors,[]);
+  console.log('PASS M-01 sew islands, reject reverse overlap, keep pins and undo');
 }finally{
   await browser?.close();server.stdin.end();await stopped;
 }

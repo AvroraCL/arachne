@@ -6,6 +6,7 @@ import {createUVSidebar} from './uv-sidebar.mjs';
 import {chromeButton,createContextActions,setShortcutHints} from './area-chrome.mjs';
 import {uvTopology,restoreUVSelection,pickUV,uvBounds,uvTransform,readLinkedUV,pairedUVSelection,modelSelectionFromUV} from './uv-topology.mjs';
 import {drawUVOverlay,disposeUVOverlay,exportUVLayout} from './uv-overlay.mjs';
+import {showUVStitch} from './uv-stitch-dialog.mjs';
 import {showUVRelax} from './uv-relax-dialog.mjs';
 import {showUVAtlas} from './uv-atlas-dialog.mjs';
 import {markLimit} from './marking-layer.mjs';
@@ -216,6 +217,27 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(mode!==0){mode=0;ctx.onChange();}
     setSelection([...pins]);
   }
+  function stitch(){
+    if(!mesh||pending||drag||transform||bridge.busy())return;
+    if(mode!==1||!selected.size){message='请先在边模式选择一条 UV 接缝';refresh();return;}
+    const before=mesh,origin=project.origin(),snapshot=pins,size=[resolution(),resolution(1)];
+    const operation={type:'uvEdit',material:material(),set:uvSet,keepPaint:keepPaint(),udim:!keepPaint()};
+    try{
+      showUVStitch({mesh,ids:[...selected],size,signal,focus,...operation,
+        async commit(changes){
+          const current=project.origin();
+          if(current.id!==origin.id||current.revision!==origin.revision||mesh!==before||snapshot!==pins||
+            operation.set!==uvSet||operation.material!==material()||operation.keepPaint!==keepPaint()||
+            size.some((n,i)=>n!==resolution(i)))throw Error('工程、贴图尺寸或固定点已变化，请重新预览缝合');
+          restore={mesh,ids:[...selected],mode,uvSet,name:material()};pending=true;refresh();
+          if(pins.size)atlasTransfer={before,pins:snapshot,origin,set:uvSet,material:operation.material};
+          try{await bridge.editMesh(origin,{operation:{...operation,changes}});}
+          catch(e){atlasTransfer=null;throw e;}
+          finally{pending=false;restore=null;if(!signal.aborted)refresh();}
+        }
+      });
+    }catch(e){ctx.error(e);}
+  }
   function relax(){
     if(!mesh||pending||drag||transform||bridge.busy())return;
     const before=mesh,origin=project.origin(),snapshot=pins,size=[resolution(),resolution(1)];
@@ -252,6 +274,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       command('固定所选顶点',()=>pin(true),'P',available&&enabled,'pin'),
       command('取消固定所选',()=>pin(false),'Alt P',available&&enabled&&!!pins.size),
       command('清除固定点',()=>pin(false,true),'',available&&!!pins.size),
+      command('缝合 UV 岛',stitch,'V',available&&mode===1&&enabled&&selected.size<=2),
       command('松弛 UV',relax,'',available),null,
       command('自动展开',()=>atlas('unwrap'),'U',available,'uv'),
       command('自动打包',()=>atlas('pack'),'Ctrl P',available,'grid'),null,
@@ -718,6 +741,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       return true;
     }
     if(mod&&key!=='i'&&key!=='l')return false;
+    if(!mod&&!event.altKey&&!event.shiftKey&&key==='v'){if(!event.repeat)stitch();return true;}
     if(!mod&&event.shiftKey&&key==='w'){if(!event.repeat)arrange();return true;}
     const nudge={arrowleft:[-1,0],arrowright:[1,0],arrowup:[0,-1],arrowdown:[0,1]}[key];
     if(nudge&&vertices.size&&!mod&&!event.altKey){

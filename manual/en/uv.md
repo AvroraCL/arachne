@@ -18,6 +18,12 @@ Use 选择 → 选择全部 UV 接缝 to select pairs of split UV edges that sha
 
 Pairing stays within one mesh primitive. Use 选择未配对边界 to inspect boundaries left unpaired, including open edges, ambiguous non-manifold junctions, inconsistent winding and primitive boundaries.
 
+### Stitch two islands
+
+In edge mode, pick a seam and press `V` or choose UV → 缝合 UV 岛. The blue island stays put. The orange island rotates and scales uniformly in texture pixels to match both ends of the green edge. Check 交换固定侧 to move the other island instead. The percentage shows the moving island’s texel density relative to its original density.
+
+Pinned islands cannot move. The editor blocks overlaps, moves outside the allowed texture range and openings within one island. To preserve patterns on the primary UV set, first enable UV → 移动 UV 时保持涂装. Press `Esc` to discard the preview. Undo restores the entire edit in one step.
+
 ## Pack islands
 
 1. Make a working copy with 文件 → 另存为工程. Pick a camera and a recognizable detail for comparison.
