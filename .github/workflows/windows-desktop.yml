@@ -18,8 +18,9 @@ concurrency:
 jobs:
   desktop:
     runs-on: windows-2025
-    # Leave headroom for cold Rust builds and artifact upload after desktop verification.
-    timeout-minutes: 35
+    # Cold Windows runners can spend 27 min reaching installer acceptance.
+    # Keep its full budget plus time to upload diagnostics and save the cache.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -60,7 +61,8 @@ jobs:
         run: npm run package:win
       - name: Verify the Windows installer and installed desktop
         working-directory: workbench/console
-        timeout-minutes: 12
+        # Includes NSIS, the 4K workflow, crash recovery, reinstall and uninstall.
+        timeout-minutes: 18
         env:
           ARACHNE_PACKAGE_OUTPUT_DIR: ${{ runner.temp }}/arachne-windows
           ARACHNE_DESKTOP_SCREENSHOTS: ${{ runner.temp }}/arachne-screenshots
