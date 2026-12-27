@@ -1,4 +1,5 @@
 import {installGlassOptics} from './path-trace-glass.mjs';
+import {installTraceMapUsage} from './trace-map-usage.mjs';
 import {useFrameAttributes} from './trace-frame-attributes.mjs';
 import {traceCompiler} from './trace-compiler.mjs';
 import {stableTraceLights} from './trace-sampling-sequence.mjs';
@@ -104,6 +105,7 @@ export async function createPathTracingEngine(renderer){
   installThinSurfaceStep(engine._pathTracer.material);
   installPaintOpacity(engine._pathTracer.material);
   installGlassOptics(engine._pathTracer.material);
+  installTraceMapUsage(engine._pathTracer.material);
   // In 0.0.24 a fresh gradient reports a white top but has empty pixels.
   // Seed both poles so the first white backdrop survives the cache check.
   const background=new library.GradientEquirectTexture(16);

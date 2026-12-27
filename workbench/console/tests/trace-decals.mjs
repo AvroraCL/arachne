@@ -175,22 +175,38 @@ async function verifyTraceGeometry(page){
         renderer.readRenderTargetPixels(raster,0,0,w,h,reference);
       }finally{renderer.setRenderTarget(null);raster.dispose();}
       engine.setScene(scene,camera);
-      const start=performance.now();
-      do{
-        engine.renderSample();
-        if(performance.now()-start>30000)throw Error('等待透明材质渲染超时');
-        if(engine.isCompiling)await new Promise(r=>setTimeout(r,10));
-      }while(engine.samples<1);
+      const sample=async()=>{
+        const start=performance.now();
+        do{
+          engine.renderSample();
+          if(performance.now()-start>30000)throw Error('等待透明材质渲染超时');
+          if(engine.isCompiling)await new Promise(r=>setTimeout(r,10));
+        }while(engine.samples<1);
+      };
+      await sample();
       const [band]=renderBands({width:w,height:h}),{state}=band;
       await downloadGeometryPasses(renderer,engine,scene,camera,null,10,{...band,last:false});
       const pixels=new Float32Array(await new Blob(state.geometry).arrayBuffer());
-      return cases.map(([name],i)=>{
+      const initial=cases.map(([name],i)=>{
         const x=i*16+8,y=8,pixel=new Float32Array(4);
         renderer.readRenderTargetPixels(engine.target,x,y,1,1,pixel);
         const id=pixels[((2*(h-1-y)+1)*w+x)*4];
         const at=(y*w+x)*4;
         return [name,pixel[0],pixel[1],id,reference[at],reference[at+1]];
       });
+      // Reuse an already uploaded texture. The atlas size does not change
+      // when this material starts and then stops reading an emissive map.
+      const i=cases.findIndex(([name])=>name==='opaque'),front=meshes[2*i+1].material;
+      const green=[];
+      for(const map of [front.map,null]){
+        front.emissiveMap=map;
+        engine.updateMaterials();
+        await sample();
+        const pixel=new Float32Array(4);
+        renderer.readRenderTargetPixels(engine.target,i*16+8,8,1,1,pixel);
+        green.push(pixel[1]);
+      }
+      return {initial,green};
     }finally{
       for(const mesh of meshes){mesh.geometry.dispose();mesh.material.dispose();}
       atlas.dispose();
@@ -198,7 +214,8 @@ async function verifyTraceGeometry(page){
       engine.dispose();renderer.dispose();
     }
   });
-  for(const [name,red,green,id,r,g] of results){
+  assert.ok(results.green[0]<.05&&results.green[1]>.95,'changing map usage must refresh the traced material '+results.green);
+  for(const [name,red,green,id,r,g] of results.initial){
     if(name.startsWith('painted')){
       assert.equal(g>r,name.endsWith('solid'),name+' raster');
       assert.equal(green>red,g>r,name+' should match live paint');
