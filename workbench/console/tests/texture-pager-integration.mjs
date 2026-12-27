@@ -1,8 +1,32 @@
 // Exercise real WebGL program reuse, including the transition back from a
 // non-paged material. A stale texture unit samples the red overview instead.
 import assert from 'node:assert/strict';
+import sharp from 'sharp';
+
+async function verifyTileValues(page,origin){
+  const url=origin+'/api/projects/probe/paint/assets/test-scalar';
+  const body=await sharp(Buffer.from([211,60,176,0,23,213,30,255]),{
+    raw:{width:2,height:1,channels:4}
+  }).png().toBuffer();
+  const send=route=>route.fulfill({body,contentType:'image/png'});
+  await page.route(url,send);
+  try{
+    const values=await page.evaluate(async()=>{
+      const {loadStaticPages,tilePages}=await import('/texture-pager.mjs');
+      const layout={tiles:[{number:1022,maps:{
+        roughness:{asset:'test-scalar'},metallic:{color:'#7f0c22'}
+      }}]};
+      const page=await loadStaticPages('probe',layout,tilePages(layout),2,new AbortController().signal);
+      try{return [...page.atlas.image.getContext('2d').getImageData(0,0,4,1).data];}
+      finally{page.atlas.dispose();}
+    });
+    assert.deepEqual(values,[211,211,211,255,23,23,23,255,127,127,127,255,127,127,127,255]);
+  }finally{await page.unroute(url,send);}
+}
+
 export async function verifyPager(page,origin){
   await page.goto(origin+'/paint.html');
+  await verifyTileValues(page,origin);
   const results=await page.evaluate(async()=>{
     const T=await import('three');
     const {materialPager}=await import('/texture-pager.mjs');

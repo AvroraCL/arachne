@@ -2,6 +2,8 @@ import {pageBindings} from './texture-page-bindings.mjs';
 import * as THREE from 'three';
 import {textureLayout,tileMap,udimAt,readTile} from './texture-layout.mjs';
 import {updateTextureUsage} from './texture-resources.mjs';
+import {channelSpecs,textureInk} from './paint-channels.mjs';
+import {scalarBitmap} from './texture-scalar-bitmap.mjs';
 
 const pageSide=512;
 function pageTexture(canvas){
@@ -31,12 +33,15 @@ async function overview(id,entry,signal,request){
   for(const [i,t] of pages.entries()){
     if(signal.aborted)return;
     const x=i%cols*cell,y=Math.floor(i/cols)*cell;
-    if(t.color){ctx.fillStyle=t.color;ctx.fillRect(x,y,cell,cell);}
+    if(t.color){ctx.fillStyle=textureInk(t.channel,t.color);ctx.fillRect(x,y,cell,cell);}
     else{
-      const preview=!!request&&cell===128;
+      // A UI thumbnail has already premultiplied transparent pixels, losing
+      // data stored in R. Decode scalar maps before applying alpha or color.
+      const scalar=channelSpecs[t.channel].type==='scalar';
+      const preview=!scalar&&!!request&&cell===128;
       const blob=await readTile(id,t.asset,signal,preview);
-      const bmp=preview?await createImageBitmap(blob):
-        await createImageBitmap(blob,{resizeWidth:cell,resizeHeight:cell,resizeQuality:'high'});
+      const resize={resizeWidth:cell,resizeHeight:cell,resizeQuality:'high'};
+      const bmp=scalar?await scalarBitmap(blob,{...resize,signal}):await createImageBitmap(blob,preview?{}:resize);
       try{if(signal.aborted)return;ctx.drawImage(bmp,x,y,cell,cell);}
       finally{bmp.close();}
     }
