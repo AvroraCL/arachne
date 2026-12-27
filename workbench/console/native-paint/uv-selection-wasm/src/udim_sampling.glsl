@@ -15,6 +15,8 @@ vec4 arachneSampleTexture(float wrapMode, vec3 coord) {
     int row = tile.x / flag - 1;
     if (row >= 0) {
         tile.x %= flag;
+        vec4 factor = arachnePage(row, 999);
+        vec3 p = vec3(coord.xy, 1.);
         vec2 uv = vec2(coord.x, 1. - coord.y);
         vec2 origin = floor(uv);
         if (all(greaterThanEqual(origin, vec2(0.))) && origin.x < 10. && origin.y < 100.) {
@@ -28,17 +30,26 @@ vec4 arachneSampleTexture(float wrapMode, vec3 coord) {
                     // The shared sheet contains both linear data and sRGB
                     // images. Opacity lives in its own channel.
                     if (rect.w < 0.) value = sRGBTransferEOTF(value);
+                    // A color-only page replaces RGB, not the coverage from
+                    // the base texture. Read it only on cutouts/blended maps.
+                    if (factor.w == -4.) {
+                        vec2 baseUV = vec2(dot(arachnePage(row, 1000).xyz, p), dot(arachnePage(row, 1001).xyz, p));
+                        return vec4(value.rgb, arachneReadRect(tile, baseUV).a);
+                    }
+                    // A negative marker tells both camera and shadow rays to
+                    // discard the shared opacity and keep only vertex alpha.
+                    if (factor.w == -3.) return vec4(0., value.r * factor.x, 0., -1.);
                     return vec4(value.rgb, 1.);
                 }
             }
         }
-        vec3 p = vec3(coord.xy, 1.);
         vec2 baseUV = vec2(dot(arachnePage(row, 1000).xyz, p), dot(arachnePage(row, 1001).xyz, p));
         vec4 sampleValue = arachneReadRect(tile, baseUV);
-        vec4 factor = arachnePage(row, 999);
         // Negative alpha tags per-channel fallbacks. Only the shared texture
         // uses its glTF scale or strength. Tile data above is already final.
-        if (factor.w < -1.5) {
+        if (factor.w == -4.) return vec4(sampleValue.rgb * factor.rgb, sampleValue.a);
+        if (factor.w == -3.) return sampleValue;
+        if (factor.w == -2.) {
             sampleValue.xy = 0.5 + (sampleValue.xy - 0.5) * factor.xy;
             return sampleValue;
         }

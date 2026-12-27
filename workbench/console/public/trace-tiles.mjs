@@ -4,13 +4,13 @@ import {tracePageMap} from './trace-page-table.mjs';
 import {traceMaterialRevisions} from './trace-material-state.mjs';
 
 const pages=new WeakMap();
-export function tracePages(material,page){
-  if(page?.tiles.length)pages.set(material,page);
+export function tracePages(material,page,displayOpacity=1){
+  if(page?.tiles.length)pages.set(material,{page,displayOpacity});
   else pages.delete(material);
 }
 const maps={color:'map',metallic:'metalnessMap',roughness:'roughnessMap',emission:'emissiveMap',normal:'normalMap',alpha:'alphaMap',ao:'aoMap'};
 
-function variant(source,page){
+function variant(source,page,displayOpacity){
   const material=source.clone(),textures=[];
   for(const channel of new Set(page.pages.map(p=>p.channel))){
     if(!Object.hasOwn(maps,channel))continue;
@@ -20,6 +20,8 @@ function variant(source,page){
       if(!value)continue;
       value.toArray(factor);
       value.setRGB(1,1,1);
+      // A color tile leaves the source texture's coverage intact.
+      if(channel==='color'&&source.map&&(source.transparent||source.alphaTest>0))factor[3]=-4;
       if(channel==='emission'){
         for(let i=0;i<3;i++)factor[i]*=material.emissiveIntensity;
         material.emissiveIntensity=1;
@@ -40,8 +42,10 @@ function variant(source,page){
       factor[0]=material.aoMapIntensity;
       factor[3]=-1; // Apply strength to fallback only in udim_sampling.glsl.
       material.aoMapIntensity=1;
-    }else if(channel==='alpha'&&!material.alphaTest){
-      material.transparent=true;
+    }else if(channel==='alpha'){
+      factor[0]=displayOpacity;
+      factor[3]=-3; // Local coverage replaces the source alpha, not vertex alpha.
+      if(!material.alphaTest)material.transparent=true;
     }
     material[key]=tracePageMap(source[key],page,channel,factor);
     textures.push(material[key]);
@@ -52,13 +56,14 @@ function variant(source,page){
 export function traceTileCache(){
   const variants=new Map(),revision=traceMaterialRevisions();
   function resolve(source,geometry){
-    const page=pages.get(source);
-    if(!page?.atlas||!geometry.attributes.uv)return source;
-    const stamp=[page.atlas.id,page.atlas.version,revision(source)].join('/');
+    const binding=pages.get(source);
+    if(!binding?.page.atlas||!geometry.attributes.uv)return source;
+    const {page,displayOpacity}=binding;
+    const stamp=[page.atlas.id,page.atlas.version,displayOpacity,revision(source)].join('/');
     let item=variants.get(source);
     if(item?.page!==page||item.stamp!==stamp){
       item?.dispose();
-      item={...variant(source,page),stamp,page};
+      item={...variant(source,page,displayOpacity),stamp,page};
       variants.set(source,item);
     }
     item.used=true;

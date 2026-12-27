@@ -22,12 +22,12 @@ function pageOcclusion(){
 // and in photo exports. Only the live viewport follows the cursor for detail.
 export function pageBindings(detail={value:null}){
   const hooks=new WeakMap();
-  return function bind(material,page,inspection=''){
+  return function bind(material,page,inspection='',displayOpacity=1){
     if(page&&!page.tiles.length){
       page.repeatS=material.map?.wrapS===THREE.RepeatWrapping;
       page.repeatT=material.map?.wrapT===THREE.RepeatWrapping;
     }
-    tracePages(material,inspection?null:page);
+    tracePages(material,inspection?null:page,displayOpacity);
     let hook=hooks.get(material);
     if(!hook&&!page)return;
     const base=baseShader(material);
@@ -35,7 +35,7 @@ export function pageBindings(detail={value:null}){
       const compile=base.onBeforeCompile,key=hook?.key??base.customProgramCacheKey.call(base);
       // Three may reuse a program when only the image on a tile changes.
       // Keep the uniform wrappers stable across replacements and undo.
-      hook={key,region:{value:null},atlas:{value:null}};hooks.set(material,hook);
+      hook={key,displayOpacity:{value:1},region:{value:null},atlas:{value:null}};hooks.set(material,hook);
       base.customProgramCacheKey=()=>key+'|pages:'+hook.page?.cell+'|'+hook.inspection+'|'+
         (hook.page?.tiles.length?hook.page.pages.map(t=>t.channel+t.number+'='+t.index).join(','):
           hook.page?'raw'+Number(hook.page.repeatS)+Number(hook.page.repeatT):'off');
@@ -44,6 +44,7 @@ export function pageBindings(detail={value:null}){
         // Three reuses the last compiled uniform table when a cached program
         // returns. Keep these bindings even in variants that do not sample them.
         shader.uniforms.pageRegion=hook.region;
+        shader.uniforms.pageOpacity=hook.displayOpacity;
         shader.uniforms.pageDetail=detail;
         shader.uniforms.pageOverview=hook.atlas;
         const owner=hook.page;if(!owner)return;
@@ -79,7 +80,15 @@ export function pageBindings(detail={value:null}){
             const mark='#include <'+chunk+'>',code='\nif(cell_'+channel+'>=0.0){vec3 pageValue=udimFetch(cell_'+channel+',localUV).rgb;'+body+'}\n';
             shader.fragmentShader=shader.fragmentShader.replace(mark,before?code+mark:mark+code);
           }
-          override('alpha','alphamap_fragment','diffuseColor.a=opacity*pageValue.r;');
+          if(names.has('alpha')){
+            declarations+='uniform float pageOpacity;\n';
+            override('alpha','alphamap_fragment',`
+              diffuseColor.a=pageOpacity*pageValue.r;
+              #ifdef USE_COLOR_ALPHA
+                diffuseColor.a*=vColor.a;
+              #endif
+            `);
+          }
           override('metallic','metalnessmap_fragment','metalnessFactor=pageValue.r;');
           override('roughness','roughnessmap_fragment','roughnessFactor=pageValue.r;');
           override('emission','emissivemap_fragment','totalEmissiveRadiance=sRGBTransferEOTF(vec4(pageValue,1.0)).rgb;');
@@ -112,6 +121,7 @@ export function pageBindings(detail={value:null}){
       };
     }
     if(page)page.region??={value:new THREE.Vector4(0,0,1,-1)};
+    hook.displayOpacity.value=displayOpacity;
     hook.region.value=page?.region.value??null;
     hook.atlas.value=page?.atlas??null;
     hook.page=page;hook.inspection=inspection;

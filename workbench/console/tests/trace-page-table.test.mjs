@@ -140,3 +140,38 @@ test('normal overrides use the unperturbed surface and only fallback samples car
     material.dispose();shared.dispose();sheet.dispose();
   }
 });
+
+test('independent opacity replaces only coverage and keeps color-page alpha and solo dimming',async()=>{
+  const {pageBindings}=await import('../public/texture-page-bindings.mjs');
+  const shared=new T.Texture(),sheet=new T.Texture(),mask=new T.Texture();
+  const material=new T.MeshStandardMaterial({map:shared,alphaMap:mask,opacity:.25,alphaTest:.5,vertexColors:true});
+  const pages=[{number:1002,channel:'alpha',index:0},{number:1001,channel:'color',index:1}];
+  const bind=pageBindings(),page={atlas:sheet,cols:2,cell:8,pages,tiles:pages};
+  const geo=new T.PlaneGeometry(),shader=new PhysicalPathTracingMaterial();
+  const cache=traceTileCache(),table=tracePageTable(shader);
+  try{
+    bind(material,page);
+    const raster={fragmentShader:T.ShaderLib.standard.fragmentShader,vertexShader:T.ShaderLib.standard.vertexShader,uniforms:{}};
+    material.onBeforeCompile(raster);
+    assert.match(raster.fragmentShader,/diffuseColor.a=pageOpacity\*pageValue.r;/);
+    assert.match(raster.fragmentShader,/diffuseColor.a\*=vColor.a;/);
+    const original=cache.resolve(material,geo);
+    assert.equal(raster.uniforms.pageOpacity.value,1);
+    bind(material,page,'',.125);
+    assert.equal(raster.uniforms.pageOpacity.value,.125);
+    const active=cache.resolve(material,geo);
+    assert.notEqual(active,original);
+    assert.equal(active.opacity,.25);
+    assert.equal(active.alphaTest,.5);
+    assert.equal(active.transparent,false);
+    const packed=table.expand([active.map,active.alphaMap]);
+    assert.deepEqual(packed.textures,[shared,mask,sheet]);
+    packed.bind({atlas:[64,64],layers:[[1,1],[1,1],[16,16]],offsets:[[0,0,0],[1,0,0],[8,0,0]]},new Int32Array(8));
+    const {width,data}=shader.uniforms.arachneUdimPages.value.image;
+    assert.deepEqual([...data.slice(4*999,4*1000)],[1,1,1,-4]);
+    assert.deepEqual([...data.slice(4*(width+999),4*(width+1000))],[.125,1,1,-3]);
+  }finally{
+    cache.prune(true);table.dispose();geo.dispose();shader.dispose();
+    material.dispose();shared.dispose();mask.dispose();sheet.dispose();
+  }
+});

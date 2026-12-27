@@ -246,12 +246,12 @@ export function materialPager(host,request,hitAt){
     if(focus?.owner===e)dropFocus();
     stamp='';usage();
   }
-  function bind(material,name,enabled,inspection=''){
+  function bind(material,name,enabled,inspection='',displayOpacity=1){
     const entry=entries.get(name);
     const present=inspection?entry?.pages.some(p=>p.channel===inspection):
       entry?.tiles.length?entry.pages.length:entry?.raw;
     const page=enabled&&present?entry:null;
-    apply(material,page,inspection);
+    apply(material,page,inspection,displayOpacity);
   }
   function clear(){
     clearTimeout(timer);timer=null;stamp='';dropFocus();

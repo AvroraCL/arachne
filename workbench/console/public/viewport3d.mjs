@@ -1493,7 +1493,8 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
           else delete material.defines.PAINT_CONTACT_NORMAL;
         }
         material.alphaMap = inspecting?null:alpha||original.alphaMap;
-        material.opacity = (inspecting||alpha?1:original.opacity) * (dimmed ? .12 : 1);
+        const displayOpacity=dimmed ? .12 : 1;
+        material.opacity = (inspecting||alpha?1:original.opacity) * displayOpacity;
         const tileAlpha=!inspecting&&textureLayout(doc,name).tiles.some(t=>t.maps?.alpha);
         const paintedBlend=Boolean((alpha||tileAlpha)&&!material.alphaTest);
         material.transparent = dimmed||!inspecting&&(original.transparent||paintedBlend);
@@ -1509,7 +1510,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
           inspectSourceChannel(material,paintedScalar?{...sourcePbr,metalnessMap:slotMaps.scalar,roughnessMap:slotMaps.scalar,
             roughness:1,metalness:1}:sourcePbr,paintedScalar?null:factors,inspectionChannel);
         }
-        pager.bind(material,name,!maskPreview&&(!inspectionChannel||inspecting),inspectionChannel);
+        pager.bind(material,name,!maskPreview&&(!inspectionChannel||inspecting),inspectionChannel,displayOpacity);
         const variant=glassVariants.get(material);
         if(glass.has(name)&&!sourcePbr&&!inspectionChannel&&!maskPreview&&!dimmed){
           const indexMap=glassMaps.get(name)?.texture;

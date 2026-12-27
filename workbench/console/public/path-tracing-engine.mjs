@@ -30,8 +30,17 @@ function installThinSurfaceStep(shader){
 function installPaintOpacity(shader){
   const sample='texture2D( textures, vec3( uvPrime.xy, material.alphaMap ) )';
   const source=shader.fragmentShader;
-  if(source.split(sample+'.x').length!==3)throw Error('路径追踪透明贴图接口已变化');
-  shader.fragmentShader=source.replaceAll(sample+'.x',sample+'.g');
+  const apply='albedo.a *= '+sample+'.x;';
+  if(source.split(apply).length!==3)throw Error('路径追踪透明贴图接口已变化');
+  shader.fragmentShader=source.replaceAll(apply,`
+    vec4 maskSample = ${sample};
+    #ifdef ARACHNE_UDIM_PAGES
+      // Local coverage already replaces opacity and the original map alpha.
+      if (maskSample.a < 0.) albedo.a = maskSample.g * (material.vertexColors ? vertexColor.a : 1.);
+      else
+    #endif
+    albedo.a *= maskSample.g;
+  `);
 }
 
 // three-gpu-pathtracer 0.0.24 releases the main render targets but retains

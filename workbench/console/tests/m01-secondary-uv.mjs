@@ -352,6 +352,7 @@ async function verifyBinding(project,packed,pristine=false){
     if(!packed&&!pristine){
       await verifyTraceBinding(page);
       await verifyOcclusion(page);
+      await verifyPageOpacity(page);
     }
     assert.deepEqual(await serverRead(),serverBefore);
     if(pristine){
@@ -527,4 +528,79 @@ async function verifyOcclusion(page){
   assert.ok(emission.red>10&&emission.green<.01,'AO must preserve self-emission');
   assert.ok(direct.red>10&&Math.abs(direct.red-full.red)<.01&&Math.abs(zero.red-full.red)<.01,'AO must preserve direct light');
   console.log('M-01 AO environment / direct',result.map(row=>row.red.toFixed(2)).join(' '));
+}
+
+// Read the same material through the raster cutout shader and live tracer.
+// A page replaces the source opacity, not the mesh's vertex transparency.
+async function verifyPageOpacity(page){
+  const frames=await page.evaluate(async()=>{
+    const T=await import('three');
+    const {createPathTracingEngine}=await import('/path-tracing-engine.mjs');
+    const {useRenderTextureAtlas}=await import('/render-texture-atlas.mjs');
+    const {traceTileCache}=await import('/trace-tiles.mjs');
+    const {pageBindings}=await import('/texture-page-bindings.mjs');
+    const renderer=new T.WebGLRenderer(),target=new T.WebGLRenderTarget(40,40);
+    renderer.setSize(40,40);
+    const {engine}=await createPathTracingEngine(renderer);
+    const atlas=useRenderTextureAtlas(engine,renderer,null,{shared:true,sequence:true});
+    engine.renderToCanvas=false;engine.tiles.set(1,1);engine.textureSize.set(64,64);
+    const {geometry:source,matrixWorld}=window.lastSignal;
+    const geometry=source.clone().applyMatrix4(matrixWorld),n=geometry.attributes.position.count;
+    geometry.setAttribute('uv',new T.Float32BufferAttribute(new Float32Array(n*2).fill(.25),2));
+    geometry.setAttribute('color',new T.Float32BufferAttribute(new Float32Array(n*4).fill(.5),4));
+    const scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,.01,10);
+    const sheet=new T.DataTexture(new Uint8Array([204,204,204,255]),1,1);
+    const base=new T.DataTexture(new Uint8Array([255,255,255,128]),1,1);
+    sheet.needsUpdate=base.needsUpdate=true;
+    const mesh=new T.Mesh(geometry);
+    geometry.center();geometry.computeBoundingSphere();
+    mesh.scale.setScalar(.95/geometry.boundingSphere.radius);
+    scene.add(mesh);
+    camera.position.set(1,2,3);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+    scene.updateMatrixWorld();
+    const bind=pageBindings(),cache=traceTileCache(),readings=[];
+    try{
+      for(const [channel,tile,vertexColors,alphaTest,front,displayOpacity=1] of [
+        ['alpha',1001,false,.7,false],['alpha',1001,false,.9,false],
+        ['alpha',1001,true,.5,false],['alpha',1001,true,.3,true],
+        ['alpha',1002,false,.2,false],['alpha',1002,false,.1,false],
+        ['color',1001,false,.2,false],['color',1001,false,.1,false],
+        ['alpha',1001,false,.3,false,.12],['alpha',1001,false,.09,false,.12]
+      ]){
+        const mat=new T.MeshStandardMaterial({color:0,emissive:0xff0000,side:front?T.FrontSide:T.DoubleSide,
+          map:base,opacity:.25,alphaTest,vertexColors});
+        mat.onBeforeCompile=shader=>{
+          shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>','gl_FragColor=vec4(1.,0.,0.,1.);return;');
+        };
+        const pages=[{number:tile,channel,index:0}];
+        bind(mat,{pages,tiles:pages,cols:1,cell:1,atlas:sheet},'',displayOpacity);
+        mesh.material=mat;
+        renderer.setRenderTarget(target);renderer.render(scene,camera);
+        const raster=new Uint8Array(40*40*4);
+        renderer.readRenderTargetPixels(target,0,0,40,40,raster);
+        renderer.setRenderTarget(null);
+        mesh.material=cache.resolve(mat,geometry);
+        engine.setScene(scene,camera);
+        const start=performance.now();
+        do{
+          engine.renderSample();
+          if(performance.now()-start>60000)throw Error('等待 M-01 透明瓦片光追超时');
+          if(engine.isCompiling)await new Promise(r=>setTimeout(r,12));
+        }while(engine.samples<1);
+        const traced=new Float32Array(40*40*4);
+        renderer.readRenderTargetPixels(engine.target,0,0,40,40,traced);
+        const red=data=>data.reduce((total,v,i)=>total+Number(i%4===0&&v>.9),0);
+        readings.push([red(raster),red(traced)]);
+        mat.dispose();
+      }
+    }finally{
+      cache.prune(true);geometry.dispose();target.dispose();sheet.dispose();base.dispose();
+      atlas.dispose();engine.dispose();renderer.dispose();
+    }
+    return readings;
+  });
+  console.log('M-01 UDIM cutout raster / traced pixels',JSON.stringify(frames));
+  const expected=[true,false,false,true,false,true,false,true,false,true];
+  for(const [i,counts] of frames.entries())for(const c of counts)
+    assert.ok(expected[i]?c>100:c===0,'UDIM cutout '+i+' '+counts);
 }
