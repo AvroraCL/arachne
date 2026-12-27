@@ -1120,6 +1120,26 @@ test('tile classification preserves repeated chart IDs, edge vertices and cross-
   assert.deepEqual(scope([[],[0],[0]]).options,[1001]);
 });
 
+test('UDIM boundary selections resolve the owning chart, including re-layouts and shared points',async()=>{
+  const {selectionPage}=await import('../public/uv-edit-scope.mjs');
+  const mesh={points:[[1,0],[2,0],[2,-1],[1.2,-.5],[2,-1],[2.5,-.5],[2,0]],
+    groups:[[],[],[],[[0,1,2,3],[4,5,6]]]};
+  assert.equal(selectionPage(mesh,new Set([0])),1012);
+  assert.equal(selectionPage(mesh,[1,2]),1012);
+  assert.equal(selectionPage(mesh,[4,6]),1013);
+  assert.equal(selectionPage(mesh,new Set([1,4])),undefined);
+  mesh.groups[3][1].push(1);
+  mesh.positionVersion=1;
+  assert.equal(selectionPage(mesh,[1]),undefined);
+  assert.equal(selectionPage(mesh,[2]),1012);
+  mesh.points[0]=[1.75,-1.5];
+  mesh.positionVersion++;
+  assert.equal(selectionPage(mesh,[2]),undefined);
+  const last={points:[[9,-99],[8,-99],[8.1,-98.5]],groups:[[],[],[],[[0,1,2]]]};
+  assert.equal(selectionPage(last,[0,1]),1999);
+  assert.equal(selectionPage(last,[0]),1999);
+});
+
 test('manual maps use the selected tile resolution and cannot move across tile borders',async()=>{
   const {uvTransform}=await import('../public/uv-topology.mjs');
   const {selectionPage,editScope}=await import('../public/uv-edit-scope.mjs');

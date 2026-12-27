@@ -2,10 +2,45 @@ import {tileSize} from './texture-layout.mjs';
 import {tilePaintBindings,insideTile} from './uv-tile-paint.mjs';
 import {chartTile} from './uv-stitch.mjs';
 
-// A single selected vertex can lie exactly on a shared border. Preserve
-// the old 1001 behavior in that case, without guessing between other tiles.
+// Positions alone cannot distinguish the right edge of 1012 from the
+// left edge of 1013. Resolve only boundary-only selections against the
+// originating charts. Never transfer one page when two share the vertex.
+const boundaryCache=new WeakMap();
+function boundaryOwners(mesh){
+  const cached=boundaryCache.get(mesh);
+  if(cached&&cached.version===mesh.positionVersion)return cached.owners;
+  const owners=new Uint16Array(mesh.points.length);
+  for(const group of mesh.groups[3]){
+    const tile=chartTile(mesh,group)??1;
+    for(const id of group)owners[id]=owners[id]&&owners[id]!==tile?1:tile;
+  }
+  boundaryCache.set(mesh,{version:mesh.positionVersion,owners});
+  return owners;
+}
+
+function onGridLine(mesh,ids){
+  const [x,y]=mesh.points[ids.values().next().value];
+  let u=Number.isInteger(x),v=Number.isInteger(y);
+  for(const id of ids){
+    u&&=mesh.points[id][0]===x;
+    v&&=mesh.points[id][1]===y;
+    if(!u&&!v)return false;
+  }
+  return true;
+}
+
 export function selectionPage(mesh,ids){
   const any=ids.size??ids.length;
+  if(any&&mesh.groups?.[3]&&onGridLine(mesh,ids)){
+    const owners=boundaryOwners(mesh);
+    let page;
+    for(const id of ids){
+      const owner=owners[id];
+      if(owner===1||page&&owner&&page!==owner)return;
+      if(owner)page=owner;
+    }
+    if(page)return page;
+  }
   const tile=chartTile(mesh,any?ids:mesh.points.keys());
   if(tile!==1001){
     for(const id of any?ids:mesh.points.keys())if(!insideTile(1001,...mesh.points[id]))return tile;

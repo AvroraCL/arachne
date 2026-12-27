@@ -6,7 +6,7 @@ import sharp from 'sharp';
 import assert from 'node:assert/strict';
 import {withUVBrowser} from './m01-uv-browser.mjs';
 
-await withUVBrowser(async({base,project,page,a})=>{
+await withUVBrowser(async({base,project,page,a,until})=>{
   const doc=await (await fetch(base+'/api/projects/'+project)).json();
   const asset=Object.values(doc.paint.assets).find(a=>a.name.includes('M-01'));
   assert.equal(asset.width,4096);
@@ -101,4 +101,42 @@ await withUVBrowser(async({base,project,page,a})=>{
   const vertex=first.vertices[first.corners[0]];
   assert.ok(outline[Math.floor(vertex[1]*4096)*4096+Math.floor(vertex[0]*4096)]>0);
   console.log('PASS M-01: exported native-size 512 and 4K UV outlines, exact 1012 vertex location and ZIP round-trip');
+  // Place a real, isolated chart against the page's far edge. A point on
+  // U=2 is owned by the triangles on 1012, not undeclared page 1013.
+  const edge=Math.max(...first.vertices.map(p=>p[0]));
+  const points=first.vertices.map(([u,v],i)=>[i,2+(u-edge)*.75,-.5+(v-.5)*.5]);
+  await update({operation:{type:'uvEdit',material:'Porcelain',udim:true,changes:[{
+    node:first.node,primitive:first.primitive,points
+  }]}});
+  const moved=await update({preview:true,uvMaterial:'Porcelain',uvSet:0});
+  const right=moved.layout[0].vertices.find(([u])=>u===2);
+  assert.ok(right);
+  await a.load(project);await a.key('1');await a.key('Home');
+  await a.menu('移动 UV 时保持涂装');
+  await a.editor.locator('.uv-toolbar button:visible').filter({hasText:'视图'}).first().click();
+  for(const name of ['定位瓦片','UDIM 1012'])await page.getByRole('menuitem',{name,exact:true}).click();
+  const box=await a.editor.getByLabel('UV 画布').boundingBox();
+  await page.mouse.click(box.x+2*box.width,box.y+right[1]*box.height);
+  assert.match(await a.summary.textContent(),/顶点 1 \/ /);
+  await a.key('n');
+  const dims=a.editor.locator('.uv-panel-text').filter({hasText:/px$/}).first();
+  console.log('M-01 U=2 boundary:',await dims.textContent());
+  assert.match(await dims.textContent(),/1012.*4096 × 4096/);
+  await a.key('n');
+  const inspect=()=>update({preview:true,uvMaterial:'Porcelain',uvSet:0});
+  page.once('dialog',dialog=>dialog.accept());
+  const pending=page.waitForResponse(r=>r.url().endsWith('/paint/mesh-edit')&&r.request().postData().includes('changes'));
+  await a.key('ArrowLeft');
+  const saved=await pending;
+  if(!saved.ok())throw Error((await saved.text()).slice(0,170));
+  const after=await inspect();
+  const id=moved.layout[0].vertices.findIndex(([u,v],i)=>u===2&&after.layout[0].vertices[i][0]!==u);
+  assert.ok(id>=0);
+  assert.equal(after.layout[0].vertices[id][0],2-1/4096);
+  assert.deepEqual(after.layout.slice(1),moved.layout.slice(1));
+  await until(async()=>/^UV 1/.test(await a.summary.textContent())&&!(await a.editor.locator('.uv-notice').textContent()).includes('正在更新'),'边界移动');
+  await a.key('Control+z');
+  await until(async()=>(await inspect()).layout[0].vertices[id][0]===2,'边界单步撤销');
+  assert.deepEqual((await inspect()).layout,moved.layout);
+  console.log('PASS M-01 U=2 belongs to 1012, one native pixel moved, neighbors unchanged, undo');
 });
