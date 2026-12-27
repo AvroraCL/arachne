@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import {openM01Fixture} from './m01-fixture.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 import {unpack,writer,rows} from '../mesh-glb.mjs';
+import {reopenTransfer} from './model-transfer-archive.mjs';
 import {transferReport} from '../public/model-transfer-report.mjs';
 
 await using tmp=await createTestRun('m01-blender-rework-');
@@ -199,36 +200,6 @@ assert.deepEqual(read(before.id).source,before.source);
 // Keep untouched objects, layers, and other materials byte-for-byte.
 // On a UV edit verify the actual transfer includes the changed corners.
 report.edits={};
-async function reopen(updated){
-  const {setBaseUrl,submit,getJob,jobDir,stop}=await import('../jobs.mjs');
-  const {restorePaint,verifyPaint}=await import('../paint.mjs');
-  const {setTimeout:delay}=await import('node:timers/promises');
-  setBaseUrl('http://127.0.0.1/');
-  try{
-    const job=submit(updated.id,'paint-backup',updated.revision,crypto.randomUUID());
-    const deadline=Date.now()+60000;
-    for(;;){
-      const state=getJob(updated.id,job.id);
-      if(state.status==='completed')break;
-      assert.ok(state.status!=='failed'&&Date.now()<deadline,state.error??state.status);
-      await delay(100);
-    }
-    const archive=path.join(jobDir(updated.id,job.id),'backup','project.zip');
-    const restored=await restorePaint(archive,await fs.mkdtemp(path.join(tmp.path,'reopen-')));
-    const next=read(restored.id);
-    await verifyPaint(next);
-    for(const key of ['layers','textureSets','uvTransfers','objectNames','materials','sourceMaterials',
-      'assets','renderBookmarks','renderLighting','materialGraph','textureLayout']){
-      assert.deepEqual(next.paint[key],updated.paint[key],key);
-    }
-    assert.ok((await fs.readFile(next.source.reviewSource)).equals(await fs.readFile(updated.source.reviewSource)));
-    await fs.writeFile(file,bytes);
-    const preview=await send('preview',next);
-    assert.ok(preview.summary.every(s=>!s.missed&&!s.removed));
-    report.reopenedMaterials=preview.summary.length;
-  }finally{await stop();}
-}
-
 async function check(label,kind,source,tiled=false){
   const current=read(before.id);
   const start=tiled?commit(before.id,current.revision,d=>{
@@ -281,7 +252,13 @@ async function check(label,kind,source,tiled=false){
     assert.ok(changed>0);
     assert.equal(changed,label==='singleUv'?1:900);
   }else assert.deepEqual(updated.paint.uvTransfers,start.paint.uvTransfers);
-  if(label==='mixed')await reopen(updated);
+  if(label==='mixed'){
+    const next=await reopenTransfer(updated,tmp.path);
+    await fs.writeFile(file,bytes);
+    const preview=await send('preview',next);
+    assert.ok(preview.summary.every(s=>!s.missed&&!s.removed));
+    report.reopenedMaterials=preview.summary.length;
+  }
   report.edits[label]={matched:summary.reduce((sum,row)=>sum+row.matched,0),remappedCorners:changed};
   travel(before.id,updated.revision,'undo');
   if(tiled)travel(before.id,read(before.id).revision,'undo');

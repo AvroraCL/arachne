@@ -1,4 +1,4 @@
-//! A Blender import/export can alphabetize independent GLB roots and
+//! A Blender import/export can reorder a static GLB hierarchy and
 //! split vertices for shading. A name is only a candidate: prove the
 //! correspondence before restoring indices on a temporary copy.
 use super::Result;
@@ -117,14 +117,14 @@ fn change(
 }
 const BOTH: &str = "位置和 UV 同时变化，请分两次更新或恢复原顺序";
 
-struct Flat {
+struct StaticScene {
     nodes: Vec<Object>,
     meshes: Vec<Object>,
     roots: Vec<usize>,
     names: Vec<String>,
     mesh_names: Vec<String>,
     slots: Vec<String>,
-    mesh_ids: Vec<usize>,
+    mesh_ids: Vec<Option<usize>>,
 }
 
 fn unique(rows: &[Object], kind: &str) -> Result<Vec<String>> {
@@ -148,8 +148,11 @@ fn unique(rows: &[Object], kind: &str) -> Result<Vec<String>> {
         .collect()
 }
 
-fn supported(doc: &Object, nodes: Vec<Object>) -> Result<Flat> {
-    // No references into node/mesh arrays beyond scene roots and node.mesh.
+fn supported(doc: &Object, nodes: Vec<Object>, reachable: usize) -> Result<StaticScene> {
+    // Restrict node/mesh references to scene roots, children and node.mesh.
+    // ScenePlan has already rejected cycles and multiply visited nodes.
+    // Requiring all nodes and meshes to be reachable rules out dormant
+    // references outside the hierarchy we compared.
     if [
         "extensions",
         "extensionsUsed",
@@ -170,12 +173,7 @@ fn supported(doc: &Object, nodes: Vec<Object>) -> Result<Flat> {
     let roots = field::<Vec<usize>>(&scenes[0], "nodes")?.ok_or(UNSAFE)?;
     let meshes = field::<Vec<Object>>(doc, "meshes")?.ok_or(UNSAFE)?;
     let n = nodes.len();
-    if n == 0
-        || roots.len() != n
-        || meshes.len() != n
-        || roots.iter().any(|&r| r >= n)
-        || roots.iter().collect::<HashSet<_>>().len() != n
-    {
+    if n == 0 || n != reachable || meshes.is_empty() || meshes.len() > n {
         return Err(UNSAFE.into());
     }
     let names = unique(&nodes, "物体")?;
@@ -190,13 +188,23 @@ fn supported(doc: &Object, nodes: Vec<Object>) -> Result<Flat> {
         if node.keys().any(|k| {
             !matches!(
                 k.as_str(),
-                "name" | "mesh" | "translation" | "rotation" | "scale" | "matrix"
+                "name" | "mesh" | "children" | "translation" | "rotation" | "scale" | "matrix"
             )
         }) {
             return Err(UNSAFE.into());
         }
-        let mesh = field::<usize>(node, "mesh")?.ok_or(UNSAFE)?;
-        if mesh >= n {
+        let Some(mesh) = field::<usize>(node, "mesh")? else {
+            if field::<Vec<usize>>(node, "children")?.is_none_or(|c| c.is_empty()) {
+                return Err(format!(
+                    "「{}」既无网格也无子物体，请检查空物体",
+                    display_label(&names[i])
+                )
+                .into());
+            }
+            mesh_ids.push(None);
+            continue;
+        };
+        if mesh >= meshes.len() {
             return Err(UNSAFE.into());
         }
         if !seen.insert(mesh) {
@@ -207,7 +215,10 @@ fn supported(doc: &Object, nodes: Vec<Object>) -> Result<Flat> {
             )
             .into());
         }
-        mesh_ids.push(mesh);
+        mesh_ids.push(Some(mesh));
+    }
+    if seen.len() != meshes.len() {
+        return Err(UNSAFE.into());
     }
     for mesh in &meshes {
         if mesh
@@ -226,7 +237,7 @@ fn supported(doc: &Object, nodes: Vec<Object>) -> Result<Flat> {
             return Err(UNSAFE.into());
         }
     }
-    Ok(Flat {
+    Ok(StaticScene {
         nodes,
         meshes,
         roots,
@@ -242,8 +253,8 @@ fn supported(doc: &Object, nodes: Vec<Object>) -> Result<Flat> {
 fn slot_order(
     before: &[PrimitiveBinding],
     after: &[PrimitiveBinding],
-    old: &Flat,
-    new: &Flat,
+    old: &StaticScene,
+    new: &StaticScene,
 ) -> Result<Option<Vec<usize>>> {
     let node = before[0].node;
     let mismatch = || {
@@ -255,7 +266,7 @@ fn slot_order(
     if before.len() != after.len() {
         return Err(mismatch().into());
     }
-    fn names<'a>(parts: &[PrimitiveBinding], table: &'a Flat) -> Option<Vec<&'a str>> {
+    fn names<'a>(parts: &[PrimitiveBinding], table: &'a StaticScene) -> Option<Vec<&'a str>> {
         parts
             .iter()
             .map(|p| table.slots.get(p.material as usize).map(String::as_str))
@@ -292,7 +303,7 @@ fn slot_order(
 }
 
 // Node IDs change on a Blender round trip. Compare edges by unique names
-// for a diagnostic only, never flatten a hierarchy or infer transforms.
+// to reject changed relationships. Never flatten a hierarchy or infer transforms.
 pub(crate) fn check_parents(
     old: &RegisteredGlb<'_>,
     new: &RegisteredGlb<'_>,
@@ -387,8 +398,8 @@ fn restore(old: &RegisteredGlb<'_>, new: &RegisteredGlb<'_>) -> Result<Option<(V
     {
         return Ok(None);
     }
-    let mut a = supported(&original, source)?;
-    let mut b = supported(&dest, incoming)?;
+    let mut a = supported(&original, source, old.plan.nodes.len())?;
+    let mut b = supported(&dest, incoming, new.plan.nodes.len())?;
     let names: HashMap<_, _> = b.names.iter().enumerate().map(|(i, n)| (n, i)).collect();
     let permutation: Vec<_> = a
         .names
@@ -411,13 +422,22 @@ fn restore(old: &RegisteredGlb<'_>, new: &RegisteredGlb<'_>) -> Result<Option<(V
             )
             .into());
         }
-        if a.mesh_names[a.mesh_ids[i]] != b.mesh_names[b.mesh_ids[j]] {
-            return Err(format!(
-                "请为「{}」恢复原网格名称「{}」",
-                display_label(&a.names[i]),
-                display_label(&a.mesh_names[a.mesh_ids[i]])
-            )
-            .into());
+        match (a.mesh_ids[i], b.mesh_ids[j]) {
+            (None, None) => {}
+            (Some(left), Some(right)) if a.mesh_names[left] == b.mesh_names[right] => {}
+            (Some(left), _) => {
+                return Err(format!(
+                    "请为「{}」恢复原网格「{}」",
+                    display_label(&a.names[i]),
+                    display_label(&a.mesh_names[left])
+                )
+                .into())
+            }
+            (None, Some(_)) => {
+                return Err(
+                    format!("「{}」原为空父级，请恢复空物体", display_label(&a.names[i])).into(),
+                )
+            }
         }
     }
     // ScenePlan enumerates all primitives of each mesh in file order.
@@ -483,7 +503,7 @@ fn restore(old: &RegisteredGlb<'_>, new: &RegisteredGlb<'_>) -> Result<Option<(V
             );
         }
         if let Some(indices) = order {
-            let mesh = &mut b.meshes[b.mesh_ids[target]];
+            let mesh = &mut b.meshes[b.mesh_ids[target].ok_or(UNSAFE)?];
             let mut raw = field::<Vec<Object>>(mesh, "primitives")?.ok_or(UNSAFE)?;
             if raw.len() != indices.len() {
                 return Err(CONTENT.into());
@@ -495,11 +515,14 @@ fn restore(old: &RegisteredGlb<'_>, new: &RegisteredGlb<'_>) -> Result<Option<(V
             set(mesh, "primitives", sorted)?;
         }
     }
+    // Only name, transform, mesh and children are admitted on nodes. All
+    // names, local matrices and parent links were checked above. Reuse the
+    // original nodes verbatim to retain their IDs, exact TRS representation
+    // and sibling order. Keep the incoming meshes and entire BIN payload.
     for (i, j) in permutation.into_iter().enumerate() {
-        let (from, to) = (b.mesh_ids[j], a.mesh_ids[i]);
-        a.meshes[to] = std::mem::take(&mut b.meshes[from]);
-        a.nodes[i] = std::mem::take(&mut b.nodes[j]);
-        set(&mut a.nodes[i], "mesh", to)?;
+        if let (Some(from), Some(to)) = (b.mesh_ids[j], a.mesh_ids[i]) {
+            a.meshes[to] = std::mem::take(&mut b.meshes[from]);
+        }
     }
     let mut scenes = field::<Vec<Object>>(&dest, "scenes")?.ok_or(UNSAFE)?;
     set(&mut scenes[0], "nodes", a.roots)?;
