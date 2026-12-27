@@ -60,6 +60,19 @@ with tempfile.TemporaryDirectory() as folder:
         assert visible.size==(128,128) and visible.getpixel((0,0))==(110,21,13,255)
         assert 'icc_profile' not in visible.info
 
+    # The RGB channels carry color independent of their PNG alpha. The
+    # middle column of a 3-to-2 resize contributes to both destination pixels.
+    bars=root/'明暗条纹.png'
+    source=Image.new('RGBA',(3,1))
+    source.putdata([(255,0,128,0),(0,0,128,1),(0,255,128,255)])
+    source.save(bars)
+    def tint(edge):
+        return subprocess.run([sys.argv[1],'asset-thumbnail',bars,'--color',str(edge)],capture_output=True)
+    assert not tint(0).stdout and not tint(4097).stdout
+    for edge,result in [(1,[(156,156,128)]),(2,[(213,0,128),(0,213,128)]),(3,[(255,0,128),(0,0,128),(0,255,128)])]:
+        with Image.open(io.BytesIO(tint(edge).stdout)) as visible:
+            assert visible.size==(edge,1) and list(visible.getdata())==result
+
     indexed=Image.fromarray(rng.integers(0,4,(183,913),np.uint8)).convert('P')
     indexed.putpalette([255,0,0,0,255,0,0,0,255,255,255,255])
     palette=root/'调色板.png'

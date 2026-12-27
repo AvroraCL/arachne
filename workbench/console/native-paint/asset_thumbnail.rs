@@ -149,6 +149,47 @@ fn gray16(png: &mut RasterReader, [width, height]: [usize; 2], target: [usize; 2
     }).collect())
 }
 
+// Color and emissive pages use the same sRGB transfer and fractional
+// texel footprints as GLB delivery. Reading one source row at a time only
+// requires one output scanline of floating-point accumulators.
+pub fn asset_color_page(path: &Path, side: usize) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    use crate::color_pixels::{texture_footprint, SRGB_BYTES, SRGB_QUANTIZATION};
+    let mut png = open_raster(path)?;
+    let [width, height] = crate::glb_image::checked_size(png.info().width, png.info().height)?;
+    if !(1..=4096).contains(&side) {
+        return Err("无效的材质预览尺寸".into());
+    }
+    let [w, h] = [width.min(side), height.min(side)];
+    let format = png.output_color_type();
+    let mut output = Vec::with_capacity(w * h * 3);
+    let mut sums = vec![[0.; 3]; w];
+    let table = &*SRGB_BYTES;
+    let total = (width * height) as f64 * 255.;
+    rows(&mut png, height, |y, row| {
+        // Reverse the vertical footprint to visit destinations for this
+        // scanline, including a second row when a pixel crosses a boundary.
+        for (oy, wy) in texture_footprint(y, h, height) {
+            for (ox, sum) in sums.iter_mut().enumerate() {
+                for (x, wx) in texture_footprint(ox, width, w) {
+                    let sample = pixel(format, row, x);
+                    let weight = wx * wy * 255.;
+                    for c in 0..3 {
+                        sum[c] += f64::from(table[sample[c] as usize]) * weight;
+                    }
+                }
+            }
+            if (oy + 1) * height <= (y + 1) * h {
+                for sum in &mut sums {
+                    output.extend(std::mem::take(sum).map(|v| SRGB_QUANTIZATION.byte((v / total) as f32)));
+                }
+            }
+        }
+    })?;
+    let mut info = Info::with_size(w as u32, h as u32);
+    info.color_type = ColorType::Rgb;
+    Ok(encode(info, false, |y| &output[y * w * 3..(y + 1) * w * 3])?)
+}
+
 pub fn asset_thumbnail(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     thumbnail(path, false)
 }

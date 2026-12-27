@@ -938,7 +938,8 @@ const server=http.createServer(async(req,res)=>{
         if(!/^[a-f0-9]{64}$/.test(assetId)||a?.file!=='paint-'+assetId+'.png'){
           send(res,404,{error:'涂装素材不存在'});return;
         }
-        const preview=await assetPreview(assetId,path.join(projectDir(id),'assets',a.file),url.searchParams.get('channels')==='rgb');
+        const preview=await assetPreview(assetId,path.join(projectDir(id),'assets',a.file),
+          url.searchParams.get('channels'),Number(url.searchParams.get('edge')));
         res.writeHead(200,{'Content-Type':'image/png','Content-Length':preview.length,'Cache-Control':'private, max-age=86400','X-Content-Type-Options':'nosniff'});
         res.end(preview);return;
       }

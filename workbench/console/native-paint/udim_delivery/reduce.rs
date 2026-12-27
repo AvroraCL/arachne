@@ -1,17 +1,7 @@
 //! Prefilter each decoded tile before retaining it in the atlas. Filter in
 //! tile space: neither transparent margins nor neighboring tiles may bleed.
 use super::*;
-use crate::color_pixels::texture_decode_table;
-
-// Integer coverage in units of 1 / output, including fractional edge pixels.
-fn footprint(i: usize, input: usize, output: usize) -> impl Iterator<Item = (usize, f64)> {
-    let start = i * input;
-    let end = start + input;
-    (start / output..end.div_ceil(output)).map(move |p| {
-        let overlap = end.min((p + 1) * output) - start.max(p * output);
-        (p, overlap as f64)
-    })
-}
+use crate::color_pixels::{texture_decode_table, texture_footprint as footprint};
 
 pub(super) fn fit(image: Image, side: usize, channel: &str, alpha: bool) -> Image {
     if image.size.iter().all(|&n| n <= side) {

@@ -149,7 +149,7 @@ mod adjustments;
 mod adjustment_hue;
 mod bicubic_resize;
 mod asset_thumbnail;
-pub use asset_thumbnail::{asset_rgb_thumbnail, asset_thumbnail};
+pub use asset_thumbnail::{asset_color_page, asset_rgb_thumbnail, asset_thumbnail};
 mod brush;
 mod brush_scatter;
 mod live_frame;

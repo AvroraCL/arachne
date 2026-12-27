@@ -23,6 +23,16 @@ pub(crate) static SRGB_BYTES: LazyLock<[f32; 256]> = LazyLock::new(|| {
 });
 
 #[inline]
+// Integer coverage in units of 1 / output, including fractional edge pixels.
+pub(crate) fn texture_footprint(i: usize, input: usize, output: usize) -> impl Iterator<Item = (usize, f64)> {
+    let start = i * input;
+    let end = start + input;
+    (start / output..end.div_ceil(output)).map(move |p| {
+        let overlap = end.min((p + 1) * output) - start.max(p * output);
+        (p, overlap as f64)
+    })
+}
+
 pub(crate) fn texture_decode_table(srgb: bool) -> &'static [f32; 256] {
     if srgb { &SRGB_BYTES } else { &LINEAR_BYTES }
 }
