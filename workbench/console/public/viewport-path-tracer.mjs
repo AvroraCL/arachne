@@ -6,6 +6,8 @@ import {captureSamples,installTraceGuides} from './trace-guides.mjs';
 import {useRenderTextureAtlas} from './render-texture-atlas.mjs';
 import {createTraceWorld} from './trace-world.mjs';
 import {traceTileCache} from './trace-tiles.mjs';
+import {traceMaterialRevisions} from './trace-material-state.mjs';
+import {traceGeometryRevisions} from './trace-geometry-state.mjs';
 import {worldKey} from './world-texture.mjs';
 import * as THREE from 'three';
 import {createPathTracingEngine} from './path-tracing-engine.mjs';
@@ -32,6 +34,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
   let denoiseMaterial=null,denoiseStart=Infinity,adaptiveSampler=null,holdoutMaterial=null;
   let ai=null,offlineFilter=null,staging=null,denoisedTexture=null;
   const surfaces=new WeakMap();
+  const geometryRevision=traceGeometryRevisions(surfaces);
   let autoClip=true;
   const cameraWorld=new THREE.Matrix4(),cameraProjection=new THREE.Matrix4(),drawingSize=new THREE.Vector2();
 
@@ -55,6 +58,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
   }
 
   const tiled=traceTileCache();
+  const materialRevision=traceMaterialRevisions();
   function release(){
     neural?.dispose();neural=null;
     motion?.dispose();motion=null;resolve?.dispose();resolve=null;phase=0;
@@ -227,14 +231,11 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     if(!meshes.length&&!showGround)return false;
     if(project)sequenceLights=imported;
     const nextMesh=JSON.stringify([showGround?[project?project.lighting.ground:[settings.groundColor,settings.groundHeight,settings.groundRoughness],bounds.min,bounds.max]:null,meshes.map(({mesh,material,holdout})=>[
-      mesh.id,mesh.geometry.id,mesh.geometry.attributes.position.version,mesh.matrixWorld.elements,
+      mesh.id,geometryRevision(mesh),mesh.matrixWorld.elements,
       holdout?'holdout':[material].flat().map(material=>material.id)
     ])]);
     const materials=[...new Set(meshes.flatMap(({material,holdout})=>holdout?[]:material))];
-    const nextMaterial=JSON.stringify(materials.map(material=>[
-      material.id,material.version,material.roughness,material.metalness,Object.values(material).filter(value=>value?.isTexture)
-        .map(texture=>[texture.id,texture.version])
-    ]));
+    const nextMaterial=materials.map(materialRevision).join(',');
     // The same 2K HDR can otherwise be stringified into 11 MB on every frame.
     const hdr=project?.lighting?.world?.hdr;
     const rig=lightingFields(project?.lighting);

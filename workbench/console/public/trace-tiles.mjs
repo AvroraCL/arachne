@@ -1,6 +1,8 @@
 // The path tracer reads texture matrices, not raster onBeforeCompile hooks.
 // Reuse the pager's decoded overview and retain only active material variants.
 import * as THREE from 'three';
+import {traceMaterialRevisions} from './trace-material-state.mjs';
+import {attributeVersion} from './trace-geometry-state.mjs';
 
 const pages=new WeakMap();
 export function tracePages(material,page){
@@ -56,12 +58,13 @@ function variant(source,page,cols,rows){
 }
 export function traceTileCache(){
   const variants=new Map(),bounds=new WeakMap();
+  const revision=traceMaterialRevisions();
   function resolve(source,geometry){
     const page=pages.get(source),uv=geometry.attributes.uv;
     if(!page||!uv)return source;
     let grid=bounds.get(uv);
-    if(!grid||grid.version!==uv.version){
-      grid={cols:1,rows:1,version:uv.version};
+    if(!grid||grid.version!==attributeVersion(uv)){
+      grid={cols:1,rows:1,version:attributeVersion(uv)};
       for(let i=0;i<uv.count;i++){
         grid.cols=Math.min(10,Math.max(grid.cols,Math.ceil(uv.getX(i)-1e-6)));
         grid.rows=Math.min(100,Math.max(grid.rows,Math.ceil(1-uv.getY(i)-1e-6)));
@@ -70,7 +73,7 @@ export function traceTileCache(){
     }
     const {cols,rows}=grid;
     const key=[source.id,cols,rows].join('/');
-    const stamp=[page.atlas.id,page.atlas.version,source.version,...Object.values(maps).flatMap(k=>[source[k]?.id,source[k]?.version])].join('/');
+    const stamp=[page.atlas.id,page.atlas.version,revision(source)].join('/');
     let item=variants.get(key);
     if(item?.stamp!==stamp){
       item?.dispose();

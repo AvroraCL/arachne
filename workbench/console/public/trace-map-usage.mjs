@@ -1,12 +1,13 @@
 // three-gpu-pathtracer 0.0.24 writes -1 for every absent map. The GLSL
 // compiler cannot see that a channel is absent across the *whole* scene,
 // so even solid models otherwise compile 20 atlas sampling paths.
-const channels=[
+export const traceMapChannels=Object.freeze([
   'map','normalMap','metalnessMap','roughnessMap','emissiveMap','alphaMap',
   'transmissionMap','clearcoatMap','clearcoatRoughnessMap','clearcoatNormalMap',
   'iridescenceMap','iridescenceThicknessMap','sheenColorMap','sheenRoughnessMap',
   'specularColorMap','specularIntensityMap'
-];
+]);
+const channels=traceMapChannels;
 
 export function installTraceMapUsage(shader){
   // Keep the per-material test in both beauty and shadow rays. Leave any

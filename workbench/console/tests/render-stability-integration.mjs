@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto';
 import {chromium} from 'playwright-core';
 import {renderPathTrace} from '../path-trace-render.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
+import {checkTraceEdits} from './trace-live-edits.mjs';
 
 const root=path.resolve(import.meta.dirname,'..'),python=pythonExecutable();
 await using runDirectory=await createTestRun('arachne-render-stability-');
@@ -59,6 +60,7 @@ try{
     contentType:url.pathname.endsWith('.wasm')?'application/wasm':'text/javascript'});
  });
  await page.goto(origin);
+ await checkTraceEdits(page);
  await page.evaluate(async settings=>{
   const T=await import('three'),{GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
   const {createViewportPathTracer}=await import('/viewport-path-tracer.mjs');
