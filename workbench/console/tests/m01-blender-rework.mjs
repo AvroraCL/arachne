@@ -21,6 +21,8 @@ const edited=process.argv[2]||path.join(tmp.path,'blender.glb');
 const moved=process.argv[2]?process.argv[3]:edited+'-moved.glb';
 const mapped=process.argv[2]?process.argv[4]:edited+'-uv.glb';
 const slots=process.argv[2]?process.argv[5]:edited+'-slots.glb';
+const parent=process.argv[2]?process.argv[6]:edited+'-parent.glb';
+const child=process.argv[2]?process.argv[7]:edited+'-child.glb';
 if(!process.argv[2]){
   await promisify(execFile)(process.env.ARACHNE_BLENDER||'blender',
     ['-b','-t','2','--factory-startup','--disable-autoexec','--python-exit-code','1','--python-expr',`
@@ -46,6 +48,14 @@ bpy.context.view_layer.objects.active=service
 service.active_material_index=0
 assert 'FINISHED' in bpy.ops.object.material_slot_move(direction='DOWN')
 assert 'FINISHED' in bpy.ops.export_scene.gltf(filepath=target+'-slots.glb')
+assert 'FINISHED' in bpy.ops.object.material_slot_move(direction='UP')
+root=bpy.data.objects.new('RigRoot',None)
+bpy.context.scene.collection.objects.link(root)
+bpy.data.objects['Dorsal'].parent=root
+assert 'FINISHED' in bpy.ops.export_scene.gltf(filepath=target+'-parent.glb')
+bpy.data.objects['Dorsal'].parent=service
+bpy.data.objects.remove(root,do_unlink=True)
+assert 'FINISHED' in bpy.ops.export_scene.gltf(filepath=target+'-child.glb')
 `,'--',before.source.reviewSource,edited]);
 }
 const bytes=await fs.readFile(edited),incoming=unpack(bytes);
@@ -116,6 +126,12 @@ function variant(which){
   if(['collapsedUV','both','manyUv','mixed'].includes(which)){
     edit('TEXCOORD_0',([u,v])=>which==='collapsedUV'?[0,0]:[u*.99999,v*.99999]);
   }
+  if(which==='allMoved'){
+    for(const mesh of f.doc.meshes)for(const part of mesh.primitives){
+      attrs=part.attributes;
+      edit('POSITION',([x,y,z])=>[x+.000001,y,z]);
+    }
+  }
   if(which==='mixed'){
     const other=f.doc.nodes.find(n=>n.name==='Service').mesh;
     attrs=f.doc.meshes[other].primitives.find(p=>f.doc.materials[p.material].name==='Porcelain').attributes;
@@ -135,6 +151,26 @@ for(const which of [...Object.keys(invalid),'slotsAndEdit','collapsed','collapse
   });
   assert.deepEqual(read(before.id),before);
 }
+for(const [name,input] of [['RigRoot',parent],['Service',child]]){
+  if(!input)continue;
+  await fs.writeFile(file,await fs.readFile(input));
+  for(const mode of [undefined,'preview']){
+    await assert.rejects(send(mode),err=>{
+      report.rejected['parent'+name]=err.message;
+      return err.message.includes('Dorsal')&&err.message.includes(name)&&err.message.includes('恢复为根物体');
+    });
+  }
+  assert.deepEqual(read(before.id),before);
+}
+// The receipt is bounded even when every object changed. It must still
+// report how many objects changed and check all the painted faces.
+await fs.writeFile(file,variant('allMoved'));
+const many=await send('preview');
+assert.equal(many.orderChangeTotal,old.nodes.length);
+assert.equal(Object.keys(many.orderChanges).length,8);
+assert.ok(many.summary.every(s=>!s.missed&&!s.removed));
+assert.match(transferReport(many.summary,{},true,many.orderChanges,many.orderChangeTotal),/改动 80 个物体[\s\S]*另有 72 个物体/);
+assert.deepEqual(read(before.id),before);
 // A different, otherwise safe model selected between preview and apply
 // must never reuse an old confirmation.
 const stale=unpack(bytes);
@@ -163,6 +199,36 @@ assert.deepEqual(read(before.id).source,before.source);
 // Keep untouched objects, layers, and other materials byte-for-byte.
 // On a UV edit verify the actual transfer includes the changed corners.
 report.edits={};
+async function reopen(updated){
+  const {setBaseUrl,submit,getJob,jobDir,stop}=await import('../jobs.mjs');
+  const {restorePaint,verifyPaint}=await import('../paint.mjs');
+  const {setTimeout:delay}=await import('node:timers/promises');
+  setBaseUrl('http://127.0.0.1/');
+  try{
+    const job=submit(updated.id,'paint-backup',updated.revision,crypto.randomUUID());
+    const deadline=Date.now()+60000;
+    for(;;){
+      const state=getJob(updated.id,job.id);
+      if(state.status==='completed')break;
+      assert.ok(state.status!=='failed'&&Date.now()<deadline,state.error??state.status);
+      await delay(100);
+    }
+    const archive=path.join(jobDir(updated.id,job.id),'backup','project.zip');
+    const restored=await restorePaint(archive,await fs.mkdtemp(path.join(tmp.path,'reopen-')));
+    const next=read(restored.id);
+    await verifyPaint(next);
+    for(const key of ['layers','textureSets','uvTransfers','objectNames','materials','sourceMaterials',
+      'assets','renderBookmarks','renderLighting','materialGraph','textureLayout']){
+      assert.deepEqual(next.paint[key],updated.paint[key],key);
+    }
+    assert.ok((await fs.readFile(next.source.reviewSource)).equals(await fs.readFile(updated.source.reviewSource)));
+    await fs.writeFile(file,bytes);
+    const preview=await send('preview',next);
+    assert.ok(preview.summary.every(s=>!s.missed&&!s.removed));
+    report.reopenedMaterials=preview.summary.length;
+  }finally{await stop();}
+}
+
 async function check(label,kind,source,tiled=false){
   const current=read(before.id);
   const start=tiled?commit(before.id,current.revision,d=>{
@@ -215,6 +281,7 @@ async function check(label,kind,source,tiled=false){
     assert.ok(changed>0);
     assert.equal(changed,label==='singleUv'?1:900);
   }else assert.deepEqual(updated.paint.uvTransfers,start.paint.uvTransfers);
+  if(label==='mixed')await reopen(updated);
   report.edits[label]={matched:summary.reduce((sum,row)=>sum+row.matched,0),remappedCorners:changed};
   travel(before.id,updated.revision,'undo');
   if(tiled)travel(before.id,read(before.id).revision,'undo');

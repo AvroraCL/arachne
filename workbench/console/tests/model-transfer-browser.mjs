@@ -56,6 +56,7 @@ export async function verifyTransferDialog(directory,id,next,areas,renamed){
     const dialog=page.locator('.transfer-review');
     await dialog.waitFor();
     const msg=await dialog.locator('details div').textContent();
+    assert.match(await dialog.locator('strong').textContent(),/涂装面匹配.*%）\n1 个面未匹配/);
 
     await dialog.locator('[data-focus]:enabled').waitFor();
     assert.match(await dialog.locator('[aria-pressed=true]').textContent(),/陶瓷白上盖.*#224.*旧面重叠/);
@@ -67,7 +68,7 @@ export async function verifyTransferDialog(directory,id,next,areas,renamed){
     await until(async()=>await page.locator('#status').textContent()==='已取消迁移，原工程未修改','取消状态');
     assert.equal(await dialog.count(),0);
 
-    assert.match(msg,/模型拓扑或 UV 已改变。是否迁移涂装并更新模型？\nPorcelain.*未匹配 1 面.*\n.*物体 #2.*图元 #0.*三角面 #224.*旧面重叠.*贴片/);
+    assert.match(msg,/模型拓扑或 UV 已改变。是否迁移涂装并更新模型？\n涂装面匹配.*\nPorcelain.*未匹配 1 面.*\n.*物体 #2.*图元 #0.*三角面 #224.*旧面重叠.*贴片/);
     assert.doesNotMatch(msg,/2\/0\/224|\[2, 0, 224\]/);
     assert.equal(requests.length,2);
     assert.ok(requests[1].endsWith('migration=preview'));
@@ -114,6 +115,8 @@ export async function verifyBlenderReorder(directory,id,moved,uv,both,slots){
       const message=modal.message();
       if(accept)await modal.accept();else await modal.dismiss();
       assert.match(message,/Blender.*原工程顺序/);
+      assert.match(message,/涂装面匹配 88,736 \/ 88,736（100%）.*8 个材质\n改动 1 个物体/);
+      assert.doesNotMatch(message,/未匹配 0 面/);
       return message;
     }
     assert.match(await confirm(moved,false),/物体 #2.*顶点移动/);

@@ -291,6 +291,67 @@ fn slot_order(
     Ok(Some(order))
 }
 
+// Node IDs change on a Blender round trip. Compare edges by unique names
+// for a diagnostic only, never flatten a hierarchy or infer transforms.
+pub(crate) fn check_parents(
+    old: &RegisteredGlb<'_>,
+    new: &RegisteredGlb<'_>,
+    source: &[Object],
+    dest: &Object,
+) -> Result<()> {
+    if !old
+        .plan
+        .nodes
+        .iter()
+        .chain(&new.plan.nodes)
+        .any(|n| n.parent >= 0)
+    {
+        return Ok(());
+    }
+    let incoming = field::<Vec<Object>>(dest, "nodes")?.ok_or(UNSAFE)?;
+    let old_names = unique(source, "物体")?;
+    let new_names = unique(&incoming, "物体")?;
+    let links: HashMap<_, _> = old
+        .plan
+        .nodes
+        .iter()
+        .map(|n| (&old_names[n.id], old_names.get(n.parent as usize)))
+        .collect();
+    for n in &new.plan.nodes {
+        let name = &new_names[n.id];
+        let Some(&before) = links.get(name) else {
+            continue;
+        };
+        let now = new_names.get(n.parent as usize);
+        if now == before {
+            continue;
+        }
+        let at = display_label(name);
+        let reason = match (before, now) {
+            (None, Some(p)) if links.contains_key(p) => format!(
+                "「{at}」新增了父级「{}」，请仅解除父子关系并恢复为根物体后导出",
+                display_label(p)
+            ),
+            (None, Some(p)) => format!(
+                "「{at}」新增了父级「{}」，请恢复为根物体，导出时排除新增的父级",
+                display_label(p)
+            ),
+            (Some(p), None) => format!(
+                "「{at}」丢失了父级，请恢复原父级「{}」后导出",
+                display_label(p)
+            ),
+            (Some(p), Some(q)) => format!(
+                "「{at}」现位于「{}」下，请恢复原父级「{}」后导出",
+                display_label(q),
+                display_label(p)
+            ),
+            _ => continue,
+        };
+        return Err(reason.into());
+    }
+    Ok(())
+}
+
 fn restore(old: &RegisteredGlb<'_>, new: &RegisteredGlb<'_>) -> Result<Option<(Vec<u8>, Changes)>> {
     let mut dest: Object = serde_json::from_slice(new.metadata)?;
     if !blender(&dest) {
@@ -298,6 +359,7 @@ fn restore(old: &RegisteredGlb<'_>, new: &RegisteredGlb<'_>) -> Result<Option<(V
     }
     let original: Object = serde_json::from_slice(old.metadata)?;
     let source = field::<Vec<Object>>(&original, "nodes")?.ok_or(UNSAFE)?;
+    check_parents(old, new, &source, &dest)?;
     let incoming = field::<Vec<Object>>(&dest, "nodes")?.ok_or(UNSAFE)?;
     if source.len() != incoming.len() {
         return Ok(None);

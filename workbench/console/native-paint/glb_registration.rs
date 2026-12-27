@@ -346,6 +346,9 @@ fn verify_layout(
     config: &Config, previous: &RegisteredGlb<'_>, model: &RegisteredGlb<'_>, metadata: &SceneMetadata, uv: &str, old_doc: &Object,
 ) -> Result<()> {
     let names: Vec<Object> = field(old_doc, "nodes")?.ok_or(LAYOUT_CHANGED)?;
+    if !config.reproject && crate::model_update::reorder::blender(&metadata.document) {
+        crate::model_update::reorder::check_parents(previous, model, &names, &metadata.document)?;
+    }
     if previous.plan.nodes.len() != model.plan.nodes.len()
         || previous.plan.primitives.len() != model.plan.primitives.len()
     {

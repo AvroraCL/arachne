@@ -25,7 +25,7 @@ test('combine examples with the same cause but keep other locations separate',()
 test('put issues first without changing the original material receipt',()=>{
   const rows=[{...base,material:'Alloy'},{...base,missed:1,examples:[[2,0,224]]},{...base,material:'Signal'}];
   const report=transferReport(rows);
-  assert.match(report.split('\n')[1],/^Porcelain/);
+  assert.match(report.split('\n')[2],/^Porcelain/);
   assert.ok(report.indexOf('Alloy')<report.indexOf('Signal'));
   assert.equal(rows[0].material,'Alloy');
 });
@@ -46,4 +46,19 @@ test('a verified slot move is distinct from a UV edit or changed face assignment
   const report=transferReport([base],{},true,{3:{object:'Service',kind:'slots'}});
   assert.match(report,/Service.*恢复材质槽顺序，保留原分配/);
   assert.doesNotMatch(report,/顶点移动|UV 调整/);
+});
+
+test('coverage excludes old faces and never conceals a single miss',()=>{
+  const report=transferReport([{...base,matched:99999,missed:1,removed:9000}]);
+  assert.match(report,/99,999 \/ 100,000（>99.99%）/);
+  assert.match(report,/未匹配 1 面，旧面未复用 9000/);
+  assert.doesNotMatch(report,/100%/);
+});
+test('compact Blender summary retains UDIM and removed faces',()=>{
+  const rows=[base,{...base,tiled:true,material:'Hull'},{...base,material:'Panel',removed:3}];
+  const report=transferReport(rows,{},true);
+  assert.match(report,/16,548 \/ 16,548（100%）/);
+  assert.match(report,/Hull.*沿用原 UDIM/);
+  assert.match(report,/Panel.*旧面未复用 3/);
+  assert.doesNotMatch(report,/Porcelain.*匹配/);
 });

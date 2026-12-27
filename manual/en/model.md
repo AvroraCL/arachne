@@ -119,6 +119,10 @@ When revising an array or similar modifier, the workbench replays downstream sel
 
 Save a copy, apply pending modeling transforms and update the GLB from the File menu. Keep object names, hierarchy and material slots in order. If the UVs, triangle indices or vertex count changed, review the matched and unmatched face counts before confirming. Layers, masks and strokes remain editable. Cancel leaves the original untouched and you can undo an applied update.
 
+For a parent change warning, check the indicated object in Blender. If it was a root object, use Alt+P in Object Mode and choose Clear Parent and Keep Transformation. Exclude any newly added empty parent on export while keeping original objects and meshes.
+
+The match percentage counts triangles in the new model that participate in paint transfer. Unused original faces appear separately. A 100% match confirms correspondence for these triangles only. It does not measure painted pixel coverage. Blender previews also list the number of changed objects and up to eight examples.
+
 Blender may reorder objects on export. If the preview offers to restore the project order, confirm to do so on a copy. The input GLB stays untouched. This works for a single static scene with independent meshes, no parent hierarchy and unique names for objects, meshes and materials. Keep object transforms, triangle order and per-primitive material assignments intact.
 
 In Blender Edit Mode, moving vertices on an object preserves paint when UVs are unchanged. Editing only its UVs allows paint transfer after preflight. You can make the two kinds of edits on different objects in one update. Check the object examples in the confirmation prompt. For both edits on the same object, update in two passes. If correspondence is ambiguous or a triangle collapses or flips, inspect the indicated object and primitive. Restore the original order first for shared meshes.

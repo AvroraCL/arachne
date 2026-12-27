@@ -18,7 +18,7 @@
 .transfer-review :is(button,summary){cursor:pointer}
 .transfer-preview button:disabled{opacity:.5}
 .transfer-sidebar{min-height:0;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
-.transfer-sidebar strong{font-size:13px}
+.transfer-sidebar strong{font-size:13px;white-space:pre-line;line-height:1.6}
 .transfer-sidebar details{color:#ccc}
 .transfer-sidebar details div{white-space:pre-wrap;line-height:1.6;overflow-wrap:anywhere;margin-top:8px;font-size:12px}
 .transfer-list{display:grid;gap:4px}

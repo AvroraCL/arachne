@@ -80,6 +80,8 @@ struct Update {
     restored_order: bool,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     order_changes: reorder::Changes,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    order_change_total: Option<usize>,
     old_sha: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     transfers: Vec<reprojection::Transfer>,
@@ -195,9 +197,14 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
         modeling = Some(state);
     }
     let mut document = target.document(staging)?;
+    // Only the review dialog consumes object examples. Keep the native
+    // response bounded even when every object in a scene has been edited.
+    const EXAMPLES: usize = 8;
+    let changes = changes.filter(|_|request.transfer_preview).unwrap_or_default();
     Ok(Update {
         restored_order,
-        order_changes: changes.unwrap_or_default(),
+        order_change_total: (changes.len()>EXAMPLES).then_some(changes.len()),
+        order_changes: changes.into_iter().take(EXAMPLES).collect(),
         transfers,
         old_sha,
         source: document["source"].take(),
