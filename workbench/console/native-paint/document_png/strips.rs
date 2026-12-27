@@ -101,7 +101,26 @@ impl Source {
         span: Option<f64>,
         budget: usize,
     ) -> Result<Option<Self>> {
-        let mut png = open_png_with_alpha(std::io::BufReader::new(File::open(path)?), true)?;
+        let png = open_png_with_alpha(std::io::BufReader::new(File::open(path)?), true)?;
+        Self::from_reader(png, space, authored, span, budget)
+    }
+
+    // The preview reader already has the legacy project's expansion
+    // policy. Preserve it and the open handle instead of reopening the path.
+    pub(crate) fn preview(png: RasterReader, space: &str, authored: bool) -> Result<Self> {
+        // A zero span plans three rows at most, including endpoint padding.
+        let budget = 3 * png.info().width as usize * 8;
+        Self::from_reader(png, space, authored, Some(0.), budget)?
+            .ok_or_else(|| "交错 PNG 不支持顺序取样".into())
+    }
+
+    fn from_reader(
+        mut png: RasterReader,
+        space: &str,
+        authored: bool,
+        span: Option<f64>,
+        budget: usize,
+    ) -> Result<Option<Self>> {
         let info = png.info();
         let size = crate::glb_image::checked_size(info.width, info.height)?;
         let color = raster_color(info, space, authored)?;
@@ -265,6 +284,33 @@ impl Source {
         })
     }
 
+    /// Fetch the two packed rows needed by one bin of bilinear taps.
+    /// Decode only the requested pixels, never a full floating-point row.
+    pub(crate) fn preview_rows(&mut self, y: usize) -> Result<impl Fn(usize, usize) -> Pixel + '_> {
+        let [width, height] = self.size;
+        self.prepare([0, y, width, 2.min(height - y)])?;
+        let source = &*self;
+        let Storage::Forward(band) = &self.storage else {
+            return Err("缩略图需要顺序取样".into());
+        };
+        let bpp = self.channels * if self.wide { 2 } else { 1 };
+        let t = DecodeRgba {
+            color: &self.table,
+            alpha: &LINEAR_BYTES,
+        };
+        Ok(move |x, row| {
+            let pos = ((row - band.top) * width + x) * bpp;
+            let p = &band.data[pos..pos + bpp];
+            if !source.wide_table.is_empty() {
+                table_pixel(p, &source.wide_table)
+            } else if source.wide {
+                wide_pixel(p, &source.transfer)
+            } else {
+                narrow_pixel(p, &t, source.gray)
+            }
+        })
+    }
+
     pub fn crop(&mut self, rect @ [x, y, w, h]: [usize; 4]) -> Result<Vec<Pixel>> {
         self.prepare(rect)?;
         let bpp = self.channels * if self.wide { 2 } else { 1 };
@@ -296,37 +342,48 @@ impl Source {
                 Storage::Packed(data) => &data[off..off + w * bpp],
             };
             if !self.wide_table.is_empty() {
-                result.extend(row.as_chunks::<8>().0.iter().map(|p| {
-                    let alpha = u16::from_be_bytes([p[6], p[7]]);
-                    if alpha == 0 {
-                        return [0.; 4];
-                    }
-                    let a = f32::from(alpha) / 65535.;
-                    let value = |k: usize| {
-                        self.wide_table[u16::from_be_bytes([p[k], p[k + 1]]) as usize] * a
-                    };
-                    [value(0), value(2), value(4), a]
-                }));
+                result.extend(
+                    row.as_chunks::<8>()
+                        .0
+                        .iter()
+                        .map(|p| table_pixel(p, &self.wide_table)),
+                );
             } else if self.wide {
                 result.extend(row.chunks_exact(bpp).map(|p| wide_pixel(p, &self.transfer)));
             } else {
-                let pixel = |p: &[u8]| {
-                    let v = match bpp {
-                        1 => rgba8::<1>(p, 0),
-                        2 => rgba8::<2>(p, 0),
-                        3 => rgba8::<3>(p, 0),
-                        _ => rgba8::<4>(p, 0),
-                    };
-                    if self.gray {
-                        t.pixel::<true>(v)
-                    } else {
-                        t.pixel::<false>(v)
-                    }
-                };
-                result.extend(row.chunks_exact(bpp).map(pixel));
+                result.extend(
+                    row.chunks_exact(bpp)
+                        .map(|p| narrow_pixel(p, &t, self.gray)),
+                );
             }
         }
         Ok(result)
+    }
+}
+
+#[inline]
+fn table_pixel(p: &[u8], table: &[f32]) -> Pixel {
+    let alpha = u16::from_be_bytes([p[6], p[7]]);
+    if alpha == 0 {
+        return [0.; 4];
+    }
+    let a = f32::from(alpha) / 65535.;
+    let value = |k: usize| table[u16::from_be_bytes([p[k], p[k + 1]]) as usize] * a;
+    [value(0), value(2), value(4), a]
+}
+
+#[inline]
+fn narrow_pixel(p: &[u8], t: &DecodeRgba<'_>, gray: bool) -> Pixel {
+    let v = match p.len() {
+        1 => rgba8::<1>(p, 0),
+        2 => rgba8::<2>(p, 0),
+        3 => rgba8::<3>(p, 0),
+        _ => rgba8::<4>(p, 0),
+    };
+    if gray {
+        t.pixel::<true>(v)
+    } else {
+        t.pixel::<false>(v)
     }
 }
 

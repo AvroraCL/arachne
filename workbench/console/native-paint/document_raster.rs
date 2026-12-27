@@ -7,6 +7,7 @@ pub(crate) use detail::render_native_region;
 mod embedded;
 pub(crate) mod precision;
 mod pixels;
+mod placed_preview;
 mod pattern;
 mod retouch;
 mod strokes;
@@ -1479,6 +1480,17 @@ impl Canvas<'_> {
                         path, self.tile_cache.is_some() && warp.is_none(),
                     )?;
                     let size = [reader.info().width as usize, reader.info().height as usize];
+                    // A draft or layout probe needs very few source texels.
+                    // Keep exact editing-window cache behavior unchanged.
+                    if sample.is_none() && warp.is_none() && !reader.info().interlaced
+                        && self.grid[0] == self.grid[1] && side <= 1024
+                        && size.iter().all(|&n| n <= 8192)
+                        && size[0] * size[1] >= 16 * side * side
+                    {
+                        let (matrix, rows, _) = self.image_placement(size, placement, None);
+                        let source = crate::document_png::strips::Source::preview(reader, self.space, authored)?;
+                        return placed_preview::draw(source, matrix, side, rows, paint);
+                    }
                     let [x, y, stride, height] = if warp.is_none()
                         && (self.grid[0] < self.grid[1] || sample.is_some())
                     {

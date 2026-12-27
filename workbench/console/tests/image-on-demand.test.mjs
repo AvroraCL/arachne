@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import sharp from 'sharp';
@@ -156,4 +156,43 @@ test('panning reuses decoded source windows, respects the memory budget and free
   assert.ok(results[9]<=limit);
   assert.equal(results[10],0);
   assert.equal(results[12],0);
+});
+
+test('downscaled placed PNGs match full Adam7 decoding for color, alpha and layout bounds',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'arachne-draft-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const width=1024,height=1024,pixels=Buffer.alloc(width*height*4);
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+    const p=(y*width+x)*4;
+    pixels[p]=x*7+y;pixels[p+1]=x-y*13;pixels[p+2]=x*y;
+    pixels[p+3]=x<105||y>907?0:y*9+x*2;
+  }
+  const layer={...base,id:'placed',asset:'source',scale:.93,stretch:[1.15,.79],opacity:.91};
+  const main={...documentWith([layer]),width:4096,height:4096};
+  const cfg={liveResolution:256,liveFormat:'rgba',imageDocumentId:'main',paint:{imageDocuments:{main}}};
+  const render=(source,bounds=false)=>preview({...cfg,assets:{source},
+    ...(bounds?{imageLayoutProbe:{layerIds:[layer.id]}}:{})});
+  for(const depth of [8,16]){
+    const normal=join(dir,depth+'normal.png'),adam=join(dir,depth+'adam7.png');
+    for(const path of [normal,adam]){
+      await sharp(pixels,{raw:{width,height,channels:4}})
+        .toColourspace(depth===16?'rgb16':'srgb').png({progressive:path===adam}).toFile(path);
+      const meta=await sharp(path).metadata();
+      assert.equal(meta.bitsPerSample,depth);
+      assert.equal(meta.isProgressive,path===adam);
+    }
+    for(const rotation of [0,31.45,90,-162]){
+      layer.rotation=rotation;
+      main.colorSpace=rotation===90?'gray-g22':rotation===31.45?'display-p3':'srgb';
+      const actual=render(normal);
+      assert.ok(actual.some(v=>v!==0));
+      assert.ok(actual.equals(render(adam)),'preview '+depth+' bits, '+rotation+'°');
+      assert.deepEqual(render(normal,true),render(adam,true));
+    }
+  }
+  // Even a clipped source with unused scanlines must validate its PNG tail.
+  const normal=join(dir,'16normal.png');
+  await writeFile(normal,(await readFile(normal)).subarray(0,-17));
+  layer.x=1.1;
+  assert.throws(()=>render(normal));
 });
