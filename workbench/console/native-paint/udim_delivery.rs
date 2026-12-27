@@ -3,6 +3,8 @@
 use super::*;
 use serde_json::Value;
 use std::collections::BTreeMap;
+#[path = "udim_delivery/compact.rs"]
+mod compact;
 #[path = "udim_delivery/grid.rs"]
 mod grid;
 #[path = "udim_delivery/islands.rs"]
@@ -288,6 +290,7 @@ pub(super) fn apply(
     }
     let nodes: Vec<Node> = required(scene, "nodes")?;
     let mut accessors: Vec<Object> = required(scene, "accessors")?;
+    let first_uv = accessors.len();
     for slot in 0..materials.len() {
         let name = field::<String>(&materials[slot], "name")?.unwrap_or_default();
         let Some(layout) = layouts.get(&name).filter(|l| !l.tiles.is_empty()) else {
@@ -419,6 +422,7 @@ pub(super) fn apply(
             }
         }
     }
+    compact::finish(textures, materials, &mut accessors[first_uv..])?;
     set(scene, "accessors", accessors)?;
     Ok(atlases)
 }
