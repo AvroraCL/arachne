@@ -12,6 +12,8 @@ In a multi-tile project, press `Home` for an overview or use 视图 → 定位�
 
 In the UV menu choose 导出 UV 布局 PNG for transparent line art or 导出 UV 布局 SVG for editable paths. Download one tile or a ZIP of all tiles that contain lines. Each file keeps its tile’s pixel dimensions. Edges crossing tile borders are clipped on each page.
 
+Open the SVG sheet in Drawing or place it on an existing board. By default each UV island gets its own layer for independent color and positioning. Choose 合并为单个矢量图层 to adjust the stroke on one shared layer. Separate paths stay disconnected and their anchors remain editable. Dense sheets split into multiple layers. This choice is available for unmodified UV sheets exported by Arachne.
+
 For a decal on one armor panel, press `4`, select its island and choose UV → 导出所选 UV → 仅轮廓 SVG. Open it in Drawing and drag anchors with the Pen tool. The outline preserves holes and its position on the sheet. You can also export outlines of selected faces. Choose 线稿 to include interior edges. In vertex mode select both ends of an edge. Selections spanning multiple tiles download as a ZIP.
 
 `Shift + Z` toggles the overlay. `N` shows a floating sidebar with selection data, keeping the canvas in place. Use `G`, `R` or `S` to move, rotate or scale a selection.

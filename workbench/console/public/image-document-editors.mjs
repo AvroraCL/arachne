@@ -32,7 +32,7 @@ import {createImageRulers} from './image-rulers.mjs';
 import {canvasCoordinates,canvasPoint,orientImageCanvas} from './image-canvas-coordinates.mjs';
 import {clipboardImageLimit,copyImagePixels,copiedImage,onImageClipboardChange,imageClipboardPlacement,imageClipboardPaste} from './image-clipboard.mjs';
 import {compositionKey} from './text-input.mjs';
-import {booleanActions,booleanPlan} from './drawing-vector.mjs';
+import {booleanActions,booleanPlan,fillableShape} from './drawing-vector.mjs';
 import {downloadDrawingSVG} from './drawing-svg-export.mjs';
 import {layeredFileTypes,layeredFormat,layeredChoices,layeredOutput,chooseLayeredCopy,chooseEmbeddedComposite,showLayeredWarnings} from './drawing-layered.mjs';
 import {drawingImageTypes,isDrawingSVG,chooseOpenImageSpace,brushImageTypes,acceptsDrawingImage,prepareDrawingImage} from './drawing-image-import.mjs';
@@ -1944,7 +1944,10 @@ export function createDocumentEditor(ctx,bridge){
   }
   async function importVector(file,origin,options){
     if(file.size>clipboardImageLimit)throw Error('SVG 不能超过 24 MiB');
-    const [{svgPlan},text]=await Promise.all([import('./drawing-svg.mjs'),file.text()]);
+    const [{svgPlan,chooseUVLayers},source]=await Promise.all([import('./drawing-svg.mjs'),file.text()]);
+    if(disposed||!stillOnImageSelection(project,origin))return;
+    const text=await chooseUVLayers(source,options?.image,signal);
+    if(text===undefined)return;
     if(disposed||!stillOnImageSelection(project,origin))return;
     const {operations,documentId,layerId}=svgPlan(text,file.name,{workingSpace:project.document.paint.workingColorSpace,fonts:project.document.paint.textFonts,...options});
     await project.commands(operations,origin);
@@ -3175,7 +3178,7 @@ export function createImagePanel(type,ctx){
     if(selectedRows.size>1){
       menu.open(position,'已选 '+selectedRows.size+' 个图层',[
         {label:'将所选图层成组',icon:'folder',shortcut:menuShortcut('Mod+G'),enabled:editable,run:()=>createGroup(true)},
-        ...(selectedRows.size===2&&layers.filter(l=>selectedRows.has(l.id)).every(l=>l.shape&&l.shape.geometry?.closed!==false)?[
+        ...(selectedRows.size===2&&layers.filter(l=>selectedRows.has(l.id)).every(l=>fillableShape(l.shape))?[
           {label:'路径布尔',icon:'pen',enabled:editable,children:booleanActions.map(([rule,label])=>({
             label,title:'保留内孔并隐藏原图层，相交处的曲线将转为折线',run:async()=>{
               const {operations,ids}=booleanPlan(origin.documentId,layers,[...selectedRows],rule);
@@ -3627,7 +3630,7 @@ export function createImagePanel(type,ctx){
       }),{min:Math.ceil(unit*.05*10)/10,max:Math.floor(unit*8*10)/10,step:'any'});
       field.dataset.scrubSpeed=String(Math.max(1,unit/256));field.dataset.scrubSuffix=' px';
     });
-    if(!path||shape.geometry.closed)control('填充','checkbox',shape.fill!==null,enabled=>style('fill',enabled?'#808080':null));
+    if(fillableShape(shape))control('填充','checkbox',shape.fill!==null,enabled=>style('fill',enabled?'#808080':null));
     if(shape.fill)control('填充颜色','color',shape.fill,value=>style('fill',value));
     control('描边','checkbox',shape.stroke!==null,enabled=>({shape:{...shape,stroke:enabled?'#000000':null,
       strokeWidth:enabled?shape.strokeWidth||16:shape.strokeWidth}}));

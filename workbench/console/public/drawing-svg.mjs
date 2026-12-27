@@ -6,6 +6,8 @@ import {planDrawingVector} from './uv-selection-geometry.mjs';
 import {pathPatch} from './chromove-vector.mjs';
 import {documentFrame,validDimensions} from './image-document-size.mjs';
 import {addVectors} from './drawing-vector.mjs';
+import {uvWireSheet} from './drawing-svg-wire.mjs';
+export {chooseUVLayers} from './drawing-svg-wire.mjs';
 import {svgItems,svgType} from './drawing-svg-text.mjs';
 import {resolveSVGStyles} from './drawing-svg-style.mjs';
 import {expandSVGReferences} from './drawing-svg-reference.mjs';
@@ -277,7 +279,16 @@ function strokePatch(path,holes,ink,stroke,axes,{cx,cy,sx,sy}){
   const map=part=>({...part,anchors:part.anchors.map(a=>({
     point:point(a.point),...(a.incoming&&{incoming:vector(a.incoming)}),...(a.outgoing&&{outgoing:vector(a.outgoing)})
   }))});
-  const {strokeWidth,angle,rotation,stretch,scale}=axes;
+  const {angle,rotation,stretch}=axes;
+  let {strokeWidth,scale}=axes;
+  // A 1.5 px stroke normally uses a 2-unit brush at 75% scale. Fitting
+  // a full sheet into 4096 units would enlarge it again and round a
+  // second time. Use a coarser local unit; keep the product unchanged.
+  if(holes?.length&&!ink.fill&&strokeWidth>1&&scale*4096<1){
+    const units=Math.max(1,Math.floor(strokeWidth*scale*4096));
+    scale*=strokeWidth/units;
+    strokeWidth=units;
+  }
   const layer={rotation,stretch,scale,shape:{width:1,height:1}};
   const patch=pathPatch(map(path),{...ink,fillAngle:angle,stroke,strokeWidth},layer,undefined,holes?.map(map));
   if(rotation)patch.rotation=rotation;
@@ -286,7 +297,10 @@ function strokePatch(path,holes,ink,stroke,axes,{cx,cy,sx,sy}){
 }
 
 export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selectedId,position,workingSpace,fonts={}}={}){
-  const {source,width,height,view,aspect,definitions,images}=parseSVG(text),used=new Map();
+  // CLI imports have no dialog. Preserve island boundaries by default.
+  // A materialized sheet from the editor already carries explicit subpaths.
+  const wire=uvWireSheet(text);
+  const {source,width,height,view,aspect,definitions,images}=parseSVG(wire?wire.materialize(false):text),used=new Map();
   const {paths,xml}=new SVGLoader().parse(source);
   const layout={action:'viewport',size:[width,height],view,aspect,
     output:[image?.width??width,image?.height??height],frame:documentFrame(image??{width,height}),
@@ -367,6 +381,16 @@ export function svgPlan(text,name,{image,documentId=crypto.randomUUID(),selected
       contours.push(planDrawingVector({action:'convert',segments:sub.curves.flatMap(segments),closed:!!(closed||ink.fill),offset,scale}));
     }
     const label=node.getAttribute('inkscape:label')||node.id||node.closest('g[id]')?.id||'轮廓 '+(patches.length+1);
+    // Keep independently stroked subpaths in one editable layer. A new
+    // move-to starts a new subpath and is never a connector or a fill.
+    if(!ink.fill&&stroke&&contours.length&&node.getAttribute('data-arachne-strokes')==='1'){
+      const [first,...rest]=contours;
+      if(contours.length>1024||contours.reduce((n,c)=>n+c.anchors.length,0)>16384)
+        throw Error('复合线稿过于复杂，请先拆分路径');
+      const patch=strokePatch(first,rest,ink,stroke,axes,viewport);
+      patches.push({parentIndex:parentOf(ancestors),name:Array.from(label).slice(0,50).join(''),opacity,...composition(node),...patch});
+      continue;
+    }
     const compound=ink.fill&&contours.length>1;
 
     const regions=compound?planDrawingVector({action:'decompose',paths:contours,evenodd:style.fillRule==='evenodd'}):

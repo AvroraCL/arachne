@@ -53,3 +53,32 @@ test('all edges of a selected quad become one closed, editable SVG ring',async()
   assert.equal(data.match(/L/g).length,3);
   assert.match(data,/Z"\/>/);
 });
+
+test('UV wire import groups per island or per sheet without adjoining disconnected strokes',async()=>{
+  const {uvWireSheet}=await import('../public/drawing-svg-wire.mjs');
+  const {layoutSvg}=await import('../public/uv-layout-export.mjs');
+  const points=[[0,0],[.2,.2],[.4,.4],[.6,.6],[.8,.8],[1,1]];
+  const edges=[{ids:[0,1],island:7},{ids:[2,3],island:7},{ids:[4,5],island:9}];
+  const text=await (await layoutSvg(points,edges,1001,[1024,768])).text();
+  const sheet=uvWireSheet(text);
+  assert.equal(sheet.islands,2);
+  assert.equal(sheet.layers,2);
+  assert.equal(sheet.single,true);
+  for(const merge of [false,true]){
+    const joined=sheet.materialize(merge);
+    assert.equal(joined.match(/<path /g).length,merge?1:2);
+    assert.equal(joined.match(/M/g).length,3);
+    assert.equal(joined.match(/L/g).length,3);
+    assert.doesNotMatch(joined,/Z/);
+  }
+  // A styled sheet belongs to the normal SVG importer, never this optimizer.
+  for(const attr of ['transform="scale(2)"','stroke="red"','onload="bad()"','style="opacity:.5"'])
+    assert.equal(uvWireSheet(text.replace('<path ','<path '+attr+' ')),null);
+  assert.equal(uvWireSheet(text.replace('</svg>','<script/>\n</svg>')),null);
+  assert.equal(uvWireSheet(text.replace('fill="none"','fill="red"')),null);
+  const dense=text.replace(/<path .*\n/g,'').replace('</svg>',text.split('\n')[1].concat('\n').repeat(1025)+'</svg>');
+  const split=uvWireSheet(dense);
+  assert.equal(split.layers,2);
+  assert.equal(split.single,false);
+  assert.throws(()=>split.materialize(true),/按岛导入/);
+});

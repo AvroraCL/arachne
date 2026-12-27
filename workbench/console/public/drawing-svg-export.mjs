@@ -109,7 +109,8 @@ export function exportDrawingSVG(image,ids,{assets={},textFonts={}}={},bitmap){
     const attrs=tag(layer,'transform="'+transform+'" fill="'+fill+'" stroke="'+paint(s.stroke)+'" stroke-width="'+num(stroke)+'"');
     if(s.kind==='path'){
       const d=contours.map(path=>pathData(path,[sw,sh])).join(' ');
-      return '<path'+attrs+' stroke-linecap="round" stroke-linejoin="round" fill-rule="evenodd" d="'+d+'"/>';
+      const group=!s.fill&&contours.length>1?' data-arachne-strokes="1"':'';
+      return '<path'+attrs+group+' stroke-linecap="round" stroke-linejoin="round" fill-rule="evenodd" d="'+d+'"/>';
     }
     // Shape primitives use an inside stroke. SVG places it on the centerline.
     if(stroke>=Math.min(sw,sh))throw Error('“'+layer.name+'” 的描边过宽，请减小描边或使用 PNG');

@@ -16,7 +16,8 @@ function outline({closed,anchors},at){
   let d='M'+at(anchors[0].point).join(',');
   for(let i=1;i<anchors.length+Number(closed);i++){
     const a=anchors[i-1],b=anchors[i%anchors.length];
-    d+=' C'+[add(a.point,a.outgoing),add(b.point,b.incoming),b.point].map(p=>at(p).join(',')).join(' ');
+    if(!a.outgoing&&!b.incoming)d+=' L'+at(b.point).join(',');
+    else d+=' C'+[add(a.point,a.outgoing),add(b.point,b.incoming),b.point].map(p=>at(p).join(',')).join(' ');
   }
   return d+(closed?' Z':'');
 }
@@ -77,9 +78,14 @@ export function createDrawingPenTool(options){
   }
   function draw(curves){
     const at=canvasCoordinates(canvas).toLocal(stage.getBoundingClientRect());
-    const group=svg(overlay,'g');
-    svg(group,'path','line',{d:curves.map(p=>outline(p,at)).join(' ')});
-    curves.forEach((curve,contour)=>curve.anchors.forEach((a,index)=>{
+    const fragment=document.createDocumentFragment();
+    curves.forEach((curve,i)=>drawContour(fragment,curve,i,at));
+    overlay.replaceChildren(fragment);
+  }
+  function drawContour(parent,curve,contour,at){
+    const group=svg(parent,'g');
+    svg(group,'path','line',{d:outline(curve,at)});
+    curve.anchors.forEach((a,index)=>{
       const [x,y]=at(a.point),picked=selected?.contour===contour&&selected.index===index;
       if(picked)for(const side of ['incoming','outgoing']){
         if(!a[side]||!Math.hypot(...a[side]))continue;
@@ -91,8 +97,7 @@ export function createDrawingPenTool(options){
       const node=svg(group,'rect','anchor',{x:x-3.5,y:y-3.5,width:7,height:7});
       Object.assign(node.dataset,{contour,anchor:index});
       node.toggleAttribute('data-selected',picked);
-    }));
-    overlay.replaceChildren(group);
+    });
   }
   function release(){
     const pointer=drag?.pointer;
@@ -134,10 +139,14 @@ export function createDrawingPenTool(options){
     if(!drag.edit&&Math.hypot(event.clientX-drag.client[0],event.clientY-drag.client[1])<2)return;
     const edit={...selected,action:drag.action,point:canvasPoint(canvas,event),
       down:drag.down,snap:event.shiftKey,independent:event.altKey};
-    const curves=drag.paths.slice();
-    curves[edit.contour]=editVectorNode(curves[edit.contour],edit).geometry;
+    // One gesture changes only its own stroke. Avoid reconstructing a
+    // whole wire sheet with thousands of unrelated handles on every move.
+    const curve=editVectorNode(drag.paths[edit.contour],edit).geometry;
     drag.edit=edit;
-    draw(curves);
+    const at=canvasCoordinates(canvas).toLocal(stage.getBoundingClientRect());
+    const fragment=document.createDocumentFragment();
+    drawContour(fragment,curve,edit.contour,at);
+    overlay.children[edit.contour]?.replaceWith(fragment);
   }
   stage.addEventListener('pointermove',update,{signal,capture:true});
   for(const type of ['pointercancel','lostpointercapture','pointerup'])stage.addEventListener(type,event=>{
