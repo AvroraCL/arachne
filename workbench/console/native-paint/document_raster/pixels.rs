@@ -151,11 +151,28 @@ impl Projection {
         (budget as f64 / expansion).floor() as usize
     }
 
-    fn grid(&self, grid: [usize; 4]) -> [usize; 4] {
+    fn grid(&self, grid: [usize; 4]) -> Option<[usize; 4]> {
+        // A small transformed layer usually misses most output tiles.
+        // Skip an entire cell only if a separating source axis excludes
+        // even the outer bilinear neighbor.
+        let [side, raster, left, bottom] = grid;
+        let half = side as f64 * 0.5;
+        let r = raster as f64;
+        let (u, v) = crate::sampling::from_space(
+            (left as f64 + half) / r, 1. - (bottom as f64 + half) / r, self.source,
+        );
+        let [a, b, c, d, ..] = self.source;
+        let misses = |center: f64, span: f64| {
+            let reach = (half * span + 1.) / r;
+            center + reach < 0. || center - reach > 1.
+        };
+        if misses(u, a.abs() + c.abs()) || misses(v, b.abs() + d.abs()) {
+            return None;
+        }
         let mapped = crate::sampling::MaskProjection::affine_source_grid(
             grid, crate::feather_mask::DEFAULT_MASK_SPACE, self.source,
         );
-        super::padded_source_grid(mapped, self.feather)
+        Some(super::padded_source_grid(mapped, self.feather))
     }
 }
 
@@ -292,7 +309,7 @@ fn checkpoint_paint(pixels: Vec<Pixel>) -> SparsePaint {
 
 fn clear_paint(
     paint: &mut SparsePaint,
-    clear: Clear,
+    clear: &Clear,
     grid: [usize; 4],
     frame: &PaintFrame,
     sources: &mut StrokeSources<'_>,
@@ -305,7 +322,7 @@ fn clear_paint(
 
 fn clear_paint_virtual(
     paint: &mut SparsePaint,
-    clear: Clear,
+    clear: &Clear,
     grid: [usize; 4],
     vframe: VirtualFrame,
     real_frame: VirtualFrame,
@@ -355,13 +372,34 @@ pub(super) fn draw(
         return Ok(());
     }
     let [side, resolution, ox, oy] = canvas.grid;
-    let projection = if resolution > EDITING_SIDE && side != resolution && checkpoint.is_none() {
-        final_projection(&edits)
-    } else {
-        None
-    };
-    let destination = canvas.window.filter(|_| projection.is_none())
-        .and_then(|_| translated_fill_bounds(raw, &edits));
+    let output = VirtualFrame::from_grid(canvas.grid);
+    if resolution > EDITING_SIDE && side != resolution && checkpoint.is_none() {
+        if let Some(projection) = final_projection(&edits) {
+            // Only split this layer. Each destination ID belongs to one
+            // rectangle; source windows may overlap for filtering.
+            let limit = projection.limit().clamp(1, side);
+            let span = side.div_ceil(side.div_ceil(limit));
+            for y in (0..side).step_by(span) {
+                for x in (0..side).step_by(span) {
+                    let tile = VirtualFrame {
+                        left: (ox + x) as isize,
+                        bottom: (oy + y) as isize,
+                        width: (side - x).min(span),
+                        height: (side - y).min(span),
+                        ..output
+                    };
+                    if let Some(source) = projection.grid([
+                        span, resolution, (ox + x).min(resolution - span),
+                        (oy + y).min(resolution - span),
+                    ]) {
+                        replay(canvas, layer, &edits, None, None, source, tile)?;
+                    }
+                }
+            }
+            return Ok(());
+        }
+    }
+    let destination = canvas.window.and_then(|_| translated_fill_bounds(raw, &edits));
     if let Some(([left, top, width], [x0, y0, x1, y1])) = canvas.window.zip(destination) {
         if x0 >= (left + width) as f64 || x1 <= left as f64
             || y0 >= (top + width) as f64 || y1 <= top as f64
@@ -379,18 +417,24 @@ pub(super) fn draw(
             };
             selection.coverage.is_none() && selection.feather == 0.0
         }));
-    let grid = if let Some(projection) = projection {
-        projection.grid(canvas.grid)
-    } else if replay_full {
+    let grid = if replay_full {
         [resolution, resolution, 0, 0]
     } else if let Some(id) = sample {
         [1, resolution, ox + id % side, oy + id / side]
     } else {
         canvas.grid
     };
+    replay(canvas, layer, &edits, checkpoint, sample, grid, output)
+}
+
+fn replay(
+    canvas: &Canvas<'_>, layer: &mut LayerPaint<'_>, edits: &[CoalescedEdit],
+    checkpoint: Option<Vec<Pixel>>, sample: Option<usize>,
+    grid: [usize; 4], output_frame: VirtualFrame,
+) -> Result<()> {
+    let [side, _, ox, oy] = canvas.grid;
     let frame = PaintFrame::from_grid(grid);
     let real_frame = VirtualFrame::from_grid(grid);
-    let output_frame = VirtualFrame::from_grid(canvas.grid);
     let mut vframe = real_frame;
     let mut paint = checkpoint.map(checkpoint_paint).unwrap_or_default();
     let mut sources = StrokeSources::new(canvas.assets);
@@ -398,7 +442,7 @@ pub(super) fn draw(
     let mut batch = Vec::with_capacity(128);
     let mut pixels = 0;
     let edit_count = edits.len();
-    for (edit_index, edit) in edits.into_iter().enumerate() {
+    for (edit_index, edit) in edits.iter().enumerate() {
         let stroke = match edit {
             CoalescedEdit::Stroke(stroke) => stroke,
             edit => {
@@ -552,7 +596,7 @@ pub(super) fn draw(
         let ox_i = ox as isize;
         let oy_i = oy as isize;
         let side_i = side as isize;
-        let same_output = vframe == output_frame && sample.is_none();
+        let same_output = vframe == VirtualFrame::from_grid(canvas.grid) && sample.is_none();
         for (tile, ids) in paint.ids.chunks(DOCUMENT_TILE_PIXELS).enumerate() {
             let start = tile * DOCUMENT_TILE_PIXELS;
             let stop = start + ids.len();

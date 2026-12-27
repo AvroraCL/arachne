@@ -360,6 +360,11 @@ test('8K whole-layer scaling, rotation and mirroring keep local brush detail and
     await check([[4025,0,71,128],[4096,5,91,121],[4095,53,5,17]]);
     strokes.pop();
   }
+  // The inverse of this odd-sized crop spans more than one source
+  // window. Its internal seams cross non-empty, partially transparent ink.
+  strokes.push({transformUV:{rect:[0,0,1,1],offset:[0,0],scale:[.16,-.16],angle:19,interpolation:'linear'}});
+  await check([[3825,0,799,128],[4051,2,119,125]]);
+  strokes.pop();
   strokes.push({transformUV:{rect:[0,0,1,1],offset:[0,0],scale:[.05,.05],angle:0,interpolation:'linear'}});
   const preview=nativeRegion=>execFileSync(paintToolsExecutable(),['image-preview'],{input:JSON.stringify(
     imageNativeRegionInput({paint,revision:1},{revision:1,documentId:'art',nativeRegion}))});

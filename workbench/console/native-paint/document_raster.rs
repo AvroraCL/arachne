@@ -133,6 +133,11 @@ fn padded_window_at<'a>(
     } else {
         2048
     };
+    // A highly minified pixel layer can split its own inverse projection.
+    // Never replay every other layer and effect at that smaller tile size.
+    if padded * density > max_side && max_side >= 128 {
+        max_side = max_side.saturating_mul(4);
+    }
     (padded <= limit && padded * density <= max_side).then(|| {
         let origin = |offset: usize| offset.saturating_sub(padding).min(EDITING_SIDE - padded);
         PaddedWindow { bounds: [origin(left), origin(top), padded], max_side }
