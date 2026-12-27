@@ -104,19 +104,23 @@ def write_glb_scene(path, meshes):
 def read_face_groups(path):
     """What a Blender-side reader needs: per primitive, the group id of each triangle."""
     with open(path, "rb") as handle:
-        data = handle.read()
-    length = struct.unpack("<I", data[12:16])[0]
-    document = json.loads(data[20:20 + length])
+        magic, version, _size, length, kind = struct.unpack("<4sIII4s", handle.read(20))
+        if magic != b"glTF" or version != 2 or kind != b"JSON":
+            raise ValueError("需要二进制 glTF 2.0 文件")
+        document = json.loads(handle.read(length))
     primitives = []
-    for mesh in document.get("meshes", []):
+    for mesh_id, mesh in enumerate(document.get("meshes", [])):
         for part in mesh.get("primitives", []):
             extras = part.get("extras") or {}
-            groups = extras.get("arachneFaceGroups")
+            groups = extras.get("arachneFaceGroups") if isinstance(extras, dict) else None
+            indices = part.get("indices", part["attributes"]["POSITION"])
+            count = document["accessors"][indices]["count"]
             primitives.append(dict(
                 mesh=mesh.get("name", ""),
-                material=part.get("material", 0),
-                triangles=(document["accessors"][part["indices"]]["count"] // 3),
-                groups=list(groups) if groups is not None else None,
+                mesh_index=mesh_id,
+                material=part.get("material"),
+                triangles=count // 3 if part.get("mode", 4) == 4 and count % 3 == 0 else None,
+                groups=groups,
             ))
     return document, primitives
 

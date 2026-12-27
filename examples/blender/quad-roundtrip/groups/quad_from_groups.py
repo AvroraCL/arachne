@@ -42,6 +42,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from glb_fixture import read_face_groups  # noqa: E402
+from import_slots import import_slots  # noqa: E402
 
 GROUP = "arachne_group"
 DIAGONAL = "arachne_diagonal"
@@ -155,7 +156,7 @@ def merge_object(obj, groups):
     group_layer = _int_layer(bm, GROUP)
     diagonal_layer = addon()._diagonal_layer(bm)
     used = {index for item in planned for index in item["faces"]}
-    merged_groups = {item["group"] for item in planned}
+    merged_groups = {(item["primitive"], item["group"]) for item in planned}
     # Delete the source triangles first: BMesh element references do not survive
     # face creation, and the interior edge must be gone before the quad is built.
     bm.faces.ensure_lookup_table()
@@ -197,61 +198,64 @@ def restore_object(obj):
     return dict(restored=restored, faces=len(obj.data.polygons))
 
 
-def _by_name():
-    """glTF mesh name -> Blender object. The importer may add a .001 suffix."""
-    table = {}
+def _distinct_meshes():
+    """Instances share geometry. Process and report each data block once."""
+    seen = set()
     for obj in _objects():
-        table.setdefault(obj.name, obj)
-        table.setdefault(obj.name.split(".")[0], obj)
-    return table
+        if obj.data not in seen:
+            seen.add(obj.data)
+            yield obj
 
 
-def merge_scene(source, primitives):
-    """Map every primitive onto its object's local polygon range and merge."""
-    objects = _by_name()
-    state, order = {}, []
-    for part, primitive in enumerate(primitives):
+def _merge_parts(obj, parts, material_ids):
+    mesh = obj.data
+    slots, errors = [None] * len(mesh.polygons), []
+    start = 0
+    ungrouped = 0
+    for part, primitive in parts:
         count = primitive["triangles"]
-        obj = objects.get(primitive["mesh"])
-        if obj is None:
-            order.append(("missing", primitive["mesh"], part))
-            continue
-        if obj.name not in state:
-            # Polygon indices are per mesh, so every object needs its own cursor.
-            state[obj.name] = dict(obj=obj, slots=[None] * len(obj.data.polygons),
-                                   offset=0, errors=[])
-            order.append(obj.name)
-        entry = state[obj.name]
-        start = entry["offset"]
+        if count is None or start + count > len(slots):
+            return dict(errors=["图元 %d：需要三角网格且面数必须一致" % part])
+        end = start + count
         groups = primitive["groups"]
-        if groups is None or len(groups) != count or start + count > len(obj.data.polygons):
-            entry["errors"].append("图元 %d：面组数量与三角数量或网格面数不一致" % part)
-            entry["offset"] = start + count
-            continue
-        wrong = [i for i in range(start, start + count)
-                 if obj.data.polygons[i].material_index != primitive["material"]]
-        if wrong:
-            entry["errors"].append("图元 %d：三角顺序与网格不对应（材质槽不符）" % part)
-            entry["offset"] = start + count
-            continue
-        for i, group in enumerate(groups):
-            entry["slots"][start + i] = (part, int(group))
-        entry["offset"] = start + count
+        if groups is None:
+            ungrouped += count
+        elif (not isinstance(groups, list) or len(groups) != count or
+              any(type(g) is not int or not 0 <= g <= 0x7fffffff for g in groups)):
+            errors.append("图元 %d：面组数量或编号无效" % part)
+        else:
+            expected = primitive["material"]
+            for i in range(start, end):
+                face = mesh.polygons[i]
+                slot = face.material_index
+                local = mesh.materials[slot] if slot < len(mesh.materials) else None
+                if len(face.vertices) != 3 or material_ids.get(local) != expected:
+                    errors.append("图元 %d：三角顺序与网格不对应（材质槽不符）" % part)
+                    break
+                slots[i] = (part, groups[i-start])
+        start = end
+    if start != len(slots):
+        errors.append("图元三角总数 %d 与网格面数 %d 不一致" % (start, len(slots)))
+    if errors:
+        return dict(errors=errors)
+    if ungrouped == len(slots):
+        return dict(merged=0, skipped=[], faces=len(slots), groups=0, ungrouped=ungrouped)
+    return dict(**merge_object(obj, slots), ungrouped=ungrouped)
 
+
+def merge_scene(primitives, mesh_ids, material_ids):
+    """Mesh and material indices come from the same import, never from names."""
+    by_mesh = {}
+    for part, primitive in enumerate(primitives):
+        by_mesh.setdefault(primitive["mesh_index"], []).append((part, primitive))
     results = []
-    for item in order:
-        if isinstance(item, tuple):
-            results.append(dict(mesh=item[1], error="找不到同名网格"))
+    for obj in _distinct_meshes():
+        mesh_id = mesh_ids.get(obj.data)
+        if mesh_id not in by_mesh:
+            results.append(dict(mesh=obj.name, errors=["无法核对源网格，保留原面"]))
             continue
-        entry = state[item]
-        if entry["errors"]:
-            results.append(dict(mesh=item, errors=entry["errors"]))
-            continue
-        if entry["offset"] != len(entry["obj"].data.polygons):
-            results.append(dict(mesh=item, errors=["图元三角总数 %d 与网格面数 %d 不一致"
-                                                   % (entry["offset"], len(entry["obj"].data.polygons))]))
-            continue
-        results.append(dict(mesh=item, **merge_object(entry["obj"], entry["slots"])))
+        results.append(dict(mesh=obj.name, meshIndex=mesh_id,
+                            **_merge_parts(obj, by_mesh[mesh_id], material_ids)))
     return results
 
 
@@ -272,9 +276,9 @@ def _options(argv):
 def run_merge(options):
     source = options["glb"]
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    bpy.ops.import_scene.gltf(filepath=source)
-    _document, primitives = read_face_groups(source)
-    results = merge_scene(source, primitives)
+    document, primitives = read_face_groups(source)
+    mesh_ids, material_ids = import_slots(source, document)
+    results = merge_scene(primitives, mesh_ids, material_ids)
     if options["out_blend"]:
         Path(options["out_blend"]).parent.mkdir(parents=True, exist_ok=True)
         bpy.ops.wm.save_as_mainfile(filepath=str(Path(options["out_blend"]).resolve()),
@@ -287,7 +291,7 @@ def run_restore(options):
     if not source:
         raise SystemExit("--restore 需要 --blend：对角线记录只存在于 .blend，普通 GLB 里没有")
     bpy.ops.wm.open_mainfile(filepath=str(Path(source).resolve()))
-    results = [dict(mesh=obj.name, **restore_object(obj)) for obj in _objects()]
+    results = [dict(mesh=obj.name, **restore_object(obj)) for obj in _distinct_meshes()]
     if options["out_glb"]:
         Path(options["out_glb"]).parent.mkdir(parents=True, exist_ok=True)
         bpy.ops.export_scene.gltf(filepath=str(Path(options["out_glb"]).resolve()),
