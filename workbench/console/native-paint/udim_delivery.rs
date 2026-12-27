@@ -3,6 +3,9 @@
 use super::*;
 use serde_json::Value;
 use std::collections::BTreeMap;
+#[path = "udim_delivery/grid.rs"]
+mod grid;
+use grid::Grid;
 
 #[derive(Deserialize)]
 pub(super) struct Layout {
@@ -50,11 +53,11 @@ fn sample(image: &Image, x: usize, y: usize, side: usize) -> [u8; 4] {
 fn bake(
     material: &mut Object,
     layout: &Layout,
-    grid: [usize; 2],
+    grid: &Grid,
     assets: Option<&AssetFiles>,
     textures: &mut Textures,
 ) -> Result<()> {
-    let [cols, rows] = grid;
+    let [cols, rows] = grid.size();
     let side = textures.side / cols.max(rows);
     let width = cols * side;
     let mut pbr: Object = field(material, "pbrMetallicRoughness")?.unwrap_or_default();
@@ -113,7 +116,7 @@ fn bake(
         let color = alpha || channels[0] == "emission";
         let mut result = textures.png(key, [width, rows * side], alpha, |i| {
             let (x, y) = (i % width, i / width);
-            let number = 1001 + x / side + 10 * (rows - 1 - y / side);
+            let number = grid.number(x / side, y / side);
             let (x, y) = (x % side, y % side);
             let mut pixel = original.as_ref().map_or(
                 if channels[0] == "normal" {
@@ -208,7 +211,7 @@ pub(super) fn apply(
         {
             return Err("UDIM 编号无效".into());
         }
-        let mut grid = [1, 1];
+        let mut grid = Grid::default();
         let mut parts = BTreeMap::new();
         for part in model
             .plan
@@ -227,20 +230,13 @@ pub(super) fn apply(
                 continue;
             }
             let uv = model.primitive(part)?.uv.ok_or("UDIM 网格缺少 UV")?;
-            for i in 0..uv.shape.count {
-                let [u, v] = uv.vector(i);
-                if !(-1e-6..=10.000001).contains(&u) || !(-99.000001..=1.000001).contains(&v) {
-                    return Err("UDIM 网格 UV 超出有效瓦片范围".into());
-                }
-                grid[0] = grid[0].max((u - 1e-6).ceil() as usize);
-                grid[1] = grid[1].max((1. - v - 1e-6).ceil() as usize);
-            }
+            grid.include((0..uv.shape.count).map(|i| uv.vector(i)))?;
         }
         if parts.is_empty() {
             continue;
         }
-        bake(material, layout, grid, assets, textures)?;
-        if grid == [1, 1] {
+        bake(material, layout, &grid, assets, textures)?;
+        if grid.identity() {
             continue;
         }
         for (id, targets) in parts {
@@ -248,8 +244,7 @@ pub(super) fn apply(
             align(&mut textures.binary);
             let start = textures.binary.len();
             for i in 0..uv.shape.count {
-                let [u, v] = uv.vector(i);
-                for c in [u / grid[0] as f64, 1. - (1. - v) / grid[1] as f64] {
+                for c in grid.remap(uv.vector(i)) {
                     textures.binary.extend((c as f32).to_le_bytes());
                 }
             }
