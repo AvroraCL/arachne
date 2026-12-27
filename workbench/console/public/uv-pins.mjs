@@ -18,7 +18,8 @@ export function encodePins(topology,count,pins){
 }
 export function decodePins(raw,topology,count){
   if(raw==null)return new Set();
-  const record=JSON.parse(raw);
+  let record=JSON.parse(raw);
+  if(record?.topology!==topology)record=record?.previous;
   if(record?.topology!==topology||record?.count!==count)return null;
   if(Array.isArray(record.ids)){
     if(record.ids.length>count||record.ids.some(i=>!Number.isSafeInteger(i)||i<0||i>=count))throw Error();
@@ -35,13 +36,28 @@ export function decodePins(raw,topology,count){
 
 export function watchUVPins(signal,onChange){
   let target;
-  function read(){
+  function read(transfer){
     let pins,note='';
     try{
       const {key,topology,count}=target;
-      pins=decodePins(localStorage.getItem(key),topology,count);
+      const raw=localStorage.getItem(key);
+      pins=decodePins(raw,topology,count);
+      if(!pins&&transfer){
+        // Keep one verified predecessor for undo, without storing an
+        // ever-growing chain or overriding a concurrent pin edit.
+        const previous=decodePins(raw,transfer.before.pinTopology,transfer.before.points.length);
+        if(previous&&previous.size===transfer.pins.size&&[...previous].every(id=>transfer.pins.has(id))){
+          pins=transferAtlasPins(transfer.before.layout,transfer.after,previous);
+          if(pins){
+            const record=JSON.parse(encodePins(topology,count,pins));
+            record.previous=JSON.parse(encodePins(transfer.before.pinTopology,transfer.before.points.length,previous));
+            localStorage.setItem(key,JSON.stringify(record));
+            window.dispatchEvent(new CustomEvent(change,{detail:target}));
+          }
+        }
+      }
       if(!pins)note='网格拓扑已变化，未套用旧固定点';
-    }catch{note='无法读取本机 UV 固定点';}
+    }catch{note=pins?'本机存储写入失败，重新编号的固定点仅本次有效':'无法读取本机 UV 固定点';}
     onChange(pins??new Set(),note);
   }
   // Other windows notify through storage. Multiple UV views within a
@@ -54,10 +70,10 @@ export function watchUVPins(signal,onChange){
   },{signal});
   return {
     detach(){target=null;},
-    bind(project,material,set,topology,count){
+    bind(project,material,set,topology,count,transfer){
       if(!project||!material||!topology){target=null;return;}
       target={key:pinStorageKey(project,material,set),topology,count};
-      read();
+      read(transfer);
     },
     save(pins){
       if(!target)return '没有可验证的网格，固定点仅本次有效';
@@ -71,4 +87,53 @@ export function watchUVPins(signal,onChange){
       return '';
     }
   };
+}
+
+// The atlas engine can leave complete charts stationary. A pinned corner
+// protects every island that uses it, including point-only contacts.
+export function pinnedCharts({layout,pins}){
+  if(!pins?.size)return;
+  let base=0,count=0;
+  const fixed=layout.map(({vertices,corners,islands})=>{
+    const ids=new Set();
+    for(let i=0;i<corners.length;i++)if(pins.has(base+corners[i]))ids.add(islands[Math.floor(i/3)]);
+    count+=ids.size;
+    base+=vertices.length;
+    return ids;
+  });
+  const movable=layout.map(({islands},i)=>[...new Set(islands)].filter(id=>!fixed[i].has(id)));
+  return {
+    count,
+    selection(chosen){
+      if(!chosen)return movable;
+      return chosen.map((ids,i)=>ids.filter(id=>!fixed[i].has(id)));
+    }
+  };
+}
+
+// Run only after the corresponding protected atlas write. Projection can
+// renumber UV IDs, but must not change the mesh corners or any pinned UV.
+export function transferAtlasPins(before,after,pins){
+  if(before.length!==after.length)return;
+  let aBase=0,bBase=0;
+  const remap=new Map();
+  for(let p=0;p<before.length;p++){
+    const a=before[p],b=after[p];
+    if(a.node!==b.node||a.primitive!==b.primitive||a.corners.length!==b.corners.length)return;
+    for(let i=0;i<a.corners.length;i++){
+      if(a.aliases[a.indices[i]]!==b.aliases[b.indices[i]])return;
+      const old=aBase+a.corners[i];
+      if(!pins.has(old))continue;
+      const next=bBase+b.corners[i];
+      if(remap.has(old)&&remap.get(old)!==next)return;
+      const [u,v]=a.vertices[a.corners[i]],[x,y]=b.vertices[b.corners[i]];
+      if(u!==x||v!==y)return;
+      remap.set(old,next);
+    }
+    aBase+=a.vertices.length;
+    bBase+=b.vertices.length;
+  }
+  const result=new Set(remap.values());
+  if(result.size!==pins.size)return;
+  return result;
 }

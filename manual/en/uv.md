@@ -62,7 +62,11 @@ Use the UV menu to switch sets or choose 复制为新 UV 通道 to duplicate the
 
 ## Pin a marking and relax the surrounding mesh
 
-Select the four corners, then choose UV → 固定所选顶点. Select the surrounding area and choose 松弛 UV. An empty selection relaxes all interiors. Island boundaries and pins stay in place. Pins last for the current editor session. Set them again after switching materials or UV sets.
+Select the four corners, then choose UV → 固定所选顶点. Select the surrounding area and choose 松弛 UV. An empty selection relaxes all interiors. Island boundaries and pins stay in place.
+
+Use `P` to pin selected vertices, `Alt + P` to unpin them and `Shift + P` to select all pins. Pins are stored locally per project, material and UV set in the current browser or app. Reopen the same project to restore them. The project archive does not include these pins. If a mesh or seam change makes the mapping uncertain, the editor skips those pins.
+
+Auto Unwrap and Pack keep entire islands with pins in place by default. A shared pinned vertex holds every island that touches it. Gray islands stay put and orange islands move. If all target islands have pins, unpin some vertices or clear the option to keep pinned islands in the dialog for this operation only.
 
 {{development}}
 

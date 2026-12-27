@@ -51,7 +51,7 @@ pub(super) fn process(bytes: &[u8]) -> Value {
     let aliases = groups.unwrap_or_else(|| aliases.into_iter().map(|i| i as usize).collect());
     let mut reply = json!({"vertices":vertices,"rows":rows,"corners":corners,"islands":islands,"aliases":aliases});
     if pin_key {
-        reply["pinTopology"] = json!(pin_topology([&indices, &aliases, &corners]));
+        reply["pinTopology"] = json!(pin_topology(&indices, &aliases, &corners));
     }
     reply
 }
@@ -59,14 +59,15 @@ pub(super) fn process(bytes: &[u8]) -> Value {
 // Pin IDs refer to the first encounter of each UV vertex, not to coordinates.
 // Keep them across an ordinary move or relaxation. Reject reordered faces,
 // seam splits, weld changes and rewiring even when all counts are unchanged.
-fn pin_topology(parts: [&[usize]; 3]) -> String {
+fn pin_topology(indices: &[usize], aliases: &[usize], corners: &[usize]) -> String {
     let mut hash = Sha256::new();
-    hash.update(b"arachne-uv-pins-v1");
-    for part in parts {
-        hash.update((part.len() as u64).to_le_bytes());
-        for &index in part {
-            hash.update((index as u64).to_le_bytes());
-        }
+    hash.update(b"arachne-uv-pins-v2");
+    hash.update((indices.len() as u64).to_le_bytes());
+    for (&index, &corner) in indices.iter().zip(corners) {
+        // A different UV channel can split a glTF row without changing
+        // this channel's mesh or UV topology. Compare logical vertices.
+        hash.update((aliases[index] as u64).to_le_bytes());
+        hash.update((corner as u64).to_le_bytes());
     }
     digest_hex(hash.finalize())
 }

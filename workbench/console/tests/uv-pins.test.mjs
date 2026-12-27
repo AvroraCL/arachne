@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {uvMeshTopology} from '../public/uv-selection-geometry.mjs';
-import {encodePins,decodePins,pinStorageKey} from '../public/uv-pins.mjs';
+import {encodePins,decodePins,pinStorageKey,pinnedCharts,transferAtlasPins} from '../public/uv-pins.mjs';
 
 test('UV pins survive moving points, not rewiring or welding a layout with matching counts',()=>{
   const base={positions:[[0,0,0],[1,0,0],[1,1,0],[0,1,0]],uv:[[0,0],[1,0],[1,1],[0,1]],
@@ -47,4 +47,35 @@ test('independent project, material and UV set keys; reject corrupt and out-of-r
   assert.deepEqual(decodePins(null,'abc',9),new Set());
   for(const invalid of [{bits:'//8='},{bits:'A'},{ids:[9]},{ids:[-1]},{ids:[1.1]},{ids:['1']}])
     assert.throws(()=>decodePins(JSON.stringify({topology:'abc',count:9,...invalid}),'abc',9));
+});
+
+test('a row split from changes to another UV channel preserves unchanged welded topology',()=>{
+  const positions=[[0,0,0],[1,0,0],[1,1,0],[0,1,0]],uv=positions.map(([x,y])=>[x,y]);
+  const a=uvMeshTopology({positions,uv,indices:[0,1,2,0,2,3],pinTopology:true});
+  const split=p=>uvMeshTopology({positions:[...positions,positions[0]],uv:[...uv,p],indices:[0,1,2,4,2,3],pinTopology:true});
+  assert.equal(a.pinTopology,split(uv[0]).pinTopology);
+  assert.notEqual(a.pinTopology,split([.1,.1]).pinTopology);
+});
+
+test('shared pins protect every touching island, respecting per-primitive and partial selection',()=>{
+  const part={vertices:Array(6),corners:[0,1,2,0,3,4,3,4,5],islands:[5,9,10]};
+  const protect=pinnedCharts({layout:[part,part],pins:new Set([0,11])});
+  assert.equal(protect.count,3);
+  assert.deepEqual(protect.selection(),[[10],[5,9]]);
+  assert.deepEqual(protect.selection([[5,9],[5,10]]),[[],[5]]);
+  assert.equal(pinnedCharts({layout:[part],pins:new Set()}),undefined);
+});
+
+test('atlas transfers renumbered pins only at identical positions on matching mesh corners',()=>{
+  const a={node:2,primitive:0,indices:[0,1,2],aliases:[0,1,2],corners:[0,1,2],vertices:[[0,0],[1,0],[1,1]]};
+  const b={...a,corners:[2,0,1],vertices:[[1,0],[1,1],[0,0]]};
+  const transfer=patch=>transferAtlasPins([a],[{...b,...patch}],new Set([0,1]));
+  assert.deepEqual(transfer({}),new Set([2,0]));
+  assert.equal(transfer({node:3}),undefined);
+  assert.equal(transfer({aliases:[1,0,2]}),undefined);
+  assert.equal(transfer({vertices:b.vertices.with(2,[.01,.01])}),undefined);
+  const next=JSON.parse(encodePins('new',3,new Set([2,0])));
+  next.previous=JSON.parse(encodePins('old',3,new Set([0,1])));
+  assert.deepEqual(decodePins(JSON.stringify(next),'old',3),new Set([0,1]));
+  assert.equal(decodePins(JSON.stringify(next),'different',3),null);
 });

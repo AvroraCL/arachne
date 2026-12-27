@@ -1,4 +1,4 @@
-import {watchUVPins} from './uv-pins.mjs';
+import {watchUVPins,pinnedCharts} from './uv-pins.mjs';
 import {validUVVertex} from './texture-layout.mjs';
 import {uvTexturePages} from './uv-texture-pages.mjs';
 import {createEditorSidebar} from './editor-sidebar.mjs';
@@ -103,6 +103,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   }
   const atlasSettings={margin:8,angle:60,rotate:true,...state.uvAtlas};
   const selectedEdgeIslands=()=>new Set([...selected].map(i=>mesh.edges[i].island));
+  let atlasTransfer;
   function atlas(method){
     if(!mesh||drag||transform||pending)return;
     const origin=project.origin(),{layout,triangles}=mesh;
@@ -120,10 +121,15 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       return [...local];
     });
     const count=picked.reduce((n,ids)=>n+ids.length,0);
-    const set=uvSet;
+    const set=uvSet,before=mesh,snapshot=pins;
     showUVAtlas({method,material:material(),settings:atlasSettings,focus,signal,layout,set,
-      selection:count&&count<mesh.groups[3].length?picked:null,count,
-      request:(operation,preview)=>bridge.editMesh(origin,{operation:{...operation,set},preview}),
+      selection:count&&count<mesh.groups[3].length?picked:null,count,protectedCharts:pinnedCharts(before),
+      async request(operation,preview,protect){
+        if(mesh!==before||pins!==snapshot)throw Error('UV 或固定点已变化，请重新打开布局预览');
+        if(!preview&&protect)atlasTransfer={before,pins:snapshot,origin,set,material:operation.material};
+        try{return await bridge.editMesh(origin,{operation:{...operation,set},preview});}
+        catch(error){if(!preview)atlasTransfer=null;throw error;}
+      },
       applied:()=>{options.overlay=true;fit();refresh();}
     });
   }
@@ -391,6 +397,9 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(transform)cancel();
     sourceKey=key;const ticket=++generation;
     const prior=pending?restore:null;
+    const transfer=atlasTransfer&&atlasTransfer.origin.id===doc?.id&&
+      atlasTransfer.origin.revision+1===doc.revision&&atlasTransfer.set===uvSet&&atlasTransfer.material===name?atlasTransfer:null;
+    atlasTransfer=null;
     pinStore.detach();pins=new Set();
     mesh=null;sceneSelection='';faceHighlight=false;drag=null;selected.clear();vertices.clear();
     const supported=doc?.source.format==='glb'&&!doc.source.preservedSurface;
@@ -401,13 +410,13 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       sets=available??[0];uvSet=set??0;
       channels.set(channelScope,uvSet);
       sourceKey=JSON.stringify([doc.id,doc.source.reviewSource,name,uvSet]);
-      mesh=uvTopology(layout);mesh.pins=pins;message='';
+      mesh=uvTopology(layout);mesh.pins=pins;mesh.pinTopology=pinTopology;message='';
       if(prior&&prior.name===name&&prior.mode===mode&&prior.uvSet===uvSet){
         sceneSelection=signature(project.scene);
         setSelection(restoreUVSelection(prior.mesh,mesh,mode,prior.ids),false);
       }
       else readScene();
-      if(ticket===generation)pinStore.bind(doc.id,name,uvSet,pinTopology,mesh.points.length);
+      if(ticket===generation)pinStore.bind(doc.id,name,uvSet,pinTopology,mesh.points.length,transfer&&{...transfer,after:layout});
       refresh();
     }).catch(e=>{
       if(ticket!==generation||signal.aborted)return;

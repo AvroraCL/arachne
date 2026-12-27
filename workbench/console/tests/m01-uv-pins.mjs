@@ -7,6 +7,7 @@ import path from 'node:path';
 import {promisify} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
+import {pinStorageKey,decodePins} from '../public/uv-pins.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 
 await using store=await createTestRun('m01-uv-pins-');
@@ -93,7 +94,7 @@ try{
   assert.equal(await b.pins(),full);
   await b.menu('清除固定点');
   await until(async()=>await a.pins()===0,'跨标签取消固定');
-  await a.key('Shift+p');await a.key('a');await a.key('p');
+  await a.key('a');await a.key('p');
   await until(async()=>await b.pins()===full,'跨标签恢复固定');
   await tab.close();
   await a.menu('清除固定点');
@@ -109,6 +110,55 @@ try{
   assert.equal(await revision(),rev);
   assert.deepEqual(errors,[]);
   console.log('PASS M-01 UV pin, unpin and selection, multiple materials, UV channels, tabs, other project and reload');
+  await a.key('1');await a.key('a');await a.key('p');
+  const atlas=page.locator('.uv-atlas-dialog'),apply=atlas.getByRole('button',{name:'应用',exact:true});
+  await a.key('u');
+  await atlas.getByText('全部 UV 岛均含固定点').waitFor();
+  assert.equal(await apply.isDisabled(),true);
+  await atlas.locator('[name=protect]').uncheck();
+  await atlas.locator('[type=submit]:enabled').waitFor();
+  await atlas.getByRole('button',{name:'取消',exact:true}).click();
+  await a.menu('UV 2');
+  await until(async()=>(await a.summary.textContent()).startsWith('UV 2'),'选择第二通道');
+  const layout=async()=>{
+    const response=await fetch(base+'/api/projects/'+project+'/paint/mesh-edit',{method:'POST',headers:{
+      Origin:base,'Content-Type':'application/json'},body:JSON.stringify({
+        revision:await revision(),uvMaterial:'Porcelain',uvSet:1,preview:true})});
+    assert.ok(response.ok);return response.json();
+  };
+  const stored=async data=>decodePins(await page.evaluate(key=>localStorage.getItem(key),pinStorageKey(project,'Porcelain',1)),
+    data.pinTopology,data.layout.reduce((n,p)=>n+p.vertices.length,0));
+  const original=await layout();
+  const canvas=await a.editor.getByLabel('UV 画布').boundingBox();
+  const point=original.layout.flatMap(p=>p.vertices).find(([x,y])=>x>.3&&x<.7&&y>.3&&y<.7);
+  await a.key('1');await a.key('Alt+a');
+  await page.mouse.click(canvas.x+point[0]*canvas.width,canvas.y+point[1]*canvas.height);
+  await a.key('p');
+  assert.equal(await a.pins(),1);
+  const [id]=await stored(original);
+  const pinned=original.layout.flatMap(p=>p.vertices)[id];
+  console.log('M-01 protected vertex',id,pinned);
+  await a.key('Alt+a');
+  for(const command of ['自动打包…','自动展开…']){
+    const start=await revision();
+    await a.menu(command);
+    assert.ok(await atlas.locator('[name=protect]').isChecked());
+    await atlas.locator('[type=submit]:enabled').waitFor();
+    console.log(command,await atlas.locator('output').textContent());
+    await apply.click();
+    await atlas.waitFor({state:'detached'});
+    await until(async()=>await revision()===start+1&&await a.pins()===1,'应用后继续固定');
+    const next=await layout();
+    const active=await stored(next);assert.equal(active.size,1);
+    assert.deepEqual(next.layout.flatMap(p=>p.vertices)[[...active][0]],pinned);
+    assert.notDeepEqual(next.layout,original.layout);
+  }
+  await a.load(project);
+  await until(async()=>await a.pins()===1,'重开后保留重新编号的固定点');
+  await a.menu('UV 1（涂装）');
+  await until(async()=>await a.pins()===full,'其他通道切缝不影响原固定点');
+  assert.deepEqual(errors,[]);
+  console.log('PASS M-01 protects a complete island during pack and unwrap, preserving pins across channel-specific row splits');
 }finally{
   await browser?.close();server.stdin.end();await stopped;
 }
