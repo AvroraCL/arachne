@@ -35,6 +35,7 @@ struct Request {
     #[serde(default)]
     image_png: bool,
     png_depth: Option<u8>,
+    mask_layer_id: Option<String>,
     #[serde(default)]
     image_histogram: bool,
     image_hue_sample: Option<[f64; 2]>,
@@ -103,7 +104,18 @@ pub fn prepare_document_asset(input: impl Read, folder: &Path) -> Result<Asset> 
         return Err("图像快照格式无效".into());
     }
     let file = folder.join("document.png");
-    if request.png_depth == Some(16) {
+    if let Some(id) = request.mask_layer_id.as_deref() {
+        let mut drawing = request.document;
+        drawing.merge_documents();
+        let image = drawing.embedded_documents.get(&drawing.image_document_id);
+        if request.png_depth != Some(16) || !image.is_some_and(|board| board["bitDepth"] == 16) {
+            return Err("选区快照需要 16 位蒙版".into());
+        }
+        // Commit only visible coverage. Reuse PSD/PNG's native grayscale
+        // sampler, including row streaming, offsets and the outside default.
+        let mut out = BufWriter::new(File::create(&file)?);
+        crate::layered::write_mask_export(&drawing, id, &mut out)?;
+    } else if request.png_depth == Some(16) {
         // Bake coverage in the working space, before display conversion.
         let mut drawing = request.document;
         drawing.merge_documents();

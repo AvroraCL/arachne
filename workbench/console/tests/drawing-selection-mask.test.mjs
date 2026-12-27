@@ -32,12 +32,12 @@ test('resampling, a different selection with identical 4K coverage, and canvas c
   assert.deepEqual(selectionMask(null,false,canvas,assets),{action:'createMask',reveal:false});
 });
 
-test('coverage remains authoritative for altered masks, partial crops and unsupported sources',()=>{
+test('coverage remains authoritative for altered masks, empty crops and unsupported sources',()=>{
   for(const options of [
     {request:{operation:'add'}},{request:{operation:'intersect'}},{request:{operation:'subtract'}},
     {request:{source:'visibleAlpha'}},{request:{source:'mask'}},{board:{width:4096}},
-    {layer:{x:.05}},{layer:{warp:{}}},{layer:{embedded:{}}},{layer:{kind:'pixel'}},
-    {layer:{rotation:45}},{layer:{stretch:[-2,1]}},{layer:{styles:{shadow:{enabled:true}}}},
+    {layer:{x:-.5}},{layer:{warp:{}}},{layer:{embedded:{}}},{layer:{kind:'pixel'}},
+    {layer:{styles:{shadow:{enabled:true}}}},
     {image:{width:2048,height:1024}}
   ])assert.equal(sample(options).mask().action,'createMask',JSON.stringify(options));
 });
@@ -89,12 +89,21 @@ test('rotation, reflection and nonuniform scaling retain the original local alph
 test('a transformed bitmap can be sampled again, but never leaks pixels outside the crop',()=>{
   const {mask}=sample({layer:{rotation:18,scale:.34,stretch:[.65,-1.12]}});
   const patch=mask().patch;
-  const fromMask=board=>sample({request:{source:'mask'},layer:{kind:'pixel',...patch},board});
+  const fromMask=board=>sample({request:{source:'mask'},layer:{kind:'pixel',...structuredClone(patch)},board});
   const {source,mask:copy}=fromMask();
   const retained=copy().patch;
   assert.deepEqual(retained,patch);
   source.maskTransform[4]=.8;
   assert.deepEqual(copy().patch,retained);
-  assert.equal(fromMask({frame:[1440,1440,1240,1240]}).mask().action,'createMask');
-  assert.equal(sample({layer:{rotation:90,stretch:[1,1]},board:{frame:[0,1200,4096,1600]}}).mask().action,'createMask');
+  assert.equal(fromMask({frame:[1440,1440,1240,1240]}).mask().action,'captureClippedMask');
+  assert.equal(sample({layer:{rotation:90,stretch:[1,1]},board:{frame:[0,1200,4096,1600]}}).mask().action,'captureClippedMask');
+});
+
+test('partly visible layers request a bounded snapshot before mask transforms',()=>{
+  for(const layer of [{x:.05},{rotation:45},{stretch:[-2,1]}]){
+    const {mask}=sample({layer});
+    assert.equal(mask().action,'captureClippedMask');
+    assert.equal(mask(false).action,'captureClippedMask');
+    assert.equal(mask(false).patch.maskRaster.inverted,true);
+  }
 });

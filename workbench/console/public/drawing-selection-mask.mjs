@@ -45,11 +45,12 @@ export function rememberSelectionAlpha(region,request,board,assets){
   const [x0,y0,x1,y1]=transform?mapLayoutClip(rect,transform):rect;
   // Outside samples must not reappear after moving the resulting mask.
   const epsilon=Number.EPSILON*8;
-  if(x0<frame[0]-epsilon||y0<frame[1]-epsilon||x1>frame[2]+epsilon||y1>frame[3]+epsilon)return;
+  if(x1<=frame[0]||y1<=frame[1]||x0>=frame[2]||y0>=frame[3])return;
+  const clipped=x0<frame[0]-epsilon||y0<frame[1]-epsilon||x1>frame[2]+epsilon||y1>frame[3]+epsilon;
   // A rotated or mirrored grid may land between canvas pixels even if
   // the source itself is smaller than the 4K selection grid.
-  if(!highDepth&&!transform&&width<=(rect[2]-rect[0])*editingSide&&height<=(rect[3]-rect[1])*editingSide)return;
-  sources.set(region.outline,{...raster,width,height,rect:rect.slice(),frame,coverage:region.coverage});
+  if(!highDepth&&!transform&&!clipped&&width<=(rect[2]-rect[0])*editingSide&&height<=(rect[3]-rect[1])*editingSide)return;
+  sources.set(region.outline,{...raster,width,height,clipped,rect:rect.slice(),frame,coverage:region.coverage});
 }
 
 function original(region){
@@ -71,7 +72,7 @@ export function selectionMask(region,reveal,board,assets){
   if(image&&image.width===ref.width&&image.height===ref.height&&same(ref.frame,documentClip(board))){
     const maskRaster={asset:ref.asset,rect:ref.rect.slice(),...(ref.channel&&{channel:ref.channel})};
     if(!!ref.inverted!==!reveal)maskRaster.inverted=true;
-    return {action:'updateLayer',patch:{maskEnabled:true,maskBase:reveal?ref.base:1-ref.base,maskRaster,
+    return {action:ref.clipped?'captureClippedMask':'updateLayer',patch:{maskEnabled:true,maskBase:reveal?ref.base:1-ref.base,maskRaster,
       ...(ref.transform&&{maskTransform:ref.transform.slice()})}};
   }
   return {action:'createMask',reveal,...(region&&{rect:region.rect,...uvShapePayload(region)})};

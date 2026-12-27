@@ -147,4 +147,48 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   await editor.getByRole('tab',{name:'细线校验'}).click();
   assert.ok((await mask16()).every((v,i)=>v===visible[i]));
   console.log('PASS M-01 transformed 8K native alpha and reload');
+
+  // Move a transformed source across the left edge, with our 1px stripe
+  // just outside. Moving its new mask back in must never restore that stripe.
+  await post(operation('removeMask',{layerId:'dst8'}),
+    update('src8',{x:.18,scale:.68,rotation:1.8,stretch:[1,.78]}));
+  const cropped=(await samples(await write({pngDepth:16}),'rgb16')).filter((_,i)=>i%4===3);
+  assert.ok(cropped.some(v=>v>0&&v%257!==0));
+  await page.reload();
+  await editor.getByRole('tab',{name:'细线校验'}).click();
+  await row('dst8').locator('.document-layer-select').click();
+  await row('src8').locator('.document-layer-thumb').click({modifiers:[cmd]});
+  const receipt=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/paint/commands'));
+  await button.click();
+  const response=await receipt;
+  if(!response.ok())throw Error(await response.text());
+  await until(async()=>(await target()).maskRaster,'越界图层创建 16 位蒙版');
+  const clipped=await target();
+  const submitted=response.request().postDataJSON();
+  const savedRevision=(await api(url)).revision;
+  assert.equal(savedRevision,submitted.revision+1);
+  assert.equal(submitted.operations.at(-1).action,'captureClippedMask');
+  await assert.rejects(api(url+'/paint/commands',submitted),/修订/);
+  await assert.rejects(api(url+'/paint/commands',{...submitted,revision:savedRevision,
+    operations:[update('src8',{visible:false}),...submitted.operations]}),/单独/);
+  assert.equal((await api(url)).revision,savedRevision);
+  assert.equal(clipped.maskRaster.channel,'gray');
+  assert.notEqual(clipped.maskRaster.asset,asset.id);
+  assert.deepEqual(clipped.maskRaster.rect,[0,top,1,1-top]);
+  const captured=await mask16();
+  const badClip=captured.reduce((n,v,i)=>n+(v!==cropped[i]),0);
+  console.log('M-01 clipped 8K alpha mismatches',badClip);
+  assert.equal(badClip,0);
+  await editor.getByLabel('图像文档画布',{exact:true}).focus();
+  await page.keyboard.press(cmd+'+z');
+  await until(async()=>!(await target()).maskRaster,'一次撤销越界蒙版');
+  await page.keyboard.press(cmd+'+Shift+z');
+  await until(async()=>(await target()).maskRaster?.asset===clipped.maskRaster.asset,'重做越界蒙版');
+  await post(update('dst8',{maskLinked:false}),operation('transformMask',{layerId:'dst8',
+    transform:{pivot:[.5,.5],offset:[.25,0],angle:0,scale:[1,1]}}));
+  const moved=await mask16();
+  assert.ok(moved.every((v,i)=>v===(i%width<width/4?0:cropped[i-width/4])));
+  const doc=(await api(url)).paint.imageDocuments[documentId];
+  assert.equal(doc.layers.find(l=>l.id==='src8').asset,asset.id);
+  console.log('PASS M-01 move clipped 8K mask without exposing previously hidden image data');
 }
