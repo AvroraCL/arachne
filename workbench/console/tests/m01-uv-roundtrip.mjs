@@ -38,6 +38,7 @@ try{
   const before=await render(original);
   const reduced=await send((await send('preview')).token);
   assert.equal(reduced.paint.uvTransfers.filter(change=>change.material===material).length,1);
+  if(process.argv.includes('--8k'))await verifyGutter(reduced);
   const changes=layout.map(({node,primitive,vertices})=>({
     node,primitive,points:vertices.map(([u,v],i)=>[i,u,v])
   }));
@@ -173,4 +174,35 @@ async function verifyMapOrigins(reduced){
   travel(current.id,rebound.revision,'undo');
   assert.deepEqual(read(current.id).paint,previousFile.paint);
   console.log('PASS M-01 map origins, independent drawing, legacy records, archive, undo and redo',{metal,rough});
+}
+
+// Opt in with --8k. Exercise the full production encoder, not inspection
+// samples, which intentionally exclude the final island padding pass.
+async function verifyGutter(doc){
+  const {execFileSync}=await import('node:child_process');
+  const {paintToolsExecutable}=await import('../paint-tools.mjs');
+  const {source,surfaceSources}=await preparePaintGeometry(doc);
+  const scoped=structuredClone(doc),paint=scoped.paint;
+  const surface=paint.layers[0],dust=paint.layers.findLast(l=>l.mask);
+  const metallic=paint.layers.find(l=>l.mask).mask;
+  // Increase contrast at the layer edge so a missing gutter is obvious.
+  dust.channels.color=true;
+  dust.values.color='#ff0000';
+  dust.opacity=1;
+  paint.layers=[surface,dust];
+  const exportColor=()=>{
+    const input={...livePaintInput(scoped,{revision:scoped.revision,format:'pbr8',resolution:4096}),
+      source,surfaceSources,registration:scoped.source,modeling:scoped.modeling,channel:'color'};
+    const png=execFileSync(paintToolsExecutable(),['texture-export'],{
+      input:JSON.stringify(input),maxBuffer:256<<20,windowsHide:true
+    });
+    assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[8192,8192]);
+    return png;
+  };
+  const maskOnly=exportColor();
+  surface.maps={metallic};
+  const change=paint.uvTransfers.find(row=>row.material===scoped.source.material);
+  change.layers.find(l=>l.id===surface.id).map_sources={metallic};
+  assert.ok(maskOnly.equals(exportColor()),'Metallic map changed color texture padding');
+  console.log('PASS M-01 8K color PNG gutters independent of metallic map');
 }

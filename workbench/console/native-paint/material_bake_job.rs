@@ -1293,6 +1293,13 @@ impl Stack {
                 layer.graph.as_ref().is_some_and(|graph| graph.needs_positions()))
     }
 
+    // Use the same rule for previews, baked materials and the 8K channel
+    // exporter. A reprojected mask or stroke also needs island edge padding,
+    // independently of which channels happen to use image textures.
+    fn needs_uv_gutter(&self, transferred: bool) -> bool {
+        transferred || self.projection_normals().is_some() || self.graph_needs_positions()
+    }
+
     fn projection_normals(&self) -> Option<bool> {
         self.layers
             .iter()
@@ -1966,7 +1973,7 @@ pub fn bake_material_fills_input(input: impl std::io::Read, directory: &Path) ->
         None,
     )?;
     println!("material-bake");
-    let surface_texture = transferred || stack.projection_normals().is_some() || stack.graph_needs_positions();
+    let surface_texture = stack.needs_uv_gutter(transferred);
     let ordinary_masks = (!has_requested_surface && !surface_texture).then(ordinary).transpose()?;
     let surface_scope = stack.layers.iter().flatten().any(|l| l.geometry.is_some()) || surface_texture
         || decal_scope
@@ -2082,7 +2089,7 @@ impl MaterialPreview {
             StackOptions { side: live_resolution, current, inspect: inspect_mask, isolated: isolated_layer },
             resources,
         )?;
-        let surface_texture = transferred || stack.projection_normals().is_some() || stack.graph_needs_positions();
+        let surface_texture = stack.needs_uv_gutter(transferred);
         let gutter = if surface_texture && !inspecting { 32 / step } else { 0 };
         Ok(PreparedPreview {
             stack, source, surface_sources, model_fingerprint, uv_guide, live_format, step, gutter,

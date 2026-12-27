@@ -151,6 +151,7 @@ pub(crate) fn export_texture_value(mut config: Value, output: impl Write) -> Res
     {
         return Err("8K 仅支持当前已登记的 GLB 表面".into());
     }
+    let transferred = !preview.paint.uv_transfers.is_empty();
     let mut stack = Stack::prepare(
         preview.paint,
         &preview.assets,
@@ -193,13 +194,7 @@ pub(crate) fn export_texture_value(mut config: Value, output: impl Write) -> Res
         )?
     };
     drop(model);
-    let gutter = stack.projection_normals().is_some()
-        || stack.graph_needs_positions()
-        || stack
-            .layers
-            .iter()
-            .flatten()
-            .any(|l| l.layout.image.is_some());
+    let gutter = stack.needs_uv_gutter(transferred);
     let scene = stack.load_scene(
         source,
         1,
