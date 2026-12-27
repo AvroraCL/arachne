@@ -126,7 +126,7 @@ export function setupPaintProjectDialogs({
       catch(error){
         if(!/^(?:三角形索引或原 UV 已改变|物体层级、网格或材质槽已改变|物体顺序已改变|材质槽顺序已改变)/.test(error.message))throw error;
       }
-      $('status').textContent='正在检查可迁移的涂装区域…';
+      $('status').textContent='正在检查涂装和动画绑定…';
       const {summary,token,restoredOrder,orderChanges,orderChangeTotal,remappedObjects}=await upload('preview');
       const names=project()?.paint?.objectNames;
       const accepted=summary.some(row=>row.examples?.length)

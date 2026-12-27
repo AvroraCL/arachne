@@ -25,15 +25,16 @@ export function transferCoverage(summary){
 
 export function transferReport(summary,objectNames={},restoredOrder=false,orderChanges={},orderChangeTotal,remappedObjects){
   const lines=[restoredOrder?'Blender 改变了物体或材质槽顺序。已核对几何、变换、材质分配和 UV。是否按原工程顺序更新模型？'
-    :'模型拓扑或 UV 已改变。是否迁移涂装并更新模型？'];
-  lines.push(transferCoverage(summary)+'，涉及 '+summary.length+' 个材质');
+    :summary.length?'模型拓扑或 UV 已改变。是否迁移涂装并更新模型？'
+    :'动画顶点绑定已核对。是否更新模型？'];
+  if(summary.length)lines.push(transferCoverage(summary)+'，涉及 '+summary.length+' 个材质');
   if(remappedObjects)lines.push('将同步迁移 '+remappedObjects+' 个物体的动画顶点绑定');
   if(restoredOrder){
     const entries=Object.entries(orderChanges);
     const count=orderChangeTotal??entries.length;
     if(count)lines.push('改动 '+count+' 个物体');
     else lines.push('仅恢复顺序，顶点与 UV 未改变');
-    const actions={positions:'顶点移动，保留原涂装',uv:'UV 调整，按下方材质方案迁移',slots:'恢复材质槽顺序，保留原分配'};
+    const actions={positions:'顶点移动，保留原涂装',uv:summary.length?'UV 调整，按下方材质方案迁移':'UV 调整',slots:'恢复材质槽顺序，保留原分配'};
     for(const [node,{object,kind}] of entries.slice(0,8)){
       const alias=Object.hasOwn(objectNames,object)&&objectNames[object];
       const label=line(alias||object).slice(0,48);
@@ -63,6 +64,6 @@ export function transferReport(summary,objectNames={},restoredOrder=false,orderC
     if(examples.length&&missed>examples.length)lines.push('另有 '+(missed-examples.length)+' 面未列出');
   }
   if(summary.some(row=>row.missed))lines.push('编号从 0 开始。未匹配的面可能需要补绘。');
-  lines.push('原图层保留，更新后可撤销。');
+  lines.push(summary.length?'原图层保留，更新后可撤销。':'更新后可撤销。');
   return lines.join('\n');
 }

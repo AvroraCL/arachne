@@ -44,12 +44,12 @@ async function write(edit){
   p.indices=out.attribute(indices,'SCALAR',5125);
   await fs.writeFile(input,out.finish());
 }
-async function transfer(current){
+async function transfer(current,materials=8){
   const {token,summary,remappedObjects,vertexRemap}=await send(current,'preview');
   assert.deepEqual(read(current.id),current);
   assert.equal(remappedObjects,1);
   assert.equal(vertexRemap,undefined);
-  assert.equal(summary.length,8);
+  assert.equal(summary.length,materials);
   assert.ok(summary.every(row=>!row.missed&&!row.removed));
   assert.match(transferReport(summary,{},false,{},undefined,remappedObjects),/1 个物体的动画顶点绑定/);
   const next=await send(current,token);
@@ -63,8 +63,17 @@ await assert.rejects(send(rig,'preview'),/Service.*顶点顺序.*骨骼/);
 assert.deepEqual(read(rig.id),rig);
 await write('reverse');
 await assert.rejects(send(rig),/索引/);
+// Artists can rig an object before painting the first texture. No dummy
+// layer should be necessary, but an entirely empty migration stays blocked.
+const bare=await forkProject(sample.id,{...sample,paint:{...sample.paint,layers:[],textureSets:{}}},
+  'M-01 before painting',{copyPaintAssets:true});
+await assert.rejects(send(bare,'preview'),/需要有图层/);
+const bareRig=await runPaintCommands(bare,{revision:bare.revision,operations:[{op:'animation',clip}]});
+const animated=await transfer(bareRig,0);
+await verifyPaint(animated);
 const reversed=await transfer(rig);
 const a=reversed.paint.animation;
+assert.deepEqual(animated.paint.animation,a);
 assert.deepEqual(a.bones[0].weights,{215:0,214:.45,0:.25,216:.7});
 assert.deepEqual(a.bones[1].bindings.Service.weights,{214:.25,216:.6});
 assert.deepEqual(a.shapes[0].deltas,{215:[2,0,0],214:[1,0,1]});

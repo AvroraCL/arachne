@@ -62,3 +62,10 @@ test('compact Blender summary retains UDIM and removed faces',()=>{
   assert.match(report,/Panel.*旧面未复用 3/);
   assert.doesNotMatch(report,/Porcelain.*匹配/);
 });
+
+test('rigging-only preview does not imply a paint transfer',()=>{
+  const report=transferReport([],{},false,{},undefined,2);
+  assert.match(report,/同步迁移 2 个物体的动画顶点绑定/);
+  assert.match(report,/撤销/);
+  assert.doesNotMatch(report,/图层|无待迁移|涂装|0 个材质/);
+});
