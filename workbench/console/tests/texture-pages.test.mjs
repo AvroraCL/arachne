@@ -195,6 +195,27 @@ test('streamed PBR downsampling handles split rows and returns only the requeste
   assert.deepEqual(actual,reduceMaterial(input,1024,512));
 });
 
+test('viewport erasure masks preserve precision, ignore repeated samples and drop restored masks',async()=>{
+  const {createCodec}=await import('../public/texture-codec.mjs');
+  function apply(runs,old=[],reveal=false){
+    const codec=createCodec(),ptr=codec.paint16_file(runs.length+old.length);
+    assert.ok(ptr);
+    const stage=new Uint8Array(codec.memory.buffer,ptr,runs.length+old.length);
+    stage.set(runs);stage.set(old,runs.length);
+    const result=codec.paint16_edit_mask(512,runs.length,reveal);
+    if(result!==3)return result;
+    return new Uint8Array(codec.memory.buffer,codec.paint16_mask_bytes(),codec.paint16_size()).slice();
+  }
+  const span=[1,0,3,0,6,0,127],mask=apply(span);
+  assert.equal(mask[24],16);
+  assert.equal(mask[25],0);
+  assert.deepEqual(apply([...span,...span]),mask);
+  assert.equal(apply(span,[],true),1);
+  assert.equal(apply([...span.slice(0,-1),255],mask,true),2);
+  assert.equal(apply([1,0,0,0,1,2,255]),0);
+  assert.equal(apply(span,[0,1,2]),0);
+});
+
 test('a soft UDIM tip is independent of event density and overlapping passes',()=>{
   const mask=()=>({width:18,height:9,data:new Uint8ClampedArray(18*9*4)});
   const a=mask(),b=mask();

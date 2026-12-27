@@ -26,7 +26,7 @@ pub(super) fn write<R: BufRead + Seek>(
     coverage: bool,
     stream: &mut dyn Write,
 ) -> io::Result<()> {
-    write_rows::<1, _>(reader, side, coverage, stream)
+    write_rows::<1, _>(reader, side, coverage, &mut |row| stream.write_all(row))
 }
 
 // Only the brush codec needs a separate alpha plane. The same resampling
@@ -38,14 +38,14 @@ pub(super) fn write_overlay<R: BufRead + Seek>(
     side: usize,
     stream: &mut dyn Write,
 ) -> io::Result<()> {
-    write_rows::<2, _>(reader, side, true, stream)
+    write_rows::<2, _>(reader, side, true, &mut |row| stream.write_all(row))
 }
 
-fn write_rows<const N: usize, R: BufRead + Seek>(
+pub(super) fn write_rows<const N: usize, R: BufRead + Seek>(
     reader: &mut png::Reader<R>,
     side: usize,
     coverage: bool,
-    stream: &mut dyn Write,
+    emit: &mut dyn FnMut(&[u8]) -> io::Result<()>,
 ) -> io::Result<()> {
     let src = reader.info();
     let (w, h) = (src.width as usize, src.height as usize);
@@ -136,7 +136,7 @@ fn write_rows<const N: usize, R: BufRead + Seek>(
                     }
                 }
             })?;
-            stream.write_all(&out)?;
+            emit(&out)?;
         }
         return Ok(());
     }
@@ -178,7 +178,7 @@ fn write_rows<const N: usize, R: BufRead + Seek>(
                 store(dest, at(0));
             }
         }
-        stream.write_all(&out)?;
+        emit(&out)?;
     }
     Ok(())
 }

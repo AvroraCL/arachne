@@ -7,6 +7,8 @@ use std::{cell::RefCell, io::Cursor, ptr};
 mod filter;
 #[path = "scalar_repair.rs"]
 mod repair;
+#[path = "stroke_mask.rs"]
+mod stroke_mask;
 #[path = "../scalar_rows.rs"]
 mod scanlines;
 
