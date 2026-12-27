@@ -24,6 +24,8 @@ The board travels with the project as an ordinary image. Its guide settings stay
 
 When you create a board from UVs, this device remembers a layout fingerprint for its material, UV set and tile. After repacking, the current UV overlay warns you to check alignment, and applying the image to a material asks for confirmation. Once aligned, open the guide options and set the current UVs as the board reference. This updates only the local record. It never moves layers or saved selections. Set the reference again for older boards, project copies and other devices.
 
+After creating a board from selected UVs, if the guide reports a change, use the guide menu to save a new selection from the original faces. Load the result from Saved Selections. This leaves your current selection, previous selections and layers intact. Undo once to remove the new entry. Original face IDs are local to this device too. Select the faces again in the UV editor if connectivity, seams or face order changed, the faces moved out of the tile or no local record exists.
+
 In Drawing, click the grid button beside the ruler to show or hide the UV guide. Use its arrow to switch modes. The guide stays out of both the artwork and its exports.
 
 - 原 UV 参考 shows the registered atlas with protected areas and shared UVs. It follows the texture set bound to the drawing. When several materials share the drawing, the active one takes priority. Use 纹理集 to choose another set.

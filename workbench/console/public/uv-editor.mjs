@@ -432,7 +432,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       try{
         const {rememberBoardGuide}=await import('./uv-drawing-board.mjs');
         const {boardUVReference,wireSignature}=await import('./uv-drawing-reference.mjs');
-        const {drawingSelectionPlan,uvSelectionCommand}=await import('./uv-drawing-selection.mjs');
+        const {drawingSelectionPlan,uvSelectionCommand,confirmUVMask:allowMask,captureUVFaces}=await import('./uv-drawing-selection.mjs');
         if(signal.aborted)return;
         const check=()=>{
           if(before!==mesh||version!==mesh.positionVersion||slot!==material()||set!==uvSet||
@@ -441,7 +441,6 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
             throw Error('UV 数据已改变，请重试');
         };
         check();
-        const allowMask=()=>confirm('所选 UV 超出单个矢量选区的容量。改为保存灰度选区？8K 画板将保留原尺寸蒙版，画笔选区使用 4096 编辑网格。');
         if(target){
           const image=project.document.paint.imageDocuments?.[target];
           if(!image)throw Error('目标画板已改变');
@@ -454,7 +453,9 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
         const edges=tiles.length===1?new Map([[1001,mesh.edges]]):layoutEdges(mesh,targets.length===1?page:undefined);
         const plan=drawingSelectionPlan(project.document,mesh,scope,targets,edges,{selection,allowMask});
         if(!plan)return;
+        const faces=selection?captureUVFaces(mesh,scope):undefined;
         for(const {prefs} of plan.boards){
+          if(faces)prefs.faces=faces;
           const wire=await wireSignature(mesh,edges.get(prefs.page),signal);
           if(signal.aborted)return;
           check();

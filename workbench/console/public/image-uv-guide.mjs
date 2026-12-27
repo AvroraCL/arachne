@@ -56,8 +56,9 @@ async function load(source,signal,choices){
   return response.blob();
 }
 
-export function createImageUVGuide({image,toggle,notice,options,read,onChange,report,saved,enabled=false}){
+export function createImageUVGuide({submitEdit,writing,image,toggle,notice,options,read,onChange,report,saved,enabled=false}){
   let request=null,objectUrl=null,error=null,source=null,choices=null;
+  let recalling=null;
   let normalEnabled=enabled,normalTarget=saved,lastScope=null;
   function restoreTarget(state,force=false){
     if(!state.doc||!state.documentId)return;
@@ -79,6 +80,7 @@ export function createImageUVGuide({image,toggle,notice,options,read,onChange,re
   const menu=createContextActions('UV 参考选项',report);
   menu.bindTrigger(options);
   function clear(){
+    recalling?.abort();recalling=null;
     request?.abort();request=null;
     if(objectUrl)URL.revokeObjectURL(objectUrl);
     objectUrl=null;error=null;choices=null;
@@ -103,7 +105,8 @@ export function createImageUVGuide({image,toggle,notice,options,read,onChange,re
     if(notice.hidden)return;
     const info=source.current?'当前 UV '+((choices?.set??source.set)+1)+'  UDIM '+(choices?.page??1001)+(source.outline?'  仅轮廓':''):'原 UV  橙色保护区  红色共享 UV';
     notice.textContent=source.name+'  '+(error?'UV 参考加载失败，单击重试':request?'正在读取'+label+'…':info);
-    if(source.current&&!request&&!error&&referenceState(saved?.anchor,reference())==='changed'){
+    if(recalling)notice.textContent='正在按原选面保存选区…';
+    else if(source.current&&!request&&!error&&referenceState(saved?.anchor,reference())==='changed'){
       notice.dataset.error='true';
       notice.textContent='UV 已变化，请检查对齐　'+notice.textContent;
       toggle.title='画板与当前 UV 不同，请核对图层和已存选区后在参考选项中更新基准';
@@ -142,6 +145,30 @@ export function createImageUVGuide({image,toggle,notice,options,read,onChange,re
       if(request===controller){request=null;render();}
     });
   }
+  async function recover(mark,faces){
+    if(recalling||writing())return;
+    const {doc,documentId,visible}=read();
+    if(!visible||!enabled||doc!==source?.doc||documentId!==source.documentId||choices?.wire!==mark.wire)return;
+    const controller=recalling=new AbortController();
+    const {id,revision}=doc;
+    render();
+    try{
+      const [{readGuideMesh},{recallUVSelection,confirmUVMask}]=await Promise.all([
+        import('./image-uv-current.mjs'),import('./uv-drawing-selection.mjs')
+      ]);
+      const result=await readGuideMesh({id,revision,name:mark.slot,set:mark.set},controller.signal);
+      const current=read();
+      if(recalling!==controller||!enabled||!current.visible||current.documentId!==documentId)return;
+      if(writing()||current.doc!==doc||current.doc.revision!==revision)throw Error('画板已变化，请重试');
+      const op=recallUVSelection(faces,result,mark,documentId,doc.paint.imageDocuments[documentId],confirmUVMask);
+      if(op&&await submitEdit(op,{id,revision})&&recalling===controller){
+        recalling=null;
+        render();
+        notice.textContent='已存选区：'+op.patch.name+'　'+notice.textContent;
+      }
+    }catch(e){if(!controller.signal.aborted)throw e;}
+    finally{if(recalling===controller){recalling=null;render();}}
+  }
   options.onclick=()=>{
     const state=read();
     if(!state.visible)return;
@@ -172,7 +199,12 @@ export function createImageUVGuide({image,toggle,notice,options,read,onChange,re
     if(current)actions.push(null,{label:'参考不透明度',shortcut:opacity+'%',
       children:strengths.map(n=>item(n+'%',n===opacity,{opacity:n}))});
     if(current&&choices?.wire&&!request&&!error){
-      const mark=reference(),aligned=referenceState(saved?.anchor,mark)==='same';
+      const mark=reference(),alignment=referenceState(saved?.anchor,mark),aligned=alignment==='same';
+      const faces=saved?.faces;
+      if(alignment==='changed'&&faces?.slot===mark.slot&&faces?.set===mark.set&&enabled&&submitEdit)actions.push({
+        label:'按原选面另存新选区',enabled:!recalling&&!writing(),title:'按原来的模型表面和最新 UV 保存选区，不修改图层、当前选区或旧选区',
+        run:()=>recover(mark,faces)
+      });
       actions.push({label:'以当前 UV 为画板基准',enabled:!aligned,shortcut:aligned?'✓':'',
         title:'确认图层对齐后更新本机基准，不修改画板或已存选区',run:()=>{
           const now=read();

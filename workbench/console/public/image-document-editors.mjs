@@ -1690,7 +1690,7 @@ export function createDocumentEditor(ctx,bridge){
   uvToggle.classList.add('document-uv-toggle');
   const uvOptions=chromeButton(button('UV 参考选项',()=>{}),'chevron');
   uvOptions.classList.add('document-uv-options');
-  const uvGuide=createImageUVGuide({options:uvOptions,saved:state.uvGuideTarget,report:ctx.error,image:uvGuideImage,toggle:uvToggle,notice:uvGuideNotice,onChange:ctx.onChange,enabled:state.uvGuide===true,
+  const uvGuide=createImageUVGuide({submitEdit,writing,options:uvOptions,saved:state.uvGuideTarget,report:ctx.error,image:uvGuideImage,toggle:uvToggle,notice:uvGuideNotice,onChange:ctx.onChange,enabled:state.uvGuide===true,
     read:()=>({doc:project.document,documentId:project.imageContext?.documentId,
       visible:shown&&!!currentDocument(project)&&!project.imageContext?.inspectMask})});
   function openUVBoard(documentId,layerId,selectionName){

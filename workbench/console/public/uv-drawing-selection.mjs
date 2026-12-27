@@ -2,17 +2,70 @@ import {uvDrawingName,drawingBoardPlan} from './uv-drawing-board.mjs';
 import {drawingDocumentLimit,transformUVSelection} from './uv-selection-geometry.mjs';
 import {documentClip} from './image-document-size.mjs';
 import {tileOrigin} from './uv-page-navigation.mjs';
+import {encodePins,decodePins} from './uv-pins.mjs';
+
+export const confirmUVMask=()=>confirm('所选 UV 超出单个矢量选区的容量。改为保存灰度选区？8K 画板将保留原尺寸蒙版，画笔选区使用 4096 编辑网格。');
+
+// A face can span multiple UV charts. Remember the selected triangles, not
+// volatile island numbers. A chart edit must never pull in the rest of a face.
+const maxRecord=32768;
+export function captureUVFaces(mesh,{mode,ids,slot,set}){
+  if(!mesh.pinTopology||!ids.size||![2,3].includes(mode))return;
+  const triangles=new Set();
+  const count=mesh.triangles.length;
+  if(ids.size===mesh.groups[mode].length)return {slot,set,all:mesh.pinTopology,count};
+  for(let i=0;i<count;i++){
+    const t=mesh.triangles[i];
+    if(!ids.has(mode===2?t.face:t.island))continue;
+    triangles.add(i);
+    // Bound scratch space for a very dense partial pick. The ordinary
+    // selection still works when local face recall is unavailable.
+    if(count>maxRecord*6&&triangles.size>maxRecord/2)return;
+  }
+  const packed=encodePins(mesh.pinTopology,count,triangles);
+  if(packed&&packed.length<=maxRecord)return {slot,set,packed};
+}
+
+function* selectedTriangles(mesh,{mode,ids}){
+  if(!ids?.size||![2,3].includes(mode))throw Error('请先选择 UV 面或岛');
+  for(const t of mesh.triangles){
+    if(ids.has(mode===2?t.face:t.island))yield t.ids.map(i=>mesh.points[i]);
+  }
+}
+
+// A fresh read has ordered corners. Reuse these directly without building a
+// second topology or retaining a copy of the mesh in the drawing workspace.
+function* recalledTriangles(layout,ids){
+  let index=0;
+  for(const {vertices,corners} of layout)for(let i=0;i<corners.length;i+=3,index++){
+    if(!ids||ids.has(index))yield [vertices[corners[i]],vertices[corners[i+1]],vertices[corners[i+2]]];
+  }
+}
+
+export function recallUVSelection(stored,result,scope,documentId,board,allowMask){
+  const {pinTopology,layout}=result;
+  const count=layout.reduce((n,part)=>n+part.corners.length/3,0);
+  const invalid='网格或接缝已变化，请到 UV 编辑器重新选面';
+  if(!pinTopology||scope.slot!==stored.slot||scope.set!==stored.set||result.set!==stored.set)throw Error(invalid);
+  let ids;
+  if(stored.all){
+    if(stored.all!==pinTopology||stored.count!==count)throw Error(invalid);
+  }else{
+    if(typeof stored.packed!=='string'||stored.packed.length>maxRecord)throw Error(invalid);
+    try{ids=decodePins(stored.packed,pinTopology,count);}
+    catch{throw Error(invalid);}
+    if(!ids?.size)throw Error(invalid);
+  }
+  return saveRegion(recalledTriangles(layout,ids),scope,documentId,board,allowMask);
+}
 
 // Feed each triangle as an outer ring to the same Rust nonzero overlay that
 // edits drawing selections. This unions overlaps (including mirrored faces),
 // keeps holes, and clips at the tile, without joining disconnected islands.
-function regionOnBoard(mesh,{mode,ids,page},board,allowMask){
-  if(!ids?.size||![2,3].includes(mode))throw Error('请先选择 UV 面或岛');
+function regionOnBoard(triangles,page,board,allowMask){
   const [u,v]=tileOrigin(page),regions=[];
   let x0=u,y0=v,x1=u+1,y1=v+1;
-  for(const t of mesh.triangles){
-    if(!ids.has(mode===2?t.face:t.island))continue;
-    const a=mesh.points[t.ids[0]],b=mesh.points[t.ids[1]],c=mesh.points[t.ids[2]];
+  for(const [a,b,c] of triangles){
     const left=Math.min(a[0],b[0],c[0]),right=Math.max(a[0],b[0],c[0]);
     if(right<=u||left>=u+1)continue;
     const top=Math.min(a[1],b[1],c[1]),bottom=Math.max(a[1],b[1],c[1]);
@@ -62,7 +115,11 @@ function regionOnBoard(mesh,{mode,ids,page},board,allowMask){
 }
 
 export function uvSelectionCommand(mesh,scope,documentId,board,allowMask){
-  const region=regionOnBoard(mesh,scope,board,allowMask);
+  return saveRegion(selectedTriangles(mesh,scope),scope,documentId,board,allowMask);
+}
+
+function saveRegion(triangles,scope,documentId,board,allowMask){
+  const region=regionOnBoard(triangles,scope.page,board,allowMask);
   if(region===false)return null;
   if(!region)throw Error('所选 UV 在瓦片 '+scope.page+' 内没有可绘制区域');
   const {slot,page,set}=scope;

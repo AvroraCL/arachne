@@ -5,8 +5,7 @@ import {navigationPages,layoutEdges} from './uv-page-navigation.mjs';
 import {wireSignature} from './uv-drawing-reference.mjs';
 import {layoutSvg} from './uv-layout-export.mjs';
 
-export async function currentGuide(source,signal,choices){
-  const {id,name,revision,layout,size,set,page}=source;
+export async function readGuideMesh({id,name,revision,set},signal){
   const response=await fetch('/api/projects/'+id+'/paint/mesh-edit',{
     method:'POST',signal,headers:{'Content-Type':'application/json'},
     body:JSON.stringify({revision,preview:true,uvMaterial:name,uvSet:set})
@@ -14,7 +13,12 @@ export async function currentGuide(source,signal,choices){
   const result=await response.json();
   if(!response.ok)throw Error(result.error||'无法读取当前 UV');
   signal.throwIfAborted();
-  return currentGuideLines(result,layout,size,page,signal,choices,source.outline,true);
+  return result;
+}
+
+export async function currentGuide(source,signal,choices){
+  const result=await readGuideMesh(source,signal);
+  return currentGuideLines(result,source.layout,source.size,source.page,signal,choices,source.outline,true);
 }
 
 export function currentGuideLines(result,layout,size,page,signal,choices,outline=false,checkReference=false){

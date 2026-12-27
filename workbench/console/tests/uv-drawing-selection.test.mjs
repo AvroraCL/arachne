@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {uvTopology} from '../public/uv-topology.mjs';
-import {uvSelectionCommand} from '../public/uv-drawing-selection.mjs';
+import {uvSelectionCommand,captureUVFaces,recallUVSelection} from '../public/uv-drawing-selection.mjs';
 import {drawingBoardPlan} from '../public/uv-drawing-board.mjs';
 import {imageDocumentOperation} from '../public/image-documents.mjs';
 
@@ -80,4 +80,43 @@ test('Dense masks require consent, clip at tile boundaries and retain an open ce
   assert.equal(result.parts.length,2);
   assert.equal(result.parts[0].regions[0].length,2);
   for(const {regions} of result.parts)for(const n of regions.flat(3))assert.ok(n>=0&&n<=1);
+});
+
+test('Remember selected triangles, including a UV island that covers only part of a face',()=>{
+  const geometry=quad(1,-1,.8,.6);
+  geometry.faces=[0,0];
+  geometry.islands=[0,1];
+  const mesh=uvTopology([geometry]);
+  mesh.pinTopology='stable';
+  const selected=captureUVFaces(mesh,scope);
+  const next=quad(1.2,-.9,.5,.5);
+  next.faces=[0,0];next.islands=[5,9];
+  const result={layout:[next],set:1,pinTopology:mesh.pinTopology};
+  const doc={width:8192,height:2048};
+  const save=recallUVSelection(selected,result,scope,'board',doc);
+  assert.deepEqual(save,uvSelectionCommand(uvTopology([next]),scope,'board',doc));
+  assert.equal(save.patch.regions[0][0].length,3);
+  const all=captureUVFaces(mesh,{...scope,mode:2});
+  const full=recallUVSelection(all,result,scope,'board',doc);
+  assert.equal(full.patch.regions[0][0].length,4);
+  for(const pick of [selected,all]){
+    for(const bad of [{pinTopology:'changed'},{set:0},{layout:[]}]){
+      assert.throws(()=>recallUVSelection(pick,{...result,...bad},scope,'board',doc),/接缝已变化/);
+    }
+    assert.throws(()=>recallUVSelection(pick,result,{...scope,slot:'Other'},'board',doc),/接缝已变化/);
+    assert.throws(()=>recallUVSelection(pick,result,{...scope,page:1001},'board',doc),/没有可绘制区域/);
+  }
+  assert.throws(()=>recallUVSelection({...selected,packed:'invalid'},result,scope,'board',doc),/接缝已变化/);
+});
+
+test('Triangle recall tracks primitive order and never stores UV values in a project',()=>{
+  const mesh=uvTopology([quad(1,-1,.5,.5),quad(1.5,-.5,.4,.4,1)]);
+  mesh.pinTopology='stable';
+  const pick={...scope,ids:new Set([1])};
+  const stored=captureUVFaces(mesh,pick);
+  assert.deepEqual(Object.keys(stored),['slot','set','packed']);
+  const layout=[quad(1,-1,.45,.45),quad(1.1,-.5,.3,.4,1)];
+  const result={layout,set:1,pinTopology:'stable'};
+  const doc={width:8192,height:2048};
+  assert.deepEqual(recallUVSelection(stored,result,pick,'board',doc),uvSelectionCommand(uvTopology(layout),pick,'board',doc));
 });
