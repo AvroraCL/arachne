@@ -12,7 +12,7 @@ import {reopenTransfer} from './model-transfer-archive.mjs';
 
 await using tmp=await createTestRun('m01-uv-roundtrip-');
 const original=await openM01Fixture(tmp.path);
-const {read,travel}=await import('../store.mjs');
+const {read,travel,commit}=await import('../store.mjs');
 const {updateProjectGlb}=await import('../model-registration.mjs');
 const {editProjectMesh,stopMeshWorker}=await import('../mesh-edit.mjs');
 const {preparePaintGeometry}=await import('../project-model.mjs');
@@ -111,7 +111,15 @@ async function verifyMapOrigins(reduced){
   travel(fresh.id,read(fresh.id).revision,'undo');
   const start=read(fresh.id);
   assert.deepEqual(start.paint,original.paint);
-  const previous=attach(start,{metallic:asset});
+  const image=(action,fields)=>({op:'image',action,documentId:'design',...fields});
+  const board=editPaint(start,{revision:start.revision,operations:[
+    image('create',{patch:{name:'编号',width:4096,height:4096}}),
+    image('addLayer',{layerId:'stripe',kind:'shape',patch:{name:'色标',shape:{
+      kind:'rectangle',width:1300,height:720,fill:'#ff5500',stroke:null,strokeWidth:0,cornerRadius:0
+    }}}),
+    image('bind',{newLayerId:'ink',channel:'color'})
+  ]});
+  const previous=attach(board,{metallic:asset});
   const update=async mode=>updateProjectGlb(previous,previous.revision,input,
     await fs.mkdtemp(path.join(tmp.path,'remap-')),undefined,undefined,mode);
   const migrated=await update((await update('preview')).token);
@@ -136,5 +144,21 @@ async function verifyMapOrigins(reduced){
   assert.deepEqual(read(mixed.id).paint,migrated.paint);
   travel(mixed.id,read(mixed.id).revision,'redo');
   assert.ok((await render(read(mixed.id))).equals(expected));
-  console.log('PASS M-01 independent map origins, legacy records, archive, undo and redo',{metal,rough});
+  const current=read(mixed.id);
+  const independent=editPaint(current,{revision:current.revision,operations:[
+    image('forkBinding',{slot:material,materialLayerId:'ink',channel:'color',newDocumentId:'copy'})
+  ]});
+  assert.ok((await render(independent)).equals(expected));
+  travel(current.id,independent.revision,'undo');
+  assert.deepEqual(read(current.id).paint,current.paint);
+  travel(current.id,read(current.id).revision,'undo');
+  const previousFile=commit(current.id,read(current.id).revision,d=>{
+    for(const change of d.paint.uvTransfers)for(const layer of change.layers)delete layer.map_sources;
+    return d;
+  },'旧版 UV 记录');
+  const rebound=attach(previousFile,{metallic:asset,roughness:asset});
+  assert.ok((await render(rebound)).equals(expected));
+  travel(current.id,rebound.revision,'undo');
+  assert.deepEqual(read(current.id).paint,previousFile.paint);
+  console.log('PASS M-01 map origins, independent drawing, legacy records, archive, undo and redo',{metal,rough});
 }

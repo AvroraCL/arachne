@@ -55,3 +55,16 @@ test('refuse stale, locked, shared-instance or colliding targets without partial
   assert.throws(()=>forkDrawing(doc,fork,()=>'root'));
   assert.deepEqual(doc,before);
 });
+
+test('fork retains only the active UV origin of the nested document, slot and channel',()=>{
+  const doc=fixture();
+  const change=(material,name='root')=>({
+    material,layers:[{id:'shared',map_sources:{color:'@'+name,roughness:'@root'}}]
+  });
+  doc.paint.uvTransfers=[change('Main'),change('Trim'),change('Trim','other'),change('Trim'),change('Trim')];
+  let i=0;
+  forkDrawing(doc,fork,()=>('copy'+ ++i));
+  assert.deepEqual(doc.paint.uvTransfers.map(c=>c.layers[0].map_sources.color),
+    ['@root','@root','@other','@copy2','@copy2']);
+  assert.ok(doc.paint.uvTransfers.every(c=>c.layers[0].map_sources.roughness==='@root'));
+});

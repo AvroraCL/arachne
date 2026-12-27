@@ -49,5 +49,16 @@ export function forkDrawing(doc,{documentId,slot,materialLayerId,channel,newDocu
     copies.set(id,key);
   }
   doc.paint.imageDocuments=paint.imageDocuments;
-  ref.layer.documentMaps={...ref.layer.documentMaps,[channel]:copies.get(ref.root)};
+  const duplicate=copies.get(ref.root);
+  ref.layer.documentMaps={...ref.layer.documentMaps,[channel]:duplicate};
+  // An independent copy starts with exactly the same artwork and UV space.
+  // Update only this binding and only its current continuous run.
+  const history=doc.paint.uvTransfers??[];
+  for(let i=history.length-1;i>=0;i--){
+    if(history[i].material!==slot)continue;
+    const record=history[i].layers.find(l=>l.id===materialLayerId&&!l.mask_only);
+    if(!record?.map_sources)continue;
+    if(record.map_sources[channel]!=='@'+ref.root)break;
+    record.map_sources={...record.map_sources,[channel]:'@'+duplicate};
+  }
 }

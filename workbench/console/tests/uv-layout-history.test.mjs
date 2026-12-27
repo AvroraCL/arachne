@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {deflateSync} from 'node:zlib';
-import {bindUVLayout} from '../model-registration.mjs';
+import {bindUVLayout,rememberUVMapSources} from '../model-registration.mjs';
 
 test('only an exact UV round trip can remove its transfer boundary',()=>{
   const material='Shell',layer={id:'ink',strokes:[]};
@@ -37,4 +37,15 @@ test('adding or rebinding one map keeps a UV boundary and snapshots only its act
   bindUVLayout(doc,{material,from:'intermediate',to:'initial'});
   assert.deepEqual(doc.paint.uvTransfers.map(r=>r.layers[0].map_sources),
     [{color:'old'},{color:'@board',metallic:'foil'}]);
+});
+
+test('legacy map origin capture is scoped to the last full layer binding',()=>{
+  const layer={kind:'fill',id:'ink',maps:{color:'base'}};
+  const record=(material,fields={})=>({material,layers:[{id:'ink',...fields}]});
+  const history=[record('A'),record('A'),record('B'),record('A',{mask_only:true})];
+  const doc={source:{material:'B'},paint:{uvTransfers:history}};
+  rememberUVMapSources(doc,layer,'A');
+  layer.maps.color='next';
+  rememberUVMapSources(doc,layer,'A');
+  assert.deepEqual(history.map(c=>c.layers[0].map_sources),[undefined,{color:'base'},undefined,undefined]);
 });

@@ -42,7 +42,7 @@ import {ROOT,DATA,read,commit,commitCurrent,currentProjectRevision,forkProject,p
 import {workspacePathLayout} from './workspace-paths.mjs';
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
 import {legacyBlendNotice,usesLegacyBlend} from './public/model-compatibility.mjs';
-import {seedGlbSlotMaps,publishWithRegistration} from './model-registration.mjs';
+import {seedGlbSlotMaps,publishWithRegistration,rememberUVMapSources} from './model-registration.mjs';
 import {planMeshMapOperation,installProjectSlotAssets,checkProjectPngSnapshot,publishProjectPreparedAssets,
   validProjectFont,publishProjectFont,callProjectStorage} from './project-transaction.mjs';
 import {primitiveRegistration} from './primitive-model.mjs';
@@ -458,10 +458,11 @@ function syncInstances(root,source,keys){
   if(!source.instanceId)return;
   const patch=instancePatch(source,keys);
   if(!Object.keys(patch).length)return;
-  for(const stack of [root.paint,...Object.values(root.paint.textureSets??{})]){
+  for(const [name,stack] of [[root.source?.material,root.paint],...Object.entries(root.paint.textureSets??{})]){
     for(const item of stack.layers){
       if(item===source||item.instanceId!==source.instanceId)continue;
       requireUnlocked(stack.layers,item);
+      if('maps' in patch||'documentMaps' in patch)rememberUVMapSources(root,item,name);
       Object.assign(item,structuredClone(patch));
     }
   }
@@ -543,11 +544,10 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds,
         forkDrawing(next,o,crypto.randomUUID);
         continue;
       }
+      const binding=o.action==='bind'&&o.materialLayerId?p.layers.find(item=>item.id===o.materialLayerId):null;
+      if(binding)rememberUVMapSources(next,binding);
       applyImageOperation(next,o);
-      if(o.action==='bind'&&o.materialLayerId){
-        const layer=p.layers.find(item=>item.id===o.materialLayerId);
-        if(layer?.instanceId)syncInstances(root,layer,['documentMaps','channels','maps']);
-      }
+      if(binding?.instanceId)syncInstances(root,binding,['documentMaps','channels','maps']);
       continue;
     }
     if(op==='drawingPalette'){
@@ -670,6 +670,7 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds,
       const item=p.layers[plan.index];
       if(plan.clearText)delete item.text;
       if(plan.reproject)reproject.push(item.id);
+      if('maps' in values||'documentMaps' in values)rememberUVMapSources(next,item);
       Object.assign(item,values);
       syncInstances(root,item,Object.keys(values));
       continue;

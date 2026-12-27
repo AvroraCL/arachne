@@ -79,15 +79,32 @@ function sameCorners(left,right){
 // The absence of a channel is meaningful. A new map added to an existing
 // fill after this edit is already in the new UV space. Legacy records without
 // map_sources keep their original layer-wide mapping.
+function uvMapSources({maps,documentMaps}){
+  const sources=Object.fromEntries(Object.entries(maps??{}).filter(([,id])=>id));
+  for(const [key,value] of Object.entries(documentMaps??{}))if(value)sources[key]='@'+value;
+  return sources;
+}
+
 function uvLayerBoundary(layer){
-  const {id,mask,strokes,maskStrokes,kind,maps,documentMaps}=layer;
+  const {id,mask,strokes,maskStrokes,kind}=layer;
   const record={id,mask:mask??null,paint:strokeCount(strokes),strokes:strokeCount(maskStrokes)};
-  if(kind==='fill'){
-    record.map_sources=Object.fromEntries(Object.entries(maps??{}).filter(([,id])=>id));
-    for(const [key,value] of Object.entries(documentMaps??{}))if(value)
-      record.map_sources[key]='@'+value;
-  }
+  if(kind==='fill')record.map_sources=uvMapSources(layer);
   return record;
+}
+
+// An older project may lack the channel IDs. Record what the layer was using
+// immediately before this edit so the new source starts in today's layout.
+// No read-time changes, no guesses about any earlier source switches.
+export function rememberUVMapSources(doc,layer,material=doc.source?.material){
+  if(!material||layer?.kind!=='fill'||!doc.paint.uvTransfers)return;
+  for(let i=doc.paint.uvTransfers.length-1;i>=0;i--){
+    const change=doc.paint.uvTransfers[i];
+    if(change.material!==material)continue;
+    const record=change.layers.find(item=>item.id===layer.id&&!item.mask_only);
+    if(!record)continue;
+    record.map_sources??=uvMapSources(layer);
+    return;
+  }
 }
 
 export function bindUVLayout(doc,{material,from,to}){

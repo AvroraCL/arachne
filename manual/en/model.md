@@ -148,6 +148,8 @@ If some faces are unmatched, select a sample in 迁移涂装. Each material list
 - Removing a vertex whose UV was adjusted independently or crossing an old UV seam can distort the pattern. Check the unmatched faces in the preview, including new hole walls and moved surfaces. Restore seams before updating or touch up the affected areas afterward.
 - With UDIM, a copy of the updated mesh inherits the original tile coordinates. This also restores missing TEXCOORD_0 on a UDIM material when the surface correspondence is unambiguous. Ordinary single-texture transfers still require UVs on the new mesh. Triangles may cross valid tiles and touch the edge of tile 1999. They must stay out of tile 2000. Unmatched faces and vertices that merge a UV seam block the update.
 
+After a UV revision you can replace individual fill channels. For example, keep the original metallic map and assign a newly baked roughness map to the same layer. Metallic follows the original surface, while roughness samples the current UVs. Making a linked drawing independent preserves its placement. Older projects record existing sources on the first replacement. Earlier source changes cannot be inferred from old history.
+
 ## Add thickness to a sheet
 
 Select a static mesh and choose 实体化. Enter the thickness in local millimeters and choose inward, outward or both. Enable 封边 to connect open edges. Use F9 for the last operation or edit the existing modifier. Check tight bends for intersecting inner walls.
