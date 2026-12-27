@@ -53,8 +53,8 @@ await withUVBrowser(async ({base,project,page,until})=>{
     await options.click();
     for(const name of items)await page.getByRole('menuitem',{name,exact:true}).click({timeout:5000});
   };
-  const verify=async mesh=>{
-    const expected=await (await layoutSvg(mesh.points,mesh.edges,1001,[1024,512])).text();
+  const verify=async (mesh,edges=mesh.edges)=>{
+    const expected=await (await layoutSvg(mesh.points,edges,1001,[1024,512])).text();
     const actual=(await blob()).toString().replace('#a7dbfd','#191919');
     assert.ok(actual===expected,'绘制叠图必须与导出的 SVG 路径逐字节一致');
     const canvas=editor.getByLabel('图像文档画布');
@@ -87,13 +87,25 @@ await withUVBrowser(async ({base,project,page,until})=>{
     const bounds=await ruler.boundingBox();
     assert.ok((await info.boundingBox()).y>=bounds.y+bounds.height);
   }
+  await choose('当前 UV 轮廓');
+  const outlines=updated.edges.filter(e=>e.boundary);
+  assert.ok(outlines.length&&outlines.length<updated.edges.length);
+  await verify(updated,outlines);
+  const url=await overlay.getAttribute('src');
+  await choose('参考不透明度','50%');
+  assert.equal(await overlay.evaluate(e=>e.style.opacity),'0.5');
+  assert.equal(await overlay.getAttribute('src'),url,'调节不透明度不重读网格');
   if(process.env.UV_GUIDE_CAPTURE)await editor.screenshot({path:process.env.UV_GUIDE_CAPTURE});
+  await choose('当前 UV 线稿');
+  await verify(updated);
   await choose('UV 通道','UV 2');
   await verify(second);
   assert.match(await info.textContent(),/Signal.*当前 UV 2/);
   await choose('原 UV 参考');
   const registered=await png('?textureSet=Signal');
   assert.ok((await blob()).equals(registered));
+  assert.equal(await overlay.evaluate(e=>e.style.opacity),'');
   assert.equal((await read()).revision,after);
+  console.log('轮廓和完整线数',outlines.length,updated.edges.length);
   console.log('UV 线稿与导出一致，展开前后岛数',second.groups[3].length,updated.groups[3].length);
 });

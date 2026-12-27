@@ -16,6 +16,11 @@ Open the SVG sheet in Drawing or place it on an existing board. By default each 
 
 For a decal on one armor panel, press `4`, select its island and choose UV → 导出所选 UV → 仅轮廓 SVG. Open it in Drawing and drag anchors with the Pen tool. The outline preserves holes and its position on the sheet. You can also export outlines of selected faces. Choose 线稿 to include interior edges. In vertex mode select both ends of an edge. Selections spanning multiple tiles download as a ZIP.
 
+In Drawing, click the grid button beside the ruler to show or hide the UV guide. Use its arrow to switch modes. The guide stays out of both the artwork and its exports.
+
+- 原 UV 参考 shows the registered atlas with protected areas and shared UVs. It follows the texture set bound to the drawing. When several materials share the drawing, the active one takes priority. Use 纹理集 to choose another set.
+- For GLB projects with editable UVs, 当前 UV 线稿 shows the mesh used by layout export. If it looks crowded, choose 当前 UV 轮廓 for island boundaries and holes, then set 参考不透明度 to 50%. Select the UV channel and tile separately when several are available.
+
 `Shift + Z` toggles the overlay. `N` shows a floating sidebar with selection data, keeping the canvas in place. Use `G`, `R` or `S` to move, rotate or scale a selection.
 
 Select islands, vertices or edges and press `Shift + W` for alignment and distribution. Fixed gaps use texture width on U and height on V. A gap of 8 on an 8K texture remains 8 pixels after saving. Pixel snapping does not round a manually entered gap again.

@@ -34,6 +34,12 @@ test('only a matching project and drawing can reuse a wire override, with no mes
   assert.deepEqual(first.size,[4096,2048]);
   assert.equal(first.page,1012);
   assert.equal(first.name,'Trim');
+  prefs.opacity=50;
+  assert.equal(guide().opacity,50);
+  assert.equal(guide().key,first.key);
+  prefs.outline=true;
+  assert.notEqual(guide().key,first.key);
+  prefs.outline=false;
   doc.revision++;
   paint.imageDocuments.board.layers.push({kind:'pixel',id:'ink'});
   assert.equal(guide().key,first.key);

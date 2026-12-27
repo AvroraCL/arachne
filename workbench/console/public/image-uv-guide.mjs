@@ -14,11 +14,14 @@ export function guideTarget(view,documentId){
   return {primary,name};
 }
 
+const strengths=[25,50,75,100];
 export function guideSource(doc,documentId,saved){
   const scope=JSON.stringify([doc.id,documentId]);
   const prefs=saved?.scope===scope?saved:{};
   const supported=doc.source.format==='glb'&&!doc.source.preservedSurface;
   const current=supported&&prefs.current===true;
+  const outline=current&&prefs.outline===true;
+  const opacity=current&&strengths.includes(prefs.opacity)?prefs.opacity:100;
   const root=projectDocument(doc),{primary,name:auto}=guideTarget(doc,documentId);
   const slots=[primary,...Object.keys(root.paint.textureSets??{})];
   const slot=slots.includes(prefs.slot)?prefs.slot:undefined;
@@ -31,9 +34,9 @@ export function guideSource(doc,documentId,saved){
   // A brush stroke or a new layer must not cause a mesh read. Include only
   // the tile numbers, not their pixel edits, masks or history.
   const key=JSON.stringify([doc.id,name,doc.source.reviewSource,doc.source.files?.[doc.source.reviewSource],
-    doc.source.uvSha256,doc.modeling?.steps,current,size,set,page,layout?.tiles.map(t=>t.number)]);
+    doc.source.uvSha256,doc.modeling?.steps,current,outline,size,set,page,layout?.tiles.map(t=>t.number)]);
   return {doc,id:doc.id,revision:doc.revision,documentId,scope,slots,primary,auto,slot,name,
-    supported,current,set,page,size,layout,key};
+    supported,current,outline,opacity,set,page,size,layout,key};
 }
 
 async function load(source,signal,choices){
@@ -59,7 +62,8 @@ export function createImageUVGuide({image,toggle,notice,options,read,onChange,re
     image.removeAttribute('src');
   }
   function render(){
-    const label=source?.current?'当前 UV 线稿':'原 UV 参考';
+    const label=source?.outline?'当前 UV 轮廓':source?.current?'当前 UV 线稿':'原 UV 参考';
+    image.style.opacity=source?.current?String(source.opacity/100):'';
     toggle.setAttribute('aria-label',label);
     toggle.setAttribute('aria-pressed',String(enabled&&!toggle.disabled));
     toggle.title=toggle.disabled?'打开图像文档后可查看 UV 参考':error?'UV 参考加载失败，单击重试':'显示或隐藏'+label;
@@ -67,13 +71,13 @@ export function createImageUVGuide({image,toggle,notice,options,read,onChange,re
     notice.hidden=!enabled||toggle.disabled||(!request&&!objectUrl&&!error);
     notice.dataset.error=String(!!error);
     if(notice.hidden)return;
-    const info=source.current?'当前 UV '+((choices?.set??source.set)+1)+'  UDIM '+(choices?.page??1001):'原 UV  橙色保护区  红色共享 UV';
+    const info=source.current?'当前 UV '+((choices?.set??source.set)+1)+'  UDIM '+(choices?.page??1001)+(source.outline?'  仅轮廓':''):'原 UV  橙色保护区  红色共享 UV';
     notice.textContent=source.name+'  '+(error?'UV 参考加载失败，单击重试':request?'正在读取'+label+'…':info);
     notice.title=error||notice.textContent;
     if(error)toggle.title=error+'，单击重试';
   }
-  function resolve({doc,documentId}){
-    if(doc===source?.doc&&documentId===source?.documentId&&doc.revision===source?.revision)return;
+  function resolve({doc,documentId},force=false){
+    if(!force&&doc===source?.doc&&documentId===source?.documentId&&doc.revision===source?.revision)return;
     const next=guideSource(doc,documentId,saved);
     if(next.key!==source?.key)clear();
     source=next;
@@ -106,18 +110,20 @@ export function createImageUVGuide({image,toggle,notice,options,read,onChange,re
     const state=read();
     if(!state.visible)return;
     resolve(state);
-    const {scope,current,supported,slot,slots,name,auto}=source;
+    const {scope,current,supported,slot,slots,name,auto,outline,opacity}=source;
     const select=patch=>()=>{
       const now=read();
       if(!now.visible||now.doc.id!==state.doc.id||now.documentId!==state.documentId)return;
       saved={...(saved?.scope===scope?saved:{}),scope,...patch};
-      source=null;enabled=true;sync();onChange();
+      resolve(now,true);enabled=true;sync();onChange();
     };
     const item=(label,active,patch)=>({label,shortcut:active?'✓':'',run:select(patch)});
     const actions=[
       item('原 UV 参考',!current,{current:false}),
-      {...item('当前 UV 线稿',current,{current:true}),enabled:supported,
-        title:supported?'与 UV 编辑器的布局导出一致，仅叠加显示':'需要可编辑 UV 的 GLB 工程'}
+      {...item('当前 UV 线稿',current&&!outline,{current:true,outline:false}),enabled:supported,
+        title:supported?'与 UV 编辑器的布局导出一致，仅叠加显示':'需要可编辑 UV 的 GLB 工程'},
+      {...item('当前 UV 轮廓',outline,{current:true,outline:true}),enabled:supported,
+        title:supported?'仅显示岛边界和孔洞，不显示内部网格':'需要可编辑 UV 的 GLB 工程'}
     ];
     if(slots.length>1)actions.push(null,{label:'纹理集',shortcut:name,children:[
       item('跟随图像绑定',!slot,{slot:undefined,page:undefined,set:0}),null,
@@ -127,6 +133,8 @@ export function createImageUVGuide({image,toggle,notice,options,read,onChange,re
       children:choices.sets.map(n=>item('UV '+(n+1),n===choices.set,{set:n,page:undefined}))});
     if(current&&choices?.pages.length&&(choices.pages.length>1||!choices.pages.includes(choices.page)))actions.push({
       label:'UDIM 瓦片',shortcut:String(choices.page),children:choices.pages.map(n=>item(String(n),n===choices.page,{page:n}))});
+    if(current)actions.push(null,{label:'参考不透明度',shortcut:opacity+'%',
+      children:strengths.map(n=>item(n+'%',n===opacity,{opacity:n}))});
     const rect=options.getBoundingClientRect();
     if(error)actions.push(null,{label:'隐藏参考',run:()=>{enabled=false;clear();sync();onChange();}});
     menu.open({clientX:rect.left,clientY:rect.bottom+3},'UV 参考选项',actions);
