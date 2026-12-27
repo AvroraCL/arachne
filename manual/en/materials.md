@@ -21,6 +21,8 @@ Open Window → Texture Sets and choose 512, 1K, 2K, 4K or 8K per material. Exis
 
 **GLB export** packs a copy and skips empty rows and columns. When islands stay within their tiles and share no boundary vertices across tiles, the exporter can rearrange long strips to preserve detail. For example, eight tiles in a row at 4K can use 1365 pixels per tile edge instead of 512. Triangles crossing a tile edge retain continuous coordinates. The original UVs, textures and tile numbers stay unchanged.
 
+A painted ambient occlusion or emission tile uses its own values. The other tiles keep the material’s original occlusion strength and emissive brightness. When a single 8-bit atlas combines very bright HDR emission with faint details, darker tones can show rounding differences.
+
 After exporting, expand UDIM 图集尺寸 under 最近的导出 to check each material’s atlas size, layout and actual tile edge in pixels. The GLB export command returns the same information in `udimAtlases`.
 
 Final path tracing reads tiles separately when each primitive of a material fits inside one tile. Two tiles can each use the full output edge. More tiles share the pixel budget of two full sheets. GPU limits may reduce this further. If a primitive spans tiles or the view layer overrides the material, the output size limit applies to the entire packed atlas. Height is converted to normal detail. The interactive path tracer uses a reduced preview with limited channel support. Use Export Texture to keep individual tiles.

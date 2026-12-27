@@ -34,6 +34,13 @@ if(aoPage){
   const index=(file.doc.textures??=[]).push({source})-1;
   file.doc.materials.find(m=>m.name===name).occlusionTexture={index,strength:.5};
 }
+const hdr=process.argv.includes('--hdr'),emissive='KHR_materials_emissive_strength';
+if(hdr){
+  file.doc.extensionsUsed=[...new Set([...(file.doc.extensionsUsed??[]),emissive])];
+  const shell=file.doc.materials.find(m=>m.name===name);
+  shell.emissiveFactor=[1,0,0];
+  (shell.extensions??={})[emissive]={emissiveStrength:4};
+}
 const bytes=writerGLB.finish(),input=path.join(tmp.path,'two.glb'),out=path.join(tmp.path,'atlas.glb');
 const cfg=path.join(tmp.path,'in.json');
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -47,7 +54,7 @@ await fs.writeFile(input,bytes);
 await fs.writeFile(cfg,JSON.stringify({model:{file:input,sha256:sha(bytes),uvSha256:''},revision:d.revision,out,textureSize:512,renderUdimTiles,
   material:name,bake:{files:{},activeChannels:[]},textureRoot:tmp.path,textureSetBakes:{},
   assetFiles:{assetRoot:tmp.path,assets:{[asset]:{file:'cyan.png'}}},
-  textureLayout:{[name]:{tiles:[{number:sparse?1501:1001,color:'#ff0000'},{number:sparse?1510:1002,asset,maps:{roughness:{color:'#808080'},...aoPage&&{ao:{color:'#404040'}}}}]}}}));
+  textureLayout:{[name]:{tiles:[{number:sparse?1501:1001,color:'#ff0000'},{number:sparse?1510:1002,asset,maps:{roughness:{color:'#808080'},...aoPage&&{ao:{color:'#404040'}},...hdr&&{emission:{color:'#40ffff'}}}}]}}}));
 // Exercise the same verified bake delivery path used by renderPaintFrame.
 execFileSync(paintToolsExecutable(),[renderUdimTiles?'export-baked-glb':'model-glb',cfg]);
 const exported=unpack(await fs.readFile(out)),{doc,bin}=exported;
@@ -84,6 +91,19 @@ if(aoPage){
   assert.equal(shared,128);
   assert.equal(local,64);
 }
+if(hdr){
+  const linear=x=>x<=10?x/3294.6:((x/255+.055)/1.055)**2.4;
+  async function readEmission(slot,last){
+    const {emissiveFactor,extensions,emissiveTexture}=doc.materials[slot];
+    const strength=extensions?.[emissive]?.emissiveStrength??1;
+    const pixels=emissiveTexture?await texture(slot,'emissiveTexture').removeAlpha().raw().toBuffer():Buffer.from([255,255,255]);
+    return emissiveFactor.map((value,i)=>value*strength*linear(pixels.at(last?i-3:i)));
+  }
+  const shared=await readEmission(slots[0],false),local=await readEmission(slots.at(-1),true);
+  console.log('M-01 HDR shared / local',shared,local);
+  for(const [i,expected] of [4,0,0].entries())assert.ok(Math.abs(shared[i]-expected)<.01);
+  for(const [i,code] of [64,255,255].entries())assert.ok(Math.abs(local[i]-linear(code))<.006);
+}
 assert.equal(sha(await fs.readFile(input)),sha(bytes),'source GLB was not rewritten');
 const source=unpack(bytes);
 let verified=0;
@@ -100,9 +120,12 @@ for(const [meshId,m] of doc.meshes.entries())for(const [index,p] of m.primitives
 }
 assert.equal(verified,count);
 console.log('PASS M-01 GLB',count,'parts');
-const settings={width:384,height:288,samples:3,maxBounces:2,transparent:false,fileFormat:'PNG',bitDepth:8,
+const settings={width:384,height:288,samples:3,maxBounces:hdr?1:2,transparent:false,fileFormat:'PNG',bitDepth:8,
   device:'cpu',camera:{projection:'orthographic',eye:[2,1.7,3],target:[0,.36,0],up:[0,1,0],orthoHeight:1.65}};
-const render=region=>renderPathTrace({settings,region,material:name,maps:{},visibility:{},defaultVisibility:{}},{'/input/model.glb':out},{onSample(){}});
+// Measure emissive texels separately from AgX highlight desaturation and light spill.
+const emissionPass=hdr?{appearance:{viewTransform:'Raw',look:'None',exposure:0,gamma:1},
+  lighting:{preset:'custom',rotation:0,lightStrength:0,environmentStrength:0,environmentColor:'#000000',lights:[]}}:{};
+const render=region=>renderPathTrace({settings,region,...emissionPass,material:name,maps:{},visibility:{},defaultVisibility:{}},{'/input/model.glb':out},{onSample(){}});
 const result=await render();
 await fs.writeFile(path.join(tmp.path,'render.png'),result.png);
 const rgb=await sharp(result.png).removeAlpha().raw().toBuffer();
@@ -111,7 +134,7 @@ for(let i=0;i<rgb.length;i+=3){
   if(rgb[i]>100&&rgb[i+1]<rgb[i]/2)red++;
   if(rgb[i+1]>100&&rgb[i]<rgb[i+1]/2&&rgb[i+2]>100)blue++;
 }
-assert.ok(red>100&&blue>100);
+assert.ok(red>100&&blue>100,'red='+red+' cyan='+blue);
 console.log('PASS path trace',red,blue,tmp.path);
 if(process.argv.includes('--repeat')){
   const next=await render();

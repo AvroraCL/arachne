@@ -5,6 +5,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 #[path = "udim_delivery/compact.rs"]
 mod compact;
+#[path = "udim_delivery/emission.rs"]
+mod emission;
 #[path = "udim_delivery/grid.rs"]
 mod grid;
 #[path = "udim_delivery/islands.rs"]
@@ -199,6 +201,7 @@ impl Channel {
         };
         let width = cols * side;
         let mut factor = [1f32; 4];
+        let mut emission_lut = None;
         match channels[0] {
             "color" => {
                 factor = field(dst, "baseColorFactor")?.unwrap_or(factor);
@@ -211,9 +214,12 @@ impl Channel {
                 dst.shift_remove("metallicFactor");
             }
             "emission" => {
-                factor[..3]
-                    .copy_from_slice(&field::<[f32; 3]>(dst, "emissiveFactor")?.unwrap_or([0.; 3]));
-                set(dst, "emissiveFactor", [1.; 3])?;
+                emission_lut = emission::prepare(
+                    dst,
+                    &mut factor,
+                    !pages.is_empty(),
+                    pages.len() < cols * rows,
+                )?;
             }
             _ => {}
         }
@@ -255,11 +261,16 @@ impl Channel {
             }
             for (ch, page) in cell {
                 let v = sample(page, x, y, side);
-                match *ch {
-                    "alpha" => pixel[3] = v[0],
-                    "metallic" => pixel[2] = v[0],
-                    "roughness" => pixel[1] = v[0],
-                    "height" => {
+                match (*ch, emission_lut.as_ref()) {
+                    ("emission", Some(tables)) => {
+                        for k in 0..3 {
+                            pixel[k] = tables[k][v[k] as usize];
+                        }
+                    }
+                    ("alpha", _) => pixel[3] = v[0],
+                    ("metallic", _) => pixel[2] = v[0],
+                    ("roughness", _) => pixel[1] = v[0],
+                    ("height", _) => {
                         let mut n = [0, 1, 2].map(|k| pixel[k] as f32 / 127.5 - 1.);
                         for (k, (u, vv)) in [(x + 1, y), (x, y + 1)].into_iter().enumerate() {
                             n[k] -= (sample(page, u.min(side - 1), vv.min(side - 1), side)[0]
