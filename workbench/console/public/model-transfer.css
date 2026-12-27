@@ -1,0 +1,33 @@
+.paint-form-dialog.transfer-review{width:min(810px,96vw);border:0;background:var(--chrome-dialog-bg,#282828);box-shadow:var(--chrome-dialog-shadow,0 16px 44px #0008)}
+.transfer-review header{display:flex;align-items:center;gap:16px;padding:10px 14px}
+.transfer-review header h2{flex:none}
+.transfer-review header span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#aaa}
+.transfer-review section{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(265px,1fr);height:clamp(245px,52dvh,404px)}
+.transfer-preview{position:relative;background:linear-gradient(#363638,#1d1d1e);min-width:0}
+.transfer-stage,.transfer-preview output{position:absolute;inset:0}
+.transfer-stage canvas{display:block;width:100%;height:100%;cursor:grab}
+.transfer-stage canvas:active{cursor:grabbing}
+.transfer-preview output{display:grid;place-items:center;pointer-events:none;text-align:center;color:#bbb}
+.transfer-preview>div:last-child{position:absolute;inset:auto 8px 8px;display:flex;align-items:center;gap:4px}
+.transfer-preview>div:last-child span{margin-right:auto;color:#ccc}
+.transfer-preview button{background:#202022ce}
+.transfer-review :is(button,summary){cursor:pointer}
+.transfer-preview button:disabled{opacity:.5}
+.transfer-sidebar{min-height:0;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
+.transfer-sidebar strong{font-size:13px}
+.transfer-sidebar details{color:#ccc}
+.transfer-sidebar details div{white-space:pre-wrap;line-height:1.6;overflow-wrap:anywhere;margin-top:8px;font-size:12px}
+.transfer-list{display:grid;gap:4px}
+.transfer-list button{display:grid;justify-content:stretch;text-align:left;gap:5px;white-space:normal;overflow-wrap:anywhere;background:#333;padding:9px 10px}
+.transfer-list button[aria-pressed=true]{background:#384f72}
+.transfer-list button b{font-size:13px}
+.transfer-list button small{font-size:12px;color:#ccc}
+.transfer-list button span{color:#ffd2ab;line-height:1.5;font-size:12px}
+.transfer-review footer{height:auto;min-height:46px;background:transparent}
+.transfer-review footer .primary{background:var(--chrome-accent,#4974ae);color:white}
+.transfer-review footer .primary:hover{filter:brightness(1.15)}
+.transfer-review footer span{flex:1;color:#bbb;font-size:12px;line-height:1.5}
+.transfer-review footer button{flex:none}
+@media(max-width:625px){
+  .transfer-review section{grid-template-columns:1fr;grid-template-rows:55% minmax(0,1fr);height:70dvh}
+}

@@ -1,0 +1,69 @@
+// Run via tests/m01-unsplit-rework-integration.mjs --browser.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import net from 'node:net';
+import {setTimeout as delay} from 'node:timers/promises';
+import {chromium} from 'playwright-core';
+
+export async function verifyTransferDialog(directory,id,next){
+  const socket=net.createServer().listen(0,'127.0.0.1');
+  await once(socket,'listening');
+  const {port}=socket.address(),base='http://127.0.0.1:'+port;
+  await new Promise(resolve=>socket.close(resolve));
+  const server=spawn(process.execPath,['server.mjs','--port',String(port)],{
+    stdio:['pipe','inherit','inherit'],env:{...process.env,ARACHNE_SERVICE_STDIN:'1',
+      ARACHNE_DATA_DIR:directory,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}
+  });
+  const stopped=once(server,'close');
+  async function until(check,label){
+    for(let i=0;i<300;i++){
+      const result=await check();if(result)return result;
+      await delay(125);
+    }
+    throw Error('等待超时 '+label);
+  }
+
+  let browser;
+  try{
+    await until(()=>fetch(base+'/api/health').then(r=>r.ok,()=>false),'服务');
+    browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+    const page=await browser.newPage({viewport:{width:1620,height:940}});
+    const errors=[],requests=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.on('request',r=>{if(r.url().includes('/paint/update-glb'))requests.push(r.url());});
+    await page.goto(base+'/paint.html?project='+id,{waitUntil:'domcontentloaded'});
+    await page.locator('[data-area-mode=modeling]:enabled').click();
+    await page.locator('.editor-viewport[data-state=ready]:visible').first().waitFor();
+    await page.locator('.paint-menu summary').getByText('文件',{exact:true}).click();
+    const serverRead=async()=>(await fetch(base+'/api/projects/'+id)).json();
+    const serverBefore=await serverRead();
+    const choosing=page.waitForEvent('filechooser');
+    await page.locator('#update-project-model').click();
+
+    await (await choosing).setFiles({name:'换模检查.glb',mimeType:'model/gltf-binary',buffer:next});
+    const dialog=page.locator('.transfer-review');
+    await dialog.waitFor();
+    const msg=await dialog.locator('details div').textContent();
+
+    await dialog.locator('[data-focus]:enabled').waitFor();
+    assert.match(await dialog.locator('[aria-pressed=true]').textContent(),/陶瓷白上盖.*#224.*旧面重叠/);
+    assert.equal(await dialog.locator('canvas').count(),1);
+    if(process.env.ARACHNE_REPORT_SCREENSHOT)await dialog.screenshot({path:process.env.ARACHNE_REPORT_SCREENSHOT});
+    await dialog.locator('[data-focus]').click({timeout:3500});
+    await dialog.locator('[data-fit]').click();
+    await dialog.locator('[data-cancel]').click();
+    await until(async()=>await page.locator('#status').textContent()==='已取消迁移，原工程未修改','取消状态');
+    assert.equal(await dialog.count(),0);
+
+    assert.match(msg,/模型拓扑或 UV 已改变。是否迁移涂装并更新模型？\nPorcelain.*未匹配 1 面.*\n.*物体 #2.*图元 #0.*三角面 #224.*旧面重叠.*贴片/);
+    assert.doesNotMatch(msg,/2\/0\/224|\[2, 0, 224\]/);
+    assert.equal(requests.length,2);
+    assert.ok(requests[1].endsWith('migration=preview'));
+    assert.deepEqual(await serverRead(),serverBefore);
+    assert.deepEqual(errors,[]);
+    console.log('PASS M-01 transfer inspector cancel preserved revision',serverBefore.revision);
+  }finally{
+    await browser?.close();server.stdin.end();await stopped;
+  }
+}

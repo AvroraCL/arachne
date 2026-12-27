@@ -105,6 +105,10 @@ async function check(kind){
   const result=summary.find(s=>s.material===material);
   console.log(kind,result);
   assert.equal(read(id).revision,before.revision);
+  if(kind==='overlay'&&process.argv.includes('--browser')){
+    const {verifyTransferDialog}=await import('./model-transfer-browser.mjs');
+    await verifyTransferDialog(tmp.path,id,await fs.readFile(input));
+  }
   if(kind==='distort'||kind==='overlay'){
     checkIssue(result,kind);
     assert.equal(result.removed,kind==='overlay'?2:3);

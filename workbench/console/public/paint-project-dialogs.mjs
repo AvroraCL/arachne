@@ -128,7 +128,12 @@ export function setupPaintProjectDialogs({
       }
       $('status').textContent='正在检查可迁移的涂装区域…';
       const {summary,token}=await upload('preview');
-      if(!window.confirm(transferReport(summary,project()?.paint?.objectNames)))throw Error('已取消迁移，原工程未修改');
+      const names=project()?.paint?.objectNames;
+      const accepted=summary.some(row=>row.examples?.length)
+        ?await (await import('./model-transfer-dialog.mjs')).reviewTransfer({file,summary,names})
+        :window.confirm(transferReport(summary,names));
+      if(!accepted)throw Error('已取消迁移，原工程未修改');
+      if(project()?.id!==origin.id||project()?.revision!==origin.revision)throw Error('工程已改变，请重新选择模型');
       return upload(token);
     });
     if(saved)$('status').textContent='工程模型已更新，可撤销';
