@@ -1,5 +1,6 @@
 import {studio} from './studio-runtime.mjs';
 import * as THREE from 'three';
+import {solidStudioGLSL} from './viewport-solid.mjs';
 import {viewportGridFade} from './uv-selection-geometry.mjs';
 
 // Reconstruct a world-space plane per pixel. Helpers then retain their extent
@@ -98,6 +99,24 @@ function updateOverlay(values, renderer, camera, height, target) {
   values.gridSpan.value = (camera.top - camera.bottom) / camera.zoom;
   values.gridPixel.value = values.gridSpan.value / Math.max(1, renderer.domElement.clientHeight);
   if (target) values.gridTarget.value.copy(target);
+}
+
+export function createSolidGroundMaterial(){
+  const values=uniforms();
+  const material=new THREE.ShaderMaterial({
+    uniforms:values,toneMapped:false,
+    vertexShader:`varying vec2 vPlaneNdc;
+      void main(){vPlaneNdc=position.xy;gl_Position=vec4(position.xy,0.0,1.0);}`,
+    fragmentShader:planeUniforms+solidStudioGLSL+`
+      void main(){
+        ${intersectPlane}
+        vec3 n=mat3(viewMatrix)*vec3(0.0,planeRay.y < 0.0 ? 1.0 : -1.0,0.0);
+        gl_FragColor=vec4(solidStudio(n,-mat3(viewMatrix)*planeRay),1.0);
+        #include <colorspace_fragment>
+      }`
+  });
+  material.onBeforeRender=(_renderer,_scene,camera,_geometry,object)=>updateCamera(values,camera,object.userData.height||0);
+  return material;
 }
 
 export function createInfiniteGround() {

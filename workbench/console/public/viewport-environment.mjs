@@ -3,7 +3,7 @@ import {createViewportWorld} from './viewport-world.mjs';
 import * as THREE from 'three';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {sceneOptions,SCENE_DEFAULTS} from './scene-options.mjs';
-import {createInfiniteGround, createInfiniteGrid, createWorldAxes} from './viewport-ground.mjs';
+import {createInfiniteGround, createSolidGroundMaterial, createInfiniteGrid, createWorldAxes} from './viewport-ground.mjs';
 import {processRenderLighting} from './uv-selection-geometry.mjs';
 import {presetRenderLights,renderLightPlan,resolvedLightKind} from './render-lighting.mjs';
 import {worldTexture} from './world-texture.mjs';
@@ -50,6 +50,7 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
 
   const world=createViewportWorld(scene,renderer);
   const floor = createInfiniteGround();
+  const solidFloor = createSolidGroundMaterial();
   const grid = createInfiniteGrid(getTarget);
   const axes = createWorldAxes(getTarget);
   const wireBackground=new THREE.Color('#3f3f3f');
@@ -162,6 +163,12 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
       scene.background=null;floor.visible=false;
       try{draw();}finally{scene.background=background;floor.visible=visible;}
     },
+    drawSolid(draw){
+      const original=floor.material,shadows=renderer.shadowMap.enabled;
+      floor.material=solidFloor;renderer.shadowMap.enabled=false;
+      try{return draw();}
+      finally{floor.material=original;renderer.shadowMap.enabled=shadows;}
+    },
     drawWireframe(through,draw){
       const depthTest=grid.material.depthTest,background=scene.background,floorVisible=floor.visible;
       if(settings.background===SCENE_DEFAULTS.background&&settings.backgroundColor===SCENE_DEFAULTS.backgroundColor&&settings.backgroundTop===SCENE_DEFAULTS.backgroundTop)
@@ -185,6 +192,7 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
       finally{restoreOcean();floor.visible=floorVisible;grid.userData.overRender=false;grid.renderOrder=gridOrder;axes.renderOrder=axesOrder;renderer.shadowMap.enabled=shadows;}
     },
     dispose() {
+      solidFloor.dispose();
       world.dispose();
       for (const object of [floor, grid, axes, customLightsGroup]) {
         scene.remove(object);

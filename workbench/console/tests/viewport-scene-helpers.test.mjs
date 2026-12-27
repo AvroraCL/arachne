@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as T from 'three';
+import {createViewportSceneHelpers} from '../public/viewport-scene-helpers.mjs';
+import {projectLightRig} from '../public/path-trace-lighting.mjs';
+import {renderLightingDefaults} from '../public/render-lighting.mjs';
+
+test('light icons stay in pixels while area edges follow the rendered emitter and its pick target',()=>{
+  const helpers=createViewportSceneHelpers(new T.Scene());
+  const center=new T.Vector3(.1,.2,-.3);
+  for(const radius of [.08,80]){
+    const bounds=new T.Box3().setFromCenterAndSize(center,new T.Vector3(radius*2,0,0));
+    const lighting={...renderLightingDefaults,preset:'custom',lights:[
+      {id:'lamp',name:'Area',kind:'area',enabled:true,color:'#ffffff',intensity:4,
+        position:[.16,-.21,.1],width:.18,height:.06}]};
+    helpers.update({lighting,bounds});
+    const [light]=projectLightRig(lighting,center,radius);
+    const [group]=helpers.root.children;
+    assert.ok(group.position.distanceTo(light.position)<1e-9);
+    const icon=group.children.find(node=>node.userData.isBillboard);
+    let edges;
+    group.traverse(node=>{if(node.userData.pickSegments)edges=node;});
+    const [[a,b],[,c]]=edges.userData.pickSegments;
+    assert.ok(Math.abs(a.distanceTo(b)-light.width)<1e-9);
+    assert.ok(Math.abs(b.distanceTo(c)-light.height)<1e-9);
+    assert.ok(edges.getWorldQuaternion(new T.Quaternion()).angleTo(light.quaternion)<1e-6);
+    for(const camera of [new T.PerspectiveCamera(42,1,.001,1000),new T.OrthographicCamera(-1,1,1,-1,.001,1000)]){
+      for(const zoom of [.5,2]){
+        camera.zoom=zoom;camera.updateProjectionMatrix();
+        camera.position.copy(light.position).add(new T.Vector3(0,0,2*radius));
+        camera.lookAt(light.position);helpers.prepareFrame(camera,640,640);
+        const edge=icon.localToWorld(new T.Vector3(12,0,0)).project(camera);
+        assert.ok(Math.abs(edge.x*320-12)<1e-6);
+        assert.deepEqual(helpers.pickAtScreen(320,320,{left:0,top:0,width:640,height:640},camera),
+          {kind:'light',id:'lamp'});
+      }
+    }
+  }
+  helpers.dispose();
+});
