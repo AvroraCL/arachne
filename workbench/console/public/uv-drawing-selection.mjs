@@ -1,7 +1,7 @@
-import {uvDrawingName} from './uv-drawing-board.mjs';
+import {uvDrawingName,drawingBoardPlan} from './uv-drawing-board.mjs';
+import {drawingDocumentLimit,transformUVSelection} from './uv-selection-geometry.mjs';
 import {documentClip} from './image-document-size.mjs';
 import {tileOrigin} from './uv-page-navigation.mjs';
-import {transformUVSelection} from './uv-selection-geometry.mjs';
 
 // Feed each triangle as an outer ring to the same Rust nonzero overlay that
 // edits drawing selections. This unions overlaps (including mirrored faces),
@@ -12,14 +12,14 @@ function regionOnBoard(mesh,{mode,ids,page},board,allowMask){
   let x0=u,y0=v,x1=u+1,y1=v+1;
   for(const t of mesh.triangles){
     if(!ids.has(mode===2?t.face:t.island))continue;
-    const triangle=t.ids.map(i=>mesh.points[i]);
-    if(triangle.every(([x])=>x<=u)||triangle.every(([x])=>x>=u+1)||
-      triangle.every(([,y])=>y<=v)||triangle.every(([,y])=>y>=v+1))continue;
-    for(const [x,y] of triangle){
-      x0=Math.min(x0,x);x1=Math.max(x1,x);
-      y0=Math.min(y0,y);y1=Math.max(y1,y);
-    }
-    regions.push([triangle]);
+    const a=mesh.points[t.ids[0]],b=mesh.points[t.ids[1]],c=mesh.points[t.ids[2]];
+    const left=Math.min(a[0],b[0],c[0]),right=Math.max(a[0],b[0],c[0]);
+    if(right<=u||left>=u+1)continue;
+    const top=Math.min(a[1],b[1],c[1]),bottom=Math.max(a[1],b[1],c[1]);
+    if(bottom<=v||top>=v+1)continue;
+    x0=Math.min(x0,left);x1=Math.max(x1,right);
+    y0=Math.min(y0,top);y1=Math.max(y1,bottom);
+    regions.push([[a,b,c]]);
   }
   if(!regions.length)return null;
   // Selection inputs occupy [0,1]. Include off-page vertices in the source
@@ -69,4 +69,35 @@ export function uvSelectionCommand(mesh,scope,documentId,board,allowMask){
   const name=uvDrawingName(slot,set,page,new Set(board.selections?.map(s=>s.name)));
   if(region.parts)return {op:'image',action:'saveUVSelection',documentId,patch:{name},parts:region.parts};
   return {op:'image',action:'saveSelection',documentId,patch:{name,...region}};
+}
+
+// Plan every board first. An oversize contour or a rejected last tile must
+// leave the original project untouched and must not persist any guide prefs.
+export function drawingSelectionPlan(doc,mesh,scope,targets,edges,{selection,allowMask}){
+  const documents={...doc.paint.imageDocuments};
+  const free=drawingDocumentLimit()-Object.keys(documents).length;
+  if(targets.length>free)throw Error('当前工程还可新建 '+free+' 张画板，请减少所选瓦片');
+  const draft={paint:{imageDocuments:documents}},operations=[],boards=[];
+  for(const {page,size} of targets){
+    const local={...scope,page,size};
+    const lines=edges.get(page);
+    if(!selection&&!lines?.length)throw Error('该瓦片没有可参考的 UV 线');
+    const {documentId,layerId,operations:edits}=drawingBoardPlan(draft,local);
+    const board=edits[0].patch;
+    let selectionName;
+    if(selection){
+      const op=uvSelectionCommand(mesh,local,documentId,board,targets.length===1?allowMask:()=>{
+        throw Error('瓦片 '+page+' 需要灰度选区，请按瓦片分别新建。本次没有创建画板');
+      });
+      if(!op)return null;
+      edits.push(op);
+      selectionName=op.patch.name;
+    }
+    documents[documentId]=board;
+    operations.push(...edits);
+    const {slot,set}=scope;
+    const prefs={material:slot,slot,set,page,current:true,outline:!!lines?.some(e=>e.boundary),enabled:!!lines?.length};
+    boards.push({documentId,layerId,selectionName,prefs});
+  }
+  return {operations,boards};
 }

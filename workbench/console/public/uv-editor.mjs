@@ -1,6 +1,7 @@
 import {watchUVPins,pinnedCharts} from './uv-pins.mjs';
 import {validUVVertex,textureLayout,tileSize,tileMap} from './texture-layout.mjs';
 import {atlasTiles} from './uv-atlas-tiles.mjs';
+import {drawingSelectionMenu} from './uv-drawing-pages.mjs';
 import {selectionPage,editScope} from './uv-edit-scope.mjs';
 import {tilePaintBindings,insideTile} from './uv-tile-paint.mjs';
 import {layoutEdges,navigationPages,pageIslands,centeredPage,pagePosition,pageDimensions,pixelReadout,tileOrigin} from './uv-page-navigation.mjs';
@@ -419,49 +420,46 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     }
     const createBoard=async(page,selection=false,target=null)=>{
       if(!mesh||pending||transform||drag||exporting||bridge.busy())return;
+      const targets=(Array.isArray(page)?page:[page]).map(n=>({page:n,size:dimensions(n)}));
+      if(targets.length>1){
+        const list=targets.map(t=>'UDIM '+t.page+'　'+t.size.join(' × ')).join('\n');
+        if(!confirm('按以下 '+targets.length+' 张瓦片新建透明画板并分别保存选区？可一步撤销。\n\n'+list))return;
+      }
       if(!target&&bridge.confirmUVBoard?.()===false)return;
-      const origin=project.origin(),before=mesh,slot=material(),set=uvSet,size=dimensions(page);
-      const scope={slot,set,page,size,mode,ids:selected},version=mesh.positionVersion;
+      const origin=project.origin(),before=mesh,slot=material(),set=uvSet;
+      const scope={slot,set,mode,ids:selected},version=mesh.positionVersion;
       pending=true;
       try{
-        const {drawingBoardPlan,rememberBoardGuide}=await import('./uv-drawing-board.mjs');
-        const transfer=selection&&await import('./uv-drawing-selection.mjs');
+        const {rememberBoardGuide}=await import('./uv-drawing-board.mjs');
+        const {drawingSelectionPlan,uvSelectionCommand}=await import('./uv-drawing-selection.mjs');
         if(signal.aborted)return;
         if(before!==mesh||version!==mesh.positionVersion||slot!==material()||set!==uvSet||
             selection&&(mode!==scope.mode||scope.ids!==selected)||project.document?.id!==origin.id||
-            project.document.revision!==origin.revision||dimensions(page).some((n,i)=>n!==size[i]))
+            project.document.revision!==origin.revision||targets.some(t=>dimensions(t.page).some((n,i)=>n!==t.size[i])))
           throw Error('UV 数据已改变，请重试');
         const allowMask=()=>confirm('所选 UV 超出单个矢量选区的容量。改为保存灰度选区？8K 画板将保留原尺寸蒙版，画笔选区使用 4096 编辑网格。');
         if(target){
           const image=project.document.paint.imageDocuments?.[target];
           if(!image)throw Error('目标画板已改变');
-          const op=transfer.uvSelectionCommand(mesh,scope,target,image,allowMask);
+          const op=uvSelectionCommand(mesh,{...scope,page},target,image,allowMask);
           if(!op)return;
           await project.commands([op],origin);
-          if(!signal.aborted){
-            message='已保存至「'+image.name+'」的已存选区：'+op.patch.name;
-            refresh();
-          }
+          message='已保存至「'+image.name+'」的已存选区：'+op.patch.name;
           return;
         }
-        const edges=tiles.length===1?mesh.edges:layoutEdges(mesh,page).get(page);
-        if(!selection&&!edges?.length)throw Error('该瓦片没有可参考的 UV 线');
-        const {documentId,layerId,operations}=drawingBoardPlan(project.document,scope);
-        let selectionName;
-        if(selection){
-          const op=transfer.uvSelectionCommand(mesh,scope,documentId,operations[0].patch,allowMask);
-          if(!op)return;
-          selectionName=op.patch.name;
-          operations.push(op);
-        }
-        const prefs={material:slot,slot,set,page,current:true,outline:!!edges?.some(e=>e.boundary),enabled:!!edges?.length};
-        await project.commands(operations,origin);
-        const persistent=rememberBoardGuide(JSON.stringify([origin.id,documentId]),prefs);
+        const edges=tiles.length===1?new Map([[1001,mesh.edges]]):layoutEdges(mesh,targets.length===1?page:undefined);
+        const plan=drawingSelectionPlan(project.document,mesh,scope,targets,edges,{selection,allowMask});
+        if(!plan)return;
+        await project.commands(plan.operations,origin);
+        let persistent=true;
+        for(const entry of plan.boards)
+          if(!rememberBoardGuide(JSON.stringify([origin.id,entry.documentId]),entry.prefs))persistent=false;
         if(signal.aborted||project.document?.id!==origin.id)return;
         pending=false;
+        const {documentId,layerId,selectionName}=plan.boards[0];
         bridge.openImage(documentId,layerId,{uvBoard:true,selectionName});
         if(!persistent)ctx.error(Error('已创建画板，本机存储不足，UV 参考设置仅在当前窗口生效'));
-      }finally{pending=false;}
+      }finally{pending=false;if(!signal.aborted)refresh();}
     };
     const board=command('按 UV 新建画板',()=>createBoard(1001),tiles.length===1?dimensions(1001).join(' × '):'',enabled,'image');
     board.title='按贴图尺寸新建透明画板，参考线仅供查看，不修改材质';
@@ -484,23 +482,8 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
         children.push(command(label,()=>output(undefined,format,{mode,ids:selected,outline}),'',canExport,'download'));
       }
     }
-    const canTransfer=enabled&&mode>=2&&!!selected.size;
-    const destinations=page=>{
-      const create=command('按所选 UV 新建画板',()=>createBoard(page,true),dimensions(page).join(' × '),canTransfer,'image');
-      create.title='新建透明画板并载入所选 UV 面或岛的绘制选区';
-      const docs=Object.entries(project.document?.paint?.imageDocuments??{});
-      if(!docs.length)return [create];
-      const save=command('存为已有画板选区',null,'',canTransfer,'marquee');
-      save.title='按画板尺寸映射，只追加已存选区，不切换画板或替换当前选区';
-      save.children=docs.map(([id,image])=>command(image.name,()=>createBoard(page,true,id),
-        image.width+' × '+image.height,canTransfer));
-      return [create,save];
-    };
-    const selection={label:'所选 UV 转绘制选区',icon:'marquee',enabled:canTransfer,
-      title:'选择 UV 面或岛，按瓦片生成绘制选区',
-      children:tiles.length===1?destinations(1001):tiles.map(page=>({
-        label:'UDIM '+page,enabled:canTransfer,children:destinations(page)
-      }))};
+    const selection=drawingSelectionMenu({mesh,mode,selected,tiles,dimensions,enabled,createBoard,
+      documents:project.document?.paint?.imageDocuments});
     return [board,selection,...items,{label:'导出所选 UV',icon:'download',enabled:canExport,children}];
   }
   function editItems(){
