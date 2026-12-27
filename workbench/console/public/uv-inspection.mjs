@@ -52,7 +52,7 @@ export function inspectionPaths(mesh,result,mode,target){
   return paths;
 }
 
-export function createUVInspection({stage,body,make,read,project,request,signal,refresh,focus,selectFaces,relax,correct,onChange}){
+export function createUVInspection({stage,body,make,read,project,request,signal,refresh,focus,selectFaces,relax,correct,joint,onChange}){
   const section=title=>{
     const block=make('details');block.open=true;
     block.append(make('summary','',title));body.append(block);return block;
@@ -88,13 +88,21 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
     actions.set(key,{b,count});audit.append(b);
   }
   const navigation=make('div','uv-mirror uv-issue-nav');
-  let region=-1;
-  function locate(index,preview){
+  let region=-1,batch=null;
+  function locate(index,preview,extend=false){
     if(!hits?.regions.length||read().busy)return;
     region=(index+hits.regions.length)%hits.regions.length;
     const {options}=read();
     options.overlay=true;
-    const accepted=selectFaces([...hits.regions[region].faces],true);
+    const accepted=selectFaces([...hits.regions[region].faces],true,extend);
+    if(extend&&accepted){
+      // Count only faces accepted by the modeler. A selection token is
+      // replaced on every selection change, even if the size is unchanged.
+      const faces=read().faces,ids=new Set();
+      if(faces)for(const t of mesh.triangles)if(faces.has(t.face))ids.add(t.island);
+      batch=ids.size>=2&&ids.size<mesh.groups[3].length?{faces,count:ids.size}:null;
+      refresh();
+    }
     // A hidden object can reject every face. An empty relaxation selection
     // would instead edit the entire material.
     if(accepted&&preview)preview(hits.regions[region].island);
@@ -105,24 +113,30 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
     b.type='button';b.title=title;b.setAttribute('aria-label',title);b.onclick=action;
     navigation.append(b);return b;
   };
-  locateButton('‹','上一个高拉伸岛',()=>locate(region<0?-1:region-1));
-  const current=locateButton('','定位高拉伸岛',()=>locate(Math.max(region,0)));
-  locateButton('›','下一个高拉伸岛',()=>locate(region+1));
+  const back=locateButton('‹','上一个高拉伸岛',e=>locate(region<0?-1:region-1,null,e.shiftKey));
+  const current=locateButton('','定位高拉伸岛',e=>locate(Math.max(region,0),null,e.shiftKey));
+  const forward=locateButton('›','下一个高拉伸岛',e=>locate(region+1,null,e.shiftKey));
+  for(const b of [back,forward])b.title+='，按住 Shift 追加到面选区';
   const local=locateButton('松弛此处','预览当前岛高拉伸面的松弛',()=>locate(Math.max(region,0),relax));
   const repair=locateButton('校正整岛','预览当前岛的比例校正和重新打包',()=>locate(Math.max(region,0),correct));
   const tools=make('div','uv-mirror');
   navigation.append(tools);tools.append(local,repair);
+  const together=locateButton('','联合校正所选岛',()=>{
+    if(batch&&batch.faces===read().faces&&!read().busy)joint();
+  });
+  together.style.gridColumn='1 / -1';together.hidden=true;
   actions.get('stretch').b.after(navigation);
   const retry=make('button','','重新检查');
   retry.type='button';retry.onclick=()=>{reset();refresh();};
   audit.append(warning,retry);
 
   function reset(){
-    generation++;waiting=result=hits=paths=null;error=shown='';region=-1;
+    generation++;waiting=result=hits=paths=null;error=shown='';region=-1;batch=null;
   }
   function sync(){
     const state=read(),doc=project.document;
     const size=state.size.join('×');
+    if(batch&&batch.faces!==state.faces)batch=null;
     if(mesh!==state.mesh||extent!==size){
       mesh=state.mesh;extent=size;source=null;reset();
     }
@@ -157,6 +171,9 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
         current.textContent=selectedRegion?(region+1)+' / '+hits.regions.length+'　'+
           (selectedRegion.peak===65535?'≥65.535':Number((selectedRegion.peak/1000).toFixed(3)))+'×':'定位最严重处';
         current.title=selectedRegion?'定位此岛的 '+selectedRegion.faces.size+' 个高拉伸面':'按最大拉伸从高到低逐岛定位';
+        current.title+='，按住 Shift 追加到面选区';
+        together.hidden=!batch;
+        if(batch)together.textContent='联合校正 '+batch.count+' 个岛';
         for(const b of navigation.querySelectorAll('button'))
           b.disabled=state.busy||hits.regions.length===1&&b!==current&&b.parentElement===navigation;
       }

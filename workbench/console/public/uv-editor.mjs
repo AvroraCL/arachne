@@ -111,7 +111,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   const atlasSettings={margin:8,angle:60,rotate:true,...state.uvAtlas};
   const selectedEdgeIslands=()=>new Set([...selected].map(i=>mesh.edges[i].island));
   let atlasTransfer;
-  function atlas(method,repairIsland){
+  function atlas(method,repairIsland,joint=false){
     if(!mesh||drag||transform||pending)return;
     const origin=project.origin(),{layout,triangles}=mesh;
     const repair=repairIsland!==undefined;
@@ -140,8 +140,9 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const count=picked.reduce((n,ids)=>n+ids.length,0);
     const set=uvSet,before=mesh,snapshot=pins,size=[resolution(),resolution(1)];
     if(repair&&count!==1)return;
-    const settings=repair?{...atlasSettings,correct:true,normalize:false,keepSize:false}:atlasSettings;
-    showUVAtlas({method,material:material(),size,settings,focus,signal,layout,set,repair,originalArea,
+    if(joint&&(count<2||count>=mesh.groups[3].length))return;
+    const settings=repair||joint?{...atlasSettings,correct:true,normalize:false,keepSize:false}:atlasSettings;
+    showUVAtlas({method,material:material(),size,settings,focus,signal,layout,set,repair,joint,originalArea,
       selection:repair||count&&count<mesh.groups[3].length?picked:null,count,protectedCharts:pinnedCharts(before),
       async request(operation,preview,protect){
         if(mesh!==before||pins!==snapshot||resolution()!==size[0]||resolution(1)!==size[1])
@@ -284,10 +285,12 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     refresh,onChange:ctx.onChange});
   frameSidebar.panel.classList.add('uv-details');
   const inspection=createUVInspection({stage,body:frameSidebar.pages.get(3).body,make,project,signal,refresh,focus,onChange:ctx.onChange,
-    read:()=>({mesh,options,busy:pending||!!transform||!!drag,size:[resolution(),resolution(1)]}),
+    read:()=>({mesh,options,faces:mode===2?selected:null,busy:pending||!!transform||!!drag,size:[resolution(),resolution(1)]}),
     request:()=>bridge.editMesh(project.origin(),{preview:true,uvMaterial:material(),uvSet,uvInspect:true,uvSize:[resolution(),resolution(1)]}),
     relax,correct:island=>atlas('pack',island),
-    selectFaces:(ids,frame=false)=>{
+    joint:()=>atlas('pack',undefined,true),
+    selectFaces:(ids,frame=false,extend=false)=>{
+      if(extend&&mode===2)ids=[...selected,...ids];
       mode=2;setSelection(ids);ctx.onChange();
       if(frame)frameSelection();
       return !!vertices.size;

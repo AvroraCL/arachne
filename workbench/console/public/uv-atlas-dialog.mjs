@@ -2,8 +2,9 @@ import {showAtlasReport} from './uv-atlas-report.mjs';
 
 // Preview a complete texture set including islands held in place. A settings change invalidates Apply until
 // that exact preview has returned from the mesh worker.
-export function showUVAtlas({method,material,size=[4096,4096],request,signal,focus,settings,applied,layout,selection,count,repair,originalArea,protectedCharts,set=0}){
-  const unwrap=method==='unwrap',title=repair?'校正整岛':unwrap?'自动展开':'自动打包';
+export function showUVAtlas({method,material,size=[4096,4096],request,signal,focus,settings,applied,layout,selection,count,repair,joint=false,originalArea,protectedCharts,set=0}){
+  const unwrap=method==='unwrap',targeted=joint||repair;
+  const title=joint?'联合校正':repair?'校正整岛':unwrap?'自动展开':'自动打包';
   const dialog=document.createElement('dialog');
   dialog.className='paint-form-dialog uv-atlas-dialog';
   dialog.setAttribute('aria-label',title);
@@ -16,10 +17,10 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
       </div>
       <section>
         <strong></strong>
-        <p>${repair?'在空隙中尽量保留当前岛的贴图面积，其他岛保持原位。':unwrap?'按转角和缝合边切分网格，展开后自动排列。':'在可用空间内排列。需要减少拉伸时，勾选校正岛比例。'}</p>
+        <p>${joint?'一起校正所选的 '+count+' 个岛并在空隙中排列。未选的岛保持原位。':repair?'在空隙中尽量保留当前岛的贴图面积，其他岛保持原位。':unwrap?'按转角和缝合边切分网格，展开后自动排列。':'在可用空间内排列。需要减少拉伸时，勾选校正岛比例。'}</p>
         <fieldset>
-          ${selection&&!repair?'<label>只处理选中的 '+count+' 个岛<input type="checkbox" name="partial" checked></label>':''}
-          ${selection&&!repair&&!unwrap&&count>1?'<label title="一起排列选中的岛，优先保留原密度。空间不足时一起缩小。">局部互让<input type="checkbox" name="share"></label>':''}
+          ${selection&&!targeted?'<label>只处理选中的 '+count+' 个岛<input type="checkbox" name="partial" checked></label>':''}
+          ${selection&&!targeted&&!unwrap&&count>1?'<label title="一起排列选中的岛，优先保留原密度。空间不足时一起缩小。">局部互让<input type="checkbox" name="share"></label>':''}
           ${protectedCharts?'<label>保留含固定点的 '+protectedCharts.count+' 个岛<input type="checkbox" name="protect" checked></label>':''}
           ${unwrap?'<label>切分角度 (°)<input name="angle" type="number" min="1" max="85" required></label>':''}
           <label>岛间距 (px)<input name="margin" type="number" min="1" max="128" required></label>
@@ -51,7 +52,8 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
   fields.normalize.checked=!!settings.normalize;
   if(unwrap)fields.angle.value=settings.angle;
   else fields.keepSize.checked=!settings.normalize&&!settings.correct&&!!settings.keepSize;
-  if(repair)for(const key of ['correct','normalize','keepSize'])fields[key].closest('label').remove();
+  if(targeted)for(const key of ['correct','normalize'])fields[key].closest('label').remove();
+  if(repair)fields.keepSize.closest('label').remove();
   let ticket=0,timer,writing=false,ready=null;
   function update(event){
     clearTimeout(timer);
@@ -59,7 +61,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
     ready=null;apply.disabled=true;error.textContent='';
     report.hidden=true;report.replaceChildren();
     canvas.style.opacity='.4';
-    const partial=repair||fields.partial?.checked,protect=!!fields.protect?.checked;
+    const partial=targeted||fields.partial?.checked,protect=!!fields.protect?.checked;
     form.querySelector('.uv-atlas-warning').textContent=(partial||protect?'橙色岛将移动，灰色岛保留原位。':'作用于当前纹理集的全部 UV。')+
       (protectedCharts&&!protect?'本次忽略固定点，重新切缝可能使固定点失效。':'')+
       (set?'本次调整仅更改 UV '+(set+1)+'，不转移涂装。':'贴图、蒙版和笔触会随模型表面重新定位。');
@@ -77,6 +79,16 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
         return;
       }
     }
+    if(joint){
+      if(op.selection.reduce((sum,ids)=>sum+ids.length,0)<2){
+        canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
+        output.textContent='剩余可移动岛不足两个';
+        error.textContent='请检查选区或固定点。';
+        return;
+      }
+      op.share=true;
+      op.keepSize=fields.keepSize.checked;
+    }
     if(fields.share){
       const moving=op.selection?.reduce((sum,ids)=>sum+ids.length,0)??0;
       fields.share.disabled=!partial||moving<2;
@@ -88,7 +100,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
       }else form.querySelector('.uv-atlas-body section p').textContent='在可用空间内排列。需要减少拉伸时，勾选校正岛比例。';
     }
     if(unwrap)op.angle=fields.angle.valueAsNumber;
-    else if(!repair){
+    else if(!targeted){
       if(event?.target===fields.keepSize&&fields.keepSize.checked){
         fields.normalize.checked=false;
         if(!op.share)fields.correct.checked=false;
@@ -96,7 +108,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
       if(fields.normalize.checked||fields.correct.checked&&!op.share)fields.keepSize.checked=false;
       op.keepSize=fields.keepSize.checked;
     }
-    op.normalize=!repair&&fields.normalize.checked;op.correct=repair||fields.correct.checked;
+    op.normalize=!targeted&&fields.normalize.checked;op.correct=targeted||fields.correct.checked;
     timer=setTimeout(async()=>{
       try{
         const result=await request(op,true,protect);
