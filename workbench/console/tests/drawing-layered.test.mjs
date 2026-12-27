@@ -54,3 +54,18 @@ test('original-profile copies require a matching confirmation from the workbench
     await assert.rejects(save(),/未保留画板颜色配置/);
   }
 });
+
+test('off-board content is opt-in and requires an explicit delivery receipt',async t=>{
+  const origin={id:'demo',revision:17,documentId:'poster'};
+  const signal=new AbortController().signal;
+  const fetch=t.mock.method(globalThis,'fetch',async(_url,options)=>{
+    assert.equal(JSON.parse(options.body).keepPlaced,true);
+    return new Response('OK',{headers:{'X-Paint-Kept-Placed':'2'}});
+  });
+  const kept=[];
+  const save=()=>layeredOutput(origin,'ora',signal,undefined,count=>kept.push(count));
+  assert.equal(await (await save()).text(),'OK');
+  fetch.mock.mockImplementationOnce(async()=>new Response('old server'));
+  await assert.rejects(save(),/原尺寸图层/);
+  assert.deepEqual(kept,[2]);
+});

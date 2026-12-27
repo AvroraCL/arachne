@@ -370,7 +370,7 @@ pub fn image(project: Option<&str>, configured: Option<PathBuf>, args: Image) ->
         Image::Drawing(cmd) => return cmd.run(&service,&id),
         Image::Layers => return service.post(&format!("{root}/paint/image-index"),Default::default()),
         Image::Export { file,document,if_revision,comp,mask_layer } =>
-            return drawing_cli::export(&service,&id,file,document.as_deref(),*if_revision,comp.as_deref(),mask_layer.as_deref(),"srgb"),
+            return drawing_cli::export(&service,&id,file,document.as_deref(),*if_revision,comp.as_deref(),mask_layer.as_deref(),None),
         Image::Users { document } => {
             let input = json!({"documentId":document});
             return Ok(service.post(

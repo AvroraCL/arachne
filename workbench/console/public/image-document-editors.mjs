@@ -259,7 +259,7 @@ export function createDocumentEditor(ctx,bridge){
         const current=imageSelectionOrigin(project);
         if(current.id!==origin.id||current.documentId!==origin.documentId||current.revision!==origin.revision)
           throw Error('画板已变化，请重新选择导出格式');
-        return choice==='png'?downloadDocument():downloadDocument({layered:format,retainProfile:choice==='document'});
+        return choice==='png'?downloadDocument():downloadDocument(choice);
       },image),
       {label:'16 位 PNG（工作空间）',icon:'image',run:()=>downloadDocument({pngDepth:16})},
       {label:'场景线性 OpenEXR',icon:'rendered',run:async()=>{
@@ -2005,14 +2005,15 @@ export function createDocumentEditor(ctx,bridge){
     if(!response.ok)throw Error((await response.json()).error||'图像输出失败');
     return response.blob();
   }
-  async function downloadDocument({outputSpace,profile,exr,pngDepth,layered,retainProfile}={}){
+  async function downloadDocument({outputSpace,profile,exr,pngDepth,layered,retainProfile,keepPlaced}={}){
     const image=currentDocument(project);
     if(!image||exportRequest||!canPaste())return;
     const {id,revision,documentId}=imageSelectionOrigin(project);
     const controller=exportRequest=new AbortController();
     syncClipboard();
     try{
-      const result=layered?await layeredOutput({id,revision,documentId},layered,controller.signal,retainProfile&&image.colorSpace):
+      const onKept=keepPlaced?count=>reportClipboard({id,documentId},'已保留 '+count+' 个原尺寸置入图层的完整范围'):undefined;
+      const result=layered?await layeredOutput({id,revision,documentId},layered,controller.signal,retainProfile&&image.colorSpace,onKept):
         await documentOutput({id,revision,documentId},{outputSpace,profile,exr,pngDepth},controller.signal);
       if(controller.signal.aborted)return;
       const url=URL.createObjectURL(result),link=el('a');

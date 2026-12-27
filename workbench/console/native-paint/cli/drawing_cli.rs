@@ -20,6 +20,9 @@ pub enum Drawing {
         /// 默认 sRGB 兼容副本，document 嵌入画板原有 RGB 配置以保留宽色域
         #[arg(long, default_value = "srgb", value_parser = ["srgb", "document"])]
         color_space: String,
+        /// 保留原尺寸、像素对齐的置入图层及其画板外内容。缩放、特效或变形层仍按画板裁切
+        #[arg(long)]
+        keep_placed: bool,
         /// 仅一个画板时可省略，使用 image layers 查询 ID
         #[arg(long)]
         document: Option<String>,
@@ -257,12 +260,13 @@ impl Drawing {
             }
             Self::ExportLayered {
                 color_space,
+                keep_placed,
                 document,
                 if_revision,
                 file,
             } => {
                 layered_format(&file.output).ok_or(LAYERED_EXTENSION)?;
-                export(service, id, file, document.as_deref(), *if_revision, None, None, color_space)
+                export(service, id, file, document.as_deref(), *if_revision, None, None, Some((color_space, *keep_placed)))
             }
             Self::ImportSvg {
                 from,
@@ -462,7 +466,7 @@ pub(super) fn export(
     revision: Option<u64>,
     comp: Option<&str>,
     mask_layer: Option<&str>,
-    color_space: &str,
+    layer_options: Option<(&str, bool)>,
 ) -> Result<Value> {
     file.check()?;
     let layered = layered_format(&file.output);
@@ -486,14 +490,18 @@ pub(super) fn export(
         json!({"documentId":one["documentId"],"revision":plan["revision"]})
     };
     if let Some(format) = layered {
+        let (color_space, keep_placed) = layer_options.unwrap_or(("srgb", false));
         input["format"] = json!(format);
+        if keep_placed {
+            input["keepPlaced"] = json!(true);
+        }
         if color_space != "srgb" {
             input["colorSpace"] = json!(color_space);
         }
-        let (bytes, space) = file.publish(|out| service.image_layered_to(id, &input, out))?;
+        let (bytes, space, count) = file.publish(|out| service.image_layered_to(id, &input, out))?;
         return Ok(
             json!({"action":"image.export-layered","project":id,"revision":input["revision"],
-            "documentId":input["documentId"],"format":format,"colorSpace":space,"output":file.output,"bytes":bytes}),
+            "documentId":input["documentId"],"format":format,"colorSpace":space,"keptPlaced":count,"output":file.output,"bytes":bytes}),
         );
     }
     if let Some(name) = comp {

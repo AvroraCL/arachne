@@ -93,7 +93,7 @@ impl Workbench {
     }
 
     #[allow(dead_code)]
-    pub(crate) fn image_layered_to(&self, id: &str, body: &Value, out: &mut impl Write) -> Result<(u64, String)> {
+    pub(crate) fn image_layered_to(&self, id: &str, body: &Value, out: &mut impl Write) -> Result<(u64, String, usize)> {
         use std::io::Read;
         let (mime, signature) = match body["format"].as_str() {
             Some("psd") => ("image/vnd.adobe.photoshop", b"8BPS\0\x01".as_slice()),
@@ -119,6 +119,11 @@ impl Workbench {
             return Err("当前工作台不能保留画板颜色配置，请先更新".into());
         }
         let space = tag.unwrap_or("srgb").to_owned();
+        let kept = res.headers().get("X-Paint-Kept-Placed")
+            .and_then(|v| v.to_str().ok()?.parse::<usize>().ok()).unwrap_or(0);
+        if body["keepPlaced"] == true && kept == 0 {
+            return Err("当前工作台不能保留原尺寸图层，请先更新".into());
+        }
         let length = res.body().content_length().ok_or("缺少分层文件长度")?;
         let mut reader = res.body_mut().as_reader().take(length);
         let mut magic = [0; 6];
@@ -131,7 +136,7 @@ impl Workbench {
         if prefix.len() as u64 + std::io::copy(&mut reader, out)? != length {
             return Err("分层文件传输不完整".into());
         }
-        Ok((length, space))
+        Ok((length, space, kept))
     }
 
     pub(crate) fn stream_material<T>(

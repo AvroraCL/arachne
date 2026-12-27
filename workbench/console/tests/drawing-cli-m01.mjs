@@ -99,6 +99,8 @@ export async function checkDrawingCli({api,id,evidence,data}){
     assert.deepEqual([board.width,board.height],[512,512]);
     assert.ok(board.name.startsWith('中文画板 + #1'));
     assert.ok(board.layers.some(item=>item.id===copy.layerId));
+    const kept=cli('export-layered','--document',copy.documentId,'--keep-placed','--output',file('placed.'+format),'--replace');
+    assert.ok(kept.keptPlaced>=1);
     const reopened=file(format+'.png');
     cli('export','--document',copy.documentId,'--output',reopened,'--replace');
     assert.equal(await center(await fs.readFile(reopened)),0);
@@ -134,6 +136,10 @@ export async function checkDrawingCli({api,id,evidence,data}){
   }
   const profile=cli('export-layered','--document','badge','--output',file('profile.psd'),'--color-space','document','--replace');
   assert.equal(profile.colorSpace,'srgb');
+  assert.equal(profile.keptPlaced,0);
+  const safe=await fs.readFile(file('profile.psd'));
+  assert.throws(()=>cli('export-layered','--document','badge','--output',file('profile.psd'),'--keep-placed','--replace'),/原尺寸/);
+  assert.ok(safe.equals(await fs.readFile(file('profile.psd'))));
   assert.throws(()=>cli('export-layered','--document','badge','--output',file('invalid.jpg')),/psd/);
   assert.throws(()=>cli('import-layered','--from',file('png'),'--if-revision',String(current)),/psd/);
   assert.equal((await api(route)).revision,current);

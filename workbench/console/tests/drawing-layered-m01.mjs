@@ -116,6 +116,15 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
     await page.getByRole('menuitem',{name:'分层 '+label,exact:true}).click();
     const dialog=page.getByRole('dialog',{name:'导出分层 '+label});
     assert.ok((await dialog.innerText()).includes(depth+' 位 sRGB'));
+    if(title==='分层交付'){
+      const extent=button(dialog,'画板外像素');
+      assert.match(await extent.innerText(),/裁切到画板/);
+      if(ext==='psd'){
+        await extent.click();
+        await page.getByRole('option',{name:'保留原尺寸置入图层',exact:true}).click();
+        await shot('layered-keep');
+      }
+    }
     if(ext==='png')await shot('layered-options');
     const ready=page.waitForEvent('download');
     await button(dialog,'导出 '+action).click();
@@ -187,6 +196,8 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
       assert.equal(named('橙色').parentId,named('标志组').id);
       assert.ok(named('M-01 丝印').asset);
       assert.equal(named('M-01 丝印').blend,'screen');
+      const placed=doc.paint.assets[named('M-01 丝印').asset];
+      assert.deepEqual([placed.width,placed.height],ext==='psd'?[4096,4096]:[512,256]);
       assert.equal(named('隐藏备用').visible,false);
       assert.equal(named('隐藏备用').blend,'multiply');
       assert.ok(Math.abs(named('隐藏备用').opacity-.6)<=1/255);

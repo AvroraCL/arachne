@@ -23,7 +23,7 @@ export function layeredChoices(run,image){
   }));
 }
 
-function messageDialog(title,lines,actions,signal,{focusCancel=false,profile}={}){
+function messageDialog(title,lines,actions,signal,{focusCancel=false,profile,placed=false}={}){
   if(signal.aborted)return Promise.resolve('');
   const dialog=document.createElement('dialog');
   dialog.className='image-size-dialog image-profile-dialog';dialog.setAttribute('aria-label',title);
@@ -42,6 +42,20 @@ function messageDialog(title,lines,actions,signal,{focusCancel=false,profile}={}
     label.append('颜色空间',space);form.append(label);
     enhanceSelectMenu(space);
   }
+  let extent;
+  if(placed){
+    const label=document.createElement('label');
+    extent=document.createElement('select');
+    extent.setAttribute('aria-label','画板外像素');
+    extent.append(new Option('裁切到画板','crop'),new Option('保留原尺寸置入图层','keep'));
+    label.append('画板外像素',extent);form.append(label);
+    const warning=document.createElement('p');
+    warning.className='profile-source';warning.hidden=true;
+    warning.textContent='将包含画板外的图像内容。仅适用于原尺寸、像素对齐的图像层。变形、特效或需应用蒙版的图层仍按画板裁切。';
+    form.append(warning);
+    extent.addEventListener('change',()=>{warning.hidden=extent.value!=='keep';});
+    enhanceSelectMenu(extent);
+  }
   const footer=document.createElement('footer');
   for(const [value,label] of actions){
     const button=document.createElement('button');
@@ -54,8 +68,11 @@ function messageDialog(title,lines,actions,signal,{focusCancel=false,profile}={}
     const close=()=>dialog.close('');
     dialog.onclose=()=>{
       signal.removeEventListener('abort',close);
-      const original=space?.value==='document'&&dialog.returnValue===actions.at(-1)[0];
-      dialog.remove();resolve(original?'document':dialog.returnValue);
+      const action=dialog.returnValue;
+      dialog.remove();
+      resolve(action==='psd'||action==='ora'
+        ?{layered:action,retainProfile:space?.value==='document',keepPlaced:extent?.value==='keep'}
+        :action);
     };
     document.body.append(dialog);dialog.showModal();
     signal.addEventListener('abort',close,{once:true});
@@ -72,11 +89,14 @@ export function chooseEmbeddedComposite(file,reason,signal){
 
 export function chooseLayeredCopy(image,format,signal,profile){
   const label=formats[format];
+  const placed=image.layers.some(layer=>layer.kind==='image'&&layer.asset&&!layer.text&&!layer.embedded&&
+    !layer.rotation&&!layer.warp&&!layer.styles&&!layer.edgeDecontaminate&&!layer.writeChannel&&
+    (format==='psd'||!layer.maskEnabled));
   return messageDialog('导出分层 '+label,[
     image.name+'　'+image.width+' × '+image.height+' px　'+(profile?(image.bitDepth??8)+' 位':outputSpace(image)),
     '保留图层组、可见性、不透明度和常用混合模式。'+exportNotes[format],
     profile?'转为 sRGB 可能裁切超出色域的颜色。保留原配置时，请用支持 ICC 的软件打开。':'工程原稿不变。只需当前合成画面时可导出 PNG。'
-  ],[['','取消'],['png','导出 PNG'],[format,'导出 '+label]],signal,{profile});
+  ],[['','取消'],['png','导出 PNG'],[format,'导出 '+label]],signal,{profile,placed});
 }
 
 export function showLayeredWarnings(warnings,signal){
@@ -84,10 +104,10 @@ export function showLayeredWarnings(warnings,signal){
   return messageDialog('已打开分层画板',[...new Set(warnings)], [['ok','知道了']],signal);
 }
 
-export async function layeredOutput({id,revision,documentId},format,signal,originalSpace){
+export async function layeredOutput({id,revision,documentId},format,signal,originalSpace,onKept){
   const response=await fetch('/api/projects/'+id+'/paint/image-layered-export',{
     method:'POST',headers:{'Content-Type':'application/json'},signal,
-    body:JSON.stringify({revision,documentId,format,...(originalSpace&&{colorSpace:'document'})})
+    body:JSON.stringify({revision,documentId,format,...(originalSpace&&{colorSpace:'document'}),...(onKept&&{keepPlaced:true})})
   });
   if(response.status===204||response.status===409)throw Error('画板已变化，请重新导出');
   if(!response.ok){
@@ -98,5 +118,12 @@ export async function layeredOutput({id,revision,documentId},format,signal,origi
     await response.body?.cancel();
     throw Error('分层副本未保留画板颜色配置，请更新工作台后重试');
   }
-  return response.blob();
+  const count=Number(response.headers.get('X-Paint-Kept-Placed'));
+  if(onKept&&(!Number.isSafeInteger(count)||count<1)){
+    await response.body?.cancel();
+    throw Error('未确认保留原尺寸图层，请更新工作台后重试');
+  }
+  const blob=await response.blob();
+  if(!signal.aborted)onKept?.(count);
+  return blob;
 }
