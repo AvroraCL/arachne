@@ -101,6 +101,7 @@ async function verifyTraceGeometry(page){
     const {createPathTracingEngine}=await import('/path-tracing-engine.mjs');
     const {useRenderTextureAtlas}=await import('/render-texture-atlas.mjs');
     const {downloadGeometryPasses}=await import('/render-geometry-passes.mjs');
+    const {renderBands}=await import('/render-bands.mjs');
     const renderer=new T.WebGLRenderer(),h=16;
     const meshes=[],textures=[];
     function texture(offset=0,channel=0){
@@ -180,8 +181,8 @@ async function verifyTraceGeometry(page){
         if(performance.now()-start>30000)throw Error('等待透明材质渲染超时');
         if(engine.isCompiling)await new Promise(r=>setTimeout(r,10));
       }while(engine.samples<1);
-      const state={};
-      await downloadGeometryPasses(renderer,engine,scene,camera,null,10,{state,size:h,height:h,last:false});
+      const [band]=renderBands({width:w,height:h}),{state}=band;
+      await downloadGeometryPasses(renderer,engine,scene,camera,null,10,{...band,last:false});
       const pixels=new Float32Array(await new Blob(state.geometry).arrayBuffer());
       return cases.map(([name],i)=>{
         const x=i*16+8,y=8,pixel=new Float32Array(4);
