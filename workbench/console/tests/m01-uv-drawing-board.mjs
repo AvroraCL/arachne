@@ -34,9 +34,16 @@ await withUVBrowser(async({base,project,page,a,until})=>{
     assert.match(info,expected);
   };
   await a.load(project);
+  const reads=[];
+  page.on('request',r=>{
+    if(r.url().endsWith('/paint/mesh-edit')&&r.postDataJSON()?.preview)reads.push(r.postDataJSON());
+  });
+  const getWire=()=>overlay.evaluate(async e=>{await e.decode();return (await fetch(e.src)).text();});
   await a.menu('按 UV 新建画板');
   await page.getByRole('menuitem',{name:'UDIM 1012',exact:true}).click();
   await verify([2048,2048],/Porcelain.*UV 1.*1012/);
+  const firstWire=await getWire();
+  assert.deepEqual(reads,[],'new UV board must reuse the source edges');
   const created=await read();
   assert.equal(created.revision,before.revision+1);
   const [id]=Object.keys(created.paint.imageDocuments);
@@ -51,6 +58,9 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   await page.reload({waitUntil:'domcontentloaded'});
   await page.locator('[data-area-mode=drawing]:enabled').click();
   await verify([2048,2048],/Porcelain.*UV 1.*1012/);
+  assert.ok(reads.some(r=>r.uvMaterial===name&&r.uvSet===0),'on reopen resolve against the saved mesh');
+  assert.equal(await getWire()===firstWire,true,'live wire differs from reloaded layout');
+  console.log('PASS immediate and reloaded UDIM 1012 SVG match');
   await board.getByLabel('图像文档画布').focus();
   await page.keyboard.press(process.platform==='darwin'?'Meta+z':'Control+z');
   await until(async()=>!(await read()).paint.imageDocuments?.[id],'撤销画板');
@@ -69,8 +79,10 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   await checkTrial();
   const copy=await read();
   assert.ok(!copy.paint.textureSets?.Trial);
+  reads.length=0;
   await a.menu('按 UV 新建画板');
   await verify([4096,4096],/Trial.*UV 2.*1001/);
+  assert.deepEqual(reads,[],'new secondary UV board must reuse the source edges');
   const other=await read();
   assert.equal(other.revision,copy.revision+1);
   assert.deepEqual(other.paint.textureSets,copy.paint.textureSets);

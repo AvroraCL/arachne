@@ -46,3 +46,21 @@ export function boardGuide(scope){
   }catch{}
   return null;
 }
+
+// Share the UV editor's exact wire only while it synchronously opens this
+// new board. Never leave a second mesh in the workspace or saved preferences.
+const opening=new WeakMap();
+export function openWithWire(board,wire,open){
+  if(!board||!wire.lines?.length)return open();
+  opening.set(board,wire);
+  try{return open();}
+  finally{opening.delete(board);}
+}
+export function openingWire(source){
+  const board=source.doc.paint.imageDocuments?.[source.documentId];
+  const wire=opening.get(board);
+  if(!wire||!source.current||source.id!==wire.id||source.revision!==wire.revision||
+      source.documentId!==wire.documentId||source.name!==wire.slot||source.page!==wire.page||
+      source.set!==wire.set||source.size[0]!==wire.size[0]||source.size[1]!==wire.size[1])return;
+  return wire;
+}

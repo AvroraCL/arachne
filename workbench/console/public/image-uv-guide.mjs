@@ -1,7 +1,7 @@
 import {createContextActions} from './area-chrome.mjs';
 import {textureLayout} from './texture-layout.mjs';
 import {boardUVReference,referenceState,referenceWarning} from './uv-drawing-reference.mjs';
-import {boardGuide,rememberBoardGuide} from './uv-drawing-board.mjs';
+import {boardGuide,rememberBoardGuide,openingWire} from './uv-drawing-board.mjs';
 import {drawingLinks} from './drawing-links.mjs';
 import {projectDocument} from './material-focus.mjs';
 
@@ -46,9 +46,10 @@ export function guideSource(doc,documentId,saved){
 
 async function load(source,signal,choices){
   if(source.current){
+    const wire=openingWire(source);
     const {currentGuide}=await import('./image-uv-current.mjs');
     signal.throwIfAborted();
-    return currentGuide(source,signal,choices);
+    return currentGuide(source,signal,choices,wire);
   }
   const query=source.name===source.primary?'':'?textureSet='+encodeURIComponent(source.name);
   const response=await fetch('/api/projects/'+source.id+'/paint/uv-layout'+query,{signal});

@@ -16,7 +16,23 @@ export async function readGuideMesh({id,name,revision,set},signal){
   return result;
 }
 
-export async function currentGuide(source,signal,choices){
+function wireSVG(points,lines,page,size,signal,outline){
+  const edges=outline?lines.filter(e=>e.boundary):lines;
+  if(!edges.length)throw Error('当前瓦片没有岛边界，请切换到线稿');
+  return layoutSvg(points,edges,page,size,()=>signal.throwIfAborted(),true);
+}
+
+export async function currentGuide(source,signal,choices,opening){
+  if(opening&&opening.mesh.positionVersion===opening.version){
+    const {mesh,lines,page,sets,set,pages,wire}=opening;
+    const svg=await wireSVG(mesh.points,lines,page,source.size,signal,source.outline);
+    signal.throwIfAborted();
+    // Large pages yield while encoding. Drop a wire changed mid-export.
+    if(mesh.positionVersion===opening.version){
+      choices({sets,set,pages,page,wire});
+      return svg;
+    }
+  }
   const result=await readGuideMesh(source,signal);
   return currentGuideLines(result,source.layout,source.size,source.page,signal,choices,source.outline,true);
 }
@@ -32,9 +48,7 @@ export function currentGuideLines(result,layout,size,page,signal,choices,outline
   if(!available.length)throw Error('没有可显示的 UV 线');
   if(!groups.has(selected))throw Error('当前瓦片为空，请切换到其他瓦片');
   const lines=groups.get(selected);
-  const edges=outline?lines.filter(e=>e.boundary):lines;
-  if(!edges.length)throw Error('当前瓦片没有岛边界，请切换到线稿');
-  const svg=layoutSvg(mesh.points,edges,selected,size,()=>signal.throwIfAborted(),true);
+  const svg=wireSVG(mesh.points,lines,selected,size,signal,outline);
   if(!checkReference)return svg;
   return Promise.all([svg,wireSignature(mesh,lines,signal)]).then(([blob,wire])=>{
     signal.throwIfAborted();

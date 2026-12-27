@@ -109,9 +109,10 @@ function crossed(first,last,emit){
   }
 }
 
-export function layoutEdges(mesh,only,edges=mesh.edges){
+export function layoutEdges(mesh,only,edges=mesh.edges,occupied){
   const {ids}=chartPages(mesh),pages=new Map();
   const add=(n,e)=>{
+    occupied?.add(n);
     if(only&&only!==n)return;
     if(!pages.has(n))pages.set(n,[]);
     pages.get(n).push(e);

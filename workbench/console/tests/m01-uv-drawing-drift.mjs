@@ -29,9 +29,14 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   const board=page.locator('.editor-area[data-editor=image]:visible').first();
   await a.load(project);
   await choose('4');
+  let meshReads=0;
+  page.on('request',r=>{
+    if(r.url().endsWith('/paint/mesh-edit')&&r.postDataJSON()?.preview)meshReads++;
+  });
   await menu('按所选 UV 新建画板');
   try{await board.locator('img.document-uv-guide').waitFor({timeout:12000});}
   catch(e){console.log((await page.locator('body').innerText()).slice(-450));throw e;}
+  assert.equal(meshReads,0,'selected UV should not download the mesh again');
   const created=await read();
   const [[id,image]]=Object.entries(created.paint.imageDocuments);
   const [saved]=image.selections;

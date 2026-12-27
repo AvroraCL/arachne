@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {drawingBoardPlan,rememberBoardGuide,boardGuide} from '../public/uv-drawing-board.mjs';
+import {drawingBoardPlan,rememberBoardGuide,boardGuide,openWithWire,openingWire} from '../public/uv-drawing-board.mjs';
 import {imageDocumentOperation,imageDocumentLimit} from '../public/image-documents.mjs';
 import {guideSource} from '../public/image-uv-guide.mjs';
 
@@ -40,4 +40,24 @@ test('UV board limits reject invalid sizes and preserve long slot names without 
   assert.throws(()=>drawingBoardPlan(doc,{...target,size:[8193,2048]}),/8192/);
   for(let i=2;i<imageDocumentLimit;i++)doc.paint.imageDocuments[i]={};
   assert.throws(()=>drawingBoardPlan(doc,target),/最多/);
+});
+
+test('the editor lends its wire only while opening that exact new board',()=>{
+  const doc={id:'A',revision:12,source:{material:'Paint',format:'glb'},paint:{layers:[],assets:{}}};
+  const {operations,documentId}=drawingBoardPlan(doc,target);
+  for(const op of operations)imageDocumentOperation(doc.paint,op);
+  const scope=JSON.stringify([doc.id,documentId]);
+  const board=doc.paint.imageDocuments[documentId];
+  const source=guideSource(doc,documentId,{...target,scope,material:target.slot,current:true});
+  const wire={...target,id:'A',revision:12,documentId,lines:[{}]};
+  assert.equal(openingWire(source),undefined);
+  openWithWire(board,wire,()=>{
+    assert.equal(openingWire(source),wire);
+    for(const stale of [{id:'B'},{revision:13},{documentId:'other'},{current:false},{set:0},
+      {page:1001},{name:'Paint'},{size:[8192,1024]},{doc:structuredClone(doc)}])
+      assert.equal(openingWire({...source,...stale}),undefined);
+  });
+  assert.equal(openingWire(source),undefined);
+  assert.throws(()=>openWithWire(board,wire,()=>{throw Error('interrupted');}),/interrupted/);
+  assert.equal(openingWire(source),undefined);
 });

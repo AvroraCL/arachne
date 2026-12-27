@@ -430,7 +430,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       const scope={slot,set,mode,ids:selected},version=mesh.positionVersion;
       pending=true;
       try{
-        const {rememberBoardGuide}=await import('./uv-drawing-board.mjs');
+        const {rememberBoardGuide,openWithWire}=await import('./uv-drawing-board.mjs');
         const {boardUVReference,wireSignature}=await import('./uv-drawing-reference.mjs');
         const {drawingSelectionPlan,uvSelectionCommand,confirmUVMask:allowMask,captureUVFaces}=await import('./uv-drawing-selection.mjs');
         if(signal.aborted)return;
@@ -450,7 +450,9 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
           message='已保存至「'+image.name+'」的已存选区：'+op.patch.name;
           return;
         }
-        const edges=tiles.length===1?new Map([[1001,mesh.edges]]):layoutEdges(mesh,targets.length===1?page:undefined);
+        const occupied=tiles.length===1?new Set([1001]):new Set();
+        const edges=tiles.length===1?new Map([[1001,mesh.edges]]):
+          layoutEdges(mesh,targets.length===1?page:undefined,mesh.edges,occupied);
         const plan=drawingSelectionPlan(project.document,mesh,scope,targets,edges,{selection,allowMask});
         if(!plan)return;
         const faces=selection?captureUVFaces(mesh,scope):undefined;
@@ -467,8 +469,12 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
           if(!rememberBoardGuide(JSON.stringify([origin.id,entry.documentId]),entry.prefs))persistent=false;
         if(signal.aborted||project.document?.id!==origin.id)return;
         pending=false;
-        const {documentId,layerId,selectionName}=plan.boards[0];
-        bridge.openImage(documentId,layerId,{uvBoard:true,selectionName});
+        const {documentId,layerId,selectionName,prefs}=plan.boards[0];
+        const board=project.document.paint.imageDocuments?.[documentId];
+        openWithWire(board,{id:origin.id,revision:origin.revision+1,documentId,slot,set,sets,
+          page:prefs.page,pages:tiles.filter(n=>occupied.has(n)),size:targets[0].size,
+          mesh:before,version,lines:edges.get(prefs.page),wire:prefs.anchor.wire
+        },()=>bridge.openImage(documentId,layerId,{uvBoard:true,selectionName}));
         if(!persistent)ctx.error(Error('已创建画板，本机存储不足，UV 参考设置仅在当前窗口生效'));
       }finally{pending=false;if(!signal.aborted)refresh();}
     };
