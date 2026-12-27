@@ -1308,7 +1308,7 @@ export function selectionHasShape(rect,polygon){
   return Boolean(kernel.selection_has_shape(coordinatePointer,coordinatePointer+32,count));
 }
 
-export function liveStrokeWindow(edits,visible,bleed=0,displayed=0){
+export function liveStrokeWindow(edits,visible,bleed=0,displayed=0,savedStrip=false){
   if(!visible||edits.some(({stroke})=>stroke.symmetry))return;
   const length=7+edits.reduce((total,{stroke})=>total+4+stroke.stamps.length*2,0);
   const data=coordinates(length);
@@ -1321,7 +1321,8 @@ export function liveStrokeWindow(edits,visible,bleed=0,displayed=0){
     data[offset++]=stroke.stamps.length;
     offset=writePairs(data,offset,stroke.stamps);
   }
-  if(kernel.plan_live_stroke_window(coordinatePointer,length,bleed,displayed))return Array.from(data.subarray(0,3));
+  const dimensions=kernel.plan_live_stroke_window(coordinatePointer,length,bleed,displayed,savedStrip);
+  if(dimensions)return Array.from(data.subarray(0,dimensions===4?4:3));
 }
 
 export function liveBoundedWindow(bounds,frame,visible,limit){
@@ -2112,7 +2113,7 @@ export const canDisplayLiveFrame=(...args)=>Boolean(kernel.can_display_live_fram
 export const validLiveFrameBytes=(...args)=>Boolean(kernel.valid_live_frame_bytes(...args));
 export function liveTileRows(window,canvas){
   const data=coordinates(6);
-  kernel.plan_live_tile_rows(coordinatePointer,...window,...canvas);
+  kernel.plan_live_tile_rows(coordinatePointer,window[0],window[1],window[2],...canvas,window[3]??window[2]);
   return data;
 }
 export const processImageMoveRun=request=>projectJSON('process_image_move_run',request);

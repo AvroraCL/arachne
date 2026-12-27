@@ -264,16 +264,17 @@ fn validate_image(request: Image) -> Result<(), &'static str> {
     {
         return Err("笔刷局部底图范围无效");
     }
-    let move_strip = window_only == true
-        && (moving || isolated)
+    // A saved composite may fit a narrow strip, just like a moving
+    // foreground. Drafts and isolated masks still require square windows.
+    let strip = window_only == true
+        && (moving || isolated) != document_view
         && !has_edits
         && !inspect
-        && !document_view
         && serde_json::from_value::<[usize; 4]>(window.clone()).is_ok_and(valid_move_strip);
     if !window_only.is_boolean()
         || window_only == true && !has_window
         || has_window
-            && (!move_strip && !valid_window(&window, &[256, 512, 768, 1024, 1536, 2048])
+            && (!strip && !valid_window(&window, &[256, 512, 768, 1024, 1536, 2048])
                 || isolated && (has_edits || inspect)
                 || before_adjustment
                 || !has_edits && resolution != 256

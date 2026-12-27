@@ -229,6 +229,8 @@ test('saved tile rows are clipped to the document and retain each buffer stride'
   assert.deepEqual([...liveTileRows([48,8,64],frame)],[2112,0,192,33,256,240]);
   assert.deepEqual([...liveTileRows([112,30,64],frame)],[0,3552,48,19,256,240]);
   assert.deepEqual([...liveTileRows([0,0,32],frame)],[0,0,0,0,0,0]);
+  assert.deepEqual([...liveTileRows([48,8,96,13],frame)],[3136,0,240,5,384,240]);
+  assert.deepEqual([...liveTileRows([72,8,5,48],frame)],[160,32,20,33,20,240]);
 });
 
 test('an editable cover title with a solid color overlay can use native move pixels',()=>{
@@ -1129,6 +1131,30 @@ test('successive confirmed strokes share one complete window when a new gesture 
   const {window,revision}=requests[1].data;
   assert.equal(revision,3);
   assert.ok(window[0]<.45*4096&&window[0]+window[2]>.53*4096);
+});
+
+test('saved strokes keep their full dirty rectangle, even across two filter tiles',async t=>{
+  const {view,requests,configure,revise}=fixture(t,true,{rgba:true});
+  t.after(()=>view.dispose());
+  const w=2048,h=128;
+  configure({nativeCanvas:true,documentId:'ink',patchLayer:'color',detailDelay:60_000,
+    imageGeometry:{width:w,height:h,frame:[0,0,w,h]},strokeBleed:8});
+  view.retryDetail();
+  requests[0].resolve(new Response(new Uint8Array(w*h*4).fill(41)));
+  await new Promise(resolve=>setImmediate(resolve));
+  const stroke={op:'image',action:'stroke',layerId:'color',target:'pixels',
+    stroke:{radius:3/4096,stamps:[[0,30/4096],[1800/4096,30/4096]]}};
+  revise(2);view.update(null,stroke);
+  const {window,windowOnly,documentView}=requests[1].data;
+  assert.ok(windowOnly&&documentView);
+  assert.deepEqual(window,[0,14,1816,32]);
+  requests[1].resolve(new Response(new Uint8Array(window[2]*window[3]*4).fill(87),
+    {headers:{'X-Paint-Window':window.join(',')}}));
+  await new Promise(resolve=>setImmediate(resolve));
+  const {pixels,request}=view.getFrame();
+  assert.equal(request.revision,2);
+  for(const [x,y,value] of [[0,13,41],[0,14,87],[1815,45,87],[1816,45,41],[0,46,41]])
+    assert.equal(pixels[(y*w+x)*4],value);
 });
 
 test('dirty regions accumulate filter margins above the painted layer only',()=>{

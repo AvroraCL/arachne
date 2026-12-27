@@ -287,6 +287,12 @@ test('dropper windows and partial move strips preserve blur, masks and samples a
     const query={...request,window,windowOnly:true,...(width<=101?{sampleScope:'merged'}:{isolatedImageLayer:'ink'})};
     const tile=invoke('image-preview',imageDocumentInput(doc,query));
     const expected=await sharp(width<=101?png:ink).extract({left,top:top-1920,width,height}).ensureAlpha().raw().toBuffer();
+    const saved={...request,window,windowOnly:true,documentView:true};
+    const merged=invoke('image-preview',imageDocumentInput(doc,saved));
+    const composite=await sharp(png).extract({left,top:top-1920,width,height}).ensureAlpha().raw().toBuffer();
+    assert.equal(merged[0],87);
+    assert.ok(merged.subarray(1).equals(composite),'saved strip mismatch at '+window);
+    assert.throws(()=>imageDocumentInput(doc,{...saved,inspectMask:'ink'}),/局部预览范围无效/);
     assert.equal(tile[0],87);assert.ok(expected.some(Boolean));
     assert.ok(tile.subarray(1).equals(expected),'dropper mismatch at '+window);
   }

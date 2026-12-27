@@ -383,11 +383,12 @@ pub extern "C" fn plan_live_tile_rows(
     canvas_y: f64,
     width: f64,
     height: f64,
+    tile_height: f64,
 ) {
     let left = (canvas_x - x).max(0.0);
     let top = (canvas_y - y).max(0.0);
     let right = (canvas_x + width - x).min(side);
-    let bottom = (canvas_y + height - y).min(side);
+    let bottom = (canvas_y + height - y).min(tile_height);
     if right <= left || bottom <= top {
         *output = [0.0; 6];
         return;

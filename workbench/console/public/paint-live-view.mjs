@@ -219,9 +219,9 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
     imageSpace=displaySpace;
   }
 
-  function patchImage(pixels,side,space,warnGamut,displaySpace){
-    if(!needsDisplayRGB(space,warnGamut,displaySpace))return wrapRGBA(pixels,side,side,displaySpace);
-    const tile=ctx.createImageData(side,side,{colorSpace:displaySpace});
+  function patchImage(pixels,width,space,warnGamut,displaySpace,height=width){
+    if(!needsDisplayRGB(space,warnGamut,displaySpace))return wrapRGBA(pixels,width,height,displaySpace);
+    const tile=ctx.createImageData(width,height,{colorSpace:displaySpace});
     writeDisplayRGB(tile.data,pixels,space,warnGamut,displaySpace);
     return tile;
   }
@@ -423,15 +423,15 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
       }
       if(reply==='tile'){
         if(!isCurrent())return;
-        const side=window[2];
+        const [,,tileWidth,tileHeight=tileWidth]=window;
         const [ox,oy]=documentFrame(request.imageGeometry);
         const [width,height]=previewDimensions(request.imageGeometry,detailSize);
-        if(!validLiveFrameBytes(next.length,side,side,true)||canvas.width!==width||canvas.height!==height||!image)throw Error('局部预览尺寸无效');
+        if(!validLiveFrameBytes(next.length,tileWidth,tileHeight,true)||canvas.width!==width||canvas.height!==height||!image)throw Error('局部预览尺寸无效');
         if(request.savedWindow){
           // The receipt advances exactly one saved edit. Keep the untouched
           // document pixels and replace the display bytes when held separately.
           const space=request.inspectMask?null:request.colorSpace;
-          const tile=patchImage(next,side,space,context().gamutWarning,imageSpace);
+          const tile=patchImage(next,tileWidth,space,context().gamutWarning,imageSpace,tileHeight);
           const [source,destination,length,rows,sourceStride,destinationStride]=liveTileRows(window,[ox,oy,width,height]);
           const updateDisplay=image.data.buffer!==baseFrame.pixels.buffer;
           for(let row=0,start=source,offset=destination;row<rows;row++,start+=sourceStride,offset+=destinationStride){
@@ -915,7 +915,8 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
         }
         if(savedInk){
           // Use the whole stroke, including off-screen stamps and mask feather.
-          const box=liveStrokeWindow(savedInk.edits,[[0,detailSize],[0,detailSize]],state.strokeBleed);
+          const strip=!!state.imageGeometry&&!state.inspectMask;
+          const box=liveStrokeWindow(savedInk.edits,[[0,detailSize],[0,detailSize]],state.strokeBleed,0,strip);
           if(box){requestFrame(state,null,detailSize,box);return;}
         }
       }

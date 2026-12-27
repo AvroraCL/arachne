@@ -1,6 +1,6 @@
 //! Local drawing preview windows on the full editing grid.
 
-use crate::document_dimensions::GRID;
+use crate::document_dimensions::{valid_move_strip, GRID};
 
 const SIDES: [f64; 6] = [256., 512., 768., 1024., 1536., 2048.];
 
@@ -35,14 +35,16 @@ fn centered(ranges: [[f64; 2]; 2], limit: f64, stroke: bool, output: &mut [f64])
 /// # Safety
 /// Buffer contains length initialized writable floats. After three output
 /// slots and two visible ranges, each stroke is radius, custom-tip flag,
-/// scatter, stamp count and that many xy pairs.
+/// scatter, stamp count and that many xy pairs. Returns 0 for a full frame,
+/// 3 for a square or 4 for a saved strip (reusing the first visible slot).
 #[no_mangle]
 pub unsafe extern "C" fn plan_live_stroke_window(
     buffer: *mut f64,
     length: usize,
     bleed: f64,
     displayed: usize,
-) -> bool {
+    saved_strip: bool,
+) -> usize {
     let data = unsafe { std::slice::from_raw_parts_mut(buffer, length) };
     let (output, payload) = data.split_at_mut(3);
     let (visible, mut strokes) = payload.split_at(4);
@@ -61,7 +63,7 @@ pub unsafe extern "C" fn plan_live_stroke_window(
         let first = displayed.saturating_sub(1);
         if displayed != 0 {
             if !next.is_empty() || displayed >= *count as usize {
-                return false;
+                return 0;
             }
             let diameter = 2. * radius * GRID;
             let budget = (128_000_000. / (diameter * diameter)).clamp(256., 16000.);
@@ -69,7 +71,7 @@ pub unsafe extern "C" fn plan_live_stroke_window(
             for pair in stamps.windows(4).step_by(2) {
                 length += (pair[2] - pair[0]).hypot(pair[3] - pair[1]) * GRID;
                 if length + 1. >= budget {
-                    return false;
+                    return 0;
                 }
             }
         }
@@ -88,7 +90,24 @@ pub unsafe extern "C" fn plan_live_stroke_window(
             GRID.min(visible[2 * axis + 1] + 24.).min(bounds[axis][1]),
         ]
     });
-    centered(ranges, 2048., true, output)
+    if saved_strip && ranges.iter().all(|[a, b]| a < b) {
+        // A run of widely spaced dabs or one long straight stroke would
+        // otherwise confirm an entire square full of untouched pixels.
+        // Keep the same tip, scatter and filter padding, plus one guard pixel.
+        let [[x, right], [y, bottom]] = ranges.map(|[a, b]| {
+            [(a.floor() - 1.).max(0.), (b.ceil() + 1.).min(GRID)]
+        });
+        let rect = [x, y, right - x, bottom - y];
+        if valid_move_strip(rect.map(|value| value as usize)) {
+            data[..4].copy_from_slice(&rect);
+            return 4;
+        }
+    }
+    if centered(ranges, 2048., true, output) {
+        3
+    } else {
+        0
+    }
 }
 
 #[no_mangle]

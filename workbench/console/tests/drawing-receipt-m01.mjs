@@ -67,7 +67,12 @@ export async function checkDrawingReceipt({browser,origin,api,id,evidence,data})
       brushStats.materialRefreshes=0;
       new MutationObserver(()=>brushStats.materialRefreshes++).observe(document.querySelector('#asset-role'),{childList:true});
     });
-    const settled=[];
+    const settled=[],confirmed=[];
+    page.on('request',request=>{
+      if(!request.url().endsWith('/paint/image-live'))return;
+      const {revision,documentView,operation,operations,window}=request.postDataJSON();
+      if(revision>seed.revision&&documentView&&!operation&&!operations&&window)confirmed.push(window);
+    });
     for(let i=0;i<5;i++){
       const response=page.waitForResponse(r=>r.url().includes(command)&&!!r.request().postDataJSON().strokeRequestId);
       const begin=performance.now();
@@ -77,12 +82,32 @@ export async function checkDrawingReceipt({browser,origin,api,id,evidence,data})
       settled.push(Math.round(performance.now()-begin));
     }
     const saved=await api(base);
-    await ed.locator('.document-image-stage[data-preview-revision="'+saved.revision+'"]').waitFor();
+    const finalFrame=ed.locator('.document-image-stage[data-preview-revision="'+saved.revision+'"][data-preview-phase="ready"]');
+    await finalFrame.waitFor();
+    const last=(await finalFrame.getAttribute('data-stroke-window')).split(',').map(Number);
+    assert.ok(confirmed.length>0&&confirmed.every(w=>w.length===4&&w[3]<128),'horizontal dabs must not fetch square tiles');
+    assert.deepEqual(last,confirmed.at(-1));
+    // Independent native frame through the same browser color and alpha conversion.
+    const differences=await cv.evaluate(async(canvas,{url,revision})=>{
+      const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({revision,documentId:'history8k',resolution:4096,documentView:true})});
+      if(!response.ok)throw Error('Could not read reference image');
+      const bytes=new Uint8ClampedArray(await response.arrayBuffer());
+      const {width,height}=canvas,actual=canvas.getContext('2d');
+      const options={colorSpace:actual.getContextAttributes().colorSpace};
+      const reference=new OffscreenCanvas(width,height).getContext('2d',options);
+      reference.putImageData(new ImageData(bytes,width,height,options),0,0);
+      const a=actual.getImageData(0,0,width,height,options).data,b=reference.getImageData(0,0,width,height,options).data;
+      let count=0;
+      for(let i=0;i<b.length;i++)if(a[i]!==b[i])count++;
+      return count;
+    },{url:base+'/paint/image-live',revision:saved.revision});
+    assert.equal(differences,0,'saved brush strips and the full native render must match');
     const {bind,thumbnail,materialRefreshes}=await page.evaluate(()=>brushStats);
     assert.deepEqual(strokes(saved).slice(0,-5),strokes(seed));
     assert.equal(strokes(saved).length,strokes(seed).length+5);
     assert.deepEqual(errors,[]);
-    console.log('Brush timings in ms and largest JSON character counts',JSON.stringify({settled,bind,thumbnail,materialRefreshes}));
+    console.log('Brush timings in ms and largest JSON character counts',JSON.stringify({settled,bind,thumbnail,materialRefreshes,confirmed,differences}));
     assert.equal(materialRefreshes,0,'an unbound drawing stroke must not rebuild hidden material controls');
     assert.ok(bind>0&&bind<2048&&thumbnail>0&&thumbnail<65536);
     await ed.locator('.area-menu>summary').click();

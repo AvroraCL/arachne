@@ -1,7 +1,8 @@
-// Run with node tests/bench-drawing-history.mjs [project.arcd] [stroke count] [--burst[=12] | --preview | --preview-mask].
+// Run with node tests/bench-drawing-history.mjs [project.arcd] [stroke count] [--burst[=12] | --preview | --preview-mask | --saved-strips].
 // --burst tests a continuous series of deferred brush edits and explicit save.
 // --preview replays the same densely inked source inside moving windows.
 // --preview-mask repeats window, isolated mask and thumbnail requests on the same paths.
+// --saved-strips compares square and exact confirmations of the same spread of dabs.
 // Set ARACHNE_PAINT_KERNEL to compare native builds on the same input.
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -13,7 +14,7 @@ import {createTestRun} from './test-run-directory.mjs';
 const args=process.argv.slice(2);
 const burst=args.find(arg=>arg==='--burst'||arg.startsWith('--burst='));
 const mask=args.includes('--preview-mask');
-const [archiveArg,countArg]=args.filter(arg=>arg!==burst&&arg!=='--preview'&&arg!=='--preview-mask');
+const [archiveArg,countArg]=args.filter(arg=>arg!==burst&&arg!=='--preview'&&arg!=='--preview-mask'&&arg!=='--saved-strips');
 const archive=path.resolve(archiveArg||path.resolve(import.meta.dirname,'../../../examples/m01/M-01.arcd'));
 const count=Number(countArg??96);
 assert.ok(Number.isInteger(count)&&count>=1&&count<=126,'choose 1–126 strokes');
@@ -109,6 +110,39 @@ async function preview(id,doc){
     pixelHash:hashes.digest('hex')}));
 }
 
+async function savedStrips(doc){
+  const {liveStrokeWindow}=await import('../public/uv-selection-geometry.mjs');
+  const dots=Array.from({length:5},(_,i)=>op('stroke',{layerId,target:'pixels',
+    stroke:{uv:true,opacity:.9,flow:.7,spacing:.18,hardness:.9,radius:32/8192,
+      color:'#3377ef',erase:false,stamps:[[.2+i*.1,.55]]}}));
+  const saved=await run(doc,dots);
+  const previews=[false,true].map(strip=>{
+    const window=liveStrokeWindow(dots,[[0,4096],[0,4096]],0,0,strip);
+    return {window,times:[],bytes:0};
+  });
+  const [square,strip]=previews;
+  assert.equal(strip.window.length,4);
+  for(let i=0;i<7;i++){
+    for(const p of (i%2?[strip,square]:previews)){
+      const start=performance.now();
+      const bytes=await livePaint(imageDocumentInput(saved,{revision:saved.revision,documentId,
+        resolution:256,window:p.window,windowOnly:true,documentView:true}));
+      if(i)p.times.push(performance.now()-start);
+      assert.equal(bytes[0],87);
+      p.pixels=bytes.subarray(1);
+      p.bytes=p.pixels.length;
+    }
+    const [x,y,side]=square.window,[left,top,w,h]=strip.window;
+    assert.ok(strip.bytes<square.bytes&&strip.bytes===w*h*4&&strip.pixels.some(Boolean));
+    for(let row=0;row<h;row++){
+      const start=((row+top-y)*side+left-x)*4;
+      assert.ok(strip.pixels.subarray(row*w*4,(row+1)*w*4).equals(square.pixels.subarray(start,start+w*4)));
+    }
+  }
+  console.log(JSON.stringify({archive:path.basename(archive),strokes:count,pointsPerStroke:points,
+    cacheBytes:(await textureCacheStats()).ram,frames:previews.map(p=>({window:p.window,bytes:p.bytes,medianMs:median(p.times)}))}));
+}
+
 function asMask({stroke,...edit}){
   const {color,erase,...brush}=stroke;
   return {...edit,target:'mask',stroke:{...brush,value:0}};
@@ -127,6 +161,7 @@ async function benchmark(){
   let doc=await run(read(id),fixture);
   const expected=signature(doc);
   assert.ok(ink(doc).strokes.some(s=>s.strokeBlock),'exercise packed brush data');
+  if(args.includes('--saved-strips'))return savedStrips(doc);
   if(args.includes('--preview'))return preview(id,doc);
   if(burst)return brushBurst(id,doc);
   const values=[1,.75,.835,.8,.4795,.18,.7,.46,.1605];
