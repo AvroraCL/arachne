@@ -14,7 +14,7 @@ type Range = [usize; 2]; // [first, past last) in material corner order
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Scope {
     id: String,
-    runs: Vec<Range>,
+    pub(super) runs: Vec<Range>,
 }
 
 fn layout(job: &Job, positions: &[[f64; 2]]) -> [u8; 32] {
@@ -69,6 +69,12 @@ impl Selection {
             after: layout(job, dst),
             runs: Vec::new(),
         })
+    }
+    pub fn cleared(&self) -> Self {
+        Self {
+            runs: Vec::new(),
+            ..*self
+        }
     }
     pub fn include(&mut self, i: usize) {
         if self.runs.len() > MAX_RUNS {

@@ -123,6 +123,21 @@ try{
     const union=ready.paint.uvTransfers.find(r=>r.tileMaterial===material).sheet;
     assert.deepEqual(union.assets.toSorted(),entries.map(e=>e.id).toSorted());
 
+    // A manual reset is distinct from Undo. Restore component 2 and then 1
+    // without repacking. The authored bytes must still be recoverable.
+    const back=await forkProject(ready.id,ready,'M-01 UV reset',{copyPaintAssets:true});
+    const reset=async(doc,part)=>{
+      const points=part.vertices.map(([u,v],i)=>[i,u,v]);
+      await editProjectMesh(doc,{revision:doc.revision,operation:{type:'uvEdit',material,
+        keepPaint:true,changes:[{node:part.node,primitive:part.primitive,points}]}});
+      return read(doc.id);
+    };
+    const undoSecond=await reset(back,second);
+    assert.deepEqual(bindings(undoSecond.paint.textureLayout[material].tiles[0]),bindings(mapped));
+    const both=await reset(undoSecond,original[0]);
+    const recovered=bindings(both.paint.textureLayout[material].tiles[0]);
+    console.log('M-01 recovered originals',recovered.filter((v,i)=>v===entries[i].id).length);
+    assert.deepEqual(recovered,entries.map(e=>e.id));
     const operation={type:'uvAtlas',method:'pack',material,margin:4,compact:true,rotate:true,
       selection:scaledLayout.map(p=>[...new Set(p.islands)]),tile:1001,
       size:[size,size],transferTile:true,keepPaint:true};

@@ -229,6 +229,7 @@ pub fn prepare_uv_tile(config: &Path) -> Result<Vec<Asset>> {
     fs::create_dir(&stage)?;
     let mut scratch = vec![0; 64 * 1024];
     let mut records = Vec::new();
+    let mut restored_layout = None;
     let mut output = Vec::with_capacity(job.assets.len());
     // Newly painted channels may start at a later UV than untouched masks.
     // Build one lookup at a time so peak memory is independent of group count.
@@ -259,7 +260,7 @@ pub fn prepare_uv_tile(config: &Path) -> Result<Vec<Asset>> {
             records.push(if map.is_some() {
                 Some(group.record(&job, &moved)?)
             } else {
-                None
+                group.residual(&job, &moved, &mut restored_layout)?
             });
         }
     }

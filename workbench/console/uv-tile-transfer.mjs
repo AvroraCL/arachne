@@ -97,10 +97,10 @@ function remember(paint,material,plan,origins,output){
   for(const [i,origin] of origins.entries()){
     const group=plan.groups[i];
     const current=group.indices.map(k=>output[k].id);
-    if(!origin){
+    if(!origin||origin.restored===true){
       if(current.some((id,j)=>!authorized(group,id,j)))throw Error('瓦片原图未能恢复');
       for(const id of current)restored.add(id);
-      continue;
+      if(!origin)continue;
     }
     const {from,at,assets}=origin;
     if(typeof from!=='string'||!from||!digest(at)||!Array.isArray(assets)||assets.length!==current.length||

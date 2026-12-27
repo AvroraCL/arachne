@@ -19,6 +19,9 @@ pub(super) struct Origin {
     scope: Option<Scope>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sheet: Option<Sheet>,
+    // Reply only: the preceding image was verified and reused, not staged.
+    #[serde(skip_deserializing)]
+    restored: bool,
 }
 
 // Additional origin for a future pack of separately edited components.
@@ -39,6 +42,12 @@ fn encode(points: &[[f64; 2]]) -> Result<String> {
         }
     }
     Ok(STANDARD.encode(bytes.into_inner()?.finish()?))
+}
+
+fn part_key(hash: &mut Sha256, node: usize, primitive: usize) {
+    hash.update(b"tile-part-v1");
+    hash.update((node as u64).to_le_bytes());
+    hash.update((primitive as u64).to_le_bytes());
 }
 
 fn update(hash: &mut Sha256, corner: usize, points: &[[f64; 2]]) {
@@ -103,9 +112,7 @@ pub(super) fn compact(job: &Job) -> Result<Moved> {
             if job.remember {
                 if keyed {
                     for hash in [&mut before, &mut after] {
-                        hash.update(b"tile-part-v1");
-                        hash.update((node as u64).to_le_bytes());
-                        hash.update((primitive as u64).to_le_bytes());
+                        part_key(hash, node, primitive);
                     }
                 }
                 if let Some(old) = legacy.as_mut() {
@@ -265,6 +272,66 @@ pub(super) fn groups(job: &mut Job, moved: &Moved) -> Result<Vec<Group>> {
 }
 
 impl Group {
+    // Restoring the last component to its starting coordinates reuses the
+    // previous PNG. Other components in that image may still be resized.
+    // Rebuild their exact part-local keys so subsequent resets can recover
+    // the *first* image too. No new UV history if everything is restored.
+    pub fn residual(
+        self,
+        job: &Job,
+        moved: &Moved,
+        layout: &mut Option<Vec<[f64; 2]>>,
+    ) -> Result<Option<Origin>> {
+        let (Some(sheet), Some(selection)) =
+            (self.origin.and_then(|o| o.sheet), moved.selection.as_ref())
+        else {
+            return Ok(None);
+        };
+        if layout.is_none() {
+            *layout = Some(decode(&job.to)?);
+        }
+        let target = layout.as_deref().unwrap();
+        let mut original = decode(&sheet.from)?;
+        let mut retained = selection.cleared();
+        let mut hash = Sha256::new();
+        let (mut start, mut part, mut cursor, mut kept) = (0, 0, 0, 0);
+        // The sheet was constructed by Selection::union from validated
+        // material ranges in this very transaction.
+        for [a, b] in sheet.scope.runs {
+            if a >= b || b > target.len() || b - a > original.len() - cursor {
+                return Err("瓦片复位范围无效".into());
+            }
+            for i in (a..b).step_by(3) {
+                let current = &target[i..i + 3];
+                if current != &original[cursor..cursor + 3] {
+                    while i >= start + job.parts[part][2] {
+                        start += job.parts[part][2];
+                        part += 1;
+                    }
+                    let [node, primitive, _] = job.parts[part];
+                    part_key(&mut hash, node, primitive);
+                    update(&mut hash, i - start, current);
+                    retained.include(i);
+                    original.copy_within(cursor..cursor + 3, kept);
+                    kept += 3;
+                }
+                cursor += 3;
+            }
+        }
+        if kept == 0 {
+            return Ok(None);
+        }
+        let at = digest_hex(hash.finalize());
+        Ok(Some(Origin {
+            from: encode(&original[..kept])?,
+            scope: retained.record(&at),
+            at,
+            assets: sheet.assets,
+            sheet: None,
+            restored: true,
+        }))
+    }
+
     pub fn record(self, job: &Job, moved: &Moved) -> Result<Origin> {
         if let Some(prior) = self.origin {
             return Ok(prior);
@@ -272,6 +339,7 @@ impl Group {
         Ok(Origin {
             from: encode(&moved.src)?,
             sheet: self.pending,
+            restored: false,
             scope: moved
                 .selection
                 .as_ref()
@@ -448,6 +516,28 @@ mod tests {
         assert!(full.sheet.is_none());
         assert_eq!(full.assets, ["a".repeat(64)]);
         assert_eq!(decode(&full.from).unwrap(), [A, B, A].concat());
+    }
+
+    #[test]
+    fn partial_reset_leaves_the_first_component_available() {
+        let step = |src: [Face; 2], dst: [Face; 2], id: &str, origin| {
+            let mut work = job(&src, &dst, origin);
+            work.parts = vec![[5, 1, 3], [8, 2, 3]];
+            work.assets = vec![id.repeat(64)];
+            work
+        };
+        let first = lookup(step([A, B], [A, C], "a", None)).unwrap().1;
+        let second = lookup(step([A, C], [B, C], "b", first)).unwrap().1;
+        let mut reset = step([B, C], [A, C], "c", second);
+        let moved = compact(&reset).unwrap();
+        let group = groups(&mut reset, &moved).unwrap().remove(0);
+        assert_eq!(group.origin.as_ref().unwrap().assets, ["b".repeat(64)]);
+        let residual = group.residual(&reset, &moved, &mut None).unwrap().unwrap();
+        assert!(residual.restored);
+        assert_eq!(decode(&residual.from).unwrap(), B);
+        let (projection, record) = lookup(step([A, C], [A, B], "b", Some(residual))).unwrap();
+        assert!(projection.is_none());
+        assert_eq!(record.unwrap().assets, ["a".repeat(64)]);
     }
 
     #[test]
