@@ -202,3 +202,18 @@ test('native mask combination preserves frozen transforms and applies inverse to
   assert.equal(back.nativeStack.length,2);
   assert.deepEqual(back.nativeStack.at(-1).offset,[0,0]);
 });
+
+test('native feather remains editable without blurring the stored source or individual combined masks',()=>{
+  const {region,canvas,assets,mask}=sample({nativeSize:[677,256]});
+  const soft={...region,feather:2};
+  const edit=selectionMask(soft,true,canvas,assets);
+  assert.deepEqual(edit.patch,{...mask().patch,maskFeather:2});
+  const nativeStack=nativeSelectionStack(region,{source:'alpha',layerId:'source',operation:'add'},canvas,assets);
+  const joined={...soft,outline:{}};
+  rememberSelectionAlpha(joined,{nativeStack},canvas,assets);
+  const capture=selectionMask(joined,true,canvas,assets);
+  assert.equal(capture.action,'captureClippedMask');
+  assert.equal(capture.patch.maskFeather,2);
+  assert.ok(capture.nativeStack.every(step=>step.mask.maskFeather===undefined));
+  assert.equal(selectionMask({...soft,coverage:'other'},true,canvas,assets).action,'createMask');
+});

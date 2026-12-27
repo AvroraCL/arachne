@@ -17,6 +17,12 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
     if(!response.ok)throw Error(await response.text());
     return Buffer.from(await response.arrayBuffer());
   };
+  const samples=async (png,model)=>{
+    const image=sharp(png,{ignoreIcc:true});
+    assert.equal((await image.metadata()).depth,'ushort');
+    const raw=await image.toColourspace(model).raw({depth:'ushort'}).toBuffer();
+    return new Uint16Array(raw.buffer,raw.byteOffset,raw.byteLength/2);
+  };
   const fill=(layerId,rect,erase=false,opacity=1)=>operation('stroke',{layerId,target:'pixels',
     stroke:{rect,uv:true,color:'#f56322',opacity,erase}});
   // Render a true 1 px line alongside M-01's reduced serials in Arachne.
@@ -39,6 +45,8 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   assert.equal(asset.width,width);
   const shifted=[.125,top+32/width,.875,1-top-64/width];
   await post(add('src8','image',{name:'透明度来源',asset:asset.id}),
+    add('soft8','pixel',{name:'原生羽化参考',visible:false,maskEnabled:true,maskBase:0,maskFeather:2,
+      maskRaster:{asset:asset.id,channel:'alpha',rect:[0,top,1,1-top]}}),
     add('gray8','pixel',{name:'停用蒙版',visible:false,maskEnabled:false,maskBase:1,
       maskRaster:{asset:asset.id,channel:'gray',rect:shifted}}),add('dst8','pixel',{name:'接收图层'}));
   const page=await browser.newPage({viewport:{width:1570,height:970}});
@@ -68,7 +76,31 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   await editor.getByLabel('图像文档画布',{exact:true}).focus();
   await page.keyboard.press(cmd+'+z');
   await until(async()=>!(await target()).maskEnabled,'撤销高分辨率透明度蒙版');
-  await page.getByRole('toolbar',{name:'选区操作栏'}).getByRole('button',{name:'创建蒙版',exact:true}).waitFor();
+  const toolbar=page.getByRole('toolbar',{name:'选区操作栏'});
+  const feather=async value=>{
+    const control=toolbar.locator('input[aria-label=羽化半径]');
+    const wrapper=control.locator('..');
+    await wrapper.dblclick({timeout:3000});
+    const entry=wrapper.getByLabel('输入数值',{exact:true});
+    await entry.fill(String(value),{timeout:3000});
+    await entry.press('Enter');
+    assert.equal(Number(await control.inputValue()),value);
+  };
+  await toolbar.getByRole('button',{name:'创建蒙版',exact:true}).waitFor();
+  await feather(2);
+  await toolbar.getByRole('button',{name:'创建蒙版',exact:true}).click();
+  await until(async()=>(await target()).maskEnabled,'从羽化选区创建蒙版');
+  const softened=await samples(await write({maskLayerId:'dst8'}),'grey16');
+  const reference=await samples(await write({maskLayerId:'soft8'}),'grey16');
+  const softDiff=softened.reduce((n,v,i)=>n+(v!==reference[i]),0);
+  console.log('M-01 precise feather',{softDiff},probe(softened),probe(reference));
+  assert.equal(softDiff,0);
+  assert.equal((await target()).maskFeather,2);
+  assert.equal((await target()).maskRaster.asset,asset.id);
+  await editor.getByLabel('图像文档画布',{exact:true}).focus();
+  await page.keyboard.press(cmd+'+z');
+  await until(async()=>!(await target()).maskEnabled,'撤销羽化蒙版');
+  await feather(0);
   await editor.getByRole('button',{name:'蒙版隐藏',exact:true}).click();
   await until(async()=>(await target()).maskRaster?.inverted,'从工具栏反向创建蒙版');
   const inverse=await mask();
@@ -114,12 +146,6 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   await post(operation('removeMask',{layerId:'dst8'}),
     update('ink8',{visible:false}),update('line8',{visible:false}),
     update('src8',{scale:.63,rotation:1.8,stretch:[-1,.78]}));
-  const samples=async (png,model)=>{
-    const image=sharp(png,{ignoreIcc:true});
-    assert.equal((await image.metadata()).depth,'ushort');
-    const raw=await image.toColourspace(model).raw({depth:'ushort'}).toBuffer();
-    return new Uint16Array(raw.buffer,raw.byteOffset,raw.byteLength/2);
-  };
   const rgba16=await samples(await write({pngDepth:16}),'rgb16');
   const visible=rgba16.filter((_,i)=>i%4===3);
   assert.equal(visible.length,width*height);

@@ -90,9 +90,10 @@ export function rememberSelectionAlpha(region,request,board,assets){
   if(ref)sources.set(region.outline,{...ref,coverage:region.coverage,nativeSize:region.nativeSize,nativeOrigin:region.nativeOrigin});
 }
 
-function original(region){
+function original(region,forMask=false){
   const ref=sources.get(region?.outline);
-  if(ref&&!region.feather&&ref.coverage===region.coverage)return ref;
+  if(!ref||ref.coverage!==region.coverage)return;
+  if(!region.feather||forMask&&(ref.nativeSize||ref.direct?.nativeSize))return ref;
 }
 
 // A recovered hairline can be narrower than one editing cell. Report the
@@ -177,15 +178,18 @@ export function rememberInverseSelection(region,previous,canvasRect){
 }
 
 export function selectionMask(region,reveal,board,assets){
-  const ref=original(region);
+  // Keep the pristine native bitmap. Its ordinary editable mask-feather
+  // parameter runs once at output density, after compositing or cropping.
+  const ref=original(region,true);
+  const feather=region?.feather?{maskFeather:region.feather}:{};
   if(ref&&same(ref.frame,documentClip(board))){
     if(ref.stack){
       const nativeStack=stackWithInversion(ref.stack,!!ref.inverted!==!reveal);
-      return {action:'captureClippedMask',nativeStack,patch:nativeStack[0].mask};
+      return {action:'captureClippedMask',nativeStack,patch:{...nativeStack[0].mask,...feather}};
     }
     const image=assets[ref.asset];
     if(image&&image.width===ref.width&&image.height===ref.height)
-      return {action:ref.clipped?'captureClippedMask':'updateLayer',patch:maskPatch(ref,reveal)};
+      return {action:ref.clipped?'captureClippedMask':'updateLayer',patch:{...maskPatch(ref,reveal),...feather}};
   }
   return {action:'createMask',reveal,...(region&&{rect:region.rect,...uvShapePayload(region)})};
 }

@@ -8,7 +8,10 @@ import {hasImageLayerMask} from './public/image-documents.mjs';
 export async function captureClippedMask(doc,body,operation,signal,
   {fields,applyImageDrafts,imageExportInput,withBakedImageAsset,writePaintAsset,applyOperations,selectionStackInput}){
   const {documentId,layerId,patch,nativeStack}=fields(operation,['op','action','documentId','layerId','patch','nativeStack']);
-  fields(patch,['maskEnabled','maskBase','maskRaster','maskTransform']);
+  fields(patch,['maskEnabled','maskBase','maskRaster','maskTransform','maskFeather']);
+  const {maskFeather,...rawMask}=patch;
+  if(maskFeather!==undefined&&(!Number.isFinite(maskFeather)||maskFeather<0||maskFeather>256))
+    throw Error('蒙版羽化无效');
   const {operations,revision}=body;
   // The UI may first remove the old mask or add an adjustment or fill, and may
   // restore an unlinked mask after the change. Never run unrelated edits.
@@ -25,7 +28,8 @@ export async function captureClippedMask(doc,body,operation,signal,
   const replace=patch=>operations.map(o=>o===operation?{op:'image',documentId,layerId,action:'updateLayer',patch}:o);
   // Reuse the normal draft and mask validators, locks, asset lookup and
   // render path. No incoming filename or arbitrary export options are used.
-  const draft=applyImageDrafts(doc,documentId,replace(patch));
+  // Capture the original hard edge, not an already blurred bitmap.
+  const draft=applyImageDrafts(doc,documentId,replace(rawMask));
   const combined=nativeStack!==undefined&&selectionStackInput(doc,documentId,nativeStack);
   // An older native binary must fail with “missing mask” rather than
   // silently saving only the first source of a multi-layer selection.
@@ -38,7 +42,7 @@ export async function captureClippedMask(doc,body,operation,signal,
   return withBakedImageAsset(doc,input,'选区蒙版',signal,png=>{
     if(png.entry.width!==board.width||png.entry.height!==board.height)throw Error('蒙版快照尺寸无效');
     const maskRaster={asset:png.entry.id,channel:'gray',rect:documentClip(board)};
-    const edits=replace({maskEnabled:true,maskBase:combined?0:patch.maskBase,maskRaster});
+    const edits=replace({maskEnabled:true,maskBase:combined?0:patch.maskBase,maskRaster,...(maskFeather&&{maskFeather})});
     return writePaintAsset(doc,revision,png,'从选区创建蒙版',next=>applyOperations(next,edits)).document;
   });
 }
