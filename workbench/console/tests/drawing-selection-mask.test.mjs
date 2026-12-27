@@ -238,3 +238,11 @@ test('named selections retain source precision only for native, unmodified board
   assets[asset].sha256='0'.repeat(64);
   assert.throws(()=>savedSelectionMask(saved,canvas,assets),/原精度蒙版/);
 });
+
+test('16-bit named selections keep grayscale samples even on the regular editing grid',()=>{
+  const {region,canvas,mask}=sample({board:{width:4096,height:2048,bitDepth:16}});
+  const soft={...region,feather:3};
+  assert.deepEqual(savedSelectionStack(soft,canvas),[{operation:'replace',invert:false,mask:mask().patch}]);
+  assert.equal(savedSelectionStack(soft,{...canvas,bitDepth:8}),undefined);
+  assert.equal(savedSelectionStack(soft,{...canvas,width:4000}),undefined);
+});

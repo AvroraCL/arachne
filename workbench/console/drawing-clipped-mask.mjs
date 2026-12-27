@@ -15,8 +15,8 @@ export function saveNativeSelection(doc,operation,signal,
   if(!patch?.coverage||!patch.outline||patch.outline.nativeMask!==undefined)throw Error('高精度选区快照无效');
   const draft=applyImageDrafts(doc,documentId,[edit]);
   const board=draft.paint.imageDocuments[documentId];
-  const combined=selectionStackInput(doc,documentId,nativeStack);
-  const input={...combined.input,nativeMaskStack:combined.stack,maskLayerId:'combinedSelection',pngDepth:16};
+  const combined=selectionStackInput(doc,documentId,nativeStack,{snapshot:true});
+  const input={...combined.input,nativeMaskStack:combined.stack,maskLayerId:combined.stack?'combinedSelection':'source0',pngDepth:16};
   input.paint.imageDocuments[documentId].bitDepth=16;
   return withBakedImageAsset(doc,input,'已存选区',signal,png=>{
     if(png.entry.width!==board.width||png.entry.height!==board.height)throw Error('选区快照尺寸无效');

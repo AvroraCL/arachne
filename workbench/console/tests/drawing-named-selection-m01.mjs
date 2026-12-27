@@ -7,8 +7,12 @@ import path from 'node:path';
 import sharp from 'sharp';
 import {importProjectFile} from '../release-support/windows/project-file.mjs';
 
-export async function checkNamedSelection({browser,origin,api,id,data,until}){
-  const documentId='pins',width=8192,height=256;
+export async function checkNamedSelection(ctx){
+  for(const width of [4096,8192])await roundTrip(ctx,width);
+}
+
+async function roundTrip({browser,origin,api,id,data,until},width){
+  const documentId='pins'+width,height=256,name='原生选区 '+width;
   const base='/api/projects/'+id,op=(action,fields)=>({op:'image',documentId,action,...fields});
   const post=async(...operations)=>api(base+'/paint/commands',{revision:(await api(base)).revision,operations});
   const source=new Uint16Array(width*height*4);
@@ -25,7 +29,7 @@ export async function checkNamedSelection({browser,origin,api,id,data,until}){
     assert.equal(changed,-1,'changed alpha at '+changed+' '+source[4*changed+3]+' → '+pixels[changed]);
   };
   const {asset}=await api(base+'/paint/assets',{revision:(await api(base)).revision,name:'刻线.png',data:png.toString('base64')});
-  await post(op('create',{patch:{name:'原生选区',width,height,bitDepth:16}}),
+  await post(op('create',{patch:{name,width,height,bitDepth:16}}),
     op('addLayer',{layerId:'mark',kind:'image',patch:{asset:asset.id}}),
     op('addLayer',{layerId:'target',kind:'pixel'}));
   const page=await browser.newPage({viewport:{width:1600,height:980}}),cmd=process.platform==='darwin'?'Meta':'Control';
@@ -35,7 +39,7 @@ export async function checkNamedSelection({browser,origin,api,id,data,until}){
   const screen=async project=>{
     await page.goto(origin+'/paint.html?project='+project);
     await page.locator('[data-area-mode=drawing]').click();
-    await editor.getByRole('tab',{name:'原生选区'}).click();
+    await editor.getByRole('tab',{name}).click();
     await row('target').locator('.document-layer-select').click();
     await editor.getByRole('button',{name:'矩形选区',exact:true}).click();
   };
@@ -85,13 +89,13 @@ export async function checkNamedSelection({browser,origin,api,id,data,until}){
     assert.equal(edited.paint.assets[key].purpose,'selection');
     const snapshot=project=>readFileSync(path.join(data,'projects',project,'assets','paint-'+key+'.png'));
     await checkPixels(snapshot(id));
-    const job=await api(base+'/paint/backup',{requestId:'selection-archive',revision:edited.revision});
+    const job=await api(base+'/paint/backup',{requestId:'selection-archive-'+width,revision:edited.revision});
     const completed=await until(async()=>{
       const result=await api(base+'/jobs/'+job.id);
       if(result.status==='failed')throw Error(result.error);
       return result.status==='completed'&&result;
-    },'保存 8K 选区',120000);
-    const file=path.join(data,'selection.arcd');
+    },'保存选区 '+width,120000);
+    const file=path.join(data,documentId+'.arcd');
     const archive=await fetch(new URL(completed.archiveUrl,origin));
     assert.equal(archive.status,200);
     await pipeline(archive.body,createWriteStream(file));
@@ -105,7 +109,7 @@ export async function checkNamedSelection({browser,origin,api,id,data,until}){
 
     // Simulate a pending cleanup in a separate, inactive copy of the asset store.
     // Only the named selection points at the asset after registry pruning.
-    const offline=path.join(data,'selection-cleanup'),dir=path.join(offline,'projects',restored);
+    const offline=path.join(data,'selection-cleanup-'+width),dir=path.join(offline,'projects',restored);
     const manifest=JSON.parse(readFileSync(path.join(data,'projects',restored,'project.json'),'utf8'));
     delete manifest.paint.assets[key];
     mkdirSync(path.join(dir,'assets'),{recursive:true});
@@ -132,6 +136,6 @@ export async function checkNamedSelection({browser,origin,api,id,data,until}){
       body:JSON.stringify({revision:(await api(route)).revision,documentId,maskLayerId:'target'})});
     if(!result.ok)throw Error(await result.text());
     await checkPixels(Buffer.from(await result.arrayBuffer()));
-    console.log('PASS named selection after archive, original layer removed, 16-bit identical');
+    console.log('PASS named selection after archive, original layer removed, 16-bit identical',width);
   }finally{await page.close();}
 }

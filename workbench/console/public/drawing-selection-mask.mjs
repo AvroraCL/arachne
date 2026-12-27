@@ -51,7 +51,7 @@ function sourceReference(request,board,assets){
   if(!highDepth&&!transform&&!clipped&&width<=(rect[2]-rect[0])*editingSide&&height<=(rect[3]-rect[1])*editingSide)return;
   // A layer initially contained in the frame can acquire transparent
   // overhangs while nudging. Its original silhouette remains safe to move.
-  return {...raster,width,height,clipped,moved:!!request.nativeMask,rect:rect.slice(),frame};
+  return {...raster,width,height,highDepth,clipped,moved:!!request.nativeMask,rect:rect.slice(),frame};
 }
 
 function maskPatch(ref,reveal){
@@ -69,11 +69,12 @@ function stackWithInversion(stack,invert){
   return [...stack.slice(0,-1),{...last,invert:!last.invert}];
 }
 
-function boardStack(ref,board){
-  const side=editingSide*2;
+function boardStack(ref,board,{snapshot=false}={}){
+  const wide=board&&Math.max(board.width,board.height)>editingSide;
+  const side=wide?editingSide*2:editingSide;
   if(!ref||!board||!same(ref.frame,documentClip(board))||!ref.frame.every(v=>Number.isInteger(v*side))||
     ![board.width,board.height].every((n,i)=>n===(ref.frame[i+2]-ref.frame[i])*side)||
-    Math.max(board.width,board.height)<=editingSide)return;
+    !wide&&(!snapshot||!ref.highDepth||board.bitDepth!==16))return;
   return ref.stack?stackWithInversion(ref.stack,ref.inverted):
     [{operation:'replace',invert:false,mask:maskPatch(ref,true)}];
 }
@@ -90,7 +91,7 @@ export function nativeSelectionStack(previous,request,board,assets){
 // Saving a named selection freezes its raw coverage once, not a list of
 // layer IDs. Keep feather editable and apply it only on the final mask.
 export function savedSelectionStack(region,board){
-  return boardStack(original(region,true),board);
+  return boardStack(original(region,true),board,{snapshot:true});
 }
 
 export function savedSelectionMask(saved,board,assets){
@@ -116,7 +117,7 @@ export function rememberSelectionAlpha(region,request,board,assets){
 function original(region,forMask=false){
   const ref=sources.get(region?.outline);
   if(!ref||ref.coverage!==region.coverage)return;
-  if(!region.feather||forMask&&(ref.nativeSize||ref.direct?.nativeSize))return ref;
+  if(!region.feather||forMask&&(ref.nativeSize||ref.direct?.nativeSize||ref.highDepth))return ref;
 }
 
 // A recovered hairline can be narrower than one editing cell. Report the

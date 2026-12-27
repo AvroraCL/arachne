@@ -1422,7 +1422,7 @@ function selectionSampleLayers(doc,image,request){
   fields(nativeMask,['maskRaster','maskTransform']);
   const id=nativeMask.maskRaster?.asset;
   if(source!=='mask'||operation!=='replace'||layerId!=='nativeSelection'||request.previous!==undefined||
-    Math.max(image.width,image.height)<=4096||typeof id!=='string'||!Object.hasOwn(doc.paint.assets,id))
+    (Math.max(image.width,image.height)<=4096&&image.bitDepth!==16)||typeof id!=='string'||!Object.hasOwn(doc.paint.assets,id))
     throw Error('高精度选区来源无效');
   const draft={layers:[],imageDocuments:{},assets:{[id]:doc.paint.assets[id]}};
   imageDocumentOperation(draft,{op:'image',documentId,action:'create',patch:{name:'选区',width:image.width,height:image.height}});
@@ -1433,10 +1433,12 @@ function selectionSampleLayers(doc,image,request){
 }
 // Synthetic mask layers exist only for this request. Validate placement,
 // channel and asset membership exactly like a real, editable mask.
-function selectionStackInput(doc,documentId,nativeStack){
+function selectionStackInput(doc,documentId,nativeStack,{snapshot=false}={}){
   const image=imageSourceDocument(doc,documentId);
+  const single=Math.max(image.width,image.height)<=4096;
   if(!Array.isArray(nativeStack)||nativeStack.length<1||nativeStack.length>imageLayerLimit||
-    Math.max(image.width,image.height)<=4096)throw Error('高精度选区组合无效');
+    single&&(!snapshot||image.bitDepth!==16||nativeStack.length!==1||nativeStack[0]?.invert!==false||
+      nativeStack[0].offset!==undefined))throw Error('高精度选区组合无效');
   const draft={layers:[],imageDocuments:{},assets:{}};
   imageDocumentOperation(draft,{op:'image',documentId,action:'create',patch:{name:'选区',width:image.width,height:image.height}});
   const operations=nativeStack.map((item,index)=>{
@@ -1456,7 +1458,9 @@ function selectionStackInput(doc,documentId,nativeStack){
   const lookup=new Map(draft.imageDocuments[documentId].layers.map(l=>[l.id,l]));
   const layers=operations.map((_,i)=>lookup.get('source'+i));
   const input=assembleImageInput(doc,documentId,image,{layers,assets:Object.keys(draft.assets),resolution:4096},[]);
-  return {input,stack:{nativeMaskOps:operations}};
+  // A 16-bit board on the regular editing grid only needs the original
+  // single mask. The 8K combiner samples a different grid.
+  return single?{input}:{input,stack:{nativeMaskOps:operations}};
 }
 export async function sampleImageSelection(doc,request,{signal}={}){
   if(request?.nativeMask===undefined&&request?.nativeStack===undefined)validateSelectionSample(request);

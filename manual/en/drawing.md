@@ -58,6 +58,8 @@ On boards larger than 4K or at 16-bit depth, create a mask directly from a place
 
 On a native 8K board, you can select a fine line alongside a broad shape. The selection bar reports the bounds in original pixels. The outline is a preview. Creating a mask directly uses the original transparency or grayscale values.
 
+On a native-size 8K or 16-bit board, load a selection from a placed image’s transparency or an unmodified bitmap mask. Use 已存选区 (Saved Selections) to store a separate 16-bit grayscale snapshot in the project. The selection keeps its position, grayscale values and feather radius even if you move or delete the source layer. If you resize or reposition the canvas, restore the original canvas first. Older selections retain their original precision.
+
 **Fill fine detail.** After loading a selection, press M and open 修改选区 (Modify Selection). When available, 新建精确填充层 (New Precise Fill Layer) creates a solid shape in the foreground color and uses the original transparency or grayscale as its mask. You can then edit the color and mask separately. Regular Fill still paints on the current layer’s editing grid.
 
 On a native 8K board, load a selection from a placed image or bitmap mask. Drag the selection or nudge it by one pixel with an arrow key. Hold Shift to move ten pixels. You can move a combined selection and then add more selections. Moving a cropped selection keeps the original off-board pixels hidden.
