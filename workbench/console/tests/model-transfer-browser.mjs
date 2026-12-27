@@ -6,7 +6,7 @@ import net from 'node:net';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 
-export async function verifyTransferDialog(directory,id,next){
+export async function verifyTransferDialog(directory,id,next,areas){
   const socket=net.createServer().listen(0,'127.0.0.1');
   await once(socket,'listening');
   const {port}=socket.address(),base='http://127.0.0.1:'+port;
@@ -60,6 +60,22 @@ export async function verifyTransferDialog(directory,id,next){
     assert.doesNotMatch(msg,/2\/0\/224|\[2, 0, 224\]/);
     assert.equal(requests.length,2);
     assert.ok(requests[1].endsWith('migration=preview'));
+    assert.deepEqual(await serverRead(),serverBefore);
+    await page.locator('.paint-menu summary').getByText('文件',{exact:true}).click();
+    const other=page.waitForEvent('filechooser');
+    await page.locator('#update-project-model').click();
+    await (await other).setFiles({name:'检查多个物体.glb',mimeType:'model/gltf-binary',buffer:areas});
+    await dialog.locator('[data-focus]:enabled').waitFor();
+    const samples=dialog.locator('.transfer-list button');
+    assert.equal(await samples.count(),8);
+    const first=await samples.first().locator('b').textContent();
+    await samples.nth(1).click();
+    await dialog.locator('[data-focus]:enabled').waitFor();
+    assert.notEqual(await dialog.locator('[aria-pressed=true] b').textContent(),first);
+    if(process.env.ARACHNE_REPORT_SCREENSHOT)await dialog.screenshot({path:process.env.ARACHNE_REPORT_SCREENSHOT.replace('.png','-areas.png')});
+    await dialog.locator('[data-cancel]').click();
+    await dialog.waitFor({state:'detached'});
+    assert.equal(requests.length,4);
     assert.deepEqual(await serverRead(),serverBefore);
     assert.deepEqual(errors,[]);
     console.log('PASS M-01 transfer inspector cancel preserved revision',serverBefore.revision);

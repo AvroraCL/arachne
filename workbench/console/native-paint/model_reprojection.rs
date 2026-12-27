@@ -83,6 +83,8 @@ fn faces(part: &ValidPrimitive<'_>, tiled: bool) -> Result<Vec<Face>> {
         .collect()
 }
 
+const MAX_EXAMPLES: usize = 8;
+
 #[derive(Default)]
 struct Acc {
     from: Vec<u8>,
@@ -91,6 +93,42 @@ struct Acc {
     removed: usize,
     examples: Vec<[usize; 3]>,
     reasons: Vec<&'static str>,
+    priority: [u8; MAX_EXAMPLES],
+}
+impl Acc {
+    // Keep the original first failure (also used by hard stops). Within
+    // the same fixed receipt budget, prefer a new object, then primitive,
+    // then a new cause on that primitive over adjacent identical failures.
+    fn miss(&mut self, at: [usize; 3], reason: &'static str) {
+        self.missed += 1;
+        let mut rank = 3;
+        for (prev, &hint) in self.examples.iter().zip(&self.reasons) {
+            if prev[0] != at[0] {
+                continue;
+            }
+            if prev[1] != at[1] {
+                rank = rank.min(2);
+            } else if hint != reason {
+                rank = 1;
+            } else {
+                rank = 0;
+                break;
+            }
+        }
+        let n = self.examples.len();
+        let slot = self.priority[..n].partition_point(|&p| p >= rank);
+        if slot == MAX_EXAMPLES {
+            return;
+        }
+        if n == MAX_EXAMPLES {
+            self.examples.pop();
+            self.reasons.pop();
+        }
+        self.priority[slot..].rotate_right(1);
+        self.priority[slot] = rank;
+        self.examples.insert(slot, at);
+        self.reasons.insert(slot, reason);
+    }
 }
 #[derive(Serialize)]
 struct Check {
@@ -217,13 +255,7 @@ fn match_faces(
                     }
                 }
             }
-            Err(reason) => {
-                acc.missed += 1;
-                if acc.examples.len() < 8 {
-                    acc.examples.push([node, primitive, index]);
-                    acc.reasons.push(reason);
-                }
-            }
+            Err(reason) => acc.miss([node, primitive, index], reason),
         }
     }
     acc.removed += used.into_iter().filter(|x| !*x).count();
@@ -441,6 +473,33 @@ mod tests {
         assert_eq!(acc.examples, vec![[1, 0, 0], [1, 0, 1]]);
         assert_eq!(acc.removed, 2);
         assert!(acc.from.is_empty());
+    }
+
+    #[test]
+    fn sample_different_objects_primitives_and_causes_before_more_of_the_same() {
+        let mut acc = Acc::default();
+        for i in 0..100 {
+            acc.miss([5, 0, i], patch::OVERLAP);
+        }
+        acc.miss([5, 0, 100], patch::GAP);
+        acc.miss([5, 1, 0], patch::OVERLAP);
+        for i in 0..100 {
+            acc.miss([10, 0, i], patch::OVERLAP);
+        }
+        assert_eq!(acc.missed, 202);
+        assert_eq!(acc.examples.len(), MAX_EXAMPLES);
+        assert_eq!(
+            acc.examples[..5],
+            [[5, 0, 0], [10, 0, 0], [5, 1, 0], [5, 0, 100], [5, 0, 1]]
+        );
+        assert_eq!(acc.reasons[3], patch::GAP);
+        for i in 11..50 {
+            acc.miss([i, 1, 0], patch::GAP);
+        }
+        assert_eq!(acc.examples.len(), MAX_EXAMPLES);
+        assert_eq!(acc.examples[0], [5, 0, 0]);
+        assert_eq!(acc.examples[MAX_EXAMPLES - 1], [16, 1, 0]);
+        assert_eq!(acc.reasons[MAX_EXAMPLES - 1], patch::GAP);
     }
 
     #[test]

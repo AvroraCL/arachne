@@ -22,6 +22,16 @@ const material=original.source.material;
 function edit(kind){
   const file=unpack(bytes),out=writer(file.doc,file.bin);
   const parts=file.doc.meshes.flatMap(m=>m.primitives).filter(p=>file.doc.materials[p.material].name===material);
+  if(kind==='areas'){
+    // The upper housing has hundreds of triangles. It must not crowd
+    // another object's problems out of the fixed-size report.
+    for(const p of parts.slice(0,2)){
+      const a=p.attributes,indices=rows(file,p.indices,'SCALAR',true);
+      a.POSITION=out.attribute(rows(file,a.POSITION,'VEC3').flatMap(([x,y,z])=>[x+2,y,z]),'VEC3',5126);
+      p.indices=out.attribute(indices.map((_,i)=>indices[i%3===2?i-2:i+1]),'SCALAR',5125);
+    }
+    return out.finish();
+  }
   if(kind==='restore'){
     for(const {attributes:a} of parts){
       a.TEXCOORD_0=out.attribute(rows(file,a.TEXCOORD_0,'VEC2').flatMap(([u,v])=>[1-u,v]),'VEC2',5126);
@@ -82,6 +92,17 @@ async function check(kind){
   await fs.writeFile(input,edit(kind));
   const current=read(id);
   const split=await send(current,'preview');
+  if(kind==='areas'){
+    const {missed,examples,checks}=split.summary.find(s=>s.material===material);
+    console.log(kind,missed,examples);
+    assert.equal(examples.length,8);
+    assert.ok(missed>8);
+    assert.notEqual(examples[1][0],examples[0][0]);
+    const {nodes}=unpack(bytes).doc;
+    examples.forEach(([node],i)=>assert.equal(checks[i].object,nodes[node].name));
+    assert.equal(read(id).revision,current.revision);
+    return;
+  }
   if(kind==='raise'){
     const result=split.summary.find(s=>s.material===material);
     console.log(kind,result);
@@ -107,7 +128,7 @@ async function check(kind){
   assert.equal(read(id).revision,before.revision);
   if(kind==='overlay'&&process.argv.includes('--browser')){
     const {verifyTransferDialog}=await import('./model-transfer-browser.mjs');
-    await verifyTransferDialog(tmp.path,id,await fs.readFile(input));
+    await verifyTransferDialog(tmp.path,id,await fs.readFile(input),edit('areas'));
   }
   if(kind==='distort'||kind==='overlay'){
     checkIssue(result,kind);
@@ -133,6 +154,7 @@ async function check(kind){
   assert.equal(read(id).source.reviewSource,before.source.reviewSource);
   travel(id,read(id).revision,'undo');
 }
+await check('areas');
 await check('overlay');
 await check('raise');
 await check('split');
