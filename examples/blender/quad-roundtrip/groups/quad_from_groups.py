@@ -36,6 +36,7 @@ from pathlib import Path
 
 import bmesh
 import bpy
+import numpy as np
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -66,71 +67,61 @@ def _objects():
     return [o for o in bpy.context.scene.objects if o.type == "MESH"]
 
 
-def _uv(layer, loop):
-    return None if layer is None else tuple(round(v, 6) for v in loop[layer].uv)
-
-
-def _plan(bm, groups, uv_layers):
-    """Decide every group from plain data before touching geometry.
-
-    Only indices and numbers are kept: BMesh element references do not survive
-    topology edits, so the merge step re-resolves them.
-
-    `uv_layers` is every layer on the mesh, not just the active one. A mesh can
-    carry a base map plus a lightmap or trim sheet, and the corners of the new quad
-    have to be written into all of them.
-    """
+def _plan(bm, groups, normals):
+    """Check every group before joining faces. Preserve unrelated corner data."""
     by_group = {}
     for index, group in enumerate(groups):
         if group is not None:
             by_group.setdefault(group, []).append(index)
+    uv_layers = list(bm.loops.layers.uv.values())
+    colors = list(bm.loops.layers.float_color.values()) + list(bm.loops.layers.color.values())
     planned, skipped = [], []
+    vertices = set()
     for group, triangles in sorted(by_group.items()):
+        def reject(reason):
+            skipped.append(dict(group=group[1], primitive=group[0], triangles=len(triangles), reason=reason))
+
         if len(triangles) != 2:
-            skipped.append(dict(group=group[1], primitive=group[0], triangles=len(triangles),
-                                reason="组内有 %d 个三角，只处理一对四边面" % len(triangles)))
+            reject("组内有 %d 个三角，只处理一对四边面" % len(triangles))
             continue
         first, second = (bm.faces[i] for i in triangles)
-        verts_first = [loop.vert.index for loop in first.loops]
-        verts_second = [loop.vert.index for loop in second.loops]
-        a, b, c = verts_first
-        d, e, f = verts_second
-        shared = None
-        for u, v in ((a, b), (b, c), (c, a)):
-            for p, q in ((d, e), (e, f), (f, d)):
-                if u == q and v == p:
-                    shared = (u, v)
-        if shared is None:
-            skipped.append(dict(group=group[1], primitive=group[0], triangles=2,
-                                reason="两个三角没有方向相反的公共边（顶点可能已分裂或绕向不一致）"))
+        if len(first.verts) != 3 or len(second.verts) != 3:
+            reject("面组中含非三角面")
             continue
-        if len({a, b, c, d, e, f}) != 4:
-            skipped.append(dict(group=group[1], primitive=group[0], triangles=2, reason="四个角点不互异"))
+        shared = set(first.edges) & set(second.edges)
+        if len(shared) != 1:
+            reject("两个三角没有唯一公共边（顶点可能已分裂）")
+            continue
+        edge = shared.pop()
+        if not edge.is_contiguous:
+            reject("公共边非流形或绕向不一致")
+            continue
+        if edge.seam or not edge.smooth or first.smooth != second.smooth:
+            reject("公共边有接缝、锐边或不同的平滑设置")
             continue
         if first.material_index != second.material_index:
-            skipped.append(dict(group=group[1], primitive=group[0], triangles=2,
-                                reason="两个三角属于不同材质槽"))
+            reject("两个三角属于不同材质槽")
             continue
-        u, v = shared
-        uvs, conflict = [], []
-        for layer in uv_layers:
-            first_uv = {loop.vert.index: _uv(layer, loop) for loop in first.loops}
-            second_uv = {loop.vert.index: _uv(layer, loop) for loop in second.loops}
-            if first_uv[u] != second_uv[u] or first_uv[v] != second_uv[v]:
-                conflict.append(layer.name)
-            uvs.append({**first_uv, **second_uv})
+        ring = frozenset((*first.verts, *second.verts))
+        if (len(ring) != 4 or ring in vertices
+                or any(len(f.verts) == 4 and frozenset(f.verts) == ring for f in edge.verts[0].link_faces)):
+            reject("四个角点不互异或存在重叠面")
+            continue
+        a, b = ({loop.vert: loop for loop in face.loops} for face in (first, second))
+        common = [(a[v], b[v]) for v in edge.verts]
+        conflict = [layer.name for layer in uv_layers
+                    if any(tuple(u[layer].uv) != tuple(v[layer].uv) for u, v in common)]
         if conflict:
-            skipped.append(dict(group=group[1], primitive=group[0], triangles=2,
-                                reason="共享边两端 UV 不一致（层 %s），并面会让贴图错位"
-                                       % "、".join(conflict)))
+            reject("共享边两端 UV 不一致（层 %s），并面会让贴图错位" % "、".join(conflict))
             continue
-        w1 = next(x for x in (a, b, c) if x not in (u, v))
-        w2 = next(x for x in (d, e, f) if x not in (u, v))
-        quad = [u, w2, v, w1]
-        planned.append(dict(group=group[1], primitive=group[0], faces=triangles,
-                            quad=quad, material=first.material_index,
-                            diagonal=0 if {u, v} == {quad[0], quad[2]} else 1,
-                            uvs=uvs))
+        if any(tuple(u[layer]) != tuple(v[layer]) for layer in colors for u, v in common):
+            reject("共享边两端的顶点色不一致")
+            continue
+        if normals is not None and any((u[normals] - v[normals]).length > 1e-3 for u, v in common):
+            reject("共享边两端的自定义法线不一致")
+            continue
+        vertices.add(ring)
+        planned.append((group, triangles, tuple(v.index for v in edge.verts)))
     return planned, skipped
 
 
@@ -144,58 +135,81 @@ def _int_layer(bm, name):
     return layer
 
 
+def _capture_normals(mesh, bm):
+    """Blender stores custom normals relative to the split-normal basis.
+    Save directions in object space before joining or cutting the diagonal.
+    """
+    if not mesh.has_custom_normals:
+        return None
+    name = "arachne_tmp_normal"
+    while name in mesh.attributes:
+        name += "_"
+    layer = bm.loops.layers.float_vector.new(name)
+    normals = np.empty((len(mesh.loops), 3), dtype=np.float32)
+    mesh.corner_normals.foreach_get("vector", normals.ravel())
+    for face, polygon in zip(bm.faces, mesh.polygons):
+        for loop, index in zip(face.loops, polygon.loop_indices):
+            loop[layer] = normals[index]
+    return layer
+
+
+def _write_mesh(mesh, bm, normals):
+    bm.normal_update()
+    bm.to_mesh(mesh)
+    mesh.update()
+    if normals is not None:
+        data = np.empty((len(mesh.loops), 3), dtype=np.float32)
+        saved = mesh.attributes[normals.name]
+        saved.data.foreach_get("vector", data.ravel())
+        mesh.attributes.remove(saved)
+        mesh.normals_split_custom_set(data)
+        mesh.update()
+
+
 def merge_object(obj, groups):
-    uv_names = [layer.name for layer in obj.data.uv_layers]
+    mesh = obj.data
     bm = bmesh.new()
-    bm.from_mesh(obj.data)
-    bm.verts.ensure_lookup_table()
-    bm.faces.ensure_lookup_table()
-    uv_layers = [layer for layer in (bm.loops.layers.uv.get(name) for name in uv_names)
-                 if layer is not None]
-    planned, skipped = _plan(bm, groups, uv_layers)
-    group_layer = _int_layer(bm, GROUP)
-    diagonal_layer = addon()._diagonal_layer(bm)
-    used = {index for item in planned for index in item["faces"]}
-    merged_groups = {(item["primitive"], item["group"]) for item in planned}
-    # Delete the source triangles first: BMesh element references do not survive
-    # face creation, and the interior edge must be gone before the quad is built.
-    bm.faces.ensure_lookup_table()
-    dead = [bm.faces[i] for i in sorted(used)]
-    bmesh.ops.delete(bm, geom=dead, context="FACES_ONLY")
-    bm.verts.ensure_lookup_table()
-    for item in planned:
-        face = bm.faces.new([bm.verts[index] for index in item["quad"]])
-        face.material_index = item["material"]
-        for layer, values in zip(uv_layers, item["uvs"]):
-            for loop in face.loops:
-                value = values.get(loop.vert.index)
-                if value is not None:
-                    loop[layer].uv = value
-        face[group_layer] = item["group"]
-        face[diagonal_layer] = item["diagonal"]
-    loose = [edge for edge in bm.edges if not edge.link_faces]
-    if loose:
-        bmesh.ops.delete(bm, geom=loose, context="EDGES")
-    bm.to_mesh(obj.data)
-    obj.data.update()
-    bm.free()
-    return dict(merged=len(planned), skipped=skipped, faces=len(obj.data.polygons),
-                groups=len(merged_groups))
+    try:
+        bm.from_mesh(mesh)
+        normals = _capture_normals(mesh, bm)
+        bm.faces.ensure_lookup_table()
+        planned, skipped = _plan(bm, groups, normals)
+        if planned:
+            group_layer = _int_layer(bm, GROUP)
+            diagonal_layer = addon()._diagonal_layer(bm)
+            bm.faces.ensure_lookup_table()
+            # Each face belongs to exactly one pair. Retain references to the
+            # unmodified pairs, since joins change face indices.
+            pairs = [(group, [bm.faces[i] for i in ids], edge) for group, ids, edge in planned]
+            for group, faces, edge in pairs:
+                smooth, material = faces[0].smooth, faces[0].material_index
+                face = bmesh.utils.face_join(faces)
+                face.smooth = smooth
+                face.material_index = material
+                face[group_layer] = group[1]
+                face[diagonal_layer] = 0 if face.verts[0].index in edge else 1
+            _write_mesh(mesh, bm, normals)
+        return dict(merged=len(planned), skipped=skipped, faces=len(mesh.polygons),
+                    groups=len(planned))
+    finally:
+        bm.free()
 
 
 def restore_object(obj):
     """Cut every recorded quad back into two triangles. Same splitter as the addon."""
+    mesh = obj.data
+    if DIAGONAL not in mesh.attributes:
+        return dict(restored=0, faces=len(mesh.polygons))
     bm = bmesh.new()
-    bm.from_mesh(obj.data)
-    bm.faces.ensure_lookup_table()
-    if bm.faces.layers.int.get(DIAGONAL) is None:
+    try:
+        bm.from_mesh(mesh)
+        normals = _capture_normals(mesh, bm)
+        _untouched, restored = addon()._split_recorded(bm)
+        if restored:
+            _write_mesh(mesh, bm, normals)
+        return dict(restored=restored, faces=len(mesh.polygons))
+    finally:
         bm.free()
-        return dict(restored=0, faces=len(obj.data.polygons))
-    _untouched, restored = addon()._split_recorded(bm)
-    bm.to_mesh(obj.data)
-    obj.data.update()
-    bm.free()
-    return dict(restored=restored, faces=len(obj.data.polygons))
 
 
 def _distinct_meshes():
