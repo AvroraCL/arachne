@@ -117,7 +117,7 @@ Mirror, Array and Solidify carry seam and sharp edge flags onto matching copies.
 
 When revising an array or similar modifier, the workbench replays downstream selections with unique geometry matches. Changed or ambiguous selections stop the edit and identify the conflicting step. Resizing an array retains vertex offsets and UV edits on surviving copies. Removing an edited copy stops the operation.
 
-Save a copy, apply pending modeling transforms and update the GLB from the File menu. Keep object names, hierarchy and material slots in order. If the UVs, triangle indices or vertex count changed, review the matched and unmatched face counts before confirming. Layers, masks and strokes remain editable. Cancel leaves the original untouched and you can undo an applied update.
+Save a copy, apply pending modeling transforms and update the GLB from the File menu. Keep object names, hierarchy and material slots in order. If the UVs, triangle indices or vertex count changed, review the matched and unmatched face counts before confirming. Layers, masks and strokes remain editable. Cancel leaves the original untouched and you can undo an applied update. Object location, rotation and scale locks survive both direct updates and paint transfers.
 
 For a parent change warning, check the indicated object in Blender. If it was a root object, use Alt+P in Object Mode and choose Clear Parent and Keep Transformation. Exclude any newly added empty parent on export while keeping original objects and meshes.
 

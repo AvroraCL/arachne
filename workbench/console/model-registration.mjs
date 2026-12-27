@@ -93,13 +93,14 @@ function copyGeometryMasks({source,paint},copies){
 
 function retainObjectSettings(paint,before,after,copies=[]){
   const collections=paint.sceneCollections,locks=collections?.transformLocks;
-  // Topology editing keeps node numbers stable and only appends nodes.
+  // Ordinary updates validate existing node IDs and topology edits only append nodes.
   // Locks use the model digest, which changes on every mesh commit.
   if(locks&&before!==after){
     for(const [key,mask] of Object.entries(locks))if(key.startsWith(before+':')){
       locks[after+key.slice(before.length)]=mask;delete locks[key];
     }
   }
+  if(!copies?.length)return;
   const names=new Set(Object.values(paint.objectNames??{}));
   for(const {from,node,name,sourceName} of copies){
     const map=paint.objectNames;
@@ -179,7 +180,8 @@ async function updateRegistration(doc,revision,input,scratch,{editPaint,material
     if(authoredTopology)delete next.modeling;
     freezeOriginalBinding(next.paint,oldSha);
     for(const transfer of transfers)if(transfer.from!==transfer.to)bindUVLayout(next,transfer);
-    if(migration)retainObjectSettings(next.paint,oldSha,registered.files[registered.reviewSource]);
+    // Authored topology handles appended objects alongside their source locks.
+    if(!authoredTopology)retainObjectSettings(next.paint,oldSha,registered.files[registered.reviewSource]);
     editPaint?.(next,registered);
     next.source=registered;
     if(rebound)next.modeling=rebound;
