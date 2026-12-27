@@ -3,7 +3,7 @@ import {validUVVertex,textureLayout,tileSize} from './texture-layout.mjs';
 import {atlasTiles} from './uv-atlas-tiles.mjs';
 import {selectionPage,editScope} from './uv-edit-scope.mjs';
 import {tilePaintBindings,insideTile} from './uv-tile-paint.mjs';
-import {navigationPages,pageIslands,centeredPage,pagePosition,pageDimensions} from './uv-page-navigation.mjs';
+import {navigationPages,pageIslands,centeredPage,pagePosition,pageDimensions,pixelReadout,tileOrigin} from './uv-page-navigation.mjs';
 import {uvTexturePages} from './uv-texture-pages.mjs';
 import {createEditorSidebar} from './editor-sidebar.mjs';
 import {createUVSidebar} from './uv-sidebar.mjs';
@@ -253,7 +253,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   const keepPaint=()=>uvSet===0&&!!options.keepPaint;
   let pageCache,confirmedPage;
   function currentPage(){
-    if(!mesh||uvSet||!vertices.size)return;
+    if(!mesh||!vertices.size)return;
     if(pageCache?.vertices!==vertices||pageCache.mesh!==mesh)
       pageCache={vertices,mesh,page:selectionPage(mesh,vertices)};
     return pageCache.page;
@@ -780,7 +780,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     };
     const related=mesh.triangles.filter(t=>(mode===3?selected.has(t.island):t.ids.some(i=>vertices.has(i)))&&Math.abs(area(t.ids))>1e-12);
     const restore=()=>{if(mesh===original){edit.restore();schedule();}};
-    showArrangeDialog({host:stage,uv:true,uvSize,kind:mode===3?'UV 岛':'顶点',bounds,active:groups.length-1,cursor,snap:options.snap,
+    showArrangeDialog({host:stage,uv:true,uvSize,uvTile:scope.page,uvOrigin:tileOrigin(scope.page),kind:mode===3?'UV 岛':'顶点',bounds,active:groups.length-1,cursor,snap:options.snap,
       signal,focus,restore,preview(axis,moves){
         if(mesh!==original||origin.revision!==project.document?.revision)
           throw Error('UV 数据或贴图尺寸已改变，请重新选择');
@@ -849,7 +849,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   stage.addEventListener('pointermove',e=>{
     if(!onCanvas(e))return;
     const xy=local(e);pointer=uv(xy);
-    coordinates.textContent=options.pixelUnits?Math.round(pointer[0]*resolution())+' × '+Math.round((1-pointer[1])*resolution(1))+' px':'U '+pointer[0].toFixed(3)+'   V '+(1-pointer[1]).toFixed(3);
+    coordinates.textContent=options.pixelUnits?pixelReadout(pointer,layout(),[resolution(),resolution(1)]):'U '+pointer[0].toFixed(3)+'   V '+(1-pointer[1]).toFixed(3);
     if(transform){preview(pointer,e);return;}
     if(!drag||drag.id!==e.pointerId)return;
     const [x,y]=drag.start,dx=xy[0]-x,dy=xy[1]-y;

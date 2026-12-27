@@ -16,6 +16,8 @@ Use UV → 导出 UV 布局 PNG to download a single tile or a ZIP of all tiles 
 
 Select islands, vertices or edges and press `Shift + W` for alignment and distribution. Fixed gaps use texture width on U and height on V. A gap of 8 on an 8K texture remains 8 pixels after saving. Pixel snapping does not round a manually entered gap again.
 
+When the selection sits on one UDIM page, the texture boundary reference identifies that page. Enable 图像 → 像素坐标 in the sidebar to work from its lower-left corner. The center of a 4K tile 1012 is 2048 × 2048 pixels. Turn off pixel coordinates to return to global U and V.
+
 ### Find both sides of a seam
 
 Use 选择 → 选择全部 UV 接缝 to select pairs of split UV edges that share a single model edge. Press `2` for edge selection. Pick one seam edge and press `Alt + L` to switch to the other side. Press again to return or use `Alt + Shift + L` to select both sides. These actions only change the selection. They do not move or weld UVs.

@@ -925,6 +925,27 @@ test('UV alignment uses axis-specific pixels and exact typed gaps, leaving model
   assert.equal(world.spacing,8);
 });
 
+test('UV alignment and pixel readouts stay local to each UDIM page on both axes',async()=>{
+  const {planEditorArrangement}=await import('../public/arrange-dialog.mjs');
+  const {tileOrigin,pixelReadout}=await import('../public/uv-page-navigation.mjs');
+  const layout={tiles:[{number:1012,size:4096},{number:1999,size:512}]};
+  const base=[8192,1024];
+  for(const [tile,[u,v]] of [[1001,[0,0]],[1012,[1,-1]],[1999,[8,-99]]]){
+    const uvOrigin=tileOrigin(tile);
+    assert.deepEqual(uvOrigin,[u,v]);
+    const bounds=[[[u+.125,u+.375],[v+.375,v+.5]]];
+    for(const axis of [0,1])for(const [action,t] of [['start',0],['center',.5],['end',1]]){
+      const {moves}=planEditorArrangement({bounds,axis,cursor:[0,0],uv:true,uvOrigin,reference:'zero',action});
+      const [a,b]=bounds[0][axis];
+      assert.equal(a+(b-a)*t+moves[0],uvOrigin[axis]+t);
+    }
+  }
+  assert.equal(pixelReadout([1.5,-.25],layout,base),'1012　2048 × 1024 px');
+  assert.equal(pixelReadout([8.25,-98.75],layout,base),'1999　128 × 384 px');
+  assert.equal(pixelReadout([.25,.125],layout,base),'2048 × 896 px');
+  assert.equal(pixelReadout([-.25,.125],layout,base),'-2048 × 896 px');
+});
+
 test('UV seams pair only manifold sides in the same primitive and leave unmatched selections intact',async()=>{
   const {uvSeamPartners,pairedUVSelection}=await import('../public/uv-topology.mjs');
   function part(primitive,options={}){

@@ -48,6 +48,34 @@ await withUVBrowser(async({base,project,page,a,until})=>{
     assert.match(await status.textContent(),/^100%.*UDIM 1012.*4096 × 4096/);
     await a.key('f');
   };
+  await a.key('Home');
+  await openMenu('视图');await item('定位瓦片').click();await item('UDIM 1012').click();
+  const box=await a.editor.getByLabel('UV 画布').boundingBox();
+  const point=initialLayout.flatMap(p=>p.vertices).find(([x,y])=>x>1.2&&x<1.4&&y>-.8&&y<-.6);
+  await a.key('1');await a.key('Alt+a');
+  const x=box.x+point[0]*box.width,y=box.y+point[1]*box.height;
+  await page.mouse.click(x,y);
+  assert.match(await a.summary.textContent(),/顶点 1 \/ /);
+  await a.key('Shift+w');
+  const align=page.locator('.arrange-dialog[open]');
+  await align.waitFor({state:'visible'});
+  const alignment=await align.locator('output').textContent();
+  await align.getByRole('button',{name:'取消'}).click();
+  await a.key('n');
+  await a.editor.getByRole('tab',{name:'图像',exact:true}).click();
+  const pixels=a.editor.getByRole('checkbox',{name:'像素坐标'});
+  await pixels.check();
+  const center=a.editor.locator('input[aria-label="中心 U"]');
+  const u=Number(await center.inputValue());
+  await a.key('n');
+  await page.mouse.move(x+1,y);
+  const pointer=await a.editor.locator('.uv-coordinates').textContent();
+  console.log('M-01 1012 align:',alignment,'center U:',u,'pointer:',pointer);
+  assert.match(alignment,/移动 1 个顶点/);
+  assert.ok(u>0&&u<4096);
+  assert.match(pointer,/1012/);
+  assert.ok(Math.abs(parseInt(pointer.split('1012').at(-1).trim())-u)<100);
+  assert.equal(await revision(),initial);
   await selectTile();
   let prompts=0;
   const confirm=async d=>{
@@ -83,6 +111,18 @@ await withUVBrowser(async({base,project,page,a,until})=>{
     const distance=layout[0].vertices[0][0]-initialLayout[0].vertices[0][0];
     assert.ok(Math.abs(distance*4096-1)<.001);
   });
+  await selectTile();
+  await a.key('n');
+  const initialU=Number(await center.inputValue());
+  assert.ok(initialU>0&&initialU<4096);
+  await saveAndUndo('local pixel input',async()=>{
+    await center.fill((initialU+1).toFixed(2));await center.press('Enter');
+  },layout=>{
+    const distance=layout[0].vertices[0][0]-initialLayout[0].vertices[0][0];
+    assert.ok(Math.abs(distance*4096-1)<.01);
+    assert.deepEqual(layout.at(-1),initialLayout.at(-1));
+  });
+  await a.key('n');
   await selectTile();await a.menu('松弛 UV');
   const dialog=page.locator('.uv-relax-dialog[open]');
   await dialog.locator('table').waitFor({state:'visible',timeout:20000});

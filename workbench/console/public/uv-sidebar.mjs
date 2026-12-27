@@ -1,3 +1,4 @@
+import {tileOrigin} from './uv-page-navigation.mjs';
 import {uvBounds} from './uv-topology.mjs';
 
 export function createUVSidebar({resolution,pages,options,cursor,button,make,toggle,toggles,apply,atlas,arrange,marking,update,fit,frameSelection,actual}){
@@ -27,7 +28,7 @@ export function createUVSidebar({resolution,pages,options,cursor,button,make,tog
     if(key==='keepPaint')input.title='UV 1 在同一瓦片内随动。1001 以外仅保留独立贴图和蒙版。';
     toggles.push([input,key]);
   };
-  let tilePixels;
+  let tilePixels,offset=[0,0];
   const unit=i=>options.pixelUnits?tilePixels??resolution(i):1;
   let bounds,ready=false;
   const transform=section(0,'UV 顶点'),summary=make('div','uv-panel-text');
@@ -38,8 +39,8 @@ export function createUVSidebar({resolution,pages,options,cursor,button,make,tog
       const value=input.valueAsNumber/unit(i);
       if(ready&&bounds&&Number.isFinite(value)){
         const {center:[u,v],width,height}=bounds;
-        if(i===0)apply([value-u,0]);
-        if(i===1)apply([0,1-value-v]);
+        if(i===0)apply([value+offset[0]-u,0]);
+        if(i===1)apply([0,1+offset[1]-value-v]);
         if(i===2&&value>0&&width)apply([0,0],0,value/width,1,true);
         if(i===3&&value>0&&height)apply([0,0],0,1,value/height,true);
       }
@@ -76,12 +77,13 @@ export function createUVSidebar({resolution,pages,options,cursor,button,make,tog
   row(display,button('适应',null,fit,'Home'),button('100%',null,actual),frame);
   const placement=section(2,'二维游标');
   const coords=['游标 U','游标 V'].map((label,i)=>field(placement,label,{type:'number',step:'any'},input=>{
-    if(Number.isFinite(input.valueAsNumber))cursor[i]=i?1-input.valueAsNumber/unit(i):input.valueAsNumber/unit(i);
+    if(Number.isFinite(input.valueAsNumber))cursor[i]=offset[i]+(i?1-input.valueAsNumber/unit(i):input.valueAsNumber/unit(i));
     update();
   }));
   const setCursor=point=>{cursor.splice(0,2,...point);update();};
+  const cursorPage=make('div','uv-panel-text');placement.append(cursorPage);
   const toSelected=button('到所选',null,()=>bounds&&setCursor(bounds.center));
-  row(placement,button('原点',null,()=>setCursor([0,1])),button('中心',null,()=>setCursor([.5,.5])),toSelected);
+  row(placement,button('原点',null,()=>setCursor([offset[0],offset[1]+1])),button('中心',null,()=>setCursor([offset[0]+.5,offset[1]+.5])),toSelected);
   const grid=section(2,'网格');
   check(grid,'grid','显示网格');check(grid,'fixedGrid','固定细分');
   const divisions=slider(grid,'divisions','细分数',2,128);
@@ -93,13 +95,16 @@ export function createUVSidebar({resolution,pages,options,cursor,button,make,tog
   }
   return ({mesh,vertices,keepPaint,pending,material,tool,tile,side})=>{
     tilePixels=side;
+    offset=tileOrigin(options.pixelUnits?tile:undefined);
+    cursorPage.hidden=!(tile&&options.pixelUnits);
+    cursorPage.textContent=cursorPage.hidden?'':'瓦片 '+tile+' 内的像素坐标';
     dimensions.textContent=tile?'UDIM '+tile+'　'+side+' × '+side+' px':resolution()+' × '+resolution(1)+' px';
     ready=!!mesh&&!pending;
     bounds=vertices.size?uvBounds(mesh.points,vertices):null;
-    summary.textContent=bounds?'已选 '+vertices.size+' 个顶点':'未选择 UV';
-    const values=bounds?[bounds.center[0],1-bounds.center[1],bounds.width,bounds.height]:[];
+    summary.textContent=bounds?'已选 '+vertices.size+' 个顶点'+(options.pixelUnits&&tile?'　瓦片 '+tile:''):'未选择 UV';
+    const values=bounds?[bounds.center[0]-offset[0],1+offset[1]-bounds.center[1],bounds.width,bounds.height]:[];
     inputs.forEach((input,i)=>{
-      input.max=String(unit(i)*(keepPaint&&!tile?1:i%2?100:10));
+      input.max=String(unit(i)*(keepPaint&&(!tile||options.pixelUnits)?1:i%2?100:10));
       input.dataset.scrubSpeed=options.pixelUnits?'1':'.01';
       input.dataset.scrubDisplayMax=String(unit(i)*Math.max(1,Math.ceil(values[i]??1)));
       input.disabled=!ready||!bounds||(i>=2&&!values[i]);
@@ -114,7 +119,7 @@ export function createUVSidebar({resolution,pages,options,cursor,button,make,tog
     unwrap.disabled=pack.disabled=!ready;
     mark.disabled=!ready;
     mark.textContent=vertices.size?'从所选 UV 创建参数化图形':'新建参数化图形';
-    show(coords[0],cursor[0],0);show(coords[1],1-cursor[1],1);
+    show(coords[0],cursor[0]-offset[0],0);show(coords[1],1+offset[1]-cursor[1],1);
     divisions.disabled=!options.fixedGrid||!options.grid;
   };
 }

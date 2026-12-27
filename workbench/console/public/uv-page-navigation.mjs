@@ -65,6 +65,21 @@ export function pagePosition(pages,{extent,width,height},aspect,side=0){
   return [scale/extent,[(1-left-right)*scale/2,(top+bottom-1)*scale*aspect/2]];
 }
 
+// Top-left origin in glTF coordinates. The editable pixel fields use
+// lower-left coordinates within the same page, just like the 1001 map.
+export function tileOrigin(number){
+  return number>1001?[(number-1001)%10,-Math.floor((number-1001)/10)]:[0,0];
+}
+
+export function pixelReadout([u,v],layout,base){
+  const cell=udimAt(u,v);
+  if(cell?.number>1001&&layout.tiles.some(t=>t.number===cell.number)){
+    const n=tileSize(layout,cell.number);
+    return cell.number+'　'+Math.round(cell.u*n)+' × '+Math.round((1-cell.v)*n)+' px';
+  }
+  return Math.round(u*base[0])+' × '+Math.round((1-v)*base[1])+' px';
+}
+
 export function pageDimensions(layout,page,base){
   if(page===1001||!layout.tiles.some(t=>t.number===page))return base;
   const side=tileSize(layout,page);

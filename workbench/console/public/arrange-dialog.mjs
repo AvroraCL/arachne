@@ -12,11 +12,11 @@ function caption(action,axis,uv){
 
 // UV coordinates are normalized per axis. A manually specified pixel gap
 // must remain exact even when the anchor edge is at a fractional pixel.
-export function planEditorArrangement({bounds,axis,action,active,cursor,reference,gap,snap,uv=false,uvSize=[4096,4096]}){
+export function planEditorArrangement({bounds,axis,action,active,cursor,reference,gap,snap,uv=false,uvSize=[4096,4096],uvOrigin=[0,0]}){
   const factor=uv?uvSize[axis]:1000;
   if(!Number.isFinite(factor)||factor<=0)throw Error('贴图尺寸无效');
   const intervals=bounds.map(item=>item[axis]),point=cursor[axis];
-  const refs={active:intervals[active],cursor:[point,point],zero:uv?[0,1]:[0,0]};
+  const refs={active:intervals[active],cursor:[point,point],zero:uv?[uvOrigin[axis],uvOrigin[axis]+1]:[0,0]};
   const plan=planArrangement({bounds:intervals,action,reference:refs[reference],
     gap:action==='fixed'?gap/factor:undefined,anchor:active,
     step:snap&&!(uv&&action==='fixed')?1/factor:undefined});
@@ -25,7 +25,7 @@ export function planEditorArrangement({bounds,axis,action,active,cursor,referenc
 
 // A single transaction displays all preview states from the frozen bounds.
 // Editing a gap or switching axes never accumulates previous displacements.
-export function showArrangeDialog({host,uv=false,uvSize,kind,bounds,active,cursor,snap,preview,restore,commit,signal,focus}){
+export function showArrangeDialog({host,uv=false,uvSize,uvTile,uvOrigin,kind,bounds,active,cursor,snap,preview,restore,commit,signal,focus}){
   const count=bounds.length;
   if(!count)throw Error('请先选择'+kind);
   const axes=uv?'UV':'XYZ',unit=uv?'px':'mm';
@@ -56,6 +56,7 @@ export function showArrangeDialog({host,uv=false,uvSize,kind,bounds,active,curso
   const note=(message,bad=false)=>{one('output').textContent=message;one('output').classList.toggle('is-error',bad);};
   const unitName=' 个'+(kind==='UV 岛'?' ':'')+kind;
   one('.arrange-title span').textContent=count+unitName;
+  if(uv&&uvTile>1001)reference.options[3].textContent='瓦片 '+uvTile+' 边界';
   const fixed=Number.isInteger(active)&&active>=0&&active<count;
   reference.options[1].disabled=!fixed||count===1;
   reference.options[0].disabled=count===1;
@@ -84,7 +85,7 @@ export function showArrangeDialog({host,uv=false,uvSize,kind,bounds,active,curso
     valid=false;submit.disabled=true;
     try{
       const plan=planEditorArrangement({bounds,axis,action,active:fixed?active:undefined,cursor,
-        reference:align?reference.value:undefined,gap:gap.valueAsNumber,snap,uv,uvSize});
+        reference:align?reference.value:undefined,gap:gap.valueAsNumber,snap,uv,uvSize,uvOrigin});
       if(force||live.checked)preview(axis,plan.moves);else restore();
       const offset=plan.spacing==null?'':(action==='centers'?' · 中心距 ':' · 间距 ')+format(plan.spacing)+' '+unit;
       const anchor=action==='fixed'?(fixed?' · 固定活动项':' · 固定首项'):'';
