@@ -25,6 +25,13 @@ function captureDaylight(renderer){
   finally{generator.dispose();map.dispose();}
 }
 
+function captureStudio(renderer){
+  const room=new RoomEnvironment();
+  const generator=new THREE.PMREMGenerator(renderer);
+  try{return generator.fromScene(room,.04);}
+  finally{generator.dispose();room.dispose();}
+}
+
 export function createViewportEnvironment({renderer, scene, host, bounds, request, getTarget}) {
   let settings = sceneOptions();
   let customLighting = null;
@@ -40,12 +47,7 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
   }
   scene.add(customLightsGroup);
 
-  const room = new RoomEnvironment();
-  const generator = new THREE.PMREMGenerator(renderer);
-  const reflections = generator.fromScene(room, .04);
-  let sky;
-  room.dispose();
-  generator.dispose();
+  let reflections=captureStudio(renderer),sky;
   scene.environment = reflections.texture;
 
   const world=createViewportWorld(scene,renderer);
@@ -155,6 +157,15 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
       sync();
     },
     sync,
+    restore(){
+      // Reflection captures only live in GPU render targets. Source maps,
+      // ocean history and light transforms still live on the CPU.
+      const next=captureStudio(renderer);
+      reflections.dispose();
+      reflections=next;
+      sky?.dispose();sky=null;
+      sync();
+    },
     setWorldTime:world.setTime,followHull:world.follow,
     drawWorld:camera=>world.draw(camera,customLighting?.world),
     get: () => settings,

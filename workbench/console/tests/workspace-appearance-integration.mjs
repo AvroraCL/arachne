@@ -96,6 +96,7 @@ async function verify(){
   await until(()=>fetch(origin+'/api/health').then(response=>response.ok,()=>false),'本机服务');
   const checks={
     'viewport-proof':'checkViewportProof',
+    'viewport-loss':'checkViewportLoss',
     'drawing-large-export':'checkLargeExport',
     'drawing-png':'checkDrawingPng',
     'drawing-links':'checkDrawingLinks','render-drawing':'checkRenderDrawing',

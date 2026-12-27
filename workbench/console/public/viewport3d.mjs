@@ -86,6 +86,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   }
   const modelKernel = prepareMoveKernel();
   let colorWatcher,displayColorPreference='auto';
+  let contextLost=false,contextGeneration=0;
   let resizeObserver,stopWatchingScale,pixelRatio=1;let disposed=false,sceneCursor=null,cursorMark=null;
   let renderer,scene,camera,controls,model,previewModel,manifest,doc,sequence=0,active=false,frame=null,sceneChanged=true;
   let textureSources=new Map(),shaderInputs=new Map();
@@ -387,6 +388,11 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   // Only enter and leave the export drawing buffer once, even on cancel.
   function beginAnimationExport(width,height,options,cancelled){
     if(!model||host.dataset.state!=='ready'||sequenceActive)throw Error('请等待模型载入');
+    const generation=contextGeneration;
+    function checkContext(){
+      if(contextLost||contextGeneration!==generation||renderer.getContext().isContextLost())throw Error('图形设备连接中断，请重新导出');
+    }
+    checkContext();
     if(options.neural){
       if(!options.trace||!options.oidn||!options.guides||!options.temporal||options.transparent||options.resume||
           (options.blur??1)!==1||(options.upscale||'native')!=='native')throw Error('神经重建需要连续、不透明的原生路径追踪和 OIDN 细节通道');
@@ -417,8 +423,9 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       for(const o of scene.children)if(o.userData.modelingDecorations||o.userData.isSceneHelper)hide(o);
       root.traverseVisible(o=>{if(!includedInRender(o))hide(o);});
     }catch(e){close();throw e;}
-    return {close,finishMatte:()=>matte.finish(),neuralReport:()=>tracer?.neuralReport(),textureSampling:()=>tracer?.textureSampling(),async draw(canvas,samples=options.samples,reset=false,poseIndex=0,poseCount=1){
+    return {close,finishMatte:()=>{checkContext();return matte.finish();},neuralReport:()=>tracer?.neuralReport(),textureSampling:()=>tracer?.textureSampling(),async draw(canvas,samples=options.samples,reset=false,poseIndex=0,poseCount=1){
       if(disposed||root!==(previewModel||model)||cancelled())throw Error('已停止导出');
+      checkContext();
       if(tracer&&!ready){await tracer.prepareSequence(options);ready=true;}
       syncProjection(width,height);
       const project={seconds:worldSeconds,trail,lighting:animatedLights(doc.paint.renderLighting||renderLightingDefaults,pose),
@@ -452,6 +459,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       }
       lightKey=lights;
       if(tracer)await tracer.sequenceRender({...options,samples},cancelled,reset);
+      checkContext();
       checkRenderedFrame(renderer);
       const ctx=canvas.getContext('2d'),settings=environment.get();
       if(!options.transparent&&!tracer&&settings.background==='gradient'){
@@ -490,6 +498,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
   }
   function renderObserved(scanScene=true,interactive=false){
+    if(contextLost)throw Error('等待图形设备恢复');
     const draw=previewModel?.userData.drawModifiers;
     const render=()=>renderGeometry(scanScene,interactive);
     const frame=interactive&&!overlap.active&&previewModel?.userData.navigateSurface&&!sequenceActive&&!pose?.length&&
@@ -593,6 +602,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   }
   function setRenderPreview(options,retry){
     renderOptions=options;
+    if(contextLost)return;
     if(options.enabled&&renderer&&!pathTracer)
       pathTracer=createViewportPathTracer({renderer,host,request,accumulate:()=>scheduleFrame(false),onStatus:onRenderPreviewStatus});
     pathTracer?.setOptions(options,retry);
@@ -601,7 +611,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   function request(){scheduleFrame(true);}
   function scheduleFrame(scanScene){
     sceneChanged||=scanScene;
-    if(sequenceActive||!renderer||frame!==null||!active)return;
+    if(contextLost||sequenceActive||!renderer||frame!==null||!active)return;
     const interactive=(navigation.interacting()||!!axisMotion)&&!playingMotion&&!pathTracer?.enabled();
     frame=viewportClock.request(renderFrame,interactive);
   }
@@ -615,7 +625,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   let applyingShot=false;
   function renderFrame(now,settleBuffer=false){
     frame=null;
-    if(sequenceActive||!active)return;
+    if(contextLost||sequenceActive||!active)return;
     const width=host.clientWidth,height=host.clientHeight;
     if(width<2||height<2)return;
     resizeViewport(width,height,settleBuffer);
@@ -732,8 +742,34 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     });
     renderer.domElement.addEventListener('webglcontextlost',e=>{
       if(disposed)return;
+      e.preventDefault();
+      contextLost=true;contextGeneration++;
+      if(frame!==null){viewportClock.cancel(frame);frame=null;}
+      clearTimeout(bufferResize);bufferResize=null;
+      reportMaterialFrame('');
       clearAdapter();
-      e.preventDefault();state('三维上下文丢失，请刷新视口','error');
+      pathTracer?.setOptions({enabled:false});
+      pathTracer?.dispose();pathTracer=null;
+      state('图形设备连接中断，等待视口恢复','error');
+    });
+    renderer.domElement.addEventListener('webglcontextrestored',()=>{
+      if(disposed||!contextLost)return;
+      // Three has recreated its context. Rebuild derived GPU data without
+      // loading a new scene or discarding the current camera and paint.
+      try{
+        bindResourceRenderer(renderer);
+        colorWatcher.setPreference(displayColorPreference);
+        environment.restore();
+        contextLost=false;
+        if(renderOptions?.enabled)setRenderPreview(renderOptions,true);
+        if(host.dataset.state==='ready'){
+          state('三维视口已恢复','restored');
+          textureStatus();
+        }
+        request();
+      }catch(error){
+        state('视口恢复失败，请重新打开视口。'+error.message,'error');
+      }
     });syncProjection();request();}
   function selectMaterialAt(event) {
     if(!manifest||host.dataset.state!=='ready')return;

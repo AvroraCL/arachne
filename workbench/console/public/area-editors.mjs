@@ -871,7 +871,7 @@ export function registerAreaEditors(registry,bridge){
     const viewport=createViewport({host:view,viewportCache,clipRange:state.clipRange,orbitLocked:state.orbitLocked===true,axisRoot:axis,onAxisAlign:leaveCameraFrame,selectionCenter:()=>modeler.selectionCenter(),animateAxes:true,localUI:true,onRenderPreviewStatus:syncPreviewStatus,onStatus:(text,kind)=>{
       // Background texture updates must not erase selection or transform feedback.
       textureMessage=text;
-      if(kind==='error'||view.dataset.state!=='ready')status.textContent=text;
+      if(kind==='error'||kind==='restored'||view.dataset.state!=='ready')status.textContent=text;
       else if(!inModeling()&&!placement)status.textContent=frame?'实时材质':text;
     },onSelect:name=>{
       project.notifyView('surfacePick');onChange();

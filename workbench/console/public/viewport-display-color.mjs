@@ -23,7 +23,8 @@ export function watchViewportColor(renderer, preference, onChange) {
     const target = preference !== 'srgb' && media.matches && 'drawingBufferColorSpace' in gl
       ? p3Output : SRGBColorSpace;
     const previousBuffer = gl.drawingBufferColorSpace;
-    if (renderer.outputColorSpace !== target) renderer.outputColorSpace = target;
+    const buffer=target===p3Output?DisplayP3ColorSpace:SRGBColorSpace;
+    if (renderer.outputColorSpace !== target || previousBuffer!==buffer) renderer.outputColorSpace = target;
     if (target === p3Output && gl.drawingBufferColorSpace !== DisplayP3ColorSpace) {
       renderer.outputColorSpace = SRGBColorSpace;
     }
