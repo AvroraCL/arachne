@@ -10,6 +10,22 @@ const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
 const center=([left,top,right,bottom])=>[(left+right)/2,(top+bottom)/2];
 const shapePath=(rings,map)=>rings.map(ring=>'M'+ring.map(point=>map(point).join(',')).join(' L')+' Z').join(' ');
 const resolution=4096;
+const nativeBoard=state=>state?.canvasSize?.some(n=>n>resolution)??false;
+
+// An 8K vector may cover one output pixel inside a two-pixel editing
+// envelope. Measure its actual rings for readouts, movement and alignment.
+function hairlineBounds(region,state){
+  if(!nativeBoard(state)||!region.regions?.length)return;
+  const [l,t,r,b]=region.rect;
+  if(Math.min(r-l,b-t)>2/resolution)return;
+  const bounds=uvBounds(region.regions.flat(2));
+  if(Math.min(bounds[2]-bounds[0],bounds[3]-bounds[1])<1/resolution)return bounds;
+}
+
+function moveVector(region,offset,state){
+  if(!hairlineBounds(region,state))return offsetUVSelection(region,offset);
+  return transformUVSelection(region,{offset,scale:[1,1],angle:0,pivot:[0,0]},state.canvasRect,true);
+}
 
 export function createUVSelection({pane,canvas,startLayerTransform,context,isHandHeld,activate,preview,commit,fillOperation,onTransformState=()=>{},
   selectionMode='replace',selectionFeather=0,onSelectionDisplay,onSelectionActions,onMode=()=>{},onError=()=>{},requestSelection,wandOptions,elements=null}) {
@@ -117,7 +133,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
     const dx=end[0]-start[0],dy=end[1]-start[1];
     const native=selection.coverage&&nativeSelectionDelta(selection,state,dx,dy);
     return native?selectionDragDelta(nativeSelectionBounds(selection,state)??selection.rect,...native,false,state.canvasRect):
-      selectionDragDelta(selection.rect,dx,dy,!!selection.coverage,state?.canvasRect);
+      selectionDragDelta(hairlineBounds(selection,state)??selection.rect,dx,dy,!!selection.coverage,state?.canvasRect);
   }
   function moveCoverage(selected,state,offset){
     if(offset.some(n=>n!==0))void sample(nativeSelectionMove(selected,state,offset)??{
@@ -127,7 +143,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
   function currentSelection(state=context()){
     const selected=selectedRegion(state);
     return selected&&!selected.coverage&&gesture?.kind==='move-selection'
-      ? offsetUVSelection(selected,gesture.shift):selected;
+      ? moveVector(selected,gesture.shift,state):selected;
   }
   function changed(){
     return draft&&(draft.angle!==0||draft.offset.some(n=>n!==0)||draft.scale.some(n=>n!==1));
@@ -185,9 +201,9 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
       control.disabled=busySelection();
     }
     if(featherControl)featherControl.disabled=busySelection()||!!draft||!state.active;
-    const axes=selectionPixelAxes(state);
+    const axes=selectionPixelAxes(state),extent=selected&&(hairlineBounds(selected,state)??rect);
     const size=selected&&(nativeSelectionSize(selected,state)??[
-      Math.round((rect[2]-rect[0])*axes[0]),Math.round((rect[3]-rect[1])*axes[1])]);
+      Math.round((extent[2]-extent[0])*axes[0]),Math.round((extent[3]-extent[1])*axes[1])]);
     $('uv-selection-size').textContent=request?'正在计算选区…':trace?`${trace.points.length} 个顶点 · Enter 闭合`:selected
       ? size.join(' × ')+' px'
       : {lasso:'沿边缘拖动，松开闭合选区',polygon:'逐点单击 · 双击或 Enter 闭合',
@@ -382,7 +398,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
       try{
         const transformed=transformUVSelection(draft.region,{
           pivot:center(draft.region.rect),offset:draft.offset,scale:draft.scale,angle:draftAngle(draft)
-        },draft.owner.canvasRect);
+        },draft.owner.canvasRect,nativeBoard(draft.owner));
         if(!transformed)throw Error('变换后的选区超出画布');
         const state=draft.owner;
         tool=draft.selectionTool;draft=null;
@@ -438,7 +454,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
         moveCoverage(selected,state,shift);
         return true;
       }
-      assign(offsetUVSelection(selected,shift),state);
+      assign(moveVector(selected,shift,state),state);
       render();
     }
     return true;
@@ -675,7 +691,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
       if(event.type!=='pointerup')assign(before.region,before.owner);
       else {
         const shift=selectionShift(before.region,start,point(event),before.owner);
-        if(!before.region.coverage)region=offsetUVSelection(before.region,shift);
+        if(!before.region.coverage)region=moveVector(before.region,shift,before.owner);
         else moveCoverage(before.region,context(),shift);
       }
       render();
@@ -708,7 +724,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
       if(!selected)return;
       const transform={offset,scale:[1,1],angle:0,pivot:center(selected.rect)};
       if(selected.coverage)return sample({source:'refine',operation:'reshape',transform},state,selected);
-      assign(transformUVSelection(selected,transform,state.canvasRect),state);render();
+      assign(transformUVSelection(selected,transform,state.canvasRect,nativeBoard(state)),state);render();
     },
     sampleLayer(layerId,source,operation){
       const state=context(),spec={layerId,source,operation};
@@ -742,7 +758,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
     // still address the coverage raster in its own editing-grid coordinates.
     bounds:()=>{
       const state=context(),selected=!trace&&currentSelection(state);
-      return selected?(nativeSelectionBounds(selected,state)??selected.rect.slice()):null;
+      return selected?(nativeSelectionBounds(selected,state)??hairlineBounds(selected,state)??selected.rect.slice()):null;
     },
     clip:()=>{const selected=!trace&&currentSelection();return selected?{clip:selected.rect.slice(),...uvShapePayload(selected)}:null;},
     snapshot:()=>{const selected=currentSelection();return selected?{...payload(selected),...(selected.outline?{outline:selected.outline}:{})}:null;},

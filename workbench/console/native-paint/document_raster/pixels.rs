@@ -14,6 +14,7 @@ use serde_json::Value;
 use std::rc::Rc;
 
 mod fills;
+mod hairline;
 mod packed;
 pub(super) use packed::decode_mask;
 pub(crate) use packed::{preview_links, set_preview_cache_limit};
@@ -400,6 +401,13 @@ pub(super) fn draw(
         return Ok(());
     }
     let [side, resolution, ox, oy] = canvas.grid;
+    if canvas.native_preview && resolution == EDITING_SIDE && checkpoint.is_none()
+        && hairline::needs_detail(&edits)
+    {
+        // Replay the sparse paint at output density. Clear operations and
+        // overlapping colors must see the same subpixels as a final export.
+        return replay(canvas, layer, &edits, None, None, canvas.grid.map(|n| n * 2), None);
+    }
     let output = VirtualFrame::from_grid(canvas.grid);
     if resolution >= EDITING_SIDE && side != resolution && checkpoint.is_none() && layer.measure.is_none() {
         if let Some(projection) = projection(&edits) {
@@ -638,6 +646,10 @@ fn replay(
     if let Some(color) = &paint.channels[0] {
         if let Some(bounds) = &mut layer.measure {
             bounds.extend_virtual(vframe, &paint.ids, &color.alpha);
+            return Ok(());
+        }
+        if grid[1] == canvas.grid[1] * 2 {
+            hairline::draw(side, layer, &paint.ids, color);
             return Ok(());
         }
         let ox_i = ox as isize;

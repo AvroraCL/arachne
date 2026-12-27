@@ -250,6 +250,7 @@ fn write_png_output(
             let start = |pos: usize| pos.saturating_sub(pad).min(res - side);
             let masks = std::cell::RefCell::new(crate::feather_mask::BitmapCache::new());
             let mut canvas = Canvas {
+                native_preview: false,
                 image_cache: Some(&cached),
                 mask_cache: Some(&masks),
                 tile_cache: None,

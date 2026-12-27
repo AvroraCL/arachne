@@ -245,6 +245,7 @@ pub(crate) fn with_layer_mask<T>(
     use_mask: impl FnOnce(Option<&DrawingMask>) -> Result<T>,
 ) -> Result<T> {
     let canvas = Canvas {
+        native_preview: false,
         image_cache: None,
         mask_cache: None,
         tile_cache: None,
@@ -284,6 +285,13 @@ struct Plan {
 }
 
 impl Document<'_> {
+    fn native_preview(&self) -> bool {
+        self.canvas().is_ok_and(|([w, h], [x, y, fw, fh])| {
+            w.max(h) > EDITING_SIDE && fw * 2. == w as f64 && fh * 2. == h as f64
+                && (x * 2.).fract() == 0. && (y * 2.).fract() == 0.
+        })
+    }
+
     fn canvas(&self) -> Result<([usize; 2], [f64; 4])> {
         let dimensions = [self.width.unwrap_or(EDITING_SIDE), self.height.unwrap_or(EDITING_SIDE)];
         if dimensions
@@ -414,6 +422,7 @@ fn render_mask(
         return Ok(vec![[0; 4]; frame.target[0] * frame.target[1]]);
     };
     let canvas = Canvas {
+        native_preview: document.native_preview(),
         image_cache: None,
         mask_cache: None,
         tile_cache: None,
@@ -539,6 +548,7 @@ pub(crate) fn render_brush_preview(
     let brush = BrushWindow { size, x: x - left, y: y - top, side, feather, flags };
     let tile_cache = Cell::new(None);
     let canvas = Canvas {
+        native_preview: document.native_preview(),
         image_cache: None,
         mask_cache: None,
         tile_cache: Some(&tile_cache),
@@ -608,6 +618,7 @@ pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: Lay
     let authored = embedded::layers(raw)?;
     let document = Document::deserialize(raw)?;
     let mut source = Canvas {
+        native_preview: document.native_preview(),
         image_cache: None,
         mask_cache: None,
         tile_cache: None,
@@ -684,6 +695,7 @@ fn render_stack<'a, T>(
     let transfer = WorkingTransfer::new(document.color_space);
     let tile_cache = Cell::new(None);
     let canvas = Canvas {
+        native_preview: document.native_preview(),
         image_cache: None,
         mask_cache: None,
         tile_cache: window.map(|_| &tile_cache),
@@ -883,6 +895,7 @@ struct DecodedTile {
 }
 
 struct Canvas<'a> {
+    native_preview: bool,
     image_cache: Option<&'a ImageCache>,
     mask_cache: Option<&'a std::cell::RefCell<crate::feather_mask::BitmapCache>>,
     tile_cache: Option<&'a Cell<Option<DecodedTile>>>,

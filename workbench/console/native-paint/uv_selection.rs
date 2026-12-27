@@ -342,6 +342,17 @@ impl Selection {
 }
 
 impl SelectionShape {
+    pub(crate) fn narrower_than(&self, span: f64) -> bool {
+        let mut w = [1_f64, 1_f64, 0_f64, 0_f64];
+        for &[x, y] in self.regions.iter().flatten().flatten() {
+            w = [w[0].min(x), w[1].min(y), w[2].max(x), w[3].max(y)];
+            if w[2] - w[0] >= span && w[3] - w[1] >= span {
+                return false;
+            }
+        }
+        !self.regions.is_empty()
+    }
+
     pub(crate) fn selection(
         &self,
         frame: [usize; 6],

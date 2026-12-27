@@ -152,6 +152,7 @@ mod tests {
     fn rectangular_cells_match_pixel_replay_in_cropped_tiles_and_hit_tests() -> Result<()> {
         let assets = Default::default();
         let mut canvas = Canvas {
+            native_preview: false,
             image_cache: None,
             mask_cache: None,
             tile_cache: None,
