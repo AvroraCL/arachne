@@ -21,13 +21,18 @@ struct Packed {
 
 const EPS: f64 = 1e-6;
 
-fn cover(axis: &mut Vec<usize>, lo: f64, hi: f64, limit: usize) -> Option<usize> {
+fn span(lo: f64, hi: f64, limit: usize) -> std::ops::Range<usize> {
     let start = ((lo + EPS).floor() as usize).min(limit - 1);
     let end = ((hi - EPS).ceil() as usize).max(start + 1).min(limit);
-    axis.extend(start..end);
+    start..end
+}
+
+fn cover(axis: &mut Vec<usize>, range: std::ops::Range<usize>) -> Option<usize> {
+    let cell = (range.len() == 1).then_some(range.start);
+    axis.extend(range);
     axis.sort_unstable();
     axis.dedup();
-    (end == start + 1).then_some(start)
+    cell
 }
 
 fn mapped(axis: &[usize], value: f64) -> f64 {
@@ -39,10 +44,9 @@ fn mapped(axis: &[usize], value: f64) -> f64 {
 }
 
 impl Grid {
-    pub(super) fn include(
-        &mut self,
+    fn bounds(
         points: impl Iterator<Item = [f64; 2]>,
-    ) -> Result<Option<usize>, &'static str> {
+    ) -> Result<[std::ops::Range<usize>; 2], &'static str> {
         let mut lo = [f64::INFINITY; 2];
         let mut hi = [f64::NEG_INFINITY; 2];
         for [u, v] in points {
@@ -57,8 +61,27 @@ impl Grid {
         if !lo[0].is_finite() {
             return Err("UDIM 网格缺少 UV");
         }
-        let col = cover(&mut self.cols, lo[0], hi[0], 10);
-        let row = cover(&mut self.rows, lo[1], hi[1], 100);
+        Ok([span(lo[0], hi[0], 10), span(lo[1], hi[1], 100)])
+    }
+
+    /// Use exactly the same integer-edge convention for an island or a
+    /// single triangle as for the whole accessor.
+    pub(super) fn owner(points: impl Iterator<Item = [f64; 2]>) -> Option<u16> {
+        let [u, v] = Self::bounds(points).ok()?;
+        if u.len() != 1 || v.len() != 1 {
+            return None;
+        }
+        let tile = 1001 + u.start + 10 * v.start;
+        (tile <= 1999).then_some(tile as u16)
+    }
+
+    pub(super) fn include(
+        &mut self,
+        points: impl Iterator<Item = [f64; 2]>,
+    ) -> Result<Option<usize>, &'static str> {
+        let [u, v] = Self::bounds(points)?;
+        let col = cover(&mut self.cols, u);
+        let row = cover(&mut self.rows, v);
         Ok(col.zip(row).map(|(u, v)| 1001 + u + 10 * v))
     }
 
@@ -89,14 +112,14 @@ impl Grid {
 
     /// Only fold when this increases resolution. Keep existing placements
     /// at equal density, including single columns and hand-arranged squares.
-    pub(super) fn pack(&mut self, used: BTreeSet<usize>) {
+    pub(super) fn pack(&mut self, used: BTreeSet<usize>) -> bool {
         let count = used.len();
         if count == 0 || used.iter().any(|n| !(1001..=1999).contains(n)) {
-            return;
+            return false;
         }
         let w = (count - 1).isqrt() + 1;
         if w >= self.cols.len().max(self.rows.len()) {
-            return;
+            return false;
         }
         let h = count.div_ceil(w);
         let mut numbers = vec![0; w * h];
@@ -114,6 +137,7 @@ impl Grid {
             numbers,
             offsets,
         });
+        true
     }
 
     pub(super) fn size(&self) -> [usize; 2] {

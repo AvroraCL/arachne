@@ -5,6 +5,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 #[path = "udim_delivery/grid.rs"]
 mod grid;
+#[path = "udim_delivery/islands.rs"]
+mod islands;
 #[path = "udim_delivery/reduce.rs"]
 mod reduce;
 use grid::Grid;
@@ -275,6 +277,7 @@ pub(super) fn apply(
         // Never split a triangle or change the primitives in a user export.
         // The temporary path tracer input can share one material per used tile.
         let mut variants = BTreeMap::new();
+        let mut owners = BTreeMap::new();
         if render_tiles && locations.values().all(Option::is_some) {
             let used: BTreeSet<_> = locations.values().copied().flatten().collect();
             // Bound decoded channels to two full sheets per material regardless
@@ -302,10 +305,7 @@ pub(super) fn apply(
             for tile in &layout.tiles {
                 grid.retain_tile(tile.number);
             }
-            if let Some(mut used) = locations.values().copied().collect::<Option<BTreeSet<_>>>() {
-                used.extend(layout.tiles.iter().map(|t| t.number));
-                grid.pack(used);
-            }
+            owners = islands::fold(model, slot, &locations, layout, &mut grid)?;
             bake(&mut materials[slot], layout, &grid, None, assets, textures)?;
             if grid.identity() {
                 continue;
@@ -320,10 +320,12 @@ pub(super) fn apply(
                 continue;
             }
             let uv = model.read(id as usize, "VEC2", 2)?;
+            let per_vertex = owners.get(&id);
             align(&mut textures.binary);
             let start = textures.binary.len();
             for i in 0..uv.shape.count {
-                for c in grid.place(uv.vector(i), tile)? {
+                let owner = tile.or_else(|| per_vertex.map(|tiles| usize::from(tiles[i])));
+                for c in grid.place(uv.vector(i), owner)? {
                     textures.binary.extend((c as f32).to_le_bytes());
                 }
             }

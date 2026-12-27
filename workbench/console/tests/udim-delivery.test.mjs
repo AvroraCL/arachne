@@ -12,6 +12,49 @@ import {createTestRun} from './test-run-directory.mjs';
 
 const sha=data=>createHash('sha256').update(data).digest('hex');
 
+test('compact disconnected UVs inside one accessor only when every indexed triangle stays local',async t=>{
+  const exe=paintToolsPath();
+  if(!existsSync(exe))return t.skip('请先构建 Rust 工作台工具');
+  await using tmp=await createTestRun('udim-islands-');
+  const file=name=>path.join(tmp.path,name);
+  for(const mode of ['unindexed','indexed','shared','crossing','shared-edge']){
+    const doc={asset:{version:'2.0'},scenes:[{nodes:[0]}],nodes:[{mesh:0}],materials:[{name:'A'}],
+      buffers:[{}],bufferViews:[],accessors:[]};
+    const mesh=writer(doc,Buffer.alloc(0));
+    const attributes={POSITION:mesh.attribute([0,0,0,1,0,0,0,1,0,5,0,0,6,0,0,5,1,0],'VEC3',5126),
+      TEXCOORD_0:mesh.attribute([0,0,1,0,0,1,5,0,6,0,5,1],'VEC2',5126)};
+    const indexed=ids=>({material:0,attributes,indices:mesh.attribute(ids,'SCALAR',5123)});
+    const primitives={
+      unindexed:()=>[{material:0,attributes}],
+      indexed:()=>[indexed([0,1,2,3,4,5])],
+      shared:()=>[indexed([0,1,2]),indexed([3,4,5])],
+      crossing:()=>[indexed([0,1,2]),indexed([1,4,5])],
+      'shared-edge':()=>{
+        attributes.TEXCOORD_0=mesh.attribute([0,0,1,0,0,1,2,0,2,1,5,1],'VEC2',5126);
+        return [indexed([0,1,2,1,3,4])];
+      }
+    }[mode]();
+    doc.meshes=[{primitives}];
+    const bytes=mesh.finish(),out=file(mode+'.glb');
+    await writeFile(file('in.glb'),bytes);
+    await writeFile(file('config.json'),JSON.stringify({
+      model:{file:file('in.glb'),sha256:sha(bytes),uvSha256:''},revision:1,out,textureSize:512,
+      material:'A',bake:{files:{},activeChannels:[]},textureRoot:tmp.path,textureSetBakes:{},
+      textureLayout:{A:{tiles:[{number:1001,color:'#ff0000'},{number:1006,color:'#0000ff'}]}}
+    }));
+    execFileSync(exe,['export-baked-glb',file('config.json')]);
+    const result=unpack(await readFile(out)),pieces=result.doc.meshes[0].primitives;
+    assert.deepEqual(pieces.map(p=>p.indices),primitives.map(p=>p.indices));
+    assert.ok(pieces.every(p=>p.attributes.TEXCOORD_0===pieces[0].attributes.TEXCOORD_0));
+    const uv=rows(result,pieces[0].attributes.TEXCOORD_0,'VEC2');
+    if(mode==='crossing'||mode==='shared-edge'){
+      assert.ok(Math.abs(uv[1][0]-1/6)<1e-6,mode);
+    }else{
+      assert.deepEqual(uv,[[0,0],[.5,0],[0,1],[.5,0],[1,0],[.5,1]],mode);
+    }
+  }
+});
+
 test('sparse UDIMs preserve linear detail, local UVs and material bindings through native bake delivery',async t=>{
   const exe=paintToolsPath();
   if(!existsSync(exe))return t.skip('请先构建 Rust 工作台工具');

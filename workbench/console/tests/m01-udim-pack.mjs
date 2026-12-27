@@ -20,11 +20,38 @@ const build=writer(model.doc,model.bin);
 const painted=doc=>doc.meshes.flatMap(m=>m.primitives).filter(p=>doc.materials[p.material].name===material);
 const parts=painted(model.doc);
 const colors=['ff0000','00ff00','0000ff','00ffff','ffff00','ff00ff','ffffff','202020'];
+const islands=process.argv.includes('--islands');
+const owners=[];
+function distribute(p,count,i){
+  if(!islands)return Array(count).fill(i%8);
+  // Keep index buffers and triangles untouched. Alternate tiles between
+  // connected components of a real M-01 part, not between arbitrary corners.
+  const ids=p.indices==null?Array.from({length:count},(_,k)=>k):rows(model,p.indices,'SCALAR',true);
+  const labels=Array.from({length:count},(_,k)=>k);
+  function root(k){
+    while(labels[k]!==k){labels[k]=labels[labels[k]];k=labels[k];}
+    return k;
+  }
+  for(let j=0;j<ids.length;j+=3){
+    labels[root(ids[j+1])]=root(ids[j]);
+    labels[root(ids[j+2])]=root(ids[j]);
+  }
+  const groups=new Map();
+  return labels.map((_,k)=>{
+    const id=root(k);
+    if(!groups.has(id))groups.set(id,(i+groups.size)%8);
+    return groups.get(id);
+  });
+}
 const original=parts.map((p,i)=>{
   const uv=rows(model,p.attributes.TEXCOORD_0,'VEC2');
-  p.attributes.TEXCOORD_0=build.attribute(uv.flatMap(([u,v])=>[u+i%8,v]),'VEC2',5126);
+  const tiles=distribute(p,uv.length,i);
+  owners.push(tiles);
+  p.attributes.TEXCOORD_0=build.attribute(uv.flatMap(([u,v],k)=>[u+tiles[k],v]),'VEC2',5126);
   return uv;
 });
+const mixed=owners.filter(tiles=>new Set(tiles).size>1).length;
+if(islands)assert.ok(mixed>0);
 const input=build.finish(),config=file('input.json'),out=file('out.glb');
 await writeFile(file('source.glb'),input);
 await writeFile(config,JSON.stringify({model:{file:file('source.glb'),sha256:sha(input),uvSha256:''},
@@ -39,7 +66,7 @@ function texture(info){
   return sharp(bin.subarray(view.byteOffset,view.byteOffset+view.byteLength));
 }
 const {data,info:{width,height}}=await texture(pbr.baseColorTexture).removeAlpha().raw().toBuffer({resolveWithObject:true});
-console.log('M-01 4K 8 tiles',width,height,'parts',parts.length);
+console.log('M-01 4K 8 tiles',width,height,'parts',parts.length,'mixed',mixed);
 assert.equal(width,height);
 assert.ok(width>=4092&&width<=4096);
 const rough=await texture(pbr.metallicRoughnessTexture).extractChannel(1).raw().toBuffer();
@@ -47,8 +74,9 @@ let verified=0;
 for(const [i,p] of targets.entries()){
   const uv=rows(result,p.attributes.TEXCOORD_0,'VEC2');
   assert.equal(uv.length,original[i].length);
-  const tile=i%8;
+  assert.equal(p.indices,parts[i].indices);
   for(const [k,[u,v]] of uv.entries()){
+    const tile=owners[i][k];
     const [x,y]=original[i][k];
     assert.ok(Math.abs(3*u-tile%3-x)<1e-6&&Math.abs(3*v-2+Math.floor(tile/3)-y)<1e-6);
     const off=Math.floor(v*height)*width+Math.floor(u*width);
