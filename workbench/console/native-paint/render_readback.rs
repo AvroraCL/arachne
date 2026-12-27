@@ -78,12 +78,9 @@ pub(crate) fn trace_window(
 ) -> Result<TraceWindow, &'static str> {
     let frame = Frame::checked(size, region)?;
     let [width, height] = size;
-    let [x, y] = if frame.crop {
-        [frame.pixels[0], frame.pixels[1]]
-    } else {
-        [0, 0]
-    };
-    let [columns, rows] = frame.output;
+    // Crop determines the file canvas, not the amount of light to trace.
+    let [x, y, right, bottom] = frame.pixels;
+    let [columns, rows] = [right - x, bottom - y];
     let pad = if oidn { 128 } else { 0 };
     // Three also allocates a quarter-scale draft target, even for stills.
     let span = (columns + 2 * pad).max(4).min(width);
@@ -107,48 +104,7 @@ pub(crate) fn trace_window(
 }
 
 #[derive(Serialize)]
-pub(crate) struct PngStrip {
-    read: [u32; 4],
-    bounds: [i32; 4],
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct PngReadback {
-    buffer_pixels: u64,
-    strips: Vec<PngStrip>,
-}
-
-pub(crate) fn png(size: [u32; 2], region: Option<Region>) -> Result<PngReadback, &'static str> {
-    let frame = Frame::checked(size, region)?;
-    let [left, top, right, bottom] = frame.pixels;
-    let [out_width, out_height] = frame.output;
-    let [x, y] = if frame.crop { [left, top] } else { [0, 0] };
-    let strip_height = out_height.min(64);
-    let strips = (0..out_height)
-        .step_by(strip_height as usize)
-        .map(|row| {
-            let rows = strip_height.min(out_height - row);
-            let y0 = (y + row) as i32;
-            PngStrip {
-                read: [x, frame.height - y - row - rows, out_width, rows],
-                bounds: [
-                    (left - x) as i32,
-                    top as i32 - y0,
-                    (right - x) as i32,
-                    bottom as i32 - y0,
-                ],
-            }
-        })
-        .collect();
-    Ok(PngReadback {
-        buffer_pixels: u64::from(out_width) * u64::from(strip_height),
-        strips,
-    })
-}
-
-#[derive(Serialize)]
-pub(crate) struct ExrStrip {
+pub(crate) struct Strip {
     first: u32,
     rows: u32,
     read: Option<[u32; 4]>,
@@ -157,50 +113,63 @@ pub(crate) struct ExrStrip {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ExrReadback {
+pub(crate) struct Readback {
     output: [u32; 2],
     source_width: u32,
     buffer_pixels: u64,
     left: u32,
-    strips: Vec<ExrStrip>,
+    strips: Vec<Strip>,
 }
 
-pub(crate) fn exr(size: [u32; 2], region: Option<Region>) -> Result<ExrReadback, &'static str> {
+// Both encoders stream whole output rows. Start a new strip at each
+// edge of the traced area so no strip straddles a band boundary. Empty
+// rows consume no GPU bandwidth, even for a full-frame output canvas.
+fn readback(size: [u32; 2], region: Option<Region>, limit: u32) -> Result<Readback, &'static str> {
     let frame = Frame::checked(size, region)?;
     let [left, top, right, bottom] = frame.pixels;
     let width = right - left;
     let height = bottom - top;
     let [placed_x, placed_y] = if frame.crop { [0, 0] } else { [left, top] };
-    let out_height = frame.output[1];
-    let strips = (0..out_height)
-        .step_by(128)
-        .map(|row| {
-            let rows = 128.min(out_height - row);
-            let start = row.max(placed_y);
-            let end = (row + rows).min(placed_y + height);
-            let read = (start < end).then(|| {
+    let mut strips = Vec::new();
+    for (range, inside) in [
+        (0..placed_y, false),
+        (placed_y..placed_y + height, true),
+        (placed_y + height..frame.output[1], false),
+    ] {
+        let end = range.end;
+        for first in range.step_by(limit as usize) {
+            let rows = limit.min(end - first);
+            let read = inside.then(|| {
                 [
                     left,
-                    frame.height - (top + (end - placed_y)),
+                    frame.height - top - (first - placed_y) - rows,
                     width,
-                    end - start,
+                    rows,
                 ]
             });
-            ExrStrip {
-                first: row,
+            strips.push(Strip {
+                first,
                 rows,
                 read,
-                top: start,
-            }
-        })
-        .collect();
-    Ok(ExrReadback {
+                top: first,
+            });
+        }
+    }
+    Ok(Readback {
         output: frame.output,
         source_width: width,
-        buffer_pixels: u64::from(width) * u64::from(height.min(128)),
+        buffer_pixels: u64::from(width) * u64::from(height.min(limit)),
         left: placed_x,
         strips,
     })
+}
+
+pub(crate) fn exr(size: [u32; 2], region: Option<Region>) -> Result<Readback, &'static str> {
+    readback(size, region, 128)
+}
+
+pub(crate) fn png(size: [u32; 2], region: Option<Region>) -> Result<Readback, &'static str> {
+    readback(size, region, 64)
 }
 
 #[cfg(test)]
@@ -234,6 +203,38 @@ mod tests {
     }
 
     #[test]
+    fn preserving_the_canvas_does_not_allocate_or_read_its_margins() {
+        let frame = [8192, 4320];
+        let area = || {
+            Some(Region {
+                frame,
+                pixels: [1234, 173, 1241, 180],
+                output: frame,
+                crop: false,
+            })
+        };
+        let w = trace_window(frame, area(), false).unwrap();
+        assert_eq!([w.left, w.y, w.span, w.size], [1234, 173, 7, 7]);
+        for plan in [exr(frame, area()).unwrap(), png(frame, area()).unwrap()] {
+            assert_eq!(plan.output, frame);
+            assert_eq!(plan.buffer_pixels, 49);
+            assert_eq!(plan.left, 1234);
+            let mut cursor = 0;
+            let mut inside = 0;
+            for strip in plan.strips {
+                assert_eq!(strip.first, cursor);
+                if let Some(read) = strip.read {
+                    assert_eq!(read, [1234, 4140, 7, 7]);
+                    inside += 1;
+                }
+                cursor += strip.rows;
+            }
+            assert_eq!(cursor, frame[1]);
+            assert_eq!(inside, 1);
+        }
+    }
+
+    #[test]
     fn near_edge_detail_stays_in_frame_and_invalid_extents_are_rejected() {
         let size = [200, 137];
         let last = Some(Region {
@@ -261,11 +262,11 @@ mod tests {
         assert_eq!(
             plan.strips
                 .iter()
-                .map(|strip| strip.read)
+                .map(|strip| strip.read.unwrap())
                 .collect::<Vec<_>>(),
             [[7, 77, 125, 64], [7, 13, 125, 64], [7, 12, 125, 1],]
         );
-        assert_eq!(plan.strips[1].bounds, [0, -64, 125, 65]);
+        assert_eq!([plan.strips[1].first, plan.strips[1].rows], [64, 64]);
     }
 
     #[test]
@@ -281,10 +282,12 @@ mod tests {
         assert_eq!(plan.left, 7);
         assert_eq!(plan.buffer_pixels, 104 * 128);
         assert!(plan.strips[0].read.is_none());
-        assert_eq!(plan.strips[1].read, Some([7, 65, 104, 116]));
-        assert_eq!(plan.strips[1].top, 140);
-        assert_eq!(plan.strips[2].read, Some([7, 22, 104, 43]));
-        assert_eq!(plan.strips[2].rows, 65);
+        assert!(plan.strips[1].read.is_none());
+        assert_eq!(plan.strips[2].read, Some([7, 53, 104, 128]));
+        assert_eq!(plan.strips[2].top, 140);
+        assert_eq!(plan.strips[3].read, Some([7, 22, 104, 31]));
+        assert_eq!(plan.strips[4].rows, 22);
+        assert!(plan.strips[4].read.is_none());
         let bad_output = Region {
             frame,
             pixels: [2, 2, 3, 3],

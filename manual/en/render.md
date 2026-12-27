@@ -16,6 +16,12 @@ In 渲染属性, set viewport sampling (视口采样) and final render sampling 
 
 Where supported, OIDN starts denoising previews at that threshold while sampling continues. The viewport falls back to ordinary denoising without WebGPU. Check AI 降噪 · OIDN separately for final renders.
 
+To check a small detail such as a nameplate or reflection, enter camera view and drag a rectangle with Ctrl + B or choose 输出属性 → 渲染区域 → 框选渲染区域. Still path tracing samples just that region, with a margin for denoising when enabled.
+
+- Enable 裁切输出 to save only the detail.
+- Leave it off to keep the original dimensions and position for compositing. Enable transparent background for clear margins. Otherwise they are black.
+- Before delivering a full frame, click 清除区域 or turn off 启用渲染区域 to keep the rectangle for later.
+
 ## Choose a deliverable
 
 | Deliverable | Menu | Output |

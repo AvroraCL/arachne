@@ -34,40 +34,39 @@ fn filter<const N: usize>(
 }
 
 /// # Safety
-/// High and non-null low each hold width * rows initialized RGBA pixels in
-/// bottom-up order. Bounds describe the visible rectangle in strip pixels.
+/// High and non-null low each hold count * rows initialized RGBA pixels in
+/// bottom-up order, without canvas margins. For blank rows count is zero.
 /// Output is disjoint and holds rows * (1 + width * bpp) bytes. The sample
 /// size is eight bytes per pixel when low is present and four otherwise.
 #[no_mangle]
-pub unsafe extern "C" fn pack_render_png_rows(
+pub unsafe extern "C" fn pack_render_png_window(
     high: *const [u8; 4],
     low: *const [u8; 4],
     width: usize,
     rows: usize,
-    bounds: &[i32; 4],
+    left: usize,
+    count: usize,
     opaque: bool,
     output: *mut u8,
 ) {
-    let high = unsafe { from_raw_parts(high, width * rows) };
-    let low = (!low.is_null()).then(|| unsafe { from_raw_parts(low, width * rows) });
+    assert!(left <= width && count <= width - left);
+    let high = unsafe { from_raw_parts(high, count * rows) };
+    let low = (!low.is_null()).then(|| unsafe { from_raw_parts(low, count * rows) });
     let stride = 1 + width * if low.is_some() { 8 } else { 4 };
     let output = unsafe { from_raw_parts_mut(output, stride * rows) };
-    let [left, top, right, bottom] = *bounds;
-    let left = (left.max(0) as usize).min(width);
-    let right = (right.max(0) as usize).clamp(left, width);
     let alpha = if opaque { 255 } else { 0 };
     for (y, dst) in output.chunks_exact_mut(stride).enumerate() {
-        let start = (rows - 1 - y) * width;
-        let (left, right) = if (top..bottom).contains(&(y as i32)) { (left, right) } else { (0, 0) };
-        let source = start + left..start + right;
+        let start = (rows - 1 - y) * count;
+        let source = start..start + count;
         let pixels = &high[source.clone()];
         if let Some(low) = low {
-            let pixels = pixels.iter().zip(&low[source]).map(|(&[r, g, b, a], &[rr, gg, bb, aa])| {
-                [r, rr, g, gg, b, bb, a, aa]
-            });
-            filter(dst, left, right - left, pixels, [0, 0, 0, 0, 0, 0, alpha, alpha]);
+            let pixels = pixels
+                .iter()
+                .zip(&low[source])
+                .map(|(&[r, g, b, a], &[rr, gg, bb, aa])| [r, rr, g, gg, b, bb, a, aa]);
+            filter(dst, left, count, pixels, [0, 0, 0, 0, 0, 0, alpha, alpha]);
         } else {
-            filter(dst, left, right - left, pixels.iter().copied(), [0, 0, 0, alpha]);
+            filter(dst, left, count, pixels.iter().copied(), [0, 0, 0, alpha]);
         }
     }
 }

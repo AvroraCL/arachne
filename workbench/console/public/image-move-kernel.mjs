@@ -33,7 +33,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,plan_move_strip,restore_move_backdrop,scan_move_alpha,move_strip_is_opaque,
   brush_tile_origin,record_uv_brush_input,sample_material_brush_segment,record_material_brush_stamp,simplify_uv_brush_history,
   plan_brush_tile,compose_brush_tile,rasterize_brush_coverage_v3,extend_brush_coverage,decode_brush_pixels,decode_brush_tip_u8,
-  decode_brush_tile_rgba,write_exr_header,write_exr_scanlines,pack_render_png_rows,
+  decode_brush_tile_rgba,write_exr_header,write_exr_scanlines,pack_render_png_window,
   query_model_marquee,build_viewport_polygons,
   transform_viewport_points,transform_viewport_vertices,viewport_vertex_span}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
@@ -257,16 +257,15 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
       }
     };
   }
-  function pngStrip(width,rows,wide,bounds,opaque){
-    const inputAt=spriteAt+4*4,length=width*rows*4;
+  function pngStrip(width,rows,wide,left,count,opaque){
+    const inputAt=spriteAt,length=count*rows*4;
     const lowAt=wide?inputAt+length:0,outputAt=inputAt+length*(wide?2:1);
     const end=outputAt+rows*(1+width*(wide?8:4)),bytes=scratch(end);
     return {
       high:bytes.subarray(inputAt,inputAt+length),
       low:wide?bytes.subarray(lowAt,lowAt+length):null,
       finish(){
-        new Int32Array(bytes.buffer,spriteAt,4).set(bounds);
-        pack_render_png_rows(inputAt,lowAt,width,rows,spriteAt,opaque,outputAt);
+        pack_render_png_window(inputAt,lowAt,width,rows,left,count,opaque,outputAt);
         // The compression stream may still reference the bytes after write resolves.
         return bytes.slice(outputAt,end);
       },

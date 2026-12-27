@@ -11,7 +11,7 @@ import {unzipSync} from 'three/addons/libs/fflate.module.js';
 import {renderPathTrace} from '../path-trace-render.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 
-function inspect(file,width,height,bits){
+function inspect(file,width,height,bits,visible){
   let cursor=0;
   const uint=()=>{const n=file.readUInt32LE(cursor);cursor+=4;return n;};
   const text=()=>{
@@ -49,6 +49,11 @@ function inspect(file,width,height,bits){
     assert.equal(cursor,end);
     for(let x=0;x<width;x++){
       const object=planes['Object.ID'][x],mat=planes['Material.ID'][x];
+      if(visible&&(x<visible[0]||x>=visible[2]||y<visible[1]||y>=visible[3])){
+        assert.equal(object,0);
+        assert.equal(mat,0);
+        assert.equal(planes['Depth.Z'][x],0);
+      }
       if(object){assert.ok(ids.objects[object]);assert.ok(ids.materials[mat]);masks.add(object);materials.add(mat);}
       if(planes['Depth.Z'][x]>0){
         const norm=Math.hypot(...['X','Y','Z'].map(k=>planes['Normal.'+k][x]));
@@ -70,11 +75,12 @@ const archive=await fs.readFile(new URL('../../../examples/m01/M-01.arcd',import
 const key='registration/model.glb',model=path.join(tmp.path,'model.glb');
 await fs.writeFile(model,unzipSync(archive,{filter:f=>f.name===key})[key]);
 for(const bitDepth of [16,32]){
-  const region=bitDepth===32?{frame:[320,240],pixels:[50,23,288,210],output:[238,187],crop:true}:undefined;
+  const keep=process.argv.includes('--keep-frame')&&bitDepth===16;
+  const region=bitDepth===32||keep?{frame:[320,240],pixels:[50,23,288,210],output:keep?[320,240]:[238,187],crop:!keep}:undefined;
   const settings={width:320,height:240,samples:2,maxBounces:2,transparent:false,fileFormat:'OPEN_EXR',multilayer:true,bitDepth,device:'auto'};
   const result=await renderPathTrace({material:'Porcelain',maps:{},settings,region,visibility:{},defaultVisibility:{}},{'/input/model.glb':model},{});
   const size=region?.output??[320,240];
-  const sample=inspect(result.exr,...size,bitDepth);
+  const sample=inspect(result.exr,...size,bitDepth,keep?region.pixels:null);
   const file=path.join(tmp.path,'input.exr');
   await fs.writeFile(file,result.exr);
   function run(action,nodes=[],second=false,ok=true){

@@ -109,4 +109,13 @@ if(process.argv.includes('--crop')){
   const expected=await sharp(result.png).extract({left:107,top:67,width:161,height:115}).ensureAlpha().raw().toBuffer();
   assert.equal(sha(actual),sha(expected),'detail must retain full-frame rays, sample positions and quantization');
   console.log('PASS M-01 odd-sized crop matches the same pixels of the full image',sha(actual));
+  if(process.argv.includes('--keep-frame')){
+    const frame=await render({...region,output:region.frame,crop:false});
+    const kept=await sharp(frame.png).ensureAlpha().raw().toBuffer();
+    const canvas=Buffer.alloc(384*288*4);
+    for(let i=3;i<canvas.length;i+=4)canvas[i]=255;
+    for(let j=0;j<115;j++)actual.copy(canvas,((67+j)*384+107)*4,j*161*4,(j+1)*161*4);
+    assert.equal(sha(kept),sha(canvas),'a preserved frame must place the same pixels on the opaque background');
+    console.log('PASS M-01 retained output canvas, unshifted detail with untraced margins',sha(kept));
+  }
 }

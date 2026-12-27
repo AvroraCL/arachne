@@ -20,9 +20,13 @@ export function bandStrips(strips,band){
   const result=[];
   for(const strip of strips){
     const r=strip.read;
-    const row=strip.first==null?height-r[1]-r[3]:y+strip.first;
+    if(!r){
+      // For an uncropped file, stream the untouched margins once.
+      if(strip.first<y?start===y:band.last)result.push(strip);
+      continue;
+    }
+    const row=height-r[1]-r[3];
     if(row<start||row>=end)continue;
-    if(!r){result.push(strip);continue;}
     const bottom=r[1]+offset+size-height,x=r[0]-left;
     if(x<0||x+r[2]>span||bottom<0||bottom+r[3]>size)throw Error('渲染分块超出范围');
     result.push({...strip,read:[x,bottom,r[2],r[3]]});

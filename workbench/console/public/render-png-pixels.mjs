@@ -21,7 +21,7 @@ export async function downloadPngScanlines(renderer,engine,settings,region,appea
   const state=band?.state??{};
   const {autoClear,toneMapping,toneMappingExposure}=renderer;
   const {width,height,bitDepth,transparent}=settings,wide=bitDepth===16;
-  const {strips}=processRenderOutput({action:'pngStrips',frame:[width,height],region});
+  const {output,left,strips}=processRenderOutput({action:'pngStrips',frame:[width,height],region});
   const quad=engine._quad,material=quad.material;
   const pack=await pngScanlinePacker();
   setPathTraceDisplay(material,appearance);
@@ -37,17 +37,19 @@ export async function downloadPngScanlines(renderer,engine,settings,region,appea
     state.png={writer:deflate.writable.getWriter(),blob:new Response(deflate.readable).blob()};
   }
   const gl=renderer.getContext(),{writer,blob}=state.png;
-  for(const {read,bounds} of bandStrips(strips,band)){
-    const strip=pack(read[2],read[3],wide,bounds,!transparent);
-    renderer.setScissor(...read);
-    const draw=(bytes,lowByte)=>{
-      material.uniforms.arachneLowByte.value=lowByte;
-      quad.render(renderer);
-      gl.readPixels(...read,gl.RGBA,gl.UNSIGNED_BYTE,bytes);
-    };
-    draw(strip.high,false);
-    if(wide)draw(strip.low,true);
-    if(gl.isContextLost())throw Error('读取 PNG 时图形设备连接中断');
+  for(const {read,rows} of bandStrips(strips,band)){
+    const strip=pack(output[0],rows,wide,left,read?.[2]??0,!transparent);
+    if(read){
+      renderer.setScissor(...read);
+      const draw=(bytes,lowByte)=>{
+        material.uniforms.arachneLowByte.value=lowByte;
+        quad.render(renderer);
+        gl.readPixels(...read,gl.RGBA,gl.UNSIGNED_BYTE,bytes);
+      };
+      draw(strip.high,false);
+      if(wide)draw(strip.low,true);
+      if(gl.isContextLost())throw Error('读取 PNG 时图形设备连接中断');
+    }
     await writer.write(strip.finish());
   }
   renderer.setScissorTest(false);
