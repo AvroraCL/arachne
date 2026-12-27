@@ -82,7 +82,7 @@ async function verifyArchive(){
  const queue=(doc,kind,extra={})=>api(paint(doc)+'/'+kind,{revision:doc.revision,requestId:randomUUID(),...extra},202);
  const completed=(doc,id)=>wait(async()=>{const j=await job(doc,id);if(['failed','cancelled','interrupted'].includes(j.status))throw Error(j.error||j.stage);return j.status==='completed'&&j;},'job '+id);
  const digest=b=>createHash('sha256').update(b).digest('hex');
- const env={...process.env,ARACHNE_SERVICE_STDIN:'1',ARACHNE_HOST_RESOURCES:'',ARACHNE_REGRESSION_RENDER:'1',ARACHNE_DATA_DIR:dir,ARACHNE_ALLOW_EXTERNAL_DATA:'1'};
+ const env={...process.env,ARACHNE_SERVICE_STDIN:'1',ARACHNE_HOST_RESOURCES:'',ARACHNE_DATA_DIR:dir,ARACHNE_ALLOW_EXTERNAL_DATA:'1'};
  const file=path.resolve(cwd,'../../examples/m01/M-01.arcd'),original=await fs.readFile(file);
  async function open(bytes,preview=false){
   const response=await fetch(base+(preview?'/api/archive-inspect':'/api/projects/paint-import'),{

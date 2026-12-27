@@ -10,6 +10,7 @@ import {applyModelState} from './paint-model-state.mjs';
 import {createMeshShading} from './mesh-shading.mjs';
 import {channelSpecs} from './paint-channels.mjs';
 import {createPathTracingEngine} from './path-tracing-engine.mjs';
+import {imageTraceSamples} from './trace-sampling-sequence.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
 import {renderAppearanceDefaults} from './render-appearance.mjs';
 import {createSamplePreview} from './render-sample-preview.mjs';
@@ -267,6 +268,7 @@ export async function renderImage(input){
     renderer.setSize(settings.width,bands[0].size,false);
     const backend=await createPathTracingEngine(renderer);
     engine=backend.engine;
+    const setSampleBand=imageTraceSamples(engine,bands);
     // This worker publishes progress and the final image. Skip presenting each tile to its canvas.
     engine.renderToCanvas=false;
     // Keep large frames tiled without paying 16 draw calls per thumbnail.
@@ -297,6 +299,7 @@ export async function renderImage(input){
     const preview=createSamplePreview(renderer,engine,settings,region,appearance,bands);
     if(!exr)setPngOutputSpace(engine._quad.material,settings.pngSpace);
     for(const [i,band] of bands.entries()){
+      setSampleBand(band);
       if(band.size!==settings.height){
         camera.setViewOffset(settings.width,settings.height,0,band.offset,settings.width,band.size);
         camera.updateMatrixWorld();

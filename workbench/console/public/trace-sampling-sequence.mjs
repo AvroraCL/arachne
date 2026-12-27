@@ -10,6 +10,24 @@ export function stableTraceSamples(engine){
   material.needsUpdate=true;
 }
 
+// A band camera starts at the top, WebGL numbers pixels from the bottom.
+// Neighbouring bands (including their denoise overlap) must address the
+// same sequence as the corresponding pixels of a single full-size frame.
+export function imageTraceSamples(engine,bands){
+  stableTraceSamples(engine);
+  if(bands[0].size===bands[0].height)return ()=>{};
+  const m=engine._pathTracer.material;
+  const offset={value:0};
+  const start='rng_initialize( gl_FragCoord.xy, seed );';
+  const line='uint( gl_FragCoord.y )';
+  if(!m.fragmentShader.includes(start)||!m.fragmentShader.includes(line))throw Error('路径追踪分块采样接口不兼容');
+  m.uniforms.arachneSampleRow=offset;
+  m.fragmentShader='uniform float arachneSampleRow;\n'+m.fragmentShader
+    .replace(start,'rng_initialize( gl_FragCoord.xy + vec2(0., arachneSampleRow), seed );')
+    .replace(line,'uint( gl_FragCoord.y + arachneSampleRow )');
+  return band=>{offset.value=band.height-band.offset-band.size;};
+}
+
 // three-gpu-pathtracer 0.0.24 borrows the full-size material for a
 // quarter-size draft between tiles 1 and 2. Its generator only initializes
 // these uniforms at the start of a sample, not before each remaining tile.

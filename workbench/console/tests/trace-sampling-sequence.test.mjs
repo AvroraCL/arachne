@@ -1,7 +1,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {Vector2} from 'three';
-import {isolateTraceDraft,stableTraceSamples,stableTraceLights} from '../public/trace-sampling-sequence.mjs';
+import {imageTraceSamples,isolateTraceDraft,stableTraceSamples,stableTraceLights} from '../public/trace-sampling-sequence.mjs';
+import {renderBands} from '../public/render-bands.mjs';
+
+test('cropped 8K denoise padding and its neighbour use the same global sample rows',()=>{
+  const bands=renderBands({width:8192,height:6000,oidn:true},{crop:true,pixels:[5,2033],output:[2000,1600]});
+  const material={defines:{},uniforms:{},fragmentShader:'rng_initialize( gl_FragCoord.xy, seed ); uint( gl_FragCoord.y )'};
+  const set=imageTraceSamples({_pathTracer:{material}},bands);
+  const row=(band,y)=>{
+    set(band);
+    const local=band.size-1-(y-band.offset);
+    assert.ok(local>=0&&local<band.size);
+    return local+material.uniforms.arachneSampleRow.value;
+  };
+  assert.ok(bands.length>2);
+  for(let i=1;i<bands.length;i++){
+    const y=bands[i].start;
+    assert.equal(row(bands[i],y),5999-y);
+    assert.equal(row(bands[i-1],y),row(bands[i],y));
+  }
+  assert.match(material.fragmentShader,/uint\( gl_FragCoord.y \+ arachneSampleRow \)/);
+});
 
 test('rebuilding the lamp rig preserves sampling order and IES associations across new UUIDs',()=>{
   const table={updateFrom(lights,textures){
