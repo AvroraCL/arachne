@@ -60,6 +60,9 @@ pub struct Film {
     /// 缓存无损帧，中断后原命令可续渲
     #[arg(long)]
     resume: bool,
+    /// 视频音频。auto 混入工程内音轨并报告未收集的音轨，on 要求音轨齐全，off 静音
+    #[arg(long, value_parser = ["auto", "on", "off"], default_value = "auto")]
+    audio: String,
     /// 每秒比特数
     #[arg(long,default_value_t=20_000_000,value_parser=clap::value_parser!(u32).range(128000..=500_000_000))]
     bitrate: u32,
@@ -172,6 +175,9 @@ impl Film {
             options["end"] = json!(range.end);
             options["step"] = json!(range.step);
         } else {
+            if self.audio != "auto" {
+                return Err("--audio 仅用于 MP4 或 WebM 视频".into());
+            }
             if self.resume {
                 return Err("--resume 仅用于视频".into());
             }
@@ -198,7 +204,7 @@ impl Film {
         }
         Ok(
             json!({"width":w,"height":h,"type":ty,"options":options,"shots":shots,
-            "revision":self.if_revision,"output":std::path::absolute(&self.output)?,
+            "revision":self.if_revision,"audio":self.audio,"output":std::path::absolute(&self.output)?,
             "compare":self.compare.as_ref().map(std::path::absolute).transpose()?}),
         )
     }
@@ -271,6 +277,19 @@ mod tests {
         Cmd::try_parse_from(std::iter::once("render").chain(args.iter().copied()))?
             .render
             .plan()
+    }
+    #[test]
+    fn movie_audio_policy_is_independent_of_cached_video_frames() {
+        let args = ["--frames", "1:8:2", "--resume", "--output", "a.webm"];
+        let default = plan(&args).unwrap();
+        assert_eq!(default["audio"], "auto");
+        for mode in ["on", "off"] {
+            let job = plan(&[args.as_slice(), &["--audio", mode]].concat()).unwrap();
+            assert_eq!(job["audio"], mode);
+            assert_eq!(job["options"], default["options"]);
+            assert!(plan(&["--frame", "1", "--output", "a.png", "--audio", mode]).is_err());
+        }
+        assert!(plan(&[args.as_slice(), &["--audio", "invalid"]].concat()).is_err());
     }
     #[test]
     fn temporal_history_is_only_automatic_for_continuous_denoised_video() {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mixBlock,rate,dragSound,soundEdit,soundWindow,scheduleGain} from '../public/animation-audio.mjs';
+import {filmAudioPlan,mixBlock,rate,dragSound,soundEdit,soundWindow,scheduleGain} from '../public/animation-audio.mjs';
 
 test('cut and fades are sample-accurate over seeks, stereo, block boundaries and silence',()=>{
   const buffer={length:12,numberOfChannels:2,getChannelData:c=>new Float32Array(12).fill(c?-.5:1)};
@@ -55,4 +55,17 @@ test('reversing an edge drag recovers every sample including at odd frame rates'
   assert.equal(dragSound(short,'move',2,24).start,100000);
   assert.equal(dragSound(short,'head',1,24),short);
   assert.equal(dragSound(short,'tail',-1,24),short);
+});
+
+test('CLI selects just the audible project sources, missing local files never cause unannounced mixes',()=>{
+  const source={start:1,duration:1,volume:1,packed:true};
+  const local={...source,packed:false};
+  const clip={fps:24,sounds:[source,local,{...local,muted:true},{...local,volume:0},{...local,start:6}]};
+  const range={start:1,end:5};
+  assert.deepEqual(filmAudioPlan(clip,range),{tracks:[source],skippedLocal:1});
+  assert.throws(()=>filmAudioPlan(clip,range,'on'),/收集到工程/);
+  assert.deepEqual(filmAudioPlan(clip,range,'off'),{tracks:[],skippedLocal:0});
+  const partial={...source,start:-3,cut:{head:0,tail:40000,fadeIn:0,fadeOut:0}};
+  assert.throws(()=>filmAudioPlan({...clip,sounds:[partial]},range,'on'),/所选帧/);
+  assert.deepEqual(filmAudioPlan({...clip,sounds:[source,partial]},range,'on'),{tracks:[source],skippedLocal:0});
 });

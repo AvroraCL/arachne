@@ -416,7 +416,7 @@ To bring out panel seams and breaking waves, add the options below using your ow
 
 Animation and still renders share the same hardware acceleration settings, with Metal preferred on macOS. Use `--json` to compare times in milliseconds. `drawMs` measures cumulative frame drawing, `elapsedMs` runs through file creation, and `totalMs` includes command setup and renderer shutdown. These times overlap. With `--brief`, `totalMs` appears only when the extra wait reaches one second.
 
-Render a test sheet before starting a movie. The renderer uses the workbench graphics runtime. Select `--realtime` for rasterization. CLI videos are silent.
+Render a test sheet before starting a movie. The renderer uses the workbench graphics runtime. Select `--realtime` for rasterization. Videos mix audible tracks stored in the project for the selected range. The receipt reports the number of skipped browser-only tracks in `audio.skippedLocal`. Use `--audio on` to require sound and reject missing tracks before delivery. Collect cached files in the audio panel first. Use `--audio off` for silent output.
 
 ```bash
 arachne animation render --project ID --frames 281,335,341,430 --resolution 640x360 --output views.png

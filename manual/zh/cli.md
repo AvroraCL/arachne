@@ -416,7 +416,7 @@ arachne environment edit --project ID --hdr sky.hdr --hdr-width 4096 --height 1.
 
 动画导出与单张出图共用硬件加速设置，在 Mac 上优先使用 Metal。比较耗时请看 `--json` 回执。单位均为毫秒，`drawMs` 是累计绘制时间，`elapsedMs` 计到文件写完，`totalMs` 还计入启动命令和关闭渲染组件的时间。三者有重叠，不能相加。使用 `--brief` 时，只有额外等待达到一秒才会显示 `totalMs`。
 
-先试渲再出片。CLI 复用工作台图形运行时，默认路径追踪，实时材质加 `--realtime`。CLI 视频为无声画面。
+先试渲再出片。CLI 复用工作台图形运行时，默认路径追踪，实时材质加 `--realtime`。视频默认混入选段内已随工程保存的音轨。仅本机缓存的声音不会进入命令行渲染，回执 `audio.skippedLocal` 会标明跳过的轨数。交付前可用 `--audio on` 要求混入声音且音轨齐全，缺少原文件时先在动画属性里点「收集到工程」。`--audio off` 导出无声画面。
 
 ```bash
 arachne animation render --project ID --frames 281,335,341,430 --resolution 640x360 --output views.png

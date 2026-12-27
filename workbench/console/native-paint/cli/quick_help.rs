@@ -25,7 +25,7 @@ const ANIMATION: &str = r#"已有帧改值 animation edit -h，单值查询 key 
 完整参数 arachne help animation"#;
 
 const FILM: &str = r#"arachne animation render --project ID --frames 1:120 --output film.mp4 --brief
-视频 MP4/WebM 可加 --resume。PNG 用 --frame 1、--frames 1,60,120 或 --shots views.json，可加 --compare old.png。
+视频 MP4/WebM 可加 --resume。自动混入工程内音轨，--audio on 要求齐全，--audio off 静音。PNG 用 --frame 1、--frames 1,60,120 或 --shots views.json，可加 --compare old.png。
 默认路径追踪，可加 --resolution 1920x1080 --samples 8 --denoise oidn-detail。连续 OIDN 视频默认跨帧降噪，--temporal off 或续渲关闭。时序重建 --upscale quality|balanced|metalfx。快速预览用 --realtime。神经重建插件 --neural-material 名称 可重复，叠加起伏 --neural-relief 已选名称，海面 --neural-water --neural-waves 70。
 完整参数 arachne help animation render"#;
 

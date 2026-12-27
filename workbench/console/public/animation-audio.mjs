@@ -124,6 +124,26 @@ export function mixBlock(layers,first,count){
   for(let i=0;i<data.length;i++)data[i]=Math.min(1,Math.max(-1,data[i]));
   return data;
 }
+function timelineOffset(t,start,fps,samples){
+  const offset=Math.round((t.start-start)*rate/fps);
+  return t.muted||!t.volume||offset>=samples||offset+soundWindow(t).length<=0?null:offset;
+}
+
+// A headless render gets a fresh browser profile. A local-only source must
+// never be guessed from a path or another project's cache.
+export function filmAudioPlan(clip,{start,end},mode='auto'){
+  const sources=audioTracks(clip);
+  if(mode==='off')return {tracks:[],skippedLocal:0};
+  const samples=Math.round((end+1-start)*rate/clip.fps);
+  const active=sources.filter(t=>timelineOffset(t,start,clip.fps,samples)!==null);
+  const tracks=active.filter(t=>t.packed),skippedLocal=active.length-tracks.length;
+  if(mode==='on'){
+    if(skippedLocal)throw Error('有 '+skippedLocal+' 条音轨仅在本机缓存，请在动画属性的音频页选择「收集到工程」');
+    if(!tracks.length)throw Error('所选帧内没有可混入的音轨，请检查起点、裁切、音量和静音');
+  }
+  return {tracks,skippedLocal};
+}
+
 export function soundtrack(projectId=()=>null){
   let ctx,token=0;
   const nodes=[],decoded=new Map();
@@ -161,8 +181,8 @@ export function soundtrack(projectId=()=>null){
     const key=t=>t.packed?project+'/'+t.id:t.id;
     for(const k of decoded.keys())if(!tracks.some(t=>key(t)===k))decoded.delete(k);
     for(const t of tracks){
-      const offset=Math.round((t.start-start)*rate/fps);
-      if(t.muted||!t.volume||offset>=samples||offset+soundWindow(t).length<=0)continue;
+      const offset=timelineOffset(t,start,fps,samples);
+      if(offset===null)continue;
       if(cancelled())break;
       const k=key(t);
       if(!decoded.has(k)){

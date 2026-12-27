@@ -7,6 +7,7 @@ import {resolveMotion,resetExposure} from './animation-session.mjs';
 import {animationPaintRequest,readAnimationPaint,prepareSequencePaint,sequenceResolution} from './sequence-paint.mjs';
 import {packCamera} from './animation-view.mjs';
 import {framePlan} from './animation-edit.mjs';
+import {filmAudioPlan,soundtrack} from './animation-audio.mjs';
 
 function frameCache(simulation){
   return {
@@ -54,7 +55,10 @@ export async function renderFilm(job){
   const doc=await res.json(),clip=doc.paint.animation;
   if(doc.revision!==revision)throw Error('工程修订已变化');
   if(!clip)throw Error('工程还没有动画');
-  const movie=type!=='png',count=movie?framePlan(clip,options).count:shots.length;
+  const movie=type!=='png',range=movie?framePlan(clip,options):null,count=movie?range.count:shots.length;
+  const plan=movie?filmAudioPlan(clip,range,job.audio):null;
+  const player=plan?.tracks.length?soundtrack(()=>project):null;
+  const audio=movie?{mixed:0,skippedLocal:plan.skippedLocal}:undefined;
   const host=document.createElement('div');
   host.style.cssText='position:fixed;inset:0';document.body.append(host);
   let loadError;
@@ -126,12 +130,20 @@ export async function renderFilm(job){
       drawn++;drawMs+=performance.now()-started;
     };
     const started=performance.now();
-    if(movie)await exportFrames({type,width,height,clip,draw,progress(){},cancelled:()=>false,options,cache:options.resume?frameCache(!!clip.simulation):null});
-    else await sheet(job,draw);
+    if(movie){
+      const mixer=player&&{async mix(_,start,fps,samples,cancelled){
+        const layers=await player.mix(plan.tracks,start,fps,samples,cancelled);
+        if(layers.length!==plan.tracks.length)throw Error('音轨长度与源文件不符，请重新关联音频');
+        audio.mixed=layers.length;
+        return layers;
+      }};
+      await exportFrames({type,width,height,clip,draw,audio:mixer,progress(){},cancelled:()=>false,
+        options:{...options,sound:!!player},cache:options.resume?frameCache(!!clip.simulation):null});
+    }else await sheet(job,draw);
     const maps=capture.textureSampling();
     const textures=maps?.sources.length?{maps:maps.sources.length,atlas:maps.atlas,pages:maps.pages,uploads:maps.uploads,reduced:maps.reduced}:undefined;
     const scale=traceScale(options);
     const reconstruction=scale<1?{mode:options.upscale,source:[Math.floor(width*scale),Math.floor(height*scale)]}:undefined;
-    return {width,height,count,drawn,textures,reconstruction,neural:capture.neuralReport(),reused:count-drawn,drawMs:Math.round(drawMs),exportMs:Math.round(performance.now()-started)};
-  }finally{exposure?.dispose();capture?.close();view.dispose();host.remove();}
+    return {width,height,count,drawn,textures,audio,reconstruction,neural:capture.neuralReport(),reused:count-drawn,drawMs:Math.round(drawMs),exportMs:Math.round(performance.now()-started)};
+  }finally{player?.dispose();exposure?.dispose();capture?.close();view.dispose();host.remove();}
 }

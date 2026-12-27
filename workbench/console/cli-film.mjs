@@ -68,6 +68,8 @@ async function render(job){
       const {renderFilm}=await import('/film-render.mjs');
       return renderFilm(job);
     },job);
+    if(job.type!=='png'&&job.audio==='on'&&!(result.audio?.mixed>0))
+      throw Error('工作台未确认混音结果，请更新并重启工作台后重试');
     let timer;
     const download=await Promise.race([file,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('未收到导出文件')),30000);})]).finally(()=>clearTimeout(timer));
     await download.saveAs(tmp);
