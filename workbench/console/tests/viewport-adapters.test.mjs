@@ -18,6 +18,11 @@ test('live comparison covers odd drawing buffers and restores the clip even on f
   assert.deepEqual(clip.toArray(),[2,4,6,8]);
   assert.equal(drawComparedPreview(renderer,undefined,assert.fail,()=>false),false);
   assert.equal(drawComparedPreview(renderer,1,()=>{},assert.fail),true);
+  const full=()=>assert.equal(renderer.test,false);
+  assert.equal(drawComparedPreview(renderer,.5,full,()=>{take();return true;},true),true);
+  assert.deepEqual(areas[2].round().toArray(),[751,0,750,883]);
+  assert.equal(renderer.test,false);
+  assert.deepEqual(clip.toArray(),[2,4,6,8]);
 });
 import {createViewportAdapters,viewportAdapters,parameters,viewportChannels,channelMetadata,viewportPreset} from '../public/viewport-adapters.mjs';
 import {createPaintProof} from '../public/viewport-paint-proof.mjs';

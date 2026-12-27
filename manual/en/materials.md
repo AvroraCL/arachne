@@ -257,4 +257,6 @@ If a groove looks raised, toggle 反转法线 Y to compare the green channel dir
 
 Enable 左右对照 to compare the real-time material on the left with proof lighting on the right. Both sides share the current camera. Drag the divider over a highlight or double-click to center it. With the divider focused, arrow keys move it by 2%. Hold Shift to move by 10%.
 
+To compare reflections and shadows, enable 左侧使用路径追踪. The left view follows viewport sampling and 使用工程布光 (project lighting). Moving the proof light on the right keeps accumulated samples on the left. While tracing is paused, compiling or unavailable, the left side temporarily shows the real-time material. Hover over the divider to see which view is active on each side.
+
 Switch back to 实时材质 (real-time material) or 路径追踪 (path tracing) to exit. The proof light only affects this viewport. Final renders and animation exports keep their own settings.

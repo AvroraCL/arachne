@@ -28,7 +28,9 @@
   pointer-events:none;position:absolute;top:12%;white-space:nowrap;font-size:12px;line-height:20px;
   max-width:120px;overflow:hidden;text-overflow:ellipsis;background:#191919dc;color:#eee;border-radius:3px;padding:0 6px;
 }
-.viewport-compare-wipe>span:first-child{right:calc(100% + 5px)}
+.viewport-compare-wipe>span:not(:last-child){right:calc(100% + 5px)}
+.editor-viewport:not([data-trace-reference])>.viewport-compare-wipe>.trace-reference,
+.editor-viewport[data-trace-reference]>.viewport-compare-wipe>span:first-child{display:none}
 .viewport-compare-wipe>span:last-child{left:calc(100% + 5px)}
 .viewport-compare-wipe:not(:hover,:focus-visible,:active)>span{display:none}
 .render-result-compare-labels{

@@ -11,6 +11,8 @@ export async function checkViewportProof({browser,origin,api,id,evidence}){
   const errors=[];
   page.on('pageerror',e=>{errors.push(e.message);console.log(e.message);});
   const before=await api('/api/projects/'+id);
+  await page.addInitScript(()=>window===window.top&&localStorage.setItem('arachne-viewport-sampling-v1',
+    JSON.stringify({maxSamples:2,denoise:false,adaptive:false})));
   const shot=name=>path.join(evidence,'proof-'+name+'.png');
   try{
     const preset=await installPreset(origin);
@@ -51,12 +53,12 @@ export async function checkViewportProof({browser,origin,api,id,evidence}){
     const divider=view.getByRole('slider',{name:'材质对照分隔线'});
     await divider.waitFor();
     const divided=await sample('split');
-    const compare=(split,image)=>{
+    const compare=(split,image,base=first,proof=rotated)=>{
       let sum=0,count=0;
       for(let i=0;i<image.length;i++){
         const x=Math.floor(i/3)%360;
         if(Math.abs(x-split)<8)continue;
-        sum+=Math.abs(image[i]-(x<split?first:rotated)[i]);count++;
+        sum+=Math.abs(image[i]-(x<split?base:proof)[i]);count++;
       }
       console.log('M-01 split residual',split,sum/count);
       assert.ok(sum/count<.7);
@@ -74,6 +76,31 @@ export async function checkViewportProof({browser,origin,api,id,evidence}){
     assert.equal(await divider.getAttribute('aria-valuenow'),'40');
     await divider.dblclick();
     assert.equal(await divider.getAttribute('aria-valuenow'),'50');
+    await settings();
+    await pop.getByRole('checkbox',{name:'左侧使用路径追踪'}).check();
+    await toggle.click();
+    const ready=view.locator('xpath=self::*[@data-render-phase="ready"]');
+    await ready.waitFor({timeout:90000});
+    const tracedProof=await sample('traced-proof');
+    assert.notEqual(await view.getAttribute('data-trace-reference'),null);
+    await settings();
+    await angle.fill('38');
+    const relit=await sample('relit');
+    assert.equal(await view.getAttribute('data-render-samples'),'2');
+    await page.getByRole('button',{name:'暂停路径追踪',exact:true}).click();
+    await view.locator('xpath=self::*[@data-render-phase="paused"]').waitFor();
+    const paused=await sample('paused');
+    assert.equal(await view.getAttribute('data-trace-reference'),null);
+    compare(180,paused,first,lit);
+    await page.getByRole('button',{name:'继续路径追踪',exact:true}).click();
+    await ready.waitFor({timeout:90000});
+    assert.notEqual(await view.getAttribute('data-trace-reference'),null);
+    await choose('路径追踪');
+    await ready.waitFor({timeout:90000});
+    const traced=await sample('traced');
+    compare(180,tracedProof,traced);
+    compare(180,relit,traced,lit);
+    assert.equal(await view.getAttribute('data-trace-reference'),null);
     await choose('实时材质');
     assert.equal(await divider.count(),0);
     const after=await sample('returned');

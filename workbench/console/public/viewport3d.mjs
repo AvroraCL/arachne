@@ -211,10 +211,11 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   let previewSplit;
   function resetAdapter(error){
     previewSplit=undefined;
+    host.removeAttribute('data-trace-reference');
     delete host.dataset.previewBackend;
     if(!disposed)host.dispatchEvent(new CustomEvent('viewport-adapter-clear',{detail:error}));
   }
-  const adapters=createViewportAdapters({request,fallback:resetAdapter});
+  const adapters=createViewportAdapters({request:()=>scheduleFrame(false),fallback:resetAdapter});
   function clearAdapter(){
     adapters.clear();
     resetAdapter();
@@ -524,11 +525,15 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       const root=previewModel||model;
       return shading.draw(root,settings,()=>{
         if(interactive&&displayMode==='adapter'&&adapters.ready&&root&&!sequenceActive&&!unlit&&
-          !maskPreview&&!inspectionChannel&&!pathTracer?.enabled()){
+          !maskPreview&&!inspectionChannel&&(!pathTracer?.enabled()||Number.isFinite(previewSplit))){
           const {width,height}=renderer.domElement;
-          if(drawComparedPreview(renderer,previewSplit,drawRealtime,()=>adapters.draw({
+          const trace=!!pathTracer?.enabled();
+          let traced=false;
+          const reference=trace?()=>{traced=renderShadedScene(scanScene,true);}:drawRealtime;
+          if(drawComparedPreview(renderer,previewSplit,reference,()=>adapters.draw({
             scene,root,camera,width,height,render:renderAdapter,
-            revision:doc?.revision,project:doc?.id,channels:channelBindings}))){
+            revision:doc?.revision,project:doc?.id,channels:channelBindings}),trace)){
+            host.toggleAttribute('data-trace-reference',traced);
             if(host.dataset.previewBackend!==adapters.id)host.dataset.previewBackend=adapters.id;
             drawOutline();return;
           }
@@ -547,8 +552,8 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       });
     },settings,gpu);
   }
-  function renderShadedScene(scanScene){
-    if(!pathTracer?.enabled()||playingMotion){renderScene();drawOutline();return;}
+  function renderShadedScene(scanScene,comparison=false){
+    if(!pathTracer?.enabled()||playingMotion){renderScene();if(!comparison)drawOutline();return false;}
     const root=previewModel||model,hidden=[];
     if(doc?.paint?.renderVisibility||manifest?.metadata?.render_visibility)root?.traverseVisible(object=>{
       if(!includedInRender(object)){object.visible=false;hidden.push(object);}
@@ -556,10 +561,12 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     try{
       const traced=pathTracer.render(root,camera,modelBounds,displaySettings,scene.children.filter(object=>object.isDirectionalLight),scanScene,!!axisMotion,!manualClip,
         pose?.some(o=>o.kind==='light')?animatedLights(doc.paint.renderLighting,pose):null,worldSeconds,trail);
-      if(!traced)renderScene();
-      else if(pathTracer.state().phase==='paused')return;
+      const paused=pathTracer.state().phase==='paused';
+      if(!traced||comparison&&paused)renderScene();
+      else if(paused)return false;
       else drawTracedGrid();
-      drawOutline();
+      if(!comparison)drawOutline();
+      return traced&&!paused;
     }finally{for(const object of hidden)object.visible=true;}
   }
   let excludedObjects=new Set();
@@ -2253,12 +2260,12 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       return {slots,total:materials.size,revision:doc.revision};
     },
     setPreviewSplit(fraction){
-      if(previewSplit!==fraction){previewSplit=fraction;request();}
+      if(previewSplit!==fraction){previewSplit=fraction;scheduleFrame(false);}
     },
     setPreviewAdapter(id,values){
-      if(!id)previewSplit=undefined;
+      if(!id){previewSplit=undefined;host.removeAttribute('data-trace-reference');}
       if(id!==adapters.id)delete host.dataset.previewBackend;
-      adapters.select(id,values);request();
+      adapters.select(id,values);scheduleFrame(false);
     },
     setEnvironment(raw){displaySettings=sceneOptions(raw);syncEnvironment();},capture(){if(!renderer||!camera||host.dataset.state!=='ready')throw Error('请等待模型载入');const w=host.clientWidth,h=host.clientHeight;if(w>=2&&h>=2)syncDrawingBuffer(w,h);updateDepthRange();sceneHelpers?.setSuppressed(true);elementGizmo?.sync({visible:false});try{renderObserved();notifyCamera();return renderer.domElement.toDataURL('image/png');}finally{sceneHelpers?.setSuppressed(false);refreshSceneHelpers();request();}},getRenderSettings(samples=64){if(!manifest||host.dataset.state!=='ready'||!camera)throw Error('请等待三维模型与贴图载入');const aspect=host.clientWidth/Math.max(host.clientHeight,1),width=Math.round(Math.min(1200,1200*aspect)),height=Math.round(width/aspect);const match=manifest.textureUrl?.match(/\/jobs\/([^/]+)\/files\//);return {samples,width:Math.max(128,width),height:Math.max(128,Math.min(2048,height)),textureJobId:match?.[1]||null,camera:cameraState()};},loadProject,focusSelected,setActive(value){active=value;pageInactiveSlots();if(!value)reportMaterialFrame('');
     for(const entry of slotTextures.values()){entry.view.setVisible(value);if(value)entry.view.refresh();}

@@ -3,7 +3,7 @@ import {openPresetPanel,presetProviders} from './extension-center.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {bindCompareWipe} from './compare-wipe.mjs';
 
-export function previewControls({parent,view,viewport,activate,signal,report}){
+export function previewControls({parent,view,viewport,activate,onCompare,signal,report}){
   const label=document.createElement('label');
   label.className='viewport-display-field';
   const select=document.createElement('select');
@@ -25,13 +25,23 @@ export function previewControls({parent,view,viewport,activate,signal,report}){
   enabled.type='checkbox';
   enabled.dataset.flow='viewport.shading.compare';
   compare.append(enabled,'左右对照');
+  const reference=document.createElement('label'),path=document.createElement('input');
+  reference.className='viewport-display-check';
+  reference.hidden=true;
+  path.type='checkbox';
+  path.dataset.flow='viewport.shading.traceReference';
+  reference.append(path,'左侧使用路径追踪');
+  reference.title='与当前渲染预览对照。编译或暂停追踪时临时显示实时材质';
   const handle=document.createElement('div');
   handle.className='compare-wipe viewport-compare-wipe';
-  handle.title='左侧为实时材质，右侧为校对预览。拖动分隔线，双击居中';
+  handle.title='左侧为参考，右侧为校对预览。拖动分隔线，双击居中';
   handle.dataset.flow='viewport.shading.divider';
   const left=document.createElement('span'),right=document.createElement('span');
   left.textContent='实时材质';
-  handle.append(left,right);
+  const traceLabel=document.createElement('span');
+  traceLabel.textContent='路径追踪';
+  traceLabel.className='trace-reference';
+  handle.append(left,traceLabel,right);
   let split=.5;
   function updateSplit(value){
     split=value;
@@ -43,11 +53,13 @@ export function previewControls({parent,view,viewport,activate,signal,report}){
     signal,label:'材质对照分隔线',getValue:()=>split,width:()=>view.getBoundingClientRect().width,apply:updateSplit
   });
   function toggleCompare(){
+    reference.hidden=!enabled.checked;
     if(enabled.checked)view.append(handle);
     else{divider.reset();handle.remove();}
     updateSplit(split);
   }
-  enabled.onchange=toggleCompare;
+  enabled.onchange=()=>{toggleCompare();onCompare();};
+  path.onchange=onCompare;
   signal.addEventListener('abort',()=>handle.remove(),{once:true});
   function closePanel(){dialog?.abort();dialog=undefined;}
   function showPresets(){
@@ -92,7 +104,7 @@ export function previewControls({parent,view,viewport,activate,signal,report}){
     owner=provider;
     right.textContent=provider?.manifest.name??adapter.label;
     panel.replaceChildren();
-    panel.append(compare);
+    panel.append(compare,reference);
     for(const {key,label,min,max,step,unit,value} of adapter.fields){
       const row=document.createElement('label'),input=document.createElement('input');
       input.setAttribute('aria-label',label);
@@ -119,6 +131,7 @@ export function previewControls({parent,view,viewport,activate,signal,report}){
     viewport.setPreviewAdapter(adapter.id,values);
   }
   function reset(){
+    path.checked=false;
     if(enabled.checked){enabled.checked=false;toggleCompare();}
     if(current)viewport.setPreviewAdapter(null);
     current=undefined;
@@ -127,6 +140,7 @@ export function previewControls({parent,view,viewport,activate,signal,report}){
   }
   return {
     reset,closePanel,
+    get tracing(){return enabled.checked&&path.checked;},
     get label(){return owner?.manifest.name??current?.label;},
     sync(mode){
       if(mode!=='adapter')reset();

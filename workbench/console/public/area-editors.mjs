@@ -843,7 +843,7 @@ export function registerAreaEditors(registry,bridge){
     resetNumeric();
     const apply=button('应用',()=>{});apply.type='submit';numeric.append(apply);numeric.onsubmit=e=>{e.preventDefault();try{modeler.applyNumeric(axes.map(i=>i.valueAsNumber));view.querySelector('canvas')?.focus({preventScroll:true});}catch(error){ctx.error(error);}};
     const previewBar=el('div','editor-status-bar editor-preview-status'),resolution=el('output','editor-status-value'),retry=button('重试预览',()=>{
-      if(display.mode==='path-traced'&&!display.channel)syncRenderPreview(true);else void bridge.retryPreview().catch(ctx.error);
+      if(display.tracing&&!display.channel)syncRenderPreview(true);else void bridge.retryPreview().catch(ctx.error);
     });
     const pauseRender=button('暂停路径追踪',()=>{
       renderPaused=!renderPaused;
@@ -853,7 +853,7 @@ export function registerAreaEditors(registry,bridge){
     function syncRenderPlayback(){
       const icon=renderPaused?'play':'pause',label=renderPaused?'继续路径追踪':'暂停路径追踪';
       if(pauseRender.getAttribute('aria-label')!==label){chromeButton(pauseRender,icon,label);pauseRender.title=label;}
-      pauseRender.hidden=display.mode!=='path-traced'||!!display.channel;
+      pauseRender.hidden=!display.tracing||!!display.channel;
       pauseRender.disabled=view.dataset.state!=='ready';
     }
     const exitInspection=button('',bridge.clearMaterialInspection),pickerStatus=el('span','editor-status-text material-picker-status');
@@ -1490,7 +1490,7 @@ export function registerAreaEditors(registry,bridge){
     display.refresh();
     function syncRenderPreview(retry=false){
       const doc=project.document;
-      const enabled=shown&&!previewingMesh&&display?.mode==='path-traced'&&doc?.id===projectId&&view.dataset.state==='ready';
+      const enabled=shown&&!previewingMesh&&display?.tracing&&doc?.id===projectId&&view.dataset.state==='ready';
       const sampling=bridge.renderSettings?.readViewportSampling?.()||viewportSamplingDefaults;
       const suspended=enabled&&(!!display.channel||!!bridge.materialPreview().inspection||modeler.isDragging()||painter.isEditing()||marquee.isDragging());
       const rig=enabled&&display.projectLighting?{
@@ -1509,7 +1509,7 @@ export function registerAreaEditors(registry,bridge){
     function syncPreviewStatus(){
       syncRenderPlayback();
       const {inspection,status:preview}=bridge.materialPreview(),trace=viewport.renderPreviewState();
-      const rendered=display.mode==='path-traced'&&!display.channel&&trace?.phase!=='off'&&trace;
+      const rendered=display.tracing&&!display.channel&&trace?.phase!=='off'&&trace;
       const textured=!['solid','wire'].includes(display.mode);
       const text=rendered?trace.text:textured?materialPreviewText(frame,inspection,preview,project.document?.revision):'';
       const label=display.backendLabel&&inModeling()&&!inspection?[display.backendLabel,text].filter(Boolean).join('　'):text;
@@ -2112,7 +2112,7 @@ export function registerAreaEditors(registry,bridge){
       event.preventDefault();event.stopPropagation();
     },{capture:true,signal});
     view.addEventListener('wheel',()=>{
-      if(display.mode!=='path-traced')return;
+      if(!display.tracing)return;
       clearTimeout(wheelTimer);
       wheelTimer=setTimeout(()=>{wheelTimer=null;syncRenderPreview();},110);
       syncRenderPreview();
@@ -2124,7 +2124,7 @@ export function registerAreaEditors(registry,bridge){
       // Orbit does not edit the active object's transforms or tool settings.
       // Keep the view tab live and leave scene-element controls to their panel.
       sidebar?.refreshView();
-      if(display.mode==='path-traced')syncRenderPreview();
+      if(display.tracing)syncRenderPreview();
       bridge.cameraChanged?.();onChange();
     },{signal});
     const subscription=project.subscribe(event=>{
@@ -2225,7 +2225,7 @@ export function registerAreaEditors(registry,bridge){
         ...display.getState(),...sidebar.getState(),clipRange:viewport.readViewSettings().manualClip,orbitLocked:viewport.readViewSettings().orbitLocked,showMarks:!view.hasAttribute('data-hide-annotations'),projectViews:projectViews.snapshot()};},
       isEditing:()=>!!surfaceTools?.active()||meshGesture.active()||meshDialog.isOpen()||smoothing.isOpen()||modeler.isDragging()||painter.isEditing()||marquee.isDragging()||regionGesture.editing()||focusGesture.editing(),
       canPark(returning){
-        return shown&&!disposed&&['view','object'].includes(mode)&&display.mode!=='path-traced'&&
+        return shown&&!disposed&&['view','object'].includes(mode)&&!display.tracing&&
           !navigating&&!cameraFrame&&!bridge.materialStrokes.size&&!frame?.request.operation&&
           view.dataset.state==='ready'&&viewport.canRetain()&&textureUsage().gpu<=resourceBudget.gpuMiB*1024**2*(returning?1:.5);
       },

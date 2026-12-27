@@ -128,6 +128,7 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
   overlayMenu.content.append(overlapBox);
   view.addEventListener('viewport-overlap',event=>{overlapStatus.textContent=event.detail;},{signal});
 
+  function tracing(){return mode==='path-traced'||(mode==='adapter'&&backend.tracing);}
   function toggleXray(){if(mode==='wire')wireXray=!wireXray;else xray=!xray;update();}
   const xrayButton=toggle('透视（X-Ray）',icons.xray,toggleXray);
   xrayButton.title+=' · Alt Z';
@@ -200,7 +201,8 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
   channelLabel.append('查看通道',channelSelect);shadingMenu.content.append(channelLabel);
   channelSelect.onchange=()=>setChannel(channelSelect.value);
   enhanceSelectMenu(channelSelect,{menuIcon:channelMenuIcon});
-  const backend=previewControls({parent:shadingMenu.content,view,viewport,signal,report:ctx.error,activate(value){
+  const backend=previewControls({parent:shadingMenu.content,view,viewport,signal,report:ctx.error,
+    onCompare(){refresh();onMode();},activate(value){
     if(value!=='adapter'){buttons.get(value).click();return;}
     mode=value;channel='';update();onMode();
   }});
@@ -254,7 +256,7 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
     for(const [value,button] of buttons)pressed(button,mode===value||(mode==='adapter'&&value==='path-traced'));
     buttons.get('path-traced').title=backend.label?backend.label+'，点击切回路径追踪':'渲染预览（路径追踪）';
     channelSelect.value=channel;syncSelectMenu(channelSelect);
-    renderSettings.hidden=useProject.hidden=mode!=='path-traced';
+    renderSettings.hidden=useProject.hidden=!tracing();
     fields.hidden=mode==='adapter'||mode==='path-traced'&&projectLighting;
     view.dataset.shading=mode;
     change({mode,channel,xray:through,wireCreases,overlays,faceOrientation:faceOrientation&&isModeling(),axis:gizmos&&axis,transform:gizmos&&transform});
@@ -301,6 +303,7 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
   },{signal});
   return {get mode(){return mode;},get channel(){return channel;},get projectLighting(){return projectLighting;},refresh,setChannels,getSceneSettings:scene.getSettings,previewSceneSettings:scene.previewSettings,setSceneSettings:scene.setSettings,
     get backendLabel(){return backend.label;},
+    get tracing(){return tracing();},
     getState:()=>({display:mode==='mipmap'||mode==='adapter'?'material':mode,displayColorPreference:colorSelect.value,channelDisplay:channel,xray,wireXray,wireCreases,faceOrientation,overlays,gizmos,axis,transformGizmo:transform,projectLighting,scene:scene.getSettings()}),
     close(){for(const details of root.querySelectorAll('details[open]'))details.open=false;},
     dispose(){lifecycle.abort();backend.reset();stopMip();scene.dispose();root.remove();}};
