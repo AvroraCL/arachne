@@ -1,5 +1,6 @@
 import {watchUVPins,pinnedCharts} from './uv-pins.mjs';
-import {validUVVertex} from './texture-layout.mjs';
+import {validUVVertex,textureLayout,tileSize} from './texture-layout.mjs';
+import {atlasTiles} from './uv-atlas-tiles.mjs';
 import {uvTexturePages} from './uv-texture-pages.mjs';
 import {createEditorSidebar} from './editor-sidebar.mjs';
 import {createUVSidebar} from './uv-sidebar.mjs';
@@ -167,16 +168,30 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(repair&&count!==1)return;
     if(joint&&(count<2||count>=mesh.groups[3].length))return;
     const settings=repair||joint?{...atlasSettings,correct:true,normalize:false,keepSize:false}:atlasSettings;
+    const tileDimensions=number=>{
+      if(!(number>1001))return size;
+      const n=tileSize(textureLayout(project.document,material()),number);
+      return [n,n];
+    };
     showUVAtlas({method,material:material(),size,settings,focus,signal,layout,set,repair,joint,originalArea,
+      tiles:atlasTiles(before),tileDimensions,
       selection:repair||count&&count<mesh.groups[3].length?picked:null,count,protectedCharts:pinnedCharts(before),
       async request(operation,preview,protect){
-        if(mesh!==before||pins!==snapshot||resolution()!==size[0]||resolution(1)!==size[1])
+        if(mesh!==before||pins!==snapshot||resolution()!==size[0]||resolution(1)!==size[1]||
+          tileDimensions(operation.tile).some((n,i)=>n!==operation.size[i]))
           throw Error('UV、贴图尺寸或固定点已变化，请重新打开布局预览');
         if(!preview&&protect)atlasTransfer={before,pins:snapshot,origin,set,material:operation.material};
         try{return await bridge.editMesh(origin,{operation:{...operation,set},preview});}
         catch(error){if(!preview)atlasTransfer=null;throw error;}
       },
-      applied:()=>{options.overlay=true;fit();refresh();}
+      applied:tile=>{
+        options.overlay=true;
+        if(tile>1001){
+          const offset=tile-1001,side=view().extent;
+          setView(1,[-(offset%10)*side,Math.floor(offset/10)*side*aspect()]);
+        }else fit();
+        refresh();
+      }
     });
   }
   function marking(){

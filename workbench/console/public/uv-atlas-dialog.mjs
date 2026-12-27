@@ -1,3 +1,4 @@
+import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {showAtlasReport} from './uv-atlas-report.mjs';
 
 // On a plain pack every moved chart has the same pixel scale. Summed
@@ -15,7 +16,7 @@ function layoutArea(layout){
 
 // Preview a complete texture set including islands held in place. A settings change invalidates Apply until
 // that exact preview has returned from the mesh worker.
-export function showUVAtlas({method,material,size=[4096,4096],request,signal,focus,settings,applied,layout,selection,count,repair,joint=false,originalArea,protectedCharts,set=0}){
+export function showUVAtlas({method,material,size=[4096,4096],request,signal,focus,settings,applied,layout,selection,count,repair,joint=false,originalArea,protectedCharts,set=0,tiles,tileDimensions}){
   const unwrap=method==='unwrap',targeted=joint||repair;
   const title=joint?'联合校正':repair?'校正整岛':unwrap?'自动展开':'自动打包';
   const dialog=document.createElement('dialog');
@@ -36,6 +37,8 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
           ${selection&&!targeted&&!unwrap&&count>1?'<label title="一起排列选中的岛，优先保留原密度。空间不足时一起缩小。">局部互让<input type="checkbox" name="share"></label>':''}
           ${protectedCharts?'<label>保留含固定点的 '+protectedCharts.count+' 个岛<input type="checkbox" name="protect" checked></label>':''}
           ${joint||selection&&!repair&&!unwrap&&count>1?'<label class="uv-recover" hidden title="利用剩余空隙尽量恢复各岛的原始大小，岛间相对密度可能不同">逐岛利用余量<input type="checkbox" name="recover" checked></label>':''}
+          ${tiles?`<label>处理瓦片<select name="tile" aria-label="处理瓦片"></select></label>
+              <label hidden><span></span><input type="checkbox" name="confirmTile"></label>`:''}
           ${unwrap?'<label>切分角度 (°)<input name="angle" type="number" min="1" max="85" required></label>':''}
           ${unwrap?'<button type="button" name="lowStretch" title="将切分角度降至最多 48°，关闭整岛比例校正。可能产生更多 UV 岛。">低拉伸预设</button>':''}
           <label>岛间距 (px)<input name="margin" type="number" min="1" max="128" required></label>
@@ -54,12 +57,16 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
   document.body.append(dialog);
   dialog.querySelector('strong').textContent=material;
   const form=dialog.querySelector('form'),fields=form.elements,canvas=form.querySelector('canvas');
-  form.querySelector('header span').textContent=size.join(' × ');
-  const aspect=size[0]/size[1];
-  canvas.width=Math.max(1,Math.round(768*Math.min(1,aspect)));
-  canvas.height=Math.max(1,Math.round(768*Math.min(1,1/aspect)));
-  canvas.style.justifySelf='center';
-  canvas.style.width=Math.min(1,aspect)*100+'%';
+  function dimensions(current,tile){
+    form.querySelector('header span').textContent=(tile?'UDIM '+tile+'　':'')+current.join(' × ');
+    const aspect=current[0]/current[1];
+    canvas.width=Math.max(1,Math.round(768*Math.min(1,aspect)));
+    canvas.height=Math.max(1,Math.round(768*Math.min(1,1/aspect)));
+    canvas.style.justifySelf='center';
+    canvas.style.width=Math.min(1,aspect)*100+'%';
+  }
+  dimensions(size);
+  if(tiles)enhanceSelectMenu(fields.tile);
   const report=form.querySelector('.uv-atlas-report');
   const output=form.querySelector('output'),error=form.querySelector('[role=alert]');
   const cancel=form.querySelector('footer [type=button]'),apply=form.querySelector('[type=submit]');
@@ -90,6 +97,38 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
       fields.angle.dispatchEvent(new Event('input',{bubbles:true}));
     }finally{changingPreset=false;}
   };
+  let tileScope;
+  function chooseTile(op,event){
+    const target=event?.target,select=fields.tile,accept=fields.confirmTile;
+    const warning=form.querySelector('.uv-atlas-warning');
+    if(!tileScope||target===fields.partial||target===fields.protect){
+      tileScope=tiles(op.selection);
+      select.replaceChildren(...tileScope.options.map(n=>new Option(String(n),String(n))));
+      if(tileScope.outside||tileScope.options.some(n=>n!==1001))
+        select.add(new Option('集中至 1001','flatten'));
+      select.disabled=select.length===1;
+      syncSelectMenu(select);
+      accept.checked=false;
+    }
+    if(target===select)accept.checked=false;
+    const flatten=select.value==='flatten',number=flatten?1001:Number(select.value);
+    op.tile=number;
+    op.size=tileDimensions(number);
+    dimensions(op.size,number);
+    if(flatten)op.flatten=true;
+    else if(tileScope.options.length>1||tileScope.outside)op.selection=tileScope.select(number);
+    const uvOnly=number>1001||flatten;
+    const confirm=flatten||(!set&&uvOnly);
+    const label=accept.closest('label');
+    label.hidden=!confirm;
+    if(confirm)label.querySelector('span').textContent=set?'确认集中至 1001':'仅改 UV，不转移涂装';
+    if(uvOnly&&!set)op.keepPaint=false;
+    warning.textContent=flatten?'将处理范围内的岛移至 1001。':'仅处理完全位于 '+number+' 的岛。';
+    if(!flatten&&tileScope.outside)warning.textContent+=tileScope.outside+' 个跨界岛留在原位。';
+    warning.textContent+=set?'仅更改 UV '+(set+1)+'。':uvOnly?
+      '贴图、蒙版和笔触留在原处，可能与模型错位。':'涂装随主瓦片内的 UV 调整。';
+    return !confirm||accept.checked;
+  }
   function update(event){
     if(unwrap){
       if(!changingPreset&&(event?.target===fields.angle||event?.target===fields.correct))previousCut=null;
@@ -119,6 +158,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
         return;
       }
     }
+    const confirmed=!tiles||chooseTile(op,event);
     if(joint){
       if(op.selection.reduce((sum,ids)=>sum+ids.length,0)<2){
         canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
@@ -163,7 +203,9 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
       try{
         const result=await request(op,true,protect);
         if(id!==ticket)return;
-        drawAtlas(canvas,result.coords,layout,op.selection);
+        const offset=(op.tile??1001)-1001;
+        const origin=[offset%10,-Math.floor(offset/10)];
+        drawAtlas(canvas,result.coords,layout,op.selection,origin);
         output.textContent=result.fixed?'移动 '+result.count+' 岛，固定 '+result.fixed+' 岛':
           result.count+' 个 UV 岛 · 占用 '+(result.area*100).toFixed(1)+'%';
         if(!result.fixed&&!unwrap&&!op.correct&&!op.normalize){
@@ -179,7 +221,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
         if(unwrap&&result.adjusted?.[1]>result.adjusted?.[0])
           form.querySelector('.uv-atlas-warning').textContent+='高拉伸面增加，建议减小切分角度。';
         if(result.report?.length){
-          showAtlasReport(report,result.report,layout,result.coords,canvas);
+          showAtlasReport(report,result.report,layout,result.coords,canvas,origin);
           if((op.compact||op.share)&&!op.keepSize&&result.report.some(({density:[a,b]})=>b<a)){
             form.querySelector('.uv-atlas-warning').textContent+='部分岛平均密度降低，勾选保持原尺寸可禁止缩小。';
           }
@@ -200,7 +242,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
           output.textContent='当前布局已符合间距，无需移动';
           return;
         }
-        ready={op,protect};apply.disabled=false;
+        if(confirmed){ready={op,protect};apply.disabled=false;}
       }catch(e){if(id===ticket){output.textContent='';error.textContent=e.message;}}
     },120);
   }
@@ -218,7 +260,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
       if(fields.compact&&!op.selection)settings.compact=fields.compact.checked;
       settings.normalize=op.normalize;settings.correct=op.correct;
       if(unwrap)settings.angle=op.angle;else settings.keepSize=op.keepSize;
-      dialog.close();applied();
+      dialog.close();applied(op.tile);
     }catch(e){
       report.hidden=true;report.replaceChildren();
       writing=false;apply.disabled=cancel.disabled=form.querySelector('fieldset').disabled=false;
@@ -236,7 +278,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
   dialog.showModal();update();
 }
 
-function drawAtlas(canvas,parts,layout,selection){
+function drawAtlas(canvas,parts,layout,selection,[left,top]){
   const g=canvas.getContext('2d'),w=canvas.width,h=canvas.height;
   g.clearRect(0,0,w,h);
   g.strokeStyle='#363636';g.lineWidth=1;g.beginPath();
@@ -251,8 +293,8 @@ function drawAtlas(canvas,parts,layout,selection){
       g.beginPath();
       for(let i=0;i<coords.length;i+=3){
         if(picked&&picked[k].has(layout[k].islands[i/3])===fixed)continue;
-        const [u,v]=coords[i];g.moveTo(u*w,v*h);
-        for(let j=1;j<3;j++){const [x,y]=coords[i+j];g.lineTo(x*w,y*h);}
+        const [u,v]=coords[i];g.moveTo((u-left)*w,(v-top)*h);
+        for(let j=1;j<3;j++){const [x,y]=coords[i+j];g.lineTo((x-left)*w,(y-top)*h);}
         g.closePath();
       }
       g.fillStyle=fixed?'#373737':'#61472f';g.fill();

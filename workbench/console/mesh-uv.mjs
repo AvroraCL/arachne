@@ -121,7 +121,12 @@ export function planUVEdit(file,{material,changes,udim,keepPaint,set=0}){
 
 // Generate and preview exactly the same layout as the final write. No
 // client-supplied triangle indices or projected coordinates are trusted.
-export function planUVAtlas(file,{material,set=0,method,angle,rotate,margin,size,selection,normalize=false,keepSize=false,correct=false,repair=false,share=false,recover=false,compact=false},preview=false){
+export function planUVAtlas(file,{material,set=0,method,angle,rotate,margin,size,selection,normalize=false,keepSize=false,correct=false,repair=false,share=false,recover=false,compact=false,tile,flatten=false,keepPaint},preview=false){
+  if(tile!==undefined&&(!Number.isSafeInteger(tile)||tile<1001||tile>1999||!size)||
+      typeof flatten!=='boolean'||flatten&&tile!==1001)throw Error('请指定有效的 UDIM 瓦片和贴图尺寸');
+  if(set===0&&(tile>1001||flatten)&&keepPaint!==false)
+    throw Error('其他瓦片不支持涂装转移，请明确确认只修改 UV（keepPaint: false）');
+  const x=tile?(tile-1001)%10:0,y=tile?-Math.floor((tile-1001)/10):0;
   if(size!==undefined&&(!Array.isArray(size)||size.length!==2||size.some(n=>!Number.isInteger(n)||n<1||n>65536)))
     throw Error('贴图尺寸无效');
   if(!['unwrap','pack'].includes(method)||[rotate,normalize,keepSize,correct,repair,share,recover,compact].some(v=>typeof v!=='boolean')||!Number.isSafeInteger(margin)||margin<1||margin>128||
@@ -140,8 +145,20 @@ export function planUVAtlas(file,{material,set=0,method,angle,rotate,margin,size
     const matrix=method==='unwrap'||normalize||correct||share||localReport?worldMatrix(file.doc,node).elements:undefined;
     return {part,positions,indices,groups,uv,matrix,selected:selection?.[i],seams:part.extras?.arachneSeams};
   });
-  const {coords,count,area,fixed,adjusted,report}=packedUVAtlas({parts:input,margin,size,rotate,angle:method==='unwrap'?angle:null,
-    normalize,keepSize,correct,repair,share,recover,compact,report:preview&&(method==='unwrap'||share||repair||localReport)});
+  // An unspecified destination previously collapsed UV 1 into 1001 and
+  // sampled clamped paint from the wrong tile. Validate moving corners only.
+  const scope=flatten?undefined:tile??(set===0?1001:undefined);
+  let result;
+  try{
+    result=packedUVAtlas({parts:input,margin,size,tile:scope,rotate,angle:method==='unwrap'?angle:null,
+      normalize,keepSize,correct,repair,share,recover,compact,report:preview&&(method==='unwrap'||share||repair||localReport)});
+  }catch(error){
+    if(set===0&&error.message.includes('指定的 UDIM 瓦片'))
+      throw Error('移动岛超出指定的 UDIM 瓦片 '+scope+'。请按瓦片传 selection、tile 和 size。'+
+        '非主瓦片还需 keepPaint:false；集中到主瓦片需 tile:1001、size、flatten:true、keepPaint:false。均不转移涂装。');
+    throw error;
+  }
+  const {coords,count,area,fixed,adjusted,report}=result;
   if(preview)return {coords:coords.map(a=>Array.from({length:a.length/2},(_,i)=>[a[i*2],a[i*2+1]])),
     count,area,...fixed&&{fixed},...adjusted&&{adjusted},...report&&{report}};
   return targets.map(({node,primitive},i)=>{
@@ -149,9 +166,9 @@ export function planUVAtlas(file,{material,set=0,method,angle,rotate,margin,size
     const splits=new Map(),offsets=new Array(indices.length),points=coords[i];
     for(let k=0;k<indices.length;k++){
       const row=indices[k],u=Math.fround(points[2*k]),v=Math.fround(points[2*k+1]);
-      // Rust packs only the selected charts into 0–1. Stationary corners
-      // may already live on another tile and must keep their exact UVs.
-      if(!(u>=0&&u<=1&&v>=0&&v<=1)&&
+      // Only moving charts belong to the requested tile. Stationary
+      // corners on other tiles must keep their original values exactly.
+      if(!(u>=x&&u<=x+1&&v>=y&&v<=y+1)&&
          !(selection&&points[2*k]===uv[2*row]&&points[2*k+1]===uv[2*row+1]))
         throw Error('UV 布局超出贴图范围');
       if(!seen[row]){

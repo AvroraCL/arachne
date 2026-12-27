@@ -1,6 +1,6 @@
 // Match the island sequence in uvTopology. Primitive-local IDs restart at
 // every material primitive, so a raw island ID alone is not a stable label.
-export function showAtlasReport(host,rows,layout,coords,canvas){
+export function showAtlasReport(host,rows,layout,coords,canvas,[left,top]=[0,0]){
   const indexes=[];
   let next=1;
   for(const part of layout){
@@ -37,8 +37,8 @@ export function showAtlasReport(host,rows,layout,coords,canvas){
     for(let i=0;i<ids.length;i++)if(ids[i]===island){
       for(let j=0;j<3;j++){
         const [x,y]=data[3*i+j];
-        if(j)g.lineTo(x*canvas.width,y*canvas.height);
-        else g.moveTo(x*canvas.width,y*canvas.height);
+        if(j)g.lineTo((x-left)*canvas.width,(y-top)*canvas.height);
+        else g.moveTo((x-left)*canvas.width,(y-top)*canvas.height);
       }
       g.closePath();
     }

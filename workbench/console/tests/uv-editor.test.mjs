@@ -992,3 +992,63 @@ test('partial compact packs use fractional room without changing locked corners 
   assert.ok((local.coords[1][0][0]-local.coords[0][1][0])*512>=8);
   assert.throws(()=>uvAtlas({...op,compact:true,margin:9}),/原尺寸/);
 });
+
+test('UDIM-local packs and unwraps stay inside tile 1999, require consent on UV 1 and preserve other islands',async()=>{
+  const {atlasTiles}=await import('../public/uv-atlas-tiles.mjs');
+  const bytes=cube(),{material}=operation(unpack(bytes));
+  const read=(source,set)=>readUVLayout(unpack(source),material,set).layout;
+  const mesh=uvTopology(read(bytes,0));
+  assert.equal(atlasTiles(mesh),undefined);
+  const tx=uvTransform(mesh,mesh.groups[3][0],true);
+  assert.ok(tx.preview([8,-99]));
+  const moved=await evaluateMesh(bytes,{operation:{type:'uvEdit',material,changes:tx.changes(),udim:true}});
+  const copy=await evaluateMesh(moved.bytes,{operation:{type:'uvCopy',material,set:1}});
+  const [part]=read(copy.bytes,1),scope=atlasTiles(uvTopology([part]))();
+  assert.deepEqual(scope.options,[1001,1999]);
+  const selection=scope.select(1999);
+  assert.deepEqual(selection,[[part.islands[0]]]);
+  const plain=atlas(copy.bytes,'pack',{selection,tile:1999,size:[4096,4096],compact:true});
+  const check=op=>evaluateMesh(copy.bytes,{operation:op,preview:true});
+  for(const tile of [null,0,'1999',1000,2000])await assert.rejects(check({...plain,set:1,tile}),/UDIM/);
+  await assert.rejects(check({...plain,set:1,tile:1998}),/指定/);
+  await assert.rejects(check({...plain,set:1,selection:undefined}),/指定/);
+  await assert.rejects(check({...plain,tile:undefined}),/selection.*flatten:true.*keepPaint:false/);
+  await assert.rejects(check(atlas(copy.bytes,'unwrap')),/selection.*flatten:true.*keepPaint:false/);
+  await assert.rejects(evaluateMesh(copy.bytes,{operation:atlas(copy.bytes,'pack')}),/flatten:true/);
+  await assert.rejects(check(plain),/涂装转移/);
+  await assert.rejects(check({...plain,keepPaint:true}),/涂装转移/);
+  await assert.rejects(check({...plain,tile:1001,flatten:true}),/涂装转移/);
+  const flattened=await evaluateMesh(copy.bytes,{operation:{...plain,tile:1001,flatten:true,keepPaint:false}});
+  assert.equal(flattened.transfer,undefined);
+  assert.ok(read(flattened.bytes,0)[0].vertices.every(([u,v])=>u>=0&&u<=1&&v>=0&&v<=1));
+  for(const set of [0,1])for(const method of ['pack','unwrap']){
+    const op={...plain,set,method,...(!set&&{keepPaint:false})};
+    const preview=await check(op);
+    const saved=await evaluateMesh(copy.bytes,{operation:op});
+    const [after]=read(saved.bytes,set);
+    let minimum=Infinity;
+    for(const [k,id] of part.corners.entries()){
+      const point=after.vertices[after.corners[k]];
+      assert.deepEqual(point,preview.coords[0][k].map(Math.fround));
+      if(part.islands[Math.floor(k/3)]!==part.islands[0])assert.deepEqual(point,part.vertices[id]);
+      else{
+        const [x,y]=point;
+        minimum=Math.min(minimum,x-8,9-x,y+99,-98-y);
+      }
+    }
+    assert.ok(Math.abs(minimum*4096-8)<.02);
+    assert.deepEqual(read(saved.bytes,1-set),read(copy.bytes,1-set));
+    assert.equal(saved.transfer,undefined);
+  }
+});
+
+test('tile classification preserves repeated chart IDs, edge vertices and cross-tile islands',async()=>{
+  const {atlasTiles}=await import('../public/uv-atlas-tiles.mjs');
+  const part=x=>({vertices:[[x,0],[x+1,1],[x,1]],corners:[0,1,2],islands:[0]});
+  const scope=atlasTiles(uvTopology([part(1),part(0),part(.75)]));
+  const all=scope();
+  assert.deepEqual(all.options,[1001,1002]);
+  assert.equal(all.outside,1);
+  assert.deepEqual(all.select(1002),[[0],[],[]]);
+  assert.deepEqual(scope([[],[0],[0]]).options,[1001]);
+});

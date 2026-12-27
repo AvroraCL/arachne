@@ -40,6 +40,14 @@ For a plain pack with a partial selection or pinned islands, the editor also tri
 
 A density of 99% means a pattern uses about 1% fewer pixels along each axis. Check 保持原尺寸 to require the original scale. If the layout does not fit, reduce the margin or increase the texture resolution.
 
+### Work on one UDIM tile
+
+If the layout spans tiles, choose 处理瓦片 in the packing or unwrapping dialog. Margins use the selected tile’s own dimensions. A 2K tile 1012 uses 2K spacing even with a 4K base map. Islands crossing a tile edge, islands on other tiles and protected islands stay put. Choose 集中至 1001 only to collect the moving islands on the base tile.
+
+**Check the artwork before applying.** On UV 1, automatic paint transfer is available within 1001. Other tiles and consolidation require confirming 仅改 UV，不转移涂装. Maps, masks and strokes stay at their old coordinates and may look misaligned on the model. Save a copy first or try the layout on UV 2.
+
+For `uvAtlas` scripts, pass a per-tile `selection`, `tile` and pixel `size`, for example `"tile":1012,"size":[2048,2048]`. On UV 1, include `"keepPaint":false` for a non-base tile. To explicitly consolidate, pass `"tile":1001,"flatten":true,"keepPaint":false` and the base map size. With no tile specified, UV 1 jobs no longer pull other tiles into 1001.
+
 ### Pack selected islands together
 
 Select at least two islands and leave at least one unselected. Open 自动打包, keep 只处理选中 on, then enable 局部互让. The packer tries to retain the selected islands’ density while leaving unselected islands and protected pins in place. Enable 校正岛比例 to reduce stretch. If space is tight the packer shrinks the selected islands together first. 逐岛利用余量, enabled by default, then uses any remaining room to grow individual islands towards their original size. Disable it to maintain relative sizes. Enable 保持原尺寸 to forbid shrinking and stop when they cannot fit.

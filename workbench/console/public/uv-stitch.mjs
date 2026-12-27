@@ -44,7 +44,7 @@ export function stitchUVIsland(mesh,edge,size,{pins=mesh.pins,keepPaint=false}={
 
 // Only offer directions that can move a whole unpinned island. The two
 // directions generally have different fit, overlap and texture bounds.
-function chartTile(mesh,ids){
+export function chartTile(mesh,ids){
   let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
   for(const id of ids){
     const [u,v]=mesh.points[id];

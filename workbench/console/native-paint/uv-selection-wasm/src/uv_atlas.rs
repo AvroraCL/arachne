@@ -34,6 +34,7 @@ struct Request {
     angle: Option<f64>,
     margin: u32,
     size: Option<[u32; 2]>,
+    tile: Option<u16>,
     rotate: bool,
     #[serde(default)]
     normalize: bool,
@@ -346,7 +347,7 @@ pub(crate) fn unwrap_mesh(positions: Vec<Point>, indices: Vec<usize>) -> Result<
         seams: Vec::new(), selected: None,
     };
     let layout = layout(Request {
-        parts: vec![part], angle: Some(55.), margin: 2, size: None, rotate: true,
+        parts: vec![part], angle: Some(55.), margin: 2, size: None, tile: None, rotate: true,
         normalize: false, correct: false, repair: false, share: false, recover: false, compact: false, report: false, keep_size: false,
     }, 1024)?;
     Ok(layout.coords.into_iter().next().unwrap())
@@ -366,6 +367,14 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
     if size[0].min(size[1]) <= 2. * f64::from(req.margin) {
         return Err("间距大于贴图可用空间，请减小间距");
     }
+    // A requested UDIM is a constraint, not a destination. Legacy jobs with
+    // no tile still pack into the base square. Work in local coordinates so
+    // the same projection, gap search and margin logic handles every tile.
+    let origin = match req.tile {
+        None => [0., 0.],
+        Some(n @ 1001..=1999) => [f64::from((n - 1001) % 10), -f64::from((n - 1001) / 10)],
+        _ => return Err("UDIM 编号应在 1001 至 1999 之间"),
+    };
     let mut coords = Vec::new();
     let mut charts = Vec::new();
     let mut stationary = Vec::new();
@@ -383,6 +392,19 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
             return Err("UV 网格索引无效");
         }
         let mut out: Vec<_> = p.indices.iter().map(|&i| p.uv[i]).collect();
+        if req.tile.is_some() {
+            for (i, tri) in out.chunks_exact_mut(3).enumerate() {
+                let moving = p.selected.as_ref().is_none_or(|ids| ids.contains(&p.islands[i]));
+                for pt in tri {
+                    for k in 0..2 {
+                        pt[k] -= origin[k];
+                        if moving && !(0.0..=1.0).contains(&pt[k]) {
+                            return Err("选中的 UV 岛不完全位于指定的 UDIM 瓦片内");
+                        }
+                    }
+                }
+            }
+        }
         if req.angle.is_none() || p.selected.is_some() {
             let mut groups = std::collections::BTreeMap::new();
             for (i, &id) in p.islands.iter().enumerate() {
@@ -600,7 +622,10 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
             for pt in tri.iter_mut() {
                 let (a, b) = (pt[0] - c.min[0], pt[1] - c.min[1]);
                 let (x, y) = if pos.turn { (c.size[1] - b, a) } else { (a, b) };
-                *pt = [(pos.x + x * scale) / size[0], (pos.y + y * scale) / size[1]];
+                *pt = [
+                    origin[0] + (pos.x + x * scale) / size[0],
+                    origin[1] + (pos.y + y * scale) / size[1],
+                ];
             }
             coverage += area(tri[0], tri[1], tri[2]).abs() * 0.5;
         }
@@ -611,6 +636,18 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
                 adjusted[1] += row[7] as usize;
             } else {
                 report.push(row);
+            }
+        }
+    }
+    if req.tile.is_some() {
+        // Re-read fixed corners from the original data. Subtracting and then
+        // adding a distant tile offset can erase subpixel values near zero.
+        for chart in &stationary {
+            let part = &req.parts[chart.part];
+            for &face in &chart.faces {
+                for i in 3 * face..3 * face + 3 {
+                    coords[chart.part][i] = part.uv[part.indices[i]];
+                }
             }
         }
     }

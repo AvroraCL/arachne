@@ -537,7 +537,10 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
   if(atlas&&request.preview)return planUVAtlas(target,request.operation,true);
   if(uvEdit&&(request.index!=null||request.beforeModifiers||request.preview))throw Error('UV 调整只能用于当前网格');
   const edits=copy?copyUVSet(target,request.operation,!!previous):atlas?planUVAtlas(target,request.operation):uvEdit?planUVEdit(current,request.operation):null;
-  const transfer=set||copy?undefined:atlas?uvCorrespondence(edits):uvEdit&&request.operation.keepPaint===true?
+  // The paint lookup is normalized to 1001. Never feed it UVs from other
+  // tiles. planUVAtlas has already required explicit consent on UV 1.
+  const coordinatesOnly=atlas&&(request.operation.tile>1001||request.operation.flatten===true);
+  const transfer=set||copy||coordinatesOnly?undefined:atlas?uvCorrespondence(edits):uvEdit&&request.operation.keepPaint===true?
     editCorrespondence(current,request.operation.material,edits):undefined;
   if(uvEdit&&!previous)return {bytes:writeUVLayout(target,edits,set),transfer};
   const rebind=capture??new Map();
