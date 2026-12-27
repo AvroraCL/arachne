@@ -3,7 +3,7 @@ import {adjustmentKeys,relativeMotion} from './adjustment-gesture.mjs';
 import {studio,penPressure} from './studio-runtime.mjs';
 import {recordedGesture} from './ui-gesture.mjs';
 import {canvasCoordinates} from './image-canvas-coordinates.mjs';
-import {drawingBrushLimits,imageBrushOutline} from './uv-selection-geometry.mjs';
+import {drawingBrushLimits,imageBrushOutline,materialStampLimit} from './uv-selection-geometry.mjs';
 import {paintChannels,effectiveValues} from './paint-channels.mjs';
 import {Vector3} from 'three';
 import {orientProjector} from './chromove-decal-chart.mjs';
@@ -19,7 +19,7 @@ const vec=v=>new Vector3(...v);
 const maxStrokeBreaks=64;
 
 export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,preview,commit,place,sample,isHandHeld,uvClip,swapInk,
-  onIdle=()=>{},onStrokeLimit=()=>{},elements=null,settingsKey:customKey=null,preserveUnavailableMode=false,stickySample=false,sampleAnyLayer=false,
+  onIdle=()=>{},onStrokeLimit=message=>{document.getElementById('status').textContent=message;},elements=null,settingsKey:customKey=null,preserveUnavailableMode=false,stickySample=false,sampleAnyLayer=false,
   cloneTool=()=>null,uvBounds=null,uvPixelScale=()=>1}){
   const $=id=>elements?.[id]||document.getElementById(id);
   const gizmo=$('projector-gizmo');
@@ -329,11 +329,18 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
   }
   function stamp(g,x,y,pressure,coordinates){
     const {stamps,radius}=g.stroke;
-    if(stamps.length>=1024)return;
+    if(g.stampLimit)return;
     const hit=g.uv?{point:uvPoint(x,y,coordinates)}:viewport.pickTargetUV(x,y);
     if(!hit?.point)return;
     const sample=recordMaterialBrushStamp(hit.point,hit.normal,stamps.at(-1),pressure,radius);
-    if(sample)stamps.push(sample);
+    if(!sample)return;
+    // Shift-click prepends the previous contact when the stroke is committed.
+    if(stamps.length+(g.anchor?1:0)>=materialStampLimit){
+      g.stampLimit=true;
+      onStrokeLimit('单笔采样已达上限，请抬笔后继续绘制');
+      return;
+    }
+    stamps.push(sample);
   }
   function drawingSamples(g,events,x,y,pressure,finish=false){
     if(g.breakLimit)return false;
@@ -588,7 +595,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     const samples=sampleMaterialBrushSegment([g.x,g.y,g.pressure??NaN],[x,y,pressure??NaN],spacing,g.uv);
     if(!samples.length)return false;
     const length=g.stroke.stamps.length;
-    for(let i=0;i<samples.length&&g.stroke.stamps.length<1024;i+=3)
+    for(let i=0;i<samples.length&&!g.stampLimit;i+=3)
       stamp(g,samples[i],samples[i+1],samples[i+2],coordinates);
     g.x=x;g.y=y;g.pressure=pressure;
     if(length!==g.stroke.stamps.length)g.previewDirty=true;

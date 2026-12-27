@@ -1905,6 +1905,7 @@ export function validBrushTipGeometry({angle,roundness,scatter,grain,seed}){
   return Boolean(kernel.valid_brush_tip(...[angle,roundness,scatter,grain,seed].map(numericInput)));
 }
 
+export const materialStampLimit=kernel?.material_stamp_limit();
 export function drawingBrushLimits(gridScale){
   const data=coordinates(2);
   kernel.drawing_brush_limits(coordinatePointer,gridScale);

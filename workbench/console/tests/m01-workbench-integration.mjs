@@ -6,6 +6,7 @@ import {readFile} from 'node:fs/promises';
 import net from 'node:net';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
+import {unpackStrokeBlock} from '../stroke-compaction.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 
 async function until(check){
@@ -134,10 +135,26 @@ try{
   await canvas.waitFor();
   await until(async()=>+(await canvas.getAttribute('width'))>=512);
   await canvas.click({button:'right'});await popup.getByText('硬笔').click();await key('Escape');
-  await canvas.click();
+  // Cross the old 1024-sample boundary without lifting the pen.
+  const uvRadius=flat.locator('[data-brush-setting=brush-uv-radius]').first();
+  await uvRadius.evaluate(el=>{
+    el.value=2;
+    for(const event of ['input','change'])el.dispatchEvent(new Event(event,{bubbles:true}));
+  });
+  const rect=await canvas.boundingBox();
+  const point=(x,y,steps)=>page.mouse.move(rect.x+x*rect.width,rect.y+y*rect.height,{steps});
+  await point(.08,.2,1);await page.mouse.down();
+  await point(.92,.2,10);await point(.92,.6,4);await point(.08,.6,10);
+  await page.mouse.up();
   const second=await saved(before.revision);
   const strokes=doc=>doc.paint.textureSets.Elastomer.layers.at(-1).strokes;
   assert.equal(strokes(second).length,1);
+  const [stored]=strokes(second);
+  const [stroke]=stored.strokeBlock?unpackStrokeBlock(stored,{spatial:true}):[stored];
+  const {stamps}=stroke;
+  assert.ok(stamps.length>1024);
+  const [u,vEnd]=stamps.at(-1);
+  assert.ok(Math.hypot(u-.08,vEnd-.6)<.005,JSON.stringify([u,vEnd]));
   await view.click();
   const third=await saved(second.revision);
   assert.equal(strokes(third).length,2);

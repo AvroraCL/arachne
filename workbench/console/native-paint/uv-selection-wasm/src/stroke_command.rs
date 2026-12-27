@@ -3,6 +3,13 @@
 use super::MIN_EXTENT;
 use std::slice::from_raw_parts;
 
+// A material stroke can span many input segments. Each segment still uses
+// the small fixed scratch buffer in brush_input, independent of this limit.
+#[no_mangle]
+pub extern "C" fn material_stamp_limit() -> usize {
+    32_768
+}
+
 const MIN_IMAGE_RADIUS: f64 = 0.5 / 8192.0;
 const MAX_IMAGE_RADIUS: f64 = 0.5;
 
@@ -71,6 +78,11 @@ pub extern "C" fn valid_brush_settings(
     breaks: usize,
 ) -> bool {
     let radius_range = if uv && image { MIN_IMAGE_RADIUS..=MAX_IMAGE_RADIUS } else if uv { MIN_EXTENT..=0.125 } else { 0.01..=2.0 };
+    let limit = match (image, path) {
+        (false, _) => material_stamp_limit(),
+        (true, true) => 2048,
+        (true, false) => 1024,
+    };
     radius_range.contains(&radius)
         && unit(hardness)
         && unit(opacity)
@@ -78,7 +90,7 @@ pub extern "C" fn valid_brush_settings(
         && (!pressure || (image && uv))
         && (!path
             || (image && uv && (0.01..=1.0).contains(&flow) && (0.05..=2.0).contains(&spacing)))
-        && (1..=if path { 2048 } else { 1024 }).contains(&stamps)
+        && (1..=limit).contains(&stamps)
         && breaks <= 64
 }
 

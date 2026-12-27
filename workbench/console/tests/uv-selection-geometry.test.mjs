@@ -5,7 +5,22 @@ import {documentGeometry,sampleImagePixel,combineUVSelections,transformUVSelecti
   selectionDraftControls,selectionPixelAxes,selectionDraftPoint,selectionImageBounds,selectionImagePatch,selectionEllipse,
   selectionRotationHandle,selectionLassoStep,selectionPolygonCursor,selectionHasShape,
   validSelectionGeometry,validSelectionTransformGeometry,validateSelectionSample,validBrushPathGeometry,validBrushTipGeometry,drawingBrushLimits,
-  validWorldHitGeometry,createMaskHistory} from '../public/uv-selection-geometry.mjs';
+  validWorldHitGeometry,createMaskHistory,materialStampLimit} from '../public/uv-selection-geometry.mjs';
+
+test('material strokes span multiple input segments without raising image path limits',()=>{
+  assert.equal(materialStampLimit,32768);
+  for(const brush of [{uv:true,radius:.001},{radius:.01}]){
+    const sample=brush.uv?[.5,.25]:[0,0,0,0,0,1];
+    const stroke={...brush,hardness:1,opacity:1,stamps:Array(materialStampLimit).fill(sample)};
+    assert.equal(validBrushPathGeometry(stroke,false,false),true);
+    stroke.stamps.push(sample);
+    assert.equal(validBrushPathGeometry(stroke,false,false),false);
+  }
+  const image={uv:true,radius:.001,hardness:1,opacity:1,flow:1,spacing:.2,stamps:Array(2048).fill([.5,.25])};
+  assert.equal(validBrushPathGeometry(image,true,true),true);
+  image.stamps.push([.5,.25]);
+  assert.equal(validBrushPathGeometry(image,true,true),false);
+});
 
 const region=(...rect)=>({rect});
 const halfTexel=texel=>(texel+.5)/4096;
