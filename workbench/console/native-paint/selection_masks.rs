@@ -54,13 +54,13 @@ pub unsafe extern "C" fn arachne_selection_outline_v1(
 ) -> usize {
     let pixels = unsafe { from_raw_parts(pixels, size * size) };
     let mut path = Cursor::new(unsafe { from_raw_parts_mut(output, capacity) });
-    if write_outline(pixels, size, top, left, &mut path).is_err() {
+    if write_outline(pixels, size, top, left, false, &mut path).is_err() {
         return 0;
     }
     path.position() as usize
 }
 
-pub(crate) fn write_outline(pixels: &[u8], size: usize, top: usize, left: usize, path: &mut impl Write) -> std::io::Result<()> {
+pub(crate) fn write_outline(pixels: &[u8], size: usize, top: usize, left: usize, fine: bool, path: &mut impl Write) -> std::io::Result<()> {
     let mut proxy = display_proxy(pixels, size);
     let maximum = proxy.iter().copied().max().unwrap_or(0);
     if maximum == 0 {
@@ -69,12 +69,43 @@ pub(crate) fn write_outline(pixels: &[u8], size: usize, top: usize, left: usize,
         proxy[row * PROXY + col] = 1;
     } else {
         let threshold = (maximum / 2).clamp(1, 128);
+        if fine && size > PROXY && size % PROXY == 0 {
+            preserve_hairlines(&mut proxy, pixels, size, threshold);
+        }
         for value in &mut proxy {
             *value = u8::from(*value >= threshold);
         }
     }
     write_runs::<true>(&proxy, path)?;
     write_runs::<false>(&proxy, path)
+}
+
+// A box average hides a detached thin line next to a broad selection.
+// Inspect only mixed proxy cells away from existing borders. The coverage
+// PNG and the original alpha used to make the mask stay untouched.
+fn preserve_hairlines(proxy: &mut [u8], pixels: &[u8], size: usize, threshold: u8) {
+    let stride = size / PROXY;
+    let mut missing = Vec::new();
+    for (i, &value) in proxy.iter().enumerate() {
+        if value == 0 || value >= threshold {
+            continue;
+        }
+        let (x, y) = (i % PROXY, i / PROXY);
+        let adjacent = (x > 0 && proxy[i - 1] >= threshold)
+            || (x + 1 < PROXY && proxy[i + 1] >= threshold)
+            || (y > 0 && proxy[i - PROXY] >= threshold)
+            || (y + 1 < PROXY && proxy[i + PROXY] >= threshold);
+        if adjacent {
+            continue;
+        }
+        let offset = y * stride * size + x * stride;
+        if (0..stride).any(|j| pixels[offset + j * size..][..stride].iter().any(|&v| v >= threshold)) {
+            missing.push(i);
+        }
+    }
+    for i in missing {
+        proxy[i] = threshold;
+    }
 }
 
 /// Combine selection coverage without creating intermediate masks.

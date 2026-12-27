@@ -595,7 +595,7 @@ impl SelectionRaster {
             return Ok(None);
         }
         let mut path = Vec::new();
-        selection_masks::write_outline(pixels, size, top, left, &mut path)?;
+        selection_masks::write_outline(pixels, size, top, left, native_size.is_some(), &mut path)?;
         Ok(Some(Coverage {
             native_size: *native_size,
             rect: [left, top, right, bottom].map(|edge| edge as f64 / size as f64),
@@ -1047,17 +1047,15 @@ fn mask_reply(
     finish_raster_reply(request, size, pixels)
 }
 
-// A one-pixel stroke can fall between every pair of editing-grid centres.
-// Only retry an empty direct selection, using the same grid as native export.
-// Average pairs of scanlines in either direction. Keep just one accumulator
-// row, and leave the original >8-bit source used to create the mask intact.
-fn recover_fine_coverage(
-    pixels: &mut [u8], size: usize, frame: [f64; 4],
-    collect: impl FnOnce(SelectionRows, &mut dyn FnMut(usize, usize, f32)) -> Result<()>,
-) -> Result<Option<[usize; 2]>> {
-    if pixels.iter().any(|&value| value != 0) {
-        return Ok(None);
-    }
+// A stroke can fall between every editing-grid sample even when other
+// marks are clearly visible. Decode the source once on the export grid,
+// reducing two rows at a time into the ordinary selection buffer. Row
+// order may be reversed by a Y flip. Native mask creation uses the source.
+fn native_coverage(
+    size: usize, frame: [f64; 4],
+    collect: impl FnOnce(SelectionRows, &mut dyn FnMut(usize, usize, f32)) -> Result<bool>,
+) -> Result<Option<SelectionRaster>> {
+    let mut pixels = vec![0; size * size];
     let bounds = raster_frame(size, frame);
     let (mut left, mut top, mut right, mut bottom) = (size * 2, size * 2, 0, 0);
     let mut row = vec![0f32; size];
@@ -1068,7 +1066,7 @@ fn recover_fine_coverage(
             *sum = 0.;
         }
     };
-    collect(SelectionRows::new(size * 2, frame), &mut |x, y, value| {
+    let sampled = collect(SelectionRows::new(size * 2, frame), &mut |x, y, value| {
         // Match the first nonzero value after native 16-bit mask quantization.
         if f64::from(value) * 65535. >= 0.5 {
             left = left.min(x);
@@ -1087,10 +1085,14 @@ fn recover_fine_coverage(
         }
         row[x] += value;
     })?;
+    if !sampled {
+        return Ok(None);
+    }
     if let Some(last) = current {
         flush(last, &mut row);
     }
-    Ok((bottom != 0).then(|| [right - left, bottom - top]))
+    let native_size = (bottom != 0).then(|| [right - left, bottom - top]);
+    Ok(Some(SelectionRaster { size, pixels, native_size }))
 }
 
 fn render_raster_selection(
@@ -1119,34 +1121,34 @@ fn render_raster_selection(
             let layers = document["layers"].as_array().ok_or(INVALID)?;
             let layer = layers.iter().find(|layer| layer["id"].as_str() == mask_id.as_deref());
             if let Some(layer) = layer {
-                let mut raster = with_layer_mask(layer, &drawing.assets, size, |mask| {
-                    mask_reply(request, size, true, mask)
-                })?;
                 if fine && layer["maskRaster"].is_object() && layer["maskGradient"].is_null()
                     && layer["maskFeather"].as_f64().unwrap_or(0.) == 0.
                     && layer["maskDensity"].as_f64().unwrap_or(1.) == 1.
                     && layer["maskStrokes"].as_array().is_none_or(Vec::is_empty)
                     && layer["maskWarpSteps"].as_array().is_none_or(Vec::is_empty)
                 {
-                    raster.native_size = recover_fine_coverage(&mut raster.pixels, size, frame, |grid, put| {
+                    let sampled = native_coverage(size, frame, |grid, put| {
                         let width = grid.width();
                         let [left, top, _, _] = grid.bounds;
                         if width == 0 || grid.height() == 0 {
-                            return Ok(());
+                            return Ok(true);
                         }
                         with_layer_mask(layer, &drawing.assets, grid.size, |mask| {
-                            if let Some(mask) = mask {
-                                grid.read_mask(mask, |offset, values| {
-                                    for (x, &value) in values.iter().enumerate() {
-                                        put(left + x, top + offset / width, value);
-                                    }
-                                });
-                            }
-                            Ok(())
+                            let Some(mask) = mask else { return Ok(false) };
+                            grid.read_mask(mask, |offset, values| {
+                                let y = top + offset / width;
+                                for (x, &value) in values.iter().enumerate() {
+                                    put(left + x, y, value);
+                                }
+                            });
+                            Ok(true)
                         })
                     })?;
+                    if let Some(raster) = sampled {
+                        return Ok(raster);
+                    }
                 }
-                Ok(raster)
+                with_layer_mask(layer, &drawing.assets, size, |mask| mask_reply(request, size, true, mask))
             } else {
                 mask_reply(request, size, false, None)
             }
@@ -1154,22 +1156,20 @@ fn render_raster_selection(
         RasterSource::Alpha | RasterSource::VisibleAlpha => {
             let AlphaInput { base, ancestors } = alpha.unwrap_or(AlphaInput { base: None, ancestors: Vec::new() });
             if base.is_none() && ancestors.is_empty() {
-                let mut pixels = vec![0; size * size];
-                if crate::document_raster::single_image_alpha(
-                    document, &drawing.assets, size, raster_frame(size, frame),
-                    |x, y, alpha| pixels[y * size + x] = crate::color_pixels::unit_byte(alpha),
-                )? {
-                    let direct_alpha = matches!(request.options.source, RasterSource::Alpha);
-                    let mut raster = finish_raster_reply(request, size, pixels)?;
-                    if fine && direct_alpha {
-                        raster.native_size = recover_fine_coverage(&mut raster.pixels, size, frame, |grid, put| {
-                            crate::document_raster::single_image_alpha(
-                                document, &drawing.assets, grid.size, grid.bounds, put,
-                            )?;
-                            Ok(())
-                        })?;
+                use crate::document_raster::single_image_alpha;
+                if fine && matches!(request.options.source, RasterSource::Alpha) {
+                    if let Some(raster) = native_coverage(size, frame, |grid, put| {
+                        single_image_alpha(document, &drawing.assets, grid.size, grid.bounds, put)
+                    })? {
+                        return Ok(raster);
                     }
-                    return Ok(raster);
+                } else {
+                    let mut pixels = vec![0; size * size];
+                    if single_image_alpha(document, &drawing.assets, size, raster_frame(size, frame),
+                        |x, y, alpha| pixels[y * size + x] = crate::color_pixels::unit_byte(alpha),
+                    )? {
+                        return finish_raster_reply(request, size, pixels);
+                    }
                 }
             }
             let groups: Vec<_> = ancestors.iter().map(|layer| AlphaAncestor {
@@ -1466,11 +1466,10 @@ mod refinement_tests {
     use serde_json::json;
 
     #[test]
-    fn empty_contour_recovery_respects_rows_cut_edges_and_existing_coverage() -> Result<()> {
+    fn native_coverage_respects_rows_cut_edges_and_empty_sources() -> Result<()> {
         let frame = [768., 768., 2304., 2304.];
         for reversed in [false, true] {
-            let mut pixels = [0; 16];
-            let native = recover_fine_coverage(&mut pixels, 4, frame, |grid, put| {
+            let native = native_coverage(4, frame, |grid, put| {
                 assert_eq!(grid.bounds, [1, 1, 6, 6]);
                 for i in 1..6 {
                     let y = if reversed { 6 - i } else { i };
@@ -1480,15 +1479,15 @@ mod refinement_tests {
                         put(5, y, 1.);
                     }
                 }
-                Ok(())
-            })?;
-            assert_eq!(native, Some([5,5]));
-            assert_eq!(pixels, [0,0,0,0, 0,64,0,0, 0,64,64,0, 0,0,0,0]);
-            assert_eq!(recover_fine_coverage(&mut pixels, 4, frame, |_, _| unreachable!())?, None);
+                Ok(true)
+            })?.unwrap();
+            assert_eq!(native.native_size, Some([5,5]));
+            assert_eq!(native.pixels, [0,0,0,0, 0,64,0,0, 0,64,64,0, 0,0,0,0]);
         }
-        let mut empty = [0; 16];
-        assert_eq!(recover_fine_coverage(&mut empty, 4, frame, |_, _| Ok(()))?, None);
-        assert_eq!(empty, [0; 16]);
+        assert!(native_coverage(4, frame, |_, _| Ok(false))?.is_none());
+        let empty = native_coverage(4, frame, |_, _| Ok(true))?.unwrap();
+        assert_eq!(empty.native_size, None);
+        assert_eq!(empty.pixels, [0; 16]);
         Ok(())
     }
 

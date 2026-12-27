@@ -229,4 +229,39 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   await dimensions.waitFor({timeout:5000});
   await shot('mask-alpha-8k-thin');
   console.log('PASS M-01 isolated 8K line selected from layer and mask, exact 16-bit alpha');
+
+  // A broad neighbour is visible at the ordinary grid centres. The fine
+  // stripe still needs its own contour and its contribution to the bounds.
+  await post(operation('removeMask',{layerId:'dst8'}),update('src8',{visible:false}),
+    update('line8',{visible:true}),fill('line8',[.25,top,.26,1-top],false,.65));
+  const mixed=await write({pngDepth:8});
+  const {asset:pair}=await api(url+'/paint/assets',{revision:(await api(url)).revision,
+    name:'粗细线.png',data:mixed.toString('base64')});
+  await post(update('line8',{visible:false}),update('src8',{asset:pair.id,visible:true}));
+  const both=(await samples(await write({pngDepth:16}),'rgb16')).filter((_,i)=>i%4===3);
+  const scan=both.subarray(width*height/2,width*height/2+width);
+  const bounds=[scan.findIndex(v=>v>0),scan.findLastIndex(v=>v>0)+1];
+  assert.equal(bounds[0],2100);
+  assert.ok(bounds[1]>2700);
+  const expectedSize=[bounds[1]-bounds[0],height/2];
+  await page.reload();
+  await editor.getByRole('tab',{name:'细线校验'}).click();
+  await row('dst8').locator('.document-layer-select').click();
+  const select=async (key,mask=false)=>{
+    const result=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/paint/image-select'));
+    await row(key).locator(mask?'.document-layer-mask':'.document-layer-thumb').click({modifiers:[cmd]});
+    return (await (await result).json()).selection;
+  };
+  const pairSelection=await select('src8');
+  console.log('M-01 mixed 8K lines',{bounds,editingLeft:pairSelection.rect[0]*width,
+    thinContour:pairSelection.outline.path.includes('M131 248V264')});
+  assert.equal(pairSelection.rect[0]*width,2100);
+  assert.ok(pairSelection.outline.path.includes('M131 248V264'));
+  assert.deepEqual(pairSelection.nativeSize,expectedSize);
+  await button.click();
+  await until(async()=>(await target()).maskRaster?.asset===pair.id,'从粗细两条线创建蒙版');
+  assert.ok((await mask16()).every((v,i)=>v===both[i]));
+  assert.deepEqual(await select('dst8',true),pairSelection);
+  await shot('mask-alpha-8k-mixed');
+  console.log('PASS M-01 mixed 8K hairlines with the exact native alpha and width',expectedSize);
 }
