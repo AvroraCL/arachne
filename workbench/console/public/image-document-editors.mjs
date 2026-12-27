@@ -253,12 +253,13 @@ export function createDocumentEditor(ctx,bridge){
     }));
     const choices=[{label:'批量导出画板',icon:'exportFile',run:batchExport},
       ...layeredChoices(async format=>{
-        const choice=await chooseLayeredCopy(image,format,signal);
+        const profile=image.colorSpace!=='srgb'&&image.colorSpace!=='linear'&&!isGraySpace(image.colorSpace)?label:undefined;
+        const choice=await chooseLayeredCopy(image,format,signal,profile);
         if(!choice||disposed)return;
         const current=imageSelectionOrigin(project);
         if(current.id!==origin.id||current.documentId!==origin.documentId||current.revision!==origin.revision)
           throw Error('画板已变化，请重新选择导出格式');
-        return choice==='png'?downloadDocument():downloadDocument({layered:format});
+        return choice==='png'?downloadDocument():downloadDocument({layered:format,retainProfile:choice==='document'});
       },image),
       {label:'16 位 PNG（工作空间）',icon:'image',run:()=>downloadDocument({pngDepth:16})},
       {label:'场景线性 OpenEXR',icon:'rendered',run:async()=>{
@@ -2004,14 +2005,14 @@ export function createDocumentEditor(ctx,bridge){
     if(!response.ok)throw Error((await response.json()).error||'图像输出失败');
     return response.blob();
   }
-  async function downloadDocument({outputSpace,profile,exr,pngDepth,layered}={}){
+  async function downloadDocument({outputSpace,profile,exr,pngDepth,layered,retainProfile}={}){
     const image=currentDocument(project);
     if(!image||exportRequest||!canPaste())return;
     const {id,revision,documentId}=imageSelectionOrigin(project);
     const controller=exportRequest=new AbortController();
     syncClipboard();
     try{
-      const result=layered?await layeredOutput({id,revision,documentId},layered,controller.signal):
+      const result=layered?await layeredOutput({id,revision,documentId},layered,controller.signal,retainProfile&&image.colorSpace):
         await documentOutput({id,revision,documentId},{outputSpace,profile,exr,pngDepth},controller.signal);
       if(controller.signal.aborted)return;
       const url=URL.createObjectURL(result),link=el('a');

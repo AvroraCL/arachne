@@ -1,3 +1,5 @@
+import {enhanceSelectMenu} from './paint-select.mjs';
+
 // Keep layer structure by default. Reading the merged image needs consent.
 export const layeredFileTypes='.psd,.ora,image/vnd.adobe.photoshop,image/openraster';
 export function layeredFormat(file){
@@ -21,7 +23,7 @@ export function layeredChoices(run,image){
   }));
 }
 
-function messageDialog(title,lines,actions,signal,{focusCancel=false}={}){
+function messageDialog(title,lines,actions,signal,{focusCancel=false,profile}={}){
   if(signal.aborted)return Promise.resolve('');
   const dialog=document.createElement('dialog');
   dialog.className='image-size-dialog image-profile-dialog';dialog.setAttribute('aria-label',title);
@@ -30,6 +32,15 @@ function messageDialog(title,lines,actions,signal,{focusCancel=false}={}){
   for(const text of lines){
     const line=document.createElement('p');line.className='profile-source';line.textContent=text;
     form.append(line);
+  }
+  let space;
+  if(profile){
+    const label=document.createElement('label');
+    space=document.createElement('select');
+    space.setAttribute('aria-label','分层副本颜色空间');
+    space.append(new Option('sRGB（兼容）','srgb'),new Option('保留 '+profile+'（嵌入 ICC）','document'));
+    label.append('颜色空间',space);form.append(label);
+    enhanceSelectMenu(space);
   }
   const footer=document.createElement('footer');
   for(const [value,label] of actions){
@@ -41,7 +52,11 @@ function messageDialog(title,lines,actions,signal,{focusCancel=false}={}){
   form.append(footer);dialog.append(form);
   return new Promise(resolve=>{
     const close=()=>dialog.close('');
-    dialog.onclose=()=>{signal.removeEventListener('abort',close);dialog.remove();resolve(dialog.returnValue);};
+    dialog.onclose=()=>{
+      signal.removeEventListener('abort',close);
+      const original=space?.value==='document'&&dialog.returnValue===actions.at(-1)[0];
+      dialog.remove();resolve(original?'document':dialog.returnValue);
+    };
     document.body.append(dialog);dialog.showModal();
     signal.addEventListener('abort',close,{once:true});
     (focusCancel?footer.firstElementChild:footer.lastElementChild).focus();
@@ -55,13 +70,13 @@ export function chooseEmbeddedComposite(file,reason,signal){
   ],[['','取消'],['composite','打开合成副本']],signal,{focusCancel:true});
 }
 
-export function chooseLayeredCopy(image,format,signal){
+export function chooseLayeredCopy(image,format,signal,profile){
   const label=formats[format];
   return messageDialog('导出分层 '+label,[
-    image.name+'　'+image.width+' × '+image.height+' px　'+outputSpace(image),
+    image.name+'　'+image.width+' × '+image.height+' px　'+(profile?(image.bitDepth??8)+' 位':outputSpace(image)),
     '保留图层组、可见性、不透明度和常用混合模式。'+exportNotes[format],
-    '工程原稿不变。只需当前合成画面时可导出 PNG。'
-  ],[['','取消'],['png','导出 PNG'],[format,'导出 '+label]],signal);
+    profile?'转为 sRGB 可能裁切超出色域的颜色。保留原配置时，请用支持 ICC 的软件打开。':'工程原稿不变。只需当前合成画面时可导出 PNG。'
+  ],[['','取消'],['png','导出 PNG'],[format,'导出 '+label]],signal,{profile});
 }
 
 export function showLayeredWarnings(warnings,signal){
@@ -69,15 +84,19 @@ export function showLayeredWarnings(warnings,signal){
   return messageDialog('已打开分层画板',[...new Set(warnings)], [['ok','知道了']],signal);
 }
 
-export async function layeredOutput({id,revision,documentId},format,signal){
+export async function layeredOutput({id,revision,documentId},format,signal,originalSpace){
   const response=await fetch('/api/projects/'+id+'/paint/image-layered-export',{
     method:'POST',headers:{'Content-Type':'application/json'},signal,
-    body:JSON.stringify({revision,documentId,format})
+    body:JSON.stringify({revision,documentId,format,...(originalSpace&&{colorSpace:'document'})})
   });
   if(response.status===204||response.status===409)throw Error('画板已变化，请重新导出');
   if(!response.ok){
     const reason=(await response.json().catch(()=>null))?.error||'分层导出失败';
     throw Error(reason.includes('PNG')?reason:reason+'。需要保留合成外观时请导出 PNG。');
+  }
+  if(originalSpace&&response.headers.get('X-Paint-Color-Space')!==originalSpace){
+    await response.body?.cancel();
+    throw Error('分层副本未保留画板颜色配置，请更新工作台后重试');
   }
   return response.blob();
 }

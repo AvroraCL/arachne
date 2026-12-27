@@ -132,6 +132,8 @@ export async function checkDrawingCli({api,id,evidence,data}){
     }
     console.log('PASS',format,'composite alpha and opaque colors exact, one-step translucent edge pixels',different);
   }
+  const profile=cli('export-layered','--document','badge','--output',file('profile.psd'),'--color-space','document','--replace');
+  assert.equal(profile.colorSpace,'srgb');
   assert.throws(()=>cli('export-layered','--document','badge','--output',file('invalid.jpg')),/psd/);
   assert.throws(()=>cli('import-layered','--from',file('png'),'--if-revision',String(current)),/psd/);
   assert.equal((await api(route)).revision,current);

@@ -336,6 +336,30 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
     }
     await shot('wide-psd');
     console.log('PASS M-01 PSD16 ink, alpha and PNG16 post-export samples');
+
+    const p3=await api('/api/projects',{workflowType:'pbr_paint',sourceProjectId:id,name:'M-01 P3',workingColorSpace:'display-p3'});
+    await api('/api/projects/'+p3.id+'/paint/commands',{revision:p3.revision,operations:[
+      image('create',{patch:{name:'P3 色板',width:512,height:256,colorSpace:'display-p3',bitDepth:16}}),
+      image('addLayer',{kind:'pixel',layerId:'ink'}),
+      image('stroke',{layerId:'ink',target:'pixels',stroke:{uv:true,rect:[.47,.48,.53,.52],color:'#00ff00',opacity:1,erase:false}})
+    ]});
+    await page.goto(origin+'/paint.html?project='+p3.id);
+    await page.locator('[data-area-mode=drawing]').click({timeout:35000});
+    await tab('P3 色板').click();
+    await button(editor,'图像导出选项').click();
+    await page.getByRole('menuitem',{name:'分层 PSD',exact:true}).click();
+    const colorDialog=page.getByRole('dialog',{name:'导出分层 PSD'});
+    const spacePicker=button(colorDialog,'分层副本颜色空间');
+    assert.match(await spacePicker.innerText(),/sRGB/);
+    await spacePicker.click();
+    await colorDialog.getByRole('option',{name:/保留.*P3/}).click();
+    await shot('layered-p3');
+    const downloaded=page.waitForEvent('download');
+    await button(colorDialog,'导出 PSD').click();
+    const originalSpace=await fs.readFile(await (await downloaded).path());
+    const p3Profile=await fs.readFile(path.join(import.meta.dirname,'../public/color-profiles/DisplayP3-v4.icc'));
+    assert.ok(originalSpace.includes(p3Profile));
+    console.log('PASS M-01 layered RGB space selector, default sRGB and embedded Display P3');
     assert.deepEqual(errors,[]);
   }catch(error){
     console.error(errors,(await page.locator('body').innerText()).slice(-500));await shot('layered-failure');throw error;

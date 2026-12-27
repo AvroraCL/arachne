@@ -15,8 +15,11 @@ pub enum Drawing {
         #[arg(long)]
         if_revision: u64,
     },
-    /// 分层导出 sRGB 副本，保留分组和常规混合。PSD 和 ORA 跟随画板的 8 或 16 位深度
+    /// 分层导出默认 sRGB 副本，PSD 和 ORA 支持画板原有 RGB 配置和 8 或 16 位深度
     ExportLayered {
+        /// 默认 sRGB 兼容副本，document 嵌入画板原有 RGB 配置以保留宽色域
+        #[arg(long, default_value = "srgb", value_parser = ["srgb", "document"])]
+        color_space: String,
         /// 仅一个画板时可省略，使用 image layers 查询 ID
         #[arg(long)]
         document: Option<String>,
@@ -253,12 +256,13 @@ impl Drawing {
                 Ok(reply)
             }
             Self::ExportLayered {
+                color_space,
                 document,
                 if_revision,
                 file,
             } => {
                 layered_format(&file.output).ok_or(LAYERED_EXTENSION)?;
-                export(service, id, file, document.as_deref(), *if_revision, None, None)
+                export(service, id, file, document.as_deref(), *if_revision, None, None, color_space)
             }
             Self::ImportSvg {
                 from,
@@ -458,6 +462,7 @@ pub(super) fn export(
     revision: Option<u64>,
     comp: Option<&str>,
     mask_layer: Option<&str>,
+    color_space: &str,
 ) -> Result<Value> {
     file.check()?;
     let layered = layered_format(&file.output);
@@ -482,10 +487,13 @@ pub(super) fn export(
     };
     if let Some(format) = layered {
         input["format"] = json!(format);
-        let bytes = file.publish(|out| service.image_layered_to(id, &input, out))?;
+        if color_space != "srgb" {
+            input["colorSpace"] = json!(color_space);
+        }
+        let (bytes, space) = file.publish(|out| service.image_layered_to(id, &input, out))?;
         return Ok(
             json!({"action":"image.export-layered","project":id,"revision":input["revision"],
-            "documentId":input["documentId"],"format":format,"output":file.output,"bytes":bytes}),
+            "documentId":input["documentId"],"format":format,"colorSpace":space,"output":file.output,"bytes":bytes}),
         );
     }
     if let Some(name) = comp {

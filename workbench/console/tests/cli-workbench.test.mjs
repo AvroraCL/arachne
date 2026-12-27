@@ -35,7 +35,7 @@ test('Rust CLI exposes history/undo/redo, render, asset, and text commands and v
   assert.match(passHelp.stdout,/--passes/);
   assert.match(passHelp.stdout,/--link/);
   const layeredHelp=runCli(['image','export-layered','--help']);
-  for(const flag of ['--if-revision','--output','--replace'])
+  for(const flag of ['--if-revision','--output','--replace','--color-space'])
     assert.ok(layeredHelp.stdout.includes(flag));
 
   const projectHelp=runCli(['project','--help']);

@@ -40,3 +40,17 @@ test('layered exports preserve the board revision and never offer a download for
   fetch.mock.mockImplementationOnce(async()=>new Response('Bad gateway',{status:502}));
   await assert.rejects(layeredOutput(origin,'ora',signal),/分层导出失败/);
 });
+
+test('original-profile copies require a matching confirmation from the workbench',async t=>{
+  const origin={id:'demo',revision:3,documentId:'ink'};
+  const fetch=t.mock.method(globalThis,'fetch',async(_url,options)=>{
+    assert.equal(JSON.parse(options.body).colorSpace,'document');
+    return new Response('P3',{headers:{'X-Paint-Color-Space':'display-p3'}});
+  });
+  const save=()=>layeredOutput(origin,'psd',new AbortController().signal,'display-p3');
+  assert.equal(await (await save()).text(),'P3');
+  for(const headers of [{},{'X-Paint-Color-Space':'srgb'}]){
+    fetch.mock.mockImplementationOnce(async()=>new Response('converted',{headers}));
+    await assert.rejects(save(),/未保留画板颜色配置/);
+  }
+});
