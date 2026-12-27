@@ -1,6 +1,7 @@
 import {watchUVPins,pinnedCharts} from './uv-pins.mjs';
 import {validUVVertex,textureLayout,tileSize} from './texture-layout.mjs';
 import {atlasTiles} from './uv-atlas-tiles.mjs';
+import {tilePaintBindings} from './uv-tile-paint.mjs';
 import {uvTexturePages} from './uv-texture-pages.mjs';
 import {createEditorSidebar} from './editor-sidebar.mjs';
 import {createUVSidebar} from './uv-sidebar.mjs';
@@ -169,12 +170,17 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(joint&&(count<2||count>=mesh.groups[3].length))return;
     const settings=repair||joint?{...atlasSettings,correct:true,normalize:false,keepSize:false}:atlasSettings;
     const tileDimensions=number=>{
-      if(!(number>1001))return size;
-      const n=tileSize(textureLayout(project.document,material()),number);
+      const layout=textureLayout(project.document,material());
+      if(!number||number===1001&&!layout.tiles.some(t=>t.number===1001&&t.size))return size;
+      const n=tileSize(layout,number);
       return [n,n];
     };
+    const paintedTiles=new Set();
+    if(!set)for(const tile of textureLayout(project.document,material()).tiles){
+      if(tilePaintBindings(tile).length)paintedTiles.add(tile.number);
+    }
     showUVAtlas({method,material:material(),size,settings,focus,signal,layout,set,repair,joint,originalArea,
-      tiles:atlasTiles(before),tileDimensions,
+      tiles:atlasTiles(before),tileDimensions,paintedTiles,
       selection:repair||count&&count<mesh.groups[3].length?picked:null,count,protectedCharts:pinnedCharts(before),
       async request(operation,preview,protect){
         if(mesh!==before||pins!==snapshot||resolution()!==size[0]||resolution(1)!==size[1]||

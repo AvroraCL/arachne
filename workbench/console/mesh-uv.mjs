@@ -121,7 +121,9 @@ export function planUVEdit(file,{material,changes,udim,keepPaint,set=0}){
 
 // Generate and preview exactly the same layout as the final write. No
 // client-supplied triangle indices or projected coordinates are trusted.
-export function planUVAtlas(file,{material,set=0,method,angle,rotate,margin,size,selection,normalize=false,keepSize=false,correct=false,repair=false,share=false,recover=false,compact=false,tile,flatten=false,keepPaint},preview=false){
+export function planUVAtlas(file,{material,set=0,method,angle,rotate,margin,size,selection,normalize=false,keepSize=false,correct=false,repair=false,share=false,recover=false,compact=false,tile,flatten=false,keepPaint,transferTile=false},preview=false){
+  if(typeof transferTile!=='boolean'||transferTile&&(set!==0||!tile||flatten))
+    throw Error('独立贴图转移仅支持 UV 1 在原瓦片内整理');
   if(tile!==undefined&&(!Number.isSafeInteger(tile)||tile<1001||tile>1999||!size)||
       typeof flatten!=='boolean'||flatten&&tile!==1001)throw Error('请指定有效的 UDIM 瓦片和贴图尺寸');
   if(set===0&&(tile>1001||flatten)&&keepPaint!==false)

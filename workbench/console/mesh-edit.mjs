@@ -8,6 +8,7 @@ import {registeredViewportModel} from './viewport.mjs';
 import {writeModelGlb} from './paint.mjs';
 import {applyRigBindings,triangleRigSteps,regionRigSteps} from './mesh-rig-bindings.mjs';
 import {registerMeshEdit} from './model-registration.mjs';
+import {tileTransferPlan,withTileTransfer} from './uv-tile-transfer.mjs';
 
 const WORKER_SCRIPT=path.join(import.meta.dirname,'mesh-edit-worker.mjs');
 const WORKER_TIMEOUT=120000;
@@ -135,6 +136,7 @@ export async function editProjectMesh(doc,request,beforeCommit){
       ...(clip.bones??[]).flatMap(b=>[b.object,...Object.keys(b.bindings??{})]),
       ...(clip.shapes??[]).map(s=>s.object)
     ])]:undefined;
+    const tilePlan=tileTransferPlan(doc,request.operation);
     const result=await runMeshJob({file,request,output,baked,rigOwners});
     if(readUV||request.preview&&['uvAtlas','uvRelax'].includes(request.operation?.type))return result;
     if(request.preview){
@@ -149,9 +151,15 @@ export async function editProjectMesh(doc,request,beforeCommit){
     if(request.history)return result;
     if(weldStart!=null&&!result.selection)return {revision:doc.revision,mergedCount:0};
     if(weldStart!=null&&request.index!=null&&result.index!==request.index)throw Error('只能调整最后一次焊接');
-    const saved=await registerMeshEdit(doc,doc.revision,output,dir,weldStart,
-      result.transfer&&{...result.transfer,material:request.operation.material},result.copies,result.materialCopies,beforeCommit,
-      result.rig?next=>result.rig.forEach(plan=>applyRigBindings(next.paint.animation,plan)):undefined);
+    const shared=tilePlan?.tile>1001?undefined:result.transfer;
+    const save=install=>registerMeshEdit(doc,doc.revision,output,dir,weldStart,
+      shared&&{...shared,material:request.operation.material},result.copies,result.materialCopies,beforeCommit,
+      next=>{
+        result.rig?.forEach(plan=>applyRigBindings(next.paint.animation,plan));
+        install?.(next);
+      });
+    const saved=tilePlan?
+      await withTileTransfer(doc,request.operation.material,tilePlan,result.transfer,signal,save):await save();
     return {...saved,isolatedUV:result.isolatedUV,temporaryUV:result.temporaryUV,meshSelection:result.selection,mergedCount:result.mergedCount,meshStepIndex:result.index};
   }finally{if(dir)await fs.rm(dir,{recursive:true,force:true});}
 }

@@ -16,8 +16,9 @@ function layoutArea(layout){
 
 // Preview a complete texture set including islands held in place. A settings change invalidates Apply until
 // that exact preview has returned from the mesh worker.
-export function showUVAtlas({method,material,size=[4096,4096],request,signal,focus,settings,applied,layout,selection,count,repair,joint=false,originalArea,protectedCharts,set=0,tiles,tileDimensions}){
+export function showUVAtlas({method,material,size=[4096,4096],request,signal,focus,settings,applied,layout,selection,count,repair,joint=false,originalArea,protectedCharts,set=0,tiles,tileDimensions,paintedTiles=new Set()}){
   const unwrap=method==='unwrap',targeted=joint||repair;
+  const tileControls=tiles||paintedTiles.has(1001);
   const title=joint?'联合校正':repair?'校正整岛':unwrap?'自动展开':'自动打包';
   const dialog=document.createElement('dialog');
   dialog.className='paint-form-dialog uv-atlas-dialog';
@@ -37,7 +38,8 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
           ${selection&&!targeted&&!unwrap&&count>1?'<label title="一起排列选中的岛，优先保留原密度。空间不足时一起缩小。">局部互让<input type="checkbox" name="share"></label>':''}
           ${protectedCharts?'<label>保留含固定点的 '+protectedCharts.count+' 个岛<input type="checkbox" name="protect" checked></label>':''}
           ${joint||selection&&!repair&&!unwrap&&count>1?'<label class="uv-recover" hidden title="利用剩余空隙尽量恢复各岛的原始大小，岛间相对密度可能不同">逐岛利用余量<input type="checkbox" name="recover" checked></label>':''}
-          ${tiles?`<label>处理瓦片<select name="tile" aria-label="处理瓦片"></select></label>
+          ${tiles?'<label>处理瓦片<select name="tile" aria-label="处理瓦片"></select></label>':''}
+          ${tileControls?`<label hidden title="将当前瓦片的独立贴图、图层及蒙版转移到新坐标，保留原资产"><span>转移独立贴图</span><input type="checkbox" name="transferTile" checked></label>
               <label hidden><span></span><input type="checkbox" name="confirmTile"></label>`:''}
           ${unwrap?'<label>切分角度 (°)<input name="angle" type="number" min="1" max="85" required></label>':''}
           ${unwrap?'<button type="button" name="lowStretch" title="将切分角度降至最多 48°，关闭整岛比例校正。可能产生更多 UV 岛。">低拉伸预设</button>':''}
@@ -101,32 +103,40 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
   function chooseTile(op,event){
     const target=event?.target,select=fields.tile,accept=fields.confirmTile;
     const warning=form.querySelector('.uv-atlas-warning');
-    if(!tileScope||target===fields.partial||target===fields.protect){
+    const reset=target===fields.partial||target===fields.protect;
+    if(tiles&&(!tileScope||reset)){
       tileScope=tiles(op.selection);
       select.replaceChildren(...tileScope.options.map(n=>new Option(String(n),String(n))));
       if(tileScope.outside||tileScope.options.some(n=>n!==1001))
         select.add(new Option('集中至 1001','flatten'));
       select.disabled=select.length===1;
       syncSelectMenu(select);
-      accept.checked=false;
     }
-    if(target===select)accept.checked=false;
-    const flatten=select.value==='flatten',number=flatten?1001:Number(select.value);
+    if(reset||target===select)fields.transferTile.checked=true;
+    if(reset||target===select||target===fields.transferTile)accept.checked=false;
+    const flatten=select?.value==='flatten',number=flatten||!tiles?1001:Number(select.value);
     op.tile=number;
     op.size=tileDimensions(number);
     dimensions(op.size,number);
     if(flatten)op.flatten=true;
-    else if(tileScope.options.length>1||tileScope.outside)op.selection=tileScope.select(number);
+    else if(tiles&&(tileScope.options.length>1||tileScope.outside))op.selection=tileScope.select(number);
+    const independent=!flatten&&paintedTiles.has(number);
+    fields.transferTile.closest('label').hidden=!independent;
+    if(independent&&fields.transferTile.checked)op.transferTile=true;
     const uvOnly=number>1001||flatten;
-    const confirm=flatten||(!set&&uvOnly);
+    const confirm=flatten||(!set&&uvOnly)||independent&&!op.transferTile;
     const label=accept.closest('label');
     label.hidden=!confirm;
-    if(confirm)label.querySelector('span').textContent=set?'确认集中至 1001':'仅改 UV，不转移涂装';
+    if(confirm)label.querySelector('span').textContent=set?'确认集中至 1001':op.transferTile?
+      '确认共享涂装不随动':number===1001&&!flatten?'确认独立贴图不动':'仅改 UV，不转移涂装';
     if(uvOnly&&!set)op.keepPaint=false;
     warning.textContent=flatten?'将处理范围内的岛移至 1001。':'仅处理完全位于 '+number+' 的岛。';
-    if(!flatten&&tileScope.outside)warning.textContent+=tileScope.outside+' 个跨界岛留在原位。';
-    warning.textContent+=set?'仅更改 UV '+(set+1)+'。':uvOnly?
-      '贴图、蒙版和笔触留在原处，可能与模型错位。':'涂装随主瓦片内的 UV 调整。';
+    if(!flatten&&tileScope?.outside)warning.textContent+=tileScope.outside+' 个跨界岛留在原位。';
+    if(set)warning.textContent+='仅更改 UV '+(set+1)+'。';
+    else if(uvOnly)warning.textContent+=op.transferTile?
+      '独立贴图、图层和蒙版会重新采样。共享涂装不动，可能错位。':'贴图、蒙版和笔触留在原处，可能与模型错位。';
+    else warning.textContent+=!independent?'涂装随主瓦片内的 UV 调整。':op.transferTile?
+      '共享涂装随 UV 调整，独立贴图、图层和蒙版会重新采样。':'独立贴图和蒙版不动，可能错位。';
     return !confirm||accept.checked;
   }
   function update(event){
@@ -158,7 +168,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
         return;
       }
     }
-    const confirmed=!tiles||chooseTile(op,event);
+    const confirmed=!tileControls||chooseTile(op,event);
     if(joint){
       if(op.selection.reduce((sum,ids)=>sum+ids.length,0)<2){
         canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);

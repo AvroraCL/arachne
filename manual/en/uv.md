@@ -44,9 +44,11 @@ A density of 99% means a pattern uses about 1% fewer pixels along each axis. Che
 
 If the layout spans tiles, choose 处理瓦片 in the packing or unwrapping dialog. Margins use the selected tile’s own dimensions. A 2K tile 1012 uses 2K spacing even with a 4K base map. Islands crossing a tile edge, islands on other tiles and protected islands stay put. Choose 集中至 1001 only to collect the moving islands on the base tile.
 
-**Check the artwork before applying.** On UV 1, automatic paint transfer is available within 1001. Other tiles and consolidation require confirming 仅改 UV，不转移涂装. Maps, masks and strokes stay at their old coordinates and may look misaligned on the model. Save a copy first or try the layout on UV 2.
+**Independent maps.** On UV 1, 转移独立贴图 resamples the current tile’s channels, layer sources, strokes and masks to the new layout. Original assets and other tiles remain unchanged. This supports single-frame 8-bit or 16-bit PNGs matching the tile’s dimensions. A dedicated normal map requires packing with rotation and island correction off.
 
-For `uvAtlas` scripts, pass a per-tile `selection`, `tile` and pixel `size`, for example `"tile":1012,"size":[2048,2048]`. On UV 1, include `"keepPaint":false` for a non-base tile. To explicitly consolidate, pass `"tile":1001,"flatten":true,"keepPaint":false` and the base map size. With no tile specified, UV 1 jobs no longer pull other tiles into 1001.
+**Shared paint.** Shared artwork follows UV changes only within 1001. On other tiles you must confirm that shared paint stays in place and may look misaligned. 集中至 1001 moves no artwork. Save a copy and inspect the result. One undo restores both UVs and maps.
+
+For `uvAtlas` scripts, pass a per-tile `selection`, `tile` and pixel `size`. For example, `"tile":1012,"size":[2048,2048],"keepPaint":false,"transferTile":true` transfers only the independent tile maps, explicitly leaving shared paint at its original coordinates. To explicitly consolidate, pass `"tile":1001,"flatten":true,"keepPaint":false` and the base map size. With no tile specified, UV 1 jobs no longer pull other tiles into 1001.
 
 ### Pack selected islands together
 

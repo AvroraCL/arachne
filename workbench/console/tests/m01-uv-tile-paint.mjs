@@ -1,0 +1,141 @@
+// M-01. Bake independent, editable material channels on 1012 rather than
+// relying on a flat-color swatch, which cannot expose a mapping error.
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import sharp from 'sharp';
+import {reopenTransfer} from './model-transfer-archive.mjs';
+import {openM01Fixture} from './m01-fixture.mjs';
+import {createTestRun} from './test-run-directory.mjs';
+import {unpack} from '../mesh-glb.mjs';
+import {readUVLayout} from '../mesh-uv.mjs';
+
+await using tmp=await createTestRun('m01-tile-transfer-');
+const initial=await openM01Fixture(tmp.path);
+const {id,source:{material}}=initial;
+const {read,projectDir,commit,travel}=await import('../store.mjs');
+const {editProjectMesh,stopMeshWorker}=await import('../mesh-edit.mjs');
+const {atlasTiles}=await import('../public/uv-atlas-tiles.mjs');
+const {uvTopology}=await import('../public/uv-topology.mjs');
+const dir=path.join(projectDir(id),'assets'),size=512,tile=1012;
+const load=async doc=>readUVLayout(unpack(await fs.readFile(doc.source.reviewSource)),material).layout;
+const hash=data=>createHash('sha256').update(data).digest('hex');
+const corners=p=>p.corners.map(i=>p.vertices[i]);
+const bindings=t=>[t.asset,t.maps.roughness.asset,t.layers[0].source,t.layers[0].asset,t.layers[0].mask];
+const file=(doc,id)=>path.join(projectDir(doc.id),'assets',doc.paint.assets[id].file);
+const slot=doc=>doc.paint.textureLayout[material].tiles.find(t=>t.number===tile);
+const pattern=async n=>{
+  const data=Buffer.alloc(size*size*4);
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const i=4*(y*size+x);
+    data[i]=x>>1;data[i+1]=y>>1;data[i+2]=n;data[i+3]=n===4?128:255;
+  }
+  const bytes=await sharp(data,{raw:{width:size,height:size,channels:4}}).png().toBuffer();
+  const id=hash(bytes),file='paint-'+id+'.png';
+  await fs.writeFile(path.join(dir,file),bytes,{flag:'wx'});
+  return {id,file,name:'Tile '+n,sha256:id,width:size,height:size};
+};
+const colors=async doc=>await sharp(file(doc,slot(doc).asset)).ensureAlpha().raw().toBuffer();
+function error(old,now,source,target){
+  const orig=corners(old[0]),next=corners(now[0]);
+  function sample(coords,index,pixels){
+    const at=axis=>Math.floor(size*((coords[index][axis]+coords[index+1][axis]+coords[index+2][axis])/3+(axis?1:-1)));
+    const i=(at(1)*size+at(0))*4;
+    return [pixels[i],pixels[i+1]];
+  }
+  let worst=0,count=0;
+  for(let i=0;i<orig.length;i+=3){
+    const [a,b,c]=next.slice(i,i+3);
+    if(Math.abs((a[0]-c[0])*(b[1]-c[1])-(a[1]-c[1])*(b[0]-c[0]))*size**2<10)continue;
+    const x=sample(orig,i,source),y=sample(next,i,target);
+    worst=Math.max(worst,...x.map((v,k)=>Math.abs(v-y[k])));
+    count++;
+  }
+  assert.ok(count>=12);
+  return {count,worst};
+}
+try{
+  const [p]=await load(initial);
+  const changes=[{node:p.node,primitive:p.primitive,points:p.vertices.map(([u,v],i)=>[i,u+1,v-1])}];
+  await editProjectMesh(initial,{operation:{type:'uvEdit',material,changes,udim:true},revision:initial.revision});
+  const entries=await Promise.all([1,2,3,4,5].map(pattern));
+  const [asset,roughness,source,ink,mask]=entries.map(e=>e.id);
+  commit(id,read(id).revision,d=>{
+    for(const e of entries)d.paint.assets[e.id]=e;
+    d.paint.textureLayout??={};
+    d.paint.textureLayout[material]={size:4096,tiles:[{number:1002,size,asset},
+      {number:tile,size,asset,maps:{roughness:{asset:roughness},metallic:{color:'#878787'}},
+       layers:[{source,channel:'color',mode:'paint',opacity:82,visible:true,asset:ink,mask}]}]};
+    return d;
+  },'M-01 tile test');
+  const before=read(id),old=await load(before),pixels=await colors(before);
+  const selection=atlasTiles(uvTopology(old))().select(tile);
+  const op={type:'uvAtlas',method:'pack',material,margin:8,compact:true,rotate:true,selection,tile,size:[size,size]};
+  const run=(doc,args)=>editProjectMesh(doc,{operation:{...op,...args},revision:doc.revision});
+  await run(before,{keepPaint:false});
+  const wrong=read(id),without=error(old,await load(wrong),pixels,await colors(wrong));
+  assert.ok(without.worst>50);
+  console.log('M-01 UV-only pixel drift',without);
+  travel(id,wrong.revision,'undo');
+  const consent={transferTile:true,keepPaint:false};
+  const normals=structuredClone(read(id));
+  slot(normals).maps.normal={asset:roughness};
+  await assert.rejects(run(normals,consent),/切线方向/);
+  await assert.rejects(run(read(id),{...consent,size:[1024,1024]}),/瓦片尺寸/);
+  await assert.rejects(run(read(id),{...consent,flatten:true}),/原瓦片/);
+  const damage=file(before,mask);
+  const intact=await fs.readFile(damage);
+  await fs.writeFile(damage,Buffer.from('corrupt'));
+  const unchanged=read(id);
+  await assert.rejects(run(unchanged,consent),/瓦片贴图已改变/);
+  assert.deepEqual(read(id),unchanged);
+  await fs.writeFile(damage,intact);
+  await run(read(id),consent);
+  const saved=read(id),updated=await load(saved);
+  const transfer=error(old,updated,pixels,await colors(saved));
+  console.log('M-01 remapped pixel drift',transfer);
+  assert.ok(transfer.worst<=2);
+  assert.equal(saved.revision,wrong.revision+2);
+  assert.deepEqual(saved.paint.textureLayout[material].tiles[0],before.paint.textureLayout[material].tiles[0]);
+  assert.deepEqual(slot(saved).maps.metallic,slot(before).maps.metallic);
+  assert.deepEqual(saved.paint.layers,before.paint.layers);
+  assert.deepEqual(saved.paint.uvTransfers,before.paint.uvTransfers);
+  for(const [i,entry] of bindings(slot(saved)).entries()){
+    assert.notEqual(entry,entries[i].id);
+    assert.equal(hash(await fs.readFile(file(saved,entry))),entry);
+    assert.equal(hash(await fs.readFile(file(saved,entries[i].id))),entries[i].id);
+    const out=await sharp(file(saved,entry)).ensureAlpha().raw().toBuffer();
+    assert.equal(error(old,updated,pixels,out).worst,transfer.worst);
+  }
+  travel(id,saved.revision,'undo');
+  const undone=read(id);
+  assert.deepEqual(await load(undone),old);
+  assert.deepEqual(undone.paint.textureLayout,before.paint.textureLayout);
+  assert.deepEqual(undone.paint.assets,before.paint.assets);
+  travel(id,undone.revision,'redo');
+  const redone=read(id);
+  assert.deepEqual(await load(redone),updated);
+  assert.deepEqual(redone.paint.textureLayout,saved.paint.textureLayout);
+  assert.deepEqual(redone.paint.assets,saved.paint.assets);
+  const reopened=await reopenTransfer(redone,tmp.path);
+  assert.deepEqual(await load(reopened),updated);
+  assert.deepEqual(await colors(reopened),await colors(redone));
+  for(const id of bindings(slot(reopened)))assert.equal(hash(await fs.readFile(file(reopened,id))),id);
+  // Tile 1001 can override the shared material with an independent map.
+  // Both transfer routes must survive the same mesh transaction.
+  commit(id,redone.revision,d=>{
+    d.paint.textureLayout[material].tiles.unshift({number:1001,size,asset});
+    return d;
+  },'Base tile test');
+  const base=read(id);
+  await run(base,{tile:1001,selection:atlasTiles(uvTopology(updated))().select(1001),transferTile:true});
+  const primary=read(id);
+  assert.ok(primary.paint.uvTransfers.some(t=>t.material===material));
+  assert.notEqual(primary.paint.textureLayout[material].tiles[0].asset,asset);
+  assert.deepEqual(slot(primary),slot(base));
+  travel(id,primary.revision,'undo');
+  assert.deepEqual(read(id).paint.textureLayout,base.paint.textureLayout);
+  assert.deepEqual(await load(read(id)),updated);
+  console.log('PASS M-01 shared and independent maps, originals, damage refusal, undo, redo, archive and reopen');
+}finally{stopMeshWorker();}

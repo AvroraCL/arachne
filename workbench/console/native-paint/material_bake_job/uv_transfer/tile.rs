@@ -184,3 +184,54 @@ pub fn prepare_uv_tile(config: &Path) -> Result<Vec<Asset>> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document_png::encode;
+    use crate::file_hash::file_sha256;
+
+    #[test]
+    fn grayscale16_samples_retain_low_bytes_and_unrelated_texels() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("arachne-uv-tile-{}", std::process::id()));
+        fs::create_dir(&dir)?;
+        let input = dir.join("input.png");
+        let output = dir.join("output.png");
+        let mut info = png::Info::with_size(2, 2);
+        info.color_type = png::ColorType::Grayscale;
+        info.bit_depth = png::BitDepth::Sixteen;
+        let rows = [[0, 37, 1, 62], [123, 43, 255, 12]];
+        fs::write(&input, encode(info, false, |i| &rows[i])?)?;
+        let mut map = Lookup {
+            side: 2,
+            cells: vec![[EMPTY; 2]; 4],
+        };
+        map.cells[0] = [49152, 16384];
+        warp(&input, &file_sha256(&input)?, &output, &map)?;
+        let mut reader = png::Decoder::new(BufReader::new(File::open(&output)?)).read_info()?;
+        let mut bytes = [0; 8];
+        let meta = reader.next_frame(&mut bytes)?;
+        assert_eq!(meta.bit_depth, png::BitDepth::Sixteen);
+        assert_eq!(bytes, [255, 12, 1, 62, 123, 43, 255, 12]);
+        drop(reader);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn one_texel_bleed_does_not_flood_the_next_island_or_wrap_a_row() {
+        let mut map = Lookup {
+            side: 5,
+            cells: vec![[EMPTY; 2]; 25],
+        };
+        map.cells[9] = [2, 3];
+        bleed(&mut map);
+        let filled: Vec<_> = map
+            .cells
+            .iter()
+            .enumerate()
+            .filter_map(|(i, v)| (*v == [2, 3]).then_some(i))
+            .collect();
+        assert_eq!(filled, [4, 8, 9, 14]);
+    }
+}
