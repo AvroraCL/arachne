@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import {withUVBrowser} from './m01-uv-browser.mjs';
+
+await withUVBrowser(async({base,project,page,a})=>{
+  const url=base+'/api/projects/'+project;
+  const read=async()=> (await fetch(url)).json();
+  const {revision,paint}=await read();
+  async function edit(body){
+    const result=await fetch(url+'/paint/mesh-edit',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
+      body:JSON.stringify({revision,...body})});
+    if(!result.ok)throw Error(await result.text());
+    return result.json();
+  }
+  // M-01 packs the port and starboard panels separately. Stack identical
+  // UVs on the disposable copy to exercise a common shared-texture layout.
+  const {layout}=await edit({preview:true,uvMaterial:'Porcelain',uvSet:0});
+  const [left,right]=layout.filter(part=>/^Flank_[LR]$/.test(part.name));
+  assert.deepEqual(left.corners,right.corners);
+  await edit({operation:{type:'uvEdit',material:'Porcelain',keepPaint:false,
+    changes:[{node:right.node,primitive:right.primitive,points:left.vertices.map(([u,v],i)=>[i,u,v])}]}});
+  const at=piece=>paint.objectNames?.[piece.name]||piece.name;
+  const centers=[];
+  for(let i=0;i<left.corners.length;i+=3){
+    const [a,b,c]=left.corners.slice(i,i+3).map(j=>left.vertices[j]);
+    const area=Math.abs((a[0]-c[0])*(b[1]-c[1])-(a[1]-c[1])*(b[0]-c[0]));
+    centers.push({area,u:(a[0]+b[0]+c[0])/3,v:(a[1]+b[1]+c[1])/3});
+  }
+  const {u,v}=centers.sort((a,b)=>b.area-a.area)[0];
+  await a.load(project);
+  await a.key('Home');
+  const box=await a.editor.getByLabel('UV 画布').boundingBox(),x=box.x+u*box.width,y=box.y+v*box.height;
+  const click=button=>page.mouse.click(x,y,{button});
+  const selected=async part=>{
+    const summary=await a.summary.textContent();
+    console.log(summary);
+    assert.ok(summary.endsWith(at(part)),at(part));
+    assert.equal(await a.stage.getAttribute('data-uv-count'),'1');
+  };
+  for(const [key,mode] of [['4','岛'],['3','面']]){
+    await a.key(key);await click('left');await selected(right);
+    await page.keyboard.down('Alt');await click('left');await page.keyboard.up('Alt');
+    await selected(left);
+    assert.ok((await a.stage.locator('.uv-notice').textContent()).includes('2 / 2'));
+    await click('right');await selected(left);
+    await page.getByRole('menuitem',{name:'切换重叠'+mode,exact:true}).click({timeout:4000});
+    await selected(right);
+    await click('right');
+    await page.getByRole('menuitem',{name:'选择此处全部重叠'+mode,exact:true}).click({timeout:4000});
+    assert.equal(await a.stage.getAttribute('data-uv-count'),'2');
+  }
+  assert.equal((await read()).revision,revision+1);
+});

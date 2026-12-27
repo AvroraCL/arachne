@@ -9,7 +9,7 @@ import {uvTexturePages} from './uv-texture-pages.mjs';
 import {createEditorSidebar} from './editor-sidebar.mjs';
 import {createUVSidebar} from './uv-sidebar.mjs';
 import {chromeButton,createContextActions,setShortcutHints} from './area-chrome.mjs';
-import {uvTopology,restoreUVSelection,pickUV,uvBounds,uvTransform,readLinkedUV,pairedUVSelection,modelSelectionFromUV} from './uv-topology.mjs';
+import {uvTopology,restoreUVSelection,pickUV,pickUVStack,uvBounds,uvTransform,readLinkedUV,pairedUVSelection,modelSelectionFromUV} from './uv-topology.mjs';
 import {drawUVOverlay,disposeUVOverlay} from './uv-overlay.mjs';
 import {createStitchSearch} from './uv-stitch-search.mjs';
 import {showUVStitch} from './uv-stitch-dialog.mjs';
@@ -621,7 +621,9 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(options.panel)sidebar({mesh,vertices,...pagePixels(),keepPaint:keepPaint(),pending:pending||!!transform,material:material(),tool:toolButtons.get(tool).title});
     schedule();
   }
+  let skippedHit=null;
   function setSelection(ids,send=true){
+    skippedHit=null;
     faceHighlight=false;
     selected=new Set(ids);vertices=new Set();
     for(const i of selected)for(const v of mesh.groups[mode][i])vertices.add(v);
@@ -738,7 +740,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       atlasTransfer.origin.revision+1===doc.revision&&atlasTransfer.set===uvSet&&atlasTransfer.material===name?atlasTransfer:null;
     atlasTransfer=null;
     pinStore.detach();pins=new Set();
-    mesh=null;sceneSelection='';faceHighlight=false;drag=null;selected.clear();vertices.clear();
+    mesh=null;skippedHit=null;sceneSelection='';faceHighlight=false;drag=null;selected.clear();vertices.clear();
     const supported=doc?.source.format==='glb'&&!doc.source.preservedSurface;
     message=supported?'正在读取 UV…':'';refresh();
     if(!supported){summary.textContent='UV 预览';return;}
@@ -903,6 +905,17 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const {left,top,size,sizeY}=view();return [(x-left)/size,(y-top)/sizeY];
   }
   function pick(point,kind=mode){return pickUV(mesh,kind,point,9/view().size,aspect());}
+  function cycleSurface(hits){
+    if(!hits.length){setSelection([]);return;}
+    let i=hits.findIndex(id=>selected.has(id));
+    // When model sync rejects a hidden owner, the next click can still
+    // reach selectable surfaces underneath it without unlocking anything.
+    if(i<0&&skippedHit?.mode===mode)i=hits.indexOf(skippedHit.id);
+    const next=(i+1)%hits.length,id=hits[next];
+    setSelection([id]);
+    if(!selected.has(id))skippedHit={mode,id};
+    else if(hits.length>1){message='重叠'+modes[mode]+' '+(next+1)+' / '+hits.length;refresh();}
+  }
   function modify(ids,extend,subtract){
     const next=extend||subtract?new Set(selected):new Set();
     for(const id of ids)if(subtract||extend&&ids.length===1&&next.has(id))next.delete(id);else next.add(id);
@@ -920,7 +933,8 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     }
     if(e.button!==0||pending||!mesh||!options.overlay)return;
     e.preventDefault();
-    const hit=pick(pointer);
+    const cycle=tool==='box'&&mode>=2&&e.altKey&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey;
+    const hit=cycle?-1:pick(pointer);
     if(['move','rotate','scale'].includes(tool)&&!e.shiftKey){
       const center=vertices.size&&(options.cursorPivot?cursor:uvBounds(mesh.points,vertices).center);
       const {size,sizeY}=view();
@@ -928,13 +942,16 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       const axis=tool==='rotate'?'':Math.abs(dv)<9&&du>10&&du<=68?'x':Math.abs(du)<9&&dv< -10&&dv>=-68?'y':'';
       const onHandle=axis||Math.hypot(du,dv)<10||tool==='rotate'&&Math.abs(Math.hypot(du,dv)-52)<10;
       if(!onHandle&&hit<0){setSelection([]);return;}
-      if(!onHandle&&!selected.has(hit))setSelection([hit]);
+      if(!onHandle&&!selected.has(hit)){
+        const covered=mode>=2&&selected.size&&pickUVStack(mesh,mode,pointer).some(id=>selected.has(id));
+        if(!covered)setSelection([hit]);
+      }
       if(!vertices.size)return;
       beginTransform(tool,pointer);
       if(!transform)return;
       transform.axis=axis;
     }
-    drag={start:xy,id:e.pointerId,hit,extend:e.shiftKey,subtract:e.ctrlKey||e.metaKey};
+    drag={start:xy,id:e.pointerId,hit,cycle,extend:e.shiftKey,subtract:e.ctrlKey||e.metaKey};
     stage.setPointerCapture(e.pointerId);
   },{signal});
   stage.addEventListener('pointermove',e=>{
@@ -950,7 +967,8 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   stage.addEventListener('pointerup',e=>{
     if(!drag||drag.id!==e.pointerId)return;
     if(transform){void commit();return;}
-    const {extend,subtract,hit,box}=drag;drag=null;
+    const {extend,subtract,hit,box,cycle,start}=drag;drag=null;
+    if(cycle&&!box){cycleSurface(pickUVStack(mesh,mode,uv(start)));return;}
     if(!box){modify(hit<0?[]:[hit],extend,subtract);return;}
     const [x,y,w,h]=box,[a,b]=uv([x,y]),[c,d]=uv([x+w,y+h]);
     const inside=id=>{
@@ -964,9 +982,15 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     e.preventDefault();
     if(e.shiftKey||pending||!mesh||!options.overlay)return;
     if(transform){cancel();return;}
-    const id=pick(uv(local(e)));
-    if(id>=0&&!selected.has(id))setSelection([id]);
-    context.open(e,'UV　'+selected.size+' 已选',[...editItems(),null,...selectionItems()]);
+    const point=uv(local(e)),hits=mode>=2?pickUVStack(mesh,mode,point):[pick(point)];
+    if(hits[0]>=0&&!hits.some(id=>selected.has(id)))setSelection([hits[0]]);
+    const ticket=generation,kind=mode,version=mesh.positionVersion;
+    const available=()=>ticket===generation&&kind===mode&&mesh?.positionVersion===version&&!pending&&!transform;
+    const stack=hits.length>1?[
+      command('切换重叠'+modes[mode],()=>available()&&cycleSurface(hits),'Alt 左键'),
+      command('选择此处全部重叠'+modes[mode],()=>available()&&setSelection(hits)),null
+    ]:[];
+    context.open(e,'UV　'+selected.size+' 已选',[...stack,...editItems(),null,...selectionItems()]);
   },{signal});
   function keydown(event){
     const key=event.key.toLowerCase(),mod=event.ctrlKey||event.metaKey;
@@ -1022,7 +1046,8 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     else if(key==='l'&&mod)linked();
     else if(key==='l'&&event.altKey){if(!event.repeat)selectSeam(event.shiftKey?'extend':'other');}
     else if(key==='l'&&mesh&&pointer){
-      const id=pick(pointer,3);
+      const hits=pickUVStack(mesh,3,pointer);
+      const id=(mode===3?hits.find(i=>selected.has(i)):undefined)??hits[0]??-1;
       if(id>=0){
         if(mode!==3)changeMode(3);
         const next=new Set(selected);

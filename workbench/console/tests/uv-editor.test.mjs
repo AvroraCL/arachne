@@ -24,10 +24,26 @@ test('dense UV overlays bound fill batches and keep mirrored stacks visible',()=
     if(previous===undefined)delete globalThis.Path2D;else globalThis.Path2D=previous;
   }
 });
-import {uvTopology,restoreUVSelection,pickUV,uvTransform,uvBounds,readLinkedUV,modelSelectionFromUV} from '../public/uv-topology.mjs';
+import {uvTopology,restoreUVSelection,pickUV,pickUVStack,uvTransform,uvBounds,readLinkedUV,modelSelectionFromUV} from '../public/uv-topology.mjs';
 import {readUVLayout,analyzeUVLayout} from '../mesh-uv.mjs';
 import {unpack,writer,rows} from '../mesh-glb.mjs';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
+test('UV surface stacks include both windings once per polygon or island, excluding collapsed triangles',()=>{
+  const mesh={points:[[0,0],[1,0],[1,1],[0,1]],triangles:[
+    {ids:[0,1,2],face:1,island:0},{ids:[2,3,0],face:1,island:0},
+    {ids:[2,1,0],face:2,island:1},{ids:[0,3,2],face:3,island:1},
+    {ids:[0,2,0],face:4,island:2}
+  ]};
+  for(const point of [[.5,.5],[0,0],[1,1]]){
+    assert.deepEqual(pickUVStack(mesh,2,point),[3,2,1]);
+    assert.deepEqual(pickUVStack(mesh,3,point),[1,0]);
+    assert.equal(pickUV(mesh,2,point),3);
+  }
+  assert.deepEqual(pickUVStack(mesh,2,[.75,.25]),[2,1]);
+  assert.deepEqual(pickUVStack(mesh,3,[0,-.01]),[]);
+  assert.deepEqual(pickUVStack(mesh,1,[.5,.5]),[]);
+});
+
 test('rectangular textures use screen-space pick radii and pixel-space rotations',()=>{
   const mesh={points:[[.5,.5],[.75,.5]],groups:[[[0],[1]],[[0,1]]]};
   assert.equal(pickUV(mesh,0,[.5,.515],.01,.5),0);

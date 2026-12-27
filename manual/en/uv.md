@@ -10,6 +10,8 @@ Open the editor-type menu and choose UV 编辑器. Select the set and channel at
 
 In a multi-tile project, press `Home` for an overview or use 视图 → 定位瓦片 to jump to one tile. Choose 实际大小 to inspect it at its own resolution. The status bar shows the tile and zoom level. 选择 → 选择瓦片 1012 内的岛 selects only islands contained in tile 1012. Islands crossing a border stay out of the selection. Press `F` to frame the selection.
 
+For left and right parts that share the same UVs, switch to box select with `B` and choose faces (`3`) or islands (`4`). Hold `Alt` and click repeatedly to cycle through the stack. Right-click keeps the selected surface active and lets you cycle or select every face or island under the pointer.
+
 In the UV menu choose 导出 UV 布局 PNG for transparent line art or 导出 UV 布局 SVG for editable paths. Download one tile or a ZIP of all tiles that contain lines. Each file keeps its tile’s pixel dimensions. Edges crossing tile borders are clipped on each page.
 
 Open the SVG sheet in Drawing or place it on an existing board. By default each UV island gets its own layer for independent color and positioning. Choose 合并为单个矢量图层 to adjust the stroke on one shared layer. Separate paths stay disconnected and their anchors remain editable. Dense sheets split into multiple layers. This choice is available for unmodified UV sheets exported by Arachne.
