@@ -7,7 +7,7 @@ const text='a'.repeat(262144);
 const stroke=()=>({strokeBlock:text,count:1});
 const request=()=>({command:'image-preview',tileCacheBytes:32*1024**2,
   input:{imageDocumentId:'doc',paint:{imageDocuments:{doc:{
-    layers:[{kind:'pixel',id:'ink',strokes:[stroke(),stroke()],maskStrokes:[stroke()]}]
+    layers:[{kind:'pixel',id:'ink',strokes:[stroke(),stroke()],maskStrokes:[]}]
   }}}}});
 const layer=config=>config.input.paint.imageDocuments.doc.layers[0];
 
@@ -60,4 +60,40 @@ test('forged references, embedded documents, disabled budgets and unrelated erro
   assert.equal(queue.reply('ENOENT'),undefined);
   input.tileCacheBytes=0;
   assert.equal(queue.prepare(input),input);
+});
+
+test('mask references cannot alias ink, another inversion or a client-supplied digest',()=>{
+  const queue=createPreviewPaths(),input=request();
+  queue.prepare(input);
+  queue.reply();
+  const mask=stroke();
+  layer(input).maskStrokes=[mask];
+  const cold=queue.prepare(input);
+  assert.equal(cold.command,'image-preview-paths');
+  assert.equal(layer(cold).maskStrokes[0],mask);
+  queue.reply();
+  const shared=queue.prepare(input);
+  assert.equal(shared.command,'image-preview-mask-paths');
+  assert.equal(layer(shared).maskStrokes[0].strokeBlock.sha256,layer(shared).strokes[0].strokeBlock.sha256);
+  assert.equal(mask.strokeBlock,text);
+  queue.reply();
+  mask.inverted=true;
+  assert.equal(layer(queue.prepare(input)).maskStrokes[0],mask);
+  queue.reply();
+  assert.equal(layer(queue.prepare(input)).maskStrokes[0].inverted,true);
+  queue.reply();
+  layer(input).maskStrokes=layer(shared).maskStrokes;
+  assert.equal(queue.prepare(input),input);
+});
+
+test('older workers keep the original mask data and still reuse cached ink',()=>{
+  const queue=createPreviewPaths(),input=request();
+  layer(input).maskStrokes=[stroke()];
+  queue.prepare(input);
+  queue.reply();
+  assert.equal(queue.prepare(input).command,'image-preview-mask-paths');
+  assert.equal(queue.reply('unknown variant `image-preview-mask-paths`'),input);
+  const repeat=queue.prepare(input);
+  assert.equal(repeat.command,'image-preview-paths');
+  assert.equal(layer(repeat).maskStrokes,layer(input).maskStrokes);
 });
