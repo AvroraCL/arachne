@@ -1,4 +1,4 @@
-//! Single-chart fallback. A stationary island's bounding box can hide usable
+//! Local packing fallback. A stationary island's bounding box can hide usable
 //! space inside a cutout or between rounded edges. Mark touched cells, not
 //! just cell centres, so that the full user margin survives coarse sampling.
 use super::{Chart, Placement, Uv};
@@ -31,18 +31,18 @@ fn span(tri: [Uv; 3], top: f64, bottom: f64) -> [f64; 2] {
 }
 
 pub(super) fn fit(
-    chart: &Chart,
+    charts: &[Chart],
     fixed: &[Chart],
     coords: &[Vec<Uv>],
     size: Uv,
     pad: f64,
     rotate: bool,
-) -> Option<(f64, Placement)> {
-    let [w, h] = chart.size;
-    if !(w > 0. && h > 0.) {
-        return None;
-    }
-    let [dx, dy] = size.map(|s| (s / SIDE as f64).ceil());
+    incumbent: f64,
+) -> Option<(f64, Vec<Placement>)> {
+    // Limit the complete search to 16M grid cells independent of chart
+    // count. For large selections use coarser cells, never smaller margins.
+    let side = SIDE.min((16 * SIDE * SIDE / charts.len()).isqrt().max(1));
+    let [dx, dy] = size.map(|s| (s / side as f64).ceil());
     let cols = ((size[0] - 2. * pad) / dx) as usize;
     let rows = ((size[1] - 2. * pad) / dy) as usize;
     let mut events = vec![0_i32; rows * (cols + 1)];
@@ -70,6 +70,48 @@ pub(super) fn fit(
                 }
             }
         }
+    }
+    let mut scale = size[0].max(size[1]);
+    let mut result = Vec::with_capacity(charts.len());
+    for (i, chart) in charts.iter().enumerate() {
+        let (limit, pos) = largest(&events, cols, [dx, dy], pad, rotate, chart.size)?;
+        scale = scale.min(limit);
+        if scale <= incumbent {
+            return None;
+        }
+        if i + 1 < charts.len() {
+            // Reserve the used rectangle with one margin, not two. All
+            // islands share the final scale, so a later reduction only frees
+            // space and cannot invalidate an earlier placement.
+            let [mut w, mut h] = chart.size.map(|a| a * scale);
+            if pos.turn {
+                std::mem::swap(&mut w, &mut h);
+            }
+            let first = ((pos.y - 2. * pad) / dy).floor() as usize;
+            let last = (((pos.y + h) / dy).ceil() as usize).min(rows);
+            let begin = ((pos.x - 2. * pad) / dx).floor() as usize;
+            let end = (((pos.x + w) / dx).ceil() as usize).min(cols);
+            for row in first..last {
+                let base = row * (cols + 1);
+                events[base + begin] += 1;
+                events[base + end] -= 1;
+            }
+        }
+        result.push(pos);
+    }
+    Some((scale, result))
+}
+
+fn largest(
+    events: &[i32],
+    cols: usize,
+    [dx, dy]: Uv,
+    pad: f64,
+    rotate: bool,
+    [w, h]: Uv,
+) -> Option<(f64, Placement)> {
+    if !(w > 0. && h > 0.) {
+        return None;
     }
     // Prefix-sum the row events and sweep maximal empty rectangles with a
     // monotone histogram. O(cells + strips), without generating a bitmap per

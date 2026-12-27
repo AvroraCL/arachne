@@ -18,6 +18,10 @@ struct Header {
     correct: bool,
     #[serde(default)]
     repair: bool,
+    #[serde(default)]
+    share: bool,
+    #[serde(default)]
+    report: bool,
     keep_size: bool,
 }
 #[derive(Deserialize)]
@@ -117,11 +121,13 @@ pub fn pack(bytes: &[u8], header: usize) -> Result<Vec<u8>> {
             normalize: h.normalize,
             correct: h.correct,
             repair: h.repair,
+            share: h.share,
+            report: h.report,
             keep_size: h.keep_size,
         },
         usize::MAX,
     )?;
-    let mut out = b"UVA1".to_vec();
+    let mut out = if plan.report.is_empty() { b"UVA1" } else { b"UVA2" }.to_vec();
     let [a, b] = plan.adjusted.unwrap_or_default();
     for n in [
         plan.count,
@@ -139,5 +145,8 @@ pub fn pack(bytes: &[u8], header: usize) -> Result<Vec<u8>> {
         }
     }
     out.extend(charts);
+    for n in plan.report.into_iter().flatten() {
+        out.extend(n.to_le_bytes());
+    }
     Ok(out)
 }

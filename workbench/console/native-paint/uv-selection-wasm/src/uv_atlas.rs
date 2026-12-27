@@ -41,6 +41,10 @@ struct Request {
     correct: bool,
     #[serde(default)]
     repair: bool,
+    #[serde(default)]
+    share: bool,
+    #[serde(default)]
+    report: bool,
     #[serde(default, rename = "keepSize")]
     keep_size: bool,
 }
@@ -325,6 +329,7 @@ struct Layout {
     fixed: usize,
     area: f64,
     adjusted: Option<[usize; 2]>,
+    report: Vec<[u32; 8]>,
 }
 
 // Native import uses the same layout engine without serializing millions of corners.
@@ -338,7 +343,7 @@ pub(crate) fn unwrap_mesh(positions: Vec<Point>, indices: Vec<usize>) -> Result<
     };
     let layout = layout(Request {
         parts: vec![part], angle: Some(55.), margin: 2, size: None, rotate: true,
-        normalize: false, correct: false, repair: false, keep_size: false,
+        normalize: false, correct: false, repair: false, share: false, report: false, keep_size: false,
     }, 1024)?;
     Ok(layout.coords.into_iter().next().unwrap())
 }
@@ -360,7 +365,7 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
     let mut coords = Vec::new();
     let mut charts = Vec::new();
     let mut stationary = Vec::new();
-    if req.keep_size && (req.angle.is_some() || req.normalize || req.correct) {
+    if req.keep_size && (req.angle.is_some() || req.normalize || (req.correct && !req.share)) {
         return Err("保持原尺寸不可与展开、比例校正或统一密度同时使用");
     }
     for (part, p) in req.parts.iter().enumerate() {
@@ -414,6 +419,9 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
     }
     if req.repair && (charts.len() != 1 || !req.correct || req.normalize || req.angle.is_some()) {
         return Err("校正整岛需要单独选择一个 UV 岛，不能同时展开或统一密度");
+    }
+    if req.share && (charts.len() < 2 || stationary.is_empty() || req.normalize || req.angle.is_some()) {
+        return Err("局部互让需要选择至少两个岛并保留其他岛，不能同时展开或统一密度");
     }
     let mut adjusted = [0usize; 2];
     if req.correct {
@@ -488,21 +496,21 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
             hi = scale;
         }
     }
-    // Single-island repair is area preserving before packing. Never enlarge
-    // it to fill the atlas. Only spend the extra work if density would drop
-    // or if the regular, fixed-size pack failed on a dimension-aware job.
-    if !stationary.is_empty() && charts.len() == 1
-        && ((req.repair && lo < longest_side)
-            || (req.keep_size && req.size.is_some() && result.is_none()))
-    {
-        if let Some((scale, pos)) = gap::fit(&charts[0], &stationary, &coords, size, pad, req.rotate) {
-            if scale > lo && (!req.keep_size || scale >= longest_side) {
-                lo = scale.min(longest_side);
-                result = Some(vec![pos]);
+    // Correction preserves chart area. Prefer the existing density over
+    // filling empty space. When a bounding box forces a reduction, also try
+    // the real gaps between fixed islands and keep the better result.
+    let preserve = req.repair || req.share;
+    let try_gap = (preserve && lo < longest_side)
+        || (req.keep_size && req.size.is_some() && charts.len() == 1 && result.is_none());
+    if try_gap && !stationary.is_empty() {
+        if let Some((scale, placed)) = gap::fit(&charts, &stationary, &coords, size, pad, req.rotate, lo) {
+            if !req.keep_size || scale >= longest_side {
+                lo = scale;
+                result = Some(placed);
             }
         }
     }
-    if req.repair {
+    if preserve {
         lo = lo.min(longest_side);
     }
     if result.is_none() && req.keep_size {
@@ -511,6 +519,7 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
     if result.is_none() && reserved.is_some() {
         return Err("其余 UV 岛间没有足够空位，请减小间距或改为全部打包");
     }
+    let mut report = Vec::new();
     let mut coverage = 0.;
     for (c, pos) in charts
         .iter()
@@ -525,16 +534,22 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
             }
             coverage += area(tri[0], tri[1], tri[2]).abs() * 0.5;
         }
+        if req.report && req.angle.is_none() {
+            report.push(correction::compare(&req.parts[c.part], c, &coords[c.part], size));
+        }
     }
-    Ok(Layout { coords, count: charts.len(), fixed: stationary.len(), area: coverage,
+    Ok(Layout { coords, count: charts.len(), fixed: stationary.len(), area: coverage, report,
         adjusted: req.correct.then_some(adjusted) })
 }
 
 fn atlas(req: Request) -> Result<Value, &'static str> {
-    let Layout { coords, count, fixed, area, adjusted } = layout(req, usize::MAX)?;
+    let Layout { coords, count, fixed, area, adjusted, report } = layout(req, usize::MAX)?;
     let mut result = json!({"coords":coords,"count":count,"fixed":fixed,"area":area});
     if let Some(adjusted) = adjusted {
         result["adjusted"] = json!(adjusted);
+    }
+    if !report.is_empty() {
+        result["report"] = json!(report);
     }
     Ok(result)
 }

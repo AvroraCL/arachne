@@ -3231,10 +3231,20 @@ export function packedUVAtlas({parts,...options}){
   return projectReply('packed_uv_atlas',{parts:descriptors,...options},bytes=>{
     if(bytes[0]===123)return readProjectJSON(bytes);
     const n=parts.reduce((s,p)=>s+p.indices.length,0);
-    if(bytes.length!==32+16*n+n/3*4||decoder.decode(bytes.subarray(0,4))!=='UVA1')throw Error('UV 布局结果无效');
+    const tag=decoder.decode(bytes.subarray(0,4)),length=32+16*n+n/3*4;
+    if(bytes.length<length||!['UVA1','UVA2'].includes(tag))throw Error('UV 布局结果无效');
     const v=new DataView(bytes.buffer,bytes.byteOffset,32);
     const count=v.getUint32(4,true),fixed=v.getUint32(8,true),area=v.getFloat64(24,true);
     const adjusted=v.getUint32(12,true)?[v.getUint32(16,true),v.getUint32(20,true)]:undefined;
+    if(bytes.length!==length+(tag==='UVA2'?count*32:0))throw Error('UV 布局结果无效');
+    let report;
+    if(tag==='UVA2'){
+      const tail=new DataView(bytes.buffer,bytes.byteOffset+length,count*32);
+      report=Array.from({length:count},(_,i)=>{
+        const n=k=>tail.getUint32(32*i+4*k,true);
+        return {part:n(0),island:n(1),density:[n(2),n(3)],peak:[n(4)/1000,n(5)/1000],hot:[n(6),n(7)]};
+      });
+    }
     const coords=new Float64Array(bytes.slice(32,32+16*n).buffer);
     let k=32+16*n;
     const result=parts.map(({part,positions,uv,indices,groups},j)=>{
@@ -3245,7 +3255,7 @@ export function packedUVAtlas({parts,...options}){
       k=end;
       return coords.subarray(at,at+indices.length*2);
     });
-    return {coords:result,count,fixed,area,adjusted};
+    return {coords:result,count,fixed,area,adjusted,...report&&{report}};
   },new Uint8Array(data.buffer));
 }
 

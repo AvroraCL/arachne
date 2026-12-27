@@ -64,3 +64,45 @@ pub(super) fn correct(
     *c = chart(c.part, std::mem::take(&mut c.faces), points);
     Ok([before, count(part, c, points)])
 }
+
+// Comparing total texture and surface areas weights density by actual surface,
+// not face count. Measure the final f32 coordinates used by the saved GLB.
+pub(super) fn compare(part: &Part, c: &Chart, points: &[Uv], size: Uv) -> [u32; 8] {
+    let mut world = [0.; 2];
+    let mut atlas = [0.; 2];
+    let mut peak = [0u32; 2];
+    let mut hot = [0u32; 2];
+    for &f in &c.faces {
+        let rows = [0, 1, 2].map(|i| part.indices[3 * f + i]);
+        let pos = rows.map(|i| part.positions[i]);
+        let before = rows.map(|i| part.uv[i]);
+        let after = [0, 1, 2].map(|i| points[3 * f + i].map(|x| x as f32 as f64));
+        for (i, tri) in [before, after].into_iter().enumerate() {
+            let px = tri.map(|[u, v]| [u * size[0], v * size[1]]);
+            if let Some((ratio, surface, paper)) = stretch(pos, px) {
+                world[i] += surface;
+                atlas[i] += paper;
+                let value = (ratio * 1000.).round() as u32;
+                peak[i] = peak[i].max(value);
+                hot[i] += u32::from(value >= 1500);
+            }
+        }
+    }
+    let density = |i: usize| {
+        if world[i] > 0. {
+            (atlas[i] / world[i]).sqrt().round() as u32
+        } else {
+            0
+        }
+    };
+    [
+        c.part as u32,
+        part.islands[c.faces[0]] as u32,
+        density(0),
+        density(1),
+        peak[0],
+        peak[1],
+        hot[0],
+        hot[1],
+    ]
+}

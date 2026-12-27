@@ -121,10 +121,10 @@ export function planUVEdit(file,{material,changes,udim,keepPaint,set=0}){
 
 // Generate and preview exactly the same layout as the final write. No
 // client-supplied triangle indices or projected coordinates are trusted.
-export function planUVAtlas(file,{material,set=0,method,angle,rotate,margin,size,selection,normalize=false,keepSize=false,correct=false,repair=false},preview=false){
+export function planUVAtlas(file,{material,set=0,method,angle,rotate,margin,size,selection,normalize=false,keepSize=false,correct=false,repair=false,share=false},preview=false){
   if(size!==undefined&&(!Array.isArray(size)||size.length!==2||size.some(n=>!Number.isInteger(n)||n<1||n>65536)))
     throw Error('贴图尺寸无效');
-  if(!['unwrap','pack'].includes(method)||[rotate,normalize,keepSize,correct,repair].some(v=>typeof v!=='boolean')||!Number.isSafeInteger(margin)||margin<1||margin>128||
+  if(!['unwrap','pack'].includes(method)||[rotate,normalize,keepSize,correct,repair,share].some(v=>typeof v!=='boolean')||!Number.isSafeInteger(margin)||margin<1||margin>128||
     (method==='unwrap'&&!Number.isFinite(angle)))throw Error('UV 布局参数无效');
   const targets=parts(file,material);
   if(selection!==undefined&&(!Array.isArray(selection)||selection.length!==targets.length||
@@ -136,12 +136,13 @@ export function planUVAtlas(file,{material,set=0,method,angle,rotate,margin,size
     const positions=flat(POSITION,'VEC3'),uv=flat(uvId,'VEC2');
     const indices=part.indices==null?Array.from({length:positions.length/3},(_,j)=>j):rows(file,part.indices,'SCALAR',true);
     const groups=file.doc.accessors[POSITION].extras?.arachneVertexGroups;
-    const matrix=method==='unwrap'||normalize||correct?worldMatrix(file.doc,node).elements:undefined;
+    const matrix=method==='unwrap'||normalize||correct||share?worldMatrix(file.doc,node).elements:undefined;
     return {part,positions,indices,groups,uv,matrix,selected:selection?.[i],seams:part.extras?.arachneSeams};
   });
-  const {coords,count,area,fixed,adjusted}=packedUVAtlas({parts:input,margin,size,rotate,angle:method==='unwrap'?angle:null,normalize,keepSize,correct,repair});
+  const {coords,count,area,fixed,adjusted,report}=packedUVAtlas({parts:input,margin,size,rotate,angle:method==='unwrap'?angle:null,
+    normalize,keepSize,correct,repair,share,report:preview&&(share||repair)});
   if(preview)return {coords:coords.map(a=>Array.from({length:a.length/2},(_,i)=>[a[i*2],a[i*2+1]])),
-    count,area,...fixed&&{fixed},...adjusted&&{adjusted}};
+    count,area,...fixed&&{fixed},...adjusted&&{adjusted},...report&&{report}};
   return targets.map(({node,primitive},i)=>{
     const {indices,uv}=input[i],values=Array.from(uv),extra=[],seen=new Uint8Array(uv.length/2);
     const splits=new Map(),offsets=new Array(indices.length),points=coords[i];

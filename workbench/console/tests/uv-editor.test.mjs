@@ -826,3 +826,38 @@ test('single-chart repairs use triangular voids conservatively without enlarging
   assert.throws(()=>sheet(.25,.125,{size,normalize:true}),/校正整岛/);
   assert.throws(()=>sheet(.25,.125,{size,correct:false}),/校正整岛/);
 });
+
+test('multi-island gap search retains world density and margins across rotated, corrected charts',async()=>{
+  const {packedUVAtlas}=await import('../public/uv-selection-geometry.mjs');
+  const fixed=[0,0,1,0,0,1];
+  const positions=[0,0,0,1,0,0,0,1,0],indices=[0,1,2],uv=[...fixed];
+  for(const offset of [2,4]){
+    const i=positions.length/3;
+    positions.push(offset,0,0,offset+1,0,0,offset+1,1,0,offset,1,0);
+    indices.push(i,i+1,i+2,i+2,i+3,i);
+    uv.push(0,0,.125,0,.125,.0625,0,.0625);
+  }
+  const part={part:{},positions,uv,indices,selected:[1,3]};
+  const pack=options=>packedUVAtlas({parts:[part],margin:8,size:[1024,1024],angle:null,
+    keepSize:true,correct:true,report:true,share:true,normalize:false,rotate:true,...options});
+  const plan=pack(),coords=plan.coords[0];
+  assert.equal(plan.fixed,1);
+  assert.deepEqual(pack(),plan);
+  assert.deepEqual(pack({report:false}).coords,plan.coords);
+  assert.deepEqual([...coords.slice(0,6)],fixed);
+  assert.equal(plan.report.length,2);
+  for(const row of plan.report){
+    assert.deepEqual(row.density,[91,91]);
+    assert.deepEqual(row.peak,[2,1]);
+    assert.deepEqual(row.hot,[2,0]);
+  }
+  for(let i=6;i<coords.length;i+=2)assert.ok(coords[i]+coords[i+1]>=1+16/1024);
+  const a=coords.slice(6,18),b=coords.slice(18);
+  for(let i=0;i<a.length;i+=2)for(let j=0;j<b.length;j+=2){
+    assert.ok(Math.max(Math.abs(a[i]-b[j]),Math.abs(a[i+1]-b[j+1]))>=8/1024);
+  }
+  assert.throws(()=>pack({share:false,correct:false}),/放不下原尺寸/);
+  assert.throws(()=>pack({parts:[{...part,selected:[1]}]}),/局部互让/);
+  assert.throws(()=>pack({parts:[{...part,selected:[0,1,3]}]}),/局部互让/);
+  assert.throws(()=>pack({keepSize:false,normalize:true}),/局部互让/);
+});
