@@ -11,7 +11,7 @@ test('disconnected UDIM islands and multiple channels share one overview and ret
   base.offset.set(.375,.125);
   source.map=base;
   const overview=new T.Texture(),pages=[{number:1001,channel:'color'},{number:1999,channel:'roughness'},
-    {number:1999,channel:'color'}];
+    {number:1999,channel:'color'},{number:1012,channel:'color',index:0}];
   tracePages(source,{atlas:overview,pages,cols:2,tiles:pages});
   const geo=new T.PlaneGeometry(),other=new T.PlaneGeometry();
   const uv=other.attributes.uv;
@@ -35,6 +35,7 @@ test('disconnected UDIM islands and multiple channels share one overview and ret
     const read=(row,index)=>[...data.subarray(4*(row*width+index),4*(row*width+index+1))];
     assert.equal(height,2);
     assert.deepEqual(read(0,0),[4127,2081,256,-256]);
+    assert.deepEqual(read(0,11),read(0,0));
     assert.deepEqual(read(1,0),[0,0,0,0]);
     assert.deepEqual(read(0,998),[4127,2337,256,-255]);
     assert.deepEqual(read(1,998),[4383,2081,255,256]);

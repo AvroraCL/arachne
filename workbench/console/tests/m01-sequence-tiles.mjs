@@ -17,7 +17,7 @@ await withUVBrowser(async({base,project,page})=>{
   const options=encodeURIComponent(JSON.stringify({revision:doc.revision,name:'Delayed.png'}));
   const red=await sharp({create:{width:512,height:512,channels:3,background:'#f10819'}}).png().toBuffer();
   const {asset,document}=await post('assets?options='+options,red,'image/png');
-  const layout={Porcelain:{size:512,tiles:[{number:1001,asset:asset.id}]},
+  const layout={Porcelain:{size:512,tiles:[1001,1002,1012,1999].map(number=>({number,asset:asset.id}))},
     Signal:{size:512,tiles:[{number:1001,color:'#10ef10'}]}};
   const clip={start:1,end:2,fps:24,tracks:[]};
   const {revision}=await post('commands',{revision:document.revision,operations:[{op:'textureLayout',layout},{op:'animation',clip}]});

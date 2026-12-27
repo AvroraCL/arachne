@@ -67,7 +67,7 @@ export function tracePageTable(material){
         const {layers,offsets,atlas}=plan;
         for(const [i,tile] of page.pages.entries()){
           if(tile.channel!==channel||tile.number<1001||tile.number>1999)continue;
-          writeCell(data,offset+(tile.number-1001)*4,layers[slot],offsets[slot],atlas,page.cols,i,srgb);
+          writeCell(data,offset+(tile.number-1001)*4,layers[slot],offsets[slot],atlas,page.cols,tile.index??i,srgb);
         }
         data.set(factor,offset+999*4);
         if(source?.matrixAutoUpdate)source.updateMatrix();

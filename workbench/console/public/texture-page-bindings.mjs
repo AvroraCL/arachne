@@ -21,7 +21,7 @@ export function pageBindings(detail={value:null}){
       // Keep the uniform wrappers stable across replacements and undo.
       hook={key,region:{value:null},atlas:{value:null}};hooks.set(material,hook);
       base.customProgramCacheKey=()=>key+'|pages:'+hook.page?.cell+'|'+hook.inspection+'|'+
-        (hook.page?.tiles.length?hook.page.pages.map(t=>t.channel+t.number).join(','):
+        (hook.page?.tiles.length?hook.page.pages.map(t=>t.channel+t.number+'='+t.index).join(','):
           hook.page?'raw'+Number(hook.page.repeatS)+Number(hook.page.repeatT):'off');
       hook.compile=base.onBeforeCompile=function(shader,renderer){
         compile.call(this,shader,renderer);
@@ -45,7 +45,7 @@ export function pageBindings(detail={value:null}){
           declarations+='uniform sampler2D pageOverview;\n';
           const names=new Set(pages.map(p=>p.channel));
           for(const name of names)fragment+='float cell_'+name+'=-1.0;\n';
-          pages.forEach((p,i)=>fragment+='if(tileNo=='+p.number+'.0)cell_'+p.channel+'='+i+'.0;\n');
+          for(const p of pages)fragment+='if(tileNo=='+p.number+'.0)cell_'+p.channel+'='+p.index+'.0;\n';
           declarations+=`vec4 udimFetch(float cell,vec2 xy){
             vec2 grid=vec2(mod(cell,${cols}.0),floor(cell/${cols}.0));
             return texture2D(pageOverview,(grid+clamp(xy,${0.5/owner.cell},${1-0.5/owner.cell}))/${cols}.0);

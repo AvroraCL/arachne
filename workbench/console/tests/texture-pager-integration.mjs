@@ -104,7 +104,7 @@ export async function verifyPager(page,origin){
   assert.ok(results.duringOrbit,'camera motion must not starve local texture detail');
   assert.equal(results.movedPage,'1001/0/0');
   assert.equal(results.extraPicks,0,'native color must retire pending picks and avoid new ones');
-  assert.ok(results.restored>results.idle);
+  assert.equal(results.restored-results.idle,16,'a flat fill only needs a 2×2 RGBA cell');
   assert.equal(results.idle,results.detached);
   for(const key of ['first','again','repeated'])assert.ok(results[key][1]>200&&results[key][0]<60,key);
   assert.ok(results.off[0]>200&&results.off[1]<60);

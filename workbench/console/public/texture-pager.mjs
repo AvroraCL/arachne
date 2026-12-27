@@ -20,7 +20,19 @@ export function tilePages(layout){
     ...(tileMap(t,'color')?[{...tileMap(t,'color'),number:t.number,channel:'color'}]:[]),
     ...Object.entries(t.maps??{}).map(([channel,map])=>({...map,channel,number:t.number}))
   ]);
-  return {pages,cols:Math.ceil(Math.sqrt(pages.length))};
+  // UV addresses stay distinct. Identical source pixels only need one
+  // decode and one physical cell, even across disconnected UDIM tiles.
+  const indices=new Map(),cells=[];
+  for(const p of pages){
+    const key=p.color?'ink:'+textureInk(p.channel,p.color):
+      (channelSpecs[p.channel].type==='scalar'?'red:':'rgb:')+p.asset;
+    if(!indices.has(key)){
+      indices.set(key,cells.length);
+      cells.push(p);
+    }
+    p.index=indices.get(key);
+  }
+  return {pages,cells,cols:Math.ceil(Math.sqrt(cells.length))};
 }
 function overviewTexture(cols,cell){
   const atlas=pageTexture(surface(cols*cell));
@@ -28,9 +40,9 @@ function overviewTexture(cols,cell){
   return atlas;
 }
 async function overview(id,entry,signal,request){
-  const {pages,atlas,cols,cell}=entry;
+  const {cells,atlas,cols,cell}=entry;
   const ctx=atlas.image.getContext('2d');
-  for(const [i,t] of pages.entries()){
+  for(const [i,t] of cells.entries()){
     if(signal.aborted)return;
     const x=i%cols*cell,y=Math.floor(i/cols)*cell;
     if(t.color){ctx.fillStyle=textureInk(t.channel,t.color);ctx.fillRect(x,y,cell,cell);}
@@ -149,12 +161,12 @@ export function materialPager(host,request,hitAt){
       const layout=textureLayout(doc,name),key=JSON.stringify([doc.id,active,layout]);
       const old=entries.get(name);
       if(old?.key===key)continue;
-      const {pages,cols}=tilePages(layout);
+      const {pages,cells,cols}=tilePages(layout);
       // Keep the active overview sharp after the first stroke. Bound the
       // upgraded atlas to 2048 square, leaving large sets on thumbnails.
-      const cell=active&&cols<=4?Math.min(layout.size,cols===1?2048:cols===2?1024:512):128;
+      const cell=!cells.some(p=>p.asset)?2:active&&cols<=4?Math.min(layout.size,cols===1?2048:cols===2?1024:512):128;
       remove(name);
-      const entry={key,...layout,pages,cols,cell,maps:old?.maps,pixels:old?.pixels,raw:old?.raw,controller:new AbortController()};
+      const entry={key,...layout,pages,cells,cols,cell,maps:old?.maps,pixels:old?.pixels,raw:old?.raw,controller:new AbortController()};
       entries.set(name,entry);
       if(cols){
         entry.atlas=overviewTexture(cols,cell);
