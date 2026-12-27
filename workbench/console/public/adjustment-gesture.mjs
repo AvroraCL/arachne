@@ -17,7 +17,9 @@ export function adjustmentKeys(node,finish,{rightCancel=false}={}){
     setTimeout(()=>doc.removeEventListener('contextmenu',suppress,true),500);
     handle(event,false);
   },options);
-  doc.defaultView.addEventListener('blur',()=>finish(false),options);
+  // The initiating click may move focus from the toolbar to the canvas.
+  // Capturing every element's blur would cancel the drag during pointerdown.
+  doc.defaultView.addEventListener('blur',()=>finish(false),{signal:events.signal});
   return ()=>events.abort();
 }
 

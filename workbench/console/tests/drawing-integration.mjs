@@ -1234,6 +1234,8 @@ print(json.dumps(samples))
   await previousParameters.click();
   await editor.locator('.document-tool-parameters[data-scroll-start]').waitFor({state:'hidden'});
   await brushTool.click();
+  // Focus must be allowed to move to the canvas as the drag starts.
+  await brushTool.focus();
   const radiusBeforeTip=Number(await option('像素半径').inputValue());
   const hardnessBeforeTip=Number(await option('硬度').inputValue());
   const [tipX,tipY]=await point([.47,.53]);
@@ -1255,6 +1257,14 @@ print(json.dumps(samples))
   assert.equal(Number(await option('像素半径').inputValue()),radiusBeforeTip);
   assert.equal(Number(await option('硬度').inputValue()),hardnessBeforeTip);
   await page.keyboard.down('Alt');
+  await page.mouse.move(tipX,tipY);
+  await page.mouse.down({button:'right'});
+  await page.mouse.move(tipX+25,tipY,{steps:3});
+  await tipReadout.waitFor();
+  await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+  await tipReadout.waitFor({state:'hidden'});
+  await page.mouse.up({button:'right'});
+  assert.equal(Number(await option('像素半径').inputValue()),radiusBeforeTip);
   await page.mouse.move(tipX,tipY);
   await page.mouse.down({button:'right'});
   await page.mouse.move(tipX+25,tipY,{steps:3});
