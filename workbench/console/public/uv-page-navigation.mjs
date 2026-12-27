@@ -81,8 +81,11 @@ export function pixelReadout([u,v],layout,base){
 }
 
 export function pageDimensions(layout,page,base){
-  if(page===1001||!layout.tiles.some(t=>t.number===page))return base;
-  const side=tileSize(layout,page);
+  const tile=layout.tiles.find(t=>t.number===page);
+  // A shared material may have a rectangular source. Only an explicit
+  // primary tile resolution overrides that aspect and the base dimensions.
+  if(!tile||page===1001&&!tile.size)return base;
+  const side=tile.size??layout.size;
   return [side,side];
 }
 

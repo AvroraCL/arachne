@@ -1184,6 +1184,8 @@ test('frame all UDIM pages, navigate to a single chart, and skip straddling isla
   assert.deepEqual(pageIslands(mesh,1002),[]);
   assert.deepEqual(pageDimensions(layout,1012,[512,256]),[4096,4096]);
   assert.deepEqual(pageDimensions(layout,1001,[512,256]),[512,256]);
+  assert.deepEqual(pageDimensions({...layout,tiles:[{number:1001,color:'#ffffff'}]},1001,[512,256]),[512,256]);
+  assert.deepEqual(pageDimensions({...layout,tiles:[{number:1001,size:2048}]},1001,[512,256]),[2048,2048]);
   const view={extent:600,width:800,height:400};
   assert.deepEqual(pagePosition([1001],view,.5),[1,[0,0]]);
   const [zoom,pan]=pagePosition([1999],view,.5,8192);

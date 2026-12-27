@@ -13,6 +13,7 @@ import {textureUsage,updateTextureUsage} from './texture-resources.mjs';
 import {textureLayout} from './texture-layout.mjs';
 import {materialPaintPlane,reduceMaterial} from './uv-selection-geometry.mjs';
 import {createUVEditor} from './uv-editor.mjs';
+import {pageDimensions} from './uv-page-navigation.mjs';
 import {registerEditorCommands} from './editor-commands.mjs';
 import {createSourceMaterialFields} from './object-property-editor.mjs';
 import {shadingMenu} from './object-shading.mjs';
@@ -2716,9 +2717,12 @@ function createImageEditor(ctx,bridge,uv){
     slotPicker.parentElement.classList.add('uv-texture-set');
   }
   let imageWidth=1,imageHeight=1,sourceSize=null,directImage=null;
+  // Other pages may still inherit the full shared stack even when 1001
+  // has its own smaller map. Keep the shared preview resolution separate.
+  let sharedWidth=1,sharedHeight=1;
   // Native material frames have square, power-of-two tiers. They do not
   // determine the UV image dimensions or its pixel coordinate system.
-  const slotLimit=()=>Math.min(4096,Math.max(512,2**Math.ceil(Math.log2(Math.max(imageWidth,imageHeight)))));
+  const slotLimit=()=>Math.min(4096,Math.max(512,2**Math.ceil(Math.log2(Math.max(sharedWidth,sharedHeight)))));
   const slotView=uv&&createLiveView({canvas:el('canvas'),guide:el('canvas'),renderCanvas:false,viewport:{showLivePaint(){}},
     context:()=>{
       const doc=project.document;
@@ -2773,11 +2777,12 @@ function createImageEditor(ctx,bridge,uv){
       if(asset?.width&&asset.height)sourceSize=[asset.width,asset.height];
     }
     const configured=doc.paint.textureLayout?.[name]?.size;
-    const side=textureLayout(doc,name).size;
-    const [w,h]=sourceSize??[side,side],scale=configured?configured/Math.max(w,h):1;
-    const width=Math.max(1,Math.round(w*scale)),height=Math.max(1,Math.round(h*scale));
-    if(width!==imageWidth||height!==imageHeight){
-      imageWidth=width;imageHeight=height;
+    const pages=textureLayout(doc,name);
+    const [w,h]=sourceSize??[pages.size,pages.size],scale=configured?configured/Math.max(w,h):1;
+    const sw=Math.max(1,Math.round(w*scale)),sh=Math.max(1,Math.round(h*scale));
+    const [width,height]=pageDimensions(pages,1001,[sw,sh]);
+    if(width!==imageWidth||height!==imageHeight||sw!==sharedWidth||sh!==sharedHeight){
+      imageWidth=width;imageHeight=height;sharedWidth=sw;sharedHeight=sh;
       if(slot&&!directImage)slotDocument=null;
       layout();uvEditor.refresh();
     }
@@ -2921,9 +2926,9 @@ function createImageEditor(ctx,bridge,uv){
   function displayFrame(current,nextChannel){
     if(!current||current.request.id!==project.document?.id||directImage)return;
     if(!slot&&current.request.textureSet!==project.document.textureSetName)return;
-    const size=current.request.size,scale=Math.min(1,size/Math.max(imageWidth,imageHeight));
-    const width=uv&&sourceSize?Math.max(1,Math.round(imageWidth*scale)):size;
-    const height=uv&&sourceSize?Math.max(1,Math.round(imageHeight*scale)):size;
+    const size=current.request.size,scale=Math.min(1,size/Math.max(sharedWidth,sharedHeight));
+    const width=uv&&sourceSize?Math.max(1,Math.round(sharedWidth*scale)):size;
+    const height=uv&&sourceSize?Math.max(1,Math.round(sharedHeight*scale)):size;
     if(current===frame&&nextChannel===drawnChannel&&canvas.width===width&&canvas.height===height)return;
     const legacyUV=uv&&(project.document.source.format!=='glb'||project.document.source.preservedSurface);
     drawPreviewChannel(canvas,current,nextChannel,legacyUV&&!current.request.inspectMask,width,height);

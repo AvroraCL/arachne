@@ -13,7 +13,7 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   const response=await fetch(base+'/api/projects/'+project+'/paint/commands',{
     method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
     body:JSON.stringify({revision:doc.revision,operations:[{op:'textureLayout',layout:{
-      Porcelain:{size:512,tiles:[{number:1012,size:4096,asset:asset.id}]}
+      Porcelain:{size:1024,tiles:[{number:1001,size:512},{number:1012,size:4096,asset:asset.id}]}
     }}]})
   });
   assert.ok(response.ok);
@@ -107,6 +107,10 @@ await withUVBrowser(async({base,project,page,a,until})=>{
     const file=await pending;
     return {name:file.suggestedFilename(),bytes:await readFile(await file.path())};
   }
+  const primary=await a.editor.locator('.editor-status-text').first().textContent();
+  console.log('M-01 1001 independent resolution:',primary);
+  assert.match(primary,/1001.*512 × 512/);
+  await until(()=>a.editor.getByLabel('UV 画布').evaluate(c=>c.width>=1024),'1001 采用 512，保留共享贴图 1024 预览');
   const single=await save('UDIM 1012');
   assert.equal(single.name,'Porcelain-UV.1012.png');
   const archive=await save('全部有线稿的瓦片 (.zip)');

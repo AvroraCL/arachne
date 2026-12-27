@@ -92,7 +92,8 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   };
   function pageStatus(){
     const page=centeredPage(view());
-    if(page>1001&&layout().tiles.some(t=>t.number===page))return {page,size:dimensions(page)[0]};
+    const tile=layout().tiles.find(t=>t.number===page);
+    if(tile&&(page>1001||tile.size))return {page,size:dimensions(page)[0]};
   }
   function pageMenu(){
     const tiles=pages();
