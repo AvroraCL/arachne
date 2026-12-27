@@ -332,6 +332,17 @@ try{
   await a.menu('自动展开');await atlas.locator('[type=submit]:enabled').waitFor();
   assert.ok(await compact.isChecked());assert.match(await coverage.textContent(),/84\.0%/);
   console.log('unwrap',await coverage.textContent());
+  assert.match(await coverage.textContent(),/4263 → 924/);
+  const preset=atlas.locator('[name=lowStretch]');
+  await preset.click();await atlas.locator('[type=submit]:enabled').waitFor();
+  console.log('low stretch',await coverage.textContent());
+  assert.match(await coverage.textContent(),/194 个 UV 岛/);
+  assert.match(await coverage.textContent(),/4263 → 0/);
+  assert.equal(await atlas.locator('[name=angle]').inputValue(),'48');
+  assert.equal(await preset.textContent(),'还原切分设置');
+  await preset.click();await atlas.locator('[type=submit]:enabled').waitFor();
+  assert.equal(await atlas.locator('[name=angle]').inputValue(),'60');
+  assert.match(await coverage.textContent(),/4263 → 924/);
   await page.keyboard.press('Escape');await atlas.waitFor({state:'detached'});
   const note=a.stage.locator('.uv-notice');
   await a.key('Alt+v');

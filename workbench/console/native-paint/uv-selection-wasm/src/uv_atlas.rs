@@ -553,6 +553,13 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
     if result.is_none() && reserved.is_some() {
         return Err("其余 UV 岛间没有足够空位，请减小间距或改为全部打包");
     }
+    // Projection creates new islands. Compare original and final f32
+    // corners of the same affected faces rather than counting a transient
+    // pre-correction projection or reporting new island IDs as old ones.
+    let inspect_projection = req.report && req.angle.is_some();
+    if inspect_projection {
+        adjusted = [0; 2];
+    }
     let mut report = Vec::new();
     let mut coverage = 0.;
     for (index, (c, pos)) in charts
@@ -570,12 +577,18 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
             }
             coverage += area(tri[0], tri[1], tri[2]).abs() * 0.5;
         }
-        if req.report && req.angle.is_none() {
-            report.push(correction::compare(&req.parts[c.part], c, &coords[c.part], size));
+        if req.report {
+            let row = correction::compare(&req.parts[c.part], c, &coords[c.part], size);
+            if inspect_projection {
+                adjusted[0] += row[6] as usize;
+                adjusted[1] += row[7] as usize;
+            } else {
+                report.push(row);
+            }
         }
     }
     Ok(Layout { coords, count: charts.len(), fixed: stationary.len(), area: coverage, report,
-        adjusted: req.correct.then_some(adjusted) })
+        adjusted: (req.correct || inspect_projection).then_some(adjusted) })
 }
 
 fn atlas(req: Request) -> Result<Value, &'static str> {

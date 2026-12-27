@@ -37,6 +37,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
           ${protectedCharts?'<label>保留含固定点的 '+protectedCharts.count+' 个岛<input type="checkbox" name="protect" checked></label>':''}
           ${joint||selection&&!repair&&!unwrap&&count>1?'<label class="uv-recover" hidden title="利用剩余空隙尽量恢复各岛的原始大小，岛间相对密度可能不同">逐岛利用余量<input type="checkbox" name="recover" checked></label>':''}
           ${unwrap?'<label>切分角度 (°)<input name="angle" type="number" min="1" max="85" required></label>':''}
+          ${unwrap?'<button type="button" name="lowStretch" title="将切分角度降至最多 48°，关闭整岛比例校正。可能产生更多 UV 岛。">低拉伸预设</button>':''}
           <label>岛间距 (px)<input name="margin" type="number" min="1" max="128" required></label>
           ${targeted?'':'<label title="完整布局含 2 至 256 个岛时，额外比较空隙中的排列，仅在可容纳更大布局时采用">紧凑打包<input type="checkbox" name="compact"></label>'}
           <label>允许旋转<input type="checkbox" name="rotate"></label>
@@ -61,7 +62,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
   canvas.style.width=Math.min(1,aspect)*100+'%';
   const report=form.querySelector('.uv-atlas-report');
   const output=form.querySelector('output'),error=form.querySelector('[role=alert]');
-  const cancel=form.querySelector('[type=button]'),apply=form.querySelector('[type=submit]');
+  const cancel=form.querySelector('footer [type=button]'),apply=form.querySelector('[type=submit]');
   fields.margin.value=settings.margin;fields.rotate.checked=settings.rotate;
   let priorArea;
   if(fields.compact)fields.compact.checked=settings.compact!==false;
@@ -72,7 +73,29 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
   if(targeted)for(const key of ['correct','normalize'])fields[key].closest('label').remove();
   if(repair)fields.keepSize.closest('label').remove();
   let ticket=0,timer,writing=false,ready=null;
+  // Orthographic projection onto a seed plane stretches by 1 / cos(angle).
+  // 48° is the largest integral angle below the inspector's 1.5× threshold.
+  let previousCut,changingPreset=false;
+  if(unwrap)fields.lowStretch.onclick=()=>{
+    changingPreset=true;
+    try{
+      if(previousCut){
+        fields.angle.value=previousCut.angle;fields.correct.checked=previousCut.correct;
+        previousCut=null;
+      }else{
+        previousCut={angle:fields.angle.value,correct:fields.correct.checked};
+        fields.angle.value=Math.min(48,Math.max(1,fields.angle.valueAsNumber||48));
+        fields.correct.checked=false;
+      }
+      fields.angle.dispatchEvent(new Event('input',{bubbles:true}));
+    }finally{changingPreset=false;}
+  };
   function update(event){
+    if(unwrap){
+      if(!changingPreset&&(event?.target===fields.angle||event?.target===fields.correct))previousCut=null;
+      fields.lowStretch.textContent=previousCut?'还原切分设置':'低拉伸预设';
+      fields.lowStretch.disabled=!previousCut&&fields.angle.validity.valid&&fields.angle.valueAsNumber<=48&&!fields.correct.checked;
+    }
     clearTimeout(timer);
     const id=++ticket;
     ready=null;apply.disabled=true;error.textContent='';
@@ -152,6 +175,8 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
         }
         if(op.compact&&result.count>256)form.querySelector('.uv-atlas-warning').textContent+='超过 256 个岛，已使用快速排列。';
         if(result.adjusted)output.append(document.createElement('br'),'拉伸 ≥ 1.5 倍的三角面 '+result.adjusted.join(' → '));
+        if(unwrap&&result.adjusted?.[1]>result.adjusted?.[0])
+          form.querySelector('.uv-atlas-warning').textContent+='高拉伸面增加，建议减小切分角度。';
         if(result.report?.length){
           showAtlasReport(report,result.report,layout,result.coords,canvas);
           if(op.share&&result.report.some(({density:[a,b]})=>b<a)){

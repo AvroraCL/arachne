@@ -140,7 +140,7 @@ export function planUVAtlas(file,{material,set=0,method,angle,rotate,margin,size
     return {part,positions,indices,groups,uv,matrix,selected:selection?.[i],seams:part.extras?.arachneSeams};
   });
   const {coords,count,area,fixed,adjusted,report}=packedUVAtlas({parts:input,margin,size,rotate,angle:method==='unwrap'?angle:null,
-    normalize,keepSize,correct,repair,share,recover,compact,report:preview&&(share||repair)});
+    normalize,keepSize,correct,repair,share,recover,compact,report:preview&&(method==='unwrap'||share||repair)});
   if(preview)return {coords:coords.map(a=>Array.from({length:a.length/2},(_,i)=>[a[i*2],a[i*2+1]])),
     count,area,...fixed&&{fixed},...adjusted&&{adjusted},...report&&{report}};
   return targets.map(({node,primitive},i)=>{

@@ -152,6 +152,22 @@ try{
       }
     }
   }
+  const currentStretch=inspect(file).stretch.filter(x=>x>=1500).length;
+  for(const [angle,correct,count,hot] of [[60,false,178,924],[60,true,178,832],[48,false,194,0]]){
+    const op={type:'uvAtlas',method:'unwrap',material,margin:8,angle,correct,rotate:true,size,compact:true};
+    const preview=planUVAtlas(file,op,true);
+    assert.equal(preview.count,count);
+    assert.deepEqual(preview.adjusted,[currentStretch,hot]);
+    const before=read(id);
+    await editProjectMesh(before,{operation:op,revision:before.revision});
+    const projected=read(id),actual=inspect(await source(projected));
+    assert.equal(actual.stretch.filter(x=>x>=1500).length,hot);
+    assert.equal(actual.overlap.length,0);
+    assert.equal(actual.outside.length,0);
+    assert.ok(projected.paint.uvTransfers.some(t=>t.material===material));
+    travel(id,projected.revision,'undo');
+    assert.deepEqual(readUVLayout(await source(read(id)),material).layout.map(corners),layout.map(corners));
+  }
   const exact={type:'uvAtlas',method:'pack',material,margin:8,rotate:true,keepSize:true,size:[8192,8192]};
   assert.throws(()=>planUVAtlas(file,exact,true),/原尺寸/);
   const requested={...exact,compact:true},expected=planUVAtlas(file,requested,true);

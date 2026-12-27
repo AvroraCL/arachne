@@ -48,6 +48,8 @@ Each row compares average and minimum texel densities in pixels per meter, peak 
 
 Press `U` to cut new islands. Set the split angle between 1° and 85°, then adjust padding and rotation. If the preview shows too many small fragments, try a larger angle. Choose 取消 to discard the preview.
 
+The unwrap preview compares the number of high-stretch triangles in the affected faces before and after projection. 低拉伸预设 caps the cut angle at 48° and turns off whole-island aspect correction. Smaller angles may add seams. Compare the island and high-stretch counts, then choose 还原切分设置 to restore the previous angle and correction setting if needed.
+
 > {{uvScope}}
 
 ## Check alignment
