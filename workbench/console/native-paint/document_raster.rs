@@ -1482,13 +1482,16 @@ impl Canvas<'_> {
                     let size = [reader.info().width as usize, reader.info().height as usize];
                     // A draft or layout probe needs very few source texels.
                     // Keep exact editing-window cache behavior unchanged.
-                    if sample.is_none() && warp.is_none() && !reader.info().interlaced
-                        && self.grid[0] == self.grid[1] && side <= 1024
+                    if (warp.is_some() || sample.is_none() && self.grid[0] == self.grid[1])
+                        && !reader.info().interlaced && side <= 1024
                         && size.iter().all(|&n| n <= 8192)
                         && size[0] * size[1] >= 16 * side * side
                     {
-                        let (matrix, rows, _) = self.image_placement(size, placement, None);
                         let source = crate::document_png::strips::Source::preview(reader, self.space, authored)?;
+                        if let Some(warp) = warp.as_ref() {
+                            return placed_preview::warped(source, self.grid, placement, warp, paint);
+                        }
+                        let (matrix, rows, _) = self.image_placement(size, placement, None);
                         return placed_preview::draw(source, matrix, side, rows, paint);
                     }
                     let [x, y, stride, height] = if warp.is_none()

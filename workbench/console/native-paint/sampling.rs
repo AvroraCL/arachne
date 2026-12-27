@@ -15,7 +15,7 @@ use std::mem::MaybeUninit;
 use std::ops::Range;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
-fn sample_axis(coordinate: f64, size: usize) -> (usize, usize, f64) {
+pub(crate) fn sample_axis(coordinate: f64, size: usize) -> (usize, usize, f64) {
     let source = (coordinate * size as f64 - 0.5).clamp(0.0, (size - 1) as f64);
     let near = source as usize;
     (near, (near + 1).min(size - 1), source - near as f64)
@@ -26,9 +26,14 @@ fn bilinear_pixel(image: &[[f32; 4]], width: usize, height: usize, u: f64, v: f6
     let (y0, y1, y) = sample_axis(v, height);
     let lo = &image[y0 * width..(y0 + 1) * width];
     let hi = &image[y1 * width..(y1 + 1) * width];
+    bilinear_taps([lo[x0], lo[x1], hi[x0], hi[x1]], x, y)
+}
+
+#[inline]
+pub(crate) fn bilinear_taps([a, b, c, d]: [[f32;4];4], x: f64, y: f64) -> ([f32;4], bool) {
     let interpolate = |channel: usize| {
-        let top = f64::from(lo[x0][channel]) * (1.0 - x) + f64::from(lo[x1][channel]) * x;
-        let bottom = f64::from(hi[x0][channel]) * (1.0 - x) + f64::from(hi[x1][channel]) * x;
+        let top = f64::from(a[channel]) * (1.0 - x) + f64::from(b[channel]) * x;
+        let bottom = f64::from(c[channel]) * (1.0 - x) + f64::from(d[channel]) * x;
         top * (1.0 - y) + bottom * y
     };
     let alpha = interpolate(3);
@@ -188,6 +193,21 @@ fn warp_sample_tile(
     sample: impl Fn(f64, f64) -> ([f32; 4], bool),
     mut write: impl FnMut(usize, [f32; 4]),
 ) {
+    visit_warp_tile(frame, rows, columns, map, |id, u, v| {
+        let (pixel, keep) = sample(u, v);
+        if keep {
+            write(id, pixel);
+        }
+    });
+}
+
+fn visit_warp_tile(
+    frame: &WarpFrame,
+    rows: Range<usize>,
+    columns: Range<usize>,
+    map: &WarpMap<'_>,
+    mut visit: impl FnMut(usize, f64, f64),
+) {
     let mut cached = (0, 0);
     let raster = frame.raster as f64;
     for row in rows {
@@ -203,10 +223,7 @@ fn warp_sample_tile(
             if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
                 continue;
             }
-            let (pixel, keep) = sample(u, v);
-            if keep {
-                write(row_offset + col, pixel);
-            }
+            visit(row_offset + col, u, v);
         }
     }
 }
@@ -247,22 +264,49 @@ pub(crate) fn draw_warped_layer(
     source: WarpedLayer<'_>,
     mut draw: impl FnMut(&[(usize, [f32; 4])]),
 ) -> Result<(), &'static str> {
+    let mut pixels = Vec::new();
+    warped_bands(grid, placement, warp, source.size(), |frame, rows, columns, map| {
+        pixels.clear();
+        pixels.reserve(rows.len() * columns.len());
+        warp_sample_tile(frame, rows, columns, map, |u, v| source.sample(u, v),
+            |id, pixel| pixels.push((id, pixel)));
+        draw(&pixels);
+    })
+}
+
+/// Project first, then let the drawing preview fetch its taps in PNG row order.
+/// Use identical bands and solver state to the in-memory image path.
+pub(crate) fn visit_image_warp(
+    grid: [usize; 4],
+    placement: [f64; 6],
+    warp: &AuthoredWarp,
+    size: [usize; 2],
+    mut visit: impl FnMut(usize, f64, f64),
+) -> Result<(), &'static str> {
+    warped_bands(grid, placement, warp, size.map(|n| n as f64), |frame, rows, columns, map| {
+        visit_warp_tile(frame, rows, columns, map, &mut visit);
+    })
+}
+
+fn warped_bands(
+    grid: [usize; 4],
+    placement: [f64; 6],
+    warp: &AuthoredWarp,
+    dimensions: [f64; 2],
+    mut render: impl FnMut(&WarpFrame, Range<usize>, Range<usize>, &WarpMap<'_>),
+) -> Result<(), &'static str> {
     let packed = warp.pack(true)?;
     let [nu, nv] = packed.knots;
     let map = WarpMap::from_packed(&packed.parameters, nu, nv);
-    let (frame, [row0, row1, col0, col1]) = prepare_warp_frame(grid, source.size(), placement, &warp.points, &map);
+    let (frame, [row0, row1, col0, col1]) = prepare_warp_frame(grid, dimensions, placement, &warp.points, &map);
     if row0 >= row1 || col0 >= col1 {
         return Ok(());
     }
     // Match the window and the solver's initial cell for each existing band.
     let budget = if warp.smooth() { 32768 } else { crate::mask::DOCUMENT_TILE_PIXELS };
     let step = (budget / (col1 - col0)).max(1);
-    let mut pixels = Vec::with_capacity(step * (col1 - col0));
     for start in (row0..row1).step_by(step) {
-        pixels.clear();
-        warp_sample_tile(&frame, start..(start + step).min(row1), col0..col1, &map,
-            |u, v| source.sample(u, v), |id, pixel| pixels.push((id, pixel)));
-        draw(&pixels);
+        render(&frame, start..(start + step).min(row1), col0..col1, &map);
     }
     Ok(())
 }

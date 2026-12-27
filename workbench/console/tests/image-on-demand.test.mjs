@@ -214,6 +214,15 @@ test('small previews match full Adam7 decoding for placed images, bounds and mas
       assert.ok(actual.equals(render(adam)),'preview '+depth+' bits, '+rotation+'°');
       assert.deepEqual(render(normal,true),render(adam,true));
     }
+    const points=[[0,0],[.5,0],[1,0],[0,.5],[.61,.55],[1,.5],[0,1],[.5,1],[1,1]];
+    for(const warp of [{mode:'perspective',points:[[.22,.04],[.92,.12],[1,1],[0,1]]},
+      {mode:'mesh',points},{mode:'smooth',u:[0,.5,1],v:[0,.5,1],points}]){
+      layer.warp=warp;
+      const readWindow=source=>preview({...cfg,assets:{source},imageWindow:[1984,1920,177],imageWindowOnly:true});
+      assert.ok(render(normal).equals(render(adam)),warp.mode+' preview at '+depth+' bits');
+      assert.ok(readWindow(normal).equals(readWindow(adam)),warp.mode+' tile at '+depth+' bits');
+    }
+    delete layer.warp;
     const mask={...base,id:'ink',kind:'pixel',maskEnabled:true,maskDensity:.71,maskBase:.31,
       maskStrokes:[{uv:true,rect:[.50,.46,.53,.55],opacity:.57,value:.77}],
       strokes:[{uv:true,rect:[0,0,1,1],opacity:.91,color:'#718aca',erase:false}]};

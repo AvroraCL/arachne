@@ -154,7 +154,20 @@ try{
   assert.deepEqual(board(restoredMask),board(masked));
   assert.ok(!turnedWindow.equals(await checkMask(restoredMask,'mask')));
   console.log('PASS M-01 8K alpha mask, rotation, local brush window, single-point sample and undo');
-  const unadjusted=travel(id,restoredMask.revision,'undo',2);
+  const warp={mode:'perspective',points:[[.12,.04],[.92,.09],[1,1],[0,1]]};
+  const warped=await runPaintCommands(restoredMask,{revision:restoredMask.revision,operations:[
+    op('updateLayer',{layerId:result.id,patch:{warp}})
+  ]});
+  const warpPreview=doc=>imageDocumentInput(doc,{documentId,revision:doc.revision,resolution:256,
+    isolatedImageLayer:result.id,documentView:true});
+  const warpedInput=warpPreview(warped),projected=await livePaint(warpedInput);
+  await fs.writeFile(path.join(tmp.path,'perspective.json'),JSON.stringify(warpedInput));
+  assert.ok(projected.some(v=>v>0));
+  const unwarped=travel(id,warped.revision,'undo',1);
+  assert.deepEqual(board(unwarped),board(restoredMask));
+  assert.ok(!projected.equals(await livePaint(warpPreview(unwarped))));
+  console.log('PASS M-01 perspective on 8K placed image, thumbnail and undo');
+  const unadjusted=travel(id,unwarped.revision,'undo',2);
   assert.deepEqual(board(unadjusted),board(next));
   const undone=travel(id,unadjusted.revision,'undo',1);
   assert.deepEqual(board(undone),board(doc));
