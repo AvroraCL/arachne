@@ -7,6 +7,7 @@ import {previewBudget} from './resource-device.mjs';
 import {textureDisk} from './texture-disk-cache.mjs';
 import {livePaintDetail,stopLivePaintDetails} from './paint-live-detail.mjs';
 import {createDetailCache} from './paint-detail-cache.mjs';
+import {createPreviewPaths} from './paint-live-paths.mjs';
 import {createPaintLiveQueue,paintAbortError} from './paint-live-queue.mjs';
 import {previewReplyLimit,readPreviewReplies} from './paint-live-reply.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
@@ -62,15 +63,20 @@ export async function textureCacheStats(clear=false){
   return {...stats,ram:stats.ram+drawingBytes};
 }
 
-function startPreviewWorker(executable,args,handlers){
+function startPreviewWorker(executable,args,handlers,paths){
   const consume=readPreviewReplies((id,kind,bytes)=>{
     if(kind===1){
       const message=bytes.toString('utf8');
+      const retry=paths?.reply(message);
+      if(retry)return send(id,retry);
       const missing=message.startsWith('ENOENT\0');
       const error=Error((missing?message.slice(7):message)||'实时合成失败');
       if(missing)error.code='ENOENT';
       handlers.result(id,null,error);
-    }else handlers.result(id,{bytes,deflated:kind===2},null);
+    }else{
+      paths?.reply();
+      handlers.result(id,{bytes,deflated:kind===2},null);
+    }
   },{matchRequests:true});
   const child=spawn(executable,args,{
     cwd:ROOT,stdio:['pipe','pipe','inherit'],windowsHide:true,env:{...process.env,OPENBLAS_NUM_THREADS:'1'}
@@ -82,7 +88,11 @@ function startPreviewWorker(executable,args,handlers){
   child.on('error',handlers.fail);
   child.stdin.on('error',handlers.fail);
   child.on('close',()=>{consume.close();handlers.fail(Error('实时处理进程已退出'));});
-  return {request(id,config){consume.expect(id);child.stdin.write(JSON.stringify({id,checkedConfig:config})+'\n');},
+  function send(id,checkedConfig){
+    consume.expect(id);
+    child.stdin.write(JSON.stringify({id,checkedConfig})+'\n');
+  }
+  return {request(id,config){send(id,paths?paths.prepare(config):config);},
     stop(){consume.close();child.kill();}};
 }
 const fastQueue=createPaintLiveQueue(handlers=>
@@ -103,7 +113,7 @@ const detailInputsQueue=createPaintLiveQueue(startInputWorker,{timeout:120000});
 const selectionPreviewQueue=createPaintLiveQueue(handlers=>
   startPreviewWorker(paintToolsExecutable(),['image-preview-worker'],handlers));
 const drawingPreviewQueue=createPaintLiveQueue(handlers=>
-  startPreviewWorker(paintToolsExecutable(),['image-preview-worker'],handlers));
+  startPreviewWorker(paintToolsExecutable(),['image-preview-worker'],handlers,createPreviewPaths()));
 const previewBytes=({bytes,deflated})=>
   deflated?expandWindow(bytes,{maxOutputLength:previewReplyLimit}):bytes;
 

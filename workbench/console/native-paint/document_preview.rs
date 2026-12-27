@@ -154,6 +154,8 @@ enum PreviewInput {
     Selection(PreviewRequest),
     #[serde(rename = "image-preview")]
     Drawing(Request),
+    #[serde(rename = "image-preview-paths")]
+    Paths(Request),
     #[serde(rename = "image-move-tiles")]
     MoveTiles(MoveTiles),
 }
@@ -192,6 +194,12 @@ pub fn run_document_previews(mut input: impl BufRead, mut output: impl Write) ->
                 window = config.image_window.is_some();
                 render(config, &mut bytes)
             }
+            Ok(PreviewInput::Paths(config)) if job.check_inputs => {
+                window = config.image_window.is_some();
+                crate::document_raster::preview_links(&config.document)
+                    .and_then(|_links| render(config, &mut bytes))
+            }
+            Ok(PreviewInput::Paths(_)) => Err("实时预览引用需要校验".into()),
             Ok(PreviewInput::MoveTiles(config)) => render_move_tiles(config, &mut bytes),
             Err(error) => Err(error.into()),
         };
