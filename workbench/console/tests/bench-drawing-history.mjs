@@ -62,6 +62,7 @@ try{
   const folder=path.join(projectDir(id),'history-snapshots');
   const sizes=await Promise.all((await fs.readdir(folder)).map(name=>fs.stat(path.join(folder,name))));
   console.log(JSON.stringify({archive:path.basename(archive),strokes:count,pointsPerStroke:points,
-    bytes:Buffer.byteLength(JSON.stringify(doc)),snapshotBytes:sizes.reduce((sum,file)=>sum+file.size,0),
+    nodePeakKiB:process.resourceUsage().maxRSS,bytes:Buffer.byteLength(JSON.stringify(doc)),
+    snapshotBytes:sizes.reduce((sum,file)=>sum+file.size,0),
     medianMs:Object.fromEntries(Object.entries(durations).map(([k,v])=>[k,median(v)])),strokeHash:expected}));
 }finally{stopLivePaint();await stop();}

@@ -1,3 +1,4 @@
+import {cloneProject} from './project-snapshot-clone.mjs';
 import {getHeapStatistics} from 'node:v8';
 import {isDeepStrictEqual} from 'node:util';
 import {applyCapacity,capacity} from './public/uv-selection-geometry.mjs';
@@ -115,15 +116,6 @@ function trimProjects(){
     if(previewProject?.id===id)previewProject=null;
     hotProjects.delete(id);
   }
-}
-// structuredClone copies long strings as well as mutable state. Preserve
-// immutable sky bytes across independent documents and history snapshots.
-function cloneProject(doc){
-  const paint=doc?.paint,lighting=paint?.renderLighting,world=lighting?.world;
-  if(typeof world?.hdr!=='string')return structuredClone(doc);
-  const copy=structuredClone({...doc,paint:{...paint,renderLighting:{...lighting,world:{...world,hdr:null}}}});
-  copy.paint.renderLighting.world.hdr=world.hdr;
-  return copy;
 }
 
 function rememberHotProject(id,doc,diskStamp,size,{checkedScene=false,readOnly=false}={}){
