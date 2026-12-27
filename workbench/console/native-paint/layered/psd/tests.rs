@@ -570,3 +570,49 @@ fn raster_mask_uses_its_own_origin_default_and_density() -> Result<()> {
     assert!(warnings.is_empty());
     Ok(())
 }
+
+#[test]
+fn rejects_isolated_channel_writes_before_emitting_a_misleading_copy() {
+    for format in ["psd", "ora"] {
+        for channel in ["r", "g", "b", "a"] {
+            let tmp = Scratch::new();
+            let request = serde_json::json!({
+               "imageDocumentId":"board","assets":{},
+               "paint":{"imageDocuments":{"board":{
+                   "width":16,"height":16,"colorSpace":"srgb",
+                   "layers":[{"kind":"pixel","id":"ink","writeChannel":channel}]
+               }}}
+            });
+            let bytes = serde_json::to_vec(&request).unwrap();
+            let error = crate::layered::export(&tmp.0, format, bytes.as_slice()).unwrap_err();
+            assert!(error.to_string().contains("通道"), "{error}");
+            assert!(fs::read_dir(&tmp.0).unwrap().next().is_none());
+        }
+    }
+}
+
+#[test]
+fn restricted_psd_channels_require_explicit_composite_consent() -> Result<()> {
+    let temp = Scratch::new();
+    let psd = Psd {
+        width: 2.,
+        height: 2.,
+        image_data: Some(rgba(2, 2, [233, 117, 22, 255])),
+        children: Some(vec![Source {
+            image_data: Some(rgba(2, 2, [33, 117, 22, 255])),
+            additional_info: LayerAdditionalInfo {
+                channel_blending_restrictions: Some(vec![0.]),
+                ..Default::default()
+            },
+            ..Default::default()
+        }]),
+        ..Default::default()
+    };
+    let bytes = ag_psd::write_psd(&psd, &WriteOptions::default());
+    assert!(bytes.windows(8).any(|sig| sig == b"8BIMbrst"));
+    fs::write(temp.0.join("incoming"), bytes)?;
+    let reason = crate::layered::import(&temp.0, "psd", "srgb", false)?.unwrap();
+    assert!(reason.contains("通道"));
+    assert!(!temp.0.join("result.json").exists());
+    Ok(())
+}

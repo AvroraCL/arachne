@@ -102,6 +102,16 @@ pub(super) fn prepare(
     let mut regions = Vec::with_capacity(sources.len());
     for layer in sources {
         let group = layer["kind"] == "group";
+        // A channel write depends on existing RGB and alpha. Rendering it
+        // into an isolated transparent tile discards the rest of the pixel.
+        if let Some(channel) = layer["writeChannel"].as_str() {
+            return Err(format!(
+                "“{}”单独写入 {} 通道，无法按普通图层交付。请导出合成 PNG，并保留原工程继续编辑",
+                layer["name"].as_str().unwrap_or("图层"),
+                channel.to_ascii_uppercase()
+            )
+            .into());
+        }
         if layer["kind"] == "adjustment"
             || !layer["blendIf"].is_null()
             || (group

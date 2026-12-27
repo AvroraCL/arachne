@@ -350,6 +350,39 @@ export async function checkDrawingLayered({browser,origin,api,id,evidence,until}
     await shot('wide-psd');
     console.log('PASS M-01 PSD16 ink, alpha and PNG16 post-export samples');
 
+    // An isolated channel write cannot be handed off as an RGBA layer.
+    // Offer the real composited PNG, without silently exporting another type.
+    const channelBoard=await api(url+'/paint/commands',{revision:(await api(url)).revision,operations:[
+      image('create',{patch:{name:'单通道丝印',width:512,height:256,colorSpace:'srgb',bitDepth:16}}),
+      image('addLayer',{kind:'pixel',layerId:'ink'}),
+      image('stroke',{layerId:'ink',target:'pixels',stroke:{uv:true,rect:[.44,.47,.56,.53],color:'#5080cc',opacity:1,erase:false}}),
+      image('addLayer',{kind:'image',layerId:'mark',patch:{
+        asset:copyBoard.layers[0].asset,name:'M-01 丝印',scale:.125,x:.5,y:.5,writeChannel:'r'}})
+    ]});
+    await page.reload();
+    await page.locator('[data-area-mode=drawing]').click({timeout:35000});
+    await tab('单通道丝印').click();
+    const referenceChannel=await readPng();
+    for(const label of ['PSD','OpenRaster']){
+      await button(editor,'图像导出选项').click();
+      await page.getByRole('menuitem',{name:'分层 '+label,exact:true}).click();
+      const dialog=page.getByRole('dialog',{name:'导出分层 '+label});
+      assert.match(await dialog.innerText(),/M-01 丝印.*R 通道/);
+      assert.equal(await button(dialog,'导出 '+label).count(),0);
+      if(label==='PSD'){
+        await shot('layered-channel');
+        await button(dialog,'取消').click();
+      }else{
+        const ready=page.waitForEvent('download');
+        await button(dialog,'导出 PNG').click();
+        const file=await ready;
+        assert.equal(file.suggestedFilename(),'单通道丝印.png');
+        assert.ok(referenceChannel.equals(await pixels(await fs.readFile(await file.path()))));
+      }
+    }
+    assert.equal((await api(url)).revision,channelBoard.revision);
+    console.log('PASS M-01 isolated channel warnings, cancel and explicit composite PNG');
+
     const p3=await api('/api/projects',{workflowType:'pbr_paint',sourceProjectId:id,name:'M-01 P3',workingColorSpace:'display-p3'});
     await api('/api/projects/'+p3.id+'/paint/commands',{revision:p3.revision,operations:[
       image('create',{patch:{name:'P3 色板',width:512,height:256,colorSpace:'display-p3',bitDepth:16}}),

@@ -89,6 +89,11 @@ export function chooseEmbeddedComposite(file,reason,signal){
 
 export function chooseLayeredCopy(image,format,signal,profile){
   const label=formats[format];
+  const channel=image.layers.find(layer=>layer.writeChannel);
+  if(channel)return messageDialog('导出分层 '+label,[
+    '「'+channel.name+'」只写入 '+channel.writeChannel.toUpperCase()+' 通道，颜色或透明度取决于下方图层。',
+    '单独输出这个图层会改变画面。可将当前合成画面导出为 PNG，继续修改通道请保留原工程。'
+  ],[['','取消'],['png','导出 PNG']],signal,{focusCancel:true});
   const placed=image.layers.some(layer=>layer.kind==='image'&&layer.asset&&!layer.text&&!layer.embedded&&
     !layer.rotation&&!layer.warp&&!layer.styles&&!layer.edgeDecontaminate&&!layer.writeChannel&&
     (format==='psd'||!layer.maskEnabled));

@@ -147,6 +147,14 @@ impl<'a> Decoder<'a> {
                 file: None,
                 children: None,
             };
+            // A present brst block can represent a single restriction even
+            // if the decoder leaves the final channel index out of its list.
+            if info.channel_blending_restrictions.is_some() {
+                return Err(super::super::unsupported(format!(
+                    "“{}”限制了参与混合的颜色通道，按普通图层打开会改变颜色",
+                    layer.name
+                )));
+            }
             if info
                 .effects
                 .as_ref()
