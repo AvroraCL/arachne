@@ -6,6 +6,7 @@ import {projectUdimStroke} from './uv-selection-geometry.mjs';
 import {maxTileEdits,tileSize,textureLayout} from './texture-layout.mjs';
 import {repairOverlay} from './texture-repair.mjs';
 import {cloneSource} from './texture-clone-source.mjs';
+import {textureBrushCursor} from './texture-brush-cursor.mjs';
 import {appendStroke,pageCanvas,strokeSources} from './texture-layers.mjs';
 
 function paintOverlay(size,ink,{runs}){
@@ -21,12 +22,13 @@ function paintOverlay(size,ink,{runs}){
 
 export function viewportBrush({bridge,button,diameter,status,read,run}){
   let stroke,pending,controller,workspace;
-  let source;
+  let source,cursor;
   function clearSource(){source?.dispose();source=null;}
   const queue=[];
   const brush={pointer,disarm};
   const active=()=>bridge.textureSetBrush===brush;
   function cancel(){
+    cursor?.hide();
     const s=stroke;stroke=null;
     if(!s)return;
     if(s.offset)source?.locate();
@@ -39,6 +41,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     if(stroke)cancel();else disarm(false);
   }
   function disarm(abort=true){
+    cursor?.dispose();cursor=null;
     clearSource();cancel();if(abort)controller?.abort();
     if(!active())return;
     bridge.textureSetBrush=null;button.setAttribute('aria-pressed','false');
@@ -51,6 +54,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     if(active()){disarm();return;}
     bridge.textureSetBrush?.disarm();
     bridge.textureSetBrush=brush;button.setAttribute('aria-pressed','true');
+    cursor=textureBrushCursor(diameter,()=>!!stroke);
     // Keep the cursor in sync without observing every mutation in the workspace via :has().
     workspace=button.closest('#workspace');workspace?.setAttribute('data-texture-brush','');
     window.addEventListener('keydown',escape,true);
@@ -96,6 +100,8 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
   }
   function pointer(e,view,viewport){
     if(!active())return false;
+    if(e.type==='pointermove')cursor.move(e,view,stroke?.pointer===e.pointerId&&stroke.view===view);
+    if(e.type==='pointerdown'&&e.button!==0)cursor.hide();
     if(e.type==='pointerdown'){
       if(e.button!==0||e.target.tagName!=='CANVAS')return false;
       const {mode,channels,pattern}=read();
@@ -131,7 +137,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
       const offset=anchor?[anchor[0]-e.clientX+rect.left,anchor[1]-e.clientY+rect.top]:undefined;
       stroke={view,viewport,mode,offset,channels,pattern,points:[],pointer:e.pointerId,doc,slot,channel,ink:pattern?color:ink,rect,canvas,ctx,radius,
         left:canvas.width,top:canvas.height,right:0,bottom:0};
-      status.textContent=slot+' · '+textureLabel(channel)+' · Esc 取消笔触';
+      status.textContent=slot+'　'+textureLabel(channel)+'　Esc 取消笔触';
       if(recordedGesture){stroke.path=[];stroke.started=performance.now();}
       append(stroke,e);return true;
     }

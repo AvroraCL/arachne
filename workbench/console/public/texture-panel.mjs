@@ -34,7 +34,7 @@ export function texturePanel(root,project,bridge,visit){
       <div data-path hidden></div>
       <details data-sync hidden><summary>同步修复通道</summary><div></div></details>
       <div class="texture-line"><button type="button" data-surface aria-pressed="false" title="拖动笔刷跨瓦片绘制，松开保存，Esc 退出">视口绘制</button>
-        <label>直径</label><input type="number" min="1" max="512" required value="24" aria-label="视口画笔直径"><span>px</span></div>
+        <label>直径</label><input type="number" min="1" max="512" required value="24" aria-label="视口画笔直径" title="在三维视口按 [ 缩小或 ] 放大画笔"><span>px</span></div>
       <div data-strokes></div>
       <small>文件名示例　Shell.1001.png<br>未单独设置的通道沿用材质图层。</small>
       </div>

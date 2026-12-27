@@ -21,6 +21,17 @@ await withUVBrowser(async({base,page,project,until})=>{
   await tool.selectOption('clone',{force:true});
   await panel.locator('[data-surface]').click();
   await page.locator('#workspace[data-texture-brush]').waitFor();
+  const field=panel.locator('[data-flow="texture.diameter"]'),ring=view.locator('.udim-brush-cursor');
+  const area0=await view.boundingBox();
+  await page.mouse.move(area0.x+area0.width*.53,area0.y+area0.height*.48);
+  await page.keyboard.press(']');
+  const size=Number(await field.inputValue());
+  assert.ok(size>24,'brackets adjust the armed brush before first click, got '+size);
+  assert.equal((await ring.boundingBox()).width,size);
+  await page.keyboard.press('[');
+  assert.equal(await field.inputValue(),'24');
+  await page.mouse.move(0,0);
+  assert.equal(await ring.isVisible(),false);
   const sample=async(u,v)=>{
     const box=await view.boundingBox();
     await page.keyboard.down('Alt');
@@ -65,6 +76,7 @@ await withUVBrowser(async({base,page,project,until})=>{
   assert.match(await info.textContent(),/不可见/);
   assert.equal((await doc()).revision,changed.revision);
   await page.keyboard.press('Escape');
+  assert.equal(await ring.count(),0);
   assert.equal(await mark.count(),0);
   await page.keyboard.press('Control+z');
   await until(async()=>(await doc()).revision===changed.revision+1,'undo clone');
