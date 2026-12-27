@@ -264,3 +264,23 @@ test('8K half-pixel brush makes a continuous hairline and stays sampleable after
   assert.equal(read(4100,false).length,0);
   assert.deepEqual(read(4100,true),expected);
 });
+
+test('native zoom retains a feathered fill across the 8K export tile boundary',async()=>{
+  const paint={layers:[],assets:{}};
+  const edit=operation=>imageDocumentOperation(paint,{op:'image',documentId:'art',...operation});
+  edit({action:'create',patch:{width:8192,height:128,bitDepth:16}});
+  edit({action:'addLayer',kind:'pixel',layerId:'ink'});
+  edit({action:'stroke',target:'pixels',layerId:'ink',stroke:{uv:true,rect:[.49,.497,.5,.503],
+    feather:5,color:'#ff0000',opacity:1,erase:false}});
+  const doc={paint,revision:1},origin={documentId:'art',revision:1};
+  const invoke=(cmd,data)=>execFileSync(paintToolsExecutable(),[cmd],{input:JSON.stringify(data)});
+  const png=invoke('image-export',await imageExportInput(doc,{...origin,pngDepth:8}));
+  for(const nativeRegion of [[4061,23,79,89],[4096,35,41,44]]){
+    const [left,top,width,height]=nativeRegion;
+    const tile=invoke('image-preview',imageNativeRegionInput(doc,{...origin,nativeRegion}));
+    assert.equal(tile[0],78);
+    const crop=await sharp(png).extract({left,top,width,height}).ensureAlpha().raw().toBuffer();
+    assert.ok(crop.some((value,i)=>i%4===3&&value>0&&value<255));
+    assert.deepEqual(tile.subarray(1),crop);
+  }
+});

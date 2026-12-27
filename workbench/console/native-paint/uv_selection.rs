@@ -351,8 +351,16 @@ impl SelectionShape {
         if rect[0] > rect[2] || rect[1] > rect[3] || !(0.0..=256.0).contains(&self.feather) {
             return Err("选区边界或羽化半径无效".into());
         }
+        // The low-level UV API expresses feather relative to its local width.
+        // A drawing tile has the same texel density as the full raster.
+        let [width, _, raster, ..] = frame;
+        let feather = if width == raster || width == 0 {
+            self.feather
+        } else {
+            self.feather * raster as f64 / width as f64
+        };
         let mut bounds = [[0; 4]; 2];
-        arachne_uv_selection_bounds_v1(&frame, &rect, self.feather, &mut bounds);
+        arachne_uv_selection_bounds_v1(&frame, &rect, feather, &mut bounds);
         let weighted = self.feather > 0.0 || source.is_some();
         let shaped = weighted || self.polygon.is_some() || !self.regions.is_empty();
         let pixels = if shaped {
@@ -385,7 +393,7 @@ impl SelectionShape {
                 arachne_prepare_uv_selection_v1(
                     &frame,
                     &bounds,
-                    self.feather,
+                    feather,
                     source.map_or(null(), |pixels| pixels.as_ptr()),
                     frame[0] as isize,
                     if weighted { 255 } else { 1 },

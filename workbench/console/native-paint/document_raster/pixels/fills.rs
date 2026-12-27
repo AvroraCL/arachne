@@ -112,6 +112,43 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn feathered_fill_and_clear_keep_full_raster_density_across_tile_boundaries() -> Result<()> {
+        let rect = [0.496, 0.489, 0.513, 0.508];
+        let stack = [
+            json!({"rect":rect,"color":"#4777dd","opacity":0.87,"erase":false,"feather":5}),
+            json!({"clearUV":rect,"feather":11.5}),
+        ];
+        let (halo, _) = window_padding(&json!({"kind":"pixel"}), &stack).unwrap();
+        assert!(halo > 0 && halo <= 40);
+        let assets = Default::default();
+        for raster in [4096, 8192] {
+            let pad = halo * raster / EDITING_SIDE;
+            let side = 64 + 2 * pad;
+            for entry in &stack {
+                let shape: SelectionShape = serde_json::from_value(entry.clone())?;
+                // Only the small rectangle and its halo are allocated.
+                let full = shape.selection([raster, raster, raster, raster, 0, 0], rect, None)?;
+                let mut sources = StrokeSources::new(&assets);
+                for origin_x in [raster / 2 - 64, raster / 2, raster / 2 + 64] {
+                    let origin_y = raster / 2 - 32;
+                    let grid = [side, raster, origin_x - pad, origin_y - pad];
+                    let tile = sources.selection(grid, rect, &shape)?;
+                    for y in 0..64 {
+                        for x in 0..64 {
+                            assert_eq!(
+                                full.coverage(x + origin_x, y + origin_y),
+                                tile.coverage(x + pad, y + pad),
+                                "{raster} {entry} {origin_x} {x} {y}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn rectangular_cells_match_pixel_replay_in_cropped_tiles_and_hit_tests() -> Result<()> {
         let assets = Default::default();
         let mut canvas = Canvas {
