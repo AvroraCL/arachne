@@ -1,18 +1,10 @@
-import {createHash} from 'node:crypto';
+import {blockDigest} from './drawing-block-digest.mjs';
 import {denseDrawing} from './public/drawing-receipt.mjs';
 
 // One serial native drawing queue. A digest can shorten a repeated request,
 // never authorize a source path or replace content in a user's project.
 export function createPreviewPaths(){
-  const fingerprints=new WeakMap();
   let known=new Set(),blocked=new Set(),pending,unsupported=false,noMasks=false;
-  function fingerprint(stroke,text){
-    const prior=fingerprints.get(stroke);
-    if(prior?.text===text)return prior.sha256;
-    const sha256=createHash('sha256').update(text).digest('hex');
-    fingerprints.set(stroke,{text,sha256});
-    return sha256;
-  }
   function prepare(config){
     if(!config.tileCacheBytes){
       known.clear();
@@ -36,7 +28,7 @@ export function createPreviewPaths(){
           // Never forward a project-supplied reference alongside internal ones.
           if(typeof text!=='string')return config;
           if(text.length<4096||next.size>=256||(mask?noMasks:layer.kind!=='pixel'))continue;
-          const sha256=fingerprint(stroke,text);
+          const sha256=blockDigest(text,stroke);
           const key=field+':'+stroke.count+':'+!!stroke.inverted+':'+sha256;
           next.add(key);
           if(!known.has(key)||blocked.has(key))continue;

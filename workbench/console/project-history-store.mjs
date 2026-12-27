@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto';
+import {blockDigest} from './drawing-block-digest.mjs';
 import {denseDrawing,drawingReceipt} from './public/drawing-receipt.mjs';
 import {workspacePathLayout} from './workspace-paths.mjs';
 import {callProjectStorage,invalidProjectTransaction,startDraftStorage} from './project-transaction.mjs';
@@ -66,7 +66,6 @@ export function draftDelta(before,after){
 
 // On the private worker wire only. Older tools reject operation 9 and
 // flushProject falls back to complete, independently validated edits.
-const strokeDigests=new WeakMap();
 export function brushDraft(before,after){
   if(!denseDrawing(before?.paint?.imageDocuments))return null;
   let shared=0;
@@ -75,10 +74,7 @@ export function brushDraft(before,after){
     // Even a structuredClone fallback must not queue full copies of it.
     stroke.strokeBlock=old.strokeBlock;
     shared+=text.length;
-    let hit=strokeDigests.get(old);
-    if(hit?.text!==text)hit={text,sha256:createHash('sha256').update(text).digest('hex')};
-    strokeDigests.set(stroke,hit);
-    return hit.sha256;
+    return blockDigest(text,stroke,old);
   });
   return reply?{shared,delta:{retained:[],hdr:false,packed:true,document:reply.retainedDrawing}}:null;
 }

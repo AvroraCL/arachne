@@ -2,6 +2,7 @@ import {textFonts} from './public/image-text-style.mjs';
 import {drawingUsage} from './public/drawing-links.mjs';
 import {sendWorkerBVH} from './vendor-bvh.mjs';
 import {trackReceipt} from './public/animation-receipt.mjs';
+import {blockDigest} from './drawing-block-digest.mjs';
 import {drawingReceipt} from './public/drawing-receipt.mjs';
 import {lightingFields} from './public/lighting-state.mjs';
 import {sceneSummary,sceneState} from './scene-summary.mjs';
@@ -356,7 +357,6 @@ const plugins=createPluginHost({data:DATA,body,send,revision:currentProjectRevis
   onCatalog:(action,p)=>publishPluginEvent('plugin-catalog',{action,id:p.id})
 });
 await plugins.ready;
-const blockDigest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const server=http.createServer(async(req,res)=>{
   try{
     if(![`127.0.0.1:${PORT}`,`localhost:${PORT}`].includes(req.headers.host)){send(res,403,{error:'仅限本地访问'});return;}

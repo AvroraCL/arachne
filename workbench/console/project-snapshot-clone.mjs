@@ -1,3 +1,4 @@
+import {copyBlockDigest} from './drawing-block-digest.mjs';
 import {denseDrawing} from './public/drawing-receipt.mjs';
 
 // A brush checkpoint can contain several MiB of immutable base64. V8's
@@ -17,6 +18,7 @@ function copyRecords(value,seen,depth){
     if(key==='__proto__')throw fallback;
     copy[key]=copyRecords(value[key],seen,depth+1);
   }
+  if(typeof copy.strokeBlock==='string')copyBlockDigest(value,copy);
   return copy;
 }
 

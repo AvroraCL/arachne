@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash,Hash} from 'node:crypto';
+import {blockDigest} from '../drawing-block-digest.mjs';
 import {cloneProject} from '../project-snapshot-clone.mjs';
 
 const packed='H4sI'+'AbCd'.repeat(65536);
@@ -59,4 +61,27 @@ test('small documents still isolate the lighting world and regular strokes',()=>
   copy.stroke.bindings.length=0;
   assert.equal(doc.paint.renderLighting.world.hdr,'data');
   assert.deepEqual(doc.stroke.bindings,['source']);
+});
+
+test('draft, HTTP and preview copies reuse only the exact immutable brush bytes',t=>{
+  const different=packed.slice(0,-1)+'z';
+  const digest=text=>createHash('sha256').update(text).digest('hex');
+  const [a,b]=[packed,different].map(digest);
+  assert.throws(()=>blockDigest(Buffer.from(packed),{}),TypeError);
+  const update=t.mock.method(Hash.prototype,'update');
+  const doc=project('maskStrokes');
+  assert.equal(blockDigest(packed,doc.stroke),a);
+  const read=cloneProject(doc),next=cloneProject(read);
+  assert.equal(blockDigest(packed,read.stroke),a);
+  const draft=structuredClone(next);
+  assert.equal(blockDigest(packed,draft.stroke,next.stroke),a);
+  assert.equal(update.mock.callCount(),1);
+  next.stroke.strokeBlock=different;
+  assert.equal(blockDigest(different,next.stroke,read.stroke),b);
+  assert.equal(blockDigest(packed,read.stroke),a);
+  assert.equal(update.mock.callCount(),2);
+  const restored=JSON.parse(JSON.stringify(doc));
+  assert.equal(blockDigest(packed,restored.stroke),a);
+  assert.equal(update.mock.callCount(),3,'an independent reload verifies its own payload');
+  assert.deepEqual(doc,project('maskStrokes'));
 });
