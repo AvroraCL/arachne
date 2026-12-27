@@ -9,6 +9,7 @@ import {viewportBrush} from './texture-viewport-brush.mjs';
 import {exportTiles} from './texture-output.mjs';
 import {projectDocument} from './material-focus.mjs';
 import {mountTexturePlugins} from './texture-plugins.mjs';
+import {createContextActions} from './area-chrome.mjs';
 
 export function texturePanel(root,project,bridge,visit){
   const panel=document.createElement('div');
@@ -65,7 +66,7 @@ export function texturePanel(root,project,bridge,visit){
   for(const [key,control] of Object.entries({size,channel,expand,number,color,
       apply:find('[data-add]'),remove:find('[data-remove]'),diameter:find('[aria-label="视口画笔直径"]')}))
     control.dataset.flow='texture.'+key;
-  let slot,identity,renderKey,locked=false,abort,dead=false;
+  let slot,identity,renderKey,locked=false,abort,dead=false,strokeMenu;
   const read=()=>projectDocument(project.document);
   const layout=()=>textureLayout(read(),slot);
   find('[data-manage]').onclick=async()=>{
@@ -104,6 +105,7 @@ export function texturePanel(root,project,bridge,visit){
     resolution.querySelector('[value="8192"]').disabled=size.querySelector('[value="8192"]').disabled;
     syncSelectMenu(resolution);
     const rows=find('[data-strokes]');
+    strokeMenu?.close();
     rows.replaceChildren();
     const layers=current?.layers?.filter(l=>l.channel===channel.value)??[];
     layers.forEach((layer,index)=>{
@@ -112,13 +114,39 @@ export function texturePanel(root,project,bridge,visit){
       row.innerHTML=`<label><input type="checkbox" aria-label="显示笔触"><span></span></label>
         <input type="number" min="0" max="100" required aria-label="笔触不透明度">
         <button type="button" data-mask></button><input type="file" hidden accept="image/png,image/jpeg,image/webp">
+        <button type="button" data-actions aria-haspopup="menu" aria-label="笔触操作" title="笔触操作">⋯</button>
         <button type="button" data-delete aria-label="删除笔触">×</button>`;
       const [toggle,opacity,pick]=row.querySelectorAll('input'),mask=row.querySelector('[data-mask]');
-      const change=patch=>run(async()=>{
-        abort=new AbortController();
-        await updateStroke(read(),slot,channel.value,value,index,patch,bridge,abort.signal);
-      });
-      row.querySelector('span').textContent=({clone:'仿制',smear:'涂抹',paint:'笔触'})[layer.mode]+' '+(index+1);
+      const name=({clone:'仿制',smear:'涂抹',paint:'笔触'})[layer.mode]+' '+(index+1);
+      row.querySelector('span').textContent=name;
+      row.dataset.strokeIndex=index;
+      const change=async (patch,revision)=>{
+        if(!row.isConnected||panel.hidden||revision!==undefined&&read()?.revision!==revision){
+          status.textContent='笔触已变化，请重新选择';return;
+        }
+        if(await run(async()=>{
+          abort=new AbortController();
+          await updateStroke(read(),slot,channel.value,value,index,patch,bridge,abort.signal);
+        })){
+          const target=patch.moveTo??(patch.duplicate?index+1:index);
+          rows.querySelector('[data-stroke-index="'+target+'"]')?.scrollIntoView({block:'nearest'});
+        }
+      };
+      const actions=row.querySelector('[data-actions]');
+      function open(event){
+        event.preventDefault();event.stopPropagation();
+        if(locked||!row.isConnected)return;
+        strokeMenu??=createContextActions('瓦片笔触操作',error=>status.textContent=error.message);
+        const revision=read()?.revision,apply=patch=>()=>change(patch,revision);
+        strokeMenu.open(event,name,[
+          {label:'上移一层',icon:'moveUp',enabled:index<layers.length-1,run:apply({moveTo:index+1})},
+          {label:'下移一层',icon:'moveDown',enabled:index>0,run:apply({moveTo:index-1})},
+          {label:'复制笔触',icon:'copy',run:apply({duplicate:true})},
+          null,{label:'删除笔触',icon:'trash',run:apply({remove:true})}
+        ],event.type==='click'?{anchor:actions}:{});
+      }
+      actions.onclick=open;
+      row.oncontextmenu=event=>{if(event.target!==opacity)open(event);};
       for(const control of row.querySelectorAll('button,input'))control.disabled=locked;
       toggle.checked=layer.visible;toggle.onchange=()=>change({visible:toggle.checked});
       opacity.value=layer.opacity;opacity.onchange=()=>opacity.reportValidity()&&change({opacity:+opacity.value});
@@ -207,6 +235,7 @@ export function texturePanel(root,project,bridge,visit){
   // channel and tile must also be the ones used for painting and export.
   function show(key){
     if(locked)return false;
+    strokeMenu?.close();
     if(page==='udim'&&key!=='udim')brush.disarm();
     page=key;
     for(const group of panel.querySelectorAll('[data-pages]'))group.hidden=!group.dataset.pages.split(' ').includes(key);
@@ -276,6 +305,6 @@ export function texturePanel(root,project,bridge,visit){
     window.dispatchEvent(new Event('texture-cache-change'));
     status.textContent='已清理预览缓存';
   });
-  return {sync,show,isEditing:brush.isEditing,flush:brush.flush,setVisible(value){if(!value)brush.disarm();},
-    dispose(){dead=true;plugins.dispose();brush.disarm();abort?.abort();}};
+  return {sync,show,isEditing:brush.isEditing,flush:brush.flush,setVisible(value){if(!value){strokeMenu?.close();brush.disarm();}},
+    dispose(){dead=true;plugins.dispose();strokeMenu?.dispose();brush.disarm();abort?.abort();}};
 }

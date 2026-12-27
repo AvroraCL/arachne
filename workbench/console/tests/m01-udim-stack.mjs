@@ -1,0 +1,79 @@
+// Put two distinct strokes on the same visible surface, reorder them through
+// the workbench and inspect the persisted texture, not just the list order.
+import {withUVBrowser} from './m01-uv-browser.mjs';
+import assert from 'node:assert/strict';
+import sharp from 'sharp';
+
+await withUVBrowser(async({page,project,base,until})=>{
+  const url=base+'/api/projects/'+project;
+  const doc=async()=> (await fetch(url)).json();
+  const initial=await doc(),slot=initial.source.material;
+  const r=await fetch(url+'/paint/commands',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
+    body:JSON.stringify({revision:initial.revision,operations:[{op:'textureLayout',layout:{[slot]:{size:512,tiles:[]}}}]})});
+  assert.ok(r.ok);
+  const tile=d=>d.paint.textureLayout[slot].tiles.find(t=>t.number===1001);
+  const pixels=async d=>{
+    const bytes=await (await fetch(url+'/paint/assets/'+tile(d).asset)).arrayBuffer();
+    return sharp(Buffer.from(bytes)).ensureAlpha().raw().toBuffer();
+  };
+  await page.goto(base+'/paint.html?project='+project,{waitUntil:'domcontentloaded'});
+  await page.locator('[data-area-mode=material]:enabled').click({timeout:45000});
+  const view=page.locator('.editor-viewport[data-state=ready]:visible').first();
+  await view.waitFor();
+  const panel=page.locator('.texture-pages:visible').first();
+  await panel.locator('[data-flow="texture.expand"]').click();
+  const armed=panel.locator('[data-surface]');
+  await armed.click();
+  const box=await view.boundingBox();
+  async function write(action){
+    const before=await doc();
+    await action();
+    await until(async()=>(await doc()).revision===before.revision+1,'commit');
+    await panel.locator('[data-surface]:enabled').waitFor();
+    return doc();
+  }
+  async function paint(ink){
+    await panel.locator('[data-flow="texture.color"]').evaluate((el,value)=>{
+      el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));
+    },ink);
+    return write(()=>page.mouse.click(box.x+box.width*.55,box.y+box.height*.44));
+  }
+  const red=await paint('#ff0000'),blue=await paint('#0000ff');
+  const [a,b]=tile(blue).layers;
+  assert.notEqual(a.asset,b.asset);
+  await page.keyboard.press('Escape');
+  const row=n=>panel.locator('[data-stroke-index="'+n+'"]');
+  const menu=page.getByRole('menu',{name:'瓦片笔触操作'});
+  const item=name=>menu.getByRole('menuitem',{name});
+  await row(1).locator('[data-actions]').click();
+  assert.ok(await item('上移一层').isDisabled());
+  if(process.env.ARACHNE_BRUSH_EVIDENCE)await page.screenshot({path:process.env.ARACHNE_BRUSH_EVIDENCE+'.png'});
+  const moved=await write(()=>item('下移一层').click());
+  assert.deepEqual(tile(moved).layers,[b,a]);
+  const first=await pixels(red),second=await pixels(blue),third=await pixels(moved);
+  let overlap=0;
+  for(let i=0;i<first.length;i+=4){
+    if(first[i]===255&&first[i+2]===0&&second[i]===0&&second[i+2]===255){
+      assert.equal(third[i],255);assert.equal(third[i+2],0);overlap++;
+    }
+  }
+  assert.ok(overlap>0);
+  await row(1).locator('label').click({button:'right'});
+  const copied=await write(()=>item('复制笔触').click());
+  assert.deepEqual(tile(copied).layers,[b,a,a]);
+  const hidden=await write(()=>row(2).locator('input[type=checkbox]').uncheck());
+  assert.ok(!tile(hidden).layers[2].visible&&tile(hidden).layers[1].visible);
+  const undo=async()=>{
+    await page.locator('#undo:enabled').waitFor({state:'attached',timeout:5000});
+    await page.keyboard.press('Control+z');
+  };
+  await write(undo);
+  const undone=await write(undo);
+  assert.deepEqual(tile(undone),tile(moved));
+  const restored=await write(undo);
+  assert.deepEqual(tile(restored),tile(blue));
+  await page.locator('#redo:enabled').waitFor({state:'attached'});
+  const redone=await write(()=>page.keyboard.press('Control+Shift+z'));
+  assert.deepEqual(tile(redone),tile(moved));
+  console.log('PASS M-01 reorder',overlap,'opaque pixels, duplicate, independent visibility and three undos');
+});

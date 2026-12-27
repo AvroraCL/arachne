@@ -1594,7 +1594,11 @@ document.addEventListener('keydown',event=>{
   const layerAction=(event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&
     ['d','j','g'].includes(event.key.toLowerCase())&&event.target.matches?.(
       '#layers .layer-select[aria-pressed=true],[data-material-layer-id] .editor-layer-name[aria-pressed=true]');
-  if(areaSystem&&!layerAction&&!areaSystem.legacyKeyboard(event))return;
+  // A refreshed property or layer row may have just removed the focused
+  // control. Route only history shortcuts from the resulting empty focus.
+  const rootHistory=event.target===document.body&&(event.metaKey||event.ctrlKey)&&
+    !event.altKey&&event.key.toLowerCase()==='z'&&!document.querySelector('dialog[open],:popover-open');
+  if(areaSystem&&!layerAction&&!rootHistory&&!areaSystem.legacyKeyboard(event))return;
   if(!doc||historyPanel?.isOpen()||assetViewer.isOpen||paintTextEditor.isOpen||newPaintDialog.open||importDialog.open||$('mask-editor').open||$('delivery-dialog').open||$('settings-dialog').open||$('project-dialog').open||event.defaultPrevented||
      event.target.closest?.('input,textarea,select,.custom-select,[contenteditable]'))return;
   const key=event.key.toLowerCase();

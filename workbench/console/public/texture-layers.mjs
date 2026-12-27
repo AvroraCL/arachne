@@ -1,4 +1,4 @@
-import {readTile,tileMap,tileSize,textureLayout} from './texture-layout.mjs';
+import {editStrokeStack,readTile,tileMap,tileSize,textureLayout} from './texture-layout.mjs';
 import {bitmapForTile,tilePng} from './texture-output.mjs';
 import {channelSpecs} from './paint-channels.mjs';
 import {scalarBrush} from './texture-scalar-brush.mjs';
@@ -94,11 +94,12 @@ async function scalarLayer(blob,side,fit){
 }
 export async function updateStroke(doc,slot,channel,number,index,change,bridge,signal){
   const layout=textureLayout(doc,slot),side=tileSize(layout,number);
-  const layers=layout.tiles.find(t=>t.number===number).layers.filter(l=>l.channel===channel);
+  const previous=layout.tiles.find(t=>t.number===number)?.layers?.filter(l=>l.channel===channel)??[];
+  const layers=editStrokeStack(previous,index,change);
   const files=[],edit={number,channel,index,...change};
   const read=id=>readTile(doc.id,id,signal);
   const base=channelSpecs[channel].type==='scalar'
-    ?await tilePng(doc,slot,number,channel,signal,true):await read(layers[0].source);
+    ?await tilePng(doc,slot,number,channel,signal,true):await read(previous[0].source);
   const brush=await scalarBrush(base,channel,side,signal);
   const canvas=brush?null:pageCanvas(side),ctx=canvas?.getContext('2d');
   let overlay;
@@ -119,8 +120,6 @@ export async function updateStroke(doc,slot,channel,number,index,change,bridge,s
   };
   try{
     if(!brush)await draw(ctx,base,channel);
-    if(change.remove)layers.splice(index,1);
-    else layers[index]={...layers[index],...change};
     if(change.mask){
       edit.mask=add(files,await fittedMask(change.mask),'mask.'+number);
       layers[index].mask=files[edit.mask];

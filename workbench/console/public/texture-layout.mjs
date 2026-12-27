@@ -14,6 +14,31 @@ export function tileMap(tile,channel){
 export function tileSize(layout,number){
   return layout.tiles.find(t=>t.number===number)?.size??layout.size;
 }
+// Channel-local, bottom to top. The browser composites this exact list and
+// the service independently derives it from the revision it is committing.
+export function editStrokeStack(layers,index,{remove,visible,opacity,mask,moveTo,duplicate}){
+  if(!Number.isInteger(index)||!layers[index])throw Error('瓦片笔触不存在');
+  if([remove,duplicate,visible].some(v=>v!==undefined&&typeof v!=='boolean')
+    ||opacity!==undefined&&(!Number.isInteger(opacity)||opacity<0||opacity>100))
+    throw Error('笔触参数无效');
+  const operations=[remove,duplicate,moveTo!==undefined,visible!==undefined||opacity!==undefined||mask!==undefined];
+  if(operations.filter(Boolean).length!==1)throw Error('请选择一项笔触操作');
+  const stack=layers.slice(),layer={...stack[index]};
+  if(remove)stack.splice(index,1);
+  else if(duplicate)stack.splice(index+1,0,layer);
+  else if(moveTo!==undefined){
+    if(!Number.isInteger(moveTo)||moveTo<0||moveTo>=stack.length||moveTo===index)throw Error('笔触位置无效');
+    stack.splice(index,1);
+    stack.splice(moveTo,0,layer);
+  }else{
+    if(visible!==undefined)layer.visible=visible;
+    if(opacity!==undefined)layer.opacity=opacity;
+    if(mask===null)delete layer.mask;
+    else if(mask!==undefined)layer.mask=mask;
+    stack[index]=layer;
+  }
+  return stack;
+}
 export function resizeTile(layout,number,size){
   const rows=layout.tiles.filter(t=>t.number!==number);
   const tile={...layout.tiles.find(t=>t.number===number),number};

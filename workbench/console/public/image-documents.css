@@ -917,6 +917,7 @@
 .texture-pages [data-strokes]:not(:empty){display:grid;gap:3px;max-height:175px;overflow:auto}
 .texture-pages [data-strokes]:empty{display:none}
 .texture-pages [data-strokes] input[type=number]{min-width:40px;text-align:right}
+.texture-pages [data-strokes] button:is([data-actions],[data-delete]){padding:0;width:23px;min-width:23px;background:transparent;font-size:15px}
 
 .paint-form-dialog.material-recipe{width:min(414px,94vw);border:0;background:var(--chrome-panel,#272728);font:12px system-ui}
 .material-recipe :is(header,footer){display:flex;align-items:center;gap:6px;padding:10px 12px}

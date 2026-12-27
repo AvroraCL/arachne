@@ -34,3 +34,21 @@ test('invalid edits fail without modifying the original tile',()=>{
   assert.throws(()=>restore(resizeTile(layout,1002,600)));
   assert.deepEqual(layout.tiles,[{number:1002,size:512}]);
 });
+test('stroke moves and copies preserve masks and the other channels without accepting arbitrary image IDs',()=>{
+  let set=commit(layout,add,{...add,channel:'roughness',source:3,overlay:4,output:5});
+  set=commit(set,{...add,mode:'smear',overlay:6,output:7});
+  const patch={number:1002,channel:'color',index:0,output:2};
+  set=commit(set,{...patch,mask:3,opacity:38});
+  const [rough,a,b]=set.tiles[0].layers;
+  const moved=commit(set,{...patch,moveTo:1});
+  const copy=commit(moved,{...patch,index:1,duplicate:true,asset:'not-an-asset'});
+  assert.deepEqual(restore(copy).tiles[0].layers,[rough,b,a,a]);
+  assert.notEqual(copy.tiles[0].layers[2],copy.tiles[0].layers[3]);
+  const edited=commit(copy,{...patch,index:2,mask:null});
+  assert.ok(!edited.tiles[0].layers[3].mask);
+  assert.equal(edited.tiles[0].layers[2].mask,a.mask);
+  for(const op of [{moveTo:0},{moveTo:2},{moveTo:-1},{moveTo:.5},{moveTo:1,remove:true},
+    {moveTo:1,duplicate:true},{duplicate:true,opacity:31},{duplicate:1},{duplicate:true,mask:'bad'}])
+    assert.throws(()=>commit(set,{...patch,...op}));
+  assert.deepEqual(set.tiles[0].layers,[rough,a,b]);
+});
