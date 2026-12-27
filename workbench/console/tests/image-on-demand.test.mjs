@@ -134,6 +134,23 @@ test('panning reuses decoded source windows, respects the memory budget and free
   job(config(2048,14));job();
   job(config(2048,14,'linear'));job();
   job(config(1860));job();job(null,0);job(config(2048),0);job(null,0);
+  const sample=(x,properties={},raster={},budget=limit)=>{
+    const input=config(x),layer=input.paint.imageDocuments.main.layers[0];
+    Object.assign(layer,{maskEnabled:true,maskBase:0,maskRaster:{
+      asset:'a',channel:'alpha',rect:[.435,.435,.565,.565],...raster
+    }},properties);
+    job(input,budget);job(null,budget);
+    return commands.length-1;
+  };
+  const start=sample(2016);
+  const shifted=sample(2048,{maskDensity:.78});
+  const turned=sample(2048,{maskTransform:[1.01,-.16,.16,.93,-.09,.15]});
+  const gray=sample(2048,{}, {channel:'gray'});
+  const inverted=sample(2048,{}, {inverted:true});
+  const moved=sample(2048,{}, {rect:[.43,.44,.57,.56]});
+  const changed=sample(2048,{maskBase:.25});
+  const small=sample(2048,{}, {},32*1024);
+  const off=sample(2048,{}, {},0);
   const bytes=execFileSync(paintToolsExecutable(),['image-preview-worker'],{
     input:commands.map(c=>JSON.stringify(c)+'\n').join(''),stdio:'pipe'
   });
@@ -156,6 +173,14 @@ test('panning reuses decoded source windows, respects the memory budget and free
   assert.ok(results[9]<=limit);
   assert.equal(results[10],0);
   assert.equal(results[12],0);
+  // One budget for the color and raw mask planes. Density still replays.
+  assert.ok(results[start]>results[1]);
+  assert.equal(results[shifted],results[start]);
+  for(const index of [turned,gray,inverted,moved,changed]){
+    assert.ok(results[index]>results[index-2]&&results[index]<=limit);
+  }
+  assert.ok(results[small]<=32*1024);
+  assert.equal(results[off],0);
 });
 
 test('small previews match full Adam7 decoding for placed images, bounds and mask taps',async t=>{

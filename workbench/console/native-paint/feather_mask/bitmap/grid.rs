@@ -10,9 +10,9 @@ use crate::sampling::{from_space, to_space};
 pub(super) fn read(
     reader: &mut RasterReader,
     mask: &AuthoredMask,
+    grid: [usize; 4],
     record: Record<'_>,
 ) -> Result<Vec<f32>> {
-    let grid = mask.grid;
     let side = grid[0];
     let [left, top, right, bottom] = record.rect;
     let width = reader.info().width as usize;

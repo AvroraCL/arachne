@@ -1,6 +1,6 @@
 //! Bounded, worker-local cache of decoded source rectangles for canvas panning.
-//! Store linear working pixels before placement, masks or layer effects. Changes
-//! to those settings still go through the ordinary compositor on every request.
+//! Source colors and raw bitmap mask taps share one LRU and one byte limit.
+//! Brush replay, feather, density and layer effects still run on every request.
 use super::{open_png, placed_image_pixels, RasterReader};
 use crate::file_stamp::{file_stamp, FileStamp};
 use std::cell::RefCell;
@@ -15,12 +15,40 @@ type Rect = [usize; 4];
 const MAX_BYTES: usize = 32 << 20;
 const MAX_ENTRIES: usize = 64;
 
+#[derive(PartialEq)]
+pub(crate) struct MaskKey {
+    pub resolution: usize,
+    pub current: [f64; 6],
+    pub rect: [f64; 4],
+    pub alpha: bool,
+    pub inverted: bool,
+    pub base: f32,
+}
+
+enum Plane {
+    Color {
+        space: String,
+        authored: bool,
+        pixels: Pixels,
+    },
+    Coverage {
+        key: MaskKey,
+        samples: Vec<f32>,
+    },
+}
+impl Plane {
+    fn cost(&self) -> usize {
+        match self {
+            Self::Color { pixels, .. } => pixels.capacity() * size_of::<[f32; 4]>(),
+            Self::Coverage { samples, .. } => samples.capacity() * size_of::<f32>(),
+        }
+    }
+}
+
 struct Entry {
     stamp: FileStamp,
-    space: String,
-    authored: bool,
     rect: Rect,
-    pixels: Pixels,
+    plane: Plane,
     touched: bool,
 }
 
@@ -35,11 +63,41 @@ thread_local! {
     static CACHE: RefCell<Cache> = RefCell::default();
 }
 
-fn cost(pixels: &Pixels) -> usize {
-    pixels.capacity() * size_of::<[f32; 4]>()
-}
-
 impl Cache {
+    fn find<T>(
+        &mut self,
+        stamp: &FileStamp,
+        [x, y, w, h]: Rect,
+        read: impl Fn(&Plane, [usize; 3]) -> Option<T>,
+    ) -> Option<T> {
+        for i in (0..self.entries.len()).rev() {
+            let entry = &self.entries[i];
+            let [a, b, cw, ch] = entry.rect;
+            if entry.stamp == *stamp && x >= a && y >= b && x + w <= a + cw && y + h <= b + ch {
+                if let Some(value) = read(&entry.plane, [a, b, cw]) {
+                    let mut entry = self.entries.remove(i)?;
+                    entry.touched = true;
+                    self.entries.push_back(entry);
+                    return Some(value);
+                }
+            }
+        }
+        None
+    }
+
+    fn insert(&mut self, stamp: FileStamp, rect: Rect, plane: Plane) {
+        let bytes = plane.cost();
+        if bytes <= self.limit && self.reserve(bytes) {
+            self.entries.push_back(Entry {
+                stamp,
+                rect,
+                plane,
+                touched: true,
+            });
+            self.bytes += bytes;
+        }
+    }
+
     fn reserve(&mut self, extra: usize) -> bool {
         while self.bytes + extra > self.limit || (extra > 0 && self.entries.len() >= MAX_ENTRIES) {
             // A stack larger than the budget must not evict every layer
@@ -50,7 +108,7 @@ impl Cache {
             let Some(entry) = self.entries.pop_front() else {
                 break;
             };
-            self.bytes -= cost(&entry.pixels);
+            self.bytes -= entry.plane.cost();
         }
         true
     }
@@ -101,25 +159,14 @@ pub(crate) fn read(
         return Err("置入图像取样范围无效".into());
     }
     let (hit, limit) = CACHE.with_borrow_mut(|cache| {
-        let index = cache.entries.iter().rposition(|entry| {
-            let [a, b, cw, ch] = entry.rect;
-            entry.stamp == stamp
-                && entry.space == space
-                && entry.authored == authored
-                && x >= a
-                && y >= b
-                && x + w <= a + cw
-                && y + h <= b + ch
+        let hit = cache.find(&stamp, rect, |plane, origin| match plane {
+            Plane::Color {
+                space: s,
+                authored: a,
+                pixels,
+            } if s == space && *a == authored => Some((pixels.clone(), origin)),
+            _ => None,
         });
-        let hit = index
-            .and_then(|i| cache.entries.remove(i))
-            .map(|mut entry| {
-                entry.touched = true;
-                let [a, b, stride, _] = entry.rect;
-                let result = (entry.pixels.clone(), [a, b, stride]);
-                cache.entries.push_back(entry);
-                result
-            });
         (hit, cache.limit)
     });
     if let Some(hit) = hit {
@@ -143,18 +190,58 @@ pub(crate) fn read(
     let rect = [a, b, cw, ch];
     let pixels = Arc::new(placed_image_pixels(reader, space, authored, rect)?);
     CACHE.with_borrow_mut(|cache| {
-        let bytes = cost(&pixels);
-        if bytes <= cache.limit && cache.reserve(bytes) {
-            cache.entries.push_back(Entry {
-                stamp,
+        cache.insert(
+            stamp,
+            rect,
+            Plane::Color {
                 space: space.into(),
                 authored,
-                rect,
                 pixels: pixels.clone(),
-                touched: true,
-            });
-            cache.bytes += bytes;
-        }
+            },
+        );
     });
     Ok((pixels, [a, b, cw]))
+}
+
+/// Preserve an editing-grid margin around bitmap mask samples between mouse
+/// moves. The keys describe all input to the raw taps, not the mask strokes.
+pub(crate) fn mask(
+    stamp: Option<FileStamp>,
+    grid @ [side, resolution, x, y]: Rect,
+    key: MaskKey,
+    read: impl FnOnce(Rect) -> Result<Vec<f32>, Box<dyn std::error::Error>>,
+) -> Result<Vec<f32>, Box<dyn std::error::Error>> {
+    let Some(stamp) = stamp else {
+        return read(grid);
+    };
+    let crop = |samples: &[f32], [a, b, stride]: [usize; 3]| {
+        let mut out = Vec::with_capacity(side * side);
+        for dy in 0..side {
+            let pos = (y - b + dy) * stride + x - a;
+            out.extend_from_slice(&samples[pos..pos + side]);
+        }
+        out
+    };
+    let hit = CACHE.with_borrow_mut(|cache| {
+        cache.find(&stamp, [x, y, side, side], |plane, origin| match plane {
+            Plane::Coverage { key: k, samples } if *k == key => Some(crop(samples, origin)),
+            _ => None,
+        })
+    });
+    if let Some(hit) = hit {
+        return Ok(hit);
+    }
+    let span = (side + 128).min(resolution);
+    let bytes = span * span * size_of::<f32>();
+    if !CACHE.with_borrow_mut(|cache| bytes <= cache.limit / 2 && cache.reserve(bytes)) {
+        return read(grid);
+    }
+    let a = x.saturating_sub(64).min(resolution - span);
+    let b = y.saturating_sub(64).min(resolution - span);
+    let samples = read([span, resolution, a, b])?;
+    let out = crop(&samples, [a, b, span]);
+    CACHE.with_borrow_mut(|cache| {
+        cache.insert(stamp, [a, b, span, span], Plane::Coverage { key, samples })
+    });
+    Ok(out)
 }

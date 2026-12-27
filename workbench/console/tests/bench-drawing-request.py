@@ -3,6 +3,8 @@
 From workbench/console, generate local fixtures with:
   ARACHNE_KEEP_TEST_DATA=1 node tests/m01-mask-8k.mjs
 
+For a short pan or an eyedropper drag, pass maskWindow.json or maskPoint.json
+with --pan 12. Each trial starts a fresh worker and includes its first decode.
 For placed-image previews, compare thumbnail.json, bounds.json or hue.json
 with --preview. Pass a trusted request (paths in its assets must still exist):
   python3 tests/bench-drawing-request.py path/to/after.json --tool ./arachne-paint-tools
@@ -46,6 +48,18 @@ def measure(tool, command, request):
         length = result.tell()
         if not length:
             raise SystemExit('Empty response (unsupported region or stack)')
+        if command == 'image-preview-worker':
+            result.seek(0)
+            for i in range(request.count(b'\n')):
+                header = result.read(12)
+                if len(header) != 12 or int.from_bytes(header[:8], 'little') != i + 1:
+                    raise SystemExit('Missing drawing reply')
+                field = int.from_bytes(header[8:], 'little')
+                if not field or field >> 30:
+                    raise SystemExit('Invalid drawing reply')
+                result.seek(field, 1)
+            if result.tell() != length:
+                raise SystemExit('Invalid drawing reply length')
         result.seek(0)
         digest = hashlib.sha256()
         for block in iter(lambda: result.read(1024 * 1024), b''):
@@ -59,6 +73,7 @@ def main():
     parser.add_argument('--tool', required=True, type=Path)
     parser.add_argument('--baseline', type=Path)
     parser.add_argument('--repeat', type=int, default=3)
+    parser.add_argument('--pan', type=int, help='number of windows moving 4 editing pixels right each step')
     parser.add_argument('--blur', type=float, help='add a Gaussian adjustment in editing pixels')
     action = parser.add_mutually_exclusive_group()
     action.add_argument('--preview', action='store_true')
@@ -88,8 +103,22 @@ def main():
             payload.update(imageWindow=args.grid, imageWindowOnly=True)
         else:
             payload.update(imageNativeRegion=args.native, imageExactSample=True)
-    request = json.dumps(payload, separators=(',', ':')).encode()
-    command = 'image-preview' if args.preview or args.grid or args.native else 'image-export'
+    if args.pan is not None:
+        window = payload.get('imageWindow', [])
+        if (not 2 <= args.pan <= 128 or len(window) not in (3, 4) or not payload.get('imageWindowOnly')
+                or window[0] + window[2] + 4 * (args.pan - 1) > 4096
+                or args.pan * window[2] * window[-1] > 256 * 1024 ** 2):
+            parser.error('pan requires 2 to 128 editing windows wholly on the canvas and at most 1 GiB total')
+        command = 'image-preview-worker'
+        lines = []
+        for i in range(args.pan):
+            step = dict(payload, imageWindow=[window[0] + i * 4, *window[1:]])
+            config = dict(command='image-preview', tileCacheBytes=32 << 20, input=step)
+            lines.append(json.dumps(dict(id=i + 1, config=config), separators=(',', ':')).encode() + b'\n')
+        request = b''.join(lines)
+    else:
+        request = json.dumps(payload, separators=(',', ':')).encode()
+        command = 'image-preview' if args.preview or args.grid or args.native else 'image-export'
     tools = {key: tool.resolve(strict=True) for key, tool in
              [('baseline', args.baseline), ('current', args.tool)] if tool}
     runs = {key: [] for key in tools}

@@ -3,7 +3,7 @@
 //! Query through the same inverse transforms as authored gradients and
 //! brush strokes. Keep exactly one or two bytes per source sample.
 use super::{texel, DocumentMask, MaskProjection, MaskWarpStep, DEFAULT_MASK_SPACE};
-use crate::document_png;
+use crate::document_png::{self, tile_cache};
 mod grid;
 mod wide;
 use indexmap::IndexMap;
@@ -152,7 +152,11 @@ impl Bitmap {
         let plane = if let Some(plane) = cached {
             plane
         } else {
-            let mut reader = document_png::open_raster(path)?;
+            let local = cache.is_none()
+                && mask.is_some_and(|m| {
+                    m.grid[0] <= 512 && m.grid[0] < m.grid[1] && m.warps.is_empty()
+                });
+            let (mut reader, stamp) = tile_cache::open(path, local)?;
             let (w, h) = reader.info().size();
             let wide = reader.output_color_type().1 == png::BitDepth::Sixteen;
             if let Some(mask) = mask.filter(|mask| {
@@ -165,11 +169,19 @@ impl Bitmap {
                     && mask.grid[0] <= 1024
                     && w as usize * h as usize >= 16 * mask.grid[0].pow(2)
             }) {
-                return Ok(Some(Self(Backing::Grid(grid::read(
-                    &mut reader,
-                    mask,
-                    record,
-                )?))));
+                let key = tile_cache::MaskKey {
+                    resolution: mask.grid[1],
+                    current: mask.current,
+                    rect,
+                    alpha: channel == Channel::Alpha,
+                    inverted,
+                    base: mask.base as f32,
+                };
+                let stamp = stamp.filter(|_| w * h >= 512 * 512);
+                let samples = tile_cache::mask(stamp, mask.grid, key, |grid| {
+                    grid::read(&mut reader, mask, grid, record)
+                })?;
+                return Ok(Some(Self(Backing::Grid(samples))));
             }
             let pixels = if wide {
                 Self::decode::<2>(&mut reader, channel, false)?.into_flattened()
