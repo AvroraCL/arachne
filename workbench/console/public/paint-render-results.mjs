@@ -6,6 +6,7 @@ import {renderRegionPixels} from './render-region.mjs';
 import {setSelectValue} from './paint-select.mjs';
 import {processRenderOptions,renderSamplePercent} from './uv-selection-geometry.mjs';
 import {jobViews} from './job-views.mjs';
+import {createRenderViewer} from './render-result-viewer.mjs';
 
 const statusLabels={queued:'排队中',running:'渲染中',completed:'已完成',cancelled:'已取消',failed:'失败',interrupted:'已中断'};
 const framingLabel={auto:'完整模型',viewport:'当前视口',saved:'工程渲染相机'};
@@ -21,7 +22,7 @@ export function pendingRenderFor(jobs,revision,settings){
 
 export function createPaintRenderResults({read,run,post,settings,camera,openSettings,openExport}){
   const $=id=>document.getElementById(id),dialog=$('paint-render-dialog'),error=$('paint-render-error');
-  const list=$('paint-render-list'),info=$('paint-render-info'),image=$('paint-render-image'),sampling=$('paint-render-samples');
+  const list=$('paint-render-list'),info=$('paint-render-info'),viewer=createRenderViewer(dialog);
   const download=$('paint-render-download'),report=$('paint-render-report'),log=$('paint-render-log');
   const passes=$('paint-render-passes'),format=$('paint-render-format');
   const pngSpace=$('paint-render-png-space');fillPngSpaceSelect(pngSpace);
@@ -74,8 +75,6 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
     cancel.hidden=!plan.active;cancel.disabled=blocked;
     retry.hidden=!plan.retry||!!selected?.extensionRenderer;retry.disabled=blocked||plan.pending;
     const progress=plan.active?selected.progress:null;
-    sampling.hidden=!plan.sampling;
-    if(plan.sampling){sampling.max=progress.total;sampling.value=progress.sample;}
     const detail=selected?[
       selected.paintSettings?.viewLayer,selected.renderBookmark?.name,
       selected.extensionRenderer&&plan.retry?'请从插件重新提交渲染':plan.retryNotice,
@@ -91,21 +90,18 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
       selected.render?.oidn?'已使用 OIDN 降噪':'',
       selected.render?.textureSampling?.reduced
         ?'受设备或内存预算限制，实际贴图最大尺寸 '+selected.render.textureSampling.atlas.join(' × '):'',
-      result&&result.id!==selected.id?`画面显示最近成功的结果　r${result.revision}`:'',
     ].filter(Boolean).join('\n'):'渲染会使用工程当前的模型、材质和 4K 贴图。';
     if(info.textContent!==detail)info.textContent=detail;
     log.hidden=!selected;
     if(selected)log.href=`/api/projects/${projectId}/jobs/${selected.id}/files/run.log`;
-    image.hidden=download.hidden=report.hidden=!result;
+    viewer.show(projectId,selected,result,detail);
+    download.hidden=report.hidden=!result;
     showRenderPassDownload(passes,result);
     showCompositor($('open-compositor'),projectId,result,jobs);
-    $('paint-render-placeholder').hidden=!!result;
     if(result){
-      if(image.getAttribute('src')!==result.renderUrl)image.src=result.renderUrl;
-      image.alt=`工程修订 r${result.revision} 的渲染结果`;
       showRenderDownload(download,result,doc.name);
       report.href=result.validationUrl;
-    }else image.removeAttribute('src');
+    }else{download.removeAttribute('href');report.removeAttribute('href');}
     const visible=plan.visible.map(index=>jobs[index]);
     const key=JSON.stringify([selected?.id,visible.map(job=>[job.id,job.status])]);
     if(listKey!==key){
@@ -161,6 +157,7 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
     setSelectValue(format,preferences.fileFormat==='OPEN_EXR'?(preferences.bitDepth===32?'exr32':'exr16'):preferences.bitDepth===16?'png16':'png');
     setSelectValue(pngSpace,preferences.pngSpace??'srgb');
     setSelectValue(space,preferences.exrSpace??defaultExrSpace);
+    viewer.showTasks(false);
     dialog.showModal();sync();
   };
   background.onclick=()=>{

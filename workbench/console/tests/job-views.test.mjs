@@ -46,7 +46,7 @@ test('monitor and render results agree about plugin authorization and pending re
   }
 });
 
-test('render queue announces the running job and displays the latest successful image after a failure',()=>{
+test('render queue announces the running job without displaying an unrelated image after failure',()=>{
   const jobs=[
     {id:'queued',type:'paint-render',status:'queued'},
     {id:'running',type:'paint-export',status:'running',progress:{phase:'sample',sample:2,total:3}},
@@ -60,7 +60,12 @@ test('render queue announces the running job and displays the latest successful 
   assert.equal(renderSamplePercent(undefined,3),null);
   assert.equal(renderSamplePercent(4,3),100);
   assert.equal(plan.selected,14);
-  assert.equal(plan.result,2);
+  assert.equal(plan.result,null);
+  jobs[1].type='paint-render';
+  const live=jobViews(jobs,{view:'render',project:true,details:true});
+  assert.equal(live.selected,1);
+  assert.equal(live.result,null);
+  assert.equal(jobViews(jobs,{view:'render',project:true,details:true,selected:'ok-0'}).result,2);
   assert.equal(plan.visible.length,13);
   assert.equal(plan.visible.at(-1),14);
   assert.equal(plan.retry,true);
@@ -78,7 +83,7 @@ test('retired render jobs keep their history and no longer offer frozen retry',(
   const stopped=selected=>jobViews(jobs,{view:'monitor',filter:'stopped',revision:4,selected});
   const old=jobViews(jobs,{view:'render',project:true,details:true,selected:'old-failed'});
   assert.equal(old.selected,0);
-  assert.equal(old.result,2);
+  assert.equal(old.result,null);
   assert.equal(old.retry,false);
   assert.match(old.retryNotice,/旧版渲染器/);
   assert.equal(stopped('old-export').retry,false);

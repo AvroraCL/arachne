@@ -12,6 +12,7 @@ import {channelSpecs} from './paint-channels.mjs';
 import {createPathTracingEngine} from './path-tracing-engine.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
 import {renderAppearanceDefaults} from './render-appearance.mjs';
+import {createSamplePreview} from './render-sample-preview.mjs';
 import {createStudioGround,placeStudioGround,studioGroundVisible,syncStudioFloor,projectLightRig,projectEnvironment} from './path-trace-lighting.mjs';
 import {applyProjectLens,projectFrame} from './path-trace-camera.mjs';
 import {useRenderTextureAtlas} from './render-texture-atlas.mjs';
@@ -185,7 +186,7 @@ async function downloadLinearExr(renderer,target,settings,region,band){
 
 // Submission is asynchronous. Keep at most two batches in flight and
 // publish completed samples, never the number of draws queued in WebGL.
-async function sampleFrame(engine,gl,settings,index=0,total=1){
+async function sampleFrame(engine,gl,settings,index,total,preview){
   const batch=Math.min(8,Math.max(1,Math.floor(1024*1024/(settings.width*settings.height))));
   const queue=[];
   let sample=0,reported=0,reportedAt=0,yieldedAt=0;
@@ -203,7 +204,8 @@ async function sampleFrame(engine,gl,settings,index=0,total=1){
     if(shouldReportRenderSample(reported,count,settings.samples,now-reportedAt)){
       reported=count;
       reportedAt=now;
-      await globalThis.reportRenderSample(Math.floor((index*settings.samples+count)/total));
+      const finishBand=total>1&&count===settings.samples;
+      return globalThis.reportRenderSample(Math.floor((index*settings.samples+count)/total),finishBand);
     }
   }
   try{
@@ -219,14 +221,19 @@ async function sampleFrame(engine,gl,settings,index=0,total=1){
           if(!sync)throw Error('路径追踪过程中图形设备连接中断');
           queue.push({sync,count:sample});
           gl.flush();
-          if(queue.length===2)await collect();
+          if(queue.length===2&&await collect()){
+            // The next batch is already submitted. Wait for its fence before
+            // showing the accumulation buffer, never a partially updated tile.
+            await collect();
+            preview(sample);
+          }
         }
       }else if(engine.samples===before||performance.now()-yieldedAt>=32){
         await new Promise(resolve=>setTimeout(resolve,0));
         yieldedAt=performance.now();
       }
     }
-    while(queue.length)await collect();
+    while(queue.length)if(await collect())preview(sample);
     return sample;
   }finally{
     for(const {sync} of queue)gl.deleteSync(sync);
@@ -287,6 +294,7 @@ export async function renderImage(input){
     shading.draw(root,input.objectShading,()=>engine.setScene(scene,camera));
     syncStudioFloor(engine,ground);
     let sample;
+    const preview=createSamplePreview(renderer,engine,settings,region,appearance,bands);
     if(!exr)setPngOutputSpace(engine._quad.material,settings.pngSpace);
     for(const [i,band] of bands.entries()){
       if(band.size!==settings.height){
@@ -295,7 +303,7 @@ export async function renderImage(input){
         engine.updateCamera();
         engine.reset();
       }
-      sample=await sampleFrame(engine,gl,settings,i,bands.length);
+      sample=await sampleFrame(engine,gl,settings,i,bands.length,count=>preview(i,count));
       checkRenderedFrame(renderer);
       if(settings.oidn)await denoiseFrame(renderer,completedPathTraceTarget(engine),settings.transparent);
       if(exr&&settings.multilayer){

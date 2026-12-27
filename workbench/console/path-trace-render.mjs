@@ -8,6 +8,7 @@ import {promisify} from 'node:util';
 import {hardwareRenderArgs,launchRenderBrowser} from './render-browser.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {openRenderInputs} from './path-trace-inputs.mjs';
+import {openRenderPreview} from './render-preview.mjs';
 import {textureLabel} from './public/paint-channels.mjs';
 export {pathTraceOptions} from './render-options.mjs';
 
@@ -62,12 +63,12 @@ export function renderWatchdog(expire,delay=30*60*1000){
   };
 }
 
-async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,registerBrowser,pngFile,exrFile,memoryMiB:budget}){
+async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,registerBrowser,pngFile,exrFile,memoryMiB:budget,previewJob}){
   // A worker may be assigned only part of host memory. Never raise the host limit.
   const memoryMiB=Number.isSafeInteger(budget)&&budget>0
     ?Math.min(budget,capacity.memoryMiB):capacity.memoryMiB;
   signal?.throwIfAborted();
-  let inputs,browser,closing,timeout,expired=false;
+  let inputs,browser,closing,timeout,preview,expired=false;
   const closeBrowser=()=>closing??=browser?.close().catch(()=>{});
   const onAbort=()=>void closeBrowser();
   try{
@@ -85,6 +86,7 @@ async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,re
     signal?.throwIfAborted();
     const {origin,headers:inputHeaders}=inputs;
     const page=await browser.newPage({serviceWorkers:'block'});
+    if(previewJob)preview=openRenderPreview(previewJob.project,previewJob.id);
     // Three.js rejects failed image loads with a DOM Event. Keep network
     // details by URL so a cancelled sibling cannot mask the failing texture.
     const failures=new Map();
@@ -110,6 +112,11 @@ async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,re
       const url=new URL(route.request().url());
       if(url.origin!==origin)return route.abort();
       const name=url.pathname;
+      if(preview&&name==='/render-preview'&&route.request().method()==='POST'){
+        const value=name=>Number(url.searchParams.get(name));
+        preview.publish(value('sample'),route.request().postDataBuffer(),value('band'),value('bands'));
+        return route.fulfill({status:204});
+      }
       if(name==='/')return route.fulfill({contentType:'text/html',body:
         '<!doctype html><meta charset="utf-8"><script type="importmap">'+JSON.stringify(importMap)+'</script>'});
       if(oidn&&name==='/denoise-oidn'&&!url.search&&route.request().method()==='POST'){
@@ -129,7 +136,10 @@ async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,re
         return route.fulfill({path:path.join(root,'node_modules',name.slice('/vendor/'.length)),contentType:'text/javascript'});
       return route.abort();
     });
-    await page.exposeFunction('reportRenderSample',n=>{timeout.sample(n);return onSample?.(n);});
+    await page.exposeFunction('reportRenderSample',async (n,finishBand)=>{
+      timeout.sample(n);await onSample?.(n);
+      return preview?.wanted(finishBand)??false;
+    });
     // A fixed blue-noise sequence only for repeatable CPU regression images.
     if(cpu&&process.env.ARACHNE_REGRESSION_RENDER==='1')await page.addInitScript(()=>{
       let state=0x41c6ce57;
@@ -193,6 +203,7 @@ async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,re
     throw error;
   }finally{
     timeout?.stop();
+    preview?.close();
     signal?.removeEventListener('abort',onAbort);
     await Promise.all([closeBrowser(),inputs?.close()]);
     registerBrowser?.(null);

@@ -2565,6 +2565,7 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
     }
     stage(j,'路径追踪渲染冻结修订');
     const result=await renderPathTrace(renderer,files,{glassMaps,signal,pngFile,exrFile:path.join(pending,'render.exr'),
+      previewJob:{project:j.projectId,id:j.id},
       onDenoise:()=>{stage(j,'OIDN · 正在降噪');update(j,{progress:{phase:'denoise'}});},
       onFallback:()=>{stage(j,'显卡不可用，正在用 CPU 重新渲染');update(j,{progress:{phase:'fallback'}});},
       onSample:sample=>{

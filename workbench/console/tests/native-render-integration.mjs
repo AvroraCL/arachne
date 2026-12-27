@@ -214,8 +214,11 @@ try{
   const renderDialog=page.locator('#paint-render-dialog');
   await page.locator('details.paint-menu').filter({has:page.locator('#open-paint-render')}).locator('summary').click();
   await page.locator('#open-paint-render').click();
+  assert.ok((await renderDialog.boundingBox()).width>=page.viewportSize().width-2);
+  await renderDialog.locator('#paint-render-history').click();
   await renderDialog.locator('[data-job="'+oldJob+'"]').click();
-  await renderDialog.getByText(/旧版渲染器.+重新出图/).waitFor();
+  await renderDialog.locator('#paint-render-placeholder').filter({hasText:/旧版渲染器.+重新出图/}).waitFor();
+  assert.equal(await renderDialog.locator('#paint-render-image').getAttribute('src'),null);
   assert.equal(await page.locator('#retry-paint-render').isVisible(),false);
   assert.equal(await page.locator('#start-paint-render').isEnabled(),true);
   await page.locator('#close-paint-render').click();
@@ -226,8 +229,19 @@ try{
   const firstSample=await until(async()=>sampleInTitle(await badge.getAttribute('title')),renderTimeout);
   await until(async()=>sampleInTitle(await badge.getAttribute('title'))>firstSample);
   await badge.click();
-  await renderDialog.locator('#paint-render-samples:visible').waitFor();
-  assert.equal(await renderDialog.locator('#paint-render-image').getAttribute('src'),rendered.renderUrl);
+  const preview=renderDialog.locator('#paint-render-image');
+  const live=async()=>preview.evaluate(img=>img.complete&&img.naturalWidth&&img.src.startsWith('blob:')?img.src:null);
+  const firstFrame=await until(live);
+  await until(async()=>{const url=await live();return url&&url!==firstFrame;});
+  assert.match(await renderDialog.locator('#paint-render-samples').innerText(),/采样 \d+ \/ 4096/);
+  assert.equal(await renderDialog.locator('#paint-render-download').getAttribute('href'),null);
+  await renderDialog.locator('#paint-render-actual').click();
+  assert.equal(await renderDialog.locator('#paint-render-zoom').innerText(),'100%');
+  await renderDialog.locator('#paint-render-history').click();
+  await renderDialog.locator('[data-job="'+rendered.id+'"]').click();
+  assert.equal(await preview.getAttribute('src'),rendered.renderUrl);
+  await renderDialog.locator('[data-job="'+longRender.id+'"]').click();
+  await until(live);
   const [cancelResponse]=await Promise.all([
     page.waitForResponse(response=>new URL(response.url()).pathname===route+'/paint/render-cancel',{timeout:10_000}),
     renderDialog.locator('#cancel-paint-render').click()
@@ -235,6 +249,8 @@ try{
   assert.equal((await cancelResponse.json()).status,'cancelled');
   await until(async()=>(await api(route+'/jobs/'+longRender.id)).status==='cancelled');
   await badge.waitFor({state:'hidden'});
+  await preview.waitFor({state:'hidden'});
+  assert.equal((await fetch(origin+route+'/jobs/'+longRender.id+'/preview')).status,204);
   assert.deepEqual(oldRequests,[]);
   await assert.rejects(fs.stat(marker),{code:'ENOENT'});
   console.log('PASS legacy compatibility, native viewport, eight 4K maps, PNG, browser sampling progress, and cancellation');

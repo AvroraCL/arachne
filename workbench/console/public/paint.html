@@ -685,19 +685,26 @@
   <form method="dialog" class="legacy-model-actions"><button autofocus>知道了</button></form>
 </dialog>
 <dialog id="paint-render-dialog" aria-labelledby="paint-render-title">
-  <header><strong id="paint-render-title">路径追踪出图</strong><button id="close-paint-render" type="button" autofocus>关闭</button></header>
+  <header>
+    <strong id="paint-render-title">渲染结果</strong>
+    <button id="paint-render-fit" type="button" title="适应窗口 · Home">适应</button>
+    <button id="paint-render-actual" type="button" title="实际像素 · 1">1:1</button>
+    <small id="paint-render-zoom"></small>
+    <div id="paint-render-samples" role="status"></div>
+    <button id="cancel-paint-render" type="button" hidden>取消渲染</button>
+    <button id="retry-paint-render" type="button" hidden>重试此修订</button>
+    <button id="paint-render-history" type="button" aria-expanded="false" aria-controls="paint-render-tasks">任务记录</button>
+    <button id="close-paint-render" type="button" autofocus>关闭</button>
+  </header>
+  <p id="paint-render-error" role="alert"></p>
   <div class="paint-render-body">
-    <section class="paint-render-image" aria-label="渲染结果">
-      <img id="paint-render-image" alt="渲染结果" decoding="async" hidden>
+    <section class="paint-render-image" aria-label="渲染画布" tabindex="0">
+      <img id="paint-render-image" alt="渲染结果" decoding="async" draggable="false" hidden>
       <p id="paint-render-placeholder">还没有渲染结果</p>
     </section>
-    <section class="paint-render-tasks" aria-label="渲染任务">
-      <div id="paint-render-info" role="status"></div>
-      <progress id="paint-render-samples" aria-label="实际采样进度" hidden></progress>
-      <p id="paint-render-error" role="alert"></p>
+    <section id="paint-render-tasks" class="paint-render-tasks" aria-label="渲染任务" hidden>
+      <div id="paint-render-info"></div>
       <div class="paint-render-actions">
-        <button id="cancel-paint-render" type="button" hidden>取消渲染</button>
-        <button id="retry-paint-render" type="button" hidden>重试此修订</button>
         <a id="paint-render-log" target="_blank" rel="noopener" hidden>查看日志</a>
       </div>
       <div id="paint-render-list" aria-label="最近的出图任务"></div>

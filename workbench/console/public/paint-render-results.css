@@ -12,34 +12,39 @@
   background:var(--paint-focus,#969696);pointer-events:none
 }
 #paint-render-dialog{
-  width:min(880px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:0;
+  width:100vw;height:100dvh;max-width:none;max-height:none;padding:0;margin:0;
   border:0;border-radius:var(--chrome-dialog-radius,8px);background:var(--chrome-dialog-bg,#282828);
   color:var(--chrome-text);box-shadow:var(--chrome-dialog-shadow,0 16px 44px #00000088,0 0 0 1px #ffffff10);overflow:hidden
 }
-#paint-render-dialog[open]{display:flex;flex-direction:column}
+#paint-render-dialog[open]{display:flex;flex-direction:column;border-radius:0}
 #paint-render-dialog::backdrop{background:var(--chrome-backdrop,#0000007a)}
 #paint-render-dialog>header,#paint-render-dialog>footer{
   display:flex;align-items:center;justify-content:space-between;flex:none;gap:8px;
   min-height:38px;padding:5px 10px;font-size:13px
 }
-#paint-render-dialog>header{background:var(--chrome-header);border-bottom:1px solid var(--chrome-line)}
+#paint-render-dialog>header{background:var(--chrome-header);border-bottom:1px solid var(--chrome-line);gap:5px;flex-wrap:wrap}
+#paint-render-title{margin-right:8px}
+#paint-render-samples{flex:1;text-align:center;font-size:12px;font-variant-numeric:tabular-nums;color:var(--ui-text,#ddd);text-wrap:balance}
+#paint-render-zoom{min-width:4em;font-variant-numeric:tabular-nums}
+#paint-render-dialog [hidden]{display:none}
 #paint-render-dialog>footer{flex-wrap:wrap;border-top:1px solid var(--chrome-line)}
 #paint-render-dialog>footer small{color:#bdbdbd}
 #paint-render-devices{display:block;margin-top:2px;font-size:11px;color:#a6a6a6}
-.paint-render-body{
-  display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,26%);
-  min-height:0;overflow:auto;overscroll-behavior:contain
+#paint-render-dialog .paint-render-body{
+  display:flex;flex:1;position:relative;min-height:0;overflow:hidden;scrollbar-gutter:auto
 }
 .paint-render-image{
-  display:grid;place-items:center;min-width:0;min-height:min(400px,50dvh);
-  margin:0;background:#1c1c1c;color:#aaa
+  flex:1;position:relative;display:grid;place-items:center;min-width:0;min-height:0;
+  overflow:hidden;touch-action:none;user-select:none;background:#191919;color:#ccc
 }
-.paint-render-image img{display:block;max-width:100%;max-height:65dvh;object-fit:contain}
-.paint-render-image img[hidden]{display:none}
-.paint-render-tasks{min-width:0;padding:10px;border-left:1px solid var(--chrome-line);font-size:12px;line-height:1.55}
+.paint-render-image img{display:block;position:absolute;top:50%;left:50%;max-width:none;max-height:none;
+  cursor:grab;background:repeating-conic-gradient(#343434 0 25%,#404040 0 50%) 0/20px 20px}
+.paint-render-image img:active{cursor:grabbing}
+#paint-render-placeholder{white-space:pre-line;text-align:center;line-height:2;padding:16px;overflow-wrap:anywhere}
+.paint-render-tasks{width:min(290px,40vw);overflow:auto;padding:10px;border-left:1px solid var(--chrome-line);
+  background:var(--chrome-dialog-bg,#282828);font-size:12px;line-height:1.55}
 #paint-render-info{white-space:pre-line;overflow-wrap:anywhere}
-#paint-render-samples{width:100%;height:6px;accent-color:var(--paint-focus)}
-#paint-render-error{margin:4px 0;color:#eea38f;overflow-wrap:anywhere}
+#paint-render-error{margin:4px 10px;color:#eea38f;overflow-wrap:anywhere}
 #paint-render-error:empty{display:none}
 .paint-render-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
 .paint-render-tasks>.paint-render-actions{margin:6px 0 10px}
@@ -60,7 +65,11 @@
 }
 #paint-render-list button[aria-pressed=true]{background:var(--chrome-item-selected)}
 #paint-render-list small{color:#aaa}
-@media(max-width:570px){
-  .paint-render-body{grid-template-columns:minmax(0,1fr)}
-  .paint-render-tasks{border-left:0;border-top:1px solid var(--chrome-line)}
+@media(max-width:950px){
+  #paint-render-samples{order:1;flex-basis:100%;text-align:left}
+  #paint-render-dialog>header{justify-content:start}
+  #paint-render-history{margin-left:auto}
+  .paint-render-tasks{position:absolute;right:0;inset-block:0;width:min(290px,100%)}
+  #paint-render-dialog>footer{max-height:28dvh;overflow:auto}
+  #paint-render-dialog>footer>div{flex-wrap:wrap}
 }

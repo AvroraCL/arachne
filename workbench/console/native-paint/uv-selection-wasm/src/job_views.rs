@@ -239,15 +239,11 @@ fn render(jobs: &[Job<'_>], selected: Option<&str>, project: bool, details: bool
         .enumerate()
         .filter_map(|(index, job)| (job.kind == Kind::PaintRender).then_some(index))
         .collect::<Vec<_>>();
-    let selected = selection(jobs, &indices, selected).or_else(|| indices.first().copied());
-    let result = selected
-        .filter(|&index| jobs[index].has_result())
-        .or_else(|| {
-            indices
-                .iter()
-                .copied()
-                .find(|&index| jobs[index].has_result())
-        });
+    let selected = selection(jobs, &indices, selected)
+        .or_else(|| running.filter(|index| indices.contains(index)))
+        .or_else(|| indices.first().copied());
+    // A different revision must never stand in for an unfinished render.
+    let result = selected.filter(|&index| jobs[index].has_result());
     let job = selected.map(|index| &jobs[index]);
     let active = job.is_some_and(|job| job.status.active());
     let retry_notice = job.and_then(|j| j.retry_notice(jobs));

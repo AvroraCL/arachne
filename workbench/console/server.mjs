@@ -15,6 +15,7 @@ import {importModelProject,registerMeshEdit,updateProjectGlb} from './model-regi
 import {cliActivity} from './cli-activity.mjs';
 import {sendMeshPreview} from './mesh-wire.mjs';
 import {editProjectMesh,stopMeshWorker} from './mesh-edit.mjs';
+import {serveRenderPreview} from './render-preview.mjs';
 import {createPersonalLibrary} from './personal-library-store.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from './public/app-version.mjs';
 import {capacity,modelUploadLimit,planFileUpload} from './public/uv-selection-geometry.mjs';
@@ -801,6 +802,9 @@ const server=http.createServer(async(req,res)=>{
       return;
     }
     if(req.method==='GET'&&action==='paint'&&parts.length===4){sendPaintSnapshot(req,res,id,url);return;}
+    if(req.method==='GET'&&action==='jobs'&&parts.length===6&&parts[5]==='preview'){
+      serveRenderPreview(req,res,id,parts[4]);return;
+    }
     if(req.method==='GET'&&action==='jobs'&&parts.length===6&&parts[5]==='usage'){
       res.setHeader('Cache-Control','no-store');
       send(res,200,jobUsage(id,parts[4]));return;
