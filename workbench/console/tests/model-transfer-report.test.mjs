@@ -34,3 +34,11 @@ test('verified Blender reorder asks for confirmation without claiming changed ge
   assert.match(report,/Blender.*原工程顺序/);
   assert.doesNotMatch(report,/拓扑或 UV 已改变/);
 });
+test('Blender edit summary lists examples without splitting lines on model names',()=>{
+  const edits=Object.fromEntries(Array.from({length:11},(_,i)=>[i,{object:'Part '+i,kind:i?'uv':'positions'}]));
+  const report=transferReport([base],{'Part 0':'陶瓷\n上盖'},true,edits);
+  assert.match(report,/陶瓷 上盖（物体 #0）.*顶点移动/);
+  assert.match(report,/Part 1.*UV 调整/);
+  assert.match(report,/另有 3 个物体/);
+  assert.doesNotMatch(report,/Part 8/);
+});

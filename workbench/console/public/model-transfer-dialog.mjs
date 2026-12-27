@@ -1,7 +1,7 @@
 import {transferExamples,transferReport} from './model-transfer-report.mjs';
 import {transferView} from './model-transfer-view.mjs';
 
-export function reviewTransfer({file,summary,names,restoredOrder}){
+export function reviewTransfer({file,summary,names,restoredOrder,orderChanges}){
   const samples=summary.flatMap(row=>transferExamples(row,names));
   const missed=summary.reduce((n,r)=>n+r.missed,0);
   const dialog=document.createElement('dialog');
@@ -21,7 +21,7 @@ export function reviewTransfer({file,summary,names,restoredOrder}){
   const viewport=get('.transfer-stage'),status=get('output'),list=get('.transfer-list');
   get('header span').textContent=file.name;
   get('strong').textContent=missed+' 个面未匹配'+(samples.length<missed?'，显示 '+samples.length+' 个示例':'');
-  get('details div').textContent=transferReport(summary,names,restoredOrder);
+  get('details div').textContent=transferReport(summary,names,restoredOrder,orderChanges);
   let view,selected;
   const focus=get('[data-focus]'),fit=get('[data-fit]');
   focus.onclick=()=>view?.fit(true);fit.onclick=()=>view?.fit(false);

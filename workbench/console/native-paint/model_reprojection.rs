@@ -114,6 +114,38 @@ struct Acc {
     origins: Vec<destination::Run>,
 }
 impl Acc {
+    fn push(
+        &mut self,
+        node: usize,
+        primitive: usize,
+        index: usize,
+        src: [UV; 3],
+        target: [UV; 3],
+    ) -> Result<()> {
+        if self.from.len() + 24 > 128 << 20 {
+            return Err("UV 对应表超过 128 MiB".into());
+        }
+        if index == 0
+            || self
+                .origins
+                .last()
+                .is_none_or(|r| r.location(self.from.len() / 24) != [node, primitive, index])
+        {
+            self.origins.push(destination::Run::new(
+                self.from.len() / 24,
+                node,
+                primitive,
+                index,
+            ));
+        }
+        for (buf, points) in [(&mut self.from, src), (&mut self.to, target)] {
+            for v in points.into_iter().flatten() {
+                buf.extend((v as f32).to_le_bytes())
+            }
+        }
+        Ok(())
+    }
+
     // Keep the original first failure (also used by hard stops). Within
     // the same fixed receipt budget, prefer a new object, then primitive,
     // then a new cause on that primitive over adjacent identical failures.
@@ -263,34 +295,33 @@ fn match_faces(
             _ => Err(patch::OVERLAP),
         };
         match src {
-            Ok(src) => {
-                if acc.from.len() + 24 > 128 << 20 {
-                    return Err("UV 对应表超过 128 MiB".into());
-                }
-                if index == 0
-                    || acc
-                        .origins
-                        .last()
-                        .is_none_or(|r| r.location(acc.from.len() / 24) != [node, primitive, index])
-                {
-                    acc.origins.push(destination::Run::new(
-                        acc.from.len() / 24,
-                        node,
-                        primitive,
-                        index,
-                    ));
-                }
-                for (buf, points) in [(&mut acc.from, src), (&mut acc.to, f.uv)] {
-                    for v in points.into_iter().flatten() {
-                        buf.extend((v as f32).to_le_bytes())
-                    }
-                }
-            }
+            Ok(src) => acc.push(node, primitive, index, src, f.uv)?,
             Err(reason) => acc.miss([node, primitive, index], reason),
         }
     }
     acc.removed += used.into_iter().filter(|x| !*x).count();
     Ok(())
+}
+
+// An order recovery has already checked every corner. Position edits
+// bind paint by the preserved UVs, not by proximity to the original mesh.
+// UV edits still require the ordinary unambiguous surface projection.
+fn collect_faces(
+    old: &[Face],
+    new: &[Face],
+    node: usize,
+    primitive: usize,
+    direct_uv: bool,
+    acc: &mut Acc,
+) -> Result<()> {
+    if direct_uv {
+        for (index, (src, dst)) in old.iter().zip(new).enumerate() {
+            acc.push(node, primitive, index, src.uv, dst.uv)?;
+        }
+        Ok(())
+    } else {
+        match_faces(old, new, node, primitive, acc)
+    }
 }
 
 // A second material can need an update while this one is periodic and
@@ -331,8 +362,7 @@ pub(super) fn plan(
         for &(left, right) in &parts {
             let src = old.primitive(left)?;
             let dst = new.primitive(right)?;
-            if !same_surface(&src, &dst)
-                && !(restored_order && super::reorder::same_corners(&src, &dst))
+            if !same_surface(&src, &dst) && !(restored_order && super::reorder::same_uv(&src, &dst))
             {
                 unchanged = false;
                 break;
@@ -355,13 +385,23 @@ pub(super) fn plan(
         }
         let mut a = Acc::default();
         for (left, right) in parts {
-            match_faces(
-                &faces(&old.primitive(left)?, false)?,
-                &faces(&new.primitive(right)?, false)?,
+            let src = old.primitive(left)?;
+            let dst = new.primitive(right)?;
+            collect_faces(
+                &faces(&src, false)?,
+                &faces(&dst, false)?,
                 right.node,
                 right.primitive,
+                restored_order && super::reorder::same_uv(&src, &dst),
                 &mut a,
             )?;
+            if restored_order && a.missed > 0 {
+                return Err(format!(
+                    "「{material}」无法唯一匹配，请恢复原物体顺序后再更新{}",
+                    labels.first_issue(&a)
+                )
+                .into());
+            }
         }
         if a.from.is_empty() {
             return Err(format!(
@@ -682,6 +722,7 @@ pub(super) fn retain_tiles(
     input: crate::registered_glb::RegistrationSource<'_>,
     materials: &[String],
     output: &std::path::Path,
+    restored_order: bool,
 ) -> Result<Vec<Transfer>> {
     use serde_json::{json, Value};
     let new = &input.model;
@@ -726,7 +767,14 @@ pub(super) fn retain_tiles(
             .map(|i| initial.as_ref().map_or([0.; 2], |uv| uv.vector(i)))
             .collect();
         if !direct {
-            match_faces(&from, &to, b.node, b.primitive, &mut part)?;
+            collect_faces(
+                &from,
+                &to,
+                b.node,
+                b.primitive,
+                restored_order && super::reorder::same_uv(&source, &target),
+                &mut part,
+            )?;
             if part.missed > 0 {
                 return Err(format!(
                     "「{name}」有 {} 个 UDIM 面无法唯一匹配，未更新{}",

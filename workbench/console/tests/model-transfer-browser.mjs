@@ -6,7 +6,7 @@ import net from 'node:net';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 
-export async function verifyTransferDialog(directory,id,next,areas,renamed){
+async function withTransferBrowser(directory,id,check){
   const socket=net.createServer().listen(0,'127.0.0.1');
   await once(socket,'listening');
   const {port}=socket.address(),base='http://127.0.0.1:'+port;
@@ -43,6 +43,15 @@ export async function verifyTransferDialog(directory,id,next,areas,renamed){
       await page.locator('#update-project-model').click();
       await (await chooser).setFiles({name,mimeType:'model/gltf-binary',buffer});
     }
+    await check({page,choose,until,requests,serverBefore,serverRead});
+    assert.deepEqual(errors,[]);
+  }finally{
+    await browser?.close();server.stdin.end();await stopped;
+  }
+}
+
+export async function verifyTransferDialog(directory,id,next,areas,renamed){
+  await withTransferBrowser(directory,id,async({page,choose,until,requests,serverBefore,serverRead})=>{
     await choose('换模检查.glb',next);
     const dialog=page.locator('.transfer-review');
     await dialog.waitFor();
@@ -91,9 +100,34 @@ export async function verifyTransferDialog(directory,id,next,areas,renamed){
     assert.equal(requests.length,5);
     assert.equal(await dialog.count(),0);
     assert.deepEqual(await serverRead(),serverBefore);
-    assert.deepEqual(errors,[]);
     console.log('PASS M-01 transfer inspector cancel preserved revision',serverBefore.revision);
-  }finally{
-    await browser?.close();server.stdin.end();await stopped;
-  }
+  });
+}
+
+export async function verifyBlenderReorder(directory,id,moved,uv,both){
+  await withTransferBrowser(directory,id,async({page,choose,until,requests,serverBefore,serverRead})=>{
+    const status=page.locator('#status');
+    async function confirm(data,accept){
+      const waiting=page.waitForEvent('dialog');
+      await choose('Blender.glb',data);
+      const modal=await waiting;
+      const message=modal.message();
+      if(accept)await modal.accept();else await modal.dismiss();
+      assert.match(message,/Blender.*原工程顺序/);
+      return message;
+    }
+    assert.match(await confirm(moved,false),/物体 #2.*顶点移动/);
+    await until(async()=>await status.textContent()==='已取消迁移，原工程未修改','取消顺序恢复');
+    assert.deepEqual(await serverRead(),serverBefore);
+    await choose('双重改动.glb',both);
+    await until(async()=>/Dorsal.*位置和 UV 同时变化/.test(await status.textContent()),'阻止双重改动');
+    assert.deepEqual(await serverRead(),serverBefore);
+    assert.match(await confirm(uv,true),/物体 #2.*UV 调整/);
+    await until(async()=>await status.textContent()==='工程模型已更新，可撤销','确认 UV 更新');
+    const saved=await serverRead();
+    assert.equal(saved.revision,serverBefore.revision+1);
+    assert.equal(saved.paint.uvTransfers.at(-1).material,'Porcelain');
+    assert.equal(requests.length,7);
+    console.log('PASS M-01 Blender GLB cancel, reject, confirm');
+  });
 }

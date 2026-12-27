@@ -119,7 +119,9 @@ When revising an array or similar modifier, the workbench replays downstream sel
 
 Save a copy, apply pending modeling transforms and update the GLB from the File menu. Keep object names, hierarchy and material slots in order. If the UVs, triangle indices or vertex count changed, review the matched and unmatched face counts before confirming. Layers, masks and strokes remain editable. Cancel leaves the original untouched and you can undo an applied update.
 
-Blender may reorder objects on export. If the preview offers to restore the project order, confirm to do so on a copy. The input GLB stays untouched. This works for a single static scene with independent meshes, no parent hierarchy and unique names for objects, meshes and materials. Object transforms, per-primitive material assignments, triangle positions and UVs must match. Restore the original order first if you edited geometry or use shared meshes.
+Blender may reorder objects on export. If the preview offers to restore the project order, confirm to do so on a copy. The input GLB stays untouched. This works for a single static scene with independent meshes, no parent hierarchy and unique names for objects, meshes and materials. Keep object transforms, triangle order and per-primitive material assignments intact.
+
+In Blender Edit Mode, moving vertices on an object preserves paint when UVs are unchanged. Editing only its UVs allows paint transfer after preflight. You can make the two kinds of edits on different objects in one update. Check the object examples in the confirmation prompt. For both edits on the same object, update in two passes. If correspondence is ambiguous or a triangle collapses or flips, inspect the indicated object and primitive. Restore the original order first for shared meshes.
 
 If the original material is missing, restore its name in the source file. If it still exists, assign it to the indicated object and primitive again. Unresolved names or assignments block the update.
 

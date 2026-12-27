@@ -335,7 +335,7 @@ fn verify_materials(config: &Config, metadata: &SceneMetadata) -> Result<()> {
 
 // Keep both names visible in the short registration error receipt, even for
 // long imported identifiers. Do not let a model name split the error line.
-fn display_label(name: &str) -> String {
+pub(crate) fn display_label(name: &str) -> String {
     let mut chars = name.chars().filter(|c| !c.is_control() && !matches!(*c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'));
     let mut label: String = chars.by_ref().take(48).collect();
     if chars.next().is_some() { label.push('…'); }

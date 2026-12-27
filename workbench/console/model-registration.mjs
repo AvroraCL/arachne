@@ -161,7 +161,7 @@ async function updateRegistration(doc,revision,input,scratch,{editPaint,material
     tiled.includes(name)||(name===source.material?paint:paint.textureSets[name])?.layers?.length):undefined;
   if(migration&&!reproject.length)throw Error('需要有图层或 UDIM 瓦片的纹理集才能迁移');
   atomic(config,{reproject,tiled,transferPreview:migration==='preview',workflowType,source,modeling:authoredTopology?undefined:modeling,sourceMaterials,surfaceBindings,input,scratch,materialForks,authoredTopology,data:DATA});
-  const {folder,value:{oldSha,source:registered,modeling:rebound,transfers=[],restoredOrder}}=await runGlbRegistration('update-model-registration',config);
+  const {folder,value:{oldSha,source:registered,modeling:rebound,transfers=[],restoredOrder,orderChanges}}=await runGlbRegistration('update-model-registration',config);
   if(migration){
     const summary=transfers.map(({material,matched,missed,removed,examples,tiled,checks})=>
       ({material,matched,missed,removed,examples,tiled,...checks?.length&&{checks}}));
@@ -170,7 +170,7 @@ async function updateRegistration(doc,revision,input,scratch,{editPaint,material
       await fs.rm(folder,{recursive:true,force:true});
       if(summary.length!==reproject.length)throw Error('新模型缺少待迁移材质，请检查材质槽');
       if(migration!=='preview')throw Error('迁移预览已变化，请重新选择文件');
-      return {summary,token,...restoredOrder&&{restoredOrder}};
+      return {summary,token,...restoredOrder&&{restoredOrder,orderChanges}};
     }
   }
   return publishWithRegistration(folder,()=>commit(id,revision,next=>{

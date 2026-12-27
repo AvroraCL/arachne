@@ -5,6 +5,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {inflateSync} from 'node:zlib';
 import assert from 'node:assert/strict';
 import {openM01Fixture} from './m01-fixture.mjs';
 import {createTestRun} from './test-run-directory.mjs';
@@ -13,17 +14,29 @@ import {transferReport} from '../public/model-transfer-report.mjs';
 
 await using tmp=await createTestRun('m01-blender-rework-');
 const before=await openM01Fixture(tmp.path);
-const {read,travel}=await import('../store.mjs');
+const {read,travel,commit}=await import('../store.mjs');
 const {updateProjectGlb}=await import('../model-registration.mjs');
 const original=await fs.readFile(before.source.reviewSource),old=unpack(original).doc;
 const edited=process.argv[2]||path.join(tmp.path,'blender.glb');
+const moved=process.argv[2]?process.argv[3]:edited+'-moved.glb';
+const mapped=process.argv[2]?process.argv[4]:edited+'-uv.glb';
 if(!process.argv[2]){
   await promisify(execFile)(process.env.ARACHNE_BLENDER||'blender',
     ['-b','-t','2','--factory-startup','--disable-autoexec','--python-exit-code','1','--python-expr',`
 import bpy,sys
 bpy.ops.wm.read_factory_settings(use_empty=True)
 assert 'FINISHED' in bpy.ops.import_scene.gltf(filepath=sys.argv[-2])
-assert 'FINISHED' in bpy.ops.export_scene.gltf(filepath=sys.argv[-1])
+target=sys.argv[-1]
+assert 'FINISHED' in bpy.ops.export_scene.gltf(filepath=target)
+mesh=bpy.data.objects['Dorsal'].data
+old=mesh.vertices[0].co.x
+mesh.vertices[0].co.x+=.00001
+mesh.update()
+assert 'FINISHED' in bpy.ops.export_scene.gltf(filepath=target+'-moved.glb')
+mesh.vertices[0].co.x=old
+mesh.uv_layers.active.data[0].uv.x+=.00001
+mesh.update()
+assert 'FINISHED' in bpy.ops.export_scene.gltf(filepath=target+'-uv.glb')
 `,'--',before.source.reviewSource,edited]);
 }
 const bytes=await fs.readFile(edited),incoming=unpack(bytes);
@@ -31,7 +44,7 @@ const file=path.join(tmp.path,'update.glb');
 const report={generator:incoming.doc.asset.generator,
   moved:old.nodes.filter((n,i)=>n.name!==incoming.doc.nodes[i].name).length,rejected:{}};
 assert.ok(report.moved,'Expected a Blender export with reordered roots');
-const send=async mode=>updateProjectGlb(before,before.revision,file,await fs.mkdtemp(path.join(tmp.path,'glb-')),undefined,undefined,mode);
+const send=async (mode,d=before)=>updateProjectGlb(d,d.revision,file,await fs.mkdtemp(path.join(tmp.path,'glb-')),undefined,undefined,mode);
 await fs.writeFile(file,bytes);
 await assert.rejects(send(),/物体顺序已改变|物体层级、网格或材质槽已改变/);
 const preview=await send('preview');
@@ -62,19 +75,37 @@ const invalid={
   },
   animations:d=>d.animations=[],
 };
-for(const which of [...Object.keys(invalid),'POSITION','TEXCOORD_0']){
+function variant(which){
   const f=unpack(bytes),out=writer(f.doc,f.bin);
-  if(invalid[which])invalid[which](f.doc);
-  else{
-    const attrs=f.doc.meshes[0].primitives[0].attributes;
-    const type=f.doc.accessors[attrs[which]].type;
-    const data=rows(f,attrs[which],type);
-    attrs[which]=out.attribute(data.flatMap(([x,...rest])=>[x+.0001,...rest]),type,5126);
+  const index=f.doc.nodes.find(n=>n.name==='Dorsal').mesh;
+  let attrs=f.doc.meshes[index].primitives[0].attributes;
+  function edit(key,map){
+    const type=f.doc.accessors[attrs[key]].type;
+    const data=rows(f,attrs[key],type);
+    attrs[key]=out.attribute(data.flatMap(map),type,5126);
   }
-  await fs.writeFile(file,out.finish());
+  if(invalid[which])invalid[which](f.doc);
+  if(['collapsed','both','manyPositions'].includes(which)){
+    edit('POSITION',([x,y,z])=>which==='collapsed'?[0,0,0]:[x+.0001,y,z]);
+  }
+  if(['collapsedUV','both','manyUv','mixed'].includes(which)){
+    edit('TEXCOORD_0',([u,v])=>which==='collapsedUV'?[0,0]:[u*.99999,v*.99999]);
+  }
+  if(which==='mixed'){
+    const other=f.doc.nodes.find(n=>n.name==='Service').mesh;
+    attrs=f.doc.meshes[other].primitives.find(p=>f.doc.materials[p.material].name==='Porcelain').attributes;
+    edit('POSITION',([x,y,z])=>[x+.0001,y,z]);
+  }
+  return out.finish();
+}
+for(const which of [...Object.keys(invalid),'collapsed','collapsedUV','both']){
+  await fs.writeFile(file,variant(which));
   await assert.rejects(send('preview'),err=>{
     report.rejected[which]=err.message;
-    return /不能自动恢复|顺序变化|物体 #|网格或材质槽/.test(err.message);
+    if(which==='both')return /Dorsal.*位置和 UV 同时变化/.test(err.message);
+    if(which==='collapsed')return /Dorsal.*三角面塌陷/.test(err.message);
+    if(which==='collapsedUV')return /Dorsal.*UV 已退化/.test(err.message);
+    return /不能自动恢复|缺少名称|共用网格|变换已变化|重名|物体 #|网格或材质槽/.test(err.message);
   });
   assert.deepEqual(read(before.id),before);
 }
@@ -103,6 +134,64 @@ assert.ok(bytes.equals(await fs.readFile(edited)));
 assert.ok(original.equals(await fs.readFile(before.source.reviewSource)));
 travel(before.id,saved.revision,'undo');
 assert.deepEqual(read(before.id).source,before.source);
+// Keep untouched objects, layers, and other materials byte-for-byte.
+// On a UV edit verify the actual transfer includes the changed corners.
+report.edits={};
+async function check(label,kind,source,tiled=false){
+  const current=read(before.id);
+  const start=tiled?commit(before.id,current.revision,d=>{
+    d.paint.textureLayout={Porcelain:{size:1024,tiles:[{number:1001,color:'#ffffff'},{number:1002,color:'#808080'}]}};
+    return d;
+  },'检查 UDIM'):current;
+  await fs.writeFile(file,source);
+  const {restoredOrder,summary,token,orderChanges}=await send('preview',start);
+  assert.ok(restoredOrder);
+  const expected={2:{object:'Dorsal',kind}};
+  if(label==='mixed')expected[3]={object:'Service',kind:'positions'};
+  assert.deepEqual(orderChanges,expected);
+  const detail=transferReport(summary,{Dorsal:'陶瓷上盖'},restoredOrder,orderChanges);
+  assert.match(detail,kind==='uv'?/陶瓷上盖.*UV 调整/:/陶瓷上盖.*顶点移动/);
+  assert.ok(summary.every(s=>!s.missed&&!s.removed));
+  assert.deepEqual(read(before.id),start);
+  await send(token,start);
+  const updated=read(before.id);
+  const model=unpack(await fs.readFile(updated.source.reviewSource));
+  const payload=model.bin;
+  const incoming=unpack(source).bin;
+  assert.ok(payload.subarray(0,incoming.length).equals(incoming));
+  assert.deepEqual(updated.paint.layers,start.paint.layers);
+  assert.deepEqual(updated.paint.textureSets,start.paint.textureSets);
+  assert.deepEqual(updated.paint.textureLayout,start.paint.textureLayout);
+  assert.deepEqual(updated.paint.objectNames,start.paint.objectNames);
+  if(tiled){
+    const uv=f=>{
+      const p=f.doc.meshes[f.doc.nodes[2].mesh].primitives[0];
+      const a=rows(f,p.attributes.TEXCOORD_0,'VEC2');
+      return rows(f,p.indices,'SCALAR',true).map(i=>a[i]);
+    };
+    assert.deepEqual(uv(model),uv(unpack(original)));
+  }
+  let changed=0;
+  if(kind==='uv'&&!tiled){
+    const layout=updated.paint.uvTransfers.at(-1);
+    assert.equal(layout.material,'Porcelain');
+    const [from,to]=[layout.from,layout.to].map(b=>inflateSync(Buffer.from(b,'base64')));
+    for(let i=0;i<from.length;i+=8)if(from.readFloatLE(i)!==to.readFloatLE(i))changed++;
+    assert.ok(changed>0);
+    assert.equal(changed,label==='singleUv'?1:900);
+  }else assert.deepEqual(updated.paint.uvTransfers,start.paint.uvTransfers);
+  report.edits[label]={matched:summary.reduce((sum,row)=>sum+row.matched,0),remappedCorners:changed};
+  travel(before.id,updated.revision,'undo');
+  if(tiled)travel(before.id,read(before.id).revision,'undo');
+  assert.deepEqual(read(before.id).source,before.source);
+}
+if(moved)await check('singlePosition','positions',await fs.readFile(moved));
+if(mapped)await check('singleUv','uv',await fs.readFile(mapped));
+await check('manyPositions','positions',variant('manyPositions'));
+await check('manyUv','uv',variant('manyUv'));
+await check('mixed','uv',variant('mixed'));
+await check('tiledPositions','positions',variant('manyPositions'),true);
+await check('tiledUv','uv',variant('manyUv'),true);
 report.inputBytes=bytes.length;
 report.outputBytes=result.length;
 report.payloadBytes=updated.bin.length;
@@ -112,3 +201,8 @@ if(process.env.ARACHNE_ROUNDTRIP_EVIDENCE){
   await fs.writeFile(path.join(dir,'roundtrip-report.json'),JSON.stringify(report,null,2));
 }
 console.log(report);
+if(process.env.ARACHNE_VERIFY_BROWSER==='1'){
+  const {verifyBlenderReorder}=await import('./model-transfer-browser.mjs');
+  await verifyBlenderReorder(tmp.path,before.id,moved?await fs.readFile(moved):variant('manyPositions'),
+    mapped?await fs.readFile(mapped):variant('manyUv'),variant('both'));
+}
