@@ -57,6 +57,8 @@ cargo test --locked --release --manifest-path native-paint/Cargo.toml --lib rest
 node tests/project-compatibility-integration.mjs
 ```
 
+M-01 归档和插件测试各自使用独立的工作目录、服务和端口。至少有 3 个可用逻辑处理器和 6 GiB 内存时，两组测试并行运行。插件联调和空间编辑仍按顺序执行。排查并发问题时设置环境变量 `ARACHNE_SERIAL_COMPAT=1` 即可串行复测。两种方式执行相同的检查。
+
 Rust 验证仓库中 M-01、R17、汐羽及两份 Mavic 工程的预览、展开、模型指纹和原文件完整性。M-01 用例固定旧工程的几何和 UV 指纹，检查只读预览无写入，在副本增加动画，导出、重启、重开，对比材质、图层、蒙版、灯光、动画采样及两次 CPU 渲染的 PNG 摘要。只在该回归进程固定随机数。同机前后对照不保证跨平台像素相同。
 
 使用带相同测试公钥的旧安装资源目录和较高版本的稳定渠道包，可另行验证真实启动与网络中断。两条命令都使用临时目录。网络用例需 OpenSSL 和较大变化段，使用本机临时 TLS 源。
