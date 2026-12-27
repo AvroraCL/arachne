@@ -18,6 +18,12 @@ Open the editor-type menu and choose UV 编辑器. Select the set and channel at
 
 Packing preserves island shapes and relative sizes and scales them together to fit. Gaps range from 1 to 128 pixels on the current texture. An 8 px margin on an 8K texture stays 8 px when exported at 8K. Rotation preserves proportions on rectangular textures. Older scripts that omit texture dimensions retain the 4096 × 4096 reference.
 
+### Pack selected islands together
+
+Select at least two islands and leave at least one unselected. Open 自动打包, keep 只处理选中 on, then enable 局部互让. The packer tries to retain the selected islands’ density while leaving unselected islands and protected pins in place. Enable 校正岛比例 to reduce stretch. If space is tight the selected islands shrink together. Enable 保持原尺寸 to forbid shrinking and stop when they cannot fit.
+
+Each row compares average texel density in pixels per meter, peak stretch and high-stretch triangle count before and after packing. Hover over a row to highlight the island. Lower density can cost detail even when stretch improves. Choose 取消 to discard the changes.
+
 ## Unwrap
 
 Press `U` to cut new islands. Set the split angle between 1° and 85°, then adjust padding and rotation. If the preview shows too many small fragments, try a larger angle. Choose 取消 to discard the preview.
