@@ -4,7 +4,7 @@ import {applyCapacity,planDrawingVector as plan} from '../public/uv-selection-ge
 import {pathPatch,readPath} from '../public/chromove-vector.mjs';
 import {applySvgImport} from '../public/drawing-svg-batch.mjs';
 import {imageLayerLimit} from '../public/image-layer-batch.mjs';
-import {imageDocumentOperation} from '../public/image-documents.mjs';
+import {imageDocumentOperation,validateImageDocuments} from '../public/image-documents.mjs';
 import {addVectors,booleanPlan,vectorPaths} from '../public/drawing-vector.mjs';
 
 test('SVG straight, quadratic and cubic handles survive conversion and path editing',()=>{
@@ -291,4 +291,33 @@ test('separate wire strokes stay editable without a fill, joining segments or bo
   assert.ok(edited.slice(1).every(p=>!p.closed&&p.anchors.length===2));
   assert.ok(Math.abs(edited[420].anchors[0].point[1]-.12)<1e-10);
   assert.ok(Math.abs(edited[421].anchors[0].point[1]-.42)<1e-10);
+});
+
+test('8K stroke width survives large path normalization and a later anchor drag',async()=>{
+  const {anchorPlan}=await import('../public/drawing-vector.mjs');
+  const {pathStrokeUnit}=await import('../public/image-shapes.mjs');
+  const documentId='wide',paint={imageDocuments:{},assets:{},layers:[]};
+  const edit=fields=>imageDocumentOperation(paint,{op:'image',documentId,...fields});
+  edit({action:'create',patch:{width:8192,height:4096}});
+  const line={closed:false,anchors:[[.001,.4],[.999,.5]].map(point=>({point}))};
+  const axes={shape:{width:1,height:1},scale:.75/4096};
+  const patch=pathPatch(line,{stroke:'#191919',strokeWidth:1,fill:null},axes);
+  assert.ok(patch.shape.strokeWidth>0&&patch.shape.strokeWidth<1);
+  edit({action:'addLayer',layerId:'wide',kind:'shape',patch});
+  const image=()=>paint.imageDocuments[documentId],first=()=>image().layers[0];
+  const thickness=()=>pathStrokeUnit(first(),image())*first().shape.strokeWidth;
+  assert.ok(Math.abs(thickness()-1.5)<1e-10);
+  const {operations}=anchorPlan(documentId,image().layers,'wide',{contour:0,index:1,action:'move',point:[1,.54]});
+  edit(operations[0]);
+  assert.ok(Math.abs(thickness()-1.5)<1e-10);
+  validateImageDocuments(paint,{});
+  const update=shape=>{
+    edit({action:'updateLayer',layerId:'wide',patch:{shape}});
+    validateImageDocuments(paint,{});
+  };
+  for(const strokeWidth of [-1,512.01,'1'])assert.throws(()=>update({...first().shape,strokeWidth}));
+  const primitive={kind:'rectangle',width:32,height:24,stroke:'#191919',fill:null,cornerRadius:0,strokeWidth:2};
+  assert.throws(()=>update({...primitive,strokeWidth:1.5}));
+  update(primitive);
+  assert.deepEqual(first().shape,primitive);
 });

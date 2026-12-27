@@ -100,5 +100,10 @@ export function pathPatch(path,style,layer,canvasCenter=[.5,.5],contours=[]){
     ...(style.stroke&&style.strokeEnd&&{strokeEnd:style.strokeEnd}),
     ...(fill&&style.fillEnd&&{fillEnd:style.fillEnd,fillAngle:style.fillAngle??0,
       ...(style.fillInterpolation&&{fillInterpolation:style.fillInterpolation})}),
-    fill,stroke:style.stroke,strokeWidth:Math.max(1,Math.round(style.strokeWidth/ratio))}};
+    // Dense or oversize line art is rebased to fit the local 4K path box.
+    // Compensate its scale exactly, including on a later anchor edit.
+    // The surface-pen generator (no layer) reconstructs legacy paths to
+    // verify the source before writing, so retain its original quantization.
+    fill,stroke:style.stroke,strokeWidth:layer&&style.stroke?
+      style.strokeWidth/ratio:Math.max(1,Math.round(style.strokeWidth/ratio))}};
 }

@@ -96,7 +96,13 @@ fn valid_shape(value: &Value) -> bool {
         && ["fill", "stroke"]
             .iter()
             .all(|key| value.get(*key).is_some_and(|ink| ink.is_null() || rgb(ink)))
-        && integer(&value["strokeWidth"], 0, 512)
+        // A pen layer may cover an 8K canvas with only 4096 local units.
+        // Keep fractional subpixel strokes. Primitive tools still store u32.
+        && if path {
+            super::range(&value["strokeWidth"], 0., 512.)
+        } else {
+            integer(&value["strokeWidth"], 0, 512)
+        }
         && integer(&value["cornerRadius"], 0, 2048)
 }
 

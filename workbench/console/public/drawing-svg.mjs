@@ -279,16 +279,7 @@ function strokePatch(path,holes,ink,stroke,axes,{cx,cy,sx,sy}){
   const map=part=>({...part,anchors:part.anchors.map(a=>({
     point:point(a.point),...(a.incoming&&{incoming:vector(a.incoming)}),...(a.outgoing&&{outgoing:vector(a.outgoing)})
   }))});
-  const {angle,rotation,stretch}=axes;
-  let {strokeWidth,scale}=axes;
-  // A 1.5 px stroke normally uses a 2-unit brush at 75% scale. Fitting
-  // a full sheet into 4096 units would enlarge it again and round a
-  // second time. Use a coarser local unit; keep the product unchanged.
-  if(holes?.length&&!ink.fill&&strokeWidth>1&&scale*4096<1){
-    const units=Math.max(1,Math.floor(strokeWidth*scale*4096));
-    scale*=strokeWidth/units;
-    strokeWidth=units;
-  }
+  const {strokeWidth,angle,rotation,stretch,scale}=axes;
   const layer={rotation,stretch,scale,shape:{width:1,height:1}};
   const patch=pathPatch(map(path),{...ink,fillAngle:angle,stroke,strokeWidth},layer,undefined,holes?.map(map));
   if(rotation)patch.rotation=rotation;
