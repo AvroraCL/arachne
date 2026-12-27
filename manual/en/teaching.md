@@ -98,6 +98,8 @@ Set `texture.tool` to `paint`, `clone`, `smear` or `path`. For the last three to
 
 A viewport tile stroke uses `op:stroke`, `target:texture.brush` and `writes:1`. Keep the recorded camera, canvas dimensions and `scale`. Clone stores the donor offset from the start of the stroke in pixels in `offset`. Smear follows the drag direction. Path material stores the shape, seed and links in `pattern`. The active channel comes first in `channels`, followed by the synchronized maps. One undo reverts all affected tiles and channels. Match the model, base maps, UVs and channel before replaying on a project copy.
 
+Set `texture.pressure` to `none`, `size`, `opacity` or `both`. Only pen strokes with an active pressure axis store `value.pressure` (`size`, `opacity` or `both`). Each `path` row then contains `[ms, u, v, calibrated pressure]` with pressure from 0 to 1. Replay uses these samples directly, without applying local pressure settings again. Mouse and fixed strokes keep three columns. `texture.opacity` accepts 1 to 100, and `texture.hardness` accepts 0 to 100. Path stamps accept neither pressure nor hardness.
+
 A recorded 2D stroke uses `op:stroke`, `target:image.brush` and `writes:1`. Keep the recorded value fields document, layer, plane (material or mask), duration in milliseconds and brush. Keep uv true, radius, opacity, hardness, stamps and breaks. Recorded coordinates use the internal 4096 grid. Canvas-relative points and pixel radii require conversion.
 
 Use `arachne ui status --project PROJECT_ID --json`. An unacknowledged cancellation disconnects after five seconds. Disconnect also requests cancellation. Verify the current revision before reconnecting.

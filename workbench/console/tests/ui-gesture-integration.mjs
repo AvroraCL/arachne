@@ -96,15 +96,19 @@ export async function verifyGestures({page,invoke,doc,out}){
   const created=await written(before.revision);
   await editor.getByRole('button',{name:'画笔',exact:true}).click();
   await start();
-  const bounds=await flow('image.brush').boundingBox();
-  const pen=await page.context().newCDPSession(page);
   const points=[[.3,.6,.2],[.4,.43,.4],[.5,.61,1],[.57,.45,.5],[.7,.6,.25]];
-  for(const [i,[u,v,force]] of [...points,points.at(-1)].entries()){
-    const end=i===points.length;
-    await pen.send('Input.dispatchMouseEvent',{type:end?'mouseReleased':i?'mouseMoved':'mousePressed',
-      x:bounds.x+u*bounds.width,y:bounds.y+v*bounds.height,pointerType:'pen',button:'left',buttons:end?0:1,force:end?0:force});
+  async function pressureStroke(control,samples){
+    const bounds=await control.boundingBox();
+    const pen=await page.context().newCDPSession(page);
+    try{
+      for(const [i,[u,v,force]] of [...samples,samples.at(-1)].entries()){
+        const end=i===samples.length;
+        await pen.send('Input.dispatchMouseEvent',{type:end?'mouseReleased':i?'mouseMoved':'mousePressed',
+          x:bounds.x+u*bounds.width,y:bounds.y+v*bounds.height,pointerType:'pen',button:'left',buttons:end?0:1,force:end?0:force});
+      }
+    }finally{await pen.detach();}
   }
-  await pen.detach();
+  await pressureStroke(flow('image.brush'),points);
   saved=await written(created.revision);
   const draw=await stop('image-stroke','stroke');
   const ink=JSON.parse(await fs.readFile(path.join(out,'image-stroke.json'),'utf8')).steps.find(s=>s.op==='stroke');
@@ -206,6 +210,23 @@ export async function verifyGestures({page,invoke,doc,out}){
   await udim();
   assert.deepEqual(tile(saved),tile(await doc()));
   await check('udim-replayed');
+  await undo();await page.setViewportSize({width:1600,height:960});
+
+  await run({op:'set',target:'texture.pressure',value:'both'},{op:'set',target:'texture.hardness',value:55});
+  before=await doc();await start();
+  await pressureStroke(surface,curve.map(([x,y],i)=>[x,y,points[i][2]]));
+  saved=await written(before.revision);
+  const repeatPen=await stop('texture-pen','stroke');
+  const pressurePath=JSON.parse(await fs.readFile(path.join(out,'texture-pen.json'),'utf8')).steps.find(s=>s.op==='stroke').value;
+  assert.equal(pressurePath.pressure,'both');
+  assert.ok(new Set(pressurePath.path.map(p=>p[3])).size>=3);
+  assert.ok(pressurePath.path.at(-1)[3]>0,'release must preserve the last contact pressure');
+  await undo();
+  await run({op:'set',target:'texture.pressure',value:'none'},{op:'set',target:'texture.hardness',value:100});
+  await page.setViewportSize({width:1480,height:920});
+  await repeatPen();
+  assert.deepEqual(tile(saved),tile(await doc()));
+  await check('texture-pen-replayed');
   await undo();await page.setViewportSize({width:1600,height:960});
   await run({op:'set',target:'texture.opacity',value:73},{op:'set',target:'texture.hardness',value:42});
   // Each repair must be self-contained: clear the selected tool and donor,

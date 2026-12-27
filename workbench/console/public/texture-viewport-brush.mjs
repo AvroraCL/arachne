@@ -8,6 +8,10 @@ import {repairOverlay} from './texture-repair.mjs';
 import {cloneSource} from './texture-clone-source.mjs';
 import {textureBrushCursor} from './texture-brush-cursor.mjs';
 import {appendStroke,pageCanvas,strokeSources,strokeSurfaces} from './texture-layers.mjs';
+import {penPressure} from './studio-runtime.mjs';
+
+const pressureAxes={size:1,opacity:2,both:3};
+const contactRadius=(s,p)=>s.axes&1 ? Math.max(.5,s.radius*Math.max(.05,p)) : s.radius;
 
 function paintOverlay(size,ink,{runs},allocate){
   let x0=size,y0=size,x1=0,y1=0;
@@ -29,8 +33,9 @@ function paintOverlay(size,ink,{runs},allocate){
   return layer;
 }
 
-function softSegment(s,x,y,ink){
-  const {ctx,radius,canvas,hardness}=s,a=s.last??{x,y};
+function softSegment(s,x,y,ink,pressure){
+  const {ctx,canvas,hardness,axes}=s,a=s.last??{x,y,pressure};
+  const radius=Math.max(contactRadius(s,a.pressure),contactRadius(s,pressure));
   const low=(u,v)=>Math.max(0,Math.floor(Math.min(u,v)-radius-.5));
   const high=(u,v,limit)=>Math.min(limit,Math.ceil(Math.max(u,v)+radius+.5));
   const right=high(a.x,x,canvas.width),bottom=high(a.y,y,canvas.height);
@@ -38,7 +43,7 @@ function softSegment(s,x,y,ink){
   for(let top=low(a.y,y);top<bottom;top+=1024){
     for(let left=low(a.x,x);left<right;left+=1024){
       const mask=ctx.getImageData(left,top,Math.min(right-left,1024),Math.min(bottom-top,1024));
-      blendUdimTip(mask,a.x-left,a.y-top,x-left,y-top,radius,hardness,ink);
+      blendUdimTip(mask,a.x-left,a.y-top,x-left,y-top,s.radius,hardness,ink,axes,a.pressure,pressure);
       ctx.putImageData(mask,left,top);
     }
   }
@@ -86,14 +91,21 @@ export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,s
     status.textContent=read().mode==='clone'?'Alt 单击取样，拖动仿制':'在三维视口拖动绘制，Esc 退出';
   };
   function append(s,e){
-    appendPoint(s,e.clientX-s.rect.left,e.clientY-s.rect.top);
+    // A release reports zero even on a hard stroke. Keep the last contact
+    // value, and record calibrated samples so another tablet can replay them.
+    const pressure=s.axes?(e.type==='pointerup'?s.last?.pressure:penPressure(e.pressure)):undefined;
+    appendPoint(s,e.clientX-s.rect.left,e.clientY-s.rect.top,pressure);
     if(s.offset)source?.place(s.last.x+s.offset[0],s.last.y+s.offset[1]);
   }
-  function appendPoint(s,x,y){
+  function appendPoint(s,x,y,pressure){
     const {ctx,last,radius}=s;
-    if(last&&x===last.x&&y===last.y)return;
-    if(s.path&&s.path.length<=8192)s.path.push([s.path.length?Math.round(performance.now()-s.started):0,
-      x/s.canvas.width,y/s.canvas.height]);
+    const stationary=last&&x===last.x&&y===last.y;
+    if(stationary&&last.pressure===pressure)return;
+    if(s.path&&s.path.length<=8192){
+      const sample=[s.path.length?Math.round(performance.now()-s.started):0,x/s.canvas.width,y/s.canvas.height];
+      if(s.axes)sample.push(pressure);
+      s.path.push(sample);
+    }
     if(s.pattern){
       if(last&&Math.hypot(x-last.x,y-last.y)<1)return;
       if(s.points.length>=8192){s.tooLong=true;return;}
@@ -104,25 +116,25 @@ export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,s
       });
       return;
     }
-    const pad=radius+(s.hardness<100 ? .5 : 0);
+    const pad=contactRadius(s,pressure)+(s.hardness<100||s.axes ? .5 : 0);
     s.left=Math.min(s.left,Math.floor(x-pad));s.top=Math.min(s.top,Math.floor(y-pad));
     s.right=Math.max(s.right,Math.ceil(x+pad));s.bottom=Math.max(s.bottom,Math.ceil(y+pad));
     let ink;
     if(s.mode==='smear'){
-      if(!last){s.last={x,y};return;}
+      if(!last||stationary){s.last={x,y,pressure};return;}
       const d=Math.hypot(x-last.x,y-last.y);
       // Store the local drag direction in red/green for curved strokes.
       const r=Math.round(128+127*(last.x-x)/d),g=Math.round(128+127*(last.y-y)/d);
       ctx.strokeStyle='rgb('+r+','+g+',128)';
       ink=(r<<16)|(g<<8)|128;
     }
-    if(s.hardness<100)softSegment(s,x,y,ink??parseInt(s.ink.slice(1),16));
+    if(s.hardness<100||s.axes)softSegment(s,x,y,ink??parseInt(s.ink.slice(1),16),pressure);
     else{
       ctx.beginPath();
       if(!last){ctx.arc(x,y,radius,0,Math.PI*2);ctx.fill();}
       else{ctx.moveTo(last.x,last.y);ctx.lineTo(x,y);ctx.stroke();}
     }
-    s.last={x,y};
+    s.last={x,y,pressure};
   }
   function previewPath(s){
     const stamps=planPath(s.points,2*s.radius,s.pattern);
@@ -141,7 +153,10 @@ export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,s
   }
   function pointer(e,view,viewport){
     if(!active())return false;
-    if(e.type==='pointermove')cursor.move(e,view,stroke?.pointer===e.pointerId&&stroke.view===view);
+    if(e.type==='pointermove'){
+      const drawing=stroke?.pointer===e.pointerId&&stroke.view===view;
+      cursor.move(e,view,drawing,drawing&&(stroke.axes&1)?penPressure(e.pressure):1);
+    }
     if(e.type==='pointerdown'&&e.button!==0)cursor.hide();
     if(e.type==='pointerdown'){
       if(e.button!==0||e.target.tagName!=='CANVAS')return false;
@@ -163,7 +178,7 @@ export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,s
       // numeric controls before painting so undo targets the project.
       if(!view.hasAttribute('tabindex'))view.tabIndex=-1;
       view.focus({preventScroll:true});
-      const {doc,slot,channel,color,locked}=read();
+      const {doc,slot,channel,color,locked,pressure}=read();
       if(stroke||!pending&&(locked||bridge.busy())||!diameter.reportValidity())return true;
       if(!opacity.reportValidity()||!pattern&&!hardness.reportValidity())return true;
       if(queue.length>=8){status.textContent='请等待前面的笔触保存';return true;}
@@ -176,12 +191,15 @@ export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,s
       canvas.className='udim-stroke-preview';canvas.style.opacity=String(.75*opacity.valueAsNumber/100);view.append(canvas);
       view.setPointerCapture(e.pointerId);
       const offset=anchor?[anchor[0]-e.clientX+rect.left,anchor[1]-e.clientY+rect.top]:undefined;
+      const axes=!pattern&&e.pointerType==='pen'?pressureAxes[pressure]:0;
       stroke={view,viewport,mode,offset,channels,pattern,points:[],pointer:e.pointerId,doc,slot,channel,ink:pattern?color:ink,rect,canvas,ctx,radius,
-        opacity:opacity.valueAsNumber,hardness:pattern?100:hardness.valueAsNumber,
+        opacity:opacity.valueAsNumber,hardness:pattern?100:hardness.valueAsNumber,pressure,axes,
         left:canvas.width,top:canvas.height,right:0,bottom:0};
       status.textContent=slot+'　'+textureLabel(channel)+'　Esc 取消笔触';
       if(recordedGesture){stroke.path=[];stroke.started=performance.now();}
-      append(stroke,e);return true;
+      append(stroke,e);
+      if(axes&1)cursor.move(e,view,true,stroke.last.pressure);
+      return true;
     }
     if(!stroke||stroke.view!==view||stroke.pointer!==e.pointerId)return false;
     if(e.type==='pointercancel'||e.type==='lostpointercapture'){cancel();return true;}
@@ -189,6 +207,7 @@ export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,s
     append(stroke,e);
     if(e.type==='pointerup'){
       const done=stroke;stroke=null;
+      if(done.axes&1)cursor.move(e,view,true,1);
       if(done.offset)source?.locate(false);
       try{
         preparePath(done);
@@ -198,6 +217,7 @@ export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,s
           slot:done.slot,channel:done.channel,ink:done.ink,diameter:2*done.radius,
           ...(done.opacity===100?{}:{opacity:done.opacity}),
           ...(done.hardness===100?{}:{hardness:done.hardness}),
+          ...(done.axes?{pressure:done.pressure}:{}),
           ...(done.mode==='paint'?{}:{mode:done.mode,channels:done.channels}),
           ...(done.offset?{offset:done.offset}:{}),
           ...(done.pattern?{pattern:done.pattern}:{}),
@@ -297,7 +317,7 @@ export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,s
     const ctx=canvas.getContext('2d',{willReadFrequently:true});
     ctx.strokeStyle=ctx.fillStyle=ink;ctx.lineWidth=diameter;ctx.lineCap='round';
     const saved={slot,doc,viewport,scale,canvas,ctx,radius:diameter/2,left:width,top:height,right:0,bottom:0,
-      channel,ink,mode,channels,offset,pattern,opacity,hardness,points:[],playback:true};
+      channel,ink,mode,channels,offset,pattern,opacity,hardness,axes:pressureAxes[value.pressure],points:[],playback:true};
     let next=0;
     const marker=offset?document.createElement('span'):null;
     if(marker){
@@ -307,8 +327,8 @@ export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,s
     function advance(index){
       const previous=next;
       while(next<=index){
-        const [,u,v]=path[next++];
-        appendPoint(saved,u*width,v*height);
+        const [,u,v,p]=path[next++];
+        appendPoint(saved,u*width,v*height,p);
       }
       if(pattern&&next!==previous)previewPath(saved);
       const r=view.getBoundingClientRect(),[,u,v]=path[index];

@@ -6,29 +6,30 @@ export function textureBrushCursor(diameter,isDrawing,hardness){
   ring.setAttribute('aria-hidden','true');
   const core=document.createElement('span');
   core.className='brush-cursor';ring.append(core);
-  let owner;
+  let owner,scale=1;
   function hide(){
     owner?.removeEventListener('pointerleave',hide);
     owner=null;
     ring.remove();
   }
   function size(){
-    const value=diameter.valueAsNumber;
+    const value=Math.max(1,diameter.valueAsNumber*scale);
     ring.hidden=!Number.isFinite(value)||!diameter.validity.valid;
     if(!ring.hidden)ring.style.setProperty('--brush-diameter',value+'px');
     const inner=hardness&&!hardness.hidden?hardness.valueAsNumber*value/100:0;
     core.hidden=!(inner>=3&&inner<=value-4);
     if(!core.hidden)core.style.setProperty('--brush-diameter',inner+'px');
   }
-  function move(e,view,drawing){
+  function move(e,view,drawing,pressure=1){
     if(e.pointerType==='touch'||!drawing&&(e.buttons||e.target.tagName!=='CANVAS')){
       hide();return;
     }
+    const next=Math.max(.05,pressure);
     if(view!==owner){
       hide();owner=view;
       view.addEventListener('pointerleave',hide);
-      size();view.append(ring);
-    }
+      scale=next;size();view.append(ring);
+    }else if(scale!==next){scale=next;size();}
     const r=view.getBoundingClientRect();
     ring.style.left=(e.clientX-r.left)+'px';
     ring.style.top=(e.clientY-r.top)+'px';
@@ -40,7 +41,7 @@ export function textureBrushCursor(diameter,isDrawing,hardness){
         e.target.closest?.('input,textarea,select,[contenteditable],dialog,.custom-select'))return;
     e.preventDefault();e.stopImmediatePropagation();
     const field=e.shiftKey?hardness:diameter;
-    if(isDrawing()||field.disabled)return;
+    if(isDrawing()||field.matches(':disabled'))return;
     const value=field.validity.valid?field.valueAsNumber:Number(field.defaultValue);
     const delta=(e.shiftKey?10:Math.max(1,Math.round(value*.15)))*step;
     field.value=Math.min(Number(field.max),Math.max(Number(field.min),value+delta));
