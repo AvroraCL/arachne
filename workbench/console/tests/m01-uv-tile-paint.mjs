@@ -145,52 +145,6 @@ try{
   assert.deepEqual(redone.paint.textureLayout,saved.paint.textureLayout);
   assert.deepEqual(redone.paint.assets,saved.paint.assets);
   assert.deepEqual(redone.paint.uvTransfers,saved.paint.uvTransfers);
-  const reopened=await reopenTransfer(redone,tmp.path);
-  assert.deepEqual(await load(reopened),updated);
-  assert.deepEqual(await colors(reopened),await colors(redone));
-  for(const id of bindings(slot(reopened)))assert.equal(hash(await fs.readFile(file(reopened,id))),id);
-  const {textureCacheStats}=await import('../paint-live.mjs');
-  await textureCacheStats(true);
-  const {paintInput}=await import('../paint.mjs');
-  assert.ok(!paintInput(reopened).paint.uvTransfers?.some(x=>x.tileMaterial));
-  const restoredId=reopened.id;
-  for(const margin of [41,3,51,9,32,8]){
-    await run(read(restoredId),{...consent,margin});
-    const doc=read(restoredId),now=await load(doc);
-    assert.equal(history(doc).length,1);
-    assert.equal(history(doc)[0].from,history(saved)[0].from);
-    for(const [k,original] of [['asset',ink],['mask',mask]]){
-      const expected=await direct(old,now,original,margin);
-      assert.equal(slot(doc).layers[0][k],hash(await fs.readFile(expected)),k+' at margin '+margin);
-    }
-  }
-  const latest=read(restoredId);
-  const broken=structuredClone(latest);
-  history(broken)[0].from='corrupted';
-  const warning=await editProjectMesh(broken,{operation:{...op,...consent,margin:14},preview:true,revision:broken.revision});
-  assert.match(warning.tileWarning,/当前瓦片贴图/);
-  const backupMask=file(latest,mask);
-  await fs.writeFile(backupMask,'corrupted');
-  await assert.rejects(run(latest,{...consent,margin:16}),/瓦片贴图已改变/);
-  assert.deepEqual(read(restoredId),latest);
-  await fs.writeFile(backupMask,intact);
-  // Replace a mask with an authored edit on the latest layout.
-  const changed=await pattern(6);
-  await fs.copyFile(path.join(dir,changed.file),path.join(projectDir(restoredId),'assets',changed.file));
-  commit(restoredId,latest.revision,d=>{
-    d.paint.assets[changed.id]=changed;
-    slot(d).layers[0].mask=changed.id;
-    return d;
-  },'Edited mask');
-  const painted=read(restoredId);
-  await run(painted,{...consent,margin:11});
-  const next=read(restoredId);
-  const expected=await direct(await load(painted),await load(next),changed.id,11);
-  assert.equal(slot(next).layers[0].mask,hash(await fs.readFile(expected)));
-  assert.ok(history(next)[0].assets.includes(changed.id));
-  travel(restoredId,next.revision,'undo');
-  assert.deepEqual(read(restoredId).paint,painted.paint);
-  console.log('PASS M-01 7 repacks = direct stroke/mask bytes, after reopen and cache clear, edit reset and damage refusal');
   // Tile 1001 can override the shared material with an independent map.
   // Both transfer routes must survive the same mesh transaction.
   commit(id,redone.revision,d=>{
@@ -206,5 +160,63 @@ try{
   travel(id,primary.revision,'undo');
   assert.deepEqual(read(id).paint.textureLayout,base.paint.textureLayout);
   assert.deepEqual(await load(read(id)),updated);
+  travel(id,read(id).revision,'undo');
+  assert.deepEqual(read(id).paint,redone.paint);
+  const {textureCacheStats}=await import('../paint-live.mjs');
+  await textureCacheStats(true);
+  const {paintInput}=await import('../paint.mjs');
+  assert.ok(!paintInput(read(id)).paint.uvTransfers?.some(x=>x.tileMaterial));
+  for(const margin of [41,3,51,9,32,8]){
+    await run(read(id),{...consent,margin});
+    const doc=read(id),now=await load(doc);
+    assert.equal(history(doc).length,1);
+    assert.equal(history(doc)[0].from,history(saved)[0].from);
+    for(const [k,original] of [['asset',ink],['mask',mask]]){
+      const expected=await direct(old,now,original,margin);
+      assert.equal(slot(doc).layers[0][k],hash(await fs.readFile(expected)),k+' at margin '+margin);
+    }
+  }
+  const latest=read(id);
+  const broken=structuredClone(latest);
+  history(broken)[0].from='corrupted';
+  const warning=await editProjectMesh(broken,{operation:{...op,...consent,margin:14},preview:true,revision:broken.revision});
+  assert.match(warning.tileWarning,/当前版本重新取样/);
+  const backupMask=file(latest,mask);
+  await fs.writeFile(backupMask,'corrupted');
+  await assert.rejects(run(latest,{...consent,margin:16}),/瓦片贴图已改变/);
+  assert.deepEqual(read(id),latest);
+  await fs.writeFile(backupMask,intact);
+  // Replace a mask with an authored edit on the latest layout.
+  const changed=await pattern(6);
+  commit(id,latest.revision,d=>{
+    d.paint.assets[changed.id]=changed;
+    slot(d).layers[0].mask=changed.id;
+    return d;
+  },'Edited mask');
+  const painted=read(id);
+  await run(painted,{...consent,margin:11});
+  const next=read(id);
+  const expected=await direct(await load(painted),await load(next),changed.id,11);
+  assert.equal(slot(next).layers[0].mask,hash(await fs.readFile(expected)));
+  assert.equal(history(next).length,2);
+  assert.ok(history(next).some(group=>group.assets.includes(changed.id)));
+  for(const [k,original] of [['asset',ink],['source',source]]){
+    const expected=await direct(old,await load(next),original,11);
+    assert.equal(slot(next).layers[0][k],hash(await fs.readFile(expected)),k+' after painting a different mask');
+  }
+  const mixed=await reopenTransfer(next,tmp.path);
+  assert.deepEqual(await load(mixed),await load(next));
+  assert.deepEqual(await colors(mixed),await colors(next));
+  for(const key of bindings(slot(mixed)))assert.equal(hash(await fs.readFile(file(mixed,key))),key);
+  await run(mixed,{...consent,margin:33});
+  const final=read(mixed.id);
+  assert.equal(history(final).length,2);
+  for(const [k,original,layout] of [['asset',ink,old],['mask',changed.id,await load(painted)]]){
+    const expected=await direct(layout,await load(final),original,33);
+    assert.equal(slot(final).layers[0][k],hash(await fs.readFile(expected)),k+' after editing another map and reopening');
+  }
+  travel(id,next.revision,'undo');
+  assert.deepEqual(read(id).paint,painted.paint);
+  console.log('PASS M-01 7 repacks = direct stroke/mask bytes, after reopen and cache clear, edit reset and damage refusal');
   console.log('PASS M-01 shared and independent maps, originals, damage refusal, undo, redo, archive and reopen');
 }finally{stopMeshWorker();}

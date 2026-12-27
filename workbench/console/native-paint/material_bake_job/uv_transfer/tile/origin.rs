@@ -6,6 +6,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use flate2::{write::ZlibEncoder, Compression};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::io::{BufWriter, Write};
 
 #[derive(Serialize, Deserialize)]
@@ -37,11 +38,19 @@ fn update(hash: &mut Sha256, corner: usize, points: &[[f64; 2]]) {
 // Both encoded UV streams contain every triangle in material order. Include
 // triangle offsets so equal-looking islands cannot reuse each other's ink.
 // If any moved triangle or its starting UV differs, use the current images.
-pub(super) fn compact(
-    job: &Job,
-    src: &mut Vec<[f64; 2]>,
-    dst: &mut Vec<[f64; 2]>,
-) -> Result<Option<Origin>> {
+pub(super) struct Moved {
+    pub src: Vec<[f64; 2]>,
+    pub dst: Vec<[f64; 2]>,
+    before: String,
+    after: String,
+}
+
+pub(super) fn compact(job: &Job) -> Result<Moved> {
+    let mut src = decode(&job.from)?;
+    let mut dst = decode(&job.to)?;
+    if src.len() != dst.len() {
+        return Err("UV 对应表面数不匹配".into());
+    }
     let (mut before, mut after) = (Sha256::new(), Sha256::new());
     let mut count = 0;
     for i in (0..src.len()).step_by(3) {
@@ -49,9 +58,7 @@ pub(super) fn compact(
             continue;
         }
         if job.remember {
-            if job.origin.is_some() {
-                update(&mut before, i, &src[i..i + 3]);
-            }
+            update(&mut before, i, &src[i..i + 3]);
             update(&mut after, i, &dst[i..i + 3]);
         }
         src.copy_within(i..i + 3, count);
@@ -63,40 +70,90 @@ pub(super) fn compact(
     }
     src.truncate(count);
     dst.truncate(count);
-    if !job.remember {
-        return Ok(None);
+    src.shrink_to_fit();
+    dst.shrink_to_fit();
+    Ok(Moved {
+        src,
+        dst,
+        before: digest_hex(before.finalize()),
+        after: digest_hex(after.finalize()),
+    })
+}
+
+#[derive(Deserialize)]
+pub(super) struct Group {
+    pub indices: Vec<usize>,
+    pub origin: Option<Origin>,
+}
+
+pub(super) fn groups(job: &mut Job, moved: &Moved) -> Result<Vec<Group>> {
+    let mut groups = std::mem::take(&mut job.groups);
+    if groups.is_empty() {
+        groups.push(Group {
+            indices: (0..job.assets.len()).collect(),
+            origin: job.origin.take(),
+        });
     }
-    let at = digest_hex(after.finalize());
-    if let Some(prior) = &job.origin {
-        if prior.at == digest_hex(before.finalize()) {
-            if prior.assets.len() != job.assets.len()
-                || prior.assets.iter().any(|id| !valid_sha256(id))
-            {
-                return Err("瓦片原图登记无效".into());
+    let mut claimed = HashSet::new();
+    for group in &mut groups {
+        if group.indices.is_empty()
+            || group
+                .indices
+                .iter()
+                .any(|&i| i >= job.assets.len() || !claimed.insert(i))
+        {
+            return Err("瓦片素材分组无效".into());
+        }
+        if !job.remember {
+            group.origin = None;
+            continue;
+        }
+        match group.origin.as_mut() {
+            Some(prior) if prior.at == moved.before => {
+                if prior.assets.len() != group.indices.len()
+                    || prior.assets.iter().any(|id| !valid_sha256(id))
+                {
+                    return Err("瓦片原图登记无效".into());
+                }
+                prior.at.clone_from(&moved.after);
             }
-            let points = decode(&prior.from)?;
-            if points.len() != count {
-                return Err("瓦片原图角点数量不符".into());
-            }
-            *src = points;
-            return Ok(Some(Origin {
-                from: prior.from.clone(),
-                at,
-                assets: prior.assets.clone(),
-            }));
+            _ => group.origin = None,
         }
     }
-    Ok(Some(Origin {
-        from: encode(src)?,
-        at,
-        assets: job.assets.clone(),
-    }))
+    if claimed.len() != job.assets.len() {
+        return Err("瓦片素材分组缺失".into());
+    }
+    Ok(groups)
+}
+
+impl Group {
+    pub fn record(self, job: &Job, moved: &Moved) -> Result<Origin> {
+        if let Some(prior) = self.origin {
+            return Ok(prior);
+        }
+        Ok(Origin {
+            from: encode(&moved.src)?,
+            at: moved.after.clone(),
+            assets: self
+                .indices
+                .iter()
+                .map(|&i| job.assets[i].clone())
+                .collect(),
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::material_bake_job::uv_transfer::tile::lookup;
+    fn lookup(mut job: Job) -> Result<(Option<super::super::Lookup>, Option<Origin>)> {
+        let moved = compact(&job)?;
+        let group = groups(&mut job, &moved)?.remove(0);
+        Ok((
+            super::super::lookup(&job, &moved, group.origin.as_ref())?,
+            Some(group.record(&job, &moved)?),
+        ))
+    }
     type Face = [[f64; 2]; 3];
     const A: Face = [[1.125, -0.25], [1.375, -0.25], [1.25, -0.5]];
     const B: Face = [[1.625, -0.25], [1.875, -0.25], [1.75, -0.5]];
@@ -112,35 +169,49 @@ mod tests {
             from: encode(&uv.concat()).unwrap(),
             to: encode(&next.concat()).unwrap(),
             origin,
+            groups: vec![],
         }
     }
     fn prior() -> Origin {
         let mut first = job(&[A, B], &[B, B], None);
         first.assets[0] = "a".repeat(64);
-        let origin = lookup(&first).unwrap().1.unwrap();
+        let origin = lookup(first).unwrap().1.unwrap();
         assert_eq!(decode(&origin.from).unwrap(), A);
         origin
     }
     #[test]
     fn original_pixels_when_reversed_and_current_pixels_for_other_faces() {
-        let (map, origin) = lookup(&job(&[B, B], &[A, B], Some(prior()))).unwrap();
+        let (map, origin) = lookup(job(&[B, B], &[A, B], Some(prior()))).unwrap();
         assert!(map.is_none());
         assert_eq!(origin.unwrap().assets[0], "a".repeat(64));
         for (start, end) in [([B, B], [B, C]), ([C, B], [A, B]), ([B, B], [C, A])] {
             let request = job(&start, &end, Some(prior()));
-            assert_eq!(lookup(&request).unwrap().1.unwrap().assets, request.assets);
+            assert_eq!(lookup(request).unwrap().1.unwrap().assets, ["b".repeat(64)]);
+        }
+    }
+    #[test]
+    fn each_channel_has_one_owner() {
+        for indices in [vec![0], vec![0, 0], vec![0, 2], vec![]] {
+            let mut request = job(&[B, B], &[C, B], None);
+            request.assets.push("c".repeat(64));
+            request.groups.push(Group {
+                indices,
+                origin: None,
+            });
+            let moved = compact(&request).unwrap();
+            assert!(groups(&mut request, &moved).is_err());
         }
     }
     #[test]
     fn repeated_layout_matches_direct_sample_and_refuses_bad_record() {
-        let actual = lookup(&job(&[B, B], &[C, B], Some(prior())))
+        let actual = lookup(job(&[B, B], &[C, B], Some(prior())))
             .unwrap()
             .0
             .unwrap();
-        let expected = lookup(&job(&[A, B], &[C, B], None)).unwrap().0.unwrap();
+        let expected = lookup(job(&[A, B], &[C, B], None)).unwrap().0.unwrap();
         assert_eq!(actual.cells, expected.cells);
         let mut record = prior();
         record.from = encode(&[A, B].concat()).unwrap();
-        assert!(lookup(&job(&[B, B], &[C, B], Some(record))).is_err());
+        assert!(lookup(job(&[B, B], &[C, B], Some(record))).is_err());
     }
 }

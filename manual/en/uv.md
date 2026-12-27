@@ -46,7 +46,7 @@ If the layout spans tiles, choose 处理瓦片 in the packing or unwrapping dial
 
 **Independent maps.** On UV 1, 转移独立贴图 resamples the current tile’s channels, layer sources, strokes and masks to the new layout. Original assets and other tiles remain unchanged. This supports single-frame 8-bit or 16-bit PNGs matching the tile’s dimensions. A dedicated normal map requires packing with rotation and island correction off.
 
-When you repack the same faces, Arachne samples the original maps directly to preserve fine lettering and sharp mask edges. Moving a different set of faces, painting again or replacing a map starts a new baseline from the current maps. Clearing the preview cache leaves the originals intact.
+When you repack the same faces, Arachne samples the original maps directly to preserve fine lettering and sharp mask edges. Painting on a map or replacing it resets just that map. Other channels and masks still use their originals. Moving a different set of faces starts a new baseline from the current maps. Clearing the preview cache leaves the originals intact.
 
 **Shared paint.** Shared artwork follows UV changes only within 1001. On other tiles you must confirm that shared paint stays in place and may look misaligned. 集中至 1001 moves no artwork. Save a copy and inspect the result. One undo restores both UVs and maps.
 

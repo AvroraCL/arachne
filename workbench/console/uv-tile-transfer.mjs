@@ -11,7 +11,7 @@ import {tilePaintBindings,tilePaintWarning} from './public/uv-tile-paint.mjs';
 
 // Shared UV history tracks material layers. Independent UDIM origins are
 // deliberately keyed by tileMaterial so older shared-stack readers skip them.
-// Each live tile keeps only one corner stream, never a copy of a source PNG.
+// Images authored on the same UVs share one corner stream and no PNG copies.
 function checksum({tileMaterial,tile,side,from,at,assets,current}){
   return createHash('sha256').update(JSON.stringify([tileMaterial,tile,side,from,at,assets,current])).digest('hex');
 }
@@ -21,41 +21,67 @@ function registered(doc,id){
   return digest(id)&&item?.file==='paint-'+id+'.png'&&item.id===id?item:null;
 }
 function resume(doc,material,plan){
-  const row=doc.paint.uvTransfers?.findLast(r=>r.tileMaterial===material&&r.tile===plan.tile);
-  // A new stroke, replaced channel or resized tile starts a new origin. Do
-  // not let an older source overwrite an intervening manual paint edit.
-  if(!row||row.side!==plan.side||!Array.isArray(row.current)||row.current.length!==plan.assets.length||
-      row.current.some((id,i)=>id!==plan.assets[i]))return;
-  const {from,at,assets}=row;
-  if(typeof from!=='string'||!from||!digest(at)||!Array.isArray(assets)||assets.length!==plan.assets.length||
-      assets.some(id=>{
-        const item=registered(doc,id);
-        return !item||item.width!==plan.side||item.height!==plan.side;
-      })||row.checksum!==checksum(row)){
-    plan.warning='上次转移记录不完整，将从当前瓦片贴图重新取样。';
-    return;
+  const pending=new Map(plan.assets.map((id,i)=>[id,i]));
+  const groups=[];
+  // A stroke on a color layer must not rebase the untouched roughness map
+  // or a sharp-edged mask. Group only bindings with the same authored UVs.
+  for(const row of doc.paint.uvTransfers??[]){
+    if(row.tileMaterial!==material||row.tile!==plan.tile||row.side!==plan.side)continue;
+    const {from,at,assets,current}=row;
+    if(typeof from!=='string'||!from||!digest(at)||!Array.isArray(current)||!Array.isArray(assets)||
+        assets.length!==current.length||row.checksum!==checksum(row)){
+      plan.warning='上次转移记录不完整，受影响的贴图将从当前版本重新取样。';
+      continue;
+    }
+    const indices=[],original=[];
+    for(const [i,id] of current.entries()){
+      if(!pending.has(id))continue;
+      const item=registered(doc,assets[i]);
+      if(!item||item.width!==plan.side||item.height!==plan.side){
+        plan.warning='上次转移记录不完整，受影响的贴图将从当前版本重新取样。';
+        continue;
+      }
+      indices.push(pending.get(id));original.push(assets[i]);pending.delete(id);
+    }
+    if(indices.length)groups.push({indices,origin:{from,at,assets:original}});
   }
-  plan.origin={from,at,assets};
+  if(pending.size)groups.push({indices:[...pending.values()]});
+  plan.groups=groups;
 }
-function remember(paint,material,plan,origin,output){
-  const records=paint.uvTransfers??=[];
-  const index=records.findIndex(r=>r.tileMaterial===material&&r.tile===plan.tile);
-  const current=output.map(({id})=>id);
+function remember(paint,material,plan,origins,output){
+  if(!Array.isArray(origins)||origins.length!==plan.groups.length)throw Error('瓦片原图记录无效');
+  const records=(paint.uvTransfers??[]).filter(r=>r.tileMaterial!==material||r.tile!==plan.tile);
   // Distinct sources can collapse to one identical low-resolution image.
-  // Its next edit cannot be unambiguously associated with either original.
-  if(!origin||new Set(current).size!==current.length){
-    if(index!==-1)records.splice(index,1);
-    if(!records.length)delete paint.uvTransfers;
-    return;
+  // Only those ambiguous bindings lose their history, not the whole tile.
+  const seen=new Set(),ambiguous=new Set(),restored=new Set(),merged=new Map();
+  for(const {id} of output){
+    if(seen.has(id))ambiguous.add(id);
+    seen.add(id);
   }
-  const {from,at,assets}=origin;
-  if(typeof from!=='string'||!from||!digest(at)||!Array.isArray(assets)||assets.length!==current.length||
-      assets.some((id,i)=>id!==plan.assets[i]&&id!==plan.origin?.assets[i]))throw Error('瓦片原图记录无效');
-  const sources=new Map(current.map((id,i)=>[id,assets[i]]));
-  current.sort();
-  const row={tileMaterial:material,tile:plan.tile,side:plan.side,from,at,current,assets:current.map(id=>sources.get(id))};
-  row.checksum=checksum(row);
-  records[index<0?records.length:index]=row;
+  for(const [i,origin] of origins.entries()){
+    const group=plan.groups[i];
+    const current=group.indices.map(k=>output[k].id);
+    if(!origin){
+      if(current.some((id,j)=>id!==group.origin?.assets[j]))throw Error('瓦片原图未能恢复');
+      for(const id of current)restored.add(id);
+      continue;
+    }
+    const {from,at,assets}=origin;
+    if(typeof from!=='string'||!from||!digest(at)||!Array.isArray(assets)||assets.length!==current.length||
+        assets.some((id,j)=>id!==plan.assets[group.indices[j]]&&id!==group.origin?.assets[j]))throw Error('瓦片原图记录无效');
+    const row=merged.get(from)??{tileMaterial:material,tile:plan.tile,side:plan.side,from,at,current:[],assets:[]};
+    for(const [j,id] of current.entries())if(!ambiguous.has(id)){
+      row.current.push(id);row.assets.push(assets[j]);
+    }
+    if(row.current.length)merged.set(from,row);
+  }
+  for(const row of merged.values()){
+    row.checksum=checksum(row);
+    records.push(row);
+  }
+  if(records.length)paint.uvTransfers=records;
+  else delete paint.uvTransfers;
+  return restored;
 }
 
 export function tileTransferPlan(doc,op){
@@ -96,8 +122,7 @@ export async function withTileTransfer(doc,material,plan,correspondence,signal,c
     }
     const output=JSON.parse(result.value.stdout);
     if(!Array.isArray(output)||output.length!==plan.assets.length)throw Error('瓦片转移结果不完整');
-    const origin=JSON.parse(await fs.readFile(path.join(stage,'origin.json'),'utf8'));
-    if(!origin&&output.some(({id},i)=>id!==plan.origin?.assets[i]))throw Error('瓦片原图未能恢复');
+    const origins=JSON.parse(await fs.readFile(path.join(stage,'origin.json'),'utf8'));
     const files=new Map(),replacement=new Map();
     for(const [i,{id,width,height}] of output.entries()){
       if(!/^[a-f0-9]{64}$/.test(id)||width!==plan.side||height!==plan.side)throw Error('瓦片贴图校验失败');
@@ -112,8 +137,8 @@ export async function withTileTransfer(doc,material,plan,correspondence,signal,c
         if(!id)throw Error('瓦片贴图已改变，请重新预览');
         target[key]=id;
       }
-      remember(next.paint,material,plan,origin,output);
-      if(!origin)return; // Exact return to the source UV uses the verified originals.
+      const restored=remember(next.paint,material,plan,origins,output);
+      for(const id of restored)files.delete(id); // Already installed and verified.
       const install=[...files].map(([id,entry])=>[id,entry.file,Object.hasOwn(next.paint.assets,id)]);
       if(!publishProjectPreparedAssets(folder,path.basename(stage),install))throw Error('无法安装重映射后的瓦片贴图');
       for(const [id,entry] of files)next.paint.assets[id]??=entry;

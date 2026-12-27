@@ -23,21 +23,23 @@ struct Job {
     #[serde(default)]
     remember: bool,
     origin: Option<origin::Origin>,
+    #[serde(default)]
+    groups: Vec<origin::Group>,
 }
 
-fn lookup(job: &Job) -> Result<(Option<Lookup>, Option<origin::Origin>)> {
-    if !(1001..=1999).contains(&job.tile)
-        || !matches!(job.side, 512 | 1024 | 2048 | 4096 | 8192)
-        || !(1..=128).contains(&job.margin)
-    {
-        return Err("瓦片编号、间距或分辨率无效".into());
-    }
-    let mut source = decode(&job.from)?;
-    let mut dest = decode(&job.to)?;
+fn lookup(
+    job: &Job,
+    moved: &origin::Moved,
+    origin: Option<&origin::Origin>,
+) -> Result<Option<Lookup>> {
+    let mut source = match origin {
+        Some(prior) => decode(&prior.from)?,
+        None => moved.src.clone(),
+    };
+    let mut dest = moved.dst.clone();
     if source.len() != dest.len() {
-        return Err("UV 对应表面数不匹配".into());
+        return Err("瓦片原图角点数量不符".into());
     }
-    let origin = origin::compact(job, &mut source, &mut dest)?;
     let col = ((job.tile - 1001) % 10) as f64;
     let row = ((job.tile - 1001) / 10) as f64;
     let mut count = 0;
@@ -69,7 +71,7 @@ fn lookup(job: &Job) -> Result<(Option<Lookup>, Option<origin::Origin>)> {
     }
     if count == 0 {
         // Returning every selected face to its authored UV uses the original bytes.
-        return Ok((None, origin));
+        return Ok(None);
     }
     if cost > (job.side * job.side * 64) as f64 {
         return Err("瓦片 UV 过于密集，请分批整理".into());
@@ -82,7 +84,7 @@ fn lookup(job: &Job) -> Result<(Option<Lookup>, Option<origin::Origin>)> {
     if job.margin >= 2 {
         bleed(&mut map);
     }
-    Ok((Some(map), origin))
+    Ok(Some(map))
 }
 
 fn bleed(map: &mut Lookup) {
@@ -176,43 +178,68 @@ fn warp(input: &Path, hash: &str, output: &Path, map: &Lookup) -> Result<()> {
 }
 
 pub fn prepare_uv_tile(config: &Path) -> Result<Vec<Asset>> {
-    let job: Job = serde_json::from_slice(&fs::read(config)?)?;
+    let mut job: Job = serde_json::from_slice(&fs::read(config)?)?;
+    if !(1001..=1999).contains(&job.tile)
+        || !matches!(job.side, 512 | 1024 | 2048 | 4096 | 8192)
+        || !(1..=128).contains(&job.margin)
+    {
+        return Err("瓦片编号、间距或分辨率无效".into());
+    }
     if job.assets.is_empty() || job.assets.iter().any(|id| !valid_sha256(id)) {
         return Err("瓦片素材登记无效".into());
     }
-    let (map, origin) = lookup(&job)?;
+    let moved = origin::compact(&job)?;
+    let batch = !job.groups.is_empty();
+    let groups = origin::groups(&mut job, &moved)?;
     let dir = config.parent().ok_or("临时目录无效")?;
     let stage = dir.join("prepared");
     fs::create_dir(&stage)?;
     let mut scratch = vec![0; 64 * 1024];
-    if job.remember {
-        // Use a sidecar for the compressed correspondence, never the stdout pipe.
-        let file = File::create_new(dir.join("origin.json"))?;
-        serde_json::to_writer(file, &map.as_ref().and(origin.as_ref()))?;
-    }
-    let assets = origin.as_ref().map_or(&job.assets, |item| &item.assets);
-    assets
-        .iter()
-        .enumerate()
-        .map(|(i, id)| {
+    let mut records = Vec::new();
+    let mut output = Vec::with_capacity(job.assets.len());
+    // Newly painted channels may start at a later UV than untouched masks.
+    // Build one lookup at a time so peak memory is independent of group count.
+    for group in groups {
+        let map = lookup(&job, &moved, group.origin.as_ref())?;
+        for (j, &i) in group.indices.iter().enumerate() {
             let latest = &job.assets[i];
+            let id = group.origin.as_ref().map_or(latest, |r| &r.assets[j]);
             if latest != id {
                 verified(&job.root.join(format!("paint-{latest}.png")), latest)?;
             }
             let input = job.root.join(format!("paint-{id}.png"));
-            let Some(map) = &map else {
+            let asset = if let Some(map) = &map {
+                let file = dir.join(format!("uv-{i}.png"));
+                warp(&input, id, &file, map)?;
+                stage_asset(&file, &stage, &mut scratch)?
+            } else {
                 verified(&input, id)?;
-                return Ok(Asset {
+                Asset {
                     id: id.clone(),
                     width: job.side as u32,
                     height: job.side as u32,
-                });
+                }
             };
-            let output = dir.join(format!("uv-{i}.png"));
-            warp(&input, id, &output, map)?;
-            stage_asset(&output, &stage, &mut scratch)
-        })
-        .collect()
+            output.push((i, asset));
+        }
+        if job.remember {
+            records.push(if map.is_some() {
+                Some(group.record(&job, &moved)?)
+            } else {
+                None
+            });
+        }
+    }
+    if job.remember {
+        let file = File::create_new(dir.join("origin.json"))?;
+        if batch {
+            serde_json::to_writer(file, &records)?
+        } else {
+            serde_json::to_writer(file, &records[0])?
+        };
+    }
+    output.sort_unstable_by_key(|row| row.0);
+    Ok(output.into_iter().map(|(_, asset)| asset).collect())
 }
 
 #[cfg(test)]
