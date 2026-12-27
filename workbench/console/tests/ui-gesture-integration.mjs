@@ -209,18 +209,24 @@ export async function verifyGestures({page,invoke,doc,out}){
   // change the view dimensions, then verify the actual per-channel asset IDs.
   const tools=page.locator('.texture-pages:visible').first();
   const tool=tools.locator('select[aria-label="三维笔刷"]');
+  await run({op:'set',target:'texture.tool',value:'path'},
+    {op:'set',target:'texture.pattern.shape',value:'rain'},
+    {op:'set',target:'texture.pattern.gravity',value:42},
+    {op:'set',target:'texture.pattern.seed',value:918},
+    {op:'assert',target:'texture.pattern.gravity',path:'value',equals:42});
+  await tools.locator('[data-path] button',{hasText:'添加节点'}).click();
+  await tool.selectOption('paint',{force:true});
   for(const mode of ['clone','smear','path']){
+    before=await doc();
+    await start();
     await tool.selectOption(mode,{force:true});
     const sync=tools.locator('details[data-sync]');
     if(!await sync.evaluate(e=>e.open))await sync.locator('summary').click();
-    await sync.locator('input[value="roughness"]').check();
+    const rough=sync.locator('input[value="roughness"]');
+    await rough.check();
     if(mode==='path'){
       await tools.locator('select[aria-label="路径图案"]').selectOption('stitch',{force:true});
-      await tools.locator('[data-path] summary').click();
-      await tools.locator('[data-path] button',{hasText:'添加节点'}).click();
     }
-    before=await doc();
-    await start();
     if(mode==='clone'){
       const r=await surface.boundingBox();
       await page.keyboard.down('Alt');
@@ -233,12 +239,18 @@ export async function verifyGestures({page,invoke,doc,out}){
     const repair=await stop('texture-'+mode,'stroke');
     assert.notDeepEqual(tile(saved),tile(before));
     await undo();
+    await rough.uncheck();
+    await sync.locator('summary').click();
     await tool.selectOption('paint',{force:true});
     await page.setViewportSize({width:1480,height:920});
     await repair();
+    assert.equal(await tool.inputValue(),mode);
+    assert.equal(await rough.isChecked(),true);
     assert.deepEqual((await doc()).paint.textureLayout,saved.paint.textureLayout);
     await check('texture-'+mode+'-replayed');
     await undo();
+    await rough.uncheck();
+    await tool.selectOption('paint',{force:true});
     await page.setViewportSize({width:1600,height:960});
   }
   await run({op:'set',target:'texture.brush',value:false});

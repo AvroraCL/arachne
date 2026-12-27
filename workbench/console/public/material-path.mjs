@@ -15,6 +15,9 @@ export function pathControls(root){
     <div class="texture-line" hidden data-particles><label>扩散 %</label><input type="number" aria-label="粒子扩散" min="0" max="400" value="100" required>
     <label>重力 %</label><input type="number" aria-label="粒子重力" min="0" max="400" value="100" required></div>`;
   const shape=root.querySelector('select'),[smooth,spacing,angle,spread,gravity]=root.querySelectorAll('input');
+  for(const [key,input] of Object.entries({shape,smooth,spacing,angle,spread,gravity}))
+    input.dataset.flow='texture.pattern.'+key;
+  smooth.setAttribute('aria-label','平滑路径');
   shape.onchange=()=>{
     spacing.value=({rivet:135,stitch:118,weld:26,stripe:90,rain:38,mud:85,flow:80})[shape.value];
     root.querySelector('[data-particles]').hidden=!['rain','mud','flow'].includes(shape.value);
@@ -85,6 +88,8 @@ function nodeEditor(root){
     <div data-nodes></div><small>粗糙度和高度需在同步通道中勾选。</small>`;
   root.append(editor);
   const list=editor.querySelector('[data-nodes]'),[seed,tint]=editor.querySelectorAll('input');
+  seed.dataset.flow='texture.pattern.seed';
+  tint.dataset.flow='texture.pattern.tint';
   editor.querySelector('button').onclick=()=>{
     if(list.childElementCount>=16)return;
     const node=document.createElement('div');

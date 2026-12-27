@@ -77,9 +77,12 @@ export function texturePanel(root,project,bridge,visit){
     if(!dead&&read())reviewMaterial(read(),slot,key==='audit');
   };
   const tool=find('[aria-label="三维笔刷"]'),syncChannels=find('[data-sync]');
+  tool.dataset.flow='texture.tool';
   enhanceSelectMenu(tool);
   for(const id of paintChannels){
     const label=document.createElement('label'),toggle=document.createElement('input');
+    toggle.dataset.flow='texture.sync.'+id;
+    toggle.setAttribute('aria-label','同步'+textureLabel(id));
     toggle.type='checkbox';toggle.value=id;label.append(toggle,textureLabel(id));
     syncChannels.querySelector('div').append(label);
   }

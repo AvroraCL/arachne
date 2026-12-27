@@ -94,6 +94,8 @@ Esc 或 `arachne ui cancel --project PROJECT_ID --json` 可中止回放。已提
 
 先用 `arachne image --help` 检查功能。无人值守绘制用 `image layers`、`image stroke` 和 `image export`，见[绘制与交付](https://avroracl.github.io/arachne/cli.md)。仅当需要展示真实界面时才使用 UI 回放。
 
+用 `texture.tool` 选择 `paint`、`clone`、`smear` 或 `path`。后三种可用 `texture.sync.roughness` 等复选框同步其他通道，值为 `true` 或 `false`。路径笔刷通过 `texture.pattern.shape` 选择图案，还可设置同一前缀下的 `spacing`、`angle`、`smooth`、`seed` 和 `tint`。粒子图案另有 `spread` 与 `gravity`。先选择工具再查可用选项。
+
 三维瓦片笔触用 `op:stroke`、`target:texture.brush`、`writes:1`。保留录制的镜头、画布尺寸和 `scale`。仿制的 `offset` 记录取样点相对起笔位置的像素偏移，涂抹跟随笔迹方向，路径材质的 `pattern` 保留图案、随机种子和节点。`channels` 第一项为当前通道，其余是同步通道。一笔可跨瓦片和多个通道，一次撤销。重放前核对模型、底图、UV 和通道，在副本上试跑。
 
 回放二维笔触用 `op:stroke`、`target:image.brush`、`writes:1`。保留录制的 `value.document`、`layer`、`plane`（material 或 mask）、`duration`（毫秒）和 `brush`。画笔包含 `uv:true`、`radius`、`opacity`、`hardness`、`stamps` 和原有的断笔位置。录制坐标属于内部 4096 网格，不能直接套用画布相对坐标或像素半径。

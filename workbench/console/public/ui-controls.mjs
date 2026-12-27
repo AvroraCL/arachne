@@ -45,7 +45,7 @@ export async function waitForViewportDraws(signal){
 }
 const surface=e=>e.closest('.custom-select')?.querySelector('.custom-select-button')??e.closest('.workspace-range-field')??e;
 const numeric=e=>e.type==='range'||e.type==='number';
-const value=e=>numeric(e)?e.valueAsNumber:e.value;
+const value=e=>e.type==='checkbox'?e.checked:numeric(e)?e.valueAsNumber:e.value;
 function description({id,e,face}){
   const attr=name=>e.hasAttribute('aria-'+name)?e.getAttribute('aria-'+name)==='true':undefined;
   const input=e.matches('input,select');
@@ -79,7 +79,9 @@ function unique(entries,id){
 }
 const emit=(e,type)=>e.dispatchEvent(new Event(type,{bubbles:true}));
 function validateValue(e,v){
-  if(e.matches('select')){
+  if(e.type==='checkbox'){
+    if(typeof v!=='boolean')throw Error('请用 true 或 false 设置复选框');
+  }else if(e.matches('select')){
     if(![...e.options].some(o=>o.value===String(v)&&!o.disabled&&!o.hidden))throw Error('无效的选项');
   }else if(e.matches('input')){
     const test=e.cloneNode();test.value=String(v);
@@ -119,6 +121,10 @@ export function controls({areas,read,busy,previewPending,queue,project,layerSele
   async function dispatch(e,op,signal,v){
     signal.throwIfAborted();
     if(!visible(surface(e))||e.matches(':disabled'))throw Error('控件已被替换或不可用');
+    if(op==='set'&&e.type==='checkbox'){
+      if(e.checked!==v)await dispatch(e,'click',signal);
+      return;
+    }
     if(op==='set'&&e.matches('button')){
       const actual=e.getAttribute('aria-expanded')??e.getAttribute('aria-pressed');
       if(String(v)!==actual)await dispatch(e,'click',signal);
@@ -164,9 +170,19 @@ export function controls({areas,read,busy,previewPending,queue,project,layerSele
       }
     }
     if(id.startsWith('texture.')&&!find(id)){
-      if(/^texture\.(number|color|diameter|apply|remove|brush)$/.test(id)){
+      if(/^texture\.((number|color|diameter|apply|remove|brush|tool)$|(pattern|sync)\.)/.test(id)){
         if(find('texture.tab.udim'))await reveal('texture.tab.udim');
         else if(find('texture.expand')?.e.getAttribute('aria-expanded')==='false')await reveal('texture.expand');
+        if(/^texture\.(pattern|sync)\./.test(id)){
+          const tool=find('texture.tool')?.e;
+          if(tool){
+            const option=catalogue().find(c=>c.id===id&&tool.closest('.texture-pages')?.contains(c.e));
+            if(!option)throw Error('未找到该笔刷选项');
+            if(option.e.closest('[hidden]'))throw Error('请先用 texture.tool 选择对应的三维笔刷和图案');
+            const summary=option.e.closest('details:not([open])')?.querySelector('summary');
+            if(summary)await dispatch(summary,'click',signal);
+          }
+        }
       }else if(/^texture\.(slot\.|size$|channel$|expand$)/.test(id)&&find('texture.tab.slots'))await reveal('texture.tab.slots');
     }
     if(!find(id)&&id==='material.search')await reveal('material.filter');
