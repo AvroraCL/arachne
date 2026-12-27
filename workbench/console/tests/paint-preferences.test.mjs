@@ -103,3 +103,20 @@ test('two clients share autosave and history without overwriting stale changes o
   assert.equal(refreshed.preferences.density,'comfortable');
   assert.deepEqual(refreshed.preferences.autoSave,{enabled:true,minutes:3});
 });
+
+test('explicit save tolerates a busy project service even after a startup timeout',async t=>{
+  const budgets=[];
+  t.mock.method(AbortSignal,'timeout',ms=>{
+    budgets.push(ms);
+    return ms<=2000?AbortSignal.abort():new AbortController().signal;
+  });
+  t.mock.method(globalThis,'fetch',async(_url,{signal,body})=>{
+    signal.throwIfAborted();
+    return Response.json(body?{revision:1,settings:JSON.parse(body).settings}:{revision:0,settings:null});
+  });
+  const web=await connectPaintSettings({},memory());
+  const edited=structuredClone(web.initial);
+  edited.preferences.historyLimit=180;
+  assert.equal((await web.save(edited)).preferences.historyLimit,180);
+  assert.deepEqual(budgets,[2000,15000]);
+});

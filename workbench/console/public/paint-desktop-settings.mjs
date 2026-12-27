@@ -12,14 +12,17 @@ function mergePolicy(local,shared){
 const endpoint='/api/desktop-settings';
 export const policyRevisionKey='arachne-settings-revision';
 
-async function request(options){
-  const response=await fetch(endpoint,{...options,signal:AbortSignal.timeout(2000)});
+// Startup reads and automatic migrations should fail fast. An explicit save
+// may queue behind e.g. a 4K preview on the local project service.
+const saveTimeoutMs=15000;
+async function request(options,signal=AbortSignal.timeout(2000)){
+  const response=await fetch(endpoint,{...options,signal});
   const result=await response.json();
   if(!response.ok)throw Object.assign(Error(result.error||'无法读取本机设置'),{status:response.status});
   return result;
 }
-const writeProfile=(revision,settings)=>request({method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({revision,settings})});
+const writeProfile=(revision,settings,signal)=>request({method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({revision,settings})},signal);
 
 // The service owns the shared history and autosave policy. Other web preferences
 // are local to the browser. Keep an older desktop profile's tool defaults for migration.
@@ -27,8 +30,8 @@ export async function connectPaintSettings(window,storage){
   const desktop=!!(window.arachneDesktop||window.webkit?.messageHandlers?.arachne);
   let profile=null;
   function bundle(prefs){return {version:2,preferences:prefs};}
-  async function refresh(local){
-    const fetched=await request();
+  async function refresh(local,signal){
+    const fetched=await request(undefined,signal);
     if(!profile||fetched.revision>=profile.revision)profile=fetched;
     const saved=profile.settings?.preferences;
     applyCapacity(saved?.studio);
@@ -53,7 +56,8 @@ export async function connectPaintSettings(window,storage){
   }
   async function save(input){
     const next=normalizeSettingsBundle(input);
-    if(!profile)await refresh(next.preferences);
+    const signal=AbortSignal.timeout(saveTimeoutMs);
+    if(!profile)await refresh(next.preferences,signal);
     const stored=profile.settings;
     const prefs=desktop?next.preferences:{...mergePolicy(stored?.preferences??preferenceDefaults,next.preferences),autoSave:next.preferences.autoSave};
     const before=desktop?null:storage.getItem(preferenceKey);
@@ -61,7 +65,7 @@ export async function connectPaintSettings(window,storage){
     try{
       if(JSON.stringify(prefs)!==JSON.stringify(stored?.preferences)){
         const payload=stored?.version===1?{...stored,preferences:prefs}:bundle(prefs);
-        profile=await writeProfile(profile.revision,payload);
+        profile=await writeProfile(profile.revision,payload,signal);
         try{storage.setItem(policyRevisionKey,String(profile.revision));}catch{}
       }
     }catch(error){
