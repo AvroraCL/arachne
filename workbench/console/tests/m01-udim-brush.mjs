@@ -71,4 +71,31 @@ await withUVBrowser(async({base,page,project})=>{
   },[project,!!baseline]);
   console.log('M-01 UDIM brush projection',result);
   assert.ok(result.length>0);
+  // Separate dense mesh to exercise the async worker even when none of the
+  // individual M-01 parts reaches the picking index threshold.
+  const dense=await page.evaluate(async()=>{
+    const T=await import('three');
+    const {projectedFaces}=await import('/texture-projection.mjs');
+    const {pickingReady}=await import('/model-picking.mjs');
+    const geometry=new T.PlaneGeometry(2,2,512,512);
+    const root=new T.Mesh(geometry,new T.MeshBasicMaterial({name:'surface',side:T.DoubleSide}));
+    const camera=new T.OrthographicCamera(-1,1,1,-1,.01,50);camera.position.z=3;
+    const crop={x:500,y:490,width:24,height:24};
+    const project=()=>projectedFaces({root,camera,visible:()=>true},'surface',{width:1024,height:1024},crop);
+    const pending=project();
+    if(!await pickingReady(geometry))throw Error('model picking worker failed');
+    const measurements=[[],[]],stock=root.getVertexPosition,plain=stock.bind(root);
+    for(let i=0;i<9;i++){
+      for(const mode of i%2?[1,0]:[0,1]){
+        root.getVertexPosition=mode?stock:plain;
+        const start=performance.now(),faces=project();
+        measurements[mode].push(performance.now()-start);
+        if(faces.length!==pending.length||faces.some((v,k)=>v!==pending[k]))throw Error('BVH projection drift');
+      }
+    }
+    const [plainMs,indexedMs]=measurements.map(a=>a.sort((x,y)=>x-y)[4]);
+    return {faces:geometry.index.count/3,inBrush:pending.length/19,plainMs,indexedMs};
+  });
+  assert.ok(dense.inBrush>0&&dense.inBrush<1000);
+  console.log('Dense plane projection',dense);
 });

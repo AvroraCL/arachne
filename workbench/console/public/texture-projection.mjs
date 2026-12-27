@@ -1,4 +1,5 @@
 import {Box3,Frustum,Matrix4,Mesh,Vector3,Vector4,DoubleSide,BackSide} from 'three';
+import {pickingTree} from './model-picking.mjs';
 
 // Keep clipping in each mesh's local coordinates, including near-plane
 // crossings. One pixel of padding keeps the broad phase conservative when
@@ -26,6 +27,25 @@ function rigidBounds(mesh,position){
   return item.box;
 }
 
+// Use the same indirect tree as modeling. For wide strokes or while the
+// worker is still building, projecting the shared vertex buffer is cheaper.
+function brushTriangles(mesh,frustum){
+  const tree=pickingTree(mesh);
+  if(!tree)return null;
+  const limit=Math.min(65536,Math.ceil(mesh.geometry.attributes.position.count/8));
+  const candidates=[];
+  const wide=tree.shapecast({
+    intersectsBounds:box=>frustum.intersectsBox(box),
+    intersectsRange(offset,count){
+      if(candidates.length+count>limit)return true;
+      for(let i=offset;i<offset+count;i++)candidates.push(3*tree.resolveTriangleIndex(i));
+      return false;
+    }
+  });
+  // The rasterizer resolves depth ties in source order, never BVH order.
+  return wide?null:candidates.sort((a,b)=>a-b);
+}
+
 // Pack only faces overlapping the stroke rectangle. Keep non-target geometry
 // for occlusion and keep clip w for perspective-correct interpolation in Rust.
 export function projectedFaces({root,camera,visible},slot,canvas,box){
@@ -42,9 +62,13 @@ export function projectedFaces({root,camera,visible},slot,canvas,box){
     matrix.multiplyMatrices(vp,mesh.matrixWorld);
     const bounds=rigidBounds(mesh,position);
     if(bounds&&!frustum.setFromProjectionMatrix(local.multiplyMatrices(crop,matrix)).intersectsBox(bounds))return;
+    const triangles=bounds?brushTriangles(mesh,frustum):null;
+    if(triangles?.length===0)return;
     const mirrored=mesh.matrixWorld.determinant()<0;
-    const vertices=new Float32Array(position.count*6);
-    for(let i=0,j=0;i<position.count;i++){
+    const count=triangles?triangles.length*3:position.count;
+    const vertices=new Float32Array(count*6);
+    for(let k=0,j=0;k<count;k++){
+      const i=triangles?index.getX(triangles[Math.floor(k/3)]+k%3):k;
       mesh.getVertexPosition(i,point);
       clip.set(point.x,point.y,point.z,1).applyMatrix4(matrix);
       vertices[j++]=(clip.x+clip.w)*canvas.width/2-box.x*clip.w;
@@ -53,14 +77,14 @@ export function projectedFaces({root,camera,visible},slot,canvas,box){
       vertices[j++]=uv?.getX(i)??0;vertices[j++]=uv?.getY(i)??0;
     }
     const materials=mesh.userData.viewportOriginalMaterials??[mesh.material].flat();
-    const length=index?.count??position.count;
+    const length=triangles?count:index?.count??position.count;
     const ranges=materials.length>1?groups:[{start:0,count:length,materialIndex:0}];
     for(const group of ranges){
       const mat=materials[group.materialIndex];
       if(!mat?.visible)continue;
       const target=uv&&(mat.userData.sourceMaterial||mat.name)===slot;
       const stop=Math.min(group.start+group.count,drawRange.start+drawRange.count,length);
-      const offset=i=>(index?index.getX(i):i)*6;
+      const offset=i=>((index&&!triangles)?index.getX(i):i)*6;
       for(let i=Math.max(group.start,drawRange.start);i+2<stop;i+=3){
         const a=offset(i),b=offset(i+1),c=offset(i+2),v=vertices;
         const aw=v[a+3],bw=v[b+3],cw=v[c+3];

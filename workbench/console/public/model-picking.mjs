@@ -36,18 +36,16 @@ export function pickingReady(g){
   return entry?.ready?.then(()=>!!entry.tree);
 }
 
-// Local to the modeling clones. The indirect tree preserves GLB triangle
-// order, and snap filters still receive back hits behind hidden faces.
-export function modelRaycast(caster,hits){
-  const g=this.geometry,i=g.index,p=g.attributes.position;
+// Shared indirect index for ray picking and viewport brush rectangles. An
+// unsupported mesh or pending build returns undefined for an exact fallback.
+export function pickingTree(mesh,accept){
+  const g=mesh.geometry,i=g.index,p=g.attributes.position;
   if(!i||i.count<30000||!p||g.groups.length||g.drawRange.start||g.drawRange.count<i.count||
-     g.morphAttributes.position||p.isInterleavedBufferAttribute||p.normalized||this.isSkinnedMesh||
-     this.isInstancedMesh||this.userData.original?.isSkinnedMesh)
-    return Mesh.prototype.raycast.call(this,caster,hits);
+     g.morphAttributes.position||p.isInterleavedBufferAttribute||p.normalized||mesh.isSkinnedMesh||
+     mesh.isInstancedMesh||mesh.userData.original?.isSkinnedMesh||p.itemSize!==3)return;
   let e=cache.get(g);
   if(!e||e.i!==i||e.iv!==version(i)||e.p!==p||(!e.tree&&e.pv!==version(p))){
-    if(!g.boundingBox)g.computeBoundingBox();
-    if(!ray.copy(caster.ray).applyMatrix4(inverse.copy(this.matrixWorld).invert()).intersectsBox(g.boundingBox))return;
+    if(accept&&!accept(g))return null;
     e={i,iv:version(i),p,pv:version(p)};
     cache.set(g,e);
     if(typeof Worker==='function')e.ready=queue=queue.then(()=>build(g,e));
@@ -55,9 +53,21 @@ export function modelRaycast(caster,hits){
   }else if(e.pv!==version(p)){
     e.tree.refit();e.pv=version(p);
   }
-  if(!e.tree)return Mesh.prototype.raycast.call(this,caster,hits);
+  return e.tree;
+}
+
+// Local to the modeling clones. Snap filters still receive back hits
+// behind hidden faces. A rejected bounds test returns null (definite miss).
+export function modelRaycast(caster,hits){
+  const g=this.geometry;
+  const tree=pickingTree(this,geometry=>{
+    if(!geometry.boundingBox)geometry.computeBoundingBox();
+    return ray.copy(caster.ray).applyMatrix4(inverse.copy(this.matrixWorld).invert()).intersectsBox(geometry.boundingBox);
+  });
+  if(tree===null)return;
+  if(!tree)return Mesh.prototype.raycast.call(this,caster,hits);
   const previous=g.boundsTree;
-  g.boundsTree=e.tree;
+  g.boundsTree=tree;
   try{return acceleratedRaycast.call(this,caster,hits);}
   finally{if(previous===undefined)delete g.boundsTree;else g.boundsTree=previous;}
 }

@@ -72,3 +72,36 @@ test('deformed vertices are still picked outside the rest bounds',()=>{
   mesh.morphTargetInfluences[0]=1;
   assert.equal(faces(center).length,38);
 });
+
+test('dense BVH brush matches the full scan after deformation, index edits, mirrors and group changes',()=>{
+  const {plane,faces}=scene(),mesh=plane('paint');
+  const g=mesh.geometry=new T.PlaneGeometry(7,5,136,96);
+  const p=g.attributes.position;
+  const original=p.getX;
+  let touched=0;
+  p.getX=function(i){touched++;return original.call(this,i);};
+  function compare(box,sparse){
+    const stock=mesh.getVertexPosition;
+    const index=g.index.array.slice();
+    const result=faces(box);
+    touched=0;
+    assert.deepEqual(faces(box),result);
+    if(sparse)assert.ok(touched<p.count/3);
+    mesh.getVertexPosition=stock.bind(mesh);
+    assert.deepEqual(faces(box),result);
+    mesh.getVertexPosition=stock;
+    assert.deepEqual(g.index.array,index);
+    assert.ok(!g.boundsTree);
+  }
+  compare(center,true);
+  g.translate(1.3,.6,0);
+  mesh.scale.x=-1;
+  compare(center,true);
+  g.index.array.reverse();g.index.needsUpdate=true;
+  compare({x:23,y:43,width:8,height:13},true);
+  compare({x:0,y:0,...canvas},false);
+  g.addGroup(9,3006,0);
+  g.setDrawRange(9,3006);
+  mesh.material=[mesh.material,mesh.material.clone()];
+  compare({x:0,y:0,...canvas},false);
+});
