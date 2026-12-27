@@ -70,18 +70,23 @@ fn sample(image: &Image, x: usize, y: usize, side: usize) -> [u8; 4] {
     }
     image.pixel((2 * x + 1) * w / (2 * side), (2 * y + 1) * h / (2 * side))
 }
+// Iterate channels before tiles. Every variant starts with the same
+// material, so retain and reduce the original at most once per channel,
+// then release it before decoding the next map (including at 8K).
 fn bake(
-    material: &mut Object,
+    materials: &mut [Object],
     layout: &Layout,
-    grid: &Grid,
+    grids: &[Grid],
     tile_limit: Option<usize>,
     assets: Option<&AssetFiles>,
     textures: &mut Textures,
 ) -> Result<bool> {
+    debug_assert_eq!(grids.len(), materials.len());
     let mut wrote_map = false;
-    let [cols, rows] = grid.size();
-    let max_side = tile_limit.unwrap_or(textures.side / cols.max(rows));
-    let mut pbr: Object = field(material, "pbrMetallicRoughness")?.unwrap_or_default();
+    let mut pbrs = materials
+        .iter()
+        .map(|m| field::<Object>(m, "pbrMetallicRoughness").map(Option::unwrap_or_default))
+        .collect::<Result<Vec<_>>>()?;
     for (key, channels) in [
         ("baseColorTexture", &["color", "alpha"][..]),
         ("metallicRoughnessTexture", &["metallic", "roughness"]),
@@ -89,6 +94,42 @@ fn bake(
         ("emissiveTexture", &["emission"]),
         ("occlusionTexture", &["ao"]),
     ] {
+        let mut channel = Channel {
+            key,
+            channels,
+            original: None,
+            tile_limit,
+        };
+        for ((material, pbr), grid) in materials.iter_mut().zip(&mut pbrs).zip(grids) {
+            wrote_map |= channel.write(material, pbr, layout, grid, assets, textures)?;
+        }
+    }
+    for (material, pbr) in materials.iter_mut().zip(pbrs) {
+        set(material, "pbrMetallicRoughness", pbr)?;
+    }
+    Ok(wrote_map)
+}
+
+struct Channel {
+    key: &'static str,
+    channels: &'static [&'static str],
+    original: Option<Image>,
+    tile_limit: Option<usize>,
+}
+
+impl Channel {
+    fn write(
+        &mut self,
+        material: &mut Object,
+        pbr: &mut Object,
+        layout: &Layout,
+        grid: &Grid,
+        assets: Option<&AssetFiles>,
+        textures: &mut Textures,
+    ) -> Result<bool> {
+        let (key, channels, tile_limit) = (self.key, self.channels, self.tile_limit);
+        let [cols, rows] = grid.size();
+        let max_side = tile_limit.unwrap_or(textures.side / cols.max(rows));
         let mut pages = HashMap::new();
         for tile in layout.tiles.iter().filter(|t| grid.contains(t.number)) {
             for &ch in channels {
@@ -103,19 +144,25 @@ fn bake(
             }
         }
         let dst = if matches!(channels[0], "color" | "metallic") {
-            &mut pbr
+            pbr
         } else {
             &mut *material
         };
         let info: Option<Object> = field(dst, key)?;
         if pages.is_empty() && (info.is_none() || tile_limit.is_some()) {
-            continue;
+            return Ok(false);
         }
-        let original = info
-            .as_ref()
-            .map(|v| textures.retained(v))
-            .transpose()?
-            .map(|img| reduce::fit(img, max_side, channels[0], channels[0] == "color"));
+        if self.original.is_none() {
+            if let Some(input) = &info {
+                self.original = Some(reduce::fit(
+                    textures.retained(input)?,
+                    max_side,
+                    channels[0],
+                    channels[0] == "color",
+                ));
+            }
+        }
+        let original = &self.original;
         // The encoder visits each row of tiles exactly once, top to bottom.
         // Release the previous band before decoding the next one.
         let load = |row| -> Result<Vec<Vec<(&'static str, Image)>>> {
@@ -261,16 +308,14 @@ fn bake(
             }
         }
         set(dst, key, result)?;
-        wrote_map = true;
         if alpha
             && pages.keys().any(|(_, c)| *c == "alpha")
             && field::<String>(material, "alphaMode")?.as_deref() != Some("MASK")
         {
             set(material, "alphaMode", "BLEND")?;
         }
+        Ok(true)
     }
-    set(material, "pbrMetallicRoughness", pbr)?;
-    Ok(wrote_map)
 }
 
 pub(super) fn apply(
@@ -347,11 +392,10 @@ pub(super) fn apply(
             let limit = (2 * textures.side.pow(2) / used.len())
                 .isqrt()
                 .min(textures.side);
-            let source = materials[slot].clone();
-            for tile in used {
-                let local = Grid::tile(tile);
-                let mut variant = source.clone();
-                bake(&mut variant, layout, &local, Some(limit), assets, textures)?;
+            let mut outputs = vec![materials[slot].clone(); used.len()];
+            let grids: Vec<_> = used.iter().copied().map(Grid::tile).collect();
+            bake(&mut outputs, layout, &grids, Some(limit), assets, textures)?;
+            for ((tile, local), variant) in used.into_iter().zip(grids).zip(outputs) {
                 let index = if variants.is_empty() {
                     materials[slot] = variant;
                     slot
@@ -368,7 +412,14 @@ pub(super) fn apply(
                 grid.retain_tile(tile.number);
             }
             owners = islands::fold(model, slot, &locations, layout, &mut grid)?;
-            if bake(&mut materials[slot], layout, &grid, None, assets, textures)? {
+            if bake(
+                std::slice::from_mut(&mut materials[slot]),
+                layout,
+                std::slice::from_ref(&grid),
+                None,
+                assets,
+                textures,
+            )? {
                 let [w, h] = grid.size();
                 atlases.push(Atlas {
                     material: name,
@@ -425,4 +476,60 @@ pub(super) fn apply(
     compact::finish(textures, materials, &mut accessors[first_uv..])?;
     set(scene, "accessors", accessors)?;
     Ok(atlases)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tile_variants_share_the_original_but_never_each_others_overrides() -> Result<()> {
+        let mut textures = Textures {
+            side: 4,
+            generated: HashMap::new(),
+            binary: Vec::new(),
+            views: Vec::new(),
+            images: Vec::new(),
+            textures: Vec::new(),
+        };
+        let base = textures.png("base", [4, 4], true, |i| [4, 5, 6, 100 + i as u8])?;
+        let mr = textures.png("mr", [4, 4], false, |_| [10, 33, 66, 255])?;
+        let source = object(json!({
+            "alphaMode":"MASK",
+            "pbrMetallicRoughness":{"baseColorTexture":base,"metallicRoughnessTexture":mr}
+        }))?;
+        let layout: Layout = serde_json::from_value(json!({"tiles":[
+            {"number":1002,"color":"#ff0000","maps":{"metallic":{"color":"#112233"}}},
+            {"number":1003,"maps":{"alpha":{"color":"#222222"},"roughness":{"color":"#443322"}}}
+        ]}))?;
+        let mut variants = vec![source.clone(); 3];
+        let grids = [1001, 1002, 1003].map(Grid::tile);
+        assert!(bake(
+            &mut variants,
+            &layout,
+            &grids,
+            Some(4),
+            None,
+            &mut textures
+        )?);
+        assert_eq!(
+            serde_json::to_value(&variants[0])?,
+            serde_json::to_value(source)?
+        );
+        for (i, variant) in variants.iter().enumerate() {
+            let pbr: Object = required(variant, "pbrMetallicRoughness")?;
+            let color = textures.retained(&required(&pbr, "baseColorTexture")?)?;
+            let data = textures.retained(&required(&pbr, "metallicRoughnessTexture")?)?;
+            assert_eq!(
+                color.pixel(2, 1),
+                [[4, 5, 6, 106], [255, 0, 0, 106], [4, 5, 6, 34]][i]
+            );
+            assert_eq!(
+                data.pixel(2, 1),
+                [[10, 33, 66, 255], [10, 33, 17, 255], [10, 68, 66, 255]][i]
+            );
+            assert_eq!(required::<String>(variant, "alphaMode")?, "MASK");
+        }
+        Ok(())
+    }
 }
