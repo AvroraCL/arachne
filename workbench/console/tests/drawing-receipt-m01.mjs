@@ -1,4 +1,5 @@
 // node tests/workspace-appearance-integration.mjs --drawing-receipt-m01
+// ARACHNE_DRAWING_PROFILE=1 measures packed 8K brush and thumbnail submissions.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -9,7 +10,8 @@ import {mergeDrawingReceipt} from '../public/drawing-receipt.mjs';
 export async function checkDrawingReceipt({browser,origin,api,id,evidence,data}){
   const base='/api/projects/'+id,command=base+'/paint/commands';
   const original=await api(base);
-  const seed=await api(command,{revision:original.revision,operations:packedBrushes(12)});
+  const profile=process.env.ARACHNE_DRAWING_PROFILE==='1';
+  const seed=await api(command,{revision:original.revision,operations:packedBrushes(profile?96:12)});
   const strokes=doc=>doc.paint.imageDocuments.history8k.layers.find(l=>l.id==='ink').strokes;
   const screen=origin+'/paint.html?project='+id;
   const page=await browser.newPage({viewport:{width:1480,height:940}});
@@ -44,7 +46,41 @@ export async function checkDrawingReceipt({browser,origin,api,id,evidence,data})
     console.log('PASS compressed drawing reply',payload.length,'of',full,'bytes at revision',doc.revision);
     return {doc,request:res.request().postDataJSON()};
   }
+  async function profileBrush(){
+    await page.addInitScript(()=>{
+      const stringify=JSON.stringify,wire=globalThis.brushStats={};
+      JSON.stringify=(value,...args)=>{
+        const text=stringify(value,...args);
+        const bind=value?.check==='bind'&&value.domain==='image';
+        if(bind||value?.plan?.layer?.id==='ink'){
+          const key=bind?'bind':'thumbnail';
+          wire[key]=Math.max(wire[key]??0,text.length);
+        }
+        return text;
+      };
+    });
+    await open();
+    await page.waitForFunction(()=>globalThis.brushStats.thumbnail>0);
+    await page.evaluate(()=>{brushStats.thumbnail=0;});
+    const settled=[];
+    for(let i=0;i<5;i++){
+      const response=page.waitForResponse(r=>r.url().includes(command)&&!!r.request().postDataJSON().strokeRequestId);
+      const begin=performance.now();
+      await dot(.2+i*.1);
+      assert.ok((await response).ok());
+      await ed.locator('.document-image-stage[data-pending-strokes="0"]').waitFor();
+      settled.push(Math.round(performance.now()-begin));
+    }
+    const {bind,thumbnail}=await page.evaluate(()=>brushStats);
+    const saved=await api(base);
+    assert.deepEqual(strokes(saved).slice(0,-5),strokes(seed));
+    assert.equal(strokes(saved).length,strokes(seed).length+5);
+    assert.deepEqual(errors,[]);
+    console.log('Brush timings in ms and largest JSON character counts',JSON.stringify({settled,bind,thumbnail}));
+    assert.ok(bind>0&&bind<2048&&thumbnail>0&&thumbnail<65536);
+  }
   try{
+    if(profile)return await profileBrush();
     await oldTab.goto(screen);
     await oldTab.locator('[data-area-mode=drawing]').waitFor();
     await open();

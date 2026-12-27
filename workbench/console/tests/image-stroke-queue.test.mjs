@@ -186,3 +186,19 @@ test('reopening rejects ambiguous receipts while preserving the local stroke',as
  assert.equal(writes,1);
  assert.equal(queue.size,0);
 });
+
+test('pointer move and release bind only a revision, never the entire layer or brush assets',async()=>{
+  let doc={id:target.id,revision:4};
+  const origin={...target,revision:4,
+    layer:{toJSON(){throw Error('serialized old strokes');}},
+    brushAssets:{toJSON(){throw Error('serialized brush collection');}}};
+  const mark=operation('#1986CE');
+  const queue=createImageStrokeQueue({read:()=>doc,readLatest:async()=>doc,
+    write:async(stroke,expected)=>doc=committed(doc,expected),onPreview(){},onStateChange(){},
+    onError:error=>assert.fail(error.message)});
+  queue.preview(mark,origin);
+  assert.deepEqual(queue.operations({...target,revision:4}),[mark]);
+  queue.submit(mark,origin);
+  assert.ok(await queue.flush());
+  assert.equal(doc.revision,5);
+});

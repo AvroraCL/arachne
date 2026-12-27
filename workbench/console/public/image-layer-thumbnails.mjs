@@ -1,3 +1,4 @@
+import {thumbnailIdentity} from './drawing-receipt.mjs';
 import {imageDisplaySpace,preferredDisplaySpace,writeDisplayRGB} from './image-display-rgb.mjs';
 import {imageThumbnailLayer,imageThumbnailSize as size} from './image-layer-tree.mjs';
 import {thumbnailDimensions} from './image-document-size.mjs';
@@ -28,7 +29,7 @@ export function updateImageThumbnail(canvas,{projectId,revision,documentId,color
   const ctx=canvas.getContext('2d',{colorSpace:preferredDisplaySpace()});
   const displaySpace=imageDisplaySpace(mask?null:colorSpace,ctx.getContextAttributes?.().colorSpace);
   const {slot,key}=processThumbnailPreview({plan:{projectId,revision,documentId,colorSpace,displaySpace,geometry,
-    layerId:layer.id,layer:mask?layer:imageThumbnailLayer(layer),mask}});
+    layerId:layer.id,layer:thumbnailIdentity(mask?layer:imageThumbnailLayer(layer)),mask}});
   const [width,height]=thumbnailDimensions(geometry,size);
   let state=canvases.get(canvas);
   if(!state){state={shown:null,request:null};canvases.set(canvas,state);}

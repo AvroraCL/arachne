@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {denseDrawing,drawingReceipt,mergeDrawingReceipt} from '../public/drawing-receipt.mjs';
+import {denseDrawing,drawingReceipt,mergeDrawingReceipt,thumbnailIdentity} from '../public/drawing-receipt.mjs';
 
 const digest=value=>createHash('sha256').update(value).digest('hex');
 function draft(revision=1){
@@ -38,4 +38,24 @@ test('a stale document, missing block or same-length change cannot be reused',as
   delete merged.paint.imageDocuments.wide;
   assert.equal(await mergeDrawingReceipt(merged,next),undefined);
   assert.equal(drawingReceipt(before,{...after,paint:{}},digest),undefined);
+});
+
+test('thumbnails borrow verified digests without replacing the drawing or hiding a changed block',async()=>{
+  const before=draft(),after=draft(2);
+  const original=before.paint.imageDocuments.wide.layers[0];
+  assert.equal(thumbnailIdentity(original),original);
+  const merged=await mergeDrawingReceipt(before,drawingReceipt(before,after,digest));
+  const [ink,wet]=merged.paint.imageDocuments.wide.layers;
+  ink.strokes.push({rect:[0,0,1,1]});
+  const slim=thumbnailIdentity(ink);
+  assert.ok(JSON.stringify(slim).length<260);
+  assert.deepEqual(slim.strokes[1],ink.strokes[1]);
+  assert.deepEqual(slim.strokes[0].strokeBlock,{sha256:digest(ink.strokes[0].strokeBlock)});
+  assert.equal(typeof ink.strokes[0].strokeBlock,'string');
+  const mask=thumbnailIdentity(wet);
+  assert.ok(JSON.stringify(mask).length<260);
+  wet.maskStrokes[0].inverted=true;
+  assert.notDeepEqual(mask,thumbnailIdentity(wet));
+  wet.maskStrokes[0].strokeBlock='z'.repeat(65536);
+  assert.equal(thumbnailIdentity(wet),wet);
 });

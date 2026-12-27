@@ -44,7 +44,9 @@ export function createImageStrokeQueue({read,readLatest,write,onPreview,onStateC
     return !failure&&transition('accept',{origin,pending:pending.length});
   }
   function prepare(operation,origin,submit=false){
-    const next=transition('bind',{origin,currentId:read()?.id??null,operation:strokeHeader(operation),
+    // bind only uses the project revision. The operation header carries
+    // the target. Never serialize the pointer's whole layer on every move.
+    const next=transition('bind',{origin:revision(origin),currentId:read()?.id??null,operation:strokeHeader(operation),
       pending:submit?pending.length:0});
     if(!next)return false;
     lineage=next;

@@ -57,6 +57,25 @@ export function drawingReceipt(before,after,digest){
 // Cache only on installed stroke objects. A stale tab, changed payload or
 // missing WebCrypto must reload the already committed project in full.
 const checked=new WeakMap();
+// Used only as input to the thumbnail cache key, never as paint data.
+// Full (including newly opened or stale) blocks still work without a receipt.
+export function thumbnailIdentity(layer){
+  let result=layer;
+  for(const field of fields){
+    const strokes=layer[field];
+    if(!Array.isArray(strokes))continue;
+    let copy;
+    for(const [i,stroke] of strokes.entries()){
+      const hit=checked.get(stroke);
+      if(!hit||hit.text!==stroke.strokeBlock)continue;
+      copy??=strokes.slice();
+      copy[i]={...stroke,strokeBlock:{sha256:hit.sha256}};
+    }
+    if(copy)result={...result,[field]:copy};
+  }
+  return result;
+}
+
 async function fingerprint(stroke){
   const text=stroke?.strokeBlock;
   if(typeof text!=='string')return;
