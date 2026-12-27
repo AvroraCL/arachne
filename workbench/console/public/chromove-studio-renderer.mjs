@@ -3,8 +3,15 @@
 import * as T from 'three';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {createViewportModelLoader} from './viewport-model-loader.mjs';
-import {applySurfaceMarks,applySourceFactors,fillLivePaintTextures,updateLivePaintTextures} from './viewport-materials.mjs';
+import {applySurfaceMarks,applySourceFactors,fillLivePaintTextures,updateLivePaintTextures,livePaintTextureSpaces} from './viewport-materials.mjs';
 import {activePaintChannels} from './paint-channels.mjs';
+import {tilePages,loadStaticPages} from './texture-pager.mjs';
+import {pageBindings} from './texture-page-bindings.mjs';
+import {textureLayout} from './texture-layout.mjs';
+import {resourceBudget} from './resource-budget.mjs';
+import {textureUsage,updateTextureUsage} from './texture-resources.mjs';
+
+import {studioTexturePlan} from './studio-texture-plan.mjs';
 
 const radians=T.MathUtils.degToRad;
 async function fetchBytes(doc,path,body,signal){
@@ -20,9 +27,12 @@ function texture(space,size){
   map.minFilter=T.LinearMipmapLinearFilter;map.anisotropy=4;
   return map;
 }
-async function applyPaint(model,doc,size,signal,resources){
+function reportTextures(resources){
+  updateTextureUsage(resources,{textures:[...resources].filter(t=>t.isTexture),sources:[]});
+}
+async function applyPaint(model,doc,settings,signal,resources){
   const {paint}=doc,byName=new Map();
-  model.traverse(node=>{
+  model.traverseVisible(node=>{
     if(!node.isMesh)return;
     for(const m of [node.material].flat()){
       const name=m.userData.sourceMaterial||m.name;
@@ -32,12 +42,21 @@ async function applyPaint(model,doc,size,signal,resources){
     }
   });
   await applySurfaceMarks(model,paint.sourceMaterials,id=>'/api/projects/'+doc.id+'/paint/assets/'+encodeURIComponent(id));
-  for(const [name,stack] of [[doc.source.material,paint],...Object.entries(paint.textureSets??{})]){
-    const materials=byName.get(name);
-    if(!materials?.size)continue;
-    if(paint.textureLayout?.[name]?.tiles?.length)
-      throw Error('摄影棚暂不支持独立 UDIM 瓦片，请先合成单张贴图');
-    const channels=activePaintChannels(stack);
+  const tiled=[];
+  for(const [name,materials] of byName){
+    const layout=textureLayout(doc,name);
+    if(!layout.tiles.length)continue;
+    const plan=tilePages(layout);
+    if(plan.cols)tiled.push({layout,plan,materials,images:plan.pages.some(p=>p.asset)});
+  }
+  const stacks=[[doc.source.material,paint],...Object.entries(paint.textureSets??{})]
+    .filter(([name])=>byName.has(name))
+    .map(([name,stack])=>({name,channels:activePaintChannels(stack),materials:byName.get(name)}));
+  const count=stacks.reduce((sum,s)=>sum+Object.keys(livePaintTextureSpaces(s.channels)).length,0);
+  reportTextures(resources);
+  const {size,cells}=studioTexturePlan(settings.size,count,tiled,
+    resourceBudget.gpuMiB*1024**2,textureUsage().gpu,settings.fixed);
+  for(const {name,channels,materials} of stacks){
     const pixels=new Uint8Array(await fetchBytes(doc,'live',{textureSet:name,resolution:size,format:'pbr8',tileBase:true},signal));
     if(pixels.length!==size*size*15)throw Error('材质数据不完整');
     const {maps}=updateLivePaintTextures(null,size,channels,space=>texture(space,size));
@@ -56,6 +75,18 @@ async function applyPaint(model,doc,size,signal,resources){
       m.needsUpdate=true;
     }
   }
+  const bind=pageBindings();
+  for(const [i,{layout,plan,materials}] of tiled.entries()){
+    const cell=cells[i];
+    const entry=await loadStaticPages(doc.id,layout,plan,cell,signal);
+    resources.add(entry.atlas);
+    const alpha=plan.pages.some(p=>p.channel==='alpha');
+    for(const m of materials){
+      if(alpha&&!m.alphaTest){m.transparent=true;m.depthWrite=false;}
+      bind(m,entry);
+    }
+  }
+  return size;
 }
 
 export async function createStudio(doc,settings,signal){
@@ -70,6 +101,7 @@ export async function createStudio(doc,settings,signal){
   const resources=new Set(),scene=new T.Scene(),camera=new T.PerspectiveCamera();
   let renderer,environment;
   function dispose(){
+    updateTextureUsage(resources,null);
     for(const entry of resources)entry.dispose?.();
     environment?.dispose();
     renderer?.dispose();renderer?.forceContextLoss();
@@ -88,7 +120,7 @@ export async function createStudio(doc,settings,signal){
         for(const t of Object.values(m))if(t?.isTexture)resources.add(t);
       }
     });
-    if(settings.finish==='paint')await applyPaint(model,doc,settings.size,signal,resources);
+    const paintSize=settings.finish==='paint'?await applyPaint(model,doc,settings,signal,resources):null;
     if(settings.finish==='clay'){
       const clay=new T.MeshStandardMaterial({color:0xdad6cd,roughness:.64,side:T.DoubleSide});
       resources.add(clay);for(const node of meshes)node.material=clay;
@@ -102,6 +134,7 @@ export async function createStudio(doc,settings,signal){
       for(const m of [n.material].flat())if(m.map)resources.add(m.map);
     }});
     const radius=box.getSize(new T.Vector3()).length()/2;
+    reportTextures(resources);
     if(!(radius>0&&Number.isFinite(radius)))throw Error('没有可见模型');
     const center=box.getCenter(new T.Vector3()),pivot=new T.Group();
     pivot.scale.setScalar(1/radius);pivot.position.copy(center).multiplyScalar(-1/radius);
@@ -153,6 +186,6 @@ export async function createStudio(doc,settings,signal){
       if(gl.isContextLost())throw Error('显卡连接中断，请重试');
       return renderer.domElement;
     }
-    return {draw,dispose};
+    return {draw,dispose,paintSize};
   }catch(error){dispose();throw error;}
 }

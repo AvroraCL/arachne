@@ -34,6 +34,7 @@ export function open(ctx){
   const accent=field(body,'强调色','#df925c','color');
   const transparent=field(body,'透明背景',false,'checkbox');
   const preset=field(body,'摄影预设','柔光棚拍',Object.keys(renders));
+  const quality=options(body,'材质精度',{auto:'自动（最高 2K）',s512:'512 px',s1024:'1K',s2048:'2K',s4096:'4K（高显存）'});
   const rig=options(body,'灯光',{soft:'柔光',edge:'冷光轮廓',daylight:'暖色日光'});
   const shadow=field(body,'地面阴影',true,'checkbox');
   const camera={
@@ -46,7 +47,8 @@ export function open(ctx){
   signal.addEventListener('abort',()=>{cancelAnimationFrame(raf);studio?.dispose();},{once:true});
   function settings(){
     const values=Object.fromEntries(Object.entries(camera).map(([k,n])=>[k,n.valueAsNumber]));
-    return {...defaults,...values,finish,rig:rig.value,shadow:shadow.checked,transparent:transparent.checked,background:background.value};
+    const fixed=quality.value!=='auto',size=fixed?Number(quality.value.slice(1)):defaults.size;
+    return {...defaults,...values,finish,fixed,size,rig:rig.value,shadow:shadow.checked,transparent:transparent.checked,background:background.value};
   }
   // Fade cast shadows before the edge of their transparent layer. A low
   // key light can otherwise leave a hard rectangular cut in the poster.
@@ -111,13 +113,17 @@ export function open(ctx){
     });
   }
   async function load(){
+    if(raf){cancelAnimationFrame(raf);raf=0;}
     studio?.dispose();studio=null;
+    quality.disabled=finish!=='paint';
     status.textContent='正在载入模型和材质…';
     const result=await createStudio(doc,settings(),signal);
     if(signal.aborted){result.dispose();return;}
     studio=result;refresh();
     status.textContent='拖动预览旋转机位，滚轮调整距离';
+    if(result.paintSize)status.textContent+='。材质 '+result.paintSize+' px';
   }
+  quality.onchange=()=>{if(finish==='paint')void ui.run(load);};
   preset.onchange=()=>{
     const v={...defaults,...renders[preset.value]};
     for(const [k,n] of Object.entries(camera)){n.value=v[k];n.oninput();}
