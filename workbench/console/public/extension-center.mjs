@@ -1,6 +1,7 @@
 import {chord} from './studio-keymap.mjs';
 import {studio} from './studio-runtime.mjs';
 import {pluginLabel,pluginMessage} from './plugin-buttons.mjs';
+import {previewProviders} from './viewport-backend.mjs';
 const tr=(zh,en)=>studio.locale==='en'?en:zh;
 const el=(tag,text,cls)=>{
   const n=document.createElement(tag);if(text)n.textContent=pluginLabel(text);if(cls)n.className=cls;return n;
@@ -303,6 +304,9 @@ function commandSummary(def,args,result){
 // A panel receives only a private message port, never a project object or
 // installation API. Every dispatch is bound to this package and project.
 // A reserved inspect command lets AEP 1 panels opt in without a new native permission.
+export function renderProviders(){
+  return previewProviders(store.values());
+}
 export function mipProviders(){
   return [...store.values()].filter(({enabled,manifest:m})=>enabled&&m.panel&&
     m.permissions.includes('material.read')&&m.commands.some(c=>c.id==='viewport-mips'&&c.kind==='inspect'));

@@ -25,6 +25,12 @@ function captureDaylight(renderer){
   finally{generator.dispose();map.dispose();}
 }
 
+function captureRoom(renderer){
+  const room=new RoomEnvironment(),generator=new THREE.PMREMGenerator(renderer);
+  try{return generator.fromScene(room,.04);}
+  finally{room.dispose();generator.dispose();}
+}
+
 export function createViewportEnvironment({renderer, scene, host, bounds, request, getTarget}) {
   let settings = sceneOptions();
   let customLighting = null;
@@ -40,12 +46,7 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
   }
   scene.add(customLightsGroup);
 
-  const room = new RoomEnvironment();
-  const generator = new THREE.PMREMGenerator(renderer);
-  const reflections = generator.fromScene(room, .04);
-  let sky;
-  room.dispose();
-  generator.dispose();
+  let reflections=captureRoom(renderer),sky;
   scene.environment = reflections.texture;
 
   const world=createViewportWorld(scene,renderer);
@@ -154,6 +155,13 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
       sync();
     },
     sync,
+    restore(){
+      // Render targets have no CPU backing for Three to upload on restore.
+      sky?.dispose();sky=null;
+      reflections.dispose();
+      reflections=captureRoom(renderer);
+      sync();
+    },
     setWorldTime:world.setTime,followHull:world.follow,
     drawWorld:camera=>world.draw(camera,customLighting?.world),
     get: () => settings,

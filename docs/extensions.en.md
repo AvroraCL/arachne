@@ -198,6 +198,14 @@ The [community plugin catalog](community-plugins.zh-CN.md) exposes AEP commands 
 
 Run `node --test tests/extensions.test.mjs` and `npm run verify:extensions`. With the Camo Python environment configured, run `npm run verify:extensions-camo` to check handoff. Full DDS and BLK conversion requires the external converter and `node tests/camo-live-integration.mjs`.
 
+## Viewport surface lighting example
+
+Pack [surface-light](../examples/plugins/surface-light) as an AEP 1 plugin, then install and enable it. Enter render preview and open the shading settings. Switch the preview engine from the default path tracer to surface lighting and adjust the sun azimuth and intensity. Selection and settings are local to the viewport. Disabling or replacing the package, replacing the model or encountering an adapter error returns the viewport to material preview.
+
+The example declares `material.read` and the reserved `inspect` command `viewport-surface-light`. The host supplies the adapter and controls. The plugin cannot submit a module path, shader or draw callback, or access the scene or WebGL context. Adding an adapter requires a host code review. Offline rendering is unchanged.
+
+The example supports static meshes only. The host distinguishes absent, source and composited maps and reuses GPU data by texture identity and version. Base color uses sRGB, roughness uses linear G and metalness uses linear B. Only edited tangent-space normals (linear, +Y) are sampled, with geometric normals as fallback. Composite revision and texture upload version are tracked separately. Channels sharing a texture share its upload version.
+
 ## Viewport base color mip preview
 
 A panel with `panel` and `material.read` can declare `{"id":"viewport-mips","kind":"inspect","label":"Inspect slots"}`. This reserved command ID opts into the shading toolbar. Normal window launches and inspect commands still work. Choose between multiple providers in shading settings.
