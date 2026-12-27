@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {aacPriming} from '../public/animation-aac.mjs';
 import {filmAudioPlan,mixBlock,rate,dragSound,soundEdit,soundWindow,scheduleGain} from '../public/animation-audio.mjs';
 
 test('cut and fades are sample-accurate over seeks, stereo, block boundaries and silence',()=>{
@@ -68,4 +69,13 @@ test('CLI selects just the audible project sources, missing local files never ca
   const partial={...source,start:-3,cut:{head:0,tail:40000,fadeIn:0,fadeOut:0}};
   assert.throws(()=>filmAudioPlan({...clip,sounds:[partial]},range,'on'),/所选帧/);
   assert.deepEqual(filmAudioPlan({...clip,sounds:[source,partial]},range,'on'),{tracks:[source],skippedLocal:0});
+});
+
+test('AAC explicit timestamps take precedence, and missing end packets fail closed',()=>{
+  const packets=Array(6).fill({time:0});
+  assert.equal(aacPriming({delay:2112},packets,4000,rate),2112);
+  assert.equal(aacPriming(null,packets,4000,rate),0);
+  assert.throws(()=>aacPriming({delay:2112},packets,4033,rate),/AAC/);
+  packets[0]={time:-21333};
+  assert.equal(aacPriming({delay:2112},packets,4000,rate),1024);
 });

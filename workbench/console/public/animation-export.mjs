@@ -1,5 +1,6 @@
 import {sequenceId,frameDirectory,sequenceArchives} from './animation-sequence.mjs';
 import {framePlan} from './animation-edit.mjs';
+import {aacTiming,aacPriming} from './animation-aac.mjs';
 import {audioTracks,mixBlock,rate} from './animation-audio.mjs';
 import {compositeAnimation,mp4Header,nextAvcLevel} from './uv-selection-geometry.mjs';
 
@@ -7,14 +8,16 @@ const opusBlock=960,opusDelay=312;
 async function encodeSound(audio,clip,start,duration,mp4,cancelled){
   const samples=Math.round(duration*rate);
   const layers=await audio.mix(audioTracks(clip),start,clip.fps,samples,cancelled);
-  if(!layers.length)return [];
+  if(!layers.length)return {packets:[],priming:0};
   const config={codec:mp4?'mp4a.40.2':'opus',numberOfChannels:2,sampleRate:rate,bitrate:128000};
   // Keep the leading pre-skip and end trim on separate packets. Decoders
   // can drop one of the two trims if a very short clip uses a single block.
   if(!mp4&&samples<=opusBlock-opusDelay)config.opus={frameDuration:10000};
   if(!globalThis.AudioEncoder||!(await AudioEncoder.isConfigSupported(config)).supported)
     throw Error('此浏览器不支持 '+(mp4?'AAC':'Opus')+' 编码，请换格式或取消混入音频');
+  const timing=mp4?await aacTiming(config):null;
   const packets=[],step=mp4?1024:opusBlock;
+  const padded=samples+(timing?.tail??0);
   let failure;
   const encoder=new AudioEncoder({output(chunk){
     const data=new Uint8Array(chunk.byteLength);chunk.copyTo(data);
@@ -22,23 +25,28 @@ async function encodeSound(audio,clip,start,duration,mp4,cancelled){
   },error:e=>{failure=e;}});
   try{
     encoder.configure(config);
-    for(let i=0;i<samples;i+=step){
+    for(let i=0;i<padded;i+=step){
       if(failure)throw failure;
       if(cancelled())throw Error('已停止导出');
-      const n=Math.min(step,samples-i);
+      const n=Math.min(step,padded-i),valid=Math.min(n,Math.max(0,samples-i));
+      let data=mixBlock(layers,i,valid);
+      if(valid<n){
+        const silence=new Float32Array(n*2);
+        silence.set(data.subarray(0,valid));silence.set(data.subarray(valid),n);data=silence;
+      }
       const frame=new AudioData({format:'f32-planar',sampleRate:rate,numberOfChannels:2,
-        numberOfFrames:n,timestamp:Math.round(i*1e6/rate),data:mixBlock(layers,i,n)});
+        numberOfFrames:n,timestamp:Math.round(i*1e6/rate),data});
       try{encoder.encode(frame);}finally{frame.close();}
       while(encoder.encodeQueueSize>64&&!failure&&!cancelled())await new Promise(r=>setTimeout(r,5));
     }
     await encoder.flush();
     if(failure)throw failure;
     if(!packets.length)throw Error('音频编码失败');
-    return packets;
+    return {packets,priming:mp4?aacPriming(timing,packets,samples,rate):0};
   }finally{if(encoder.state!=='closed')encoder.close();}
 }
 
-function movie(width,height,fps,step,duration,packets,credits){
+function movie(width,height,fps,step,duration,packets,priming,credits){
   const chunks=[],sync=[];
   let avcc,previous=-1;
   return {
@@ -53,7 +61,6 @@ function movie(width,height,fps,step,duration,packets,credits){
     },
     finish(){
       if(chunks.length!==Math.ceil(duration/step)||!avcc)throw Error('H.264 编码不完整，请改用 WebM');
-      const priming=Math.max(0,Math.round(-(packets[0]?.time||0)*rate/1e6));
       const header=mp4Header({width,height,fps,step,duration,avcc,sync,priming,credits,
         video:chunks.map(c=>c.length),audio:packets.map(p=>p.data.length)});
       return new Blob([header,...chunks,...packets.map(p=>p.data)],{type:'video/mp4'});
@@ -180,9 +187,9 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
         if(!level)throw Error('此浏览器不支持 '+width+' × '+height+'、'+Number(fps.toPrecision(5))+' fps 的 H.264 编码，请降低分辨率、帧率或换格式');
       }else if(!(await VideoEncoder.isConfigSupported(config)).supported)
         throw Error('此浏览器不支持 VP8 编码，请换格式或使用 PNG 序列');
-      const packets=options.sound?await encodeSound(audio,clip,start,span/clip.fps,mp4,cancelled):[];
+      const {packets,priming}=options.sound?await encodeSound(audio,clip,start,span/clip.fps,mp4,cancelled):{packets:[],priming:0};
       check();
-      mux=mp4?movie(width,height,clip.fps,step,span,packets,options.credits):webm(width,height,fps,count,packets,span/step);
+      mux=mp4?movie(width,height,clip.fps,step,span,packets,priming,options.credits):webm(width,height,fps,count,packets,span/step);
       encoder=new VideoEncoder({output:(chunk,metadata)=>{
         try{mux.output(chunk,metadata);}catch(e){failure=e;}
       },error:e=>{failure=e;}});encoder.configure(config);

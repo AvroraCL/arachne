@@ -187,6 +187,22 @@ impl Writer {
                             offset = w.0.len();
                             w.word(0);
                         });
+                        if audio {
+                            // QuickTime Appendix G. Pair the explicit elst offset with
+                            // one AAC pre-roll packet so players don't apply a second,
+                            // implicit encoder delay. This also covers short edits.
+                            w.atom(b"sgpd", |w| {
+                                w.word(1 << 24);
+                                w.raw(b"roll");
+                                w.words(&[2, 1]);
+                                w.short(u16::MAX); // signed roll_distance = -1
+                            });
+                            w.atom(b"sbgp", |w| {
+                                w.word(0);
+                                w.raw(b"roll");
+                                w.words(&[1, count, 1]);
+                            });
+                        }
                     });
                 });
             });
@@ -205,6 +221,8 @@ pub(crate) fn header(bytes: &[u8]) -> Option<Vec<u8>> {
         || m.video.is_empty()
         || m.video.len() > 100001
         || m.audio.len() > 4000000
+        || m.priming > i32::MAX as u32
+        || m.priming != 0 && m.priming >= m.audio.len() as u32 * 1024
         || !(1..=120).contains(&m.fps)
         || m.step == 0
         || m.sync.first() != Some(&1)
@@ -275,6 +293,29 @@ pub(crate) fn header(bytes: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_aac_delay_is_paired_with_one_roll_group_for_every_packet() {
+        let mut spec = serde_json::json!({"width":320,"height":240,"avcc":[1,2,3,4,5,6,7],
+            "fps":24,"step":2,"duration":5,"video":[5,6,7],"sync":[1],
+            "audio":vec![12;13],"priming":2112});
+        let data = header(spec.to_string().as_bytes()).unwrap();
+        let table = |tag| {
+            let i = data.windows(4).position(|b| b == tag).unwrap();
+            let size = u32::from_be_bytes(data[i - 4..i].try_into().unwrap()) as usize;
+            &data[i + 4..i - 4 + size]
+        };
+        assert_eq!(table(b"sgpd"), b"\x01\0\0\0roll\0\0\0\x02\0\0\0\x01\xff\xff");
+        assert_eq!(table(b"sbgp"), b"\0\0\0\0roll\0\0\0\x01\0\0\0\x0d\0\0\0\x01");
+        assert_eq!(&table(b"elst")[12..16], &2112_u32.to_be_bytes());
+        spec["priming"] = serde_json::json!(13 * 1024);
+        assert!(header(spec.to_string().as_bytes()).is_none());
+        spec["priming"] = serde_json::json!(0);
+        spec["audio"] = serde_json::json!([]);
+        let silent = header(spec.to_string().as_bytes()).unwrap();
+        assert!(!silent.windows(4).any(|s| s == b"sgpd" || s == b"sbgp"));
+    }
+
     #[test]
     fn avc_level_accounts_for_size_orientation_and_sample_rate() {
         assert_eq!(next_avc_level(1920, 1080, 60., 0), 42);

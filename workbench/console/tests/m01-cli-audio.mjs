@@ -63,6 +63,7 @@ await withUVBrowser(async({project,data,page,base})=>{
     const pcm=await decode('clip.mp4');
     console.log('M-01 CLI MP4',pcm);
     assert.ok(pcm?.peak>.001&&pcm.peak<.1);
+    assert.ok(Math.abs(pcm.position-2016)<=4,'AAC priming moved the impulse to '+pcm.position);
   }
   const silent=await movie('silent.webm',['--audio','off']);
   assert.equal(silent.audio.mixed,0);
