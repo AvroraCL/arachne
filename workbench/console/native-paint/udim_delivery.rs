@@ -119,6 +119,19 @@ struct Channel {
     tile_limit: Option<usize>,
 }
 
+// Only TEXCOORD_0 is remapped into the atlas. A texture on a different UV
+// set can retain its original sampler, transform and bytes if no page targets
+// its channels. A transform's own coordinate selector takes precedence.
+fn uses_secondary_uv(info: &Object) -> Result<bool> {
+    let extensions = field::<Object>(info, "extensions")?.unwrap_or_default();
+    if let Some(transform) = field::<Object>(&extensions, "KHR_texture_transform")? {
+        if let Some(uv) = field::<usize>(&transform, "texCoord")? {
+            return Ok(uv != 0);
+        }
+    }
+    Ok(field::<usize>(info, "texCoord")?.unwrap_or(0) != 0)
+}
+
 impl Channel {
     fn write(
         &mut self,
@@ -151,8 +164,11 @@ impl Channel {
             &mut *material
         };
         let info: Option<Object> = field(dst, key)?;
-        if pages.is_empty() && (info.is_none() || tile_limit.is_some()) {
-            return Ok(false);
+        if pages.is_empty() {
+            let Some(input) = &info else { return Ok(false) };
+            if tile_limit.is_some() || uses_secondary_uv(input)? {
+                return Ok(false);
+            }
         }
         if self.original.is_none() {
             if let Some(input) = &info {
@@ -553,6 +569,45 @@ mod tests {
             images: Vec::new(),
             textures: Vec::new(),
         }
+    }
+
+    #[test]
+    fn keep_unedited_secondary_maps_but_guard_mixed_uv_replacements() -> Result<()> {
+        let mut textures = fixture();
+        let mut grid = Grid::tile(1001);
+        grid.retain_tile(1002);
+        let color = json!({"number":1002,"color":"#00ffff"});
+        let ao = json!({"number":1002,"maps":{"ao":{"color":"#808080"}}});
+        for (base_uv, override_uv, independent) in
+            [(1, None, true), (0, Some(1), true), (1, Some(0), false)]
+        {
+            let mut info = textures.png("ao", [1, 1], false, |_| [73, 0, 0, 255])?;
+            info["texCoord"] = json!(base_uv);
+            if let Some(uv) = override_uv {
+                info["extensions"] =
+                    json!({"KHR_texture_transform":{"texCoord":uv,"rotation":0.3}});
+            }
+            for tile in [&color, &ao] {
+                let mut variants = [object(json!({"occlusionTexture":info}))?];
+                let layout = serde_json::from_value(json!({"tiles":[tile]}))?;
+                let result = bake(
+                    &mut variants,
+                    &layout,
+                    std::slice::from_ref(&grid),
+                    None,
+                    None,
+                    &mut textures,
+                );
+                if independent && tile == &color {
+                    assert!(result?);
+                    let retained: Value = required(&variants[0], "occlusionTexture")?;
+                    assert_eq!(retained, info);
+                } else {
+                    assert!(result.unwrap_err().to_string().contains("TEXCOORD_0"));
+                }
+            }
+        }
+        Ok(())
     }
 
     #[test]

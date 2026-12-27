@@ -12,6 +12,7 @@ import {renderPathTrace} from '../path-trace-render.mjs';
 
 await using tmp=await createTestRun('m01udim-');
 const sparse=process.argv.includes('--sparse');
+const secondary=process.argv.includes('--uv1');
 const crossing=process.argv.includes('--crossing');
 const renderUdimTiles=process.argv.includes('--render-tiles')||crossing;
 const split=renderUdimTiles&&!crossing;
@@ -23,6 +24,7 @@ let count=0;
 for(const m of file.doc.meshes)for(const p of m.primitives){
   if(file.doc.materials[p.material].name!==name)continue;
   const a=p.attributes,shift=count++%2;
+  if(secondary)a.TEXCOORD_1=writerGLB.attribute(rows(file,a.TEXCOORD_0,'VEC2').flatMap(([u,v])=>[v,1-u]),'VEC2',5126);
   a.TEXCOORD_0=writerGLB.attribute(rows(file,a.TEXCOORD_0,'VEC2').flatMap(([u,v],index)=>
     sparse?[u+shift*9,v-50]:[u+(crossing&&count===1?index%2:shift),v]),'VEC2',5126);
 }
@@ -38,6 +40,12 @@ const aoPage=process.argv.includes('--ao');
 if(aoPage){
   shell.occlusionTexture={index:await sampleTexture([0,0,0]),strength:.5};
   maps.ao={color:'#404040'};
+}
+if(secondary){
+  assert.ok(!aoPage,'This fixture retains the original UV1 occlusion map');
+  const transform='KHR_texture_transform';
+  file.doc.extensionsUsed=[...new Set([...(file.doc.extensionsUsed??[]),transform])];
+  shell.occlusionTexture={index:await sampleTexture([118,0,0]),strength:.4,extensions:{[transform]:{offset:[.1,.2],rotation:.3,texCoord:1}}};
 }
 const hdr=process.argv.includes('--hdr'),emissive='KHR_materials_emissive_strength';
 if(hdr){
@@ -90,6 +98,12 @@ else {
 }
 const roughness=await texture(slots.at(-1),'metallicRoughnessTexture').extractChannel(1).raw().toBuffer();
 assert.equal(roughness.at(-1),128);
+if(secondary){
+  for(const slot of slots){
+    assert.deepEqual(doc.materials[slot].occlusionTexture,shell.occlusionTexture);
+    assert.equal((await texture(slot,'occlusionTexture').raw().toBuffer())[0],118);
+  }
+}
 if(aoPage){
   async function readAo(slot,at){
     const {strength=1}=doc.materials[slot].occlusionTexture;
@@ -133,6 +147,7 @@ for(const [meshId,m] of doc.meshes.entries())for(const [index,p] of m.primitives
   const a=rows(exported,p.attributes.TEXCOORD_0,'VEC2');
   const original=source.doc.meshes[meshId].primitives[index];
   const b=rows(source,original.attributes.TEXCOORD_0,'VEC2');
+  if(secondary)assert.deepEqual(rows(exported,p.attributes.TEXCOORD_1,'VEC2'),rows(source,original.attributes.TEXCOORD_1,'VEC2'));
   assert.equal(p.material,slots[verified%slots.length]);
   const skip=(verified%2)*((sparse?8:0)+(split?1:0));
   assert.ok(a.every(([u,v],i)=>Math.abs(u*(split?1:2)+skip-b[i][0])<1e-6&&Math.abs(v-(sparse?50:0)-b[i][1])<1e-6));
