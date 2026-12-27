@@ -35,14 +35,15 @@ fn update(hash: &mut Sha256, corner: usize, points: &[[f64; 2]]) {
     }
 }
 
-// Both encoded UV streams contain every triangle in material order. Include
-// triangle offsets so equal-looking islands cannot reuse each other's ink.
-// If any moved triangle or its starting UV differs, use the current images.
+// Use stable node, primitive and local corner IDs to survive a material fork.
+// Old records used material-wide offsets. Only accept those records when
+// the complete legacy stream still matches, including all starting UVs.
 pub(super) struct Moved {
     pub guard: Option<super::manual::Guard>,
     pub src: Vec<[f64; 2]>,
     pub dst: Vec<[f64; 2]>,
     before: String,
+    legacy_before: Option<String>,
     after: String,
 }
 
@@ -57,18 +58,50 @@ pub(super) fn compact(job: &Job) -> Result<Moved> {
         .then(|| super::manual::Guard::new(&src, &dst, job.side, job.tangents, job.tile))
         .transpose()?;
     let (mut before, mut after) = (Sha256::new(), Sha256::new());
+    let keyed = !job.parts.is_empty();
+    let mut legacy = (keyed
+        && (job.origin.is_some() || job.groups.iter().any(|g| g.origin.is_some())))
+    .then(Sha256::new);
+    let all = [[0, 0, src.len()]];
+    let parts = if keyed { job.parts.as_slice() } else { &all };
+    let mut seen = HashSet::new();
     let mut count = 0;
-    for i in (0..src.len()).step_by(3) {
-        if src[i..i + 3] == dst[i..i + 3] {
-            continue;
+    let mut start = 0;
+    for &[node, primitive, corners] in parts {
+        if corners == 0
+            || corners % 3 != 0
+            || corners > src.len() - start
+            || !seen.insert((node, primitive))
+        {
+            return Err("瓦片图元范围无效".into());
         }
-        if job.remember {
-            update(&mut before, i, &src[i..i + 3]);
-            update(&mut after, i, &dst[i..i + 3]);
+        let end = start + corners;
+        for i in (start..end).step_by(3) {
+            if src[i..i + 3] == dst[i..i + 3] {
+                continue;
+            }
+            if job.remember {
+                if keyed {
+                    for hash in [&mut before, &mut after] {
+                        hash.update(b"tile-part-v1");
+                        hash.update((node as u64).to_le_bytes());
+                        hash.update((primitive as u64).to_le_bytes());
+                    }
+                }
+                if let Some(old) = legacy.as_mut() {
+                    update(old, i, &src[i..i + 3]);
+                }
+                update(&mut before, i - start, &src[i..i + 3]);
+                update(&mut after, i - start, &dst[i..i + 3]);
+            }
+            src.copy_within(i..i + 3, count);
+            dst.copy_within(i..i + 3, count);
+            count += 3;
         }
-        src.copy_within(i..i + 3, count);
-        dst.copy_within(i..i + 3, count);
-        count += 3;
+        start = end;
+    }
+    if start != src.len() {
+        return Err("瓦片图元与 UV 面数不匹配".into());
     }
     if count == 0 {
         return Err("瓦片布局没有变化".into());
@@ -82,6 +115,7 @@ pub(super) fn compact(job: &Job) -> Result<Moved> {
         src,
         dst,
         before: digest_hex(before.finalize()),
+        legacy_before: legacy.map(|old| digest_hex(old.finalize())),
         after: digest_hex(after.finalize()),
     })
 }
@@ -115,7 +149,9 @@ pub(super) fn groups(job: &mut Job, moved: &Moved) -> Result<Vec<Group>> {
             continue;
         }
         match group.origin.as_mut() {
-            Some(prior) if prior.at == moved.before => {
+            Some(prior)
+                if prior.at == moved.before || moved.legacy_before.as_ref() == Some(&prior.at) =>
+            {
                 if prior.assets.len() != group.indices.len()
                     || prior.assets.iter().any(|id| !valid_sha256(id))
                 {
@@ -176,6 +212,7 @@ mod tests {
             to: encode(&next.concat()).unwrap(),
             origin,
             groups: vec![],
+            parts: vec![],
             manual: false,
             tangents: false,
         }
@@ -195,6 +232,39 @@ mod tests {
         for (start, end) in [([B, B], [B, C]), ([C, B], [A, B]), ([B, B], [C, A])] {
             let request = job(&start, &end, Some(prior()));
             assert_eq!(lookup(request).unwrap().1.unwrap().assets, ["b".repeat(64)]);
+        }
+    }
+    #[test]
+    fn detached_part_keeps_history_but_another_object_or_local_face_cannot_borrow_it() {
+        for (node, slot, matched) in [(3, 1, true), (2, 1, false), (3, 0, false)] {
+            let mut first = job(&[A, B], &[A, C], None);
+            first.assets[0] = "a".repeat(64);
+            first.parts = vec![[2, 1, 3], [3, 1, 3]];
+            let previous = lookup(first).unwrap().1;
+            let mut detached = job(&[C], &[B], previous);
+            detached.parts = vec![[node, slot, 3]];
+            let (map, origin) = lookup(detached).unwrap();
+            assert_eq!(map.is_none(), matched);
+            assert_eq!(
+                origin.unwrap().assets[0],
+                if matched { "a" } else { "b" }.repeat(64)
+            );
+        }
+        let mut current = job(&[B, B], &[A, B], Some(prior()));
+        current.parts = vec![[5, 0, 6]];
+        assert!(lookup(current).unwrap().0.is_none());
+    }
+    #[test]
+    fn malformed_part_ranges_are_rejected() {
+        for parts in [
+            vec![[2, 1, 3]],
+            vec![[2, 1, 7]],
+            vec![[1, 0, 3], [1, 0, 3]],
+            vec![[0, 0, usize::MAX]],
+        ] {
+            let mut request = job(&[A, B], &[B, B], None);
+            request.parts = parts;
+            assert!(compact(&request).is_err());
         }
     }
     #[test]

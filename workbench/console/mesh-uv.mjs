@@ -209,7 +209,7 @@ export function editCorrespondence(file,material,edits){
       const target=change?.indices?.[i]??row;
       return change?[i,u,v,change.values[2*target],change.values[2*target+1]]:[i,u,v,u,v];
     });
-    return {offsets};
+    return {node,primitive,offsets};
   }));
 }
 
@@ -223,7 +223,11 @@ export function uvCorrespondence(edits){
     }
     return deflateSync(bytes).toString('base64');
   };
-  return {from:encode(1),to:encode(3)};
+  // Transient identity for tile origins. Material-wide triangle offsets
+  // change when a part is assigned an independent copy of its material.
+  const uvParts=edits.every(e=>e.node!=null&&e.primitive!=null)
+    ?edits.map(e=>[e.node,e.primitive,e.offsets.length]):undefined;
+  return {from:encode(1),to:encode(3),...uvParts&&{uvParts}};
 }
 
 // Append only split seam vertices. Keep original indices for the first

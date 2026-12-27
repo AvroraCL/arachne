@@ -23,6 +23,8 @@ struct Job {
     root: PathBuf,
     #[serde(default)]
     remember: bool,
+    #[serde(default, rename = "uvParts")]
+    parts: Vec<[usize; 3]>,
     origin: Option<origin::Origin>,
     #[serde(default)]
     groups: Vec<origin::Group>,

@@ -116,30 +116,39 @@ try{
   assert.ok(drift.worst<=2&&error(original,scaledLayout,startPixels,startPixels,1001).worst>20);
   for(const [i,key] of bindings(mapped).entries())assert.notEqual(key,entries[i].id);
   assert.deepEqual(scaledLayout.slice(1),original.slice(1));
-  // Detach the first part after a scale, then move it back. Using the baked
-  // tile a second time would destroy fine mask detail on the independent copy.
-  const branch=await forkProject(id,scaled,'M-01 independent maps',{copyPaintAssets:true});
-  const detached=await editProjectMesh(branch,{revision:branch.revision,operation:{
-    type:'assignMaterial',node:p.node,nodes:[p.node],source:material,mode:'copy'
-  }});
-  const name=detached.meshSelection.material,copy=read(branch.id);
-  const sourceRow=copy.paint.uvTransfers.find(row=>row.tileMaterial===material);
-  const copyRow=copy.paint.uvTransfers.find(row=>row.tileMaterial===name);
-  assert.deepEqual(copyRow.assets,sourceRow.assets);
-  assert.notEqual(copyRow.checksum,sourceRow.checksum);
-  const reset=await editProjectMesh(copy,{revision:copy.revision,operation:{
-    type:'uvEdit',material:name,keepPaint:true,changes:[
-      {node:p.node,primitive:p.primitive,points:p.vertices.map(([u,v],i)=>[i,u,v])}
-    ]
-  }});
-  assert.ok(!reset.tileWarning);
-  const restored=read(branch.id);
-  assert.deepEqual(bindings(restored.paint.textureLayout[name].tiles[0]),entries.map(e=>e.id));
-  assert.deepEqual(restored.paint.textureLayout[material],scaled.paint.textureLayout[material]);
-  assert.deepEqual(restored.paint.uvTransfers.find(row=>row.tileMaterial===material),sourceRow);
-  travel(branch.id,restored.revision,'undo');
-  assert.deepEqual(read(branch.id).paint,copy.paint);
-  console.log('PASS M-01 detached material restores all five original tile maps byte-for-byte');
+  // The second part moves to offset zero in its independent material.
+  // Its old local corner IDs must still locate the five original images.
+  async function restoreDetached(part,source){
+    const branch=await forkProject(id,source,'M-01 independent maps',{copyPaintAssets:true});
+    const {node,primitive,vertices}=part;
+    const change=(doc,material,points)=>editProjectMesh(doc,{revision:doc.revision,operation:{
+      type:'uvEdit',material,keepPaint:true,changes:[{node,primitive,points}]
+    }});
+    if(source===start){
+      const [x,y]=center(corners(part));
+      await change(branch,material,vertices.map(([u,v],i)=>[i,x+(u-x)*.65,y+(v-y)*.65]));
+    }
+    const reduced=read(branch.id);
+    const detached=await editProjectMesh(reduced,{revision:reduced.revision,operation:{
+      type:'assignMaterial',node,nodes:[node],source:material,mode:'copy'
+    }});
+    const name=detached.meshSelection.material,copy=read(branch.id);
+    const sourceRow=copy.paint.uvTransfers.find(row=>row.tileMaterial===material);
+    const copyRow=copy.paint.uvTransfers.find(row=>row.tileMaterial===name);
+    assert.deepEqual(copyRow.assets,sourceRow.assets);
+    assert.notEqual(copyRow.checksum,sourceRow.checksum);
+    const reset=await change(copy,name,vertices.map(([u,v],i)=>[i,u,v]));
+    assert.ok(!reset.tileWarning);
+    const restored=read(branch.id);
+    assert.deepEqual(bindings(restored.paint.textureLayout[name].tiles[0]),entries.map(e=>e.id));
+    assert.deepEqual(restored.paint.textureLayout[material],reduced.paint.textureLayout[material]);
+    assert.deepEqual(restored.paint.uvTransfers.find(row=>row.tileMaterial===material),sourceRow);
+    travel(branch.id,restored.revision,'undo');
+    assert.deepEqual(read(branch.id).paint,copy.paint);
+  }
+  await restoreDetached(p,scaled);
+  await restoreDetached(original[1],start);
+  console.log('PASS M-01 detached materials restore all five original tile maps byte-for-byte');
   travel(id,scaled.revision,'undo');
   assert.deepEqual(read(id).paint,start.paint);
   const relax={type:'uvRelax',material,selected:[],pins:[],keepPaint:true};

@@ -140,7 +140,7 @@ In the modeling viewport, select a cube, press `Tab` and `3`, then click a face.
 
 Object duplicates share materials by default. To recolor just the copy, select it, choose 物体 → 指定材质 → 独立副本 and choose which slots to copy. Add a fill layer in the corresponding texture set.
 
-The copy retains references to the original tile images. When the moved faces, their order and starting UVs still match, subsequent UV edits resample unchanged maps directly from those originals.
+The copy retains references to the original tile images. When the moved faces, their order within the original object’s mesh and their starting UVs still match, subsequent UV edits resample unchanged maps directly from those originals.
 
 ![Two versions of the cube. Both retain the orange face. Only the duplicate's gray surface has turned blue.](assets/manual-material.jpg)
 
