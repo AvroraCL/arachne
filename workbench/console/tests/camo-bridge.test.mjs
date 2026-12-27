@@ -58,11 +58,23 @@ test('Camo checks the input report and names shared tiles',async()=>{
 test('Camo keeps both UDIMs and all four maps in one revision',async t=>{
   const doc=fixture();
   const host=context(doc),job=plan(host,inputs,['Swatch'],true);
-  t.mock.method(globalThis,'fetch',async url=>url.endsWith('fields=revision')?
-    Response.json({revision:7}):new Response(url.split('/').at(-1)));
+  const exports=[];
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    if(url.endsWith('fields=revision'))return Response.json({revision:7});
+    if(url==='/api/projects/'+doc.id+'/paint/texture-export'){
+      assert.equal(options.method,'POST');
+      const {revision,channel,tile,textureSet}=JSON.parse(options.body);
+      assert.equal(revision,doc.revision);
+      assert.equal(textureSet,undefined);
+      exports.push(channel+'.'+tile);
+      return new Response(doc.paint.textureLayout.Swatch.tiles.find(t=>t.number===tile).maps[channel].asset);
+    }
+    return new Response(url.split('/').at(-1));
+  });
   const data=await pack(host,job,new AbortController().signal,()=>{});
   const entries=unzipSync(new Uint8Array(await data.arrayBuffer()));
   assert.equal(Object.keys(entries).length,9);
+  assert.deepEqual(exports.sort(),['metallic.1001','metallic.1002','roughness.1001','roughness.1002']);
   assert.deepEqual(JSON.parse(new TextDecoder().decode(entries['manifest.json'])),job);
   for(const ch of job.channels)for(const n of [1001,1002]){
     assert.equal(new TextDecoder().decode(entries['s0/'+ch+'.'+n+'.png']),ch+'.'+n);
