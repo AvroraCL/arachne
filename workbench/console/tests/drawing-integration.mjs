@@ -880,7 +880,11 @@ try{
   const rapidPositions=[[.2,.35],[.34,.35],[.48,.35],[.62,.35],[.76,.35]];
   for(const position of rapidPositions)await page.mouse.click(...await point(position));
   assert.ok(Number(await editor.locator('.document-image-stage').getAttribute('data-pending-strokes'))>=3);
-  try{assert.equal((await pendingPreview).status(),200);}finally{heldWrites.resolve();}
+  const exportPng=editor.getByRole('button',{name:'导出当前图像 PNG',exact:true});
+  try{
+    assert.equal((await pendingPreview).status(),200);
+    assert.ok(await exportPng.isDisabled(),'an unconfirmed brush stack cannot be exported');
+  }finally{heldWrites.resolve();}
   await canvas.focus();
   assert.equal(await page.evaluate(()=>window.arachneNativeHost.command('undo')),true);
   const rapidStrokes=current=>current.paint.imageDocuments[rapidDoc].layers[0].strokes;
@@ -898,6 +902,7 @@ try{
     return current.revision===rapidlyUndone.revision+1&&rapidStrokes(current)?.length===5&&current;
   },'重做独立恢复第五笔');
   await editor.locator('.document-image-stage[data-preview-size="4096"][data-preview-revision="'+rapidlyRedone.revision+'"]').waitFor();
+  assert.ok(await exportPng.isEnabled());
   console.log('PASS rapid consecutive strokes under delayed writes, merged live draft, independent undo/redo and automatic 4K');
 
   let releaseWrite,attempted;
@@ -1033,7 +1038,7 @@ try{
     const current=await api(projectRoute);
     return alphaState(current).alphaLocked&&current;
   },'启用像素透明度锁');
-  await until(()=>lockAlpha.isEnabled(),'透明度锁保存完成');
+  await until(async()=>await lockAlpha.getAttribute('aria-pressed')==='true'&&await lockAlpha.isEnabled(),'透明度锁回执已显示');
   assert.equal(await eraserTool.isDisabled(),true);
   await editor.getByLabel('图像前景色',{exact:true}).fill('#ed522b');
   await canvas.focus();
