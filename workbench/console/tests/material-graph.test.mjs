@@ -150,12 +150,16 @@ test('imported slots keep original factors and connect only maps extracted by th
   const map={index:0},pbrMetallicRoughness={baseColorTexture:map,metallicRoughnessTexture:map};
   const materials=[{name:'No UV'},{name:'Glass'},{name:'Decal',pbrMetallicRoughness,alphaMode:'MASK',
     normalTexture:map,occlusionTexture:map,emissiveTexture:map},
+    {name:'UV1',pbrMetallicRoughness:{baseColorTexture:{index:0,texCoord:1},
+      metallicRoughnessTexture:{index:1,texCoord:1,extensions:{KHR_texture_transform:{texCoord:0}}}},
+      alphaMode:'BLEND',occlusionTexture:{index:2,extensions:{KHR_texture_transform:{texCoord:1}}},normalTexture:map},
     {name:'HDR',pbrMetallicRoughness,emissiveTexture:map,emissiveFactor:[1,0,0],extensions:{KHR_materials_emissive_strength:{emissiveStrength:2}}}];
   const slots=importedMaterialInputs({materials,meshes:[{primitives:materials.map((_,material)=>({
     material,attributes:material?{TEXCOORD_0:0}:{}
   }))}]});
   assert.equal(slots.has('No UV'),false);
   assert.deepEqual(slots.get('Glass'),[]);
+  assert.deepEqual(slots.get('UV1'),['metallic','roughness','normal']);
   assert.deepEqual(slots.get('HDR'),['color','metallic','roughness']);
   assert.deepEqual(slots.get('Decal'),['color','alpha','metallic','roughness','normal','ao','emission']);
   for(const [name,shaderInputs] of slots){

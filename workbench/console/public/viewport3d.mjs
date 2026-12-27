@@ -1,3 +1,5 @@
+import {readTextureCatalogue} from './material-focus.mjs';
+import {retainedSourceChannels} from './source-uv-channels.mjs';
 import {instanceBatches} from './viewport-instances.mjs';
 import {simulationPlayer} from './animation-simulation.mjs';
 import {checkRenderedFrame} from './render-validation.mjs';
@@ -90,7 +92,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   let contextLost=false,contextGeneration=0;
   let resizeObserver,stopWatchingScale,pixelRatio=1;let disposed=false,sceneCursor=null,cursorMark=null;
   let renderer,scene,camera,controls,model,previewModel,manifest,doc,sequence=0,active=false,frame=null,sceneChanged=true;
-  let textureSources=new Map(),shaderInputs=new Map();
+  let textureSources=new Map(),shaderInputs=new Map(),secondaryUvSlots=null;
   let meshNamesByNode=[];
   const meshName=id=>meshNamesByNode[id];
   const viewportSize=new THREE.Vector2();
@@ -991,7 +993,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     worldBounds?.dispose();
     worldBounds=boundsRoot=null;
     modelBounds.makeEmpty();
-    materials.clear();materialUsers.clear();sourceChannels.clear();shaderInputs.clear();
+    materials.clear();materialUsers.clear();sourceChannels.clear();shaderInputs.clear();secondaryUvSlots=null;
     texture = null;for(const value of Object.values(scalarTextures))value.dispose();scalarTextures={};
   }
   function hasProjectedFill(){
@@ -1106,7 +1108,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       const channels=activePaintChannels(doc.paint);
       const update=metadata.cacheFrame?.request;
       if(job.initial&&update?.materialWindow&&paintFrame?.detailKey===update.previousDetailKey&&
-         livePaint?.scalar.image.width===job.size&&liveUsageKey===JSON.stringify([channels,hasProjectedFill(),true])&&
+         livePaint?.scalar.image.width===job.size&&liveUsageKey===liveBindingKey(channels,true)&&
          patchLivePaintProxy(raw,original,livePaint,update.materialWindow)){
         publishLivePaint(raw,original,job.size,metadata,channels,false,false,true);
         return;
@@ -1256,7 +1258,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     const stack=doc?.paint.textureSets?.[name];if(!stack||slotTextures.get(name)!==entry)return;
     viewportCache?.rememberSlot(stack,request,pixels);
     entry.revision=request.operation?null:request.revision;
-    if(entry.pixels===pixels){scheduleFrame(false);scheduleSlotDetail();return;}
+    if(entry.pixels===pixels){if(secondaryUvSlots?.[name]?.secondaryUv)paintMaterials(name);scheduleFrame(false);scheduleSlotDetail();return;}
     if(slotTask?.entry===entry)cancelSlotDetail();
     entry.attempted=!request.textureSet||!!request.operation;
     const paint=request.operation?.op==='shader'?{...stack,materialGraph:request.operation.graph}:stack;
@@ -1309,7 +1311,8 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         const material=materials.get(name)?.values().next().value;
         const sampler=materialState.get(material)?.map;
         entry.flat=flatSlotInfo(set,doc.paint.assets,entry.colorShape,[sampler?.wrapS,sampler?.wrapT]);
-        const key=JSON.stringify([set,doc.modeling,entry.sources,layout]);
+        const keep=retainedFor(name);
+        const key=JSON.stringify([set,doc.modeling,entry.sources,layout,keep?[...keep]:null]);
         entry.context={id:doc.id,revision:doc.revision,textureSet:name,key:JSON.stringify([doc.id,doc.revision,name]),
           reuseKey:entry.key===key?entry.context?.key:undefined,fastSize:512};
         entry.doc=doc;entry.key=key;entry.draft=null;
@@ -1376,6 +1379,15 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       if(JSON.stringify(previous.get(name))!==JSON.stringify(next.get(name)))paintMaterials(name);
     }
   }
+  function retainedFor(name){
+    if(!secondaryUvSlots)return null;
+    const stack=name===doc.source.material?doc.paint:doc.paint.textureSets?.[name];
+    return retainedSourceChannels(doc,name,secondaryUvSlots[name],stack);
+  }
+  function liveBindingKey(channels,proxy){
+    const name=doc.source.material,keep=retainedFor(name);
+    return JSON.stringify([channels,hasProjectedFill(),proxy,name,keep?[...keep]:null]);
+  }
   function paintMaterials(onlyName){
     bindPaintMaterials(onlyName,interimPaint?.maps??livePaint);
   }
@@ -1407,6 +1419,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         if(preview){wrap(texture);for(const map of Object.values(scalarTextures))wrap(map);}
       }
       for(const map of Object.values(slotMaps??{}))wrap(map);
+      const keep=retainedFor(name);
       const saved=doc.paint?.sourceMaterials?.[name];
       const factors=sourcePreview?.name===name?{...saved,...sourcePreview.patch}:saved;
       const coverage=markedMaps.get(name);
@@ -1424,16 +1437,18 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         const isTarget = name === doc.source.material&&!doc.pendingTextureSet;
         const dimmed = Boolean(solo && selected && name !== selected);
         material.wireframe = wireframe;
-        const sourcePbr=!isTarget&&original.sourcePbr;
+        const sourcePbr=(!isTarget||keep?.has(inspectionChannel))&&original.sourcePbr;
         const inspecting=!!inspectionChannel&&(isTarget||sourcePbr);
-        material.map = isTarget ? maskPreview||inspectionMap||livePaint?.color||baseMap||mark||original.map : slotMaps?.color||mark||original.map;
-        material.color.copy(slotMaps || isTarget && (maskPreview||livePaint||baseMap) ? new THREE.Color(0xffffff) : original.color);
+        const previewColor=isTarget&&(maskPreview||inspectionMap);
+        const paintedColor=previewColor||(!keep?.has('color')&&(isTarget?livePaint?.color||baseMap:slotMaps?.color));
+        material.map=paintedColor||mark||original.map;
+        material.color.copy(paintedColor?new THREE.Color(0xffffff):original.color);
         const extra=k=>isTarget?(enabled.has(k)?liveMap(k)||(preview?scalarTextures[k]:null):null):
           slotTextures.get(name)?.enabled?.has(k)?slotMaps?.[mapKey(k)]:null;
-        const alpha=extra('alpha');
+        const alpha=keep?.has('alpha')?null:extra('alpha');
         if('metalness' in material){
-          const metallic=isTarget?(livePaint?.scalar||(preview?scalarTextures.metallic:null)):slotMaps?.scalar;
-          const roughness=isTarget?(livePaint?.scalar||(preview?scalarTextures.roughness:null)):slotMaps?.scalar;
+          const metallic=keep?.has('metallic')?null:isTarget?(livePaint?.scalar||(preview?scalarTextures.metallic:null)):slotMaps?.scalar;
+          const roughness=keep?.has('roughness')?null:isTarget?(livePaint?.scalar||(preview?scalarTextures.roughness:null)):slotMaps?.scalar;
           material.metalnessMap=metallic||original.metalnessMap;
           material.roughnessMap=roughness||original.roughnessMap;
           material.metalness=metallic?1:original.metalness;
@@ -1448,6 +1463,9 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         if(!isTarget){
           if(original.transmission!==undefined&&factors?.transmission===undefined)material.transmission=original.transmission;
           applySourceFactors(material,slotMaps?{transmission:factors?.transmission}:factors,!!mark);
+        }
+        if(keep&&factors&&!inspecting&&!maskPreview){
+          applySourceFactors(material,Object.fromEntries(Object.entries(factors).filter(([key])=>keep.has(key))),!!mark);
         }
         if(contactMaterials.has(material)){
           material.defines??={};
@@ -1468,7 +1486,11 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
             material.defines.PAINT_INSPECT_COMPONENT=scalarInspectionComponent[inspectionChannel];
           else delete material.defines.PAINT_INSPECT_COMPONENT;
         }
-        if(sourcePbr)inspectSourceChannel(material,slotMaps?{...sourcePbr,metalnessMap:slotMaps.scalar,roughnessMap:slotMaps.scalar,roughness:1,metalness:1}:sourcePbr,slotMaps?null:factors,inspectionChannel);
+        if(sourcePbr){
+          const paintedScalar=slotMaps&&!keep?.has(inspectionChannel);
+          inspectSourceChannel(material,paintedScalar?{...sourcePbr,metalnessMap:slotMaps.scalar,roughnessMap:slotMaps.scalar,
+            roughness:1,metalness:1}:sourcePbr,paintedScalar?null:factors,inspectionChannel);
+        }
         pager.bind(material,name,!maskPreview&&(!inspectionChannel||inspecting),inspectionChannel);
         const variant=glassVariants.get(material);
         if(glass.has(name)&&!sourcePbr&&!inspectionChannel&&!maskPreview&&!dimmed){
@@ -1610,6 +1632,16 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
           if(source.aoMap)sourceChannels.add('ao');
         });
       });
+      // Fetch the same native source factors used for export only when
+      // loaded materials actually use a secondary PBR coordinate set.
+      if(doc.source.format==='glb'&&[...materials.values()].some(list=>{
+        const material=list.values().next().value;
+        return material.map?.channel>0||material.metalnessMap?.channel>0;
+      })){
+        const slots=await readTextureCatalogue(doc);
+        if(token!==sequence)return;
+        secondaryUvSlots=slots.textureSlots;
+      }
       await Promise.all([updateSurfaceMarks({},doc.paint.sourceMaterials),modelKernel]);
       if(token!==sequence)return;
       if(doc.modeling?.steps?.length&&doc.modeling.modelSha256!==next.modelSha256)throw Error('工程建模绑定与当前模型不一致，无法重放');
@@ -2023,7 +2055,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       if(!patched)map.clearUpdateRanges();
       map.needsUpdate=true;
     }
-    const usage=JSON.stringify([channels,hasProjectedFill(),size!==original]);
+    const usage=liveBindingKey(channels,size!==original);
     if(changed||usage!==liveUsageKey){liveUsageKey=usage;paintMaterials();}else request();
   }
   function createLiveTexture(colorSpace,size,height=size){

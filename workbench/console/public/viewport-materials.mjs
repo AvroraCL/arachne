@@ -8,20 +8,21 @@ import {packLiveTextures,packProxyBand,reduceMaterial} from './uv-selection-geom
 // first texture-set write. Read only metadata here, never decode images on pick.
 export function importedMaterialInputs({meshes=[],materials=[]}){
   const slots=new Map();
+  const editable=map=>map&&(map.extensions?.KHR_texture_transform?.texCoord??map.texCoord??0)===0;
   for(const mesh of meshes)for(const primitive of mesh.primitives){
     if(primitive.attributes?.TEXCOORD_0==null)continue;
     const m=materials[primitive.material];
     if(!m?.name||slots.has(m.name))continue;
     const channels=[],pbr=m.pbrMetallicRoughness;
-    if(pbr?.baseColorTexture){
+    if(editable(pbr?.baseColorTexture)){
       channels.push('color');
       if(m.alphaMode&&m.alphaMode!=='OPAQUE')channels.push('alpha');
     }
-    if(pbr?.metallicRoughnessTexture)channels.push('metallic','roughness');
-    if(m.normalTexture)channels.push('normal');
-    if(m.occlusionTexture)channels.push('ao');
+    if(editable(pbr?.metallicRoughnessTexture))channels.push('metallic','roughness');
+    if(editable(m.normalTexture))channels.push('normal');
+    if(editable(m.occlusionTexture))channels.push('ao');
     const strength=m.extensions?.KHR_materials_emissive_strength?.emissiveStrength??1;
-    if(m.emissiveTexture&&Math.max(...(m.emissiveFactor??[0,0,0]))*strength<=1)channels.push('emission');
+    if(editable(m.emissiveTexture)&&Math.max(...(m.emissiveFactor??[0,0,0]))*strength<=1)channels.push('emission');
     slots.set(m.name,channels);
   }
   return slots;

@@ -137,4 +137,56 @@ try{
   assert.equal(tintedPbr.roughnessFactor,pbr.roughnessFactor);
   assert.notDeepEqual(tintedPbr.baseColorFactor,pbr.baseColorFactor);
   console.log('PASS UV1 packed metallic/roughness retained alongside UV0 recolour');
+  if(process.argv.includes('--browser')){
+    await verifyBinding(copy,false);
+    await verifyBinding(tinted,true);
+    console.log('PASS UV1 source channels across material workspace switches');
+  }
 }finally{await stop();}
+
+// Observe the real Three materials on rendered mesh draws. Both the secondary
+// stack proxy and the active live buffer must respect the source UV binding.
+async function verifyBinding(project,packed){
+  const pbr=doc.materials[signal].pbrMetallicRoughness;
+  const {withTransferBrowser}=await import('./model-transfer-browser.mjs');
+  await withTransferBrowser(tmp.path,project.id,async({page,serverRead,serverBefore,until})=>{
+    await page.evaluate(async()=>{
+      const {Material}=await import('three'),original=Material.prototype.onBeforeRender;
+      Material.prototype.onBeforeRender=function(...args){
+        if(this.userData?.sourceMaterial==='Signal'&&this.isMeshStandardMaterial){
+          window.lastBinding={
+            color:this.map?.channel,metal:this.metalnessMap?.channel,rough:this.roughnessMap?.channel,
+            metalFactor:this.metalness,roughFactor:this.roughness,
+            liveNormal:this.normalMap?.isDataTexture===true,liveColor:this.map?.isDataTexture===true
+          };
+        }
+        return original.apply(this,args);
+      };
+    });
+    await page.locator('[data-area-mode=material]:enabled').click();
+    await page.locator('.editor-viewport[data-state=ready]:visible').first().waitFor();
+    async function check(){
+      const binding=await until(async()=>{
+        const result=await page.evaluate(()=>window.lastBinding);
+        return (packed?result?.liveColor:result?.liveNormal)&&result;
+      },'读取 M-01 着色器实际使用的材质和 UV 通道');
+      if(packed){
+        assert.equal(binding.metal,1);
+        assert.equal(binding.rough,1);
+      }else assert.equal(binding.color,1);
+      assert.equal(binding.metalFactor,pbr.metallicFactor);
+      assert.equal(binding.roughFactor,pbr.roughnessFactor);
+    }
+    await check();
+    for(const name of ['Signal','Graphite','Signal']){
+      const slot=page.locator('.texture-set-row[aria-label="'+name+'"]:visible');
+      await slot.click();
+      await until(async()=>await slot.getAttribute('aria-pressed')==='true','切换材质 '+name);
+      await page.evaluate(()=>{window.lastBinding=null;});
+      await page.locator('.editor-viewport[data-state=ready]:visible').first().hover();
+      await page.mouse.wheel(0,45);
+      await check();
+    }
+    assert.deepEqual(await serverRead(),serverBefore);
+  });
+}
