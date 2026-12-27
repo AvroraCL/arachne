@@ -19,6 +19,11 @@ export function retainedSourceChannels(doc,name,slot,stack){
         retained.add(key);
     }
   }
+  // Emissive HDR factors and secondary UV lighting have no editable seed.
+  // Retain them until a visible layer or an explicit base override takes over.
+  for(const key of uv.retained??[]){
+    if(stack.baseChannels?.[key]===undefined&&stack.base[key]===original[key])retained.add(key);
+  }
   if(stack.materialGraph)return null;
   const hidden=new Set();
   for(const layer of stack.layers){

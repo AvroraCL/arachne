@@ -1443,9 +1443,9 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         const paintedColor=previewColor||(!keep?.has('color')&&(isTarget?livePaint?.color||baseMap:slotMaps?.color));
         material.map=paintedColor||mark||original.map;
         material.color.copy(paintedColor?new THREE.Color(0xffffff):original.color);
-        const extra=k=>isTarget?(enabled.has(k)?liveMap(k)||(preview?scalarTextures[k]:null):null):
+        const extra=k=>keep?.has(k)?null:isTarget?(enabled.has(k)?liveMap(k)||(preview?scalarTextures[k]:null):null):
           slotTextures.get(name)?.enabled?.has(k)?slotMaps?.[mapKey(k)]:null;
-        const alpha=keep?.has('alpha')?null:extra('alpha');
+        const alpha=extra('alpha');
         if('metalness' in material){
           const metallic=keep?.has('metallic')?null:isTarget?(livePaint?.scalar||(preview?scalarTextures.metallic:null)):slotMaps?.scalar;
           const roughness=keep?.has('roughness')?null:isTarget?(livePaint?.scalar||(preview?scalarTextures.roughness:null)):slotMaps?.scalar;
@@ -1633,10 +1633,13 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         });
       });
       // Fetch the same native source factors used for export only when
-      // loaded materials actually use a secondary PBR coordinate set.
+      // materials actually use secondary texture coordinates or HDR emission.
       if(doc.source.format==='glb'&&[...materials.values()].some(list=>{
         const material=list.values().next().value;
-        return material.map?.channel>0||material.metalnessMap?.channel>0;
+        const e=material.emissive;
+        return material.map?.channel>0||material.metalnessMap?.channel>0||material.normalMap?.channel>0||
+          material.aoMap?.channel>0||material.emissiveMap?.channel>0||
+          e&&Math.max(e.r,e.g,e.b)*material.emissiveIntensity>1;
       })){
         const slots=await readTextureCatalogue(doc);
         if(token!==sequence)return;

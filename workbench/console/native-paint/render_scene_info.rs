@@ -72,13 +72,13 @@ struct Material {
     #[serde(rename = "alphaMode")]
     alpha_mode: Option<String>,
     #[serde(rename = "normalTexture")]
-    normal_texture: Option<IgnoredAny>,
+    normal_texture: Option<Value>,
     #[serde(rename = "occlusionTexture")]
-    occlusion_texture: Option<IgnoredAny>,
+    occlusion_texture: Option<Value>,
     #[serde(default, rename = "emissiveFactor")]
     emissive_factor: [f64; 3],
     #[serde(rename = "emissiveTexture")]
-    emissive_texture: Option<IgnoredAny>,
+    emissive_texture: Option<Value>,
     #[serde(default)]
     extensions: Extensions,
     #[serde(default, rename = "pbrMetallicRoughness")]
@@ -284,8 +284,8 @@ pub(super) fn inspect<'a>(
         if factor[3] < 1.0 && matches!(material.alpha_mode.as_deref(), Some("BLEND" | "MASK")) {
             base["alpha"] = json!(factor[3].max(0.0));
         }
+        let strength = material.extensions.emission["emissiveStrength"].as_f64();
         if material.emissive_texture.is_none() {
-            let strength = material.extensions.emission["emissiveStrength"].as_f64();
             if let Some(rgb) = crate::glb_registration::constant_emission(material.emissive_factor, strength) {
                 base["emission"] = json!(rgb);
             }
@@ -298,8 +298,19 @@ pub(super) fn inspect<'a>(
         });
         let color = pbr.base_color_texture.as_ref().map(texture_coordinate);
         let packed = pbr.metallic_roughness_texture.as_ref().map(texture_coordinate);
-        if color.unwrap_or(0) != 0 || packed.unwrap_or(0) != 0 {
+        // The UV0 byte stack cannot seed HDR emission or a secondary
+        // sampler. A disabled layer must reveal these original GLB inputs.
+        let secondary = |info: &Option<Value>| info.as_ref().is_some_and(|v| texture_coordinate(v) != 0);
+        let hdr = material.emissive_factor.iter().any(|v| *v * strength.unwrap_or(1.0) > 1.0);
+        let mut retained = Vec::new();
+        if secondary(&material.normal_texture) { retained.push("normal"); }
+        if secondary(&material.occlusion_texture) { retained.push("ao"); }
+        if secondary(&material.emissive_texture) || hdr { retained.push("emission"); }
+        if color.unwrap_or(0) != 0 || packed.unwrap_or(0) != 0 || !retained.is_empty() {
             slot["secondaryUv"] = json!({ "color": color, "packed": packed });
+            if !retained.is_empty() {
+                slot["secondaryUv"]["retained"] = json!(retained);
+            }
         }
         Some((name.clone(), slot))
     }).collect();
@@ -357,6 +368,7 @@ fn primary_and_secondary_slots_encode_constant_emission_only_once() {
         (2.0, false, Some("#bc5900")),
         (2.0, true, None),
         (8.0, false, None),
+        (8.0, true, None),
         (0.0, false, None),
     ] {
         let mut material = json!({
@@ -373,6 +385,7 @@ fn primary_and_secondary_slots_encode_constant_emission_only_once() {
         });
         let slots = inspect(&serde_json::to_vec(&gltf).unwrap(), b"{}", "").unwrap().texture_slots;
         assert_eq!(slots["Lamp"]["base"]["emission"].as_str(), expected);
+        assert_eq!(slots["Lamp"]["secondaryUv"]["retained"] == json!(["emission"]), strength > 4.0);
     }
 }
 

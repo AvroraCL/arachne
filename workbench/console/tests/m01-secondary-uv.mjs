@@ -110,19 +110,46 @@ try{
   pbr.baseColorFactor[3]=.37;
   pbr.baseColorTexture={index,extensions:{[ext]:transform}};
   signalMaterial.normalTexture={index};
+  signalMaterial.emissiveFactor=[.3,.6,.7];
+  signalMaterial.emissiveTexture={index,extensions:{[ext]:transform}};
+  const glow='KHR_materials_emissive_strength';
+  signalMaterial.extensions={[glow]:{emissiveStrength:6}};
+  doc.extensionsUsed.push(glow);
   const mixed=await open();
   const empty={op:'textureSet',name:'Signal',edit:{op:'add',kind:'paint',patch:{name:'Empty'}}};
-  const prepared=await runPaintCommands(mixed,{revision:mixed.revision,operations:[empty]});
+  const hidden={op:'textureSet',name:'Signal',edit:{op:'add',kind:'fill',patch:{
+    name:'New emission',visible:false,channels:{color:false,metallic:false,roughness:false,emission:true},
+    values:{color:'#ff0000',metallic:0,roughness:.5,emission:'#00ff00'}
+  }}};
+  const prepared=await runPaintCommands(mixed,{revision:mixed.revision,operations:[empty,hidden]});
   const copy=await reopenTransfer(prepared,tmp.path,{keepOpen:true});
   const output=await deliver(copy);
   const found=output.doc.materials.find(m=>m.name==='Signal');
   assert.deepEqual(found.pbrMetallicRoughness,pbr);
   assert.equal(found.alphaMode,'BLEND');
   assert.ok(found.normalTexture);
+  assert.deepEqual(found.emissiveFactor,signalMaterial.emissiveFactor);
+  assert.deepEqual(found.emissiveTexture,signalMaterial.emissiveTexture);
+  assert.deepEqual(found.extensions[glow],signalMaterial.extensions[glow]);
   const view=output.doc.bufferViews[output.doc.images[output.doc.textures[found.pbrMetallicRoughness.baseColorTexture.index].source].bufferView];
   assert.ok(output.bin.subarray(view.byteOffset??0,(view.byteOffset??0)+view.byteLength).equals(png));
   console.log('PASS mixed UV1 RGBA + UV0 normal: retained original factors, image bytes and sampler');
 
+  const id=copy.paint.textureSets.Signal.layers.at(-1).id;
+  const active=await runPaintCommands(copy,{revision:copy.revision,operations:[{
+    op:'textureSet',name:'Signal',edit:{op:'update',id,patch:{visible:true}}
+  }]});
+  const overridden=(await deliver(active)).doc.materials.find(m=>m.name==='Signal');
+  assert.deepEqual(overridden.emissiveFactor,[0,1,0]);
+  assert.equal(overridden.emissiveTexture,undefined);
+  assert.equal(overridden.extensions?.[glow],undefined);
+  travel(copy.id,active.revision,'undo');
+  assert.deepEqual(read(copy.id).paint.textureSets.Signal,copy.paint.textureSets.Signal);
+  console.log('PASS hidden emission retains HDR source, visible UV0 override replaces it, undo restores stack');
+
+  delete signalMaterial.emissiveTexture;
+  delete signalMaterial.emissiveFactor;
+  delete signalMaterial.extensions;
   delete signalMaterial.normalTexture;
   delete signalMaterial.alphaMode;
   delete pbr.baseColorTexture;
@@ -157,7 +184,8 @@ async function verifyBinding(project,packed){
           window.lastSignal=args[4];
           window.lastBinding={
             color:this.map?.channel,metal:this.metalnessMap?.channel,rough:this.roughnessMap?.channel,
-            matrix:this.map?.matrix.toArray(),
+            matrix:this.map?.matrix.toArray(),emissionUv:this.emissiveMap?.channel,
+            emission:this.emissive.toArray(),strength:this.emissiveIntensity,
             metalFactor:this.metalness,roughFactor:this.roughness,
             liveNormal:this.normalMap?.isDataTexture===true,liveColor:this.map?.isDataTexture===true
           };
@@ -177,6 +205,9 @@ async function verifyBinding(project,packed){
         assert.equal(binding.rough,1);
       }else{
         assert.equal(binding.color,1);
+        assert.equal(binding.emissionUv,1);
+        assert.deepEqual(binding.emission,[.3,.6,.7]);
+        assert.equal(binding.strength,6);
         const {offset:[x,y],scale:[u,v],rotation}=transform;
         const c=Math.cos(rotation),s=Math.sin(rotation);
         assert.deepEqual(binding.matrix,[c*u,s*u,0,-s*v,c*v,0,x,y,1]);
