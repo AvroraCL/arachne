@@ -15,7 +15,12 @@ async function stage(memory,ptr,blob){
   }finally{reader.releaseLock();}
   if(offset!==blob.size)throw Error('瓦片数据不完整');
 }
-self.onmessage=async({data:{blob,side,opacity,mask}})=>{
+function sendFile(codec,ptr){
+  const size=codec.paint16_size();
+  if(!ptr||!size)throw Error('无法写入 16 位瓦片');
+  self.postMessage({file:new Blob([new Uint8Array(codec.memory.buffer,ptr,size)],{type:'image/png'})});
+}
+self.onmessage=async({data:{blob,side,opacity,mask,maskSide}})=>{
   try{
     const {encoder:codec}=await import('./texture-codec.mjs');
     if(blob){
@@ -23,14 +28,15 @@ self.onmessage=async({data:{blob,side,opacity,mask}})=>{
       const ptr=bytes<2**31&&codec.paint16_file(bytes);
       if(!ptr)throw Error('16 位瓦片超出编码容量');
       await stage(codec.memory,ptr,blob);
+      if(maskSide){
+        const image=codec.paint16_fit_mask(maskSide);
+        if(!image)throw Error('无法适配蒙版，请使用不超过 8192 像素的单帧 16 位 PNG');
+        return sendFile(codec,image);
+      }
       if(mask)await stage(codec.memory,ptr+blob.size,mask);
       if(side?!codec.paint16_load(side):!codec.paint16_stroke(opacity,mask?blob.size:0))
         throw Error(side?'无法读取 16 位瓦片底图':'无法合成瓦片笔触');
       self.postMessage({});
-    }else{
-      const ptr=codec.paint16_finish(),size=codec.paint16_size();
-      if(!ptr||!size)throw Error('无法写入 16 位瓦片');
-      self.postMessage({file:new Blob([new Uint8Array(codec.memory.buffer,ptr,size)],{type:'image/png'})});
-    }
+    }else sendFile(codec,codec.paint16_finish());
   }catch(error){self.postMessage({error:error.message});}
 };

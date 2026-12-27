@@ -2,6 +2,11 @@
 //! A worker owns a single big-endian grayscale plane and receives one
 //! compressed brush overlay and its optional mask at a time.
 use std::{cell::RefCell, io::Cursor, ptr};
+#[path = "../resize_windows.rs"]
+#[allow(dead_code)]
+mod filter;
+#[path = "../scalar_rows.rs"]
+mod scanlines;
 
 #[derive(Default)]
 struct Layer {
@@ -175,6 +180,47 @@ impl Layer {
         Some(())
     }
 
+    fn fit_mask(&mut self, side: usize) -> Option<()> {
+        if self.done
+            || self.file.len() > MAX_FILE
+            || !matches!(side, 512 | 1024 | 2048 | 4096 | 8192)
+            || (self.side != 0 && self.side != side)
+        {
+            return None;
+        }
+        let mut decoder = png::Decoder::new(Cursor::new(&self.file));
+        decoder.set_ignore_text_chunk(true);
+        decoder.set_transformations(png::Transformations::EXPAND);
+        let info = decoder.read_header_info().ok()?;
+        if info.width.max(info.height) > 8192
+            || info.width.min(info.height) == 0
+            || info.bit_depth != png::BitDepth::Sixteen
+        {
+            return None;
+        }
+        let mut reader = decoder.read_info().ok()?;
+        if reader.info().animation_control.is_some() || reader.info().frame_control.is_some() {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, side as u32, side as u32);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_filter(png::Filter::Up);
+        encoder.set_compression(png::Compression::Fast);
+        let mut writer = encoder.write_header().ok()?;
+        {
+            let mut stream = writer.stream_writer().ok()?;
+            scanlines::write(&mut reader, side, true, &mut stream).ok()?;
+            stream.finish().ok()?;
+        }
+        writer.finish().ok()?;
+        reader.finish().ok()?;
+        drop(reader);
+        self.file = out;
+        Some(())
+    }
+
     fn finish(&mut self) -> Option<()> {
         if self.done || self.side == 0 {
             return None;
@@ -205,6 +251,17 @@ pub extern "C" fn paint16_stroke(opacity: u32, mask_offset: usize) -> bool {
 }
 
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn paint16_fit_mask(side: usize) -> *const u8 {
+    LAYER.with_borrow_mut(|layer| {
+        if layer.fit_mask(side).is_some() {
+            layer.file.as_ptr()
+        } else {
+            ptr::null()
+        }
+    })
+}
+
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn paint16_finish() -> *const u8 {
     LAYER.with_borrow_mut(|layer| {
         if layer.finish().is_some() {
@@ -217,7 +274,7 @@ pub extern "C" fn paint16_finish() -> *const u8 {
 
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn paint16_size() -> usize {
-    LAYER.with_borrow(|layer| if layer.done { layer.file.len() } else { 0 })
+    LAYER.with_borrow(|layer| layer.file.len())
 }
 
 #[cfg(test)]
@@ -276,6 +333,54 @@ mod tests {
             samples,
             [expected(0x9191, 255), expected(0x1111, 98), 0x32cd]
         );
+    }
+
+    #[test]
+    fn resample_coverage_at_full_precision_without_mutating_an_active_layer() {
+        let mut layer = Layer {
+            file: file(&[0x7e, 0xf5].repeat(512 * 512), true),
+            ..Layer::default()
+        };
+        layer.load(512).unwrap();
+        layer.file.clear();
+        let mut png = png::Encoder::new(&mut layer.file, 17, 13);
+        png.set_color(png::ColorType::Rgba);
+        png.set_depth(png::BitDepth::Sixteen);
+        let mut writer = png.write_header().unwrap();
+        writer
+            .write_image_data(&[0x18, 0x17, 0xfa, 0x00, 0xee, 0x77, 0xb2, 0x02].repeat(17 * 13))
+            .unwrap();
+        writer.finish().unwrap();
+        assert!(layer.fit_mask(1024).is_none());
+        layer.fit_mask(512).unwrap();
+        assert_eq!(layer.pixels, [0x7e, 0xf5].repeat(512 * 512));
+        let mut reader = png::Decoder::new(Cursor::new(&layer.file))
+            .read_info()
+            .unwrap();
+        let expected = ((0x1817_u32 * 0xb202 + 32767) / 65535) as u16;
+        let mut bytes = vec![0; 512 * 512 * 2];
+        reader.next_frame(&mut bytes).unwrap();
+        assert_eq!(bytes, expected.to_be_bytes().repeat(512 * 512));
+    }
+
+    #[test]
+    fn transparent_white_and_opaque_black_cannot_create_an_edge() {
+        let mut layer = Layer::default();
+        let mut png = png::Encoder::new(&mut layer.file, 2, 1);
+        png.set_color(png::ColorType::GrayscaleAlpha);
+        png.set_depth(png::BitDepth::Sixteen);
+        let mut writer = png.write_header().unwrap();
+        writer
+            .write_image_data(&[255, 255, 0, 0, 0, 0, 255, 255])
+            .unwrap();
+        writer.finish().unwrap();
+        layer.fit_mask(512).unwrap();
+        let mut reader = png::Decoder::new(Cursor::new(&layer.file))
+            .read_info()
+            .unwrap();
+        let mut out = vec![0; 512 * 512 * 2];
+        reader.next_frame(&mut out).unwrap();
+        assert!(out.iter().all(|v| *v == 0));
     }
 
     #[test]

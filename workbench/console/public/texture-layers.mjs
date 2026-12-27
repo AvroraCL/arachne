@@ -82,11 +82,13 @@ async function maskPage(canvas,blob){
   }
 }
 // Use matching data masks directly. Canvas changes low bytes and premultiplies
-// faint coverage. Resized masks and non-PNG imports retain the normal fit path.
-async function fitsMask(blob,side){
+// faint coverage. Only high-depth PNGs need the data-map resampler.
+async function scalarMask(blob,side,brush){
   const header=new DataView(await blob.slice(0,29).arrayBuffer());
-  return header.byteLength===29&&header.getUint32(0)===0x89504e47&&header.getUint32(4)===0x0d0a1a0a&&
-    header.getUint32(12)===0x49484452&&header.getUint32(16)===side&&header.getUint32(20)===side&&header.getUint8(28)===0;
+  if(header.byteLength!==29||header.getUint32(0)!==0x89504e47||header.getUint32(4)!==0x0d0a1a0a||
+      header.getUint32(12)!==0x49484452)return;
+  if(header.getUint32(16)===side&&header.getUint32(20)===side&&header.getUint8(28)===0)return blob;
+  if(header.getUint8(24)===16)return brush.fitMask(blob);
 }
 export async function updateStroke(doc,slot,channel,number,index,change,bridge,signal){
   const layout=textureLayout(doc,slot),side=tileSize(layout,number);
@@ -106,7 +108,10 @@ export async function updateStroke(doc,slot,channel,number,index,change,bridge,s
     return ink;
   };
   const fittedMask=async blob=>{
-    if(brush&&await fitsMask(blob,side))return blob;
+    if(brush){
+      const fitted=await scalarMask(blob,side,brush);
+      if(fitted)return fitted;
+    }
     await raster(blob,brush?channel:undefined);
     return png(overlay);
   };

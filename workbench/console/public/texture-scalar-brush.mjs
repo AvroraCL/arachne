@@ -5,7 +5,7 @@ import {channelSpecs} from './paint-channels.mjs';
 export async function scalarBrush(base,channel,side,signal){
   if(channelSpecs[channel].type!=='scalar'||new Uint8Array(await base.slice(24,25).arrayBuffer())[0]!==16)return;
   signal.throwIfAborted();
-  let worker;
+  let worker,loaded=false;
   function send(message){
     signal.throwIfAborted();
     return new Promise((resolve,reject)=>{
@@ -19,11 +19,12 @@ export async function scalarBrush(base,channel,side,signal){
     });
   }
   return {
+    fitMask:blob=>send({blob,maskSide:side}),
     async stroke(blob,opacity,mask){
-      if(!worker)await send({blob:base,side});
+      if(!loaded){await send({blob:base,side});loaded=true;}
       await send({blob,opacity,mask});
     },
-    finish:()=>worker?send({}):base,
+    finish:()=>loaded?send({}):base,
     close:()=>worker?.terminate()
   };
 }

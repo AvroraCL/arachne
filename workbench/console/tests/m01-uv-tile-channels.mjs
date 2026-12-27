@@ -203,7 +203,10 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   const mask16=new Uint16Array(512*512*4);
   mask16.set([0x1817,0xffaa,0xccff,0xb202],12);
   const wideMask=await sharp(mask16,{raw:{width:512,height:512,channels:4}}).toColourspace('rgb16').png().toBuffer();
-  const painted=await page.evaluate(async({id,mask16})=>{
+  const small=new Uint16Array(17*13*4);
+  for(let i=0;i<small.length;i+=4)small.set([0x1817,0xffaa,0xccff,0xb202],i);
+  const smallMask=await sharp(small,{raw:{width:17,height:13,channels:4}}).toColourspace('rgb16').png().toBuffer();
+  const painted=await page.evaluate(async({id,mask16,smallMask})=>{
     const {pageCanvas,appendStroke,updateStroke}=await import('/texture-layers.mjs');
     const {tilePng,bitmapForTile}=await import('/texture-output.mjs');
     const endpoint='/api/projects/'+id;
@@ -267,11 +270,16 @@ await withUVBrowser(async({base,project,page,a,until})=>{
     const fine=await file();
     await updateStroke(doc,slot,channel,1001,1,{opacity:82},{importProjectMaps},signal);
     const reloaded=await file();
+    const resized=new Blob([Uint8Array.from(atob(smallMask),c=>c.charCodeAt(0))],{type:'image/png'});
+    await updateStroke(doc,slot,channel,1001,1,{mask:resized},{importProjectMaps},signal);
+    const fitted=await file();
+    const maskId=doc.paint.textureLayout[slot].tiles.find(t=>t.number===1001).layers.filter(l=>l.channel===channel)[1].mask;
+    const maskDepth=new Uint8Array(await (await fetch(endpoint+'/paint/assets/'+maskId)).arrayBuffer())[24];
     await updateStroke(doc,slot,channel,1001,0,{remove:true},{importProjectMaps},signal);
     await updateStroke(doc,slot,channel,1001,0,{visible:false},{importProjectMaps},signal);
     const restored=await file();
-    return {on,off,marked,mixed,masked,faint,fine,reloaded,restored};
-  },{id:project,mask16:wideMask.toString('base64')});
+    return {on,off,marked,mixed,masked,faint,fine,reloaded,fitted,maskDepth,restored};
+  },{id:project,mask16:wideMask.toString('base64'),smallMask:smallMask.toString('base64')});
   assert.deepEqual(painted.on,[...row,173,173,173,255]);
   assert.deepEqual(painted.off,[...row,64,64,64,255]);
   console.log('PASS: UDIM painting and re-compositing preserve the untouched transparent red samples');
@@ -279,7 +287,8 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   const blend=t=>Math.round(0x7ef5+(0xadad-0x7ef5)*t);
   const coverage=0x1817*0xb202/65535**2;
   for(const [name,w0,w1] of [['marked',1,1],['mixed',.47,1],['masked',.47,128/255],
-      ['faint',.47,1/255],['fine',.47,coverage],['reloaded',.47,coverage*.82],['restored',0,0]]){
+      ['faint',.47,1/255],['fine',.47,coverage],['reloaded',.47,coverage*.82],
+      ['fitted',.47,Math.round(coverage*65535)/65535*.82],['restored',0,0]]){
     const file=Buffer.from(painted[name],'base64');
     assert.equal(file[24],16);
     const raw=await sharp(file).toColourspace('grey16').raw({depth:'ushort'}).toBuffer();
@@ -287,7 +296,9 @@ await withUVBrowser(async({base,project,page,a,until})=>{
     expected.writeUInt16LE(blend(w0),4);
     expected.writeUInt16LE(blend(w1),6);
     if(name==='faint')console.log('M-01 mask 1/255',{actual:raw.readUInt16LE(6),expected:expected.readUInt16LE(6)});
+    if(name==='fitted')console.log('M-01 fitted mask',{maskDepth:painted.maskDepth,actual:raw.readUInt16LE(6),expected:expected.readUInt16LE(6)});
     assert.equal(raw.compare(expected),0,name+' must retain 16-bit texels outside the two strokes');
   }
+  assert.equal(painted.maskDepth,16);
   console.log('PASS: M-01 height painted twice, opacity, mask and hidden original match every 16-bit texel');
 });
