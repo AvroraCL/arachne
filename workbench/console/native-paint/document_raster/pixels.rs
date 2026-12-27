@@ -132,11 +132,12 @@ fn coalesce_edits(edits: Vec<Edit>) -> Result<Vec<CoalescedEdit>> {
     Ok(out)
 }
 
-pub(super) fn window_padding(layer: &Value, strokes: &[Value], mask_feather: f64) -> Option<(usize, Option<[f64; 4]>)> {
+pub(super) fn window_padding(
+    layer: &Value, strokes: &[Value], mut feather: f64,
+) -> Option<(usize, Option<[f64; 4]>)> {
     let edits = coalesce_edits(decode_strokes::<Edit>(strokes).ok()?).ok()?;
     let destination = translated_fill_bounds(layer, &edits);
     let mut padding = 0;
-    let mut feather = 0.0f64;
     for edit in edits {
         match edit {
             CoalescedEdit::Clear(clear) => feather = feather.max(clear.selection.feather),
@@ -170,7 +171,6 @@ pub(super) fn window_padding(layer: &Value, strokes: &[Value], mask_feather: f64
     if destination.is_some_and(sparse) {
         padding = 0;
     }
-    let feather = feather.max(mask_feather);
     if feather > 256.0 {
         return None;
     }

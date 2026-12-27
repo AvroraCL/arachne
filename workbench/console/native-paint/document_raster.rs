@@ -87,31 +87,21 @@ fn padded_window_at(
     let mut moved = Vec::new();
     for (index, entry) in authored.iter().enumerate() {
         filter_padding += crate::filter_footprint::filter_margin(&entry["adjustment"], density)?;
-        if !entry["gradientTransform"].is_null() {
-            return None;
-        }
-        // A mapped gradient clip is still evaluated in the original raster.
-        if (has_mask_warps(entry) || !entry["maskTransform"].is_null())
-            && !entry["maskGradient"]["clip"].is_null()
+        // Without a clip, the gradient already uses full-raster UVs. A
+        // transformed clip still needs its original selection coordinates.
+        if (!entry["gradientTransform"].is_null() && !entry["gradient"]["clip"].is_null())
+            || ((has_mask_warps(entry) || !entry["maskTransform"].is_null())
+                && !entry["maskGradient"]["clip"].is_null())
         {
             return None;
         }
-        if [&entry["gradient"], &entry["maskGradient"]]
-            .iter()
-            .any(|gradient| {
-                gradient["feather"]
-                    .as_f64()
-                    .is_some_and(|feather| feather > 0.0)
-            })
-        {
-            return None;
+        let mut feather = entry["gradient"]["feather"].as_f64().unwrap_or(0.0)
+            .max(entry["maskGradient"]["feather"].as_f64().unwrap_or(0.0));
+        if let Some(strokes) = entry["maskStrokes"].as_array() {
+            let strokes = decode_strokes::<MaskStroke>(strokes).ok()?;
+            feather = feather.max(mask_selection_feather(&strokes));
         }
-        let mask_feather = if let Some(strokes) = entry["maskStrokes"].as_array() {
-            mask_selection_feather(&decode_strokes::<MaskStroke>(strokes).ok()?)
-        } else {
-            0.0
-        };
-        let (reach, destination) = pixels::window_padding(entry, pixel_strokes(entry), mask_feather)?;
+        let (reach, destination) = pixels::window_padding(entry, pixel_strokes(entry), feather)?;
         if let Some(bounds) = destination.filter(|_| reach != 0) {
             moved.push((reach, bounds));
         } else {
