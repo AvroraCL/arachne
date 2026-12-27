@@ -132,7 +132,7 @@ fn coalesce_edits(edits: Vec<Edit>) -> Result<Vec<CoalescedEdit>> {
     Ok(out)
 }
 
-pub(super) fn window_padding(layer: &Value, strokes: &[Value]) -> Option<(usize, Option<[f64; 4]>)> {
+pub(super) fn window_padding(layer: &Value, strokes: &[Value], mask_feather: f64) -> Option<(usize, Option<[f64; 4]>)> {
     let edits = coalesce_edits(decode_strokes::<Edit>(strokes).ok()?).ok()?;
     let destination = translated_fill_bounds(layer, &edits);
     let mut padding = 0;
@@ -141,9 +141,7 @@ pub(super) fn window_padding(layer: &Value, strokes: &[Value]) -> Option<(usize,
         match edit {
             CoalescedEdit::Clear(clear) => feather = feather.max(clear.selection.feather),
             CoalescedEdit::Stroke(stroke) => {
-                if stroke.retouch.is_some() || stroke.flood.is_some()
-                    || (stroke.geometry.rect.is_none() && stroke.geometry.selection.feather > 0.0)
-                {
+                if stroke.retouch.is_some() || stroke.flood.is_some() {
                     return None;
                 }
                 feather = feather.max(stroke.geometry.selection.feather);
@@ -169,17 +167,14 @@ pub(super) fn window_padding(layer: &Value, strokes: &[Value]) -> Option<(usize,
             }
         }
     }
-    // Each fill or clear blurs its own selection, never the previous stroke.
-    // Reserve three box passes including a fringe texel on each pass.
-    if feather > 0.0 {
-        if feather > 256.0 {
-            return None;
-        }
-        padding += 3 * (feather.ceil() as usize + 1);
-    }
     if destination.is_some_and(sparse) {
         padding = 0;
     }
+    let feather = feather.max(mask_feather);
+    if feather > 256.0 {
+        return None;
+    }
+    padding += super::selection_halo(feather);
     Some((padding, destination))
 }
 

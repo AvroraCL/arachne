@@ -42,6 +42,34 @@ impl Encoder {
     }
 }
 
+// Native detail is a 1:1 crop. Match the PNG encoder, including half-way
+// alpha rounding, and only keep one output row for the preview stream.
+pub(super) fn write_detail(
+    pixels: &[Pixel], side: usize, frame: &PreviewFrame, working: &str, mut out: impl Write,
+) -> Result<()> {
+    if frame.resize {
+        return Err("原生预览需按原始像素对齐".into());
+    }
+    let [width, height] = frame.target;
+    let [left, top] = frame.origin;
+    let encoder = Encoder { transfer: WorkingTransfer::new(working), gray: false, wide: false };
+    let mut row = vec![[0u8; 4]; width];
+    let mut previous = [0.0; 4];
+    let mut sample = [0u8; 4];
+    for y in top..top + height {
+        let first = (side - 1 - y) * side + left;
+        for (&pixel, target) in pixels[first..first + width].iter().zip(&mut row) {
+            if pixel != previous {
+                encoder.store(pixel, &mut sample);
+                previous = pixel;
+            }
+            *target = sample;
+        }
+        out.write_all(row.as_flattened())?;
+    }
+    Ok(())
+}
+
 // Precision rows already contain big-endian PNG samples. Convert directly
 // between those layouts, keeping the original alpha and all 16 bits.
 fn png_format(gray: bool) -> PixelFormat {

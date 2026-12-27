@@ -10,7 +10,7 @@ await using tmp=await createTestRun('m01-mask-8k-');
 process.env.ARACHNE_DATA_DIR=tmp.path;
 process.env.ARACHNE_ALLOW_EXTERNAL_DATA='1';
 const {read,travel}=await import('../store.mjs');
-const {restorePaint,runPaintCommands,bakeImageLayers,imageExportInput}=await import('../paint.mjs');
+const {restorePaint,runPaintCommands,bakeImageLayers,imageExportInput,imageNativeRegionInput}=await import('../paint.mjs');
 const {livePaint,stopLivePaint}=await import('../paint-live.mjs');
 const {stop}=await import('../jobs.mjs');
 const archive=path.resolve(import.meta.dirname,'../../../examples/m01/M-01.arcd');
@@ -96,4 +96,25 @@ try{
   const undone=travel(id,next.revision,'undo',1);
   assert.deepEqual(board(undone),board(doc));
   console.log('PASS M-01 8192x2048 mask, feather, clipped highlight, live shadow, hidden source, undo');
+
+  // The selection blur acts before the editable mask feather and layer
+  // shadow. Both brush passes cross the tile boundary at the board center.
+  const pathStroke={uv:true,opacity:.81,flow:.36,spacing:.18,hardness:.78,radius:55/width,
+    stamps:[[.34,.49],[.47,.475],[.5,.502],[.533,.496],[.62,.515]],feather:6,clip:[.4,.469,.513,.50]};
+  const brushed=await runPaintCommands(undone,{revision:undone.revision,operations:[
+    op('stroke',{layerId:'ink',target:'mask',stroke:{...pathStroke,value:.75}}),
+    op('stroke',{layerId:'trim',target:'pixels',stroke:{...pathStroke,color:'#ef6b41',erase:false}})
+  ]});
+  const revision=brushed.revision;
+  const file=path.join(tmp.path,'brushed.png');
+  await livePaint(await imageExportInput(brushed,{revision,documentId,pngDepth:8}),{outputFile:file});
+  for(const nativeRegion of [[3837,935,259,172],[4096,935,179,172],[4011,965,149,126]]){
+    const [left,top,width,height]=nativeRegion;
+    const crop=await sharp(file).extract({left,top,width,height}).ensureAlpha().raw().toBuffer();
+    const tile=await livePaint(imageNativeRegionInput(brushed,{revision,documentId,nativeRegion}));
+    assert.equal(tile[0],78);
+    assert.ok(crop.some(byte=>byte>0));
+    assert.ok(tile.subarray(1).equals(crop),'brush detail mismatch at '+nativeRegion);
+  }
+  console.log('PASS M-01 feathered brush and mask strokes with live shadow match the adjoining native regions');
 }finally{stopLivePaint();await stop();}

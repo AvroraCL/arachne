@@ -79,14 +79,7 @@ pub(crate) fn render_native_region(
             &layers,
             plan,
             |pixels, side, frame, working| {
-                crate::framed_document::write_rgba_frame(
-                    pixels,
-                    side,
-                    frame,
-                    working,
-                    &mut output,
-                )?;
-                Ok(())
+                precision::write_detail(pixels, side, frame, working, &mut output)
             },
         )?;
     }

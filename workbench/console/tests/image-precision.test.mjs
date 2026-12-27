@@ -284,3 +284,30 @@ test('native zoom retains a feathered fill across the 8K export tile boundary',a
     assert.deepEqual(tile.subarray(1),crop);
   }
 });
+
+test('feathered freehand ink and mapped mask strokes keep exact native edges under a shadow',async()=>{
+  const paint={layers:[],assets:{}};
+  const doc={paint,revision:1},origin={documentId:'art',revision:1};
+  const edit=operation=>imageDocumentOperation(paint,{op:'image',documentId:'art',...operation});
+  edit({action:'create',patch:{width:8192,height:128,bitDepth:16}});
+  edit({action:'addLayer',kind:'pixel',layerId:'ink',patch:{maskEnabled:true,maskBase:1,maskFeather:2,
+    styles:{shadow:{enabled:true,color:'#080b17',opacity:66,x:9,y:5,blur:3}}}});
+  const geometry={uv:true,opacity:.81,flow:.36,spacing:.18,hardness:.78,radius:31/8192,
+    stamps:[[0,.501],[.5,.498],[1,.503]],feather:6,clip:[0,.49,1,.501]};
+  edit({action:'stroke',target:'pixels',layerId:'ink',stroke:{...geometry,color:'#ef6b41',erase:false}});
+  edit({action:'stroke',target:'mask',layerId:'ink',stroke:{...geometry,clip:[.003,.50,.998,.512],value:.1}});
+  const invoke=(cmd,data)=>execFileSync(paintToolsExecutable(),[cmd],{input:JSON.stringify(data),maxBuffer:8*1024*1024});
+  const layer=paint.imageDocuments.art.layers[0];
+  for(const transform of [undefined,[1,0,0,1,.00031,.00011],[1.01,-.01,.01,.95,-.01,.03]]){
+    layer.maskTransform=transform;
+    const png=invoke('image-export',await imageExportInput(doc,{...origin,pngDepth:8}));
+    for(const left of [0,4071,4096,8095]){
+      const box=[left,17,97,83];
+      const tile=invoke('image-preview',imageNativeRegionInput(doc,{...origin,nativeRegion:box}));
+      const crop=await sharp(png).extract({left,top:17,width:97,height:83}).ensureAlpha().raw().toBuffer();
+      assert.equal(tile[0],78);
+      assert.ok(crop.some((value,i)=>i%4===3&&value>0&&value<255));
+      assert.ok(tile.subarray(1).equals(crop),'mapped mask mismatch at '+box+' transform '+transform);
+    }
+  }
+});

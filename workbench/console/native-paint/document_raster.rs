@@ -106,13 +106,12 @@ fn padded_window_at(
         {
             return None;
         }
-        if let Some(strokes) = entry["maskStrokes"].as_array() {
-            let strokes = decode_strokes::<MaskStroke>(strokes).ok()?;
-            if strokes.iter().any(|stroke| stroke.geometry.selection.feather > 0.0) {
-                return None;
-            }
-        }
-        let (reach, destination) = pixels::window_padding(entry, pixel_strokes(entry))?;
+        let mask_feather = if let Some(strokes) = entry["maskStrokes"].as_array() {
+            mask_selection_feather(&decode_strokes::<MaskStroke>(strokes).ok()?)
+        } else {
+            0.0
+        };
+        let (reach, destination) = pixels::window_padding(entry, pixel_strokes(entry), mask_feather)?;
         if let Some(bounds) = destination.filter(|_| reach != 0) {
             moved.push((reach, bounds));
         } else {
@@ -781,6 +780,33 @@ impl MaskStroke {
     }
 }
 
+fn mask_selection_feather(strokes: &[MaskStroke]) -> f64 {
+    strokes.iter().map(|s| s.geometry.selection.feather).fold(0., f64::max)
+}
+
+// Selections are blurred independently. Each of the three extended box
+// passes may sample one more texel at its fringe.
+fn selection_halo(feather: f64) -> usize {
+    if feather > 0.0 { 3 * (feather.ceil() as usize + 1) } else { 0 }
+}
+
+fn mask_stroke_grid(
+    mask: &AuthoredMask, space: [f64; 6], step: usize, group: &[MaskStroke],
+) -> [usize; 4] {
+    let grid @ [side, raster, left, top] = mask.source_grid(space, step);
+    // Direct replay uses destination IDs and its halo is already included.
+    if side == raster || (space == mask.current && step == mask.warps.len()) {
+        return grid;
+    }
+    // After transforming a mask, feathering still happens in the original
+    // stroke grid. The mapped source window only includes bilinear neighbors.
+    let feather = mask_selection_feather(group).min(256.0);
+    let pad = selection_halo(feather * raster as f64 / EDITING_SIDE as f64);
+    let span = (side + 2 * pad).min(raster);
+    let start = |v: usize| v.saturating_sub(pad).min(raster - span);
+    [span, raster, start(left), start(top)]
+}
+
 #[derive(Deserialize)]
 struct SavedMaskWarp {
     space: [f64; 6],
@@ -1182,7 +1208,7 @@ impl Canvas<'_> {
             if step > mask.warps.len() {
                 return Err("蒙版变形起点无效".into());
             }
-            let grid = mask.source_grid(space, step);
+            let grid = mask_stroke_grid(&mask, space, step, group);
             let pixels = replay_mask_group(group, grid, &mut sources)?;
             replay.push(AuthoredMaskSource {
                 pixels,
