@@ -439,6 +439,9 @@ fn maps_for_texture(
     drop(bytes);
     let [width, height] = image.size;
     let size = dimensions::converted_size(transform, image.size);
+    if transform.identity() && size == image.size {
+        return direct::write_image(&image, layers, out);
+    }
     fs::create_dir_all(out)?;
     let mut writers = layers.iter().map(|&layer| MapWriter::new(layer, size, out)).collect::<Result<Vec<_>>>()?;
     let lut: [f32; 256] = std::array::from_fn(|byte| decode32(byte as f32 / 255.0));
@@ -453,15 +456,9 @@ fn maps_for_texture(
     let [du, dv] = transform.offset.map(|v| v as f32);
     let [out_w, out_h] = size;
     let columns: Vec<_> = (0..out_w).map(|i| ((i as f32 + 0.5) / out_w as f32) * su).collect();
-    let direct = transform.identity() && size == image.size;
     for y in 0..out_h {
         let v = ((y as f32 + 0.5) / out_h as f32) * sv;
         for (x, &u) in columns.iter().enumerate() {
-            if direct {
-                let value = value(x, y);
-                for writer in &mut writers { writer.push(writer.layer.direct(value)?); }
-                continue;
-            }
             let tx = (c * u - s * v + du) * width as f32 - 0.5;
             let ty = (s * u + c * v + dv) * height as f32 - 0.5;
             let wrap_x = |x| wrap(x, width, sampler.wrap_s);

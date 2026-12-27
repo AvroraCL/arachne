@@ -2,7 +2,7 @@
 //! sRGB power curve. The lookup tables use the original Layer::direct
 //! arithmetic. Normalization still depends on all three input components.
 
-use super::{decode32, Layer, MapWriter, Result, MAP_SIDE};
+use super::{decode32, Image, Layer, MapWriter, Result, MAP_SIDE};
 use crate::document_png::{open_png, rgba8};
 use png::{BitDepth, ColorType};
 use std::io::Cursor;
@@ -76,34 +76,73 @@ pub(super) fn write_png(bytes: &[u8], layers: &[Layer], out: &Path) -> Result<bo
     if color == ColorType::Indexed {
         return Ok(false);
     }
-    std::fs::create_dir_all(out)?;
-    let mut writers = layers
-        .iter()
-        .map(|&layer| -> Result<_> { Ok((Direct::new(layer)?, MapWriter::new(layer, size, out)?)) })
-        .collect::<Result<Vec<_>>>()?;
+    let mut rows = Rows::new(layers, size, out)?;
     for _ in 0..size[1] {
         let row = png.next_row()?.ok_or("GLB 源贴图不完整")?;
-        let bytes = row.data();
-        if bytes.len() != size[0] * channels {
+        rows.write(size[0], channels, row.data())?;
+    }
+    while png.next_row()?.is_some() {}
+    png.finish()?;
+    rows.finish()?;
+    Ok(true)
+}
+
+/// JPEG, WebP and uncommon PNG encodings keep their image decoders.
+/// Packed CMYK and 16-bit JPEG require Image::pixel's colour conversion.
+pub(super) fn write_image(image: &Image, layers: &[Layer], out: &Path) -> Result<()> {
+    let mut rows = Rows::new(layers, image.size, out)?;
+    let channels = image.color_type().samples();
+    let [width, height] = image.size;
+    for y in 0..height {
+        if let Some(bytes) = image.direct_row(y) {
+            rows.write(width, channels, bytes)?;
+        } else {
+            for (direct, writer) in &mut rows.0 {
+                direct.row((0..width).map(|x| image.pixel(x, y)), &mut writer.row)?;
+                writer.flush_row()?;
+            }
+        }
+    }
+    rows.finish()
+}
+
+struct Rows(Vec<(Direct, MapWriter)>);
+
+impl Rows {
+    fn new(layers: &[Layer], size: [usize; 2], out: &Path) -> Result<Self> {
+        std::fs::create_dir_all(out)?;
+        let writers = layers
+            .iter()
+            .map(|&layer| -> Result<_> {
+                Ok((Direct::new(layer)?, MapWriter::new(layer, size, out)?))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self(writers))
+    }
+
+    fn write(&mut self, width: usize, channels: usize, bytes: &[u8]) -> Result<()> {
+        if bytes.len() != width * channels {
             return Err("GLB 源贴图扫描线无效".into());
         }
-        for (direct, writer) in &mut writers {
+        for (direct, writer) in &mut self.0 {
             match channels {
-                1 => direct.row((0..size[0]).map(|x| rgba8::<1>(bytes, x)), &mut writer.row)?,
-                2 => direct.row((0..size[0]).map(|x| rgba8::<2>(bytes, x)), &mut writer.row)?,
-                3 => direct.row((0..size[0]).map(|x| rgba8::<3>(bytes, x)), &mut writer.row)?,
-                4 => direct.row((0..size[0]).map(|x| rgba8::<4>(bytes, x)), &mut writer.row)?,
+                1 => direct.row((0..width).map(|x| rgba8::<1>(bytes, x)), &mut writer.row)?,
+                2 => direct.row((0..width).map(|x| rgba8::<2>(bytes, x)), &mut writer.row)?,
+                3 => direct.row((0..width).map(|x| rgba8::<3>(bytes, x)), &mut writer.row)?,
+                4 => direct.row((0..width).map(|x| rgba8::<4>(bytes, x)), &mut writer.row)?,
                 _ => return Err("GLB 源贴图像素格式无效".into()),
             }
             writer.flush_row()?;
         }
+        Ok(())
     }
-    while png.next_row()?.is_some() {}
-    png.finish()?;
-    for (_, writer) in writers {
-        writer.png.finish()?;
+
+    fn finish(self) -> Result<()> {
+        for (_, writer) in self.0 {
+            writer.png.finish()?;
+        }
+        Ok(())
     }
-    Ok(true)
 }
 
 #[cfg(test)]
