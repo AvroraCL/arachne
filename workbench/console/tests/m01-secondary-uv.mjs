@@ -290,9 +290,11 @@ async function verifyTraceBinding(page){
   const result=await page.evaluate(async()=>{
     const T=await import('three');
     const {createPathTracingEngine}=await import('/path-tracing-engine.mjs');
+    const {useRenderTextureAtlas}=await import('/render-texture-atlas.mjs');
     const renderer=new T.WebGLRenderer();
     renderer.setSize(40,40);
     const {engine}=await createPathTracingEngine(renderer);
+    const atlas=useRenderTextureAtlas(engine,renderer,null,{shared:true,sequence:true});
     engine.renderToCanvas=false;engine.tiles.set(1,1);engine.textureSize.set(64,64);
     const {geometry:source,matrixWorld}=window.lastSignal;
     const geometry=source.clone().applyMatrix4(matrixWorld);
@@ -303,7 +305,7 @@ async function verifyTraceBinding(page){
     const tex=new T.DataTexture(new Uint8Array([255,0,0,255,0,255,0,255]),2,1);
     tex.channel=1;tex.needsUpdate=true;
     const scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,.01,10);
-    const material=new T.MeshStandardMaterial({color:0,side:T.DoubleSide,emissive:0xffffff,emissiveMap:tex});
+    const material=new T.MeshStandardMaterial({color:0,map:tex,side:T.DoubleSide,emissive:0xffffff,emissiveMap:tex});
     const mesh=new T.Mesh(geometry,material);
     geometry.center();geometry.computeBoundingSphere();
     mesh.scale.setScalar(.95/geometry.boundingSphere.radius);
@@ -336,7 +338,7 @@ async function verifyTraceBinding(page){
         }
         readings.push({red,green});
       }
-    }finally{geometry.dispose();material.alphaMap?.dispose();material.dispose();tex.dispose();engine.dispose();renderer.dispose();}
+    }finally{geometry.dispose();material.alphaMap?.dispose();material.dispose();tex.dispose();atlas.dispose();engine.dispose();renderer.dispose();}
     return readings;
   });
   console.log('M-01 trace UV1 / UV0 / UV1 / UV0+UV1',JSON.stringify(result));

@@ -1,6 +1,7 @@
 // Primary-ray differential on the hit triangle. Screen derivatives of
 // divergent BVH hits would also sample unrelated objects at silhouettes.
-mat2 arachneFootprint(SurfaceHit hit, Ray cameraRay) {
+mat2 arachneFootprint(SurfaceHit hit, Ray cameraRay, out mat2 secondary) {
+    secondary = mat2(0.);
     uvec3 ids = hit.faceIndices.xyz;
     vec3 a = texelFetch1D(bvh.position, ids.x).xyz;
     vec3 b = texelFetch1D(bvh.position, ids.y).xyz;
@@ -17,10 +18,15 @@ mat2 arachneFootprint(SurfaceHit hit, Ray cameraRay) {
     #endif
     mat2 projected = mat2(ab.xy, ac.xy);
     if (abs(determinant(projected)) < 1e-12) return mat2(0.);
-    vec2 uv = texelFetch1D(attributesArray, ATTR_UV, ids.x).xy;
-    mat2 edges = mat2(texelFetch1D(attributesArray, ATTR_UV, ids.y).xy - uv,
-                      texelFetch1D(attributesArray, ATTR_UV, ids.z).xy - uv);
-    return edges * inverse(projected) * mat2(span.x, 0., 0., span.y);
+    // Both UV sets share these fetches and the screen-space differential.
+    vec4 uv = texelFetch1D(attributesArray, ATTR_UV, ids.x);
+    vec4 abUV = texelFetch1D(attributesArray, ATTR_UV, ids.y) - uv;
+    vec4 acUV = texelFetch1D(attributesArray, ATTR_UV, ids.z) - uv;
+    mat2 inv = inverse(projected), pixel = mat2(span.x, 0., 0., span.y);
+    #if defined(ARACHNE_SECONDARY_UV) && ARACHNE_SECONDARY_UV
+    secondary = mat2(abUV.zw, acUV.zw) * inv * pixel;
+    #endif
+    return mat2(abUV.xy, acUV.xy) * inv * pixel;
 }
 
 vec4 arachneFiltered(vec3 coord, mat2 footprint) {

@@ -228,20 +228,28 @@ pub(super) fn sampling_shader(source: &str, layers: usize, sequence: bool) -> Op
         "int getSurfaceRecord(".len(),
         "Ray primaryRay, bool primary, ",
     );
-    let uv = surface.find("vec2 uv = textureSampleBarycoord(")?;
+    // The UV adapter widens ATTR_UV.xy to xyzw before the atlas is
+    // installed. Keep accepting the direct upstream shader for older hosts.
+    let dual = surface.find("vec4 arachneUv = textureSampleBarycoord(");
+    let uv = dual.or_else(|| surface.find("vec2 uv = textureSampleBarycoord("))?;
     surface.insert_str(
         uv,
         r#"
-        mat2 footprint = mat2(0.);
+        mat2 footprint = mat2(0.), secondaryFootprint = mat2(0.);
         if (primary && (material.map != -1 || material.normalMap != -1 ||
                         material.roughnessMap != -1 || material.metalnessMap != -1)) {
-            footprint = arachneFootprint(surfaceHit, primaryRay);
+            footprint = arachneFootprint(surfaceHit, primaryRay, secondaryFootprint);
         }
         "#,
     );
     for map in ["map", "normalMap", "roughnessMap", "metalnessMap"] {
         let sample = format!("arachneSampleTexture( vec3( uvPrime.xy, material.{map} ) )");
-        let filtered = format!("arachneFiltered(vec3(uvPrime.xy, material.{map}), mat2(material.{map}Transform) * footprint)");
+        let axes = if dual.is_some() {
+            format!("(material.{map}Transform[0].z > 0.5 ? secondaryFootprint : footprint)")
+        } else {
+            "footprint".to_owned()
+        };
+        let filtered = format!("arachneFiltered(vec3(uvPrime.xy, material.{map}), mat2(material.{map}Transform) * {axes})");
         if !surface.contains(&sample) {
             return None;
         }

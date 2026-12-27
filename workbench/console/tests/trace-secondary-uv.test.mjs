@@ -17,6 +17,20 @@ function material(){
   return shader;
 }
 
+test('the animation atlas uses the selected UV axes for each map after installing the tracer adapters',async()=>{
+  const {renderTextureShader}=await import('../public/uv-selection-geometry.mjs');
+  const shader=material();
+  try{
+    const film=renderTextureShader(shader.fragmentShader,2,true);
+    assert.equal(film.match(/arachneFiltered\(vec3\(uvPrime/g)?.length,4);
+    assert.match(film,/mat2\(abUV\.zw, acUV\.zw\)/);
+    for(const key of ['map','normalMap','metalnessMap','roughnessMap'])
+      assert.ok(film.includes('material.'+key+'Transform[0].z > 0.5 ? secondaryFootprint : footprint'));
+    const still=renderTextureShader(shader.fragmentShader,2);
+    assert.doesNotMatch(still,/secondaryFootprint/);
+  }finally{shader.dispose();}
+});
+
 test('secondary maps read a per-transform selector for both surface and shadow rays',()=>{
   const m=material(),source=m.fragmentShader;
   assert.equal(source.match(/arachneUv\.zw/g).length,20);
