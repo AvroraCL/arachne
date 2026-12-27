@@ -1,7 +1,6 @@
 //! Complete drawing previews and snapshot PNGs from the native compositor.
 
-mod uv_mask;
-
+use crate::selection_request::uv_mask;
 use crate::asset_png::{stage_project_png, Asset};
 use crate::color_pixels::ColorEncoding;
 use crate::curve_histogram::write_histogram;

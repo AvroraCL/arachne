@@ -1,8 +1,9 @@
 //! Save the temporary hard-edged mask from UV face picks. General stroke replay
 //! stores an ID, alpha and ink per covered pixel. A union of white shapes on
 //! black needs none of these histories. Use the same scan converter per strip.
-use super::{Result, SelectionShape, EDITING_SIDE};
+use super::Result;
 use crate::{bicubic_resize::PreviewFrame, document_png, document_raster::drawing_canvas};
+use crate::{document_dimensions::EDITING_SIDE, uv_selection::SelectionShape};
 use serde::Deserialize;
 use serde_json::Value;
 use std::io::Write;
@@ -16,13 +17,18 @@ struct Part {
 
 // Do not absorb authored masks, partial strokes, changed blend/density, brush
 // tips, bitmap masks or future fields with different semantics.
-fn parts(image: &Value) -> Option<Vec<Part>> {
+fn parts(image: &Value, compact: bool) -> Option<Vec<Part>> {
     let [layer] = image["layers"].as_array()?.as_slice() else {
         return None;
     };
-    if layer["id"] != "uvSelectionMask"
-        || layer["kind"] != "pixel"
-        || layer["maskBase"].as_f64()? != 0.
+    if layer["id"] != "uvSelectionMask" || layer["maskBase"].as_f64()? != 0. {
+        return None;
+    }
+    if compact {
+        if layer.as_object()?.len() != 3 {
+            return None;
+        }
+    } else if layer["kind"] != "pixel"
         || layer["maskEnabled"] != true
         || layer.as_object()?.keys().any(|key| {
             !matches!(
@@ -61,8 +67,59 @@ fn parts(image: &Value) -> Option<Vec<Part>> {
         .collect()
 }
 
-pub(super) fn write(image: &Value, out: impl Write) -> Result<bool> {
-    let Some(parts) = parts(image) else {
+fn union_band<const N: usize>(
+    parts: &[Part],
+    [width, n, side, left, bottom]: [usize; 5],
+    strip: &mut [u8],
+) -> std::io::Result<()> {
+    for part in parts {
+        let tile = part
+            .shape
+            .selection([width, n, side, side, left, bottom], part.rect, None)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+        let [x0, x1, y0, y1] = tile.window();
+        if x0 == x1 || y0 == y1 {
+            continue;
+        }
+        // UV samples run bottom up while PNG rows run top down.
+        let rows = tile
+            .bytes()
+            .ok_or(std::io::ErrorKind::InvalidData)?
+            .chunks_exact(x1 - x0);
+        for (i, row) in rows.enumerate() {
+            let start = N * ((n - 1 - y0 - i) * width + x0);
+            for (v, dst) in row.iter().zip(strip[start..].chunks_exact_mut(N)) {
+                if *v != 0 {
+                    dst.fill(255);
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+// The selection request passes only mask fields. Its result is clipped and
+// combined in finish_raster_reply exactly as for the general compositor.
+pub(super) fn proxy(image: &Value, side: usize) -> Result<Option<Vec<u8>>> {
+    if side == 0 || side > EDITING_SIDE {
+        return Ok(None);
+    }
+    let Some(parts) = parts(image, true) else {
+        return Ok(None);
+    };
+    let mut pixels = vec![0; side * side];
+    let step = (65536 / side).min(side);
+    for (i, strip) in pixels.chunks_mut(side * step).enumerate() {
+        let n = strip.len() / side;
+        let bottom = side - i * step - n;
+        union_band::<1>(&parts, [side, n, side, 0, bottom], strip)?;
+    }
+    Ok(Some(pixels))
+}
+
+pub(crate) fn write(image: &Value, out: impl Write) -> Result<bool> {
+    let Some(parts) = parts(image, false) else {
         return Ok(false);
     };
     let (size, bounds) = drawing_canvas(image)?;
@@ -96,31 +153,7 @@ pub(super) fn write(image: &Value, out: impl Write) -> Result<bool> {
             let bottom = side - top - y - n;
             let strip = &mut pixels[..2 * n * width];
             strip.fill(0);
-            for part in &parts {
-                let tile = part
-                    .shape
-                    .selection([width, n, side, side, left, bottom], part.rect, None)
-                    .map_err(|e| {
-                        std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string())
-                    })?;
-                let [x0, x1, y0, y1] = tile.window();
-                if x0 == x1 || y0 == y1 {
-                    continue;
-                }
-                // UV samples run bottom up while PNG rows run top down.
-                let rows = tile
-                    .bytes()
-                    .ok_or(std::io::ErrorKind::InvalidData)?
-                    .chunks_exact(x1 - x0);
-                for (i, row) in rows.enumerate() {
-                    let start = 2 * ((n - 1 - y0 - i) * width + x0);
-                    for (v, dst) in row.iter().zip(strip[start..].chunks_exact_mut(2)) {
-                        if *v != 0 {
-                            dst.fill(255);
-                        }
-                    }
-                }
-            }
+            union_band::<2>(&parts, [width, n, side, left, bottom], strip)?;
             stream.write_all(strip)?;
         }
         Ok(())
@@ -168,6 +201,29 @@ mod tests {
             crate::layered::write_mask_export(&input, "uvSelectionMask", &mut reference)?;
             assert!(bytes == reference);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn preview_matches_snapshot_before_clipping() -> Result<()> {
+        let mut image = board();
+        let layer = &mut image["layers"][0];
+        layer.as_object_mut().unwrap().remove("kind");
+        layer.as_object_mut().unwrap().remove("maskEnabled");
+        let expected = proxy(&image, EDITING_SIDE)?.unwrap();
+        let mut png = Vec::new();
+        assert!(write(&board(), &mut png)?);
+        let mut reader = document_png::open_png(std::io::Cursor::new(png))?;
+        let mut bytes = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut bytes)?;
+        let left = (EDITING_SIDE - 503) / 2;
+        let top = (EDITING_SIDE - 389) / 2;
+        for (i, code) in bytes.chunks_exact(2).enumerate() {
+            let byte = expected[(i / 503 + top) * EDITING_SIDE + left + i % 503];
+            assert_eq!(code, [byte, byte]);
+        }
+        image["layers"][0]["maskFeather"] = json!(1);
+        assert!(proxy(&image, EDITING_SIDE)?.is_none());
         Ok(())
     }
 

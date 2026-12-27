@@ -21,6 +21,7 @@ use std::{
 };
 
 mod native_stack;
+pub(crate) mod uv_mask;
 pub(crate) use native_stack::NativeStack;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -1130,6 +1131,9 @@ fn render_raster_selection(
             let layers = document["layers"].as_array().ok_or(INVALID)?;
             let layer = layers.iter().find(|layer| layer["id"].as_str() == mask_id.as_deref());
             if let Some(layer) = layer {
+                if let Some(pixels) = uv_mask::proxy(document, size)? {
+                    return finish_raster_reply(request, size, pixels);
+                }
                 if fine && layer["maskRaster"].is_object() && layer["maskGradient"].is_null()
                     && layer["maskFeather"].as_f64().unwrap_or(0.) == 0.
                     && layer["maskDensity"].as_f64().unwrap_or(1.) == 1.
