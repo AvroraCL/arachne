@@ -258,6 +258,36 @@ try{
     }
   }
   console.log('PASS white painted opacity retains MASK cutoff, BLEND and per-vertex alpha');
+
+  // Deleting an imported RGBA layer must remove its cutout from the
+  // resulting image too, including sources with KHR_texture_transform.
+  const pixels=await sharp(Buffer.from([0,255,0,0,0,0,255,255]),
+    {raw:{width:2,height:1,channels:4}}).png().toBuffer();
+  const rgba=doc.textures.push({source:doc.images.push({
+    bufferView:model.append(pixels),mimeType:'image/png'})-1})-1;
+  pbr.baseColorTexture={index:rgba,extensions:{[ext]:{...transform,texCoord:0}}};
+  doc.materials[other].pbrMetallicRoughness.baseColorTexture={index:rgba};
+  const coverageSource=await open('Signal');
+  const preparedPair=await runPaintCommands(coverageSource,{revision:coverageSource.revision,
+    operations:[edit('Signal').edit,edit('Porcelain')]});
+  const seed=preparedPair.paint.layers[0],secondSeed=preparedPair.paint.textureSets.Porcelain.layers[0];
+  assert.ok(seed.maps.alpha&&secondSeed.maps.alpha);
+  const removed=await runPaintCommands(preparedPair,{revision:preparedPair.revision,
+    operations:[{op:'remove',id:seed.id},{op:'textureSet',name:'Porcelain',edit:{op:'remove',id:secondSeed.id}}]});
+  const recolored=await deliver(removed);
+  for(const slot of slots){
+    const original=doc.materials[slot],found=recolored.doc.materials.find(m=>m.name===original.name);
+    assert.equal(found.alphaMode,original.alphaMode);
+    assert.equal(found.alphaCutoff,original.alphaCutoff);
+    assert.equal(found.pbrMetallicRoughness.baseColorTexture,undefined,'stale alpha kept on '+original.name);
+    assert.equal(found.pbrMetallicRoughness.baseColorFactor[3],1);
+  }
+  travel(removed.id,removed.revision,'undo');
+  const restored=read(removed.id);
+  assert.deepEqual(restored.paint.layers,preparedPair.paint.layers);
+  assert.deepEqual(restored.paint.textureSets,preparedPair.paint.textureSets);
+  console.log('PASS removed RGBA cutouts stay removed across both UV0 samplers, undo restores both');
+
 }finally{await stop();}
 
 // Observe the real Three materials on rendered mesh draws. Both the secondary

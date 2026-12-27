@@ -143,6 +143,8 @@ struct Modeling {
 #[serde(rename_all = "camelCase")]
 struct Stack {
     #[serde(skip)]
+    has_coverage_plan: bool,
+    #[serde(skip)]
     high_resolution: Option<serde_json::Value>,
     maps: HashMap<String, Map>,
     active_channels: HashSet<String>,
@@ -179,6 +181,8 @@ fn checked(file: &Path, digest: &str) -> Result<Vec<u8>> {
 impl Stack {
     fn from_report(report: &Report, folder: &Path, channels: &[&str]) -> Self {
         Self {
+            has_coverage_plan: report.active_channels.is_some()
+                && present_channels(report).any(|(name, ..)| name == "alpha"),
             high_resolution: None,
             maps: present_channels(report)
                 .map(|(name, file, sha256, _)| {
@@ -442,7 +446,14 @@ fn replace_color(
     let original: Option<Object> = field(pbr, "baseColorTexture")?;
     let mut factor: [f64; 4] = field(pbr, "baseColorFactor")?.unwrap_or([1.0; 4]);
     let mode: Option<String> = field(material, "alphaMode")?;
-    let mut alpha = if paint_color && !paint_alpha && mode.as_deref().is_some_and(|v| v != "OPAQUE")
+    // A full project bake with inactive opacity replaces the base image
+    // without its former alpha, just as in the viewport. Do not resurrect
+    // the deleted source layer. A standalone RGB patch or a legacy report
+    // without a coverage plan still leaves the original alpha unchanged.
+    let mut alpha = if paint_color
+        && !paint_alpha
+        && !stack.has_coverage_plan
+        && mode.as_deref().is_some_and(|v| v != "OPAQUE")
     {
         original
             .as_ref()
@@ -1132,6 +1143,26 @@ fn apply_paint_layers(
 #[cfg(test)]
 mod delivery_tests {
     use super::*;
+
+    #[test]
+    fn only_an_explicit_coverage_plan_can_discard_an_inactive_image_alpha() -> Result<()> {
+        let report = |data: serde_json::Value| -> Result<bool> {
+            let report: Report = serde_json::from_value(data)?;
+            Ok(Stack::from_report(&report, Path::new("."), &active_channels(&report))
+                .has_coverage_plan)
+        };
+        let files = json!({"f_16xl_BaseColor.png": "color", "f_16xl_alpha.png": "alpha"});
+        assert!(report(json!({"activeChannels": ["color"], "files": files}))?);
+        assert!(!report(json!({"files": files}))?);
+        assert!(!report(json!({
+            "activeChannels": ["color"], "files": {"f_16xl_BaseColor.png": "color"}
+        }))?);
+        let patch: Stack = serde_json::from_value(json!({
+            "activeChannels": ["color"], "maps": {}
+        }))?;
+        assert!(!patch.has_coverage_plan);
+        Ok(())
+    }
 
     #[test]
     fn glass_replaces_imported_coat_and_sheen_only_on_edited_slots() {
