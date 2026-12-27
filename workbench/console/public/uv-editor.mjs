@@ -1,5 +1,5 @@
 import {watchUVPins,pinnedCharts} from './uv-pins.mjs';
-import {validUVVertex,textureLayout,tileSize} from './texture-layout.mjs';
+import {validUVVertex,textureLayout,tileSize,tileMap} from './texture-layout.mjs';
 import {atlasTiles} from './uv-atlas-tiles.mjs';
 import {selectionPage,editScope} from './uv-edit-scope.mjs';
 import {tilePaintBindings,insideTile} from './uv-tile-paint.mjs';
@@ -499,13 +499,19 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   const sidebar=createUVSidebar({resolution,pages:frameSidebar.pages,options,cursor,button,make,toggle,toggles,apply,atlas,arrange,marking,fit,frameSelection,actual,
     update:()=>{refresh();ctx.onChange();}
   });
+  let displayedLayout,displayedChannel;
   function schedule(){
     if(frame||signal.aborted)return;
     frame=requestAnimationFrame(()=>{
       frame=0;
-      const current=view();
+      const current=view(),doc=project.document,name=material(),opacity=options.image?options.opacity/100:0;
+      displayedLayout=doc?.paint?.textureLayout?.[name];displayedChannel=showTiles();
+      // An explicit primary page replaces the shared map, including its
+      // transparent pixels. Keep the live canvas available to other pages.
+      const primary=displayedLayout?.tiles?.find(t=>t.number===1001);
+      canvas.style.opacity=displayedChannel&&tileMap(primary,displayedChannel)?0:opacity;
       drawUVOverlay(overlay,current,mesh,mode,selected,vertices,options,drag?.box,cursor,tool,inspection.draw,resolution(),
-        g=>drawTiles(g,project.document,material(),current,options.image?options.opacity/100:0,showTiles()));
+        g=>drawTiles(g,doc,name,current,opacity,displayedChannel,canvas.dataset.materialInspection?null:canvas));
     });
   }
   function refresh(){
@@ -522,7 +528,6 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     }
     for(const [id,b] of toolButtons)pressed(b,id===tool);
     stage.dataset.uvTool=tool;stage.dataset.uvCount=String(selected.size);
-    canvas.style.opacity=options.image?options.opacity/100:0;
     frameSidebar.sync(options.panel);rail.hidden=!options.tools;
     inspection.sync();
     navigation.lastChild.disabled=!vertices.size;
@@ -638,7 +643,12 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const scope=JSON.stringify([doc?.id,name]);
     if(scope!==channelScope){channelScope=scope;uvSet=channels.get(scope)??0;}
     const key=JSON.stringify([doc?.id,doc?.source.reviewSource,name,uvSet]);
-    if(key===sourceKey){if(!drag&&!transform)readScene();inspection.sync();return;}
+    if(key===sourceKey){
+      if(!drag&&!transform)readScene();
+      inspection.sync();
+      if(doc?.paint?.textureLayout?.[name]!==displayedLayout||displayedLayout&&displayedChannel!==showTiles())schedule();
+      return;
+    }
     stitchSearch.cancel();
     if(transform)cancel();
     sourceKey=key;const ticket=++generation;

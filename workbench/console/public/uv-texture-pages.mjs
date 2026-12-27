@@ -1,4 +1,5 @@
 import {readTile,tileMap,textureLayout} from './texture-layout.mjs';
+import {textureInk} from './paint-channels.mjs';
 import {updateTextureUsage} from './texture-resources.mjs';
 
 // UV pages are disk-backed by the project's source PNGs. Keep only visible
@@ -29,7 +30,7 @@ export function uvTexturePages(signal,refresh){
       }catch(e){if(!controller.signal.aborted)console.warn(e.message);}
     }
   }
-  return (g,doc,name,view,opacity,channel)=>{
+  return (g,doc,name,view,opacity,channel,shared)=>{
     const layout=textureLayout(doc,name);
     const {left,top,width,height,size,sizeY=size}=view;
     const keep=new Set(),visible=[];
@@ -44,9 +45,15 @@ export function uvTexturePages(signal,refresh){
       // Grid and page labels are independent of texture visibility or
       // channel availability. Never request an image just for a guide.
       visible.push({number:tile.number,x:l,y:b});
-      const t=channel&&opacity>0&&tileMap(tile,channel);
-      if(!t)continue;
-      if(t.color){g.fillStyle=t.color;g.fillRect(l,b,size,sizeY);}
+      if(!channel||opacity<=0)continue;
+      const t=tileMap(tile,channel);
+      if(!t){
+        // A page can override roughness but still inherit color. Sample
+        // the live shared stack, never another page's local replacement.
+        if(n&&shared?.width>1&&shared.height>1)g.drawImage(shared,l,b,size,sizeY);
+        continue;
+      }
+      if(t.color){g.fillStyle=textureInk(channel,t.color);g.fillRect(l,b,size,sizeY);}
       else{
         const source=doc.paint.assets[t.asset];if(!source)continue;
         const region=(pos,extent,pixels,span)=>{

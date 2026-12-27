@@ -2929,6 +2929,8 @@ function createImageEditor(ctx,bridge,uv){
     drawPreviewChannel(canvas,current,nextChannel,legacyUV&&!current.request.inspectMask,width,height);
     frame=current;drawnChannel=nextChannel;
     canvas.dataset.materialInspection=current.request.inspectMask?'mask':current.request.isolatedLayer?'layer':'';
+    // UDIM pages without an override sample this frame for the active channel.
+    if(uv&&project.document.paint.textureLayout?.[slot||project.document.source.material]?.tiles.length)uvEditor?.schedule();
   }
   function releaseRaster(){
     frame=null;drawnChannel=null;canvas.width=canvas.height=1;delete canvas.dataset.materialInspection;
