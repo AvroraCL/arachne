@@ -164,20 +164,26 @@ impl Bitmap {
             let (w, h) = reader.info().size();
             let wide = reader.output_color_type().1 == png::BitDepth::Sixteen;
             if let Some(mask) = mask.filter(|mask| {
+                // A projected tap needs a pair of f64 coordinates, its
+                // row-bin index and f32 coverage. Only precompute large
+                // grids when this costs less than the source plane.
+                let side = mask.grid[0];
+                let minimum = if !mask.warps.is_empty() && side > 512 && !wide {
+                    32
+                } else {
+                    16
+                };
                 cache.is_none()
-                    // Limit inverse-coordinate storage to 512² × 16 bytes.
-                    // Smooth solvers depend on the previous sample in each
-                    // replay band, so keep their original query order.
-                    && (mask.warps.is_empty()
-                        || (mask.grid[0] <= 512 && mask.warps.iter().all(|step| {
-                            step.inverse.knots == [0; 2] && step.forward.knots == [0; 2]
-                        })))
                     && (1..=8192).contains(&w)
                     && (1..=8192).contains(&h)
                     && reader.info().animation_control.is_none()
                     && !reader.info().interlaced
-                    && mask.grid[0] <= 1024
-                    && w as usize * h as usize >= 16 * mask.grid[0].pow(2)
+                    && w as usize * h as usize >= minimum * side.pow(2)
+                    // Smooth solvers depend on the previous sample in each
+                    // replay band, so keep their original query order.
+                    && mask.warps.iter().all(|step| {
+                        step.inverse.knots == [0; 2] && step.forward.knots == [0; 2]
+                    })
             }) {
                 let stamp = stamp.filter(|_| w * h >= 512 * 512);
                 let key = tile_cache::MaskKey {

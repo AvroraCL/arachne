@@ -33,10 +33,15 @@ async function checkTiles(doc,name){
   const revision=doc.revision;
   const file=path.join(tmp.path,name+'.png');
   await livePaint(await imageExportInput(doc,{revision,documentId,pngDepth:8}),{outputFile:file});
-  for(const nativeRegion of [[3837,935,259,172],[4096,935,179,172],[4011,965,149,126]]){
+  const regions=[[3837,935,259,172],[4096,935,179,172],[4011,965,149,126]];
+  // Match the default native-detail viewport as well as a small brush crop.
+  if(name==='perspective')regions.push([3456,384,1280,1280]);
+  for(const nativeRegion of regions){
     const [left,top,width,height]=nativeRegion;
     const crop=await sharp(file).extract({left,top,width,height}).ensureAlpha().raw().toBuffer();
-    const tile=await livePaint(imageNativeRegionInput(doc,{revision,documentId,nativeRegion}));
+    const input=imageNativeRegionInput(doc,{revision,documentId,nativeRegion});
+    if(width===1280)await fs.writeFile(path.join(tmp.path,'nativeDetail.json'),JSON.stringify(input));
+    const tile=await livePaint(input);
     assert.equal(tile[0],78);
     assert.ok(crop.some(byte=>byte>0));
     assert.ok(tile.subarray(1).equals(crop),name+' detail mismatch at '+nativeRegion);

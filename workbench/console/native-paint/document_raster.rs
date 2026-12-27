@@ -1483,10 +1483,11 @@ impl Canvas<'_> {
                         path, self.tile_cache.is_some(),
                     )?;
                     let size = [reader.info().width as usize, reader.info().height as usize];
-                    // A draft or layout probe needs very few source texels.
-                    // Reuse modest editing-window crops between brush moves.
+                    // The area ratio already bounds the longest possible
+                    // tile to 2048px. Include 1280px native zoom windows and
+                    // their effect margins instead of decoding a full 8K plane.
                     if (warp.is_some() || sample.is_none() && self.grid[0] == self.grid[1])
-                        && !reader.info().interlaced && side <= 1024
+                        && !reader.info().interlaced
                         && size.iter().all(|&n| n <= 8192)
                         && size[0] * size[1] >= 16 * side * side
                     {

@@ -7,7 +7,8 @@ For a short pan or an eyedropper drag, pass maskWindow.json or maskPoint.json
 with --pan 12. For a perspective layer with a linked mask, pass warpedMaskWindow.json
 or warpedMaskPoint.json. Each trial starts a fresh worker and includes its first decode.
 For placed-image previews, compare thumbnail.json, bounds.json or hue.json
-with --preview. Pass a trusted request (paths in its assets must still exist):
+with --preview. Use nativeDetail.json --preview for a default 1280px detail tile.
+Pass a trusted request (paths in its assets must still exist):
   python3 tests/bench-drawing-request.py path/to/after.json --tool ./arachne-paint-tools
   python3 tests/bench-drawing-request.py path/to/after.json --tool ./arachne-paint-tools \
     --baseline /tmp/old/arachne-paint-tools --grid 2048 2048 1 1 --blur 80.5
