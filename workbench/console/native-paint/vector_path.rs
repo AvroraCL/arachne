@@ -74,6 +74,8 @@ pub(crate) struct PathPaint {
     scale: Point,
     segments: Vec<Segment>,
     rows: Vec<Vec<u32>>,
+    columns: usize,
+    width: f64,
     height: f64,
     aa: f64,
     radius: f64,
@@ -83,6 +85,41 @@ pub(crate) struct PathPaint {
 
 fn bin(y: f64, height: f64) -> usize {
     (((y / height + 0.5) * BINS as f64) as usize).min(BINS - 1)
+}
+
+fn column(x: f64, width: f64, columns: usize) -> usize {
+    (((x / width + 0.5) * columns as f64) as usize).min(columns - 1)
+}
+
+// Dense UV sheets span the entire board. With only a Y index every pixel
+// tests hundreds of distant edges. A stroke cannot contribute beyond its
+// padded X bounds; fills must still scan to the right to determine parity.
+// Build only for dense drawings and bound duplication for long strokes.
+fn index_strokes(rows: &mut Vec<Vec<u32>>, edges: &[Segment], width: f64) -> usize {
+    const COLUMNS: usize = 64;
+    if edges.len() < 512 || rows.iter().map(Vec::len).sum::<usize>() < BINS * 16 {
+        return 1;
+    }
+    let mut bins = vec![Vec::new(); rows.len() * COLUMNS];
+    let mut remaining = 1_048_576;
+    for (y, row) in rows.iter().enumerate() {
+        for &i in row {
+            let edge = &edges[i as usize];
+            let left = column(edge.left, width, COLUMNS);
+            let right = column(edge.right, width, COLUMNS);
+            let count = right - left + 1;
+            if count > remaining {
+                return 1;
+            }
+            remaining -= count;
+            let first = y * COLUMNS + left;
+            for bucket in &mut bins[first..first + count] {
+                bucket.push(i);
+            }
+        }
+    }
+    *rows = bins;
+    COLUMNS
 }
 
 impl PathPaint {
@@ -149,6 +186,7 @@ impl PathPaint {
                 segment.length /= distance.max(1e-12);
             }
         }
+        let columns = if style.filled { 1 } else { index_strokes(&mut rows, &segments, width) };
         let range = (last_ink - first_ink).max(1e-12);
         let a = sx.abs() * (lower[0].abs().max(upper[0].abs()) + pad);
         let b = sy.abs() * (lower[1].abs().max(upper[1].abs()) + pad);
@@ -157,7 +195,7 @@ impl PathPaint {
         let bounds = uv_pixel_bounds(grid, [cx-w, cy-h, cx+w, cy+h]);
         (Self {
             grid, center:[cx,cy], angle:[cos,sin], scale:[sx,sy],
-            segments, rows, height, aa, radius,
+            segments, rows, columns, width, height, aa, radius,
             effects, max_radius,
             fill_axis: [fx/range, fy/range, -first_ink/range],
             ink_bounds: [lower[0]-pad,lower[1]-pad,upper[0]+pad,upper[1]+pad],
@@ -188,7 +226,11 @@ impl PathPaint {
         let mut d2 = (self.max_radius + self.aa).powi(2);
         let mut progress = 0.;
         let mut closed = false;
-        for &i in &self.rows[bin(y, self.height)] {
+        let row = bin(y, self.height);
+        let bucket = if self.columns == 1 { row } else {
+            row * self.columns + column(x, self.width, self.columns)
+        };
+        for &i in &self.rows[bucket] {
             let s = &self.segments[i as usize];
             if x > s.right { continue; }
             let [dx,dy] = s.delta;
@@ -245,5 +287,47 @@ impl PathPaint {
                 (p[3] > 0.).then_some((row*side+col,p))
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod wire_tests {
+    use super::*;
+    use crate::pen_path::Anchor;
+
+    #[test]
+    fn dense_stroke_index_never_connects_paths_or_changes_subpixel_coverage() {
+        let style = ShapeStyle {
+            dimensions: [256., 256.], radius: 0., stroke_width: 2.,
+            fill: [0.; 3], stroke: [1.; 3], filled: false, rectangle: false,
+        };
+        let paths: Vec<_> = (0..600).map(|i| {
+            let col = (i % 24) as f64 / 24.;
+            let row = (i / 24) as f64 / 25.;
+            PenPath {
+                closed: false,
+                anchors: [[col, row], [col + 0.015, row + 0.025]]
+                    .map(|point| Anchor { point, incoming: None, outgoing: None }).to_vec(),
+            }
+        }).collect();
+        let (indexed, _) = PathPaint::prepare(
+            [256, 256, 0, 0], [0.5, 0.5, 1., 0., 1., 1.],
+            &style, &paths[0], &paths[1..],
+            PathEffects {
+                end_width: Some(4.), stroke_end: Some([0.25; 3]),
+                fill_end: None, svg_ramp: None, fill_angle: 0.,
+                mirror_x: false, mirror_y: false,
+            },
+        );
+        assert!(indexed.columns > 1);
+        assert_eq!(indexed.segments.len(), paths.len());
+        let points = (0..256).flat_map(|y| (0..256).map(move |x| (x as f64 - 127.5, y as f64 - 127.5)));
+        let pixels: Vec<_> = points.clone().map(|(x, y)| indexed.sample(x, y)).collect();
+        let mut reference = indexed;
+        reference.columns = 1;
+        reference.rows = vec![(0..paths.len() as u32).collect(); BINS];
+        for ((x, y), pixel) in points.zip(pixels) {
+            assert_eq!(reference.sample(x, y), pixel);
+        }
     }
 }
