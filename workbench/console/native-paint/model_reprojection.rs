@@ -85,6 +85,23 @@ fn faces(part: &ValidPrimitive<'_>, tiled: bool) -> Result<Vec<Face>> {
         .collect()
 }
 
+// A tiled transfer writes the original UVs onto the replacement. It only
+// needs destination geometry to establish correspondence. No UV guesses
+// are published: every referenced corner must match or the update stops.
+fn tile_destination(part: &ValidPrimitive<'_>) -> Result<Vec<Face>> {
+    if part.uv.is_some() {
+        return faces(part, true);
+    }
+    Ok(part
+        .triangle_indices()
+        .into_iter()
+        .map(|ids| Face {
+            p: ids.map(|i| part.positions.vector(i as usize)),
+            uv: [[0.; 2]; 3], // ignored: retain_tiles consumes only Acc::from
+        })
+        .collect())
+}
+
 const MAX_EXAMPLES: usize = 8;
 
 #[derive(Default)]
@@ -639,20 +656,17 @@ pub(super) fn retain_tiles(
         let target = new.primitive(b)?;
         let mut part = Acc::default();
         let from = faces(&source, true)?;
-        let to = faces(&target, true)?;
+        let to = tile_destination(&target)?;
         // Unchanged position and index rows give direct correspondence,
         // including intentional coincident shells.
         let direct = source.positions.shape.count == target.positions.shape.count
             && source.vertex_order().eq(target.vertex_order())
             && from.iter().zip(&to).all(|(l, r)| l.p == r.p);
+        let initial = if direct { &source.uv } else { &target.uv };
         let mut values: Vec<UV> = (0..target.positions.shape.count)
-            .map(|i| target.uv.as_ref().unwrap().vector(i))
+            .map(|i| initial.as_ref().map_or([0.; 2], |uv| uv.vector(i)))
             .collect();
-        if direct {
-            for (i, v) in values.iter_mut().enumerate() {
-                *v = source.uv.as_ref().unwrap().vector(i)
-            }
-        } else {
+        if !direct {
             match_faces(&from, &to, b.node, b.primitive, &mut part)?;
             if part.missed > 0 {
                 return Err(format!(
@@ -682,10 +696,10 @@ pub(super) fn retain_tiles(
         let count = counts.entry(name.into()).or_default();
         count.0 += to.len();
         count.1 += part.removed;
-        if values
-            .iter()
-            .enumerate()
-            .all(|(i, v)| *v == target.uv.as_ref().unwrap().vector(i))
+        if target
+            .uv
+            .as_ref()
+            .is_some_and(|uv| values.iter().enumerate().all(|(i, v)| *v == uv.vector(i)))
         {
             continue;
         }

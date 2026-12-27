@@ -48,3 +48,46 @@ assert.deepEqual(after.paint.layers,before.paint.layers);
 travel(id,after.revision,'undo');
 assert.equal(read(id).source.reviewSource,before.source.reviewSource);
 console.log('M-01 UDIM 1001/1002',summary);
+
+// An unwrapped UDIM mesh may come back without TEXCOORD_0 after edits in
+// another DCC. Both intact and reordered triangle corners must retain tile UVs.
+for(const mode of ['intact','rotate','weld','move']){
+  const file=unpack(source),out=writer(file.doc,file.bin);
+  for(const m of file.doc.meshes)for(const p of m.primitives){
+    if(file.doc.materials[p.material].name!==name)continue;
+    delete p.attributes.TEXCOORD_0;
+    if(mode==='rotate'){
+      const indices=rows(file,p.indices,'SCALAR',true);
+      p.indices=out.attribute(indices.map((_,i)=>indices[i%3===2?i-2:i+1]),'SCALAR',5125);
+    }
+  }
+  const p=file.doc.meshes[file.doc.nodes[2].mesh].primitives[0];
+  const xyz=rows(file,p.attributes.POSITION,'VEC3');
+  if(mode==='weld'){
+    // Same 3D corner, separate original texture coordinates.
+    assert.deepEqual(xyz[72],xyz[5]);
+    assert.notDeepEqual(original[0][72],original[0][5]);
+    const indices=rows(file,p.indices,'SCALAR',true);
+    p.indices=out.attribute(indices.map(i=>i===72?5:i),'SCALAR',5125);
+  }
+  if(mode==='move')p.attributes.POSITION=out.attribute(xyz.flatMap(([x,y,z])=>[x+2,y,z]),'VEC3',5126);
+  await fs.writeFile(updated,out.finish());
+  const current=read(id);
+  const upload=async mode=>updateProjectGlb(current,current.revision,updated,await scratch(),undefined,undefined,mode);
+  await assert.rejects(upload(),/UV 已改变/);
+  if(mode==='weld'||mode==='move'){
+    await assert.rejects(upload('preview'),mode==='weld'?/合并了 UDIM 接缝/:/UDIM 面无法唯一匹配/);
+    assert.deepEqual(read(id),current);
+    continue;
+  }
+  const preview=await upload('preview');
+  assert.deepEqual(read(id),current);
+  assert.ok(preview.summary.some(s=>s.tiled&&s.material===name&&!s.missed&&s.matched>0));
+  await upload(preview.token);
+  const result=read(id);
+  assert.deepEqual(coordinates(await fs.readFile(result.source.reviewSource)),original);
+  assert.deepEqual(result.paint.textureLayout[name],layout);
+  assert.deepEqual(result.paint.layers,current.paint.layers);
+  travel(id,result.revision,'undo');
+  assert.equal(read(id).source.reviewSource,current.source.reviewSource);
+}

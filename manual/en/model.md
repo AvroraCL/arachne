@@ -126,7 +126,7 @@ If some faces are unmatched, select a sample in 迁移涂装. Each material list
 - Shared UVs are safe when they sample the same original coordinates. If two different paint regions would land in the same place, or a destination triangle collapses to a point or line, the update stops. Use the object and face numbers to separate the islands or unwrap the affected faces again.
 - On a flat surface you can undo a local subdivision, flip a diagonal or replace a four-triangle fan with two triangles. Each new triangle can span up to 64 original triangles. They must cover it completely without overlap and share one continuous affine UV mapping.
 - Removing a vertex whose UV was adjusted independently or crossing an old UV seam can distort the pattern. Check the unmatched faces in the preview, including new hole walls and moved surfaces. Restore seams before updating or touch up the affected areas afterward.
-- With UDIM, a copy of the updated mesh inherits the original tile coordinates. Unmatched faces and vertices that merge a UV seam block the update.
+- With UDIM, a copy of the updated mesh inherits the original tile coordinates. This also restores missing TEXCOORD_0 on a UDIM material when the surface correspondence is unambiguous. Ordinary single-texture transfers still require UVs on the new mesh. Unmatched faces and vertices that merge a UV seam block the update.
 
 ## Add thickness to a sheet
 

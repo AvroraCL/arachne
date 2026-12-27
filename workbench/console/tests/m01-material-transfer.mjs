@@ -20,6 +20,7 @@ async function test(kind){
   switch(kind){
     case 'renamed': model.doc.materials[lid.material].name='Porcelain v2';break;
     case 'swapped': hatch.material=model.doc.materials.findIndex(m=>m.name==='Alloy');break;
+    case 'missing': delete attr.TEXCOORD_0;break;
     case 'object': model.doc.nodes[2].name='Dorsal revision';break;
     case 'shared': attr.TEXCOORD_0=lid.attributes.TEXCOORD_0;break;
     case 'overlap': attr.TEXCOORD_0=out.attribute(uv.flatMap(([u,v])=>[u+.0003,v]),'VEC2',5126);break;
@@ -35,9 +36,10 @@ async function test(kind){
   if(mismatch){
     await assert.rejects(send(),mismatch);
     await assert.rejects(send('preview'),mismatch);
-  }else await assert.rejects(send('preview'),kind==='collapsed'
+  }else if(kind==='missing')await assert.rejects(send('preview'),/缺少 UV/);
+  else await assert.rejects(send('preview'),kind==='collapsed'
     ? /Porcelain.*Service.*面 #0.*UV 已退化/
     : /Porcelain.*UV 重叠.*Service.*面 #0.*Dorsal.*面 #0/);
   assert.deepEqual(read(doc.id),doc);
 }
-for(const kind of ['renamed','swapped','object','shared','overlap','collapsed'])await test(kind);
+for(const kind of ['renamed','swapped','object','missing','shared','overlap','collapsed'])await test(kind);
