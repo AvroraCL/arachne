@@ -90,10 +90,11 @@ export function pageBindings(detail={value:null}){
             shader.fragmentShader=shader.fragmentShader.replace(anchor,`
               vec3 qx=dFdx(-vViewPosition),qy=dFdy(-vViewPosition);
               vec2 sx=dFdx(tileUV),sy=dFdy(tileUV);
-              vec3 tx=cross(qy,normal),ty=cross(normal,qx);
+              vec3 tileNormal=${names.has('normal')?'cell_normal>=0.?nonPerturbedNormal:normal':'normal'};
+              vec3 tx=cross(qy,tileNormal),ty=cross(tileNormal,qx);
               vec3 axisU=tx*sx.x+ty*sy.x,axisV=tx*sx.y+ty*sy.y;
               float basisScale=inversesqrt(max(1e-16,max(dot(axisU,axisU),dot(axisV,axisV))));
-              mat3 tileBasis=mat3(axisU*basisScale,axisV*basisScale,normal);
+              mat3 tileBasis=mat3(axisU*basisScale,axisV*basisScale,tileNormal);
               ${anchor}`);
             override('normal','emissivemap_fragment','normal=normalize(tileBasis*(pageValue*2.0-1.0));',true);
             override('height','emissivemap_fragment',`

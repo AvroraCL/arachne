@@ -36,8 +36,12 @@ vec4 arachneSampleTexture(float wrapMode, vec3 coord) {
         vec2 baseUV = vec2(dot(arachnePage(row, 1000).xyz, p), dot(arachnePage(row, 1001).xyz, p));
         vec4 sampleValue = arachneReadRect(tile, baseUV);
         vec4 factor = arachnePage(row, 999);
-        // Negative alpha marks an AO fallback. Only the shared texture uses
-        // its glTF strength. Painted tile values above are already coverage.
+        // Negative alpha tags per-channel fallbacks. Only the shared texture
+        // uses its glTF scale or strength. Tile data above is already final.
+        if (factor.w < -1.5) {
+            sampleValue.xy = 0.5 + (sampleValue.xy - 0.5) * factor.xy;
+            return sampleValue;
+        }
         if (factor.w < 0.) return vec4(vec3(mix(1., sampleValue.r, factor.r)), 1.);
         return sampleValue * factor;
     }

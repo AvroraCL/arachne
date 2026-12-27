@@ -112,3 +112,31 @@ test('AO pages override the shared strength in the raster and tracing adapters',
     material.dispose();shared.dispose();sheet.dispose();
   }
 });
+
+test('normal overrides use the unperturbed surface and only fallback samples carry authored scale',async()=>{
+  const {pageBindings}=await import('../public/texture-page-bindings.mjs');
+  const {renderTextureShader}=await import('../public/uv-selection-geometry.mjs');
+  const shared=new T.Texture(),sheet=new T.Texture();
+  const material=new T.MeshStandardMaterial({normalMap:shared,normalScale:new T.Vector2(.5,-.5)});
+  const pages=[{number:1002,channel:'normal',index:0}];
+  pageBindings()(material,{atlas:sheet,cols:1,cell:8,pages,tiles:pages});
+  const geo=new T.PlaneGeometry(),shader=new PhysicalPathTracingMaterial();
+  const cache=traceTileCache(),table=tracePageTable(shader);
+  try{
+    const raster={fragmentShader:T.ShaderLib.standard.fragmentShader,vertexShader:T.ShaderLib.standard.vertexShader,uniforms:{}};
+    material.onBeforeCompile(raster);
+    assert.match(raster.fragmentShader,/cell_normal>=0\.\?nonPerturbedNormal:normal/);
+    const active=cache.resolve(material,geo);
+    assert.deepEqual(active.normalScale.toArray(),[1,1]);
+    assert.deepEqual(material.normalScale.toArray(),[.5,-.5]);
+    const packed=table.expand([active.normalMap]);
+    packed.bind({atlas:[64,64],layers:[[1,1],[8,8]],offsets:[[0,0,0],[8,0,0]]},new Int32Array(4));
+    const row=shader.uniforms.arachneUdimPages.value.image.data;
+    assert.deepEqual([...row.slice(4*999,4*1000)],[.5,-.5,1,-2]);
+    const src=renderTextureShader(shader.fragmentShader,2,true);
+    assert.match(src,/sampleValue.xy - 0\.5\) \* factor.xy/);
+  }finally{
+    cache.prune(true);table.dispose();geo.dispose();shader.dispose();
+    material.dispose();shared.dispose();sheet.dispose();
+  }
+});

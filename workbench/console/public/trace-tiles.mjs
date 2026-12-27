@@ -29,6 +29,12 @@ function variant(source,page){
       if(material[scalar]==null)continue;
       factor.fill(material[scalar],0,3);
       material[scalar]=1;
+    }else if(channel==='normal'){
+      if(!material.normalScale)continue;
+      factor[0]=material.normalScale.x;
+      factor[1]=material.normalScale.y;
+      factor[3]=-2; // Only the fallback uses the authored normal scale.
+      material.normalScale.set(1,1);
     }else if(channel==='ao'){
       if(material.aoMapIntensity==null)continue;
       factor[0]=material.aoMapIntensity;
