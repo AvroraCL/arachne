@@ -162,6 +162,13 @@ test('invalid canvas geometry, wrong controls and unsafe transforms fail preflig
   const stroke={op:'stroke',target:'texture.brush',writes:1,value:{ink:'#bb33cc',channel:'color',
     slot:'Porcelain',width:800,height:600,scale:1,diameter:16,path:[[0,.4,.45],[90,.5,.55]]}};
   assert.equal(validateFlow(flow(stroke)).steps[0],stroke);
+  const ref={number:1011,index:0,asset:'b'.repeat(64),reveal:false};
+  const mask=(patch={},extra={})=>validateFlow(flow({...stroke,value:{...stroke.value,maskTarget:{...ref,...patch},...extra}}));
+  assert.deepEqual(mask().steps[0].value.maskTarget,ref);
+  for(const bad of [{number:1000},{number:2000},{index:-1},{index:1.2},{reveal:'false'},{asset:'abc'},{extra:true}]){
+    assert.throws(()=>mask(bad));
+  }
+  assert.throws(()=>mask({},{mode:'smear',channels:['color']}));
   const pen=(pressure,path=[[0,.4,.45,.2],[90,.5,.55,1]])=>
     validateFlow(flow({...stroke,value:{...stroke.value,pressure,path}}));
   for(const axes of ['size','opacity','both'])assert.equal(pen(axes).steps[0].value.pressure,axes);

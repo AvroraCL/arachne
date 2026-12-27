@@ -159,6 +159,24 @@ fn texture_stroke(v: &Value) -> Result<Vec<f64>> {
     {
         return Err(BAD);
     }
+    if let Some(mask) = v.get("maskTarget") {
+        // A recorded erasure must match the original tile, stroke and source.
+        if mode != "paint"
+            || mask.as_object().is_none_or(|m| m.len() != 4)
+            || !mask["number"]
+                .as_u64()
+                .is_some_and(|n| (1001..=1999).contains(&n))
+            || !mask["index"].as_u64().is_some_and(|n| n < 65536)
+            || !mask["reveal"].is_boolean()
+            || !mask["asset"].as_str().is_some_and(|s| {
+                s.len() == 64
+                    && s.bytes()
+                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            })
+        {
+            return Err(BAD);
+        }
+    }
     if mode == "paint" {
         return Ok(ms);
     }
