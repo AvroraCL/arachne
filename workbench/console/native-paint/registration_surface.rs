@@ -189,6 +189,17 @@ pub(crate) fn valid_udim_triangle(uv: [[f64; 2]; 3]) -> bool {
     true
 }
 
+/// Return the one page containing this triangle in paint coordinates (V up).
+/// Use its interior to disambiguate vertices exactly on shared page borders.
+pub(crate) fn paint_page(uv: Uv) -> Option<u16> {
+    if !valid_udim_triangle(uv.map(paint_uv)) { return None; }
+    let [x, y] = [0, 1].map(|i| ((uv[0][i] + uv[1][i] + uv[2][i]) / 3.).floor());
+    if x < 0. || y < 0. || x >= 10. || y >= 100. { return None; }
+    let number = 1001 + x as u16 + 10 * y as u16;
+    (number <= 1999 && uv.iter().all(|&[u, v]|
+        (x..=x + 1.).contains(&u) && (y..=y + 1.).contains(&v))).then_some(number)
+}
+
 pub(crate) fn accepts_uv(uv: Uv, repeat: [bool; 2]) -> bool {
     uv.iter().all(|p| p.iter().enumerate().all(|(i, v)| {
         v.is_finite() && (repeat[i] || (0.0..=1.0).contains(v))
@@ -356,7 +367,22 @@ pub(crate) fn align_tangent_frames(
 
 #[cfg(test)]
 mod udim_bounds {
-    use super::valid_udim_triangle;
+    use super::{paint_page,valid_udim_triangle};
+
+    #[test]
+    fn paint_pages_require_one_whole_valid_tile() {
+        for (x,y,n) in [(0.,0.,1001),(1.,1.,1012),(9.,98.,1990),(8.,99.,1999)] {
+            let mut corners = [[x,y],[x+1.,y+1.],[x,y+1.]];
+            for _ in 0..3 {
+                assert_eq!(paint_page(corners), Some(n));
+                corners.rotate_left(1);
+            }
+        }
+        for outside in [[-0.2,0.], [9.,99.], [10.,0.], [0.,100.], [f64::NAN,1.]] {
+            assert_eq!(paint_page([outside;3]), None);
+        }
+        assert_eq!(paint_page([[0.8,0.1],[1.2,0.1],[1.,0.7]]), None);
+    }
 
     #[test]
     fn permit_edges_but_exclude_every_open_segment_inside_tile_2000() {

@@ -205,10 +205,7 @@ struct Summary {
 // accept this fallback when every drawable triangle fits entirely inside
 // a configured page. This is not permission to repeat arbitrary UVs.
 fn registered_page(uv: [[f64; 2]; 3], tiles: &HashSet<u16>) -> bool {
-    if !crate::registration_surface::valid_udim_triangle(uv.map(paint_uv)) { return false; }
-    let [x, y] = [0, 1].map(|i| ((uv[0][i] + uv[1][i] + uv[2][i]) / 3.).floor());
-    let number = 1001 + x as u16 + 10 * y as u16;
-    tiles.contains(&number) && uv.iter().all(|&[u, v]| (x..=x + 1.).contains(&u) && (y..=y + 1.).contains(&v))
+    crate::registration_surface::paint_page(uv).is_some_and(|page| tiles.contains(&page))
 }
 
 fn summarize(model: &RegisteredGlb<'_>, metadata: &[u8], mut target: Option<isize>, tiles: &HashSet<u16>) -> Result<Summary> {

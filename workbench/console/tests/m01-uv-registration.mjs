@@ -14,6 +14,7 @@ const original=await openM01Fixture(tmp.path);
 const {id,source:{material}}=original;
 const {read,commit,travel}=await import('../store.mjs');
 const {editProjectMesh,stopMeshWorker}=await import('../mesh-edit.mjs');
+const {prepareModelGeometry}=await import('../project-model.mjs');
 const layout=async doc=>readUVLayout(unpack(await fs.readFile(doc.source.reviewSource)),material).layout;
 const move=(doc,parts,u,v,scope={})=>editProjectMesh(doc,{revision:doc.revision,operation:{
   type:'uvEdit',material,udim:true,changes:parts.map(part=>({
@@ -53,6 +54,9 @@ try{
   assert.deepEqual(fallback.missingTiles,[1012]);
   const reopened=await reopenTransfer(relocated,tmp.path);
   assert.deepEqual(await layout(reopened),local);
+  // Rebuild the cold surface used by live painting and photo export. Import
+  // alone can succeed even when the primary 1001 has no rasterizable pixels.
+  assert.equal((await prepareModelGeometry(reopened)).status,'ready');
   await move(reopened,local,1/4096,0,{tile,size:[4096,4096],transferTile:true,keepPaint:false});
   const nudged=read(reopened.id);
   assert.notEqual(nudged.paint.textureLayout[material].tiles[0].asset,artwork.id);

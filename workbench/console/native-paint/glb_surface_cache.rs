@@ -447,6 +447,20 @@ fn write_projections(
     Ok(choices.iter().filter(|&&choice| choice >= 0).count())
 }
 
+// Registration has already checked the declared UDIM pages. When every
+// drawable face lives on another page, the base atlas must stay empty.
+// Never fold those faces into 1001 or select a different paint stack.
+fn outside_base_page(surface: &Surface, selected: i32) -> bool {
+    use crate::registration_surface::{drawable_uv, paint_page};
+    let mut found = false;
+    for (i, &material) in surface.materials.iter().enumerate() {
+        if material != selected || !drawable_uv(surface.normals[i], surface.uv[i]) { continue; }
+        if !matches!(paint_page(surface.uv[i]), Some(1002..=1999)) { return false; }
+        found = true;
+    }
+    found
+}
+
 fn build(output: &Path, source: &Source, model: &RegisteredGlb<'_>, modeling: Option<Modeling>) -> Result<()> {
     let (registration, uv) = if source.format.as_deref() == Some("glb") {
         let registration: Registration = read_json(&source.review_source.with_file_name("registration.json"))?;
@@ -477,12 +491,15 @@ fn build(output: &Path, source: &Source, model: &RegisteredGlb<'_>, modeling: Op
     let receivers = Receivers::from_surface(&surface);
     let count = receivers.points.len();
     let visible = write_projections(&mapping, &guide, &settings, &cameras, &surface, &receivers)?;
-    drop(surface);
     stage("栅格化原 UV 并核对保护区")?;
     let selected = labels.get(source.material.as_str()).copied().unwrap_or(-1);
     let selection = receivers.selection(selected);
+    let tiled = selected >= 0 && selection.is_empty() && outside_base_page(&surface, selected);
+    drop(surface);
     let baseline = edited.then(|| baseline_flags(source)).transpose()?;
-    let atlas = if selected < 0 && model.detached_material(&source.material) {
+    let atlas = if tiled {
+        registration_atlas::Atlas::blank(ATLAS, baseline)
+    } else if selected < 0 && model.detached_material(&source.material) {
         registration_atlas::Atlas::blank(ATLAS, None)
     } else {
         registration_atlas::rasterize(&receivers.points, &receivers.uv, &receivers.protected, &selection, ATLAS, baseline)?
