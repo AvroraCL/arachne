@@ -65,6 +65,27 @@ try{
   assert.equal(legacy.paint.uvTransfers.length,2);
   legacy.paint.uvTransfers=[{...old,to:old.from}];
   assert.ok((await render(legacy)).equals(before));
+  // A saved A → B → C chain can use different writers for B.
+  const middle=inflateSync(Buffer.from(old.from,'base64'));
+  for(let i=0;i<middle.length;i+=4)middle.writeFloatLE(middle.readFloatLE(i)*.35,i);
+  const codec=level=>deflateSync(middle,{level}).toString('base64');
+  const chain=structuredClone(reduced);
+  chain.paint.uvTransfers=[{...old,to:codec(1)},{...structuredClone(old),from:codec(9)}];
+  assert.notEqual(chain.paint.uvTransfers[0].to,chain.paint.uvTransfers[1].from);
+  const expected=await render(reduced),actual=await render(chain);
+  let changed=0;
+  assert.equal(actual.length,expected.length);
+  for(let i=0;i<actual.length;i++)if(actual[i]!==expected[i])changed++;
+  console.log('M-01 legacy chained UV remap',{changed});
+  assert.equal(changed,0);
+  // The decals added halfway through the rework belong to B, not A.
+  const edited=structuredClone(chain);
+  edited.paint.uvTransfers[0].layers.find(l=>l.mask).mask=null;
+  const sameCodec=structuredClone(edited);
+  sameCodec.paint.uvTransfers[1].from=sameCodec.paint.uvTransfers[0].to;
+  const editedFrame=await render(edited);
+  assert.ok(!editedFrame.equals(expected));
+  assert.ok(editedFrame.equals(await render(sameCodec)));
   travel(restored.id,restored.revision,'undo');
   assert.deepEqual(read(original.id).paint,reduced.paint);
   console.log('PASS M-01 GLB → local UV edit: exact round trip, undo, '+before.length+' PBR preview bytes unchanged');

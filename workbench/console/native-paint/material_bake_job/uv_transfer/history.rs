@@ -1,4 +1,4 @@
-//! Remove reversible historical UV operations before building large pixel maps.
+//! Compose compatible historical UV operations before building large pixel maps.
 //! Never modify the project or discard an intervening paint/mask boundary.
 use super::{LayoutChange, Result, LIMIT};
 use base64::{engine::general_purpose::STANDARD, read::DecoderReader, Engine};
@@ -53,35 +53,51 @@ fn equal_size(a: &str, b: &str) -> Result<Option<u64>> {
     }
 }
 
-fn inverse(a: &LayoutChange, b: &LayoutChange) -> Result<bool> {
-    if a.layers != b.layers || !candidate(&a.from, &b.to) || !candidate(&a.to, &b.from) {
-        return Ok(false);
+fn shared_corners(a: &str, b: &str) -> Result<Option<u64>> {
+    if !candidate(a, b) {
+        return Ok(None);
     }
-    let (Some(start), Some(middle)) = (equal_size(&a.from, &b.to)?, equal_size(&a.to, &b.from)?)
-    else {
-        return Ok(false);
-    };
-    if start != middle {
-        return Err("UV 对应表面数不匹配".into());
-    }
-    Ok(true)
+    equal_size(a, b)
 }
 
 pub(super) fn reduce(changes: Vec<LayoutChange>) -> Result<Vec<LayoutChange>> {
     let mut kept: Vec<LayoutChange> = Vec::with_capacity(changes.len());
-    for current in changes {
-        if candidate(&current.from, &current.to)
-            && equal_size(&current.from, &current.to)?.is_some()
-        {
+    for mut current in changes {
+        if shared_corners(&current.from, &current.to)?.is_some() {
             continue;
         }
-        if let Some(last) = kept.last() {
-            if inverse(last, &current)? {
-                kept.pop();
-                continue;
+        let Some(last) = kept.last_mut() else {
+            kept.push(current);
+            continue;
+        };
+        if last.layers != current.layers {
+            // Preserve both edit boundaries. Reuse the same encoding only
+            // when proved identical so images can use the direct lookup.
+            if last.to != current.from && shared_corners(&last.to, &current.from)?.is_some() {
+                current.from.clone_from(&last.to);
             }
+            kept.push(current);
+            continue;
         }
-        kept.push(current);
+        let Some(middle) = shared_corners(&last.to, &current.from)? else {
+            kept.push(current);
+            continue;
+        };
+        // No stroke count, mask or layer changed in the intermediate layout.
+        // Check both end sizes before discarding any intermediate geometry.
+        if let Some(endpoints) = shared_corners(&last.from, &current.to)? {
+            if endpoints != middle {
+                return Err("UV 对应表面数不匹配".into());
+            }
+            kept.pop();
+        } else {
+            if equal_size(&last.from, &last.from)? != Some(middle)
+                || equal_size(&current.to, &current.to)? != Some(middle)
+            {
+                return Err("UV 对应表面数不匹配".into());
+            }
+            last.to = current.to;
+        }
     }
     Ok(kept)
 }
@@ -118,6 +134,26 @@ mod tests {
             2
         );
         assert!(reduce(vec![change(&a, &d, 1)]).unwrap().is_empty());
+    }
+    #[test]
+    fn compress_only_continuous_runs_between_matching_boundaries() {
+        let a = pack(0., 33, 0);
+        let b = pack(0.7, 33, 1);
+        let b2 = pack(0.7, 33, 9);
+        let c = pack(0.3, 33, 9);
+        let merged = reduce(vec![change(&a, &b, 1), change(&b2, &c, 1)]).unwrap();
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].from, a);
+        assert_eq!(merged[0].to, c);
+        let separate = reduce(vec![change(&a, &b, 1), change(&b2, &c, 2)]).unwrap();
+        assert_eq!(separate.len(), 2);
+        assert_eq!(separate[0].to, separate[1].from);
+        assert_eq!(separate[1].layers[0].paint, 2);
+        let disconnected = reduce(vec![change(&a, &b, 1), change(&a, &c, 1)]).unwrap();
+        assert_eq!(disconnected.len(), 2);
+        let wrong = pack(0.7, 34, 9);
+        assert!(reduce(vec![change(&a, &wrong, 1), change(&wrong, &c, 1)]).is_err());
+        assert!(reduce(vec![change(&a, &b, 1), change(&b2, &wrong, 1)]).is_err());
     }
     #[test]
     fn equal_checksums_never_substitute_for_matching_coordinates() {
