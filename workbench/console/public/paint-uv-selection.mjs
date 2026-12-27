@@ -1,5 +1,5 @@
 import {canvasCoordinates,canvasPoint,svgCanvasMatrix} from './image-canvas-coordinates.mjs';
-import {nativeSelectionDelta,nativeSelectionMove,nativeSelectionSize,rememberInverseSelection} from './drawing-selection-mask.mjs';
+import {nativeSelectionBounds,nativeSelectionDelta,nativeSelectionMove,nativeSelectionSize,rememberInverseSelection} from './drawing-selection-mask.mjs';
 import {uvShapePayload,maxUVFeather} from './uv-selection-region.mjs';
 import {canvasUVRect,uvBounds,uvCorners,uvSelectionModes,selectionContours,selectionDragDelta,marqueeGeometry,combineUVSelections,offsetUVSelection,
   transformUVSelection,insideSelectionOutline,dragSelectionDraft,selectionDraftControls,selectionPixelAxes,selectionDraftPoint,selectionRotationHandle,
@@ -113,7 +113,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
   function selectionShift(selection,start,end,state){
     const dx=end[0]-start[0],dy=end[1]-start[1];
     const native=selection.coverage&&nativeSelectionDelta(selection,state,dx,dy);
-    return native?selectionDragDelta(selection.rect,...native,false,state.canvasRect):
+    return native?selectionDragDelta(nativeSelectionBounds(selection,state)??selection.rect,...native,false,state.canvasRect):
       selectionDragDelta(selection.rect,dx,dy,!!selection.coverage,state?.canvasRect);
   }
   function moveCoverage(selected,state,offset){

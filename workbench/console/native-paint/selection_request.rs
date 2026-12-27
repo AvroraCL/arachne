@@ -559,6 +559,8 @@ struct Coverage {
     rect: [f64; 4],
     #[serde(rename = "nativeSize", skip_serializing_if = "Option::is_none")]
     native_size: Option<[usize; 2]>,
+    #[serde(rename = "nativeOrigin", skip_serializing_if = "Option::is_none")]
+    native_origin: Option<[usize; 2]>,
     outline: Outline,
 }
 
@@ -570,7 +572,7 @@ fn read_selection(input: impl Read) -> Result<SelectionRaster> {
     }
     let mut pixels = config.render()?;
     clip(&mut pixels, size, raster_frame(size, config.frame));
-    Ok(SelectionRaster { size, pixels, native_size: None })
+    Ok(SelectionRaster { size, pixels, native_size: None, native_origin: None })
 }
 
 pub fn write_selection_reply(input: impl Read, output: impl Write) -> Result<()> {
@@ -585,12 +587,13 @@ pub(crate) struct SelectionRaster {
     size: usize,
     // Display only. Selection operations continue to address the editing grid.
     native_size: Option<[usize; 2]>,
+    native_origin: Option<[usize; 2]>,
     pixels: Vec<u8>,
 }
 
 impl SelectionRaster {
     fn coverage(&self) -> Result<Option<Coverage>> {
-        let Self { size, pixels, native_size } = self;
+        let Self { size, pixels, native_size, native_origin } = self;
         let size = *size;
         let [top, bottom, left, right] =
             filters::alpha_bounds_from_rows(pixels.chunks_exact(size), size, size, 1);
@@ -601,6 +604,7 @@ impl SelectionRaster {
         selection_masks::write_outline(pixels, size, top, left, native_size.is_some(), &mut path)?;
         Ok(Some(Coverage {
             native_size: *native_size,
+            native_origin: *native_origin,
             rect: [left, top, right, bottom].map(|edge| edge as f64 / size as f64),
             outline: Outline {
                 size: selection_masks::PROXY,
@@ -778,7 +782,7 @@ fn finish_raster_reply(request: RasterRequest, size: usize, mut pixels: Vec<u8>)
         }
     }
     clip(&mut pixels, size, frame);
-    Ok(SelectionRaster { size, pixels, native_size: None })
+    Ok(SelectionRaster { size, pixels, native_size: None, native_origin: None })
 }
 
 /// Pick and merge a color-based selection from composed RGBA8 rows.
@@ -1096,7 +1100,8 @@ fn native_coverage(
         flush(last, &mut row);
     }
     let native_size = (bottom != 0).then(|| [right - left, bottom - top]);
-    Ok(Some(SelectionRaster { size, pixels, native_size }))
+    let native_origin=native_size.map(|_| [left, top]);
+    Ok(Some(SelectionRaster { size, pixels, native_size, native_origin }))
 }
 
 fn render_raster_selection(
@@ -1250,7 +1255,7 @@ fn guided_reply<'a>(
         return Err("请在原图取样前景和背景，再拖动需要细化的边缘".into());
     }
     clip(&mut coverage, size, raster_frame(size, request.frame));
-    Ok(SelectionRaster { size, pixels: coverage, native_size: None })
+    Ok(SelectionRaster { size, pixels: coverage, native_size: None, native_origin: None })
 }
 
 fn render_guided_selection(

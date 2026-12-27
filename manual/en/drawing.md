@@ -60,11 +60,11 @@ On a native 8K board, you can select a fine line alongside a broad shape. The se
 
 **Fill fine detail.** After loading a selection, press M and open 修改选区 (Modify Selection). When available, 新建精确填充层 (New Precise Fill Layer) creates a solid shape in the foreground color and uses the original transparency or grayscale as its mask. You can then edit the color and mask separately. Regular Fill still paints on the current layer’s editing grid.
 
-For a transparent image fully inside a native 8K board, drag the loaded selection or nudge it by one pixel with an arrow key. Hold Shift to move ten pixels. The selection retains the source transparency. Cropped sources, white-base masks and feathered selections still move on the editing grid.
+On a native 8K board, load a selection from a placed image or bitmap mask. Drag the selection or nudge it by one pixel with an arrow key. Hold Shift to move ten pixels. You can move a combined selection and then add more selections. Moving a cropped selection keeps the original off-board pixels hidden.
 
 On a native 8K board, use the modifiers above to add, subtract or intersect selections from placed images and unmodified bitmap masks. Creating a mask or precise fill layer combines the original samples into one 16-bit grayscale mask. Undo restores the previous state in one step.
 
-Warped images, moving a combined selection, feathering and combining with ordinary selections still use the editing grid. Layer effects, mask strokes, gradients and feathering can also require resampling. Zoom in to check fine detail.
+Warped images, feathering and combining with ordinary selections still use the editing grid. Layer effects, mask strokes, gradients and feathering can also require resampling. Zoom in to check fine detail.
 
 1. Open an image in Drawing and press Q. Paint with 选入 to include pixels or 保护 to protect them. Red marks protected areas. Press X to switch between the two modes.
 2. Press Q again to apply the selection. Test a fill on a copy to check the edges.

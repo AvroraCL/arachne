@@ -1416,12 +1416,14 @@ function selectionSampleLayers(doc,image,request){
 // channel and asset membership exactly like a real, editable mask.
 function selectionStackInput(doc,documentId,nativeStack){
   const image=imageSourceDocument(doc,documentId);
-  if(!Array.isArray(nativeStack)||nativeStack.length<2||nativeStack.length>imageLayerLimit||
+  if(!Array.isArray(nativeStack)||nativeStack.length<1||nativeStack.length>imageLayerLimit||
     Math.max(image.width,image.height)<=4096)throw Error('高精度选区组合无效');
   const draft={layers:[],imageDocuments:{},assets:{}};
   imageDocumentOperation(draft,{op:'image',documentId,action:'create',patch:{name:'选区',width:image.width,height:image.height}});
   const operations=nativeStack.map((item,index)=>{
-    const {operation,invert,mask}=fields(item,['operation','invert','mask']);
+    const {operation,invert,mask,offset}=fields(item,['operation','invert','mask','offset']);
+    if(offset!==undefined&&(!Array.isArray(offset)||offset.length!==2||
+      offset.some(v=>!Number.isInteger(v)||Math.abs(v)>8192)))throw Error('原像素偏移量无效');
     fields(mask,['maskEnabled','maskBase','maskRaster','maskTransform']);
     if(!(index===0?operation==='replace':['add','subtract','intersect'].includes(operation))||
       typeof invert!=='boolean'||mask.maskEnabled!==true||!asset(doc,mask.maskRaster?.asset))throw Error('高精度选区来源无效');
@@ -1429,7 +1431,7 @@ function selectionStackInput(doc,documentId,nativeStack){
     draft.assets[id]=doc.paint.assets[id];
     imageDocumentOperation(draft,{op:'image',documentId,action:'addLayer',layerId:'source'+index,kind:'pixel',
       patch:{name:'选区',...mask}});
-    return {operation,invert};
+    return {operation,invert,offset};
   });
   validateImageDocuments(draft,{checkStroke:validatePaintStroke,checkedUVTransform:validateSelectionTransform});
   const lookup=new Map(draft.imageDocuments[documentId].layers.map(l=>[l.id,l]));
@@ -1448,13 +1450,15 @@ export async function sampleImageSelection(doc,request,{signal}={}){
   if(doc.revision!==revision)throw revisionError(doc);
   const image=imageSourceDocument(doc,documentId);
   const sources=selectionSampleLayers(doc,image,request);
-  const sampling=edge?.layerId===undefined?prepareImageSelection(sources,source,layerId):
+  const moving=request.nativeStack!==undefined&&source==='mask'&&layerId==='nativeSelection'&&operation==='replace';
+  const sampling=moving?{layers:[]}:edge?.layerId===undefined?prepareImageSelection(sources,source,layerId):
     prepareImageSelection(sources,'edge',edge.layerId);
   const {layers,base,ancestors,maskId}=sampling;
   let combined;
   if(request.nativeStack!==undefined){
     if(request.nativeMask!==undefined||!['alpha','mask'].includes(source)||!previous?.coverage||
-      !Array.isArray(request.nativeStack)||request.nativeStack.at(-1)?.operation!==operation)
+      !Array.isArray(request.nativeStack)||(moving?!request.nativeStack.at(-1)?.offset:
+        request.nativeStack.length<2||request.nativeStack.at(-1)?.operation!==operation))
       throw Error('高精度选区组合无效');
     combined=selectionStackInput(doc,documentId,request.nativeStack);
   }

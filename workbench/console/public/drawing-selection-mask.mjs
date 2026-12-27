@@ -87,7 +87,7 @@ export function rememberSelectionAlpha(region,request,board,assets){
   if(!region?.outline||!region.coverage||!board)return;
   const ref=request.nativeStack?{stack:request.nativeStack,frame:documentClip(board),base:0}:
     request.operation==='replace'?sourceReference(request,board,assets):null;
-  if(ref)sources.set(region.outline,{...ref,coverage:region.coverage,nativeSize:region.nativeSize});
+  if(ref)sources.set(region.outline,{...ref,coverage:region.coverage,nativeSize:region.nativeSize,nativeOrigin:region.nativeOrigin});
 }
 
 function original(region){
@@ -105,13 +105,17 @@ export function nativeSelectionSize(region,{canvasRect,canvasSize}){
     canvasSize.every((v,i)=>v===(canvasRect[i+2]-canvasRect[i])*side))return ref.nativeSize;
 }
 
-// Free-standing selections move against their frozen source, never a
-// resampled copy of the previous position. Cropped/white-base sources need
-// an explicit snapshot before they can move without exposing hidden data.
+// Use measured bounds for edge clamping. A first pixel in column 1 can
+// still travel left by 1, although the 4K proxy already touches column 0.
+export function nativeSelectionBounds(region,state){
+  const size=nativeSelectionSize(region,state);
+  const origin=size&&original(region).nativeOrigin;
+  if(origin)return [...origin,origin[0]+size[0],origin[1]+size[1]].map(v=>v/(editingSide*2));
+}
 export function nativeSelectionDelta(region,state,dx,dy){
   if(!nativeSelectionSize(region,state))return;
   const ref=original(region);
-  if(ref.stack||ref.base!==0||(ref.clipped&&!ref.moved)||ref.direct)return;
+  if(ref.direct)return;
   const side=editingSide*2;
   return [dx,dy].map(v=>Math.sign(v)*Math.round(Math.abs(v)*side)/side);
 }
@@ -119,7 +123,17 @@ export function nativeSelectionDelta(region,state,dx,dy){
 export function nativeSelectionMove(region,state,[dx,dy]){
   const delta=nativeSelectionDelta(region,state,dx,dy);
   if(!delta)return;
-  const {asset,channel,inverted,rect,transform}=original(region);
+  const ref=original(region);
+  if(ref.stack||ref.base!==0||(ref.clipped&&!ref.moved)){
+    // Record one cumulative offset on the current result. Cropping the
+    // source before replay prevents accidentally revealing hidden pixels.
+    const stack=ref.stack??[{operation:'replace',invert:false,mask:maskPatch(ref,true)}];
+    const last=stack.at(-1);
+    const offset=delta.map((v,i)=>(last.offset?.[i]??0)+Math.round(v*editingSide*2));
+    return {source:'mask',operation:'replace',layerId:'nativeSelection',
+      nativeStack:[...stack.slice(0,-1),{...last,offset}]};
+  }
+  const {asset,channel,inverted,rect,transform}=ref;
   const maskRaster={asset,rect:rect.slice(),...(channel&&{channel}),...(inverted&&{inverted})};
   const nativeMask={maskRaster};
   if(transform)nativeMask.maskTransform=transform.map((v,i)=>i<4?v:v+delta[i-4]);

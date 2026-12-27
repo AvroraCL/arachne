@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {nativeSelectionDelta,nativeSelectionMove,nativeSelectionSize,nativeSelectionStack,rememberSelectionAlpha,rememberInverseSelection,selectionMask} from '../public/drawing-selection-mask.mjs';
+import {nativeSelectionBounds,nativeSelectionDelta,nativeSelectionMove,nativeSelectionSize,nativeSelectionStack,rememberSelectionAlpha,rememberInverseSelection,selectionMask} from '../public/drawing-selection-mask.mjs';
 
 function sample({board={},layer={},request={},image={},nativeSize}={}){
   const source={id:'source',kind:'image',asset:'mark',x:.375,y:.5,scale:.5,rotation:0,stretch:[1,1],...layer};
@@ -159,7 +159,9 @@ test('native nudges retain image and mask precision and never uncover an initial
   assert.equal(selectionMask(moved,true,canvas,assets).action,'captureClippedMask');
   assert.deepEqual(nativeSelectionMove(moved,state,[-step,0]).nativeMask.maskRaster.rect,state.canvasRect);
   const cropped=sample({...options,layer:{x:.49,scale:1}});
-  assert.equal(nativeSelectionMove(cropped.region,state,[step,0]),undefined);
+  const cropMove=nativeSelectionMove(cropped.region,state,[step,0]);
+  assert.deepEqual(cropMove.nativeStack[0].offset,[1,0]);
+  assert.deepEqual(cropMove.nativeStack[0].mask,cropped.mask().patch);
   assert.equal(nativeSelectionMove({...region,feather:2},state,[step,0]),undefined);
   const turned=sample({...options,layer:{rotation:20,stretch:[-1,.5],scale:.27}});
   const draft=nativeSelectionMove(turned.region,state,[-step,step]);
@@ -189,5 +191,14 @@ test('native mask combination preserves frozen transforms and applies inverse to
   assert.equal(nativeSelectionStack(region,request,{...canvas,width:4096},assets),undefined);
   assert.equal(nativeSelectionStack(region,request,{...canvas,width:7680},assets),undefined);
   assert.equal(nativeSelectionStack(region,{...request,source:'visibleAlpha'},canvas,assets),undefined);
-  assert.equal(nativeSelectionMove(joined,{canvasRect:[0,.25,1,.75],canvasSize:[8192,4096]},[1/8192,0]),undefined);
+  const state={canvasRect:[0,.25,1,.75],canvasSize:[8192,4096]};
+  const shift=nativeSelectionMove(joined,state,[1/8192,0]);
+  assert.equal(shift.nativeStack.length,2);
+  assert.deepEqual(shift.nativeStack.at(-1).offset,[1,0]);
+  const moved={...joined,outline:{},nativeOrigin:[1,2048]};
+  rememberSelectionAlpha(moved,shift,canvas,assets);
+  assert.deepEqual(nativeSelectionBounds(moved,state),[1/8192,.25,679/8192,2304/8192]);
+  const back=nativeSelectionMove(moved,state,[-1/8192,0]);
+  assert.equal(back.nativeStack.length,2);
+  assert.deepEqual(back.nativeStack.at(-1).offset,[0,0]);
 });

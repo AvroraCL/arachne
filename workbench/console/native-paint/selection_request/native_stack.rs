@@ -19,6 +19,8 @@ pub(crate) struct NativeStack {
 struct Step {
     operation: Operation,
     invert: bool,
+    #[serde(default)]
+    offset: [i16; 2],
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -47,6 +49,63 @@ impl Step {
     }
 }
 
+// Translation is applied after each union, intersection or subtraction.
+// Sample in the original grid. Clipping before translation ensures that
+// artwork outside the board can never reappear when moving the selection.
+fn overlap(start: usize, end: usize, extent: usize, delta: i64) -> std::ops::Range<usize> {
+    let a = start.max(delta.max(0) as usize);
+    let b = end.min((extent as i64 + delta).max(0) as usize);
+    a.min(b)..b
+}
+
+fn sample_shifted(
+    mask: &crate::feather_mask::DrawingMask,
+    frame: &SelectionRows,
+    step: &Step,
+    [dx, dy]: [i64; 2],
+    row: usize,
+    tile: &mut [[u8; 2]],
+    scratch: &mut Vec<[u8; 2]>,
+) {
+    let w = frame.width();
+    let h = tile.len() / w;
+    let [left, top, ..] = frame.bounds;
+    let sample = |origin, shape, target: &mut [[u8; 2]]| {
+        crate::framed_document::sample_mask(mask, frame.size, shape, origin, target, |p, v| {
+            let b = (f64::from(v.clamp(0., 1.)) * 65535.).round() as u16;
+            *p = step.combine(u16::from_be_bytes(*p), b).to_be_bytes();
+        });
+    };
+    if [dx, dy] == [0, 0] {
+        sample([left, top + row], [w, h], tile);
+        return;
+    }
+    let cols = overlap(0, w, w, dx);
+    let rows = overlap(row, row + h, frame.height(), dy);
+    let outside = if step.invert { [255; 2] } else { [0; 2] };
+    if cols.is_empty() || rows.is_empty() {
+        tile.fill(outside);
+        return;
+    }
+    let start = [
+        left + (cols.start as i64 - dx) as usize,
+        top + (rows.start as i64 - dy) as usize,
+    ];
+    let span = |y: usize| {
+        let x = (y - row) * w + cols.start;
+        x..x + cols.len()
+    };
+    scratch.clear();
+    for y in rows.clone() {
+        scratch.extend_from_slice(&tile[span(y)]);
+    }
+    sample(start, [cols.len(), rows.len()], scratch);
+    tile.fill(outside);
+    for (y, values) in rows.zip(scratch.chunks_exact(cols.len())) {
+        tile[span(y)].copy_from_slice(values);
+    }
+}
+
 trait Scratch: Read + Write + Seek {}
 impl<T: Read + Write + Seek> Scratch for T {}
 
@@ -71,13 +130,13 @@ impl NativeStack {
             || h == 0
             || bounds.into_iter().any(|v| (v * 2.).fract() != 0.)
             || ops.len() != layers.len()
-            || ops.len() < 2
+            || ops.is_empty()
         {
             return Err(INVALID.into());
         }
         // Store only the accumulated grayscale plane in board coordinates.
         // Large boards spill to a private delete-on-close file.
-        let length = w * h * 2;
+        let length = if ops.len() == 1 { 0 } else { w * h * 2 };
         let mut scratch: Box<dyn Scratch> = if length <= 16 << 20 {
             Box::new(Cursor::new(Vec::with_capacity(length)))
         } else {
@@ -87,7 +146,15 @@ impl NativeStack {
         };
         let rows = (65536 / w).min(h);
         let mut strip = vec![[0u8; 2]; w * rows];
-        let [left, top, ..] = frame.bounds;
+        // Accumulate directly at the final destination. A move of an
+        // earlier result must not move layers added later.
+        let mut shift = [0i64; 2];
+        for step in ops {
+            for axis in 0..2 {
+                shift[axis] += i64::from(step.offset[axis]);
+            }
+        }
+        let mut translated = Vec::new();
         for (index, (step, layer)) in ops.iter().zip(layers).enumerate() {
             if (index == 0) != (step.operation == Operation::Replace)
                 || !layer["maskRaster"].is_object()
@@ -104,17 +171,7 @@ impl NativeStack {
                         scratch.seek(SeekFrom::Start(offset))?;
                         scratch.read_exact(tile.as_flattened_mut())?;
                     }
-                    crate::framed_document::sample_mask(
-                        mask,
-                        frame.size,
-                        [w, n],
-                        [left, top + row],
-                        tile,
-                        |p, v| {
-                            let b = (f64::from(v.clamp(0., 1.)) * 65535.).round() as u16;
-                            *p = step.combine(u16::from_be_bytes(*p), b).to_be_bytes();
-                        },
-                    );
+                    sample_shifted(mask, frame, step, shift, row, tile, &mut translated);
                     if index + 1 == ops.len() {
                         emit(row, tile.as_flattened())?;
                     } else {
@@ -124,6 +181,9 @@ impl NativeStack {
                 }
                 Ok(())
             })?;
+            for axis in 0..2 {
+                shift[axis] -= i64::from(step.offset[axis]);
+            }
         }
         Ok(())
     }
@@ -177,6 +237,16 @@ impl NativeStack {
 mod tests {
     use super::*;
     #[test]
+    fn translated_strips_intersect_the_original_board() {
+        assert_eq!(overlap(0, 8, 8, 1), 1..8);
+        assert_eq!(overlap(0, 8, 8, -1), 0..7);
+        assert_eq!(overlap(8, 16, 32, 11), 11..16);
+        assert_eq!(overlap(8, 16, 32, -17), 8..15);
+        assert!(overlap(0, 8, 8, -20).is_empty());
+        assert!(overlap(8, 16, 32, 19).is_empty());
+    }
+
+    #[test]
     fn native_alpha_rules_preserve_low_bytes_and_invert_after_composition() {
         for (operation, expected) in [
             (Operation::Replace, 27900),
@@ -187,6 +257,7 @@ mod tests {
             let mut step = Step {
                 operation,
                 invert: false,
+                offset: [0; 2],
             };
             assert_eq!(step.combine(42001, 27900), expected);
             step.invert = true;
