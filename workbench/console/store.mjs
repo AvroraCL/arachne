@@ -438,16 +438,16 @@ export function commitCurrent(before,expected,mutator,summary,weldStart,{deferre
     next.revision=expected+1;next.updated=updated;
     const canBorrow=readOnly&&hot.bytes>=64*1024&&hot.diskStamp&&!hot.pending.length
       ?()=>projectFileState(before.id)?.version===hot.diskStamp:null;
-    let journal;
-    try{journal=recordEdit(projectDir(before.id),hot?.journal,before,next,canBorrow);}
-    catch{/* Older helpers or unavailable recovery storage require a synchronous draft below. */}
     const previous=hot?.doc;
     const entry=rememberHotProject(before.id,next,undefined,undefined,{checkedScene:scenePatch,readOnly});
-    if(journal)entry.journal=journal;
     // A queued revision can also reuse the private, read-only cache snapshot.
     // Following edits always replace entry.doc and leave this revision intact.
     const brush=!readOnly&&weldStart==null&&Array.isArray(summary)&&summary.some(item=>item?.op==='image')
       ?brushDraft(previous,entry.doc):null;
+    let journal;
+    try{journal=recordEdit(projectDir(before.id),hot?.journal,before,next,canBorrow,brush?.delta);}
+    catch{/* Older helpers or unavailable recovery storage require a synchronous draft below. */}
+    if(journal)entry.journal=journal;
     const delta=readOnly&&weldStart==null?draftDelta(before,entry.doc):brush?.delta;
     // Charge retained brush blocks or panorama data just once per queue.
     const shared=delta?.hdr?entry.doc.paint.renderLighting.world.hdr.length:(brush?.shared??0);

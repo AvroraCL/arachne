@@ -9,7 +9,7 @@ mod draft_strokes;
 mod edit_journal;
 pub(super) use edit_journal::journal;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Edit<'a> {
     expected: u64,
     #[serde(borrow)]
@@ -17,7 +17,7 @@ struct Edit<'a> {
     operation: BTreeMap<&'a str, &'a RawValue>,
     retained: Vec<String>,
     hdr: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     packed: bool,
 }
 

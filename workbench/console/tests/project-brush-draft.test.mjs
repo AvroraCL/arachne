@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {gzipSync} from 'node:zlib';
 import {randomBytes} from 'node:crypto';
-import {brushDraft,commitDraftBatch,draftDelta,moveProjectHistory,writeEditJournal} from '../project-history-store.mjs';
+import {brushDraft,commitDraftBatch,draftDelta,moveProjectHistory,writeEditJournal,readEditJournal,extendBrushJournal} from '../project-history-store.mjs';
 
 test('packed drafts recover exact brush and mask bytes across layer reordering and history travel',t=>{
   const folder=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-brush-'));
@@ -40,6 +40,21 @@ test('packed drafts recover exact brush and mask bytes across layer reordering a
   assert.throws(()=>commitDraftBatch(folder,stale),/增量草稿/);
   const broken=structuredClone(batch);
   broken[1].delta.document.paint.imageDocuments.sign.layers[1].strokes[0].strokeBlock.sha256='broken';
+  const key='0'.repeat(46)+'.pending';
+  const current=path.join(folder,'.edit-recovery',key+'.json');
+  assert.equal(extendBrushJournal(folder,key,event),null);
+  const prior={expected:0,operation:{},retained:[],hdr:false,document:first};
+  writeEditJournal(folder,key,prior);
+  const unmodified=fs.readFileSync(current);
+  assert.equal(extendBrushJournal(folder,key,{...event,...broken[1].delta}),null);
+  assert.deepEqual(fs.readFileSync(current),unmodified);
+  const valid={...event,...batch[1].delta};
+  assert.deepEqual(extendBrushJournal(folder,key,valid),{base:null});
+  assert.deepEqual(JSON.parse(fs.readFileSync(current))[2],{...prior,document:second});
+  assert.deepEqual(readEditJournal(folder,key,'work'),second);
+  fs.writeFileSync(current,'truncated');
+  assert.equal(extendBrushJournal(folder,key,valid),null);
+  assert.equal(fs.readFileSync(current,'utf8'),'truncated');
   assert.throws(()=>commitDraftBatch(folder,broken),/增量草稿/);
   assert.equal(fs.existsSync(draft),false);
   assert.equal(fs.existsSync(path.join(folder,'history.json')),false);

@@ -909,7 +909,7 @@ fn load_snapshot(hash: &str, current: &[u8]) -> Option<Vec<u8>> {
 }
 
 pub(crate) fn request(operation: u32, bytes: &[u8]) -> Option<Vec<u8>> {
-    if matches!(operation, 7 | 8) {
+    if matches!(operation, 7 | 8 | 10) {
         return draft_batch::journal(operation, bytes)
             .or_else(|| history_error("恢复日志损坏或与工程不匹配，原工程未修改"));
     }

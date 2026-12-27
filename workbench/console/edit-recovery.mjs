@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {draftDelta,writeEditJournal,readEditJournal} from './project-history-store.mjs';
+import {draftDelta,writeEditJournal,extendBrushJournal,readEditJournal} from './project-history-store.mjs';
 
 const pattern=/^\d{13}-[a-f0-9]{32}\.(pending|saved)\.json$/;
 function nextStem(folder){
@@ -34,9 +34,15 @@ export function restoreEdit(folder,id,key,activeStem){
 
 // Each write replaces the entire outstanding burst. A background batch may
 // advance the real draft at any time, so never replay relative to that draft.
-export function recordEdit(folder,current,before,next,canBorrow){
+export function recordEdit(folder,current,before,next,canBorrow,brush){
   const dir=directory(folder,true);
   const journal=current??{stem:nextStem(folder),expected:before.revision};
+  if(current&&!current.original&&brush){
+    const extended=extendBrushJournal(folder,journal.stem+'.pending',
+      {expected:journal.expected,operation:{},...brush});
+    // Legacy helpers or an unavailable prior record require the full image.
+    if(extended)return journal;
+  }
   const original=current?current.original:canBorrow?before:null;
   const delta=original?draftDelta(original,next):{retained:[],hdr:false,document:next};
   const base=path.join(dir,journal.stem+'.base.json');

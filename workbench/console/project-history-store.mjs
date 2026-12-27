@@ -12,7 +12,7 @@ function history(folder,operation,request,receipt=false){
 }
 function historyResult(operation,result){
   // Older storage helpers return an empty envelope for unknown operations.
-  if(result===undefined&&(operation===6||operation===9))return null;
+  if(result===undefined&&(operation===6||operation===9||operation===10))return null;
   if(result===undefined)throw invalid();
   if(result?.saveError==='pending')throw invalidProjectTransaction();
   if(result?.saveError==='write')throw Error('无法写入或恢复工程保存记录');
@@ -28,6 +28,7 @@ function historyResult(operation,result){
 
 export const appendProjectHistory=(folder,before,after)=>history(folder,0,[options(),before,after]);
 export const writeEditJournal=(folder,key,event,hash)=>history(folder,7,[key,[event,hash??null]]);
+export const extendBrushJournal=(folder,key,event)=>history(folder,10,[key,[event,null]]);
 export const readEditJournal=(folder,key,id)=>history(folder,8,[key,id]);
 
 export function storedProjectHistory(index){
@@ -65,14 +66,19 @@ export function draftDelta(before,after){
 
 // On the private worker wire only. Older tools reject operation 9 and
 // flushProject falls back to complete, independently validated edits.
+const strokeDigests=new WeakMap();
 export function brushDraft(before,after){
   if(!denseDrawing(before?.paint?.imageDocuments))return null;
   let shared=0;
-  const reply=drawingReceipt(before,after,text=>createHash('sha256').update(text).digest('hex'),(stroke,old)=>{
+  const reply=drawingReceipt(before,after,(text,stroke,old)=>{
     // Only the private snapshot receives the identical immutable string.
     // Even a structuredClone fallback must not queue full copies of it.
     stroke.strokeBlock=old.strokeBlock;
-    shared+=old.strokeBlock.length;
+    shared+=text.length;
+    let hit=strokeDigests.get(old);
+    if(hit?.text!==text)hit={text,sha256:createHash('sha256').update(text).digest('hex')};
+    strokeDigests.set(stroke,hit);
+    return hit.sha256;
   });
   return reply?{shared,delta:{retained:[],hdr:false,packed:true,document:reply.retainedDrawing}}:null;
 }
