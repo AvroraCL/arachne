@@ -108,3 +108,28 @@ for(const type of ['fbx','gltf'])test(type+' animation replacement preserves the
   assert.equal(position(clip),12);
   assert.equal(position({...clip,...patch}),12);
 });
+
+for(const type of ['fbx','gltf'])test(type+' preserves subframe rotations across the middle Euler axis boundary',async t=>{
+  if(!globalThis.ProgressEvent){
+    globalThis.ProgressEvent=class extends Event {};
+    t.after(()=>delete globalThis.ProgressEvent);
+  }
+  for(const arc of [[70,110],[-70,-110],[70,90,110],[-70,-90,-110]]){
+    const move=(y,scale=[])=>[0,0,0,23,y,-11,...scale];
+    const clip={...rig,end:arc.length,tracks:[
+      track('bone','B',...arc.map(y=>move(y))),
+      track('object','Lidar',...arc.map(y=>move(y,[1,1,1])))
+    ]};
+    for(const t of clip.tracks)t.keys.forEach((key,i)=>key.frame=i+1);
+    const file=new File([await writeMotion(clip,type)],'motion.'+type);
+    const state={clip,frame:1,entries:k=>k==='object'?[['Lidar','Lidar']]:[['B',rig.bones[0].name]]};
+    const {patch}=await readMotion([file],state);
+    assert.equal(patch.tracks.length,2);
+    for(let i=1;i<arc.length;i++){
+      for(const {values} of sampleAnimation({...clip,...patch},i+.5)){
+        const mid=(arc[i-1]+arc[i])/2;
+        assert.ok(Math.hypot(values[3]-23,values[4]-mid,values[5]+11)<1e-3,JSON.stringify(values));
+      }
+    }
+  }
+});

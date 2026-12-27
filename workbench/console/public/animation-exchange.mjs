@@ -9,6 +9,26 @@ const RAD=Math.PI/180;
 const zUp=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),Math.PI/2);
 const yUp=zUp.clone().invert();
 const unwrap=(angle,prev)=>prev===undefined?angle:angle+360*Math.round((prev-angle)/360);
+// Both exchange conventions put the middle Euler axis second after remapping.
+// Across a pole the canonical solution flips both outer axes by 180 degrees.
+// Keep the equivalent solution nearest the last key for linear interpolation.
+function continuousAngles(x,y,z,previous){
+  x/=RAD;y/=RAD;z/=RAD;
+  if(!previous?.length)return [x,y,z];
+  const [a,b,c]=previous.slice(-3);
+  const near=(u,v,w)=>[unwrap(u,a),unwrap(v,b),unwrap(w,c)];
+  const primary=near(x,y,z);
+  if(Math.abs(Math.abs(y)-90)<1e-6){
+    // At the pole only X - sign(Y)*Z is constrained. Share the change.
+    const sign=Math.sign(y),prior=a-sign*c;
+    const half=(unwrap(x-sign*z,prior)-prior)/2;
+    return [a+half,primary[1],c-sign*half];
+  }
+  const alternate=near(x+180,180-y,z+180);
+  const distance=([u,v,w])=>(u-a)**2+(v-b)**2+(w-c)**2;
+  return distance(alternate)<distance(primary)?alternate:primary;
+}
+
 const clean=name=>T.PropertyBinding.sanitizeNodeName(name.replace(/[",:\r\n]/g,'_'));
 const display=id=>id==='*'?'ArachneRoot':id;
 
@@ -191,7 +211,7 @@ function fbx(rows,times,rig){
       const angles=[];
       for(let i=0;i<r.rotation.length;i+=4){
         const e=new T.Euler().setFromQuaternion(new T.Quaternion().fromArray(r.rotation,i),'ZYX');
-        for(const a of [e.x,e.y,e.z])angles.push(unwrap(a/RAD,angles.at(-3)));
+        angles.push(...continuousAngles(e.x,e.y,e.z,angles));
       }
       const parts=[['T','Translation',r.translation.map(x=>100*x)],['R','Rotation',angles],['S','Scaling',r.scale]];
       const model=object('Model',r.name,r.bind?'LimbNode':'Null',()=>{
@@ -386,7 +406,7 @@ export async function readMotion(files,s,retarget=false){
       const e=new T.Euler().setFromQuaternion(q,bone?'ZYX':'YZX');
       const angles=bone?[e.x,e.y,e.z]:[e.x,-e.z,e.y];
       const offset=joint?.local?new T.Vector3(x,y,z).applyQuaternion(basis).multiplyScalar(scale).toArray():[x*scale,-z*scale,y*scale];
-      const values=[...offset,...angles.map((a,j)=>unwrap(a/RAD,keys.at(-1)?.values[j+3]))];
+      const values=[...offset,...continuousAngles(...angles,keys.at(-1)?.values.slice(3,6))];
       if(!bone){
         const [u,v,w]=c.scale?.evaluate(sec)??[1,1,1];
         values.push(u,w,v);
