@@ -262,7 +262,7 @@ function storagePanel(anchor){
       };
       const {ram,disk}=await request('/api/texture-cache',action==='clear'?{}:null);
       clear.disabled=!(ram+disk);
-      if(action==='clear')window.dispatchEvent(new Event('texture-cache-change'));
+      if(action==='clear')window.dispatchEvent(new CustomEvent('texture-cache-change',{detail:{cleared:true}}));
       total.textContent=tr('磁盘缓存 ','Disk cache ')+format(disk);
       if(!panel.open&&!action){status.textContent='';return;}
       const data=await request('/api/storage',action==='schedule'?{action}:null);

@@ -29,7 +29,7 @@ function paintOverlay(size,ink,{runs},allocate){
   return layer;
 }
 
-export function viewportBrush({bridge,button,diameter,status,read,run}){
+export function viewportBrush({bridge,patches,button,diameter,status,read,run}){
   let stroke,pending,controller,workspace;
   let source,cursor;
   function clearSource(){source?.dispose();source=null;}
@@ -255,7 +255,8 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     }
     signal.throwIfAborted();
     if(read().slot!==slot||read().doc?.id!==doc.id)throw Error('绘制目标已切换');
-    await bridge.importProjectMaps(files,{id:doc.id,revision:doc.revision},{slot,channel,edits});
+    const uploaded=await bridge.importProjectMaps(files,{id:doc.id,revision:doc.revision},{slot,channel,edits});
+    if(!signal.aborted)patches?.remember(doc.id,layout,edits,files,uploaded);
     if(!signal.aborted)status.textContent='已绘制 '+targets.map(textureLabel).join('、')+'　'+
       (tiles.length<=4?tiles.map(t=>t.number).join('、'):tiles.length+' 块瓦片');
   }

@@ -3,6 +3,8 @@ import {pathControls} from './material-path.mjs';
 import {textureInk,textureLabel,channelSpecs,paintChannels} from './paint-channels.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {appendStroke,updateStroke} from './texture-layers.mjs';
+import {strokeCache} from './texture-stroke-cache.mjs';
+import {updateTextureUsage} from './texture-resources.mjs';
 import {sizeLabel,sizes,resizeTile,tileMap,patchTiles,textureLayout,tileFiles,assetPath} from './texture-layout.mjs';
 import {paintTile} from './texture-paint.mjs';
 import {viewportBrush} from './texture-viewport-brush.mjs';
@@ -94,7 +96,11 @@ export function texturePanel(root,project,bridge,visit){
     syncChannels.hidden=tool.value==='paint';
     status.textContent=tool.value==='clone'?'按 Alt 单击取样，拖动仿制':'';
   };
-  const brush=viewportBrush({bridge,button:find('[data-surface]'),diameter:find('[aria-label="视口画笔直径"]'),status,run,
+  const patches=strokeCache();
+  const releasePatches=event=>{if(event.detail?.cleared)patches.clear();};
+  updateTextureUsage(patches,{textures:[],sources:[],get images(){return patches.size;}});
+  window.addEventListener('texture-cache-change',releasePatches);
+  const brush=viewportBrush({bridge,patches,button:find('[data-surface]'),diameter:find('[aria-label="视口画笔直径"]'),status,run,
     read:()=>({doc:read(),slot,channel:channel.value,color:color.value,locked,mode:tool.value,pattern:tool.value==='path'?settings():null,
       channels:[...new Set([channel.value,...Array.from(syncChannels.querySelectorAll('input:checked'),n=>n.value)])]})});
   function select(value,loadColor=true){
@@ -126,7 +132,7 @@ export function texturePanel(root,project,bridge,visit){
         }
         if(await run(async()=>{
           abort=new AbortController();
-          await updateStroke(read(),slot,channel.value,value,index,patch,bridge,abort.signal);
+          await updateStroke(read(),slot,channel.value,value,index,patch,bridge,abort.signal,patches);
         })){
           const target=patch.moveTo??(patch.duplicate?index+1:index);
           rows.querySelector('[data-stroke-index="'+target+'"]')?.scrollIntoView({block:'nearest'});
@@ -302,9 +308,14 @@ export function texturePanel(root,project,bridge,visit){
     const r=await fetch('/api/texture-cache',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     const result=await r.json();
     if(!r.ok||result.disk)throw Error(result.error||'缓存未完全清理');
-    window.dispatchEvent(new Event('texture-cache-change'));
+    window.dispatchEvent(new CustomEvent('texture-cache-change',{detail:{cleared:true}}));
     status.textContent='已清理预览缓存';
   });
   return {sync,show,isEditing:brush.isEditing,flush:brush.flush,setVisible(value){if(!value){strokeMenu?.close();brush.disarm();}},
-    dispose(){dead=true;plugins.dispose();strokeMenu?.dispose();brush.disarm();abort?.abort();}};
+    dispose(){
+      dead=true;
+      window.removeEventListener('texture-cache-change',releasePatches);
+      updateTextureUsage(patches,null);patches.clear();
+      plugins.dispose();strokeMenu?.dispose();brush.disarm();abort?.abort();
+    }};
 }

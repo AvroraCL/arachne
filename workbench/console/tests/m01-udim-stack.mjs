@@ -83,5 +83,30 @@ await withUVBrowser(async({page,project,base,until})=>{
   await page.locator('#redo:enabled').waitFor({state:'attached'});
   const redone=await write(()=>page.keyboard.press('Control+Shift+z'));
   assert.deepEqual(tile(redone),tile(moved));
+  // Recompose once from the returned rectangles and once from disk. Both
+  // should preserve partial alpha and the same immutable background.
+  const reads=new Set();
+  page.on('request',r=>{
+    const url=new URL(r.url());
+    if(url.pathname.includes('/paint/assets/'))reads.add(url.pathname.split('/').at(-1));
+  });
+  const changeOpacity=()=>write(async()=>{
+    const field=row(1).locator('input[type=number]:enabled');
+    await field.fill('47');
+    await field.press('Tab');
+  });
+  const warm=await changeOpacity();
+  assert.equal(tile(warm).layers[1].opacity,47);
+  assert.ok(!reads.has(a.asset)&&!reads.has(b.asset),'warm stroke read a whole layer');
+  await write(undo);
+  const cleared=page.waitForResponse(r=>r.url().endsWith('/api/texture-cache')&&r.request().method()==='POST');
+  await panel.locator('[data-clear]').click();
+  assert.ok((await cleared).ok());
+  await panel.locator('[data-surface]:enabled').waitFor();
+  reads.clear();
+  const cold=await changeOpacity();
+  assert.ok(reads.has(a.asset)&&reads.has(b.asset),'disk fallback did not load both layers');
+  assert.equal((await pixels(warm)).compare(await pixels(cold)),0);
+  console.log('PASS M-01 opacity edit with hot and empty stroke caches');
   console.log('PASS M-01 reorder',overlap,'opaque pixels, duplicate, independent visibility and three undos');
 });

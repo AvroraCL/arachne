@@ -114,7 +114,7 @@ async function scalarLayer(blob,side,fit){
   if(header.getUint32(16)===side&&header.getUint32(20)===side&&header.getUint8(28)===0)return blob;
   if(header.getUint8(24)===16)return fit(blob);
 }
-export async function updateStroke(doc,slot,channel,number,index,change,bridge,signal){
+export async function updateStroke(doc,slot,channel,number,index,change,bridge,signal,patches){
   const layout=textureLayout(doc,slot),side=tileSize(layout,number);
   const previous=layout.tiles.find(t=>t.number===number)?.layers?.filter(l=>l.channel===channel)??[];
   const layers=editStrokeStack(previous,index,change);
@@ -123,6 +123,8 @@ export async function updateStroke(doc,slot,channel,number,index,change,bridge,s
   const base=channelSpecs[channel].type==='scalar'
     ?await tilePng(doc,slot,number,channel,signal,true):await read(previous[0].source);
   const brush=await scalarBrush(base,channel,side,signal);
+  // Keep the same compositing context on a cache hit and a miss. Switching
+  // Canvas backends can round a partially transparent stroke differently.
   const canvas=brush?null:pageCanvas(side),ctx=canvas?.getContext('2d');
   let overlay;
   const raster=async(blob,key)=>{
@@ -148,6 +150,18 @@ export async function updateStroke(doc,slot,channel,number,index,change,bridge,s
     }
     for(const layer of layers){
       if(!layer.visible||!layer.opacity)continue;
+      signal?.throwIfAborted();
+      // The cache holds the exact PNG used for the transparent part of
+      // this asset. A resize, precision change or a mask needs the full layer.
+      const patch=!brush&&!layer.mask&&patches?.find(doc.id,layer.asset,side);
+      if(patch){
+        const image=await bitmapForTile(patch.file,channel);
+        try{
+          ctx.globalAlpha=layer.opacity/100;
+          ctx.drawImage(image,...patch.origin);
+        }finally{image.close();}
+        continue;
+      }
       const source=await read(layer.asset);
       const maskFile=layer.mask&&(layer.mask instanceof Blob?layer.mask:await read(layer.mask));
       if(brush){
