@@ -49,6 +49,9 @@ struct Binding {
     color: Option<String>,
 }
 impl Binding {
+    fn active(&self) -> bool {
+        self.asset.is_some() || self.color.is_some()
+    }
     fn read(&self, assets: Option<&AssetFiles>) -> Result<Option<Image>> {
         if let Some(id) = &self.asset {
             let path = assets.ok_or("缺少瓦片素材目录")?.mark(id)?;
@@ -100,6 +103,7 @@ fn bake(
             key,
             channels,
             original: None,
+            revealed: None,
             tile_limit,
         };
         for ((material, pbr), grid) in materials.iter_mut().zip(&mut pbrs).zip(grids) {
@@ -112,10 +116,13 @@ fn bake(
     Ok(wrote_map)
 }
 
+type Cell = Vec<(&'static str, Image)>;
+
 struct Channel {
     key: &'static str,
     channels: &'static [&'static str],
     original: Option<Image>,
+    revealed: Option<Image>,
     tile_limit: Option<usize>,
 }
 
@@ -153,7 +160,7 @@ impl Channel {
                 } else {
                     tile.maps.get(ch)
                 };
-                if let Some(b) = binding.filter(|b| b.asset.is_some() || b.color.is_some()) {
+                if let Some(b) = binding.filter(|b| b.active()) {
                     pages.insert((tile.number, ch), b);
                 }
             }
@@ -180,18 +187,35 @@ impl Channel {
         }
         if self.original.is_none() {
             if let Some(input) = &info {
-                self.original = Some(reduce::fit(
-                    textures.retained(input)?,
-                    max_side,
-                    channels[0],
-                    channels[0] == "color" && !opaque,
-                ));
+                let source = textures.retained(input)?;
+                let coverage = channels[0] == "color" && !opaque;
+                // The source is decoded once, before any variant gets its
+                // new coverage. Check every split tile, not just the first.
+                let reveal = coverage
+                    && layout.tiles.iter().any(|t| {
+                        !t.base.active() && t.maps.get("alpha").is_some_and(Binding::active)
+                    });
+                self.original = Some(if reveal {
+                    let mixed = tile_limit.is_none()
+                        && (0..rows).any(|row| {
+                            (0..cols).any(|col| {
+                                let n = grid.number(col, row);
+                                !pages.contains_key(&(n, "alpha"))
+                                    && !pages.contains_key(&(n, "color"))
+                            })
+                        });
+                    let (base, rgb) = reduce::masked(source, max_side, mixed);
+                    self.revealed = rgb;
+                    base
+                } else {
+                    reduce::fit(source, max_side, channels[0], coverage)
+                });
             }
         }
         let original = &self.original;
         // The encoder visits each row of tiles exactly once, top to bottom.
         // Release the previous band before decoding the next one.
-        let load = |row| -> Result<Vec<Vec<(&'static str, Image)>>> {
+        let load = |row| -> Result<Vec<Cell>> {
             (0..cols)
                 .map(|col| {
                     let number = grid.number(col, row);
@@ -264,8 +288,8 @@ impl Channel {
         };
         let alpha = channels[0] == "color";
         let color = alpha || channels[0] == "emission";
-        let texel = |cell: &[(&str, Image)], x: usize, y: usize| -> Result<[u8; 4]> {
-            let mut pixel = original.as_ref().map_or(
+        let texel = |base: Option<&Image>, cell: &Cell, x: usize, y: usize| -> Result<[u8; 4]> {
+            let mut pixel = base.map_or(
                 if channels[0] == "normal" {
                     [128, 128, 255, 255]
                 } else {
@@ -355,8 +379,14 @@ impl Channel {
                         continue;
                     }
                 }
+                let base = if let (Some(rgb), [("alpha", _)]) = (&self.revealed, cell.as_slice()) {
+                    Some(rgb)
+                } else {
+                    original.as_ref()
+                };
                 for x in 0..side {
-                    let p = texel(cell, x, y).map_err(|e| std::io::Error::other(e.to_string()))?;
+                    let p = texel(base, cell, x, y)
+                        .map_err(|e| std::io::Error::other(e.to_string()))?;
                     row.extend_from_slice(&p[..channels_out]);
                 }
             }
@@ -396,7 +426,8 @@ pub(super) fn override_slot(
             return Err(format!(
                 "视图层 UDIM 覆盖需要 UV，节点 {} 的图元 {} 缺少 UV",
                 binding.node, binding.primitive
-            ).into());
+            )
+            .into());
         }
         binding.material = slot as isize;
     }
@@ -726,7 +757,52 @@ mod tests {
             let pbr = required(&material, "pbrMetallicRoughness")?;
             let color = textures.retained(&required(&pbr, "baseColorTexture")?)?;
             assert_eq!(color.pixel(0, 0), expected);
-            assert_eq!(color.pixel(2, 0)[3], 51);
+            assert_eq!(color.pixel(2, 0), [188, 0, 188, 51]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn split_color_and_opacity_edits_share_one_straight_source_in_either_order() -> Result<()> {
+        let mut textures = fixture();
+        let base = textures.png("base", [4, 4], true, |i| {
+            if i % 2 == 0 {
+                [255, 0, 0, 0]
+            } else {
+                [0, 0, 255, 255]
+            }
+        })?;
+        let layout = serde_json::from_value(json!({"tiles":[
+            {"number":1001,"color":"#00ff00"},
+            {"number":1002,"maps":{"alpha":{"color":"#333333"}}}
+        ]}))?;
+        for tiles in [[1001, 1002], [1002, 1001]] {
+            let mut materials = vec![
+                object(json!({"alphaMode":"MASK","pbrMetallicRoughness":{
+                    "baseColorTexture":base,"baseColorFactor":[1,1,1,0.25]
+                }}))?;
+                2
+            ];
+            bake(
+                &mut materials,
+                &layout,
+                &tiles.map(Grid::tile),
+                Some(2),
+                None,
+                &mut textures,
+            )?;
+            for (material, tile) in materials.iter().zip(tiles) {
+                let pbr = required(material, "pbrMetallicRoughness")?;
+                let color = textures.retained(&required(&pbr, "baseColorTexture")?)?;
+                assert_eq!(
+                    color.pixel(0, 0),
+                    if tile == 1001 {
+                        [0, 255, 0, 32]
+                    } else {
+                        [188, 0, 188, 51]
+                    }
+                );
+            }
         }
         Ok(())
     }

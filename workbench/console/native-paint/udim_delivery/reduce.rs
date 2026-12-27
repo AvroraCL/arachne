@@ -14,19 +14,57 @@ fn footprint(i: usize, input: usize, output: usize) -> impl Iterator<Item = (usi
 }
 
 pub(super) fn fit(image: Image, side: usize, channel: &str, alpha: bool) -> Image {
-    let [w, h] = image.size;
-    let [width, height] = image.size.map(|n| n.min(side));
-    if [width, height] == image.size {
+    if image.size.iter().all(|&n| n <= side) {
         return image;
     }
+    reduce(
+        &image,
+        side,
+        channel,
+        if alpha {
+            Alpha::Coverage
+        } else {
+            Alpha::Ignore
+        },
+    )
+}
+
+// When a new mask reveals the old color, the source's old coverage must
+// not weight that color. Split variants either keep their original map or
+// replace at least one channel, so a single straight RGBA sheet serves all.
+// Only a mixed atlas also needs coverage-weighted RGB for untouched cells.
+pub(super) fn masked(image: Image, side: usize, mixed: bool) -> (Image, Option<Image>) {
+    if image.color_type() != png::ColorType::Rgba || image.size.iter().all(|&n| n <= side) {
+        return (fit(image, side, "color", true), None);
+    }
+    if mixed {
+        let rgb = reduce(&image, side, "color", Alpha::Ignore);
+        (reduce(&image, side, "color", Alpha::Coverage), Some(rgb))
+    } else {
+        (reduce(&image, side, "color", Alpha::Separate), None)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Alpha {
+    Ignore,
+    Coverage,
+    Separate,
+}
+
+fn reduce(image: &Image, side: usize, channel: &str, alpha: Alpha) -> Image {
+    let [w, h] = image.size;
+    let [width, height] = image.size.map(|n| n.min(side));
     let srgb = matches!(channel, "color" | "emission");
     let table = texture_decode_table(srgb);
     // For integral reductions of a color/data tile the weight is constant.
     // Fold it into the transfer table and stream contiguous RGBA scanlines
     // in the same accumulation order as the fractional coverage path.
-    let uniform =
-        (!alpha && w % width == 0 && h % height == 0 && image.color_type() == png::ColorType::Rgba)
-            .then(|| table.map(|c| f64::from(c) * ((width * height) as f64 * 255.)));
+    let uniform = (alpha == Alpha::Ignore
+        && w % width == 0
+        && h % height == 0
+        && image.color_type() == png::ColorType::Rgba)
+        .then(|| table.map(|c| f64::from(c) * ((width * height) as f64 * 255.)));
     let mut pixels = vec![[0; 4]; width * height];
     let render = |first: usize, buffer: &mut [[u8; 4]]| {
         let mut sums = vec![[0.; 3]; if uniform.is_some() { width } else { 0 }];
@@ -47,6 +85,7 @@ pub(super) fn fit(image: Image, side: usize, channel: &str, alpha: bool) -> Imag
                 }
             }
             for (x, result) in dst.iter_mut().enumerate() {
+                let mut coverage = 0.;
                 let (rgb, total) = if let Some(sum) = sums.get(x) {
                     (*sum, (w * h) as f64 * 255.)
                 } else {
@@ -55,7 +94,14 @@ pub(super) fn fit(image: Image, side: usize, channel: &str, alpha: bool) -> Imag
                     for (v, wy) in footprint(y, h, height) {
                         for (u, wx) in footprint(x, w, width) {
                             let pixel = image.pixel(u, v);
-                            let a = if alpha { pixel[3] } else { 255 };
+                            if alpha == Alpha::Separate {
+                                coverage += wx * wy * f64::from(pixel[3]);
+                            }
+                            let a = if alpha == Alpha::Coverage {
+                                pixel[3]
+                            } else {
+                                255
+                            };
                             let weight = wx * wy * f64::from(a);
                             total += weight;
                             for c in 0..3 {
@@ -85,7 +131,12 @@ pub(super) fn fit(image: Image, side: usize, channel: &str, alpha: bool) -> Imag
                         unit_byte(c)
                     }
                 });
-                *result = [r, g, b, (total / (w * h) as f64).round() as u8];
+                let opacity = if alpha == Alpha::Separate {
+                    coverage
+                } else {
+                    total
+                };
+                *result = [r, g, b, (opacity / (w * h) as f64).round() as u8];
             }
         }
     };

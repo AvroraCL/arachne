@@ -33,6 +33,9 @@ const shell=file.doc.materials.find(m=>m.name===name);
 const maps={roughness:{color:'#808080'}};
 async function sampleTexture(rgb){
   const png=await sharp(Buffer.from(rgb),{raw:{width:1,height:1,channels:rgb.length}}).png().toBuffer();
+  return embed(png);
+}
+function embed(png){
   const source=(file.doc.images??=[]).push({bufferView:writerGLB.append(png),mimeType:'image/png'})-1;
   return (file.doc.textures??=[]).push({source})-1;
 }
@@ -67,12 +70,24 @@ if(normalPage){
   shell.normalTexture={index:await sampleTexture([213,128,224]),scale:0};
   maps.normal={color:'#d580e0'};
 }
-const bytes=writerGLB.finish(),input=path.join(tmp.path,'two.glb'),out=path.join(tmp.path,'atlas.glb');
-const cfg=path.join(tmp.path,'in.json');
-const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 // A single-pixel stripe pattern disappears under nearest-neighbor halving.
 const detail=Buffer.alloc(512*512*3,255);
 for(let i=0;i<detail.length;i+=3)detail[i]=(i/3)%2?0:48;
+const reveal=process.argv.includes('--reveal');
+if(reveal){
+  // A new opacity page reveals previously invisible cyan stripes. Half
+  // resolution must recover R=32, not the old opaque texels alone (R=0).
+  const rgba=Buffer.alloc(512*512*4);
+  for(let i=0;i<512*512;i++)rgba.set([detail[i*3],255,255,i%2?255:0],4*i);
+  const png=await sharp(rgba,{raw:{width:512,height:512,channels:4}}).png().toBuffer();
+  shell.pbrMetallicRoughness.baseColorFactor=[1,1,1,1];
+  shell.pbrMetallicRoughness.baseColorTexture={index:embed(png)};
+  shell.alphaMode='BLEND';
+  maps.alpha={color:'#bbbbbb'};
+}
+const bytes=writerGLB.finish(),input=path.join(tmp.path,'two.glb'),out=path.join(tmp.path,'atlas.glb');
+const cfg=path.join(tmp.path,'in.json');
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const cyan=await sharp(detail,{raw:{width:512,height:512,channels:3}}).png().toBuffer();
 const asset=sha(cyan);
 await fs.writeFile(path.join(tmp.path,'cyan.png'),cyan);
@@ -80,7 +95,7 @@ await fs.writeFile(input,bytes);
 await fs.writeFile(cfg,JSON.stringify({model:{file:input,sha256:sha(bytes),uvSha256:''},revision:d.revision,out,textureSize:512,renderUdimTiles,
   material:name,bake:{files:{},activeChannels:[]},textureRoot:tmp.path,textureSetBakes:{},
   assetFiles:{assetRoot:tmp.path,assets:{[asset]:{file:'cyan.png'}}},
-  textureLayout:{[name]:{tiles:[{number:sparse?1501:1001,color:'#ff0000'},{number:sparse?1510:1002,asset,maps}]}}}));
+  textureLayout:{[name]:{tiles:[{number:sparse?1501:1001,color:'#ff0000'},{number:sparse?1510:1002,asset:reveal?undefined:asset,maps}]}}}));
 // Exercise the same verified bake delivery path used by renderPaintFrame.
 execFileSync(paintToolsExecutable(),[renderUdimTiles?'export-baked-glb':'model-glb',cfg]);
 const exported=unpack(await fs.readFile(out)),{doc,bin}=exported;
@@ -95,11 +110,11 @@ const image=texture(slots.at(-1),'baseColorTexture');
 const {width,height}=await image.metadata();
 console.log('M-01 UDIM',split?'render tile':crossing?'crossing atlas':'atlas',width,height,'pixels');
 assert.deepEqual([width,height],[512,split?512:256]);
-if(opacityPage){
+if(opacityPage||reveal){
   const shared=await texture(slots[0],'baseColorTexture').ensureAlpha().raw().toBuffer();
   const local=await texture(slots.at(-1),'baseColorTexture').ensureAlpha().raw().toBuffer();
   console.log('M-01 source and local coverage',shared[3],local.at(-1));
-  assert.equal(shared[3],255);
+  assert.equal(shared[3],reveal?(split?0:128):255);
   assert.equal(local.at(-1),187);
   assert.equal(doc.materials[slots.at(-1)].alphaMode,'BLEND');
 }
