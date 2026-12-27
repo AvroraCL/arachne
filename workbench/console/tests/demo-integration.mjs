@@ -131,8 +131,12 @@ try{
   await page.getByRole('button',{name:'显示叠加层',exact:true}).first().click();
   await render.click();
   const canvas=viewport.locator('canvas').first();
-  // Inspect the WebGL image without viewport DOM labels or interactive overlays.
-  const imageOptions={style:'.editor-viewport canvas ~ *, .editor-viewport > :not(canvas) { visibility:hidden !important; }'};
+  // The axis gizmo is a sibling of the viewport and still tracks navigation
+  // when tracing is paused. Compare the frozen WebGL image, not the tool UI.
+  const imageOptions={style:`
+    .editor-viewport-stage > :not(.editor-viewport),
+    .editor-viewport > :not(canvas) { opacity:0 !important; }
+  `};
   const phase=value=>viewport.locator('xpath=self::*[@data-render-phase="'+value+'"]');
   try{
     await phase('ready').waitFor({timeout:90000});
