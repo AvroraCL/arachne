@@ -379,7 +379,16 @@ impl PaintSession {
     pub fn previews(
         &self, slots: &[String], side: u32, mut emit: impl FnMut(&str, &[u8]) -> Result<()>,
     ) -> Result<()> {
-        let body = |slot:&str| json!({
+        self.previews_sized(slots, |_| Ok(side), |slot, _, frame| emit(slot, frame))
+    }
+
+    pub fn previews_sized(
+        &self,
+        slots: &[String],
+        side_for: impl Fn(&str) -> Result<u32>,
+        mut emit: impl FnMut(&str, u32, &[u8]) -> Result<()>,
+    ) -> Result<()> {
+        let body = |slot: &str, side: u32| json!({
             "revision":self.revision,"textureSet":slot,"format":"pbr8","resolution":side,
             "tileBase":!slots.is_empty()
         });
@@ -392,7 +401,8 @@ impl PaintSession {
                     &all
                 } else { slots };
                 for slot in selected {
-                    emit(slot,&client.post_preview(&self.id, &body(slot))?)?;
+                    let side = side_for(slot)?;
+                    emit(slot, side, &client.post_preview(&self.id, &body(slot, side))?)?;
                 }
             }
             PaintService::Offline { data, .. } => {
@@ -415,14 +425,15 @@ impl PaintSession {
                 } else { slots };
                 drop(raw);
                 for slot in selected {
+                    let side = side_for(slot)?;
                     if let Some(batch) = native.as_mut() {
                         if let Some(frame) = batch.frame(slot, side)? {
-                            emit(slot,&frame)?;
+                            emit(slot, side, &frame)?;
                             continue;
                         }
                     }
-                    let request = json!({"id":self.id,"preview":body(slot)});
-                    emit(slot,&pipe_bytes(offline_command(data)?, &request)?)?;
+                    let request = json!({"id":self.id,"preview":body(slot, side)});
+                    emit(slot, side, &pipe_bytes(offline_command(data)?, &request)?)?;
                 }
             }
         }

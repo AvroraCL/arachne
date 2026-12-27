@@ -91,3 +91,19 @@ const persisted=path.join(tmp.path,'persisted.png');
 await preview(persisted,'--slot',slot);
 assert.ok(pixels.equals(await fs.readFile(persisted)));
 console.log('PASS M-01 untouched GLB slot, embedded opacity and PBR maps, failure cleanup, material fork and first edit');
+
+// Mix a mapped 80x40 source and a fallback 512x512 stack in one snapshot.
+// Reusing the decoder must not reuse another slot's crop, size or coverage.
+const mixed=path.join(tmp.path,'mixed'),fallback=fresh.source.material;
+const crop=['--crop','0.125,0.25,0.875,0.75'];
+const batch=await cli('material','preview','--project',project,'--slot',slot,'--slot',fallback,
+  '--size','original',...crop,'--output',mixed);
+assert.deepEqual(batch.slots.map(row=>[row.slot,row.size,!!row.sizeFallback]),[
+  [slot,[60,20],false],[fallback,[384,256],true]
+]);
+for(const [i,name,size] of [[0,slot,'80x40'],[1,fallback,'512']]){
+  const one=path.join(tmp.path,'single-'+i+'.png');
+  await cli('material','preview','--project',project,'--slot',name,'--size',size,...crop,'--output',one);
+  assert.ok((await fs.readFile(one)).equals(await fs.readFile(path.join(mixed,batch.slots[i].files.color))));
+}
+console.log('PASS M-01 mixed original dimensions, crop and per-slot PNG equality');

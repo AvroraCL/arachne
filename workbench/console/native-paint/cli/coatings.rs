@@ -347,13 +347,37 @@ pub fn preview(project: Option<&str>, data: Option<PathBuf>, args: Preview) -> R
     if !single_file {
         out.directory(&args.output)?;
     }
-    let mut render = |slots: &[String], size: [u32; 2], fallback: bool| -> Result<()> {
-        let [w, h] = size;
-        // Use a supported coverage atlas, then downsample to the requested dimensions.
-        let side = [256, 512, 2048, 4096]
+    // Resolve sizes once, then stream all slots through one verified snapshot.
+    // Drop the project JSON before opening the native preview cache.
+    let mut slots = args.slot;
+    let mut originals = BTreeMap::new();
+    if matches!(args.size, PreviewSize::Original) {
+        let doc = session.document()?;
+        if args.all_slots {
+            slots = registered_scene::all_texture_sets(&doc)?;
+        }
+        for slot in &slots {
+            if let Some(size) = original_size(&doc, slot) {
+                originals.insert(slot.as_str(), size);
+            }
+        }
+    }
+    let size_for = |slot: &str| match args.size {
+        PreviewSize::Fixed(size) => (size, false),
+        PreviewSize::Original => originals
+            .get(slot)
+            .map_or(([512, 512], true), |&size| (size, false)),
+    };
+    let side_for = |slot: &str| -> Result<u32> {
+        let ([w, h], _) = size_for(slot);
+        [256, 512, 2048, 4096]
             .into_iter()
             .find(|&n| n >= w.max(h))
-            .ok_or("预览尺寸无效")?;
+            .ok_or_else(|| "预览尺寸无效".into())
+    };
+    session.previews_sized(&slots, side_for, |slot, side, frame| {
+        let (size, fallback) = size_for(slot);
+        let [w, h] = size;
         let crop = bounds
             .map(|[l, t, r, b]| {
                 [
@@ -378,60 +402,37 @@ pub fn preview(project: Option<&str>, data: Option<PathBuf>, args: Preview) -> R
                 .unwrap()
                 .extend(dimensions.as_object().unwrap().clone());
         }
-        session.previews(slots, side, |slot, frame| {
-            // Slot names are arbitrary user input. Only an ordinal goes into the path.
-            let mut dir = PathBuf::new();
-            if batch {
-                dir.push(format!("{:03}", rows.len() + 1));
-                out.directory(&args.output.join(&dir))?;
-            }
-            let mut files = BTreeMap::new();
-            for &channel in &channels {
-                let relative = dir.join(format!("{channel}.png"));
-                let path = if single_file {
-                    args.output.clone()
-                } else {
-                    args.output.join(&relative)
-                };
-                let png = arachne_paint::preview_sized_png(side, frame, channel, size, crop)?;
-                out.write(&path, &png)?;
-                files.insert(channel, if batch { relative } else { path });
-            }
-            if batch {
-                let mut row = dimensions.clone();
-                row["slot"] = json!(slot);
-                row["files"] = json!(files);
-                rows.push(row);
+        // Slot names are arbitrary user input. Only an ordinal goes into the path.
+        let mut dir = PathBuf::new();
+        if batch {
+            dir.push(format!("{:03}", rows.len() + 1));
+            out.directory(&args.output.join(&dir))?;
+        }
+        let mut files = BTreeMap::new();
+        for &channel in &channels {
+            let relative = dir.join(format!("{channel}.png"));
+            let path = if single_file {
+                args.output.clone()
             } else {
-                receipt["slot"] = json!(slot);
-                if !single_file {
-                    receipt["files"] = json!(files);
-                }
-            }
-            Ok(())
-        })
-    };
-    match args.size {
-        PreviewSize::Fixed(size) => render(&args.slot, size, false)?,
-        PreviewSize::Original => {
-            let doc = session.document()?;
-            let all;
-            let slots = if args.all_slots {
-                all = registered_scene::all_texture_sets(&doc)?;
-                &all
-            } else {
-                &args.slot
+                args.output.join(&relative)
             };
-            for slot in slots {
-                let size = original_size(&doc, slot);
-                render(
-                    std::slice::from_ref(slot),
-                    size.unwrap_or([512, 512]),
-                    size.is_none(),
-                )?;
+            let png = arachne_paint::preview_sized_png(side, frame, channel, size, crop)?;
+            out.write(&path, &png)?;
+            files.insert(channel, if batch { relative } else { path });
+        }
+        if batch {
+            let mut row = dimensions.clone();
+            row["slot"] = json!(slot);
+            row["files"] = json!(files);
+            rows.push(row);
+        } else {
+            receipt["slot"] = json!(slot);
+            if !single_file {
+                receipt["files"] = json!(files);
             }
         }
-    }
+        Ok(())
+    })?;
     if batch {
         receipt["slots"] = Value::Array(rows);
         let manifest = args.output.join("previews.json");
