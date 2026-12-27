@@ -1,5 +1,7 @@
 //! Complete drawing previews and snapshot PNGs from the native compositor.
 
+mod uv_mask;
+
 use crate::asset_png::{stage_project_png, Asset};
 use crate::color_pixels::ColorEncoding;
 use crate::curve_histogram::write_histogram;
@@ -110,8 +112,8 @@ pub fn prepare_document_asset(input: impl Read, folder: &Path) -> Result<Asset> 
     if let Some(id) = request.mask_layer_id.as_deref() {
         let mut drawing = request.document;
         drawing.merge_documents();
-        let image = drawing.embedded_documents.get(&drawing.image_document_id);
-        if request.png_depth != Some(16) || !image.is_some_and(|board| board["bitDepth"] == 16) {
+        let image = drawing.embedded_documents.get(&drawing.image_document_id).ok_or("找不到图像文档")?;
+        if request.png_depth != Some(16) || image["bitDepth"] != 16 {
             return Err("选区快照需要 16 位蒙版".into());
         }
         // Commit only visible coverage. Reuse PSD/PNG's native grayscale
@@ -119,7 +121,7 @@ pub fn prepare_document_asset(input: impl Read, folder: &Path) -> Result<Asset> 
         let mut out = BufWriter::new(File::create(&file)?);
         if let Some(stack) = request.native_mask_stack {
             stack.write_png(&drawing, &mut out)?;
-        } else {
+        } else if id != "uvSelectionMask" || !uv_mask::write(image, &mut out)? {
             crate::layered::write_mask_export(&drawing, id, &mut out)?;
         }
         out.flush()?;

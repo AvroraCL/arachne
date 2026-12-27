@@ -63,10 +63,20 @@ await withUVBrowser(async({base,project,page,a,until,data})=>{
     }
     console.log('PASS 8K archive reopen and both selection assets');
   };
+  let started,submitted;
+  page.on('request',r=>{
+    if(started&&r.url().endsWith('/paint/commands')&&r.postData()?.includes('saveUVSelection')){
+      submitted=r;
+      console.log('UV command sent',Math.round(performance.now()-started),'ms after acceptance');
+    }
+  });
+  page.on('response',r=>{
+    if(r.request()===submitted)console.log('UV command response',r.status(),Math.round(performance.now()-started),'ms after acceptance');
+  });
   const create=async accept=>{
     const prompt=page.waitForEvent('dialog',{timeout:8000}).then(async dialog=>{
       console.log('Confirm',accept,dialog.message());
-      if(accept)await dialog.accept();else await dialog.dismiss();
+      if(accept){started=performance.now();await dialog.accept();}else await dialog.dismiss();
     });
     await a.menu('所选 UV 转绘制选区');
     await menu('按所选 UV 新建画板');await prompt;
@@ -94,6 +104,8 @@ await withUVBrowser(async({base,project,page,a,until,data})=>{
     await create(true);
     try{await board.locator('img.document-uv-guide').waitFor({timeout:20000});}
     catch(e){console.log((await page.locator('body').innerText()).slice(-650));throw e;}
+    console.log('UV board visible',Math.round(performance.now()-started),'ms after acceptance');
+    started=0;
     const created=await read();
     assert.equal(created.revision,before.revision+1);
     const [[id,image]]=Object.entries(created.paint.imageDocuments);
