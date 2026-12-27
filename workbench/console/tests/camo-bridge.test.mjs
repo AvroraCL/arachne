@@ -113,9 +113,14 @@ if(process.env.ARACHNE_CAMO_SMOKE==='1'||
     page.setDefaultTimeout(15000);
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
+    // Standalone panel, same module graph as the shipping workbench.
+    // Keep the local routes narrow and let the real import map resolve bare dependencies.
+    const shell=await readFile(new URL('../public/paint.html',import.meta.url),'utf8');
+    const importMap=shell.match(/<script type="importmap">[\s\S]*?<\/script>/)?.[0];
+    assert.ok(importMap,'Missing workbench import map');
     let revision=8;
     const html=`<!doctype html><meta charset="utf-8">
-      <script type="importmap">{"imports":{"three":"/three.module.js","three/addons/":"/addons/"}}</script>
+      ${importMap}
       <div id="panel"></div><script type="module">
       import {texturePanel} from './texture-panel.mjs';
       import {connectExtensions} from './extension-center.mjs';
@@ -143,14 +148,17 @@ if(process.env.ARACHNE_CAMO_SMOKE==='1'||
       if(pathname==='/api/projects/demo')return route.fulfill({json:{revision}});
       let file;
       if(/^\/[\w-]+\.(mjs|wasm)$/.test(pathname))file='../public'+pathname;
-      if(['/three.module.js','/three.core.js'].includes(pathname))file='../node_modules/three/build'+pathname;
-      if(pathname==='/addons/libs/fflate.module.js')file='../node_modules/three/examples/jsm/libs/fflate.module.js';
+      if(['/vendor/three/build/three.module.js','/vendor/three/build/three.core.js',
+          '/vendor/three/examples/jsm/libs/fflate.module.js','/vendor/three-mesh-bvh/build/index.module.js']
+          .includes(pathname))file='../node_modules/'+pathname.slice('/vendor/'.length);
       if(!file)return route.abort();
       return route.fulfill({body:await readFile(new URL(file,import.meta.url)),
         contentType:file.endsWith('.wasm')?'application/wasm':'text/javascript'});
     });
-    await page.goto('https://camo.test/');
-    await page.waitForFunction(()=>document.documentElement.dataset.aep==='sample');
+    await Promise.race([
+      page.waitForEvent('pageerror').then(error=>{throw error;}),
+      page.goto('https://camo.test/').then(()=>page.waitForFunction(()=>document.documentElement.dataset.aep==='sample'))
+    ]);
     await page.locator('[data-flow="texture.expand"]').click();
     await page.getByRole('button',{name:'Camo Translator',exact:true}).click();
     await page.locator('dialog input[type=file]').setInputFiles(join(tmp,'projects','Swatches','prepare-report.json'));
