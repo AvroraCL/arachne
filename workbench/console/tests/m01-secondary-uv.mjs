@@ -354,6 +354,7 @@ async function verifyBinding(project,packed,pristine=false){
       await verifyTraceBinding(page);
       await verifyOcclusion(page);
       await verifyPageOpacity(page);
+      await verifyPageHeight(page);
     }
     const studio=await page.evaluate(async doc=>{
       const answer=await fetch('/api/extensions',{method:'POST',headers:{'Content-Type':'application/json','X-Arachne-Panel':'extensions'},
@@ -619,4 +620,83 @@ async function verifyPageOpacity(page){
   const expected=[true,false,false,true,false,true,false,true,false,true,true,false];
   for(const [i,counts] of frames.entries())for(const c of counts)
     assert.ok(expected[i]?c>100:c===0,'UDIM cutout '+i+' '+counts);
+}
+
+// A linear height ramp tilts the surface like a known tangent-space normal.
+// Compare in each renderer's own color space, using the original M-01 mesh.
+async function verifyPageHeight(page){
+  const result=await page.evaluate(async()=>{
+    const T=await import('three');
+    const {createPathTracingEngine}=await import('/path-tracing-engine.mjs');
+    const {useRenderTextureAtlas}=await import('/render-texture-atlas.mjs');
+    const renderer=new T.WebGLRenderer();
+    renderer.setSize(40,40);
+    const {engine}=await createPathTracingEngine(renderer);
+    const atlas=useRenderTextureAtlas(engine,renderer,null,{shared:true,sequence:true});
+    engine.renderToCanvas=false;engine.tiles.set(1,1);engine.textureSize.set(64,64);
+    const {geometry:source,matrixWorld}=window.lastSignal;
+    const geometry=source.clone().applyMatrix4(matrixWorld),n=geometry.attributes.position.count;
+    const scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,.01,10);
+    const {pageBindings}=await import('/texture-page-bindings.mjs');
+    const uv=source.attributes.uv.clone();
+    for(let i=0;i<n;i++)uv.setXY(i,uv.getX(i)*.10+.17,uv.getY(i)*.10+.17);
+    geometry.setAttribute('uv',uv);
+    const mesh=new T.Mesh(geometry,null);
+    geometry.center();geometry.computeBoundingSphere();
+    mesh.scale.setScalar(.95/geometry.boundingSphere.radius);
+    scene.add(mesh);
+    camera.position.set(1,2,3);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+    scene.updateMatrixWorld();
+    const {traceTileCache}=await import('/trace-tiles.mjs');
+    const bind=pageBindings(),cache=traceTileCache(),edge=32;
+    const heights=new Uint8Array(edge*edge*4);
+    for(let i=0;i<edge**2;i++)heights.set([Math.max(0,Math.min(255,32*(i%edge-3))),0,0,255],i*4);
+    const hill=new T.DataTexture(heights,edge,edge);
+    hill.needsUpdate=true;
+    const plain=new T.DataTexture(new Uint8Array([128,128,255,255]),1,1);
+    // dH/du = 32 * 32 / 255, so multiplying by 0.05 yields a slope of 0.201.
+    const slope=new T.DataTexture(new Uint8Array([103,128,253,255]),1,1);
+    plain.needsUpdate=slope.needsUpdate=true;
+    const light=new T.DirectionalLight(0xffffff,4);
+    light.position.set(-2,3,1); scene.add(light);scene.updateMatrixWorld();
+    const target=new T.WebGLRenderTarget(40,40);
+    engine.stableNoise=true;
+    engine.bounces=1;
+    const frames=[];
+    try{
+      for(const [channel,tile,sheet] of [['normal',1001,plain],['normal',1001,slope],['height',1001,hill],['height',1002,hill],['normal',1001,plain]]){
+        const mat=new T.MeshStandardMaterial({side:T.DoubleSide,roughness:1,normalMap:plain});
+        const pages=[{number:tile,channel,index:0}];
+        bind(mat,{pages,tiles:pages,cols:1,cell:sheet.image.width,atlas:sheet});
+        mesh.material=mat;
+        renderer.setRenderTarget(target);renderer.render(scene,camera);
+        const raster=new Uint8Array(40*40*4);
+        renderer.readRenderTargetPixels(target,0,0,40,40,raster);
+        renderer.setRenderTarget(null);
+        mesh.material=cache.resolve(mat,geometry);
+        engine.setScene(scene,camera);
+        const start=performance.now();
+        do{
+          engine.renderSample();
+          if(performance.now()-start>60000)throw Error('等待 M-01 高度页光追超时');
+          if(engine.isCompiling)await new Promise(r=>setTimeout(r,12));
+        }while(engine.samples<2);
+        const traced=new Float32Array(40*40*4);
+        renderer.readRenderTargetPixels(engine.target,0,0,40,40,traced);
+        frames.push([raster,traced]);
+        mat.dispose();
+      }
+    }finally{
+      target.dispose();hill.dispose();plain.dispose();slope.dispose();geometry.dispose();
+      cache.prune(true);atlas.dispose();engine.dispose();renderer.dispose();
+    }
+    const diff=(a,b)=>frames[a].map((pixels,p)=>pixels.reduce((s,v,i)=>s+Math.abs(v-frames[b][p][i]),0));
+    // The first frame warms up the tracer's light table.
+    return {manual:diff(1,4),height:diff(2,4),fallback:diff(3,4),error:diff(1,2)};
+  });
+  console.log('M-01 height page',JSON.stringify(result));
+  for(const i of [0,1]){
+    assert.ok(result.manual[i]>1&&result.error[i]<result.manual[i]*.15,'local height should match tangent normal');
+    assert.ok(result.fallback[i]<.001,'other tiles keep the shared normal');
+  }
 }
