@@ -60,14 +60,16 @@ pub struct GradientSelection {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Clip<'a> {
+    raster: usize,
     bytes: Option<&'a [u8]>,
     window: [usize; 4],
     weighted: bool,
 }
 
 impl<'a> Clip<'a> {
-    pub(crate) fn selection(selection: &'a crate::uv_selection::Selection) -> Self {
+    pub(crate) fn selection(selection: &'a crate::uv_selection::Selection, raster: usize) -> Self {
         Self {
+            raster,
             bytes: selection.bytes(),
             window: selection.window(),
             weighted: selection.weighted(),
@@ -98,7 +100,8 @@ impl<'a> Clip<'a> {
         )
     }
 
-    fn interpolated(&self, size: usize, u: f64, v: f64) -> f32 {
+    fn interpolated(&self, u: f64, v: f64) -> f32 {
+        let size = self.raster;
         let x = u * size as f64 - 0.5;
         let y = (1.0 - v) * size as f64 - 0.5;
         let (left, bottom) = (x.floor(), y.floor());
@@ -185,7 +188,7 @@ pub(crate) fn gradient_pixels<'a>(
             let (u, v) = transform.map_or((u, v), |space| to_space(u, v, space));
             let weight = clip.map_or(1.0, |clip| {
                 if transform.is_some() {
-                    clip.interpolated(grid[0], u, v)
+                    clip.interpolated(u, v)
                 } else {
                     (f64::from(clip.coverage(col, row)) / 255.0) as f32
                 }
@@ -223,6 +226,8 @@ pub unsafe extern "C" fn arachne_image_gradient_v2(
             selection.as_ref().map(|source| {
                 let [left, right, bottom, top] = source.window;
                 Clip {
+                    // The low-level ABI supplies window-local selection bytes.
+                    raster: grid[0],
                     bytes: (!source.bytes.is_null())
                         .then(|| from_raw_parts(source.bytes, (right - left) * (top - bottom))),
                     window: source.window,

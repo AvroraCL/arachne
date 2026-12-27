@@ -612,6 +612,39 @@ impl<'a> MaskProjection<'a> {
         }
     }
 
+    pub(crate) fn affine_source_grid(grid: [usize; 4], current: Space, authored: Space) -> [usize; 4] {
+        Self { grid, current, authored, steps: Vec::new() }.source_grid()
+    }
+
+    /// Smallest square needed for bilinear reads in the authored raster.
+    pub(crate) fn source_grid(&mut self) -> [usize; 4] {
+        let [side, raster, ..] = self.grid;
+        if side == raster {
+            return self.grid;
+        }
+        let mut low = [raster; 2];
+        let mut high = [0; 2];
+        let mut include = |_: usize, (u, v): (f64, f64)| {
+            for (axis, pos) in [u, 1.0 - v].into_iter().enumerate() {
+                // Leave both bilinear neighbours, including rounding at texel edges.
+                let center = ((pos * raster as f64) as usize).min(raster);
+                low[axis] = low[axis].min(center.saturating_sub(1));
+                high[axis] = high[axis].max((center + 2).min(raster));
+            }
+        };
+        let n = side as isize;
+        if self.steps.is_empty() {
+            // The extrema of an affine map occur at corners.
+            self.coordinates([0, n - 1, n * (n - 1), n * n - 1].into_iter(), include);
+        } else {
+            // Mesh/perspective mappings can fold back or overshoot internally.
+            // Visit the actual output samples rather than guessing a margin.
+            self.coordinates(0..n * n, &mut include);
+        }
+        let size = (high[0] - low[0]).max(high[1] - low[1]);
+        [size, raster, low[0].min(raster - size), low[1].min(raster - size)]
+    }
+
     pub(crate) fn coordinates(
         &mut self,
         ids: impl Iterator<Item = isize>,

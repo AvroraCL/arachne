@@ -79,16 +79,15 @@ fn padded_window_at<'a>(
     let mut moved = Vec::new();
     for (index, entry) in authored {
         filter_padding += crate::filter_footprint::filter_margin(&entry["adjustment"], density)?;
-        // Without a clip, the gradient already uses full-raster UVs. A
-        // transformed clip still needs its original selection coordinates.
-        if (!entry["gradientTransform"].is_null() && !entry["gradient"]["clip"].is_null())
-            || ((has_mask_warps(entry) || !entry["maskTransform"].is_null())
-                && !entry["maskGradient"]["clip"].is_null())
+        if (has_mask_warps(entry) || !entry["maskTransform"].is_null())
+            && !entry["maskGradient"]["clip"].is_null()
         {
             return None;
         }
-        let mut feather = entry["gradient"]["feather"].as_f64().unwrap_or(0.0)
-            .max(entry["maskGradient"]["feather"].as_f64().unwrap_or(0.0));
+        let mut feather = entry["maskGradient"]["feather"].as_f64().unwrap_or(0.0);
+        if entry["gradientTransform"].is_null() {
+            feather = feather.max(entry["gradient"]["feather"].as_f64().unwrap_or(0.0));
+        }
         if let Some(strokes) = entry["maskStrokes"].as_array() {
             let strokes = decode_strokes::<MaskStroke>(strokes).ok()?;
             feather = feather.max(mask_selection_feather(&strokes));
@@ -773,18 +772,38 @@ fn selection_halo(feather: f64) -> usize {
 fn mask_stroke_grid(
     mask: &AuthoredMask, space: [f64; 6], step: usize, group: &[MaskStroke],
 ) -> [usize; 4] {
-    let grid @ [side, raster, left, top] = mask.source_grid(space, step);
+    let grid @ [side, raster, ..] = mask.source_grid(space, step);
     // Direct replay uses destination IDs and its halo is already included.
     if side == raster || (space == mask.current && step == mask.warps.len()) {
         return grid;
     }
     // After transforming a mask, feathering still happens in the original
     // stroke grid. The mapped source window only includes bilinear neighbors.
-    let feather = mask_selection_feather(group).min(256.0);
-    let pad = selection_halo(feather * raster as f64 / EDITING_SIDE as f64);
+    padded_source_grid(grid, mask_selection_feather(group))
+}
+
+fn padded_source_grid([side, raster, left, top]: [usize; 4], feather: f64) -> [usize; 4] {
+    let pad = selection_halo(feather.min(256.0) * raster as f64 / EDITING_SIDE as f64);
     let span = (side + 2 * pad).min(raster);
     let start = |v: usize| v.saturating_sub(pad).min(raster - span);
     [span, raster, start(left), start(top)]
+}
+
+// Mapped gradients read their selection in the original raster. Keep
+// only the needed texels, but index them in global coordinates so that
+// interpolation uses exactly the same taps as a full-canvas render.
+fn gradient_selection(
+    sources: &mut StrokeSources<'_>, rect: [f64; 4], shape: &SelectionShape,
+    grid: [usize; 4], mapped: bool,
+) -> Result<Selection> {
+    let grid = if mapped { padded_source_grid(grid, shape.feather) } else { grid };
+    let mut clip = sources.take_selection(grid, rect, shape)?;
+    if mapped {
+        let [_, _, x, y] = grid;
+        let [y0, y1, x0, x1] = clip.bounds;
+        clip.bounds = [y0 + y, y1 + y, x0 + x, x1 + x];
+    }
+    Ok(clip)
 }
 
 #[derive(Deserialize)]
@@ -1560,12 +1579,22 @@ impl Canvas<'_> {
                 } else {
                     None
                 });
-                let selection = rect
-                    .map(|rect| sources.selection(self.grid, rect, &spec.selection))
-                    .transpose()?;
-                let bounds = gradient_bounds(side, selection.map(|clip| clip.bounds), transform);
+                let [_, raster, ox, oy] = self.grid;
+                let selection = rect.map(|rect| {
+                    let grid = transform.map_or(self.grid, |space| {
+                        crate::sampling::MaskProjection::affine_source_grid(self.grid, space, DEFAULT_MASK_SPACE)
+                    });
+                    gradient_selection(&mut sources, rect, &spec.selection, grid, transform.is_some())
+                }).transpose()?;
+                let authored = selection.as_ref().map(|clip| clip.bounds);
+                let bounds = if transform.is_some() && side != raster {
+                    let full = gradient_bounds(raster, authored, transform);
+                    std::array::from_fn(|i| full[i].saturating_sub(if i < 2 { oy } else { ox }).min(side))
+                } else {
+                    gradient_bounds(side, authored, transform)
+                };
                 let clip = if shaped || transform.is_some() {
-                    selection.map(Clip::selection)
+                    selection.as_ref().map(|s| Clip::selection(s, raster))
                 } else {
                     None
                 };

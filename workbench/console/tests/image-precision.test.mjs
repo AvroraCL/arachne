@@ -344,6 +344,19 @@ test('native gradient detail keeps feathered color and mask clips across adjoini
   }
 });
 
+test('8K transformed gradient samples its original polygon and feather in both neighboring tiles',async()=>{
+  const {paint,edit,check}=nativeSelectionBoard();
+  edit({action:'addLayer',kind:'gradient',layerId:'ramp',patch:{gradient:{
+    kind:'linear',start:[.25,.48],end:[.76,.59],colors:['#f58967','#5d3daf'],alpha:[.8,.38],
+    clip:[.35,.42,.65,.58],polygon:[[.35,.42],[.65,.58],[.35,.58]],feather:9.25
+  }}});
+  const layer=paint.imageDocuments.art.layers[0];
+  for(const gradientTransform of [[.9,.07,-.03,.81,.065,.06],[-1,0,0,1,1,0]]){
+    layer.gradientTransform=gradientTransform;
+    await check([[4009,9,87,81],[4096,9,97,81],[4095,63,3,3]]);
+  }
+});
+
 test('native zoom skips hidden stacks while a mask-only request can inspect their original pixels',()=>{
   const {paint,edit}=nativeSelectionBoard();
   const doc={paint,revision:1},origin={documentId:'art',revision:1,nativeRegion:[4063,23,79,83]};
