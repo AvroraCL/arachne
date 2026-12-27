@@ -23,6 +23,10 @@ Final path tracing reads tiles separately when each primitive of a material fits
 
 Zoom out for a smaller viewport texture. Zoom in and pause to load base color detail near the pointer. The status bar reports tracked texture memory, estimated GPU texture memory and disk cache usage. Compressed previews use up to 48 MiB of RAM and 1 GiB of disk space. Clear Cache preserves projects and originals. 8K exports use additional temporary disk space for channel data and surface coordinates, released when the job ends.
 
+Click 贴图内存 in the status bar to see the UDIM preview size per tile. Each row shows the material, tile number or count and preview dimensions. Flat fills read 纯色. Source image dimensions, tile settings and the GPU budget determine the preview size. Changing the budget leaves the original files and export settings intact.
+
+If a tile fails to load, this panel identifies the material, tile and channel. Click 重新加载失败的瓦片 to retry. Animation export waits for all tiles before rendering the first uncached frame. If a source is still missing, restore it and resume the export.
+
 ### Repair individual tiles
 
 - Set 当前瓦片 to override the texture set resolution for painting and export. Original layer images are kept. Select 跟随纹理集 to inherit the set size again.

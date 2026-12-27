@@ -69,6 +69,31 @@ await withUVBrowser(async({base,project,page})=>{
   assert.deepEqual(trimReads,[trimURL],'a secondary material must not be reduced to a thumbnail');
   phase='broken';
   await assert.rejects(render(),/UDIM.*1001/);
+  if(process.argv.includes('--monitor')){
+    await page.goto(base+'/paint.html?project='+project);
+    await page.locator('[data-area-mode=material]:enabled').first().click();
+    await page.locator('.editor-viewport[data-state=ready]:visible').first().waitFor();
+    const stats=page.locator('button.texture-stats');
+    await page.locator('button.texture-stats.load-failed').waitFor();
+    await stats.click();
+    const panel=page.getByRole('region',{name:'贴图资源明细'});
+    const retry=panel.getByRole('button',{name:'重新加载失败的瓦片'});
+    await retry.waitFor();
+    const shot=async name=>{
+      if(process.env.ARACHNE_FILM_SHOT)await panel.screenshot({path:process.env.ARACHNE_FILM_SHOT+'.'+name+'.png'});
+    };
+    await shot('failed');
+    assert.match(await panel.innerText(),/UDIM 1001/);
+    phase='retry';
+    await retry.click();
+    await retry.waitFor({state:'hidden'});
+    const rows=panel.locator('.texture-stats-colors > span');
+    await rows.filter({hasText:'Porcelain'}).getByText('512 × 512',{exact:true}).first().waitFor();
+    await rows.filter({hasText:'Signal'}).getByText('1024 × 1024',{exact:true}).first().waitFor();
+    assert.doesNotMatch(await panel.innerText(),/加载失败|加载中/);
+    console.log('M-01 workbench monitor',await panel.locator('.texture-stats-colors').innerText());
+    await shot('retry');
+  }
   assert.equal((await (await fetch(route)).json()).revision,revision);
   console.log('PASS M-01 waits for UDIM pages, reuses them and rejects a missing page');
 });

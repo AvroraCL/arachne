@@ -358,6 +358,9 @@ footer:empty{display:none}
 .texture-stats-colors strong{margin-top:10px}
 .texture-stats-colors span span{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-right:8px}
 .texture-stats-colors b{flex:none}
+.texture-stats.load-failed::before{content:'瓦片加载失败';color:#f4c16d}
+.texture-stats-colors .load-failed b{color:#f4c16d}
+.texture-stats-detail button{margin-top:8px;width:100%}
 .texture-stats-detail p{font-size:var(--paint-font-caption,12px);color:#bbb;line-height:1.6;margin:9px 0 0}
 @media(max-width:1320px){.texture-stats span:not(:first-child){display:none}}
 @media(max-width:850px){.status-stats [data-stat=resources]{display:none}}

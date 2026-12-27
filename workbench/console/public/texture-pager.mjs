@@ -147,11 +147,15 @@ export function materialPager(host,request,hitAt){
     // the next camera frame. No pointer or camera work remains in that case.
     if(!local&&!remote&&timer!=null){clearTimeout(timer);timer=null;}
     if(detail.value)textures.push(detail.value);
-    updateTextureUsage(entries,entries.size?{textures,sources,slots:entries}:null);
+    updateTextureUsage(entries,entries.size?{textures,sources,slots:entries,retryFailed}:null);
+  }
+  function retryFailed(){
+    if(disposed||exporting)return;
+    for(const entry of entries.values())if(entry.failed&&!entry.loading)load(entry);
   }
   function load(entry){
     const {signal}=entry.controller;
-    entry.failed=null;
+    entry.failed=null;entry.retry=false;
     entry.loading=overview(doc.id,entry,signal,request).catch(error=>{
       if(!signal.aborted){entry.failed=error;console.warn(error.message);}
     }).finally(()=>{entry.loading=null;});

@@ -95,7 +95,22 @@ export function viewportColorSizes(){
     if(!slots)continue;
     for(const [name,slot] of slots){
       const image=slot.maps?.color?.image;
-      if(image&&!slot.tiles.length)rows.push([name,image.width,image.height]);
+      if(image&&!slot.atlas)rows.push([name,image.width,image.height]);
+    }
+  }
+  return rows;
+}
+
+export function viewportTileSizes(){
+  const rows=[];
+  for(const {slots} of views.values()){
+    if(!slots)continue;
+    for(const [name,slot] of slots){
+      if(!slot.atlas)continue;
+      const tiles=[...new Set(slot.pages.map(p=>p.number))];
+      const resolution=slot.target?slot.cell+' × '+slot.cell:'纯色';
+      rows.push({name,tiles,value:slot.failed?'加载失败':slot.loading?'加载中':resolution,
+        error:slot.failed?.message});
     }
   }
   return rows;
@@ -119,7 +134,23 @@ export function monitorTextures(node){
     gpuEstimate=row('贴图显存估算',true),allowance=row('视口贴图预算',true),files=row('预览缓存（磁盘）',true);
   const colors=document.createElement('div'),note=document.createElement('p');
   colors.className='texture-stats-colors';
-  panel.append(colors,note);
+  const retry=document.createElement('button');
+  retry.type='button';retry.textContent='重新加载失败的瓦片';retry.hidden=true;
+  retry.onclick=()=>{
+    for(const view of views.values())view.retryFailed?.();
+    render();
+  };
+  panel.append(colors,retry,note);
+  function heading(text){
+    const title=document.createElement('strong');
+    title.textContent=text;colors.append(title);
+  }
+  function detail(name,value,hint=name,error=false){
+    const item=document.createElement('span'),label=document.createElement('span'),size=document.createElement('b');
+    label.textContent=name;item.title=hint;size.textContent=value;
+    if(error)item.classList.add('load-failed');
+    item.append(label,size);colors.append(item);
+  }
   let lastColors='';
   let tick=0,cache=null,pending=false;
   function render(){
@@ -130,19 +161,33 @@ export function monitorTextures(node){
     pixels(textureSize(ram));ramCache(textureSize(cache?.ram));
     gpuEstimate(gpu?textureSize(gpu):'暂无数据');files(textureSize(cache?.disk));
     allowance(textureSize(resourceBudget.gpuMiB*1024**2));
+    let failed=false;
+    for(const {slots} of views.values()){
+      if(!slots)continue;
+      for(const slot of slots.values())if(slot.failed){failed=true;break;}
+      if(failed)break;
+    }
+    if(button.classList.contains('load-failed')!==failed){
+      button.classList.toggle('load-failed',failed);
+      button.title=failed?'有 UDIM 贴图未加载，点击查看详情':'查看贴图与预览缓存明细';
+    }
     if(panel.matches(':popover-open')){
-      const rows=viewportColorSizes(),key=JSON.stringify(rows);
+      const rows=viewportColorSizes(),tiles=viewportTileSizes(),key=JSON.stringify([rows,tiles]);
       if(lastColors!==key){
         lastColors=key;colors.replaceChildren();
-        if(rows.length){
-          const heading=document.createElement('strong');
-          heading.textContent='视口颜色贴图（像素）';colors.append(heading);
+        if(rows.length)heading('视口颜色贴图（像素）');
+        for(const [name,w,h] of rows)detail(name,w+' × '+h);
+        if(tiles.length)heading('UDIM 单块预览（像素）');
+        for(const t of tiles){
+          const label=t.name+'　'+(t.tiles.length===1?t.tiles[0]:t.tiles.length+' 块');
+          detail(label,t.value,t.error||t.name+'　'+t.tiles.join('、'),!!t.error);
+          if(t.error){
+            const message=document.createElement('p');
+            message.textContent=t.error;
+            colors.append(message);
+          }
         }
-        for(const [name,w,h] of rows){
-          const item=document.createElement('span'),label=document.createElement('span'),size=document.createElement('b');
-          label.textContent=label.title=name;size.textContent=w+' × '+h;
-          item.append(label,size);colors.append(item);
-        }
+        retry.hidden=!failed;
       }
     }
     const help='贴图内存为前两项之和。这里只统计贴图和预览缓存。'+
@@ -161,7 +206,7 @@ export function monitorTextures(node){
     render();
   }
   const refresh=()=>{tick=0;void report();};
-  panel.ontoggle=()=>{if(panel.matches(':popover-open'))refresh();};
+  panel.ontoggle=()=>{if(panel.matches(':popover-open')){render();refresh();}};
   window.addEventListener('texture-cache-change',refresh);
   render();report();setInterval(report,2000);
 }
