@@ -8,10 +8,34 @@ import {textureDisk} from '../texture-disk-cache.mjs';
 import {createDetailCache} from '../paint-detail-cache.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {applyProjectRender,restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
-import {reduceMaterial,projectUdimStroke} from '../public/uv-selection-geometry.mjs';
+import {reduceMaterial,projectUdimStroke,planTexturePages} from '../public/uv-selection-geometry.mjs';
+import {tilePages} from '../public/texture-pager.mjs';
 import {readDetailPixels} from '../public/paint-live-view.mjs';
 import {tileMap,patchTiles,textureLayout,udimAt,tileFiles,proxySize} from '../public/texture-layout.mjs';
 import {proxyBudget,textureSize,textureUsage,updateTextureUsage} from '../public/texture-resources.mjs';
+
+test('UDIM cells follow per-tile resolution, source pixels, viewport budget and hardware limits',()=>{
+  const plan=tilePages({size:512,tiles:[
+    {number:1001,asset:'a',maps:{roughness:{asset:'a'}}},
+    {number:1012,size:4096,asset:'a',maps:{height:{asset:'a'}}},
+    {number:1999,color:'#e33333',maps:{metallic:{color:'#624352'}}}
+  ]},{a:{width:2048,height:1024}});
+  assert.equal(plan.target,2048);
+  assert.equal(plan.cols,2);
+  assert.deepEqual(plan.pages.map(p=>p.index),[0,1,0,1,2,3]);
+  const slots=[{active:false,cols:2,target:plan.target},{active:true,cols:1,target:4096},
+    {active:false,cols:1,target:0}];
+  assert.deepEqual(planTexturePages(slots,256,16384),[1024,2048,2]);
+  assert.deepEqual(planTexturePages(slots,2048,16384),[2048,4096,2]);
+  assert.deepEqual(planTexturePages(slots,2048,1024),[512,1024,2]);
+  assert.throws(()=>planTexturePages([{cols:0,active:true,target:0}],256,4096),/瓦片/);
+  for(const count of [1,6,36,256]){
+    const many=Array.from({length:count},(_,i)=>({active:i===count-1,cols:1+i%11,target:4096}));
+    const sizes=planTexturePages(many,32,2048);
+    assert.ok(sizes.every((s,i)=>s>=2&&s*many[i].cols<=2048));
+    assert.ok(sizes.reduce((n,s,i)=>n+4*(s*many[i].cols)**2,0)<=8*1024**2);
+  }
+});
 
 test('texture sets keep independent output sizes and sorted, validated tiles across archive restore',()=>{
   const paint={base:{color:'#111111',metallic:0,roughness:.5},layers:[],assets:{}};

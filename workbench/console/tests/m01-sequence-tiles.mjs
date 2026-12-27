@@ -17,14 +17,19 @@ await withUVBrowser(async({base,project,page})=>{
   const options=encodeURIComponent(JSON.stringify({revision:doc.revision,name:'Delayed.png'}));
   const red=await sharp({create:{width:512,height:512,channels:3,background:'#f10819'}}).png().toBuffer();
   const {asset,document}=await post('assets?options='+options,red,'image/png');
+  const green=await sharp({create:{width:1024,height:1024,channels:3,background:'#10ef10'}}).png().toBuffer();
+  const extra=encodeURIComponent(JSON.stringify({revision:document.revision,name:'Trim.png'}));
+  const {asset:signal,document:current}=await post('assets?options='+extra,green,'image/png');
   const layout={Porcelain:{size:512,tiles:[1001,1002,1012,1999].map(number=>({number,asset:asset.id}))},
-    Signal:{size:512,tiles:[{number:1001,color:'#10ef10'}]}};
+    Signal:{size:512,tiles:[{number:1001,size:1024,asset:signal.id}]}};
   const clip={start:1,end:2,fps:24,tracks:[]};
-  const {revision}=await post('commands',{revision:document.revision,operations:[{op:'textureLayout',layout},{op:'animation',clip}]});
+  const {revision}=await post('commands',{revision:current.revision,operations:[{op:'textureLayout',layout},{op:'animation',clip}]});
   const html=await fs.readFile(new URL('../public/paint.html',import.meta.url),'utf8');
   const map=html.match(/<script type="importmap">.*?<\/script>/s)[0];
   await page.route(base+'/film',r=>r.fulfill({contentType:'text/html',body:map+'<body></body>'}));
   await page.goto(base+'/film');
+  const trimURL=route+'/paint/assets/'+signal.id,trimReads=[];
+  page.on('request',r=>{if(r.url().startsWith(trimURL))trimReads.push(r.url());});
   let phase='delayed',requests=0,sent=false;
   let release;
   const gate=new Promise(resolve=>{release=resolve;});
@@ -61,6 +66,7 @@ await withUVBrowser(async({base,project,page})=>{
   console.log('Pixels on first frame',{shell,trim});
   assert.ok(shell>1000&&trim>100);
   assert.equal(requests,1);
+  assert.deepEqual(trimReads,[trimURL],'a secondary material must not be reduced to a thumbnail');
   phase='broken';
   await assert.rejects(render(),/UDIM.*1001/);
   assert.equal((await (await fetch(route)).json()).revision,revision);

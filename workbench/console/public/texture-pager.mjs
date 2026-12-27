@@ -2,6 +2,8 @@ import {pageBindings} from './texture-page-bindings.mjs';
 import * as THREE from 'three';
 import {textureLayout,tileMap,udimAt,readTile} from './texture-layout.mjs';
 import {updateTextureUsage} from './texture-resources.mjs';
+import {resourceBudget} from './resource-budget.mjs';
+import {planTexturePages} from './uv-selection-geometry.mjs';
 import {channelSpecs,textureInk,textureLabel} from './paint-channels.mjs';
 import {scalarBitmap} from './texture-scalar-bitmap.mjs';
 
@@ -15,10 +17,19 @@ function pageTexture(canvas){
 function surface(size){
   const canvas=document.createElement('canvas');canvas.width=canvas.height=size;return canvas;
 }
-export function tilePages(layout){
+export function tilePages(layout,assets){
+  let target=0;
+  function row(tile,map,channel){
+    if(map.asset){
+      const asset=assets?.[map.asset],edge=tile.size??layout.size??4096;
+      const source=Math.max(asset?.width||0,asset?.height||0)||edge;
+      target=Math.max(target,Math.min(source,edge));
+    }
+    return {...map,number:tile.number,channel};
+  }
   const pages=layout.tiles.flatMap(t=>[
-    ...(tileMap(t,'color')?[{...tileMap(t,'color'),number:t.number,channel:'color'}]:[]),
-    ...Object.entries(t.maps??{}).map(([channel,map])=>({...map,channel,number:t.number}))
+    ...(tileMap(t,'color')?[row(t,tileMap(t,'color'),'color')]:[]),
+    ...Object.entries(t.maps??{}).map(([channel,map])=>row(t,map,channel))
   ]);
   // UV addresses stay distinct. Identical source pixels only need one
   // decode and one physical cell, even across disconnected UDIM tiles.
@@ -32,7 +43,7 @@ export function tilePages(layout){
     }
     p.index=indices.get(key);
   }
-  return {pages,cells,cols:Math.ceil(Math.sqrt(cells.length))};
+  return {pages,cells,target,cols:Math.ceil(Math.sqrt(cells.length))};
 }
 function overviewTexture(cols,cell){
   const atlas=pageTexture(surface(cols*cell));
@@ -149,32 +160,44 @@ export function materialPager(host,request,hitAt){
       await new Promise(resolve=>setTimeout(resolve,40));
     }
   }
-  function sync(next,materials){
+  let lastBudget='';
+  function sync(next,materials,maxEdge=4096){
     doc=next;
     const slots=new Set([doc.source.material,...Object.keys(doc.paint.textureSets||{}),...Object.keys(doc.paint.textureLayout||{})]);
     // A detached stack remains editable, but has no mesh to sample a page.
     // Keep hidden meshes in the set so toggling visibility requires no fetch.
     if(materials)for(const name of slots)if(!materials.has(name))slots.delete(name);
-    for(const name of entries.keys())if(!slots.has(name))remove(name);
+    const budget=resourceBudget.gpuMiB+'/'+maxEdge;
+    let changed=slots.size!==entries.size||budget!==lastBudget;
+    const plans=[],sheets=[];
     for(const name of slots){
       const active=name===doc.source.material;
       const layout=textureLayout(doc,name),key=JSON.stringify([doc.id,active,layout]);
       const old=entries.get(name);
-      if(old?.key===key)continue;
-      const {pages,cells,cols}=tilePages(layout);
-      // Keep the active overview sharp after the first stroke. Bound the
-      // upgraded atlas to 2048 square, leaving large sets on thumbnails.
-      const cell=!cells.some(p=>p.asset)?2:active&&cols<=4?Math.min(layout.size,cols===1?2048:cols===2?1024:512):128;
+      const plan=old?.key===key?old.plan:tilePages(layout,doc.paint.assets);
+      if(plan!==old?.plan)changed=true;
+      plans.push({name,old,key,layout,plan});
+      if(plan.cols)sheets.push({active,target:plan.target,cols:plan.cols});
+    }
+    if(!changed)return false;
+    const sizes=sheets.length?planTexturePages(sheets,resourceBudget.gpuMiB,maxEdge):[];
+    lastBudget=budget;
+    for(const name of entries.keys())if(!slots.has(name))remove(name);
+    let i=0;
+    for(const {name,old,key,layout,plan} of plans){
+      const cell=plan.cols?sizes[i++]:0;
+      if(old?.key===key&&old.cell===cell)continue;
       remove(name);
-      const entry={key,...layout,pages,cells,cols,cell,maps:old?.maps,pixels:old?.pixels,raw:old?.raw,controller:new AbortController()};
+      const entry={key,...layout,plan,...plan,cell,maps:old?.maps,pixels:old?.pixels,raw:old?.raw,controller:new AbortController()};
       entries.set(name,entry);
-      if(cols){
-        entry.atlas=overviewTexture(cols,cell);
+      if(plan.cols){
+        entry.atlas=overviewTexture(plan.cols,cell);
         load(entry);
       }
       stamp='';
     }
     usage();
+    return true;
   }
   function source(name,maps,pixels,side){
     const e=entries.get(name);if(!e)return;
@@ -212,6 +235,7 @@ export function materialPager(host,request,hitAt){
     const raw=!item&&tile?.number===1001?owner?.raw:null;
     if(!owner?.region||!tile||(!item?.asset&&!raw)){if(focus)reset();return;}
     const side=raw?.side||owner.tiles.find(t=>t.number===tile.number)?.size||owner.size;
+    if(!raw&&side<=owner.cell){if(focus)reset();return;}
     const edge=Math.min(side,pageSide),step=edge/2;
     const offset=v=>Math.max(0,Math.min(side-edge,Math.round((v*side-step)/step)*step));
     const x=offset(tile.u),y=offset(tile.v),key=[tile.number,x,y].join('/');

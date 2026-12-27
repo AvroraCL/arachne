@@ -2485,6 +2485,7 @@ export function sequencePaintSize(edge,slots,animated=false,memoryMiB=capacity.m
   return kernel.sequence_paint_size(edge,slots,memoryMiB,animated);
 }
 export const planRenderTextures=(sizes,limits)=>projectJSON('plan_render_textures',{sizes,limits});
+export const planTexturePages=(slots,gpuMiB,maxEdge)=>projectJSON('plan_texture_pages',{slots,gpuMiB,maxEdge});
 export function renderTextureShader(source,layers,sequence=false){
   requireKernel();
   return withKernelBytes(encoder.encode(source),(pointer,length)=>

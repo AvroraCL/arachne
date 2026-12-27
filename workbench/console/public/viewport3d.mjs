@@ -1019,7 +1019,10 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   const budget=proxyBudget();
   const stopBudgetWatch=onResourceBudgetChange((now,previous)=>{
     if(!active||!model||sequenceActive||animationPaint)return;
-    if(now.gpuMiB!==previous.gpuMiB)rebalanceSlots(underPressure,now.gpuMiB>previous.gpuMiB);
+    if(now.gpuMiB!==previous.gpuMiB){
+      if(pager.sync(doc,materials,renderer.capabilities.maxTextureSize))paintMaterials();
+      rebalanceSlots(underPressure,now.gpuMiB>previous.gpuMiB);
+    }
     if(pathTracer?.enabled()&&now.traceMiB!==previous.traceMiB)setRenderPreview(renderOptions,true);
   });
   function nativeColorAllowed(side,layout,draft){
@@ -1272,7 +1275,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   }
   function syncSlotTextures(){
     if(pagedOut&&!active)return;
-    pager.sync(doc,materials);
+    pager.sync(doc,materials,renderer.capabilities.maxTextureSize);
     const sets=doc.paint.textureSets??{};
     // A retained stack may have no mesh users after the last face is
     // reassigned. Hidden objects still have material bindings in this map.
