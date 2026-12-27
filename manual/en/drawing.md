@@ -21,6 +21,8 @@ The preview uses up to 4096 pixels per side. Choose 16 位 PNG（工作空间）
 
 You can open or place 8K PNGs larger than 24 MiB. Arachne checks the dimensions, channels and depth before importing. Use a 16-bit PNG for smooth transparent gradients and keep the original file and color profile.
 
+**Non-destructive levels.** In 图像图层 (Image Layers), choose 新建调整图层 → 色阶 (New Adjustment Layer → Levels). Drag the black, gray and white handles below the histogram to preview contrast and midtones. Press Esc to cancel a drag. Choose a single channel to adjust its color. 自动色阶 (Auto Levels) estimates black and white points from the current canvas preview, ignoring transparent pixels and trimming 0.1% from each tail. Midtones and output levels are preserved.
+
 ## Draw an identification stripe
 
 1. Press `U` for shapes and `Shift + U` to switch between rectangles and ellipses. Drag a narrow rectangle.
