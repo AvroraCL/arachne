@@ -127,11 +127,11 @@ export function setupPaintProjectDialogs({
         if(!/^(?:三角形索引或原 UV 已改变|物体层级、网格或材质槽已改变|物体顺序已改变|材质槽顺序已改变)/.test(error.message))throw error;
       }
       $('status').textContent='正在检查涂装和动画绑定…';
-      const {summary,token,restoredOrder,orderChanges,orderChangeTotal,remappedObjects}=await upload('preview');
+      const {summary,token,restoredOrder,orderChanges,orderChangeTotal,remappedObjects,unusedTransfers}=await upload('preview');
       const names=project()?.paint?.objectNames;
       const accepted=summary.some(row=>row.examples?.length)
-        ?await (await import('./model-transfer-dialog.mjs')).reviewTransfer({file,summary,names,restoredOrder,orderChanges,orderChangeTotal,remappedObjects})
-        :window.confirm(transferReport(summary,names,restoredOrder,orderChanges,orderChangeTotal,remappedObjects));
+        ?await (await import('./model-transfer-dialog.mjs')).reviewTransfer({file,summary,names,restoredOrder,orderChanges,orderChangeTotal,remappedObjects,unusedTransfers})
+        :window.confirm(transferReport(summary,names,restoredOrder,orderChanges,orderChangeTotal,remappedObjects,unusedTransfers));
       if(!accepted)throw Error('已取消迁移，原工程未修改');
       if(project()?.id!==origin.id||project()?.revision!==origin.revision)throw Error('工程已改变，请重新选择模型');
       return upload(token);

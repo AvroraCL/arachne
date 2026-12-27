@@ -263,18 +263,20 @@ async function updateRegistration(doc,revision,input,scratch,{editPaint,material
   const textureSets=authoredTopology?undefined:Object.keys(paint.textureSets??{});
   const primaryChannels=authoredTopology?undefined:primaryInputs(paint,source.material);
   atomic(config,{reproject,tiled,targetTiles,textureSets,primaryChannels,animationVertices:animated,transferPreview:migration==='preview',workflowType,source,modeling:authoredTopology?undefined:modeling,sourceMaterials,surfaceBindings,input,scratch,materialForks,authoredTopology,data:DATA});
-  const {folder,value:{oldSha,source:registered,modeling:rebound,transfers=[],vertexRemap,vertexWelds,remappedObjects,restoredOrder,orderChanges,orderChangeTotal}}=await runGlbRegistration('update-model-registration',config);
+  const {folder,value:{oldSha,source:registered,modeling:rebound,transfers=[],unusedTransfers=[],vertexRemap,vertexWelds,remappedObjects,restoredOrder,orderChanges,orderChangeTotal}}=await runGlbRegistration('update-model-registration',config);
   if(migration){
     try{checkAnimationWelds(paint.animation,vertexWelds);}
     catch(error){await fs.rm(folder,{recursive:true,force:true});throw error;}
     const summary=transfers.map(({material,matched,missed,removed,examples,tiled,checks})=>
       ({material,matched,missed,removed,examples,tiled,...checks?.length&&{checks}}));
     const token=registered.files[registered.reviewSource];
-    if(migration==='preview'||migration!==token||summary.length!==reproject.length){
+    const resolved=new Set([...summary.map(row=>row.material),...unusedTransfers]);
+    const complete=resolved.size===summary.length+unusedTransfers.length&&resolved.size===reproject.length&&reproject.every(name=>resolved.has(name));
+    if(migration==='preview'||migration!==token||!complete){
       await fs.rm(folder,{recursive:true,force:true});
-      if(summary.length!==reproject.length)throw Error('新模型缺少待迁移材质，请检查材质槽');
+      if(!complete)throw Error('新模型缺少待迁移材质，请检查材质槽');
       if(migration!=='preview')throw Error('迁移预览已变化，请重新选择文件');
-      return {summary,token,...remappedObjects&&{remappedObjects},...restoredOrder&&{restoredOrder,orderChanges,orderChangeTotal}};
+      return {summary,token,...unusedTransfers.length&&{unusedTransfers},...remappedObjects&&{remappedObjects},...restoredOrder&&{restoredOrder,orderChanges,orderChangeTotal}};
     }
   }
   return publishWithRegistration(folder,()=>commit(id,revision,next=>{

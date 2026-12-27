@@ -69,3 +69,10 @@ test('rigging-only preview does not imply a paint transfer',()=>{
   assert.match(report,/撤销/);
   assert.doesNotMatch(report,/图层|无待迁移|涂装|0 个材质/);
 });
+
+test('unassigned stacks are disclosed separately from transferred faces',()=>{
+  const report=transferReport([base],{},false,{},undefined,undefined,['Porcelain.001','Spare\nSlot']);
+  assert.match(report,/涉及 1 个材质/);
+  assert.match(report,/保留未指派材质，不重投射：Porcelain.001、Spare Slot/);
+  assert.doesNotMatch(report,/旧面未复用 [1-9]/);
+});

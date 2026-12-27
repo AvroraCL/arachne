@@ -50,6 +50,8 @@ pub(crate) struct Config {
     pub(crate) target_tiles: HashSet<u16>,
     #[serde(skip)]
     pub(crate) primary_channels: Vec<String>,
+    #[serde(skip)]
+    pub(crate) unused_texture_sets: std::collections::BTreeSet<String>,
     texture_import: Option<TextureImport>,
     #[serde(skip)]
     repeat_uv: bool,
@@ -655,6 +657,17 @@ pub(crate) fn register(config: Config) -> Result<Registration> {
 
 fn register_source(config: Config, mut input: RegistrationSource<'_>) -> Result<Registration> {
     let model = &input.model;
+    if !config.unused_texture_sets.is_empty() {
+        // Registration assigns missing names and suffixes duplicate ones.
+        // Neither is evidence that an unassigned stack still has its slot.
+        let raw = crate::render_scene_info::inspect(model.metadata, b"{}", "")?;
+        if let Some(name) = config.unused_texture_sets.difference(&raw.unused_texture_slots).next() {
+            return Err(format!(
+                "请为未指派的材质「{}」保留唯一同名的空槽，或先在原工程重新指定材质再换模",
+                display_label(name)
+            ).into());
+        }
+    }
     let mut metadata = SceneMetadata::prepare(model)?;
     let (normalized, summary) = if let Some(path) = &config.previous_model {
         // Paint reprojection already checks the full source digest. Direct

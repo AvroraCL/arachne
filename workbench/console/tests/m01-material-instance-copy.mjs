@@ -1,7 +1,7 @@
 // Making a material independent must not introduce another synchronized user.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import {unpack} from '../mesh-glb.mjs';
+import {unpack,writer} from '../mesh-glb.mjs';
 import {openM01Fixture} from './m01-fixture.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 import {reopenTransfer} from './model-transfer-archive.mjs';
@@ -55,8 +55,8 @@ try{
   for(let i=0;i<3;i++)travel(sample.id,read(sample.id).revision,'redo');
   const active=read(sample.id);
   verify(active);
-  async function assign(doc,source,name){
-    await editProjectMesh(doc,{revision:doc.revision,operation:{
+  async function assign(doc,source,name,useCurrentMesh=false){
+    await editProjectMesh(doc,{revision:doc.revision,useCurrentMesh,operation:{
       type:'assignMaterial',node,nodes:[node],source,name,mode:'existing'
     }});
     return read(doc.id);
@@ -68,7 +68,10 @@ try{
   assert.ok(scene.unusedTextureSlots.includes(name));
   const reopened=process.argv.includes('--delivery')?await deliver(idle,name):await reopenTransfer(idle,tmp.path);
   verify(reopened);
-  const reused=await assign(reopened,material,name);
+  const updated=await rework(reopened,name);
+  verify(updated);
+  await assert.rejects(assign(updated,material,name),/操作栈之后源模型已更新/);
+  const reused=await assign(updated,material,name,true);
   verify(reused);
   assert.ok(Object.hasOwn((await renderSceneObjects(reused)).textureSlots,name));
   if(process.argv.includes('--browser'))await checkUnusedSlot(idle,name);
@@ -165,4 +168,36 @@ async function checkUnusedSlot(doc,name){
     await page.locator('.texture-set-row[aria-pressed=true]:enabled:visible').waitFor();
     console.log('PASS M-01 idle slot, undo / redo and active requests for reassigned materials only');
   });
+}
+
+// A spare stack has no faces to reproject. Keep its assets only if both
+// files still declare exactly one identically named, unassigned slot.
+async function rework(doc,idle){
+  const {updateProjectGlb}=await import('../model-registration.mjs');
+  const source=unpack(await fs.readFile(doc.source.reviewSource));
+  const input=tmp.path+'/revision.glb';
+  const write=async change=>{
+    const copy=structuredClone(source.doc);
+    change(copy,copy.materials.findIndex(m=>m.name===idle));
+    await fs.writeFile(input,writer(copy,source.bin).finish());
+  };
+  const send=async(current,mode)=>updateProjectGlb(current,current.revision,input,
+    await fs.mkdtemp(tmp.path+'/rework-'),undefined,undefined,mode);
+  await write((file,index)=>{file.materials[index].name='Other';});
+  await assert.rejects(send(doc,'preview'),/未指派的材质.*唯一同名/);
+  await write((file,index)=>{file.materials.push(structuredClone(file.materials[index]));});
+  await assert.rejects(send(doc,'preview'),/未指派的材质.*唯一同名|重名|重复/);
+  await write((file,index)=>{file.meshes.push({primitives:[{...file.meshes[0].primitives[0],material:index}]});});
+  await assert.rejects(send(doc,'preview'),/未指派的材质.*唯一同名/);
+  assert.equal(read(doc.id).revision,doc.revision);
+  await write(file=>{file.asset.generator='Direct edit';});
+  const direct=await send(doc);
+  assert.deepEqual(direct.paint.textureSets[idle],doc.paint.textureSets[idle]);
+  await write(file=>{file.asset.generator='Checked reprojection';});
+  const review=await send(direct,'preview');
+  assert.deepEqual(review.unusedTransfers,[idle]);
+  assert.ok(!review.summary.some(row=>row.material===idle));
+  const next=await send(direct,review.token);
+  assert.deepEqual(next.paint.textureSets[idle],doc.paint.textureSets[idle]);
+  return next;
 }

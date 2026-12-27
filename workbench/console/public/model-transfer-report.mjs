@@ -23,11 +23,15 @@ export function transferCoverage(summary){
   return '涂装面匹配 '+matched.toLocaleString('zh-CN')+' / '+total.toLocaleString('zh-CN')+'（'+percent+'%）';
 }
 
-export function transferReport(summary,objectNames={},restoredOrder=false,orderChanges={},orderChangeTotal,remappedObjects){
+export function transferReport(summary,objectNames={},restoredOrder=false,orderChanges={},orderChangeTotal,remappedObjects,unusedTransfers=[]){
   const lines=[restoredOrder?'Blender 改变了物体或材质槽顺序。已核对几何、变换、材质分配和 UV。是否按原工程顺序更新模型？'
     :summary.length?'模型拓扑或 UV 已改变。是否迁移涂装并更新模型？'
-    :'动画顶点绑定已核对。是否更新模型？'];
+    :unusedTransfers.length?'模型材质已核对。是否更新模型？':'动画顶点绑定已核对。是否更新模型？'];
   if(summary.length)lines.push(transferCoverage(summary)+'，涉及 '+summary.length+' 个材质');
+  if(unusedTransfers.length){
+    const names=unusedTransfers.slice(0,4).map(name=>line(name).slice(0,48)).join('、');
+    lines.push('保留未指派材质，不重投射：'+names+(unusedTransfers.length>4?' 等 '+unusedTransfers.length+' 项':''));
+  }
   if(remappedObjects)lines.push('将同步迁移 '+remappedObjects+' 个物体的动画顶点绑定');
   if(restoredOrder){
     const entries=Object.entries(orderChanges);

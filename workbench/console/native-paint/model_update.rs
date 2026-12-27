@@ -17,7 +17,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -101,6 +101,8 @@ struct Update {
     old_sha: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     transfers: Vec<reprojection::Transfer>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unused_transfers: Vec<String>,
     source: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     modeling: Option<Object>,
@@ -110,13 +112,22 @@ struct Update {
 // material can lose its editable UV channel or become unlit on export.
 fn check_slots(
     registered: &Registration, primary: &str, sets: &[String], overrides: &IndexMap<String, Object>,
+    unused: &BTreeSet<String>,
 ) -> Result<()> {
-    if sets.is_empty() && overrides.is_empty() {
+    if sets.is_empty() && overrides.is_empty() && unused.is_empty() {
         return Ok(());
     }
     let scene = crate::render_scene_info::inspect(&registered.metadata, b"{}", &registered.sha)?;
+    for name in unused {
+        if !scene.unused_texture_slots.contains(name) {
+            return Err(format!(
+                "材质「{}」在规范名称后失去空槽，请消除同名材质再换模",
+                display_label(name)
+            ).into());
+        }
+    }
     for name in sets {
-        if name == primary || !scene.texture_slots.contains_key(name) {
+        if name == primary || (!unused.contains(name) && !scene.texture_slots.contains_key(name)) {
             return Err(format!(
                 "纹理集「{}」已无法绘制，请保留原材质和 UV，关闭该材质的无光照选项后再导出",
                 display_label(name)
@@ -135,7 +146,7 @@ fn check_slots(
     Ok(())
 }
 
-fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> {
+fn prepare(mut request: Request, target: &Target, staging: &Path) -> Result<Update> {
     let source = request.source;
     if request.workflow_type != "pbr_paint" || source.format != "glb" || source.preserved_surface {
         return Err("此入口适用于原生 GLB 涂装工程".into());
@@ -145,6 +156,23 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
         .get(&source.review_source)
         .ok_or(INVALID_HISTORY)?
         .clone();
+    // Retain a stack without running a fictitious transfer only when its
+    // material is uniquely declared and unreferenced in BOTH registrations.
+    let mut unused = BTreeSet::new();
+    let mut unused_transfers = Vec::new();
+    if !request.authored_topology && (!request.texture_sets.is_empty() || !request.tiled.is_empty()) {
+        let before = crate::model_file_binding::read_render_scene_info(
+            &source.review_source.with_file_name("model.glb"), &old_sha,
+        )?;
+        unused.extend(request.texture_sets.iter().chain(&request.tiled).filter(|name|
+            before.unused_texture_slots.contains(*name)
+        ).cloned());
+        request.tiled.retain(|name| !unused.contains(name));
+        if let Some(slots) = &mut request.reproject {
+            unused_transfers.extend(slots.iter().filter(|name| unused.contains(*name)).cloned());
+            slots.retain(|name| !unused.contains(name));
+        }
+    }
     let mut config = Config::default();
     config.reproject = request.reproject.is_some();
     if config.reproject && (request.authored_topology || request.modeling.is_some() || !request.material_forks.is_empty()){
@@ -216,9 +244,10 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
         })?;
         config.input = projected;
     }
+    config.unused_texture_sets = unused.clone();
     let registered = register(config)?;
     if !request.authored_topology {
-        check_slots(&registered, &source.material, &request.texture_sets, &request.source_materials)?;
+        check_slots(&registered, &source.material, &request.texture_sets, &request.source_materials, &unused)?;
     }
     let mut animation = animation_transfer::Plan::default();
     if let Some(mut slots) = request.reproject {
@@ -270,6 +299,7 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
         order_change_total: (changes.len()>EXAMPLES).then_some(changes.len()),
         order_changes: changes.into_iter().take(EXAMPLES).collect(),
         transfers,
+        unused_transfers,
         old_sha,
         source: document["source"].take(),
         modeling,
