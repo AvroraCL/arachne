@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {rememberSelectionAlpha,rememberInverseSelection,selectionMask} from '../public/drawing-selection-mask.mjs';
+import {nativeSelectionSize,rememberSelectionAlpha,rememberInverseSelection,selectionMask} from '../public/drawing-selection-mask.mjs';
 
-function sample({board={},layer={},request={},image={}}={}){
+function sample({board={},layer={},request={},image={},nativeSize}={}){
   const source={id:'source',kind:'image',asset:'mark',x:.375,y:.5,scale:.5,rotation:0,stretch:[1,1],...layer};
   const canvas={width:8192,height:4096,layers:[source],...board};
-  const region={rect:[.15,.4,.5,.6],outline:{},coverage:'stable'};
+  const region={rect:[.15,.4,.5,.6],outline:{},coverage:'stable',nativeSize};
   const assets={mark:{width:4096,height:2048,...image}};
   rememberSelectionAlpha(region,{source:'alpha',layerId:source.id,operation:'replace',...request},canvas,assets);
   return {source,canvas,region,assets,mask:(reveal=true)=>selectionMask(region,reveal,canvas,assets)};
@@ -106,4 +106,18 @@ test('partly visible layers request a bounded snapshot before mask transforms',(
     assert.equal(mask(false).action,'captureClippedMask');
     assert.equal(mask(false).patch.maskRaster.inverted,true);
   }
+});
+
+test('only pixel-aligned original selections display their measured 8K footprint',()=>{
+  const {region}=sample({nativeSize:[1,256]});
+  const state={canvasRect:[0,.25,1,.75],canvasSize:[8192,4096]};
+  assert.deepEqual(nativeSelectionSize(region,state),[1,256]);
+  assert.equal(nativeSelectionSize(sample().region,state),undefined);
+  assert.equal(nativeSelectionSize(region,{...state,canvasSize:[4096,2048]}),undefined);
+  assert.equal(nativeSelectionSize(region,{...state,canvasRect:[0,0,1,.5]}),undefined);
+  assert.equal(nativeSelectionSize({...region,feather:1},state),undefined);
+  assert.equal(nativeSelectionSize({...region,coverage:'other'},state),undefined);
+  const inverse={outline:{},coverage:'inverse'};
+  rememberInverseSelection(inverse,region);
+  assert.equal(nativeSelectionSize(inverse,state),undefined);
 });

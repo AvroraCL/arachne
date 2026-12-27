@@ -554,6 +554,8 @@ struct Outline {
 #[derive(Serialize)]
 struct Coverage {
     rect: [f64; 4],
+    #[serde(rename = "nativeSize", skip_serializing_if = "Option::is_none")]
+    native_size: Option<[usize; 2]>,
     outline: Outline,
 }
 
@@ -565,7 +567,7 @@ fn read_selection(input: impl Read) -> Result<SelectionRaster> {
     }
     let mut pixels = config.render()?;
     clip(&mut pixels, size, raster_frame(size, config.frame));
-    Ok(SelectionRaster { size, pixels })
+    Ok(SelectionRaster { size, pixels, native_size: None })
 }
 
 pub fn write_selection_reply(input: impl Read, output: impl Write) -> Result<()> {
@@ -578,12 +580,14 @@ pub fn prepare_selection_asset(input: impl Read, folder: &Path, output: impl Wri
 
 pub(crate) struct SelectionRaster {
     size: usize,
+    // Display only. Selection operations continue to address the editing grid.
+    native_size: Option<[usize; 2]>,
     pixels: Vec<u8>,
 }
 
 impl SelectionRaster {
     fn coverage(&self) -> Result<Option<Coverage>> {
-        let Self { size, pixels } = self;
+        let Self { size, pixels, native_size } = self;
         let size = *size;
         let [top, bottom, left, right] =
             filters::alpha_bounds_from_rows(pixels.chunks_exact(size), size, size, 1);
@@ -593,6 +597,7 @@ impl SelectionRaster {
         let mut path = Vec::new();
         selection_masks::write_outline(pixels, size, top, left, &mut path)?;
         Ok(Some(Coverage {
+            native_size: *native_size,
             rect: [left, top, right, bottom].map(|edge| edge as f64 / size as f64),
             outline: Outline {
                 size: selection_masks::PROXY,
@@ -769,7 +774,7 @@ fn finish_raster_reply(request: RasterRequest, size: usize, mut pixels: Vec<u8>)
         }
     }
     clip(&mut pixels, size, frame);
-    Ok(SelectionRaster { size, pixels })
+    Ok(SelectionRaster { size, pixels, native_size: None })
 }
 
 /// Pick and merge a color-based selection from composed RGBA8 rows.
@@ -1049,11 +1054,12 @@ fn mask_reply(
 fn recover_fine_coverage(
     pixels: &mut [u8], size: usize, frame: [f64; 4],
     collect: impl FnOnce(SelectionRows, &mut dyn FnMut(usize, usize, f32)) -> Result<()>,
-) -> Result<()> {
+) -> Result<Option<[usize; 2]>> {
     if pixels.iter().any(|&value| value != 0) {
-        return Ok(());
+        return Ok(None);
     }
     let bounds = raster_frame(size, frame);
+    let (mut left, mut top, mut right, mut bottom) = (size * 2, size * 2, 0, 0);
     let mut row = vec![0f32; size];
     let mut current = None;
     let mut flush = |y: usize, row: &mut [f32]| {
@@ -1063,6 +1069,13 @@ fn recover_fine_coverage(
         }
     };
     collect(SelectionRows::new(size * 2, frame), &mut |x, y, value| {
+        // Match the first nonzero value after native 16-bit mask quantization.
+        if f64::from(value) * 65535. >= 0.5 {
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x + 1);
+            bottom = bottom.max(y + 1);
+        }
         let (x, y) = (x / 2, y / 2);
         if x < bounds[0] || y < bounds[1] || x >= bounds[2] || y >= bounds[3] {
             return;
@@ -1077,7 +1090,7 @@ fn recover_fine_coverage(
     if let Some(last) = current {
         flush(last, &mut row);
     }
-    Ok(())
+    Ok((bottom != 0).then(|| [right - left, bottom - top]))
 }
 
 fn render_raster_selection(
@@ -1115,7 +1128,7 @@ fn render_raster_selection(
                     && layer["maskStrokes"].as_array().is_none_or(Vec::is_empty)
                     && layer["maskWarpSteps"].as_array().is_none_or(Vec::is_empty)
                 {
-                    recover_fine_coverage(&mut raster.pixels, size, frame, |grid, put| {
+                    raster.native_size = recover_fine_coverage(&mut raster.pixels, size, frame, |grid, put| {
                         let width = grid.width();
                         let [left, top, _, _] = grid.bounds;
                         if width == 0 || grid.height() == 0 {
@@ -1146,15 +1159,17 @@ fn render_raster_selection(
                     document, &drawing.assets, size, raster_frame(size, frame),
                     |x, y, alpha| pixels[y * size + x] = crate::color_pixels::unit_byte(alpha),
                 )? {
-                    if fine && matches!(request.options.source, RasterSource::Alpha) {
-                        recover_fine_coverage(&mut pixels, size, frame, |grid, put| {
+                    let direct_alpha = matches!(request.options.source, RasterSource::Alpha);
+                    let mut raster = finish_raster_reply(request, size, pixels)?;
+                    if fine && direct_alpha {
+                        raster.native_size = recover_fine_coverage(&mut raster.pixels, size, frame, |grid, put| {
                             crate::document_raster::single_image_alpha(
                                 document, &drawing.assets, grid.size, grid.bounds, put,
                             )?;
                             Ok(())
                         })?;
                     }
-                    return finish_raster_reply(request, size, pixels);
+                    return Ok(raster);
                 }
             }
             let groups: Vec<_> = ancestors.iter().map(|layer| AlphaAncestor {
@@ -1230,7 +1245,7 @@ fn guided_reply<'a>(
         return Err("请在原图取样前景和背景，再拖动需要细化的边缘".into());
     }
     clip(&mut coverage, size, raster_frame(size, request.frame));
-    Ok(SelectionRaster { size, pixels: coverage })
+    Ok(SelectionRaster { size, pixels: coverage, native_size: None })
 }
 
 fn render_guided_selection(
@@ -1455,11 +1470,11 @@ mod refinement_tests {
         let frame = [768., 768., 2304., 2304.];
         for reversed in [false, true] {
             let mut pixels = [0; 16];
-            recover_fine_coverage(&mut pixels, 4, frame, |grid, put| {
+            let native = recover_fine_coverage(&mut pixels, 4, frame, |grid, put| {
                 assert_eq!(grid.bounds, [1, 1, 6, 6]);
                 for i in 1..6 {
                     let y = if reversed { 6 - i } else { i };
-                    put(1, y, 1.); // Outside the editable columns.
+                    put(1, y, 1.); // Outside 4K centres but visible at native depth.
                     put(2, y, 0.5);
                     if y == 4 {
                         put(5, y, 1.);
@@ -1467,11 +1482,12 @@ mod refinement_tests {
                 }
                 Ok(())
             })?;
+            assert_eq!(native, Some([5,5]));
             assert_eq!(pixels, [0,0,0,0, 0,64,0,0, 0,64,64,0, 0,0,0,0]);
-            recover_fine_coverage(&mut pixels, 4, frame, |_, _| unreachable!())?;
+            assert_eq!(recover_fine_coverage(&mut pixels, 4, frame, |_, _| unreachable!())?, None);
         }
         let mut empty = [0; 16];
-        recover_fine_coverage(&mut empty, 4, frame, |_, _| Ok(()))?;
+        assert_eq!(recover_fine_coverage(&mut empty, 4, frame, |_, _| Ok(()))?, None);
         assert_eq!(empty, [0; 16]);
         Ok(())
     }

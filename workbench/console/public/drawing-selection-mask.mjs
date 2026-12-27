@@ -50,7 +50,7 @@ export function rememberSelectionAlpha(region,request,board,assets){
   // A rotated or mirrored grid may land between canvas pixels even if
   // the source itself is smaller than the 4K selection grid.
   if(!highDepth&&!transform&&!clipped&&width<=(rect[2]-rect[0])*editingSide&&height<=(rect[3]-rect[1])*editingSide)return;
-  sources.set(region.outline,{...raster,width,height,clipped,rect:rect.slice(),frame,coverage:region.coverage});
+  sources.set(region.outline,{...raster,width,height,clipped,rect:rect.slice(),frame,coverage:region.coverage,nativeSize:region.nativeSize});
 }
 
 function original(region){
@@ -58,12 +58,22 @@ function original(region){
   if(ref&&!region.feather&&ref.coverage===region.coverage)return ref;
 }
 
+// A recovered hairline can be narrower than one editing cell. Report the
+// measured 8K footprint only while canvas pixels match those samples 1:1.
+export function nativeSelectionSize(region,{canvasRect,canvasSize}){
+  const ref=original(region);
+  if(!ref?.nativeSize||!canvasRect||!canvasSize||!same(ref.frame,canvasRect))return;
+  const side=editingSide*2;
+  if(canvasRect.every(v=>Number.isInteger(v*side))&&
+    canvasSize.every((v,i)=>v===(canvasRect[i+2]-canvasRect[i])*side))return ref.nativeSize;
+}
+
 // Inverting only complements the existing values. All other refinements,
 // transforms and resampling produce an unrelated outline and use coverage.
 export function rememberInverseSelection(region,previous){
   const ref=original(previous);
   if(ref&&region?.outline&&region.coverage){
-    sources.set(region.outline,{...ref,coverage:region.coverage,base:1-ref.base,inverted:!ref.inverted});
+    sources.set(region.outline,{...ref,nativeSize:undefined,coverage:region.coverage,base:1-ref.base,inverted:!ref.inverted});
   }
 }
 

@@ -1,5 +1,5 @@
 import {canvasCoordinates,canvasPoint,svgCanvasMatrix} from './image-canvas-coordinates.mjs';
-import {rememberInverseSelection} from './drawing-selection-mask.mjs';
+import {nativeSelectionSize,rememberInverseSelection} from './drawing-selection-mask.mjs';
 import {uvShapePayload,maxUVFeather} from './uv-selection-region.mjs';
 import {canvasUVRect,uvBounds,uvCorners,uvSelectionModes,selectionContours,selectionDragDelta,marqueeGeometry,combineUVSelections,offsetUVSelection,
   transformUVSelection,insideSelectionOutline,dragSelectionDraft,selectionDraftControls,selectionPixelAxes,selectionDraftPoint,selectionRotationHandle,
@@ -175,8 +175,10 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
     }
     if(featherControl)featherControl.disabled=busySelection()||!!draft||!state.active;
     const axes=selectionPixelAxes(state);
+    const size=selected&&(nativeSelectionSize(selected,state)??[
+      Math.round((rect[2]-rect[0])*axes[0]),Math.round((rect[3]-rect[1])*axes[1])]);
     $('uv-selection-size').textContent=request?'正在计算选区…':trace?`${trace.points.length} 个顶点 · Enter 闭合`:selected
-      ? Math.round((rect[2]-rect[0])*axes[0])+' × '+Math.round((rect[3]-rect[1])*axes[1])+' px'
+      ? size.join(' × ')+' px'
       : {lasso:'沿边缘拖动，松开闭合选区',polygon:'逐点单击 · 双击或 Enter 闭合',
         ellipse:'拖出椭圆 · Shift 正圆',rect:'拖出矩形 · Shift 正方形',wand:'点击要取样的颜色',colorRange:'点击取样 · Shift 添加 · Alt 减去'}[tool]||'';
     $('uv-selection-clear').disabled=!selected;

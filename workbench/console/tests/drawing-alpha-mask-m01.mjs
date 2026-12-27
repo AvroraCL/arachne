@@ -216,6 +216,9 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   console.log('M-01 isolated 8K line',fine.filter(v=>v>0).length,reply.selection?.rect);
   assert.ok(reply.selection?.outline?.path);
   assert.deepEqual(reply.selection.rect,[2100/width,.484375,2102/width,.515625]);
+  assert.deepEqual(reply.selection.nativeSize,[1,256]);
+  const dimensions=editor.locator('output:visible').filter({hasText:/^1 × 256 px$/});
+  await dimensions.waitFor({timeout:5000});
   await button.click();
   await until(async()=>(await target()).maskRaster?.asset===one.id,'从单像素细线创建蒙版');
   assert.ok((await mask16()).every((v,i)=>v===fine[i]));
@@ -223,6 +226,7 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   await row('dst8').locator('.document-layer-mask').click({modifiers:[cmd]});
   const again=await (await loaded).json();
   assert.deepEqual(again.selection,reply.selection);
+  await dimensions.waitFor({timeout:5000});
   await shot('mask-alpha-8k-thin');
   console.log('PASS M-01 isolated 8K line selected from layer and mask, exact 16-bit alpha');
 }
