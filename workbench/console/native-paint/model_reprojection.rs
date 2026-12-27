@@ -1,5 +1,6 @@
 //! Match in primitive-local coordinates. Only cross a former diagonal when
 //! both triangles prove the same affine UV mapping over a convex quad.
+//! Local unsubdivision also requires a complete, unambiguous affine patch.
 use super::Result;
 use crate::mesh_vectors::{difference, dot, Point};
 use crate::registered_glb::{RegisteredGlb, ValidPrimitive};
@@ -144,6 +145,106 @@ fn neighbors(old: &[Face]) -> Vec<[Option<usize>; 3]> {
     links
 }
 
+// Recover the original corners when a DCC dissolves a local subdivision.
+// Work in the new face's barycentric plane, where it has twice-area 1.
+// Geometric continuity alone is not sufficient: a hidden UV seam, a bent
+// UV at an interior vertex, or a second sheet under the patch must fail.
+fn unsplit(
+    f: &Face,
+    old: &[Face],
+    links: &[[Option<usize>; 3]],
+    candidates: impl Iterator<Item = usize>,
+    used: &mut [bool],
+) -> Option<[UV; 3]> {
+    const UNIT: [UV; 3] = [[0., 0.], [1., 0.], [0., 1.]];
+    const EPS: f64 = 1e-6;
+    const LIMIT: usize = 64;
+    fn side(a: UV, b: UV, c: UV) -> f64 {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    }
+    // Separating-axis test. Adjacent triangles touching a rim are fine.
+    fn outside(a: [UV; 3], b: [UV; 3]) -> bool {
+        let sign = side(a[0], a[1], a[2]).signum();
+        (0..3).any(|k| {
+            b.iter()
+                .all(|&p| sign * side(a[k], a[(k + 1) % 3], p) <= 1e-10)
+        })
+    }
+    let mut pieces = Vec::new();
+    let mut corners = [None; 3];
+    let mut area = 0.;
+    for i in candidates {
+        let t = &old[i];
+        let [Some(a), Some(b), Some(c)] = t.p.map(|p| f.bary(p)) else {
+            continue;
+        };
+        let tri = [a, b, c];
+        let size = side(a, b, c).abs();
+        if size <= 1e-10 || outside(UNIT, tri) || outside(tri, UNIT) {
+            continue;
+        }
+        if pieces.iter().any(|&(j, _)| i == j) {
+            continue;
+        }
+        if pieces.len() == LIMIT || tri.iter().any(|&[x, y]| x.min(y).min(1. - x - y) < -EPS) {
+            return None;
+        }
+        for &(_, other) in &pieces {
+            if !outside(other, tri) && !outside(tri, other) {
+                return None;
+            }
+        }
+        for (k, p) in t.p.iter().enumerate() {
+            if let Some(j) = f.p.iter().position(|q| q == p) {
+                corners[j] = Some(t.uv[k]);
+            }
+        }
+        area += size;
+        pieces.push((i, tri));
+    }
+    if pieces.len() < 2 || (area - 1.).abs() > EPS {
+        return None;
+    }
+    let [Some(a), Some(b), Some(c)] = corners else {
+        return None;
+    };
+    let mapping = Face {
+        p: f.p,
+        uv: [a, b, c],
+    };
+    for &(i, tri) in &pieces {
+        let t = &old[i];
+        for k in 0..3 {
+            let uv = mapping.sample(tri[k]);
+            if (0..2).any(|d| (uv[d] - t.uv[k][d]).abs() > EPS) {
+                return None;
+            }
+            let l = (k + 1) % 3;
+            let rim = (0..3).any(|d| {
+                [k, l]
+                    .iter()
+                    .all(|&v| side(UNIT[d], UNIT[(d + 1) % 3], tri[v]).abs() <= EPS)
+            });
+            if !rim {
+                let j = links[i][k]?;
+                if !pieces.iter().any(|&(n, _)| n == j) {
+                    return None;
+                }
+                for v in [k, l] {
+                    let u = old[j].p.iter().position(|&p| p == t.p[v])?;
+                    if old[j].uv[u] != t.uv[v] {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    for (i, _) in pieces {
+        used[i] = true;
+    }
+    Some(mapping.uv)
+}
+
 // Spatial bins along the widest axis, with a bounded fallback for large faces.
 fn match_faces(
     old: &[Face],
@@ -216,8 +317,30 @@ fn match_faces(
                     (i, uv)
                 })
         };
-        if let Some((i, src)) = hit {
+        let src = if let Some((i, src)) = hit {
             used[i] = true;
+            Some(src)
+        } else if first.is_none()
+            && nearby().any(|i| {
+                old[i].project(center).is_some() && old[i].p.iter().all(|&p| f.project(p).is_some())
+            })
+        {
+            // Scan only the local interval, including sheets that do not
+            // cover the centroid. Each intersecting triangle is counted once.
+            let ids = f.p.map(|p| bin(p[axis]));
+            let (a, b) = (*ids.iter().min().unwrap(), *ids.iter().max().unwrap());
+            let local = bins[a..=b].iter().flatten().chain(&wide).copied();
+            unsplit(
+                f,
+                old,
+                adjacency.get_or_insert_with(|| neighbors(old)),
+                local,
+                &mut used,
+            )
+        } else {
+            None
+        };
+        if let Some(src) = src {
             if acc.from.len() + 24 > 128 << 20 {
                 return Err("UV 对应表超过 128 MiB".into());
             }
@@ -302,6 +425,74 @@ mod tests {
         match_faces(&old, &new, 0, 0, &mut a).unwrap();
         assert_eq!(a.missed, 2);
     }
+    fn planar(uv: [UV; 3]) -> Face {
+        Face {
+            p: uv.map(|[x, y]| [x, y, 0.]),
+            uv,
+        }
+    }
+
+    #[test]
+    fn unsubdivide_recovers_exact_source_corners_even_for_reversed_winding() {
+        let [a, b, c, ab, bc, ca] = [
+            [0., 0.],
+            [1., 0.],
+            [0., 1.],
+            [0.5, 0.],
+            [0.5, 0.5],
+            [0., 0.5],
+        ];
+        let old = [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ca, ab, bc]].map(planar);
+        let mut new = planar([c, b, a]);
+        new.uv = [a, b, c];
+        let mut acc = Acc::default();
+        match_faces(&old, &[new], 0, 0, &mut acc).unwrap();
+        assert_eq!((acc.missed, acc.removed), (0, 0));
+        assert_eq!(
+            acc.from,
+            [0f32, 1., 1., 0., 0., 0.].map(f32::to_le_bytes).concat()
+        );
+        assert_ne!(acc.from, acc.to);
+    }
+
+    #[test]
+    fn unsubdivide_refuses_seams_warps_gaps_extra_shells_and_nonplanar_fans() {
+        let [a, b, c, o] = [[0., 0.], [1., 0.], [0., 1.], [0.25, 0.25]];
+        let fan = || vec![planar([a, b, o]), planar([b, c, o]), planar([c, a, o])];
+        let check = |old: &[Face], missed: usize| {
+            let mut acc = Acc::default();
+            match_faces(old, &[planar([a, b, c])], 1, 2, &mut acc).unwrap();
+            assert_eq!(acc.missed, missed);
+            if missed > 0 {
+                assert_eq!(acc.removed, old.len());
+                assert!(acc.from.is_empty());
+            }
+        };
+        check(&fan(), 0);
+        let mut seam = fan();
+        seam[0].uv[2][0] += 0.0000001;
+        check(&seam, 1);
+        let mut warped = fan();
+        for t in &mut warped {
+            t.uv[2][0] += 0.1
+        }
+        check(&warped, 1);
+        check(&fan()[1..], 1);
+        let mut elevated = fan();
+        for t in &mut elevated {
+            t.p[2][2] = 0.001
+        }
+        check(&elevated, 1);
+        let mut overlapping = fan();
+        overlapping.push(planar([[0.1, 0.05], [0.2, 0.05], [0.15, 0.1]]));
+        check(&overlapping, 1);
+        let mut nonmanifold = fan();
+        let mut extra = planar([a, o, b]);
+        extra.p[2][2] = 1.;
+        nonmanifold.push(extra);
+        check(&nonmanifold, 1);
+    }
+
     #[test]
     fn split_face_projects_but_offset_and_duplicate_shells_do_not() {
         let face = |z| Face {

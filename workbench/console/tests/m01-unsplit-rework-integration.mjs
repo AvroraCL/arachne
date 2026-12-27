@@ -1,0 +1,88 @@
+// Reverse a local planar subdivision in a copy of M-01. Keep all editable
+// paint (including the lettering mask) and the old UV for every corner.
+import {openM01Fixture} from './m01-fixture.mjs';
+import {createTestRun} from './test-run-directory.mjs';
+import {unpack,writer,rows} from '../mesh-glb.mjs';
+import {inflateSync} from 'node:zlib';
+import {Vector3} from 'three';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+
+await using tmp=await createTestRun('m01-unsplit-');
+const {id}=await openM01Fixture(tmp.path);
+const {read,travel}=await import('../store.mjs');
+const {updateProjectGlb}=await import('../model-registration.mjs');
+const original=read(id);
+const input=path.join(tmp.path,'edit.glb');
+const bytes=await fs.readFile(original.source.reviewSource);
+const material=original.source.material;
+
+function edit(kind){
+  const file=unpack(bytes),out=writer(file.doc,file.bin);
+  const parts=file.doc.meshes.flatMap(m=>m.primitives).filter(p=>file.doc.materials[p.material].name===material);
+  if(kind==='restore'){
+    for(const {attributes:a} of parts){
+      a.TEXCOORD_0=out.attribute(rows(file,a.TEXCOORD_0,'VEC2').flatMap(([u,v])=>[1-u,v]),'VEC2',5126);
+    }
+    return out.finish();
+  }
+  const [p]=parts,a=p.attributes,indices=rows(file,p.indices,'SCALAR',true);
+  const points=rows(file,a.POSITION,'VEC3').map(p=>new Vector3(...p));
+  let face=0,size=0;
+  for(let i=0;i<indices.length;i+=3){
+    const [u,v,w]=indices.slice(i,i+3).map(j=>points[j].clone());
+    const area=v.sub(u).cross(w.sub(u)).lengthSq();
+    if(area>size){size=area;face=i;}
+  }
+  const corners=indices.slice(face,face+3),[x,y,z]=corners,c=points.length;
+  for(const [key,accessor] of Object.entries(a)){
+    const {type}=file.doc.accessors[accessor],values=rows(file,accessor,type);
+    const center=values[x].map((_,k)=>corners.reduce((s,i)=>s+values[i][k],0)/3);
+    if(key==='NORMAL')new Vector3(...center).normalize().toArray(center);
+    if(key==='TEXCOORD_0'&&kind==='distort')center[0]=center[0]<.5?center[0]+.01:center[0]-.01;
+    a[key]=out.attribute([...values.flat(),...center],type,5126);
+  }
+  indices.splice(face,3,x,y,c,y,z,c,z,x,c);
+  p.indices=out.attribute(indices,'SCALAR',5125);
+  return out.finish();
+}
+async function send(d,mode){
+  return updateProjectGlb(d,d.revision,input,await fs.mkdtemp(tmp.path+'/glb-'),undefined,undefined,mode);
+}
+async function check(kind){
+  await fs.writeFile(input,edit(kind));
+  const current=read(id);
+  const split=await send(current,'preview');
+  assert.ok(split.summary.every(s=>!s.missed&&!s.removed));
+  await send(current,split.token);
+  const before=read(id);
+  await fs.writeFile(input,edit('restore'));
+  const {summary,token}=await send(before,'preview');
+  const result=summary.find(s=>s.material===material);
+  console.log(kind,result);
+  assert.equal(read(id).revision,before.revision);
+  if(kind==='distort'){
+    assert.equal(result.missed,1);
+    assert.equal(result.removed,3);
+    return;
+  }
+  assert.equal(result.missed,0);
+  assert.equal(result.removed,0);
+  await send(before,token);
+  const saved=read(id);
+  assert.deepEqual(saved.paint.layers,before.paint.layers);
+  const layout=saved.paint.uvTransfers.findLast(x=>x.material===material);
+  assert.ok(layout.layers.some(l=>l.mask&&l.id===before.paint.layers.find(x=>x.name.includes('M-01')).id));
+  const from=inflateSync(Buffer.from(layout.from,'base64')),to=inflateSync(Buffer.from(layout.to,'base64'));
+  assert.equal(from.length,result.matched*24);
+  for(let i=0;i<from.length;i+=8){
+    assert.ok(Math.abs(from.readFloatLE(i)+to.readFloatLE(i)-1)<1e-6);
+    assert.equal(from.readFloatLE(i+4),to.readFloatLE(i+4));
+  }
+  travel(id,saved.revision,'undo');
+  assert.equal(read(id).source.reviewSource,before.source.reviewSource);
+  travel(id,read(id).revision,'undo');
+}
+await check('split');
+await check('distort');
