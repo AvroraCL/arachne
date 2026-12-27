@@ -94,8 +94,12 @@ pub(in crate::document_raster) fn draw_warped(
         dx: f64,
         dy: f64,
     }
+    // The projected area of each source block is highly variable. Use
+    // equal-sized chunks so a growing block never copies or doubles a
+    // multi-megabyte allocation, and the next tile can reuse those pages.
+    const CHUNK: usize = 2048;
     let mut bins: Vec<_> = (0..columns * height.div_ceil(BLOCK))
-        .map(|_| ([width, height, 0, 0], Vec::<Tap>::new()))
+        .map(|_| ([width, height, 0, 0], Vec::<Vec<Tap>>::new()))
         .collect();
     visit_image_warp(grid, placement, warp, source.size, |id, u, v| {
         let (x, x1, dx) = sample_axis(u, width);
@@ -105,7 +109,10 @@ pub(in crate::document_raster) fn draw_warped(
         *top = (*top).min(y);
         *right = (*right).max(x1);
         *bottom = (*bottom).max(y1);
-        taps.push(Tap {
+        if taps.last().is_none_or(|v| v.len() == CHUNK) {
+            taps.push(Vec::with_capacity(CHUNK));
+        }
+        taps.last_mut().unwrap().push(Tap {
             id: id as u32,
             x: x as u16,
             y: y as u16,
@@ -123,7 +130,7 @@ pub(in crate::document_raster) fn draw_warped(
         let stride = right - left + 1;
         source.crop_into([left, top, stride, bottom - top + 1], &mut pixels)?;
         let read = |x: usize, y: usize| pixels[(y - top) * stride + x - left];
-        for Tap { id, x, y, dx, dy } in taps {
+        for Tap { id, x, y, dx, dy } in taps.into_iter().flatten() {
             let (x, y) = (usize::from(x), usize::from(y));
             let (x1, y1) = ((x + 1).min(right), (y + 1).min(bottom));
             let (sample, keep) =
