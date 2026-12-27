@@ -28,4 +28,4 @@ For the second import enable physics, keep the motion and add the camera VMD. Bu
 
 Adjust face shadows and outlines in Animation Properties → Toon. Choose real-time materials for the same look in the export. GPU path tracing uses the underlying materials. Once satisfied, import again with the frame limit blank.
 
-Relink locally cached music on another machine. Lip sync requires expression keys. SDEF and QDEF use approximate skinning. Material and UV morphs are unsupported. See [import options](workspace.html#s10) and [toon shading](workspace.html#s11).
+The original audio travels with the project by default. Clear 配乐随工程保存 for a local reference track, then relink it on other devices. Lip sync requires expression keys. SDEF and QDEF use approximate skinning. Material and UV morphs are unsupported. See [import options](workspace.html#s10) and [toon shading](workspace.html#s11).

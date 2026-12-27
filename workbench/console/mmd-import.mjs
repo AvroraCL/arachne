@@ -90,6 +90,10 @@ export async function receiveMmd({scratch,parts,contentType,limit,url,current}){
   const files=await stageMultipartUpload(parts,scratch,contentType,'mmd',2048,'请使用 MMD 导入面板',limit,'素材超出导入预算');
   if(files.model.length!==1||Object.values(files).some(a=>a.includes(null))||files.pose.length&&files.motion.length)
     throw Error('请选择一个 PMX 和至多一份动作或姿态');
+  const packed=!!files.audio?.length;
+  if(files.sound[0]?.bytes>1024*1024)throw Error('配乐信息过大');
+  if(packed&&(!files.sound.length||!files.audio[0].bytes||files.audio[0].bytes>64*1024**2))
+    throw Error('请选择不超过 64 MiB 的音频及对应音轨');
   for(const [kind,ext] of Object.entries({model:'pmx',motion:'vmd',camera:'vmd',pose:'vpd',sound:'json'})){
     const item=files[kind][0];if(!item)continue;
     if(!item.bytes||!item.name.toLowerCase().endsWith('.'+ext))throw Error('文件类型不匹配 '+kind);
@@ -109,14 +113,20 @@ export async function receiveMmd({scratch,parts,contentType,limit,url,current}){
   const clip=await read('clip');
   clip.toon=toonLook(report.head??'',report.materials);
   if(files.sound.length){
-    if(files.sound[0].bytes>1024*1024)throw Error('配乐信息过大');
     const sound=await read('sound');
     const {id,name,peaks,duration}=sound;
-    clip.sounds=[{id,name,peaks,duration,start:1,volume:.75,muted:false}];
+    if(packed){
+      if(typeof id!=='string'||!/^[0-9a-f]{64}$/.test(id))throw Error('配乐标识无效');
+      // The native fork verifies these bytes against the track digest before publishing.
+      const assets=path.join(scratch,'paint-maps');
+      await fs.mkdir(assets,{recursive:true});
+      await fs.rename(path.join(scratch,'audio-0'),path.join(assets,'audio-'+id));
+    }
+    clip.sounds=[{id,name,peaks,duration,start:1,volume:.75,muted:false,...(packed?{packed:true}:{})}];
   }
   const name=path.parse(files.model[0].name).name.trim().slice(0,80)||'MMD';
   check();
-  const doc=await importModelProject(input,scratch,'glb',{name,workingColorSpace:'srgb',preserveTextures:!!report.textures,initialize(doc){
+  const doc=await importModelProject(input,scratch,'glb',{name,workingColorSpace:'srgb',preserveTextures:!!report.textures,stagedAssets:packed,initialize(doc){
     check();
     applyProjectRender(doc.paint,{op:'animation',clip});
     const v=clip.tracks.find(t=>t.kind==='camera')?.keys[0]?.values;

@@ -34,7 +34,7 @@ async function runGlbRegistration(command,config){
   }
 }
 
-export async function importModelProject(input,scratch,format,{name,preserveTextures,workingColorSpace,initialize,receipt,...options}){
+export async function importModelProject(input,scratch,format,{name,preserveTextures,workingColorSpace,initialize,receipt,stagedAssets,...options}){
   const working=checkedProjectColorSpace(workingColorSpace);
   const config=path.join(scratch,'import.json');
   atomic(config,{input,scratch,data:DATA,format,preserveTextures:!!preserveTextures,...options});
@@ -45,7 +45,7 @@ export async function importModelProject(input,scratch,format,{name,preserveText
   if(result.error)throw Object.assign(Error(result.error),result.status?{status:result.status}:{});
   const {folder,value:doc}=result;
   if(working)doc.paint.workingColorSpace=working;
-  const paintAssetsSource=preserveTextures?path.join(scratch,'paint-maps'):undefined;
+  const paintAssetsSource=preserveTextures||stagedAssets?path.join(scratch,'paint-maps'):undefined;
   return publishWithRegistration(folder,async()=>{
     if(initialize)await initialize(doc);
     if(!receipt)return forkProject(doc.id,doc,name,{paintAssetsSource});

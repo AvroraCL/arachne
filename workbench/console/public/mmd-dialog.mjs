@@ -12,9 +12,10 @@ export async function showMmd(openProject){
       <label>动作或姿态 <input type="file" name="motion" accept=".vmd,.vpd"></label>
       <label>独立镜头 <input type="file" name="camera" accept=".vmd"></label>
       <label>配乐 <input type="file" name="music" accept="audio/*"></label>
+      <label><span><input type="checkbox" name="pack" checked> 配乐随工程保存</span></label>
       <label>帧数（留空全部）<input type="number" name="frames" min="1" max="100000" placeholder="全部"></label>
       <label><span><input type="checkbox" name="physics" checked> 烘焙刚体和关节动画</span></label>
-      <small>支持 SPH、SPA 和脸部阴影图 face.sdf.png。按 30 fps 导入。配乐从第一帧开始，音频缓存仅保存在本机。只读取选中的文件。</small>
+      <small>支持 SPH、SPA 和脸部阴影图 face.sdf.png。按 30 fps 导入。配乐从第一帧开始。取消勾选后音频仅缓存在本机。</small>
     </fieldset>
     <footer class="paint-form-footer"><span role="alert"></span><button class="primary">新建工程</button></footer>
   </form>`;
@@ -40,8 +41,10 @@ export async function showMmd(openProject){
         status.textContent='正在读取配乐…';
         const player=soundtrack();
         try{
-          const track=await player.load(music,1);
+          const pack=fields.pack.checked;
+          const track=await player.load(music,1,{embedded:pack});
           data.append('sound',new Blob([JSON.stringify(track)]),'sound.json');
+          if(pack)data.append('audio',music,'audio.bin');
         }finally{player.dispose();}
       }
       status.textContent=fields.physics.checked?'正在导入并烘焙物理…':'正在导入…';

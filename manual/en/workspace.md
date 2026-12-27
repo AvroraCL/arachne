@@ -70,7 +70,7 @@ Use the editor-type button at the top left of any area to choose UV 编辑器 or
 
 **Pose library**　In 绑定, save a whole-body pose including bone transforms, IK targets and influence. Preview it at another frame. Press Esc to exit or choose 应用并插帧 to key the pose. A project stores up to 128 poses.
 
-**Audio**　Load one or more files at the current frame. The dope sheet shows up to 16 waveforms with independent start, volume and mute controls in 音频. The project stores waveforms and the local browser caches the original files. Reload or mute missing audio on another device. Video export mixes audible tracks by default.
+**Audio**　Load one or more files at the current frame. The dope sheet shows up to 16 waveforms with independent start, volume and mute controls in 音频. New files travel with the project by default (64 MiB per file). Use 收集到工程 to include a cached or legacy track. Before sharing, choose 转为仅本机 to keep the file in this browser and exclude its original bytes from the next archive. Waveforms and mix settings are retained. Reload or mute missing audio on another device. Video export mixes audible tracks by default.
 
 **Interchange**　Export glTF or FBX to bake local object and bone transforms per frame. Choose 绑定模型 glTF or 绑定模型 FBX to include meshes, joints, skin weights, shape keys and baked animation. Deliver materials and audio separately. Import replaces matching unlocked tracks starting at the current frame. Select any companion `.bin` file as well. Disable existing strips, IK and drivers to inspect baked motion on its own.
 
@@ -120,7 +120,7 @@ In a rigged project, move to the desired start frame and choose 动作重定向.
 ## Import MMD motion
 
 1. Enable MMD 动作与模型 under 设置 → 插件与工具. Choose 文件 → 导入模型 → MMD (PMX). Select the PMX and its textures (PNG, JPEG, BMP or TGA), including custom toon ramps and SPH/SPA sphere maps. Only selected files are read. The report flags missing or ambiguous textures.
-2. Optionally select a VMD motion or a VPD pose. A separate camera VMD overrides an embedded camera. Music starts at frame 1 and stays in the local browser cache. Relink it on other devices. Mouth shapes come from VMD expression keys, not audio analysis.
+2. Optionally select a VMD motion or a VPD pose. A separate camera VMD overrides an embedded camera. Music starts at frame 1 and travels with the project by default. If you clear 配乐随工程保存, relink the local file on other devices. Mouth shapes come from VMD expression keys, not audio analysis.
 3. Choose 新建工程 to enter Animation. Source frame 0 maps to frame 1 at 30 fps. Enter 150 for a five-second check or leave the limit blank. Bullet uses the PMX collision groups, bodies and joints. Disable baking to compare. Save as .arcd to edit without the plugin.
 
 Exact bone names take priority. The importer also accepts unambiguous English names, character-width variants and common Japanese finger spellings. It counts inactive tracks separately. For any remaining unmatched motion, check whether the model has the corresponding bones. IK and append transforms are baked into keys. SDEF and QDEF use linear skinning. Material and UV morphs are not reproduced.

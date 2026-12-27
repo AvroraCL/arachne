@@ -288,7 +288,9 @@ fn execute(projects: &Path, mut request: Request) -> Result<Fork> {
     materialize_assets(&request, &assets)?;
     let audio = crate::archive_sound::from_paint(request.snapshot.get("paint").map(Box::as_ref))?;
     if !audio.is_empty() {
-        let source = request.restored_paint_source.as_ref().unwrap_or(&request.source_assets);
+        // A new model import can stage its first track before the project exists.
+        let source = request.restored_paint_source.as_ref()
+            .or(request.paint_assets_source.as_ref()).unwrap_or(&request.source_assets);
         let files = audio.into_iter().map(|id| CopyFile {
             file: crate::archive_sound::file(id).into(), sha256: id.to_owned(), sidecar: false,
         }).collect::<Vec<_>>();

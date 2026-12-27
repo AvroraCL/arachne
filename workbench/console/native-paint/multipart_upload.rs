@@ -147,6 +147,7 @@ pub fn run(
             Group::new("pose", "pose-", 1),
             Group::new("camera", "camera-", 1),
             Group::new("sound", "sound-", 1),
+            Group::new("audio", "audio-", 1),
             Group::new("attachment", "attachment-", limit),
         ],
         "projection" => vec![Group::new("model", "detail.glb", 1),Group::new("cage","cage-",1)],
