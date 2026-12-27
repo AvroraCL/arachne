@@ -63,14 +63,16 @@ await withUVBrowser(async({base,project,page,a,until,data})=>{
     }
     console.log('PASS 8K archive reopen and both selection assets');
   };
-  let started,submitted;
+  let started,submitted,reload;
   page.on('request',r=>{
+    if(started&&r.url().endsWith('/paint/image-select'))reload=performance.now();
     if(started&&r.url().endsWith('/paint/commands')&&r.postData()?.includes('saveUVSelection')){
       submitted=r;
       console.log('UV command sent',Math.round(performance.now()-started),'ms after acceptance');
     }
   });
   page.on('response',r=>{
+    if(started&&reload&&r.url().endsWith('/paint/image-select'))console.log('Reload saved mask',r.status(),Math.round(performance.now()-reload),'ms');
     if(r.request()===submitted)console.log('UV command response',r.status(),Math.round(performance.now()-started),'ms after acceptance');
   });
   const create=async accept=>{
@@ -105,6 +107,9 @@ await withUVBrowser(async({base,project,page,a,until,data})=>{
     try{await board.locator('img.document-uv-guide').waitFor({timeout:20000});}
     catch(e){console.log((await page.locator('body').innerText()).slice(-650));throw e;}
     console.log('UV board visible',Math.round(performance.now()-started),'ms after acceptance');
+    const bar=board.getByRole('toolbar',{name:'选区操作栏'});
+    await bar.waitFor({timeout:8000});
+    console.log('Selection ready',Math.round(performance.now()-started),'ms after acceptance');
     started=0;
     const created=await read();
     assert.equal(created.revision,before.revision+1);
@@ -137,8 +142,6 @@ await withUVBrowser(async({base,project,page,a,until,data})=>{
     console.log('reference',size,{error,occupied,mixed});
     assert.equal(error,0);
     assert.ok(mixed>0&&occupied>size*size/2);
-    const bar=board.getByRole('toolbar',{name:'选区操作栏'});
-    await bar.waitFor({timeout:8000});
     const undo=async()=>{
       await board.getByLabel('图像文档画布').focus();
       await page.keyboard.press(process.platform==='darwin'?'Meta+z':'Control+z');

@@ -21,6 +21,7 @@ use std::{
 };
 
 mod native_stack;
+mod saved_mask;
 pub(crate) mod uv_mask;
 pub(crate) use native_stack::NativeStack;
 
@@ -1144,6 +1145,9 @@ fn render_raster_selection(
                         let width = grid.width();
                         let [left, top, _, _] = grid.bounds;
                         if width == 0 || grid.height() == 0 {
+                            return Ok(true);
+                        }
+                        if saved_mask::stream(layer, drawing, &grid, put)? {
                             return Ok(true);
                         }
                         with_layer_mask(layer, &drawing.assets, grid.size, |mask| {
