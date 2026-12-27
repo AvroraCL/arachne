@@ -10,7 +10,7 @@ await using tmp=await createTestRun('m01-mask-8k-');
 process.env.ARACHNE_DATA_DIR=tmp.path;
 process.env.ARACHNE_ALLOW_EXTERNAL_DATA='1';
 const {read,travel}=await import('../store.mjs');
-const {restorePaint,runPaintCommands,bakeImageLayers,imageDocumentInput,imageExportInput,imageNativeRegionInput}=await import('../paint.mjs');
+const {restorePaint,runPaintCommands,bakeImageLayers,imageDocumentInput,imageLayoutProbeInput,imageExportInput,imageNativeRegionInput}=await import('../paint.mjs');
 const {livePaint,stopLivePaint}=await import('../paint-live.mjs');
 const {stop}=await import('../jobs.mjs');
 const archive=path.resolve(import.meta.dirname,'../../../examples/m01/M-01.arcd');
@@ -106,7 +106,28 @@ try{
   console.log('8K mask applied');
   const after=await exportImage(next,'after');
   await compare(before,after);
-  const undone=travel(id,next.revision,'undo',1);
+  // Read the actual baked asset through the same plans used for an
+  // isolated thumbnail, a hue sample and the move tool’s layer bounds.
+  const adjusted=await runPaintCommands(next,{revision:next.revision,operations:[
+    op('addLayer',{kind:'adjustment',layerId:'tone',patch:{adjustment:{type:'invert'}}})
+  ]});
+  const request={documentId,revision:adjusted.revision};
+  const probes={
+    thumbnail:imageDocumentInput(adjusted,{...request,resolution:256,documentView:true,isolatedImageLayer:result.id}),
+    hue:imageDocumentInput(adjusted,{...request,resolution:512,beforeImageLayer:'tone',hueSample:[.48,.49]}),
+    bounds:imageLayoutProbeInput(adjusted,{...request,layerIds:[result.id]})
+  };
+  for(const [name,input] of Object.entries(probes)){
+    await fs.writeFile(path.join(tmp.path,name+'.json'),JSON.stringify(input));
+    const reply=await livePaint(input);
+    if(name==='thumbnail')assert.ok(reply.some(v=>v!==0));
+    if(name==='hue')assert.ok(Number.isInteger(JSON.parse(reply)));
+    if(name==='bounds')assert.equal(JSON.parse(reply).bounds[result.id]?.length,4);
+  }
+  console.log('PASS M-01 8K placed layer preview, hue and visible bounds');
+  const unadjusted=travel(id,adjusted.revision,'undo',1);
+  assert.deepEqual(board(unadjusted),board(next));
+  const undone=travel(id,unadjusted.revision,'undo',1);
   assert.deepEqual(board(undone),board(doc));
   console.log('PASS M-01 8192x2048 mask, feather, clipped highlight, live shadow, hidden source, undo');
 

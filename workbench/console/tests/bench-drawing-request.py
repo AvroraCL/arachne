@@ -3,7 +3,8 @@
 From workbench/console, generate local fixtures with:
   ARACHNE_KEEP_TEST_DATA=1 node tests/m01-mask-8k.mjs
 
-Then pass a trusted request (paths in its assets must still exist):
+For placed-image previews, compare thumbnail.json, bounds.json or hue.json
+with --preview. Pass a trusted request (paths in its assets must still exist):
   python3 tests/bench-drawing-request.py path/to/after.json --tool ./arachne-paint-tools
   python3 tests/bench-drawing-request.py path/to/after.json --tool ./arachne-paint-tools \
     --baseline /tmp/old/arachne-paint-tools --grid 2048 2048 1 1 --blur 80.5
