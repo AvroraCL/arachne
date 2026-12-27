@@ -9,6 +9,7 @@ import net from 'node:net';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createTestRun} from './test-run-directory.mjs';
+import {savePluginSettings} from './plugin-settings-browser.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
 import {makePackage} from '../extension-package.mjs';
 
@@ -445,7 +446,7 @@ print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"size":struct.unpack(
       await page.locator('[data-plugin="tint"]').waitFor();
       await page.locator('[data-plugin="studio"] button[aria-pressed="true"]').waitFor();
       await capture('center',page.locator('#settings-dialog'));
-      await page.locator('#save-settings').click();
+      await savePluginSettings(page);
       const {checkVehiclePreview}=await import('./vehicle-preview-browser.mjs');
       await checkVehiclePreview(page);
       // The center manages installation and grants. Commands live in the viewport.

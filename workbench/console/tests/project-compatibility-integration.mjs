@@ -106,3 +106,7 @@ try{
 // Exercise the same historical M-01 archive through optional components in a
 // separate store. AEP edits must remain ordinary, undoable project operations.
 execFileSync(process.execPath,['tests/extensions-integration.mjs','--browser'],{cwd,stdio:'inherit'});
+// Verify the sandboxed example on each desktop OS, including saving the
+// edited GLB and reopening it without the plugin installed.
+execFileSync(process.execPath,['--test','tests/spatial-edit.test.mjs'],{cwd,stdio:'inherit'});
+execFileSync(process.execPath,['tests/spatial-edit-integration.mjs'],{cwd,stdio:'inherit'});

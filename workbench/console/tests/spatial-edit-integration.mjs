@@ -10,6 +10,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {promisify} from 'node:util';
 import {Box3,Plane,Vector3,Matrix4} from 'three';
 import {createTestRun} from './test-run-directory.mjs';
+import {savePluginSettings} from './plugin-settings-browser.mjs';
 import {packDirectory} from '../extension-package.mjs';
 import {meshWindow} from '../extension-mesh.mjs';
 import {writer} from '../mesh-glb.mjs';
@@ -167,7 +168,7 @@ try{
   await assert.rejects(cli('plugin','run','spatial-edit.objects','--project',id));
   await entry.locator('[aria-pressed=false]').click();
   await entry.locator('[aria-pressed=true]').waitFor();
-  await page.locator('#save-settings').click();
+  await savePluginSettings(page);
   console.log('PASS installation, approval, disabled command rejected, re-enabled');
   const viewport=page.locator('.editor-area[data-editor=viewport]:visible').first();
   const tab=viewport.locator('[data-plugin-tab="aep.spatial-edit"]:visible').first();
