@@ -138,8 +138,18 @@ async function verifyNodeMenus(){
   console.log('PASS 节点上下文三级分类、再次点击收回、Shift A 搜索添加、Ctrl F 定位及划线屏蔽、重开和恢复。');
 }
 
-async function verifySpatialNoise(){
-  const project=await api('/api/projects',{workflowType:'pbr_paint',name:'模型坐标接缝验收',modelTemplate:'cube'},201);
+// The Cycles probes were taken on the original atlas. Pin that fixture while
+// also exercising the current metric template for seams and live/bake parity.
+async function referenceCube(){
+  const {primitiveGlb}=await import('../primitive-model.mjs');
+  const uploaded=await fetch(base+'/api/projects/model-import?material=0',{method:'POST',
+    headers:{Origin:base,'Content-Type':'model/gltf-binary'},body:await primitiveGlb('cube',false)});
+  const project=await uploaded.json();assert.ok(uploaded.ok,project.error);
+  return project;
+}
+
+async function verifySpatialNoise(reference){
+  const project=reference?await referenceCube():await api('/api/projects',{workflowType:'pbr_paint',name:'模型坐标接缝验收',modelTemplate:'cube'},201);
   const route='/api/projects/'+project.id,paint=route+'/paint';
   const graph=defaultMaterialGraph(),noise=makeNode('noise3d',32,64,'spatial');
   noise.params.scale=1.35;
@@ -184,8 +194,10 @@ valid = owner >= 0
 np.testing.assert_array_equal(rough[7::16,8::16][valid],live[valid])
 # Blender 5.1.2 CPU Cycles, explicit Combine XYZ -> 3D Noise Fac -> Emission.
 # Six registered points, one on each face; scale 1.35, detail 2, roughness 0.5.
-probes = [(43,25),(39,111),(27,205),(185,50),(175,120),(210,230)]
-np.testing.assert_array_equal([live[y,x] for y,x in probes],[163,137,116,109,111,98])
+if sys.argv[3] == 'reference':
+    probes = [(43,25),(39,111),(27,205),(185,50),(175,120),(210,230)]
+    assert all(valid[y,x] for y,x in probes)
+    np.testing.assert_array_equal([live[y,x] for y,x in probes],[163,137,116,109,111,98])
 # Pair edge samples on perpendicular faces using the registered XYZ, independent of chart orientation.
 norm = np.argmax(abs(xyz),axis=2)
 edges = valid & (np.sort(abs(xyz),axis=2)[:,:,1] > .965)
@@ -200,7 +212,7 @@ assert len(diff)>200 and np.percentile(diff,95)<14, (len(diff),np.percentile(dif
 assert all(np.ptp(live[valid & (norm==axis)])>65 for axis in range(3))
 print('PASS spatial noise: %d seam pairs, p95 delta %.1f/255, %d exact live/bake samples' %
       (len(diff),np.percentile(diff,95),valid.sum()))
-`,data,JSON.stringify((await api(route)).source)],{cwd:new URL('..',import.meta.url),stdio:'inherit'});
+`,data,JSON.stringify((await api(route)).source),reference?'reference':'metric'],{cwd:new URL('..',import.meta.url),stdio:'inherit'});
 }
 
 async function verifyProceduralEditor(){
@@ -541,7 +553,8 @@ try{
   await until(()=>fetch(base+'/api/health').then(r=>r.ok,()=>false),'工作台启动');
   if(process.argv.includes('--node-menu-only'))await verifyNodeMenus();
   else {
-    await verifySpatialNoise();
+    await verifySpatialNoise(true);
+    await verifySpatialNoise(false);
     if(!process.argv.includes('--spatial-only'))await verifyProceduralEditor();
   }
 }finally{
