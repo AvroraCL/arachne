@@ -2,6 +2,7 @@ import {animationVertices,checkAnimationWelds,transferAnimationVertices} from '.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {execFile} from 'node:child_process';
+import {inflateSync} from 'node:zlib';
 import {promisify,isDeepStrictEqual} from 'node:util';
 import {strokeCount} from './public/stroke-blocks.mjs';
 import {paintStackChannels,compileMaterialGraph} from './public/material-graph.mjs';
@@ -59,15 +60,36 @@ export async function updateProjectGlb(doc,revision,input,scratch,editPaint,mate
   return updateRegistration(doc,revision,input,scratch,{editPaint,materialForks,migration});
 }
 
+// External model updates and local UV edits compress the same f32 corner
+// stream with different encoders. A zlib trailer can rule out equality but
+// never proves it. Keep unrecognized history separate, without approximating UVs.
+function sameCorners(left,right){
+  if(left===right)return true;
+  if(typeof left!=='string'||typeof right!=='string')return false;
+  const trailer=value=>Buffer.from(value.slice(-12),'base64').subarray(-4);
+  if(!trailer(left).equals(trailer(right)))return false;
+  try{
+    // Match the native paint decoder's expansion limit.
+    const first=inflateSync(Buffer.from(left,'base64'),{maxOutputLength:128<<20});
+    return !!first.length&&first.length%24===0&&first.equals(
+      inflateSync(Buffer.from(right,'base64'),{maxOutputLength:first.length}));
+  }catch{return false;}
+}
+
 export function bindUVLayout(doc,{material,from,to}){
   const stack=material===doc.source.material?doc.paint:doc.paint.textureSets?.[material];
-  if(!stack?.layers?.length)return;
+  if(!stack?.layers?.length||sameCorners(from,to))return;
   const layers=stack.layers.map(l=>({id:l.id,mask:l.mask??null,paint:strokeCount(l.strokes),strokes:strokeCount(l.maskStrokes)}));
   const records=doc.paint.uvTransfers??=[];
-  const last=records.findLast(item=>item.material===material);
-  if(last?.to===from&&isDeepStrictEqual(last.layers,layers)){
-    // Repacking the same layers should never resample the last preview.
-    last.to=to;
+  const index=records.findLastIndex(item=>item.material===material);
+  const last=records[index];
+  if(last&&isDeepStrictEqual(last.layers,layers)&&sameCorners(last.to,from)){
+    // An identity lookup still samples texels and clips empty UV margins.
+    // Drop only an exact undo with no intervening stroke or mask boundary.
+    if(sameCorners(last.from,to)){
+      records.splice(index,1);
+      if(!records.length)delete doc.paint.uvTransfers;
+    }else last.to=to;
   }else records.push({material,from,to,layers});
 }
 

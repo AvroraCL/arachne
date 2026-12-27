@@ -1,0 +1,29 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {deflateSync} from 'node:zlib';
+import {bindUVLayout} from '../model-registration.mjs';
+
+test('only an exact UV round trip can remove its transfer boundary',()=>{
+  const material='Shell',layer={id:'ink',strokes:[]};
+  const doc={source:{material},paint:{layers:[layer]}};
+  const pack=(value,level)=>deflateSync(Buffer.alloc(24,value),{level}).toString('base64');
+  const base=pack(0,0),moved=pack(1,0);
+  const slot={tileMaterial:material,tile:1001},other={material:'B'};
+  const move=(from,to)=>bindUVLayout(doc,{material,from,to});
+  move(base,pack(0,9));
+  assert.equal(doc.paint.uvTransfers,undefined);
+  move(base,moved);
+  doc.paint.uvTransfers.push(slot,other);
+  move(pack(1,9),pack(0,9));
+  assert.deepEqual(doc.paint.uvTransfers,[slot,other]);
+
+  move(base,moved);
+  layer.strokes.push({});
+  move(pack(1,9),pack(0,9));
+  assert.equal(doc.paint.uvTransfers.length,4);
+  // A corrupt record with a matching trailer cannot prove a correspondence.
+  const corrupt=Buffer.from(base,'base64');
+  corrupt[0]=0;
+  move(corrupt.toString('base64'),moved);
+  assert.equal(doc.paint.uvTransfers.length,5);
+});
