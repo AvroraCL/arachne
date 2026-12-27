@@ -88,8 +88,22 @@ try{
   assert.ok(saved.paint.uvTransfers.some(t=>t.material===material));
   travel(id,saved.revision,'undo');
   assert.deepEqual(readUVLayout(await source(read(id)),material).layout.map(corners),layout.map(corners));
-  const {stitchUVIsland}=await import('../public/uv-stitch.mjs');
+  const {stitchUVIsland,stitchCandidates}=await import('../public/uv-stitch.mjs');
   const {transferAtlasPins}=await import('../public/uv-pins.mjs');
+  for(const [dims,count] of [[size,67],[[8192,2048],58]]){
+    const {hits,complete}=stitchCandidates(mesh,dims);
+    assert.ok(complete);assert.equal(hits.length,count);
+    let deviation=0;
+    for(const [edge,ratio] of hits){
+      assert.equal(stitchUVIsland(mesh,edge,dims,{keepPaint:true}).scale,ratio);
+      assert.ok(Math.abs(Math.log(ratio))>=deviation-1e-12);
+      deviation=Math.abs(Math.log(ratio));
+    }
+    const blocked=mesh.edges[links.get(hits[0][0])].island;
+    const fixed=stitchCandidates(mesh,dims,{pins:new Set(mesh.groups[3][blocked])});
+    assert.ok(fixed.hits.length<hits.length);
+    for(const [edge] of fixed.hits)assert.notEqual(mesh.edges[links.get(edge)].island,blocked);
+  }
   const edge=3577,peer=links.get(edge),pins=new Set([...mesh.edges[edge].ids,mesh.points.length-1]);
   assert.throws(()=>stitchUVIsland(mesh,peer,size,{keepPaint:true}),/重叠/);
   const stitch=stitchUVIsland(mesh,edge,size,{keepPaint:true,pins});

@@ -912,7 +912,7 @@ test('UV seams pair only manifold sides in the same primitive and leave unmatche
 });
 
 test('stitching matches seam endpoints at f32 precision, respects rectangular texels and avoids occupied or pinned islands',async()=>{
-  const {stitchUVIsland}=await import('../public/uv-stitch.mjs');
+  const {stitchUVIsland,stitchCandidates}=await import('../public/uv-stitch.mjs');
   function mesh(occupied=false){
     const positions=[[0,0,0],[1,0,0],[0,1,0],[1,0,0],[0,0,0],[0,-1,0]];
     const uv=[[.25,.5],[.5,.5],[.25,.875],[.875,.75],[.875,.25],[1,.25]];
@@ -935,4 +935,12 @@ test('stitching matches seam endpoints at f32 precision, respects rectangular te
   assert.throws(()=>stitchUVIsland(shape,0,size,{pins:new Set([5])}),/固定点/);
   assert.throws(()=>stitchUVIsland(shape,1,size),/配对接缝/);
   assert.throws(()=>stitchUVIsland(mesh(true),0,size),/重叠/);
+  assert.ok(stitchCandidates(shape,size).hits.some(([id])=>id===0));
+  assert.ok(!stitchCandidates(mesh(true),size).hits.some(([id])=>id===0));
+  assert.equal(stitchCandidates(shape,size,{pins:new Set([0,5])}).hits.length,0);
+  for(const p of shape.points){p[0]+=8;p[1]-=99;}
+  assert.ok(stitchCandidates(shape,size).hits.some(([id])=>id===0));
+  assert.equal(stitchCandidates(shape,size,{keepPaint:true}).hits.length,0);
+  for(const p of shape.points)p[0]+=1;
+  assert.equal(stitchCandidates(shape,size).hits.length,0);
 });

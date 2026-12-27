@@ -1,13 +1,13 @@
 //! Local distortion and exact overlaps for the evaluated texture set.
 //! Results are in triangle order, independent of material seam duplication.
 use super::{area, overlap, Point, Uv};
-#[path = "../../texel_density.rs"]
-mod texel_density;
 #[path = "uv_stitch.rs"]
 mod stitch;
-pub(super) use texel_density::{minimum, stretch};
+#[path = "../../texel_density.rs"]
+mod texel_density;
 use serde::Deserialize;
 use serde_json::{json, Value};
+pub(super) use texel_density::{minimum, stretch};
 
 #[derive(Deserialize)]
 struct Input {
@@ -72,19 +72,31 @@ impl Tree {
     // One actual partner is sufficient. Completely stacked copies do not
     // materialize a list of every pair of triangles.
     fn hit(&self, faces: &[Face], face: &Face, budget: &mut usize) -> Option<usize> {
+        self.hit_where(faces, face, budget, &|_| true)
+    }
+    fn hit_where(
+        &self,
+        faces: &[Face],
+        face: &Face,
+        budget: &mut usize,
+        include: &impl Fn(usize) -> bool,
+    ) -> Option<usize> {
         if *budget == 0 || !self.bounds.meets(face.bounds) {
             return None;
         }
         *budget -= 1;
         if let Some(node) = &self.children {
             node[0]
-                .hit(faces, face, budget)
-                .or_else(|| node[1].hit(faces, face, budget))
+                .hit_where(faces, face, budget, include)
+                .or_else(|| node[1].hit_where(faces, face, budget, include))
         } else {
             faces[self.first..self.last]
                 .iter()
                 .find(|t| {
-                    t.index != face.index && face.bounds.meets(t.bounds) && overlap(&t.uv, &face.uv)
+                    t.index != face.index
+                        && include(t.index)
+                        && face.bounds.meets(t.bounds)
+                        && overlap(&t.uv, &face.uv)
                 })
                 .map(|t| t.index)
         }
@@ -95,16 +107,19 @@ impl Tree {
 struct Request {
     parts: Option<Vec<Input>>,
     stitch: Option<stitch::Stitch>,
+    candidates: Option<stitch::Search>,
     size: [u32; 2],
 }
 
-fn inspect(Request { parts, size, stitch }: Request) -> Result<Value, &'static str> {
+fn inspect(request: Request) -> Result<Value, &'static str> {
+    let size = request.size;
     if !size.iter().all(|n| (1..=65536).contains(n)) {
         return Err("贴图尺寸无效");
     }
-    let parts = match (parts, stitch) {
-        (Some(parts), None) => parts,
-        (None, Some(request)) => return stitch::plan(request, size),
+    let parts = match (request.parts, request.stitch, request.candidates) {
+        (Some(parts), None, None) => parts,
+        (None, Some(request), None) => return stitch::plan(request, size),
+        (None, None, Some(request)) => return stitch::find(request, size),
         _ => return Err("UV 检查数据无效"),
     };
     let [w, h] = size.map(f64::from);
