@@ -29,7 +29,11 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   for(let i=0;i<wide.length;i+=4)wide.set([0x7ef5,0x11aa,0xbcc8,0],i);
   wide.set([0x1314,0x3311,0xff22,0,0x13f3,0x813c,0x121b,1]);
   const deep=await sharp(wide,{raw:{width:512,height:512,channels:4}}).toColourspace('rgb16').png().toBuffer();
-  const {asset:height,document}=await add(updated.revision,'UV-channel-16.png',deep);
+  const {asset:height,document:next}=await add(updated.revision,'UV-channel-16.png',deep);
+  const bars=Buffer.alloc(512*512*4);
+  for(let i=0;i<bars.length;i+=8)bars.set([0,17,99,255,255,17,99,0],i);
+  const source=await sharp(bars,{raw:{width:512,height:512,channels:4}}).png().toBuffer();
+  const {asset:stripe,document}=await add(next.revision,'UV-channel-bars.png',source);
   const stored=await fetch(endpoint+'/paint/assets/'+art.id);
   const raw=await sharp(Buffer.from(await stored.arrayBuffer())).raw().toBuffer();
   assert.deepEqual(raw.subarray(0,8),pixels.subarray(0,8));
@@ -185,6 +189,30 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   assert.equal(ui[3],0);
   assert.deepEqual(await preview(height.id,false),ui);
   assert.deepEqual(await preview(height.id,true),data);
+  // Reuse one PNG as color, emission, normal and scalar input. Color is
+  // averaged in linear light, the normal and scalar keep raw data values.
+  const levels=await page.evaluate(async({id,record})=>{
+    const {loadStaticPages,tilePages}=await import('/texture-pager.mjs');
+    const asset=record.id,layout={size:512,tiles:[{number:1001,asset,
+      maps:{emission:{asset},normal:{asset},roughness:{asset}}}]};
+    const plan=tilePages(layout,{[asset]:record}),samples=[];
+    for(const edge of [256,128]){
+      const sheet=await loadStaticPages(id,layout,plan,edge,AbortSignal.timeout(10000));
+      try{
+        const g=sheet.atlas.image.getContext('2d',{willReadFrequently:true});
+        samples.push(plan.pages.map(({index})=>g.getImageData(index%plan.cols*edge+12,
+          Math.floor(index/plan.cols)*edge+15,1,1).data[0]));
+      }finally{sheet.atlas.dispose();}
+    }
+    return samples;
+  },{id:project,record:stripe});
+  assert.deepEqual(levels,[[188,188,128,128],[188,188,128,128]]);
+  console.log('M-01 reduced albedo / emission / normal / roughness',levels);
+  const pageUrl=endpoint+'/paint/assets/'+stripe.id+'/preview?channels=color&edge=';
+  for(const edge of [128,256,128]){
+    const bytes=Buffer.from(await (await fetch(pageUrl+edge)).arrayBuffer());
+    assert.deepEqual([bytes.readUInt32BE(16),bytes.readUInt32BE(20)],[edge,edge]);
+  }
   const exported=await page.evaluate(async id=>{
     const {tilePng,bitmapForTile}=await import('/texture-output.mjs');
     const doc=await (await fetch('/api/projects/'+id)).json();

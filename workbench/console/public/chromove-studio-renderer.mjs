@@ -61,7 +61,7 @@ async function applyPaint(model,doc,settings,signal,resources,materialsJson){
   for(const [name,materials] of byName){
     const layout=textureLayout(doc,name);
     if(!layout.tiles.length)continue;
-    const plan=tilePages(layout);
+    const plan=tilePages(layout,paint.assets);
     if(plan.cols)tiled.push({layout,plan,materials,images:plan.pages.some(p=>p.asset)});
   }
   const [original,catalogue]=await Promise.all([

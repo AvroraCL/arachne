@@ -17,17 +17,18 @@ function pageTexture(canvas){
 function surface(size){
   const canvas=document.createElement('canvas');canvas.width=canvas.height=size;return canvas;
 }
+function usesSrgb(channel){return channel==='color'||channel==='emission';}
 export function tilePages(layout,assets){
   let target=0;
   function row(tile,map,channel){
-    let side=0;
+    let side=0,sourceEdge=0;
     if(map.asset){
       const asset=assets?.[map.asset],edge=tile.size??layout.size??4096;
-      const source=Math.max(asset?.width||0,asset?.height||0)||edge;
-      side=Math.min(source,edge);
+      sourceEdge=Math.max(asset?.width||0,asset?.height||0);
+      side=Math.min(sourceEdge||edge,edge);
       target=Math.max(target,side);
     }
-    return {...map,number:tile.number,channel,side};
+    return {...map,number:tile.number,channel,side,sourceEdge};
   }
   const pages=layout.tiles.flatMap(t=>[
     ...(tileMap(t,'color')?[row(t,tileMap(t,'color'),'color')]:[]),
@@ -37,8 +38,11 @@ export function tilePages(layout,assets){
   // decode and one physical cell, even across disconnected UDIM tiles.
   const indices=new Map(),cells=[];
   for(const p of pages){
+    // Color and emission can share a linear-light reduction. A normal
+    // page from that same file must still carry its original data bytes.
+    const srgb=p.sourceEdge&&usesSrgb(p.channel);
     const key=p.color?'ink:'+textureInk(p.channel,p.color):
-      (channelSpecs[p.channel].type==='scalar'?'red:':'rgb:')+p.asset;
+      (channelSpecs[p.channel].type==='scalar'?'red:':srgb?'srgb:':'rgb:')+p.asset;
     if(!indices.has(key)){
       indices.set(key,cells.length);
       cells.push(p);
@@ -76,9 +80,10 @@ async function overview(id,entry,signal,request){
       // Each material page has its own coverage map. Ordinary UI previews
       // premultiply hidden RGB, so request the independent material variant.
       const scalar=channelSpecs[t.channel].type==='scalar';
-      const preview=!scalar&&!!request&&cell===128;
+      const preview=t.sourceEdge>cell&&usesSrgb(t.channel)?{edge:cell}:
+        !scalar&&request&&cell===128?'rgb':false;
       try{
-        const blob=await readTile(id,t.asset,signal,preview?'rgb':false);
+        const blob=await readTile(id,t.asset,signal,preview);
         const resize={resizeWidth:cell,resizeHeight:cell,resizeQuality:'high'};
         const bmp=preview?await createImageBitmap(blob,{colorSpaceConversion:'none'}):
           await (scalar?scalarBitmap:rgbBitmap)(blob,{...resize,signal});

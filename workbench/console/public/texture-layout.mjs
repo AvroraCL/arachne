@@ -91,7 +91,9 @@ export function udimAt(u,v){
 }
 export const assetPath=(id,asset)=>'/api/projects/'+id+'/paint/assets/'+asset;
 export async function readTile(id,asset,signal,preview=false){
-  const r=await fetch(assetPath(id,asset)+(preview==='rgb'?'/preview?channels=rgb':preview?'/preview':''),{signal});
+  const suffix=preview?.edge?'/preview?channels=color&edge='+preview.edge:
+    preview==='rgb'?'/preview?channels=rgb':preview?'/preview':'';
+  const r=await fetch(assetPath(id,asset)+suffix,{signal});
   if(!r.ok)throw Error('无法读取 UDIM 贴图');
   return r.blob();
 }
