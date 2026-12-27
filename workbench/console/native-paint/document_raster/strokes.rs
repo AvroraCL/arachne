@@ -93,18 +93,17 @@ enum PressureMode {
 }
 
 fn points<'de, D: Deserializer<'de>>(data: D) -> std::result::Result<Vec<[f64; 3]>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Point {
-        Pressured([f64; 3]),
-        Unit([f64; 2]),
+    // Most mouse samples omit pressure. Avoid buffering every point and
+    // failing a three-item deserialization before trying the two-item case.
+    fn unit() -> f64 {
+        1.0
     }
+    #[derive(Deserialize)]
+    struct Point(f64, f64, #[serde(default = "unit")] f64);
+
     Ok(Vec::<Point>::deserialize(data)?
         .into_iter()
-        .map(|point| match point {
-            Point::Pressured(point) => point,
-            Point::Unit([x, y]) => [x, y, 1.0],
-        })
+        .map(|Point(x, y, p)| [x, y, p])
         .collect())
 }
 
@@ -427,5 +426,30 @@ impl UvStroke {
                 )
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mixed_pressure_mouse_and_tablet_points_share_one_decoder() {
+        #[derive(Deserialize)]
+        struct Trail {
+            #[serde(deserialize_with = "points")]
+            stamps: Vec<[f64; 3]>,
+        }
+
+        let json = r#"{"stamps":[[0.5,0.1],[0.2,0.9,0],[0.8,0.4,0.75]]}"#;
+        let expected = [[0.5, 0.1, 1.0], [0.2, 0.9, 0.0], [0.8, 0.4, 0.75]];
+        let parsed: Trail = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.stamps, expected);
+        let raw = serde_json::from_str::<serde_json::Value>(json).unwrap();
+        assert_eq!(Trail::deserialize(&raw).unwrap().stamps, expected);
+        for invalid in ["[1]", "[0,1,null]", "[0,1,0.7,1]", "[false,0]"] {
+            let json = format!(r#"{{"stamps":[{invalid}]}}"#);
+            assert!(serde_json::from_str::<Trail>(&json).is_err());
+        }
     }
 }

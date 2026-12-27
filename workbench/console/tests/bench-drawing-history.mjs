@@ -1,5 +1,6 @@
-// Run with node tests/bench-drawing-history.mjs [project.arcd] [stroke count] [--burst[=12]].
+// Run with node tests/bench-drawing-history.mjs [project.arcd] [stroke count] [--burst[=12] | --preview].
 // --burst tests a continuous series of deferred brush edits and explicit save.
+// --preview replays the same densely inked source inside moving windows.
 // Set ARACHNE_PAINT_KERNEL to compare native builds on the same input.
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -10,7 +11,7 @@ import {createTestRun} from './test-run-directory.mjs';
 
 const args=process.argv.slice(2);
 const burst=args.find(arg=>arg==='--burst'||arg.startsWith('--burst='));
-const [archiveArg,countArg]=args.filter(arg=>arg!==burst);
+const [archiveArg,countArg]=args.filter(arg=>arg!==burst&&arg!=='--preview');
 const archive=path.resolve(archiveArg||path.resolve(import.meta.dirname,'../../../examples/m01/M-01.arcd'));
 const count=Number(countArg??96);
 assert.ok(Number.isInteger(count)&&count>=1&&count<=126,'choose 1–126 strokes');
@@ -18,8 +19,8 @@ await using tmp=await createTestRun('bench-drawing-history-');
 process.env.ARACHNE_DATA_DIR=tmp.path;
 process.env.ARACHNE_ALLOW_EXTERNAL_DATA='1';
 const {read,travel,projectDir,flushProject,editVersions,recoverEditVersion}=await import('../store.mjs');
-const {restorePaint,runPaintCommands}=await import('../paint.mjs');
-const {stopLivePaint}=await import('../paint-live.mjs');
+const {restorePaint,runPaintCommands,imageDocumentInput}=await import('../paint.mjs');
+const {stopLivePaint,livePaint,textureCacheStats}=await import('../paint-live.mjs');
 const {stop}=await import('../jobs.mjs');
 
 const documentId='history8k',layerId='ink';
@@ -65,11 +66,39 @@ async function brushBurst(id,initial){
     drainMs:Math.round(saved-end),totalMs:Math.round(saved-begin),strokeHash:latest}));
 }
 
+async function preview(doc){
+  const hashes=createHash('sha256'),elapsed={window:[],brush:[],thumbnail:[]};
+  const request=options=>livePaint(imageDocumentInput(doc,{revision:doc.revision,documentId,resolution:256,...options}));
+  const outputs=[];
+  for(let i=0;i<6;i++){
+    const window=[760+64*i,1997,256];
+    for(const [kind,options] of Object.entries({
+      window:{window,windowOnly:true,documentView:true},
+      brush:{brushTile:{layerId,window}},
+      thumbnail:{resolution:64,documentView:true,isolatedImageLayer:layerId}
+    })){
+      const start=performance.now();
+      const bytes=await request(options);
+      elapsed[kind].push(performance.now()-start);
+      assert.ok(bytes.length>1&&bytes.some((x,j)=>j>0&&x!==0),kind+' must contain visible brush samples');
+      hashes.update(bytes);
+      if(i===0)outputs.push([options,bytes]);
+    }
+  }
+  const ram=(await textureCacheStats()).ram;
+  await textureCacheStats(true);
+  for(const [options,before] of outputs)assert.deepEqual(await request(options),before);
+  console.log(JSON.stringify({archive:path.basename(archive),strokes:count,pointsPerStroke:points,ram,
+    medianMs:Object.fromEntries(Object.entries(elapsed).map(([k,v])=>[k,median(v)])),
+    pixelHash:hashes.digest('hex')}));
+}
+
 async function benchmark(){
   const {id}=await restorePaint(archive,tmp.path);
   let doc=await run(read(id),packedBrushes(count));
   const expected=signature(doc);
   assert.ok(ink(doc).strokes.some(s=>s.strokeBlock),'exercise packed brush data');
+  if(args.includes('--preview'))return preview(doc);
   if(burst)return brushBurst(id,doc);
   const values=[1,.75,.835,.8,.4795,.18,.7,.46,.1605];
   for(const value of values.slice(1)){
