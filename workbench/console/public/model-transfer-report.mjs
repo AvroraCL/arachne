@@ -3,7 +3,8 @@
 const line=value=>value.replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g,' ').trim();
 export function transferReport(summary,objectNames={}){
   const lines=['模型拓扑或 UV 已改变。是否迁移涂装并更新模型？'];
-  for(const {material,matched,missed,removed,examples=[],checks=[],tiled} of summary){
+  const rows=[...summary].sort((a,b)=>Number(!!b.missed)-Number(!!a.missed));
+  for(const {material,matched,missed,removed,examples=[],checks=[],tiled} of rows){
     lines.push(line(material)+(tiled?'　沿用原 UDIM 坐标和瓦片':'')+
       '　匹配 '+matched+' 面，未匹配 '+missed+' 面，旧面未复用 '+removed);
     const groups=new Map();

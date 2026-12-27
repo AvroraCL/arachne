@@ -22,3 +22,10 @@ test('combine examples with the same cause but keep other locations separate',()
   assert.match(report,/图元 #1，三角面 #8　旧面重叠/);
   assert.match(report,/另有 6 面/);
 });
+test('put issues first without changing the original material receipt',()=>{
+  const rows=[{...base,material:'Alloy'},{...base,missed:1,examples:[[2,0,224]]},{...base,material:'Signal'}];
+  const report=transferReport(rows);
+  assert.match(report.split('\n')[1],/^Porcelain/);
+  assert.ok(report.indexOf('Alloy')<report.indexOf('Signal'));
+  assert.equal(rows[0].material,'Alloy');
+});
