@@ -1,11 +1,22 @@
 //! Compact only whole rows and columns outside every UV accessor's bounds
 //! and without any authored tile in the delivery copy.
-//! Inside a primitive the transform stays affine, including triangles which
-//! span several otherwise empty tiles. V in a glTF file points down.
+//! Independent tiles can also be folded into a shorter rectangle. Triangles
+//! that span several tiles must retain an affine transform. glTF V points down.
+use std::collections::BTreeSet;
+
 #[derive(Default)]
 pub(super) struct Grid {
     cols: Vec<usize>,
     rows: Vec<usize>,
+    packed: Option<Packed>,
+}
+
+struct Packed {
+    size: [usize; 2],
+    // Rows start at the lower left in increasing UDIM order. Zero means
+    // unused padding and cannot collide with a valid UDIM.
+    numbers: Vec<usize>,
+    offsets: Vec<Option<[f64; 2]>>,
 }
 
 const EPS: f64 = 1e-6;
@@ -55,6 +66,7 @@ impl Grid {
         Self {
             cols: vec![(number - 1001) % 10],
             rows: vec![(number - 1001) / 10],
+            packed: None,
         }
     }
 
@@ -69,19 +81,77 @@ impl Grid {
     }
 
     pub(super) fn contains(&self, number: usize) -> bool {
+        if let Some(packed) = &self.packed {
+            return packed.offsets[number - 1001].is_some();
+        }
         self.cols.contains(&((number - 1001) % 10)) && self.rows.contains(&((number - 1001) / 10))
     }
 
+    /// Only fold when this increases resolution. Keep existing placements
+    /// at equal density, including single columns and hand-arranged squares.
+    pub(super) fn pack(&mut self, used: BTreeSet<usize>) {
+        let count = used.len();
+        if count == 0 || used.iter().any(|n| !(1001..=1999).contains(n)) {
+            return;
+        }
+        let w = (count - 1).isqrt() + 1;
+        if w >= self.cols.len().max(self.rows.len()) {
+            return;
+        }
+        let h = count.div_ceil(w);
+        let mut numbers = vec![0; w * h];
+        let mut offsets = vec![None; 999];
+        for (slot, tile) in used.into_iter().enumerate() {
+            let id = tile - 1001;
+            numbers[slot] = tile;
+            offsets[id] = Some([
+                (slot % w) as f64 - (id % 10) as f64,
+                (h - 1 - slot / w + id / 10) as f64,
+            ]);
+        }
+        self.packed = Some(Packed {
+            size: [w, h],
+            numbers,
+            offsets,
+        });
+    }
+
     pub(super) fn size(&self) -> [usize; 2] {
+        if let Some(packed) = &self.packed {
+            return packed.size;
+        }
         [self.cols.len(), self.rows.len()]
     }
 
     pub(super) fn identity(&self) -> bool {
-        self.cols == [0] && self.rows == [0]
+        self.packed.is_none() && self.cols == [0] && self.rows == [0]
     }
 
     pub(super) fn number(&self, col: usize, row: usize) -> usize {
+        if let Some(packed) = &self.packed {
+            let [w, h] = packed.size;
+            return packed.numbers[(h - 1 - row) * w + col];
+        }
         1001 + self.cols[col] + 10 * self.rows[self.rows.len() - 1 - row]
+    }
+
+    pub(super) fn place(
+        &self,
+        uv: [f64; 2],
+        tile: Option<usize>,
+    ) -> Result<[f64; 2], &'static str> {
+        let Some(packed) = &self.packed else {
+            return Ok(self.remap(uv));
+        };
+        let offset = tile
+            .and_then(|n| n.checked_sub(1001))
+            .and_then(|i| packed.offsets.get(i))
+            .copied()
+            .flatten()
+            .ok_or("UDIM 瓦片定位失败")?;
+        Ok(std::array::from_fn(|i| {
+            ((uv[i] + offset[i]) / packed.size[i] as f64).clamp(0., 1.)
+        }))
     }
 
     pub(super) fn remap(&self, [u, v]: [f64; 2]) -> [f64; 2] {
@@ -103,6 +173,23 @@ mod tests {
         assert!(!local.contains(1501));
         assert_eq!(local.remap([9.25, -49.5]), [0.25, 0.5]);
         assert_eq!(grid.include([[0.9, 0.5], [1.1, 0.5]].into_iter()), Ok(None));
+    }
+
+    #[test]
+    fn folding_eight_tiles_keeps_integer_edges_on_their_owner() {
+        let mut grid = Grid::default();
+        for tile in 1501..=1508 {
+            grid.retain_tile(tile);
+        }
+        grid.pack((1501..=1508).collect());
+        assert_eq!(grid.size(), [3, 3]);
+        assert_eq!(grid.number(2, 0), 0);
+        assert_eq!(grid.number(0, 0), 1507);
+        assert_eq!(grid.number(2, 2), 1503);
+        assert_eq!(grid.place([3., -49.], Some(1503)).unwrap(), [1., 1.]);
+        assert_eq!(grid.place([3., -49.], Some(1504)).unwrap(), [0., 2. / 3.]);
+        assert!(grid.place([3., -49.], Some(1509)).is_err());
+        assert!(grid.place([3., -49.], None).is_err());
     }
 
     #[test]

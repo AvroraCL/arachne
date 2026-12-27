@@ -302,13 +302,18 @@ pub(super) fn apply(
             for tile in &layout.tiles {
                 grid.retain_tile(tile.number);
             }
+            if let Some(mut used) = locations.values().copied().collect::<Option<BTreeSet<_>>>() {
+                used.extend(layout.tiles.iter().map(|t| t.number));
+                grid.pack(used);
+            }
             bake(&mut materials[slot], layout, &grid, None, assets, textures)?;
             if grid.identity() {
                 continue;
             }
         }
         for (id, targets) in parts {
-            let (index, grid) = locations[&id]
+            let tile = locations[&id];
+            let (index, grid) = tile
                 .and_then(|t| variants.get(&t))
                 .map_or((slot, &grid), |(index, local)| (*index, local));
             if grid.identity() && index == slot {
@@ -318,7 +323,7 @@ pub(super) fn apply(
             align(&mut textures.binary);
             let start = textures.binary.len();
             for i in 0..uv.shape.count {
-                for c in grid.remap(uv.vector(i)) {
+                for c in grid.place(uv.vector(i), tile)? {
                     textures.binary.extend((c as f32).to_le_bytes());
                 }
             }
