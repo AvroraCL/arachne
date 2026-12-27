@@ -81,7 +81,7 @@ fn padded_window_at<'a>(
             let strokes = decode_strokes::<MaskStroke>(strokes).ok()?;
             feather = feather.max(mask_selection_feather(&strokes));
         }
-        let (reach, destination) = pixels::window_padding(entry, pixel_strokes(entry), feather)?;
+        let (reach, destination) = pixels::window_padding(entry, pixel_strokes(entry), feather, density > 1)?;
         if let Some(bounds) = destination.filter(|_| reach != 0) {
             moved.push((reach, bounds));
         } else {

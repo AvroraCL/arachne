@@ -284,7 +284,7 @@ test('8K half-pixel brush makes a continuous hairline and stays sampleable after
   const expected=Buffer.from('4e'+'ff0000ff'.repeat(20),'hex');
   assert.deepEqual(read(4096,true),expected);
   edit({action:'transform',layerId:'ink',transform:{rect:[0,0,1,1],offset:[4/8192,0],scale:[1,1],angle:0,interpolation:'nearest'}});
-  assert.equal(read(4100,false).length,0);
+  assert.deepEqual(read(4100,false),expected);
   assert.deepEqual(read(4100,true),expected);
 });
 
@@ -329,6 +329,23 @@ test('feathered freehand ink and mapped mask strokes keep exact native edges und
     layer.maskTransform=transform;
     await check([0,4071,4096,8095].map(x=>[x,17,97,83]));
   }
+});
+
+test('native detail follows distant, fractional and reversed pixel moves without losing the original feather',async()=>{
+  const {edit,check}=nativeSelectionBoard();
+  const layerId='ink';
+  edit({action:'addLayer',kind:'pixel',layerId});
+  edit({action:'stroke',target:'pixels',layerId,stroke:{uv:true,rect:[.22,.481,.28,.515],feather:8,
+    color:'#9c804c',opacity:.67,erase:false}});
+  const move=(x,y)=>edit({action:'transform',layerId,transform:{rect:[0,0,1,1],offset:[x/8192,y/8192],
+    scale:[1,1],angle:0,interpolation:'linear'}});
+  const edge=1802;
+  move(2048.5,5.75);
+  await check([[edge+1993,17,85,91],[4096,9,71,81]]);
+  move(-1024.25,-13.25);
+  await check([[edge+996,17,91,91]]);
+  move(-1024.25,7.5);
+  await check([[edge-27,17,87,91]]);
 });
 
 test('native gradient detail keeps feathered color and mask clips across adjoining 8K regions',async()=>{

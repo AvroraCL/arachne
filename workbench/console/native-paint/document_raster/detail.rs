@@ -43,14 +43,9 @@ pub(crate) fn render_native_region(
         (layers, indices)
     };
     let drawn = indices.iter().map(|&index| (index, &authored[index]));
-    // Checkpoints use the original editing grid. Translated virtual fills
-    // have grid-relative bounds too. Neither can be cropped as 8K bytes.
-    if drawn.clone().any(|(_, layer)| {
-        !layer["raster"].is_null()
-            || pixel_strokes(layer)
-                .iter()
-                .any(|s| s.get("transformUV").is_some())
-    }) {
+    // Raster checkpoints still use the original editing grid. The pixel
+    // planner below checks whether saved edits can be replayed on a tile.
+    if drawn.clone().any(|(_, layer)| !layer["raster"].is_null()) {
         return Ok(());
     }
     let left = (ox * 2.) as usize + x;

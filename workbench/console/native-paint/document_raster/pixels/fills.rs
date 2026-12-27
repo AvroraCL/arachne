@@ -118,7 +118,7 @@ mod tests {
             json!({"rect":rect,"color":"#4777dd","opacity":0.87,"erase":false,"feather":5}),
             json!({"clearUV":rect,"feather":11.5}),
         ];
-        let (halo, _) = window_padding(&json!({"kind":"pixel"}), &stack, 0.0).unwrap();
+        let (halo, _) = window_padding(&json!({"kind":"pixel"}), &stack, 0.0, true).unwrap();
         assert!(halo > 0 && halo <= 40);
         let assets = Default::default();
         for raster in [4096, 8192] {

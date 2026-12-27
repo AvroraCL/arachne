@@ -184,7 +184,7 @@ pub(crate) fn write_png_region(
         && y.fract() == 0.
         && drawn.clone().all(|l| {
             l["raster"].is_null()
-                && !pixel_strokes(l).iter().any(|s| s.get("transformUV").is_some())
+                && (density > 1 || !pixel_strokes(l).iter().any(|s| s.get("transformUV").is_some()))
                 && l["warp"].is_null()
                 && l["edgeDecontaminate"].is_null()
         })

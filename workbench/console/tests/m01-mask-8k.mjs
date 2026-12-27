@@ -135,6 +135,18 @@ try{
   assert.ok(layer.gradientTransform&&layer.maskTransform);
   await exportImage(ramp,'ramp16');
   await checkTiles(ramp,'ramp');
-  assert.deepEqual(board(travel(id,ramp.revision,'undo',1)),board(brushed));
+  const previous=travel(id,ramp.revision,'undo',1);
+  assert.deepEqual(board(previous),board(brushed));
   console.log('PASS M-01 transformed gradient, mask, adjacent native tiles and undo');
+
+  const translate=(x,y)=>op('transform',{layerId:'trim',transform:{
+    rect:[0,0,1,1],offset:[x/width,y/width],scale:[1,1],angle:0,interpolation:'linear'
+  }});
+  const moved=await runPaintCommands(previous,{revision:previous.revision,operations:[
+    translate(1951.5,-47.75),translate(-731,51)
+  ]});
+  await exportImage(moved,'moved16');
+  await checkTiles(moved,'moved');
+  assert.deepEqual(board(travel(id,moved.revision,'undo',1)),board(previous));
+  console.log('PASS M-01 consecutive subpixel moves, native zoom and undo');
 }finally{stopLivePaint();await stop();}
