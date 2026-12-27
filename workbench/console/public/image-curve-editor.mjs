@@ -1,38 +1,13 @@
 import {enhanceSelectMenu} from './paint-select.mjs';
 import {curveChannels} from './image-adjustments.mjs';
-import {imageLayersBeforeAdjustment,visibleImageLayers} from './image-documents.mjs';
-import {createCurveSession,imageHistogramPaths} from './uv-selection-geometry.mjs';
+import {loadHistogram} from './image-input-histogram.mjs';
+import {createCurveSession} from './uv-selection-geometry.mjs';
 
 const svgNS='http://www.w3.org/2000/svg';
 const el=(tag,className)=>{const node=document.createElement(tag);if(className)node.className=className;return node;};
 const svg=(tag,attrs)=>{const node=document.createElementNS(svgNS,tag);for(const [key,value] of Object.entries(attrs))node.setAttribute(key,value);return node;};
-const completedHistograms=new Map(),pendingHistograms=new Map();
 
-const emptyHistogram=Object.fromEntries(curveChannels.map(([id])=>[id,'M0 255L255 255Z']));
-
-function loadHistogram({id,revision,documentId},image,layerId){
-  const input=visibleImageLayers(imageLayersBeforeAdjustment(image.layers,layerId)||[]);
-  const key=JSON.stringify([id,documentId,image.colorSpace,input]);
-  if(completedHistograms.has(key))return Promise.resolve(completedHistograms.get(key));
-  if(!input.length)return Promise.resolve(emptyHistogram);
-  const pendingKey=key+'@'+revision,existing=pendingHistograms.get(pendingKey);
-  if(existing)return existing;
-  const request=(async()=>{
-    const response=await fetch('/api/projects/'+id+'/paint/image-live',{method:'POST',
-      headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,documentId,beforeImageLayer:layerId,histogram:true})});
-    if(response.status!==200)return null;
-    const generated=imageHistogramPaths(await response.arrayBuffer());
-    if(!generated)return null;
-    const paths=Object.fromEntries(curveChannels.map(([id],index)=>[id,generated[index]]));
-    completedHistograms.set(key,paths);
-    if(completedHistograms.size>8)completedHistograms.delete(completedHistograms.keys().next().value);
-    return paths;
-  })().catch(()=>null).finally(()=>pendingHistograms.delete(pendingKey));
-  pendingHistograms.set(pendingKey,request);
-  return request;
-}
-
-export function createCurveEditor(parent,{layer,image,origin,channel:initialChannel,point:initialPoint,disabled,onChannel,onPoint,onPreview,onCommit}){
+export function createCurveEditor(parent,{layer,origin,channel:initialChannel,point:initialPoint,disabled,onChannel,onPoint,onPreview,onCommit}){
   const session=createCurveSession({points:layer.adjustment.points,channel:initialChannel,selected:initialPoint});
   let paths=null,gesture=null,editing=null,pending=false,disposed=false,frame=0;
   const channelSelect=el('select');
@@ -180,7 +155,7 @@ export function createCurveEditor(parent,{layer,image,origin,channel:initialChan
     session.edit({action:'channel',channel:channelSelect.value});
     onPoint(-1);sync();onChannel(channelSelect.value);
   };
-  void loadHistogram(origin,image,layer.id).then(data=>{if(!disposed){paths=data;sync();}});
+  void loadHistogram(origin,layer.id).then(data=>{if(!disposed){paths=data?.paths;sync();}});
   sync();
   return {dispose(){
     if(disposed)return;

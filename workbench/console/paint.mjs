@@ -1242,7 +1242,9 @@ export function imageDocumentInput(doc,{revision,documentId,sampleScope,sampleLa
   const {layers,assets,thumbnail,size}=prepareImagePreview(image.layers,{
     inspect:inspectMask||undefined,isolated:isolatedImageLayer||undefined,beforeAdjustment:beforeImageLayer,
     hasBefore:beforeImageLayer!==undefined,movePlane,moving:movePlane!==undefined,resolution,
-    view:documentView?[image.width,image.height,...documentFrame(image).slice(2)]:undefined
+    // Curves and levels describe the visible board. Do not count stored
+    // pixels outside a crop when setting its input endpoints.
+    view:documentView||histogram?[image.width,image.height,...documentFrame(image).slice(2)]:undefined
   });
   return {
     ...assembleImageInput(next,documentId,image,{layers,assets,resolution},image.layers),

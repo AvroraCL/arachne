@@ -13,6 +13,7 @@ import {brushPalette} from './brush-palette.mjs';
 import {createNativeDetail} from './image-native-detail.mjs';
 import {imageCopyPlan} from './image-layer-copy.mjs';
 import {bindGesture,recordedGesture} from './ui-gesture.mjs';
+import {createLevelsControl} from './image-levels.mjs';
 import {createToneBand,toneStops} from './image-blend-range.mjs';
 import {drawingToolKey} from './paint-preferences.mjs';
 import {setShortcutHints} from './area-chrome.mjs';
@@ -3470,7 +3471,7 @@ export function createImagePanel(type,ctx){
       const origin=imageSelectionOrigin(project),owner={};
       const operation=points=>({op:'image',action:'updateLayer',documentId:origin.documentId,layerId:layer.id,
         patch:{adjustment:{type:'curves',points}}});
-      curveEditor=createCurveEditor(section,{layer,image:currentDocument(project),origin,channel:curveChannel,
+      curveEditor=createCurveEditor(section,{layer,origin,channel:curveChannel,
         point:curveSelection?.layerId===layer.id?curveSelection.point:null,disabled,
         onChannel:value=>{curveChannel=value;ctx.onChange?.();},
         onPoint:point=>{curveSelection={layerId:layer.id,point};},
@@ -3499,6 +3500,7 @@ export function createImagePanel(type,ctx){
       sample.classList.add('document-adjustment-pick');
       heading.insertBefore(sample,reset);
     }
+    const levelFields=adjustment.type==='levels'?{}:null;
     function editField(key,field,value,patch,{min=field.min,max=field.max}={}){
       const operation=(value,origin)=>({op:'image',action:'updateLayer',documentId:origin.documentId,layerId:layer.id,
         patch:{adjustment:{...adjustment,...patch(value)}}});
@@ -3522,6 +3524,7 @@ export function createImagePanel(type,ctx){
         });
       if(type==='number')control.dataset.scrubSpeed=String(field.scrubSpeed??field.step);
       if(field.suffix)control.dataset.scrubSuffix=field.suffix;
+      if(levelFields)levelFields[key]=control;
     }
     for(const [name,field] of Object.entries(spec.fields)){
       if(name==='tones'||field.show==='custom'&&range!=='custom'||field.show==='range'&&range==='all')continue;
@@ -3529,6 +3532,12 @@ export function createImagePanel(type,ctx){
         min:name==='inputWhite'?adjustment.inputBlack+1:field.min,
         max:name==='inputBlack'?adjustment.inputWhite-1:field.max
       });
+    }
+    if(levelFields){
+      const origin=imageSelectionOrigin(project);
+      toneBands.push(createLevelsControl({heading,fields:levelFields,origin,layer,disabled,
+        apply:inputs=>void run(()=>project.commands([{op:'image',action:'updateLayer',documentId:origin.documentId,
+          layerId:layer.id,patch:{adjustment:{...adjustment,...inputs}}}],origin))}));
     }
     if(bank){
       const select=choice(bank.label,bank.ranges,selectedBank,value=>{

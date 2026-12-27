@@ -104,6 +104,7 @@ async function verify(){
     'drawing-layered':'checkDrawingLayered','drawing-bitmap-mask':'checkDrawingBitmapMask',
     'drawing-mask-apply':'checkDrawingMaskApply','drawing-alpha-mask':'checkLargeSelection',
     'drawing-receipt':'checkDrawingReceipt','drawing-named-selection':'checkNamedSelection',
+    'drawing-levels':'checkDrawingLevels',
     'drawing-ink':'checkDrawingInk','drawing-panels':'checkDrawingPanels',
     'drawing-gestures':'checkDrawingGestures','drawing-toolbar':'checkDrawingToolbar',
     'drawing-tabs':'checkDrawingTabs','drawing-workflow':'checkDrawingWorkflow',
