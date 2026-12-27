@@ -1,0 +1,81 @@
+// Native layered delivery through the M-01 workbench. Inspect raw samples,
+// not a monitor's gamut-mapped rendition of the returned files.
+import {openM01Fixture} from './m01-fixture.mjs';
+import {createTestRun} from './test-run-directory.mjs';
+import {execFileSync} from 'node:child_process';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import sharp from 'sharp';
+
+await using run=await createTestRun('m01-layered-profile-');
+const original=await openM01Fixture(run.path);
+const {projectDir,travel}=await import('../store.mjs');
+const {createPaint,runPaintCommands,exportLayeredImage,importLayeredImage,imageExportInput}=await import('../paint.mjs');
+const {stop}=await import('../jobs.mjs');
+const {paintToolsExecutable}=await import('../paint-tools.mjs');
+
+async function samples(doc,documentId){
+  const input=await imageExportInput(doc,{documentId,revision:doc.revision});
+  const png=execFileSync(paintToolsExecutable(),['image-export'],{input:JSON.stringify(input)});
+  return readSamples(png);
+}
+async function readSamples(file){
+  const image=sharp(file,{ignoreIcc:true});
+  const {depth,width,height,icc}=await image.metadata();
+  const raw=await image.toColourspace(depth==='ushort'?'rgb16':'srgb').raw({depth}).toBuffer();
+  const code=depth==='ushort'?new Uint16Array(raw.buffer,raw.byteOffset,raw.length/2):raw;
+  const at=x=>Array.from(code.subarray((width*(height/2)+width/2+x)*4,(width*(height/2)+width/2+x+1)*4));
+  return {depth,width,height,raw,icc,sample:at(0),next:at(1)};
+}
+
+async function check(space,bitDepth,width){
+  let doc=await createPaint({sourceProjectId:original.id,name:'M-01 '+space,workingColorSpace:space});
+  const documentId='tiny',height=128,grid=width>4096?8192:4096;
+  const op=(action,fields)=>({op:'image',documentId,action,...fields});
+  const pixel=(x,w,color,opacity)=>op('stroke',{layerId:'ink',target:'pixels',stroke:{
+    uv:true,rect:[.5+x/grid,.495,.5+(x+w)/grid,.505],opacity,color,erase:false}});
+  doc=await runPaintCommands(doc,{revision:doc.revision,operations:[
+    op('create',{patch:{name:'M-01 色板',width,height,bitDepth,colorSpace:space}}),
+    op('addLayer',{kind:'pixel',layerId:'ink'}),
+    pixel(-48,49,'#00ff00',1),pixel(1,48,'#ff0033',.653)
+  ]});
+  const ref=await samples(doc,documentId);
+  assert.deepEqual([ref.width,ref.height,ref.depth],[width,height,bitDepth===16?'ushort':'uchar']);
+  assert.ok(ref.icc?.length>0);
+  assert.deepEqual(ref.sample,bitDepth===16?[0,65535,0,65535]:[0,255,0,255]);
+  assert.notEqual(ref.next[3],ref.sample[3],'single-pixel boundary must survive 8K sampling');
+  for(const format of ['psd','ora']){
+    const scratch=await fs.mkdtemp(path.join(run.path,'copy-'));
+    const receipt=await exportLayeredImage(doc,{documentId,format,colorSpace:'document'},{scratch});
+    assert.equal(receipt.layeredSpace,space);
+    const merged=await readSamples(path.join(scratch,'merged.png'));
+    const stage=await fs.mkdtemp(path.join(projectDir(doc.id),'.file-import-'));
+    await fs.copyFile(path.join(scratch,'output'),path.join(stage,'incoming'));
+    const result=await importLayeredImage(doc.id,{revision:doc.revision,name:'Profile.'+format,format},stage);
+    const restored=await samples(result.document,result.documentId);
+    for(const [kind,copy] of Object.entries({merged,restored})){
+      assert.deepEqual([copy.width,copy.height,copy.depth],[ref.width,ref.height,ref.depth]);
+      assert.ok(copy.icc?.equals(ref.icc),kind+' ICC changed for '+space);
+      assert.ok(copy.raw.equals(ref.raw),kind+' samples changed for '+space+' '+format+' '+bitDepth);
+    }
+    console.log('PASS M-01',format,space,width,bitDepth,'bit, full channel and ICC match');
+    doc=travel(doc.id,result.document.revision,'undo',1);
+    if(space==='display-p3'){
+      const scratch=await fs.mkdtemp(path.join(run.path,'srgb-'));
+      const receipt=await exportLayeredImage(doc,{documentId,format},{scratch});
+      assert.equal(receipt.layeredSpace,'srgb');
+      const converted=await readSamples(path.join(scratch,'merged.png'));
+      assert.equal(converted.next[3],ref.next[3]);
+      assert.notDeepEqual(converted.next,ref.next,'compatibility copy must actually convert to sRGB');
+      await assert.rejects(exportLayeredImage(doc,{documentId,format,colorSpace:'unknown'},{scratch}),/颜色空间/);
+    }
+  }
+}
+try{
+  for(const depth of [8,16]){
+    await check('display-p3',depth,8192);
+    await check('adobe-rgb',depth,1024);
+    await check('linear-srgb',depth,512);
+  }
+}finally{await stop();}

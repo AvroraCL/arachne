@@ -1126,6 +1126,7 @@ const server=http.createServer(async(req,res)=>{
           const type=operation==='image-layered-export'?input.type:input.exportExr?'image/x-exr':input.imageProof?.point?'application/octet-stream':
             input.imageTiff?'image/tiff':'image/png';
           res.writeHead(200,{'Content-Type':type,'Content-Length':size,'Cache-Control':'no-store',
+            ...(input.layeredSpace&&{'X-Paint-Color-Space':input.layeredSpace}),
             'X-Paint-Resolution':String(input.liveResolution),'X-Paint-Revision':String(b.revision)});
           await pipeline(fs.createReadStream(target),res,{signal});
         }finally{

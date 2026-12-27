@@ -19,9 +19,10 @@ fn render(
     path: &Path,
     region: Option<[usize; 4]>,
     wide: bool,
+    target: &str,
 ) -> Result<()> {
     let mut file = BufWriter::new(File::create_new(path)?);
-    if !precision::write_png_region(input, wide, Some("srgb"), region, &mut file)? {
+    if !precision::write_png_region(input, wide, Some(target), region, &mut file)? {
         if wide {
             return Err("当前图层无法按 16 位精度导出，请先检查图层效果".into());
         }
@@ -45,7 +46,7 @@ fn render(
                     side,
                     cropped.as_ref().unwrap_or(frame),
                     working,
-                    "srgb",
+                    target,
                     &mut file,
                 )
                 .map_err(|_| "无法转换分层副本的颜色".into())
@@ -74,7 +75,7 @@ fn nest(by_parent: &mut Tree, parent: &str, depth: usize) -> Result<Vec<Layer>> 
         .collect()
 }
 
-pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str) -> Result<Stack> {
+pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str, target: &str) -> Result<Stack> {
     let mut input: DocumentInput = serde_json::from_reader(reader)?;
     input.merge_documents();
     let image = input
@@ -118,7 +119,7 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str) -> Result<Sta
         }
     }
     let wide = image["bitDepth"] == 16;
-    render(&input, &dir.join("merged.png"), None, wide)?;
+    render(&input, &dir.join("merged.png"), None, wide, target)?;
     let active = input.image_document_id.clone();
     let layers = input.embedded_documents.get_mut(&active).unwrap()["layers"].take();
     let Value::Array(layers) = layers else {
@@ -154,7 +155,7 @@ pub(super) fn prepare(dir: &Path, reader: impl Read, format: &str) -> Result<Sta
             raw["visible"] = Value::from(true);
             raw["blend"] = Value::from("normal");
             input.embedded_documents.get_mut(&active).unwrap()["layers"] = Value::Array(vec![raw]);
-            render(&input, &dir.join(file), region, wide)?;
+            render(&input, &dir.join(file), region, wide, target)?;
         }
         tree.entry(parent).or_default().push((id, layer));
     }

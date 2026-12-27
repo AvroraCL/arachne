@@ -171,10 +171,20 @@ pub fn import(dir: &Path, format: &str, working: &str, composite: bool) -> Resul
 }
 
 pub fn export(dir: &Path, format: &str, reader: impl Read) -> Result<()> {
+    export_rgb(dir, format, reader, "srgb")
+}
+
+/// All layer colors and the compatibility preview share the same profile.
+/// PSD mode 3 has three color channels. Never describe those as grayscale.
+pub fn export_rgb(dir: &Path, format: &str, reader: impl Read, target: &str) -> Result<()> {
+    let profile = icc::profile_bytes(target)?;
+    if profile.get(16..20) != Some(b"RGB ") {
+        return Err("分层副本仅支持 RGB 配置文件".into());
+    }
     let output = dir.join("output");
     match format {
-        "ora" => ora::write(&export::prepare(dir, reader, format)?, dir, &output),
-        "psd" => psd::write(&export::prepare(dir, reader, format)?, dir, &output),
+        "ora" => ora::write(&export::prepare(dir, reader, format, target)?, dir, &output),
+        "psd" => psd::write(&export::prepare(dir, reader, format, target)?, dir, &output, profile),
         _ => Err("不支持的分层格式".into()),
     }
 }

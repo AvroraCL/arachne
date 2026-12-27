@@ -131,7 +131,7 @@ fn preserves_group_order_clipping_icc_and_cropped_offsets() -> Result<()> {
         }],
     };
     let out = dir.join("copy.psd");
-    write(&stack, dir, &out)?;
+    write(&stack, dir, &out, icc::profile_bytes("srgb")?)?;
     let bytes = fs::read(&out)?;
     assert_eq!(
         resources::metadata(&bytes)?.profile.as_deref(),
@@ -326,7 +326,7 @@ fn wide_psd_keeps_layer_and_group_mask_codes_and_transparent_compatibility_previ
         layers: vec![group],
     };
     let output = src.0.join("wide.psd");
-    write(&stack, &src.0, &output)?;
+    write(&stack, &src.0, &output, icc::profile_bytes("srgb")?)?;
     let bytes = fs::read(&output)?;
     assert_eq!(&bytes[22..26], &[0, 16, 0, 3]);
     assert!(bytes.windows(8).any(|word| word == b"8BIMLr16"));

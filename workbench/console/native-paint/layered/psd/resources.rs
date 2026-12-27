@@ -137,9 +137,8 @@ pub(super) fn prepare(bytes: &mut [u8]) -> Result<(&[u8], Metadata)> {
     Ok((shifted, info))
 }
 
-pub(super) fn with_profile(bytes: &[u8], mut writer: impl Write) -> Result<()> {
+pub(super) fn with_profile(bytes: &[u8], icc: &[u8], mut writer: impl Write) -> Result<()> {
     let (before, resources, after) = sections(bytes)?;
-    let icc = icc::profile_bytes("srgb")?;
     if metadata(bytes)?.profile.is_some() {
         return Err("PSD 已包含颜色配置文件".into());
     }

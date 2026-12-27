@@ -160,7 +160,7 @@ fn records(body: &[u8], wide: bool, channels: &mut Channels, out: &mut impl Writ
     Ok(())
 }
 
-pub(in crate::layered) fn write(stack: &Stack, dir: &Path, output: &Path) -> Result<()> {
+pub(in crate::layered) fn write(stack: &Stack, dir: &Path, output: &Path, profile: &[u8]) -> Result<()> {
     super::check_size(stack.width, stack.height)?;
     if !matches!(stack.bit_depth, 8 | 16) || stack.layers.is_empty() {
         return Err(INVALID.into());
@@ -231,7 +231,7 @@ pub(in crate::layered) fn write(stack: &Stack, dir: &Path, output: &Path) -> Res
         return Err(INVALID.into());
     }
     let mut out = BufWriter::new(File::create_new(output)?);
-    resources::with_profile(header, &mut out)?;
+    resources::with_profile(header, profile, &mut out)?;
     records(body, wide, &mut encoder.channels, &mut out)?;
     preview.write(&mut encoder.channels, &mut out)?;
     out.flush()?;

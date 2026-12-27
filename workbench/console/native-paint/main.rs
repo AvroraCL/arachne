@@ -397,6 +397,13 @@ fn main() -> ExitCode {
                 .map_err(|error|format!("无法导入分层图像，{error}").into())
                 .and_then(|reason|serde_json::to_writer(io::stdout().lock(),&serde_json::json!({"compositeOption":reason})).map_err(Into::into))
         }
+        // Explicit profile requests must not silently fall back to sRGB on
+        // older native helpers that only accept the three-argument form.
+        [command, dir, kind, target] if command == "layers-write" => {
+            arachne_paint::layered::export_rgb(Path::new(dir),kind.to_str().unwrap_or_default(),io::stdin().lock(),target.to_str().unwrap_or_default())
+                .map_err(|error|format!("无法导出分层图像，{error}").into())
+                .and_then(|()|io::stdout().write_all(b"{}").map_err(Into::into))
+        }
         [command, dir, kind] if command == "layers-write" => {
             arachne_paint::layered::export(Path::new(dir),kind.to_str().unwrap_or_default(),io::stdin().lock())
                 .map_err(|error|format!("无法导出分层图像，{error}").into())

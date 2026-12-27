@@ -1664,17 +1664,21 @@ export async function importLayeredImage(id,{revision,name,format,composite=fals
   return {document,documentId,layerId:plan.layerId,composite,warnings:[...new Set([...warnings,...plan.warnings])]};
 }
 
-export async function exportLayeredImage(doc,{documentId,format},{scratch,signal}){
+export async function exportLayeredImage(doc,{documentId,format,colorSpace='srgb'},{scratch,signal}){
   const type=layeredType(format),image=imageSourceDocument(doc,documentId);
   if(image.colorSpace==='linear')throw Error('数据贴图请使用 PNG 或 OpenEXR 导出');
+  if(!['srgb','document'].includes(colorSpace))throw Error('请选择 sRGB 或保留画板颜色空间');
+  const target=colorSpace==='document'?(image.colorSpace??'srgb'):'srgb';
   const layers=image.layers;
   // Unlike a preview, layered copies must also retain invisible source layers.
   const input=assembleImageInput(doc,documentId,image,{layers,assets:layers.flatMap(imageLayerAssets),resolution:4096});
   input.paint.imageDocuments[documentId].bitDepth=image.bitDepth??8;
   Object.assign(input.assets,input.embeddedAssets);
   delete input.embeddedAssets;
-  await runAssetIntake(['layers-write',scratch,format],[JSON.stringify(input)],{signal});
-  return {type,liveResolution:Math.max(image.width,image.height)};
+  const args=['layers-write',scratch,format];
+  if(target!=='srgb')args.push(target);
+  await runAssetIntake(args,[JSON.stringify(input)],{signal});
+  return {type,liveResolution:Math.max(image.width,image.height),layeredSpace:target};
 }
 
 async function runAssetIntake(args,input,{signal,maxBuffer=64*1024}={}){
