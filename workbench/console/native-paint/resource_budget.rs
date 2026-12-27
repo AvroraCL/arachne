@@ -46,7 +46,15 @@ pub fn resolve(input: &Value) -> Value {
             // levels prevent cache churn on small changes in available RAM.
             if let Some(free) = d["free"].as_u64() {
                 if free < ram / 20 {
-                    cache = 0;
+                    // An unconstrained host may have few immediately free pages
+                    // while retaining a large reclaimable file cache. Keep only
+                    // a small interactive working set, never the full target.
+                    let available = metric("available");
+                    cache = if free >= 128 && available >= (ram / 8).max(2048) && available <= ram {
+                        cache.min(free / 4).min(128)
+                    } else {
+                        0
+                    };
                 } else if free < ram / 10 {
                     cache = cache.min(ram / 50);
                 }
@@ -61,6 +69,26 @@ pub fn resolve(input: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reclaimable_memory_protects_only_a_small_working_set() {
+        let mut i = json!({"device":{"ram":24576,"free":1024,"available":8192}});
+        assert_eq!(resolve(&i)["ramMiB"], 128);
+        i["device"]["free"] = json!(256);
+        assert_eq!(resolve(&i)["ramMiB"], 64);
+        i["device"]["free"] = json!(32);
+        assert_eq!(resolve(&i)["ramMiB"], 0);
+        i["device"]["free"] = json!(1024);
+        for bad in [0, 1024, 2048, 65536] {
+            i["device"]["available"] = json!(bad);
+            assert_eq!(resolve(&i)["ramMiB"], 0);
+        }
+        i["device"] = json!({"ram":8192,"free":384,"available":2400});
+        i["studio"] = json!({"ramPercent":1});
+        assert_eq!(resolve(&i)["ramMiB"], 81);
+        i["studio"] = json!({"budgetMode":"fixed","ramMiB":0});
+        assert_eq!(resolve(&i)["ramMiB"], 0);
+    }
+
     #[test]
     fn hardware_budgets() {
         let mut i = json!({"device":{"ram":32768,"vram":12288,"cores":16},"studio":{}});

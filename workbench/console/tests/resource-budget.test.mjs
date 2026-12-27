@@ -4,7 +4,7 @@ import {applyResourceBudget,selectDevice,resolveBudget} from '../public/resource
 import {normalizePreferences} from '../public/paint-preferences.mjs';
 import {planRenderTextures} from '../public/uv-selection-geometry.mjs';
 import {proxyBudget} from '../public/texture-resources.mjs';
-import {resourceDevice,previewBudget} from '../resource-device.mjs';
+import {resourceDevice,previewBudget,memoryDevice} from '../resource-device.mjs';
 
 test('defaults scale to device allowance and keep old manual preferences',()=>{
   const prefs=normalizePreferences().studio;
@@ -48,4 +48,21 @@ test('local memory policy and UI share the Rust resolver',async()=>{
   assert.ok(device.ram>0&&device.cores>=1&&Array.isArray(device.adapters));
   const studio={threadPercent:50};
   assert.equal(previewBudget(studio).threads,resolveBudget(studio,device).threads);
+});
+
+test('host cache headroom retains a bounded working set only with spare process memory',()=>{
+  const m=1024**2,query={total:24576*m,free:1024*m,available:8192*m,constrained:0};
+  const ram=(platform,changes={},studio={})=>resolveBudget(studio,memoryDevice({...query,platform,...changes})).ramMiB;
+  assert.equal(ram('darwin'),128);
+  assert.equal(ram('linux'),128);
+  assert.equal(ram('win32'),0);
+  assert.equal(ram('darwin',{free:256*m}),64);
+  assert.equal(ram('darwin',{free:64*m}),0);
+  assert.equal(ram('darwin',{available:1664*m}),0);
+  assert.equal(ram('linux',{available:undefined}),0);
+  assert.equal(ram('linux',{constrained:undefined}),0);
+  assert.equal(ram('linux',{constrained:8192*m,free:256*m}),0);
+  assert.equal(ram('linux',{constrained:4096*m,available:48*m}),0);
+  assert.equal(ram('darwin',{},{budgetMode:'fixed',ramMiB:0}),0);
+  assert.equal(ram('darwin',{},{budgetMode:'fixed',ramMiB:73}),73);
 });

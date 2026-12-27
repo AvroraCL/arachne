@@ -6,10 +6,20 @@ import {normalizeDesktopPreferences} from './public/uv-selection-geometry.mjs';
 
 const run=promisify(execFile);
 const mib=bytes=>Math.floor(bytes/1024**2);
+// A process or container limit always wins over the host page-cache estimate.
+export function memoryDevice({total,free,available,constrained,platform}){
+  const ram=Math.min(total,constrained||Infinity);
+  const idle=Math.min(free,available??Infinity,ram);
+  const device={ram:mib(ram),free:mib(idle)};
+  if(constrained===0&&(platform==='darwin'||platform==='linux')&&available>idle&&available<=ram){
+    device.available=mib(available);
+  }
+  return device;
+}
 function host(){
-  const ram=Math.min(os.totalmem(),process.constrainedMemory?.()||Infinity);
-  const free=Math.min(os.freemem(),process.availableMemory?.()??Infinity);
-  return {ram:mib(ram),free:mib(free),cores:os.availableParallelism()};
+  const memory=memoryDevice({total:os.totalmem(),free:os.freemem(),platform:process.platform,
+    constrained:process.constrainedMemory?.(),available:process.availableMemory?.()});
+  return {...memory,cores:os.availableParallelism()};
 }
 export function previewBudget(studio){
   return normalizeDesktopPreferences('resource-budget',{device:host(),studio});
