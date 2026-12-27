@@ -1,6 +1,6 @@
 //! Carry registered projection sources forward when replacing an editable GLB.
 
-use crate::file_hash::sha256_reader;
+use crate::file_hash::{copy_verified_file, sha256_reader};
 pub(crate) use crate::registration_files::{is_digest, CORE_FILES};
 use serde::Deserialize;
 use std::{
@@ -30,6 +30,25 @@ struct Metadata {
 }
 
 impl Retention {
+    fn surfaces(&self) -> impl Iterator<Item = &str> {
+        self.surfaces.iter().map(|(key, source)| {
+            source.as_deref().unwrap_or(if key == "original" {
+                &self.old_sha
+            } else {
+                key
+            })
+        })
+    }
+
+    // A referenced model is checked when copying the historical snapshot.
+    // Otherwise an ordinary refresh must check the old GLB as it reads it.
+    pub(crate) fn direct_verification(&self) -> Option<(&str, &'static str)> {
+        if self.surfaces().any(|id| id == self.old_sha) {
+            return None;
+        }
+        Some((&self.old_sha, "工程中的源模型已改变，请从备份恢复后再更新"))
+    }
+
     pub(crate) fn stage(
         &self,
         previous_model: &Path,
@@ -47,14 +66,7 @@ impl Retention {
             return Err("所选模型与当前工程相同".into());
         }
         let mut retained = BTreeSet::new();
-        for (key, source) in &self.surfaces {
-            let sha = source.as_deref().unwrap_or_else(|| {
-                if key == "original" {
-                    &self.old_sha
-                } else {
-                    key
-                }
-            });
+        for sha in self.surfaces() {
             if !is_digest(sha) {
                 return Err(INVALID_HISTORY.into());
             }
@@ -82,8 +94,20 @@ impl Retention {
                 }
             }
         }
-        // Geometry replacement keeps the current painting base, including images.
-        fs::copy(&self.base_image, out.join("base.png"))?;
+        // The active base is reused even when there are no historical projections.
+        // Never accept a substituted image by stamping a fresh hash on the copy.
+        let base = out.join("base.png");
+        if retained.contains(self.old_sha.as_str()) && self.base_image == current.join("base.png") {
+            fs::copy(
+                out.join("history").join(&self.old_sha).join("base.png"),
+                base,
+            )?;
+        } else {
+            let expected = self.files.get(&self.base_image).ok_or(INVALID_HISTORY)?;
+            if !copy_verified_file(&self.base_image, &base, expected)? {
+                return Err("工程中的底图已改变，请从备份恢复后再更新".into());
+            }
+        }
         Ok(retained)
     }
 }

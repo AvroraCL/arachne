@@ -605,7 +605,11 @@ fn register_source(config: Config, mut input: RegistrationSource<'_>) -> Result<
     let model = &input.model;
     let mut metadata = SceneMetadata::prepare(model)?;
     let (normalized, summary) = if let Some(path) = &config.previous_model {
-        with_registered_geometry(path, None, |old| prepare_metadata(&config, model, &mut metadata, Some(old)))?
+        // Paint reprojection already checks the full source digest. Direct
+        // source updates do not otherwise read unreferenced projection files.
+        let verify = config.retention.as_ref().filter(|_| !config.reproject && !config.authored_topology)
+            .and_then(|retention| retention.direct_verification());
+        with_registered_geometry(path, verify, |old| prepare_metadata(&config, model, &mut metadata, Some(old)))?
     } else {
         prepare_metadata(&config, model, &mut metadata, None)?
     };

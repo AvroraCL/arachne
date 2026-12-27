@@ -119,6 +119,8 @@ When revising an array or similar modifier, the workbench replays downstream sel
 
 Save a copy, apply pending modeling transforms and update the GLB from the File menu. Keep object names, hierarchy and material slots in order. If the UVs, triangle indices or vertex count changed, review the matched and unmatched face counts before confirming. Layers, masks and strokes remain editable. Cancel leaves the original untouched and you can undo an applied update. Object location, rotation and scale locks survive both direct updates and paint transfers.
 
+If Arachne reports that the registered model or base image has changed, restore a project backup and update the model through the File menu. Overwriting GLB or PNG files inside the project can break the original projection used by earlier strokes.
+
 For a parent change warning, check the indicated object in Blender. If it was a root object, use Alt+P in Object Mode and choose Clear Parent and Keep Transformation. Exclude any newly added empty parent on export while keeping original objects and meshes.
 
 The match percentage counts triangles in the new model that participate in paint transfer. Unused original faces appear separately. A 100% match confirms correspondence for these triangles only. It does not measure painted pixel coverage. Blender previews also list the number of changed objects and up to eight examples.
