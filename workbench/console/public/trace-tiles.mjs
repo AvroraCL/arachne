@@ -29,6 +29,11 @@ function variant(source,page){
       if(material[scalar]==null)continue;
       factor.fill(material[scalar],0,3);
       material[scalar]=1;
+    }else if(channel==='ao'){
+      if(material.aoMapIntensity==null)continue;
+      factor[0]=material.aoMapIntensity;
+      factor[3]=-1; // Apply strength to fallback only in udim_sampling.glsl.
+      material.aoMapIntensity=1;
     }else if(channel==='alpha'&&!material.alphaTest){
       material.transparent=true;
     }

@@ -78,3 +78,37 @@ test('a painted AO tile is a linear red channel with a white fallback and a revi
     source.dispose();overview.dispose();
   }
 });
+
+test('AO pages override the shared strength in the raster and tracing adapters',async()=>{
+  const {pageBindings}=await import('../public/texture-page-bindings.mjs');
+  const {renderTextureShader}=await import('../public/uv-selection-geometry.mjs');
+  const shared=new T.Texture(),sheet=new T.Texture();
+  const material=new T.MeshStandardMaterial({aoMap:shared,aoMapIntensity:.5});
+  const pages=[{number:1002,channel:'ao',index:0}];
+  pageBindings()(material,{atlas:sheet,cols:1,cell:8,pages,tiles:pages});
+  const geo=new T.PlaneGeometry(),shader=new PhysicalPathTracingMaterial();
+  const cache=traceTileCache(),table=tracePageTable(shader);
+  try{
+    const raster={fragmentShader:T.ShaderLib.standard.fragmentShader,vertexShader:T.ShaderLib.standard.vertexShader,uniforms:{}};
+    material.onBeforeCompile(raster);
+    assert.doesNotMatch(raster.fragmentShader,/#include <aomap_fragment>/);
+    assert.match(raster.fragmentShader,/ambientOcclusion=udimFetch\(cell_ao,localUV\).r/);
+    assert.equal(raster.fragmentShader.match(/reflectedLight\.indirectDiffuse \*= ambientOcclusion/g).length,1);
+    assert.match(raster.fragmentShader,/computeSpecularOcclusion/);
+    const active=cache.resolve(material,geo);
+    assert.equal(active.aoMapIntensity,1);
+    assert.equal(material.aoMapIntensity,.5);
+    const packed=table.expand([active.aoMap]);
+    assert.deepEqual(packed.textures,[shared,sheet]);
+    packed.bind({atlas:[64,64],layers:[[1,1],[8,8]],offsets:[[0,0,0],[8,0,0]]},new Int32Array(4));
+    const row=shader.uniforms.arachneUdimPages.value.image.data;
+    assert.deepEqual([...row.slice(4*999,4*1000)],[.5,1,1,-1]);
+    for(const sequence of [false,true]){
+      const src=renderTextureShader(shader.fragmentShader,2,sequence);
+      assert.match(src,/mix\(1\., sampleValue.r, factor.r\)/);
+    }
+  }finally{
+    cache.prune(true);table.dispose();geo.dispose();shader.dispose();
+    material.dispose();shared.dispose();sheet.dispose();
+  }
+});

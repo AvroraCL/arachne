@@ -34,7 +34,12 @@ vec4 arachneSampleTexture(float wrapMode, vec3 coord) {
         }
         vec3 p = vec3(coord.xy, 1.);
         vec2 baseUV = vec2(dot(arachnePage(row, 1000).xyz, p), dot(arachnePage(row, 1001).xyz, p));
-        return arachneReadRect(tile, baseUV) * arachnePage(row, 999);
+        vec4 sampleValue = arachneReadRect(tile, baseUV);
+        vec4 factor = arachnePage(row, 999);
+        // Negative alpha marks an AO fallback. Only the shared texture uses
+        // its glTF strength. Painted tile values above are already coverage.
+        if (factor.w < 0.) return vec4(vec3(mix(1., sampleValue.r, factor.r)), 1.);
+        return sampleValue * factor;
     }
     #endif
     #if defined(ARACHNE_ALIAS_WRAP) && ARACHNE_ALIAS_WRAP

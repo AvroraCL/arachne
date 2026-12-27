@@ -2,6 +2,22 @@ import {baseShader} from './ocean-wetness.mjs';
 import {tracePages} from './trace-tiles.mjs';
 import * as THREE from 'three';
 
+// Reuse Three's diffuse, sheen, clearcoat and specular occlusion response.
+// A local AO is an absolute replacement, not a second attenuation pass.
+function pageOcclusion(){
+  const source=THREE.ShaderChunk.aomap_fragment;
+  const match=source.match(/^\s*#ifdef USE_AOMAP\b[\s\S]*?float ambientOcclusion = ([^;]+);([\s\S]*)#endif\s*$/);
+  if(!match)throw Error('实时渲染环境遮蔽接口已变化');
+  return `{
+    float ambientOcclusion=1.;
+    #ifdef USE_AOMAP
+      ambientOcclusion=${match[1]};
+    #endif
+    if(cell_ao>=0.)ambientOcclusion=udimFetch(cell_ao,localUV).r;
+    ${match[2]}
+  }`;
+}
+
 // Page selection and per-channel overrides are identical in the live viewport
 // and in photo exports. Only the live viewport follows the cursor for detail.
 export function pageBindings(detail={value:null}){
@@ -67,7 +83,7 @@ export function pageBindings(detail={value:null}){
           override('metallic','metalnessmap_fragment','metalnessFactor=pageValue.r;');
           override('roughness','roughnessmap_fragment','roughnessFactor=pageValue.r;');
           override('emission','emissivemap_fragment','totalEmissiveRadiance=sRGBTransferEOTF(vec4(pageValue,1.0)).rgb;');
-          override('ao','aomap_fragment','reflectedLight.indirectDiffuse*=pageValue.r;');
+          if(names.has('ao'))shader.fragmentShader=shader.fragmentShader.replace('#include <aomap_fragment>',pageOcclusion());
           if(names.has('normal')||names.has('height')){
             const anchor='#include <emissivemap_fragment>';
             // Derivatives must be computed outside nonuniform tile branches.
