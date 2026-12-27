@@ -4,7 +4,7 @@ import {openInlineForm} from './popup-position.mjs';
 import {actionHints,modelAction} from './action-hints.mjs';
 import {brushPalette} from './brush-palette.mjs';
 import {adjustmentKeys,relativeMotion} from './adjustment-gesture.mjs';
-import {renderDocument} from './material-focus.mjs';
+import {readTextureCatalogue,renderDocument,textureModelKey} from './material-focus.mjs';
 import {mountSurfaceTools} from './surface-editor.mjs';
 import {retopoTool} from './retopology.mjs';
 import {bindGesture} from './ui-gesture.mjs';
@@ -2747,18 +2747,35 @@ function createImageEditor(ctx,bridge,uv){
   function resetSlot(){
     directImage=null;slotFrame=null;slotDraft=null;slotDocument=null;slotStatus=null;releaseRaster();slotView.clear();
   }
-  let uvModel,uvNames=[];
+  let uvModel,uvProject=state.textureSetProject,uvNames=[],queried=false;
   const uvSizes=new Map();
   function updateSlot(doc){
     if(!uv||!doc)return;
     const scene=project.scene;
-    const model=doc.source.files?.[doc.source.reviewSource]??doc.source.reviewSource;
-    if(model!==uvModel){uvModel=model;uvNames=[];uvSizes.clear();}
-    // Maximizing the UV area can temporarily park the 3D scene.
-    if(scene?.projectId===doc.id&&doc.source.format==='glb'&&!doc.source.preservedSurface){
-      if(scene.uvMaterials)uvNames=[...scene.uvMaterials()];
+    const model=textureModelKey(doc),editable=doc.source.format==='glb'&&!doc.source.preservedSurface;
+    if(model!==uvModel){
+      if(uvProject&&uvProject!==doc.id){slot='';resetSlot();}
+      uvProject=doc.id;uvModel=model;uvNames=[];uvSizes.clear();queried=false;
+    }
+    // During a GLB rebuild the viewport temporarily clears its material index.
+    // An empty index must not switch the UV channel back to the primary stack.
+    if(editable&&scene?.projectId===doc.id&&scene.uvMaterials){
+      const names=[...scene.uvMaterials()];
+      if(names.length)uvNames=names;
     }
     const available=new Set([...Object.keys(doc.paint.textureSets??{}),...uvNames]);
+    if(editable&&slot&&!uvNames.length&&!available.has(slot)){
+      available.add(slot);
+      // A maximized UV area can have no viewport at all. Confirm restored
+      // unpainted slots once against the current file's material catalogue.
+      if(!queried){
+        queried=true;
+        readTextureCatalogue(doc).then(({textureSlots})=>{
+          if(disposed||model!==uvModel||uvNames.length)return;
+          uvNames=Object.keys(textureSlots);sync();
+        },()=>{}); // Mesh preview reports load failures and allows a retry.
+      }
+    }
     available.delete(doc.source.material);
     const names=[...available],key=JSON.stringify([doc.id,doc.source.material,names]);
     if(slotNames!==key){
@@ -2984,7 +3001,7 @@ function createImageEditor(ctx,bridge,uv){
       const edit=Array.isArray(op)?op[0]:op;
       const next=edit?.op==='textureSet'&&edit.name===slot?edit.edit:edit&&Object.hasOwn(slotSources,edit.documentId)?op:null;
       if(next!==slotDraft){slotDraft=next;slotView.update(next);}
-    },getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),setPaintMode(next){selection?.stop();mode=next;painter.setMode(next);layout();},getState:()=>({zoom,pan,channel,tool:mode,...(uv?uvEditor.state():{}),...(slot?{textureSet:slot}:{})}),isEditing:()=>!!nav||uv&&uvEditor.busy()||painter.isEditing()||selection?.isTransforming()||selection?.isDragging(),
+    },getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),setPaintMode(next){selection?.stop();mode=next;painter.setMode(next);layout();},getState:()=>({zoom,pan,channel,tool:mode,...(uv?uvEditor.state():{}),...(slot?{textureSet:slot,textureSetProject:uvProject}:{})}),isEditing:()=>!!nav||uv&&uvEditor.busy()||painter.isEditing()||selection?.isTransforming()||selection?.isDragging(),
     setVisible(visible){
       if(shown===visible)return;
       shown=visible;

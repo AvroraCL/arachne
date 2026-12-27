@@ -945,7 +945,11 @@ const server=http.createServer(async(req,res)=>{
         const disconnect=()=>{if(!res.writableEnded)controller.abort();};
         res.on('close',disconnect);
         try{
-          const scoped=textureSetDocument(doc,url.searchParams.get('textureSet')??undefined);
+          const material=url.searchParams.get('textureSet')??undefined;
+          // UV editing also lists original GLB slots before their first painted layer.
+          const unpainted=material&&material!==doc.source.material&&doc.source.format==='glb'&&
+            !Object.hasOwn(doc.paint.textureSets??{},material)&&Object.hasOwn((await renderSceneObjects(doc)).textureSlots,material);
+          const scoped=unpainted?{...doc,textureSetName:material,source:{...doc.source,material}}:textureSetDocument(doc,material);
           const geometry=await prepareModelGeometry(scoped,{signal:controller.signal});
           if(res.destroyed||controller.signal.aborted)return;
           const png=await liveUvGuide(geometry.source,{signal:controller.signal});

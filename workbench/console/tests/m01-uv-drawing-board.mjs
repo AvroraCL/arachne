@@ -55,4 +55,38 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   await page.keyboard.press(process.platform==='darwin'?'Meta+z':'Control+z');
   await until(async()=>!(await read()).paint.imageDocuments?.[id],'撤销画板');
   console.log('PASS undo');
+  const {layout:[piece]}=await write('mesh-edit',{preview:true,uvMaterial:'Signal',uvSet:0});
+  await write('mesh-edit',{operation:{type:'assignMaterial',mode:'new',source:'Signal',node:piece.node,nodes:[piece.node],
+    name:'Trial',color:'#354672'}});
+  await a.load(project);
+  await a.slot('Trial');
+  const picker=a.editor.locator('.uv-texture-set select');
+  const checkTrial=async()=>{
+    await until(async()=>(await a.summary.textContent()).startsWith('UV 2'),'第二通道');
+    assert.equal(await picker.inputValue(),'Trial');
+  };
+  await a.menu('复制为新 UV 通道');
+  await checkTrial();
+  const copy=await read();
+  assert.ok(!copy.paint.textureSets?.Trial);
+  await a.menu('按 UV 新建画板');
+  await verify([4096,4096],/Trial.*UV 2.*1001/);
+  const other=await read();
+  assert.equal(other.revision,copy.revision+1);
+  assert.deepEqual(other.paint.textureSets,copy.paint.textureSets);
+  const dialog=page.waitForEvent('dialog',{timeout:5000}).then(async d=>{
+    const msg=d.message();await d.dismiss();return msg;
+  });
+  await board.getByRole('button',{name:'应用至材质',exact:true}).click();
+  assert.match(await dialog,/Trial.*UV 2.*Porcelain/);
+  await board.getByRole('button',{name:'UV 参考选项'}).click();
+  await page.getByRole('menuitem',{name:'原 UV 参考',exact:true}).click();
+  await verify([1024,1024],/Trial.*原 UV/);
+  assert.equal((await read()).revision,other.revision);
+  await page.locator('[data-area-mode=modeling]:enabled').click();
+  await checkTrial();
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.locator('[data-area-mode=modeling]:enabled').click();
+  await checkTrial();
+  console.log('PASS unpainted slot and secondary channel across workspace switch and reload');
 });

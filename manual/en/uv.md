@@ -16,6 +16,10 @@ Open the SVG sheet in Drawing or place it on an existing board. By default each 
 
 For a decal on one armor panel, press `4`, select its island and choose UV → 导出所选 UV → 仅轮廓 SVG. Open it in Drawing and drag anchors with the Pen tool. The outline preserves holes and its position on the sheet. You can also export outlines of selected faces. Choose 线稿 to include interior edges. In vertex mode select both ends of an edge. Selections spanning multiple tiles download as a ZIP.
 
+To paint on a blank image, choose your material and UV channel, then choose UV → 按 UV 新建画板. For a multi-tile map, pick a tile that contains UV lines. Drawing opens a transparent board at that tile’s dimensions with an island outline overlay. One undo removes both the new board and its pixel layer. The original material stays untouched.
+
+The board travels with the project as an ordinary image. Its guide settings stay on this device. After switching machines or opening an archive copy, select the material, UV channel and tile again in the guide menu. 应用至材质 links the image to the active material’s shared paint stack on UV 1. To replace a single independent tile, export a PNG and import it in Texture Sets.
+
 In Drawing, click the grid button beside the ruler to show or hide the UV guide. Use its arrow to switch modes. The guide stays out of both the artwork and its exports.
 
 - 原 UV 参考 shows the registered atlas with protected areas and shared UVs. It follows the texture set bound to the drawing. When several materials share the drawing, the active one takes priority. Use 纹理集 to choose another set.
