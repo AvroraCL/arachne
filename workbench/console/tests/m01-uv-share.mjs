@@ -30,7 +30,10 @@ try{
   const selection=layout.map((p,i)=>top.filter(t=>t.part===i).map(t=>t.island));
   const op={type:'uvAtlas',method:'pack',material,margin:8,rotate:true,correct:true,size,selection};
   const preview=extra=>editProjectMesh(original,{operation:{...op,...extra},preview:true,revision});
-  const baseline=await preview({}),candidate=await preview({share:true});
+  const baseline=await preview({}),uniform=await preview({share:true});
+  const candidate=await preview({share:true,recover:true});
+  assert.ok(uniform.area>baseline.area*1.2);
+  assert.ok(candidate.area>uniform.area*1.05);
   assert.ok(candidate.area>baseline.area*1.2);
   assert.equal(candidate.fixed,76);
   assert.deepEqual(candidate.adjusted,[528,0]);
@@ -41,15 +44,29 @@ try{
     assert.ok(row.peak[1]<1.3);
     assert.deepEqual(row.hot,[264,0]);
     assert.ok(row.density[1]>2100&&row.density[0]>5100);
+    const linked=uniform.report.find(t=>t.part===row.part&&t.island===row.island);
+    assert.ok(row.density[1]>=linked.density[1]);
+    assert.ok(row.minimum[1]>=linked.minimum[1]);
+    assert.ok(row.minimum[1]>row.minimum[0]*2);
   }
   await assert.rejects(preview({share:true,keepSize:true}),/放不下原尺寸/);
   assert.equal(read(id).revision,revision);
-  await editProjectMesh(original,{operation:{...op,share:true},revision});
+  await editProjectMesh(original,{operation:{...op,share:true,recover:true},revision});
   const saved=read(id),after=await source(saved);
   const check=inspect(after);
   assert.equal(check.overlap.length,0);
   assert.equal(check.outside.length,0);
   const packed=readUVLayout(after,material).layout;
+  const prior=inspect(file);
+  let offset=0;
+  for(const [i,p] of packed.entries()){
+    for(const row of candidate.report.filter(t=>t.part===i)){
+      const ids=layout[i].islands.flatMap((id,j)=>id===row.island?[offset+j]:[]);
+      const min=data=>Math.min(...ids.map(j=>data.minimum[j]));
+      assert.deepEqual(row.minimum,[min(prior),min(check)]);
+    }
+    offset+=p.islands.length;
+  }
   for(const [i,part] of layout.entries()){
     const before=corners(part);
     const result=corners(packed[i]);

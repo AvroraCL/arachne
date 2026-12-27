@@ -44,6 +44,8 @@ struct Request {
     #[serde(default)]
     share: bool,
     #[serde(default)]
+    recover: bool,
+    #[serde(default)]
     report: bool,
     #[serde(default, rename = "keepSize")]
     keep_size: bool,
@@ -329,7 +331,7 @@ struct Layout {
     fixed: usize,
     area: f64,
     adjusted: Option<[usize; 2]>,
-    report: Vec<[u32; 8]>,
+    report: Vec<[u32; 10]>,
 }
 
 // Native import uses the same layout engine without serializing millions of corners.
@@ -343,7 +345,7 @@ pub(crate) fn unwrap_mesh(positions: Vec<Point>, indices: Vec<usize>) -> Result<
     };
     let layout = layout(Request {
         parts: vec![part], angle: Some(55.), margin: 2, size: None, rotate: true,
-        normalize: false, correct: false, repair: false, share: false, report: false, keep_size: false,
+        normalize: false, correct: false, repair: false, share: false, recover: false, report: false, keep_size: false,
     }, 1024)?;
     Ok(layout.coords.into_iter().next().unwrap())
 }
@@ -422,6 +424,9 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
     }
     if req.share && (charts.len() < 2 || stationary.is_empty() || req.normalize || req.angle.is_some()) {
         return Err("局部互让需要选择至少两个岛并保留其他岛，不能同时展开或统一密度");
+    }
+    if req.recover && !req.share {
+        return Err("逐岛利用余量需要开启局部互让");
     }
     let mut adjusted = [0usize; 2];
     if req.correct {
@@ -502,11 +507,20 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
     let preserve = req.repair || req.share;
     let try_gap = (preserve && lo < longest_side)
         || (req.keep_size && req.size.is_some() && charts.len() == 1 && result.is_none());
-    if try_gap && !stationary.is_empty() {
-        if let Some((scale, placed)) = gap::fit(&charts, &stationary, &coords, size, pad, req.rotate, lo) {
+    let mut scales = None;
+    let grid = (try_gap && !stationary.is_empty())
+        .then(|| gap::Grid::new(&charts, &stationary, &coords, size, pad))
+        .flatten();
+    if let Some(mut grid) = grid {
+        if let Some((scale, placed)) = grid.fit(&charts, req.rotate, lo) {
             if !req.keep_size || scale >= longest_side {
                 lo = scale;
                 result = Some(placed);
+            }
+        }
+        if req.recover && !req.keep_size && lo < longest_side {
+            if let Some(positions) = result.as_mut() {
+                scales = Some(grid.recover(&charts, positions, req.rotate, lo));
             }
         }
     }
@@ -521,16 +535,18 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
     }
     let mut report = Vec::new();
     let mut coverage = 0.;
-    for (c, pos) in charts
+    for (index, (c, pos)) in charts
         .iter()
         .zip(result.ok_or("UV 岛过多，请减小间距或增大切分角度")?)
+        .enumerate()
     {
+        let scale = scales.as_ref().map_or(lo, |s| s[index]);
         for &face in &c.faces {
             let tri = &mut coords[c.part][3 * face..3 * face + 3];
             for pt in tri.iter_mut() {
                 let (a, b) = (pt[0] - c.min[0], pt[1] - c.min[1]);
                 let (x, y) = if pos.turn { (c.size[1] - b, a) } else { (a, b) };
-                *pt = [(pos.x + x * lo) / size[0], (pos.y + y * lo) / size[1]];
+                *pt = [(pos.x + x * scale) / size[0], (pos.y + y * scale) / size[1]];
             }
             coverage += area(tri[0], tri[1], tri[2]).abs() * 0.5;
         }

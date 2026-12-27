@@ -20,9 +20,9 @@ Packing preserves island shapes and relative sizes and scales them together to f
 
 ### Pack selected islands together
 
-Select at least two islands and leave at least one unselected. Open 自动打包, keep 只处理选中 on, then enable 局部互让. The packer tries to retain the selected islands’ density while leaving unselected islands and protected pins in place. Enable 校正岛比例 to reduce stretch. If space is tight the selected islands shrink together. Enable 保持原尺寸 to forbid shrinking and stop when they cannot fit.
+Select at least two islands and leave at least one unselected. Open 自动打包, keep 只处理选中 on, then enable 局部互让. The packer tries to retain the selected islands’ density while leaving unselected islands and protected pins in place. Enable 校正岛比例 to reduce stretch. If space is tight the packer shrinks the selected islands together first. 逐岛利用余量, enabled by default, then uses any remaining room to grow individual islands towards their original size. Disable it to maintain relative sizes. Enable 保持原尺寸 to forbid shrinking and stop when they cannot fit.
 
-Each row compares average texel density in pixels per meter, peak stretch and high-stretch triangle count before and after packing. Hover over a row to highlight the island. Lower density can cost detail even when stretch improves. Choose 取消 to discard the changes.
+Each row compares average and minimum texel densities in pixels per meter, peak stretch and high-stretch triangle count before and after packing. Hover over a row to highlight the island. The minimum measures the least sampled direction and can improve even if the average drops. Check thin lines and lettering in the 3D view. Choose 取消 to discard the changes.
 
 ## Unwrap
 

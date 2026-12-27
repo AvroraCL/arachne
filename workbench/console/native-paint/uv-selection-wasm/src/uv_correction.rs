@@ -67,10 +67,11 @@ pub(super) fn correct(
 
 // Comparing total texture and surface areas weights density by actual surface,
 // not face count. Measure the final f32 coordinates used by the saved GLB.
-pub(super) fn compare(part: &Part, c: &Chart, points: &[Uv], size: Uv) -> [u32; 8] {
+pub(super) fn compare(part: &Part, c: &Chart, points: &[Uv], size: Uv) -> [u32; 10] {
     let mut world = [0.; 2];
     let mut atlas = [0.; 2];
     let mut peak = [0u32; 2];
+    let mut narrow = [f64::INFINITY; 2];
     let mut hot = [0u32; 2];
     for &f in &c.faces {
         let rows = [0, 1, 2].map(|i| part.indices[3 * f + i]);
@@ -85,6 +86,9 @@ pub(super) fn compare(part: &Part, c: &Chart, points: &[Uv], size: Uv) -> [u32; 
                 let value = (ratio * 1000.).round() as u32;
                 peak[i] = peak[i].max(value);
                 hot[i] += u32::from(value >= 1500);
+                narrow[i] = narrow[i].min(super::diagnostics::minimum((ratio, surface, paper)));
+            } else {
+                narrow[i] = 0.;
             }
         }
     }
@@ -104,5 +108,7 @@ pub(super) fn compare(part: &Part, c: &Chart, points: &[Uv], size: Uv) -> [u32; 
         peak[1],
         hot[0],
         hot[1],
+        narrow[0].round() as u32,
+        narrow[1].round() as u32,
     ]
 }

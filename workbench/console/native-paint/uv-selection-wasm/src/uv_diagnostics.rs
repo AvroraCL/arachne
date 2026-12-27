@@ -3,7 +3,7 @@
 use super::{area, overlap, Point, Uv};
 #[path = "../../texel_density.rs"]
 mod texel_density;
-pub(super) use texel_density::stretch;
+pub(super) use texel_density::{minimum, stretch};
 use serde::Deserialize;
 use serde_json::{json, Value};
 

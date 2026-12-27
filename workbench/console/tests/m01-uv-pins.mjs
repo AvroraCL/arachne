@@ -250,6 +250,16 @@ try{
   await atlas.locator('[type=submit]:enabled').waitFor();
   assert.match(await atlas.locator('output').textContent(),/固定 76 岛.*528 → 0/);
   assert.equal(await atlas.locator('.uv-atlas-report tbody tr').count(),2);
+  const detail=atlas.locator('.uv-atlas-report');
+  const recovered=await detail.innerText();
+  assert.match(recovered,/872 → 1929/);
+  const viewport=page.viewportSize();
+  await page.setViewportSize({width:414,height:740});
+  assert.ok(await detail.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await page.setViewportSize(viewport);
+  await atlas.locator('[name=recover]').uncheck();
+  await atlas.locator('[type=submit]:enabled').waitFor();
+  assert.match(await detail.innerText(),/872 → 1802/);
   assert.equal(await atlas.locator('[name=partial]').count(),0);
   await atlas.getByRole('button',{name:'取消'}).click();
   assert.equal(await revision(),startRevision);

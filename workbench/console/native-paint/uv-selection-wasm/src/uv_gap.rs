@@ -30,76 +30,153 @@ fn span(tri: [Uv; 3], top: f64, bottom: f64) -> [f64; 2] {
     [left, right]
 }
 
-pub(super) fn fit(
-    charts: &[Chart],
-    fixed: &[Chart],
-    coords: &[Vec<Uv>],
-    size: Uv,
+pub(super) struct Grid {
+    events: Vec<i32>,
+    cols: usize,
+    rows: usize,
+    step: Uv,
     pad: f64,
-    rotate: bool,
-    incumbent: f64,
-) -> Option<(f64, Vec<Placement>)> {
-    // Limit the complete search to 16M grid cells independent of chart
-    // count. For large selections use coarser cells, never smaller margins.
-    let side = SIDE.min((16 * SIDE * SIDE / charts.len()).isqrt().max(1));
-    let [dx, dy] = size.map(|s| (s / side as f64).ceil());
-    let cols = ((size[0] - 2. * pad) / dx) as usize;
-    let rows = ((size[1] - 2. * pad) / dy) as usize;
-    let mut events = vec![0_i32; rows * (cols + 1)];
-    let mut budget = MAX_STRIPS;
-    for c in fixed {
-        for &f in &c.faces {
-            // The inner grid begins one margin in from the tile boundary.
-            let tri = [0, 1, 2].map(|i| {
-                let [x, y] = coords[c.part][3 * f + i];
-                [x * size[0] - pad, y * size[1] - pad]
-            });
-            let [a, b, c] = tri.map(|p| p[1]);
-            let first = ((a.min(b).min(c) - pad) / dy).floor() as usize;
-            let last = (((a.max(b).max(c) + pad) / dy).ceil() as usize).min(rows);
-            budget = budget.checked_sub(last.saturating_sub(first).max(1))?;
-            for row in first..last {
-                let y = dy * row as f64;
-                let [left, right] = span(tri, y - pad, y + dy + pad);
-                let begin = ((left - pad) / dx).floor() as usize;
-                let end = (((right + pad) / dx).ceil() as usize).min(cols);
-                if begin < end {
-                    let base = row * (cols + 1);
-                    events[base + begin] += 1;
-                    events[base + end] -= 1;
+    ceiling: f64,
+}
+
+impl Grid {
+    pub(super) fn new(
+        charts: &[Chart],
+        fixed: &[Chart],
+        coords: &[Vec<Uv>],
+        size: Uv,
+        pad: f64,
+    ) -> Option<Self> {
+        // Limit each search pass to 16M grid cells independent of chart
+        // count. For large selections use coarser cells, never smaller margins.
+        let side = SIDE.min((16 * SIDE * SIDE / charts.len()).isqrt().max(1));
+        let [dx, dy] = size.map(|s| (s / side as f64).ceil());
+        let cols = ((size[0] - 2. * pad) / dx) as usize;
+        let rows = ((size[1] - 2. * pad) / dy) as usize;
+        let mut events = vec![0_i32; rows * (cols + 1)];
+        let mut budget = MAX_STRIPS;
+        for c in fixed {
+            for &f in &c.faces {
+                // The inner grid begins one margin in from the tile boundary.
+                let tri = [0, 1, 2].map(|i| {
+                    let [x, y] = coords[c.part][3 * f + i];
+                    [x * size[0] - pad, y * size[1] - pad]
+                });
+                let [a, b, c] = tri.map(|p| p[1]);
+                let first = ((a.min(b).min(c) - pad) / dy).floor() as usize;
+                let last = (((a.max(b).max(c) + pad) / dy).ceil() as usize).min(rows);
+                budget = budget.checked_sub(last.saturating_sub(first).max(1))?;
+                for row in first..last {
+                    let y = dy * row as f64;
+                    let [left, right] = span(tri, y - pad, y + dy + pad);
+                    let begin = ((left - pad) / dx).floor() as usize;
+                    let end = (((right + pad) / dx).ceil() as usize).min(cols);
+                    if begin < end {
+                        let base = row * (cols + 1);
+                        events[base + begin] += 1;
+                        events[base + end] -= 1;
+                    }
                 }
             }
         }
+        Some(Self {
+            events,
+            cols,
+            rows,
+            step: [dx, dy],
+            pad,
+            ceiling: size[0].max(size[1]),
+        })
     }
-    let mut scale = size[0].max(size[1]);
-    let mut result = Vec::with_capacity(charts.len());
-    for (i, chart) in charts.iter().enumerate() {
-        let (limit, pos) = largest(&events, cols, [dx, dy], pad, rotate, chart.size)?;
-        scale = scale.min(limit);
-        if scale <= incumbent {
-            return None;
+
+    // Signed row events let us unreserve exactly one chart during refinement.
+    // Keep other charts and their margins in the grid throughout each query.
+    fn mark(&mut self, chart: &Chart, pos: &Placement, scale: f64, sign: i32) {
+        let [dx, dy] = self.step;
+        let [mut w, mut h] = chart.size.map(|a| a * scale);
+        if pos.turn {
+            std::mem::swap(&mut w, &mut h);
         }
-        if i + 1 < charts.len() {
-            // Reserve the used rectangle with one margin, not two. All
-            // islands share the final scale, so a later reduction only frees
-            // space and cannot invalidate an earlier placement.
-            let [mut w, mut h] = chart.size.map(|a| a * scale);
-            if pos.turn {
-                std::mem::swap(&mut w, &mut h);
-            }
-            let first = ((pos.y - 2. * pad) / dy).floor() as usize;
-            let last = (((pos.y + h) / dy).ceil() as usize).min(rows);
-            let begin = ((pos.x - 2. * pad) / dx).floor() as usize;
-            let end = (((pos.x + w) / dx).ceil() as usize).min(cols);
-            for row in first..last {
-                let base = row * (cols + 1);
-                events[base + begin] += 1;
-                events[base + end] -= 1;
-            }
+        let first = ((pos.y - 2. * self.pad) / dy).floor() as usize;
+        let last = (((pos.y + h) / dy).ceil() as usize).min(self.rows);
+        let begin = ((pos.x - 2. * self.pad) / dx).floor() as usize;
+        let end = (((pos.x + w) / dx).ceil() as usize).min(self.cols);
+        for row in first..last {
+            let base = row * (self.cols + 1);
+            self.events[base + begin] += sign;
+            self.events[base + end] -= sign;
         }
-        result.push(pos);
     }
-    Some((scale, result))
+
+    pub(super) fn fit(
+        &mut self,
+        charts: &[Chart],
+        rotate: bool,
+        incumbent: f64,
+    ) -> Option<(f64, Vec<Placement>)> {
+        let mut scale = self.ceiling;
+        let mut result = Vec::with_capacity(charts.len());
+        let mut reserved = Vec::new();
+        for (i, chart) in charts.iter().enumerate() {
+            let Some((limit, pos)) = largest(
+                &self.events,
+                self.cols,
+                self.step,
+                self.pad,
+                rotate,
+                chart.size,
+            ) else {
+                break;
+            };
+            scale = scale.min(limit);
+            if scale <= incumbent {
+                break;
+            }
+            if i + 1 < charts.len() {
+                self.mark(chart, &pos, scale, 1);
+                reserved.push(scale);
+            }
+            result.push(pos);
+        }
+        for (i, scale) in reserved.into_iter().enumerate() {
+            self.mark(&charts[i], &result[i], scale, -1);
+        }
+        (result.len() == charts.len()).then_some((scale, result))
+    }
+
+    // The common scale constrains even tiny neighbours when one long strip
+    // cannot fit. Grow each chart independently only if there is actual room.
+    // No chart loses density relative to the best uniform solution.
+    pub(super) fn recover(
+        mut self,
+        charts: &[Chart],
+        placements: &mut [Placement],
+        rotate: bool,
+        base: f64,
+    ) -> Vec<f64> {
+        for (chart, pos) in charts.iter().zip(placements.iter()) {
+            self.mark(chart, pos, base, 1);
+        }
+        let mut scales = vec![base; charts.len()];
+        for (i, (chart, pos)) in charts.iter().zip(placements.iter_mut()).enumerate() {
+            self.mark(chart, pos, base, -1);
+            if let Some((scale, candidate)) = largest(
+                &self.events,
+                self.cols,
+                self.step,
+                self.pad,
+                rotate,
+                chart.size,
+            ) {
+                if scale > base * 1.001 {
+                    scales[i] = scale.min(self.ceiling);
+                    *pos = candidate;
+                }
+            }
+            self.mark(chart, pos, scales[i], 1);
+        }
+        scales
+    }
 }
 
 fn largest(

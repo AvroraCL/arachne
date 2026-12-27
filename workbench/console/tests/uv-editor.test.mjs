@@ -848,6 +848,7 @@ test('multi-island gap search retains world density and margins across rotated, 
   assert.equal(plan.report.length,2);
   for(const row of plan.report){
     assert.deepEqual(row.density,[91,91]);
+    assert.deepEqual(row.minimum,[64,91]);
     assert.deepEqual(row.peak,[2,1]);
     assert.deepEqual(row.hot,[2,0]);
   }

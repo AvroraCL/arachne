@@ -10,8 +10,10 @@ export function showAtlasReport(host,rows,layout,coords,canvas){
   }
   const number=row=>indexes[row.part].get(row.island);
   const entries=rows.slice().sort((a,b)=>number(a)-number(b));
+  const detail=entries.every(row=>row.minimum);
   host.hidden=false;
-  host.innerHTML='<table><thead><tr><th>岛</th><th title="平均纹素密度，处理前 → 处理后">密度 px/m</th>'+
+  host.innerHTML='<table><thead><tr><th>岛</th><th title="平均纹素密度，处理前 → 处理后">平均 px/m</th>'+
+    (detail?'<th title="采样最稀疏方向上的最低密度，处理前 → 处理后。值越大越能保留细线">最低 px/m</th>':'')+
     '<th title="最大拉伸倍数，处理前 → 处理后">峰值拉伸</th><th title="拉伸达到 1.5 倍的三角面数，处理前 → 处理后">≥1.5× 面</th></tr></thead><tbody></tbody></table>';
   const body=host.querySelector('tbody'),pageSize=6;
   let old=null,image=null,page=0;
@@ -64,7 +66,9 @@ export function showAtlasReport(host,rows,layout,coords,canvas){
       tr.insertCell().textContent=number(row);
       const cell=(pair,format=String)=>{
         const td=tr.insertCell();
-        td.textContent=pair.map(format).join(' → ');
+        const now=document.createElement('span');
+        now.textContent='→ '+format(pair[1]);
+        td.append(String(format(pair[0]))+' ',now);
         return td;
       };
       const [before,after]=row.density;
@@ -73,6 +77,10 @@ export function showAtlasReport(host,rows,layout,coords,canvas){
         const pct=Math.round(after/before*100);
         density.title='密度约为原来的 '+pct+'%，面积约为原来的 '+Math.round((after/before)**2*100)+'%';
         if(pct<100)density.classList.add('uv-density-loss');
+      }
+      if(detail){
+        const minimum=cell(row.minimum);
+        if(row.minimum[1]<row.minimum[0])minimum.classList.add('uv-density-loss');
       }
       cell(row.peak,n=>n?n.toFixed(2)+'×':'—');
       cell(row.hot);

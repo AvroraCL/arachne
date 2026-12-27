@@ -22,6 +22,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
           ${selection&&!targeted?'<label>只处理选中的 '+count+' 个岛<input type="checkbox" name="partial" checked></label>':''}
           ${selection&&!targeted&&!unwrap&&count>1?'<label title="一起排列选中的岛，优先保留原密度。空间不足时一起缩小。">局部互让<input type="checkbox" name="share"></label>':''}
           ${protectedCharts?'<label>保留含固定点的 '+protectedCharts.count+' 个岛<input type="checkbox" name="protect" checked></label>':''}
+          ${joint||selection&&!repair&&!unwrap&&count>1?'<label class="uv-recover" hidden title="利用剩余空隙尽量恢复各岛的原始大小，岛间相对密度可能不同">逐岛利用余量<input type="checkbox" name="recover" checked></label>':''}
           ${unwrap?'<label>切分角度 (°)<input name="angle" type="number" min="1" max="85" required></label>':''}
           <label>岛间距 (px)<input name="margin" type="number" min="1" max="128" required></label>
           <label>允许旋转<input type="checkbox" name="rotate"></label>
@@ -109,6 +110,11 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
       op.keepSize=fields.keepSize.checked;
     }
     op.normalize=!targeted&&fields.normalize.checked;op.correct=targeted||fields.correct.checked;
+    if(fields.recover){
+      fields.recover.closest('label').hidden=!op.share;
+      fields.recover.disabled=!!op.keepSize;
+      if(op.share&&!op.keepSize&&fields.recover.checked)op.recover=true;
+    }
     timer=setTimeout(async()=>{
       try{
         const result=await request(op,true,protect);
@@ -120,7 +126,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
         if(result.report?.length){
           showAtlasReport(report,result.report,layout,result.coords,canvas);
           if(op.share&&result.report.some(({density:[a,b]})=>b<a)){
-            form.querySelector('.uv-atlas-warning').textContent+='空间不足，密度将降低。勾选保持原尺寸可禁止缩小。';
+            form.querySelector('.uv-atlas-warning').textContent+='部分岛平均密度降低，勾选保持原尺寸可禁止缩小。';
           }
         }
         if(repair&&originalArea>0){

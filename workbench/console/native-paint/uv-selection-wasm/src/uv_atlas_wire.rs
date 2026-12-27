@@ -21,6 +21,8 @@ struct Header {
     #[serde(default)]
     share: bool,
     #[serde(default)]
+    recover: bool,
+    #[serde(default)]
     report: bool,
     keep_size: bool,
 }
@@ -122,12 +124,13 @@ pub fn pack(bytes: &[u8], header: usize) -> Result<Vec<u8>> {
             correct: h.correct,
             repair: h.repair,
             share: h.share,
+            recover: h.recover,
             report: h.report,
             keep_size: h.keep_size,
         },
         usize::MAX,
     )?;
-    let mut out = if plan.report.is_empty() { b"UVA1" } else { b"UVA2" }.to_vec();
+    let mut out = if plan.report.is_empty() { b"UVA1" } else { b"UVA3" }.to_vec();
     let [a, b] = plan.adjusted.unwrap_or_default();
     for n in [
         plan.count,

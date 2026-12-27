@@ -58,7 +58,7 @@ label.uv-mirror input{width:6em;min-width:0}
 @container(max-width:540px){.uv-coordinates{display:none}}
 @container(max-height:230px){.uv-stage .uv-tool-buttons button{min-height:25px;width:25px}}
 .uv-count{max-width:35%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.paint-form-dialog.uv-atlas-dialog{width:min(674px,95vw);background:var(--chrome-dialog-bg,#282828);border:0;border-radius:var(--chrome-dialog-radius,8px);box-shadow:var(--chrome-dialog-shadow,0 16px 44px #00000088,0 0 0 1px #ffffff10);max-height:94vh;overflow:auto}
+.paint-form-dialog.uv-atlas-dialog{width:min(758px,95vw);background:var(--chrome-dialog-bg,#282828);border:0;border-radius:var(--chrome-dialog-radius,8px);box-shadow:var(--chrome-dialog-shadow,0 16px 44px #00000088,0 0 0 1px #ffffff10);max-height:94vh;overflow:auto}
 .uv-atlas-dialog header{display:flex;align-items:center;padding:8px 12px;background:var(--chrome-header,#2b2b2b);border-bottom:1px solid var(--chrome-line,#151515)}
 .uv-atlas-dialog header span{font-size:12px;color:#aaa}
 .uv-atlas-body{display:grid;grid-template-columns:minmax(0,1fr) 226px;gap:16px;padding:14px}
@@ -68,15 +68,17 @@ label.uv-mirror input{width:6em;min-width:0}
 .uv-atlas-body p{margin:0;color:#bcbcbc;line-height:1.6}
 .uv-atlas-body fieldset{display:grid;gap:6px;padding:0;margin:0;border:0;min-width:0}
 .uv-atlas-body label{display:flex;align-items:center;justify-content:space-between;min-height:27px}
-.uv-atlas-body :is(input[type=number],.workspace-range-field){width:95px;min-width:0}
+.uv-atlas-body :is(input[type=number],.workspace-range-field){width:95px;min-width:0;flex:none}
+.uv-atlas-body label>.workspace-range-field{background:var(--range-track)}
+.uv-atlas-body label[hidden]{display:none}
 .uv-atlas-body output{color:#ffbc7d;font-variant-numeric:tabular-nums}
 .uv-atlas-body .uv-atlas-warning{margin-top:auto;font-size:12px;color:#d4c0a9}
-.uv-atlas-dialog .paint-form-footer{background:transparent;border-top:1px solid var(--chrome-line,#151515);height:auto}
+.uv-atlas-dialog .paint-form-footer{position:sticky;bottom:0;z-index:1;background:var(--chrome-dialog-bg,#282828);border-top:1px solid var(--chrome-line,#151515);height:auto}
 .uv-atlas-dialog [role=alert]{flex:1;font-size:12px;overflow-wrap:anywhere}
 .uv-atlas-dialog footer button{flex:none;min-width:70px}
 .uv-atlas-dialog button[type=submit]{background:var(--chrome-accent,#4772b3);color:white}
 .uv-atlas-dialog button[type=submit]:hover:enabled{background:var(--chrome-accent-hover,#5480c4)}
-@media(max-width:500px){.uv-atlas-body{grid-template-columns:1fr}.uv-atlas-body canvas{width:min(100%,32vh);justify-self:center}}
+@media(max-width:718px){.uv-atlas-body{grid-template-columns:1fr}.uv-atlas-body canvas{max-width:32vh;max-height:32vh;object-fit:contain}}
 .uv-stage .uv-tool-buttons .area-icon-button:nth-child(3),.uv-stage .uv-tool-buttons .area-icon-button:nth-child(6){margin-top:4px}
 @container uv-bar (max-width:740px){
   .uv-toolbar:has(.uv-texture-set:not([hidden])) .uv-header-group:last-child>button:nth-child(-n+3){display:none}
@@ -142,7 +144,7 @@ label.uv-mirror input{width:6em;min-width:0}
 .uv-issue-nav>.uv-mirror{grid-column:1/-1;margin:0}
 .uv-issue-nav>button:is(:first-child,:nth-child(3)){font-size:17px}
 .uv-atlas-view{min-width:0;align-self:center;text-align:center}
-.uv-atlas-report{overflow:auto;margin-top:8px;background:var(--chrome-dialog-bg,#282828);font-size:12px;font-variant-numeric:tabular-nums}
+.uv-atlas-report{container-type:inline-size;overflow:auto;margin-top:8px;background:var(--chrome-dialog-bg,#282828);font-size:12px;font-variant-numeric:tabular-nums}
 .uv-atlas-report table{width:100%;border-spacing:0;white-space:nowrap}
 .uv-atlas-report th,.uv-atlas-report td{padding:2px 4px;line-height:18px;font-weight:400}
 .uv-atlas-report thead{position:sticky;top:0;color:#bcbcbc;background:var(--chrome-header,#2b2b2b)}
@@ -150,3 +152,9 @@ label.uv-mirror input{width:6em;min-width:0}
 .uv-atlas-report .uv-density-loss{color:#ffbc7d}
 .uv-atlas-report tbody tr:is(:hover,:focus-visible) .uv-density-loss{color:#fff}
 .uv-atlas-report>div{display:flex;align-items:center;justify-content:space-between;position:sticky;bottom:0;padding:2px;background:var(--chrome-header,#2b2b2b)}
+
+.uv-atlas-report td span{white-space:nowrap}
+@container (max-width:452px){
+  .uv-atlas-report td,.uv-atlas-report th{padding-inline:2px;line-height:16px;white-space:normal}
+  .uv-atlas-report td span{display:block}
+}
