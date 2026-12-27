@@ -791,23 +791,27 @@ fn compress(input: &[u8]) -> Option<Vec<u8>> {
         let start = (input.len() - sample_size) / 2;
         let sample = gzip(&input[start..start + sample_size])?;
         if sample.len() >= sample_size * 2 / 3 {
-            // Add 16 to select the gzip wrapper. It takes 12 more bytes
-            // than the zlib wrapper used by compress_bound.
-            let config = zlib_rs::DeflateConfig {
-                level: 3,
-                window_bits: 15 + 16,
-                mem_level: 9,
-                strategy: zlib_rs::Strategy::HuffmanOnly,
-                ..Default::default()
-            };
-            let mut bytes = vec![0; zlib_rs::compress_bound(input.len()) + 12];
-            let (compressed, status) = zlib_rs::compress_slice(&mut bytes, input, config);
-            let size = compressed.len();
-            bytes.truncate(size);
-            return (status == zlib_rs::ReturnCode::Ok).then_some(bytes);
+            return chunks::compress(input, packed_gzip);
         }
     }
-    chunks::compress(input)
+    chunks::compress(input, gzip)
+}
+
+fn packed_gzip(input: &[u8]) -> Option<Vec<u8>> {
+    // Add 16 to select the gzip wrapper. It takes 12 more bytes
+    // than the zlib wrapper used by compress_bound.
+    let config = zlib_rs::DeflateConfig {
+        level: 3,
+        window_bits: 15 + 16,
+        mem_level: 9,
+        strategy: zlib_rs::Strategy::HuffmanOnly,
+        ..Default::default()
+    };
+    let mut bytes = vec![0; zlib_rs::compress_bound(input.len()) + 12];
+    let (compressed, status) = zlib_rs::compress_slice(&mut bytes, input, config);
+    let size = compressed.len();
+    bytes.truncate(size);
+    (status == zlib_rs::ReturnCode::Ok).then_some(bytes)
 }
 
 fn gzip(input: &[u8]) -> Option<Vec<u8>> {

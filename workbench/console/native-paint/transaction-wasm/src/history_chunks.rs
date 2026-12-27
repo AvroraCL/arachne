@@ -11,6 +11,7 @@ use std::thread;
 const MIB: usize = 1024 * 1024;
 const CHUNK: usize = 2 * MIB;
 const CAP: usize = 32 * MIB;
+type Compressor = fn(&[u8]) -> Option<Vec<u8>>;
 type Hash = [u8; 32];
 type Cache = HashMap<Hash, Arc<[u8]>>;
 
@@ -37,6 +38,16 @@ fn blocks(input: &[u8]) -> Vec<Block<'_>> {
             offsets.push(index + marker.len());
         }
     }
+    // An edited opacity, layer name or transform can also shift every
+    // packed brush block. Keep the first anchor and resync about once per
+    // MiB, never per stroke, so a long brush session has bounded overhead.
+    let mut next = 0;
+    for index in memchr::memmem::find_iter(input, br#""strokeBlock":"H4sI"#) {
+        if index >= next {
+            offsets.push(index);
+            next = index + MIB;
+        }
+    }
     offsets.sort_unstable();
     offsets
         .windows(2)
@@ -49,14 +60,14 @@ fn blocks(input: &[u8]) -> Vec<Block<'_>> {
         .collect()
 }
 
-fn fill(batch: &mut [&mut Block<'_>]) -> Option<()> {
+fn fill(batch: &mut [&mut Block<'_>], gzip: Compressor) -> Option<()> {
     for entry in batch {
-        entry.gzip = Some(super::gzip(entry.input)?.into());
+        entry.gzip = Some(gzip(entry.input)?.into());
     }
     Some(())
 }
 
-fn encode(input: &[u8], cache: &mut Cache) -> Option<Vec<u8>> {
+fn encode(input: &[u8], cache: &mut Cache, gzip: Compressor) -> Option<Vec<u8>> {
     let mut blocks = blocks(input);
     let mut missing = Vec::new();
     for b in &mut blocks {
@@ -68,7 +79,7 @@ fn encode(input: &[u8], cache: &mut Cache) -> Option<Vec<u8>> {
     }
     cache.clear();
     if missing.len() < 4 {
-        fill(&mut missing)?;
+        fill(&mut missing, gzip)?;
     } else {
         let workers = thread::available_parallelism().map_or(1, |n| n.get().clamp(1, 4));
         let stride = missing.len().div_ceil(workers);
@@ -77,7 +88,7 @@ fn encode(input: &[u8], cache: &mut Cache) -> Option<Vec<u8>> {
             for batch in missing.chunks_mut(stride) {
                 jobs.push(
                     thread::Builder::new()
-                        .spawn_scoped(scope, || fill(batch))
+                        .spawn_scoped(scope, || fill(batch, gzip))
                         .ok()?,
                 );
             }
@@ -104,21 +115,51 @@ fn encode(input: &[u8], cache: &mut Cache) -> Option<Vec<u8>> {
     Some(output)
 }
 
-pub(super) fn compress(input: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn compress(input: &[u8], gzip: Compressor) -> Option<Vec<u8>> {
     // Keep the original streaming cost for small documents and limit peak
     // memory for exceptional sizes. A failed worker allocation is recoverable.
     if (4 * MIB..=128 * MIB).contains(&input.len()) {
-        if let Some(output) = PREVIOUS.with(|cache| encode(input, &mut cache.borrow_mut())) {
+        if let Some(output) = PREVIOUS.with(|cache| encode(input, &mut cache.borrow_mut(), gzip)) {
             return Some(output);
         }
     }
-    super::gzip(input)
+    gzip(input)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Read;
+    #[test]
+    fn packed_strokes_survive_layer_edits_and_codec_switches() {
+        let mut cache = Cache::new();
+        let ink = "ABCD".repeat(MIB / 4);
+        let mut previous = None;
+        for (opacity, codec) in [
+            ("1", super::super::packed_gzip as Compressor),
+            ("0.897", super::super::gzip as Compressor),
+        ] {
+            let data = format!(
+                r#"{{"opacity":{opacity},"strokes":[{{"strokeBlock":"H4sI{ink}"}},{{"strokeBlock":"H4sI{ink}"}}]}}"#
+            );
+            let output = encode(data.as_bytes(), &mut cache, codec).unwrap();
+            let key = blocks(data.as_bytes())[1].key;
+            let chunk = cache.get(&key).unwrap();
+            if let Some(old) = previous {
+                assert!(Arc::ptr_eq(&old, chunk));
+            }
+            previous = Some(chunk.clone());
+            let mut standalone = Vec::new();
+            flate2::read::MultiGzDecoder::new(output.as_slice())
+                .read_to_end(&mut standalone)
+                .unwrap();
+            assert_eq!(standalone, data.as_bytes());
+        }
+        // Hundreds of small stamps must not generate hundreds of members.
+        let tiny = r#"{"strokeBlock":"H4sI1234"},"#.repeat(4096);
+        assert_eq!(blocks(tiny.as_bytes()).len(), 2);
+    }
+
     #[test]
     fn members_survive_length_changes_eviction_and_damage() {
         let mut cache = Cache::new();
@@ -128,7 +169,7 @@ mod tests {
         for value in ["0.1", "0.025"] {
             let data =
                 format!(r#"{{"fog":{value},"hdr":"{sky}","animation":{{"tracks":[{track}0]}}}}"#);
-            let output = encode(data.as_bytes(), &mut cache).unwrap();
+            let output = encode(data.as_bytes(), &mut cache, super::super::gzip).unwrap();
             let key: Hash = Sha256::digest(&sky.as_bytes()[CHUNK..CHUNK * 2]).into();
             let block = cache.get(&key).unwrap().clone();
             if let Some(old) = previous {
