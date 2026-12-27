@@ -1,5 +1,6 @@
 // The same page partition, clipping and Rust path writer as UV > Export.
 // Only a wire overlay is kept, never a second editable mesh or an 8K canvas.
+import {decodeMesh,meshMime} from './mesh-wire.mjs';
 import {uvWireTopology} from './uv-topology.mjs';
 import {navigationPages,layoutEdges} from './uv-page-navigation.mjs';
 import {wireSignature} from './uv-drawing-reference.mjs';
@@ -8,9 +9,11 @@ import {layoutSvg,packedGuide,packedGuideSVG} from './uv-layout-export.mjs';
 export async function readGuideMesh({id,name,revision,set},signal){
   const response=await fetch('/api/projects/'+id+'/paint/mesh-edit',{
     method:'POST',signal,headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({revision,preview:true,uvMaterial:name,uvSet:set})
+    body:JSON.stringify({revision,preview:true,uvMaterial:name,uvSet:set,
+      previewEncoding:'binary32',uvEncoding:'uvGuide32'})
   });
-  const result=await response.json();
+  const result=response.ok&&response.headers.get('content-type')===meshMime?
+    decodeMesh(await response.arrayBuffer()):await response.json();
   if(!response.ok)throw Error(result.error||'无法读取当前 UV');
   signal.throwIfAborted();
   return result;

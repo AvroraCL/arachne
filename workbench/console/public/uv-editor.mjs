@@ -742,7 +742,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const supported=doc?.source.format==='glb'&&!doc.source.preservedSurface;
     message=supported?'正在读取 UV…':'';refresh();
     if(!supported){summary.textContent='UV 预览';return;}
-    bridge.editMesh(project.origin(),{preview:true,uvMaterial:name,uvSet}).then(({layout,sets:available,set,pinTopology})=>{
+    bridge.editMesh(project.origin(),{preview:true,uvMaterial:name,uvSet,uvEncoding:'uvLayout32'}).then(({layout,sets:available,set,pinTopology})=>{
       if(ticket!==generation||signal.aborted)return;
       sets=available??[0];uvSet=set??0;
       channels.set(channelScope,uvSet);

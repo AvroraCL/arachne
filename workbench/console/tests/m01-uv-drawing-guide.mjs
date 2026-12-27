@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {meshMime} from '../public/mesh-wire.mjs';
 import {withUVBrowser} from './m01-uv-browser.mjs';
 import {layoutSvg} from '../public/uv-layout-export.mjs';
 import {uvTopology} from '../public/uv-topology.mjs';
@@ -74,11 +75,19 @@ await withUVBrowser(async ({base,project,page,until})=>{
   await write('mesh-edit',{operation:{type:'uvAtlas',method:'unwrap',material:other,margin:8,
     angle:48,rotate:true,keepPaint:true,size:[4096,4096]}});
   const after=(await read()).revision;
-  const updated=await mesh(other);
+  const afterLayout=await write('mesh-edit',{preview:true,uvMaterial:other,uvSet:0});
+  const updated=uvTopology(afterLayout.layout);
   assert.notDeepEqual(updated.points[0],second.points[0]);
   await page.reload({waitUntil:'domcontentloaded'});
   await page.locator('[data-area-mode=drawing]:enabled').click();
-  await choose('当前 UV 线稿');
+  const [reply]=await Promise.all([
+    page.waitForResponse(r=>r.url().endsWith('/paint/mesh-edit')&&r.request().postDataJSON()?.uvMaterial===other),
+    choose('当前 UV 线稿')
+  ]);
+  assert.equal(reply.headers()['content-type'],meshMime);
+  const oldSize=Buffer.byteLength(JSON.stringify(afterLayout)),guideSize=(await reply.body()).byteLength;
+  assert.ok(guideSize<oldSize);
+  console.log('M-01 drawing guide',oldSize,'→',guideSize);
   await verify(updated);
   const info=editor.locator('.document-uv-guide-notice');
   assert.match(await info.textContent(),/Signal.*当前 UV 1/);

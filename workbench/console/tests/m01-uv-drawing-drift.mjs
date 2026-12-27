@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {decodeMesh,meshMime} from '../public/mesh-wire.mjs';
 import {withUVBrowser} from './m01-uv-browser.mjs';
 
 await withUVBrowser(async({base,project,page,a,until})=>{
@@ -8,7 +9,7 @@ await withUVBrowser(async({base,project,page,a,until})=>{
     body:JSON.stringify({revision:doc.revision,preview:true,uvMaterial:'Porcelain',uvSet:0})
   });
   assert.ok(request.ok);
-  const {layout}=await request.json();
+  const original=await request.json(),{layout}=original;
   const first=layout[0];
   const centers=[];
   for(let i=0;i<first.corners.length;i+=3){
@@ -27,7 +28,17 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   };
   const menu=name=>page.getByRole('menuitem',{name,exact:true}).click({timeout:6000});
   const board=page.locator('.editor-area[data-editor=image]:visible').first();
-  await a.load(project);
+  const [reply]=await Promise.all([
+    page.waitForResponse(r=>r.url().endsWith('/paint/mesh-edit')&&r.request().postDataJSON()?.uvMaterial==='Porcelain'),
+    a.load(project)
+  ]);
+  assert.equal(reply.headers()['content-type'],meshMime);
+  const packet=await reply.body();
+  const unpacked=decodeMesh(Uint8Array.from(packet).buffer);
+  assert.deepEqual(JSON.parse(JSON.stringify(unpacked)),original);
+  const jsonLength=Buffer.byteLength(JSON.stringify(original));
+  assert.ok(packet.byteLength<jsonLength);
+  console.log('M-01 editable UV layout',jsonLength,'→',packet.byteLength);
   await choose('4');
   let meshReads=0;
   page.on('request',r=>{
