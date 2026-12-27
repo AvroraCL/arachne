@@ -2,6 +2,8 @@
 
 #[path = "model_reprojection.rs"]
 mod reprojection;
+#[path = "model_reorder.rs"]
+pub(crate) mod reorder;
 use crate::registered_glb::with_registered_geometry;
 use crate::glb_history::{Retention, INVALID_HISTORY};
 use crate::glb_registration::{field, register, set, Config, Object};
@@ -75,6 +77,7 @@ struct Request {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Update {
+    restored_order: bool,
     old_sha: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     transfers: Vec<reprojection::Transfer>,
@@ -147,6 +150,9 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
     });
     fs::create_dir(staging)?;
     let mut transfers = Vec::new();
+    let ordered = request.scratch.join("ordered.glb");
+    let restored_order = config.reproject && reorder::prepare(&source.review_source, &old_sha, &config.input, &ordered)?;
+    if restored_order { config.input = ordered; }
     if config.reproject && !request.tiled.is_empty() {
         let projected = request.scratch.join("projected.glb");
         transfers = with_registered_geometry(&source.review_source, Some((&old_sha, INVALID_HISTORY)), |old| {
@@ -162,7 +168,7 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
         if !slots.is_empty() {
             let model = staging.join("model.glb");
             transfers.extend(with_registered_geometry(&source.review_source, Some((&old_sha, INVALID_HISTORY)), |old| {
-                with_registered_geometry(&model, None, |new| reprojection::plan(old, new, &slots, request.transfer_preview))
+                with_registered_geometry(&model, None, |new| reprojection::plan(old, new, &slots, request.transfer_preview, restored_order))
             })?);
         }
     }
@@ -185,6 +191,7 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
     }
     let mut document = target.document(staging)?;
     Ok(Update {
+        restored_order,
         transfers,
         old_sha,
         source: document["source"].take(),

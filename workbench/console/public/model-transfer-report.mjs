@@ -9,8 +9,9 @@ export function transferExamples(row,objectNames={}){
       hint:reason||'请检查模型位置和 UV 接缝'};
   });
 }
-export function transferReport(summary,objectNames={}){
-  const lines=['模型拓扑或 UV 已改变。是否迁移涂装并更新模型？'];
+export function transferReport(summary,objectNames={},restoredOrder=false){
+  const lines=[restoredOrder?'Blender 改变了物体顺序。已核对几何、变换、材质分配和 UV。是否按原工程顺序更新模型？'
+    :'模型拓扑或 UV 已改变。是否迁移涂装并更新模型？'];
   const rows=[...summary].sort((a,b)=>Number(!!b.missed)-Number(!!a.missed));
   for(const row of rows){
     const {material,matched,missed,removed,examples=[],tiled}=row;

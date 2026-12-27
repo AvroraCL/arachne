@@ -29,3 +29,8 @@ test('put issues first without changing the original material receipt',()=>{
   assert.ok(report.indexOf('Alloy')<report.indexOf('Signal'));
   assert.equal(rows[0].material,'Alloy');
 });
+test('verified Blender reorder asks for confirmation without claiming changed geometry',()=>{
+  const report=transferReport([base],{},true);
+  assert.match(report,/Blender.*原工程顺序/);
+  assert.doesNotMatch(report,/拓扑或 UV 已改变/);
+});

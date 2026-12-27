@@ -358,6 +358,9 @@ fn verify_layout(
             return Err(LAYOUT_CHANGED.into());
         }
         if old_name != metadata.node_name(new.id) {
+            if !config.reproject && metadata.node_names.contains(&old_name) && crate::model_update::reorder::blender(&metadata.document) {
+                return Err("物体顺序已改变。请先预检 Blender 回传模型".into());
+            }
             return Err(format!("物体 #{} 为「{}」，应为「{}」。请恢复原物体名称和顺序后再更新",
                 new.id, display_label(metadata.node_name(new.id)), display_label(&old_name)).into());
         }

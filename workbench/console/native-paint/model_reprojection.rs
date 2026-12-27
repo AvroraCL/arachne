@@ -314,6 +314,7 @@ pub(super) fn plan(
     new: &RegisteredGlb<'_>,
     materials: &[String],
     preview: bool,
+    restored_order: bool,
 ) -> Result<Vec<Transfer>> {
     let mut changes = std::collections::BTreeMap::<String, Vec<_>>::new();
     for (a, b) in old.plan.primitives.iter().zip(&new.plan.primitives) {
@@ -329,7 +330,10 @@ pub(super) fn plan(
         let mut matched = 0;
         for &(left, right) in &parts {
             let src = old.primitive(left)?;
-            if !same_surface(&src, &new.primitive(right)?) {
+            let dst = new.primitive(right)?;
+            if !same_surface(&src, &dst)
+                && !(restored_order && super::reorder::same_corners(&src, &dst))
+            {
                 unchanged = false;
                 break;
             }

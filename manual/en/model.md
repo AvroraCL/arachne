@@ -119,6 +119,8 @@ When revising an array or similar modifier, the workbench replays downstream sel
 
 Save a copy, apply pending modeling transforms and update the GLB from the File menu. Keep object names, hierarchy and material slots in order. If the UVs, triangle indices or vertex count changed, review the matched and unmatched face counts before confirming. Layers, masks and strokes remain editable. Cancel leaves the original untouched and you can undo an applied update.
 
+Blender may reorder objects on export. If the preview offers to restore the project order, confirm to do so on a copy. The input GLB stays untouched. This works for a single static scene with independent meshes, no parent hierarchy and unique names for objects, meshes and materials. Object transforms, per-primitive material assignments, triangle positions and UVs must match. Restore the original order first if you edited geometry or use shared meshes.
+
 If the original material is missing, restore its name in the source file. If it still exists, assign it to the indicated object and primitive again. Unresolved names or assignments block the update.
 
 A slot with the same name and no base color texture retains its repeat-UV setting. An explicit opt-out or the new texture’s sampler takes priority. Updating another material’s UVs leaves untouched repeating surfaces in place. Changing a repeating layout itself still requires 0–1 UVs for paint transfer.
