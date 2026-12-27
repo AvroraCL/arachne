@@ -71,7 +71,7 @@ try{
   const updated=await rework(reopened,name);
   verify(updated);
   await assert.rejects(assign(updated,material,name),/操作栈之后源模型已更新/);
-  const reused=await assign(updated,material,name,true);
+  const reused=process.argv.includes('--assign-browser')?await checkReassignment(updated,name):await assign(updated,material,name,true);
   verify(reused);
   assert.ok(Object.hasOwn((await renderSceneObjects(reused)).textureSlots,name));
   if(process.argv.includes('--browser'))await checkUnusedSlot(idle,name);
@@ -200,4 +200,44 @@ async function rework(doc,idle){
   const next=await send(direct,review.token);
   assert.deepEqual(next.paint.textureSets[idle],doc.paint.textureSets[idle]);
   return next;
+}
+
+async function checkReassignment(doc,name){
+  const {withTransferBrowser}=await import('./model-transfer-browser.mjs');
+  await withTransferBrowser(tmp.path,doc.id,async({page,serverRead,until})=>{
+    page.setDefaultTimeout(9000);
+    const object=page.locator('[data-scene-object-id="'+node+'"] .editor-layer-name:visible');
+    if(!await object.count()){
+      await page.locator('[data-scene-collection-id] button[aria-expanded=false]:visible').first().click();
+    }
+    await object.click();
+    const inspector=page.locator('.object-property-editor:visible');
+    const assign=inspector.getByRole('button',{name:'指定材质',exact:true});
+    if(!await assign.isVisible())await inspector.locator('summary').filter({hasText:'涂装材质'}).first().click();
+    await assign.click();
+    const dialog=page.locator('dialog.assign-material[open]');
+    const submit=dialog.getByRole('button',{name:'指定',exact:true});
+    await dialog.locator('[name=slot]').selectOption(name,{force:true});
+    await submit.click();
+    await dialog.getByRole('alert').filter({hasText:'旧的建模步骤'}).waitFor();
+    assert.equal((await serverRead()).revision,doc.revision);
+    const reset=dialog.getByRole('checkbox',{name:/使用当前网格作为新起点/});
+    if(process.env.ARACHNE_RESET_SCREENSHOT)await dialog.screenshot({path:process.env.ARACHNE_RESET_SCREENSHOT});
+    assert.equal(await reset.count(),1);
+    assert.ok(!await reset.isChecked());
+    assert.ok(await submit.isDisabled());
+    await dialog.getByRole('button',{name:'取消'}).click();
+    assert.equal((await serverRead()).revision,doc.revision);
+    await assign.click();
+    await dialog.locator('[name=slot]').selectOption(name,{force:true});
+    await submit.click();
+    await reset.waitFor();
+    assert.ok(!await reset.isChecked());
+    await reset.check();
+    await submit.click();
+    await dialog.waitFor({state:'hidden'});
+    await until(async()=>(await serverRead()).revision===doc.revision+1,'指定保留的材质');
+    console.log('PASS M-01 reassign only after explicit confirmation of mesh history reset');
+  });
+  return read(doc.id);
 }

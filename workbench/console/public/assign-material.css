@@ -5,7 +5,7 @@
   display:flex;align-items:center;gap:6px}
 .assign-material header{background:var(--chrome-header,#2b2b2b);border-bottom:1px solid var(--chrome-line,#151515);padding:9px 12px;justify-content:space-between}
 .assign-material header span,.assign-material output{font-size:12px;color:#aaa}
-.assign-material section{padding:14px}
+.assign-material section{padding:14px;overflow:auto;max-height:calc(95vh - 100px)}
 .assign-material [hidden]{display:none!important}
 .assign-material .assign-modes button{flex:1}
 .assign-material label{margin:12px 0}
@@ -14,6 +14,7 @@
 .assign-material :is(button,input){border:0;outline:none;box-shadow:none;border-radius:4px;color:#eee;
   background:#3b3b3b;font-size:inherit;height:28px;padding:3px 8px}
 .assign-material input{background:#212121}
+.assign-material input[type=checkbox]{flex:none;width:15px;height:15px;padding:0}
 .assign-material input[type=color]{background:none;padding:0}
 .assign-material button:hover:enabled,.assign-material button:focus-visible{background:#505050}
 .assign-material :is(.primary,[aria-pressed=true]):enabled{background:var(--chrome-accent);color:white}

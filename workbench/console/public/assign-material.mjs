@@ -22,6 +22,7 @@ export async function showAssignMaterial({doc,current,objects,faces,slot,focus,s
         <label><span>底色</span><input type="color" name="color" aria-label="新材质底色" value="#b8b8b8"><output></output></label>
       </div>
       <p></p><div role="alert" hidden></div>
+      <label data-restart hidden><input type="checkbox" name="restart">使用当前网格作为新起点</label>
     </section>
     <footer class="paint-form-footer"><button type="button" name="cancel">取消</button><button type="submit" class="primary">指定</button></footer>
   </form>`;
@@ -70,21 +71,29 @@ export async function showAssignMaterial({doc,current,objects,faces,slot,focus,s
       target.value=names.find(n=>n!==source.value)??names[0];syncSelectMenu(target);
     }
   };
+  const restart=fields.restart;
+  restart.onchange=()=>{submit.disabled=!restart.checked;};
   const close=()=>dialog.close();
   cancel.onclick=close;
   dialog.oncancel=e=>{if(writing)e.preventDefault();};
   dialog.onkeydown=e=>{if(e.key!=='Tab')e.stopPropagation();};
   form.onsubmit=async e=>{
     e.preventDefault();
-    if(writing)return;
+    if(writing||submit.disabled)return;
     writing=true;form.inert=true;error.hidden=true;
     const options={mode};
     if(scoped&&source.value)options.source=source.value;
     if(mode==='new'){options.name=label.value.trim();options.color=color.value;}
     if(mode==='existing')options.name=target.value;
-    try{await action(options);dialog.close();}
+    try{await action(options,restart.checked);dialog.close();}
     catch(e){
       writing=false;form.inert=false;error.textContent=e.message;error.hidden=false;
+      if(e.message.includes('操作栈之后源模型已更新')){
+        error.textContent='源模型已从外部更新。继续会保留当前网格，旧的建模步骤将无法单独调整。';
+        one('[data-restart]').hidden=false;
+        submit.disabled=!restart.checked;
+        restart.focus();
+      }
     }
   };
   signal.addEventListener('abort',close,{once:true});

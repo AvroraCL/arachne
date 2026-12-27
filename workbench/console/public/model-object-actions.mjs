@@ -45,10 +45,10 @@ export function createObjectActions({openMesh,read,project,bridge,view,menu,setM
         if(selection?.mode!==needs)throw Error('请检查网格选区');
         operation.parts=selection.parts;
       }
-      async function save(offset){
+      async function save(offset,edit=operation,useCurrentMesh=false){
         check();
-        if(offset)operation.offset=offset;
-        await bridge.editMesh(origin,{operation},doc=>{
+        if(offset)edit.offset=offset;
+        await bridge.editMesh(origin,{operation:edit,...useCurrentMesh&&{useCurrentMesh}},doc=>{
           if(project.document?.id!==origin.id)return;
           if(doc.meshSelection.object&&mode==='edit')setMode('object');
           modeler.reselectMesh(doc);focus();
@@ -64,7 +64,7 @@ export function createObjectActions({openMesh,read,project,bridge,view,menu,setM
         const inputs=(needs?[node]:nodes).map(id=>modeler.inspectObject(id));
         const current=[...new Set(inputs.flatMap(info=>info?.materials.map(m=>m.name)??[]))];
         return showAssignMaterial({doc:project.document,current,objects:nodes.length,faces:needs?s.elementCount:0,
-          slot:option,focus,signal,action:options=>{Object.assign(operation,options);return save();}});
+          slot:option,focus,signal,action:(options,reset)=>save(null,{...operation,...options},reset)});
       }else if(type===copy||type===faces||type==='extrudeEdges'){
         if(type==='extrudeEdges')operation.nodes=[node];
         else if(studio.inPlace)return save([0,0,0]);
