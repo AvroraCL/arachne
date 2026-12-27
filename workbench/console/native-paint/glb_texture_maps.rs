@@ -19,6 +19,7 @@ const MAP_SIDE: usize = 4096;
 
 mod base;
 mod dimensions;
+mod direct;
 pub use dimensions::embedded_map_sizes;
 
 #[derive(Deserialize)]
@@ -292,10 +293,6 @@ impl Document<'_> {
             .ok_or("GLB 内嵌贴图数据越界")?;
         Ok(start..end)
     }
-
-    fn image(&self, bin: &mut GlbBinary, texture: &Texture) -> Result<Image> {
-        Image::decode(&bin.read_image(self.image_range(texture)?)?)
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -429,12 +426,17 @@ fn maps_for_texture(
         return Err("GLB 源贴图的 UV 变换无效".into());
     }
     let texture = doc.textures.get(info.index).ok_or(REF_ERROR)?;
-    let image = doc.image(bin, texture)?;
     let sampler = texture.sampler.map(|index| doc.samplers.get(index).copied().ok_or(REF_ERROR))
         .transpose()?.unwrap_or_default();
     if ![sampler.wrap_s, sampler.wrap_t].iter().all(|mode| [10497, 33648, 33071].contains(mode)) {
         return Err("GLB 源贴图的采样器无效".into());
     }
+    let bytes = bin.read_image(doc.image_range(texture)?)?;
+    if transform.identity() && direct::write_png(&bytes, layers, out)? {
+        return Ok(());
+    }
+    let image = Image::decode(&bytes)?;
+    drop(bytes);
     let [width, height] = image.size;
     let size = dimensions::converted_size(transform, image.size);
     fs::create_dir_all(out)?;

@@ -50,7 +50,10 @@ with tempfile.TemporaryDirectory() as temp:
         with Image.open(out/(channel+'.png')) as im:
             assert im.size==(5,3)
             return im.getpixel((2,1))
-    for mode,fmt,options in [('RGBA','PNG',{}),('RGBA','WEBP',{'lossless':True}),('RGB','JPEG',{'progressive':True}),('CMYK','JPEG',{})]:
+    # Identity PNGs stream in scanline order, with paletted input expanded first.
+    formats=[(mode,'PNG',{}) for mode in ('RGBA','RGB','L','LA','P')]
+    formats.extend([('RGBA','WEBP',{'lossless':True}),('RGB','JPEG',{'progressive':True}),('CMYK','JPEG',{})])
+    for mode,fmt,options in formats:
         file=root/(mode+' '+fmt+'.glb')
         scene,data,expected=model(file,fmt,mode,**options)
         result=run(file)
