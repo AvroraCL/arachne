@@ -73,6 +73,8 @@ Repeat `--object` and `--material` for up to 64 targets in a single EXR scan. Su
 
 Use `--passes all` for a native multilayer EXR, or `--passes normal,depth` for just those passes. Omit `--link` to keep a snapshot. Imports create new boards. Check `warnings`. Layered copies preserve depth, groups and common blend modes. The default is sRGB. To keep the board RGB profile, add `--color-space document` to `export-layered` and check `colorSpace` in the receipt. Keep the original project and EXR. Ask before using `--replace`.
 
+Use `--keep-placed` only with approval to share pixels beyond the board edges. Check `keptPlaced` for the number of native-size images preserved.
+
 ## Approval, pause and rollback
 
 An approval applies to the displayed project revision. Changes made while approval is pending invalidate the operation. Only the initiating panel receives UI commands. Disconnecting stops execution. Reconnecting replays activity history only.

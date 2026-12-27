@@ -588,6 +588,8 @@ arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.gl
 
 {{imageBoardExportLayered}}
 
+置入图层默认按画板裁切。允许接收者看到画板外内容、需要重新构图时，再加 `--keep-placed`。核对 `keptPlaced` 中保留的原尺寸、像素对齐图层数。如果没有符合条件的图层，命令会停止，保留原有输出文件。
+
 分层副本沿用画板位深，默认转为 sRGB。宽色域 RGB 画板可加 `--color-space document` 嵌入原配置。用回执中的 `colorSpace` 核对输出。副本保留组和常规混合模式，文字、形状和效果按层栅格化。保留原工程继续编辑。线性数据画板请导出 PNG 或 EXR。
 
 保留剪贴关系和独立位图蒙版时请用 PSD。调整图层或混合条件阻止导出时，在画板副本中合并相关图层，或导出合成 PNG。

@@ -527,13 +527,15 @@
       "command": "arachne image export-layered --project PROJECT_ID --document DOCUMENT_ID --output poster.ora --if-revision REVISION --json",
       "requires": [
         "A color board ID and its current revision from image layers.",
-        "Use a new .ora or .psd output name. Output uses the board depth and defaults to sRGB. Add --color-space document to embed the board RGB profile."
+        "Use a new .ora or .psd output name. Output uses the board depth and defaults to sRGB. Add --color-space document to embed the board RGB profile.",
+        "By default, placed layers are cropped. Use --keep-placed only with permission to include off-board pixels from aligned native-size images."
       ],
       "verify": [
         "revision",
         "documentId",
         "format",
         "colorSpace",
+        "keptPlaced",
         "output",
         "bytes"
       ],

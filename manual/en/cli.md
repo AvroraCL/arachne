@@ -588,6 +588,8 @@ The output extension selects the format. Change `poster.ora` to `poster.psd` for
 
 {{imageBoardExportLayered}}
 
+By default, placed images are cropped to the board. To leave room for reframing, add `--keep-placed` only when the recipient may see off-board pixels. Check `keptPlaced` for the number of native-size, pixel-aligned images retained. If none qualify, the command stops without replacing the output.
+
 The layered copy uses the board depth and defaults to sRGB. For a wide-gamut RGB board, add `--color-space document` to embed its profile. Check `colorSpace` in the receipt. The copy retains groups and common blend modes. Text, shapes and effects are rasterized per layer. Keep the original project for further editing. Use PNG or EXR for linear data boards.
 
 Choose PSD to retain clipping and separate bitmap masks. If an adjustment or conditional blend blocks export, merge the affected layers on a duplicate board or export a flattened PNG.

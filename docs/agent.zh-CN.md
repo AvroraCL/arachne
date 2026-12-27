@@ -73,6 +73,8 @@ arachne image export-layered --project PROJECT --document IMAGE --output poster.
 
 内置多层 EXR 支持 `--passes all`，或用 `--passes normal,depth` 只取法线和深度。去掉 `--link` 可保留快照。导入新建画板，请检查 `warnings`。分层导出保留位深、组和常规混合模式，默认转为 sRGB。需要保留画板 RGB 配置时给 `export-layered` 加 `--color-space document`，核对回执中的 `colorSpace`。请保留原工程和 EXR，未经确认不要使用 `--replace`。
 
+只有用户允许交付画板外像素时才加 `--keep-placed`，并核对 `keptPlaced` 中实际保留的原尺寸图层数。
+
 ## 外部 CLI 的修改会显示在哪个窗口？
 
 点击顶栏「跟随智能体」旁的下拉箭头，可以查看当前工程名称、ID、工作台地址、当前修订和本次会话最近收到的 CLI 提交时间。开启后显示「等待提交」表示已连接但尚未收到修改。手动操作会暂停自动定位，仍能接收提交。断线时显示重连状态。只有同一服务的同一工程才会收到通知。

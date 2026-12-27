@@ -177,6 +177,8 @@ Arachne records each layer’s blend space in a layered copy. Other editors may 
 
 **Deliver wide-gamut artwork.** The default sRGB copy may clip colors outside sRGB. On a Display P3 board, for example, choose 颜色空间 → 保留 Display P3（嵌入 ICC） to keep the board profile. PSD embeds the ICC profile in the file. OpenRaster embeds it in the individual layer PNGs and the merged image. Open the copy in an ICC-aware application. For a round trip, import into a project with the same working space.
 
+**Allow room for reframing.** Placed images normally stop at the board edges. When the recipient needs to move them, choose 画板外像素 → 保留原尺寸置入图层. This shares source pixels beyond the visible crop for pixel-aligned images at native size. Transformed or styled layers still use the board bounds, as do OpenRaster layers with active masks. Review the off-board content before sharing.
+
 **Choose PSD to keep bitmap masks editable.** Click the mask thumbnail on a layer or group. Paint black to hide pixels and white to reveal them, or adjust density and feather in Properties. Shift-click the thumbnail to toggle the mask. Alt-click to view it on its own. Export combines mask strokes and gradients into a grayscale bitmap that remains separate from the color layer. When you reopen a PSD in Arachne, an unlinked mask can still move independently. If another editor strips the XMP metadata, check the link before moving the layer. PSD vector masks are unsupported.
 
 OpenRaster applies a layer mask directly to its pixels and cannot preserve group masks or clipping relationships. If a blend mode or adjustment layer blocks export, duplicate the board and merge the affected layers in the copy. For a flattened result, choose 导出 PNG.
