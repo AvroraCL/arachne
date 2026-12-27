@@ -1,5 +1,5 @@
 import {bindGesture,recordedGesture} from './ui-gesture.mjs';
-import {audioTracks} from './animation-audio.mjs';
+import {audioTracks,soundWindow,rate as audioRate} from './animation-audio.mjs';
 import {snapFrame} from './animation-edit.mjs';
 import {hasChannel,keyId} from './animation-keys.mjs';
 import {animationCurve} from './paint-delivery-options.mjs';
@@ -329,12 +329,29 @@ export function mountSheet(ctx,s,groups){
         const label=el('div','','♫  '+a.name);
         label.style.lineHeight=lane+'px';if(a.muted)label.style.opacity=.55;sound.append(label);
       }else sound.textContent=tracks.length+' 条音轨';
-      c.fillStyle=a.muted?'#777':row%2?'#7db2e2':'#6ecab0';
+      const {length,head,fadeIn,fadeOut}=soundWindow(a);
+      const px=span*s.clip.fps/audioRate,start=x(a.start),end=start+length*px;
+      if(end<=0||start>=w||!length)return;
+      const y=lane*row,color=a.muted?'#888':row%2?'#7db2e2':'#6ecab0';
+      c.save();c.beginPath();c.rect(start,y,end-start,lane);c.clip();
+      c.fillStyle=color+'29';c.fillRect(start,y,end-start,lane);
       const scale=span*s.clip.fps*a.duration/Math.max(1,a.peaks.length);
+      const origin=start-head*px;
+      c.fillStyle=color;
       for(let i=0;i<a.peaks.length;i++){
+        const left=origin+i*scale;
+        if(left+scale<start)continue;
+        if(left>=end)break;
         const amp=(lane/2-2)*a.peaks[i];
-        c.fillRect(x(a.start)+i*scale,lane*(row+.5)-amp,Math.max(1,scale),1+2*amp);
+        c.fillRect(left,y+lane/2-amp,Math.max(1,scale),1+2*amp);
       }
+      if((fadeIn||fadeOut)&&lane>=10){
+        const high=y+2,low=y+lane-2;
+        c.beginPath();c.moveTo(start,fadeIn?low:high);
+        c.lineTo(start+fadeIn*px,high);c.lineTo(end-fadeOut*px,high);c.lineTo(end,fadeOut?low:high);
+        c.strokeStyle='#fff9';c.stroke();
+      }
+      c.restore();
     });
     shadeOutside(c,height,s.clip.start,s.clip.end,'#0005');
   }

@@ -1,5 +1,5 @@
 import {enhanceSelectMenu} from './paint-select.mjs';
-import {audioTracks} from './animation-audio.mjs';
+import {audioTracks,rate,soundWindow,soundEdit,cutToFrame} from './animation-audio.mjs';
 import {poseKeys,reflected,blendAt,capturePose,applyPose} from './animation-edit.mjs';
 import {skinOf,editSkin} from './skin-weights.mjs';
 import {addJoint,moveJoint,reparent} from './character-rig.mjs';
@@ -417,13 +417,29 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
       const a=tracks[currentSound];
       pick('当前音轨',tracks.map((t,i)=>[i,(i+1)+'　'+t.name]),currentSound,v=>{currentSound=+v;show();});
       const patch=p=>update(tracks.map(t=>t===a?{...a,...p}:t));
-      heading(a.name+'　'+a.duration.toFixed(2)+' s　'+(a.packed?'随工程保存':'仅本机'));
+      const trim=soundWindow(a);
+      heading(a.name+'　'+(trim.length/rate).toFixed(3)+' s　'+(a.packed?'随工程保存':'仅本机'));
       scalar('音频起点',a.start,-100000,100000,1,start=>patch({start}));
       scalar('音量',a.volume,0,1,.01,volume=>patch({volume}));
       row(act(a.muted?'取消静音':'静音',()=>patch({muted:!a.muted})),act('移除音频',()=>update(tracks.filter(t=>t!==a))));
+      const seconds=(label,key,limit)=>scalar(label,trim[key]/rate,0,Math.max(0,limit/rate),.001,value=>{
+        try{patch({cut:soundEdit(a,{[key]:Math.round(value*rate)})});}catch(e){s.error(e);}
+      });
+      seconds('裁去开头 (s)','head',trim.head+trim.length-1);
+      seconds('裁去结尾 (s)','tail',trim.tail+trim.length-1);
+      seconds('淡入 (s)','fadeIn',trim.length-trim.fadeOut);
+      seconds('淡出 (s)','fadeOut',trim.length-trim.fadeIn);
+      const enter=act('设为入点',()=>patch(cutToFrame(a,'head',s.frame,s.clip.fps)));
+      const exit=act('设为出点',()=>patch(cutToFrame(a,'tail',s.frame,s.clip.fps)));
+      const reset=act('重置裁切',()=>patch({cut:undefined}));
+      enter.title='裁去当前帧之前的声音';exit.title='保留到当前帧结束';
+      reset.title='恢复整段音频并清除淡入淡出，保留音轨起点';reset.disabled=!a.cut;
+      row(enter,exit,reset);
       const replace=files('替换音频','audio/*',async([file])=>{
-        const t=await s.audio.load(file,a.start,{project:destination()});
-        return {audio:undefined,sounds:tracks.map(old=>old===a?{...t,volume:a.volume,muted:a.muted}:old)};
+        const t=await s.audio.load(file,a.start,{project:a.packed?s.document:undefined});
+        // Relinking a cached track must not silently share it with the project.
+        const cut=a.cut&&t.id===a.id?a.cut:undefined;
+        return {audio:undefined,sounds:tracks.map(old=>old===a?{...t,volume:a.volume,muted:a.muted,cut}:old)};
       });
       const collect=act(a.packed?'转为仅本机':'收集到工程',async()=>{
         const {id,revision}=s.document;

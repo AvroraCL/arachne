@@ -139,6 +139,25 @@ test('legacy audio, multiple tracks and sample offsets survive editing',async()=
   assert.deepEqual([...mixBlock(layers,0,4)],[.25,.5,.5,-1,.25,.5,.5,-1]);
   assert.deepEqual([...mixBlock(layers,2,3)],[.5,-1,0,.5,-1,0]);
 });
+test('sound edits round trip in native validation and preserve source sample positions',async()=>{
+  const {soundEdit,soundWindow,cutToFrame}=await import('../public/animation-audio.mjs');
+  const a={id:'a'.repeat(64),name:'test',start:1,volume:.5,muted:false,duration:1,peaks:[.2]};
+  const paint={base:{color:'#111111',metallic:0,roughness:.5},layers:[],assets:[]};
+  const save=cut=>applyProjectRender(paint,{op:'animation',clip:{...clip,sounds:[{...a,cut}]}});
+  const record={...a,cut:soundEdit(a,{head:4800,tail:2400,fadeIn:4800,fadeOut:9600})};
+  save(record.cut);assert.deepEqual(paint.animation.sounds,[record]);
+  const fragment={...record,...cutToFrame(record,'head',6,25)};
+  assert.equal(fragment.start,6);assert.equal(fragment.cut.head,14400);
+  const shorter={...fragment,...cutToFrame(fragment,'tail',10,25)};
+  assert.equal(soundWindow(shorter).length,9600);
+  assert.equal(shorter.cut.fadeOut,4800);
+  assert.equal(shorter.cut.fadeIn,4800);
+  save(shorter.cut);
+  assert.throws(()=>save({...shorter.cut,fadeIn:4801}));
+  assert.throws(()=>save({...shorter.cut,tail:48000}));
+  assert.throws(()=>cutToFrame(record,'head',30,25));
+  assert.equal(soundEdit(a,{}),undefined);
+});
 test('WASM exposure combines subframes in linear light and rejects stale history',async()=>{
   const {createExposure}=await import('../public/uv-selection-geometry.mjs');
   const exposure=createExposure(1,1,true,true);

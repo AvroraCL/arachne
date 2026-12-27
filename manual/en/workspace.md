@@ -70,7 +70,9 @@ Use the editor-type button at the top left of any area to choose UV 编辑器 or
 
 **Pose library**　In 绑定, save a whole-body pose including bone transforms, IK targets and influence. Preview it at another frame. Press Esc to exit or choose 应用并插帧 to key the pose. A project stores up to 128 poses.
 
-**Audio**　Load one or more files at the current frame. The dope sheet shows up to 16 waveforms with independent start, volume and mute controls in 音频. New files travel with the project by default (64 MiB per file). Use 收集到工程 to include a cached or legacy track. Before sharing, choose 转为仅本机 to keep the file in this browser and exclude its original bytes from the next archive. Waveforms and mix settings are retained. Reload or mute missing audio on another device. Video export mixes audible tracks by default.
+**Audio**　Load one or more files at the current frame. The dope sheet shows up to 16 waveforms with independent start, volume and mute controls in 音频. Set an in or out point at the playhead or type the trim and fade lengths in seconds. The out point includes the current frame. 重置裁切 restores the full source and clears both fades while retaining its timeline start.
+
+New files travel with the project by default (64 MiB per file). Use 收集到工程 to include a cached or legacy track. Before sharing, choose 转为仅本机 to keep the file in this browser and exclude its original bytes from the next archive. Waveforms and mix settings are retained. Reload or mute missing audio on another device. Video export mixes audible tracks by default.
 
 **Interchange**　Export glTF or FBX to bake local object and bone transforms per frame. Choose 绑定模型 glTF or 绑定模型 FBX to include meshes, joints, skin weights, shape keys and baked animation. Deliver materials and audio separately. Import replaces matching unlocked tracks starting at the current frame. Select any companion `.bin` file as well. Disable existing strips, IK and drivers to inspect baked motion on its own.
 

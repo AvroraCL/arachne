@@ -35,14 +35,65 @@ async function packedBytes(project,track){
 export const audioTracks=clip=>clip.sounds?.length?clip.sounds:clip.audio?[clip.audio]:[];
 export const rate=48000;
 
+// The first retained sample sits on track.start. Keep hidden source samples
+// available for extending a cut and for changing the scene's frame rate.
+export function soundWindow(track,total=Math.round(track.duration*rate)){
+  const {head=0,tail=0,fadeIn=0,fadeOut=0}=track.cut??{};
+  const length=Math.max(0,total-head-tail);
+  const rise=Math.min(length,fadeIn);
+  return {head,tail,length,fadeIn:rise,fadeOut:Math.min(length-rise,fadeOut)};
+}
+export function soundEdit(track,changes){
+  const total=Math.round(track.duration*rate);
+  const cut={head:0,tail:0,fadeIn:0,fadeOut:0,...track.cut,...changes};
+  if(Object.values(cut).some(v=>!Number.isSafeInteger(v)||v<0)||cut.head+cut.tail>=total)
+    throw Error('裁切后需保留一段音频');
+  const length=total-cut.head-cut.tail;
+  // When trimming inward, first shorten the fade at that edge.
+  const near='tail' in changes||'fadeOut' in changes?'fadeOut':'fadeIn';
+  const far=near==='fadeIn'?'fadeOut':'fadeIn';
+  cut[far]=Math.min(length,cut[far]);
+  cut[near]=Math.min(cut[near],length-cut[far]);
+  return Object.values(cut).some(v=>v)?cut:undefined;
+}
+export function cutToFrame(track,edge,frame,fps){
+  const {head,length,tail}=soundWindow(track);
+  const n=Math.round((frame-track.start+(edge==='tail'?1:0))*rate/fps);
+  if(n<1||n>=length)throw Error('请将播放头移到音轨要剪切的位置');
+  return edge==='head'?{start:frame,cut:soundEdit(track,{head:head+n})}:
+    {cut:soundEdit(track,{tail:tail+length-n})};
+}
+
+// A linear ramp has the same endpoints in Web Audio and exported PCM.
+// The index is always relative to the cut, including when seeking or looping.
+function gainAt(n,length,fadeIn,fadeOut){
+  return n<fadeIn?n/fadeIn:n>length-fadeOut?(length-n)/fadeOut:1;
+}
+export function scheduleGain(gain,layer,skip,at){
+  const {length,fadeIn,fadeOut,volume}=layer;
+  gain.setValueAtTime(volume*gainAt(skip,length,fadeIn,fadeOut),at);
+  if(fadeIn>skip)gain.linearRampToValueAtTime(volume,at+(fadeIn-skip)/rate);
+  if(fadeOut){
+    const flat=length-fadeOut;
+    if(flat>skip&&flat>fadeIn)gain.setValueAtTime(volume,at+(flat-skip)/rate);
+    gain.linearRampToValueAtTime(0,at+(length-skip)/rate);
+  }
+}
+
 // Offsets are in the source timeline, independent of export stride.
 export function mixBlock(layers,first,count){
   const data=new Float32Array(count*2);
-  for(const {buffer,offset,volume} of layers){
-    const from=Math.max(0,offset-first),to=Math.min(count,offset+buffer.length-first);
+  for(const {buffer,offset,volume,head=0,length=buffer.length,fadeIn=0,fadeOut=0} of layers){
+    const from=Math.max(0,offset-first),to=Math.min(count,offset+length-first);
+    if(from>=to)continue;
     for(let ch=0;ch<2;ch++){
       const samples=buffer.getChannelData(Math.min(ch,buffer.numberOfChannels-1));
-      for(let i=from;i<to;i++)data[ch*count+i]+=samples[i+first-offset]*volume;
+      if(!fadeIn&&!fadeOut){
+        for(let i=from;i<to;i++)data[ch*count+i]+=samples[head+i+first-offset]*volume;
+      }else for(let i=from;i<to;i++){
+        const n=i+first-offset;
+        data[ch*count+i]+=samples[head+n]*volume*gainAt(n,length,fadeIn,fadeOut);
+      }
     }
   }
   for(let i=0;i<data.length;i++)data[i]=Math.min(1,Math.max(-1,data[i]));
@@ -86,7 +137,7 @@ export function soundtrack(projectId=()=>null){
     for(const k of decoded.keys())if(!tracks.some(t=>key(t)===k))decoded.delete(k);
     for(const t of tracks){
       const offset=Math.round((t.start-start)*rate/fps);
-      if(t.muted||!t.volume||offset>=samples||offset+t.duration*rate<=0)continue;
+      if(t.muted||!t.volume||offset>=samples||offset+soundWindow(t).length<=0)continue;
       if(cancelled())break;
       const k=key(t);
       if(!decoded.has(k)){
@@ -96,7 +147,8 @@ export function soundtrack(projectId=()=>null){
         if(cancelled())break;
         decoded.set(k,buffer);
       }
-      layers.push({buffer:decoded.get(k),offset,volume:t.volume});
+      const buffer=decoded.get(k),window=soundWindow(t,buffer.length);
+      if(window.length>0&&window.length+offset>0)layers.push({buffer,offset,volume:t.volume,...window});
     }
     return layers;
   }
@@ -111,13 +163,15 @@ export function soundtrack(projectId=()=>null){
     const layers=await mix(tracks,frame,fps,length*rate,()=>n!==token);
     if(n!==token)return;
     const elapsed=(performance.now()-began)/1000,now=c.currentTime;
-    for(const {buffer,offset,volume} of layers){
-      const when=Math.max(offset/rate,elapsed),skip=when-offset/rate;
-      if(skip>=buffer.duration||when>=length)continue;
-      const source=c.createBufferSource(),level=c.createGain();
-      source.buffer=buffer;level.gain.value=volume;
+    for(const layer of layers){
+      const {buffer,offset,head}=layer;
+      const when=Math.max(offset/rate,elapsed),skip=Math.max(0,Math.round(when*rate)-offset);
+      if(skip>=layer.length||when>=length)continue;
+      const source=c.createBufferSource(),level=c.createGain(),at=now+(when-elapsed);
+      source.buffer=buffer;
+      scheduleGain(level.gain,layer,skip,at);
       source.connect(level).connect(c.destination);nodes.push([source,level]);
-      source.start(now+(when-elapsed),skip,length-when);
+      source.start(at,(head+skip)/rate,Math.min(length-when,(layer.length-skip)/rate));
     }
   }
   return {load,changeStorage,start,stop,mix,dispose(){stop();ctx?.close();decoded.clear();}};
