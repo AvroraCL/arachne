@@ -5,6 +5,26 @@ import test from 'node:test';
 import {decodeComponent,encodeComponent,workingColorCurve,writeDisplayRGB} from '../public/image-display-rgb.mjs';
 import {bindMoveKernel} from '../public/image-move-kernel.mjs';
 import {selectionBrushMask} from '../public/uv-selection-geometry.mjs';
+import {boardGuides,guideSpace,guideLine,insertGuide} from '../public/image-guides.mjs';
+
+test('ruler and move guides round-trip in board pixels and migrate once per workspace',()=>{
+  const doc={width:320,height:180};
+  const guides=boardGuides({}, {x:[.5,.5],y:[.5]});
+  const rows=guides.list('one',doc);
+  assert.deepEqual(rows.map(g=>[g.axis,g.pos]),[['v',160],['h',90]]);
+  assert.equal(insertGuide(rows,'h',90),false);
+  assert.equal(insertGuide(rows,'h',72),true);
+  const restored=boardGuides(guides.serialize());
+  assert.deepEqual(restored.snap('two',doc),{x:[],y:[]});
+  const snap=restored.snap('one',doc);
+  assert.deepEqual(snap.x,[.5]);
+  assert.equal(snap.y[0],.5);
+  assert.equal(guideSpace(doc).pixels(1,snap.y[1]),72);
+  const m={width:320,height:180,p00:[180,0],p10:[180,320],p01:[0,0],rect:{width:180,height:320}};
+  const line=guideLine(m,rows[2]);
+  assert.equal(line.x,108);
+  assert.equal(line.angle,Math.PI/2);
+});
 
 test('incremental Rust coverage reproduces full strokes through pressure, scatter, breaks and overlapping segments',async()=>{
   const wasm=await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));

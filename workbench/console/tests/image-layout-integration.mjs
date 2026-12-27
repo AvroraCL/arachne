@@ -1315,9 +1315,9 @@ image.save(sys.stdout.buffer,format='PNG')
   await page.mouse.move(...point([.5,.5]));
   await editor.getByRole('button',{name:'参考线',exact:true}).click();
   await page.getByRole('menuitem',{name:/垂直参考线/}).click();
-  const reference=editor.locator('.document-reference-line');
+  const reference=editor.locator('.document-guide-line[data-axis=v]');
   await reference.waitFor({state:'attached'});
-  const line=Number(await reference.getAttribute('x1'));
+  const line=await reference.evaluate(el=>{const r=el.getBoundingClientRect();return r.x+r.width/2-el.closest('.document-image-stage').getBoundingClientRect().x;});
   await select('logo').click();
   await editor.getByRole('checkbox',{name:'吸附参考线'}).check();
   const logo=layer('logo');
@@ -1337,6 +1337,10 @@ image.save(sys.stdout.buffer,format='PNG')
   await page.reload();await select('logo').waitFor();
   await reference.waitFor({state:'attached'});
   await page.screenshot({path:path.join(data,'layout-workspace.png')});
+  // Leave the center available for the layer-picking and fine-line tests below.
+  await canvas.focus();
+  await page.keyboard.press(modifier+'+;');
+  await reference.waitFor({state:'hidden'});
   const raster=await fetch(origin+paint+'/image-export',{method:'POST',headers,
     body:JSON.stringify({revision:doc.revision,documentId:'layout'})});
   assert.ok(raster.ok);

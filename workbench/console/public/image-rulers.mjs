@@ -1,3 +1,4 @@
+import {boardGuides, guideLine, guideSpace, insertGuide} from './image-guides.mjs';
 import {createContextActions} from './area-chrome.mjs';
 import {canvasCoordinates} from './image-canvas-coordinates.mjs';
 import {documentFrame, editingSide} from './image-document-size.mjs';
@@ -40,30 +41,21 @@ export function createImageRulers({
   getDocumentId,
   getMode,
   getAngle,
-  saved,
+  saved, legacy, projectId,
   onChange,
   onError,
   signal,
 }) {
   const fallback = loadFallbackPrefs();
+  const ownsFallback = !fallback.projectId || fallback.projectId === projectId;
   let visible = saved?.visible ?? fallback.visible ?? true;
-  let guidesVisible = saved?.guidesVisible ?? fallback.guidesVisible ?? true;
+  let guidesVisible = saved?.guidesVisible ?? legacy?.showGuides ?? fallback.guidesVisible ?? true;
   let guidesLocked = saved?.guidesLocked ?? fallback.guidesLocked ?? false;
   let unit = (saved?.unit ?? fallback.unit) === 'percent' ? 'percent' : 'px';
   let origin = Array.isArray(saved?.origin) && saved.origin.length === 2 && saved.origin.every(Number.isFinite)
     ? [...saved.origin] : [0, 0];
-  const guidesByDoc = new Map();
-  const initialGuides = saved?.guidesByDoc && typeof saved.guidesByDoc === 'object'
-    ? saved.guidesByDoc
-    : (fallback.guidesByDoc && typeof fallback.guidesByDoc === 'object' ? fallback.guidesByDoc : {});
-  for (const [docId, list] of Object.entries(initialGuides)) {
-    if (!Array.isArray(list)) continue;
-    const clean = list
-      .filter(g => g && (g.axis === 'h' || g.axis === 'v') && Number.isFinite(g.pos))
-      .map(g => ({id: g.id || crypto.randomUUID(), axis: g.axis, pos: g.pos}));
-    if (clean.length) guidesByDoc.set(docId, clean);
-  }
-
+  const boards = boardGuides(saved?.guidesByDoc ?? (ownsFallback ? fallback.guidesByDoc : null), legacy?.guides);
+  let cachedSnap, lastPointer;
   let cursorStage = null; // [sx, sy] in stage-local CSS px
   let drag = null; // {kind: 'guide'|'origin', ...}
   let hasDoc = false;
@@ -96,19 +88,21 @@ export function createImageRulers({
 
   function persist() {
     const serialized = getState();
-    saveFallbackPrefs(serialized);
+    cachedSnap = null;
+    saveFallbackPrefs({...serialized, projectId});
     onChange?.();
   }
 
   function docGuides(create = false) {
-    const id = getDocumentId?.();
-    if (!id) return [];
-    let list = guidesByDoc.get(id);
-    if (!list && create) {
-      list = [];
-      guidesByDoc.set(id, list);
-    }
-    return list || [];
+    return boards.list(getDocumentId?.(), getDocument(), create);
+  }
+
+  function snapTargets() {
+    if (!guidesVisible) return;
+    const id = getDocumentId?.(), doc = getDocument();
+    if (cachedSnap?.doc !== doc || cachedSnap?.id !== id)
+      cachedSnap = {doc, id, guides: boards.snap(id, doc)};
+    return cachedSnap?.guides;
   }
 
   function docMetrics() {
@@ -156,7 +150,7 @@ export function createImageRulers({
       const span = axis === 'v' ? m.width : m.height;
       return ((rel / span) * 100).toFixed(1) + '%';
     }
-    return Math.round(rel) + ' px';
+    return Number(rel.toFixed(2)) + ' px';
   }
 
   function snapDocPos(docPx, axis, m) {
@@ -311,15 +305,17 @@ export function createImageRulers({
     guidesLayer.replaceChildren();
     for (const guide of activeGuides) {
       const isH = guide.axis === 'h';
-      const [sx, sy] = isH ? docToStage(m, 0, guide.pos) : docToStage(m, guide.pos, 0);
-      const pos = isH ? sy : sx;
-      if (pos < -4 || pos > (isH ? m.rect.height : m.rect.width) + 4) continue;
+      const segment = guideLine(m, guide);
+      if (!segment) continue;
       const line = el('div', 'document-guide-line');
       line.dataset.axis = guide.axis;
       line.dataset.guideId = guide.id;
       if (drag?.kind === 'guide' && drag.guide.id === guide.id) line.setAttribute('data-dragging', '');
-      if (isH) line.style.top = pos + 'px';
-      else line.style.left = pos + 'px';
+      const {x, y, length, angle} = segment;
+      line.style.left = (isH ? x - length / 2 : x) + 'px';
+      line.style.top = (isH ? y : y - length / 2) + 'px';
+      line.style[isH ? 'width' : 'height'] = length + 'px';
+      line.style.transform = 'rotate(' + angle + 'rad)';
       line.title = `${isH ? '水平' : '垂直'}参考线 · ${formatCoord(guide.pos, isH ? 'h' : 'v', m)}${guidesLocked ? '（已锁定）' : ' · 拖动调整，拖回标尺删除'}`;
       line.addEventListener('pointerdown', event => {
         if (event.button !== 0 || guidesLocked) return;
@@ -338,7 +334,8 @@ export function createImageRulers({
     }
   }
 
-  function paintNow() {
+  function paintNow(onlyTicks = false) {
+    if (rafId !== null) cancelAnimationFrame(rafId);
     rafId = null;
     const m = docMetrics();
     hasDoc = !!m;
@@ -349,12 +346,22 @@ export function createImageRulers({
       drawRulerAxis(topCanvas, 'h', m);
       drawRulerAxis(leftCanvas, 'v', m);
     }
-    renderGuides(m);
+    if (!onlyTicks) renderGuides(m);
+    cursorOnly = false;
   }
 
-  function schedulePaint() {
-    if (rafId !== null) return;
-    rafId = requestAnimationFrame(paintNow);
+  let cursorOnly = false;
+  function schedulePaint(cursor = false) {
+    // Cursor ticks don't invalidate guides or their pointer targets.
+    if (rafId !== null) {
+      if (cursor !== true) cursorOnly = false;
+      return;
+    }
+    cursorOnly = cursor === true;
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      paintNow(cursorOnly);
+    });
   }
 
   function showReadout(clientX, clientY, text) {
@@ -374,7 +381,7 @@ export function createImageRulers({
   function startGuideDrag(event, guide, isNew) {
     const m = docMetrics();
     if (!m) return;
-    drag = {kind: 'guide', pointerId: event.pointerId, guide, isNew, initialAxis: guide.axis, originalPos: guide.pos};
+    drag = {kind: 'guide', board: getDocumentId?.(), pointerId: event.pointerId, guide, isNew, initialAxis: guide.axis, originalPos: guide.pos};
     stage.setAttribute('data-guide-dragging', guide.axis);
     updateGuideDrag(event);
     window.addEventListener('pointermove', onWindowPointerMove, {signal});
@@ -413,7 +420,7 @@ export function createImageRulers({
     if (!current || current.kind !== 'guide') return;
     const m = docMetrics();
     const list = docGuides(true);
-    if (cancelled || !m) {
+    if (cancelled || !m || current.board !== getDocumentId?.()) {
       if (!current.isNew) {
         current.guide.axis = current.initialAxis;
         current.guide.pos = current.originalPos;
@@ -443,7 +450,7 @@ export function createImageRulers({
   function startOriginDrag(event) {
     const m = docMetrics();
     if (!m) return;
-    drag = {kind: 'origin', pointerId: event.pointerId};
+    drag = {kind: 'origin', board: getDocumentId?.(), pointerId: event.pointerId};
     originGuide.hidden = false;
     updateOriginDrag(event);
     window.addEventListener('pointermove', onWindowPointerMove, {signal});
@@ -477,7 +484,7 @@ export function createImageRulers({
     window.removeEventListener('pointermove', onWindowPointerMove);
     window.removeEventListener('pointerup', onWindowPointerUp);
     window.removeEventListener('pointercancel', onWindowPointerCancel);
-    if (!cancelled && current?.nextOrigin) {
+    if (!cancelled && current?.nextOrigin && current.board === getDocumentId?.()) {
       const m = docMetrics();
       const inside = m && (event.clientX - m.rect.left) > RULER_SIZE && (event.clientY - m.rect.top) > RULER_SIZE;
       if (inside) {
@@ -496,6 +503,7 @@ export function createImageRulers({
 
   function onWindowPointerUp(event) {
     if (!drag || event.pointerId !== drag.pointerId) return;
+    onWindowPointerMove(event);
     if (drag.kind === 'guide') finishGuideDrag(event, false);
     else if (drag.kind === 'origin') finishOriginDrag(event, false);
   }
@@ -506,23 +514,27 @@ export function createImageRulers({
     else if (drag.kind === 'origin') finishOriginDrag(event, true);
   }
 
+  window.addEventListener('keydown', event => {
+    if (!drag || event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    onWindowPointerCancel(drag);
+  }, {signal, capture: true});
+
   function addCenterGuides() {
     const m = docMetrics();
-    if (!m) return;
+    if (!m || guidesLocked) return;
     const list = docGuides(true);
     guidesVisible = true;
-    list.push(
-      {id: crypto.randomUUID(), axis: 'v', pos: m.width / 2},
-      {id: crypto.randomUUID(), axis: 'h', pos: m.height / 2},
-    );
+    insertGuide(list, 'v', m.width / 2);
+    insertGuide(list, 'h', m.height / 2);
     persist();
     paintNow();
   }
 
   function clearGuides() {
-    const id = getDocumentId?.();
-    if (!id) return;
-    guidesByDoc.delete(id);
+    if (guidesLocked) return;
+    docGuides().length = 0;
     persist();
     paintNow();
   }
@@ -534,27 +546,53 @@ export function createImageRulers({
     paintNow();
   }
 
-  function openRulerContextMenu(event) {
-    const list = docGuides(false);
-    const items = [
-      {label: '像素 (px)', icon: unit === 'px' ? 'eye' : undefined, shortcut: unit === 'px' ? '✓' : '', run: () => setUnit('px')},
-      {label: '百分比 (%)', icon: unit === 'percent' ? 'eye' : undefined, shortcut: unit === 'percent' ? '✓' : '', run: () => setUnit('percent')},
-      null,
-      {label: '添加画布中心参考线', icon: 'plus', run: addCenterGuides},
-      {label: guidesVisible ? '隐藏参考线' : '显示参考线', shortcut: 'Ctrl+;', run: () => setGuidesVisible(!guidesVisible)},
+  function guideActions() {
+    return [
+      {label: '添加画布中心参考线', icon: 'plus', enabled: !guidesLocked, run: addCenterGuides},
+      {label: guidesVisible ? '隐藏参考线' : '显示参考线', icon: guidesVisible ? 'hidden' : 'eye',
+        shortcut: 'Ctrl+;', run: () => setGuidesVisible(!guidesVisible)},
       {label: guidesLocked ? '解锁参考线' : '锁定参考线', run: () => setGuidesLocked(!guidesLocked)},
-      {label: '清除全部参考线', disabled: !list.length, run: clearGuides},
-      null,
-      {label: '重置标尺原点 (0, 0)', disabled: origin[0] === 0 && origin[1] === 0, run: resetOrigin},
+      {label: '清除全部参考线', icon: 'trash', enabled: !guidesLocked && !!docGuides().length, run: clearGuides},
+    ];
+  }
+
+  function openMoveGuides(event) {
+    const doc = getDocument(), m = docMetrics();
+    if (!doc || !m) return;
+    const button = event.currentTarget, rect = button.getBoundingClientRect();
+    const space = guideSpace(doc);
+    const point = lastPointer?.id === getDocumentId?.() ? lastPointer.at : null;
+    const actions = ['v', 'h'].map((axis, i) => {
+      const size = i ? m.height : m.width;
+      const value = point ? space.pixels(i, point[i]) : -1;
+      const pos = value >= 0 && value <= size ? Math.round(value) : size / 2;
+      return {label: (i ? '水平' : '垂直') + '参考线 ' + formatCoord(pos, axis, m),
+        icon: i ? 'guideY' : 'guideX', enabled: !guidesLocked, run() {
+          if (guidesLocked || doc !== getDocument()) return;
+          insertGuide(docGuides(true), axis, pos);
+          guidesVisible = true;
+          persist();
+          paintNow();
+        }};
+    });
+    menu.open({clientX: rect.left, clientY: rect.bottom}, '参考线', [...actions, null, ...guideActions()]);
+  }
+
+  function openRulerContextMenu(event) {
+    const items = [
+      {label: '像素 (px)', shortcut: unit === 'px' ? '✓' : '', run: () => setUnit('px')},
+      {label: '百分比 (%)', shortcut: unit === 'percent' ? '✓' : '', run: () => setUnit('percent')},
+      null, ...guideActions(), null,
+      {label: '重置标尺原点 (0, 0)', enabled: origin[0] !== 0 || origin[1] !== 0, run: resetOrigin},
       {label: '隐藏标尺', shortcut: 'Ctrl+R', run: () => setVisible(false)},
     ];
-    menu.open({clientX: event.clientX, clientY: event.clientY}, '标尺与参考线', items);
+    menu.open(event, '标尺与参考线', items);
   }
 
   function openGuideContextMenu(event, guide) {
     const items = [
       {
-        label: '删除此参考线',
+        label: '删除此参考线', enabled: !guidesLocked,
         run: () => {
           const list = docGuides(false);
           const idx = list.findIndex(g => g.id === guide.id);
@@ -562,9 +600,9 @@ export function createImageRulers({
         },
       },
       {label: guidesLocked ? '解锁参考线' : '锁定参考线', run: () => setGuidesLocked(!guidesLocked)},
-      {label: '清除全部参考线', run: clearGuides},
+      {label: '清除全部参考线', enabled: !guidesLocked, run: clearGuides},
     ];
-    menu.open({clientX: event.clientX, clientY: event.clientY}, guide.axis === 'h' ? '水平参考线' : '垂直参考线', items);
+    menu.open(event, guide.axis === 'h' ? '水平参考线' : '垂直参考线', items);
   }
 
   // Ruler pointer events
@@ -618,13 +656,13 @@ export function createImageRulers({
     if (!visible || !hasDoc) return;
     const rect = stage.getBoundingClientRect();
     cursorStage = [event.clientX - rect.left, event.clientY - rect.top];
-    schedulePaint();
+    schedulePaint(true);
   }, {passive: true, signal});
 
   stage.addEventListener('pointerleave', () => {
     if (!cursorStage || drag) return;
     cursorStage = null;
-    schedulePaint();
+    schedulePaint(true);
   }, {passive: true, signal});
 
   function setVisible(next) {
@@ -661,11 +699,8 @@ export function createImageRulers({
   }
 
   function getState() {
-    const out = {};
-    for (const [docId, list] of guidesByDoc) {
-      if (list.length) out[docId] = list.map(({id, axis, pos}) => ({id, axis, pos: Number(pos.toFixed(2))}));
-    }
-    return {visible, guidesVisible, guidesLocked, unit, origin: [...origin], guidesByDoc: out};
+    docGuides();
+    return {visible, guidesVisible, guidesLocked, unit, origin: [...origin], guidesByDoc: boards.serialize()};
   }
 
   return {
@@ -677,6 +712,8 @@ export function createImageRulers({
     setGuidesVisible,
     setGuidesLocked,
     setUnit,
+    rememberPoint(at) { lastPointer = {id: getDocumentId?.(), at}; },
+    snapTargets, openMoveGuides, bindTrigger: trigger => menu.bindTrigger(trigger),
     resetOrigin,
     clearGuides,
     addCenterGuides,

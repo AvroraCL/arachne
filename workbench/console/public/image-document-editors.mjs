@@ -1592,7 +1592,7 @@ export function createDocumentEditor(ctx,bridge){
     getDocumentId:()=>project.imageContext?.documentId,
     getMode:()=>mode,
     getAngle:()=>angle,
-    saved:state.rulers,
+    saved:state.rulers,legacy:state.move,projectId:project.document?.id,
     onChange:()=>{syncRulerControls();ctx.onChange();},
     onError:ctx.error,
     signal
@@ -1751,7 +1751,7 @@ export function createDocumentEditor(ctx,bridge){
     preview:operation=>{live.update(operation);project.draft(operation);},
     commit:submitEdit,sample:([u,v])=>sampleImage({u,v},imageOrigin())});
   cloneTool=createImageCloneTool({stage,canvas,parameters,brushPopup,settings:state.clone,context:brushContext,onChange:ctx.onChange,onError:ctx.error});
-  moveTool=createImageMoveTool({stage,canvas,parameters,signal,selection,settings:state.move,
+  moveTool=createImageMoveTool({stage,canvas,parameters,signal,rulers,selection,settings:state.move,
     onTransformState(active,linked){
       if(active===layoutTransform&&layoutLinked===linked)return;
       layoutTransform=active;layoutLinked=linked;syncToolName();

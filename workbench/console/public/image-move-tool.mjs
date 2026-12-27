@@ -4,7 +4,7 @@ import {installMoveOptions,pivotGrid,warpActions} from './image-move-options.mjs
 import {recordedGesture,traceTransform} from './ui-gesture.mjs';
 import {canvasCoordinates,canvasPoint} from './image-canvas-coordinates.mjs';
 import {boundsCenter,imageLayoutTargets,layoutKinds,maskLayoutBounds,maskLayoutTransform,placedImageBounds,rootLayoutBounds,unionImageBounds} from './image-layout.mjs';
-import {imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,layoutAxes,layoutScale,mapLayoutPoints,selectionPixelAxes} from './uv-selection-geometry.mjs';
+import {imageLayoutGesture,imageLayoutNudge,layoutAxes,layoutScale,mapLayoutPoints,selectionPixelAxes} from './uv-selection-geometry.mjs';
 import {documentClip,documentFrame,editingSide} from './image-document-size.mjs';
 import {hasImageStyle} from './image-text-style.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
@@ -15,11 +15,9 @@ const svgNS='http://www.w3.org/2000/svg';
 const element=(tag,cls)=>{const node=document.createElement(tag);if(cls)node.className=cls;return node;};
 const svg=(tag,cls)=>{const node=document.createElementNS(svgNS,tag);if(cls)node.setAttribute('class',cls);return node;};
 const button=(label,action)=>{const node=element('button');node.type='button';node.textContent=label;node.onclick=action;return node;};
-const guidesFrom=value=>Object.fromEntries(['x','y'].map(axis=>[axis,Array.isArray(value?.[axis])
-  ?value[axis].filter(n=>Number.isFinite(n)&&n>=0&&n<=1):[]]));
 const pixelAxes=({image})=>selectionPixelAxes({canvasRect:documentClip(image),canvasSize:[image.width,image.height]});
 
-export function createImageMoveTool({stage,canvas,parameters,signal,settings={},context,select,preview,continueSelection,commit,commitCopies,onError,onChange,selection,onTransformState,warp}){
+export function createImageMoveTool({stage,canvas,parameters,signal,rulers,settings={},context,select,preview,continueSelection,commit,commitCopies,onError,onChange,selection,onTransformState,warp}){
   const options=element('div','editor-toolbar document-move-options');
   const overlay=svg('svg','document-layout-overlay'),guides=svg('g','document-layout-guides');
   const box=svg('g','document-layout-handles'),outline=svg('polygon','document-layout-outline');
@@ -89,9 +87,8 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   transformOptions.append(button('应用',apply),button('取消',()=>cancel()));
   let alignOrigin,spacingPanel;
   const arrangeMenu=createContextActions('对齐与分布',onError);
-  const guideMenu=createContextActions('参考线操作',onError);
   arrangeMenu.bindTrigger(arrangeButton);
-  guideMenu.bindTrigger(guideButton);
+  rulers.bindTrigger(guideButton);
   guideOptions.append(snapLabel,guideButton);
   layerActions.append(transformButton,arrangeButton);
   options.append(guideOptions,layerActions,count);
@@ -102,9 +99,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   const clicks=[];
   let drainingClicks=false,applyingClick=false;
   let measurements=new Map(),measurementKey='',measurementError=null;
-  const referenceLines=guidesFrom(settings.guides);
-  let guidesVisible=settings.showGuides!==false;
-  let snapped=[null,null],distances,lastPointer=null;
+  let snapped=[null,null],distances;
   const idKey=state=>JSON.stringify([state.origin?.id,state.origin?.revision,state.origin?.documentId]);
   const current=state=>idKey(state)===idKey(context());
   const selectionKey=state=>JSON.stringify([state.origin?.id,state.origin?.revision,state.origin?.documentId,
@@ -324,10 +319,6 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   function positionOverlay(bounds,svgPoint){
     guides.replaceChildren();
     for(const [i,axis] of ['x','y'].entries()){
-      for(const value of guidesVisible?referenceLines[axis]:[]){
-        const ends=i?[[0,value],[1,value]]:[[value,0],[value,1]];
-        addLine(guides,...ends.map(svgPoint),'document-reference-line');
-      }
       if(snapped[i]!==null&&!distances?.[i]){
         const value=snapped[i],ends=i?[[0,value],[1,value]]:[[value,0],[value,1]];
         addLine(guides,...ends.map(svgPoint),'document-snap-line');
@@ -402,21 +393,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     arrangeMenu.open({clientX:rect.left,clientY:rect.bottom},label,actions);
   }
   function openGuides(event){
-    const rect=event.currentTarget.getBoundingClientRect(),point=lastPointer??[.5,.5];
-    const actions=['x','y'].map((axis,i)=>{
-      const position=imageLayoutGuide(point[i]);
-      return {label:(i?'水平':'垂直')+'参考线 · '+position*editingSide+' px',icon:i?'guideY':'guideX',
-        run(){
-          if(!referenceLines[axis].includes(position))referenceLines[axis].push(position);
-          guidesVisible=true;onChange();layout();
-        }};
-    });
-    guideMenu.open({clientX:rect.left,clientY:rect.bottom},'参考线',[
-      ...actions,null,
-      {label:guidesVisible?'隐藏参考线':'显示参考线',icon:guidesVisible?'hidden':'eye',run(){guidesVisible=!guidesVisible;onChange();layout();}},
-      {label:'清除参考线',icon:'trash',enabled:referenceLines.x.length+referenceLines.y.length>0,
-        run(){referenceLines.x=[];referenceLines.y=[];onChange();layout();}}
-    ]);
+    rulers.openMoveGuides(event);
   }
   function makeDraft(state,duplicate=false){
     if(!state.enabled){if(state.reason)onError(Error(state.reason));return null;}
@@ -519,7 +496,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
           .map(layer=>boundsFor(state,layer)).filter(Boolean);
         draft.measured=measurements;
       }
-      snapInput={bounds:draft.bounds,frame:documentClip(state.image),nearby:draft.nearby,tolerance:[6/rect.width,6/rect.height],guides:guidesVisible?referenceLines:{}};
+      snapInput={bounds:draft.bounds,frame:documentClip(state.image),nearby:draft.nearby,tolerance:[6/rect.width,6/rect.height],guides:rulers.snapTargets()};
     }
     const layer=draft.targets.length===1&&draft.targets[0];
     const pixels=gesture?.operation!=='transform'&&!state.mask&&layer&&!layer.maskEnabled&&
@@ -664,7 +641,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     if(!active)return;
     if(!gesture)stage.toggleAttribute('data-copy-drag',event.altKey&&!draft&&!context().mask);
     const view=canvasCoordinates(canvas),at=view.fromClient(event.clientX,event.clientY);
-    if(at.every(n=>n>=0&&n<=1))lastPointer=at;
+    if(!gesture&&event.target===canvas)rulers.rememberPoint(at);
     if(gesture?.pointer!==event.pointerId)return;
     event.stopImmediatePropagation();
     const g=gesture;
@@ -838,7 +815,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     layout,startTransform,key,cancel,
     setActive(next){if(active&&!next){cancel();stage.removeAttribute('data-copy-drag');}active=next;layout();},
     isEditing:()=>!!(draft||gesture),
-    getState:()=>({...picking.getState(),snap:snap.checked,guides:guidesFrom(referenceLines),showGuides:guidesVisible}),
-    dispose(){picking.clear();cancel();boundsRequest?.abort();arrangeMenu.dispose();guideMenu.dispose();}
+    getState:()=>({...picking.getState(),snap:snap.checked}),
+    dispose(){picking.clear();cancel();boundsRequest?.abort();arrangeMenu.dispose();}
   };
 }
