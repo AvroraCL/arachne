@@ -13,7 +13,9 @@ await withUVBrowser(async({page,project,base,until})=>{
   assert.ok(r.ok);
   const tile=d=>d.paint.textureLayout[slot].tiles.find(t=>t.number===1001);
   const pixels=async d=>{
-    const bytes=await (await fetch(url+'/paint/assets/'+tile(d).asset)).arrayBuffer();
+    const response=await fetch(url+'/paint/assets/'+tile(d).asset);
+    assert.ok(response.ok,'missing active tile '+tile(d).asset);
+    const bytes=await response.arrayBuffer();
     return sharp(Buffer.from(bytes)).ensureAlpha().raw().toBuffer();
   };
   await page.goto(base+'/paint.html?project='+project,{waitUntil:'domcontentloaded'});
@@ -104,22 +106,6 @@ await withUVBrowser(async({page,project,base,until})=>{
     await field.fill('47');
     await field.press('Tab');
   });
-  const warm=await changeOpacity();
-  assert.equal(tile(warm).layers[1].opacity,47);
-  assert.ok(!reads.has(a.asset)&&!reads.has(b.asset),'warm stroke read a whole layer');
-  await write(undo);
-  const cleared=page.waitForResponse(r=>r.url().endsWith('/api/texture-cache')&&r.request().method()==='POST');
-  await panel.locator('[data-clear]').click();
-  assert.ok((await cleared).ok());
-  await panel.locator('[data-surface]:enabled').waitFor();
-  reads.clear();
-  const cold=await changeOpacity();
-  assert.ok(reads.has(a.asset)&&reads.has(b.asset),'disk fallback did not load both layers');
-  assert.equal((await pixels(warm)).compare(await pixels(cold)),0);
-  console.log('PASS M-01 opacity edit with hot and empty stroke caches');
-  console.log('PASS M-01 reorder',overlap,'opaque pixels, duplicate, independent visibility and three undos');
-
-  await write(undo);
   const diameter=panel.locator('[aria-label="视口画笔直径"]');
   const maskTool=panel.locator('[data-mask-tool]');
   const edit=async()=>{
@@ -130,6 +116,40 @@ await withUVBrowser(async({page,project,base,until})=>{
     assert.ok(await row(1).getAttribute('data-editing-mask')!==null);
   };
   const dab=()=>page.mouse.click(box.x+box.width*.55,box.y+box.height*.44);
+  const softCut=async()=>{
+    await edit();
+    const hard=panel.locator('[aria-label="视口画笔硬度"]');
+    await hard.fill('42');
+    await diameter.fill('18');
+    const d=await write(dab);
+    const image=await pixels(d); // Undo removes the asset from the active revision.
+    await hard.fill('100');
+    await armed.click();
+    await write(undo);
+    return {d,image};
+  };
+  const warm=await changeOpacity();
+  assert.equal(tile(warm).layers[1].opacity,47);
+  assert.ok(!reads.has(a.asset)&&!reads.has(b.asset),'warm stroke read a whole layer');
+  const warmCut=await softCut();
+  assert.ok(!reads.has(a.asset)&&!reads.has(b.asset),'warm mask read a whole layer');
+  assert.notEqual(tile(warm).asset,tile(warmCut.d).asset);
+  await write(undo);
+  const cleared=page.waitForResponse(r=>r.url().endsWith('/api/texture-cache')&&r.request().method()==='POST');
+  await panel.locator('[data-clear]').click();
+  assert.ok((await cleared).ok());
+  await panel.locator('[data-surface]:enabled').waitFor();
+  reads.clear();
+  const cold=await changeOpacity();
+  assert.ok(reads.has(a.asset)&&reads.has(b.asset),'disk fallback did not load both layers');
+  assert.equal((await pixels(warm)).compare(await pixels(cold)),0);
+  const coldCut=await softCut();
+  assert.deepEqual(tile(warmCut.d).layers,tile(coldCut.d).layers);
+  assert.equal(warmCut.image.compare(coldCut.image),0);
+  console.log('PASS M-01 opacity and partial mask edits with hot and empty stroke caches');
+  console.log('PASS M-01 reorder',overlap,'opaque pixels, duplicate, independent visibility and three undos');
+
+  await write(undo);
   await edit();
   await diameter.fill('10');
   const cut=await write(dab);

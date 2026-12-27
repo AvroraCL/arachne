@@ -10,7 +10,7 @@ export function pageCanvas(width,height=width){
 }
 export const fullStrokeSurface=side=>({surface:pageCanvas(side),left:0,top:0});
 // Allocate once per gesture, shared by all touched channels and tiles.
-// Only unmasked new strokes use this path. Replay reads full layers.
+// The service pads these rectangles to the full tile for durable storage.
 export function strokeSurfaces(){
   let remaining=maxStrokePadding,regions=0;
   return (side,left,top,width,height)=>{
@@ -96,14 +96,19 @@ export async function appendStroke(doc,slot,channel,number,overlay,mode,files,si
 }
 
 // Grayscale masks multiply the stroke alpha. Convert in short bands.
-async function maskPage(canvas,blob){
-  const ctx=canvas.getContext('2d',{willReadFrequently:true}),size=canvas.width;
-  await draw(ctx,blob);
-  for(let y=0;y<size;y+=64){
-    const row=ctx.getImageData(0,y,size,64),a=row.data;
-    for(let i=0;i<a.length;i+=4)a[i+3]=a[i]*a[i+3]/255;
-    ctx.putImageData(row,0,y);
-  }
+async function maskPage(ink,blob,origin){
+  const {width,height}=ink.canvas,mask=pageCanvas(width,height);
+  try{
+    const ctx=mask.getContext('2d',{willReadFrequently:true});
+    const image=await bitmapForTile(blob,undefined,origin?{crop:[...origin,width,height]}:{});
+    try{ctx.drawImage(image,0,0,width,height);}finally{image.close();}
+    for(let y=0;y<height;y+=64){
+      const row=ctx.getImageData(0,y,width,Math.min(64,height-y)),a=row.data;
+      for(let i=0;i<a.length;i+=4)a[i+3]=a[i]*a[i+3]/255;
+      ctx.putImageData(row,0,y);
+    }
+    ink.globalCompositeOperation='destination-in';ink.drawImage(mask,0,0);
+  }finally{mask.width=1;}
 }
 // Use matching data layers directly. Canvas changes low bytes and premultiplies
 // faint coverage. Only high-depth PNGs need the data-map resampler.
@@ -112,7 +117,7 @@ async function scalarLayer(blob,side,fit){
   if(header.byteLength!==29||header.getUint32(0)!==0x89504e47||header.getUint32(4)!==0x0d0a1a0a||
       header.getUint32(12)!==0x49484452)return;
   if(header.getUint32(16)===side&&header.getUint32(20)===side&&header.getUint8(28)===0)return blob;
-  if(header.getUint8(24)===16)return fit(blob);
+  if(header.getUint8(24)===16)return fit?.(blob);
 }
 export async function updateStroke(doc,slot,channel,number,index,change,bridge,signal,patches,maskStroke){
   const layout=textureLayout(doc,slot),side=tileSize(layout,number);
@@ -159,19 +164,26 @@ export async function updateStroke(doc,slot,channel,number,index,change,bridge,s
     for(const layer of layers){
       if(!layer.visible||!layer.opacity)continue;
       signal?.throwIfAborted();
-      // The cache holds the exact PNG used for the transparent part of
-      // this asset. A resize, precision change or a mask needs the full layer.
-      const patch=!brush&&!layer.mask&&patches?.find(doc.id,layer.asset,side);
-      if(patch){
+      // Outside the original stroke rectangle alpha is zero, even with a
+      // mask. Crop only at 1:1 scale; retain the full resampler after resize.
+      const patch=!brush&&patches?.find(doc.id,layer.asset,side);
+      const maskFile=layer.mask&&(layer.mask instanceof Blob?layer.mask:await read(layer.mask));
+      if(patch&&(!maskFile||await scalarLayer(maskFile,side))){
         const image=await bitmapForTile(patch.file,channel);
+        let local;
         try{
+          if(maskFile){
+            local=pageCanvas(image.width,image.height);
+            const ink=local.getContext('2d');
+            ink.drawImage(image,0,0);
+            await maskPage(ink,maskFile,patch.origin);
+          }
           ctx.globalAlpha=layer.opacity/100;
-          ctx.drawImage(image,...patch.origin);
-        }finally{image.close();}
+          ctx.drawImage(local??image,...patch.origin);
+        }finally{image.close();if(local)local.width=1;}
         continue;
       }
       const source=await read(layer.asset);
-      const maskFile=layer.mask&&(layer.mask instanceof Blob?layer.mask:await read(layer.mask));
       if(brush){
         const mask=maskFile&&await fittedMask(maskFile);
         let stroke=await scalarLayer(source,side,brush.fitOverlay);
@@ -183,13 +195,7 @@ export async function updateStroke(doc,slot,channel,number,index,change,bridge,s
         continue;
       }
       const ink=await raster(source,channel);
-      if(maskFile){
-        const mask=pageCanvas(side);
-        try{
-          await maskPage(mask,maskFile);
-          ink.globalCompositeOperation='destination-in';ink.drawImage(mask,0,0);
-        }finally{mask.width=1;}
-      }
+      if(maskFile)await maskPage(ink,maskFile);
       ctx.globalAlpha=layer.opacity/100;
       ctx.drawImage(overlay,0,0);
     }
