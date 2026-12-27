@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import sharp from 'sharp';
+import {gunzipSync} from 'node:zlib';
 import {unifyProjectImageColors} from '../public/image-color-spaces.mjs';
 import {imageDocumentOperation} from '../public/image-documents.mjs';
 import {imageDocumentInput,imageExportInput,imageNativeRegionInput} from '../paint.mjs';
@@ -387,6 +388,43 @@ test('painting, erasing and clearing after a transform use destination UV even o
     clip:[.475,.477,.502,.509],feather:5,erase:true});
   edit({action:'clear',layerId,rect:[.499,.498,.525,.52],feather:7});
   await check([...center,[0,0,153,128]]);
+});
+
+test('rotated 4K paint stays available as a brush backdrop, filtered strip and single editing pixel',async()=>{
+  const paint={layers:[],assets:{}};
+  const layerId='ink',documentId='art';
+  const edit=op=>imageDocumentOperation(paint,{op:'image',documentId,...op});
+  edit({action:'create',patch:{width:4096,height:256}});
+  edit({action:'addLayer',kind:'pixel',layerId});
+  const stroke={uv:true,opacity:.71,color:'#bacfee',erase:false,rect:[.33,.39,.63,.58],feather:6};
+  edit({action:'stroke',layerId,target:'pixels',stroke});
+  edit({action:'transform',layerId,transform:{rect:[0,0,1,1],offset:[0,0],scale:[-.35,.27],angle:19,interpolation:'linear'}});
+  edit({action:'stroke',layerId,target:'pixels',stroke:{...stroke,rect:[.47,.493,.502,.53],color:'#ff6c41'}});
+  edit({action:'clear',layerId,rect:[.499,.498,.525,.52],feather:7});
+  const config=await imageExportInput({paint,revision:1},{documentId,revision:1});
+  const invoke=(command,opts)=>execFileSync(paintToolsExecutable(),[command],{input:JSON.stringify({...config,...opts}),maxBuffer:8*1024*1024});
+  const request={liveResolution:256,imageBrushTile:{window:[1792,1792,512],layerId}};
+  const packet=invoke('image-preview',request);
+  assert.ok(packet.length>0,'brush backdrop was unavailable');
+  const backdrop=gunzipSync(packet);
+  assert.equal(backdrop.readUInt32LE(0),0);
+  assert.ok(backdrop.subarray(4).some(x=>x>0));
+  config.paint.imageDocuments.art.layers.push({id:'blur',kind:'adjustment',visible:true,
+    maskEnabled:false,opacity:1,blend:'normal',adjustment:{type:'gaussianBlur',radius:5.5}});
+  const png=invoke('image-export',{pngDepth:8});
+  for(const imageWindow of [[2048,2048,1,1],[1901,1984,339,91],[1920,1920,256]]){
+    const [left,y,width,height=width]=imageWindow;
+    const expected=await sharp(png).extract({left,top:y-1920,width,height}).ensureAlpha().raw().toBuffer();
+    assert.ok(expected.some(b=>b>0));
+    const tile=invoke('image-preview',{liveResolution:256,imageWindow,imageWindowOnly:true});
+    assert.equal(tile[0],87);
+    // Box blur accumulates the full row for PNGs. Window starts can
+    // change hidden RGB where alpha rounds to zero. Every alpha and all
+    // visible color bytes must still agree exactly.
+    assert.equal(tile.length,1+expected.length);
+    assert.ok(expected.every((v,i)=>tile[1+i]===v||((i&3)!==3&&expected[i|3]===0)),
+      'filtered editing grid at '+imageWindow);
+  }
 });
 
 test('native gradient detail keeps feathered color and mask clips across adjoining 8K regions',async()=>{

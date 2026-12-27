@@ -10,7 +10,7 @@ await using tmp=await createTestRun('m01-mask-8k-');
 process.env.ARACHNE_DATA_DIR=tmp.path;
 process.env.ARACHNE_ALLOW_EXTERNAL_DATA='1';
 const {read,travel}=await import('../store.mjs');
-const {restorePaint,runPaintCommands,bakeImageLayers,imageExportInput,imageNativeRegionInput}=await import('../paint.mjs');
+const {restorePaint,runPaintCommands,bakeImageLayers,imageDocumentInput,imageExportInput,imageNativeRegionInput}=await import('../paint.mjs');
 const {livePaint,stopLivePaint}=await import('../paint-live.mjs');
 const {stop}=await import('../jobs.mjs');
 const archive=path.resolve(import.meta.dirname,'../../../examples/m01/M-01.arcd');
@@ -26,7 +26,7 @@ async function exportImage(doc,name){
   await fs.writeFile(path.join(tmp.path,name+'.json'),JSON.stringify(input));
   await livePaint(input,{outputFile:file});
   const info=await sharp(file).metadata();
-  assert.deepEqual([info.width,info.height,info.channels,info.depth],[width,height,4,'ushort']);
+  assert.deepEqual([info.width,info.height,info.channels,info.depth],[board(doc).width,board(doc).height,4,'ushort']);
   return file;
 }
 async function checkTiles(doc,name){
@@ -165,6 +165,20 @@ try{
   ]});
   await exportImage(painted,'painted16');
   await checkTiles(painted,'painted');
-  assert.deepEqual(board(travel(id,painted.revision,'undo',1)),board(turned));
-  console.log('PASS M-01 painting and clearing after a transform, native zoom and undo');
+  const resized=await runPaintCommands(painted,{revision:painted.revision,operations:[
+    op('resizeImage',{patch:{width:width/2,height:height/2}})
+  ]});
+  await exportImage(resized,'painted4k16');
+  const revision=resized.revision,reference=path.join(tmp.path,'painted4k.png');
+  await livePaint(await imageExportInput(resized,{revision,documentId,pngDepth:8}),{outputFile:reference});
+  for(const window of [[2048,2048,1,1],[2031,2012,67,71],[1920,1920,256]]){
+    const [left,y,w,h=w]=window;
+    const tile=await livePaint(imageDocumentInput(resized,{revision,documentId,window,windowOnly:true,
+      ...(window.length===4?{sampleScope:'merged'}:{})}));
+    const crop=await sharp(reference).extract({left,top:y-1536,width:w,height:h}).ensureAlpha().raw().toBuffer();
+    assert.equal(tile[0],87);
+    assert.ok(tile.subarray(1).equals(crop),'4K transformed ink at '+window);
+  }
+  assert.deepEqual(board(travel(id,resized.revision,'undo',2)),board(turned));
+  console.log('PASS M-01 post-transform painting, clearing, native zoom, 4K editing, sampling and undo');
 }finally{stopLivePaint();await stop();}

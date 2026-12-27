@@ -71,12 +71,19 @@ struct PaddedWindow {
     max_side: usize,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum WindowPurpose {
+    Edit,
+    Preview,
+    Export,
+}
+
 fn padded_window_at<'a>(
     [left, top, side]: [usize; 3],
     authored: impl Iterator<Item = (usize, &'a Value)>,
     layers: &[Layer<'_>],
     density: usize,
-    preview: bool,
+    purpose: WindowPurpose,
 ) -> Option<PaddedWindow> {
     let mut max_side = usize::MAX;
     let mut filter_padding = 0;
@@ -93,7 +100,8 @@ fn padded_window_at<'a>(
             feather = feather.max(mask_selection_feather(&strokes));
         }
         let pixels::WindowPadding { reach, destination, max_side: limit } =
-            pixels::window_padding(entry, pixel_strokes(entry), feather, density > 1)?;
+            pixels::window_padding(entry, pixel_strokes(entry), feather, density,
+                density > 1 || purpose == WindowPurpose::Export)?;
         max_side = max_side.min(limit);
         if let Some(bounds) = destination.filter(|_| reach != 0) {
             moved.push((reach, bounds));
@@ -128,7 +136,7 @@ fn padded_window_at<'a>(
     // Keep the output and all non-filter dependencies within the original
     // 2048px budget. Only preview jobs may borrow an extra filter halo,
     // capped at one 256px Gaussian per side, even for stacked adjustments.
-    let limit = if preview {
+    let limit = if purpose == WindowPurpose::Preview {
         crate::filter_footprint::preview_limit(filter_padding, density)
     } else {
         2048
@@ -329,8 +337,12 @@ impl Document<'_> {
         let window_for = |bounds, resolution| {
             exact_window(bounds, resolution)
                 .and_then(|window| {
-                    let preview = matches!(output, OutputFrame::GridRegion(_));
-                    padded_window_at(window, authored.iter().enumerate(), layers, 1, preview)
+                    let purpose = if matches!(output, OutputFrame::GridRegion(_)) {
+                        WindowPurpose::Preview
+                    } else {
+                        WindowPurpose::Edit
+                    };
+                    padded_window_at(window, authored.iter().enumerate(), layers, 1, purpose)
                         .map(|plan| plan.bounds)
                 })
         };
@@ -517,7 +529,7 @@ pub(crate) fn render_brush_preview(
     }
     // An active brush plane is still editable at zero opacity.
     let planes = authored.iter().enumerate().filter(|&(i, _)| i == index || layers[i].active());
-    let Some(window @ [left, top, size]) = padded_window_at([x, y, side], planes, &layers, 1, false)
+    let Some(window @ [left, top, size]) = padded_window_at([x, y, side], planes, &layers, 1, WindowPurpose::Edit)
         .map(|plan| plan.bounds).filter(|window| window[2] <= 1024) else {
         return Ok(Vec::new());
     };

@@ -176,15 +176,21 @@ pub(crate) fn write_png_region(
     // A tile writes only its center. Evaluate the full neighborhood required
     // by masks and styles, in native pixels, and reuse the scratch plane.
     let active = indices.iter().copied().zip(drawn.clone());
-    let halo = padded_window_at([0, 0, PROBE / density], active, &prepared, density, false)
+    let halo = padded_window_at([0, 0, PROBE / density], active, &prepared, density, WindowPurpose::Export)
         .map(|window| ((window.bounds[2] * density - PROBE) / 2, window.max_side));
+    // Legacy 4K transforms used full rows. A fractional box blur is
+    // mathematically local, but re-starting its prefix sum can change the
+    // unassociated RGB of pixels whose alpha rounds to zero in a PNG.
+    let preserve_blur_rows = density == 1 && drawn.clone().any(|l| matches!(
+        l["adjustment"]["type"].as_str(), Some("gaussianBlur" | "unsharpMask")
+    ));
     let local = width == bw as f64
         && height == bh as f64
         && x.fract() == 0.
         && y.fract() == 0.
         && drawn.clone().all(|l| {
             l["raster"].is_null()
-                && (density > 1 || !pixel_strokes(l).iter().any(|s| s.get("transformUV").is_some()))
+                && (!preserve_blur_rows || !pixel_strokes(l).iter().any(|s| s.get("transformUV").is_some()))
                 && l["warp"].is_null()
                 && l["edgeDecontaminate"].is_null()
         })

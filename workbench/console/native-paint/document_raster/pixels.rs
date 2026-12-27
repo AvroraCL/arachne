@@ -142,13 +142,13 @@ struct Projection {
 }
 
 impl Projection {
-    fn limit(&self) -> usize {
+    fn limit(&self, density: usize) -> usize {
         // Absolute row sums bound each side of the inverse-mapped square.
         // Reserve both bilinear neighbors, rounding and feather in source
         // pixels so zooming out cannot turn a small tile into an 8K plane.
         let [a, b, c, d, ..] = self.source;
         let expansion = (a.abs() + c.abs()).max(b.abs() + d.abs());
-        let halo = super::selection_halo(self.feather * 2.);
+        let halo = super::selection_halo(self.feather * density as f64);
         let budget = super::MAX_TILE_SIDE.saturating_sub(2 * halo + 4);
         (budget as f64 / expansion).floor() as usize
     }
@@ -212,22 +212,22 @@ pub(super) struct WindowPadding {
 }
 
 pub(super) fn window_padding(
-    layer: &Value, strokes: &[Value], mut feather: f64, native: bool,
+    layer: &Value, strokes: &[Value], mut feather: f64, density: usize, require_projection: bool,
 ) -> Option<WindowPadding> {
     let edits = coalesce_edits(decode_strokes::<Edit>(strokes).ok()?).ok()?;
-    if native && edits.iter().any(|edit| matches!(edit,
-        CoalescedEdit::SelectionTransform(_) | CoalescedEdit::WholeTransform(_)))
-    {
-        // Both pre- and post-transform selections have their own halo.
-        let projection = projection(&edits)?;
-        if let Some((_, after)) = projection.trailing {
-            feather = feather.max(after);
+    // Both pre- and post-transform selections have their own halo.
+    // Raster checkpoints still use the legacy editing-grid translation.
+    if layer["raster"].is_null() {
+        if let Some(projection) = projection(&edits) {
+            if let Some((_, after)) = projection.trailing {
+                feather = feather.max(after);
+            }
+            return (feather <= 256.).then(|| WindowPadding {
+                reach: super::selection_halo(feather),
+                destination: None,
+                max_side: projection.limit(density),
+            });
         }
-        return (feather <= 256.).then(|| WindowPadding {
-            reach: super::selection_halo(feather),
-            destination: None,
-            max_side: projection.limit(),
-        });
     }
     let destination = translated_fill_bounds(layer, &edits);
     let mut padding = 0;
@@ -241,7 +241,7 @@ pub(super) fn window_padding(
                 feather = feather.max(stroke.geometry.selection.feather);
             }
             CoalescedEdit::WholeTransform(affine) => {
-                if !affine.is_translation_only() {
+                if require_projection || !affine.is_translation_only() {
                     return None;
                 }
                 let [dx, dy] = affine.translation();
@@ -249,7 +249,7 @@ pub(super) fn window_padding(
                 padding += (reach * EDITING_SIDE as f64).ceil() as usize + 1;
             }
             CoalescedEdit::SelectionTransform(uv) => {
-                if uv.scale != [1.0; 2]
+                if require_projection || uv.scale != [1.0; 2]
                     || uv.angle != 0.0
                     || uv.selection.feather > 0.0
                     || uv.selection.coverage.is_some()
@@ -388,11 +388,11 @@ pub(super) fn draw(
     }
     let [side, resolution, ox, oy] = canvas.grid;
     let output = VirtualFrame::from_grid(canvas.grid);
-    if resolution > EDITING_SIDE && side != resolution && checkpoint.is_none() {
+    if resolution >= EDITING_SIDE && side != resolution && checkpoint.is_none() && layer.measure.is_none() {
         if let Some(projection) = projection(&edits) {
             // Only split this layer. Each destination ID belongs to one
             // rectangle; source windows may overlap for filtering.
-            let limit = projection.limit().clamp(1, side);
+            let limit = projection.limit(resolution / EDITING_SIDE).clamp(1, side);
             let span = side.div_ceil(side.div_ceil(limit));
             for y in (0..side).step_by(span) {
                 for x in (0..side).step_by(span) {
