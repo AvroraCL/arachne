@@ -52,7 +52,7 @@ export function inspectionPaths(mesh,result,mode,target){
   return paths;
 }
 
-export function createUVInspection({stage,body,make,read,project,request,signal,refresh,focus,selectFaces,relax,onChange}){
+export function createUVInspection({stage,body,make,read,project,request,signal,refresh,focus,selectFaces,relax,correct,onChange}){
   const section=title=>{
     const block=make('details');block.open=true;
     block.append(make('summary','',title));body.append(block);return block;
@@ -89,7 +89,7 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
   }
   const navigation=make('div','uv-mirror uv-issue-nav');
   let region=-1;
-  function locate(index,preview=false){
+  function locate(index,preview){
     if(!hits?.regions.length||read().busy)return;
     region=(index+hits.regions.length)%hits.regions.length;
     const {options}=read();
@@ -97,7 +97,7 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
     const accepted=selectFaces([...hits.regions[region].faces],true);
     // A hidden object can reject every face. An empty relaxation selection
     // would instead edit the entire material.
-    if(accepted&&preview)relax();
+    if(accepted&&preview)preview(hits.regions[region].island);
     else focus();
   }
   const locateButton=(label,title,action)=>{
@@ -108,7 +108,10 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
   locateButton('‹','上一个高拉伸岛',()=>locate(region<0?-1:region-1));
   const current=locateButton('','定位高拉伸岛',()=>locate(Math.max(region,0)));
   locateButton('›','下一个高拉伸岛',()=>locate(region+1));
-  const local=locateButton('松弛此处高拉伸面','预览当前岛高拉伸面的松弛',()=>locate(Math.max(region,0),true));
+  const local=locateButton('松弛此处','预览当前岛高拉伸面的松弛',()=>locate(Math.max(region,0),relax));
+  const repair=locateButton('校正整岛','预览当前岛的比例校正和重新打包',()=>locate(Math.max(region,0),correct));
+  const tools=make('div','uv-mirror');
+  navigation.append(tools);tools.append(local,repair);
   actions.get('stretch').b.after(navigation);
   const retry=make('button','','重新检查');
   retry.type='button';retry.onclick=()=>{reset();refresh();};
@@ -154,8 +157,8 @@ export function createUVInspection({stage,body,make,read,project,request,signal,
         current.textContent=selectedRegion?(region+1)+' / '+hits.regions.length+'　'+
           (selectedRegion.peak===65535?'≥65.535':Number((selectedRegion.peak/1000).toFixed(3)))+'×':'定位最严重处';
         current.title=selectedRegion?'定位此岛的 '+selectedRegion.faces.size+' 个高拉伸面':'按最大拉伸从高到低逐岛定位';
-        local.textContent=selectedRegion?'松弛此处高拉伸面':'松弛最严重处';
-        for(const b of navigation.children)b.disabled=state.busy||hits.regions.length===1&&b!==current&&b!==local;
+        for(const b of navigation.querySelectorAll('button'))
+          b.disabled=state.busy||hits.regions.length===1&&b!==current&&b.parentElement===navigation;
       }
       retry.disabled=!!waiting||state.busy||!mesh;
     }

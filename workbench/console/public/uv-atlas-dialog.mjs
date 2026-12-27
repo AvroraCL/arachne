@@ -1,7 +1,7 @@
 // Preview a complete texture set including islands held in place. A settings change invalidates Apply until
 // that exact preview has returned from the mesh worker.
-export function showUVAtlas({method,material,request,signal,focus,settings,applied,layout,selection,count,protectedCharts,set=0}){
-  const unwrap=method==='unwrap',title=unwrap?'自动展开':'自动打包';
+export function showUVAtlas({method,material,request,signal,focus,settings,applied,layout,selection,count,repair,originalArea,protectedCharts,set=0}){
+  const unwrap=method==='unwrap',title=repair?'校正整岛':unwrap?'自动展开':'自动打包';
   const dialog=document.createElement('dialog');
   dialog.className='paint-form-dialog uv-atlas-dialog';
   dialog.setAttribute('aria-label',title);
@@ -11,9 +11,9 @@ export function showUVAtlas({method,material,request,signal,focus,settings,appli
       <canvas width="768" height="768" aria-label="UV 布局预览"></canvas>
       <section>
         <strong></strong>
-        <p>${unwrap?'按转角和缝合边切分网格，展开后自动排列。':'在可用空间内排列。需要减少拉伸时，勾选校正岛比例。'}</p>
+        <p>${repair?'只校正当前岛的比例并重新打包，其他岛保持原位。':unwrap?'按转角和缝合边切分网格，展开后自动排列。':'在可用空间内排列。需要减少拉伸时，勾选校正岛比例。'}</p>
         <fieldset>
-          ${selection?'<label>只处理选中的 '+count+' 个岛<input type="checkbox" name="partial" checked></label>':''}
+          ${selection&&!repair?'<label>只处理选中的 '+count+' 个岛<input type="checkbox" name="partial" checked></label>':''}
           ${protectedCharts?'<label>保留含固定点的 '+protectedCharts.count+' 个岛<input type="checkbox" name="protect" checked></label>':''}
           ${unwrap?'<label>切分角度 (°)<input name="angle" type="number" min="1" max="85" required></label>':''}
           <label>岛间距 (px)<input name="margin" type="number" min="1" max="128" required></label>
@@ -38,13 +38,14 @@ export function showUVAtlas({method,material,request,signal,focus,settings,appli
   fields.normalize.checked=!!settings.normalize;
   if(unwrap)fields.angle.value=settings.angle;
   else fields.keepSize.checked=!settings.normalize&&!settings.correct&&!!settings.keepSize;
+  if(repair)for(const key of ['correct','normalize','keepSize'])fields[key].closest('label').remove();
   let ticket=0,timer,writing=false,ready=null;
   function update(event){
     clearTimeout(timer);
     const id=++ticket;
     ready=null;apply.disabled=true;error.textContent='';
     canvas.style.opacity='.4';
-    const partial=fields.partial?.checked,protect=!!fields.protect?.checked;
+    const partial=repair||fields.partial?.checked,protect=!!fields.protect?.checked;
     form.querySelector('.uv-atlas-warning').textContent=(partial||protect?'橙色岛将移动，灰色岛保留原位。':'作用于当前纹理集的全部 UV。')+
       (protectedCharts&&!protect?'本次忽略固定点，重新切缝可能使固定点失效。':'')+
       (set?'本次调整仅更改 UV '+(set+1)+'，不转移涂装。':'贴图、蒙版和笔触会随模型表面重新定位。');
@@ -62,12 +63,12 @@ export function showUVAtlas({method,material,request,signal,focus,settings,appli
       }
     }
     if(unwrap)op.angle=fields.angle.valueAsNumber;
-    else{
+    else if(!repair){
       if(event?.target===fields.keepSize&&fields.keepSize.checked)fields.normalize.checked=fields.correct.checked=false;
       if(fields.normalize.checked||fields.correct.checked)fields.keepSize.checked=false;
       op.keepSize=fields.keepSize.checked;
     }
-    op.normalize=fields.normalize.checked;op.correct=fields.correct.checked;
+    op.normalize=!repair&&fields.normalize.checked;op.correct=repair||fields.correct.checked;
     timer=setTimeout(async()=>{
       try{
         const result=await request(op,true,protect);
@@ -76,6 +77,11 @@ export function showUVAtlas({method,material,request,signal,focus,settings,appli
         output.textContent=result.fixed?'移动 '+result.count+' 岛 · 固定 '+result.fixed+' 岛':
           result.count+' 个 UV 岛 · 占用 '+(result.area*100).toFixed(1)+'%';
         if(result.adjusted)output.append(document.createElement('br'),'拉伸 ≥ 1.5 倍的三角面 '+result.adjusted.join(' → '));
+        if(repair&&originalArea>0){
+          const percent=Math.round(result.area/originalArea*100);
+          output.append(document.createElement('br'),percent<1?'校正后面积不足原来的 1%':'校正后面积约为原来的 '+percent+'%');
+          if(percent<100)form.querySelector('.uv-atlas-warning').textContent+='岛面积缩小，贴图细节可能减少。';
+        }
         canvas.style.opacity='1';ready={op,protect};apply.disabled=false;
       }catch(e){if(id===ticket){output.textContent='';error.textContent=e.message;}}
     },120);

@@ -33,7 +33,7 @@ Layer maps, masks and strokes follow the surface. Compare lettering, seams and t
 
 Open a fresh copy of M-01 and select `Porcelain`. Choose 视图 → 检查 UV and click 拉伸. Blue indicates little stretch. Warm colors indicate higher stretch. Click a problem row to select the affected area. The inspector also shows overlap, out-of-bounds faces, degeneracy, mirrored triangles and texel density.
 
-Click 拉伸 ≥ 1.5 倍 to select every high-stretch face. Choose 定位最严重处 and use the arrows to visit islands in descending order of peak stretch. The center shows the current index, island count and peak ratio. Choose 松弛此处高拉伸面 to preview relaxation on the flagged faces of that island before applying.
+Click 拉伸 ≥ 1.5 倍 to select every high-stretch face. Choose 定位最严重处 and use the arrows to visit islands in descending order of peak stretch. The center shows the current index, island count and peak ratio. Choose 松弛此处 to preview relaxation on the flagged faces of that island before applying. If the whole island is too narrow, choose 校正整岛 to correct and repack it on its own. Check the area change in the preview. Limited free space can cost texture detail.
 
 1. Deselect all. Open Pack, keep an 8 px margin and rotation enabled, and check 校正岛比例 and 统一纹素密度.
 2. Review the stretch count and spacing before applying. Switch between the three stages below.
@@ -66,7 +66,7 @@ Use the UV menu to switch sets or choose 复制为新 UV 通道 to duplicate the
 
 Select the four corners, then choose UV → 固定所选顶点. Select the surrounding area and choose 松弛 UV. An empty selection relaxes all interiors. Island boundaries and pins stay in place.
 
-Adaptive step size is on by default. For each interior vertex it tries up to five distances along the relaxation direction. A move must reduce the mean stretch of neighboring triangles without flipping them or increasing the number at or above 1.5×. Clear this option to compare the original step. Check the affected triangle count, which can differ between methods.
+Adaptive step size is on by default. For each interior vertex it tries up to five distances along the relaxation direction. If highly stretched faces do not improve, it tries a second direction based on the local stretch gradient. A move must reduce the mean stretch of neighboring triangles without flipping them, raising the peak within a connected patch or increasing the number at or above 1.5×. Clear this option to compare the original step. Check the affected triangle count, which can differ between methods.
 
 Relax previews the original UVs in gray and the proposed layout in orange. The table compares only affected triangles. Stretch closer to 1× is better. Review the result and opt in before applying if the average does not clearly improve, more triangles reach 1.5× or some cannot be measured. Preview again if the project or its pins change.
 

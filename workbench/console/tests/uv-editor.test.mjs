@@ -462,6 +462,13 @@ test('adaptive UV relaxation limits overshoot, skips a correct map and keeps leg
     result.changes[0].points[0].slice(1));
   const pinned=await evaluateMesh(bytes,{operation:{...operation,pins:[center]},preview:true,uvAdaptive:true});
   assert.equal(pinned.adaptive.moved,0);
+  // The neighbor average points left, away from the ideal center.
+  const reversed=await fan(.85,.3).preview();
+  assert.ok(reversed.after.mean>reversed.before.mean);
+  assert.ok(reversed.changes[0].points[0][1]<.7);
+  assert.ok(reversed.adaptive.changes[0].points[0][1]>.7);
+  assert.ok(reversed.adaptive.after.mean<reversed.before.mean);
+  assert.ok(reversed.adaptive.after.peak<=reversed.before.peak);
   const untouched=await fan(.7,.3).preview();
   assert.equal(untouched.moved,1);
   assert.equal(untouched.adaptive.moved,0);

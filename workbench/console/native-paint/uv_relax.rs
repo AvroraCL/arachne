@@ -231,6 +231,37 @@ fn adapt(
             }
         }
     }
+    // Edits can rebalance distortion within one patch, but cannot borrow
+    // a higher peak from a disconnected island or a distant selection.
+    let mut caps = vec![0.; current.len()];
+    let mut patch = Vec::new();
+    for (first, fan) in incident.iter().enumerate() {
+        if fan.is_empty() || caps[first] != 0. {
+            continue;
+        }
+        patch.clear();
+        patch.push(first);
+        caps[first] = 1.;
+        let mut peak = Stretch::default();
+        let mut j = 0;
+        while j < patch.len() {
+            let v = patch[j];
+            j += 1;
+            for tri in &incident[v] {
+                let ids = [tri[0], tri[1], tri[2]];
+                for i in ids {
+                    if !incident[i].is_empty() && caps[i] == 0. {
+                        patch.push(i);
+                        caps[i] = 1.;
+                    }
+                }
+                peak.add(ids.map(|i| positions[i]), ids.map(|i| current[i]), size);
+            }
+        }
+        for &i in &patch {
+            caps[i] = peak.peak.max(1.);
+        }
+    }
     for (id, triangles) in incident.into_iter().enumerate() {
         if triangles.is_empty() {
             continue;
@@ -252,21 +283,71 @@ fn adapt(
         let Some(initial) = score(origin) else {
             continue;
         };
-        let (mut best, mut chosen) = (initial.sum, origin);
-        for step in [1., 0.5, 0.25, 0.125, 0.0625] {
-            let p = std::array::from_fn(|k| {
-                (origin[k] + step * (targets[id][k] - origin[k])) as f32 as f64
-            });
-            if (p[0] - origin[0]).abs() + (p[1] - origin[1]).abs() <= 1e-7 {
-                break;
-            }
-            if let Some(stats) = score(p) {
-                if stats.severe <= initial.severe && stats.sum < best - 1e-9 {
-                    best = stats.sum;
-                    chosen = p;
+        let choose = |goal: [f64; 2]| {
+            let (mut best, mut chosen) = (initial.sum, origin);
+            for step in [1., 0.5, 0.25, 0.125, 0.0625] {
+                let p = std::array::from_fn(|k| {
+                    (origin[k] + step * (goal[k] - origin[k])) as f32 as f64
+                });
+                if (p[0] - origin[0]).abs() + (p[1] - origin[1]).abs() <= 1e-7 {
+                    break;
                 }
+                if let Some(stats) = score(p) {
+                    if stats.severe <= initial.severe
+                        && stats.peak <= caps[id]
+                        && stats.sum < best - 1e-9
+                    {
+                        best = stats.sum;
+                        chosen = p;
+                    }
+                }
+            }
+            chosen
+        };
+        let mut chosen = choose(targets[id]);
+        if chosen == origin && initial.severe > 0 {
+            if let Some(goal) = descent_goal(id, &triangles, current, size, score) {
+                chosen = choose(goal);
             }
         }
         current[id] = chosen;
     }
+}
+
+// A weighted neighbor average may point uphill even for all step lengths.
+// Probe the same distortion measure in pixel space. Half the minimum
+// altitude bounds this second search inside the fan, including narrow UVs.
+fn descent_goal(
+    id: usize,
+    triangles: &[&[usize]],
+    uv: &[[f64; 2]],
+    size: [f64; 2],
+    score: impl Fn([f64; 2]) -> Option<Stretch>,
+) -> Option<[f64; 2]> {
+    let mut radius = f64::INFINITY;
+    for tri in triangles {
+        let index = tri.iter().position(|&i| i == id)?;
+        let a = uv[tri[(index + 1) % 3]];
+        let b = uv[tri[(index + 2) % 3]];
+        let edge = ((a[0] - b[0]) * size[0]).hypot((a[1] - b[1]) * size[1]);
+        radius = radius.min(0.5 * area(uv, tri).abs() * size[0] * size[1] / edge);
+    }
+    if !radius.is_finite() || radius <= 0. {
+        return None;
+    }
+    let change = |axis: usize| -> Option<f64> {
+        let mut plus = uv[id];
+        let mut minus = uv[id];
+        plus[axis] += radius * 1e-4 / size[axis];
+        minus[axis] -= radius * 1e-4 / size[axis];
+        Some(score(minus)?.sum - score(plus)?.sum)
+    };
+    let direction = [change(0)?, change(1)?];
+    let length = direction[0].hypot(direction[1]);
+    if length <= 1e-12 || !length.is_finite() {
+        return None;
+    }
+    Some(std::array::from_fn(|k| {
+        uv[id][k] + radius * (direction[k] / length) / size[k]
+    }))
 }

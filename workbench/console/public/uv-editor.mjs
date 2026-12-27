@@ -111,15 +111,25 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   const atlasSettings={margin:8,angle:60,rotate:true,...state.uvAtlas};
   const selectedEdgeIslands=()=>new Set([...selected].map(i=>mesh.edges[i].island));
   let atlasTransfer;
-  function atlas(method){
+  function atlas(method,repairIsland){
     if(!mesh||drag||transform||pending)return;
     const origin=project.origin(),{layout,triangles}=mesh;
+    const repair=repairIsland!==undefined;
+    let originalArea=0;
     const edgeIslands=mode===1?selectedEdgeIslands():null;
     let offset=0;
     const picked=layout.map(part=>{
       const local=new Set();
       for(const id of part.islands){
         const triangle=triangles[offset++];
+        if(repair){
+          if(triangle.island===repairIsland){
+            local.add(id);
+            const [a,b,c]=triangle.ids.map(index=>mesh.points[index]);
+            originalArea+=Math.abs((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]))/2;
+          }
+          continue;
+        }
         // A selected edge belongs to one island, even if one endpoint touches
         // a stationary neighbor. Only vertex selection can span that contact.
         if(mode===3?selected.has(triangle.island):mode===2?selected.has(triangle.face):
@@ -129,8 +139,10 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     });
     const count=picked.reduce((n,ids)=>n+ids.length,0);
     const set=uvSet,before=mesh,snapshot=pins;
-    showUVAtlas({method,material:material(),settings:atlasSettings,focus,signal,layout,set,
-      selection:count&&count<mesh.groups[3].length?picked:null,count,protectedCharts:pinnedCharts(before),
+    if(repair&&count!==1)return;
+    const settings=repair?{...atlasSettings,correct:true,normalize:false,keepSize:false}:atlasSettings;
+    showUVAtlas({method,material:material(),settings,focus,signal,layout,set,repair,originalArea,
+      selection:repair||count&&count<mesh.groups[3].length?picked:null,count,protectedCharts:pinnedCharts(before),
       async request(operation,preview,protect){
         if(mesh!==before||pins!==snapshot)throw Error('UV 或固定点已变化，请重新打开布局预览');
         if(!preview&&protect)atlasTransfer={before,pins:snapshot,origin,set,material:operation.material};
@@ -273,7 +285,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   const inspection=createUVInspection({stage,body:frameSidebar.pages.get(3).body,make,project,signal,refresh,focus,onChange:ctx.onChange,
     read:()=>({mesh,options,busy:pending||!!transform||!!drag,size:[resolution(),resolution(1)]}),
     request:()=>bridge.editMesh(project.origin(),{preview:true,uvMaterial:material(),uvSet,uvInspect:true,uvSize:[resolution(),resolution(1)]}),
-    relax,
+    relax,correct:island=>atlas('pack',island),
     selectFaces:(ids,frame=false)=>{
       mode=2;setSelection(ids);ctx.onChange();
       if(frame)frameSelection();

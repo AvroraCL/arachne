@@ -47,7 +47,7 @@ export function showUVRelax({material,set,layout,size,selected,preview,commit,fo
         <strong></strong>
         <p></p>
         <fieldset hidden>
-          <label title="沿松弛方向尝试不同距离，只保留改善拉伸的移动。取消勾选使用原步长。">自适应步长<input type="checkbox" name="adaptive" checked></label>
+          <label title="先沿松弛方向尝试不同距离，必要时按局部拉伸调整方向。取消勾选使用原步长。">自适应步长<input type="checkbox" name="adaptive" checked></label>
         </fieldset>
         <output aria-live="polite">正在计算局部拉伸…</output>
         <table hidden>

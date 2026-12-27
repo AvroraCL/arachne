@@ -243,6 +243,16 @@ try{
   console.log('Stretch',await jump.innerText(),await a.summary.innerText());
   assert.match(await jump.innerText(),/^1 \/ 64/);
   assert.equal(await a.stage.getAttribute('data-uv-count'),'264');
+  const correct=issues.getByLabel('预览当前岛的比例校正和重新打包');
+  await correct.click();
+  await atlas.locator('[type=submit]:enabled').waitFor();
+  const result=await atlas.locator('output').textContent();
+  console.log('Correct',result);
+  assert.match(result,/固定 77 岛/);
+  assert.match(result,/264 → 0/);
+  assert.match(result,/校正后面积/);
+  assert.equal(await atlas.locator('[name=partial]').count(),0);
+  await atlas.getByRole('button',{name:'取消'}).click();
   await previous.click();
   assert.match(await jump.innerText(),/^64 \/ 64/);
   await next.click();await next.click();await next.click();
