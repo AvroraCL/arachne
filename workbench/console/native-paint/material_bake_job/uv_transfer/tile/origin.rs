@@ -39,6 +39,7 @@ fn update(hash: &mut Sha256, corner: usize, points: &[[f64; 2]]) {
 // triangle offsets so equal-looking islands cannot reuse each other's ink.
 // If any moved triangle or its starting UV differs, use the current images.
 pub(super) struct Moved {
+    pub guard: Option<super::manual::Guard>,
     pub src: Vec<[f64; 2]>,
     pub dst: Vec<[f64; 2]>,
     before: String,
@@ -51,6 +52,10 @@ pub(super) fn compact(job: &Job) -> Result<Moved> {
     if src.len() != dst.len() {
         return Err("UV 对应表面数不匹配".into());
     }
+    let guard = job
+        .manual
+        .then(|| super::manual::Guard::new(&src, &dst, job.side, job.tangents))
+        .transpose()?;
     let (mut before, mut after) = (Sha256::new(), Sha256::new());
     let mut count = 0;
     for i in (0..src.len()).step_by(3) {
@@ -73,6 +78,7 @@ pub(super) fn compact(job: &Job) -> Result<Moved> {
     src.shrink_to_fit();
     dst.shrink_to_fit();
     Ok(Moved {
+        guard,
         src,
         dst,
         before: digest_hex(before.finalize()),
@@ -170,6 +176,8 @@ mod tests {
             to: encode(&next.concat()).unwrap(),
             origin,
             groups: vec![],
+            manual: false,
+            tangents: false,
         }
     }
     fn prior() -> Origin {

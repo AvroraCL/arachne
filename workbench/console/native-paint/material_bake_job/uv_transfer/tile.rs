@@ -1,6 +1,7 @@
 //! Reuse the paint correspondence raster for independent channel assets.
 //! Pull the same source texel for the composite, masks and editable layers.
 //! No conversion through RGBA8 or working-space color is involved.
+mod manual;
 mod origin;
 use super::{decode, edge, Lookup, Result, EMPTY};
 use crate::asset_png::{stage_asset, Asset, ASSET_LIMIT};
@@ -25,6 +26,10 @@ struct Job {
     origin: Option<origin::Origin>,
     #[serde(default)]
     groups: Vec<origin::Group>,
+    #[serde(default)]
+    manual: bool,
+    #[serde(default)]
+    tangents: bool,
 }
 
 fn lookup(
@@ -76,7 +81,13 @@ fn lookup(
     if cost > (job.side * job.side * 64) as f64 {
         return Err("瓦片 UV 过于密集，请分批整理".into());
     }
-    let mut map = Lookup::new(&source[..count], &dest[..count], job.side)?;
+    let mut map = if let Some(guard) = &moved.guard {
+        Lookup::mapped(&source[..count], &dest[..count], job.side, |i, w, p, q| {
+            guard.check(i, w, p, q)
+        })?
+    } else {
+        Lookup::new(&source[..count], &dest[..count], job.side)?
+    };
     if map.cells.iter().all(|uv| uv[0] == EMPTY) {
         return Err("瓦片上没有可转移的像素，请提高贴图分辨率".into());
     }
@@ -182,6 +193,7 @@ pub fn prepare_uv_tile(config: &Path) -> Result<Vec<Asset>> {
     if !(1001..=1999).contains(&job.tile)
         || !matches!(job.side, 512 | 1024 | 2048 | 4096 | 8192)
         || !(1..=128).contains(&job.margin)
+        || job.manual && (job.tile != 1001 || job.margin != 1)
     {
         return Err("瓦片编号、间距或分辨率无效".into());
     }

@@ -60,10 +60,11 @@ const direct=async(origin,target,id,margin)=>{
   return path.join(root,'prepared','paint-'+expected+'.png');
 };
 const colors=async doc=>await sharp(file(doc,slot(doc).asset)).ensureAlpha().raw().toBuffer();
-function error(old,now,source,target){
+function error(old,now,source,target,page=tile){
+  const delta=[-(page-1001)%10,Math.floor((page-1001)/10)];
   const orig=corners(old[0]),next=corners(now[0]);
   function sample(coords,index,pixels){
-    const at=axis=>Math.floor(size*((coords[index][axis]+coords[index+1][axis]+coords[index+2][axis])/3+(axis?1:-1)));
+    const at=axis=>Math.floor(size*((coords[index][axis]+coords[index+1][axis]+coords[index+2][axis])/3+delta[axis]));
     const i=(at(1)*size+at(0))*4;
     return [pixels[i],pixels[i+1]];
   }
@@ -80,16 +81,60 @@ function error(old,now,source,target){
 }
 try{
   const [p]=await load(initial);
-  const changes=[{node:p.node,primitive:p.primitive,points:p.vertices.map(([u,v],i)=>[i,u+1,v-1])}];
-  await editProjectMesh(initial,{operation:{type:'uvEdit',material,changes,udim:true},revision:initial.revision});
   const entries=await Promise.all([1,2,3,4,5].map(pattern));
   const [asset,roughness,source,ink,mask]=entries.map(e=>e.id);
+  const page={size,asset,maps:{roughness:{asset:roughness},metallic:{color:'#878787'}},
+    layers:[{source,channel:'color',mode:'paint',opacity:82,visible:true,asset:ink,mask}]};
+  // Keep Paint applies to free edits on UV 1 as well as to automatic packs.
+  // Scale all six islands on the first M-01 part within their existing space.
+  commit(id,initial.revision,d=>{
+    for(const e of entries)d.paint.assets[e.id]=e;
+    d.paint.textureLayout??={};
+    d.paint.textureLayout[material]={size,tiles:[{...page,number:1001}]};
+    return d;
+  },'Manual tile test');
+  const start=read(id),original=await load(start),coordinates=corners(original[0]);
+  const center=points=>points.reduce(([u,v],[x,y])=>[u+x/points.length,v+y/points.length],[0,0]);
+  const pivot=center(coordinates),startPixels=await sharp(file(start,asset)).ensureAlpha().raw().toBuffer();
+  const edit=(doc,points)=>editProjectMesh(doc,{revision:doc.revision,operation:{
+    type:'uvEdit',material,keepPaint:true,changes:[{node:p.node,primitive:p.primitive,points}]}
+  });
+  const move=(origin,target,scale)=>p.vertices.map(([u,v],i)=>[i,
+    target[0]+(u-origin[0])*scale,target[1]+(v-origin[1])*scale]);
+  const clash=move(center(coordinates.slice(0,3)),center(corners(original[1]).slice(0,3)),.1);
+  await assert.rejects(edit(start,clash),/会覆盖未移动面/);
+  const withNormals=structuredClone(start);
+  withNormals.paint.textureLayout[material].tiles[0].maps.normal={asset:roughness};
+  await assert.rejects(edit(withNormals,move(pivot,[.5,.5],-.4)),/法线贴图方向/);
+  assert.deepEqual(read(id),start);
+  await edit(start,move(pivot,pivot,.65));
+  const scaled=read(id),scaledLayout=await load(scaled);
+  const mapped=scaled.paint.textureLayout[material].tiles[0];
+  const current=await sharp(file(scaled,mapped.asset)).ensureAlpha().raw().toBuffer();
+  const drift=error(original,scaledLayout,startPixels,current,1001);
+  console.log('M-01 1001 manual scale',drift);
+  assert.ok(drift.worst<=2&&error(original,scaledLayout,startPixels,startPixels,1001).worst>20);
+  for(const [i,key] of bindings(mapped).entries())assert.notEqual(key,entries[i].id);
+  assert.deepEqual(scaledLayout.slice(1),original.slice(1));
+  travel(id,scaled.revision,'undo');
+  assert.deepEqual(read(id).paint,start.paint);
+  const relax={type:'uvRelax',material,selected:[],pins:[],keepPaint:true};
+  await editProjectMesh(read(id),{revision:read(id).revision,operation:relax});
+  const relaxed=read(id);
+  assert.notEqual(relaxed.paint.textureLayout[material].tiles[0].asset,asset);
+  assert.ok(relaxed.paint.uvTransfers.some(t=>t.material===material));
+  assert.ok(relaxed.paint.uvTransfers.some(t=>t.tileMaterial===material&&t.tile===1001));
+  travel(id,relaxed.revision,'undo');
+  assert.deepEqual(read(id).paint,start.paint);
+  travel(id,read(id).revision,'undo');
+  assert.deepEqual(read(id).paint,initial.paint);
+  const changes=[{node:p.node,primitive:p.primitive,points:p.vertices.map(([u,v],i)=>[i,u+1,v-1])}];
+  await editProjectMesh(read(id),{operation:{type:'uvEdit',material,changes,udim:true},revision:read(id).revision});
   commit(id,read(id).revision,d=>{
     for(const e of entries)d.paint.assets[e.id]=e;
     d.paint.textureLayout??={};
     d.paint.textureLayout[material]={size:4096,tiles:[{number:1002,size,asset},
-      {number:tile,size,asset,maps:{roughness:{asset:roughness},metallic:{color:'#878787'}},
-       layers:[{source,channel:'color',mode:'paint',opacity:82,visible:true,asset:ink,mask}]}]};
+      {...page,number:tile}]};
     return d;
   },'M-01 tile test');
   const before=read(id),old=await load(before),pixels=await colors(before);

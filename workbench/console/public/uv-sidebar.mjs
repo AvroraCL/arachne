@@ -24,7 +24,7 @@ export function createUVSidebar({resolution,pages,options,cursor,button,make,tog
   };
   const check=(parent,key,title)=>{
     const input=field(parent,title,{type:'checkbox'},()=>toggle(key));
-    if(key==='keepPaint')input.title='仅支持 0–1 范围内的涂装转移，跨瓦片移动前请关闭';
+    if(key==='keepPaint')input.title='仅限 UV 1 的 1001 瓦片，包含独立贴图和蒙版。其他瓦片请用自动打包。';
     toggles.push([input,key]);
   };
   const unit=i=>options.pixelUnits?resolution(i):1;

@@ -85,14 +85,18 @@ function remember(paint,material,plan,origins,output){
 }
 
 export function tileTransferPlan(doc,op){
-  if(op?.type!=='uvAtlas'||op.transferTile!==true)return;
-  const {tile:number,size,material}=op;
+  const manual=(op?.type==='uvEdit'||op?.type==='uvRelax')&&op.keepPaint===true&&(op.set??0)===0;
+  if(!manual&&(op?.type!=='uvAtlas'||op.transferTile!==true))return;
+  // Free edits already validate their source and destination in 1001.
+  // They have no guaranteed gutter, so never bleed into adjacent charts.
+  const {size,material}=op,number=manual?1001:op.tile;
   const layout=textureLayout(doc,material),side=tileSize(layout,number);
-  if(!Array.isArray(size)||size[0]!==side||size[1]!==side)throw Error('瓦片尺寸已改变，请重新预览');
+  if(!manual&&(!Array.isArray(size)||size[0]!==side||size[1]!==side))throw Error('瓦片尺寸已改变，请重新预览');
   const tile=layout.tiles.find(t=>t.number===number);
-  const warning=tilePaintWarning(tile,op);
+  const warning=!manual&&tilePaintWarning(tile,op);
   if(warning)throw Error(warning);
   const assets=[...new Set(tilePaintBindings(tile).map(([obj,key])=>obj[key]))];
+  if(!assets.length&&manual)return;
   if(!assets.length)throw Error('当前瓦片没有独立贴图');
   for(const id of assets){
     const item=registered(doc,id);
@@ -100,7 +104,8 @@ export function tileTransferPlan(doc,op){
       throw Error('瓦片贴图登记无效');
     if(item.width!==side||item.height!==side)throw Error('独立贴图与瓦片分辨率不同，请先统一尺寸');
   }
-  const plan={side,assets:assets.sort(),tile:number,margin:op.margin,remember:true};
+  const plan={side,assets:assets.sort(),tile:number,margin:manual?1:op.margin,remember:true,manual,
+    tangents:!!tile.maps?.normal?.asset};
   resume(doc,material,plan);
   return plan;
 }

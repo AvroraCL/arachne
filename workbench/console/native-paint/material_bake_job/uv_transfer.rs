@@ -64,39 +64,62 @@ fn decode(data: &str) -> Result<Vec<Point>> {
 fn edge(a: Point, b: Point, p: Point) -> f64 {
     (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
 }
+// Share the exact same texel-center and edge decisions between projection
+// and the stationary-face protection used by free UV edits.
+fn visit_face(
+    to: &[Point],
+    side: usize,
+    mut emit: impl FnMut(usize, [f64; 3]) -> Result<()>,
+) -> Result<()> {
+    let s = side as f64;
+    let [a, b, c] = [0, 1, 2].map(|i| [to[i][0] * s - 0.5, (1. - to[i][1]) * s - 0.5]);
+    let det = edge(a, b, c);
+    if det.abs() < 1e-12 {
+        return Ok(());
+    }
+    let span = |i: usize| {
+        let low = a[i].min(b[i]).min(c[i]).ceil() as usize;
+        let high = a[i].max(b[i]).max(c[i]).floor().min(s - 1.) as usize;
+        low..=high
+    };
+    for y in span(1) {
+        for x in span(0) {
+            let p = [x as f64, y as f64];
+            let u = edge(b, c, p) / det;
+            let v = edge(c, a, p) / det;
+            let w = 1. - u - v;
+            if u.min(v).min(w) < -1e-8 {
+                continue;
+            }
+            emit(y * side + x, [u, v, w])?;
+        }
+    }
+    Ok(())
+}
 impl Lookup {
     fn new(src: &[Point], dst: &[Point], side: usize) -> Result<Self> {
+        Self::mapped(src, dst, side, |_, _, _, _| Ok(()))
+    }
+    fn mapped(
+        src: &[Point],
+        dst: &[Point],
+        side: usize,
+        mut check: impl FnMut(usize, [f64; 3], [u16; 2], [u16; 2]) -> Result<()>,
+    ) -> Result<Self> {
         if src.len() != dst.len() {
             return Err("UV 对应表面数不匹配".into());
         }
         let mut cells = vec![[EMPTY; 2]; side * side];
-        let s = side as f64;
         for (from, to) in src.chunks_exact(3).zip(dst.chunks_exact(3)) {
-            let [a, b, c] = [0, 1, 2].map(|i| [to[i][0] * s - 0.5, (1. - to[i][1]) * s - 0.5]);
-            let det = edge(a, b, c);
-            if det.abs() < 1e-12 {
-                continue;
-            }
-            let span = |i: usize| {
-                let low = a[i].min(b[i]).min(c[i]).ceil() as usize;
-                let high = a[i].max(b[i]).max(c[i]).floor().min(s - 1.) as usize;
-                low..=high
-            };
-            for y in span(1) {
-                for x in span(0) {
-                    let p = [x as f64, y as f64];
-                    let u = edge(b, c, p) / det;
-                    let v = edge(c, a, p) / det;
-                    let w = 1. - u - v;
-                    if u.min(v).min(w) < -1e-8 {
-                        continue;
-                    }
-                    cells[y * side + x] = [0, 1].map(|j| {
-                        let value = u * from[0][j] + v * from[1][j] + w * from[2][j];
-                        (value.clamp(0., 1.) * SCALE).round() as u16
-                    });
-                }
-            }
+            visit_face(to, side, |index, weights @ [u, v, w]| {
+                let next = [0, 1].map(|j| {
+                    let value = u * from[0][j] + v * from[1][j] + w * from[2][j];
+                    (value.clamp(0., 1.) * SCALE).round() as u16
+                });
+                check(index, weights, cells[index], next)?;
+                cells[index] = next;
+                Ok(())
+            })?;
         }
         Ok(Self { cells, side })
     }
