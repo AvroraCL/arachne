@@ -40,6 +40,11 @@ pub(super) struct Change {
     object: String,
     kind: Kind,
 }
+impl Change {
+    pub(super) fn verified_motion(&self) -> bool {
+        self.kind == Kind::Positions
+    }
+}
 pub(super) type Changes = BTreeMap<usize, Change>;
 
 fn uv_matches([u, v]: [f64; 2], [r, s]: [f64; 2]) -> bool {

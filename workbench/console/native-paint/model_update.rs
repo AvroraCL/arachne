@@ -225,7 +225,7 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
             with_registered_geometry(&source.review_source, Some((&old_sha, INVALID_HISTORY)), |old| {
                 with_registered_geometry(&model, None, |new| {
                     if !request.animation_vertices.is_empty() {
-                        animation = animation_transfer::plan(old, new, request.animation_vertices)?;
+                        animation = animation_transfer::plan(old, new, request.animation_vertices, changes.as_ref())?;
                     }
                     if !slots.is_empty() {
                         transfers.extend(reprojection::plan(old, new, &slots, request.transfer_preview, restored_order)?);

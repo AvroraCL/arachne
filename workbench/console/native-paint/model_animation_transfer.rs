@@ -1,6 +1,6 @@
 //! Sparse rig bindings address vertices across all primitives of one object.
 //! Keep unchanged offsets cheap; never identify a joint by nearest position.
-use super::Result;
+use super::{reorder, Result};
 use crate::glb_registration::display_label;
 use crate::registered_glb::{RegisteredGlb, ValidPrimitive};
 use serde::Deserialize;
@@ -27,12 +27,22 @@ struct Node {
     name: Option<String>,
 }
 
+// Only Blender's verified position-only edits have a second proof of
+// correspondence when shading has split a vertex. A stacked UV may identify
+// more than one original vertex. Never pick one by proximity.
+fn uv_key(mesh: &ValidPrimitive<'_>, index: usize) -> std::result::Result<[u64; 2], &'static str> {
+    let uv = mesh.uv.as_ref().ok_or("缺少移动顶点的 UV")?;
+    Ok(uv
+        .vector::<2>(index)
+        .map(|v| if v == 0. { 0 } else { v.to_bits() }))
+}
+
 fn changed_rows(
     before: &ValidPrimitive<'_>,
     after: &ValidPrimitive<'_>,
     bound: &[usize],
-    start: usize,
-    dest: usize,
+    (start, dest): (usize, usize),
+    verified_motion: bool,
     changes: &mut Vec<(usize, usize)>,
     welds: &mut BTreeSet<(usize, usize)>,
 ) -> std::result::Result<(), &'static str> {
@@ -54,11 +64,18 @@ fn changed_rows(
     // unbound source corner too (including one earlier in the index stream).
     let mut targets = BTreeMap::new();
     let mut seen = BTreeSet::new();
+    let mut moved = HashMap::new();
     for (a, b) in before.vertex_order().zip(after.vertex_order()) {
+        let has_binding = bound.binary_search(&(a + start)).is_ok();
         if before.positions.vector::<3>(a) != after.positions.vector::<3>(b) {
-            return Err("顶点顺序和对应位置同时变化");
+            if !verified_motion {
+                return Err("顶点顺序和对应位置同时变化");
+            }
+            if has_binding {
+                moved.insert(uv_key(after, b)?, a);
+            }
         }
-        if bound.binary_search(&(a + start)).is_ok() {
+        if has_binding {
             targets.insert(b, a);
             seen.insert(a);
         }
@@ -66,8 +83,14 @@ fn changed_rows(
     if seen.len() != bound.len() {
         return Err("有绑定的顶点未出现在三角面中");
     }
+    if !moved.is_empty() && !reorder::same_uv(before, after) {
+        return Err("移动顶点的 UV 已变化");
+    }
     let mut extra = BTreeSet::new();
     for (a, b) in before.vertex_order().zip(after.vertex_order()) {
+        if !moved.is_empty() && moved.get(&uv_key(after, b)?).is_some_and(|&old| old != a) {
+            return Err("移动的绑定顶点共用 UV，请先保留原拓扑");
+        }
         let Some(&owner) = targets.get(&b) else {
             continue;
         };
@@ -105,6 +128,7 @@ pub(super) fn plan(
     old: &RegisteredGlb<'_>,
     new: &RegisteredGlb<'_>,
     mut bound: Requests,
+    checked: Option<&reorder::Changes>,
 ) -> Result<Plan> {
     let mut plan = Plan::default();
     let scene: Scene = serde_json::from_slice(old.metadata)?;
@@ -135,7 +159,10 @@ pub(super) fn plan(
         if !keys.is_empty() {
             let changes = plan.remap.entry(name.clone()).or_default();
             let welds = plan.welds.entry(name.clone()).or_default();
-            changed_rows(&before, &after, keys, *start, *dest, changes, welds)
+            let verified = checked
+                .and_then(|edits| edits.get(&left.node))
+                .is_some_and(reorder::Change::verified_motion);
+            changed_rows(&before, &after, keys, (*start, *dest), verified, changes, welds)
                 .map_err(|reason| format!(
                 "「{}」图元 #{} {}，无法确认骨骼权重或形态偏移。请保留三角面顺序，分开更新顶点位置与拓扑",
                 display_label(name),left.primitive,reason))?;

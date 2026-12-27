@@ -16,7 +16,7 @@ import {transferReport} from '../public/model-transfer-report.mjs';
 await using tmp=await createTestRun('m01-blender-rework-');
 const before=await openM01Fixture(tmp.path);
 const {read,travel,commit}=await import('../store.mjs');
-const {updateProjectGlb}=await import('../model-registration.mjs');
+const {updateProjectGlb,importModelProject}=await import('../model-registration.mjs');
 const original=await fs.readFile(before.source.reviewSource),old=unpack(original).doc;
 const edited=process.argv[2]||path.join(tmp.path,'blender.glb');
 const moved=process.argv[2]?process.argv[3]:edited+'-moved.glb';
@@ -24,6 +24,7 @@ const mapped=process.argv[2]?process.argv[4]:edited+'-uv.glb';
 const slots=process.argv[2]?process.argv[5]:edited+'-slots.glb';
 const parent=process.argv[2]?process.argv[6]:edited+'-parent.glb';
 const child=process.argv[2]?process.argv[7]:edited+'-child.glb';
+const rigged=process.argv[2]?process.argv[8]:edited+'-rig.glb';
 if(!process.argv[2]){
   await promisify(execFile)(process.env.ARACHNE_BLENDER||'blender',
     ['-b','-t','2','--factory-startup','--disable-autoexec','--python-exit-code','1','--python-expr',`
@@ -45,6 +46,12 @@ assert 'FINISHED' in bpy.ops.export_scene.gltf(filepath=target+'-uv.glb')
 mesh.uv_layers.active.data[0].uv.x=saved_u
 mesh.update()
 service=bpy.data.objects['Service']
+old_x=service.data.vertices[0].co.x
+service.data.vertices[0].co.x+=.00001
+service.data.update()
+assert 'FINISHED' in bpy.ops.export_scene.gltf(filepath=target+'-rig.glb')
+service.data.vertices[0].co.x=old_x
+service.data.update()
 bpy.context.view_layer.objects.active=service
 service.active_material_index=0
 assert 'FINISHED' in bpy.ops.object.material_slot_move(direction='DOWN')
@@ -162,6 +169,47 @@ for(const [name,input] of [['RigRoot',parent],['Service',child]]){
     });
   }
   assert.deepEqual(read(before.id),before);
+}
+if(rigged){
+  const {runPaintCommands,verifyPaint}=await import('../paint.mjs');
+  const {forkProject}=await import('../store.mjs');
+  const data=await fs.readFile(rigged);
+  const clip={start:1,end:4,fps:24,tracks:[],
+    bones:[{id:'B',name:'Hatch',object:'Service',head:[0,0,0],tail:[1,0,0],weight:0,weights:{0:.5,216:.7}}],
+    shapes:[{id:'S',name:'Open',object:'Service',deltas:{0:[.1,0,0],216:[0,.1,0]}}]};
+  const animate=d=>runPaintCommands(d,{revision:d.revision,operations:[{op:'animation',clip}]});
+  const rig=await animate(await forkProject(before.id,before,'M-01 rig',{copyPaintAssets:true}));
+  await fs.writeFile(file,data);
+  const check=await send('preview',rig);
+  assert.equal(check.remappedObjects,1);
+  assert.equal(check.orderChanges[3].kind,'positions');
+  const result=await send(check.token,rig);
+  await verifyPaint(result);
+  const {doc}=unpack(await fs.readFile(result.source.reviewSource));
+  const layer=doc.meshes[doc.nodes[3].mesh].primitives[0];
+  const offset=doc.accessors[layer.attributes.POSITION].count;
+  assert.ok(offset>216,'Expected Blender shading splits on Service');
+  assert.deepEqual(result.paint.animation.bones[0].weights,{0:.5,[offset]:.7});
+  assert.deepEqual(result.paint.animation.shapes[0].deltas,{0:[.1,0,0],[offset]:[0,.1,0]});
+  report.rig={start:216,offset};
+  travel(result.id,result.revision,'undo');
+  assert.deepEqual(read(result.id).paint,rig.paint);
+  // The last face corner and the moved corner share UVs but occupy
+  // different positions. A matching order alone cannot identify this edit.
+  function overlap(bytes){
+    const m=unpack(bytes),out=writer(m.doc,m.bin);
+    const part=m.doc.meshes[m.doc.nodes.find(n=>n.name==='Service').mesh].primitives[0];
+    const uv=rows(m,part.attributes.TEXCOORD_0,'VEC2'),indices=rows(m,part.indices,'SCALAR',true);
+    uv[indices.at(-1)]=uv[indices[0]];
+    part.attributes.TEXCOORD_0=out.attribute(uv.flat(),'VEC2',5126);
+    return out.finish();
+  }
+  await fs.writeFile(file,overlap(original));
+  const base=await importModelProject(file,await fs.mkdtemp(path.join(tmp.path,'uv-')),'glb',{name:'M-01 stacked UV'});
+  const stacked=await animate(base);
+  await fs.writeFile(file,overlap(data));
+  await assert.rejects(send('preview',stacked),/Service.*共用 UV/);
+  assert.deepEqual(read(stacked.id),stacked);
 }
 // The receipt is bounded even when every object changed. It must still
 // report how many objects changed and check all the painted faces.
