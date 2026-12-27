@@ -78,9 +78,19 @@ try{
   await dialog.getByRole('button',{name:'纵向'}).click();
   assert.deepEqual([await width.inputValue(),await height.inputValue()],['1080','1920']);
   assert.equal(await dialog.getByRole('button',{name:/全高清/}).getAttribute('aria-pressed'),'true');
-  for(const button of [dialog.getByRole('button',{name:/全高清/}),dialog.getByRole('button',{name:'纵向'}),dialog.getByRole('button',{name:'创建',exact:true})]){
-    const background=await button.evaluate(el=>getComputedStyle(el).backgroundColor);
-    assert.match(background,/^rgba?\((\d+), \1, \1(?:, [\d.]+)?\)$/,'neutral button surface: '+background);
+  // An active preset and orientation use the workbench selection colors.
+  // Keep the pointer off the controls when measuring their resting state.
+  await dialog.locator('h3').hover();
+  await dialog.evaluate(el=>Promise.allSettled(el.getAnimations({subtree:true})
+    .filter(a=>a instanceof CSSTransition).map(a=>a.finished)));
+  for(const [name,color] of [[/全高清/,'var(--chrome-item-selected)'],['纵向','var(--chrome-selected)'],['创建','#dedede']]){
+    const [background,expected]=await dialog.getByRole('button',{name,exact:true}).evaluate((el,color)=>{
+      const probe=document.createElement('span');
+      probe.style.backgroundColor=color;el.append(probe);
+      const values=[el,probe].map(item=>getComputedStyle(item).backgroundColor);
+      probe.remove();return values;
+    },color);
+    assert.equal(background,expected,'new image control '+name);
   }
   await page.setViewportSize({width:540,height:680});
   const presets=await dialog.getByRole('region',{name:'画布预设'}).boundingBox();
@@ -746,10 +756,12 @@ assert np.array_equal(half,np.asarray(Image.fromarray(ext).resize((1152,256),Ima
   await canvas.focus();await page.keyboard.press(mod+'+z');await saved('撤销标题修改');
   assert.deepEqual(image().layers,originalLayers);
   assert.equal(await page.getByRole('button',{name:'图像颜色空间',exact:true}).count(),0);
-  await page.getByText('工程工作空间 · Display P3',{exact:true}).waitFor();
+  await page.getByText(/^工程工作空间\s+Display P3$/).waitFor();
   await editor.getByRole('button',{name:'应用至材质',exact:true}).click();await saved('绑定非方形颜色通道');
   await page.locator('[data-area-mode=material]').click();
-  await page.locator('.editor-viewport[data-rendered-paint-revision="'+doc.revision+'"][data-rendered-paint-resolution="4096"]').first().waitFor({timeout:90000});
+  // The viewport keeps a smaller proxy for auxiliary channels even after
+  // the original 4K color texture is resident. Check the bound channel itself.
+  await page.locator('.editor-viewport[data-rendered-paint-revision="'+doc.revision+'"][data-rendered-paint-draft="false"][data-texture-color="4096"]').first().waitFor({timeout:90000});
   const preview=await fetch(base+paint+'/live',{method:'POST',headers,body:JSON.stringify({revision:doc.revision,resolution:256,format:'pbr8'})});
   assert.equal(preview.status,200);
   await fs.writeFile(path.join(data,'preview.raw'),Buffer.from(await preview.arrayBuffer()));

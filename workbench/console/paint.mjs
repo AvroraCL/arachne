@@ -1893,7 +1893,7 @@ export async function importDocumentPhoto(doc,request){
     const label=(name.replace(/\.[^.]*$/,'')||'导入图片')+'.png';
     const current=read(doc.id);
     const target={...request,imageLayer:{...imageLayer,scale:imageLayer.scale??photo.scale}};
-    return applyImportedPaint(current,target,stagedPaintAsset(current,stage,photo,label));
+    return importPreparedPaint(current,{...target,name:label},stage,photo);
   });
 }
 function pngIntakeArgs(doc,{imageLayer},stage,command){
