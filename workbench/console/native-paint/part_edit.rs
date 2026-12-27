@@ -69,11 +69,36 @@ fn selection(doc: &Value, plan: &ScenePlan, names: &[String]) -> Result<Vec<usiz
     if names.is_empty() {
         return Err("请指定物体".into());
     }
-    let ids: Vec<_> = names
-        .iter()
-        .map(|n| find(doc, plan, n))
-        .collect::<Result<_>>()?;
-    if ids.iter().collect::<HashSet<_>>().len() != ids.len() {
+    if let [name] = names {
+        return Ok(vec![find(doc, plan, name)?]);
+    }
+    // Index only requested labels. Scan active nodes once even when a model
+    // contains thousands of instances. Resolve in request order so ambiguous
+    // and missing names still fail on the same first argument.
+    enum Hit {
+        Missing,
+        Unique(usize),
+        Ambiguous,
+    }
+    let mut requested: HashMap<_, _> = names.iter().map(|n| (n.as_str(), Hit::Missing)).collect();
+    for node in &plan.nodes {
+        let Some(name) = doc["nodes"][node.id]["name"].as_str() else { continue };
+        if let Some(hit) = requested.get_mut(name) {
+            *hit = match hit {
+                Hit::Missing => Hit::Unique(node.id),
+                _ => Hit::Ambiguous,
+            };
+        }
+    }
+    let mut ids = Vec::with_capacity(names.len());
+    for name in names {
+        match requested[name.as_str()] {
+            Hit::Unique(id) => ids.push(id),
+            Hit::Missing => return Err(format!("找不到物体 {name}").into()),
+            Hit::Ambiguous => return Err(format!("物体重名 {name}").into()),
+        }
+    }
+    if requested.len() != names.len() {
         return Err("重复选择了同一物体".into());
     }
     Ok(ids)
@@ -759,6 +784,26 @@ mod tests {
     use super::*;
     use crate::glb_binary::{split_glb, write_glb_stream};
     use std::fs;
+
+    #[test]
+    fn batch_lookup_preserves_order_and_rejects_missing_or_ambiguous_labels() {
+        let mut bytes = Vec::new();
+        crate::primitive_glb::write_primitive_glb("cube", "Body", &mut bytes).unwrap();
+        let (meta, _) = split_glb(&bytes).unwrap();
+        let mut doc: Value = serde_json::from_slice(meta).unwrap();
+        doc["scenes"][0]["nodes"] = json!([0, 1, 2, 3]);
+        doc["nodes"] = json!([
+            {"name":"Top","mesh":0}, {"name":"A","mesh":0},
+            {"name":"A","mesh":0}, {"name":"Base","mesh":0},
+            {"name":"Top","mesh":0}
+        ]);
+        let scene = ScenePlan::parse(&serde_json::to_vec(&doc).unwrap(), false).unwrap();
+        let pick = |a: &str, b: &str| selection(&doc, &scene, &[a.into(), b.into()]);
+        assert_eq!(pick("Base", "Top").unwrap(), [3, 0]);
+        assert_eq!(pick("A", "B").unwrap_err().to_string(), "物体重名 A");
+        assert_eq!(pick("B", "A").unwrap_err().to_string(), "找不到物体 B");
+        assert_eq!(pick("Top", "Top").unwrap_err().to_string(), "重复选择了同一物体");
+    }
 
     #[test]
     fn shared_mesh_reports_each_fork_user_once_including_instances() {
