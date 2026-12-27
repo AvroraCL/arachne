@@ -49,7 +49,7 @@ async function handleJob({file,request,output,baked,rigOwners}){
   }
   const trace=rigOwners?.length?traceRigOperation(bytes,request,rigOwners):undefined;
   const result=await evaluateMesh(bytes,request,bakedBytes,session,trace);
-  if(request.preview&&request.operation?.type==='uvAtlas')return result;
+  if(request.preview&&['uvAtlas','uvRelax'].includes(request.operation?.type))return result;
   if(request.preview){
     const parts=result.visibleParts.map(({node,primitive,mesh,packed,materialName,replaceNode})=>({
       node,primitive,materialName,replaceNode,...(packed??previewGeometry(mesh,binary||request.previewEncoding==='indexed32',binary))

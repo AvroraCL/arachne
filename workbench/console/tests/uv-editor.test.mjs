@@ -403,7 +403,23 @@ test('native UV relaxation respects pins and restores the center of a distorted 
   const bytes=out.finish(),read=b=>readUVLayout(unpack(b),material).layout[0].vertices;
   const before=read(bytes),center=before.findIndex(p=>p[0]>.6&&p[0]<.8);
   const operation={type:'uvRelax',material,selected:[],pins:before.map((_,i)=>i).filter(i=>i!==center)};
+  const preview=await evaluateMesh(bytes,{operation,preview:true,uvSize:[2048,2048]});
+  assert.equal(preview.moved,1);
+  assert.equal(preview.faces,4);
+  assert.ok(preview.after.mean<preview.before.mean);
+  assert.ok(preview.after.peak<1.001);
+  assert.equal(preview.after.severe,0);
+  assert.equal(preview.after.invalid,0);
+  const blocked=await evaluateMesh(bytes,{operation:{...operation,pins:[center]},preview:true});
+  assert.equal(blocked.moved,0);
+  assert.equal(blocked.before.mean,null);
+  assert.deepEqual(blocked.changes,[]);
+  const wide=await evaluateMesh(bytes,{operation,preview:true,uvSize:[4096,2048]});
+  assert.ok(Math.abs(wide.after.mean-2)<.001);
+  await assert.rejects(evaluateMesh(bytes,{operation,preview:true,uvSize:[4096,0]}),/尺寸无效/);
   const after=read((await evaluateMesh(bytes,{operation})).bytes);
+  assert.deepEqual(after,read((await evaluateMesh(bytes,{operation:{
+    type:'uvEdit',material,changes:preview.changes,udim:true}})).bytes));
   for(const i of operation.pins)assert.deepEqual(after[i],before[i]);
   assert.ok(after[center].every(v=>Math.abs(v-.5)<.001));
   await assert.rejects(evaluateMesh(bytes,{operation:{...operation,pins:[center]}}),/内部顶点/);

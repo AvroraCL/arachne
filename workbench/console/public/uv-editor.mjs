@@ -6,6 +6,7 @@ import {createUVSidebar} from './uv-sidebar.mjs';
 import {chromeButton,createContextActions,setShortcutHints} from './area-chrome.mjs';
 import {uvTopology,restoreUVSelection,pickUV,uvBounds,uvTransform,readLinkedUV,modelSelectionFromUV} from './uv-topology.mjs';
 import {drawUVOverlay,disposeUVOverlay,exportUVLayout} from './uv-overlay.mjs';
+import {showUVRelax} from './uv-relax-dialog.mjs';
 import {showUVAtlas} from './uv-atlas-dialog.mjs';
 import {markLimit} from './marking-layer.mjs';
 import {showArrangeDialog} from './arrange-dialog.mjs';
@@ -174,14 +175,31 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(mode!==0){mode=0;ctx.onChange();}
     setSelection([...pins]);
   }
-  async function editSet(copy){
-    const set=copy?sets.length:uvSet;
+  function relax(){
+    if(!mesh||pending||drag||transform||bridge.busy())return;
+    const before=mesh,origin=project.origin(),snapshot=pins,size=[resolution(),resolution(1)];
+    const operation={type:'uvRelax',material:material(),set:uvSet,selected:[...vertices],pins:[...pins],keepPaint:keepPaint()};
+    showUVRelax({material:operation.material,set:uvSet,layout:mesh.layout,size,selected:vertices.size,signal,focus,
+      preview:()=>bridge.editMesh(origin,{operation,preview:true,uvSize:size}),
+      async commit(changes){
+        const current=project.origin();
+        if(current.id!==origin.id||current.revision!==origin.revision||mesh!==before||snapshot!==pins||
+            operation.set!==uvSet||operation.material!==material())throw Error('工程或固定点已变化，请重新预览松弛');
+        restore={mesh,ids:[...selected],mode,uvSet,name:material()};pending=true;refresh();
+        try{
+          await bridge.editMesh(origin,{operation:{type:'uvEdit',set:uvSet,material:operation.material,
+            changes,udim:!operation.keepPaint,keepPaint:operation.keepPaint}});
+        }finally{pending=false;restore=null;if(!signal.aborted)refresh();}
+      }
+    });
+  }
+  async function copySet(){
+    const set=sets.length;
     pending=true;
     try{
-      const operation=copy?{type:'uvCopy',set,from:uvSet,material:material()}:
-        {type:'uvRelax',material:material(),set,selected:[...vertices],pins:[...pins],keepPaint:keepPaint()};
+      const operation={type:'uvCopy',set,from:uvSet,material:material()};
       await bridge.editMesh(project.origin(),{operation});
-      if(copy)chooseChannel(set);
+      chooseChannel(set);
     }catch(e){ctx.error(e);}
     finally{pending=false;refresh();}
   }
@@ -189,11 +207,11 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const enabled=!!vertices.size&&!pending;
     const available=!!mesh&&!pending&&!transform&&!drag;
     return [...sets.map(i=>command('UV '+(i+1)+(i?'':'（涂装）'),()=>chooseChannel(i),'',available,i===uvSet?'eye':'uv')),
-      command('复制为新 UV 通道',()=>editSet(true),'',available&&sets.length<8),null,
+      command('复制为新 UV 通道',copySet,'',available&&sets.length<8),null,
       command('固定所选顶点',()=>pin(true),'P',available&&enabled,'pin'),
       command('取消固定所选',()=>pin(false),'Alt P',available&&enabled&&!!pins.size),
       command('清除固定点',()=>pin(false,true),'',available&&!!pins.size),
-      command('松弛 UV',()=>editSet(false),'',available),null,
+      command('松弛 UV',relax,'',available),null,
       command('自动展开…',()=>atlas('unwrap'),'U',available,'uv'),
       command('自动打包…',()=>atlas('pack'),'Ctrl P',available,'grid'),null,
       command('移动',()=>beginTransform('move'),'G',enabled,'move'),command('旋转',()=>beginTransform('rotate'),'R',enabled,'rotate'),

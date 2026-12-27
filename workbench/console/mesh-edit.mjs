@@ -136,7 +136,7 @@ export async function editProjectMesh(doc,request,beforeCommit){
       ...(clip.shapes??[]).map(s=>s.object)
     ])]:undefined;
     const result=await runMeshJob({file,request,output,baked,rigOwners});
-    if(readUV||request.preview&&request.operation?.type==='uvAtlas')return result;
+    if(readUV||request.preview&&['uvAtlas','uvRelax'].includes(request.operation?.type))return result;
     if(request.preview){
       const layers=new Set();
       for(const {materialName} of result.parts){

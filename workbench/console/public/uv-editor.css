@@ -131,3 +131,10 @@ label.uv-mirror input{width:6em;min-width:0}
 @container (max-width:220px){
   #workspace .editor-area[data-editor=uv]>.area-header{gap:2px;padding-inline:2px}
 }
+
+.uv-relax-dialog [hidden]{display:none}
+.uv-relax-dialog table{width:100%;border-spacing:0;font-variant-numeric:tabular-nums}
+.uv-relax-dialog :is(th,td){text-align:right;padding:4px 0}
+.uv-relax-dialog :is(th,td):first-child{text-align:left}
+.uv-relax-dialog th{font-weight:400;color:#bcbcbc}
+.uv-relax-dialog td:last-child{color:#ffbc7d}

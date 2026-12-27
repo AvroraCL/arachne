@@ -532,6 +532,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
   const set=request.operation?.set??0,copy=request.operation?.type==='uvCopy';
   const atlas=request.operation?.type==='uvAtlas',uvEdit=copy||atlas||relax||request.operation?.type==='uvEdit';
   const target=uvEdit&&bakedBytes?unpack(bakedBytes):current;
+  if(relax&&request.preview)return relaxUV(current,request.operation,target,request.uvSize??[4096,4096]);
   if(relax)request={...request,operation:relaxUV(current,request.operation,target)};
   if(atlas&&request.preview)return planUVAtlas(target,request.operation,true);
   if(uvEdit&&(request.index!=null||request.beforeModifiers||request.preview))throw Error('UV 调整只能用于当前网格');

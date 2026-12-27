@@ -1,5 +1,8 @@
 // Jacobi relaxation on UV vertices. A seam is two vertices even when XYZ agrees.
-use serde::Deserialize;
+#[allow(dead_code)]
+#[path = "texel_density.rs"]
+mod texel_density;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     io::{Read, Write},
@@ -12,6 +15,7 @@ struct Input {
     corners: Vec<usize>,
     movable: Vec<usize>,
     pins: Vec<usize>,
+    preview: Option<[u32; 2]>,
 }
 fn area(p: &[[f64; 2]], t: &[usize]) -> f64 {
     let [a, b, c] = [p[t[0]], p[t[1]], p[t[2]]];
@@ -25,6 +29,7 @@ pub fn run(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::erro
         corners,
         movable,
         pins,
+        preview,
     } = serde_json::from_reader(input)?;
     let n = points.len();
     if positions.len() != n
@@ -83,6 +88,7 @@ pub fn run(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::erro
         neighbors[a].push((b, w));
         neighbors[b].push((a, w));
     }
+    let original = preview.map(|_| points.clone());
     let mut next = points.clone();
     for _ in 0..12 {
         for i in 0..n {
@@ -120,5 +126,81 @@ pub fn run(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::erro
         }
         std::mem::swap(&mut points, &mut next);
     }
+    if let (Some(size), Some(original)) = (preview, original) {
+        if !size.iter().all(|n| (1..=65536).contains(n)) {
+            return Err("贴图尺寸无效".into());
+        }
+        let changes = measure(
+            &positions,
+            &corners,
+            &original,
+            &mut points,
+            size.map(f64::from),
+        );
+        return Ok(serde_json::to_writer(output, &changes)?);
+    }
     Ok(serde_json::to_writer(output, &points)?)
+}
+
+#[derive(Serialize, Default)]
+struct Stretch {
+    sum: f64,
+    peak: f64,
+    severe: usize,
+    invalid: usize,
+}
+impl Stretch {
+    fn add(&mut self, xyz: [[f64; 3]; 3], uv: [[f64; 2]; 3], size: [f64; 2]) {
+        let pixels = uv.map(|[u, v]| [u * size[0], v * size[1]]);
+        let ratio = texel_density::stretch(xyz, pixels).map(|s| s.0);
+        if let Some(r) = ratio.filter(|s| s.is_finite()) {
+            self.sum += r;
+            self.peak = self.peak.max(r);
+            self.severe += ((r * 1000.).round() >= 1500.) as usize;
+        } else {
+            self.invalid += 1;
+        }
+    }
+}
+
+#[derive(Serialize, Default)]
+struct Preview {
+    points: Vec<(usize, f64, f64)>,
+    faces: usize,
+    before: Stretch,
+    after: Stretch,
+}
+
+// Compare only incident triangles. Averaging over the entire texture set
+// hides local changes, especially when moving a single interior vertex.
+fn measure(
+    positions: &[[f64; 3]],
+    corners: &[usize],
+    original: &[[f64; 2]],
+    relaxed: &mut [[f64; 2]],
+    size: [f64; 2],
+) -> Preview {
+    let mut out = Preview::default();
+    for (i, (old, new)) in original.iter().zip(relaxed.iter_mut()).enumerate() {
+        // Match the edit threshold and glTF float32 write path.
+        if (old[0] - new[0]).abs() + (old[1] - new[1]).abs() <= 1e-7 {
+            *new = *old;
+        } else {
+            *new = new.map(|x| x as f32 as f64);
+        }
+        if old != new {
+            out.points.push((i, new[0], new[1]));
+        }
+    }
+    for tri in corners.chunks_exact(3) {
+        let ids = [tri[0], tri[1], tri[2]];
+        if ids.iter().all(|&i| original[i] == relaxed[i]) {
+            continue;
+        }
+        let xyz = ids.map(|i| positions[i]);
+        out.faces += 1;
+        out.before.add(xyz, ids.map(|i| original[i]), size);
+        out.after.add(xyz, ids.map(|i| relaxed[i]), size);
+    }
+    out
 }
