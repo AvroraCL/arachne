@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import test from 'node:test';
 import {decodeComponent,encodeComponent,workingColorCurve,writeDisplayRGB} from '../public/image-display-rgb.mjs';
 import {bindMoveKernel} from '../public/image-move-kernel.mjs';
-import {selectionBrushMask} from '../public/uv-selection-geometry.mjs';
+import {processRenderOutput,selectionBrushMask} from '../public/uv-selection-geometry.mjs';
 import {boardGuides,guideSpace,guideLine,insertGuide} from '../public/image-guides.mjs';
 
 test('ruler and move guides round-trip in board pixels and migrate once per workspace',()=>{
@@ -124,12 +124,19 @@ test('Rust PNG strips preserve sample bytes, row order and render region alpha',
       const writer=compressed.writable.getWriter();
       const decodedStream=compressed.readable.pipeThrough(new DecompressionStream('deflate'));
       const result=new Response(decodedStream).arrayBuffer();
-      for(let y=0;y<height;y+=2){
-        const rows=Math.min(2,height-y);
-        const start=(height-y-rows)*width*4,end=(height-y)*width*4;
-        const strip=pngStrip(width,rows,!!low,[left,top-y,right,bottom-y],opaque);
-        strip.high.set(high.subarray(start,end));
-        if(low)strip.low.set(low.subarray(start,end));
+      const frame=[width,height];
+      const plan=processRenderOutput({action:'pngStrips',frame,
+        region:{frame,output:frame,crop:false,pixels:[Math.max(0,left),top,right,bottom]}});
+      for(const {read,rows} of plan.strips){
+        // WebGL reads just the intersection into a compact, bottom-up window.
+        const count=read?.[2]??0;
+        const strip=pngStrip(width,rows,!!low,plan.left,count,opaque);
+        assert.equal(strip.high.length,count*rows*4);
+        if(read)for(let row=0;row<rows;row++){
+          const start=((read[1]+row)*width+read[0])*4,end=start+count*4;
+          strip.high.set(high.subarray(start,end),row*count*4);
+          if(low)strip.low.set(low.subarray(start,end),row*count*4);
+        }
         await writer.write(strip.finish());
       }
       await writer.close();
