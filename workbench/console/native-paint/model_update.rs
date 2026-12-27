@@ -73,6 +73,8 @@ struct Request {
     #[serde(default)]
     texture_sets: Vec<String>,
     #[serde(default)]
+    primary_channels: Vec<String>,
+    #[serde(default)]
     surface_bindings: IndexMap<String, Option<Surface>>,
 }
 
@@ -137,6 +139,7 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
         return Err("迁移前请先应用建模变换，并保留材质槽".into());
     }
     config.authored_topology = request.authored_topology;
+    config.primary_channels = request.primary_channels;
     let mut needs_topology = false;
     if let Some(raw) = &request.modeling {
         if !model_state::validate(raw.get().as_bytes(), false) {

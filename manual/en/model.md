@@ -121,7 +121,7 @@ Save a copy, apply pending modeling transforms and update the GLB from the File 
 
 If Arachne reports that the registered model or base image has changed, restore a project backup and update the model through the File menu. Overwriting GLB or PNG files inside the project can break the original projection used by earlier strokes.
 
-If a texture set is no longer paintable, check its UVs and the Unlit setting on the corresponding source material. Keep the transmission channel for glass whose transmission you edited. All existing texture sets must remain editable when the project reopens.
+If a texture set is no longer paintable, check its UVs and the Unlit setting on the corresponding source material. Keep the transmission channel for glass whose transmission you edited. All existing texture sets must remain editable when the project reopens. If switching the primary material to Unlit would disable authored channels such as metallic, roughness or normal, preflight lists the affected channels. This includes content on hidden layers. A primary material with only color and alpha can still switch to Unlit.
 
 For a parent change warning, check the indicated object in Blender. If it was a root object, use Alt+P in Object Mode and choose Clear Parent and Keep Transformation. Exclude any newly added empty parent on export while keeping original objects and meshes.
 

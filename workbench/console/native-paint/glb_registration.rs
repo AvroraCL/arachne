@@ -46,6 +46,8 @@ pub(crate) struct Config {
     pub(crate) reproject: bool,
     pub(crate) retention: Option<Retention>,
     pub(crate) target_material: Option<String>,
+    #[serde(skip)]
+    pub(crate) primary_channels: Vec<String>,
     texture_import: Option<TextureImport>,
     #[serde(skip)]
     repeat_uv: bool,
@@ -278,6 +280,32 @@ impl Replay {
     }
 }
 
+// The primary slot may carry an unlit color texture. Only guard a switch
+// from a lit surface when it would discard authored lighting inputs.
+fn check_primary_shading(config: &Config, old: &Object, metadata: &SceneMetadata) -> Result<()> {
+    let Some(name) = config.target_material.as_ref() else { return Ok(()); };
+    if config.primary_channels.is_empty() || field::<String>(old, "name")?.as_ref() != Some(name) {
+        return Ok(());
+    }
+    let Some(index) = metadata.names.iter().position(|label| label == name) else { return Ok(()); };
+    let unlit = |slot: &Object| -> Result<bool> {
+        Ok(field::<Object>(slot, "extensions")?
+            .is_some_and(|ext| ext.contains_key("KHR_materials_unlit")))
+    };
+    if !unlit(&metadata.materials[index])? || unlit(old)? { return Ok(()); }
+    let channels: Vec<_> = [
+        ("metallic", "金属度"), ("roughness", "粗糙度"), ("normal", "法线"),
+        ("height", "高度"), ("emission", "自发光"), ("ao", "环境遮蔽"), ("transmission", "透射"),
+    ].into_iter().filter_map(|(key, label)| {
+        config.primary_channels.iter().any(|k| k == key).then_some(label)
+    }).collect();
+    if !channels.is_empty() {
+        return Err(format!("主材质「{}」改为无光照后，{}将不再生效。请关闭无光照后重新导出 GLB",
+            display_label(name), channels.join("、")).into());
+    }
+    Ok(())
+}
+
 // Standalone GLB exports from other DCCs have no record of the user's
 // repeat-UV choice. Match it by normalized material name, never by index.
 // An explicit opt-out or a source image with its own sampler takes priority.
@@ -289,6 +317,7 @@ fn prepare_metadata(
     let mut repeating = HashSet::new();
     if let Some(doc) = &original {
         for slot in field::<Vec<Object>>(doc, "materials")?.unwrap_or_default() {
+            check_primary_shading(config, &slot, metadata)?;
             if let Some(extras) = field::<Object>(&slot, "extras")? {
                 if field::<serde_json::Value>(&extras, "arachneRepeatUV")? == Some(json!(true)) {
                     if let Some(name) = field::<String>(&slot, "name")? { repeating.insert(name); }

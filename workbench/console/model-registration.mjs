@@ -3,6 +3,7 @@ import path from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify,isDeepStrictEqual} from 'node:util';
 import {strokeCount} from './public/stroke-blocks.mjs';
+import {paintStackChannels,compileMaterialGraph} from './public/material-graph.mjs';
 import {ROOT,DATA,atomic,forkProject,commit} from './store.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {freezeOriginalBinding,pinSurfaceInputs} from './paint-surface-bindings.mjs';
@@ -150,6 +151,24 @@ export async function registerMeshEdit(doc,revision,input,scratch,weldStart,tran
       retainObjectSettings(next.paint,doc.source.files[doc.source.reviewSource],registered.files[registered.reviewSource],copies);
     }});
 }
+// Default base factors are present even on a color-only project. Report
+// actual authored inputs (including hidden layers) rather than those defaults.
+function primaryInputs(paint,material){
+  const inputs=new Set(paintStackChannels(paint,{includeHidden:true}));
+  for(const tile of paint.textureLayout?.[material]?.tiles??[]){
+    for(const key of Object.keys(tile.maps??{}))inputs.add(key);
+    for(const layer of tile.layers??[])inputs.add(layer.channel);
+  }
+  if(paint.materialGraph){
+    const {nodes}=compileMaterialGraph(paint.materialGraph,paint.assets);
+    for(const node of nodes){
+      if(!['pbr','principled','glass'].includes(node.type))continue;
+      for(const key of Object.keys(node.inputs))inputs.add(key);
+      if(node.type==='glass'||node.params.transmission>0)inputs.add('transmission');
+    }
+  }
+  return Array.from(inputs).filter(key=>key&&key!=='color'&&key!=='alpha');
+}
 async function updateRegistration(doc,revision,input,scratch,{editPaint,materialForks,migration,authoredTopology=false,weldStart,beforeCommit}){
   if(doc.revision!==revision)throw Object.assign(Error('工程已改变，请重新选择模型'),{status:409});
   const config=path.join(scratch,'update.json');
@@ -163,7 +182,8 @@ async function updateRegistration(doc,revision,input,scratch,{editPaint,material
   if(migration&&!reproject.length)throw Error('需要有图层或 UDIM 瓦片的纹理集才能迁移');
   // Include base-only and node-only material stacks even when no paint is reprojected.
   const textureSets=authoredTopology?undefined:Object.keys(paint.textureSets??{});
-  atomic(config,{reproject,tiled,textureSets,transferPreview:migration==='preview',workflowType,source,modeling:authoredTopology?undefined:modeling,sourceMaterials,surfaceBindings,input,scratch,materialForks,authoredTopology,data:DATA});
+  const primaryChannels=authoredTopology?undefined:primaryInputs(paint,source.material);
+  atomic(config,{reproject,tiled,textureSets,primaryChannels,transferPreview:migration==='preview',workflowType,source,modeling:authoredTopology?undefined:modeling,sourceMaterials,surfaceBindings,input,scratch,materialForks,authoredTopology,data:DATA});
   const {folder,value:{oldSha,source:registered,modeling:rebound,transfers=[],restoredOrder,orderChanges,orderChangeTotal}}=await runGlbRegistration('update-model-registration',config);
   if(migration){
     const summary=transfers.map(({material,matched,missed,removed,examples,tiled,checks})=>

@@ -65,11 +65,14 @@ export function sourceNodeView(graph,paint,source){
 export function restoreSourceStack(graph,view){
   return graph&&view?editNodeGraph(graph,{kind:'layeredSource',stack:view.stack,channels:view.channels}):graph;
 }
+export function paintStackChannels(paint,{includeHidden=false}={}){
+  const layers=paint.layers.filter(layer=>layer.opacity!==0);
+  const inputs=layers.filter(layer=>layer.kind!=='group'&&
+    (layer.kind!=='paint'||layer.strokes?.length)&&(includeHidden||layerIsVisible(layers,layer)));
+  return paintChannels.filter(key=>inputs.some(layer=>layer.channels?.[key]&&(layer.channelOpacity?.[key]??1)>0));
+}
 export function defaultPaintStackGraph(paint){
-  const visible=paint.layers.filter(layer=>layer.opacity!==0);
-  const inputs=visible.filter(layer=>layer.kind!=='group'&&
-    (layer.kind!=='paint'||layer.strokes?.length)&&layerIsVisible(visible,layer));
-  const channels=paintChannels.filter(key=>inputs.some(layer=>layer.channels?.[key]&&(layer.channelOpacity?.[key]??1)>0));
+  const channels=paintStackChannels(paint);
   const layer=sourceLayer(paint);
   return layer?importedGraph(effectiveBaseValues(paint),channels,layer):defaultGraph('material',effectiveBaseValues(paint),channels);
 }

@@ -10,7 +10,7 @@ import {defaultPaintStackGraph} from '../public/material-graph.mjs';
 
 await using tmp=await createTestRun('m01-rework-materials-');
 const sample=await openM01Fixture(tmp.path);
-const {read,travel}=await import('../store.mjs');
+const {read,travel,forkProject}=await import('../store.mjs');
 const {updateProjectGlb}=await import('../model-registration.mjs');
 const {runPaintCommands,savePaintCopy,verifyPaint}=await import('../paint.mjs');
 const {renderSceneObjects}=await import('../render-scene-objects.mjs');
@@ -39,6 +39,10 @@ assert.equal(before.paint.sourceMaterials.Lens.transmission,.36);
 assert.ok(before.paint.textureSets.Signal.materialGraph);
 assert.equal(before.paint.renderVisibility.Dorsal,false);
 for(const [reason,edit] of [
+  [/Porcelain.*无光照.*金属度、粗糙度/,(doc,named)=>{
+    doc.extensionsUsed.push('KHR_materials_unlit');
+    named('Porcelain').extensions={KHR_materials_unlit:{}};
+  }],
   [/Signal.*无光照/,(doc,named)=>{
     doc.extensionsUsed.push('KHR_materials_unlit');
     named('Signal').extensions={KHR_materials_unlit:{}};
@@ -75,4 +79,30 @@ assert.equal(edited.paint.textureSets.Signal.base.roughness,.21);
 travel(refreshed.id,refreshed.revision,'undo');
 assert.deepEqual(read(before.id).source,before.source);
 assert.deepEqual(read(before.id).paint,before.paint);
-console.log('PASS M-01 secondary material, glass, node graph and visibility: 6 guarded updates, reordered materials, copy, reopen, edit and undo');
+// A pure color project may intentionally switch to unlit. Hidden painted
+// layers and reachable PBR graph inputs still need their lighting capabilities.
+const unlit=(doc,named)=>{
+  doc.extensionsUsed=[...new Set([...(doc.extensionsUsed??[]),'KHR_materials_unlit'])];
+  named('Porcelain').extensions={KHR_materials_unlit:{}};
+};
+const color={...sample.paint.layers[0],channels:{color:true,metallic:false,roughness:false,normal:false}};
+const stack=overrides=>forkProject(sample.id,{...sample,paint:{...sample.paint,layers:[color],...overrides}},
+  'M-01 着色验证',{copyPaintAssets:true});
+const hidden=await stack({layers:[{...sample.paint.layers[0],visible:false}]});
+const nodeOnly=await stack({materialGraph:defaultPaintStackGraph(sample.paint)});
+for(const doc of [hidden,nodeOnly]){
+  await change(doc,unlit);
+  await assert.rejects(send(doc),/Porcelain.*无光照.*金属度、粗糙度/);
+  assert.deepEqual(read(doc.id),doc);
+}
+const paintOnly=await stack({});
+await change(paintOnly,unlit);
+const flat=await send(paintOnly);
+assert.deepEqual(flat.paint.layers,paintOnly.paint.layers);
+await verifyPaint(flat);
+const oldUnlit=await runPaintCommands(flat,{revision:flat.revision,operations:[
+  {op:'add',kind:'fill',patch:{channels:{color:false,roughness:true,metallic:false,normal:false}}},
+]});
+await change(oldUnlit,(doc)=>{doc.nodes[4].translation[0]+=.001;});
+await verifyPaint(await send(oldUnlit));
+console.log('PASS M-01 primary and secondary materials, glass, graph, visibility, color-only and existing unlit: 10 guarded updates, reordered materials, copy, reopen, edit and undo');
