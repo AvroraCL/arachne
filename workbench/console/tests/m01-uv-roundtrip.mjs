@@ -90,8 +90,23 @@ try{
   travel(restored.id,restored.revision,'undo');
   assert.deepEqual(read(original.id).paint,reduced.paint);
   console.log('PASS M-01 GLB → local UV edit: exact round trip, undo, '+before.length+' PBR preview bytes unchanged');
+  const imported=asLegacy(read(original.id));
+  await editProjectMesh(imported,{revision:imported.revision,operation:{type:'uvEdit',material,keepPaint:true,changes}});
+  const resumed=read(original.id);
+  assert.deepEqual(resumed.paint.uvTransfers,original.paint.uvTransfers);
+  assert.ok((await render(resumed)).equals(before));
+  travel(original.id,resumed.revision,'undo');
+  assert.deepEqual(read(original.id).paint,imported.paint);
+  travel(original.id,read(original.id).revision,'undo');
   await verifyMapOrigins(read(original.id));
 }finally{stopMeshWorker();stopLivePaint();}
+
+function asLegacy(doc){
+  return commit(doc.id,doc.revision,d=>{
+    for(const change of d.paint.uvTransfers)for(const layer of change.layers)delete layer.map_sources;
+    return d;
+  },'旧版 UV 记录');
+}
 
 // One fill, two maps. Metallic was applied before the GLB update and
 // roughness after it. Both deliberately reference the same PNG.
@@ -152,10 +167,7 @@ async function verifyMapOrigins(reduced){
   travel(current.id,independent.revision,'undo');
   assert.deepEqual(read(current.id).paint,current.paint);
   travel(current.id,read(current.id).revision,'undo');
-  const previousFile=commit(current.id,read(current.id).revision,d=>{
-    for(const change of d.paint.uvTransfers)for(const layer of change.layers)delete layer.map_sources;
-    return d;
-  },'旧版 UV 记录');
+  const previousFile=asLegacy(read(current.id));
   const rebound=attach(previousFile,{metallic:asset,roughness:asset});
   assert.ok((await render(rebound)).equals(expected));
   travel(current.id,rebound.revision,'undo');

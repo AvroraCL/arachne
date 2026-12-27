@@ -107,6 +107,19 @@ export function rememberUVMapSources(doc,layer,material=doc.source?.material){
   }
 }
 
+function sameUVBoundary(previous,current){
+  if(!Array.isArray(previous)||previous.length!==current.length)return false;
+  return previous.every((entry,index)=>{
+    const next=current[index];
+    if(!entry)return false;
+    // Legacy lookups apply to every existing channel. A real replacement
+    // pins the earlier sources before editing, so that case stays separate.
+    const comparable=entry.map_sources===undefined&&next.map_sources!==undefined?
+      {...entry,map_sources:next.map_sources}:entry;
+    return isDeepStrictEqual(comparable,next);
+  });
+}
+
 export function bindUVLayout(doc,{material,from,to}){
   const stack=material===doc.source.material?doc.paint:doc.paint.textureSets?.[material];
   if(!stack?.layers?.length||sameCorners(from,to))return;
@@ -114,13 +127,13 @@ export function bindUVLayout(doc,{material,from,to}){
   const records=doc.paint.uvTransfers??=[];
   const index=records.findLastIndex(item=>item.material===material);
   const last=records[index];
-  if(last&&isDeepStrictEqual(last.layers,layers)&&sameCorners(last.to,from)){
+  if(last&&sameUVBoundary(last.layers,layers)&&sameCorners(last.to,from)){
     // An identity lookup still samples texels and clips empty UV margins.
     // Drop only an exact undo with no intervening stroke or mask boundary.
     if(sameCorners(last.from,to)){
       records.splice(index,1);
       if(!records.length)delete doc.paint.uvTransfers;
-    }else last.to=to;
+    }else{last.to=to;last.layers=layers;}
   }else records.push({material,from,to,layers});
 }
 

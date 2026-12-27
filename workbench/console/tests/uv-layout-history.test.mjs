@@ -49,3 +49,25 @@ test('legacy map origin capture is scoped to the last full layer binding',()=>{
   rememberUVMapSources(doc,layer,'A');
   assert.deepEqual(history.map(c=>c.layers[0].map_sources),[undefined,{color:'base'},undefined,undefined]);
 });
+
+test('legacy layout edits continue without an extra resample unless a channel changed',()=>{
+  const layer={kind:'fill',id:'ink',maps:{metallic:'original'}};
+  const make=()=>{
+    const doc={source:{material:'A'},paint:{layers:[layer]}};
+    bindUVLayout(doc,{material:'A',from:'a',to:'b'});
+    delete doc.paint.uvTransfers[0].layers[0].map_sources;
+    return doc;
+  };
+  const restored=make();
+  bindUVLayout(restored,{material:'A',from:'b',to:'a'});
+  assert.equal(restored.paint.uvTransfers,undefined);
+  const continued=make();
+  bindUVLayout(continued,{material:'A',from:'b',to:'c'});
+  assert.equal(continued.paint.uvTransfers.length,1);
+  assert.deepEqual(continued.paint.uvTransfers[0].layers[0].map_sources,{metallic:'original'});
+  const changed=make();
+  rememberUVMapSources(changed,layer);
+  layer.maps.roughness='fresh';
+  bindUVLayout(changed,{material:'A',from:'b',to:'a'});
+  assert.equal(changed.paint.uvTransfers.length,2);
+});
