@@ -1,0 +1,72 @@
+// Optional native integration. Run with node tests/m01-clone-8k.mjs.
+// Use ARACHNE_KEEP_TEST_DATA=1 to retain export requests and 16-bit PNGs.
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {arachneCliPath} from '../paint-tools.mjs';
+import path from 'node:path';
+import fs from 'node:fs/promises';
+import sharp from 'sharp';
+import {createTestRun} from './test-run-directory.mjs';
+
+await using tmp=await createTestRun('m01-clone-8k-');
+process.env.ARACHNE_DATA_DIR=tmp.path;
+process.env.ARACHNE_ALLOW_EXTERNAL_DATA='1';
+const {read,travel,projectDir}=await import('../store.mjs');
+const {restorePaint,runPaintCommands,captureImageCloneSource,imageExportInput}=await import('../paint.mjs');
+const {livePaint,stopLivePaint}=await import('../paint-live.mjs');
+const {stop}=await import('../jobs.mjs');
+const archive=path.resolve(import.meta.dirname,'../../../examples/m01/M-01.arcd');
+const {id}=await restorePaint(archive,tmp.path);
+const base=read(id),documentId='ink8k',width=8192,height=2048;
+const marks=base.paint.layers.find(layer=>layer.name.includes('丝印与腿号')).mask;
+assert.equal(base.paint.assets[marks].width,4096);
+const op=(action,fields)=>({op:'image',action,documentId,...fields});
+const board=doc=>doc.paint.imageDocuments[documentId];
+async function exportImage(doc,name){
+  const file=path.join(tmp.path,name+'.png');
+  const input=await imageExportInput(doc,{documentId,revision:doc.revision,pngDepth:16});
+  await fs.writeFile(path.join(tmp.path,name+'.json'),JSON.stringify(input));
+  await livePaint(input,{outputFile:file});
+  const info=await sharp(file).metadata();
+  assert.deepEqual([info.width,info.height,info.channels,info.depth],[board(doc).width,board(doc).height,4,'ushort']);
+  return file;
+}
+try{
+  const start=await runPaintCommands(base,{revision:base.revision,operations:[
+    op('create',{patch:{name:'M-01 8K',width,height,bitDepth:16}}),
+    op('addLayer',{kind:'image',layerId:'mark',patch:{name:'机身丝印',asset:marks,x:.5,y:.5,scale:.18}}),
+    op('addLayer',{kind:'pixel',layerId:'color'}),
+    op('stroke',{layerId:'color',target:'pixels',stroke:{uv:true,rect:[.47,.48,.50,.52],opacity:1,color:'#ed6821',erase:false}}),
+    op('addLayer',{kind:'pixel',layerId:'retouch'})
+  ]});
+  const {asset}=await captureImageCloneSource(start,{revision:start.revision,documentId,layerId:'retouch',mode:'visible'});
+  const input=path.join(projectDir(id),'assets','paint-'+asset+'.png');
+  const meta=await sharp(input).metadata();
+  assert.deepEqual([meta.width,meta.height],[4096,4096]);
+  const stamp=(x,clone)=>op('stroke',{layerId:'retouch',target:'pixels',stroke:{
+    uv:true,stamps:[[x,.5,1]],radius:.045,hardness:1,opacity:1,flow:1,spacing:.18,
+    color:'#227799',erase:false,clone:{asset,...clone}}});
+  const clone=await runPaintCommands(start,{revision:start.revision,operations:[
+    stamp(.75,{offset:[-.25,0]}),
+    stamp(.25,{offset:[.25,0],transform:[.5,.5,1.25,90]})
+  ]});
+  const after=await exportImage(clone,'clone');
+  const strip=(file,left,top,width,height)=>sharp(file).extract({left,top,width,height}).raw().toBuffer();
+  const pixel=async (x,y)=>Array.from(await strip(after,x,y,1,1));
+  const orange=[237,104,33,255],black=[0,0,0,255];
+  assert.deepEqual(await pixel(6144-80,1024),orange);
+  assert.deepEqual(await pixel(6144+80,1024),black);
+  assert.deepEqual(await pixel(2048,1024-80),orange);
+  assert.deepEqual(await pixel(2048,1024+80),black);
+  assert.deepEqual(await pixel(6144+500,1024),[0,0,0,0]);
+  const file=path.join(tmp.path,'cloned.arcd');
+  execFileSync(arachneCliPath(),['project','save','--project',id,'--data-dir',tmp.path,'--json','--output',file]);
+  const folder=await fs.mkdtemp(path.join(tmp.path,'restore-'));
+  const reopened=read((await restorePaint(file,folder)).id);
+  assert.deepEqual(board(reopened),board(clone));
+  const restored=await exportImage(reopened,'restored');
+  assert.ok((await fs.readFile(after)).equals(await fs.readFile(restored)));
+  const undone=travel(id,clone.revision,'undo',1);
+  assert.deepEqual(board(undone),board(start));
+  console.log('PASS M-01 cross-layer clone, transformed stamp, 8K 16-bit export, archive and undo');
+}finally{stopLivePaint();await stop();}

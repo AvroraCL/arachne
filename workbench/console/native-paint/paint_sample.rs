@@ -337,6 +337,10 @@ pub unsafe extern "C" fn arachne_stage_clone_v1(
     source_len: usize,
     output: &CloneSamples,
 ) -> usize {
+    let frozen = (!frozen.is_null()).then(|| {
+        let pixels = unsafe { from_raw_parts(frozen, frame.width * frame.height) };
+        (pixels, [frame.width, frame.height])
+    });
     unsafe {stage_transformed_clone(frame,offset,None,targets,coverage,count,frozen,texels,alpha,color,source_len,output)}
 }
 
@@ -347,7 +351,7 @@ pub(crate) unsafe fn stage_transformed_clone(
     targets: *const i32,
     coverage: *const f32,
     count: usize,
-    frozen: *const [f32; 4],
+    frozen: Option<(&[[f32; 4]], [usize; 2])>,
     texels: *const i32,
     alpha: *const f32,
     color: *const [f32; 3],
@@ -362,9 +366,10 @@ pub(crate) unsafe fn stage_transformed_clone(
         let (x,y)=((u-sx)/scale,(v-sy)/scale);
         (sx+cos*x+sin*y,sy-sin*x+cos*y)
     };
-    if !frozen.is_null() {
-        let pixels = unsafe { from_raw_parts(frozen, frame.width * frame.height) };
-        let (w, h) = (frame.width, frame.height);
+    // A frozen source describes the full editing grid, not the destination
+    // tile. Resolve its own pixel centers *after* applying the clone transform.
+    if let Some((pixels, [w, h])) = frozen {
+        debug_assert_eq!(pixels.len(), w * h);
         return unsafe { stage_samples(frame, targets, coverage, count, output, |u, v, weight| {
             let (u, v) = source(u,v);
             let rgba = sample_transparent(u * w as f64 - 0.5, (1.0 - v) * h as f64 - 0.5, w, h,

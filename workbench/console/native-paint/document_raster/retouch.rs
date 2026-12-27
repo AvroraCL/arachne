@@ -1,6 +1,7 @@
 //! Sample each retouch stroke before modifying its source layer.
 
 use super::{Canvas, Result, StrokeSources, UvStroke};
+use crate::document_dimensions::EDITING_SIDE;
 use crate::document_png::{document_raster_plane, document_snapshot};
 use crate::drawing_scratch::Pixel;
 use crate::paint_batch::{PaintChannel, SparsePaint};
@@ -32,7 +33,7 @@ enum Repair {
 }
 
 enum Snapshot<'a> {
-    Frozen(Vec<Pixel>),
+    Frozen(Vec<Pixel>, [usize; 2]),
     Repair {
         size: [usize; 2],
         pixels: Vec<[u8; 4]>,
@@ -81,9 +82,10 @@ impl<'a> RetouchSources<'a> {
                     transfer,
                 }
             } else {
-                let (_, pixels) =
-                    document_raster_plane(path, canvas.space, false, Some((canvas.grid[0], None)))?;
-                Snapshot::Frozen(pixels)
+                let side = canvas.grid[1].min(EDITING_SIDE);
+                let (size, pixels) =
+                    document_raster_plane(path, canvas.space, false, Some((side, None)))?;
+                Snapshot::Frozen(pixels, size)
             };
             self.snapshots.insert(id.to_owned(), snapshot);
         }
@@ -170,7 +172,6 @@ impl Retouch {
         sources: &mut StrokeSources<'_>,
         cache: &mut RetouchSources<'a>,
     ) -> Result<()> {
-        cache.prepare(canvas, self)?;
         if paint.ids.is_empty() && (preserve_alpha || self.asset.is_none()) {
             return Ok(());
         }
@@ -179,16 +180,18 @@ impl Retouch {
         if count == 0 {
             return Ok(());
         }
+        // Empty tiles never need to decode the snapshot.
+        cache.prepare(canvas, self)?;
         let atlas = frame.width * frame.height;
         let (targets, coverage) = (ids.as_ptr(), weights.as_ptr());
         match self.kind {
             None => {
                 let frozen = match self.asset.as_deref() {
                     Some(id) => match &cache.snapshots[id] {
-                        Snapshot::Frozen(pixels) => pixels.as_ptr(),
+                        Snapshot::Frozen(pixels, size) => Some((pixels.as_slice(), *size)),
                         _ => return Err("仿制取样格式无效".into()),
                     },
-                    None => null(),
+                    None => None,
                 };
                 let (alpha, colors) = paint.channels[0]
                     .as_ref()
