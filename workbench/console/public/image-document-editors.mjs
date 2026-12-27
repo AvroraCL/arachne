@@ -1,6 +1,6 @@
 import {cropDrawing} from './drawing-crop.mjs';
 import {copyDrawingMask,copiedDrawingMask,pastedDrawingMask,maskDropTarget} from './drawing-mask-transfer.mjs';
-import {nativeSelectionStack,rememberSelectionAlpha,selectionMask} from './drawing-selection-mask.mjs';
+import {nativeSelectionStack,rememberSelectionAlpha,savedSelectionMask,savedSelectionStack,selectionMask} from './drawing-selection-mask.mjs';
 import {chooseMaskBitmap,exportMaskBitmap} from './drawing-bitmap-mask.mjs';
 import {quickMask} from './drawing-quick-mask.mjs';
 import {drawingSampler} from './drawing-sampler.mjs';
@@ -1235,7 +1235,10 @@ export function createDocumentEditor(ctx,bridge){
       for(const saved of names){
         const row=el('div','document-selection-library-row');
         const load=button(saved.name,()=>{
-          if(!selection.loadSelection(saved))return;
+          try{
+            const mask=savedSelectionMask(saved,currentDocument(project),project.document.paint.assets);
+            if(!selection.loadSelection(saved,mask))return;
+          }catch(error){ctx.error(error);return;}
           selectionLibrary.open=false;
           stage.focus({preventScroll:true});
         },'载入选区 '+saved.name);
@@ -1258,7 +1261,8 @@ export function createDocumentEditor(ctx,bridge){
     event.preventDefault();
     const origin=imageSelectionOrigin(project),region=selection.snapshot(),name=selectionName.value.trim();
     if(!region||!name||writing())return;
-    void submitEdit({op:'image',action:'saveSelection',documentId:origin.documentId,
+    const nativeStack=savedSelectionStack(region,currentDocument(project));
+    void submitEdit({op:'image',action:'saveSelection',documentId:origin.documentId,...(nativeStack&&{nativeStack}),
       patch:{name,...region}},origin,()=>{selectionName.value='';});
   };
   const coverageToggle=button('覆盖预览',()=>{

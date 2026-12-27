@@ -69,18 +69,41 @@ function stackWithInversion(stack,invert){
   return [...stack.slice(0,-1),{...last,invert:!last.invert}];
 }
 
-export function nativeSelectionStack(previous,request,board,assets){
-  if(!board||!['add','subtract','intersect'].includes(request.operation)||
-    !['alpha','mask'].includes(request.source))return;
-  const ref=original(previous),side=editingSide*2;
-  if(!ref||!same(ref.frame,documentClip(board))||!ref.frame.every(v=>Number.isInteger(v*side))||
+function boardStack(ref,board){
+  const side=editingSide*2;
+  if(!ref||!board||!same(ref.frame,documentClip(board))||!ref.frame.every(v=>Number.isInteger(v*side))||
     ![board.width,board.height].every((n,i)=>n===(ref.frame[i+2]-ref.frame[i])*side)||
     Math.max(board.width,board.height)<=editingSide)return;
-  const next=sourceReference(request,board,assets);
-  if(!next)return;
-  const stack=ref.stack?stackWithInversion(ref.stack,ref.inverted):
+  return ref.stack?stackWithInversion(ref.stack,ref.inverted):
     [{operation:'replace',invert:false,mask:maskPatch(ref,true)}];
-  return [...stack,{operation:request.operation,invert:false,mask:maskPatch(next,true)}];
+}
+
+export function nativeSelectionStack(previous,request,board,assets){
+  if(!['add','subtract','intersect'].includes(request.operation)||
+    !['alpha','mask'].includes(request.source))return;
+  const stack=boardStack(original(previous),board);
+  if(!stack)return;
+  const next=sourceReference(request,board,assets);
+  if(next)return [...stack,{operation:request.operation,invert:false,mask:maskPatch(next,true)}];
+}
+
+// Saving a named selection freezes its raw coverage once, not a list of
+// layer IDs. Keep feather editable and apply it only on the final mask.
+export function savedSelectionStack(region,board){
+  return boardStack(original(region,true),board);
+}
+
+export function savedSelectionMask(saved,board,assets){
+  const snapshot=saved?.outline?.nativeMask;
+  if(snapshot===undefined)return;
+  const {asset,frame,coverage}=snapshot??{};
+  const entry=typeof asset==='string'&&/^[a-f0-9]{64}$/.test(asset)&&assets?.[asset];
+  if(!entry||entry.id!==asset||entry.sha256!==asset||!saved.coverage||coverage!==saved.coverage)
+    throw Error('找不到已存选区的原精度蒙版');
+  if(!Array.isArray(frame)||frame.length!==4||!same(frame,documentClip(board))||
+    entry.width!==board.width||entry.height!==board.height)
+    throw Error('画布尺寸或位置已改变，请先恢复原画布再载入选区');
+  return {maskRaster:{asset,channel:'gray',rect:frame.slice()}};
 }
 
 export function rememberSelectionAlpha(region,request,board,assets){

@@ -327,9 +327,17 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
     if(!state.active||!state.interactive||busySelection()||draft||!sameOwner(lastDeselected?.owner,state))return false;
     assign(lastDeselected.region,state);render();return true;
   }
-  function loadSelection(selection){
+  function loadSelection(selection,nativeMask){
     const state=context();
     if(!state.active||!state.interactive||busySelection()||draft)return false;
+    if(nativeMask){
+      // Recompute the bounds in Rust from the saved grayscale samples.
+      // Do not trust a former layer position or a cached native footprint.
+      void sample({source:'mask',operation:'replace',layerId:'nativeSelection',nativeMask},state,null,()=>{
+        if(selection.feather)region={...region,feather:selection.feather};
+      });
+      return true;
+    }
     assign(structuredClone({...payload(selection),...(selection.outline?{outline:selection.outline}:{})}),state);
     render();
     return true;

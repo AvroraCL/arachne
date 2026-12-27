@@ -5,6 +5,28 @@
 import {documentClip} from './public/image-document-size.mjs';
 import {hasImageLayerMask} from './public/image-documents.mjs';
 
+// Preserve the existing editing-grid coverage for older readers. The outline
+// additionally points at a self-contained 16-bit snapshot in the asset store.
+// Only a named save materializes it. No new file is created on selection.
+export function saveNativeSelection(doc,operation,signal,
+  {fields,applyImageDrafts,withBakedImageAsset,writePaintAsset,applyOperations,selectionStackInput}){
+  const {documentId,patch,nativeStack}=fields(operation,['op','action','documentId','patch','nativeStack']);
+  const edit={op:'image',action:'saveSelection',documentId,patch};
+  if(!patch?.coverage||!patch.outline||patch.outline.nativeMask!==undefined)throw Error('高精度选区快照无效');
+  const draft=applyImageDrafts(doc,documentId,[edit]);
+  const board=draft.paint.imageDocuments[documentId];
+  const combined=selectionStackInput(doc,documentId,nativeStack);
+  const input={...combined.input,nativeMaskStack:combined.stack,maskLayerId:'combinedSelection',pngDepth:16};
+  input.paint.imageDocuments[documentId].bitDepth=16;
+  return withBakedImageAsset(doc,input,'已存选区',signal,png=>{
+    if(png.entry.width!==board.width||png.entry.height!==board.height)throw Error('选区快照尺寸无效');
+    if(!png.existing)png.entry.purpose='selection';
+    const nativeMask={asset:png.entry.id,frame:documentClip(board),coverage:patch.coverage};
+    edit.patch={...patch,outline:{...patch.outline,nativeMask}};
+    return writePaintAsset(doc,doc.revision,png,'保存选区',next=>applyOperations(next,[edit])).document;
+  });
+}
+
 export async function captureClippedMask(doc,body,operation,signal,
   {fields,applyImageDrafts,imageExportInput,withBakedImageAsset,writePaintAsset,applyOperations,selectionStackInput}){
   const {documentId,layerId,patch,nativeStack}=fields(operation,['op','action','documentId','layerId','patch','nativeStack']);

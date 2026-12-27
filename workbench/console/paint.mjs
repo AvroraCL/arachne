@@ -7,7 +7,7 @@ import {replacementPlan} from './public/material-dependencies.mjs';
 import {checkMaster} from './public/chromove-master.mjs';
 import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
 import {documentFrame} from './public/image-document-size.mjs';
-import {captureClippedMask} from './drawing-clipped-mask.mjs';
+import {captureClippedMask,saveNativeSelection} from './drawing-clipped-mask.mjs';
 import {canReplaceFrame,followsSingleFrame,drawingPasses,hasDrawingPasses,selectedPasses,renderTints,renderPickLimit,pickLabel,linkedPassPlan} from './public/render-drawing-targets.mjs';
 import {libraryFill} from './public/smart-material-placement.mjs';
 import {textDefaults,textFonts,checkedText,textLayerName,paragraphOrigin} from './public/image-text-style.mjs';
@@ -983,11 +983,18 @@ export async function runPaintCommands(doc,body,{receipt=false,deferred=false,si
       fields,applyImageDrafts,imageExportInput,withBakedImageAsset,writePaintAsset,applyOperations,selectionStackInput});
     return receipt?{revision:saved.revision,createdLayers:[]}:saved;
   }
-  const svg=Array.isArray(body.operations)&&body.operations.length===1&&body.operations[0];
-  if(svg?.op==='image'&&svg.action==='importSvg'&&Array.isArray(svg.steps)&&svg.steps.some(s=>s?.kind==='text'||s?.kind==='image')){
+  const single=Array.isArray(body.operations)&&body.operations.length===1&&body.operations[0];
+  if(single?.op==='image'&&single.action==='saveSelection'&&single.nativeStack!==undefined){
+    if(body.revision!==doc.revision)throw revisionError(doc);
+    if(body.strokeRequestId!==undefined)throw Error('保存选区不支持笔触保存编号');
+    const saved=await saveNativeSelection(doc,single,signal,{
+      fields,applyImageDrafts,withBakedImageAsset,writePaintAsset,applyOperations,selectionStackInput});
+    return receipt?{revision:saved.revision,createdLayers:[]}:saved;
+  }
+  if(single?.op==='image'&&single.action==='importSvg'&&Array.isArray(single.steps)&&single.steps.some(s=>s?.kind==='text'||s?.kind==='image')){
     if(body.strokeRequestId!==undefined)throw Error('SVG 导入不支持笔触保存编号');
-    fields(svg,['op','action','documentId','steps','images']);
-    const saved=await importSvgAssets(doc,body.revision,svg,signal);
+    fields(single,['op','action','documentId','steps','images']);
+    const saved=await importSvgAssets(doc,body.revision,single,signal);
     return receipt?{revision:saved.revision,createdLayers:[]}:saved;
   }
   const glb=doc.source.format==='glb';
