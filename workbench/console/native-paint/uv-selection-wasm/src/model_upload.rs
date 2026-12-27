@@ -163,6 +163,16 @@ fn options(
             json!(value)
         }
         Some("default") => json!("default"),
+        Some(value) if value.starts_with("name:") => {
+            let label = &value["name:".len()..];
+            if label.trim_matches(is_editor_space).is_empty()
+                || label.chars().any(char::is_control)
+                || label.encode_utf16().count() > 250
+            {
+                return error("glTF 材质名称无效，请指定名称或使用材质编号", 400);
+            }
+            json!({"name":label})
+        }
         Some(value) => match decimal(value) {
             Some(value) => json!(value),
             None => return error("glTF 材质编号无效", 400),

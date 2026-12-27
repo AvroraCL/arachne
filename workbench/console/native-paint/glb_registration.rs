@@ -92,6 +92,7 @@ struct ImportedImage {
 pub(crate) enum Selection {
     Index(usize),
     Default(String),
+    Named { name: String },
 }
 
 pub(crate) fn field<T: DeserializeOwned>(object: &Object, name: &str) -> Result<Option<T>> {
@@ -135,15 +136,26 @@ struct SceneMetadata {
     materials: Vec<Object>,
     names: Vec<String>,
     node_names: Vec<String>,
+    requested_slots: Vec<isize>,
 }
 
 impl SceneMetadata {
-    fn prepare(model: &RegisteredGlb<'_>) -> Result<Self> {
+    fn prepare(model: &RegisteredGlb<'_>, selection: Option<&Selection>) -> Result<Self> {
         let mut document: Object = serde_json::from_slice(model.metadata)?;
         let mut nodes: Vec<Object> = field(&document, "nodes")?.ok_or("GLB 场景结构无效")?;
         let node_names = names(&mut nodes, "物体", false)?;
         set(&mut document, "nodes", nodes)?;
         let mut materials: Vec<Object> = field(&document, "materials")?.unwrap_or_default();
+        // Match before fallback insertion, trimming, truncation and uniquifying.
+        // A synthetic "Paint (2)" is never evidence of a matching source name.
+        let mut requested_slots = Vec::new();
+        if let Some(Selection::Named { name }) = selection {
+            for (index, item) in materials.iter().enumerate() {
+                if field::<String>(item, "name").ok().flatten().as_ref() == Some(name) {
+                    requested_slots.push(index as isize);
+                }
+            }
+        }
         if model.plan.fallback >= 0 {
             materials.push(Object::new());
             let mut meshes: Vec<Object> = field(&document, "meshes")?.ok_or("GLB 场景结构无效")?;
@@ -160,7 +172,7 @@ impl SceneMetadata {
         }
         let names = names(&mut materials, "材质", true)?;
         set(&mut document, "materials", &materials)?;
-        Ok(Self { document, materials, names, node_names })
+        Ok(Self { document, materials, names, node_names, requested_slots })
     }
 
     fn label(&self, index: isize) -> &str {
@@ -506,6 +518,21 @@ fn choose_material(config: &Config, metadata: &SceneMetadata, summary: &Summary,
         None => return Ok(summary.eligible[0]),
         Some(Selection::Index(i)) if *i < metadata.materials.len() => *i as isize,
         Some(Selection::Default(label)) if label == "default" && fallback >= 0 => fallback,
+        Some(Selection::Named { name }) => match metadata.requested_slots.as_slice() {
+            [index] => *index,
+            [] => return Err(format!("未找到原名为「{}」的材质，请检查名称或用 --material 指定从 0 起的编号", display_label(name)).into()),
+            slots => {
+                let eligible = summary.eligible.iter().copied().collect::<HashSet<_>>();
+                let choices: Vec<_> = slots.iter().filter(|slot| eligible.contains(slot)).take(8)
+                    .map(ToString::to_string).collect();
+                let hint = if choices.is_empty() {
+                    "这些槽都没有可绘制的 UV，请先检查模型".to_string()
+                } else {
+                    format!("请用 --material 指定可绘制槽的编号（{}）", choices.join("、"))
+                };
+                return Err(format!("材质「{}」对应 {} 个同名槽，{hint}", display_label(name), slots.len()).into());
+            }
+        },
         _ => return Err("所选 GLB 材质不存在".into()),
     };
     if summary.eligible.contains(&selected) { Ok(selected) }
@@ -671,7 +698,7 @@ fn register_source(config: Config, mut input: RegistrationSource<'_>) -> Result<
             ).into());
         }
     }
-    let mut metadata = SceneMetadata::prepare(model)?;
+    let mut metadata = SceneMetadata::prepare(model, config.material.as_ref())?;
     let (normalized, summary) = if let Some(path) = &config.previous_model {
         // Paint reprojection already checks the full source digest. Direct
         // source updates do not otherwise read unreferenced projection files.

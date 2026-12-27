@@ -462,7 +462,7 @@ arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.gl
 
 将文件名换成你的模型。配套文件逐个加 `--attachment`，例如 `--attachment car.mtl --attachment hull.png`。外置 glTF 同样要指定 BIN 和图片。缺图时可用 `--no-textures`。默认 Y 向上，Z 向上的 OBJ 加 `--up z`。
 
-从回执取 `project` 和 `import.material`，用 `import.generatedUV` 确认是否自动展开。重复操作请复用工程 ID，每次打开都会创建新副本。自动选择会跳过不能绘制的材质，模型部件仍保留。需要指定目标时，OBJ 用 `--material 材质名`，GLB 和 glTF 用材质编号。
+从回执取 `project` 和 `import.material`，用 `import.generatedUV` 确认是否自动展开。重复操作请复用工程 ID，每次打开都会创建新副本。自动选择会跳过不能绘制的材质，模型部件仍保留。用 `--material Graphite` 按源文件中的完整材质名选择。GLB 和 glTF 重新导出后即使材质槽次序改变，也可沿用原名。重名时会停止导入并列出可绘制的槽号，可改用 `--material 2` 指定编号（从 0 起）。材质名本身是数字或 `default` 时，用 `--material-name 2` 或 `--material-name default`。
 
 仅当无底色贴图的材质需要在 0–1 之外重复同一图案时，勾选「超界 UV 平铺」或加 `--repeat-uv`。这会保留原坐标并按周期绘制。已有底色贴图遵循原采样器。各瓦片内容不同的 UDIM 请保持关闭。
 

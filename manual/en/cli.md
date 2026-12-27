@@ -462,7 +462,7 @@ Choose File → Open Project File or drop an OBJ, GLB or glTF into the workbench
 
 Replace the filename with your model. Add each companion file explicitly, for example `--attachment car.mtl --attachment hull.png`. Include external BIN files and images for glTF. Use `--no-textures` if images are missing. OBJ defaults to Y up. Use `--up z` for Z up.
 
-Read `project` and `import.material` from the response. Check `import.generatedUV` for automatic unwrapping. Reuse the ID for edits. Each open creates a new copy. Automatic selection skips unpaintable slots and retains their objects. To select a slot explicitly, use `--material` with an OBJ material name or a glTF/GLB material index.
+Read `project` and `import.material` from the response. Check `import.generatedUV` for automatic unwrapping. Reuse the ID for edits. Each open creates a new copy. Automatic selection skips unpaintable slots and retains their objects. Use `--material Graphite` to select a material by its exact source name. For GLB and glTF this survives slot reordering. Duplicate names stop the import and the error lists paintable indices. Choose one with `--material 2` (zero-based). Use `--material-name 2` or `--material-name default` to match those literal names.
 
 Enable 超界 UV 平铺 or add `--repeat-uv` only when slots without base color images should repeat the same pattern outside 0–1. This preserves coordinates. Existing base color images follow their samplers. Leave it off for UDIM tiles with distinct contents.
 

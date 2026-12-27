@@ -46,7 +46,7 @@ const KEY: &str = "arachne animation key --project ID --kind KIND --target NAME 
 const OPEN: &str = r#"arachne project open FILE [--attachment FILE]... --brief
 将 .arcd/.zip/.obj/.glb/.gltf 打开为独立副本。回执 project 为工程 ID，import.material 为涂装槽。
 外部 MTL、BIN、图片逐个加 --attachment。缺贴图用 --no-textures。
---material 指定 OBJ 材质名或 glTF/GLB 编号。OBJ 用 --up y 或 z。
+--material 指定材质原名。glTF/GLB 也可用从 0 起的编号，重名请用编号，纯数字或 default 名用 --material-name。OBJ 用 --up y 或 z。
 无底色贴图的超界重复纹理可用 --repeat-uv，UDIM 勿用。详见 arachne help project open"#;
 
 const DRAW: &str = r##"arachne draw --project ID --slot 槽名 --from layers.json --preview draft.png --brief

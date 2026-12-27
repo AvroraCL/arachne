@@ -12,9 +12,12 @@ pub struct Options {
     /// 显式指定 MTL、BIN 或图片，可重复。不会自动读取模型引用的文件
     #[arg(long)]
     attachment: Vec<PathBuf>,
-    /// 指定涂装槽，OBJ 用材质名，glTF/GLB 用编号
+    /// 指定涂装槽，OBJ 用材质名，glTF/GLB 用原名、从 0 起的编号或 default
     #[arg(long)]
     material: Option<String>,
+    /// 按材质原名选择，包括纯数字和 default 等名称
+    #[arg(long, conflicts_with = "material")]
+    material_name: Option<String>,
     /// OBJ 向上轴，默认 y
     #[arg(long, value_parser=["y","z"])]
     up: Option<String>,
@@ -35,6 +38,7 @@ pub fn run(opts: Options, configured: Option<PathBuf>) -> Result<Value> {
         .to_ascii_lowercase();
     if !matches!(format.as_str(), "obj" | "glb" | "gltf") {
         if opts.material.is_some()
+            || opts.material_name.is_some()
             || opts.up.is_some()
             || opts.no_textures
             || opts.repeat_uv
@@ -68,8 +72,19 @@ pub fn run(opts: Options, configured: Option<PathBuf>) -> Result<Value> {
             },
         ),
     ];
-    if let Some(slot) = opts.material.as_deref() {
-        query.push(("material", slot));
+    let named;
+    if let Some(slot) = opts.material_name.as_deref().or(opts.material.as_deref()) {
+        // Preserve the upload protocol for old index/default selectors and all OBJ names.
+        let selector = if format != "obj"
+            && (opts.material_name.is_some()
+                || (slot != "default" && !slot.bytes().all(|b| b.is_ascii_digit())))
+        {
+            named = format!("name:{slot}");
+            &named
+        } else {
+            slot
+        };
+        query.push(("material", selector));
     }
     if let Some(up) = opts.up.as_deref() {
         query.push(("up", up));
