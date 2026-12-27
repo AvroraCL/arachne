@@ -54,7 +54,7 @@ export async function showAssignMaterial({doc,current,objects,faces,slot,focus,s
     one('p').textContent={
       existing:'保持 UV 位置，使用目标材质的贴图和图层。修改共用材质会影响所有使用它的物体。',
       new:'新建独立的纯色材质，保留现有 UV。可在纹理集中继续添加图层。',
-      copy:'每个物体单独复制所用的材质、图层和节点。图像素材与材质库引用仍然共用。'
+      copy:'每个物体单独复制材质、图层和节点。副本与原图层解除联动，图像素材与材质库引用仍共用。'
     }[mode];
     if(mode==='new'){label.focus();label.select();}
     if(mode==='existing')syncSelectMenu(target);

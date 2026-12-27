@@ -200,7 +200,11 @@ export function copyMaterialUsers(doc,copies=[]){
     if(stack?.layers){
       const {base,layers,materialGraph,baseChannels}=stack;
       paint.textureSets??={};
-      paint.textureSets[name]=structuredClone({base,layers,...materialGraph&&{materialGraph},...baseChannels&&{baseChannels}});
+      const copy=structuredClone({base,layers,...materialGraph&&{materialGraph},...baseChannels&&{baseChannels}});
+      // Keep assets and library references. Cross-slot instance membership,
+      // however, would send edits on this independent copy back to the source.
+      for(const layer of copy.layers)delete layer.instanceId;
+      paint.textureSets[name]=copy;
       for(const layout of (paint.uvTransfers??[]).filter(item=>item.material===source))
         paint.uvTransfers.push({...structuredClone(layout),material:name});
     }

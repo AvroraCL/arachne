@@ -84,3 +84,22 @@ test('material copies never endorse damaged tile history or duplicate PNG data',
   assert.match(plan.warning,/记录不完整/);
   assert.deepEqual(plan.groups,[{indices:[0]}]);
 });
+
+test('independent material copies leave the original nested instances linked and keep resource references',()=>{
+  const layers=[
+    {kind:'group',id:'g',instanceId:'finish'},
+    {kind:'fill',id:'f',parentId:'g',instanceId:'linked',materialId:'library',documentMaps:{color:'art'},mask:'mask'}
+  ];
+  const expected=structuredClone(layers);
+  const project={source:{material:'Shell'},paint:{layers,textureSets:{Trim:{layers:structuredClone(layers)}}}};
+  copyMaterialUsers(project,[{source:'Shell',name:'A'},{source:'Trim',name:'B'}]);
+  assert.deepEqual(project.paint.layers,expected);
+  assert.deepEqual(project.paint.textureSets.Trim.layers,expected);
+  for(const name of ['A','B']){
+    const copy=project.paint.textureSets[name].layers;
+    assert.deepEqual(copy,expected.map(({instanceId,...layer})=>layer));
+    copy[1].documentMaps.color='independent';
+  }
+  assert.deepEqual(project.paint.layers,expected);
+  assert.deepEqual(project.paint.textureSets.Trim.layers,expected);
+});

@@ -12,6 +12,8 @@ Use `Alt+click` for a loop and add Shift to extend. Press `Ctrl+R` and hover ove
 
 ## Multiple objects and modifiers
 
+To change the finish on just one object, select it and choose 指定材质 → 独立副本. The copy keeps the layers, masks and nodes. Editing its layers leaves the original texture set instances alone. Image assets, linked drawings and library materials remain shared. To edit a drawing separately, choose 独立 for that material channel in the Drawing workspace.
+
 Select meshes together before entering Edit mode to select, transform, extrude or inset across objects. Connected faces inset as a region by default. Enable 逐面内插 for individual faces. New side faces in a multi-material edit use the first selected slot. Smooth, proportional editing and X symmetry operate on each selected object in its own coordinate system. Each mesh is calculated separately. One undo reverses the entire operation.
 
 Use F9 to editprimitive size and segments, disable modifiers or swap adjacent modifiers on the same object. Later geometry edits may prevent reordering. Object mode offers Boolean difference, union and intersection. After a modifier changes, later selections replay when they can be matched uniquely. Check the affected step if a selection shifted or overlaps another.
