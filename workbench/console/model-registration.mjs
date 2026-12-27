@@ -8,6 +8,7 @@ import {paintStackChannels,compileMaterialGraph} from './public/material-graph.m
 import {ROOT,DATA,atomic,forkProject,commit} from './store.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {freezeOriginalBinding,pinSurfaceInputs} from './paint-surface-bindings.mjs';
+import {copyTileOrigins} from './uv-tile-transfer.mjs';
 import {checkedProjectColorSpace} from './public/image-color-spaces.mjs';
 
 const execute=promisify(execFile);
@@ -137,7 +138,10 @@ export function copyMaterialUsers(doc,copies=[]){
       for(const layout of (paint.uvTransfers??[]).filter(item=>item.material===source))
         paint.uvTransfers.push({...structuredClone(layout),material:name});
     }
-    if(Object.hasOwn(paint.textureLayout??{},source))paint.textureLayout[name]=structuredClone(paint.textureLayout[source]);
+    if(Object.hasOwn(paint.textureLayout??{},source)){
+      paint.textureLayout[name]=structuredClone(paint.textureLayout[source]);
+      copyTileOrigins(paint,source,name);
+    }
     if(Object.hasOwn(paint.sourceMaterials??{},source))paint.sourceMaterials[name]=structuredClone(paint.sourceMaterials[source]);
   }
 }

@@ -15,6 +15,16 @@ import {tilePaintBindings,tilePaintWarning,manualMapTile} from './public/uv-tile
 function checksum({tileMaterial,tile,side,from,at,assets,current}){
   return createHash('sha256').update(JSON.stringify([tileMaterial,tile,side,from,at,assets,current])).digest('hex');
 }
+// The slot name participates in the checksum. Re-key valid records only.
+// The native tile worker still verifies corner offsets and UVs before reuse.
+export function copyTileOrigins(paint,source,name){
+  for(const row of (paint.uvTransfers??[]).filter(t=>t.tileMaterial===source)){
+    const copy={...structuredClone(row),tileMaterial:name};
+    if(row.checksum===checksum(row))copy.checksum=checksum(copy);
+    else delete copy.checksum; // resume() warns and samples the current image.
+    paint.uvTransfers.push(copy);
+  }
+}
 const digest=id=>typeof id==='string'&&/^[a-f0-9]{64}$/.test(id);
 function registered(doc,id){
   const item=doc.paint.assets[id];
