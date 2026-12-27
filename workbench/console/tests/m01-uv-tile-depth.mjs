@@ -31,10 +31,10 @@ const load=async doc=>readUVLayout(unpack(await fs.readFile(doc.source.reviewSou
 const page=(doc,n)=>doc.paint.textureLayout[material].tiles.find(t=>t.number===n);
 const entries=new Map();
 const digest=data=>createHash('sha256').update(data).digest('hex');
-async function image(name,data){
+async function image(name,data,png={}){
   const wide=data instanceof Uint16Array;
   const bytes=await sharp(data,{raw:{width:side,height:side,channels:4}})
-    .toColourspace(wide?'rgb16':'srgb').png().toBuffer();
+    .toColourspace(wide?'rgb16':'srgb').png(png).toBuffer();
   const key=digest(bytes),file='paint-'+key+'.png';
   if(!entries.has(key)){
     await fs.writeFile(path.join(projectDir(id),'assets',file),bytes,{flag:'wx'});
@@ -51,25 +51,25 @@ async function makePage(number){
     const v=(i*71+number*213)&65535,r=(i*3+19)&255,a=i%7?255:0,m=(i*13+1)&255;
     source.set([v,0x2301,0x4988,i%9?65535:0],4*i);
     stroke.set([r,r,r,a],4*i);
-    const red=wide?(i*821+1)&65535:m,alpha=wide?(i*117+31)&65535:255;
+    const red=wide?(i*821+1)&65535:m>127?255:0,alpha=wide?(i*117+31)&65535:255;
     mask.set([red,red,red,alpha],4*i);
-    const h=mix(v,r,a,wide?red*alpha/65535**2:m/255);
+    const h=mix(v,r,a,wide?red*alpha/65535**2:red/255);
     combined.set([h,h,h,65535],4*i);
   }
   return {number,size:side,maps:{height:{asset:await image('Height '+number,combined)}},layers:[{
     channel:'height',source:await image('Base '+number,source),asset:await image('Ink',stroke),
-    mask:await image('Mask',mask),mode:'paint',opacity:47,visible:true
+    mask:await image('Mask',mask,wide?{}:{palette:true,colours:2,dither:0}),mode:'paint',opacity:47,visible:true
   }]};
 }
 async function verify(doc,n){
   const {layers:[layer],maps}=page(doc,n);
-  const pixels=async(key,wide)=>{
+  const pixels=async(key,wide,depth=wide?16:8)=>{
     const bytes=await fs.readFile(path.join(projectDir(doc.id),'assets',doc.paint.assets[key].file));
-    assert.equal(digest(bytes),key);assert.equal(bytes[24],wide?16:8);
-    return sharp(bytes).toColourspace(wide?'rgb16':'srgb').raw({depth:wide?'ushort':'uchar'}).toBuffer();
+    assert.equal(digest(bytes),key);assert.equal(bytes[24],depth);
+    return sharp(bytes).ensureAlpha().toColourspace(wide?'rgb16':'srgb').raw({depth:wide?'ushort':'uchar'}).toBuffer();
   };
   const [base,ink,mask,out]=await Promise.all([pixels(layer.source,true),pixels(layer.asset,false),
-    pixels(layer.mask,n===1012),pixels(maps.height.asset,true)]);
+    pixels(layer.mask,n===1012,n===1012?16:1),pixels(maps.height.asset,true)]);
   let diff=0,low=0;
   for(let i=0;i<count;i++){
     const weight=n===1012?mask.readUInt16LE(i*8)*mask.readUInt16LE(i*8+6)/65535**2:mask[i*4]/255;

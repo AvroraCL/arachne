@@ -139,6 +139,26 @@ fn verified(input: &Path, hash: &str) -> Result<File> {
     Ok(file)
 }
 
+// Packed grayscale and indexed masks store samples MSB first with padding
+// at the end of *each row*. Move the bits themselves, preserving PLTE and
+// tRNS as well as unused samples that share a byte with the edited region.
+fn packed_row(map: &Lookup, pixels: &[u8], y: usize, bits: usize, row: &mut [u8]) {
+    let per_byte = 8 / bits;
+    let mask = (1u8 << bits) - 1;
+    let shift = |x: usize| 8 - (x % per_byte + 1) * bits;
+    let stride = row.len();
+    row.copy_from_slice(&pixels[y * stride..(y + 1) * stride]);
+    for x in 0..map.side {
+        let Some(src) = map.source(y * map.side + x) else {
+            continue;
+        };
+        let sx = src % map.side;
+        let sample = pixels[src / map.side * stride + sx / per_byte] >> shift(sx) & mask;
+        let byte = &mut row[x / per_byte];
+        *byte = (*byte & !(mask << shift(x))) | (sample << shift(x));
+    }
+}
+
 fn warp(input: &Path, hash: &str, output: &Path, map: &Lookup) -> Result<()> {
     let file = verified(input, hash)?;
     let mut reader = png::Decoder::new(BufReader::new(file)).read_info()?;
@@ -146,21 +166,14 @@ fn warp(input: &Path, hash: &str, output: &Path, map: &Lookup) -> Result<()> {
     let side = map.side;
     if info.width as usize != side
         || info.height as usize != side
-        || !matches!(
-            info.bit_depth,
-            png::BitDepth::Eight | png::BitDepth::Sixteen
-        )
         || info.animation_control.is_some()
     {
-        return Err("请选择尺寸与瓦片相同的单帧 8 或 16 位 PNG".into());
+        return Err("请选择尺寸与瓦片相同的单帧 PNG".into());
     }
-    let stride = info.color_type.samples()
-        * if info.bit_depth == png::BitDepth::Sixteen {
-            2
-        } else {
-            1
-        };
-    let bytes = side * side * stride;
+    let bits = info.bit_depth as usize;
+    let stride = info.color_type.samples() * bits / 8;
+    let row_bytes = info.raw_row_length() - 1;
+    let bytes = row_bytes * side;
     if reader.output_buffer_size() != Some(bytes) {
         return Err("瓦片像素格式无效".into());
     }
@@ -173,9 +186,14 @@ fn warp(input: &Path, hash: &str, output: &Path, map: &Lookup) -> Result<()> {
     reader.finish()?;
     info.interlaced = false;
     let mut stream = BufWriter::new(File::create_new(output)?);
-    let mut row = vec![0; side * stride];
+    let mut row = vec![0; row_bytes];
     encode_scanlines(info, &mut stream, |dest| {
         for y in 0..side {
+            if bits < 8 {
+                packed_row(map, &pixels, y, bits, &mut row);
+                dest.write_all(&row)?;
+                continue;
+            }
             for (x, pixel) in row.chunks_exact_mut(stride).enumerate() {
                 let i = y * side + x;
                 // Preserve unrelated chart pixels and all unused artwork.
@@ -285,6 +303,48 @@ mod tests {
         assert_eq!(meta.bit_depth, png::BitDepth::Sixteen);
         assert_eq!(bytes, [255, 12, 1, 62, 123, 43, 255, 12]);
         drop(reader);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn packed_mask_preserves_neighbors_transparency_and_row_padding() -> Result<()> {
+        use png::{BitDepth, ColorType};
+        let dir = std::env::temp_dir().join(format!("arachne-uv-packed-{}", std::process::id()));
+        fs::create_dir(&dir)?;
+        let mut map = Lookup {
+            side: 3,
+            cells: vec![[EMPTY; 2]; 9],
+        };
+        map.cells[0] = [EMPTY - 1, 0]; // sample the far corner, retain the second pixel
+        for depth in [BitDepth::One, BitDepth::Two, BitDepth::Four] {
+            for color in [ColorType::Grayscale, ColorType::Indexed] {
+                let input = dir.join("source.png");
+                let output = dir.join(format!("{depth:?}-{color:?}.png"));
+                let mut info = png::Info::with_size(3, 3);
+                info.color_type = color;
+                info.bit_depth = depth;
+                if color == ColorType::Indexed {
+                    info.palette = Some(vec![20, 30, 40, 200, 255, 211].into());
+                    info.trns = Some(vec![0, 100].into());
+                }
+                let bits = depth as usize;
+                let stride = (bits * 3).div_ceil(8);
+                let mut rows = vec![vec![0; stride]; 3];
+                rows[0][0] = 1 << (8 - 2 * bits);
+                rows[2][2 * bits / 8] = 1 << (8 - bits - 2 * bits % 8);
+                fs::write(&input, encode(info.clone(), false, |i| &rows[i])?)?;
+                warp(&input, &file_sha256(&input)?, &output, &map)?;
+                let mut png = png::Decoder::new(BufReader::new(File::open(output)?)).read_info()?;
+                assert_eq!(png.info().palette, info.palette);
+                assert_eq!(png.info().trns, info.trns);
+                let mut result = vec![0; stride * 3];
+                let meta = png.next_frame(&mut result)?;
+                assert_eq!((meta.color_type, meta.bit_depth), (color, depth));
+                rows[0][0] |= 1 << (8 - bits);
+                assert_eq!(result, rows.concat());
+            }
+        }
         fs::remove_dir_all(dir)?;
         Ok(())
     }
