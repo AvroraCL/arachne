@@ -1,5 +1,8 @@
 //! Normalize explicitly uploaded material maps, preserving channel values and profiles.
 
+#[path = "material_upload_budget.rs"]
+mod budget;
+
 use crate::asset_png::{stage_asset, Asset};
 use crate::document_png::encode_scanlines;
 use crate::glb_image::{checked_size, Image, ImageMetadata, UNSUPPORTED};
@@ -16,8 +19,6 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const UNREADABLE: &str = "无法读取贴图";
 const SIZE: &str = "宽高不能超过 8192 像素";
 const SINGLE_FRAME: &str = "请选择单帧贴图";
-const BATCH_SIZE: &str = "转换后每张贴图须在 64 MiB 内，整批须在 128 MiB 内";
-const MIB: u64 = 1024 * 1024;
 
 #[derive(Deserialize)]
 struct Entry {
@@ -34,14 +35,28 @@ fn size(width: u32, height: u32) -> Result<[usize; 2]> {
     }
 }
 
-fn verify_png(path: &Path) -> Result<()> {
-    let mut decoder = png::Decoder::new(BufReader::new(File::open(path).map_err(|_| UNREADABLE)?));
+fn verify_png(path: &Path, length: u64) -> Result<()> {
+    let large = length > 64 * budget::MIB;
+    let file = File::open(path).map_err(|_| UNREADABLE)?;
+    if large {
+        // Reuse the same bit depth, dimensions and channel budget as binary
+        // image import. Keep former valid small files admissible as before.
+        use std::io::Seek;
+        let mut input = &file;
+        crate::asset_png::upload::check_size(&mut input, length)?;
+        input.rewind()?;
+    }
+    let mut decoder = png::Decoder::new(BufReader::new(file));
+    decoder.set_ignore_text_chunk(true);
     let header = decoder.read_header_info().map_err(|_| UNREADABLE)?;
     size(header.width, header.height)?;
     let mut image = decoder.read_info().map_err(|_| UNREADABLE)?;
     let info = image.info();
     if info.animation_control.is_some_and(|control| control.num_frames != 1 || info.frame_control.is_none()) {
         return Err(SINGLE_FRAME.into());
+    }
+    if large {
+        while image.next_row().map_err(|_| UNREADABLE)?.is_some() {}
     }
     image.finish().map_err(|_| UNREADABLE)?;
     Ok(())
@@ -134,11 +149,14 @@ pub(crate) fn platform_format_error(error: Box<dyn std::error::Error>) -> Box<dy
     else { UNREADABLE.into() }
 }
 
-fn convert(entry: &Entry) -> Result<PathBuf> {
+fn convert(entry: &Entry, bytes: u64) -> Result<PathBuf> {
     let name = entry.name.to_ascii_lowercase();
     let extension = Path::new(&name).extension().and_then(|e| e.to_str()).ok_or(UNREADABLE)?;
+    if bytes > budget::source(extension == "png") {
+        return Err(budget::source_error().into());
+    }
     if extension == "png" {
-        verify_png(&entry.source)?;
+        verify_png(&entry.source, bytes)?;
         return Ok(entry.source.clone());
     }
     let source = fs::read(&entry.source).map_err(|_| UNREADABLE)?;
@@ -166,12 +184,17 @@ fn convert(entry: &Entry) -> Result<PathBuf> {
 
 fn normalize(inputs: &[Entry]) -> Result<Vec<PathBuf>> {
     let mut result = Vec::with_capacity(inputs.len());
-    let mut total = 0;
+    let limit = budget::batch();
+    let (mut incoming, mut total) = (0_u64, 0_u64);
     for entry in inputs {
-        let file = convert(entry).map_err(|error| format!("{error}：{}", entry.name))?;
+        let source = fs::metadata(&entry.source).map_err(|_| UNREADABLE)?.len();
+        incoming = incoming.saturating_add(source);
+        if incoming > limit { return Err(budget::batch_error().into()); }
+        let file = convert(entry, source).map_err(|error| format!("{error}：{}", entry.name))?;
         let bytes = fs::metadata(&file)?.len();
-        total += bytes;
-        if bytes > 64 * MIB || total > 128 * MIB { return Err(BATCH_SIZE.into()); }
+        total = total.saturating_add(bytes);
+        if bytes > budget::PNG { return Err(budget::source_error().into()); }
+        if total > limit { return Err(format!("转换后{}", budget::batch_error()).into()); }
         result.push(file);
     }
     Ok(result)

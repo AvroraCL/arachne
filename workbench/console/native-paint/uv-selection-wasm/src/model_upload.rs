@@ -1,5 +1,8 @@
 //! Model import admission, shared with the HTTP session through WebAssembly.
 
+#[path = "../../material_upload_budget.rs"]
+mod budget;
+
 use crate::document_command::is_editor_space;
 use crate::gltf_input::filename_key;
 fn model_limit() -> usize { crate::capacity::workbench_limit(1, 0) }
@@ -11,9 +14,9 @@ use std::collections::HashSet;
 
 const MAX_ATTACHMENTS: usize = 24;
 const MAX_MATERIAL_IMAGES: usize = 16;
-const MAX_MATERIAL_IMAGE_BYTES: u64 = 96 * 1024 * 1024;
 const MULTIPART_OVERHEAD: usize = 64 * 1024;
-const MATERIAL_SIZE_ERROR: &str = "整批材质贴图不能超过 128 MiB";
+// Up to 384 brush, mask and output files with UTF-8 filenames.
+const MATERIAL_OVERHEAD: u64 = 512 * 1024;
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -247,8 +250,8 @@ fn material_options(content_type: Option<&str>, revision: Option<&str>) -> Value
         return error("工程修订无效", 400);
     };
     json!({
-        "revision":revision, "maxBytes":(128 * 1024 * 1024) + MULTIPART_OVERHEAD,
-        "sizeError":MATERIAL_SIZE_ERROR,
+        "revision":revision, "maxBytes":budget::batch() + MATERIAL_OVERHEAD,
+        "sizeError":budget::batch_error(),
         "formatError":"贴图上传数据不完整，请重新选择文件",
         "fileLimit":MAX_MATERIAL_IMAGES,
     })
@@ -271,18 +274,15 @@ fn material_files(images: &[Option<Upload>], layered: bool) -> Value {
         return error("请选择 1–16 张 PNG、JPEG、WebP 或 TGA 贴图", 400);
     }
     let files = images.iter().flatten();
-    if files
-        .clone()
-        .any(|image| image.bytes > MAX_MATERIAL_IMAGE_BYTES)
-        || files
-            .clone()
-            .fold(0_u64, |bytes, image| bytes.saturating_add(image.bytes))
-            > (128 * 1024 * 1024) as u64
-    {
-        return error(
-            format!("单张源贴图不能超过 96 MiB，{MATERIAL_SIZE_ERROR}"),
-            413,
-        );
+    let mut total = 0_u64;
+    for image in files.clone() {
+        if image.bytes > budget::source(extension(&image.name) == "png") {
+            return error(budget::source_error(), 413);
+        }
+        total = total.saturating_add(image.bytes);
+    }
+    if total > budget::batch() {
+        return error(budget::batch_error(), 413);
     }
     json!(files
         .enumerate()
