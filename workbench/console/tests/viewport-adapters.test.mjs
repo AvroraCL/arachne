@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as T from 'three';
+import {createViewportAdapters,viewportAdapters,parameters,viewportChannels} from '../public/viewport-adapters.mjs';
+import {createPaintProof} from '../public/viewport-paint-proof.mjs';
+
+test('switching or closing a viewport cancels late loads without scheduling their frames',async()=>{
+  const loads=[],drawn=[],closed=[],errors=[];
+  let scheduled=0;
+  const adapter={id:'reviewed',fields:[{key:'v',min:0,max:1,value:.5}],
+    load:({signal,request})=>new Promise((resolve,reject)=>loads.push({resolve,reject,request,signal}))};
+  const p=createViewportAdapters({request:()=>scheduled++,catalog:[adapter],fallback:e=>errors.push(e)});
+  assert.throws(()=>p.select('https://example.invalid/render.js'),/未注册/);
+  const handle=id=>({draw:({revision},params)=>drawn.push([id,revision,params.v]),dispose:()=>closed.push(id)});
+  p.select(adapter.id);
+  assert.equal(p.draw({}),false);
+  p.clear();
+  p.select(adapter.id,{v:7});
+  assert.equal(loads[0].signal.aborted,true);
+  loads[1].resolve(handle(1));
+  await Promise.resolve();
+  assert.equal(scheduled,1);
+  loads[0].resolve(handle(0));
+  loads[0].request();
+  await Promise.resolve();
+  assert.equal(scheduled,1);
+  assert.deepEqual(closed,[0]);
+  assert.ok(p.draw({revision:0}));
+  p.select(adapter.id,{v:.8});
+  p.draw({revision:1});
+  assert.equal(loads.length,2);
+  assert.deepEqual(drawn,[[1,0,1],[1,1,.8]]);
+  p.clear();p.clear();
+  assert.deepEqual(closed,[0,1]);
+  p.select(adapter.id);p.select(null);
+  loads[2].reject(Error('cancelled'));
+  await Promise.resolve();
+  assert.equal(errors.length,0);
+  p.select(adapter.id);
+  loads[3].reject(Error('unavailable'));
+  await Promise.resolve();
+  assert.equal(p.id,undefined);
+  assert.equal(errors[0].message,'unavailable');
+});
+
+test('reviewed proof restores hidden lights, shared tangent maps and camera even on renderer failure',async()=>{
+  const lights=[new T.DirectionalLight(),new T.AmbientLight()];
+  lights[1].visible=false;
+  const scene=new T.Scene(),root=new T.Group(),camera=new T.PerspectiveCamera();
+  scene.add(root,...lights);scene.environmentIntensity=1.9;
+  const eye=camera.position.set(1,2,3).clone();
+  const material=new T.MeshStandardMaterial({normalMap:new T.Texture()});
+  material.normalScale.set(1.2,-.75);
+  const objectSpace=material.clone();
+  objectSpace.normalMapType=T.ObjectSpaceNormalMap;
+  root.add(new T.Mesh(new T.PlaneGeometry(),[material,material,objectSpace]));
+  const settings=parameters(viewportAdapters[0],{invertY:true,elevation:NaN,azimuth:-9});
+  assert.equal(settings.elevation,26);
+  assert.equal(settings.azimuth,0);
+  const errors=[];
+  const preview=createViewportAdapters({catalog:[{...viewportAdapters[0],load:()=>createPaintProof()}],
+    request(){},fallback:error=>errors.push(error)});
+  preview.select(viewportAdapters[0].id,settings);
+  await Promise.resolve();
+  const frame={camera,root,scene,render(){
+    assert.equal(material.normalScale.y,.75);
+    assert.equal(objectSpace.normalScale.y,-.75);
+    assert.equal(lights[0].visible,false);
+    assert.equal(lights[1].visible,false);
+    throw Error('frame interrupted');
+  }};
+  assert.equal(preview.draw(frame),false);
+  assert.equal(preview.draw(frame),false);
+  assert.deepEqual(errors.map(e=>e.message),['frame interrupted']);
+  assert.equal(preview.id,undefined);
+  assert.deepEqual(scene.children,[root,...lights]);
+  assert.equal(scene.environmentIntensity,1.9);
+  assert.equal(lights[0].visible,true);assert.equal(lights[1].visible,false);
+  assert.equal(material.normalScale.y,-.75);
+  assert.ok(eye.equals(camera.position));
+});
+
+test('frame bindings retain texture identity, edits, color spaces and individual revisions',()=>{
+  const color=new T.Texture(),normal=new T.Texture(),rough=new T.Texture();
+  color.colorSpace=T.SRGBColorSpace;
+  const base={map:color,normalMap:normal};
+  const material=new T.MeshStandardMaterial({...base,roughnessMap:rough});
+  const a=viewportChannels(material,base);
+  assert.equal(a.normal.scaleY,1);
+  assert.equal(a.height.source,'missing');
+  assert.equal(a.roughness.source,'edited');
+  assert.equal(a.roughness.space,'data');
+  assert.equal(a.color.source,'original');
+  assert.equal(a.color.space,'srgb');
+  assert.equal(a.color.texture,color);
+  rough.needsUpdate=true;
+  const b=viewportChannels(material,base);
+  assert.equal(b.roughness.version,a.roughness.version+1);
+  assert.equal(b.color.version,a.color.version);
+});

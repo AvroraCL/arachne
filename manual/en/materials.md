@@ -246,3 +246,11 @@ Select a material in Texture Sets.
 ## Check custom mip levels
 
 Install and enable a [compatible preview plugin](https://github.com/bfftp0502/arachne-mipmap-preview). Open a model with UVs, then click the stacked layers icon next to Material Preview. Choose a DDS file and a material slot. Zoom out to inspect the mip levels. Click again to restore the original material. The preview leaves the project and exports unchanged. Each viewport accepts up to 128 MiB of mip pixel data.
+
+## Check highlights and normals without moving the camera
+
+In Material Preview or Render Preview, open the arrow beside the shading icons and choose 预览后端 → 漆面校对. Lower the sun and drag 太阳方位 to watch highlights move across seams, rivets and painted panels.
+
+If a groove looks raised, toggle 反转法线 Y to compare the green channel direction of tangent-space normal maps. This leaves geometry, textures and the saved project untouched. It has no effect on a height map alone.
+
+Switch back to 实时材质 (real-time material) or 路径追踪 (path tracing) in the same menu. The proof light only affects this viewport. Final renders and animation exports keep their own settings.

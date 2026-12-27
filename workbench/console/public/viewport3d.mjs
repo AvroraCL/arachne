@@ -51,6 +51,7 @@ import {createViewportPathTracer} from './viewport-path-tracer.mjs';
 import {watchViewportColor} from './viewport-display-color.mjs';
 import {watchViewportScale} from './viewport-display-scale.mjs';
 import {createMipPreview,maxMipBytes} from './viewport-mipmaps.mjs';
+import {createViewportAdapters,viewportChannels} from './viewport-adapters.mjs';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {createViewportModelLoader} from './viewport-model-loader.mjs';
@@ -205,6 +206,28 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   const markedMaps=new Map();
   let sourcePreview=null;
   const mipPreview=createMipPreview();
+  function resetAdapter(error){
+    delete host.dataset.previewBackend;
+    if(!disposed)host.dispatchEvent(new CustomEvent('viewport-adapter-clear',{detail:error}));
+  }
+  const adapters=createViewportAdapters({request,fallback:resetAdapter});
+  function clearAdapter(){
+    if(!adapters.id)return;
+    adapters.clear();
+    resetAdapter();
+  }
+  const renderRaster=()=>renderer.render(scene,camera);
+  function renderAdapter(){
+    if(batches)batches.draw(scene,renderRaster);
+    else renderRaster();
+  }
+  function channelBindings(material){
+    let source=materialState.get(material);
+    if(!source&&glassVariants.size){
+      for(const [base,variant] of glassVariants)if(variant===material){source=materialState.get(base);break;}
+    }
+    return viewportChannels(material,source);
+  }
   const materials=new Map(),materialUsers=new Map(),loader=createViewportModelLoader(),gizmoState={instance:null};
   const state=(text,kind='info')=>onStatus(text,kind);
   function drawAxis(){
@@ -489,6 +512,15 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       if(wire)return renderShadedScene(scanScene);
       const root=previewModel||model;
       return shading.draw(root,settings,()=>{
+        if(interactive&&displayMode==='adapter'&&adapters.ready&&root&&!sequenceActive&&!unlit&&
+          !maskPreview&&!inspectionChannel&&!pathTracer?.enabled()){
+          const {width,height}=renderer.domElement;
+          if(adapters.draw({scene,root,camera,width,height,render:renderAdapter,
+            revision:doc?.revision,project:doc?.id,channels:channelBindings})){
+            if(host.dataset.previewBackend!==adapters.id)host.dataset.previewBackend=adapters.id;
+            drawOutline();return;
+          }
+        }
         // Apply temporary colors after subdivision so geometry and UVs match material mode.
         if(interactive&&displayMode==='mipmap'&&mipPreview.active&&!sequenceActive&&!unlit){
           mipPreview.draw(root,()=>renderer.render(scene,camera));
@@ -701,6 +733,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     });
     renderer.domElement.addEventListener('webglcontextlost',e=>{
       if(disposed)return;
+      clearAdapter();
       e.preventDefault();state('三维上下文丢失，请刷新视口','error');
     });syncProjection();request();}
   function selectMaterialAt(event) {
@@ -858,6 +891,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
   }
   function disposeModel() {
+    clearAdapter();
     refreshBatches(null);
     simulation.clear();
     overlap.clear();
@@ -2168,6 +2202,10 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       request();
     },
     clearMips(){mipPreview.clear();request();},
+    setPreviewAdapter(id,values){
+      if(id!==adapters.id)delete host.dataset.previewBackend;
+      adapters.select(id,values);request();
+    },
     setEnvironment(raw){displaySettings=sceneOptions(raw);syncEnvironment();},capture(){if(!renderer||!camera||host.dataset.state!=='ready')throw Error('请等待模型载入');const w=host.clientWidth,h=host.clientHeight;if(w>=2&&h>=2)syncDrawingBuffer(w,h);updateDepthRange();sceneHelpers?.setSuppressed(true);elementGizmo?.sync({visible:false});try{renderObserved();notifyCamera();return renderer.domElement.toDataURL('image/png');}finally{sceneHelpers?.setSuppressed(false);refreshSceneHelpers();request();}},getRenderSettings(samples=64){if(!manifest||host.dataset.state!=='ready'||!camera)throw Error('请等待三维模型与贴图载入');const aspect=host.clientWidth/Math.max(host.clientHeight,1),width=Math.round(Math.min(1200,1200*aspect)),height=Math.round(width/aspect);const match=manifest.textureUrl?.match(/\/jobs\/([^/]+)\/files\//);return {samples,width:Math.max(128,width),height:Math.max(128,Math.min(2048,height)),textureJobId:match?.[1]||null,camera:cameraState()};},loadProject,focusSelected,setActive(value){active=value;pageInactiveSlots();if(!value)reportMaterialFrame('');
     for(const entry of slotTextures.values()){entry.view.setVisible(value);if(value)entry.view.refresh();}
     if(!active&&axisMotion)applyCamera(axisMotion.end);else request();},fit:frameAll,direction,projection,select,setWireframe(value){wireframe=value;paintMaterials();},setUnlit:shade,setSolo(value){solo=value;paintMaterials();},syncDocument,async setTextureSource(source){textureOverride=source;await this.refreshTexture();},async reload(){if(doc)return loadProject(doc);},async refreshTexture(){if(!doc||!manifest||host.dataset.state==='error')return;const token=sequence,textureToken=++textureSequence;try{const r=await fetch(`/api/projects/${doc.id}/viewport`);if(!r.ok)throw Error('贴图来源请求失败');const next=resolvedTexture(await r.json());if(token!==sequence||textureToken!==textureSequence)return;if(next.status==='ready'&&(next.textureUrl!==manifest.textureUrl||JSON.stringify(next.materialUrls)!==JSON.stringify(manifest.materialUrls)))await applyTexture(next,token,textureToken);else{manifest=next;textureStatus();}}catch(e){state('贴图更新失败：'+e.message,'error');}},getState(){return {projectId:doc?.id,modelRadius:radius,meshCount:host.dataset.meshes,frames:frameCount,clipping:camera?{near:camera.near,far:camera.far}:null,selected,wireframe,unlit,orthographic,position:camera?.position.toArray(),materialUrls:manifest?.materialUrls,textureUrl:manifest?.textureUrl,textureRevision:manifest?.textureRevision};}};

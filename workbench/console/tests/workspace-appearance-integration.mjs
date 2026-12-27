@@ -95,6 +95,7 @@ async function checkDenseUV(page){
 async function verify(){
   await until(()=>fetch(origin+'/api/health').then(response=>response.ok,()=>false),'本机服务');
   const checks={
+    'viewport-proof':'checkViewportProof',
     'drawing-large-export':'checkLargeExport',
     'drawing-png':'checkDrawingPng',
     'drawing-links':'checkDrawingLinks','render-drawing':'checkRenderDrawing',
@@ -956,7 +957,7 @@ async function verify(){
   await displaySpace.click();await page.getByRole('option',{name:'跟随屏幕',exact:true}).click();
   await expectDisplay('display-p3');
   await cdp.send('Emulation.setEmulatedMedia',{features:[{name:'color-gamut',value:'srgb'}]});
-  await expectDisplay('srgb');assert.match(await displaySpace.innerText(),/跟随屏幕 · sRGB/);
+  await expectDisplay('srgb');assert.match(await displaySpace.innerText(),/跟随屏幕 \(sRGB\)/);
   await page.keyboard.press('Escape');
   await cdp.detach();
   const split=page.getByRole('separator',{name:'调整区域高度',exact:true}).first();

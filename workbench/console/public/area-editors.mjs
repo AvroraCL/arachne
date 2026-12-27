@@ -1499,7 +1499,8 @@ export function registerAreaEditors(registry,bridge){
       const {inspection,status:preview}=bridge.materialPreview(),trace=viewport.renderPreviewState();
       const rendered=display.mode==='path-traced'&&!display.channel&&trace?.phase!=='off'&&trace;
       const textured=!['solid','wire'].includes(display.mode);
-      const label=rendered?trace.text:textured?materialPreviewText(frame,inspection,preview,project.document?.revision):'';
+      const text=rendered?trace.text:textured?materialPreviewText(frame,inspection,preview,project.document?.revision):'';
+      const label=display.backendLabel&&inModeling()&&!inspection?[display.backendLabel,text].filter(Boolean).join('　'):text;
       resolution.textContent=bridge.materialStrokes.size?`${label}${label?'　':''}${bridge.materialStrokes.size} 笔待保存`:label;
       if(display.channel&&!inspection&&view.dataset.state==='ready')
         status.textContent=(displayedChannel?'通道 ':'等待通道 ')+channelSpecs[display.channel].name;
@@ -1508,7 +1509,7 @@ export function registerAreaEditors(registry,bridge){
         status.textContent=(mode==='paint'?'材质绘制':'蒙版')+'　'+layer.name+(mode!=='paint'&&layer.maskEnabled===false?'（已停用）':'');
       }
       else if(!inModeling()&&!placement&&view.dataset.state==='ready')
-        status.textContent=rendered?'路径追踪':textured&&frame?'实时材质':textured?textureMessage:'';
+        status.textContent=rendered?'路径追踪':display.backendLabel&&!inspection?display.backendLabel:textured&&frame?'实时材质':textured?textureMessage:'';
       else if(inModeling())showModelStatus();
       status.title=status.textContent;
       resolution.title=rendered?trace.text:preview?.message||'';

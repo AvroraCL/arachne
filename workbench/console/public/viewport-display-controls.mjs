@@ -1,4 +1,5 @@
 import {mipProviders,openMipPanel} from './extension-center.mjs';
+import {previewControls} from './viewport-adapter-controls.mjs';
 import {areaIcons,chromeMenu,openChromeMenu} from './area-chrome.mjs';
 import {setupPaintDisplay} from './paint-display.mjs';
 import {channelSpecs} from './paint-channels.mjs';
@@ -135,7 +136,7 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
   for(const [value,label] of Object.entries(modes)){
     const button=toggle(label,icons[value],()=>{
       if(mode===value&&!channel)return;
-      if(value==='wire'&&mode!=='wire')previousShading=mode;
+      if(value==='wire'&&mode!=='wire')previousShading=mode==='adapter'?'material':mode;
       mode=value;channel='';update();onMode();
     });
     if(value==='path-traced')button.title='渲染预览 · 路径追踪';
@@ -144,6 +145,14 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
     buttons.set(value,button);shading.append(button);
   }
   const shadingMenu=menu(shading,'着色设置');
+  const backend=previewControls({parent:shadingMenu.content,viewport,activate(value){
+    if(value!=='adapter'){buttons.get(value).click();return;}
+    mode=value;channel='';update();onMode();
+  }});
+  view.addEventListener('viewport-adapter-clear',event=>{
+    if(mode==='adapter')buttons.get('material').click();
+    if(event.detail)ctx.error(Error('已恢复实时材质。'+(event.detail.message||'视口预览失败')));
+  },{signal});
   let mipOwner,mipSession;
   const mipButton=toggle('Mipmap 预览',icon('<path d="m2 6 8-4 8 4-8 4zM2 10l8 4 8-4M2 14l8 4 8-4"/>'),()=>{
     if(mode==='mipmap'){buttons.get('material').click();return;}
@@ -208,7 +217,7 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
   enhanceSelectMenu(colorSelect);
   function showDisplayColor(){
     const space=view.dataset.displayColorSpace;
-    autoColor.textContent=colorSelect.value==='auto'&&space?'跟随屏幕 · '+(space==='display-p3'?'Display P3':'sRGB'):'跟随屏幕';
+    autoColor.textContent=colorSelect.value==='auto'&&space?'跟随屏幕 ('+(space==='display-p3'?'Display P3':'sRGB')+')':'跟随屏幕';
     syncSelectMenu(colorSelect);
   }
   view.addEventListener('viewport-display-color',showDisplayColor,{signal});
@@ -225,6 +234,7 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
   const scene=setupPaintDisplay(viewport,null,{options:root,reset,storageKey:'arachne-area-display:'+areaId,initial:state.scene,onChange:ctx.onChange});
 
   function refresh(){
+    backend.sync(mode);
     if(mipOwner&&mode!=='mipmap')stopMip();
     const canXray=mode==='wire'||mode==='solid';
     const through=mode==='wire'?wireXray:canXray&&xray;
@@ -240,10 +250,11 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
     viewport.setOverlap(supported&&overlays&&markOverlap,supported&&overlays&&reduceFlicker);
     pressed(gizmoButton,gizmos);pressed(overlayButton,overlays);pressed(xrayButton,through);
     xrayButton.disabled=!canXray;
-    for(const [value,button] of buttons)pressed(button,mode===value);
+    for(const [value,button] of buttons)pressed(button,mode===value||(mode==='adapter'&&value==='path-traced'));
+    buttons.get('path-traced').title=backend.label?backend.label+'，点击切回路径追踪':'渲染预览（路径追踪）';
     channelSelect.value=channel;syncSelectMenu(channelSelect);
     renderSettings.hidden=useProject.hidden=mode!=='path-traced';
-    fields.hidden=mode==='path-traced'&&projectLighting;
+    fields.hidden=mode==='adapter'||mode==='path-traced'&&projectLighting;
     view.dataset.shading=mode;
     change({mode,channel,xray:through,wireCreases,overlays,faceOrientation:faceOrientation&&isModeling(),axis:gizmos&&axis,transform:gizmos&&transform});
   }
@@ -288,7 +299,8 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
     if((event.target===document.body||event.target.classList?.contains('source-material-fields'))&&['c','m','z'].includes(event.key.toLowerCase())&&view.matches(':hover'))viewportKey(event);
   },{signal});
   return {get mode(){return mode;},get channel(){return channel;},get projectLighting(){return projectLighting;},refresh,setChannels,getSceneSettings:scene.getSettings,previewSceneSettings:scene.previewSettings,setSceneSettings:scene.setSettings,
-    getState:()=>({display:mode==='mipmap'?'material':mode,displayColorPreference:colorSelect.value,channelDisplay:channel,xray,wireXray,wireCreases,faceOrientation,overlays,gizmos,axis,transformGizmo:transform,projectLighting,scene:scene.getSettings()}),
+    get backendLabel(){return backend.label;},
+    getState:()=>({display:mode==='mipmap'||mode==='adapter'?'material':mode,displayColorPreference:colorSelect.value,channelDisplay:channel,xray,wireXray,wireCreases,faceOrientation,overlays,gizmos,axis,transformGizmo:transform,projectLighting,scene:scene.getSettings()}),
     close(){for(const details of root.querySelectorAll('details[open]'))details.open=false;},
-    dispose(){lifecycle.abort();stopMip();scene.dispose();root.remove();}};
+    dispose(){lifecycle.abort();backend.reset();stopMip();scene.dispose();root.remove();}};
 }
