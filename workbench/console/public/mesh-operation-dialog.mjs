@@ -344,11 +344,16 @@ export function createMeshOperationDialog({request,preview,focus}){
   form.oninput=scheduleCount;form.onsubmit=e=>{e.preventDefault();void apply(false);};
   form.elements.preview.onclick=()=>void apply(true);form.elements.cancel.onclick=()=>dialog.close();
   dialog.oncancel=e=>{if(pending==='save')e.preventDefault();};
-  dialog.onclose=()=>{resetPreview();pending=false;for(const el of form.elements)el.disabled=false;focus();};
+  dialog.onclose=()=>{
+    // close is queued. F9 may already have reopened the dialog and requested history.
+    if(dialog.open)return;
+    resetPreview();pending=false;for(const el of form.elements)el.disabled=false;focus();
+  };
   return {
     async open(op,context,items,preferred){
       if(dialog.open)return;
-      origin=context;objects=items;index=undefined;resetPreview();content.replaceChildren();
+      origin=context;objects=items;index=undefined;resetPreview();pending=false;content.replaceChildren();
+      for(const el of form.elements)el.disabled=false;
       const title=meshLabels[op?.type]??'建模操作栈';form.querySelector('h2').textContent=title;dialog.setAttribute('aria-label',title);
       controls(op);dialog.showModal();if(op?.type==='weld')scheduleCount();
       if(!op){
