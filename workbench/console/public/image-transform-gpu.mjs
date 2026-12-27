@@ -23,7 +23,7 @@ void main(){
 // Normal, Multiply and Screen are affine in the moving color. The saved
 // composite already includes the stationary foreground, so apply the same
 // operations to the incoming color only. Overlay requires its real underlay.
-const fragment=`#version 300 es
+const artwork=`#version 300 es
 precision highp float;
 precision highp int;
 precision highp sampler2D;
@@ -66,6 +66,16 @@ vec4 artwork(){
              mix(premul(i+ivec2(0,1)),premul(i+ivec2(1)),f.x),f.y);
   return vec4(t.rgb/max(t.a,1e-7),t.a);
 }
+`;
+
+// Isolated artwork has no backdrop or foreground stack to composite. Compile
+// only the common sampling/colour path until the first real overlap.
+const isolated=artwork+`
+void main(){
+  vec4 s=artwork();
+  result=s.a<=0.?vec4(0.):rgba(s.rgb,s.a);
+}`;
+const fragment=artwork+`
 vec4 background(ivec2 p){
   if(empty)return vec4(0.);
   if(inside(p-ivec2(original.xy),ivec2(original.zw))){
@@ -111,9 +121,9 @@ void main(){
 
 const modes={normal:0,multiply:1,screen:2,overlay:3};
 const tileSize=512;
-function pipeline(gl){
+function pipeline(gl,simple){
   const program=gl.createProgram();
-  for(const [type,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]){
+  for(const [type,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,simple?isolated:fragment]]){
     const shader=gl.createShader(type);
     gl.shaderSource(shader,source);gl.compileShader(shader);
     gl.attachShader(program,shader);gl.deleteShader(shader);
@@ -137,7 +147,7 @@ function pipeline(gl){
   for(const [unit,name] of ['ink','base','back','decodeTable','encodeTable','underlay'].entries())
     gl.uniform1i(gl.getUniformLocation(program,name),unit);
   gl.uniform1iv(gl.getUniformLocation(program,'planes[0]'),[6,7,8,9]);
-  return {program,buffer,u};
+  return {program,buffer,u,simple};
 }
 
 export function createTransformGPU(page,onLoss){
@@ -173,12 +183,13 @@ export function createTransformGPU(page,onLoss){
     gl.texImage2D(gl.TEXTURE_2D,0,format??gl.RGBA8,w,h,0,format?gl.RED:gl.RGBA,type??gl.UNSIGNED_BYTE,bytes??null);
     return true;
   }
-  function init(){
+  function init(empty){
     if(blocked)return false;
+    if(pipe?.simple&&!empty)retire();
     if(!pipe){
       gl=canvas.getContext('webgl2',{alpha:true,premultipliedAlpha:false,depth:false,antialias:false});
       if(!gl||gl.getParameter(gl.MAX_TEXTURE_SIZE)<editingSide){blocked=true;return false;}
-      pipe=pipeline(gl);
+      pipe=pipeline(gl,empty);
     }
     return !gl.isContextLost();
   }
@@ -213,7 +224,7 @@ export function createTransformGPU(page,onLoss){
   function draw({part,view,front,vertices,space,image,ox,oy,scale,moving}){
     if(!view.visible||front.length>4||front.some(layer=>!layer||!(layer.blend in modes)||
         layer.blend==='overlay'&&(!layer.underlay||front.length!==1)))return;
-    if(!init())return;
+    if(!init(view.empty&&part.isolated))return;
     const {u}=pipe,{sprite,painted,back}=part;
     if(owner!==part){
       clear();owner=part;

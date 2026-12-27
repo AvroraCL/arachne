@@ -401,12 +401,16 @@ image.save(sys.stdout.buffer,format='PNG')
     await editor.getByRole('button',{name:'联合变换',exact:true}).click();
     const controls=editor.locator('.document-layout-options');
     await controls.waitFor();
-    await measure('SCALE',stage.locator('[data-layout-handle=se]'),40,24);
+    // Centre samples below assume scaling around the original centre. A plain
+    // corner drag now fixes the opposite corner, as covered by drawing-transform-m01.
+    await page.keyboard.down('Alt');
+    try{await measure('SCALE',stage.locator('[data-layout-handle=se]'),40,24);}
+    finally{await page.keyboard.up('Alt');}
     if(!softwareTransform){
       closePixel(await samplePoint(.23,.30),originalCenter);
       closePixel(await samplePoint(.35,.30),orange);
     }
-    await measure('ROTATE',stage.locator('[data-layout-handle=rotate]'),60,20);
+    await measure('ROTATE',stage.locator('circle[data-layout-handle=rotate]'),60,20);
     if(!softwareTransform){
       closePixel(await samplePoint(.23,.30),originalCenter);
       closePixel(await samplePoint(.23,.415),orange);

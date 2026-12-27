@@ -3,7 +3,7 @@
 import {createTransformGPU} from './image-transform-gpu.mjs';
 import {imagePlacement,imagePlacementDimensions} from './image-warp.mjs';
 import {placedImageBounds} from './image-layout.mjs';
-import {documentFrame,editingSide} from './image-document-size.mjs';
+import {brushGridScale,documentFrame,editingSide} from './image-document-size.mjs';
 import {workingColorCurve} from './image-display-rgb.mjs';
 import {hasImageStyle} from './image-text-style.mjs';
 import {imagePlacementGeometry,mapImageSpaceGeometry,mapLayoutPoints,warpPreviewTriangles,createMoveFramePlan,planImageMoveSource,summarizeMoveStrokes} from './uv-selection-geometry.mjs';
@@ -244,6 +244,11 @@ function freeVertices(source,bounds,op){
   });
 }
 
+// Display scale is per native pixel. The preview texture is per editing pixel.
+function transformDensity(state){
+  return (state.displayScale??1)*(globalThis.devicePixelRatio||1)/brushGridScale(state.imageGeometry);
+}
+
 export function createMovePreview(onReady,onLoss){
   let cache=null,next=null,floating=null,gpu,warmup;
   function releaseGPU(){clearTimeout(warmup);warmup=null;gpu?.clear();}
@@ -388,7 +393,8 @@ export function createMovePreview(onReady,onLoss){
         sprite.data.set(ink.subarray(offset,offset+(r-l)*4),(y-t)*(r-l)*4);
       }
       part.sprite=sprite;
-      if(cache.source.ids.size===1&&cache.parts.length===1&&cache.source.obstacles?.length!==0){
+      part.isolated=cache.source.obstacles?.length===0;
+      if(cache.source.ids.size===1&&cache.parts.length===1&&!part.isolated){
         const profile=inkProfile(sprite.data,sprite.width,0,0,sprite.width,sprite.height);
         part.binaryAlpha=profile.binary;
         const peer=cache.source.peerBounds;
@@ -429,7 +435,7 @@ export function createMovePreview(onReady,onLoss){
             const front=view.front.map(id=>entry.front.get(id));
             gpu??=createTransformGPU(ctx.canvas.ownerDocument,onLoss);
             gpu.render({part,view,front,vertices:quadVertices(part.painted,[0,0]),space:entry.source.transferSpace??state.colorSpace,
-              image,ox,oy,scale:(state.displayScale??1)*(globalThis.devicePixelRatio||1),moving:false});
+              image,ox,oy,scale:transformDensity(state),moving:false});
           },0);
         }
       }
@@ -448,7 +454,12 @@ export function createMovePreview(onReady,onLoss){
   }
   function draw(state,op,ctx,image,base,beforeDraw){
     const tr=op?.action==='layoutLayers'&&op.transforms.length===1&&op.transforms[0];
-    const source=state.moveSource,translate=isMoveSelection(source,tr);
+    const source=state.moveSource;
+    // A one-pixel nudge on an 8K board is half a preview texel. Integer sprite
+    // blits would snap it to zero or two. Use the existing affine sampler.
+    const translate=isMoveSelection(source,tr)&&
+      !(brushGridScale(state.imageGeometry)<1&&
+        tr.offset.some(value=>!Number.isInteger(value*editingSide)));
     const warp=isWarpPreview(op);
     if(!moveKernelReady()||!source||!isTransformPreview(op))return;
     if(!translate){
@@ -521,7 +532,7 @@ export function createMovePreview(onReady,onLoss){
         const [l,t,r,b]=visible;
         const mesh=vertices??quadVertices(part.painted,[(view.destination[0]-part.painted[0])/editingSide,
           (view.destination[1]-part.painted[1])/editingSide]);
-        const scale=(state.displayScale??1)*(globalThis.devicePixelRatio||1);
+        const scale=transformDensity(state);
         const surface=gpu.render({part,view,front,vertices:mesh,image,ox,oy,space:source.transferSpace??state.colorSpace,scale,moving:!!translate});
         if(surface){
           const regions=present(surface,view,l,t);

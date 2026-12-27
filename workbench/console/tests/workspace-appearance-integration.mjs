@@ -106,7 +106,7 @@ async function verify(){
     'drawing-receipt':'checkDrawingReceipt','drawing-named-selection':'checkNamedSelection',
     'drawing-levels':'checkDrawingLevels',
     'drawing-ink':'checkDrawingInk','drawing-panels':'checkDrawingPanels',
-    'drawing-gestures':'checkDrawingGestures','drawing-toolbar':'checkDrawingToolbar',
+    'drawing-transform':'checkDrawingTransform','drawing-gestures':'checkDrawingGestures','drawing-toolbar':'checkDrawingToolbar',
     'drawing-tabs':'checkDrawingTabs','drawing-workflow':'checkDrawingWorkflow',
     'material-copy':'checkMaterialCopy','property-rails':'checkPropertyRails'
   };
