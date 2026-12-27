@@ -57,7 +57,9 @@ await writeFile(file('source.glb'),input);
 await writeFile(config,JSON.stringify({model:{file:file('source.glb'),sha256:sha(input),uvSha256:''},
   material,revision:project.revision,textureSize:4096,out,textureRoot:tmp.path,bake:{files:{},activeChannels:[]},textureSetBakes:{},
   textureLayout:{[material]:{tiles:colors.map((hex,i)=>({number:1001+i,color:'#'+hex,maps:{roughness:{color:'#'+hex}}}))}}}));
-execFileSync(paintToolsExecutable(),['export-baked-glb',config]);
+const receipt=execFileSync(paintToolsExecutable(),['export-baked-glb',config],{encoding:'utf8'});
+const summary=JSON.parse(receipt.trim().split('\n').find(line=>line.startsWith('ARACHNE_GLB_EXPORT ')).slice('ARACHNE_GLB_EXPORT '.length));
+assert.deepEqual(summary.udimAtlases,[{material,grid:[3,3],tileSize:1365,folded:true}]);
 const result=unpack(await readFile(out)),{doc,bin}=result,targets=painted(doc);
 assert.equal(targets.length,parts.length);
 const pbr=doc.materials[targets[0].material].pbrMetallicRoughness;

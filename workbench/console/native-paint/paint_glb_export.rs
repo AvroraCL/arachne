@@ -108,6 +108,8 @@ struct BakedSet {
 pub struct BakedGlbSummary {
     sha256: String,
     active_channels: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    udim_atlases: Vec<udim_delivery::Atlas>,
 }
 
 #[derive(Deserialize)]
@@ -821,12 +823,12 @@ fn apply_modeling(
 
 pub fn export_paint_glb(config: &Path) -> Result<()> {
     let config: PaintExport = serde_json::from_slice(&fs::read(config)?)?;
-    export_scene(config.scene, Some(config.layers), write_glb)
+    export_scene(config.scene, Some(config.layers), write_glb).map(|_| ())
 }
 
 pub fn export_model_glb(config: &Path) -> Result<()> {
     let config: SceneExport = serde_json::from_slice(&fs::read(config)?)?;
-    export_scene(config, None, write_glb)
+    export_scene(config, None, write_glb).map(|_| ())
 }
 
 /// Export already-verified bake reports without an intermediate per-channel config.
@@ -850,9 +852,10 @@ pub fn export_baked_glb(config: &Path) -> Result<BakedGlbSummary> {
         primary,
         texture_sets,
     };
-    let sha256 = export_scene(config.scene, Some(paint), write_delivered_glb)?;
+    let (sha256, udim_atlases) = export_scene(config.scene, Some(paint), write_delivered_glb)?;
     Ok(BakedGlbSummary {
         sha256,
+        udim_atlases,
         active_channels: active.into_iter().map(str::to_owned).collect(),
     })
 }
@@ -861,7 +864,7 @@ fn export_scene<T>(
     mut config: SceneExport,
     paint: Option<PaintLayers>,
     write: impl FnOnce(&Path, &[u8], &[u8]) -> io::Result<T>,
-) -> Result<T> {
+) -> Result<(T, Vec<udim_delivery::Atlas>)> {
     let data = checked(&config.model.file, &config.model.sha256)?;
     let model = RegisteredGlb::parse(&data)?;
     let check_uv = config.verify_native_uv
@@ -940,14 +943,16 @@ fn export_scene<T>(
     }
 
     let tiled = atlas_source.is_some();
-    if let Some(data) = atlas_source {
+    let atlases = if let Some(data) = atlas_source {
         // The source UV digest was checked above. Only the output copy is remapped.
         let model = RegisteredGlb::parse(&data)?;
         udim_delivery::apply(
             &config.texture_layout, config.render_udim_tiles, config.asset_files.as_ref(), &model,
             &mut scene, &mut meshes, &mut materials, &mut textures,
-        )?;
-    }
+        )?
+    } else {
+        Vec::new()
+    };
     let mut asset: Object = required(&scene, "asset")?;
     let mut extras: Object = field(&asset, "extras")?.unwrap_or_default();
     set(
@@ -980,7 +985,7 @@ fn export_scene<T>(
             return Err("GLB 导出改变了原 UV 或拓扑顺序".into());
         }
     }
-    Ok(write(&config.out, &metadata, &textures.binary)?)
+    Ok((write(&config.out, &metadata, &textures.binary)?, atlases))
 }
 
 fn write_delivered_glb(path: &Path, metadata: &[u8], binary: &[u8]) -> io::Result<String> {

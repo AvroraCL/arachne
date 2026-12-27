@@ -179,9 +179,12 @@ pub fn export(project: Option<&str>, configured: Option<PathBuf>, args: Export) 
             Ok((count, digest))
         })
     })?;
-    Ok(
-        json!({"action":"export.glb","project":id,"revision":revision,"output":file.output,"bytes":bytes,"sha256":digest,"textureSize":size,"reusedTextureSets":preview["reusedTextureSets"]}),
-    )
+    let mut receipt = json!({"action":"export.glb","project":id,"revision":revision,"output":file.output,
+        "bytes":bytes,"sha256":digest,"textureSize":size,"reusedTextureSets":preview["reusedTextureSets"]});
+    if let Some(atlases) = job.get("udimAtlases").filter(|v| v.is_array()) {
+        receipt["udimAtlases"] = atlases.clone();
+    }
+    Ok(receipt)
 }
 
 #[derive(Subcommand)]

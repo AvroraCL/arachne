@@ -114,6 +114,10 @@ impl Grid {
         self.cols.last() == Some(&9) && self.rows.last() == Some(&99)
     }
 
+    pub(super) fn folded(&self) -> bool {
+        self.packed.is_some()
+    }
+
     /// Only fold when this increases resolution. Keep existing placements
     /// at equal density, including single columns and hand-arranged squares.
     pub(super) fn pack(&mut self, used: BTreeSet<usize>) -> bool {

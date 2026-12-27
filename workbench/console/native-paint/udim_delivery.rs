@@ -11,6 +11,17 @@ mod islands;
 mod reduce;
 use grid::Grid;
 
+/// Report the actual atlas handed to the encoder, not a projected size
+/// derived from the number of user overrides.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Atlas {
+    material: String,
+    grid: [usize; 2],
+    tile_size: usize,
+    folded: bool,
+}
+
 #[derive(Deserialize)]
 pub(super) struct Layout {
     tiles: Vec<Tile>,
@@ -64,7 +75,8 @@ fn bake(
     tile_limit: Option<usize>,
     assets: Option<&AssetFiles>,
     textures: &mut Textures,
-) -> Result<()> {
+) -> Result<bool> {
+    let mut wrote_map = false;
     let [cols, rows] = grid.size();
     let max_side = tile_limit.unwrap_or(textures.side / cols.max(rows));
     let mut pbr: Object = field(material, "pbrMetallicRoughness")?.unwrap_or_default();
@@ -247,6 +259,7 @@ fn bake(
             }
         }
         set(dst, key, result)?;
+        wrote_map = true;
         if alpha
             && pages.keys().any(|(_, c)| *c == "alpha")
             && field::<String>(material, "alphaMode")?.as_deref() != Some("MASK")
@@ -255,7 +268,7 @@ fn bake(
         }
     }
     set(material, "pbrMetallicRoughness", pbr)?;
-    Ok(())
+    Ok(wrote_map)
 }
 
 pub(super) fn apply(
@@ -267,7 +280,8 @@ pub(super) fn apply(
     meshes: &mut [Object],
     materials: &mut Vec<Object>,
     textures: &mut Textures,
-) -> Result<()> {
+) -> Result<Vec<Atlas>> {
+    let mut atlases = Vec::new();
     #[derive(Deserialize)]
     struct Node {
         mesh: Option<usize>,
@@ -351,7 +365,15 @@ pub(super) fn apply(
                 grid.retain_tile(tile.number);
             }
             owners = islands::fold(model, slot, &locations, layout, &mut grid)?;
-            bake(&mut materials[slot], layout, &grid, None, assets, textures)?;
+            if bake(&mut materials[slot], layout, &grid, None, assets, textures)? {
+                let [w, h] = grid.size();
+                atlases.push(Atlas {
+                    material: name,
+                    grid: [w, h],
+                    tile_size: textures.side / w.max(h),
+                    folded: grid.folded(),
+                });
+            }
             if grid.identity() {
                 continue;
             }
@@ -398,5 +420,5 @@ pub(super) fn apply(
         }
     }
     set(scene, "accessors", accessors)?;
-    Ok(())
+    Ok(atlases)
 }

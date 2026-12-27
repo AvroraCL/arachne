@@ -2718,8 +2718,9 @@ export async function runPaintJob(j,doc,{renderExtension,stage,update,runProcess
     const model=await (await import('./viewport.mjs')).registeredViewportModel(doc,{signal});
     const out=path.join(folder,'model.glb'),pending=out+'.tmp';
     try{
-      const {sha256}=await writePaintGlb(doc,{bake:preview.paintReport,textureSetBakes:preview.textureSetBakes,input,model,out:pending,stage,j,run,signal});
-      update(j,finishOutput({kind:'glb',sha256}));
+      const {sha256,udimAtlases}=await writePaintGlb(doc,{bake:preview.paintReport,textureSetBakes:preview.textureSetBakes,input,model,out:pending,stage,j,run,signal});
+      const published=finishOutput({kind:'glb',sha256});
+      update(j,udimAtlases?{...published,udimAtlases}:published);
     }finally{fs.rmSync(pending,{force:true});}
     return;
   }
@@ -2830,14 +2831,15 @@ export async function runPaintJob(j,doc,{renderExtension,stage,update,runProcess
     const bake=preview.paintReport;
     const model=await (await import('./viewport.mjs')).registeredViewportModel(doc,{signal});
     const modelFile=path.join(pending,'model.glb');
-    const {sha256:modelSha256,activeChannels}=await writePaintGlb(doc,{bake,textureSetBakes:preview.textureSetBakes,input,model,out:modelFile,stage,j,run,signal});
+    const {sha256:modelSha256,activeChannels,udimAtlases}=await writePaintGlb(doc,{bake,textureSetBakes:preview.textureSetBakes,input,model,out:modelFile,stage,j,run,signal});
     const render=await renderPaintFrame(j,doc,{model,report:bake,textureSetBakes:preview.textureSetBakes,input,out:path.join(pending,'frame'),binding,stage,update,signal});
     stage(j,'核对模型、材质、贴图与渲染并打包');
     await packArchive(pending,archiveTextureInputs(preview,input),{
       confirmedAt:j.paintConfirmedAt,material:doc.source.material,modelSha256,sourceGlbSha256:model.sha256,
       uvSha256:model.uvSha256,activeChannels
     });
-    update(j,finishOutput({kind:'delivery',staging:path.basename(pending),sha256:modelSha256,render}));
+    const published=finishOutput({kind:'delivery',staging:path.basename(pending),sha256:modelSha256,render});
+    update(j,udimAtlases?{...published,udimAtlases}:published);
   }finally{await fsp.rm(pending,{recursive:true,force:true});}
 }
 
