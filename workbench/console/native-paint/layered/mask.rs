@@ -211,7 +211,8 @@ pub(crate) fn write_mask_export(
             None
         } {
             let default = raw["maskBase"].as_f64().unwrap_or(1.);
-            write_original(&mut out, extent, plane, default)?;
+            let outside = ((default.clamp(0., 1.) * 65535.).round_ties_even() as u16).to_be_bytes();
+            write_original(&mut out, extent, plane, outside)?;
         } else {
             let (side, plan) = mask_frame(frame, size)?;
             let mut info = document_png::document_png_info(
@@ -243,15 +244,16 @@ pub(crate) fn write_mask_export(
 
 // Imported masks can be offset or extend outside a cropped board. Emit
 // clipped native rows directly, without a second 128 MiB plane for 8K.
-fn write_original(
+fn write_original<const N: usize>(
     out: impl Write,
     [w, h]: [u32; 2],
-    (x, y, samples, [sw, sh]): Plane<2>,
-    base: f64,
+    (x, y, samples, [sw, sh]): Plane<N>,
+    default: [u8; N],
 ) -> Result<()> {
     let mut info = document_png::document_png_info(w, h, png::ColorType::Grayscale, 0, &[]);
-    info.bit_depth = png::BitDepth::Sixteen;
-    let default = ((base.clamp(0., 1.) * 65535.).round_ties_even() as u16).to_be_bytes();
+    if N == 2 {
+        info.bit_depth = png::BitDepth::Sixteen;
+    }
     let mut row = vec![default; w as usize];
     let left = x.clamp(0, w as i32) as usize;
     let right = x.saturating_add(sw as i32).clamp(0, w as i32) as usize;
@@ -352,7 +354,7 @@ fn separate_depth<const N: usize>(
     let feather = raw["maskFeather"].as_f64().unwrap_or(0.) * size[0] as f64 / frame[2];
     raw["maskDensity"] = Value::from(1.);
     raw["maskFeather"] = Value::from(0.);
-    let (x, y, pixels, [w, h]) = match original::<N>(input, raw, frame, size)? {
+    let (x, y, pixels, [pw, ph]) = match original::<N>(input, raw, frame, size)? {
         Some(direct) => direct,
         None => compact(
             coverage(input, image, raw, frame, size)?,
@@ -360,6 +362,30 @@ fn separate_depth<const N: usize>(
             [if base < 0.5 { 0 } else { 255 }; N],
         ),
     };
+    // PSD has a black or white exterior. If a local bitmap sits on a
+    // fractional base, explicitly store the exposed gray rows, including
+    // the feather neighborhood. Keep off-board source samples editable.
+    let margin = if feather > 0. {
+        (3 * (crate::filters::gaussian_box(feather.min(8192.)).0 + 1)) as i32
+    } else {
+        0
+    };
+    let bounds = |pos: i32, len: u32, board: usize| {
+        if base <= 0. || base >= 1. {
+            return (pos, len);
+        }
+        let pad = margin.min((8192 - board as i32) / 2);
+        let start = pos.min(-pad);
+        let end = pos.saturating_add(len as i32).max(board as i32 + pad);
+        (start, end.saturating_sub(start) as u32)
+    };
+    let (left, w) = bounds(x, pw, size[0]);
+    let (top, h) = bounds(y, ph, size[1]);
+    if w > 8192 || h > 8192 {
+        return Err(
+            "灰色蒙版底色与画板外的蒙版合计超出 8192 像素，请在副本上应用蒙版后再导出".into(),
+        );
+    }
     // Match the PSD reader's combined mask and color pixel budget before
     // the encoder expands grayscale inputs into per-layer RGBA buffers.
     *remaining = remaining
@@ -367,14 +393,23 @@ fn separate_depth<const N: usize>(
         .ok_or("分层图像及蒙版占用过大，请减少导出图层或缩小副本尺寸")?;
     let file = format!("mask-{index:04}.png");
     let mut out = BufWriter::new(File::create_new(dir.join(&file))?);
-    write_grayscale(&mut out, [w, h], &pixels)?;
+    if [w, h] == [pw, ph] {
+        write_grayscale(&mut out, [w, h], &pixels)?;
+    } else {
+        write_original(
+            &mut out,
+            [w, h],
+            (x - left, y - top, pixels, [pw, ph]),
+            gray(base as f32),
+        )?;
+    }
     out.flush()?;
     // Mask remains attached to the exported layer, never multiplied twice.
     raw["maskEnabled"] = Value::Bool(false);
     Ok(Some(Mask {
         file,
-        x,
-        y,
+        x: left,
+        y: top,
         enabled,
         base,
         density,
@@ -403,12 +438,40 @@ mod tests {
     fn clipped_rows_preserve_native_codes_and_restore_default() -> Result<()> {
         let mut bytes = Vec::new();
         let samples = (1u16..=6).map(u16::to_be_bytes).collect();
-        write_original(&mut bytes, [3, 4], (-1, 1, samples, [3, 2]), 1.)?;
+        write_original(&mut bytes, [3, 4], (-1, 1, samples, [3, 2]), [255; 2])?;
         let expected = [
             65535u16, 65535, 65535, 2, 3, 65535, 5, 6, 65535, 65535, 65535, 65535,
         ];
         assert_eq!(
             decode(bytes)?,
+            expected.map(u16::to_be_bytes).as_flattened()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn partial_gray_mask_keeps_off_board_samples_and_fills_exposed_rows() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("mask-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir)?;
+        let path = dir.join("source.png");
+        let samples = [0x4321u16, 0x1234].map(u16::to_be_bytes);
+        write_grayscale(File::create_new(&path)?, [2, 1], &samples)?;
+        let mut raw = json!({"id":"ink","kind":"pixel","maskEnabled":true,"maskBase":0.35,
+            "maskRaster":{"asset":"mask","rect":[2045./4096.,2047./4096.,2047./4096.,2048./4096.]}});
+        let input: DocumentInput = serde_json::from_value(json!({
+            "imageDocumentId":"board","assets":{"mask":path},"paint":{"imageDocuments":{}},
+            "embeddedDocuments":{"board":{"width":4,"height":2,"bitDepth":16,"colorSpace":"srgb","layers":[raw]}}
+        }))?;
+        let mut budget = 10;
+        let mask = separate(&dir, 0, &input, &mut raw, &mut budget)?.unwrap();
+        assert_eq!((mask.x, mask.y, budget), (-1, 0, 0));
+        let separated = fs::read(dir.join(mask.file))?;
+        fs::remove_dir_all(dir)?;
+        let mut expected = [22937u16; 10];
+        expected[0] = 0x4321;
+        expected[1] = 0x1234;
+        assert_eq!(
+            decode(separated)?,
             expected.map(u16::to_be_bytes).as_flattened()
         );
         Ok(())
