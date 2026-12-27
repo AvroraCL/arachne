@@ -2,7 +2,7 @@ import {pageBindings} from './texture-page-bindings.mjs';
 import * as THREE from 'three';
 import {textureLayout,tileMap,udimAt,readTile} from './texture-layout.mjs';
 import {updateTextureUsage} from './texture-resources.mjs';
-import {channelSpecs,textureInk} from './paint-channels.mjs';
+import {channelSpecs,textureInk,textureLabel} from './paint-channels.mjs';
 import {scalarBitmap} from './texture-scalar-bitmap.mjs';
 
 const pageSide=512;
@@ -39,11 +39,16 @@ async function overview(id,entry,signal,request){
       // data stored in R. Decode scalar maps before applying alpha or color.
       const scalar=channelSpecs[t.channel].type==='scalar';
       const preview=!scalar&&!!request&&cell===128;
-      const blob=await readTile(id,t.asset,signal,preview);
-      const resize={resizeWidth:cell,resizeHeight:cell,resizeQuality:'high'};
-      const bmp=scalar?await scalarBitmap(blob,{...resize,signal}):await createImageBitmap(blob,preview?{}:resize);
-      try{if(signal.aborted)return;ctx.drawImage(bmp,x,y,cell,cell);}
-      finally{bmp.close();}
+      try{
+        const blob=await readTile(id,t.asset,signal,preview);
+        const resize={resizeWidth:cell,resizeHeight:cell,resizeQuality:'high'};
+        const bmp=scalar?await scalarBitmap(blob,{...resize,signal}):await createImageBitmap(blob,preview?{}:resize);
+        try{if(signal.aborted)return;ctx.drawImage(bmp,x,y,cell,cell);}
+        finally{bmp.close();}
+      }catch(cause){
+        if(signal.aborted)throw cause;
+        throw Error('无法载入 UDIM '+t.number+' 的'+textureLabel(t.channel)+'贴图',{cause});
+      }
     }
     if(request){atlas.needsUpdate=true;request();}
   }
@@ -68,6 +73,7 @@ export async function loadStaticPages(id,layout,plan,cell,signal){
 // pointer across materials. Each cell overrides one PBR channel.
 export function materialPager(host,request,hitAt){
   const entries=new Map();
+  let exporting=false;
   let doc,focus,timer,point,stamp='',disposed=false,zoom=0,local=false,remote=false;
   const detail={value:null},apply=pageBindings(detail);
   function dropFocus(){
@@ -97,6 +103,40 @@ export function materialPager(host,request,hitAt){
     if(detail.value)textures.push(detail.value);
     updateTextureUsage(entries,entries.size?{textures,sources,slots:entries}:null);
   }
+  function load(entry){
+    const {signal}=entry.controller;
+    entry.failed=null;
+    entry.loading=overview(doc.id,entry,signal,request).catch(error=>{
+      if(!signal.aborted){entry.failed=error;console.warn(error.message);}
+    }).finally(()=>{entry.loading=null;});
+  }
+  function setExporting(enabled){
+    exporting=enabled;
+    if(!enabled){schedule();return;}
+    clearTimeout(timer);timer=null;
+    // A high-detail patch under the mouse must not travel into the film.
+    dropFocus();usage();
+    for(const entry of entries.values())if(entry.retry) {
+      entry.retry=false;load(entry);
+    }
+  }
+  async function ready(cancelled){
+    const started=performance.now();
+    for(;;){
+      if(disposed||!exporting||cancelled())throw Error('已停止导出');
+      let loading=false;
+      for(const [name,entry] of entries){
+        if(entry.failed){
+          entry.retry=true;
+          throw Error(name+'　'+entry.failed.message,{cause:entry.failed});
+        }
+        if(entry.loading)loading=true;
+      }
+      if(!loading)return;
+      if(performance.now()-started>120000)throw Error('UDIM 贴图仍在加载，请稍后重试');
+      await new Promise(resolve=>setTimeout(resolve,40));
+    }
+  }
   function sync(next,materials){
     doc=next;
     const slots=new Set([doc.source.material,...Object.keys(doc.paint.textureSets||{}),...Object.keys(doc.paint.textureLayout||{})]);
@@ -118,7 +158,7 @@ export function materialPager(host,request,hitAt){
       entries.set(name,entry);
       if(cols){
         entry.atlas=overviewTexture(cols,cell);
-        overview(doc.id,entry,entry.controller.signal,request).catch(e=>{if(!entry.controller.signal.aborted)console.warn(e.message);});
+        load(entry);
       }
       stamp='';
     }
@@ -202,7 +242,7 @@ export function materialPager(host,request,hitAt){
   function schedule(){
     // Coalesce motion without indefinitely postponing a local memory read.
     // Remote UDIM decodes still wait for the pointer to settle.
-    if(!local&&!remote)return;
+    if(exporting||!local&&!remote)return;
     if(zoom<680){
       clearTimeout(timer);timer=null;
       if(focus)reset();
@@ -218,7 +258,7 @@ export function materialPager(host,request,hitAt){
   function move(e){point=[e.clientX,e.clientY];schedule();}
   function leave(){point=null;schedule();}
   host.addEventListener('pointermove',move);host.addEventListener('pointerleave',leave);
-  return {sync,source,bind,clear,
+  return {sync,source,bind,clear,ready,setExporting,
     camera(key,projected){if(key===stamp)return;stamp=key;zoom=projected;schedule();},
     dispose(){disposed=true;clear();host.removeEventListener('pointermove',move);host.removeEventListener('pointerleave',leave);}
   };

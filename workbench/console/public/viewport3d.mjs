@@ -409,11 +409,12 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     const tracer=options.trace?createViewportPathTracer({renderer,host:document.createElement('div'),request(){},onStatus(){}}):null;
     const matte=options.matte?createMattePass(renderer,width,height):null;
     const hidden=[],hide=o=>{if(o.visible){hidden.push(o);o.visible=false;}};
-    let ready=false,sceneKey,lightKey,sequenceDepth,backdrop;
+    let ready=false,pagesReady=false,sceneKey,lightKey,sequenceDepth,backdrop;
     function close(){
       sequenceActive=false;
       matte?.dispose();tracer?.dispose();
       if(disposed)return;
+      pager.setExporting(false);
       for(const o of hidden)o.visible=true;
       scene.background=background;
       renderer.setDrawingBufferSize(original.x,original.y,ratio);syncProjection();
@@ -421,6 +422,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
     sequenceActive=true;
     try{
+      pager.setExporting(true);
       restoreTextureDetail();
       renderer.setDrawingBufferSize(width,height,1);
       setOverlays(false);sceneHelpers?.setSuppressed(true);
@@ -430,6 +432,12 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     return {close,finishMatte:()=>{checkContext();return matte.finish();},neuralReport:()=>tracer?.neuralReport(),textureSampling:()=>tracer?.textureSampling(),async draw(canvas,samples=options.samples,reset=false,poseIndex=0,poseCount=1){
       if(disposed||root!==(previewModel||model)||cancelled())throw Error('已停止导出');
       checkContext();
+      // Resume may skip the entire frame range. Only wait on the first
+      // uncached draw, before either renderer builds a material snapshot.
+      if(!pagesReady){
+        await pager.ready(()=>cancelled()||root!==(previewModel||model));
+        checkContext();pagesReady=true;
+      }
       if(tracer&&!ready){await tracer.prepareSequence(options);ready=true;}
       syncProjection(width,height);
       const project={seconds:worldSeconds,trail,lighting:animatedLights(doc.paint.renderLighting||renderLightingDefaults,pose),
