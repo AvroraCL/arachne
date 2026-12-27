@@ -13,27 +13,45 @@ pub(super) fn draw(
     if edits.len() > 8 {
         return Ok(false);
     }
-    let side = canvas.grid[0];
-    let mut sources = StrokeSources::new(canvas.assets);
+    let proxy =
+        canvas.native_preview && canvas.grid[1] == EDITING_SIDE && hairline::has_strip(edits);
+    let grid = if proxy {
+        canvas.grid.map(|n| n * 2)
+    } else {
+        canvas.grid
+    };
+    let side = grid[0];
     let mut fills = Vec::with_capacity(edits.len());
     let mut xs = Vec::with_capacity(2 * edits.len());
     let mut ys = Vec::with_capacity(2 * edits.len());
     for edit in edits {
-        let CoalescedEdit::Stroke(stroke) = edit else {
+        let (stroke, envelope, selection) = match edit {
+            CoalescedEdit::Stroke(s)
+                if s.retouch.is_none()
+                    && s.flood.is_none()
+                    && s.brush_blend.is_none()
+                    && s.geometry.clip.is_none() =>
+            {
+                let Some(rect) = s.geometry.rect else {
+                    return Ok(false);
+                };
+                (Some(s), rect, &s.geometry.selection)
+            }
+            CoalescedEdit::Clear(c) => (None, c.rect, &c.selection),
+            _ => return Ok(false),
+        };
+        let Some(rect) = selection.as_rectangle(envelope) else {
             return Ok(false);
         };
-        if stroke.retouch.is_some()
-            || stroke.flood.is_some()
-            || stroke.brush_blend.is_some()
-            || stroke.geometry.clipped()
-        {
+        if rect[0] > rect[2] || rect[1] > rect[3] {
             return Ok(false);
         }
-        let Some(rect) = stroke.geometry.plain_rectangle() else {
-            return Ok(false);
+        let bounds = crate::uv_selection::uv_pixel_bounds(grid, rect);
+        let [top, bottom, left, right] = if proxy {
+            bounds
+        } else {
+            layer.bounds(bounds, side)
         };
-        let selection = sources.selection(canvas.grid, rect, &stroke.geometry.selection)?;
-        let [top, bottom, left, right] = layer.bounds(selection.bounds, side);
         if top >= bottom || left >= right {
             continue;
         }
@@ -58,10 +76,20 @@ pub(super) fn draw(
         let ids: Vec<_> = (y0..y1)
             .flat_map(|y| (x0..x1).map(move |x| (y * cols + x) as i32))
             .collect();
-        let color = if stroke.erase {
-            [0.; 3]
+        let (color, opacity, erase, preserve_alpha) = if let Some(stroke) = stroke {
+            let color = if stroke.erase {
+                [0.; 3]
+            } else {
+                canvas.color(&stroke.color)?
+            };
+            (
+                color,
+                stroke.geometry.opacity as f32,
+                stroke.erase,
+                stroke.preserve_alpha,
+            )
         } else {
-            canvas.color(&stroke.color)?
+            ([0.; 3], 1., true, false)
         };
         let mut ink = [None; 8];
         ink[0] = Some(Ink {
@@ -69,11 +97,11 @@ pub(super) fn draw(
             wide: false,
         });
         batch.push(PaintSamples {
-            weights: vec![stroke.geometry.opacity as f32; ids.len()],
+            weights: vec![opacity; ids.len()],
             ids,
             ink,
-            erase: stroke.erase,
-            preserve_alpha: stroke.preserve_alpha,
+            erase,
+            preserve_alpha,
         });
     }
     let mut paint = SparsePaint::default();
@@ -81,6 +109,10 @@ pub(super) fn draw(
     let Some(color) = &paint.channels[0] else {
         return Ok(true);
     };
+    if proxy && layer.measure.is_none() {
+        draw_proxy(layer, canvas.grid[0], &xs, &ys, &paint.ids, color);
+        return Ok(true);
+    }
     for (slot, &id) in paint.ids.iter().enumerate() {
         let a = color.alpha[slot];
         if a <= 0. {
@@ -90,19 +122,69 @@ pub(super) fn draw(
         let (t, b, l, r) = (ys[y], ys[y + 1], xs[x], xs[x + 1]);
         if let Some(bounds) = &mut layer.measure {
             let ends = [(t * side + l) as i32, ((b - 1) * side + r - 1) as i32];
-            bounds.extend_virtual(VirtualFrame::from_grid(canvas.grid), &ends, &[a; 2]);
+            bounds.extend_virtual(VirtualFrame::from_grid(grid), &ends, &[a; 2]);
             continue;
         }
         let [red, green, blue] = color.values.as_chunks::<3>().0[slot];
         let pixel = [red, green, blue, a];
-        for [first, last, _, _] in bands([t, b, l, r]) {
-            layer.draw(
-                (first..last)
-                    .flat_map(|row| (row * side + l..row * side + r).map(move |i| (i, pixel))),
-            );
-        }
+        draw_cell(layer, side, [t, b, l, r], pixel);
     }
     Ok(true)
+}
+
+fn draw_cell(layer: &mut LayerPaint<'_>, side: usize, [t, b, l, r]: [usize; 4], pixel: Pixel) {
+    for [first, last, _, _] in bands([t, b, l, r]) {
+        layer.draw(
+            (first..last).flat_map(|row| (row * side + l..row * side + r).map(move |i| (i, pixel))),
+        );
+    }
+}
+
+// Insert both sides of odd sample boundaries in the proxy. Each output cell
+// then covers the same four source cells everywhere, even for one-pixel strips.
+fn draw_proxy(
+    layer: &mut LayerPaint<'_>,
+    side: usize,
+    xs: &[usize],
+    ys: &[usize],
+    ids: &[i32],
+    color: &PaintChannel,
+) {
+    let project = |edges: &[usize]| {
+        let mut result: Vec<_> = edges.iter().flat_map(|&e| [e / 2, e.div_ceil(2)]).collect();
+        result.dedup();
+        result
+    };
+    let width = xs.len() + 1;
+    // An extra transparent border handles the first and last half-covered cells.
+    let mut values = vec![[0.; 4]; width * (ys.len() + 1)];
+    for (slot, &id) in ids.iter().enumerate() {
+        let (y, x) = (id as usize / (xs.len() - 1), id as usize % (xs.len() - 1));
+        let [r, g, b] = color.values.as_chunks::<3>().0[slot];
+        values[(y + 1) * width + x + 1] = [r, g, b, color.alpha[slot]];
+    }
+    let columns = project(xs);
+    for row in project(ys).windows(2) {
+        let rows = [0, 1].map(|n| ys.partition_point(|&v| v <= 2 * row[0] + n) * width);
+        for col in columns.windows(2) {
+            let bounds = layer.bounds([row[0], row[1], col[0], col[1]], side);
+            if bounds == [0; 4] {
+                continue;
+            }
+            let cols = [0, 1].map(|n| xs.partition_point(|&v| v <= 2 * col[0] + n));
+            let mut pixel = [0.; 4];
+            for y in rows {
+                for x in cols {
+                    for (out, c) in pixel.iter_mut().zip(values[y + x]) {
+                        *out += c * 0.25;
+                    }
+                }
+            }
+            if pixel[3] > 0. {
+                draw_cell(layer, side, bounds, pixel);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

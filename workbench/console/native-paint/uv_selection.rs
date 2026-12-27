@@ -342,6 +342,30 @@ impl Selection {
 }
 
 impl SelectionShape {
+    /// A single exact box is equivalent to the scan converter's half-open spans.
+    /// Do not replace a polygon, hole or even slightly slanted side by its bounds.
+    pub(crate) fn as_rectangle(&self, envelope: [f64; 4]) -> Option<[f64; 4]> {
+        if self.polygon.is_some() || self.feather != 0. || self.coverage.is_some() {
+            return None;
+        }
+        if self.regions.is_empty() {
+            return Some(envelope);
+        }
+        let [region] = self.regions.as_slice() else { return None };
+        let [ring] = region.as_slice() else { return None };
+        let &[a, b, c, d] = ring.as_slice() else { return None };
+        if a[0] == c[0] || a[1] == c[1]
+            || !((b == [a[0], c[1]] && d == [c[0], a[1]])
+                || (b == [c[0], a[1]] && d == [a[0], c[1]]))
+        {
+            return None;
+        }
+        let (l, r) = (a[0].min(c[0]), a[0].max(c[0]));
+        let (t, b) = (a[1].min(c[1]), a[1].max(c[1]));
+        (l >= envelope[0] && t >= envelope[1] && r <= envelope[2] && b <= envelope[3])
+            .then_some([l, t, r, b])
+    }
+
     pub(crate) fn narrower_than(&self, span: f64) -> bool {
         let mut w = [1_f64, 1_f64, 0_f64, 0_f64];
         for &[x, y] in self.regions.iter().flatten().flatten() {

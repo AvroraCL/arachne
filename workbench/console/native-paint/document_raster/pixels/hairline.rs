@@ -2,13 +2,16 @@
 //! Limit the extra sampling to sparse layers and reuse the stroke engine.
 use super::*;
 
-pub(super) fn needs_detail(edits: &[CoalescedEdit]) -> bool {
-    let narrow = edits.iter().any(|entry| match entry {
+pub(super) fn has_strip(edits: &[CoalescedEdit]) -> bool {
+    edits.iter().any(|entry| match entry {
         CoalescedEdit::Clear(c) => c.selection.narrower_than(1. / EDITING_SIDE as f64),
         CoalescedEdit::Stroke(s) => s.geometry.selection.narrower_than(1. / EDITING_SIDE as f64),
         _ => false,
-    });
-    if !narrow {
+    })
+}
+
+pub(super) fn needs_detail(edits: &[CoalescedEdit]) -> bool {
+    if !has_strip(edits) {
         return false;
     }
     let mut budget = BATCH_PIXELS;
@@ -91,10 +94,26 @@ mod tests {
             })
         };
         let edits = [strip(4096, "#ff0000", 1.), strip(4097, "#00ff00", 0.5)];
-        for n in [1, 2] {
+        let lo = 4091. / 8192.;
+        let hi = lo + 1. / 8192.;
+        let background =
+            json!({"rect":[0.,0.,1.,1.],"color":"#0000ff","opacity":0.5,"erase":false});
+        let clear = json!({"clearUV":[0.,lo,1.,hi + 1./8192.],
+            "regions":[[[[0.,lo],[1.,lo],[1.,hi],[0.,hi]]]]});
+        for n in [1, 2, 3, 4, 5] {
+            let mut strokes = edits[..n.min(2)].to_vec();
+            if n > 2 {
+                strokes.insert(0, background.clone());
+            }
+            if n > 3 {
+                strokes.push(clear.clone());
+            }
+            if n > 4 {
+                strokes.push(json!({"clearUV":[0.5,0.,0.5+1./8192.,1.]}));
+            }
             let raw = [
                 json!({"id":"x","kind":"pixel","visible":true,"blend":"normal",
-                "maskEnabled":false,"opacity":1.0,"strokes":&edits[..n]}),
+                "maskEnabled":false,"opacity":1.0,"strokes":strokes}),
             ];
             let layers = prepare_layers(&raw, "srgb")?;
             let mut result = vec![[0.; 4]; 64];
@@ -102,10 +121,22 @@ mod tests {
             canvas.native_preview = true;
             canvas.composite(&raw, &layers, &mut result)?;
             let [left, _, right, _] = canvas.layout_bounds(&raw[0], &layers[0])?.unwrap();
-            assert_eq!((right - left) * 8192., n as f64);
+            if n <= 2 {
+                assert_eq!((right - left) * 8192., n as f64);
+                let mut slow = raw.clone();
+                // A clip forces sparse stroke replay instead of partitioning.
+                slow[0]["strokes"][0]["clip"] = json!([0., 0., 1., 1.]);
+                let mut sparse = vec![[0.; 4]; 64];
+                canvas.composite(&slow, &prepare_layers(&slow, "srgb")?, &mut sparse)?;
+                assert_eq!(result, sparse);
+            } else {
+                assert_eq!((left, right), (2045. / 4096., 2053. / 4096.));
+            }
             canvas.grid = [16, 8192, 4090, 4084];
             let mut full = vec![[0.; 4]; 256];
-            canvas.composite(&raw, &layers, &mut full)?;
+            let mut slow = raw.clone();
+            slow[0]["strokes"][0]["clip"] = json!([0., 0., 1., 1.]);
+            canvas.composite(&slow, &prepare_layers(&slow, "srgb")?, &mut full)?;
             for (id, out) in result.iter().enumerate() {
                 let from = id / 8 * 32 + (id % 8) * 2;
                 let expected: Pixel = std::array::from_fn(|c| {
@@ -116,7 +147,9 @@ mod tests {
                 });
                 assert_eq!(*out, expected);
             }
-            assert_eq!(result[3][3], if n == 1 { 0.5 } else { 0.75 });
+            if n <= 2 {
+                assert_eq!(result[3][3], if n == 1 { 0.5 } else { 0.75 });
+            }
             if n == 1 {
                 // An ordinary 4K image keeps its original center samples.
                 canvas.grid = [8, 4096, 2045, 2042];
