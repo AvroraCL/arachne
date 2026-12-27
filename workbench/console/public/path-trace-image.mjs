@@ -9,6 +9,7 @@ import {applySurfaceMarks,applySourceFactors,glassMaterial,glassIndexTexture} fr
 import {applyModelState} from './paint-model-state.mjs';
 import {createMeshShading} from './mesh-shading.mjs';
 import {channelSpecs} from './paint-channels.mjs';
+import {createPaintTextureBindings} from './paint-sampler.mjs';
 import {createPathTracingEngine} from './path-tracing-engine.mjs';
 import {imageTraceSamples} from './trace-sampling-sequence.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
@@ -78,7 +79,7 @@ async function loadModel(input){
       materials.get(name)?.add(material);
     }
   });
-  const loader=new THREE.TextureLoader(),textures=new Map();
+  const loader=new THREE.TextureLoader(),textures=new Map(),bindTextures=createPaintTextureBindings();
   function loadTexture(channel,url){
     if(!textures.has(url))textures.set(url,loader.loadAsync(url).then(texture=>{
       texture.flipY=false;
@@ -91,9 +92,10 @@ async function loadModel(input){
     const targets=materials.get(name);
     if(!registered.has(name))throw Error('登记 GLB 中找不到工程涂装材质：'+name);
     if(!targets.size)continue;
-    const maps=Object.fromEntries(await Promise.all(Object.entries(paths).map(async ([channel,url])=>
+    const sources=Object.fromEntries(await Promise.all(Object.entries(paths).map(async ([channel,url])=>
       [channel,await loadTexture(channel,url)])));
     for(const material of targets){
+      const maps=bindTextures(sources,material);
       if(maps.color){material.map=maps.color;material.color.set(0xffffff);}
       if(maps.metallic){material.metalnessMap=maps.metallic;material.metalness=1;}
       if(maps.roughness){material.roughnessMap=maps.roughness;material.roughness=1;}

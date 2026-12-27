@@ -177,7 +177,9 @@ try{
   const originalSampler={wrapS:33071,wrapT:33648,magFilter:9728,minFilter:9729};
   const sampler=(doc.samplers??=[]).push(originalSampler)-1;
   doc.textures[index].sampler=sampler;
-  signalMaterial.normalTexture={index,scale:.65};
+  const normalSampler={wrapS:10497,wrapT:10497,magFilter:9729,minFilter:9987};
+  const normalIndex=doc.textures.push({source,sampler:doc.samplers.push(normalSampler)-1})-1;
+  signalMaterial.normalTexture={index:normalIndex,scale:.65};
   const original=await open('Signal');
   const otherEdit=await runPaintCommands(original,{revision:original.revision,operations:[edit('Graphite')]});
   const plain=await reopenTransfer(otherEdit,tmp.path,{keepOpen:true});
@@ -197,10 +199,33 @@ try{
   ]});
   const baked=(await deliver(blended)).doc;
   const material=baked.materials.find(m=>m.name==='Signal');
-  for(const map of [material.pbrMetallicRoughness.baseColorTexture,material.normalTexture]){
-    assert.notEqual(map.index,index);
+  for(const [map,original,expected] of [[material.pbrMetallicRoughness.baseColorTexture,index,originalSampler],
+      [material.normalTexture,normalIndex,normalSampler]]){
+    assert.notEqual(map.index,original);
     assert.equal(map.extensions?.[ext],undefined,'贴图变换已烘焙，不可再应用');
-    assert.deepEqual(baked.samplers[baked.textures[map.index].sampler],originalSampler);
+    assert.deepEqual(baked.samplers[baked.textures[map.index].sampler],expected);
+  }
+  if(process.argv.includes('--browser')){
+    const {withTransferBrowser}=await import('./model-transfer-browser.mjs');
+    await withTransferBrowser(tmp.path,blended.id,async({page,until})=>{
+      await page.evaluate(async()=>{
+        const T=await import('three'),original=T.Material.prototype.onBeforeRender;
+        T.Material.prototype.onBeforeRender=function(...args){
+          if(this.userData?.sourceMaterial==='Signal'&&this.normalMap?.isDataTexture&&this.map?.isDataTexture){
+            window.paintSamplers=[this.map,this.normalMap].map(m=>[m.wrapS,m.wrapT,m.magFilter,m.minFilter]);
+          }
+          return original.apply(this,args);
+        };
+      });
+      await page.locator('[data-area-mode=material]:enabled').click();
+      const actual=await until(()=>page.evaluate(()=>window.paintSamplers),'检查实际底色与法线采样器');
+      const expected=await page.evaluate(async()=>{
+        const T=await import('three');
+        return [[T.ClampToEdgeWrapping,T.MirroredRepeatWrapping,T.NearestFilter,T.LinearFilter],
+          [T.RepeatWrapping,T.RepeatWrapping,T.LinearFilter,T.LinearMipmapLinearFilter]];
+      });
+      assert.deepEqual(actual,expected);
+    });
   }
   console.log('PASS UV0 repaint keeps clamp, mirror and filters without doubling texture transforms');
 }finally{await stop();}

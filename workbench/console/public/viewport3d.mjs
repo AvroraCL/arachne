@@ -11,6 +11,7 @@ import {materialToolSurfaces} from './material-components.mjs';
 import {slotColorShape,slotCoverage,nextSlotDetail,readSlotDetail,flatSlotInfo,
   shareSlotDetails,slotGroups,detachSlotMaps,slotColorReserve,slotColorRecovery,shrinkSlotProxies} from './viewport-slot-detail.mjs';
 import {proxySize,textureLayout} from './texture-layout.mjs';
+import {paintSampler,paintSamplerKey,bindPaintSampler} from './paint-sampler.mjs';
 import {reduceMaterial} from './uv-selection-geometry.mjs';
 import {manageWeights} from './skin-weights.mjs';
 import {automaticWeights} from './character-rig.mjs';
@@ -1309,8 +1310,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         const layout=textureLayout(doc,name);
         entry.colorShape=slotColorShape(set,doc.paint.assets,layout,renderer.capabilities.maxTextureSize);
         const material=materials.get(name)?.values().next().value;
-        const sampler=materialState.get(material)?.map;
-        entry.flat=flatSlotInfo(set,doc.paint.assets,entry.colorShape,[sampler?.wrapS,sampler?.wrapT]);
+        entry.flat=flatSlotInfo(set,doc.paint.assets,entry.colorShape,paintSamplerKey(materialState.get(material)));
         const keep=retainedFor(name);
         const key=JSON.stringify([set,doc.modeling,entry.sources,layout,keep?[...keep]:null]);
         entry.context={id:doc.id,revision:doc.revision,textureSet:name,key:JSON.stringify([doc.id,doc.revision,name]),
@@ -1427,19 +1427,14 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       const tiled=textureLayout(doc,name).tiles.length>0;
       // Preserve the source glTF sampler when replacing its images with live
       // or baked PBR maps. Explicit UDIM layouts have their own tile lookup.
-      const wrap=map=>{
-        if(!map)return;
-        const wrapS=tiled?THREE.ClampToEdgeWrapping:first?.map?.wrapS??THREE.ClampToEdgeWrapping;
-        const wrapT=tiled?THREE.ClampToEdgeWrapping:first?.map?.wrapT??THREE.ClampToEdgeWrapping;
-        if(map.wrapS!==wrapS||map.wrapT!==wrapT){
-          map.wrapS=wrapS;map.wrapT=wrapT;map.needsUpdate=true;
-        }
+      const wrap=(map,channel)=>{
+        if(map)bindPaintSampler(map,paintSampler(first,channel,tiled));
       };
       if(name===doc.source.material){
-        for(const map of Object.values(livePaint??{}))wrap(map);
-        if(preview){wrap(texture);for(const map of Object.values(scalarTextures))wrap(map);}
+        for(const [key,map] of Object.entries(livePaint??{}))wrap(map,key);
+        if(preview){wrap(texture,'color');for(const [key,map] of Object.entries(scalarTextures))wrap(map,key);}
       }
-      for(const map of Object.values(slotMaps??{}))wrap(map);
+      for(const [key,map] of Object.entries(slotMaps??{}))wrap(map,key);
       const keep=retainedFor(name);
       const saved=doc.paint?.sourceMaterials?.[name];
       const factors=sourcePreview?.name===name?{...saved,...sourcePreview.patch}:saved;
