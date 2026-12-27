@@ -30,6 +30,21 @@ function registered(doc,id){
   const item=doc.paint.assets[id];
   return digest(id)&&item?.file==='paint-'+id+'.png'&&item.id===id?item:null;
 }
+function validScope(scope){
+  return scope&&digest(scope.id)&&Array.isArray(scope.runs)&&scope.runs.length<=4096&&
+    scope.runs.every(r=>Array.isArray(r)&&r.length===2&&r.every(n=>Number.isSafeInteger(n)&&n>=0));
+}
+// Optional full-sheet quality history. Bind it to these exact current
+// inputs independently of the legacy checksum or the material slot name.
+function sheetChecksum({tile,side,at,current,sheet}){
+  return createHash('sha256').update(JSON.stringify([tile,side,at,current,
+    sheet.assets,sheet.from,sheet.scope.id,sheet.scope.runs])).digest('hex');
+}
+function validSheet(sheet,count){
+  return sheet&&validScope(sheet.scope)&&typeof sheet.from==='string'&&sheet.from.length>0&&
+    sheet.from.length<=2**21&&Array.isArray(sheet.assets)&&sheet.assets.length===count;
+}
+const authorized=(group,id,j,source)=>id===source||id===group.origin?.assets[j]||id===group.origin?.sheet?.assets[j];
 function resume(doc,material,plan){
   const pending=new Map(plan.assets.map((id,i)=>[id,i]));
   const groups=[];
@@ -43,7 +58,8 @@ function resume(doc,material,plan){
       plan.warning='上次转移记录不完整，受影响的贴图将从当前版本重新取样。';
       continue;
     }
-    const indices=[],original=[];
+    const indices=[],original=[],older=[];
+    const sheet=validSheet(row.sheet,current.length)&&row.sheet.checksum===sheetChecksum(row)?row.sheet:null;
     for(const [i,id] of current.entries()){
       if(!pending.has(id))continue;
       const item=registered(doc,assets[i]);
@@ -52,11 +68,16 @@ function resume(doc,material,plan){
         continue;
       }
       indices.push(pending.get(id));original.push(assets[i]);pending.delete(id);
+      if(sheet){
+        const first=registered(doc,sheet.assets[i]);
+        if(first?.width===plan.side&&first.height===plan.side)older.push(first.id);
+      }
     }
     if(indices.length){
       const origin={from,at,assets:original},scope=row.scope;
-      if(scope&&digest(scope.id)&&Array.isArray(scope.runs)&&scope.runs.length<=4096&&
-          scope.runs.every(r=>Array.isArray(r)&&r.length===2&&r.every(n=>Number.isSafeInteger(n)&&n>=0)))origin.scope=scope;
+      if(validScope(scope))origin.scope=scope;
+      if(sheet&&older.length===indices.length)origin.sheet={from:sheet.from,scope:sheet.scope,assets:older};
+      else if(row.sheet)plan.warning='部分瓦片原图记录不完整，整张打包时将从最近一次有效的贴图取样。';
       groups.push({indices,origin});
     }
   }
@@ -77,25 +98,37 @@ function remember(paint,material,plan,origins,output){
     const group=plan.groups[i];
     const current=group.indices.map(k=>output[k].id);
     if(!origin){
-      if(current.some((id,j)=>id!==group.origin?.assets[j]))throw Error('瓦片原图未能恢复');
+      if(current.some((id,j)=>!authorized(group,id,j)))throw Error('瓦片原图未能恢复');
       for(const id of current)restored.add(id);
       continue;
     }
     const {from,at,assets}=origin;
     if(typeof from!=='string'||!from||!digest(at)||!Array.isArray(assets)||assets.length!==current.length||
-        assets.some((id,j)=>id!==plan.assets[group.indices[j]]&&id!==group.origin?.assets[j]))throw Error('瓦片原图记录无效');
-    const row=merged.get(from)??{tileMaterial:material,tile:plan.tile,side:plan.side,from,at,current:[],assets:[]};
+        assets.some((id,j)=>!authorized(group,id,j,plan.assets[group.indices[j]])))throw Error('瓦片原图记录无效');
+    const {sheet}=origin;
+    if(sheet&&(!validSheet(sheet,current.length)||sheet.assets.some((id,j)=>
+        !authorized(group,id,j,plan.assets[group.indices[j]]))))throw Error('瓦片合并原图记录无效');
+    const key=sheet?sheet.scope.id+':'+sheet.from+':'+from:from;
+    const row=merged.get(key)??{tileMaterial:material,tile:plan.tile,side:plan.side,from,at,current:[],assets:[]};
+    if(sheet)row.sheet??={scope:sheet.scope,from:sheet.from,assets:[]};
     // The optional selection proof has its own native digest. If two
     // identical histories merge, both must qualify before broadening them.
-    if(!merged.has(from)&&origin.scope)row.scope=origin.scope;
+    if(!merged.has(key)&&origin.scope)row.scope=origin.scope;
     else if(!origin.scope)delete row.scope;
     for(const [j,id] of current.entries())if(!ambiguous.has(id)){
       row.current.push(id);row.assets.push(assets[j]);
+      if(sheet)row.sheet.assets.push(sheet.assets[j]);
     }
-    if(row.current.length)merged.set(from,row);
+    if(row.current.length)merged.set(key,row);
   }
+  // Limit supplemental UV coordinates across the whole project. Older
+  // pages retain their prior records. Never budget or remove the PNGs here.
+  let remaining=8*1024*1024-records.reduce((sum,row)=>sum+(row.sheet?.from?.length??0),0);
   for(const row of merged.values()){
+    if(row.sheet&&row.sheet.from.length>remaining)delete row.sheet;
+    if(row.sheet)remaining-=row.sheet.from.length;
     row.checksum=checksum(row);
+    if(row.sheet)row.sheet.checksum=sheetChecksum(row);
     records.push(row);
   }
   if(records.length)paint.uvTransfers=records;

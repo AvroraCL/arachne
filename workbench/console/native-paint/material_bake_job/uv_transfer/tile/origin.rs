@@ -1,6 +1,6 @@
 //! Record just the moved triangles, shared by all channels on one tile.
 //! The old PNGs are already registered, so retain references, never copies.
-use super::scope::{Scope, Selection};
+use super::scope::{overlay, Scope, Selection};
 use super::{decode, valid_sha256, Job, Result};
 use crate::file_hash::digest_hex;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -17,6 +17,18 @@ pub(super) struct Origin {
     pub assets: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scope: Option<Scope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sheet: Option<Sheet>,
+}
+
+// Additional origin for a future pack of separately edited components.
+// Do not use it for a partial projection: the current image is the only
+// safe baseline for previously moved charts outside the new selection.
+#[derive(Serialize, Deserialize)]
+struct Sheet {
+    from: String,
+    assets: Vec<String>,
+    scope: Scope,
 }
 
 fn encode(points: &[[f64; 2]]) -> Result<String> {
@@ -133,37 +145,81 @@ pub(super) fn compact(job: &Job) -> Result<Moved> {
 pub(super) struct Group {
     pub indices: Vec<usize>,
     pub origin: Option<Origin>,
+    #[serde(skip)]
+    pending: Option<Sheet>,
+}
+
+fn broaden(
+    selection: &Selection,
+    scope: &Scope,
+    from: &str,
+    moved: &Moved,
+) -> Result<Option<String>> {
+    let Some(offsets) = selection.offsets(scope) else {
+        return Ok(None);
+    };
+    let mut source = moved.src.clone();
+    if overlay(&mut source, &decode(from)?, &offsets).is_none() {
+        return Ok(None);
+    }
+    Ok(Some(encode(&source)?))
 }
 
 impl Origin {
-    fn advance(&mut self, moved: &Moved) -> Result<bool> {
+    fn advance(&mut self, moved: &Moved, pending: &mut Option<Sheet>) -> Result<bool> {
+        let exact = self.at == moved.before || moved.legacy_before.as_ref() == Some(&self.at);
+        let sheet = self.sheet.take();
         let verified = moved
             .selection
             .as_ref()
             .zip(self.scope.as_ref())
             .filter(|(s, prior)| s.matches(prior, &self.at));
-        if self.at != moved.before && moved.legacy_before.as_ref() != Some(&self.at) {
-            let Some(offsets) = verified.and_then(|(s, prior)| s.offsets(prior)) else {
-                return Ok(false);
+        if let Some((s, prior)) = verified {
+            let sheet = sheet.filter(|x| {
+                x.assets.len() == self.assets.len()
+                    && x.assets.iter().all(|id| valid_sha256(id))
+                    && s.matches(&x.scope, &self.at)
+            });
+            if let Some(supplement) = sheet.as_ref() {
+                if let Some(from) = broaden(s, &supplement.scope, &supplement.from, moved)? {
+                    self.assets.clone_from(&supplement.assets);
+                    self.from = from;
+                    self.scope = s.record(&moved.after);
+                    self.at.clone_from(&moved.after);
+                    return Ok(true);
+                }
+            }
+            let projected = if exact {
+                None
+            } else {
+                broaden(s, prior, &self.from, moved)?
             };
-            let prior = decode(&self.from)?;
-            if prior.len() >= moved.src.len()
-                || offsets.iter().map(|[a, b]| b - a).sum::<usize>() != prior.len()
-            {
+            if sheet.is_some() || (!exact && projected.is_none()) {
+                let (scope, from, assets) = sheet
+                    .as_ref()
+                    .map(|o| (&o.scope, &o.from, &o.assets))
+                    .unwrap_or((prior, &self.from, &self.assets));
+                if let Some((scope, uv)) = s.union(scope, from, &moved.src, &moved.after) {
+                    let from = encode(&uv)?;
+                    if from.len() <= 2 << 20 {
+                        *pending = Some(Sheet {
+                            scope,
+                            from,
+                            assets: assets.clone(),
+                        });
+                    }
+                }
+            }
+            if let Some(from) = projected {
+                self.from = from;
+            } else if !exact {
                 return Ok(false);
             }
-            // New charts still use their original coordinates. Replace only
-            // the older, already-resampled charts with their authored UVs.
-            let mut source = moved.src.clone();
-            let mut cursor = 0;
-            for [a, b] in offsets {
-                let end = cursor + (b - a);
-                source[a..b].copy_from_slice(&prior[cursor..end]);
-                cursor = end;
-            }
-            self.from = encode(&source)?;
+        } else if !exact {
+            return Ok(false);
         }
         self.scope = verified.and_then(|(s, _)| s.record(&moved.after));
+        self.sheet = pending.take();
         self.at.clone_from(&moved.after);
         Ok(true)
     }
@@ -175,6 +231,7 @@ pub(super) fn groups(job: &mut Job, moved: &Moved) -> Result<Vec<Group>> {
         groups.push(Group {
             indices: (0..job.assets.len()).collect(),
             origin: job.origin.take(),
+            pending: None,
         });
     }
     let mut claimed = HashSet::new();
@@ -192,7 +249,7 @@ pub(super) fn groups(job: &mut Job, moved: &Moved) -> Result<Vec<Group>> {
             continue;
         }
         if let Some(prior) = group.origin.as_mut() {
-            if !prior.advance(moved)? {
+            if !prior.advance(moved, &mut group.pending)? {
                 group.origin = None;
             } else if prior.assets.len() != group.indices.len()
                 || prior.assets.iter().any(|id| !valid_sha256(id))
@@ -214,6 +271,7 @@ impl Group {
         }
         Ok(Origin {
             from: encode(&moved.src)?,
+            sheet: self.pending,
             scope: moved
                 .selection
                 .as_ref()
@@ -371,6 +429,28 @@ mod tests {
     }
 
     #[test]
+    fn separate_edits_preserve_neighbors_until_every_chart_is_selected() {
+        let run = |from: [Face; 3], to: [Face; 3], id: &str, prior| {
+            let mut request = job(&from[..], &to[..], prior);
+            request.assets = vec![id.repeat(64)];
+            request.parts = vec![[7, 1, 9]];
+            lookup(request).unwrap().1.unwrap()
+        };
+        let first = run([A, B, A], [C, B, A], "a", None);
+        let second = run([C, B, A], [C, A, A], "b", Some(first));
+        assert_eq!(second.assets, ["b".repeat(64)]);
+        let third = run([C, A, A], [C, A, B], "c", Some(second));
+        assert_eq!(third.assets, ["c".repeat(64)]);
+        let sheet = third.sheet.as_ref().unwrap();
+        assert_eq!(sheet.assets, ["a".repeat(64)]);
+        assert_eq!(decode(&sheet.from).unwrap(), [A, B, A].concat());
+        let full = run([C, A, B], [A, B, C], "d", Some(third));
+        assert!(full.sheet.is_none());
+        assert_eq!(full.assets, ["a".repeat(64)]);
+        assert_eq!(decode(&full.from).unwrap(), [A, B, A].concat());
+    }
+
+    #[test]
     fn malformed_part_ranges_are_rejected() {
         for parts in [
             vec![[2, 1, 3]],
@@ -391,6 +471,7 @@ mod tests {
             request.groups.push(Group {
                 indices,
                 origin: None,
+                pending: None,
             });
             let moved = compact(&request).unwrap();
             assert!(groups(&mut request, &moved).is_err());

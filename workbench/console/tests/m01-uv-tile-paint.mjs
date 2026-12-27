@@ -18,6 +18,7 @@ const {id,source:{material}}=initial;
 const {read,projectDir,commit,travel,forkProject}=await import('../store.mjs');
 const {editProjectMesh,stopMeshWorker}=await import('../mesh-edit.mjs');
 const {atlasTiles}=await import('../public/uv-atlas-tiles.mjs');
+const {tileTransferPlan}=await import('../uv-tile-transfer.mjs');
 const {uvTopology}=await import('../public/uv-topology.mjs');
 const dir=path.join(projectDir(id),'assets'),size=512,tile=1012;
 const load=async doc=>readUVLayout(unpack(await fs.readFile(doc.source.reviewSource)),material).layout;
@@ -106,16 +107,32 @@ try{
   assert.ok(drift.worst<=2&&error(original,scaledLayout,startPixels,startPixels,1001).worst>20);
   for(const [i,key] of bindings(mapped).entries())assert.notEqual(key,entries[i].id);
   assert.deepEqual(scaledLayout.slice(1),original.slice(1));
-  // A common edit sequence: resize one part, duplicate, then repack the full sheet.
+  // Resize two separate components, save, then repack the full sheet.
   // Even when the second selection grows, the initial 1px strokes and mask
   // must come straight from their authored textures rather than the downscale.
   {
     const branch=await forkProject(id,scaled,'M-01 repack',{copyPaintAssets:true});
+    const second=original[1],pivot2=center(corners(second));
+    const points=second.vertices.map(([u,v],i)=>[i,pivot2[0]+(u-pivot2[0])*.78,pivot2[1]+(v-pivot2[1])*.78]);
+    await editProjectMesh(branch,{revision:branch.revision,operation:{type:'uvEdit',material,
+      keepPaint:true,changes:[{node:second.node,primitive:second.primitive,points}]}});
+    const ready=await reopenTransfer(read(branch.id),tmp.path,{keepOpen:true});
+    const secondPage=ready.paint.textureLayout[material].tiles[0];
+    const still=await sharp(file(ready,secondPage.asset)).ensureAlpha().raw().toBuffer();
+    assert.deepEqual(error(original,await load(ready),startPixels,still,1001),drift);
+    const union=ready.paint.uvTransfers.find(r=>r.tileMaterial===material).sheet;
+    assert.deepEqual(union.assets.toSorted(),entries.map(e=>e.id).toSorted());
+
     const operation={type:'uvAtlas',method:'pack',material,margin:4,compact:true,rotate:true,
       selection:scaledLayout.map(p=>[...new Set(p.islands)]),tile:1001,
       size:[size,size],transferTile:true,keepPaint:true};
-    await editProjectMesh(branch,{operation,revision:branch.revision});
-    const packed=read(branch.id),layout=await load(packed);
+    const damaged=structuredClone(ready);
+    damaged.paint.uvTransfers.find(r=>r.tileMaterial===material).sheet.checksum='0'.repeat(64);
+    const plan=tileTransferPlan(damaged,operation);
+    assert.match(plan.warning,/瓦片原图记录不完整/);
+    assert.ok(plan.groups[0].origin&&!plan.groups[0].origin.sheet);
+    await editProjectMesh(ready,{operation,revision:ready.revision});
+    const packed=read(ready.id),layout=await load(packed);
     const ids=bindings(packed.paint.textureLayout[material].tiles[0]);
     const mismatches=[];
     for(const i of [3,4]){
@@ -128,8 +145,8 @@ try{
     }
     console.log('M-01 resize then pack, differing stroke and mask bytes',mismatches);
     assert.deepEqual(mismatches,[0,0]);
-    travel(branch.id,packed.revision,'undo');
-    assert.deepEqual(read(branch.id).paint,branch.paint);
+    travel(ready.id,packed.revision,'undo');
+    assert.deepEqual(read(ready.id).paint,ready.paint);
   }
   // The second part moves to offset zero in its independent material.
   // Its old local corner IDs must still locate the five original images.

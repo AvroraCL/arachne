@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 
-export async function reopenTransfer(updated,directory){
+export async function reopenTransfer(updated,directory,{keepOpen=false}={}){
   const {read}=await import('../store.mjs');
   const {setBaseUrl,submit,getJob,jobDir,stop}=await import('../jobs.mjs');
   const {restorePaint,verifyPaint}=await import('../paint.mjs');
@@ -28,5 +28,5 @@ export async function reopenTransfer(updated,directory){
     }
     assert.ok((await fs.readFile(next.source.reviewSource)).equals(await fs.readFile(updated.source.reviewSource)));
     return next;
-  }finally{await stop();}
+  }finally{if(!keepOpen)await stop();}
 }

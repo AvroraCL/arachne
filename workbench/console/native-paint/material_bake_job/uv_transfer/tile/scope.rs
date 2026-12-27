@@ -93,12 +93,16 @@ impl Selection {
     // Linear merge of sorted, non-overlapping ranges. Return offsets in the
     // compact stream for prior triangles, skipping newly selected triangles.
     pub fn offsets(&self, prior: &Scope) -> Option<Vec<Range>> {
+        self.ranges(&prior.runs)
+    }
+
+    fn ranges(&self, runs: &[Range]) -> Option<Vec<Range>> {
         if self.runs.len() > MAX_RUNS {
             return None;
         }
         let (mut pos, mut base, mut prev) = (0, 0, 0);
-        let mut offsets = Vec::with_capacity(prior.runs.len());
-        for &[first, end] in &prior.runs {
+        let mut offsets = Vec::with_capacity(runs.len());
+        for &[first, end] in runs {
             if first < prev || first >= end || first % 3 != 0 || end % 3 != 0 {
                 return None;
             }
@@ -118,5 +122,67 @@ impl Selection {
             }
         }
         Some(offsets)
+    }
+}
+
+pub(super) fn overlay(
+    output: &mut [[f64; 2]],
+    source: &[[f64; 2]],
+    ranges: &[Range],
+) -> Option<()> {
+    let mut cursor = 0;
+    for &[a, b] in ranges {
+        let stop = cursor + (b - a);
+        output
+            .get_mut(a..b)?
+            .copy_from_slice(source.get(cursor..stop)?);
+        cursor = stop;
+    }
+    (cursor == source.len()).then_some(())
+}
+
+impl Selection {
+    // Carry a single bounded union of the affected charts, never a chain
+    // of revisions. This is only an additional quality optimization.
+    pub fn union(
+        &self,
+        prior: &Scope,
+        from: &str,
+        moved: &[[f64; 2]],
+        at: &str,
+    ) -> Option<(Scope, Vec<[f64; 2]>)> {
+        if self.runs.len() > MAX_RUNS {
+            return None;
+        }
+        let mut list = [self.runs.as_slice(), prior.runs.as_slice()].concat();
+        list.sort_unstable();
+        let mut runs: Vec<Range> = Vec::new();
+        for [a, b] in list {
+            if b <= a || a % 3 != 0 || b % 3 != 0 {
+                return None;
+            }
+            match runs.last_mut() {
+                Some([_, end]) if a <= *end => *end = (*end).max(b),
+                _ => runs.push([a, b]),
+            }
+        }
+        if runs.len() > MAX_RUNS {
+            return None;
+        }
+        let n = runs
+            .iter()
+            .try_fold(0usize, |t, [a, b]| t.checked_add(b - a))?;
+        if n > 1 << 20 {
+            return None;
+        }
+        let merged = Selection { runs, ..*self };
+        let mut points = vec![[0.; 2]; n];
+        overlay(&mut points, moved, &merged.ranges(&self.runs)?)?;
+        // The older authored coordinates win where the edits overlapped.
+        // Decode only after checking the aggregate size. A malformed optional
+        // history must not prevent a safe projection of the current pixels.
+        let uv = super::decode(from).ok()?;
+        overlay(&mut points, &uv, &merged.offsets(prior)?)?;
+        Some((merged.record(at)?, points))
     }
 }
