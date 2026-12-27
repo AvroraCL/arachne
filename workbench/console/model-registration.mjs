@@ -161,7 +161,9 @@ async function updateRegistration(doc,revision,input,scratch,{editPaint,material
   const reproject=migration?[...new Set([source.material,...Object.keys(paint.textureSets??{}),...tiled])].filter(name=>
     tiled.includes(name)||(name===source.material?paint:paint.textureSets[name])?.layers?.length):undefined;
   if(migration&&!reproject.length)throw Error('需要有图层或 UDIM 瓦片的纹理集才能迁移');
-  atomic(config,{reproject,tiled,transferPreview:migration==='preview',workflowType,source,modeling:authoredTopology?undefined:modeling,sourceMaterials,surfaceBindings,input,scratch,materialForks,authoredTopology,data:DATA});
+  // Include base-only and node-only material stacks even when no paint is reprojected.
+  const textureSets=authoredTopology?undefined:Object.keys(paint.textureSets??{});
+  atomic(config,{reproject,tiled,textureSets,transferPreview:migration==='preview',workflowType,source,modeling:authoredTopology?undefined:modeling,sourceMaterials,surfaceBindings,input,scratch,materialForks,authoredTopology,data:DATA});
   const {folder,value:{oldSha,source:registered,modeling:rebound,transfers=[],restoredOrder,orderChanges,orderChangeTotal}}=await runGlbRegistration('update-model-registration',config);
   if(migration){
     const summary=transfers.map(({material,matched,missed,removed,examples,tiled,checks})=>

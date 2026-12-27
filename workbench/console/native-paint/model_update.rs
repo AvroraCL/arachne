@@ -6,7 +6,7 @@ mod reprojection;
 pub(crate) mod reorder;
 use crate::registered_glb::with_registered_geometry;
 use crate::glb_history::{Retention, INVALID_HISTORY};
-use crate::glb_registration::{field, register, set, Config, Object};
+use crate::glb_registration::{display_label, field, register, set, Config, Object, Registration};
 use crate::model_binding::bind_steps;
 use crate::model_source_install::Target;
 use crate::model_state;
@@ -71,6 +71,8 @@ struct Request {
     #[serde(default)]
     source_materials: IndexMap<String, Object>,
     #[serde(default)]
+    texture_sets: Vec<String>,
+    #[serde(default)]
     surface_bindings: IndexMap<String, Option<Surface>>,
 }
 
@@ -88,6 +90,35 @@ struct Update {
     source: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     modeling: Option<Object>,
+}
+
+// Match the archive reader's slot checks before publishing. A same-name GLB
+// material can lose its editable UV channel or become unlit on export.
+fn check_slots(
+    registered: &Registration, primary: &str, sets: &[String], overrides: &IndexMap<String, Object>,
+) -> Result<()> {
+    if sets.is_empty() && overrides.is_empty() {
+        return Ok(());
+    }
+    let scene = crate::render_scene_info::inspect(&registered.metadata, b"{}", &registered.sha)?;
+    for name in sets {
+        if name == primary || !scene.texture_slots.contains_key(name) {
+            return Err(format!(
+                "纹理集「{}」已无法绘制，请保留原材质和 UV，关闭该材质的无光照选项后再导出",
+                display_label(name)
+            ).into());
+        }
+    }
+    let slots = crate::RegisteredSourceMaterials {
+        materials: scene.materials,
+        transmission_materials: scene.transmission_materials,
+    };
+    for (name, params) in overrides {
+        let record = serde_json::to_value(HashMap::from([(name, params)]))?;
+        crate::check_source_materials(&record, Some(primary), Some(&slots))
+            .map_err(|reason| format!("「{}」{reason}，请保留原材质和通道后再导出", display_label(name)))?;
+    }
+    Ok(())
 }
 
 fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> {
@@ -128,19 +159,19 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
         steps.truncate(replay.map_or(0, |index| index + 1));
         config.position_replay = steps;
     }
-    for (name, material) in request.source_materials {
-        if field::<Object>(&material, "mark")?.is_some() {
+    for (name, material) in &request.source_materials {
+        if field::<Object>(material, "mark")?.is_some() {
             config.marked_materials.push(name.clone());
         }
         if material.contains_key("transmission") {
-            config.transmission_materials.push(name);
+            config.transmission_materials.push(name.clone());
         }
     }
     config.material_forks = request.material_forks;
     config.input = request.input;
     config.out = staging.to_owned();
     config.previous_model = Some(source.review_source.clone());
-    config.target_material = Some(source.material);
+    config.target_material = Some(source.material.clone());
     config.retention = Some(Retention {
         old_sha: old_sha.clone(),
         base_image: source.base_image,
@@ -170,6 +201,9 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
         config.input = projected;
     }
     let registered = register(config)?;
+    if !request.authored_topology {
+        check_slots(&registered, &source.material, &request.texture_sets, &request.source_materials)?;
+    }
     if let Some(mut slots) = request.reproject {
         slots.retain(|m| !request.tiled.contains(m));
         if !slots.is_empty() {
