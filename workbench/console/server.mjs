@@ -356,6 +356,7 @@ const plugins=createPluginHost({data:DATA,body,send,revision:currentProjectRevis
   onCatalog:(action,p)=>publishPluginEvent('plugin-catalog',{action,id:p.id})
 });
 await plugins.ready;
+const blockDigest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const server=http.createServer(async(req,res)=>{
   try{
     if(![`127.0.0.1:${PORT}`,`localhost:${PORT}`].includes(req.headers.host)){send(res,403,{error:'仅限本地访问'});return;}
@@ -882,9 +883,11 @@ const server=http.createServer(async(req,res)=>{
       if(!Number.isSafeInteger(paintInput?.revision)||paintInput.revision!==head.value){
         send(res,409,{error:'工程修订已变化',currentRevision:head.value});return;
       }
-      const result=travel(id,head.value,operation,paintInput.steps,url.searchParams.get('receipt')==='1');
+      const mode=url.searchParams.get('receipt');
+      const before=mode==='drawing'?readPreviewProject(id,{cachedOnly:true})?.document:null;
+      const result=travel(id,head.value,operation,paintInput.steps,mode==='1');
       notifyCli(req,id,operation,paintInput,result);
-      send(res,200,result);return;
+      send(res,200,before&&drawingReceipt(before,result,blockDigest)||result);return;
     }
     const livePreview=paintWrite&&(operation==='scene-state'||operation==='texture-export'||operation==='image-live'||operation==='live'||operation==='draw-preview'||operation==='uv-panels');
     const passiveView=req.method==='GET'&&(action==='viewport'||action==='jobs'||(action==='paint'&&operation==='scene-summary'));
@@ -993,9 +996,9 @@ const server=http.createServer(async(req,res)=>{
         const result=await runPaintCommands(doc,b,{deferred:true,receipt:url.searchParams.get('receipt')==='1',readOnlyScene:scenePatch});
         res.setHeader('X-Arachne-Draft',draftStatus(id));
         notifyCli(req,id,'commands',b,result,doc.source.material);
-        if(url.searchParams.get('receipt')==='drawing'&&b.operations?.length===1&&
-            b.operations[0]?.op==='image'&&b.revision===doc.revision){
-          const receipt=drawingReceipt(doc,result,bytes=>crypto.createHash('sha256').update(bytes).digest('hex'));
+        if(url.searchParams.get('receipt')==='drawing'&&b.revision===doc.revision&&
+            b.operations?.length&&b.operations.every(op=>op.op==='image')){
+          const receipt=drawingReceipt(doc,result,blockDigest);
           if(receipt){send(res,200,receipt);return;}
         }
         if(scenePatch&&b.operations[0].op==='animationPatch'&&b.strokeRequestId===undefined&&

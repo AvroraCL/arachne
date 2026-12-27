@@ -301,7 +301,7 @@ function retainPreviewProject(snapshot){
   clearTimeout(previewExpires);
   previewExpires=setTimeout(()=>{previewProject=null;},5000).unref();
 }
-export function readPreviewProject(id){
+export function readPreviewProject(id,{cachedOnly=false}={}){
   // Callers treat this document as read-only. Scene edits replace individual
   // fields in a new paint object. Mutable edits always use isolated copies.
   const hot=hotProjects.get(id);
@@ -319,6 +319,7 @@ export function readPreviewProject(id){
     retainPreviewProject(previewProject);
     return previewProject;
   }
+  if(cachedOnly)return null;
   previewProject=null;
   clearTimeout(previewExpires);
   const snapshot={id,version,document:read(id)};

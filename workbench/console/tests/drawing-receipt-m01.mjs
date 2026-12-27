@@ -60,17 +60,20 @@ export async function checkDrawingReceipt({browser,origin,api,id,evidence,data})
     assert.equal((await api(base)).revision,doc.revision);
     await oldTab.close();
     const mod=process.platform==='darwin'?'Meta':'Control';
-    async function travel(dir,keys,expected){
+    async function travel(dir,keys,before,expected){
       await cv.focus();
-      const wait=page.waitForResponse(r=>r.url().endsWith('/paint/'+dir));
+      const wait=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/paint/'+dir));
       await page.keyboard.press(mod+keys);
-      assert.ok((await wait).ok());
-      const current=await api(base);
+      const response=await wait;
+      assert.ok(response.ok());
+      const current=await api(base),payload=await response.body();
+      assert.deepEqual(await mergeDrawingReceipt(before,JSON.parse(payload)),current);
+      console.log('PASS',dir,'reply',payload.length,'of',Buffer.byteLength(JSON.stringify(current)));
       assert.deepEqual(strokes(current),strokes(expected));
       return current;
     }
-    await travel('undo','+z',seed);
-    const redone=await travel('redo','+Shift+z',doc);
+    const undone=await travel('undo','+z',doc,seed);
+    const redone=await travel('redo','+Shift+z',undone,doc);
     const file=path.join(data,'dots.json');
     await fs.writeFile(file,JSON.stringify([{points:[[.5,.55]],radius:30,color:'#009977',opacity:.85}]));
     const cli=process.env.ARACHNE_CLI||path.resolve(import.meta.dirname,'..',process.platform==='win32'?'arachne.exe':'arachne');
@@ -117,6 +120,13 @@ export async function checkDrawingReceipt({browser,origin,api,id,evidence,data})
     assert.deepEqual(strokes(refreshed).slice(0,-1),strokes(recovered));
     await page.screenshot({path:path.join(evidence,'drawing-receipt.png')});
     assert.deepEqual(errors,[]);
+    const batch=await api(command+'?receipt=drawing',{revision:refreshed.revision,operations:[
+      {op:'image',action:'updateLayer',documentId:'history8k',layerId:'ink',patch:{opacity:.72}},
+      {op:'image',action:'addLayer',documentId:'history8k',layerId:'detail',kind:'pixel'}
+    ]});
+    const changed=await api(base);
+    assert.deepEqual(await mergeDrawingReceipt(refreshed,batch),changed);
+    assert.equal(changed.revision,refreshed.revision+1);
     console.log('PASS retry, stale tab, undo/redo, CLI stroke, browser retry and damaged receipt recovery');
   }finally{await oldTab.close();await page.close();}
 }

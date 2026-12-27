@@ -367,10 +367,12 @@ async function api(url,data,signal){
   if(id){projectWrites.set(id,(projectWrites.get(id)||0)+1);syncSlowWriteIndicator();}
   try{
     const op=data?.operations?.length===1?data.operations[0]?.op:null;
+    const history=url.endsWith('/paint/undo')||url.endsWith('/paint/redo');
+    const drawing=history||Array.isArray(data?.operations)&&data.operations.length&&data.operations.every(o=>o?.op==='image');
     const receipt=op==='environmentPatch'&&doc?.paint.renderLighting?.world?.hdr?'environment':
       op==='animationPatch'&&doc?.paint.animation?'animation':
-      op==='image'&&globalThis.crypto?.subtle&&denseDrawing(doc?.paint.imageDocuments)?'drawing':null;
-    const keep=receipt&&id&&id===doc?.id&&url.endsWith('/paint/commands')&&data.revision===doc.revision?projectDocument(doc):null;
+      drawing&&globalThis.crypto?.subtle&&denseDrawing(doc?.paint.imageDocuments)?'drawing':null;
+    const keep=receipt&&id&&id===doc?.id&&(history||url.endsWith('/paint/commands'))&&data.revision===doc.revision?projectDocument(doc):null;
     let response;
     const layered=url.endsWith('/paint/image-layered');
     if((layered||url.endsWith('/paint/assets'))&&data?.data instanceof Blob){
