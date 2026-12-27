@@ -106,7 +106,31 @@ try{
     return doc;
   },'16-bit brush transfer');
   const before=read(id);
-  const first=await repack(before,1001,4);
+  // Scale primary parts, repack the secondary page, then restore the primary
+  // coordinates exactly. No shared image may be clipped on the way back.
+  const part1001=(await load(before)).slice(1);
+  const manual=async(doc,shrink)=>{
+    const changes=part1001.map(({node,primitive,vertices})=>({node,primitive,
+      points:vertices.map(([u,v],i)=>[i,(u-.5)*shrink+.5,(v-.5)*shrink+.5])}));
+    const operation={type:'uvEdit',material,changes,keepPaint:true};
+    await editProjectMesh(doc,{operation,revision:doc.revision});
+    return read(doc.id);
+  };
+  const original=await render(before);
+  const smaller=await manual(before,.79);
+  const moved=await repack(smaller,1012,8);
+  const restored=await manual(moved,1);
+  assert.deepEqual((await load(restored)).slice(1),(await load(before)).slice(1));
+  assert.deepEqual(page(restored,1001),page(before,1001));
+  assert.deepEqual(page(restored,1012),page(moved,1012));
+  const result=await render(restored);
+  assert.equal(result.length,original.length);
+  let mismatch=0;
+  for(let i=0;i<result.length;i++)if(result[i]!==original[i])mismatch++;
+  console.log('M-01 restored primary', {mismatch,total:result.length});
+  assert.equal(mismatch,0);
+  for(let i=0;i<3;i++)travel(id,read(id).revision,'undo');
+  const first=await repack(read(id),1001,4);
   const second=await repack(first,1012,8);
   travel(id,second.revision,'undo');
   assert.deepEqual(read(id).paint,first.paint);assert.deepEqual(await load(read(id)),await load(first));

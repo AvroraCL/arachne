@@ -30,17 +30,29 @@ pub(super) fn continuous(a: &LayoutChange, b: &LayoutChange) -> Result<bool> {
     if a.layers != b.layers {
         return Ok(false);
     }
-    const BLOCK: u64 = 48 * 1024;
-    let mut streams = [&a.from, &a.to, &b.from, &b.to]
-        .map(|s| ZlibDecoder::new(DecoderReader::new(s.as_bytes(), &STANDARD)));
-    let mut blocks = [const { Vec::new() }; 4];
+    disjoint([&a.from, &a.to, &b.from, &b.to], 1, 2)
+}
+
+// A primary edit undone after a second page moved is not a byte-identical
+// stream. An identity projection would still clip blank margins and bleed.
+pub(super) fn primary_restored(change: &LayoutChange) -> Result<bool> {
+    disjoint([&change.from, &change.to], 0, 1)
+}
+
+fn disjoint<const N: usize>(corners: [&str; N], left: usize, right: usize) -> Result<bool> {
+    let mut streams =
+        corners.map(|s| ZlibDecoder::new(DecoderReader::new(s.as_bytes(), &STANDARD)));
+    let mut blocks = [const { Vec::new() }; N];
     let mut n = 0;
     let mut primary = false;
     let mut secondary = false;
     loop {
+        // Most edits change primary faces early. Probe a short prefix
+        // first, then stream whole triangles in bounded batches.
+        let block = if n == 0 { 24 * 32 } else { 48 * 1024 };
         for (stream, bytes) in streams.iter_mut().zip(&mut blocks) {
             bytes.clear();
-            stream.by_ref().take(BLOCK).read_to_end(bytes)?;
+            stream.by_ref().take(block).read_to_end(bytes)?;
         }
         let len = blocks[0].len();
         n += len as u64;
@@ -49,7 +61,7 @@ pub(super) fn continuous(a: &LayoutChange, b: &LayoutChange) -> Result<bool> {
         }
         for i in (0..len).step_by(24) {
             let face = blocks.each_ref().map(|b| &b[i..i + 24]);
-            if face[1] == face[2] {
+            if face[left] == face[right] {
                 if !primary && face.iter().all(|f| page(f) == Some(1001)) {
                     primary = true;
                 }
@@ -60,7 +72,7 @@ pub(super) fn continuous(a: &LayoutChange, b: &LayoutChange) -> Result<bool> {
                     return Err("UV 对应表坐标无效".into());
                 }
             } else {
-                let Some(tile) = page(face[1]).filter(|n| *n > 1001) else {
+                let Some(tile) = page(face[left]).filter(|n| *n > 1001) else {
                     return Ok(false);
                 };
                 if face.iter().any(|f| page(f) != Some(tile)) {
@@ -69,7 +81,7 @@ pub(super) fn continuous(a: &LayoutChange, b: &LayoutChange) -> Result<bool> {
                 secondary = true;
             }
         }
-        if len < BLOCK as usize {
+        if len < block as usize {
             return Ok(primary && secondary);
         }
     }
@@ -102,6 +114,44 @@ mod tests {
         }
         STANDARD.encode(z.finish().unwrap())
     }
+    #[test]
+    fn restoring_1001_while_1012_moves_in_place_skips_the_final_projection() {
+        let change = |from: &str, to: &str, paint: usize| -> LayoutChange {
+            serde_json::from_value(
+                json!({"from":from,"to":to,"layers":[{"id":"Ink","strokes":0,"paint":paint}]}),
+            )
+            .unwrap()
+        };
+        let start = frame(0.2, 1.2, -0.8);
+        let shifted = frame(0.3, 1.2, -0.8);
+        let elsewhere = frame(0.3, 1.5, -0.2);
+        let restored = frame(0.2, 1.5, -0.2);
+        let reduced = |v| super::super::reduce(v).unwrap().len();
+        assert_eq!(reduced(vec![change(&start, &restored, 0)]), 0);
+        assert_eq!(
+            reduced(vec![
+                change(&start, &shifted, 0),
+                change(&elsewhere, &restored, 0)
+            ]),
+            0
+        );
+        assert_eq!(
+            reduced(vec![
+                change(&start, &shifted, 0),
+                change(&elsewhere, &restored, 1)
+            ]),
+            2
+        );
+        for end in [
+            frame(0.20001, 1.5, -0.2),
+            frame(0.2, 2.5, -0.2),
+            frame(0.2, -1.5, -0.2),
+            frame(0.2, 0.94, -0.2),
+        ] {
+            assert_eq!(reduced(vec![change(&start, &end, 0)]), 1);
+        }
+    }
+
     #[test]
     fn only_disjoint_secondary_faces_can_bridge_a_gap() {
         let a = frame(0.2, 1.2, -0.8);

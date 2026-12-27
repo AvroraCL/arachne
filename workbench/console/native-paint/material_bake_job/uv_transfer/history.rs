@@ -105,6 +105,11 @@ pub(super) fn reduce(changes: Vec<LayoutChange>) -> Result<Vec<LayoutChange>> {
             last.to = current.to;
         }
     }
+    // Only the single surviving boundary can be removed unconditionally.
+    // Older compositions may still need their intermediate projections.
+    if kept.len() == 1 && pages::primary_restored(&kept[0])? {
+        kept.clear();
+    }
     Ok(kept)
 }
 
