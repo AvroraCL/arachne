@@ -366,4 +366,22 @@ export async function checkLargeSelection({browser,origin,api,until,id,evidence}
   console.log('M-01 ArrowRight mask',Array.from(nudged.subarray(width*height/2+2226,width*height/2+2233)));
   assert.ok(nudged.every((v,i)=>v===(i%width<129?0:both[i-129])));
   console.log('PASS M-01 8K one-pixel nudge, reverse, reapply and exact native mask');
+
+  // Persisted brush coverage uses the 4K grid. A tiled 8K export must
+  // neither read beyond that PNG nor sample only its top-left quarter.
+  await post(update('src8',{visible:false}),operation('removeMask',{layerId:'dst8'}));
+  await page.reload();
+  await editor.getByRole('tab',{name:'细线校验'}).click();
+  await row('dst8').locator('.document-layer-select').click();
+  await select('src8');
+  const fillReply=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/paint/commands'));
+  await actions.getByRole('button',{name:'填充',exact:true}).click();
+  const reply6=await fillReply;
+  if(!reply6.ok())throw Error(await reply6.text());
+  const out=(await samples(await write({pngDepth:16}),'rgb16')).filter((_,i)=>i%4===3);
+  const k=width*height/2+2228;
+  assert.ok(out[k]>0&&out[k-2]===0&&out[k+2]===0);
+  assert.equal(out[width*height/2+bounds[1]+128-20],both[width*height/2+bounds[1]-20]);
+  assert.ok(out.subarray(0,width*height/4).every(v=>v===0));
+  console.log('PASS M-01 tiled foreground fill export',Array.from(out.subarray(k-2,k+4)));
 }

@@ -997,6 +997,46 @@ fn raster_status(result: Result<bool, png::DecodingError>) -> u8 {
     }
 }
 
+/// Crop in the delivery grid. An 8K tile may begin on the second
+/// subpixel of either input axis, for example at a padded style edge.
+/// At exactly 2× the full BOX filter repeats each coverage byte twice.
+pub(crate) fn decode_selection_grid(
+    bytes: &[u8],
+    size: u32,
+    crop: [u32; 4],
+    raster: u32,
+    output: &mut [u8],
+) -> Result<bool, png::DecodingError> {
+    let [x, y, w, h] = crop;
+    if size == raster {
+        return decode_selection(bytes, size, crop, 0, output);
+    }
+    if crop == [0, 0, raster, raster] && raster > 0 {
+        return decode_selection(bytes, size, [0, 0, size, size], raster, output);
+    }
+    if size.checked_mul(2) != Some(raster) || w == 0 || h == 0
+        || w > raster || h > raster || x > raster - w || y > raster - h
+        || (w as usize).checked_mul(h as usize) != Some(output.len())
+    {
+        return Ok(false);
+    }
+    let left = x / 2;
+    let top = y / 2;
+    let width = (x + w).div_ceil(2) - left;
+    let height = (y + h).div_ceil(2) - top;
+    let mut tile = vec![0; width as usize * height as usize];
+    if !decode_selection(bytes, size, [left, top, width, height], 0, &mut tile)? {
+        return Ok(false);
+    }
+    for (j, row) in output.chunks_exact_mut(w as usize).enumerate() {
+        let start = ((y as usize % 2 + j) / 2) * width as usize;
+        for (i, pixel) in row.iter_mut().enumerate() {
+            *pixel = tile[start + (x as usize % 2 + i) / 2];
+        }
+    }
+    Ok(true)
+}
+
 pub(crate) fn decode_selection(
     bytes: &[u8],
     size: u32,
@@ -1006,7 +1046,11 @@ pub(crate) fn decode_selection(
 ) -> Result<bool, png::DecodingError> {
     let mut png = Decoder::new(Cursor::new(bytes)).read_info()?;
     let info = png.info();
-    if info.width != size
+    let (w, h) = if resized == 0 { (width, height) } else { (resized, resized) };
+    if w == 0 || h == 0
+        || (w as usize).checked_mul(h as usize) != Some(output.len())
+        || (resized == 0 && (width > size || height > size || left > size - width || top > size - height))
+        || info.width != size
         || info.height != size
         || info.color_type != ColorType::Grayscale
         || info.bit_depth != BitDepth::Eight
@@ -1082,4 +1126,28 @@ pub unsafe extern "C" fn arachne_decode_gray_selection_png_v2(
     };
     let output = unsafe { from_raw_parts_mut(output, count) };
     decode_selection(bytes, size, *crop, resized, output).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod selection_grid_tests {
+    use super::*;
+
+    #[test]
+    fn tiled_coverage_matches_full_resize_at_odd_and_even_offsets() {
+        let pixels: Vec<u8> = (0..64).map(|v| v * 4).collect();
+        let png = encode(Info::with_size(8, 8), false, |y| &pixels[y * 8..y * 8 + 8]).unwrap();
+        let mut full = [0; 256];
+        assert!(decode_selection(&png, 8, [0, 0, 8, 8], 16, &mut full).unwrap());
+        for [x, y, w, h] in [[0, 0, 8, 8], [7, 8, 7, 8], [9, 7, 7, 9], [15, 15, 1, 1]] {
+            let mut tile = vec![0; (w * h) as usize];
+            assert!(decode_selection_grid(&png, 8, [x, y, w, h], 16, &mut tile).unwrap());
+            for (j, row) in tile.chunks_exact(w as usize).enumerate() {
+                let start = (y as usize + j) * 16 + x as usize;
+                assert_eq!(row, &full[start..start + w as usize]);
+            }
+        }
+        for crop in [[8, 0, 2, 2], [0, 7, 2, 2], [0, 0, 0, 4], [0, 0, 3, 3]] {
+            assert!(!decode_selection(&png, 8, crop, 0, &mut [0; 4]).unwrap());
+        }
+    }
 }

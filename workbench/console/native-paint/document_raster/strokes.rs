@@ -5,7 +5,7 @@ use crate::brush::{
     arachne_emit_uv_brush_v1, rasterize_uv_brush, DabOptions, Image, ImageView, Stroke,
 };
 use crate::document_dimensions::EDITING_SIDE;
-use crate::document_png::{arachne_decode_brush_png_v1, decode_selection, open_raster};
+use crate::document_png::{arachne_decode_brush_png_v1, decode_selection_grid, open_raster};
 use crate::uv_selection::{
     arachne_fill_uv_selection_v1, collect_samples, Selection, SelectionShape,
 };
@@ -256,17 +256,12 @@ impl<'a> StrokeSources<'a> {
                         side as u32,
                         side as u32,
                     ];
-                    let resize = if side == raster && side != EDITING_SIDE {
-                        side as u32
-                    } else {
-                        0
-                    };
                     let mut bytes = vec![0; side * side];
-                    if !decode_selection(
+                    if !decode_selection_grid(
                         &std::fs::read(self.asset(key)?)?,
                         size,
                         crop,
-                        resize,
+                        raster as u32,
                         &mut bytes,
                     )? {
                         return Err("选区覆盖图必须为 4K 灰度 PNG".into());
