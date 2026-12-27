@@ -1,0 +1,175 @@
+//! A short stack of solid rectangles is constant between consecutive edges.
+//! Replay one sample per cell, then expand through the usual layer compositor.
+//! No new blending rules, and a 4K fill needs one sample instead of 16M.
+use super::*;
+use crate::document_raster::bands;
+
+pub(super) fn draw(
+    canvas: &Canvas<'_>,
+    layer: &mut LayerPaint<'_>,
+    edits: &[CoalescedEdit],
+) -> Result<bool> {
+    // Bound the partition to 15 x 15 cells even at the maximum board size.
+    if edits.len() > 8 {
+        return Ok(false);
+    }
+    let side = canvas.grid[0];
+    let mut sources = StrokeSources::new(canvas.assets);
+    let mut fills = Vec::with_capacity(edits.len());
+    let mut xs = Vec::with_capacity(2 * edits.len());
+    let mut ys = Vec::with_capacity(2 * edits.len());
+    for edit in edits {
+        let CoalescedEdit::Stroke(stroke) = edit else {
+            return Ok(false);
+        };
+        if stroke.retouch.is_some()
+            || stroke.flood.is_some()
+            || stroke.brush_blend.is_some()
+            || stroke.geometry.clipped()
+        {
+            return Ok(false);
+        }
+        let Some(rect) = stroke.geometry.plain_rectangle() else {
+            return Ok(false);
+        };
+        let selection = sources.selection(canvas.grid, rect, &stroke.geometry.selection)?;
+        let [top, bottom, left, right] = layer.bounds(selection.bounds, side);
+        if top >= bottom || left >= right {
+            continue;
+        }
+        ys.extend([top, bottom]);
+        xs.extend([left, right]);
+        fills.push((stroke, [top, bottom, left, right]));
+    }
+    if fills.is_empty() {
+        return Ok(true);
+    }
+    xs.sort_unstable();
+    xs.dedup();
+    ys.sort_unstable();
+    ys.dedup();
+    let cols = xs.len() - 1;
+    let mut batch = Vec::with_capacity(fills.len());
+    for (stroke, [top, bottom, left, right]) in fills {
+        let x0 = xs.partition_point(|&x| x < left);
+        let x1 = xs.partition_point(|&x| x < right);
+        let y0 = ys.partition_point(|&y| y < top);
+        let y1 = ys.partition_point(|&y| y < bottom);
+        let ids: Vec<_> = (y0..y1)
+            .flat_map(|y| (x0..x1).map(move |x| (y * cols + x) as i32))
+            .collect();
+        let color = if stroke.erase {
+            [0.; 3]
+        } else {
+            canvas.color(&stroke.color)?
+        };
+        let mut ink = [None; 8];
+        ink[0] = Some(Ink {
+            values: color.map(f64::from),
+            wide: false,
+        });
+        batch.push(PaintSamples {
+            weights: vec![stroke.geometry.opacity as f32; ids.len()],
+            ids,
+            ink,
+            erase: stroke.erase,
+            preserve_alpha: stroke.preserve_alpha,
+        });
+    }
+    let mut paint = SparsePaint::default();
+    paint.replay(cols * (ys.len() - 1), &batch)?;
+    let Some(color) = &paint.channels[0] else {
+        return Ok(true);
+    };
+    for (slot, &id) in paint.ids.iter().enumerate() {
+        let a = color.alpha[slot];
+        if a <= 0. {
+            continue;
+        }
+        let (y, x) = (id as usize / cols, id as usize % cols);
+        let (t, b, l, r) = (ys[y], ys[y + 1], xs[x], xs[x + 1]);
+        if let Some(bounds) = &mut layer.measure {
+            let ends = [(t * side + l) as i32, ((b - 1) * side + r - 1) as i32];
+            bounds.extend_virtual(VirtualFrame::from_grid(canvas.grid), &ends, &[a; 2]);
+            continue;
+        }
+        let [red, green, blue] = color.values.as_chunks::<3>().0[slot];
+        let pixel = [red, green, blue, a];
+        for [first, last, _, _] in bands([t, b, l, r]) {
+            layer.draw(
+                (first..last)
+                    .flat_map(|row| (row * side + l..row * side + r).map(move |i| (i, pixel))),
+            );
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document_raster::{prepare_layers, Pick, WorkingTransfer};
+    use serde_json::json;
+
+    #[test]
+    fn rectangular_cells_match_pixel_replay_in_cropped_tiles_and_hit_tests() -> Result<()> {
+        let assets = Default::default();
+        let mut canvas = Canvas {
+            image_cache: None,
+            mask_cache: None,
+            tile_cache: None,
+            grid: [0; 4],
+            window: None,
+            space: "srgb",
+            transfer: WorkingTransfer::new("srgb"),
+            assets: &assets,
+            embedded: Default::default(),
+        };
+        let fills = [
+            json!({"rect":[0.15,0.15,0.85,0.85],"color":"#efac23","opacity":0.3,"erase":false}),
+            json!({"rect":[0.25,0.37,0.52,0.91],"color":"#444499","opacity":0.7,"erase":false}),
+            json!({"rect":[0.38,0.16,0.722,0.729],"color":"#ff0088","opacity":0.62,"erase":false,"preserveAlpha":true}),
+            json!({"rect":[0.1,0.6,0.6,1.0],"color":"#ff00cc","opacity":0.775,"erase":true}),
+            json!({"rect":[0.3,0.3,0.47,0.74],"color":"#000000","opacity":1,"erase":true}),
+            json!({"rect":[0.25,0.25,0.252,0.9],"color":"#ff3311","opacity":1,"erase":false}),
+            json!({"rect":[0.2,0.85,0.8,0.92],"color":"#441133","opacity":0.66,"erase":false}),
+            json!({"rect":[0.28,0.331,0.29,0.739],"color":"#17bb72","opacity":0.93,"erase":false}),
+        ];
+        for grid in [[93, 93, 0, 0], [96, 192, 50, 67], [43, 8192, 2027, 2204]] {
+            canvas.grid = grid;
+            let side = grid[0];
+            for count in 1..=fills.len() {
+                let mut stack = [
+                    json!({"id":"a","kind":"pixel","visible":true,"blend":"multiply",
+                    "maskEnabled":true,"maskBase":0.81,"maskDensity":0.89,"opacity":0.61,
+                    "strokes":&fills[..count]}),
+                ];
+                let result = |stack: &[Value]| -> Result<_> {
+                    let layers = prepare_layers(stack, "srgb")?;
+                    let bounds = canvas.layout_bounds(&stack[0], &layers[0])?;
+                    let mut pixels = vec![[0.42, 0.03, 0.39, 0.56]; side * side];
+                    canvas.composite(stack, &layers, &mut pixels)?;
+                    for id in [0, side * side / 2, side * side / 3, side * side - 1] {
+                        let mut local = vec![[0.42, 0.03, 0.39, 0.56]; side * side];
+                        canvas.composite_pick(
+                            stack,
+                            &layers,
+                            &mut local,
+                            Some(Pick { id, local: true }),
+                            None,
+                        )?;
+                        assert_eq!(local[id], pixels[id]);
+                    }
+                    Ok((bounds, pixels))
+                };
+                let compact = result(&stack)?;
+                // Full clip is ignored by a rectangle fill but forces normal stroke replay.
+                stack[0]["strokes"][0]["clip"] = json!([0., 0., 1., 1.]);
+                let pixel = result(&stack)?;
+                assert_eq!(compact.0, pixel.0);
+                assert!(compact.1 == pixel.1, "grid {grid:?}, count {count}");
+            }
+        }
+        Ok(())
+    }
+}

@@ -13,6 +13,8 @@ use crate::uv_selection::SelectionShape;
 use serde::Deserialize;
 use serde_json::Value;
 
+mod fills;
+
 const BATCH_PIXELS: usize = 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -284,6 +286,9 @@ pub(super) fn draw(
     checkpoint: Option<Vec<Pixel>>,
 ) -> Result<()> {
     let edits = coalesce_edits(decode_strokes::<Edit>(strokes)?)?;
+    if checkpoint.is_none() && fills::draw(canvas, layer, &edits)? {
+        return Ok(());
+    }
     let [side, resolution, ox, oy] = canvas.grid;
     let destination = canvas.window.and_then(|_| translated_fill_bounds(raw, &edits));
     if let Some(([left, top, width], [x0, y0, x1, y1])) = canvas.window.zip(destination) {
