@@ -43,11 +43,6 @@ pub(crate) fn render_native_region(
         (layers, indices)
     };
     let drawn = indices.iter().map(|&index| (index, &authored[index]));
-    // Raster checkpoints still use the original editing grid. The pixel
-    // planner below checks whether saved edits can be replayed on a tile.
-    if drawn.clone().any(|(_, layer)| !layer["raster"].is_null()) {
-        return Ok(());
-    }
     let left = (ox * 2.) as usize + x;
     let top = (oy * 2.) as usize + y;
     let span = (width + left % 2).max(height + top % 2).div_ceil(2);

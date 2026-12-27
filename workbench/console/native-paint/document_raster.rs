@@ -1401,13 +1401,7 @@ impl Canvas<'_> {
             Some("pixel") => {
                 let mut checkpoint = None;
                 if !raw["raster"].is_null() {
-                    let (_, pixels) = document_raster_plane(
-                        self.asset(&raw["raster"])?,
-                        self.space,
-                        false,
-                        Some((side, self.window)),
-                    )?;
-                    checkpoint = Some(pixels);
+                    checkpoint = Some(precision::sources::checkpoint(self, &raw["raster"])?);
                 }
                 let strokes = pixel_strokes(raw);
                 if strokes.is_empty() {

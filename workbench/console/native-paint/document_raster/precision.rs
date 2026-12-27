@@ -158,7 +158,8 @@ fn write_png_output(
     let indices: Vec<_> = crate::document_stack::drawn_layers(&prepared).collect();
     let drawn = indices.iter().map(|&index| &layers[index]);
     let sources: Vec<_> = drawn.clone()
-        .filter(|l| l["kind"] == "image" && l["asset"].is_string())
+        .filter(|l| (l["kind"] == "image" && l["asset"].is_string())
+            || (density == 2 && l["kind"] == "pixel" && l["raster"].is_string()))
         .collect();
     const PROBE: usize = 512;
     // A tile writes only its center. Evaluate the full neighborhood required
@@ -180,7 +181,7 @@ fn write_png_output(
         && x.fract() == 0.
         && y.fract() == 0.
         && drawn.clone().all(|l| {
-            l["raster"].is_null()
+            (density == 2 || l["raster"].is_null())
                 && (!preserve_blur_rows || !pixel_strokes(l).iter().any(|s| s.get("transformUV").is_some()))
                 // Smooth mesh inversions retain a cell hint within each band;
                 // a changed tile boundary could alter their chosen solution.
@@ -283,7 +284,7 @@ fn write_png_output(
             }
             sources::finish(cached)?;
         } else {
-            // Global effects, resampling and raster checkpoints still need the complete canvas.
+            // Global effects, resampling and unprojected transforms need the complete canvas.
             render(
                 &mut renderer,
                 raw,

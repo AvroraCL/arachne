@@ -20,9 +20,16 @@ pub(super) fn prepare(
 ) -> Result<Option<Cache>> {
     let mut plan = HashMap::new();
     for &layer in sources {
-        let asset = layer["asset"].as_str().ok_or("图像素材缺失")?;
-        let authored = !layer["text"].is_null() || layer["writeChannel"].is_string();
-        let [_, y, scale, rotation, _, stretch] = Placement::deserialize(layer)?.values();
+        let checkpoint = layer["kind"] == "pixel";
+        let key = if checkpoint { "raster" } else { "asset" };
+        let asset = layer[key].as_str().ok_or("图像素材缺失")?;
+        let authored =
+            !checkpoint && (!layer["text"].is_null() || layer["writeChannel"].is_string());
+        let [_, y, scale, rotation, _, stretch] = if checkpoint {
+            [0.5, 0.5, 1., 0., 1., 1.]
+        } else {
+            Placement::deserialize(layer)?.values()
+        };
         // A projective or triangular tile can return to any input row.
         let forward = (layer["warp"].is_null() && rotation == 0. && scale * stretch > 0.)
             .then_some([y, scale, stretch]);
@@ -69,6 +76,55 @@ pub(super) fn finish(cache: Cache) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Pixel checkpoints live on the original 4096 grid, even after a board
+/// grows. Preserve every old sample in its exact 2x2 output footprint. Read
+/// only the source footprint, accounting for odd offsets and inverted rows.
+pub(in crate::document_raster) fn checkpoint(
+    canvas: &Canvas<'_>,
+    id: &Value,
+) -> Result<Vec<Pixel>> {
+    let [side, resolution, left, bottom] = canvas.grid;
+    let path = canvas.asset(id)?;
+    if resolution != 2 * EDITING_SIDE {
+        return Ok(
+            document_raster_plane(path, canvas.space, false, Some((side, canvas.window)))?.1,
+        );
+    }
+    let top = resolution - bottom - side;
+    let x = left / 2;
+    let y = top / 2;
+    let width = (left + side).div_ceil(2) - x;
+    let height = (top + side).div_ceil(2) - y;
+    let rect = [x, y, width, height];
+    let expected = [EDITING_SIDE; 2];
+    let source = match canvas.image_cache.and_then(|cache| cache.get(id.as_str()?)) {
+        Some(CachedImage::Rows(rows)) if rows.borrow().size == expected => {
+            rows.borrow_mut().crop(rect)?
+        }
+        Some(CachedImage::Legacy(size, pixels)) if *size == expected => pixels
+            .chunks_exact(EDITING_SIDE)
+            .skip(y)
+            .take(height)
+            .flat_map(|row| row[x..x + width].iter().copied())
+            .collect(),
+        None => {
+            let png = crate::document_png::open_raster(path)?;
+            if [png.info().width as usize, png.info().height as usize] != expected {
+                return Err("像素快照的尺寸与画布不一致".into());
+            }
+            crate::document_png::placed_image_pixels(png, canvas.space, false, rect)?
+        }
+        _ => return Err("像素快照的尺寸与画布不一致".into()),
+    };
+    let mut out = Vec::new();
+    out.try_reserve_exact(side * side)?;
+    for row in (top..top + side).rev() {
+        let start = (row / 2 - y) * width;
+        out.extend((left..left + side).map(|col| source[start + col / 2 - x]));
+    }
+    Ok(out)
 }
 
 /// One output tile can cover a full minified, projectively warped image.
