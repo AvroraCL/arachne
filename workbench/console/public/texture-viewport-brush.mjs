@@ -2,7 +2,7 @@ import {planPath,drawPath,stampOverlay} from './material-path.mjs';
 import {textureInk,textureLabel} from './paint-channels.mjs';
 import {bindGesture,recordedGesture,playingGestures} from './ui-gesture.mjs';
 import {projectedFaces} from './texture-projection.mjs';
-import {projectUdimStroke} from './uv-selection-geometry.mjs';
+import {blendUdimTip,projectUdimStroke} from './uv-selection-geometry.mjs';
 import {maxTileEdits,tileSize,textureLayout} from './texture-layout.mjs';
 import {repairOverlay} from './texture-repair.mjs';
 import {cloneSource} from './texture-clone-source.mjs';
@@ -29,7 +29,22 @@ function paintOverlay(size,ink,{runs},allocate){
   return layer;
 }
 
-export function viewportBrush({bridge,patches,button,diameter,status,read,run}){
+function softSegment(s,x,y,ink){
+  const {ctx,radius,canvas,hardness}=s,a=s.last??{x,y};
+  const low=(u,v)=>Math.max(0,Math.floor(Math.min(u,v)-radius-.5));
+  const high=(u,v,limit)=>Math.min(limit,Math.ceil(Math.max(u,v)+radius+.5));
+  const right=high(a.x,x,canvas.width),bottom=high(a.y,y,canvas.height);
+  // Limit the temporary readback even if a tablet jumps across the view.
+  for(let top=low(a.y,y);top<bottom;top+=1024){
+    for(let left=low(a.x,x);left<right;left+=1024){
+      const mask=ctx.getImageData(left,top,Math.min(right-left,1024),Math.min(bottom-top,1024));
+      blendUdimTip(mask,a.x-left,a.y-top,x-left,y-top,radius,hardness,ink);
+      ctx.putImageData(mask,left,top);
+    }
+  }
+}
+
+export function viewportBrush({bridge,patches,button,diameter,opacity,hardness,status,read,run}){
   let stroke,pending,controller,workspace;
   let source,cursor;
   function clearSource(){source?.dispose();source=null;}
@@ -63,7 +78,7 @@ export function viewportBrush({bridge,patches,button,diameter,status,read,run}){
     if(active()){disarm();return;}
     bridge.textureSetBrush?.disarm();
     bridge.textureSetBrush=brush;button.setAttribute('aria-pressed','true');
-    cursor=textureBrushCursor(diameter,()=>!!stroke);
+    cursor=textureBrushCursor(diameter,()=>!!stroke,hardness);
     // Keep the cursor in sync without observing every mutation in the workspace via :has().
     workspace=button.closest('#workspace');workspace?.setAttribute('data-texture-brush','');
     window.addEventListener('keydown',escape,true);
@@ -89,18 +104,25 @@ export function viewportBrush({bridge,patches,button,diameter,status,read,run}){
       });
       return;
     }
+    const pad=radius+(s.hardness<100 ? .5 : 0);
+    s.left=Math.min(s.left,Math.floor(x-pad));s.top=Math.min(s.top,Math.floor(y-pad));
+    s.right=Math.max(s.right,Math.ceil(x+pad));s.bottom=Math.max(s.bottom,Math.ceil(y+pad));
+    let ink;
     if(s.mode==='smear'){
       if(!last){s.last={x,y};return;}
       const d=Math.hypot(x-last.x,y-last.y);
       // Store the local drag direction in red/green for curved strokes.
-      ctx.strokeStyle='rgb('+Math.round(128+127*(last.x-x)/d)+','+Math.round(128+127*(last.y-y)/d)+',128)';
+      const r=Math.round(128+127*(last.x-x)/d),g=Math.round(128+127*(last.y-y)/d);
+      ctx.strokeStyle='rgb('+r+','+g+',128)';
+      ink=(r<<16)|(g<<8)|128;
     }
-    ctx.beginPath();
-    if(!last){ctx.arc(x,y,radius,0,Math.PI*2);ctx.fill();}
-    else{ctx.moveTo(last.x,last.y);ctx.lineTo(x,y);ctx.stroke();}
+    if(s.hardness<100)softSegment(s,x,y,ink??parseInt(s.ink.slice(1),16));
+    else{
+      ctx.beginPath();
+      if(!last){ctx.arc(x,y,radius,0,Math.PI*2);ctx.fill();}
+      else{ctx.moveTo(last.x,last.y);ctx.lineTo(x,y);ctx.stroke();}
+    }
     s.last={x,y};
-    s.left=Math.min(s.left,Math.floor(x-radius));s.top=Math.min(s.top,Math.floor(y-radius));
-    s.right=Math.max(s.right,Math.ceil(x+radius));s.bottom=Math.max(s.bottom,Math.ceil(y+radius));
   }
   function previewPath(s){
     const stamps=planPath(s.points,2*s.radius,s.pattern);
@@ -143,6 +165,7 @@ export function viewportBrush({bridge,patches,button,diameter,status,read,run}){
       view.focus({preventScroll:true});
       const {doc,slot,channel,color,locked}=read();
       if(stroke||!pending&&(locked||bridge.busy())||!diameter.reportValidity())return true;
+      if(!opacity.reportValidity()||!pattern&&!hardness.reportValidity())return true;
       if(queue.length>=8){status.textContent='请等待前面的笔触保存';return true;}
       const rect=view.getBoundingClientRect(),canvas=document.createElement('canvas');
       canvas.width=Math.round(rect.width);canvas.height=Math.round(rect.height);
@@ -150,10 +173,11 @@ export function viewportBrush({bridge,patches,button,diameter,status,read,run}){
       const ink=textureInk(channel,color);
       const radius=diameter.valueAsNumber/2;
       ctx.strokeStyle=ctx.fillStyle=ink;ctx.lineWidth=2*radius;ctx.lineCap='round';
-      canvas.className='udim-stroke-preview';view.append(canvas);
+      canvas.className='udim-stroke-preview';canvas.style.opacity=String(.75*opacity.valueAsNumber/100);view.append(canvas);
       view.setPointerCapture(e.pointerId);
       const offset=anchor?[anchor[0]-e.clientX+rect.left,anchor[1]-e.clientY+rect.top]:undefined;
       stroke={view,viewport,mode,offset,channels,pattern,points:[],pointer:e.pointerId,doc,slot,channel,ink:pattern?color:ink,rect,canvas,ctx,radius,
+        opacity:opacity.valueAsNumber,hardness:pattern?100:hardness.valueAsNumber,
         left:canvas.width,top:canvas.height,right:0,bottom:0};
       status.textContent=slot+'　'+textureLabel(channel)+'　Esc 取消笔触';
       if(recordedGesture){stroke.path=[];stroke.started=performance.now();}
@@ -172,6 +196,8 @@ export function viewportBrush({bridge,patches,button,diameter,status,read,run}){
         if(!tiles.length)throw Error('请在「'+done.slot+'」的可见 UV 表面绘制');
         if(done.path)recordedGesture?.({op:'stroke',target:'texture.brush',writes:1,value:{
           slot:done.slot,channel:done.channel,ink:done.ink,diameter:2*done.radius,
+          ...(done.opacity===100?{}:{opacity:done.opacity}),
+          ...(done.hardness===100?{}:{hardness:done.hardness}),
           ...(done.mode==='paint'?{}:{mode:done.mode,channels:done.channels}),
           ...(done.offset?{offset:done.offset}:{}),
           ...(done.pattern?{pattern:done.pattern}:{}),
@@ -212,7 +238,7 @@ export function viewportBrush({bridge,patches,button,diameter,status,read,run}){
     const mask=s.ctx.getImageData(x,y,width,height);
     if(s.pattern)s.crop=[x,y,width,height];
     const tileSizes=layout.tiles.filter(t=>t.size&&t.size!==layout.size).map(t=>[t.number,t.size]);
-    return projectUdimStroke(layout.size,triangles,mask,{offset:s.offset,smear,stamp:!!s.pattern,tileSizes});
+    return projectUdimStroke(layout.size,triangles,mask,{offset:s.offset,smear,stamp:!!s.pattern,tileSizes,opacity:s.opacity});
   }
   async function drain(first,signal){
     let revision=first.revision;
@@ -247,7 +273,7 @@ export function viewportBrush({bridge,patches,button,diameter,status,read,run}){
         signal.throwIfAborted();
         status.textContent='正在绘制 '+tile.number+' '+textureLabel(key)+'　'+(edits.length+1)+' / '+(tiles.length*targets.length);
         const side=tileSize(layout,tile.number);
-        const overlay=pattern?()=>stampOverlay(side,tile,image,allocate)
+        const overlay=pattern?()=>stampOverlay(side,tile,image,allocate,item.opacity)
           :mode==='paint'?()=>paintOverlay(side,ink,tile,allocate)
           :repairOverlay(doc,slot,key,tile,mode,signal,sources,allocate);
         edits.push(await appendStroke(doc,slot,key,tile.number,overlay,pattern?'paint':mode,files,signal,sources));
@@ -264,14 +290,14 @@ export function viewportBrush({bridge,patches,button,diameter,status,read,run}){
     const {doc,slot,channel,locked}=read();
     if(!editor||locked||pending||stroke||slot!==value.slot||channel!==value.channel)
       throw Error('请确认当前纹理集、通道和三维视口');
-    const {width,height,path,diameter,ink,scale,channels,offset,pattern,mode='paint'}=value;
+    const {width,height,path,diameter,ink,scale,channels,offset,pattern,mode='paint',opacity=100,hardness=100}=value;
     const viewport=editor.viewport,view=editor.flowSurface;
     const canvas=document.createElement('canvas');
     canvas.width=width;canvas.height=height;
     const ctx=canvas.getContext('2d',{willReadFrequently:true});
     ctx.strokeStyle=ctx.fillStyle=ink;ctx.lineWidth=diameter;ctx.lineCap='round';
     const saved={slot,doc,viewport,scale,canvas,ctx,radius:diameter/2,left:width,top:height,right:0,bottom:0,
-      channel,ink,mode,channels,offset,pattern,points:[],playback:true};
+      channel,ink,mode,channels,offset,pattern,opacity,hardness,points:[],playback:true};
     let next=0;
     const marker=offset?document.createElement('span'):null;
     if(marker){
@@ -296,6 +322,7 @@ export function viewportBrush({bridge,patches,button,diameter,status,read,run}){
     }
     try{
       canvas.className='udim-stroke-preview';
+      canvas.style.opacity=String(.75*opacity/100);
       canvas.style.transform='scaleX('+viewport.udimSurface().camera.projectionMatrix.elements[0]/scale+')';
       view.append(canvas);
       if(marker)view.append(marker);

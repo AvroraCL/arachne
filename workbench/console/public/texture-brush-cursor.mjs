@@ -1,9 +1,11 @@
 // The UDIM stroke mask uses CSS pixels. Draw its footprint in the same space
 // and keep it completely out of the normal navigation and picking paths.
-export function textureBrushCursor(diameter,isDrawing){
+export function textureBrushCursor(diameter,isDrawing,hardness){
   const ring=document.createElement('span');
   ring.className='brush-cursor udim-brush-cursor';
   ring.setAttribute('aria-hidden','true');
+  const core=document.createElement('span');
+  core.className='brush-cursor';ring.append(core);
   let owner;
   function hide(){
     owner?.removeEventListener('pointerleave',hide);
@@ -14,6 +16,9 @@ export function textureBrushCursor(diameter,isDrawing){
     const value=diameter.valueAsNumber;
     ring.hidden=!Number.isFinite(value)||!diameter.validity.valid;
     if(!ring.hidden)ring.style.setProperty('--brush-diameter',value+'px');
+    const inner=hardness&&!hardness.hidden?hardness.valueAsNumber*value/100:0;
+    core.hidden=!(inner>=3&&inner<=value-4);
+    if(!core.hidden)core.style.setProperty('--brush-diameter',inner+'px');
   }
   function move(e,view,drawing){
     if(e.pointerType==='touch'||!drawing&&(e.buttons||e.target.tagName!=='CANVAS')){
@@ -29,19 +34,22 @@ export function textureBrushCursor(diameter,isDrawing){
     ring.style.top=(e.clientY-r.top)+'px';
   }
   function keydown(e){
-    if(e.defaultPrevented||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.isComposing||
-        !['[',']'].includes(e.key)||!owner?.isConnected||
+    const step=e.key==='['||e.key==='{'?-1:e.key===']'||e.key==='}'?1:0;
+    if(e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||
+        !step||!owner?.isConnected||e.shiftKey&&(!hardness||hardness.hidden)||
         e.target.closest?.('input,textarea,select,[contenteditable],dialog,.custom-select'))return;
     e.preventDefault();e.stopImmediatePropagation();
-    if(isDrawing()||diameter.disabled)return;
-    const value=diameter.valueAsNumber||Number(diameter.defaultValue);
-    const delta=Math.max(1,Math.round(value*.15))*(e.key==='['?-1:1);
-    diameter.value=Math.min(Number(diameter.max),Math.max(Number(diameter.min),value+delta));
-    diameter.dispatchEvent(new Event('input',{bubbles:true}));
-    diameter.dispatchEvent(new Event('change',{bubbles:true}));
+    const field=e.shiftKey?hardness:diameter;
+    if(isDrawing()||field.disabled)return;
+    const value=field.validity.valid?field.valueAsNumber:Number(field.defaultValue);
+    const delta=(e.shiftKey?10:Math.max(1,Math.round(value*.15)))*step;
+    field.value=Math.min(Number(field.max),Math.max(Number(field.min),value+delta));
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+    field.dispatchEvent(new Event('change',{bubbles:true}));
   }
   const lifetime=new AbortController(),{signal}=lifetime;
   diameter.addEventListener('input',size,{signal});
+  hardness?.addEventListener('input',size,{signal});
   window.addEventListener('keydown',keydown,{capture:true,signal});
   window.addEventListener('blur',hide,{signal});
   return {move,hide,dispose(){lifetime.abort();hide();}};

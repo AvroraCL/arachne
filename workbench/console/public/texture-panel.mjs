@@ -38,6 +38,8 @@ export function texturePanel(root,project,bridge,visit){
       <details data-sync hidden><summary>同步修复通道</summary><div></div></details>
       <div class="texture-line"><button type="button" data-surface aria-pressed="false" title="拖动笔刷跨瓦片绘制，松开保存，Esc 退出">视口绘制</button>
         <label>直径</label><input type="number" min="1" max="512" required value="24" aria-label="视口画笔直径" title="在三维视口按 [ 缩小或 ] 放大画笔"><span>px</span></div>
+      <div class="texture-line"><label>不透明度 %</label><input type="number" aria-label="视口画笔不透明度" min="1" max="100" required value="100" data-flow="texture.opacity">
+        <label data-hardness>硬度 %</label><input type="number" aria-label="视口画笔硬度" min="0" max="100" required value="100" data-flow="texture.hardness" title="Shift + [ 或 ] 调整硬度"></div>
       <div data-strokes></div>
       <small>文件名示例　Shell.1001.png<br>未单独设置的通道沿用材质图层。</small>
       </div>
@@ -80,6 +82,7 @@ export function texturePanel(root,project,bridge,visit){
     if(!dead&&read())reviewMaterial(read(),slot,key==='audit');
   };
   const tool=find('[aria-label="三维笔刷"]'),syncChannels=find('[data-sync]');
+  const opacity=find('[data-flow="texture.opacity"]'),hardness=find('[data-flow="texture.hardness"]');
   tool.dataset.flow='texture.tool';
   enhanceSelectMenu(tool);
   for(const id of paintChannels){
@@ -93,6 +96,7 @@ export function texturePanel(root,project,bridge,visit){
   tool.onchange=()=>{
     brush.clearSource();
     path.hidden=tool.value!=='path';
+    find('[data-hardness]').hidden=hardness.hidden=!path.hidden;
     syncChannels.hidden=tool.value==='paint';
     status.textContent=tool.value==='clone'?'按 Alt 单击取样，拖动仿制':'';
   };
@@ -100,7 +104,7 @@ export function texturePanel(root,project,bridge,visit){
   const releasePatches=event=>{if(event.detail?.cleared)patches.clear();};
   updateTextureUsage(patches,{textures:[],sources:[],get images(){return patches.size;}});
   window.addEventListener('texture-cache-change',releasePatches);
-  const brush=viewportBrush({bridge,patches,button:find('[data-surface]'),diameter:find('[aria-label="视口画笔直径"]'),status,run,
+  const brush=viewportBrush({bridge,patches,button:find('[data-surface]'),diameter:find('[aria-label="视口画笔直径"]'),opacity,hardness,status,run,
     read:()=>({doc:read(),slot,channel:channel.value,color:color.value,locked,mode:tool.value,pattern:tool.value==='path'?settings():null,
       channels:[...new Set([channel.value,...Array.from(syncChannels.querySelectorAll('input:checked'),n=>n.value)])]})});
   function select(value,loadColor=true){

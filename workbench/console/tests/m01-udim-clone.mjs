@@ -30,6 +30,11 @@ await withUVBrowser(async({base,page,project,until})=>{
   assert.equal((await ring.boundingBox()).width,size);
   await page.keyboard.press('[');
   assert.equal(await field.inputValue(),'24');
+  const hardness=panel.locator('[data-flow="texture.hardness"]');
+  for(let i=0;i<4;i++)await page.keyboard.press('Shift+[');
+  assert.equal(await hardness.inputValue(),'60');
+  assert.equal(await field.inputValue(),'24');
+  assert.ok(Math.abs((await ring.locator('span').boundingBox()).width-14.4)<.1);
   await page.mouse.move(0,0);
   assert.equal(await ring.isVisible(),false);
   const sample=async(u,v)=>{

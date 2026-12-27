@@ -193,6 +193,7 @@ export async function verifyGestures({page,invoke,doc,out}){
   await undo();await undo();
 
   await run({op:'set',target:'texture.color',value:'#ea19dc'},{op:'set',target:'texture.diameter',value:13},
+    {op:'set',target:'texture.opacity',value:62},{op:'set',target:'texture.hardness',value:35},
     {op:'set',target:'texture.brush',value:true});
   before=await doc();await start();await pathOn(surface,curve);
   saved=await written(before.revision);
@@ -200,11 +201,13 @@ export async function verifyGestures({page,invoke,doc,out}){
   const tile=d=>d.paint.textureLayout.Porcelain.tiles.find(t=>t.number===1001);
   assert.notDeepEqual(tile(before),tile(saved));await check('udim-original');
   await undo();
+  await run({op:'set',target:'texture.opacity',value:100},{op:'set',target:'texture.hardness',value:100});
   await page.setViewportSize({width:1480,height:920});
   await udim();
   assert.deepEqual(tile(saved),tile(await doc()));
   await check('udim-replayed');
   await undo();await page.setViewportSize({width:1600,height:960});
+  await run({op:'set',target:'texture.opacity',value:73},{op:'set',target:'texture.hardness',value:42});
   // Each repair must be self-contained: clear the selected tool and donor,
   // change the view dimensions, then verify the actual per-channel asset IDs.
   const tools=page.locator('.texture-pages:visible').first();

@@ -170,10 +170,10 @@ export function controls({areas,read,busy,previewPending,queue,project,layerSele
       }
     }
     if(id.startsWith('texture.')&&!find(id)){
-      if(/^texture\.((number|color|diameter|apply|remove|brush|tool)$|(pattern|sync)\.)/.test(id)){
+      if(/^texture\.((number|color|diameter|opacity|hardness|apply|remove|brush|tool)$|(pattern|sync)\.)/.test(id)){
         if(find('texture.tab.udim'))await reveal('texture.tab.udim');
         else if(find('texture.expand')?.e.getAttribute('aria-expanded')==='false')await reveal('texture.expand');
-        if(/^texture\.(pattern|sync)\./.test(id)){
+        if(id==='texture.hardness'||/^texture\.(pattern|sync)\./.test(id)){
           const tool=find('texture.tool')?.e;
           if(tool){
             const option=catalogue().find(c=>c.id===id&&tool.closest('.texture-pages')?.contains(c.e));

@@ -59,7 +59,7 @@ export function drawPath(ctx,stamps,diameter,config,channel,ink){
 
 // An 11-byte sample carries UV destination and screen source. Reuse visibility
 // and projection across channels, including changes in tile resolution.
-export function stampOverlay(side,{runs},image,allocate=fullStrokeSurface){
+export function stampOverlay(side,{runs},image,allocate=fullStrokeSurface,opacity=100){
   let x0=side,y0=side,x1=0,y1=0;
   const word=i=>runs.getUint16(i,true);
   for(let i=0;i<runs.byteLength;i+=11){
@@ -73,6 +73,7 @@ export function stampOverlay(side,{runs},image,allocate=fullStrokeSurface){
     const a=4*((word(i)-y0)*out.width+word(i+2)-x0);
     const b=4*(word(i+6)*image.width+word(i+4));
     for(let k=0;k<4;k++)out.data[a+k]=image.data[b+k];
+    if(opacity!==100)out.data[a+3]=Math.round(image.data[b+3]*opacity/100);
   }
   ctx.putImageData(out,x0-layer.left,y0-layer.top);
   return layer;
