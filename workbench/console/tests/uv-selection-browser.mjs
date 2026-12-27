@@ -122,4 +122,26 @@ try{
   assert.deepEqual(actual.slice(3),before.slice(3));
   assert.deepEqual(actual.slice(0,3),before.slice(0,3).map(([x,y])=>[Math.fround(x+.1),y]));
   console.log('PASS moving a whole island leaves the shared corner on the stationary island');
+  const cancelled=await page.evaluate(async()=>{
+    const {showArrangeDialog}=await import('/arrange-dialog.mjs');
+    const host=document.querySelector('main'),uvSize=[8192,1024];
+    const bounds=[[[.125,.25],[.1,.13]],[[.7,.8],[.4,.45]]];
+    const checks=[];
+    for(const axis of [0,1]){
+      let current=null;
+      showArrangeDialog({host,uv:true,uvSize,bounds,kind:'UV 岛',active:1,cursor:[0,0],snap:true,
+        preview(k,moves){current=bounds[1][k][0]-(bounds[0][k][1]+moves[0]);},
+        restore(){current=null;}});
+      const dialog=document.querySelector('.arrange-dialog[open]');
+      dialog.querySelector('[data-axis="'+axis+'"]').click();
+      dialog.querySelector('[data-action=fixed]').click();
+      checks.push(Math.round(current*uvSize[axis]*1000)/1000);
+      dialog.querySelector('[name=cancel]').click();
+      // Another dialog can open before the asynchronous close event fires.
+      checks.push(current);
+    }
+    return checks;
+  });
+  assert.deepEqual(cancelled,[8,null,8,null]);
+  console.log('PASS rectangular UV arrangement and immediate cancellation');
 }finally{await browser.close();}

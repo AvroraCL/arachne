@@ -571,9 +571,11 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     };
     const related=mesh.triangles.filter(t=>(mode===3?selected.has(t.island):t.ids.some(i=>vertices.has(i)))&&Math.abs(area(t.ids))>1e-12);
     const restore=()=>{if(mesh===original){edit.restore();schedule();}};
-    showArrangeDialog({host:stage,uv:true,kind:mode===3?'UV 岛':'顶点',bounds,active:groups.length-1,cursor,snap:options.snap,
+    const uvSize=[resolution(),resolution(1)];
+    showArrangeDialog({host:stage,uv:true,uvSize,kind:mode===3?'UV 岛':'顶点',bounds,active:groups.length-1,cursor,snap:options.snap,
       signal,focus,restore,preview(axis,moves){
-        if(mesh!==original||origin.revision!==project.document?.revision)throw Error('UV 数据已改变，请重新选择');
+        if(mesh!==original||origin.revision!==project.document?.revision||uvSize.some((px,i)=>px!==resolution(i)))
+          throw Error('UV 数据或贴图尺寸已改变，请重新选择');
         edit.restore();edit.prepare();
         const moved=new Map();
         for(const [k,ids] of groups.entries())for(const id of ids){

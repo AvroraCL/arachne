@@ -862,3 +862,22 @@ test('multi-island gap search retains world density and margins across rotated, 
   assert.throws(()=>pack({parts:[{...part,selected:[0,1,3]}]}),/局部互让/);
   assert.throws(()=>pack({keepSize:false,normalize:true}),/局部互让/);
 });
+
+test('UV alignment uses axis-specific pixels and exact typed gaps, leaving model millimeters intact',async()=>{
+  const {planEditorArrangement}=await import('../public/arrange-dialog.mjs');
+  const bounds=[[[.01234,.075],[.03456,.0867]],[[.25,.35],[.35,.52]]];
+  const setup={bounds,cursor:[0,0],action:'fixed',gap:8,active:1,uv:true,uvSize:[8192,1024]};
+  for(const axis of [0,1])for(const snap of [false,true]){
+    const plan=planEditorArrangement({...setup,axis,snap});
+    assert.equal(plan.spacing,8);
+    assert.equal(plan.moves[1],0);
+    const gap=bounds[1][axis][0]-bounds[0][axis][1]-plan.moves[0];
+    assert.ok(Math.abs(gap*setup.uvSize[axis]-8)<1e-8);
+    const align=planEditorArrangement({...setup,axis,snap,action:'start',reference:'active'});
+    const offset=bounds[1][axis][0]-bounds[0][axis][0],scale=setup.uvSize[axis];
+    assert.equal(align.moves[0],snap?Math.round(offset*scale)/scale:offset);
+  }
+  const world=planEditorArrangement({...setup,axis:0,uv:false});
+  assert.ok(Math.abs(.25-.075-world.moves[0]-.008)<1e-8);
+  assert.equal(world.spacing,8);
+});

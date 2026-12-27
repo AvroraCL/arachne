@@ -10,12 +10,25 @@ function caption(action,axis,uv){
   return {start:'顶边',end:'底边'}[action]??labels[action];
 }
 
+// UV coordinates are normalized per axis. A manually specified pixel gap
+// must remain exact even when the anchor edge is at a fractional pixel.
+export function planEditorArrangement({bounds,axis,action,active,cursor,reference,gap,snap,uv=false,uvSize=[4096,4096]}){
+  const factor=uv?uvSize[axis]:1000;
+  if(!Number.isFinite(factor)||factor<=0)throw Error('贴图尺寸无效');
+  const intervals=bounds.map(item=>item[axis]),point=cursor[axis];
+  const refs={active:intervals[active],cursor:[point,point],zero:uv?[0,1]:[0,0]};
+  const plan=planArrangement({bounds:intervals,action,reference:refs[reference],
+    gap:action==='fixed'?gap/factor:undefined,anchor:active,
+    step:snap&&!(uv&&action==='fixed')?1/factor:undefined});
+  return {...plan,spacing:plan.spacing==null?null:plan.spacing*factor};
+}
+
 // A single transaction displays all preview states from the frozen bounds.
 // Editing a gap or switching axes never accumulates previous displacements.
-export function showArrangeDialog({host,uv=false,kind,bounds,active,cursor,snap,preview,restore,commit,signal,focus}){
+export function showArrangeDialog({host,uv=false,uvSize,kind,bounds,active,cursor,snap,preview,restore,commit,signal,focus}){
   const count=bounds.length;
   if(!count)throw Error('请先选择'+kind);
-  const axes=uv?'UV':'XYZ',factor=uv?4096:1000,unit=uv?'px':'mm';
+  const axes=uv?'UV':'XYZ',unit=uv?'px':'mm';
   let axis=uv?0:count===1?2:0,action=count===1&&!uv?'start':count>2?'space':'center';
   let applied=false,pending=false,valid=false;
   const dialog=document.createElement('dialog');
@@ -70,13 +83,10 @@ export function showArrangeDialog({host,uv=false,kind,bounds,active,cursor,snap,
     position();
     valid=false;submit.disabled=true;
     try{
-      const intervals=bounds.map(item=>item[axis]);
-      const point=cursor[axis];
-      const refs={active:intervals[active],cursor:[point,point],zero:uv?[0,1]:[0,0]};
-      const plan=planArrangement({bounds:intervals,action,reference:align?refs[reference.value]:undefined,
-        gap:action==='fixed'?gap.valueAsNumber/factor:undefined,anchor:fixed?active:undefined,step:snap?1/factor:undefined});
+      const plan=planEditorArrangement({bounds,axis,action,active:fixed?active:undefined,cursor,
+        reference:align?reference.value:undefined,gap:gap.valueAsNumber,snap,uv,uvSize});
       if(force||live.checked)preview(axis,plan.moves);else restore();
-      const offset=plan.spacing==null?'':(action==='centers'?' · 中心距 ':' · 间距 ')+format(plan.spacing*factor)+' '+unit;
+      const offset=plan.spacing==null?'':(action==='centers'?' · 中心距 ':' · 间距 ')+format(plan.spacing)+' '+unit;
       const anchor=action==='fixed'?(fixed?' · 固定活动项':' · 固定首项'):'';
       note((plan.count?'移动 '+plan.count+unitName:'无需移动')+offset+anchor);
       valid=plan.count>0;submit.disabled=!valid;
@@ -85,10 +95,16 @@ export function showArrangeDialog({host,uv=false,kind,bounds,active,cursor,snap,
   for(const b of all('[data-axis]'))b.onclick=()=>{axis=Number(b.dataset.axis);update();};
   for(const b of all('[data-action]'))b.onclick=()=>{action=b.dataset.action;update();};
   reference.onchange=gap.oninput=live.onchange=()=>update();
-  one('.arrange-title button').onclick=cancel.onclick=()=>{if(!pending)dialog.close();};
-  dialog.oncancel=e=>{if(pending)e.preventDefault();};
+  // The close event runs on a later task. Restore the preview before the
+  // next shortcut can take a new snapshot of these same UV vertices.
+  let dismissed=false;
+  function close(){
+    if(!applied&&!pending&&!dismissed){dismissed=true;restore();}
+    dialog.close();
+  }
+  one('.arrange-title button').onclick=cancel.onclick=()=>{if(!pending)close();};
+  dialog.oncancel=e=>{e.preventDefault();if(!pending)close();};
   dialog.onkeydown=e=>{if(e.key!=='Tab')e.stopPropagation();};
-  const close=()=>dialog.close();
   form.onsubmit=async e=>{
     e.preventDefault();
     if(!valid||pending)return;
@@ -105,7 +121,7 @@ export function showArrangeDialog({host,uv=false,kind,bounds,active,cursor,snap,
   dialog.onclose=()=>{
     window.removeEventListener('resize',position);
     signal?.removeEventListener('abort',close);
-    if(!applied)restore();
+    if(!applied&&!dismissed)restore();
     dialog.remove();if(!signal?.aborted)focus?.();
   };
   signal?.addEventListener('abort',close,{once:true});

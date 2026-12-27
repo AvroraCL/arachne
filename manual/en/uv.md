@@ -10,6 +10,8 @@ Open the editor-type menu and choose UV 编辑器. Select the set and channel at
 
 `Shift + Z` toggles the overlay. `N` shows a floating sidebar with selection data, keeping the canvas in place. Use `G`, `R` or `S` to move, rotate or scale a selection.
 
+Select islands, vertices or edges and press `Shift + W` for alignment and distribution. Fixed gaps use texture width on U and height on V. A gap of 8 on an 8K texture remains 8 pixels after saving. Pixel snapping does not round a manually entered gap again.
+
 ## Pack islands
 
 1. Make a working copy with 文件 → 另存为工程. Pick a camera and a recognizable detail for comparison.
