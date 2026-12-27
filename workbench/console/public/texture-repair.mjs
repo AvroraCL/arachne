@@ -1,10 +1,10 @@
 import {tileSize,textureLayout} from './texture-layout.mjs';
-import {bitmapForTile,tilePng} from './texture-output.mjs';
+import {bitmapForTile} from './texture-output.mjs';
 import {pageCanvas} from './texture-layers.mjs';
 
 // The Rust projector returns 11 bytes per visible texel. Read only the
 // bounding region on each source page and release it before opening the next.
-export async function repairOverlay(doc,slot,channel,{number,runs},mode,signal){
+export async function repairOverlay(doc,slot,channel,{number,runs},mode,signal,sources){
   const layout=textureLayout(doc,slot),side=tileSize(layout,number);
   const pages=new Map();
   let left=side,top=side,right=0,bottom=0;
@@ -24,7 +24,7 @@ export async function repairOverlay(doc,slot,channel,{number,runs},mode,signal){
   const image=ctx.createImageData(right-left+1,bottom-top+1),out=image.data;
   for(const [id,{x0,y0,x1,y1,n}] of pages){
     signal.throwIfAborted();
-    const src=await bitmapForTile(await tilePng(doc,slot,id,channel,signal),channel,{crop:[x0,y0,x1-x0+1,y1-y0+1]});
+    const src=await bitmapForTile(await sources.read(id),channel,{crop:[x0,y0,x1-x0+1,y1-y0+1]});
     const crop=pageCanvas(src.width);crop.height=src.height;
     try{
       const c=crop.getContext('2d',{willReadFrequently:true});

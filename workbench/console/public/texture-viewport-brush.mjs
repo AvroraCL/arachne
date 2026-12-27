@@ -5,7 +5,7 @@ import {Matrix4,Vector3,Vector4,DoubleSide,BackSide} from 'three';
 import {projectUdimStroke} from './uv-selection-geometry.mjs';
 import {maxTileEdits,tileSize,textureLayout} from './texture-layout.mjs';
 import {repairOverlay} from './texture-repair.mjs';
-import {appendStroke,pageCanvas} from './texture-layers.mjs';
+import {appendStroke,pageCanvas,strokeSources} from './texture-layers.mjs';
 
 // Pack only faces overlapping the stroke rectangle. Keep non-target geometry
 // for occlusion and keep clip w for perspective-correct interpolation in Rust.
@@ -260,6 +260,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     if(targets.length*tiles.length>maxTileEdits)
       throw Error('本笔覆盖 '+tiles.length+' 块瓦片和 '+targets.length+' 个通道，请减少同步通道或分笔绘制');
     for(const key of targets){
+      const sources=strokeSources(doc,slot,key,files,signal);
       let image;
       if(pattern){
         const [x,y,w,h]=item.crop;
@@ -272,8 +273,8 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
         signal.throwIfAborted();
         status.textContent='正在绘制 '+tile.number+' '+textureLabel(key)+'　'+(edits.length+1)+' / '+(tiles.length*targets.length);
         const overlay=pattern?stampOverlay(tileSize(layout,tile.number),tile,image):mode==='paint'?paintOverlay(tileSize(layout,tile.number),ink,tile)
-          :await repairOverlay(doc,slot,key,tile,mode,signal);
-        edits.push(await appendStroke(doc,slot,key,tile.number,overlay,pattern?'paint':mode,files,signal));
+          :await repairOverlay(doc,slot,key,tile,mode,signal,sources);
+        edits.push(await appendStroke(doc,slot,key,tile.number,overlay,pattern?'paint':mode,files,signal,sources));
       }
     }
     signal.throwIfAborted();

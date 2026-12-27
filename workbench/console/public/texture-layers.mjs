@@ -24,16 +24,37 @@ async function save(files,canvas,name){
   return add(files,await png(canvas),name);
 }
 
+// An empty tile reads the same material stack as every other empty tile at
+// this resolution. Scope the cache to ONE revision, slot, channel and stroke.
+// Registered images stay tile-local (including high-depth scalar sources).
+export function strokeSources(doc,slot,channel,files,signal){
+  const layout=textureLayout(doc,slot),shared=new Map(),uploaded=new WeakMap();
+  async function read(number){
+    signal?.throwIfAborted();
+    const map=tileMap(layout.tiles.find(t=>t.number===number),channel);
+    if(map?.asset)return tilePng(doc,slot,number,channel,signal);
+    const key=tileSize(layout,number)+'/'+(map?.color??'stack');
+    if(!shared.has(key))shared.set(key,await tilePng(doc,slot,number,channel,signal));
+    return shared.get(key);
+  }
+  function sourceIndex(blob,name){
+    if(!uploaded.has(blob))uploaded.set(blob,add(files,blob,'base.'+name));
+    return uploaded.get(blob);
+  }
+  return {read,sourceIndex};
+}
+
 // Each channel keeps its immutable background once. The flattened PNG lets
 // the viewport, path tracer and existing GLB exporter share the same result.
-export async function appendStroke(doc,slot,channel,number,overlay,mode,files,signal){
+export async function appendStroke(doc,slot,channel,number,overlay,mode,files,signal,
+  sources=strokeSources(doc,slot,channel,files,signal)){
   const layout=textureLayout(doc,slot),side=tileSize(layout,number);
   const tile=layout.tiles.find(t=>t.number===number),name=channel+'.'+number;
   let canvas,brush;
   try{
-    const base=await tilePng(doc,slot,number,channel,signal);
+    const base=await sources.read(number);
     const edit={number,channel,mode};
-    if(!tileMap(tile,channel)?.asset)edit.source=add(files,base,'base.'+name);
+    if(!tileMap(tile,channel)?.asset)edit.source=sources.sourceIndex(base,name);
     edit.overlay=await save(files,overlay,'stroke.'+name);
     brush=await scalarBrush(base,channel,side,signal);
     if(brush){
