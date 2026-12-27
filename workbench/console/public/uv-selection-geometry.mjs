@@ -1803,6 +1803,38 @@ function projectJSON(entry,request,contents,tail){
 
 export const planDrawingVector=request=>projectJSON('plan_drawing_vector',request);
 export const uvMeshTopology=mesh=>projectJSON('uv_mesh_topology',mesh);
+// GLB positions and UVs are known to be exact f32 values on this path.
+// Copy into a short-lived aligned allocation, never the long-lived scratch.
+export function uvMeshColumns(positions,uv,indices,groups,guide){
+  requireKernel();
+  const vertices=positions.length/3,corners=indices.length;
+  if(!kernel.uv_mesh_columns||vertices!==uv.length/2||!Number.isSafeInteger(vertices)||
+      groups&&groups.length!==vertices||corners%3)return;
+  const words=positions.length+uv.length+corners+(groups?.length??0);
+  if(words>0x3fffffff)throw Error('单个 UV 网格超过内核容量，请按材质分段编辑');
+  const size=Math.ceil(words/2),ptr=kernel.allocate_coordinates(size);
+  try{
+    const data=new Float32Array(kernel.memory.buffer,ptr,5*vertices);
+    data.set(positions);data.set(uv,positions.length);
+    const ids=new Uint32Array(data.buffer,ptr+data.byteLength,words-data.length);
+    ids.set(indices);
+    if(groups)ids.set(groups,corners);
+    const flags=(groups?1:0)+(guide?2:0);
+    return kernelReply(kernel.uv_mesh_columns(ptr,words,vertices,corners,flags),bytes=>{
+      if(bytes[0]===123)return readProjectJSON(bytes);
+      if(bytes.length<72||decoder.decode(bytes.subarray(0,4))!=='UVC1')throw Error('UV 布局结果无效');
+      const n=new DataView(bytes.buffer,bytes.byteOffset,8).getUint32(4,true)*2;
+      if(bytes.length!==72+4*(n+corners+corners/3+(guide?0:vertices)))throw Error('UV 布局结果无效');
+      const buffer=bytes.slice(72).buffer;
+      const columns={uvs:new Float32Array(buffer,0,n),
+        corners:new Uint32Array(buffer,4*n,corners),
+        islands:new Uint32Array(buffer,4*(n+corners),corners/3),
+        pinTopology:decoder.decode(bytes.subarray(8,72))};
+      if(!guide)columns.aliases=new Uint32Array(buffer,buffer.byteLength-vertices*4);
+      return columns;
+    });
+  }finally{kernel.release_coordinates(ptr,size);}
+}
 export const uvSelectionLink=request=>projectJSON('uv_selection_link',request);
 export const uvSVGPaths=(size,offset,edges)=>projectReply('uv_svg_paths',[...size,offset],
   bytes=>bytes[0]===123?readProjectJSON(bytes):bytes.slice(),edges);

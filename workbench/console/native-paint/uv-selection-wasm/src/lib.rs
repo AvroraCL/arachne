@@ -690,6 +690,18 @@ mod wasm {
         }
     }
 
+    /// Caller provides an aligned array of f32 bit patterns and u32 indices.
+    #[no_mangle]
+    pub unsafe extern "C" fn uv_mesh_columns(
+        pointer: *const u32, length: usize, vertices: usize, corners: usize, flags: u32,
+    ) -> u64 {
+        let words = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match super::uv_mesh::wire::pack(words, vertices, corners, flags) {
+            Ok(data) => reply_bytes(data),
+            Err(error) => reply(&serde_json::json!({"error":error})),
+        }
+    }
+
     #[no_mangle]
     pub unsafe extern "C" fn uv_mesh_topology(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };

@@ -5,7 +5,6 @@ import fs from 'node:fs/promises';
 import readline from 'node:readline';
 import {evaluateMesh,meshHistory} from './hard-surface.mjs';
 import {previewGeometry} from './mesh-preview.mjs';
-import {packedUVLayout} from './uv-layout-wire.mjs';
 import {readUVLayout,analyzeUVLayout} from './mesh-uv.mjs';
 import {unpack} from './mesh-glb.mjs';
 
@@ -32,8 +31,7 @@ async function handleJob({file,request,output,baked,rigOwners}){
   const bytes=await readCachedFile(file);
   if(request.preview&&typeof request.uvMaterial==='string'){
     if(request.uvInspect===true)return analyzeUVLayout(unpack(baked?await fs.readFile(baked):bytes),request.uvMaterial,request.uvSet,request.uvSize,request.uvTiles);
-    const result=readUVLayout(unpack(bytes),request.uvMaterial,request.uvSet);
-    return binary?packedUVLayout(result,request.uvEncoding):result;
+    return readUVLayout(unpack(bytes),request.uvMaterial,request.uvSet,binary&&request.uvEncoding);
   }
   if(request.history){
     if(request.profileNode!=null)

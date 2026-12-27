@@ -1,5 +1,6 @@
 // The worker reads only the active material. Keep glTF's top-left convention
 // throughout the round trip. The editor converts V for display and input.
+import {packedUVLayout} from './uv-layout-wire.mjs';
 import {insideTile,manualMapTile} from './public/uv-tile-paint.mjs';
 import {validUVVertex} from './public/texture-layout.mjs';
 import {accessorRange,rows,writer,triangles,worldMatrix} from './mesh-glb.mjs';
@@ -44,11 +45,16 @@ function topology(file,part,set=0,pinTopology=false){
   const groups=file.doc.accessors[POSITION].extras?.arachneVertexGroups;
   return {...uvMeshTopology({positions,uv,indices,groups,pinTopology}),uv,positions,indices,groups};
 }
-export function readUVLayout(file,name,set=0){
+export function readUVLayout(file,name,set=0,encoding){
   const sets=uvSets(file,name);
   if(!sets.includes(set))set=0;
+  const slots=parts(file,name);
+  if(encoding){
+    const columns=packedUVLayout(file,slots,coordinate(set),encoding);
+    if(columns)return {sets,set,...columns};
+  }
   const key=createHash('sha256');
-  const layout=parts(file,name).map(({node,primitive,name,part})=>{
+  const layout=slots.map(({node,primitive,name,part})=>{
     const faces=part.extras?.arachneFaceGroups;
     const {vertices,corners,islands,indices,aliases,pinTopology}=topology(file,part,set,true);
     if(!pinTopology)throw Error('请更新 UV 编辑内核后重新加载');

@@ -5,6 +5,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
+pub(super) mod wire;
+
 #[derive(Deserialize)]
 struct Mesh {
     positions: Vec<[f64; 3]>,
@@ -87,13 +89,26 @@ pub(super) fn topology(
     indices: &[usize],
     groups: Option<&[usize]>,
 ) -> Topology {
+    build::<true>(positions, uv, indices, groups)
+}
+
+fn build<const KEEP_ROWS: bool>(
+    positions: &[[f64; 3]],
+    uv: &[[f64; 2]],
+    indices: &[usize],
+    groups: Option<&[usize]>,
+) -> Topology {
     let mut aliases = vec![0; positions.len()];
     if groups.is_none() {
         crate::model_weld::position_aliases(positions, &mut aliases);
     }
     let mut unique = HashMap::new();
     let mut vertices = Vec::new();
-    let mut rows = vec![None; uv.len()];
+    let mut rows = if KEEP_ROWS {
+        vec![None; uv.len()]
+    } else {
+        Vec::new()
+    };
     let mut corners = Vec::with_capacity(indices.len());
     for &row in indices {
         let xy = uv[row];
@@ -105,9 +120,12 @@ pub(super) fn topology(
             vertices.push(xy);
             vertices.len() - 1
         });
-        rows[row] = Some(index);
+        if KEEP_ROWS {
+            rows[row] = Some(index);
+        }
         corners.push(index);
     }
+    drop(unique);
     let mut parents: Vec<_> = (0..corners.len() / 3).collect();
     let mut edges = HashMap::new();
     for (face, tri) in corners.chunks_exact(3).enumerate() {
