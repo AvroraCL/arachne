@@ -121,6 +121,7 @@ Save a copy, apply pending modeling transforms and update the GLB from the File 
 
 If some faces are unmatched, select a sample in 迁移涂装. Each material lists up to eight examples, prioritizing distinct objects, primitives and reasons. The preview isolates the new primitive and highlights the affected triangle in orange. Drag to rotate, scroll to zoom, use 聚焦问题面 for a close-up and 查看图元 for an overview. A small face has an orange ring. Click it to zoom in. Cancel leaves the project unchanged. If a primitive is too large or 3D preview is unavailable, open 迁移报告 for the locations and reasons.
 
+- Shared UVs are safe when they sample the same original coordinates. If two different paint regions would land in the same place, or a destination triangle collapses to a point or line, the update stops. Use the object and face numbers to separate the islands or unwrap the affected faces again.
 - On a flat surface you can undo a local subdivision, flip a diagonal or replace a four-triangle fan with two triangles. Each new triangle can span up to 64 original triangles. They must cover it completely without overlap and share one continuous affine UV mapping.
 - Removing a vertex whose UV was adjusted independently or crossing an old UV seam can distort the pattern. Check the unmatched faces in the preview, including new hole walls and moved surfaces. Restore seams before updating or touch up the affected areas afterward.
 - With UDIM, a copy of the updated mesh inherits the original tile coordinates. Unmatched faces and vertices that merge a UV seam block the update.

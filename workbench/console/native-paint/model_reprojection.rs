@@ -1,5 +1,7 @@
 //! Match in primitive-local coordinates. Crossing former edges requires a
 //! complete, unambiguous planar patch with one continuous affine UV map.
+#[path = "model_reprojection/destination.rs"]
+mod destination;
 #[path = "model_reprojection/patch.rs"]
 mod patch;
 #[path = "model_reprojection/spatial.rs"]
@@ -94,6 +96,7 @@ struct Acc {
     examples: Vec<[usize; 3]>,
     reasons: Vec<&'static str>,
     priority: [u8; MAX_EXAMPLES],
+    origins: Vec<destination::Run>,
 }
 impl Acc {
     // Keep the original first failure (also used by hard stops). Within
@@ -249,6 +252,19 @@ fn match_faces(
                 if acc.from.len() + 24 > 128 << 20 {
                     return Err("UV 对应表超过 128 MiB".into());
                 }
+                if index == 0
+                    || acc
+                        .origins
+                        .last()
+                        .is_none_or(|r| r.location(acc.from.len() / 24) != [node, primitive, index])
+                {
+                    acc.origins.push(destination::Run::new(
+                        acc.from.len() / 24,
+                        node,
+                        primitive,
+                        index,
+                    ));
+                }
                 for (buf, points) in [(&mut acc.from, src), (&mut acc.to, f.uv)] {
                     for v in points.into_iter().flatten() {
                         buf.extend((v as f32).to_le_bytes())
@@ -267,7 +283,7 @@ pub(super) fn plan(
     new: &RegisteredGlb<'_>,
     materials: &[String],
 ) -> Result<Vec<Transfer>> {
-    let mut changes = HashMap::<String, Acc>::new();
+    let mut changes = std::collections::BTreeMap::<String, Acc>::new();
     for (a, b) in old.plan.primitives.iter().zip(&new.plan.primitives) {
         let name = old.material_label(a.material);
         if !materials.iter().any(|m| m == name) {
@@ -292,6 +308,9 @@ pub(super) fn plan(
             )
             .into());
         }
+        if let Some(problem) = destination::validate(&a.from, &a.to) {
+            return Err(problem.report(&material, &a.origins, &labels).into());
+        }
         out.push(Transfer {
             material,
             tiled: false,
@@ -312,7 +331,6 @@ pub(super) fn plan(
             to: encode(&a.to)?,
         });
     }
-    out.sort_by(|a, b| a.material.cmp(&b.material));
     Ok(out)
 }
 

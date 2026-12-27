@@ -2,14 +2,25 @@
 //! by centroid spread so long parallel strips do not all share one bin.
 use super::{Face, Point};
 
+// UV transfer checks can index the encoded rows without allocating
+// another full copy of the triangles and correspondence map.
+pub(super) trait Triangle {
+    fn points(&self) -> [Point; 3];
+}
+impl Triangle for Face {
+    fn points(&self) -> [Point; 3] {
+        self.p
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Bounds {
     min: Point,
     max: Point,
 }
 impl Bounds {
-    fn of(f: &Face) -> Self {
-        let [a, b, c] = f.p;
+    fn of(f: &impl Triangle) -> Self {
+        let [a, b, c] = f.points();
         Self {
             min: std::array::from_fn(|k| a[k].min(b[k]).min(c[k])),
             max: std::array::from_fn(|k| a[k].max(b[k]).max(c[k])),
@@ -39,21 +50,23 @@ struct Cell {
     end: usize,
     after: usize,
 }
-pub(super) struct Index<'a> {
-    old: &'a [Face],
+pub(super) struct Index<'a, T> {
+    old: &'a [T],
     ids: Vec<usize>,
     cells: Vec<Cell>,
 }
-impl<'a> Index<'a> {
-    pub(super) fn new(old: &'a [Face]) -> Self {
-        let mut ids: Vec<_> = (0..old.len()).collect();
+impl<'a, T: Triangle> Index<'a, T> {
+    pub(super) fn new(old: &'a [T]) -> Self {
+        Self::subset(old, (0..old.len()).collect())
+    }
+    pub(super) fn subset(old: &'a [T], mut ids: Vec<usize>) -> Self {
         let mut cells = Vec::new();
-        if !old.is_empty() {
+        if !ids.is_empty() {
             build(old, &mut ids, 0, &mut cells)
         }
         Self { old, ids, cells }
     }
-    pub(super) fn query(&self, face: &Face) -> impl Iterator<Item = usize> + '_ {
+    pub(super) fn query(&self, face: &T) -> impl Iterator<Item = usize> + '_ {
         let target = Bounds::of(face);
         let mut next = 0;
         let mut leaf = 0..0;
@@ -74,10 +87,10 @@ impl<'a> Index<'a> {
         })
     }
 }
-fn build(old: &[Face], ids: &mut [usize], start: usize, cells: &mut Vec<Cell>) {
+fn build(old: &[impl Triangle], ids: &mut [usize], start: usize, cells: &mut Vec<Cell>) {
     let mut bounds = Bounds::of(&old[ids[0]]);
     let center = |i: usize, k: usize| {
-        let [a, b, c] = old[i].p;
+        let [a, b, c] = old[i].points();
         a[k] + b[k] + c[k]
     };
     let mut lo = [f64::INFINITY; 3];

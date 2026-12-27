@@ -23,7 +23,7 @@ fn outside(a: [UV; 3], b: [UV; 3]) -> bool {
 
 // Clip a triangle to the three half-planes of UNIT. Each cut adds at
 // most one vertex to a convex polygon, so no heap allocation is needed.
-fn clipped_area(tri: [UV; 3]) -> Option<f64> {
+fn clip(tri: [UV; 3]) -> Option<([UV; 6], usize)> {
     let mut poly = [[0.; 2]; 6];
     poly[..3].copy_from_slice(&tri);
     let mut count = 3;
@@ -49,6 +49,11 @@ fn clipped_area(tri: [UV; 3]) -> Option<f64> {
         }
         count = n;
     }
+    Some((poly, count))
+}
+
+fn clipped_area(tri: [UV; 3]) -> Option<f64> {
+    let (poly, count) = clip(tri)?;
     Some(
         (2..count)
             .map(|i| side(poly[0], poly[i - 1], poly[i]))
@@ -90,6 +95,24 @@ pub(super) fn intersection(f: &Face, t: &Face) -> Option<[UV; 3]> {
         return None;
     }
     Some(tri)
+}
+
+// Overlapping destination UVs can safely share paint only when both
+// samples come from the same old UV at every point of the intersection.
+// The maps are affine, so comparing the polygon corners suffices.
+pub(super) fn conflicting_uvs(a: &Face, b: &Face) -> bool {
+    let Some(tri) = intersection(a, b) else {
+        return false;
+    };
+    let Some((poly, n)) = clip(tri) else {
+        return false;
+    };
+    let det = side(tri[0], tri[1], tri[2]);
+    poly[..n].iter().any(|&p| {
+        let x = a.sample(p);
+        let y = b.sample([side(tri[2], tri[0], p) / det, side(tri[0], tri[1], p) / det]);
+        (0..2).any(|j| (x[j] - y[j]).abs() > 1e-6)
+    })
 }
 
 pub(super) const OVERLAP: &str = "旧面重叠，请检查重复面或贴片";

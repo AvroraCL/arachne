@@ -54,7 +54,9 @@ function edit(kind){
         if(kind==='raise')return key==='POSITION'&&k===1?v+1e-7:v;
         // A tiny second skin with its own UV island, clear of the
         // centroid but inside one corner of the old triangle.
-        if(key==='TEXCOORD_0')return 0.7+0.1*v;
+        // Stay inside the original atlas gutter: the test concerns
+        // an overlapping 3D skin, not conflicting UV destinations.
+        if(key==='TEXCOORD_0')return 0.0002+0.001*v;
         return values[x][k]+(v-values[x][k])*0.125;
       }));
       a[key]=out.attribute([...values.flat(),...extra],type,5126);
