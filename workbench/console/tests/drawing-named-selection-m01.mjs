@@ -42,10 +42,17 @@ export async function checkNamedSelection({browser,origin,api,id,data,until}){
   const open=()=>editor.locator('.document-selection-library>summary',{hasText:'已存选区'}).click();
   const library=editor.getByRole('dialog',{name:'已存选区',exact:true});
   const dimensions=editor.locator('output:visible').filter({hasText:/× .* px$/});
-  const load=async()=>{
+  const feather=editor.locator('input[aria-label=选区羽化]');
+  const bar=page.getByRole('toolbar',{name:'选区操作栏'});
+  const load=async(name,radius)=>{
+    const pending=page.waitForResponse(r=>r.url().includes('/paint/image-select'));
     await open();
-    await library.getByRole('button',{name:'载入选区 刻线',exact:true}).click();
+    await library.getByRole('button',{name:'载入选区 '+name,exact:true}).click();
+    await pending;
     await dimensions.first().waitFor();
+    assert.equal(Number(await bar.locator('input[aria-label=羽化半径]').inputValue()),radius);
+    assert.equal(Number(await feather.inputValue()),radius);
+    if(radius)return;
     const size=await dimensions.allTextContents();
     console.log('Restored selection dimensions',size);
     assert.ok(size.includes('1 × 128 px'));
@@ -54,16 +61,25 @@ export async function checkNamedSelection({browser,origin,api,id,data,until}){
     await screen(id);
     await row('mark').locator('.document-layer-thumb').click({modifiers:[cmd]});
     await editor.getByText('1 × 128 px',{exact:true}).waitFor();
-    await open();
-    await library.getByRole('textbox',{name:'选区名称'}).fill('刻线');
-    const pending=page.waitForResponse(r=>r.url().includes('/paint/commands'));
-    await library.getByRole('button',{name:'保存',exact:true}).click();
-    const response=await pending;
-    if(!response.ok())throw Error(await response.text());
-    await library.getByRole('button',{name:'载入选区 刻线',exact:true}).waitFor();
-    await page.keyboard.press('Escape');
+    const save=async name=>{
+      await open();
+      await library.getByRole('textbox',{name:'选区名称'}).fill(name);
+      const pending=page.waitForResponse(r=>r.url().includes('/paint/commands'));
+      await library.getByRole('button',{name:'保存',exact:true}).click();
+      const response=await pending;
+      if(!response.ok())throw Error(await response.text());
+      await library.getByRole('button',{name:'载入选区 '+name,exact:true}).waitFor();
+      await page.keyboard.press('Escape');
+    };
+    await save('刻线');
+    const wrapper=bar.locator('input[aria-label=羽化半径]').locator('..');
+    await wrapper.dblclick();
+    const entry=wrapper.getByLabel('输入数值',{exact:true});
+    await entry.fill('3');
+    await entry.press('Enter');
+    await save('柔边');
     await post(op('updateLayer',{layerId:'mark',patch:{x:.7}}),op('removeLayer',{layerId:'mark'}));
-    const edited=await api(base),saved=edited.paint.imageDocuments[documentId].selections[0];
+    const edited=await api(base),saved=edited.paint.imageDocuments[documentId].selections.find(s=>s.name==='刻线');
     const key=saved.outline.nativeMask.asset;
     assert.notEqual(key,asset.id);
     assert.equal(edited.paint.assets[key].purpose,'selection');
@@ -82,7 +98,8 @@ export async function checkNamedSelection({browser,origin,api,id,data,until}){
     const restored=await importProjectFile(file,origin);
     const route='/api/projects/'+restored;
     const reopened=(await api(route)).paint.imageDocuments[documentId];
-    assert.deepEqual(reopened.selections,[saved]);
+    assert.deepEqual(reopened.selections,edited.paint.imageDocuments[documentId].selections);
+    assert.equal(reopened.selections.find(s=>s.name==='柔边').outline.nativeMask.asset,key);
     assert.ok(!reopened.layers.some(l=>l.id==='mark'));
     await checkPixels(snapshot(restored));
 
@@ -107,7 +124,8 @@ export async function checkNamedSelection({browser,origin,api,id,data,until}){
     assert.deepEqual(readFileSync(fileName),snapshot(restored));
 
     await screen(restored);
-    await load();
+    await load('柔边',3);
+    await load('刻线',0);
     await page.getByRole('button',{name:'添加蒙版',exact:true}).click();
     await until(async()=>(await api(route)).paint.imageDocuments[documentId].layers.find(l=>l.id==='target').maskRaster,'原精度选区创建蒙版');
     const result=await fetch(origin+route+'/paint/image-export',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},

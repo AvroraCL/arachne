@@ -91,8 +91,11 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
         refinementHistory.record(current,before);
         assign(value,current,true);
       }else assign(value,current);
-      if(value)task.clip={clip:value.rect.slice(),...uvShapePayload(value)};
-      onResult?.();return true;
+      // The saved feather belongs to the region as well as a brush stroke
+      // queued while its grayscale snapshot was being read.
+      onResult?.();
+      if(region)task.clip={clip:region.rect.slice(),...uvShapePayload(region)};
+      return true;
     }catch(error){if(request===task&&error.name!=='AbortError')onError(error);return false;}
     finally{if(request===task){request=null;render();}finish(task.clip);}
   }
@@ -325,6 +328,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
   function reselect(){
     const state=context();
     if(!state.active||!state.interactive||busySelection()||draft||!sameOwner(lastDeselected?.owner,state))return false;
+    restoreFeather(lastDeselected.region.feather);
     assign(lastDeselected.region,state);render();return true;
   }
   function loadSelection(selection,nativeMask){
@@ -334,10 +338,12 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
       // Recompute the bounds in Rust from the saved grayscale samples.
       // Do not trust a former layer position or a cached native footprint.
       void sample({source:'mask',operation:'replace',layerId:'nativeSelection',nativeMask},state,null,()=>{
-        if(selection.feather)region={...region,feather:selection.feather};
+        restoreFeather(selection.feather);
+        region=softened(region);
       });
       return true;
     }
+    restoreFeather(selection.feather);
     assign(structuredClone({...payload(selection),...(selection.outline?{outline:selection.outline}:{})}),state);
     render();
     return true;
@@ -454,10 +460,14 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
   $('uv-transform-cancel').onclick=cancel;
   $('uv-selection-clear').onclick=()=>clear(true);
   if(inverseButton)inverseButton.onclick=invert;
-  function setFeather(value){
-    if(!featherControl||!Number.isInteger(value)||value<0||value>maxUVFeather||busySelection()||draft)return;
+  function restoreFeather(value=0){
+    if(!featherControl)return;
     feather=value;
     if(featherControl.valueAsNumber!==value)featherControl.value=value;
+  }
+  function setFeather(value){
+    if(!featherControl||!Number.isInteger(value)||value<0||value>maxUVFeather||busySelection()||draft)return;
+    restoreFeather(value);
     const state=context(),selected=selectedRegion(state);
     if(selected){
       const {feather:previous,...geometry}=selected;
