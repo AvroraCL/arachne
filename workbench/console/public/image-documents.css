@@ -249,6 +249,10 @@
   height:var(--brush-tip-height,var(--brush-diameter));
   transform:translate(-50%,-50%) rotate(var(--brush-tip-angle,0deg));
 }
+.document-brush-line{
+  position:absolute;left:0;top:0;height:1px;z-index:4;pointer-events:none;transform-origin:0 50%;
+  background:repeating-linear-gradient(90deg,#fff 0 4px,#171717 4px 8px);
+}
 .document-brush-tip-readout{
   position:absolute;z-index:6;pointer-events:none;padding:4px 7px;border-radius:3px;
   color:#f0f0f0;background:#151515e8;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap;
@@ -881,7 +885,7 @@
 .document-channels .channel-ink .workspace-range-field{flex:1;min-width:0}
 .document-channels .channel-notice{display:block;text-align:center;margin-top:8px;color:#c4c4c4;white-space:normal;font-size:11px}
 
-.texture-pages{display:grid;gap:5px;padding:6px 8px 9px;background:var(--chrome-panel,#272728);font:12px system-ui}
+.texture-pages{display:grid;gap:5px;min-width:0;margin:0;border:0;padding:6px 8px 9px;background:var(--chrome-panel,#272728);font:12px system-ui}
 .texture-pages .texture-line{display:flex;gap:5px;align-items:center}
 .texture-line>.custom-select,.texture-line input[type=number]{flex:1;min-width:0;width:0}
 .texture-pages .texture-line>button,.texture-pages input,#workspace .texture-grid button{border:0;border-radius:4px;background:#39393a;color:inherit;padding:4px 7px;min-height:24px;white-space:nowrap}
@@ -1096,7 +1100,7 @@ dialog.drawing-overlay::backdrop{background:transparent}
 .drawing-overlay-bar button:disabled{opacity:.5}
 .drawing-mask-tint{display:block;width:100%;height:100%;opacity:.53;pointer-events:none}
 .drawing-mask-tip{position:absolute;transform:translate(-50%,-50%);border:1px solid white;box-shadow:0 0 1px 1px #222;border-radius:50%;pointer-events:none}
-[data-drawing-overlay] :is(.area-selection-overlay,.document-edge-inspection,.area-uv-cursor,.document-selection-actions,.document-layout-handles,.layout-hover,.drawing-color-ring){visibility:hidden}
+[data-drawing-overlay] :is(.area-selection-overlay,.document-edge-inspection,.area-uv-cursor,.document-brush-line,.document-selection-actions,.document-layout-handles,.layout-hover,.drawing-color-ring){visibility:hidden}
 .drawing-overlay-bar{box-sizing:border-box}
 .drawing-overlay-bar button,.drawing-overlay-bar input,.drawing-overlay-bar select{min-height:0;height:26px}
 .drawing-overlay-bar .custom-select{min-width:104px;flex:none}

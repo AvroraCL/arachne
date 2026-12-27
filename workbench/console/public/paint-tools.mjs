@@ -2,6 +2,7 @@ import {brushPresets as presets} from './area-paint-controls.mjs';
 import {adjustmentKeys,relativeMotion} from './adjustment-gesture.mjs';
 import {studio,penPressure} from './studio-runtime.mjs';
 import {recordedGesture} from './ui-gesture.mjs';
+import {mapImageMaskPoint} from './image-warp.mjs';
 import {canvasCoordinates} from './image-canvas-coordinates.mjs';
 import {drawingBrushLimits,imageBrushOutline,materialStampLimit} from './uv-selection-geometry.mjs';
 import {paintChannels,effectiveValues} from './paint-channels.mjs';
@@ -85,6 +86,43 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
       brushAnchor.key=pixelAnchorKey(source.id,source.documentId,id,'material',false);
   }
   const canInk=state=>state.layer?.kind==='paint'||(mode==='paint'&&state.newPixel&&!eraseControl.checked);
+  function lineAnchor(state,key){
+    if(!key||key!==brushAnchor?.key)return null;
+    // Inspect only the latest mark in this document or the last pending dab.
+    // Never carry a discarded point across undo, a fill, a transform or a cut.
+    const tail=state.brushTail?.();
+    if(!tail||tail.clone||(!state.maskTarget&&!!tail.erase!==eraseControl.checked))return null;
+    const point=tail.stamps?.at(-1);
+    if(!point)return null;
+    if(!state.maskTarget||(!state.layer.maskTransform&&!state.layer.maskWarpSteps?.length))return point;
+    const mapped=mapImageMaskPoint(state.layer,tail,point.slice(0,2));
+    return mapped?.every(n=>n>=0&&n<=1)?[...mapped,...point.slice(2)]:null;
+  }
+  let lineGuide=null;
+  function shiftPreview(held){
+    if(uvHover&&uvHover.shift!==held){
+      uvHover.shift=held;
+      if(held)refreshUVCursor();
+      else if(lineGuide)lineGuide.hidden=true;
+    }
+  }
+  function previewLine(state,canvas,bounds,x,y){
+    const target=pixelBrush()?'material':'mask';
+    const anchor=lineAnchor(state,pixelAnchorKey(state.id,state.imageDocumentId,state.layer.id,target,eraseControl.checked));
+    if(!anchor)return false;
+    const [ax,ay]=canvas.toLocal(bounds)(anchor);
+    const dx=x-bounds.left-ax,dy=y-bounds.top-ay,distance=Math.hypot(dx,dy);
+    if(distance<2)return false;
+    if(!lineGuide){
+      lineGuide=document.createElement('span');
+      lineGuide.className='document-brush-line';lineGuide.setAttribute('aria-hidden','true');
+      uvHost.append(lineGuide);
+    }
+    lineGuide.style.width=distance+'px';
+    lineGuide.style.transform=`translate(${ax}px,${ay}px) rotate(${Math.atan2(dy,dx)}rad)`;
+    if(lineGuide.hidden)lineGuide.hidden=false;
+    return true;
+  }
   uvCursor.hidden=true;
   uvCursor.setAttribute('aria-hidden','true');
 
@@ -126,6 +164,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
   }
   function setUVCursorVisible(visible){
     uvCursor.hidden=!visible;
+    if(!visible&&lineGuide)lineGuide.hidden=true;
     uvHost.toggleAttribute('data-uv-brush-cursor',visible);
   }
   function clearUVCursor(){
@@ -183,7 +222,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     return u>=left&&u<=right&&v>=top&&v<=bottom?[u,v]:null;
   }
   function trackUVCursor(event,x=event.clientX,y=event.clientY,defer=false){
-    uvHover={x,y,buttons:event.buttons,sampling:event.altKey,penPressure:event.pointerType==='pen'?event.pressure:null,overControls:uvControl(event)};
+    uvHover={x,y,buttons:event.buttons,shift:event.shiftKey,sampling:event.altKey,penPressure:event.pointerType==='pen'?event.pressure:null,overControls:uvControl(event)};
     if(!defer)refreshUVCursor(gesture?.state);
   }
   function refreshUVCursor(state){
@@ -202,6 +241,8 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     if(repairMode())cloneTool()?.track(point,gesture?.stroke?.clone?.offset,sampling);
     if(!point||sampling||x<bounds.left||x>bounds.right||y<bounds.top||y>bounds.bottom)
       return setUVCursorVisible(false);
+    const line=drawingBrush&&uvHover.shift&&!gesture&&!buttons&&!repairMode()&&previewLine(state,canvasBounds,bounds,x,y);
+    if(!line&&lineGuide&&!lineGuide.hidden)lineGuide.hidden=true;
     const radius=gesture?.uv?gesture.stroke.radius:uvBrushRadius();
     const scale=gesture?.uv&&drawingBrush&&pressureSize.checked&&penPressure!==null?Math.max(.05,penPressure):1;
     const diameter=2*radius*scale*canvasBounds.width;
@@ -459,7 +500,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     const anchorKey=isDrawing&&!clone?pixelAnchorKey(state.id,state.imageDocumentId,state.layer.id,target,eraseControl.checked):null;
     gesture={started:recordedGesture&&performance.now(),pointer:event.pointerId,state,layerId:state.layer.id,target,uv,x:event.clientX,y:event.clientY,pressure,
       isDrawing,anchorKey,smoothing:isDrawing?Math.max(Number(smoothing.value),studio.stabilizer):0,
-      anchor:event.shiftKey&&anchorKey&&brushAnchor?.key===anchorKey?brushAnchor.point:null,
+      anchor:event.shiftKey?lineAnchor(state,anchorKey):null,
       axisStart:uv&&event.shiftKey?[event.clientX,event.clientY]:null,
       stroke:{radius:uv?uvBrushRadius():Number(radiusInput.value),hardness:amount(hardness),
         opacity:amount(opacity),stamps:[],
@@ -488,6 +529,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     event.preventDefault();event.stopImmediatePropagation();
   }
   function drawTipGesture(){
+    if(lineGuide&&!lineGuide.hidden)lineGuide.hidden=true;
     const bounds=uvHost.getBoundingClientRect(),coordinates=canvasCoordinates(uvCanvas);
     const x=tipGesture.x-bounds.left,y=tipGesture.y-bounds.top;
     setTipOutline(coordinates,2*uvBrushRadius()*coordinates.width,brushTip());
@@ -682,7 +724,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
           if(x!==g.x||y!==g.y)materialSamples(g,x,y,g.pressure);
         }
         if(g.anchorKey){
-          brushAnchor={key:g.anchorKey,point:g.stroke.stamps.at(-1)};
+          brushAnchor={key:g.anchorKey};
           if(g.anchor)g.stroke.stamps.unshift(g.anchor);
         }
         const operation=strokeOp(g,true);
@@ -759,7 +801,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
       onIdle(true);
     }
   }
-  return {adoptBrushLayer,replayStroke,dispose(){cancel();observer.disconnect();hideCursors();},render,setMode,cancel,projectorAt,toggleMirror,adjustRadius,fillUV,refreshUVCursor,pauseDrawing,isDrawing:()=>!!gesture?.isDrawing,isEditing:()=>!!gesture||!!tipGesture,
+  return {shiftPreview,adoptBrushLayer,replayStroke,dispose(){cancel();observer.disconnect();hideCursors();},render,setMode,cancel,projectorAt,toggleMirror,adjustRadius,fillUV,refreshUVCursor,pauseDrawing,isDrawing:()=>!!gesture?.isDrawing,isEditing:()=>!!gesture||!!tipGesture,
     getSettings:()=>({worldRadius:Number(radiusInput.value),uvRadius:readControl(uvRadius),hardness:amount(hardness),
       opacity:amount(opacity),pressure:pressureControl.checked,mirror:mirrorX,
       ...(drawingBrush?{pressureSize:pressureSize.checked,smoothing:amount(smoothing),flow:amount(flow),spacing:amount(spacingControl),

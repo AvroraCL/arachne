@@ -925,6 +925,18 @@ export function createDocumentEditor(ctx,bridge){
       selectImage(project,{layerId:id,target:'pixels'});
     }
   }
+  // A long stroke can be stored as a compressed block on confirmation.
+  // Remember only its endpoint and a reference to that immutable block.
+  let compressedTip=null;
+  function brushTail(){
+    const draft=strokeQueue.size&&strokeQueue.operations(brushSelectionOrigin()).at(-1)?.stroke;
+    const layer=currentLayer(project);
+    if(draft)return project.imageContext?.target==='mask'?
+      {stamps:draft.stamps,maskSpace:layer?.maskTransform,maskWarpIndex:layer?.maskWarpSteps?.length}:draft;
+    const last=layer?.[project.imageContext?.target==='mask'?'maskStrokes':'strokes']?.at(-1);
+    if(!last?.strokeBlock)return last;
+    return compressedTip?.block===last.strokeBlock?compressedTip.stroke:null;
+  }
   let brushPreview=[],brushPreviewRevision=null;
   function syncStrokePreview(){
     if(disposed||!shown)return;
@@ -936,6 +948,15 @@ export function createDocumentEditor(ctx,bridge){
     brushPreviewRevision=origin.revision;
     const operation=operations.length>1?operations:operations[0]||null;
     const confirmed=strokeQueue.confirmedOperation(origin.revision);
+    if(confirmed?.stroke?.stamps?.length){
+      const image=currentDocument(project),selected=currentLayer(project);
+      const layer=selected?.id===confirmed.layerId?selected:image?.layers.find(item=>item.id===confirmed.layerId);
+      const mask=confirmed.target==='mask',block=(mask?layer?.maskStrokes:layer?.strokes)?.at(-1)?.strokeBlock;
+      if(block){
+        const {erase,stamps}=confirmed.stroke;
+        compressedTip={block,stroke:{erase,stamps:[stamps.at(-1)],maskSpace:mask&&layer.maskTransform,maskWarpIndex:mask?layer.maskWarpSteps?.length:0}};
+      }
+    }
     brushTiles.advance(confirmed);
     live.update(operation,confirmed);
     project.draft(operation);
@@ -1078,7 +1099,7 @@ export function createDocumentEditor(ctx,bridge){
     const ink=plane()!=='color'&&!maskTarget?channels.ink:bridge.foreground();
     const busy=channels?.pending||plane()!=='color'&&!maskTarget&&layer?.writeChannel!==plane()||
       !!pendingImageEdit||importing||cutting||bridge.busy()&&!strokeQueue.saving||!strokeQueue.accepts(brushSelectionOrigin());
-    return {...origin,newPixel:brushAbove(layer),pendingSample:selection?.pendingSample(),busy,enabled:false,uvEnabled:!!layer&&!busy,imageTool:mode,brushRadius:Number(elements['brush-uv-radius'].value)*brushGridScale(currentDocument(project))/4096,brushBlend:brushBlend.value,symmetry:brushSymmetry(),brushColor:ink,brushAssets:project.document?.paint.assets,
+    return {...origin,brushTail,newPixel:brushAbove(layer),pendingSample:selection?.pendingSample(),busy,enabled:false,uvEnabled:!!layer&&!busy,imageTool:mode,brushRadius:Number(elements['brush-uv-radius'].value)*brushGridScale(currentDocument(project))/4096,brushBlend:brushBlend.value,symmetry:brushSymmetry(),brushColor:ink,brushAssets:project.document?.paint.assets,
       maskValue:maskTarget&&elements['brush-erase'].checked?maskGray(bridge.colorPair('mask').background):bridge.maskInk(),maskTarget,
       layer:layer?{...layer,kind:layer.kind==='pixel'?'paint':'image',channels:{color:true,metallic:false,roughness:false},
         values:{color:ink,metallic:0,roughness:.5}}:null};
@@ -2445,6 +2466,12 @@ export function createDocumentEditor(ctx,bridge){
     return handled;
   }
   host.addEventListener('keydown',handleKey,{signal});
+  window.addEventListener('keydown',event=>{
+    if(!event.repeat&&event.key==='Shift')painter.shiftPreview(true);
+  },{signal});
+  window.addEventListener('keyup',event=>{
+    if(event.key==='Shift')painter.shiftPreview(false);
+  },{signal});
   host.addEventListener('keyup',event=>{
     if(event.key!==' ')return;
     if(selection.repositionMarquee(false)){event.preventDefault();event.stopPropagation();return;}
@@ -2501,6 +2528,7 @@ export function createDocumentEditor(ctx,bridge){
     syncBrushImages();
     if(restoredProject!==doc.id){
       restoredProject=doc.id;
+      compressedTip=null;
       let saved;
       try{saved=JSON.parse(localStorage.getItem('arachne-image-selection:'+doc.id));}catch{}
       const draft=journal.read(doc.id);

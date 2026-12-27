@@ -134,9 +134,16 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data,
     console.log('PASS crop ratio, cancel, freehand crop, undo and straightened linked copy');
     const source='automatic',layers=p=>p.paint.imageDocuments.doc.layers;
     const added=await api(route+'/paint/commands',{revision:(await api(route)).revision,operations:[
-      op('addLayer',{layerId:source,kind:'adjustment',patch:{adjustment:{type:'invert'}}})
+      op('addLayer',{layerId:source,kind:'adjustment',patch:{adjustment:{type:'invert'}}}),
+      op('create',{documentId:'other',patch:{name:'备用画板',width:1024,height:1024}}),
+      op('addLayer',{documentId:'other',layerId:'bottom',kind:'pixel'}),
+      // Reuse the same layer ID in a different board. Its 64th mark
+      // should compact the run without losing the Shift-click endpoint.
+      ...Array.from({length:63},()=>op('stroke',{documentId:'other',layerId:'bottom',target:'pixels',stroke:{
+        uv:true,stamps:[[.3,.3]],radius:.02,opacity:1,hardness:.5,color:'#000000',erase:false}}))
     ]});
     await page.reload();await page.locator('[data-area-mode=drawing]').click();await cv.waitFor();
+    await ed.locator('select[aria-label="图像文档"]').selectOption('doc',{force:true});
     await page.locator('[data-flow="image.select.'+source+'"]').click();
     await cv.focus();await key('b');
     assert.ok(await ctl('画笔').isEnabled(),'B should permit a brush above an adjustment');
@@ -185,6 +192,60 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data,
     assert.deepEqual(layers(recovered).slice(0,-1),layers(added));
     assert.equal(layers(recovered).at(-1).strokes.length,1);
     console.log('PASS adjustment stays editable, cancel, three quick dabs, Shift line, atomic undo and first dab recovery');
+    const ink=p=>layers(p).at(-1).strokes,first=ink(recovered)[0].stamps.at(-1);
+    const write=async previous=>until(async()=>{const p=await api(route);return p.revision>previous.revision&&p;},'直线锚点');
+    await cv.focus();await key('b');
+    await page.mouse.click(...point(.46));const dot=await write(recovered);
+    await cv.focus();await key(mod+'+z');const undone=await write(dot);
+    assert.deepEqual(ink(undone),ink(recovered));
+    const guide=ed.locator('.document-brush-line');
+    await page.mouse.move(...point(.64));await page.keyboard.down('Shift');
+    try{
+      await guide.waitFor();
+      const box=await guide.boundingBox();
+      assert.ok(Math.abs(box.x-point(.35)[0])<2&&Math.abs(box.x+box.width-point(.64)[0])<2);
+      await shot('drawing-shift-preview');
+      assert.equal((await api(route)).revision,undone.revision);
+      await page.mouse.click(...point(.64));
+    }finally{await page.keyboard.up('Shift');}
+    await guide.waitFor({state:'hidden'});
+    const corrected=await write(undone);
+    assert.deepEqual(ink(corrected).at(-1).stamps[0],first,'Shift should start at the retained dab after undo');
+    await page.locator('[data-flow="image.select.bottom"]').click();
+    await page.mouse.move(...point(.35));await page.keyboard.down('Shift');
+    try{
+      assert.equal(await guide.isVisible(),false);
+      await page.mouse.click(...point(.35));
+    }finally{await page.keyboard.up('Shift');}
+    const separate=await write(corrected);
+    assert.equal(layers(separate)[0].strokes.at(-1).stamps.length,1);
+    assert.deepEqual(ink(separate),ink(corrected));
+    await ed.locator('select[aria-label="图像文档"]').selectOption('other',{force:true});
+    await page.locator('[data-flow="image.select.bottom"]').click();
+    await cv.focus();await key('b');
+    const board=await cv.boundingBox();
+    await page.mouse.move(board.x+board.width*.45,board.y+board.height*.45);
+    await page.keyboard.down('Shift');
+    try{
+      assert.equal(await guide.isVisible(),false);
+      await cv.click({modifiers:['Shift']});
+    }finally{await page.keyboard.up('Shift');}
+    const switched=await write(separate);
+    const compacted=switched.paint.imageDocuments.other.layers[0].strokes.at(-1);
+    assert.ok(compacted.strokeBlock);assert.equal(compacted.count,64);
+    assert.deepEqual(layers(switched),layers(separate));
+    await ed.locator('.document-image-stage[data-pending-strokes="0"]').waitFor();
+    await page.mouse.move(board.x+board.width*.7,board.y+board.height*.6);
+    await page.keyboard.down('Shift');
+    try{
+      await guide.waitFor();
+      await page.mouse.click(board.x+board.width*.7,board.y+board.height*.6);
+    }finally{await page.keyboard.up('Shift');}
+    const compactLine=await write(switched);
+    const points=compactLine.paint.imageDocuments.other.layers[0].strokes.at(-1).stamps;
+    assert.equal(points.length,2);
+    assert.ok(points[0].slice(0,2).every(n=>Math.abs(n-.5)<.005));
+    console.log('PASS Shift guide follows the remaining endpoint after undo and stays within the active layer and board');
     assert.deepEqual(errors,[]);
   }finally{await page.close();}
 }
