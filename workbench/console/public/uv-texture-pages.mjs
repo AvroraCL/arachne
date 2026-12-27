@@ -33,6 +33,9 @@ export function uvTexturePages(signal,refresh){
     const layout=textureLayout(doc,name);
     const {left,top,width,height,size,sizeY=size}=view;
     const keep=new Set();
+    // The overlay's backing buffer can be denser than its CSS pixels.
+    const ratio=layout.tiles.length?g.getTransform().a:1;
+    const projected=2**Math.ceil(Math.log2(Math.max(64,size*ratio,sizeY*ratio)));
     let pending=false;
     g.save();g.globalAlpha=opacity;
     if(channel&&opacity>0&&size>0)for(const tile of layout.tiles){
@@ -50,7 +53,9 @@ export function uvTexturePages(signal,refresh){
           return [start,end-start];
         };
         const [x,w]=region(l,width,source.width,size),[y,h]=region(b,height,source.height,sizeY);
-        const side=Math.min(2048,layout.size,2**Math.ceil(Math.log2(Math.max(64,size,sizeY))));
+        // Respect the independent page resolution. Retain the decoder's
+        // existing per-crop memory cap, even on a large or 2x display.
+        const side=Math.min(2048,tile.size??layout.size,projected);
         const key=[doc.id,t.asset,x,y,w,h,side].join('/');
         keep.add(key);
         if(!images.has(key)){
