@@ -118,6 +118,54 @@ pub(super) fn proxy(image: &Value, side: usize) -> Result<Option<Vec<u8>>> {
     Ok(Some(pixels))
 }
 
+// At 8K a one-pixel UV region can run between *every* center on the 4K
+// editing grid. Before rejecting an empty pick, sample the same strips as
+// the native PNG and reduce exactly as reloading that PNG would.
+pub(super) fn recover(
+    image: &Value,
+    size: usize,
+    frame: [f64; 4],
+    dimensions: [usize; 2],
+) -> Result<Option<super::SelectionRaster>> {
+    if size != EDITING_SIDE
+        || frame[2] * 2. != dimensions[0] as f64
+        || frame[3] * 2. != dimensions[1] as f64
+        || frame.iter().any(|v| (v * 2.).fract() != 0.)
+    {
+        return Ok(None);
+    }
+    let Some(parts) = parts(image, true) else {
+        return Ok(None);
+    };
+    super::native_coverage(size, frame, |grid, put| {
+        let [left, top, right, bottom] = grid.bounds;
+        if right <= left || bottom <= top || [grid.width(), grid.height()] != dimensions {
+            return Ok(false);
+        }
+        let width = grid.width();
+        let step = (65536 / width).min(grid.height());
+        let mut pixels = vec![0; step * width];
+        for y in (top..bottom).step_by(step) {
+            let n = step.min(bottom - y);
+            let strip = &mut pixels[..n * width];
+            strip.fill(0);
+            union_band::<1>(
+                &parts,
+                [width, n, grid.size, left, grid.size - y - n],
+                strip,
+            )?;
+            for (i, row) in strip.chunks_exact(width).enumerate() {
+                for (x, &v) in row.iter().enumerate() {
+                    if v != 0 {
+                        put(left + x, y + i, 1.);
+                    }
+                }
+            }
+        }
+        Ok(true)
+    })
+}
+
 pub(crate) fn write(image: &Value, out: impl Write) -> Result<bool> {
     let Some(parts) = parts(image, false) else {
         return Ok(false);
@@ -224,6 +272,25 @@ mod tests {
         }
         image["layers"][0]["maskFeather"] = json!(1);
         assert!(proxy(&image, EDITING_SIDE)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn single_pixel_8k_uv_between_all_editing_centers_can_still_be_saved() -> Result<()> {
+        let l = 14. / 8192.;
+        let r = 15. / 8192.;
+        let shape = json!({"uv":true,"rect":[l,0.25,r,0.75],"opacity":1,"value":1,
+            "regions":[[[[l,0.25],[r,0.25],[r,0.75],[l,0.75]]]]});
+        let image = json!({"layers":[{"id":"uvSelectionMask","maskBase":0,"maskStrokes":[shape]}]});
+        let side = EDITING_SIDE;
+        assert!(proxy(&image, side)?.unwrap().iter().all(|&p| p == 0));
+        let gate = [0., 0., 4096., 4096.];
+        let selection = recover(&image, side, gate, [8192, 8192])?.unwrap();
+        assert_eq!(selection.native_origin, Some([14, 2048]));
+        assert_eq!(selection.native_size, Some([1, 4096]));
+        assert_eq!(selection.pixels[1024 * side + 7], 128);
+        assert_eq!(selection.pixels.iter().filter(|&&p| p != 0).count(), 2048);
+        assert!(recover(&image, side, gate, [4096, 4096])?.is_none());
         Ok(())
     }
 

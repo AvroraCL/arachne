@@ -1133,7 +1133,13 @@ fn render_raster_selection(
             let layer = layers.iter().find(|layer| layer["id"].as_str() == mask_id.as_deref());
             if let Some(layer) = layer {
                 if let Some(pixels) = uv_mask::proxy(document, size)? {
-                    return finish_raster_reply(request, size, pixels);
+                    let raster = finish_raster_reply(request, size, pixels)?;
+                    if fine && raster.pixels.iter().all(|&value| value == 0) {
+                        if let Some(found) = uv_mask::recover(document, size, frame, dimensions)? {
+                            return Ok(found);
+                        }
+                    }
+                    return Ok(raster);
                 }
                 if fine && layer["maskRaster"].is_object() && layer["maskGradient"].is_null()
                     && layer["maskFeather"].as_f64().unwrap_or(0.) == 0.

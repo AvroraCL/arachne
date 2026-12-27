@@ -5,6 +5,8 @@ import {readFile} from 'node:fs/promises';
 import {pipeline} from 'node:stream/promises';
 import {importProjectFile} from '../release-support/windows/project-file.mjs';
 import sharp from 'sharp';
+import {uvTopology} from '../public/uv-topology.mjs';
+import {uvSelectionCommand} from '../public/uv-drawing-selection.mjs';
 import {withUVBrowser} from './m01-uv-browser.mjs';
 
 // Independent triangle scan conversion at final pixel centers. No selection
@@ -76,12 +78,12 @@ await withUVBrowser(async({base,project,page,a,until,data})=>{
     if(r.request()===submitted)console.log('UV command response',r.status(),Math.round(performance.now()-started),'ms after acceptance');
   });
   const create=async accept=>{
-    const prompt=page.waitForEvent('dialog',{timeout:8000}).then(async dialog=>{
+    await a.menu('所选 UV 转绘制选区');
+    const prompt=page.waitForEvent('dialog',{timeout:15000}).then(async dialog=>{
       console.log('Confirm',accept,dialog.message());
       if(accept){started=performance.now();await dialog.accept();}else await dialog.dismiss();
     });
-    await a.menu('所选 UV 转绘制选区');
-    await menu('按所选 UV 新建画板');await prompt;
+    await Promise.all([menu('按所选 UV 新建画板'),prompt]);
   };
   for(const size of [4096,8192]){
     if(size!==4096)await send([{op:'textureLayout',layout:{Porcelain:{size,tiles:[{number:1001,size}]}}}]);
@@ -161,4 +163,34 @@ await withUVBrowser(async({base,project,page,a,until,data})=>{
     assert.deepEqual((await read()).paint.assets,before.paint.assets);
     console.log('PASS cancel, create, undo',size);
   }
+
+  // Edge case on the same project: 100 independent one-native-pixel stripes.
+  // All are entirely between ordinary 4K centers. A 4K-only preview used to
+  // reject this transaction before its high-resolution snapshot was made.
+  const strips=Array.from({length:100},(_,node)=>{
+    const x=node*2/8192,r=x+1/8192;
+    return {node,primitive:0,vertices:[[x,.25],[r,.25],[r,.75],[x,.75]],
+      corners:[0,1,2,0,3,2],faces:[0,1],islands:[0,0]};
+  });
+  const documentId='thin',patch={width:8192,height:8192,name:'原像素细节'};
+  const op=uvSelectionCommand(uvTopology(strips),
+    {slot:'Porcelain',page:1001,set:0,mode:3,ids:new Set(strips.map(s=>s.node))},
+    documentId,patch,()=>true);
+  assert.equal(op.action,'saveUVSelection');
+  await send([{op:'image',documentId,action:'create',patch},
+    {op:'image',documentId,action:'addLayer',layerId:'ink',kind:'pixel'},op]);
+  const [thin]=(await read()).paint.imageDocuments[documentId].selections;
+  const file=id=>path.join(data,'projects',project,'assets','paint-'+id+'.png');
+  const proxy=await sharp(file(thin.coverage)).greyscale().raw().toBuffer();
+  assert.equal(proxy[1024*4096],128);
+  let selected=0;
+  for(const pixel of proxy)if(pixel)selected++;
+  assert.equal(selected,204800);
+  const raw=await sharp(file(thin.outline.nativeMask.asset)).toColourspace('grey16').raw({depth:'ushort'}).toBuffer();
+  const codes=new Uint16Array(raw.buffer,raw.byteOffset,raw.byteLength/2);
+  let mismatch=0;
+  for(let y=0;y<8192;y++)for(let x=0;x<8192;x++)
+    if(codes[y*8192+x]!==((y>=2048&&y<6144&&x<200&&!(x%2))?65535:0))mismatch++;
+  assert.equal(mismatch,0);
+  console.log('PASS 100 single-pixel 8K strips, half-coverage brush preview, exact native mask');
 });
