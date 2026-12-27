@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {inflateSync,deflateSync} from 'node:zlib';
 import {openM01Fixture} from './m01-fixture.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 import {unpack,writer,rows} from '../mesh-glb.mjs';
@@ -45,6 +46,25 @@ try{
   assert.deepEqual(restored.paint.uvTransfers,original.paint.uvTransfers);
   assert.deepEqual(restored.paint.layers,original.paint.layers);
   assert.ok((await render(restored)).equals(before));
+  // Recreate older stored records, including compressor differences.
+  // The renderer should honor them without rewriting the saved history.
+  const old=reduced.paint.uvTransfers.find(r=>r.material===material);
+  const pack=bytes=>deflateSync(inflateSync(Buffer.from(bytes,'base64'))).toString('base64');
+  const reverted={...old,from:pack(old.to),to:pack(old.from)};
+  const legacy=structuredClone(restored);
+  legacy.paint.uvTransfers=[old,reverted];
+  const t=performance.now(),frame=await render(legacy);
+  const ms=Math.round(performance.now()-t);
+  let diff=0,max=0;
+  assert.equal(frame.length,before.length);
+  for(let i=0;i<frame.length;i++)if(frame[i]!==before[i]){
+    diff++;max=Math.max(max,Math.abs(frame[i]-before[i]));
+  }
+  console.log('M-01 legacy UV round trip',{ms,diff,max});
+  assert.equal(diff,0);
+  assert.equal(legacy.paint.uvTransfers.length,2);
+  legacy.paint.uvTransfers=[{...old,to:old.from}];
+  assert.ok((await render(legacy)).equals(before));
   travel(restored.id,restored.revision,'undo');
   assert.deepEqual(read(original.id).paint,reduced.paint);
   console.log('PASS M-01 GLB → local UV edit: exact round trip, undo, '+before.length+' PBR preview bytes unchanged');

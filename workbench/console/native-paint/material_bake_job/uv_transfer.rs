@@ -1,6 +1,7 @@
 //! Pull authored samples through corresponding triangle corners. The input
 //! pictures and stroke lists stay editable. Each paint revision remembers how
 //! many strokes existed before that change of coordinates.
+mod history;
 mod tile;
 pub use tile::prepare_uv_tile;
 
@@ -16,7 +17,7 @@ pub(super) struct LayoutChange {
     to: String,
     layers: Vec<Boundary>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 struct Boundary {
     id: String,
     #[serde(default)]
@@ -40,10 +41,10 @@ pub(super) struct Lookup {
 const EMPTY: u16 = u16::MAX;
 const SCALE: f64 = (EMPTY - 1) as f64;
 type Point = [f64; 2];
+const LIMIT: u64 = 128 << 20;
 fn decode(data: &str) -> Result<Vec<Point>> {
     let packed = STANDARD.decode(data)?;
     let mut raw = Vec::new();
-    const LIMIT: u64 = 128 << 20;
     ZlibDecoder::new(&packed[..])
         .take(LIMIT + 1)
         .read_to_end(&mut raw)?;
@@ -209,6 +210,14 @@ fn select(changes: &mut [LayoutChange], mut uses: HashMap<String, Usage>) {
                 || boundary.paint > 0
         });
     }
+}
+
+// Normalize before deciding whether this material needs a surface projection.
+// This is a transient bake input only. Saved project history stays intact.
+pub(super) fn read_history<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Vec<LayoutChange>, D::Error> {
+    history::reduce(Vec::deserialize(input)?).map_err(serde::de::Error::custom)
 }
 
 pub(super) fn bindings(

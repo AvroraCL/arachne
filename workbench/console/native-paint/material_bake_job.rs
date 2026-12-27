@@ -75,7 +75,7 @@ struct SurfaceSource {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Paint {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "uv_transfer::read_history")]
     uv_transfers: Vec<uv_transfer::LayoutChange>,
     base: Value,
     #[serde(default)]
