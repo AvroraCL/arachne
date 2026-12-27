@@ -17,8 +17,9 @@ const source=read(id);
 const layers=['Porcelain','Signal','Graphite'].map(material=>({
   name:material,collections:['body'],material,samples:3,lights:null
 }));
+layers.push({name:'Right front leg',collections:['RF'],material:null,samples:3,lights:null});
 const tiles=color=>({size:4096,tiles:[{number:1001,color}]});
-const layout={Porcelain:tiles('#ed1111'),Signal:tiles('#10ed10')};
+const layout={Porcelain:tiles('#ed1111'),Signal:tiles('#10ed10'),Lens:tiles('#11e0cd')};
 await runPaintCommands(source,{revision:source.revision,operations:[
   {op:'textureLayout',layout},{op:'renderViewLayers',layers}
 ]});
@@ -35,7 +36,12 @@ try{
       state=getJob(id,job.id);
       if(Date.now()>until||state.status==='failed')throw Error(state.error||state.status);
     }while(state.status!=='completed');
-    assert.deepEqual(Object.keys(state.textureSetBakes??{}),i?[layers[i].material]:[]);
+    const baked=Object.keys(state.textureSetBakes??{});
+    if(layers[i].material)assert.deepEqual(baked,i?[layers[i].material]:[]);
+    else{
+      assert.ok(baked.includes('Graphite')&&baked.includes('Signal'));
+      assert.ok(!baked.includes('Lens')&&!baked.includes('Photon'));
+    }
     const png=await fs.readFile(path.join(jobDir(id,job.id),'path-tracing/render.png'));
     const rgb=await sharp(png).removeAlpha().raw().toBuffer();
     let red=0,green=0;
@@ -48,6 +54,7 @@ try{
     if(i===0)assert.ok(red>400&&red>10*green);
     if(i===1)assert.ok(green>400&&green>10*red);
     if(i===2)assert.ok(red+green<400);
+    if(i===3)assert.ok(red>100&&green>100,'both visible UDIM materials must retain their own tile');
   }
   const final=read(id);
   assert.equal(final.revision,doc.revision);

@@ -1,5 +1,19 @@
-import {collectionSubtreeIds} from './scene-collections.mjs';
+import {collectionSubtreeIds,sceneRestrictionIndex} from './scene-collections.mjs';
 import {presetRenderLights,renderLightingDefaults} from './render-lighting.mjs';
+
+// Use the same visibility when the native planner chooses stacks and
+// when the renderer walks the scene. Holdouts still contribute geometry.
+export function renderScope(paint){
+  const {excluded,holdout}=sceneRestrictionIndex(paint.sceneCollections);
+  const visibility=excluded.size?
+    {...paint.renderVisibility,...Object.fromEntries([...excluded].map(n=>[n,false]))}:paint.renderVisibility;
+  return {visibility,holdout:[...holdout]};
+}
+
+export function renderLayouts(paint,override,hidden){
+  return Object.fromEntries(Object.entries(paint.textureLayout??{}).filter(([name,layout])=>
+    layout.tiles?.length&&(override?name===override:!hidden?.includes(name))));
+}
 
 export function layerLights(rig=renderLightingDefaults){
   if(rig.preset==='custom')return rig.lights;

@@ -18,7 +18,7 @@ import {applyImageCombine,imageCombineLabels,planImageCombine} from './public/im
 import {imageStrokeQueueLimit,strokeHeader} from './public/image-stroke-queue.mjs';
 import {validateObjectNames} from './public/scene-object-names.mjs';
 import {validateObjectShading,changeObjectShading} from './public/object-shading.mjs';
-import {validateSceneCollections,applySceneCollectionsCommand,excludedObjectNames,holdoutObjectNames} from './public/scene-collections.mjs';
+import {validateSceneCollections,applySceneCollectionsCommand} from './public/scene-collections.mjs';
 import {paintChannels,channelSpecs,activePaintChannels} from './public/paint-channels.mjs';
 import {validateLibraries,libraryOperation} from './public/paint-library.mjs';
 import {compileMaterialGraph,compilePaintMaterials,defaultPaintStackGraph,glassSurfaces} from './public/material-graph.mjs';
@@ -27,7 +27,7 @@ import {modelFingerprint,validateModelState,prepareModelGeometry,preparePaintGeo
 import fs from 'node:fs';
 import {tmpdir} from 'node:os';
 import fsp from 'node:fs/promises';
-import {resolveViewLayer} from './public/render-view-layers.mjs';
+import {resolveViewLayer,renderScope,renderLayouts} from './public/render-view-layers.mjs';
 import {sha256File,verifyFileBatch,paintBakeFiles,preparePathTraceInput,publishPathTraceOutput} from './file-fingerprint.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -2562,7 +2562,7 @@ export async function writeModelGlb(doc,request,folder,signal){
   return out;
 }
 
-async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,run,signal,renderUdimTiles=false,renderMaterial}){
+async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,run,signal,renderTiles,renderMaterial}){
   stage(j,`写入 GLB，贴图上限 ${j.textureSize??4096} px`);
   const prefix='ARACHNE_GLB_EXPORT ';
   const highResolution=Object.create(null);
@@ -2580,7 +2580,7 @@ async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,r
     }
   }
   let result;
-  await run('glb-input',{...glbModelOptions(doc,model,out),textureLayout:doc.paint.textureLayout,renderUdimTiles,renderMaterial,textureSize:j.textureSize,material:doc.source.material,bake,
+  await run('glb-input',{...glbModelOptions(doc,model,out),textureLayout:renderTiles??doc.paint.textureLayout,renderUdimTiles:!!renderTiles,renderMaterial,textureSize:j.textureSize,material:doc.source.material,bake,
     glassSurfaces:Object.fromEntries(glassSurfaces(doc)),highResolution,textureSetBakes:textureSetBakes??{},textureRoot:input},paintToolsExecutable(),['export-baked-glb'],
     {onLine:line=>{if(line.startsWith(prefix))result=JSON.parse(line.slice(prefix.length));}});
   signal?.throwIfAborted();
@@ -2591,11 +2591,9 @@ async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,r
 async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,binding,stage,update,signal}){
   const settings=j.paintSettings,bookmark=j.renderBookmark;
   const layer=resolveViewLayer(doc,settings.viewLayer);
-  const {renderLighting:lighting,renderAppearance:appearance,renderOptics:optics,renderVisibility:visibility,
+  const {renderLighting:lighting,renderAppearance:appearance,renderOptics:optics,
     renderRegion:region,renderBookmarks:bookmarks}=doc.paint;
-  const colExcluded=excludedObjectNames(doc.paint.sceneCollections);
-  const colHoldout=[...holdoutObjectNames(doc.paint.sceneCollections)];
-  const effectiveVisibility=colExcluded.size?{...(visibility||{}),...Object.fromEntries([...colExcluded].map(n=>[n,false]))}:visibility;
+  const {visibility:effectiveVisibility,holdout:colHoldout}=renderScope(doc.paint);
   const {renderer,files,scene,proof}=await preparePathTraceInput({
     settings,bookmark,options:{lighting:layer?.lighting??lighting,layerLightingOverride:layer?.overrideLighting,
       appearance,optics,visibility:effectiveVisibility,region,bookmarks},
@@ -2606,10 +2604,11 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
   },{signal});
   if(colHoldout.length)renderer.holdout=colHoldout;
   if(layer?.objects)renderer.layerObjects=layer.objects;
-  const layouts=doc.paint.textureLayout??{};
-  const tiles=layer?.material?layouts[layer.material]?.tiles?.length:Object.values(layouts).some(layout=>layout.tiles?.length);
+  const renderTiles=renderLayouts(doc.paint,layer?.material,model.hiddenMaterials);
+  const tiles=Object.keys(renderTiles).length>0;
   if(layer?.material&&!tiles)renderer.layerMaterial=layer.material;
-  renderer.glassSurfaces=Object.fromEntries([...glassSurfaces(doc)].filter(([name])=>!layer?.material||layer.material===name));
+  renderer.glassSurfaces=Object.fromEntries([...glassSurfaces(doc)].filter(([name])=>
+    layer?.material?layer.material===name:!model.hiddenMaterials?.includes(name)));
   const glassMaps=new Map();
   for(const [name,surface] of Object.entries(renderer.glassSurfaces)){
     if(!surface.iorMap)continue;
@@ -2639,7 +2638,7 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
       // The native copy assigns the override before atlas packing. Replacing
       // it again in the browser would collapse distinct tiles to one map.
       await writePaintGlb(doc,{bake:report??{files:{},activeChannels:[]},textureSetBakes,input,model,out:delivered,stage,j,run,signal,
-        renderUdimTiles:true,renderMaterial:layer?.material??undefined});
+        renderTiles,renderMaterial:layer?.material??undefined});
       files['/input/model.glb']=delivered;
       if(layer?.material)renderer.material=layer.material;
       Object.assign(renderer,{maps:{},textureSets:{},sourceMaterials:{},modeling:null,deliveredAtlas:true});
@@ -2764,7 +2763,7 @@ export async function runPaintJob(j,doc,{renderExtension,stage,update,runProcess
   if(j.type==='paint-preview'||j.type==='paint-draft'||j.type==='paint-render'){
     if(modelFingerprint(doc))stage(j,'准备建模后的涂装表面与遮挡');
     const out=path.join(folder,'paint'),draft=j.type==='paint-draft',previous=draft?[]:reusableBakeJobIds(doc.id,doc.revision);
-    const renderVisibility=!renderExtension&&doc.source.format==='glb'?doc.paint.renderVisibility??{}:undefined;
+    const renderVisibility=j.type==='paint-render'&&!renderExtension&&doc.source.format==='glb'?renderScope(doc.paint).visibility??{}:undefined;
     const layer=j.type==='paint-render'?resolveViewLayer(doc,j.paintSettings.viewLayer):null;
     const model=j.type==='paint-render'?await (await import('./viewport.mjs')).registeredViewportModel(doc,{
       signal,renderVisibility:layer?.objects?[renderVisibility??{},layer.objects]:renderVisibility
@@ -2773,7 +2772,6 @@ export async function runPaintJob(j,doc,{renderExtension,stage,update,runProcess
       throw Error('工程建模绑定与登记模型不一致');
     const hidden=new Set(model?.hiddenMaterials);
     const override=layer?.material;
-    if(layer&&Object.values(doc.paint.textureLayout??{}).some(layout=>layout.tiles?.length))hidden.clear();
     if(override){
       // Only this stack contributes to the override, even if its original mesh is hidden.
       for(const name of [doc.source.material,...Object.keys(doc.paint.textureSets??{})])
