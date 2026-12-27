@@ -43,7 +43,13 @@ function edit(kind){
     if(key==='TEXCOORD_0'&&kind==='distort')center[0]=center[0]<.5?center[0]+.01:center[0]-.01;
     a[key]=out.attribute([...values.flat(),...center],type,5126);
   }
-  indices.splice(face,3,x,y,c,y,z,c,z,x,c);
+  if(kind==='quad'){
+    // Restore a whole quad after a DCC replaced the diagonal with an
+    // off-center four-triangle fan. The old faces straddle the new edge.
+    assert.deepEqual(indices.slice(face+3,face+5),[z,y]);
+    const d=indices[face+5];
+    indices.splice(face,6,x,y,c,y,d,c,d,z,c,z,x,c);
+  }else indices.splice(face,3,x,y,c,y,z,c,z,x,c);
   p.indices=out.attribute(indices,'SCALAR',5125);
   return out.finish();
 }
@@ -85,4 +91,5 @@ async function check(kind){
   travel(id,read(id).revision,'undo');
 }
 await check('split');
+await check('quad');
 await check('distort');

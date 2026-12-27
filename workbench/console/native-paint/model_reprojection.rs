@@ -1,6 +1,7 @@
-//! Match in primitive-local coordinates. Only cross a former diagonal when
-//! both triangles prove the same affine UV mapping over a convex quad.
-//! Local unsubdivision also requires a complete, unambiguous affine patch.
+//! Match in primitive-local coordinates. Crossing former edges requires a
+//! complete, unambiguous planar patch with one continuous affine UV map.
+#[path = "model_reprojection/patch.rs"]
+mod patch;
 use super::Result;
 use crate::mesh_vectors::{difference, dot, Point};
 use crate::registered_glb::{RegisteredGlb, ValidPrimitive};
@@ -43,38 +44,6 @@ impl Face {
             let [a, b, c] = self.p.map(|v| v[k]);
             p[k] >= a.min(b).min(c) - 1e-6 && p[k] <= a.max(b).max(c) + 1e-6
         })
-    }
-    fn quad(&self, other: &Face, f: &Face) -> Option<[UV; 3]> {
-        let mut shared = Vec::new();
-        for (i, p) in self.p.iter().enumerate() {
-            if let Some(j) = other.p.iter().position(|q| p == q) {
-                if self.uv[i] != other.uv[j] {
-                    return None;
-                }
-                shared.push(i);
-            }
-        }
-        if shared.len() != 2 {
-            return None;
-        }
-        let i = 3 - shared[0] - shared[1];
-        let j = other.p.iter().position(|p| !self.p.contains(p))?;
-        let [x, y] = self.bary(other.p[j])?;
-        let weights = [1. - x - y, x, y];
-        // Opposite vertices on opposite sides, with diagonal intersection
-        // strictly inside the shared edge. No filling concavities.
-        if weights[i] >= -1e-8 || shared.iter().any(|&k| weights[k] <= 1e-8) {
-            return None;
-        }
-        let mapped = self.sample([x, y]);
-        if (0..2).any(|k| (mapped[k] - other.uv[j][k]).abs() > 1e-6) {
-            return None;
-        }
-        let [Some(a), Some(b), Some(c)] = f.p.map(|p| self.project(p).or_else(|| other.project(p)))
-        else {
-            return None;
-        };
-        Some([a, b, c])
     }
 }
 fn faces(part: &ValidPrimitive<'_>, tiled: bool) -> Result<Vec<Face>> {
@@ -145,106 +114,6 @@ fn neighbors(old: &[Face]) -> Vec<[Option<usize>; 3]> {
     links
 }
 
-// Recover the original corners when a DCC dissolves a local subdivision.
-// Work in the new face's barycentric plane, where it has twice-area 1.
-// Geometric continuity alone is not sufficient: a hidden UV seam, a bent
-// UV at an interior vertex, or a second sheet under the patch must fail.
-fn unsplit(
-    f: &Face,
-    old: &[Face],
-    links: &[[Option<usize>; 3]],
-    candidates: impl Iterator<Item = usize>,
-    used: &mut [bool],
-) -> Option<[UV; 3]> {
-    const UNIT: [UV; 3] = [[0., 0.], [1., 0.], [0., 1.]];
-    const EPS: f64 = 1e-6;
-    const LIMIT: usize = 64;
-    fn side(a: UV, b: UV, c: UV) -> f64 {
-        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-    }
-    // Separating-axis test. Adjacent triangles touching a rim are fine.
-    fn outside(a: [UV; 3], b: [UV; 3]) -> bool {
-        let sign = side(a[0], a[1], a[2]).signum();
-        (0..3).any(|k| {
-            b.iter()
-                .all(|&p| sign * side(a[k], a[(k + 1) % 3], p) <= 1e-10)
-        })
-    }
-    let mut pieces = Vec::new();
-    let mut corners = [None; 3];
-    let mut area = 0.;
-    for i in candidates {
-        let t = &old[i];
-        let [Some(a), Some(b), Some(c)] = t.p.map(|p| f.bary(p)) else {
-            continue;
-        };
-        let tri = [a, b, c];
-        let size = side(a, b, c).abs();
-        if size <= 1e-10 || outside(UNIT, tri) || outside(tri, UNIT) {
-            continue;
-        }
-        if pieces.iter().any(|&(j, _)| i == j) {
-            continue;
-        }
-        if pieces.len() == LIMIT || tri.iter().any(|&[x, y]| x.min(y).min(1. - x - y) < -EPS) {
-            return None;
-        }
-        for &(_, other) in &pieces {
-            if !outside(other, tri) && !outside(tri, other) {
-                return None;
-            }
-        }
-        for (k, p) in t.p.iter().enumerate() {
-            if let Some(j) = f.p.iter().position(|q| q == p) {
-                corners[j] = Some(t.uv[k]);
-            }
-        }
-        area += size;
-        pieces.push((i, tri));
-    }
-    if pieces.len() < 2 || (area - 1.).abs() > EPS {
-        return None;
-    }
-    let [Some(a), Some(b), Some(c)] = corners else {
-        return None;
-    };
-    let mapping = Face {
-        p: f.p,
-        uv: [a, b, c],
-    };
-    for &(i, tri) in &pieces {
-        let t = &old[i];
-        for k in 0..3 {
-            let uv = mapping.sample(tri[k]);
-            if (0..2).any(|d| (uv[d] - t.uv[k][d]).abs() > EPS) {
-                return None;
-            }
-            let l = (k + 1) % 3;
-            let rim = (0..3).any(|d| {
-                [k, l]
-                    .iter()
-                    .all(|&v| side(UNIT[d], UNIT[(d + 1) % 3], tri[v]).abs() <= EPS)
-            });
-            if !rim {
-                let j = links[i][k]?;
-                if !pieces.iter().any(|&(n, _)| n == j) {
-                    return None;
-                }
-                for v in [k, l] {
-                    let u = old[j].p.iter().position(|&p| p == t.p[v])?;
-                    if old[j].uv[u] != t.uv[v] {
-                        return None;
-                    }
-                }
-            }
-        }
-    }
-    for (i, _) in pieces {
-        used[i] = true;
-    }
-    Some(mapping.uv)
-}
-
 // Spatial bins along the widest axis, with a bounded fallback for large faces.
 fn match_faces(
     old: &[Face],
@@ -298,39 +167,20 @@ fn match_faces(
             Some((i, [a, b, c]))
         });
         let first = candidates.next();
-        let hit = if first.is_some() {
-            first.filter(|_| candidates.next().is_none())
-        } else {
-            // Build the edge index only for a changed triangulation.
-            let mut hits = nearby()
-                .filter(|&i| old[i].project(center).is_some())
-                .flat_map(|i| {
-                    let neighbors = adjacency.get_or_insert_with(|| neighbors(old));
-                    neighbors[i].into_iter().flatten().filter_map(move |j| {
-                        old[i].quad(&old[j], f).map(|uv| ((i.min(j), i.max(j)), uv))
-                    })
-                });
-            hits.next()
-                .filter(|(pair, _)| hits.all(|(other, _)| other == *pair))
-                .map(|((i, j), uv)| {
-                    used[j] = true;
-                    (i, uv)
-                })
-        };
-        let src = if let Some((i, src)) = hit {
-            used[i] = true;
-            Some(src)
-        } else if first.is_none()
-            && nearby().any(|i| {
-                old[i].project(center).is_some() && old[i].p.iter().all(|&p| f.project(p).is_some())
-            })
-        {
+        let src = if let Some((i, src)) = first {
+            if candidates.next().is_some() {
+                None
+            } else {
+                used[i] = true;
+                Some(src)
+            }
+        } else if nearby().any(|i| old[i].project(center).is_some()) {
             // Scan only the local interval, including sheets that do not
             // cover the centroid. Each intersecting triangle is counted once.
             let ids = f.p.map(|p| bin(p[axis]));
             let (a, b) = (*ids.iter().min().unwrap(), *ids.iter().max().unwrap());
             let local = bins[a..=b].iter().flatten().chain(&wide).copied();
-            unsplit(
+            patch::recover(
                 f,
                 old,
                 adjacency.get_or_insert_with(|| neighbors(old)),
@@ -430,6 +280,56 @@ mod tests {
             p: uv.map(|[x, y]| [x, y, 0.]),
             uv,
         }
+    }
+
+    #[test]
+    fn retriangulation_clips_partial_faces_and_detects_off_center_overlap() {
+        let [a, b, c, d, o] = [[0., 0.], [1., 0.], [1., 1.], [0., 1.], [0.4, 0.3]];
+        let mut fan = vec![
+            planar([a, b, o]),
+            planar([b, c, o]),
+            planar([c, d, o]),
+            planar([d, a, o]),
+        ];
+        let targets = [planar([a, b, d]), planar([b, c, d])];
+        let mut acc = Acc::default();
+        match_faces(&fan, &targets, 0, 0, &mut acc).unwrap();
+        assert_eq!((acc.missed, acc.removed), (0, 0));
+        assert_eq!(acc.from, acc.to);
+
+        // The second sheet is nowhere near either centroid. It must
+        // invalidate only the face it overlaps, even for a simple flip.
+        fan.push(planar([[0.8, 0.8], [0.9, 0.8], [0.8, 0.9]]));
+        for old in [
+            &fan[..],
+            &[planar([a, b, c]), planar([a, c, d]), planar(fan[4].uv)][..],
+        ] {
+            let mut acc = Acc::default();
+            match_faces(old, &targets, 2, 0, &mut acc).unwrap();
+            assert_eq!(acc.examples, vec![[2, 0, 1]]);
+        }
+        let mut acc = Acc::default();
+        match_faces(&fan[..3], &targets, 2, 0, &mut acc).unwrap();
+        assert_eq!(acc.examples, vec![[2, 0, 0]]);
+    }
+
+    #[test]
+    fn new_vertices_inside_a_planar_patch_receive_interpolated_uvs() {
+        let old = [
+            planar([[0., 0.], [1., 0.], [1., 1.]]),
+            planar([[0., 0.], [1., 1.], [0., 1.]]),
+        ];
+        let mut target = planar([[0.25, 0.25], [0.75, 0.25], [0.25, 0.75]]);
+        target.uv = [[0., 0.], [1., 0.], [0., 1.]];
+        let mut acc = Acc::default();
+        match_faces(&old, &[target], 0, 0, &mut acc).unwrap();
+        assert_eq!((acc.missed, acc.removed), (0, 0));
+        assert_eq!(
+            acc.from,
+            [0.25f32, 0.25, 0.75, 0.25, 0.25, 0.75]
+                .map(f32::to_le_bytes)
+                .concat()
+        );
     }
 
     #[test]

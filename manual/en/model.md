@@ -117,7 +117,11 @@ Mirror, Array and Solidify carry seam and sharp edge flags onto matching copies.
 
 When revising an array or similar modifier, the workbench replays downstream selections with unique geometry matches. Changed or ambiguous selections stop the edit and identify the conflicting step. Resizing an array retains vertex offsets and UV edits on surviving copies. Removing an edited copy stops the operation.
 
-Update a GLB from the File menu. If the UVs, triangle indices or vertex count changed, review the matching and unmatched face counts before confirming. Keep object names, hierarchy and material slots in order and apply pending modeling transforms first. Single-tile transfers also support flipped diagonals on convex planar quads with a continuous affine UV map. For UDIM, the updated mesh inherits the original tile coordinates. Unmatched faces and vertices that merge a UV seam block the update. Check new surfaces and UV seams after transfer. Layers, masks and strokes remain editable. Cancel leaves the original untouched and an applied update can be undone.
+Save a copy, apply pending modeling transforms and update the GLB from the File menu. Keep object names, hierarchy and material slots in order. If the UVs, triangle indices or vertex count changed, review the matched and unmatched face counts before confirming. Layers, masks and strokes remain editable. Cancel leaves the original untouched and you can undo an applied update.
+
+- On a flat surface you can undo a local subdivision, flip a diagonal or replace a four-triangle fan with two triangles. Each new triangle can span up to 64 original triangles. They must cover it completely without overlap and share one continuous affine UV mapping.
+- Removing a vertex whose UV was adjusted independently or crossing an old UV seam can distort the pattern. Check the unmatched faces in the preview, including new hole walls and moved surfaces. Restore seams before updating or touch up the affected areas afterward.
+- With UDIM, a copy of the updated mesh inherits the original tile coordinates. Unmatched faces and vertices that merge a UV seam block the update.
 
 ## Add thickness to a sheet
 
