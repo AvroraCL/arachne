@@ -254,6 +254,8 @@ fn main() -> ExitCode {
             arachne_paint::write_glb_description(Path::new(folder), Path::new(input), io::BufWriter::new(io::stdout().lock())),
         [command, folder, input, id] if command == "describe-glb-project" =>
             arachne_paint::write_glb_project(Path::new(folder), Path::new(input), id.to_str().unwrap_or_default(), io::BufWriter::new(io::stdout().lock())),
+        [command, data] if command == "recover-registered-model" =>
+            arachne_paint::recover_registered_model(Path::new(data), io::stdin().lock(), io::stdout().lock()),
         [command, data, staging] if command == "install-glb-registration" =>
             arachne_paint::install_glb_registration(Path::new(data), Path::new(staging), io::stdout().lock()),
         [command, data, kind, name, flag] if command == "register-primitive" && flag == "--owned" => {

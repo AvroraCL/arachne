@@ -20,6 +20,12 @@ async function fileBatch(command,payload,signal,label,{args=[],maxBuffer=64*1024
   return JSON.parse(processResult.value.stdout);
 }
 
+export async function recoverRegisteredModel(data,source,repair){
+  const result=await fileBatch('recover-registered-model',{source,repair},undefined,'模型恢复',{args:[data],maxBuffer:buffers.MAX_STRING_LENGTH});
+  if(result.error)throw Error(result.error);
+  return result;
+}
+
 export async function prepareProjectFork(projects,request){
   const result=await fileBatch('project-fork',request,undefined,'工程副本',{args:[projects],maxBuffer:buffers.MAX_STRING_LENGTH});
   if(result.error)throw Object.assign(Error(result.error),result.status?{status:result.status}:{});

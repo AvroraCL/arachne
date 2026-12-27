@@ -185,6 +185,8 @@ pub mod personal_library_files;
 pub mod personal_library_index;
 pub mod project_fork;
 mod registration_fingerprint;
+mod registration_recovery;
+pub use registration_recovery::recover_registered_model;
 pub mod restore_archive;
 mod texture_pack;
 mod file_stamp;

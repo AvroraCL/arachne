@@ -55,7 +55,8 @@ import {viewportManifest,startViewport,viewportFile,viewportTopology,viewportTop
 import {callProjectStorage,projectSnapshot,stopProjectStorage} from "./project-transaction.mjs";
 import {acquireServiceProfile} from './service-owner.mjs';
 import {exportChannel} from './texture-export.mjs';
-import {historySnapshotUsage,forkProject} from './store.mjs';
+import {historySnapshotUsage} from './store.mjs';
+import {recoverProjectCopy} from './project-model-recovery.mjs';
 import {readMachinePolicy,managedDirectory,copies,recoverySnapshot} from './studio-storage.mjs';
 
 const meshMapQueue=createGeometryQueue(),meshMapShutdown=new AbortController();
@@ -848,11 +849,10 @@ const server=http.createServer(async(req,res)=>{
       const version=paintInput?.version;
       if(version==='draft'&&!fs.lstatSync(path.join(dir,'project-draft.json'),{throwIfNoEntry:false})?.isFile())
         throw Error('恢复草稿已不存在');
-      const snapshot=version==='draft'?read(id):
+      const snapshot=version==='draft'||version==='current'?read(id):
         typeof version==='string'&&/\.(pending|saved)$/.test(version)?recoverEditVersion(id,version):recoverySnapshot(dir,id,version);
-      if(snapshot.workflowType!=='pbr_paint')throw Error('无法恢复此工程');
-      const restored=await forkProject(id,snapshot,(snapshot.name||'工程').slice(0,72)+' (恢复副本)',{copyPaintAssets:true});
-      send(res,201,{id:restored.id,name:restored.name});return;
+      const restored=await recoverProjectCopy(id,snapshot,paintInput);
+      send(res,paintInput.checkModel===true?200:201,restored);return;
     }
     if(paintWrite&&operation==='flush-draft'&&parts.length===5){
       flushProject(id);
