@@ -12,6 +12,49 @@ import {createTestRun} from './test-run-directory.mjs';
 
 const sha=data=>createHash('sha256').update(data).digest('hex');
 
+test('stream UDIM bands without leaking embedded alpha, reusing the previous band, or leaving a partial GLB',async t=>{
+  const exe=paintToolsPath();
+  if(!existsSync(exe))return t.skip('请先构建 Rust 工作台工具');
+  await using tmp=await createTestRun('udim-bands-');
+  const file=name=>path.join(tmp.path,name);
+  const doc={asset:{version:'2.0'},scenes:[{nodes:[0]}],nodes:[{mesh:0}],materials:[{name:'A'}],
+    buffers:[{}],bufferViews:[],accessors:[]};
+  const mesh=writer(doc,Buffer.alloc(0));
+  doc.meshes=[{primitives:[0,1].map(v=>({material:0,attributes:{
+    POSITION:mesh.attribute([0,v,0,1,v,0,0,v+1,0],'VEC3',5126),
+    TEXCOORD_0:mesh.attribute([0,-v,1,-v,0,1-v],'VEC2',5126)
+  }}))}];
+  const bytes=mesh.finish(),out=file('out.glb');
+  const raw=Buffer.alloc(256*256*4);
+  for(let i=0;i<raw.length;i+=4)raw.set([(i/4)%256,Math.floor(i/1024),220,8],i);
+  const png=await sharp(raw,{raw:{width:256,height:256,channels:4}}).png().toBuffer();
+  await writeFile(file('map.png'),png);
+  await writeFile(file('in.glb'),bytes);
+  const first={number:1001,color:'#ff2020',maps:{alpha:{color:'#600000'}}};
+  const config={model:{file:file('in.glb'),sha256:sha(bytes),uvSha256:''},revision:1,out,textureSize:512,
+    material:'A',bake:{files:{},activeChannels:[]},textureRoot:tmp.path,textureSetBakes:{},
+    assetFiles:{assetRoot:tmp.path,assets:{[sha(png)]:{file:'map.png'}}},
+    textureLayout:{A:{tiles:[first,{number:1011,asset:sha(png)}]}}};
+  const run=()=>execFileSync(exe,['export-baked-glb',file('config.json')],{stdio:'pipe'});
+  await writeFile(file('config.json'),JSON.stringify(config));
+  run();
+  const result=unpack(await readFile(out));
+  const {materials,bufferViews,images,textures}=result.doc;
+  const map=materials[0].pbrMetallicRoughness.baseColorTexture;
+  const view=bufferViews[images[textures[map.index].source].bufferView];
+  const data=await sharp(result.bin.subarray(view.byteOffset,view.byteOffset+view.byteLength)).raw().toBuffer();
+  const expected=Buffer.alloc(2*raw.length);
+  raw.copy(expected);
+  for(let i=3;i<raw.length;i+=4)expected[i]=255;
+  expected.fill(Buffer.from([255,32,32,96]),raw.length);
+  assert.equal(sha(data),sha(expected));
+  config.out=file('broken.glb');
+  first.color='invalid';
+  await writeFile(file('config.json'),JSON.stringify(config));
+  assert.throws(run,/瓦片颜色无效/);
+  assert.equal(existsSync(config.out),false);
+});
+
 test('compact disconnected UVs inside one accessor only when every indexed triangle stays local',async t=>{
   const exe=paintToolsPath();
   if(!existsSync(exe))return t.skip('请先构建 Rust 工作台工具');

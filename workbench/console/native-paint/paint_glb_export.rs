@@ -371,6 +371,25 @@ impl Textures {
         alpha: bool,
         pixel: impl Fn(usize) -> [u8; 4],
     ) -> Result<serde_json::Value> {
+        let channels = if alpha { 4 } else { 3 };
+        self.png_rows(name, [width, height], alpha, |y, row| {
+            row.clear();
+            for x in 0..width {
+                row.extend_from_slice(&pixel(y * width + x)[..channels]);
+            }
+            Ok(())
+        })
+    }
+
+    // Only one scanline is retained. A producer may reuse a previous row
+    // verbatim, e.g. a band containing only solid-color UDIM tiles.
+    fn png_rows(
+        &mut self,
+        name: &str,
+        [width, height]: [usize; 2],
+        alpha: bool,
+        mut fill: impl FnMut(usize, &mut Vec<u8>) -> std::io::Result<()>,
+    ) -> Result<serde_json::Value> {
         let mut info = png::Info::with_size(width as u32, height as u32);
         info.color_type = if alpha {
             png::ColorType::Rgba
@@ -382,9 +401,9 @@ impl Textures {
         self.append(name, |output| {
             encode_filtered_scanlines(info, output, png::Filter::Up, |stream| {
                 for y in 0..height {
-                    row.clear();
-                    for x in 0..width {
-                        row.extend_from_slice(&pixel(y * width + x)[..channels]);
+                    fill(y, &mut row)?;
+                    if row.len() != width * channels {
+                        return Err(std::io::Error::other("贴图扫描线长度无效"));
                     }
                     stream.write_all(&row)?;
                 }

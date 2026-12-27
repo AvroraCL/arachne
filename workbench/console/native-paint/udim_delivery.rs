@@ -83,11 +83,8 @@ fn bake(
                 } else {
                     tile.maps.get(ch)
                 };
-                if let Some(b) = binding {
-                    if let Some(img) = b.read(assets)? {
-                        // Binding alpha is an independent channel, not the color PNG's alpha.
-                        pages.insert((tile.number, ch), reduce::fit(img, max_side, ch, false));
-                    }
+                if let Some(b) = binding.filter(|b| b.asset.is_some() || b.color.is_some()) {
+                    pages.insert((tile.number, ch), b);
                 }
             }
         }
@@ -105,12 +102,34 @@ fn bake(
             .map(|v| textures.retained(v))
             .transpose()?
             .map(|img| reduce::fit(img, max_side, channels[0], channels[0] == "color"));
+        // The encoder visits each row of tiles exactly once, top to bottom.
+        // Release the previous band before decoding the next one.
+        let load = |row| -> Result<Vec<Vec<(&'static str, Image)>>> {
+            (0..cols)
+                .map(|col| {
+                    let number = grid.number(col, row);
+                    let mut cell = Vec::new();
+                    for &ch in channels {
+                        if let Some(b) = pages.get(&(number, ch)) {
+                            if let Some(img) = b.read(assets)? {
+                                // Binding alpha is separate from the color PNG's alpha.
+                                cell.push((ch, reduce::fit(img, max_side, ch, false)));
+                            }
+                        }
+                    }
+                    Ok(cell)
+                })
+                .collect()
+        };
+        let mut cells = load(0)?;
         // A tile in the render copy can keep its own native channel resolution.
         // In particular a constant on its own only needs one texel.
         let side = match tile_limit {
             None => max_side,
-            Some(limit) => pages
-                .values()
+            Some(limit) => cells
+                .iter()
+                .flatten()
+                .map(|(_, page)| page)
                 .chain(original.iter())
                 .flat_map(|img| img.size)
                 .max()
@@ -139,21 +158,7 @@ fn bake(
         }
         let alpha = channels[0] == "color";
         let color = alpha || channels[0] == "emission";
-        // Resolve page bindings once per cell, in channel order (height
-        // modifies the normal). Do not hash channel strings per output texel.
-        let cells: Vec<Vec<_>> = (0..rows * cols)
-            .map(|cell| {
-                let number = grid.number(cell % cols, cell / cols);
-                channels
-                    .iter()
-                    .filter_map(|&ch| pages.get(&(number, ch)).map(|page| (ch, page)))
-                    .collect()
-            })
-            .collect();
-        let mut result = textures.png(key, [width, rows * side], alpha, |i| {
-            let (x, y) = (i % width, i / width);
-            let cell = &cells[y / side * cols + x / side];
-            let (x, y) = (x % side, y % side);
+        let texel = |cell: &[(&str, Image)], x: usize, y: usize| {
             let mut pixel = original.as_ref().map_or(
                 if channels[0] == "normal" {
                     [128, 128, 255, 255]
@@ -171,9 +176,9 @@ fn bake(
                     };
                 }
             }
-            for &(ch, page) in cell {
+            for (ch, page) in cell {
                 let v = sample(page, x, y, side);
-                match ch {
+                match *ch {
                     "alpha" => pixel[3] = v[0],
                     "metallic" => pixel[2] = v[0],
                     "roughness" => pixel[1] = v[0],
@@ -196,6 +201,43 @@ fn bake(
                 }
             }
             pixel
+        };
+        let channels_out = if alpha { 4 } else { 3 };
+        let mut repeat = false;
+        let mut result = textures.png_rows(key, [width, rows * side], alpha, |line, row| {
+            let y = line % side;
+            if y == 0 {
+                if line != 0 {
+                    cells.clear();
+                    cells =
+                        load(line / side).map_err(|err| std::io::Error::other(err.to_string()))?;
+                }
+                repeat = original.as_ref().is_none_or(|img| img.size[1] == 1)
+                    && cells.iter().flatten().all(|(_, img)| img.size[1] == 1);
+            } else if repeat {
+                return Ok(());
+            }
+            row.clear();
+            for cell in &cells {
+                if let [("color", page)] = cell.as_slice() {
+                    if original.is_none()
+                        && factor[3] == 1.
+                        && page.size == [side; 2]
+                        && page.color_type() == png::ColorType::Rgba
+                    {
+                        let off = row.len();
+                        row.extend_from_slice(page.direct_row(y).unwrap());
+                        for a in row[off + 3..].iter_mut().step_by(4) {
+                            *a = 255;
+                        }
+                        continue;
+                    }
+                }
+                for x in 0..side {
+                    row.extend_from_slice(&texel(cell, x, y)[..channels_out]);
+                }
+            }
+            Ok(())
         })?;
         if let Some(info) = info {
             for k in ["scale", "strength"] {
