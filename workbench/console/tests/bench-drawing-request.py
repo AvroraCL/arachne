@@ -4,7 +4,8 @@ From workbench/console, generate local fixtures with:
   ARACHNE_KEEP_TEST_DATA=1 node tests/m01-mask-8k.mjs
 
 For a short pan or an eyedropper drag, pass maskWindow.json or maskPoint.json
-with --pan 12. Each trial starts a fresh worker and includes its first decode.
+with --pan 12. For a perspective layer with a linked mask, pass warpedMaskWindow.json
+or warpedMaskPoint.json. Each trial starts a fresh worker and includes its first decode.
 For placed-image previews, compare thumbnail.json, bounds.json or hue.json
 with --preview. Pass a trusted request (paths in its assets must still exist):
   python3 tests/bench-drawing-request.py path/to/after.json --tool ./arachne-paint-tools

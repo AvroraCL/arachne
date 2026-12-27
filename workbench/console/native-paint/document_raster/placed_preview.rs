@@ -1,8 +1,9 @@
 //! Small drawing previews with large placed PNGs. Group destination pixels
 //! by the upper source tap so even rotations need just two consecutive PNG
 //! rows. Keep the compositor's full-precision mapping and bilinear weights.
-use super::{AuthoredWarp, LayerPaint, Result};
-use crate::document_png::strips::Source;
+use super::{AuthoredWarp, Canvas, LayerPaint, Pixel, Result};
+use crate::document_png::{strips::Source, tile_cache, RasterReader};
+use crate::file_stamp::FileStamp;
 use crate::sampling::{
     affine_axis, affine_channel, affine_multiply_add, bilinear_taps, sample_axis, visit_image_warp,
 };
@@ -38,23 +39,51 @@ pub(super) fn draw(
 }
 
 pub(super) fn warped(
-    source: Source,
-    grid: [usize; 4],
+    canvas: &Canvas<'_>,
+    reader: RasterReader,
+    stamp: Option<FileStamp>,
+    authored: bool,
     placement: [f64; 6],
     warp: &AuthoredWarp,
     paint: &mut LayerPaint<'_>,
 ) -> Result<()> {
-    let height = source.size[1];
+    let size @ [width, height] = [reader.info().width as usize, reader.info().height as usize];
+    let [mut left, mut top, mut right, mut bottom] = [width, height, 0, 0];
     let mut bins = vec![Vec::new(); height];
     let sample = paint.local_pixel();
     // Record the original f64 coordinates once. Smooth mesh lookups use
     // neighbouring cell hints and cannot be re-run in arbitrary PNG order.
-    visit_image_warp(grid, placement, warp, source.size, |id, u, v| {
+    visit_image_warp(canvas.grid, placement, warp, size, |id, u, v| {
         if sample.is_none_or(|i| i == id) {
-            let (first, _, _) = sample_axis(v, height);
+            let (first, last, _) = sample_axis(v, height);
+            if stamp.is_some() {
+                let (x, x1, _) = sample_axis(u, width);
+                left = left.min(x);
+                top = top.min(first);
+                right = right.max(x1);
+                bottom = bottom.max(last);
+            }
             bins[first].push((id, u, v));
         }
     })?;
+    // Only cache source pixels: any later placement, warp or mask change
+    // must still sample its own coordinates. Fall back to sequential rows
+    // when even a tiny viewport covers a large, minified source.
+    if let Some(stamp) = stamp.filter(|_| left <= right && top <= bottom) {
+        let rect = [left, top, right - left + 1, bottom - top + 1];
+        if tile_cache::fits_color(size, rect) {
+            let (pixels, [x, y, stride]) =
+                tile_cache::read(reader, Some(stamp), canvas.space, authored, rect)?;
+            let pixel = |col: usize, row: usize| pixels[(row - y) * stride + col - x];
+            paint.draw(
+                bins.iter()
+                    .flatten()
+                    .filter_map(|&tap| interpolate(size, tap, true, &pixel)),
+            );
+            return Ok(());
+        }
+    }
+    let source = Source::preview(reader, canvas.space, authored)?;
     paint_rows(source, bins, paint, true, |tap| tap)
 }
 
@@ -73,34 +102,8 @@ fn paint_rows<T>(
         }
         let pixel = source.preview_rows(y)?;
         for tap in ids {
-            let (id, u, v) = project(tap);
-            let axis = |coord, size| {
-                if warped {
-                    sample_axis(coord, size)
-                } else {
-                    affine_axis(coord, size)
-                }
-            };
-            let (left, right, dx) = axis(u, width);
-            let (top, bottom, dy) = axis(v, height);
-            let p = [
-                pixel(left, top),
-                pixel(right, top),
-                pixel(left, bottom),
-                pixel(right, bottom),
-            ];
-            let (rgba, keep) = if warped {
-                bilinear_taps(p, dx, dy)
-            } else {
-                let sample = |channel: usize| affine_channel(p.map(|rgba| rgba[channel]), dx, dy);
-                let alpha = sample(3);
-                if alpha <= 0. {
-                    continue;
-                }
-                ([sample(0), sample(1), sample(2), alpha], true)
-            };
-            if keep {
-                batch.push((id, rgba));
+            if let Some(sample) = interpolate([width, height], project(tap), warped, &pixel) {
+                batch.push(sample);
                 if batch.len() == batch.capacity() {
                     paint.draw(batch.iter().copied());
                     batch.clear();
@@ -113,4 +116,35 @@ fn paint_rows<T>(
         paint.draw(batch.iter().copied());
     }
     Ok(())
+}
+
+#[inline]
+fn interpolate(
+    [width, height]: [usize; 2],
+    (id, u, v): (usize, f64, f64),
+    warped: bool,
+    pixel: &impl Fn(usize, usize) -> Pixel,
+) -> Option<(usize, Pixel)> {
+    let axis = |coord, size| {
+        if warped {
+            sample_axis(coord, size)
+        } else {
+            affine_axis(coord, size)
+        }
+    };
+    let (left, right, dx) = axis(u, width);
+    let (top, bottom, dy) = axis(v, height);
+    let p = [
+        pixel(left, top),
+        pixel(right, top),
+        pixel(left, bottom),
+        pixel(right, bottom),
+    ];
+    if warped {
+        let (rgba, keep) = bilinear_taps(p, dx, dy);
+        return keep.then_some((id, rgba));
+    }
+    let sample = |channel: usize| affine_channel(p.map(|rgba| rgba[channel]), dx, dy);
+    let alpha = sample(3);
+    (alpha > 0.).then(|| (id, [sample(0), sample(1), sample(2), alpha]))
 }

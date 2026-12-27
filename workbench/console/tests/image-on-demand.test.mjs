@@ -161,6 +161,23 @@ test('panning reuses decoded source windows, respects the memory budget and free
   const relocated=warpSample(2048,.035);
   const restored=warpSample(2048,0);
   const cleared=sample(2048,{}, {},0);
+  // A placed image can reuse its unwarped source under a different
+  // projection. The output must still match a fresh decode per request.
+  const warped=(x,warp,budget=limit)=>{
+    const input=config(x);
+    input.paint.imageDocuments.main.layers[0].warp=warp;
+    job(input,budget);job(null,budget);
+    return commands.length-1;
+  };
+  const perspective={mode:'perspective',points:[[.1,.02],[.93,.07],[1,1],[0,1]]};
+  const points=[[0,0],[.5,0],[1,0],[0,.5],[.52,.51],[1,.5],[0,1],[.5,1],[1,1]];
+  const mesh={mode:'mesh',points};
+  const baseWarp=warped(2016,perspective);
+  const panWarp=warped(2030,perspective);
+  const changedWarp=warped(2016,mesh);
+  const smooth=warped(2030,{mode:'smooth',points,u:[0,.5,1],v:[0,.5,1]});
+  const tooSmall=warped(2030,perspective,32*1024);
+  const uncached=warped(2030,perspective,0);
   const bytes=execFileSync(paintToolsExecutable(),['image-preview-worker'],{
     input:commands.map(c=>JSON.stringify(c)+'\n').join(''),stdio:'pipe'
   });
@@ -196,6 +213,10 @@ test('panning reuses decoded source windows, respects the memory budget and free
   assert.ok(results[relocated]>results[next]&&results[relocated]<=limit);
   assert.equal(results[restored],results[relocated]);
   assert.equal(results[cleared],0);
+  assert.ok(results[baseWarp]>0&&results[baseWarp]<=limit);
+  for(const index of [panWarp,changedWarp,smooth])assert.equal(results[index],results[baseWarp]);
+  assert.equal(results[tooSmall],0);
+  assert.equal(results[uncached],0);
 });
 
 test('small previews match full Adam7 decoding for placed images, bounds and mask taps',async t=>{

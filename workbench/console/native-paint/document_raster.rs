@@ -1480,20 +1480,20 @@ impl Canvas<'_> {
                         }
                     }
                     let (reader, stamp) = crate::document_png::tile_cache::open(
-                        path, self.tile_cache.is_some() && warp.is_none(),
+                        path, self.tile_cache.is_some(),
                     )?;
                     let size = [reader.info().width as usize, reader.info().height as usize];
                     // A draft or layout probe needs very few source texels.
-                    // Keep exact editing-window cache behavior unchanged.
+                    // Reuse modest editing-window crops between brush moves.
                     if (warp.is_some() || sample.is_none() && self.grid[0] == self.grid[1])
                         && !reader.info().interlaced && side <= 1024
                         && size.iter().all(|&n| n <= 8192)
                         && size[0] * size[1] >= 16 * side * side
                     {
-                        let source = crate::document_png::strips::Source::preview(reader, self.space, authored)?;
                         if let Some(warp) = warp.as_ref() {
-                            return placed_preview::warped(source, self.grid, placement, warp, paint);
+                            return placed_preview::warped(self, reader, stamp, authored, placement, warp, paint);
                         }
+                        let source = crate::document_png::strips::Source::preview(reader, self.space, authored)?;
                         let (matrix, rows, _) = self.image_placement(size, placement, None);
                         return placed_preview::draw(source, matrix, side, rows, paint);
                     }

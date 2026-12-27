@@ -143,6 +143,25 @@ pub(crate) fn open(
     Ok((open_png(BufReader::new(file))?, stamp))
 }
 
+fn padded([width, height]: [usize; 2], [x, y, w, h]: Rect) -> (Rect, usize) {
+    // Inflate PNG just once for a short drag. Never turn an off-canvas
+    // validation pixel into a large prefetch, or cache a giant zoomed-out layer.
+    let margin = if w.min(h) <= 1 { 0 } else { 64 };
+    let a = x.saturating_sub(margin);
+    let b = y.saturating_sub(margin);
+    let cw = (x + w).saturating_add(margin).min(width) - a;
+    let ch = (y + h).saturating_add(margin).min(height) - b;
+    let bytes = cw.saturating_mul(ch).saturating_mul(size_of::<[f32; 4]>());
+    ([a, b, cw, ch], bytes)
+}
+
+// For warped windows there is also a sequential decoder. Avoid allocating
+// a full float crop if the current budget can't retain it between requests.
+pub(crate) fn fits_color(size: [usize; 2], rect: Rect) -> bool {
+    let (_, bytes) = padded(size, rect);
+    CACHE.with_borrow(|cache| bytes <= cache.limit / 2)
+}
+
 pub(crate) fn read(
     reader: RasterReader,
     stamp: Option<FileStamp>,
@@ -175,14 +194,7 @@ pub(crate) fn read(
     if let Some(hit) = hit {
         return Ok(hit);
     }
-    // Inflate PNG just once for a short drag. Never turn an off-canvas
-    // validation pixel into a large prefetch, or cache a giant zoomed-out layer.
-    let margin = if w.min(h) <= 1 { 0 } else { 64 };
-    let a = x.saturating_sub(margin);
-    let b = y.saturating_sub(margin);
-    let cw = (x + w).saturating_add(margin).min(width) - a;
-    let ch = (y + h).saturating_add(margin).min(height) - b;
-    let bytes = cw.saturating_mul(ch).saturating_mul(size_of::<[f32; 4]>());
+    let (prefetch, bytes) = padded([width, height], rect);
     if bytes > limit / 2 || space.len() > 64 || !CACHE.with_borrow_mut(|cache| cache.reserve(bytes))
     {
         return Ok((
@@ -190,7 +202,7 @@ pub(crate) fn read(
             [x, y, w],
         ));
     }
-    let rect = [a, b, cw, ch];
+    let rect @ [a, b, cw, _] = prefetch;
     let pixels = Arc::new(placed_image_pixels(reader, space, authored, rect)?);
     CACHE.with_borrow_mut(|cache| {
         cache.insert(
