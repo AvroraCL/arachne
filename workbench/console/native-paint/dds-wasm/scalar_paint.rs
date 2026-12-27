@@ -33,7 +33,8 @@ pub extern "C" fn paint16_file(size: usize) -> *mut u8 {
     })
 }
 
-const MAX_FILE: usize = 320 * 1024 * 1024;
+// A matching 8K RGBA16 mask can occupy the full PNG upload allowance.
+const MAX_FILE: usize = 8192 * 8192 * 8 + 16 * 1024 * 1024;
 
 // Decode paired rows in lockstep. A canvas-side destination-in pass would
 // quantize both alpha and red before the high-precision blend.
