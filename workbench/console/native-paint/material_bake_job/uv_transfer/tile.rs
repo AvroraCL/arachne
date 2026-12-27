@@ -1,0 +1,186 @@
+//! Reuse the paint correspondence raster for independent channel assets.
+//! Pull the same source texel for the composite, masks and editable layers.
+//! No conversion through RGBA8 or working-space color is involved.
+use super::{decode, edge, Lookup, Result, EMPTY};
+use crate::asset_png::{stage_asset, Asset, ASSET_LIMIT};
+use crate::document_png::encode_scanlines;
+use crate::file_hash::{sha256_reader, valid_sha256};
+use serde::Deserialize;
+use std::fs::{self, File};
+use std::io::{BufReader, BufWriter, Seek, Write};
+use std::path::{Path, PathBuf};
+
+#[derive(Deserialize)]
+struct Job {
+    from: String,
+    to: String,
+    tile: usize,
+    side: usize,
+    margin: usize,
+    assets: Vec<String>,
+    root: PathBuf,
+}
+
+fn lookup(job: &Job) -> Result<Lookup> {
+    if !(1001..=1999).contains(&job.tile)
+        || !matches!(job.side, 512 | 1024 | 2048 | 4096 | 8192)
+        || !(1..=128).contains(&job.margin)
+    {
+        return Err("瓦片编号、间距或分辨率无效".into());
+    }
+    let mut source = decode(&job.from)?;
+    let mut dest = decode(&job.to)?;
+    if source.len() != dest.len() {
+        return Err("UV 对应表面数不匹配".into());
+    }
+    let col = ((job.tile - 1001) % 10) as f64;
+    let row = ((job.tile - 1001) / 10) as f64;
+    let mut count = 0;
+    let mut cost = 0.;
+    for i in (0..source.len()).step_by(3) {
+        if source[i..i + 3] == dest[i..i + 3] {
+            continue;
+        }
+        for data in [&mut source, &mut dest] {
+            for j in 0..3 {
+                // Lookup expects a lower-left origin. The GLB and tile
+                // asset both store rows from the top of the image.
+                let [x, y] = data[i + j];
+                let uv = [x - col, 1. - y - row];
+                if !uv.iter().all(|axis| (0.0..=1.0).contains(axis)) {
+                    return Err("只可在同一瓦片内转移贴图".into());
+                }
+                data[count + j] = uv;
+            }
+            if edge(data[count], data[count + 1], data[count + 2]).abs() < 1e-18 {
+                return Err("存在退化 UV 面，无法可靠转移瓦片贴图".into());
+            }
+        }
+        let [a, b, c] = [dest[count], dest[count + 1], dest[count + 2]];
+        let span =
+            |k: usize| (a[k].max(b[k]).max(c[k]) - a[k].min(b[k]).min(c[k])) * job.side as f64 + 1.;
+        cost += span(0) * span(1);
+        count += 3;
+    }
+    if count == 0 {
+        return Err("瓦片布局没有变化".into());
+    }
+    if cost > (job.side * job.side * 64) as f64 {
+        return Err("瓦片 UV 过于密集，请分批整理".into());
+    }
+    let mut map = Lookup::new(&source[..count], &dest[..count], job.side)?;
+    if map.cells.iter().all(|uv| uv[0] == EMPTY) {
+        return Err("瓦片上没有可转移的像素，请提高贴图分辨率".into());
+    }
+    // Keep one texel of bleed for bilinear sampling, only with room for it.
+    if job.margin >= 2 {
+        bleed(&mut map);
+    }
+    Ok(map)
+}
+
+fn bleed(map: &mut Lookup) {
+    let side = map.side;
+    let mut previous = vec![[EMPTY; 2]; side];
+    let mut current = previous.clone();
+    for y in 0..side {
+        let row = y * side;
+        current.copy_from_slice(&map.cells[row..row + side]);
+        for x in 0..side {
+            if current[x][0] != EMPTY {
+                continue;
+            }
+            let empty = [EMPTY; 2];
+            let left = if x > 0 { current[x - 1] } else { empty };
+            let right = if x + 1 < side { current[x + 1] } else { empty };
+            let down = if y + 1 < side {
+                map.cells[row + side + x]
+            } else {
+                empty
+            };
+            if let Some(uv) = [left, right, previous[x], down]
+                .into_iter()
+                .find(|p| p[0] != EMPTY)
+            {
+                map.cells[row + x] = uv;
+            }
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+}
+
+fn warp(input: &Path, hash: &str, output: &Path, map: &Lookup) -> Result<()> {
+    let mut file = File::open(input)?;
+    if file.metadata()?.len() > ASSET_LIMIT || sha256_reader(&mut file)? != hash {
+        return Err("瓦片贴图已改变，请重新载入".into());
+    }
+    file.rewind()?;
+    let mut reader = png::Decoder::new(BufReader::new(file)).read_info()?;
+    let mut info = reader.info().clone();
+    let side = map.side;
+    if info.width as usize != side
+        || info.height as usize != side
+        || !matches!(
+            info.bit_depth,
+            png::BitDepth::Eight | png::BitDepth::Sixteen
+        )
+        || info.animation_control.is_some()
+    {
+        return Err("请选择尺寸与瓦片相同的单帧 8 或 16 位 PNG".into());
+    }
+    let stride = info.color_type.samples()
+        * if info.bit_depth == png::BitDepth::Sixteen {
+            2
+        } else {
+            1
+        };
+    let bytes = side * side * stride;
+    if reader.output_buffer_size() != Some(bytes) {
+        return Err("瓦片像素格式无效".into());
+    }
+    let mut pixels = Vec::new();
+    pixels
+        .try_reserve_exact(bytes)
+        .map_err(|_| "内存不足，请减小瓦片尺寸")?;
+    pixels.resize(bytes, 0);
+    reader.next_frame(&mut pixels)?;
+    reader.finish()?;
+    info.interlaced = false;
+    let mut stream = BufWriter::new(File::create_new(output)?);
+    let mut row = vec![0; side * stride];
+    encode_scanlines(info, &mut stream, |dest| {
+        for y in 0..side {
+            for (x, pixel) in row.chunks_exact_mut(stride).enumerate() {
+                let i = y * side + x;
+                // Preserve unrelated chart pixels and all unused artwork.
+                let start = map.source(i).unwrap_or(i) * stride;
+                pixel.copy_from_slice(&pixels[start..start + stride]);
+            }
+            dest.write_all(&row)?;
+        }
+        Ok(())
+    })?;
+    stream.flush()?;
+    Ok(())
+}
+
+pub fn prepare_uv_tile(config: &Path) -> Result<Vec<Asset>> {
+    let job: Job = serde_json::from_slice(&fs::read(config)?)?;
+    if job.assets.is_empty() || job.assets.iter().any(|id| !valid_sha256(id)) {
+        return Err("瓦片素材登记无效".into());
+    }
+    let map = lookup(&job)?;
+    let dir = config.parent().ok_or("临时目录无效")?;
+    let stage = dir.join("prepared");
+    fs::create_dir(&stage)?;
+    let mut scratch = vec![0; 64 * 1024];
+    job.assets
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            let output = dir.join(format!("uv-{i}.png"));
+            warp(&job.root.join(format!("paint-{id}.png")), id, &output, &map)?;
+            stage_asset(&output, &stage, &mut scratch)
+        })
+        .collect()
+}

@@ -1,6 +1,9 @@
 //! Pull authored samples through corresponding triangle corners. The input
 //! pictures and stroke lists stay editable. Each paint revision remembers how
 //! many strokes existed before that change of coordinates.
+mod tile;
+pub use tile::prepare_uv_tile;
+
 use super::Result;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use flate2::read::ZlibDecoder;

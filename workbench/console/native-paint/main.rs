@@ -380,6 +380,11 @@ fn main() -> ExitCode {
                 serde_json::to_writer(io::stdout().lock(), &serde_json::json!({"material":slot})).map_err(Into::into)
             })
         }
+        [command, config, flag] if command == "prepare-uv-tile" && flag == "--owned" => {
+            watch_owner();
+            arachne_paint::prepare_uv_tile(Path::new(config))
+                .and_then(|assets| serde_json::to_writer(io::stdout().lock(), &assets).map_err(Into::into))
+        }
         [command, config, flag] if command == "prepare-material-maps" && flag == "--owned" => {
             watch_owner();
             arachne_paint::prepare_material_maps(Path::new(config))

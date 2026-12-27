@@ -8,6 +8,7 @@ mod paint_layers;
 mod preview_patch;
 mod sparse_preview;
 mod uv_transfer;
+pub use uv_transfer::prepare_uv_tile;
 
 use self::decal::Decal;
 use self::documents::{DocumentImage, DocumentRasters, PreviewDocument};

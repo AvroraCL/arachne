@@ -253,7 +253,7 @@ mod material_bake_output;
 mod material_channels;
 pub use material_channels::baked_material_files;
 mod material_bake_job;
-pub use material_bake_job::{preview_cached_material, OfflinePreviews};
+pub use material_bake_job::{prepare_uv_tile, preview_cached_material, OfflinePreviews};
 mod model_cache_report;
 mod model_surface_key;
 #[allow(dead_code)]
