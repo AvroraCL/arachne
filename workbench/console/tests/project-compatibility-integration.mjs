@@ -55,7 +55,7 @@ async function verifyArchive(){
   server=spawn(process.execPath,['server.mjs','--port',String(port)],{cwd,env,stdio:['pipe','inherit','inherit']});
   await wait(()=>{
    if(server.exitCode!==null)throw Error('服务启动失败，退出码 '+server.exitCode);
-   return fetch(base+'/api/health').then(r=>r.ok,()=>false);
+   return request('/api/health').then(r=>r.ok,()=>false);
   },'start');
  }
  async function stop(){
@@ -73,9 +73,26 @@ async function verifyArchive(){
   for(let i=0;i<6000;i++){const r=await read();if(r)return r;await sleep(100);}
   throw Error(label);
  }
+ // A native render can keep the Windows event loop busy past an idle
+ // connection's lifetime. Don't pool requests across jobs or service
+ // restarts, and never retry an import or mutation after a transport error.
+ async function request(route,options={},format='json'){
+  try{
+   const response=await fetch(base+route,{...options,headers:{...options.headers,Connection:'close'}});
+   const value=await response[format]();
+   return {ok:response.ok,status:response.status,value};
+  }catch(cause){
+   throw Error(`M-01 ${options.method||'GET'} ${route}: ${cause.cause?.code||cause.message}`,{cause});
+  }
+ }
  async function api(route,body,status=200){
-  const response=await fetch(base+route,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json',Origin:base},body:JSON.stringify(body)});
-  const value=await response.json();assert.equal(response.status,status,JSON.stringify(value).slice(0,450));return value;
+  const response=await request(route,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json',Origin:base},body:JSON.stringify(body)});
+  assert.equal(response.status,status,JSON.stringify(response.value).slice(0,450));return response.value;
+ }
+ async function download(route){
+  const {status,value}=await request(route,{},'arrayBuffer');
+  assert.equal(status,200,route);
+  return value;
  }
  const project=doc=>'/api/projects/'+doc.id,paint=doc=>project(doc)+'/paint';
  const job=(doc,id)=>api(project(doc)+'/jobs/'+id);
@@ -85,16 +102,16 @@ async function verifyArchive(){
  const env={...process.env,ARACHNE_SERVICE_STDIN:'1',ARACHNE_HOST_RESOURCES:'',ARACHNE_DATA_DIR:dir,ARACHNE_ALLOW_EXTERNAL_DATA:'1'};
  const file=path.resolve(cwd,'../../examples/m01/M-01.arcd'),original=await fs.readFile(file);
  async function open(bytes,preview=false){
-  const response=await fetch(base+(preview?'/api/archive-inspect':'/api/projects/paint-import'),{
+  const response=await request(preview?'/api/archive-inspect':'/api/projects/paint-import',{
     method:'POST',headers:{'Content-Type':'application/zip',Origin:base},body:bytes});
-  const doc=await response.json();
+  const doc=response.value;
   assert.equal(response.status,preview?200:201,doc.error);
   return doc;
  }
  async function render(doc){
   const {id}=await queue(doc,'render',{settings:{width:160,height:128,device:'cpu',samples:2,maxBounces:2}});
   const r=await completed(doc,id);
-  const bytes=Buffer.from(await (await fetch(base+r.renderUrl)).arrayBuffer());
+  const bytes=Buffer.from(await download(r.renderUrl));
   assert.deepEqual([bytes.readUInt32BE(16),bytes.readUInt32BE(20)],[160,128]);
   assert.equal(digest(bytes),r.render.sha256);
   if(process.env.ARACHNE_UPDATE_SHOTS)await fs.writeFile(path.join(process.env.ARACHNE_UPDATE_SHOTS,'render-'+doc.id+'.png'),bytes);
@@ -117,7 +134,7 @@ async function verifyArchive(){
   assert.deepEqual(doc.paint.animation.clips,clip.clips);
   const before=await render(doc);
   const backup=await completed(doc,(await queue(doc,'backup')).id);
-  const bytes=await (await fetch(base+backup.archiveUrl)).arrayBuffer();
+  const bytes=await download(backup.archiveUrl);
   const meta=await open(bytes,true);
   assert.equal(meta.environment.application,APP_VERSION);
   assert.equal(meta.environment.format,meta.version);
