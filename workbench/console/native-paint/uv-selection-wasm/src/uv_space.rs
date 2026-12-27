@@ -22,7 +22,7 @@ impl Rect {
 }
 pub(super) struct Space(Vec<Rect>);
 impl Space {
-    pub(super) fn reserve(stationary: &[Chart], pad: f64, size: [f64; 2]) -> Option<Self> {
+    pub(super) fn reserve(stationary: &[Chart], pad: f64, size: [f64; 2], exact: bool) -> Option<Self> {
         let mut room = Self(vec![Rect {
             l: pad,
             t: pad,
@@ -32,15 +32,14 @@ impl Space {
         for chart in stationary {
             let [x, y] = [chart.min[0] * size[0], chart.min[1] * size[1]];
             let [w, h] = [chart.size[0] * size[0], chart.size[1] * size[1]];
-            room.subtract(
-                Rect {
-                    l: x.floor(),
-                    t: y.floor(),
-                    r: (x + w).ceil() + pad,
-                    b: (y + h).ceil() + pad,
-                },
-                pad,
-            )?;
+            // The compatibility pass rounds outward to whole texels. Rounding
+            // both neighbors can consume nearly two extra pixels in a slot.
+            let cut = if exact {
+                Rect { l: x, t: y, r: x + w + pad, b: y + h + pad }
+            } else {
+                Rect { l: x.floor(), t: y.floor(), r: (x + w).ceil() + pad, b: (y + h).ceil() + pad }
+            };
+            room.subtract(cut, pad)?;
         }
         Some(room)
     }
@@ -78,11 +77,19 @@ impl Space {
         scale: f64,
         pad: f64,
         rotate: bool,
+        anchor: Option<(f64, bool)>,
     ) -> Option<Vec<Placement>> {
         let mut space = Self(self.0.clone());
         let mut placed = Vec::with_capacity(charts.len());
         for chart in charts {
-            let [width, height] = chart.size.map(|x| (x * scale).ceil().max(1.) + pad);
+            let [width, height] = chart.size.map(|x| {
+                let span = x * scale;
+                if anchor.is_some() {
+                    span.max(1.) + pad
+                } else {
+                    span.ceil().max(1.) + pad
+                }
+            });
             let mut best = None;
             for rect in &space.0 {
                 for turn in [false, true] {
@@ -98,13 +105,27 @@ impl Space {
                     if a < 0. || b < 0. {
                         continue;
                     }
-                    let score = (a.min(b), a.max(b), rect.t, rect.l, turn, w, h);
+                    // On a partial repack a small chart can steal another's
+                    // only slot. Try each original home before shrinking.
+                    let (x, y, cost) = if let Some((side, tighten)) = anchor {
+                        let [u, v] = chart.min.map(|value| value * side);
+                        let x = u.clamp(rect.l, rect.l + a);
+                        let y = v.clamp(rect.t, rect.t + b);
+                        (
+                            if tighten { rect.l } else { x },
+                            if tighten { rect.t } else { y },
+                            (x - u).abs() + (y - v).abs() + if turn { pad } else { 0. },
+                        )
+                    } else {
+                        (rect.l, rect.t, 0.)
+                    };
+                    let score = (cost, a.min(b), a.max(b), y, x, turn, w, h);
                     if best.is_none_or(|old| score < old) {
                         best = Some(score);
                     }
                 }
             }
-            let (_, _, y, x, turn, w, h) = best?;
+            let (_, _, _, y, x, turn, w, h) = best?;
             placed.push(Placement { x, y, turn });
             space.subtract(
                 Rect {
@@ -152,7 +173,7 @@ pub(super) fn improve_skyline(
     if keep_size && bound < original * (1. - 1e-12) {
         return None;
     }
-    let space = Space::reserve(&[], pad, size)?;
+    let space = Space::reserve(&[], pad, size, false)?;
     let mut floor = baseline;
     let mut best = None;
     let mut order: Vec<_> = (0..charts.len()).collect();
@@ -177,7 +198,8 @@ pub(super) fn improve_skyline(
             } else {
                 (floor + ceiling) * 0.5
             };
-            if let Some(placed) = space.pack(order.iter().map(|&i| &charts[i]), scale, pad, rotate)
+            if let Some(placed) =
+                space.pack(order.iter().map(|&i| &charts[i]), scale, pad, rotate, None)
             {
                 let mut restored = vec![placed[0]; placed.len()];
                 for (&index, p) in order.iter().zip(placed) {

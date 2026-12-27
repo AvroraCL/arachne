@@ -131,16 +131,17 @@ export function planUVAtlas(file,{material,set=0,method,angle,rotate,margin,size
     !selection.some(ids=>ids?.length)||selection.some(ids=>!Array.isArray(ids)||ids.some(i=>!Number.isSafeInteger(i)||i<0))))
     throw Error('UV 岛选区无效');
   const flat=(id,type)=>accessorRange(file.doc,id,type,file.bin.length).flatValues(file.bin);
+  const localReport=preview&&compact&&!!selection&&selection.reduce((n,ids)=>n+ids.length,0)<=256;
   const input=targets.map(({node,part},i)=>{
     const {POSITION,[coordinate(set)]:uvId}=part.attributes;
     const positions=flat(POSITION,'VEC3'),uv=flat(uvId,'VEC2');
     const indices=part.indices==null?Array.from({length:positions.length/3},(_,j)=>j):rows(file,part.indices,'SCALAR',true);
     const groups=file.doc.accessors[POSITION].extras?.arachneVertexGroups;
-    const matrix=method==='unwrap'||normalize||correct||share?worldMatrix(file.doc,node).elements:undefined;
+    const matrix=method==='unwrap'||normalize||correct||share||localReport?worldMatrix(file.doc,node).elements:undefined;
     return {part,positions,indices,groups,uv,matrix,selected:selection?.[i],seams:part.extras?.arachneSeams};
   });
   const {coords,count,area,fixed,adjusted,report}=packedUVAtlas({parts:input,margin,size,rotate,angle:method==='unwrap'?angle:null,
-    normalize,keepSize,correct,repair,share,recover,compact,report:preview&&(method==='unwrap'||share||repair)});
+    normalize,keepSize,correct,repair,share,recover,compact,report:preview&&(method==='unwrap'||share||repair||localReport)});
   if(preview)return {coords:coords.map(a=>Array.from({length:a.length/2},(_,i)=>[a[i*2],a[i*2+1]])),
     count,area,...fixed&&{fixed},...adjusted&&{adjusted},...report&&{report}};
   return targets.map(({node,primitive},i)=>{

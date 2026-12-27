@@ -485,14 +485,14 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
         if charts.len() > 4096 || stationary.len() > 8192 {
             return Err("局部布局过于复杂，请分批选择或改为全部打包");
         }
-        Some(Space::reserve(&stationary, pad, size).ok_or("空闲区域过碎，请减小间距或改为全部打包")?)
+        Some(Space::reserve(&stationary, pad, size, false).ok_or("空闲区域过碎，请减小间距或改为全部打包")?)
     };
     let (mut lo, mut hi) = (0., longest_side / extent);
     let mut result = None;
     for _ in 0..if req.keep_size { 1 } else { 22 } {
         let scale = if req.keep_size { longest_side } else { (lo + hi) * 0.5 };
         let placed = if let Some(space) = &reserved {
-            space.pack(charts.iter(), scale, pad, req.rotate)
+            space.pack(charts.iter(), scale, pad, req.rotate, None)
         } else {
             place(&charts, scale, pad, req.rotate, size)
         };
@@ -521,11 +521,38 @@ fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
             result = Some(placed);
         }
     }
+    // Reuse the original chart slots in a second pass. The projected or
+    // normalized chart origins no longer describe their locations, so only
+    // try this on plain packs of existing islands.
+    let nearby = req.compact && req.size.is_some() && req.angle.is_none()
+        && !req.normalize && !req.correct && charts.len() <= 256 && lo < longest_side;
+    if nearby {
+        if let Some(reserved) = &reserved {
+            let exact = Space::reserve(&stationary, pad, size, true);
+            let space = exact.as_ref().unwrap_or(reserved);
+            let mut upper = longest_side;
+            for i in 0..if req.keep_size { 1 } else { 10 } {
+                let scale = if i == 0 { longest_side } else { (lo + upper) * 0.5 };
+                // Try the corner of each containing slot first. A second
+                // pass may keep interior positions if this crowds a neighbor.
+                let placed = [true, false].into_iter().find_map(|tight| {
+                    space.pack(charts.iter(), scale, pad, req.rotate, Some((longest_side, tight)))
+                });
+                if let Some(placed) = placed {
+                    lo = scale;
+                    result = Some(placed);
+                } else {
+                    upper = scale;
+                }
+                if upper <= lo * 1.0001 { break; }
+            }
+        }
+    }
     // Correction preserves chart area. Prefer the existing density over
     // filling empty space. When a bounding box forces a reduction, also try
     // the real gaps between fixed islands and keep the better result.
     let preserve = req.repair || req.share;
-    let try_gap = (preserve && lo < longest_side)
+    let try_gap = ((preserve || nearby && charts.len() <= 8) && lo < longest_side)
         || (req.keep_size && req.size.is_some() && charts.len() == 1 && result.is_none());
     let mut scales = None;
     let grid = (try_gap && !stationary.is_empty())

@@ -971,3 +971,24 @@ test('compact placement can use cavities with rotation disabled and preserve the
     await assert.rejects(run({...baseline,compact:'1'}),/布局参数/);
   }
 });
+
+test('partial compact packs use fractional room without changing locked corners or shrinking detail',async()=>{
+  const {uvAtlas}=await import('../public/uv-selection-geometry.mjs');
+  const rectangle=(x,w,selected)=>({
+    uv:[[x/512,1/16],[(x+w)/512,1/16],[(x+w)/512,15/16],[x/512,15/16]],
+    positions:[[0,0,0],[w,0,0],[w,224,0],[0,224,0]],indices:[0,1,2,0,2,3],
+    islands:[0,0],selected
+  });
+  const locked=rectangle(208.375,295,[]);
+  const moving=rectangle(8.125,192.25,[0]);
+  const op={parts:[moving,locked],size:[512,256],margin:8,rotate:false,keepSize:true};
+  assert.throws(()=>uvAtlas(op),/原尺寸/);
+  const local=uvAtlas({...op,compact:true});
+  assert.equal(local.count,1);
+  assert.equal(local.fixed,1);
+  assert.deepEqual(local.coords[1],locked.indices.map(i=>locked.uv[i]));
+  assert.equal(local.coords[0][0][0]*512,8);
+  assert.equal((local.coords[0][1][0]-local.coords[0][0][0])*512,192.25);
+  assert.ok((local.coords[1][0][0]-local.coords[0][1][0])*512>=8);
+  assert.throws(()=>uvAtlas({...op,compact:true,margin:9}),/原尺寸/);
+});

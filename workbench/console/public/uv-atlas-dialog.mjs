@@ -39,7 +39,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
           ${unwrap?'<label>切分角度 (°)<input name="angle" type="number" min="1" max="85" required></label>':''}
           ${unwrap?'<button type="button" name="lowStretch" title="将切分角度降至最多 48°，关闭整岛比例校正。可能产生更多 UV 岛。">低拉伸预设</button>':''}
           <label>岛间距 (px)<input name="margin" type="number" min="1" max="128" required></label>
-          ${targeted?'':'<label title="完整布局含 2 至 256 个岛时，额外比较空隙中的排列，仅在可容纳更大布局时采用">紧凑打包<input type="checkbox" name="compact"></label>'}
+          ${targeted?'':'<label title="完整布局比较不同排列，局部打包尝试复用原空位，最多处理 256 个移动岛">紧凑打包<input type="checkbox" name="compact"></label>'}
           <label>允许旋转<input type="checkbox" name="rotate"></label>
           <label title="按三维表面的实际比例，整体校正每个岛的拉伸和倾斜">校正岛比例<input type="checkbox" name="correct"></label>
           <label title="相同的表面面积分配相同的贴图面积">统一纹素密度<input type="checkbox" name="normalize"></label>
@@ -108,10 +108,6 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
     if(!form.checkValidity()){output.textContent='请检查输入范围';return;}
     output.textContent='正在计算布局…';
     const op={type:'uvAtlas',method,material,size,margin:fields.margin.valueAsNumber,rotate:fields.rotate.checked};
-    if(fields.compact){
-      fields.compact.closest('label').hidden=!!(partial||protect);
-      if(!partial&&!protect&&fields.compact.checked)op.compact=true;
-    }
     if(partial)op.selection=selection;
     if(repair)op.repair=true;
     if(protect){
@@ -153,6 +149,11 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
       op.keepSize=fields.keepSize.checked;
     }
     op.normalize=!targeted&&fields.normalize.checked;op.correct=targeted||fields.correct.checked;
+    if(fields.compact){
+      const hidden=!!op.selection&&(unwrap||op.correct||op.normalize);
+      fields.compact.closest('label').hidden=hidden;
+      if(!hidden&&fields.compact.checked)op.compact=true;
+    }
     if(fields.recover){
       fields.recover.closest('label').hidden=!op.share;
       fields.recover.disabled=!!op.keepSize;
@@ -179,7 +180,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
           form.querySelector('.uv-atlas-warning').textContent+='高拉伸面增加，建议减小切分角度。';
         if(result.report?.length){
           showAtlasReport(report,result.report,layout,result.coords,canvas);
-          if(op.share&&result.report.some(({density:[a,b]})=>b<a)){
+          if((op.compact||op.share)&&!op.keepSize&&result.report.some(({density:[a,b]})=>b<a)){
             form.querySelector('.uv-atlas-warning').textContent+='部分岛平均密度降低，勾选保持原尺寸可禁止缩小。';
           }
         }
@@ -188,7 +189,18 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
           output.append(document.createElement('br'),percent<1?'校正后面积不足原来的 1%':'校正后面积约为原来的 '+percent+'%');
           if(percent<100)form.querySelector('.uv-atlas-warning').textContent+='岛面积缩小，贴图细节可能减少。';
         }
-        canvas.style.opacity='1';ready={op,protect};apply.disabled=false;
+        canvas.style.opacity='1';
+        if(op.compact&&op.selection&&result.coords.every((points,p)=>{
+          const {vertices,corners}=layout[p];
+          return points.every(([u,v],i)=>{
+            const [x,y]=vertices[corners[i]];
+            return Math.fround(u)===x&&Math.fround(v)===y;
+          });
+        })){
+          output.textContent='当前布局已符合间距，无需移动';
+          return;
+        }
+        ready={op,protect};apply.disabled=false;
       }catch(e){if(id===ticket){output.textContent='';error.textContent=e.message;}}
     },120);
   }

@@ -89,7 +89,7 @@ try{
   travel(id,saved.revision,'undo');
   assert.deepEqual(readUVLayout(await source(read(id)),material).layout.map(corners),layout.map(corners));
   const {stitchUVIsland,stitchCandidates}=await import('../public/uv-stitch.mjs');
-  const {transferAtlasPins}=await import('../public/uv-pins.mjs');
+  const {transferAtlasPins,pinnedCharts}=await import('../public/uv-pins.mjs');
   for(const [dims,count] of [[size,67],[[8192,2048],58]]){
     const {hits,complete}=stitchCandidates(mesh,dims);
     assert.ok(complete);assert.equal(hits.length,count);
@@ -178,6 +178,47 @@ try{
   assert.deepEqual(readUVLayout(newFile,material).layout.map(corners),expected.coords.map(p=>p.map(v=>v.map(Math.fround))));
   travel(id,compactDoc.revision,'undo');
   assert.deepEqual(readUVLayout(await source(read(id)),material).layout.map(corners),layout.map(corners));
+  // The old greedy packer loses track of still-usable slots when a smaller
+  // chart is placed first. In the original 8K layout all 78 islands already
+  // have room for an 8 px gap, even when most of the layout is locked.
+  function localSelection(indices){
+    let i=0;
+    return layout.map(p=>{
+      const chosen=new Set();
+      for(const v of p.islands)if(indices.has(mesh.triangles[i++].island))chosen.add(v);
+      return [...chosen];
+    });
+  }
+  const locked=new Set(mesh.groups[3][16]);
+  const protect=pinnedCharts({layout,pins:locked});
+  assert.equal(protect.count,1);
+  for(const ids of [[7],[14,15],[1,2,3,4,5]]){
+    const selection=protect.selection(localSelection(new Set([...ids,16])));
+    const op={...exact,selection,compact:true};
+    if(ids.length>1)assert.throws(()=>planUVAtlas(file,{...op,compact:false},true),/原尺寸/);
+    else assert.throws(()=>planUVAtlas(file,{...op,size},true),/原尺寸/);
+    const local=planUVAtlas(file,op,true);
+    assert.equal(local.count,ids.length);
+    assert.equal(local.fixed,78-ids.length);
+    assert.equal(local.report.length,ids.length);
+    for(const {density:[before,after]} of local.report)assert.equal(before,after);
+    const before=read(id);
+    await editProjectMesh(before,{operation:op,revision:before.revision});
+    const saved=read(id),savedFile=await source(saved),changed=readUVLayout(savedFile,material).layout;
+    assert.equal(saved.revision,before.revision+1);
+    assert.equal(inspect(savedFile).overlap.length,0);
+    assert.deepEqual(changed.map(corners),local.coords.map(p=>p.map(v=>v.map(Math.fround))));
+    assert.equal(transferAtlasPins(layout,changed,locked).size,locked.size);
+    for(const [k,p] of layout.entries()){
+      const out=corners(changed[k]);
+      for(const [j,point] of corners(p).entries()){
+        if(!selection[k].includes(p.islands[Math.floor(j/3)]))assert.deepEqual(out[j],point);
+      }
+    }
+    travel(id,saved.revision,'undo');
+    assert.deepEqual(readUVLayout(await source(read(id)),material).layout.map(corners),layout.map(corners));
+  }
+  console.log('PASS M-01 original-size 8K partial packs, fixed neighbors and one-step undo');
   console.log('PASS M-01 compact rectangular and square pack, unwrap and 8K original scale');
   console.log('PASS M-01 stitch and undo',edge,peer,stitch.angle,stitch.scale);
   console.log('PASS M-01 paired correction, area x'+(candidate.area/baseline.area).toFixed(3),candidate.report);
