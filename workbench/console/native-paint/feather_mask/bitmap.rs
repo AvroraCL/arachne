@@ -4,6 +4,7 @@
 //! brush strokes. Keep exactly one or two bytes per source sample.
 use super::{texel, DocumentMask, MaskProjection, MaskWarpStep, DEFAULT_MASK_SPACE};
 use crate::document_png;
+mod grid;
 mod wide;
 use indexmap::IndexMap;
 use serde::Deserialize;
@@ -68,7 +69,14 @@ impl BitmapCache {
     }
 }
 
-pub(crate) struct Bitmap {
+pub(crate) struct Bitmap(Backing);
+
+enum Backing {
+    Full(Full),
+    Grid(Vec<f32>),
+}
+
+struct Full {
     plane: Arc<Plane>,
     rect: [f64; 4],
     inverted: bool,
@@ -119,16 +127,18 @@ impl Bitmap {
         raw: &Value,
         assets: &IndexMap<String, PathBuf>,
         cache: Option<&std::cell::RefCell<BitmapCache>>,
+        mask: Option<&super::AuthoredMask>,
     ) -> Result<Option<Self>> {
         let Some(value) = raw.get("maskRaster") else {
             return Ok(None);
         };
+        let record = Record::deserialize(value)?;
         let Record {
             asset,
             rect,
             inverted,
             channel,
-        } = Record::deserialize(value)?;
+        } = record;
         if !rect.iter().all(|x| x.is_finite() && x.abs() <= 32.0)
             || rect[0] >= rect[2]
             || rect[1] >= rect[3]
@@ -145,6 +155,23 @@ impl Bitmap {
             let mut reader = document_png::open_raster(path)?;
             let (w, h) = reader.info().size();
             let wide = reader.output_color_type().1 == png::BitDepth::Sixteen;
+            if let Some(mask) = mask.filter(|mask| {
+                cache.is_none()
+                    && mask.current == DEFAULT_MASK_SPACE
+                    && mask.warps.is_empty()
+                    && (1..=8192).contains(&w)
+                    && (1..=8192).contains(&h)
+                    && reader.info().animation_control.is_none()
+                    && !reader.info().interlaced
+                    && mask.grid[0] <= 1024
+                    && w as usize * h as usize >= 16 * mask.grid[0].pow(2)
+            }) {
+                return Ok(Some(Self(Backing::Grid(grid::read(
+                    &mut reader,
+                    mask,
+                    record,
+                )?))));
+            }
             let pixels = if wide {
                 Self::decode::<2>(&mut reader, channel, false)?.into_flattened()
             } else {
@@ -169,13 +196,22 @@ impl Bitmap {
             }
             plane
         };
-        Ok(Some(Self {
+        Ok(Some(Self(Backing::Full(Full {
             plane,
             rect,
             inverted,
-        }))
+        }))))
     }
+}
 
+#[inline]
+fn taps(value: f64, len: usize) -> (usize, usize, f32) {
+    let f = (value * len as f64 - 0.5).clamp(0., (len - 1) as f64);
+    let a = f as usize;
+    (a, (a + 1).min(len - 1), (f - a as f64) as f32)
+}
+
+impl Full {
     #[inline]
     fn sample(&self, (u, v): (f64, f64), outside: f32) -> f32 {
         let [left, top, right, bottom] = self.rect;
@@ -183,13 +219,8 @@ impl Bitmap {
             return outside;
         }
         let [w, h] = self.plane.size;
-        let pos = |value: f64, len: usize| {
-            let f = (value * len as f64 - 0.5).clamp(0., (len - 1) as f64);
-            let a = f as usize;
-            (a, (a + 1).min(len - 1), (f - a as f64) as f32)
-        };
-        let (x, x1, tx) = pos((u - left) / (right - left), w);
-        let (y, y1, ty) = pos((v - top) / (bottom - top), h);
+        let (x, x1, tx) = taps((u - left) / (right - left), w);
+        let (y, y1, ty) = taps((v - top) / (bottom - top), h);
         let read = |i: usize| {
             let p = &self.plane.pixels;
             if self.plane.wide {
@@ -211,7 +242,9 @@ impl Bitmap {
             value
         }
     }
+}
 
+impl Bitmap {
     // Same lifetime and bounds as DocumentMask::replay. No editable layer
     // metadata needs to cross the external drawing-mask ABI.
     pub(super) unsafe fn fill(
@@ -221,17 +254,26 @@ impl Bitmap {
         query: impl Fn(usize) -> isize,
         output: &mut [f32],
     ) {
+        let full = match &self.0 {
+            Backing::Grid(values) => {
+                for (index, weight) in output.iter_mut().enumerate() {
+                    *weight = values[query(index) as usize];
+                }
+                return;
+            }
+            Backing::Full(full) => full,
+        };
         if steps.is_empty() && plan.current == DEFAULT_MASK_SPACE {
             let side = plan.grid[0];
             for (index, weight) in output.iter_mut().enumerate() {
                 let id = query(index) as usize;
-                *weight = self.sample(texel(plan.grid, id % side, id / side), plan.base);
+                *weight = full.sample(texel(plan.grid, id % side, id / side), plan.base);
             }
         } else {
             let mut projection =
                 unsafe { MaskProjection::new(plan.grid, plan.current, DEFAULT_MASK_SPACE, steps) };
             projection.coordinates((0..output.len()).map(query), |i, uv| {
-                output[i] = self.sample(uv, plan.base)
+                output[i] = full.sample(uv, plan.base)
             });
         }
     }
@@ -260,7 +302,12 @@ mod tests {
         copy["maskRaster"]["rect"] = json!([0.5, 0., 1., 1.]);
         let mut alpha = layer.clone();
         alpha["maskRaster"]["channel"] = json!("alpha");
-        let open = |layer| Bitmap::open(layer, &assets, Some(&cache)).map(Option::unwrap);
+        let open = |layer| {
+            Bitmap::open(layer, &assets, Some(&cache), None).map(|b| match b.unwrap().0 {
+                Backing::Full(full) => full,
+                Backing::Grid(_) => unreachable!(),
+            })
+        };
         let first = open(&layer)?;
         let alternate = open(&alpha)?;
         fs::remove_file(path)?;
@@ -273,7 +320,7 @@ mod tests {
         assert_eq!(placed.sample((0.25, 0.5), 0.), 0.);
         assert_eq!(placed.sample((0.75, 0.5), 0.), 1. - 38. / 255.);
         assert!(open(&alpha).is_err());
-        assert!(Bitmap::open(&layer, &assets, None).is_err());
+        assert!(Bitmap::open(&layer, &assets, None, None).is_err());
         Ok(())
     }
 }

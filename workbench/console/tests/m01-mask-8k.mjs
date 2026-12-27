@@ -125,7 +125,26 @@ try{
     if(name==='bounds')assert.equal(JSON.parse(reply).bounds[result.id]?.length,4);
   }
   console.log('PASS M-01 8K placed layer preview, hue and visible bounds');
-  const unadjusted=travel(id,adjusted.revision,'undo',1);
+  const masked=await runPaintCommands(adjusted,{revision:adjusted.revision,operations:[
+    op('addLayer',{kind:'pixel',layerId:'proof',patch:{maskEnabled:true,maskBase:0,maskFeather:1.25,
+      maskRaster:{asset:result.asset,rect:[0,0,1,1],channel:'alpha'}}}),
+    op('stroke',{layerId:'proof',target:'pixels',stroke:{uv:true,rect:[0,0,1,1],opacity:.9,color:'#6ff7cc',erase:false}})
+  ]});
+  const region=async(name,window)=>{
+    const input=imageDocumentInput(masked,{revision:masked.revision,documentId,window,
+      windowOnly:true,...(window.length===4?{sampleScope:'merged'}:{})});
+    await fs.writeFile(path.join(tmp.path,name+'.json'),JSON.stringify(input));
+    const reply=await livePaint(input);
+    assert.equal(reply[0],87);
+    return reply.subarray(1);
+  };
+  const proof=await region('maskWindow',[1920,1920,256]);
+  const point=await region('maskPoint',[2048,2048,1,1]);
+  const center=(128*256+128)*4;
+  assert.ok(proof.some(v=>v>0));
+  assert.deepEqual(proof.subarray(center,center+4),point);
+  console.log('PASS M-01 8K alpha mask, local brush window and single-point sample');
+  const unadjusted=travel(id,masked.revision,'undo',2);
   assert.deepEqual(board(unadjusted),board(next));
   const undone=travel(id,unadjusted.revision,'undo',1);
   assert.deepEqual(board(undone),board(doc));

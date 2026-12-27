@@ -3,6 +3,30 @@
 use super::{Channel, Result};
 use crate::document_png::RasterReader;
 
+#[inline]
+pub(super) fn coverage(p: &[u8], channel: Channel, key: Option<&[u8]>) -> u32 {
+    let channels = p.len() / 2;
+    let read = |i: usize| u32::from(u16::from_be_bytes([p[2 * i], p[2 * i + 1]]));
+    let a = if channels % 2 == 0 {
+        read(channels - 1)
+    } else if key == Some(p) {
+        0
+    } else {
+        65535
+    };
+    match channel {
+        Channel::Alpha => a,
+        Channel::Gray => {
+            let gray = if channels < 3 {
+                read(0)
+            } else {
+                (19595 * read(0) + 38470 * read(1) + 7471 * read(2) + 32768) >> 16
+            };
+            (gray * a + 32767) / 65535
+        }
+    }
+}
+
 pub(super) fn read<const N: usize>(
     reader: &mut RasterReader,
     channel: Channel,
@@ -18,25 +42,7 @@ pub(super) fn read<const N: usize>(
     samples.try_reserve_exact(w * h)?;
     let mut append = |row: &[u8]| {
         for p in row.chunks_exact(bytes) {
-            let read = |i: usize| u32::from(u16::from_be_bytes([p[2 * i], p[2 * i + 1]]));
-            let a = if channels % 2 == 0 {
-                read(channels - 1)
-            } else if key.as_deref() == Some(p) {
-                0
-            } else {
-                65535
-            };
-            let value = match channel {
-                Channel::Alpha => a,
-                Channel::Gray => {
-                    let gray = if channels < 3 {
-                        read(0)
-                    } else {
-                        (19595 * read(0) + 38470 * read(1) + 7471 * read(2) + 32768) >> 16
-                    };
-                    (gray * a + 32767) / 65535
-                }
-            };
+            let value = coverage(p, channel, key.as_deref());
             let shade = if inverted { 65535 - value } else { value } as u16;
             let mut out = [0; N];
             out.copy_from_slice(&shade.to_be_bytes());

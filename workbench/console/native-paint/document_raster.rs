@@ -1196,7 +1196,7 @@ impl Canvas<'_> {
         }
         let saved = raw["maskStrokes"].as_array().map_or(&[][..], Vec::as_slice);
         let strokes = decode_strokes::<MaskStroke>(saved)?;
-        let bitmap = crate::feather_mask::Bitmap::open(raw, self.assets, self.mask_cache)?;
+        let bitmap = crate::feather_mask::Bitmap::open(raw, self.assets, self.mask_cache, Some(&mask))?;
         if let [stroke] = strokes.as_slice() {
             if bitmap.is_none() && saved[0].get("strokeBlock").is_none() && transformed {
                 if let Some(rect) = stroke.geometry.plain_rectangle() {

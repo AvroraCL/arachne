@@ -158,7 +158,7 @@ test('panning reuses decoded source windows, respects the memory budget and free
   assert.equal(results[12],0);
 });
 
-test('downscaled placed PNGs match full Adam7 decoding for color, alpha and layout bounds',async t=>{
+test('small previews match full Adam7 decoding for placed images, bounds and mask taps',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'arachne-draft-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const width=1024,height=1024,pixels=Buffer.alloc(width*height*4);
@@ -188,6 +188,23 @@ test('downscaled placed PNGs match full Adam7 decoding for color, alpha and layo
       assert.ok(actual.some(v=>v!==0));
       assert.ok(actual.equals(render(adam)),'preview '+depth+' bits, '+rotation+'°');
       assert.deepEqual(render(normal,true),render(adam,true));
+    }
+    const mask={...base,id:'ink',kind:'pixel',maskEnabled:true,maskDensity:.71,maskBase:.31,
+      maskStrokes:[{uv:true,rect:[.50,.46,.53,.55],opacity:.57,value:.77}],
+      strokes:[{uv:true,rect:[0,0,1,1],opacity:.91,color:'#718aca',erase:false}]};
+    const read=(source,rect)=>preview({...cfg,assets:{source},
+      paint:{imageDocuments:{main:{...main,layers:[mask]}}},
+      ...(rect?{imageWindow:rect,imageWindowOnly:true}:{})});
+    for(const channel of ['gray','alpha']){
+      mask.maskFeather=channel==='gray'?1.7:0;
+      for(const rect of [[.1,.18,.84,.99],[-.8,-.6,1.25,1.86]]){
+        mask.maskRaster={asset:'source',channel,inverted:channel==='alpha',rect};
+        for(const region of [null,[1997,1931,101,99],[2023,2048,1,1]]){
+          const actual=read(normal,region);
+          assert.ok(actual.some(v=>v>0&&v<255));
+          assert.ok(actual.equals(read(adam,region)),channel+' mask '+depth+' bits at '+region);
+        }
+      }
     }
   }
   // Even a clipped source with unused scanlines must validate its PNG tail.
