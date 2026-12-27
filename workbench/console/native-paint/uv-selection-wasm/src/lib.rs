@@ -307,7 +307,13 @@ enum Request {
     Add { previous: Shape, next: Shape },
     Subtract { previous: Shape, next: Shape },
     Intersect { previous: Shape, next: Shape },
-    Transform { shape: Shape, transform: Transform, frame: Option<[f64; 4]> },
+    Transform {
+        shape: Shape,
+        transform: Transform,
+        frame: Option<[f64; 4]>,
+        #[serde(default, rename = "nativeUV")]
+        native_uv: bool,
+    },
 }
 
 #[derive(Serialize)]
@@ -385,7 +391,13 @@ fn combine(
 ) -> Result<Option<Selection>, &'static str> {
     let previous = previous.polygons()?;
     let next = next.polygons()?;
-    clip(&previous, &next, rule, None, false)
+    clip(&previous, &next, rule, None, ClipMode::Region)
+}
+
+enum ClipMode {
+    Region,
+    Transform,
+    NativeUV([f64; 4]),
 }
 
 fn clip(
@@ -393,7 +405,7 @@ fn clip(
     second: &Regions,
     rule: OverlayRule,
     feather: Option<u16>,
-    transformed: bool,
+    mode: ClipMode,
 ) -> Result<Option<Selection>, &'static str> {
     let mut overlay = FloatOverlay::<Point, i64>::from_subj_and_clip(first, second);
     let mut regions = overlay.overlay(rule, FillRule::NonZero);
@@ -418,17 +430,37 @@ fn clip(
         }
     }
     let too_small = bounds[2] - bounds[0] < MIN_EXTENT || bounds[3] - bounds[1] < MIN_EXTENT;
-    if transformed && too_small {
-        return Ok(None);
+    if too_small {
+        match mode {
+            ClipMode::Transform => return Ok(None),
+            ClipMode::NativeUV(frame) => {
+                // A one-pixel line in an 8K image can be narrower than the
+                // minimum edit rectangle. Pad the culling window only. Pixel
+                // coverage, fills and erasure use the original vector rings.
+                for i in 0..2 {
+                    if bounds[i + 2] - bounds[i] >= MIN_EXTENT {
+                        continue;
+                    }
+                    if frame[i + 2] - frame[i] < MIN_EXTENT {
+                        return Ok(None);
+                    }
+                    let start = (bounds[i] / MIN_EXTENT).floor() * MIN_EXTENT;
+                    let end = (bounds[i + 2] / MIN_EXTENT).ceil() * MIN_EXTENT;
+                    bounds[i] = start.clamp(frame[i], frame[i + 2] - MIN_EXTENT);
+                    bounds[i + 2] = end.clamp(frame[i] + MIN_EXTENT, frame[i + 2]);
+                }
+            }
+            ClipMode::Region => {}
+        }
     }
     if rings > MAX_RINGS || points > MAX_POINTS {
-        return Err(if transformed {
+        return Err(if !matches!(mode, ClipMode::Region) {
             "变换后的选区轮廓过于复杂"
         } else {
             "选区轮廓过于复杂，请减少套索节点或拆分操作"
         });
     }
-    if too_small {
+    if too_small && matches!(mode, ClipMode::Region) {
         return Ok(None);
     }
     Ok(Some(Selection {
@@ -443,7 +475,7 @@ fn edit(request: Request) -> Result<Option<Selection>, &'static str> {
         Request::Add { previous, next } => combine(previous, next, OverlayRule::Union),
         Request::Subtract { previous, next } => combine(previous, next, OverlayRule::Difference),
         Request::Intersect { previous, next } => combine(previous, next, OverlayRule::Intersect),
-        Request::Transform { shape, transform, frame } => {
+        Request::Transform { shape, transform, frame, native_uv } => {
             // The visible image may occupy only part of the UV editing grid.
             let bounds = frame.unwrap_or([0., 0., 1., 1.]);
             if bounds.iter().any(|v| !(0.0..=1.0).contains(v))
@@ -455,7 +487,8 @@ fn edit(request: Request) -> Result<Option<Selection>, &'static str> {
             let mut regions = shape.polygons()?;
             transform.apply(&mut regions)?;
             let canvas = vec![vec![rectangle(bounds)]];
-            clip(&regions, &canvas, OverlayRule::Intersect, feather, true)
+            let mode = if native_uv { ClipMode::NativeUV(bounds) } else { ClipMode::Transform };
+            clip(&regions, &canvas, OverlayRule::Intersect, feather, mode)
         }
     }
 }

@@ -1,6 +1,6 @@
 import {uvDrawingName,drawingBoardPlan} from './uv-drawing-board.mjs';
 import {drawingDocumentLimit,transformUVSelection} from './uv-selection-geometry.mjs';
-import {documentClip} from './image-document-size.mjs';
+import {documentClip,editingSide} from './image-document-size.mjs';
 import {tileOrigin} from './uv-page-navigation.mjs';
 import {encodePins,decodePins} from './uv-pins.mjs';
 
@@ -84,7 +84,8 @@ function regionOnBoard(triangles,page,board,allowMask){
   const frame=documentClip(board),[l,t,r,b]=frame;
   const transform={pivot:[0,0],angle:0,scale:[w*(r-l),h*(b-t)],
     offset:[l+(x0-u)*(r-l),t+(y0-v)*(b-t)]};
-  const project=list=>transformUVSelection({rect:[0,0,1,1],regions:list},transform,frame);
+  const nativeUV=Math.max(board.width,board.height)>editingSide;
+  const project=list=>transformUVSelection({rect:[0,0,1,1],regions:list},transform,frame,nativeUV);
   const complex=e=>/轮廓过于复杂/.test(e.message);
   const limit='所选 UV 轮廓过于复杂，请减少面或岛，分批保存选区';
   try{return project(regions);}

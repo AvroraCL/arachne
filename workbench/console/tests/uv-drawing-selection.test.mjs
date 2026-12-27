@@ -120,3 +120,25 @@ test('Triangle recall tracks primitive order and never stores UV values in a pro
   const doc={width:8192,height:2048};
   assert.deepEqual(recallUVSelection(stored,result,pick,'board',doc),uvSelectionCommand(uvTopology(layout),pick,'board',doc));
 });
+
+test('An isolated 8K hairline keeps its vector footprint inside a valid edit window',()=>{
+  for(const [width,height] of [[8192,128],[128,8192],[8192,8192]]){
+    const board={width,height},vertical=width>=height;
+    for(const pixel of [0,1,776,777,8190,8191]){
+      const pos=pixel/8192,n=1/8192;
+      const mesh=uvTopology([vertical?quad(pos,0,n,1):quad(0,pos,1,n)]);
+      const {rect,regions}=command(mesh,{page:1001},board);
+      const axis=vertical?0:1;
+      const coords=regions.flat(2).map(v=>v[axis]);
+      near(Math.min(...coords),pos);
+      near(Math.max(...coords),pos+n);
+      near(rect[axis+2]-rect[axis],1/4096);
+      assert.ok(rect[axis]<=pos&&rect[axis+2]>=pos+n);
+      const paint={imageDocuments:{board:{...board,selections:[]}}};
+      imageDocumentOperation(paint,{op:'image',action:'saveSelection',documentId:'board',
+        patch:{name:'thin',rect,regions}});
+      assert.deepEqual(paint.imageDocuments.board.selections[0].regions,regions);
+      assert.throws(()=>command(mesh,{page:1001}),/没有可绘制区域/);
+    }
+  }
+});

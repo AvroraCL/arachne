@@ -310,7 +310,7 @@ fn clip_shapes(shapes: Vec<ClipShape>) -> Result<Option<super::Selection>, &'sta
         return Ok(None);
     }
     let grid = vec![vec![super::rectangle([0., 0., 1., 1.])]];
-    super::clip(&outlines, &grid, OverlayRule::Intersect, None, false)
+    super::clip(&outlines, &grid, OverlayRule::Intersect, None, super::ClipMode::Region)
 }
 
 #[derive(Serialize)]
