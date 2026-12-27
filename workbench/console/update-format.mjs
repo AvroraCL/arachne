@@ -18,8 +18,8 @@ export async function renameUpdate(from,to){
   for(let attempt=0;;attempt++){
     try{return await fs.rename(from,to);}
     catch(error){
-      if(attempt>=5||!['EBUSY','EPERM','EACCES'].includes(error.code))throw error;
-      await delay(25*2**attempt);
+      if(attempt>=10||!['EBUSY','EPERM','EACCES'].includes(error.code))throw error;
+      await delay(Math.min(25*2**attempt,500));
     }
   }
 }

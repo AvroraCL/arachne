@@ -9,11 +9,20 @@ const empty={version:APP_VERSION,enabled:false,settings:defaults,phase:'idle',hi
 const option=s=>Object.fromEntries(Object.keys(defaults).map(k=>[k,s[k]??defaults[k]]));
 export function updateCenter({host,dir,root,version=APP_VERSION,locate=discover,transfer=stage}){
   let job=null,offer=null,progress={phase:'idle'},mutating=false,revision=0;
-  const save=async s=>{await atomic(stateFile(dir),s);revision++;};
+  // Polling must not open state.json while Windows is replacing it. Queue only
+  // the short JSON operations, never the download or slot verification.
+  let stateIO=Promise.resolve();
+  function serialize(operation){
+    const current=stateIO.then(operation);
+    stateIO=current.catch(()=>{});
+    return current;
+  }
+  const read=()=>serialize(()=>state(dir));
+  const save=s=>serialize(async()=>{await atomic(stateFile(dir),s);revision++;});
   const slots=path.join(dir,'slots');
 
   async function status(){
-    const snapshot=revision,s=await state(dir),history=[];
+    const snapshot=revision,s=await read(),history=[];
     for(const id of ['base',...await fs.readdir(slots).catch(()=>[])]){
       if(id!=='base'&&!uuid.test(id)||id===s.active)continue;
       try{const {version,notes,channel}=await slotInfo(dir,host,id);history.push({id,version,notes,channel});}catch{/* unusable; never offer untrusted slots */}
@@ -50,7 +59,7 @@ export function updateCenter({host,dir,root,version=APP_VERSION,locate=discover,
     report(0,full||source.offline?m.length:source.summary.bytes);
     await transfer({...source,dir,root,signal,progress:report,full});
     signal.throwIfAborted();
-    const current=await state(dir);allowed(current,m);
+    const current=await read();allowed(current,m);
     ensure(current.active===s.active&&current.channel===s.channel,'版本或渠道已变化');
     signal.throwIfAborted();
     current.checked=s.checked;
@@ -72,7 +81,7 @@ export function updateCenter({host,dir,root,version=APP_VERSION,locate=discover,
       try{await prepare(s,offer,signal);}
       catch(error){
         if(signal.aborted){
-          const current=await state(dir);
+          const current=await read();
           if(!current.pending)await save({...current,checked:s.checked});
         }
         throw error;
@@ -84,7 +93,7 @@ export function updateCenter({host,dir,root,version=APP_VERSION,locate=discover,
     ensure(!job&&!mutating,'正在处理更新');
     mutating=true;
     try{
-      const s=await state(dir);
+      const s=await read();
       ensure(!s.trial,'正在确认工作台启动，请稍候');
       switch(input.action){
         case 'configure':{
@@ -135,7 +144,7 @@ export function updateCenter({host,dir,root,version=APP_VERSION,locate=discover,
   }
   async function auto(){
     if(job||mutating)return;
-    const snapshot=revision,s=await state(dir);
+    const snapshot=revision,s=await read();
     if(snapshot===revision&&!job&&!mutating&&!s.pending&&!s.trial&&!s.locked&&['check','auto'].includes(s.mode)&&(!s.checked||Date.now()-s.checked>=86400000))
       return start(signal=>check(s,signal,true));
   }

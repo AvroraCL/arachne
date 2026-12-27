@@ -146,6 +146,34 @@ test('automatic staging survives brief locks on slot and pending state',async t=
   assert.equal((await boot(dir,host,'select'))?.buildId,m.buildId);
 });
 
+test('status polls cannot prolong an external state lock during replacement',async t=>{
+  await using tmp=await createTestRun('read-lock-');
+  const dir=tmp.path,file=stateFile(dir),{host,root}=await fixture(dir);
+  const service=updateCenter({host,root,dir,version:host.version});
+  await atomic(file,{active:'base',locked:true});
+  const rename=fs.rename,read=fs.readFile,locked=Promise.withResolvers();
+  let attempts=0,writing=false,overlaps=0;
+  t.mock.method(fs,'readFile',(src,...args)=>{
+    if(src===file&&writing)overlaps++;
+    return read(src,...args);
+  });
+  t.mock.method(fs,'rename',async(from,to)=>{
+    if(to!==file)return rename(from,to);
+    writing=true;
+    locked.resolve();
+    if(++attempts<=6)throw Object.assign(Error('sharing violation'),{code:'EPERM'});
+    await rename(from,to);
+    writing=false;
+  });
+  const change=service.action({action:'configure',channel:'stable',mode:'manual',mirror:'',backup:'',locked:false});
+  await locked.promise;
+  const [,a,b]=await Promise.all([change,service.status(),service.status()]);
+  assert.equal(overlaps,0);
+  assert.equal(a.settings.locked,false);
+  assert.equal(b.settings.locked,false);
+  assert.deepEqual((await fs.readdir(dir)).filter(name=>name.startsWith('state.')),['state.json']);
+});
+
 test('failed automatic preparation reports the error and permits a retry',async()=>{
   await using tmp=await createTestRun('retry-');
   const dir=tmp.path,{host,m,root,archive}=await fixture(dir);
