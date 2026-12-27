@@ -254,9 +254,12 @@ test('small previews match full Adam7 decoding for placed images, bounds and mas
     for(const warp of [{mode:'perspective',points:[[.22,.04],[.92,.12],[1,1],[0,1]]},
       {mode:'mesh',points},{mode:'smooth',u:[0,.5,1],v:[0,.5,1],points}]){
       layer.warp=warp;
-      const readWindow=source=>preview({...cfg,assets:{source},imageWindow:[1984,1920,177],imageWindowOnly:true});
       assert.ok(render(normal).equals(render(adam)),warp.mode+' preview at '+depth+' bits');
-      assert.ok(readWindow(normal).equals(readWindow(adam)),warp.mode+' tile at '+depth+' bits');
+      // A tilted 512px window consumes a quarter of the source area.
+      for(const side of [177,512]){
+        const readWindow=source=>preview({...cfg,assets:{source},imageWindow:[1984,1920,side],imageWindowOnly:true});
+        assert.ok(readWindow(normal).equals(readWindow(adam)),warp.mode+' tile '+side+' at '+depth+' bits');
+      }
       if(warp.mode!=='smooth'){
         // The explicit profile path forces the legacy full editing grid.
         // Use a small, rotated instance so all source quadrants can land

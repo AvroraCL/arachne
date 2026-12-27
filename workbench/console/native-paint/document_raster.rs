@@ -1483,13 +1483,15 @@ impl Canvas<'_> {
                         path, self.tile_cache.is_some(),
                     )?;
                     let size = [reader.info().width as usize, reader.info().height as usize];
-                    // The area ratio already bounds the longest possible
-                    // tile to 2048px. Include 1280px native zoom windows and
-                    // their effect margins instead of decoding a full 8K plane.
+                    // Include 1280px native windows and their effect margin.
+                    // A 4:1 source/window area ratio leaves 64 float RGBA
+                    // bytes per output tap for its 24-byte (id,u,v) record
+                    // plus row bins, including wide and portrait sources.
+                    let ratio = if warp.is_some() && self.grid[0] < self.grid[1] { 4 } else { 16 };
                     if (warp.is_some() || sample.is_none() && self.grid[0] == self.grid[1])
-                        && !reader.info().interlaced
+                        && !reader.info().interlaced && side <= 2048
                         && size.iter().all(|&n| n <= 8192)
-                        && size[0] * size[1] >= 16 * side * side
+                        && size[0] * size[1] >= ratio * side * side
                     {
                         if let Some(warp) = warp.as_ref() {
                             return placed_preview::warped(self, reader, stamp, authored, placement, warp, paint);
