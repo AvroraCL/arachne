@@ -12,7 +12,10 @@ import {renderPathTrace} from '../path-trace-render.mjs';
 
 await using tmp=await createTestRun('m01udim-');
 const sparse=process.argv.includes('--sparse');
-const renderUdimTiles=process.argv.includes('--render-tiles');
+const crossing=process.argv.includes('--crossing');
+const renderUdimTiles=process.argv.includes('--render-tiles')||crossing;
+const split=renderUdimTiles&&!crossing;
+assert.ok(!crossing||!sparse,'crossing fixture spans two adjacent tiles');
 const d=await openM01Fixture(tmp.path,process.argv.slice(2).find(arg=>!arg.startsWith('--')));
 const file=unpack(await fs.readFile(d.source.reviewSource));
 const writerGLB=writer(file.doc,file.bin),name=d.source.material;
@@ -20,8 +23,8 @@ let count=0;
 for(const m of file.doc.meshes)for(const p of m.primitives){
   if(file.doc.materials[p.material].name!==name)continue;
   const a=p.attributes,shift=count++%2;
-  a.TEXCOORD_0=writerGLB.attribute(rows(file,a.TEXCOORD_0,'VEC2').flatMap(([u,v])=>
-    sparse?[u+shift*9,v-50]:[u+shift,v]),'VEC2',5126);
+  a.TEXCOORD_0=writerGLB.attribute(rows(file,a.TEXCOORD_0,'VEC2').flatMap(([u,v],index)=>
+    sparse?[u+shift*9,v-50]:[u+(crossing&&count===1?index%2:shift),v]),'VEC2',5126);
 }
 assert.ok(count>=2);
 const bytes=writerGLB.finish(),input=path.join(tmp.path,'two.glb'),out=path.join(tmp.path,'atlas.glb');
@@ -35,12 +38,14 @@ const asset=sha(cyan);
 await fs.writeFile(path.join(tmp.path,'cyan.png'),cyan);
 await fs.writeFile(input,bytes);
 await fs.writeFile(cfg,JSON.stringify({model:{file:input,sha256:sha(bytes),uvSha256:''},revision:d.revision,out,textureSize:512,renderUdimTiles,
+  material:name,bake:{files:{},activeChannels:[]},textureRoot:tmp.path,textureSetBakes:{},
   assetFiles:{assetRoot:tmp.path,assets:{[asset]:{file:'cyan.png'}}},
   textureLayout:{[name]:{tiles:[{number:sparse?1501:1001,color:'#ff0000'},{number:sparse?1510:1002,asset,maps:{roughness:{color:'#808080'}}}]}}}));
-execFileSync(paintToolsExecutable(),['model-glb',cfg]);
+// Exercise the same verified bake delivery path used by renderPaintFrame.
+execFileSync(paintToolsExecutable(),[renderUdimTiles?'export-baked-glb':'model-glb',cfg]);
 const exported=unpack(await fs.readFile(out)),{doc,bin}=exported;
 const slots=doc.materials.flatMap((m,i)=>m.name===name?[i]:[]);
-assert.equal(slots.length,renderUdimTiles?2:1);
+assert.equal(slots.length,split?2:1);
 function texture(slot,key){
   const info=doc.materials[slot].pbrMetallicRoughness[key];
   const view=doc.bufferViews[doc.images[doc.textures[info.index].source].bufferView];
@@ -48,13 +53,17 @@ function texture(slot,key){
 }
 const image=texture(slots.at(-1),'baseColorTexture');
 const {width,height}=await image.metadata();
-console.log('M-01 UDIM',renderUdimTiles?'render tile':'atlas',width,height,'pixels');
-assert.deepEqual([width,height],[512,renderUdimTiles?512:256]);
+console.log('M-01 UDIM',split?'render tile':crossing?'crossing atlas':'atlas',width,height,'pixels');
+assert.deepEqual([width,height],[512,split?512:256]);
 const pixels=await image.removeAlpha().raw().toBuffer();
 const redStart=await texture(slots[0],'baseColorTexture').removeAlpha().raw().toBuffer();
 assert.deepEqual([...redStart.slice(0,3)],[255,0,0]);
-if(renderUdimTiles)assert.equal(sha(pixels),sha(detail),'every stripe survives');
-else assert.deepEqual([...pixels.slice(-3)],[0,255,255]);
+if(split)assert.equal(sha(pixels),sha(detail),'every stripe survives');
+else {
+  // The two sRGB samples 0 and 48 average to 32 in linear light.
+  for(let y=0;y<height;y++)for(let x=width/2;x<width;x++)assert.equal(pixels[(y*width+x)*3],32);
+  assert.deepEqual([...pixels.slice(-3)],[32,255,255]);
+}
 const roughness=await texture(slots.at(-1),'metallicRoughnessTexture').extractChannel(1).raw().toBuffer();
 assert.equal(roughness.at(-1),128);
 assert.equal(sha(await fs.readFile(input)),sha(bytes),'source GLB was not rewritten');
@@ -66,8 +75,8 @@ for(const [meshId,m] of doc.meshes.entries())for(const [index,p] of m.primitives
   const original=source.doc.meshes[meshId].primitives[index];
   const b=rows(source,original.attributes.TEXCOORD_0,'VEC2');
   assert.equal(p.material,slots[verified%slots.length]);
-  const skip=(verified%2)*((sparse?8:0)+(renderUdimTiles?1:0));
-  assert.ok(a.every(([u,v],i)=>Math.abs(u*(renderUdimTiles?1:2)+skip-b[i][0])<1e-6&&Math.abs(v-(sparse?50:0)-b[i][1])<1e-6));
+  const skip=(verified%2)*((sparse?8:0)+(split?1:0));
+  assert.ok(a.every(([u,v],i)=>Math.abs(u*(split?1:2)+skip-b[i][0])<1e-6&&Math.abs(v-(sparse?50:0)-b[i][1])<1e-6));
   assert.ok(a.every(([u,v])=>u>=0&&v>=0&&u<=1&&v<=1));
   verified++;
 }

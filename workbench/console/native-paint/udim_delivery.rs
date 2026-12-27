@@ -5,6 +5,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 #[path = "udim_delivery/grid.rs"]
 mod grid;
+#[path = "udim_delivery/reduce.rs"]
+mod reduce;
 use grid::Grid;
 
 #[derive(Deserialize)]
@@ -59,6 +61,7 @@ fn bake(
     textures: &mut Textures,
 ) -> Result<()> {
     let [cols, rows] = grid.size();
+    let max_side = tile_limit.unwrap_or(textures.side / cols.max(rows));
     let mut pbr: Object = field(material, "pbrMetallicRoughness")?.unwrap_or_default();
     for (key, channels) in [
         ("baseColorTexture", &["color", "alpha"][..]),
@@ -77,7 +80,8 @@ fn bake(
                 };
                 if let Some(b) = binding {
                     if let Some(img) = b.read(assets)? {
-                        pages.insert((tile.number, ch), img);
+                        // Binding alpha is an independent channel, not the color PNG's alpha.
+                        pages.insert((tile.number, ch), reduce::fit(img, max_side, ch, false));
                     }
                 }
             }
@@ -91,11 +95,15 @@ fn bake(
         if pages.is_empty() && (info.is_none() || tile_limit.is_some()) {
             continue;
         }
-        let original = info.as_ref().map(|v| textures.retained(v)).transpose()?;
+        let original = info
+            .as_ref()
+            .map(|v| textures.retained(v))
+            .transpose()?
+            .map(|img| reduce::fit(img, max_side, channels[0], channels[0] == "color"));
         // A tile in the render copy can keep its own native channel resolution.
         // In particular a constant on its own only needs one texel.
         let side = match tile_limit {
-            None => textures.side / cols.max(rows),
+            None => max_side,
             Some(limit) => pages
                 .values()
                 .chain(original.iter())
@@ -278,6 +286,11 @@ pub(super) fn apply(
                 variants.insert(tile, (index, local));
             }
         } else {
+            // Preserve authored overrides on the delivery copy even when
+            // no visible primitive samples them (e.g. a repainted instance).
+            for tile in &layout.tiles {
+                grid.retain_tile(tile.number);
+            }
             bake(&mut materials[slot], layout, &grid, None, assets, textures)?;
             if grid.identity() {
                 continue;

@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {existsSync} from 'node:fs';
+import {readFile,writeFile} from 'node:fs/promises';
+import path from 'node:path';
+import sharp from 'sharp';
+import {paintToolsPath} from '../paint-tools.mjs';
+import {writer,unpack,rows} from '../mesh-glb.mjs';
+import {createTestRun} from './test-run-directory.mjs';
+
+const sha=data=>createHash('sha256').update(data).digest('hex');
+
+test('sparse UDIMs preserve linear detail, local UVs and material bindings through native bake delivery',async t=>{
+  const exe=paintToolsPath();
+  if(!existsSync(exe))return t.skip('请先构建 Rust 工作台工具');
+  await using tmp=await createTestRun('udim-delivery-');
+  const file=name=>path.join(tmp.path,name);
+  const doc={asset:{version:'2.0'},scenes:[{nodes:[0]}],nodes:[{mesh:0}],materials:[{name:'A'}],
+    buffers:[{}],bufferViews:[],accessors:[]};
+  const mesh=writer(doc,Buffer.alloc(0));
+  doc.meshes=[{primitives:[0,9].map(u=>({material:0,attributes:{
+    POSITION:mesh.attribute([u,0,0,u+1,0,0,u,1,0],'VEC3',5126),
+    TEXCOORD_0:mesh.attribute([u,-50,u+1,-50,u,-49],'VEC2',5126)
+  }}))}];
+  const bytes=mesh.finish();
+  await writeFile(file('in.glb'),bytes);
+  const pattern=Buffer.alloc(512*512*3);
+  for(let i=3;i<pattern.length;i+=6)pattern.fill(255,i,i+3);
+  const png=await sharp(pattern,{raw:{width:512,height:512,channels:3}}).png().toBuffer();
+  await writeFile(file('stripe.png'),png);
+  for(const separate of [false,true]){
+    const out=file(separate?'trace.glb':'export.glb');
+    await writeFile(file('config.json'),JSON.stringify({
+      model:{file:file('in.glb'),sha256:sha(bytes),uvSha256:''},revision:1,out,textureSize:512,
+      material:'A',bake:{files:{},activeChannels:[]},textureRoot:tmp.path,textureSetBakes:{},
+      assetFiles:{assetRoot:tmp.path,assets:{[sha(png)]:{file:'stripe.png'}}},
+      textureLayout:{A:{tiles:[{number:1501,color:'#ff0000'},{number:1510,asset:sha(png)}]}},
+      ...(separate&&{renderUdimTiles:true})
+    }));
+    execFileSync(exe,['export-baked-glb',file('config.json')]);
+    const result=unpack(await readFile(out));
+    const {materials,meshes,bufferViews,images,textures}=result.doc;
+    assert.equal(materials.length,separate?2:1);
+    const [first,last]=meshes[0].primitives;
+    assert.equal(first.material,0);
+    assert.equal(last.material,separate?1:0);
+    assert.deepEqual(rows(result,last.attributes.TEXCOORD_0,'VEC2'),[[separate?0:.5,0],[1,0],[separate?0:.5,1]]);
+    const map=materials[last.material].pbrMetallicRoughness.baseColorTexture;
+    const view=bufferViews[images[textures[map.index].source].bufferView];
+    const {data,info}=await sharp(result.bin.subarray(view.byteOffset,view.byteOffset+view.byteLength))
+      .removeAlpha().raw().toBuffer({resolveWithObject:true});
+    assert.deepEqual([info.width,info.height],[512,separate?512:256]);
+    if(separate)assert.equal(sha(data),sha(pattern));
+    else {
+      assert.deepEqual([...data.subarray(0,3)],[255,0,0]);
+      assert.deepEqual([...data.subarray(-3)],[188,188,188]);
+    }
+  }
+  assert.equal(sha(await readFile(file('in.glb'))),sha(bytes));
+});

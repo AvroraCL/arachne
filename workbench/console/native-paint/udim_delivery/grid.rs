@@ -1,4 +1,5 @@
-//! Compact only whole rows and columns outside every UV accessor's bounds.
+//! Compact only whole rows and columns outside every UV accessor's bounds
+//! and without any authored tile in the delivery copy.
 //! Inside a primitive the transform stays affine, including triangles which
 //! span several otherwise empty tiles. V in a glTF file points down.
 #[derive(Default)]
@@ -57,6 +58,16 @@ impl Grid {
         }
     }
 
+    pub(super) fn retain_tile(&mut self, number: usize) {
+        let col = (number - 1001) % 10;
+        let row = (number - 1001) / 10;
+        for (axis, coordinate) in [(&mut self.cols, col), (&mut self.rows, row)] {
+            if let Err(pos) = axis.binary_search(&coordinate) {
+                axis.insert(pos, coordinate);
+            }
+        }
+    }
+
     pub(super) fn contains(&self, number: usize) -> bool {
         self.cols.contains(&((number - 1001) % 10)) && self.rows.contains(&((number - 1001) / 10))
     }
@@ -92,6 +103,16 @@ mod tests {
         assert!(!local.contains(1501));
         assert_eq!(local.remap([9.25, -49.5]), [0.25, 0.5]);
         assert_eq!(grid.include([[0.9, 0.5], [1.1, 0.5]].into_iter()), Ok(None));
+    }
+
+    #[test]
+    fn authored_but_unmapped_tiles_survive_delivery() {
+        let mut grid = Grid::tile(1002);
+        grid.retain_tile(1001);
+        grid.retain_tile(1001);
+        assert_eq!(grid.size(), [2, 1]);
+        assert_eq!(grid.remap([1., 0.]), [0.5, 0.]);
+        assert_eq!(grid.number(0, 0), 1001);
     }
 
     #[test]
