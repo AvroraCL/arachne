@@ -45,7 +45,7 @@ arachne project save --file design.json --output model.zip
 
 **旋钮方向**　用 `layout --islands --slot Dial --project ID --brief` 找圆盘。看 `world.normal` 区分正面与背面，`world` 沿用相机的 Y 向上坐标。圆盘的 `mm` 是两轴直径，四角没有可绘制表面。把端面的 `region` 和 `clock` 分别传给图层和 `ticks.clock`，设 `count` 为 1，`start`、`end` 都为 90 即指向三点钟。用 `view --project ID --focus Dial --views front --output dial.png` 单独查看物体。
 
-草稿状态下可继续使用 `studio run`。直接写入正式工程的 `material set` 需要先保存。
+草稿状态下可继续使用 `studio run`。只改一个填充层时，可用 `arachne material set --project ID --slot Shell --layer-id LAYER_ID --color "#92552f" --draft --if-revision N`。将 N 换成当前修订号。修改可撤销，正式工程保持原样。省略 `--draft` 会直接写入正式工程，此时需要先保存已有草稿。实例层请在材质面板同步修改，或先解除实例关联。
 
 ### 组装、剖面与材质检查
 
@@ -109,7 +109,12 @@ arachne part transform --archive scene.zip --output revised.zip --name Badge --n
 
 `part transform` 对 `--project` 和 `--archive` 均检查建模侧栏的变换锁。平移和绕支点旋转会先换算为父级局部变换，再按侧栏的 Z 向上坐标和默认 XYZ 欧拉顺序核对。如果任一物体将改变已锁定的轴值，整个命令取消，请改用其他轴或在侧栏解锁。随父级移动但局部坐标未变的子物体仍保留锁定。
 
-`part material --make-unique` 在工程中复制已有图层、材质节点、各 UDIM 瓦片和 UV 迁移记录。一次指定多个部件时，每个源材质生成一个副本，使用该源材质的选中部件共享副本。副本名取自首个实际使用它的选中部件。如果每个部件都需要不同的材质，请分次执行。副本内图层解除与原层的实例同步，原有实例之间仍同步。只改局部底色时，覆盖它的填充图层仍然有效。
+`part material --make-unique` 在工程中复制已有图层、材质节点、各 UDIM 瓦片和 UV 迁移记录。一次指定多个部件时，每个源材质生成一个副本，使用该源材质的选中部件共享副本。副本名取自首个实际使用它的选中部件。如果每个部件都需要不同的材质，请分次执行。副本内图层解除与原层的实例同步，原有实例之间仍同步。只改局部底色时，覆盖它的填充图层仍然有效。若能确认是独立的不透明底层填充覆盖了指定通道，回执的 `derived[].coveringFill` 会给出图层 ID 和通道。使用副本槽名和该 ID 一起定位图层，避免误改原槽。收到工程包时先用 `project open` 打开，并读取当前修订号。
+
+```sh
+arachne material set --project ID --slot "Shell · LeftFoot" --layer-id LAYER_ID --color "#92552f" --draft --if-revision N
+arachne material preview --project ID --slot "Shell · LeftFoot" --channel color --size 512 --output feet.png
+```
 
 同一个 ZIP 也可以直接派生材质，或用另一个部件的原点与局部轴作支点。每条命令写入一个新工程包。材质回执的 `bindings` 逐物体给出新槽与参数，`unchangedUsersOfSourceSlots` 列出继续使用原槽的物体。旋转角以度计，按局部轴的右手方向取正值。
 

@@ -4,6 +4,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {DATA} from './store.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
+import {layerChannelBlend} from './public/paint-channels.mjs';
 import {copyMaterialUsers,updateProjectGlb} from './model-registration.mjs';
 const execute=promisify(execFile);
 
@@ -23,6 +24,21 @@ async function checkLocks(receipt,locks){
     if(clipped.elements.some((v,i)=>!Number.isFinite(v)||Math.abs(v-after.elements[i])>1e-10*Math.max(1,Math.abs(v))))
       throw Error('物体「'+receipt.selected[index]+'」的变换轴已锁定。请调整变换或在建模侧栏解除对应轴锁定');
   }
+}
+
+// A material fork changes GLB factors, never the user's paint. Point to an
+// editable opaque base coat only when its coverage is unambiguous.
+function coveringFill(stack,request){
+  const fill=stack?.layers?.[0];
+  if(stack?.materialGraph||fill?.kind!=='fill'||fill.visible===false||fill.locked||
+     fill.opacity!==1||fill.parentId||fill.mask||fill.maskEnabled||fill.maskStrokes?.length||
+     fill.maskEffects?.length||fill.layerEffects?.length||fill.materialId||fill.instanceId||
+     fill.geometryMask||fill.surfaceBinding)return;
+  const channels=['color','roughness','metallic'].filter(key=>request[key]!=null&&
+    fill.channels?.[key]&&!fill.maps?.[key]&&!fill.documentMaps?.[key]&&
+    (fill.channelOpacity?.[key]??1)===1&&layerChannelBlend(fill,key)==='normal'&&
+    fill.values?.[key]!=null&&String(fill.values[key]).toLowerCase()!==String(request[key]).toLowerCase());
+  if(channels.length)return {layerId:fill.id,channels};
 }
 
 // The native command accepts paths only from the registered document and
@@ -66,6 +82,12 @@ export async function editRegisteredParts(doc,request,onCommit){
     // The workbench follows the exact GLB nodes resolved by Rust. Keep their
     // numeric IDs internal so the CLI receipt stays compact.
     const {nodeIds,lockFrames,forkUsers,...fields}=receipt;
+    for(const fork of fields.derived??[]){
+      const fill=coveringFill(saved.paint.textureSets?.[fork.name],request);
+      if(!fill)continue;
+      fork.coveringFill=fill;
+      fields.hint='底层填充覆盖了材质参数。可在打开的工程中用 material set --slot 槽名 --layer-id 图层ID --draft --if-revision 当前修订号 修改涂装。';
+    }
     onCommit?.({revision:saved.revision,nodeIds});
     return {...fields,project:saved.id,revision:saved.revision};
   }finally{await fs.rm(scratch,{recursive:true,force:true})}
