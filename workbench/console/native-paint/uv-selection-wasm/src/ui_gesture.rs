@@ -132,6 +132,15 @@ fn texture_stroke(v: &Value) -> Result<Vec<f64>> {
     number(&v["scale"], 1e-10, 1e10)?;
     let ms = path(&v["path"], 2)?;
     let mode = v.get("mode").map(text).transpose()?.unwrap_or("paint");
+    for (key, minimum) in [("opacity", 1), ("hardness", 0)] {
+        if let Some(value) = v.get(key) {
+            if (mode == "path" && key == "hardness")
+                || !value.as_u64().is_some_and(|n| (minimum..=100).contains(&n))
+            {
+                return Err(BAD);
+            }
+        }
+    }
     if (mode == "clone") != v.get("offset").is_some()
         || (mode == "path") != v.get("pattern").is_some()
         || (mode != "paint") != v.get("channels").is_some()

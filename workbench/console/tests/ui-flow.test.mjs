@@ -182,7 +182,10 @@ test('preflight checks the recorded clone donor, synchronized channels and path 
   const pattern={shape:'rivet',seed:123,tint:'#cdcdcd',angle:90,spacing:85,spread:0,gravity:300,
     smooth:true,nodes:[{source:'random',target:'tint',gain:1,period:2}]};
   const path={mode:'path',offset:undefined,pattern};
-  for(const patch of [{},smear,path])assert.doesNotThrow(()=>validate(patch));
+  for(const patch of [{},smear,path,{opacity:1,hardness:0},{...smear,hardness:50},{...path,opacity:70}])
+    assert.doesNotThrow(()=>validate(patch));
+  for(const patch of [{opacity:0},{opacity:1.25},{opacity:101},{hardness:-1},{hardness:null},{...path,hardness:50}])
+    assert.throws(()=>validate(patch));
   for(const patch of [{mode:'paint'},{mode:'eraser'}, {offset:[0,301]}, {offset:[-321,0]}, {offset:[11]},
       {channels:['color','color']},{channels:['roughness']},{channels:['color','other']},
       {...smear,path:[[0,.4,.5]]}, {mode:'smear'}, {...path,pattern:{...pattern,seed:-1}},

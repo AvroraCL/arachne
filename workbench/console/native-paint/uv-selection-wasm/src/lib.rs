@@ -227,6 +227,7 @@ mod texture_pages;
 mod coat_profile;
 mod path_brush;
 mod udim_stroke;
+mod udim_tip;
 mod surface_quality;
 mod ui_gesture;
 mod render_visibility;
@@ -2094,6 +2095,20 @@ mod wasm {
             Ok(stamps) => reply(&stamps),
             Err(error) => reply(&serde_json::json!({"error":error})),
         }
+    }
+
+    /// # Safety
+    /// RGBA storage contains width * height writable screen pixels.
+    #[no_mangle]
+    pub unsafe extern "C" fn udim_round_tip(
+        pointer: *mut [u8; 4], width: usize, height: usize,
+        x0: f64, y0: f64, x1: f64, y1: f64, radius: f64, hardness: u32, ink: u32,
+    ) -> bool {
+        if !(1..=8192).contains(&width) || !(1..=8192).contains(&height) {
+            return false;
+        }
+        let pixels = unsafe { std::slice::from_raw_parts_mut(pointer, width * height) };
+        super::udim_tip::draw(pixels, width, [x0, y0], [x1, y1], radius, hardness, ink)
     }
 
     /// # Safety

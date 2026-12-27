@@ -8,7 +8,7 @@ import {textureDisk} from '../texture-disk-cache.mjs';
 import {createDetailCache} from '../paint-detail-cache.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {applyProjectRender,restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
-import {reduceMaterial,projectUdimStroke,planTexturePages} from '../public/uv-selection-geometry.mjs';
+import {blendUdimTip,reduceMaterial,projectUdimStroke,planTexturePages} from '../public/uv-selection-geometry.mjs';
 import {tilePages} from '../public/texture-pager.mjs';
 import {readDetailPixels} from '../public/paint-live-view.mjs';
 import {tileMap,patchTiles,textureLayout,udimAt,tileFiles,proxySize} from '../public/texture-layout.mjs';
@@ -195,12 +195,28 @@ test('streamed PBR downsampling handles split rows and returns only the requeste
   assert.deepEqual(actual,reduceMaterial(input,1024,512));
 });
 
+test('a soft UDIM tip is independent of event density and overlapping passes',()=>{
+  const mask=()=>({width:18,height:9,data:new Uint8ClampedArray(18*9*4)});
+  const a=mask(),b=mask();
+  const line=(p,x,y)=>blendUdimTip(p,x,4.5,y,4.5,4,0,0x102030);
+  line(a,2.5,15.5);
+  line(b,2.5,9.5);line(b,9.5,15.5);line(b,9.5,9.5);
+  assert.deepEqual(a,b);
+  assert.deepEqual([0,1,2,3,4].map(y=>a.data[(y*18+9)*4+3]),[0,64,128,191,255]);
+  assert.deepEqual([...a.data.slice(4*(4*18+2),4*(4*18+3))],[16,32,48,255]);
+  assert.throws(()=>blendUdimTip(a,0,0,1,1,2,101,0));
+});
+
 test('one viewport footprint reaches all four UDIM corners with continuous coverage',()=>{
   const a=[0,0,0,1,.75,-.25],b=[8,0,0,1,1.25,-.25],c=[8,8,0,1,1.25,.25],d=[0,8,0,1,.75,.25];
   const mask={width:8,height:8,data:new Uint8Array(8*8*4).fill(255)};
   const faces=[1,...a,...b,...c,1,...a,...c,...d];
   const tiles=projectUdimStroke(512,new Float32Array(faces),mask);
   assert.deepEqual(tiles.map(t=>t.number),[1001,1002,1011,1012]);
+  const light=projectUdimStroke(512,new Float32Array(faces),mask,{opacity:45});
+  assert.equal(light.length,4);
+  for(const {runs} of light)for(let i=6;i<runs.byteLength;i+=7)assert.equal(runs.getUint8(i),115);
+  for(const opacity of [0,101])assert.throws(()=>projectUdimStroke(512,new Float32Array(faces),mask,{opacity}));
   for(const {number,runs} of tiles){
     const start=number%2?384:0,rows=new Set();
     for(let i=0;i<runs.byteLength;i+=7){

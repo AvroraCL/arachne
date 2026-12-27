@@ -16,6 +16,8 @@ struct Request {
     smear: Option<f64>,
     #[serde(default)]
     stamp: bool,
+    #[serde(default)]
+    opacity: Option<u8>,
 }
 
 const BIN: usize = 8;
@@ -148,6 +150,10 @@ fn spans(uv: [Point; 3], sizes: &[usize; 999]) -> impl Iterator<Item = Span> + '
 
 pub fn project(header: &[u8], triangles: &[u8], mask: &[u8]) -> Result<Vec<u8>, &'static str> {
     let r: Request = serde_json::from_slice(header).map_err(|_| INVALID)?;
+    let opacity = r.opacity.unwrap_or(100);
+    if !(1..=100).contains(&opacity) {
+        return Err(INVALID);
+    }
     let Request {
         width,
         height,
@@ -287,6 +293,11 @@ pub fn project(header: &[u8], triangles: &[u8], mask: &[u8]) -> Result<Vec<u8>, 
                     return None;
                 }
                 let alpha = mask[4 * (sy * width + sx) + 3];
+                // Opacity caps the entire stroke, not each event. Stamps
+                // retain channel-specific alpha until their individual blit.
+                let alpha = if opacity == 100 || r.stamp { alpha } else {
+                    ((u16::from(alpha) * u16::from(opacity) + 50) / 100) as u8
+                };
                 if alpha == 0 {
                     return None;
                 }
