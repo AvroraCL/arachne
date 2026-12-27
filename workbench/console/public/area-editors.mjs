@@ -1,3 +1,4 @@
+import {modelRecoveryNotice} from './model-compatibility.mjs';
 import {layerRail,libraryRail} from './property-rail.mjs';
 import {openInlineForm} from './popup-position.mjs';
 import {actionHints,modelAction} from './action-hints.mjs';
@@ -163,7 +164,13 @@ export function registerAreaEditors(registry,bridge){
     const guideLines=cameraGuidesOverlay.querySelector('path');
     cameraGuidesOverlay.setAttribute('aria-hidden','true');cameraGuidesOverlay.hidden=true;
     view.append(cameraGuidesOverlay);
-    stage.append(view,frameCaption,cameraHud,axis);frameCaption.hidden=true;
+    const recovery=el('div','viewport-recovery'),problem=el('span');
+    recovery.hidden=true;problem.setAttribute('role','alert');
+    const settings=button(studioSettings.locale==='en'?'Open Save & Recovery':'打开保存与恢复',()=>{
+      document.dispatchEvent(new CustomEvent('arachne:model-recovery'));
+    });
+    recovery.append(problem,settings);
+    stage.append(view,frameCaption,cameraHud,axis,recovery);frameCaption.hidden=true;
     const syncResolutionPicker=createResolutionPicker(cameraHudSize,bridge.renderSettings,signal);
     const controls=surfaceControls(view),elements=controls.elements;elements['brush-uv-radius'].closest('label').hidden=true;
     for(const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture']){
@@ -869,6 +876,11 @@ export function registerAreaEditors(registry,bridge){
     }
     viewportCache.connect(signal);
     const viewport=createViewport({host:view,viewportCache,clipRange:state.clipRange,orbitLocked:state.orbitLocked===true,axisRoot:axis,onAxisAlign:leaveCameraFrame,selectionCenter:()=>modeler.selectionCenter(),animateAxes:true,localUI:true,onRenderPreviewStatus:syncPreviewStatus,onStatus:(text,kind)=>{
+      if(view.dataset.state!=='error')recovery.hidden=true;
+      else if(kind==='error'){
+        const notice=modelRecoveryNotice(text,studioSettings.locale);
+        if(notice){problem.textContent=notice;recovery.hidden=false;}
+      }
       // Background texture updates must not erase selection or transform feedback.
       textureMessage=text;
       if(kind==='error'||kind==='restored'||view.dataset.state!=='ready')status.textContent=text;

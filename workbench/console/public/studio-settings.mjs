@@ -119,9 +119,9 @@ export function studioSettings(form,changed,recovery){
   function describeCheck({broken,found,total,proof,examples}){
     if(!broken)return tr('模型完整，已核对 '+total+' 个文件。','Model verified. Checked '+total+' files.');
     const files=examples.map(name=>name.replace(/^history\/([0-9a-f]{8})[0-9a-f]+\//,tr('历史 ','History ')+'$1/')).join(', ');
-    const issue=tr('缺失或已变化的文件共 '+broken+' 项','Missing or changed files: '+broken);
+    const issue=tr(broken+' 个文件异常',broken+' missing or changed '+(broken===1?'file':'files'));
     return issue+' ('+files+(examples.length<broken?'…':'')+') '+(proof?
-      tr('已找到全部匹配文件，可恢复为独立副本。','All files matched. Recover an independent copy.'):
+      tr('已找到全部匹配文件，可恢复为副本。','All files matched. Recover an independent copy.'):
       tr('仅找到 '+found+' 项，请打开完好的 .arcd 工程包。','Matched '+found+'. Open an intact .arcd archive.'));
   }
   async function submitRecovery(checkModel){
@@ -141,20 +141,23 @@ export function studioSettings(form,changed,recovery){
       if(check===generation){report=null;recoveryNote.textContent=e.message;}
     }finally{if(check===generation)recoveryBusy(false);}
   }
-  async function showRecovery(){
+  async function showRecovery(preferCurrent){
     const check=++generation;
     recoveryBar.hidden=true;choices.replaceChildren();recoveryNote.textContent='';
     try{
       const info=await recovery?.();
       if(check!==generation||!info)return;
       const add=(label,key)=>choices.add(new Option(label+new Date(+key.slice(0,13)).toLocaleString(),key));
+      const current=()=>choices.add(new Option(tr('当前工程','Current project'),'current'));
+      if(preferCurrent)current();
       for(const key of info.edits??[])if(key.endsWith('.pending'))add(tr('异常退出前 ','Before interruption '),key);
       if(info.draft)choices.add(new Option(tr('恢复草稿 ','Draft ')+new Date(info.draft).toLocaleString(),'draft'));
       for(const key of info.edits??[])if(key.endsWith('.saved'))add(tr('编辑备份 ','Edit backup '),key);
       for(const version of info.versions)add(tr('保存前 ','Before save '),version);
-      if(!info.draft)choices.add(new Option(tr('当前工程','Current project'),'current'));
+      if(!info.draft&&!preferCurrent)current();
       recoveryBar.hidden=false;
       resetReport();
+      if(preferCurrent&&savePanel.closest('dialog')?.open&&!savePanel.hidden)inspect.focus();
     }catch(e){if(check===generation)recoveryNote.textContent=e.message;}
   }
   const config=note(get('settings-plugins'),'');
@@ -177,9 +180,9 @@ export function studioSettings(form,changed,recovery){
     }
     profile.selectedIndex=0;changed();
   };
-  return {keys,limits,updateBudget,show(id){
+  return {keys,limits,updateBudget,show(id,preferCurrent){
     if(id==='plugins')void import('./extension-center.mjs').then(m=>m.showExtensionCenter());
-    if(id==='saving')void showRecovery();
+    if(id==='saving')void showRecovery(preferCurrent);
     if(id==='preview'){updateBudget();void storage.refresh();}
     if(id==='automation')logs.textContent=activity.join('\n')||'暂无操作记录';
   }};

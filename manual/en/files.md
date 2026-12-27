@@ -39,7 +39,7 @@ Clearing the recent list or removing an entry only changes the list. Moving a pr
 ## Recover the right thing
 
 - For an empty recent list, open the project picker. For a trashed project, restore its directory to the original location from the system trash and reopen the picker.
-- For a changed model, base image or historical projection, open Settings → Save & Recovery, choose the current project, draft or previous version and click Check Model. This searches local GLB registrations and projection history on demand. Once every damaged file matches its original checksum, click Recover a Copy to create an independent copy and leave the original untouched. If any match is missing, open an intact `.arcd` archive.
+- For a changed model, base image or historical projection, open Settings → Save & Recovery, choose the current project, draft or previous version and click Check Model. If a model warning appears in the viewport, select Open Save & Recovery there. This searches local GLB registrations and projection history on demand. Once every damaged file matches its original checksum, click Recover a Copy to create an independent copy and leave the original untouched. If any match is missing, open an intact `.arcd` archive.
 - If an old download lacks your changes, open the local project, check its date and export a fresh archive.
 - If an older app cannot read a newer project, keep the archive and open it in the version that saved it. App rollback only changes the runtime. [Check compatibility](install.html#s6)
 

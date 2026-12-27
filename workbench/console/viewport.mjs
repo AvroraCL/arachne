@@ -8,7 +8,7 @@ import {latestViewportBake} from './jobs.mjs';
 import {openViewportReadCache,planViewportState} from './public/uv-selection-geometry.mjs';
 import {verifyRegisteredViewport} from './model-binding.mjs';
 import {planProjectViewport,readViewportFiles} from './project-transaction.mjs';
-import {legacyBlendNotice,usesLegacyBlend} from './public/model-compatibility.mjs';
+import {legacyBlendNotice,usesLegacyBlend,registeredGlbChanged,registeredGlbMissing} from './public/model-compatibility.mjs';
 
 const work=new Map();
 const reads=new Map(),readCache=openViewportReadCache();
@@ -58,7 +58,13 @@ async function location(doc,{forTopology=false}={}){
   return planProjectViewport({operation:'location',windows,data:DATA,projectId:doc.id,reviewSource,bundle,material:material??null,native,
     registeredSha,legacySha,bound:doc.modeling?.binding,forTopology});
 }
-async function manifestAt(doc,{key,dir,file,modelUrl,cacheFiles}){
+// Reuse the hashed viewport file. The expected registration belongs to
+// this document and must be checked even when another document warmed the cache.
+function verifyModel(cache,sha){
+  if(cache.glbSource&&sha!==cache.registeredSha)throw Error(registeredGlbChanged);
+}
+async function manifestAt(doc,cache){
+  const {key,dir,file,modelUrl,cacheFiles}=cache;
   const bundle=doc.source.bundle;
   const stamps=await Promise.all(cacheFiles.map(stamp));
   const {modelSha256,metadata,topUp}=await cachedRead([dir,bundle??null],stamps,async()=>{
@@ -69,6 +75,7 @@ async function manifestAt(doc,{key,dir,file,modelUrl,cacheFiles}){
     }):null;
     return {modelSha256,metadata:modelSha256===null?null:report[0],topUp};
   });
+  if(modelSha256!==null)verifyModel(cache,modelSha256);
   const state=work.get(key);
   const baked=latestViewportBake(doc.id);
   const texture=planViewportState({operation:'manifest',projectId:doc.id,revision:doc.revision,
@@ -106,13 +113,14 @@ function launch(key,request,logFile,ready,failure){
 export async function startViewport(doc){
   const manifest=await viewportManifest(doc);
   if(manifest.status==='ready'||usesLegacyBlend(doc))return manifest;
-  throw Error(doc.source.format==='glb'?'已登记的 GLB 文件缺失':'模型格式不再支持，请导入 GLB');
+  throw Error(doc.source.format==='glb'?registeredGlbMissing:'模型格式不再支持，请导入 GLB');
 }
 async function topologyLocation(doc){
   const cache=await location(doc,{forTopology:true});
   if(!cache?.ready)return null;
   const {key,dir,file:baseline,glbSource:native}=cache;
   const modelSha256=await fingerprint(baseline);
+  verifyModel(cache,modelSha256);
   return {...planProjectViewport({operation:'topology',windows,dir,key,modelSha256,native,projectId:doc.id}),
     baseline,modelSha256,native};
 }
@@ -140,7 +148,9 @@ export async function viewportFile(doc,name,expectedKey){
   const cache=await location(doc);
   if(!cache?.ready&&usesLegacyBlend(doc))throw Object.assign(Error(legacyBlendNotice),{status:404});
   const {key,file,metadataFile}=cache;
-  return planProjectViewport({operation:'file',key,file,metadataFile,name,expectedKey});
+  const selected=planProjectViewport({operation:'file',key,file,metadataFile,name,expectedKey});
+  if(cache.glbSource&&selected===file)verifyModel(cache,await fingerprint(file));
+  return selected;
 }
 
 export async function registeredViewportModel(doc,{signal,renderVisibility}={}){

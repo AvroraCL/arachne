@@ -44,9 +44,9 @@ export function setupPaintSettings({snapshot,apply,canOpen,save=raw=>saveSetting
     new Option(item.textContent,item.dataset.autosaveMinutes)));
   const group=(prefs,control)=>control.dataset.group==='preferences'?prefs:prefs[control.dataset.group];
   let updates;
-  function showTab(id){
+  function showTab(id,preferCurrent=false){
     if(id==='updates')void (updates??=import('./updates.mjs').then(m=>m.setupUpdates())).then(refresh=>refresh());
-    custom.show(id);form.scrollTop=0;
+    custom.show(id,preferCurrent);form.scrollTop=0;
     lastTab=id;try{localStorage.setItem('arachne-settings-category',id);}catch{}
     for(const tab of tabs){const active=tab.dataset.settingsTab===id;tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;}
     for(const section of sections)section.hidden=section.dataset.settingsSection!==id;
@@ -108,7 +108,7 @@ export function setupPaintSettings({snapshot,apply,canOpen,save=raw=>saveSetting
     if(section)showTab(section.dataset.settingsSection);
     if(event.target.closest('details'))event.target.closest('details').open=true;
   },true);
-  async function open(){
+  async function open(recover=false){
     if(opening||!canOpen()||document.querySelector('dialog[open]'))return;
     opening=true;clearSearch();legacyTools=null;optIn.checked=false;importTools.hidden=true;
     usageRequest=null;$('settings-history-usage').textContent='';
@@ -124,11 +124,12 @@ export function setupPaintSettings({snapshot,apply,canOpen,save=raw=>saveSetting
     if(!canOpen()||document.querySelector('dialog[open]'))return;
     focusBefore=document.activeElement;
     document.querySelectorAll('.paint-menu[open]').forEach(menu=>menu.open=false);
-    baseline=snapshot();populate(baseline);storageNotice();message(issue);showTab(lastTab);
+    baseline=snapshot();populate(baseline);storageNotice();message(issue);showTab(recover?'saving':lastTab,recover);
     dialog.showModal();tabs.find(tab=>tab.dataset.settingsTab===lastTab).focus();
   }
   const close=()=>{if(!saving)dialog.close();};
-  $('open-settings').onclick=open;$('close-settings').onclick=close;$('cancel-settings').onclick=close;
+  document.addEventListener('arachne:model-recovery',()=>void open(true));
+  $('open-settings').onclick=()=>open();$('close-settings').onclick=close;$('cancel-settings').onclick=close;
   dialog.addEventListener('close',()=>{cover.cancel();message('');if(focusBefore?.isConnected)focusBefore.focus({preventScroll:true});});
   dialog.addEventListener('cancel',event=>{if(saving)event.preventDefault();else message('');});
   document.addEventListener('keydown',event=>{
