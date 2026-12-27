@@ -1,10 +1,10 @@
 name: Desktop compatibility and update candidates
 on:
   pull_request:
-    paths: ['workbench/**', 'examples/**', '.github/workflows/desktop-updates.yml', '.github/scripts/select-macos*.cjs']
+    paths: ['workbench/**', '.github/actions/native-cache/action.yml', 'examples/**', '.github/workflows/desktop-updates.yml', '.github/scripts/select-macos*.cjs']
   push:
     branches: [main]
-    paths: ['workbench/**', 'examples/**', '.github/workflows/desktop-updates.yml', '.github/scripts/select-macos*.cjs']
+    paths: ['workbench/**', '.github/actions/native-cache/action.yml', 'examples/**', '.github/workflows/desktop-updates.yml', '.github/scripts/select-macos*.cjs']
   workflow_dispatch:
     inputs:
       channel:
@@ -79,14 +79,9 @@ jobs:
       - name: Align macOS build and test deployment targets
         if: runner.os == 'macOS'
         run: echo "MACOSX_DEPLOYMENT_TARGET=14.0" >> "$GITHUB_ENV"
-      - name: Reuse Rust dependencies for desktop verification
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/native-cache
         with:
-          workspaces: workbench/console/native-paint
-          key: desktop-${{ matrix.os }}-${{ runner.arch }}
-          env-vars: MACOSX_DEPLOYMENT_TARGET
-          cache-bin: false
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          platform: ${{ matrix.os }}
       - run: node scripts/build-paint-kernel.mjs
       - run: node --test tests/update.test.mjs tests/animation.test.mjs
       - run: node tests/project-compatibility-integration.mjs

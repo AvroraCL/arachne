@@ -3,9 +3,9 @@ name: Windows desktop
 on:
   push:
     branches: [main]
-    paths: ['workbench/**', '.github/workflows/windows-desktop.yml']
+    paths: ['workbench/**', '.github/actions/native-cache/action.yml', '.github/workflows/windows-desktop.yml']
   pull_request:
-    paths: ['workbench/**', '.github/workflows/windows-desktop.yml']
+    paths: ['workbench/**', '.github/actions/native-cache/action.yml', '.github/workflows/windows-desktop.yml']
   workflow_dispatch:
 
 permissions:
@@ -35,6 +35,9 @@ jobs:
           npm ci
           python -m pip install -r requirements.txt
           npx --no-install playwright-core install --only-shell chromium
+      - uses: ./.github/actions/native-cache
+        with:
+          platform: windows-2025
       - name: Build drawing kernel
         working-directory: workbench/console
         run: node scripts/build-paint-kernel.mjs

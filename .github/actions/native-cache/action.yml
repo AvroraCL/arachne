@@ -1,0 +1,18 @@
+name: Native workbench dependencies
+description: Reuse compiled Cargo dependencies across desktop verification and packaging
+inputs:
+  platform:
+    description: Exact runner label, including the OS version
+    required: true
+runs:
+  using: composite
+  steps:
+    # Retain the original desktop matrix's key so existing caches stay warm.
+    # rust-cache also includes the compiler, Cargo manifests and lockfiles.
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        workspaces: workbench/console/native-paint
+        shared-key: desktop-${{ inputs.platform }}-${{ runner.arch }}-verify
+        env-vars: MACOSX_DEPLOYMENT_TARGET
+        cache-bin: false
+        save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}

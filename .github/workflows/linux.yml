@@ -4,6 +4,7 @@ on:
   push:
     paths: &inputs
       - '.github/workflows/linux.yml'
+      - '.github/actions/native-cache/action.yml'
       - 'workbench/**'
       - 'examples/**'
       - 'manual/**'
@@ -56,6 +57,9 @@ jobs:
           python -m pip install -r requirements.txt
           npm run install:chromium:linux
           npm run install:oidn
+      - uses: ./.github/actions/native-cache
+        with:
+          platform: ${{ matrix.os }}
       # Exercise the extracted bundle before any system Arachne is installed.
       - name: Build portable Linux archive
         run: npm run package:linux:portable
