@@ -131,6 +131,26 @@ pub(super) struct Sound {
     muted: bool,
     peaks: Vec<f64>,
     duration: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cut: Option<SoundCut>,
+}
+
+// Match the workbench decoder and WebCodecs mixer. Sample counts preserve
+// exact edit points when the user changes the animation frame rate.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SoundCut {
+    head: u32,
+    tail: u32,
+    fade_in: u32,
+    fade_out: u32,
+}
+impl SoundCut {
+    fn valid(&self, duration: f64) -> bool {
+        let frames = (duration * 48_000.).round() as u64;
+        let removed = u64::from(self.head) + u64::from(self.tail);
+        removed < frames && u64::from(self.fade_in) + u64::from(self.fade_out) <= frames - removed
+    }
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -334,6 +354,7 @@ impl Clip {
                 || a.start.unsigned_abs() > 100000
                 || !(0.0..=1.).contains(&a.volume)
                 || !(0.0..=86400.).contains(&a.duration)
+                || a.cut.as_ref().is_some_and(|cut| !cut.valid(a.duration))
                 || a.peaks.len() > 8192
                 || a.peaks.iter().any(|x| !(0.0..=1.).contains(x))
             {
@@ -723,6 +744,30 @@ impl Clip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sound_edits_keep_original_duration_and_fit_entire_fades() {
+        let mut raw = json!({"start":1,"end":48,"fps":24,"tracks":[],"sounds":[{
+            "id":"b".repeat(64),"name":"pulse","volume":0.5,"duration":0.1,
+            "start":-2,"peaks":[],"muted":false,"packed":true,
+            "cut":{"head":500,"tail":300,"fadeIn":2000,"fadeOut":2000}
+        }]});
+        let clip = Clip::read(raw.clone()).unwrap();
+        assert_eq!(serde_json::to_value(clip).unwrap()["sounds"], raw["sounds"]);
+        for (key, value) in [
+            ("head", json!(501)),
+            ("tail", json!(4300)),
+            ("fadeOut", json!(u32::MAX)),
+            ("fadeIn", json!(-1)),
+            ("fadeIn", json!(0.5)),
+        ] {
+            let mut invalid = raw.clone();
+            invalid["sounds"][0]["cut"][key] = value;
+            assert!(Clip::read(invalid).is_err());
+        }
+        raw["sounds"][0]["cut"] = json!({"head":0,"tail":4799,"fadeIn":0,"fadeOut":0});
+        assert!(Clip::read(raw).is_ok());
+    }
 
     #[test]
     fn fk_propagates_and_ik_reaches_without_stretching() {
