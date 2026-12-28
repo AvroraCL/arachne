@@ -306,10 +306,14 @@ export async function withSlotAssets(doc,request,action){
     });
   }finally{if(seeds)await fsp.rm(seeds.folder,{recursive:true,force:true});}
 }
+function primaryTextureEdit(doc,operation){
+  const {name,edit}=operation;
+  return processTextureSets({action:'edit',primary:doc.source.material,command:{keys:patchKeys(operation),name,
+    editOp:edit?.op,imageAction:edit?.action}});
+}
 function applyTextureSet(doc,operation,compact,seeds,registered,created){
   const {name,edit}=operation;
-  const primary=processTextureSets({action:'edit',primary:doc.source.material,command:{keys:patchKeys(operation),name,
-    editOp:edit?.op,imageAction:edit?.action}});
+  const primary=primaryTextureEdit(doc,operation);
   function applySlotEdit(target){
     if(edit.op==='instance'){
       fields(edit,['op','id','sourceSet']);
@@ -502,8 +506,33 @@ function addUvMask(fields,operation){
   fields.maskStrokes=[operation.stroke];
 }
 
+// CLI drawing appends independent fills. Keep wrapper and per-layer checks,
+// but enter the target stack once instead of validating it after every shape.
+// Placement, nested layers and UV1 overrides need their intermediate state.
+function appendOnlyFills(operations,registered){
+  const name=operations[0]?.name;
+  return typeof name==='string'&&operations[0].op==='textureSet'&&
+    !registered?.textureSlots[name]?.secondaryUv&&operations.every(o=>
+      o?.op==='textureSet'&&o.name===name&&o.edit?.kind==='fill'&&
+      (o.edit.op==='add'||o.edit.op==='addMasked')&&o.edit.parentId==null&&o.edit.placement==null);
+}
+
 function applyOperations(next,operations,registered,{compact=false,textureSeeds,created,root=next}={}){
   if(!Array.isArray(operations)||!operations.length||operations.length>128)throw Error('需要 1–128 条制作命令');
+  if(appendOnlyFills(operations,registered)){
+    const primary=primaryTextureEdit(next,operations[0]);
+    for(let i=1;i<operations.length;i++)primaryTextureEdit(next,operations[i]);
+    const edits=operations.map(o=>o.edit);
+    if(primary)operations=edits;
+    else{
+      const scoped=openSlotEdit(next,operations[0].name,registered,textureSeeds,true);
+      applyOperations(scoped,edits,undefined,{compact,created,root:next});
+      writeSlot(next,scoped);
+      // The scoped pass ordered and compacted the slot. Check shared bindings
+      // and the complete document once, as for a single texture-set edit.
+      return finishOperations(next,compact,[]);
+    }
+  }
   const p=next.paint,reproject=[];
   for(const o of operations){
     const {op,id,patch}=o;
@@ -729,6 +758,10 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds,
     throw Error('制作命令无效');
   }
   if(next===root&&operations.some(o=>o.op==='remove'||o.edit?.op==='remove'))unlinkSingletons(root.paint);
+  return finishOperations(next,compact,reproject);
+}
+function finishOperations(next,compact,reproject){
+  const p=next.paint;
   pinSurfaceInputs(next,{reproject});
   const stackOrder=validate(next,{checkPending:!compact});
   if(compact)compactPaintStrokes(p);
