@@ -155,6 +155,44 @@ test('non-retryable HTTP errors surface status and body', async () => {
   }
 });
 
+test('errors inside an HTTP 200 body or stream are reported', async () => {
+  let attempts = 0;
+  let reply;
+  const server = await withServer((req, res) => {
+    attempts++;
+    res.writeHead(200, {'content-type': reply.type});
+    res.end(reply.body);
+  });
+  const event = value => `data: ${JSON.stringify(value)}\n\n`;
+  const cases = [
+    ['application/json', JSON.stringify({error: {message: 'bad model', code: 400}}), /bad model/],
+    ['application/json', JSON.stringify({error: 'quota used up', choices: []}), /quota used up/],
+    ['text/event-stream', event({error: {message: 'bad model', code: 400}}), /bad model/],
+    ['text/event-stream', event({choices: [{delta: {content: '你好'}}]}) + event({error: {type: 'server_error'}}), /server_error/],
+  ];
+  try {
+    const provider = createProvider(baseConfig({baseUrl: server.base}));
+    for (const [type, body, message] of cases) {
+      reply = {type, body};
+      await assert.rejects(() => provider.chat([{role: 'user', content: 'hi'}], {onDelta: () => {}}), message);
+      const connection = await testProviderConnection(baseConfig({baseUrl: server.base}));
+      assert.equal(connection.ok, false);
+      assert.match(connection.error, message);
+    }
+    const retrying = createProvider(baseConfig({baseUrl: server.base, retries: 1}));
+    for (const [code, expected] of [[400, 1], [502, 2]]) {
+      attempts = 0;
+      reply = {type: 'text/event-stream', body: event({error: {message: 'failed', code}})};
+      await assert.rejects(() => retrying.chat([{role: 'user', content: 'hi'}], {onDelta: () => {}}), /failed/);
+      assert.equal(attempts, expected);
+    }
+    reply = {type: 'application/json', body: JSON.stringify({error: null, choices: [{message: {content: 'ok'}}]})};
+    assert.equal((await provider.chat([{role: 'user', content: 'hi'}], {})).content, 'ok');
+  } finally {
+    await server.close();
+  }
+});
+
 test('demo provider performs one read-only status tool call then summarizes', async () => {
   const provider = createProvider(baseConfig({provider: 'demo'}));
   const first = await provider.chat([{role: 'user', content: '看看状态'}], {});

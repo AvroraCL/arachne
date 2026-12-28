@@ -72,6 +72,15 @@ function buildToolSpecs(tools) {
   });
 }
 
+// 部分兼容服务以 HTTP 200 返回错误，错误信息放在响应体或流式数据块的 error 字段里。
+function throwIfErrorBody(data) {
+  if (!data?.error) return;
+  const {error} = data;
+  const text = String(typeof error === 'string' ? error : error.message || JSON.stringify(error)).slice(0, MAX_ERROR_TEXT);
+  const code = Number(error.code);
+  throw providerError(`模型服务返回错误：${text}`, code >= 400 && code < 600 ? code : null);
+}
+
 async function readJson(response) {
   const text = await response.text();
   if (!text) return {};
@@ -118,6 +127,7 @@ async function parseStreamingResponse(response, onDelta) {
     } catch {
       return;
     }
+    throwIfErrorBody(chunk);
     if (chunk.usage) state.usage = normalizeUsage(chunk.usage);
     const choice = chunk.choices?.[0];
     if (!choice) return;
@@ -180,6 +190,7 @@ async function parseStreamingResponse(response, onDelta) {
 }
 
 function parseJsonResponse(data) {
+  throwIfErrorBody(data);
   const choice = data.choices?.[0] || {};
   const message = choice.message || {};
   const entries = new Map();
