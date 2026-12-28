@@ -79,7 +79,7 @@ arachne image export-layered --project PROJECT --document IMAGE --output poster.
 
 点击顶栏「跟随智能体」旁的下拉箭头，可以查看当前工程名称、ID、工作台地址、当前修订和本次会话最近收到的 CLI 提交时间。开启后显示「等待提交」表示已连接但尚未收到修改。手动操作会暂停自动定位，仍能接收提交。断线时显示重连状态。只有同一服务的同一工程才会收到通知。
 
-先运行 `arachne project list --json`，把 `workbench.service` 的地址和工程 ID 与窗口对照。若 `workbench` 为 `null`，请检查 `dataDir`、`--data-dir` 或 `ARACHNE_DATA_DIR`。使用源码网页版时，在仓库根目录给每条命令加 `--data-dir workbench/console/data`，自定义目录按实际路径填写。
+先运行 `arachne project list --json`，把 `workbench.service` 的地址和工程 ID 与窗口对照。若 `workbench` 为 `null`，请检查 `dataDir`、`--data-dir` 或 `ARACHNE_DATA_DIR`。使用源码网页版时，请调用同一份源码构建的 `workbench/console/arachne`。若使用桌面版 CLI 连接源码工作台，在仓库根目录加 `--data-dir workbench/console/data`。
 
 下面用一个独立测试副本对比两种写入。先在空目录创建源稿并登记副本：
 

@@ -42,9 +42,11 @@ For optional OIDN denoising, run `npm --prefix workbench/console run install:oid
 
 After opening [M-01](../examples/m01/), list the projects and replace `ID` in the second command with the ID of your copy. Run both commands from the repository root. On Windows, use `.\workbench\console\arachne.exe` for the executable.
 
+The CLI built at `workbench/console/arachne` shares `workbench/console/data` with the source workbench by default. Rebuild the native tools after upgrading. Projects saved in your user profile by an older CLI stay there. Open them with the desktop CLI or pass the original data directory via `--data-dir`. Check `dataDir` in `project list --json`. CLI overrides take precedence in this order: `--data-dir`, `ARACHNE_DATA_DIR`, then the `data` folder under `ARACHNE_USER_DATA_DIR`.
+
 ```sh
-./workbench/console/arachne --data-dir workbench/console/data project list --json
-./workbench/console/arachne --data-dir workbench/console/data material preview --project ID --all-slots --channel all --size 256 --output m01-preview
+./workbench/console/arachne project list --json
+./workbench/console/arachne material preview --project ID --all-slots --channel all --size 256 --output m01-preview
 ```
 
 The new `m01-preview` directory contains **64 PNGs across 8 texture sets and 8 channels**, grouped by material. The `previews.json` manifest lists the revision, material names, and image paths. To compare just the shell and guards, replace `--all-slots` with `--slot Porcelain --slot Signal`. Choose a new directory for each run to preserve existing files.

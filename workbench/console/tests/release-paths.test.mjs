@@ -10,10 +10,36 @@ import {checkWorkbenchRuntime,paintKernelName,paintToolsPath} from '../paint-too
 import {createFileFingerprint} from '../file-fingerprint.mjs';
 import {APP_VERSION,PACKAGE_VERSION,RELEASE_TAG} from '../public/app-version.mjs';
 
+test('source CLI uses the adjacent workbench store from any cwd and respects overrides',t=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'Arachne 源码-'));
+  t.after(()=>fs.rmSync(tmp,{recursive:true,force:true}));
+  const root=fs.realpathSync(tmp),consoleDir=path.join(root,'console');
+  const exe=process.platform==='win32'?'arachne.exe':'arachne';
+  const bin=path.join(consoleDir,exe),profile=path.join(root,'profile');
+  fs.mkdirSync(path.join(consoleDir,'native-paint','cli'),{recursive:true});
+  fs.copyFileSync(path.join(path.dirname(paintToolsPath()),exe),bin);
+  fs.writeFileSync(path.join(consoleDir,'server.mjs'),'');
+  fs.writeFileSync(path.join(consoleDir,'native-paint','cli','Cargo.toml'),'');
+  const cliData=(overrides={},args=[])=>{
+    const env={...process.env};
+    for(const key of ['ARACHNE_DATA_DIR','ARACHNE_USER_DATA_DIR'])delete env[key];
+    const result=spawnSync(bin,['project','list','--json',...args],
+      {cwd:root,encoding:'utf8',env:{...env,...overrides}});
+    assert.equal(result.status,0,result.stderr);
+    return JSON.parse(result.stdout).dataDir;
+  };
+  assert.equal(cliData(),dataDirectory(consoleDir,{}));
+  assert.equal(cliData({ARACHNE_USER_DATA_DIR:profile}),path.join(profile,'data'));
+  const env={ARACHNE_USER_DATA_DIR:profile,ARACHNE_DATA_DIR:path.join(root,'custom')};
+  assert.equal(cliData(env),env.ARACHNE_DATA_DIR);
+  assert.equal(cliData(env,['--data-dir',profile]),profile);
+});
+
 test('Linux desktop and CLI agree on XDG paths and explicit profile overrides',{skip:process.platform!=='linux'},t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'Arachne 数据-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
-  const bin=path.join(path.dirname(paintToolsPath()),'arachne');
+  const bin=path.join(root,'arachne-cli');
+  fs.copyFileSync(path.join(path.dirname(paintToolsPath()),'arachne'),bin);
   const custom=path.join(root,'profile'),fallback=path.join(os.homedir(),'.local/share/arachne');
   const cliData=(env,args=[])=>{
     const result=spawnSync(bin,['project','list','--json',...args],{encoding:'utf8',env:{...env,HOME:root}});
@@ -34,7 +60,7 @@ test('Linux desktop and CLI agree on XDG paths and explicit profile overrides',{
   assert.equal(cliData(env),env.ARACHNE_DATA_DIR);
   const explicit=path.join(root,'specified');
   assert.equal(cliData(env,['--data-dir',explicit]),explicit);
-  assert.deepEqual(fs.readdirSync(root),[]);
+  assert.deepEqual(fs.readdirSync(root),['arachne-cli']);
 });
 
 test('native runtime preflight loads the drawing library and diagnoses missing or damaged components',{

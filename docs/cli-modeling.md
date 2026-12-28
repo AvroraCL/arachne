@@ -4,7 +4,7 @@
 
 先确定要操作哪一份工程。用 `part list --file design.json` 看建模源稿，用 `part list --project ID` 看已登记的工作副本，用 `part list --archive panel.zip` 看交付包。直接返工 ZIP 时，用 `--output` 指定新包。
 
-`arachne project list` 会显示实际查询的数据目录，即使目录为空。从源码仓库根目录运行 `arachne project list --data-dir workbench/console/data` 可查看本地网页版的工程。其他位置可用 `--data-dir` 或 `ARACHNE_DATA_DIR` 指定目录，显式参数优先。`--json` 的列表回执包含 `dataDir` 和 `projects`。
+`arachne project list` 会显示实际查询的数据目录，即使目录为空。源码工作台旁的 CLI 默认读取同目录的 `data`，与当前终端目录无关。桌面版 CLI 仍读取个人数据目录。可用 `--data-dir` 或 `ARACHNE_DATA_DIR` 指定目录，显式参数优先。`--json` 的列表回执包含 `dataDir` 和 `projects`。
 
 自动化脚本可从标准输出读取成功回执，从标准错误读取 `--json` 的失败回执。源稿部件重名返回 `duplicate_part`（退出码 2），拒绝覆盖已有输出返回 `already_exists`（4）。辅助程序无法启动时返回 `worker_start`，已启动但以失败状态退出时返回 `worker_failed`，两者的退出码均为 1。材质条件写入遇到修订冲突时返回 `conflict`（4）。
 

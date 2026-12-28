@@ -44,9 +44,11 @@ Linux 安装器使用 `curl` 和 `unzip`，按 Playwright 锁定的版本下载�
 
 打开 [M-01](../examples/m01/) 后，先查询工程列表，把第二条命令中的 `ID` 换成该副本的工程 ID。以下命令从仓库根目录运行。Windows 用户可将程序路径换为 `.\workbench\console\arachne.exe`。
 
+源码构建的 `workbench/console/arachne` 与源码工作台默认共用 `workbench/console/data`。升级后请重新构建原生工具。旧版 CLI 写入个人目录的工程仍保留在原处，可用桌面版 CLI 查看，或用 `--data-dir` 指向原数据目录。用 `project list --json` 的 `dataDir` 核对路径。显式指定时，CLI 按 `--data-dir`、`ARACHNE_DATA_DIR`、`ARACHNE_USER_DATA_DIR` 下的 `data` 依次选择。
+
 ```sh
-./workbench/console/arachne --data-dir workbench/console/data project list --json
-./workbench/console/arachne --data-dir workbench/console/data material preview --project ID --all-slots --channel all --size 256 --output m01-preview
+./workbench/console/arachne project list --json
+./workbench/console/arachne material preview --project ID --all-slots --channel all --size 256 --output m01-preview
 ```
 
 命令会新建 `m01-preview`，按材质分目录保存 **8 套 × 8 通道，共 64 张 PNG**。`previews.json` 记录修订号、材质名和图片路径。只想对比机身和护套时，把 `--all-slots` 换成 `--slot Porcelain --slot Signal`。再次运行请换一个新目录，已有文件不会被覆盖。

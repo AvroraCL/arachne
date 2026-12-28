@@ -158,7 +158,7 @@ struct Cli {
     /// 工程 ID、登记工程目录或 project.json。默认从当前目录向上查找
     #[arg(long, global = true, value_name = "ID_OR_PATH")]
     project: Option<String>,
-    /// 工作台数据目录（默认使用桌面版数据或 ARACHNE_DATA_DIR）
+    /// 工作台数据目录（优先于 ARACHNE_DATA_DIR，源码版默认使用控制台旁的 data，桌面版使用用户目录）
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
     #[command(subcommand)]
@@ -396,6 +396,22 @@ fn workspace() -> Result<PathBuf, Error> {
     ))
 }
 
+// Resolve from the executable, never the caller's working directory. Packaged
+// workbenches also ship server.mjs, but do not include the CLI source tree.
+fn default_data_dir() -> Result<PathBuf, Error> {
+    if env::var_os("ARACHNE_USER_DATA_DIR").is_none_or(|value| value.is_empty()) {
+        let exe = env::current_exe().map_err(Error::io)?;
+        if let Some(console) = exe.parent() {
+            if console.join("server.mjs").is_file()
+                && console.join("native-paint/cli/Cargo.toml").is_file()
+            {
+                return Ok(console.join("data"));
+            }
+        }
+    }
+    Ok(local_workbench::user_root().map_err(Error::io)?.join("data"))
+}
+
 fn location(
     project: Option<&str>,
     configured: Option<PathBuf>,
@@ -447,9 +463,7 @@ fn location(
     }
     let data = match configured {
         Some(path) => path,
-        None => local_workbench::user_root()
-            .map_err(Error::io)?
-            .join("data"),
+        None => default_data_dir()?,
     };
     Ok((data, id.into()))
 }
@@ -1116,7 +1130,7 @@ fn output_preference(cli: &Cli) -> Option<String> {
     }
     let root = cli.data_dir.clone()
         .or_else(|| env::var_os("ARACHNE_DATA_DIR").map(PathBuf::from))
-        .or_else(|| local_workbench::user_root().ok().map(|p| p.join("data")))?;
+        .or_else(|| default_data_dir().ok())?;
     if !root.join("workbench-settings.json").is_file() {
         return None;
     }
