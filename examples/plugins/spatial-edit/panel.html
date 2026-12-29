@@ -388,7 +388,23 @@ canvas.onpointermove=e=>{
   }
   redraw();
 };
-canvas.onlostpointercapture=()=>drag=null;
+function cancelNavigation(){
+  if(!drag)return;
+  const {id}=drag;
+  ({yaw,pitch,pan}=drag);
+  drag=null;
+  if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);
+  redraw();
+}
+canvas.onpointercancel=canvas.onlostpointercapture=e=>{
+  if(drag?.id===e.pointerId)cancelNavigation();
+};
+addEventListener('blur',cancelNavigation);
+addEventListener('keydown',e=>{
+  if(e.key!=='Escape'||!drag)return;
+  e.preventDefault();
+  cancelNavigation();
+});
 canvas.onpointerup=e=>{
   if(drag?.id!==e.pointerId)return;
   const click=!drag.moved&&!drag.move;

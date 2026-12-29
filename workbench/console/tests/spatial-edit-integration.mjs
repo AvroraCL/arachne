@@ -226,9 +226,28 @@ try{
     await panel.locator('#cancel:enabled').waitFor();
   };
   const x=bounds.x+bounds.width/2,y=bounds.y+bounds.height/2;
+  const pose=()=>view.evaluate(()=>({yaw,pitch,pan,zoom,dragging:!!drag}));
+  const initial=await pose();
+  for(const button of ['left','right']){
+    await page.mouse.move(x,y);await page.mouse.down({button});
+    await page.mouse.move(x+22,y-15,{steps:4});
+    const during=await pose();
+    assert.ok(during.dragging);
+    assert.notDeepEqual(during,{...initial,dragging:true});
+    if(button==='left')await page.keyboard.press('Escape');
+    else await view.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    await page.mouse.up({button});
+    assert.ok(await dialog.isVisible(),'cancelling navigation must not dismiss the panel');
+    assert.deepEqual(await pose(),initial);
+    assert.ok(await el('cancel').isDisabled(),'cancelled drag must not place a box');
+  }
   for(const button of ['left','right']){
     await page.mouse.move(x,y);await page.mouse.down({button});
     await page.mouse.move(x+22,y-15,{steps:4});await page.mouse.up({button});
+    const committed=await pose();
+    assert.ok(!committed.dragging);
+    if(button==='left')assert.notEqual(committed.yaw,initial.yaw);
+    else assert.notDeepEqual(committed.pan,initial.pan);
   }
   await page.mouse.wheel(0,-80);await click('fit');
   await placeBox();await fill('sizeX',1);
