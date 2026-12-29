@@ -14,7 +14,7 @@ use std::{
     slice::from_raw_parts,
 };
 
-const RECORD_LIMIT: usize = 32 * 1024 * 1024;
+pub(crate) const RECORD_LIMIT: usize = 32 * 1024 * 1024;
 const LOG_LIMIT: usize = 32 * 1024;
 
 #[link(wasm_import_module = "files")]
@@ -618,18 +618,23 @@ fn write_update(input: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn log_tail() -> Option<Vec<u8>> {
-    let (bytes, truncated) = match HostReader::open(LOG).ok()? {
-        Some(file) => file.tail(LOG_LIMIT).ok()?,
+    // One extra byte distinguishes a full first line from a partial one.
+    let (bytes, skipped) = match HostReader::open(LOG).ok()? {
+        Some(file) => file.tail(LOG_LIMIT + 1).ok()?,
         None => (Vec::new(), false),
     };
-    let offset = if truncated {
-        bytes
-            .iter()
-            .position(|&byte| byte == b'\n')
-            .map_or(0, |end| end + 1)
-    } else {
-        0
-    };
+    let truncated = skipped || bytes.len() > LOG_LIMIT;
+    let mut offset = bytes.len().saturating_sub(LOG_LIMIT);
+    if truncated && !bytes[..offset].ends_with(b"\n") {
+        let tail = &bytes[offset..];
+        if let Some(end) = tail.iter().position(|&b| b == b'\n').filter(|&i| i + 1 < tail.len()) {
+            offset += end + 1;
+        } else {
+            // A single diagnostic can fill the entire window, even with a
+            // trailing newline. Keep it and skip any split UTF-8 prefix.
+            offset += tail.iter().take(3).take_while(|&&b| b & 0xc0 == 0x80).count();
+        }
+    }
     serde_json::to_vec(&json!({
         "text": String::from_utf8_lossy(&bytes[offset..]),
         "truncated": truncated,

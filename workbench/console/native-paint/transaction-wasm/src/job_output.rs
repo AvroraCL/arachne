@@ -73,6 +73,7 @@ pub struct JobOutput {
     mode: Mode,
     pending: String,
     pending_units: usize,
+    discarding: bool,
 }
 
 impl JobOutput {
@@ -95,19 +96,30 @@ impl JobOutput {
         }
         let mut parts = text.split('\n').peekable();
         while let Some(part) = parts.next() {
-            self.pending.push_str(part);
-            if parts.peek().is_none() {
+            if !self.discarding {
+                self.pending.push_str(part);
                 self.pending_units += part.encode_utf16().count();
-                if self.pending_units > 65536 {
+                // UDIM export receipts include atlas data and may span many
+                // pipe reads. Bound receipts by the persisted job limit.
+                let receipt = matches!(self.mode, Mode::Lines)
+                    && self.pending.starts_with("ARACHNE_GLB_EXPORT ");
+                let units = self.pending_units - usize::from(self.pending.ends_with('\r'));
+                if (units > 65536 && !receipt) || self.pending.len() > crate::jobs::RECORD_LIMIT {
+                    // Keep the full log, but never parse the suffix of an
+                    // oversized message as a fresh command or progress line.
                     self.pending.clear();
-                    self.pending_units = 0;
+                    self.discarding = true;
                 }
-            } else {
+            }
+            if parts.peek().is_some() {
+                self.pending_units = 0;
+                if mem::take(&mut self.discarding) {
+                    continue;
+                }
                 let mut line = mem::take(&mut self.pending);
                 if line.ends_with('\r') {
                     line.pop();
                 }
-                self.pending_units = 0;
                 self.push_line(line, lines);
             }
         }
@@ -136,8 +148,8 @@ impl JobOutput {
                 let tail = self.stdout.end();
                 log(tail).ok()?;
                 log(self.stderr.end()).ok()?;
+                self.lines(tail, &mut lines);
                 if !matches!(self.mode, Mode::Log) {
-                    self.pending.push_str(tail);
                     if !self.pending.is_empty() {
                         let line = mem::take(&mut self.pending);
                         self.push_line(line, &mut lines);
@@ -167,6 +179,7 @@ pub extern "C" fn job_output_create(mode: u32) -> *mut JobOutput {
         },
         pending: String::new(),
         pending_units: 0,
+        discarding: false,
     }))
 }
 

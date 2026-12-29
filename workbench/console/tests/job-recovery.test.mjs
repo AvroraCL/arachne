@@ -7,6 +7,31 @@ import path from 'node:path';
 import {test} from 'node:test';
 import {callProjectStorage,callProjectKernel,callProjectFileKernel,createJobOutput,createModelBuildOutput,projectSnapshot,writeJobUpdate} from '../project-transaction.mjs';
 
+test('job log tails preserve complete boundary lines and oversized final diagnostics',t=>{
+  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-log-tail-'));
+  t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
+  const read=text=>{
+    fs.writeFileSync(path.join(folder,'run.log'),text);
+    return callProjectFileKernel(folder,'jobs_call',5,Buffer.alloc(0),bytes=>JSON.parse(bytes));
+  };
+  const limit=32768;
+  const exact='X'.repeat(limit-4)+'\nOK\n';
+  assert.deepEqual(read(exact),{text:exact,truncated:false});
+  assert.deepEqual(read('old\n'+exact),{text:exact,truncated:true});
+  for(const end of ['','\n','\r\n']){
+    const tail=read('警'.repeat(limit)+'错误'+end);
+    assert.equal(tail.truncated,true);
+    assert.equal(tail.text,'警'.repeat(Math.floor((limit-end.length)/3)-2)+'错误'+end);
+  }
+  assert.deepEqual(read('x'.repeat(limit)+'\n完成\n'),{text:'完成\n',truncated:true});
+  // A short positioned read is not EOF, even in the middle of a character.
+  const original=fs.readSync;
+  t.mock.method(fs,'readSync',(fd,buffer,offset,length,position)=>
+    original(fd,buffer,offset,Math.min(5,length),position));
+  const text='正在处理模型\r\n导出完成\n';
+  assert.deepEqual(read(text),{text,truncated:false});
+});
+
 test('job request lookup keeps list ordering and excludes malformed or unrelated records',t=>{
   const folder=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-request-'));
   t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
@@ -296,6 +321,26 @@ test('tool output decodes split UTF-8 and CRLF across reads and flushes progress
     assert.deepEqual(stream.stdout(Buffer.from([0xf0,0x9f])),[]);
     assert.deepEqual(stream.finish(),['进行�']);
     assert.equal(fs.readFileSync(path.join(dir,'run.log'),'utf8'),'告警\r\n绘\r\n\n进行�');
+  }finally{stream.dispose();}
+});
+
+test('large GLB receipts survive arbitrary splits and discarded lines cannot publish a suffix',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-lines-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const stream=createJobOutput(dir,true);
+  const line='ARACHNE_GLB_EXPORT '+JSON.stringify({udimAtlases:Array(3000).fill({material:'陶瓷机身',tiles:[1001,1002]})});
+  const bytes=Buffer.from(line+'\r\n');
+  try{
+    const received=[];
+    for(let i=0;i<bytes.length;i+=4093)received.push(...stream.stdout(bytes.subarray(i,i+4093)));
+    assert.equal(received.length,1);
+    assert.equal(received[0].length,line.length);
+    assert.equal(received[0],line);
+    const noise=Buffer.alloc(65537,120);
+    assert.deepEqual(stream.stdout(noise),[]);
+    assert.deepEqual(stream.stdout(Buffer.from('material-bake\nmaterial-documents\n')),['material-documents']);
+    assert.deepEqual(stream.finish(),[]);
+    assert.equal(fs.readFileSync(path.join(dir,'run.log'),'utf8'),line+'\r\n'+noise+'material-bake\nmaterial-documents\n');
   }finally{stream.dispose();}
 });
 

@@ -36,8 +36,16 @@ impl HostReader {
         let size = self.byte_len()? as f64;
         let start = (size - limit as f64).max(0.0);
         let mut bytes = vec![0; (size - start) as usize];
-        let count = self.read_at(&mut bytes, start).map_err(|_| Failure::Host)?;
-        bytes.truncate(count);
+        let mut filled = 0;
+        while filled < bytes.len() {
+            let count = self.read_at(&mut bytes[filled..], start + filled as f64)
+                .map_err(|_| Failure::Host)?;
+            if count == 0 {
+                break;
+            }
+            filled += count;
+        }
+        bytes.truncate(filled);
         Ok((bytes, start > 0.0))
     }
 
