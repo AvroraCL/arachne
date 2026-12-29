@@ -73,11 +73,20 @@ export function restoreUVSelection(before,after,mode,ids){
 
 const elements=['vertex','edge','face'];
 export function readLinkedUV(mesh,{node,mode,parts}){
-  const kind=elements.indexOf(mode),links=mesh.links.get(node);
-  if(!links||!parts?.length||kind<0)return [];
-  const rows=new Map(parts.map(({primitive,selected})=>[primitive,Array.from(selected)]));
-  return uvSelectionLink({mode:kind,parts:links.filter(p=>rows.has(p.primitive))
-    .map(p=>({...p,selected:rows.get(p.primitive)}))}).ids;
+  const kind=elements.indexOf(mode);
+  if(!parts?.length||kind<0)return [];
+  // Mesh-local primitive IDs and welded vertex IDs can coincide on peers.
+  // Keep the native selection pass isolated to each object's topology.
+  const ids=[];
+  for(const [id,entries] of Map.groupBy(parts,part=>part.node??node)){
+    const links=mesh.links.get(id);
+    if(!links)continue;
+    const rows=new Map(entries.map(({primitive,selected})=>[primitive,Array.from(selected)]));
+    const linked=uvSelectionLink({mode:kind,parts:links.filter(p=>rows.has(p.primitive))
+      .map(p=>({...p,selected:rows.get(p.primitive)}))});
+    for(const index of linked.ids)ids.push(index);
+  }
+  return ids;
 }
 // Aliases are local to each mesh primitive. Compute links only on demand,
 // keep them through display-only changes and discard them with the mesh.

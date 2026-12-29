@@ -628,8 +628,9 @@ export function createPaintModeling(report, project = {}) {
   function multipleOwners(){
     return Array.from(selected.values()).some(item=>ownerOf(item.mesh)!==object);
   }
-  function componentParts(){
-    if(multipleOwners())return null;
+  function componentParts(includeOwners=false){
+    // Destructive single-mesh operations still require a single owner.
+    if(!includeOwners&&multipleOwners())return null;
     const parts=[],byMesh=new Map();
     if(element==='vertex'){
       // Match transform selection across split UV seams and material slots.
@@ -649,7 +650,11 @@ export function createPaintModeling(report, project = {}) {
       if(element==='face'){
         meshTopology(mesh)?.polygonIds?.forEach((id,i)=>{if(rows.polygons.has(id))rows.selected.push(i);});
       }
-      if(rows.selected.length)parts.push({primitive,selected:rows.selected});
+      if(rows.selected.length){
+        const part={primitive,selected:rows.selected};
+        if(includeOwners)part.node=ownerOf(mesh).userData.modelingId;
+        parts.push(part);
+      }
     }
     return parts;
   }
@@ -1970,8 +1975,8 @@ export function createPaintModeling(report, project = {}) {
       if(mode==='edit'&&element==='face'&&topologyState==='ready')return boundMaterial(selected.last()?.mesh);
     },
     readComponents(){
-      if(mode!=='edit'||topologyState!=='ready'||multipleOwners())return null;
-      return {node:object?.userData.modelingId,mode:element,material:boundMaterial(selected.last()?.mesh),parts:selected.size?componentParts():[]};
+      if(mode!=='edit'||topologyState!=='ready')return null;
+      return {node:object?.userData.modelingId,mode:element,material:boundMaterial(selected.last()?.mesh),parts:selected.size?componentParts(true):[]};
     },
     selectComponents({node,mode:next,parts}){
       if(!active||mode!=='edit'||gesture||saving||pendingOperation||gizmo.dragging||topologyState!=='ready')return false;

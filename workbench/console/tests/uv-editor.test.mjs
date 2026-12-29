@@ -480,6 +480,9 @@ test('edit selection uses primitive identity, links both sides of a UV seam and 
   assert.deepEqual(read('vertex',[0]),[6,10]);
   assert.deepEqual(read('edge',[1,0]),[6,9]);
   assert.deepEqual(read('face',[1]),[3]);
+  const both=[{node:2,primitive:3,selected:[0]},{node:6,primitive:3,selected:[1]}];
+  assert.deepEqual(readLinkedUV(mesh,{node:6,mode:'face',parts:both}),[0,3]);
+  assert.deepEqual(readLinkedUV(mesh,{node:6,mode:'vertex',parts:both}),[0,4,7,9]);
   const back=(mode,...ids)=>modelSelectionFromUV(mesh,mode,new Set(ids),6);
   assert.deepEqual(back(0,6,10).parts,[{primitive:3,selected:[0]}]);
   assert.deepEqual(back(1,9,6).parts,[{primitive:3,selected:[0,1]}]);
