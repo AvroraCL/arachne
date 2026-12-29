@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import {withUVBrowser} from './m01-uv-browser.mjs';
+
+await withUVBrowser(async({base,project,page,a,until})=>{
+  const read=async()=> (await fetch(base+'/api/projects/'+project)).json();
+  const initial=await read();
+  await a.load(project);
+  const area=page.locator('.editor-area[data-editor=viewport]:visible').first();
+  const view=area.locator('.editor-viewport[data-state=ready]'),canvas=view.locator('canvas').first();
+  const ready=area.getByRole('button',{name:'建模选择',exact:true});
+  const row=page.locator('[data-scene-object-id]:visible').first();
+  const status=area.locator('.editor-preview-status .editor-message');
+  const keys=async(...list)=>{for(const key of list)await page.keyboard.press(key);};
+  await row.locator('.editor-layer-name').click();
+  await area.getByRole('button',{name:'吸附设置',exact:true}).click();
+  await page.getByRole('menuitem',{name:'顶点吸附',exact:true}).click();
+  const box=await canvas.boundingBox();
+  const move=(x,y)=>page.mouse.move(box.x+x,box.y+y);
+  await move(170,155);await canvas.focus();await keys('g','x');await move(238,166);
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  const before=await status.textContent();
+  assert.match(before,/全局 X.*顶点吸附/);
+  await keys('b');
+  assert.match(await status.textContent(),/指定吸附基点/);
+  await move(225,210);await keys('Enter');
+  assert.match(await status.textContent(),/指定吸附基点/,'an empty hit cannot set a new base');
+  if(process.env.ARACHNE_UV_PROOF)await page.screenshot({path:process.env.ARACHNE_UV_PROOF+'-snap-base.png'});
+  await keys('b');
+  assert.equal(await status.textContent(),before,'B must leave the picker and restore the constrained preview');
+  assert.equal(await view.getAttribute('data-modal-transform'),'translate');
+  await keys('1','c','m','Enter');
+  const moved=await until(async()=>{
+    const doc=await read();
+    return doc.revision===initial.revision+1&&await ready.isEnabled()&&doc;
+  },'保存返回后的移动');
+  assert.ok(Math.abs(moved.modeling.steps.at(-1).matrix[12]-.01)<1e-7);
+  await keys('Control+z');
+  await until(async()=>(await read()).revision===initial.revision+2&&await ready.isEnabled(),'撤销');
+  assert.deepEqual((await read()).modeling,initial.modeling);
+  // Snap the broad center of the chassis by face, away from vertex handles.
+  await area.getByRole('button',{name:'吸附设置',exact:true}).click();
+  await page.getByRole('menuitem',{name:'面吸附',exact:true}).click();
+  await canvas.hover();await canvas.focus();await keys('g','b');
+  await move(box.width*.52,box.height*.46);
+  await keys('Enter');
+  assert.match(await status.textContent(),/移动.*面吸附.*0, 0, 0/);
+  await keys('b','Escape');
+  assert.equal(await view.getAttribute('data-modal-transform'),'');
+  assert.equal((await read()).revision,initial.revision+2);
+  console.log('PASS M-01 leave snap base picker, preserve X constraint and cancel safely');
+});

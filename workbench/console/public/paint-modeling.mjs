@@ -137,7 +137,7 @@ export function createPaintModeling(report, project = {}) {
     if(gesture?.captured?.proportional){
       modal={...(modal??{tool}),label:[modal?.label,gesture.captured.proportional.label].filter(Boolean).join('　')};
     }
-    if(modal&&gesture.pickingBase)modal.label='指定吸附基点，'+snapLabels[gesture.pickingBase]+'，单击或 Enter 确认 / Esc 取消';
+    if(modal&&gesture.pickingBase)modal.label='指定吸附基点，'+snapLabels[gesture.pickingBase]+'，单击或 Enter 确认 / B 返回移动 / Esc 取消变换';
     if(modal&&gesture.duplicate)modal.label='复制　'+modal.label;
     report({mode,element,tool,orientation,pivotMode,modal,dragging:!!gesture||saving||!!pendingOperation,sceneItems,triangleCount,binding:context?.binding,projectId:currentProject,selectionVersion,
       sculptLevel:object&&context?.model?.userData?.sculptLevel?.node===object.userData.modelingId?context.model.userData.sculptLevel.count:null,
@@ -1470,7 +1470,7 @@ export function createPaintModeling(report, project = {}) {
     if(gesture.frame!=null){cancelAnimationFrame(gesture.frame);gesture.frame=null;}
     const session=gesture.keyboard;
     if(gesture.pickingBase){
-      gesture.candidate=snapper().find(gesture.pointer,gesture.pickingBase,true);
+      gesture.candidate=snapper().find(gesture.basePointer,gesture.pickingBase,true);
       gesture.snapper.show(gesture.candidate,true);
       context.request();notify();return;
     }
@@ -1504,7 +1504,8 @@ export function createPaintModeling(report, project = {}) {
 
   function beginSnapBase(target){
     gesture.pickingBase=target;
-    gesture.pointer??=gesture.initialPointer;
+    // Keep the original transform pointer until a base is actually chosen.
+    gesture.basePointer=gesture.pointer??gesture.initialPointer;
     gesture.delta=identity.clone();
     if(gesture.duplicate)gesture.duplicate.preview.update(identity);
     else{apply(gesture.captured,identity);updateHelpers();}
@@ -1513,13 +1514,13 @@ export function createPaintModeling(report, project = {}) {
   }
 
   function chooseSnapBase(event){
-    if(event){
-      gesture.pointer=event;
-      gesture.keyboard.move(event);
-    }
+    if(event)gesture.basePointer=event;
     updateKeyboardTransform();
     if(!gesture.candidate)return;
+    gesture.initialPointer=gesture.basePointer;
+    gesture.keyboard.move(gesture.basePointer);
     gesture.base=gesture.candidate;
+    gesture.basePointer=null;
     gesture.pickingBase=null;
     gesture.pointer=null;
     gesture.keyboard.rebase();
@@ -1577,7 +1578,9 @@ export function createPaintModeling(report, project = {}) {
     gizmo.detach();gizmo.enabled=false;context.canvas.focus({preventScroll:true});
     const stop=event=>{event.preventDefault();event.stopImmediatePropagation();};
     window.addEventListener('pointermove',event=>{stop(event);
-      gesture.pointer=event;gesture.keyboard.move(event);project.trackPointer?.(event);
+      if(gesture.pickingBase)gesture.basePointer=event;
+      else{gesture.pointer=event;gesture.keyboard.move(event);}
+      project.trackPointer?.(event);
       if(gesture.frame==null)gesture.frame=requestAnimationFrame(()=>{if(gesture?.keyboard)updateKeyboardTransform();});
     },{capture:true,signal});
     window.addEventListener('pointerdown',event=>{
@@ -1588,14 +1591,23 @@ export function createPaintModeling(report, project = {}) {
     },{capture:true,signal});
     window.addEventListener('keydown',event=>{
       const key=event.key.toLowerCase(),session=gesture.keyboard;
-      if(key==='g'&&!event.repeat&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&
+      if(key==='g'&&!gesture.pickingBase&&!event.repeat&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&
          mode==='edit'&&element!=='face'&&!gesture.duplicate&&session.tool==='translate'){
         stop(event);const pointer=gesture.pointer??gesture.initialPointer;
         finishTransform(true);beginSlide(pointer);return;
       }
       if(key==='escape'||(event.metaKey||event.ctrlKey)&&key==='z'){stop(event);cancelTransform();return;}
       const confirm=key==='enter'||key===' ';
-      if(gesture.pickingBase){stop(event);if(confirm&&!event.repeat)chooseSnapBase();return;}
+      const pickBase=key==='b'&&!event.repeat&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.shiftKey;
+      if(gesture.pickingBase){
+        stop(event);
+        if(confirm&&!event.repeat)chooseSnapBase();
+        else if(pickBase){
+          gesture.pickingBase=null;gesture.basePointer=null;gesture.candidate=null;
+          updateKeyboardTransform();
+        }
+        return;
+      }
       // Shift+Tab steps back through typed components. With no numeric
       // entry, Blender uses it to toggle snapping for the ongoing transform.
       if(key==='tab'&&event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&
@@ -1604,7 +1616,7 @@ export function createPaintModeling(report, project = {}) {
         if(!event.repeat){session.setSnapping(project.toggleTransformSnap(),event);updateKeyboardTransform();}
         return;
       }
-      if(key==='b'&&!event.repeat&&session.target){stop(event);beginSnapBase(session.target);return;}
+      if(pickBase&&session.target){stop(event);beginSnapBase(session.target);return;}
       if(confirm){stop(event);if(session.result())finishTransform();else updateKeyboardTransform();return;}
       if(!event.metaKey&&(!event.ctrlKey||['control','shift'].includes(key))&&session.key(event)){
         stop(event);session.modifiers(event);updateKeyboardTransform();return;
