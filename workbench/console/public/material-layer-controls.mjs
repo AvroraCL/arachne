@@ -18,15 +18,20 @@ export function createInlineBlendSelect({value,choices,title,ariaLabel,disabled,
   wrapper.addEventListener('pointerdown',stop);
   wrapper.addEventListener('click',stop);
   wrapper.addEventListener('dblclick',stop);
-  select.onchange=event=>{
-    event.stopPropagation();
-    if(!disabled&&!isBusy())void onChange(select.value);
+  const save=async()=>{
+    const next=select.value;
+    const saved=!disabled&&!isBusy()&&await onChange(next);
+    if(!saved&&select.isConnected&&select.value===next){
+      select.value=value;
+      syncSelectMenu(select);
+    }
   };
+  select.onchange=event=>{event.stopPropagation();void save();};
   wrapper.addEventListener('wheel',event=>{
     if(disabled||isBusy()||!wrapper.contains(document.activeElement))return;
     event.preventDefault();event.stopPropagation();
     const next=Math.max(0,Math.min(select.options.length-1,select.selectedIndex+(event.deltaY>0?1:-1)));
-    if(next!==select.selectedIndex){select.selectedIndex=next;syncSelectMenu(select);void onChange(select.value);}
+    if(next!==select.selectedIndex){select.selectedIndex=next;syncSelectMenu(select);void save();}
   },{passive:false});
   return wrapper;
 }
@@ -38,9 +43,12 @@ export function createInlineOpacityScrub({value,title,ariaLabel,disabled,isBusy,
   input.value=String(Math.round((value??1)*100));input.toggleAttribute('data-layer-locked',disabled);input.disabled=disabled||isBusy();
   input.title=title;input.setAttribute('aria-label',ariaLabel);
   input.oninput=()=>{if(!isBusy())onDraft?.(input.valueAsNumber/100);};
-  input.onchange=()=>{
+  const original=input.value;
+  input.onchange=async()=>{
     onDraft?.(null);
-    if(!isBusy())void onCommit(input.valueAsNumber/100);
+    const next=input.value;
+    const saved=!disabled&&!isBusy()&&await onCommit(input.valueAsNumber/100);
+    if(!saved&&input.isConnected&&input.value===next)input.value=original;
   };
   input.addEventListener('workspace-range-cancel',()=>onDraft?.(null));
   control.append(input);
@@ -64,19 +72,19 @@ export function layerMixControls(l,channel,{locked,isBusy,preview,commit}){
       title:channelSpecs[blendChannel].name+'混合模式'+(channelInactive?' · 未启用':''),
       ariaLabel:l.name+' · '+channelSpecs[blendChannel].name+'混合模式',
       isBusy,disabled:locked||channelInactive,
-      onChange:blend=>commit(channel&&channel!=='color'?{channelBlend:{...l.channelBlend,[channel]:blend}}:{blend})
+      onChange:blend=>commit(current=>channel&&channel!=='color'?{channelBlend:{...current.channelBlend,[channel]:blend}}:{blend})
     });
   }
 
   const opacityValue=channel&&!folder?(l.channelOpacity?.[channel]??1):(l.opacity??1);
-  const opacityPatch=opacity=>channel&&!folder?{channelOpacity:{...l.channelOpacity,[channel]:opacity}}:{opacity};
+  const opacityPatch=(current,opacity)=>channel&&!folder?{channelOpacity:{...current.channelOpacity,[channel]:opacity}}:{opacity};
   const opacityControl=createInlineOpacityScrub({
     value:opacityValue,
     title:(channel&&!folder?channelSpecs[channel].name+'不透明度':'不透明度')+(channelInactive?' · 未启用':''),
     ariaLabel:l.name+' · '+(channel&&!folder?channelSpecs[channel].name+'不透明度':'不透明度'),
     isBusy,disabled:locked||channelInactive,
-    onDraft:opacity=>preview(opacity===null?null:opacityPatch(opacity)),
-    onCommit:opacity=>commit(opacityPatch(opacity))
+    onDraft:opacity=>preview(opacity===null?null:opacityPatch(l,opacity)),
+    onCommit:opacity=>commit(current=>opacityPatch(current,opacity))
   });
 
   return [blendControl,opacityControl];

@@ -258,6 +258,17 @@ export function setupMaterialLayerStack(ctx,{
     syncLayerSelection();
     replacementFocus?.focus({preventScroll:true});
   }
+  // Inline writes are serialized. Build complete channel maps and effect arrays
+  // only when the queued command runs, after the previous receipt was applied.
+  function queueLayerEdit(id,makePatch){
+    const {id:projectId,source:{material}}=session.doc;
+    return run(()=>{
+      const doc=session.doc;
+      const current=doc?.id===projectId&&doc.source.material===material&&doc.paint.layers.find(item=>item.id===id);
+      if(!current)throw Error('材质图层已变化，请重新编辑');
+      return command([{op:'update',id,patch:makePatch(current)}]);
+    },null,{lightweight:true});
+  }
   function renderLayerEffectRow({layer:l,depth,visible,lockOwner:owner},effect,index,prop){
     const color=prop==='layerEffects',effects=l[prop];
     const effectId=effectIdAt(effect,index);
@@ -285,7 +296,14 @@ export function setupMaterialLayerStack(ctx,{
     const icon=element('span');icon.className='layer-effect-icon';icon.innerHTML=workspaceIcons[color?colorEffectIcon(effect.kind):maskEffectIcon(effect.kind)]||'';
     const name=element('span',anchorSource?label+'　'+anchorSource:label);name.className='layer-effect-name';
     select.append(icon,name);
-    const replaceEffect=patch=>({[prop]:effects.map((item,i)=>i===index?{...item,...patch}:item)});
+    const replaceEffect=patch=>current=>{
+      const stack=current[prop]||[];
+      const target=stack.findIndex((item,i)=>effectIdAt(item,i)===effectId);
+      if(target<0||stack[target].kind!==effect.kind)throw Error('效果已变化，请重新编辑');
+      const next=stack.slice();
+      next[target]={...next[target],...patch(next[target])};
+      return {[prop]:next};
+    };
     const blendControl=color?element('span',effect.channel?levelLabel(effect.channel):'颜色'):createInlineBlendSelect({
       isBusy:()=>session.busy,
       value:mode,
@@ -293,7 +311,7 @@ export function setupMaterialLayerStack(ctx,{
       title:label+'混合模式',
       ariaLabel:label+'混合模式',
       disabled:!!owner,
-      onChange:blend=>run(()=>command([{op:'update',id:l.id,patch:replaceEffect({blend})}]),null,{lightweight:true})
+      onChange:blend=>queueLayerEdit(l.id,replaceEffect(()=>({blend})))
     });
     const opacityControl=createInlineOpacityScrub({
       isBusy:()=>session.busy,
@@ -301,13 +319,13 @@ export function setupMaterialLayerStack(ctx,{
       title:label+' · 效果不透明度',
       ariaLabel:label+' · 效果不透明度',
       disabled:!!owner,
-      onDraft:opacity=>updatePaintDraft(opacity===null?null:{op:'update',id:l.id,patch:replaceEffect({opacity})}),
-      onCommit:opacity=>run(()=>command([{op:'update',id:l.id,patch:replaceEffect({opacity})}]),null,{lightweight:true})
+      onDraft:opacity=>updatePaintDraft(opacity===null?null:{op:'update',id:l.id,patch:replaceEffect(()=>({opacity}))(l)}),
+      onCommit:opacity=>queueLayerEdit(l.id,replaceEffect(()=>({opacity})))
     });
     const toggle=localButton('',event=>{
       event.stopPropagation();
       if(owner||session.busy)return;
-      void run(()=>command([{op:'update',id:l.id,patch:replaceEffect({enabled:!effect.enabled})}]),null,{lightweight:true});
+      void queueLayerEdit(l.id,replaceEffect(item=>({enabled:!item.enabled})));
     });
     toggle.className='layer-effect-visibility';
     toggle.innerHTML=effect.enabled?workspaceIcons.eye:workspaceIcons.hidden;
@@ -387,7 +405,7 @@ export function setupMaterialLayerStack(ctx,{
           if(session.busy||maskEditor.isOpen()||surfaceTools.isEditing())return;
           if(event.shiftKey){
             if(owner)return;
-            void run(()=>command([{op:'update',id:l.id,patch:{maskEnabled:l.maskEnabled===false}}]),null,{lightweight:true});
+            void queueLayerEdit(l.id,current=>({maskEnabled:current.maskEnabled===false}));
             return;
           }
           void selectMaskTarget(l,{altKey:event.altKey});
@@ -484,12 +502,12 @@ export function setupMaterialLayerStack(ctx,{
       const [blendControl,opacityControl]=layerMixControls(l,channel,{
         locked:!!owner,isBusy:()=>session.busy,
         preview:patch=>updatePaintDraft(patch&&{op:'update',id:l.id,patch}),
-        commit:patch=>run(()=>command([{op:'update',id:l.id,patch}]),null,{lightweight:true})
+        commit:makePatch=>queueLayerEdit(l.id,makePatch)
       });
       const visibility=localButton('',event=>{
         if(event.altKey){toggleLayerIsolation(l);return;}
         clearLayerIsolation();
-        void run(()=>command([{op:'update',id:l.id,patch:{visible:!l.visible}}]),null,{lightweight:true});
+        void queueLayerEdit(l.id,current=>({visible:!current.visible}));
       });
       visibility.className='layer-visibility';
       visibility.innerHTML=l.visible?workspaceIcons.eye:workspaceIcons.hidden;
