@@ -127,30 +127,41 @@ function side(p,q,x,y){return (q[0]-p[0])*(y-p[1])-(q[1]-p[1])*(x-p[0]);}
 
 // In paint order, last drawn wins. A stack deduplicates triangles on the
 // diagonal of a polygon, and several overlapping faces of the same island.
-function pickSurface({points,triangles},mode,x,y,hits){
+function* surfacesAt({points,triangles},x,y){
   for(let i=triangles.length-1;i>=0;i--){
-    const {ids,face,island}=triangles[i];
+    const {ids}=triangles[i];
     const a=points[ids[0]],b=points[ids[1]],c=points[ids[2]];
     if(x<Math.min(a[0],b[0],c[0])||x>Math.max(a[0],b[0],c[0])||
        y<Math.min(a[1],b[1],c[1])||y>Math.max(a[1],b[1],c[1]))continue;
     const d=side(a,b,x,y),e=side(b,c,x,y),f=side(c,a,x,y);
     if(Math.abs(d+e+f)>1e-15&&(Math.min(d,e,f)>=0||Math.max(d,e,f)<=0)){
-      const id=mode===2?face:island;
-      if(!hits)return id;
-      hits.add(id);
+      yield triangles[i];
     }
   }
-  return -1;
 }
 
 export function pickUVStack(mesh,mode,[x,y]){
   const hits=new Set();
-  if(mode>=2)pickSurface(mesh,mode,x,y,hits);
+  if(mode>=2)for(const t of surfacesAt(mesh,x,y))hits.add(mode===2?t.face:t.island);
   return [...hits];
 }
 
+// L expands the picked face to its own island, including a face underneath
+// a mirrored stack. Test the hit triangle itself, since a face can span seams.
+export function pickUVIsland(mesh,mode,selected,[x,y]){
+  let first=-1;
+  for(const t of surfacesAt(mesh,x,y)){
+    if(mode<2||!selected.size||selected.has(mode===2?t.face:t.island))return t.island;
+    if(first<0)first=t.island;
+  }
+  return first;
+}
+
 export function pickUV(mesh,mode,[x,y],radius,aspect=1){
-  if(mode>=2)return pickSurface(mesh,mode,x,y);
+  if(mode>=2){
+    for(const t of surfacesAt(mesh,x,y))return mode===2?t.face:t.island;
+    return -1;
+  }
   const {points,groups}=mesh;
   let best=-1,dist=radius*radius;
   y*=aspect;

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import {withUVBrowser} from './m01-uv-browser.mjs';
 
-await withUVBrowser(async({base,project,page,a})=>{
+await withUVBrowser(async({base,project,page,a,until})=>{
   const url=base+'/api/projects/'+project;
   const read=async()=> (await fetch(url)).json();
   const {revision,paint}=await read();
   async function edit(body){
     const result=await fetch(url+'/paint/mesh-edit',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
-      body:JSON.stringify({revision,...body})});
+      body:JSON.stringify({revision:(await read()).revision,...body})});
     if(!result.ok)throw Error(await result.text());
     return result.json();
   }
@@ -61,4 +61,21 @@ await withUVBrowser(async({base,project,page,a})=>{
     }
   }
   assert.equal((await read()).revision,revision+1);
+  const current=async()=>(await edit({preview:true,uvMaterial:'Porcelain',uvSet:0})).layout;
+  const stacked=await current();
+  await click('left');await page.keyboard.down('Alt');await click('left');await page.keyboard.up('Alt');
+  await selected(left);
+  await a.key('l');await selected(left);
+  await a.key('ArrowRight');
+  await until(async()=> (await read()).revision===revision+2&&
+    (await a.summary.textContent()).endsWith(at(left)),'移动背面的岛');
+  const moved=await current();
+  for(const [i,part] of stacked.entries()){
+    if(part.node===left.node)assert.notDeepEqual(moved[i].vertices,part.vertices);
+    else assert.deepEqual(moved[i],part);
+  }
+  await a.key('Control+z');
+  await until(async()=> (await read()).revision===revision+3,'单步撤销');
+  assert.deepEqual(await current(),stacked);
+  console.log('PASS M-01 stacked face → linked island → nudge → undo');
 });

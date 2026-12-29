@@ -9,7 +9,7 @@ import {uvTexturePages} from './uv-texture-pages.mjs';
 import {createEditorSidebar} from './editor-sidebar.mjs';
 import {createUVSidebar} from './uv-sidebar.mjs';
 import {chromeButton,createContextActions,setShortcutHints} from './area-chrome.mjs';
-import {uvTopology,restoreUVSelection,pickUV,pickUVStack,uvBounds,uvTransform,readLinkedUV,pairedUVSelection,modelSelectionFromUV} from './uv-topology.mjs';
+import {uvTopology,restoreUVSelection,pickUV,pickUVStack,pickUVIsland,uvBounds,uvTransform,readLinkedUV,pairedUVSelection,modelSelectionFromUV} from './uv-topology.mjs';
 import {drawUVOverlay,disposeUVOverlay} from './uv-overlay.mjs';
 import {createStitchSearch} from './uv-stitch-search.mjs';
 import {showUVStitch} from './uv-stitch-dialog.mjs';
@@ -1046,8 +1046,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     else if(key==='l'&&mod)linked();
     else if(key==='l'&&event.altKey){if(!event.repeat)selectSeam(event.shiftKey?'extend':'other');}
     else if(key==='l'&&mesh&&pointer){
-      const hits=pickUVStack(mesh,3,pointer);
-      const id=(mode===3?hits.find(i=>selected.has(i)):undefined)??hits[0]??-1;
+      const id=pickUVIsland(mesh,mode,selected,pointer);
       if(id>=0){
         if(mode!==3)changeMode(3);
         const next=new Set(selected);

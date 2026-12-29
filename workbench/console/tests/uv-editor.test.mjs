@@ -24,7 +24,7 @@ test('dense UV overlays bound fill batches and keep mirrored stacks visible',()=
     if(previous===undefined)delete globalThis.Path2D;else globalThis.Path2D=previous;
   }
 });
-import {uvTopology,restoreUVSelection,pickUV,pickUVStack,uvTransform,uvBounds,readLinkedUV,modelSelectionFromUV} from '../public/uv-topology.mjs';
+import {uvTopology,restoreUVSelection,pickUV,pickUVStack,pickUVIsland,uvTransform,uvBounds,readLinkedUV,modelSelectionFromUV} from '../public/uv-topology.mjs';
 import {readUVLayout,analyzeUVLayout} from '../mesh-uv.mjs';
 import {unpack,writer,rows} from '../mesh-glb.mjs';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
@@ -42,6 +42,12 @@ test('UV surface stacks include both windings once per polygon or island, exclud
   assert.deepEqual(pickUVStack(mesh,2,[.75,.25]),[2,1]);
   assert.deepEqual(pickUVStack(mesh,3,[0,-.01]),[]);
   assert.deepEqual(pickUVStack(mesh,1,[.5,.5]),[]);
+  assert.equal(pickUVIsland(mesh,2,new Set([1]),[.75,.25]),0);
+  assert.equal(pickUVIsland(mesh,3,new Set([0]),[.75,.25]),0);
+  assert.equal(pickUVIsland(mesh,2,new Set([3]),[.75,.25]),1);
+  assert.equal(pickUVIsland(mesh,2,new Set([1]),[0,-.01]),-1);
+  mesh.triangles[1].island=3;
+  assert.equal(pickUVIsland(mesh,2,new Set([1]),[.25,.75]),3);
 });
 
 test('rectangular textures use screen-space pick radii and pixel-space rotations',()=>{
