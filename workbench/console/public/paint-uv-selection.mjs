@@ -12,6 +12,8 @@ const shapePath=(rings,map)=>rings.map(ring=>'M'+ring.map(point=>map(point).join
 const resolution=4096;
 const nativeBoard=state=>state?.canvasSize?.some(n=>n>resolution)??false;
 
+const nativeFrame=state=>nativeBoard(state)?state.canvasRect??canvasUVRect:undefined;
+
 // An 8K vector may cover one output pixel inside a two-pixel editing
 // envelope. Measure its actual rings for readouts, movement and alignment.
 function hairlineBounds(region,state){
@@ -121,7 +123,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
       void sample({source:'refine',operation:mode,candidate:payload(softened(next))},state,before);
       return;
     }
-    assign(softened(combineUVSelections(before,next,mode)),state);
+    assign(softened(combineUVSelections(before,next,mode,nativeFrame(state))),state);
   }
   function point(event){
     return canvasPoint(canvas,event);
@@ -337,7 +339,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
     if(!state.active||!state.interactive||busySelection()||draft)return false;
     const selected=selectedRegion(state),full={rect:state.canvasRect??canvasUVRect};
     if(selected?.coverage){void sample({source:'refine',operation:'invert'},state,selected);return true;}
-    try{assign(selected?softened(combineUVSelections(full,selected,'subtract')):full,state);}
+    try{assign(selected?softened(combineUVSelections(full,selected,'subtract',nativeFrame(state))):full,state);}
     catch(error){onError(error);return false;}
     render();return true;
   }

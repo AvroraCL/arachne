@@ -2886,10 +2886,10 @@ export function insideSelectionOutline({path,size},[u,v]){
   }finally{kernel.release(pointer,path.length);}
 }
 
-export function combineUVSelections(previous,next,mode){
+export function combineUVSelections(previous,next,mode,nativeFrame){
   if(mode==='replace'||!previous&&mode==='add')return next;
   if(!previous)return null;
-  return editSelection({operation:mode,previous,next});
+  return editSelection({operation:mode,previous,next,nativeFrame});
 }
 
 export function offsetUVSelection(selection,[dx,dy]){

@@ -194,6 +194,26 @@ test('browser vector selection keeps holes, islands and exact one-texel boundari
   assert.deepEqual(combineUVSelections(filled,box,'intersect').rect,island.rect);
 });
 
+test('8K one-pixel vector selections survive Boolean operations without enlarging their rings',()=>{
+  const n=1/8192;
+  for(const vertical of [true,false]){
+    const orient=([l,t,r,b])=>vertical?[l,t,r,b]:[t,l,b,r];
+    const frame=orient([0,.4921875,1,.5078125]),full={rect:frame};
+    const edit=(a,b,op)=>combineUVSelections(a,b,op,frame);
+    const invert=a=>edit(full,a,'subtract');
+    for(const col of [0,4088,4089,8191]){
+      const bounds=orient([col*n,.4921875,(col+1)*n,.5078125]);
+      const line=transformUVSelection({rect:bounds},{pivot:[0,0],offset:[0,0],scale:[1,1],angle:0},frame,true);
+      assert.equal(combineUVSelections(line,full,'intersect'),null);
+      for(const result of [edit(line,full,'intersect'),edit(line,line,'add'),invert(invert(line))]){
+        assert.deepEqual(result.rect,line.rect);
+        assert.deepEqual(uvBounds(result.regions.flat(2)),bounds);
+      }
+      assert.equal(edit(line,line,'subtract'),null);
+    }
+  }
+});
+
 test('vector transforms clip the selection to the visible drawing frame',()=>{
   const frame=[.375,.4375,.625,.5625];
   const shape={rect:[.5,.45,.6,.55],feather:7};

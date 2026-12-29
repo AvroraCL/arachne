@@ -38,6 +38,12 @@ await withUVBrowser(async({base,project,page})=>{
   await editor.getByRole('button',{name:'载入选区 '+selection.patch.name,exact:true}).click();
   const metrics=()=>editor.locator('output:visible').allTextContents();
   assert.ok((await metrics()).includes('1 × 128 px'));
+  await cv.focus();
+  const invert=(process.platform==='darwin'?'Meta':'Control')+'+Shift+i';
+  await page.keyboard.press(invert);
+  assert.ok((await metrics()).includes('8192 × 128 px'));
+  await page.keyboard.press(invert);
+  assert.ok((await metrics()).includes('1 × 128 px'));
   const sample=async(key,column)=>{
     await cv.focus();
     const result=page.waitForResponse(r=>r.url().includes('/paint/commands')||r.url().includes('/paint/undo'));

@@ -302,11 +302,19 @@ struct Transform {
 }
 
 #[derive(Deserialize)]
+struct Combination {
+    previous: Shape,
+    next: Shape,
+    #[serde(rename = "nativeFrame")]
+    native_frame: Option<[f64; 4]>,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "operation", rename_all = "camelCase")]
 enum Request {
-    Add { previous: Shape, next: Shape },
-    Subtract { previous: Shape, next: Shape },
-    Intersect { previous: Shape, next: Shape },
+    Add(Combination),
+    Subtract(Combination),
+    Intersect(Combination),
     Transform {
         shape: Shape,
         transform: Transform,
@@ -384,18 +392,28 @@ impl Transform {
     }
 }
 
-fn combine(
-    previous: Shape,
-    next: Shape,
-    rule: OverlayRule,
-) -> Result<Option<Selection>, &'static str> {
-    let previous = previous.polygons()?;
-    let next = next.polygons()?;
-    clip(&previous, &next, rule, None, ClipMode::Region)
+fn checked_frame(bounds: [f64; 4]) -> Result<[f64; 4], &'static str> {
+    if bounds.iter().any(|v| !(0.0..=1.0).contains(v))
+        || bounds[0] >= bounds[2] || bounds[1] >= bounds[3]
+    {
+        return Err(INVALID);
+    }
+    Ok(bounds)
+}
+
+fn combine(input: Combination, rule: OverlayRule) -> Result<Option<Selection>, &'static str> {
+    let previous = input.previous.polygons()?;
+    let next = input.next.polygons()?;
+    let mode = match input.native_frame {
+        Some(bounds) => ClipMode::NativeRegion(checked_frame(bounds)?),
+        None => ClipMode::Region,
+    };
+    clip(&previous, &next, rule, None, mode)
 }
 
 enum ClipMode {
     Region,
+    NativeRegion([f64; 4]),
     Transform,
     NativeUV([f64; 4]),
 }
@@ -433,7 +451,7 @@ fn clip(
     if too_small {
         match mode {
             ClipMode::Transform => return Ok(None),
-            ClipMode::NativeUV(frame) => {
+            ClipMode::NativeUV(frame) | ClipMode::NativeRegion(frame) => {
                 // A one-pixel line in an 8K image can be narrower than the
                 // minimum edit rectangle. Pad the culling window only. Pixel
                 // coverage, fills and erasure use the original vector rings.
@@ -454,7 +472,7 @@ fn clip(
         }
     }
     if rings > MAX_RINGS || points > MAX_POINTS {
-        return Err(if !matches!(mode, ClipMode::Region) {
+        return Err(if matches!(mode, ClipMode::Transform | ClipMode::NativeUV(_)) {
             "变换后的选区轮廓过于复杂"
         } else {
             "选区轮廓过于复杂，请减少套索节点或拆分操作"
@@ -472,17 +490,12 @@ fn clip(
 
 fn edit(request: Request) -> Result<Option<Selection>, &'static str> {
     match request {
-        Request::Add { previous, next } => combine(previous, next, OverlayRule::Union),
-        Request::Subtract { previous, next } => combine(previous, next, OverlayRule::Difference),
-        Request::Intersect { previous, next } => combine(previous, next, OverlayRule::Intersect),
+        Request::Add(input) => combine(input, OverlayRule::Union),
+        Request::Subtract(input) => combine(input, OverlayRule::Difference),
+        Request::Intersect(input) => combine(input, OverlayRule::Intersect),
         Request::Transform { shape, transform, frame, native_uv } => {
             // The visible image may occupy only part of the UV editing grid.
-            let bounds = frame.unwrap_or([0., 0., 1., 1.]);
-            if bounds.iter().any(|v| !(0.0..=1.0).contains(v))
-                || bounds[0] >= bounds[2] || bounds[1] >= bounds[3]
-            {
-                return Err(INVALID);
-            }
+            let bounds = checked_frame(frame.unwrap_or([0., 0., 1., 1.]))?;
             let feather = shape.feather;
             let mut regions = shape.polygons()?;
             transform.apply(&mut regions)?;
