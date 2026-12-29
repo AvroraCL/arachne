@@ -627,7 +627,7 @@ export function createPaintModeling(report, project = {}) {
     return !!(active&&mode==='edit'&&object&&topologyState!=='loading'&&!gesture&&!saving&&!pendingOperation&&!gizmo.dragging);
   }
   function editMeshes(){
-    return meshes.filter(mesh=>selectedObjects.has(ownerOf(mesh))&&isVisible(mesh)&&inLocalView(mesh));
+    return meshes.filter(mesh=>selectedObjects.has(ownerOf(mesh))&&isSelectable(mesh)&&isVisible(mesh)&&inLocalView(mesh));
   }
   function multipleOwners(){
     return Array.from(selected.values()).some(item=>ownerOf(item.mesh)!==object);
@@ -809,7 +809,7 @@ export function createPaintModeling(report, project = {}) {
 
   function selectObject(id, extend = false, materialName) {
     const node = objects.get(id);
-    if (!active || gesture || saving || !node || !isVisible(node) || !inLocalView(node)) return;
+    if (!active || gesture || saving || !node || !isSelectable(node) || !isVisible(node) || !inLocalView(node)) return;
     error = '';selectionVersion++;
     if (mode === 'object') {
       const next=objectClickSelection([...selectedObjects],object,node,extend);
@@ -865,16 +865,7 @@ export function createPaintModeling(report, project = {}) {
     unselectableNames = nextUn;
     if (!active) return;
     applyLocalView();
-    let pruned = false;
-    for (const node of [...selectedObjects]) {
-      if (!isSelectable(node)) { selectedObjects.delete(node); pruned = true; }
-    }
-    if (object && !selectedObjects.has(object)) {
-      object = [...selectedObjects].at(-1) ?? null;
-      selected.clear();
-      pruned = true;
-    }
-    if (pruned) updateSelection();
+    if([...selectedObjects].some(node=>!isSelectable(node)))visibilityChanged();
     else notify();
   }
 
@@ -904,11 +895,11 @@ export function createPaintModeling(report, project = {}) {
   }
 
   function visibilityChanged() {
-    const previous=object;
     assignObjectSelection('prune');
-    if(previous!==object)selected.clear();
-    else if(selected.size)selected.retain(meshes.filter(isVisible).map(mesh=>mesh.userData.modelingMesh));
-    error = '';
+    // An outliner lock can remove one owner while the others stay in Edit
+    // mode. Keep exactly their components, even if the active owner changed.
+    if(selected.size)selected.retain(editMeshes().map(mesh=>mesh.userData.modelingMesh));
+    selectionVersion++;error = '';
     updateSelection();
   }
 
