@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {numericModelDelta} from './paint-model-transform.mjs';
+import {numericModelDelta,orientationLabels} from './paint-model-transform.mjs';
 import {axisField,formatTransformField} from './workspace-range.mjs';
 
 // Keep the original pivot and axes: after a rotation the object's current
@@ -36,7 +36,7 @@ export function transformPanel(stage,signal,focus){
     form.className='last-transform';form.setAttribute('aria-label','调整上次操作');
     const name={translate:'移动',scale:'缩放',rotate:'旋转'}[operation.kind];
     const heading=document.createElement('strong'),cancel=document.createElement('button');
-    heading.textContent=name+'　'+(operation.space==='local'?'局部':'全局');
+    heading.textContent=name+'　'+orientationLabels[operation.space];
     cancel.type='button';cancel.textContent='×';cancel.setAttribute('aria-label','取消调整');
     const finish=()=>{if(panel===form){close();focus();}};
     cancel.onclick=finish;form.append(heading,cancel);
