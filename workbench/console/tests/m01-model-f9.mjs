@@ -44,4 +44,21 @@ await withUVBrowser(async({base,project,page,until})=>{
   await keys('Control+z');
   assert.deepEqual((await saved(6)).modeling,original.modeling);
   console.log('PASS M-01 F9 retains the local X frame picked by a repeated key');
+
+  await keys('r','y','1','3','5','Enter');
+  const rotation=await saved(7);
+  await keys('F9');await panel.waitFor({timeout:4000});await shot('angle');
+  assert.deepEqual(await values(),[0,135,0]);
+  await panel.locator('input[type=number]').nth(1).fill('150');
+  await panel.getByRole('button',{name:'应用'}).click();
+  const changed=await saved(8);
+  near(changed.modeling.steps.at(-1).matrix[0],Math.cos(150*Math.PI/180));
+  await canvas.hover();await canvas.press('F9');await panel.waitFor({timeout:4000});
+  assert.deepEqual(await values(),[0,150,0]);
+  await keys('Escape');
+  await canvas.hover();await canvas.press('Control+z');
+  assert.deepEqual((await saved(9)).modeling,rotation.modeling);
+  await keys('Control+z');
+  assert.deepEqual((await saved(10)).modeling,original.modeling);
+  console.log('PASS M-01 F9 follows the entered rotation through the Y Euler branch');
 });

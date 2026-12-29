@@ -4,18 +4,23 @@ import {axisField,formatTransformField} from './workspace-range.mjs';
 
 // Keep the original pivot and axes: after a rotation the object's current
 // local basis is no longer the one the operator used.
-export function transformValues(delta,{kind,center,basis}){
+export function transformValues(delta,{kind,center,basis,angles}){
+  // Decomposing a matrix can replace Y=135 with (-180,45,-180) or lose full
+  // turns. Preserve authored angles only if they reproduce the actual edit.
+  const matches=values=>{
+    try{
+      const rebuilt=numericModelDelta(kind,values,center,basis);
+      return delta.elements.every((value,i)=>Math.abs(rebuilt.elements[i]-value)<1e-7);
+    }catch{return false;}
+  };
+  if(kind==='rotate'&&angles&&matches(angles))return angles;
   const frame=new THREE.Matrix4().makeRotationFromQuaternion(basis);
   const local=frame.clone().transpose().multiply(delta).multiply(frame);
   const values=kind==='translate'?new THREE.Vector3().setFromMatrixPosition(local).toArray():
     kind==='scale'?[local.elements[0],local.elements[5],local.elements[10]]:
     new THREE.Euler().setFromRotationMatrix(local,'XYZ').toArray().slice(0,3).map(THREE.MathUtils.radToDeg);
   // Decline skewed/unsupported transforms instead of silently approximating them.
-  try{
-    const rebuilt=numericModelDelta(kind,values,center,basis);
-    if(delta.elements.every((value,i)=>Math.abs(rebuilt.elements[i]-value)<1e-7))return values;
-  }catch{}
-  return null;
+  return matches(values)?values:null;
 }
 
 export function transformPanel(stage,signal,focus){

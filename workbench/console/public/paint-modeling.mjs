@@ -1418,8 +1418,8 @@ export function createPaintModeling(report, project = {}) {
     if(gesture.slide){finishSlide(false);return;}
     if(gesture.keyboard&&!cancel)updateKeyboardTransform();
     const {targets,captured,delta,keyboard,events,guides=[],duplicate,recording} = gesture;
-    const space=keyboard?.describe().orientation??orientation;
-    const frame={kind:tool,center:gesture.center??gesture.start,space,basis:space==='local'?gesture.localFrame:worldAxes};
+    const {orientation:space=orientation,angles}=keyboard?.describe()??{};
+    const frame={kind:tool,center:gesture.center??gesture.start,space,angles,basis:space==='local'?gesture.localFrame:worldAxes};
     if(gesture.frame!=null)cancelAnimationFrame(gesture.frame);
     gesture.snapper?.dispose();
     gesture.wheel?.abort();
@@ -1626,7 +1626,7 @@ export function createPaintModeling(report, project = {}) {
         const task=saveDraft([...undo.slice(0,-1),replacement],[],true);
         trackOperation(task);
         if(!await task)throw Error(error||'变换未保存');
-        rememberTransform(previous,replacement);
+        rememberTransform(kind==='rotate'?{...previous,angles:next.slice()}:previous,replacement);
       }};
   }
   function recordTransform(targets, delta,captured,frame) {
@@ -1744,6 +1744,7 @@ export function createPaintModeling(report, project = {}) {
   function applyNumeric(values) {
     if (!active || gesture || saving || !object || (mode==='edit'&&!selected.size)) return false;
     const frame={kind:tool,center:selectionCenter(),space:orientation,basis:modelOrientation(object,orientation)};
+    if(tool==='rotate')frame.angles=values.slice();
     const delta = numericModelDelta(tool,values,frame.center,frame.basis);
     if (!delta.elements.some((value,i)=>Math.abs(value-identity.elements[i])>1e-7)) return false;
     const targets = selectionTargets();

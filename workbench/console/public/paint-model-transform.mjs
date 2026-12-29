@@ -61,7 +61,8 @@ export function createModelTransform({tool,pivot,orientation='global',localFrame
       const detail=toolNames[tool]+' · '+(local?'局部':'全局')+(axisName===null?'':(exclude?' 平面 ':' ')+axisName)
         +(engaged&&entry==null?' · '+(target?snapLabels[target]+'吸附 · B 基点':'吸附'):'')
         +' · '+(entry??preview);
-      return {tool,axis:axisName,exclude,orientation,error,
+      const angles=tool==='rotate'&&axisName&&values?Array.from(axisNames,a=>a===axisName?values[0]:0):null;
+      return {tool,axis:axisName,exclude,orientation,error,angles,
         label:detail+' · '+(error||'空格或 Enter 确认 / Esc 取消')};
     },
     guide:()=>state.guides().map(([axis,x,y,z])=>({axis:axisNames[axis],direction:new THREE.Vector3(x,y,z)})),

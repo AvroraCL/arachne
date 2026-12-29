@@ -205,3 +205,12 @@ test('F9 recovers the signed transform in its original basis around an offset pi
     }
   }
 });
+
+test('F9 keeps entered rotations across Euler branches and whole turns only for matching matrices',()=>{
+  const frame={kind:'rotate',center:new THREE.Vector3(.4,2,3),basis:worldAxes};
+  for(const angles of [[0,135,0],[0,0,-450],[310,-110,425]]){
+    const delta=numericModelDelta('rotate',angles,frame.center,frame.basis);
+    assert.deepEqual(transformValues(delta,{...frame,angles}),angles);
+    assert.notDeepEqual(transformValues(delta,{...frame,angles:[0,2,0]}),[0,2,0]);
+  }
+});
