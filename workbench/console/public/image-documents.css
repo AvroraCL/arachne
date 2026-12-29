@@ -871,10 +871,11 @@
   top:0;bottom:0;left:var(--origin-x,0px);width:0;border-left:1px dashed #e5e5e5cc;
 }
 .document-ruler-readout{
-  position:absolute;z-index:8;pointer-events:none;
+  position:absolute;top:0;left:0;z-index:8;pointer-events:none;
+  box-sizing:border-box;max-width:calc(100% - 8px);width:max-content;
   padding:2px 6px;border-radius:3px;border:1px solid transparent;
   background:#1c1c1ce8;color:#f0f0f0;font-size:11px;line-height:1.35;
-  font-variant-numeric:tabular-nums;white-space:nowrap;
+  font-variant-numeric:tabular-nums;white-space:normal;
   box-shadow:0 2px 8px #00000066;
 }
 .document-ruler-readout[hidden]{display:none}

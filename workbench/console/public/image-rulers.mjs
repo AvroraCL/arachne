@@ -381,10 +381,12 @@ export function createImageRulers({
     const rect = stage.getBoundingClientRect();
     readout.textContent = text;
     readout.hidden = false;
-    const x = Math.min(rect.width - 96, Math.max(RULER_SIZE + 8, clientX - rect.left + 14));
-    const y = Math.min(rect.height - 28, Math.max(RULER_SIZE + 8, clientY - rect.top + 14));
-    readout.style.left = x + 'px';
-    readout.style.top = y + 'px';
+    // Resolve the label's own size in CSS so both coordinates fit against
+    // the stage edges without a synchronous layout read on every move.
+    const min = visible ? RULER_SIZE + 8 : 8;
+    const x = Math.max(min, clientX - rect.left + 14);
+    const y = Math.max(min, clientY - rect.top + 14);
+    readout.style.transform = `translate(min(${x}px, calc(${rect.width - 4}px - 100%)), min(${y}px, calc(${rect.height - 4}px - 100%)))`;
   }
 
   function hideReadout() {
@@ -402,6 +404,11 @@ export function createImageRulers({
     window.addEventListener('pointercancel', onWindowPointerCancel, {signal});
   }
 
+  function guideDeleteZone(event, axis, rect) {
+    const offset = axis === 'h' ? event.clientY - rect.top : event.clientX - rect.left;
+    return offset < (visible ? RULER_SIZE : 0) || offset >= (axis === 'h' ? rect.height : rect.width);
+  }
+
   function updateGuideDrag(event) {
     const m = docMetrics();
     if (!m || !drag || drag.kind !== 'guide') return;
@@ -413,9 +420,7 @@ export function createImageRulers({
     if (event.shiftKey) pos = snapDocPos(pos, axis === 'h' ? 'h' : 'v', m);
     drag.guide.pos = pos;
     cursorStage = [event.clientX - m.rect.left, event.clientY - m.rect.top];
-    const inDeleteZone = axis === 'h'
-      ? (event.clientY - m.rect.top) < RULER_SIZE
-      : (event.clientX - m.rect.left) < RULER_SIZE;
+    const inDeleteZone = guideDeleteZone(event, axis, m.rect);
     showReadout(event.clientX, event.clientY, inDeleteZone
       ? '松开以删除参考线'
       : `${axis === 'h' ? 'Y' : 'X'}: ${formatCoord(pos, axis === 'h' ? 'h' : 'v', m)}`);
@@ -438,10 +443,7 @@ export function createImageRulers({
     }
     const list = docGuides(true);
     const index = list.findIndex(g => g.id === current.guide.id);
-    const overRuler = current.guide.axis === 'h'
-      ? (event.clientY - m.rect.top) < RULER_SIZE || (event.clientY - m.rect.top) > m.rect.height
-      : (event.clientX - m.rect.left) < RULER_SIZE || (event.clientX - m.rect.left) > m.rect.width;
-    if (overRuler) {
+    if (guideDeleteZone(event, current.guide.axis, m.rect)) {
       if (index >= 0) {
         list.splice(index, 1);
         persist();
