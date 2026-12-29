@@ -94,3 +94,13 @@ test('scene collections add, nest, rename, assign objects, and safely reparent o
   assert.equal(applySceneCollectionsCommand(state,{action:'remove',id:'c2'}),undefined);
   assert.throws(()=>validateSceneCollections({collections:[{id:'a',name:'A',parentId:'a'}],members:{}}),/层级无效/);
 });
+
+test('pending outliner picks transfer only after every selected object becomes selectable',()=>{
+  const shown=new Map([[1,'visible'],[2,'visible']]),hidden=new Map([[1,'hidden'],[2,'visible']]);
+  const one=new Set([1]),two=new Set([1,2]);
+  assert.equal(outlineSelectionReady([1,2],shown,shown,two,one),false);
+  assert.equal(outlineSelectionReady([1,2],shown,shown,one,new Set()),true);
+  assert.equal(outlineSelectionReady([1,2],shown,hidden,one,new Set()),false);
+  assert.equal(outlineSelectionReady([1,2],hidden,shown,one,one),false);
+  assert.equal(outlineSelectionReady([2],shown,shown,one,new Set()),false);
+});

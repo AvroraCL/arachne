@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import {withUVBrowser} from './m01-uv-browser.mjs';
+
+await withUVBrowser(async({base,project,page,a,until})=>{
+  const read=async()=> (await fetch(base+'/api/projects/'+project)).json();
+  const initial=await read();
+  await a.load(project);
+  const area=page.locator('.editor-area[data-editor=viewport]:visible').first();
+  const view=area.locator('.editor-viewport[data-state=ready]'),canvas=view.locator('canvas').first();
+  const tree=page.getByLabel('场景物体列表',{exact:true});
+  const rows=tree.locator('[data-scene-object-id]:visible');
+  const name=i=>rows.nth(i).locator('.editor-layer-name');
+  const lock=rows.nth(1).locator('.editor-selectable');
+  const id=Number(await rows.nth(1).getAttribute('data-scene-object-id'));
+  const previous=Number(await rows.nth(0).getAttribute('data-scene-object-id'));
+  const selected=async()=>JSON.parse(await view.getAttribute('data-object-selection'));
+  const status=page.locator('.editor-scene-status:visible').first();
+  const shot=async name=>{
+    if(process.env.ARACHNE_UV_PROOF)await page.screenshot({path:process.env.ARACHNE_UV_PROOF+'-'+name+'.png'});
+  };
+  await lock.click();
+  await until(async()=>await lock.getAttribute('aria-pressed')==='false'&&(await read()).revision===initial.revision+1,'锁定中框');
+  await name(0).click();assert.deepEqual(await selected(),[previous]);
+  await name(1).click();
+  await shot('locked-selected');
+  assert.equal(await name(1).getAttribute('aria-pressed'),'true');
+  assert.deepEqual(await selected(),[],'a locked row must not leave the previous viewport target active');
+  assert.match(await status.textContent(),/^仅大纲/);
+  await canvas.hover();await canvas.press('g');
+  assert.equal(await view.getAttribute('data-modal-transform'),'');
+  await name(0).click();await name(0).hover();await name(0).press('ArrowDown');
+  assert.equal(await name(1).getAttribute('aria-pressed'),'true');
+  assert.deepEqual(await selected(),[]);
+  await lock.click();
+  await until(async()=>await lock.getAttribute('aria-pressed')==='true'&&(await read()).revision===initial.revision+2,'解锁中框');
+  assert.deepEqual(await selected(),[id]);
+  assert.doesNotMatch(await status.textContent(),/仅大纲/);
+  await shot('unlocked-selected');
+  assert.deepEqual((await read()).modeling,initial.modeling);
+  console.log('PASS M-01 locked mouse and keyboard selections clear stale viewport targets, unlock restores the requested object');
+});

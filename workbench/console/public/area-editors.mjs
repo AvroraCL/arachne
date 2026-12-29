@@ -67,7 +67,7 @@ import {createViewportNavigation} from './viewport-navigation-bar.mjs';
 import {createViewportProjectViews} from './viewport-project-views.mjs';
 import {layerIsVisible,layerLockOwner,hasMaterialMask} from './paint-layer-tree.mjs';
 import {workspaceIcons,optionIcons,channelMenuIcon} from './workspace-icons.mjs';
-import {collectionSwitches,outlineSelectionReady,outlineAncestors,outlineBranches,outlineFoldLevel,outlineNameMatches,outlineRows,outlineStep} from './scene-outline.mjs';
+import {collectionSwitches,outlineSelectable,outlineSelectionReady,outlineAncestors,outlineBranches,outlineFoldLevel,outlineNameMatches,outlineRows,outlineStep} from './scene-outline.mjs';
 import {createSceneContextMenu} from './scene-context-menu.mjs';
 import {objectClickSelection} from './paint-object-selection.mjs';
 import {createPersonalShelf} from './personal-library-client.mjs';
@@ -3535,19 +3535,22 @@ function createSceneEditor(ctx,animation){
   }
   function selectTreeRows(ids,id){
     const scene=project.scene;
-    // A hidden row cannot become the viewport target yet. Do not leave
-    // properties pointing at a different object while waiting for it.
-    if(opts.syncSelection&&ids.some(key=>scene.visibility.get(key)!=='visible')){
+    // Keep locked and hidden rows in the tree, but never leave an
+    // unrelated viewport object active as the next transform target.
+    if(opts.syncSelection){
+      const accepted=ids.filter(key=>outlineSelectable(key,scene.visibility,scene.blockedIds));
       if(project.sceneElement)project.selectSceneElement(null,'outline');
-      const visible=ids.filter(key=>scene.visibility.get(key)==='visible');
-      if(scene.selectedIds.length||visible.length)scene.selectMany(visible,visible.includes(id)?id:visible.at(-1)??null);
+      if(accepted.length===ids.length){
+        treeSelection=treeActive=treeExtra=null;
+        scene.selectMany(ids,id);return;
+      }
+      if(scene.selectedIds.length||accepted.length)scene.selectMany(accepted,accepted.includes(id)?id:accepted.at(-1)??null);
     }
     treeSelection=ids;treeActive=id;treeExtra=null;sync();
   }
   function selectRows(ids,id){
     const scene=project.scene;if(!scene||scene.dragging)return;
-    if(!opts.syncSelection||ids.some(item=>scene.visibility.get(item)!=='visible'))selectTreeRows(ids,id);
-    else{treeSelection=null;treeActive=null;scene.selectMany(ids,id);}
+    selectTreeRows(ids,id);
     focusRow(id);
   }
   function selectExtra(next){
@@ -3642,7 +3645,7 @@ function createSceneEditor(ctx,animation){
     if(event.altKey&&event.code==='KeyA'||keyName.toLowerCase()==='a'){
       stop();
       if(event.altKey&&opts.syncSelection)project.selectSceneElement?.(null,'outline');
-      const ids=event.altKey?[]:rowIds().filter(item=>scene.visibility.get(item)==='visible');
+      const ids=event.altKey?[]:rowIds().filter(item=>outlineSelectable(item,scene.visibility,opts.syncSelection?scene.blockedIds:null));
       selectRows(ids,ids.includes(id)?id:ids[0]??null);
       return;
     }
@@ -4190,7 +4193,7 @@ function createSceneEditor(ctx,animation){
       }
       render.disabled=dragging||renderPending||rendered===null;
     }
-    status.textContent=scene?(opts.syncSelection?'':'仅大纲　')+(filtering()?matches+' / '+totalObjects:totalObjects)+' 个物体'+(collectionMatches?'　'+collectionMatches+' 个集合':'')+'　'+(selection.size+Number(!!activeExtra)+Number(!!rigs.length&&!!animation.joint&&project.document.paint.animation.bones?.some(b=>b.armature&&b.id===animation.joint)))+' 已选':'等待三维视口';
+    status.textContent=scene?(treeSelection===null?'':'仅大纲　')+(filtering()?matches+' / '+totalObjects:totalObjects)+' 个物体'+(collectionMatches?'　'+collectionMatches+' 个集合':'')+'　'+(selection.size+Number(!!activeExtra)+Number(!!rigs.length&&!!animation.joint&&project.document.paint.animation.bones?.some(b=>b.armature&&b.id===animation.joint)))+' 已选':'等待三维视口';
   }
   search.oninput=changed;
   search.onkeydown=event=>{if(event.key==='Escape'&&search.value){event.preventDefault();event.stopPropagation();clearSearch();}};
@@ -4200,7 +4203,7 @@ function createSceneEditor(ctx,animation){
       opts.syncSelection&&scene?.selectionKey!==lastScene?.selectionKey);
     if(sceneChanged||(event.kind==='sceneElement'&&project.sceneElement&&opts.syncSelection)){
       treeSelection=treeActive=treeExtra=null;
-    }else if(event.kind==='scene'&&scene&&!scene.dragging&&opts.syncSelection&&outlineSelectionReady(treeSelection,lastScene?.visibility,scene.visibility)){
+    }else if(event.kind==='scene'&&scene&&!scene.dragging&&opts.syncSelection&&outlineSelectionReady(treeSelection,lastScene?.visibility,scene.visibility,lastScene?.blockedIds,scene.blockedIds)){
       const ids=treeSelection,id=treeActive;
       treeSelection=null;treeActive=null;
       scene.selectMany(ids,id);

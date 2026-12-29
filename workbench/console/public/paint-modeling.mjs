@@ -143,12 +143,17 @@ export function createPaintModeling(report, project = {}) {
     }
     if(modal&&gesture.pickingBase)modal.label='指定吸附基点，'+snapLabels[gesture.pickingBase]+'，单击或 Enter 确认 / B 返回移动 / Esc 取消变换';
     if(modal&&gesture.duplicate)modal.label='复制　'+modal.label;
+    const visibility=new Map(),blockedIds=new Set();
+    for(const [id,node] of objects){
+      visibility.set(id,visibilityState.status(node));
+      if(!isSelectable(node))blockedIds.add(id);
+    }
     report({mode,element,tool,orientation,pivotMode,modal,dragging:!!gesture||saving||!!pendingOperation,sceneItems,triangleCount,binding:context?.binding,projectId:currentProject,selectionVersion,
       sculptLevel:object&&context?.model?.userData?.sculptLevel?.node===object.userData.modelingId?context.model.userData.sculptLevel.count:null,
       activeId:object?.userData.modelingId,selectedIds:[...selectedObjects].map(node=>node.userData.modelingId),elementCount:selected.size,
       hasTransformTarget:!!object&&(mode==='object'||selected.size>0),topologyState,localActive:!!visibilityState?.local,
       selectionKey,
-      visibility:new Map([...objects].map(([id,node])=>[id,visibilityState.status(node)])),
+      visibility,blockedIds,
       hasHidden:!!visibilityState?.hasHidden,
       summary:error || (gesture?.keyboard?modal.label:modal?.error||modal?.label) || (saving?'正在保存建模修改…'+(queuedHistory.length?'　历史操作已排队':''):mode==='edit'&&topologyState==='loading'?'正在读取原拓扑…':object
         ? (mode === 'object' ? objectLabel : object.name+'　已选 '+selected.size+' '+elementNames[element])

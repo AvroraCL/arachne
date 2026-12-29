@@ -32,9 +32,12 @@ export function collectionSwitches(members,visibility,renderState){
   return {visible,rendered};
 }
 
-export function outlineSelectionReady(ids,previous,current){
-  return ids?.length>0&&ids.every(id=>current.get(id)==='visible')&&
-    ids.some(id=>previous?.get(id)!=='visible');
+export function outlineSelectable(id,visibility,blocked){
+  return visibility?.get(id)==='visible'&&!blocked?.has(id);
+}
+export function outlineSelectionReady(ids,previous,current,priorBlocked,blocked){
+  return ids?.length>0&&ids.every(id=>outlineSelectable(id,current,blocked))&&
+    ids.some(id=>!outlineSelectable(id,previous,priorBlocked));
 }
 export function outlineAncestors(items,target){
   return planSceneOutline({action:'ancestors',items:treeItems(items),target});
