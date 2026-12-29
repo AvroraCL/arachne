@@ -147,6 +147,22 @@ impl<'a> Decoder<'a> {
                 file: None,
                 children: None,
             };
+            // Photoshop writes full-range sliders even when Blend If is off.
+            // Check both halves of each slider on the layer and its backdrop.
+            if info.blending_ranges.as_ref().is_some_and(|ranges| {
+                let full = [0., 0., 255., 255.];
+                ranges.composite_gray_blend_source != full
+                    || ranges.composite_graph_blend_destination_range != full
+                    || ranges
+                        .ranges
+                        .iter()
+                        .any(|channel| channel.source_range != full || channel.dest_range != full)
+            }) {
+                return Err(super::super::unsupported(format!(
+                    "“{}”含 PSD 混合条件，按普通图层打开会改变画面",
+                    layer.name
+                )));
+            }
             // A present brst block can represent a single restriction even
             // if the decoder leaves the final channel index out of its list.
             if info.channel_blending_restrictions.is_some() {

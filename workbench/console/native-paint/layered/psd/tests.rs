@@ -616,3 +616,62 @@ fn restricted_psd_channels_require_explicit_composite_consent() -> Result<()> {
     assert!(!temp.0.join("result.json").exists());
     Ok(())
 }
+
+#[test]
+fn blend_if_only_requires_composite_for_non_default_ranges() -> Result<()> {
+    use ag_psd::psd::{BlendingRange, BlendingRanges};
+    let full = vec![0., 0., 255., 255.];
+    let defaults = BlendingRanges {
+        composite_gray_blend_source: full.clone(),
+        composite_graph_blend_destination_range: full.clone(),
+        ranges: vec![
+            BlendingRange {
+                source_range: full.clone(),
+                dest_range: full,
+            };
+            3
+        ],
+    };
+    for case in 0..=4 {
+        let temp = Scratch::new();
+        let mut ranges = defaults.clone();
+        match case {
+            1 => ranges.composite_gray_blend_source[1] = 100.,
+            2 => ranges.composite_graph_blend_destination_range[2] = 150.,
+            3 => ranges.ranges[1].source_range[1] = 100.,
+            4 => ranges.ranges[2].dest_range[2] = 150.,
+            _ => (),
+        }
+        let psd = Psd {
+            width: 2.,
+            height: 2.,
+            image_data: Some(rgba(2, 2, [31, 67, 201, 255])),
+            children: Some(vec![Source {
+                image_data: Some(rgba(2, 2, [31, 67, 201, 255])),
+                additional_info: LayerAdditionalInfo {
+                    blending_ranges: Some(ranges),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        let path = temp.0.join("incoming");
+        fs::write(&path, ag_psd::write_psd(&psd, &WriteOptions::default()))?;
+        let reason = crate::layered::import(&temp.0, "psd", "srgb", false)?;
+        if case == 0 {
+            assert_eq!(reason, None);
+            assert!(temp.0.join("result.json").exists());
+        } else {
+            assert!(
+                reason.is_some_and(|s| s.contains("混合条件")),
+                "case {case}"
+            );
+            assert!(!temp.0.join("result.json").exists());
+            assert!(!temp.0.join("prepared").exists());
+            let preview = open(&path, &temp.0, &mut vec![], true)?;
+            assert_eq!(preview.layers.len(), 1);
+        }
+    }
+    Ok(())
+}
