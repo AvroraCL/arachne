@@ -65,10 +65,15 @@ export function setupMaterialLayerMenus(ctx,{
     copiedMaskSource={projectId:session.doc.id,layerId:item.id,name:item.name};
     $('status').textContent='已复制「'+item.name+'」的蒙版';
   }
+  // Saving can take long enough for a different layer to be picked from a second editor.
+  async function saveForSelection(operations,origin){
+    const generation=session.layerSelectionGeneration;
+    return await run(()=>command(operations))&&session.doc?.id===origin.id&&session.layerSelectionGeneration===generation;
+  }
   async function pasteLayerMask(item,origin){
     const source=availableCopiedMask(item);
     if(!source||!item||lockOwner(item))return;
-    if(await run(()=>command([{op:'transferMask',id:item.id,sourceId:source.id,copy:true}]))&&(!origin||session.doc?.id===origin.id)){
+    if(await saveForSelection([{op:'transferMask',id:item.id,sourceId:source.id,copy:true}],origin)){
       revealEffects(item.id);
       const current=session.doc.paint.layers.find(l=>l.id===item.id);
       if(current)await selectMaskTarget(current);
@@ -79,7 +84,7 @@ export function setupMaterialLayerMenus(ctx,{
     const effects=preset.build();
     const patch={maskEnabled:true,maskBase:0,mask:null,maskEffects:effects};
     const ops=hasLayerMask(item)?[{op:'removeMask',id:item.id},{op:'update',id:item.id,patch}]:[{op:'update',id:item.id,patch}];
-    if(await run(()=>command(ops))&&(!origin||session.doc?.id===origin.id)){
+    if(await saveForSelection(ops,origin)){
       revealEffects(item.id);
       const current=session.doc.paint.layers.find(l=>l.id===item.id);
       if(current)await focusLayerEffect(current,effects[0].id);
@@ -106,12 +111,7 @@ export function setupMaterialLayerMenus(ctx,{
     const act=(label,icon,action,enabled=true)=>({label,icon,enabled,run:guard(action)});
     const hasMask=hasLayerMask(item);
     const copied=availableCopiedMask(item);
-    const addMaskWith=value=>async()=>{
-      if(await run(()=>command([{op:'update',id:item.id,patch:{maskEnabled:true,maskBase:value}}]))&&session.doc?.id===origin.id){
-        const current=session.doc.paint.layers.find(l=>l.id===item.id);
-        if(current)await selectMaskTarget(current);
-      }
-    };
+    const addMaskWith=maskBase=>()=>selectMaskTarget(item,{maskBase});
     const smartSub={label:'智能蒙版预设',icon:'wand',enabled:true,children:smartMaskMenuItems(item,true,guard,origin)};
     const actions=hasMask?[
       act('编辑蒙版','mask',()=>selectMaskTarget(item)),
@@ -158,7 +158,7 @@ export function setupMaterialLayerMenus(ctx,{
     }else if(item.maskEnabled===false){
       patch.maskEnabled=true;
     }
-    if(await run(()=>command([{op:'update',id:item.id,patch}]))&&(!origin||session.doc?.id===origin.id)){
+    if(await saveForSelection([{op:'update',id:item.id,patch}],origin)){
       revealEffects(item.id);
       const current=session.doc.paint.layers.find(layer=>layer.id===item.id);
       if(current)await focusLayerEffect(current,effect.id);
@@ -176,7 +176,7 @@ export function setupMaterialLayerMenus(ctx,{
     }
     if(effects.length>=maskEffectLimit)throw Error('单个图层最多添加 '+maskEffectLimit+' 个蒙版效果');
     const effect={...newMaskEffect('invert'),id:crypto.randomUUID()};
-    if(await run(()=>command([{op:'update',id:item.id,patch:{maskEffects:[...effects,effect],maskEnabled:true}}]))&&(!origin||session.doc?.id===origin.id)){
+    if(await saveForSelection([{op:'update',id:item.id,patch:{maskEffects:[...effects,effect],maskEnabled:true}}],origin)){
       const current=session.doc.paint.layers.find(layer=>layer.id===item.id);
       if(current)await focusLayerEffect(current,effect.id);
     }
@@ -258,9 +258,9 @@ export function setupMaterialLayerMenus(ctx,{
     return {label:'添加图层效果',icon:'adjustment',enabled:editable&&!!kinds.length&&filters.length<maskEffectLimit,
       children:kinds.map(kind=>({label:maskEffectLabels[kind],icon:colorEffectIcon(kind),
         run:guard(async()=>{
-          const effect=createStackEffect(kind,item,true,$('layer-channel').value),projectId=session.doc.id;
-          const saved=await run(()=>command([{op:'update',id:item.id,patch:{layerEffects:[...filters,effect]}}]));
-          if(saved&&session.doc?.id===projectId)await focusLayerEffect(session.doc.paint.layers.find(l=>l.id===item.id),effect.id,'layerEffects');
+          const effect=createStackEffect(kind,item,true,$('layer-channel').value);
+          const saved=await saveForSelection([{op:'update',id:item.id,patch:{layerEffects:[...filters,effect]}}],session.doc);
+          if(saved)await focusLayerEffect(session.doc.paint.layers.find(l=>l.id===item.id),effect.id,'layerEffects');
         })
       }))};
   }
@@ -454,9 +454,9 @@ export function setupMaterialLayerMenus(ctx,{
         ...(copied?[name('粘贴蒙版（来自「'+copied.name+'」）','paste',()=>pasteLayerMask(single,origin),editable)]:[]),
         edit('删除蒙版','trash',()=>command([{op:'removeMask',id:single.id}]),editable));
       else{
-        for(const [label,value] of [['添加黑色蒙版',0],['添加白色蒙版',1]])actions.push(name(label,'mask',async()=>{
-          if(await run(()=>command([{op:'update',id:single.id,patch:{maskEnabled:true,maskBase:value}}]))&&session.doc?.id===origin.id){const current=session.doc.paint.layers.find(layer=>layer.id===single.id);if(current)await selectMaskTarget(current);}
-        },editable));
+        for(const [label,maskBase] of [['添加黑色蒙版',0],['添加白色蒙版',1]]){
+          actions.push(name(label,'mask',()=>selectMaskTarget(single,{maskBase}),editable));
+        }
         actions.push(smartSubmenu,effectSubmenu);
         if(copied)actions.push(name('粘贴蒙版（来自「'+copied.name+'」）','paste',()=>pasteLayerMask(single,origin),editable));
       }

@@ -107,8 +107,10 @@ export function setupMaterialLayerStack(ctx,{
     const hadMask=hasLayerMask(item);
     if(!hadMask){
       if(lockOwner(item))return;
+      const projectId=session.doc.id,generation=session.layerSelectionGeneration;
       const base=maskBase!==undefined?maskBase:(altKey?0:(item.maskBase??1));
       if(!await run(()=>command([{op:'update',id:item.id,patch:{maskEnabled:true,maskBase:base}}])))return;
+      if(session.doc?.id!==projectId||session.layerSelectionGeneration!==generation)return;
       item=session.doc.paint.layers.find(layer=>layer.id===item.id);if(!item)return;
     }
     const shouldInspect=hadMask&&altKey;

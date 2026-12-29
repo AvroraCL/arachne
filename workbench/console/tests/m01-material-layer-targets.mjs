@@ -116,4 +116,26 @@ await withUVBrowser(async({base,project,page,until})=>{
   assert.equal(await sideLabel(signal).count(),0);
   assert.equal(await sideLabel(a).count(),1);
   console.log('PASS M-01 secondary layer list follows texture sets within the same revision');
+
+  const pending=Promise.withResolvers();
+  let received=false;
+  await page.route(url+'/paint/commands',async route=>{
+    received=true;
+    await pending.promise;
+    await route.continue();
+  },{times:1});
+  try{
+    await label(c).click({button:'right'});
+    await page.getByRole('menuitem',{name:'添加黑色蒙版',exact:true}).click();
+    await until(()=>received,'保存蒙版请求');
+    await sideLabel(a).click({timeout:8000});
+    assert.equal(await label(a).getAttribute('aria-pressed'),'true');
+  }finally{pending.resolve();}
+  await row(c).locator('.layer-mask').waitFor();
+  await idle();
+  await snapshot('late-mask');
+  assert.equal(await label(a).getAttribute('aria-pressed'),'true','a late save must not retarget painting');
+  assert.equal(await row(c).locator('.layer-mask').getAttribute('aria-pressed'),'false');
+  assert.equal((await read()).paint.layers.find(l=>l.id===c.id).maskBase,0);
+  console.log('PASS M-01 selection remains on the new layer when an earlier mask edit finishes');
 });
