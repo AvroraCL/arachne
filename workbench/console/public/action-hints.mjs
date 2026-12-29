@@ -12,9 +12,16 @@ export function modelAction(mode,state,box=false){
 }
 
 const accept=[['Enter','确认'],['Esc','取消']];
+const meshAccept=[['左键','确认 (Enter)'],['右键','取消 (Esc)'],['Shift','精调']];
 const uvCancel=['Esc / 右键','取消'];
 const brush=[['右键','快捷笔刷'],['[ / ]','笔刷大小'],['X','交换颜色']];
 const actions={
+  meshBevel:[...meshAccept,['滚轮','调整段数'],['数字','输入宽度']],
+  meshDistance:[...meshAccept,['数字','输入数值']],
+  meshInvalid:[['Backspace','回删'],['Esc','取消']],
+  meshLoopSearch:[['滚轮','切割次数'],['数字','输入次数'],['Esc','取消']],
+  meshLoopPick:[['左键','开始滑移'],['滚轮','切割次数'],['数字','输入次数'],['Enter','居中切割'],['Esc','取消']],
+  meshLoopSlide:[...meshAccept,['滚轮','切割次数'],['数字','输入位置']],
   box:[['拖动','框选'],['Shift','减选'],['Esc','退出']],
   knife:[['左键','落刀'],...accept],
   transform:[['X/Y/Z','约束轴'],['Shift','精调'],['Ctrl','吸附'],...accept],
