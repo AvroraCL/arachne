@@ -171,5 +171,5 @@ export function createPaintRenderResults({read,run,post,settings,captureRenderSe
   };
   $('close-paint-render').onclick=()=>dialog.close();
   $('paint-render-settings').onclick=()=>{dialog.close();openSettings();};
-  return {sync,syncProgress,open:()=>$('open-paint-render').click()};
+  return {sync,syncProgress,open};
 }

@@ -29,10 +29,7 @@ export function createRenderResultEditor(ctx,source,drawRender){
   message.setAttribute('aria-live','polite');zoomStatus.setAttribute('aria-label','渲染缩放比例');
   const slots=renderSlots({stage,signal,refresh:sync,activate(item,asReference){
     if(asReference){referenceId=item.id;compare=true;}
-    else{
-      if(referenceJob?.id===item.id)referenceId=job.id;
-      selectedId=item.id;
-    }
+    else selectVersion(item.id);
     sync();onChange();
   }});
   bar.append(slots.group,slots.notice,message,meta,zoomStatus);host.append(stage,bar);
@@ -46,7 +43,7 @@ export function createRenderResultEditor(ctx,source,drawRender){
   };
   const fit=button('适应',()=>reset(null));chromeButton(fit,'fit','适应渲染图像');
   const actual=button('100%',()=>reset(1));actual.title='原始像素比例 · 1';
-  const tasks=button('出图任务',()=>source.openJobs());
+  const tasks=button('出图任务',()=>source.openJobs(job?.type==='paint-render'&&selectedId===job.id?job.id:undefined));
   const compareButton=button('对照',toggleCompare);compareButton.title='对照同尺寸渲染 · C';
   const compareSelect=el('select');compareSelect.setAttribute('aria-label','对照参考渲染');compareSelect.dataset.searchable='false';
   compareSelect.onchange=()=>{referenceId=compareSelect.value||null;sync();onChange();};
@@ -181,7 +178,13 @@ export function createRenderResultEditor(ctx,source,drawRender){
   const updateReference=()=>{syncReferenceImage();setImagePose();};
   reference.addEventListener('load',updateReference,{signal});
   reference.addEventListener('error',updateReference,{signal});
-  select.onchange=()=>{selectedId=select.value||null;zoom=null;pan=[0,0];sync();onChange();};
+  function selectVersion(id){
+    // A slot and the menu must swap the same A/B pair. The first result
+    // below "follow latest" is the frame that option will activate.
+    if(referenceJob&&referenceJob.id===(id||select.options[1]?.value))referenceId=job.id;
+    selectedId=id;
+  }
+  select.onchange=()=>{selectVersion(select.value||null);zoom=null;pan=[0,0];sync();onChange();};
   function sync(){
     if(!visible)return;
     const {doc,jobs}=source.read();

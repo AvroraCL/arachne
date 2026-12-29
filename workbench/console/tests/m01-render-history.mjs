@@ -1,4 +1,4 @@
-// Compare two real renders of one revision. Job labels and downloaded files
+// Compare real renders of one revision. Job labels and downloaded files
 // must identify the image even if both started in the same minute.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -34,8 +34,8 @@ await withTransferBrowser(tmp.path,project.id,async({page,until})=>{
       await delay(300);
     }
   }
-  const first=await render('hero',8),second=await render('night',16);
-  console.log('PASS M-01 PNG renders',first.id,second.id);
+  const first=await render('hero',8),second=await render('night',16),latest=await render('rear',8);
+  console.log('PASS M-01 PNG renders',first.id,second.id,latest.id);
   await page.locator('details.paint-menu').filter({has:page.locator('#open-paint-render')}).locator('summary').click();
   await page.locator('#open-paint-render').click();
   await page.locator('#paint-render-history').click();
@@ -60,9 +60,32 @@ await withTransferBrowser(tmp.path,project.id,async({page,until})=>{
   await page.getByRole('listbox').getByRole('option',{name:'渲染结果',exact:true}).click();
   const editor=page.locator('.editor-area[data-editor=renderResult]').first();
   const versions=editor.locator('select[aria-label="渲染结果版本"]');
-  await until(async()=>await versions.locator('option').count()>=3,'历史版本');
+  await until(async()=>await versions.locator('option').count()>=4,'历史版本');
   for(const job of [first,second]){
     assert.ok((await versions.locator('option[value="'+job.id+'"]').textContent()).includes(job.id.slice(0,8)));
   }
+  const choose=async job=>{
+    await editor.getByRole('button',{name:'渲染结果版本',exact:true}).click();
+    await page.getByRole('option',{name:new RegExp(job.id.slice(0,8))}).click();
+    await until(()=>editor.locator('.render-result-image:not(.render-result-reference)').evaluate(
+      (img,url)=>img.complete&&img.naturalWidth===192&&img.currentSrc.endsWith(url),job.renderUrl),'渲染结果版本');
+  };
+  const slot=editor.locator('.render-slot').first();
+  await choose(first);await slot.click();
+  await choose(second);await slot.click({modifiers:['Alt']});
+  const reference=editor.locator('.render-result-reference');
+  await reference.waitFor();
+  assert.equal(await reference.getAttribute('src'),first.renderUrl);
+  await choose(first);
+  await reference.waitFor();
   await snapshot('render-version');
+  const swapped=await reference.getAttribute('src');
+  await editor.getByRole('button',{name:'出图任务',exact:true}).click();
+  await page.locator('#paint-render-history').click();
+  await snapshot('render-open-task');
+  const selected=await page.locator('#paint-render-list [aria-pressed=true]').getAttribute('data-job');
+  assert.equal(swapped,second.renderUrl,'choosing the reference swaps the pair, just like a slot click');
+  assert.equal(selected,first.id,'opening the task view should keep the selected historical frame');
+  assert.equal(await anchor.getAttribute('href'),first.renderUrl);
+  console.log('PASS M-01 comparison swap and historical task selection');
 });
