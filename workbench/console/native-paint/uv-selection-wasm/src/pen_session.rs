@@ -353,7 +353,14 @@ impl PenSession {
                 doc.load(path);
                 doc.reset_history();
             }
-            Action::Name { name } => doc.draft.name = name,
+            Action::Name { name } => {
+                // The field commits a whole edit on blur or Enter. Undoing it
+                // must neither remove an anchor nor undo the last project save.
+                if doc.draft.geometry.is_some() && doc.draft.name != name {
+                    doc.record(doc.draft.clone());
+                    doc.draft.name = name;
+                }
+            }
             Action::Finish { closed } => {
                 let changed = doc.finish(closed);
                 if changed {

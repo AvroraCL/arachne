@@ -56,3 +56,26 @@ test('project history restores the selected saved path without replacing new art
   add([.5,.5]);
   assert.equal(sync([other,path]).id,'');
 });
+
+test('path names form an independent local step before and after saving',t=>{
+  const {command,add,sync}=setup(t);
+  add([.2,.2]);add([.7,.8]);
+  command('name',{name:'逐野号'});
+  const travel=redo=>command('travel',{redo});
+  const previous=travel(false);
+  assert.equal(previous.view.count,2);
+  assert.equal(previous.view.name,'');
+  const renamed=travel(true);
+  assert.equal(renamed.view.name,'逐野号');
+  command('saved',{owner:'board',id:'label',name:'逐野号'});
+  command('name',{name:'逐野号'});
+  assert.equal(travel(false).result,false);
+  command('name',{name:'飞行标志'});
+  const restored=travel(false);
+  assert.equal(restored.view.name,'逐野号');
+  assert.equal(restored.result,true);
+  assert.equal(travel(false).result,true);
+  assert.equal(travel(true).view.name,'飞行标志');
+  sync([],'another-board');
+  assert.equal(travel(false).result,false);
+});

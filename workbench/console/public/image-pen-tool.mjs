@@ -1,3 +1,4 @@
+import {compositionKey} from './text-input.mjs';
 import {canvasCoordinates,canvasPoint} from './image-canvas-coordinates.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {createImagePenSession} from './uv-selection-geometry.mjs';
@@ -33,7 +34,7 @@ export function createImagePenTool({stage,canvas,parameters,signal,context,save,
   function command(action,fields){
     const {result,view:next}=pen.command({action,...fields});
     view=next??emptyView;
-    if(name.value!==view.name)name.value=view.name;
+    if(document.activeElement!==name&&name.value!==view.name)name.value=view.name;
     return result;
   }
   function releaseDrag(){
@@ -61,7 +62,20 @@ export function createImagePenTool({stage,canvas,parameters,signal,context,save,
     lastError='';layout();onChange();
   }
   saved.onchange=()=>load(saved.value);
-  name.oninput=()=>{command('name',{name:name.value});layout();};
+  function commitName(){
+    if(name.value!==view.name&&view.count&&!writing&&!drag){
+      command('name',{name:name.value});onChange();
+    }
+  }
+  name.onchange=commitName;
+  name.onfocus=name.onblur=()=>onHintsChange?.();
+  name.onkeydown=event=>{
+    if(compositionKey(event)||!['Escape','Enter'].includes(event.key))return;
+    event.preventDefault();event.stopPropagation();
+    if(event.key==='Escape')name.value=view.name;
+    else commitName();
+    stage.focus({preventScroll:true});
+  };
   function layout(){
     if(signal.aborted)return;
     const state=context();
@@ -121,7 +135,7 @@ export function createImagePenTool({stage,canvas,parameters,signal,context,save,
   function closePath(){return change('finish',{closed:true});}
   async function storePath(){
     if(!view.count||writing||drag)return;
-    finish();
+    commitName();finish();
     const state=context(),owner=sourceOwner;
     const patch=command('store',{id:view.id||crypto.randomUUID(),count:state.paths.length});
     writing=true;lastError='';layout();
@@ -159,6 +173,7 @@ export function createImagePenTool({stage,canvas,parameters,signal,context,save,
     if(!active||!state.enabled||writing||drag||event.button!==0)return;
     const {anchor,handle}=event.target.dataset;
     if(anchor===undefined&&event.target!==canvas)return;
+    if(document.activeElement===name)commitName();
     const point=canvasPoint(canvas,event);
     const result=command('begin',{point,index:anchor===undefined?null:Number(anchor),handle,
       snap:event.shiftKey,alt:event.altKey});
@@ -214,6 +229,7 @@ export function createImagePenTool({stage,canvas,parameters,signal,context,save,
     return false;
   }
   function hints(){
+    if(document.activeElement===name)return [['Enter','确认名称'],['Esc','取消改名']];
     if(drag)return [['Esc','取消本次操作']];
     if(view.closed)return [['Enter','转为选区'],['拖动','调整锚点'],['Alt','单独调整方向柄']];
     if(view.building)return [...(view.count>=2?[['Enter','闭合路径']]:[['单击','添加锚点']]),['Esc','保留开放路径'],['Shift','限制方向']];
