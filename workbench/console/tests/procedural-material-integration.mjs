@@ -218,7 +218,14 @@ print('PASS spatial noise: %d seam pairs, p95 delta %.1f/255, %d exact live/bake
 async function verifyProceduralEditor(){
   const project=await api('/api/projects',{workflowType:'pbr_paint',name:'渐变材质试板',modelTemplate:'plane'},201);
   const route='/api/projects/'+project.id,paint=route+'/paint';
-  // Build the registered surface through the same endpoint used by the viewport.
+  // A plain color preview can skip surface registration. Prepare the atlas
+  // explicitly before the Python reference checks its buffers.
+  await api(paint+'/model-prepare',{revision:project.revision},202);
+  await until(async()=>{
+    const state=await api(paint+'/model-state');
+    if(state.status==='failed')throw Error(state.error);
+    return state.status==='ready';
+  },'平面涂装表面');
   const initial=await fetch(base+paint+'/live',{method:'POST',headers,
     body:JSON.stringify({revision:project.revision,resolution:256,format:'pbr8'})});
   assert.equal(initial.status,200,initial.ok?'':await initial.text());
@@ -256,7 +263,7 @@ assert owner() is not None
 np.testing.assert_array_equal(retained,reference)
 del retained
 assert owner() is None
-`,JSON.stringify(project.source)],{cwd:new URL('..',import.meta.url),stdio:'inherit'});
+`,JSON.stringify((await api(route)).source)],{cwd:new URL('..',import.meta.url),stdio:'inherit'});
   const graph=defaultMaterialGraph();
   graph.nodes.push(makeNode('ramp',100,310,'ramp'));
   graph.links=graph.links.filter(link=>link.to.port!=='color');
@@ -275,7 +282,7 @@ assert owner() is None
   const getStops=async()=>((await api(route)).paint.materialGraph.nodes.find(n=>n.id==='ramp').params.stops??[]);
   async function changed(action,endpoint='commands'){
     const response=page.waitForResponse(r=>r.url().endsWith('/paint/'+endpoint)&&r.request().method()==='POST');
-    await action();assert.ok((await response).ok());
+    const [saved]=await Promise.all([response,action()]);assert.ok(saved.ok());
     await until(()=>frame.isEnabled(),'节点恢复编辑');
   }
   await changed(()=>add.click());
@@ -353,7 +360,7 @@ with Image.open(sys.argv[1]) as im:
     return current;
   }
   await preview('scale-5.raw');
-  const scale=noise.getByLabel('噪声纹理 缩放');
+  const scale=noise.locator('input[data-param="scale"]');
   await changed(async()=>{await scale.fill('11');await scale.press('Enter');});
   const scaled=await preview('scale-11.raw');
   await changed(()=>editMenu('undo'),'undo');assert.equal(await scale.inputValue(),'5');
@@ -402,7 +409,7 @@ assert dr.max()<=2,(dr.mean(),dr.max())
   await preview('v.raw');
   await option(wave,'波纹纹理 图案','同心环');
   await option(wave,'波纹纹理 波形','三角');
-  const phase=wave.getByLabel('波纹纹理 相位（弧度）');
+  const phase=wave.locator('input[data-param="phase"]');
   await changed(async()=>{await phase.fill('1.5');await phase.press('Enter');});
   const rings=await preview('rings.raw');
   await changed(()=>editMenu('undo'),'undo');assert.equal(await phase.inputValue(),'0');
