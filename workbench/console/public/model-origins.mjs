@@ -1,0 +1,73 @@
+import {Matrix4,Vector3} from 'three';
+import {modelOriginGroups,modelOriginDeltas} from './uv-selection-geometry.mjs';
+
+// A UV seam can duplicate a selected vertex in several material primitives.
+// Only join selected elements, never disconnected shells that happen to touch.
+export function splitOrigins(targets,entries,meshes,topology,ownerOf,welded){
+  const owners=new Map(),lookup=new Map(),links=[];
+  let count=0;
+  for(const target of targets){
+    const mesh=meshes[target.mesh],owner=ownerOf(mesh);
+    if(!owners.has(owner))owners.set(owner,new Map());
+    const aliases=owners.get(owner),sources=topology(mesh)?.vertices;
+    const ids=new Map();lookup.set(mesh,ids);
+    for(const index of target.vertices){
+      const id=sources?.[index];
+      const key=id>=0?id:mesh.id+':'+welded(mesh)[index];
+      if(!aliases.has(key))aliases.set(key,count++);
+      ids.set(index,aliases.get(key));
+    }
+  }
+  const points=new Set();
+  for(const {mesh,indices} of entries){
+    const ids=lookup.get(mesh);
+    if(!ids)continue;
+    if(indices.length===1){points.add(mesh);continue;}
+    for(let i=1;i<indices.length;i++){
+      const a=ids.get(indices[0]),b=ids.get(indices[i]);
+      if(a!=null&&b!=null&&a!==b)links.push(a,b);
+    }
+  }
+  for(const mesh of points){
+    const edges=topology(mesh)?.edgeIndices,ids=lookup.get(mesh);
+    for(let i=0;i<(edges?.length??0);i+=2){
+      const a=ids.get(edges[i]),b=ids.get(edges[i+1]);
+      if(a!=null&&b!=null)links.push(a,b);
+    }
+  }
+  const groups=modelOriginGroups(count,links),centers=new Map(),seen=new Set(),sample=new Vector3();
+  const result=[];
+  for(const target of targets){
+    const mesh=meshes[target.mesh],ids=lookup.get(mesh),parts=new Map();
+    for(const index of target.vertices){
+      const vertex=ids.get(index),group=groups[vertex];
+      if(!parts.has(group))parts.set(group,[]);
+      parts.get(group).push(index);
+      if(seen.has(vertex))continue;
+      seen.add(vertex);
+      if(!centers.has(group))centers.set(group,{sum:new Vector3(),n:0});
+      const row=centers.get(group);
+      row.sum.add(sample.fromBufferAttribute(mesh.geometry.attributes.position,index).applyMatrix4(mesh.matrixWorld));row.n++;
+    }
+    for(const [group,vertices] of parts)result.push({mesh:target.mesh,vertices,origin:centers.get(group).sum});
+  }
+  for(const {sum,n} of centers.values())sum.divideScalar(n);
+  return result;
+}
+
+// Shift both frames once. The standard batched Rust preview can then apply
+// a single delta to all groups, without additional per-frame matrix uploads.
+export function prepareOrigins(entries,origins,center){
+  return entries.map((entry,i)=>{
+    const offset=origins[i].clone().sub(center);
+    const shift=new Matrix4().makeTranslation(-offset.x,-offset.y,-offset.z);
+    entry.basis=shift.clone().multiply(entry.basis??new Matrix4());
+    entry.world=shift.multiply(entry.world);
+    return offset;
+  });
+}
+
+export function originSteps(targets,delta,offsets){
+  const matrices=modelOriginDeltas(delta,offsets);
+  return targets.map((target,i)=>({targets:[target],matrix:Array.from(matrices.subarray(i*16,i*16+16))}));
+}

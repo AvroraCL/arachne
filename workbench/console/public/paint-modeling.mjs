@@ -16,6 +16,7 @@ import {createDeformation,editIslands,proportionalPreview,slidePreview} from './
 import {createGeometrySnap,snapLabels} from './model-snap-target.mjs';
 import {arrangeObjects,clearObjectTransforms} from './model-arrange.mjs';
 import {objectClickSelection} from './paint-object-selection.mjs';
+import {splitOrigins,prepareOrigins,originSteps} from './model-origins.mjs';
 import {modelOrientation,numericModelDelta,createModelTransform,constraintSegment,worldAxes,modelPivotPoint,modelPivotLabels} from './paint-model-transform.mjs';
 export {modelOrientation,numericModelDelta} from './paint-model-transform.mjs';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
@@ -1200,9 +1201,9 @@ export function createPaintModeling(report, project = {}) {
     }
     return commit(clearObjectTransforms(root,selectedObjects,kind,itemLocks,project.rotationOrder?.()||'XYZ'));
   }
-  function capture(targets,live=false,protect=false) {
+  function capture(targets,live=false,protect=false,origins=null) {
     root.updateMatrixWorld(true);
-    const captured=captureModelFrames(targets.map(target => {
+    const entries=targets.map(target => {
       if (target.id !== undefined) {
         const node = objects.get(target.id);
         const mask=protect&&itemLocks(target.id);
@@ -1214,7 +1215,10 @@ export function createPaintModeling(report, project = {}) {
       const drag=live?openModelVertexDrag(position,target.vertices):null;
       return {mesh,geometry,bounds:geometry.boundingBox.clone(),world:mesh.matrixWorld,basis:mesh.matrixWorld,
         vertices:target.vertices,drag,start:drag?null:captureVertexPositions(position,target.vertices)};
-    }));
+    });
+    const offsets=origins&&prepareOrigins(entries,origins,selectionCenter());
+    const captured=captureModelFrames(entries);
+    captured.offsets=offsets;
     captured.boundsRoots=captured.entries.map(({node,mesh})=>node??mesh);
     return captured;
   }
@@ -1222,6 +1226,7 @@ export function createPaintModeling(report, project = {}) {
   function apply(captured, delta, finish = false, normals = true) {
     if(captured.proportional){captured.proportional.move(delta);return;}
     const matrices = applyModelFrameMatrices(captured,delta), local = new THREE.Matrix4();
+    const seen=captured.offsets?new Set():null;
     for (const [i,entry] of captured.entries.entries()) {
       local.fromArray(matrices,i*16);
       if (entry.node) {
@@ -1239,7 +1244,8 @@ export function createPaintModeling(report, project = {}) {
         // The original box covers untouched vertices; expand it only with the
         // moved vertices during a gesture. Reset from the captured box each
         // frame so reversing a gesture does not retain its previous extent.
-        if (!finish) geometry.boundingBox.copy(entry.bounds);
+        if (!finish&&(!captured.offsets||!seen.has(mesh)))geometry.boundingBox.copy(entry.bounds);
+        seen?.add(mesh);
         const {position}=geometry.attributes,bounds=finish?null:geometry.boundingBox;
         if(entry.drag){
           entry.drag.apply(position.array,local,bounds);
@@ -1448,6 +1454,15 @@ export function createPaintModeling(report, project = {}) {
   function captureEdit(targets,live){
     const settings=mode==='edit'&&project.proportional?.();
     const mirror=mode==='edit'&&project.symmetry?.();
+    if(pivotMode==='individual'&&tool!=='translate'){
+      if(settings?.enabled||mirror)throw Error('使用各自原点前，请关闭衰减和镜像编辑');
+      const parts=mode==='object'?targets.map(({id})=>({id,origin:objects.get(id).getWorldPosition(new THREE.Vector3())})):
+        splitOrigins(targets,selected.values(),meshes,meshTopology,ownerOf,welded);
+      if(parts.length+undo.length>2000)throw Error('独立变换记录过多，请分批操作或应用变换');
+      targets.length=0;
+      for(const {origin,...target} of parts)targets.push(target);
+      return capture(targets,live,true,parts.map(p=>p.origin));
+    }
     if(!settings?.enabled&&!mirror)return capture(targets,live,true);
     const plan=settings?.enabled&&deformation(settings.connected?'connected':'proportional');
     const soft=plan&&proportionalPreview(context,plan,settings,selectionCenter(),tool);
@@ -1762,9 +1777,13 @@ export function createPaintModeling(report, project = {}) {
   }
   function recordTransform(targets, delta,captured,frame) {
     const shared=[],steps=[];
+    const separate=captured?.offsets&&originSteps(targets,delta,captured.offsets);
     for(const [i,target] of targets.entries()){
       const entry=captured?.entries[i];
-      if(!entry?.constraint){shared.push(target);continue;}
+      if(!entry?.constraint){
+        if(separate)steps.push(separate[i]);else shared.push(target);
+        continue;
+      }
       const {parent,inverseWorld,start}=entry.constraint;
       if(entry.node.matrix.elements.every((v,j)=>Math.abs(v-start.elements[j])<1e-7))continue;
       const actual=parent.clone().multiply(entry.node.matrix).multiply(inverseWorld);
