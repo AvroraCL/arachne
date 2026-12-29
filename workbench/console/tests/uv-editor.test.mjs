@@ -715,6 +715,20 @@ test('UV selection follows the original corners when an edited seam merges',()=>
   assert.deepEqual(restore(1,5,6),[4,5]);
   assert.deepEqual(restore(2,1,2),[1,2]);
   assert.deepEqual(restore(3,0,1,2),[0,1]);
+  const split=(mode,...ids)=>restoreUVSelection(after,before,mode,ids);
+  assert.deepEqual(split(0,1),[1,3]);
+  assert.deepEqual(split(1,0),[0,3]);
+  assert.deepEqual(split(3,0),[0,1]);
+  // A split on the first part and merge on the second offset each other.
+  const pair=(first,second)=>uvTopology([first.layout[0],{...second.layout[0],node:1}]);
+  const a=pair(after,before),b=pair(before,after);
+  assert.equal(a.points.length,b.points.length);
+  assert.deepEqual(restoreUVSelection(a,b,1,Uint32Array.of(0)),[0,3]);
+  assert.deepEqual(restoreUVSelection(a,b,3,[1,2]),[2]);
+  // Changing an authored corner is not a UV-only revision.
+  const changed=layout(false);
+  changed.layout[0].aliases[0]=123;
+  assert.deepEqual(restoreUVSelection(after,changed,1,[0]),[]);
 });
 
 test('an island move splits only point contacts and transfers paint by the final corner index',async()=>{

@@ -231,7 +231,10 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
           tileDimensions(operation.tile).some((n,i)=>n!==operation.size[i]))
           throw Error('UV、贴图尺寸或固定点已变化，请重新打开布局预览');
         if(!preview&&protect)atlasTransfer={before,pins:snapshot,origin,set,material:operation.material};
-        try{return await bridge.editMesh(origin,{operation:{...operation,set},preview});}
+        try{
+          const next={...operation,set};
+          return preview?await bridge.editMesh(origin,{operation:next,preview}):await writeUV(origin,next);
+        }
         catch(error){if(!preview)atlasTransfer=null;throw error;}
       },
       applied:tile=>{
@@ -360,9 +363,9 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   function writeUV(origin,operation){
     const prior=restore,before=modelStamp(project.document);
     return bridge.editMesh(origin,{operation},doc=>{
-      project.scene?.retainUVSelection?.(origin,doc);
-      if(prior&&doc.id===origin.id&&doc.revision===origin.revision+1){
-        prior.target=layoutKey(doc,prior.name,prior.uvSet);
+      if(operation.type==='uvEdit')project.scene?.retainUVSelection?.(origin,doc);
+      if(doc.id===origin.id&&doc.revision===origin.revision+1){
+        if(prior)prior.target=layoutKey(doc,prior.name,prior.uvSet);
         uvWrites.set(project,{before,after:modelStamp(doc),revision:doc.revision});
       }
     });

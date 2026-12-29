@@ -46,28 +46,46 @@ function topology(layout,wireOnly){
   return {points,nodes,edges,triangles,groups,layout,links};
 }
 
-// A UV edit preserves triangle corner order, but coincident seam vertices
-// can merge and renumber every later vertex, edge and island in the layout.
+// A UV write preserves triangle corner order. Unwrap can split one vertex,
+// edge or island into several, even when a simultaneous merge hides the
+// change in the total point count. Match each occurrence, never just the last.
 export function restoreUVSelection(before,after,mode,ids){
-  if(before.layout.length!==after.layout.length||before.layout.some((p,i)=>{
-    const q=after.layout[i];
-    return p.node!==q.node||p.primitive!==q.primitive||p.corners.length!==q.corners.length;
-  }))return [];
-  if(mode===2||before.points.length===after.points.length)return ids;
-  const map=new Uint32Array(mode===3?before.groups[3].length:before.points.length);
+  if(!ids.length||before.layout.length!==after.layout.length)return [];
+  if(before.pinTopology&&before.pinTopology===after.pinTopology&&
+    before.groups[mode].length===after.groups[mode].length)return ids;
+  for(let i=0;i<before.layout.length;i++){
+    const p=before.layout[i],q=after.layout[i];
+    if(p.node!==q.node||p.primitive!==q.primitive||p.corners.length!==q.corners.length)return [];
+    if(p.indices||q.indices){
+      if(!p.indices||!q.indices||!p.aliases||!q.aliases)return [];
+      for(let j=0;j<p.corners.length;j++)if(p.aliases[p.indices[j]]!==q.aliases[q.indices[j]])return [];
+    }
+  }
+  // All editor picks are unique. A full selection follows every descendant
+  // without building per-edge lookup tables on dense models.
+  if(ids.length===before.groups[mode].length)return after.groups[mode].map((_,id)=>id);
+  const edge=(a,b)=>a<b?a+','+b:b+','+a;
+  const wanted=new Set();
+  for(const id of ids)wanted.add(mode===1?edge(...before.groups[1][id]):id);
+  const mapped=new Set();
   for(let i=0;i<before.triangles.length;i++){
     const a=before.triangles[i],b=after.triangles[i];
-    if(mode===3)map[a.island]=b.island;
-    else for(let k=0;k<3;k++)map[a.ids[k]]=b.ids[k];
+    if(mode===3){
+      if(wanted.has(a.island))mapped.add(b.island);
+    }else if(mode===2){
+      if(wanted.has(a.face))mapped.add(b.face);
+    }else for(let k=0;k<3;k++){
+      if(mode===0){
+        if(wanted.has(a.ids[k]))mapped.add(b.ids[k]);
+      }else{
+        const j=(k+1)%3;
+        if(wanted.has(edge(a.ids[k],a.ids[j])))mapped.add(edge(b.ids[k],b.ids[j]));
+      }
+    }
   }
-  if(mode!==1)return [...new Set(ids.map(id=>map[id]))];
-  const key=(a,b)=>a<b?a+','+b:b+','+a;
-  const wanted=new Set(ids.map(id=>{
-    const [a,b]=before.groups[1][id];
-    return key(map[a],map[b]);
-  }));
+  if(mode!==1)return [...mapped];
   const edges=[];
-  after.groups[1].forEach(([a,b],i)=>{if(wanted.has(key(a,b)))edges.push(i);});
+  after.groups[1].forEach(([a,b],i)=>{if(mapped.has(edge(a,b)))edges.push(i);});
   return edges;
 }
 
