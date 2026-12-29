@@ -419,13 +419,32 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data,
     await page.mouse.move(board.x+.25*board.width,board.y+.25*board.height);
     await page.mouse.down();
     assert.deepEqual(await hints(),['Esc取消本次操作']);
-    await key('Escape');await page.mouse.up();
+    async function holdKey(k){
+      await page.keyboard.down(k);await page.keyboard.down(k);await page.keyboard.up(k);
+    }
+    await holdKey('Escape');await page.mouse.up();
     assert.deepEqual((await hints()).slice(0,2),['Enter闭合路径','Esc保留开放路径']);
     await page.mouse.move(board.x+board.width*.37,board.y+board.height*.6);
     assert.equal(await firstNode.getAttribute('data-close'),'','Escape must cancel closure');
     assert.equal((await api(route)).revision,compactLine.revision);
     await shot('drawing-pen-open');
+    let conversions=0;
+    const countConversion=req=>{
+      if(req.url().endsWith('/image-select')&&req.postDataJSON()?.source==='path')conversions++;
+    };
+    page.on('request',countConversion);
+    await holdKey('Enter');
+    assert.ok((await hints()).includes('Enter转为选区'));
+    await shot('drawing-pen-closed');
+    assert.equal(conversions,0,'holding Enter must close once without converting to a selection');
+    await key(mod+'+z');
+    assert.equal(await firstNode.getAttribute('data-close'),'','one undo restores the open path');
     await addAnchor(.25,.25);
+    await key('Enter');
+    await until(async()=>conversions===1&&await ed.locator('.area-selection-overlay').isVisible(),'另按一次 Enter 转为选区');
+    page.off('request',countConversion);
+    await cv.press(mod+'+d');await cv.press('p');
+    console.log('PASS held Enter and Escape perform only one pen action, a separate Enter converts the path');
     await ctl('转为选区').waitFor();
     await ed.getByLabel('路径名称',{exact:true}).fill('M-01 标志');
     await ctl('保存路径').click();

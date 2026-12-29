@@ -195,7 +195,11 @@ export function createImagePenTool({stage,canvas,parameters,signal,context,save,
     layout();
   }
   function key(event){
-    if(signal.aborted||!active||writing)return false;
+    if(signal.aborted||!active)return false;
+    // The first keydown changes the meaning of Enter and Escape. Autorepeat
+    // must not convert a just-closed path or clear an underlying selection.
+    if(event.repeat&&(event.key==='Enter'||event.key==='Escape'))return true;
+    if(writing)return false;
     if(event.key==='Escape')return cancelDrag()||finish();
     if(event.key==='Enter'){
       if(modifier(event)&&view.building)return finish();
