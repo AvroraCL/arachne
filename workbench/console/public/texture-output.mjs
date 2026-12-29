@@ -55,7 +55,7 @@ export function downloadTexture(blob,file){
 // Exported scalar maps already contain opaque R samples. A linear PNG
 // gamma tag must not convert those samples to display RGB on re-edit.
 export function bitmapForTile(blob,channel,{crop=[],...options}={}){
-  if(channelSpecs[channel]?.type==='scalar')options.colorSpaceConversion='none';
+  if(channel==='mask'||channelSpecs[channel]?.type==='scalar')options.colorSpaceConversion='none';
   return createImageBitmap(blob,...crop,options);
 }
 

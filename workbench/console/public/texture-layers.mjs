@@ -99,7 +99,7 @@ async function maskPage(ink,blob,origin){
   const {width,height}=ink.canvas,mask=pageCanvas(width,height);
   try{
     const ctx=mask.getContext('2d',{willReadFrequently:true});
-    const image=await bitmapForTile(blob,undefined,origin?{crop:[...origin,width,height]}:{});
+    const image=await bitmapForTile(blob,'mask',origin?{crop:[...origin,width,height]}:{});
     try{ctx.drawImage(image,0,0,width,height);}finally{image.close();}
     for(let y=0;y<height;y+=64){
       const row=ctx.getImageData(0,y,width,Math.min(64,height-y)),a=row.data;
@@ -146,11 +146,11 @@ export async function updateStroke(doc,slot,channel,number,index,change,bridge,s
     return ink;
   };
   const fittedMask=async blob=>{
-    if(brush){
-      const fitted=await scalarLayer(blob,side,brush.fitMask);
-      if(fitted)return fitted;
-    }
-    await raster(blob,brush?channel:undefined);
+    // A mask is always a data channel, even over an sRGB brush. Preserve a
+    // matching PNG so a later mask edit can still use its original low bits.
+    const fitted=await scalarLayer(blob,side,brush?.fitMask);
+    if(fitted)return fitted;
+    await raster(blob,'mask');
     return png(overlay);
   };
   try{

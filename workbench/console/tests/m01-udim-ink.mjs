@@ -16,7 +16,7 @@ await withUVBrowser(async({base,page,project,until})=>{
   const uploaded=await fetch(route+'/paint/assets?options='+options,{method:'POST',headers:{Origin:base,'Content-Type':'image/png'},body});
   assert.ok(uploaded.ok);
   const {asset,document}=await uploaded.json();
-  const layout={Porcelain:{size:512,tiles:[{number:1001,color:'#904520'},
+  const layout={Porcelain:{size:512,tiles:[{number:1001,color:'#904520',maps:{height:{asset:asset.id}}},
     {number:1012,maps:{normal:{asset:asset.id},roughness:{color:'#808080'}}}]}};
   const result=await fetch(route+'/paint/commands',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
     body:JSON.stringify({revision:document.revision,operations:[{op:'textureLayout',layout}]})});
@@ -38,6 +38,7 @@ await withUVBrowser(async({base,page,project,until})=>{
   const dialog=page.locator('dialog.udim-paint'),canvas=dialog.locator('canvas');
   await canvas.waitFor();
   const proof=await canvas.evaluate(c=>[...c.getContext('2d').getImageData(0,0,1,1).data]);
+  await dialog.locator('input[type=color]').fill('#000000');
   if(process.env.ARACHNE_TEXTURE_PROOFS)await page.screenshot({path:path.join(process.env.ARACHNE_TEXTURE_PROOFS,'udim-stroke.png')});
   await canvas.click();
   await dialog.locator('[data-apply]').click();
@@ -56,4 +57,28 @@ await withUVBrowser(async({base,page,project,until})=>{
   await page.keyboard.press('Control+z');
   await until(async()=>!(tile(await read()).layers[0].mask),'撤销笔触蒙版');
   assert.equal((await pixels(await read())).compare(after),0);
+  // Reusing an exported data channel as a mask should not apply display gamma.
+  const response=await fetch(route+'/paint/texture-export',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
+    body:JSON.stringify({revision:(await read()).revision,channel:'height',tile:1001})});
+  assert.ok(response.ok);
+  const buffer=Buffer.from(await response.arrayBuffer());
+  assert.ok(buffer.includes(Buffer.from('gAMA')));
+  await panel.locator('[data-stroke-index="0"] input[type=file]:enabled').setInputFiles({name:'height.png',mimeType:'image/png',buffer});
+  const toned=await until(async()=>{const d=await read();return tile(d).layers[0].mask&&d;},'灰度蒙版');
+  const persisted=Buffer.from(await (await fetch(route+'/paint/assets/'+tile(toned).layers[0].mask)).arrayBuffer());
+  assert.equal(persisted.compare(buffer),0);
+  const coverage=(await sharp(persisted).raw().toBuffer())[0],image=await pixels(toned);
+  const at=(256*512+256)*3,center=[...image.subarray(at,at+3)],expected=rgb.map(c=>Math.round(c*(255-rgb[0])/255));
+  console.log({coverage,center,expected});
+  assert.equal(coverage,rgb[0]);
+  assert.deepEqual(center,expected);
+  // The original mask can be edited later at full precision even though the
+  // flattened page remains at its authored depth.
+  const high=await sharp(new Uint16Array(512*512*3).fill(0x8017),{raw:{width:512,height:512,channels:3}})
+    .toColourspace('rgb16').png().toBuffer();
+  await panel.locator('[data-stroke-index="0"] input[type=file]:enabled').setInputFiles({name:'precision.png',mimeType:'image/png',buffer:high});
+  const updated=await until(async()=>{const d=await read();return d.revision>toned.revision&&d;},'更新笔触蒙版');
+  const current=async id=>Buffer.from(await (await fetch(route+'/paint/assets/'+id)).arrayBuffer());
+  assert.equal((await current(tile(updated).layers[0].mask)).compare(high),0);
+  assert.equal((await current(tile(updated).maps.normal.asset))[24],8);
 });
