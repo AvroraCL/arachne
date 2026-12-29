@@ -86,3 +86,27 @@ test('松散边按共享端点编辑，支持连续重放和删除，拒绝不�
   assert.equal(lines(cleaned),undefined);
   assert.equal(loadPart(unpack(cleaned.bytes),0).faces.size,4);
 });
+
+test('混合变换只记一步，接缝保持连接，保留材质和 UV，任一选区失效则整步失败',async()=>{
+  const cube=await primitiveGlb('cube');
+  const cut=await edit(cube,{...remove('face',[0,4]),keepEdges:true});
+  const file=unpack(cut.bytes),mesh=loadPart(file,0);
+  const wire=f=>f.doc.nodes[0].extras.arachneLooseEdges;
+  const corners=m=>[...m.faces.values()].flat();
+  const shifted=xyz=>xyz.map((n,i)=>i%3?n:n+1);
+  const surface={node:0,primitive:0,vertices:mesh.renderIds.map((_,i)=>i),
+    positions:mesh.renderIds.flatMap(id=>shifted(corners(mesh).find(c=>c.id===id).p.toArray()))};
+  const edge={node:0,primitive:-1,vertices:[0,1],positions:shifted(wire(file))};
+  const op={type:'transformGeometry',node:0,targets:[edge,surface]};
+  const moved=await edit(cut.bytes,op),out=unpack(moved.bytes),after=loadPart(out,0);
+  assert.equal(meshHistory(moved.bytes).length,meshHistory(cut.bytes).length+1);
+  assert.deepEqual(wire(out),edge.positions);
+  assert.equal(after.material,mesh.material);
+  assert.deepEqual(corners(after).map(c=>[...c.p.toArray(),...c.uv.toArray()]),
+    corners(mesh).map(c=>[...shifted(c.p.toArray()),...c.uv.toArray()]));
+  for(const targets of [[edge,edge],[edge,{...surface,vertices:[999],positions:[0,0,0]}],
+    [surface,{...edge,vertices:[0,999]}],[surface,{...edge,positions:[1,2]}]]){
+    await assert.rejects(edit(cut.bytes,{...op,targets}));
+  }
+  assert.deepEqual(wire(unpack(cut.bytes)),wire(file));
+});

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Group,OrthographicCamera,Vector2,Vector3,Matrix4} from 'three';
+import {BufferAttribute,Group,OrthographicCamera,Vector2,Vector3,Matrix4} from 'three';
 import {attachLooseEdges,pickLooseEdges,wireSelection,wireDeformation} from '../public/model-loose-edges.mjs';
-import {modelDeformPlan} from '../public/uv-selection-geometry.mjs';
+import {splitOrigins} from '../public/model-origins.mjs';
+import {modelDeformPlan,modelWireSources} from '../public/uv-selection-geometry.mjs';
 
 function wire(){
   const owner=new Group();
@@ -35,4 +36,31 @@ test('松散边支持选区转换和沿线距离衰减，网格不含渲染三�
   const p={mesh:0,geometry:mesh.geometry,topology:wireDeformation(mesh)};
   const [t]=modelDeformPlan([p],[{mesh:0,indices:[0]}],'connected',new Matrix4()).targets;
   assert.deepEqual(t.distances,[0,1,2]);
+});
+
+test('比例编辑沿松散边穿过共享端点到达表面，独立顶点编号不冲突',()=>{
+  const graph=wire(),position=new BufferAttribute(new Float32Array([1,1,0,2,1,0,1,2,0]),3);
+  const source=new Int32Array([5,7,8]);
+  graph.userData.wire.vertices=modelWireSources(graph.geometry.attributes.position,[{position,source}]);
+  assert.deepEqual([...graph.userData.wire.vertices],[9,10,5]);
+  const primitives=[
+    {mesh:0,geometry:graph.geometry,topology:wireDeformation(graph)},
+    {mesh:1,geometry:{attributes:{position}},topology:{vertices:source,faceTriangles:[0,1,2],
+      faceBoundaries:[0,1,1,2,2,0],faceSpans:[1,3]}}
+  ];
+  const {targets}=modelDeformPlan(primitives,[{mesh:0,indices:[0]}],'connected',new Matrix4());
+  assert.deepEqual(targets.find(t=>t.mesh===1).distances,[2,3,3]);
+});
+
+test('各自原点通过松散边连接两个表面选点，共享顶点不重复计权',()=>{
+  const graph=wire(),owner=graph.parent;
+  const position=new BufferAttribute(new Float32Array([0,0,0,1,0,0]),3);
+  const surface={geometry:{attributes:{position}},matrixWorld:new Matrix4()};
+  const vertices=new Int32Array([2,3]);
+  graph.userData.wire.vertices=modelWireSources(graph.geometry.attributes.position,[{position,source:vertices}]);
+  const groups=splitOrigins([{mesh:0,vertices:[0,1]},{mesh:1,vertices:[0,1]}],
+    [0,1].map(i=>({mesh:surface,indices:[i]})),[surface,graph],
+    mesh=>mesh===surface?{vertices}:graph.userData.wire,()=>owner);
+  assert.equal(groups.length,2);
+  for(const g of groups)assert.deepEqual(g.origin.toArray(),[.5,0,0]);
 });

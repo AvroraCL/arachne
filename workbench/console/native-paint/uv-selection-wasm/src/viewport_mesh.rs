@@ -265,7 +265,70 @@ fn individual_origins_keep_disconnected_and_isolated_picks() {
     let edges = [[2, 1], [3, 5], [0, 2]];
     let mut groups = [0; 6];
     assert!(unsafe {
-        model_origin_groups(edges.as_ptr(), edges.len(), groups.as_mut_ptr(), groups.len())
+        model_origin_groups(
+            edges.as_ptr(),
+            edges.len(),
+            groups.as_mut_ptr(),
+            groups.len(),
+        )
     });
     assert_eq!(groups, [0, 0, 0, 3, 4, 3]);
+}
+
+/// Associate loose endpoints with unambiguous logical surface vertices on the
+/// same object. Multiple UV rows are fine; distinct coincident shells are not.
+/// Unmatched endpoints receive IDs outside the surface range.
+/// # Safety
+/// Both arrays contain surface_count + wire_count rows. The last wire_count
+/// IDs are writable, and do not overlap the read-only coordinates.
+#[no_mangle]
+pub unsafe extern "C" fn model_wire_sources(
+    coordinates: *const [f64; 3],
+    sources: *mut i32,
+    surface_count: usize,
+    wire_count: usize,
+) -> bool {
+    use std::collections::HashMap;
+    let count = surface_count + wire_count;
+    let points = unsafe { slice::from_raw_parts(coordinates, count) };
+    let ids = unsafe { slice::from_raw_parts_mut(sources, count) };
+    let (surface, wire) = ids.split_at_mut(surface_count);
+    let key = |p: [f64; 3]| p.map(|x| if x == 0.0 { 0 } else { (x as f32).to_bits() });
+    let mut bindings = HashMap::with_capacity(wire_count);
+    for &p in &points[surface_count..] {
+        bindings.insert(key(p), None);
+    }
+    let mut last = -1;
+    for (&p, &id) in points.iter().zip(surface.iter()) {
+        last = last.max(id);
+        if let Some(slot) = bindings.get_mut(&key(p)) {
+            *slot = Some(match *slot {
+                Some(prev) if prev != id => -1,
+                _ => id,
+            });
+        }
+    }
+    if wire_count > (i32::MAX as i64 - last as i64) as usize {
+        return false;
+    }
+    for (&p, out) in points[surface_count..].iter().zip(wire) {
+        *out = match bindings[&key(p)] {
+            Some(id) if id >= 0 => id,
+            _ => {
+                last += 1;
+                last
+            }
+        };
+    }
+    true
+}
+
+#[test]
+fn loose_bindings_respect_seams_and_ambiguous_coincident_points() {
+    let points = [
+        [1.; 3], [1.; 3], [2.; 3], [2.; 3], [1.; 3], [2.; 3], [3.; 3],
+    ];
+    let mut ids = [8, 8, 2, 5, -1, -1, -1];
+    assert!(unsafe { model_wire_sources(points.as_ptr(), ids.as_mut_ptr(), 4, 3) });
+    assert_eq!(ids, [8, 8, 2, 5, 8, 9, 10]);
 }

@@ -271,7 +271,7 @@ function traceClipping(bytes,node,owners){
   }};
 }
 
-export const triangleRigSteps=new Set(['weightedNormals','setNormals','markSeam','clearSeam','vertexPatch',
+export const triangleRigSteps=new Set(['weightedNormals','setNormals','markSeam','clearSeam','vertexPatch','transformGeometry',
   'triangulateFaces','flipNormals','normalsOutside','normalsInside','curveDeform','shrinkwrap']);
 
 export function rigBindings(before,after,request,steps,owners,frames,operationTrace,materialFragments){
@@ -300,6 +300,16 @@ export function rigBindings(before,after,request,steps,owners,frames,operationTr
   const stack=request.stack;
   const index=stack?.action==='duplicate'?stack.index+1:request.index??steps.length-1;
   const step=steps[index],edit=stack?step:request.operation;
+  if(edit?.type==='transformGeometry'){
+    const input=readInput(),output=unpack(after),plans=[];
+    for(const node of new Set(edit.targets.filter(t=>t.primitive>=0).map(t=>t.node))){
+      const name=input.doc.nodes[node].name;
+      if(!owners.includes(name))continue;
+      const plan=trianglePlan(input,output,node,name,frames?.reversed);
+      if(plan)plans.push(plan);
+    }
+    return plans;
+  }
   if(triangleRigSteps.has(edit?.type)){
     const input=readInput(),name=input.doc.nodes[edit.node].name;
     if(!owners.includes(name))return;
