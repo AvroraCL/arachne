@@ -122,12 +122,17 @@ pub unsafe extern "C" fn sample_material_brush_segment(
     spacing: f64,
     uv: bool,
     samples: *mut [f64; 3],
+    finish: bool,
 ) -> usize {
     let [[x, y, pressure], [end_x, end_y, end_pressure]] = *segment;
     let (dx, dy) = (end_x - x, end_y - y);
     let distance = dx.hypot(dy);
     let pressure_change = end_pressure - pressure;
-    if uv && distance < spacing && (end_pressure.is_nan() || pressure_change.abs() < 0.03) {
+    // Spacing throttles intermediate events only. A short final movement
+    // should still land at the authored endpoint, even with a large brush.
+    if uv && distance < spacing && (!finish || distance == 0.0)
+        && (end_pressure.is_nan() || pressure_change.abs() < 0.03)
+    {
         return 0;
     }
     let steps = ((distance / spacing).ceil() as usize).clamp(1, MAX_MATERIAL_STAMPS);
@@ -151,6 +156,7 @@ pub extern "C" fn record_material_brush_stamp(
     radius: f64,
     uv: bool,
     output: &mut [f64; 7],
+    finish: bool,
 ) -> bool {
     let stored_pressure = if pressure.is_nan() {
         pressure
@@ -164,10 +170,16 @@ pub extern "C" fn record_material_brush_stamp(
     } else {
         let [x, y, z, last_pressure] = *last;
         let (dx, dy, dz) = (location[0] - x, location[1] - y, location[2] - z);
-        if (pressure.is_nan() || (pressure - last_pressure).abs() < 0.03)
-            && (dx * dx + dy * dy + dz * dz).sqrt() < radius * 0.12
-        {
-            return false;
+        if pressure.is_nan() || (pressure - last_pressure).abs() < 0.03 {
+            let redundant = if finish {
+                // Do not double-stamp a click or a hit rounded to the same point.
+                (0..3).all(|axis| fixed(location[axis], 100_000) == last[axis])
+            } else {
+                (dx * dx + dy * dy + dz * dz).sqrt() < radius * 0.12
+            };
+            if redundant {
+                return false;
+            }
         }
         for (value, out) in location.iter().zip(output.iter_mut()) {
             *out = fixed(*value, 100_000);

@@ -59,22 +59,22 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return {stamps,breaks,smooth:Number.isNaN(state[0])?null:[state[0],state[1]],lifted:state[5]!==0};
   }
-  function materialBrushSegment(from,to,spacing,uv){
+  function materialBrushSegment(from,to,spacing,uv,finish=false){
     const inputAt=spriteAt,samplesAt=inputAt+6*8;
     scratch(samplesAt+1024*3*8);
     const segment=new Float64Array(memory.buffer,inputAt,6);
     segment.set(from);segment.set(to,3);
-    const count=sample_material_brush_segment(inputAt,spacing,uv,samplesAt);
+    const count=sample_material_brush_segment(inputAt,spacing,uv,samplesAt,finish);
     return new Float64Array(memory.buffer,samplesAt,count*3).slice();
   }
-  function materialBrushStamp(position,normal,last,pressure,radius){
+  function materialBrushStamp(position,normal,last,pressure,radius,finish=false){
     const positionAt=spriteAt,lastAt=positionAt+6*8,outputAt=lastAt+4*8;
     scratch(outputAt+7*8);
     const location=new Float64Array(memory.buffer,positionAt,6);
     location.set(position);
     if(normal)location.set(normal,3);
     new Float64Array(memory.buffer,lastAt,4).set([last?.[0]??NaN,last?.[1]??NaN,last?.[2]??NaN,last?.[6]??NaN]);
-    if(!record_material_brush_stamp(positionAt,lastAt,pressure,radius,!normal,outputAt))return null;
+    if(!record_material_brush_stamp(positionAt,lastAt,pressure,radius,!normal,outputAt,finish))return null;
     const length=normal?6:2;
     return Array.from(new Float64Array(memory.buffer,outputAt,length+Number(!Number.isNaN(pressure))));
   }

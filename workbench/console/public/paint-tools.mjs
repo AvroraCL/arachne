@@ -375,12 +375,13 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     return orientProjector(hit,{center:hit.point,normal:normal.toArray(),up:up.toArray(),size,
       depth:Math.max(.005,size*.16),maxAngle:60,rotation:0});
   }
-  function stamp(g,x,y,pressure,coordinates){
+  function stamp(g,x,y,pressure,coordinates,finish=false){
     const {stamps,radius}=g.stroke;
     if(g.stampLimit)return;
     const hit=g.uv?{point:uvPoint(x,y,coordinates)}:viewport.pickTargetUV(x,y);
     if(!hit?.point)return;
-    const sample=recordMaterialBrushStamp(hit.point,hit.normal,stamps.at(-1),pressure,radius);
+    const sample=recordMaterialBrushStamp(hit.point,hit.normal,stamps.at(-1),pressure,radius,finish);
+    if(!g.uv)g.pendingWorldHit=!sample;
     if(!sample)return;
     // Shift-click prepends the previous contact when the stroke is committed.
     if(stamps.length+(g.anchor?1:0)>=materialStampLimit){
@@ -643,14 +644,14 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     }
     return [x,y];
   }
-  function materialSamples(g,x,y,pressure){
+  function materialSamples(g,x,y,pressure,finish=false){
     const coordinates=g.uv?canvasCoordinates(uvCanvas):null;
     const spacing=coordinates?Math.max(.35,g.stroke.radius*coordinates.width*.35):3;
-    const samples=sampleMaterialBrushSegment([g.x,g.y,g.pressure??NaN],[x,y,pressure??NaN],spacing,g.uv);
+    const samples=sampleMaterialBrushSegment([g.x,g.y,g.pressure??NaN],[x,y,pressure??NaN],spacing,g.uv,finish);
     if(!samples.length)return false;
     const length=g.stroke.stamps.length;
     for(let i=0;i<samples.length&&!g.stampLimit;i+=3)
-      stamp(g,samples[i],samples[i+1],samples[i+2],coordinates);
+      stamp(g,samples[i],samples[i+1],samples[i+2],coordinates,finish&&i===samples.length-3);
     g.x=x;g.y=y;g.pressure=pressure;
     if(length!==g.stroke.stamps.length)g.previewDirty=true;
     return true;
@@ -678,6 +679,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
         return;
       }
       const pressure=g.pressure===null?null:penPressure(event.pressure);
+      g.contactPressure=pressure;
       if(!materialSamples(g,x,y,pressure)){if(g.uv)scheduleStrokePreview(g);return;}
       if(g.uv||g.previewDirty)scheduleStrokePreview(g);
     }else{
@@ -727,7 +729,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
           drawingSamples(g,[],x,y,g.pressure===null?null:last[2]??g.pressure,true);
         }else if(!g.isDrawing&&(!g.uv||!isHandHeld())){
           const [x,y]=strokePosition(g,event);
-          if(x!==g.x||y!==g.y)materialSamples(g,x,y,g.pressure);
+          if(x!==g.x||y!==g.y||g.pendingWorldHit)materialSamples(g,x,y,g.contactPressure??g.pressure,true);
         }
         if(g.anchorKey){
           brushAnchor={key:g.anchorKey};
