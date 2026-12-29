@@ -76,8 +76,16 @@ export function saveProjectCheckpoint(id,expected,name){
     ()=>checkpoint(id,'publish-formal',args));
   if(cleanupWarning)console.warn('工程已保存，无法清理恢复草稿',cleanupWarning);
   const hot=hotProjects.get(id);
-  if(name!==undefined)hotProjects.delete(id);
-  else if(hot&&!hot.pending.length)hot.diskStamp=projectFileState(id)?.version??null;
+  if(name!==undefined||cleanupWarning)hotProjects.delete(id);
+  else if(hot&&!hot.pending.length){
+    // Publishing updates the file even when the revision stays the same.
+    // Existing read-only snapshots must keep their original timestamp.
+    const state=projectFileState(id);
+    hot.doc={...hot.doc,updated:savedAt};
+    hot.previewSnapshot=null;
+    hot.diskStamp=state?.version??null;
+    hot.bytes=Number(state?.size??0);
+  }
   return name===undefined?{revision,savedAt}:{revision,savedAt,name};
 }
 function projectFileState(id){
