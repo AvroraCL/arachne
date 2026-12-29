@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import {preferenceKey,normalizePreferences} from '../public/paint-preferences.mjs';
+import {withUVBrowser} from './m01-uv-browser.mjs';
+
+await withUVBrowser(async({base,project,page,a,until})=>{
+  const read=async()=> (await fetch(base+'/api/projects/'+project)).json();
+  const initial=await read();
+  const prefs=normalizePreferences({keymap:{'modeling.delete':'F8','modeling.vertex':'F7','modeling.translate':'Shift+Tab'}});
+  await page.addInitScript(([key,prefs])=>localStorage.setItem(key,JSON.stringify(prefs)),[preferenceKey,prefs]);
+  await a.load(project);
+  const area=page.locator('.editor-area[data-editor=viewport]:visible').first();
+  const view=area.locator('.editor-viewport[data-state=ready]'),canvas=view.locator('canvas').first();
+  const status=area.locator('.editor-preview-status .editor-message');
+  const magnet=area.locator('.model-snapping button').first();
+  const keys=async(...list)=>{for(const key of list)await page.keyboard.press(key);};
+  const ready=area.getByRole('button',{name:'建模选择',exact:true});
+  await page.locator('[data-scene-object-id]:visible').first().locator('.editor-layer-name').click();
+  await canvas.hover();await canvas.focus();
+  const start=await magnet.getAttribute('aria-pressed');
+  await keys('g');
+  assert.equal(await view.getAttribute('data-modal-transform'),'');
+  await keys('Shift+Tab');
+  assert.equal(await view.getAttribute('data-modal-transform'),'translate');
+  assert.equal(await magnet.getAttribute('aria-pressed'),start);
+  await keys('x','1','2','m','m');
+  if(process.env.ARACHNE_UV_PROOF)await page.screenshot({path:process.env.ARACHNE_UV_PROOF+'-custom-input.png'});
+  assert.match(await status.textContent(),/全局 X.*12mm/);
+  await keys('Enter');
+  const saved=await until(async()=>{
+    const doc=await read();
+    return doc.revision===initial.revision+1&&await ready.isEnabled()&&doc;
+  },'按 X 移动 12 mm');
+  const v=saved.modeling.steps.at(-1).matrix.slice(12,15);
+  assert.ok(Math.abs(v[0]-.012)<1e-7);
+  assert.ok(Math.abs(v[1])+Math.abs(v[2])<1e-7);
+  await keys('Control+z');
+  await until(async()=>(await read()).revision===initial.revision+2&&await ready.isEnabled(),'撤销');
+  assert.deepEqual((await read()).modeling,initial.modeling);
+  console.log('PASS M-01 remapped Shift+Tab initiates G and never consumes modal X or digit 1');
+});

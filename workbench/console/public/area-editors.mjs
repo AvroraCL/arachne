@@ -1231,6 +1231,9 @@ export function registerAreaEditors(registry,bridge){
       snapping.sync(inModeling(),next.dragging||!!project.sceneElement);
       proportional.sync(mode==='edit',next.dragging||!!project.sceneElement);
       view.dataset.transformPivot=next.pivotMode;visible(transformPivot,inModeling());transformPivot.disabled=cursorButton.disabled=next.dragging;syncSelectMenu(transformPivot);
+      // The keymap router must leave axis constraints and numeric input
+      // intact when the corresponding workspace shortcuts have been rebound.
+      view.dataset.transforming=String(!!next.modal);
       view.dataset.modalTransform=next.modal?.tool||'';
       previewBar.classList.toggle('is-transforming',!!next.modal);
       if(tool.value!==next.tool){tool.value=next.tool;resetNumeric();}
