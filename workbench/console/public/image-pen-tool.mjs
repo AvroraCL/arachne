@@ -171,7 +171,6 @@ export function createImagePenTool({stage,canvas,parameters,signal,context,save,
     }
     stage.focus({preventScroll:true});
     event.preventDefault();event.stopImmediatePropagation();layout();
-    if(result==='closed')onChange();
   },{signal,capture:true});
   function update(event){
     if((drag&&drag.pointer!==event.pointerId)||(!drag&&(!active||!view.building)))return;

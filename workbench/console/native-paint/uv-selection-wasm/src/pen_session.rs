@@ -42,10 +42,12 @@ struct Document {
     draft: Draft,
     undo: VecDeque<Draft>,
     redo: Vec<Draft>,
+    missing_id: Option<String>,
 }
 
 impl Document {
     fn record(&mut self, before: Draft) {
+        self.missing_id = None;
         if self.undo.len() == HISTORY_LIMIT {
             self.undo.pop_front();
         }
@@ -53,16 +55,18 @@ impl Document {
         self.redo.clear();
     }
 
+    // Return whether local history owns this shortcut. Repeating it at
+    // either end must never switch to project history.
     fn travel(&mut self, redo: bool) -> bool {
         if redo {
             let Some(next) = self.redo.pop() else {
-                return false;
+                return !self.undo.is_empty();
             };
             self.undo
                 .push_back(std::mem::replace(&mut self.draft, next));
         } else {
             let Some(previous) = self.undo.pop_back() else {
-                return false;
+                return !self.redo.is_empty();
             };
             self.redo.push(std::mem::replace(&mut self.draft, previous));
         }
@@ -70,6 +74,7 @@ impl Document {
     }
 
     fn load(&mut self, saved: Option<SavedPath>) {
+        self.missing_id = None;
         self.draft = match saved {
             Some(path) => Draft {
                 name: path.name.clone(),
@@ -81,7 +86,21 @@ impl Document {
         };
     }
 
+    // Project undo can remove the displayed path. Keep only its identity,
+    // and reload from the project if it returns before another edit.
+    fn unload_saved(&mut self) {
+        self.missing_id = self.draft.baseline.as_ref().map(|path| path.id.clone());
+        self.draft = Draft::default();
+        self.reset_history();
+    }
+
     fn sync_saved(&mut self, paths: Vec<SavedPath>) {
+        if let Some(id) = &self.missing_id {
+            if let Some(path) = paths.into_iter().find(|path| path.id == *id) {
+                self.load(Some(path));
+            }
+            return;
+        }
         let Some(baseline) = &self.draft.baseline else {
             return;
         };
@@ -97,7 +116,12 @@ impl Document {
         {
             return;
         }
-        self.load(saved);
+        if saved.is_some() {
+            self.load(saved);
+            self.reset_history();
+        } else {
+            self.unload_saved();
+        }
     }
 
     fn reset_history(&mut self) {
@@ -152,7 +176,7 @@ impl Document {
 
 struct Drag {
     before: Draft,
-    kind: AnchorDrag,
+    kind: Option<AnchorDrag>, // None waits for a click on the first anchor.
     down: Point,
     origin: Point,
     moved: bool,
@@ -284,7 +308,12 @@ impl PenSession {
             Action::End => {
                 if let Some(drag) = self.drag.take() {
                     let doc = self.document_mut().unwrap();
-                    if drag.moved || drag.before.geometry != doc.draft.geometry {
+                    if drag.kind.is_none() {
+                        if !drag.moved {
+                            doc.finish(true);
+                            self.cursor = None;
+                        }
+                    } else if drag.before.geometry != doc.draft.geometry {
                         doc.record(drag.before);
                     }
                 }
@@ -307,8 +336,7 @@ impl PenSession {
             }
             Action::Deleted { owner } => {
                 if let Some(doc) = self.documents.get_mut(&owner) {
-                    doc.load(None);
-                    doc.reset_history();
+                    doc.unload_saved();
                 }
                 return Value::Null;
             }
@@ -375,9 +403,14 @@ impl PenSession {
                 return "ignored";
             };
             if index == 0 && handle.is_none() && !alt && draft.building && path.anchors.len() >= 2 {
-                doc.finish(true);
-                self.cursor = None;
-                return "closed";
+                self.drag = Some(Drag {
+                    before,
+                    kind: None,
+                    down,
+                    origin: down,
+                    moved: false,
+                });
+                return "drag";
             }
             let Some(anchor) = path.anchors.get_mut(index) else {
                 return "ignored";
@@ -432,7 +465,7 @@ impl PenSession {
         let origin = draft.geometry.as_ref().unwrap().anchors[draft.selected.unwrap()].point;
         self.drag = Some(Drag {
             before,
-            kind,
+            kind: Some(kind),
             down,
             origin,
             moved: false,
@@ -479,13 +512,15 @@ pub extern "C" fn move_image_pen(
         return false;
     }
     drag.moved = true;
+    let Some(kind) = drag.kind else {
+        return false;
+    };
     let doc = state
         .documents
         .get_mut(state.owner.as_ref().unwrap())
         .unwrap();
     let anchor = &mut doc.draft.geometry.as_mut().unwrap().anchors[doc.draft.selected.unwrap()];
-    drag.kind
-        .apply(anchor, [x, y], drag.down, drag.origin, snap, alt);
+    kind.apply(anchor, [x, y], drag.down, drag.origin, snap, alt);
     true
 }
 
