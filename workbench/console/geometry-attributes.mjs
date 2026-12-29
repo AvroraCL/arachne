@@ -57,11 +57,15 @@ function assign(mesh,material,values,extras){
   for(const id of selected.keys())mesh.faces.delete(id);
   extras.push({...mesh,material,faces:selected});
 }
+export function materialIndex(doc,name){
+  const materials=doc.materials??[];
+  const index=materials.findIndex(m=>m.name===name||m.extras?.sourceMaterial===name);
+  if(!name||index<0)throw Error('工程中找不到材质 '+name+'，请重新选择');
+  return index;
+}
 export function editAttributes(parts,n,ports,ctx,metric,pivot,sample,meshSamples,row,info){
   const extras=[],domain=n.type==='material'?'face':n.type==='uv'?'corner':n.domain;
-  const materials=ctx.doc.materials??[];
-  const target=n.type==='material'?materials.findIndex(m=>m.name===n.material||m.extras?.sourceMaterial===n.material):-1;
-  if(n.type==='material'&&target<0)throw Error('工程中找不到材质 '+n.material+'，请重新选择');
+  const target=n.type==='material'?materialIndex(ctx.doc,n.material):-1;
   const inverse=metric.clone().invert();
   let start=0;
   for(const mesh of parts){

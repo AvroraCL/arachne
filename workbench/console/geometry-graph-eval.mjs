@@ -1,4 +1,4 @@
-import {bindAttributes,domainCorners,editAttributes} from './geometry-attributes.mjs';
+import {materialIndex,bindAttributes,domainCorners,editAttributes} from './geometry-attributes.mjs';
 import {evaluatePath,followCurve,sweep} from './geometry-curves.mjs';
 import {Box3,Euler,Matrix3,Matrix4,Quaternion,Vector3} from 'three';
 import {fieldCode,graphPlan,types} from './public/geometry-graph.mjs';
@@ -218,6 +218,11 @@ export async function evaluateGraph(inputs,op,ctx,initial){
       }
       return {meshes:g.meshes,matrices};
     }
+    // Uniform material assignment does not depend on transformed coordinates.
+    if(n.type==='material'&&!ports.has('selection')){
+      const material=materialIndex(doc,n.material);
+      return {meshes:g.meshes.map(m=>({...m,material})),matrices:ms};
+    }
     const parts=bake(g);
     if(['uv','material','store'].includes(n.type)){
       editAttributes(parts,n,ports,ctx,metric,pivot,sample,meshSamples,row,info);
@@ -273,11 +278,17 @@ export async function evaluateGraph(inputs,op,ctx,initial){
   }
   const uses=new Map();
   for(const n of plan.order)for(const id of plan.inputs.get(n.id).values())uses.set(id,(uses.get(id)??0)+1);
+  const cache=!initial&&ctx.cache;
   for(const n of plan.order){
+    const entry=cache&&cache.visit(n,plan.inputs.get(n.id));
     if(['field','vector'].includes(types[n.type].output))continue;
     const t=performance.now(),info={id:n.id};
     let g;
-    try{g=await evaluate(n,info);}catch(error){throw Error(types[n.type].label+'：'+error.message,{cause:error});}
+    if(entry?.result){
+      g=entry.result;
+      Object.assign(info,entry.info,{cached:true});
+    }else try{g=await evaluate(n,info);}catch(error){throw Error(types[n.type].label+'：'+error.message,{cause:error});}
+    if(cache)cache.keep(entry,g,info);
     results.set(n.id,g);
     for(const id of plan.inputs.get(n.id).values()){
       uses.set(id,uses.get(id)-1);if(!uses.get(id))results.delete(id);
@@ -300,5 +311,7 @@ export async function evaluateGraph(inputs,op,ctx,initial){
   }
   const g=results.get(plan.root);
   if(initial)return g;
-  return {meshes:g.meshes,transforms:local(g),debug:inspect?debug:undefined};
+  const transforms=local(g);
+  if(cache)cache.commit();
+  return {meshes:g.meshes,transforms,debug:inspect?debug:undefined};
 }

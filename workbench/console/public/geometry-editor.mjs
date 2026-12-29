@@ -194,7 +194,7 @@ export function geometryEditor(parent,initial,onChange,materials=[]){
     final.hidden=!viewer;
     for(const [id,card] of cards){
       const info=debug?.nodes.find(i=>i.id===id);
-      card.querySelector('small').textContent=info?info.ms.toFixed(2)+' ms':'';
+      card.querySelector('small').textContent=info?(info.cached?'缓存':info.ms.toFixed(2)+' ms'):'';
       card.querySelector('.gn-view')?.setAttribute('aria-pressed',String(id===viewer));
     }
     const info=debug?.nodes.find(i=>i.id===debug.viewer);

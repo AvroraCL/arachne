@@ -200,3 +200,26 @@ test('M-01 face field splits slots, writes UV and preserves named streams on reo
   joined.links.push({from:'n0',to:'n2',input:'other'});
   assert.equal((await preview(joined)).visibleParts.length,2);
 });
+
+test('M-01 live graph reuses upstream cages and invalidates linked fields, rewires and revisions',async()=>{
+  const g=fromChain([{type:'offset'},{type:'line',count:6},{type:'material',material:doc.materials[0].name}]);
+  threshold(g,'n1','factor',8,5);
+  const session={};
+  const run=async(bytes=source)=>evaluateMesh(bytes,{operation:op(g),preview:true,previewEncoding:'binary32',gpuInstances:true},null,session);
+  const hits=r=>r.geometryDebug.nodes.filter(n=>n.cached).map(n=>n.id);
+  const first=await run();
+  assert.deepEqual(hits(first),[]);
+  assert.equal(first.visibleParts[0].packed.matrices.length,96);
+  g.nodes[1].position[0]+=30;g.nodes[2].count=4;
+  const changed=await run();
+  assert.deepEqual(hits(changed),['n0','n1']);
+  assert.deepEqual(changed.visibleParts,(await preview(g)).visibleParts);
+  g.nodes.find(n=>n.id==='v').value=12;
+  const field=await run();
+  assert.deepEqual(hits(field),['n0']);
+  assert.deepEqual(field.visibleParts,(await preview(g)).visibleParts);
+  g.links.find(l=>l.input==='factor').from='v';
+  assert.deepEqual(hits(await run()),['n0']);
+  assert.deepEqual(hits(await run(Buffer.from(source))),[]);
+  assert.deepEqual((await run()).visibleParts,(await preview(g)).visibleParts);
+});

@@ -7,6 +7,7 @@ import {modifierFlags,displayNodes} from './public/modifier-display.mjs';
 import {updateLevels,applyLevels} from './mesh-multires.mjs';
 import {quadPatch} from './mesh-quad-patch.mjs';
 import {repeatPreview,previewIndexedCopies,previewGeometry} from './mesh-preview.mjs';
+import {previewCache} from './geometry-preview-cache.mjs';
 import {evaluateGraph} from './geometry-graph-eval.mjs';
 import {matrixOf,planInstances,shareInstances,realizeInstances} from './geometry-nodes.mjs';
 import {makePrivate} from './mesh-material.mjs';
@@ -964,7 +965,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       step===steps.length-1&&!display&&!capture&&!frames.some(f=>f.at>step)&&[...changed.values()].every(p=>p.node===op.node))){
       const node=op.node,count=primitiveCount(node);
       const dirty=Array.from({length:count},(_,i)=>changed.has(node+':'+i));
-      const inputs=Array.from({length:count},(_,i)=>part(node,i));
+      let inputs=Array.from({length:count},(_,i)=>part(node,i));
       const ctx={doc,primitiveCount,hidden,copyCage,transform,indexSelection,reserveAtlas,
         traceStep:rebind.size?step:null,inspect:request.preview&&step===requestedStep&&!capture,
         part:(n,i)=>changed.get(n+':'+i)?.mesh??loadPart(file,n,i)};
@@ -973,10 +974,17 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       if(graph){
         if(inputs.some(m=>m.channelNames?.some(k=>k.startsWith('$morph_'))))throw Error('请先将形态键转换为静态副本');
         if(viewing)ctx.viewer=request.geometryViewer;
+        if(cacheable&&ctx.inspect&&binary&&request.gpuInstances&&!trace&&step===steps.length-1&&
+          [...changed.values()].every(p=>p.node===node)){
+          const {graph,instanceCount,...settings}=op;
+          ctx.cache=previewCache(session,bytes,JSON.stringify([steps.slice(0,step),settings,capacity]));
+        }
         const result=await evaluateGraph(inputs,op,ctx);
         if(result.debug)geometryDebug=result.debug;
         transforms=result.transforms;
-        if(result.meshes!==inputs){
+        // The GPU preview only reads the output. Leave cached cages untouched.
+        if(ctx.cache&&!result.meshes.some(m=>m.atlasPlan))inputs=result.meshes;
+        else if(result.meshes!==inputs){
           for(let i=count;i<result.meshes.length;i++)changed.set(node+':'+i,{node,i,mesh:result.meshes[i]});
           result.meshes.forEach((m,i)=>{
             dirty[i]=true;
