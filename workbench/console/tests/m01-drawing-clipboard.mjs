@@ -77,4 +77,49 @@ await withUVBrowser(async({base,project,page,until,data})=>{
   assert.equal(final.paint.assets[layer.asset].width,128);
   assert.equal(uploads.length,1);
   console.log('PASS M-01 pending copy never pastes previous artwork, retry inserts the new image once');
+
+  await tab('目标').click();
+  await page.evaluate(()=>{
+    window.reads=[];
+    window.arachneDesktop.readImageClipboard=()=>{
+      const gate=Promise.withResolvers();
+      window.reads.push(gate);
+      return gate.promise;
+    };
+  });
+  const notice=ed.getByText('正在读取剪贴板 · Esc 取消',{exact:true});
+  const begin=async()=>{
+    await cv.focus();
+    assert.equal(await page.evaluate(()=>window.arachneNativeHost.command('paste')),true);
+    await notice.waitFor();
+  };
+  const finish=index=>page.evaluate(async index=>{
+    window.reads[index].resolve(window.copiedPNG);
+    await new Promise(requestAnimationFrame);
+  },index);
+  await begin();
+  await tab('原稿').click();await tab('目标').click();await cv.focus();
+  assert.ok(await notice.isHidden());
+  await finish(0);
+  await begin();
+  await shot('drawing-clipboard-read');
+  await cv.press('Escape');
+  assert.ok(await notice.isHidden());
+  await finish(1);
+  await begin();
+  const select=id=>page.locator('[data-image-layer-id="'+id+'"] .document-layer-select:visible').click();
+  await select('base');await select(after.paint.imageDocuments.target.layers.at(-1).id);await cv.focus();
+  assert.ok(await notice.isHidden());
+  await finish(2);
+  await begin();await begin();
+  await finish(3);
+  assert.ok(await notice.isVisible());
+  assert.equal(uploads.length,1);
+  assert.equal((await read()).revision,final.revision);
+  await finish(4);
+  const pasted=await saved(final.revision);
+  assert.equal(pasted.paint.imageDocuments.target.layers.length,3);
+  assert.equal(uploads.length,2);
+  assert.ok(await notice.isHidden());
+  console.log('PASS M-01 switching boards or layers, Esc and superseded desktop reads cancel stale paste');
 });

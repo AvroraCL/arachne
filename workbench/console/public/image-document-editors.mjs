@@ -630,7 +630,7 @@ export function createDocumentEditor(ctx,bridge){
   options.append(toolName,editTarget,parameterStrip,viewOptions);
   const footer=el('div','editor-status-bar document-status-bar'),clipboardNotice=el('output','document-clipboard-notice');
   const shortcutHints=el('span','editor-shortcut-hints');shortcutHints.setAttribute('aria-hidden','true');
-  let clipboardTimer;
+  let clipboardTimer,clipboardRead=null;
   function clearClipboardNotice(){clearTimeout(clipboardTimer);clipboardNotice.textContent='';}
   function reportClipboard(origin,text){
     if(disposed||project.document?.id!==origin.id||project.imageContext?.documentId!==origin.documentId)return;
@@ -2181,6 +2181,7 @@ export function createDocumentEditor(ctx,bridge){
   }
   function importFile(file,position,pixelSize=false){
     if(!canPaste()||!canInsertImage(project))return;
+    cancelClipboardRead();
     const origin=imageSelectionOrigin(project),layerId=crypto.randomUUID(),insertion=imageInsertion(project);
     importing=true;
     syncClipboard();
@@ -2213,14 +2214,28 @@ export function createDocumentEditor(ctx,bridge){
     importFile(entry.file,imageClipboardPaste(entry,project.document.id,project.imageContext?.documentId,inPlace,currentDocument(project)));
     return true;
   }
+  // Returning to the same board/layer must not revive a pending desktop read.
+  function cancelClipboardRead(){
+    if(!clipboardRead)return false;
+    clipboardRead=null;clearClipboardNotice();
+    return true;
+  }
   function pasteSystemImage(){
     if(waitForCopy())return true;
     const read=window.arachneDesktop?.readImageClipboard;
     if(!read||!canPaste()||!canInsertImage(project))return false;
-    const target=imageSelectionOrigin(project);
+    const target=clipboardRead=imageSelectionOrigin(project);
+    clearClipboardNotice();clipboardNotice.textContent='正在读取剪贴板 · Esc 取消';
     void run(async()=>{
-      const bytes=await read(),current=imageSelectionOrigin(project);
-      if(disposed||!imageView.isActive()||!planClipboardEdit({action:'match',origin:target,current}))return;
+      let bytes;
+      try{bytes=await read();}
+      catch(error){
+        if(clipboardRead!==target)return;
+        cancelClipboardRead();throw error;
+      }
+      if(clipboardRead!==target)return;
+      cancelClipboardRead();
+      if(disposed||!imageView.isActive()||project.document?.revision!==target.revision||!stillOnImageSelection(project,target))return;
       if(bytes)importFile(new File([bytes],'粘贴图像.png',{type:'image/png'}),undefined,true);
       else pasteSelection();
     });
@@ -2233,7 +2248,7 @@ export function createDocumentEditor(ctx,bridge){
     if(name==='paste'&&typeof window.arachneDesktop?.readImageClipboard==='function')return pasteSystemImage();
     if(name==='selectAll')return !writing()&&!drawingGesture()&&selection.selectAll(selectionShape);
   }
-  const stopClipboard=onImageClipboardChange(syncClipboard);
+  const stopClipboard=onImageClipboardChange(()=>{cancelClipboardRead();syncClipboard();});
   host.addEventListener('copy',event=>{
     if(!event.target.closest('input,textarea,[contenteditable]')&&copySelection()){
       event.preventDefault();event.stopPropagation();
@@ -2438,7 +2453,7 @@ export function createDocumentEditor(ctx,bridge){
     if(event.defaultPrevented||compositionKey(event)||editingField(event)||event.target.closest('.custom-select'))return false;
     if(staleCanvasDelete(event))return true;
     const key=drawingToolKey(event,bridge.preferences?.()?.bindings),mod=event.ctrlKey||event.metaKey;
-    if(key==='escape'&&(finishNavigation(true)||stopAdjustmentPick()||sampler.cancel()||dock.dismiss())){
+    if(key==='escape'&&(cancelClipboardRead()||finishNavigation(true)||stopAdjustmentPick()||sampler.cancel()||dock.dismiss())){
       event.preventDefault();event.stopPropagation();return true;
     }
     const fromThumbnail=key===' '&&!mod&&!event.altKey&&event.target.closest('.document-layer-select,.document-layer-mask')&&stage.matches(':hover');
@@ -2586,7 +2601,7 @@ export function createDocumentEditor(ctx,bridge){
     strokePan=null;holdHand(false);
   },{signal});
   window.addEventListener('blur',()=>{
-    strokePan=null;holdHand(false);finishNavigation(true);sampler.cancel();edgeTool.cancel();penTool.cancelDrag();
+    cancelClipboardRead();strokePan=null;holdHand(false);finishNavigation(true);sampler.cancel();edgeTool.cancel();penTool.cancelDrag();
     bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();moveTool.cancel();warpTool.cancel();
     painter.cancel({preserveMode:true});selection.cancel();
     // A held shortcut can only restore its tool after the gesture ends.
@@ -2640,6 +2655,7 @@ export function createDocumentEditor(ctx,bridge){
   });
   function sync(reselect=false){
     if(disposed||!shown||!project.document)return;const doc=project.document;
+    if(clipboardRead&&(clipboardRead.revision!==doc.revision||!stillOnImageSelection(project,clipboardRead)))cancelClipboardRead();
     compPanel.sync();
     brushBinding.sync(reselect);
     syncBrushImages();
@@ -2785,10 +2801,10 @@ export function createDocumentEditor(ctx,bridge){
       if(shown===visible)return;
       shown=visible;live.setVisible(visible);
       uvGuide.sync();
-      if(!visible){stopAdjustmentPick();sampler.cancel();edgeTool.cancel();penTool.cancelDrag();canvasText.cancel();bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();moveTool.cancel();warpTool.cancel();}
+      if(!visible){cancelClipboardRead();stopAdjustmentPick();sampler.cancel();edgeTool.cancel();penTool.cancelDrag();canvasText.cancel();bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();moveTool.cancel();warpTool.cancel();}
       if(visible)sync();
     },
-    dispose(){disposed=true;host.removeAttribute('data-mask-shortcut');clearClipboardNotice();stopAdjustmentPick();exportRequest?.abort();exportMenu.dispose();unsub();stopClipboard();bucketTool.cancel();gradientTool.cancel();cloneTool.dispose();shapeTool.cancel();moveTool.dispose();warpTool.cancel();imageView.dispose();life.abort();painter.dispose();brushBinding.dispose();selection.dispose();brushTiles.dispose();live.dispose();uvGuide.dispose();rulers.dispose();resize.disconnect();stripResize.disconnect();},setPaintMode(next){setMode(next);}};
+    dispose(){disposed=true;clipboardRead=null;host.removeAttribute('data-mask-shortcut');clearClipboardNotice();stopAdjustmentPick();exportRequest?.abort();exportMenu.dispose();unsub();stopClipboard();bucketTool.cancel();gradientTool.cancel();cloneTool.dispose();shapeTool.cancel();moveTool.dispose();warpTool.cancel();imageView.dispose();life.abort();painter.dispose();brushBinding.dispose();selection.dispose();brushTiles.dispose();live.dispose();uvGuide.dispose();rulers.dispose();resize.disconnect();stripResize.disconnect();},setPaintMode(next){setMode(next);}};
 }
 
 export function createImagePanel(type,ctx){
