@@ -223,24 +223,29 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     if(!n)return;
     const dialog=el('dialog','shader-style-dialog'),form=el('form');
     const input=el('input'),tint=el('input'),group=el('input'),expected=origin;
+    const label=selection.size>1?'所选节点标签':'节点标签';
+    input.setAttribute('aria-label',label);tint.setAttribute('aria-label','标题颜色');group.setAttribute('aria-label','分组名称');
     input.placeholder=nodeTypes[n.type].name;input.value=n.ui?.label||'';
     tint.type='color';tint.value=n.ui?.tint||'#425974';let tinted=false;
     tint.oninput=()=>{tinted=true;};
     group.value=n.ui?.title||'';input.maxLength=group.maxLength=60;
     const reset=el('button','','恢复默认颜色');reset.type='button';
     reset.onclick=()=>{tinted=true;tint.disabled=true;};
-    form.append('节点标签',input,'标题颜色',tint,reset);
+    form.append(label,input,'标题颜色',tint,reset);
     if(n.ui?.group)form.append('分组名称',group);
     form.append(el('button','','应用'));dialog.append(form);host.append(dialog);
     dialog.onclose=()=>{dialog.remove();stage.focus();};
     form.onsubmit=e=>{
       e.preventDefault();dialog.close();
       if(!originCurrent(expected))return;
-      let next=editAppearance(graph,selection,'label',input.value.trim());
+      const relabel=input.value.trim()!==(n.ui?.label||'');
+      const regroup=n.ui?.group&&group.value.trim()&&group.value.trim()!==n.ui.title;
+      if(!relabel&&!regroup&&!tinted)return;
+      let next=relabel?editAppearance(graph,selection,'label',input.value.trim()):structuredClone(graph);
       if(tinted)for(const node of next.nodes)if(selection.has(node.id)){
-        if(tint.disabled)delete node.ui.tint;else node.ui.tint=tint.value;
+        if(tint.disabled)delete node.ui?.tint;else (node.ui??={}).tint=tint.value;
       }
-      if(n.ui?.group&&group.value.trim())next=editAppearance(next,new Set([n.id]),'renameGroup',group.value.trim());
+      if(regroup)next=editAppearance(next,new Set([n.id]),'renameGroup',group.value.trim());
       void commit(next,expected);
     };
     dialog.showModal();input.select();
