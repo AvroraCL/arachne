@@ -370,6 +370,13 @@ fn drag_additions(
         LinkRoute::ReverseLink { to } => vec![json!({"from":end, "to":to})],
         LinkRoute::Link { from } => vec![json!({"from":from, "to":end})],
     };
+    // start_drag records detached branches in the same order as the new
+    // targets. Moving an endpoint must not silently enable a muted branch.
+    for (wire, old) in add.iter_mut().zip(&drag.detached) {
+        if let Some(muted) = old.get("muted") {
+            wire["muted"] = muted.clone();
+        }
+    }
     if swap && matches!(drag.route, LinkRoute::Link { .. }) {
         if let [original] = drag.detached.as_slice() {
             let original = Link::parse(original)?;
@@ -379,7 +386,9 @@ fn drag_additions(
                 .find(|edge| edge.to.node == end.node && edge.to.port == end.port)
             {
                 if key(other) != key(&original) {
-                    add.push(json!({"from":other.from.value, "to":original.to.value}));
+                    let mut swapped = other.value.clone();
+                    swapped["to"] = original.to.value.clone();
+                    add.push(swapped);
                 }
             }
         }

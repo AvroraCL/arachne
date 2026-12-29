@@ -2,9 +2,10 @@
 // while each material owns its placement, collapse state and external links.
 import assert from 'node:assert/strict';
 import {createTestRun} from './test-run-directory.mjs';
+import {reopenTransfer} from './model-transfer-archive.mjs';
 import {openM01Fixture} from './m01-fixture.mjs';
 import {makeNode,defaultPaintStackGraph} from '../public/material-graph.mjs';
-import {copyMaterialNodes,pasteMaterialNodes,startMaterialLinkDrag,dropMaterialLink} from '../public/material-graph-edit.mjs';
+import {copyMaterialNodes,pasteMaterialNodes,startMaterialLinkDrag,dropMaterialLink,materialLinkKey,muteMaterialWires} from '../public/material-graph-edit.mjs';
 import {editAppearance} from '../public/shader-workflow.mjs';
 
 await using tmp=await createTestRun('m01-shader-links-');
@@ -69,3 +70,19 @@ assert.deepEqual(current().paint,removed.paint);
 travel(project.id,current().revision,'undo');
 assert.deepEqual(current().paint,pasted.paint);
 console.log('PASS M-01 shared shader paste, exposed controls, local layout, linked change, detach, reconnect, undo and redo');
+
+const muted=muteMaterialWires(after,[materialLinkKey(drag.detached[0])]);
+const pending=await edit('Signal',{graph:muted});
+const move=startMaterialLinkDrag(muted,input,false,false);
+const shifted=dropMaterialLink(muted,move,{node:'map',port:'fromMin'},false);
+const moved=await edit('Signal',{graph:shifted});
+for(const stack of [moved.paint,moved.paint.textureSets.Signal]){
+  const wire=stack.materialGraph.links.find(l=>l.from.node==='pattern'&&l.to.node==='map');
+  assert.equal(wire.to.port,'fromMin');assert.equal(wire.muted,true);
+}
+travel(project.id,moved.revision,'undo');
+assert.deepEqual(current().paint,pending.paint);
+travel(project.id,current().revision,'redo');
+assert.deepEqual(current().paint,moved.paint);
+await reopenTransfer(current(),tmp.path);
+console.log('PASS M-01 muted branch survives shared group rewiring, undo, redo and archive reopen');

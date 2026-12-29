@@ -130,3 +130,26 @@ test('new nodes find vacant snapped positions including variable-height nodes',(
   assert.equal(Math.abs(position.x%20),0);assert.equal(Math.abs(position.y%20),0);
   assert.ok(nodes.every(node=>position.x+248<=node.x||position.x>=node.x+248||position.y+264<=node.y||position.y>=node.y+624));
 });
+
+test('dragged branches keep their individual mute states on move, Alt swap and Ctrl source replacement',()=>{
+  const port=(node,port)=>({node,port});
+  const source=defaultMaterialGraph();
+  source.nodes.push(makeNode('value',0,0,'a'),makeNode('value',0,0,'b'));
+  const a=port('a','value'),b=port('b','value'),metal=port('pbr','metallic'),rough=port('pbr','roughness');
+  const graph=editMaterialLinks(source,[],[{from:a,to:metal,muted:true},{from:a,to:rough}]);
+  const move=startMaterialLinkDrag(graph,metal,false,false);
+  const height=port('pbr','height');
+  const branch=(g,socket)=>g.links.find(l=>l.to.node===socket.node&&l.to.port===socket.port);
+  const moved=dropMaterialLink(graph,move,height,false);
+  assert.deepEqual(branch(moved,height),{from:a,to:height,muted:true});
+  const fan=startMaterialLinkDrag(graph,a,true,true);
+  const replaced=dropMaterialLink(graph,fan,b,false);
+  assert.deepEqual(branch(replaced,metal),{from:b,to:metal,muted:true});
+  assert.deepEqual(branch(replaced,rough),{from:b,to:rough});
+  const mixed=connectMaterialPorts(graph,b,rough);
+  const other=startMaterialLinkDrag(mixed,rough,false,false);
+  const swapped=dropMaterialLink(mixed,other,metal,true);
+  assert.deepEqual(branch(swapped,rough),{from:a,to:rough,muted:true});
+  assert.deepEqual(branch(swapped,metal),{from:b,to:metal});
+  assert.deepEqual(dropMaterialLink(graph,move,metal,false),graph);
+});
