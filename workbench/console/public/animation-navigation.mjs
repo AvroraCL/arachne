@@ -21,6 +21,29 @@ export function fitWindow(clip){
   const width=Math.max(8,(clip.end-clip.start)*1.12);
   return windowAt((clip.start+clip.end-width)/2,width);
 }
+
+// Reserve a full line of text per tick, and align the scale to 0 instead
+// of the changing ends of a fitted curve. Generate by index, not by adding
+// fractional intervals which can repeat a tick near the upper edge.
+export function curveTicks(min,max,height){
+  const span=max-min;
+  if(!(height>0&&span>0&&Number.isFinite(span)))return [];
+  const target=span*18/Math.max(18,height);
+  const power=Math.floor(Math.log10(target)),unit=10**power;
+  const factor=[1,2,2.5,5,10].find(k=>k*unit>=target)??10;
+  const step=factor*unit,digits=Math.max(0,Math.min(12,(factor===2.5?1:0)-power));
+  const first=Math.ceil(min/step-1e-9),last=Math.floor(max/step+1e-9);
+  const ticks=[];
+  for(let i=0;i<=last-first&&i<=height/18;i++){
+    const value=Number(((first+i)*step).toFixed(digits));
+    ticks.push({value,label:String(value)});
+  }
+  if(!ticks.length){
+    const value=Number(((min+max)/2).toFixed(digits+1));
+    ticks.push({value,label:String(value)});
+  }
+  return ticks;
+}
 export function frameWindow(clip,range,factor,anchor){
   const width=range.end-range.start;
   if(width<=0)return frameWindow(clip,fitWindow(clip),factor,anchor);

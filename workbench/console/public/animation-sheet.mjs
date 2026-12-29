@@ -3,7 +3,7 @@ import {keyGesture,resolveKeyGesture,traceTimeline} from './animation-gesture.mj
 import {mountWaveform} from './animation-wave.mjs';
 import {mountMarkerRow} from './animation-marker-row.mjs';
 import {snapFrame,editFrame} from './animation-edit.mjs';
-import {fitWindow,frameWindow,moveWindow,centerFrame,keyWindow} from './animation-navigation.mjs';
+import {fitWindow,frameWindow,moveWindow,centerFrame,keyWindow,curveTicks} from './animation-navigation.mjs';
 import {curveMove,valueMove,moveOptions,typedDelta,partialDelta,moveStatus} from './animation-key-transform.mjs';
 export {fitWindow,frameWindow,moveWindow};
 import {hasChannel,keyId,markKey,visibleKeyIds,invertKeys,selectColumns,visibleClipboard,editSelectedKeys,withCurveHandle,channelMode,segmentHandles} from './animation-keys.mjs';
@@ -232,7 +232,7 @@ export function mountSheet(ctx,s,groups,showView){
     const keys=t.keys;
     if(!keys.length)return;
     const low=h-16,high=top+18;
-    text('100 %',8,high+4);text('0 %',19,low+3);
+    if(low-high>=18){text('100 %',8,high+4);text('0 %',19,low+3);}
     for(const f of [.25,.5,.75])line(left,low+f*(high-low),w,low+f*(high-low),'#343438');
     g.save();g.beginPath();g.rect(left-7,top,w-left+7,h-top);g.clip();
     for(let i=0;i<keys.length;i++){
@@ -302,11 +302,21 @@ export function mountSheet(ctx,s,groups,showView){
     }
     const {series,min,max}=cache;
     const scalar=(max-min)/Math.max(1,low-high),y=v=>low-(v-min)/scalar;
-    for(let i=0;i<=4;i++){
-      const v=min+(max-min)*i/4,py=y(v);
-      text(String(Number(v.toFixed(3))),7,py+4);
-      line(left,py,w,py,'#ffffff12');
+    const height=low-high;
+    if(cache.height!==height){
+      cache.height=height;
+      cache.ticks=curveTicks(min,max,height);
     }
+    g.save();g.textAlign='right';
+    for(const {value,label} of cache.ticks){
+      const py=Math.round(y(value))+.5;
+      if(left>=26){
+        g.fillStyle='#bdbdbd';
+        g.fillText(label,left-11,py+4,left-16);
+      }
+      line(left-5,py,w,py,value===0?'#ffffff24':'#ffffff12');
+    }
+    g.restore();
     const preview=curvePreview(t,count);
     for(const channel of series){
       const {i}=channel,values=i===component&&preview||channel.values;

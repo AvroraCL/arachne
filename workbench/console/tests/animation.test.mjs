@@ -2,7 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {fitWindow,frameWindow,moveWindow} from '../public/animation-sheet.mjs';
-import {centerFrame,keyWindow} from '../public/animation-navigation.mjs';
+import {centerFrame,keyWindow,curveTicks} from '../public/animation-navigation.mjs';
+
+test('graph value labels stay evenly spaced when the bottom editor is short',()=>{
+  assert.deepEqual(curveTicks(-.0663,.4563,40).map(t=>t.label),['0','0.25']);
+  assert.deepEqual(curveTicks(0,1,0),[]);
+  assert.deepEqual(curveTicks(0,0,120),[]);
+  for(const [a,b] of [[-1,1],[-.00014,.001],[100.015,100.115],[-100000,100000],[.0001,.1]]){
+    for(const height of [1,17,18,27,41,100,201,680,2160]){
+      const ticks=curveTicks(a,b,height);
+      assert.ok(ticks.length);
+      assert.equal(new Set(ticks.map(t=>t.label)).size,ticks.length);
+      for(const [i,t] of ticks.entries()){
+        assert.ok(t.value>=a-1e-12&&t.value<=b+1e-12);
+        if(i)assert.ok((t.value-ticks[i-1].value)*height/(b-a)>=17.99999);
+      }
+    }
+  }
+});
 import {channelKey,arrangeKeys,splitKeys,keyId,markKey,visibleKeyIds,invertKeys,selectColumns,visibleClipboard,withCurveHandle,segmentHandles} from '../public/animation-keys.mjs';
 import {applyProjectRender,sampleAnimation,animationFrames,animationCurve,animationCurves,restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
 import {drawPose,animatedLights} from '../public/animation-view.mjs';
