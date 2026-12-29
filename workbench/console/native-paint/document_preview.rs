@@ -92,8 +92,10 @@ struct BrushTile {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ClipboardRegion {
     rect: [f64; 4],
+    board_crop: Option<[usize; 4]>,
     #[serde(default)]
     native: bool,
     #[serde(default)]
@@ -315,6 +317,11 @@ fn render(mut request: Request, mut output: impl Write) -> Result<()> {
         output.write_all(&render_backdrop_planes(drawing, planes)?)?;
     } else if let Some(region) = request.clipboard_region {
         let side = if region.native { EDITING_SIDE * 2 } else { EDITING_SIDE };
+        if let Some(crop) = region.board_crop {
+            return crate::document_raster::precision::write_board_clipboard(
+                drawing, crop, region.rect, region.shape, region.wide, output,
+            );
+        }
         let mask = clipboard_selection(side, region.rect, &region.shape, &drawing.assets)?;
         let [left, right, bottom, top] = mask.window();
         if left == right || bottom == top {
@@ -332,7 +339,7 @@ fn render(mut request: Request, mut output: impl Write) -> Result<()> {
             &drawing.assets,
             OutputFrame::GridRegion(crop),
             |pixels, side, frame, space| {
-                write_clipboard(pixels, side, frame, space, &mask, &mut output)?;
+                write_clipboard(pixels, side, frame, space, &mask, [0, 0, crop[2], crop[3]], &mut output)?;
                 Ok(())
             },
         )?;

@@ -6,21 +6,22 @@ import {imageClipboardInput,imageExportInput} from '../paint.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 import {imageClipboardPaste,imageClipboardPlacement} from '../public/image-clipboard.mjs';
 import {imageDocumentOperation} from '../public/image-documents.mjs';
-import {documentClip} from '../public/image-document-size.mjs';
+import {clipboardWindow,documentClip} from '../public/image-document-size.mjs';
 import {planClipboardEdit} from '../public/uv-selection-geometry.mjs';
 
-function board(width,bitDepth,colorSpace='srgb'){
+function board(width,bitDepth,colorSpace='srgb',resize){
   const paint={layers:[],assets:{}},documentId='art',revision=0;
   const edit=op=>imageDocumentOperation(paint,{op:'image',documentId,...op});
   edit({action:'create',patch:{width,height:16,bitDepth,colorSpace}});
   edit({action:'addLayer',kind:'gradient',layerId:'ramp',patch:{gradient:{
     kind:'linear',start:[0,0],end:[1,0],colors:['#000000','#ffffff'],alpha:[.5,.5]}}});
+  if(resize)edit({action:'resizeImage',patch:resize});
   const doc={paint,revision},origin={documentId,revision},image=paint.imageDocuments.art;
   const render=(name,input)=>execFileSync(paintToolsExecutable(),[name],{
     input:JSON.stringify(input),maxBuffer:4*1024*1024,stdio:'pipe'});
   const copy=shape=>render('image-preview',imageClipboardInput(doc,{
     ...origin,merged:true,rect:documentClip(image),...shape}));
-  return {copy,exported:async()=>render('image-export',await imageExportInput(doc,origin))};
+  return {image,copy,exported:async()=>render('image-export',await imageExportInput(doc,origin))};
 }
 
 test('merged clipboard matches native PNG dimensions, profile and translucent samples',async()=>{
@@ -71,5 +72,35 @@ test('paste fits single native pixels and compensates for an independently resiz
     const placement={x:.5,y:.5,scale:1/4096,stretch};
     assert.deepEqual(imageClipboardPaste(single,'p','b',false,board),placement);
     assert.deepEqual(imageClipboardPlacement(1,1,undefined,false,board),placement);
+  }
+});
+
+test('resized boards copy native samples, rectangular crop and vector coverage on the delivery grid',async()=>{
+  for(const [width,height,depth,space] of [[2048,64,8,'srgb'],[2048,64,16,'display-p3'],
+    [8192,32,16,'linear'],[128,8,8,'srgb']]){
+    const {image,copy,exported}=board(256,depth,space,{width,height});
+    const original=await exported(),clipboard=copy();
+    const info=await sharp(clipboard).metadata();
+    assert.deepEqual([info.width,info.height,clipboard[24]],[width,height,depth]);
+    assert.deepEqual(info.icc,(await sharp(original).metadata()).icc);
+    const samples=png=>sharp(png,{ignoreIcc:true}).ensureAlpha().toColourspace('rgb16').raw({depth:'ushort'}).toBuffer();
+    const expected=await samples(original);
+    assert.ok(expected.equals(await samples(clipboard)),[width,height,depth,space].join(' '));
+    const [u,v,u1,v1]=documentClip(image);
+    const point=(x,y)=>[u+x*(u1-u)/width,v+y*(v1-v)/height];
+    // The editing grid requires a 1-unit envelope even around a single native pixel.
+    const rect=[...point(3,1),...point(36,6)];
+    const region=[point(3,1),point(4,1),point(4,3),point(3,3)];
+    const window=clipboardWindow(image,rect);
+    assert.deepEqual(window,{crop:[3,1,33,5],center:point(19.5,3.5)});
+    const local=await samples(copy({rect}));
+    const masked=await samples(copy({rect,regions:[[region]]}));
+    assert.equal(local.length,33*5*8);assert.equal(masked.length,local.length);
+    for(let i=0;i<165;i++){
+      const offset=((1+Math.floor(i/33))*width+3+i%33)*8;
+      const pixel=expected.subarray(offset,offset+8);
+      assert.deepEqual(local.subarray(i*8,i*8+8),pixel);
+      assert.deepEqual(masked.subarray(i*8,i*8+8),i===0||i===33?pixel:Buffer.alloc(8));
+    }
   }
 });

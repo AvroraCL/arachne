@@ -8,7 +8,7 @@ import {previewCoversSets} from './public/paint-delivery-jobs.mjs';
 import {replacementPlan} from './public/material-dependencies.mjs';
 import {checkMaster} from './public/chromove-master.mjs';
 import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
-import {documentFrame} from './public/image-document-size.mjs';
+import {clipboardWindow,documentFrame} from './public/image-document-size.mjs';
 import {saveUVSelection} from './uv-drawing-coverage.mjs';
 import {captureClippedMask,saveNativeSelection} from './drawing-clipped-mask.mjs';
 import {canReplaceFrame,followsSingleFrame,drawingPasses,hasDrawingPasses,selectedPasses,renderTints,renderPickLimit,pickLabel,linkedPassPlan} from './public/render-drawing-targets.mjs';
@@ -1321,9 +1321,10 @@ export function imageClipboardInput(doc,request){
   if(doc.revision!==revision)throw revisionError(doc);
   const image=imageSourceDocument(doc,documentId);
   const plan=prepareImageSample(image.layers,{kind:'clipboard',target:layerId,targetSpecified:layerId!==undefined,merged,cut});
-  const input=assembleImageInput(doc,documentId,image,plan);
+  const window=clipboardWindow(image,rect,request.feather);
+  const input=assembleImageInput(doc,documentId,image,window?{...plan,editingGrid:false}:plan);
   if(coverage!==undefined)input.assets[coverage]=imageSnapshotPath(doc,coverage,'选区覆盖图',true);
-  return {...input,clipboardRegion:{rect,...uvShapePayload(request),
+  return {...input,clipboardRegion:{rect,...uvShapePayload(request),...(window?{boardCrop:window.crop}:{}),
     native:Math.max(image.width,image.height)>4096,wide:image.bitDepth===16}};
 }
 export async function imageExportInput(doc,request,{scratch,signal}={}){

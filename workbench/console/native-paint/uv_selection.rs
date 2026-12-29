@@ -377,6 +377,36 @@ impl SelectionShape {
         !self.regions.is_empty()
     }
 
+    // Scan polygon edges at the final pixel centers, even for sub-grid
+    // selections. Coverage rasters and feather live on the authored grid.
+    pub(crate) fn board_window(
+        mut self, [width, height]: [usize; 2], [u, v]: Point, [du, dv]: Point,
+        weighted: Option<(usize, &Selection)>,
+    ) -> Result<Selection, Box<dyn std::error::Error>> {
+        if let Some((side, mask)) = weighted {
+            let sample = |start: f64, step: f64, index: usize| {
+                (((start + (index as f64 + 0.5) * step) * side as f64) as usize).min(side - 1)
+            };
+            let columns: Vec<_> = (0..width).map(|i| sample(u, du, i)).collect();
+            let mut bytes = Vec::with_capacity(width * height);
+            for row in (0..height).rev() {
+                let y = side - 1 - sample(v, dv, row);
+                bytes.extend(columns.iter().map(|&x| (mask.coverage(x, y) * 255.0).round() as u8));
+            }
+            return Ok(Selection { bounds: [0, height, 0, width], pixels: Some(bytes), weighted: true });
+        }
+        // Fit a rectangular output window into the square rasterizer without
+        // allocating the unused rows or changing the region/hole semantics.
+        let side = width.max(height);
+        let scale = side as f64;
+        for point in self.polygon.iter_mut().flatten().chain(self.regions.iter_mut().flatten().flatten()) {
+            point[0] = (point[0] - u) / (du * scale);
+            point[1] = ((point[1] - v) / dv + (side - height) as f64) / scale;
+        }
+        self.selection([width, height, side, side, 0, 0], [0.0, 1.0 - height as f64 / scale,
+            width as f64 / scale, 1.0], None)
+    }
+
     pub(crate) fn selection(
         &self,
         frame: [usize; 6],
@@ -478,4 +508,27 @@ pub(crate) unsafe fn collect_samples(
         }
     }
     (ids, weights)
+}
+
+#[cfg(test)]
+mod board_window_tests {
+    use super::*;
+
+    #[test]
+    fn subpixel_stretched_contour_keeps_orientation() {
+        let mut shape = SelectionShape::default();
+        shape.polygon = Some(vec![[0.5, 0.25], [0.50001, 0.25], [0.50001, 0.5], [0.5, 0.5]]);
+        let result = shape.board_window([3, 2], [0.5, 0.25], [0.00001, 0.25], None).unwrap();
+        assert_eq!(result.bytes().unwrap(), &[0, 0, 0, 1, 0, 0]);
+    }
+
+    #[test]
+    fn weighted_mask_follows_the_authored_samples_without_flipping_or_rethresholding() {
+        let mask = Selection { bounds: [0, 2, 0, 2], pixels: Some(vec![2, 3, 17, 241]), weighted: true };
+        let result = SelectionShape::default()
+            .board_window([4, 2], [0.0, 0.0], [0.25, 0.5], Some((2, &mask)))
+            .unwrap();
+        assert!(result.weighted());
+        assert_eq!(result.bytes().unwrap(), &[2, 2, 3, 3, 17, 17, 241, 241]);
+    }
 }

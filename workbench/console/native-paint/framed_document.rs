@@ -316,15 +316,12 @@ pub(crate) fn write_frame_png(
 
 pub(crate) fn write_clipboard(
     source: &[[f32; 4]], side: usize, frame: &PreviewFrame, space: &str, selection: &Selection,
-    output: impl Write,
+    [left, top, width, height]: [usize; 4], output: impl Write,
 ) -> Result<(), &'static str> {
-    let document = Document { source, side, frame, color: &ColorEncoding::working(space) };
-    let [width, height] = frame.target;
     let mut has_alpha = false;
     write_working_png([width as u32, height as u32], space, space, output, |write| {
         let mut row = vec![[0; 4]; width];
-        for y in 0..height {
-            document.write_row(y, &mut row, |out, pixel| *out = pixel);
+        let mut send = |y: usize, row: &mut [[u8; 4]]| {
             if let Some(coverage) = selection.bytes() {
                 let start = (height - 1 - y) * width;
                 for (pixel, &weight) in row.iter_mut().zip(&coverage[start..][..width]) {
@@ -332,9 +329,27 @@ pub(crate) fn write_clipboard(
                 }
             }
             has_alpha |= row.iter().any(|pixel| pixel[3] != 0);
-            write(&mut row)?;
+            write(row)
+        };
+        if !frame.resize && frame.target == [width, height] {
+            let document = Document { source, side, frame, color: &ColorEncoding::working(space) };
+            for y in 0..height {
+                document.write_row(y, &mut row, |out, pixel| *out = pixel);
+                send(y, &mut row)?;
+            }
+            return Ok(());
         }
-        Ok(())
+        let mut y = 0;
+        rgba_bands(source, side, frame, space, |band| {
+            for line in band.chunks_exact(frame.target[0]) {
+                if (top..top + height).contains(&y) {
+                    row.copy_from_slice(&line[left..][..width]);
+                    send(y - top, &mut row)?;
+                }
+                y += 1;
+            }
+            Ok(())
+        })
     }).map_err(|_| "无法编码选区 PNG")?;
     if !has_alpha {
         return Err("选区内没有可复制的像素");

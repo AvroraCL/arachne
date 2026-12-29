@@ -15,6 +15,22 @@ export function brushGridScale(doc){
 export function documentClip(doc){
   return documentGeometry.clip(documentFrame(doc));
 }
+// A resized board retains its authored frame. Both the native crop and
+// paste-in-place anchor must use the same half-open output pixel bounds.
+export function clipboardWindow(doc,rect,feather=0){
+  if(!doc?.frame)return;
+  const [x,y,w,h]=doc.frame,density=Math.max(doc.width,doc.height)>editingSide?2:1;
+  if(w*density===doc.width&&h*density===doc.height&&Number.isInteger(x*density)&&Number.isInteger(y*density))return;
+  const pad=feather>0?(Math.ceil(3*feather*density)+1)/density:0;
+  const axis=(start,end,origin,step,size)=>{
+    const edge=n=>Math.min(size,Math.max(0,Math.ceil((n-origin)/step-.5)));
+    const first=edge(start*editingSide-pad),last=edge(end*editingSide+pad);
+    return [first,last-first,(origin+(first+last)*step/2)/editingSide];
+  };
+  const [left,width,cx]=axis(rect[0],rect[2],x,w/doc.width,doc.width);
+  const [top,height,cy]=axis(rect[1],rect[3],y,h/doc.height,doc.height);
+  return {crop:[left,top,width,height],center:[cx,cy]};
+}
 export function resizedDocument(doc,action,patch){
   const mode=action==='resizeImage'?0:action==='cropCanvas'?1:2;
   const {status,frame}=documentGeometry.resize(documentFrame(doc),mode,doc.width,doc.height,patch);

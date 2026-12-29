@@ -1,4 +1,4 @@
-import {documentClip,documentFrame,editingSide} from './image-document-size.mjs';
+import {clipboardWindow,documentClip,documentFrame,editingSide} from './image-document-size.mjs';
 import {clipboardPngGeometry,planClipboardEdit} from './uv-selection-geometry.mjs';
 
 export const clipboardImageLimit=24*1024*1024;
@@ -79,7 +79,9 @@ export function copyImagePixels(origin,region,{merged=false,cut=false,doc}={}){
     const file=new File([blob],'粘贴图像.png',{type:'image/png'});
     const [width,height]=await clipboardPngSize(file);
     if(request!==controller)throw new DOMException('复制已取消','AbortError');
-    clipboard={file,projectId:origin.id,documentId:origin.documentId,width,height,center};
+    const view=clipboardWindow(doc,body.rect,body.feather);
+    if(view&&(view.crop[2]!==width||view.crop[3]!==height))throw Error('复制尺寸与画板不符，请更新原生组件后重试');
+    clipboard={file,projectId:origin.id,documentId:origin.documentId,width,height,center:view?.center??center};
     return clipboard;
   })();
   const png=copied.then(value=>value.file);

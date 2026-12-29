@@ -145,6 +145,44 @@ enum Delivery<'a> {
     Profile(&'a ProfileOutput, Option<&'a Proof>),
 }
 
+// Resized boards have an output lattice independent of the authored grid.
+// Keep the export frame intact and crop after its reconstruction filter.
+pub(crate) fn write_board_clipboard(
+    input: &DocumentInput, crop: [usize; 4], rect: [f64; 4], shape: SelectionShape,
+    wide: bool, mut out: impl Write,
+) -> Result<()> {
+    let raw = input.embedded_documents.get(&input.image_document_id).ok_or("缺少图像文档")?;
+    let ([bw, bh], [x, y, w, h]) = Document::deserialize(raw)?.canvas()?;
+    let [left, top, width, height] = crop;
+    if width == 0 || height == 0 || width > bw || height > bh || left > bw - width || top > bh - height {
+        return Err("选区内没有可复制的像素".into());
+    }
+    let du = w / (bw * EDITING_SIDE) as f64;
+    let dv = h / (bh * EDITING_SIDE) as f64;
+    let origin = [x / EDITING_SIDE as f64 + left as f64 * du, y / EDITING_SIDE as f64 + top as f64 * dv];
+    let native = bw.max(bh) > EDITING_SIDE;
+    let side = if native { EDITING_SIDE * 2 } else { EDITING_SIDE };
+    let weighted = if shape.coverage.is_some() || shape.feather > 0.0 {
+        Some(clipboard_selection(side, rect, &shape, &input.assets)?)
+    } else {
+        None
+    };
+    let mask = shape.board_window([width, height], origin, [du, dv], weighted.as_ref().map(|m| (side, m)))?;
+    if wide || native {
+        if !write_output(input, wide, None, Some(crop), Delivery::Clipboard(&mask), &mut out)? {
+            return Err("无法以原生精度复制选区".into());
+        }
+        return Ok(());
+    }
+    render_document(
+        &input.image_document_id, &input.embedded_documents, &input.assets, OutputFrame::Canvas,
+        |pixels, side, frame, space| {
+            crate::framed_document::write_clipboard(pixels, side, frame, space, &mask, crop, &mut out)?;
+            Ok(())
+        },
+    )
+}
+
 pub(crate) fn write_clipboard(
     input: &mut DocumentInput, side: usize, crop: [usize; 4], mask: &Selection, wide: bool,
     out: impl Write,
