@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import {withUVBrowser} from './m01-uv-browser.mjs';
+
+await withUVBrowser(async({base,project,page,until})=>{
+  const read=async()=> (await fetch(base+'/api/projects/'+project)).json();
+  const original=await read(),requests=[];
+  page.on('request',request=>{
+    if(request.url().endsWith('/paint/mesh-edit'))requests.push(request.postDataJSON());
+  });
+  await page.goto(base+'/paint.html?project='+project,{waitUntil:'domcontentloaded'});
+  await page.locator('[data-area-mode=modeling]:enabled').click({timeout:45000});
+  const area=page.locator('.editor-area[data-editor=viewport]:visible').first();
+  const view=area.locator('.editor-viewport[data-state=ready]'),canvas=view.locator('canvas').first();
+  const hud=area.locator('.mesh-gesture');
+  const ready=area.getByRole('button',{name:'建模选择',exact:true});
+  const key=k=>page.keyboard.press(k);
+  const shot=async name=>{
+    if(process.env.ARACHNE_MESH_PROOF)await area.screenshot({path:process.env.ARACHNE_MESH_PROOF+'-'+name+'.png'});
+  };
+  await canvas.waitFor({timeout:45000});await canvas.click();
+  await canvas.press('Tab');await until(()=>ready.isEnabled(),'进入编辑模式');
+  await key('3');await canvas.click();
+  assert.equal(await view.getAttribute('data-element-count'),'1');
+  await key('e');await hud.waitFor({timeout:4000});
+  await page.keyboard.type('0,');
+  assert.doesNotMatch(await hud.textContent(),/确认/);
+  await key('Enter');assert.equal(await hud.count(),1);
+  await page.keyboard.type('.5');
+  await shot('decimal');
+  assert.match(await hud.textContent(),/0\.5 mm/);
+  await until(()=>requests.some(r=>r.preview&&r.operation.mm===.5),'小数挤出预览');
+  await key('Control+z');
+  assert.equal(await hud.count(),0);
+  assert.equal(await view.getAttribute('data-element-count'),'1');
+  assert.equal((await read()).revision,original.revision);
+  assert.ok(requests.every(r=>r.preview));
+  console.log('PASS M-01 comma decimal and cancel extrusion without a history write');
+  await key('e');await hud.waitFor({timeout:4000});
+  await page.keyboard.type('-0,5');
+  await key('Enter');await hud.waitFor({state:'hidden'});
+  const committed=requests.filter(r=>!r.preview);
+  assert.equal(committed.length,1);
+  assert.equal(committed[0].operation.mm,-.5);
+  assert.equal((await read()).revision,original.revision+1);
+  await until(()=>ready.isEnabled(),'挤出完成');
+  await canvas.hover();await canvas.press('Control+z');
+  await until(async()=> (await read()).revision===original.revision+2,'撤销挤出');
+  assert.deepEqual((await read()).source.files,original.source.files);
+  console.log('PASS M-01 signed extrusion confirms once and undo restores original mesh');
+});

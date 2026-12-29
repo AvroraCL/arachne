@@ -26,15 +26,19 @@ export function createMeshInteraction({stage,view,request,preview,hoverEdge,orig
     }
     session={finish};
     const current=session;
+    function validAmount(n){
+      return Number.isFinite(n)&&(loop?n>0&&n<100:type==='extrude'?n!==0:n>0);
+    }
     function draw(){
       const hint=hover?'悬停选边，单击滑移':(digits||value.toFixed(2))+(loop?' %':' mm');
+      const action=hover?'Enter 居中切割':validAmount(digits?Number(digits):value)?'单击或 Enter 确认':'继续输入 / 退格回删';
       hud.textContent=[meshLabels[type],hint,loop?'切割 '+count:bevel?'段数 '+count:'',
-        loop||bevel?'滚轮调节':'',hover?'Enter 居中切割':'单击确认','Esc 取消',message].filter(Boolean).join('　');
+        loop||bevel?'滚轮调节':'',action,'Esc 取消',message].filter(Boolean).join('　');
     }
     function operation(){
       if(!seed)throw Error('请指向四边面或可配对三角面的外侧边');
       const n=digits?Number(digits):value;
-      if(!Number.isFinite(n)||(loop?n<=0||n>=100:type==='extrude'?n===0:n<=0))throw Error('请输入有效数值');
+      if(!validAmount(n))throw Error('请输入有效数值');
       return loop?{...seed,count,factor:n/100}:{...seed,mm:n,...bevel&&{segments:count,clampOverlap:true}};
     }
     async function render(){
@@ -82,10 +86,12 @@ export function createMeshInteraction({stage,view,request,preview,hoverEdge,orig
     function stop(e){e.stopImmediatePropagation();e.preventDefault();}
     window.addEventListener('keydown',e=>{
       stop(e);if(saving)return;
-      if(e.key==='Escape')return finish();
+      if(e.key==='Escape'||(e.metaKey||e.ctrlKey)&&e.code==='KeyZ')return finish();
+      if(e.metaKey||e.ctrlKey||e.altKey)return;
       if(e.key==='Enter'){void confirm();return;}
       if(e.key==='Backspace')digits=digits.slice(0,-1);
-      else if(/^[0-9.]$/.test(e.key)&&digits.length<12)digits+=e.key;
+      else if((e.key==='.'||e.key===',')&&!digits.includes('.')&&digits.length<12)digits+='.';
+      else if(/^[0-9]$/.test(e.key)&&digits.length<12)digits+=e.key;
       else if(e.key==='-'&&type==='extrude')digits=digits.startsWith('-')?digits.slice(1):'-'+digits;
       else return;
       if(hover)hover=false;
