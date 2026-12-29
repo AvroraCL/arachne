@@ -153,3 +153,31 @@ test('dragged branches keep their individual mute states on move, Alt swap and C
   assert.deepEqual(branch(swapped,metal),{from:b,to:metal});
   assert.deepEqual(dropMaterialLink(graph,move,metal,false),graph);
 });
+
+test('delete and reconnect resolves selected chains and preserves muted fanout',()=>{
+  const graph=defaultMaterialGraph();
+  graph.nodes.push(makeNode('math',40,80,'gain'),makeNode('reroute',200,80,'route'));
+  const join=(g,node,port,to,input)=>connectMaterialPorts(g,{node,port},{node:to,port:input});
+  let wired=join(graph,'paint','height','gain','a');
+  wired=join(wired,'gain','value','route','input');
+  wired=join(wired,'route','output','pbr','roughness');
+  wired=join(wired,'route','output','pbr','metallic');
+  const branch=wired.links.find(l=>l.to.port==='metallic');
+  branch.muted=true;
+  const selected=['route','gain'];
+  const source=g=>g.links.find(l=>l.to.port==='roughness');
+  const snapshot=structuredClone(wired);
+  const next=removeMaterialNodes(wired,selected,{},true);
+  assert.deepEqual(source(next).from,{node:'paint',port:'height'});
+  assert.deepEqual(next.links.find(l=>l.to.port==='metallic'),{...branch,from:source(next).from});
+  assert.equal(source(next).muted,undefined);
+  assert.deepEqual(wired,snapshot);
+  wired.links.find(l=>l.to.node==='gain').muted=true;
+  assert.equal(source(removeMaterialNodes(wired,selected,{},true)).muted,true);
+  assert.equal(source(removeMaterialNodes(wired,selected)),undefined);
+  const complex=join(wired,'paint','ao','gain','b');
+  assert.throws(()=>removeMaterialNodes(complex,selected,{},true),/多个.*重连/);
+  const dangling={...wired,links:wired.links.filter(l=>l.to.node!=='gain')};
+  assert.throws(()=>removeMaterialNodes(dangling,selected,{},true),/缺少.*重连/);
+  assert.throws(()=>removeMaterialNodes(wired,['output'],{},true),/输出不能删除/);
+});

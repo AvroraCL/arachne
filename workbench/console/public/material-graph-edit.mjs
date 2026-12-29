@@ -45,8 +45,8 @@ export function duplicateMaterialNodes(graph,selection,assets={},id=newId){
   return editNodeGraph(graph,{kind:'paste',fragment,ids,includeDependencies:true},assets);
 }
 
-export function removeMaterialNodes(graph,selection,assets={}){
-  return editNodeGraph(graph,{kind:'remove',selection:[...selection]},assets);
+export function removeMaterialNodes(graph,selection,assets={},reconnect=false){
+  return editNodeGraph(graph,{kind:reconnect?'deleteReconnect':'remove',selection:[...selection]},assets);
 }
 
 export function vacantMaterialPosition(nodes,point,sizes={}){

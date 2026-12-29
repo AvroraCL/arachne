@@ -74,6 +74,9 @@ pub(super) enum Operation {
     Remove {
         selection: Vec<String>,
     },
+    DeleteReconnect {
+        selection: Vec<String>,
+    },
     Position {
         nodes: Vec<PlacementNode>,
         point: Point,
@@ -216,20 +219,24 @@ pub(super) fn apply(request: &Request, mut graph: Value) -> Result<Value, String
             position.as_ref(),
             *include_dependencies,
         ),
-        Operation::Remove { selection } => {
+        Operation::Remove { selection } | Operation::DeleteReconnect { selection } => {
             let selected: HashSet<_> = selection.iter().map(String::as_str).collect();
-            let nodes = graph["nodes"].as_array_mut().ok_or(GRAPH)?;
+            let nodes = graph["nodes"].as_array().ok_or(GRAPH)?;
             if nodes
                 .iter()
                 .any(|n| n["type"] == "output" && selected.contains(node_id(n)))
             {
                 return Err("材质输出不能删除".into());
             }
-            nodes.retain(|node| !selected.contains(node_id(node)));
-            graph["links"].as_array_mut().ok_or(GRAPH)?.retain(|link| {
-                !selected.contains(link["from"]["node"].as_str().unwrap_or_default())
-                    && !selected.contains(link["to"]["node"].as_str().unwrap_or_default())
-            });
+            if matches!(request.operation, Some(Operation::DeleteReconnect { .. })) {
+                graph["links"] = reconnect(request, &graph, &selected)?;
+            } else {
+                graph["links"].as_array_mut().ok_or(GRAPH)?.retain(|link| {
+                    !selected.contains(link["from"]["node"].as_str().unwrap_or_default())
+                        && !selected.contains(link["to"]["node"].as_str().unwrap_or_default())
+                });
+            }
+            graph["nodes"].as_array_mut().ok_or(GRAPH)?.retain(|node| !selected.contains(node_id(node)));
             request.compile(&graph)?;
             Ok(graph)
         }
@@ -451,6 +458,51 @@ fn replace_links<'a>(
         })
         .chain(add)
         .collect()
+}
+
+// Walk from each surviving consumer to the first surviving producer. Use
+// resolved socket types (including reroutes) and refuse the entire edit
+// when a connection is missing or more than one input could replace it.
+fn reconnect(request: &Request, graph: &Value, selected: &HashSet<&str>) -> Result<Value, String> {
+    let nodes = request.prepare_nodes(graph)?;
+    let wires = links(graph)?;
+    request.compile_links(&nodes, &wires)?;
+    let specs = request.types();
+    let types = super::socket_types(&nodes.kinds, &wires, specs)?;
+    let mut inputs = HashMap::new();
+    for wire in &wires {
+        if selected.contains(wire.to.node) {
+            let id = wire.to.node;
+            let ty = super::socket(nodes.kinds[id], id, wire.to.port, false, &types, specs);
+            // None records an ambiguous type. Never choose a branch based
+            // on the graph's storage order or revive a muted input.
+            inputs.entry((id, ty)).and_modify(|v| *v = None).or_insert(Some(wire));
+        }
+    }
+    let mut result = Vec::with_capacity(wires.len());
+    for wire in &wires {
+        if selected.contains(wire.to.node) {
+            continue;
+        }
+        let mut value = wire.value.clone();
+        let mut from = wire.from;
+        while selected.contains(from.node) {
+            let id = from.node;
+            let ty = super::socket(nodes.kinds[id], id, from.port, true, &types, specs);
+            let replacement = inputs.get(&(id, ty))
+                .ok_or("缺少同类型的输入连线，无法重连，已保留所选节点")?
+                .ok_or("有多个同类型的输入，无法确定重连来源，已保留所选节点")?;
+            if replacement.value["muted"] == true {
+                value["muted"] = json!(true);
+            }
+            from = replacement.from;
+        }
+        if from.node != wire.from.node {
+            value["from"] = from.value.clone();
+        }
+        result.push(value);
+    }
+    Ok(Value::Array(result))
 }
 
 fn copy_nodes(graph: &Value, selection: &[String]) -> Result<Value, &'static str> {

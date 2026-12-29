@@ -67,8 +67,9 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
   const focus=iconButton(el('button'),'focus','聚焦所选节点'),maximize=iconButton(el('button'),'orthographic','最大化着色器编辑器');
   maximize.setAttribute('aria-pressed','false');
   add.type='button';add.setAttribute('aria-label','添加材质节点');addMenu.bindTrigger(add);
-  actions.setAttribute('aria-label','节点操作');actions.append(new Option('节点',''),new Option('复制所选节点 · Shift D','duplicate'),new Option('删除所选节点 · Delete','remove'),new Option('还原涂装连接','reset'));actions.options[0].disabled=true;
+  actions.setAttribute('aria-label','节点操作');actions.append(new Option('节点',''),new Option('复制所选节点 · Shift D','duplicate'),new Option('删除所选节点 · Delete','remove'),new Option('删除并重连 · Ctrl Delete','reconnect'),new Option('还原涂装连接','reset'));actions.options[0].disabled=true;
   actions.options[1].dataset.shortcut='Shift D';actions.options[2].dataset.shortcut='Delete';
+  actions.options[3].dataset.shortcut='Ctrl Delete';
   frame.title='显示所有节点 · Home';
   toolbar.append(toggle,title,add,actions,material,frame,focus,maximize);
   const stage=el('div','shader-stage'),world=el('div','shader-world'),wireCanvas=document.createElementNS('http://www.w3.org/2000/svg','svg');wireCanvas.classList.add('shader-wires');
@@ -99,7 +100,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
   const marquee=el('div','shader-marquee');marquee.hidden=true;world.append(marquee);
   const splitter=el('div','shader-splitter');splitter.tabIndex=0;splitter.setAttribute('role','separator');splitter.setAttribute('aria-label','着色器编辑器高度');splitter.setAttribute('aria-orientation','horizontal');
   host.append(splitter,toolbar,empty,stage,hint);
-  enhanceSelectMenu(actions,{menuIcon:optionIcons({'':'meshObject',duplicate:'copy',remove:'trash',reset:'refresh'})});
+  enhanceSelectMenu(actions,{menuIcon:optionIcons({'':'meshObject',duplicate:'copy',remove:'trash',reconnect:'chain',reset:'refresh'})});
   const imageFile=el('input');imageFile.type='file';imageFile.accept='image/png';imageFile.hidden=true;host.append(imageFile);let imageTarget=null;
   imageFile.oncancel=()=>{imageTarget=null;};
   imageFile.onchange=async()=>{
@@ -347,9 +348,9 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
       if(c.tagName==='SELECT')syncSelectMenu(c);
     }
     actions.options[1].disabled=!graph?.nodes.some(node=>selection.has(node.id)&&node.type!=='output');
-    actions.options[2].disabled=!canRemove();
+    actions.options[2].disabled=actions.options[3].disabled=!canRemove();
     focus.disabled||=!selection.size;maximize.disabled=!read();
-    actions.options[3].disabled=!!target?.source;
+    actions.options[4].disabled=!!target?.source;
     const sourceHint=target?.source?.shaderInputs?.length?'原模型材质 · 编辑节点时自动保留原贴图':'原模型材质 · 可编辑节点';
     summary.textContent=target?.source?target.reason||sourceHint:graph?(selection.size?`已选择 ${selection.size} 个节点`:`${graph.nodes.length} 个节点，${graph.links.length} 条连线`):'';
     if(selection.size===1&&graph?.nodes.some(n=>n.type==='glass'&&selection.has(n.id))&&
@@ -747,7 +748,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     emptyHelp.textContent=target?.missing?target.library?'资源已删除，请撤销删除或选择其他节点目标。':'当前物体没有可显示的材质槽。':'打开工程以编辑材质节点。';
     add.setAttribute('aria-label',target?.library==='brushes'?'添加笔刷节点':'添加材质节点');
     title.textContent=target?.library==='brushes'?'笔刷节点编辑器':'着色器编辑器';
-    actions.options[3].textContent=target?.library?'重置节点':'还原涂装连接';
+    actions.options[4].textContent=target?.library?'重置节点':'还原涂装连接';
     host.dataset.resource=target?.world?'world':target?.library||'output';
     stage.setAttribute('aria-label',target?.world?'世界环境节点画布':target?.library==='brushes'?'笔刷节点画布':'材质节点画布');
     const slot=target?.slot?target.name:doc?.textureSetName;
@@ -814,10 +815,16 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
       await commitNodes({graph:next,selection:[node.id]});
     }catch(e){showError(e);}
   }
-  function removeSelection(){if(!allowed()||!canRemove())return;try{void commitNodes({graph:removeMaterialNodes(graph,selection,read().paint.assets)});}catch(e){showError(e);}}
+  function removeSelection(reconnect=false){
+    if(!allowed()||!canRemove())return;
+    try{void commitNodes({graph:removeMaterialNodes(graph,selection,read().paint.assets,reconnect)});}
+    catch(e){showError(e);}
+  }
   actions.onchange=()=>{
     const action=actions.value;actions.value='';syncSelectMenu(actions);if(!allowed())return;
-    if(action==='duplicate')void cloneSelection();else if(action==='remove')removeSelection();else if(action==='reset')void commit(target?.library?defaultResourceGraph():null);
+    if(action==='duplicate')void cloneSelection();
+    else if(action==='remove'||action==='reconnect')removeSelection(action==='reconnect');
+    else if(action==='reset')void commit(target?.library?defaultResourceGraph():null);
   };
   function frameNodes(ids,initial=false){
     const nodes=graph?.nodes.filter(node=>!ids||ids.has(node.id));if(!nodes?.length||!stage.clientWidth||!stage.clientHeight)return;
@@ -1019,7 +1026,8 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
       select(selection.has(node.dataset.node)?selection:[node.dataset.node],node.dataset.node);
       if(allowed())items.push(
         {label:'复制所选节点',shortcut:'Shift D',enabled:!actions.options[1].disabled,run:cloneSelection},
-        {label:'删除所选节点',shortcut:'Delete',enabled:canRemove(),run:removeSelection},null);
+        {label:'删除所选节点',shortcut:'Delete',enabled:canRemove(),run:()=>removeSelection()},
+        {label:'删除并重连',shortcut:'Ctrl Delete',icon:'chain',enabled:canRemove(),run:()=>removeSelection(true)},null);
       if(allowed()&&!target?.library)items.push(...workflowItems(graph.nodes.find(n=>n.id===node.dataset.node)),null);
       items.push({label:'聚焦所选节点',icon:'focus',run:()=>frameNodes(selection)});
     }else if(allowed()){
@@ -1175,12 +1183,13 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
   function normalKeys(e,k,modifier){
     if(k===' '){space=true;e.preventDefault();}
     if(k==='escape'){if(armedWire)armWire(null);cancelGesture();key='';sync();draft(null);e.preventDefault();}
-    if(k==='delete'||k==='backspace'){removeSelection();e.preventDefault();}
+    if(k==='delete'||k==='backspace'){removeSelection(modifier);e.preventDefault();}
     if(k==='home'){frame.click();e.preventDefault();}
     if(modifier&&!e.shiftKey&&['a','c','v','x'].includes(k)){
       editCommand({a:'selectAll',c:'copy',v:'paste',x:'cut'}[k]);e.preventDefault();
     }
-    if(e.shiftKey&&!modifier&&k==='d'){void cloneSelection();e.preventDefault();}
+    // Our existing duplicate already retains all incoming links.
+    if(e.shiftKey&&!e.altKey&&k==='d'){void cloneSelection();e.preventDefault();}
     if(e.shiftKey&&!modifier&&k==='a'){openAdd(canvasAnchor(),cursor);e.preventDefault();}
     if(graph&&modifier&&!e.shiftKey&&k==='f'){findNode(canvasAnchor());e.preventDefault();}
     if(e.defaultPrevented||!modifier)e.stopPropagation();

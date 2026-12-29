@@ -91,6 +91,8 @@ Color and highlights now follow the same pattern. Edit the source map or node fo
 {{otherwise}}
 - In an initialized project material, **Ctrl + Shift + left click** previews an output in the viewport. Repeat to cycle outputs. **Esc** restores the material without changing links or saving a revision.
 - For normal or packed maps, set the Image Texture color space to 数据（线性） or 非彩色 (Non-Color). Its thumbnail shows the RGB values even where alpha is zero. Click the thumbnail to see the original image with transparency.
+- Press `Delete` to remove nodes and their wires. To keep downstream connections, press `Ctrl+Delete` or right-click and choose 删除并重连 (Delete and Reconnect). Each branch needs one matching input. If any branch has none or several, the entire selection and its links stay in place.
+- Press `Shift+D` or `Ctrl+Shift+D` to duplicate the selection with its incoming and internal links. Downstream nodes still use the original outputs.
 {{/release}}
 - **M** bypasses a node through a compatible input, **H** collapses its controls, and **F2** edits the label and header color. Right-click the canvas to arrange nodes.
 - **Ctrl + G** groups selected nodes. Select one member and right-click 公开参数 to keep its controls visible when collapsing the group with **Tab**. Click the group header, copy and paste into another material for an independent copy. **Ctrl + Alt + G** or **Alt + G** ungroups. With a mixed selection, Tab and ungroup apply to the active node’s group. **Ctrl + J** creates a frame.
