@@ -15,6 +15,8 @@ pub(crate) struct Target {
     vertices: Vec<u32>,
     positions: Vec<f64>,
     distances: Vec<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    seeds: Vec<u32>,
     tracks: Vec<usize>,
 }
 #[derive(Serialize)]
@@ -35,6 +37,9 @@ pub(crate) fn plan(
     kind: u32,
     world: &[f64; 16],
 ) -> Result<Plan> {
+    let individual = matches!(kind, 4..=6);
+    let selected_only = kind == 6;
+    let kind = if individual { kind & 1 } else { kind };
     let mut pairs = Vec::new();
     let (parts, selected) = primitives(words, positions, (kind == 3).then_some(&mut pairs))?;
     if selected.is_empty() || selected.contains(&u32::MAX) {
@@ -74,7 +79,9 @@ pub(crate) fn plan(
     let mut tracks = HashMap::new();
     let mut rails = Vec::new();
     let mut distances = HashMap::new();
-    if kind < 2 {
+    if selected_only {
+        distances.extend(selected.iter().map(|&id| (id, (0., id))));
+    } else if kind < 2 {
         let scene: HashMap<_, _> = points
             .iter()
             .map(|(&id, &p)| (id, transform(p, world)))
@@ -93,10 +100,14 @@ pub(crate) fn plan(
             vertices: Vec::new(),
             positions: Vec::new(),
             distances: Vec::new(),
+            seeds: Vec::new(),
             tracks: Vec::new(),
         };
         for (i, id) in part.ids.iter().enumerate() {
-            if let Some(&d) = distances.get(id) {
+            if let Some(&(d, seed)) = distances.get(id) {
+                if individual {
+                    target.seeds.push(seed);
+                }
                 target.distances.push(d);
             } else if let Some(&rail) = tracks.get(id) {
                 target.tracks.push(rail);
@@ -156,8 +167,17 @@ pub(crate) fn apply(
     radius: f64,
     kind: u32,
 ) {
+    // Conjugate the shared transform by each island's local offset, including
+    // fractional rotations. No extra matrix or geometry rebuild per island.
+    let offsets = if kind >= 8 {
+        Some(&extra[positions.len()..])
+    } else {
+        None
+    };
+    let kind = kind & 7;
     for (row, p) in positions.iter_mut().enumerate() {
-        let origin = *p;
+        let offset = offsets.map_or([0.; 3], |v| [v[row * 3], v[row * 3 + 1], v[row * 3 + 2]]);
+        let origin = difference(*p, offset);
         let result = if kind == 6 {
             std::array::from_fn(|i| origin[i] + (extra[row * 3 + i] - origin[i]) * radius)
         } else {
@@ -172,7 +192,7 @@ pub(crate) fn apply(
                 std::array::from_fn(|i| origin[i] + (moved[i] - origin[i]) * weight)
             }
         };
-        *p = result.map(|v| v as f32 as f64);
+        *p = std::array::from_fn(|i| (result[i] + offset[i]) as f32 as f64);
     }
 }
 

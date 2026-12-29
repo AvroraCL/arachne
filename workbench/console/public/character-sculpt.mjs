@@ -215,7 +215,7 @@ export function symmetricEdit({parts,targets,edit,context,soft,ownerOf=()=>null}
   }
   return {
     get label(){return 'X 对称　'+(soft?.label||'中线吸附');},
-    wheel:soft&&((e)=>soft.wheel(e)),
+    wheel:soft?.wheel&&((e)=>soft.wheel(e)),
     move(delta){
       restore();soft?.move(delta);
       for(const group of groups){

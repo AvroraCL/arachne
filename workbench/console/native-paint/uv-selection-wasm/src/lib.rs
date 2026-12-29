@@ -2086,7 +2086,7 @@ mod wasm {
         transform: *const [f64; 55], radius: f64, kind: u32,
     ) {
         let points = unsafe { std::slice::from_raw_parts_mut(positions, count) };
-        let extra = unsafe { std::slice::from_raw_parts(extra, if kind == 6 { count * 3 } else { count }) };
+        let extra = unsafe { std::slice::from_raw_parts(extra, if kind == 6 { count * 3 } else if kind >= 8 { count * 4 } else { count }) };
         super::model_smoothing::deform::apply(points, extra, unsafe { &*transform }, radius, kind);
     }
 

@@ -1172,7 +1172,7 @@ function modelTopologyInput(primitives,selection){
 }
 
 export function modelDeformPlan(primitives,selection,mode,world){
-  const kind=['proportional','connected','vertexSlide','edgeSlide'].indexOf(mode);
+  const kind=['proportional','connected','vertexSlide','edgeSlide','individual','individualConnected','individualSelected'].indexOf(mode);
   if(kind<0||world?.elements?.length!==16)throw Error('变换类型无效');
   const {data,staging,wordsAt,wordCount,pointsAt,vertexCount}=modelTopologyInput(primitives,selection);
   data.set(world.elements,staging);
@@ -1181,7 +1181,7 @@ export function modelDeformPlan(primitives,selection,mode,world){
 
 export function applyModelDeform(source,extra,frame,radius,kind,out){
   const n=source.length;
-  if(n%3||out.length!==n||extra.length!==(kind===6?n:n/3)||frame.length!==55)throw Error('变换顶点数量无效');
+  if(n%3||out.length!==n||extra.length!==(kind===6?n:kind>=8?n/3*4:n/3)||frame.length!==55)throw Error('变换顶点数量无效');
   const data=coordinates(n+extra.length+55),at=coordinatePointer;
   data.set(source);data.set(extra,n);data.set(frame,n+extra.length);
   kernel.model_deform_apply(at,n/3,at+8*n,at+8*(n+extra.length),radius,kind);
