@@ -3124,10 +3124,14 @@ export function createImagePanel(type,ctx){
       const action=footerStack[slot];
       if(!action)return;
       event.preventDefault();event.stopPropagation();
-      // Shift-click can leave focus on an unselected mask. Do not let
-      // Delete fall through to a different layer, or repeat after removal.
       if(slot===3){
-        if(event.repeat||event.target.closest('.document-layer-mask[aria-pressed=false]'))return;
+        if(event.repeat)return;
+        // Tab, lock toggles and Shift-click can move focus independently
+        // of selection, including between pixels and a mask on one row.
+        const row=event.target.closest('[data-image-layer-id]');
+        if(row&&(!selectedRows.has(row.dataset.imageLayerId)||
+           event.target.closest(':is(.document-layer-mask,.document-layer-select)[aria-pressed=false]')))
+          return noteBatch('请先选中要删除的图层或蒙版');
         const origin=imageSelectionOrigin(project);
         if(origin.target!=='mask'&&ctx.imageSelection?.(origin,{waitForSample:true}))
           return noteBatch('有像素选区，未删除图层');
