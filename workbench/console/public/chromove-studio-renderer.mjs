@@ -7,6 +7,7 @@ import {applySurfaceMarks,applySourceFactors,fillLivePaintTextures,updateLivePai
 import {readTextureCatalogue} from './material-focus.mjs';
 import {needsSourceChannels,retainedSourceChannels} from './source-uv-channels.mjs';
 import {paintSampler,bindPaintSampler} from './paint-sampler.mjs';
+import {bindOcclusionView,separateOcclusionSampler} from './paint-occlusion.mjs';
 import {activePaintChannels} from './paint-channels.mjs';
 import {tilePages,loadStaticPages} from './texture-pager.mjs';
 import {pageBindings} from './texture-page-bindings.mjs';
@@ -74,28 +75,34 @@ async function applyPaint(model,doc,settings,signal,resources,materialsJson){
     if(!byName.has(name)||original&&name===doc.source.material)continue;
     const keep=retainedSourceChannels(doc,name,catalogue?.textureSlots?.[name],stack);
     const channels=activePaintChannels(stack).filter(key=>!keep?.has(key));
-    if(channels.length)stacks.push({name,channels,materials:byName.get(name),keep});
+    if(!channels.length)continue;
+    const materials=byName.get(name),base=materials.values().next().value;
+    const hasTiles=textureLayout(doc,name).tiles.length>0;
+    stacks.push({name,channels,materials,keep,base,hasTiles});
   }
-  const count=stacks.reduce((sum,s)=>sum+Object.keys(livePaintTextureSpaces(s.channels)).length,0);
+  const count=stacks.reduce((sum,{channels,base,hasTiles})=>{
+    const split=channels.includes('ao')&&separateOcclusionSampler(base,hasTiles);
+    return sum+Object.keys(livePaintTextureSpaces(channels)).length+(split?1:0);
+  },0);
   reportTextures(resources);
   const {size,cells}=studioTexturePlan(settings.size,count,tiled,
     resourceBudget.gpuMiB*1024**2,textureUsage().gpu,settings.fixed);
-  for(const {name,channels,materials,keep} of stacks){
+  for(const {name,channels,materials,keep,base,hasTiles} of stacks){
     const pixels=new Uint8Array(await fetchBytes(doc,'live',{textureSet:name,resolution:size,format:'pbr8',tileBase:true},signal));
     if(pixels.length!==size*size*15)throw Error('材质数据不完整');
     const {maps}=updateLivePaintTextures(null,size,channels,space=>texture(space,size));
     fillLivePaintTextures(pixels,size,maps);
-    const base=materials.values().next().value,hasTiles=textureLayout(doc,name).tiles.length>0;
     for(const [key,t] of Object.entries(maps)){
       resources.add(t);t.needsUpdate=true;
       bindPaintSampler(t,paintSampler(base,key,hasTiles));
     }
+    const occlusion=bindOcclusionView(maps.scalar,base,hasTiles,channels.includes('ao'));
     for(const m of materials){
       if(!keep?.has('color')){m.color.set(0xffffff);m.map=maps.color;}
       if(m.isMeshStandardMaterial){
         if(!keep?.has('metallic')){m.metalnessMap=maps.scalar;m.metalness=1;}
         if(!keep?.has('roughness')){m.roughnessMap=maps.scalar;m.roughness=1;}
-        if(channels.includes('ao')){m.aoMap=maps.scalar;m.aoMapIntensity=1;}
+        if(occlusion){m.aoMap=occlusion;m.aoMapIntensity=1;}
         if(maps.normal){m.normalMap=maps.normal;m.normalScale.set(1,1);}
         if(channels.includes('height')){m.bumpMap=maps.detail;m.bumpScale=.05;}
         if(maps.emission){m.emissiveMap=maps.emission;m.emissive.set(0xffffff);m.emissiveIntensity=1;}

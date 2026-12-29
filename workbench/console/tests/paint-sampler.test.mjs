@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
+import {bindOcclusionView,syncOcclusionView} from '../public/paint-occlusion.mjs';
+import {textureUsage} from '../public/texture-resources.mjs';
 import {paintSampler,bindPaintSampler,paintSamplerKey,createPaintTextureBindings} from '../public/paint-sampler.mjs';
 
 test('UV0 paint retains the corresponding sampler, not KHR transforms or secondary UV settings',()=>{
@@ -54,4 +56,59 @@ test('explicit repeat survives registration without a base map, including single
   assert.equal(paintSampler({...source,map:new T.Texture()},'color')[0],T.ClampToEdgeWrapping);
   assert.equal(paintSampler({...source,normalMap:new T.Texture()},'normal')[0],T.ClampToEdgeWrapping);
   assert.equal(paintSampler({userData:{arachneRepeatUV:false}},'alpha')[0],T.ClampToEdgeWrapping);
+});
+
+test('ORM sampler variants share pixels but have independent uploads and lifetimes',()=>{
+  const source={metalnessMap:new T.Texture(),aoMap:new T.Texture()};
+  source.metalnessMap.wrapS=T.RepeatWrapping;
+  source.aoMap.wrapT=T.MirroredRepeatWrapping;
+  const packed=new T.DataTexture(new Uint8Array(64),4,4);
+  packed.generateMipmaps=true;packed.anisotropy=4;
+  bindPaintSampler(packed,paintSampler(source,'scalar'));
+  const before=textureUsage(),ao=bindOcclusionView(packed,source,false,true);
+  assert.notEqual(ao.source,packed.source);
+  assert.equal(ao.image,packed.image);
+  assert.equal(ao.anisotropy,4);
+  assert.equal(ao.generateMipmaps,true);
+  assert.equal(ao.wrapT,T.MirroredRepeatWrapping);
+  assert.equal(packed.wrapT,T.ClampToEdgeWrapping);
+  assert.ok(textureUsage().gpu>before.gpu);
+  const first=ao.version;
+  assert.equal(bindOcclusionView(packed,source,false,true),ao);
+  assert.equal(ao.version,first);
+  ao.onUpdate();
+  packed.addUpdateRange(4,8);packed.needsUpdate=true;
+  syncOcclusionView(packed);
+  assert.deepEqual(ao.updateRanges,[{start:4,count:8}]);
+  assert.equal(ao.version,first+1);
+  packed.clearUpdateRanges();packed.addUpdateRange(16,4);packed.needsUpdate=true;
+  syncOcclusionView(packed);
+  assert.deepEqual(ao.updateRanges,[],'full upload if a previous patch is still pending');
+  let disposed=0;
+  ao.addEventListener('dispose',()=>disposed++);
+  assert.equal(bindOcclusionView(packed,source,false,false),null);
+  assert.equal(disposed,1);
+  assert.deepEqual(textureUsage(),before);
+  const next=bindOcclusionView(packed,source,false,true);
+  assert.notEqual(next,ao);
+  packed.dispose();
+  assert.equal(disposed,1);
+  assert.deepEqual(textureUsage(),before);
+});
+
+test('ORM shares the GPU map for matching samplers and UDIM, separates filter-only differences',()=>{
+  const source={map:new T.Texture(),aoMap:new T.Texture()};
+  const packed=new T.DataTexture(new Uint8Array(4),1,1);
+  bindPaintSampler(packed,paintSampler(source,'scalar'));
+  assert.equal(bindOcclusionView(packed,source,false,true),packed);
+  const key=paintSamplerKey(source);
+  source.aoMap.magFilter=T.NearestFilter;
+  assert.notDeepEqual(paintSamplerKey(source),key);
+  assert.deepEqual(paintSampler(source,'scalar'),paintSampler(source,'metallic'));
+  const ao=bindOcclusionView(packed,source,false,true);
+  assert.notEqual(ao,packed);
+  assert.equal(ao.magFilter,T.NearestFilter);
+  assert.equal(packed.magFilter,T.LinearFilter);
+  assert.equal(bindOcclusionView(packed,source,true,true),packed);
+  packed.dispose();
 });

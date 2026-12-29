@@ -12,6 +12,7 @@ import {slotColorShape,slotCoverage,nextSlotDetail,readSlotDetail,flatSlotInfo,
   shareSlotDetails,slotGroups,detachSlotMaps,slotColorReserve,slotColorRecovery,shrinkSlotProxies} from './viewport-slot-detail.mjs';
 import {proxySize,textureLayout} from './texture-layout.mjs';
 import {paintSampler,paintSamplerKey,bindPaintSampler} from './paint-sampler.mjs';
+import {bindOcclusionView,syncOcclusionView} from './paint-occlusion.mjs';
 import {reduceMaterial} from './uv-selection-geometry.mjs';
 import {manageWeights} from './skin-weights.mjs';
 import {automaticWeights} from './character-rig.mjs';
@@ -1438,6 +1439,10 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       }
       for(const [key,map] of Object.entries(slotMaps??{}))wrap(map,key);
       const keep=retainedFor(name);
+      const isTarget=name===doc.source.material&&!doc.pendingTextureSet;
+      const packed=(isTarget?livePaint:slotMaps)?.scalar;
+      const paintAo=bindOcclusionView(packed,first,tiled,
+        !keep?.has('ao')&&(isTarget?enabled:slotTextures.get(name)?.enabled)?.has('ao'));
       const saved=doc.paint?.sourceMaterials?.[name];
       const factors=sourcePreview?.name===name?{...saved,...sourcePreview.patch}:saved;
       const coverage=markedMaps.get(name);
@@ -1452,7 +1457,6 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       }
       for (const material of list) {
         const original = materialState.get(material);
-        const isTarget = name === doc.source.material&&!doc.pendingTextureSet;
         const dimmed = Boolean(solo && selected && name !== selected);
         material.wireframe = wireframe;
         const sourcePbr=(!isTarget||keep?.has(inspectionChannel))&&original.sourcePbr;
@@ -1471,7 +1475,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
           material.roughnessMap=roughness||original.roughnessMap;
           material.metalness=metallic?1:original.metalness;
           material.roughness=roughness?1:original.roughness;
-          const normal=extra('normal'),height=extra('height'),emission=extra('emission'),ao=extra('ao');
+          const normal=extra('normal'),height=extra('height'),emission=extra('emission'),ao=paintAo||extra('ao');
           material.normalMap=normal||original.normalMap;material.bumpMap=height||original.bumpMap;material.bumpScale=height?.05:original.bumpScale;
           if(normal)material.normalScale.set(1,1);
           else material.normalScale.copy(original.normalScale);
@@ -2081,6 +2085,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       if(!patched)map.clearUpdateRanges();
       map.needsUpdate=true;
     }
+    syncOcclusionView(livePaint.scalar);
     const usage=liveBindingKey(channels,size!==original);
     if(changed||usage!==liveUsageKey){liveUsageKey=usage;paintMaterials();}else request();
   }

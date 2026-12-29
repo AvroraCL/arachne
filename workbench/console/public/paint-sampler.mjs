@@ -14,10 +14,8 @@ export function paintSampler(material,channel,tiled=false){
   switch(channel){
     case 'normal':source=primary(material.normalMap);break;
     case 'emission':source=primary(material.emissiveMap);break;
-    case 'metallic':case 'roughness':source=packed(material);break;
+    case 'metallic':case 'roughness':case 'scalar':source=packed(material);break;
     case 'ao':source=primary(material.aoMap);break;
-    // Live preview packs metalness/roughness and AO in a single texture.
-    case 'scalar':source=packed(material)||primary(material.aoMap);break;
     default:source=base; // colour and alpha share the glTF base colour texture
   }
   if(source)return [source.wrapS,source.wrapT,source.magFilter,source.minFilter];
@@ -37,7 +35,7 @@ export function bindPaintSampler(texture,[wrapS,wrapT,magFilter,minFilter],wrapO
 // Flat-slot promotion shares all live buffers, so equal colours alone are
 // insufficient if, for example, the original normal maps tile differently.
 export function paintSamplerKey(material){
-  return ['color','scalar','normal','emission'].map(channel=>paintSampler(material,channel));
+  return ['color','scalar','ao','normal','emission'].map(channel=>paintSampler(material,channel));
 }
 
 // Render inputs are content-addressed. Keep one decoded image per URL but
