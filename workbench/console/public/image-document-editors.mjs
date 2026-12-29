@@ -762,8 +762,7 @@ export function createDocumentEditor(ctx,bridge){
       const copies=operation.copyIds;
       const roots=copies&&checkImageLayerDuplicate(currentDocument(project).layers,operation.transforms[0].layerIds).roots;
       const submit=revision=>submitEdit(operation,{...origin,revision},()=>{
-        const current=imageSelectionOrigin(project);
-        if(current.id!==origin.id||current.documentId!==origin.documentId||current.layerId!==origin.layerId)return;
+        if(!stillOnImageSelection(project,origin))return;
         if(copies){
           const index=roots.findIndex(layer=>layer.id===origin.layerId);
           selectImage(project,{layerIds:copies,layerId:copies[index]??copies.at(-1),target:'pixels'},{reveal:true});

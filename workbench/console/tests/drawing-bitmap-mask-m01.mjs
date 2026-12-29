@@ -152,17 +152,17 @@ export async function checkDrawingBitmapMask({browser,origin,api,id,evidence,unt
     const single=editor.getByText('仅移动蒙版',{exact:true});
     await single.waitFor();
     const baseline=await states();
-    async function delayedNudges(interrupt){
+    async function delayedNudges(interrupt,modifier=''){
       const pattern='**/paint/commands';
       let release;
       const held=new Promise(resolve=>{release=resolve;});
       const block=async route=>{await held;await route.continue();};
-      await page.route(pattern,block);
+      await page.route(pattern,block,{times:1});
       const arriving=page.waitForRequest(req=>req.url().endsWith('/paint/commands'));
       try{
-        await board.press('ArrowRight');await arriving;
-        await press('ArrowRight');await press('Shift+ArrowDown');await interrupt();
-      }finally{release();await (await arriving).response();await page.unroute(pattern,block);}
+        await board.press(modifier+'ArrowRight');await arriving;
+        await press(modifier+'ArrowRight');await press(modifier+'Shift+ArrowDown');await interrupt();
+      }finally{release();}
     }
     async function maskOffset(x,y){
       const expected=structuredClone(baseline);
@@ -181,6 +181,31 @@ export async function checkDrawingBitmapMask({browser,origin,api,id,evidence,unt
     await delayedNudges(()=>press('Escape'));
     await maskOffset(1,0);await undo();await maskOffset(0,0);
     console.log('PASS delayed detached mask nudges, immediate undo, redo, cancellation and intact original image');
+    async function copies(count){
+      const stack=await until(async()=>{
+        const rows=(await api(url)).paint.imageDocuments[documentId].layers;
+        return rows.length===baseline.length+count&&rows;
+      },'复制图层数量 '+count);
+      await page.waitForFunction(n=>document.querySelectorAll('.document-layer-row[data-image-layer-id]').length===n,stack.length);
+      assert.deepEqual(stack.slice(0,2),baseline);
+      return stack.slice(2);
+    }
+    await target.click();
+    await delayedNudges(undo,'Alt+');
+    const pair=await copies(2);
+    assert.deepEqual(pair.map(l=>(l.x-baseline[1].x)*4096),[1,2]);
+    await press(mod+'+Shift+z');
+    const trio=await copies(3);
+    assert.deepEqual(trio.slice(0,2),pair);
+    assert.equal((trio[2].y-baseline[1].y)*4096,10);
+    await shot('mask-copies');
+    for(const n of [2,1,0]){await undo();await copies(n);}
+    await target.click();
+    await delayedNudges(()=>alternative.click(),'Alt+');
+    await single.waitFor();await copies(1);
+    assert.equal(await alternative.getAttribute('aria-pressed'),'true');
+    await undo();await copies(0);await single.waitFor();
+    console.log('PASS queued layer copies finish before undo, mask focus interrupts remaining duplicates');
     await button(editor,'变换蒙版').click();
     const box=editor.locator('.document-layout-outline');
     const frame=await board.boundingBox(),outline=await box.evaluate(node=>{

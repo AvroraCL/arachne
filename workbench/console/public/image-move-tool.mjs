@@ -247,7 +247,8 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
     if((spacingPanel||arrangeMenu.isOpen())&&(!active||draft||!state.enabled||selectionKey(state)!==alignOrigin)){
       arrangeMenu.close();spacingPanel?.close();
     }
-    if(nudges&&nudges.owner!==selectionKey(state,null))nudges=null;
+    // A successful duplicate selects its generated IDs before commit resolves.
+    if(nudges&&nudges.owner!==selectionKey(state,null)&&!nudges.copies?.includes(state.origin?.layerId))nudges=null;
     if(!applyingClick&&clicks.length&&clicks[0].selection!==selectionKey(state))clearClicks();
     if(requestedTransform&&selectionKey(requestedTransform.state)!==selectionKey(state))requestedTransform=null;
     // A delayed auto-pick belongs to the selection that started the drag.
@@ -753,54 +754,37 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
   for(const name of ['keyup','blur'])window.addEventListener(name,event=>{
     if((name==='blur'||event.key==='Alt')&&!gesture)stage.removeAttribute('data-copy-drag');
   },{signal});
-  // Keyboard repeats may arrive before the server selects the previous copy.
-  // Resolve each step against its predecessor, never against a stale layer ID.
-  const repeat=[];
-  async function queueCopy(arrow,shift){
-    repeat.push({arrow,shift});
-    if(repeat.length>1)return;
-    const first=context(),sequence=inputSequence;
-    try{
-      while(repeat.length&&active&&sequence===inputSequence&&!signal.aborted){
-        const state=context(),step=repeat[0];
-        if(!state.enabled||!state.ids.length||state.mask||state.origin.id!==first.origin.id||
-           state.origin.documentId!==first.origin.documentId)break;
-        plan(state);
-        const copy=copyTarget(state,selection.clip());
-        const offset=imageLayoutNudge(...step.arrow,step.shift,pixelAxes(state));
-        const tr={...identity(),offset,layerIds:state.ids};
-        const op=command(state,[tr],copy);
-        if(!await commit(op,state.origin))break;
-        const next=context();
-        if(copy.copyIds?!copy.copyIds.includes(next.origin.layerId):
-          next.origin.layerId!==state.origin.layerId||!selection.hasSelection())break;
-        repeat.shift();
-      }
-    }catch(error){onError(error);}
-    finally{repeat.length=0;}
-  }
-  // Detached masks and non-local layouts cannot use the live move pipeline.
-  // Replay only those repeats which arrived while the previous edit was saving.
+  // Detached masks, non-local layouts and copies must wait for each receipt.
+  // A copied layer becomes the next arrow's target, even if the key arrived
+  // before the first copy existed in the layer list.
   let nudges=null;
-  function nudge(state,offset){
+  function nudge(state,offset,duplicate){
+    const step={offset,duplicate};
     if(nudges&&!state.enabled){
-      if(nudges.owner===selectionKey(state,null))nudges.steps.push(offset);
+      if(nudges.owner===selectionKey(state,null))nudges.steps.push(step);
       return;
     }
-    const batch={owner:selectionKey(state,null),steps:[offset]};
+    const batch={owner:selectionKey(state,null),steps:[step],sequence:inputSequence};
     nudges=batch;
     batch.saved=(async()=>{
       try{
         while(batch.steps.length){
           plan(state);
-          const tr={...identity(),offset:batch.steps.shift(),layerIds:state.ids};
+          const {offset,duplicate}=batch.steps.shift();
+          const copy=duplicate?copyTarget(state,selection.clip()):null;
+          batch.copies=copy?.copyIds;
+          const tr={...identity(),offset,layerIds:state.ids};
           const nextRevision=state.origin.revision+1;
-          if(!await commit(command(state,[tr]),state.origin))return false;
+          if(!await commit(command(state,[tr],copy),state.origin))return false;
           if(batch!==nudges)return false;
           if(!batch.steps.length)break;
           state=context();
-          if(!active||signal.aborted||!state.enabled||selectionKey(state,null)!==batch.owner||
+          if(!active||signal.aborted||!state.enabled||batch.sequence!==inputSequence||
              state.origin.revision!==nextRevision)return false;
+          if(batch.copies){
+            if(!batch.copies.includes(state.origin.layerId))return false;
+            batch.owner=selectionKey(state,null);
+          }else if(selectionKey(state,null)!==batch.owner||copy?.region&&!selection.hasSelection())return false;
         }
         return true;
       }catch(error){onError(error);return false;}
@@ -816,15 +800,12 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
     if(event.key==='Enter'&&draft){void apply().catch(onError);return true;}
     const arrow={ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[1,-1],ArrowDown:[1,1]}[event.key];
     if(!arrow||gesture||event.metaKey||event.ctrlKey)return false;
-    if(event.altKey){
-      if(!draft)queueCopy(arrow,event.shiftKey);
-      return true;
-    }
     const state=draft?.state??context();
+    if(event.altKey&&(draft||state.mask))return true;
     if(!draft&&(!state.ids.length||!state.enabled&&!nudges))return false;
     const delta=imageLayoutNudge(...arrow,event.shiftKey,pixelAxes(state));
     if(draft)update(translate(draft.transform,[0,0],delta,false,false));
-    else nudge(state,delta);
+    else nudge(state,delta,event.altKey);
     return true;
   }
   return {
