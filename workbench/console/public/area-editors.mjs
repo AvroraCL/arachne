@@ -2458,6 +2458,7 @@ export function registerAreaEditors(registry,bridge){
       return {sync};
     }
     const editor=createShaderEditor({host:canvas,
+      historyDirection:()=>project.historyDirection,
       shareGroup:async(group,name,origin)=>{
         const linkFrom=origin.textureSet??project.document.source.material;
         await project.commands([{op:'textureSet',name,edit:{op:'shader',linkFrom,group}}],origin);

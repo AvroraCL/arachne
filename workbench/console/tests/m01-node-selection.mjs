@@ -36,6 +36,8 @@ await withTransferBrowser(tmp.path,project.id,async({page,until,serverRead})=>{
   assert.ok(deleted.paint.materialGraph.nodes.some(n=>n.id==='stretch'),'plain click then Delete must keep the other selected node');
   await press('Control+z');await title('pattern').waitFor();
   assert.deepEqual((await serverRead()).paint.materialGraph,prepared.paint.materialGraph);
+  await snapshot('delete-undo');
+  assert.deepEqual(await chosen(),['pattern'],'undo Delete must select the restored node');
   await title('paint').click();
   await group.click({modifiers:['Shift']});
   assert.deepEqual(await chosen(),['paint',...both]);
@@ -90,6 +92,22 @@ await withTransferBrowser(tmp.path,project.id,async({page,until,serverRead})=>{
   assert.deepEqual(await chosen(),copies,'redo must reselect both copies');
   assert.equal(await active(),copyActive);
   assert.deepEqual((await serverRead()).paint.materialGraph,duplicated.paint.materialGraph);
+  // Deleting the duplicates reverses the same ID transition as undoing Shift D.
+  // History must distinguish the two, including different active nodes.
+  await title(copyActive).click();
+  await title(copies.find(id=>id!==copyActive)).click({modifiers:['Shift']});
+  const deleteActive=await active();
+  assert.notEqual(deleteActive,copyActive);
+  await press('Delete');await group.nth(1).waitFor({state:'detached'});
+  assert.deepEqual(await chosen(),[]);
+  await press('Control+z');await group.nth(1).waitFor();
+  assert.deepEqual(await chosen(),copies);assert.equal(await active(),deleteActive);
+  await press('Control+z');await group.nth(1).waitFor({state:'detached'});
+  assert.deepEqual(await chosen(),both);assert.equal(await active(),originalActive);
+  await press('Control+Shift+z');await group.nth(1).waitFor();
+  assert.deepEqual(await chosen(),copies);assert.equal(await active(),copyActive);
+  await press('Control+Shift+z');await group.nth(1).waitFor({state:'detached'});
+  assert.deepEqual(await chosen(),[]);
   console.log('PASS M-01 failed duplicate, undo and redo restore the correct nodes');
 });
 console.log('PASS M-01 plain click, selective delete, Shift group toggles, click jitter, multi-drag and undo');

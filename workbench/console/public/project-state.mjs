@@ -15,7 +15,7 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
   try{guideMode=cameraGuideMode(localStorage.getItem(guideKey)).id;}catch{}
   const project=createEditorProjectKernel();
   const choose=(kind,fields)=>project.apply({action:'select',edit:{kind,...fields}});
-  let pending=Promise.resolve();
+  let pending=Promise.resolve(),travelling=null;
   const enqueue=task=>{const result=pending.then(task);pending=result.catch(()=>{});return result;};
   const listeners=new Set();
   const emit=(kind,source,details={})=>{for(const listener of [...listeners])listener({kind,source,...details});};
@@ -169,6 +169,11 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
         return result;
       });
     },
+    // The write bridge may publish before returning. Expose the direction
+    // only during this queued travel, never to a different project visit.
+    get historyDirection(){
+      return travelling&&travelling.visit===project.visit()&&travelling.id===doc?.id?travelling.direction:null;
+    },
     async travel(direction){
       const origin=this.origin(),visit=project.visit();
       // Wait before taking the shared write queue: a stroke save may still
@@ -177,9 +182,12 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
       return enqueue(async()=>{
         const nextRevision=project.apply({action:'history',origin,visit});
         if(nextRevision===null)throw Error('工程已切换，撤销未执行');
-        const result=await travel(direction,{...origin,revision:nextRevision});
-        document(result,visit);
-        return result;
+        travelling={id:origin.id,visit,direction};
+        try{
+          const result=await travel(direction,{...origin,revision:nextRevision});
+          document(result,visit);
+          return result;
+        }finally{travelling=null;}
       });
     },
     draft(operation){if(acceptDraft(operation))draft(operation);},

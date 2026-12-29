@@ -24,6 +24,25 @@ test('camera guide choices retain old on/off settings and change only viewport s
   assert.equal(state.cameraGuides,false);
   assert.deepEqual(events,[['view','cameraGuides'],['view','cameraGuides']]);
 });
+test('history direction is scoped to a travel and cannot leak across project visits',async()=>{
+  const current={id:'a',revision:1,paint:{}},seen=[];
+  const state=createProjectState({draft(){},travel:async direction=>{
+    assert.equal(state.historyDirection,direction);
+    if(direction==='redo')throw Error('failed');
+    state.publish({...current,revision:2});
+    state.publish({...current,id:'b'});
+    state.publish(current);
+    return {...current,revision:3};
+  }});
+  state.publish(current);
+  state.subscribe(()=>seen.push(state.historyDirection));
+  await state.travel('undo');
+  assert.deepEqual(seen,['undo',null,null]);
+  assert.equal(state.historyDirection,null);
+  assert.equal(state.document.revision,1);
+  await assert.rejects(state.travel('redo'),/failed/);
+  assert.equal(state.historyDirection,null);
+});
 test('workspace presets are layouts only and every area can switch independently',()=>{
   for(const name of ['modeling','material','drawing']){const tree=workspacePreset(name);validateLayout(tree);for(const a of leaves(tree)){const changed=changeEditor(tree,a.id,'console');assert.equal(leaves(changed).find(n=>n.id===a.id).editor,'console');assert.equal(leaves(tree).find(n=>n.id===a.id).editor,a.editor);}}
 });

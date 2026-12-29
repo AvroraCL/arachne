@@ -67,6 +67,7 @@ await withTransferBrowser(tmp.path,project.id,async({page,until,serverRead})=>{
   await stage.focus();await page.keyboard.press('Control+z');
   await group.waitFor();
   assert.deepEqual((await serverRead()).paint.materialGraph,prepared.paint.materialGraph);
+  assert.equal(await selected.count(),2,'undo Cut must select both restored nodes');
   await page.setViewportSize({width:590,height:660});
   await stage.focus();await page.keyboard.press('Home');
   await group.click();await snapshot('narrow');
