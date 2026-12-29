@@ -17,6 +17,7 @@ try{
           <canvas id="timeline" tabindex="0"></canvas>
         </section>
         <section class="editor-area" data-editor="scene"><button id="scene">场景</button></section>
+        <section class="editor-area" data-editor="motion"><div role="toolbar"><button id="rig">绑定</button></div></section>
         <section class="editor-area" data-editor="viewport"><canvas id="view" tabindex="0"></canvas></section>
       </div>`});
     if(name==='composition-studio.css')return route.fulfill({contentType:'text/css',body:''});
@@ -71,6 +72,9 @@ try{
   await page.locator('#scene').hover();
   await page.keyboard.press('ArrowRight');
   assert.equal(await page.evaluate(()=>session.frame),1,'hovering the outliner should not seek');
+  await page.locator('#rig').hover();
+  await page.locator('#rig').press('ArrowDown');
+  assert.equal(await page.evaluate(()=>session.frame),1,'property rail should keep its navigation keys');
   await page.mouse.move(0,0);
   console.log('PASS editor focus, area menus, timeline deletion and viewport insertion');
   await page.evaluate(async()=>{

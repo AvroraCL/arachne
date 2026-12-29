@@ -467,6 +467,10 @@ export function createSession(project,getView,error,previewPending){
   const keys=e=>{
     if(exporting||e.defaultPrevented||compositionKey(e)||document.querySelector('dialog[open],.custom-select.open,.motion-range-fields:popover-open'))return;
     const target=e.composedPath()[0];
+    // Property rails and workspace tabs navigate with arrows on keydown.
+    // Leave navigation to the focused control before the timeline captures it.
+    if(target.closest?.('[role=toolbar],[role=tablist]')&&
+        ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
     if(target.closest?.('input,textarea,select,[contenteditable],[role=textbox],dialog,[role=listbox],[role=menu],.custom-select,.area-menu,.area-corner,.area-restore'))return;
     if(e.key==='Escape'||((e.metaKey||e.ctrlKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='z')){
       for(const cancel of cancelHandlers)if(cancel()){
