@@ -148,6 +148,39 @@ export async function checkDrawingBitmapMask({browser,origin,api,id,evidence,unt
     await until(async()=>(await states())[1].maskLinked===false,'解除链接');
     await alternative.click();
     await button(editor,'移动图层').click();
+    const press=k=>page.keyboard.press(k),mod=process.platform==='darwin'?'Meta':'Control';
+    const single=editor.getByText('仅移动蒙版',{exact:true});
+    await single.waitFor();
+    const baseline=await states();
+    async function delayedNudges(interrupt){
+      const pattern='**/paint/commands';
+      let release;
+      const held=new Promise(resolve=>{release=resolve;});
+      const block=async route=>{await held;await route.continue();};
+      await page.route(pattern,block);
+      const arriving=page.waitForRequest(req=>req.url().endsWith('/paint/commands'));
+      try{
+        await board.press('ArrowRight');await arriving;
+        await press('ArrowRight');await press('Shift+ArrowDown');await interrupt();
+      }finally{release();await (await arriving).response();await page.unroute(pattern,block);}
+    }
+    async function maskOffset(x,y){
+      const expected=structuredClone(baseline);
+      if(x||y)expected[1].maskTransform=[1,0,0,1,x/4096,y/4096];
+      await until(async()=>{
+        const offset=(await states())[1].maskTransform;
+        return (offset?.[4]??0)===x/4096&&(offset?.[5]??0)===y/4096;
+      },'蒙版位移 '+x+', '+y);
+      await single.waitFor();
+      assert.deepEqual(await states(),expected);
+    }
+    await delayedNudges(undo);
+    await maskOffset(2,0);
+    await press(mod+'+Shift+z');await maskOffset(2,10);await shot('mask-nudges');
+    for(const x of [2,1,0]){await undo();await maskOffset(x,0);}
+    await delayedNudges(()=>press('Escape'));
+    await maskOffset(1,0);await undo();await maskOffset(0,0);
+    console.log('PASS delayed detached mask nudges, immediate undo, redo, cancellation and intact original image');
     await button(editor,'变换蒙版').click();
     const box=editor.locator('.document-layout-outline');
     const frame=await board.boundingBox(),outline=await box.evaluate(node=>{

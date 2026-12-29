@@ -104,7 +104,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
   let snapped=[null,null],distances;
   const idKey=state=>JSON.stringify([state.origin?.id,state.origin?.revision,state.origin?.documentId]);
   const current=state=>idKey(state)===idKey(context());
-  const selectionKey=state=>JSON.stringify([state.origin?.id,state.origin?.revision,state.origin?.documentId,
+  const selectionKey=(state,revision=state.origin?.revision)=>JSON.stringify([state.origin?.id,revision,state.origin?.documentId,
     state.ids,state.origin?.layerId,state.origin?.target]);
   const identity=(pivot=[0,0])=>({pivot,offset:[0,0],scale:1,angle:0});
   // Keep focus on the mask thumbnail for both operations. The normal Rust
@@ -247,6 +247,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
     if((spacingPanel||arrangeMenu.isOpen())&&(!active||draft||!state.enabled||selectionKey(state)!==alignOrigin)){
       arrangeMenu.close();spacingPanel?.close();
     }
+    if(nudges&&nudges.owner!==selectionKey(state,null))nudges=null;
     if(!applyingClick&&clicks.length&&clicks[0].selection!==selectionKey(state))clearClicks();
     if(requestedTransform&&selectionKey(requestedTransform.state)!==selectionKey(state))requestedTransform=null;
     // A delayed auto-pick belongs to the selection that started the drag.
@@ -476,7 +477,9 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
   }
   function cancel(){
     if(spacingPanel){spacingPanel.close();return true;}
-    if(!draft&&!gesture&&!pick&&!requestedTransform&&!clicks.length)return false;
+    const queued=nudges?.steps.length;
+    nudges=null;
+    if(!draft&&!gesture&&!pick&&!requestedTransform&&!clicks.length)return !!queued;
     requestedTransform=null;
     inputSequence++;
     clearClicks();
@@ -776,6 +779,34 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
     }catch(error){onError(error);}
     finally{repeat.length=0;}
   }
+  // Detached masks and non-local layouts cannot use the live move pipeline.
+  // Replay only those repeats which arrived while the previous edit was saving.
+  let nudges=null;
+  function nudge(state,offset){
+    if(nudges&&!state.enabled){
+      if(nudges.owner===selectionKey(state,null))nudges.steps.push(offset);
+      return;
+    }
+    const batch={owner:selectionKey(state,null),steps:[offset]};
+    nudges=batch;
+    batch.saved=(async()=>{
+      try{
+        while(batch.steps.length){
+          plan(state);
+          const tr={...identity(),offset:batch.steps.shift(),layerIds:state.ids};
+          const nextRevision=state.origin.revision+1;
+          if(!await commit(command(state,[tr]),state.origin))return false;
+          if(batch!==nudges)return false;
+          if(!batch.steps.length)break;
+          state=context();
+          if(!active||signal.aborted||!state.enabled||selectionKey(state,null)!==batch.owner||
+             state.origin.revision!==nextRevision)return false;
+        }
+        return true;
+      }catch(error){onError(error);return false;}
+      finally{if(nudges===batch)nudges=null;}
+    })();
+  }
   function key(event){
     if(!active)return false;
     if(event.key==='Escape')return cancel();
@@ -790,13 +821,10 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
       return true;
     }
     const state=draft?.state??context();
-    if(!draft&&(!state.enabled||!state.ids.length))return false;
+    if(!draft&&(!state.ids.length||!state.enabled&&!nudges))return false;
     const delta=imageLayoutNudge(...arrow,event.shiftKey,pixelAxes(state));
     if(draft)update(translate(draft.transform,[0,0],delta,false,false));
-    else{
-      try{plan(state);void commit(command(state,[{...identity(),offset:delta,layerIds:state.ids}]),state.origin).catch(onError);}
-      catch(error){onError(error);}
-    }
+    else nudge(state,delta);
     return true;
   }
   return {
@@ -825,7 +853,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
         if(!saved)throw Error('图像移动未保存');
       }finally{if(!saved)preview(null);layout();}
     },
-    layout,startTransform,key,cancel,
+    layout,startTransform,key,cancel,pendingNudges:()=>nudges?.saved,
     setActive(next){if(active&&!next){cancel();stage.removeAttribute('data-copy-drag');}active=next;layout();},
     isEditing:()=>!!(draft||gesture||requestedTransform),
     getState:()=>({...picking.getState(),snap:snap.checked}),

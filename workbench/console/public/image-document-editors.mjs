@@ -2316,7 +2316,8 @@ export function createDocumentEditor(ctx,bridge){
     if(cutting||drawingGesture()||selection.isDragging()||selection.isTransforming()||nav)return false;
     const id=project.document?.id;
     if(!id)return false;
-    void Promise.all([strokeQueue.flush(),pendingImageEdit??true]).then(([strokes,saved])=>strokes&&saved&&project.document?.id===id&&project.travel(direction)).catch(ctx.error);
+    const pending=moveTool.pendingNudges()??pendingImageEdit;
+    void Promise.all([strokeQueue.flush(),pending??true]).then(([strokes,saved])=>strokes&&saved&&project.document?.id===id&&project.travel(direction)).catch(ctx.error);
     return true;
   }
   function duplicateShortcut(event){
