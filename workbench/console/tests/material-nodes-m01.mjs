@@ -183,6 +183,22 @@ try{
   const members=saved.nodes.filter(n=>n.ui?.group);
   assert.deepEqual(members.map(n=>n.id).sort(),['mapRange','voronoi']);
   console.log('Node solo and group verified');
+  // An unrelated earlier node must not become the target of Tab or ungroup.
+  await title('paint').click();await title('voronoi').click({modifiers:['Shift']});
+  const fold=page.waitForResponse(r=>r.url().endsWith('/paint/commands'));
+  await stage.focus();await page.keyboard.press('Tab');
+  assert.ok((await fold).ok());
+  const folded=(await read()).paint.materialGraph;
+  assert.deepEqual(folded.nodes.filter(n=>n.ui?.fold).map(n=>n.id).sort(),['mapRange','voronoi']);
+  await stage.focus();await page.keyboard.press('Control+Alt+g');
+  await stage.locator('.shader-group').waitFor({state:'hidden'});
+  const ungrouped=(await read()).paint.materialGraph;
+  assert.equal(ungrouped.nodes.some(n=>n.ui?.group),false);
+  assert.deepEqual(ungrouped.links,saved.links);
+  await stage.focus();await page.keyboard.press('Control+z');
+  await stage.locator('.shader-group').waitFor();
+  assert.deepEqual((await read()).paint.materialGraph,folded);
+  console.log('PASS mixed node selection targets the active group, undo restores the folded group');
   if(process.env.ARACHNE_NODE_PROOFS){
     const file=path.join(store.path,'M01-graph.arcd');
     await cli('project','save','--project',project,'--output',file);

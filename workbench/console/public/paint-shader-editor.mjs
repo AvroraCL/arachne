@@ -208,7 +208,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
   }
   function editUI(action,value){
     if(!allowed()||!selection.size||target?.library)return;
-    void commit(editAppearance(graph,selection,action,value));
+    void commit(editAppearance(graph,selection,action,value,selected));
   }
   function rename(){
     const n=graph.nodes.find(n=>n.id===selected);
@@ -915,7 +915,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     e.preventDefault();e.stopPropagation();stage.focus({preventScroll:true});
     const node=e.target.closest('.shader-node'),items=[],at=point(e);
     if(node){
-      if(!selection.has(node.dataset.node))select([node.dataset.node]);
+      select(selection.has(node.dataset.node)?selection:[node.dataset.node],node.dataset.node);
       if(allowed())items.push(
         {label:'复制所选节点',shortcut:'Shift D',enabled:!actions.options[1].disabled,run:cloneSelection},
         {label:'删除所选节点',shortcut:'Delete',enabled:canRemove(),run:removeSelection},null);
@@ -976,7 +976,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     }else if(node){
       const id=node.dataset.node;
       if(e.shiftKey){const next=new Set(selection);next.has(id)?next.delete(id):next.add(id);select(next,next.has(id)?id:null);}
-      else if(!selection.has(id))select([id]);
+      else select(selection.has(id)?selection:[id],id);
       if(move&&selection.has(id)){
         const starts=graph.nodes.filter(n=>selection.has(n.id)).map(node=>({
           node,position:[node.x,node.y],box:world.querySelector(`[data-node="${node.id}"]`),
@@ -1041,9 +1041,9 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     }
     if(allowed()&&selection.size&&!target?.library){
       const group=graph.nodes.find(n=>n.id===selected)?.ui?.group;
-      if(modifier&&k==='g')editUI('group','节点组');
+      if(e.altKey&&k==='g'){if(group)editUI('ungroup');}
+      else if(modifier&&k==='g')editUI('group','节点组');
       else if(modifier&&k==='j')editUI('frame','框架');
-      else if(e.altKey&&k==='g'&&group)editUI('ungroup');
       else if(k==='tab'&&group)editUI('toggleGroup');
       else if(!modifier&&k==='h')editUI('fold');
       else if(!modifier&&k==='m')editUI('mute');

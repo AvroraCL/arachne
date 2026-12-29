@@ -75,7 +75,7 @@ Color and highlights now follow the same pattern. Edit the source map or node fo
 
 - In an initialized project material, **Ctrl + Shift + left click** previews an output in the viewport. Repeat to cycle outputs. **Esc** restores the material without changing links or saving a revision.
 - **M** bypasses a node through a compatible input, **H** collapses its controls, and **F2** edits the label and header color. Right-click the canvas to arrange nodes.
-- **Ctrl + G** groups selected nodes. Select one member and right-click 公开参数 to keep its controls visible when collapsing the group with **Tab**. Click the group header, copy and paste into another material for an independent copy. **Alt + G** ungroups. **Ctrl + J** creates a frame.
+- **Ctrl + G** groups selected nodes. Select one member and right-click 公开参数 to keep its controls visible when collapsing the group with **Tab**. Click the group header, copy and paste into another material for an independent copy. **Ctrl + Alt + G** or **Alt + G** ungroups. With a mixed selection, Tab and ungroup apply to the active node’s group. **Ctrl + J** creates a frame.
 
 ### Add grain to the M-01 shell
 

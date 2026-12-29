@@ -72,3 +72,16 @@ test('shared groups propagate internal wires and parameters, preserving local bo
   assert.equal(result.links.filter(l=>l.to.node==='map').length,1);
   assert.throws(()=>editSharedShader(b,root,{linkFrom:'A',group:next.nodes.at(-1).ui.group}),/已使用/);
 });
+
+test('group controls address the active group within a mixed selection',()=>{
+  const graph=defaultMaterialGraph();
+  graph.nodes.push(makeNode('checker',0,0,'pattern'),makeNode('mapRange',240,0,'map'));
+  const group=editAppearance(graph,new Set(['pattern','map']),'group','漆面');
+  const mixed=new Set(['paint','pattern']);
+  const folded=editAppearance(group,mixed,'toggleGroup',undefined,'pattern');
+  assert.deepEqual(folded.nodes.filter(n=>n.ui?.fold).map(n=>n.id),['pattern','map']);
+  const local=editAppearance(folded,mixed,'ungroup',undefined,'pattern');
+  assert.equal(local.nodes.some(n=>n.ui?.group),false);
+  assert.deepEqual(local.nodes[0],graph.nodes[0]);
+  assert.deepEqual(local.links,graph.links);
+});

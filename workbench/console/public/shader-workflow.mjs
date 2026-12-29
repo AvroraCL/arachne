@@ -63,13 +63,14 @@ export function layoutGraph(source,heights={}){
   return graph;
 }
 
-export function editAppearance(graph,ids,action,value){
+export function editAppearance(graph,ids,action,value,active){
   const next=structuredClone(graph);
   const nodes=next.nodes.filter(n=>ids.has(n.id));
-  const group=nodes[0]?.ui?.group;
-  const members=group?next.nodes.filter(n=>n.ui?.group===group):nodes;
+  const anchor=nodes.find(n=>n.id===active)??nodes[0];
+  const group=anchor?.ui?.group;
+  const members=group?next.nodes.filter(n=>n.ui?.group===group):[];
   const change=(list,patch)=>{for(const n of list)n.ui={...n.ui,...patch};};
-  if(action==='mute'||action==='fold')change(nodes,{[action]:!nodes[0]?.ui?.[action]});
+  if(action==='mute'||action==='fold')change(nodes,{[action]:!anchor?.ui?.[action]});
   if(action==='label'||action==='tint')change(nodes,{[action]:value});
   if(action==='group'||action==='frame')change(nodes,{group:crypto.randomUUID(),title:value,frame:action==='frame',fold:false});
   if(action==='renameGroup')change(members,{title:value});
@@ -77,7 +78,7 @@ export function editAppearance(graph,ids,action,value){
     for(const k of ['title','group','frame','expose'])delete n.ui[k];
     n.ui.fold=false;
   }
-  if(action==='toggleGroup')change(members,{fold:!members[0]?.ui?.fold});
+  if(action==='toggleGroup')change(members,{fold:!anchor?.ui?.fold});
   if(action==='expose')for(const n of nodes){
     const set=new Set(n.ui?.expose??[]);
     if(set.has(value))set.delete(value);else set.add(value);
