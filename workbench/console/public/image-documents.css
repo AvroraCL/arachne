@@ -1040,6 +1040,13 @@
   background:var(--chrome-panel-title);overflow:auto hidden;scrollbar-width:none;border-bottom:1px solid var(--chrome-line);
 }
 .document-tabs::-webkit-scrollbar{display:none}
+.document-tabs[data-blocked]::before{
+  content:attr(data-blocked);position:sticky;left:0;z-index:1;flex:none;width:100%;margin-right:-100%;
+  padding:0 8px;box-sizing:border-box;display:flex;align-items:center;white-space:nowrap;overflow:hidden;
+  background:var(--chrome-panel-title);color:var(--chrome-text,#eee);font-size:12px;cursor:progress;
+  animation:document-tab-saving .35s step-end;
+}
+@keyframes document-tab-saving{from{opacity:0}to{opacity:1}}
 .document-tab{
   flex:none;max-width:min(210px,75%);display:flex;align-items:center;gap:2px;
   padding:0 4px 0 9px;box-shadow:inset -1px 0 var(--chrome-line);

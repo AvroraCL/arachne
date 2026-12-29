@@ -999,10 +999,21 @@ export function createDocumentEditor(ctx,bridge){
     if(saved)bridge.strokeSaveSettled(id);
     return saved;
   }
-  let pendingCaption=false;
+  let pendingCaption=false,switchReason='';
+  function syncDocumentSwitch(){
+    // The server revision can advance before this editor receives the stroke.
+    // Keep both document switchers consistent with canSwitchImage until then.
+    const reason=strokeQueue.failure?'请先处理待保存笔触':strokeQueue.size?'笔触保存中，暂不可切换画板':
+      pendingImageEdit?'图像保存中，暂不可切换画板':'';
+    if(switchReason===reason)return;
+    switchReason=reason;
+    picker.disabled=!!reason;picker.title=reason;syncSelectMenu(picker);
+    tabs.setBlocked(reason);
+  }
   function syncStrokeSave(){
     const failure=strokeQueue.failure;
     ctx.root.toggleAttribute('data-saving-strokes',strokeQueue.saving);
+    syncDocumentSwitch();
     const caption=!!failure||strokeQueue.size>1;
     if(shown&&(caption||pendingCaption))updateViewStatus();
     pendingCaption=caption;
@@ -2575,6 +2586,7 @@ export function createDocumentEditor(ctx,bridge){
   let geometryKey='';
   const resize=new ResizeObserver(layout);resize.observe(stage);resize.observe(parameters);
   function syncImageActions(image,c,layer){
+    syncDocumentSwitch();
     const doc=project.document;
     backToParent.disabled=writing();backToParent.title='返回 '+(doc.paint.imageDocuments?.[c?.sourceTrail?.at(-1)?.documentId]?.name??'原稿');
     gamutLabel.hidden=!canWarnGamut();

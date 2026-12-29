@@ -351,16 +351,34 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data,
     await guide.waitFor({state:'hidden'});
     const corrected=await write(undone);
     assert.deepEqual(ink(corrected).at(-1).stamps[0],first,'Shift should start at the retained dab after undo');
+    await ed.locator('.document-image-stage[data-pending-strokes="0"]').waitFor();
     await page.locator('[data-flow="image.select.bottom"]').click();
+    const reply=Promise.withResolvers();
+    await page.route('**/paint/commands*',async request=>{
+      const response=await request.fetch();
+      await reply.promise;await request.fulfill({response});
+    },{times:1});
     await page.mouse.move(...point(.35));await page.keyboard.down('Shift');
     try{
       assert.equal(await guide.isVisible(),false);
       await page.mouse.click(...point(.35));
     }finally{await page.keyboard.up('Shift');}
-    const separate=await write(corrected);
-    assert.equal(layers(separate)[0].strokes.at(-1).stamps.length,1);
-    assert.deepEqual(ink(separate),ink(corrected));
-    await ed.locator('select[aria-label="图像文档"]').selectOption('other',{force:true});
+    const picker=ed.locator('select[aria-label="图像文档"]'),other=ed.getByRole('tab',{name:'备用画板'});
+    let separate;
+    try{
+      separate=await write(corrected);
+      assert.equal(layers(separate)[0].strokes.at(-1).stamps.length,1);
+      assert.deepEqual(ink(separate),ink(corrected));
+      assert.ok(await picker.isDisabled()&&await other.isDisabled());
+      assert.equal(await picker.inputValue(),'doc');
+      assert.equal(await other.getAttribute('aria-selected'),'false');
+      await ed.locator('.document-tabs[data-blocked]').evaluate(bar=>Promise.all(bar.getAnimations({subtree:true}).map(a=>a.finished)));
+      await shot('drawing-tab-saving');
+    }finally{reply.resolve();}
+    await ed.locator('.document-image-stage[data-pending-strokes="0"]').waitFor();
+    await picker.selectOption('other',{force:true});
+    assert.equal(await picker.inputValue(),'other');
+    assert.equal(await other.getAttribute('aria-selected'),'true');
     await page.locator('[data-flow="image.select.bottom"]').click();
     await cv.focus();await key('b');
     const board=await cv.boundingBox();
@@ -446,7 +464,10 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data,
     assert.deepEqual(writes.map(operations=>operations.map(op=>op.action)),[['clear']]);
     assert.deepEqual(paths(cleared),paths(pathAgain));
     console.log('PASS M-01 pen deletion stays on anchors when the board has a pixel selection');
-    await ed.locator('select[aria-label="图像文档"]').selectOption('doc',{force:true});
+    const mainTab=ed.locator('.document-tab[data-document-id="doc"] [role=tab]');
+    await mainTab.click();
+    assert.equal(await picker.inputValue(),'doc');
+    assert.equal(await mainTab.getAttribute('aria-selected'),'true');
     const row=page.locator('[data-flow="image.select.bottom"]');
     await row.click();await cv.press(mod+'+a');
     const frame=await cv.boundingBox();
@@ -472,6 +493,7 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data,
     const pixels=await write(cleared);
     assert.deepEqual(writes.map(ops=>ops.map(op=>op.action)),[['clear']]);
     assert.equal(writes[0][0].layerId,'bottom');
+    assert.equal(writes[0][0].documentId,'doc');
     await row.click();await key('Delete');
     const removed=await write(pixels);
     assert.deepEqual(writes.map(ops=>ops.map(op=>op.action)),[['clear'],['removeLayers']]);

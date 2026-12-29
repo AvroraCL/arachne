@@ -97,11 +97,16 @@ export function createDocumentTabs({host,view,saved,canSwitch,select,readPose,re
     if(!e.deltaY||bar.scrollWidth<=bar.clientWidth||e.ctrlKey)return;
     e.preventDefault();bar.scrollLeft+=e.deltaY;
   },{passive:false});
+  function setBlocked(reason){
+    if(reason)bar.dataset.blocked=reason;else delete bar.dataset.blocked;
+    for(const button of bar.querySelectorAll('button'))button.disabled=!!reason;
+  }
   function render(docs){
     clearDrag();
     bar.hidden=!model.order.length;
     host.toggleAttribute('data-image-tabs',!bar.hidden);
     bar.replaceChildren(...model.order.map(id=>tab(id,docs[id].name)));
+    if(bar.dataset.blocked)setBlocked(bar.dataset.blocked);
     reveal();
   }
   function sync(doc,context){
@@ -122,5 +127,5 @@ export function createDocumentTabs({host,view,saved,canSwitch,select,readPose,re
     render(documents);
     return current;
   }
-  return {sync,open:change,getState:()=>Object.fromEntries(records)};
+  return {sync,setBlocked,open:change,getState:()=>Object.fromEntries(records)};
 }
