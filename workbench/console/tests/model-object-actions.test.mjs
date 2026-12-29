@@ -27,3 +27,18 @@ test('outliner join uses the explicit active row, including index zero, independ
     {type:'joinObjects',node:1,nodes:[2,1]}
   ]);
 });
+
+test('unavailable or missing outliner objects cannot discard an existing Edit selection',()=>{
+  for(const status of ['blocked','inherited','hidden','outside','missing']){
+    const {state,actions,fromOutline}=outlineFixture();
+    state.mode='edit';
+    if(status==='blocked')state.modelState.blockedIds.add(0);
+    else if(status==='missing')state.modelState.visibility.delete(0);
+    else state.modelState.visibility.set(0,status);
+    assert.throws(()=>fromOutline('duplicateObjects',[1,0],0),/不可选/);
+    assert.equal(state.mode,'edit');
+    assert.deepEqual(state.modelState.selectedIds,[1]);
+    assert.equal(state.modelState.activeId,1);
+    assert.deepEqual(actions,[]);
+  }
+});

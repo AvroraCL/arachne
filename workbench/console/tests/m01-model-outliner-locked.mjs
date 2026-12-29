@@ -31,6 +31,30 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   await name(0).click();await name(0).hover();await name(0).press('ArrowDown');
   assert.equal(await name(1).getAttribute('aria-pressed'),'true');
   assert.deepEqual(await selected(),[]);
+  const menu=page.getByLabel('大纲筛选与限制开关');
+  const sync=async value=>{
+    await menu.click();
+    await page.getByRole('checkbox',{name:'选区同步',exact:true}).setChecked(value);
+    await menu.click();
+  };
+  await name(0).click();await canvas.hover();await canvas.press('Tab');
+  await until(()=>page.getByRole('button',{name:'建模选择',exact:true}).isEnabled(),'进入编辑模式');
+  await canvas.press('3');await canvas.press('a');
+  const faces=Number(await view.getAttribute('data-element-count'));
+  assert.ok(faces>0);
+  await sync(false);
+  await name(1).click({modifiers:['Shift']});
+  await name(1).press('Shift+d');
+  await shot('locked-copy');
+  assert.equal(await area.locator('.mesh-element-modes').isVisible(),true,'failed duplicate must keep edit mode');
+  assert.deepEqual(await selected(),[previous]);
+  assert.equal(Number(await view.getAttribute('data-element-count')),faces);
+  await name(1).click({button:'right'});
+  await shot('locked-copy-menu');
+  for(const label of ['复制物体','合并到活动物体','删除所选物体'])
+    assert.equal(await page.getByRole('menuitem',{name:label,exact:true}).isDisabled(),true);
+  await page.keyboard.press('Escape');
+  await sync(true);await name(1).click();
   await lock.click();
   await until(async()=>await lock.getAttribute('aria-pressed')==='true'&&(await read()).revision===initial.revision+2,'解锁中框');
   assert.deepEqual(await selected(),[id]);

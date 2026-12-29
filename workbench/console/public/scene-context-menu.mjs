@@ -1,3 +1,4 @@
+import {outlineSelectable} from './scene-outline.mjs';
 import {positionPopup} from './popup-position.mjs';
 import {areaIcons,contextPopover,followMenuPointer} from './area-chrome.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
@@ -209,7 +210,8 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
     const {ids,activate,visible,hidden,canExclude,canInclude}=planSceneOutline({action:'context',target:id,
       selected:outlineIds||scene.selectedIds,outline:outlineIds!==null,render:renderFlags(),
       items:scene.sceneItems.map(({id,label})=>({id,label,visible:scene.visibility.get(id)==='visible'}))});
-    if(activate)scene.select(id,false);
+    const selectable=ids.every(key=>outlineSelectable(key,scene.visibility,scene.blockedIds));
+    if(activate&&selectable)scene.select(id,false);
     const active=outlineIds===null?scene.activeId:outlineActive;
     snapshot={ids,projectId:origin.id,revision:origin.revision,binding:scene.binding,x:event.clientX,y:event.clientY};
     const sourceNames=ids.map(itemId=>scene.sceneItems.find(entry=>entry.id===itemId)?.label).filter(Boolean);
@@ -220,8 +222,10 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
       for(const entry of shadingMenu(project,ids,origin))item(entry.label,entry.icon,entry.run,true,'',{hint:entry.shortcut});
       menu.append(el('hr'));
       item(ids.length>1?'批量重命名':'重命名','text',rename,true,'F2',{keepOpen:true});
-      item('复制物体','copy',()=>current().editObjects('duplicateObjects',ids,active),!!scene.editObjects,'Shift+D');
-      if(ids.length>1)item('合并到活动物体','meshObject',()=>current().editObjects('joinObjects',ids,active),!!scene.editObjects,'Ctrl+J');
+      const canEdit=selectable&&!!scene.editObjects&&!project.sceneElement;
+      const hint=selectable?'':'含不可选物体';
+      item('复制物体','copy',()=>current().editObjects('duplicateObjects',ids,active),canEdit,'Shift+D',{hint});
+      if(ids.length>1)item('合并到活动物体','meshObject',()=>current().editObjects('joinObjects',ids,active),canEdit,'Ctrl+J',{hint});
       item('聚焦选中物体','focus',()=>current().frameObjects(ids),true);
       menu.append(el('hr'));
       item('新建集合','collectionNew',()=>project.commands([{op:'sceneCollections',action:'add',parentId:null,objects:sourceNames}],origin),true,'',{requireIds:false});
@@ -235,7 +239,7 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
       item('从渲染排除','renderCameraOff',()=>change(false),canExclude);
       item('加入渲染','renderCamera',()=>change(true),canInclude);
       menu.append(el('hr'));
-      item('删除所选物体','trash',()=>current().deleteObjects(ids),!!scene.deleteObjects,'Delete');
+      item('删除所选物体','trash',()=>current().deleteObjects(ids),selectable&&!!scene.deleteObjects,'Delete',{hint});
     }else{
       item('新建集合','collectionNew',()=>project.commands([{op:'sceneCollections',action:'add',parentId:null}],origin),true,'',{requireIds:false});
       menu.append(el('hr'));

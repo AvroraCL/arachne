@@ -1,3 +1,4 @@
+import {outlineSelectable} from './scene-outline.mjs';
 import {studio} from './studio-runtime.mjs';
 import {objectEditLabels} from './mesh-operation-dialog.mjs';
 import {showAssignMaterial} from './assign-material.mjs';
@@ -158,6 +159,9 @@ export function createObjectActions({openMesh,read,project,bridge,view,menu,setM
   }
   function fromOutline(type,ids,active){
     if(!ids?.length||read().modeler.isDragging())return;
+    if(!available())throw Error('请选择可编辑的网格物体');
+    const {visibility,blockedIds}=read().modelState;
+    if(!ids.every(id=>outlineSelectable(id,visibility,blockedIds)))throw Error('选择中包含隐藏或不可选的物体');
     if(read().mode!=='object')setMode('object');
     read().modeler.setObjectSelection(ids,ids.includes(active)?active:ids.at(-1));
     focus();
