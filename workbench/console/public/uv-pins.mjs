@@ -16,10 +16,32 @@ export function encodePins(topology,count,pins){
   for(const id of pins)bits[id>>3]|=1<<(id&7);
   return JSON.stringify({topology,count,bits:bits.toBase64?bits.toBase64():encodeBase64Block(bits)});
 }
+// Keep the previous field readable by older workbenches. Additional verified
+// layouts are flat, newest first. A new edit after undo drops its abandoned branch.
+function pinRecords(raw){
+  const {previous,older,...current}=JSON.parse(raw);
+  return [current,...previous?[previous]:[],...Array.isArray(older)?older:[]];
+}
+export function storePinTransfer(storage,key,raw,record,before,limit){
+  const records=pinRecords(raw);
+  const start=records.findIndex(row=>row.topology===before);
+  if(start<0)throw Error('缺少原固定点');
+  const history=records.slice(start,start+limit);
+  const original=history.length;
+  for(;;){
+    const [previous,...older]=history;
+    try{
+      storage.setItem(key,JSON.stringify({...record,previous,older:older.length?older:undefined}));
+      return history.length===original?'':'本机存储空间不足，仅保留最近的固定点记录';
+    }catch(error){
+      if(error.name!=='QuotaExceededError'||!history.length)throw error;
+      history.length=Math.floor(history.length/2);
+    }
+  }
+}
 export function decodePins(raw,topology,count){
   if(raw==null)return new Set();
-  let record=JSON.parse(raw);
-  if(record?.topology!==topology)record=record?.previous;
+  const record=pinRecords(raw).find(row=>row?.topology===topology);
   if(record?.topology!==topology||record?.count!==count)return null;
   if(Array.isArray(record.ids)){
     if(record.ids.length>count||record.ids.some(i=>!Number.isSafeInteger(i)||i<0||i>=count))throw Error();
@@ -34,7 +56,7 @@ export function decodePins(raw,topology,count){
   return result;
 }
 
-export function watchUVPins(signal,onChange){
+export function watchUVPins(signal,onChange,historyLimit){
   let target;
   function read(transfer){
     let pins,note='';
@@ -43,15 +65,13 @@ export function watchUVPins(signal,onChange){
       const raw=localStorage.getItem(key);
       pins=decodePins(raw,topology,count);
       if(!pins&&transfer){
-        // Keep one verified predecessor for undo, without storing an
-        // ever-growing chain or overriding a concurrent pin edit.
+        // Never transfer a stale snapshot over a concurrent pin edit.
         const previous=decodePins(raw,transfer.before.pinTopology,transfer.before.points.length);
         if(previous&&previous.size===transfer.pins.size&&[...previous].every(id=>transfer.pins.has(id))){
           pins=transferAtlasPins(transfer.before.layout,transfer.after,previous);
           if(pins){
             const record=JSON.parse(encodePins(topology,count,pins));
-            record.previous=JSON.parse(encodePins(transfer.before.pinTopology,transfer.before.points.length,previous));
-            localStorage.setItem(key,JSON.stringify(record));
+            note=storePinTransfer(localStorage,key,raw,record,transfer.before.pinTopology,historyLimit());
             window.dispatchEvent(new CustomEvent(change,{detail:target}));
           }
         }

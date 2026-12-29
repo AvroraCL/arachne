@@ -1,5 +1,6 @@
 import {packSelection,unpackSelection} from './model-selection-history.mjs';
 import {actionHints} from './action-hints.mjs';
+import {preferenceDefaults} from './paint-preferences.mjs';
 import {watchUVPins,pinnedCharts} from './uv-pins.mjs';
 import {validUVVertex,textureLayout,tileSize,tileMap} from './texture-layout.mjs';
 import {atlasTiles} from './uv-atlas-tiles.mjs';
@@ -300,13 +301,14 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       throw Error('已取消 UV 修改');
     confirmedPage=key;
   }
+  const historyLimit=()=>bridge.preferences?.()?.historyLimit??preferenceDefaults.historyLimit;
   let pins=new Set();
   const pinStore=watchUVPins(signal,(restored,note)=>{
     if(!mesh)return;
     mesh.pins=pins=restored;
     if(!transform&&!drag&&!pending)message=note;
     refresh();
-  });
+  },historyLimit);
   function pin(flag,all=false){
     if(!mesh||pending||transform||drag||!all&&!vertices.size)return;
     // Previews and seam-search results retain the previous pin snapshot.
@@ -763,7 +765,8 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const key=JSON.stringify([from,to,mode]);
     historySelections.delete(key);
     historySelections.set(key,packSelection(ids)??new Uint32Array());
-    if(historySelections.size>16)historySelections.delete(historySelections.keys().next().value);
+    const limit=2*historyLimit(); // forward and reverse entries for each edit
+    while(historySelections.size>limit)historySelections.delete(historySelections.keys().next().value);
   }
   function sync(){
     const doc=project.document,name=material();

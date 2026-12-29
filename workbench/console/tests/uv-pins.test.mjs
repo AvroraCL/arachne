@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {uvMeshTopology} from '../public/uv-selection-geometry.mjs';
-import {encodePins,decodePins,pinStorageKey,pinnedCharts,transferAtlasPins} from '../public/uv-pins.mjs';
+import {encodePins,decodePins,storePinTransfer,pinStorageKey,pinnedCharts,transferAtlasPins} from '../public/uv-pins.mjs';
 
 test('UV pins survive moving points, not rewiring or welding a layout with matching counts',()=>{
   const base={positions:[[0,0,0],[1,0,0],[1,1,0],[0,1,0]],uv:[[0,0],[1,0],[1,1],[0,1]],
@@ -78,4 +78,29 @@ test('atlas transfers renumbered pins only at identical positions on matching me
   next.previous=JSON.parse(encodePins('old',3,new Set([0,1])));
   assert.deepEqual(decodePins(JSON.stringify(next),'old',3),new Set([0,1]));
   assert.equal(decodePins(JSON.stringify(next),'different',3),null);
+});
+
+test('verified pin transfers follow the undo limit, discard abandoned branches and prefer recent records under quota',()=>{
+  const record=(topology,n)=>JSON.parse(encodePins(topology,100,new Set([n])));
+  let raw=JSON.stringify(record('a',0)),capacity=Infinity;
+  const storage={setItem(key,value){
+    const saved=JSON.parse(value);assert.equal(key,'pins');
+    if((saved.older?.length??0)>capacity)throw new DOMException('full','QuotaExceededError');
+    raw=value;
+  }};
+  const transfer=(from,to,n)=>storePinTransfer(storage,'pins',raw,record(to,n),from,2);
+  assert.equal(transfer('a','b',1),'');
+  assert.equal(transfer('b','c',2),'');
+  assert.deepEqual(decodePins(raw,'a',100),new Set([0]));
+  assert.equal(transfer('b','d',3),'');
+  assert.equal(decodePins(raw,'c',100),null);
+  assert.deepEqual(decodePins(raw,'b',100),new Set([1]));
+  assert.deepEqual(decodePins(raw,'a',100),new Set([0]));
+  assert.equal(transfer('d','e',4),'');
+  assert.equal(decodePins(raw,'a',100),null);
+  capacity=0;
+  assert.match(transfer('e','f',5),/空间不足/);
+  assert.deepEqual(decodePins(raw,'f',100),new Set([5]));
+  assert.deepEqual(decodePins(raw,'e',100),new Set([4]));
+  assert.equal(decodePins(raw,'d',100),null);
 });
