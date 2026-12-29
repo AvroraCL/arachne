@@ -82,6 +82,23 @@ with tempfile.TemporaryDirectory() as folder:
     indexed.convert('1').save(binary,transparency=0)
     compare(binary)
 
+    # Match the key on source samples before scaling packed grays or
+    # reducing 16-bit channels. The wide pairs differ only in the low byte.
+    for bits,mode,key,row,expected in [
+        (2,0,(1,),bytes([0x66]),[(85,85,85,0),(170,170,170,255)]),
+        (4,0,(4,),bytes([0x48]),[(68,68,68,0),(136,136,136,255)]),
+        (16,0,(0x1234,),struct.pack('>HH',0x1234,0x1235),[(18,18,18,0),(18,18,18,255)]),
+        (16,2,(257,514,771),struct.pack('>6H',257,514,771,257,514,772),[(1,2,3,0),(1,2,3,255)]),
+    ]:
+        file=root/f'透明色 {bits}-{mode}.png'
+        trns=chunk(b'tRNS',struct.pack('>'+'H'*len(key),*key))
+        file.write_bytes(png((2,1),bits,mode,b'\0'+row,trns))
+        with Image.open(io.BytesIO(thumbnail(file).stdout)) as preview:
+            assert list(preview.getdata())==expected,(file.name,list(preview.getdata()))
+        file.write_bytes(png((512,1),bits,mode,b'\0'+row*(128 if bits==2 else 256),trns))
+        with Image.open(io.BytesIO(thumbnail(file).stdout)) as preview:
+            assert preview.getpixel((64,0))[3]==128,file.name
+
     # Every distinct channel survives the two byte depths and the default
     # frame can be encoded in any of the seven Adam7 passes.
     for color,n,depth in [(0,1,16),(2,3,16),(4,2,16),(6,4,16)]:

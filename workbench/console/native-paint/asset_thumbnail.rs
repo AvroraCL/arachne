@@ -1,10 +1,11 @@
 //! Decode immutable project PNG assets into small, aspect-correct previews.
 
 use crate::bicubic_resize::{fit_square, lanczos_rgba, premultiply, unpremultiply, windows, Kernel, Window};
-use crate::document_png::{encode, open_raster, rgba8, RasterReader};
+use crate::document_png::{encode, open_png_with_alpha, open_raster, rgba8, RasterReader};
 use png::{BitDepth, ColorType, DecodingError, Info};
 use std::borrow::Cow;
-use std::io::{Error, ErrorKind};
+use std::fs::File;
+use std::io::{BufReader, Error, ErrorKind};
 use std::path::Path;
 
 const SIDE: usize = 128;
@@ -26,15 +27,13 @@ fn rows(png: &mut RasterReader, height: usize, mut row: impl FnMut(usize, &[u8])
     png.finish()
 }
 
-fn rgb_key(info: &Info<'_>) -> Option<[u8; 3]> {
+// Preserve the existing post-resize color key convention for 8-bit assets.
+// Other depths need the decoder's alpha before their samples lose precision.
+fn byte_key(info: &Info<'_>) -> Option<[u8; 3]> {
     let key = info.trns.as_deref()?;
     match (info.color_type, info.bit_depth, key) {
-        (ColorType::Rgb, BitDepth::Sixteen, [0, r, 0, g, 0, b, ..]) => Some([*r, *g, *b]),
-        (ColorType::Rgb, BitDepth::Sixteen, _) => None,
-        (ColorType::Rgb, _, [r, g, b, ..]) => Some([*r, *g, *b]),
-        (ColorType::Grayscale, BitDepth::Sixteen, [_, gray, ..]) => Some([*gray; 3]),
-        (ColorType::Grayscale, BitDepth::One, [gray]) => Some([if *gray == 0 { 0 } else { 255 }; 3]),
-        (ColorType::Grayscale, _, [gray]) => Some([*gray; 3]),
+        (ColorType::Rgb, BitDepth::Eight, [r, g, b]) => Some([*r, *g, *b]),
+        (ColorType::Grayscale, BitDepth::Eight, [gray]) => Some([*gray; 3]),
         _ => None,
     }
 }
@@ -201,7 +200,7 @@ pub fn asset_rgb_thumbnail(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::E
 }
 
 fn thumbnail(path: &Path, rgb: bool) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let mut png = open_raster(path)?;
+    let mut png = open_png_with_alpha(BufReader::new(File::open(path)?), !rgb)?;
     let info = png.info();
     // Project PNGs are limited by asset import to 8192 pixels on either axis.
     if info.width == 0 || info.height == 0 || info.width > 8192 || info.height > 8192 {
@@ -209,12 +208,12 @@ fn thumbnail(path: &Path, rgb: bool) -> Result<Vec<u8>, Box<dyn std::error::Erro
     }
     let size = [info.width as usize, info.height as usize];
     let target = fit_square(size, SIDE);
-    let key = rgb_key(info);
-    let icc = info.icc_profile.as_deref().map(<[u8]>::to_vec);
+    let key = byte_key(info);
     let gray = info.color_type == ColorType::Grayscale;
-    let has_alpha = !rgb && matches!(info.color_type, ColorType::Rgba | ColorType::GrayscaleAlpha);
+    let format = png.output_color_type();
+    let has_alpha = !rgb && key.is_none() && matches!(format.0, ColorType::Rgba | ColorType::GrayscaleAlpha);
     let palette = info.color_type == ColorType::Indexed;
-    let gray_16 = gray && info.bit_depth == BitDepth::Sixteen;
+    let gray_16 = format == (ColorType::Grayscale, BitDepth::Sixteen);
     let nearest_only = palette || gray && info.bit_depth == BitDepth::One;
     let mut pixels = if gray_16 && !rgb {
         gray16(&mut png, size, target)?
@@ -237,16 +236,16 @@ fn thumbnail(path: &Path, rgb: bool) -> Result<Vec<u8>, Box<dyn std::error::Erro
     };
     if rgb {
         pixels.iter_mut().for_each(|pixel| pixel[3] = 255);
-    } else if !has_alpha && !palette {
+    } else if let Some(key) = key {
         for [r, g, b, a] in &mut pixels {
-            *a = if key == Some([*r, *g, *b]) { 0 } else { 255 };
+            *a = if key == [*r, *g, *b] { 0 } else { 255 };
         }
     }
     let [width, height] = target;
     let mut info = Info::with_size(width as u32, height as u32);
     info.color_type = ColorType::Rgba;
     if !rgb {
-        info.icc_profile = icc.map(Cow::Owned);
+        info.icc_profile = png.info().icc_profile.as_deref().map(Cow::Borrowed);
     }
     let bytes = pixels.as_flattened();
     Ok(encode(info, false, |y| &bytes[y * width * 4..(y + 1) * width * 4])?)
