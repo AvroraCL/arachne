@@ -2261,7 +2261,15 @@ export function createDocumentEditor(ctx,bridge){
   function travelHistory(direction){
     if(mode==='pen'&&penTool.travel(direction))return true;
     if(mode==='warp'&&warpTool.travel(direction))return true;
-    if(mode==='refineEdge'&&selection.travelRefinement(direction)){edgeTool.sync();return true;}
+    if(mode==='refineEdge'){
+      // While either local stack exists, an exhausted direction is a no-op,
+      // just like the disabled toolbar button. A new project revision ends it.
+      const {undo,redo}=selection.refinementStatus();
+      if(undo||redo){
+        if(selection.travelRefinement(direction))edgeTool.sync();
+        return true;
+      }
+    }
     if(cutting||drawingGesture()||selection.isDragging()||selection.isTransforming()||nav)return false;
     const id=project.document?.id;
     if(!id)return false;

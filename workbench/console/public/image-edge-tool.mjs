@@ -35,7 +35,8 @@ export function createImageEdgeTool({stage,canvas,parameters,signal,settings={},
   let previewRequest=null,previewKey='',previewUrl=null,owner=null;
   let sample=null,references={};
   function setSample(target){sample=sample===target?null:target;sync();}
-  method.onchange=view.onchange=()=>{sync();onChange();};
+  method.onchange=()=>{sample=null;sync();onChange();};
+  view.onchange=()=>{sync();onChange();};
   function clearPreview(){
     previewRequest?.abort();previewRequest=null;previewKey='';inspection.hidden=true;stage.removeAttribute('data-edge-inspecting');
     if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;inspection.removeAttribute('src');}
@@ -151,6 +152,7 @@ export function createImageEdgeTool({stage,canvas,parameters,signal,settings={},
     drawGesture();
   }
   function cancel(){
+    if(sample){sample=null;sync();return true;}
     if(!gesture)return false;
     const {pointer,stroke}=gesture;gesture=null;stroke.close();
     if(stage.hasPointerCapture(pointer))stage.releasePointerCapture(pointer);
