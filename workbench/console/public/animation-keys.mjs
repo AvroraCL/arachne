@@ -99,24 +99,69 @@ function subset(k,channels){
 export function putKey(t,k,overwrite=false){
   const at=t.keys.findIndex(o=>o.frame===k.frame),old=t.keys[at];
   if(!old){t.keys.push(k);t.keys.sort((a,b)=>a.frame-b.frame);return;}
-  t.keys[at]=mergeKey(old,k,overwrite);
+  const easing=new Map();
+  t.keys[at]=mergeKey(old,k,overwrite,easing);
+  preserveEasing(t.keys,easing);
 }
-function mergeKey(source,k,overwrite){
-  const old=structuredClone(source);
-  const updated=indices(k);
-  if(!overwrite&&indices(old).some(i=>updated.includes(i)))throw Error('目标位置已有关键帧');
-  const merged=new Set([...indices(old),...updated]);
-  if(merged.size===k.values.length)delete old.channels;
-  else old.channels=[...merged].sort((a,b)=>a-b);
-  for(const i of updated){
-    old.values[i]=k.values[i];
-    if(old.curves)delete old.curves[i];
-    const curve=k.curves?.[i];
-    if(k.interpolation!==old.interpolation&&(!curve||curve.mode==='inherit'))
-      (old.curves??={})[i]={...curve,mode:k.interpolation==='orbit'?'smooth':k.interpolation};
-    else if(curve)(old.curves??={})[i]=curve;
+
+// Orbit belongs to the eye as a group. Choosing a scalar (e.g. lens) as
+// the base when the two meet would silently replace an arc with a chord.
+// Normalized easing is also a whole-key setting, so prefer it over modes
+// that the project can already express independently for each channel.
+function priority(key,axes){
+  const follows=i=>!key.curves?.[i]||key.curves[i].mode==='inherit';
+  if(key.interpolation==='orbit'&&axes.some(i=>i<3&&follows(i)))return 3;
+  if(key.interpolation==='bezier'&&axes.some(follows))return key.ease?2:1;
+  return 0;
+}
+function mergeKey(source,k,overwrite,easing){
+  const updated=indices(k),keep=indices(source).filter(i=>!updated.includes(i));
+  if(!overwrite&&keep.length!==indices(source).length)throw Error('目标位置已有关键帧');
+  const basis=!keep.length||priority(k,updated)>priority(source,keep)?k:source;
+  const out={...source,interpolation:basis.interpolation,values:[...source.values]};
+  if(basis.ease)out.ease=basis.ease;else delete out.ease;
+  const axes=keep.concat(updated);
+  if(axes.length===k.values.length)delete out.channels;
+  else out.channels=axes.sort((a,b)=>a-b);
+  const curves={};
+  for(const i of axes){
+    const origin=updated.includes(i)?k:source,curve=origin.curves?.[i];
+    out.values[i]=origin.values[i];
+    if(curve)curves[i]=curve;
+    if(origin===basis||curve&&curve.mode!=='inherit')continue;
+    const mode=origin.interpolation;
+    if(mode===basis.interpolation&&(mode!=='bezier'||
+      (origin.ease?.[0]??0)===(basis.ease?.[0]??0)&&(origin.ease?.[1]??1)===(basis.ease?.[1]??1)))continue;
+    curves[i]={...curve,mode:mode==='orbit'?'smooth':mode};
+    if(mode==='bezier'&&origin.ease){
+      if(!easing.has(k.frame))easing.set(k.frame,new Map());
+      easing.get(k.frame).set(i,origin.ease);
+    }
   }
-  return old;
+  if(Object.keys(curves).length)out.curves=curves;else delete out.curves;
+  return out;
+}
+
+// Only two different normalized eases (or an orbit and a normalized ease)
+// need conversion. Resolve the *final* next key on each sparse lane once,
+// after all moves. Use existing project handles and never mutate a neighbor.
+function preserveEasing(keys,easing){
+  if(!easing.size)return;
+  const next=[];
+  for(let n=keys.length-1;n>=0;n--){
+    const k=keys[n];
+    for(const [i,[start,end]] of easing.get(k.frame)??[]){
+      const j=next[i],b=keys[j];
+      if(!b||b.curves?.[i]?.left)continue;
+      const delta=b.values[i]-k.values[i];
+      if(start)k.curves[i].right=[1/3,start*delta];
+      if(end!==1){
+        const incoming={...b.curves?.[i],mode:b.curves?.[i]?.mode??'inherit',left:[1/3,(end-1)*delta]};
+        keys[j]={...b,curves:{...b.curves,[i]:incoming}};
+      }
+    }
+    for(const i of indices(k))next[i]=n;
+  }
 }
 
 // Index the selection once. Unselected tracks, skin and audio belong to
@@ -160,17 +205,21 @@ export function arrangeKeys(clip,selection,{clipboard,offset=0,scale=1,pivot=0,r
     for(const p of picked){
       const t=tracks.get(trackId(p));
       if(!t||t.locked)throw Error('目标轨道已锁定或不存在');
-      if(!changed.has(t))changed.set(t,new Map(t.keys.map(k=>[k.frame,k])));
-      const keys=changed.get(t),k=structuredClone(p.key);
+      if(!changed.has(t))changed.set(t,{byFrame:new Map(t.keys.map(k=>[k.frame,k])),easing:new Map()});
+      const {byFrame,easing}=changed.get(t),k=structuredClone(p.key);
       k.frame=Math.round(pivot+(k.frame-pivot)*scale+offset);
       if(!Number.isFinite(k.frame)||k.frame<0||k.frame>100000)throw Error('关键帧超出范围');
       if(value!=null)k.values[index]=value;
-      keys.set(k.frame,keys.has(k.frame)?mergeKey(keys.get(k.frame),k,false):k);
+      byFrame.set(k.frame,byFrame.has(k.frame)?mergeKey(byFrame.get(k.frame),k,false,easing):k);
       for(const i of k.channels??[null])selected.add(keyId(t,k.frame,i));
     }
   }
-  next.tracks=next.tracks.map(t=>changed.has(t)?{...t,keys:[...changed.get(t).values()].sort((a,b)=>a.frame-b.frame)}:t)
-    .filter(t=>t.keys.length);
+  next.tracks=next.tracks.map(t=>{
+    if(!changed.has(t))return t;
+    const {byFrame,easing}=changed.get(t),keys=[...byFrame.values()].sort((a,b)=>a.frame-b.frame);
+    preserveEasing(keys,easing);
+    return {...t,keys};
+  }).filter(t=>t.keys.length);
   return {next,selected};
 }
 
