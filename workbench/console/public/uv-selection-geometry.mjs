@@ -189,6 +189,16 @@ export function viewportSampleTile(tile,width,height,columns,rows){
   return state?{rect:Array.from(output),complete:state===2}:null;
 }
 
+export function meshDragDelta(type,{cx,cy,ax,ay,mm},start,dx,dy){
+  return kernel.mesh_drag_delta(type==='loop'?1:type==='extrude'?2:0,
+    start.clientX-cx,start.clientY-cy,dx,dy,ax,ay,mm);
+}
+
+export function meshExpression(text,distance){
+  if(!distance)return fieldExpression(text,NaN);
+  return withKernelBytes(encoder.encode(text),(p,len)=>kernel.mesh_distance_expression(p,len));
+}
+
 export function fieldExpression(text,current){
   requireKernel();
   if(!text||text.length>160)return NaN;

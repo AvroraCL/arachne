@@ -517,7 +517,7 @@ export function registerAreaEditors(registry,bridge){
     const modifierStack=createModifierStack({...meshHooks,signal,origin:project.origin,
       edit:(context,items,index)=>meshDialog.open(null,context,items,index)});
     const meshGesture=createMeshInteraction({...meshHooks,tools:ctx.tools,view,origin:project.origin,
-      hoverEdge:event=>modeler.hoverEdge(event),
+      hoverEdge:event=>modeler.hoverEdge(event),frame:op=>modeler.gestureFrame(op),
       onAction(action){if(action!==meshAction){meshAction=action;syncActionHints();}},
       feedback:meshFeedback});
     async function startMesh(type){

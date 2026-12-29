@@ -1,9 +1,10 @@
+import {meshDragDelta,meshExpression} from './uv-selection-geometry.mjs';
 import {meshLabels,bevelHint} from './mesh-operation-dialog.mjs';
 
 const clamp=(x,min,max)=>Math.min(max,Math.max(min,x));
 
 // One active gesture and at most one in-flight preview. Only confirmation writes a revision.
-export function createMeshInteraction({tools,feedback,onAction,view,request,preview,hoverEdge,origin}){
+export function createMeshInteraction({tools,feedback,onAction,view,request,preview,hoverEdge,frame,origin,onApplied}){
   let session;
   function start(type,seed,pointer){
     if(session)return;
@@ -18,6 +19,8 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
     tools.before(readout);
     feedback.hidden=false;
     let anchor=pointer,hover=loop,value=loop?50:10,count=1,digits='',message='';
+    let field='value',profile=seed?.profile??.5,limit=true,navigation=null,clampKey=false;
+    let project=seed&&!loop?frame(seed):null,basis,segmentDrag=0;
     let timer,clear,busy=false,queued=false,version=0,saving=false;
     const valid=()=>{
       const active=origin();
@@ -33,29 +36,43 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
     const current=session;
     // Numeric entry before picking the edge sets the cut count. Only the
     // slide phase accepts a percentage, and it starts at the midpoint.
-    const cuts=()=>hover&&digits?Number(digits):count;
-    const amount=()=>!hover&&digits?Number(digits):value;
+    const distance=()=>!loop&&field==='value';
+    const entry=()=>meshExpression(digits,distance());
+    const cuts=()=>digits&&(hover||field==='count')?entry():count;
+    const amount=()=>digits&&!hover&&field==='value'?entry():value;
+    const shape=()=>digits&&field==='profile'?entry():profile;
     function validInput(){
-      if(hover)return Number.isInteger(cuts())&&cuts()>=1&&cuts()<=64;
       const n=amount();
-      return Number.isFinite(n)&&(loop?n>0&&n<100:type==='extrude'?n!==0:n>0);
+      return Number.isInteger(cuts())&&cuts()>=1&&cuts()<=(loop?64:32)&&
+        shape()>=.01&&shape()<=.99&&Number.isFinite(n)&&
+        (loop?n>0&&n<100:Math.abs(n)<=1e7&&(type==='extrude'?Math.abs(n)>=1e-6:n>=1e-6));
+    }
+    function switchField(next){
+      if(validInput()){value=amount();count=cuts();profile=shape();}
+      field=next;digits='';segmentDrag=0;clampKey=false;update();
     }
     function draw(){
-      const input=digits||value.toFixed(2);
+      const input=digits&&field==='value'&&!hover?digits:value.toFixed(2);
+      const width=input+(/[a-z]/.test(input)?(validInput()?' = '+Number(amount().toFixed(5))+' mm':''):' mm');
+      const segments=field==='count'&&digits?digits:count;
       if(loop)parameters.textContent=(hover?'':'位置 '+input+' %　')+'切割 '+(hover&&digits||count);
-      else if(bevel)parameters.textContent='宽度 '+input+' mm　段数 '+count+'　轮廓 '+(seed.profile??.5).toFixed(2);
-      else parameters.textContent=(type==='inset'?'宽度 ':'法线距离 ')+input+' mm';
+      else if(bevel)parameters.textContent=(field==='value'?'› ':'')+'宽度 '+width+
+        (field==='count'?'　› ':'　')+'段数 '+segments+(field==='profile'?'　› ':'　')+
+        '轮廓 '+(field==='profile'&&digits?digits:profile.toFixed(2))+'　限制重叠 '+(limit?'开':'关');
+      else parameters.textContent=(type==='inset'?'宽度 ':'法线距离 ')+width;
       const valid=validInput();
       const pick=seed?'meshLoopPick':'meshLoopSearch';
       onAction(!valid?'meshInvalid':hover?pick:loop?'meshLoopSlide':bevel?'meshBevel':'meshDistance');
       const note=valid?message||(hover&&!seed?'悬停选择一条边':''):
-        hover?'请输入 1–64 的整数':'继续输入或按退格键修改';
+        hover?'请输入 1–64 的整数':field==='count'?'段数为 1–32 的整数':
+        field==='profile'?'轮廓范围 0.01–0.99':'继续输入或按退格键修改';
       if(feedback.textContent!==note)feedback.textContent=feedback.title=note;
     }
     function operation(){
       if(!seed)throw Error('请指向四边面或可配对三角面的外侧边');
       if(!validInput())throw Error('请输入有效数值');
-      return loop?{...seed,count:cuts(),factor:amount()/100}:{...seed,mm:amount(),...bevel&&{segments:count,clampOverlap:true}};
+      return loop?{...seed,count:cuts(),factor:amount()/100}:
+        {...seed,mm:amount(),...bevel&&{segments:cuts(),profile:shape(),clampOverlap:limit}};
     }
     async function render(){
       timer=null;
@@ -94,7 +111,7 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
       try{
         const op=operation();
         saving=true;version++;clearTimeout(timer);drop();feedback.textContent=feedback.title='正在应用'+meshLabels[type];
-        await request(context,{operation:op});finish();
+        await request(context,{operation:op});finish();onApplied?.(op,context);
       }catch(error){
         if(!valid())return finish();
         saving=false;message=error.message;draw();
@@ -106,46 +123,77 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
       if(e.key==='Escape'||(e.metaKey||e.ctrlKey)&&e.code==='KeyZ')return finish();
       if(e.metaKey||e.ctrlKey||e.altKey)return;
       if(e.key==='Enter'){void confirm();return;}
+      const key=e.key.toLowerCase();
+      if(bevel&&['a','p','s'].includes(key))return switchField({a:'value',p:'profile',s:'count'}[key]);
+      // C toggles overlap immediately. A following M turns a numeric suffix into cm.
+      if(bevel&&key==='c'){
+        if(e.repeat)return;
+        limit=!limit;clampKey=distance()&&/[0-9)]$/.test(digits);update();return;
+      }
+      if(clampKey&&key==='m'){digits+='c';limit=!limit;}
+      clampKey=false;
       if(e.key==='Backspace')digits=digits.slice(0,-1);
-      else if((e.key==='.'||e.key===',')&&!digits.includes('.')&&digits.length<12)digits+='.';
-      else if(/^[0-9]$/.test(e.key)&&digits.length<12)digits+=e.key;
-      else if(e.key==='-'&&type==='extrude')digits=digits.startsWith('-')?digits.slice(1):'-'+digits;
+      else if(e.key==='Delete')digits='';
+      else if(key==='='&&!digits)return;
+      else if(key==='.'||key===','){
+        if(/[.][0-9]*$/.test(digits))return;
+        digits+='.';
+      }else if(digits.length<80&&(/^[0-9()+*/-]$/.test(key)||distance()&&/^[cm]$/.test(key)))digits+=key;
       else return;
       update();
     },options);
+    const endNavigation=e=>{
+      if(navigation!==e.pointerId)return;
+      navigation=null;anchor=e;basis=null;
+    };
+    for(const name of ['pointerup','pointercancel','lostpointercapture'])window.addEventListener(name,endNavigation,options);
     window.addEventListener('pointermove',e=>{
-      if(saving)return;
+      if(saving||navigation!==null)return;
       if(!valid())return finish();
       e.stopImmediatePropagation();
       if(hover)return target(e);
-      if(!anchor){anchor=e;return;}
-      const delta=(e.clientX-anchor.clientX)-(e.clientY-anchor.clientY);
-      anchor=e;
-      if(digits||!delta)return;
-      value=clamp(value+delta*(e.shiftKey?.05:.5),loop?.01:type==='extrude'?-1e6:.001,loop?99.99:1e6);
+      const previous=anchor;anchor=e;
+      if(!previous||digits)return;
+      const dx=e.clientX-previous.clientX,dy=e.clientY-previous.clientY,fine=e.shiftKey?.1:1;
+      if(field==='count'){
+        segmentDrag+=dx*fine;
+        const n=Math.trunc(segmentDrag/12);
+        if(!n)return;
+        segmentDrag-=12*n;count=clamp(count+n,1,32);
+      }else if(field==='profile')profile=clamp(profile+dx*fine/200,.01,.99);
+      else{
+        basis??=project?.();
+        if(!basis)return;
+        const delta=meshDragDelta(type,basis,previous,dx,dy);
+        if(!delta)return;
+        value=clamp(value+delta*fine*(loop?(count+1)/2:1),loop?.01:type==='extrude'?-1e7:.001,loop?99.99:1e7);
+      }
       update();
     },options);
     window.addEventListener('pointerdown',e=>{
       if(!view.contains(e.target)&&!saving)return finish();
-      stop(e);if(saving)return;
+      if(!saving&&e.button===1){navigation=e.pointerId;return;}
+      stop(e);if(saving||navigation!==null)return;
       if(e.button===2){
         const suppress=event=>stop(event);
         window.addEventListener('contextmenu',suppress,{capture:true,once:true});
         setTimeout(()=>window.removeEventListener('contextmenu',suppress,true),500);
+        if(loop&&!hover){digits='';value=50;void confirm();return;}
         return finish();
       }
       if(e.button!==0)return;
       if(hover){
         target(e);
-        if(seed&&validInput()){count=cuts();digits='';hover=false;anchor=e;draw();}
+        if(seed&&validInput()){count=cuts();digits='';hover=false;project=frame(seed);anchor=e;draw();}
         return;
       }
       void confirm();
     },options);
     window.addEventListener('wheel',e=>{
+      if(!saving&&(!loop&&!bevel||e.ctrlKey||e.metaKey)){basis=null;return;}
       stop(e);
-      if(saving||(!loop&&!bevel)||!e.deltaY)return;
-      if(hover){if(validInput())count=cuts();digits='';}
+      if(saving||!e.deltaY)return;
+      if(hover||field==='count'){if(validInput())count=cuts();digits='';}
       count=clamp(count-Math.sign(e.deltaY),1,loop?64:32);update();
     },options);
     window.addEventListener('blur',()=>{if(!saving)finish();},options);

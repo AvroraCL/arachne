@@ -100,3 +100,33 @@ pub extern "C" fn workspace_snap_value(
     }
     clamp(offset + ((value - offset) / interval + 0.5).floor() * interval, low, high)
 }
+
+/// # Safety
+/// The caller supplies a readable UTF-8 buffer of length bytes.
+#[no_mangle]
+pub unsafe extern "C" fn mesh_distance_expression(ptr: *const u8, length: usize) -> f64 {
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, length) };
+    std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|s| crate::numeric_expression::Program::parse(s, true))
+        .and_then(|p| p.eval(f64::NAN, f64::NAN, f64::NAN))
+        .unwrap_or(f64::NAN)
+}
+
+/// Project the gesture in screen space. Axis is the projected edge (loop)
+/// or unit normal (extrusion), scale is local millimeters per CSS pixel.
+#[no_mangle]
+pub extern "C" fn mesh_drag_delta(
+    kind: u32, x: f64, y: f64, dx: f64, dy: f64, ax: f64, ay: f64, scale: f64,
+) -> f64 {
+    let length = ax.hypot(ay);
+    let delta = match kind {
+        1 if length > 1.0 => (dx * ax + dy * ay) * 100.0 / length.powi(2),
+        1 => dx * 0.25,
+        // A nearly head-on normal has no useful screen direction.
+        2 if length * scale > 50.0 => (dx * ax + dy * ay) / length * scale,
+        2 => -dy * scale,
+        _ => ((x + dx).hypot(y + dy) - x.hypot(y)) * scale,
+    };
+    if delta.is_finite() { delta } else { 0.0 }
+}

@@ -22,6 +22,14 @@ await withUVBrowser(async({base,project,page,until})=>{
   await canvas.waitFor({timeout:45000});await canvas.click();
   await canvas.press('Tab');await until(()=>ready.isEnabled(),'进入编辑模式');
   await key('3');await canvas.click();
+  await key('Control+b');await hud.waitFor();
+  await page.keyboard.type('2cms3p0.65c');
+  await until(()=>requests.some(({preview,operation:o})=>preview&&o.type==='bevel'&&o.mm===20&&
+    o.segments===3&&o.profile===.65&&o.clampOverlap===false),'倒角参数');
+  await page.keyboard.type('a10/3');
+  await until(()=>requests.some(({operation:o})=>o.mm===10/3&&o.segments===3&&o.profile===.65),'表达式宽度');
+  await key('Escape');
+  console.log('PASS M-01 metric input, A/S/P/C and arithmetic during bevel');
   assert.equal(await view.getAttribute('data-element-count'),'1');
   const offMesh={position:{x:164,y:170}};
   await canvas.hover(offMesh);await key('Control+r');await hud.waitFor({timeout:4000});

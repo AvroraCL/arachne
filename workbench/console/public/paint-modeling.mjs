@@ -1,3 +1,4 @@
+import {gestureFrame} from './mesh-gesture-frame.mjs';
 import {bindCage} from './model-subdivision-cage.mjs';
 import {modelRaycast} from './model-picking.mjs';
 import {transformValues} from './last-transform.mjs';
@@ -2021,6 +2022,13 @@ export function createPaintModeling(report, project = {}) {
       if(!canEditSelection()||!selected.size||topologyState!=='ready')return null;
       const parts=componentParts();
       return parts?.length?{type:'deleteElements',node:object.userData.modelingId,mode:element,parts}:null;
+    },
+    gestureFrame(op){
+      const mesh=meshes.find(m=>ownerOf(m)?.userData.modelingId===op.node&&
+        Number(m.userData.original.userData.modelingPrimitive?.split(':')[1])===op.primitive);
+      if(!mesh)return null;
+      const frame=gestureFrame(mesh,op,op.type==='loop'?null:selectionCenter('median'));
+      return ()=>frame(context.getCamera(),context.canvas.getBoundingClientRect());
     },
     meshOperation(type,implicit=false){
       if(!active||!object||gesture||saving||pendingOperation)return null;
