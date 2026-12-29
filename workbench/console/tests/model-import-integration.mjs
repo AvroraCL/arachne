@@ -771,6 +771,15 @@ async function verifySourceModelExport(texturedFile){
   }finally{await page.close();}
 }
 
+// Modeling uses C for circle selection and M for Move to Collection.
+async function chooseModelingChannel(page,name){
+  const shading=page.getByRole('button',{name:'着色设置',exact:true});
+  await shading.click();
+  await page.getByRole('button',{name:'视口材质通道',exact:true}).click();
+  await page.getByRole('option',{name,exact:true}).click();
+  if(await shading.getAttribute('aria-expanded')==='true')await shading.click();
+}
+
 async function verifyOriginalTextureChannels(texturedFile){
   const created=await fetch(origin+'/api/projects/model-import?material=1',{
     method:'POST',headers:{'Content-Type':'model/gltf-binary',Origin:origin},body:await fs.readFile(texturedFile)
@@ -810,8 +819,8 @@ async function verifyOriginalTextureChannels(texturedFile){
     assert.ok(channels.includes('normal')&&channels.includes('ao')&&channels.includes('alpha')&&channels.includes('emission'),JSON.stringify(channels));
     const result={},primary={};
     const frontX=Math.floor(box.x+box.width*.55),frontY=Math.floor(box.y+box.height*.48);
-    for(const channel of channels.filter(Boolean)){
-      await canvas.press('c');
+    for(const channel of channels.filter(Boolean).reverse()){
+      await canvas.press('Shift+c');
       await viewport.and(page.locator('[data-inspected-channel="'+channel+'"]')).waitFor();
       result[channel]=await pixelAt(page,x,y);
       if(['metallic','roughness','ao'].includes(channel))primary[channel]=await pixelAt(page,frontX,frontY);
@@ -829,6 +838,8 @@ async function verifyOriginalTextureChannels(texturedFile){
     assert.ok(result.normal.every((v,i)=>Math.abs(v-[163,128,250][i])<=1),JSON.stringify(result));
     assert.ok(result.alpha[0]>0&&result.alpha[0]<128,JSON.stringify(result));
     assert.deepEqual(result.alpha,gray(result.alpha[0]));
+    await chooseModelingChannel(page,'环境遮蔽');
+    await viewport.and(page.locator('[data-inspected-channel=ao]')).waitFor();
     await page.mouse.click(frontX,frontY);
     await page.locator('.object-property-editor').getByRole('button',{name:'查看图层属性'}).click();
     const ao=page.locator('.property-editor-material').getByLabel('环境遮蔽',{exact:true});
@@ -840,7 +851,7 @@ async function verifyOriginalTextureChannels(texturedFile){
     assert.deepEqual(await pixelAt(page,x,y),result.ao);
     await page.locator('.paint-menu summary').getByText('编辑',{exact:true}).click();await page.locator('#undo').click();
     await primaryShows(102);
-    await canvas.press('m');
+    await chooseModelingChannel(page,'完整材质');
     console.log('PASS original material textures, UV transform, PBR factors and data-channel display',JSON.stringify(result));
   }finally{await page.close();}
 }
@@ -887,7 +898,7 @@ async function verifyObjectMaterialNavigation(id){
     await page.mouse.click(x,y);
     assert.equal(await inspector.getByLabel('模型材质粗糙度').inputValue(),'0.6');
     const canvas=viewport.locator('canvas').first();
-    await canvas.press('c');await canvas.press('c');await canvas.press('c');
+    await chooseModelingChannel(page,'粗糙度');
     await viewport.and(page.locator('[data-inspected-channel=roughness]')).waitFor();
     assert.deepEqual(await pixelAt(page,x,y),[153,153,153]);
     await roughness.scrollIntoViewIfNeeded();
@@ -917,12 +928,7 @@ async function verifyObjectMaterialNavigation(id){
     await page.keyboard.press('Control+Shift+z');
     await until(async()=>await roughness.inputValue()==='0.2',5000);
     assert.deepEqual(await pixelAt(page,x,y),[51,51,51]);
-    // M opens Move to Collection when a modeling object is selected.
-    const shading=page.getByRole('button',{name:'着色设置',exact:true});
-    await shading.click();
-    await page.getByRole('button',{name:'视口材质通道',exact:true}).click();
-    await page.getByRole('option',{name:'完整材质',exact:true}).click();
-    if(await shading.getAttribute('aria-expanded')==='true')await shading.click();
+    await chooseModelingChannel(page,'完整材质');
     await viewport.and(page.locator('[data-inspected-channel]')).waitFor({state:'hidden'});
     await page.locator('.paint-menu summary').getByText('编辑',{exact:true}).click();
     await page.locator('#undo').click();
