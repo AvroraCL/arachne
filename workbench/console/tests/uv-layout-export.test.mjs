@@ -101,3 +101,29 @@ test('a cached guide keeps the export writer’s clipped coordinates and split o
   const inner=packedGuide(points,[lines[0]],page,size);
   assert.throws(()=>packedGuideSVG(inner,true,()=>{}),/没有岛边界/);
 });
+
+test('UDIM grid-aligned edges follow only the selected incident faces of a crossing island',async()=>{
+  const {uvWireTopology}=await import('../public/uv-topology.mjs');
+  for(const [vertices,pages] of [
+    [[[1,.25],[1,.75],[.5,.5],[1.5,.5]],[1001,1002]],
+    [[[.25,0],[.75,0],[.5,.5],[.5,-.5]],[1001,1011]]
+  ]){
+    const layout=[{vertices,corners:[0,1,2,1,0,3],islands:[0,0]}];
+    const full=uvTopology(layout),wire=uvWireTopology(layout);
+    for(const [face,page] of pages.entries()){
+      const picked=selectionEdges(full,{mode:2,ids:new Set([face]),outline:true});
+      const sheets=layoutEdges(full,undefined,picked);
+      assert.deepEqual([...sheets.keys()],[page]);
+      assert.equal(sheets.get(page).length,3);
+      for(const version of [full,wire]){
+        const all=layoutEdges(version);
+        assert.equal(all.get(page).length,3);
+        assert.ok(all.get(page).includes(version.edges[0]));
+      }
+    }
+    const shared=selectionEdges(full,{mode:1,ids:new Set([0])});
+    assert.deepEqual([...layoutEdges(full,undefined,shared).keys()].sort(),pages);
+    const outline=selectionEdges(full,{mode:2,ids:new Set([0,1]),outline:true});
+    for(const lines of layoutEdges(full,undefined,outline).values())assert.equal(lines.length,2);
+  }
+});

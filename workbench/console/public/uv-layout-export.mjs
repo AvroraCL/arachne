@@ -1,4 +1,5 @@
 import {downloadTexture} from './texture-output.mjs';
+import {uvBorderSide} from './uv-topology.mjs';
 import {uvSVGPaths} from './uv-selection-geometry.mjs';
 import {layoutEdges,pageDimensions,tileOrigin} from './uv-page-navigation.mjs';
 
@@ -12,19 +13,26 @@ export function selectionEdges(mesh,{mode,ids,outline}){
   // An edge belongs to both incident faces even though the mesh retains
   // just the first incident face. Counting selected triangles also keeps a
   // hole boundary while dropping the line between two selected faces.
-  const selected=new Map(),n=mesh.points.length;
+  const selected=new Map(),sides=new Map(),n=mesh.points.length;
   const key=(a,b)=>Math.min(a,b)*n+Math.max(a,b);
   for(const t of mesh.triangles)if(ids.has(t.face)){
     const v=t.ids;
     for(let i=0;i<3;i++){
       const k=key(v[i],v[(i+1)%3]);
       selected.set(k,(selected.get(k)??0)+1);
+      const side=uvBorderSide(mesh.points[v[i]],mesh.points[v[(i+1)%3]],mesh.points[v[(i+2)%3]]);
+      if(side)sides.set(k,(sides.get(k)??0)|side);
     }
   }
-  return edges.filter(({ids:[a,b]})=>{
-    const count=selected.get(key(a,b));
-    return outline?count===1:!!count;
-  });
+  const result=[];
+  for(const edge of edges){
+    const k=key(...edge.ids),count=selected.get(k);
+    if(!count||outline&&count!==1)continue;
+    // Selected faces can own just one side of a two-tile border.
+    const side=edge.tileSides&&sides.get(k);
+    result.push(side&&side!==edge.tileSides?{...edge,tileSides:side}:edge);
+  }
+  return result;
 }
 
 // Draw only this page's edges, in its own pixel grid. Canvas clips the

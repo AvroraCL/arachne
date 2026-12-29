@@ -8,6 +8,17 @@ export function uvTopology(layout){return topology(layout,false);}
 // vertices, resolve 3D aliases or select individual faces and triangles.
 export function uvWireTopology(layout){return topology(layout,true);}
 
+// A chart can cross a UDIM boundary while a particular edge lies exactly
+// on it. Retain which side the incident triangles occupy (1 below the
+// coordinate, 2 above it), including in the lighter wire-only topology.
+export function uvBorderSide(a,b,other){
+  let axis;
+  if(a[0]===b[0]&&a[0]>0&&Number.isInteger(a[0]))axis=0;
+  else if(a[1]===b[1]&&a[1]<=0&&Number.isInteger(a[1]))axis=1;
+  else return 0;
+  return other[axis]<a[axis]?1:other[axis]>a[axis]?2:0;
+}
+
 function topology(layout,wireOnly){
   const points=[],edges=[],faces=[],islands=[],triangles=[],nodes=[],links=new Map();
   for(const part of layout){
@@ -29,9 +40,11 @@ function topology(layout,wireOnly){
         islands[island].add(a);
         if(a===b)continue;
         const key=Math.min(a,b)*part.vertices.length+Math.max(a,b);
-        const edge=byEdge.get(key);
+        let edge=byEdge.get(key);
         if(edge){edge.boundary=false;if(edge.face===face)edge.internal=true;}
-        else byEdge.set(key,{ids:[a,b],face,island,boundary:true});
+        else{edge={ids:[a,b],face,island,boundary:true};byEdge.set(key,edge);}
+        const side=uvBorderSide(points[a],points[b],points[ids[(j+2)%3]]);
+        if(side)edge.tileSides=(edge.tileSides??0)|side;
       }
     }
     for(const edge of byEdge.values())if(!edge.internal)edges.push(edge);

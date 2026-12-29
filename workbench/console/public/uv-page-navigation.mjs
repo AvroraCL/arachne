@@ -29,7 +29,7 @@ function chartPages(mesh){
     for(const edge of mesh.edges??[]){
       if(ids[edge.island])continue;
       const [a,b]=edge.ids;
-      crossed(mesh.points[a],mesh.points[b],n=>occupied.add(n));
+      crossed(mesh.points[a],mesh.points[b],edge.tileSides,n=>occupied.add(n));
     }
   }
   const result={version:mesh.positionVersion,ids,occupied};
@@ -92,7 +92,7 @@ export function pageDimensions(layout,page,base){
 // Partition only straddling edges. A line may cross a page without either
 // endpoint being in it. Its midpoint between successive grid crossings
 // identifies that page; exact border edges of whole charts stay with them.
-function crossed(first,last,emit){
+function crossed(first,last,sides,emit){
   if(!validUVVertex(...first,true)||!validUVVertex(...last,true))return;
   const stops=[0,1];
   for(const axis of [0,1]){
@@ -104,6 +104,17 @@ function crossed(first,last,emit){
     if(stops[i]-stops[i-1]<1e-12)continue;
     const t=(stops[i]+stops[i-1])/2;
     const [x,y]=first.map((a,j)=>a+t*(last[j]-a));
+    // For an edge on an integer grid line the midpoint alone is ambiguous.
+    // Sample inside each owning tile, leaving the exported endpoints exact.
+    if(sides){
+      const vertical=first[0]===last[0];
+      for(const side of [1,2])if(sides&side){
+        const offset=side===1?-.5:.5;
+        const tile=vertical?udimAt(x+offset,y):udimAt(x,y+offset);
+        if(tile)emit(tile.number);
+      }
+      continue;
+    }
     const tile=udimAt(x,y)??udimAt(x-1e-8,y+1e-8);
     if(tile)emit(tile.number);
   }
@@ -122,7 +133,7 @@ export function layoutEdges(mesh,only,edges=mesh.edges,occupied){
     if(page)add(page,edge);
     else{
       const [a,b]=edge.ids;
-      crossed(mesh.points[a],mesh.points[b],n=>add(n,edge));
+      crossed(mesh.points[a],mesh.points[b],edge.tileSides,n=>add(n,edge));
     }
   }
   return pages;
