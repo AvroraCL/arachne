@@ -3,11 +3,12 @@
 mod bake;
 mod material;
 mod names;
+use arachne_paint::new_output::write_new;
 use glam::Vec3;
 use mmd_anim::format::{self, PmxParsedModel};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, fs, io::BufWriter, path::Path};
+use std::{collections::BTreeMap, fs, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const SCALE: f32 = 0.08;
@@ -225,12 +226,19 @@ pub fn run(dir: &Path) -> Result<()> {
         .iter()
         .filter(|m| !m.material_offsets.is_empty() || !m.uv_offsets.is_empty())
         .count());
-    for (file, value) in [("mesh.json", parts), ("clip.json", clip)] {
-        let mut out = BufWriter::new(fs::File::create_new(dir.join(file))?);
-        serde_json::to_writer(&mut out, &value)?;
-        std::io::Write::flush(&mut out)?;
-    }
+    write_import(dir, &parts, &clip)?;
     println!("{report}");
+    Ok(())
+}
+
+// A clip without its mesh (or vice versa) is not a usable import.
+fn write_import(dir: &Path, mesh: &impl serde::Serialize, clip: &impl serde::Serialize) -> Result<()> {
+    let path = dir.join("mesh.json");
+    write_new(&path, |out| Ok(serde_json::to_writer(out, mesh)?))?;
+    if let Err(error) = write_new(&dir.join("clip.json"), |out| Ok(serde_json::to_writer(out, clip)?)) {
+        let _ = fs::remove_file(path);
+        return Err(error);
+    }
     Ok(())
 }
 
@@ -250,10 +258,53 @@ pub fn texture(dir: &Path, index: &str, ext: &str) -> Result<()> {
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(512 * 1024 * 1024);
     reader.limits(limits);
-    let mut file = BufWriter::new(fs::File::create_new(dir.join(format!("decoded-{i}.png")))?);
-    reader
-        .decode()?
-        .write_to(&mut file, image::ImageFormat::Png)?;
-    std::io::Write::flush(&mut file)?;
-    Ok(())
+    write_new(&dir.join(format!("decoded-{i}.png")), |file| {
+        Ok(reader.decode()?.write_to(file, image::ImageFormat::Png)?)
+    })
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::*;
+
+    #[test]
+    fn failed_texture_decode_can_retry_and_never_truncates_existing_files() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("arachne-mmd-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir)?;
+        let input = dir.join("attachment-0");
+        let output = dir.join("decoded-0.png");
+        for (ext, format) in [("bmp", image::ImageFormat::Bmp), ("tga", image::ImageFormat::Tga)] {
+            let mut data = std::io::Cursor::new(Vec::new());
+            image::RgbImage::from_pixel(3, 2, image::Rgb([10, 17, 88])).write_to(&mut data, format)?;
+            let bytes = data.into_inner();
+            fs::write(&input, &bytes[..bytes.len() / 2])?;
+            assert!(texture(&dir, "0", ext).is_err());
+            assert!(!output.exists());
+            fs::write(&input, bytes)?;
+            texture(&dir, "0", ext)?;
+            let saved = fs::read(&output)?;
+            assert_eq!(image::load_from_memory(&saved)?.to_rgb8().into_raw(), [10, 17, 88].repeat(6));
+            assert!(texture(&dir, "0", ext).is_err());
+            assert_eq!(fs::read(&output)?, saved);
+            fs::remove_file(&output)?;
+        }
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn failure_on_second_output_rolls_back_only_the_new_mesh() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("arachne-mmd-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir)?;
+        let clip = dir.join("clip.json");
+        fs::write(&clip, b"keep")?;
+        assert!(write_import(&dir, &[1], &[2]).is_err());
+        assert!(!dir.join("mesh.json").exists());
+        assert_eq!(fs::read(&clip)?, b"keep");
+        fs::remove_file(&clip)?;
+        write_import(&dir, &[1], &[2])?;
+        assert_eq!(fs::read(&clip)?, b"[2]");
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
 }

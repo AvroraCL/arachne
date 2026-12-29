@@ -10,13 +10,14 @@ pub(crate) use orientation::oriented_rows;
 use crate::asset_png::{stage_asset, Asset};
 use crate::document_png::encode_scanlines;
 use crate::glb_image::{checked_size, Image, ImageMetadata, UNSUPPORTED};
+use crate::new_output::write_new;
 use indexmap::IndexMap;
 use png::ColorType;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::borrow::Cow;
-use std::fs::{self, File, OpenOptions};
-use std::io::{BufReader, BufWriter, Write};
+use std::fs::{self, File};
+use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -135,18 +136,6 @@ pub(crate) fn source_coordinates(orientation: u8, [w, h]: [usize; 2], x: usize, 
 pub(crate) fn image_orientation(tags: &ImageMetadata) -> u8 {
     tags.exif.as_deref().and_then(exif_orientation)
         .or_else(|| tags.xmp.as_deref().and_then(xmp_orientation)).unwrap_or(1)
-}
-
-// A failed conversion must not block a retry at the same destination.
-// Only remove files created by this invocation, after closing them on Windows.
-pub(crate) fn write_new(path: &Path, encode: impl FnOnce(&mut BufWriter<File>) -> Result<()>) -> Result<()> {
-    let mut out = BufWriter::new(OpenOptions::new().write(true).create_new(true).open(path)?);
-    let result = encode(&mut out).and_then(|()| Ok(out.flush()?));
-    drop(out);
-    if result.is_err() {
-        let _ = fs::remove_file(path);
-    }
-    result
 }
 
 fn write_image(output: impl Write, image: &Image, color: ColorType, tags: ImageMetadata) -> Result<()> {
