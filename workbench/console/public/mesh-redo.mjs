@@ -54,26 +54,29 @@ export function createMeshRedo(stage,signal,{origin,request,preview,focus},editT
     form.append(status,submit);current.append(form);
     const values=()=>({...op,...Object.fromEntries(fields.map(([input,k])=>[input.name,
       input.type==='checkbox'?input.checked:input.valueAsNumber/k]))});
-    current.ontoggle=()=>{if(!current.open&&current===panel){reset();form.reset();status.textContent='';}};
+    let saving=false;
+    current.ontoggle=()=>{if(!current.open&&current===panel){reset();form.reset();submit.disabled=saving;status.textContent='';}};
     form.oninput=()=>{
-      if(submit.disabled||current!==panel)return;
-      reset();status.textContent='';
+      if(saving||current!==panel)return;
+      reset();status.textContent='';submit.disabled=true;
       if(!form.checkValidity())return;
       const token=version,operation=values();
       timer=setTimeout(async()=>{
         try{
           const result=await request(at,{operation,index,preview:true});
-          if(version===token&&current===panel&&current.open)cleanup=preview(operation,result.parts);
-        }catch(e){if(version===token)status.textContent=e.message;}
+          if(version===token&&current===panel&&current.open){
+            cleanup=preview(operation,result.parts);submit.disabled=false;
+          }
+        }catch(e){if(version===token)status.textContent='预览失败　'+e.message;}
       },95);
     };
     form.onsubmit=async e=>{
       e.preventDefault();if(submit.disabled||current!==panel)return;
-      const operation=values();reset();submit.disabled=true;
+      const operation=values();reset();saving=submit.disabled=true;
       try{
         const saved=await request(at,{index,operation});
         if(!signal.aborted){show(operation,saved);focus();}
-      }catch(error){status.textContent=error.message;submit.disabled=false;}
+      }catch(error){status.textContent=error.message;saving=submit.disabled=false;}
     };
     current.onkeydown=e=>{
       if(e.defaultPrevented)return;

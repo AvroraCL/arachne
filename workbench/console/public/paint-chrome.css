@@ -82,6 +82,8 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 }
 .editor-preview-status:has(>.mesh-feedback:not([hidden]))>:is(.editor-message,.editor-shortcut-hints){display:none}
 .editor-preview-status>.mesh-feedback{color:#ddd}
+.editor-preview-status>.mesh-feedback[data-error]{color:#ffb68c}
+.editor-preview-status:has(>.mesh-feedback[data-error])>.editor-status-value{display:none}
 .area-header .library-bar{padding:0;border:0;flex-wrap:nowrap;background:transparent}
 #workspace :is(.editor-toolbar:not(.area-header-controls),#surface-tools){
   background:var(--chrome-panel-title);border:0;border-bottom:1px solid var(--chrome-line);

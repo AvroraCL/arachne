@@ -26,8 +26,13 @@ export function createMeshOperationDialog({request,preview,focus}){
   document.body.append(dialog);
   const form=dialog.querySelector('form'),content=form.querySelector('.paint-form-content'),status=form.querySelector('[role=alert]');
   let origin,source,index,objects,version=0,pending=false,clear=null,fields={};
-  let countTimer,countInFlight=false,countQueued=false;
-  function resetPreview(){clearTimeout(countTimer);countQueued=false;version++;clear?.();clear=null;status.title='';status.textContent='';}
+  const submit=form.querySelector('[type=submit]');
+  let countTimer,countInFlight=false,countQueued=false,failedPreview=false;
+  function resetPreview(){
+    if(failedPreview){failedPreview=false;submit.disabled=false;}
+    clearTimeout(countTimer);countQueued=false;version++;clear?.();clear=null;
+    status.title='';status.textContent='';
+  }
   function field(name,text,input){
     const label=document.createElement('label');label.append(text,input);content.append(label);fields[name]=input;return input;
   }
@@ -284,7 +289,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     return {operation:op,index,move:Number(fields.move?.value??0),beforeModifiers:fields.scope?.value==='source',recoverSelection:fields.recover?.checked===true,useCurrentMesh:fields.reset?.checked===true};
   }
   async function apply(isPreview){
-    if(!source||pending||!form.reportValidity())return;
+    if(!source||pending||(!isPreview&&submit.disabled)||!form.reportValidity())return;
     resetPreview();const token=version;
     try{
       const body=payload();pending=isPreview?'preview':'save';
@@ -303,7 +308,8 @@ export function createMeshOperationDialog({request,preview,focus}){
       else dialog.close();
     }catch(e){
       if(token===version){
-        status.textContent=e.message;
+        failedPreview=isPreview;
+        status.textContent=(isPreview?'预览失败　':'')+e.message;
         if(index!=null&&!fields.recover&&e.message.includes('可保留')){
           const input=document.createElement('input');input.type='checkbox';
           field('recover','仅重放仍存在的面（跳过缺失项）',input);
@@ -313,7 +319,10 @@ export function createMeshOperationDialog({request,preview,focus}){
         }
       }
     }
-    finally{if(token===version){pending=false;for(const el of form.elements)el.disabled=false;}}
+    finally{if(token===version){
+      pending=false;for(const el of form.elements)el.disabled=false;
+      submit.disabled=failedPreview;
+    }}
   }
   async function updateCount(){
     if(countInFlight){countQueued=true;return;}

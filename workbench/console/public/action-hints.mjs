@@ -18,6 +18,8 @@ const brush=[['右键','快捷笔刷'],['[ / ]','笔刷大小'],['X','交换颜�
 const actions={
   meshBevel:[...meshAccept,['滚轮','调整段数'],['A','宽度'],['S','段数'],['P','轮廓'],['C','限制重叠'],['中键','旋转']],
   meshDistance:[...meshAccept,['数字','输入数值']],
+  meshFailed:[['鼠标','调整参数'],['Backspace','回删'],['Delete','清空输入'],['Esc','取消']],
+  meshSaving:[],
   meshInvalid:[['Backspace','回删'],['Esc','取消']],
   meshLoopSearch:[['滚轮','切割次数'],['数字','输入次数'],['Esc','取消']],
   meshLoopPick:[['左键','开始滑移'],['滚轮','切割次数'],['数字','输入次数'],['Enter','居中切割'],['Esc','取消']],
