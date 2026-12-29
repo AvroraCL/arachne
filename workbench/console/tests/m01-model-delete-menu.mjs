@@ -31,8 +31,40 @@ await withUVBrowser(async({base,project,page,until})=>{
   await canvas.press('x');await item('仅面（保留边）').click();
   await until(async()=> (await read()).revision===before.revision+3,'仅面删除');
   assert.equal(requests.at(-1).operation.keepEdges,true);
-  await canvas.waitFor();await canvas.hover();await canvas.press('Control+z');
-  await until(async()=> (await read()).revision===before.revision+4,'撤销仅面');
+  await canvas.waitFor();await until(()=>ready.isEnabled(),'仅面后继续编辑');
+  const count=async()=>Number(await view.getAttribute('data-element-count'));
+  await canvas.hover();await canvas.press('2');await canvas.press('a');
+  assert.ok(await count()>1);
+  const lines=await count();
+  await canvas.press('/');await canvas.press('Alt+a');
+  const bounds=await canvas.boundingBox();
+  for(const offset of [0,-.08,.08,-.16,.16,-.24,.24]){
+    await canvas.click({position:{x:bounds.width*(.5+offset),y:bounds.height*.5}});
+    if(await count()===1)break;
+  }
+  assert.equal(await count(),1);
+  await canvas.press('/');
+  await canvas.press('r');await canvas.press('3');await canvas.press('Escape');
+  assert.equal((await read()).revision,before.revision+3);
+  await canvas.press('a');
+  for(const k of ['g','x','0','.','0','1','Enter'])await canvas.press(k);
+  await until(async()=> (await read()).revision===before.revision+4&&await ready.isEnabled(),'移动松散边');
+  assert.equal(requests.at(-1).operation.type,'editLooseEdges');
+  assert.equal(requests.at(-1).operation.mode,'move');
+  assert.equal(await count(),lines);
+  console.log('PASS M-01 wire pick, cancel rotation and move',lines);
+  await page.reload({waitUntil:'domcontentloaded'});await canvas.waitFor({timeout:45000});
+  await until(()=>ready.isEnabled(),'重开松散边编辑');
+  await canvas.hover();await canvas.press('1');await canvas.press('a');
+  assert.ok(await count()>0);console.log('PASS M-01 reopened wire vertices',await count());
+  await canvas.press('2');assert.equal(await count(),lines);
+  await canvas.press('Delete');
+  await until(async()=> (await read()).revision===before.revision+5,'删除松散边');
+  assert.equal(requests.at(-1).operation.mode,'edge');
+  for(const n of [6,7,8]){
+    await canvas.waitFor();await canvas.hover();await canvas.press('Control+z');
+    await until(async()=> (await read()).revision===before.revision+n,'撤销 '+n);
+  }
   assert.deepEqual((await read()).source.files,before.source.files);
   console.log('PASS M-01 mixed-mode delete faces only and undo');
 });

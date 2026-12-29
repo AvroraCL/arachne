@@ -121,7 +121,7 @@ export function uvEditPicks(snapshot,meshes,toCorners){
     const geometry=meshes[index]?.geometry;
     if(!geometry)return null;
     const indices=geometry.index?.array;
-    if(!indices)continue;
+    if(!indices||meshes[index].userData?.wire)continue;
     let map=indices;
     if(toCorners){
       map=first.get(index);

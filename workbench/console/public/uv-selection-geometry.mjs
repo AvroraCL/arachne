@@ -1861,6 +1861,7 @@ export const uvSVGPaths=(size,offset,edges)=>projectReply('uv_svg_paths',[...siz
 export const layoutMarking=request=>projectJSON('layout_marking',request);
 export const planArrangement=request=>projectJSON('plan_arrangement',request);
 export const planMeshFaces=request=>projectJSON('plan_mesh_faces',request);
+export const looseEdges=request=>projectJSON('loose_edges',request);
 export const modelTools=request=>projectJSON('model_tools',request);
 export const geometryGraph=request=>projectJSON('geometry_graph',request);
 export const geometryNodes=request=>projectJSON('geometry_nodes',request);
