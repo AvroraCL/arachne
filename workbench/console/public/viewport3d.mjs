@@ -2131,9 +2131,22 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
     maskPreview.needsUpdate=true;request();
   }
+  // Inspection covers the whole model, including channels present only on
+  // a secondary material. Cache immutable saved stacks between view updates.
+  const slotInspectionChannels=new WeakMap();
   function inspectionChannels(paint){
-    const painted=activePaintChannels(paint);
-    return Object.keys(channelSpecs).filter(key=>painted.includes(key)||sourceChannels.has(key)||textureLayout(doc,doc.source.material).tiles.some(t=>t.maps?.[key]));
+    const channels=new Set([...activePaintChannels(paint),...sourceChannels]);
+    for(const [name,stack] of Object.entries(paint.textureSets??{})){
+      if(!materials.has(name))continue;
+      let active=slotInspectionChannels.get(stack);
+      if(!active){active=activePaintChannels(stack);slotInspectionChannels.set(stack,active);}
+      for(const key of active)channels.add(key);
+    }
+    for(const [name,layout] of Object.entries(paint.textureLayout??{})){
+      if(!materials.has(name))continue;
+      for(const tile of layout.tiles)for(const key of Object.keys(tile.maps??{}))channels.add(key);
+    }
+    return Object.keys(channelSpecs).filter(key=>channels.has(key));
   }
   function clearChannelPreview(){
     inspectionMap?.dispose();inspectionMap=null;inspectionChannel='';
