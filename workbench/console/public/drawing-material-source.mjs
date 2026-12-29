@@ -27,10 +27,10 @@ export function drawingCopyPlan(paint,source){
   const mask=source.kind==='mask',spec=channelSpecs[source.channel];
   const colorSpace=mask||spec.type!=='color'?'linear':paint.workingColorSpace||'srgb';
   const name=source.name.slice(0,80)+' '+(mask?'蒙版':spec.name)+' 副本';
-  const patch={name,width,height,colorSpace,...(asset.bitDepth===16?{bitDepth:16}:{})};
+  const patch={name,width,height,colorSpace};
   const [left,top,w,h]=documentFrame(patch),layerId=crypto.randomUUID();
   return {documentId,layerId,operations:[
-    {op:'image',action:'create',documentId,patch},
+    {op:'image',action:'create',documentId,patch,sourceAsset:source.id},
     {op:'image',action:'addLayer',documentId,layerId:crypto.randomUUID(),kind:'image',
       patch:{name,asset:source.id,x:(left+w/2)/editingSide,y:(top+h/2)/editingSide,scale:Math.max(w,h)/editingSide}},
     {op:'image',action:'addLayer',documentId,layerId,kind:'pixel'}

@@ -413,7 +413,26 @@ function requireUnlocked(layers,...items){
     if(owner)throw lockedError(owner);
   }
 }
+// Project asset records, including those in older projects, omit PNG depth.
+// Resolve it only when opening that immutable original as a drawing copy.
+function drawingCopyOperation(doc,{sourceAsset,...operation}){
+  const entry=sha256(sourceAsset)&&asset(doc,sourceAsset);
+  const {width,height}=fields(operation.patch,['name','width','height','colorSpace']);
+  if(!entry||entry.file!=='paint-'+sourceAsset+'.png'||entry.width!==width||entry.height!==height)
+    throw Error('绘制副本的原图或尺寸无效');
+  const header=Buffer.alloc(25);
+  const fd=fs.openSync(assetPath(doc,sourceAsset),fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+  try{
+    if(fs.readSync(fd,header,0,header.length,0)!==header.length||
+      header.toString('hex',0,16)!=='89504e470d0a1a0a0000000d49484452'||
+      header.readUInt32BE(16)!==width||header.readUInt32BE(20)!==height||![1,2,4,8,16].includes(header[24]))
+      throw Error('绘制副本的原图格式或尺寸无效');
+    if(header[24]===16)operation.patch={...operation.patch,bitDepth:16};
+  }finally{fs.closeSync(fd);}
+  return operation;
+}
 function applyImageOperation(doc,operation){
+  if(operation.action==='create'&&operation.sourceAsset!==undefined)operation=drawingCopyOperation(doc,operation);
   const clone=operation.action==='stroke'?operation.stroke?.clone:undefined;
   if(clone?.asset!==undefined)registerImageSnapshot(doc,clone.asset,'像素取样');
   if(clone?.backdrop!==undefined)registerImageSnapshot(doc,clone.backdrop,'修复画笔目标取样');
