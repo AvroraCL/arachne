@@ -88,18 +88,34 @@ fn exif_orientation(data: &[u8]) -> Option<u8> {
     let count = short(ifd.get(..2)?) as usize;
     for entry in ifd[2..].chunks_exact(12).take(count) {
         if short(entry) == 274 && short(&entry[2..]) == 3 && long(entry[4..8].try_into().ok()?) == 1 {
-            return u8::try_from(short(&entry[8..])).ok();
+            return u8::try_from(short(&entry[8..])).ok().filter(|n| (1..=8).contains(n));
         }
     }
     None
 }
 
 fn xmp_orientation(data: &[u8]) -> Option<u8> {
-    const MARKER: &[u8] = b"tiff:Orientation";
-    data.windows(MARKER.len() + 3).find_map(|entry| {
-        let rest = entry.strip_prefix(MARKER)?;
-        let value = rest.strip_prefix(b"=\"").or_else(|| rest.strip_prefix(b">"))?[0];
-        value.is_ascii_digit().then(|| value - b'0')
+    const TAG: (&str, &str) = ("http://ns.adobe.com/tiff/1.0/", "Orientation");
+    // Prefixes, quote styles and whitespace vary between photo editors.
+    // Do not treat comments or the first digit of a malformed value as a tag.
+    if data.len() > 1024 * 1024 {
+        return None;
+    }
+    let xml = std::str::from_utf8(data).ok()?.trim_end_matches('\0');
+    if !xml.contains(TAG.1) {
+        return None;
+    }
+    let doc = roxmltree::Document::parse_with_options(
+        xml,
+        roxmltree::ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: 4096,
+            ..Default::default()
+        },
+    ).ok()?;
+    doc.descendants().filter(|node| node.is_element()).find_map(|node| {
+        let value = if node.has_tag_name(TAG) { node.text() } else { node.attribute(TAG) }?;
+        value.trim().parse::<u8>().ok().filter(|n| (1..=8).contains(n))
     })
 }
 
@@ -338,6 +354,29 @@ mod tests {
     use super::*;
     use crate::document_png::glb_png_rgba;
     use image_webp::{ColorType as WebpColor, WebPEncoder};
+
+    #[test]
+    fn orientation_respects_valid_exif_then_namespaced_xmp() {
+        let xmp = |body: &str| format!(
+            r#"<x xmlns:photo="http://ns.adobe.com/tiff/1.0/">{body}</x>"#
+        ).into_bytes();
+        let mut tags = ImageMetadata {
+            exif: Some(vec![b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0,
+                0x12, 1, 3, 0, 1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]),
+            xmp: Some(xmp("<d photo:Orientation = '6' />")),
+            ..Default::default()
+        };
+        assert_eq!(image_orientation(&tags), 3);
+        tags.exif.as_mut().unwrap()[18] = 0;
+        assert_eq!(image_orientation(&tags), 6);
+        tags.xmp = Some(xmp("<photo:Orientation> 8 </photo:Orientation>"));
+        assert_eq!(image_orientation(&tags), 8);
+        for body in [r#"<!-- tiff:Orientation="6" -->"#, "<d photo:Orientation='60'/>",
+            "<photo:Orientation>9</photo:Orientation>", "<d Orientation='3'/>"] {
+            tags.xmp = Some(xmp(body));
+            assert_eq!(image_orientation(&tags), 1);
+        }
+    }
 
     #[test]
     fn rejected_batch_can_retry_and_preserves_borrowed_png_and_existing_files() -> Result<()> {
