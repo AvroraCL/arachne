@@ -191,7 +191,8 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
   if(type==='weld'&&(!vertices?.length||!Number.isFinite(mm)||mm<=0))throw Error('请选择顶点并输入大于零的合并距离');
   const uniqueMaterial=operation.uniqueMaterial===true;
   const op={type,node,primitive,triangles:selection,edge,vertices,mm,factor,count,axis,cutter,segments,uniqueMaterial,uvLayout:4};
-  Object.assign(op,modifierParameters(operation));
+  const params=modifierParameters(operation,request.preview?request.geometryViewer:undefined);
+  Object.assign(op,params);
   if(modifiers.includes(type)){
     const flags=modifierFlags(operation.display??steps[index]?.display);
     if(flags)op.display=flags;
@@ -290,7 +291,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     const rowEdit=preservesRows(old,{...op,disabled:operation.disabled===true},request.move)&&stableTail(steps,index);
     const stable=rowEdit||type==='setNormals'||type==='weightedNormals'&&!request.move||type==='inset'&&!!old.individual===!!op.individual||type==='loop'&&(count??1)===(old.count??1)||type==='extrude'&&(old.method??'region')===op.method&&Math.sign(mm)===Math.sign(old.mm);
     collectDependencies(steps,index,rebind,stable);
-    steps[index]={...old,mm,factor,count,axis,cutter,segments,uniqueMaterial,...modifierParameters(operation)};
+    steps[index]={...old,mm,factor,count,axis,cutter,segments,uniqueMaterial,...params};
     if(op.materialStep)steps[index].materialStep=op.materialStep;
     else if(!uniqueMaterial)delete steps[index].materialStep;
     if(type==='vertexBevel')steps[index].roundCorners=true;

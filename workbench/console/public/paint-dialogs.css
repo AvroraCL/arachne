@@ -445,3 +445,4 @@
 .gn-table table{border-collapse:collapse;font-variant-numeric:tabular-nums;white-space:nowrap;width:100%}
 .gn-table :is(td,th){padding:2px 6px;text-align:right}
 .gn-table tr:nth-child(odd){background:#212121}
+.gn-inspect select{width:100%;margin-top:5px}

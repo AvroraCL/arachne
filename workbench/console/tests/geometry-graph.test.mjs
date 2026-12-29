@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
-import {unpack} from '../mesh-glb.mjs';
+import {unpack,worldMatrix} from '../mesh-glb.mjs';
 import {graphPlan,fromChain,makeNode} from '../public/geometry-graph.mjs';
 
 const archive=readFileSync(new URL('../../../examples/m01/M-01.arcd',import.meta.url));
@@ -83,4 +83,41 @@ test('M-01 Boolean uses an independent graph branch as cutter',async()=>{
   const p=await preview(g);
   assert.notEqual(p.geometryDebug.nodes[0].faces,p.geometryDebug.nodes.at(-1).faces);
   assert.equal((await evaluateMesh(source,{operation:op(g)})).faceCount,p.faceCount);
+});
+
+test('M-01 preview disconnected upstream geometry without authorizing a partial save',async()=>{
+  const g=fromChain();g.links.pop();
+  const p=await preview(g,'n1');
+  const {tables}=p.geometryDebug.nodes.at(-1);
+  assert.equal(tables[1].samples.length,8);
+  assert.equal(tables[2].domain,'face');
+  await assert.rejects(()=>evaluateMesh(source,{operation:op(g),geometryViewer:'n1'}),/未连接/);
+});
+
+test('M-01 independent topology branches merge without mutating the original cage',async()=>{
+  const g=fromChain([{type:'subdivide'},{type:'join'}]);
+  g.links.push({from:'n0',to:'n2',input:'other'});
+  const a=await preview(g),b=await preview(g,'n0');
+  const info=a.geometryDebug.nodes;
+  assert.equal(info[2].faces,info[1].faces+info[0].faces);
+  assert.equal(info[0].faces,b.faceCount);
+  assert.equal(info[2].instances,1);
+  const save=await evaluateMesh(source,{operation:op(g)});
+  assert.equal(a.faceCount,save.faceCount);
+  const again=await evaluateMesh(save.bytes,{operation:op(g),index:0});
+  assert.equal(again.faceCount,save.faceCount);
+});
+
+test('M-01 scatter spacing is measured in world millimetres',async()=>{
+  const g=fromChain([{type:'scatter',count:320,seed:1,minDistance:35}]);
+  const p=await preview(g),packed=p.visibleParts[0].packed.matrices;
+  const world=worldMatrix(doc,node);
+  const points=[];
+  for(let i=0;i<packed.length;i+=16){
+    const m=world.clone().multiply(world.clone().fromArray(packed,i));
+    const point=m.elements.slice(12,15);
+    for(const q of points)assert.ok(Math.hypot(...q.map((x,j)=>point[j]-x))>=.035-1e-6);
+    points.push(point);
+  }
+  assert.ok(points.length>1&&points.length<320);
 });

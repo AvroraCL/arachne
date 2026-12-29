@@ -47,6 +47,36 @@ function meshSamples(mesh,domain,pivot,start){
   }
   return Array.from(vertices.values(),({c,n},i)=>row(c.p.clone().sub(pivot),n.normalize(),i+start,c.uv.x,c.uv.y));
 }
+// Inspect a bounded sample of the actual output without realizing an array.
+function snapshot(g,relative){
+  const matrix=g.matrices[0].clone().multiply(relative);
+  const normal=new Matrix3().getNormalMatrix(matrix);
+  const vertices=[],polygons=[];
+  for(const mesh of g.meshes){
+    const seen=new Set();
+    for(const face of mesh.faces.values()){
+      // Diagnostics must not invalidate an otherwise viewable imported mesh.
+      const p=new Vector3(),n=new Vector3();
+      for(let i=1;i+1<face.length;i++){
+        n.add(face[i].p.clone().sub(face[0].p).cross(face[i+1].p.clone().sub(face[0].p)));
+      }
+      n.applyNormalMatrix(normal);
+      let u=0,v=0;
+      for(const c of face){
+        const point=c.p.clone().applyMatrix4(matrix);
+        p.add(point);u+=c.uv.x;v+=c.uv.y;
+        if(vertices.length<8&&!seen.has(c.id)){
+          vertices.push([row(point,c.n?.clone().applyNormalMatrix(normal)??n,vertices.length,c.uv.x,c.uv.y),null]);
+          seen.add(c.id);
+        }
+      }
+      if(polygons.length<8)polygons.push([row(p.divideScalar(face.length),n,polygons.length,u/face.length,v/face.length),null]);
+      if(polygons.length===8&&vertices.length===8)return {vertices,polygons};
+      if(polygons.length===8)break;
+    }
+  }
+  return {vertices,polygons};
+}
 function surface(parts,matrix){
   const result=[];
   for(const mesh of parts)for(const face of mesh.faces.values()){
@@ -73,7 +103,7 @@ export async function evaluateGraph(inputs,op,ctx){
     return g.matrices.map(matrix=>{
       if(matrix===identity)return {offset:new Vector3()};
       const m=inverse.clone().multiply(matrix).multiply(relative);
-      if(!m.elements.every(v=>Number.isFinite(v)&&Math.abs(v)<=1e7))throw Error('变换数值无效');
+      if(!m.elements.every(v=>Number.isFinite(v)&&Math.abs(v)<=1e7)||!m.determinant())throw Error('变换数值无效');
       return {m,normal:new Matrix3().getNormalMatrix(m)};
     });
   }
@@ -173,7 +203,6 @@ export async function evaluateGraph(inputs,op,ctx){
     }
     const parts=bake(g);
     if(n.type==='subdivide'){
-      if(parts.some(m=>m.channelNames?.length))throw Error('细分暂不支持附加顶点属性，请先使用静态副本');
       subdivideSlots(parts,{type:'subdivide',count:n.count});
     }else if(n.type==='boolean'){
       if(parts.some(m=>m.channelNames?.length))throw Error('布尔暂不支持附加顶点属性，请先使用静态副本');
@@ -201,7 +230,9 @@ export async function evaluateGraph(inputs,op,ctx){
           for(const f of mesh.faces.values())for(const c of f){
             if(!points.has(c.id)){
               const j=points.size,r=rows[j];
-              points.set(c.id,c.p.clone().addScaledVector(axis(r[3],r[4],r[5]),n.mm*values[j]/1000));
+              const distance=n.mm*values[j];
+              if(!Number.isFinite(distance)||Math.abs(distance)>1e7)throw Error('顶点位移超出有效范围');
+              points.set(c.id,c.p.clone().addScaledVector(axis(r[3],r[4],r[5]),distance/1000));
             }
             c.p=points.get(c.id).clone();
           }
@@ -237,6 +268,11 @@ export async function evaluateGraph(inputs,op,ctx){
       if(!info.samples){
         info.domain='instance';
         info.samples=g.matrices.slice(0,8).map((m,i)=>[row(new Vector3().setFromMatrixPosition(m),up.clone().transformDirection(m),i),1]);
+      }
+      if(n.id===plan.root){
+        const {vertices,polygons}=snapshot(g,relative);
+        info.tables=[...(info.fields??[{domain:info.domain,samples:info.samples}]),
+          {domain:'vertex',samples:vertices,output:true},{domain:'face',samples:polygons,output:true}];
       }
       debug.nodes.push(info);
     }

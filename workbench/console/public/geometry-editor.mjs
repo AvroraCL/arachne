@@ -11,21 +11,30 @@ const domainNames={instance:'实例',vertex:'顶点',face:'面',surface:'散布�
 const svg=name=>document.createElementNS('http://www.w3.org/2000/svg',name);
 const fmt=n=>String(+n.toFixed(4));
 function inspect(info,panel){
+  const previous=panel.querySelector('select')?.value;
   panel.replaceChildren();
   if(!info)return;
-  panel.append(el('strong','','节点检查'),el('div','',info.faces+' 面　'+info.instances+' 实例　'+info.ms.toFixed(2)+' ms'));
-  for(const {domain,samples,id} of info.fields??[info]){
-    const title=el('div','gn-caption',domainNames[domain]+'属性'+(id&&info.fields?' / '+id:'')+'　前 '+samples.length+' 项');
-    const wrap=el('div','gn-table'),table=el('table');
-    const header=table.insertRow();
-    for(const name of ['索引','值',...columns.slice(0,8)])header.append(el('th','',name));
+  panel.append(el('div','',info.faces+' 面　'+info.instances+' 实例　'+info.ms.toFixed(2)+' ms'));
+  const picker=el('select'),wrap=el('div','gn-table');
+  picker.setAttribute('aria-label','检查属性');
+  const tables=info.tables??[info];
+  for(const [i,{domain,samples,id,output}] of tables.entries()){
+    const label=(output?'输出':'')+domainNames[domain]+(id?' / '+id:'')+'　前 '+samples.length+' 项';
+    picker.add(new Option(label,i));
+  }
+  if(previous!=null&&+previous<tables.length)picker.value=previous;
+  function render(){
+    const {samples,output}=tables[+picker.value],table=el('table'),header=table.insertRow();
+    const value=output?[]:['值'];
+    for(const name of ['索引',...value,...columns.slice(0,8)])header.append(el('th','',name));
     for(const [r,v] of samples){
       const line=table.insertRow();
-      for(const num of [r[8],v,...r.slice(0,8)])line.insertCell().textContent=fmt(num);
+      for(const num of [r[8],...(output?[]:[v]),...r.slice(0,8)])line.insertCell().textContent=fmt(num);
     }
-    wrap.append(table);panel.append(title,wrap);
+    wrap.replaceChildren(table);
   }
-  panel.append(el('small','','位置以原物体中心为基准，单位 mm。属性场耗时计入使用它的节点。'));
+  picker.oninput=e=>{e.stopPropagation();render();};
+  render();panel.append(picker,wrap,el('small','','位置相对原物体中心，单位 mm。输出采样取首个实例，属性场耗时计入使用它的节点。'));
 }
 export function geometryEditor(parent,initial,onChange){
   let graph=initial?.version===2?structuredClone(initial):fromChain(initial);
@@ -157,7 +166,7 @@ export function geometryEditor(parent,initial,onChange){
     }
     const info=debug?.nodes.find(i=>i.id===debug.viewer);
     inspect(info,panel);
-    if(info&&node(info.id))panel.prepend(el('div','gn-caption',(viewer?'仅预览　':'')+types[node(info.id).type].label));
+    if(info&&node(info.id))panel.prepend(el('strong','gn-caption',(viewer?'仅预览　':'检查　')+types[node(info.id).type].label));
     if(viewer)panel.append(el('small','gn-warn','应用时使用组输出'));
   }
   function port(card,n,input,label,kind){
