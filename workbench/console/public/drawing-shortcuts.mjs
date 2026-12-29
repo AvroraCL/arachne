@@ -26,10 +26,9 @@ export function drawingShortcuts({signal,snapshot,restore,busy,painter}){
     finish();
   }
   window.addEventListener('keyup',release,{capture:true,signal});
-  window.addEventListener('blur',()=>release(),{signal});
   for(const name of ['pointerup','pointercancel','lostpointercapture'])
     window.addEventListener(name,()=>{if(held?.released)queueMicrotask(finish);},{capture:true,signal});
-  return {number,finish,reset(){held=digits=null;},
+  return {number,release,reset(){held=digits=null;},
     begin(event,before){
       const after=snapshot().token;
       held=after!==before.token?{before,after,code:event.code,time:event.timeStamp}:null;

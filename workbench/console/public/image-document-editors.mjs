@@ -2482,7 +2482,15 @@ export function createDocumentEditor(ctx,bridge){
     if(event.key!==' ')return;
     if(selection.repositionMarquee(false)){event.preventDefault();event.stopPropagation();return;}
     strokePan=null;holdHand(false);
-  },{signal});window.addEventListener('blur',()=>{strokePan=null;holdHand(false);finishNavigation(true);edgeTool.cancel();penTool.cancelDrag();bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();moveTool.cancel();warpTool.cancel();painter.cancel({preserveMode:true});selection.cancel();},{signal});
+  },{signal});
+  window.addEventListener('blur',()=>{
+    strokePan=null;holdHand(false);finishNavigation(true);edgeTool.cancel();penTool.cancelDrag();
+    bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();moveTool.cancel();warpTool.cancel();
+    painter.cancel({preserveMode:true});selection.cancel();
+    // A held shortcut can only restore its tool after the gesture ends.
+    // The pointer may be released outside this window.
+    shortcuts.release();
+  },{signal});
   stage.addEventListener('dblclick',event=>{
     if(mode!=='move'||event.altKey||(event.target!==canvas&&event.target!==stage)||writing()||moveTool.isEditing()||!currentDocument(project))return;
     const bounds=canvas.getBoundingClientRect();

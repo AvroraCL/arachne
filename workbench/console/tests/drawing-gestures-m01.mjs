@@ -84,6 +84,15 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data,
     assert.deepEqual(await cv.boundingBox(),restoredScale,'focus loss must cancel navigation');
     assert.equal((await api(route)).revision,revision);
     console.log('PASS M-01 middle-button pan and Escape without moving artwork');
+    await cv.focus();await page.keyboard.down('e');
+    await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+14,y+10);
+    assert.match(await params(),/橡皮擦/);
+    // Focus can leave the window without another local pointer event.
+    await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    assert.match(await params(),/画笔/,'interrupted temporary eraser must restore the brush before the next click');
+    await page.mouse.up();await page.keyboard.up('e');
+    assert.equal((await api(route)).revision,revision);
+    console.log('PASS M-01 temporary eraser interrupted by focus loss restores brush and discards stroke');
     await cv.focus();await key(mod+'+0');await key('i');await cv.click();
     const front=ed.getByLabel('图像前景色',{exact:true});
     await page.waitForFunction(()=>document.querySelector('.document-tools .document-color-front')?.value==='#2277dd');
