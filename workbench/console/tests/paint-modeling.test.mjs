@@ -510,6 +510,12 @@ test('selection modes, growth and loops follow shared polygon edges across mater
     assert.equal(selection.size,count,kind+' → '+action);
   }
   try{
+    selection.pick(1,7,0,0,0,1);
+    assert.ok(selection.neighborhood(parts,7,'vertex','face',true));
+    assert.equal(selection.size,2,'Ctrl selects both faces incident to the seam vertex');
+    assert.ok(selection.neighborhood(parts,7,'face','edge',true));
+    assert.equal(selection.size,6,'Ctrl drops frontier shared with unselected face');
+    selection.clear();
     change('edge','boundary',10);
     selection.clear();
     selection.pick(1,7,2,13,0,null,null,null,null,13);

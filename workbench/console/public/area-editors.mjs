@@ -244,16 +244,17 @@ export function registerAreaEditors(registry,bridge){
     const component=el('div','mesh-element-modes');
     component.setAttribute('role','group');
     component.setAttribute('aria-label','选择类型');
-    function chooseElement(value){
+    function chooseElement(value,event){
       if(mode!=='edit'||view.dataset.state!=='ready'||modeler.isDragging())return;
-      modeler.setElement(value);
-      if(modelState?.element===value&&selectedElement!==value){selectedElement=value;onChange();}
+      const previous=selectedElement;
+      modeler.setElement(value,event?.shiftKey,event?.ctrlKey||event?.metaKey);
+      if(selectedElement!==previous)onChange();
     }
     for(const [value,label,key] of elementModes){
-      const control=button('',()=>{
-        chooseElement(value);
+      const control=button('',event=>{
+        chooseElement(value,event);
         view.querySelector('canvas')?.focus({preventScroll:true});
-      },'选择'+label+' · '+key);
+      },'选择'+label+' '+key+'　Shift 多选模式　Ctrl 扩展或收缩');
       chromeButton(control,value+'Select','选择'+label);
       control.dataset.element=value;
       control.setAttribute('aria-keyshortcuts',key);
@@ -612,6 +613,7 @@ export function registerAreaEditors(registry,bridge){
            origin?.id!==project.document?.id||origin.revision!==project.document.revision||
            (mode!==initialMode||!ids&&(key!==modelState.selectionKey||project.sceneElement||element!==selectedElement)))throw Error('删除目标已变化，请重新选择');
         const operation=modeler.deletion(ids);
+        if(!operation&&!objects&&modelState.elements.length>1)throw Error('删除前请按 1、2 或 3 选定要删除的元素类型');
         if(!operation)throw Error('请先选择可编辑的'+label);
         await bridge.editMesh(origin,{operation},doc=>{
           if(project.document?.id!==origin.id)return;
@@ -1264,6 +1266,7 @@ export function registerAreaEditors(registry,bridge){
       if(mode==='sculpt'&&sculptLevelSelect.value!==String(next.sculptLevel??'')){
         sculptLevelSelect.value=String(next.sculptLevel??'');syncSelectMenu(sculptLevelSelect);
       }
+      if(next.mode==='edit')selectedElement=next.element;
       modelState=next;view.dataset.elementCount=String(next.elementCount);view.dataset.objectSelection=JSON.stringify(next.selectedIds);view.dataset.activeObject=String(next.activeId??'');visible(component,mode==='edit');visible(tool,['object','edit'].includes(mode));
       view.dataset.transformOrientation=next.orientation;visible(orientation,['object','edit'].includes(mode));orientation.disabled=next.dragging;syncSelectMenu(orientation);
       snapping.sync(inModeling(),next.dragging||!!project.sceneElement);
@@ -1275,7 +1278,7 @@ export function registerAreaEditors(registry,bridge){
       for(const control of [tool,modes]){control.disabled=next.dragging;syncSelectMenu(control);}
       for(const control of component.children){
         control.disabled=next.dragging||view.dataset.state!=='ready';
-        control.setAttribute('aria-pressed',String(control.dataset.element===next.element));
+        control.setAttribute('aria-pressed',String(next.elements.includes(control.dataset.element)));
       }
       for(const field of axes)field.disabled=next.dragging;
       apply.disabled=!next.hasTransformTarget||next.dragging;selectButton.disabled=boxSelect.disabled=!canBoxSelect();
@@ -1868,7 +1871,13 @@ export function registerAreaEditors(registry,bridge){
       if(mode!==next){redoPanel.close();lastPanel.close();weld.close();moveMenu?.close();}
       modeGeneration++;mode=next;modes.value=next;picking=false;pickerMessage='';syncSelectMenu(modes);painter.setMode(['paint','mask','fill','place'].includes(mode)?mode:'orbit');
       if(view.dataset.state==='ready'){
-        if(['object','edit','sculpt','retopo'].includes(mode)){modeler.open(viewport.modelingContext(),project.document.id);modeler.setMode(mode==='retopo'?'sculpt':mode);modeler.setElement(selectedElement);modeler.setTool(tool.value);modeler.setOrientation(orientation.value);modeler.setPivot(transformPivot.value);}
+        if(['object','edit','sculpt','retopo'].includes(mode)){
+          const requested=selectedElement;
+          modeler.open(viewport.modelingContext(),project.document.id);
+          modeler.setMode(mode==='retopo'?'sculpt':mode);
+          if(!modelState?.elements.includes(requested))modeler.setElement(requested);
+          modeler.setTool(tool.value);modeler.setOrientation(orientation.value);modeler.setPivot(transformPivot.value);
+        }
         else modeler.close();
       }
       foreground.hidden=mode!=='paint';visible(maskInk,['mask','fill'].includes(mode));controls.bar.hidden=!['paint','mask'].includes(mode);visible(component,mode==='edit');visible(tool,inModeling());visible(orientation,inModeling());visible(transformPivot,inModeling());snapping.sync(inModeling(),!!modelState?.dragging||!!project.sceneElement);cursorButton.hidden=selectButton.hidden=boxSelect.hidden=!inModeling();selectButton.disabled=boxSelect.disabled=!canBoxSelect();syncPicker();onChange();
@@ -2155,7 +2164,10 @@ export function registerAreaEditors(registry,bridge){
       else if(mode==='object'&&!mod&&event.code==='KeyH'){
         if(event.altKey?modeler.revealHidden():event.shiftKey?modeler.hideUnselected():modeler.hideSelection())event.preventDefault();
       }
-      else if(!mod&&!event.altKey&&!event.shiftKey&&event.code.startsWith('Digit')&&['1','2','3'].includes(key)&&mode==='edit'){chooseElement(elementModes[Number(key)-1][0]);event.preventDefault();}
+      else if(!event.altKey&&/^Digit[123]$/.test(event.code)&&mode==='edit'){
+        event.preventDefault();event.stopPropagation();
+        if(!event.repeat)chooseElement(elementModes[Number(event.code.at(-1))-1][0],event);
+      }
       else{
         const plain=!mod&&!event.altKey&&!event.shiftKey;
         const isZero=event.code==='Numpad0'||event.code==='Digit0';
