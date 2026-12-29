@@ -182,6 +182,11 @@ fn convert(entry: &Entry, bytes: u64) -> Result<PathBuf> {
         verify_png(&entry.source, bytes)?;
         return Ok(entry.source.clone());
     }
+    if extension == "tga" {
+        let input = File::open(&entry.source).map_err(|_| UNREADABLE)?;
+        write_new(&entry.destination, |output| crate::tga_image::convert(input, output))?;
+        return Ok(entry.destination.clone());
+    }
     let source = fs::read(&entry.source).map_err(|_| UNREADABLE)?;
     let (image, color, tags) = match extension {
         "jpg" | "jpeg" => {
@@ -193,10 +198,6 @@ fn convert(entry: &Entry, bytes: u64) -> Result<PathBuf> {
             let (image, tags) = Image::webp(&source, true, checked_size).map_err(platform_format_error)?;
             let color = image.color_type();
             (image, color, tags)
-        }
-        "tga" => {
-            let (image, color) = crate::tga_image::decode(&source)?;
-            (image, color, ImageMetadata::default())
         }
         _ => return Err(UNREADABLE.into()),
     };
