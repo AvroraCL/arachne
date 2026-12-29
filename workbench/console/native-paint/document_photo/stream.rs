@@ -239,7 +239,7 @@ mod tests {
         fs::write(&manifest, serde_json::to_vec(&[&entry])?)?;
         assert!(normalize_document_photo(&manifest).is_err());
         assert!(!path.exists());
-        for invalid in [&path, &source, &tmp.0] {
+        for invalid in [&path, &source, &tmp.0, &manifest] {
             entry["documentInfo"] = serde_json::json!(invalid);
             fs::write(&manifest, serde_json::to_vec(&[&entry])?)?;
             assert!(normalize_document_photo(&manifest).is_err());
@@ -251,8 +251,13 @@ mod tests {
         fs::write(&source, &bytes[..bytes.len() - 11])?;
         assert!(normalize_document_photo(&manifest).is_err());
         assert!(!path.exists());
-        fs::write(&source, bytes)?;
+        fs::write(&source, &bytes)?;
+        let receipt = tmp.0.join("metadata.json");
+        fs::hard_link(&source, &receipt)?;
         normalize_document_photo(&manifest)?;
+        assert_eq!(fs::read(&source)?, bytes);
+        let metadata: serde_json::Value = serde_json::from_slice(&fs::read(receipt)?)?;
+        assert_eq!(metadata["colorSpace"], "srgb");
         let (_, pixels) = crate::document_png::glb_png_rgba(&fs::read(path)?)?;
         assert_eq!(pixels, [[1, 2, 3, 4]]);
         Ok(())

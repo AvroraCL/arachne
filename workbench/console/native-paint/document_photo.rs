@@ -540,19 +540,50 @@ fn convert(entry: &Entry, placement: Placement) -> Result<Option<DocumentInfo>> 
             place_photo(photo, entry, placement)?;
             None
         };
-        let length = fs::metadata(&entry.destination)?.len();
         let opened_png = matches!(placement, Placement::Project) && entry.open_working_space.is_some()
             && entry.name.to_ascii_lowercase().ends_with(".png");
-        if wide || matches!(placement, Placement::Render) || opened_png {
-            if length > ASSET_LIMIT {
-                return Err("转换后的图像超过 8K PNG 容量".into());
+        let (limit, message) = if wide || matches!(placement, Placement::Render) || opened_png {
+            (ASSET_LIMIT, "转换后的图像超过 8K PNG 容量")
+        } else {
+            (64 * 1024 * 1024, BATCH_SIZE)
+        };
+        // All encoders above use write_new. Only clean up after successful
+        // creation, never when the destination already existed.
+        match fs::metadata(&entry.destination) {
+            Ok(meta) if meta.len() <= limit => Ok(info),
+            result => {
+                let _ = fs::remove_file(&entry.destination);
+                result?;
+                Err(message.into())
             }
-        } else if length > 64 * 1024 * 1024 {
-            return Err(BATCH_SIZE.into());
         }
-        Ok(info)
     };
     convert().map_err(|error| format!("{error}：{}", entry.name).into())
+}
+
+fn save_receipt(config: &Path, entry: &Entry, output: &Path, info: &Option<DocumentInfo>) -> Result<()> {
+    let write = |path: &Path| write_new(path, |dst| Ok(serde_json::to_writer(dst, info)?));
+    if !output.try_exists()? {
+        return write(output);
+    }
+    let target = fs::canonicalize(output)?;
+    if !fs::symlink_metadata(output)?.is_file() {
+        return Err("文档信息输出路径必须是普通文件".into());
+    }
+    for path in [config, &entry.source, &entry.destination].into_iter().chain(entry.profile_file.as_deref()) {
+        if target == fs::canonicalize(path)? {
+            return Err("文档信息不能覆盖输入文件或图片".into());
+        }
+    }
+    // Several callers reuse one receipt across imports. Replace it instead of
+    // truncating it in place, since another name may link to the same file.
+    let temp = output.with_file_name(format!(".arachne-{}.tmp", uuid::Uuid::new_v4()));
+    write(&temp)?;
+    if let Err(error) = fs::rename(&temp, output) {
+        let _ = fs::remove_file(temp);
+        return Err(error.into());
+    }
+    Ok(())
 }
 
 pub fn normalize_document_photo(config: &Path) -> Result<Vec<PathBuf>> {
@@ -562,17 +593,7 @@ pub fn normalize_document_photo(config: &Path) -> Result<Vec<PathBuf>> {
         let info = convert(&entry, Placement::PreserveSource)?;
         // The image and its color-space receipt are one result. A bad receipt
         // path must not overwrite the photo or strand a newly created image.
-        let save_info = || -> Result<()> {
-            if output.try_exists()? {
-                let target = fs::canonicalize(output)?;
-                if target == fs::canonicalize(&entry.source)? || target == fs::canonicalize(&entry.destination)? {
-                    return Err("文档信息和图片不能使用同一路径".into());
-                }
-            }
-            fs::write(output, serde_json::to_vec(&info)?)?;
-            Ok(())
-        };
-        if let Err(error) = save_info() {
+        if let Err(error) = save_receipt(config, &entry, output, &info) {
             let _ = fs::remove_file(&entry.destination);
             return Err(error);
         }

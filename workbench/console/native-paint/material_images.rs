@@ -206,6 +206,20 @@ fn convert(entry: &Entry, bytes: u64) -> Result<PathBuf> {
 
 fn normalize(inputs: &[Entry]) -> Result<Vec<PathBuf>> {
     let mut result = Vec::with_capacity(inputs.len());
+    if let Err(error) = normalize_into(inputs, &mut result) {
+        // Conversion publishes exclusively created files, except for ordinary
+        // PNGs which are returned by reference and belong to the caller.
+        for (entry, file) in inputs.iter().zip(result) {
+            if file != entry.source {
+                let _ = fs::remove_file(file);
+            }
+        }
+        return Err(error);
+    }
+    Ok(result)
+}
+
+fn normalize_into(inputs: &[Entry], result: &mut Vec<PathBuf>) -> Result<()> {
     let limit = budget::batch();
     let (mut incoming, mut total) = (0_u64, 0_u64);
     for entry in inputs {
@@ -213,13 +227,14 @@ fn normalize(inputs: &[Entry]) -> Result<Vec<PathBuf>> {
         incoming = incoming.saturating_add(source);
         if incoming > limit { return Err(budget::batch_error().into()); }
         let file = convert(entry, source).map_err(|error| format!("{error}：{}", entry.name))?;
-        let bytes = fs::metadata(&file)?.len();
+        let metadata = fs::metadata(&file);
+        result.push(file);
+        let bytes = metadata?.len();
         total = total.saturating_add(bytes);
         if bytes > budget::PNG { return Err(budget::source_error().into()); }
         if total > limit { return Err(format!("转换后{}", budget::batch_error()).into()); }
-        result.push(file);
     }
-    Ok(result)
+    Ok(())
 }
 
 pub fn normalize_material_images(config: &Path) -> Result<Vec<PathBuf>> {
@@ -323,6 +338,34 @@ mod tests {
     use super::*;
     use crate::document_png::glb_png_rgba;
     use image_webp::{ColorType as WebpColor, WebPEncoder};
+
+    #[test]
+    fn rejected_batch_can_retry_and_preserves_borrowed_png_and_existing_files() -> Result<()> {
+        let folder = std::env::temp_dir().join(format!("arachne-batch-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&folder)?;
+        let source = folder.join("source.png");
+        let mut info = png::Info::with_size(1, 1);
+        info.color_type = ColorType::Rgba;
+        let bytes = crate::document_png::encode(info, false, |_| &[1, 2, 3, 4])?;
+        fs::write(&source, &bytes)?;
+        let map = |destination, patch| Entry {
+            name: "sample.png".into(), source: source.clone(), destination, patch,
+        };
+        let mut entries = [
+            map(source.clone(), None),
+            map(folder.join("converted.png"), Some([2, 1, 0])),
+            map(folder.join("existing.png"), Some([2, 1, 0])),
+        ];
+        fs::write(&entries[2].destination, b"original")?;
+        assert!(normalize(&entries).is_err());
+        assert_eq!(fs::read(&source)?, bytes);
+        assert!(!entries[1].destination.exists());
+        assert_eq!(fs::read(&entries[2].destination)?, b"original");
+        entries[2].destination = folder.join("retry.png");
+        assert!(normalize(&entries)?.iter().all(|path| path.is_file()));
+        fs::remove_dir_all(folder)?;
+        Ok(())
+    }
 
     #[test]
     fn failed_conversion_can_retry_without_removing_an_existing_destination() {
