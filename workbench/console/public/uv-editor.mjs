@@ -675,15 +675,14 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
           message='已排除隐藏或不可选的物体';refresh();
         }
       }else if(scene.mode==='edit'&&scene.selectComponents&&scene.topologyState==='ready'){
-        // In a multi-object edit, a material can also belong to meshes
-        // outside the edit session. Keep them out of both overlays and writes.
+        // A pinned image can show UVs from objects outside Edit mode.
+        // Never switch the edit session or deselect unrelated geometry.
         const owners=new Set(scene.selectedIds);
-        const owner=id=>mesh.nodes[mesh.groups[mode][id][0]];
-        if(owners.size<2){
-          // Single-object editing can follow a UV click on a different mesh.
-          const hits=new Set(Array.from(selected,owner));
-          owners.clear();owners.add(hits.has(scene.activeId)?scene.activeId:[...hits].at(-1));
+        if(!mesh.layout.some(part=>owners.has(part.node))){
+          setSelection([],false);
+          message='当前贴图没有编辑中物体的 UV';refresh();return;
         }
+        const owner=id=>mesh.nodes[mesh.groups[mode][id][0]];
         const accepted=[...selected].filter(id=>owners.has(owner(id)));
         if(accepted.length!==selected.size){
           setSelection(accepted,false);
@@ -721,6 +720,9 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       if(current<0)return;
       sceneSelection=next;
       if(follow&&!face&&selection.material&&followMaterial?.(selection.material))return;
+      // Automatic face highlighting may replace its own previous result,
+      // never an independent UV pick on the displayed texture.
+      if(!options.link&&!force&&selected.size&&!faceHighlight)return;
       if(!options.link&&!force&&(!selection.parts?.length||selection.material!==material())){
         if(faceHighlight)setSelection([],false);
         return;

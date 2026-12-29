@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import {withUVBrowser} from './m01-uv-browser.mjs';
+
+await withUVBrowser(async({base,project,page,a,until})=>{
+  const url=base+'/api/projects/'+project;
+  const read=async()=> (await fetch(url)).json();
+  const original=await read();
+  const layout=async()=>{
+    const response=await fetch(url+'/paint/mesh-edit',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
+      body:JSON.stringify({revision:(await read()).revision,preview:true,uvMaterial:'Porcelain',uvSet:0})});
+    assert.ok(response.ok);
+    return (await response.json()).layout;
+  };
+  const before=await layout();
+  await a.load(project);
+  await a.editor.locator('.uv-toolbar button:visible').filter({hasText:/^视图$/}).first().click();
+  await page.getByRole('menuitem',{name:'固定当前贴图',exact:true}).click();
+  const view=page.locator('.editor-area[data-editor=viewport]:visible .editor-viewport[data-state=ready]').first();
+  const canvas=view.locator('canvas').first();
+  const rows=page.getByLabel('场景物体列表',{exact:true}).locator('[data-scene-object-id]:visible');
+  const visible=await rows.evaluateAll(list=>list.map(row=>Number(row.dataset.sceneObjectId)));
+  const matching=visible.find(id=>before.some(p=>p.node===id));
+  const other=visible.find(id=>!before.some(p=>p.node===id));
+  const uvCount=async()=>Number(await a.stage.getAttribute('data-uv-count'));
+  const meshCount=async()=>Number(await view.getAttribute('data-element-count'));
+  const owners=async()=>JSON.parse(await view.getAttribute('data-object-selection'));
+  const shot=async name=>{
+    if(process.env.ARACHNE_UV_PROOF)await page.screenshot({path:process.env.ARACHNE_UV_PROOF+'-'+name+'.png'});
+  };
+
+  const edit=async id=>{
+    await rows.nth(visible.indexOf(id)).locator('.editor-layer-name').click();
+    await canvas.hover();await canvas.press('Tab');
+    await until(()=>page.getByRole('button',{name:'建模选择',exact:true}).isEnabled(),'进入编辑模式');
+    await canvas.press('3');await canvas.press('a');
+    await until(async()=>await meshCount()>0,'全选模型上的面');
+    assert.deepEqual(await owners(),[id]);
+  };
+  await a.key('4');await a.key('a');
+  const manual=await a.summary.textContent();
+  const sync=a.editor.getByRole('button',{name:'同步选择',exact:true});
+  await edit(matching);
+  await shot('manual-uv');
+  console.log('manual',manual,await a.summary.textContent(),await meshCount());
+  assert.equal(await a.summary.textContent(),manual);
+  await sync.click();
+  assert.equal(await uvCount(),await meshCount());
+  const faces=await meshCount();
+  await a.key('Control+i');
+  assert.equal(await meshCount(),0,'invert excludes every other editable object');
+  await a.key('a');
+  assert.equal(await meshCount(),faces);
+  assert.deepEqual(await owners(),[matching]);
+  await canvas.hover();await canvas.press('Tab');
+  await edit(other);
+  const n=await meshCount();
+  for(const key of ['a','Control+i','Alt+a']){
+    await a.key(key);
+    assert.deepEqual(await owners(),[other]);
+    assert.equal(await meshCount(),n);
+    assert.equal(await uvCount(),0);
+    assert.match(await a.stage.locator('.uv-notice').textContent(),/当前贴图没有编辑中物体/);
+  }
+  await shot('scope-uv-after');
+  assert.equal((await read()).revision,original.revision);
+  console.log('PASS M-01 pinned UV keeps manual picks and ignores out-of-session objects',other,n);
+});
