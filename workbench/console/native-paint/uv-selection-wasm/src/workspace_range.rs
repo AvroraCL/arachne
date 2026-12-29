@@ -113,20 +113,52 @@ pub unsafe extern "C" fn mesh_distance_expression(ptr: *const u8, length: usize)
         .unwrap_or(f64::NAN)
 }
 
+// The sensitivity and the on-screen guide must agree even when the
+// projected normal points at the viewer or the loop edge is subpixel.
+fn drag_axis(kind: u32, ax: f64, ay: f64, scale: f64) -> (f64, f64, f64) {
+    let length = ax.hypot(ay);
+    match kind {
+        1 if length > 1.0 => (ax / length, ay / length, 100.0 / length),
+        1 => (1.0, 0.0, 0.25),
+        2 if length * scale > 50.0 => (ax / length, ay / length, scale),
+        2 => (0.0, -1.0, scale),
+        _ => (1.0, 0.0, 1.0),
+    }
+}
+
+/// # Safety
+/// The caller supplies two writable f64 values for the unit direction.
+#[no_mangle]
+pub unsafe extern "C" fn mesh_guide_direction(
+    out: *mut f64, kind: u32, x: f64, y: f64, ax: f64, ay: f64, scale: f64,
+) -> bool {
+    let (u, v) = match kind {
+        0 | 4 => {
+            let radius = x.hypot(y);
+            if radius < 1.0 { return false; }
+            if kind == 4 { (-y / radius, x / radius) } else { (x / radius, y / radius) }
+        }
+        _ => {
+            let (dx, dy, _) = drag_axis(kind, ax, ay, scale);
+            (dx, dy)
+        }
+    };
+    if !u.is_finite() || !v.is_finite() { return false; }
+    unsafe { out.cast::<[f64; 2]>().write([u, v]); }
+    true
+}
+
 /// Project the gesture in screen space. Axis is the projected edge (loop)
 /// or unit normal (extrusion), scale is local millimeters per CSS pixel.
 #[no_mangle]
 pub extern "C" fn mesh_drag_delta(
     kind: u32, x: f64, y: f64, dx: f64, dy: f64, ax: f64, ay: f64, scale: f64,
 ) -> f64 {
-    let length = ax.hypot(ay);
-    let delta = match kind {
-        1 if length > 1.0 => (dx * ax + dy * ay) * 100.0 / length.powi(2),
-        1 => dx * 0.25,
-        // A nearly head-on normal has no useful screen direction.
-        2 if length * scale > 50.0 => (dx * ax + dy * ay) / length * scale,
-        2 => -dy * scale,
-        _ => ((x + dx).hypot(y + dy) - x.hypot(y)) * scale,
+    let delta = if matches!(kind, 1 | 2) {
+        let (u, v, gain) = drag_axis(kind, ax, ay, scale);
+        (dx * u + dy * v) * gain
+    } else {
+        ((x + dx).hypot(y + dy) - x.hypot(y)) * scale
     };
     if delta.is_finite() { delta } else { 0.0 }
 }

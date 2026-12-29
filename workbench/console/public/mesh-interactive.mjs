@@ -1,3 +1,4 @@
+import {createMotionGuide} from './model-motion-guide.mjs';
 import {meshDragDelta,meshExpression} from './uv-selection-geometry.mjs';
 import {meshLabels,bevelHint} from './mesh-operation-dialog.mjs';
 
@@ -21,6 +22,20 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
     let anchor=pointer,hover=loop,value=loop?50:10,count=1,digits='',message='';
     let field='value',profile=seed?.profile??.5,limit=true,navigation=null,clampKey=false;
     let project=seed&&!loop?frame(seed):null,basis,segmentDrag=0;
+    const guide=createMotionGuide(view,controller.signal);
+    function updateGuide(){
+      if(hover||saving||navigation!==null)return guide();
+      basis??=project?.();
+      guide(field==='value'?type:'horizontal',basis,anchor);
+    }
+    let redraw;
+    function reproject(){
+      basis=null;
+      if(!redraw)redraw=requestAnimationFrame(()=>{redraw=null;basis=null;updateGuide();});
+    }
+    const resize=new ResizeObserver(reproject);
+    resize.observe(view);
+    controller.signal.addEventListener('abort',()=>{resize.disconnect();cancelAnimationFrame(redraw);},{once:true});
     let timer,clear,busy=false,queued=false,version=0,saving=false;
     const valid=()=>{
       const active=origin();
@@ -49,7 +64,7 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
     }
     function switchField(next){
       if(validInput()){value=amount();count=cuts();profile=shape();}
-      field=next;digits='';segmentDrag=0;clampKey=false;update();
+      field=next;digits='';segmentDrag=0;clampKey=false;updateGuide();update();
     }
     function draw(){
       const input=digits&&field==='value'&&!hover?digits:value.toFixed(2);
@@ -144,7 +159,7 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
     },options);
     const endNavigation=e=>{
       if(navigation!==e.pointerId)return;
-      navigation=null;anchor=e;basis=null;
+      navigation=null;anchor=e;reproject();
     };
     for(const name of ['pointerup','pointercancel','lostpointercapture'])window.addEventListener(name,endNavigation,options);
     window.addEventListener('pointermove',e=>{
@@ -152,7 +167,7 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
       if(!valid())return finish();
       e.stopImmediatePropagation();
       if(hover)return target(e);
-      const previous=anchor;anchor=e;
+      const previous=anchor;anchor=e;updateGuide();
       if(!previous||digits)return;
       const dx=e.clientX-previous.clientX,dy=e.clientY-previous.clientY,fine=e.shiftKey?.1:1;
       if(field==='count'){
@@ -162,7 +177,6 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
         segmentDrag-=12*n;count=clamp(count+n,1,32);
       }else if(field==='profile')profile=clamp(profile+dx*fine/200,.01,.99);
       else{
-        basis??=project?.();
         if(!basis)return;
         const delta=meshDragDelta(type,basis,previous,dx,dy);
         if(!delta)return;
@@ -172,7 +186,7 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
     },options);
     window.addEventListener('pointerdown',e=>{
       if(!view.contains(e.target)&&!saving)return finish();
-      if(!saving&&e.button===1){navigation=e.pointerId;return;}
+      if(!saving&&e.button===1){navigation=e.pointerId;guide();return;}
       stop(e);if(saving||navigation!==null)return;
       if(e.button===2){
         const suppress=event=>stop(event);
@@ -184,13 +198,13 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
       if(e.button!==0)return;
       if(hover){
         target(e);
-        if(seed&&validInput()){count=cuts();digits='';hover=false;project=frame(seed);anchor=e;draw();}
+        if(seed&&validInput()){count=cuts();digits='';hover=false;project=frame(seed);anchor=e;updateGuide();draw();}
         return;
       }
       void confirm();
     },options);
     window.addEventListener('wheel',e=>{
-      if(!saving&&(!loop&&!bevel||e.ctrlKey||e.metaKey)){basis=null;return;}
+      if(!saving&&(!loop&&!bevel||e.ctrlKey||e.metaKey)){reproject();return;}
       stop(e);
       if(saving||!e.deltaY)return;
       if(hover||field==='count'){if(validInput())count=cuts();digits='';}
@@ -198,7 +212,7 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
     },options);
     window.addEventListener('blur',()=>{if(!saving)finish();},options);
     view.querySelector('canvas')?.focus({preventScroll:true});
-    if(loop&&pointer){seed=null;target(pointer);}else update();
+    if(loop&&pointer){seed=null;target(pointer);}else {updateGuide();update();}
   }
   return {start,active:()=>!!session,cancel:()=>session?.finish()};
 }
