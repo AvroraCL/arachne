@@ -427,6 +427,13 @@
 .document-group-disclosure .chrome-icon{width:12px;height:12px}
 .document-group-disclosure[aria-expanded=true] .chrome-icon{transform:rotate(90deg)}
 .document-layer-rename{width:100%;min-width:0;height:26px;padding:2px 6px;border:1px solid transparent;border-radius:3px;background:#202020;color:#eee;font:inherit}
+@container(max-width:300px){
+  .document-layer-row:has(>.document-layer-rename){grid-template-columns:24px minmax(0,1fr) 22px}
+  #workspace .document-layer-row:has(>.document-layer-rename)>:is(
+    .document-layer-select,.document-layer-mask-link,.document-layer-mask,
+    .document-layer-clip-mark,.document-layer-clip-edge,.document-group-disclosure
+  ){display:none}
+}
 .document-layer-name{
   padding-inline:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   font-size:13px;cursor:pointer;user-select:none;

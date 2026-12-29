@@ -141,4 +141,18 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   assert.deepEqual(unlocked.paint.imageDocuments,renamed.paint.imageDocuments);
   await row('ink').locator('[aria-label^="锁定 "]').waitFor();
   console.log('PASS M-01 mask F2 retains focus and Chinese input through IME, invalid names and inherited locks');
+
+  await page.getByRole('button',{name:'图层缩略图大小'}).click();
+  await page.getByRole('menuitem',{name:'大缩略图'}).click();
+  await page.setViewportSize({width:790,height:750});
+  await mask.click();await page.keyboard.press('F2');
+  const field=await input.boundingBox(),bounds=await row('ink').boundingBox();
+  assert.ok(field.width>=bounds.width*.65&&field.x>=bounds.x&&field.x+field.width<=bounds.x+bounds.width);
+  assert.ok(await input.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await shot('drawing-mask-rename-narrow');
+  await input.press('Escape');
+  assert.ok(await mask.evaluate(el=>el.getAttribute('aria-pressed')==='true'&&document.activeElement===el));
+  assert.ok(await select('ink').isVisible());
+  assert.equal((await read()).revision,unlocked.revision);
+  console.log('PASS M-01 790 px large-thumbnail mask rename leaves enough room for a Chinese layer name');
 });
