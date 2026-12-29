@@ -73,15 +73,10 @@ impl Read for Stream {
         Ok(0)
     }
 }
-pub fn encode(
-    files: Vec<(&str, PathBuf)>,
-) -> Result<(String, impl Read), Box<dyn std::error::Error>> {
-    encode_in(files, None)
-}
 
 // Only the logical upload name changes. Never follow model references, send
 // absolute paths, or reveal the location of a separately selected external map.
-fn relative_name(path: &Path, root: &Path) -> Option<String> {
+pub(super) fn relative_name(path: &Path, root: &Path) -> Option<String> {
     let absolute = std::path::absolute(path).ok()?;
     let relative = absolute.strip_prefix(root).ok()?;
     let mut parts = Vec::new();
@@ -95,7 +90,8 @@ fn relative_name(path: &Path, root: &Path) -> Option<String> {
         }
         parts.push(name);
     }
-    (!parts.is_empty()).then(|| parts.join("/"))
+    let name = parts.join("/");
+    (!name.is_empty() && name.encode_utf16().count() <= 250).then_some(name)
 }
 
 pub fn encode_in(
@@ -187,7 +183,7 @@ mod tests {
                 )
             })
             .collect();
-        let (boundary, mut stream) = encode(files).unwrap();
+        let (boundary, mut stream) = encode_in(files, None).unwrap();
         let mut bytes = String::new();
         stream.read_to_string(&mut bytes)?;
         let parts: Vec<_> = bytes.split(&format!("--{boundary}")).collect();

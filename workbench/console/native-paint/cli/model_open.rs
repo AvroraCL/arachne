@@ -104,6 +104,11 @@ pub fn run(opts: Options, configured: Option<PathBuf>) -> Result<Value> {
     fs::create_dir_all(data.join("projects"))?;
     let data = data.canonicalize()?;
     let owner = access(&data)?;
+    let root = files[0]
+        .1
+        .parent()
+        .filter(|_| format == "gltf")
+        .map(|p| p.to_owned());
     let doc = match &owner {
         Access::Desktop(lock) => {
             let service = Workbench::from_url(&lock.url)?;
@@ -115,7 +120,7 @@ pub fn run(opts: Options, configured: Option<PathBuf>) -> Result<Value> {
                     fs::File::open(&opts.file)?,
                 )?
             } else {
-                let (boundary, stream) = multipart::encode(files)?;
+                let (boundary, stream) = multipart::encode_in(files, root.as_deref())?;
                 service.upload_model(
                     &format,
                     &query,
@@ -126,16 +131,23 @@ pub fn run(opts: Options, configured: Option<PathBuf>) -> Result<Value> {
         }
         Access::Offline(_) => {
             let params: std::collections::BTreeMap<_, _> = query.into_iter().collect();
+            let names: Vec<_> = files
+                .iter()
+                .skip(1)
+                .map(|(_, path)| {
+                    root.as_deref()
+                        .and_then(|dir| multipart::relative_name(path, dir))
+                })
+                .collect();
             let paths: Vec<_> = files.into_iter().map(|(_, p)| p).collect();
             registered_scene::offline(
                 &data,
-                &json!({"modelImport":{"format":format,"params":params,"paths":paths}}),
+                &json!({"modelImport":{"format":format,"params":params,"paths":paths,"names":names}}),
             )?
         }
     };
     let mut reply = registered_scene::opened(&doc, &owner);
-    reply["import"] =
-        json!({"format":format,"material":doc["source"]["material"],"repeatUV":opts.repeat_uv,"generatedUV":doc["generatedUV"],"meshes":doc["meshes"]});
+    reply["import"] = json!({"format":format,"material":doc["source"]["material"],"repeatUV":opts.repeat_uv,"generatedUV":doc["generatedUV"],"meshes":doc["meshes"]});
     if doc["generatedUV"] == true {
         reply["import"]["hint"] = json!("源文件无 UV，已自动展开并打包，未套用源图片");
     } else if bare && !opts.no_textures {

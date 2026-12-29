@@ -52,6 +52,30 @@ await fs.writeFile(gltf,JSON.stringify(json));
 await fs.writeFile(buffer,bin);
 await check(label,gltf,'--attachment',buffer,'--material',label);
 
+// Split the same M-01 binary on an aligned view boundary. Both buffers are
+// named mesh.bin, selected in reverse order, on both CLI transport paths.
+const split=structuredClone(json);
+const cut=split.bufferViews.map(v=>v.byteOffset||0).find(n=>n>0&&n%4===0&&
+  split.bufferViews.every(v=>(v.byteOffset||0)>=n||(v.byteOffset||0)+v.byteLength<=n));
+assert.ok(cut);
+const pieces=[bin.subarray(0,cut),bin.subarray(cut)];
+const pair=path.join(tmp.path,'paired.gltf');
+const paths=['前','后'].map(dir=>path.join(tmp.path,dir,'mesh.bin'));
+split.buffers=pieces.map((piece,i)=>({uri:encodeURIComponent(path.basename(path.dirname(paths[i])))+'/mesh.bin',byteLength:piece.length}));
+for(const view of split.bufferViews)if(view.byteOffset>=cut){view.buffer=1;view.byteOffset-=cut;}
+for(const [index,file] of paths.entries()){
+  await fs.mkdir(path.dirname(file));
+  await fs.writeFile(file,pieces[index]);
+}
+await fs.writeFile(pair,JSON.stringify(split));
+async function checkPair(){
+  const reply=await cli('project','open',pair,'--attachment',paths[1],'--attachment',paths[0],'--material',label);
+  assert.equal(reply.import.material,label);
+  const source=read(reply.project).source.reviewSource;
+  assert.ok(unpack(await fs.readFile(source)).bin.equals(bin));
+}
+await checkPair();
+
 const duplicateSlot=doc.materials.findIndex(m=>m.name==='Signal');
 const [first,last]=[i,duplicateSlot].sort((a,b)=>a-b);
 const verifyDuplicates=async()=>{
@@ -76,6 +100,7 @@ if(process.argv.includes('--browser')){
     await save();
     await check(label,input,'--material',label);
     await check(label,gltf,'--attachment',buffer,'--material',label);
+    await checkPair();
     await verifyDuplicates();
     assert.deepEqual(await serverRead(),serverBefore);
   });

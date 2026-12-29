@@ -107,9 +107,18 @@ pub(crate) fn resolve<'a>(
     model: &'a Value,
     attachments: impl IntoIterator<Item = &'a str>,
 ) -> Result<Sources<'a>, String> {
+    // Resolve against explicit upload names only. Older callers pass flat
+    // names, which can only identify a file if its basename is unique.
     let mut files = HashMap::new();
+    let mut by_leaf = HashMap::new();
     for (i, name) in attachments.into_iter().enumerate() {
-        if files.insert(filename_key(name), i).is_some() {
+        let key = filename_key(name);
+        let leaf = key.rsplit('/').next().unwrap().to_owned();
+        by_leaf
+            .entry(leaf)
+            .and_modify(|slot| *slot = None)
+            .or_insert(Some(i));
+        if files.insert(key, i).is_some() {
             return Err(format!("配套文件中有重名项：{name}"));
         }
     }
@@ -148,17 +157,21 @@ pub(crate) fn resolve<'a>(
                 .collect::<Vec<_>>()
                 .join("/"),
         );
+        let index = match files.get(&relative) {
+            Some(&index) => index,
+            None => match by_leaf.get(&key) {
+                Some(Some(index)) => *index,
+                Some(None) => return Err(format!("glTF 引用了不同目录下的同名文件：{name}")),
+                None => return Err(format!("缺少 glTF 配套文件：{name}")),
+            },
+        };
         if references
-            .insert(key.clone(), relative.clone())
+            .insert(index, relative.clone())
             .is_some_and(|previous| previous != relative)
         {
             return Err(format!("glTF 引用了不同目录下的同名文件：{name}"));
         }
-        files
-            .get(&key)
-            .copied()
-            .map(Source::File)
-            .ok_or_else(|| format!("缺少 glTF 配套文件：{name}"))
+        Ok(Source::File(index))
     };
     let buffers: Vec<_> = model["buffers"]
         .as_array()
@@ -166,7 +179,9 @@ pub(crate) fn resolve<'a>(
         .iter()
         .map(|buffer| {
             let source = resolve_uri(&buffer["uri"])?;
-            let length = index(&buffer["byteLength"]).filter(|&n| n > 0).ok_or(SIZE_CHANGED)?;
+            let length = index(&buffer["byteLength"])
+                .filter(|&n| n > 0)
+                .ok_or(SIZE_CHANGED)?;
             if matches!(source, Source::Inline(_, n) if n != length) {
                 return Err(SIZE_CHANGED.to_string());
             }
@@ -184,12 +199,15 @@ pub(crate) fn resolve<'a>(
         } else {
             index(&view["byteOffset"]).ok_or(INVALID_VIEW)?
         };
-        let size = index(&view["byteLength"]).filter(|&n| n > 0).ok_or(INVALID_VIEW)?;
+        let size = index(&view["byteLength"])
+            .filter(|&n| n > 0)
+            .ok_or(INVALID_VIEW)?;
         if offset.checked_add(size).is_none_or(|end| end > *length) {
             return Err(INVALID_VIEW.into());
         }
         if ["EXT_meshopt_compression", "KHR_meshopt_compression"]
-            .iter().any(|key| view["extensions"][key].is_object())
+            .iter()
+            .any(|key| view["extensions"][key].is_object())
         {
             return Err("请先解压 glTF 的 Meshopt 网格".into());
         }
@@ -215,7 +233,11 @@ pub(crate) fn resolve<'a>(
             Ok(None)
         })
         .collect::<Result<_, _>>()?;
-    Ok(Sources { buffers, views: ranges, images })
+    Ok(Sources {
+        buffers,
+        views: ranges,
+        images,
+    })
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -237,9 +259,12 @@ pub(crate) fn inspect(
         return Err("模型中没有使用 TEXCOORD_0 的三角网格".into());
     }
     if let Some(names) = names {
-        let sources = resolve(&model, names.iter().map(|entry| match entry {
-            Attachment::Name(name) | Attachment::File { name, .. } => name.as_str(),
-        }))?;
+        let sources = resolve(
+            &model,
+            names.iter().map(|entry| match entry {
+                Attachment::Name(name) | Attachment::File { name, .. } => name.as_str(),
+            }),
+        )?;
         for (source, length) in sources.buffers {
             if let Source::File(id) = source {
                 if matches!(names[id], Attachment::File { size, .. } if size != length as u64) {

@@ -522,6 +522,22 @@ test('Rust glTF inspection and embedding preserve sidecar bindings, alignment an
       assert.match(result.stderr,expected);
       assert.equal(existsSync(out),false);
     }
+    // Supplying both paths explicitly must keep their bytes distinct. A
+    // single flat file is still ambiguous (the failure case above).
+    const paired=structuredClone(source);
+    paired.images[1].uri='different/颜色.png';
+    const other={name:'different/颜色.png',path:file('attachment-2')};
+    const named=[other,attachments[0],{...attachments[1],name:'maps/颜色.png'}];
+    const second=Buffer.from(png);second[8]=88;
+    await writeFile(other.path,second);
+    await writeFile(config,JSON.stringify({input,out,attachments:named}));
+    assert.deepEqual(inspectGltf(bytes(paired),named.map(a=>a.name)),inspectGltf(bytes(source),names));
+    const pairResult=await run(paired);
+    assert.equal(pairResult.status,0,pairResult.stderr);
+    const embedded=await readFile(out);
+    const data=embedded.subarray(28+embedded.readUInt32LE(12));
+    assert.deepEqual(data.subarray(8,17),png);
+    assert.deepEqual(data.subarray(20,29),second);
   }finally{await rm(folder,{recursive:true,force:true});}
 });
 

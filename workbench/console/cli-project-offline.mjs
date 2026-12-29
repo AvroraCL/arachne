@@ -9,14 +9,14 @@ import {preparePaintGeometry} from './project-model.mjs';
 import {livePaint,stopLivePaint,tryCoveragePreview} from './paint-live.mjs';
 import {editRegisteredParts} from './cli-part-edit.mjs';
 
-async function openModel({format,params,paths}){
+async function openModel({format,params,paths,names=[]}){
   const contentType=format==='glb'?'model/gltf-binary':'multipart/form-data; boundary=offline';
   const {name,material,upAxis,preserveTextures,maxBytes,sizeError}=planFileUpload({
     operation:'options',format,contentType,name:params.name,material:params.material,
     textures:params.textures,upAxis:params.up
   });
-  const [model,...files]=await Promise.all(paths.map(async file=>({
-    name:path.basename(file),bytes:(await fs.stat(file)).size
+  const [model,...files]=await Promise.all(paths.map(async (file,i)=>({
+    name:names[i-1]??path.basename(file),bytes:(await fs.stat(file)).size
   })));
   if(format==='glb'){
     if(model.bytes>maxBytes)throw Error(sizeError);
