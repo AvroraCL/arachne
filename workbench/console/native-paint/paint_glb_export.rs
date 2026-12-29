@@ -988,7 +988,7 @@ fn export_scene<T>(
     } else {
         Vec::new()
     };
-    samplers::restore(&scene, &mut materials, &mut textures, &config.texture_layout)?;
+    samplers::restore(&mut scene, &mut materials, &mut textures, &config.texture_layout)?;
     let mut asset: Object = required(&scene, "asset")?;
     let mut extras: Object = field(&asset, "extras")?.unwrap_or_default();
     set(

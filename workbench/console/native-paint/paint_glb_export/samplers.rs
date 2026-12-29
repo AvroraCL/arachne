@@ -5,18 +5,23 @@ use super::*;
 use serde_json::{value::RawValue, Value};
 
 pub(super) fn restore(
-    scene: &Object,
+    scene: &mut Object,
     materials: &mut [Object],
     textures: &mut Textures,
     layouts: &HashMap<String, udim_delivery::Layout>,
 ) -> Result<()> {
-    let Some(raw) = scene.get("samplers") else {
-        return Ok(());
-    };
-    if textures.generated.is_empty() {
+    if textures.generated.is_empty()
+        || (!scene.contains_key("samplers") && !layouts.values().any(udim_delivery::Layout::active))
+    {
         return Ok(());
     }
-    let sampler_count = serde_json::from_str::<Vec<&RawValue>>(raw.get())?.len();
+    let mut samplers: Vec<&RawValue> = scene
+        .get("samplers")
+        .map(|raw| serde_json::from_str(raw.get()))
+        .transpose()?
+        .unwrap_or_default();
+    let sampler_count = samplers.len();
+    let mut clamp_tiles = false;
     let originals = scene
         .get("materials")
         .map(|raw| serde_json::from_str::<Vec<&RawValue>>(raw.get()))
@@ -33,7 +38,8 @@ pub(super) fn restore(
 
     for (i, material) in materials.iter_mut().enumerate() {
         let name = field::<String>(material, "name")?.unwrap_or_default();
-        let original = if layouts.get(&name).is_some_and(|layout| layout.active()) {
+        let tiled = layouts.get(&name).is_some_and(|layout| layout.active());
+        let original = if tiled {
             None
         } else {
             originals
@@ -52,7 +58,11 @@ pub(super) fn restore(
             if index >= end {
                 return Err(REFERENCE.into());
             }
-            let mut sampler = None;
+            // UDIM pages are finite, even if the source UV0 texture repeated.
+            // Both compacted atlases and split render tiles must clamp the
+            // outermost texel. Leave retained textures (including UV1) alone.
+            let mut sampler = tiled.then_some(sampler_count);
+            clamp_tiles |= tiled;
             if let Some(source) = original.and_then(|slot| slot.get(key)) {
                 // A replacement on UV0 does not inherit a different UV set's sampler.
                 let uv = source["extensions"]["KHR_texture_transform"]["texCoord"]
@@ -109,12 +119,18 @@ pub(super) fn restore(
             assign(material, original.as_ref(), key)?;
         }
     }
+    if clamp_tiles {
+        let clamp = to_raw_value(&json!({"wrapS":33071, "wrapT":33071}))?;
+        samplers.push(&clamp);
+        let raw = to_raw_value(&samplers)?;
+        scene.insert("samplers".into(), raw);
+    }
     Ok(())
 }
 
 #[test]
 fn identical_paint_keeps_independent_samplers_and_shared_pixels() -> Result<()> {
-    let scene = object(json!({
+    let mut scene = object(json!({
         "samplers":[{"wrapS":33071},{"wrapT":33648}],
         "materials":[
             {"pbrMetallicRoughness":{"baseColorTexture":{"index":0}},"normalTexture":{"index":1}},
@@ -142,7 +158,7 @@ fn identical_paint_keeps_independent_samplers_and_shared_pixels() -> Result<()> 
         object(json!({"normalTexture":{"index":1}}))?,
     ];
     let layouts = serde_json::from_value(json!({"atlas":{"tiles":[{"number":1001}]}}))?;
-    restore(&scene, &mut materials, &mut textures, &layouts)?;
+    restore(&mut scene, &mut materials, &mut textures, &layouts)?;
     let bindings = serde_json::to_value(materials)?;
     assert_eq!(
         bindings[0]["pbrMetallicRoughness"]["baseColorTexture"]["index"],
@@ -151,13 +167,17 @@ fn identical_paint_keeps_independent_samplers_and_shared_pixels() -> Result<()> 
     assert_eq!(bindings[0]["normalTexture"]["index"], 3);
     assert_eq!(bindings[1]["normalTexture"]["index"], 2);
     assert_eq!(bindings[1]["emissiveTexture"]["index"], 4);
-    assert_eq!(bindings[2]["normalTexture"]["index"], 4);
+    assert_eq!(bindings[2]["normalTexture"]["index"], 5);
+    assert_eq!(
+        required::<Value>(&scene, "samplers")?,
+        json!([{"wrapS":33071},{"wrapT":33648},{"wrapS":33071,"wrapT":33071}])
+    );
     assert_eq!(bindings[3]["normalTexture"]["index"], 1);
     assert_eq!(textures.images.len(), 1);
     assert_eq!(
         serde_json::to_value(&textures.textures[2..])?,
         json!([
-            {"source":0,"sampler":0},{"source":0,"sampler":1},{"source":0}
+            {"source":0,"sampler":0},{"source":0,"sampler":1},{"source":0},{"source":0,"sampler":2}
         ])
     );
     Ok(())

@@ -101,6 +101,17 @@ execFileSync(paintToolsExecutable(),[renderUdimTiles?'export-baked-glb':'model-g
 const exported=unpack(await fs.readFile(out)),{doc,bin}=exported;
 const slots=doc.materials.flatMap((m,i)=>m.name===name?[i]:[]);
 assert.equal(slots.length,split?2:1);
+// A delivered atlas and each split render tile have finite borders. glTF's
+// default REPEAT would blend the opposite edge into the first/last texel.
+for(const slot of slots){
+  const material=doc.materials[slot],pbr=material.pbrMetallicRoughness;
+  for(const info of [pbr.baseColorTexture,pbr.metallicRoughnessTexture,material.normalTexture,
+      material.occlusionTexture,material.emissiveTexture]){
+    if(!info||info.index<(file.doc.textures?.length??0))continue;
+    const sampler=doc.samplers?.[doc.textures[info.index].sampler];
+    assert.deepEqual([sampler?.wrapS??10497,sampler?.wrapT??10497],[33071,33071],'UDIM tile must not wrap');
+  }
+}
 function texture(slot,key){
   const material=doc.materials[slot],info=material.pbrMetallicRoughness[key]??material[key];
   const view=doc.bufferViews[doc.images[doc.textures[info.index].source].bufferView];
