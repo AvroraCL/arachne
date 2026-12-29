@@ -285,6 +285,7 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
       return;
     }
     if(event.altKey)return;
+    if(key==='c'&&isModeling()&&!event.shiftKey)return;
     if(key==='c'&&channels.length){
       const at=channels.indexOf(channel);
       const index=at<0?(event.shiftKey?channels.length-1:0):(at+(event.shiftKey?-1:1)+channels.length)%channels.length;

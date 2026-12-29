@@ -16,12 +16,14 @@ const meshAccept=[['左键','确认 (Enter)'],['右键','取消 (Esc)'],['Shift'
 const uvCancel=['Esc / 右键','取消'];
 const brush=[['右键','快捷笔刷'],['[ / ]','笔刷大小'],['X','交换颜色']];
 const actions={
-  meshBevel:[...meshAccept,['滚轮','调整段数'],['数字','输入宽度']],
+  meshBevel:[...meshAccept,['滚轮','调整段数'],['A','宽度'],['S','段数'],['P','轮廓'],['C','限制重叠'],['中键','旋转']],
   meshDistance:[...meshAccept,['数字','输入数值']],
   meshInvalid:[['Backspace','回删'],['Esc','取消']],
   meshLoopSearch:[['滚轮','切割次数'],['数字','输入次数'],['Esc','取消']],
   meshLoopPick:[['左键','开始滑移'],['滚轮','切割次数'],['数字','输入次数'],['Enter','居中切割'],['Esc','取消']],
-  meshLoopSlide:[...meshAccept,['滚轮','切割次数'],['数字','输入位置']],
+  meshLoopSlide:[['左键','确认'],['右键','居中切割'],['Esc','取消'],['Shift','精调'],['滚轮','切割次数'],['数字','输入位置']],
+  circleSelect:[['拖动','刷选'],['滚轮','半径'],['Esc','退出临时刷选']],
+  lassoSelect:[['拖动','套索选择']],
   box:[['拖动','框选'],['Shift','减选'],['Esc','退出']],
   knife:[['左键','落刀'],...accept],
   transform:[['X/Y/Z','约束轴'],['Shift','精调'],['Ctrl','吸附'],...accept],

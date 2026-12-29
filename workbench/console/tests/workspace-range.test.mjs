@@ -77,3 +77,16 @@ test('pressing Shift during a pointer adjustment affects only subsequent motion'
   assert.deepEqual(move({clientX:70,clientY:40,shiftKey:true}),{dx:51,dy:-8});
   assert.deepEqual(move({clientX:70,clientY:40}),{dx:51,dy:-8});
 });
+
+test('mesh gesture math follows the active projection and isolates distance units',async()=>{
+  const {meshDragDelta,meshExpression}=await import('../public/uv-selection-geometry.mjs');
+  const frame={cx:0,cy:0,mm:.5,ax:0,ay:200},start={clientX:0,clientY:0};
+  assert.equal(meshDragDelta('bevel',frame,start,6,8),5);
+  assert.equal(meshDragDelta('inset',{...frame,mm:.25},start,6,8),2.5);
+  assert.equal(meshDragDelta('extrude',frame,start,8,-8),-4);
+  assert.equal(meshDragDelta('loop',frame,start,50,20),10);
+  assert.equal(meshExpression('2cm+3mm',true),23);
+  assert.equal(meshExpression('(10/2)cm',true),50);
+  assert.ok(Number.isNaN(meshExpression('2cm',false)));
+  assert.ok(Number.isNaN(meshExpression('1/0',true)));
+});

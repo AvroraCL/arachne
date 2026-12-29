@@ -20,15 +20,21 @@ enum Op {
 struct Parser<'a> {
     bytes: &'a [u8],
     ops: Vec<Op>,
+    distance: bool,
 }
 impl Program {
     pub(crate) fn compile(s: &str) -> Option<Self> {
+        Self::parse(s, false)
+    }
+
+    pub(crate) fn parse(s: &str, distance: bool) -> Option<Self> {
         if s.len() > 160 || !s.is_ascii() {
             return None;
         }
         let mut p = Parser {
             bytes: s.as_bytes(),
             ops: vec![],
+            distance,
         };
         p.expr(0, 0)?;
         p.ws();
@@ -104,6 +110,21 @@ impl Parser<'_> {
             let v = std::str::from_utf8(&self.bytes[..n]).ok()?.parse().ok()?;
             self.bytes = &self.bytes[n..];
             self.ops.push(Op::Number(v))
+        }
+        // Only mesh distances take metric suffixes. Plain values stay in mm.
+        if self.distance {
+            let scale = if self.take(b"mm") {
+                Some(1.)
+            } else if self.take(b"cm") {
+                Some(10.)
+            } else if self.take(b"m") {
+                Some(1000.)
+            } else {
+                None
+            };
+            if let Some(scale) = scale {
+                self.ops.extend([Op::Number(scale), Op::Mul]);
+            }
         }
         loop {
             self.ws();

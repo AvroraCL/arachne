@@ -1,4 +1,6 @@
 import {packSelection,unpackSelection,updateHiddenEditOwners} from './model-selection-history.mjs';
+import {mixedPick} from './model-mixed-pick.mjs';
+import {gestureFrame} from './mesh-gesture-frame.mjs';
 import {bindCage} from './model-subdivision-cage.mjs';
 import {modelRaycast} from './model-picking.mjs';
 import {transformValues} from './last-transform.mjs';
@@ -35,6 +37,13 @@ export function createPaintModeling(report, project = {}) {
   let currentProject, storageKey, storageSnapshot, undo = [], redo = [], gesture = null, saving = false, error = '';
   let pendingOperation=null,queuedHistory=[];
   let mode = 'object', element = 'vertex', tool = 'translate', orientation = 'global', pivotMode = 'median', object = null;
+  let mixed=null;
+  const kinds=()=>mixed??new Set([element]);
+  const entryKind=indices=>indices.length===1?'vertex':indices.length===2?'edge':'face';
+  function heterogeneous(){
+    if(mixed)for(const item of selected.values())if(entryKind(item.indices)!==element)return true;
+    return false;
+  }
   const selectedObjects = new Set(), objects = new Map(), meshes = [];
   const privateMeshes = new Set();
   let modelHistory=null;
@@ -119,6 +128,8 @@ export function createPaintModeling(report, project = {}) {
       const index=rows[i],mesh=meshes[index];
       if(!mesh||!selectedObjects.has(ownerOf(mesh)))continue;
       const kind=rows[i+1],a=rows[i+2],b=rows[i+3];
+      const restored=kind===0?'vertex':kind===1?'edge':'face';
+      if(restored!==element){mixed??=new Set([element]);mixed.add(restored);}
       const topology=meshTopology(mesh);
       if(kind>=2){
         if(kind===2&&!topology?.faces.has(a|0))continue;
@@ -148,7 +159,7 @@ export function createPaintModeling(report, project = {}) {
       visibility.set(id,visibilityState.status(node));
       if(!isSelectable(node))blockedIds.add(id);
     }
-    report({mode,element,tool,orientation,pivotMode,modal,dragging:!!gesture||saving||!!pendingOperation,sceneItems,triangleCount,binding:context?.binding,projectId:currentProject,selectionVersion,
+    report({mode,element,elements:[...kinds()],tool,orientation,pivotMode,modal,dragging:!!gesture||saving||!!pendingOperation,sceneItems,triangleCount,binding:context?.binding,projectId:currentProject,selectionVersion,
       sculptLevel:object&&context?.model?.userData?.sculptLevel?.node===object.userData.modelingId?context.model.userData.sculptLevel.count:null,
       activeId:object?.userData.modelingId,selectedIds:[...selectedObjects].map(node=>node.userData.modelingId),elementCount:selected.size,
       hasTransformTarget:!!object&&(mode==='object'||selected.size>0),topologyState,localActive:!!visibilityState?.local,
@@ -156,7 +167,7 @@ export function createPaintModeling(report, project = {}) {
       visibility,blockedIds,
       hasHidden:!!visibilityState?.hasHidden,
       summary:error || (gesture?.keyboard?modal.label:modal?.error||modal?.label) || (saving?'正在保存建模修改…'+(queuedHistory.length?'　历史操作已排队':''):mode==='edit'&&topologyState==='loading'?'正在读取原拓扑…':object
-        ? (mode === 'object' ? objectLabel : object.name+'　已选 '+selected.size+' '+elementNames[element])
+        ? (mode === 'object' ? objectLabel : object.name+'　已选 '+selected.size+' '+(mixed?'个元素':elementNames[element]))
         : '点击模型选择物体')});
   }
 
@@ -168,9 +179,9 @@ export function createPaintModeling(report, project = {}) {
 
   function clearSelectionOverlay() {
     if(!marker)return;
-    const material=marker.children[0]?.material;
+    const materials=new Set(marker.children.map(c=>c.material));
     for(const overlay of [...marker.children])resetOverlay(overlay,false);
-    material?.dispose();
+    for(const material of materials)material.dispose();
     marker.removeFromParent();
     marker=null;
   }
@@ -297,28 +308,36 @@ export function createPaintModeling(report, project = {}) {
     const runs = [];
     for (const {mesh,indices} of selected.values()) {
       let run = runs.at(-1);
-      if(run?.mesh!==mesh)runs.push(run={mesh,groups:[],count:0});
+      const kind=entryKind(indices);
+      if(run?.mesh!==mesh||run.kind!==kind)runs.push(run={mesh,kind,groups:[],count:0});
       run.groups.push(indices);
       run.count+=indices.length;
     }
     if(!runs.length)return;
     const orange = 0xffa34f;
-    let Overlay,material;
-    if (element === 'vertex') {
-      Overlay=THREE.Points;
-      material=new THREE.PointsMaterial({color:orange,size:7,sizeAttenuation:false,depthTest:false,depthWrite:false,transparent:true,toneMapped:false});
-    } else if (element === 'edge') {
-      Overlay=THREE.LineSegments;
-      material=new THREE.LineBasicMaterial({color:orange,depthTest:false,depthWrite:false,transparent:true,toneMapped:false});
-    } else {
-      Overlay=THREE.Mesh;
-      material=new THREE.MeshBasicMaterial({
-        color:orange,side:THREE.DoubleSide,transparent:true,opacity:.55,depthWrite:false,
-        polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2
-      });
+    const styles=new Map();
+    function style(kind){
+      if(styles.has(kind))return styles.get(kind);
+      let Overlay,material;
+      if (kind === 'vertex') {
+        Overlay=THREE.Points;
+        material=new THREE.PointsMaterial({color:orange,size:7,sizeAttenuation:false,depthTest:false,depthWrite:false,transparent:true,toneMapped:false});
+      } else if (kind === 'edge') {
+        Overlay=THREE.LineSegments;
+        material=new THREE.LineBasicMaterial({color:orange,depthTest:false,depthWrite:false,transparent:true,toneMapped:false});
+      } else {
+        Overlay=THREE.Mesh;
+        material=new THREE.MeshBasicMaterial({
+          color:orange,side:THREE.DoubleSide,transparent:true,opacity:.55,depthWrite:false,
+          polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2
+        });
+      }
+      styles.set(kind,{Overlay,material});
+      return styles.get(kind);
     }
     marker=new THREE.Group();
-    for(const [order,{mesh,groups,count}] of runs.entries()){
+    for(const [order,{mesh,groups,count,kind}] of runs.entries()){
+      const {Overlay,material}=style(kind);
       const indices=new Uint32Array(count);
       let start=0;
       for(const group of groups){indices.set(group,start);start+=group.length;}
@@ -448,7 +467,7 @@ export function createPaintModeling(report, project = {}) {
         marked.frustumCulled=false;marked.matrixAutoUpdate=false;marked.renderOrder=3;marked.material.toneMapped=false;
         marked.userData={mesh,indexedPosition:true};helper.add(marked);
       }
-      if (element === 'vertex') {
+      if (mixed?.has('vertex')||element === 'vertex') {
         const points = new THREE.Points(mesh.geometry,new THREE.PointsMaterial({
           color:0x232323,size:3,sizeAttenuation:false,depthWrite:false
         }));
@@ -545,7 +564,8 @@ export function createPaintModeling(report, project = {}) {
   }
   function pickLoop(event){
     if(!canEditSelection()||!hoverEdge(event))return false;
-    const old=event.shiftKey&&element==='edge'?selected.packed():null;
+    const old=event.shiftKey&&element==='edge'&&!mixed?selected.packed():null;
+    mixed=null;
     selected.clear();element='edge';
     pick(event);
     selectNeighborhood('loop');
@@ -606,6 +626,7 @@ export function createPaintModeling(report, project = {}) {
       const geometry = meshTopology(mesh);
       const polygonId = geometry?.polygonIds?.[hit.faceIndex];
       const polygon = geometry?.faces?.get(polygonId);
+      if(mixed)element=mixedPick(mesh,polygon,hit.face,camera,cursor,width,height,mixed);
       let indices = polygon?.triangles || [a,b,c];
       if (element !== 'face') {
         const edges = polygon?.edges;
@@ -628,11 +649,11 @@ export function createPaintModeling(report, project = {}) {
     updateSelection();
   }
 
-  function applyElements(mesh,filter,action){
+  function applyElements(mesh,filter,action,kind=element){
     const topology=meshTopology(mesh),sources=topology?.vertices;
-    const weld=element!=='face'&&(!sources||sources.some(id=>!(id>=0)))?welded(mesh):undefined;
-    selected.apply(mesh.geometry,topology,element,filter,action,mesh.userData.modelingMesh,ownerOf(mesh).id,
-      element==='face'?undefined:sources,weld);
+    const weld=kind!=='face'&&(!sources||sources.some(id=>!(id>=0)))?welded(mesh):undefined;
+    selected.apply(mesh.geometry,topology,kind,filter,action,mesh.userData.modelingMesh,ownerOf(mesh).id,
+      kind==='face'?undefined:sources,weld);
   }
 
   function canEditSelection(){
@@ -646,12 +667,13 @@ export function createPaintModeling(report, project = {}) {
   }
   function componentParts(includeOwners=false){
     // Destructive single-mesh operations still require a single owner.
-    if(!includeOwners&&multipleOwners())return null;
+    if(!includeOwners&&(multipleOwners()||heterogeneous()))return null;
     const parts=[],byMesh=new Map();
     if(element==='vertex'){
       // Match transform selection across split UV seams and material slots.
       for(const target of selectionTargets())byMesh.set(meshes[target.mesh],{selected:target.vertices});
     }else for(const entry of selected.values()){
+      if(entryKind(entry.indices)!==element)continue;
       if(!byMesh.has(entry.mesh))byMesh.set(entry.mesh,{selected:[],polygons:new Set()});
       const rows=byMesh.get(entry.mesh);
       if(element==='edge')rows.selected.push(...entry.indices);
@@ -676,7 +698,7 @@ export function createPaintModeling(report, project = {}) {
   }
   // The native connectivity kernel namespaces source vertices within one object.
   // Convert each object's rows independently, then merge back using its actual owner.
-  function convertedSelection(action){
+  function convertedSelection(action,expand=false){
     const rows=selected.packed(),result=[];
     const grouped=Map.groupBy(editMeshes(),ownerOf);
     for(const [owner,parts] of grouped){
@@ -689,7 +711,7 @@ export function createPaintModeling(report, project = {}) {
           temp.pick(i,owner.id,kind,a,b,x,x>=0?undefined:welded(mesh)[a],y,y>=0?undefined:welded(mesh)[b],a);
         }
         if(!temp.size&&action!=='boundary')continue;
-        if(!temp.neighborhood(parts.map(m=>({mesh:m.userData.modelingMesh,topology:meshTopology(m)})),owner.id,element,action))return null;
+        if(!temp.neighborhood(parts.map(m=>({mesh:m.userData.modelingMesh,topology:meshTopology(m)})),owner.id,element,action,expand))return null;
         if(temp.size)result.push(temp.packed());
       }finally{temp.dispose();}
     }
@@ -698,13 +720,13 @@ export function createPaintModeling(report, project = {}) {
     for(const block of result){output.set(block,offset);offset+=block.length;}
     return output;
   }
-  function selectNeighborhood(action){
+  function selectNeighborhood(action,expand=false){
     if(!canEditSelection()||!selected.size&&action!=='boundary')return false;
-    const rows=convertedSelection(action);
+    const rows=convertedSelection(action,expand);
     if(!rows){
       error='需要完整的网格拓扑才能调整选区';notify();return false;
     }
-    if(['vertex','edge','face'].includes(action))element=action;
+    if(['vertex','edge','face'].includes(action)){mixed=null;element=action;}
     selected.clear();pendingElements={id:object.userData.modelingId,element,rows};recallElements();
     error='';selectionVersion++;updateSelection();
     return true;
@@ -762,7 +784,7 @@ export function createPaintModeling(report, project = {}) {
     if(mode==='edit'){
       if(!canEditSelection())return false;
       selected.invert();
-      try{for(const mesh of editMeshes())applyElements(mesh,{},'invert');}
+      try{for(const mesh of editMeshes())for(const kind of kinds())applyElements(mesh,{},'invert',kind);}
       finally{selected.finishInvert();}
     }else{
       assignObjectSelection('invert');
@@ -795,7 +817,10 @@ export function createPaintModeling(report, project = {}) {
       const owner=ownerOf(mesh);
       if(!owner||(mode==='edit'?!selectedObjects.has(owner):hits.has(owner)))continue;
       const matrix=transform.multiplyMatrices(clip,mesh.matrixWorld);
-      if(mode==='edit')applyElements(mesh,{hits:queryModelMarquee(mesh.geometry,meshTopology(mesh),element,matrix,rect)},action==='replace'||action==='extend'?'add':action);
+      if(mode==='edit'){
+        for(const kind of kinds())applyElements(mesh,{hits:queryModelMarquee(mesh.geometry,meshTopology(mesh),kind,matrix,rect)},
+          action==='replace'||action==='extend'?'add':action,kind);
+      }
       else if(queryModelMarquee(mesh.geometry,null,'object',matrix,rect))hits.add(owner);
     }
     if(mode==='object')assignObjectSelection(action,hits);
@@ -810,7 +835,7 @@ export function createPaintModeling(report, project = {}) {
     if(mode==='edit'){
       if(!object||topologyState==='loading')return false;
       selected.clear();
-      if(include)for(const mesh of editMeshes())applyElements(mesh,{},'add');
+      if(include)for(const mesh of editMeshes())for(const kind of kinds())applyElements(mesh,{},'add',kind);
     }else{
       assignObjectSelection(include?'all':'assign');
     }
@@ -1345,7 +1370,7 @@ export function createPaintModeling(report, project = {}) {
     }):task);
   }
   function beginSlide(pointer){
-    if(!canSmooth()||selectedObjects.size>1||element==='face')return false;
+    if(!canSmooth()||heterogeneous()||selectedObjects.size>1||element==='face')return false;
     try{
       const edge=element==='edge',deform=deformation(edge?'edgeSlide':'vertexSlide');
       const slide=slidePreview({context,deform,pointer,edge,notify,finish:finishSlide,consumeFollowup});
@@ -1650,6 +1675,7 @@ export function createPaintModeling(report, project = {}) {
   }
 
   function rememberTransform(frame,step){
+    if(!project.signal?.aborted)project.showTransform?.(frame.kind);
     lastTransform={...frame,step,selectionVersion,mode,key:storageKey,revision:project.read?.()?.revision};
   }
   function editableTransform(){
@@ -1844,7 +1870,7 @@ export function createPaintModeling(report, project = {}) {
       undo = [];
       redo = [];
       mode = 'object';
-      element = 'vertex';
+      mixed=null;element = 'vertex';
       tool = 'translate';
     }
     let index = 0;
@@ -2046,7 +2072,7 @@ export function createPaintModeling(report, project = {}) {
         else assignObjectSelection('assign',[owner],owner);
       }
       if(parts.length&&object!==owner)return false;
-      selected.clear();element=next;
+      mixed=null;selected.clear();element=next;
       for(const {mesh,rows,topology,weld,partOwner} of batch)
         selected.addRows(mesh.userData.modelingMesh,partOwner.id,element,rows,topology,weld);
       error='';selectionVersion++;updateSelection();return true;
@@ -2061,6 +2087,13 @@ export function createPaintModeling(report, project = {}) {
       if(!canEditSelection()||!selected.size||topologyState!=='ready')return null;
       const parts=componentParts();
       return parts?.length?{type:'deleteElements',node:object.userData.modelingId,mode:element,parts}:null;
+    },
+    gestureFrame(op){
+      const mesh=meshes.find(m=>ownerOf(m)?.userData.modelingId===op.node&&
+        Number(m.userData.original.userData.modelingPrimitive?.split(':')[1])===op.primitive);
+      if(!mesh)return null;
+      const frame=gestureFrame(mesh,op,op.type==='loop'?null:selectionCenter('median'));
+      return ()=>frame(context.getCamera(),context.canvas.getBoundingClientRect());
     },
     meshOperation(type,implicit=false){
       if(!active||!object||gesture||saving||pendingOperation)return null;
@@ -2091,11 +2124,12 @@ export function createPaintModeling(report, project = {}) {
       }
       const edge=type==='bevel'||type==='loop'||type==='gridFill',vertex=type==='vertexBevel';
       let entries=Array.from(selected.values());
-      if(implicit&&type==='bevel'&&element!=='edge'){
+      if(implicit&&type==='bevel'&&(element!=='edge'||heterogeneous())){
         const rows=convertedSelection('edge');
         entries=[];
         for(let j=0;j<(rows?.length??0);j+=4)entries.push(resolveSelection(...rows.subarray(j,j+4)));
       }else if(element!==(vertex?'vertex':edge?'edge':'face'))return null;
+      else if(mixed)entries=entries.filter(item=>entryKind(item.indices)===element);
       if(!entries.length||type==='loop'&&entries.length!==1)return null;
       const targets=[];
       for(const [mesh,items] of Map.groupBy(entries,item=>item.mesh)){
@@ -2304,12 +2338,38 @@ export function createPaintModeling(report, project = {}) {
       selectionVersion++;updateSelection();
       if(mode==='edit')void prepareTopology(currentProject);
     },
-    setElement(next){
-      if (!active || gesture || saving || mode !== 'edit' || next === element) return;
-      if(selected.size&&topologyState==='ready')return selectNeighborhood(next);
-      element = next;
-      selected.clear();
-      updateSelection();
+    setElement(next,toggle=false,expand=false){
+      if(!active||gesture||saving||mode!=='edit')return;
+      if(toggle){
+        const modes=kinds();
+        if(!modes.has(next)){
+          modes.add(next);mixed=modes;
+          if(!selected.size)element=next;
+          updateSelection();return;
+        }
+        if(modes.size===1)return;
+        const remaining=[...modes].filter(k=>k!==next);
+        const target=next===element?remaining.at(-1):element;
+        if(selected.size&&topologyState==='ready'){
+          // Keep independent picks of the remaining modes when leaving a triple selection.
+          if(remaining.length===1){if(!selectNeighborhood(target,expand))return;}
+          else{
+            const rows=selected.packed();let end=0;
+            for(let i=0;i<rows.length;i+=4){
+              const k=rows[i+1]===0?'vertex':rows[i+1]===1?'edge':'face';
+              if(k!==next){rows.copyWithin(end,i,i+4);end+=4;}
+            }
+            selected.clear();element=target;mixed=new Set(remaining);
+            pendingElements={id:object.userData.modelingId,element,rows:rows.subarray(0,end)};
+            recallElements();selectionVersion++;
+          }
+        }
+        element=target;mixed=remaining.length>1?new Set(remaining):null;
+        updateSelection();return;
+      }
+      if(next===element&&!mixed)return;
+      if(selected.size&&topologyState==='ready')return selectNeighborhood(next,expand);
+      mixed=null;element=next;selected.clear();updateSelection();
     },
     setTool(next){
       if (!active || gesture || saving) return;
