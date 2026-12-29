@@ -11,6 +11,28 @@ await withUVBrowser(async({base,project,page,until})=>{
   const key=k=>page.keyboard.press(k);
   await canvas.waitFor({timeout:45000});await canvas.click();await canvas.press('Tab');
   await until(()=>ready.isEnabled(),'读取拓扑');
+  const grip=area.getByRole('separator',{name:'调整建模工具栏宽度'});
+  const dock=area.locator('.model-tool-dock');
+  const viewport=await canvas.boundingBox();
+  const drag=async(dx,cancel=false)=>{
+    const r=await grip.boundingBox();
+    await page.mouse.move(r.x+4,r.y+15);await page.mouse.down();
+    await page.mouse.move(r.x+4+dx,r.y+15);
+    if(cancel)await key('Escape');
+    await page.mouse.up();
+  };
+  await drag(35);
+  assert.equal(await dock.getAttribute('data-layout'),'double');
+  await drag(80,true);
+  assert.equal(await dock.getAttribute('data-layout'),'double');
+  await drag(80);
+  assert.equal(await dock.getAttribute('data-layout'),'labels');
+  assert.deepEqual(await canvas.boundingBox(),viewport);
+  assert.ok(await dock.locator('[data-mesh-tool=bevel]').evaluate(b=>getComputedStyle(b,'::before').content.includes('边倒角')));
+  if(process.env.ARACHNE_MESH_PROOF)await area.screenshot({path:process.env.ARACHNE_MESH_PROOF+'-tools.png'});
+  await grip.dblclick({timeout:3000});
+  assert.equal(await dock.getAttribute('data-layout'),'single');
+  console.log('PASS M-01 toolbar drag, Escape, tool names and reset without resizing view');
   await key('1');await key('Alt+a');await canvas.hover();await canvas.press('c');
   const cursor=view.locator('.editor-model-marquee');
   await cursor.waitFor({timeout:3000});

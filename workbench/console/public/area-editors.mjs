@@ -47,7 +47,7 @@ import {createWeldPanel} from './mesh-weld-panel.mjs';
 import {createMeshInteraction} from './mesh-interactive.mjs';
 import {createModifierStack} from './modifier-stack.mjs';
 import {createMeshOperationDialog,meshLabels} from './mesh-operation-dialog.mjs';
-import {createModelToolbar,createViewMarks} from './viewport-model-toolbar.mjs';
+import {createModelToolbar,createViewMarks,mountModelRail} from './viewport-model-toolbar.mjs';
 import {createViewportMarquee} from './paint-model-marquee.mjs';
 import {createViewportDisplayControls} from './viewport-display-controls.mjs';
 import {createModelViewportSidebar} from './model-viewport-sidebar.mjs';
@@ -285,7 +285,8 @@ export function registerAreaEditors(registry,bridge){
       status.textContent=`已切到${elementLabel}选择：选中${elementLabel}后即可${actionLabel}`;
       view.querySelector('canvas')?.focus({preventScroll:true});
     });
-    stage.append(modelTools.rail,selectionInfo);
+    const modelRail=mountModelRail(stage,modelTools.rail,state.modelRailLayout,signal,onChange);
+    stage.append(selectionInfo);
     function syncToolUI(){
       const modeling=inModeling(),ready=view.dataset.state==='ready';
       stage.toggleAttribute('data-model-tools',modeling&&ready&&!railHidden);
@@ -359,7 +360,7 @@ export function registerAreaEditors(registry,bridge){
       const rect=selectTool.getBoundingClientRect();
       shapeMenu.open({clientX:rect.right,clientY:rect.top},null,shapeTools.map(([kind,label,icon,shortcut])=>({
         label,icon,shortcut,checked:kind===selectionShape,run:()=>{
-          selectionShape=kind;selectTool.innerHTML=workspaceIcons[icon];
+          selectionShape=kind;selectTool.dataset.label=label;selectTool.innerHTML=workspaceIcons[icon];
           selectTool.setAttribute('aria-label',label+'工具');selectTool.title=label+'工具（长按切换）';
           activateTool('select');
         }
@@ -922,7 +923,7 @@ export function registerAreaEditors(registry,bridge){
     const exitInspection=button('',bridge.clearMaterialInspection),pickerStatus=el('span','editor-status-text material-picker-status');
     pickerStatus.setAttribute('role','status');
     exitInspection.hidden=retry.hidden=pickerStatus.hidden=true;
-    previewBar.append(status,meshFeedback,pickerStatus,shortcutHints,resolution,retry,exitInspection);stage.insertBefore(numeric,modelTools.rail);host.append(controls.bar,stage,previewBar);headerControls(ctx,toolbar);
+    previewBar.append(status,meshFeedback,pickerStatus,shortcutHints,resolution,retry,exitInspection);stage.insertBefore(numeric,modelRail.dock);host.append(controls.bar,stage,previewBar);headerControls(ctx,toolbar);
     function pickSceneOrModel(event){
       if(viewport.isElementGizmoBusy?.())return true;
       if(mode==='object'||mode==='view'){
@@ -2304,7 +2305,7 @@ export function registerAreaEditors(registry,bridge){
       setSceneSettings:display.setSceneSettings,showRenderCamera:(camera,followProject=true)=>toggleCameraFrame(camera,true,followProject),drawRenderRegion,pickRenderFocus,wantsLiveDetail:()=>true,preferencesChanged:()=>syncRenderPreview(),getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),isReady:()=>view.dataset.state==='ready',setPaintMode:setMode,reproject(layerId){placement={...project.origin(),layerId};setMode('place');status.textContent='点击模型表面重新放置贴花，Esc 取消';},sync:()=>void sync().catch(ctx.error),activate(){publishScene();},
       finishWeld:weld.finish,
       editCommand(name){if(name==='undo'&&painter.isEditing())return painter.cancel({preserveMode:true});},
-      getState(){rememberView();return {mode,element:selectedElement,tool:tool.value,viewportTool,boxOperation,orientation:orientation.value,pivot:transformPivot.value,transformSnap:snapping.read(),proportional:proportional.read(),
+      getState(){rememberView();return {mode,element:selectedElement,tool:tool.value,viewportTool,boxOperation,modelRailLayout:modelRail.read(),orientation:orientation.value,pivot:transformPivot.value,transformSnap:snapping.read(),proportional:proportional.read(),
         ...display.getState(),...sidebar.getState(),clipRange:viewport.readViewSettings().manualClip,orbitLocked:viewport.readViewSettings().orbitLocked,showMarks:!view.hasAttribute('data-hide-annotations'),projectViews:projectViews.snapshot()};},
       isEditing:()=>!!surfaceTools?.active()||meshGesture.active()||meshDialog.isOpen()||smoothing.isOpen()||modeler.isDragging()||painter.isEditing()||marquee.isDragging()||regionGesture.editing()||focusGesture.editing(),
       canPark(returning){
