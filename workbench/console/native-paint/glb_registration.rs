@@ -105,7 +105,9 @@ pub(crate) fn set(object: &mut Object, name: &str, value: impl Serialize) -> Res
 }
 
 pub(crate) fn names(items: &mut [Object], prefix: &str, material: bool) -> Result<Vec<String>> {
-    let mut used = HashSet::new();
+    // Names are never freed during registration. Remember the first untried
+    // suffix for each label, including generated ones that later occur verbatim.
+    let mut used = HashMap::with_capacity(items.len());
     let mut names = Vec::with_capacity(items.len());
     for (i, item) in items.iter_mut().enumerate() {
         let value = field::<String>(item, "name").ok().flatten().unwrap_or_default();
@@ -114,12 +116,18 @@ pub(crate) fn names(items: &mut [Object], prefix: &str, material: bool) -> Resul
         let base = if base.is_empty() || matches!(base.as_str(), "constructor" | "prototype" | "__proto__") {
             format!("{prefix} {}", i + 1)
         } else { base };
-        let mut candidate = base.clone();
-        let mut suffix = 2;
-        while !used.insert(candidate.clone()) {
-            candidate = format!("{base} ({suffix})");
-            suffix += 1;
-        }
+        let candidate = if let Some(&start) = used.get(&base) {
+            let mut suffix: usize = start;
+            loop {
+                let name = format!("{base} ({suffix})");
+                suffix += 1;
+                if !used.contains_key(&name) {
+                    used.insert(base, suffix);
+                    break name;
+                }
+            }
+        } else { base };
+        used.insert(candidate.clone(), 2);
         set(item, "name", &candidate)?;
         if material {
             let mut extras: Object = field(item, "extras")?.unwrap_or_default();
@@ -129,6 +137,19 @@ pub(crate) fn names(items: &mut [Object], prefix: &str, material: bool) -> Resul
         names.push(candidate);
     }
     Ok(names)
+}
+
+#[cfg(test)]
+#[test]
+fn repeated_names_skip_occupied_suffixes_and_preserve_source_materials() {
+    let mut items: Vec<Object> = ["架", "架 (2)", " 架 ", "架 (2)", "架 (5)", "架", "架", "架 (3)"]
+        .iter().map(|name| serde_json::from_value(json!({"name":name})).unwrap()).collect();
+    let labels = names(&mut items, "材质", true).unwrap();
+    assert_eq!(labels, ["架", "架 (2)", "架 (3)", "架 (2) (2)", "架 (5)", "架 (4)", "架 (6)", "架 (3) (2)"]);
+    for (item, label) in items.iter().zip(labels) {
+        let extras: Object = field(item, "extras").unwrap().unwrap();
+        assert_eq!(field::<String>(&extras, "sourceMaterial").unwrap(), Some(label));
+    }
 }
 
 struct SceneMetadata {
