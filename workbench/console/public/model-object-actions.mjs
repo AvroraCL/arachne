@@ -23,9 +23,10 @@ export function createObjectActions({openMesh,read,project,bridge,view,menu,setM
     const {modelState:s,mode,selectedElement}=read(),origin=project.origin();
     const node=s?.activeId,nodes=s?.selectedIds??[];
     const needs=faceCommands.has(type)||type==='assignMaterial'&&mode==='edit'?'face':edgeCommands.has(type)?'edge':['fillVertices','dissolveVertices'].includes(type)?'vertex':null;
+    const convert=type==='dissolveEdges'||type==='dissolveVertices';
     const enabled=available()&&Number.isInteger(node)&&node>=0&&
       (type!=='knife'||mode==='edit'&&s.topologyState==='ready')&&
-      (!needs||mode==='edit'&&selectedElement===needs&&s.elementCount&&s.topologyState==='ready')&&
+      (!needs||mode==='edit'&&(convert||selectedElement===needs)&&s.elementCount&&s.topologyState==='ready')&&
       (!['joinObjects','parentObjects'].includes(type)||nodes.length>1);
     function check(){
       const now=read();
@@ -42,7 +43,7 @@ export function createObjectActions({openMesh,read,project,bridge,view,menu,setM
       if(option&&type!=='assignMaterial')operation.mode=option;
       if(type==='setOrigin'&&option==='cursor')operation.offset=project.document.paint.sceneCursor??[0,0,0];
       if(needs){
-        const selection=modeler.deletion();
+        const selection=convert?modeler.deletion(null,needs):modeler.deletion();
         if(selection?.mode!==needs)throw Error('请检查网格选区');
         operation.parts=selection.parts;
       }
@@ -96,6 +97,7 @@ export function createObjectActions({openMesh,read,project,bridge,view,menu,setM
         if(available())modeler.beginSlide(lastPointer);
       }};
   }
+  const dissolveChoices=()=>[elementAction('dissolveVertices'),elementAction('dissolveEdges')];
   const dissolve=()=>read().selectedElement==='face'?null:
     elementAction(read().selectedElement==='vertex'?'dissolveVertices':'dissolveEdges','Ctrl X');
   const extrudeEdge=()=>elementAction('extrudeEdges','E');
@@ -168,5 +170,5 @@ export function createObjectActions({openMesh,read,project,bridge,view,menu,setM
     if(!ids.every(id=>read().modelState.selectedIds.includes(id)))throw Error('选择中包含隐藏或不可选的物体');
     return action(type,objectEditLabels[type]).run();
   }
-  return {items,extrudeEdge,shortcut,fromOutline,available,assignItem,dissolve};
+  return {items,extrudeEdge,shortcut,fromOutline,available,assignItem,dissolve,dissolveChoices};
 }

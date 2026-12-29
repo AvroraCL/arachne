@@ -46,7 +46,7 @@ export function createPaintModeling(report, project = {}) {
     if(mixed)for(const item of selected.values())if(entryKind(item.indices)!==kind)return true;
     return false;
   }
-  const selectedObjects = new Set(), objects = new Map(), meshes = [];
+  const selectedObjects = new Set(), objects = new Map(), meshes = [], wireObjects=new Set();
   const privateMeshes = new Set();
   let modelHistory=null;
   const resolveSelection=(index,kind,a,b)=>{
@@ -217,6 +217,7 @@ export function createPaintModeling(report, project = {}) {
   function resetOverlay(node,disposeMaterial=true) {
     node.removeFromParent();
     if(node.userData.indexedPosition)disposeIndexedModelOverlay(node.geometry);
+    if(node.userData.looseEdges)node.geometry.dispose();
     if(disposeMaterial)node.material.dispose();
   }
 
@@ -480,8 +481,19 @@ export function createPaintModeling(report, project = {}) {
     clearHelpers();
     origins.setObjects(mode==='object'?[...selectedObjects]:object?[object]:[],object);
     context.setObjectOutline?.(mode==='object'?[...selectedObjects]:[],decorations,mode==='object'?object:null);
-    if (!object || mode==='object'||mode==='sculpt') return;
-    helper = new THREE.Group();
+    for(const member of wireObjects){
+      const edges=member.userData.original.userData.arachneLooseEdges;
+      if(!Array.isArray(edges)||!edges.length||edges.length%6||!isVisible(member)||!inLocalView(member)||!edges.every(Number.isFinite))continue;
+      const geometry=new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(edges,3));
+      const wire=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color:selectedObjects.has(member)?0xffad48:0x949494}));
+      wire.matrixAutoUpdate=false;wire.userData={mesh:member,looseEdges:true};
+      helper??=new THREE.Group();helper.add(wire);
+    }
+    if (!object || mode==='object'||mode==='sculpt'){
+      if(helper){overlaysGroup.add(helper);updateHelpers();}
+      return;
+    }
+    helper??=new THREE.Group();
     for(const member of selectedObjects)member.traverseVisible(mesh => {
       if(context.model.userData.modifierDisplay?.some(s=>s.node===member.userData.modelingId&&s.display.cage===false))return;
       if (!mesh.isMesh||ownerOf(mesh)!==member) return;
@@ -729,18 +741,24 @@ export function createPaintModeling(report, project = {}) {
   function multipleOwners(){
     return Array.from(selected.values()).some(item=>ownerOf(item.mesh)!==object);
   }
-  function componentParts(includeOwners=false){
+  function componentParts(includeOwners=false,kind=element,convert=false){
     // Destructive single-mesh operations still require a single owner.
-    if(!includeOwners&&(multipleOwners()||heterogeneous()))return null;
+    if(!includeOwners&&(multipleOwners()||!convert&&heterogeneous()))return null;
     const parts=[],byMesh=new Map();
-    if(element==='vertex'){
+    let entries=selected.values();
+    if(convert&&kind!=='vertex'&&(kind!==element||heterogeneous())){
+      const rows=convertedSelection(kind);
+      entries=[];
+      for(let i=0;i<(rows?.length??0);i+=4)entries.push(resolveSelection(...rows.subarray(i,i+4)));
+    }
+    if(kind==='vertex'){
       // Match transform selection across split UV seams and material slots.
       for(const target of selectionTargets())byMesh.set(meshes[target.mesh],{selected:target.vertices});
-    }else for(const entry of selected.values()){
-      if(entryKind(entry.indices)!==element)continue;
+    }else for(const entry of entries){
+      if(entryKind(entry.indices)!==kind)continue;
       if(!byMesh.has(entry.mesh))byMesh.set(entry.mesh,{selected:[],polygons:new Set()});
       const rows=byMesh.get(entry.mesh);
-      if(element==='edge')rows.selected.push(...entry.indices);
+      if(kind==='edge')rows.selected.push(...entry.indices);
       else if(entry.triangle!=null)rows.selected.push(entry.triangle);
       else rows.polygons.add(entry.polygon);
     }
@@ -749,7 +767,7 @@ export function createPaintModeling(report, project = {}) {
       if(!Number.isInteger(primitive))return null;
       const rows=byMesh.get(mesh);
       if(!rows)continue;
-      if(element==='face'){
+      if(kind==='face'){
         meshTopology(mesh)?.polygonIds?.forEach((id,i)=>{if(rows.polygons.has(id))rows.selected.push(i);});
       }
       if(rows.selected.length){
@@ -1983,6 +2001,7 @@ export function createPaintModeling(report, project = {}) {
         const id = original.userData.modelingObject ?? -index;
         node.userData.modelingId = id;
         objects.set(id,node);
+        if(Array.isArray(original.userData.arachneLooseEdges))wireObjects.add(node);
         hasOwner = true;
       }
       if (node.isMesh) {
@@ -2113,7 +2132,7 @@ export function createPaintModeling(report, project = {}) {
     for (const mesh of privateMeshes) releaseMeshGeometry(mesh);
     modelHistory=null;
     meshes.length = 0;
-    objects.clear();
+    objects.clear();wireObjects.clear();
     visibilityState = null;
     sceneItems = [];
     triangleCount = 0;
@@ -2205,7 +2224,7 @@ export function createPaintModeling(report, project = {}) {
         selected.addRows(mesh.userData.modelingMesh,partOwner.id,element,rows,topology,weld);
       error='';selectionVersion++;updateSelection();return true;
     },
-    deletion(ids){
+    deletion(ids,kind){
       if(!active||gesture||saving||pendingOperation)return null;
       if(ids||mode==='object'){
         const nodes=ids??[...selectedObjects].map(item=>item.userData.modelingId);
@@ -2213,8 +2232,8 @@ export function createPaintModeling(report, project = {}) {
         return {type:'deleteObjects',nodes:[...nodes]};
       }
       if(!canEditSelection()||!selected.size||topologyState!=='ready')return null;
-      const parts=componentParts();
-      return parts?.length?{type:'deleteElements',node:object.userData.modelingId,mode:element,parts}:null;
+      const parts=componentParts(false,kind??element,!!kind);
+      return parts?.length?{type:'deleteElements',node:object.userData.modelingId,mode:kind??element,parts}:null;
     },
     gestureFrame(op){
       const mesh=meshes.find(m=>ownerOf(m)?.userData.modelingId===op.node&&

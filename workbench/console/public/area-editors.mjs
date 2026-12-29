@@ -660,19 +660,20 @@ export function registerAreaEditors(registry,bridge){
       return {label:'显示隐藏的物体',icon:'eye',shortcut:'Alt H',
         enabled:!!modelState&&[...modelState.visibility.values()].includes('hidden'),run:()=>modeler.revealHidden()};
     }
-    function deletionAction(ids){
+    function deletionAction(ids,kind,onlyFaces=false){
       const objects=!!ids||mode==='object',count=ids?.length??(objects?modelState?.selectedIds.length:modelState?.elementCount);
-      const label=objects?'物体':elementModes.find(([key])=>key===selectedElement)[1];
+      const label=objects?'物体':elementModes.find(([key])=>key===(kind??selectedElement))[1];
       const origin=project.origin(),binding=modelState?.binding,key=modelState?.selectionKey,initialMode=mode,element=selectedElement;
       const enabled=!!count&&!!origin&&inModeling()&&!!modelState&&!bridge.busy()&&!modelState.dragging&&view.dataset.state==='ready'&&
         project.document?.source.format==='glb'&&!project.document.source.preservedSurface&&(ids||!project.sceneElement);
-      return {label:'删除所选'+label,icon:'trash',shortcut:'Delete',enabled:!!enabled,count,run:async()=>{
+      return {label:onlyFaces?'仅面（保留边）':kind?label:'删除所选'+label,icon:'trash',shortcut:kind?'':'Delete',enabled:!!enabled,count,run:async()=>{
         await weld.finish();
         if(!enabled||disposed||bridge.busy()||view.dataset.state!=='ready'||binding!==modelState.binding||
            origin?.id!==project.document?.id||origin.revision!==project.document.revision||
            (mode!==initialMode||!ids&&(key!==modelState.selectionKey||project.sceneElement||element!==selectedElement)))throw Error('删除目标已变化，请重新选择');
-        const operation=modeler.deletion(ids);
-        if(!operation&&!objects&&modelState.elements.length>1)throw Error('删除前请按 1、2 或 3 选定要删除的元素类型');
+        const operation=modeler.deletion(ids,kind);
+        if(operation&&onlyFaces)operation.keepEdges=true;
+        if(!operation&&!objects&&modelState.selectedIds.length>1)throw Error('请在单个物体上选择要删除的元素');
         if(!operation)throw Error('请先选择可编辑的'+label);
         await bridge.editMesh(origin,{operation},doc=>{
           if(project.document?.id!==origin.id)return;
@@ -685,8 +686,13 @@ export function registerAreaEditors(registry,bridge){
     function requestDeletion(ids,at){
       const action=deletionAction(ids);
       if(!action.enabled)return;
-      const dissolve=mode==='edit'&&!ids?objectActions.dissolve():null;
-      if(at)viewportMenu.open(at,'删除 · 已选 '+action.count,[action,...(dissolve?[dissolve]:[]),{label:'取消',shortcut:'Esc',run:()=>view.querySelector('canvas')?.focus()}]);
+      const editing=mode==='edit'&&!ids;
+      if(editing&&!at&&modelState.elements.length>1)at=lastPointer??view.getBoundingClientRect();
+      if(at){
+        const items=editing?[...elementModes.map(([kind])=>deletionAction(null,kind)),
+          deletionAction(null,'face',true),null,...objectActions.dissolveChoices()]:[action];
+        viewportMenu.open(at,'删除　已选 '+action.count,[...items,{label:'取消',shortcut:'Esc',run:meshHooks.focus}]);
+      }
       else return action.run();
     }
     const objectActions=createObjectActions({openMesh,

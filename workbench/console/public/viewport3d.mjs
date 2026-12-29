@@ -1643,7 +1643,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         if (onModelingPick && object.isMesh && mapping?.meshes !== undefined) {
           object.userData.modelingPrimitive = mapping.meshes+':'+(mapping.primitives??0);
         }
-        if (mapping?.nodes !== undefined && mapping.meshes !== undefined) {
+        if (mapping?.nodes !== undefined && (mapping.meshes !== undefined||Array.isArray(node?.extras?.arachneLooseEdges))) {
           object.userData.modelingObject = mapping.nodes;
           object.userData.modelingLabel = node?.name;
         }
