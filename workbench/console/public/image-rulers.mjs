@@ -52,8 +52,19 @@ export function createImageRulers({
   let guidesVisible = saved?.guidesVisible ?? legacy?.showGuides ?? fallback.guidesVisible ?? true;
   let guidesLocked = saved?.guidesLocked ?? fallback.guidesLocked ?? false;
   let unit = (saved?.unit ?? fallback.unit) === 'percent' ? 'percent' : 'px';
-  let origin = Array.isArray(saved?.origin) && saved.origin.length === 2 && saved.origin.every(Number.isFinite)
-    ? [...saved.origin] : [0, 0];
+  const validOrigin = value => Array.isArray(value) && value.length === 2 && value.every(Number.isFinite);
+  const positions = saved ?? (ownsFallback ? fallback : null);
+  const origins = new Map(Object.entries(positions?.originsByDoc ?? {}).filter(([, value]) => validOrigin(value)));
+  // Older layouts saved one offset. Migrate it only to the restored board.
+  let legacyOrigin = !positions?.originsByDoc && validOrigin(positions?.origin) ? positions.origin : null;
+  function boardOrigin() {
+    const id = getDocumentId?.();
+    if (id && legacyOrigin) {
+      if (legacyOrigin.some(Boolean)) origins.set(id, legacyOrigin);
+      legacyOrigin = null;
+    }
+    return origins.get(id) ?? [0, 0];
+  }
   const boards = boardGuides(saved?.guidesByDoc ?? (ownsFallback ? fallback.guidesByDoc : null), legacy?.guides);
   let cachedSnap, lastPointer;
   let cursorStage = null; // [sx, sy] in stage-local CSS px
@@ -120,7 +131,7 @@ export function createImageRulers({
     const p01 = toLocal([fx / editingSide, (fy + fh) / editingSide]);
     const angle = getAngle?.() || 0;
     return {
-      doc, rect, width, height, fx, fy, fw, fh, angle, coords, toLocal,
+      doc, rect, width, height, fx, fy, fw, fh, angle, coords, toLocal, origin: boardOrigin(),
       p00, p10, p01,
       // Stage px per 1 doc px along X / Y when unrotated (or projected magnitude)
       dxPerPx: (p10[0] - p00[0]) / width,
@@ -145,7 +156,7 @@ export function createImageRulers({
   }
 
   function formatCoord(docPx, axis, m) {
-    const rel = docPx - (axis === 'v' ? origin[0] : origin[1]);
+    const rel = docPx - (axis === 'v' ? m.origin[0] : m.origin[1]);
     if (unit === 'percent') {
       const span = axis === 'v' ? m.width : m.height;
       return ((rel / span) * 100).toFixed(1) + '%';
@@ -154,7 +165,7 @@ export function createImageRulers({
   }
 
   function snapDocPos(docPx, axis, m) {
-    const o = axis === 'v' ? origin[0] : origin[1];
+    const o = axis === 'v' ? m.origin[0] : m.origin[1];
     const rel = docPx - o;
     if (unit === 'percent') {
       const span = axis === 'v' ? m.width : m.height;
@@ -192,7 +203,7 @@ export function createImageRulers({
     else ctx.fillRect(cssW - 1, 0, 1, cssH);
 
     const spanDoc = isH ? m.width : m.height;
-    const originDoc = isH ? origin[0] : origin[1];
+    const originDoc = isH ? m.origin[0] : m.origin[1];
 
     // Map ruler screen coordinate s (0..cssLen) <-> display value (in px or %)
     // When unrotated, exact linear projection along stage edge; when rotated, project along screen axis from document center.
@@ -486,7 +497,7 @@ export function createImageRulers({
       const m = docMetrics();
       const inside = m && (event.clientX - m.rect.left) > RULER_SIZE && (event.clientY - m.rect.top) > RULER_SIZE;
       if (inside) {
-        origin = current.nextOrigin;
+        origins.set(current.board, current.nextOrigin);
         persist();
       }
     }
@@ -545,8 +556,7 @@ export function createImageRulers({
   }
 
   function resetOrigin() {
-    if (origin[0] === 0 && origin[1] === 0) return;
-    origin = [0, 0];
+    if (!origins.delete(getDocumentId?.())) return;
     persist();
     paintNow();
   }
@@ -588,7 +598,7 @@ export function createImageRulers({
       {label: '像素 (px)', shortcut: unit === 'px' ? '✓' : '', run: () => setUnit('px')},
       {label: '百分比 (%)', shortcut: unit === 'percent' ? '✓' : '', run: () => setUnit('percent')},
       null, ...guideActions(), null,
-      {label: '重置标尺原点 (0, 0)', enabled: origin[0] !== 0 || origin[1] !== 0, run: resetOrigin},
+      {label: '重置标尺原点 (0, 0)', enabled: boardOrigin().some(Boolean), run: resetOrigin},
       {label: '隐藏标尺', shortcut: 'Ctrl+R', run: () => setVisible(false)},
     ];
     menu.open(event, '标尺与参考线', items);
@@ -705,7 +715,8 @@ export function createImageRulers({
 
   function getState() {
     docGuides();
-    return {visible, guidesVisible, guidesLocked, unit, origin: [...origin], guidesByDoc: boards.serialize()};
+    boardOrigin();
+    return {visible, guidesVisible, guidesLocked, unit, originsByDoc: Object.fromEntries(origins), guidesByDoc: boards.serialize()};
   }
 
   return {
