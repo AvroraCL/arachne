@@ -1,19 +1,28 @@
 // Only show actions that can be started in the current selection mode.
 export function modelAction(mode,state,box=false){
   if(box)return 'box';
-  if(state?.modal)return state.modal.tool==='knife'?'knife':
-    ['translate','rotate','scale'].includes(state.modal.tool)?'transform':'modal';
+  if(state?.modal){
+    if(state.modal.tool==='knife')return 'knife';
+    if(['translate','rotate','scale'].includes(state.modal.tool))return state.modal.error?'transformError':'transform';
+    return 'modal';
+  }
   if(mode==='object')return state?.selectedIds?.length?'selected':'pick';
   if(mode==='edit')return state?.elementCount?state.element:'element';
   return mode;
 }
 
 const accept=[['Enter','确认'],['Esc','取消']];
+const uvCancel=['Esc / 右键','取消'];
 const brush=[['右键','快捷笔刷'],['[ / ]','笔刷大小'],['X','交换颜色']];
 const actions={
   box:[['拖动','框选'],['Shift','减选'],['Esc','退出']],
   knife:[['左键','落刀'],...accept],
   transform:[['X/Y/Z','约束轴'],['Shift','精调'],['Ctrl','吸附'],...accept],
+  transformError:[['Backspace','回删'],['Delete','清空输入'],['Esc','取消']],
+  uv:[['G/R/S','变换'],['N','侧栏']],
+  uvTransform:[['Enter / 空格','确认'],uvCancel],
+  uvInputError:[['Backspace','回删'],uvCancel],
+  uvOutOfBounds:[uvCancel],
   modal:accept,
   pick:[['左键','选择物体'],['A','全选'],['Shift+A','添加']],
   selected:[['G/R/S','变换'],['Tab','编辑网格'],['F2','重命名']],

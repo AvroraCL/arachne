@@ -17,6 +17,25 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   await page.mouse.move(x,y);
   const summary=await a.summary.textContent(),notice=a.stage.locator('.uv-notice');
   const keys=async(...list)=>{for(const k of list)await a.key(k);};
+  const footer=a.editor.locator('.editor-shortcut-hints'),globalHints=page.locator('.workbench-status [data-stat=hints]');
+  const shot=async name=>{
+    if(process.env.ARACHNE_TRANSFORM_PROOF)await page.screenshot({path:process.env.ARACHNE_TRANSFORM_PROOF+'-uv-'+name+'.png'});
+  };
+  await keys('s','0');
+  await shot('error');
+  for(const line of [footer,globalHints]){
+    assert.match(await line.textContent(),/回删/);
+    assert.doesNotMatch(await line.textContent(),/确认|清空输入|UV 菜单|侧栏/);
+  }
+  await keys('Enter','.','5');
+  await shot('valid');
+  for(const line of [footer,globalHints]){
+    assert.match(await line.textContent(),/Enter.*空格.*确认.*Esc.*右键.*取消/);
+    assert.doesNotMatch(await line.textContent(),/回删|UV 菜单|侧栏/);
+  }
+  await a.key('Escape');
+  assert.match(await footer.textContent(),/侧栏/);
+  assert.match(await globalHints.textContent(),/UV 菜单/);
   const scale=async()=>{
     await keys('s','0','.','5');
     assert.match(await notice.textContent(),/0\.5×/);

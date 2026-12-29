@@ -1,3 +1,4 @@
+import {actionHints} from './action-hints.mjs';
 import {watchUVPins,pinnedCharts} from './uv-pins.mjs';
 import {validUVVertex,textureLayout,tileSize,tileMap} from './texture-layout.mjs';
 import {atlasTiles} from './uv-atlas-tiles.mjs';
@@ -47,7 +48,6 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   const notice=make('div','uv-notice'),summary=make('span','uv-count');
   const coordinates=make('span','uv-coordinates');
   footer.prepend(summary);footer.append(coordinates);
-  setShortcutHints(hints,[['G/R/S','变换'],['N','侧栏']]);
   rail.append(tools);stage.append(overlay,rail,navigation,notice);
   const start=make('div','uv-header-group'),switches=make('div','uv-modes'),end=make('div','uv-header-group');
   toolbar.classList.add('uv-toolbar');toolbar.prepend(start);toolbar.append(end);
@@ -596,6 +596,11 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     });
   }
   function refresh(){
+    const action=!transform?'uv':transform.valid?'uvTransform':transform.entry?'uvInputError':'uvOutOfBounds';
+    if(ctx.root.dataset.statusAction!==action){
+      ctx.root.dataset.statusAction=action;
+      setShortcutHints(hints,actionHints(action));
+    }
     for(const [b,key] of toggles){
       if(key==='keepPaint'){b.checked=keepPaint();b.disabled=uvSet!==0;}
       else if(b.type==='checkbox')b.checked=options[key];

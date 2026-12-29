@@ -29,7 +29,8 @@ const hints={
 };
 export function contextHints(editor,tool,action){
   if(action==='numeric')return [['拖动','调节'],['Shift','精调'],['Ctrl','吸附'],['双击','输入算式'],['右键','参数菜单'],['Esc','取消']];
-  if(['adjust','transform','modal','knife','sample','box','sculpt'].includes(action))return actionHints(action);
+  if(editor==='uv'&&['uvTransform','uvInputError','uvOutOfBounds'].includes(action))return actionHints(action);
+  if(['adjust','transform','transformError','modal','knife','sample','box','sculpt'].includes(action))return actionHints(action);
   if(editor==='image'&&tool==='读取边界…')return [['Esc','取消等待']];
   if(editor==='image'&&['临时抓手','抓手'].includes(tool))return [['拖动','平移'],['滚轮','缩放']];
   if(editor==='image'&&['自由变换','变换选区边界'].includes(tool))return [['拖动','移动'],['Enter','应用'],['Esc','取消']];

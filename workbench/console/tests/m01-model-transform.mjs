@@ -9,25 +9,34 @@ await withUVBrowser(async({base,project,page,until})=>{
   const area=page.locator('.editor-area[data-editor=viewport]:visible').first();
   const view=area.locator('.editor-viewport[data-state=ready]'),canvas=view.locator('canvas').first();
   const bar=area.locator('.editor-preview-status'),status=bar.locator('.editor-message');
+  const globalHints=page.locator('.workbench-status [data-stat=hints]');
   const ready=area.getByRole('button',{name:'建模选择',exact:true});
   const row=page.locator('[data-scene-object-id]:visible').first();
   await canvas.waitFor({timeout:45000});await row.locator('.editor-layer-name').click();
   const id=Number(await row.getAttribute('data-scene-object-id'));
   const keys=async(...list)=>{for(const key of list)await page.keyboard.press(key);};
   const shot=async name=>{
-    if(process.env.ARACHNE_TRANSFORM_PROOF)await bar.screenshot({path:process.env.ARACHNE_TRANSFORM_PROOF+'-'+name+'.png'});
+    if(!process.env.ARACHNE_TRANSFORM_PROOF)return;
+    await bar.screenshot({path:process.env.ARACHNE_TRANSFORM_PROOF+'-'+name+'.png'});
+    await globalHints.screenshot({path:process.env.ARACHNE_TRANSFORM_PROOF+'-status-'+name+'.png'});
   };
   await canvas.hover();await canvas.focus();
   await keys('g','y','2','c');
   await shot('partial');
-  assert.match(await bar.textContent(),/清空输入/);
+  for(const line of [bar,globalHints]){
+    assert.match(await line.textContent(),/清空输入/);
+    assert.doesNotMatch(await line.textContent(),/确认/);
+  }
   await keys('Space');
   assert.equal(await view.getAttribute('data-modal-transform'),'translate');
   assert.equal((await read()).revision,original.revision);
   const partial=await status.textContent();
   await keys('m');
   await shot('complete');
-  assert.doesNotMatch(await bar.textContent(),/清空输入/);
+  for(const line of [bar,globalHints]){
+    assert.doesNotMatch(await line.textContent(),/清空输入/);
+    assert.match(await line.textContent(),/确认/);
+  }
   assert.match(await status.textContent(),/2cm/);
   assert.match(partial,/移动.*Y.*2c.*继续输入/);
   await keys('Space');

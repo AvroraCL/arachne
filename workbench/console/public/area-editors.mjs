@@ -314,15 +314,12 @@ export function registerAreaEditors(registry,bridge){
       }
       syncActionHints();
     }
-    let invalidTransform=false;
     function syncActionHints(){
       const action=rightGesture?.kind==='brush'?'adjust':picking?'sample':
         inModeling()?modelAction(mode,modelState,marquee.isArmed()):mode;
-      const invalid=action==='transform'&&!!modelState.modal.error;
-      if(ctx.root.dataset.statusAction===action&&invalidTransform===invalid)return;
+      if(ctx.root.dataset.statusAction===action)return;
       ctx.root.dataset.statusAction=action;
-      invalidTransform=invalid;
-      setShortcutHints(shortcutHints,invalid?[['Backspace','回删'],['Delete','清空输入'],['Esc','取消']]:actionHints(action));
+      setShortcutHints(shortcutHints,actionHints(action));
     }
     function syncHandles(){
       modeler.setDisplayHelpers({overlays:toolOverlays,transform:transformHandles&&isTransformTool(viewportTool),wire:display?.mode==='wire'});
