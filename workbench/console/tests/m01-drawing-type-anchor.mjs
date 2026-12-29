@@ -79,6 +79,8 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   }
   await select.dblclick();await input.fill('未提交的中文草稿');
   await input.dispatchEvent('compositionstart');
+  const create=ed.getByRole('button',{name:'新建图像',exact:true});
+  assert.ok(await create.isDisabled(),'creating a board must not strand a draft in another tab');
   const switches=await pickers.count();
   assert.ok(switches>0);
   for(const picker of await pickers.all()){
@@ -94,6 +96,11 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   await input.dispatchEvent('compositionend');
   await input.press('Escape');
   assert.equal((await read()).revision,rotated.revision);
+  assert.ok(await create.isEnabled());
+  await create.click();
+  const dialog=page.getByRole('dialog',{name:'新建图像'});
+  await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  assert.equal((await read()).revision,rotated.revision);
   await choose(pickers.first(),'副画板');
   assert.equal(await tab('副画板').getAttribute('aria-selected'),'true');
   await choose(pickers.first(),'文字定位');
@@ -104,5 +111,12 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   const committed=await until(async()=>{const doc=await read();return doc.revision===rotated.revision+1&&doc;},'确认文字');
   assert.equal(committed.paint.imageDocuments.text.layers[0].text.content,'确认后仅写入原板');
   assert.deepEqual(committed.paint.imageDocuments.other,rotated.paint.imageDocuments.other);
+  await input.waitFor({state:'hidden'});
+  await create.click();
+  await dialog.getByRole('button',{name:'创建',exact:true}).click();
+  const created=await until(async()=>{const doc=await read();return doc.revision===committed.revision+1&&doc;},'新建画板');
+  const fresh=Object.values(created.paint.imageDocuments).find(doc=>!['副画板','文字定位'].includes(doc.name));
+  await until(async()=>await tab(fresh.name).getAttribute('aria-selected')==='true','新建后切换画板');
+  assert.deepEqual(created.paint.imageDocuments.text,committed.paint.imageDocuments.text);
   console.log('PASS M-01',switches,'panel picker(s) respect IME input, Escape, confirmation and board ownership');
 });

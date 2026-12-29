@@ -201,7 +201,10 @@ export function createDocumentEditor(ctx,bridge){
     selectImage(project,{documentId:value||null,layerId:null,target:'pixels'});
   });
   const run=fn=>Promise.resolve().then(fn).catch(error=>{status.textContent=error.message;ctx.error(error);});
-  const create=button('新建图像',()=>{const origin=imageSelectionOrigin(project),documentId=crypto.randomUUID(),layerId=crypto.randomUUID();void run(async()=>{
+  const create=button('新建图像',()=>void run(async()=>{
+    const reason=imageSwitchReason();
+    if(reason){status.textContent=reason;return;}
+    const origin=imageSelectionOrigin(project),documentId=crypto.randomUUID(),layerId=crypto.randomUUID();
     const defaultName='未命名图像 '+(Object.keys(project.document.paint.imageDocuments??{}).length+1);
     const settings=await editDocumentSize('create',null,{signal,defaultName,workingSpace:project.document.paint.workingColorSpace});if(!settings)return;
     const {background,...patch}=settings;
@@ -210,8 +213,9 @@ export function createDocumentEditor(ctx,bridge){
       patch:solidBoardLayer(patch,'背景',background)});
     operations.push({op:'image',action:'addLayer',documentId,layerId,kind:'pixel'});
     await project.commands(operations,origin);
-    const c=project.imageContext;if(!disposed&&project.document?.id===origin.id&&c?.documentId===origin.documentId&&c?.layerId===origin.layerId&&c?.target===origin.target)selectImage(project,{documentId,layerId,target:'pixels'});
-  });});
+    if(!disposed&&stillOnImageSelection(project,origin)&&canSwitchImage())
+      selectImage(project,{documentId,layerId,target:'pixels'});
+  }));
   const channel=choice('材质引用通道',paintChannels.map(k=>[k,channelSpecs[k].name]),state.channel||'color',()=>{syncDestination(true);ctx.onChange();});
   const destination=choice('材质引用图层',[],'',value=>{destinationChoice=value;syncBind();});
   const bind=button('应用至材质',()=>{const origin=imageSelectionOrigin(project),materialLayerId=destination.value||undefined,newLayerId=materialLayerId?undefined:crypto.randomUUID(),targetChannel=channel.value,imageName=currentDocument(project)?.name;void run(async()=>{
@@ -2651,6 +2655,8 @@ export function createDocumentEditor(ctx,bridge){
     const doc=project.document;
     backToParent.disabled=writing();backToParent.title='返回 '+(doc.paint.imageDocuments?.[c?.sourceTrail?.at(-1)?.documentId]?.name??'原稿');
     gamutLabel.hidden=!canWarnGamut();
+    create.disabled=writing();
+    create.title=create.disabled?imageSwitchReason():'新建图像';
     dimensions.disabled=!image||writing();
     cropTool.disabled=maskTool.disabled=!image||writing();
     host.toggleAttribute('data-mask-shortcut',!!image);syncSelectMenu(dimensions);
