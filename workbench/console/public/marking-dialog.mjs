@@ -262,6 +262,14 @@ export function showMarkingDialog({project,slot,layer,regions=[],foreground,pare
     one('[data-hex]').parentElement.style.setProperty('--ink',ink.value);
   }
 
+  function removeTarget(i){
+    // A pending measurement includes a snapshot of the old list. Ignore
+    // its reply if a user has since removed one of those targets.
+    if(loading){measureSerial++;loading=false;}
+    targets.splice(i,1);
+    if(i<=current)current=Math.max(0,current-1);
+    syncChips();refresh();
+  }
   function syncChips(){
     const chips=one('.mk-chips');chips.replaceChildren();
     if(!targets.length){
@@ -279,7 +287,7 @@ export function showMarkingDialog({project,slot,layer,regions=[],foreground,pare
       if(targets.length>1){
         const remove=document.createElement('button');remove.type='button';remove.innerHTML=icons.close;
         remove.setAttribute('aria-label','移除 '+t.label);
-        remove.onclick=()=>{targets.splice(i,1);current=Math.max(0,current-(i<=current?1:0));syncChips();refresh();};
+        remove.onclick=()=>removeTarget(i);
         chip.append(remove);
       }
       chips.append(chip);
@@ -372,8 +380,11 @@ export function showMarkingDialog({project,slot,layer,regions=[],foreground,pare
     if(loading||writing)return;
     const i=targets.findIndex(t=>sameRegion(target.region,t.region));
     const add=!layer&&(extend||additive);
-    if(add&&i!==-1){
-      targets.splice(i,1);current=Math.max(0,Math.min(current,targets.length-1));syncChips();refresh();return;
+    if(i!==-1){
+      if(add){removeTarget(i);return;}
+      // Keep the chosen panel's measured transform, automatic reflection
+      // and any manual flips when reducing a multi-selection to one panel.
+      targets=[targets[i]];current=0;syncChips();refresh();return;
     }
     if(add&&!canAdd()){notify('本次最多可创建 '+max+' 个图形',true);return;}
     if(target.region[2]-target.region[0]<1/4096||target.region[3]-target.region[1]<1/4096){notify('框选范围至少需要 1 个像素',true);return;}
