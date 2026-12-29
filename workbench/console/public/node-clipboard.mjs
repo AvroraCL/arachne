@@ -17,11 +17,17 @@ function bridge(win){
 export async function writeNodeClipboard(win,text){
   const state=clipboardState(win);
   state.copied=text;
-  const write=async()=>{try{await bridge(win).write(text);}catch{}};
+  const write=async()=>{
+    // The desktop bridges return false on rejection. Browser writeText
+    // resolves with undefined on success and rejects on permission failure.
+    try{return (await bridge(win).write(text))!==false;}catch{return false;}
+  };
   const task=state.writing?state.writing.then(write):write();
   state.writing=task;
-  await task;
-  if(state.writing===task)state.writing=null;
+  const written=await task;
+  if(state.writing!==task)return false;
+  state.writing=null;
+  return written;
 }
 
 export async function readNodeClipboard(win){

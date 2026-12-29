@@ -345,11 +345,19 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     if(!allowed()||!graph)return;
     try{const result=duplicateMaterialNodes(graph,selection,read().paint.assets);select(result.selection);if(await commit(result.graph))reveal(result.selection);}catch(e){showError(e);}
   }
-  function copySelection(){
+  function copySelection(cutGraph=null){
     if(!graph||!selection.size||target?.world)return false;
     const fragment=copyMaterialNodes(graph,selection);if(!fragment.nodes.length)return false;
-    void writeNodeClipboard(window,materialClipboardPrefix+JSON.stringify(fragment));
-    showError(`已复制 ${fragment.nodes.length} 个节点`);
+    const text=materialClipboardPrefix+JSON.stringify(fragment);
+    if(text.length>128*1024){showError(Error('节点超过剪贴板容量，请分批复制'));return false;}
+    const expected=origin,chosen=selection;
+    void writeNodeClipboard(window,text).then(written=>{
+      if(disposed||origin!==expected||!originCurrent(expected))return;
+      if(!written){showError(Error(cutGraph?'剪贴板写入失败，原节点已保留':'系统剪贴板写入失败'));return;}
+      if(!cutGraph){showError(`已复制 ${fragment.nodes.length} 个节点`);return;}
+      if(gesture||!allowed()||selection!==chosen){showError('编辑状态已变化，已复制并保留原节点');return;}
+      void commit(cutGraph,expected);
+    });
     return true;
   }
   async function pasteSelection(at=cursor){
@@ -357,6 +365,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     try{
       const target={...origin};
       const text=await readNodeClipboard(window);
+      if(disposed)return;
       if(!originCurrent(target)||!allowed())throw Error('工程已变化，请在当前工程重新粘贴');
       const result=pasteMaterialNodes(graph,parseMaterialClipboard(text),read().paint.assets,at||{x:(stage.clientWidth/2-pose.x)/pose.scale,y:(50-pose.y)/pose.scale});
       select(result.selection);if(await commit(result.graph))reveal(result.selection);
@@ -376,8 +385,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     if(!canRemove())return false;
     try{
       const next=removeMaterialNodes(graph,selection,read().paint.assets);
-      if(!copySelection())return false;
-      void commit(next);return true;
+      return copySelection(next);
     }catch(error){showError(error);return false;}
   }
 
