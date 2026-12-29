@@ -90,3 +90,18 @@ test('mesh gesture math follows the active projection and isolates distance unit
   assert.ok(Number.isNaN(meshExpression('2cm',false)));
   assert.ok(Number.isNaN(meshExpression('1/0',true)));
 });
+
+test('mesh guides and drag math use the same axes, including foreshortened views',async()=>{
+  const {meshGuideDirection,meshDragDelta}=await import('../public/uv-selection-geometry.mjs');
+  const start={clientX:3,clientY:4},basis={cx:0,cy:0,ax:0,ay:0,mm:.5};
+  assert.deepEqual(meshGuideDirection('rotate',basis,start),[-.8,.6]);
+  assert.deepEqual(meshGuideDirection('inset',basis,start),[.6,.8]);
+  assert.equal(meshGuideDirection('bevel',basis,{clientX:0,clientY:0}),null);
+  for(const type of ['loop','extrude']){
+    for(const frame of [basis,{...basis,ax:120,ay:-160}]){
+      const [x,y]=meshGuideDirection(type,frame,start);
+      assert.ok(meshDragDelta(type,frame,start,x,y)>0);
+      assert.equal(Math.abs(meshDragDelta(type,frame,start,-y,x)),0);
+    }
+  }
+});

@@ -189,8 +189,15 @@ export function viewportSampleTile(tile,width,height,columns,rows){
   return state?{rect:Array.from(output),complete:state===2}:null;
 }
 
+const dragKind=type=>type==='loop'?1:type==='extrude'?2:type==='horizontal'?3:type==='rotate'?4:0;
+export function meshGuideDirection(type,{cx,cy,ax=0,ay=0,mm=1},pointer){
+  const out=coordinates(2);
+  return kernel.mesh_guide_direction(coordinatePointer,dragKind(type),pointer.clientX-cx,pointer.clientY-cy,ax,ay,mm)
+    ?Array.from(out):null;
+}
+
 export function meshDragDelta(type,{cx,cy,ax,ay,mm},start,dx,dy){
-  return kernel.mesh_drag_delta(type==='loop'?1:type==='extrude'?2:0,
+  return kernel.mesh_drag_delta(dragKind(type),
     start.clientX-cx,start.clientY-cy,dx,dy,ax,ay,mm);
 }
 
