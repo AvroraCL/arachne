@@ -79,6 +79,8 @@ test('UV islands span duplicated rows, stay separate at point contacts and prese
   assert.equal(pickUV(mesh,1,[.3,.3],.01),-1);
   assert.equal(pickUV(mesh,0,[0,0],.01),0);
   assert.equal(pickUV(mesh,3,[-1,-1],.01),-1);
+  assert.equal(pickUVIsland(mesh,0,new Set([0]),[.6,.55]),0);
+  assert.equal(pickUVIsland(mesh,1,new Set([0]),[.6,.55]),0);
 });
 test('UV inspection measures anisotropy independently of scale and distinguishes shared edges from actual overlap',()=>{
   const triangle=uv=>({uv,positions:[[0,0,0],[1,0,0],[0,1,0]],indices:[0,1,2]});

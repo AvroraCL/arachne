@@ -695,7 +695,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     }
   }
   function changeMode(next){
-    if(transform||drag)return;
+    if(transform||drag||mode===next)return;
     mode=next;ctx.onChange();
     if(!mesh){refresh();return;}
     const groups=mesh.groups[mode];
@@ -916,9 +916,9 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(!selected.has(id))skippedHit={mode,id};
     else if(hits.length>1){message='重叠'+modes[mode]+' '+(next+1)+' / '+hits.length;refresh();}
   }
-  function modify(ids,extend,subtract){
+  function modify(ids,extend,subtract,toggle=false){
     const next=extend||subtract?new Set(selected):new Set();
-    for(const id of ids)if(subtract||extend&&ids.length===1&&next.has(id))next.delete(id);else next.add(id);
+    for(const id of ids)if(subtract||extend&&toggle&&next.has(id))next.delete(id);else next.add(id);
     setSelection(next);
   }
   stage.addEventListener('pointerdown',e=>{
@@ -969,7 +969,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(transform){void commit();return;}
     const {extend,subtract,hit,box,cycle,start}=drag;drag=null;
     if(cycle&&!box){cycleSurface(pickUVStack(mesh,mode,uv(start)));return;}
-    if(!box){modify(hit<0?[]:[hit],extend,subtract);return;}
+    if(!box){modify(hit<0?[]:[hit],extend,subtract,true);return;}
     const [x,y,w,h]=box,[a,b]=uv([x,y]),[c,d]=uv([x+w,y+h]);
     const inside=id=>{
       const [u,v]=mesh.points[id];return (u-a)*(u-c)<=0&&(v-b)*(v-d)<=0;
@@ -1046,11 +1046,17 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     else if(key==='l'&&mod)linked();
     else if(key==='l'&&event.altKey){if(!event.repeat)selectSeam(event.shiftKey?'extend':'other');}
     else if(key==='l'&&mesh&&pointer){
+      if(event.repeat||pending||drag||!options.overlay)return true;
       const id=pickUVIsland(mesh,mode,selected,pointer);
       if(id>=0){
-        if(mode!==3)changeMode(3);
+        // L adds to the current component selection. Changing modes here
+        // would silently discard partial selections on every other island.
         const next=new Set(selected);
-        if(event.shiftKey)next.delete(id);else next.add(id);
+        const visit=i=>event.shiftKey?next.delete(i):next.add(i);
+        if(mode===0)mesh.groups[3][id].forEach(visit);
+        else if(mode===1)mesh.edges.forEach((edge,i)=>{if(edge.island===id)visit(i);});
+        else if(mode===2){for(const t of mesh.triangles)if(t.island===id)visit(t.face);}
+        else visit(id);
         setSelection(next);
       }
     }else if(['g','r','s'].includes(key))beginTransform({g:'move',r:'rotate',s:'scale'}[key]);

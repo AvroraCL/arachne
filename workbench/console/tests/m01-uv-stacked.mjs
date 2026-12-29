@@ -63,9 +63,47 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   assert.equal((await read()).revision,revision+1);
   const current=async()=>(await edit({preview:true,uvMaterial:'Porcelain',uvSet:0})).layout;
   const stacked=await current();
-  await click('left');await page.keyboard.down('Alt');await click('left');await page.keyboard.up('Alt');
+  // The context menu left a single selected face on each panel. Shift+L
+  // removes only the front island, keeping the partial pick underneath.
+  const count=async()=>Number(await a.stage.getAttribute('data-uv-count'));
+  await page.mouse.move(x,y);
+  await a.key('Shift+l');await selected(left);
+  await a.key('l');
+  const faces=await count();
+  assert.ok(faces>1);
+  assert.match(await a.summary.textContent(),/面 /);
+  await a.key('l');assert.equal(await count(),faces);
+  await a.key('Shift+l');assert.equal(await count(),0);
+  for(const [key,label] of [['1','顶点'],['2','边'],['4','岛']]){
+    await a.key(key);await a.key('l');
+    assert.ok((await a.summary.textContent()).includes(label+' '));
+    assert.ok(await count()>0);
+    await a.key('Shift+l');assert.equal(await count(),0);
+  }
+  // Shift-click toggles, but Shift-drag adds even if the marquee contains
+  // just one vertex. Pick an isolated screen-space point inside the canvas.
+  await a.key('1');
+  const points=stacked.flatMap(p=>p.vertices).map(([u,v])=>[u*box.width,v*box.height]);
+  const [px,py]=points.find(([u,v],i)=>u>box.width*.25&&u<box.width*.75&&v>box.height*.25&&v<box.height*.75&&
+    points.every(([s,t],j)=>i===j||Math.max(Math.abs(u-s),Math.abs(v-t))>4));
+  const cx=box.x+px,cy=box.y+py;
+  const marquee=async modifier=>{
+    await page.keyboard.down(modifier);
+    await page.mouse.move(cx-2,cy-2);await page.mouse.down();
+    await page.mouse.move(cx+2,cy+2);await page.mouse.up();
+    await page.keyboard.up(modifier);
+  };
+  await page.mouse.click(cx,cy);assert.equal(await count(),1);
+  await marquee('Shift');assert.equal(await count(),1);
+  await page.keyboard.down('Shift');await page.mouse.click(cx,cy);await page.keyboard.up('Shift');
+  assert.equal(await count(),0);
+  await marquee('Shift');assert.equal(await count(),1);
+  await marquee(process.platform==='darwin'?'Meta':'Control');assert.equal(await count(),0);
+  await a.key('3');await click('left');
+  await page.keyboard.down('Alt');await click('left');await page.keyboard.up('Alt');
   await selected(left);
-  await a.key('l');await selected(left);
+  await a.key('l');assert.equal(await count(),faces);
+  await a.key('4');await selected(left);
   await a.key('ArrowRight');
   await until(async()=> (await read()).revision===revision+2&&
     (await a.summary.textContent()).endsWith(at(left)),'移动背面的岛');

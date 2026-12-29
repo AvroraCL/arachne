@@ -150,8 +150,12 @@ export function pickUVStack(mesh,mode,[x,y]){
 // a mirrored stack. Test the hit triangle itself, since a face can span seams.
 export function pickUVIsland(mesh,mode,selected,[x,y]){
   let first=-1;
+  const edgeIslands=mode===1&&new Set(Array.from(selected,i=>mesh.edges[i].island));
   for(const t of surfacesAt(mesh,x,y)){
-    if(mode<2||!selected.size||selected.has(mode===2?t.face:t.island))return t.island;
+    if(!selected.size)return t.island;
+    const hit=mode===0?mesh.groups[3][t.island].some(i=>selected.has(i)):
+      mode===1?edgeIslands.has(t.island):selected.has(mode===2?t.face:t.island);
+    if(hit)return t.island;
     if(first<0)first=t.island;
   }
   return first;

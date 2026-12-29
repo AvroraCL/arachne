@@ -12,6 +12,8 @@ In a multi-tile project, press `Home` for an overview or use 视图 → 定位�
 
 For left and right parts that share the same UVs, switch to box select with `B` and choose faces (`3`) or islands (`4`). Hold `Alt` and click repeatedly to cycle through the stack. Right-click keeps the selected surface active and lets you cycle or select every face or island under the pointer.
 
+Hover over the UVs and press `L` to add linked elements in the current selection mode. Press `Shift + L` to remove them. Selections on other islands stay in place. Use `Ctrl + L` to expand from the current selection. Shift-click toggles one element, Shift-drag adds to the selection, and Ctrl-drag (⌘-drag on Mac) subtracts.
+
 In the UV menu choose 导出 UV 布局 PNG for transparent line art or 导出 UV 布局 SVG for editable paths. Download one tile or a ZIP of all tiles that contain lines. Each file keeps its tile’s pixel dimensions. Edges crossing tile borders are clipped on each page.
 
 Open the SVG sheet in Drawing or place it on an existing board. By default each UV island gets its own layer for independent color and positioning. Choose 合并为单个矢量图层 to adjust the stroke on one shared layer. Separate paths stay disconnected and their anchors remain editable. Dense sheets split into multiple layers. This choice is available for unmodified UV sheets exported by Arachne.
