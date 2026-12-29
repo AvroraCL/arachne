@@ -272,6 +272,16 @@ fn mesh(model: &PmxParsedModel) -> Result<Mesh> {
     Ok(Mesh { parts, bones, shapes, slots })
 }
 
+#[derive(Serialize)]
+struct Clip {
+    bones: Vec<Value>,
+    end: usize,
+    fps: u8,
+    shapes: Vec<Value>,
+    start: usize,
+    tracks: Vec<bake::Track>,
+}
+
 pub fn run(dir: &Path) -> Result<()> {
     let options: Options = serde_json::from_reader(fs::File::open(dir.join("options.json"))?)?;
     let bytes = fs::read(dir.join("model.pmx"))?;
@@ -280,10 +290,7 @@ pub fn run(dir: &Path) -> Result<()> {
     let rig = format::import_pmx_runtime(&bytes)?;
     drop(bytes);
     let (tracks, end, mut report) = bake::sample(dir, &model, rig, &slots, &options)?;
-    let mut clip = json!({"start":1,"fps":30,"end":end});
-    clip["bones"] = Value::Array(bones);
-    clip["shapes"] = Value::Array(shapes);
-    clip["tracks"] = Value::Array(tracks);
+    let clip = Clip { bones, end, fps: 30, shapes, start: 1, tracks };
     report["name"] = json!(label(&model.metadata.name, 0));
     report["head"] = json!(model.skeleton.bones.iter().position(|b|material::head(&b.name) || material::head(&b.english_name)).map(|i|format!("mmd-{i}")));
     report["vertices"] = json!(model.geometry.positions.len() / 3);
