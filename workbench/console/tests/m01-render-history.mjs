@@ -22,9 +22,9 @@ await withTransferBrowser(tmp.path,project.id,async({page,until})=>{
     assert.ok(response.ok,result.error);
     return result;
   };
-  async function render(shot,bitDepth){
+  async function render(shot,bitDepth,extra={}){
     const camera=project.paint.renderBookmarks.find(b=>b.id===shot).camera;
-    const settings={camera,width:192,height:144,samples:2,device:'cpu',maxBounces:2,fileFormat:'PNG',bitDepth};
+    const settings={camera,width:192,height:144,samples:2,device:'cpu',maxBounces:2,fileFormat:'PNG',bitDepth,...extra};
     const job=await api('/paint/render',{revision:project.revision,requestId:crypto.randomUUID(),settings});
     const deadline=Date.now()+180000;
     for(;;){
@@ -93,6 +93,24 @@ await withTransferBrowser(tmp.path,project.id,async({page,until})=>{
     await until(()=>editor.locator('.render-result-image:not(.render-result-reference)').evaluate(
       (img,url)=>img.complete&&img.naturalWidth===192&&img.currentSrc.endsWith(url),job.renderUrl),'渲染结果版本');
   };
+  // Pin a current frame and let a new render finish during comparison.
+  // The reference menu always names a specific frame.
+  await choose(first);
+  await compare.click();await reference.waitFor();
+  const pair=await reference.getAttribute('src');
+  assert.ok([latest.renderUrl,second.renderUrl].includes(pair));
+  await snapshot('render-pair-before');
+  const fourth=await render('night',16,{transparent:true,pngSpace:'display-p3'});
+  await until(async()=>await versions.locator('option[value="'+fourth.id+'"]').count(),'后台渲染');
+  await reference.waitFor();
+  await snapshot('render-pair-after');
+  assert.equal(await reference.getAttribute('src'),pair,'background result changed the chosen A/B pair');
+  assert.equal(await editor.locator('.render-result-image:not(.render-result-reference)').getAttribute('src'),first.renderUrl);
+  await page.reload({waitUntil:'domcontentloaded'});
+  await reference.waitFor();
+  assert.equal(await reference.getAttribute('src'),pair,'reopening changed the reference frame');
+  assert.equal(await versions.inputValue(),first.id);
+  await compare.click();
   const slot=editor.locator('.render-slot').first();
   await choose(first);await slot.click();
   await choose(second);await slot.click({modifiers:['Alt']});

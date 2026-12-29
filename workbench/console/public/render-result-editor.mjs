@@ -243,6 +243,9 @@ export function createRenderResultEditor(ctx,source,drawRender){
     compareSelect.hidden=!referenceJob;
     const compareMenu=compareSelect.closest('.custom-select');if(compareMenu)compareMenu.hidden=!referenceJob;
     if(referenceJob){
+      // The reference menu displays a specific frame, even when the planner
+      // chose it initially. Only the current side can follow new results.
+      referenceId=referenceJob.id;
       if(reference.getAttribute('src')!==referenceJob.renderUrl)reference.src=referenceJob.renderUrl;
       reference.alt=`对照参考 r${referenceJob.revision} 的渲染`;
       left.textContent=slots.label(referenceJob)+`参考 r${referenceJob.revision} · ${renderOutputId(referenceJob)}`;
