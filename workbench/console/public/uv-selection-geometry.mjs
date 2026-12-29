@@ -2928,18 +2928,30 @@ export function mp4Header(spec){
 
 export function createExposure(width,height,blur,temporal){
   requireKernel();
+  if(![width,height].every(n=>Number.isInteger(n)&&n>0&&n<=0xffffffff))throw Error('动画帧尺寸无效');
   const length=width*height*4;
-  const handle=kernel.exposure_new_2d(width,height,blur,temporal);
+  let handle=kernel.exposure_new_2d(width,height,blur,temporal);
   if(!handle)throw Error('无法分配帧缓存，请降低输出分辨率');
   const pixels=()=>new Uint8Array(kernel.memory.buffer,kernel.exposure_pixels(handle),length);
+  function checkFrame(rgba,output){
+    if(!handle)throw Error('动画帧缓存已关闭');
+    if(rgba?.length!==length||!(rgba instanceof Uint8Array||rgba instanceof Uint8ClampedArray||
+      (!output&&Array.isArray(rgba))))throw Error('动画帧像素数据无效');
+  }
   return {
-    add(rgba,weight){pixels().set(rgba);kernel.exposure_add(handle,weight);},
+    add(rgba,weight){
+      checkFrame(rgba,false);
+      if(!Number.isFinite(weight)||weight<0||weight>1)throw Error('动画采样权重无效');
+      pixels().set(rgba);kernel.exposure_add(handle,weight);
+    },
     finish(rgba,strength,reset){
+      checkFrame(rgba,true);
+      if(!Number.isFinite(strength))throw Error('跨帧降噪强度无效');
       if(!blur)pixels().set(rgba);
       kernel.exposure_finish(handle,strength,reset);
       rgba.set(pixels());
     },
-    dispose(){kernel.exposure_free(handle);}
+    dispose(){if(handle)kernel.exposure_free(handle);handle=0;}
   };
 }
 

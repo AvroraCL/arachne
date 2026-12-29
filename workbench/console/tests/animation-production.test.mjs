@@ -172,6 +172,34 @@ test('WASM exposure combines subframes in linear light and rejects stale history
   }finally{exposure.dispose();}
 });
 
+test('invalid frames cannot modify exposure history or leak stale subframe pixels',async()=>{
+  const {createExposure}=await import('../public/uv-selection-geometry.mjs');
+  for(const width of [1.5,0x100000001,0,-1,NaN])assert.throws(()=>createExposure(width,1,false,true),/尺寸/);
+  const exposure=createExposure(2,1,false,true);
+  const first=new Uint8ClampedArray([100,100,100,255,100,100,100,255]);
+  try{
+    exposure.finish(first,.65,true);
+    assert.throws(()=>exposure.finish(new Uint8Array(4),.65,false),/像素/);
+    assert.throws(()=>exposure.finish(new Uint8Array(8),NaN,false),/强度/);
+    const next=new Uint8Array([108,108,108,255,108,108,108,255]);
+    exposure.finish(next,.65,false);
+    assert(next[0]<108&&next[0]===next[4]);
+  }finally{exposure.dispose();}
+  exposure.dispose();
+  assert.throws(()=>exposure.finish(first,0,true),/关闭/);
+  const blur=createExposure(1,1,true,false);
+  try{
+    assert.throws(()=>blur.add([255,255,255],1),/像素/);
+    assert.throws(()=>blur.add([255,255,255,255],Infinity),/权重/);
+    blur.add([53,121,190,255],1);
+    assert.throws(()=>blur.finish(new Uint8Array(3),0,true),/像素/);
+    const result=new Uint8Array(4);
+    blur.finish(result,0,true);
+    assert.deepEqual([...result],[53,121,190,255]);
+  }finally{blur.dispose();}
+  assert.throws(()=>blur.add([0,0,0,0],1),/关闭/);
+});
+
 test('dense pose windows preserve Rust sampling across holds, gaps and batch boundaries',async()=>{
   const {motionWindow}=await import('../public/paint-delivery-options.mjs');
   const keys=Array.from({length:8200},(_,i)=>({frame:i*2+4,values:[i/100,0,0,0,0,0],interpolation:'linear'}));
