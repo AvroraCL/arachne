@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {packSelection,unpackSelection,unpackEditSelection,remapPeerSelection,sameEditOwners,updateHiddenEditOwners} from '../public/model-selection-history.mjs';
+import {packSelection,unpackSelection,uvEditPicks,unpackEditSelection,remapPeerSelection,sameEditOwners,updateHiddenEditOwners} from '../public/model-selection-history.mjs';
 
 test('dense UV picks survive history beyond 64k and preserve the active ID',()=>{
   const ids=Array.from({length:100000},(_,i)=>i+200);
@@ -74,4 +74,16 @@ test('hidden peers can move slots but never reuse picks on matching counts with 
   }
   assert.equal(remapPeerSelection(sparse,[part],[]),null);
   assert.equal(remapPeerSelection(sparse,[next],[part]),null);
+});
+
+test('confirmed UV writes track original mesh corners through a row split or reorder',()=>{
+  const meshes=ids=>[{geometry:{index:{array:Uint32Array.from(ids)},attributes:{position:{count:Math.max(...ids)+1}}}}];
+  const before=meshes([2,0,1,2,3,0]),after=meshes([4,1,0,2,3,1]);
+  const rows=Uint32Array.of(0,0,2,0, 0,1,0,1, 0,2,4,0, 0,3,1,0);
+  const corners=uvEditPicks(rows,before,true);
+  assert.deepEqual(unpackSelection(uvEditPicks(corners,after,false)),Uint32Array.of(0,0,4,0, 0,1,1,0, 0,2,4,0, 0,3,1,0));
+  assert.deepEqual(unpackSelection(uvEditPicks(corners,before,false)),rows);
+  assert.equal(uvEditPicks(rows,[],true),null);
+  const faces=packSelection([0,2,1,0,0,2,2,0,0,2,3,0],4);
+  assert.equal(uvEditPicks(faces,before,true),faces);
 });

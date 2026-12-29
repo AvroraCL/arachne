@@ -101,3 +101,41 @@ export function remapPeerSelection(snapshot,before,after){
   }
   return snapshot.runs?{...snapshot,runs:result}:result;
 }
+
+// A confirmed UV write may split or reorder vertex rows. Triangle corners,
+// including the first occurrence of each vertex, stay in authored order.
+// Keep only picked corner numbers, never the original geometry buffers.
+export function uvEditPicks(snapshot,meshes,toCorners){
+  if(!snapshot)return snapshot;
+  const packed=snapshot.runs??snapshot,stride=snapshot.runs?5:4;
+  let rows;
+  for(let i=1;i<packed.length;i+=stride){
+    if(packed[i]<2){rows=unpackSelection(snapshot);break;}
+  }
+  if(!rows)return snapshot; // Face and triangle picks are already stable.
+  if(rows===snapshot)rows=rows.slice();
+  const first=new Map();
+  for(let i=0;i<rows.length;i+=4){
+    const index=rows[i],kind=rows[i+1];
+    if(kind>=2)continue;
+    const geometry=meshes[index]?.geometry;
+    if(!geometry)return null;
+    const indices=geometry.index?.array;
+    if(!indices)continue;
+    let map=indices;
+    if(toCorners){
+      map=first.get(index);
+      if(!map){
+        map=new Uint32Array(geometry.attributes.position.count).fill(0xffffffff);
+        for(let j=indices.length-1;j>=0;j--)map[indices[j]]=j;
+        first.set(index,map);
+      }
+    }
+    for(let j=i+2;j<=i+2+kind;j++){
+      const id=map[rows[j]];
+      if(id==null||id===0xffffffff)return null;
+      rows[j]=id;
+    }
+  }
+  return packSelection(rows,4);
+}

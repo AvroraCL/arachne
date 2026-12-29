@@ -366,7 +366,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   function writeUV(origin,operation){
     const prior=restore,before=modelStamp(project.document);
     return bridge.editMesh(origin,{operation},doc=>{
-      if(operation.type==='uvEdit')project.scene?.retainUVSelection?.(origin,doc);
+      project.scene?.retainUVSelection?.(origin,doc);
       if(doc.id===origin.id&&doc.revision===origin.revision+1){
         if(prior)prior.target=layoutKey(doc,prior.name,prior.uvSet);
         uvWrites.set(project,{before,after:modelStamp(doc),revision:doc.revision});

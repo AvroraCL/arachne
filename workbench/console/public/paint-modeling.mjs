@@ -1,4 +1,4 @@
-import {packSelection,unpackSelection,unpackEditSelection,remapPeerSelection,sameEditOwners,updateHiddenEditOwners} from './model-selection-history.mjs';
+import {packSelection,unpackSelection,uvEditPicks,unpackEditSelection,remapPeerSelection,sameEditOwners,updateHiddenEditOwners} from './model-selection-history.mjs';
 import {createMotionGuide} from './model-motion-guide.mjs';
 import {mixedPick} from './model-mixed-pick.mjs';
 import {gestureFrame} from './mesh-gesture-frame.mjs';
@@ -133,7 +133,7 @@ export function createPaintModeling(report, project = {}) {
   }
   function selectionLayout(){
     return JSON.stringify(meshes.map(mesh=>[ownerOf(mesh)?.userData.modelingId,
-      mesh.userData.original.userData.modelingPrimitive,mesh.geometry.attributes.position?.count,mesh.geometry.index?.count]));
+      mesh.userData.original.userData.modelingPrimitive,mesh.geometry.index?.count??mesh.geometry.attributes.position.count]));
   }
   function editModeSnapshot(){
     return mode==='edit'?{element,enabled:[...kinds()]}:null;
@@ -141,13 +141,18 @@ export function createPaintModeling(report, project = {}) {
   // Outside-local status masks the object's own hide flag.
   const hiddenObjectIds=()=>sceneItems.filter(it=>!objects.get(it.id).visible).map(it=>it.id);
   const selectedObjectIds=()=>[...selectedObjects].map(o=>o.userData.modelingId);
+  function uvSnapshot(state,toCorners){
+    if(!state.layout)return state;
+    const picks=rows=>uvEditPicks(rows,meshes,toCorners);
+    return {...state,rows:picks(state.rows),peers:state.peers.map(peer=>({...peer,rows:picks(peer.rows)}))};
+  }
   function rememberSelection(model=context.modelSha256,layout){
     if(!model)return;
     const key=currentProject+':'+model;
     const hidden=hiddenObjectIds();
     const rows=packSelection(mode==='edit'?selected.packed():rememberedEditRows(),4);
     selections.delete(key);
-    selections.set(key,{ids:selectedObjectIds(),id:object?.userData.modelingId,element,rows,hidden,peers:hiddenPeers(),layout,editMode:editModeSnapshot()});
+    selections.set(key,uvSnapshot({ids:selectedObjectIds(),id:object?.userData.modelingId,element,rows,hidden,peers:hiddenPeers(),layout,editMode:editModeSnapshot()},true));
     if(selections.size>16)selections.delete(selections.keys().next().value);
   }
   function recallElements(){
@@ -2068,7 +2073,8 @@ export function createPaintModeling(report, project = {}) {
       if(remembered.hidden.length)visibilityState.update('hide',remembered.hidden.map(id=>objects.get(id)).filter(Boolean));
       if(!restoreSelection){
         assignObjectSelection('assign',remembered.ids.map(id=>objects.get(id)).filter(Boolean),objects.get(remembered.id));
-        pendingElements={...remembered,rows:unpackSelection(remembered.rows)};
+        const state=uvSnapshot(remembered,false);
+        pendingElements={...state,rows:unpackSelection(state.rows)};
       }
     }
     if(restoreEdit&&!remembered&&!restoreSelection&&project.areaId&&view.modelSha256){
