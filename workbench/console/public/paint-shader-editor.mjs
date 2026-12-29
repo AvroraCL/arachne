@@ -900,9 +900,11 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     const end=valid?portCenter(target.closest('.shader-node').dataset.node,target.dataset.port,g.direction):point(e);
     lines(g.kind==='output-link'?g.drag.tos.map(to=>({a:end,b:portCenter(to.node,to.port,'in')})):g.drag.from?{a:g.a,b:end}:{a:end,b:g.b});
   }
-  function saveLinks(next){
+  async function saveLinks(next,source){
     if(JSON.stringify(next)===JSON.stringify(graph)){lines();return;}
-    void commit(next);
+    // Only a successful rewire moves focus off the previous selection.
+    const owner=poseProject;
+    if(await commit(next)&&source&&!disposed&&owner===poseProject&&graph?.nodes.some(n=>n.id===source))select([source]);
   }
   function cutCurves(){
     return nodeWireGeometry(wireCubics,pose.scale);
@@ -1006,13 +1008,13 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
       e.preventDefault();stage.focus();preview(node.dataset.node);return;
     }
     if(port){
-      select([node.dataset.node]);
+      const source=node.dataset.node;
       try{
         const output=port.dataset.direction==='out',assets=read().paint.assets;
         const drag=startMaterialLinkDrag(graph,endpoint(port),output,e.ctrlKey);
-        if(e.altKey&&!output){e.preventDefault();saveLinks(dropMaterialLink(graph,drag,null,false,assets));return;}
+        if(e.altKey&&!output){e.preventDefault();void saveLinks(dropMaterialLink(graph,drag,null,false,assets),source);return;}
         const {kind,from,to}=drag;
-        const next={kind,drag,assets,direction:kind==='link'?'in':'out',swap:false,start:{x:e.clientX,y:e.clientY},moved:false};
+        const next={kind,drag,assets,source,direction:kind==='link'?'in':'out',swap:false,start:{x:e.clientX,y:e.clientY},moved:false};
         if(from)next.a=portCenter(from.node,from.port,'out');
         if(to)next.b=portCenter(to.node,to.port,'in');
         linkTargets(next);gesture=next;
@@ -1081,13 +1083,13 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
         try{void commit(!e.altKey&&g.insertion?insertMaterialNode(graph,g.insertion.node,g.insertion.link,read().paint.assets):graph);}catch(error){showError(error);key='';sync();}
       }
     }else if(['link','reverse-link','output-link'].includes(g.kind)){
-      if(!g.moved&&Math.hypot(e.clientX-g.start.x,e.clientY-g.start.y)<=3){lines();return;}
+      if(!g.moved&&Math.hypot(e.clientX-g.start.x,e.clientY-g.start.y)<=3){select([g.source]);return;}
       const target=linkTarget(e);
-      try{if(target&&(target.dataset.direction!==g.direction))throw Error('节点插口类型或方向不匹配');saveLinks(dropMaterialLink(graph,g.drag,target?endpoint(target):null,e.altKey,g.assets));}catch(error){showError(error);lines();}
+      try{if(target&&(target.dataset.direction!==g.direction))throw Error('节点插口类型或方向不匹配');void saveLinks(dropMaterialLink(graph,g.drag,target?endpoint(target):null,e.altKey,g.assets),g.source);}catch(error){showError(error);lines();}
     }else if(wireStroke(g.kind)){
       showError('');
       suppressContextUntil=performance.now()+500;
-      try{saveLinks(g.kind==='reroute-cut'?rerouteMaterialLinks(graph,g.crossings,read().paint.assets):(g.kind==='mute'?muteMaterialWires:cutMaterialWires)(graph,g.cut,read().paint.assets));}catch(error){showError(error);lines();}
+      try{void saveLinks(g.kind==='reroute-cut'?rerouteMaterialLinks(graph,g.crossings,read().paint.assets):(g.kind==='mute'?muteMaterialWires:cutMaterialWires)(graph,g.cut,read().paint.assets));}catch(error){showError(error);lines();}
     }else if(g.kind==='marquee'&&Math.hypot(cursor.x-g.start.x,cursor.y-g.start.y)<3)select(g.initial);
   };
   stage.onpointercancel=e=>{if(gesture?.pointer===e.pointerId)cancelGesture();};

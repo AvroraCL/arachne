@@ -61,4 +61,34 @@ await withTransferBrowser(tmp.path,project.id,async({page,serverRead})=>{
   assert.equal(await stage.locator('path.cut,.cut-stroke').count(),0);
   assert.equal(writes.length,0);
   console.log('PASS M-01 menu cut, right-button cancellation, Ctrl+RMB cut and Esc');
+
+  const group=stage.locator('.shader-group-title');
+  const selected=()=>stage.locator('.shader-node.selected').evaluateAll(nodes=>nodes.map(n=>[n.dataset.node,n.hasAttribute('data-active')]));
+  await group.click();
+  const before=await selected();
+  assert.equal(before.length,2);
+  for(const cancel of ['Escape','right','invalid']){
+    await page.mouse.move(ex,ey);await page.mouse.down();
+    await page.mouse.move(...await center(port('pbr','in','color')),{steps:5});
+    await stage.locator('[data-link-invalid]').waitFor();
+    if(cancel==='Escape')await page.keyboard.press('Escape');
+    if(cancel==='right')await right();
+    await page.mouse.up();await idle();
+    await snapshot('wire-'+cancel);
+    assert.equal(writes.length,0);
+    assert.deepEqual(await selected(),before,'cancelled rewire must restore selection and active node');
+    assert.deepEqual((await serverRead()).paint.materialGraph,prepared.paint.materialGraph);
+  }
+  await page.route('**/paint/commands',route=>route.fulfill({status:400,json:{error:'不能保存连线'}}),{times:1});
+  await page.mouse.move(ex,ey);await page.mouse.down();
+  await page.mouse.move(...await center(port('pbr','in','roughness')),{steps:5});
+  await stage.locator('[data-link-target]').waitFor();
+  await page.mouse.up();
+  await editor.locator('.shader-error[data-tone=error]').waitFor();
+  assert.equal(writes.length,1);
+  assert.deepEqual(await selected(),before,'a rejected save must keep both selected nodes');
+  assert.equal((await serverRead()).revision,prepared.revision);
+  await end.click();
+  assert.deepEqual(await selected(),[['stretch',false]],'a click still selects the socket owner');
+  console.log('PASS M-01 cancelled reconnect, invalid drop and rejected save retain selection and active node');
 });
