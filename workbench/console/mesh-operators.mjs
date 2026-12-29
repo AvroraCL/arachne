@@ -187,6 +187,9 @@ function region(mesh,op,pending,origins){
   const zero=new Vector3(),lift=(op.axis&&!inset?new Vector3(...{X:[1,0,0],Y:[0,0,-1],Z:[0,1,0]}[op.axis]):n.clone()).multiplyScalar(amount);
   if(op.axis&&!inset&&rim.some(([a,b])=>b.p.clone().sub(a.p).normalize().cross(lift).lengthSq()<amount*amount*1e-16))
     throw Error('挤出轴与边平行，会产生零面积面，请换轴或再次按轴键恢复法线');
+  // Winding on a stand-alone sheet depends on the direction relative to
+  // its normal, not the sign entered on the global axis.
+  const reverse=isolated&&(op.axis?n.dot(lift):amount)<0;
   function top(c){
     if(!replacement.has(c.id)){
       origins?.set(mesh.nextVertex,c.id);
@@ -204,9 +207,9 @@ function region(mesh,op,pending,origins){
     }))throw Error('内插宽度超过选区尺寸');
     if((folded||depth)&&polygonNormal(cap).dot(polygonNormal(face))<=0)throw Error('内插宽度导致面翻转');
     if(!inset&&!isolated)cap.sourceTriangles=face.sourceTriangles;
-    mesh.faces.set(id,isolated&&amount<0?cap.reverse():cap);
+    mesh.faces.set(id,reverse?cap.reverse():cap);
     if(isolated){
-      addFace(mesh,amount>0?[...face].reverse():face);
+      addFace(mesh,reverse?face:[...face].reverse());
       op[reversedShellFaces]?.add(cap).add(mesh.faces.get(mesh.nextFace-1));
     }
   }
@@ -221,7 +224,7 @@ function region(mesh,op,pending,origins){
   for(const wall of walls){
     if(slots)mesh.slots.set(mesh.nextFace,slots.get(edgeKey(wall[0].id,wall[1].id)));
     if(isolated)op[reversedShellFaces]?.add(wall);
-    mesh.faces.set(mesh.nextFace++,isolated&&amount<0?wall.reverse():wall);
+    mesh.faces.set(mesh.nextFace++,reverse?wall.reverse():wall);
   }
   const caps=isolated?rows.map(id=>mesh.faces.get(id)):[];
   if(pending){

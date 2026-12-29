@@ -1679,7 +1679,7 @@ export function createPaintModeling(report, project = {}) {
 
   function transformKey(event,pointer){
     const next={g:'translate',r:'rotate',s:'scale'}[event.key.toLowerCase()];
-    if(!next||event.repeat||event.ctrlKey||event.metaKey||event.altKey||!active||gesture||saving||pendingOperation||!object||
+    if(!next||event.repeat||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey&&next==='rotate'||!active||gesture||saving||pendingOperation||!object||
       mode==='edit'&&(!selected.size||topologyState==='loading'))return false;
     return beginKeyboard(next,pointer);
   }

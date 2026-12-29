@@ -2,7 +2,7 @@ import {meshLabels} from './mesh-operation-dialog.mjs';
 
 // A collapsed handle costs no history fetch. Always address the exact step
 // returned by the commit, never the last step of a subsequently opened file.
-export function createMeshRedo(stage,signal,{origin,request,preview,focus,remember},editTransform){
+export function createMeshRedo(stage,signal,{origin,request,preview,focus},editTransform){
   let panel,context,cleanup,timer,version=0;
   function reset(){
     version++;clearTimeout(timer);cleanup?.();cleanup=null;
@@ -30,7 +30,6 @@ export function createMeshRedo(stage,signal,{origin,request,preview,focus,rememb
   function show(op,result){
     const index=result?.meshStepIndex;
     if(!Number.isInteger(index)||index<0||result.id!==origin()?.id||result.revision!==origin()?.revision)return;
-    remember?.(op,result);
     const current=handle(meshLabels[op.type]),at=context;
     const form=document.createElement('form'),status=document.createElement('output');
     const fields=[];
