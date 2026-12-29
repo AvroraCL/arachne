@@ -579,10 +579,24 @@ pub fn inspect(archive: &Path, output: impl Write) -> Result<()> {
         && metadata_matches(&manifest, &report, project).is_ok()
         && check_editable_manifest(&manifest, project).is_ok();
     let paint = &manifest["paint"];
+    let layers = paint["layers"].as_array().map_or(0, Vec::len);
+    let sets = paint["textureSets"].as_object();
+    let extra_layers = sets.into_iter().flat_map(Map::values)
+        .filter_map(|set| set["layers"].as_array()).map(Vec::len).sum::<usize>();
     let mut thumbnail = None;
     let model = "registration/model.glb";
     if supported && input.entries.contains_key(model) && input.size(model)? <= 32 * MIB {
-        if let Some(uv) = report["registration"]["uvSha256"].as_str() {
+        // A delivery contains two GLBs. Only preview the registered source
+        // that will actually be restored, never the baked export.
+        let source = &manifest["geometry"]["modelSha256"];
+        let uv = match report.get("delivery") {
+            Some(d) if d["version"] == 1 && d["model"]["sourceGlbSha256"] == *source
+                && d["registration"][model] == *source && report["fileSha256"][model] == *source =>
+                d["model"]["uvSha256"].as_str(),
+            Some(_) => None,
+            None => report["registration"]["uvSha256"].as_str(),
+        };
+        if let Some(uv) = uv {
             let bytes = input.read(model, 32 * MIB, Some(hash_of(hashes, model)?))?;
             thumbnail = crate::ProofViews::archive(&bytes, uv).ok().map(|png| STANDARD.encode(png));
         }
@@ -591,8 +605,8 @@ pub fn inspect(archive: &Path, output: impl Write) -> Result<()> {
         "version":version,"supported":supported,"environment":env,"thumbnail":thumbnail,
         "name":text(field(&manifest,"name")?)?.chars().take(120).collect::<String>(),
         "revision":manifest["revision"].as_u64(),
-        "layers":paint["layers"].as_array().map_or(0,Vec::len),
-        "sets":paint["textureSets"].as_object().map_or(0,Map::len)+1,
+        "layers":layers,"totalLayers":layers+extra_layers,
+        "sets":sets.map_or(0,Map::len)+1,
         "cameras":paint["renderBookmarks"].as_array().map_or(0,Vec::len),
         "model":manifest["geometry"]["modelSha256"].as_str().unwrap_or("").chars().take(64).collect::<String>()
     }))?;

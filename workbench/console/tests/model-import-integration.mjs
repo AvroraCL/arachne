@@ -2413,11 +2413,11 @@ try{
       const clipped=await item.evaluate(button=>[button,...button.querySelectorAll('span')].some(el=>el.clientWidth>0&&el.scrollWidth>el.clientWidth+1));
       assert.equal(clipped,false,label+' 菜单文字被截断');
       await item.press('Enter');
-      const opened=page.getByRole('dialog',{name:'导入模型 · '+format,exact:true});
+      const opened=page.getByRole('dialog',{name:'导入模型 '+format,exact:true});
       await opened.waitFor();
       if(format!=='GLB')await opened.getByRole('button',{name:'取消',exact:true}).click();
     }
-    const dialog=page.getByRole('dialog',{name:'导入模型 · GLB'}),files=dialog.locator('.model-browser-entries');
+    const dialog=page.getByRole('dialog',{name:'导入模型 GLB',exact:true}),files=dialog.locator('.model-browser-entries');
     const submit=dialog.getByRole('button',{name:'导入 GLB',exact:true});
     assert.ok(await submit.isDisabled());
     await dialog.locator('input[webkitdirectory]').setInputFiles(folder);
@@ -2467,8 +2467,9 @@ try{
       await page.locator('#import-model-svg').press('Enter');
     };
     await openSvg();
-    const svg=page.getByRole('dialog',{name:'导入模型 · SVG'});
-    await svg.getByRole('button',{name:'打开文件夹',exact:true}).click();
+    const svg=page.getByRole('dialog',{name:'导入模型 SVG',exact:true});
+    const openFolder=svg.getByRole('navigation').getByRole('button',{name:'打开文件夹',exact:true});
+    await openFolder.click();
     await svg.locator('.model-browser-entries').getByRole('button',{name:'轮廓.svg'}).waitFor();
     await svg.getByRole('button',{name:'切换当前目录书签'}).click();
     const bookmark=svg.locator('.model-browser-side section').filter({hasText:'书签'}).getByRole('button',{name:'轮廓素材'});
@@ -2476,6 +2477,20 @@ try{
     await openSvg();await bookmark.click();
     await svg.locator('.model-browser-entries').getByRole('button',{name:'轮廓.svg'}).click();
     await svg.getByLabel('轮廓试装预览').waitFor();
+    const importSvg=svg.getByRole('button',{name:'导入 SVG',exact:true});
+    await until(()=>importSvg.isEnabled());
+    await page.evaluate(async()=>{
+      const root=await navigator.storage.getDirectory();
+      const dir=await root.getDirectoryHandle('轮廓素材');
+      await dir.removeEntry('轮廓.svg');
+    });
+    await svg.getByRole('button',{name:'刷新目录'}).click();
+    await svg.getByText('此目录没有可导入的文件').waitFor();
+    assert.ok(await importSvg.isDisabled(),'a deleted profile must no longer be importable after refresh');
+    await svg.getByLabel('轮廓试装预览').waitFor({state:'hidden'});
+    await openFolder.click();
+    await svg.locator('.model-browser-entries').getByRole('button',{name:'轮廓.svg'}).click();
+    await until(()=>importSvg.isEnabled());
     await svg.locator('.model-browser-entries').getByRole('button',{name:'轮廓.svg'}).press('Enter');
     await svg.waitFor({state:'hidden',timeout:90000});
     assert.equal((await api('/api/projects/'+new URL(page.url()).searchParams.get('project'))).name,'轮廓');

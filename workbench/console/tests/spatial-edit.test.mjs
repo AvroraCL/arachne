@@ -78,6 +78,18 @@ test('world and local XYZ transforms use the snapshot and the inverse linear map
   assert.throws(()=>prepare({...shape,world:world.with(0,0)}),/singular/);
 });
 
+test('fixed box edits check exactly the affected faces and agree with a full scan',()=>{
+  const mesh=prepare({world,positions:[...shape.positions,[6,0,0],[7,0,0],[6,1,0]],
+    triangles:[[0,1,2],[3,4,5]]});
+  const b=box(),{selected,incident}=select(mesh,b);
+  assert.equal(incident.length,1);
+  for(const change of [{lift:25},{shift:[90,10,0]},{scale:[.9,1,1]},{turn:[0,0,15]},{}]){
+    const params={...edit,...change};
+    assert.deepEqual(transform(mesh,anchor,b,selected,params,incident),transform(mesh,anchor,b,selected,params));
+  }
+  assert.throws(()=>transform(mesh,anchor,b,selected,{...edit,lift:2500},incident),/outside/);
+});
+
 test('reject outgoing or collapsed triangles and oversized writes without chunking',()=>{
   const mesh=prepare(shape),b=box();
   const run=(params,selected=select(mesh,b).selected)=>transform(mesh,anchor,b,selected,{...edit,...params});
