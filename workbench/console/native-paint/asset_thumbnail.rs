@@ -113,39 +113,60 @@ fn reduce(
 }
 
 fn gray16(png: &mut RasterReader, [width, height]: [usize; 2], target: [usize; 2]) -> Result<Vec<Pixel>, DecodingError> {
-    let mut input = Vec::with_capacity(width * height);
-    rows(png, height, |_, data| {
-        input.extend(data.chunks_exact(2).map(|b| u16::from_be_bytes([b[0], b[1]])));
-    })?;
-    fn apply(window: &Window<f64>, value: impl Fn(usize) -> u16) -> u16 {
-        window.weights.iter().enumerate()
-            .map(|(i, &weight)| f64::from(value(window.start + i)) * weight)
+    fn apply(window: &Window<f64>, row: &[u16]) -> u16 {
+        window.weights.iter().zip(&row[window.start..])
+            .map(|(&weight, &value)| f64::from(value) * weight)
             .sum::<f64>().round() as u16
     }
     let [out_w, out_h] = target;
     let x = windows(width, out_w, 0.0, width as f32, Kernel::Lanczos, |w| w);
     let y = windows(height, out_h, 0.0, height as f32, Kernel::Lanczos, |w| w);
-    let mut scaled = Vec::with_capacity(out_w * out_h);
-    if height - out_h > 2 * (width - out_w) {
-        let mut reduced = vec![0; width];
-        for window in &y {
-            for (i, pixel) in reduced.iter_mut().enumerate() {
-                *pixel = apply(window, |row| input[row * width + i]);
+    // Preserve the two pass order and u16 rounding. Accumulate each vertical
+    // window in scanline order without retaining a full 8K plane.
+    let vertical_first = height - out_h > 2 * (width - out_w);
+    let stride = if vertical_first { width } else { out_w };
+    let mut sums = vec![vec![0_f64; stride]; out_h];
+    let mut line = vec![0_u16; width];
+    let mut reduced = Vec::with_capacity(out_w);
+    let mut first = 0;
+    rows(png, height, |row, data| {
+        for (v, bytes) in line.iter_mut().zip(data.chunks_exact(2)) {
+            *v = u16::from_be_bytes([bytes[0], bytes[1]]);
+        }
+        let source = if vertical_first {
+            &line
+        } else {
+            reduced.clear();
+            reduced.extend(x.iter().map(|window| apply(window, &line)));
+            &reduced
+        };
+        for (window, sum) in y[first..].iter().zip(&mut sums[first..]) {
+            if window.start > row { break; }
+            let Some(&weight) = window.weights.get(row - window.start) else {
+                first += 1;
+                continue;
+            };
+            for (total, &v) in sum.iter_mut().zip(source) {
+                *total += f64::from(v) * weight;
             }
-            scaled.extend(x.iter().map(|window| apply(window, |col| reduced[col])));
         }
-    } else {
-        let reduced: Vec<_> = input.chunks_exact(width)
-            .flat_map(|row| x.iter().map(move |window| apply(window, |col| row[col])))
-            .collect();
-        for window in &y {
-            scaled.extend((0..out_w).map(|i| apply(window, |row| reduced[row * out_w + i])));
-        }
-    }
-    Ok(scaled.into_iter().map(|v| {
+    })?;
+    let gray = |v: u16| {
         let v = v.min(255) as u8;
         [v, v, v, 255]
-    }).collect())
+    };
+    let mut scaled = Vec::with_capacity(out_w * out_h);
+    for sum in sums {
+        let rounded = sum.into_iter().map(|v| v.round() as u16);
+        if vertical_first {
+            line.clear();
+            line.extend(rounded);
+            scaled.extend(x.iter().map(|window| gray(apply(window, &line))));
+        } else {
+            scaled.extend(rounded.map(gray));
+        }
+    }
+    Ok(scaled)
 }
 
 // Color and emissive pages use the same sRGB transfer and fractional

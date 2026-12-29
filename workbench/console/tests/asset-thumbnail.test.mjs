@@ -23,9 +23,9 @@ def png(size,bits,mode,raw,extra=b'',interlace=0):
 def thumbnail(path):
     return subprocess.run([sys.argv[1],'asset-thumbnail',path],capture_output=True)
 
-def compare(path):
+def compare(path,**resize):
     reference=Image.open(path)
-    reference.thumbnail((128,128),Image.Resampling.LANCZOS)
+    reference.thumbnail((128,128),Image.Resampling.LANCZOS,**resize)
     reference=reference.convert('RGBA')
     result=thumbnail(path)
     assert result.returncode==0,(path.name,result.stderr)
@@ -107,6 +107,11 @@ with tempfile.TemporaryDirectory() as folder:
         file=root/f'16 位 PNG {color}.png'
         file.write_bytes(png((w,h),depth,color,b''.join(b'\0'+row.tobytes() for row in values)))
         compare(file)
+    # Both pass orders, including narrow and tall inputs with clipped windows.
+    for w,h in [(101,803),(513,93),(7,1024),(1,501),(129,129)]:
+        file=root/f'灰度 {w}x{h}.png'
+        Image.fromarray(rng.integers(0,360,(h,w),np.uint16)).save(file)
+        compare(file,reducing_gap=None)
     gray16=root/'16 位大图.png'
     Image.fromarray(np.full((1024,1024),123,dtype=np.uint16)).save(gray16)
     result=thumbnail(gray16)
