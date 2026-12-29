@@ -67,6 +67,28 @@ await withTransferBrowser(tmp.path,project.id,async({page,until,serverRead})=>{
   await stage.focus();await page.keyboard.press('Control+z');
   await group.waitFor();
   assert.deepEqual((await serverRead()).paint.materialGraph,prepared.paint.materialGraph);
+  await page.setViewportSize({width:590,height:660});
+  await stage.focus();await page.keyboard.press('Home');
+  await group.click();await snapshot('narrow');
+  assert.equal(await stage.locator('.shader-node.selected[data-active]').count(),1);
+  const port=(id,direction,name)=>stage.locator(`[data-node="${id}"] [data-direction="${direction}"][data-port="${name}"]`);
+  async function point(locator){
+    const {x,y,width,height}=await locator.boundingBox();
+    await page.mouse.move(x+width/2,y+height/2,{steps:5});
+  }
+  await point(port('pattern','out','value'));await page.mouse.down();
+  await point(port('pbr','in','roughness'));
+  await stage.locator('[data-link-target]').waitFor();
+  assert.match(await editor.locator('.shader-error').textContent(),/松开连接.*粗糙度/);
+  await snapshot('valid');
+  await point(port('pbr','in','color'));
+  await stage.locator('[data-link-invalid]').waitFor();
+  assert.match(await editor.locator('.shader-error').textContent(),/无法连接/);
+  await snapshot('invalid');
+  await page.keyboard.press('Escape');await page.mouse.up();
+  assert.equal(await stage.locator('[data-link-target],[data-link-invalid],.pending').count(),0);
+  assert.equal(await editor.locator('.shader-error').textContent(),'');
+  assert.deepEqual((await serverRead()).paint.materialGraph,prepared.paint.materialGraph);
 });
 await reopenTransfer(read(project.id),tmp.path);
 console.log('PASS M-01 rejected clipboard, cut/paste, group controls and wires, two undos and archive reopen');

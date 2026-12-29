@@ -79,7 +79,11 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
   }
   wireCanvas.prepend(scalarGradient);
   wireCanvas.style.setProperty('--scalar-link','url(#'+scalarGradient.id+') #b6b686');
-  stage.append(wireCanvas,world);stage.tabIndex=0;stage.setAttribute('aria-label','材质节点画布');
+  // Keep the moving wire above group headers while existing wires stay
+  // below the nodes. The overlay never participates in socket hit tests.
+  const overlay=wireCanvas.cloneNode(false),pendingWires=wires.cloneNode(false);
+  overlay.append(pendingWires);overlay.setAttribute('aria-hidden','true');
+  stage.append(wireCanvas,world,overlay);stage.tabIndex=0;stage.setAttribute('aria-label','材质节点画布');
   const hint=el('div','editor-status-bar shader-status'),summary=el('span','editor-status-value shader-summary'),help=el('span','editor-shortcut-hints shader-hint'),zoom=el('div','shader-zoom');
   help.setAttribute('aria-hidden','true');
   setShortcutHints(help,[['Shift+A','添加'],['Shift+D','复制'],['Home','全部']]);
@@ -117,7 +121,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     const scale=pose.scale,resized=layoutScale!==scale;
     if(resized){world.style.zoom=String(scale);layoutScale=scale;}
     world.style.left=pose.x/pose.scale+'px';world.style.top=pose.y/pose.scale+'px';
-    wires.setAttribute('transform',`translate(${pose.x} ${pose.y}) scale(${scale})`);
+    for(const layer of [wires,pendingWires])layer.setAttribute('transform',`translate(${pose.x} ${pose.y}) scale(${scale})`);
     if(resized)lines();
     stage.style.backgroundSize=`${Math.max(10,20*pose.scale)}px ${Math.max(10,20*pose.scale)}px`;
     stage.style.backgroundPosition=`${pose.x}px ${pose.y}px`;zoomValue.textContent=Math.round(pose.scale*100)+'%';
@@ -158,7 +162,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     return path;
   }
   function lines(extra){
-    positionGroups();wires.replaceChildren();wireCubics=[];if(!graph)return;
+    positionGroups();wires.replaceChildren();pendingWires.replaceChildren();wireCubics=[];if(!graph)return;
     const detached=new Set((gesture?.drag?.detached||[]).map(materialLinkKey));
     for(const link of graph.links){
       const key=materialLinkKey(link);if(detached.has(key)&&gesture?.moved)continue;
@@ -177,9 +181,9 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
       }
     }
     for(const {a,b} of extra?(Array.isArray(extra)?extra:[extra]):[]){
-      const path=wirePath(nodeWireCubic(a,b));path.classList.add('pending');wires.append(path);
+      const path=wirePath(nodeWireCubic(a,b));path.classList.add('pending');pendingWires.append(path);
     }
-    if(wireStroke(gesture?.kind)&&gesture.points.length>1){const path=document.createElementNS(wires.namespaceURI,'path');path.setAttribute('d',gesture.points.map((p,i)=>`${i?'L':'M'}${p.x},${p.y}`).join(' '));path.classList.add('cut-stroke');wires.append(path);}
+    if(wireStroke(gesture?.kind)&&gesture.points.length>1){const path=document.createElementNS(wires.namespaceURI,'path');path.setAttribute('d',gesture.points.map((p,i)=>`${i?'L':'M'}${p.x},${p.y}`).join(' '));path.classList.add('cut-stroke');pendingWires.append(path);}
   }
   async function commit(next,expected=origin,basePatch){
     if(!allowed())return false;
@@ -326,9 +330,13 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     sourceFields?.sync();
     material.title=material.textContent;syncSelectMenu(actions);
   }
+  function highlightNode(box){
+    box.classList.toggle('selected',selection.has(box.dataset.node));
+    box.toggleAttribute('data-active',selection.size>1&&selected===box.dataset.node);
+  }
   function select(ids,primary=null){
     selection=new Set(ids);selected=primary||[...selection].at(-1)||null;
-    for(const box of world.querySelectorAll('.shader-node'))box.classList.toggle('selected',selection.has(box.dataset.node));
+    for(const box of world.querySelectorAll('.shader-node'))highlightNode(box);
     controls();lines();
   }
   function sizes(){return Object.fromEntries([...world.querySelectorAll('.shader-node')].map(box=>[box.dataset.node,box.offsetHeight]));}
@@ -403,7 +411,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     toggle.title=toggle.getAttribute('aria-label');
     socketSpecs=target?.world?new Map(graph.nodes.map(node=>[node.id,worldTypes[node.type]])):graph?resolveGraphSockets(graph):new Map();
     if(graph)for(const node of graph.nodes){
-      const spec=socketSpecs.get(node.id),box=el('section','shader-node');box.dataset.node=node.id;box.dataset.type=node.type;box.style.left=node.x+'px';box.style.top=node.y+'px';box.classList.toggle('selected',selection.has(node.id));box.setAttribute('aria-label',spec.name+'节点');
+      const spec=socketSpecs.get(node.id),box=el('section','shader-node');box.dataset.node=node.id;box.dataset.type=node.type;box.style.left=node.x+'px';box.style.top=node.y+'px';highlightNode(box);box.setAttribute('aria-label',spec.name+'节点');
       if(node.type==='reroute'){
         box.classList.add('shader-reroute');box.dataset.move=node.id;box.title='重定向 · 拖动移动，单输入可分支输出';
         box.append(socket(node,'input','in',spec.inputs.input,graph.links.some(l=>l.to.node===node.id)),socket(node,'output','out',spec.outputs.output));world.append(box);continue;
@@ -838,7 +846,9 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     sync();
   }
   function connectionHint(g){
+    if(!g&&stage.hasAttribute('data-connecting'))showError('');
     stage.toggleAttribute('data-connecting',!!g);
+    delete stage.dataset.linkState;
     for(const port of world.querySelectorAll('.shader-port')){
       port.toggleAttribute('data-compatible',!!g?.valid?.has(port));port.removeAttribute('data-link-target');port.removeAttribute('data-link-invalid');
     }
@@ -860,6 +870,13 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
   function previewLink(g,e){
     if(g.swap!==e.altKey){g.swap=e.altKey;linkTargets(g);}
     const target=linkTarget(e),valid=target&&g.valid.has(target);
+    const state=valid?'valid':target?'invalid':'pending';
+    if(stage.dataset.linkState!==state||g.hover!==target){
+      stage.dataset.linkState=state;g.hover=target;
+      if(valid)showError('松开连接 · '+target.getAttribute('aria-label'));
+      else if(target)showError(Error('无法连接此插口 · 原连线将保留'));
+      else showError('拖到高亮插口 · Esc 取消');
+    }
     for(const port of world.querySelectorAll('.shader-port')){port.toggleAttribute('data-link-target',port===target&&!!valid);port.toggleAttribute('data-link-invalid',port===target&&!valid);}
     const end=valid?portCenter(target.closest('.shader-node').dataset.node,target.dataset.port,g.direction):point(e);
     lines(g.kind==='output-link'?g.drag.tos.map(to=>({a:end,b:portCenter(to.node,to.port,'in')})):g.drag.from?{a:g.a,b:end}:{a:end,b:g.b});

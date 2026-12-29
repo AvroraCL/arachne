@@ -52,8 +52,6 @@
 .shader-wires path.cut{stroke:#eee;opacity:1;stroke-dasharray:3 3}
 .shader-wires path.cut-stroke{stroke:#ddd;stroke-width:1.2;stroke-dasharray:4 3;opacity:1}
 .shader-stage[data-cutting]{cursor:crosshair}
-.shader-port[data-link-target]::after{border-color:#eee;outline:1px solid #999;outline-offset:1px}
-.shader-port[data-link-invalid]::after{border-style:dashed;border-color:#aaa}
 .shader-node{
   position:absolute;box-sizing:border-box;width:224px;background:#2e2e2e;border:1px solid #141414;border-radius:var(--radius-md,6px);
   box-shadow:0 6px 18px #0008,0 0 0 1px #ffffff0a;overflow:visible;user-select:none;
@@ -229,6 +227,16 @@
 .shader-group{pointer-events:none;position:absolute;background:#9fb9de14;border-radius:6px}
 .shader-group-title{padding:5px 12px;color:#c6d7ec;font-weight:600;pointer-events:auto;cursor:grab;background:#374557;border-radius:6px 6px 0 0}
 .shader-group-title:active{cursor:grabbing}
+/* Keep the active group and the prospective socket legible when zoomed out. */
+.shader-stage .shader-node.selected[data-active]:not(.shader-reroute){border-color:#f1f1f1}
+.shader-reroute.selected[data-active]::before{outline:2px solid #eee}
+.shader-stage[data-link-state=valid] .shader-wires path.pending{stroke-dasharray:none;stroke-width:2.5}
+.shader-stage[data-link-state=invalid] .shader-wires path.pending{stroke:#edaa80}
+.shader-stage[data-connecting] .shader-port:is([data-link-invalid],[data-link-target]){opacity:1}
+.shader-stage[data-connecting] .shader-port:is([data-link-invalid],[data-link-target])::after{
+  outline:2px solid #eee;outline-offset:2px
+}
+.shader-stage[data-connecting] .shader-port[data-link-invalid]::after{outline-color:#edaa80;outline-style:dashed}
 .shader-node.shader-muted{opacity:.55}
 .shader-node.shader-muted .shader-node-name{text-decoration:line-through}
 .shader-node .shader-fold-row{height:10px;min-height:10px;margin:0}
