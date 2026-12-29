@@ -520,10 +520,13 @@ const server=http.createServer(async(req,res)=>{
       flushProject(materialUpload[1]);
       const params=url.searchParams;
       const relinks=req.headers['x-material-relinks'];
+      if(params.has('udimTiles')&&(!params.has('udimSlot')||!params.has('udimChannel')||req.headers['x-udim-edits']!==undefined))
+        throw Error('瓦片导入目标无效');
       if(relinks!==undefined&&(params.has('udimSlot')||params.has('udimChannel')||req.headers['x-udim-edits']))
         throw Error('贴图替换与瓦片编辑不能同时提交');
       const stroke=relinks!==undefined?{relinks:JSON.parse(relinks)}:params.has('udimSlot')||params.has('udimChannel')?
-        {slot:params.get('udimSlot'),channel:params.get('udimChannel'),edits:JSON.parse(req.headers['x-udim-edits']||'null')}:null;
+        {slot:params.get('udimSlot'),channel:params.get('udimChannel'),tiles:params.get('udimTiles'),
+          edits:JSON.parse(req.headers['x-udim-edits']||'null')}:null;
       if(relinks!==undefined&&!Array.isArray(stroke.relinks))throw Error('贴图替换列表无效');
       send(res,201,await receiveMaterialFiles(req,materialUpload[1],options,stroke));return;
     }

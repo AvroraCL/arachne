@@ -301,9 +301,12 @@ export function texturePanel(root,project,bridge,visit){
     if(next.size===4096&&!next.tiles.length)delete layout[slot];
     await project.commands([{op:'textureLayout',layout:Object.keys(layout).length?layout:null}],project.origin());
   }
+  function canReplace(ids){
+    return !layout().tiles.some(t=>ids.includes(t.number)&&t.layers?.some(l=>l.channel===channel.value))
+      ||confirm('替换此通道将移除对应瓦片的独立笔触，可撤销。继续吗？');
+  }
   function replace(patches){
-    if(patches.some(p=>layout().tiles.find(t=>t.number===p.number)?.layers?.some(l=>l.channel===channel.value))
-      &&!confirm('替换此通道将移除对应瓦片的独立笔触，可撤销。继续吗？'))return;
+    if(!canReplace(patches.map(p=>p.number)))return;
     return save(patchTiles(layout(),channel.value,patches));
   }
   channel.onchange=()=>{
@@ -364,11 +367,13 @@ export function texturePanel(root,project,bridge,visit){
     run(async()=>{
       const ids=tileFiles(picked),target=slot,owner=identity;
       if(new Set([...layout().tiles.map(t=>t.number),...ids]).size>100)throw Error('最多 100 个瓦片');
-      const uploaded=await bridge.importProjectMaps(picked,project.origin());
-      if(dead||owner!==identity||target!==slot||read()?.id!==owner)throw Error('已切换纹理集，未绑定贴图');
-      if(uploaded.length!==ids.length)throw Error('导入数量不匹配');
-      number.value=ids[0];
-      await replace(uploaded.map((file,i)=>({number:ids[i],asset:file.id})));
+      if(!canReplace(ids))return;
+      // Register and bind the entire batch against the same revision.
+      await bridge.importProjectMaps(picked,project.origin(),{slot:target,channel:channel.value,tiles:ids});
+      if(!dead&&owner===identity&&target===slot&&read()?.id===owner){
+        number.value=ids[0];
+        grid.querySelector('[data-number="'+ids[0]+'"]')?.scrollIntoView({block:'nearest'});
+      }
     });
   };
   find('[data-template]').onclick=()=>recipeExport(read(),slot,read);

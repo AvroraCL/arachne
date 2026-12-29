@@ -1518,6 +1518,7 @@ async function importProjectMaps(files,origin,stroke=null){
       if(stroke&&!stroke.relinks){
         params.set('udimSlot',stroke.slot);
         params.set('udimChannel',stroke.channel);
+        if(stroke.tiles)params.set('udimTiles',stroke.tiles.join(','));
       }
       const response=await fetch('/api/projects/'+origin.id+'/paint/material-maps?'+params,{method:'POST',body,
         headers:stroke?.relinks?{'X-Material-Relinks':JSON.stringify(stroke.relinks)}:

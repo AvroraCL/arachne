@@ -1782,21 +1782,24 @@ export async function importPaintMaps(id,revision,files,scratch,stroke=null){
         const updated=commitTileEdits(layout,stroke.edits,uploaded,id=>asset(next,id));
         applyProjectRender(next.paint,{op:'textureLayout',layout:{...next.paint.textureLayout,[slot]:updated}});
       }else{
-      const numbers=tileFiles(uploaded);
-      const patches=uploaded.map(({id},i)=>{
-        const map=asset(next,id);
-        const size=tileSize(layout,numbers[i]);
-        if(map?.width!==size||map.height!==size)throw Error('瓦片与纹理集尺寸不符');
-        return {number:numbers[i],asset:id};
-      });
-      applyProjectRender(next.paint,{op:'textureLayout',layout:{
-        ...next.paint.textureLayout,[slot]:patchTiles(layout,channel,patches)
-      }});
+        // Imported source images retain their own dimensions. Direct brush
+        // outputs still have to match the size of the destination exactly.
+        const numbers=tileFiles(uploaded);
+        if(stroke.tiles!=null&&stroke.tiles!==numbers.join(','))throw Error('瓦片导入编号不匹配');
+        const patches=uploaded.map(({id},i)=>{
+          const map=asset(next,id);
+          const size=tileSize(layout,numbers[i]);
+          if(!map||stroke.tiles==null&&(map.width!==size||map.height!==size))throw Error('瓦片与纹理集尺寸不符');
+          return {number:numbers[i],asset:id};
+        });
+        applyProjectRender(next.paint,{op:'textureLayout',layout:{
+          ...next.paint.textureLayout,[slot]:patchTiles(layout,channel,patches)
+        }});
       }
     }
     publish();
     return next;
-  },stroke?.relinks?'批量替换材质贴图':stroke?'三维绘制 UDIM':'导入材质贴图');
+  },stroke?.relinks?'批量替换材质贴图':stroke?.tiles?'导入 UDIM 贴图':stroke?'三维绘制 UDIM':'导入材质贴图');
   return {document:saved,uploaded};
 }
 function withUploadedPhoto(doc,options,data,profileData,consume){
