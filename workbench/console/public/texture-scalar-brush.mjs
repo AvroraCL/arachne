@@ -27,16 +27,17 @@ export async function paintStrokeMask(side,runs,previous,reveal,signal){
   }finally{close();}
 }
 
-// tilePng has already validated the file and normalized R as opaque gray.
+// tilePng has already validated the file and normalized scalar R as opaque gray.
 // Read only IHDR. Ordinary 8-bit edits never spawn a codec worker.
-export async function scalarBrush(base,channel,side,signal){
-  if(channelSpecs[channel].type!=='scalar'||new Uint8Array(await base.slice(24,25).arrayBuffer())[0]!==16)return;
+export async function depthBrush(base,channel,side,signal){
+  if(new Uint8Array(await base.slice(24,25).arrayBuffer())[0]!==16)return;
+  const {type,srgb}=channelSpecs[channel],rgb=type==='color';
   const {send,close}=codecSession(signal);
   let loaded=false;
   return {
     fitMask:blob=>send({blob,maskSide:side}),
-    fitOverlay:blob=>send({blob,overlaySide:side}),
-    async repair(runs,mode,donor){
+    fitOverlay:rgb?undefined:blob=>send({blob,overlaySide:side}),
+    repair:rgb?undefined:async(runs,mode,donor)=>{
       // Never transfer the original run buffer. Other synchronized
       // channels in the same stroke may still need it.
       let next=await send({blob:new Blob([runs]),repairSide:side,smear:mode==='smear'});
@@ -47,7 +48,7 @@ export async function scalarBrush(base,channel,side,signal){
       return send({repairFinish:true});
     },
     async stroke(blob,opacity,mask,origin){
-      if(!loaded){await send({blob:base,side});loaded=true;}
+      if(!loaded){await send({blob:base,side,rgb,srgb});loaded=true;}
       await send({blob,opacity,mask,origin});
     },
     finish:()=>loaded?send({}):base,

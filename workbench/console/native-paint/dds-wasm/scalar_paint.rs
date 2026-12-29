@@ -1,5 +1,5 @@
-//! Keep unassociated grayscale data above 8-bit precision while painting.
-//! A worker owns a single big-endian grayscale plane and receives one
+//! Keep unassociated data above 8-bit precision while painting.
+//! A worker owns a single big-endian page and receives one
 //! compressed brush overlay and its optional mask at a time.
 use std::{cell::RefCell, io::Cursor, ptr};
 #[path = "../resize_windows.rs"]
@@ -7,14 +7,16 @@ use std::{cell::RefCell, io::Cursor, ptr};
 mod filter;
 #[path = "scalar_repair.rs"]
 mod repair;
-#[path = "stroke_mask.rs"]
-mod stroke_mask;
 #[path = "../scalar_rows.rs"]
 mod scanlines;
+#[path = "stroke_mask.rs"]
+mod stroke_mask;
 
 #[derive(Default)]
 struct Layer {
     side: usize,
+    channels: usize,
+    srgb: bool,
     pixels: Vec<u8>,
     file: Vec<u8>,
     done: bool,
@@ -53,7 +55,9 @@ fn plane(bytes: &[u8], side: usize) -> Option<(png::Reader<Cursor<&[u8]>>, usize
 }
 
 fn placed_plane(
-    bytes: &[u8], side: usize, origin: Option<[usize; 2]>,
+    bytes: &[u8],
+    side: usize,
+    origin: Option<[usize; 2]>,
 ) -> Option<(png::Reader<Cursor<&[u8]>>, usize, usize)> {
     if bytes.is_empty() || bytes.len() > MAX_FILE {
         return None;
@@ -67,7 +71,8 @@ fn placed_plane(
         Some([x, y]) => x.checked_add(w)? <= side && y.checked_add(h)? <= side,
         None => w == side && h == side,
     };
-    if !fits || info.interlaced || info.animation_control.is_some() || info.frame_control.is_some() {
+    if !fits || info.interlaced || info.animation_control.is_some() || info.frame_control.is_some()
+    {
         return None;
     }
     let (color, depth) = png.output_color_type();
@@ -97,27 +102,50 @@ fn coverage(mask: &[u8], sample: usize) -> u64 {
 
 impl Layer {
     fn load(&mut self, side: usize) -> Option<()> {
+        self.load_page(side, false, false)
+    }
+
+    fn load_page(&mut self, side: usize, rgb: bool, srgb: bool) -> Option<()> {
         if self.done || self.side != 0 || !matches!(side, 512 | 1024 | 2048 | 4096 | 8192) {
             return None;
         }
-        let mut png = png::Decoder::new(Cursor::new(&self.file))
-            .read_info()
-            .ok()?;
+        let mut decoder = png::Decoder::new(Cursor::new(&self.file));
+        decoder.set_ignore_text_chunk(true);
+        decoder.set_transformations(png::Transformations::EXPAND);
+        let mut png = decoder.read_info().ok()?;
         let info = png.info();
+        let (color, depth) = png.output_color_type();
         if info.width != info.height
             || info.width as usize != side
-            || png.output_color_type() != (png::ColorType::Grayscale, png::BitDepth::Sixteen)
+            || info.animation_control.is_some()
+            || info.frame_control.is_some()
+            || depth != png::BitDepth::Sixteen
+            || (!rgb && color != png::ColorType::Grayscale)
         {
             return None;
         }
-        let size = side * side * 2;
+        let src = color.samples();
+        let channels = if rgb && src < 3 { src + 2 } else { src };
+        let size = side * side * 2 * channels;
         self.pixels.try_reserve_exact(size).ok()?;
         self.pixels.resize(size, 0);
         let frame = png.next_frame(&mut self.pixels).ok()?;
-        if frame.buffer_size() != size {
+        if frame.buffer_size() != side * side * 2 * src {
             return None;
         }
         png.finish().ok()?;
+        // A gray image assigned to an RGB slot can receive colored strokes.
+        // Expand backwards in place, preserving any separate alpha samples.
+        if src != channels {
+            for i in (0..side * side).rev() {
+                let (a, b) = (i * src * 2, i * channels * 2);
+                self.pixels.copy_within(a..a + src * 2, b + 4);
+                self.pixels.copy_within(a..a + 2, b + 2);
+                self.pixels.copy_within(a..a + 2, b);
+            }
+        }
+        self.channels = channels;
+        self.srgb = srgb;
         self.side = side;
         Some(())
     }
@@ -126,7 +154,12 @@ impl Layer {
         self.blend(opacity, mask_offset, None)
     }
 
-    fn blend(&mut self, opacity: u32, mask_offset: usize, origin: Option<[usize; 2]>) -> Option<()> {
+    fn blend(
+        &mut self,
+        opacity: u32,
+        mask_offset: usize,
+        origin: Option<[usize; 2]>,
+    ) -> Option<()> {
         if self.done || self.side == 0 || opacity > 100 || mask_offset >= self.file.len() {
             return None;
         }
@@ -151,7 +184,13 @@ impl Layer {
         };
         const FULL_MASK: u64 = 65535 * 65535;
         const MAX: u64 = 255 * 100 * FULL_MASK;
-        for row in self.pixels.chunks_exact_mut(self.side * 2).skip(top).take(height) {
+        let pixel = self.channels * 2;
+        for row in self
+            .pixels
+            .chunks_exact_mut(self.side * pixel)
+            .skip(top)
+            .take(height)
+        {
             let overlay = png.next_row().ok()??;
             if overlay.data().len() != width * stride {
                 return None;
@@ -165,8 +204,8 @@ impl Layer {
             } else {
                 None
             };
-            for (x, (dst, src)) in row[left * 2..(left + width) * 2]
-                .chunks_exact_mut(2)
+            for (x, (dst, src)) in row[left * pixel..(left + width) * pixel]
+                .chunks_exact_mut(pixel)
                 .zip(overlay.data().chunks_exact(stride))
                 .enumerate()
             {
@@ -186,24 +225,33 @@ impl Layer {
                     None => FULL_MASK,
                 };
                 let a = alpha * u64::from(opacity) * cover;
-                let base = u64::from(u16::from_be_bytes([dst[0], dst[1]]));
-                let value = if depth == 1 {
-                    let ink = u64::from(src[0]) * 257;
-                    ((ink * a + base * (MAX - a) + MAX / 2) / MAX) as u16
-                } else {
-                    // A 16-bit overlay, opacity and two 16-bit mask terms
-                    // can overflow u64. Quantize only the final value.
-                    let ink = u16::from_be_bytes([src[0], src[1]]);
-                    const TOTAL: u128 = (MAX as u128) * 257;
-                    let a = u128::from(a);
-                    if a == TOTAL {
-                        ink
+                // RGB ink never overwrites the independent opacity channel.
+                // As in the existing canvas, blend in the stored sample space.
+                for (c, dst) in dst.chunks_exact_mut(2).take(3).enumerate() {
+                    let src = if stride / depth >= 3 {
+                        &src[c * depth..]
                     } else {
-                        ((u128::from(ink) * a + u128::from(base) * (TOTAL - a) + TOTAL / 2) / TOTAL)
-                            as u16
-                    }
-                };
-                dst.copy_from_slice(&value.to_be_bytes());
+                        src
+                    };
+                    let base = u64::from(u16::from_be_bytes([dst[0], dst[1]]));
+                    let value = if depth == 1 {
+                        let ink = u64::from(src[0]) * 257;
+                        ((ink * a + base * (MAX - a) + MAX / 2) / MAX) as u16
+                    } else {
+                        // A 16-bit overlay, opacity and two 16-bit mask terms
+                        // can overflow u64. Quantize only the final value.
+                        let ink = u16::from_be_bytes([src[0], src[1]]);
+                        const TOTAL: u128 = (MAX as u128) * 257;
+                        let a = u128::from(a);
+                        if a == TOTAL {
+                            ink
+                        } else {
+                            ((u128::from(ink) * a + u128::from(base) * (TOTAL - a) + TOTAL / 2)
+                                / TOTAL) as u16
+                        }
+                    };
+                    dst.copy_from_slice(&value.to_be_bytes());
+                }
             }
         }
         png.finish().ok()?;
@@ -273,12 +321,28 @@ impl Layer {
         self.file.clear();
         let mut png = png::Encoder::new(&mut self.file, self.side as u32, self.side as u32);
         png.set_depth(png::BitDepth::Sixteen);
-        png.set_color(png::ColorType::Grayscale);
-        png.set_source_gamma(png::ScaledFloat::from_scaled(100_000));
+        png.set_color(match self.channels {
+            1 => png::ColorType::Grayscale,
+            3 => png::ColorType::Rgb,
+            4 => png::ColorType::Rgba,
+            _ => return None,
+        });
+        if self.srgb {
+            png.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+        } else {
+            png.set_source_gamma(png::ScaledFloat::from_scaled(100_000));
+        }
         png.set_filter(png::Filter::Up);
         png.set_compression(png::Compression::Fast);
         let mut writer = png.write_header().ok()?;
-        writer.write_image_data(&self.pixels).ok()?;
+        {
+            use std::io::Write;
+            let mut stream = writer.stream_writer().ok()?;
+            for row in self.pixels.chunks_exact(self.side * self.channels * 2) {
+                stream.write_all(row).ok()?;
+            }
+            stream.finish().ok()?;
+        }
         writer.finish().ok()?;
         self.done = true;
         Some(())
@@ -288,6 +352,11 @@ impl Layer {
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn paint16_load(side: usize) -> bool {
     LAYER.with_borrow_mut(|layer| layer.load(side).is_some())
+}
+
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn paint16_load_rgb(side: usize, srgb: bool) -> bool {
+    LAYER.with_borrow_mut(|layer| layer.load_page(side, true, srgb).is_some())
 }
 
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
@@ -385,6 +454,47 @@ mod tests {
         small.blend(100, 0, Some([510, 511])).unwrap();
         large.stroke(100, 0).unwrap();
         assert_eq!(small.pixels, large.pixels);
+    }
+
+    #[test]
+    fn paint_rgb16_on_a_gray_page_preserving_transparency_and_png_tags() {
+        let mut bytes = vec![];
+        let mut png = png::Encoder::new(&mut bytes, 512, 512);
+        png.set_color(png::ColorType::GrayscaleAlpha);
+        png.set_depth(png::BitDepth::Sixteen);
+        let mut writer = png.write_header().unwrap();
+        writer
+            .write_image_data(&[0x12, 0xab, 0x59, 0xfe].repeat(512 * 512))
+            .unwrap();
+        writer.finish().unwrap();
+        let mut layer = Layer {
+            file: bytes,
+            ..Default::default()
+        };
+        layer.load_page(512, true, true).unwrap();
+        layer.file.clear();
+        let mut patch = png::Encoder::new(&mut layer.file, 1, 1);
+        patch.set_color(png::ColorType::Rgba);
+        let mut writer = patch.write_header().unwrap();
+        writer.write_image_data(&[0x80, 0x62, 0x1f, 255]).unwrap();
+        writer.finish().unwrap();
+        layer.blend(100, 0, Some([511, 511])).unwrap();
+        layer.finish().unwrap();
+        let (mut png, stride, depth) = plane(&layer.file, 512).unwrap();
+        assert_eq!((stride, depth), (8, 2));
+        assert!(png.info().srgb.is_some());
+        let mut pixels = vec![0; 512 * 512 * 8];
+        png.next_frame(&mut pixels).unwrap();
+        let (unchanged, ink) = pixels.split_at(pixels.len() - 8);
+        assert!(unchanged
+            .chunks_exact(8)
+            .all(|p| p == [0x12, 0xab, 0x12, 0xab, 0x12, 0xab, 0x59, 0xfe]));
+        assert_eq!(ink, [0x80, 0x80, 0x62, 0x62, 0x1f, 0x1f, 0x59, 0xfe]);
+        let mut low = Layer {
+            file: file(&[0; 4].repeat(512 * 512), false),
+            ..Default::default()
+        };
+        assert_eq!(low.load_page(512, true, false), None);
     }
 
     #[test]

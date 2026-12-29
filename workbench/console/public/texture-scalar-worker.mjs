@@ -20,7 +20,7 @@ function sendFile(codec,ptr){
   if(!ptr||!size)throw Error('无法写入 16 位瓦片');
   self.postMessage({file:new Blob([new Uint8Array(codec.memory.buffer,ptr,size)],{type:'image/png'})});
 }
-self.onmessage=async({data:{blob,side,opacity,mask,origin,maskSide,overlaySide,repairSide,smear,donor,donorSide,repairFinish,editMask,split,reveal}})=>{
+self.onmessage=async({data:{blob,side,rgb,srgb,opacity,mask,origin,maskSide,overlaySide,repairSide,smear,donor,donorSide,repairFinish,editMask,split,reveal}})=>{
   try{
     const {encoder:codec}=await import('./texture-codec.mjs');
     if(repairFinish)return sendFile(codec,codec.paint16_repair_finish());
@@ -54,7 +54,8 @@ self.onmessage=async({data:{blob,side,opacity,mask,origin,maskSide,overlaySide,r
         return;
       }
       if(mask)await stage(codec.memory,ptr+blob.size,mask);
-      if(side?!codec.paint16_load(side):!codec.paint16_stroke(opacity,mask?blob.size:0))
+      const ok=side?(rgb?codec.paint16_load_rgb(side,srgb):codec.paint16_load(side)):codec.paint16_stroke(opacity,mask?blob.size:0);
+      if(!ok)
         throw Error(side?'无法读取 16 位瓦片底图':'无法合成瓦片笔触');
       self.postMessage({});
     }else sendFile(codec,codec.paint16_finish());

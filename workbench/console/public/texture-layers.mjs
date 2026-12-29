@@ -1,6 +1,6 @@
 import {editStrokeStack,maxStrokePadding,readTile,tileMap,tileSize,textureLayout} from './texture-layout.mjs';
 import {bitmapForBase,bitmapForTile,tilePng} from './texture-output.mjs';
-import {paintStrokeMask,scalarBrush} from './texture-scalar-brush.mjs';
+import {paintStrokeMask,depthBrush} from './texture-scalar-brush.mjs';
 
 export function pageCanvas(width,height=width){
   const canvas=document.createElement('canvas');
@@ -69,7 +69,7 @@ export async function appendStroke(doc,slot,channel,number,overlay,mode,files,si
     const base=await sources.read(number);
     const edit={number,channel,mode};
     if(!tileMap(tile,channel)?.asset)edit.source=sources.sourceIndex(base,name);
-    brush=await scalarBrush(base,channel,side,signal);
+    brush=await depthBrush(base,channel,side,signal);
     // Sample only after the destination precision is known.
     if(typeof overlay==='function')overlay=await overlay(brush,base);
     if(overlay?.surface){
@@ -133,7 +133,7 @@ export async function updateStroke(doc,slot,channel,number,index,change,bridge,s
   const layers=editStrokeStack(previous,index,change);
   const files=[],edit={number,channel,index,...change};
   const base=await tilePng(doc,slot,number,channel,signal,true);
-  const brush=await scalarBrush(base,channel,side,signal);
+  const brush=await depthBrush(base,channel,side,signal);
   // Keep the same compositing context on a cache hit and a miss. Switching
   // Canvas backends can round a partially transparent stroke differently.
   const canvas=brush?null:pageCanvas(side),ctx=canvas?.getContext('2d');
