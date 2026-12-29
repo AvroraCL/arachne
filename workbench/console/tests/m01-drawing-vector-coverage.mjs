@@ -14,7 +14,14 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   const board=(id,name)=>edit(id,'create',{patch:{name,width,height,bitDepth:16}});
   const rectangle=(size,color)=>({kind:'rectangle',width:size,height:size,fill:color,stroke:null,strokeWidth:0,cornerRadius:0});
   const result=await post(url+'/paint/commands',{revision:(await read()).revision,operations:[
-    board('source','原始矢量'),board('print','镜像送印'),
+    board('source','原始矢量'),board('print','镜像送印'),board('paths','钢笔描边'),
+    edit('paths','addLayer',{layerId:'outline',kind:'shape',patch:{
+      name:'拉伸路径',scale:32/4096,stretch:[-8,.125],shape:{...rectangle(32,'#2d8dff'),kind:'path',
+        geometry:{closed:true,anchors:[[0,0],[1,0],[1,1],[0,1]].map(point=>({point}))}}}}),
+    edit('paths','addLayer',{layerId:'hair',kind:'shape',patch:{
+      name:'单像素描边',scale:32/4096,stretch:[8,.125],x:.5+.5/8192,y:.5-64/8192,
+      shape:{...rectangle(32,null),kind:'path',stroke:'#ef7722',strokeWidth:.0625,
+        geometry:{closed:false,anchors:[[.5,0],[.5,1]].map(point=>({point}))}}}}),
     edit('source','addLayer',{layerId:'bar',kind:'shape',patch:{
       name:'拉伸矩形',shape:rectangle(32,'#2d8dff'),scale:32/4096,stretch:[8,.125]}}),
     edit('source','addLayer',{layerId:'hair',kind:'shape',patch:{
@@ -46,6 +53,15 @@ await withUVBrowser(async({base,project,page,data,until})=>{
     assert.equal(alpha(pixels,x,y),inside?16384:0,'quarter pixel at '+[x,y]);
   }
   console.log('PASS M-01 8K mirrored rectangles and quarter-pixel coverage across a 16-bit board copy');
+  const pathPNG=await png(before,'paths');
+  const ink=await raster(pathPNG);
+  for(let y=-5;y<=4;y++)for(let x=-289;x<=288;x++){
+    assert.equal(alpha(ink,x,y),alpha(pixels,x,y),'mirrored path at '+[x,y]);
+  }
+  for(let y=-67;y<=-61;y++)for(let x=-32;x<=32;x++){
+    assert.equal(alpha(ink,x,y),x===0?65535:0,'single-pixel stroke at '+[x,y]);
+  }
+  console.log('PASS M-01 mirrored paths match rectangle edges and a one-pixel pen stroke stays fully opaque');
   await page.goto(base+'/paint.html?project='+project);
   await page.locator('[data-area-mode=drawing]').click({timeout:45000});
   const ed=page.locator('.editor-area[data-editor=image]:visible').first();
@@ -61,6 +77,15 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   assert.equal(file.suggestedFilename(),'镜像送印.png');
   assert.ok(source.equals(await readFile(await file.path())));
   assert.equal((await read()).revision,before.revision);
+  await tab('钢笔描边').click();
+  await ed.locator('.document-image-stage[data-preview-size="4096"] canvas[width="4096"]').first().waitFor();
+  await button('实际像素').click();
+  const penDownload=page.waitForEvent('download');
+  await button('导出当前图像 PNG').click();
+  const penFile=await penDownload;
+  assert.equal(penFile.suggestedFilename(),'钢笔描边.png');
+  assert.ok(pathPNG.equals(await readFile(await penFile.path())));
+  await page.screenshot({path:path.join(process.env.ARACHNE_WORKSPACE_SCREENSHOTS||data,'drawing-stretched-pen.png')});
   const job=await (await post(url+'/paint/backup',{requestId:'shape-output',revision:before.revision})).json();
   const saved=await until(async()=>{
     const state=await (await fetch(url+'/jobs/'+job.id)).json();
@@ -75,5 +100,6 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   const restored=await opened.json();
   assert.deepEqual(restored.paint.imageDocuments,before.paint.imageDocuments);
   assert.ok(source.equals(await png(restored,'print')));
+  assert.ok(pathPNG.equals(await png(restored,'paths')));
   console.log('PASS M-01 exported and reopened 8K mirrored board matches the original PNG byte for byte');
 });

@@ -78,6 +78,7 @@ pub(crate) struct PathPaint {
     width: f64,
     height: f64,
     aa: f64,
+    pixel: Point,
     radius: f64,
     fill: Option<[f32; 3]>,
     stroke: [f32; 3],
@@ -135,7 +136,8 @@ impl PathPaint {
         let (sin, cos) = angle.to_radians().sin_cos();
         let unit = extent / width.max(height);
         let (sx, sy) = (unit * sx, unit * sy);
-        let aa = 1. / (grid[1] as f64 * sx.abs().min(sy.abs()));
+        let pixel = [sx, sy].map(|s| 1. / (grid[1] as f64 * s.abs()));
+        let aa = pixel[0].max(pixel[1]);
         let radius = style.stroke_width * 0.5;
         let max_radius = radius.max(effects.end_width.unwrap_or(0.) * 0.5);
         let pad = max_radius + aa;
@@ -195,7 +197,7 @@ impl PathPaint {
         let bounds = uv_pixel_bounds(grid, [cx-w, cy-h, cx+w, cy+h]);
         (Self {
             grid, center:[cx,cy], angle:[cos,sin], scale:[sx,sy],
-            segments, rows, columns, width, height, aa, radius,
+            segments, rows, columns, width, height, aa, pixel, radius,
             effects, max_radius,
             fill_axis: [fx/range, fy/range, -first_ink/range],
             ink_bounds: [lower[0]-pad,lower[1]-pad,upper[0]+pad,upper[1]+pad],
@@ -224,6 +226,7 @@ impl PathPaint {
         if x < x0 || y < y0 || x > x1 || y > y1 { return [0.; 4]; }
         let mut inside = false;
         let mut d2 = (self.max_radius + self.aa).powi(2);
+        let mut normal = [0.; 2];
         let mut progress = 0.;
         let mut closed = false;
         let row = bin(y, self.height);
@@ -240,15 +243,28 @@ impl PathPaint {
             }
             if x < s.left { continue; }
             let t = ((px*dx + py*dy)*s.inv_length2).clamp(0., 1.);
-            let sq = (px - t*dx).powi(2) + (py - t*dy).powi(2);
+            let (ex, ey) = (px - t*dx, py - t*dy);
+            let sq = ex*ex + ey*ey;
             if sq < d2 {
+                // At a round cap the normal is radial. Exactly on the
+                // centreline use the segment normal for thin strokes.
+                normal = if sq == 0. { [-dy, dx] } else { [ex, ey] };
                 d2 = sq;
                 progress = s.distance + t * s.length;
                 closed = s.closed;
             }
         }
         let distance = d2.sqrt();
-        let edge = |d:f64| (0.5 + d/self.aa).clamp(0.,1.) as f32;
+        // The maximum width used by the spatial index is conservative.
+        // Coverage only needs the pixel width along the closest normal.
+        let [ax, ay] = self.pixel;
+        let [nx, ny] = normal;
+        let aa = if ax == ay || (nx == 0. && ny == 0.) {
+            self.aa
+        } else {
+            (((nx * ax).powi(2) + (ny * ay).powi(2)) / (nx * nx + ny * ny)).sqrt()
+        };
+        let edge = |d:f64| (0.5 + d/aa).clamp(0.,1.) as f32;
         // On a loop return to the starting style at the closing seam.
         let t = if closed { 1. - (2.*progress - 1.).abs() } else { progress };
         let radius = self.effects.end_width.map_or(self.radius, |w| self.radius + (w * 0.5 - self.radius) * t);
@@ -294,6 +310,32 @@ impl PathPaint {
 mod wire_tests {
     use super::*;
     use crate::pen_path::Anchor;
+
+    #[test]
+    fn nonuniform_scaling_keeps_single_pixel_pen_strokes_opaque() {
+        let style = ShapeStyle {
+            dimensions: [32., 32.], radius: 0., stroke_width: 0.0625,
+            fill: [0.; 3], stroke: [1.; 3], filled: false, rectangle: false,
+        };
+        let path = PenPath {
+            closed: false,
+            anchors: [[0.5, 0.], [0.5, 1.]]
+                .map(|point| Anchor { point, incoming: None, outgoing: None }).to_vec(),
+        };
+        for sx in [8., -8.] {
+            let (paint, _) = PathPaint::prepare(
+                [512, 8192, 0, 0], [0.5, 0.5, 32./4096., 37., sx, 0.125],
+                &style, &path, &[],
+                PathEffects {
+                    end_width: None, stroke_end: None, fill_end: None,
+                    svg_ramp: None, fill_angle: 0., mirror_x: false, mirror_y: false,
+                },
+            );
+            assert_eq!(paint.sample(0., 0.)[3], 1.);
+            assert_eq!(paint.sample(0.03125, 0.)[3], 0.5);
+            assert_eq!(paint.sample(-0.0625, 0.)[3], 0.);
+        }
+    }
 
     #[test]
     fn dense_stroke_index_never_connects_paths_or_changes_subpixel_coverage() {
