@@ -1,0 +1,64 @@
+// The selected gray value should not change between brush and region fill.
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import {withUVBrowser} from './m01-uv-browser.mjs';
+
+await withUVBrowser(async({base,project,page,until})=>{
+  const url=base+'/api/projects/'+project,read=async()=>await (await fetch(url)).json();
+  const edit={op:'add',kind:'paint',patch:{name:'金属刻线',maskEnabled:true,maskBase:.4,channels:{color:true,metallic:true,roughness:true},values:{color:'#123456',metallic:.82,roughness:.34}}};
+  const prepare=await fetch(url+'/paint/commands',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
+    body:JSON.stringify({revision:(await read()).revision,operations:[{op:'textureSet',name:'Elastomer',edit}]})});
+  if(!prepare.ok)throw Error(await prepare.text());
+  const prepared=await read(),layer=doc=>doc.paint.textureSets.Elastomer.layers.at(-1);
+  await page.setViewportSize({width:1570,height:1160});
+  await page.goto(base+'/paint.html?project='+project,{waitUntil:'domcontentloaded'});
+  await page.locator('[data-area-mode=material]:enabled').click({timeout:45000});
+  await page.locator('.texture-set-row[aria-label="Elastomer"]:visible').click();
+  const row=page.locator('#layers [data-layer-id="'+layer(prepared).id+'"]');
+  await row.locator('.layer-thumb-btn').click();
+  await row.locator('.layer-mask').click();
+  const view=page.locator('.editor-viewport[data-state=ready][data-tool=mask]:visible').first();
+  await view.waitFor();
+  const writes=[];
+  page.on('request',req=>{if(req.url()===url+'/paint/commands'&&req.postDataJSON().strokeRequestId)writes.push(req.postDataJSON());});
+  const snapshot=async name=>{
+    if(process.env.ARACHNE_LAYER_PROOFS)await page.screenshot({path:path.join(process.env.ARACHNE_LAYER_PROOFS,name+'.png')});
+  };
+  await view.click({button:'right'});
+  const popup=page.getByRole('dialog',{name:'快捷笔刷'});
+  await popup.getByRole('button',{name:'#404040',exact:true}).click();
+  await page.keyboard.press('Escape');
+  const ink=page.getByRole('button',{name:'蒙版画笔颜色',exact:true}).first();
+  await until(async()=>await ink.textContent()==='灰度 25%','显示灰色前景');
+  await snapshot('mask-gray-brush');
+  await view.click();
+  await until(()=>writes.length===1,'蒙版笔刷写入');
+  await page.locator('[data-pending-material-strokes="0"]').waitFor({state:'attached'});
+  await page.getByRole('button',{name:'交互模式',exact:true}).first().click();
+  await page.getByRole('option',{name:'蒙版填充',exact:true}).click();
+  const fill=page.locator('.editor-viewport[data-state=ready][data-tool=fill]:visible').first();
+  await fill.waitFor();
+  await snapshot('mask-gray-fill');
+  await fill.click();
+  await until(()=>writes.length===2,'蒙版填充写入');
+  const [a,b]=writes.map(w=>w.operations[0].edit.stroke);
+  assert.equal(b.region,'polygon');
+  assert.equal(a.value,b.value);
+  assert.ok(Math.abs(a.value-64/255)<.001);
+  const result=await until(async()=>{const d=await read();return layer(d).maskStrokes?.length===2&&d;},'蒙版笔触和填充');
+  assert.equal(layer(result).maskStrokes[1].value,b.value);
+  assert.deepEqual(result.paint.layers,prepared.paint.layers);
+  await page.keyboard.press('Control+z');
+  await until(async()=>layer(await read()).maskStrokes?.length===1,'撤销填充');
+  await page.keyboard.press('Control+Shift+z');
+  await until(async()=>layer(await read()).maskStrokes?.length===2,'重做填充');
+  assert.deepEqual(layer(await read()),layer(result));
+  await page.getByRole('button',{name:'二维材质绘制',exact:true}).first().click();
+  const canvas=page.locator('[data-editor=texturePaint] canvas[aria-label=材质贴图画布]');
+  await canvas.waitFor();
+  await canvas.locator('..').press('x');
+  await until(async()=>/白色/.test(await ink.textContent()),'二维画布交换蒙版前景后同步视口');
+  await canvas.locator('..').press('x');
+  await until(async()=>await ink.textContent()==='灰度 25%','恢复灰度前景');
+  console.log('PASS M-01 viewport brush and region fill preserve the selected mask gray');
+});

@@ -620,7 +620,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
       event.target.focus({preventScroll:true});
       const hit=viewport.pickTargetUV(event.clientX,event.clientY);
       if(hit){
-        const stroke={region:$('fill-region').value,hit:[...hit.point,...hit.normal],value:Number($('brush-ink').value),opacity:1};
+        const stroke={region:$('fill-region').value,hit:[...hit.point,...hit.normal],...strokeInk(state.layer,'mask',state),opacity:1};
         commit({op:'stroke',id:state.layer.id,target:'mask',stroke},state);
       }
       event.preventDefault();event.stopImmediatePropagation();

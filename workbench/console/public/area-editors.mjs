@@ -714,7 +714,21 @@ export function registerAreaEditors(registry,bridge){
     chromeButton(materialPicker,'eyedropper');materialPicker.setAttribute('aria-keyshortcuts','I');
     const clearSample=button('清除材质取样',()=>{sampledBrush=null;syncPicker();});
     chromeButton(clearSample,'close');
-    const maskInk=choice('蒙版画笔颜色',[['0','黑色（遮盖）'],['1','白色（恢复）']],String(Math.round(bridge.maskInk())),value=>bridge.setMaskInk(Number(value)));
+    const maskInk=choice('蒙版画笔颜色',[['0','黑色（遮盖）'],['1','白色（恢复）'],['custom','灰度']],'0',value=>{
+      if(value==='custom')return;
+      bridge.setMaskInk(Number(value));
+      project.notifyView('paintColors');
+    });
+    const customInk=maskInk.options[2];
+    function syncMaskInk(){
+      const gray=bridge.maskInk(),binary=gray===0||gray===1;
+      if(customInk.hidden!==binary)customInk.hidden=binary;
+      const label='灰度 '+Math.round(gray*100)+'%';
+      if(!binary&&customInk.textContent!==label)customInk.textContent=label;
+      maskInk.value=binary?String(gray):'custom';
+      syncSelectMenu(maskInk);
+    }
+    syncMaskInk();
     async function addPaintLayer(){
       if(bridge.busy()||!bridge.canAddMaterialLayer())return;
       try{
@@ -1960,7 +1974,7 @@ export function registerAreaEditors(registry,bridge){
       }
       syncViewportSceneHelpers();
       brushBinding.sync(reselect);
-      maskInk.value=String(Math.round(bridge.maskInk()));elements['brush-ink'].value=maskInk.value;syncSelectMenu(maskInk);
+      syncMaskInk();
       if(!shown)return;
       const {frame:current,inspection}=bridge.materialPreview();
       applyFrame(current);syncPicker();painter.render();syncInspectionControl(exitInspection,inspection,doc);
@@ -2107,7 +2121,7 @@ export function registerAreaEditors(registry,bridge){
       if(mod&&key==='z'){event.preventDefault();if(['object','edit','sculpt'].includes(mode)){if(!modeler.cancelTransform())modeler.travel(event.shiftKey?'redo':'undo');}else if(!painter.isEditing()||event.shiftKey)void project.travel(event.shiftKey?'redo':'undo').catch(ctx.error);else painter.cancel({preserveMode:true});}
       else if(key==='tab'&&event.target.matches('canvas')&&!mod&&!event.altKey&&!event.shiftKey){event.preventDefault();setMode(mode==='edit'?'object':'edit');}
       else if(key==='escape'){modeler.cancelTransform();painter.cancel({preserveMode:true});if(placement){placement=null;setMode('view');}}
-      else if(['x','d'].includes(key)&&['paint','mask','fill'].includes(mode)){sampledBrush=null;bridge.colorKey(key,['mask','fill'].includes(mode)?'mask':'paint');maskInk.value=String(Math.round(bridge.maskInk()));syncPicker();}
+      else if(['x','d'].includes(key)&&['paint','mask','fill'].includes(mode)){sampledBrush=null;bridge.colorKey(key,['mask','fill'].includes(mode)?'mask':'paint');project.notifyView('paintColors');syncPicker();}
       else if(!mod&&!event.altKey&&['g','r','s'].includes(key)&&['object','edit'].includes(mode)){activateTool({g:'translate',r:'rotate',s:'scale'}[key]);event.preventDefault();}
       else if(inModeling()&&!mod&&!event.shiftKey&&event.code==='KeyA'){
         if(event.altKey&&project.sceneElement&&!modeler.isDragging()){
@@ -2976,7 +2990,11 @@ function createImageEditor(ctx,bridge,uv){
       event.preventDefault();event.stopPropagation();return;
     }
     if(uv&&uvEditor.keydown(event)){event.preventDefault();event.stopPropagation();return;}
-    if(key===' '){space=true;event.preventDefault();}else if(mod&&key==='z'){event.preventDefault();void project.travel(event.shiftKey?'redo':'undo').catch(ctx.error);}else if(key==='escape'){nav=null;painter.cancel({preserveMode:true});selection?.cancel();}else if(!uv&&key==='m')elements['uv-select-tool'].click();else if(!uv&&key==='v')selection.start();else if(!uv&&key==='enter'&&selection.isTransforming())void selection.apply();else if(!uv&&key==='b'){void chooseTextureTool('paint');}else if(!uv&&key==='h'){void chooseTextureTool('orbit');}else if(key==='x'||key==='d')bridge.colorKey(key,mode==='mask'?'mask':'paint');event.stopPropagation();},{signal});
+    if(key===' '){space=true;event.preventDefault();}else if(mod&&key==='z'){event.preventDefault();void project.travel(event.shiftKey?'redo':'undo').catch(ctx.error);}else if(key==='escape'){nav=null;painter.cancel({preserveMode:true});selection?.cancel();}else if(!uv&&key==='m')elements['uv-select-tool'].click();else if(!uv&&key==='v')selection.start();else if(!uv&&key==='enter'&&selection.isTransforming())void selection.apply();else if(!uv&&key==='b'){void chooseTextureTool('paint');}else if(!uv&&key==='h'){void chooseTextureTool('orbit');}else if(key==='x'||key==='d'){
+      bridge.colorKey(key,mode==='mask'?'mask':'paint');project.notifyView('paintColors');
+    }
+    event.stopPropagation();
+  },{signal});
   host.addEventListener('keyup',event=>{if(event.key===' ')space=false;},{signal});window.addEventListener('blur',()=>{space=false;nav=null;painter.cancel({preserveMode:true});},{signal});
   const resize=new ResizeObserver(layout);resize.observe(stage);
   function displayFrame(current,nextChannel){
