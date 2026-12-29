@@ -1,3 +1,4 @@
+import {editDrawingMask} from './uv-selection-geometry.mjs';
 import {parameterDialog} from './material-parameters.mjs';
 import {coatDialog} from './material-recipe-dialog.mjs';
 import {instanceTargets} from './material-focus.mjs';
@@ -168,8 +169,9 @@ export function setupMaterialLayerMenus(ctx,{
     const effects=item.maskEffects||[];
     const pureSolid=!item.mask&&!effects.length&&!item.maskStrokes?.length;
     if(pureSolid){
-      const nextBase=(item.maskBase??1)===0?1:0;
-      await run(()=>command([{op:'update',id:item.id,patch:{maskBase:nextBase,maskEnabled:true}}]));
+      // A uniform mask can be any shade of gray. Use the same Rust inversion as image layers.
+      const {target}=editDrawingMask({action:'invertMask',exists:true,base:item.maskBase??1});
+      await run(()=>command([{op:'update',id:item.id,patch:{...target.patch,maskEnabled:true}}]));
       return;
     }
     if(effects.length>=maskEffectLimit)throw Error('单个图层最多添加 '+maskEffectLimit+' 个蒙版效果');

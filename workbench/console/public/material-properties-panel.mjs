@@ -220,8 +220,11 @@ export function createMaterialProperties(ctx,stack,{
         maskRow.append(head,propertySlotCard({assetId:l.mask,channelLabel:'灰度蒙版',picker,onClear:()=>editTarget({mask:null})}));
         mask.append(maskRow);
       }else mask.append(field('灰度蒙版','select',l.mask,mask=>editTarget({mask:mask||null}),{choices:[['','无'],...choices]}));
-      if(!l.mask)mask.append(field('蒙版底色','select',String(l.maskBase??1),value=>editTarget({maskBase:Number(value)}),
-        {choices:[['1','白色（显示）'],['0','黑色（遮盖）']]}));
+      if(!l.mask){
+        const base=l.maskBase??1,choices=[['1','白色（显示）'],['0','黑色（遮盖）']];
+        if(base>0&&base<1)choices.unshift([String(base),'灰度 '+Number((base*100).toFixed(3))+'%']);
+        mask.append(field('蒙版底色','select',String(base),value=>editTarget({maskBase:Number(value)}),{choices}));
+      }
       if(hasLayerMask(l))mask.append(field('使用蒙版','checkbox',l.maskEnabled!==false,maskEnabled=>editTarget({maskEnabled})));
       if(hasLayerMask(l))mask.append(localButton('蒙版对比',()=>compareMaterialMask(session.doc,l)));
       if(l.maskEffects?.length)mask.append(localButton('保存为智能蒙版',()=>session.libraryUI.saveSmart(l.id,'smartMasks')));
