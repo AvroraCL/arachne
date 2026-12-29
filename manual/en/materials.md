@@ -54,7 +54,7 @@ Open Material (材质), select a texture set on the right and clear the layer se
 
 Press `C` to cycle channels and `M` for the full material. Hold `Shift` and drag the right mouse button to rotate the environment. Watch the width of highlights. Check roughness separately after a color-only edit.
 
-## Paint only color or roughness
+### Paint only color or roughness
 
 Select the content thumbnail of a paint layer and open Material (材质) in its properties. The first row controls which channels the whole layer contributes. The Brush Writes setting (笔刷写入) affects new strokes only. The 2D canvas and 3D viewport share these choices, saved locally for each project, texture set and layer.
 
