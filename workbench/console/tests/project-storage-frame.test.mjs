@@ -18,6 +18,24 @@ test('unserializable drafts notify the waiter without waiting for a storage time
   }finally{stopProjectStorageWorker();}
 });
 
+test('a stopped draft wakes synchronously and stale completions cannot consume a newer reply',async()=>{
+  await using tmp=await createTestRun('draft-worker-');
+  const start=()=>startDraftWrite(tmp.path,['recover',null],5000);
+  try{
+    const stopped=start();
+    stopProjectStorageWorker();
+    assert.throws(()=>stopped.finish(false),/后台写入中断/);
+    assert.notEqual(await stopped.ready,'timed-out');
+    const first=start();
+    assert.deepEqual(JSON.parse(first.finish(false)),[false]);
+    const next=start();
+    assert.throws(()=>first.finish(false),/已处理/);
+    assert.equal(start(),null);
+    await next.ready;
+    assert.deepEqual(JSON.parse(next.finish(false)),[false]);
+  }finally{stopProjectStorageWorker();}
+});
+
 function frame(data) {
   const header = Buffer.alloc(4);
   header.writeUInt32BE(data.length);

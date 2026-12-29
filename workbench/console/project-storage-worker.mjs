@@ -15,11 +15,18 @@ function killChildPid(signal) {
   }
 }
 
+function interrupt(signal) {
+  if (Atomics.compareExchange(signal, 0, 0, 2) === 0) Atomics.notify(signal, 0);
+}
+
 function stop(channel) {
   const current = channel.state;
   if (!current) return;
   clearTimeout(current.idle);
   channel.state = null;
+  // A synchronous shutdown drain cannot process a worker exit event
+  // while it is blocked in Atomics.wait.
+  interrupt(current.signal);
   killChildPid(current.signal);
   try { current.worker.postMessage({stop: true}); } catch {}
   try { current.port.close(); } catch {}
@@ -46,7 +53,7 @@ function getWorker(channel) {
   worker.unref();
   port.unref();
   const failWaiter = () => {
-    if (Atomics.compareExchange(signal, 0, 0, 2) === 0) Atomics.notify(signal, 0);
+    interrupt(signal);
     if (channel.state?.worker === worker) {
       killChildPid(signal);
       channel.state = null;
@@ -93,19 +100,27 @@ export function runStorageViaWorker(folder, input, timeoutMs = 30000) {
 // shutdown may instead drain this exact reply synchronously, without resending.
 export function startDraftWrite(folder, request, timeoutMs = 30000) {
   const current = getWorker(drafts);
-  if (current.busy) return null;
-  clearTimeout(current.idle);
+  if (current.active !== undefined) return null;
   const id = ++sequence;
   Atomics.store(current.signal, 0, 0);
-  current.worker.postMessage({id, folder, request});
-  current.busy = true;
+  try {
+    current.worker.postMessage({id, folder, request});
+  } catch (error) {
+    stop(drafts);
+    throw error;
+  }
+  clearTimeout(current.idle);
+  current.active = id;
   current.worker.ref();
   const wait = Atomics.waitAsync(current.signal, 0, 0, timeoutMs);
   return {
     ready: Promise.resolve(wait.value),
     finish(timedOut) {
-      current.busy = false;
+      // Never drain another draft's reply or release its worker reference.
+      if (current.active !== id) throw Error('此后台写入已处理');
+      current.active = undefined;
       current.worker.unref();
+      if (drafts.state !== current) throw Error('后台写入中断，修改仍在内存中');
       current.idle = setTimeout(() => {
         if (drafts.state === current) stop(drafts);
       }, 30000).unref();
