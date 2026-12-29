@@ -1216,6 +1216,7 @@ export function registerAreaEditors(registry,bridge){
     const cameraFrameObserver=new ResizeObserver(()=>{syncCameraFrame();marks.render();});
     cameraFrameObserver.observe(stage);
     const modeler=createPaintModeling(next=>{
+      if(next.selectionKey!==modelState?.selectionKey||next.selectionVersion!==modelState?.selectionVersion)lastPanel.close();
       if(next.modal&&modelState?.modal){
         modelState=next;status.textContent=status.title=next.summary;syncActionHints();return;
       }

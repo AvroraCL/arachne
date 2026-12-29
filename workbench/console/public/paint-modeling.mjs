@@ -30,7 +30,7 @@ const identity = new THREE.Matrix4();
 export function createPaintModeling(report, project = {}) {
   let context, root, decorations, gizmo, pivot, origins, overlaysGroup, gizmoGroup, active = false;
   let showOverlays=true,showGizmo=true,showWire=false;
-  let lastTransform;
+  let lastTransform,selectionKey;
   let currentProject, storageKey, storageSnapshot, undo = [], redo = [], gesture = null, saving = false, error = '';
   let pendingOperation=null,queuedHistory=[];
   let mode = 'object', element = 'vertex', tool = 'translate', orientation = 'global', pivotMode = 'median', object = null;
@@ -120,6 +120,11 @@ export function createPaintModeling(report, project = {}) {
   }
 
   function notify() {
+    // Outliner navigation, hiding and viewport picks can all change the
+    // transform targets without passing through the same selection command.
+    const nextKey=mode==='edit'?selected.key():[...selectedObjects].map(node=>node.id).join(',')+'|active:'+object?.id;
+    if(selectionKey!==nextKey)lastTransform=null;
+    selectionKey=nextKey;
     const objectLabel = selectedObjects.size>1 ? '已选 '+selectedObjects.size+' 个物体' : object?.name;
     let modal=gesture?.knife?.describe()??gesture?.slide?.describe()??gesture?.keyboard?.describe();
     if(gesture?.captured?.proportional){
@@ -131,7 +136,7 @@ export function createPaintModeling(report, project = {}) {
       sculptLevel:object&&context?.model?.userData?.sculptLevel?.node===object.userData.modelingId?context.model.userData.sculptLevel.count:null,
       activeId:object?.userData.modelingId,selectedIds:[...selectedObjects].map(node=>node.userData.modelingId),elementCount:selected.size,
       hasTransformTarget:!!object&&(mode==='object'||selected.size>0),topologyState,localActive:!!visibilityState?.local,
-      selectionKey:mode==='edit'?selected.key():[...selectedObjects].map(node=>node.id).join(',')+'|active:'+object?.id,
+      selectionKey,
       visibility:new Map([...objects].map(([id,node])=>[id,visibilityState.status(node)])),
       hasHidden:!!visibilityState?.hasHidden,
       summary:error || (gesture?.keyboard?modal.label:modal?.error||modal?.label) || (saving?'正在保存建模修改…'+(queuedHistory.length?'　历史操作已排队':''):mode==='edit'&&topologyState==='loading'?'正在读取原拓扑…':object
