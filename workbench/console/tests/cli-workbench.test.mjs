@@ -482,6 +482,32 @@ test('open raw models directly, preserve tiled UVs and generate an atlas only fo
   assert.match(runCli(['--data-dir',data,'project','open',model,'--repeat-uv','--json'],{ARACHNE_NODE:process.execPath}).stderr,/编号超出范围/);
 });
 
+test('OBJ CLI keeps same-named libraries from different folders separate',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-cli-mtl-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const data=path.join(root,'data'),obj=path.join(root,'pair.obj');
+  await fs.writeFile(obj,['mtllib front/base.mtl back/base.mtl','v 0 0 0','v 1 0 0','v 1 1 0','v 0 1 0',
+    'vt 0 0','vt 1 0','vt 1 1','vt 0 1','usemtl front','f 1/1 2/2 3/3','usemtl back','f 1/1 3/3 4/4'].join('\n'));
+  const files=[];
+  for(const side of ['back','front']){
+    const dir=path.join(root,side),mtl=path.join(dir,'base.mtl');
+    await fs.mkdir(dir);
+    await fs.writeFile(mtl,'newmtl '+side+'\nKd '+(side==='front'?'1 0 0':'0 1 0')+'\n');
+    files.push('--attachment',mtl);
+  }
+  const open=inputs=>runCli(['project','open',obj,'--data-dir',data,'--json',...inputs],{ARACHNE_NODE:process.execPath});
+  const partial=open(files.slice(0,2));
+  assert.notEqual(partial.status,0);
+  assert.match(partial.stderr,/同名文件|缺少 MTL/);
+  const result=open(files);
+  assert.equal(result.status,0,result.stderr);
+  const {project}=JSON.parse(result.stdout);
+  const {source}=JSON.parse(await fs.readFile(path.join(data,'projects',project,'project.json'),'utf8'));
+  const {unpack}=await import('../mesh-glb.mjs');
+  const {doc}=unpack(await fs.readFile(source.reviewSource));
+  assert.deepEqual(doc.materials.map(m=>m.pbrMetallicRoughness.baseColorFactor),[[1,0,0,1],[0,1,0,1]]);
+});
+
 test('M-01 open harness bevel is a single offline history entry across undo, redo and reopen',async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-open-bevel-'));
   t.after(()=>fs.rm(dir,{recursive:true,force:true}));

@@ -398,6 +398,38 @@ function importObjFixture(t,lines,{upAxis='y',attachments=[]}={}){
   return fs.readFileSync(out);
 }
 
+test('OBJ resolves same-named material libraries and their maps relative to each MTL',{
+  skip:!fs.existsSync(tools)
+},async t=>{
+  const {unpack}=await import('../mesh-glb.mjs');
+  const {default:sharp}=await import('sharp');
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-mtl-tree-'));
+  t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
+  const attachments=[];
+  function stage(name,bytes){
+    const file=path.join(temp,String(attachments.length));
+    fs.writeFileSync(file,bytes);
+    attachments.push({name,path:file});
+  }
+  const colors=['#f03010','#1050e0'];
+  for(const [i,side] of [[1,'Right'],[0,'Left']]){
+    stage(side+'/mtl/base.mtl','newmtl '+side+'\nmap_Kd "..\\maps\\Color.PNG"\n');
+    stage(side+'/maps/color.png',await sharp({create:{width:1,height:1,channels:3,background:colors[i]}}).png().toBuffer());
+  }
+  stage('maps/color.png',await sharp({create:{width:1,height:1,channels:3,background:'#000000'}}).png().toBuffer());
+  const {doc,bin}=unpack(importObjFixture(t,['mtllib left/mtl/base.mtl Right\\mtl\\base.mtl',
+    'v 0 0 0','v 1 0 0','v 1 1 0','v 0 1 0','vt 0 0','vt 1 0','vt 1 1','vt 0 1',
+    'usemtl Left','f 1/1 2/2 3/3','usemtl Right','f 1/1 3/3 4/4'],{attachments}));
+  assert.deepEqual(doc.materials.map(m=>m.name),['Left','Right']);
+  assert.equal(doc.images.length,2);
+  for(const [i,material] of doc.materials.entries()){
+    const index=material.pbrMetallicRoughness.baseColorTexture.index;
+    const {byteOffset=0,byteLength}=doc.bufferViews[doc.images[doc.textures[index].source].bufferView];
+    const color=await sharp(bin.subarray(byteOffset,byteOffset+byteLength)).removeAlpha().raw().toBuffer();
+    assert.equal('#'+color.toString('hex'),colors[i]);
+  }
+});
+
 test('OBJ zero normals use the correct hard face or smoothing group before vertex sharing',{
   skip:!fs.existsSync(tools)
 },async t=>{

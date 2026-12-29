@@ -104,11 +104,7 @@ pub fn run(opts: Options, configured: Option<PathBuf>) -> Result<Value> {
     fs::create_dir_all(data.join("projects"))?;
     let data = data.canonicalize()?;
     let owner = access(&data)?;
-    let root = files[0]
-        .1
-        .parent()
-        .filter(|_| format == "gltf")
-        .map(|p| p.to_owned());
+    let root = files[0].1.parent().map(|p| p.to_owned());
     let doc = match &owner {
         Access::Desktop(lock) => {
             let service = Workbench::from_url(&lock.url)?;

@@ -10,12 +10,15 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
+use std::rc::Rc;
 use unicode_normalization::UnicodeNormalization;
 
-type Material = HashMap<String, String>;
+// A property may override an earlier library's value. Keep its own MTL
+// directory with it so relative maps continue to refer to the declaring file.
+type Material = HashMap<String, (String, Rc<str>)>;
 pub(crate) type Attachments = HashMap<String, PathBuf>;
 
-fn name_key(name: &str) -> String {
+fn name_key(directory: &str, name: &str) -> String {
     // Exporters quote either the whole reference or just the basename.
     // Only remove paired delimiters so apostrophes in names survive.
     fn unquote(text: &str) -> &str {
@@ -23,14 +26,50 @@ fn name_key(name: &str) -> String {
             .find_map(|quote| text.strip_prefix(quote)?.strip_suffix(quote))
             .unwrap_or(text)
     }
-    let base = unquote(name.trim()).rsplit(['\\', '/']).next().unwrap_or("");
-    unquote(base).nfc().default_case_fold().collect()
+    // These are lookup keys only. No reference is ever joined to a disk path.
+    let name = unquote(name.trim());
+    let mut parts = Vec::new();
+    if !directory.is_empty() && !name.starts_with(['/', '\\']) {
+        parts.extend(directory.split('/'));
+    }
+    for part in name.split(['\\', '/']) {
+        match unquote(part) {
+            "" | "." => (),
+            ".." if parts.last().is_some_and(|p| *p != "..") => { parts.pop(); }
+            value => parts.push(value),
+        }
+    }
+    parts.join("/").nfc().default_case_fold().collect()
+}
+
+fn lookup<'a>(files: &'a Attachments, key: &str) -> Option<&'a str> {
+    if let Some((exact, _)) = files.get_key_value(key) { return Some(exact); }
+    // Flat selections have no directory information. Never choose one of
+    // several possible files, even when the caller supplied them in order.
+    let leaf = key.rsplit('/').next()?;
+    let mut options = files.keys().filter(|k| k.rsplit('/').next() == Some(leaf));
+    let candidate = options.next()?;
+    options.next().is_none().then_some(candidate)
+}
+
+fn claim<'a>(claims: &mut HashMap<&'a str, String>, file: &'a str, requested: String) -> Result<()> {
+    // A flat upload may be named both "map.png" and "tex/map.png" in
+    // older exports. Still reject two distinct qualified paths for one file.
+    if !file.contains('/') && !requested.contains('/') { return Ok(()); }
+    if let Some(previous) = claims.get(file) {
+        if previous != &requested {
+            return Err(format!("不同目录引用同名文件「{file}」，请分别提供对应文件").into());
+        }
+    } else {
+        claims.insert(file, requested);
+    }
+    Ok(())
 }
 
 pub(crate) fn attachment_paths(files: impl IntoIterator<Item = (String, PathBuf)>) -> Result<Attachments> {
     let mut paths = Attachments::new();
     for (name, path) in files {
-        if paths.insert(name_key(&name), path).is_some() {
+        if paths.insert(name_key("", &name), path).is_some() {
             return Err("配套文件不能重名".into());
         }
     }
@@ -69,34 +108,39 @@ pub(crate) fn read_materials(
     libraries: &[String], files: &Attachments, preserve: bool,
 ) -> Result<HashMap<String, Material>> {
     let mut loaded = HashSet::new();
+    let mut claims = HashMap::new();
     let mut materials = HashMap::new();
     for entry in libraries.iter().filter(|entry| loaded.insert(entry.as_str())) {
         // A basename lookup on "a.mtl dir/b.mtl" matches b.mtl and silently
         // skips the first library. Keep unquoted spaces in a single uploaded
         // filename unless a preceding token already names a complete library.
-        let direct = files.contains_key(&name_key(entry));
+        let direct = lookup(files, &name_key("", entry)).is_some();
         let names = if direct && !entry.contains(['/', '\\']) {
             vec![entry.clone()]
         } else {
             let names = library_names(entry)?;
-            let multiple = names.iter().rev().skip(1).any(|name| name_key(name).ends_with(".mtl"));
+            let multiple = names.iter().rev().skip(1).any(|name| name_key("", name).ends_with(".mtl"));
             if direct && !multiple { vec![entry.clone()] } else { names }
         };
         for name in names {
-            let Some(path) = files.get(&name_key(&name)) else {
+            let requested = name_key("", &name);
+            let Some(file) = lookup(files, &requested) else {
                 if preserve {
                     return Err(format!("缺少 MTL「{name}」，请连同 OBJ 一起选择，或关闭「保留源贴图」").into());
                 }
                 continue;
             };
+            let library = if file.contains('/') { file } else { &requested };
+            let directory: Rc<str> = library.rsplit_once('/').map_or("", |(dir, _)| dir).into();
+            claim(&mut claims, file, requested)?;
             let mut current: Option<String> = None;
-            statements(path, |kind, text| {
+            statements(&files[file], |kind, text| {
                 if kind == "newmtl" {
                     let name = text.trim_matches('"').to_owned();
                     materials.entry(name.clone()).or_insert_with(Material::new);
                     current = Some(name);
                 } else if let Some(name) = &current {
-                    materials.get_mut(name).unwrap().insert(kind.to_owned(), text.to_owned());
+                    materials.get_mut(name).unwrap().insert(kind.to_owned(), (text.to_owned(), directory.clone()));
                 }
                 Ok(())
             })?;
@@ -111,6 +155,7 @@ type Pair<'a> = (Option<&'a str>, Option<&'a str>);
 
 #[derive(Default)]
 pub(crate) struct TextureCache<'a> {
+    claims: HashMap<&'a str, String>,
     base: HashMap<Pair<'a>, (Value, bool)>,
     metal_rough: HashMap<Pair<'a>, Value>,
     normal: HashMap<&'a str, Value>,
@@ -127,17 +172,21 @@ fn cached<K: Eq + std::hash::Hash, V: Clone>(
     })
 }
 
-fn map_key<'a>(reference: Option<&str>, files: &'a Attachments) -> Result<Option<&'a str>> {
-    let Some(reference) = reference.filter(|value| !value.is_empty()) else { return Ok(None); };
+fn map_key<'a>(
+    property: Option<&(String, Rc<str>)>, files: &'a Attachments, claims: &mut HashMap<&'a str, String>,
+) -> Result<Option<&'a str>> {
+    let Some((reference, directory)) = property.filter(|(value, _)| !value.is_empty()) else { return Ok(None); };
     // Looking up a basename first would silently drop options before a directory.
-    let found = files.get_key_value(&name_key(reference));
+    let requested = name_key(directory, reference);
+    let found = lookup(files, &requested);
     if reference.starts_with('-') && reference.contains(char::is_whitespace)
         && (found.is_none() || reference.contains(['/', '\\'])) {
         return Err("MTL 贴图选项暂不能转换，请改用普通图片引用或关闭「保留源贴图」".into());
     }
-    let Some((key, _)) = found else {
+    let Some(key) = found else {
         return Err(format!("缺少贴图「{reference}」，请连同 OBJ 一起选择，或关闭「保留源贴图」").into());
     };
+    claim(claims, key, requested)?;
     Ok(Some(key))
 }
 
@@ -234,7 +283,7 @@ pub(crate) fn write_material<'a>(
     output: &mut GlbBuilder, name: &str, material: Option<&Material>, files: &'a Attachments,
     cache: &mut TextureCache<'a>, with_maps: bool,
 ) -> Result<Value> {
-    let get = |key: &str| material.and_then(|value| value.get(key)).map(String::as_str);
+    let get = |key: &str| material.and_then(|value| value.get(key)).map(|(value, _)| value.as_str());
     let scalar = |key, default| -> Result<f64> {
         get(key).map_or(Ok(default), |value| Ok(values(value, 1)?[0].clamp(0., 1.)))
     };
@@ -251,7 +300,7 @@ pub(crate) fn write_material<'a>(
     if let Some(emission) = get("Ke") { result["emissiveFactor"] = json!(rgb(emission)?); }
     let mut blend = opacity < 1.;
     if with_maps {
-        let key = |channel| map_key(get(channel), files);
+        let mut key = |channel: &str| map_key(material.and_then(|m| m.get(channel)), files, &mut cache.claims);
         let load = |id: &str| -> Result<Image> {
             let file = fs::read(&files[id])?;
             Image::decode(&file).map_err(|error| format!("MTL 贴图「{id}」：{error}").into())
@@ -287,4 +336,21 @@ pub(crate) fn write_material<'a>(
     if blend { result["alphaMode"] = json!("BLEND"); }
     result["pbrMetallicRoughness"] = pbr;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flat_maps_can_alias_one_directory_but_not_two_distinct_maps() {
+        let mut claims = HashMap::new();
+        for name in ["map.png", "tex/map.png", "map.png", "tex/map.png"] {
+            claim(&mut claims, "map.png", name.into()).unwrap();
+        }
+        assert!(claim(&mut claims, "map.png", "other/map.png".into()).is_err());
+        let mut claims = HashMap::new();
+        claim(&mut claims, "a/map.png", "a/map.png".into()).unwrap();
+        assert!(claim(&mut claims, "a/map.png", "b/map.png".into()).is_err());
+    }
 }
