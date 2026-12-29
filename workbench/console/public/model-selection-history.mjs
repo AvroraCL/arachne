@@ -33,3 +33,18 @@ export function unpackSelection(snapshot){
   }
   return rows;
 }
+
+// Temporary visibility is independent of Edit mode membership. Keep actual
+// object references only for this session. A selection lock discards membership.
+export function updateHiddenEditOwners(hidden,selected,selectable,visible){
+  let removed=false;
+  const shown=[];
+  for(const node of hidden){
+    if(!selectable(node))hidden.delete(node);
+    else if(visible(node)){hidden.delete(node);shown.push(node);}
+  }
+  for(const node of selected){
+    if(selectable(node)&&!visible(node)){hidden.add(node);removed=true;}
+  }
+  return {removed,shown};
+}

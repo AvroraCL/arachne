@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {packSelection,unpackSelection} from '../public/model-selection-history.mjs';
+import {packSelection,unpackSelection,updateHiddenEditOwners} from '../public/model-selection-history.mjs';
 
 test('dense UV picks survive history beyond 64k and preserve the active ID',()=>{
   const ids=Array.from({length:100000},(_,i)=>i+200);
@@ -20,4 +20,17 @@ test('model pick runs stop at mesh, kind, non-adjacent ID and edge endpoint chan
   assert.equal(unpackSelection(packSelection(sparse,4)),sparse);
   assert.deepEqual(unpackSelection(packSelection([70000,1,50000])),Uint32Array.of(70000,1,50000));
   assert.equal(packSelection(null,4),null);
+});
+
+test('edit visibility restores only prior owners and forgets locks, including inherited locks',()=>{
+  const a={},b={},other={},hidden=new Set(),visible=new Set([a,b,other]),locked=new Set();
+  const update=selected=>updateHiddenEditOwners(hidden,selected,node=>!locked.has(node),node=>visible.has(node));
+  visible.clear();
+  assert.deepEqual(update([a,b]),{removed:true,shown:[]});
+  assert.deepEqual(hidden,new Set([a,b]));
+  locked.add(b);visible.add(other);
+  assert.deepEqual(update([]),{removed:false,shown:[]});
+  visible.add(a);visible.add(b);locked.clear();
+  assert.deepEqual(update([]),{removed:false,shown:[a]});
+  assert.equal(hidden.size,0);
 });

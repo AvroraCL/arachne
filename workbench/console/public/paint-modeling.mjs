@@ -1,4 +1,4 @@
-import {packSelection,unpackSelection} from './model-selection-history.mjs';
+import {packSelection,unpackSelection,updateHiddenEditOwners} from './model-selection-history.mjs';
 import {bindCage} from './model-subdivision-cage.mjs';
 import {modelRaycast} from './model-picking.mjs';
 import {transformValues} from './last-transform.mjs';
@@ -60,6 +60,7 @@ export function createPaintModeling(report, project = {}) {
   // History restores geometry by content hash. Retain view state per exact
   // mesh within this editor, never by screen row or name alone.
   const selections=new Map(),lastEdit=new WeakMap();
+  const hiddenEditOwners=new Set();
   let pendingElements;
   // A multi-object edit can be reopened with a different active object, or
   // only a subset of its meshes. Empty owners must forget their old picks.
@@ -111,10 +112,13 @@ export function createPaintModeling(report, project = {}) {
   function recallElements(){
     const saved=pendingElements;pendingElements=null;
     if(!object||saved?.id!==object.userData.modelingId||!saved.rows||saved.element!==element||topologyState!=='ready')return;
-    for(let i=0;i<saved.rows.length;i+=4){
-      const index=saved.rows[i],mesh=meshes[index];
+    restoreEditRows(saved.rows);
+  }
+  function restoreEditRows(rows){
+    for(let i=0;i<rows.length;i+=4){
+      const index=rows[i],mesh=meshes[index];
       if(!mesh||!selectedObjects.has(ownerOf(mesh)))continue;
-      const kind=saved.rows[i+1],a=saved.rows[i+2],b=saved.rows[i+3];
+      const kind=rows[i+1],a=rows[i+2],b=rows[i+3];
       const topology=meshTopology(mesh);
       if(kind>=2){
         if(kind===2&&!topology?.faces.has(a|0))continue;
@@ -868,7 +872,7 @@ export function createPaintModeling(report, project = {}) {
     unselectableNames = nextUn;
     if (!active) return;
     applyLocalView();
-    if([...selectedObjects].some(node=>!isSelectable(node)))visibilityChanged();
+    if(hiddenEditOwners.size||[...selectedObjects].some(node=>!isSelectable(node)))visibilityChanged();
     else notify();
   }
 
@@ -898,10 +902,18 @@ export function createPaintModeling(report, project = {}) {
   }
 
   function visibilityChanged() {
+    const changes=mode==='edit'&&updateHiddenEditOwners(hiddenEditOwners,selectedObjects,isSelectable,
+      node=>isVisible(node)&&inLocalView(node));
+    if(changes?.removed&&topologyState==='ready')rememberEditRows();
     assignObjectSelection('prune');
     // An outliner lock can remove one owner while the others stay in Edit
     // mode. Keep exactly their components, even if the active owner changed.
     if(selected.size)selected.retain(editMeshes().map(mesh=>mesh.userData.modelingMesh));
+    for(const node of changes?.shown??[]){
+      selectedObjects.add(node);object??=node;
+      const saved=lastEdit.get(node);
+      if(saved?.rows&&saved.element===element&&topologyState==='ready')restoreEditRows(unpackSelection(saved.rows));
+    }
     selectionVersion++;error = '';
     updateSelection();
   }
@@ -1926,7 +1938,7 @@ export function createPaintModeling(report, project = {}) {
     sculpt?.dispose();sculpt=null;
     cancelTransform();
     rememberSelection();
-    pendingElements=null;
+    hiddenEditOwners.clear();pendingElements=null;
     leaveLocalView();
     displayVersion++;clearCage?.();clearCage=null;clearDisplay?.();clearDisplay=null;
     active = false;
@@ -2277,6 +2289,7 @@ export function createPaintModeling(report, project = {}) {
       if (!active || gesture || saving || next === mode) return;
       sculpt?.dispose();sculpt=null;
       if(mode==='edit'&&object&&topologyState==='ready')rememberEditRows();
+      hiddenEditOwners.clear();
       mode=next;refreshDisplay();
       selected.clear();
       if(next==='edit'){
