@@ -178,4 +178,48 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   const reverted=await changed(written.revision);
   assert.deepEqual(reverted.paint.imageDocuments,unlocked.paint.imageDocuments);
   console.log('PASS M-01 switching to a mask commits text to the source layer stack and respects failed validation');
+
+  async function delayWrite(action,start,interrupt){
+    let release;
+    const held=new Promise(resolve=>{release=resolve;});
+    await page.route('**/paint/commands',async route=>{await held;await route.continue();},{times:1});
+    const request=page.waitForRequest(req=>req.url().endsWith('/paint/commands'));
+    try{
+      await start();
+      assert.equal((await request).postDataJSON().operations[0].action,action);
+      await interrupt();
+    }finally{release();}
+  }
+  const lineMask=row('line').locator('.document-layer-mask');
+  await mask.click();
+  await delayWrite('transferMask',async()=>{
+    await page.keyboard.down('Alt');
+    try{await mask.dragTo(row('line'));}finally{await page.keyboard.up('Alt');}
+  },async()=>{
+    await select('ink').click();
+    assert.equal(await select('ink').getAttribute('aria-pressed'),'true');
+  });
+  await lineMask.waitFor({timeout:6000});
+  const transferred=await changed(reverted.revision);
+  assert.deepEqual(layer(transferred,'line').maskStrokes,layer(reverted,'ink').maskStrokes);
+  assert.equal(await select('ink').getAttribute('aria-pressed'),'true');
+  await delayWrite('duplicateLayers',()=>page.keyboard.press(mod+'+j'),async()=>{
+    await mask.click();
+    assert.equal(await mask.getAttribute('aria-pressed'),'true');
+  });
+  const copied=await changed(transferred.revision);
+  const duplicate=copied.paint.imageDocuments.first.layers.find(item=>!layer(transferred,item.id));
+  await row(duplicate.id).waitFor();
+  assert.equal(await mask.getAttribute('aria-pressed'),'true');
+  await mask.dragTo(row(duplicate.id));
+  const replace=page.getByRole('dialog',{name:'替换蒙版'});
+  await replace.waitFor({timeout:4500});
+  await shot('drawing-mask-panel-replace');
+  await replace.getByRole('button',{name:'替换蒙版'}).click();
+  await mask.waitFor({state:'hidden',timeout:6000});
+  const moved=await changed(copied.revision);
+  const targetMask=row(duplicate.id).locator('.document-layer-mask');
+  await until(async()=>await targetMask.getAttribute('aria-pressed')==='true','未中断时跟随移动的蒙版');
+  assert.deepEqual(layer(moved,duplicate.id).maskStrokes,layer(reverted,'ink').maskStrokes);
+  console.log('PASS M-01 late mask and layer copies preserve new pixel/mask focus, uninterrupted moves still follow');
 });

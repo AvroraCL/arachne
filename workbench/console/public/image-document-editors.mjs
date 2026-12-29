@@ -3343,15 +3343,25 @@ export function createImagePanel(type,ctx){
       void run(()=>transferLayerMask(origin,layerId,view.item,target.copy));
     };
   }
+  async function followLayerWrite(origin,write){
+    // Moving the active mask can itself reset its source to pixels when
+    // the new revision arrives. Only earlier selections interrupt follow.
+    let interrupted=false;
+    const stop=project.subscribe(event=>{
+      if(event.kind==='imageSelection'&&project.document?.revision===origin.revision)interrupted=true;
+    });
+    try{await write();}finally{stop();}
+    const current=project.imageContext;
+    return !interrupted&&!disposed&&project.document?.id===origin.id&&
+      current?.documentId===origin.documentId&&current?.layerId===origin.layerId;
+  }
   function transferLayerMask(origin,sourceLayerId,item,copy){
     const layerId=item.id;
     async function apply(){
       if(disposed)return;
       if(!stillOnImageSelection(project,origin)||project.document.revision!==origin.revision)
         throw Error('图层或画板已变化，请重新操作');
-      await commandAt(project,origin,{action:'transferMask',layerId,sourceLayerId,copy});
-      const current=project.imageContext;
-      if(!disposed&&project.document?.id===origin.id&&current?.documentId===origin.documentId&&current?.layerId===origin.layerId)
+      if(await followLayerWrite(origin,()=>commandAt(project,origin,{action:'transferMask',layerId,sourceLayerId,copy})))
         selectImage(project,{layerId,layerIds:[layerId],target:'mask',inspectMask:false});
     }
     if(!hasImageLayerMask(item))return apply();
@@ -3404,8 +3414,7 @@ export function createImagePanel(type,ctx){
     const region=ctx.imageSelection?.(origin);
     const duplicate=guarded(region?'通过选区复制':item.embedded&&!multi?'放置关联实例':'复制','copy',menuShortcut('Mod+J'),()=>checkImageLayerDuplicate(layers,ids),async()=>{
       const copy=imageCopyPlan(layers,origin,ids,ctx.imageSelection?.(origin));
-      await project.commands(copy.operations,origin);
-      if(sameImage()&&project.imageContext?.layerId===origin.layerId){
+      if(await followLayerWrite(origin,()=>project.commands(copy.operations,origin))){
         resetFilter();
         setRowSelection(copy.layerIds,copy.layerId);
         noteBatch('已复制 '+count+' 项');
