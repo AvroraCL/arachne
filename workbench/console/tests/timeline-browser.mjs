@@ -1,11 +1,11 @@
 import {withUVBrowser} from './m01-uv-browser.mjs';
 
 // A fresh M-01 project and a real server per workflow.
-export function withTimeline(run,{markers}={}){
+export function withTimeline(run,{markers,frames=[1,12,14,39]}={}){
   return withUVBrowser(async({base,project,page,until})=>{
     const url=base+'/api/projects/'+project;
     const read=async()=>await (await fetch(url)).json();
-    const keys=[1,12,14,39].map(frame=>({frame,values:[frame/100,0,0,0,0,0,1,1,1],interpolation:'linear'}));
+    const keys=frames.map(frame=>({frame,values:[frame/100,0,0,0,0,0,1,1,1],interpolation:'linear'}));
     const camera={kind:'camera',target:'view',keys:[{frame:1,values:[2,1,3,0,0,0,0,1,0,38,1,0],interpolation:'linear'}]};
     const clip={start:1,end:120,fps:24,markers,tracks:[{kind:'object',target:'*',keys},camera]};
     const res=await fetch(url+'/paint/commands',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},

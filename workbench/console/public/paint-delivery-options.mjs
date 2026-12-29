@@ -1,4 +1,5 @@
 import {checkedLighting,lightingFields,retainedSky,sameLighting} from './lighting-state.mjs';
+import {timingFields} from './animation-receipt.mjs';
 import {worldDefaults,oceanDefault} from './world-texture.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
 import {checkRenderOptics,renderOpticsDefaults} from './render-optics.mjs';
@@ -171,8 +172,23 @@ function editState(paint,op,field){
 // qualifies. Never take a proof flag from a wire command or a saved project.
 export function applyCheckedTrackPatch(paint,command){
   const {op,patch}=command,clip=paint.animation;
-  if(op!=='animationPatch'||!clip||Object.keys(command).length!==2||
-    !Array.isArray(patch)||!patch.length||patch.length>128)return false;
+  if(op!=='animationPatch'||!clip||Object.keys(command).length!==2)return false;
+  if(!Array.isArray(patch)){
+    if(!patch?.timing)return false;
+    // The envelope and the allowed fields are checked again by Rust. Apply
+    // to a detached header so failure cannot change the cached project.
+    const header={animation:{tracks:[]}};
+    for(const key of timingFields)if(clip[key]!==undefined)header.animation[key]=clip[key];
+    applyProjectRender(header,command);
+    const next={...clip};
+    for(const key of timingFields){
+      if(header.animation[key]===undefined)delete next[key];
+      else if(Object.hasOwn(patch.timing,key))next[key]=header.animation[key];
+    }
+    paint.animation=next;
+    return true;
+  }
+  if(!patch.length||patch.length>128)return false;
   const positions=new Map(clip.tracks.map((t,i)=>[t.kind+'/'+t.target,i]));
   const indices=patch.map(row=>positions.get(row?.kind+'/'+row?.target));
   if(indices.includes(undefined)||new Set(indices).size!==indices.length)return false;

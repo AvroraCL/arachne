@@ -22,6 +22,27 @@ fn frame(key: &Value) -> Result<u32, &'static str> {
 }
 
 pub fn animation(mut clip: Value, patch: Value) -> Result<Value, &'static str> {
+    // These fields depend only on each other. A validated snapshot can
+    // therefore run the same Clip::read check without copying the rig,
+    // textures or baked tracks into WASM. Keep in sync with timingFields.
+    if let Value::Object(mut fields) = patch {
+        let Some(Value::Object(changes)) = fields.shift_remove("timing") else {
+            return Err("需要时间轴参数或轨道数组");
+        };
+        if !fields.is_empty()
+            || changes.is_empty()
+            || changes.keys().any(|key| {
+                !matches!(
+                    key.as_str(),
+                    "start" | "end" | "fps" | "preview" | "markers" | "clips"
+                )
+            })
+        {
+            return Err("时间轴补丁为空或包含其他动画属性");
+        }
+        merge(&mut clip, Value::Object(changes))?;
+        return Ok(clip);
+    }
     let rows: Vec<Row> =
         serde_json::from_value(patch).map_err(|_| "需要轨道数组 kind,target,keys/remove")?;
     if !(1..=128).contains(&rows.len()) {

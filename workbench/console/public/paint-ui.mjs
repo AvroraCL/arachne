@@ -403,10 +403,10 @@ async function api(url,data,signal){
       if(doc?.id!==id||doc.revision!==keep.revision||reply.id!==id||reply.revision!==keep.revision+1)
         throw Object.assign(Error('工程修订已变化'),{status:409});
     }
-    if(keep&&(reply.retainedPanorama||reply.animationTracks)){
+    if(keep&&(reply.retainedPanorama||reply.animationTracks||reply.animationTiming)){
       if(reply.id!==id||reply.revision!==keep.revision+1||doc?.id!==id||doc.revision!==keep.revision)
         throw Object.assign(Error('工程修订已变化'),{status:409});
-      if(reply.animationTracks)reply=mergeTrackReceipt(keep,reply);
+      if(reply.animationTracks||reply.animationTiming)reply=mergeTrackReceipt(keep,reply);
       else{
         reply.lighting.world.hdr=keep.paint.renderLighting.world.hdr;
         reply={...keep,revision:reply.revision,updated:reply.updated,paint:{...keep.paint,renderLighting:reply.lighting}};

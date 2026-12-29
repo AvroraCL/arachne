@@ -215,8 +215,51 @@ test('checked key updates enforce track validity and can round-trip a narrow rec
     assert.throws(()=>applyCheckedTrackPatch(after.paint,{op:'animationPatch',patch:[{kind:'camera',target:'view',...row}]}));
     assert.deepEqual(after.paint,full);
   }
-  assert.equal(animationCommand(clip,{...clip,fps:30}).op,'animation');
+  assert.deepEqual(animationCommand(clip,{...clip,fps:30}),{op:'animationPatch',patch:{timing:{fps:30}}});
   assert.equal(animationCommand(clip,{...clip,tracks:[other]}).op,'animation');
   assert.equal(applyCheckedTrackPatch(after.paint,{...cmd,extra:true}),false);
   assert.equal(applyCheckedTrackPatch(after.paint,{...cmd,patch:[{kind:'bone',target:'unknown',keys:[key(1)]}]}),false);
+});
+
+test('changing a timeline header validates cuts and named ranges without resending baked tracks',async()=>{
+  const {animationCommand}=await import('../public/animation-keys.mjs');
+  const {applyCheckedTrackPatch}=await import('../public/paint-delivery-options.mjs');
+  const {trackReceipt,mergeTrackReceipt}=await import('../public/animation-receipt.mjs');
+  const base={start:1,end:90,fps:24,preview:[12,82],clips:[{name:'framing',start:1,end:72}],
+    markers:[{frame:0,name:'cut',bookmark:'hero',camera:key(1).values}],
+    tracks:[{kind:'camera',target:'view',keys:Array.from({length:3600},(_,i)=>key(i+1))}]};
+  const clip=normalizeProjectRender({animation:base}).animation;
+  const before={id:'m',revision:6,paint:{animation:clip}};
+  for(const changes of [
+    {fps:30},{end:76,preview:undefined},{preview:[1,8]},{markers:[]},{clips:[]},
+    {markers:[{...clip.markers[0],frame:42,name:'机位 B'}]},
+  ]){
+    const cmd=animationCommand(clip,{...clip,...changes});
+    assert.equal(cmd.op,'animationPatch');
+    assert.ok(JSON.stringify(cmd).length<240);
+    const after={id:'m',revision:7,updated:'now',paint:{animation:clip}};
+    assert.equal(applyCheckedTrackPatch(after.paint,cmd),true);
+    assert.equal(after.paint.animation.tracks,clip.tracks);
+    const full={animation:clip};applyProjectRender(full,cmd);
+    assert.deepEqual(after.paint,full);
+    const receipt=trackReceipt(before,after);
+    assert.ok(JSON.stringify(receipt).length<280);
+    assert.deepEqual(mergeTrackReceipt(before,receipt),after);
+    assert.equal(trackReceipt(before,{...after,paint:full}),undefined);
+  }
+  const paint={animation:clip};
+  for(const timing of [{},{fps:0},{tracks:[]},{end:60,preview:null},{end:80},
+    {preview:[7,3]},{markers:[...clip.markers,...clip.markers]},
+    {markers:[{frame:2,name:'bad cut',bookmark:'hero'}]},{bones:[]},{fps:30,other:[]}
+  ]){
+    const cmd={op:'animationPatch',patch:{timing}};
+    assert.throws(()=>applyCheckedTrackPatch(paint,cmd));
+    assert.throws(()=>applyProjectRender(paint,cmd));
+    assert.equal(paint.animation,clip);
+  }
+  assert.equal(animationCommand(clip,{...clip,tracks:[],markers:[]}).op,'animation');
+  assert.equal(animationCommand(clip,{...clip,bones:[],fps:25}).op,'animation');
+  assert.throws(()=>mergeTrackReceipt(before,{animationTiming:{tracks:[]}}),/时间轴/);
+  assert.deepEqual(clip.markers,base.markers);
+  assert.equal(clip.fps,24);
 });

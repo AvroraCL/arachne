@@ -1,4 +1,5 @@
 import {sampleAnimation} from './paint-delivery-options.mjs';
+import {timingDelta} from './animation-receipt.mjs';
 // A time can hold several independent components. Full keys stay compatible
 // with the original project format. Always edit a copy before one history write.
 export const blankClip=()=>({start:1,end:120,fps:24,tracks:[]});
@@ -241,6 +242,8 @@ function sameExcept(a,b,skip){
 }
 export function animationCommand(clip,next){
   const full={op:'animation',clip:next};
+  const timing=clip&&timingDelta(clip,next);
+  if(timing)return {op:'animationPatch',patch:{timing}};
   if(!clip||clip.tracks.length!==next.tracks.length||!sameExcept(clip,next,'tracks'))return full;
   const patch=[];
   for(const [i,t] of next.tracks.entries()){
