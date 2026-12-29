@@ -21,7 +21,7 @@ import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {axisColors} from './viewport-colors.mjs';
 import {createObjectOrigins,objectOriginCenter} from './viewport-origins.mjs';
 import {itemTransform,itemTransformDelta,protectItemTransform} from './model-item-transform.mjs';
-import {loadModelTopology,primitiveTopology,buildModelConnectivity} from './paint-model-topology.mjs';
+import {loadModelTopology,primitiveTopology,buildModelConnectivity,linkedEditGroups} from './paint-model-topology.mjs';
 import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-kernel.mjs';
 import {applyModelFrameMatrices,captureModelFrames,captureVertexPositions,disposeIndexedModelOverlay,indexedModelOverlay,rebuildModelGeometry,transformVertexPositions,updateModelWorldBounds,writeVertexPositions} from './model-edit-steps.mjs';
 import {captureModelHistory,replayModelVertices} from './paint-model-state.mjs';
@@ -64,7 +64,7 @@ export function createPaintModeling(report, project = {}) {
   let visibilityState = null, localCamera = null;
   let excludedNames = new Set(), unselectableNames = new Set();
   let primitiveCache = new WeakMap(), objectAliases = null;
-  let linkedSelection=null;
+  const linkedSelection=new Map();
   let restoreSelection=null;
   // History restores geometry by content hash. Retain view state per exact
   // mesh within this editor, never by screen row or name alone.
@@ -228,8 +228,8 @@ export function createPaintModeling(report, project = {}) {
   }
 
   function clearLinkedSelection() {
-    linkedSelection?.connectivity.dispose();
-    linkedSelection=null;
+    for(const entry of linkedSelection.values())entry.connectivity.dispose();
+    linkedSelection.clear();
   }
 
   // Inspection, snapping and Edit mode can request the same topology.
@@ -762,20 +762,25 @@ export function createPaintModeling(report, project = {}) {
     let seeds=selected.values();
     if(event){
       const {hit}=hitAt(event,true);
-      if(!hit?.face||ownerOf(hit.object)!==object)return false;
+      if(!hit?.face||!selectedObjects.has(ownerOf(hit.object)))return false;
       seeds=[{mesh:hit.object,indices:[hit.face.a,hit.face.b,hit.face.c]}];
     }else if(!selected.size)return false;
-    const edit=editMeshes().filter(mesh=>ownerOf(mesh)===object);
-    if(linkedSelection?.object!==object||linkedSelection.meshes.length!==edit.length||
-      edit.some((mesh,i)=>mesh!==linkedSelection.meshes[i])){
-      const connectivity=buildModelConnectivity(edit,meshTopology,welded);
-      if(!connectivity){error='无法加载关联选择计算';notify();return false;}
-      clearLinkedSelection();
-      linkedSelection={object,meshes:edit,connectivity};
+    const ready=[];
+    for(const [owner,group] of linkedEditGroups(editMeshes(),seeds,ownerOf)){
+      const edit=group.meshes;
+      let cached=linkedSelection.get(owner);
+      if(!cached||cached.meshes.length!==edit.length||edit.some((mesh,i)=>mesh!==cached.meshes[i])){
+        const connectivity=buildModelConnectivity(edit,meshTopology,welded);
+        if(!connectivity){error='无法加载关联选择计算';notify();return false;}
+        cached?.connectivity.dispose();
+        cached={meshes:edit,connectivity};
+        linkedSelection.set(owner,cached);
+      }
+      if(cached.connectivity.select(group.seeds))ready.push(cached);
     }
-    const {connectivity}=linkedSelection;
-    if(connectivity.select(Array.from(seeds,({mesh,indices})=>({mesh:mesh.userData.modelingMesh,indices}))))
-      for(const mesh of edit)applyElements(mesh,{connectivity},subtract?'subtract':'extend');
+    for(const {meshes,connectivity} of ready){
+      for(const mesh of meshes)for(const kind of kinds())applyElements(mesh,{connectivity},subtract?'subtract':'extend',kind);
+    }
     error='';selectionVersion++;updateSelection();return true;
   }
 
@@ -2330,6 +2335,7 @@ export function createPaintModeling(report, project = {}) {
       if (!active || gesture || saving || next === mode) return;
       sculpt?.dispose();sculpt=null;
       if(mode==='edit'&&object&&topologyState==='ready')rememberEditRows();
+      if(mode==='edit')clearLinkedSelection();
       hiddenEditOwners.clear();
       mode=next;refreshDisplay();
       selected.clear();

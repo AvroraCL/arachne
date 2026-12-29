@@ -5,7 +5,7 @@ import {Box3,BufferAttribute,BufferGeometry,Float16BufferAttribute,Float32Buffer
 import {numericModelDelta,modelOrientation} from '../public/paint-modeling.mjs';
 import {Raycaster,OrthographicCamera,Vector2} from 'three';
 import {snapHit} from '../public/model-snap-target.mjs';
-import {buildModelConnectivity,primitiveTopology} from '../public/paint-model-topology.mjs';
+import {buildModelConnectivity,primitiveTopology,linkedEditGroups} from '../public/paint-model-topology.mjs';
 import {bindMoveKernel,prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {captureModelVertexPositions,createModelEditSelection,extendModelVertexBounds,fitModelBoundsGeometry,openModelAliases,openModelConnectivity,queryNearestModelElement,visitModelEditElements,weldModelPositions} from '../public/uv-selection-geometry.mjs';
 import {createViewportBounds,disposeIndexedModelOverlay,indexedModelOverlay,rebuildModelGeometry,updateModelWorldBounds} from '../public/model-edit-steps.mjs';
@@ -544,4 +544,15 @@ test('selection modes, growth and loops follow shared polygon edges across mater
     change('vertex','shrink',1);
     change('vertex','edge',0);
   }finally{selection.dispose();}
+});
+
+test('linked selection partitions seeds by editable object while joining all its material primitives',()=>{
+  const [a,b,c,unselected]=[0,0,1,2].map((owner,mesh)=>({owner,userData:{modelingMesh:mesh}}));
+  const seeds=[a,c,unselected].map(mesh=>({mesh,indices:[1,2,3]}));
+  const groups=linkedEditGroups([a,b,c],seeds,mesh=>mesh.owner);
+  assert.deepEqual([...groups],[
+    [0,{meshes:[a,b],seeds:[{mesh:0,indices:[1,2,3]}]}],
+    [1,{meshes:[c],seeds:[{mesh:2,indices:[1,2,3]}]}]
+  ]);
+  assert.equal(linkedEditGroups([a,b,c],seeds.slice(0,1),mesh=>mesh.owner).size,1);
 });

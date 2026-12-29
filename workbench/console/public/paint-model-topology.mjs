@@ -32,3 +32,19 @@ export function buildModelConnectivity(meshes,topologyOf,weldOf){
       welds:!source||source.some(id=>!(id>=0))?weldOf(mesh):null};
   }));
 }
+
+// Authored vertex IDs can repeat in separate objects. Give each owner's
+// primitives to the Rust connectivity solver as one independent domain.
+export function linkedEditGroups(meshes,seeds,ownerOf){
+  const groups=new Map();
+  for(const mesh of meshes){
+    const owner=ownerOf(mesh);
+    if(!groups.has(owner))groups.set(owner,{meshes:[],seeds:[]});
+    groups.get(owner).meshes.push(mesh);
+  }
+  for(const {mesh,indices} of seeds){
+    groups.get(ownerOf(mesh))?.seeds.push({mesh:mesh.userData.modelingMesh,indices});
+  }
+  for(const [owner,group] of groups)if(!group.seeds.length)groups.delete(owner);
+  return groups;
+}
