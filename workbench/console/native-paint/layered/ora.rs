@@ -4,6 +4,7 @@
 use super::{check_size, Layer, Result, Stack, MAX_DEPTH, MAX_LAYERS, MAX_PIXELS};
 use crate::{asset_png, document_png, icc};
 use roxmltree::{Document, Node, ParsingOptions};
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
@@ -108,6 +109,8 @@ struct Import<'a> {
     count: usize,
     bytes: u64,
     pixels: u64,
+    // Only scratch paths and pixel costs. Never retain decoded frames in RAM.
+    decoded: BTreeMap<String, (String, u64)>,
 }
 
 impl Import<'_> {
@@ -131,33 +134,36 @@ impl Import<'_> {
         if !entry.is_file() || size > self.bytes.min(PNG_LIMIT) {
             return Err(TOO_LARGE.into());
         }
+        self.bytes -= size;
+        let filename = format!("{:04}.png", self.count - 1);
+        let output = self.dir.join(&filename);
+        if let Some((first, pixels)) = self.decoded.get(src) {
+            self.pixels = self.pixels.checked_sub(*pixels).ok_or(TOO_LARGE)?;
+            // Keep independent scratch files for consumers editing individual layers.
+            let mut input = File::open(self.dir.join(first))?;
+            io::copy(&mut input, &mut File::create_new(output)?)?;
+            return Ok(filename);
+        }
         let packed = self.spool.0.join("source.png");
-        let mut file = BufWriter::new(File::create_new(&packed)?);
-        if io::copy(&mut entry.take(size + 1), &mut file)? != size {
+        let mut file = BufWriter::with_capacity(65536, File::create_new(&packed)?);
+        let mut stream = BufReader::new(entry);
+        let (w, h) = asset_png::validate_png(&mut stream, size, &mut [0; 8192], &mut file)?;
+        // Drive the ZIP reader to EOF, including its own CRC check.
+        if stream.read(&mut [0])? != 0 {
             return Err("OpenRaster 条目长度不符".into());
         }
         file.flush()?;
         drop(file);
-        self.bytes -= size;
-        let (w, h) = asset_png::asset_png_dimensions(
-            BufReader::new(File::open(&packed)?),
-            size,
-            &mut [0; 8192],
-        )?;
         if canvas.is_some_and(|size| size != (w, h)) {
             return Err("OpenRaster 合成图尺寸与画布不一致".into());
         }
-        self.pixels = self
-            .pixels
-            .checked_sub(u64::from(w) * u64::from(h))
-            .ok_or(TOO_LARGE)?;
+        let pixels = u64::from(w) * u64::from(h);
+        self.pixels = self.pixels.checked_sub(pixels).ok_or(TOO_LARGE)?;
         let mut reader =
             document_png::open_png_with_alpha(BufReader::new(File::open(&packed)?), true)?;
         if reader.info().animation_control.is_some() {
             return Err("请先将 OpenRaster 图层转换为静态 PNG".into());
         }
-        let filename = format!("{:04}.png", self.count - 1);
-        let output = self.dir.join(&filename);
         // Workbench RGBA exports already have the right pixel format. Check
         // the full stream one row at a time and avoid a second 8K framebuffer.
         let info = reader.info();
@@ -178,6 +184,7 @@ impl Import<'_> {
             reader.finish()?;
             drop(reader);
             std::fs::rename(&packed, &output)?;
+            self.decoded.insert(src.into(), (filename.clone(), pixels));
             return Ok(filename);
         }
         let info = reader.info();
@@ -224,6 +231,7 @@ impl Import<'_> {
         )?;
         drop(reader);
         std::fs::remove_file(packed)?;
+        self.decoded.insert(src.into(), (filename.clone(), pixels));
         Ok(filename)
     }
 
@@ -348,6 +356,7 @@ pub(super) fn open_in_space(
         count: 0,
         bytes: LAYER_LIMIT,
         pixels: MAX_PIXELS,
+        decoded: BTreeMap::new(),
     };
     const MERGED: &str = "mergedimage.png";
     let has_composite = import.zip.index_for_name(MERGED).is_some();
