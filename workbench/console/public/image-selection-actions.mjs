@@ -35,9 +35,9 @@ export function createSelectionActions({host,enabled,selection,fill,maskSelectio
     if(document.activeElement!==input&&input.valueAsNumber!==feather)input.value=feather;
     const paintingMask=state.editTarget==='mask';
     paint.disabled=paintingMask?!state.canFillMask:!state.canFillMaterial;
-    paint.title=paint.disabled?'请先选择可绘制的图层':paintingMask?'以前景色灰度填充蒙版':'填充前景色';
-    const reason=!state.canFillMask?'请先选择可编辑的图层':
-      state.hasMask&&!state.maskEnabled?'蒙版已停用，Shift 点击蒙版缩略图可启用':'';
+    paint.title=state.pixelWriteReason||(paint.disabled?'请先选择可绘制的图层':paintingMask?'以前景色灰度填充蒙版':'填充前景色');
+    const reason=state.pixelWriteReason||(!state.canFillMask?'请先选择可编辑的图层':
+      state.hasMask&&!state.maskEnabled?'蒙版已停用，Shift 点击蒙版缩略图可启用':'');
     mask.disabled=hide.disabled=!!reason;
     mask.textContent=state.hasMask?'蒙版显示':'创建蒙版';
     mask.title=reason||(state.hasMask?'用白色在现有蒙版上显示选区':'创建显示选区的图层蒙版');

@@ -1414,7 +1414,16 @@ export function createDocumentEditor(ctx,bridge){
   coverageToggle.title='用半透明红色显示实际选区覆盖，包括羽化边缘';
   elements['uv-selection-options'].append(coverageToggle,invertSelectionButton,fitSelectionButton,transformBoundary,refineMenu,selectionLibrary);
   parameters.append(transformOptions,elements['uv-selection-options'],sampleNotice);
+  // Selection writes address exactly one layer. Never use the primary row
+  // as an implicit target for a destructive operation on a multi-selection.
+  const multipleLayers=()=>project.imageContext?.layerIds?.length>1;
+  function blockedPixelEdit(action){
+    if(!multipleLayers())return false;
+    reportClipboard(imageSelectionOrigin(project),action+'前，请只选择一个图层');
+    return true;
+  }
   function fillRegion(region,origin,mask,color){
+    if(blockedPixelEdit('填充'))return true;
     if(!region||!stillOnImageSelection(project,origin)||project.document.revision!==origin.revision){
       ctx.error(Error('选区为空或编辑目标已变化，未应用填充'));return false;
     }
@@ -1427,6 +1436,7 @@ export function createDocumentEditor(ctx,bridge){
     onChange:ctx.onChange,
     fill:()=>fillRegion(selection.clip(),imageSelectionOrigin(project),colorTarget()==='mask',bridge.colorPair(colorTarget()).foreground),
     maskSelection:reveal=>{
+      if(blockedPixelEdit('编辑蒙版'))return;
       const origin=imageSelectionOrigin(project),layer=editableImageLayer(project),region=selection.clip();
       if(!region||!layer?.visible||layer.locked||writing()||selection.isDragging()||selection.isTransforming())return;
       const existing=hasImageLayerMask(layer);
@@ -1450,7 +1460,7 @@ export function createDocumentEditor(ctx,bridge){
       const doc=currentDocument(project);
       // Selection transforms write one layer. Whole-layer transforms have a
       // separate batch plan and can still act on a multi-layer selection.
-      const transformReason=project.imageContext?.layerIds?.length>1?'变换选区内容前，请只选择一个图层':
+      const multi=multipleLayers(),transformReason=multi?'变换选区内容前，请只选择一个图层':
         layer?.locked?'请先解锁图层':layer&&!layer.visible?'请先显示图层':
         layerLockOwner(doc?.layers,layer,'positionLocked')?'图层位置已锁定':
         layer?.alphaLocked?'请先解锁透明像素':undefined;
@@ -1459,8 +1469,9 @@ export function createDocumentEditor(ctx,bridge){
         canSampleLayer:!!layer&&layer.kind!=='adjustment',
         canTransform:editable&&pixels&&!transformReason&&(!!image||layer.kind==='pixel'&&!!(layer.raster||layer.strokes?.length)),
         transformReason,
-        canClear:editable&&pixels&&layer.kind==='pixel'&&!layer.alphaLocked,
-        canFillMaterial:editable&&pixels&&layer.kind==='pixel',canFillMask:editable,hasMask:hasImageLayerMask(layer),maskEnabled:layer?.maskEnabled};
+        pixelWriteReason:multi?'请只选择一个图层':'',
+        canClear:editable&&!multi&&pixels&&layer.kind==='pixel'&&!layer.alphaLocked,
+        canFillMaterial:editable&&!multi&&pixels&&layer.kind==='pixel',canFillMask:editable&&!multi,hasMask:hasImageLayerMask(layer),maskEnabled:layer?.maskEnabled};
     },
     startLayerTransform:startImageTransform,
     onSelectionDisplay:()=>{if(coverageToggle.getAttribute('aria-pressed')==='true')edgeTool?.sync();},
@@ -2049,6 +2060,7 @@ export function createDocumentEditor(ctx,bridge){
     return canCopy()&&layer?.kind==='pixel'&&!layer.locked&&!layer.alphaLocked&&!!(layer.raster||layer.strokes?.length)&&!!selection.clip();
   }
   function cutSelection(){
+    if(selection.hasSelection()&&blockedPixelEdit('剪切选区内容'))return true;
     if(!canCut())return false;
     const origin=imageSelectionOrigin(project),region=selection.clip();
     clearClipboardNotice();cutting=true;sync();
@@ -2600,7 +2612,7 @@ export function createDocumentEditor(ctx,bridge){
     else if(key==='i')elements['surface-sample'].click();
     else if(key==='x'||key==='d')colorKey(key);
     else if(key==='['||key===']')painter.adjustRadius(key==='['?-1:1,true);
-    else if(key==='delete'||key==='backspace')handled=selection.erase();
+    else if(key==='delete'||key==='backspace')handled=(selection.hasSelection()&&blockedPixelEdit('清除选区内容'))||selection.erase();
     else{
       const arrows={arrowleft:[-1,0],arrowright:[1,0],arrowup:[0,-1],arrowdown:[0,1]};
       handled=!!arrows[key]&&selection.nudge(...arrows[key],event.shiftKey?10:1);
@@ -2747,6 +2759,10 @@ export function createDocumentEditor(ctx,bridge){
     const geometry=image?[image.width,image.height,...documentFrame(image)].join(','):'';
     if(geometry!==geometryKey){geometryKey=geometry;layout();}
     if(!image){live.clear();previewCaption='';status.textContent='';delete stage.dataset.previewSize;delete stage.dataset.previewRevision;}
+    const pixelReason=multipleLayers()?'请只选择一个图层':'';
+    elements['uv-selection-erase'].title=pixelReason||'清除当前图层选区内容 · Delete';
+    elements['uv-selection-fill-material'].title=pixelReason||'填充前景色';
+    elements['uv-selection-fill-mask'].title=pixelReason||'填充蒙版';
     ctx.title.textContent=image?image.name+'　'+(plane()==='color'?'RGBA':plane().toUpperCase()):'';syncToolName();painter.render();selection.sync();renderSelectionLibrary();syncColors();syncClipboard();syncStrokePreview();
     if(!matchesMoveRun(moveRun)){moveRun=null;if(!pendingMoveWindow)live.refresh();}
     brushTiles.prepare();uvGuide.sync();rulers.sync();
