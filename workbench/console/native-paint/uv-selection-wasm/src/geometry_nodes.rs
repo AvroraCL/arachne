@@ -39,7 +39,7 @@ struct Request {
     #[serde(default)]
     triangles: Vec<[[f64; 3]; 3]>,
 }
-fn random(seed: &mut u32) -> f64 {
+pub(super) fn random(seed: &mut u32) -> f64 {
     *seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
     f64::from(*seed) / 4294967296.
 }

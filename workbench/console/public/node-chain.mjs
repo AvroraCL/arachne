@@ -1,14 +1,4 @@
 import {enhanceSelectMenu} from './paint-select.mjs';
-const count=['数量',6,1,1000000,1],seed=['种子',1,0,4294967295,1];
-const offset={x:['X (mm)',0],y:['Y (mm)',0],z:['Z (mm)',0]};
-export const geometryFields={
-  line:['线性阵列',{count,...offset,x:['X (mm)',100]}],
-  ring:['环形阵列',{count,radius:['半径 (mm)',100,.001]}],
-  scatter:['表面散布',{count,seed}],
-  transform:['变换',{...offset,angle:['旋转 (°)',0],scale:['缩放',1,.00001]}],
-  randomize:['随机变化',{seed,angle:['旋转 ±°',30,0],scale:['缩放 ±',.2,0,.999]}]
-};
-
 // Each node consumes the output of the preceding node. Assets store parameters
 // only. Scene references (scatter targets, render pass files) stay in the host.
 export function nodeChain(parent,schema,initial,onChange=()=>{}){

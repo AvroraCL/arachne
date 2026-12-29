@@ -1,3 +1,4 @@
+import {graphPlan} from './public/geometry-graph.mjs';
 import {BufferGeometry,Float32BufferAttribute,Vector3,CatmullRomCurve3} from 'three';
 import {MeshBVH} from 'three-mesh-bvh';
 import {modelTools} from './public/uv-selection-geometry.mjs';
@@ -9,10 +10,11 @@ import {generateInstances} from './geometry-nodes.mjs';
 
 export const surfaceModifiers=['geometryNodes','autoBevel','shrinkwrap','decimate','curveDeform'];
 
-export function modifierParameters(op){
+export function modifierParameters(op,viewer){
   const {type}=op;
   if(type==='geometryNodes'){
-    if(!Array.isArray(op.graph)||!op.graph.length||op.graph.length>128)throw Error('几何节点无效');
+    if(op.graph?.version===2)graphPlan(op.graph,viewer);
+    else if(!Array.isArray(op.graph)||!op.graph.length||op.graph.length>128)throw Error('几何节点无效');
     return {graph:structuredClone(op.graph),shared:op.shared===true};
   }
   if(['difference','union','intersection'].includes(type)){
