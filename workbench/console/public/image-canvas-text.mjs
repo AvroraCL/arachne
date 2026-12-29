@@ -59,7 +59,10 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
   function button(label,action){
     const item=document.createElement('button');item.type='button';item.textContent=label;item.onclick=action;return item;
   }
-  const apply=button('应用文字',commit),cancel=button('取消文字',close);
+  const apply=button('应用文字',commit),cancel=button('取消文字',()=>{
+    if(!waiting)return close();
+    cancelGesture();stage.focus({preventScroll:true});
+  });
   apply.title='应用文字 · Ctrl / ⌘ + Enter';cancel.title='放弃本次编辑 · Esc';
   const edit=button('编辑文字',()=>editLayer(context().layer));
   const properties=button('文字设置',async()=>{
@@ -96,14 +99,16 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
     const state=context();
     if(!session&&(!state.active||status.dataset.lockRevision!==String(state.origin.revision)))status.hidden=true;
     tools.hidden=!state.active&&!session;
-    apply.hidden=cancel.hidden=!session;
+    const loading=waiting?.kind==='font';
+    apply.hidden=!session;
+    cancel.hidden=!session&&!loading;
     hint.hidden=!!session&&resizing===null;
-    hint.textContent=resizing!==null?'Esc 取消段落框调整':'点文字编辑 · 点空白新建 · 拖动创建段落';
+    hint.textContent=loading?'正在载入工程字体…':resizing!==null?'Esc 取消段落框调整':'点文字编辑 · 点空白新建 · 拖动创建段落';
     meshHint.hidden=!meshEditing();
     properties.hidden=session?!session.layer&&!input.value.trim():!state.layer?.text;
-    properties.disabled=session?session.saving:!state.editable;
+    properties.disabled=loading||(session?session.saving:!state.editable);
     edit.hidden=!!session||properties.hidden||!state.layer?.visible;
-    edit.disabled=!state.editable;
+    edit.disabled=loading||!state.editable;
     form.hidden=!session&&!drag?.boxed;
     if(form.hidden)return;
     const style=session?.style??textDefaults;
@@ -132,8 +137,16 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
   async function open(state,layer,point,box,event){
     const style={...textDefaults,color:state.color,...layer?.text,...(box?{box}:{})};
     if(state.fonts[style.font]){
+      // The font promise can be shared by several attempts. Only the
+      // current edit may open a textarea or report a delayed failure.
+      const request=waiting={kind:'font'};
+      stage.focus({preventScroll:true});layout();onHintsChange();
+      let failure;
       try{await loadProjectFont(state.origin.id,style.font,state.fonts[style.font]);}
-      catch(error){status.textContent=error.message;status.hidden=false;return;}
+      catch(error){failure=error;}
+      if(signal.aborted||waiting!==request)return;
+      waiting=null;layout();onHintsChange();
+      if(failure){status.textContent=failure.message;status.hidden=false;return;}
       const current=context();
       if(signal.aborted||session||!current.usable||!current.active||current.origin.revision!==state.origin.revision||
          current.origin.id!==state.origin.id||current.origin.documentId!==state.origin.documentId||current.layer?.id!==layer?.id)return;
@@ -158,7 +171,7 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
     }else if(layer)input.select();
   }
   function editLayer(layer,event){
-    if(!layer?.text||session||drag||!context().usable)return false;
+    if(!layer?.text||session||drag||waiting||!context().usable)return false;
     activate(layer.id);
     const state=context();
     if(!state.active||!state.editable||!state.layer.visible||state.layer.id!==layer.id)return false;
@@ -320,7 +333,7 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
   }
   for(const type of ['pointerup','pointercancel','lostpointercapture'])stage.addEventListener(type,endDrag,{signal});
   function cancelGesture(){
-    if(waiting){waiting=null;onHintsChange();return true;}
+    if(waiting){waiting=null;layout();onHintsChange();return true;}
     if(resizing!==null){endResize(false);return true;}
     if(!drag)return false;
     const {draft,pointer}=drag;drag=null;draft.close();
@@ -330,7 +343,7 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
   function cancelEdit(){return cancelGesture()||close();}
   window.addEventListener('blur',()=>{endSelection();cancelGesture();},{signal});
   function hints(){
-    if(waiting)return [['Esc','取消等待图层']];
+    if(waiting)return [['Esc',waiting.kind==='font'?'取消等待字体':'取消等待图层']];
     if(resizing!==null)return [['Esc','取消段落框调整']];
     if(composing)return [['输入法','确认或取消候选']];
     if(session)return [[menuShortcut('Mod+Enter'),'应用文字'],['Enter','换行'],['Esc','取消文字']];
