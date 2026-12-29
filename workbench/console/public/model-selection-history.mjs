@@ -70,3 +70,10 @@ export function updateHiddenEditOwners(hidden,selected,selectable,visible){
   }
   return {removed,shown};
 }
+
+// Component edits may change primitive counts while leaving the object
+// hierarchy intact. Only those edits may carry over object-level IDs.
+export function sameEditOwners(before,after){
+  return before.length===after.length&&before.every(({id,label,parentId},i)=>
+    id===after[i].id&&label===after[i].label&&parentId===after[i].parentId);
+}

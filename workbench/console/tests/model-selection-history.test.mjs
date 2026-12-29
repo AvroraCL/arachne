@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {packSelection,unpackSelection,unpackEditSelection,updateHiddenEditOwners} from '../public/model-selection-history.mjs';
+import {packSelection,unpackSelection,unpackEditSelection,sameEditOwners,updateHiddenEditOwners} from '../public/model-selection-history.mjs';
 
 test('dense UV picks survive history beyond 64k and preserve the active ID',()=>{
   const ids=Array.from({length:100000},(_,i)=>i+200);
@@ -47,4 +47,14 @@ test('mixed owner history restores only enabled modes across dense runs and spar
   const picks=packSelection(sparse,4);
   assert.deepEqual(unpackEditSelection(picks,new Set(['edge'])),Uint32Array.of(0,1,8,2,0,1,9,7));
   assert.deepEqual(unpackEditSelection(picks,new Set(['edge','face'])),sparse);
+});
+
+test('edit membership rejects missing, reordered, reparented or renamed scene objects',()=>{
+  const original=[{id:0,label:'Body',parentId:null},{id:1,label:'Cover',parentId:0}];
+  assert.equal(sameEditOwners(original,structuredClone(original)),true);
+  assert.equal(sameEditOwners(original,original.slice(1)),false);
+  assert.equal(sameEditOwners(original,original.toReversed()),false);
+  for(const changed of [{label:'Lens'},{parentId:null},{id:2}]){
+    assert.equal(sameEditOwners(original,[original[0],{...original[1],...changed}]),false);
+  }
 });

@@ -1,4 +1,4 @@
-import {packSelection,unpackSelection,unpackEditSelection,updateHiddenEditOwners} from './model-selection-history.mjs';
+import {packSelection,unpackSelection,unpackEditSelection,sameEditOwners,updateHiddenEditOwners} from './model-selection-history.mjs';
 import {mixedPick} from './model-mixed-pick.mjs';
 import {gestureFrame} from './mesh-gesture-frame.mjs';
 import {bindCage} from './model-subdivision-cage.mjs';
@@ -112,13 +112,15 @@ export function createPaintModeling(report, project = {}) {
   function editModeSnapshot(){
     return mode==='edit'?{element,enabled:[...kinds()]}:null;
   }
+  const hiddenObjectIds=()=>sceneItems.filter(it=>visibilityState.status(objects.get(it.id))==='hidden').map(it=>it.id);
+  const selectedObjectIds=()=>[...selectedObjects].map(o=>o.userData.modelingId);
   function rememberSelection(model=context.modelSha256,layout){
     if(!model)return;
     const key=currentProject+':'+model;
-    const hidden=sceneItems.filter(it=>visibilityState.status(objects.get(it.id))==='hidden').map(it=>it.id);
+    const hidden=hiddenObjectIds();
     const rows=packSelection(mode==='edit'?selected.packed():rememberedEditRows(),4);
     selections.delete(key);
-    selections.set(key,{ids:[...selectedObjects].map(o=>o.userData.modelingId),id:object?.userData.modelingId,element,rows,hidden,layout,editMode:editModeSnapshot()});
+    selections.set(key,{ids:selectedObjectIds(),id:object?.userData.modelingId,element,rows,hidden,layout,editMode:editModeSnapshot()});
     if(selections.size>16)selections.delete(selections.keys().next().value);
   }
   function recallElements(){
@@ -267,7 +269,11 @@ export function createPaintModeling(report, project = {}) {
         if(restoreSelection&&restoreSelection.projectId===currentProject&&restoreSelection.revision===project.read?.()?.revision){
           const primary=objects.get(restoreSelection.node);
           const restored=restoreSelection.parts??[restoreSelection];
-          if(primary)assignObjectSelection('assign',[...new Set(restored.map(p=>objects.get(p.node)??primary))],primary);
+          if(primary){
+            const owners=new Set((restoreSelection.editOwners?.ids??[]).map(id=>objects.get(id)).filter(Boolean));
+            for(const part of restored)owners.add(objects.get(part.node)??primary);
+            assignObjectSelection('assign',[...owners],primary);
+          }
           for(const {node,primitive,triangles=[],vertices,edges} of restored){
             const owner=objects.get(node)??primary;
             const mesh=meshes.find(m=>ownerOf(m)===owner&&Number(m.userData.original.userData.modelingPrimitive?.split(':')[1])===primitive);
@@ -1949,7 +1955,14 @@ export function createPaintModeling(report, project = {}) {
     active = true;
     if (excludedNames.size) applyLocalView();
     const remembered=selections.get(projectId+':'+view.modelSha256);
-    if(remembered&&(!remembered.layout||remembered.layout===selectionLayout())){
+    const prior=restoreSelection?.editOwners;
+    // In-place edits can rebuild primitives but must preserve the object
+    // list. Never carry sibling IDs across a replacement or hierarchy change.
+    if(prior&&(restoreSelection.projectId!==projectId||restoreSelection.revision!==project.read?.()?.revision||
+      !sameEditOwners(prior.items,sceneItems)))restoreSelection.editOwners=null;
+    if(restoreSelection?.editOwners){
+      if(prior.hidden.length)visibilityState.update('hide',prior.hidden.map(id=>objects.get(id)).filter(Boolean));
+    }else if(remembered&&(!remembered.layout||remembered.layout===selectionLayout())){
       if(remembered.hidden.length)visibilityState.update('hide',remembered.hidden.map(id=>objects.get(id)).filter(Boolean));
       if(!restoreSelection){
         assignObjectSelection('assign',remembered.ids.map(id=>objects.get(id)).filter(Boolean),objects.get(remembered.id));
@@ -2048,7 +2061,13 @@ export function createPaintModeling(report, project = {}) {
       const model=source?.files?.[source.reviewSource];
       if(model)rememberSelection(model,selectionLayout());
     },
-    reselectMesh(doc){restoreSelection={...doc.meshSelection,editMode:editModeSnapshot(),isolatedUV:doc.isolatedUV,temporaryUV:doc.temporaryUV,projectId:doc.id,revision:doc.revision};},
+    reselectMesh(doc){
+      const result=doc.meshSelection;
+      const editOwners=active&&mode==='edit'&&!result?.object&&result?.added!=='object'
+        ?{items:sceneItems,ids:selectedObjectIds(),hidden:hiddenObjectIds()}:null;
+      restoreSelection={...result,editOwners,editMode:editModeSnapshot(),isolatedUV:doc.isolatedUV,
+        temporaryUV:doc.temporaryUV,projectId:doc.id,revision:doc.revision};
+    },
     editableTransform,beginDuplicate,beginKnife,beginSlide,
     objectLayout,
     hideUnselected,
