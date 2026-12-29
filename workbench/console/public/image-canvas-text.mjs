@@ -96,7 +96,8 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
     if(!session&&(!state.active||status.dataset.lockRevision!==String(state.origin.revision)))status.hidden=true;
     tools.hidden=!state.active&&!session;
     apply.hidden=cancel.hidden=!session;
-    hint.hidden=!!session;
+    hint.hidden=!!session&&resizing===null;
+    hint.textContent=resizing!==null?'Esc 取消段落框调整':'点文字编辑 · 点空白新建 · 拖动创建段落';
     meshHint.hidden=!meshEditing();
     properties.hidden=session?!session.layer&&!input.value.trim():!state.layer?.text;
     properties.disabled=session?session.saving:!state.editable;
@@ -229,7 +230,8 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
     if(composing||compositionKey(event))return;
     if(event.key==='Escape'||event.key==='Enter'&&(event.metaKey||event.ctrlKey)){
       event.preventDefault();event.stopPropagation();
-      if(event.key==='Escape')close();else void commit();
+      if(event.repeat)return;
+      if(event.key==='Escape')cancelEdit();else void commit();
     }
   },{signal});
   resize.addEventListener('pointerdown',event=>{
@@ -237,7 +239,7 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
     const ready=session.draft.command({action:'resizeStart',scale:session.frame.scale,
       point:canvasPoint(canvas,event),client:[event.clientX,event.clientY]});
     if(!ready)return;
-    resizing=event.pointerId;
+    resizing=event.pointerId;layout();
     stage.setPointerCapture(event.pointerId);
     event.preventDefault();event.stopPropagation();
   },{signal});
@@ -248,14 +250,17 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
     queueTextPreview();
   }
   stage.addEventListener('pointermove',resizeBox,{signal});
+  function endResize(keep){
+    const pointer=resizing;
+    resizing=null;
+    session.draft.command({action:'resizeEnd',keep});
+    if(stage.hasPointerCapture(pointer))stage.releasePointerCapture(pointer);
+    layout();queueTextPreview();
+  }
   for(const type of ['pointerup','pointercancel','lostpointercapture'])stage.addEventListener(type,event=>{
     if(resizing!==event.pointerId)return;
-    const keep=type==='pointerup';
-    if(keep)resizeBox(event);
-    session.draft.command({action:'resizeEnd',keep});
-    if(!keep){layout();queueTextPreview();}
-    resizing=null;
-    if(stage.hasPointerCapture(event.pointerId))stage.releasePointerCapture(event.pointerId);
+    if(type==='pointerup')resizeBox(event);
+    endResize(type==='pointerup');
   },{signal});
   stage.addEventListener('pointerdown',event=>{
     const state=context();
@@ -296,11 +301,14 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
     else layout();
   }
   for(const type of ['pointerup','pointercancel','lostpointercapture'])stage.addEventListener(type,endDrag,{signal});
-  function cancelEdit(){
-    if(!drag)return close();
+  function cancelGesture(){
+    if(resizing!==null){endResize(false);return true;}
+    if(!drag)return false;
     const {draft,pointer}=drag;drag=null;draft.close();
     if(stage.hasPointerCapture(pointer))stage.releasePointerCapture(pointer);
     layout();return true;
   }
+  function cancelEdit(){return cancelGesture()||close();}
+  window.addEventListener('blur',()=>{endSelection();cancelGesture();},{signal});
   return {layout,editAt,editLayer,commit,cancel:cancelEdit,isEditing:()=>!!session||!!drag};
 }
