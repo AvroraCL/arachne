@@ -107,4 +107,38 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   assert.deepEqual(undone.paint.imageDocuments,enabled.paint.imageDocuments);
   await canvas.press(mod+'+d');
   console.log('PASS M-01 canvas Delete still clears pixels within a selection and preserves the mask');
+
+  await mask.click();await page.keyboard.press('F2');
+  await input.waitFor({timeout:3000});
+  await input.fill('改名草稿');
+  for(const key of ['Enter','Escape']){
+    await input.dispatchEvent('keydown',{key,isComposing:true,keyCode:229});
+    assert.equal(await input.inputValue(),'改名草稿');
+  }
+  await input.press('Escape');
+  assert.ok(await mask.evaluate(el=>el.getAttribute('aria-pressed')==='true'&&document.activeElement===el));
+  await mask.press('F2');
+  for(const invalid of ['　 ','错'.repeat(101),'字'.repeat(99)+'🐾']){
+    await input.fill(invalid);await input.press('Enter');
+    assert.ok(await input.evaluate(el=>document.activeElement===el&&!el.validity.valid));
+    assert.equal(await input.inputValue(),invalid);
+  }
+  assert.equal((await read()).revision,undone.revision);
+  await input.fill('二层文件夹内的蒙版图层');await input.press('Enter');
+  const renamed=await changed(undone.revision);
+  assert.equal(layer(renamed,'ink').name,'二层文件夹内的蒙版图层');
+  assert.equal(layer(renamed,'ink','second').name,'蒙版图层');
+  assert.ok(await mask.evaluate(el=>el.getAttribute('aria-pressed')==='true'&&document.activeElement===el));
+  await row('folder').locator('[aria-label^="锁定 "]').click();
+  const locked=await changed(renamed.revision);
+  await row('ink').locator('[aria-label^="由「"]').waitFor();
+  await mask.click();await page.keyboard.press('F2');
+  assert.ok(await input.isHidden());
+  await mask.press('Delete');assert.ok(await remove.isHidden());
+  assert.equal((await read()).revision,locked.revision);
+  await canvas.press(mod+'+z');
+  const unlocked=await changed(locked.revision);
+  assert.deepEqual(unlocked.paint.imageDocuments,renamed.paint.imageDocuments);
+  await row('ink').locator('[aria-label^="锁定 "]').waitFor();
+  console.log('PASS M-01 mask F2 retains focus and Chinese input through IME, invalid names and inherited locks');
 });

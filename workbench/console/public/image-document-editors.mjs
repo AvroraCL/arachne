@@ -3201,11 +3201,22 @@ export function createImagePanel(type,ctx){
   function finishRename({commit,focus=false}){
     const edit=renaming;
     if(!edit)return;
+    const {input,view,origin,original,focusTarget}=edit,name=input.value;
+    // Match document_command::valid_name, which counts UTF-16 code units.
+    const error=!name.trim()?'请输入图层名称':name.length>100?'图层名称最多 100 个字符':'';
+    if(commit&&error){
+      if(focus){
+        input.setCustomValidity(error);
+        input.reportValidity();
+        return;
+      }
+      noteBatch('未改名，'+error);
+      commit=false;
+    }
     renaming=null;
-    const {input,view,origin,original}=edit,name=input.value;
     input.remove();
     view.name.hidden=false;
-    if(focus)view.select.focus({preventScroll:true});
+    if(focus)focusTarget.focus({preventScroll:true});
     if(commit&&name!==original&&project.document?.id===origin.id){
       void run(()=>commandAt(project,origin,{action:'updateLayer',layerId:view.item.id,patch:{name}})).finally(sync);
     }else queueMicrotask(sync);
@@ -3214,10 +3225,11 @@ export function createImagePanel(type,ctx){
     finishRename({commit:true});
     if(!view.row.isConnected||view.row.hidden||view.lockOwner||ctx.busy?.())return;
     const input=el('input','document-layer-rename'),original=view.item.name;
-    renaming={input,view,original,origin:imageSelectionOrigin(project)};
+    const focusTarget=document.activeElement===view.mask?view.mask:view.select;
+    renaming={input,view,original,focusTarget,origin:imageSelectionOrigin(project)};
     input.value=original;
     input.setAttribute('aria-label','图像图层名称');
-    input.oninput=()=>{input.dataset.documentDirty='';};
+    input.oninput=()=>{input.setCustomValidity('');input.dataset.documentDirty='';};
     input.onblur=()=>finishRename({commit:true});
     input.onkeydown=event=>{
       if(!['Enter','Escape'].includes(event.key)||compositionKey(event))return;
@@ -3638,14 +3650,15 @@ export function createImagePanel(type,ctx){
     Object.assign(view,{eye,select,lock,mask,link,clipEdge,disclosure});
     bindReorder(view);
     row.oncontextmenu=event=>openLayerMenu(event,view);
-    select.onkeydown=event=>{
+    select.onkeydown=mask.onkeydown=event=>{
       if(compositionKey(event))return;
-      if(event.key==='F2'){
+      if(event.key==='F2'&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey){
         event.preventDefault();
         event.stopPropagation();
+        if(event.currentTarget===mask&&mask.getAttribute('aria-pressed')!=='true')return;
         startRename(view);
       }else if(event.key==='ContextMenu'||event.key==='F10'&&event.shiftKey){
-        const rect=select.getBoundingClientRect();
+        const rect=event.currentTarget.getBoundingClientRect();
         openLayerMenu(event,view,{clientX:rect.left,clientY:rect.bottom});
       }
     };
