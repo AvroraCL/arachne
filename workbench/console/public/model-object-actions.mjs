@@ -156,9 +156,8 @@ export function createObjectActions({openMesh,read,project,bridge,view,menu,setM
     if(!event.repeat)void Promise.resolve().then(run).catch(onError);
     return true;
   }
-  function fromOutline(type,ids){
+  function fromOutline(type,ids,active){
     if(!ids?.length||read().modeler.isDragging())return;
-    const active=read().modelState.activeId;
     if(read().mode!=='object')setMode('object');
     read().modeler.setObjectSelection(ids,ids.includes(active)?active:ids.at(-1));
     focus();

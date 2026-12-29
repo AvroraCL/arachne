@@ -3440,7 +3440,7 @@ function createSceneEditor(ctx,animation){
     const lightRow=event.target.closest('[data-scene-light-id]');
     if(lightRow){contextMenu.open(event,{kind:'light',id:lightRow.dataset.sceneLightId},treeSelection);return;}
     const row=event.target.closest('[data-scene-object-id]');
-    contextMenu.open(event,row?Number(row.dataset.sceneObjectId):null,treeSelection);
+    contextMenu.open(event,row?Number(row.dataset.sceneObjectId):null,treeSelection,treeActive);
   });
   const rowFor=id=>rowViews.get(id)?.row;
   const rowIds=()=>[...rowViews.keys()];
@@ -3611,7 +3611,8 @@ function createSceneEditor(ctx,animation){
       const ids=treeSelection??scene.selectedIds;
       if(!ids.includes(id))return;
       stop();
-      if(!event.repeat)void Promise.resolve().then(()=>scene.editObjects('duplicateObjects',ids)).catch(ctx.error);
+      const active=activeId();
+      if(!event.repeat)void Promise.resolve().then(()=>scene.editObjects('duplicateObjects',ids,active)).catch(ctx.error);
       return;
     }
     if(!event.altKey&&!event.shiftKey&&['Delete','Backspace','x','X'].includes(keyName)&&
@@ -3629,7 +3630,7 @@ function createSceneEditor(ctx,animation){
       stop();
       const anchor=colRow||lightRow||bookmarkRow||row||list,rect=anchor.getBoundingClientRect();
       const target=colRow?{kind:'collection',id:colRow.dataset.sceneCollectionId}:lightRow?{kind:'light',id:lightRow.dataset.sceneLightId}:bookmarkRow?{kind:'bookmarkCamera',id:bookmarkRow.dataset.sceneCameraBookmark}:id;
-      contextMenu.open({preventDefault(){},stopPropagation(){},clientX:rect.x+30,clientY:rect.y+24},target,treeSelection);
+      contextMenu.open({preventDefault(){},stopPropagation(){},clientX:rect.x+30,clientY:rect.y+24},target,treeSelection,treeActive);
       const renameBtn=host.querySelector('.scene-context-menu [aria-keyshortcuts="F2"]')||host.querySelector('.scene-context-menu [role=menuitem]');
       renameBtn?.click();
       return;

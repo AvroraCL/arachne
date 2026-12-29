@@ -90,7 +90,7 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
     menu.scrollTop=0;position(snapshot.x,snapshot.y);create.focus({preventScroll:true});
   }
 
-  function open(event,target=null,outlineIds=null){
+  function open(event,target=null,outlineIds=null,outlineActive=null){
     const present=()=>show(event,()=>{
       position(event.clientX,event.clientY);
       menu.querySelector('button:enabled')?.focus();
@@ -210,6 +210,7 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
       selected:outlineIds||scene.selectedIds,outline:outlineIds!==null,render:renderFlags(),
       items:scene.sceneItems.map(({id,label})=>({id,label,visible:scene.visibility.get(id)==='visible'}))});
     if(activate)scene.select(id,false);
+    const active=outlineIds===null?scene.activeId:outlineActive;
     snapshot={ids,projectId:origin.id,revision:origin.revision,binding:scene.binding,x:event.clientX,y:event.clientY};
     const sourceNames=ids.map(itemId=>scene.sceneItems.find(entry=>entry.id===itemId)?.label).filter(Boolean);
     menu.replaceChildren();menu.setAttribute('role','menu');menu.setAttribute('aria-label','物体操作');
@@ -219,8 +220,8 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
       for(const entry of shadingMenu(project,ids,origin))item(entry.label,entry.icon,entry.run,true,'',{hint:entry.shortcut});
       menu.append(el('hr'));
       item(ids.length>1?'批量重命名':'重命名','text',rename,true,'F2',{keepOpen:true});
-      item('复制物体','copy',()=>current().editObjects('duplicateObjects',ids),!!scene.editObjects,'Shift+D');
-      if(ids.length>1)item('合并到活动物体','meshObject',()=>current().editObjects('joinObjects',ids),!!scene.editObjects,'Ctrl+J');
+      item('复制物体','copy',()=>current().editObjects('duplicateObjects',ids,active),!!scene.editObjects,'Shift+D');
+      if(ids.length>1)item('合并到活动物体','meshObject',()=>current().editObjects('joinObjects',ids,active),!!scene.editObjects,'Ctrl+J');
       item('聚焦选中物体','focus',()=>current().frameObjects(ids),true);
       menu.append(el('hr'));
       item('新建集合','collectionNew',()=>project.commands([{op:'sceneCollections',action:'add',parentId:null,objects:sourceNames}],origin),true,'',{requireIds:false});
