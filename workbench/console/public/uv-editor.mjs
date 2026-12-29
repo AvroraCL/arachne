@@ -65,6 +65,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   function toggle(key){
     options[key]=!options[key];
     if(key==='keepPaint')confirmedPage=null;
+    if(key==='pinImage'&&!options.pinImage)followMaterial?.(project.document?.source.material);
     if((key==='link'&&options.link)||(key==='pinImage'&&!options.pinImage)){sceneSelection=lastFollow='';readScene();}
     refresh();ctx.onChange();
     if(key==='panel'&&options.panel)frameSidebar.focus();
@@ -583,6 +584,10 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     ]]
   ]);
   const context=createContextActions('UV 操作',ctx.error);menus.push(context);
+  const pinImage=toggleButton(toolbar,'固定当前贴图','pin','pinImage');
+  pinImage.classList.add('uv-pin-image');
+  pinImage.title='固定当前贴图，切换活动材质或选中其他面时保留此纹理集';
+  toolbar.insertBefore(pinImage,end);
   toggleButton(end,'使用二维游标作为变换中心','pivot','cursorPivot');
   toggleButton(end,'吸附到像素','grid','snap');
   toggleButton(end,'显示贴图','image','image');
@@ -639,7 +644,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     for(const [b,key] of toggles){
       if(key==='keepPaint'){b.checked=keepPaint();b.disabled=uvSet!==0;}
       else if(b.type==='checkbox')b.checked=options[key];
-      else pressed(b,options[key]);
+      else pressed(b,!!options[key]);
     }
     modeButtons.forEach((b,i)=>pressed(b,i===mode));
     if(modeMenu.dataset.mode!==String(mode)){
@@ -1167,6 +1172,6 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   window.addEventListener('blur',cancelOnBlur,{signal});
   signal.addEventListener('abort',()=>{cancelAnimationFrame(frame);disposeUVOverlay(overlay);frameSidebar.dispose();menus.forEach(menu=>menu.dispose());});
   refresh();
-  return {sync,schedule,refresh,keydown,pageStatus,pan:()=>tool==='pan',busy:()=>!!drag||!!transform||pending,
+  return {sync,schedule,refresh,keydown,pageStatus,pinned:()=>!!options.pinImage,pan:()=>tool==='pan',busy:()=>!!drag||!!transform||pending,
     state:()=>({uvOptions:{...options},uvMode:mode,uvChannel:{scope:channelScope,set:uvSet},uvCursor:cursor.slice(),uvAtlas:{...atlasSettings}})};
 }

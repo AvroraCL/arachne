@@ -2940,14 +2940,21 @@ function createImageEditor(ctx,bridge,uv){
   function resetSlot(){
     directImage=null;slotFrame=null;slotDraft=null;slotDocument=null;slotStatus=null;releaseRaster();slotView.clear();
   }
-  let uvModel,uvProject=state.textureSetProject,uvNames=[],queried=false;
+  let uvModel,uvProject=state.textureSetProject,uvNames=[],queried=false,activeMaterial;
   const uvSizes=new Map();
   function updateSlot(doc){
     if(!uv||!doc)return;
     const scene=project.scene;
     const model=textureModelKey(doc),editable=doc.source.format==='glb'&&!doc.source.preservedSurface;
     if(model!==uvModel){
-      if(uvProject&&uvProject!==doc.id){slot='';resetSlot();}
+      // The empty slot follows the active layer stack. A pinned image must
+      // keep the actual material when that stack changes in another editor.
+      let next=slot;
+      if(uvProject&&uvProject!==doc.id)next='';
+      else if(!slot&&uvEditor?.pinned()&&activeMaterial)next=activeMaterial;
+      if(next===doc.source.material)next='';
+      if(slot!==next){slot=next;resetSlot();}
+      activeMaterial=doc.source.material;
       uvProject=doc.id;uvModel=model;uvNames=[];uvSizes.clear();queried=false;
     }
     // During a GLB rebuild the viewport temporarily clears its material index.
@@ -3198,7 +3205,7 @@ function createImageEditor(ctx,bridge,uv){
       const edit=Array.isArray(op)?op[0]:op;
       const next=edit?.op==='textureSet'&&edit.name===slot?edit.edit:edit&&Object.hasOwn(slotSources,edit.documentId)?op:null;
       if(next!==slotDraft){slotDraft=next;slotView.update(next);}
-    },getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),setPaintMode(next){selection?.stop();mode=next;painter.setMode(next);layout();},getState:()=>({zoom,pan,channel,tool:mode,...(uv?uvEditor.state():{}),...(slot?{textureSet:slot,textureSetProject:uvProject}:{})}),isEditing:()=>!!nav||uv&&uvEditor.busy()||painter.isEditing()||selection?.isTransforming()||selection?.isDragging(),
+    },getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),setPaintMode(next){selection?.stop();mode=next;painter.setMode(next);layout();},getState:()=>({zoom,pan,channel,tool:mode,...(uv?uvEditor.state():{}),...(slot||uvEditor?.pinned()?{textureSet:slot||activeMaterial,textureSetProject:uvProject}:{})}),isEditing:()=>!!nav||uv&&uvEditor.busy()||painter.isEditing()||selection?.isTransforming()||selection?.isDragging(),
     setVisible(visible){
       if(shown===visible)return;
       shown=visible;

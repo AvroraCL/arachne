@@ -114,6 +114,10 @@ label.uv-mirror input{width:6em;min-width:0}
   .uv-toolbar .uv-modes{display:none}
   .uv-toolbar{--uv-mode-display:inline-flex}
 }
+@container uv-bar (max-width:290px){
+  .uv-toolbar button.uv-pin-image{display:none}
+  .uv-toolbar:has(.uv-pin-image[aria-pressed=true]) .uv-texture-set{outline:1px solid var(--chrome-accent,#4772b3);outline-offset:-1px;border-radius:4px}
+}
 @container uv-bar (max-width:250px){
   .uv-toolbar .uv-header-group:last-child,.uv-toolbar .uv-header-group>button:first-child{display:none}
 }

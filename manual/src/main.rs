@@ -284,8 +284,8 @@ fn build(out: &Path, next: bool, en: bool) {
             t("本手册对应桌面版 0.4.0。使用 main 分支时，可在顶部切换到开发版。", "This manual covers desktop 0.4.0. Switch to the development manual for changes on main.")
         };
         let uv_owners = if next {
-            t("编辑模式下可同步多个物体。只会选中参与编辑且可见的物体。固定贴图没有对应的 UV 时，三维选区保持不变。",
-              "Edit mode syncs visible objects in the edit session. If a pinned texture has no matching UVs, the 3D selection stays unchanged.")
+            t("编辑模式下可同步多个物体。只会选中参与编辑且可见的物体。在「视图」中开启「固定当前贴图」，其他区域切换材质时，这个 UV 区仍显示原纹理集。固定贴图没有对应的 UV 时，三维选区保持不变。",
+              "Edit mode syncs visible objects in the edit session. Choose 视图 → 固定当前贴图 to keep the current texture set in this UV editor when other areas switch materials. If a pinned texture has no matching UVs, the 3D selection stays unchanged.")
         } else {
             t("编辑模式一次同步一个物体。框选跨越几个物体时，留意底栏提示。",
               "Edit mode syncs one object at a time. Check the footer when a box selection spans objects.")
