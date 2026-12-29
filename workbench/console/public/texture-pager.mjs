@@ -309,9 +309,14 @@ export function materialPager(host,request,hitAt){
       reset();
       const job=focus={owner,key,controller:new AbortController()};
       const canvas=surface(edge),ctx=canvas.getContext('2d');
-      const blob=await readTile(doc.id,item.asset,job.controller.signal);
+      // Reduce oversized albedo in linear light, exactly as the resident
+      // sheet does. Browser crop-and-resize would average encoded sRGB and
+      // darken the high-detail region as the pointer moved over it.
+      const {width,height}=doc.paint.assets[item.asset];
+      const preview=width>side||height>side?{edge:side}:false;
+      const blob=await readTile(doc.id,item.asset,job.controller.signal,preview);
       if(focus!==job)return;
-      const asset=doc.paint.assets[item.asset],sx=asset.width/side,sy=asset.height/side;
+      const sx=Math.min(width,side)/side,sy=Math.min(height,side)/side;
       const crop=[Math.floor(x*sx),Math.floor(y*sy),Math.max(1,Math.round(edge*sx)),Math.max(1,Math.round(edge*sy))];
       const bmp=await rgbBitmap(blob,{crop,resizeWidth:edge,resizeHeight:edge,signal:job.controller.signal});
       try{if(focus!==job)return;ctx.drawImage(bmp,0,0);}finally{bmp.close();}
