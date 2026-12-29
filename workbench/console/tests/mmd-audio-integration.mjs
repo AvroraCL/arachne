@@ -7,7 +7,7 @@ import {promisify} from 'node:util';
 import path from 'node:path';
 import sharp from 'sharp';
 
-function plane(textured=false,invalid=''){
+function plane({textured=false,invalid='',split=false}={}){
   const bytes=[];
   const b=(...a)=>bytes.push(...a);
   const i=n=>{const a=Buffer.alloc(4);a.writeInt32LE(n);b(...a);};
@@ -20,10 +20,18 @@ function plane(textured=false,invalid=''){
       invalid==='uv'?-Infinity:x,y);b(0,0);f(1);
   }
   i(6);b(0,1,2,0,2,3);i(textured?1:0);if(textured)str('color.png');
-  i(1);str('White');str('White');f(invalid==='material'?NaN:1,1,1,1,0,0,0,1,0,0,0);b(1);
-  f(0,0,0,1,1);b(textured?0:255,255,0,1,0);str('');i(6);
+  const materials=split?['Left','Right']:['White'];
+  i(materials.length);
+  for(const name of materials){
+    str(name);str(name);f(invalid==='material'?NaN:1,1,1,1,0,0,0,1,0,0,0);b(1);
+    f(0,0,0,1,1);b(textured?0:255,255,0,1,0);str('');i(6/materials.length);
+  }
   i(1);str('root');str('root');f(0,0,0);b(255);i(0);b(0,0);f(0,1,0);
-  i(0);i(0);i(0);i(0);
+  i(split?1:0);
+  if(split){
+    str('Lift');str('Lift');b(1,1);i(1);b(0);f(0,1,0);
+  }
+  i(0);i(0);i(0);
   return Buffer.from(bytes);
 }
 
@@ -36,12 +44,23 @@ await withUVBrowser(async({data,page,base,project,errors})=>{
   const endpoint=base+'/api/projects/mmd';
   for(const [field,reason] of [['position','顶点坐标'],['normal','顶点法线'],['uv','UV 坐标'],['material','材质颜色']]){
     const invalid=new FormData();
-    invalid.append('model',new Blob([plane(false,field)]),'broken.pmx');
+    invalid.append('model',new Blob([plane({invalid:field})]),'broken.pmx');
     const response=await fetch(endpoint+'?physics=0',{method:'POST',headers:{Origin:base,'X-Arachne-MMD':'1'},body:invalid});
     const {error}=await response.json();
     assert.equal(response.status,400,error);
     assert.ok(error.includes(reason),error);
   }
+  // The two triangles share vertex 0 but belong to distinct materials. The
+  // shape must move both seam copies and each must keep its bone weight.
+  const split=new FormData();
+  split.append('model',new Blob([plane({split:true})]),'split.pmx');
+  const response=await fetch(endpoint+'?physics=0',{method:'POST',headers:{Origin:base,'X-Arachne-MMD':'1'},body:split});
+  const result=await response.json();
+  assert.equal(response.status,201,result.error);
+  const {paint:{animation:clip}}=await (await fetch(base+'/api/projects/'+result.id)).json();
+  assert.deepEqual(Object.keys(clip.shapes[0].deltas),['0','3']);
+  assert.deepEqual(clip.shapes[0].deltas[0],clip.shapes[0].deltas[3]);
+  assert.deepEqual(Object.values(clip.bones[0].weights),Array(6).fill(1));
   let track;
   const png=await sharp({create:{width:8,height:8,channels:3,background:'#7acaff'}}).png().toBuffer();
   for(const [packed,textured] of [[true,false],[true,true],[false,true]]){
@@ -50,7 +69,7 @@ await withUVBrowser(async({data,page,base,project,errors})=>{
       window.mmdOpened=null;
       void m.showMmd(id=>{window.mmdOpened=id;});
     });
-    await dialog.locator('[name=model]').setInputFiles({name:'quad.pmx',mimeType:'application/octet-stream',buffer:textured?plane(true):model});
+    await dialog.locator('[name=model]').setInputFiles({name:'quad.pmx',mimeType:'application/octet-stream',buffer:textured?plane({textured:true}):model});
     if(textured)await dialog.locator('[name=textures]').setInputFiles({name:'color.png',mimeType:'image/png',buffer:png});
     await dialog.locator('[name=music]').setInputFiles({name:'脉冲.wav',mimeType:'audio/wav',buffer:audio});
     await dialog.locator('[name=physics]').uncheck();

@@ -6,7 +6,7 @@ mod names;
 use arachne_paint::new_output::write_new;
 use glam::Vec3;
 use mmd_anim::format::{self, PmxParsedModel};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -47,9 +47,41 @@ fn check_samples(values: &[f32], field: &'static str) -> Result<()> {
     }
 }
 
+// Keep f32 buffers until serialization. Widen only while writing to preserve
+// the exact numeric JSON representation previously produced by json!().
+fn samples<S: Serializer>(values: &[f32], serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    serializer.collect_seq(values.iter().copied().map(f64::from))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Part {
+    color: [f64; 4],
+    double_sided: bool,
+    #[serde(serialize_with = "samples")]
+    factors: Vec<f32>,
+    indices: Vec<usize>,
+    look: Value,
+    name: String,
+    #[serde(serialize_with = "samples")]
+    normals: Vec<f32>,
+    #[serde(serialize_with = "samples")]
+    positions: Vec<f32>,
+    texture: String,
+    #[serde(serialize_with = "samples")]
+    uv: Vec<f32>,
+}
+
+struct Mesh {
+    parts: Vec<Part>,
+    bones: Vec<Value>,
+    shapes: Vec<Value>,
+    slots: Vec<usize>,
+}
+
 // The workbench numbers vertices consecutively across material primitives.
 // Reindex each part once and scatter the same weights and morphs to seam copies.
-fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<usize>)> {
+fn mesh(model: &PmxParsedModel) -> Result<Mesh> {
     let g = &model.geometry;
     let source = &model.skeleton.bones;
     let n = g.positions.len() / 3;
@@ -65,7 +97,8 @@ fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<us
         return Err("PMX 顶点或骨架无效，或超出工程容量".into());
     }
     let influences: Vec<_>=source.iter().map(|b|material::influence(&b.name)).collect();
-    let mut copies = vec![Vec::new(); n];
+    let mut copies = vec![usize::MAX; n];
+    let mut previous = Vec::with_capacity(n);
     let mut weights = vec![BTreeMap::<usize, f32>::new(); source.len()];
     let mut parts = vec![];
     let mut total = 0usize;
@@ -89,7 +122,6 @@ fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<us
         }
         let mut factors=vec![];
         let (mut head,mut hair)=(0.,0.);
-        let mut local = std::collections::HashMap::new();
         let (mut positions, mut normals, mut uv, mut indices) = (vec![], vec![], vec![], vec![]);
         let faces = g
             .indices
@@ -104,16 +136,19 @@ fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<us
         if faces.len() % 3 != 0 {
             return Err("PMX 三角形不完整".into());
         }
+        indices.reserve_exact(faces.len());
         for tri in faces.chunks_exact(3) {
             for &raw in &[tri[0], tri[2], tri[1]] {
                 let i = raw as usize;
                 if i >= n {
                     return Err("PMX 顶点索引无效".into());
                 }
-                if !local.contains_key(&i) {
-                    let k = local.len();
-                    local.insert(i, k);
-                    copies[i].push(offset + k);
+                // Reuse the last copy within this part. A new material starts
+                // a new chain link so vertex morphs still reach every seam.
+                if copies[i] == usize::MAX || copies[i] < offset {
+                    let vertex = previous.len();
+                    previous.push(copies[i]);
+                    copies[i] = vertex;
                     check_samples(&g.positions[i * 3..i * 3 + 3], "顶点坐标")?;
                     check_samples(&g.normals[i * 3..i * 3 + 3], "顶点法线")?;
                     check_samples(&g.uvs[i * 2..i * 2 + 2], "UV 坐标")?;
@@ -136,7 +171,7 @@ fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<us
                         let factors=influences[g.skin_indices[j] as usize];
                         face+=factors[0]*w;
                         hair+=factors[1]*w;
-                        let entry = bone.entry(offset + k).or_default();
+                        let entry = bone.entry(vertex).or_default();
                         *entry = (*entry + w).min(1.);
                         total += 1;
                         if total > crate::capacity::WEIGHTS {
@@ -148,17 +183,27 @@ fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<us
                     if !edge.is_finite(){return Err("描边权重无效".into());}
                     factors.extend([edge.clamp(0.,8.),face.clamp(0.,1.)]);
                 }
-                indices.push(local[&i]);
+                indices.push(copies[i] - offset);
             }
         }
-        offset += local.len();
-        let count=local.len() as f32;
+        let count = (previous.len() - offset) as f32;
+        offset = previous.len();
         let role=material::role(&format!("{} {} {}",mat.name,mat.english_name,mat.texture_path),mat.diffuse,head/count,hair/count);
         let look=json!({"role":role,"width":if mat.flags.edge{mat.edge_size.clamp(0.,8.)}else{0.},
             "ink":mat.edge_color.map(|x|x.clamp(0.,1.)),"sphere":mat.sphere_texture_path,"mode":mat.sphere_mode,
             "ramp":mat.toon_texture_path,"shared":mat.shared_toon_index,"specular":mat.specular,"power":mat.specular_power});
-        parts.push(json!({"look":look,"factors":factors,"name":label(&mat.name,group.material_index),"texture":mat.texture_path,"color":mat.diffuse.map(|v|v.clamp(0.,1.)),
- "doubleSided":mat.flags.double_sided,"positions":positions,"normals":normals,"uv":uv,"indices":indices}));
+        parts.push(Part {
+            color: mat.diffuse.map(|v| f64::from(v.clamp(0., 1.))),
+            double_sided: mat.flags.double_sided,
+            factors,
+            indices,
+            look,
+            name: label(&mat.name, group.material_index),
+            normals,
+            positions,
+            texture: mat.texture_path.clone(),
+            uv,
+        });
     }
     if parts.is_empty() {
         return Err("PMX 没有可用的面".into());
@@ -190,7 +235,7 @@ fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<us
             check_samples(&head.to_array(), "骨骼起点")?;
             check_samples(&tail.to_array(), "骨骼终点")?;
             bones.push(json!({"id":format!("mmd-{i}"),"name":label(&b.name,i),"object":"MMD","parent":parent,
- "head":head.to_array(),"tail":tail.to_array(),"weight":0,"weights":weights[i]}));
+ "head":head.to_array(),"tail":tail.to_array(),"weight":0,"weights":std::mem::take(&mut weights[i])}));
             done[i] = true;
         }
         if before == bones.len() {
@@ -203,15 +248,16 @@ fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<us
         let mut deltas = BTreeMap::new();
         for d in &m.vertex_offsets {
             check_samples(&d.position, "表情顶点偏移")?;
-            for &k in copies
+            let mut k = *copies
                 .get(d.vertex_index as usize)
-                .ok_or("PMX 表情顶点不存在")?
-            {
+                .ok_or("PMX 表情顶点不存在")?;
+            while k != usize::MAX {
                 total += 1;
                 if total > crate::capacity::WEIGHTS {
                     return Err("PMX 表情超出工程容量".into());
                 }
                 deltas.insert(k, glb(d.position));
+                k = previous[k];
             }
         }
         if deltas.is_empty() {
@@ -223,17 +269,21 @@ fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<us
         slots.push(i);
         shapes.push(json!({"id":format!("face-{i}"),"object":"MMD","name":label(&m.name,i),"deltas":deltas}));
     }
-    Ok((json!(parts), bones, shapes, slots))
+    Ok(Mesh { parts, bones, shapes, slots })
 }
 
 pub fn run(dir: &Path) -> Result<()> {
     let options: Options = serde_json::from_reader(fs::File::open(dir.join("options.json"))?)?;
     let bytes = fs::read(dir.join("model.pmx"))?;
     let model = format::parse_pmx_model(&bytes)?;
-    let (parts, bones, shapes, slots) = mesh(&model)?;
+    let Mesh { parts, bones, shapes, slots } = mesh(&model)?;
     let rig = format::import_pmx_runtime(&bytes)?;
+    drop(bytes);
     let (tracks, end, mut report) = bake::sample(dir, &model, rig, &slots, &options)?;
-    let clip = json!({"bones":bones,"shapes":shapes,"tracks":tracks,"start":1,"fps":30,"end":end});
+    let mut clip = json!({"start":1,"fps":30,"end":end});
+    clip["bones"] = Value::Array(bones);
+    clip["shapes"] = Value::Array(shapes);
+    clip["tracks"] = Value::Array(tracks);
     report["name"] = json!(label(&model.metadata.name, 0));
     report["head"] = json!(model.skeleton.bones.iter().position(|b|material::head(&b.name) || material::head(&b.english_name)).map(|i|format!("mmd-{i}")));
     report["vertices"] = json!(model.geometry.positions.len() / 3);
@@ -249,6 +299,7 @@ pub fn run(dir: &Path) -> Result<()> {
         .iter()
         .filter(|m| !m.material_offsets.is_empty() || !m.uv_offsets.is_empty())
         .count());
+    drop(model);
     write_import(dir, &parts, &clip)?;
     println!("{report}");
     Ok(())
