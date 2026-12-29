@@ -8,7 +8,7 @@ export function repairOverlay(doc,slot,channel,tile,mode,signal,sources,allocate
   const layout=textureLayout(doc,slot);
   return (brush,base)=>{
     const read=id=>id===tile.number?base:sources.read(id);
-    if(brush?.repair)return brush.repair(tile.runs,mode,async id=>({blob:await read(id),donorSide:tileSize(layout,id)}));
+    if(brush)return brush.repair(tile.runs,mode,async id=>({blob:await read(id),donorSide:tileSize(layout,id)}));
     return repairCanvas(layout,channel,tile,mode,signal,read,allocate);
   };
 }

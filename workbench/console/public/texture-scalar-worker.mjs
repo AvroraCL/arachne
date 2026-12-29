@@ -38,13 +38,13 @@ self.onmessage=async({data:{blob,side,rgb,srgb,opacity,mask,origin,maskSide,over
         }
       }
       if(repairSide||donor){
-        const next=repairSide?codec.paint16_repair_begin(repairSide,smear):codec.paint16_repair_read(donor,donorSide);
+        const next=repairSide?codec.paint16_repair_begin(repairSide,smear,rgb):codec.paint16_repair_read(donor,donorSide);
         if(next<0)throw Error(donor?'无法读取取样瓦片 '+donor:'瓦片取样数据无效');
         self.postMessage({next});
         return;
       }
       if(maskSide||overlaySide){
-        const image=maskSide?codec.paint16_fit_mask(maskSide):codec.paint16_fit_overlay(overlaySide);
+        const image=maskSide?codec.paint16_fit_mask(maskSide):codec.paint16_fit_overlay(overlaySide,rgb);
         if(!image)throw Error('无法适配'+(maskSide?'蒙版':'笔触')+'，请使用不超过 8192 像素的单帧 16 位 PNG');
         return sendFile(codec,image);
       }

@@ -1,7 +1,7 @@
-//! Projected clone and smear samples for high-depth scalar tiles. The
+//! Projected clone and smear samples for high-depth tiles. The
 //! destination is sparse. Decode one donor scanline at a time, then emit
-//! gray+alpha scanlines without an intermediate RGBA canvas.
-use super::{plane, LAYER};
+//! gray+alpha or RGBA scanlines without an intermediate canvas.
+use super::{placed_plane, LAYER};
 use std::{io::Write, ptr};
 
 const RECORD: usize = 11;
@@ -10,14 +10,15 @@ const LIMIT: usize = 4_000_000; // same as the UV projector
 struct Sample {
     pixel: u32,
     order: u32,
-    tile: u16,
-    x: u16, // normalized U, replaced by the actual sample once read
-    y: u16,
+    // Source tile and normalized U,V become R,G,B after sampling.
+    // Reusing the same six bytes keeps the projector's memory budget.
+    source: [u16; 3],
     alpha: u16,
 }
 
 pub(super) struct Repair {
     side: usize,
+    rgb: bool,
     samples: Vec<Sample>,
     next: usize,
 }
@@ -47,9 +48,7 @@ impl Repair {
             samples.push(Sample {
                 pixel: (y * side + x) as u32,
                 order: order as u32,
-                tile,
-                x: word(6),
-                y: word(8),
+                source: [tile, word(6), word(8)],
                 alpha: if smear {
                     ((u32::from(alpha) * 58 + 50) / 100) as u16
                 } else {
@@ -57,39 +56,67 @@ impl Repair {
                 },
             });
         }
-        samples.sort_unstable_by_key(|s| (s.tile, s.y));
+        samples.sort_unstable_by_key(|s| (s.source[0], s.source[2]));
         Some(Self {
             side,
+            rgb: false,
             samples,
             next: 0,
         })
     }
 
     fn next_tile(&self) -> i32 {
-        self.samples.get(self.next).map_or(0, |s| i32::from(s.tile))
+        self.samples
+            .get(self.next)
+            .map_or(0, |s| i32::from(s.source[0]))
     }
 
     fn read(&mut self, tile: u16, side: usize, bytes: &[u8]) -> Option<i32> {
-        if !valid(side) || self.samples.get(self.next)?.tile != tile {
+        if !valid(side) || self.samples.get(self.next)?.source[0] != tile {
             return None;
         }
-        let (mut image, stride, depth) = plane(bytes, side)?;
+        let (mut image, stride, depth) = placed_plane(bytes, side, None, true)?;
+        // Adam7 is the only case requiring a full donor. The destination
+        // page is loaded after all donors have been released.
+        let mut frame = Vec::new();
+        if image.info().interlaced {
+            let size = stride * side * side;
+            frame.try_reserve_exact(size).ok()?;
+            frame.resize(size, 0);
+            if image.next_frame(&mut frame).ok()?.buffer_size() != size {
+                return None;
+            }
+        }
         for y in 0..side {
-            let row = image.next_row().ok()??;
-            let data = row.data();
+            let row;
+            let data = if frame.is_empty() {
+                row = image.next_row().ok()??;
+                row.data()
+            } else {
+                &frame[y * side * stride..(y + 1) * side * stride]
+            };
             if data.len() != side * stride {
                 return None;
             }
             while let Some(sample) = self.samples.get_mut(self.next) {
-                if sample.tile != tile || usize::from(sample.y) * side >> 16 != y {
+                let [id, u, v] = sample.source;
+                if id != tile || usize::from(v) * side >> 16 != y {
                     break;
                 }
-                let at = (usize::from(sample.x) * side >> 16) * stride;
-                sample.x = if depth == 2 {
-                    u16::from_be_bytes([data[at], data[at + 1]])
-                } else {
-                    u16::from(data[at]) * 257
-                };
+                let start = (usize::from(u) * side >> 16) * stride;
+                for (c, dst) in sample
+                    .source
+                    .iter_mut()
+                    .take(if self.rgb { 3 } else { 1 })
+                    .enumerate()
+                {
+                    let at = start + if stride / depth >= 3 { c * depth } else { 0 };
+                    *dst = if depth == 2 {
+                        u16::from_be_bytes([data[at], data[at + 1]])
+                    } else {
+                        u16::from(data[at]) * 257
+                    };
+                }
                 self.next += 1;
             }
         }
@@ -105,14 +132,20 @@ impl Repair {
         self.samples.sort_unstable_by_key(|s| (s.pixel, s.order));
         file.clear();
         let mut png = png::Encoder::new(file, self.side as u32, self.side as u32);
-        png.set_color(png::ColorType::GrayscaleAlpha);
+        let format = if self.rgb {
+            png::ColorType::Rgba
+        } else {
+            png::ColorType::GrayscaleAlpha
+        };
+        let stride = format.samples() * 2;
+        png.set_color(format);
         png.set_depth(png::BitDepth::Sixteen);
         png.set_source_gamma(png::ScaledFloat::from_scaled(100_000));
         png.set_filter(png::Filter::Up);
         png.set_compression(png::Compression::Fast);
         let mut writer = png.write_header().ok()?;
         let mut stream = writer.stream_writer().ok()?;
-        let mut row = vec![0u8; 4 * self.side];
+        let mut row = vec![0u8; stride * self.side];
         let mut pending = self.samples.into_iter().peekable();
         for y in 0..self.side {
             row.fill(0);
@@ -121,9 +154,11 @@ impl Repair {
                 .is_some_and(|s| s.pixel as usize / self.side == y)
             {
                 let sample = pending.next()?;
-                let at = (sample.pixel as usize % self.side) * 4;
-                row[at..at + 2].copy_from_slice(&sample.x.to_be_bytes());
-                row[at + 2..at + 4].copy_from_slice(&sample.alpha.to_be_bytes());
+                let at = (sample.pixel as usize % self.side) * stride;
+                for (c, dst) in row[at..at + stride - 2].chunks_exact_mut(2).enumerate() {
+                    dst.copy_from_slice(&sample.source[c].to_be_bytes());
+                }
+                row[at + stride - 2..at + stride].copy_from_slice(&sample.alpha.to_be_bytes());
             }
             stream.write_all(&row).ok()?;
         }
@@ -135,12 +170,15 @@ impl Repair {
 // A positive return value requests a donor; zero means all samples have
 // arrived. On failure discard this stroke, never publish a partial overlay.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
-pub extern "C" fn paint16_repair_begin(side: usize, smear: bool) -> i32 {
+pub extern "C" fn paint16_repair_begin(side: usize, smear: bool, rgb: bool) -> i32 {
     LAYER.with_borrow_mut(|layer| {
         if layer.done || layer.repair.is_some() || layer.side != 0 {
             return -1;
         }
         layer.repair = Repair::begin(side, smear, &layer.file);
+        if let Some(state) = &mut layer.repair {
+            state.rgb = rgb;
+        }
         layer.repair.as_ref().map_or(-1, Repair::next_tile)
     })
 }
@@ -175,6 +213,7 @@ pub extern "C" fn paint16_repair_finish() -> *const u8 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::plane;
     use super::*;
 
     fn request(tile: u16, alpha: u8) -> [u8; RECORD] {

@@ -51,13 +51,14 @@ const MAX_FILE: usize = 8192 * 8192 * 8 + 16 * 1024 * 1024;
 // Decode paired rows in lockstep. A canvas-side destination-in pass would
 // quantize both alpha and red before the high-precision blend.
 fn plane(bytes: &[u8], side: usize) -> Option<(png::Reader<Cursor<&[u8]>>, usize, usize)> {
-    placed_plane(bytes, side, None)
+    placed_plane(bytes, side, None, false)
 }
 
 fn placed_plane(
     bytes: &[u8],
     side: usize,
     origin: Option<[usize; 2]>,
+    allow_interlaced: bool,
 ) -> Option<(png::Reader<Cursor<&[u8]>>, usize, usize)> {
     if bytes.is_empty() || bytes.len() > MAX_FILE {
         return None;
@@ -71,7 +72,10 @@ fn placed_plane(
         Some([x, y]) => x.checked_add(w)? <= side && y.checked_add(h)? <= side,
         None => w == side && h == side,
     };
-    if !fits || info.interlaced || info.animation_control.is_some() || info.frame_control.is_some()
+    if !fits
+        || (info.interlaced && !allow_interlaced)
+        || info.animation_control.is_some()
+        || info.frame_control.is_some()
     {
         return None;
     }
@@ -174,7 +178,7 @@ impl Layer {
             mask_offset
         };
         let (overlay, mask) = self.file.split_at(split);
-        let (mut png, stride, depth) = placed_plane(overlay, self.side, origin)?;
+        let (mut png, stride, depth) = placed_plane(overlay, self.side, origin, false)?;
         let [left, top] = origin.unwrap_or_default();
         let (width, height) = (png.info().width as usize, png.info().height as usize);
         let mut mask = if mask.is_empty() {
@@ -262,10 +266,10 @@ impl Layer {
     }
 
     fn fit_mask(&mut self, side: usize) -> Option<()> {
-        self.fit_layer(side, false)
+        self.fit_layer(side, png::ColorType::Grayscale)
     }
 
-    fn fit_layer(&mut self, side: usize, overlay: bool) -> Option<()> {
+    fn fit_layer(&mut self, side: usize, format: png::ColorType) -> Option<()> {
         if self.done
             || self.file.len() > MAX_FILE
             || !matches!(side, 512 | 1024 | 2048 | 4096 | 8192)
@@ -290,18 +294,20 @@ impl Layer {
         let mut out = Vec::new();
         let mut encoder = png::Encoder::new(&mut out, side as u32, side as u32);
         encoder.set_depth(png::BitDepth::Sixteen);
-        encoder.set_color(if overlay {
-            png::ColorType::GrayscaleAlpha
-        } else {
-            png::ColorType::Grayscale
-        });
+        encoder.set_color(format);
         encoder.set_filter(png::Filter::Up);
         encoder.set_compression(png::Compression::Fast);
         let mut writer = encoder.write_header().ok()?;
         {
             let mut stream = writer.stream_writer().ok()?;
-            if overlay {
-                scanlines::write_overlay(&mut reader, side, &mut stream).ok()?;
+            if format != png::ColorType::Grayscale {
+                scanlines::write_overlay(
+                    &mut reader,
+                    side,
+                    format == png::ColorType::Rgba,
+                    &mut stream,
+                )
+                .ok()?;
             } else {
                 scanlines::write(&mut reader, side, true, &mut stream).ok()?;
             }
@@ -381,9 +387,14 @@ pub extern "C" fn paint16_fit_mask(side: usize) -> *const u8 {
 }
 
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
-pub extern "C" fn paint16_fit_overlay(side: usize) -> *const u8 {
+pub extern "C" fn paint16_fit_overlay(side: usize, rgb: bool) -> *const u8 {
     LAYER.with_borrow_mut(|layer| {
-        if layer.fit_layer(side, true).is_some() {
+        let format = if rgb {
+            png::ColorType::Rgba
+        } else {
+            png::ColorType::GrayscaleAlpha
+        };
+        if layer.fit_layer(side, format).is_some() {
             layer.file.as_ptr()
         } else {
             ptr::null()
@@ -575,7 +586,9 @@ mod tests {
             .write_image_data(&[255, 255, 0, 0, 0x13, 0x5c, 255, 255])
             .unwrap();
         writer.finish().unwrap();
-        layer.fit_layer(512, true).unwrap();
+        layer
+            .fit_layer(512, png::ColorType::GrayscaleAlpha)
+            .unwrap();
         let (mut reader, stride, sample) = plane(&layer.file, 512).unwrap();
         assert_eq!((stride, sample), (4, 2));
         let mut edge = false;
@@ -583,6 +596,32 @@ mod tests {
             let a = u16::from_be_bytes([px[2], px[3]]);
             if a > 0 {
                 assert_eq!(&px[..2], &[0x13, 0x5c]);
+                edge |= a < 65535;
+            }
+        }
+        assert!(edge);
+    }
+
+    #[test]
+    fn resized_clone_avoids_fringes_from_hidden_rgb() {
+        let mut layer = Layer::default();
+        let mut png = png::Encoder::new(&mut layer.file, 2, 1);
+        png.set_color(png::ColorType::Rgba);
+        png.set_depth(png::BitDepth::Sixteen);
+        let mut writer = png.write_header().unwrap();
+        let color = [0x13, 0x5c, 0x7a, 0x25, 0xf1, 0xbc];
+        writer
+            .write_image_data(&[&[255; 6][..], &[0, 0], &color, &[255, 255]].concat())
+            .unwrap();
+        writer.finish().unwrap();
+        layer.fit_layer(512, png::ColorType::Rgba).unwrap();
+        let (mut reader, stride, sample) = plane(&layer.file, 512).unwrap();
+        assert_eq!((stride, sample), (8, 2));
+        let mut edge = false;
+        for px in reader.next_row().unwrap().unwrap().data().chunks_exact(8) {
+            let a = u16::from_be_bytes([px[6], px[7]]);
+            if a > 0 {
+                assert_eq!(&px[..6], &color);
                 edge |= a < 65535;
             }
         }

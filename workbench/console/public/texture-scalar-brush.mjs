@@ -36,11 +36,11 @@ export async function depthBrush(base,channel,side,signal){
   let loaded=false;
   return {
     fitMask:blob=>send({blob,maskSide:side}),
-    fitOverlay:rgb?undefined:blob=>send({blob,overlaySide:side}),
-    repair:rgb?undefined:async(runs,mode,donor)=>{
+    fitOverlay:blob=>send({blob,overlaySide:side,rgb}),
+    async repair(runs,mode,donor){
       // Never transfer the original run buffer. Other synchronized
       // channels in the same stroke may still need it.
-      let next=await send({blob:new Blob([runs]),repairSide:side,smear:mode==='smear'});
+      let next=await send({blob:new Blob([runs]),repairSide:side,smear:mode==='smear',rgb});
       while(next){
         signal.throwIfAborted();
         next=await send({donor:next,...await donor(next)});

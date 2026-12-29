@@ -1,27 +1,29 @@
-// Place precise low bytes on M-01's Porcelain height channel. The viewport
+// Place precise low bytes on M-01's Porcelain height and normal channels. The viewport
 // sends 11-byte donor samples (destination y/x, tile, U/V, coverage).
 import sharp from 'sharp';
 import assert from 'node:assert/strict';
 import {withUVBrowser} from './m01-uv-browser.mjs';
 
-await withUVBrowser(async({base,project,page})=>{
+for(const channel of ['height','normal'])await withUVBrowser(async({base,project,page})=>{
   const url=base+'/api/projects/'+project;
   const doc=async()=> (await fetch(url)).json();
-  const slot=(await doc()).source.material,channel='height';
+  const slot=(await doc()).source.material,rgb=channel==='normal',components=rgb?3:1;
+  const samples=v=>[v,65535-v,v^0x4444].slice(0,components);
   const mode='clone',side=512;
   const start=0x7ef5,donor=0x135c,second=0x88ee;
   async function input(size,value,name){
     const pixels=new Uint16Array(size*size*4);
-    for(let i=0;i<pixels.length;i+=4)pixels.set([value,0xbeef,0,0],i);
-    if(size===side)pixels[4]=second;
-    const body=await sharp(pixels,{raw:{width:size,height:size,channels:4}}).toColourspace('rgb16').png().toBuffer();
+    for(let i=0;i<pixels.length;i+=4)pixels.set(samples(value),i);
+    if(size===side)pixels.set(samples(second),4);
+    const body=await sharp(pixels,{raw:{width:size,height:size,channels:4}}).toColourspace('rgb16')
+      .png({progressive:rgb&&size!==side}).toBuffer();
     const params=encodeURIComponent(JSON.stringify({revision:(await doc()).revision,name}));
     const r=await fetch(url+'/paint/assets?options='+params,{method:'POST',headers:{Origin:base,'Content-Type':'image/png'},body});
     if(!r.ok)throw Error((await r.text()).slice(0,180));
     return (await r.json()).asset.id;
   }
   const a=await input(side,start,'base.png'),b=await input(1024,donor,'donor.png');
-  const layout={size:side,tiles:[{number:1001,maps:{height:{asset:a}}},{number:1012,size:1024,maps:{height:{asset:b}}}]};
+  const layout={size:side,tiles:[{number:1001,maps:{[channel]:{asset:a}}},{number:1012,size:1024,maps:{[channel]:{asset:b}}}]};
   const r=await fetch(url+'/paint/commands',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
     body:JSON.stringify({revision:(await doc()).revision,operations:[{op:'textureLayout',layout:{[slot]:layout}}]})});
   if(!r.ok)throw Error((await r.text()).slice(0,240));
@@ -102,31 +104,31 @@ await withUVBrowser(async({base,project,page})=>{
     await updateStroke(doc,slot,channel,1001,3,{opacity:100},bridge,signal);
     return {painted,partial,hidden,smeared,resized,fresh,replayed:await pixels(),origin:edit.origin};
   },{project,slot,channel,mode});
-  for(const [name,scale] of [['painted',1],['partial',.37],['hidden',0],['smeared',.58]]){
+  const decode=async name=>{
     const png=Buffer.from(images[name],'base64');
     assert.equal(png[24],16);
-    const actual=await sharp(png).toColourspace('grey16').raw({depth:'ushort'}).toBuffer();
-    const expected=Buffer.alloc(side*side*2);
-    for(let i=0;i<side*side;i++)expected.writeUInt16LE(i===1?second:start,i*2);
+    return sharp(png).removeAlpha().toColourspace(rgb?'rgb16':'grey16').raw({depth:'ushort'}).toBuffer();
+  };
+  const fill=(buffer,i,values)=>values.forEach((v,c)=>buffer.writeUInt16LE(v,2*(i*components+c)));
+  for(const [name,scale] of [['painted',1],['partial',.37],['hidden',0],['smeared',.58]]){
+    const actual=await decode(name);
+    const expected=Buffer.alloc(side*side*components*2);
+    const base=samples(start);
+    for(let i=0;i<side*side;i++)fill(expected,i,i===1?samples(second):base);
     for(const [i,src,alpha] of [[2,donor,255],[3,second,255],[4,donor,127],[5,donor,255]]){
       const opacity=name==='smeared'?Math.round(257*alpha*scale)/65535:scale*alpha/255;
-      expected.writeUInt16LE(Math.round(start+(src-start)*opacity),i*2);
+      fill(expected,i,samples(src).map((v,c)=>Math.round(base[c]+(v-base[c])*opacity)));
     }
-    console.log(name,'donor',actual.readUInt16LE(4),'expected',expected.readUInt16LE(4));
+    console.log(channel,name,'donor',actual.readUInt16LE(4*components),'expected',expected.readUInt16LE(4*components));
     assert.equal(actual.compare(expected),0,name);
   }
-  const resized=await sharp(Buffer.from(images.resized,'base64')).toColourspace('grey16').raw({depth:'ushort'}).toBuffer();
-  assert.equal(resized.length,1024*1024*2);
-  console.log('resized',resized.readUInt16LE(0),'expected',donor);
-  assert.ok(new Uint16Array(resized.buffer,resized.byteOffset,resized.length/2).every(v=>v===donor));
+  const resized=await decode('resized'),colors=samples(donor);
+  assert.equal(resized.length,1024*1024*components*2);
+  console.log(channel,'resized',resized.readUInt16LE(0),'expected',donor);
+  assert.ok(new Uint16Array(resized.buffer,resized.byteOffset,resized.length/2).every((v,i)=>v===colors[i%components]));
   assert.deepEqual(images.origin,[1022,1023]);
-  resized.writeUInt16LE(0xaaaa,resized.length-4);
-  resized.writeUInt16LE(Math.round(donor+(65535-donor)*127/255),resized.length-2);
-  for(const mode of ['fresh','replayed']){
-    const data=Buffer.from(images[mode],'base64');
-    assert.equal(data[24],16);
-    const pixels=await sharp(data).toColourspace('grey16').raw({depth:'ushort'}).toBuffer();
-    assert.equal(pixels.compare(resized),0,mode);
-  }
-  console.log('PASS M-01 cropped height stroke and full layer replay agree at all 1,048,576 samples');
+  fill(resized,1024**2-2,colors.map(()=>0xaaaa));
+  fill(resized,1024**2-1,colors.map(v=>Math.round(v+(65535-v)*127/255)));
+  for(const mode of ['fresh','replayed'])assert.equal((await decode(mode)).compare(resized),0,mode);
+  console.log('PASS M-01 cropped',channel,'stroke and full layer replay agree at all 1,048,576 pixels');
 });
