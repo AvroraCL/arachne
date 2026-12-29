@@ -151,6 +151,8 @@ function inspector(ctx,s){
         }
         n.dataset.scrubNumber='';n.dataset.scrubSpeed='.01';const cell=el('div','motion-key-field');
         const dot=button(name+' 独立关键帧',()=>s.toggleChannel(index),'motion-dot','◇');
+        cell.dataset.motionAxis=index;
+        dot.title=n.title=name+'　I 插入或更新当前分量，Alt I 删除当前分量的关键帧';
         n.dataset.flow='motion.'+kind+'.'+index;dot.dataset.flow=n.dataset.flow+'.key';
         cell.append(n,dot);inputs.push([n,index,dot]);field(body,name,cell);
       }

@@ -485,6 +485,11 @@ export function createSession(project,getView,error,previewPending){
       return write(next,opts.at??frame,selected);
     }catch(e){error(e);}
   }
+  function removeChannel(index){
+    const k=key();
+    if(!k||!hasChannel(k,index)||protect())return;
+    return batchEdit({remove:true},new Set([keyId(current,frame,index)]));
+  }
   function marker(remove=false){
     const list=clip.markers||[],old=list.find(m=>m.frame===frame);
     const name=remove?'':prompt('时间标记名称',old?.name||'标记 '+frame)?.trim();
@@ -517,11 +522,29 @@ export function createSession(project,getView,error,previewPending){
       }
       if(area?.contains(sheet.canvas))editor=sheet;
     }
-    const local=area?.matches('[data-editor="timeline"],[data-editor="motion"]');
-    if(!local&&(!document.querySelector('[data-workspace="animation"]')||area&&area.dataset.editor!=='viewport'))return;
+    const local=area?.dataset.editor==='timeline';
+    const inspector=area?.dataset.editor==='motion';
+    if(!local&&!inspector&&(!document.querySelector('[data-workspace="animation"]')||area&&area.dataset.editor!=='viewport'))return;
     if((!area||e.key===' ')&&target.closest?.('button,summary,[role=button]'))return;
     const k=e.key.toLowerCase();
     const mod=e.ctrlKey||e.metaKey;
+    if(inspector){
+      // The inspector has no selection of its own. Never promote a key here
+      // to a whole-animation edit, even with a focused graph behind it.
+      if(!mod&&!e.shiftKey&&(k==='i'||e.code==='KeyI')){
+        const field=area.querySelector('[data-motion-axis]:hover')||target.closest?.('[data-motion-axis]');
+        e.preventDefault();e.stopImmediatePropagation();
+        if(field&&area.contains(field)&&!e.repeat&&!field.querySelector('input:disabled')){
+          const axis=Number(field.dataset.motionAxis);
+          if(e.altKey)removeChannel(axis);else save([axis]);
+        }
+        return;
+      }
+      if(!mod&&['delete','backspace','a'].includes(k)){
+        e.preventDefault();e.stopImmediatePropagation();return;
+      }
+      if(!['escape',' ','arrowup','arrowdown','arrowleft','arrowright'].includes(k))return;
+    }
     let shortcut;
     if(e.altKey){
       if(!local||mod||e.shiftKey||!(k==='a'||e.code==='KeyA'))return;
@@ -611,9 +634,8 @@ export function createSession(project,getView,error,previewPending){
     },
     toggleChannel(i){
       if(protect())return;
-      if(!draft&&key()&&hasChannel(key(),i)){
-        batchEdit({remove:true},new Set([keyId(current,frame,i)]));
-      }else save([i]);
+      if(!draft&&key()&&hasChannel(key(),i))removeChannel(i);
+      else save([i]);
     },
     seek(n){if(!exporting){stop();seek(n);}},
     boundary(direction){
