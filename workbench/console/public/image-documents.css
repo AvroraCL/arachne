@@ -231,8 +231,8 @@
 .document-layout-options .workspace-range-field>.workspace-range-value{
   padding-inline:3px;font-size:12px;
 }
-@container (max-width:1220px){
-  .document-tool-options:has(:is(.document-layout-options,.document-pen-options):not([hidden])){
+@container (max-width:1320px){
+  .document-tool-options:has(:is(.document-layout-options,.document-pen-options,.document-selection-transform):not([hidden])){
     gap:4px;padding-inline:5px;
     & .document-current-tool{min-width:0;width:auto;padding-inline-end:5px}
     & .document-edit-target{font-size:0;gap:0;padding-inline:5px}
@@ -243,6 +243,26 @@
   }
 }
 .document-layout-options .area-icon-button[aria-pressed=true]{background:var(--chrome-accent,#4772b3);color:#fff}
+#workspace .document-tool-parameters>.document-selection-transform{gap:4px}
+#workspace .document-selection-transform>label{gap:3px}
+/* Leave a usable parameter strip when the layer panel narrows the editor.
+   Keep one stage height across tools so a gesture cannot shift the canvas. */
+@container (max-width:880px){
+  #workspace .document-tool-options{
+    grid-template-columns:auto minmax(0,1fr) minmax(0,max-content);
+    grid-template-rows:var(--chrome-control) auto;
+    height:auto;gap:2px 5px;padding:3px 6px 2px;
+  }
+  #workspace .document-tool-options>.document-current-tool{grid-area:1/1;min-width:0;width:auto;padding-inline-end:5px}
+  #workspace .document-tool-options>.document-edit-target{grid-area:1/2;max-width:100%;min-width:0;justify-self:start;overflow:hidden}
+  #workspace .document-tool-options>.document-view-options{
+    grid-area:1/3;min-width:0;overflow-x:auto;scrollbar-width:none;gap:1px;padding-inline-start:3px;
+  }
+  #workspace .document-view-options>*{flex:none}
+  #workspace .document-view-options>button{padding-inline:3px}
+  #workspace .document-view-options .document-fit-label{display:none}
+  #workspace .document-tool-options>.document-parameter-strip{grid-area:2/1/3/-1}
+}
 .document-layout-handles[data-transforming] .document-layout-handle[hidden]{display:none}
 .document-image-stage[data-image-move] .area-selection-overlay{pointer-events:none}
 .document-image-stage:is([data-gradient-tool],[data-fill-tool],[data-shape-tool])>canvas{cursor:crosshair}

@@ -111,5 +111,28 @@ await withUVBrowser(async({base,project,page,data})=>{
   assert.match(await readout.textContent(),/原点 X: .* Y: .* px/);
   await page.keyboard.press('Escape');await end();
   console.log('PASS M-01 hidden rulers have no deletion strip, drag hints match release and both origin coordinates fit');
+  await page.setViewportSize({width:790,height:790});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await canvas.press(mod+'+a');
+  const before=await stage.boundingBox();
+  await ed.getByRole('button',{name:'变换选区边界',exact:true}).click();
+  const parameters=ed.locator('.document-tool-parameters');
+  const apply=parameters.getByRole('button',{name:'应用',exact:true});
+  const showApply=()=>apply.evaluate(button=>{
+    const strip=button.closest('.document-tool-parameters').getBoundingClientRect();
+    const rect=button.getBoundingClientRect();
+    return rect.left>=strip.left-1&&rect.right<=strip.right+1;
+  });
+  assert.deepEqual(await stage.boundingBox(),before,'switching tools should not shift the canvas');
+  assert.ok(await parameters.evaluate(el=>el.clientWidth>400));
+  await shot('drawing-transform-narrow');
+  await ed.getByRole('button',{name:'下一组工具参数',exact:true}).click();
+  assert.ok(await showApply());
+  await shot('drawing-transform-narrow-actions');
+  await page.setViewportSize({width:1570,height:940});
+  await ed.getByRole('button',{name:'下一组工具参数',exact:true}).waitFor({state:'hidden'});
+  assert.ok(await showApply());
+  await apply.click();
+  console.log('PASS M-01 narrow drawing parameters remain reachable and regular-width transforms expose actions');
   assert.equal((await read()).revision,initial.revision);
 });

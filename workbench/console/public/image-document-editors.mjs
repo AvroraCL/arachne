@@ -1267,6 +1267,7 @@ export function createDocumentEditor(ctx,bridge){
   elements['uv-selection-feather']=featherInput;
   elements['uv-selection-options'].prepend(selectionModes,wandOptions,rangeOptions,featherLabel);
   const transformOptions=elements['uv-transform-options'];
+  transformOptions.classList.add('document-selection-transform');
   // A pointer toggle belongs to the current transform. Return Enter and
   // Escape to the stage, while leaving keyboard navigation on the control.
   for(const id of ['uv-flip-x','uv-flip-y','uv-transform-copy']){
