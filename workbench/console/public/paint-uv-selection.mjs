@@ -36,6 +36,14 @@ function finishedShape(region,state){
   return transformUVSelection(region,{offset:[0,0],scale:[1,1],angle:0,pivot:[0,0]},state.canvasRect,true);
 }
 
+// The renderer includes samples by pixel center. A one-column flip must
+// keep that column fixed even if the pointer landed between grid lines.
+function pixelExtent(bounds){
+  const side=resolution*2;
+  const edges=bounds.map(value=>Math.ceil(value*side-.5)/side);
+  return edges[2]>edges[0]&&edges[3]>edges[1]?edges:bounds;
+}
+
 function moveVector(region,offset,state){
   if(!hairlineBounds(region,state))return offsetUVSelection(region,offset);
   return transformUVSelection(region,{offset,scale:[1,1],angle:0,pivot:[0,0]},state.canvasRect,true);
@@ -163,9 +171,10 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
     return draft&&(draft.angle!==0||draft.offset.some(n=>n!==0)||draft.scale.some(n=>n!==1));
   }
   function operation(){
-    const {offset,scale,angle,copy,owner,region}=draft;
+    const {offset,scale,angle,copy,owner,region,editRect}=draft;
     if(owner.image)return {op:'update',id:owner.id,patch:selectionImagePatch(draft)};
-    return {op:'transformUV',id:owner.id,transform:{rect:region.rect,...uvShapePayload(region),offset,scale,angle,copy,
+    return {op:'transformUV',id:owner.id,transform:{rect:editRect??region.rect,...uvShapePayload(region),offset,scale,angle,copy,
+      ...(editRect?{pivot:center(region.rect)}:{}),
       ...(owner.imageDocumentId?{interpolation:'linear'}:{})}};
   }
   function draftAngle(state){return (state.owner.image?.rotation??0)+state.angle;}
@@ -393,9 +402,10 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
     }
     if(!activate())return false;
     const target=boundary?{...state,image:null}:state;
-    const extent=boundary&&hairlineBounds(selected,state);
+    const extent=selected&&hairlineBounds(selected,state);
     draft={owner:target,region:target.image?{rect:selectionImageBounds(target.image)}:
-      extent?{...selected,rect:extent}:selected,boundary,
+      extent?{...selected,rect:boundary?extent:pixelExtent(extent)}:selected,
+      editRect:extent?selected.rect:null,boundary,
       selectionTool:tool,offset:[0,0],scale:[1,1],angle:0,copy:false};
     tool='transform';
     render();

@@ -56,6 +56,12 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   const fill=()=>action('填充').click();
   await line(0);await size('1 × 40');
   await boundary('Escape');await edit(fill,[0]);
+  // The command still needs a padded culling rectangle. Its center can be
+  // a full column away from the selected sample at a fractional canvas origin.
+  await button('变换选区内容').click();await button('水平翻转').click();
+  await page.screenshot({path:path.join(process.env.ARACHNE_WORKSPACE_SCREENSHOTS||data,'drawing-hairline-flip.png')});
+  await edit(()=>stage.press('Enter'),[0]);
+  await line(0);await size('1 × 40');
   await boundary('Enter');await edit(fill,[0,3]);
   await canvas.press('ArrowRight');
   await page.keyboard.down('Shift');await line(10);await page.keyboard.up('Shift');
@@ -75,5 +81,5 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   page.off('request',observe);
   assert.deepEqual(commands,[],'dragging after mask undo must not paint over the active pixel layer');
   await edit(()=>canvas.press(mod+'+Shift+z'),[0,3]);
-  console.log('PASS M-01 native 8K marquee, numeric edits, nudge, Shift union, 16-bit mask and undo/redo');
+  console.log('PASS M-01 native 8K marquee, single-column flip, numeric edits, nudge, Shift union, 16-bit mask and undo/redo');
 });
