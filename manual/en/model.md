@@ -205,11 +205,14 @@ The workbench keeps the original mesh if a shorter array would remove an edited 
 
 ## Arrange and scatter geometry
 
-Select a mesh and open Object → Deform and Simplify → Geometry Nodes. Nodes run from top to bottom. Add nodes with + and reorder them with the arrows. A ring followed by a line makes a row of rings.
+Select a mesh and open Object → Deform and Simplify → Geometry Nodes. Follow the green links from Group Input to Group Output. Select the Linear Array header and press Shift+A to insert Join Geometry. Drag the green socket on Group Input to Geometry B to include the original with the array. Insert a Transform after the array to move its first copy away from the original.
 
-To scatter parts, remove the default array, add Surface Scatter and choose a different visible mesh. Sampling follows triangle area. Add Randomize for rotation and scale variation. Identical seeds, geometry and node order reproduce the layout.
+- Drag headers to move nodes or drag empty space to box select. Pan with the middle mouse button, zoom with the wheel and press Home to frame all nodes. Right-click a socket to disconnect. Ctrl+Z undoes an edit. Green circles carry geometry and gray diamonds carry numeric fields.
+- Connect Normal Z from Read Attribute and a Value of 0.9 to inputs A and B of Math. Choose Greater Than and feed the result to Selection on Extrude Faces to affect upward faces. Fields can also control vertex offsets or instance scale. Boolean takes a cutter from another branch or a scene object. Inspect narrow extruded faces before subdividing.
+- Connect Surface Scatter between the input and output. Choose a different visible mesh. Count controls the number of area-weighted candidates. Density and minimum spacing can reduce the final count. Connect Normal Z to Density to favor upward surfaces. Enable Align to Normal and keep the seed fixed for repeatable layouts.
+- Click the circle on a node header to preview intermediate geometry. Inspect samples of vertices, faces and UVs on the first instance. Timings include the fields each node uses. Apply always writes Group Output. You can preview an upstream node before finishing the graph.
 
-Preview the face count and paint layers, then apply. Press F9 to revise the modifier. Save and Load exchange a JSON chain of parameters. Choose a new surface when switching projects. New chains share mesh instances by default. Editing one instance separates it from the others. Turn this off to produce one editable mesh or to use an object with children or skinning. Keep the count unchanged if later edits depend on instance IDs.
+Reopen the graph from Object → Modifier Stack. Save and Load exchange JSON graphs and accept earlier node chains. Choose a new target when changing projects. Shared instances use one static mesh until edited separately. Disable sharing for a single editable mesh or an object with children. Keep the count unchanged if later operations reference the copies.
 
 Changing array count and spacing remaps selections by source and copy order. If a copy disappears, review the reported step and material slot. For a partially recoverable inset or extrusion, choose to replay only surviving faces and preview before applying. Fully missing or ambiguous selections require a fresh selection.
 

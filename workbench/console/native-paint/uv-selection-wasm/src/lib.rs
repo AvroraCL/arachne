@@ -131,6 +131,7 @@ mod geometry_mask_links;
 mod model_tools;
 mod modifier_order;
 mod geometry_nodes;
+mod geometry_graph;
 mod mesh_material;
 mod model_state;
 mod model_upload;
@@ -880,6 +881,12 @@ mod wasm {
     pub unsafe extern "C" fn plan_arrangement(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::arrangement::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn geometry_graph(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::geometry_graph::process(bytes))
     }
 
     #[no_mangle]
@@ -2079,7 +2086,7 @@ mod wasm {
         transform: *const [f64; 55], radius: f64, kind: u32,
     ) {
         let points = unsafe { std::slice::from_raw_parts_mut(positions, count) };
-        let extra = unsafe { std::slice::from_raw_parts(extra, if kind == 6 { count * 3 } else { count }) };
+        let extra = unsafe { std::slice::from_raw_parts(extra, if kind == 6 { count * 3 } else if kind >= 8 { count * 4 } else { count }) };
         super::model_smoothing::deform::apply(points, extra, unsafe { &*transform }, radius, kind);
     }
 

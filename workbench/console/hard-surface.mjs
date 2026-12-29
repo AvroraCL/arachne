@@ -7,7 +7,8 @@ import {modifierFlags,displayNodes} from './public/modifier-display.mjs';
 import {updateLevels,applyLevels} from './mesh-multires.mjs';
 import {quadPatch} from './mesh-quad-patch.mjs';
 import {repeatPreview,previewIndexedCopies,previewGeometry} from './mesh-preview.mjs';
-import {matrixOf,planInstances,shareInstances} from './geometry-nodes.mjs';
+import {evaluateGraph} from './geometry-graph-eval.mjs';
+import {matrixOf,planInstances,shareInstances,realizeInstances} from './geometry-nodes.mjs';
 import {makePrivate} from './mesh-material.mjs';
 import {rebindStep} from './mesh-rebind.mjs';
 import {capacity} from './public/uv-selection-geometry.mjs';
@@ -190,7 +191,8 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
   if(type==='weld'&&(!vertices?.length||!Number.isFinite(mm)||mm<=0))throw Error('请选择顶点并输入大于零的合并距离');
   const uniqueMaterial=operation.uniqueMaterial===true;
   const op={type,node,primitive,triangles:selection,edge,vertices,mm,factor,count,axis,cutter,segments,uniqueMaterial,uvLayout:4};
-  Object.assign(op,modifierParameters(operation));
+  const params=modifierParameters(operation,request.preview?request.geometryViewer:undefined);
+  Object.assign(op,params);
   if(modifiers.includes(type)){
     const flags=modifierFlags(operation.display??steps[index]?.display);
     if(flags)op.display=flags;
@@ -289,7 +291,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     const rowEdit=preservesRows(old,{...op,disabled:operation.disabled===true},request.move)&&stableTail(steps,index);
     const stable=rowEdit||type==='setNormals'||type==='weightedNormals'&&!request.move||type==='inset'&&!!old.individual===!!op.individual||type==='loop'&&(count??1)===(old.count??1)||type==='extrude'&&(old.method??'region')===op.method&&Math.sign(mm)===Math.sign(old.mm);
     collectDependencies(steps,index,rebind,stable);
-    steps[index]={...old,mm,factor,count,axis,cutter,segments,uniqueMaterial,...modifierParameters(operation)};
+    steps[index]={...old,mm,factor,count,axis,cutter,segments,uniqueMaterial,...params};
     if(op.materialStep)steps[index].materialStep=op.materialStep;
     else if(!uniqueMaterial)delete steps[index].materialStep;
     if(type==='vertexBevel')steps[index].roundCorners=true;
@@ -763,7 +765,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
   }
   const materialFragments=new Map();
   let selectedFaces,selectedVertices,selection,mergedCount,bevelMm,copies,materialCopies,temporaryUV,bindingFrames;
-  let sharedFaces,isolatedUV;
+  let sharedFaces,isolatedUV,geometryDebug;
   const hasProvisionalCharts=()=>{
     for(const {mesh} of changed.values())if(mesh?.temporaryUV)return true;
   };
@@ -948,33 +950,58 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       if(step===steps.length-1)selection={node:op.node,parts};
       continue;
     }
-    if(op.type==='geometryNodes'&&(op.shared||binary&&request.gpuInstances&&request.preview&&
+    if(op.type==='geometryNodes'&&(op.graph?.version===2||op.shared||binary&&request.gpuInstances&&request.preview&&
       step===steps.length-1&&!display&&!capture&&!frames.some(f=>f.at>step)&&[...changed.values()].every(p=>p.node===op.node))){
       const node=op.node,count=primitiveCount(node);
       const dirty=Array.from({length:count},(_,i)=>changed.has(node+':'+i));
       const inputs=Array.from({length:count},(_,i)=>part(node,i));
-      const transforms=planInstances(inputs,op,{doc,primitiveCount,hidden,
-        part:(n,i)=>changed.get(n+':'+i)?.mesh??loadPart(file,n,i)});
-      if(op.shared&&(step<steps.length-1||frames.some(f=>f.at>step))&&op.instanceCount!==transforms.length)
+      const ctx={doc,primitiveCount,hidden,copyCage,transform,indexSelection,reserveAtlas,
+        traceStep:rebind.size?step:null,inspect:request.preview&&step===requestedStep&&!capture,
+        part:(n,i)=>changed.get(n+':'+i)?.mesh??loadPart(file,n,i)};
+      const graph=op.graph?.version===2,viewing=graph&&ctx.inspect&&request.geometryViewer!=null;
+      let transforms;
+      if(graph){
+        if(inputs.some(m=>m.channelNames?.some(k=>k.startsWith('$morph_'))))throw Error('请先将形态键转换为静态副本');
+        if(viewing)ctx.viewer=request.geometryViewer;
+        const result=await evaluateGraph(inputs,op,ctx);
+        if(result.debug)geometryDebug=result.debug;
+        transforms=result.transforms;
+        if(result.meshes!==inputs){
+          result.meshes.forEach((m,i)=>{
+            dirty[i]=true;Object.assign(inputs[i],m);
+            finishAtlas(node,inputs[i]);indexSelection(inputs[i]);
+          });
+          const total=primitiveCount(node);
+          for(let i=count;i<total;i++){inputs.push(part(node,i));dirty.push(true);}
+        }
+      }else transforms=planInstances(inputs,op,ctx);
+      if(!viewing&&op.shared&&(step<steps.length-1||frames.some(f=>f.at>step))&&op.instanceCount!==transforms.length)
         throw Error('共享实例数量变化会影响后续物体编号，请先处理后续步骤');
-      if(op.shared)op.instanceCount=transforms.length;
-      if(binary&&request.gpuInstances&&request.preview&&!display&&!capture&&step===steps.length-1&&
-         !frames.some(f=>f.at>step)&&[...changed.values()].every(p=>p.node===node)){
+      if(!viewing&&op.shared)op.instanceCount=transforms.length;
+      if(binary&&request.gpuInstances&&request.preview&&!display&&!capture&&(viewing||step===steps.length-1&&
+         !frames.some(f=>f.at>step)&&[...changed.values()].every(p=>p.node===node))){
         const matrices=new Float32Array(transforms.length*16);
         transforms.forEach((t,i)=>matrixOf(t).toArray(matrices,i*16));
         const visibleParts=inputs.map((mesh,primitive)=>({node,primitive,replaceNode:true,
           materialName:doc.materials?.[mesh.material]?.name,packed:{
             ...previewGeometry({...mesh,affected:null},true,true),matrices}}));
-        return {steps,visibleParts,faceCount:inputs.reduce((n,m)=>n+m.faces.size,0)*transforms.length};
+        return {steps,visibleParts,geometryDebug,isolatedUV,faceCount:inputs.reduce((n,m)=>n+m.faces.size,0)*transforms.length};
       }
       if(op.shared&&(!request.preview||step<steps.length-1||frames.some(f=>f.at>step))){
         if(step===steps.length-1)sharedFaces=inputs.reduce((n,m)=>n+m.faces.size,0)*transforms.length;
         // Keep pristine attributes (including tangents) and the original GLB
         // buffer for read-only slots. Only bake upstream edits.
         dirty.forEach((edited,i)=>{if(!edited)changed.delete(node+':'+i);});
-        if(dirty.some(Boolean))makePrivate(file,node,changed,count);
+        if(dirty.some(Boolean))makePrivate(file,node,changed,inputs.length);
         const created=shareInstances(doc,node,transforms);
         if(step===requestedStep)copies=created;
+        if(step===steps.length-1)selection={node,object:true};
+        continue;
+      }
+      if(graph){
+        if(inputs.reduce((n,m)=>n+m.faces.size,0)*transforms.length>capacity.faces)throw Error('实体化超过面数预算');
+        realizeInstances(inputs,transforms,ctx);
+        inputs.forEach(indexSelection);
         if(step===steps.length-1)selection={node,object:true};
         continue;
       }
@@ -1193,7 +1220,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
   if(display)return {faceCount,visibleParts:visibleParts.filter(p=>overrides.has(p.node)).map(p=>({...p,mesh:{...p.mesh,affected:null}}))};
   if(independent&&!hit)cacheIndependentParts(session,bytes,request,activeNode,visibleParts,selection);
   if(!uvEdit&&requestedStep===steps.length-1)temporaryUV=hasProvisionalCharts();
-  if(request.preview)return {faceCount,mergedCount,bevelMm,steps,selection,visibleParts,isolatedUV,temporaryUV};
+  if(request.preview)return {faceCount,mergedCount,geometryDebug,bevelMm,steps,selection,visibleParts,isolatedUV,temporaryUV};
   // Reject ambiguous alternate topologies before writing a project. A later
   // edit by row number must never silently address another vertex.
   for(const [i,s] of steps.entries()){

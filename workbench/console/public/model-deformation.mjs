@@ -30,11 +30,33 @@ export function editIslands(primitives,seeds){
 
 // The Rust plan is built once per gesture. Every preview starts from the same
 // position buffer, including after reversing direction or shrinking the radius.
-export function createDeformation({context,primitives,seeds,mode,edit,release}){
+export function createDeformation({context,primitives,seeds,mode,edit,release,origins,center}){
   const groups=editIslands(primitives,seeds);
   if(!groups.length)throw Error('请先选择可见网格元素');
   if(groups.length>1&&mode.endsWith('Slide'))throw Error('请逐个物体滑移');
-  const plans=groups.map(g=>modelDeformPlan(g.primitives,g.seeds,mode,g.primitives[0].object.matrixWorld));
+  const islands=origins&&Map.groupBy(origins,part=>part.mesh);
+  const plans=groups.map(g=>{
+    const world=g.primitives[0].object.matrixWorld;
+    const plan=modelDeformPlan(g.primitives,g.seeds,mode,world);
+    if(!islands)return plan;
+    // Rust reports the nearest source vertex, shared across UV seams. Source
+    // IDs are object-local, so never look them up outside this owner.
+    const shifts=new Map(),inverse=world.clone().invert();
+    const anchor=center.clone().applyMatrix4(inverse);
+    for(const {mesh,topology} of g.primitives){
+      for(const part of islands.get(mesh)??[]){
+        const shift=part.origin.clone().applyMatrix4(inverse).sub(anchor);
+        for(const i of part.vertices)shifts.set(topology.vertices[i],shift);
+      }
+    }
+    for(const t of plan.targets){
+      const n=t.vertices.length,extra=new Float64Array(n*4);
+      extra.set(t.distances);
+      for(let i=0;i<n;i++)shifts.get(t.seeds[i]).toArray(extra,n+i*3);
+      t.distances=extra;
+    }
+    return plan;
+  });
   const targets=plans.flatMap(p=>p.targets),rails=plans[0].rails;
   const byId=new Map(primitives.map(p=>[p.mesh,p.object]));
   const roots=[],frames=targets.map(({mesh,vertices,positions,tracks,distances})=>{
@@ -44,7 +66,7 @@ export function createDeformation({context,primitives,seeds,mode,edit,release}){
     roots.push(object);
     return {mesh,object,world,inverse,tracks,vertices,frame,geometry:object.geometry,
       source:new Float64Array(positions),positions:new Float64Array(positions),
-      extra:rails.length?new Float64Array(positions.length):new Float64Array(distances)};
+      extra:rails.length?new Float64Array(positions.length):islands?distances:new Float64Array(distances)};
   });
   function write(f,final=false){
     const geometry=edit(f.object);
@@ -90,7 +112,7 @@ export function createDeformation({context,primitives,seeds,mode,edit,release}){
         pivot.toArray(f.frame,48);axis.toArray(f.frame,51);
         f.frame[54]=angle>Math.PI?angle-2*Math.PI:angle;
       }
-      applyModelDeform(f.source,f.extra,f.frame,radius,curve,f.positions);
+      applyModelDeform(f.source,f.extra,f.frame,radius,islands?curve+8:curve,f.positions);
       write(f);
     }
     context.updateModelBounds(roots);
