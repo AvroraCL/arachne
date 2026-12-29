@@ -14,7 +14,7 @@ import {preparePaintGeometry} from './project-model.mjs';
 // output size from the request, and do not rebuild shared scene geometry.
 function tileInput(doc,{textureSet,channel,tile,inspectionPixels,strokeBase}){
   const scalar=channelSpecs[channel].type==='scalar';
-  if(!Number.isInteger(tile)||inspectionPixels!==undefined||(!scalar&&strokeBase===true)||
+  if(!Number.isInteger(tile)||inspectionPixels!==undefined||
     (textureSet!==undefined&&typeof textureSet!=='string'))throw Error('需要已登记的瓦片');
   const layout=textureLayout(doc,textureSet??doc.source.material);
   const page=layout.tiles.find(t=>t.number===tile);

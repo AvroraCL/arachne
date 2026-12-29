@@ -2,6 +2,7 @@ import {bandRows,pbrStride,readMaterialBands} from './material-frame.mjs';
 import {reduceMaterial} from './uv-selection-geometry.mjs';
 import {textureLayout,readTile,tileMap,tileSize} from './texture-layout.mjs';
 import {channelSpecs,textureInk} from './paint-channels.mjs';
+import {rgbBitmap} from './texture-scalar-bitmap.mjs';
 
 function toPng(canvas){
   return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error('无法写入 PNG')),'image/png'));
@@ -43,9 +44,16 @@ export function bitmapForTile(blob,channel,{crop=[],...options}={}){
   return createImageBitmap(blob,...crop,options);
 }
 
+// The material's RGB page is independent of opacity. Only the background
+// and clone donors use this path. Strokes and masks still use their alpha.
+export function bitmapForBase(blob,channel,options){
+  return channelSpecs[channel].type==='color'?rgbBitmap(blob,options):bitmapForTile(blob,channel,options);
+}
+
 export async function tilePng(doc,name,number,channel,signal,strokeBase){
   const layout=textureLayout(doc,name),{tiles}=layout,size=tileSize(layout,number);
-  const map=tileMap(tiles.find(t=>t.number===number),channel);
+  const tile=tiles.find(t=>t.number===number);
+  const map=strokeBase?{asset:tile.layers.find(l=>l.channel===channel).source}:tileMap(tile,channel);
   const asset=map?.asset&&doc.paint.assets[map.asset];
   if(asset&&channelSpecs[channel].type!=='scalar'&&asset.width===size&&asset.height===size)
     return readTile(doc.id,map.asset,signal);

@@ -1,5 +1,5 @@
 import {tileSize,textureLayout} from './texture-layout.mjs';
-import {bitmapForTile} from './texture-output.mjs';
+import {bitmapForBase} from './texture-output.mjs';
 import {fullStrokeSurface,pageCanvas} from './texture-layers.mjs';
 
 // Defer reading donors until appendStroke knows the precision of the base.
@@ -36,7 +36,7 @@ async function repairCanvas(layout,channel,{number,runs},mode,signal,read,alloca
   const image=ctx.createImageData(right-left+1,bottom-top+1),out=image.data;
   for(const [id,{x0,y0,x1,y1,n}] of pages){
     signal.throwIfAborted();
-    const src=await bitmapForTile(await read(id),channel,{crop:[x0,y0,x1-x0+1,y1-y0+1]});
+    const src=await bitmapForBase(await read(id),channel,{crop:[x0,y0,x1-x0+1,y1-y0+1],signal});
     const crop=pageCanvas(src.width,src.height);
     try{
       const c=crop.getContext('2d',{willReadFrequently:true});

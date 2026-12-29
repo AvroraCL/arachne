@@ -1,6 +1,5 @@
 import {editStrokeStack,maxStrokePadding,readTile,tileMap,tileSize,textureLayout} from './texture-layout.mjs';
-import {bitmapForTile,tilePng} from './texture-output.mjs';
-import {channelSpecs} from './paint-channels.mjs';
+import {bitmapForBase,bitmapForTile,tilePng} from './texture-output.mjs';
 import {paintStrokeMask,scalarBrush} from './texture-scalar-brush.mjs';
 
 export function pageCanvas(width,height=width){
@@ -23,8 +22,8 @@ export function strokeSurfaces(){
     return fullStrokeSurface(side);
   };
 }
-async function draw(ctx,blob,channel){
-  const image=await bitmapForTile(blob,channel);
+async function draw(ctx,blob,channel,decode=bitmapForTile){
+  const image=await decode(blob,channel);
   try{ctx.drawImage(image,0,0,ctx.canvas.width,ctx.canvas.height);}
   finally{image.close();}
 }
@@ -87,7 +86,7 @@ export async function appendStroke(doc,slot,channel,number,overlay,mode,files,si
       // This canvas is encoded once, never displayed. Avoid allocating a
       // second GPU page and reading it back just to produce the PNG.
       const ctx=canvas.getContext('2d',{willReadFrequently:side>=2048});
-      await draw(ctx,base,channel);
+      await draw(ctx,base,channel,bitmapForBase);
       ctx.drawImage(overlay,...(edit.origin??[0,0]));
       edit.output=await save(files,canvas,name);
     }
@@ -133,8 +132,7 @@ export async function updateStroke(doc,slot,channel,number,index,change,bridge,s
   }
   const layers=editStrokeStack(previous,index,change);
   const files=[],edit={number,channel,index,...change};
-  const base=channelSpecs[channel].type==='scalar'
-    ?await tilePng(doc,slot,number,channel,signal,true):await read(previous[0].source);
+  const base=await tilePng(doc,slot,number,channel,signal,true);
   const brush=await scalarBrush(base,channel,side,signal);
   // Keep the same compositing context on a cache hit and a miss. Switching
   // Canvas backends can round a partially transparent stroke differently.
@@ -156,7 +154,8 @@ export async function updateStroke(doc,slot,channel,number,index,change,bridge,s
     return png(overlay);
   };
   try{
-    if(!brush)await draw(ctx,base,channel);
+    const active=layers.some(layer=>layer.visible&&layer.opacity);
+    if(active&&!brush)await draw(ctx,base,channel,bitmapForBase);
     if(change.mask){
       edit.mask=add(files,maskStroke?change.mask:await fittedMask(change.mask),'mask.'+number);
       layers[index].mask=files[edit.mask];
@@ -199,7 +198,7 @@ export async function updateStroke(doc,slot,channel,number,index,change,bridge,s
       ctx.globalAlpha=layer.opacity/100;
       ctx.drawImage(overlay,0,0);
     }
-    edit.output=add(files,brush?await brush.finish():await png(canvas),channel+'.'+number);
+    edit.output=add(files,!active?base:brush?await brush.finish():await png(canvas),channel+'.'+number);
     signal.throwIfAborted();
     await bridge.importProjectMaps(files,{id:doc.id,revision:doc.revision},{slot,channel,edits:[edit]});
     return true;
