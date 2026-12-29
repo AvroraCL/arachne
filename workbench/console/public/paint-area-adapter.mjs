@@ -663,7 +663,7 @@ export function setupPaintAreas(hooks){
     deliveryViewport:()=>targetViewport()?.viewport,
     showRenderCamera:(camera,followProject=true)=>targetViewport()?.showRenderCamera(camera,followProject)??false,
     drawRenderRegion:camera=>targetViewport()?.drawRenderRegion(camera)??false,
-    pickRenderFocus:camera=>targetViewport()?.pickRenderFocus(camera)??false,
+    pickRenderFocus:(camera,bookmarkId)=>targetViewport()?.pickRenderFocus(camera,bookmarkId)??false,
     get workspace(){return areas.name;},
     legacyKeyboard:event=>!!event.target.closest('#uv-view,#uv-transform-options,#surface-tools,.tool-rail')&&!!areas.active?.legacy,
     dispose(){clearTimeout(releaseTimer);areas.dispose();materialStrokes.dispose();registry.dispose();sharedPreview.dispose();inspectionPreview.dispose();}

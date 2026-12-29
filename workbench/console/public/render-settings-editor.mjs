@@ -1,6 +1,6 @@
 import {sameLighting} from './lighting-state.mjs';
 import {defaultExrSpace,fillExrSpaceSelect} from './render-exr-color.mjs';
-import {activeRenderBookmark,sameDeliveryCamera,renderBookmarkCommands,renderBookmarkLimit} from './paint-delivery-options.mjs';
+import {activeRenderBookmark,bookmarkOpticsCommands,sameDeliveryCamera,renderBookmarkCommands,renderBookmarkLimit} from './paint-delivery-options.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {cameraGuideSelect,cameraGuideIcon} from './render-camera-frame.mjs';
 import {createPropertyEditorFrame} from './property-editor.mjs';
@@ -61,7 +61,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
     const input=el('input');Object.assign(input,{type:'number',min:String(min),max:String(max),step:String(step)});
     const defaults=write===settings.setViewportSampling?viewportSamplingDefaults:
       write===editAppearance?renderAppearanceDefaults:write===editLighting?renderLightingDefaults:
-      write===setOptics?renderOpticsDefaults:null;
+      write===setOptics||write===editSelectedOptics?renderOpticsDefaults:null;
     if(Number.isFinite(defaults?.[key]))input.dataset.scrubDefault=String(defaults[key]);
     input.dataset.propertyKey=key;
     input.dataset.scrubNumber='';input.dataset.scrubSpeed=String(speed);input.setAttribute('aria-label',label);
@@ -790,21 +790,35 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   const cdOrtho=number(camLensSection,'orthoHeight','正交高度',.00001,1e6,.2,.00001,({orthoHeight})=>editSelectedCamera({orthoHeight}));
 
   const camDofSection=section('camera','cameraDof','景深',true);
-  const cdDofEnabled=check(camDofSection,'enabled','启用景深',({enabled})=>setOptics({enabled}));
+  async function editSelectedOptics(patch){
+    const info=currentCameraStatus;
+    if(!info||camDataPending||opticsPending)return;
+    if(!info.bookmark?.optics)return setOptics(patch);
+    const origin=project.origin();
+    if(!origin)return;
+    camDataPending=true;syncCameraData(info);
+    try{await project.commands(bookmarkOpticsCommands(project.document.paint,info.cameraId,patch),origin);}
+    catch(error){ctx.error(error);}
+    finally{camDataPending=false;refresh();}
+  }
+  const cdDofEnabled=check(camDofSection,'enabled','启用景深',editSelectedOptics);
   const cdDofFields=el('div','render-optics-fields');camDofSection.append(cdDofFields);
   const cdFocusMode=el('select');cdFocusMode.setAttribute('aria-label','景深对焦方式');
   cdFocusMode.append(new Option('相机目标点','target'),new Option('手动距离','distance'));
-  cdFocusMode.onchange=()=>void setOptics({focusMode:cdFocusMode.value});
+  cdFocusMode.onchange=()=>void editSelectedOptics({focusMode:cdFocusMode.value});
   row(cdDofFields,'对焦方式',cdFocusMode);
-  const cdFocusDistance=number(cdDofFields,'focusDistance','对焦距离',...renderOpticsFields.focusDistance,.05,.001,setOptics);
-  const cdFStop=number(cdDofFields,'fStop','光圈 F 值',...renderOpticsFields.fStop,.02,.01,setOptics);
+  const cdFocusDistance=number(cdDofFields,'focusDistance','对焦距离',...renderOpticsFields.focusDistance,.05,.001,editSelectedOptics);
+  const cdFStop=number(cdDofFields,'fStop','光圈 F 值',...renderOpticsFields.fStop,.02,.01,editSelectedOptics);
   const cdBlades=el('select');cdBlades.setAttribute('aria-label','景深光圈叶片');cdBlades.dataset.searchable='false';
   cdBlades.append(new Option('圆形','0'),...Array.from({length:14},(_,i)=>new Option(String(i+3),String(i+3))));
-  cdBlades.onchange=()=>void setOptics({blades:Number(cdBlades.value)});
+  cdBlades.onchange=()=>void editSelectedOptics({blades:Number(cdBlades.value)});
   row(cdDofFields,'光圈叶片',cdBlades);
   const cdPickFocusWrap=el('div','render-settings-camera-actions');cdPickFocusWrap.dataset.search='拾取对焦距离';
   const cdPickFocus=el('button','','在视口拾取对焦距离');cdPickFocus.type='button';
-  cdPickFocus.onclick=async()=>{try{await settings.pickFocus();}catch(error){ctx.error(error);}};
+  cdPickFocus.onclick=async()=>{
+    const entry=currentCameraStatus?.bookmark;
+    try{await settings.pickFocus(entry?.optics?entry.id:undefined);}catch(error){ctx.error(error);}
+  };
   cdPickFocusWrap.append(cdPickFocus);cdDofFields.append(cdPickFocusWrap);
 
   const camViewSection=section('camera','cameraDisplay','视口显示与机位',true);
@@ -896,18 +910,22 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
       btn.setAttribute('aria-pressed',String(Number.isFinite(focalMm)&&Math.abs(focalMm-targetMm)<1.2));
       btn.disabled=camDataPending;
     }
-    const optics=opticsPending?pendingOptics:settings.projectOptics?.(),optVals=optics||renderOpticsDefaults;
-    cdDofEnabled.checked=!!optics?.enabled;cdDofEnabled.disabled=opticsPending||!project.document;
+    const pin=currentCameraStatus.bookmark?.optics;
+    const optics=pin?(pin==='source'?null:pin):opticsPending?pendingOptics:settings.projectOptics?.();
+    const optVals=optics||renderOpticsDefaults,pending=camDataPending||opticsPending;
+    cdDofEnabled.checked=!!optics?.enabled;cdDofEnabled.disabled=pending||!project.document;
     cdDofFields.hidden=!optics?.enabled;
     cdFocusMode.value=optVals.focusMode;cdBlades.value=String(optVals.blades);
-    cdFocusMode.disabled=cdBlades.disabled=opticsPending;
+    cdFocusMode.disabled=cdBlades.disabled=pending;
     for(const control of [cdFocusMode,cdBlades])syncSelectMenu(control);
     for(const [k,input] of [['focusDistance',cdFocusDistance],['fStop',cdFStop]]){
-      input.disabled=opticsPending;
+      input.disabled=pending;
       if(!input.closest('.workspace-range-field')?.matches('[data-dragging],[data-editing]'))input.value=String(optVals[k]);
     }
     cdFocusDistance.closest('.render-settings-row').toggleAttribute('data-optics-inactive',optVals.focusMode!=='distance');
-    cdPickFocus.disabled=opticsPending||!settings.canUseViewport?.();
+    const inactive=pin&&activeRenderBookmark(project.document.paint)?.id!==currentCameraStatus.cameraId;
+    cdPickFocus.disabled=pending||!!inactive||!settings.canUseViewport?.();
+    cdPickFocus.title=inactive?'请先将此机位设为活动相机，再从视口拾取对焦距离':'';
 
     if(cdGuidesInput.value!==project.cameraGuideMode){cdGuidesInput.value=project.cameraGuideMode;syncSelectMenu(cdGuidesInput);}
     cdBookmarkPins.hidden=isMain;

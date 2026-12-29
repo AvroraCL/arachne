@@ -3,9 +3,10 @@ export function createCameraFocusGesture({host,origin,pick,commit,changed,error,
   overlay.className='camera-focus-overlay';overlay.tabIndex=-1;
   overlay.setAttribute('aria-label','拾取相机对焦距离');overlay.hidden=true;host.append(overlay);
   let active=null,pending=null,missed=false,disposed=false;
-  function arm(){
+  function arm(bookmarkId){
     if(pending||disposed)return false;
-    active=origin();if(!active)return false;
+    const snapshot=origin();if(!snapshot)return false;
+    active={snapshot,bookmarkId};
     missed=false;overlay.hidden=false;changed();overlay.focus({preventScroll:true});return true;
   }
   function cancel(){
@@ -17,8 +18,8 @@ export function createCameraFocusGesture({host,origin,pick,commit,changed,error,
     event.preventDefault();event.stopPropagation();
     const distance=pick(event.clientX,event.clientY);
     if(!Number.isFinite(distance)||distance<.001||distance>1e6){missed=true;changed();return;}
-    const snapshot=active;active=null;overlay.hidden=true;
-    pending=Promise.resolve().then(()=>commit(distance,snapshot)).catch(error).finally(()=>{
+    const {snapshot,bookmarkId}=active;active=null;overlay.hidden=true;
+    pending=Promise.resolve().then(()=>commit(distance,snapshot,bookmarkId)).catch(error).finally(()=>{
       pending=null;if(!disposed)changed();
     });
     changed();

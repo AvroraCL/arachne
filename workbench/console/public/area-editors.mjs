@@ -61,7 +61,7 @@ import {defaultLibraryMaterial,defaultBrushGraph} from './paint-library.mjs';
 import {createBrushBinding} from './paint-brush-binding.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {viewIcons} from './viewport-navigation-icons.mjs';
-import {sameDeliveryCamera,activeRenderBookmark,renderBookmarkCommands} from './paint-delivery-options.mjs';
+import {sameDeliveryCamera,activeRenderBookmark,bookmarkOpticsCommands,renderBookmarkCommands} from './paint-delivery-options.mjs';
 import {navigateView,navigationCommand} from './viewport-navigation.mjs';
 import {createViewportNavigation} from './viewport-navigation-bar.mjs';
 import {createViewportProjectViews} from './viewport-project-views.mjs';
@@ -948,9 +948,11 @@ export function registerAreaEditors(registry,bridge){
       changed:syncCameraFrame,error:ctx.error});
     const focusGesture=createCameraFocusGesture({host:view,signal,origin:project.origin,
       pick:(x,y)=>viewport.focusDistanceAt(x,y,project.document?.paint.renderVisibility),
-      commit:(focusDistance,origin)=>project.commands([{op:'renderOptics',optics:{
-        ...(project.document?.paint.renderOptics||renderOpticsDefaults),enabled:true,focusMode:'distance',focusDistance
-      }}],origin),changed:syncCameraFrame,error:ctx.error});
+      commit:(focusDistance,origin,bookmarkId)=>{
+        const paint=project.document.paint,patch={enabled:true,focusMode:'distance',focusDistance};
+        return project.commands(bookmarkId?bookmarkOpticsCommands(paint,bookmarkId,patch):
+          [{op:'renderOptics',optics:{...(paint.renderOptics||renderOpticsDefaults),...patch}}],origin);
+      },changed:syncCameraFrame,error:ctx.error});
     function syncNavIcon(control,icon){
       if(control.dataset.icon===icon)return;
       control.dataset.icon=icon;control.innerHTML=viewIcons[icon];
@@ -1224,15 +1226,16 @@ export function registerAreaEditors(registry,bridge){
       const key=JSON.stringify(camera);
       if(key!==projectCameraKey){regionGesture.cancel();focusGesture.cancel();projectCameraKey=key;viewport.applyCamera(camera);}
     }
-    async function armCameraTool(camera,gesture){
+    async function armCameraTool(camera,gesture,bookmarkId){
       const id=project.document?.id,key=JSON.stringify(camera);
       await Promise.all([regionGesture.settled(),focusGesture.settled()]);
       if(disposed||!shown||id!==project.document?.id||key!==JSON.stringify(project.document?.paint.renderCamera))return false;
+      if(bookmarkId&&activeRenderBookmark(project.document.paint)?.id!==bookmarkId)return false;
       if(!toggleCameraFrame(camera,true))return false;
-      return gesture.arm();
+      return gesture.arm(bookmarkId);
     }
     const drawRenderRegion=camera=>armCameraTool(camera,regionGesture);
-    const pickRenderFocus=camera=>armCameraTool(camera,focusGesture);
+    const pickRenderFocus=(camera,bookmarkId)=>armCameraTool(camera,focusGesture,bookmarkId);
     const cameraFrameObserver=new ResizeObserver(()=>{syncCameraFrame();marks.render();});
     cameraFrameObserver.observe(stage);
     const modeler=createPaintModeling(next=>{

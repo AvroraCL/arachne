@@ -205,9 +205,9 @@ export function setupPaintRenderSettings({
     if(!await areas().drawRenderRegion(camera))throw Error('请先结束当前视口操作');
     applyDeliveryPreferences({...workingDeliveryPreferences(),framing:'saved'});
   }
-  async function pickProjectFocus(){
+  async function pickProjectFocus(bookmarkId){
     const camera=await projectCameraForViewportTool();
-    if(!await areas().pickRenderFocus(camera))throw Error('请先结束当前视口操作');
+    if(!await areas().pickRenderFocus(camera,bookmarkId))throw Error('请先结束当前视口操作');
     applyDeliveryPreferences({...workingDeliveryPreferences(),framing:'saved'});
   }
 

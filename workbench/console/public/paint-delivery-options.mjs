@@ -1,6 +1,7 @@
 import {checkedLighting,lightingFields,retainedSky,sameLighting} from './lighting-state.mjs';
 import {worldDefaults,oceanDefault} from './world-texture.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
+import {checkRenderOptics,renderOpticsDefaults} from './render-optics.mjs';
 import {renderOptionsCatalog} from './render-limits.mjs';
 import {bakeMotionBatch,openMotionSampler,openRenderPreferences,prepareArchivedPaint,processRenderOptions} from './uv-selection-geometry.mjs';
 
@@ -59,6 +60,17 @@ export function sameDeliveryCamera(a,b){
 
 const differentLighting=(entry,paint)=>!!entry.lighting&&!sameLighting(entry.lighting,paint.renderLighting||renderLightingDefaults);
 const differentOptics=(entry,paint)=>!!entry.optics&&JSON.stringify(entry.optics)!==JSON.stringify(paint.renderOptics??'source');
+
+// A pinned 'source' means no explicit depth of field, even when the active
+// camera has custom optics. A pin belongs to its bookmark until activation.
+export function bookmarkOpticsCommands(paint,id,patch){
+  const entry=paint.renderBookmarks?.find(item=>item.id===id);
+  if(!entry?.optics)throw Error('机位或独立景深设置已变化，请重新编辑');
+  const optics=checkRenderOptics({...(entry.optics==='source'?renderOpticsDefaults:entry.optics),...patch});
+  const commands=[{op:'renderBookmark',action:'update',id,patch:{optics}}];
+  if(activeRenderBookmark(paint)?.id===id)commands.push({op:'renderOptics',optics});
+  return commands;
+}
 
 export function renderBookmarkCommands(entry,paint){
   const commands=[];
