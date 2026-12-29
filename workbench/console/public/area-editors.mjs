@@ -3629,11 +3629,13 @@ function createSceneEditor(ctx,animation){
     }
     if(keyName==='F2'&&!event.altKey){
       stop();
-      const anchor=colRow||lightRow||bookmarkRow||row||list,rect=anchor.getBoundingClientRect();
+      const anchor=colRow||lightRow||bookmarkRow||row||(event.target===list&&rowFor(id));
+      if(!anchor||event.repeat)return;
+      const rect=anchor.getBoundingClientRect();
       const target=colRow?{kind:'collection',id:colRow.dataset.sceneCollectionId}:lightRow?{kind:'light',id:lightRow.dataset.sceneLightId}:bookmarkRow?{kind:'bookmarkCamera',id:bookmarkRow.dataset.sceneCameraBookmark}:id;
-      contextMenu.open({preventDefault(){},stopPropagation(){},clientX:rect.x+30,clientY:rect.y+24},target,treeSelection,treeActive);
-      const renameBtn=host.querySelector('.scene-context-menu [aria-keyshortcuts="F2"]')||host.querySelector('.scene-context-menu [role=menuitem]');
-      renameBtn?.click();
+      contextMenu.open({preventDefault(){},stopPropagation(){},clientX:rect.x+30,clientY:rect.y+24},target,treeSelection??scene.selectedIds,activeId());
+      const renameBtn=host.querySelector('.scene-context-menu:popover-open [aria-keyshortcuts="F2"]:enabled');
+      if(renameBtn)renameBtn.click();else contextMenu.close();
       return;
     }
     if(!event.altKey&&(keyName==='Home'||event.shiftKey&&keyName.toLowerCase()==='a'||['NumpadAdd','NumpadSubtract'].includes(event.code))){
