@@ -1983,21 +1983,27 @@ export function createPaintModeling(report, project = {}) {
       if(!['vertex','edge','face'].includes(next))return false;
       const owner=objects.get(node),batch=[];
       if(parts.length&&(!owner||!isSelectable(owner)||!isVisible(owner)||!inLocalView(owner)))return false;
-      for(const {primitive,selected:rows} of parts){
-        const mesh=meshes.find(m=>ownerOf(m)===owner&&Number(m.userData.original.userData.modelingPrimitive?.split(':')[1])===primitive);
+      for(const {node:partNode=node,primitive,selected:rows} of parts){
+        const partOwner=objects.get(partNode);
+        if(!partOwner||!isSelectable(partOwner))return false;
+        if(partOwner!==owner&&(!selectedObjects.has(owner)||!selectedObjects.has(partOwner)))return false;
+        const mesh=meshes.find(m=>ownerOf(m)===partOwner&&Number(m.userData.original.userData.modelingPrimitive?.split(':')[1])===primitive);
         if(!mesh||!isVisible(mesh)||!inLocalView(mesh))return false;
         const count=mesh.geometry.attributes.position.count;
         const limit=next==='face'?(mesh.geometry.index?.count??count)/3:count;
         if(rows.some(i=>!Number.isSafeInteger(i)||i<0||i>=limit)||next==='edge'&&rows.length%2)return false;
         const topology=meshTopology(mesh),sources=topology?.vertices;
         const weld=next!=='face'&&(!sources||sources.some(id=>id<0))?welded(mesh):null;
-        batch.push({mesh,rows,topology,weld});
+        batch.push({mesh,rows,topology,weld,partOwner});
       }
-      if(parts.length&&owner!==object)assignObjectSelection('assign',[owner],owner);
+      if(parts.length&&owner!==object){
+        if(selectedObjects.has(owner))object=owner;
+        else assignObjectSelection('assign',[owner],owner);
+      }
       if(parts.length&&object!==owner)return false;
       selected.clear();element=next;
-      for(const {mesh,rows,topology,weld} of batch)
-        selected.addRows(mesh.userData.modelingMesh,owner.id,element,rows,topology,weld);
+      for(const {mesh,rows,topology,weld,partOwner} of batch)
+        selected.addRows(mesh.userData.modelingMesh,partOwner.id,element,rows,topology,weld);
       error='';selectionVersion++;updateSelection();return true;
     },
     deletion(ids){

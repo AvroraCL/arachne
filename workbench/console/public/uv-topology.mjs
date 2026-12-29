@@ -122,14 +122,18 @@ export function pairedUVSelection(mesh,selected,action){
 }
 
 export function modelSelectionFromUV(mesh,mode,selected,active){
-  // As in the 3D edit tools, a component edit has exactly one owner. An
-  // island selects its complete faces, never a box of overlapping UV points.
-  const nodes=new Set(Array.from(selected,id=>mesh.nodes[mesh.groups[mode][id][0]]));
-  const node=nodes.has(active)?active:[...nodes].at(-1)??active;
-  const parts=mesh.links.get(node)??[];
-  const uv=mode===3?[...new Set(mesh.triangles.filter(t=>selected.has(t.island)).map(t=>t.face))]:[...selected];
+  // An island selects complete faces. Split them by owner before resolving
+  // aliases so same-numbered primitives never borrow another object's rows.
   const kind=Math.min(mode,2);
-  return {node,mode:elements[kind],multiple:nodes.size>1,parts:uv.length?uvSelectionLink({mode:kind,parts,uv}).parts:[]};
+  const ids=mode===3?new Set(mesh.triangles.filter(t=>selected.has(t.island)).map(t=>t.face)):selected;
+  const owners=Map.groupBy(ids,id=>mesh.nodes[mesh.groups[kind][id][0]]);
+  const node=owners.has(active)?active:[...owners.keys()].at(-1)??active;
+  const multiple=owners.size>1,parts=[];
+  for(const [owner,uv] of owners){
+    const linked=uvSelectionLink({mode:kind,parts:mesh.links.get(owner)??[],uv});
+    for(const part of linked.parts)parts.push(multiple?{...part,node:owner}:part);
+  }
+  return {node,mode:elements[kind],multiple,parts};
 }
 
 function side(p,q,x,y){return (q[0]-p[0])*(y-p[1])-(q[1]-p[1])*(x-p[0]);}

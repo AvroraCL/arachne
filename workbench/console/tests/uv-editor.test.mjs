@@ -489,6 +489,8 @@ test('edit selection uses primitive identity, links both sides of a UV seam and 
   assert.deepEqual(back(2,2,3).parts,[{primitive:3,selected:[0,1]}]);
   assert.deepEqual(back(3,3).parts,[{primitive:3,selected:[1]}]);
   assert.equal(back(0,1,6).multiple,true);
+  assert.deepEqual(back(2,0,3).parts,both);
+  assert.deepEqual(readLinkedUV(mesh,back(1,0,6)),[0,3,6,9]);
   assert.equal(back(0,1,6).node,6);
   assert.deepEqual(back(1).parts,[]);
   const quad=uvTopology([{...fixture(),indices:[0,1,2,3,4,5,6,7,8]}]);

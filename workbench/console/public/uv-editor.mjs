@@ -652,15 +652,24 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
           message='已排除隐藏或不可选的物体';refresh();
         }
       }else if(scene.mode==='edit'&&scene.selectComponents&&scene.topologyState==='ready'){
+        // In a multi-object edit, a material can also belong to meshes
+        // outside the edit session. Keep them out of both overlays and writes.
+        const owners=new Set(scene.selectedIds);
+        const owner=id=>mesh.nodes[mesh.groups[mode][id][0]];
+        if(owners.size<2){
+          // Single-object editing can follow a UV click on a different mesh.
+          const hits=new Set(Array.from(selected,owner));
+          owners.clear();owners.add(hits.has(scene.activeId)?scene.activeId:[...hits].at(-1));
+        }
+        const accepted=[...selected].filter(id=>owners.has(owner(id)));
+        if(accepted.length!==selected.size){
+          setSelection(accepted,false);
+          message='已排除编辑范围外的物体';refresh();
+        }
         const selection=modelSelectionFromUV(mesh,mode,selected,scene.activeId);
         if(!scene.selectComponents(selection)){
           setSelection([],false);
           message='目标物体已隐藏或不可选';refresh();
-        }else if(selection.multiple){
-          // Modeling edits have one active owner. Keep the two highlights in
-          // agreement when a UV marquee spans several objects.
-          setSelection([...selected].filter(i=>mesh.nodes[mesh.groups[mode][i][0]]===selection.node),false);
-          message='编辑模式仅同步当前物体';refresh();
         }
       }
     }finally{sendingSelection=false;sceneSelection=lastFollow=signature(project.scene);}

@@ -39,5 +39,25 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   await shot('two-mesh');
   console.log('M-01 multi-object faces',pair,faces,await meshCount(),await a.summary.textContent());
   assert.equal(await uvCount(),faces,'the UV selection must include faces from both mesh owners');
+  await a.key('Alt+a');
+  assert.equal(await meshCount(),0);
+  await a.key('a');
+  await shot('two-uv');
+  assert.equal(await uvCount(),faces,'UV select all includes every editable owner and no other mesh');
+  assert.equal(await meshCount(),faces);
+  assert.deepEqual(await owners(),pair);
+  assert.equal(Number(await view.getAttribute('data-active-object')),pair.at(-1));
   assert.equal((await read()).revision,original.revision);
+  await a.key('s');await a.key('0');await a.key('.');await a.key('9');await a.key('Enter');
+  await until(async()=>(await read()).revision===original.revision+1&&/^UV 1 /.test(await a.summary.textContent()),'写回两件物体');
+  const after=await layout(),changed=new Set();
+  for(const [i,part] of after.entries()){
+    if(!pair.includes(part.node))assert.deepEqual(part,before[i]);
+    else if(JSON.stringify(part.vertices)!==JSON.stringify(before[i].vertices))changed.add(part.node);
+  }
+  assert.deepEqual(changed,new Set(pair));
+  await a.key('Control+z');
+  await until(async()=>(await read()).revision===original.revision+2&&/^UV 1 /.test(await a.summary.textContent()),'撤销两件物体');
+  assert.deepEqual(await layout(),before);
+  console.log('PASS M-01 UV sync scopes writeback to the two edited owners, undo restores the original Porcelain layout');
 });
