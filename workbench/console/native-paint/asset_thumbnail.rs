@@ -238,16 +238,23 @@ pub fn asset_color_page(path: &Path, side: usize) -> Result<Vec<u8>, Box<dyn std
 }
 
 pub fn asset_thumbnail(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    thumbnail(path, false)
+    thumbnail(path, Preview::Artwork)
 }
 
 // Independent material maps store opacity separately. Drop A before
 // filtering so hidden RGB does not disappear in the distant tile sheet.
 pub fn asset_rgb_thumbnail(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    thumbnail(path, true)
+    thumbnail(path, Preview::Rgb)
 }
 
-fn thumbnail(path: &Path, rgb: bool) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+pub fn asset_red_thumbnail(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    thumbnail(path, Preview::Red)
+}
+
+enum Preview { Artwork, Rgb, Red }
+
+fn thumbnail(path: &Path, preview: Preview) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let rgb = !matches!(preview, Preview::Artwork);
     let mut png = open_png_with_alpha(BufReader::new(File::open(path)?), !rgb)?;
     let info = png.info();
     // Project PNGs are limited by asset import to 8192 pixels on either axis.
@@ -282,7 +289,9 @@ fn thumbnail(path: &Path, rgb: bool) -> Result<Vec<u8>, Box<dyn std::error::Erro
         }
         preview
     };
-    if rgb {
+    if matches!(preview, Preview::Red) {
+        pixels.iter_mut().for_each(|p| *p = [p[0], p[0], p[0], 255]);
+    } else if rgb {
         pixels.iter_mut().for_each(|pixel| pixel[3] = 255);
     } else if let Some(key) = key {
         for [r, g, b, a] in &mut pixels {

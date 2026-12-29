@@ -233,7 +233,7 @@ export function texturePanel(root,project,bridge,visit){
       rows.prepend(row);
     });
     const tile=tileMap(current,channel.value);
-    if(loadColor&&tile?.color)color.value=tile.color;
+    if(loadColor&&tile?.color)color.value=textureInk(channel.value,tile.color);
     color.title=channelSpecs[channel.value].type==='scalar'?'灰度值 · 读取红色分量':'当前通道颜色';
     for(const btn of grid.children)btn.setAttribute('aria-pressed',+btn.dataset.number===value);
     find('[data-remove]').disabled=!tile||locked;
@@ -271,8 +271,11 @@ export function texturePanel(root,project,bridge,visit){
       const t={number:item.number,...tileMap(item,channel.value)};
       const b=document.createElement('button');b.type='button';b.dataset.number=t.number;b.disabled=locked;
       const swatch=document.createElement('span');
-      if(t.asset)swatch.style.backgroundImage='url("'+assetPath(doc.id,t.asset)+'/preview")';
-      else if(t.color)swatch.style.background=t.color;
+      if(t.asset){
+        const spec=channelSpecs[channel.value];
+        const mode=spec.type==='scalar'?'red':spec.srgb?'color&edge=128':'rgb';
+        swatch.style.backgroundImage='url("'+assetPath(doc.id,t.asset)+'/preview?channels='+mode+'")';
+      }else if(t.color)swatch.style.background=textureInk(channel.value,t.color);
       else swatch.textContent='栈';
       const index=t.number-1001;
       b.title='U '+index%10+' · V '+Math.floor(index/10);

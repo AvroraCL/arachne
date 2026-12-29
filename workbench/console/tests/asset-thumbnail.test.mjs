@@ -63,6 +63,10 @@ with tempfile.TemporaryDirectory() as folder:
     with Image.open(io.BytesIO(data)) as visible:
         assert visible.size==(128,128) and visible.getpixel((0,0))==(110,21,13,255)
         assert 'icc_profile' not in visible.info
+    red=subprocess.run([sys.argv[1],'asset-thumbnail',hidden,'--red'],capture_output=True,check=True).stdout
+    with Image.open(io.BytesIO(red)) as scalar:
+        assert scalar.size==(128,128) and scalar.getpixel((0,0))==(110,110,110,255)
+        assert 'icc_profile' not in scalar.info
 
     # The RGB channels carry color independent of their PNG alpha. The
     # middle column of a 3-to-2 resize contributes to both destination pixels.

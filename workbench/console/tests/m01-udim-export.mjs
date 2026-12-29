@@ -23,8 +23,8 @@ await withUVBrowser(async({base,page,project,until})=>{
   const {asset}=await post('assets?options='+params,png,'image/png');
   const layout={
     Porcelain:{size:512,tiles:[{number:1001,color:'#ab5603'},{number:1012,color:'#5030e0'}]},
-    Signal:{size:512,tiles:[{number:1001,maps:{normal:{color:'#8080ff'}}},
-      {number:1012,size:1024,maps:{normal:{asset:asset.id}}}]}
+    Signal:{size:512,tiles:[{number:1001,maps:{normal:{color:'#8080ff'},roughness:{color:'#20e134'}}},
+      {number:1012,size:1024,maps:{normal:{asset:asset.id},roughness:{asset:asset.id}}}]}
   };
   await post('commands',JSON.stringify({revision:(await read()).revision,operations:[{op:'textureLayout',layout}]}));
   const snapshot=async name=>{
@@ -37,10 +37,31 @@ await withUVBrowser(async({base,page,project,until})=>{
   const slot=key=>sets.locator('.texture-set-row[aria-label="'+key+'"]');
   const panel=sets.locator('.texture-pages');
   await slot('Signal').click();await tab('udim').click();
-  await panel.getByRole('button',{name:'贴图导出通道',exact:true}).click();
-  await page.getByRole('option',{name:/法线/}).click();
+  const channel=async name=>{
+    await panel.getByRole('button',{name:'贴图导出通道',exact:true}).click();
+    await page.getByRole('option',{name,exact:true}).click();
+  };
+  const swatch=async number=>{
+    const node=panel.locator('[data-number="'+number+'"] span');
+    await node.evaluate(async el=>{
+      const url=el.style.backgroundImage.match(/url\("(.+)"\)/)?.[1];
+      if(url){const img=new Image();img.src=url;await img.decode();}
+    });
+    const {data,info}=await sharp(await node.screenshot()).removeAlpha().raw().toBuffer({resolveWithObject:true});
+    const i=3*((info.height>>1)*info.width+(info.width>>1));
+    return [...data.subarray(i,i+3)];
+  };
+  await channel('粗糙度');
+  const gray=await swatch(1012),constant=await swatch(1001);
+  await snapshot('udim-roughness');
+  await channel('法线');
   await panel.locator('[data-number="1012"]').click();
+  const normal=await swatch(1012);
+  console.log({gray,constant,normal});
   await snapshot('udim-normal');
+  assert.deepEqual(gray,[126,126,126]);
+  assert.deepEqual(constant,[32,32,32]);
+  assert.deepEqual(normal,[126,129,255]);
   await tab('output').click();
   const [file]=await Promise.all([page.waitForEvent('download'),panel.locator('[data-export]').click()]);
   const files=unzipSync(await fs.readFile(await file.path()));
