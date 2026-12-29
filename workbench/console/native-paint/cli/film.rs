@@ -76,6 +76,52 @@ pub struct Film {
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+// Mirror the browser's sheet and camera constraints before starting Chromium.
+fn validate_sheet(shots: &[Value], w: u32, h: u32, compare: bool) -> Result<()> {
+    if !(1..=64).contains(&shots.len()) {
+        return Err("需要 1..64 项 {frame,camera?}".into());
+    }
+    for (i, shot) in shots.iter().enumerate() {
+        if !matches!(shot["frame"].as_u64(), Some(0..=100_000))
+            || shot
+                .as_object()
+                .is_none_or(|o| o.keys().any(|k| k != "frame" && k != "camera"))
+        {
+            return Err(format!(
+                "第 {} 项需要 {{frame,camera?}}，帧号为 0..100000 的整数",
+                i + 1
+            )
+            .into());
+        }
+        if let Some(camera) = shot.get("camera") {
+            let valid = <[f64; 12] as serde::Deserialize>::deserialize(camera).is_ok_and(|v| {
+                v.iter().all(|n| n.is_finite())
+                    && (0..3).any(|j| (v[j] - v[j + 3]).abs() > 1e-7)
+                    && v[6..9].iter().any(|n| n.abs() > 1e-7)
+                    && v[9] > 0.
+                    && v[9] < 180.
+                    && v[10] > 0.
+                    && matches!(v[11], 0. | 1.)
+            });
+            if !valid {
+                return Err(format!(
+                    "第 {} 项 camera 需要有效的 12 个数字，机位与目标不能重合，上方向不能为空",
+                    i + 1
+                )
+                .into());
+            }
+        }
+    }
+    let count = shots.len() as u64;
+    let cols = (count as f64).sqrt().ceil() as u64;
+    let width = cols * u64::from(w) * if compare { 2 } else { 1 };
+    let height = count.div_ceil(cols) * u64::from(h);
+    if width.max(height) > 16384 || width * height > 67_108_864 {
+        return Err("对照图过大，请减小单帧分辨率".into());
+    }
+    Ok(())
+}
+
 impl Film {
     fn plan(&self) -> Result<Value> {
         let (w, h) = self
@@ -171,6 +217,9 @@ impl Film {
             let range = super::animation_cli::FrameRange::for_movie(
                 self.frames.as_deref().ok_or("视频需要 --frames 1:120")?,
             )?;
+            if range.step > 100_000 {
+                return Err("视频帧步长不能超过 100000".into());
+            }
             options["start"] = json!(range.start);
             options["end"] = json!(range.end);
             options["step"] = json!(range.step);
@@ -192,15 +241,7 @@ impl Film {
             if let Some(path) = &self.shots {
                 shots = serde_json::from_slice(&fs::read(path)?)?;
             }
-            if !(1..=64).contains(&shots.len())
-                || shots.iter().any(|s| {
-                    s["frame"].as_u64().is_none()
-                        || s.as_object()
-                            .is_none_or(|o| o.keys().any(|k| k != "frame" && k != "camera"))
-                })
-            {
-                return Err("需要 1..64 项 {frame,camera?}".into());
-            }
+            validate_sheet(&shots, w, h, self.compare.is_some())?;
         }
         Ok(
             json!({"width":w,"height":h,"type":ty,"options":options,"shots":shots,
@@ -392,6 +433,41 @@ mod tests {
         assert!(plan(&[base.as_slice(), &["--neural-detail", "60"]].concat()).is_err());
         assert!(plan(&["--frame", "1", "--neural-water", "--output", "test.png"]).is_ok());
         assert!(plan(&base).unwrap()["options"]["neural"].is_null());
+    }
+    #[test]
+    fn preflight_all_shots_including_comparison_canvas_and_camera_axes() {
+        let shot = json!({"frame":100000,"camera":[0,0,1,0,0,0,0,1,0,150,1,0]});
+        let mut pair = [json!({"frame":0}), shot.clone()];
+        assert!(validate_sheet(&pair, 4096, 4096, true).is_ok());
+        assert!(validate_sheet(&pair, 4097, 2, true).is_err());
+        assert!(validate_sheet(&pair, 4096, 4097, true).is_err());
+        for (index, value) in [(2, 0), (7, 0), (9, 180), (10, 0), (11, 2)] {
+            pair[1] = shot.clone();
+            pair[1]["camera"][index] = json!(value);
+            assert!(validate_sheet(&pair, 640, 480, false)
+                .unwrap_err()
+                .to_string()
+                .contains("第 2 项"));
+        }
+        for camera in [
+            json!(null),
+            json!([1, 2]),
+            json!([0, 0, 1, 0, 0, 0, 0, 1, 0, 40, 1, 0, 0]),
+        ] {
+            pair[1]["camera"] = camera;
+            assert!(validate_sheet(&pair, 640, 480, false).is_err());
+        }
+        assert!(plan(&["--frame", "100001", "--output", "x.png"]).is_err());
+        assert!(plan(&["--frames", "1:2:100001", "--output", "x.mp4"]).is_err());
+        assert!(plan(&[
+            "--frames",
+            "1,2,3,4",
+            "--resolution",
+            "8192x8192",
+            "--output",
+            "x.png"
+        ])
+        .is_err());
     }
     #[test]
     fn split_video_sampling_limits_and_formats() {

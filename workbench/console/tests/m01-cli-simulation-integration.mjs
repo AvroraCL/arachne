@@ -44,7 +44,7 @@ try{
   const physics=action=>post('/api/extensions',{action,id:'physics'});
   if(!(await physics('inspect')).enabled)await physics('enable');
   assert.equal((await physics('inspect')).enabled,true);
-  const render=name=>cli('animation','render','--project',project,'--frames','1,24','--realtime','--resolution','320x240','--output',path.join(run.path,name+'.png'));
+  const render=(name,frames='1,24')=>cli('animation','render','--project',project,'--frames',frames,'--realtime','--resolution','320x240','--output',path.join(run.path,name+'.png'));
   const receipt=await render('cloth');
   assert.equal(receipt.drawn,2);
   const image=sharp(path.join(run.path,'cloth.png'));
@@ -60,6 +60,9 @@ try{
   assert.equal(movie.reused,0);
   await physics('disable');
   await assert.rejects(render('disabled'),error=>error.stderr.includes('请启用物理模拟插件'));
+  // Reject the entire sheet before the first frame tries to load the disabled simulator.
+  await assert.rejects(render('outside','1,49'),error=>error.stderr.includes('第 2 项帧号超出动画范围'));
+  await assert.rejects(access(path.join(run.path,'outside.png')),{code:'ENOENT'});
   await assert.rejects(access(path.join(run.path,'disabled.png')),{code:'ENOENT'});
   // Removing the simulation must restore ordinary rendering with the plugin off.
   await post(route+'/paint/commands',{revision:(await read()).revision,operations:[{op:'animation',clip:simulationClip(clip,null)}]});

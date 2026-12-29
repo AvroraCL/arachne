@@ -56,6 +56,10 @@ export async function renderFilm(job){
   if(doc.revision!==revision)throw Error('工程修订已变化');
   if(!clip)throw Error('工程还没有动画');
   const movie=type!=='png',range=movie?framePlan(clip,options):null,count=movie?range.count:shots.length;
+  if(!movie){
+    const invalid=shots.findIndex(({frame})=>!Number.isInteger(frame)||frame<clip.start||frame>clip.end);
+    if(invalid>=0)throw Error('第 '+(invalid+1)+' 项帧号超出动画范围 '+clip.start+'..'+clip.end);
+  }
   const plan=movie?filmAudioPlan(clip,range,job.audio):null;
   const player=plan?.tracks.length?soundtrack(()=>project):null;
   const audio=movie?{mixed:0,skippedLocal:plan.skippedLocal}:undefined;
@@ -83,7 +87,6 @@ export async function renderFilm(job){
     let previous,previousCamera,paintKey,prepared=false;
     let batch=[],from=-1,drawn=0,drawMs=0;
     const draw=async(n,canvas,override)=>{
-      if(!Number.isInteger(n)||n<clip.start||n>clip.end)throw Error('帧号超出动画范围');
       const started=performance.now(),{end,step=1}=options;
       const i=(n-from)/step;
       if(from<0||!Number.isInteger(i)||i<0||i>=batch.length){
