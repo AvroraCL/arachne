@@ -4,6 +4,7 @@ import {clipboardPngGeometry,planClipboardEdit} from './uv-selection-geometry.mj
 export const clipboardImageLimit=24*1024*1024;
 const listeners=new Set();
 let clipboard=null,request=null;
+const notify=()=>{for(const listener of listeners)listener();};
 
 const nativeGrid=doc=>!!doc&&Math.max(doc.width,doc.height)>editingSide;
 function boardCenter(doc){
@@ -48,6 +49,7 @@ function writeDesktopImage(png,signal){
 export function copyImagePixels(origin,region,{merged=false,cut=false,doc}={}){
   request?.abort();
   const controller=request=new AbortController();
+  notify();
   const copied=(async()=>{
     const {body,center}=planClipboardEdit({action:'copy',origin,region,merged,cut,native:nativeGrid(doc)});
     const response=await fetch('/api/projects/'+origin.id+'/paint/image-clipboard',{
@@ -63,7 +65,6 @@ export function copyImagePixels(origin,region,{merged=false,cut=false,doc}={}){
     const [width,height]=await clipboardPngSize(file);
     if(request!==controller)throw new DOMException('复制已取消','AbortError');
     clipboard={file,projectId:origin.id,documentId:origin.documentId,width,height,center};
-    for(const listener of listeners)listener();
     return clipboard;
   })();
   const png=copied.then(value=>value.file);
@@ -76,10 +77,13 @@ export function copyImagePixels(origin,region,{merged=false,cut=false,doc}={}){
     void png.catch(()=>{});
     try{void navigator.clipboard.write([new ClipboardItem({'image/png':png})]).catch(()=>{});}catch{}
   }else if(!desktop)void png.catch(()=>{});
-  return delivered.finally(()=>{if(request===controller)request=null;});
+  return delivered.finally(()=>{
+    if(request===controller){request=null;notify();}
+  });
 }
 
-export const copiedImage=()=>clipboard;
+export const imageCopyPending=()=>request!==null;
+export const copiedImage=()=>imageCopyPending()?null:clipboard;
 export function onImageClipboardChange(listener){
   listeners.add(listener);
   return ()=>listeners.delete(listener);

@@ -31,7 +31,7 @@ import {createImageCanvasText} from './image-canvas-text.mjs';
 import {createImageUVGuide} from './image-uv-guide.mjs';
 import {createImageRulers} from './image-rulers.mjs';
 import {canvasCoordinates,canvasPoint,orientImageCanvas} from './image-canvas-coordinates.mjs';
-import {clipboardImageLimit,copyImagePixels,copiedImage,onImageClipboardChange,imageClipboardPlacement,imageClipboardPaste} from './image-clipboard.mjs';
+import {clipboardImageLimit,copyImagePixels,copiedImage,imageCopyPending,onImageClipboardChange,imageClipboardPlacement,imageClipboardPaste} from './image-clipboard.mjs';
 import {compositionKey,editingField} from './text-input.mjs';
 import {booleanActions,booleanPlan,fillableShape} from './drawing-vector.mjs';
 import {downloadDrawingSVG} from './drawing-svg-export.mjs';
@@ -2046,6 +2046,7 @@ export function createDocumentEditor(ctx,bridge){
   function syncClipboard(){
     copy.disabled=!canCopy();paste.disabled=!canPaste()||!canInsertImage(project)||!copiedImage();
     copy.setAttribute('aria-busy',String(copying));
+    paste.title=imageCopyPending()?'请在复制完成后粘贴':'粘贴为图像层 · ⌘ / Ctrl + V';
     importButton.disabled=!canPaste()||!canInsertImage(project);
     importButton.setAttribute('aria-busy',String(importing));
     download.disabled=!canPaste()||!!exportRequest;
@@ -2100,12 +2101,17 @@ export function createDocumentEditor(ctx,bridge){
     if(!canCopy(merged))return false;
     const origin=imageSelectionOrigin(project),region=selection.clip()||{clip:documentClip(currentDocument(project))};
     clearClipboardNotice();copying=true;syncClipboard();
-    status.textContent=merged?'正在复制可见图层…':'正在复制像素…';
+    const progress=merged?'正在复制可见图层…':'正在复制像素…';
+    status.textContent=progress;
     void copyImagePixels(origin,region,{merged,doc:currentDocument(project)}).then(({width,height})=>{
       reportClipboard(origin,`${merged?'已合并复制':'已复制'} ${width} × ${height} px`);
     }).catch(error=>{
       if(!disposed&&error.name!=='AbortError'){status.textContent=error.message;ctx.error(error);}
-    }).finally(()=>{if(!disposed){copying=false;syncClipboard();}});
+    }).finally(()=>{
+      if(disposed)return;
+      copying=false;syncClipboard();
+      if(status.textContent===progress)updateViewStatus();
+    });
     return true;
   }
   async function importVector(file,origin,options){
@@ -2193,13 +2199,22 @@ export function createDocumentEditor(ctx,bridge){
       if(!disposed)selectAddedLayer(project,origin,layerId);
     }).finally(()=>{importing=false;if(!disposed)sync();});
   }
+  // Both the application and the system clipboard can still point to
+  // the previous copy while a large drawing selection is being rendered.
+  function waitForCopy(){
+    if(!imageCopyPending())return false;
+    reportClipboard(imageSelectionOrigin(project),'请在复制完成后粘贴');
+    return true;
+  }
   function pasteSelection(inPlace=false){
+    if(waitForCopy())return true;
     const entry=copiedImage();
     if(!entry||!canPaste()||!canInsertImage(project))return false;
     importFile(entry.file,imageClipboardPaste(entry,project.document.id,project.imageContext?.documentId,inPlace,currentDocument(project)));
     return true;
   }
   function pasteSystemImage(){
+    if(waitForCopy())return true;
     const read=window.arachneDesktop?.readImageClipboard;
     if(!read||!canPaste()||!canInsertImage(project))return false;
     const target=imageSelectionOrigin(project);
@@ -2231,6 +2246,7 @@ export function createDocumentEditor(ctx,bridge){
   },{signal});
   host.addEventListener('paste',event=>{
     if(event.target.closest('input,textarea,[contenteditable]')||!canPaste()||!canInsertImage(project))return;
+    if(waitForCopy()){event.preventDefault();event.stopPropagation();return;}
     const file=[...event.clipboardData?.items||[]].filter(item=>item.kind==='file')
       .map(item=>item.getAsFile()).find(acceptsDrawingImage);
     if(file){event.preventDefault();event.stopPropagation();importFile(file,undefined,true);}
