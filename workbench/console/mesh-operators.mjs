@@ -124,7 +124,7 @@ function region(mesh,op,pending,origins){
   const rows=[...new Set(op.triangles?.map(i=>mesh.triFaces[i])??[])];
   if(!rows.length||rows.includes(undefined))throw Error('请先选择有效的面');
   const faces=rows.map(i=>mesh.faces.get(i)),rim=boundary(faces),amount=distance(op.mm);
-  const along=op.type==='extrude'&&op.method==='normals';
+  const along=!op.axis&&op.type==='extrude'&&op.method==='normals';
   if(op.type==='extrude'&&op.method==='individual'&&faces.length>1){
     if(mesh.faces.size+faces.reduce((n,f)=>n+f.length,0)>capacity.faces)throw Error('挤出超出面数预算');
     const batch={walls:[],caps:[]},indices=new Map(mesh.triFaces.map((id,i)=>[id,i]));
@@ -184,7 +184,9 @@ function region(mesh,op,pending,origins){
       deltas.set(id,left.clone().add(right).multiplyScalar(amount/den));
     }
   }
-  const zero=new Vector3(),lift=n.clone().multiplyScalar(amount);
+  const zero=new Vector3(),lift=(op.axis&&!inset?new Vector3(...{X:[1,0,0],Y:[0,0,-1],Z:[0,1,0]}[op.axis]):n.clone()).multiplyScalar(amount);
+  if(op.axis&&!inset&&rim.some(([a,b])=>b.p.clone().sub(a.p).normalize().cross(lift).lengthSq()<amount*amount*1e-16))
+    throw Error('挤出轴与边平行，会产生零面积面，请换轴或再次按轴键恢复法线');
   function top(c){
     if(!replacement.has(c.id)){
       origins?.set(mesh.nextVertex,c.id);

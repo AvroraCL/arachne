@@ -382,6 +382,43 @@ export function registerAreaEditors(registry,bridge){
     for(const type of ['pointerleave','pointerup','pointercancel'])selectTool.addEventListener(type,()=>clearTimeout(holdTimer),{signal});
     signal.addEventListener('abort',()=>{clearTimeout(holdTimer);shapeMenu.dispose();},{once:true});
     const viewportMenu=createContextActions('视口操作',ctx.error);
+    const variants={
+      extrude:[['挤出面区域',{method:'region'}],['沿各顶点法线挤出',{method:'normals'}],['逐面挤出',{method:'individual'}]],
+      inset:[['区域内插',{}],['逐面内插',{individual:true}],['向外内插',{outset:true}]],
+      bevel:[['边倒角',{}],['顶点倒角',null]]
+    };
+    for(const button of modelTools.rail.querySelectorAll('[data-mesh-tool]')){
+      const type=button.dataset.meshTool;
+      if(!variants[type])continue;
+      button.classList.add('has-variants');button.setAttribute('aria-haspopup','menu');
+      let longPress=false,timer;
+      function openVariants(){
+        clearTimeout(timer);
+        const r=button.getBoundingClientRect();
+        viewportMenu.open({clientX:r.right,clientY:r.top},null,variants[type].map(([label,options])=>({
+          label,icon:type,run:()=>{
+            if(!options){
+              const op=modeler.meshOperation('vertexBevel');
+              if(op)return openMesh(op);
+              chooseElement('vertex');status.textContent='请先选择需要倒角的顶点';return;
+            }
+            if(type!=='bevel'&&selectedElement!=='face')chooseElement('face');
+            meshHooks.focus();return startMesh(type,options);
+          }
+        })));
+      }
+      button.addEventListener('pointerdown',e=>{
+        longPress=false;
+        if(e.button===0)timer=setTimeout(()=>{longPress=true;openVariants();},330);
+      },{signal});
+      for(const name of ['pointerleave','pointerup','pointercancel'])button.addEventListener(name,()=>clearTimeout(timer),{signal});
+      signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
+      button.addEventListener('contextmenu',e=>{e.preventDefault();e.stopPropagation();openVariants();},{signal});
+      button.addEventListener('click',e=>{
+        if(!longPress||!e.detail)return;
+        longPress=false;e.stopImmediatePropagation();if(!viewportMenu.isOpen())openVariants();
+      },{capture:true,signal});
+    }
     const meshMenu=createContextActions('建模操作',ctx.error,'model-command-list');
     const viewMenu=createContextActions('视图',ctx.error,'model-command-list');
     const addMenu=createContextActions('添加',ctx.error,'model-command-list');
@@ -549,12 +586,30 @@ export function registerAreaEditors(registry,bridge){
     const meshDialog=createMeshOperationDialog(meshHooks);
     const modifierStack=createModifierStack({...meshHooks,signal,origin:project.origin,
       edit:(context,items,index)=>meshDialog.open(null,context,items,index)});
-    const redoPanel=createMeshRedo(stage,signal,{...meshHooks,origin:project.origin},adjustLast);
+    let previousMesh;
+    function remember(op,result){
+      previousMesh=null;
+      if(!['extrude','inset','bevel'].includes(op.type))return;
+      const fields=['type','mm','axis','method','individual','depth','outset','segments','profile','clampOverlap'];
+      previousMesh={id:result.id,options:Object.fromEntries(fields.filter(k=>op[k]!=null).map(k=>[k,op[k]]))};
+    }
+    async function repeatMesh(){
+      const previous=previousMesh;
+      await weld.finish();
+      const origin=project.origin();
+      if(!previous||previous.id!==origin?.id||bridge.busy()||disposed||mode!=='edit')return;
+      const seed=modeler.meshOperation(previous.options.type,true);
+      if(!seed){status.textContent='请选择适合'+meshLabels[previous.options.type]+'的网格元素';return;}
+      const operation={...seed,...previous.options};
+      const result=await meshHooks.request(origin,{operation});
+      if(!disposed)redoPanel.show(operation,result);
+    }
+    const redoPanel=createMeshRedo(stage,signal,{...meshHooks,origin:project.origin,remember},adjustLast);
     const meshGesture=createMeshInteraction({...meshHooks,onApplied:redoPanel.show,tools:ctx.tools,view,origin:project.origin,
       hoverEdge:event=>modeler.hoverEdge(event),frame:op=>modeler.gestureFrame(op),
       onAction(action){if(action!==meshAction){meshAction=action;syncActionHints();}},
       feedback:meshFeedback});
-    async function startMesh(type){
+    async function startMesh(type,options){
       await weld.finish();
       if(disposed||bridge.busy()||mode!=='edit')return;
       if(type==='extrude'&&selectedElement==='edge')return objectActions.extrudeEdge().run();
@@ -563,7 +618,7 @@ export function registerAreaEditors(registry,bridge){
         status.textContent=type==='bevel'?'请先选择边、面或相连的顶点':'请先选择要编辑的面';
         return;
       }
-      redoPanel.close();lastPanel.close();meshGesture.start(type,op,lastPointer);
+      redoPanel.close();lastPanel.close();meshGesture.start(type,options?{...op,...options}:op,lastPointer);
     }
     stage.addEventListener('pointerdown',event=>{
       if(mode!=='edit'||event.button!==0||!event.altKey||!event.target.matches('canvas')||bridge.busy())return;
@@ -2066,6 +2121,9 @@ export function registerAreaEditors(registry,bridge){
         event.preventDefault();event.stopPropagation();if(!event.repeat)adjustLast();return;
       }
       if(mode==='edit'&&event.target.matches('canvas')&&!modeler.isDragging()){
+        if(event.shiftKey&&!mod&&!event.altKey&&key==='r'&&previousMesh?.id===project.document?.id){
+          event.preventDefault();event.stopPropagation();if(!event.repeat)void repeatMesh().catch(ctx.error);return;
+        }
         const opType=mod&&event.shiftKey&&!event.altKey&&event.code==='KeyB'?'vertexBevel':
           !mod&&!event.shiftKey&&event.altKey&&event.code==='KeyE'?'extrude':null;
         if(opType){
@@ -2171,7 +2229,7 @@ export function registerAreaEditors(registry,bridge){
       else if(key==='tab'&&event.target.matches('canvas')&&!mod&&!event.altKey&&!event.shiftKey){event.preventDefault();setMode(mode==='edit'?'object':'edit');}
       else if(key==='escape'){modeler.cancelTransform();painter.cancel({preserveMode:true});if(placement){placement=null;setMode('view');}}
       else if(['x','d'].includes(key)&&['paint','mask','fill'].includes(mode)){sampledBrush=null;bridge.colorKey(key,['mask','fill'].includes(mode)?'mask':'paint');project.notifyView('paintColors');syncPicker();}
-      else if(!mod&&!event.altKey&&['g','r','s'].includes(key)&&['object','edit'].includes(mode)){activateTool({g:'translate',r:'rotate',s:'scale'}[key]);event.preventDefault();}
+      else if(!mod&&!event.altKey&&!event.shiftKey&&['g','r','s'].includes(key)&&['object','edit'].includes(mode)){activateTool({g:'translate',r:'rotate',s:'scale'}[key]);event.preventDefault();}
       else if(inModeling()&&!mod&&!event.shiftKey&&event.code==='KeyA'){
         if(event.altKey&&project.sceneElement&&!modeler.isDragging()){
           project.selectSceneElement(null,'viewport');

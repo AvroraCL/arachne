@@ -213,6 +213,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
   if(index==null&&type==='curveDeform')op.metricBend=true;
   if(index==null&&(type==='extrude'||type==='inset'))op.wallUV=true;
   if(type==='extrude'){
+    if(axis!=null&&!['X','Y','Z'].includes(axis))throw Error('挤出轴无效');
     op.method=operation.method??'region';
     if(!['region','normals','individual'].includes(op.method))throw Error('挤出方式无效');
   }

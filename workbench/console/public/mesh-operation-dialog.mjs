@@ -154,7 +154,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(type==='array')numeric('count','数量',op.count??4,1,2,128);
     if(type==='array'||type==='mirror')select('material','副本材质',[['shared','共享材质'],['unique','独立材质槽']],op.uniqueMaterial?'unique':'shared');
     if(['extrude','inset','bevel','mirror','array'].includes(type)){
-      const label={extrude:'法线距离',inset:'内插宽度',bevel:'倒角宽度',mirror:'镜像平面偏移',array:'间距'}[type];
+      const label={extrude:op.axis?op.axis+' 轴距离':'法线距离',inset:'内插宽度',bevel:'倒角宽度',mirror:'镜像平面偏移',array:'间距'}[type];
       numeric('mm',label+'（mm）',op.mm==null?(type==='mirror'?0:10):op.mm*(axis==='Y'&&fields.axis?-1:1),'any',
         type==='bevel'||type==='inset'?0.000001:undefined);
     }
