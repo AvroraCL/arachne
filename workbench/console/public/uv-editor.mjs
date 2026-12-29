@@ -921,11 +921,14 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     for(const id of ids)if(subtract||extend&&toggle&&next.has(id))next.delete(id);else next.add(id);
     setSelection(next);
   }
+  let cancelledContext=false;
   stage.addEventListener('pointerdown',e=>{
+    cancelledContext=false;
     if(!onCanvas(e)||handHeld()||e.button===1)return;
     focus();const xy=local(e);pointer=uv(xy);
     if(transform){
       if(e.button===0)void commit();
+      else if(e.button===2){cancelledContext=true;cancel();}
       e.preventDefault();return;
     }
     if((e.button===2&&e.shiftKey)||(e.button===0&&tool==='cursor')){
@@ -980,8 +983,11 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   stage.addEventListener('contextmenu',e=>{
     if(!onCanvas(e))return;
     e.preventDefault();
-    if(e.shiftKey||pending||!mesh||!options.overlay)return;
+    // Some platforms dispatch contextmenu on release. Do not reselect
+    // the surface underneath the button that just cancelled a preview.
+    if(cancelledContext){cancelledContext=false;return;}
     if(transform){cancel();return;}
+    if(e.shiftKey||pending||!mesh||!options.overlay)return;
     const point=uv(local(e)),hits=mode>=2?pickUVStack(mesh,mode,point):[pick(point)];
     if(hits[0]>=0&&!hits.some(id=>selected.has(id)))setSelection([hits[0]]);
     const ticket=generation,kind=mode,version=mesh.positionVersion;
@@ -1063,7 +1069,9 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     else return false;
     return true;
   }
-  window.addEventListener('blur',()=>{if(drag||transform)cancel();},{signal});
+  const cancelOnBlur=()=>{if(drag||transform)cancel();};
+  stage.addEventListener('blur',cancelOnBlur,{signal});
+  window.addEventListener('blur',cancelOnBlur,{signal});
   signal.addEventListener('abort',()=>{cancelAnimationFrame(frame);disposeUVOverlay(overlay);frameSidebar.dispose();menus.forEach(menu=>menu.dispose());});
   refresh();
   return {sync,schedule,refresh,keydown,pageStatus,pan:()=>tool==='pan',busy:()=>!!drag||!!transform||pending,
