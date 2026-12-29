@@ -281,7 +281,7 @@ export function setupPaintAreas(hooks){
     editMesh:(origin,body,committed)=>{
       const action=async()=>{
         const result=await hooks.api('/api/projects/'+origin.id+'/paint/mesh-edit',{...body,gpuInstances:body.preview,previewEncoding:body.preview?'binary32':undefined,revision:origin.revision});
-        if(result.meshSelection)committed?.(result);
+        if(result.meshSelection||body.operation?.type==='uvEdit'&&!body.preview)committed?.(result);
         return result;
       };
       return body.preview||body.history?action():write(action);

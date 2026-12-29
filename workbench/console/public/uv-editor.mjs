@@ -346,6 +346,9 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     }catch(e){if(!signal.aborted)ctx.error(e);}
     finally{if(version===searchVersion&&message===searching)message='';if(!signal.aborted)refresh();}
   }
+  function writeUV(origin,operation){
+    return bridge.editMesh(origin,{operation},doc=>project.scene?.retainUVSelection?.(origin,doc));
+  }
   function stitch(){
     if(!mesh||pending||drag||transform||bridge.busy())return;
     if(mode!==1||!selected.size){message='请先在边模式选择一条 UV 接缝';refresh();return;}
@@ -362,7 +365,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
           checkScope(scope);
           restore={mesh,ids:[...selected],mode,uvSet,name:material()};pending=true;refresh();
           if(pins.size)atlasTransfer={before,pins:snapshot,origin,set:uvSet,material:operation.material};
-          try{await bridge.editMesh(origin,{operation:{...operation,changes}});}
+          try{await writeUV(origin,{...operation,changes});}
           catch(e){atlasTransfer=null;throw e;}
           finally{pending=false;restore=null;if(!signal.aborted)refresh();}
         }
@@ -383,8 +386,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
         checkScope(scope);
         restore={mesh,ids:[...selected],mode,uvSet,name:material()};pending=true;refresh();
         try{
-          await bridge.editMesh(origin,{operation:{type:'uvEdit',set:uvSet,material:operation.material,
-            changes,...scope.operation}});
+          await writeUV(origin,{type:'uvEdit',set:uvSet,material:operation.material,changes,...scope.operation});
         }finally{pending=false;restore=null;if(!signal.aborted)refresh();}
       }
     });
@@ -859,7 +861,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     restore={mesh,ids:[...selected],mode,uvSet,name:material()};pending=true;refresh();
     try{
       checkScope(scope);
-      await bridge.editMesh(origin,{operation:{type:'uvEdit',set:uvSet,material:scope.material,changes,...scope.operation}});
+      await writeUV(origin,{type:'uvEdit',set:uvSet,material:scope.material,changes,...scope.operation});
     }catch(error){
       if(original===mesh){edit.restore();message=error.message;}
       if(rethrow)throw error;

@@ -48,16 +48,26 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   assert.deepEqual(await owners(),pair);
   assert.equal(Number(await view.getAttribute('data-active-object')),pair.at(-1));
   assert.equal((await read()).revision,original.revision);
-  await a.key('s');await a.key('0');await a.key('.');await a.key('9');await a.key('Enter');
-  await until(async()=>(await read()).revision===original.revision+1&&/^UV 1 /.test(await a.summary.textContent()),'写回两件物体');
+  await a.key('s');await a.key('0');await a.key('.');await a.key('9');
+  const verify=async(key,delta,label)=>{
+    // Wait for the new viewport request so the old overlay cannot satisfy the count.
+    await Promise.all([page.waitForResponse(r=>r.url()===url+'/viewport'&&r.request().method()==='POST'),a.key(key)]);
+    await until(async()=>(await read()).revision===original.revision+delta,'工程版本 '+label);
+    await until(async()=>await uvCount()===faces&&await meshCount()===faces,label);
+    assert.deepEqual(await owners(),pair);
+    assert.equal(Number(await view.getAttribute('data-active-object')),pair.at(-1));
+    await shot('written-'+delta);
+  };
+  await verify('Enter',1,'写回两件物体');
   const after=await layout(),changed=new Set();
   for(const [i,part] of after.entries()){
     if(!pair.includes(part.node))assert.deepEqual(part,before[i]);
     else if(JSON.stringify(part.vertices)!==JSON.stringify(before[i].vertices))changed.add(part.node);
   }
   assert.deepEqual(changed,new Set(pair));
-  await a.key('Control+z');
-  await until(async()=>(await read()).revision===original.revision+2&&/^UV 1 /.test(await a.summary.textContent()),'撤销两件物体');
+  await verify('Control+z',2,'撤销两件物体');
   assert.deepEqual(await layout(),before);
+  await verify('Control+Shift+z',3,'重做两件物体');
+  assert.deepEqual(await layout(),after);
   console.log('PASS M-01 UV sync scopes writeback to the two edited owners, undo restores the original Porcelain layout');
 });

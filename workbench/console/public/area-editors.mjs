@@ -1295,6 +1295,7 @@ export function registerAreaEditors(registry,bridge){
         selectedLabels:selectedIds.map(id=>labelsById.get(id)).filter(Boolean),
         select:(id,extend)=>{if(id!=null)project.selectSceneElement?.(null,'scene');setMode('object');modeler.selectObject(id,extend);},
         readComponents:modeler.readComponents,
+        retainUVSelection:modeler.retainUVSelection,
         activeFaceMaterial:modeler.activeFaceMaterial,
         uvMaterials:viewport.uvMaterials,
         uvImageSize:viewport.uvImageSize,

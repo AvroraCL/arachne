@@ -92,13 +92,17 @@ export function createPaintModeling(report, project = {}) {
     for(const part of parts){rows.set(part,start);start+=part.length;}
     return rows;
   }
-  function rememberSelection(){
-    if(!context.modelSha256)return;
-    const key=currentProject+':'+context.modelSha256;
+  function selectionLayout(){
+    return JSON.stringify(meshes.map(mesh=>[ownerOf(mesh)?.userData.modelingId,
+      mesh.userData.original.userData.modelingPrimitive,mesh.geometry.attributes.position?.count,mesh.geometry.index?.count]));
+  }
+  function rememberSelection(model=context.modelSha256,layout){
+    if(!model)return;
+    const key=currentProject+':'+model;
     const hidden=sceneItems.filter(it=>visibilityState.status(objects.get(it.id))==='hidden').map(it=>it.id);
     const rows=mode==='edit'?(selected.size<=64000?selected.packed():null):rememberedEditRows();
     selections.delete(key);
-    selections.set(key,{ids:[...selectedObjects].map(o=>o.userData.modelingId),id:object?.userData.modelingId,element,rows,hidden});
+    selections.set(key,{ids:[...selectedObjects].map(o=>o.userData.modelingId),id:object?.userData.modelingId,element,rows,hidden,layout});
     if(selections.size>16)selections.delete(selections.keys().next().value);
   }
   function recallElements(){
@@ -1878,7 +1882,7 @@ export function createPaintModeling(report, project = {}) {
     active = true;
     if (excludedNames.size) applyLocalView();
     const remembered=selections.get(projectId+':'+view.modelSha256);
-    if(remembered){
+    if(remembered&&(!remembered.layout||remembered.layout===selectionLayout())){
       if(remembered.hidden.length)visibilityState.update('hide',remembered.hidden.map(id=>objects.get(id)).filter(Boolean));
       if(!restoreSelection){
         assignObjectSelection('assign',remembered.ids.map(id=>objects.get(id)).filter(Boolean),objects.get(remembered.id));
@@ -1967,6 +1971,16 @@ export function createPaintModeling(report, project = {}) {
   }
 
   return {
+    // Called only after a successful UV coordinate write and before model
+    // reload. A seam split can change index ranges, so check the layout too.
+    retainUVSelection(origin,doc){
+      const before=project.read?.(),source=doc.source;
+      if(!active||origin.id!==currentProject||doc.id!==currentProject||before?.id!==currentProject||
+        before.revision!==origin.revision||doc.revision!==origin.revision+1||
+        context.modelSha256!==before.source.files?.[before.source.reviewSource])return;
+      const model=source?.files?.[source.reviewSource];
+      if(model)rememberSelection(model,selectionLayout());
+    },
     reselectMesh(doc){restoreSelection={...doc.meshSelection,isolatedUV:doc.isolatedUV,temporaryUV:doc.temporaryUV,projectId:doc.id,revision:doc.revision};},
     editableTransform,beginDuplicate,beginKnife,beginSlide,
     objectLayout,
