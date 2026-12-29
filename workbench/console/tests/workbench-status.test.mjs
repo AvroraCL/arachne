@@ -20,6 +20,9 @@ test('status follows object, light and edit selection and clears on unload',()=>
   scene.selectedIds=[];
   assert.equal(selectionText(scene,1,{kind:'light'}),'物体 1 / 3');
   assert.equal(selectionText({...scene,mode:'edit',element:'face',elementCount:4},1,null),'面 已选 4');
+  const mixed={...scene,mode:'edit',element:'edge',elementCount:243694};
+  assert.equal(selectionText({...mixed,elements:['face','edge']},0,null),'边/面 已选 243694');
+  assert.equal(selectionText({...mixed,elements:['edge','face','vertex']},0,null),'点/边/面 已选 243694');
   assert.equal(selectionText(null,1,null),'');
 });
 

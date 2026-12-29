@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import {withUVBrowser} from './m01-uv-browser.mjs';
+
+await withUVBrowser(async({base,project,page,until})=>{
+  const revision=async()=> (await (await fetch(base+'/api/projects/'+project)).json()).revision;
+  const original=await revision();
+  await page.goto(base+'/paint.html?project='+project,{waitUntil:'domcontentloaded'});
+  await page.locator('[data-area-mode=modeling]:enabled').click({timeout:45000});
+  const area=page.locator('.editor-area[data-editor=viewport]:visible').first();
+  const view=area.locator('.editor-viewport[data-state=ready]'),canvas=view.locator('canvas').first();
+  const status=page.locator('.workbench-status [data-stat=selection]');
+  const count=async()=>Number(await view.getAttribute('data-element-count'));
+  const modes=()=>area.locator('.mesh-element-modes [aria-pressed=true]').evaluateAll(ns=>ns.map(n=>n.dataset.element));
+  const keys=async(...seq)=>{await canvas.hover();await canvas.focus();for(const key of seq)await page.keyboard.press(key);};
+  const shot=async key=>{
+    if(process.env.ARACHNE_UV_PROOF)await page.screenshot({path:process.env.ARACHNE_UV_PROOF+'-keys-'+key+'.png'});
+  };
+  await canvas.waitFor({timeout:45000});await canvas.click();
+  await keys('Tab');
+  await until(()=>area.getByRole('button',{name:'建模选择',exact:true}).isEnabled(),'进入网格编辑');
+  await keys('1');await canvas.click();
+  assert.equal(await count(),1);
+  await keys('Shift+3');assert.deepEqual(await modes(),['vertex','face']);
+  await keys('Control+Shift+1');
+  await shot('toggle');
+  assert.deepEqual(await modes(),['face']);
+  assert.equal(await count(),0,'Ctrl+Shift toggles the enabled modes without expanding the single vertex to adjacent faces');
+  await keys('1');await canvas.click();await keys('Control+3');
+  assert.deepEqual(await modes(),['face']);
+  assert.ok(await count()>0,'Ctrl alone expands a vertex into its neighboring faces');
+  await keys('Shift+2','a');
+  const total=await count();
+  await page.setViewportSize({width:1040,height:760});
+  await shot('narrow');
+  assert.deepEqual(await modes(),['edge','face']);
+  assert.equal(await status.textContent(),'边/面 已选 '+total);
+  await keys('Shift+1');
+  assert.equal(await status.textContent(),'点/边/面 已选 '+total);
+  await keys('Shift+1','Shift+2');
+  assert.deepEqual(await modes(),['face']);
+  assert.equal(await status.textContent(),'面 已选 '+await count());
+  assert.equal(await revision(),original);
+  console.log('PASS M-01 Ctrl expands, Shift toggles without expansion, mixed mode status and compact layout');
+});

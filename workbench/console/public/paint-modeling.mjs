@@ -2354,7 +2354,9 @@ export function createPaintModeling(report, project = {}) {
         const target=next===element?remaining.at(-1):element;
         if(selected.size&&topologyState==='ready'){
           // Keep independent picks of the remaining modes when leaving a triple selection.
-          if(remaining.length===1){if(!selectNeighborhood(target,expand))return;}
+          // Shift toggles modes, even with Ctrl held. Expanding is only
+          // meaningful when directly switching to another selection kind.
+          if(remaining.length===1){if(!selectNeighborhood(target))return;}
           else{
             const rows=selected.packed();let end=0;
             for(let i=0;i<rows.length;i+=4){

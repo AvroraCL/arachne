@@ -76,7 +76,10 @@ export function extraObjectCount(paint){
 export function selectionText(scene,extraCount,extra){
   if(!scene)return '';
   if(scene.mode==='edit'&&!extra){
-    return ({vertex:'顶点',edge:'边',face:'面'}[scene.element]||'元素')+' 已选 '+scene.elementCount;
+    const label=scene.elements?.length>1
+      ?['vertex','edge','face'].filter(kind=>scene.elements.includes(kind)).map(kind=>({vertex:'点',edge:'边',face:'面'})[kind]).join('/')
+      :({vertex:'顶点',edge:'边',face:'面'}[scene.element]||'元素');
+    return label+' 已选 '+scene.elementCount;
   }
   const count=scene.sceneItems.length+extraCount;
   const selected=scene.selectedIds.length+Number(!!extra);
