@@ -26,20 +26,27 @@ export function createMeshInteraction({stage,view,request,preview,hoverEdge,orig
     }
     session={finish};
     const current=session;
-    function validAmount(n){
+    // Numeric entry before picking the edge sets the cut count. Only the
+    // slide phase accepts a percentage, and it starts at the midpoint.
+    const cuts=()=>hover&&digits?Number(digits):count;
+    const amount=()=>!hover&&digits?Number(digits):value;
+    function validInput(){
+      if(hover)return Number.isInteger(cuts())&&cuts()>=1&&cuts()<=64;
+      const n=amount();
       return Number.isFinite(n)&&(loop?n>0&&n<100:type==='extrude'?n!==0:n>0);
     }
     function draw(){
-      const hint=hover?'悬停选边，单击滑移':(digits||value.toFixed(2))+(loop?' %':' mm');
-      const action=hover?'Enter 居中切割':validAmount(digits?Number(digits):value)?'单击或 Enter 确认':'继续输入 / 退格回删';
-      hud.textContent=[meshLabels[type],hint,loop?'切割 '+count:bevel?'段数 '+count:'',
-        loop||bevel?'滚轮调节':'',action,'Esc 取消',message].filter(Boolean).join('　');
+      const hint=hover?(seed?'单击滑移':'悬停选边'):(digits||value.toFixed(2))+(loop?' %':' mm');
+      const action=!validInput()?(hover?'请输入 1–64 的整数':'继续输入 / 退格回删'):
+        hover?(seed?'Enter 居中切割':''):'单击或 Enter 确认';
+      const quantity=loop?'切割 '+(hover&&digits||count):bevel?'段数 '+count:'';
+      hud.textContent=[meshLabels[type],hint,quantity,hover?'数字或滚轮调节':loop||bevel?'滚轮调节':'',
+        action,'Esc 取消',message].filter(Boolean).join('　');
     }
     function operation(){
       if(!seed)throw Error('请指向四边面或可配对三角面的外侧边');
-      const n=digits?Number(digits):value;
-      if(!validAmount(n))throw Error('请输入有效数值');
-      return loop?{...seed,count,factor:n/100}:{...seed,mm:n,...bevel&&{segments:count,clampOverlap:true}};
+      if(!validInput())throw Error('请输入有效数值');
+      return loop?{...seed,count:cuts(),factor:amount()/100}:{...seed,mm:amount(),...bevel&&{segments:count,clampOverlap:true}};
     }
     async function render(){
       timer=null;
@@ -49,7 +56,7 @@ export function createMeshInteraction({stage,view,request,preview,hoverEdge,orig
       try{
         const op=operation(),result=await request(context,{operation:op,preview:true});
         if(!valid())return finish();
-        if(source===seed&&!saving){
+        if(source===seed&&!saving&&validInput()){
           drop();clear=preview(op,result.parts);
           if(token===version){message=bevelHint(op,result)+result.faceCount+' 个面';draw();}
         }
@@ -62,7 +69,7 @@ export function createMeshInteraction({stage,view,request,preview,hoverEdge,orig
     }
     function update(){
       version++;message='';draw();
-      if(!seed){drop();clearTimeout(timer);timer=null;queued=false;return;}
+      if(!seed||!validInput()){drop();clearTimeout(timer);timer=null;queued=false;return;}
       if(busy)queued=true;
       else timer??=setTimeout(render,32);
     }
@@ -74,6 +81,7 @@ export function createMeshInteraction({stage,view,request,preview,hoverEdge,orig
     }
     async function confirm(){
       if(!valid())return finish();
+      if(!validInput())return;
       try{
         const op=operation();
         saving=true;version++;clearTimeout(timer);drop();hud.textContent='正在应用'+meshLabels[type];
@@ -94,7 +102,6 @@ export function createMeshInteraction({stage,view,request,preview,hoverEdge,orig
       else if(/^[0-9]$/.test(e.key)&&digits.length<12)digits+=e.key;
       else if(e.key==='-'&&type==='extrude')digits=digits.startsWith('-')?digits.slice(1):'-'+digits;
       else return;
-      if(hover)hover=false;
       update();
     },options);
     window.addEventListener('pointermove',e=>{
@@ -119,12 +126,17 @@ export function createMeshInteraction({stage,view,request,preview,hoverEdge,orig
         return finish();
       }
       if(e.button!==0)return;
-      if(hover){target(e);if(seed){hover=false;anchor=e;draw();}return;}
+      if(hover){
+        target(e);
+        if(seed&&validInput()){count=cuts();digits='';hover=false;anchor=e;draw();}
+        return;
+      }
       void confirm();
     },options);
     window.addEventListener('wheel',e=>{
       stop(e);
       if(saving||(!loop&&!bevel)||!e.deltaY)return;
+      if(hover){if(validInput())count=cuts();digits='';}
       count=clamp(count-Math.sign(e.deltaY),1,loop?64:32);update();
     },options);
     window.addEventListener('blur',()=>{if(!saving)finish();},options);
