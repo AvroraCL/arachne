@@ -1002,10 +1002,11 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const key=event.key.toLowerCase(),mod=event.ctrlKey||event.metaKey;
     if(transform){
       if(key==='escape'||mod&&key==='z')cancel();
-      else if(key==='enter')void commit();
+      else if(key==='enter'||key===' ')void commit();
       else if(!mod&&!event.altKey){
         const {kind,entry}=transform;
-        if(kind!=='rotate'&&['x','y','u','v'].includes(key)){
+        if(kind!=='rotate'&&key==='c')transform.axis='';
+        else if(kind!=='rotate'&&['x','y','u','v'].includes(key)){
           const axis=key==='x'||key==='u'?'x':'y';
           transform.axis=transform.axis===axis?'':axis;
         }else if(kind==='move'&&key==='p')transform.pixels=!transform.pixels;

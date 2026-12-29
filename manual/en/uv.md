@@ -39,6 +39,8 @@ In Drawing, click the grid button beside the ruler to show or hide the UV guide.
 
 `Shift + Z` toggles the overlay. `N` shows a floating sidebar with selection data, keeping the canvas in place. Use `G`, `R` or `S` to move, rotate or scale a selection.
 
+While moving or scaling, press `X` or `Y` to constrain an axis. Press `C` to release the constraint and keep the number you typed. During a move, `P` switches between pixel and UV units. Confirm with left-click, Enter or Space. Cancel with right-click or `Esc`.
+
 Select islands, vertices or edges and press `Shift + W` for alignment and distribution. Fixed gaps use texture width on U and height on V. A gap of 8 on an 8K texture remains 8 pixels after saving. Pixel snapping does not round a manually entered gap again.
 
 When the selection sits on one UDIM page, the texture boundary reference identifies that page. Enable 图像 → 像素坐标 in the sidebar to work from its lower-left corner. The center of a 4K tile 1012 is 2048 × 2048 pixels. Turn off pixel coordinates to return to global U and V.

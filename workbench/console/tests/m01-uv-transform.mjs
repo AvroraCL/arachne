@@ -40,4 +40,43 @@ await withUVBrowser(async({base,project,page,a,until})=>{
     await page.keyboard.down('Shift');await page.mouse.click(x,y,{button:'right'});await page.keyboard.up('Shift');
   });
   assert.deepEqual(await layout(),original);
+  const corners=parts=>parts.flatMap(p=>p.corners.map(i=>p.vertices[i]));
+  const src=corners(original),center=[0,1].map(axis=>{
+    const values=src.map(point=>point[axis]);
+    return (Math.min(...values)+Math.max(...values))/2;
+  });
+  const saved=async(step,expected)=>{
+    await until(async()=>await revision()===initial+step&&
+      (await a.summary.textContent())===summary&&!(await notice.textContent()),'UV 变换保存');
+    const actual=corners(await layout());
+    assert.equal(actual.length,src.length);
+    for(const [i,point] of actual.entries())assert.deepEqual(point,expected(src[i]).map(Math.fround),'corner '+i);
+  };
+  await keys('s','x','0','.','5');
+  assert.match(await notice.textContent(),/缩放 U  /);
+  await a.key('c');
+  assert.match(await notice.textContent(),/缩放 UV  0\.5×/);
+  await a.key('Space');
+  assert.doesNotMatch(await notice.textContent(),/缩放/);
+  const half=point=>point.map((v,i)=>(v+center[i])/2);
+  await saved(1,half);
+  await keys('g','y','-','0','.','0','1');
+  assert.match(await notice.textContent(),/移动 V  -0\.01 UV/);
+  await a.key('Control+z');
+  await saved(1,half);
+  await keys('g','y','-','0','.','0','1','Enter');
+  await saved(2,point=>{
+    const [u,v]=half(point).map(Math.fround);
+    return [u,v+.01];
+  });
+  const travel=async step=>{
+    await a.key('Control+z');
+    await until(async()=>await revision()===initial+step&&/^UV 1/.test(await a.summary.textContent()),'UV 撤销');
+  };
+  await travel(3);
+  const restored=corners(await layout());
+  for(const [i,point] of restored.entries())assert.deepEqual(point,half(src[i]).map(Math.fround));
+  await travel(4);
+  assert.deepEqual(await layout(),original);
+  console.log('PASS M-01 numeric scaling, local V, modal undo and project undo',src.length,'corners');
 });
