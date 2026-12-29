@@ -159,6 +159,11 @@ impl Read for HostReader {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
         host(self.0.read(bytes)).map_err(|_| io::Error::other("project file read failed"))
     }
+
+    // Keep File's size-aware reservation for whole snapshots and history.
+    fn read_to_end(&mut self, bytes: &mut Vec<u8>) -> io::Result<usize> {
+        host(self.0.read_to_end(bytes)).map_err(|_| io::Error::other("project file read failed"))
+    }
 }
 
 pub(crate) fn write(path: &str, bytes: &[u8], flush: bool) -> Result<(), Failure> {
