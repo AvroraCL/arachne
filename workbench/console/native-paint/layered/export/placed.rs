@@ -137,6 +137,45 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn failed_export_can_retry_without_replacing_caller_files() -> Result<()> {
+        for format in ["psd", "ora"] {
+            let tmp = StageDir::create(&std::env::temp_dir(), "layer-retry-")?;
+            let source = tmp.0.join("0000.png");
+            let info = document_png::document_png_info(1, 1, png::ColorType::Rgba, 1, &[]);
+            let pixels = document_png::encode(info, false, |_| &[110, 22, 55, 255])?;
+            fs::write(&source, &pixels)?;
+            let request = |blend| {
+                json!({
+                    "imageDocumentId":"board","assets":{"placed":source},
+                    "paint":{"imageDocuments":{"board":{
+                        "colorSpace":"srgb","width":2,"height":2,"layers":[{
+                            "id":"ink","kind":"image","asset":"placed","maskEnabled":false,
+                            "x":0.5,"y":0.5,"scale":1./4096.,"rotation":0.,
+                            "stretch":[1.,1.],"visible":true,"opacity":1.,"blend":blend
+                        }]
+                    }}}
+                })
+                .to_string()
+            };
+            let export = |mode| layered::export(&tmp.0, format, request(mode).as_bytes());
+            let preview = tmp.0.join("merged.png");
+            let output = tmp.0.join("output");
+            assert!(export("invalid").is_err());
+            assert_eq!(fs::read_dir(&tmp.0)?.count(), 1);
+            fs::write(&output, b"old")?;
+            assert!(export("normal").is_err());
+            assert_eq!(fs::read(&output)?, b"old");
+            assert!(!preview.exists());
+            fs::remove_file(&output)?;
+            export("normal")?;
+            assert_eq!(fs::read(&source)?, pixels);
+            assert!(preview.exists() && output.exists());
+            assert_eq!(fs::read_dir(&tmp.0)?.count(), 3);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn original_extent_roundtrip_keeps_rgb_beneath_zero_alpha() -> Result<()> {
         for format in ["psd", "ora"] {
             for bits in [8, 16] {

@@ -231,12 +231,33 @@ pub fn export_copy(
     if !matches!(format, "ora" | "psd") {
         return Err("不支持的分层格式".into());
     }
-    let output = dir.join("output");
-    let (stack, count) = export::prepare(dir, reader, format, target, keep)?;
+    // Keep incomplete frames and channel streams out of the caller's
+    // directory. Only the merged preview and finished copy are consumed.
+    let work = crate::glb_surface_cache::StageDir::create(dir, ".layers-")?;
+    let output = work.0.join("output");
+    let (stack, count) = export::prepare(&work.0, reader, format, target, keep)?;
     if format == "psd" {
-        psd::write(&stack, dir, &output, profile)?;
+        psd::write(&stack, &work.0, &output, profile)?;
     } else {
-        ora::write(&stack, dir, &output)?;
+        ora::write(&stack, &work.0, &output)?;
+    }
+    let preview = dir.join("merged.png");
+    publish(&work.0.join("merged.png"), &preview)?;
+    if let Err(error) = publish(&output, &dir.join("output")) {
+        let _ = fs::remove_file(preview);
+        return Err(error);
     }
     Ok(count)
+}
+
+fn publish(source: &Path, target: &Path) -> Result<()> {
+    match fs::hard_link(source, target) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(error.into()),
+        // Removable and network volumes may not support hard links.
+        Err(_) => crate::new_output::write_new(target, |writer| {
+            std::io::copy(&mut fs::File::open(source)?, writer)?;
+            Ok(())
+        }),
+    }
 }
