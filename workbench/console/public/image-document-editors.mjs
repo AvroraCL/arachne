@@ -2662,8 +2662,17 @@ export function createDocumentEditor(ctx,bridge){
     if(freeTransform&&c?.layerIds?.length>1)selection.cancel();
     const imageKey=JSON.stringify([doc.id,c?.documentId,c?.layerId,c?.target]);if(lastImage!==imageKey){
       const first=lastProject!==doc.id,targetChanged=!first&&lastTarget!==c?.target;
-      let next=mode;if(c?.target==='mask'&&!['gradient','move'].includes(mode)&&(mode==='paint'||targetChanged||first&&!state.tool))next='mask';else if(c?.target!=='mask'&&mode==='mask')next='paint';
-      sampler.cancel();shortcuts.reset();clearClipboardNotice();lastImage=imageKey;lastTarget=c?.target;lastProject=doc.id;bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();painter.cancel({preserveMode:true});selection.stop();setMode(next);if(next==='select')selection.choose(selectionShape,{focus:false});if(imageView.isActive())remember(project);
+      let next=mode;
+      if(c?.target==='mask'&&!['gradient','move','select'].includes(mode)&&(mode==='paint'||targetChanged||first&&!state.tool))next='mask';
+      else if(c?.target!=='mask'&&mode==='mask')next='paint';
+      sampler.cancel();shortcuts.reset();clearClipboardNotice();lastImage=imageKey;lastTarget=c?.target;lastProject=doc.id;
+      bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();painter.cancel({preserveMode:true});
+      // Creating a mask can switch the target while the edit is still
+      // pending. Keep the selection tool armed even if choose() is busy.
+      if(next==='select')selection.cancel();else selection.stop();
+      setMode(next);
+      if(next==='select')selection.choose(selectionShape,{focus:false});
+      if(imageView.isActive())remember(project);
     }
     const documents=Object.entries(doc.paint.imageDocuments??{}),optionsKey=JSON.stringify([doc.id,documents.map(([id,d])=>[id,d.name])]);if(pickerOptionsKey!==optionsKey){pickerOptionsKey=optionsKey;picker.replaceChildren(new Option('选择图像文档',''),...documents.map(([id,d])=>new Option(d.name,id)));}
     const next=JSON.stringify([doc.id,doc.revision]);if(sourceKey!==next){sourceKey=next;syncDestination();}else if(destinationDocument!==c?.documentId)syncDestination();

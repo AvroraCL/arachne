@@ -63,7 +63,17 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   await page.screenshot({path:path.join(process.env.ARACHNE_WORKSPACE_SCREENSHOTS||data,'drawing-hairline.png')});
   await edit(fill,[0,3,4,10]);
   await edit(()=>action('蒙版隐藏').click(),[0,3]);
+  const marquee=button('矩形选区');
+  assert.equal(await marquee.getAttribute('aria-pressed'),'true');
   await edit(()=>canvas.press(mod+'+z'),[0,3,4,10]);
+  assert.equal(await marquee.getAttribute('aria-pressed'),'true');
+  const commands=[];
+  const observe=req=>{if(req.url().endsWith('/paint/commands'))commands.push(req.postDataJSON().operations);};
+  page.on('request',observe);
+  await line(30);await size('1 × 40');
+  await page.screenshot({path:path.join(process.env.ARACHNE_WORKSPACE_SCREENSHOTS||data,'drawing-after-mask-undo.png')});
+  page.off('request',observe);
+  assert.deepEqual(commands,[],'dragging after mask undo must not paint over the active pixel layer');
   await edit(()=>canvas.press(mod+'+Shift+z'),[0,3]);
   console.log('PASS M-01 native 8K marquee, numeric edits, nudge, Shift union, 16-bit mask and undo/redo');
 });
