@@ -70,7 +70,13 @@ export function pageBindings(detail={value:null}){
           }\n`;
           if(hook.inspection){
             const name=hook.inspection;
-            fragment+='if(cell_'+name+'>=0.0)diffuseColor.rgb=sRGBTransferEOTF(udimFetch(cell_'+name+',localUV)).rgb;\n';
+            // The override follows Three's color fragment. Restore only
+            // the vertex factor that belongs to this inspected channel.
+            fragment+='if(cell_'+name+'>=0.0){vec4 inspected=udimFetch(cell_'+name+',localUV);\n';
+            if(name==='alpha')fragment+='#ifdef USE_COLOR_ALPHA\ninspected.rgb*=vColor.a;\n#endif\n';
+            fragment+='diffuseColor.rgb=sRGBTransferEOTF(inspected).rgb;\n';
+            if(name==='color')fragment+='#if defined(USE_COLOR) || defined(USE_COLOR_ALPHA)\ndiffuseColor.rgb*=vColor.rgb;\n#endif\n';
+            fragment+='}\n';
             shader.vertexShader='varying vec2 tileUV;\n'+shader.vertexShader.replace('#include <uv_vertex>','#include <uv_vertex>\ntileUV=uv;');
             shader.fragmentShader=declarations+shader.fragmentShader.replace('#include <alphamap_fragment>',fragment+'\n#include <alphamap_fragment>');
             return;

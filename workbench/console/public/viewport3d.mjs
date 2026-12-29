@@ -1525,11 +1525,11 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         if(original.sourcePbr){
           // Inspect the same secondary-slot buffers as the lit material.
           // The active slot already has its own expanded inspection map.
-          const key=sourcePbr?inspectionChannel:'';
+          const key=inspectionChannel;
           const painted=!isTarget&&slotMaps&&!keep?.has(key)&&(
             key==='metallic'||key==='roughness'?slotMaps.scalar:
             key==='ao'?paintAo:extra(key));
-          inspectSourceChannel(material,original.sourcePbr,factors,key,painted);
+          inspectSourceChannel(material,original.sourcePbr,factors,key,painted,!sourcePbr);
         }
         pager.bind(material,name,!maskPreview&&(!inspectionChannel||inspecting),inspectionChannel,displayOpacity,
           tileAlpha&&!alpha&&!original.alphaMap&&original.opaque);

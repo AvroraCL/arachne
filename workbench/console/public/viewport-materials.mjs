@@ -170,12 +170,16 @@ function compileSourceChannel(shader) {
   `).replace('#include <color_fragment>','');
 }
 
-export function inspectSourceChannel(display,base,patch,channel,painted) {
+export function inspectSourceChannel(display,base,patch,channel,painted,expanded=false) {
   // The caller has restored the ordinary display factors, maps and alpha first.
   const inspect=Object.hasOwn(sourceSamples,channel);
   display.vertexColors=base.vertexColors && (!inspect || channel==='alpha' || channel==='color');
-  if(display.defines)delete display.defines.ARACHNE_PAINTED_CHANNEL;
-  if (!inspect) {
+  if(display.defines){
+    delete display.defines.ARACHNE_PAINTED_CHANNEL;
+    if(expanded&&channel==='alpha'&&display.vertexColors)display.defines.PAINT_VERTEX_OPACITY=1;
+    else delete display.defines.PAINT_VERTEX_OPACITY;
+  }
+  if (!inspect||expanded) {
     if (display.defines) delete display.defines.ARACHNE_SOURCE_CHANNEL;
     return;
   }
@@ -235,6 +239,13 @@ export function installScalarInspection(material){
   material.onBeforeCompile=function(shader,renderer){
     compile.call(this,shader,renderer);
     compileSourceChannel.call(this,shader);
+    // The expanded opacity view is grayscale in an sRGB display texture.
+    // Apply vertex coverage to the scalar, never tint it with vertex RGB.
+    if(this.defines?.PAINT_VERTEX_OPACITY)shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`
+      #ifdef USE_COLOR_ALPHA
+        diffuseColor.rgb = sRGBTransferEOTF(sRGBTransferOETF(diffuseColor) * vColor.a).rgb;
+      #endif
+    `);
     const component=this.defines?.PAINT_INSPECT_COMPONENT;
     if(component)shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',
       'diffuseColor.rgb = diffuseColor.'+component+';\n#include <color_fragment>');
