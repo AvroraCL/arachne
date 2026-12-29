@@ -2,12 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {fitWindow,frameWindow,moveWindow} from '../public/animation-sheet.mjs';
+import {centerFrame,keyWindow} from '../public/animation-navigation.mjs';
 import {channelKey,arrangeKeys,splitKeys,keyId,markKey,visibleKeyIds,visibleClipboard,withCurveHandle} from '../public/animation-keys.mjs';
 import {applyProjectRender,sampleAnimation,animationFrames,animationCurve,animationCurves,restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
 import {drawPose,animatedLights} from '../public/animation-view.mjs';
 import {keyed,blankClip} from '../public/animation-session.mjs';
 import {leaves,workspacePreset} from '../public/workspace-state.mjs';
 
+test('time framing fits visible keys, but centers a single key without losing zoom',()=>{
+  const current={start:20.5,end:70.5};
+  const t={kind:'object',target:'1',keys:[{frame:0,channels:[0]},{frame:41,channels:[1]},{frame:130,channels:[0]}]};
+  const locked={locked:true,keys:[{frame:580}]};
+  const all=keyWindow(current,[t,locked]);
+  assert.ok(all.start<0&&all.end>580);
+  const x=keyWindow(current,[t],0);
+  assert.ok(x.start<0&&x.end>130&&x.end<140);
+  assert.deepEqual(keyWindow(current,[t],1),{start:16,end:66});
+  assert.equal(keyWindow(current,[t],2),null);
+  assert.equal(keyWindow(current,[t],null,new Set()),null);
+  assert.deepEqual(keyWindow(current,[t],null,new Set([keyId(t,130,0)])),{start:105,end:155});
+  assert.deepEqual(centerFrame(current,0),{start:-25,end:25});
+});
 test('graph selection and clipboard respect the active component, visibility, sparse keys and locks',()=>{
   const t={kind:'object',target:'arm',keys:[
     {frame:3,values:[1,2,3],curves:{0:{mode:'auto'},1:{mode:'linear'}}},

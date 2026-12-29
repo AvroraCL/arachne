@@ -1,6 +1,8 @@
 import {bindGesture,recordedGesture} from './ui-gesture.mjs';
 import {mountWaveform} from './animation-wave.mjs';
 import {snapFrame,editFrame} from './animation-edit.mjs';
+import {fitWindow,frameWindow,moveWindow,centerFrame,keyWindow} from './animation-navigation.mjs';
+export {fitWindow,frameWindow,moveWindow};
 import {hasChannel,keyId,markKey,visibleKeyIds,visibleClipboard,editSelectedKeys,withCurveHandle} from './animation-keys.mjs';
 import {animationCurves} from './paint-delivery-options.mjs';
 import {same,labels} from './animation-session.mjs';
@@ -11,25 +13,6 @@ const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
 const trackIcons={bone:'move',ik:'fit',shape:'object',camera:'renderCamera',object:'object',material:'material',light:'lightSun'};
 const opacityIcon='<svg class="chrome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><path d="m2 7 8-4 8 4-8 4zM2 10l8 4 8-4M2 13l8 4 8-4"/></svg>';
 
-// Keep fractional view coordinates. Only authoring and seeking snap to frames.
-const viewLimit=1_000_000;
-function windowAt(first,width){
-  const start=clamp(first,-viewLimit,viewLimit-width);
-  return {start,end:start+width};
-}
-export function fitWindow(clip){
-  const width=Math.max(8,(clip.end-clip.start)*1.12);
-  return windowAt((clip.start+clip.end-width)/2,width);
-}
-export function frameWindow(clip,range,factor,anchor){
-  const width=range.end-range.start;
-  if(width<=0)return frameWindow(clip,fitWindow(clip),factor,anchor);
-  const next=clamp(width/factor,2,viewLimit);
-  return windowAt(range.start+(width-next)*anchor,next);
-}
-export function moveWindow(_clip,range,offset){
-  return windowAt(range.start+offset,range.end-range.start);
-}
 function el(tag,cls,label){
   const n=document.createElement(tag);n.className=cls;if(label)n.textContent=label;return n;
 }
@@ -56,8 +39,8 @@ export function mountSheet(ctx,s,groups){
   const labelsAt=[];
   let cursorWidth=0,cursorScale=0;
   const footer=el('div','motion-foot'),clock=el('span','motion-clock'),help=el('span','motion-help');
-  const zoom=el('div','motion-zoom'),reset=action('显示全部帧 · Home',fit,workspaceIcons.fit);
-  const percent=action('恢复 100% 缩放',fit);
+  const zoom=el('div','motion-zoom'),reset=action('显示全部关键帧  Home',()=>frameView('all'),workspaceIcons.fit);
+  const percent=action('显示播放范围  100%',()=>frameView('playback'));
   zoom.append(action('缩小时间轴',()=>scale(1/1.5),'−'),percent,action('放大时间轴',()=>scale(1.5),'+'),reset);
   footer.append(clock,help,zoom);ctx.host.append(body,footer);
   let graph=false,valueMode=false,component=0,cache=null,drag=null,handles=[],points=[],w,h,left,span;
@@ -79,7 +62,7 @@ export function mountSheet(ctx,s,groups){
     return projection.active;
   }
   const commands={
-    canvas,get selection(){return selection();},
+    canvas,frameView,get selection(){return selection();},
     selectAll:()=>s.setSelection(visibleKeyIds(sources(),axis())),
     copy:()=>s.copy(selection()),
     paste:()=>s.paste(undefined,items=>visibleClipboard(items,sources(),axis())),
@@ -102,7 +85,27 @@ export function mountSheet(ctx,s,groups){
   const inverse=px=>Math.round(range.start+(px-left)/span);
   const anchorAt=px=>clamp((px-left)/(w-left),0,1);
   const visible=n=>n>=range.start&&n<=range.end;
-  function fit(){range=fitWindow(s.clip);hover=null;draw();}
+  function frameView(which){
+    if(!range||drag||waves.active)return;
+    if(which==='playback')range=fitWindow(s.clip);
+    else if(which==='current')range=centerFrame(range,s.frame);
+    else{
+      const ids=which==='selected'?selection():null;
+      if(ids&&!ids.size)return;
+      range=keyWindow(range,sources(),axis(),ids)??fitWindow(s.clip);
+      if(!graph){
+        if(!ids)list.scrollTop=0;
+        else{
+          const [kind,target,,i]=JSON.parse(ids.values().next().value);
+          const match=t=>t.kind===kind&&t.target===target;
+          const child=i==null?-1:tracks.findIndex(t=>match(t)&&t.axis===i);
+          const index=child<0?tracks.findIndex(match):child;
+          if(index>=0)list.scrollTop=(index+.5)*row-list.clientHeight/2;
+        }
+      }
+    }
+    hover=null;draw();
+  }
   function scale(factor,anchor){
     if(!range)return;
     const position=visible(s.frame)?(s.frame-range.start)/Math.max(1,range.end-range.start):.5;
@@ -422,6 +425,10 @@ export function mountSheet(ctx,s,groups){
     if(commit)commands.batchEdit({offset,duplicate});
   }
   function timeKeys(e,area){
+    if(!drag&&area?.contains(canvas)&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){
+      const action=e.code==='NumpadDecimal'||e.key==='.'?'selected':e.code==='Numpad0'?'current':e.key==='Home'?'all':null;
+      if(action){if(!e.repeat)frameView(action);return true;}
+    }
     if(drag&&!drag.shift&&['Delete','Backspace'].includes(e.key))return true;
     if(!drag?.shift){
       const key=e.key.toLowerCase(),duplicate=key==='d'&&e.shiftKey;
@@ -572,7 +579,6 @@ export function mountSheet(ctx,s,groups){
       scale(1.25**clamp(-delta/100,-3,3),anchorAt(e.offsetX));
     }
   };
-  canvas.onkeydown=e=>{if(e.key==='Home'){e.preventDefault();fit();}};
   plot.onauxclick=e=>{if(e.button===1)e.preventDefault();};
   const hit=(p,px,py)=>Math.hypot(px-p.px,py-p.py)<=8;
   function nearest(items,px,py){
