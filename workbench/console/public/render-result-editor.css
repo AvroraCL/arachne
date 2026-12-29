@@ -36,7 +36,10 @@
 .render-result-compare-labels{
   position:absolute;inset:8px 8px auto;z-index:3;display:flex;justify-content:space-between;pointer-events:none;
 }
-.render-result-compare-labels span{padding:3px 6px;border-radius:3px;background:#202020cc;color:#ccc;font-size:11px}
+.render-result-compare-labels span{
+  padding:3px 6px;border-radius:3px;background:#202020cc;color:#ccc;font-size:11px;
+  max-width:calc(50% - 4px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+}
 .render-result-compare-labels[hidden]{display:none}
 .render-result-empty{margin:0;color:#aaa;font-size:13px}
 .render-result-empty:has(button){position:relative;padding:6px 8px;border-radius:4px;background:#202020e6}

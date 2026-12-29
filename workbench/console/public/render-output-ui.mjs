@@ -2,6 +2,7 @@ import {renderFormats,renderPngSpaces} from './render-limits.mjs';
 
 export const renderFormatLabel=format=>renderFormats[format]?.label??'PNG';
 export const renderOutputId=job=>job.id.slice(0,8);
+export const renderSubject=job=>[job.paintSettings?.viewLayer,job.renderBookmark?.name].filter(Boolean).join(' · ');
 
 // The "next render" controls may already describe a different format.
 // Match the actual download, including legacy results with only a preview.
@@ -18,10 +19,15 @@ export function renderOutputLabel(job){
 export function renderDownloadFilename(job,projectName){
   const {extension}=job.outputUrl?renderFormats.OPEN_EXR:renderFormats.PNG;
   const clean=name=>name.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g,'-').trim().replace(/[. ]+$/,'');
-  const project=clean(projectName).slice(0,36)||'Arachne';
-  const camera=job.renderBookmark?'-'+(clean(job.renderBookmark.name).slice(0,30)||'Camera'):'';
+  // Split the existing name budget between layer and camera. Keep the
+  // revision and job suffix intact even for long CJK or emoji names.
+  const part=(value,length)=>clean(value).slice(0,length).replace(/[\uD800-\uDBFF]$/,'');
+  const project=part(projectName,36)||'Arachne';
+  const layer=job.paintSettings?.viewLayer,camera=job.renderBookmark;
+  const limit=layer&&camera?15:30;
+  const subject=(camera?'-'+(part(camera.name,limit)||'Camera'):'')+(layer?'-'+(part(layer,limit)||'Layer'):'');
   const renderer=camera?'':job.render?'-PathTracing':'-Cycles';
-  return `${project}${camera}-r${job.revision}${renderer}-${renderOutputId(job)}.${extension}`;
+  return `${project}${subject}-r${job.revision}${renderer}-${renderOutputId(job)}.${extension}`;
 }
 
 export function showRenderDownload(anchor,job,projectName){
@@ -29,7 +35,7 @@ export function showRenderDownload(anchor,job,projectName){
   anchor.textContent=job.paintSettings?.multilayer?'下载多层 EXR':'下载 '+label;
   anchor.href=job.outputUrl||job.renderUrl;
   anchor.download=renderDownloadFilename(job,projectName);
-  anchor.title=`下载当前结果 · ${renderOutputId(job)} · ${renderOutputLabel(job)}`;
+  anchor.title=['下载当前结果',renderSubject(job),renderOutputId(job),renderOutputLabel(job)].filter(Boolean).join(' · ');
 }
 
 export function showRenderPassDownload(anchor,job){

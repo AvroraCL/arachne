@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {renderDownloadFilename,renderOutputLabel,showRenderPassDownload} from '../public/render-output-ui.mjs';
+import {renderDownloadFilename,renderOutputLabel,renderSubject,showRenderPassDownload} from '../public/render-output-ui.mjs';
+
+test('view layer and camera remain identifiable together in the UI and filename',()=>{
+  const job={revision:5,id:'cf0231db-abc',render:{},renderBookmark:{name:'Front:1'},paintSettings:{viewLayer:'Signal/Body'}};
+  assert.equal(renderSubject(job),'Signal/Body · Front:1');
+  assert.equal(renderDownloadFilename(job,'A/B'),'A-B-Front-1-Signal-Body-r5-cf0231db.png');
+  job.paintSettings.viewLayer='层'.repeat(14)+'🌐';
+  job.renderBookmark.name='机位'.repeat(20);
+  const name=renderDownloadFilename(job,'渲染'.repeat(25));
+  assert.ok(Buffer.byteLength(name)<255&&name.endsWith('-r5-cf0231db.png'));
+  assert.equal(Buffer.from(name).toString(),name);
+});
 
 test('label the delivered file with its actual depth, color space and transparency',()=>{
   const png={engine:'PATH_TRACING',fileFormat:'PNG',bitDepth:8};

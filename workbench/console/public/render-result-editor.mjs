@@ -4,14 +4,15 @@ import {headerControls,chromeButton,createContextActions} from './area-chrome.mj
 import {frameActions,passActions,hasDrawingPasses} from './render-drawing-targets.mjs';
 import {syncSelectMenu} from './paint-select.mjs';
 import {renderProgressLabel} from './render-progress-ui.mjs';
-import {renderOutputLabel,renderOutputId,showRenderDownload,showRenderPassDownload,showCompositor} from './render-output-ui.mjs';
+import {renderOutputLabel,renderOutputId,renderSubject,showRenderDownload,showRenderPassDownload,showCompositor} from './render-output-ui.mjs';
 import {jobViews} from './job-views.mjs';
 import {canvasDragPan,canvasWheelFactor,fitCanvasScale,renderCanvasPose,zoomCanvasPose} from './uv-selection-geometry.mjs';
 
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
 const kind=job=>job.type==='paint-export'?'交付':'出图';
-const resultLabel=item=>`${item.renderBookmark?.name||kind(item)}　r${item.revision}　${renderOutputId(item)}　${new Date(item.created).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}`;
+const resultLabel=item=>`${renderSubject(item)||kind(item)}　r${item.revision}　${renderOutputId(item)}　${new Date(item.created).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}`;
+const compareLabel=(item,role)=>[role,renderSubject(item),`r${item.revision} · ${renderOutputId(item)}`].filter(Boolean).join(' ');
 
 export function createRenderResultEditor(ctx,source,drawRender){
   const {host,state,onChange}=ctx,lifecycle=new AbortController(),{signal}=lifecycle;
@@ -248,8 +249,8 @@ export function createRenderResultEditor(ctx,source,drawRender){
       referenceId=referenceJob.id;
       if(reference.getAttribute('src')!==referenceJob.renderUrl)reference.src=referenceJob.renderUrl;
       reference.alt=`对照参考 r${referenceJob.revision} 的渲染`;
-      left.textContent=slots.label(referenceJob)+`参考 r${referenceJob.revision} · ${renderOutputId(referenceJob)}`;
-      right.textContent=slots.label(job)+`当前 r${job.revision} · ${renderOutputId(job)}`;
+      left.textContent=slots.label(referenceJob)+compareLabel(referenceJob,'参考');
+      right.textContent=slots.label(job)+compareLabel(job,'当前');
     }else reference.removeAttribute('src');
     tasks.disabled=!doc;download.hidden=!job;
     draw.hidden=!job||!drawRender;
@@ -261,7 +262,7 @@ export function createRenderResultEditor(ctx,source,drawRender){
       showRenderDownload(download,job,doc.name);
       meta.title=meta.textContent=[`r${job.revision}`,`${width} × ${height}`,renderOutputLabel(job),job.render?'路径追踪':job.cycles?.device||job.progress?.device].filter(Boolean).join('　');
     }else meta.title=meta.textContent='';
-    ctx.title.textContent=job?`${job.renderBookmark?.name||'r'+job.revision}　${job.render?'路径追踪':'Cycles'}`:'';
+    ctx.title.textContent=job?`${renderSubject(job)||'r'+job.revision}　${job.render?'路径追踪':'Cycles'}`:'';
     updateImages();
   }
   const observer=new ResizeObserver(setImagePose);observer.observe(stage);
