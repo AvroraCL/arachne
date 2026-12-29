@@ -1,4 +1,4 @@
-import {packSelection,unpackSelection,updateHiddenEditOwners} from './model-selection-history.mjs';
+import {packSelection,unpackSelection,unpackEditSelection,updateHiddenEditOwners} from './model-selection-history.mjs';
 import {mixedPick} from './model-mixed-pick.mjs';
 import {gestureFrame} from './mesh-gesture-frame.mjs';
 import {bindCage} from './model-subdivision-cage.mjs';
@@ -75,7 +75,7 @@ export function createPaintModeling(report, project = {}) {
   // only a subset of its meshes. Empty owners must forget their old picks.
   function rememberEditRows(){
     const rows=selected.packed();
-    if(selectedObjects.size===1){lastEdit.set(object,{element,rows:packSelection(rows,4)});return;}
+    if(selectedObjects.size===1){lastEdit.set(object,packSelection(rows,4));return;}
     const groups=new Map();
     for(let i=0;i<(rows?.length??0);i+=4){
       const owner=ownerOf(meshes[rows[i]]);
@@ -88,16 +88,16 @@ export function createPaintModeling(report, project = {}) {
       group.length-=4;
       for(let k=0;k<4;k++)group.rows[group.length+k]=rows[i+k];
     }
-    for(const node of selectedObjects)lastEdit.set(node,{element,rows:packSelection(groups.get(node)?.rows,4)});
+    for(const node of selectedObjects)lastEdit.set(node,packSelection(groups.get(node)?.rows,4));
   }
   function rememberedEditRows(){
-    const parts=[];
+    const parts=[],modes=kinds();
     let length=0;
     for(const node of selectedObjects){
-      const saved=lastEdit.get(node);
-      if(saved?.element!==element||!saved.rows)continue;
-      length+=saved.rows.length;
-      parts.push(unpackSelection(saved.rows));
+      const saved=unpackEditSelection(lastEdit.get(node),modes);
+      if(!saved)continue;
+      length+=saved.length;
+      parts.push(saved);
     }
     if(parts.length<2)return parts[0]??null;
     const rows=new Uint32Array(length);
@@ -941,8 +941,10 @@ export function createPaintModeling(report, project = {}) {
     if(selected.size)selected.retain(editMeshes().map(mesh=>mesh.userData.modelingMesh));
     for(const node of changes?.shown??[]){
       selectedObjects.add(node);object??=node;
-      const saved=lastEdit.get(node);
-      if(saved?.rows&&saved.element===element&&topologyState==='ready')restoreEditRows(unpackSelection(saved.rows));
+      if(topologyState==='ready'){
+        const rows=unpackEditSelection(lastEdit.get(node),kinds());
+        if(rows)restoreEditRows(rows);
+      }
     }
     selectionVersion++;error = '';
     updateSelection();

@@ -34,6 +34,28 @@ export function unpackSelection(snapshot){
   return rows;
 }
 
+// A hidden edit owner may have stored several kinds of picks. On return,
+// keep only kinds that are still enabled, regardless of which kind was
+// active when the owner left. Never compact a cached sparse array in place.
+export function unpackEditSelection(snapshot,modes){
+  if(!snapshot)return null;
+  const keep=[modes.has('vertex'),modes.has('edge'),modes.has('face'),modes.has('face')];
+  const rows=snapshot.runs??snapshot,stride=snapshot.runs?5:4;
+  let length=0,words=0;
+  for(let i=0;i<rows.length;i+=stride){
+    if(!keep[rows[i+1]])continue;
+    words+=stride;length+=stride===5?rows[i+4]*4:4;
+  }
+  if(!length)return null;
+  if(words===rows.length)return unpackSelection(snapshot);
+  const filtered=new Uint32Array(words);
+  for(let i=0,at=0;i<rows.length;i+=stride){
+    if(!keep[rows[i+1]])continue;
+    for(let k=0;k<stride;k++)filtered[at++]=rows[i+k];
+  }
+  return stride===5?unpackSelection({runs:filtered,width:4,length}):filtered;
+}
+
 // Temporary visibility is independent of Edit mode membership. Keep actual
 // object references only for this session. A selection lock discards membership.
 export function updateHiddenEditOwners(hidden,selected,selectable,visible){

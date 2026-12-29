@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {packSelection,unpackSelection,updateHiddenEditOwners} from '../public/model-selection-history.mjs';
+import {packSelection,unpackSelection,unpackEditSelection,updateHiddenEditOwners} from '../public/model-selection-history.mjs';
 
 test('dense UV picks survive history beyond 64k and preserve the active ID',()=>{
   const ids=Array.from({length:100000},(_,i)=>i+200);
@@ -33,4 +33,18 @@ test('edit visibility restores only prior owners and forgets locks, including in
   visible.add(a);visible.add(b);locked.clear();
   assert.deepEqual(update([]),{removed:false,shown:[a]});
   assert.equal(hidden.size,0);
+});
+
+test('mixed owner history restores only enabled modes across dense runs and sparse edge pairs',()=>{
+  const dense=new Uint32Array(4*100000);
+  for(let i=0;i<100000;i++)dense.set([4,i<20000?0:i<96000?2:3,i,0],i*4);
+  const saved=packSelection(dense,4);
+  assert.equal(saved.runs.byteLength,60);
+  assert.equal(unpackEditSelection(saved,new Set(['edge'])),null);
+  assert.deepEqual(unpackEditSelection(saved,new Set(['face'])),dense.subarray(4*20000));
+  assert.deepEqual(unpackEditSelection(saved,new Set(['vertex','face'])),dense);
+  const sparse=Uint32Array.of(0,1,8,2,0,2,1,0,0,1,9,7);
+  const picks=packSelection(sparse,4);
+  assert.deepEqual(unpackEditSelection(picks,new Set(['edge'])),Uint32Array.of(0,1,8,2,0,1,9,7));
+  assert.deepEqual(unpackEditSelection(picks,new Set(['edge','face'])),sparse);
 });
