@@ -9,6 +9,8 @@ export async function showMmd(openProject){
     <fieldset class="paint-form-content">
       <label>模型 <input type="file" name="model" required accept=".pmx"></label>
       <label>模型贴图 <input type="file" name="textures" multiple accept=".bmp,.png,.jpg,.jpeg,.tga,.sph,.spa"></label>
+      <label>或选模型目录 <input type="file" name="textureFolder" multiple webkitdirectory></label>
+      <small>不同文件夹有同名贴图时，选择 PMX 所在目录。将导入目录及子目录中的全部支持格式贴图。</small>
       <label>动作或姿态 <input type="file" name="motion" accept=".vmd,.vpd"></label>
       <label>独立镜头 <input type="file" name="camera" accept=".vmd"></label>
       <label>配乐 <input type="file" name="music" accept="audio/*"></label>
@@ -22,6 +24,8 @@ export async function showMmd(openProject){
   const form=dialog.querySelector('form'),fields=form.elements,fieldset=form.querySelector('fieldset');
   const status=form.querySelector('[role=alert]'),submit=form.querySelector('.primary'),close=form.querySelector('header button');
   let pending=false,created=false;
+  fields.textures.onchange=()=>{if(fields.textures.files.length)fields.textureFolder.value='';};
+  fields.textureFolder.onchange=()=>{if(fields.textureFolder.files.length)fields.textures.value='';};
   close.onclick=()=>dialog.close();
   dialog.oncancel=e=>{if(pending)e.preventDefault();};
   form.onsubmit=async event=>{
@@ -36,7 +40,16 @@ export async function showMmd(openProject){
       data.append('model',fields.model.files[0]);
       if(motion)data.append(/\.vpd$/i.test(motion.name)?'pose':'motion',motion);
       if(camera)data.append('camera',camera);
-      for(const f of fields.textures.files)data.append('attachment',f);
+      if(fields.textureFolder.files.length){
+        let count=0;
+        for(const f of fields.textureFolder.files){
+          if(!/\.(bmp|png|jpe?g|tga|sph|spa)$/i.test(f.name))continue;
+          if(++count>2048)throw Error('目录中贴图超过 2048 张，请单独选择需要的贴图');
+          const relative=f.webkitRelativePath;
+          data.append('attachment',f,relative.slice(relative.indexOf('/')+1)||f.name);
+        }
+        if(!count)throw Error('目录中没有支持的贴图');
+      }else for(const f of fields.textures.files)data.append('attachment',f);
       if(music){
         status.textContent='正在读取配乐…';
         const player=soundtrack();

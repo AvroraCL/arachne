@@ -37,8 +37,8 @@ function plane({maps=[],invalid='',split=false}={}){
   return Buffer.from(bytes);
 }
 
-async function checkMaps(base,{id,report},images){
-  assert.deepEqual(report.missingTextures,[]);
+async function checkMaps(base,{id,report},images,missing=[]){
+  assert.deepEqual(report.missingTextures,missing);
   assert.equal(report.textures,images.length);
   const {source}=await (await fetch(base+'/api/projects/'+id)).json();
   const {doc,bin}=unpack(await fs.readFile(source.reviewSource));
@@ -89,6 +89,31 @@ await withUVBrowser(async({data,page,base,project,errors})=>{
   await fs.writeFile(body,orange);
   await fs.writeFile(pmx,paired);
   await checkMaps(base,await cli('mmd','--model',pmx,'--texture',body,'--texture',face,'--no-physics'),[png,orange]);
+  // A sole matching basename cannot stand in for two different source files.
+  const partial=await cli('mmd','--model',pmx,'--texture',body,'--no-physics');
+  assert.deepEqual(partial.report.missingTextures,['.\\脸\\color.png']);
+  assert.equal(partial.report.textures,1);
+  await fs.writeFile(pmx,plane({split:true,maps:['color.png','body/color.png']}));
+  const noRoot=await cli('mmd','--model',pmx,'--texture',body,'--no-physics');
+  assert.deepEqual(noRoot.report.missingTextures,['color.png']);
+  await fs.writeFile(pmx,paired);
+  const extra=path.join(folder,'other','body','color.png');
+  await fs.mkdir(path.dirname(extra),{recursive:true});
+  await fs.writeFile(extra,png);
+  for(const sub of ['body','脸'])await fs.writeFile(path.join(folder,sub,'face.sdf.png'),png);
+  await page.evaluate(async()=>{
+    const m=await import('/mmd-dialog.mjs');
+    void m.showMmd(()=>{});
+  });
+  await dialog.locator('[name=model]').setInputFiles(pmx);
+  await dialog.locator('[name=textureFolder]').setInputFiles(folder);
+  const pendingFolder=page.waitForResponse(r=>r.url().startsWith(endpoint));
+  await dialog.locator('button.primary').click();
+  const fromFolder=await (await pendingFolder).json();
+  assert.equal(fromFolder.report.faceMap,false);
+  await checkMaps(base,fromFolder,[png,orange],['face.sdf.png']);
+  await dialog.locator('button.primary').click();
+  await dialog.waitFor({state:'detached'});
   for(const [packed,textured] of [[true,false],[true,true],[false,true]]){
     await page.evaluate(async()=>{
       const m=await import('/mmd-dialog.mjs');
@@ -126,5 +151,5 @@ await withUVBrowser(async({data,page,base,project,errors})=>{
   const bad=await fetch(endpoint+'?physics=0',{method:'POST',headers:{Origin:base,'X-Arachne-MMD':'1'},body:form});
   assert.equal(bad.status,400,await bad.text());
   assert.deepEqual(errors,[]);
-  console.log('PASS MMD audio in PMX with and without maps, local-only opt-out and damaged soundtrack rejection');
+  console.log('PASS MMD folder + CLI map bindings, partial imports, audio, local-only opt-out and damaged soundtrack rejection');
 });

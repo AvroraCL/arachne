@@ -21,20 +21,47 @@ async function tool(command,scratch,...args){
   }
 }
 function key(s){
-  return s.normalize('NFC').replaceAll('\\','/').replace(/^(\.\/)+/,'').toLowerCase();
+  return path.posix.normalize(s.normalize('NFC').replaceAll('\\','/')).toLowerCase();
+}
+// Index only staged files, never filesystem paths. Legacy flat selections
+// may omit directories, but a single leaf must not paint two distinct maps.
+function textureLookup(parts,attachments){
+  const exact=new Map(),byName=new Map(),requested=new Map();
+  for(const file of attachments){
+    exact.set(file.key,exact.has(file.key)?null:file);
+    const name=path.posix.basename(file.key);
+    if(!byName.has(name))byName.set(name,[]);
+    byName.get(name).push(file);
+  }
+  for(const {texture,look} of parts){
+    for(const name of [texture,look.sphere,look.ramp]){
+      if(!name)continue;
+      const ref=key(name),leaf=path.posix.basename(ref);
+      if(!requested.has(leaf))requested.set(leaf,new Set());
+      requested.get(leaf).add(ref);
+    }
+  }
+  function find(name){
+    const ref=key(name);
+    if(exact.has(ref))return exact.get(ref);
+    const leaf=path.posix.basename(ref),candidates=byName.get(leaf);
+    if(!candidates||requested.get(leaf)?.size>1)return;
+    if(candidates.length===1)return candidates[0];
+    const matches=candidates.filter(file=>file.key.endsWith('/'+ref));
+    if(matches.length===1)return matches[0];
+  }
+  return {find,hasFaceMap:byName.has('face.sdf.png')};
 }
 async function assemble(scratch,parts,attachments,report){
   const doc={asset:{version:'2.0',generator:'Arachne MMD / mmd-anim'},scene:0,scenes:[{nodes:[0]}],
     nodes:[{name:'MMD',mesh:0}],meshes:[{name:'MMD',primitives:[]}],materials:[],buffers:[{}],bufferViews:[],accessors:[]};
   const glb=writer(doc,Buffer.alloc(0)),seen=new Map(),missing=new Set();
+  const maps=textureLookup(parts,attachments);
   async function texture(name){
     if(!name)return;
-    const ref=key(name);
-    // Folder uploads may have a common parent. Never guess between duplicate basenames.
-    const matches=attachments.filter(f=>f.key===ref||f.key.endsWith('/'+ref));
-    const picks=matches.length?matches:attachments.filter(f=>path.posix.basename(f.key)===path.posix.basename(ref));
-    if(picks.length!==1){missing.add(name);return;}
-    const {index,ext}=picks[0];
+    const match=maps.find(name);
+    if(!match){missing.add(name);return;}
+    const {index,ext}=match;
     if(seen.has(index))return seen.get(index);
     let file='attachment-'+index;
     if(ext==='bmp'||ext==='tga'||ext==='sph'||ext==='spa'){
@@ -54,8 +81,7 @@ async function assemble(scratch,parts,attachments,report){
     seen.set(index,id);return id;
   }
   const labels=new Set(),surfaces=new Map();
-  const sdf=attachments.find(f=>path.posix.basename(f.key)==='face.sdf.png');
-  const faceMap=sdf?await texture(sdf.key):undefined;
+  const faceMap=maps.hasFaceMap?await texture('face.sdf.png'):undefined;
   for(const part of parts){
     let name=part.name;
     for(let i=2;labels.has(name);i++)name=part.name+' '+i;
