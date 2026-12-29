@@ -22,6 +22,14 @@ await withUVBrowser(async({base,project,page,until})=>{
   await canvas.waitFor({timeout:45000});await canvas.click();
   await canvas.press('Tab');await until(()=>ready.isEnabled(),'进入编辑模式');
   await key('3');await canvas.click();
+  await key('Control+b');await hud.waitFor();
+  await page.keyboard.type('2cms3p0.65c');
+  await until(()=>requests.some(({preview,operation:o})=>preview&&o.type==='bevel'&&o.mm===20&&
+    o.segments===3&&o.profile===.65&&o.clampOverlap===false),'倒角参数');
+  await page.keyboard.type('a10/3');
+  await until(()=>requests.some(({operation:o})=>o.mm===10/3&&o.segments===3&&o.profile===.65),'表达式宽度');
+  await key('Escape');
+  console.log('PASS M-01 metric input, A/S/P/C and arithmetic during bevel');
   assert.equal(await view.getAttribute('data-element-count'),'1');
   const offMesh={position:{x:164,y:170}};
   await canvas.hover(offMesh);await key('Control+r');await hud.waitFor({timeout:4000});
@@ -70,8 +78,19 @@ await withUVBrowser(async({base,project,page,until})=>{
   assert.equal(committed[0].operation.mm,-.5);
   assert.equal((await read()).revision,original.revision+1);
   await until(()=>ready.isEnabled(),'挤出完成');
+  const panel=area.locator('.mesh-redo');
+  await panel.waitFor({timeout:5000});
+  await canvas.hover();await canvas.press('F9');
+  const distance=panel.locator('input[name=mm]');
+  await distance.fill('-0.35');
+  await until(()=>requests.some(r=>r.preview&&r.operation.mm===-.35&&Number.isInteger(r.index)),'调整挤出预览');
+  await panel.getByText('应用',{exact:true}).click();
+  await until(async()=> (await read()).revision===original.revision+2&&await ready.isEnabled(),'调整挤出');
+  assert.equal(requests.filter(r=>r.operation&&!r.preview).at(-1).operation.mm,-.35);
   await canvas.hover();await canvas.press('Control+z');
-  await until(async()=> (await read()).revision===original.revision+2,'撤销挤出');
+  await until(async()=> (await read()).revision===original.revision+3&&await ready.isEnabled(),'撤销参数调整');
+  await canvas.press('Control+z');
+  await until(async()=> (await read()).revision===original.revision+4,'撤销挤出');
   assert.deepEqual((await read()).source.files,original.source.files);
   console.log('PASS M-01 signed extrusion confirms once and undo restores original mesh');
 });

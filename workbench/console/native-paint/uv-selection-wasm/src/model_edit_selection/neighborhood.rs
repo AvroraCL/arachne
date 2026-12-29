@@ -76,35 +76,85 @@ fn visit(
     Some(())
 }
 
-fn convert(state: &mut EditSelection, data: &[u32], owner: u32, from: u32, to: u32) -> Option<()> {
+// Ordinary conversion requires a complete boundary. Ctrl expands upward
+// through any incident component, and drops the frontier when going down.
+// Precompute implied edges/vertices for mixed selections across UV splits.
+fn convert(
+    state: &mut EditSelection,
+    data: &[u32],
+    owner: u32,
+    from: u32,
+    to: u32,
+    expand: bool,
+) -> Option<()> {
+    let has = |k: &Key| state.items.contains_key(k);
+    let mixed = state.items.keys().any(|k| {
+        !matches!(
+            (k, from),
+            (Key::Vertex(_), 0) | (Key::Edge(_), 1) | (Key::Face(..), 2)
+        )
+    });
+    let mut implied = HashSet::new();
+    let mut outside = HashSet::new();
+    if mixed || expand && to < from {
+        visit(data, owner, |face, _, edges| {
+            for seg in edges {
+                if has(&face) || has(&seg.key()) {
+                    implied.insert(seg.key());
+                    implied.extend(seg.vertices.map(Key::Vertex));
+                }
+                if expand
+                    && to < from
+                    && (from == 2 && !has(&face) || from == 1 && !has(&seg.key()))
+                {
+                    outside.insert(seg.key());
+                    outside.extend(seg.vertices.map(Key::Vertex));
+                }
+            }
+        })?;
+    }
+    let selected = |key: &Key| has(key) || implied.contains(key);
     let mut next = IndexMap::new();
-    let has = |key: &Key| state.items.contains_key(key);
     visit(data, owner, |face, row, edges| {
-        if edges.is_empty() || from == 2 && !has(&face) {
+        if edges.is_empty() {
             return;
         }
+        let touching = |seg: &Segment| {
+            selected(&seg.key()) || seg.vertices.iter().any(|&v| selected(&Key::Vertex(v)))
+        };
+        let full = |seg: &Segment| {
+            selected(&seg.key()) || seg.vertices.iter().all(|&v| selected(&Key::Vertex(v)))
+        };
         if to == 2 {
-            let complete = edges.iter().all(|seg| {
-                if from == 1 {
-                    has(&seg.key())
+            let keep = if from == 2 {
+                has(&face)
+            } else if from == 1 {
+                if expand {
+                    edges.iter().any(|e| selected(&e.key()))
                 } else {
-                    seg.vertices.iter().all(|&v| has(&Key::Vertex(v)))
+                    edges.iter().all(|e| selected(&e.key()))
                 }
-            });
-            if complete {
+            } else if expand {
+                edges.iter().any(touching)
+            } else {
+                edges.iter().all(full)
+            };
+            if keep {
                 next.insert(face, row);
             }
             return;
         }
         for &seg in edges {
+            let picked = has(&face) || selected(&seg.key());
             if to == 0 {
-                if from == 1 && !has(&seg.key()) {
-                    continue;
-                }
                 for (key, entry) in seg.endpoints() {
-                    next.entry(key).or_insert(entry);
+                    if (picked || selected(&key)) && !outside.contains(&key) {
+                        next.entry(key).or_insert(entry);
+                    }
                 }
-            } else if from == 2 || seg.vertices.iter().all(|&v| has(&Key::Vertex(v))) {
+            } else if !outside.contains(&seg.key())
+                && (picked || from == 0 && if expand { touching(&seg) } else { full(&seg) })
+            {
                 next.entry(seg.key()).or_insert(seg.row);
             }
         }
@@ -305,7 +355,8 @@ pub unsafe extern "C" fn change_model_edit_selection(
     }
     let data = unsafe { from_raw_parts(words, word_count) };
     match action {
-        0..=2 => convert(state, data, owner, kind, action),
+        0..=2 => convert(state, data, owner, kind, action, false),
+        8..=10 => convert(state, data, owner, kind, action - 8, true),
         3 | 4 => adjacent(state, data, owner, kind, action == 3),
         5 | 6 if kind == 1 => follow(state, data, owner, action == 6),
         7 if kind == 1 => boundary(state, data, owner),
