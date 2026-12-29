@@ -40,6 +40,7 @@ export function contextHints(editor,tool,action){
     return [['左键',tool==='mask'?'绘制蒙版':'绘制'],['右键','快捷笔刷'],['Ctrl+右键','调节笔刷'],...pan];
   }
   if(editor==='viewport'){
+    if(action?.startsWith('mesh'))return actionHints(action);
     if(tool==='paint'||tool==='mask')return [['左键',tool==='mask'?'绘制蒙版':'绘制'],['右键','快捷笔刷'],['中键','旋转'],['Shift+右键','旋转环境光'],['Ctrl+右键','调节笔刷']];
     const label={object:'选择物体',edit:'选择元素',cursor:'放置游标',measure:'测量',annotate:'标注',
       translate:'移动',rotate:'旋转',scale:'缩放',fill:'填充',place:'放置贴花'};
@@ -181,7 +182,9 @@ export function setupWorkbenchStatus(workspace,project,preferences){
     if(key===last)return;
     last=key;
     const items=activeHints();
-    nodes.hints.replaceChildren(...items.map(([k,v])=>hint(k,v)),hint('Ctrl+空格',large?'还原区域':'最大化区域'));
+    const labels=items.map(([k,v])=>hint(k,v));
+    if(!action?.startsWith('mesh'))labels.push(hint('Ctrl+空格',large?'还原区域':'最大化区域'));
+    nodes.hints.replaceChildren(...labels);
   }
   const observer=new MutationObserver(refresh);
   function show(area,panel=false,numeric=false){

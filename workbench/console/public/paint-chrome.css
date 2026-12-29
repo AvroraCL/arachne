@@ -68,6 +68,20 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 }
 .area-header :is(.area-header-tools,.area-header-controls){height:var(--chrome-control)}
 .area-header .area-caption{font-size:13px;font-weight:500;letter-spacing:0}
+/* Keep the existing toolbar mounted so its focus and scroll state survive. */
+.area-header:has(>.mesh-gesture)>:is(.area-header-tools,.area-header-page,.viewport-display-controls){display:none!important}
+.area-header>.mesh-gesture{
+  flex:1;display:flex;align-items:baseline;gap:16px;min-width:0;padding-inline:4px;
+  font-size:13px;font-variant-numeric:tabular-nums;color:var(--chrome-text);white-space:nowrap;
+}
+.area-header>.mesh-gesture strong{font-weight:500;color:#fff}
+.area-header>.mesh-gesture span{overflow:hidden;text-overflow:ellipsis}
+@container(max-width:380px){
+  .area-header>.mesh-gesture{font-size:12px;gap:8px}
+  .area-header>.mesh-gesture strong{display:none}
+}
+.editor-preview-status:has(>.mesh-feedback:not([hidden]))>:is(.editor-message,.editor-shortcut-hints){display:none}
+.editor-preview-status>.mesh-feedback{color:#ddd}
 .area-header .library-bar{padding:0;border:0;flex-wrap:nowrap;background:transparent}
 #workspace :is(.editor-toolbar:not(.area-header-controls),#surface-tools){
   background:var(--chrome-panel-title);border:0;border-bottom:1px solid var(--chrome-line);

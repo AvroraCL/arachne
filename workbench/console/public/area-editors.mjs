@@ -265,6 +265,8 @@ export function registerAreaEditors(registry,bridge){
     const isTransformTool=value=>['translate','rotate','scale'].includes(value);
     let toolOverlays=true,transformHandles=true;
     const selectionInfo=el('span','model-selection-readout');
+    const meshFeedback=el('output','mesh-feedback editor-status-text');meshFeedback.hidden=true;
+    let meshAction='';
     const shortcutHints=el('span','editor-shortcut-hints');shortcutHints.setAttribute('aria-hidden','true');
     const modelTools=createModelToolbar(activateTool,operation=>{
       boxOperation=operation;syncToolUI();view.querySelector('canvas')?.focus({preventScroll:true});onChange();
@@ -315,8 +317,8 @@ export function registerAreaEditors(registry,bridge){
       syncActionHints();
     }
     function syncActionHints(){
-      const action=rightGesture?.kind==='brush'?'adjust':picking?'sample':
-        inModeling()?modelAction(mode,modelState,marquee.isArmed()):mode;
+      const action=meshAction||(rightGesture?.kind==='brush'?'adjust':picking?'sample':
+        inModeling()?modelAction(mode,modelState,marquee.isArmed()):mode);
       if(ctx.root.dataset.statusAction===action)return;
       ctx.root.dataset.statusAction=action;
       setShortcutHints(shortcutHints,actionHints(action));
@@ -514,7 +516,10 @@ export function registerAreaEditors(registry,bridge){
     const meshDialog=createMeshOperationDialog(meshHooks);
     const modifierStack=createModifierStack({...meshHooks,signal,origin:project.origin,
       edit:(context,items,index)=>meshDialog.open(null,context,items,index)});
-    const meshGesture=createMeshInteraction({...meshHooks,stage,view,origin:project.origin,hoverEdge:event=>modeler.hoverEdge(event)});
+    const meshGesture=createMeshInteraction({...meshHooks,tools:ctx.tools,view,origin:project.origin,
+      hoverEdge:event=>modeler.hoverEdge(event),
+      onAction(action){if(action!==meshAction){meshAction=action;syncActionHints();}},
+      feedback:meshFeedback});
     async function startMesh(type){
       await weld.finish();
       if(disposed||bridge.busy()||mode!=='edit')return;
@@ -882,7 +887,7 @@ export function registerAreaEditors(registry,bridge){
     const exitInspection=button('',bridge.clearMaterialInspection),pickerStatus=el('span','editor-status-text material-picker-status');
     pickerStatus.setAttribute('role','status');
     exitInspection.hidden=retry.hidden=pickerStatus.hidden=true;
-    previewBar.append(status,pickerStatus,shortcutHints,resolution,retry,exitInspection);stage.insertBefore(numeric,modelTools.rail);host.append(controls.bar,stage,previewBar);headerControls(ctx,toolbar);
+    previewBar.append(status,meshFeedback,pickerStatus,shortcutHints,resolution,retry,exitInspection);stage.insertBefore(numeric,modelTools.rail);host.append(controls.bar,stage,previewBar);headerControls(ctx,toolbar);
     function pickSceneOrModel(event){
       if(viewport.isElementGizmoBusy?.())return true;
       if(mode==='object'||mode==='view'){

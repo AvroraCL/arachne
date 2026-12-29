@@ -3,16 +3,20 @@ import {meshLabels,bevelHint} from './mesh-operation-dialog.mjs';
 const clamp=(x,min,max)=>Math.min(max,Math.max(min,x));
 
 // One active gesture and at most one in-flight preview. Only confirmation writes a revision.
-export function createMeshInteraction({stage,view,request,preview,hoverEdge,origin}){
+export function createMeshInteraction({tools,feedback,onAction,view,request,preview,hoverEdge,origin}){
   let session;
   function start(type,seed,pointer){
     if(session)return;
     const context=origin(),loop=type==='loop',bevel=type==='bevel';
     if(!context)return;
     const controller=new AbortController(),options={capture:true,signal:controller.signal,passive:false};
-    const hud=document.createElement('div');
-    hud.className='viewport-gesture-hud mesh-gesture';
-    stage.append(hud);
+    const readout=document.createElement('div');
+    readout.className='mesh-gesture';
+    const label=document.createElement('strong'),parameters=document.createElement('span');
+    label.textContent=meshLabels[type];
+    readout.append(label,parameters);
+    tools.before(readout);
+    feedback.hidden=false;
     let anchor=pointer,hover=loop,value=loop?50:10,count=1,digits='',message='';
     let timer,clear,busy=false,queued=false,version=0,saving=false;
     const valid=()=>{
@@ -22,7 +26,8 @@ export function createMeshInteraction({stage,view,request,preview,hoverEdge,orig
     function drop(){clear?.();clear=null;}
     function finish(){
       if(session!==current)return;
-      session=null;controller.abort();clearTimeout(timer);drop();hud.remove();
+      session=null;controller.abort();clearTimeout(timer);drop();readout.remove();
+      feedback.hidden=true;feedback.textContent='';feedback.title='';onAction('');
     }
     session={finish};
     const current=session;
@@ -36,12 +41,16 @@ export function createMeshInteraction({stage,view,request,preview,hoverEdge,orig
       return Number.isFinite(n)&&(loop?n>0&&n<100:type==='extrude'?n!==0:n>0);
     }
     function draw(){
-      const hint=hover?(seed?'单击滑移':'悬停选边'):(digits||value.toFixed(2))+(loop?' %':' mm');
-      const action=!validInput()?(hover?'请输入 1–64 的整数':'继续输入 / 退格回删'):
-        hover?(seed?'Enter 居中切割':''):'单击或 Enter 确认';
-      const quantity=loop?'切割 '+(hover&&digits||count):bevel?'段数 '+count:'';
-      hud.textContent=[meshLabels[type],hint,quantity,hover?'数字或滚轮调节':loop||bevel?'滚轮调节':'',
-        action,'Esc 取消',message].filter(Boolean).join('　');
+      const input=digits||value.toFixed(2);
+      if(loop)parameters.textContent=(hover?'':'位置 '+input+' %　')+'切割 '+(hover&&digits||count);
+      else if(bevel)parameters.textContent='宽度 '+input+' mm　段数 '+count+'　轮廓 '+(seed.profile??.5).toFixed(2);
+      else parameters.textContent=(type==='inset'?'宽度 ':'法线距离 ')+input+' mm';
+      const valid=validInput();
+      const pick=seed?'meshLoopPick':'meshLoopSearch';
+      onAction(!valid?'meshInvalid':hover?pick:loop?'meshLoopSlide':bevel?'meshBevel':'meshDistance');
+      const note=valid?message||(hover&&!seed?'悬停选择一条边':''):
+        hover?'请输入 1–64 的整数':'继续输入或按退格键修改';
+      if(feedback.textContent!==note)feedback.textContent=feedback.title=note;
     }
     function operation(){
       if(!seed)throw Error('请指向四边面或可配对三角面的外侧边');
@@ -84,7 +93,7 @@ export function createMeshInteraction({stage,view,request,preview,hoverEdge,orig
       if(!validInput())return;
       try{
         const op=operation();
-        saving=true;version++;clearTimeout(timer);drop();hud.textContent='正在应用'+meshLabels[type];
+        saving=true;version++;clearTimeout(timer);drop();feedback.textContent=feedback.title='正在应用'+meshLabels[type];
         await request(context,{operation:op});finish();
       }catch(error){
         if(!valid())return finish();

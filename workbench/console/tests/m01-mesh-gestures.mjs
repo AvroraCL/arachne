@@ -11,7 +11,9 @@ await withUVBrowser(async({base,project,page,until})=>{
   await page.locator('[data-area-mode=modeling]:enabled').click({timeout:45000});
   const area=page.locator('.editor-area[data-editor=viewport]:visible').first();
   const view=area.locator('.editor-viewport[data-state=ready]'),canvas=view.locator('canvas').first();
-  const hud=area.locator('.mesh-gesture');
+  const hud=area.locator('.area-header .mesh-gesture');
+  const feedback=area.locator('.editor-preview-status .mesh-feedback');
+  const hints=page.locator('.workbench-status [data-stat=hints]');
   const ready=area.getByRole('button',{name:'建模选择',exact:true});
   const key=k=>page.keyboard.press(k);
   const shot=async name=>{
@@ -31,8 +33,9 @@ await withUVBrowser(async({base,project,page,until})=>{
     r.operation.count===count&&r.operation.factor===factor);
   await until(()=>loopPreview(3,.5),'居中切割三次');
   await key('0');await key('0');await key('Enter');
-  assert.match(await hud.textContent(),/1–64/);
-  assert.doesNotMatch(await hud.textContent(),/确认|居中切割/);
+  assert.match(await feedback.textContent(),/1–64/);
+  await hints.filter({hasText:'回删'}).waitFor();
+  assert.doesNotMatch(await hints.textContent(),/确认|居中切割/);
   await key('Backspace');await key('Backspace');await key('Backspace');await key('2');
   await until(()=>loopPreview(2,.5),'切割次数回删');
   await canvas.click();
@@ -46,7 +49,8 @@ await withUVBrowser(async({base,project,page,until})=>{
   console.log('PASS M-01 loop count remains editable before picking an edge and slide edits only its factor');
   await key('e');await hud.waitFor({timeout:4000});
   await page.keyboard.type('0,');
-  assert.doesNotMatch(await hud.textContent(),/确认/);
+  await hints.filter({hasText:'回删'}).waitFor();
+  assert.doesNotMatch(await hints.textContent(),/确认/);
   await key('Enter');assert.equal(await hud.count(),1);
   await page.keyboard.type('.5');
   await shot('decimal');
