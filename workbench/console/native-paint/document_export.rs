@@ -46,6 +46,15 @@ pub fn write_document_export(input: impl Read, mut output: impl Write) -> Result
     if let Some(id) = request.mask_layer_id {
         return crate::layered::write_mask_export(&request.document, &id, output);
     }
+    if let Some(exr) = &request.export_exr {
+        let doc = &request.document;
+        if request.image_channel.is_none() && request.image_proof.is_none() && doc.image_view_size.is_none()
+            && doc.embedded_documents.get(&doc.image_document_id).is_some_and(|board| board["bitDepth"] == 16)
+        {
+            let path = request.export_exr_file.as_deref().ok_or("缺少 OpenEXR 输出路径")?;
+            return crate::document_raster::precision::write_exr(doc, exr, path);
+        }
+    }
     if let Some(channel) = request.image_channel {
         if channel > 3 { return Err("无效的 RGBA 通道".into()); }
         if request.image_proof.is_none() && request.document.image_view_size.is_none()

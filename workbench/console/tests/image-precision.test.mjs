@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {readFile} from 'node:fs/promises';
+import path from 'node:path';
+import {FloatType} from 'three';
+import {EXRLoader} from 'three/addons/loaders/EXRLoader.js';
+import {createTestRun} from './test-run-directory.mjs';
 import sharp from 'sharp';
 import {gunzipSync} from 'node:zlib';
 import {unifyProjectImageColors} from '../public/image-color-spaces.mjs';
@@ -8,6 +13,28 @@ import {imageDocumentOperation} from '../public/image-documents.mjs';
 import {imageDocumentInput,imageExportInput,imageNativeRegionInput} from '../paint.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 import {brushGridScale,documentFrame,previewDimensions} from '../public/image-document-size.mjs';
+
+test('OpenEXR from a 16-bit board retains linear premultiplied RGB and alpha across ZIP blocks',async()=>{
+  await using run=await createTestRun('drawing-exr-');
+  const paint={layers:[],assets:{}},documentId='wide';
+  const edit=op=>imageDocumentOperation(paint,{op:'image',documentId,...op});
+  edit({action:'create',patch:{width:32,height:20,bitDepth:16,colorSpace:'srgb'}});
+  edit({action:'addLayer',kind:'shape',layerId:'ink',patch:{opacity:.5,shape:{kind:'rectangle',
+    width:32,height:20,fill:'#ff0000',stroke:null,strokeWidth:0,cornerRadius:0}}});
+  for(const bitDepth of [16,32]){
+    const input=await imageExportInput({paint,revision:0},{documentId,revision:0,exr:{space:'lin_rec709_scene',bitDepth}});
+    const exportExrFile=path.join(run.path,bitDepth+'.exr');
+    execFileSync(paintToolsExecutable(),['image-export'],{input:JSON.stringify({...input,exportExrFile})});
+    const bytes=await readFile(exportExrFile);
+    const {width,height,data}=new EXRLoader().setDataType(FloatType).parse(
+      bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
+    assert.deepEqual([width,height],[32,20]);
+    for(const y of [1,10,18]){
+      const start=(y*width+16)*4;
+      assert.deepEqual(Array.from(data.slice(start,start+4)),[.5,0,0,.5]);
+    }
+  }
+});
 
 test('16-bit PNG converts legacy layers to the project profile without quantizing alpha',async()=>{
   for(const [source,target] of [['srgb','display-p3'],['display-p3','srgb'],['srgb','gray-g22'],['gray-g22','display-p3']]){

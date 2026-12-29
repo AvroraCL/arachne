@@ -5,18 +5,24 @@ pub(crate) mod leaf;
 pub(super) mod sources;
 mod tiles;
 use crate::document_png::{document_png_info, working_png_tags};
+use crate::document_exr::ExrOutput;
 use crate::icc::{profile, profile_bytes};
 use crate::transfer::gray_space;
 use lcms2::{Flags, Intent, PixelFormat, Transform};
 use std::io::Write;
 
 struct Encoder {
+    linear_exr: bool,
     transfer: WorkingTransfer,
     gray: bool,
     wide: bool,
 }
 impl Encoder {
     fn store(&self, px: Pixel, out: &mut [u8]) {
+        if self.linear_exr {
+            out.copy_from_slice(px.map(f32::to_ne_bytes).as_flattened());
+            return;
+        }
         let a = px[3].clamp(0., 1.);
         if a == 0. {
             out.fill(0);
@@ -52,7 +58,7 @@ pub(super) fn write_detail(
     }
     let [width, height] = frame.target;
     let [left, top] = frame.origin;
-    let encoder = Encoder { transfer: WorkingTransfer::new(working), gray: false, wide: false };
+    let encoder = Encoder { transfer: WorkingTransfer::new(working), gray: false, wide: false, linear_exr: false };
     let mut row = vec![[0u8; 4]; width];
     let mut previous = [0.0; 4];
     let mut sample = [0u8; 4];
@@ -107,16 +113,23 @@ pub(crate) fn write_png_region(
     region: Option<[usize; 4]>,
     out: impl Write,
 ) -> Result<bool> {
-    write_png_output(input, wide, target, region, None, out)
+    write_output(input, wide, target, region, None, None, out)
 }
 
 pub(crate) fn write_channel(input: &DocumentInput, channel: usize, out: impl Write) -> Result<bool> {
-    write_png_output(input, false, None, None, Some(channel), out)
+    write_output(input, false, None, None, Some(channel), None, out)
 }
 
-fn write_png_output(
+pub(crate) fn write_exr(input: &DocumentInput, exr: &ExrOutput, path: &std::path::Path) -> Result<()> {
+    if !write_output(input, true, None, None, None, Some((exr, path)), std::io::sink())? {
+        return Err("无法以原生精度导出 OpenEXR".into());
+    }
+    Ok(())
+}
+
+fn write_output(
     input: &DocumentInput, wide: bool, target: Option<&str>, region: Option<[usize; 4]>,
-    channel: Option<usize>, out: impl Write,
+    channel: Option<usize>, exr: Option<(&ExrOutput, &std::path::Path)>, out: impl Write,
 ) -> Result<bool> {
     let mut renderer = embedded::Renderer::new(&input.embedded_documents, &input.assets);
     let raw = renderer.prepare_document(&input.image_document_id)?;
@@ -137,6 +150,7 @@ fn write_png_output(
     let space = document.color_space;
     let gray = gray_space(space);
     let encoder = Encoder {
+        linear_exr: exr.is_some(),
         transfer: WorkingTransfer::new(space),
         gray,
         wide,
@@ -162,7 +176,7 @@ fn write_png_output(
     } else {
         None
     };
-    let bpp = if channel.is_some() { 1 } else {
+    let bpp = if exr.is_some() { 16 } else if channel.is_some() { 1 } else {
         (if wide { 2 } else { 1 }) * (if gray { 2 } else { 4 })
     };
     let density = if bw.max(bh) > EDITING_SIDE { 2 } else { 1 };
@@ -333,6 +347,10 @@ fn write_png_output(
         }
         Ok(())
     };
+    if let Some((exr, path)) = exr {
+        exr.write_linear(path, [w, h], compose)?;
+        return Ok(true);
+    }
     if channel.is_some() {
         // Keep the one-channel scanline ordering and original PNG encoder.
         // No full RGBA frame or 8K floating-point workspace is retained.
@@ -438,6 +456,7 @@ pub(crate) fn sample(input: &DocumentInput, region: [usize; 4], mut out: impl Wr
                 return Err("原生取样范围无效".into());
             }
             let encoder = Encoder {
+                linear_exr: false,
                 transfer: WorkingTransfer::new(space),
                 gray: false,
                 wide: false,

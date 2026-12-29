@@ -7,6 +7,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
+import {FloatType} from 'three';
+import {EXRLoader} from 'three/addons/loaders/EXRLoader.js';
 import {zipSync,strToU8} from 'three/addons/libs/fflate.module.js';
 
 await using run=await createTestRun('m01-layered-profile-');
@@ -46,6 +48,25 @@ async function check(space,bitDepth,width){
   assert.ok(ref.icc?.length>0);
   assert.deepEqual(ref.sample,bitDepth===16?[0,65535,0,65535]:[0,255,0,255]);
   assert.notEqual(ref.next[3],ref.sample[3],'single-pixel boundary must survive 8K sampling');
+  if(width===8192&&bitDepth===16&&space==='display-p3'){
+    const {livePaint}=await import('../paint-live.mjs');
+    for(const bits of [16,32]){
+      const input=await imageExportInput(doc,{documentId,revision:doc.revision,
+        exr:{space:'lin_p3d65_scene',bitDepth:bits}});
+      const exportExrFile=path.join(run.path,'M-01-'+bits+'.exr');
+      await livePaint({...input,exportExrFile});
+      const bytes=await fs.readFile(exportExrFile);
+      const decoded=new EXRLoader().setDataType(FloatType).parse(
+        bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
+      assert.deepEqual([decoded.width,decoded.height],[width,height]);
+      const center=(height/2*width+width/2)*4;
+      assert.deepEqual(Array.from(decoded.data.slice(center,center+4)),[0,1,0,1]);
+      const alpha=decoded.data[center+7];
+      assert.ok(Math.abs(alpha-ref.next[3]/65535)<(bits===16?.00025:.00001),'lost native alpha '+alpha);
+      assert.equal(decoded.data[center+4],alpha,'red must be premultiplied once');
+      console.log('PASS M-01 8K Display P3 EXR',bits,'alpha',alpha);
+    }
+  }
   for(const format of ['psd','ora']){
     const scratch=await fs.mkdtemp(path.join(run.path,'copy-'));
     const receipt=await exportLayeredImage(doc,{documentId,format,colorSpace:'document'},{scratch});

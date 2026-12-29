@@ -1,4 +1,4 @@
-//! ZIP scanline EXR export from the document's top-down 8-bit RGBA pixels.
+//! ZIP scanline EXR export from packed RGBA8 or linear composition bands.
 
 use crate::color_pixels::working_decode_table;
 use crate::exr_scanlines::{image_header, pack_channels};
@@ -106,51 +106,95 @@ impl Document<'_> {
     }
 
     fn write(&self, output: File) -> io::Result<()> {
-        let mut header = vec![0; 512 + self.color_id.len()];
-        let header_len = image_header(&mut header, self.width as u32, self.height as u32,
-            self.half, self.primaries, self.color_id, 3).used;
-        let mut offsets = vec![0; self.height.div_ceil(BLOCK_ROWS) * 8];
-        let mut offset = (header_len + offsets.len()) as u64;
         let mut file = BufWriter::new(output);
+        let mut writer = ZipRows::new(&mut file, [self.width, self.height], self.half, self.primaries, self.color_id)?;
+        for y in 0..self.height {
+            writer.row(self.row(y))?;
+        }
+        writer.finish()
+    }
+}
+
+// The compositor can produce arbitrary band heights. Retain one ZIP block,
+// including across band boundaries, and finalize the table after the last row.
+struct ZipRows<'a> {
+    file: &'a mut BufWriter<File>,
+    half: bool,
+    height: usize,
+    y: usize,
+    stride: usize,
+    header_len: usize,
+    offsets: Vec<u8>,
+    offset: u64,
+    raw: Vec<u8>,
+    packed: Vec<u8>,
+    compressed: Vec<u8>,
+    zip: Deflate,
+}
+
+impl<'a> ZipRows<'a> {
+    fn new(file: &'a mut BufWriter<File>, [width, height]: [usize; 2], half: bool,
+        primaries: &[f32; 8], color_id: &[u8]) -> io::Result<Self> {
+        if width == 0 || height == 0 {
+            return Err(Error::other("OpenEXR 尺寸无效"));
+        }
+        let mut header = vec![0; 512 + color_id.len()];
+        let header_len = image_header(&mut header, width as u32, height as u32,
+            half, primaries, color_id, 3).used;
+        let offsets = vec![0; height.div_ceil(BLOCK_ROWS) * 8];
         file.write_all(&header[..header_len])?;
         file.write_all(&offsets)?;
-
-        let stride = self.width * if self.half { 8 } else { 16 };
+        let stride = width * if half { 8 } else { 16 };
         let bytes = stride * BLOCK_ROWS;
-        let mut raw = vec![0; bytes];
-        let mut packed = vec![0; bytes];
-        let mut compressed = vec![0; compress_bound(bytes)];
-        let mut zip = Deflate::new(4, true, 15);
-        for (top, entry) in (0..self.height).step_by(BLOCK_ROWS).zip(offsets.chunks_exact_mut(8)) {
-            let rows = BLOCK_ROWS.min(self.height - top);
-            let raw = &mut raw[..rows * stride];
-            for (row, dst) in raw.chunks_exact_mut(stride).enumerate() {
-                let pixels = self.row(top + row);
-                if self.half {
-                    pack_channels(dst, pixels, |value| round_half(value).to_le_bytes());
-                } else {
-                    pack_channels(dst, pixels, f32::to_le_bytes);
-                }
-            }
-            let packed = &mut packed[..raw.len()];
-            predict_zip(raw, packed);
-            zip.reset();
-            let status = zip.compress(packed, &mut compressed, DeflateFlush::Finish)
-                .map_err(|error| Error::other(format!("OpenEXR ZIP: {error:?}")))?;
-            if status != Status::StreamEnd {
-                return Err(Error::other("OpenEXR ZIP stream was not completed"));
-            }
-            let size = zip.total_out() as usize;
-            let content = if size < raw.len() { &compressed[..size] } else { raw };
-            entry.copy_from_slice(&offset.to_le_bytes());
-            offset += 8 + content.len() as u64;
-            file.write_all(&(top as u32).to_le_bytes())?;
-            file.write_all(&(content.len() as u32).to_le_bytes())?;
-            file.write_all(content)?;
+        Ok(Self {
+            file, half, height, y: 0, stride, header_len,
+            offset: (header_len + offsets.len()) as u64, offsets,
+            raw: vec![0; bytes], packed: vec![0; bytes],
+            compressed: vec![0; compress_bound(bytes)], zip: Deflate::new(4, true, 15),
+        })
+    }
+
+    fn row(&mut self, pixels: impl Iterator<Item = [f32; 4]>) -> io::Result<()> {
+        if self.y >= self.height {
+            return Err(Error::other("OpenEXR 行数超过画板高度"));
         }
-        file.seek(SeekFrom::Start(header_len as u64))?;
-        file.write_all(&offsets)?;
-        file.flush()
+        let index = self.y % BLOCK_ROWS;
+        let dst = &mut self.raw[index * self.stride..][..self.stride];
+        if self.half {
+            pack_channels(dst, pixels, |value| round_half(value).to_le_bytes());
+        } else {
+            pack_channels(dst, pixels, f32::to_le_bytes);
+        }
+        let top = self.y - index;
+        self.y += 1;
+        if index + 1 < BLOCK_ROWS && self.y < self.height {
+            return Ok(());
+        }
+        let raw = &self.raw[..(index + 1) * self.stride];
+        let packed = &mut self.packed[..raw.len()];
+        predict_zip(raw, packed);
+        self.zip.reset();
+        let status = self.zip.compress(packed, &mut self.compressed, DeflateFlush::Finish)
+            .map_err(|error| Error::other(format!("OpenEXR ZIP: {error:?}")))?;
+        if status != Status::StreamEnd {
+            return Err(Error::other("OpenEXR ZIP stream was not completed"));
+        }
+        let size = self.zip.total_out() as usize;
+        let content = if size < raw.len() { &self.compressed[..size] } else { raw };
+        self.offsets[top / BLOCK_ROWS * 8..][..8].copy_from_slice(&self.offset.to_le_bytes());
+        self.offset += 8 + content.len() as u64;
+        self.file.write_all(&(top as u32).to_le_bytes())?;
+        self.file.write_all(&(content.len() as u32).to_le_bytes())?;
+        self.file.write_all(content)
+    }
+
+    fn finish(self) -> io::Result<()> {
+        if self.y != self.height {
+            return Err(Error::other("OpenEXR 行数不足"));
+        }
+        self.file.seek(SeekFrom::Start(self.header_len as u64))?;
+        self.file.write_all(&self.offsets)?;
+        self.file.flush()
     }
 }
 
@@ -166,13 +210,46 @@ pub(crate) struct ExrOutput {
 }
 
 impl ExrOutput {
-    pub(crate) fn write(
-        self, path: &Path, pixels: &[[u8; 4]], [width, height]: [usize; 2], working: &str,
-    ) -> io::Result<()> {
+    fn matrix(&self) -> Option<[[f32; 3]; 3]> {
         let matrix = |flat: [f64; 9]| std::array::from_fn(|i| [flat[i * 3], flat[i * 3 + 1], flat[i * 3 + 2]]);
         let source = self.source_matrix.map(matrix);
         let target = self.target_matrix.map(matrix);
-        let matrix = color_matrix(source.as_ref(), self.inverse_source, target.as_ref());
+        color_matrix(source.as_ref(), self.inverse_source, target.as_ref())
+    }
+
+    pub(crate) fn write_linear(
+        &self, path: &Path, size: [usize; 2],
+        compose: impl FnOnce(&mut dyn FnMut(&[u8]) -> io::Result<()>) -> Result<(), Box<dyn std::error::Error>>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let matrix = self.matrix();
+        crate::new_output::write_new(path, |out| {
+            let mut writer = ZipRows::new(out, size, self.bit_depth == 16, &self.primaries, self.space.as_bytes())?;
+            compose(&mut |band| {
+                let stride = size[0] * 16;
+                if !band.len().is_multiple_of(stride) {
+                    return Err(Error::other("OpenEXR 行宽不匹配"));
+                }
+                for row in band.chunks_exact(stride) {
+                    writer.row(row.as_chunks::<16>().0.iter().map(|bytes| {
+                        let [r, g, b, a] = std::array::from_fn(|i| f32::from_ne_bytes(bytes.as_chunks::<4>().0[i]));
+                        // RGB is already linear and premultiplied. Conversion
+                        // between RGB primaries is linear too.
+                        let [r, g, b] = matrix.map_or([r, g, b], |m| {
+                            m.map(|[x, y, z]| b.mul_add(z, g.mul_add(y, r * x)))
+                        });
+                        [r, g, b, a]
+                    }))?;
+                }
+                Ok(())
+            })?;
+            Ok(writer.finish()?)
+        })
+    }
+
+    pub(crate) fn write(
+        self, path: &Path, pixels: &[[u8; 4]], [width, height]: [usize; 2], working: &str,
+    ) -> io::Result<()> {
+        let matrix = self.matrix();
         Document {
             pixels: pixels.as_ptr().cast(), pitch: (width * 4) as isize,
             width, height, half: self.bit_depth == 16, linear: &working_decode_table(working),

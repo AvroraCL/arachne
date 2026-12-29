@@ -1357,6 +1357,7 @@ export async function imageExportInput(doc,request,{scratch,signal}={}){
   }
   const options={source,width,height,settings};
   const plan=planDocumentExport(options);
+  if(plan.exportExr&&image.bitDepth===16)input.paint.imageDocuments[documentId].bitDepth=16;
   if(!plan.profilePending)return {...input,...plan};
   const file=path.join(scratch,'profile.icc');
   const header=await runAssetIntake(['prepare-icc-upload',file],[profile.data],{signal});
