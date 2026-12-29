@@ -314,12 +314,15 @@ export function registerAreaEditors(registry,bridge){
       }
       syncActionHints();
     }
+    let invalidTransform=false;
     function syncActionHints(){
       const action=rightGesture?.kind==='brush'?'adjust':picking?'sample':
         inModeling()?modelAction(mode,modelState,marquee.isArmed()):mode;
-      if(ctx.root.dataset.statusAction===action)return;
+      const invalid=action==='transform'&&!!modelState.modal.error;
+      if(ctx.root.dataset.statusAction===action&&invalidTransform===invalid)return;
       ctx.root.dataset.statusAction=action;
-      setShortcutHints(shortcutHints,actionHints(action));
+      invalidTransform=invalid;
+      setShortcutHints(shortcutHints,invalid?[['Backspace','回删'],['Delete','清空输入'],['Esc','取消']]:actionHints(action));
     }
     function syncHandles(){
       modeler.setDisplayHelpers({overlays:toolOverlays,transform:transformHandles&&isTransformTool(viewportTool),wire:display?.mode==='wire'});
@@ -1213,7 +1216,9 @@ export function registerAreaEditors(registry,bridge){
     const cameraFrameObserver=new ResizeObserver(()=>{syncCameraFrame();marks.render();});
     cameraFrameObserver.observe(stage);
     const modeler=createPaintModeling(next=>{
-      if(next.modal&&modelState?.modal){modelState=next;status.textContent=next.summary;return;}
+      if(next.modal&&modelState?.modal){
+        modelState=next;status.textContent=status.title=next.summary;syncActionHints();return;
+      }
       for(const option of [...sculptLevelSelect.options].slice(5))option.disabled=next.sculptLevel==null||
         option.value==='higher'&&next.sculptLevel===3;
       if(mode==='sculpt'&&sculptLevelSelect.value!==String(next.sculptLevel??'')){

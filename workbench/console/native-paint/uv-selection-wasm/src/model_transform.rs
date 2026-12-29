@@ -106,6 +106,18 @@ impl ModelTransform {
                 let count = self.components().count();
                 self.component = self.component.min(count - 1);
             }
+            // A bare number in a translation may still be followed by
+            // "cm". Let that prefix reach the unit parser below.
+            b"c" if self.axis.is_some()
+                && !(self.action == 0
+                    && self.typed[self.component]
+                        .as_deref()
+                        .is_some_and(|s| s.parse::<f64>().is_ok())) =>
+            {
+                self.axis = None;
+                self.exclude = false;
+                self.stage = 0;
+            }
             b"tab" if self.action != 1 => {
                 let count = self.components().count();
                 if count < 2 {

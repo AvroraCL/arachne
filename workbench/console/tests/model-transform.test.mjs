@@ -44,6 +44,27 @@ test('axis cycles chosen frame, alternate local frame, then unconstrained withou
   const l=make('translate',{orientation:'local'});key(l,'x');key(l,'3');near(atOrigin(l),[0,0,-3]);key(l,'x');near(atOrigin(l),[3,0,0]);
 });
 
+test('C removes axis and plane constraints, keeping units and the chosen frame',()=>{
+  const scale=make('scale',{orientation:'local'}),move=make(),rotate=make('rotate');
+  try{
+    for(const c of ['x','x','2'])key(scale,c);
+    assert.equal(scale.describe().orientation,'global');
+    assert.equal(key(scale,'c'),true);
+    assert.equal(scale.describe().orientation,'local');
+    assert.deepEqual(scale.guide(),[]);
+    near(new THREE.Vector3(1,2,3).applyMatrix4(scale.result()),[2,4,6]);
+    key(move,'z',{shiftKey:true});key(move,'c');
+    assert.equal(move.describe().axis,null);
+    assert.equal(move.describe().exclude,false);
+    for(const c of ['y','2','c'])key(move,c);
+    assert.equal(move.result(),null);
+    key(move,'m');near(atOrigin(move),[0,0,-.02]);
+    for(const c of ['x','9','0','c'])key(rotate,c);
+    assert.equal(rotate.describe().axis,null);
+    near(new THREE.Vector3(1,0,0).applyMatrix4(rotate.result()),[0,-1,0]);
+  }finally{for(const state of [scale,move,rotate])state.dispose();}
+});
+
 test('plane locks and direct component entry preserve excluded axes',()=>{
   const s=make();key(s,'Z',{shiftKey:true});key(s,'2');near(atOrigin(s),[2,0,0]);key(s,'Tab');key(s,'3');near(atOrigin(s),[2,0,-3]);
   assert.equal(s.guide().length,2);assert.ok(s.guide().every(a=>a.axis!=='Z'));

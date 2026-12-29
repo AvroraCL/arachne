@@ -24,7 +24,7 @@ Use F9 to editprimitive size and segments, disable modifiers or swap adjacent mo
 2. `Shift` and right-click to set the 3D cursor. New objects appear there. Use `Shift + S` to return it to the world origin.
 
 Lock individual position, rotation or scale axes in the modeling sidebar. CLI `part transform` uses these same local axes and the default XYZ Euler order. If a move or pivot rotation would change a locked value, the whole command stops. `part material --make-unique` keeps the locks and copies the material’s layers, UV history and UDIM tiles. Editing the new layers leaves the originals intact.
-3. Select the object. Use `G` to move, `R` to rotate or `S` to scale. Click to confirm or press `Esc` to cancel the transform.
+3. Select the object. Use `G` to move, `R` to rotate or `S` to scale. Click, press Enter or press Space to confirm. Right-click or press `Esc` to cancel. Constrain an axis with `X`, `Y` or `Z` and press `C` to release it. For example, `S X 0.5 C` halves the size along all three axes. During translation, `c` immediately after a number begins the centimeter suffix `cm`.
 
 ## Loft, subdivision and sculpting
 

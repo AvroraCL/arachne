@@ -20,12 +20,14 @@ await withUVBrowser(async({base,project,page,until})=>{
   await canvas.hover();await canvas.focus();
   await keys('g','y','2','c');
   await shot('partial');
+  assert.match(await bar.textContent(),/清空输入/);
   await keys('Space');
   assert.equal(await view.getAttribute('data-modal-transform'),'translate');
   assert.equal((await read()).revision,original.revision);
   const partial=await status.textContent();
   await keys('m');
   await shot('complete');
+  assert.doesNotMatch(await bar.textContent(),/清空输入/);
   assert.match(await status.textContent(),/2cm/);
   assert.match(partial,/移动.*Y.*2c.*继续输入/);
   await keys('Space');
@@ -42,4 +44,20 @@ await withUVBrowser(async({base,project,page,until})=>{
   await keys('Control+z');
   assert.deepEqual((await saved(original.revision+2)).modeling,original.modeling);
   console.log('PASS M-01 partial cm entry, modal Space confirmation, saved translation and undo');
+
+  await page.setViewportSize({width:1120,height:780});
+  await row.locator('.editor-layer-name').click();
+  await canvas.hover();await canvas.focus();
+  await keys('s','x','0','.','5');
+  assert.match(await status.textContent(),/全局 X.*0\.5/);
+  await keys('c');
+  await shot('unlocked');
+  assert.doesNotMatch(await status.textContent(),/全局 X/);
+  await keys('Enter');
+  const scaled=await saved(original.revision+3);
+  const matrix=scaled.modeling.steps.at(-1).matrix;
+  for(const i of [0,5,10])near(matrix[i],.5);
+  await keys('Control+z');
+  assert.deepEqual((await saved(original.revision+4)).modeling,original.modeling);
+  console.log('PASS M-01 C releases X, keeps numeric scale on all three axes and preserves undo');
 });
