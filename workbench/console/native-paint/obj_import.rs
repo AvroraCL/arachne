@@ -10,6 +10,7 @@ use crate::obj_material::{read_materials, write_material};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
@@ -59,8 +60,11 @@ fn cross2([ax, ay]: [f64; 2], [bx, by]: [f64; 2], [cx, cy]: [f64; 2]) -> f64 {
     (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
 }
 
-fn triangulate(points: &[Point]) -> Result<(Vec<[usize; 3]>, Point)> {
-    let local: Vec<_> = points.iter().map(|&point| difference(point, points[0])).collect();
+// Triangle faces all use the same local corner order. Only polygons need
+// to own a triangulation. Coordinates are relative to the first corner.
+type Triangles = Cow<'static, [[usize; 3]]>;
+
+fn triangulate(local: &[Point]) -> Result<(Triangles, Point)> {
     let mut normal = [0.; 3];
     for (&a, &b) in local.iter().zip(local.iter().cycle().skip(1)) {
         for (output, value) in normal.iter_mut().zip(cross(a, b)) { *output += value; }
@@ -70,7 +74,7 @@ fn triangulate(points: &[Point]) -> Result<(Vec<[usize; 3]>, Point)> {
     if dot(normal, normal).sqrt() <= epsilon {
         return Err("面退化或自交".into());
     }
-    if points.len() == 3 { return Ok((vec![[0, 1, 2]], normal)); }
+    if local.len() == 3 { return Ok((Cow::Borrowed(&[[0, 1, 2]]), normal)); }
     let mut plane_axis = 0;
     for axis in 1..3 {
         if normal[axis].abs() > normal[plane_axis].abs() { plane_axis = axis; }
@@ -83,7 +87,7 @@ fn triangulate(points: &[Point]) -> Result<(Vec<[usize; 3]>, Point)> {
     let winding = if signed > 0. { 1. } else { -1. };
     let turn = |a, b, c| winding * cross2(plane[a], plane[b], plane[c]);
     let mut remaining: Vec<_> = (0..plane.len()).collect();
-    let mut triangles = Vec::with_capacity(points.len() - 2);
+    let mut triangles = Vec::with_capacity(local.len() - 2);
     while remaining.len() > 3 {
         let count = remaining.len();
         let ear = remaining.iter().enumerate().find_map(|(index, &b)| {
@@ -101,12 +105,12 @@ fn triangulate(points: &[Point]) -> Result<(Vec<[usize; 3]>, Point)> {
     let [a, b, c] = remaining[..] else { unreachable!() };
     if turn(a, b, c) <= epsilon { return Err("三角化产生退化面".into()); }
     triangles.push([a, b, c]);
-    Ok((triangles, normal))
+    Ok((Cow::Owned(triangles), normal))
 }
 
 struct Face {
     corners: Vec<Corner>,
-    triangles: Vec<[usize; 3]>,
+    triangles: Triangles,
     normal: Point,
     material: usize,
     smoothing: Option<usize>,
@@ -139,6 +143,7 @@ impl Obj {
             libraries: Vec::new(), materials: IndexMap::from([(DEFAULT_MATERIAL.into(), ())]),
         };
         let mut smoothing_names = IndexMap::<String, ()>::new();
+        let mut local = Vec::new();
         let mut skipped = 0;
         let limit = crate::capacity::import_triangles();
         let (mut explicit_object, mut smoothing, mut material, mut count) = (false, None, 0, 0);
@@ -192,9 +197,11 @@ impl Obj {
                         skipped += 1;
                         return Ok(());
                     };
-                    let points: Vec<_> = corners.iter().map(|corner| model.points[corner.vertex]).collect();
+                    let origin = model.points[corners[0].vertex];
+                    local.clear();
+                    local.extend(corners.iter().map(|c| difference(model.points[c.vertex], origin)));
                     // Only face-local geometry failures are recoverable. Never fan a self-intersection.
-                    let Ok((triangles, normal)) = triangulate(&points) else {
+                    let Ok((triangles, normal)) = triangulate(&local) else {
                         skipped += 1;
                         return Ok(());
                     };
@@ -341,6 +348,7 @@ fn mesh(model: &Obj, object: &Object, z_up: bool, generated: &mut Option<std::ve
     let mut result = BuiltMesh { positions: Vec::new(), colors: Vec::new(), uv: Vec::new(), normals: Vec::new(),
         welded: Vec::new(), primitives: IndexMap::new() };
     let (mut vertices, mut welded) = (HashMap::new(), HashMap::new());
+    let mut references = Vec::new();
     for (face_id, face) in object.faces.iter().enumerate() {
         let has_uv = generated.is_some() || face.corners[0].uv.is_some();
         let primitive = result.primitives.entry((face.material, has_uv)).or_default();
@@ -382,7 +390,8 @@ fn mesh(model: &Obj, object: &Object, z_up: bool, generated: &mut Option<std::ve
             }
         } else {
             // Retain the original OBJ converter's vertex numbering and UV digest.
-            let references: Vec<_> = face.corners.iter().map(|&c| reference(c, None)).collect();
+            references.clear();
+            references.extend(face.corners.iter().map(|&c| reference(c, None)));
             primitive.indices.extend(face.triangles.iter().flatten().map(|&i| references[i]));
         }
     }
@@ -459,6 +468,26 @@ mod tests {
     use crate::document_png::glb_png_rgba;
     use crate::glb_binary::split_glb;
     use crate::registered_glb::RegisteredGlb;
+
+    #[test]
+    fn triangle_and_concave_faces_preserve_corner_order_after_scratch_reuse() {
+        let file = std::env::temp_dir().join(format!("obj-mixed-{}.obj", std::process::id()));
+        fs::write(&file, concat!(
+            "v 100000 0 0\nv 100002 0 0\nv 100002 2 0\nv 100001 1 0\nv 100000 2 0\n",
+            "vt 0 0\nvt 1 0\nvt 1 1\nvt .5 .5\nvt 0 1\n",
+            "f 1/1 2/2 3/3\nf 1/1 2/2 3/3 4/4 5/5\nf 5/5 3/3 2/2\n",
+        )).unwrap();
+        let model = Obj::read(&file).unwrap();
+        fs::remove_file(file).unwrap();
+        let object = &model.objects[0];
+        assert_eq!(object.faces.len(), 3);
+        let built = mesh(&model, object, false, &mut None);
+        let group = built.primitives.values().next().unwrap();
+        assert_eq!(group.indices, [0,1,2, 4,5,6, 3,4,6, 3,6,7, 8,9,10]);
+        assert_eq!(group.faces, [0,1,1,1,4]);
+        assert_eq!(built.normals[0], [0.,0.,1.]);
+        assert_eq!(built.normals[10], [0.,0.,-1.]);
+    }
 
     #[test]
     fn obj_recovers_bad_faces_preserving_uv_and_indices() {
