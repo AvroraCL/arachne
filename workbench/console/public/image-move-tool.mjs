@@ -41,6 +41,9 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
   const guideOptions=element('div','document-move-group'),layerActions=element('div','document-move-group');
   const count=element('span','document-move-status');
   const transformOptions=element('div','editor-toolbar document-layout-options');
+  transformOptions.addEventListener('click',event=>{
+    if(event.detail&&draft&&event.target.closest('button[aria-pressed]'))stage.focus({preventScroll:true});
+  },{signal,capture:true});
   const values={};
   const link=button('锁定宽高比',()=>setLinked(!linked));
   let linked=true;

@@ -65,13 +65,35 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   await edit(()=>stage.press('Alt+Backspace'),[0]);
   await stage.press('Escape');
   assert.ok(await actions.isHidden(),'a fresh Esc can still deselect');
+  // Press keys on the real focused element. locator.press would refocus
+  // the stage, hiding a toggle which traps Enter or Escape.
+  await canvas.press(mod+'+t');
+  await button('锁定宽高比').click();
+  await page.keyboard.press('Enter');
+  assert.ok(await button('锁定宽高比').isHidden());
+  await canvas.press(mod+'+t');
+  await button('参考点 左上').click();
+  await page.keyboard.press('Enter');
+  assert.ok(await button('参考点 左上').isHidden());
   await stage.press(mod+'+Shift+d');await size('1 × 40');
   console.log('PASS M-01 a held Escape preserves the restored marquee and limits the shortcut fill to one column');
   // The command still needs a padded culling rectangle. Its center can be
   // a full column away from the selected sample at a fractional canvas origin.
-  await button('变换选区内容').click();await button('水平翻转').click();
+  await button('变换选区内容').click();
+  const keep=editor.getByRole('checkbox',{name:'保留原件'});
+  await keep.check();
+  await page.keyboard.press('Escape');
+  assert.ok(await keep.isHidden());
+  await button('变换选区内容').click();
+  const flip=button('水平翻转');
+  await flip.press('Enter');
+  assert.equal(await flip.getAttribute('aria-pressed'),'true');
+  await page.keyboard.press('Enter');
+  assert.equal(await flip.getAttribute('aria-pressed'),'false');
+  await flip.click();
   await page.screenshot({path:path.join(process.env.ARACHNE_WORKSPACE_SCREENSHOTS||data,'drawing-hairline-flip.png')});
-  await edit(()=>stage.press('Enter'),[0]);
+  await edit(()=>page.keyboard.press('Enter'),[0]);
+  console.log('PASS M-01 pointer toggles return transform shortcuts to canvas, keyboard toggles retain focus');
   await line(0);await size('1 × 40');
   await boundary('Enter');await edit(fill,[0,3]);
   await canvas.press('ArrowRight');

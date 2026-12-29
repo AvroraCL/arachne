@@ -1267,6 +1267,13 @@ export function createDocumentEditor(ctx,bridge){
   elements['uv-selection-feather']=featherInput;
   elements['uv-selection-options'].prepend(selectionModes,wandOptions,rangeOptions,featherLabel);
   const transformOptions=elements['uv-transform-options'];
+  // A pointer toggle belongs to the current transform. Return Enter and
+  // Escape to the stage, while leaving keyboard navigation on the control.
+  for(const id of ['uv-flip-x','uv-flip-y','uv-transform-copy']){
+    elements[id].addEventListener('click',event=>{
+      if(event.detail&&selection.isTransforming())stage.focus({preventScroll:true});
+    },{signal});
+  }
   for(const field of transformOptions.querySelectorAll('[data-transform-field]')){
     field.dataset.scrubNumber='';
     const position=field.dataset.transformField==='x'||field.dataset.transformField==='y';
