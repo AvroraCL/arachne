@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
+import sharp from 'sharp';
 import {openM01Fixture} from './m01-fixture.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 import {withTransferBrowser} from './model-transfer-browser.mjs';
@@ -55,6 +56,7 @@ await withTransferBrowser(tmp.path,project.id,async({page,until})=>{
     }
     await until(()=>image.evaluate((img,url)=>img.complete&&img.naturalWidth===192&&img.currentSrc.endsWith(url),job.renderUrl),'历史图像');
     await snapshot('render-history-'+job.render.bitDepth);
+    assert.ok((await page.locator('#paint-render-samples').innerText()).includes(`PNG ${job.render.bitDepth} 位 sRGB`));
     const [download]=await Promise.all([page.waitForEvent('download'),anchor.click()]);
     const data=await fs.readFile(await download.path());
     assert.equal(createHash('sha256').update(data).digest('hex'),job.render.sha256);
@@ -110,6 +112,19 @@ await withTransferBrowser(tmp.path,project.id,async({page,until})=>{
   await reference.waitFor();
   assert.equal(await reference.getAttribute('src'),pair,'reopening changed the reference frame');
   assert.equal(await versions.inputValue(),first.id);
+  await choose(fourth);
+  const output=editor.locator('.render-result-download').first();
+  const label='PNG 16 位 Display P3 透明';
+  assert.ok((await editor.locator('.editor-status-value').innerText()).includes(label));
+  assert.ok((await output.getAttribute('title')).includes(label));
+  const [download]=await Promise.all([page.waitForEvent('download'),output.click()]);
+  const data=await fs.readFile(await download.path());
+  assert.equal(createHash('sha256').update(data).digest('hex'),fourth.render.sha256);
+  const png=sharp(data),meta=await png.metadata();
+  assert.deepEqual([meta.width,meta.height,meta.depth,meta.hasProfile],[192,144,'ushort',true]);
+  const alpha=await png.extractChannel('alpha').raw().toBuffer();
+  assert.ok(alpha.includes(0)&&alpha.includes(255)&&alpha.some(a=>a>0&&a<255));
+  await snapshot('render-p3-download');
   await compare.click();
   const slot=editor.locator('.render-slot').first();
   await choose(first);await slot.click();

@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {renderDownloadFilename,showRenderPassDownload} from '../public/render-output-ui.mjs';
+import {renderDownloadFilename,renderOutputLabel,showRenderPassDownload} from '../public/render-output-ui.mjs';
+
+test('label the delivered file with its actual depth, color space and transparency',()=>{
+  const png={engine:'PATH_TRACING',fileFormat:'PNG',bitDepth:8};
+  assert.equal(renderOutputLabel({render:png}),'PNG 8 位 sRGB');
+  assert.equal(renderOutputLabel({render:{...png,bitDepth:16,pngSpace:'display-p3',transparent:true}}),'PNG 16 位 Display P3 透明');
+  const exr={fileFormat:'OPEN_EXR',bitDepth:32,colorSpace:'scene-linear sRGB'};
+  assert.equal(renderOutputLabel({render:exr,outputUrl:'/image.exr'}),'OpenEXR 32 位浮点 scene-linear sRGB');
+  assert.equal(renderOutputLabel({render:exr,renderUrl:'/preview.png'}),'PNG');
+  assert.equal(renderOutputLabel({cycles:{render_effective:{fileFormat:'PNG',bitDepth:8}}}),'PNG 8 位');
+});
 
 test('render, pass and camera filenames identify the selected job of one revision',()=>{
   const job={revision:5,id:'cf0231db-abc',render:{},outputUrl:'/render.exr'};

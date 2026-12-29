@@ -1,4 +1,5 @@
 import {renderProgressLabel} from './render-progress-ui.mjs';
+import {renderOutputLabel} from './render-output-ui.mjs';
 
 function duration(ms){
   const s=Math.max(0,Math.floor(ms/1000));
@@ -98,6 +99,7 @@ export function createRenderViewer(dialog){
     if(active&&job.paintSettings?.width&&job.paintSettings.height)
       items.push(job.paintSettings.width+' × '+job.paintSettings.height);
     if(job.render)items.push(job.render.resolution.join(' × '),job.render.samples+' 次采样',job.render.oidn?'OIDN':'');
+    if(job.status==='completed'&&job.renderUrl)items.push(renderOutputLabel(job));
     const text=items.filter(Boolean).join('　│　');
     if(stats.textContent!==text)stats.textContent=text;
   }

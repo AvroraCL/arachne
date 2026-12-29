@@ -1,7 +1,19 @@
-import {renderFormats} from './render-limits.mjs';
+import {renderFormats,renderPngSpaces} from './render-limits.mjs';
 
 export const renderFormatLabel=format=>renderFormats[format]?.label??'PNG';
 export const renderOutputId=job=>job.id.slice(0,8);
+
+// The "next render" controls may already describe a different format.
+// Match the actual download, including legacy results with only a preview.
+export function renderOutputLabel(job){
+  const format=job.outputUrl?'OPEN_EXR':'PNG',report=job.render||job.cycles?.render_effective;
+  const label=renderFormatLabel(format);
+  if(!report||report.fileFormat!==format)return label;
+  const depth=report.bitDepth?`${report.bitDepth} 位${job.outputUrl?'浮点':''}`:'';
+  const profile=job.outputUrl?report.colorSpace:
+    renderPngSpaces[report.pngSpace??(report.engine==='PATH_TRACING'?'srgb':'')];
+  return [label,depth,profile,report.transparent?'透明':''].filter(Boolean).join(' ');
+}
 
 export function renderDownloadFilename(job,projectName){
   const {extension}=job.outputUrl?renderFormats.OPEN_EXR:renderFormats.PNG;
@@ -17,6 +29,7 @@ export function showRenderDownload(anchor,job,projectName){
   anchor.textContent=job.paintSettings?.multilayer?'下载多层 EXR':'下载 '+label;
   anchor.href=job.outputUrl||job.renderUrl;
   anchor.download=renderDownloadFilename(job,projectName);
+  anchor.title=`下载当前结果 · ${renderOutputId(job)} · ${renderOutputLabel(job)}`;
 }
 
 export function showRenderPassDownload(anchor,job){

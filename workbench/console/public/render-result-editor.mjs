@@ -4,7 +4,7 @@ import {headerControls,chromeButton,createContextActions} from './area-chrome.mj
 import {frameActions,passActions,hasDrawingPasses} from './render-drawing-targets.mjs';
 import {syncSelectMenu} from './paint-select.mjs';
 import {renderProgressLabel} from './render-progress-ui.mjs';
-import {renderFormatLabel,renderOutputId,showRenderDownload,showRenderPassDownload,showCompositor} from './render-output-ui.mjs';
+import {renderOutputLabel,renderOutputId,showRenderDownload,showRenderPassDownload,showCompositor} from './render-output-ui.mjs';
 import {jobViews} from './job-views.mjs';
 import {canvasDragPan,canvasWheelFactor,fitCanvasScale,renderCanvasPose,zoomCanvasPose} from './uv-selection-geometry.mjs';
 
@@ -259,8 +259,8 @@ export function createRenderResultEditor(ctx,source,drawRender){
     if(job){
       const [width,height]=dimensions;
       showRenderDownload(download,job,doc.name);
-      meta.textContent=[`r${job.revision}`,`${width} × ${height}`,renderFormatLabel(job.render?.fileFormat||job.cycles?.render_effective?.fileFormat),job.render?'路径追踪':job.cycles?.device||job.progress?.device].filter(Boolean).join('　');
-    }else meta.textContent='';
+      meta.title=meta.textContent=[`r${job.revision}`,`${width} × ${height}`,renderOutputLabel(job),job.render?'路径追踪':job.cycles?.device||job.progress?.device].filter(Boolean).join('　');
+    }else meta.title=meta.textContent='';
     ctx.title.textContent=job?`${job.renderBookmark?.name||'r'+job.revision}　${job.render?'路径追踪':'Cycles'}`:'';
     updateImages();
   }
