@@ -1,7 +1,7 @@
 import {bindGesture,recordedGesture} from './ui-gesture.mjs';
 import {mountWaveform} from './animation-wave.mjs';
 import {snapFrame} from './animation-edit.mjs';
-import {hasChannel,keyId,markKey,visibleKeyIds,visibleClipboard} from './animation-keys.mjs';
+import {hasChannel,keyId,markKey,visibleKeyIds,visibleClipboard,editSelectedKeys,withCurveHandle} from './animation-keys.mjs';
 import {animationCurves} from './paint-delivery-options.mjs';
 import {same,labels} from './animation-session.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
@@ -173,11 +173,12 @@ export function mountSheet(ctx,s,groups){
     const {start,end,fps}=s.clip;
     const count=selection().size;
     const delta=drag?.n!=null?drag.next-drag.n:0;
-    const moving=drag?.shift||delta!==0;
-    const time=moving?(drag.duplicate?'复制':'移动')+'  '+count+' 项    '+(delta>0?'+':'')+
-      (drag.typed||delta)+' 帧':s.missing||((s.frame-start)/fps).toFixed(2)+' s  /  '+((end-start+1)/fps).toFixed(2)+' s';
+    const moving=drag?.shift||delta!==0||drag?.value!=null;
+    const time=drag?.conflict||(moving?(drag.duplicate?'复制':'移动')+'  '+count+' 项    '+(delta>0?'+':'')+
+      (drag.typed||delta)+' 帧'+(drag.value==null?'':'    数值 '+Number(drag.value.toFixed(5))):
+      s.missing||((s.frame-start)/fps).toFixed(2)+' s  /  '+((end-start+1)/fps).toFixed(2)+' s');
     if(clock.textContent!==time)clock.textContent=time;
-    clock.classList.toggle('missing',!!s.missing);
+    clock.classList.toggle('missing',!!(drag?.conflict||s.missing));
     const hint=moving||s.playing?'':valueMode?'拖动关键帧调整帧号和数值':graph?'选中区间起点，设为贝塞尔后拖动手柄':'';
     const mode=drag?.typed==='-'?'partial':drag?.shift?'shift':moving?'move':s.playing?'play':count?'selected':'idle';
     footer.classList.toggle('motion-shifting',!!drag?.shift);
@@ -200,10 +201,10 @@ export function mountSheet(ctx,s,groups){
     g.beginPath();g.moveTo(x1,y1);g.lineTo(x2,y2);g.lineWidth=width;g.strokeStyle=color;g.stroke();
   }
   function text(value,x,y,color='#c6c7cb'){g.fillStyle=color;g.fillText(value,x,y);}
-  function keyDiamond(px,py,marked){
-    if(!marked||!drag?.shift||drag.next===drag.n)return diamond(px,py,marked);
+  function keyDiamond(px,py,marked,nextY=py){
+    if(!marked||drag?.n==null||(drag.next===drag.n&&nextY===py))return diamond(px,py,marked);
     g.globalAlpha=drag.duplicate?1:.32;diamond(px,py,false);g.globalAlpha=1;
-    diamond(px+(drag.next-drag.n)*span,py,true);
+    diamond(px+(drag.next-drag.n)*span,nextY,true);
   }
   function diamond(px,py,active,ctx=g){
     ctx.save();ctx.translate(px,py);ctx.rotate(Math.PI/4);
@@ -243,6 +244,29 @@ export function mountSheet(ctx,s,groups){
     }
     g.restore();
   }
+  function graphSamples(t,axes,count){
+    return animationCurves({...s.clip,tracks:[t],preview:undefined,markers:[]},axes,count,[range.start,range.end]);
+  }
+  function curvePreview(t,count){
+    if(!drag)return;
+    const offset=drag.n==null?0:drag.next-drag.n;
+    const {value,duplicate,side,handle}=drag;
+    drag.conflict='';
+    if(!offset&&value==null&&!handle)return;
+    const last=drag.preview;
+    if(last?.cache===cache&&last.offset===offset&&last.value===value&&last.handle===handle)return last.samples;
+    try{
+      const next=handle?withCurveHandle(t,s.frame,component,side,handle):
+        editSelectedKeys({tracks:[t]},selection(),{offset,value,index:component,duplicate}).next.tracks[0];
+      const [samples]=graphSamples(next,[component],count);
+      drag.preview={cache,offset,value,handle,samples};
+      return samples;
+    }catch(error){
+      // Duplicate times and out-of-range keys may be transient while dragging.
+      // Keep showing the previous curve, with the conflict in the status bar.
+      drag.conflict=error.message;
+    }
+  }
   function valueCurve(t){
     if(!t?.keys.length)return;
     const count=clamp(Math.round(w-left),2,4096);
@@ -250,7 +274,7 @@ export function mountSheet(ctx,s,groups){
     const group=Math.floor(component/3);
     if(!cache||cache.t!==t||cache.group!==group||cache.count!==count||cache.range!==range){
       const axes=groups[t.kind].map(([,i])=>i).filter(i=>Math.floor(i/3)===group);
-      const values=animationCurves({...s.clip,tracks:[t],preview:undefined,markers:[]},axes,count,[range.start,range.end]);
+      const values=graphSamples(t,axes,count);
       const series=axes.map((i,j)=>({i,values:values[j]}));
       let min=Infinity,max=-Infinity;
       for(const samples of values){
@@ -266,7 +290,9 @@ export function mountSheet(ctx,s,groups){
       text(String(Number(v.toFixed(3))),7,py+4);
       line(left,py,w,py,'#ffffff12');
     }
-    for(const {values,i} of series){
+    const preview=curvePreview(t,count);
+    for(const channel of series){
+      const {i}=channel,values=i===component&&preview||channel.values;
       g.strokeStyle=['#df7777','#8dce91','#6babeb'][i%3];g.lineWidth=i===component?2:1;
       g.globalAlpha=i===component?1:.58;g.beginPath();
       for(let j=0;j<count;j++)g.lineTo(left+(x(range.end)-left)*j/(count-1),y(values[j]));
@@ -277,7 +303,7 @@ export function mountSheet(ctx,s,groups){
       if(!visible(k.frame))continue;
       const px=x(k.frame),py=y(k.values[component]);
       points.push({t,key:k,px,py,n:k.frame,scalar,axis:component,initial:k.values[component]});
-      if(k.frame===s.frame&&(k.curves?.[component]?.mode??k.interpolation)==='bezier'){
+      if(drag?.n==null&&k.frame===s.frame&&(k.curves?.[component]?.mode??k.interpolation)==='bezier'){
         for(const [side,neighbor] of [['left',keys[j-1]],['right',keys[j+1]]]){
           if(!neighbor)continue;
           const width=x(neighbor.frame)-px;
@@ -288,9 +314,8 @@ export function mountSheet(ctx,s,groups){
           handles.push({px:hx,py:hy,side,baseX:px,baseY:py,scalar,width});
         }
       }
-      const moving=drag?.n===k.frame&&!drag.shift;
-      keyDiamond(moving?x(drag.next):px,moving&&drag.value!=null?y(drag.value):py,
-        selected(t,k.frame)||s.selection.has(keyId(t,k.frame,component)));
+      keyDiamond(px,py,selected(t,k.frame)||s.selection.has(keyId(t,k.frame,component)),
+        drag?.value!=null?y(drag.value):py);
     }
   }
   function rows(render){
@@ -507,11 +532,7 @@ export function mountSheet(ctx,s,groups){
       for(const k of t.keys){
         if(!visible(k.frame))continue;
         const px=x(k.frame);points.push({px,py,n:k.frame,key:k,t,axis:t.axis});
-        const marked=selected(t,k.frame);
-        if(marked&&drag?.n!=null&&!drag.shift&&drag.next!==drag.n){
-          g.globalAlpha=.32;diamond(px,py,false);g.globalAlpha=1;
-          diamond(x(k.frame+drag.next-drag.n),py,true);
-        }else keyDiamond(px,py,marked);
+        keyDiamond(px,py,selected(t,k.frame));
       }
     });
     if(hover!=null&&!drag&&!s.playing&&visible(hover)&&hover!==s.frame){
@@ -639,7 +660,7 @@ export function mountSheet(ctx,s,groups){
       // moves the selection, a plain click isolates the hit key.
       const collapse=s.selection.has(id)||s.selection.has(keyId(pt.t,pt.n));
       if(!collapse)s.setSelection(new Set([id]));
-      drag={...pt,pointer,before,next:pt.n,collapse:collapse?id:null,down:[px,py]};
+      drag={...pt,pointer,before,next:pt.n,collapse:collapse?id:null,down:[px,py],startX:px,startY:py};
       if(recordedGesture){drag.keyPath=[[0,pt.n]];drag.started=performance.now();}
       if(!same(pt.t,s.current))s.select(pt.t.kind,pt.t.target);
       s.seek(pt.n);
@@ -692,12 +713,14 @@ export function mountSheet(ctx,s,groups){
     }
     if(drag.ease){drag.ease[drag.j]=clamp((e.offsetY-drag.low)/(drag.high-drag.low),0,1);draw();}
     else if(drag.n!=null){
-      drag.next=snapFrame(clamp(inverse(e.offsetX),s.clip.start,s.clip.end),s.clip,e.altKey?'off':s.snap,s.frame,9/span);
+      const n=drag.n+Math.round((e.offsetX-drag.startX)/span);
+      drag.next=snapFrame(clamp(n,s.clip.start,s.clip.end),s.clip,e.altKey?'off':s.snap,s.frame,9/span);
       if(drag.keyPath&&drag.next!==drag.keyPath.at(-1)[1]&&drag.keyPath.length<=8192)
         drag.keyPath.push([Math.round(performance.now()-drag.started),drag.next]);
       if(drag.scalar&&selection().size===1){
         const [,,min,max]=groups[s.current.kind].find(([,i])=>i===component);
-        drag.value=clamp(drag.initial+(drag.py-e.offsetY)*drag.scalar,min,max);
+        const value=clamp(drag.initial+(drag.startY-e.offsetY)*drag.scalar,min,max);
+        drag.value=value===drag.initial?undefined:value;
       }
       draw();
     }
@@ -734,15 +757,8 @@ export function mountSheet(ctx,s,groups){
     if(old?.down&&old.collapse)s.setSelection(new Set([old.collapse]));
     if(old?.ease)s.changeKey({ease:old.ease});
     if(old?.side&&old.handle){
-      const curves={...s.key().curves};
-      curves[component]={...curves[component],mode:'bezier',[old.side]:old.handle};
       const t=s.track();
-      const prev=t.keys.findLast(k=>k.frame<s.frame&&hasChannel(k,component));
-      const keys=t.keys.map(k=>{
-        if(k.frame===s.frame)return {...k,curves};
-        if(k===prev&&old.side==='left')return {...k,curves:{...k.curves,[component]:{...k.curves?.[component],mode:'bezier'}}};
-        return k;
-      });
+      const {keys}=withCurveHandle(t,s.frame,component,old.side,old.handle);
       s.patchTrack(t,{keys});
     }
     if(old?.n!=null&&(old.n!==old.next||old.value!=null)&&s.key()){

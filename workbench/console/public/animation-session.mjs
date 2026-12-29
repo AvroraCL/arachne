@@ -3,7 +3,7 @@ import {studio} from './studio-runtime.mjs';
 import {sequenceResolution,animationPaintRequest,readAnimationPaint} from './sequence-paint.mjs';
 import {createExposure} from './uv-selection-geometry.mjs';
 import {poseKeys,applyPose,framePlan} from './animation-edit.mjs';
-import {animationCommand,editTrack,previewTrack,blankClip,channelKey,arrangeKeys,splitKeys,keyId,hasChannel} from './animation-keys.mjs';
+import {animationCommand,editTrack,previewTrack,blankClip,channelKey,editSelectedKeys,splitKeys,keyId,hasChannel} from './animation-keys.mjs';
 import {animationFrames,sampleAnimation,motionWindow,liveMotion} from './paint-delivery-options.mjs';
 import {soundtrack,audioTracks} from './animation-audio.mjs';
 import {packCamera} from './animation-view.mjs';
@@ -451,8 +451,7 @@ export function createSession(project,getView,error,previewPending){
     try{
       if(!ids.size&&!opts.clipboard)return;
       if(writing||exporting)return;
-      if(opts.duplicate)opts={...opts,clipboard:splitKeys(clip,ids,true).picked};
-      const {next,selected}=arrangeKeys(clip,ids,opts);
+      const {next,selected}=editSelectedKeys(clip,ids,opts);
       return write(next,opts.at??frame,selected);
     }catch(e){error(e);}
   }

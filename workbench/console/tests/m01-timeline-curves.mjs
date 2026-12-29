@@ -39,6 +39,27 @@ await withUVBrowser(async({base,project,page,until})=>{
   await press('a');await press('Control+c');
   await view('曲线编辑器');
   assert.ok(await remove.isEnabled());
+  // Verify the rendered selection, not just the label in the status bar.
+  const box=await sheet.boundingBox();
+  const x=n=>box.x+76+((n-1)/119+.06)/1.12*(box.width-76);
+  const y=box.y+47+(box.height-64)*.17/1.34;
+  const highlights=async frames=>sheet.evaluate((el,cols)=>{
+    const ctx=el.getContext('2d'),dpr=el.width/el.clientWidth;
+    return cols.map(px=>{
+      const data=ctx.getImageData(Math.round(px*dpr)-3,Math.ceil(30*dpr),7,el.height-Math.ceil(30*dpr)).data;
+      for(let i=0;i<data.length;i+=4)if(data[i]>245&&data[i+1]>194&&data[i+1]<215&&data[i+2]<130)return true;
+      return false;
+    });
+  },frames.map(n=>x(n)-box.x));
+  await page.mouse.move(x(39),y);await page.mouse.down();
+  await page.mouse.move(x(49),y,{steps:3});
+  assert.deepEqual(await highlights([11,22,24,49]),[true,true,true,true]);
+  await press('Escape');await page.mouse.up();
+  assert.deepEqual(await highlights([1,12,14,39]),[true,true,true,true]);
+  assert.equal((await read()).revision,revision);
+  await press('Shift+d');await press('2');
+  assert.match(await area.locator('.motion-clock').textContent(),/已有关键帧/);
+  await press('Escape');
   // The selection came from a dope sheet, including the whole camera row.
   await press('Delete');
   const rest=[1,2,3,4,5,6,7,8];

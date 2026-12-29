@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {fitWindow,frameWindow,moveWindow} from '../public/animation-sheet.mjs';
-import {channelKey,arrangeKeys,splitKeys,keyId,markKey,visibleKeyIds,visibleClipboard} from '../public/animation-keys.mjs';
+import {channelKey,arrangeKeys,splitKeys,keyId,markKey,visibleKeyIds,visibleClipboard,withCurveHandle} from '../public/animation-keys.mjs';
 import {applyProjectRender,sampleAnimation,animationFrames,animationCurve,animationCurves,restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
 import {drawPose,animatedLights} from '../public/animation-view.mjs';
 import {keyed,blankClip} from '../public/animation-session.mjs';
@@ -28,6 +28,16 @@ test('graph selection and clipboard respect the active component, visibility, sp
   assert.deepEqual(Object.keys(pasted[0].key.curves),['0']);
   assert.equal(t.keys[0].channels,undefined);
   assert.equal(picked.length,4);
+});
+
+test('a left curve handle changes the last keyed segment, skipping unrelated sparse channels',()=>{
+  const track={kind:'object',target:'*',keys:[{frame:1},{frame:2,channels:[1]},{frame:5,curves:{0:{right:[.25,2]}}}]};
+  const preview=withCurveHandle(track,5,0,'left',[.25,-2]);
+  assert.deepEqual(preview.keys[0].curves,{0:{mode:'bezier'}});
+  assert.equal(preview.keys[1],track.keys[1]);
+  assert.deepEqual(preview.keys[2].curves[0],{mode:'bezier',left:[.25,-2],right:[.25,2]});
+  assert.equal(track.keys[0].curves,undefined);
+  assert.equal(track.keys[2].curves[0].left,undefined);
 });
 
 test('subtracting a component preserves its selected siblings and respects sparse channels',()=>{

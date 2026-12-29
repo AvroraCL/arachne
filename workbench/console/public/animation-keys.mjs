@@ -128,6 +128,26 @@ export function arrangeKeys(clip,selection,{clipboard,offset=0,scale=1,pivot=0,r
     .filter(t=>t.keys.length);
   return {next,selected};
 }
+
+// A left handle controls the segment to its left. Only a previous key on
+// the same component can own that segment, even on a sparse track.
+export function withCurveHandle(track,frame,axis,side,handle){
+  const prev=side==='left'&&track.keys.findLast(k=>k.frame<frame&&hasChannel(k,axis));
+  const keys=track.keys.map(k=>{
+    if(k.frame!==frame&&k!==prev)return k;
+    const curve={...k.curves?.[axis],mode:'bezier'};
+    if(k.frame===frame)curve[side]=handle;
+    return {...k,curves:{...k.curves,[axis]:curve}};
+  });
+  return {...track,keys};
+}
+
+// Keep the calculation identical for an interactive preview, a keyboard
+// duplicate and the committed project. Clipboard contents stay untouched.
+export function editSelectedKeys(clip,ids,opts){
+  if(opts.duplicate)opts={...opts,clipboard:splitKeys(clip,ids,true).picked};
+  return arrangeKeys(clip,ids,opts);
+}
 export function channelKey(clip,target,key,channels,rest){
   let [next,t]=editTrack(clip,target);
   if(!t){t={kind:target.kind,target:target.target,keys:[],rest:[...rest]};next.tracks.push(t);}
