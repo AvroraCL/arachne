@@ -59,12 +59,12 @@ const cut=split.bufferViews.map(v=>v.byteOffset||0).find(n=>n>0&&n%4===0&&
   split.bufferViews.every(v=>(v.byteOffset||0)>=n||(v.byteOffset||0)+v.byteLength<=n));
 assert.ok(cut);
 const pieces=[bin.subarray(0,cut),bin.subarray(cut)];
-const pair=path.join(tmp.path,'paired.gltf');
-const paths=['前','后'].map(dir=>path.join(tmp.path,dir,'mesh.bin'));
+const tree=path.join(tmp.path,'同名附件'),pair=path.join(tree,'paired.gltf');
+const paths=['前','后'].map(dir=>path.join(tree,dir,'mesh.bin'));
 split.buffers=pieces.map((piece,i)=>({uri:encodeURIComponent(path.basename(path.dirname(paths[i])))+'/mesh.bin',byteLength:piece.length}));
 for(const view of split.bufferViews)if(view.byteOffset>=cut){view.buffer=1;view.byteOffset-=cut;}
 for(const [index,file] of paths.entries()){
-  await fs.mkdir(path.dirname(file));
+  await fs.mkdir(path.dirname(file),{recursive:true});
   await fs.writeFile(file,pieces[index]);
 }
 await fs.writeFile(pair,JSON.stringify(split));
@@ -93,7 +93,7 @@ for(const name of ['0','default']){
 }
 if(process.argv.includes('--browser')){
   const {withTransferBrowser}=await import('./model-transfer-browser.mjs');
-  await withTransferBrowser(tmp.path,sample.id,async({serverRead,serverBefore})=>{
+  await withTransferBrowser(tmp.path,sample.id,async({page,serverRead,serverBefore})=>{
     assert.ok((await cli('project','list')).workbench?.service);
     doc.materials[i].name=label;
     doc.materials[duplicateSlot].name='Signal';
@@ -102,7 +102,30 @@ if(process.argv.includes('--browser')){
     await check(label,gltf,'--attachment',buffer,'--material',label);
     await checkPair();
     await verifyDuplicates();
+    await page.locator('.paint-menu summary').getByText('文件',{exact:true}).click();
+    await page.locator('#file-import-trigger').press('ArrowRight');
+    await page.locator('#import-model-gltf').press('Enter');
+    const dialog=page.locator('#new-paint-dialog');
+    await dialog.locator('input[webkitdirectory]').setInputFiles(tree);
+    const entry=name=>dialog.locator('.model-browser-entries').getByRole('button',{name,exact:true});
+    await entry('paired.gltf').click();
+    for(const side of ['后','前']){
+      await entry(side).dblclick();
+      assert.equal(await entry('mesh.bin').getAttribute('aria-pressed'),'false');
+      await entry('mesh.bin').click();
+      await entry('mesh.bin').press('Alt+ArrowUp');
+    }
+    await entry('后').dblclick();
+    assert.equal(await entry('mesh.bin').getAttribute('aria-pressed'),'true');
+    await dialog.locator('#new-paint-model-drop[aria-busy=false]').waitFor({state:'attached'});
+    assert.ok(await dialog.locator('#new-paint-submit').isEnabled(),await dialog.locator('#new-paint-error').textContent());
+    const uploaded=page.waitForResponse(r=>r.url().includes('/api/projects/gltf-import?'));
+    await dialog.locator('#new-paint-submit').click();
+    const result=await (await uploaded).json();
+    assert.ok(result.id,result.error);
+    assert.ok(unpack(await fs.readFile(read(result.id).source.reviewSource)).bin.equals(bin));
+    await dialog.waitFor({state:'hidden'});
     assert.deepEqual(await serverRead(),serverBefore);
   });
 }
-console.log('PASS M-01 material by original GLB/glTF name, reorder, reserved names, duplicate refusal and explicit index');
+console.log('PASS M-01 separate same-named BINs, material by original GLB/glTF name, reorder, reserved names, duplicate refusal and explicit index');

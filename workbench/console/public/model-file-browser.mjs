@@ -217,17 +217,34 @@ export function createModelFileBrowser(host,{receive,confirm}){
     section('位置',[locationButton('文件位置',()=>go([]),'grid'),...(window.showDirectoryPicker?places.map(([id,name])=>locationButton(name,()=>pick(id))):[]),locationButton('打开文件夹',()=>pick())]);
     section('最近目录',sorted.slice(0,8).map(link));
   }
+  function uploadName(entry){
+    const first=selected.values().next().value;
+    if(first?.kind!=='model'||suffix(entry.name)===format||trail[0]!==first.directory[0])return entry.name;
+    const root=first.directory;
+    if(!root.every((dir,i)=>dir.name===trail[i]?.name))return entry.name;
+    return [...trail.slice(root.length).map(dir=>dir.name),entry.name].join('/');
+  }
+  function isSelectedFile(entry){
+    if(entry.kind!=='file')return false;
+    const saved=selected.get(uploadName(entry));
+    return !!saved&&saved.directory[0]===trail[0]&&saved.directory.length===trail.length&&
+      saved.directory.every((dir,i)=>dir.name===trail[i].name);
+  }
   function isSelected(entry){
-    const saved=selected.get(entry.name);
-    return entry===highlight||(entry.kind==='file'&&saved?.parent===here());
+    return entry===highlight||isSelectedFile(entry);
   }
   function showSelection(){
     for(const node of items.children)node.setAttribute('aria-pressed',String(isSelected(node.entry)));
   }
   function readSelection(options){
-    const files=[...selected.values()].map(record=>record.entry);
-    validation=receive(()=>Promise.all(files.map(async file=>{
-      try{return await (file.handle??file).getFile();}
+    const files=[...selected];
+    validation=receive(()=>Promise.all(files.map(async ([name,{entry:file}])=>{
+      try{
+        const source=await (file.handle??file).getFile();
+        // Keep only the model-relative name for validation and multipart upload.
+        // Wrapping the Blob avoids reading large BINs into JS memory.
+        return name===source.name?source:new File([source],name,{type:source.type,lastModified:source.lastModified});
+      }
       catch(error){
         if(error.name==='NotFoundError')throw Error('文件已移除，请重新选择：'+file.name);
         throw error;
@@ -236,9 +253,9 @@ export function createModelFileBrowser(host,{receive,confirm}){
   }
   function selectEntry(entry,kind){
     highlight=entry;
-    if(kind!=='directory'&&selected.get(entry.name)?.parent!==here()){
+    if(kind!=='directory'&&!isSelectedFile(entry)){
       if(kind==='model')selected.clear();
-      selected.set(entry.name,{entry,parent:here()});
+      selected.set(uploadName(entry),{entry,directory:trail,kind});
       readSelection();
     }
     showSelection();
