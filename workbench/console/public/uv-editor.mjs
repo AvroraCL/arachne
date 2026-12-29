@@ -653,7 +653,17 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     schedule();
   }
   let skippedHit=null;
+  // A fallback mesh has no trustworthy corner IDs. In linked mode, even
+  // keeping a previous object selection here would permit a wrong UV write.
+  function unavailableSync(scene){
+    if(!mesh||!options.link||scene?.mode!=='edit'||scene.projectId!==project.document?.id||
+      scene.topologyState==='ready'&&scene.selectComponents)return false;
+    setSelection([],false);
+    message=scene.topologyState==='loading'?'正在读取网格拓扑，请稍候':'网格拓扑不可用，请关闭同步选择后独立编辑 UV';
+    refresh();return true;
+  }
   function setSelection(ids,send=true){
+    if(send&&unavailableSync(project.scene))return;
     skippedHit=null;
     faceHighlight=false;
     selected=new Set(ids);vertices=new Set();
@@ -705,6 +715,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(!scene||scene.projectId!==project.document?.id||scene.dragging||sendingSelection||pending)return;
     const next=signature(scene);
     if(!force&&next===sceneSelection)return;
+    if(unavailableSync(scene)){sceneSelection=next;return;}
     if(scene.mode==='edit'){
       // Blender's ED_space_image_auto_set follows the active face independently
       // of two-way selection sync. It uses the face's primitive, not slot zero.

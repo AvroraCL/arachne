@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {withUVBrowser} from './m01-uv-browser.mjs';
 
-await withUVBrowser(async({base,project,page,a,until})=>{
+await withUVBrowser(async({base,project,page,a,until,ctx,ui})=>{
   const url=base+'/api/projects/'+project;
   const read=async()=> (await fetch(url)).json();
   const original=await read();
@@ -64,4 +64,27 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   await shot('scope-uv-after');
   assert.equal((await read()).revision,original.revision);
   console.log('PASS M-01 pinned UV keeps manual picks and ignores out-of-session objects',other,n);
+
+  const fallback=await ctx.newPage(),b=ui(fallback);
+  await fallback.route('**/viewport/topology',route=>route.abort());
+  await b.load(project);
+  const row=fallback.locator('[data-scene-object-id="'+matching+'"]:visible .editor-layer-name').first();
+  await row.click();
+  const link=b.editor.getByRole('button',{name:'同步选择',exact:true});
+  if(await link.getAttribute('aria-pressed')!=='true')await link.click();
+  await until(async()=>Number(await b.stage.getAttribute('data-uv-count'))>0,'物体 UV 已关联');
+  const surface=fallback.locator('.editor-area[data-editor=viewport]:visible .editor-viewport[data-state=ready] canvas').first();
+  await surface.hover();await surface.press('Tab');
+  await until(()=>fallback.getByRole('button',{name:'建模选择',exact:true}).isEnabled(),'降级编辑模式');
+  const count=()=>b.stage.getAttribute('data-uv-count');
+  assert.equal(await count(),'0');
+  await b.key('a');
+  assert.equal(await count(),'0');
+  assert.match(await b.stage.locator('.uv-notice').textContent(),/网格拓扑不可用/);
+  if(process.env.ARACHNE_UV_PROOF)await fallback.screenshot({path:process.env.ARACHNE_UV_PROOF+'-topology-fail.png'});
+  await link.click();await b.key('a');
+  assert.ok(Number(await count())>0,'independent UV editing remains available');
+  assert.equal((await read()).revision,original.revision);
+  await fallback.close();
+  console.log('PASS M-01 fallback mesh cannot sync stale or full-material UV picks');
 });
