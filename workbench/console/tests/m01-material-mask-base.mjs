@@ -6,7 +6,7 @@ import {withUVBrowser} from './m01-uv-browser.mjs';
 
 await withUVBrowser(async({base,project,page,until})=>{
   const url=base+'/api/projects/'+project,read=async()=>await (await fetch(url)).json();
-  const add=maskBase=>({op:'add',kind:'fill',patch:{name:'陶瓷涂层',maskEnabled:true,maskBase}});
+  const add=maskBase=>({op:'add',kind:'fill',patch:{name:'陶瓷涂层',maskBase}});
   const init=await read(),primary=init.source.material;
   const prepare=await fetch(url+'/paint/commands',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
     body:JSON.stringify({revision:init.revision,operations:[add(.4),{op:'textureSet',name:'Signal',edit:add(.75)}]})});
@@ -28,6 +28,7 @@ await withUVBrowser(async({base,project,page,until})=>{
   const baseSelect=page.locator('form[data-material-properties] [data-property-section="mask-edit"] select[aria-label="蒙版底色"]').first();
   const shown=()=>baseSelect.evaluate(el=>el.value);
   const a=doc.paint.layers.at(-1),b=target(doc);
+  assert.equal(b.maskEnabled,undefined,'this fixture exercises the implicit gray mask');
   await row(a).locator('.layer-mask').click();
   await baseSelect.waitFor({state:'attached'});
   const before=await shown();

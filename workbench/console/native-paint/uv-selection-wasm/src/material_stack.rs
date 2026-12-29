@@ -114,7 +114,9 @@ pub extern "C" fn material_mask_present(
     effects: usize,
     explicit: bool,
 ) -> bool {
-    image || base == 0.0 || strokes != 0 || effects != 0 || explicit
+    // Unset is NaN. White is the renderer's neutral default, but every
+    // lower base attenuates the layer even without an explicit mask flag.
+    image || (0.0..1.0).contains(&base) || strokes != 0 || effects != 0 || explicit
 }
 
 static SCHEMA: LazyLock<Value> = LazyLock::new(|| {

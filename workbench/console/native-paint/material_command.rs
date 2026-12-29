@@ -130,11 +130,13 @@ fn describe_mask(layer: &Value) -> Value {
     let count = |key: &str| layer[key].as_array().map_or(0, Vec::len);
     let strokes = count("maskStrokes");
     let effects = count("maskEffects");
-    if strokes + effects > 0
-        || layer["mask"].is_string()
-        || layer["maskBase"].as_f64() == Some(0.)
-        || layer["maskEnabled"].is_boolean()
-    {
+    if crate::material_rules::material_stack::material_mask_present(
+        layer["mask"].is_string(),
+        layer["maskBase"].as_f64().unwrap_or(f64::NAN),
+        strokes,
+        effects,
+        layer["maskEnabled"].is_boolean(),
+    ) {
         json!({"enabled":layer["maskEnabled"] != false, "base":layer["maskBase"], "image":layer["mask"], "strokes":strokes, "effects":effects})
     } else {
         Value::Null
@@ -670,6 +672,15 @@ mod tests {
         target["parentId"] = json!("group");
         let group = json!({"id":"group","locked":true});
         assert_eq!(verify_edit(&[group], &target, "color", true).unwrap_err().code, "locked");
+    }
+
+    #[test]
+    fn implicit_fractional_mask_matches_the_rendered_layer() {
+        assert_eq!(describe_mask(&json!({"maskBase": 0.75}))["base"], 0.75);
+        assert_eq!(describe_mask(&json!({"maskBase": 0.0}))["enabled"], true);
+        assert_eq!(describe_mask(&json!({"maskBase": 1.0, "maskEnabled": false}))["enabled"], false);
+        assert!(describe_mask(&json!({"maskBase": 1.0})).is_null());
+        assert!(describe_mask(&json!({})).is_null());
     }
 
     #[test]
