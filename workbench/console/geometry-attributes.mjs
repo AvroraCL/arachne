@@ -63,7 +63,7 @@ export function materialIndex(doc,name){
   if(!name||index<0)throw Error('工程中找不到材质 '+name+'，请重新选择');
   return index;
 }
-export function editAttributes(parts,n,ports,ctx,metric,pivot,sample,meshSamples,row,info){
+export async function editAttributes(parts,n,ports,ctx,metric,pivot,sample,meshSamples,row,info){
   const extras=[],domain=n.type==='material'?'face':n.type==='uv'?'corner':n.domain;
   const target=n.type==='material'?materialIndex(ctx.doc,n.material):-1;
   const inverse=metric.clone().invert();
@@ -81,9 +81,9 @@ export function editAttributes(parts,n,ports,ctx,metric,pivot,sample,meshSamples
     const read=name=>sample(ports.get(name),domain,data,info,mesh);
     start+=data.length;
     if(n.type==='uv'){
-      projectUV(mesh,n,data,ports.has('u')?read('u'):null,ports.has('v')?read('v'):null);
+      projectUV(mesh,n,data,ports.has('u')?await read('u'):null,ports.has('v')?await read('v'):null);
     }else if(n.type==='store'){
-      const key=attributeKey(n.name),values=read('value');
+      const key=attributeKey(n.name),values=await read('value');
       const records=domainCorners(mesh,domain);
       records.forEach((cs,i)=>{
         const v=Math.fround(values[i]);if(!Number.isFinite(v))throw Error('属性值超出单精度范围');
@@ -92,7 +92,7 @@ export function editAttributes(parts,n,ports,ctx,metric,pivot,sample,meshSamples
       mesh.channelNames=[...new Set([...(mesh.channelNames??[]),key])];
     }
     ctx.transform(mesh,inverse);
-    if(n.type==='material')assign(mesh,target,read('selection'),extras);
+    if(n.type==='material')assign(mesh,target,await read('selection'),extras);
   }
   parts.push(...extras);
 }

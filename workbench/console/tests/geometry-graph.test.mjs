@@ -223,3 +223,27 @@ test('M-01 live graph reuses upstream cages and invalidates linked fields, rewir
   assert.deepEqual(hits(await run(Buffer.from(source))),[]);
   assert.deepEqual((await run()).visibleParts,(await preview(g)).visibleParts);
 });
+
+test('M-01 large noise field keeps sample order across parallel chunks and an uneven tail',async()=>{
+  const {availableParallelism}=await import('node:os');
+  const {geometryGraph}=await import('../public/uv-selection-geometry.mjs');
+  const {sampleFields}=await import('../geometry-field-runner.mjs');
+  const g=fromChain([{type:'line',count:33013,x:1},{type:'transform'}]);
+  attach(g,'vector','pos',{source:'position'});
+  attach(g,'noise','noise',{},[['pos','noise','input']]);
+  attach(g,'remap','map',{start:1,end:3},[['noise','map','input'],['map','n2','factor']]);
+  const request={operation:op(g,true),preview:true,previewEncoding:'binary32',gpuInstances:true};
+  const result=await evaluateMesh(source,request);
+  if(availableParallelism()>1)assert.equal(result.geometryDebug.nodes[2].parallel,true);
+  const matrices=result.visibleParts[0].packed.matrices;
+  assert.equal(matrices.length,33013*16);
+  const samples=Array.from({length:33013},(_,i)=>[i,0,0,0,0,1,0,0,i]);
+  const {fieldCode}=await import('../public/geometry-graph.mjs');
+  const field=fieldCode(graphPlan(g),'map');
+  const packed=await sampleFields(field,samples,null,{});
+  for(let i=0;i<samples.length;i+=8192){
+    const expected=geometryGraph({op:'fields',field,samples:samples.slice(i,i+8192)});
+    assert.deepEqual(Array.from(packed.slice(i,i+8192)),expected);
+  }
+  for(const i of [0,8191,8192,16383,16384,33012])assert.ok(Math.abs(matrices[i*16]-packed[i])<1e-5);
+});

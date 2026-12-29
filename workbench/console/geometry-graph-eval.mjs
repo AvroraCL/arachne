@@ -1,3 +1,4 @@
+import {sampleFields} from './geometry-field-runner.mjs';
 import {materialIndex,bindAttributes,domainCorners,editAttributes} from './geometry-attributes.mjs';
 import {evaluatePath,followCurve,sweep} from './geometry-curves.mjs';
 import {Box3,Euler,Matrix3,Matrix4,Quaternion,Vector3} from 'three';
@@ -130,14 +131,10 @@ export async function evaluateGraph(inputs,op,ctx,initial){
     const parts=Array.from({length:ctx.primitiveCount(id)},(_,i)=>ctx.part(id,i));
     return {parts,matrix:world.clone().invert().multiply(worldMatrix(doc,id))};
   }
-  function sample(id,domain,rows,info,mesh){
+  async function sample(id,domain,rows,info,mesh){
     const field=fieldCode(plan,id);
     const records=mesh&&field.some(x=>x.type==='named')?domainCorners(mesh,domain):null;
-    const values=[];
-    for(let i=0;i<rows.length;i+=8192){
-      const chunk=rows.slice(i,i+8192);
-      values.push(...(field.length?geometryGraph({op:'fields',samples:chunk,field:bindAttributes(field,records?.slice(i,i+chunk.length))}):chunk.map(()=>1)));
-    }
+    const values=await sampleFields(field,rows,records,info);
     if(inspect&&id){
       const examples=rows.slice(0,8);
       (info.fields??=[]).push({id,domain,samples:examples.map((r,i)=>[r,values[i]])});
@@ -195,8 +192,8 @@ export async function evaluateGraph(inputs,op,ctx,initial){
         }
       }else if(n.type==='transform'){
         const rows=ms.map((m,i)=>row(new Vector3().setFromMatrixPosition(m),up.clone().transformDirection(m),i));
-        const pick=sample(ports.get('selection'),'instance',rows,info);
-        const factors=sample(ports.get('factor'),'instance',rows,info);
+        const pick=await sample(ports.get('selection'),'instance',rows,info);
+        const factors=await sample(ports.get('factor'),'instance',rows,info);
         const rot=new Quaternion().setFromEuler(new Euler(n.rx*deg,n.angle*deg,-n.ry*deg,'YXZ'));
         const delta=axis(n.x,n.y,n.z).multiplyScalar(.001);
         for(const [i,m] of ms.entries()){
@@ -225,7 +222,7 @@ export async function evaluateGraph(inputs,op,ctx,initial){
     }
     const parts=bake(g);
     if(['uv','material','store'].includes(n.type)){
-      editAttributes(parts,n,ports,ctx,metric,pivot,sample,meshSamples,row,info);
+      await editAttributes(parts,n,ports,ctx,metric,pivot,sample,meshSamples,row,info);
     }else if(n.type==='subdivide'){
       subdivideSlots(parts,{type:'subdivide',count:n.count});
     }else if(n.type==='boolean'){
@@ -247,7 +244,7 @@ export async function evaluateGraph(inputs,op,ctx,initial){
       for(const [i,mesh] of parts.entries()){
         transform(mesh,metric);
         const rows=meshSamples(mesh,domain,pivot,start);
-        const values=sample(ports.get(vertex?'factor':'selection'),domain,rows,info,mesh);
+        const values=await sample(ports.get(vertex?'factor':'selection'),domain,rows,info,mesh);
         start+=rows.length;
         if(vertex){
           const points=new Map();

@@ -127,6 +127,30 @@ fn scatter(
     }
     Ok(json!({"rows":rows,"samples":samples}))
 }
+// Only the compact program travels as JSON. Samples and results use little
+// endian f64, including unaligned samples immediately after the header.
+pub fn packed(bytes: &[u8], header: usize) -> Result<Vec<u8>> {
+    const STRIDE: usize = 9 * 8;
+    if header > bytes.len() || (bytes.len() - header) % STRIDE != 0 {
+        return Err("属性场采样长度无效");
+    }
+    let (program, rows) = bytes.split_at(header);
+    let field = Field::compile(serde_json::from_slice(program).map_err(|_| "属性场无效")?)?;
+    let mut out = Vec::with_capacity(8 + rows.len() / 9);
+    out.extend_from_slice(b"FIELD001");
+    let mut values = [[0.; 3]; 128];
+    for (index, bytes) in rows.chunks_exact(STRIDE).enumerate() {
+        let row = std::array::from_fn(|i| {
+            f64::from_le_bytes(bytes[i * 8..i * 8 + 8].try_into().unwrap())
+        });
+        if !row.iter().all(|v| v.is_finite()) {
+            return Err("属性场采样超出范围");
+        }
+        out.extend_from_slice(&field.sample(row, &mut values, index)?.to_le_bytes());
+    }
+    Ok(out)
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 enum Request {
@@ -162,6 +186,18 @@ pub(super) fn process(bytes: &[u8]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn packed_field_checks_stride_and_finite_inputs() {
+        let mut data = br#"[{"type":"attribute","column":8}]"#.to_vec();
+        let header = data.len();
+        data.extend_from_slice(&[0; 64]);
+        assert!(packed(&data, header).is_err());
+        data.extend_from_slice(&23.5f64.to_le_bytes());
+        assert_eq!(&packed(&data, header).unwrap()[8..], &23.5f64.to_le_bytes());
+        data.extend_from_slice(&[255; 72]);
+        assert!(packed(&data, header).is_err());
+        assert!(packed(&data, usize::MAX).is_err());
+    }
     #[test]
     fn field_dependencies_and_mask() {
         let req = json!({"op":"fields","field":[{"type":"attribute","column":8},{"type":"value","value":2},{"type":"math","operation":"greater","a":0,"b":1}],"samples":[[0,0,0,0,0,0,0,0,1],[0,0,0,0,0,0,0,0,3]]});
