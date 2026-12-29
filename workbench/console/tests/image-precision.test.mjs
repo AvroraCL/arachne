@@ -369,6 +369,33 @@ test('sparse blur tracks all ink layers and leaves masked or translucent stacks 
   }
 });
 
+test('tiled ICC copies preserve transparent ink and row order across 8K tile boundaries',async()=>{
+  const paint={layers:[],assets:{}},documentId='art',doc={paint,revision:1};
+  const edit=op=>imageDocumentOperation(paint,{op:'image',documentId,...op});
+  edit({action:'create',patch:{width:8192,height:36}});
+  edit({action:'addLayer',kind:'pixel',layerId:'ink'});
+  for(const [rect,color] of [[[0,0,.5,.5],'#de5029'],[[.5,.5,1,1],'#1562ea']]){
+    edit({action:'stroke',target:'pixels',layerId:'ink',stroke:{uv:true,rect,opacity:.68,color,erase:false}});
+  }
+  const input=await imageExportInput(doc,{revision:1,documentId},{});
+  const exportProfile={file:path.resolve(import.meta.dirname,'../public/color-profiles/DisplayP3-v4.icc'),
+    mode:'RGB',intent:'relative'};
+  const copy=async(width,height)=>{
+    const request=structuredClone(input);
+    Object.assign(request.paint.imageDocuments.art,{width,height,frame:undefined});
+    const png=execFileSync(paintToolsExecutable(),['image-export'],{
+      input:JSON.stringify({...request,exportProfile}),maxBuffer:2*1024*1024});
+    const {info,data}=await sharp(png,{ignoreIcc:true}).raw().toBuffer({resolveWithObject:true});
+    assert.deepEqual([info.width,info.height,info.channels],[width,height,4]);
+    return (x,y)=>data.readUInt32BE((y*width+x)*4);
+  };
+  const full=await copy(8192,36),reference=await copy(2,2);
+  assert.notEqual(reference(0,0),reference(1,1));
+  for(const y of [0,17,18,35]){
+    for(let x=0;x<8192;x++)assert.equal(full(x,y),reference(x>>12,y<18?0:1));
+  }
+});
+
 test('resized and cropped eyedropper regions match exported pixels at fractional borders',async()=>{
   const {drawingSampleRegion}=await import('../public/drawing-sampler.mjs');
   const paint={layers:[],assets:{}},doc={paint,revision:1},origin={documentId:'art',revision:1};

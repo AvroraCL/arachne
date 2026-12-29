@@ -4,7 +4,7 @@ use crate::document_exr::ExrOutput;
 use crate::document_png::PngOutputError;
 use crate::document_proof::{ProfileOutput, Proof};
 use crate::document_raster::{render_document, sample_document, DocumentInput, OutputFrame};
-use crate::framed_document::{pack_channel, pack_frame, write_channel_png, write_frame_png};
+use crate::framed_document::{pack_channel, rgba_bands, write_channel_png, write_frame_png};
 use serde::Deserialize;
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -43,7 +43,8 @@ pub fn write_document_export(input: impl Read, mut output: impl Write) -> Result
     if let Some(Proof::Point { point: [x, y] }) = request.image_proof {
         let profile = request.export_profile.ok_or("取样需要目标 ICC 配置")?;
         let (sample, space) = sample_document(&request.document, [x, y, 1, 1])?;
-        profile.write(&sample, [1, 1], space, request.image_proof, &mut output)?;
+        profile.write_bands([1, 1], space, request.image_proof.as_ref(), &mut output,
+            |sink| Ok(sink(&sample)?))?;
         return Ok(output.flush()?);
     }
     if let Some(exr) = &request.export_exr {
@@ -62,9 +63,16 @@ pub fn write_document_export(input: impl Read, mut output: impl Write) -> Result
         {
             return Ok(output.flush()?);
         }
+    } else if let Some(profile) = &request.export_profile {
+        if request.export_exr.is_none() && request.document.image_view_size.is_none()
+            && crate::document_raster::precision::write_profile(
+                &request.document, profile, request.image_proof.as_ref(), &mut output,
+            )?
+        {
+            return Ok(output.flush()?);
+        }
     } else if request.image_proof.is_none()
         && request.export_exr.is_none()
-        && request.export_profile.is_none()
         && request.document.image_view_size.is_none()
         && crate::document_raster::precision::write_png(
             &request.document,
@@ -90,8 +98,8 @@ pub fn write_document_export(input: impl Read, mut output: impl Write) -> Result
                 exr.write_frame(&path, pixels, side, frame, working)
                     .map_err(|error| format!("写入 OpenEXR 失败：{error}"))?;
             } else if let Some(profile) = request.export_profile {
-                let packed = pack_frame(pixels, side, frame, working);
-                profile.write(&packed, size, working, request.image_proof, &mut output)?;
+                profile.write_bands(size, working, request.image_proof.as_ref(), &mut output,
+                    |sink| Ok(rgba_bands(pixels, side, frame, working, sink)?))?;
             } else {
                 let target = request.export_color_space.as_deref().unwrap_or(working);
                 write_frame_png(pixels, side, frame, working, target, &mut output).map_err(|error| {

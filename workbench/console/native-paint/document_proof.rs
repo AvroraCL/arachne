@@ -51,7 +51,7 @@ impl Mode {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Rendering {
     Perceptual,
@@ -71,7 +71,7 @@ impl From<Rendering> for Intent {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 pub(crate) enum Plate {
     C,
     M,
@@ -93,7 +93,7 @@ impl Plate {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum Proof {
     Point { point: [usize; 2] },
@@ -127,22 +127,32 @@ pub(crate) struct ProfileOutput {
 }
 
 impl ProfileOutput {
-    pub(crate) fn write(
-        self, pixels: &[[u8; 4]], [width, height]: [usize; 2], space: &str,
-        proof: Option<Proof>, output: &mut dyn Write,
-    ) -> std::result::Result<(), &'static str> {
-        let target = std::fs::read(self.file).map_err(|_| "无法读取目标 ICC 文件")?;
+    pub(crate) fn write_bands(
+        &self, [width, height]: [usize; 2], space: &str,
+        proof: Option<&Proof>, output: &mut dyn Write,
+        feed: impl FnOnce(&mut BandSink<'_>) -> std::result::Result<(), Box<dyn std::error::Error>>,
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let target = std::fs::read(&self.file).map_err(|_| "无法读取目标 ICC 文件")?;
         let inspecting = proof.is_some();
         let options = Options {
             source_space: space.to_owned(), mode: self.mode, intent: self.intent,
-            black_point: self.black_point, proof,
+            black_point: self.black_point, proof: proof.cloned(),
         };
-        write_copy([width as u32, height as u32], &|y| &pixels[y * width..][..width], options, &target, output)
-            .map_err(|error| match error {
-                Error::Encoding => "无法编码 ICC 输出图像",
-                Error::Conversion if inspecting => "此 ICC 缺少校样所需的颜色转换，可直接尝试导出副本",
-                Error::Conversion => "ICC 配置不支持所选输出转换，请使用有效的目标设备配置",
+        // PNG accepts only io::Error from its scanline callback. Preserve
+        // the underlying layer or asset error for the workbench.
+        let mut cause = None;
+        let result = write_copy([width as u32, height as u32], |sink| {
+            feed(sink).map_err(|err| {
+                cause = Some(err);
+                std::io::Error::other("图像合成失败")
             })
+        }, options, &target, output);
+        if let Some(err) = cause { return Err(err); }
+        Ok(result.map_err(|error| match error {
+            Error::Encoding => "无法编码 ICC 输出图像",
+            Error::Conversion if inspecting => "此 ICC 缺少校样所需的颜色转换，可直接尝试导出副本",
+            Error::Conversion => "ICC 配置不支持所选输出转换，请使用有效的目标设备配置",
+        })?)
     }
 }
 
@@ -222,17 +232,14 @@ impl Paper {
 struct SourceRow {
     gray: bool,
     paper: Option<Paper>,
-    gray_paper_strips: Vec<bool>,
     scratch: Vec<u8>,
 }
 
 const PAPER_STRIP_ROWS: usize = 128;
 
 impl SourceRow {
-    fn prepare<'a>(&'a mut self, pixels: &'a [[u8; 4]], y: usize) -> &'a [u8] {
-        let paper = self.paper.as_ref().filter(|_| {
-            !self.gray || self.gray_paper_strips.get(y / PAPER_STRIP_ROWS) == Some(&true)
-        });
+    fn prepare<'a>(&'a mut self, pixels: &'a [[u8; 4]], blend_paper: bool) -> &'a [u8] {
+        let paper = self.paper.as_ref().filter(|_| !self.gray || blend_paper);
         match (paper, self.gray) {
             (None, false) => pixels.as_flattened(),
             (None, true) => {
@@ -258,11 +265,48 @@ impl SourceRow {
     }
 }
 
-type ReadRow<'a> = dyn Fn(usize) -> &'a [[u8; 4]] + 'a;
+type BandSink<'a> = dyn FnMut(&[[u8; 4]]) -> std::io::Result<()> + 'a;
+
+// Grayscale on paper neutralizes a complete 128-row strip if any of its
+// pixels is translucent. Keep that decision independent of tile boundaries.
+fn visit_rows(
+    [width, height]: [u32; 2], gray_paper: bool,
+    feed: impl FnOnce(&mut BandSink<'_>) -> std::io::Result<()>,
+    mut visit: impl FnMut(&[[u8; 4]], bool) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let (w, h) = (width as usize, height as usize);
+    let mut rows = 0;
+    let mut strip = Vec::new();
+    feed(&mut |band| {
+        if band.len() % w != 0 || band.len() / w > h - rows {
+            return Err(std::io::Error::other("ICC 输出行尺寸无效"));
+        }
+        for line in band.chunks_exact(w) {
+            rows += 1;
+            if !gray_paper {
+                visit(line, false)?;
+                continue;
+            }
+            strip.extend_from_slice(line);
+            if rows % PAPER_STRIP_ROWS == 0 || rows == h {
+                let blend = strip.iter().any(|px| px[3] != 255);
+                for row in strip.chunks_exact(w) {
+                    visit(row, blend)?;
+                }
+                strip.clear();
+            }
+        }
+        Ok(())
+    })?;
+    if rows != h {
+        return Err(std::io::Error::other("ICC 输出行不完整"));
+    }
+    Ok(())
+}
 
 fn write_copy(
     size: [u32; 2],
-    read_row: &ReadRow<'_>,
+    feed: impl FnOnce(&mut BandSink<'_>) -> std::io::Result<()>,
     options: Options,
     target_bytes: &[u8],
     output: &mut dyn Write,
@@ -307,23 +351,10 @@ fn write_copy(
     } else {
         None
     };
-    // Match the grayscale paper path's strip boundary. It neutralizes the
-    // whole strip if one row contains coverage below 255.
-    let gray_paper_strips = if gray && opaque {
-        (0..height as usize)
-            .step_by(PAPER_STRIP_ROWS)
-            .map(|first| {
-                (first..(first + PAPER_STRIP_ROWS).min(height as usize))
-                    .any(|y| read_row(y).iter().any(|pixel| pixel[3] != 255))
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let gray_paper = gray && opaque;
     let mut source_row = SourceRow {
         gray,
         paper,
-        gray_paper_strips,
         scratch: vec![0; width as usize * source_format.bytes_per_pixel()],
     };
 
@@ -334,7 +365,10 @@ fn write_copy(
                     return Err(Error::Conversion);
                 }
                 let mut ink = vec![0; target_step];
-                to_device.transform_pixels(source_row.prepare(read_row(0), 0), &mut ink);
+                visit_rows(size, gray_paper, feed, |row, blend| {
+                    to_device.transform_pixels(source_row.prepare(row, blend), &mut ink);
+                    Ok(())
+                }).map_err(|_| Error::Encoding)?;
                 return output.write_all(&ink).map_err(|_| Error::Encoding);
             }
             Proof::View {
@@ -386,9 +420,8 @@ fn write_copy(
                     let mut pair = vec![[0u8; 4]; 2 * width as usize];
                     let mut device = vec![0; width as usize * target_step];
                     let threshold = ink_limit.map(|limit| limit * 255.0 / 100.0);
-                    for y in 0..height as usize {
-                        let source = read_row(y);
-                        let prepared = source_row.prepare(source, y);
+                    visit_rows(size, gray_paper, feed, |source, blend| {
+                        let prepared = source_row.prepare(source, blend);
                         to_device.transform_pixels(prepared, &mut device);
                         let (before, after) = pair.split_at_mut(width as usize);
                         if let Some(convert) = &left {
@@ -419,9 +452,8 @@ fn write_copy(
                             before[3] = a;
                             after[3] = a;
                         }
-                        stream.write_all(pair.as_flattened())?;
-                    }
-                    Ok(())
+                        stream.write_all(pair.as_flattened())
+                    })
                 })
                 .map_err(|_| Error::Encoding);
             }
@@ -431,9 +463,12 @@ fn write_copy(
     if opaque {
         let line = width as usize * target_step;
         let mut device = vec![0; line * height as usize];
-        for (y, out) in device.chunks_exact_mut(line).enumerate() {
-            to_device.transform_pixels(source_row.prepare(read_row(y), y), out);
-        }
+        let mut rows = device.chunks_exact_mut(line);
+        visit_rows(size, gray_paper, feed, |row, blend| {
+            let out = rows.next().ok_or_else(|| std::io::Error::other("ICC 输出行越界"))?;
+            to_device.transform_pixels(source_row.prepare(row, blend), out);
+            Ok(())
+        }).map_err(|_| Error::Encoding)?;
         let tiff = if matches!(mode, Mode::Cmyk) {
             write_tiff::<colortype::CMYK8>(size, &device, target_bytes, photometric::SEPARATED)
         } else {
@@ -457,9 +492,8 @@ fn write_copy(
         encode_scanlines(png, output, |stream| {
             let mut device = vec![0; width as usize * target_step];
             let mut gray_alpha = vec![[0; 2]; if gray { width as usize } else { 0 }];
-            for y in 0..height as usize {
-                let pixels = read_row(y);
-                to_device.transform_pixels(source_row.prepare(pixels, y), &mut device);
+            visit_rows(size, gray_paper, feed, |pixels, blend| {
+                to_device.transform_pixels(source_row.prepare(pixels, blend), &mut device);
                 if gray {
                     for ((out, &light), pixel) in gray_alpha.iter_mut().zip(&device).zip(pixels) {
                         *out = [light, pixel[3]];
@@ -471,10 +505,48 @@ fn write_copy(
                     }
                     stream.write_all(&device)?;
                 }
-            }
-            Ok(())
+                Ok(())
+            })
         })
         .map_err(|_| Error::Encoding)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gray_paper_decisions_follow_original_strips_even_when_bands_cross_them() {
+        let mut pixels = vec![[0, 0, 0, 255]; 3 * 265];
+        pixels[127 * 3 + 2][3] = 254;
+        pixels[264 * 3][3] = 0;
+        let mut decisions = Vec::new();
+        visit_rows([3, 265], true, |sink| {
+            for band in pixels.chunks(3 * 83) {
+                sink(band)?;
+            }
+            Ok(())
+        }, |row, blend| {
+            assert_eq!(row.len(), 3);
+            decisions.push(blend);
+            Ok(())
+        }).unwrap();
+        assert_eq!(decisions, (0..265).map(|i| !(128..256).contains(&i)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn reject_short_long_and_unaligned_profile_bands_and_propagate_sink_errors() {
+        for count in [2, 3, 6] {
+            assert!(visit_rows([2, 2], false, |sink| sink(&vec![[0; 4]; count]), |_, _| Ok(())).is_err());
+        }
+        let mut visited = 0;
+        let result = visit_rows([2, 2], false, |sink| sink(&[[0; 4]; 4]), |_, _| {
+            visited += 1;
+            Err(std::io::Error::other("cancelled"))
+        });
+        assert_eq!(visited, 1);
+        assert_eq!(result.unwrap_err().to_string(), "cancelled");
     }
 }
 
@@ -530,10 +602,14 @@ pub unsafe extern "C" fn arachne_profiled_copy_v1(
     let Ok(options) = serde_json::from_slice(options) else {
         return null_mut();
     };
-    let read_row =
-        |y| unsafe { from_raw_parts(pixels.offset(y as isize * stride).cast(), width as usize) };
     let mut output = Vec::new();
-    match write_copy([width, height], &read_row, options, target, &mut output) {
+    let feed = |sink: &mut BandSink<'_>| {
+        for y in 0..height {
+            sink(unsafe { from_raw_parts(pixels.offset(y as isize * stride).cast(), width as usize) })?;
+        }
+        Ok(())
+    };
+    match write_copy([width, height], feed, options, target, &mut output) {
         Ok(()) => {
             *length = output.len();
             *status = 0;

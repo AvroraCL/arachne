@@ -6,6 +6,7 @@ pub(super) mod sources;
 mod tiles;
 use crate::document_png::{document_png_info, working_png_tags};
 use crate::document_exr::ExrOutput;
+use crate::document_proof::{ProfileOutput, Proof};
 use crate::icc::{profile, profile_bytes};
 use crate::transfer::gray_space;
 use lcms2::{Flags, Intent, PixelFormat, Transform};
@@ -113,24 +114,40 @@ pub(crate) fn write_png_region(
     region: Option<[usize; 4]>,
     out: impl Write,
 ) -> Result<bool> {
-    write_output(input, wide, target, region, None, None, out)
+    write_output(input, wide, target, region, Delivery::Png, out)
 }
 
 pub(crate) fn write_channel(input: &DocumentInput, channel: usize, out: impl Write) -> Result<bool> {
-    write_output(input, false, None, None, Some(channel), None, out)
+    write_output(input, false, None, None, Delivery::Channel(channel), out)
 }
 
 pub(crate) fn write_exr(input: &DocumentInput, exr: &ExrOutput, path: &std::path::Path) -> Result<()> {
-    if !write_output(input, true, None, None, None, Some((exr, path)), std::io::sink())? {
+    if !write_output(input, true, None, None, Delivery::Exr(exr, path), std::io::sink())? {
         return Err("无法以原生精度导出 OpenEXR".into());
     }
     Ok(())
 }
 
+pub(crate) fn write_profile(
+    input: &DocumentInput, profile: &ProfileOutput, proof: Option<&Proof>, out: impl Write,
+) -> Result<bool> {
+    write_output(input, false, None, None, Delivery::Profile(profile, proof), out)
+}
+
+enum Delivery<'a> {
+    Png,
+    Channel(usize),
+    Exr(&'a ExrOutput, &'a std::path::Path),
+    Profile(&'a ProfileOutput, Option<&'a Proof>),
+}
+
 fn write_output(
     input: &DocumentInput, wide: bool, target: Option<&str>, region: Option<[usize; 4]>,
-    channel: Option<usize>, exr: Option<(&ExrOutput, &std::path::Path)>, out: impl Write,
+    delivery: Delivery<'_>, mut out: impl Write,
 ) -> Result<bool> {
+    let channel = if let Delivery::Channel(index) = delivery { Some(index) } else { None };
+    let linear_exr = matches!(delivery, Delivery::Exr(..));
+    let profiled = matches!(delivery, Delivery::Profile(..));
     let mut renderer = embedded::Renderer::new(&input.embedded_documents, &input.assets);
     let raw = renderer.prepare_document(&input.image_document_id)?;
     let document = Document::deserialize(raw)?;
@@ -150,7 +167,7 @@ fn write_output(
     let space = document.color_space;
     let gray = gray_space(space);
     let encoder = Encoder {
-        linear_exr: exr.is_some(),
+        linear_exr,
         transfer: WorkingTransfer::new(space),
         gray,
         wide,
@@ -176,7 +193,7 @@ fn write_output(
     } else {
         None
     };
-    let bpp = if exr.is_some() { 16 } else if channel.is_some() { 1 } else {
+    let bpp = if linear_exr { 16 } else if profiled { 4 } else if channel.is_some() { 1 } else {
         (if wide { 2 } else { 1 }) * (if gray { 2 } else { 4 })
     };
     let density = if bw.max(bh) > EDITING_SIDE { 2 } else { 1 };
@@ -196,7 +213,7 @@ fn write_output(
     // Legacy 4K transforms used full rows. A fractional box blur is
     // mathematically local, but re-starting its prefix sum can change the
     // unassociated RGB of pixels whose alpha rounds to zero in a PNG.
-    let use_editing_color = editing_png || convert_bytes || channel.is_some();
+    let use_editing_color = editing_png || convert_bytes || channel.is_some() || profiled;
     let preserve_blur_rows = (density == 1 || use_editing_color) && drawn.clone().any(|l| matches!(
         l["adjustment"]["type"].as_str(), Some("gaussianBlur" | "unsharpMask")
     ));
@@ -276,7 +293,7 @@ fn write_output(
                 embedded: renderer.prepare(drawn, space)?,
             };
             let mut scratch = DrawingScratch::anonymous(side * side)?;
-            let mut rows = vec![0; tile * w * bpp];
+            let mut rows = vec![0; tile.min(h) * w * bpp];
             for row in (oy / tile * tile..oy + h).step_by(tile) {
                 let first_y = row.max(oy);
                 let n = (row + tile).min(oy + h) - first_y;
@@ -298,7 +315,7 @@ fn write_output(
                             let row = &pixels[src..src + cols];
                             if let Some(channel) = channel {
                                 color.write(row, output, |out, rgba| *out = rgba[channel]);
-                            } else if gray {
+                            } else if gray && !profiled {
                                 color.write(row, output.as_chunks_mut::<2>().0,
                                     |out, [v, _, _, a]| *out = [v, a]);
                             } else {
@@ -347,7 +364,13 @@ fn write_output(
         }
         Ok(())
     };
-    if let Some((exr, path)) = exr {
+    if let Delivery::Profile(profile, proof) = delivery {
+        profile.write_bands([w, h], space, proof, &mut out, |sink| {
+            compose(&mut |rows| sink(rows.as_chunks::<4>().0))
+        })?;
+        return Ok(true);
+    }
+    if let Delivery::Exr(exr, path) = delivery {
         exr.write_linear(path, [w, h], compose)?;
         return Ok(true);
     }
