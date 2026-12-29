@@ -9,12 +9,23 @@ pub(crate) const DEFAULT_MATERIAL: &str = "默认材质";
 pub(crate) const INPUT_CHUNK: usize = 256 * 1024;
 
 fn without_comment(line: &str) -> &str {
+    // Most lines are numeric vertex or face records. Skip quote tracking
+    // entirely unless there is a possible comment.
+    if !line.as_bytes().contains(&b'#') {
+        return line;
+    }
     // A literal "#" belongs to a mesh name or a quoted texture path.
-    let (mut quoted, mut previous) = (false, ' ');
+    let (mut quote, mut previous) = (None, ' ');
     for (index, ch) in line.char_indices() {
-        if ch == '"' && previous != '\\' {
-            quoted = !quoted;
-        } else if ch == '#' && !quoted && previous.is_whitespace() {
+        if let Some(delimiter) = quote {
+            if ch == delimiter && previous != '\\' {
+                quote = None;
+            }
+        } else if ch == '"' || (ch == '\'' && (previous.is_whitespace() || matches!(previous, '/' | '\\'))) {
+            // A Windows directory separator may precede a quoted basename.
+            // An apostrophe inside O'Neil, on the other hand, is literal.
+            quote = Some(ch);
+        } else if ch == '#' && previous.is_whitespace() {
             return &line[..index];
         }
         previous = ch;

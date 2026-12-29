@@ -380,6 +380,11 @@ test('OBJ retains the first MTL and texture when the next library has a director
   }
   write('first','newmtl Body\nmap_Kd -s 2 2 1 Images/车 身.png\n');
   assert.throws(()=>convert('base.mtl',9),/MTL 贴图选项/);
+  attachments[2].name='车 # 身.png';
+  for(const [i,texture] of ['Images\\"车 # 身.png"', "Images/'车 # 身.png'", '"Images/车 # 身.png"'].entries()){
+    write('first','newmtl Body\nmap_Kd '+texture+' # end\n');
+    assert.equal(convert("O'Neil/base.mtl # end",10+i).images.length,1);
+  }
 });
 
 function importObjFixture(t,lines,{upAxis='y',attachments=[]}={}){
