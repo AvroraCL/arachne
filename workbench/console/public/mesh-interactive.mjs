@@ -36,7 +36,7 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
     const resize=new ResizeObserver(reproject);
     resize.observe(view);
     controller.signal.addEventListener('abort',()=>{resize.disconnect();cancelAnimationFrame(redraw);},{once:true});
-    let timer,clear,busy=false,queued=false,version=0,saving=false;
+    let timer,clear,busy=false,queued=false,version=0,saving=false,blocked=false;
     const valid=()=>{
       const active=origin();
       return session===current&&context.id===active?.id&&context.revision===active?.revision;
@@ -45,7 +45,7 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
     function finish(){
       if(session!==current)return;
       session=null;controller.abort();clearTimeout(timer);drop();readout.remove();
-      feedback.hidden=true;feedback.textContent='';feedback.title='';onAction('');
+      feedback.hidden=true;feedback.removeAttribute('data-error');feedback.textContent='';feedback.title='';onAction('');
     }
     session={finish};
     const current=session;
@@ -77,8 +77,9 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
       else parameters.textContent=(type==='inset'?'宽度 ':'法线距离 ')+width;
       const valid=validInput();
       const pick=seed?'meshLoopPick':'meshLoopSearch';
-      onAction(!valid?'meshInvalid':hover?pick:loop?'meshLoopSlide':bevel?'meshBevel':'meshDistance');
-      const note=valid?message||(hover&&!seed?'悬停选择一条边':''):
+      feedback.toggleAttribute('data-error',!valid||Boolean(blocked&&message));
+      onAction(!valid?'meshInvalid':blocked&&seed?'meshFailed':hover?pick:loop?'meshLoopSlide':bevel?'meshBevel':'meshDistance');
+      const note=valid?message||(hover&&!seed?'悬停选择一条边':blocked?'正在重新检查预览…':''):
         hover?'请输入 1–64 的整数':field==='count'?'段数为 1–32 的整数':
         field==='profile'?'轮廓范围 0.01–0.99':'继续输入或按退格键修改';
       if(feedback.textContent!==note)feedback.textContent=feedback.title=note;
@@ -97,12 +98,16 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
       try{
         const op=operation(),result=await request(context,{operation:op,preview:true});
         if(!valid())return finish();
-        if(source===seed&&!saving&&validInput()){
+        // Keep live drag previews flowing while the next request queues.
+        // Only the latest result may clear an error or enable confirmation.
+        if(source===seed&&!saving&&validInput()&&(!blocked||token===version)){
           drop();clear=preview(op,result.parts);
-          if(token===version){message=bevelHint(op,result)+result.faceCount+' 个面';draw();}
+          if(token===version){
+            blocked=false;message=bevelHint(op,result)+result.faceCount+' 个面';draw();
+          }
         }
       }catch(error){
-        if(token===version&&valid()&&!saving){drop();message=error.message;draw();}
+        if(token===version&&valid()&&!saving){drop();blocked=true;message='预览失败　'+error.message;draw();}
       }finally{
         busy=false;
         if(queued&&session===current&&!saving){queued=false;void render();}
@@ -122,14 +127,14 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
     }
     async function confirm(){
       if(!valid())return finish();
-      if(!validInput())return;
+      if(!seed||blocked||!validInput())return;
       try{
         const op=operation();
-        saving=true;version++;clearTimeout(timer);drop();feedback.textContent=feedback.title='正在应用'+meshLabels[type];
+        saving=true;version++;clearTimeout(timer);drop();guide();onAction('meshSaving');feedback.textContent=feedback.title='正在应用'+meshLabels[type];
         const result=await request(context,{operation:op});if(session===current){finish();onApplied?.(op,result);}
       }catch(error){
         if(!valid())return finish();
-        saving=false;message=error.message;draw();
+        saving=false;blocked=true;message='应用失败　'+error.message;updateGuide();draw();
       }
     }
     function stop(e){e.stopImmediatePropagation();e.preventDefault();}
@@ -192,13 +197,13 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
         const suppress=event=>stop(event);
         window.addEventListener('contextmenu',suppress,{capture:true,once:true});
         setTimeout(()=>window.removeEventListener('contextmenu',suppress,true),500);
-        if(loop&&!hover){digits='';value=50;void confirm();return;}
+        if(loop&&!hover&&!blocked){digits='';value=50;void confirm();return;}
         return finish();
       }
       if(e.button!==0)return;
       if(hover){
         target(e);
-        if(seed&&validInput()){count=cuts();digits='';hover=false;project=frame(seed);anchor=e;updateGuide();draw();}
+        if(seed&&!blocked&&validInput()){count=cuts();digits='';hover=false;project=frame(seed);anchor=e;updateGuide();draw();}
         return;
       }
       void confirm();
