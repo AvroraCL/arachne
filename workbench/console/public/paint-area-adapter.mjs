@@ -231,6 +231,7 @@ export function setupPaintAreas(hooks){
     createSelection:createUVSelection,openImageText:hooks.openImageText,
     editCanvasText:(origin,id)=>imageEditor()?.editCanvasText(origin,id),
     commitCanvasText:()=>imageEditor()?.commitCanvasText(),
+    imageSwitchReason:()=>imageEditor()?.imageSwitchReason?.(),
     async saveImageText(origin,layer,placement,text){
       const result=await write(()=>hooks.api('/api/projects/'+origin.id+'/paint/text',{
         revision:origin.revision,documentId:origin.documentId,layerId:layer?.id,placement,text

@@ -12,7 +12,9 @@ await withUVBrowser(async({base,project,page,data,until})=>{
 
   const documentId='text';
   const seed=await post(url+'/paint/commands',{revision:(await read()).revision,operations:[
-    edit(documentId,'create',{patch:{name:'文字定位',width:1024,height:512,bitDepth:16}})
+    edit(documentId,'create',{patch:{name:'文字定位',width:1024,height:512,bitDepth:16}}),
+    edit('other','create',{patch:{name:'副画板',width:1024,height:512}}),
+    edit('other','addLayer',{layerId:'ink',kind:'pixel'})
   ]});assert.equal(seed.status,200);
   const reply=await post(url+'/paint/text',{revision:(await read()).revision,documentId,patchStyle:true,
     placement:{x:.455,y:.49,anchor:'start'},text:{align:'right',fontSize:32,content:'M-01',color:'#ff1111'}});
@@ -43,6 +45,7 @@ await withUVBrowser(async({base,project,page,data,until})=>{
     },'画布文字显示');
   }
   async function compare(doc,name){
+    await ed.getByRole('tab',{name:'文字定位',exact:true}).click();
     await ed.getByRole('button',{name:'实际像素',exact:true}).click();
     await ed.locator('.document-image-stage[data-preview-revision="'+doc.revision+'"]').waitFor();
     const before=await visibleInk(name+'-rendered');
@@ -65,5 +68,41 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   ]});
   assert.equal(changed.status,200);
   await page.reload();await page.locator('[data-area-mode=drawing]').click({timeout:45000});
-  await compare(await read(),'text-center-rotated');
+  const rotated=await read();
+  await compare(rotated,'text-center-rotated');
+
+  const tab=name=>ed.getByRole('tab',{name,exact:true});
+  const pickers=page.getByRole('button',{name:'图像图层文档',exact:true});
+  async function choose(picker,name){
+    await picker.click();
+    await page.getByRole('option',{name,exact:true}).click();
+  }
+  await select.dblclick();await input.fill('未提交的中文草稿');
+  await input.dispatchEvent('compositionstart');
+  const switches=await pickers.count();
+  assert.ok(switches>0);
+  for(const picker of await pickers.all()){
+    await choose(picker,'副画板');
+    assert.equal(await picker.textContent(),'文字定位');
+    assert.equal(await tab('文字定位').getAttribute('aria-selected'),'true');
+    assert.equal(await input.inputValue(),'未提交的中文草稿');
+    await input.dispatchEvent('keydown',{key:'Enter',keyCode:229,isComposing:true,ctrlKey:true});
+    assert.ok(await input.isVisible());
+  }
+  await page.getByText('请先完成或取消编辑，再切换画板',{exact:true}).first().waitFor();
+  await page.screenshot({path:path.join(process.env.ARACHNE_WORKSPACE_SCREENSHOTS||data,'text-board-guard.png')});
+  await input.dispatchEvent('compositionend');
+  await input.press('Escape');
+  assert.equal((await read()).revision,rotated.revision);
+  await choose(pickers.first(),'副画板');
+  assert.equal(await tab('副画板').getAttribute('aria-selected'),'true');
+  await choose(pickers.first(),'文字定位');
+  await select.dblclick();await input.fill('确认后仅写入原板');
+  await choose(pickers.first(),'副画板');
+  assert.equal(await tab('文字定位').getAttribute('aria-selected'),'true');
+  await input.press(process.platform==='darwin'?'Meta+Enter':'Control+Enter');
+  const committed=await until(async()=>{const doc=await read();return doc.revision===rotated.revision+1&&doc;},'确认文字');
+  assert.equal(committed.paint.imageDocuments.text.layers[0].text.content,'确认后仅写入原板');
+  assert.deepEqual(committed.paint.imageDocuments.other,rotated.paint.imageDocuments.other);
+  console.log('PASS M-01',switches,'panel picker(s) respect IME input, Escape, confirmation and board ownership');
 });

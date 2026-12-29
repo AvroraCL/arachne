@@ -2831,10 +2831,10 @@ export function registerAreaEditors(registry,bridge){
     return {...panel,dispose(){unregister();unsub();panel.dispose?.();}};
   }));
   registry.register('textureSets',ctx=>mountTextureSets(ctx,bridge));
-  registry.register('imageLayers',ctx=>createImagePanel('layers',{...ctx,busy:bridge.busy,openImageText:bridge.openImageText,
+  registry.register('imageLayers',ctx=>createImagePanel('layers',{...ctx,imageSwitchReason:bridge.imageSwitchReason,busy:bridge.busy,openImageText:bridge.openImageText,
     editCanvasText:bridge.editCanvasText,commitCanvasText:bridge.commitCanvasText,
     imageAdjustment:bridge.imageAdjustment,imageSelection:bridge.imageSelection,sampleLayerSelection:bridge.sampleLayerSelection}));
-  registry.register('imageProperties',ctx=>createImagePanel('properties',{...ctx,categoryRail:true,imageSelection:bridge.imageSelection,busy:bridge.busy,openMaterial:bridge.openMaterial,openImageText:bridge.openImageText,imageAdjustment:bridge.imageAdjustment,pickAdjustmentColor:bridge.pickAdjustmentColor}));
+  registry.register('imageProperties',ctx=>createImagePanel('properties',{...ctx,imageSwitchReason:bridge.imageSwitchReason,categoryRail:true,imageSelection:bridge.imageSelection,busy:bridge.busy,openMaterial:bridge.openMaterial,openImageText:bridge.openImageText,imageAdjustment:bridge.imageAdjustment,pickAdjustmentColor:bridge.pickAdjustmentColor}));
   registry.register('library',ctx=>{
     if(ctx.workspaceName==='animation'&&bridge.film?.active)return createLibraryEditor(ctx,bridge,true);
     return legacy('library',ctx)||createLibraryEditor(ctx,bridge);
@@ -2844,7 +2844,7 @@ export function registerAreaEditors(registry,bridge){
   registry.register('renderSettings',ctx=>createRenderSettingsEditor(ctx,bridge.renderSettings,{
     propertyTarget:bridge.propertyTarget,pickedSurface:bridge.pickedSurface,inspectSource:bridge.inspectSource,beginSourcePreview:bridge.beginSourcePreview,viewAsset:bridge.viewAsset,busy:bridge.busy,openMaterial:bridge.openMaterial,
     material:(host,state,scope)=>materialProperties({...ctx,host,state},scope),
-    drawing:(host,tools,root,project)=>createImagePanel('properties',{...ctx,host,tools,root,project,busy:bridge.busy,openMaterial:bridge.openMaterial,openImageText:bridge.openImageText,imageAdjustment:bridge.imageAdjustment,pickAdjustmentColor:bridge.pickAdjustmentColor})
+    drawing:(host,tools,root,project)=>createImagePanel('properties',{...ctx,imageSwitchReason:bridge.imageSwitchReason,host,tools,root,project,busy:bridge.busy,openMaterial:bridge.openMaterial,openImageText:bridge.openImageText,imageAdjustment:bridge.imageAdjustment,pickAdjustmentColor:bridge.pickAdjustmentColor})
   }));
   registry.register('console',ctx=>createConsoleEditor(ctx));
   registry.register('agent',ctx=>mountAgentExtension(ctx,bridge));

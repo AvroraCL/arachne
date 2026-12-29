@@ -193,7 +193,11 @@ export function createDocumentEditor(ctx,bridge){
   const {host,state}=ctx,life=new AbortController(),signal=life.signal,imageView=createImageEditorSelection(ctx.project,{areaId:ctx.areaId,saved:state.imageSelections,onChange:ctx.onChange}),project=imageView.project;
   const canSwitchImage=()=>!writing()&&!drawingGesture()&&!nav&&!selection.isDragging()&&!selection.isTransforming();
   const header=el('div','editor-toolbar'),picker=choice('图像文档',[],'',value=>{
-    if(!canSwitchImage()){picker.value=project.imageContext?.documentId??'';syncSelectMenu(picker);return;}
+    const reason=imageSwitchReason();
+    if(reason){
+      picker.value=project.imageContext?.documentId??'';
+      syncSelectMenu(picker);status.textContent=reason;return;
+    }
     selectImage(project,{documentId:value||null,layerId:null,target:'pixels'});
   });
   const run=fn=>Promise.resolve().then(fn).catch(error=>{status.textContent=error.message;ctx.error(error);});
@@ -1008,6 +1012,9 @@ export function createDocumentEditor(ctx,bridge){
     return saved;
   }
   let pendingCaption=false,switchReason='';
+  function imageSwitchReason(){
+    return canSwitchImage()?'':switchReason||'请先完成或取消编辑，再切换画板';
+  }
   function syncDocumentSwitch(){
     // The server revision can advance before this editor receives the stroke.
     // Keep both document switchers consistent with canSwitchImage until then.
@@ -2757,7 +2764,7 @@ export function createDocumentEditor(ctx,bridge){
   return {kind:'image',drawingDock:dock,sync,handleKey,followMaterial,openUVBoard,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({brushBlend:brushBlend.value,symmetry:symmetry.value,sectors:Number(sectors.value),panels:dock.state(),sampling:sampler.state(),zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,uvGuideTarget:uvGuide.target,rulers:rulers.getState(),tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState(),imageTabs:tabs.getState(),boardLayouts:Object.fromEntries(boardLayouts),selectionActions:selectionActions.enabled()}),isEditing:()=>!!pendingImageEdit||channels.pending||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
     strokeSaveStatus:()=>({pending:strokeQueue.size,saving:strokeQueue.saving,failure:strokeQueue.failure}),
     flushStrokeSave:()=>strokeQueue.flush(),pendingStrokeWrite:strokeQueue.pendingWrite,retryStrokeSave,
-    hasDrawingSelection:()=>!!selection.clip(),
+    imageSwitchReason,hasDrawingSelection:()=>!!selection.clip(),
     editCommand,canCopyMerged:()=>canCopy(true),copyMerged:()=>copySelection(true),
     canCut,cutSelection,pasteSystemImage,canPasteInPlace:()=>canPaste()&&canInsertImage(project)&&!!copiedImage(),pasteInPlace:()=>pasteSelection(true),
     getSelection(origin,{waitForSample=false,forMask=false}={}){
@@ -2904,7 +2911,17 @@ export function createImagePanel(type,ctx){
     };
     row.append(input);parent.append(row);return input;
   }
-  const picker=choice('图像图层文档',[],'',value=>selectImage(project,{documentId:value||null,layerId:null,target:'pixels'}));tools.append(picker);enhanceSelectMenu(picker,{menuIcon:()=>workspaceIcons.image});
+  const picker=choice('图像图层文档',[],'',value=>{
+    const reason=ctx.imageSwitchReason?.();
+    if(reason){
+      picker.value=project.imageContext?.documentId??'';
+      syncSelectMenu(picker);
+      if(type==='layers')noteBatch(reason);else error.textContent=reason;
+      return;
+    }
+    selectImage(project,{documentId:value||null,layerId:null,target:'pixels'});
+  });
+  tools.append(picker);enhanceSelectMenu(picker,{menuIcon:()=>workspaceIcons.image});
   const filters=el('div','document-layer-filter'),search=el('input','editor-search-field'),filterCount=el('output','document-filter-count');
   const kinds=[['all','全部类型'],['group','图层组'],['pixel','像素层'],['image','图像层'],['gradient','渐变填充'],['adjustment','调整图层'],['shape','形状层'],['text','文字层'],['mask','带蒙版']];
   const kind=choice('筛选图层类型',kinds,kinds.some(([value])=>value===ctx.state?.layerKind)?ctx.state.layerKind:'all',filterChanged);
