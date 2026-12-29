@@ -94,8 +94,7 @@ fn encode(
         Vec::new()
     };
     let reorder = orientation > 2 || reader.info().interlaced;
-    let dst = BufWriter::new(File::create_new(path)?);
-    encode_scanlines(info, dst, |stream| {
+    let rows = |stream: &mut dyn Write| {
         let mut write = |row: &[u8]| {
             let bytes = converter.apply(row);
             if narrow_gray {
@@ -149,10 +148,9 @@ fn encode(
                 return Err(std::io::Error::other("PNG 帧数无效"));
             }
         }
-        Ok(())
-    })?;
-    reader.finish()?;
-    Ok(())
+        reader.finish().map_err(std::io::Error::other)
+    };
+    write_new(path, |dst| Ok(encode_scanlines(info, dst, rows)?))
 }
 
 #[cfg(test)]
@@ -232,6 +230,43 @@ mod tests {
     }
 
     #[test]
+    fn incomplete_open_can_retry_at_the_same_path_with_an_uppercase_suffix() -> Result<()> {
+        let tmp = Scratch(std::env::temp_dir().join(format!("arachne-open-{}", uuid::Uuid::new_v4())));
+        fs::create_dir(&tmp.0)?;
+        let source = tmp.0.join("input");
+        let path = tmp.0.join("image.png");
+        let manifest = tmp.0.join("manifest.json");
+        let mut bytes = Vec::new();
+        let mut png = Encoder::new(&mut bytes, 1, 1);
+        png.set_color(ColorType::Rgba);
+        png.write_header()?.write_image_data(&[1, 2, 3, 4])?;
+        let mut entry = serde_json::json!({
+            "source":source, "name":"图片.PNG", "destination":path, "openWorkingSpace":"auto"
+        });
+        fs::write(&source, &bytes)?;
+        fs::write(&manifest, serde_json::to_vec(&[&entry])?)?;
+        assert!(normalize_document_photo(&manifest).is_err());
+        assert!(!path.exists());
+        for invalid in [&path, &source, &tmp.0] {
+            entry["documentInfo"] = serde_json::json!(invalid);
+            fs::write(&manifest, serde_json::to_vec(&[&entry])?)?;
+            assert!(normalize_document_photo(&manifest).is_err());
+            assert!(!path.exists());
+            assert_eq!(fs::read(&source)?, bytes);
+        }
+        entry["documentInfo"] = serde_json::json!(tmp.0.join("metadata.json"));
+        fs::write(&manifest, serde_json::to_vec(&[&entry])?)?;
+        fs::write(&source, &bytes[..bytes.len() - 11])?;
+        assert!(normalize_document_photo(&manifest).is_err());
+        assert!(!path.exists());
+        fs::write(&source, bytes)?;
+        normalize_document_photo(&manifest)?;
+        let (_, pixels) = crate::document_png::glb_png_rgba(&fs::read(path)?)?;
+        assert_eq!(pixels, [[1, 2, 3, 4]]);
+        Ok(())
+    }
+
+    #[test]
     fn damaged_source_gamma_must_not_silently_fall_back_to_srgb() -> Result<()> {
         let mut bytes = Vec::new();
         let mut png = Encoder::new(&mut bytes, 1, 1);
@@ -274,6 +309,7 @@ mod tests {
         fs::write(&from, damaged)?;
         let mut reader = open_png_with_alpha(BufReader::new(File::open(&from)?), true)?;
         assert!(write(&mut reader, &tmp.0.join("broken.png"), 1, "gray-g22", None).is_err());
+        assert!(!tmp.0.join("broken.png").exists());
         Ok(())
     }
 }

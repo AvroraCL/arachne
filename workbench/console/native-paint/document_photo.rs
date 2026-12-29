@@ -9,14 +9,14 @@ use crate::document_png::{encode_scanlines, open_photo_png, read_png_rgba};
 use crate::glb_image::{checked_size, Image, ImageMetadata};
 use crate::icc::{known_space, profile, profile_bytes, transform, Transform8};
 use crate::icc_upload::{output_mode, prepare_profile_upload, UPLOAD_LIMIT};
-use crate::material_images::{image_orientation, platform_format_error, source_coordinates};
+use crate::material_images::{image_orientation, platform_format_error, source_coordinates, write_new};
 use crate::tiff_photo;
 use lcms2::{ColorSpaceSignature, InfoType, Locale, PixelFormat};
 use png::ColorType;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
-use std::fs::{self, File, OpenOptions};
-use std::io::{BufReader, BufWriter, Read};
+use std::fs::{self, File};
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -89,7 +89,8 @@ fn photo_read_error(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Er
 
 impl Photo {
     fn read(entry: &Entry, placement: Placement) -> Result<Self> {
-        let extension = Path::new(&entry.name).extension().and_then(|e| e.to_str());
+        let name = entry.name.to_ascii_lowercase();
+        let extension = Path::new(&name).extension().and_then(|e| e.to_str());
         match extension {
             Some("png") => Self::read_png(entry, placement),
             Some("tif" | "tiff") => {
@@ -292,11 +293,10 @@ impl Photo {
         let mut info = png::Info::with_size(width as u32, height as u32);
         info.color_type = color;
         info.icc_profile = icc.map(Cow::Borrowed);
-        let output = BufWriter::new(OpenOptions::new().write(true).create_new(true).open(path)?);
         let out_gray = matches!(color, ColorType::Grayscale | ColorType::GrayscaleAlpha);
         let input_step = self.input_format().bytes_per_pixel();
         let output_step = if out_gray { 1 } else { 4 };
-        encode_scanlines(info, output, |stream| {
+        let rows = |stream: &mut dyn Write| {
             let mut rgba = vec![[0u8; 4]; width];
             let mut input = vec![0u8; width * input_step];
             let mut converted = vec![0u8; width * output_step];
@@ -335,8 +335,8 @@ impl Photo {
                 stream.write_all(&row)?;
             }
             Ok(())
-        })?;
-        Ok(())
+        };
+        write_new(path, |output| Ok(encode_scanlines(info, output, rows)?))
     }
 }
 
@@ -537,7 +537,7 @@ fn convert(entry: &Entry, placement: Placement) -> Result<Option<DocumentInfo>> 
         };
         let length = fs::metadata(&entry.destination)?.len();
         let opened_png = matches!(placement, Placement::Project) && entry.open_working_space.is_some()
-            && entry.name.ends_with(".png");
+            && entry.name.to_ascii_lowercase().ends_with(".png");
         if wide || matches!(placement, Placement::Render) || opened_png {
             if length > ASSET_LIMIT {
                 return Err("转换后的图像超过 8K PNG 容量".into());
@@ -552,12 +552,27 @@ fn convert(entry: &Entry, placement: Placement) -> Result<Option<DocumentInfo>> 
 
 pub fn normalize_document_photo(config: &Path) -> Result<Vec<PathBuf>> {
     let [entry]: [Entry; 1] = serde_json::from_slice(&fs::read(config)?)?;
-    if let Some(info) = convert(&entry, Placement::PreserveSource)? {
-        let output = entry
-            .document_info
-            .as_ref()
-            .ok_or("图片缺少文档信息输出路径")?;
-        fs::write(output, serde_json::to_vec(&info)?)?;
+    if entry.open_working_space.is_some() {
+        let output = entry.document_info.as_ref().ok_or("图片缺少文档信息输出路径")?;
+        let info = convert(&entry, Placement::PreserveSource)?;
+        // The image and its color-space receipt are one result. A bad receipt
+        // path must not overwrite the photo or strand a newly created image.
+        let save_info = || -> Result<()> {
+            if output.try_exists()? {
+                let target = fs::canonicalize(output)?;
+                if target == fs::canonicalize(&entry.source)? || target == fs::canonicalize(&entry.destination)? {
+                    return Err("文档信息和图片不能使用同一路径".into());
+                }
+            }
+            fs::write(output, serde_json::to_vec(&info)?)?;
+            Ok(())
+        };
+        if let Err(error) = save_info() {
+            let _ = fs::remove_file(&entry.destination);
+            return Err(error);
+        }
+    } else {
+        convert(&entry, Placement::PreserveSource)?;
     }
     Ok(vec![entry.destination])
 }

@@ -121,7 +121,7 @@ pub(crate) fn image_orientation(tags: &ImageMetadata) -> u8 {
 
 // A failed conversion must not block a retry at the same destination.
 // Only remove files created by this invocation, after closing them on Windows.
-fn write_new(path: &Path, encode: impl FnOnce(&mut BufWriter<File>) -> Result<()>) -> Result<()> {
+pub(crate) fn write_new(path: &Path, encode: impl FnOnce(&mut BufWriter<File>) -> Result<()>) -> Result<()> {
     let mut out = BufWriter::new(OpenOptions::new().write(true).create_new(true).open(path)?);
     let result = encode(&mut out).and_then(|()| Ok(out.flush()?));
     drop(out);
