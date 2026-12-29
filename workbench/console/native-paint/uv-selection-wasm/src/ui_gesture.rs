@@ -223,6 +223,71 @@ fn texture_stroke(v: &Value) -> Result<Vec<f64>> {
     Ok(ms)
 }
 
+// A vertical drag can visit one frame many times. Keep the time/frame path
+// compatible with older scripts, and pair its samples with optional values.
+fn key_path(v: &Value) -> Result<Vec<f64>> {
+    let times = path(&v["path"], 1)?;
+    let path = v["path"].as_array().ok_or(BAD)?;
+    let first = path[0][1].as_u64().ok_or(BAD)?;
+    if path
+        .iter()
+        .any(|row| row[1].as_u64().is_none_or(|n| n > 100_000))
+    {
+        return Err(BAD);
+    }
+    let rows = v["selected"]
+        .as_array()
+        .filter(|a| (1..=1000).contains(&a.len()))
+        .ok_or(BAD)?;
+    let axis = v["index"].as_u64().filter(|n| *n <= 256).ok_or(BAD)?;
+    let value = v.get("value").map(|n| number(n, -1e12, 1e12)).transpose()?;
+    let view = match v.get("view") {
+        Some(mode) => text(mode)?,
+        None if value.is_some() => "graph",
+        None => "sheet",
+    };
+    if !matches!(view, "graph" | "sheet" | "ease")
+        || value.is_some() && (rows.len() != 1 || view != "graph")
+    {
+        return Err(BAD);
+    }
+    let mut seen = std::collections::HashSet::with_capacity(rows.len());
+    let mut anchored = false;
+    for row in rows {
+        if row.as_array().is_none_or(|r| r.len() != 4) {
+            return Err(BAD);
+        }
+        let kind = text(&row[0])?;
+        let target = text(&row[1])?;
+        let frame = row[2].as_u64().filter(|n| *n <= 100_000).ok_or(BAD)?;
+        let component = row[3].as_u64();
+        if !row[3].is_null() && component.is_none_or(|i| i > 256)
+            || !seen.insert((kind, target, frame, component))
+            || view != "sheet" && (row[0] != rows[0][0] || row[1] != rows[0][1])
+            || view == "graph" && component != Some(axis)
+        {
+            return Err(BAD);
+        }
+        anchored |= frame == first;
+    }
+    if !anchored || (value.is_none() && path.last().ok_or(BAD)?[1].as_u64() == Some(first)) {
+        return Err(BAD);
+    }
+    if let Some(samples) = v.get("values") {
+        let samples = samples
+            .as_array()
+            .filter(|a| a.len() == times.len())
+            .ok_or(BAD)?;
+        for n in samples {
+            number(n, -1e12, 1e12)?;
+        }
+        if value.is_none() || samples.last().and_then(Value::as_f64) != value {
+            return Err(BAD);
+        }
+    }
+    Ok(times)
+}
+
 pub fn plan(input: &[u8]) -> Result<Vec<(usize, u32)>> {
     let step: Value = serde_json::from_slice(input).map_err(|_| BAD)?;
     let target = text(&step["target"])?;
@@ -232,37 +297,7 @@ pub fn plan(input: &[u8]) -> Result<Vec<(usize, u32)>> {
         "stroke" if matches!(target, "viewport.brush" | "image.brush") => {
             stamps(v, target == "image.brush")?
         }
-        "drag" if v["kind"] == "keys" && target == "timeline.keys" => {
-            let rows = v["selected"]
-                .as_array()
-                .filter(|a| (1..=1000).contains(&a.len()))
-                .ok_or(BAD)?;
-            for row in rows {
-                if row.as_array().is_none_or(|r| r.len() != 4) {
-                    return Err(BAD);
-                }
-                text(&row[0])?;
-                text(&row[1])?;
-                if row[2].as_u64().is_none_or(|n| n > 100_000)
-                    || !row[3].is_null() && row[3].as_u64().is_none_or(|n| n > 256)
-                {
-                    return Err(BAD);
-                }
-            }
-            if v["index"].as_u64().is_none_or(|n| n > 256) {
-                return Err(BAD);
-            }
-            if let Some(n) = v.get("value") {
-                number(n, -1e12, 1e12)?;
-            }
-            let times = path(&v["path"], 1)?;
-            for row in v["path"].as_array().ok_or(BAD)? {
-                if row[1].as_u64().is_none_or(|n| n > 100_000) {
-                    return Err(BAD);
-                }
-            }
-            times
-        }
+        "drag" if v["kind"] == "keys" && target == "timeline.keys" => key_path(v)?,
         "drag"
             if v["kind"] == "value"
                 && !target.ends_with(".transform")

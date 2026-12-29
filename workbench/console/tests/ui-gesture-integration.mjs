@@ -65,7 +65,74 @@ export async function verifyGestures({page,invoke,doc,out}){
   assert.notDeepEqual(saved.paint.animation,before.paint.animation);
   await undo();await moveKey();
   assert.deepEqual((await doc()).paint.animation,saved.paint.animation);
-  await undo();await undo();
+  await undo();
+  // Recording a value-only drag must preserve the entire curve gesture.
+  // Replay after leaving Graph view should return to the exact channel.
+  const pick=async (label,name)=>{
+    await page.locator('.custom-select:has(select[aria-label="'+label+'"]) .custom-select-button:visible').click();
+    await page.getByRole('option',{name,exact:true}).click();
+    await sheet.hover();
+  };
+  await pick('时间轴视图','曲线编辑器');
+  await pick('曲线通道','视场角 °');
+  before=await doc();
+  const camera=d=>d.paint.animation.tracks.find(t=>t.kind==='camera').keys.find(k=>k.frame===60).values;
+  const original=camera(before);
+  const min=Math.min(original[9],original[10]),max=Math.max(original[9],original[10]);
+  const pad=Math.max(.05,(max-min)*.17);
+  const box=await sheet.boundingBox(),low=box.height-17;
+  const u=(76+(box.width-76)*((60-1)/119+.06)/1.12)/box.width;
+  const v=(low-(original[9]-min+pad)*(low-47)/(max-min+2*pad))/box.height;
+  await start();
+  await pathOn(sheet,[[u,v],[u,v+22/box.height]]);
+  saved=await written(before.revision);
+  const moveValue=await stop('move-value','drag');
+  const keyDrag=JSON.parse(await fs.readFile(path.join(out,'move-value.json'),'utf8'))
+    .steps.find(s=>s.target==='timeline.keys').value;
+  assert.equal(keyDrag.index,9);
+  assert.ok(keyDrag.path.length>2,'missing vertical samples');
+  assert.ok(keyDrag.path.every(([,n])=>n===60));
+  assert.equal(keyDrag.values.length,keyDrag.path.length);
+  assert.equal(keyDrag.values[0],original[9]);
+  assert.ok(keyDrag.value<original[9]);
+  assert.deepEqual(camera(saved),original.with(9,keyDrag.value));
+  const replayCurve=async (value,teach=false)=>{
+    await fs.writeFile(scriptFile,JSON.stringify({version:1,steps:[
+      {op:'drag',target:'timeline.keys',writes:1,value}
+    ]}));
+    return invoke('run','--from',scriptFile,...(teach?['--teach']:[]));
+  };
+  // Replaying after another edit must not silently replace the lens.
+  assert.equal((await replayCurve(keyDrag)).passed,false);
+  assert.equal((await doc()).revision,saved.revision);
+  await undo();
+  await pick('时间轴视图','摄影表');
+  const checkpoint=await doc();
+  const slow={...keyDrag,path:keyDrag.path.map(([,n],i)=>[i*500,n])};
+  const moving=replayCurve(slow,true);
+  const mouse=page.locator('.flow-pointer.flow-held');
+  await mouse.waitFor({state:'visible'});
+  await page.waitForFunction(y=>{
+    const el=document.querySelector('.flow-pointer.flow-held');
+    return el&&new DOMMatrix(el.style.transform).f>y;
+  },box.y+v*box.height+5,{timeout:6000});
+  await page.keyboard.press('Escape');
+  assert.equal((await moving).passed,false);
+  assert.equal((await doc()).revision,checkpoint.revision);
+  assert.deepEqual((await doc()).paint.animation,checkpoint.paint.animation);
+  await pick('时间轴视图','摄影表');
+  await moveValue();
+  assert.deepEqual((await doc()).paint.animation,saved.paint.animation);
+  assert.equal(await page.locator('select[aria-label="时间轴视图"]').inputValue(),'graph');
+  assert.equal(await page.locator('select[aria-label="曲线通道"]').inputValue(),'9');
+  await undo();
+  // Earlier recorders emitted one point and only the final value.
+  const {values,view,...legacy}=keyDrag;
+  assert.ok((await replayCurve({...legacy,path:[[0,60]]})).passed);
+  assert.deepEqual((await doc()).paint.animation,saved.paint.animation);
+  await undo();
+  await pick('时间轴视图','摄影表');
+  await undo();
   await start();
   await pathOn(flow('timeline.scrub'),[[.2,.04],[.55,.04],[.36,.04]]);
   const target=await frame.inputValue(),scrub=await stop('time-drag','drag');

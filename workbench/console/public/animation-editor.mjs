@@ -462,7 +462,14 @@ function rangePanel(ctx,range){
 
 function timeline(ctx,s){
   const bar=el('div','motion-bar'),exp=exporter(ctx,s);
-  const sheet=mountSheet(ctx,s,groups);
+  const sheet=mountSheet(ctx,s,groups,(mode,index)=>{
+    if(view.value!==mode){
+      view.value=mode;syncSelectMenu(view);view.onchange();
+    }
+    if(mode==='graph'&&component.value!==String(index)){
+      component.value=index;syncSelectMenu(component);setAxis(index);
+    }
+  });
   const view=select('时间轴视图',[['sheet','摄影表'],['graph','曲线编辑器'],['ease','插值曲线']],'sheet',v=>{sheet.mode(v);sync('mode');});
   function icon(name,key,fn,reverse=false){
     const b=button(name,fn,'motion-icon','');

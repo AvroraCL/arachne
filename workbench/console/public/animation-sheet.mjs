@@ -1,4 +1,5 @@
 import {bindGesture,recordedGesture} from './ui-gesture.mjs';
+import {keyGesture,resolveKeyGesture,traceTimeline} from './animation-gesture.mjs';
 import {mountWaveform} from './animation-wave.mjs';
 import {mountMarkerRow} from './animation-marker-row.mjs';
 import {snapFrame,editFrame} from './animation-edit.mjs';
@@ -21,7 +22,7 @@ function action(name,fn,content){
   const b=el('button','');b.type='button';b.title=name;b.setAttribute('aria-label',name);
   b.onclick=fn;if(content)b.innerHTML=content;return b;
 }
-export function mountSheet(ctx,s,groups){
+export function mountSheet(ctx,s,groups,showView){
   const body=el('div','motion-body'),side=el('div','motion-side');
   const search=el('label','motion-search'),filter=el('input','');
   filter.type='search';filter.placeholder='搜索通道';filter.setAttribute('aria-label','搜索动画通道');
@@ -398,12 +399,13 @@ export function mountSheet(ctx,s,groups){
   commands.markers=marks;
   // A pointer can stay captured while keyboard navigation or undo replaces
   // the active key. Never apply its value or handles to the new selection.
-  const dragOrigin=()=>({clip:s.clip,track:s.track(),frame:s.frame,selection:s.selection,component});
+  const viewMode=()=>valueMode?'graph':graph?'ease':'sheet';
+  const dragOrigin=()=>({clip:s.clip,track:s.track(),frame:s.frame,selection:s.selection,component,view:viewMode()});
   function changedTarget(){
     if(drag?.before&&drag.before.clip!==s.clip)return true;
     const origin=drag?.origin;
     return origin&&(origin.clip!==s.clip||origin.track!==s.track()||origin.frame!==s.frame||
-      origin.selection!==s.selection||origin.component!==component||s.playing||s.exporting);
+      origin.selection!==s.selection||origin.component!==component||origin.view!==viewMode()||s.playing||s.exporting);
   }
   function cancelDrag(){
     const old=drag;drag=null;canvas.style.cursor='crosshair';
@@ -642,32 +644,53 @@ export function mountSheet(ctx,s,groups){
     drag={pointer:e.pointerId,pan:e.clientX,y:e.clientY,scroll:list.scrollTop,range,span,anchor:e.ctrlKey?anchorAt(e.offsetX):null};
     canvas.style.cursor=e.ctrlKey?'ew-resize':'grabbing';
   },true);
-  bindGesture(plot,'timeline.keys',async({path,selected,index,value},play,signal,issue)=>{
-    if(!range||drag||s.exporting)throw Error('时间轴正在编辑');
-    const ids=new Set();
-    for(const [kind,target,n,axis] of selected){
-      const track=s.clip.tracks.find(t=>t.kind===kind&&t.target===target);
-      const key=track?.keys.find(k=>k.frame===n);
-      if(!key||track.locked||axis!=null&&(!hasChannel(key,axis)||axis>=key.values.length))
-        throw Error('关键帧不存在或轨道已锁定');
-      ids.add(keyId(track,n,axis));
+  bindGesture(plot,'timeline.keys',async(gesture,play,signal,issue)=>{
+    if(!range||drag||marks.active||waves.active||s.exporting||s.saving||s.dirty)
+      throw Error('请先完成当前动画编辑');
+    signal.throwIfAborted();
+    const {path,index,value,values}=gesture;
+    const {anchor,ids,from,at,view}=resolveKeyGesture(gesture,s.clip,groups);
+    const {track,axis}=anchor,before=s.document.revision;
+    s.stop();
+    if(query&&!gesture.selected.every(([kind,target])=>matches({kind,target})))filter.value=query='';
+    if(!same(track,s.current))s.select(track.kind,track.target);
+    showView(view,index);
+    s.seek(from);s.setSelection(ids);
+    if(!visible(from)||!visible(at)){
+      range=fitWindow({start:Math.min(from,at),end:Math.max(from,at)});
     }
-    const from=path[0][1],at=path.at(-1)[1];
-    if(!selected.some(k=>k[2]===from)||path.some(([,frame])=>frame!==editFrame(frame)))throw Error('关键帧范围不符');
-    const before=s.document.revision;
-    s.stop();s.setSelection(ids);
-    try{
-      drag={n:from,next:from};
-      await play(i=>{
-        if(!drag)throw Error('时间轴已变化');
-        drag.next=path[i][1];draw();
-        const r=canvas.getBoundingClientRect();
-        return [r.left+x(drag.next),r.top+top+row/2,drag.next];
-      });
+    if(!graph&&axis!=null)expanded.add(keyId(track,0));
+    draw('all');
+    if(!graph){
+      const i=tracks.findIndex(t=>same(t,track)&&t.axis==axis);
+      if(i>=0&&(i*row<list.scrollTop||(i+1)*row>list.scrollTop+list.clientHeight)){
+        list.scrollTop=(i+.5)*row-list.clientHeight/2;
+        draw();
+      }
+    }
+    const pt=points.find(p=>same(p.t,track)&&p.n===from&&p.axis==axis)||
+      points.find(p=>same(p.t,track)&&p.n===from);
+    const current={n:from,next:from,origin:dragOrigin()};
+    drag=current;
+    function verify(){
       signal.throwIfAborted();
-      if(s.document.revision!==before)throw Error('关键帧已变化');
-      issue();s.batchEdit({offset:at-from,value,index,at});
-    }finally{drag=null;draw();}
+      if(drag!==current||changedTarget()||!canvas.isConnected||s.saving||s.dirty||
+         s.document.revision!==before)throw Error('时间轴已变化，已取消回放');
+    }
+    try{
+      await play(i=>{
+        verify();
+        current.next=path[i][1];
+        current.value=values?.[i]??(i===path.length-1?value:undefined);
+        draw();
+        const r=canvas.getBoundingClientRect();
+        const y=pt?.scalar&&current.value!=null?pt.py-(current.value-pt.initial)/pt.scalar:pt?.py;
+        return [r.left+x(current.next),r.top+(y??top+row/2),current.value==null?current.next:Number(current.value.toFixed(5))];
+      });
+      verify();
+      issue();
+      if(!await s.batchEdit({offset:at-from,value,index,at},ids))throw Error('未能写入关键帧');
+    }finally{if(drag===current){drag=null;draw();}}
   });
   bindGesture(canvas,'timeline.scrub',async({path},play,signal,issue)=>{
     if(!range||drag||s.exporting||path.some(([,n])=>!Number.isInteger(n)||n<0||n>100000))
@@ -711,7 +734,10 @@ export function mountSheet(ctx,s,groups){
       const collapse=s.selection.has(id)||s.selection.has(keyId(pt.t,pt.n));
       if(!collapse)s.setSelection(new Set([id]));
       drag={...pt,pointer,before,next:pt.n,collapse:collapse?id:null,down:[px,py],startX:px,startY:py};
-      if(recordedGesture){drag.keyPath=[[0,pt.n]];drag.started=performance.now();}
+      if(recordedGesture){
+        drag.trace={path:[[0,pt.n]],values:pt.scalar&&selection().size===1?[pt.initial]:undefined};
+        drag.started=performance.now();
+      }
       if(!same(pt.t,s.current))s.select(pt.t.kind,pt.t.target);
       s.seek(pt.n);
       if(drag)drag.origin=dragOrigin();
@@ -724,9 +750,8 @@ export function mountSheet(ctx,s,groups){
       s.setSelection(new Set());
       const frame=inverse(px);
       drag={pointer,before};
-      if(recordedGesture){drag.startTime=performance.now();drag.path=[[0,frame]];}
       s.seek(frame);
-      if(drag?.path)drag.path[0][1]=s.frame;
+      if(recordedGesture&&drag){drag.started=performance.now();drag.trace={path:[[0,s.frame]]};}
     }
   };
   canvas.onpointerleave=()=>{pointerX=undefined;hover=null;if(!s.playing)draw();};
@@ -765,26 +790,24 @@ export function mountSheet(ctx,s,groups){
     else if(drag.n!=null){
       const n=drag.n+Math.round((e.offsetX-drag.startX)/span);
       drag.next=snapFrame(editFrame(n),s.clip,e.altKey?'off':s.snap,s.frame,9/span);
-      if(drag.keyPath&&drag.next!==drag.keyPath.at(-1)[1]&&drag.keyPath.length<=8192)
-        drag.keyPath.push([Math.round(performance.now()-drag.started),drag.next]);
       if(drag.scalar&&selection().size===1){
         const [,,min,max]=groups[s.current.kind].find(([,i])=>i===component);
         const value=clamp(drag.initial+(drag.startY-e.offsetY)*drag.scalar,min,max);
         drag.value=value===drag.initial?undefined:value;
       }
+      if(drag.trace)traceTimeline(drag,drag.next,drag.value??drag.initial);
       draw();
     }
     else{
       const n=inverse(e.offsetX);
       s.seek(n);
-      if(drag.path&&drag.path.at(-1)[1]!==s.frame&&drag.path.length<=8192)
-        drag.path.push([Math.round(performance.now()-drag.startTime),s.frame]);
+      if(drag?.trace)traceTimeline(drag,s.frame);
     }
   };
   canvas.onpointerup=e=>{
     if(!drag||drag.pointer!==e.pointerId)return;
     const old=changedTarget()?null:drag;cancelDrag();
-    if(old?.path)recordedGesture?.({op:'drag',target:'timeline.scrub',value:{kind:'value',path:old.path}});
+    if(old?.trace&&old.n==null)recordedGesture?.({op:'drag',target:'timeline.scrub',value:{kind:'value',path:old.trace.path}});
     if(old?.strip&&old.start!==old.strip.start&&s.clip.strips?.includes(old.strip)){
       s.write({...s.clip,strips:s.clip.strips.map(o=>o===old.strip?{...o,start:old.start}:o)});
     }
@@ -812,8 +835,7 @@ export function mountSheet(ctx,s,groups){
       s.patchTrack(t,{keys});
     }
     if(old?.n!=null&&(old.n!==old.next||old.value!=null)&&s.key()){
-      if(old.keyPath)recordedGesture?.({op:'drag',target:'timeline.keys',writes:1,
-        value:{kind:'keys',selected:[...selection()].map(id=>JSON.parse(id)),path:old.keyPath,index:component,value:old.value}});
+      if(old.trace)recordedGesture?.(keyGesture(old,selection(),viewMode(),component));
       commands.batchEdit({offset:old.next-old.n,value:old.value,index:component,at:old.next});
     }
     draw();
