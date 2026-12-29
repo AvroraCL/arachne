@@ -41,8 +41,8 @@ export function createPaintModeling(report, project = {}) {
   let mixed=null;
   const kinds=()=>mixed??new Set([element]);
   const entryKind=indices=>indices.length===1?'vertex':indices.length===2?'edge':'face';
-  function heterogeneous(){
-    if(mixed)for(const item of selected.values())if(entryKind(item.indices)!==element)return true;
+  function heterogeneous(kind=element){
+    if(mixed)for(const item of selected.values())if(entryKind(item.indices)!==kind)return true;
     return false;
   }
   const selectedObjects = new Set(), objects = new Map(), meshes = [];
@@ -542,6 +542,12 @@ export function createPaintModeling(report, project = {}) {
 
   function updateSelection() {
     if (!active) return;
+    // Toggling off the last edge, for example, can leave only vertices.
+    // Keep all enabled modes, but target the remaining kind for tools and menus.
+    if(mode==='edit'&&mixed&&selected.size){
+      const kind=entryKind(selected.last().indices);
+      if(kind!==element&&!heterogeneous(kind))element=kind;
+    }
     root.updateMatrixWorld(true);
     makeHelpers();
     makeSelectionOverlay();

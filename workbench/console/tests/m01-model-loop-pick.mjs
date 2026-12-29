@@ -45,6 +45,11 @@ await withUVBrowser(async({base,project,page,until})=>{
   assert.equal(await click('Alt','Shift'),loop+vertices);
   assert.deepEqual(await modes(),['vertex','edge']);
   assert.equal(await click('Alt','Shift'),vertices,'independent vertices must remain selected');
+  await canvas.click({button:'right'});
+  const deletion=page.getByRole('menuitem',{name:/删除所选/});
+  if(process.env.ARACHNE_UV_PROOF)await page.screenshot({path:process.env.ARACHNE_UV_PROOF+'-loop-remaining.png'});
+  assert.match(await deletion.textContent({timeout:3000}),/删除所选顶点/);
+  await page.keyboard.press('Escape');
   await canvas.press('Alt+a');
   await canvas.press('3');await canvas.press('Shift+2');
   assert.equal(await click('Alt'),4);
