@@ -1971,7 +1971,8 @@ export function registerAreaEditors(registry,bridge){
         projectCameraKey='';renderPaused=savedView?.renderPaused===true;
         marquee.cancel();regionGesture.cancel();focusGesture.cancel();placement=null;
         projectId=doc.id;lastScene=null;frame=null;revision=-1;navigating=false;delete view.dataset.materialInspection;
-        displayedChannel='';channelFrame=null;delete view.dataset.inspectedChannel;retopo?.dispose();retopo=null;modeler.close();
+        displayedChannel='';channelFrame=null;delete view.dataset.inspectedChannel;retopo?.dispose();retopo=null;
+        const isolation=modeler.close();
         const task=loading=viewport.loadProject(renderDocument(doc));
         syncRenderPreview();
         try{
@@ -1985,7 +1986,7 @@ export function registerAreaEditors(registry,bridge){
           // Camera and light positions are available only after helper sync.
           if(view.dataset.meshes==='0'&&!cameraFrame&&(hadMeshes||!savedView?.camera))viewport.fit();
           display.refresh();displayModeChanged();revision=doc.revision;
-          modeler.open(viewport.modelingContext(),doc.id);
+          modeler.open(viewport.modelingContext(),doc.id,isolation);
           const surface=surfaceToRestore;surfaceToRestore=null;
           if(mode==='view'&&!viewport.pickedSurface()&&surface&&surface.binding===doc.source.files?.[doc.source.reviewSource]){
             const object=modeler.inspectObject(surface.objectId);

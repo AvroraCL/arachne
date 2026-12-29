@@ -112,7 +112,8 @@ export function createPaintModeling(report, project = {}) {
   function editModeSnapshot(){
     return mode==='edit'?{element,enabled:[...kinds()]}:null;
   }
-  const hiddenObjectIds=()=>sceneItems.filter(it=>visibilityState.status(objects.get(it.id))==='hidden').map(it=>it.id);
+  // Outside-local status masks the object's own hide flag.
+  const hiddenObjectIds=()=>sceneItems.filter(it=>!objects.get(it.id).visible).map(it=>it.id);
   const selectedObjectIds=()=>[...selectedObjects].map(o=>o.userData.modelingId);
   function rememberSelection(model=context.modelSha256,layout){
     if(!model)return;
@@ -1875,7 +1876,7 @@ export function createPaintModeling(report, project = {}) {
     }).catch(e=>{if(active&&version===displayVersion){error=e.message;notify();}});
   }
 
-  function open(view, projectId) {
+  function open(view, projectId, isolation) {
     if (!view || active) return;
     context = view;
     currentProject = projectId;
@@ -1953,7 +1954,11 @@ export function createPaintModeling(report, project = {}) {
     view.canvas.addEventListener('pointercancel',cancelTransform);
     view.canvas.addEventListener('pointermove',trackGizmo,true);
     active = true;
-    if (excludedNames.size) applyLocalView();
+    if(isolation?.projectId===projectId&&sameEditOwners(isolation.items,sceneItems)){
+      localCamera=isolation.camera;
+      visibilityState.update('isolate',isolation.ids.map(id=>objects.get(id)));
+    }
+    if (excludedNames.size||visibilityState.local) applyLocalView();
     const remembered=selections.get(projectId+':'+view.modelSha256);
     const prior=restoreSelection?.editOwners;
     // In-place edits can rebuild primitives but must preserve the object
@@ -1993,6 +1998,12 @@ export function createPaintModeling(report, project = {}) {
     cancelTransform();
     rememberSelection();
     hiddenEditOwners.clear();pendingElements=null;
+    // Isolation belongs to this live viewport, not a mesh history entry.
+    // A reload can carry it through, but redo must never re-enter after /.
+    const isolation=visibilityState.local?{
+      projectId:currentProject,items:sceneItems,camera:localCamera,
+      ids:sceneItems.filter(it=>visibilityState.inLocal(objects.get(it.id))).map(it=>it.id)
+    }:null;
     leaveLocalView();
     displayVersion++;clearCage?.();clearCage=null;clearDisplay?.();clearDisplay=null;
     active = false;
@@ -2026,6 +2037,7 @@ export function createPaintModeling(report, project = {}) {
     queuedHistory=[];pendingOperation=null;
     root = context = decorations = gizmo = pivot = origins = null;
     notify();
+    return isolation;
   }
 
   function travel(direction) {
