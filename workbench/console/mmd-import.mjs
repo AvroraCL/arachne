@@ -80,12 +80,19 @@ async function assemble(scratch,parts,attachments,report){
     const id=(doc.textures??=[]).push({source})-1;
     seen.set(index,id);return id;
   }
-  const labels=new Set(),surfaces=new Map();
+  const suffixes=new Map(),surfaces=new Map();
   const faceMap=maps.hasFaceMap?await texture('face.sdf.png'):undefined;
   for(const part of parts){
-    let name=part.name;
-    for(let i=2;labels.has(name);i++)name=part.name+' '+i;
-    labels.add(name);
+    // GLB registration replaces reserved object keys. Apply the same fallback
+    // before binding the toon settings, including any collision with a real name.
+    const raw=part.name.trim();
+    const base=!raw||['constructor','prototype','__proto__'].includes(raw)?'材质 '+(surfaces.size+1):raw;
+    let name=base;
+    if(surfaces.has(base)){
+      let i=suffixes.get(base)??2;
+      do{name=base+' '+i++;}while(surfaces.has(name));
+      suffixes.set(base,i);
+    }
     const index=await texture(part.texture);
     const {sphere,ramp,role,width,...style}=part.look;
     surfaces.set(name,{role,width});

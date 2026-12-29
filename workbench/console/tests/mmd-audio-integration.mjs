@@ -9,7 +9,7 @@ import fs from 'node:fs/promises';
 import sharp from 'sharp';
 import {unpack} from '../mesh-glb.mjs';
 
-function plane({maps=[],invalid='',split=false}={}){
+function plane({maps=[],invalid='',split=false,names}={}){
   const bytes=[];
   const b=(...a)=>bytes.push(...a);
   const i=n=>{const a=Buffer.alloc(4);a.writeInt32LE(n);b(...a);};
@@ -22,7 +22,7 @@ function plane({maps=[],invalid='',split=false}={}){
       invalid==='uv'?-Infinity:x,y);b(0,0);f(1);
   }
   i(6);b(0,1,2,0,2,3);i(maps.length);maps.forEach(str);
-  const materials=split?['Left','Right']:['White'];
+  const materials=names??(split?['Left','Right']:['White']);
   i(materials.length);
   for(const [index,name] of materials.entries()){
     str(name);str(name);f(invalid==='material'?NaN:1,1,1,1,0,0,0,1,0,0,0);b(1);
@@ -96,6 +96,19 @@ await withUVBrowser(async({data,page,base,project,errors})=>{
   await fs.writeFile(pmx,plane({split:true,maps:['color.png','body/color.png']}));
   const noRoot=await cli('mmd','--model',pmx,'--texture',body,'--no-physics');
   assert.deepEqual(noRoot.report.missingTextures,['color.png']);
+  for(const [names,expected] of [
+    [['__proto__','constructor'],['材质 1','材质 2']],
+    [['材质 2','prototype'],['材质 2','材质 2 2']],
+    [['白','白'],['白','白 2']]
+  ]){
+    await fs.writeFile(pmx,plane({split:true,names}));
+    const imported=await cli('mmd','--model',pmx,'--no-physics');
+    const {source,paint}=await (await fetch(base+'/api/projects/'+imported.id)).json();
+    const {doc}=unpack(await fs.readFile(source.reviewSource));
+    assert.deepEqual(doc.materials.map(m=>m.name),expected);
+    assert.deepEqual(Object.keys(imported.report.materials),expected);
+    assert.deepEqual(Object.keys(paint.animation.toon.materials),expected);
+  }
   await fs.writeFile(pmx,paired);
   const extra=path.join(folder,'other','body','color.png');
   await fs.mkdir(path.dirname(extra),{recursive:true});
