@@ -20,6 +20,24 @@ test('长序列按完整帧拆包，保留步长、帧号和原始字节',async(
   assert.deepEqual(ids,[3,5,7,9,11]);
 });
 
+test('ZIP 分卷预算包含目录，重复帧只读取一次，同尺寸新帧不能串图',async()=>{
+  let reads=0;
+  const files=[],same=new Blob([Uint8Array.of(5)]);
+  same.arrayBuffer=async()=>{reads++;return Blob.prototype.arrayBuffer.call(same);};
+  const out=await sequenceArchives(blob=>files.push(blob),1024);
+  for(let n=1;n<=24;n++)await out.save(n,same);
+  await out.save(25,new Blob([Uint8Array.of(6)]));
+  out.close();
+  assert.equal(reads,1);
+  assert.ok(files.every(blob=>blob.size<=1024));
+  const pixels=[];
+  for(const file of files){
+    const entries=unzipSync(new Uint8Array(await file.arrayBuffer()));
+    for(const data of Object.values(entries))pixels.push(...data);
+  }
+  assert.deepEqual(pixels,[...Array(24).fill(5),6]);
+});
+
 test('续渲目录区分工程版本、分辨率和相机参数',async()=>{
   const id=(r,w,z)=>sequenceId(JSON.stringify(['m01',r,w,{z}]));
   const a=await id(1,640,2);

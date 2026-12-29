@@ -20,6 +20,7 @@ export async function frameDirectory(parent,stamp,resume){
   const id=resume?await sequenceId(stamp):crypto.randomUUID();
   const folder=await parent.getDirectoryHandle('Arachne-'+id,{create:true});
   const receipts=resume&&await folder.getDirectoryHandle('checksums',{create:true});
+  let previous,checksum;
   return {
     async complete(n){
       if(!resume)return false;
@@ -35,7 +36,13 @@ export async function frameDirectory(parent,stamp,resume){
     async save(n,png){
       const name=frameName(n);
       await write(folder,name,png);
-      if(resume)await write(receipts,name+'.sha256',png.size+' '+await digest(await png.arrayBuffer()));
+      if(resume){
+        if(previous!==png){
+          checksum=await digest(await png.arrayBuffer());
+          previous=png;
+        }
+        await write(receipts,name+'.sha256',png.size+' '+checksum);
+      }
     }
   };
 }
@@ -44,7 +51,7 @@ export async function frameDirectory(parent,stamp,resume){
 // frame would exceed the working budget or the ZIP32 entry count.
 export async function sequenceArchives(deliver,budget=192*1024**2,extension='png'){
   const {Zip,ZipPassThrough}=await import('three/addons/libs/fflate.module.js');
-  let archive,parts,size,first,last,entries,failure;
+  let archive,parts,size,first,last,entries,failure,source,payload;
   function close(){
     if(!archive)return;
     archive.end();
@@ -54,20 +61,30 @@ export async function sequenceArchives(deliver,budget=192*1024**2,extension='png
   }
   return {
     async save(n,png){
-      if(archive&&(size+png.size+160>budget||entries>=65534))close();
+      const name=frameName(n).replace(/png$/,extension);
+      // Local header, descriptor, central directory and two ASCII filenames.
+      // A single oversized frame still gets its own complete ZIP.
+      const entrySize=30+16+46+2*name.length+png.size;
+      if(archive&&(size+entrySize>budget||entries>=65534))close();
       if(!archive){
-        first=n;entries=size=0;parts=[];
+        first=n;entries=0;size=22;parts=[]; // End of central directory
         archive=new Zip((err,data)=>{
           if(err)failure=err;
-          else{parts.push(data);size+=data.byteLength;}
+          // ZipPassThrough forwards the same bytes after computing the CRC.
+          // Keep the immutable Blob instead of copying every payload at close.
+          else parts.push(data===payload?source:data);
         });
       }
-      const file=new ZipPassThrough(frameName(n).replace(/png$/,extension));
+      if(source!==png){
+        payload=new Uint8Array(await png.arrayBuffer());
+        source=png;
+      }
+      const file=new ZipPassThrough(name);
       archive.add(file);
-      file.push(new Uint8Array(await png.arrayBuffer()),true);
+      file.push(payload,true);
       if(failure)throw failure;
-      entries++;last=n;
+      entries++;last=n;size+=entrySize;
     },
-    close
+    close(){close();source=payload=null;}
   };
 }

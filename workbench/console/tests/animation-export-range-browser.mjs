@@ -166,6 +166,27 @@ try{
       return {results:cases,header:Array.from(mp4),formats,probes,unsupported,resumed,audioCuts,aacCuts};
     }finally{audio.dispose();}
   });
+  const receipt=await page.evaluate(async()=>{
+    const {frameDirectory,sequenceId}=await import('/animation-sequence.mjs');
+    const root=await navigator.storage.getDirectory(),stamp='sequence-'+crypto.randomUUID();
+    const name='Arachne-'+await sequenceId(stamp);
+    const seq=await frameDirectory(root,stamp,true);
+    try{
+      let reads=0;
+      const held=new Blob([Uint8Array.of(7)]);
+      held.arrayBuffer=async()=>{reads++;return Blob.prototype.arrayBuffer.call(held);};
+      await seq.save(1,held);
+      await seq.save(2,held);
+      await seq.save(3,new Blob([Uint8Array.of(8)]));
+      const reopened=await frameDirectory(root,stamp,true);
+      const valid=await Promise.all([1,2,3,4].map(n=>reopened.complete(n)));
+      const folder=await root.getDirectoryHandle(name);
+      const stream=await (await folder.getFileHandle('frame_000002.png')).createWritable();
+      await stream.write(Uint8Array.of(9));await stream.close();
+      return {reads,valid,damaged:await reopened.complete(2)};
+    }finally{await root.removeEntry(name,{recursive:true});}
+  });
+  assert.deepEqual(receipt,{reads:1,valid:[true,true,true,false],damaged:false});
   const shutter=await page.evaluate(async()=>{
     const {createSession}=await import('/animation-session.mjs');
     const {unzipSync}=await import('three/addons/libs/fflate.module.js');
