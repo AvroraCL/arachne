@@ -143,7 +143,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     }
     return steps;
   }
-  if(['deleteObjects','deleteElements'].includes(operation?.type)){
+  if(['deleteObjects','deleteElements','editLooseEdges'].includes(operation?.type)){
     steps.push(deletionStep(request,nextNode));
     return steps;
   }
@@ -911,7 +911,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       if(step===steps.length-1)selection={node:op.node,primitive:op.primitive,added:op.editObject?'geometry':'object',triangles:[]};
       continue;
     }
-    if(op.type==='deleteObjects'||op.type==='deleteElements'){
+    if(op.type==='deleteObjects'||op.type==='deleteElements'||op.type==='editLooseEdges'){
       selection=deleteMeshParts(op,{doc,changed,hidden,part,primitiveCount,indexSelection});
       continue;
     }

@@ -129,6 +129,7 @@ mod mesh_winding;
 mod knife_screen;
 mod geometry_mask_links;
 mod model_tools;
+mod loose_edges;
 mod modifier_order;
 mod geometry_nodes;
 mod geometry_graph;
@@ -899,6 +900,12 @@ mod wasm {
     pub unsafe extern "C" fn modifier_order(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::modifier_order::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn loose_edges(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::loose_edges::process(bytes))
     }
 
     #[no_mangle]
