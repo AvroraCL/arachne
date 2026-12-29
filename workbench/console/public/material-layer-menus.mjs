@@ -208,24 +208,33 @@ export function setupMaterialLayerMenus(ctx,{
     return deleteMaterialLayers([...session.selection]);
   }
   $('delete-material-layer').onclick=()=>{void deleteCurrentMaterialTarget();};
+  function focusedTarget(control){
+    // Visibility and disclosure controls keep focus without changing the selection.
+    // A filtered-out selection must never receive their keyboard commands.
+    if(selectedEffectId())return control.matches('.layer-effect-select[aria-pressed=true]');
+    const row=control.closest('.layer-row');
+    if(!row||!session.selection.has(row.dataset.layerId))return false;
+    return session.paintTarget==='mask'?control.matches('.layer-mask[aria-pressed=true]'):
+      control.matches('.layer-select,.layer-thumb-btn');
+  }
   $('layers').addEventListener('keydown',event=>{
     if(event.key==='F2'){
       if(event.defaultPrevented||compositionKey(event)||event.metaKey||event.ctrlKey||event.altKey||event.shiftKey||
          event.target.closest('input,select,textarea,.custom-select,[contenteditable]'))return;
-      if(session.selection.size===1&&startLayerRename(session.selected)){
+      if(session.selection.size===1&&focusedTarget(event.target)&&startLayerRename(session.selected)){
         event.preventDefault();
         event.stopPropagation();
       }
       return;
     }
-    handleDeleteKey(event);
+    handleDeleteKey(event,focusedTarget(event.target));
   });
-  function handleDeleteKey(event){
+  function handleDeleteKey(event,canDelete=true){
     if(event.key!=='Delete'&&event.key!=='Backspace')return;
     if(event.defaultPrevented||compositionKey(event)||event.metaKey||event.ctrlKey||event.altKey||event.shiftKey||
        event.target.closest('input,select,textarea,.custom-select,[contenteditable]'))return;
     event.preventDefault();event.stopPropagation();
-    if(!event.repeat)void deleteCurrentMaterialTarget();
+    if(canDelete&&!event.repeat)void deleteCurrentMaterialTarget();
   }
   // Additional material editors are mounted outside the primary layer tree.
   document.addEventListener('keydown',event=>{
