@@ -1,5 +1,6 @@
 import {canvasCoordinates,canvasPoint,canvasMatrix} from './image-canvas-coordinates.mjs';
 import {paragraphOrigin,textDefaults,textPreviewStyle,loadProjectFont} from './image-text-style.mjs';
+import {menuShortcut} from './menu-shortcut.mjs';
 import {compositionKey} from './text-input.mjs';
 import {imagePlacement,isMeshWarp,warpPoint} from './image-warp.mjs';
 import {createCanvasTextDraft} from './uv-selection-geometry.mjs';
@@ -38,7 +39,7 @@ function caretProbe(input){
   }};
 }
 
-export function createImageCanvasText({stage,canvas,parameters,signal,context,activate,preview,materialDraft,save,onChange,openProperties}){
+export function createImageCanvasText({stage,canvas,parameters,signal,context,activate,preview,materialDraft,save,onChange,onHintsChange,openProperties}){
   const form=document.createElement('form'),input=document.createElement('textarea'),status=document.createElement('output');
   form.className='document-inline-text';form.hidden=true;
   input.rows=1;input.maxLength=480;input.spellcheck=false;
@@ -224,8 +225,12 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
   }
   form.onsubmit=event=>{event.preventDefault();void commit();};
   input.oninput=()=>{status.hidden=true;layout();queueTextPreview();};
-  input.addEventListener('compositionstart',()=>{composing=true;clearTimeout(previewTimer);},{signal});
-  input.addEventListener('compositionend',()=>{composing=false;queueTextPreview();},{signal});
+  input.addEventListener('compositionstart',()=>{composing=true;clearTimeout(previewTimer);onHintsChange();},{signal});
+  input.addEventListener('compositionend',()=>{composing=false;queueTextPreview();onHintsChange();},{signal});
+  input.addEventListener('wheel',event=>{
+    // Keep scrolling in an overflowing paragraph even at its first or last line.
+    if(!event.ctrlKey&&!event.metaKey&&input.scrollHeight>input.clientHeight+1)event.stopPropagation();
+  },{passive:true,signal});
   input.addEventListener('keydown',event=>{
     if(composing||compositionKey(event))return;
     if(event.key==='Escape'||event.key==='Enter'&&(event.metaKey||event.ctrlKey)){
@@ -239,7 +244,7 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
     const ready=session.draft.command({action:'resizeStart',scale:session.frame.scale,
       point:canvasPoint(canvas,event),client:[event.clientX,event.clientY]});
     if(!ready)return;
-    resizing=event.pointerId;layout();
+    resizing=event.pointerId;layout();onHintsChange();
     stage.setPointerCapture(event.pointerId);
     event.preventDefault();event.stopPropagation();
   },{signal});
@@ -255,7 +260,7 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
     resizing=null;
     session.draft.command({action:'resizeEnd',keep});
     if(stage.hasPointerCapture(pointer))stage.releasePointerCapture(pointer);
-    layout();queueTextPreview();
+    layout();queueTextPreview();onHintsChange();
   }
   for(const type of ['pointerup','pointercancel','lostpointercapture'])stage.addEventListener(type,event=>{
     if(resizing!==event.pointerId)return;
@@ -310,5 +315,12 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
   }
   function cancelEdit(){return cancelGesture()||close();}
   window.addEventListener('blur',()=>{endSelection();cancelGesture();},{signal});
-  return {layout,editAt,editLayer,commit,cancel:cancelEdit,isEditing:()=>!!session||!!drag};
+  function hints(){
+    if(resizing!==null)return [['Esc','取消段落框调整']];
+    if(composing)return [['输入法','确认或取消候选']];
+    if(session)return [[menuShortcut('Mod+Enter'),'应用文字'],['Enter','换行'],['Esc','取消文字']];
+    return [['单击','编辑或新建'],['拖动','新建段落'],['Shift+单击','新建文字']];
+  }
+  const canZoom=()=>!!session&&!session.saving&&!composing&&!selecting&&resizing===null;
+  return {layout,editAt,editLayer,commit,hints,canZoom,cancel:cancelEdit,isEditing:()=>!!session||!!drag};
 }

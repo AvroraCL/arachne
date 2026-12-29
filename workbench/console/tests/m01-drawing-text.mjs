@@ -49,6 +49,25 @@ await withUVBrowser(async({base,project,page,data})=>{
     assert.equal((await read()).revision,original.revision);
   }
   await shot('drawing-text-restored');
+  const hints=()=>editor.locator('.document-status-bar .editor-shortcut-item:visible').allTextContents();
+  assert.ok((await hints()).includes('Enter换行'));
+  const long=content+'\n第三行\n第四行\n第五行\n第六行\n第七行\n第八行';
+  await input.fill(long);
+  await input.evaluate(t=>{t.setSelectionRange(3,5);t.scrollTop=0;});
+  await input.hover();await page.mouse.wheel(0,90);
+  await page.waitForFunction(()=>document.querySelector('.document-inline-text textarea').scrollTop>0);
+  assert.deepEqual(await canvas.boundingBox(),b);
+  const screen=await form.boundingBox(),px=b.x+b.width*.8,py=b.y+b.height*.65;
+  await page.mouse.move(px,py);await page.mouse.wheel(0,-180);
+  await page.waitForFunction(w=>document.querySelector('.document-inline-text').getBoundingClientRect().width>w+5,screen.width);
+  const zoomed=await form.boundingBox(),scale=zoomed.width/screen.width;
+  assert.ok(Math.abs((screen.x-px)*scale+px-zoomed.x)<2);
+  assert.ok(Math.abs((screen.y-py)*scale+py-zoomed.y)<2);
+  assert.deepEqual(await size(),before);
+  assert.equal(await input.inputValue(),long);
+  assert.deepEqual(await input.evaluate(t=>[t===document.activeElement,t.selectionStart,t.selectionEnd]),[true,3,5]);
+  await shot('drawing-text-scroll');
+  console.log('PASS M-01 scroll overflowing text and zoom from outside without moving the caret or paragraph');
   await input.press('Escape');await input.waitFor({state:'hidden'});
   assert.equal((await read()).revision,original.revision);
   console.log('PASS M-01 cancel paragraph resize and incomplete placement without losing the Chinese draft');

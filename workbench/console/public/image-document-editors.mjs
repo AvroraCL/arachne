@@ -1620,6 +1620,7 @@ export function createDocumentEditor(ctx,bridge){
       case 'zoom':return [['左右拖动','缩放'],['Alt+单击','缩小'],['单击','放大']];
       case 'rotateView':return [['拖动','旋转视图'],['Shift','每 15° 吸附']];
       case 'pen':return penTool?.hints()??[];
+      case 'text':return canvasText?.hints()??[];
       case 'refineEdge':return edgeTool?.hints()??[];
       case 'clone':case 'heal':return [['Alt+单击','设置取样点'],size];
       case 'spot':return [size,['拖动','修复污点']];
@@ -1905,7 +1906,7 @@ export function createDocumentEditor(ctx,bridge){
   },{signal});
   stage.addEventListener('wheel',event=>{
     event.preventDefault();
-    if(nav?.rotation||nav?.scrub||drawingGesture()&&!painter.pauseDrawing())return;
+    if(nav?.rotation||nav?.scrub||drawingGesture()&&!canvasText.canZoom()&&!painter.pauseDrawing())return;
     const r=stage.getBoundingClientRect(),mode=event.deltaMode,previous=pan;
     zoomImageAt(canvasWheelFactor(event.deltaY,.001,mode,r.height,2),event.clientX-r.x-r.width/2,event.clientY-r.y-r.height/2);
     // The next drag sample (including pointerup) is relative to the drag
@@ -2226,7 +2227,7 @@ export function createDocumentEditor(ctx,bridge){
     else if(!event.clipboardData?.types.length&&pasteSelection()){event.preventDefault();event.stopPropagation();}
   },{signal});
   function dropPosition(event){const [x,y]=canvasPoint(canvas,event);return x>=0&&x<=1&&y>=0&&y<=1?{x,y}:null;}
-  canvasText=createImageCanvasText({stage,canvas,parameters,signal,
+  canvasText=createImageCanvasText({stage,canvas,parameters,signal,onHintsChange:syncToolHints,
     context:()=>{
       const layer=editableImageLayer(project),origin=imageSelectionOrigin(project);
       const usable=!!currentDocument(project)&&origin.target!=='mask'&&!space&&!nav&&!bridge.busy()&&

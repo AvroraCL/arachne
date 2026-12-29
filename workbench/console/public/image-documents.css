@@ -557,7 +557,7 @@
   display:block;min-height:0;width:100%;padding:0;border:0;border-radius:0;background-color:transparent;
   box-shadow:none;outline:none;resize:none;white-space:pre;overflow:visible;
 }
-#workspace .document-inline-text[data-paragraph] textarea{white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto}
+#workspace .document-inline-text[data-paragraph] textarea{white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;overscroll-behavior:contain}
 #workspace .document-inline-text textarea[hidden]{display:none}
 .document-inline-text-status{
   position:absolute;z-index:6;left:10px;bottom:10px;padding:5px 8px;background:#252525;color:#f2c9a7;border-radius:4px;
