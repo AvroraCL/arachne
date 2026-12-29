@@ -127,9 +127,13 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     stage.style.backgroundPosition=`${pose.x}px ${pose.y}px`;zoomValue.textContent=Math.round(pose.scale*100)+'%';
     clearTimeout(poseTimer);poseTimer=setTimeout(rememberPose,160);
   }
+  // Project history does not store UI selections. Match only transitions between
+  // the exact node IDs before and after an insertion in this editor and material.
+  const insertions=new Map();
+  const nodeIds=graph=>JSON.stringify(graph.nodes.map(n=>n.id));
   function loadPose(project){
     if(project===poseProject)return false;
-    rememberPose();poseProject=project;pose={x:16,y:10,scale:1};cursor=null;selection=new Set();selected=null;
+    insertions.clear();rememberPose();poseProject=project;pose={x:16,y:10,scale:1};cursor=null;selection=new Set();selected=null;
     if(initialView?.pose&&!loadPose.applied){
       pose={...initialView.pose};collapsed=!!initialView.collapsed;loadPose.applied=true;return !!pose.autoStack;
     }
@@ -350,9 +354,16 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     pose=fitNodeView(nodeBoxes(nodes,240),stage.clientWidth,stage.clientHeight,pose,true);
     syncPose();
   }
+  async function commitInsertion({graph:next,selection:ids}){
+    const owner=poseProject,from=nodeIds(graph),before={selection,selected};
+    if(!await commit(next)||disposed||owner!==poseProject||!ids.every(id=>graph?.nodes.some(n=>n.id===id)))return;
+    select(ids);reveal(ids);
+    insertions.set(nodeIds(graph),{from,before,after:{selection,selected}});
+    if(insertions.size>50)insertions.delete(insertions.keys().next().value);
+  }
   async function cloneSelection(){
     if(!allowed()||!graph)return;
-    try{const result=duplicateMaterialNodes(graph,selection,read().paint.assets);select(result.selection);if(await commit(result.graph))reveal(result.selection);}catch(e){showError(e);}
+    try{const result=duplicateMaterialNodes(graph,selection,read().paint.assets);await commitInsertion(result);}catch(e){showError(e);}
   }
   function copySelection(cutGraph=null){
     if(!graph||!selection.size||target?.world)return false;
@@ -377,7 +388,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
       if(disposed)return;
       if(!originCurrent(target)||!allowed())throw Error('工程已变化，请在当前工程重新粘贴');
       const result=pasteMaterialNodes(graph,parseMaterialClipboard(text),read().paint.assets,at||{x:(stage.clientWidth/2-pose.x)/pose.scale,y:(50-pose.y)/pose.scale});
-      select(result.selection);if(await commit(result.graph))reveal(result.selection);
+      await commitInsertion(result);
     }catch(e){showError(e);}
   }
   function editCommand(name){
@@ -679,7 +690,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     if(next===key||gesture||writing){controls();return;}
     contextMenu.close();addMenu.close();if(armedWire)armWire(null);
     cancelAnimationFrame(queuedFrame);exitSolo();
-    const previousOrigin=origin;
+    const previousOrigin=origin,previous=key&&graph;
     key=next;target=resource;nodeTypes=target?.world?worldTypes:target?.library?libraryNodeTypes(target.library):materialNodeTypes;
     const original=doc?.source?.material;
     const owner=target?.name||(original==='f_16xl'&&doc.source.format!=='glb'?'示例模型':original)||'';
@@ -708,6 +719,12 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     setup=!!graph?.nodes.some(n=>n.id==='source-mapping'&&n.type==='mapping');
     sourceView=setup?sourceNodeView(graph,source?null:target?.slot?doc.paint.textureSets[target.name]:doc.paint,source):null;
     if(sourceView)graph=sourceView.graph;
+    if(previous&&graph&&insertions.size&&previous.nodes.length!==graph.nodes.length){
+      const from=nodeIds(previous),to=nodeIds(graph);
+      const undo=insertions.get(from),redo=insertions.get(to);
+      const restore=undo?.from===to?undo.before:redo?.from===from?redo.after:null;
+      if(restore)({selection,selected}=restore);
+    }
     stage.classList.toggle('shader-setup',setup);
     selection=new Set([...selection].filter(id=>graph?.nodes.some(n=>n.id===id)));if(!selection.has(selected))selected=[...selection].at(-1)||null;draw();
     const implicitTopologyChanged=!selectedGraph&&hadPaint!==stackType(graph)&&
@@ -750,8 +767,8 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     if(!type||!allowed())return;
     try{
       const next=structuredClone(graph),position=vacantMaterialPosition(next.nodes,at||{x:(stage.clientWidth/2-pose.x)/pose.scale,y:(60-pose.y)/pose.scale},sizes());
-      const node=makeNode(type,position.x,position.y);next.nodes.push(node);select([node.id]);
-      if(await commit(next))reveal([node.id]);
+      const node=makeNode(type,position.x,position.y);next.nodes.push(node);
+      await commitInsertion({graph:next,selection:[node.id]});
     }catch(e){showError(e);}
   }
   function removeSelection(){if(!allowed()||!canRemove())return;try{void commit(removeMaterialNodes(graph,selection,read().paint.assets));}catch(e){showError(e);}}

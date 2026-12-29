@@ -23,6 +23,7 @@ await withTransferBrowser(tmp.path,project.id,async({page,until,serverRead})=>{
   };
   const title=id=>stage.locator(`[data-node="${id}"] .shader-node-title`);
   const chosen=()=>stage.locator('.shader-node.selected').evaluateAll(nodes=>nodes.map(n=>n.dataset.node).sort());
+  const active=()=>stage.locator('.shader-node[data-active]').getAttribute('data-node');
   const press=async key=>{await stage.focus();await page.keyboard.press(key);};
   await press('Control+Space');await press('Home');
   const group=stage.locator('.shader-group-title'),both=['pattern','stretch'];
@@ -62,5 +63,33 @@ await withTransferBrowser(tmp.path,project.id,async({page,until,serverRead})=>{
   await press('Control+z');
   await until(async()=>JSON.stringify((await serverRead()).paint.materialGraph)===JSON.stringify(before.paint.materialGraph),'撤销整组选中移动');
   assert.deepEqual(await chosen(),both);
+  await editor.locator('.shader-add:enabled').waitFor();
+  const originalActive=await active();
+  await page.route('**/paint/commands',route=>route.fulfill({
+    status:400,json:{error:'节点副本未保存'}
+  }),{times:1});
+  await press('Shift+d');
+  await editor.locator('.shader-error[data-tone=error]').waitFor();
+  await snapshot('duplicate-rejected');
+  assert.deepEqual(await chosen(),both,'a failed duplicate must retain the source selection');
+  assert.equal(await active(),originalActive);
+  assert.equal((await serverRead()).revision,moved.revision+1);
+  await press('Shift+d');
+  await group.nth(1).waitFor();
+  await snapshot('duplicate-success');
+  const copies=await chosen(),copyActive=await active(),duplicated=await serverRead();
+  assert.equal(copies.length,2);
+  assert.ok(copies.every(id=>!both.includes(id)));
+  await press('Control+z');await group.nth(1).waitFor({state:'detached'});
+  await snapshot('duplicate-undo');
+  assert.deepEqual(await chosen(),both,'undo must restore the source selection');
+  assert.equal(await active(),originalActive);
+  assert.deepEqual((await serverRead()).paint.materialGraph,before.paint.materialGraph);
+  await press('Control+Shift+z');await group.nth(1).waitFor();
+  await snapshot('duplicate-redo');
+  assert.deepEqual(await chosen(),copies,'redo must reselect both copies');
+  assert.equal(await active(),copyActive);
+  assert.deepEqual((await serverRead()).paint.materialGraph,duplicated.paint.materialGraph);
+  console.log('PASS M-01 failed duplicate, undo and redo restore the correct nodes');
 });
 console.log('PASS M-01 plain click, selective delete, Shift group toggles, click jitter, multi-drag and undo');
