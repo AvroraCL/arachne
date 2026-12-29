@@ -50,8 +50,10 @@ fn verify_png(path: &Path, length: u64) -> Result<()> {
         crate::asset_png::upload::check_size(&mut input, length)?;
         input.rewind()?;
     }
-    let mut decoder = png::Decoder::new(BufReader::new(file));
+    let mut decoder = png::Decoder::new(BufReader::with_capacity(64 * 1024, file));
     decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
+    decoder.ignore_checksums(false);
     let header = decoder.read_header_info().map_err(|_| UNREADABLE)?;
     size(header.width, header.height)?;
     let mut image = decoder.read_info().map_err(|_| UNREADABLE)?;
@@ -59,9 +61,9 @@ fn verify_png(path: &Path, length: u64) -> Result<()> {
     if info.animation_control.is_some_and(|control| control.num_frames != 1 || info.frame_control.is_none()) {
         return Err(SINGLE_FRAME.into());
     }
-    if large {
-        while image.next_row().map_err(|_| UNREADABLE)?.is_some() {}
-    }
+    // finish() skips unread image data. Even a tiny, CRC-correct PNG can
+    // contain a short frame or an invalid scanline filter.
+    while image.next_row().map_err(|_| UNREADABLE)?.is_some() {}
     image.finish().map_err(|_| UNREADABLE)?;
     Ok(())
 }
@@ -312,6 +314,21 @@ mod tests {
     use super::*;
     use crate::document_png::glb_png_rgba;
     use image_webp::{ColorType as WebpColor, WebPEncoder};
+
+    #[test]
+    fn small_png_requires_all_scanlines_even_with_valid_chunk_checksums() {
+        let path = std::env::temp_dir().join(format!("arachne-short-map-{}.png", std::process::id()));
+        let mut info = png::Info::with_size(1, 1);
+        info.color_type = ColorType::Rgba;
+        let mut bytes = crate::document_png::encode(info, false, |_| &[1, 2, 3, 4]).unwrap();
+        bytes[20..24].copy_from_slice(&2_u32.to_be_bytes());
+        let crc = crc32fast::hash(&bytes[12..29]);
+        bytes[29..33].copy_from_slice(&crc.to_be_bytes());
+        fs::write(&path, &bytes).unwrap();
+        let result = verify_png(&path, bytes.len() as u64);
+        fs::remove_file(path).unwrap();
+        assert_eq!(result.unwrap_err().to_string(), UNREADABLE);
+    }
 
     #[test]
     fn material_batch_keeps_png_bytes_and_webp_profile_while_applying_orientation() {
