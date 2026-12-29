@@ -229,20 +229,43 @@ def shape_pixels(surface,layer,color,coordinates):
     hx,hy=width/2,height/2
     radius=min(shape['cornerRadius'],hx,hy)
     scale=layer['scale']/max(width,height)
-    aa=max(.001,1/(surface.nominal_size*scale*min(map(abs,layer['stretch']))))
+    sx,sy=(surface.nominal_size*abs(scale*n) for n in layer['stretch'])
+    axis_box=shape['kind']=='rectangle' and not radius and layer['rotation']%90==0
+
+    def projected_width(nx,ny):
+        # A unit normal transforms by the inverse transpose of the
+        # placement. Rotation does not affect the length of that vector.
+        if sx==sy:
+            return max(.001,1/sx)
+        length=np.hypot(nx,ny)
+        return np.divide(np.hypot(nx/sx,ny/sy),length,out=np.full_like(length,1/sy),where=length>0)
+
+    def overlap(center,half):
+        return np.clip(np.minimum(center+.5,half)-np.maximum(center-.5,-half),0,1)
+
     sw=shape['strokeWidth'] if shape['stroke'] else 0
     blank=np.zeros(3,np.float32)
     fill=color(shape['fill']) if shape['fill'] else blank
     stroke=color(shape['stroke']) if sw else blank
     for ids,x,y in coordinates:
-        if shape['kind']=='rectangle':
-            x,y=np.abs(x)-hx+radius,np.abs(y)-hy+radius
-            distance=np.minimum(np.maximum(x,y),0)+np.hypot(np.maximum(x,0),np.maximum(y,0))-radius
+        if axis_box:
+            # Intersect the pixel square with the outer and inner boxes.
+            def coverage(inset):
+                return (overlap(x*sx,(hx-inset)*sx)*overlap(y*sy,(hy-inset)*sy)).astype(np.float32)
+            outer=coverage(0)
+            inner=coverage(sw) if sw else outer
         else:
-            x,y=x/hx,y/hy
-            distance=(x*x+y*y-1)/np.maximum(2*np.hypot(x/hx,y/hy),1e-8)
-        outer=np.clip(.5-distance/aa,0,1).astype(np.float32)
-        inner=np.clip(.5-(distance+sw)/aa,0,1).astype(np.float32) if sw else outer
+            if shape['kind']=='rectangle':
+                x,y=np.abs(x)-hx+radius,np.abs(y)-hy+radius
+                distance=np.minimum(np.maximum(x,y),0)+np.hypot(np.maximum(x,0),np.maximum(y,0))-radius
+                corner=(x>0)&(y>0)
+                aa=projected_width(np.where(corner,x,x>y),np.where(corner,y,y>=x))
+            else:
+                x,y=x/hx,y/hy
+                distance=(x*x+y*y-1)/np.maximum(2*np.hypot(x/hx,y/hy),1e-8)
+                aa=projected_width(x/hx,y/hy)
+            outer=np.clip(.5-distance/aa,0,1).astype(np.float32)
+            inner=np.clip(.5-(distance+sw)/aa,0,1).astype(np.float32) if sw else outer
         edge=outer-inner
         face=inner if shape['fill'] else np.zeros_like(inner)
         alpha=edge+face

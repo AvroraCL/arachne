@@ -514,6 +514,30 @@ test('8K half-pixel brush makes a continuous hairline and stays sampleable after
   assert.deepEqual(read(4100,true),expected);
 });
 
+test('stretched pen strokes and thin rectangles match analytic pixel overlap in both axes at 8K',()=>{
+  for(const rotation of [0,90])for(const shift of [.25,.5,.75])for(const path of [false,true]){
+    const paint={layers:[],assets:{}},documentId='art',revision=1;
+    const edit=op=>imageDocumentOperation(paint,{op:'image',documentId,...op});
+    edit({action:'create',patch:{width:8192,height:128,bitDepth:16}});
+    const shape=path?{kind:'path',width:32,height:32,cornerRadius:0,stroke:'#ff0000',strokeWidth:.0625,
+      fill:null,geometry:{closed:false,anchors:[{point:[.5,0]},{point:[.5,1]}]}}:
+      {kind:'rectangle',width:1,height:1,cornerRadius:0,fill:'#ff0000',stroke:null,strokeWidth:0};
+    edit({action:'addLayer',kind:'shape',layerId:'ink',patch:{shape,rotation,
+      x:.5+(rotation?0:shift/8192),y:.5+(rotation?shift/8192:0),
+      scale:(path?32:1)/4096,stretch:path?[-8,.125]:[-.125,4]}});
+    const input=imageNativeRegionInput({paint,revision},{documentId,revision,
+      nativeRegion:[4092,61,8,6],sampleScope:'merged',exactSample:true});
+    const raw=execFileSync(paintToolsExecutable(),['image-preview'],{input:JSON.stringify(input)});
+    assert.equal(raw[0],78);
+    const half=path?.5:.125;
+    for(let row=0;row<6;row++)for(let col=0;col<8;col++){
+      const n=rotation?row-3:col-4;
+      const overlap=Math.max(0,Math.min(n+1,shift+half)-Math.max(n,shift-half));
+      assert.equal(raw[1+(row*8+col)*4+3],Math.round(255*overlap),[shape.kind,rotation,shift,col,row].join('/'));
+    }
+  }
+});
+
 function nativeSelectionBoard(){
   const paint={layers:[],assets:{}};
   const origin={documentId:'art',revision:1},doc={paint,revision:1};
