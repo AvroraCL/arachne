@@ -26,6 +26,9 @@ export function quickMask(options){
   overlay.className='drawing-mask-tint';cursor.className='drawing-mask-tip';cursor.hidden=true;
   surface.append(overlay,cursor);
   const ctx=overlay.getContext('2d'),initial=base.getContext('2d');
+  // Preview segments overlap at joins. Keep finished strokes as full paths so
+  // cancellation and history restore identical antialiased edges.
+  const committed=base.cloneNode().getContext('2d');
   const red='#d12a31';
   let protect=!!original,settings=quickMaskTip(doc,brush.uvRadius),active=null;
   const select=button('选入',()=>setProtect(false)),exclude=button('保护',()=>setProtect(true));
@@ -35,13 +38,17 @@ export function quickMask(options){
   size.setAttribute('aria-label','蒙版半径');
   size.onchange=()=>{settings=quickMaskTip(doc,size.valueAsNumber||settings.radius);size.value=settings.radius;};
   label.append('半径 ',size,' px');bar.append(select,exclude,label,undo,again);
-  const update=()=>{undo.disabled=!strokes.length;again.disabled=!redo.length;};
+  function update(){
+    undo.disabled=!!active||!strokes.length;again.disabled=!!active||!redo.length;
+    confirm.disabled=!!active;
+    info.textContent=active?'Esc 取消当前笔触':'红色为保护区域，X 切换';
+  }
   function setProtect(value){
     protect=value;select.setAttribute('aria-pressed',String(!value));exclude.setAttribute('aria-pressed',String(value));
   }
   function local([x,y]){return [(x-l)/(r-l)*overlay.width,(y-t)/(b-t)*overlay.height];}
   const tipWidth=gridRadius=>gridRadius*1.6*overlay.width/((r-l)*4096);
-  function draw(stroke,points=stroke.points){
+  function draw(ctx,stroke,points=stroke.points){
     ctx.save();ctx.globalCompositeOperation=stroke.protect?'source-over':'destination-out';
     ctx.strokeStyle=ctx.fillStyle=red;ctx.lineCap=ctx.lineJoin='round';
     const width=tipWidth(stroke.radius);
@@ -51,10 +58,14 @@ export function quickMask(options){
     else{ctx.moveTo(...local(points[0]));for(let i=1;i<points.length;i++)ctx.lineTo(...local(points[i]));ctx.stroke();}
     ctx.restore();
   }
-  function redraw(){
-    ctx.clearRect(0,0,overlay.width,overlay.height);ctx.drawImage(base,0,0);
-    for(const stroke of strokes)draw(stroke);
+  function restore(){
+    ctx.globalCompositeOperation='copy';ctx.drawImage(committed.canvas,0,0);
     update();
+  }
+  function redraw(){
+    committed.globalCompositeOperation='copy';committed.drawImage(base,0,0);
+    for(const stroke of strokes)draw(committed,stroke);
+    restore();
   }
   function travel(from,to){
     if(!active&&from.length){to.push(from.pop());redraw();dialog.focus({preventScroll:true});}
@@ -69,7 +80,7 @@ export function quickMask(options){
     const stroke={radius:settings.gridRadius,
       points:[point(e)],opacity:255,protect:protect!==e.altKey};
     active={id:e.pointerId,stroke};surface.setPointerCapture(e.pointerId);
-    draw(stroke);tip(e);e.preventDefault();
+    draw(ctx,stroke);tip(e);update();e.preventDefault();
   };
   surface.onpointermove=e=>{
     tip(e);
@@ -77,16 +88,27 @@ export function quickMask(options){
     const p=point(e),{stroke}=active,last=stroke.points.at(-1);
     if(Math.hypot(p[0]-last[0],p[1]-last[1])*4096<.5)return;
     if(stroke.points.length>=8192)stroke.points=stroke.points.filter((_,i)=>i%2===0);
-    stroke.points.push(p);draw(stroke,[last,p]);
+    stroke.points.push(p);draw(ctx,stroke,[last,p]);
   };
   surface.onpointerleave=()=>{cursor.hidden=true;};
   surface.onpointerup=e=>{
     if(active?.id!==e.pointerId)return;
-    surface.onpointermove(e);strokes.push(active.stroke);active=null;redo.length=0;update();
+    surface.onpointermove(e);draw(committed,active.stroke);
+    strokes.push(active.stroke);active=null;redo.length=0;restore();
   };
-  surface.onlostpointercapture=()=>{if(active){active=null;redraw();}};
+  function cancelStroke(){
+    if(!active)return;
+    const {id}=active;active=null;
+    if(surface.hasPointerCapture(id))surface.releasePointerCapture(id);
+    cursor.hidden=true;restore();
+  }
+  surface.onlostpointercapture=surface.onpointercancel=e=>{if(active?.id===e.pointerId)cancelStroke();};
+  window.addEventListener('blur',cancelStroke,{signal:life});
   dialog.addEventListener('keydown',e=>{
     const key=e.key.toLowerCase();
+    if(active&&(key==='escape'||(e.metaKey||e.ctrlKey)&&key==='z')){
+      e.preventDefault();e.stopPropagation();cancelStroke();return;
+    }
     if(active&&(key==='q'||key==='enter')){e.preventDefault();return;}
     if(e.target===size||e.altKey)return;
     if((e.metaKey||e.ctrlKey)&&key==='z'){e.preventDefault();(e.shiftKey?again:undo).click();}
@@ -96,7 +118,7 @@ export function quickMask(options){
   });
   initial.fillStyle=red;initial.fillRect(0,0,base.width,base.height);
   setProtect(protect);update();confirm.disabled=!!original;
-  info.textContent='红色为保护区域，X 切换';ui.show();
+  ui.show();
   if(!original){redraw();return;}
   info.textContent='正在读取选区…';
   const {outline,...region}=original;
@@ -112,6 +134,6 @@ export function quickMask(options){
     for(let i=0;i<pixels.data.length;i+=4){
       const data=pixels.data;data[i]=209;data[i+1]=42;data[i+2]=49;data[i+3]=255-data[i+3]/.58;
     }
-    initial.putImageData(pixels,0,0);redraw();confirm.disabled=false;info.textContent='红色为保护区域，X 切换';
+    initial.putImageData(pixels,0,0);redraw();
   })().catch(error=>{if(!life.aborted)info.textContent=error.message;});
 }

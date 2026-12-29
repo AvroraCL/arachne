@@ -154,13 +154,32 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data,
     const plane=mask.locator('.drawing-overlay-surface');
     const bounds=await plane.boundingBox();
     assert.ok(Math.abs(bounds.x-box.x)<2&&Math.abs(bounds.width-box.width)<2);
+    const maskUndo=mask.getByRole('button',{name:'撤销'}),maskRedo=mask.getByRole('button',{name:'重做'});
+    const tint=()=>mask.locator('.drawing-mask-tint').evaluate(c=>c.toDataURL());
+    async function interruptMask(interrupt){
+      const before=await tint();
+      await page.mouse.move(x,y+92);await page.mouse.down();
+      await page.mouse.move(x+125,y+110,{steps:4});
+      assert.ok(before!==await tint());
+      await interrupt();await page.mouse.up();
+      assert.ok(await mask.isVisible(),'cancelling a stroke must keep Quick Mask open');
+      assert.ok(before===await tint(),'cancelled stroke must restore the previous mask');
+    }
+    await interruptMask(()=>page.evaluate(()=>window.dispatchEvent(new Event('blur'))));
+    assert.ok(await maskUndo.isDisabled());
     await page.mouse.move(x,y);await page.mouse.down();
     await page.mouse.move(x+130,y+32,{steps:12});await page.mouse.up();
-    await mask.getByRole('button',{name:'撤销'}).click();
-    await mask.getByRole('button',{name:'重做'}).click();
+    await interruptMask(async()=>{await shot('drawing-mask-stroke');await key('Escape');});
+    const finishedMask=await tint();
+    await maskUndo.click();
+    await interruptMask(()=>key(mod+'+z'));
+    assert.ok(await maskUndo.isDisabled());
+    await maskRedo.click();
+    assert.ok(finishedMask===await tint(),'redo must keep the exact finished mask');
     await shot('drawing-mask');
     const sampled=page.waitForResponse(r=>r.url().endsWith('/image-select'));
     await key('q');const result=await sampled;
+    assert.equal(result.request().postDataJSON().strokes.length,1);
     const output=await result.json();
     assert.ok(result.ok(),JSON.stringify(output).slice(0,180));
     assert.ok(output.selection.coverage);
