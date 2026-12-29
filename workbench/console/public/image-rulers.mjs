@@ -297,13 +297,15 @@ export function createImageRulers({
     guidesLayer.hidden = !show;
     if (!show) return;
     const list = docGuides(false);
-    const activeGuides = drag?.kind === 'guide' && drag.isNew
-      ? [...list, drag.guide]
-      : list;
+    // A workspace snapshot or snap query during a drag must see only
+    // committed guides. Render the tentative position separately.
+    const draft = drag?.kind === 'guide' ? drag.guide : null;
+    const activeGuides = draft && drag.isNew ? [...list, draft] : list;
     const interactive = !guidesLocked && ['move', 'orbit'].includes(getMode?.());
     guidesLayer.toggleAttribute('data-guides-interactive', interactive);
     guidesLayer.replaceChildren();
-    for (const guide of activeGuides) {
+    for (const saved of activeGuides) {
+      const guide = saved.id === draft?.id ? draft : saved;
       const isH = guide.axis === 'h';
       const segment = guideLine(m, guide);
       if (!segment) continue;
@@ -380,8 +382,8 @@ export function createImageRulers({
 
   function startGuideDrag(event, guide, isNew) {
     const m = docMetrics();
-    if (!m) return;
-    drag = {kind: 'guide', board: getDocumentId?.(), pointerId: event.pointerId, guide, isNew, initialAxis: guide.axis, originalPos: guide.pos};
+    if (!m || drag) return;
+    drag = {kind: 'guide', board: getDocumentId?.(), pointerId: event.pointerId, guide: {...guide}, isNew, initialAxis: guide.axis};
     stage.setAttribute('data-guide-dragging', guide.axis);
     updateGuideDrag(event);
     window.addEventListener('pointermove', onWindowPointerMove, {signal});
@@ -419,29 +421,25 @@ export function createImageRulers({
     window.removeEventListener('pointercancel', onWindowPointerCancel);
     if (!current || current.kind !== 'guide') return;
     const m = docMetrics();
-    const list = docGuides(true);
     if (cancelled || !m || current.board !== getDocumentId?.()) {
-      if (!current.isNew) {
-        current.guide.axis = current.initialAxis;
-        current.guide.pos = current.originalPos;
-      }
       paintNow();
       return;
     }
+    const list = docGuides(true);
+    const index = list.findIndex(g => g.id === current.guide.id);
     const overRuler = current.guide.axis === 'h'
       ? (event.clientY - m.rect.top) < RULER_SIZE || (event.clientY - m.rect.top) > m.rect.height
       : (event.clientX - m.rect.left) < RULER_SIZE || (event.clientX - m.rect.left) > m.rect.width;
     if (overRuler) {
-      if (!current.isNew) {
-        const idx = list.findIndex(g => g.id === current.guide.id);
-        if (idx >= 0) list.splice(idx, 1);
+      if (index >= 0) {
+        list.splice(index, 1);
         persist();
       }
-    } else {
+    } else if (current.isNew || index >= 0) {
       if (current.isNew) {
         guidesVisible = true;
         list.push(current.guide);
-      }
+      } else list[index] = current.guide;
       persist();
     }
     paintNow();
@@ -449,7 +447,7 @@ export function createImageRulers({
 
   function startOriginDrag(event) {
     const m = docMetrics();
-    if (!m) return;
+    if (!m || drag) return;
     drag = {kind: 'origin', board: getDocumentId?.(), pointerId: event.pointerId};
     originGuide.hidden = false;
     updateOriginDrag(event);
@@ -514,11 +512,18 @@ export function createImageRulers({
     else if (drag.kind === 'origin') finishOriginDrag(event, true);
   }
 
+  function cancelDrag() {
+    if (!drag) return;
+    cursorStage = null;
+    onWindowPointerCancel(drag);
+  }
+
+  window.addEventListener('blur', cancelDrag, {signal});
   window.addEventListener('keydown', event => {
     if (!drag || event.key !== 'Escape') return;
     event.preventDefault();
     event.stopPropagation();
-    onWindowPointerCancel(drag);
+    cancelDrag();
   }, {signal, capture: true});
 
   function addCenterGuides() {
@@ -718,7 +723,11 @@ export function createImageRulers({
     clearGuides,
     addCenterGuides,
     layout: schedulePaint,
-    sync: schedulePaint,
+    sync() {
+      if (drag && drag.board !== getDocumentId?.()) cancelDrag();
+      schedulePaint();
+    },
+    cancelDrag,
     isDragging: () => !!drag,
     getState,
     dispose() {

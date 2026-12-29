@@ -2801,7 +2801,7 @@ export function createDocumentEditor(ctx,bridge){
       if(shown===visible)return;
       shown=visible;live.setVisible(visible);
       uvGuide.sync();
-      if(!visible){cancelClipboardRead();stopAdjustmentPick();sampler.cancel();edgeTool.cancel();penTool.cancelDrag();canvasText.cancel();bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();moveTool.cancel();warpTool.cancel();}
+      if(!visible){cancelClipboardRead();rulers.cancelDrag();stopAdjustmentPick();sampler.cancel();edgeTool.cancel();penTool.cancelDrag();canvasText.cancel();bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();moveTool.cancel();warpTool.cancel();}
       if(visible)sync();
     },
     dispose(){disposed=true;clipboardRead=null;host.removeAttribute('data-mask-shortcut');clearClipboardNotice();stopAdjustmentPick();exportRequest?.abort();exportMenu.dispose();unsub();stopClipboard();bucketTool.cancel();gradientTool.cancel();cloneTool.dispose();shapeTool.cancel();moveTool.dispose();warpTool.cancel();imageView.dispose();life.abort();painter.dispose();brushBinding.dispose();selection.dispose();brushTiles.dispose();live.dispose();uvGuide.dispose();rulers.dispose();resize.disconnect();stripResize.disconnect();},setPaintMode(next){setMode(next);}};
