@@ -929,12 +929,20 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     if(!manualClip&&pose?.some(p=>p.kind==='object'||p.binding))return worldBounds?.capturePose();
   }
   function updateDepthRange(depth=worldBounds?.depth){
-    if(!model||modelBounds.isEmpty())return;
+    if(!model)return;
     camera.updateMatrixWorld();
     camera.getWorldDirection(depthForward);
     const p=camera.projectionMatrix.elements;
     const cornerCosine=camera.isPerspectiveCamera?1/Math.hypot(1,1/p[0],1/p[5]):0;
-    const range=manualClip??depth(camera.position,depthForward,camera.isOrthographicCamera,cornerCosine);
+    // No mesh depth is available after deleting the last object. Keep the
+    // grid and orbit pivot in range, then include visible helpers as usual.
+    let range=manualClip;
+    if(!range){
+      if(modelBounds.isEmpty()){
+        const far=Math.max(200,camera.position.length()*2,controls.target.length()*2);
+        range={near:camera.isOrthographicCamera?-far:.001,far};
+      }else range=depth(camera.position,depthForward,camera.isOrthographicCamera,cornerCosine);
+    }
     if(range){
       let {near,far}=range;
       const expanded=!manualClip&&sceneHelpers?.expandDepthRange(camera,depthForward,near,far);
@@ -1551,7 +1559,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     refreshBatches(model);
     measureModelBounds(model);
     modelBounds.getCenter(center);
-    radius=Math.max(modelBounds.getSize(new THREE.Vector3()).length()*.5,.001);
+    radius=modelBounds.isEmpty()?1:Math.max(modelBounds.getSize(new THREE.Vector3()).length()*.5,.001);
     environment.setCustomLighting(lighting);
     environment.sync();
     refreshSceneHelpers();
@@ -1744,8 +1752,11 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       const root=previewModel||model,parts=[];
       root.updateWorldMatrix(true,true);
       root.traverse(object=>{if(object.geometry)parts.push(object);});
-      if(!parts.length)box.set(new THREE.Vector3(-1,-1,-1),new THREE.Vector3(1,1,1));
-      else updateModelWorldBounds(parts,box);
+      if(parts.length)updateModelWorldBounds(parts,box);
+      if(box.isEmpty()){
+        box.set(new THREE.Vector3(-1,-1,-1),new THREE.Vector3(1,1,1));
+        sceneHelpers?.expandBounds(box);
+      }
     }
     const cameraFrame=fitModelBoundsGeometry(box,direction,upVector,host.clientWidth,host.clientHeight,camera.fov||38);
     if(!cameraFrame)return;
