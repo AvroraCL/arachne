@@ -1364,8 +1364,10 @@ export function createPaintModeling(report, project = {}) {
     const snap=project.snapping?.();
     gizmo.setRotationSnap(snap?.enabled?THREE.MathUtils.degToRad(snap.rotate):null);
     gizmo.setScaleSnap(snap?.enabled?snap.scale:null);
+    // A repeated axis can switch spaces after the preview has started.
+    // F9 and the gesture need the same pre-transform local orientation.
     gesture = {targets:selectionTargets(),inverse:pivot.matrixWorld.clone().invert(),delta:identity.clone(),
-      start:pivot.position.clone(),axes:modelOrientation(object,orientation),snap};
+      start:pivot.position.clone(),localFrame:modelOrientation(object,'local'),snap};
     try{gesture.captured=captureEdit(gesture.targets,true);}
     catch(e){gesture=null;error=e.message;notify();return false;}
     if(gesture.captured.proportional?.wheel){
@@ -1417,7 +1419,7 @@ export function createPaintModeling(report, project = {}) {
     if(gesture.keyboard&&!cancel)updateKeyboardTransform();
     const {targets,captured,delta,keyboard,events,guides=[],duplicate,recording} = gesture;
     const space=keyboard?.describe().orientation??orientation;
-    const frame={kind:tool,center:gesture.center??gesture.start,space,basis:space==='local'?gesture.axes:worldAxes};
+    const frame={kind:tool,center:gesture.center??gesture.start,space,basis:space==='local'?gesture.localFrame:worldAxes};
     if(gesture.frame!=null)cancelAnimationFrame(gesture.frame);
     gesture.snapper?.dispose();
     gesture.wheel?.abort();
@@ -1564,7 +1566,7 @@ export function createPaintModeling(report, project = {}) {
       tool=next;gizmo.setMode(next);if(!startTransform())return false;
     }
     gesture.center=selectionCenter();gesture.guides=[];gesture.initialPointer=pointer;
-    gesture.keyboard=createModelTransform({tool:next,pivot:gesture.center,snap:project.snapping?.(),orientation,localFrame:modelOrientation(object,'local'),camera:context.getCamera(),rect,pointer});
+    gesture.keyboard=createModelTransform({tool:next,pivot:gesture.center,snap:project.snapping?.(),orientation,localFrame:gesture.localFrame??modelOrientation(object,'local'),camera:context.getCamera(),rect,pointer});
     const events=gesture.events=new AbortController(),signal=events.signal;
     gizmo.detach();gizmo.enabled=false;context.canvas.focus({preventScroll:true});
     const stop=event=>{event.preventDefault();event.stopImmediatePropagation();};
