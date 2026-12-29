@@ -285,9 +285,14 @@ function receiveMaterialFiles(req,id,{revision,maxBytes,sizeError,formatError,fi
     const doc=read(id);
     if(doc.workflowType!==PAINT)throw Error('请选择涂装工程');
     if(doc.revision!==revision)throw Object.assign(Error('工程修订已变化'),{status:409,currentRevision:doc.revision});
+    // A registered UDIM sequence uses the multi-page intake budget. Keep
+    // the smaller file count for ordinary uploads and material relinking.
+    const tiled=stroke?.tiles!=null;
+    const limit=stroke?.edits?384:tiled?100:fileLimit;
     const {image:images}=await stageMultipartUpload(parts,scratch,
-      req.headers['content-type'],'material',stroke?.edits?384:fileLimit,formatError,maxBytes,sizeError);
-    const files=planFileUpload({operation:'materialFiles',images,layered:!!stroke?.edits});
+      req.headers['content-type'],'material',limit,formatError,maxBytes,sizeError);
+    if(tiled&&images.length>limit)throw Error('最多 100 个瓦片');
+    const files=planFileUpload({operation:'materialFiles',images,layered:tiled||!!stroke?.edits});
     return importPaintMaps(id,revision,files,scratch,stroke);
   },projectDir(id));
 }

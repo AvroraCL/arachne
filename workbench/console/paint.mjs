@@ -1755,6 +1755,14 @@ export async function importPaintMaps(id,revision,files,scratch,stroke=null){
   const before=read(id);
   if(before.revision!==revision)throw revisionError(before);
   const manifest=path.join(scratch,'maps.json');
+  // Resolve user-confirmed filenames before decoding any image. Do not
+  // allow a duplicate, an out-of-order sequence or a hidden 101st tile.
+  if(stroke?.tiles!=null){
+    const layout=textureLayout(before,stroke.slot);
+    const numbers=tileFiles(files);
+    if(stroke.tiles!==numbers.join(','))throw Error('瓦片导入编号不匹配');
+    if(new Set([...layout.tiles.map(t=>t.number),...numbers]).size>100)throw Error('最多 100 个瓦片');
+  }
   if(stroke?.edits)files=tileUploads(textureLayout(before,stroke.slot),stroke.edits,files);
   await fsp.writeFile(manifest,JSON.stringify({files,existing:before.paint.assets}),{flag:'wx'});
   const {uploaded,entries,install,changed}=await runAssetIntake(['prepare-material-maps',manifest,'--owned']);
