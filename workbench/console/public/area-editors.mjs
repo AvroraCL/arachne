@@ -1895,8 +1895,7 @@ export function registerAreaEditors(registry,bridge){
         if(['object','edit','sculpt','retopo'].includes(mode)){
           const requested=selectedElement;
           modeler.open(viewport.modelingContext(),project.document.id);
-          modeler.setMode(mode==='retopo'?'sculpt':mode);
-          if(!modelState?.elements.includes(requested))modeler.setElement(requested);
+          modeler.setMode(mode==='retopo'?'sculpt':mode,requested);
           modeler.setTool(tool.value);modeler.setOrientation(orientation.value);modeler.setPivot(transformPivot.value);
         }
         else modeler.close();

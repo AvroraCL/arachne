@@ -109,13 +109,16 @@ export function createPaintModeling(report, project = {}) {
     return JSON.stringify(meshes.map(mesh=>[ownerOf(mesh)?.userData.modelingId,
       mesh.userData.original.userData.modelingPrimitive,mesh.geometry.attributes.position?.count,mesh.geometry.index?.count]));
   }
+  function editModeSnapshot(){
+    return mode==='edit'?{element,enabled:[...kinds()]}:null;
+  }
   function rememberSelection(model=context.modelSha256,layout){
     if(!model)return;
     const key=currentProject+':'+model;
     const hidden=sceneItems.filter(it=>visibilityState.status(objects.get(it.id))==='hidden').map(it=>it.id);
     const rows=packSelection(mode==='edit'?selected.packed():rememberedEditRows(),4);
     selections.delete(key);
-    selections.set(key,{ids:[...selectedObjects].map(o=>o.userData.modelingId),id:object?.userData.modelingId,element,rows,hidden,layout});
+    selections.set(key,{ids:[...selectedObjects].map(o=>o.userData.modelingId),id:object?.userData.modelingId,element,rows,hidden,layout,editMode:editModeSnapshot()});
     if(selections.size>16)selections.delete(selections.keys().next().value);
   }
   function recallElements(){
@@ -2045,7 +2048,7 @@ export function createPaintModeling(report, project = {}) {
       const model=source?.files?.[source.reviewSource];
       if(model)rememberSelection(model,selectionLayout());
     },
-    reselectMesh(doc){restoreSelection={...doc.meshSelection,isolatedUV:doc.isolatedUV,temporaryUV:doc.temporaryUV,projectId:doc.id,revision:doc.revision};},
+    reselectMesh(doc){restoreSelection={...doc.meshSelection,editMode:editModeSnapshot(),isolatedUV:doc.isolatedUV,temporaryUV:doc.temporaryUV,projectId:doc.id,revision:doc.revision};},
     editableTransform,beginDuplicate,beginKnife,beginSlide,
     objectLayout,
     hideUnselected,
@@ -2331,12 +2334,24 @@ export function createPaintModeling(report, project = {}) {
       return selectionCenter('median').applyQuaternion(worldAxes.clone().invert()).toArray();
     },
     toggleMode(){ if (active) this.setMode(mode === 'object' ? 'edit' : 'object'); },
-    setMode(next){
+    setMode(next,requestedElement){
       if (!active || gesture || saving || next === mode) return;
       sculpt?.dispose();sculpt=null;
       if(mode==='edit'&&object&&topologyState==='ready')rememberEditRows();
       if(mode==='edit')clearLinkedSelection();
       hiddenEditOwners.clear();
+      if(next==='edit'){
+        // Modes with zero picks cannot be inferred from the packed rows.
+        // Restore the matching mesh snapshot before topology starts loading.
+        const restored=restoreSelection?.projectId===currentProject&&restoreSelection.revision===project.read?.()?.revision
+          ?restoreSelection.editMode
+          :pendingElements?.id===object?.userData.modelingId&&pendingElements?.editMode;
+        if(restored){
+          element=restored.element;mixed=restored.enabled.length>1?new Set(restored.enabled):null;
+        }else if(requestedElement&&!kinds().has(requestedElement)){
+          element=requestedElement;mixed=null;
+        }
+      }
       mode=next;refreshDisplay();
       selected.clear();
       if(next==='edit'){

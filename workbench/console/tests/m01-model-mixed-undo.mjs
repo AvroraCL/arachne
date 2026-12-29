@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import {withUVBrowser} from './m01-uv-browser.mjs';
+
+await withUVBrowser(async({base,project,page,until})=>{
+  const read=async()=> (await fetch(base+'/api/projects/'+project)).json();
+  const original=await read();
+  await page.goto(base+'/paint.html?project='+project,{waitUntil:'domcontentloaded'});
+  await page.locator('[data-area-mode=modeling]:enabled').click({timeout:45000});
+  const area=page.locator('.editor-area[data-editor=viewport]:visible').first();
+  const view=area.locator('.editor-viewport[data-state=ready]'),canvas=view.locator('canvas').first();
+  const ready=area.getByRole('button',{name:'建模选择',exact:true});
+  const hud=area.locator('.area-header .mesh-gesture');
+  const count=async()=>Number(await view.getAttribute('data-element-count'));
+  const modes=()=>area.locator('.mesh-element-modes [aria-pressed=true]').evaluateAll(ns=>ns.map(n=>n.dataset.element));
+  const key=async k=>{await canvas.hover();await canvas.press(k);};
+  const saved=async step=>until(async()=>{
+    const doc=await read();
+    return doc.revision===original.revision+step&&await ready.isEnabled()&&doc;
+  },'网格历史 '+step);
+  const shot=async key=>{
+    if(process.env.ARACHNE_UV_PROOF)await page.screenshot({path:process.env.ARACHNE_UV_PROOF+'-history-'+key+'.png'});
+  };
+  await canvas.waitFor({timeout:45000});await canvas.click();await key('Tab');
+  await until(()=>ready.isEnabled(),'读取原拓扑');
+  await key('3');await canvas.click();await key('Shift+2');
+  const initialModes=await modes();
+  assert.deepEqual(initialModes,['edge','face']);
+  assert.equal(await count(),1);
+  await key('e');await hud.waitFor({timeout:4000});
+  await page.keyboard.type('0.5');await page.keyboard.press('Enter');await hud.waitFor({state:'hidden'});
+  const edited=await saved(1);
+  await until(async()=>await count()>0,'挤出后选面');
+  const result=await count(),post=await modes();
+  await shot('extruded');
+  await key('1');
+  const vertexCount=await count();
+  assert.ok(vertexCount>1);
+  await key('Control+z');
+  const undone=await saved(2);assert.deepEqual(undone.source.files,original.source.files);
+  await shot('undo');
+  console.log('M-01 after extrusion and undo',post,result,await modes(),await count());
+  assert.equal(await count(),1,'undo after a mode change must restore the initial selected face');
+  assert.deepEqual(await modes(),initialModes);
+  assert.deepEqual(post,initialModes,'extrusion must preserve enabled modes with no selected elements of that kind');
+  await key('Control+Shift+z');
+  const redone=await saved(3);assert.deepEqual(redone.source.files,edited.source.files);
+  await shot('redo');
+  assert.deepEqual(await modes(),['vertex']);
+  assert.equal(await count(),vertexCount);
+  console.log('PASS M-01 mixed modes and per-revision picks survive topology changes and history');
+});
