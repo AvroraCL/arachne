@@ -61,3 +61,28 @@ test('仅面保留松散边，共享边不重复，普通删除不生成线框',
   const plain=await edit(cube,remove('face',[0,4]));
   assert.equal(unpack(plain.bytes).doc.nodes[0].extras?.arachneLooseEdges,undefined);
 });
+
+test('松散边按共享端点编辑，支持连续重放和删除，拒绝不存在的边',async()=>{
+  const cube=await primitiveGlb('cube');
+  const wire=await edit(cube,{...remove('face',[0,2,4,6,8,10]),keepEdges:true});
+  const lines=result=>unpack(result.bytes).doc.nodes[0].extras?.arachneLooseEdges;
+  const patch=(mode,selected,positions)=>({type:'editLooseEdges',node:0,mode,selected,positions});
+  const moved=await edit(wire.bytes,patch('move',[0],[7,8,9]));
+  assert.equal(lines(moved).filter(v=>v===7).length,3);
+  assert.equal(lines(moved).length,72);
+  await assert.rejects(edit(moved.bytes,patch('edge',[1,1])));
+  await assert.rejects(edit(moved.bytes,patch('move',[99],[0,0,0])));
+  await assert.rejects(edit(moved.bytes,patch('move',[1],[7,8,9])),/顶点重合/);
+  const less=await edit(moved.bytes,patch('edge',[1,0]));
+  assert.equal(lines(less).length,66);
+  const corner=await edit(moved.bytes,patch('vertex',[0]));
+  assert.equal(lines(corner).length,54);
+  assert.ok(!lines(corner).includes(7));
+  const empty=await edit(wire.bytes,patch('vertex',[0,1,2,3,4,5,6,7]));
+  assert.equal(lines(empty),undefined);
+  assert.equal(empty.selection.deleted,true);
+  const hole=await edit(cube,{...remove('face',[0,4]),keepEdges:true});
+  const cleaned=await edit(hole.bytes,patch('edge',[0,1]));
+  assert.equal(lines(cleaned),undefined);
+  assert.equal(loadPart(unpack(cleaned.bytes),0).faces.size,4);
+});

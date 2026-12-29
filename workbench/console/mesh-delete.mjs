@@ -1,3 +1,4 @@
+import {looseEdges} from './public/uv-selection-geometry.mjs';
 import {spawnSync} from 'node:child_process';
 import {paintToolsExecutable} from './paint-tools.mjs';
 
@@ -10,6 +11,13 @@ export function deletionStep({operation:op,index:step,preview,beforeModifiers},c
     if(!Array.isArray(nodes)||!nodes.length||nodes.length>count||!nodes.every(valid)||new Set(nodes).size!==nodes.length)
       throw Error('请重新选择要删除的物体');
     return {type:op.type,nodes,node:nodes[0]};
+  }
+  if(op.type==='editLooseEdges'){
+    const {node,mode,selected,positions}=op;
+    if(!valid(node)||!['vertex','edge','move'].includes(mode)||!Array.isArray(selected)||!selected.length||
+       !selected.every(index)||mode==='move'&&(!Array.isArray(positions)||positions.length!==selected.length*3||!positions.every(Number.isFinite)))
+      throw Error('请重新选择松散边或顶点');
+    return {type:op.type,node,mode,selected,...mode==='move'&&{positions}};
   }
   const {node,mode,parts}=op;
   if(!valid(node)||!['vertex','edge','face'].includes(mode)||!Array.isArray(parts)||!parts.length||
@@ -59,6 +67,15 @@ export function deleteMeshParts(op,{doc,changed,hidden,part,primitiveCount,index
     for(const id of op.nodes)detach(id);
     return {object:true,deleted:true};
   }
+  if(op.type==='editLooseEdges'){
+    const item=doc.nodes[node],edges=item.extras?.arachneLooseEdges;
+    if(!edges?.length)throw Error('松散边已变化，请重新选择');
+    const next=looseEdges({edges,mode,selected:op.selected,positions:op.positions});
+    if(next.length)item.extras.arachneLooseEdges=next;
+    else delete item.extras.arachneLooseEdges;
+    if(!next.length&&item.mesh==null)return {object:true,deleted:true};
+    return {node,primitive:-1,...mode==='move'&&{vertices:op.selected}};
+  }
   const count=primitiveCount(node);
   const inputs=op.parts.map(({primitive,selected})=>{
     if(primitive>=count)throw Error('网格编号无效');
@@ -79,8 +96,9 @@ export function deleteMeshParts(op,{doc,changed,hidden,part,primitiveCount,index
     else empty.add(primitive);
   }
   if(empty.size===count){
-    detach(node,!!doc.nodes[node].extras?.arachneLooseEdges?.length);
-    return {object:true,deleted:true};
+    const keep=!!doc.nodes[node].extras?.arachneLooseEdges?.length;
+    detach(node,keep);
+    return keep?{node,primitive:-1,wireOnly:true}:{object:true,deleted:true};
   }
   // Remove empty material slots, including slots added earlier in this replay.
   if(empty.size){
