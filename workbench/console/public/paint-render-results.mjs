@@ -74,7 +74,8 @@ export function createPaintRenderResults({read,run,post,settings,captureRenderSe
     start.disabled=format.disabled=pngSpace.disabled=space.disabled=!doc||blocked;space.closest('label').hidden=format.value.startsWith('png');
     start.textContent=plan.pending?'加入渲染队列':'渲染当前修订';
     cancel.hidden=!plan.active;cancel.disabled=blocked;
-    retry.hidden=!plan.retry||!!selected?.extensionRenderer;retry.disabled=blocked||plan.pending;
+    // The job plan already excludes active retries of this exact snapshot.
+    retry.hidden=!plan.retry||!!selected?.extensionRenderer;retry.disabled=blocked;
     const progress=plan.active?selected.progress:null;
     const detail=selected?[
       selected.paintSettings?.viewLayer,selected.renderBookmark?.name,
