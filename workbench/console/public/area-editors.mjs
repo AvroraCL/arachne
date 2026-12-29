@@ -1290,7 +1290,7 @@ export function registerAreaEditors(registry,bridge){
       sidebar?.sync();
       syncRenderPreview();
       if(next.binding){lastScene=next;if(!project.scene||project.scene.owner===ctx.areaId)publishScene();}
-    },{signal,showTransform:redoPanel.transform,symmetry:()=>mirrorEdit,autoWeld:()=>merge&&!mergeButton.hidden&&!mergeButton.disabled,
+    },{signal,areaId:ctx.areaId,showTransform:redoPanel.transform,symmetry:()=>mirrorEdit,autoWeld:()=>merge&&!mergeButton.hidden&&!mergeButton.disabled,
       display:displayMode=>bridge.editMesh(project.origin(),{preview:true,displayMode}),
       refine:operation=>bridge.editMesh(project.origin(),{operation},doc=>modeler.reselectMesh(doc)),
       weld:(operation,revision)=>bridge.editMesh(project.origin(),{operation,weldStart:revision}),
@@ -1966,7 +1966,8 @@ export function registerAreaEditors(registry,bridge){
           // Camera and light positions are available only after helper sync.
           if(view.dataset.meshes==='0'&&!cameraFrame&&(hadMeshes||!savedView?.camera))viewport.fit();
           display.refresh();displayModeChanged();revision=doc.revision;
-          modeler.open(viewport.modelingContext(),doc.id);
+          modeler.open(viewport.modelingContext(),doc.id,mode==='edit');
+          if(mode==='edit'&&modelState?.activeId==null)mode='object';
           const surface=surfaceToRestore;surfaceToRestore=null;
           if(mode==='view'&&!viewport.pickedSurface()&&surface&&surface.binding===doc.source.files?.[doc.source.reviewSource]){
             const object=modeler.inspectObject(surface.objectId);
