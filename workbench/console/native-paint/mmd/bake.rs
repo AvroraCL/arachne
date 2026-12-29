@@ -1,5 +1,5 @@
 use super::*;
-use format::vmd::{VmdParsedAnimation, VmdParsedBoneFrame};
+use format::vmd::{VmdParsedAnimation, VmdParsedBoneFrame, VmdParsedCameraFrame};
 use glam::{EulerRot, Quat};
 use mmd_anim::runtime::{BoneIndex, PhysicsMode, RuntimeInstance};
 use mmd_anim_physics_bullet::{build_bullet_world_from_pmx, RuntimePhysicsBridgeExt};
@@ -67,7 +67,12 @@ pub(super) struct Track {
 #[derive(Default)]
 struct Curve(Vec<Key>);
 impl Curve {
-    fn push<const N: usize>(&mut self, frame: usize, mut v: [f32; N], count: &mut usize) -> Result<()> {
+    fn push<const N: usize>(
+        &mut self,
+        frame: usize,
+        mut v: [f32; N],
+        count: &mut usize,
+    ) -> Result<()> {
         if !v.iter().all(|x| x.is_finite() && x.abs() < 1e6) {
             return Err(format!("第 {frame} 帧姿态无效，请检查模型或关闭物理").into());
         }
@@ -87,16 +92,38 @@ impl Curve {
         if *count > crate::capacity::KEYS {
             return Err("烘焙超出关键帧容量，请缩短导入范围".into());
         }
-        self.0.push(Key { frame, interpolation: "linear", values: Box::new(v) });
+        self.0.push(Key {
+            frame,
+            interpolation: "linear",
+            values: Box::new(v),
+        });
         Ok(())
     }
     fn finish(self, kind: &'static str, target: String, tracks: &mut Vec<Track>) {
-        if self.0.iter().all(|key| key.values.iter().all(|x| x.abs() < 1e-6)) {
+        if self
+            .0
+            .iter()
+            .all(|key| key.values.iter().all(|x| x.abs() < 1e-6))
+        {
             return;
         }
-        tracks.push(Track { keys: self.0, kind, target });
+        tracks.push(Track {
+            keys: self.0,
+            kind,
+            target,
+        });
     }
 }
+// load() already performed a stable sort, and the bake visits frames in
+// order. Pass only the bracketing pair to mmd-anim so its sampler does not
+// rebuild and sort the complete camera key list for every output frame.
+fn sample_camera(keys: &mut &[VmdParsedCameraFrame], frame: u32) -> Option<format::VmdCameraState> {
+    while keys.get(1).is_some_and(|next| next.frame <= frame) {
+        *keys = &keys[1..];
+    }
+    format::sample_vmd_camera_frames(&keys[..keys.len().min(2)], frame as f32)
+}
+
 fn camera(v: format::VmdCameraState) -> [f32; 12] {
     let target = Vec3::from(glb(v.position));
     let [x, y, z] = v.rotation;
@@ -137,7 +164,11 @@ pub(super) fn sample(
     let input = format::import_vmd_motion(&bytes)?;
     drop(bytes);
     let mapping = names::register(
-        model.skeleton.bones.iter().map(|b| (b.name.as_str(), b.english_name.as_str())),
+        model
+            .skeleton
+            .bones
+            .iter()
+            .map(|b| (b.name.as_str(), b.english_name.as_str())),
         &motion.bone_frames,
         &mut rig.bone_name_to_index,
         &mut rig.ik_solver_bone_name_to_index,
@@ -172,6 +203,7 @@ pub(super) fn sample(
     };
     let mut curves: Vec<Curve> = (0..n + slots.len()).map(|_| Curve::default()).collect();
     let mut view = Curve::default();
+    let mut camera_keys = motion.camera_frames.as_slice();
     let mut count = 0;
     for step in 0..end {
         let frame = step + 1;
@@ -226,7 +258,7 @@ pub(super) fn sample(
                 .ok_or("PMX 表情索引不匹配")?;
             curves[n + i].push(frame, [w.clamp(0., 1.)], &mut count)?;
         }
-        if let Some(c) = format::sample_vmd_camera_frames(&motion.camera_frames, step as f32) {
+        if let Some(c) = sample_camera(&mut camera_keys, step as u32) {
             view.push(frame, camera(c), &mut count)?
         }
     }
@@ -256,9 +288,7 @@ mod tests {
         let mut curve = Curve::default();
         let mut n = 0;
         for (i, x) in [179., 179., 179., -179.].into_iter().enumerate() {
-            curve
-                .push(i + 1, [0., 0., 0., x, 0., 0.], &mut n)
-                .unwrap();
+            curve.push(i + 1, [0., 0., 0., x, 0., 0.], &mut n).unwrap();
         }
         assert_eq!(n, 3);
         assert_eq!(curve.0[1].frame, 3);
@@ -276,12 +306,40 @@ mod tests {
         let mut neutral = Curve::default();
         neutral.push(1, [0.; 6], &mut n).unwrap();
         neutral.finish("bone", "mmd-1".into(), &mut tracks);
-        assert_eq!(serde_json::to_value(tracks).unwrap(), json!([{
-            "kind":"shape", "target":"face-1", "keys":[
-                {"frame":1,"interpolation":"linear","values":[0.1f32]},
-                {"frame":100,"interpolation":"linear","values":[0.1f32]}
-            ]
-        }]));
+        assert_eq!(
+            serde_json::to_value(tracks).unwrap(),
+            json!([{
+                "kind":"shape", "target":"face-1", "keys":[
+                    {"frame":1,"interpolation":"linear","values":[0.1f32]},
+                    {"frame":100,"interpolation":"linear","values":[0.1f32]}
+                ]
+            }])
+        );
+    }
+    #[test]
+    fn advancing_camera_matches_the_full_sampler_at_cuts_holds_and_duplicate_keys() {
+        let frames: Vec<_> = [2, 2, 9, 17, 17, 26]
+            .into_iter()
+            .enumerate()
+            .map(|(i, frame)| VmdParsedCameraFrame {
+                frame,
+                distance: -10. + i as f32,
+                position: [i as f32, 0., 0.],
+                rotation: [0., i as f32 * 0.1, 0.],
+                interpolation: std::array::from_fn(|j| [13, 97, 44, 121][j % 4]),
+                fov: 30 + i as u32,
+                perspective: i % 2 == 0,
+            })
+            .collect();
+        for all in [&frames[..0], &frames[..1], &frames[..]] {
+            let mut keys = all;
+            for frame in 0..32 {
+                assert_eq!(
+                    sample_camera(&mut keys, frame),
+                    format::sample_vmd_camera_frames(all, frame as f32)
+                );
+            }
+        }
     }
     #[test]
     fn camera_faces_origin_and_preserves_orthographic_flag() {
