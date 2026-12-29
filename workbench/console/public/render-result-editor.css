@@ -39,6 +39,7 @@
 .render-result-compare-labels span{padding:3px 6px;border-radius:3px;background:#202020cc;color:#ccc;font-size:11px}
 .render-result-compare-labels[hidden]{display:none}
 .render-result-empty{margin:0;color:#aaa;font-size:13px}
+.render-result-empty:has(button){position:relative;padding:6px 8px;border-radius:4px;background:#202020e6}
 .area-header-tools .render-result-download{
   display:inline-flex;align-items:center;min-height:var(--chrome-control);padding:2px 6px;
   border-radius:var(--chrome-radius);color:var(--chrome-text);text-decoration:none;white-space:nowrap

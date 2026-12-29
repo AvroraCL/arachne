@@ -37,7 +37,19 @@ export function createRenderViewer(dialog){
   }
   function reset(k=null){scale=k;x=y=0;layout();}
   new ResizeObserver(layout).observe(area);
-  image.onload=layout;
+  const retry=document.createElement('button');retry.type='button';retry.textContent='重新加载';
+  retry.onclick=()=>{
+    if(!job?.renderUrl)return;
+    empty.hidden=true;image.src=job.renderUrl;
+  };
+  image.onload=()=>{
+    if(!image.hasAttribute('src'))return;
+    image.hidden=false;empty.hidden=true;layout();
+  };
+  image.onerror=()=>{
+    if(!job?.renderUrl||image.getAttribute('src')!==job.renderUrl)return;
+    image.hidden=true;empty.hidden=false;empty.replaceChildren('无法读取渲染图像 ',retry);layout();
+  };
   fit.onclick=()=>reset();
   actual.onclick=()=>reset(1);
   image.ondblclick=()=>reset(scale===1?null:1);
@@ -132,7 +144,7 @@ export function createRenderViewer(dialog){
         if(prior)image.addEventListener('load',()=>{
           if(key===token){scale=prior.width/image.naturalWidth;x=prior.x;y=prior.y;layout();}
         },{once:true});
-        image.src=result.renderUrl;image.hidden=false;empty.hidden=true;
+        image.src=result.renderUrl;empty.hidden=true;
       }else if(running){
         clock=setInterval(updateStats,1000);
         if(!selected.extensionRenderer&&selected.type==='paint-render'){
@@ -142,7 +154,7 @@ export function createRenderViewer(dialog){
       }
     }
     job=selected;
-    if(!empty.hidden)empty.textContent=running?
+    if(!empty.hidden&&!result)empty.textContent=running?
       [selected.progress?.phase==='bake'?selected.stage:'',selected.extensionRenderer?'等待插件出图':'等待首帧'].filter(Boolean).join('\n'):notice;
     updateStats();
   }

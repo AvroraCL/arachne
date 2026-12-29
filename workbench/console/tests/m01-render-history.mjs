@@ -34,16 +34,25 @@ await withTransferBrowser(tmp.path,project.id,async({page,until})=>{
       await delay(300);
     }
   }
-  const first=await render('hero',8),second=await render('night',16),latest=await render('rear',8);
-  console.log('PASS M-01 PNG renders',first.id,second.id,latest.id);
+  const first=await render('hero',8),second=await render('night',16);
   await page.locator('details.paint-menu').filter({has:page.locator('#open-paint-render')}).locator('summary').click();
   await page.locator('#open-paint-render').click();
   await page.locator('#paint-render-history').click();
   const image=page.locator('#paint-render-image'),anchor=page.locator('#paint-render-download');
   const button=job=>page.locator('#paint-render-list [data-job="'+job.id+'"]');
+  const failOnce=job=>page.route('**'+job.renderUrl,request=>request.abort(),{times:1});
+  const reload=host=>host.getByRole('button',{name:'重新加载',exact:true});
+  await button(second).waitFor();
+  await failOnce(first);
   const names=[];
   for(const job of [first,second]){
     await button(job).click();
+    if(job===first){
+      const retry=reload(page.locator('#paint-render-placeholder'));
+      await retry.waitFor();
+      assert.equal(await image.isVisible(),false);
+      await retry.click();
+    }
     await until(()=>image.evaluate((img,url)=>img.complete&&img.naturalWidth===192&&img.currentSrc.endsWith(url),job.renderUrl),'历史图像');
     await snapshot('render-history-'+job.render.bitDepth);
     const [download]=await Promise.all([page.waitForEvent('download'),anchor.click()]);
@@ -56,6 +65,9 @@ await withTransferBrowser(tmp.path,project.id,async({page,until})=>{
   }
   assert.notEqual(names[0],names[1],'two different renders must not suggest the same output path');
   await page.locator('#close-paint-render').click();
+  const latest=await render('rear',8);
+  console.log('PASS M-01 PNG renders',first.id,second.id,latest.id);
+  await failOnce(latest);
   await page.locator('.editor-area[data-editor=viewport]:visible').first().getByRole('button',{name:'编辑器类型',exact:true}).click();
   await page.getByRole('listbox').getByRole('option',{name:'渲染结果',exact:true}).click();
   const editor=page.locator('.editor-area[data-editor=renderResult]').first();
@@ -64,6 +76,17 @@ await withTransferBrowser(tmp.path,project.id,async({page,until})=>{
   for(const job of [first,second]){
     assert.ok((await versions.locator('option[value="'+job.id+'"]').textContent()).includes(job.id.slice(0,8)));
   }
+  const reference=editor.locator('.render-result-reference'),compare=editor.getByRole('button',{name:'对照',exact:true});
+  await reload(editor).waitFor();
+  await compare.click();
+  await until(()=>reference.evaluate(img=>img.complete&&img.naturalWidth>0),'参考图加载');
+  assert.equal(await reference.isVisible(),false,'a reference alone must not masquerade as a comparison');
+  assert.equal(await editor.locator('.render-result-compare-labels').isVisible(),false);
+  await snapshot('render-read-error');
+  await reload(editor).click();
+  await reference.waitFor();
+  assert.equal(await editor.locator('.render-result-image:not(.render-result-reference)').getAttribute('src'),latest.renderUrl);
+  await compare.click();
   const choose=async job=>{
     await editor.getByRole('button',{name:'渲染结果版本',exact:true}).click();
     await page.getByRole('option',{name:new RegExp(job.id.slice(0,8))}).click();
@@ -73,7 +96,6 @@ await withTransferBrowser(tmp.path,project.id,async({page,until})=>{
   const slot=editor.locator('.render-slot').first();
   await choose(first);await slot.click();
   await choose(second);await slot.click({modifiers:['Alt']});
-  const reference=editor.locator('.render-result-reference');
   await reference.waitFor();
   assert.equal(await reference.getAttribute('src'),first.renderUrl);
   await choose(first);

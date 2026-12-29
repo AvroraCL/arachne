@@ -19,6 +19,7 @@ export function createRenderResultEditor(ctx,source,drawRender){
   const tools=el('div','editor-toolbar'),select=el('select');
   select.setAttribute('aria-label','渲染结果版本');select.dataset.searchable='false';tools.append(select);
   const stage=el('div','render-result-stage'),image=el('img','render-result-image'),empty=el('p','render-result-empty');
+  const retry=el('button','','重新加载');retry.type='button';
   stage.tabIndex=0;stage.setAttribute('aria-label','渲染图像，滚轮缩放，拖动平移');
   image.alt='渲染结果';image.draggable=false;image.decoding='async';image.hidden=true;
   const reference=el('img','render-result-image render-result-reference'),wipeHandle=el('div','compare-wipe render-result-wipe');
@@ -96,8 +97,6 @@ export function createRenderResultEditor(ctx,source,drawRender){
   }),'chevron','置入画布或替换图像层');
   options.querySelector('svg').style.transform='rotate(90deg)';
   targets.bindTrigger(options);
-  image.addEventListener('load',updateButtons,{signal});
-  image.addEventListener('error',updateButtons,{signal});
   const download=el('a','render-result-download','下载 PNG');download.hidden=true;tools.append(download);
   const passes=el('a','render-result-download','通道 EXR');passes.hidden=true;tools.append(passes);
   headerControls(ctx,tools);
@@ -144,7 +143,7 @@ export function createRenderResultEditor(ctx,source,drawRender){
       event.clientX-rect.left-rect.width/2,event.clientY-rect.top-rect.height/2);
   },{passive:false,signal});
   stage.addEventListener('pointerdown',event=>{
-    if(!job||drag||divider.dragging||![0,1].includes(event.button))return;
+    if(!job||event.target===retry||drag||divider.dragging||![0,1].includes(event.button))return;
     stage.focus({preventScroll:true});
     if(event.button===0&&zoom===null)return;
     if(zoom===null)zoom=fitted();
@@ -170,14 +169,30 @@ export function createRenderResultEditor(ctx,source,drawRender){
     else return;
     event.preventDefault();event.stopPropagation();
   },{signal});
-  image.addEventListener('error',()=>{image.hidden=true;empty.hidden=false;empty.textContent='无法读取渲染图像';},{signal});
-  function syncReferenceImage(){
-    reference.hidden=labels.hidden=!referenceJob||!reference.complete||reference.naturalWidth===0||
+  const failed=(img,item)=>item&&img.getAttribute('src')===item.renderUrl&&img.complete&&!img.naturalWidth;
+  function updateImages(){
+    // While the current frame is loading or unavailable, never show only
+    // the reference half under the current frame's labels and actions.
+    image.hidden=!ready(job);
+    reference.hidden=labels.hidden=image.hidden||!referenceJob||!reference.complete||!reference.naturalWidth||
       reference.getAttribute('src')!==referenceJob.renderUrl;
+    const error=failed(image,job)?'无法读取渲染图像':failed(reference,referenceJob)?'无法读取对照参考':'';
+    empty.hidden=!!job&&!error;
+    if(error){
+      if(empty.firstChild?.textContent!==error+' ')empty.replaceChildren(error+' ',retry);
+    }else if(!job)empty.textContent=source.read().doc?'还没有渲染结果':'请先打开工程';
+    actual.disabled=fit.disabled=image.hidden;
+    updateButtons();setImagePose();
   }
-  const updateReference=()=>{syncReferenceImage();setImagePose();};
-  reference.addEventListener('load',updateReference,{signal});
-  reference.addEventListener('error',updateReference,{signal});
+  retry.onclick=()=>{
+    if(failed(image,job))image.src=job.renderUrl;
+    if(failed(reference,referenceJob))reference.src=referenceJob.renderUrl;
+    updateImages();
+  };
+  for(const img of [image,reference]){
+    img.addEventListener('load',updateImages,{signal});
+    img.addEventListener('error',updateImages,{signal});
+  }
   function selectVersion(id){
     // A slot and the menu must swap the same A/B pair. The first result
     // below "follow latest" is the frame that option will activate.
@@ -210,7 +225,6 @@ export function createRenderResultEditor(ctx,source,drawRender){
       if(job&&current&&job.id!==current.id&&!selected){zoom=null;pan=[0,0];}
       if(current){image.src=current.renderUrl;image.alt=`工程修订 r${current.revision} 的渲染`;}
       else image.removeAttribute('src');
-      image.hidden=!current;empty.hidden=!!current;
     }
     job=current||null;
     const candidates=plan.references.map(index=>jobs[index]),selectedReference=jobs[plan.reference];
@@ -234,10 +248,8 @@ export function createRenderResultEditor(ctx,source,drawRender){
       left.textContent=slots.label(referenceJob)+`参考 r${referenceJob.revision} · ${renderOutputId(referenceJob)}`;
       right.textContent=slots.label(job)+`当前 r${job.revision} · ${renderOutputId(job)}`;
     }else reference.removeAttribute('src');
-    syncReferenceImage();
-    empty.textContent=doc?'还没有渲染结果':'请先打开工程';
-    actual.disabled=fit.disabled=!job;tasks.disabled=!doc;download.hidden=!job;
-    draw.hidden=!job||!drawRender;updateButtons();
+    tasks.disabled=!doc;download.hidden=!job;
+    draw.hidden=!job||!drawRender;
     options.hidden=draw.hidden;
     showRenderPassDownload(passes,job);
     showCompositor(compositor,projectId,job,jobs);
@@ -247,7 +259,7 @@ export function createRenderResultEditor(ctx,source,drawRender){
       meta.textContent=[`r${job.revision}`,`${width} × ${height}`,renderFormatLabel(job.render?.fileFormat||job.cycles?.render_effective?.fileFormat),job.render?'路径追踪':job.cycles?.device||job.progress?.device].filter(Boolean).join('　');
     }else meta.textContent='';
     ctx.title.textContent=job?`${job.renderBookmark?.name||'r'+job.revision}　${job.render?'路径追踪':'Cycles'}`:'';
-    setImagePose();
+    updateImages();
   }
   const observer=new ResizeObserver(setImagePose);observer.observe(stage);
   const unsubscribe=source.subscribe(sync);sync();
