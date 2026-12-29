@@ -197,7 +197,7 @@ export function splitKeys(clip,selection,copy=false){
   return {next:{...clip,tracks},picked};
 }
 
-export function arrangeKeys(clip,selection,{clipboard,offset=0,scale=1,pivot=0,remove=false,value,index}={}){
+export function arrangeKeys(clip,selection,{clipboard,offset=0,scale=1,pivot=0,remove=false,value,valueOffset,index}={}){
   const {next,picked}=clipboard?{next:{...clip,tracks:clip.tracks.slice()},picked:clipboard}:splitKeys(clip,selection);
   const selected=new Set(),changed=new Map();
   if(!remove&&picked.length){
@@ -209,7 +209,13 @@ export function arrangeKeys(clip,selection,{clipboard,offset=0,scale=1,pivot=0,r
       const {byFrame,easing}=changed.get(t),k=structuredClone(p.key);
       k.frame=Math.round(pivot+(k.frame-pivot)*scale+offset);
       if(!Number.isFinite(k.frame)||k.frame<0||k.frame>100000)throw Error('关键帧超出范围');
-      if(value!=null)k.values[index]=value;
+      if(value!=null||valueOffset!=null){
+        if(!Number.isInteger(index)||index<0||index>=k.values.length||!hasChannel(k,index))
+          throw Error('关键帧没有这个通道');
+        const v=value??(k.values[index]+valueOffset);
+        if(!Number.isFinite(v))throw Error('关键帧数值无效');
+        k.values[index]=v;
+      }
       byFrame.set(k.frame,byFrame.has(k.frame)?mergeKey(byFrame.get(k.frame),k,false,easing):k);
       for(const i of k.channels??[null])selected.add(keyId(t,k.frame,i));
     }

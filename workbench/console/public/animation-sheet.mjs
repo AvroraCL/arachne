@@ -3,7 +3,8 @@ import {keyGesture,resolveKeyGesture,traceTimeline} from './animation-gesture.mj
 import {mountWaveform} from './animation-wave.mjs';
 import {mountMarkerRow} from './animation-marker-row.mjs';
 import {snapFrame,editFrame} from './animation-edit.mjs';
-import {fitWindow,frameWindow,moveWindow,centerFrame,keyWindow,frameOffsetText} from './animation-navigation.mjs';
+import {fitWindow,frameWindow,moveWindow,centerFrame,keyWindow} from './animation-navigation.mjs';
+import {curveMove,valueMove,moveOptions,typedDelta,partialDelta,moveStatus} from './animation-key-transform.mjs';
 export {fitWindow,frameWindow,moveWindow};
 import {hasChannel,keyId,markKey,visibleKeyIds,invertKeys,selectColumns,visibleClipboard,editSelectedKeys,withCurveHandle,channelMode,segmentHandles} from './animation-keys.mjs';
 import {animationCurves} from './paint-delivery-options.mjs';
@@ -184,20 +185,24 @@ export function mountSheet(ctx,s,groups,showView){
     const {start,end,fps}=s.clip;
     const count=selection().size;
     const delta=drag?.n!=null?drag.next-drag.n:0;
-    const moving=drag?.shift||delta!==0||drag?.value!=null;
-    const time=marks.warning||marks.status||drag?.conflict||(moving?(drag.duplicate?'复制':'移动')+'  '+count+' 项    '+(delta>0?'+':'')+
-      (drag.typed||delta)+' 帧'+(drag.value==null?'':'    数值 '+Number(drag.value.toFixed(5))):
+    const moving=drag?.shift||delta!==0||drag?.value!=null||drag?.limited||drag?.axisLock;
+    const time=marks.warning||marks.status||drag?.conflict||(moving?moveStatus(drag,count):
       s.saving?'正在保存动画':s.missing||(s.frame<start||s.frame>end?'帧 '+s.frame+'    播放范围 '+start+' – '+end:
         ((s.frame-start)/fps).toFixed(2)+' s  /  '+((end-start+1)/fps).toFixed(2)+' s'));
     if(clock.textContent!==time)clock.textContent=time;
-    clock.classList.toggle('missing',!!(marks.warning||drag?.conflict||s.missing));
+    clock.classList.toggle('missing',!!(marks.warning||drag?.conflict||drag?.limited||s.missing));
     const hint=moving||marks.active||s.playing?'':valueMode?'拖动关键帧调整帧号和数值':graph?'选中区间起点，设为贝塞尔后拖动手柄':'';
-    const mode=(drag?.typed??marks.typed)==='-'?'partial':drag?.shift||marks.shift?'shift':moving||marks.active?'move':s.playing?'play':count?'selected':'idle';
+    const mode=partialDelta(drag?.typed??marks.typed)?'partial':drag?.shift||marks.shift?'shift':moving||marks.active?'move':s.playing?'play':count?'selected':'idle';
     footer.classList.toggle('motion-shifting',!!drag?.shift||marks.shift);
-    if(help.dataset.hint!==mode+hint){
-      help.dataset.hint=mode+hint;help.replaceChildren();
+    const hintKey=mode+hint+(drag?.curve?drag.axisLock||'free':'');
+    if(help.dataset.hint!==hintKey){
+      help.dataset.hint=hintKey;help.replaceChildren();
       const pairs=mode==='partial'?[['0–9','输入帧数'],['Esc','取消']]:drag?.shift||marks.shift?[['Enter','确认'],['Esc','取消']]:moving||marks.active?[['Esc','取消']]:
         s.playing?[['空格','暂停'],['Esc','回到起点']]:count?[['G','移动'],['Shift+D','复制']]:[['空格','播放'],['I','插帧']];
+      if(drag?.curve&&moving){
+        if(mode==='partial'&&drag.axisLock==='y')pairs[0][1]='输入数值';
+        else pairs.unshift(['X / Y','限制方向']);
+      }
       for(const [key,meaning] of pairs){
         const pair=el('span','');pair.append(el('kbd','',key),meaning);help.append(pair);
       }
@@ -262,14 +267,14 @@ export function mountSheet(ctx,s,groups,showView){
   function curvePreview(t,count){
     if(!drag)return;
     const offset=drag.n==null?0:drag.next-drag.n;
-    const {value,duplicate,side,handle}=drag;
+    const {value,side,handle}=drag;
     drag.conflict='';
     if(!offset&&value==null&&!handle)return;
     const last=drag.preview;
     if(last?.cache===cache&&last.offset===offset&&last.value===value&&last.handle===handle)return last.samples;
     try{
       const next=handle?withCurveHandle(t,s.frame,component,side,handle):
-        editSelectedKeys({tracks:[t]},selection(),{offset,value,index:component,duplicate}).next.tracks[0];
+        editSelectedKeys({tracks:[t]},selection(),moveOptions(drag)).next.tracks[0];
       const [samples]=graphSamples(next,[component],count);
       drag.preview={cache,offset,value,handle,samples};
       return samples;
@@ -328,8 +333,9 @@ export function mountSheet(ctx,s,groups,showView){
           handles.push({px:hx,py:hy,side,baseX:px,baseY:py,scalar,width});
         }
       }
+      const shift=drag?.value!=null?drag.value-drag.curve.initial:0;
       keyDiamond(px,py,selected(t,k.frame)||s.selection.has(keyId(t,k.frame,component)),
-        drag?.value!=null?y(drag.value):py);
+        shift?y(k.values[component]+shift):py);
     }
   }
   function rows(render){
@@ -432,26 +438,54 @@ export function mountSheet(ctx,s,groups,showView){
   // pointer events only until confirmation, cancellation or view teardown.
   let pointerX,pointerY;
   commands.pointer=()=>pointerX==null?null:{clientX:pointerX,clientY:pointerY};
+  function activeCurve(frame){
+    if(!valueMode)return;
+    return curveMove(s.track(),selection(),component,groups[s.current.kind].find(([,i])=>i===component),frame);
+  }
+  function previewMove(dx,dy,noSnap){
+    drag.motion=[dx,dy,noSnap];
+    const vertical=drag.axisLock==='y',horizontal=drag.axisLock==='x';
+    const n=drag.n+Math.round(dx/span);
+    const frame=drag.shift?n:editFrame(n);
+    const next=vertical?drag.n:drag.typed?drag.n+(Number(drag.typed)||0):
+      dx?snapFrame(frame,s.clip,noSnap?'off':s.snap,s.frame,9/span):drag.n;
+    const delta=!drag.curve||horizontal?0:drag.typed?(vertical?Number(drag.typed)||0:0):dy*drag.scalar;
+    drag.limited=delta!==0&&(delta<drag.curve.low||delta>drag.curve.high);
+    drag.next=next;drag.value=valueMove(drag.curve,delta);
+    if(drag.trace)traceTimeline(drag,next,drag.value??drag.initial);
+    draw();
+  }
+  function constrain(e){
+    const key=e.key.toLowerCase();
+    if(!drag.curve||drag.side||(key!=='x'&&key!=='y')||e.ctrlKey||e.metaKey||e.altKey)return false;
+    if(!e.repeat){
+      drag.axisLock=drag.axisLock===key?null:key;
+      drag.typed='';
+      canvas.style.cursor=drag.axisLock==='x'?'ew-resize':drag.axisLock==='y'?'ns-resize':'move';
+      previewMove(...(drag.motion||[0,0,false]));
+    }
+    return true;
+  }
   function finishShift(){
-    if(drag.typed==='-')return;
-    const offset=drag.next-drag.n,duplicate=drag.duplicate;
-    const commit=offset&&!changedTarget();
+    if(partialDelta(drag.typed))return;
+    const opts=moveOptions(drag);
+    const commit=(opts.offset||drag.value!=null&&!drag.duplicate)&&!changedTarget();
     cancelDrag();draw();
-    if(commit)commands.batchEdit({offset,duplicate});
+    if(commit)commands.batchEdit(opts);
   }
   function beginMove(duplicate=false){
     if(drag||waves.active||s.exporting||!selection().size||!span)return;
     s.stop();canvas.focus({preventScroll:true});hover=null;
     const shift=new AbortController(),opts={signal:shift.signal,capture:true};
     const n=JSON.parse(selection().values().next().value)[2];
-    drag={n,next:n,duplicate,shift,typed:'',origin:dragOrigin(),x:pointerX};
-    canvas.style.cursor='ew-resize';
+    const curve=activeCurve(n);
+    drag={n,next:n,duplicate,shift,typed:'',origin:dragOrigin(),x:pointerX,y:pointerY,
+      curve,scalar:curve&&cache?(cache.max-cache.min)/Math.max(1,h-17-top-18):0};
+    canvas.style.cursor=curve?'move':'ew-resize';
     window.addEventListener('pointermove',event=>{
       if(!drag?.shift||drag.typed)return;
-      drag.x??=event.clientX;
-      const frame=n+Math.round((event.clientX-drag.x)/span);
-      const next=snapFrame(frame,s.clip,event.altKey?'off':s.snap,s.frame,9/span);
-      if(next!==drag.next){drag.next=next;draw();}
+      drag.x??=event.clientX;drag.y??=event.clientY;
+      previewMove(event.clientX-drag.x,drag.y-event.clientY,event.altKey);
     },opts);
     window.addEventListener('pointerdown',event=>{
       const inside=event.target===canvas;
@@ -464,6 +498,7 @@ export function mountSheet(ctx,s,groups,showView){
   function timeKeys(e,area){
     if(marks.active)return marks.keys(e);
     if(waves.active)return true;
+    if(drag&&constrain(e))return true;
     if(drag&&!drag.shift){
       // Navigation or an explicit selection change cancels a live preview
       // before changing its target. Never insert, paste, or delete mid-drag.
@@ -499,10 +534,12 @@ export function mountSheet(ctx,s,groups,showView){
     }
     if(e.key==='Enter'||e.key===' '){finishShift();return true;}
     if(e.ctrlKey||e.metaKey||e.altKey)return true;
-    const text=frameOffsetText(drag.typed,e.key,drag.next-drag.n);
+    const vertical=drag.axisLock==='y';
+    const amount=vertical?(drag.value??drag.curve.initial)-drag.curve.initial:drag.next-drag.n;
+    const text=typedDelta(drag.typed,e.key,vertical,amount);
     if(text==null)return true;
     drag.typed=text;
-    drag.next=drag.n+(Number(drag.typed)||0);draw();return true;
+    previewMove(0,0,true);return true;
   }
   window.addEventListener('blur',abortDrag);
   // A second mouse button during pointer capture emits mousedown but no
@@ -649,7 +686,7 @@ export function mountSheet(ctx,s,groups,showView){
       throw Error('请先完成当前动画编辑');
     signal.throwIfAborted();
     const {path,index,value,values}=gesture;
-    const {anchor,ids,from,at,view}=resolveKeyGesture(gesture,s.clip,groups);
+    const {anchor,ids,from,at,view,curve}=resolveKeyGesture(gesture,s.clip,groups);
     const {track,axis}=anchor,before=s.document.revision;
     s.stop();
     if(query&&!gesture.selected.every(([kind,target])=>matches({kind,target})))filter.value=query='';
@@ -670,7 +707,7 @@ export function mountSheet(ctx,s,groups,showView){
     }
     const pt=points.find(p=>same(p.t,track)&&p.n===from&&p.axis==axis)||
       points.find(p=>same(p.t,track)&&p.n===from);
-    const current={n:from,next:from,origin:dragOrigin()};
+    const current={n:from,next:from,origin:dragOrigin(),curve};
     drag=current;
     function verify(){
       signal.throwIfAborted();
@@ -689,7 +726,7 @@ export function mountSheet(ctx,s,groups,showView){
       });
       verify();
       issue();
-      if(!await s.batchEdit({offset:at-from,value,index,at},ids))throw Error('未能写入关键帧');
+      if(!await s.batchEdit({...moveOptions({n:from,next:at,value,curve}),at},ids))throw Error('未能写入关键帧');
     }finally{if(drag===current){drag=null;draw();}}
   });
   bindGesture(canvas,'timeline.scrub',async({path},play,signal,issue)=>{
@@ -735,12 +772,12 @@ export function mountSheet(ctx,s,groups,showView){
       if(!collapse)s.setSelection(new Set([id]));
       drag={...pt,pointer,before,next:pt.n,collapse:collapse?id:null,down:[px,py],startX:px,startY:py};
       if(recordedGesture){
-        drag.trace={path:[[0,pt.n]],values:pt.scalar&&selection().size===1?[pt.initial]:undefined};
+        drag.trace={path:[[0,pt.n]],values:pt.scalar?[pt.initial]:undefined};
         drag.started=performance.now();
       }
       if(!same(pt.t,s.current))s.select(pt.t.kind,pt.t.target);
       s.seek(pt.n);
-      if(drag)drag.origin=dragOrigin();
+      if(drag){drag.origin=dragOrigin();drag.curve=activeCurve(pt.n);}
     }else{
       if(py>=top){
         const subtract=e.ctrlKey||e.metaKey;
@@ -788,15 +825,7 @@ export function mountSheet(ctx,s,groups,showView){
     }
     if(drag.ease){drag.ease[drag.j]=clamp((e.offsetY-drag.low)/(drag.high-drag.low),0,1);draw();}
     else if(drag.n!=null){
-      const n=drag.n+Math.round((e.offsetX-drag.startX)/span);
-      drag.next=snapFrame(editFrame(n),s.clip,e.altKey?'off':s.snap,s.frame,9/span);
-      if(drag.scalar&&selection().size===1){
-        const [,,min,max]=groups[s.current.kind].find(([,i])=>i===component);
-        const value=clamp(drag.initial+(drag.startY-e.offsetY)*drag.scalar,min,max);
-        drag.value=value===drag.initial?undefined:value;
-      }
-      if(drag.trace)traceTimeline(drag,drag.next,drag.value??drag.initial);
-      draw();
+      previewMove(e.offsetX-drag.startX,drag.startY-e.offsetY,e.altKey);
     }
     else{
       const n=inverse(e.offsetX);
@@ -836,7 +865,7 @@ export function mountSheet(ctx,s,groups,showView){
     }
     if(old?.n!=null&&(old.n!==old.next||old.value!=null)&&s.key()){
       if(old.trace)recordedGesture?.(keyGesture(old,selection(),viewMode(),component));
-      commands.batchEdit({offset:old.next-old.n,value:old.value,index:component,at:old.next});
+      commands.batchEdit({...moveOptions(old),at:old.next});
     }
     draw();
   };

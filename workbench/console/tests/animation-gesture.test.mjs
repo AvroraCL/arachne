@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {validateFlow} from '../public/ui-flow.mjs';
 import {keyGesture,resolveKeyGesture,traceTimeline} from '../public/animation-gesture.mjs';
-import {keyId} from '../public/animation-keys.mjs';
+import {editSelectedKeys,keyId} from '../public/animation-keys.mjs';
+import {curveMove,valueMove,moveOptions,moveStatus,typedDelta} from '../public/animation-key-transform.mjs';
+
 
 const camera={kind:'camera',target:'view',keys:[{frame:60,values:[1,2,3,0,0,0,0,0,0,38,2]}]};
 const groups={camera:[['位置 X',0,-100,100],['视场角',9,5,120]]};
@@ -56,4 +58,27 @@ test('retain grabbed row when a second track shares the start frame',()=>{
   plan(value);
   assert.equal(resolveKeyGesture(value,{tracks:[camera,light]},groups).anchor.track,light);
   assert.equal([...ids][0],keyId(camera,60));
+});
+
+test('graph movement preserves offsets, respects the group boundary and validates every starting value',()=>{
+  const key={frame:91,values:camera.keys[0].values.with(9,119)};
+  const clip={tracks:[{...camera,keys:[...camera.keys,key]}]};
+  const ids=new Set([keyId(camera,91,9),keyId(camera,60,9)]);
+  const curve=curveMove(clip.tracks[0],ids,9,groups.camera[1],60);
+  assert.equal(valueMove(curve,8),39);assert.equal(valueMove(curve,-50),5);
+  const d={t:camera,n:60,next:60,axis:9,curve,value:39,trace:{path:stroke.path,values:[38,39]}};
+  const {value}=keyGesture(d,ids,'graph',9);
+  plan(value);
+  assert.deepEqual(value.starts,[38,119]);
+  assert.equal(resolveKeyGesture(value,clip,groups).curve.high,1);
+  for(const starts of [[38],[37,119],[38,119,104],[38,'119'],null,undefined])
+    assert.throws(()=>plan({...value,starts}),/轨迹/);
+  assert.throws(()=>resolveKeyGesture({...value,starts:[38,118]},clip,groups),/起始值/);
+  assert.throws(()=>resolveKeyGesture({...value,value:41},clip,groups),/数值/);
+  assert.match(moveStatus({...d,axisLock:'y',typed:'8',limited:true},2),/Y \+1.*边界/);
+  assert.deepEqual(editSelectedKeys(clip,ids,moveOptions(d)).next.tracks[0].keys.map(k=>k.values[9]),[39,120]);
+  assert.deepEqual(clip.tracks[0].keys.map(k=>k.values[9]),[38,119]);
+  assert.equal(typedDelta('-',',',true,0),'-.');
+  assert.equal(typedDelta('-.','4',true,0),'-.4');
+  assert.equal(typedDelta('-.4','.',true,0),null);
 });

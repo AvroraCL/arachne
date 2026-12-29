@@ -246,9 +246,7 @@ fn key_path(v: &Value) -> Result<Vec<f64>> {
         None if value.is_some() => "graph",
         None => "sheet",
     };
-    if !matches!(view, "graph" | "sheet" | "ease")
-        || value.is_some() && (rows.len() != 1 || view != "graph")
-    {
+    if !matches!(view, "graph" | "sheet" | "ease") || value.is_some() && view != "graph" {
         return Err(BAD);
     }
     let mut seen = std::collections::HashSet::with_capacity(rows.len());
@@ -271,6 +269,22 @@ fn key_path(v: &Value) -> Result<Vec<f64>> {
         anchored |= frame == first;
     }
     if !anchored || (value.is_none() && path.last().ok_or(BAD)?[1].as_u64() == Some(first)) {
+        return Err(BAD);
+    }
+    // Multi-key drags translate an existing shape. Require one source value
+    // per key in the same order, so a replay cannot flatten unrelated points.
+    if value.is_some() && rows.len() > 1 {
+        let starts = v["starts"]
+            .as_array()
+            .filter(|a| a.len() == rows.len())
+            .ok_or(BAD)?;
+        if rows[0][2].as_u64() != Some(first) || v["values"][0] != starts[0] {
+            return Err(BAD);
+        }
+        for n in starts {
+            number(n, -1e12, 1e12)?;
+        }
+    } else if v.get("starts").is_some() {
         return Err(BAD);
     }
     if let Some(samples) = v.get("values") {

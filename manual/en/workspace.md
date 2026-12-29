@@ -89,6 +89,8 @@ In the Graph Editor, the left handle controls the preceding Bézier segment. The
 **Curve tools**　Choose a channel and open Edit to add cycles or noise, simplify linear keys within a tolerance, or snap drags to seconds, markers or the playhead. Hold Alt to bypass snapping.
 {{otherwise}}
 **Curve tools**　Choose a channel and open Keyframes and Markers to add cycles or noise, simplify linear keys within a tolerance, or snap drags to seconds, markers or the playhead. Hold Alt to bypass snapping.
+
+**Move a curve**　Select several points on one channel in the Graph Editor and drag to adjust time and value together. Press `G`, then `X` for time or `Y` for value. To narrow the field of view by 2.5° at every selected key, press `G`, `Y`, type `-2.5` and press `Enter`. When one point reaches a limit, the group stops together so the differences between values stay intact. Press `Esc` to cancel.
 {{/release}}
 
 **Actions and drivers**　Create a strip from the selected track to snapshot its keys. Adjust start, duration, repeats and influence. Alt-drag the purple strip on the dope sheet to move it. Save actions independently in the project library and reuse them on compatible tracks. Higher lanes mix over lower lanes. Fade in an overlapping upper strip for a crossfade. Strips within a lane mix in list order and require a target track. Drivers read a shared snapshot after strip mixing. Expressions accept arithmetic, the input `x`, `frame`, `time` (frame divided by fps), `pi`, `sin`, `cos` and `abs`. Try `sin(time * pi) * 30` on a rotation channel.
