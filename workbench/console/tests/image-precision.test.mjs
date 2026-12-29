@@ -138,6 +138,49 @@ test('raw RGBA planes preserve the editing quantizer, hidden colors and grayscal
   }
 });
 
+test('same-size linked boards retain native alpha, fine detail and nested 16-bit samples',async()=>{
+  for(const [width,height,bitDepth] of [[128,64,16],[8192,128,16],[8192,128,8]]){
+    const paint={layers:[],assets:{}},revision=0;
+    const edit=(documentId,action,fields)=>imageDocumentOperation(paint,{op:'image',documentId,action,...fields});
+    for(const id of ['source','copy','nested'])edit(id,'create',{patch:{width,height,bitDepth}});
+    edit('source','addLayer',{kind:'gradient',layerId:'ramp',patch:{gradient:{
+      kind:'linear',start:[0,0],end:[1,0],colors:['#000000','#ffffff'],alpha:[.5,.5]}}});
+    edit('source','addLayer',{kind:'pixel',layerId:'ink'});
+    edit('source','stroke',{target:'pixels',layerId:'ink',stroke:{uv:true,opacity:1,color:'#ff3122',erase:false,
+      rect:[.5-1/8192,0,.5+1/8192,1]}});
+    edit('source','updateLayer',{layerId:'ink',patch:{locked:true}});
+    edit('source','placeDocument',{target:'copy',newLayerId:'a'});
+    edit('copy','placeDocument',{target:'nested',newLayerId:'b'});
+    const doc=JSON.parse(JSON.stringify({paint,revision}));
+    const invoke=(cmd,input)=>execFileSync(paintToolsExecutable(),[cmd],{input:JSON.stringify(input)});
+    const png=async documentId=>invoke('image-export',await imageExportInput(doc,{documentId,revision}));
+    const original=await png('source');
+    for(const id of ['copy','nested']){
+      const image=await png(id);
+      assert.ok(original.equals(image),id+' at '+width+' px, '+bitDepth+' bits');
+    }
+    if(width>4096){
+      const sample=documentId=>invoke('image-preview',imageNativeRegionInput(doc,{
+        documentId,revision,nativeRegion:[4090,56,12,16]}));
+      const detail=sample('source');
+      assert.equal(detail[0],78);
+      assert.ok(detail.equals(sample('nested')));
+      assert.equal(detail[1+4*6+3],255,'last pixel of the mark remains opaque');
+      assert.equal(detail[1+4*7+3],128,'next pixel remains translucent');
+      const preview=invoke('image-preview',imageDocumentInput(doc,{revision,documentId:'nested',resolution:256}));
+      assert.equal(preview.length,256*256*4);
+      assert.equal(preview[(128*256+64)*4+3],128,'preview keeps half transparency');
+      assert.equal(preview[3],0,'preview keeps the non-square board extent');
+    }
+    // An edited intermediate link must still be composited.
+    imageDocumentOperation(doc.paint,{op:'image',documentId:'copy',action:'updateLayer',
+      layerId:'a',patch:{opacity:.5}});
+    const faded=await png('copy');
+    assert.ok(!faded.equals(original));
+    assert.ok(faded.equals(await png('nested')));
+  }
+});
+
 test('8K gradient survives document reload with 8192 distinct samples across tile edges',async()=>{
   const paint={layers:[],assets:{}};
   const edit=operation=>imageDocumentOperation(paint,{op:'image',documentId:'test',...operation});

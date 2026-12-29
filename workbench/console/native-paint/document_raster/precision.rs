@@ -140,18 +140,36 @@ enum Delivery<'a> {
     Png,
     Channel(usize),
     Exr(&'a ExrOutput, &'a std::path::Path),
+    Placed(&'a mut Vec<Pixel>),
     Profile(&'a ProfileOutput, Option<&'a Proof>),
 }
 
 fn write_output(
     input: &DocumentInput, wide: bool, target: Option<&str>, region: Option<[usize; 4]>,
-    delivery: Delivery<'_>, mut out: impl Write,
+    delivery: Delivery<'_>, out: impl Write,
 ) -> Result<bool> {
-    let channel = if let Delivery::Channel(index) = delivery { Some(index) } else { None };
-    let linear_exr = matches!(delivery, Delivery::Exr(..));
-    let profiled = matches!(delivery, Delivery::Profile(..));
     let mut renderer = embedded::Renderer::new(&input.embedded_documents, &input.assets);
     let raw = renderer.prepare_document(&input.image_document_id)?;
+    write_prepared(&mut renderer, raw, wide, target, region, delivery, out)
+}
+
+// A linked document already belongs to the renderer's dependency graph.
+// Reuse the native tile planner and the same premultiplied rows as EXR.
+pub(super) fn placed<'a>(
+    renderer: &mut embedded::Renderer<'a>, raw: &'a Value,
+) -> Result<Vec<Pixel>> {
+    let mut pixels = Vec::new();
+    write_prepared(renderer, raw, true, None, None, Delivery::Placed(&mut pixels), std::io::sink())?;
+    Ok(pixels)
+}
+
+fn write_prepared<'a>(
+    renderer: &mut embedded::Renderer<'a>, raw: &'a Value, wide: bool, target: Option<&str>,
+    region: Option<[usize; 4]>, delivery: Delivery<'_>, mut out: impl Write,
+) -> Result<bool> {
+    let channel = if let Delivery::Channel(index) = delivery { Some(index) } else { None };
+    let linear_exr = matches!(delivery, Delivery::Exr(..) | Delivery::Placed(..));
+    let profiled = matches!(delivery, Delivery::Profile(..));
     let document = Document::deserialize(raw)?;
     let ([bw, bh], bounds) = document.canvas()?;
     // The ordinary 8-bit exporter already handles small windows. Keep its
@@ -261,7 +279,7 @@ fn write_output(
         {
             return Ok(false);
         }
-        sources::prepare(&sources, &input.assets, space, res, side)?
+        sources::prepare(&sources, renderer.assets, space, res, side)?
             .map(|cache| (tile, pad, side, cache))
     } else {
         None
@@ -278,7 +296,8 @@ fn write_output(
     } else {
         None
     };
-    let compose = |write_rows: &mut dyn FnMut(&[u8]) -> std::io::Result<()>| -> Result<()> {
+    let compose_to = |mut placed: Option<&mut Vec<Pixel>>,
+                      write_rows: &mut dyn FnMut(&[u8]) -> std::io::Result<()>| -> Result<()> {
         if let Some((tile, pad, side, cached)) = tiles {
             let start = |pos: usize| pos.saturating_sub(pad).min(res - side);
             let masks = std::cell::RefCell::new(crate::feather_mask::BitmapCache::new());
@@ -291,11 +310,19 @@ fn write_output(
                 window: None,
                 space,
                 transfer: WorkingTransfer::new(space),
-                assets: &input.assets,
+                assets: renderer.assets,
                 embedded: renderer.prepare(drawn, space)?,
             };
             let mut scratch = DrawingScratch::anonymous(side * side)?;
-            let mut rows = vec![0; tile.min(h) * w * bpp];
+            // Linked rasters already own all their rows. Avoid allocating an
+            // additional full-width strip of 32-bit samples for every nesting level.
+            let mut rows = if let Some(pixels) = &mut placed {
+                pixels.try_reserve_exact(w * h)?;
+                pixels.resize(w * h, [0.; 4]);
+                Vec::new()
+            } else {
+                vec![0; tile.min(h) * w * bpp]
+            };
             for row in (oy / tile * tile..oy + h).step_by(tile) {
                 let first_y = row.max(oy);
                 let n = (row + tile).min(oy + h) - first_y;
@@ -311,6 +338,11 @@ fn write_output(
                     for j in 0..n {
                         let src = (side - 1 - (y as usize + first_y + j - top)) * side
                             + (x as usize + first_x - left);
+                        if let Some(output) = &mut placed {
+                            let dst = (first_y + j) * w + first_x;
+                            output[dst..dst + cols].copy_from_slice(&pixels[src..src + cols]);
+                            continue;
+                        }
                         let dst = (j * w + first_x - ox) * bpp;
                         let output = &mut rows[dst..dst + bpp * cols];
                         if let Some(color) = &editing_color {
@@ -331,6 +363,9 @@ fn write_output(
                         }
                     }
                 }
+                if placed.is_some() {
+                    continue;
+                }
                 let band = &mut rows[..n * w * bpp];
                 if let Some((source, target)) = output_icc {
                     // Borrow the cached transform only after compositing. An
@@ -347,20 +382,34 @@ fn write_output(
         } else {
             // Global effects, resampling and unprojected transforms need the complete canvas.
             render(
-                &mut renderer,
+                renderer,
                 raw,
                 OutputFrame::Canvas,
                 |px, side, frame, _| {
                     let sample = LinearRegion::new(frame, [ox, oy, w, h]);
                     let [x, y, _, _] = sample.bounds();
                     let origin = [frame.origin[0] + x, frame.origin[1] + y];
-                    sample.encode(px, side, origin, &encoder, bpp, &mut *write_rows)?;
+                    if let Some(pixels) = &mut placed {
+                        pixels.try_reserve_exact(w * h)?;
+                        sample.encode(px, side, origin, &encoder, bpp, |rows| {
+                            pixels.extend(rows.as_chunks::<16>().0.iter().map(|pixel|
+                                std::array::from_fn(|i| f32::from_ne_bytes(pixel.as_chunks::<4>().0[i]))));
+                            Ok(())
+                        })?;
+                    } else {
+                        sample.encode(px, side, origin, &encoder, bpp, &mut *write_rows)?;
+                    }
                     Ok(())
                 },
             )?;
         }
         Ok(())
     };
+    if let Delivery::Placed(pixels) = delivery {
+        compose_to(Some(pixels), &mut |_| Ok(()))?;
+        return Ok(true);
+    }
+    let compose = |rows: &mut dyn FnMut(&[u8]) -> std::io::Result<()>| compose_to(None, rows);
     if let Delivery::Profile(profile, proof) = delivery {
         profile.write_bands([w, h], space, proof, &mut out, |sink| {
             compose(&mut |rows| sink(rows.as_chunks::<4>().0))
