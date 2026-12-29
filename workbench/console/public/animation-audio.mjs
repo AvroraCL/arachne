@@ -20,10 +20,14 @@ async function attach(doc,id,blob){
   });
   if(!response.ok)throw Error((await response.json()).error||'无法在工程内保存音频');
 }
-async function local(id,name){
-  const response=await (await caches.open('arachne-soundtrack-v1')).match(url(id));
+async function localBytes(id,name){
+  const store=await caches.open('arachne-soundtrack-v1');
+  const digest=id.toLowerCase();
+  const response=await store.match(url(digest))??(id!==digest&&await store.match(url(id)));
   if(!response)throw Error('本机缺少音频，请替换或静音 '+name);
-  return response;
+  const bytes=await response.arrayBuffer();
+  if(await fingerprint(bytes)!==digest)throw Error('本机音频校验失败，请重新选择文件 '+name);
+  return bytes;
 }
 async function packedBytes(project,track){
   const response=await fetch(trackURL(project,track.id));
@@ -172,9 +176,10 @@ export function soundtrack(projectId=()=>null){
       await store.put(url(track.id),new Response(bytes));
       return {...track,packed:undefined};
     }
-    const blob=await (await local(track.id,track.name)).blob();
-    await attach(doc,track.id,blob);
-    return {...track,packed:true};
+    const bytes=await localBytes(track.id,track.name);
+    const id=track.id.toLowerCase();
+    await attach(doc,id,bytes);
+    return {...track,id,packed:true};
   }
   async function mix(tracks,start,fps,samples,cancelled=()=>false){
     const layers=[],project=projectId();
@@ -186,7 +191,7 @@ export function soundtrack(projectId=()=>null){
       if(cancelled())break;
       const k=key(t);
       if(!decoded.has(k)){
-        const bytes=t.packed?await packedBytes(project,t):await (await local(t.id,t.name)).arrayBuffer();
+        const bytes=t.packed?await packedBytes(project,t):await localBytes(t.id,t.name);
         if(cancelled())break;
         const buffer=await context().decodeAudioData(bytes);
         if(cancelled())break;

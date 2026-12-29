@@ -48,6 +48,24 @@ await withUVBrowser(async({base,project,until,page,errors})=>{
   const local=await transfer('转为仅本机');
   const {packed,...legacy}=track;
   assert.deepEqual(local.paint.animation.sounds,[legacy]);
+  // A different, valid WAV under the same cache key must not silently replace
+  // the original in the preview or in an export after reopening.
+  const checked=await page.evaluate(async track=>{
+    const {soundtrack}=await import('/animation-audio.mjs');
+    const store=await caches.open('arachne-soundtrack-v1');
+    const key='/animation-audio/'+track.id;
+    const original=await store.match(key);
+    const changed=await original.clone().arrayBuffer();
+    new DataView(changed).setInt16(44+64*2,-8192,true);
+    const player=soundtrack();
+    try{
+      await store.put(key,new Response(changed));
+      const [layer]=await player.mix([track],1,24,4800);
+      return layer.buffer.getChannelData(0)[64];
+    }catch(e){return e.message;}
+    finally{player.dispose();await store.put(key,original);}
+  },legacy);
+  assert.match(String(checked),/本机音频校验失败/);
   assert.equal((await fetch(media(project))).status,404);
   assert.equal(Object.keys(unzipSync(await archive(local),{filter:f=>f.name.startsWith('editable/audio/')})).length,0);
   const collected=await transfer('收集到工程');
