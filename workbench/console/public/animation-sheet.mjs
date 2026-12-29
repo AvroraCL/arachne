@@ -2,7 +2,7 @@ import {bindGesture,recordedGesture} from './ui-gesture.mjs';
 import {mountWaveform} from './animation-wave.mjs';
 import {snapFrame} from './animation-edit.mjs';
 import {hasChannel,keyId,markKey,visibleKeyIds,visibleClipboard} from './animation-keys.mjs';
-import {animationCurve} from './paint-delivery-options.mjs';
+import {animationCurves} from './paint-delivery-options.mjs';
 import {same,labels} from './animation-session.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
 
@@ -247,13 +247,17 @@ export function mountSheet(ctx,s,groups){
     if(!t?.keys.length)return;
     const count=clamp(Math.round(w-left),2,4096);
     const low=h-17,high=top+18;
-    if(!cache||cache.t!==t||cache.index!==component||cache.count!==count||cache.range!==range){
-      const axes=groups[t.kind].map(([,i])=>i).filter(i=>Math.floor(i/3)===Math.floor(component/3));
-      const series=axes.map(i=>({i,values:animationCurve({...s.clip,tracks:[t],preview:undefined,markers:[]},i,count,[range.start,range.end])}));
-      const values=series.flatMap(o=>o.values);
-      let min=Math.min(...values),max=Math.max(...values);
+    const group=Math.floor(component/3);
+    if(!cache||cache.t!==t||cache.group!==group||cache.count!==count||cache.range!==range){
+      const axes=groups[t.kind].map(([,i])=>i).filter(i=>Math.floor(i/3)===group);
+      const values=animationCurves({...s.clip,tracks:[t],preview:undefined,markers:[]},axes,count,[range.start,range.end]);
+      const series=axes.map((i,j)=>({i,values:values[j]}));
+      let min=Infinity,max=-Infinity;
+      for(const samples of values){
+        min=Math.min(min,...samples);max=Math.max(max,...samples);
+      }
       const pad=Math.max(.05,(max-min)*.17);
-      cache={series,min:min-pad,max:max+pad,t,index:component,count,range};
+      cache={series,min:min-pad,max:max+pad,t,group,count,range};
     }
     const {series,min,max}=cache;
     const scalar=(max-min)/Math.max(1,low-high),y=v=>low-(v-min)/scalar;

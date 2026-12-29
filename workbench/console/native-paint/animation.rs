@@ -427,9 +427,17 @@ impl Clip {
         Ok(clip)
     }
     #[cfg(target_arch = "wasm32")]
-    pub fn curve(&self, index: usize, count: u32, view: Option<[f64; 2]>) -> Result<Value, String> {
+    pub fn curves(
+        &self,
+        indices: &[usize],
+        count: u32,
+        view: Option<[f64; 2]>,
+    ) -> Result<Vec<Vec<f64>>, String> {
         let t = self.tracks.first().ok_or("请选择轨道")?;
-        if index >= t.keys[0].values.len() || !(2..=4096).contains(&count) {
+        if !(1..=12).contains(&indices.len())
+            || indices.iter().any(|&i| i >= t.keys[0].values.len())
+            || !(2..=4096).contains(&count)
+        {
             return Err("曲线参数无效".into());
         }
         // The display window may extend beyond either end of the authored clip.
@@ -442,9 +450,19 @@ impl Clip {
         {
             return Err("无效的曲线显示范围".into());
         }
-        Ok(json!((0..count)
-            .map(|i| t.at(first + (last - first) * i as f64 / (count - 1) as f64)[index])
-            .collect::<Vec<_>>()))
+        // A sample already includes all axes, including linked camera orbits
+        // and constraints. Evaluate it once per pixel for the entire graph.
+        let mut curves: Vec<Vec<f64>> = indices
+            .iter()
+            .map(|_| Vec::with_capacity(count as usize))
+            .collect();
+        for i in 0..count {
+            let values = t.at(first + (last - first) * i as f64 / (count - 1) as f64);
+            for (column, &index) in curves.iter_mut().zip(indices) {
+                column.push(values[index]);
+            }
+        }
+        Ok(curves)
     }
     pub fn sample(&self, frame: f64) -> Value {
         let solo = self.tracks.iter().any(|t| t.solo);

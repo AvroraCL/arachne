@@ -252,6 +252,7 @@ pub(super) enum Request {
     TrackPatch { tracks: Vec<Value>, patch: Value, retained: usize },
     Catalog,
     Curve { clip: Value, index: usize, count: u32, view: Option<[f64; 2]> },
+    Curves { clip: Value, indices: Vec<usize>, count: u32, view: Option<[f64; 2]> },
     Sample { clip: Value, frame: f64 },
     Frames { clip: Value, frame: f64, step: f64, count:u32 },
     Edit {
@@ -314,7 +315,13 @@ impl Request {
                 }
                 crate::animation::checked_tracks(edited["tracks"].take(), retained)
             }
-            Self::Curve { clip, index, count, view } => crate::animation::Clip::read(clip)?.curve(index,count,view),
+            Self::Curve { clip, index, count, view } => {
+                let curves=crate::animation::Clip::read(clip)?.curves(&[index],count,view)?;
+                Ok(json!(curves[0]))
+            }
+            Self::Curves { clip, indices, count, view } => {
+                Ok(json!(crate::animation::Clip::read(clip)?.curves(&indices,count,view)?))
+            }
             Self::Frames { clip, frame, step, count } => {
                 let c=crate::animation::Clip::read(clip)?;
                 if !(1..=128).contains(&count){return Err("动画采样批次无效".into());}

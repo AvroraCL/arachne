@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as T from 'three';
 import {fitWindow,frameWindow,moveWindow} from '../public/animation-sheet.mjs';
 import {channelKey,arrangeKeys,splitKeys,keyId,markKey,visibleKeyIds,visibleClipboard} from '../public/animation-keys.mjs';
-import {applyProjectRender,sampleAnimation,animationFrames,animationCurve,restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
+import {applyProjectRender,sampleAnimation,animationFrames,animationCurve,animationCurves,restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
 import {drawPose,animatedLights} from '../public/animation-view.mjs';
 import {keyed,blankClip} from '../public/animation-session.mjs';
 import {leaves,workspacePreset} from '../public/workspace-state.mjs';
@@ -68,6 +68,20 @@ const target={kind:'opacity',target:'paint'};
 
 test('animation workspace has a viewport, outliner, inspector and timeline',()=>{
   assert.deepEqual(leaves(workspacePreset('animation')).map(n=>n.editor),['viewport','timeline','scene','motion']);
+});
+test('a Rust graph batch matches each single axis at subframes, keeping the requested order',()=>{
+  const keys=[1,14,60].map(frame=>({frame,values:[frame,frame/2,-frame,0,0,0,1,1,1],
+    interpolation:'linear',...(frame===14?{channels:[0],curves:{0:{mode:'auto'}}}:{})}));
+  const clip={...blankClip(),tracks:[{kind:'object',target:'*',keys}]};
+  const view=[-2.5,85.25],axes=[2,0,1],count=125;
+  const curves=animationCurves(clip,axes,count,view);
+  assert.deepEqual(curves,axes.map(i=>animationCurve(clip,i,count,view)));
+  for(const i of [0,20,50,92,124]){
+    const frame=view[0]+(view[1]-view[0])*i/(count-1);
+    const sample=sampleAnimation(clip,frame)[0].values;
+    assert.deepEqual(curves.map(c=>c[i]),axes.map(j=>sample[j]));
+  }
+  for(const bad of [[],[9],[0,100],new Array(13).fill(0)])assert.throws(()=>animationCurves(clip,bad,count,view));
 });
 test('key replacement, saved clip and curve share the sampling kernel',()=>{
   const a=insert(blankClip(),target,11,[.9]);
