@@ -3823,9 +3823,21 @@ function createSceneEditor(ctx,animation){
     bindOutlineDrop(row,ownerCol,()=>ownerCol?(list.querySelector(`[data-scene-collection-id="${CSS.escape(ownerCol)}"]`)||row):(sceneRoot||row));
     return {row,name,eye,render,item,label:item.label,sourceLabel:item.sourceLabel,visibility:null,rendered:undefined,signature:''};
   }
+  // A rebuild replaces collection and restriction buttons. Match the
+  // original control exactly so Space cannot toggle a different column.
+  function focusedOutlineControl(){
+    const focus=document.activeElement;
+    if(!list.contains(focus)||focus===list)return null;
+    if(focus===sceneRoot)return 'button.editor-outline-root';
+    const row=focus.closest('.editor-layer-row');
+    if(!row||row.parentElement!==list)return null;
+    const attribute=['data-scene-object-id','data-scene-collection-id','data-outline-key'].find(attr=>row.hasAttribute(attr));
+    const control=['button.outline-disclosure','.outline-col-exclude','.editor-layer-name','.editor-selectable',
+      '.editor-eye-visibility','.editor-render-visibility','.editor-holdout-visibility','.editor-camera-view-toggle'].find(selector=>focus.matches(selector));
+    return attribute&&control?'['+attribute+'="'+CSS.escape(row.getAttribute(attribute))+'"] > '+control:null;
+  }
   function rebuildRows(query,filterIds){
-    const focus=document.activeElement,rootFocused=!!sceneRoot&&focus===sceneRoot,previousRow=focus?.closest('[data-scene-object-id]'),focused=previousRow?.parentElement===list?Number(previousRow.dataset.sceneObjectId):null;
-    const focusSelector=focus?.matches('button.outline-disclosure')?'button.outline-disclosure':focus?.matches('.editor-render-visibility')?'.editor-render-visibility':focus?.matches('.editor-visibility')?'.editor-visibility:not(.editor-render-visibility)':'.editor-layer-name';
+    const focusSelector=focusedOutlineControl();
     const scroll=restoredScroll?list.scrollTop:state.scroll||0;restoredScroll||=items.length>0;
     const previous=new Map(rowViews),nextRows=[];
     rowViews.clear();extraRows.clear();sceneRoot=null;
@@ -4124,9 +4136,9 @@ function createSceneEditor(ctx,animation){
     }
     if(scroll)list.scrollTop=scroll;
     ctx.title.textContent=totalObjects+' 个物体';
-    if(rootFocused||focused!==null){
-      const nextFocus=focused!==null?rowFor(focused)?.querySelector(focusSelector):null;
-      (nextFocus||(sceneRoot?.matches('button')?sceneRoot:list)).focus({preventScroll:true});
+    if(focusSelector){
+      const nextFocus=lastScene?.binding===project.scene?.binding&&list.querySelector(focusSelector);
+      (nextFocus&&!nextFocus.disabled?nextFocus:list).focus({preventScroll:true});
     }
   }
   function sync(){
