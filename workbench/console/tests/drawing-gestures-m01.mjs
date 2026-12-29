@@ -388,6 +388,37 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data,
     assert.deepEqual(writes.map(operations=>operations.map(op=>op.action)),[['clear']]);
     assert.deepEqual(paths(cleared),paths(pathAgain));
     console.log('PASS M-01 pen deletion stays on anchors when the board has a pixel selection');
+    await ed.locator('select[aria-label="图像文档"]').selectOption('doc',{force:true});
+    const row=page.locator('[data-flow="image.select.bottom"]');
+    await row.click();await cv.press(mod+'+a');
+    const frame=await cv.boundingBox();
+    const hoverCanvas=()=>page.mouse.move(frame.x+frame.width*.5,frame.y+frame.height*.5);
+    writes.length=0;
+    await row.click();await hoverCanvas();
+    assert.ok(await row.evaluate(el=>el===document.activeElement));
+    await key('Delete');await key('Backspace');
+    assert.deepEqual(writes,[],'leaving the layer panel must not delete a layer or clear a pixel selection');
+    await cv.focus();await row.hover();
+    assert.ok(await cv.evaluate(el=>el===document.activeElement));
+    await key('Backspace');await key('Delete');
+    assert.deepEqual(writes,[],'leaving the canvas must not clear the selection behind the layer panel');
+    await row.press('F2');
+    const field=page.locator('input.document-layer-rename');
+    await field.fill('文字区');await hoverCanvas();
+    await field.dispatchEvent('keydown',{key:'Enter',code:'Enter',keyCode:229,isComposing:true});
+    await key('Backspace');await field.evaluate(el=>el.setSelectionRange(0,1));await key('Delete');
+    assert.equal(await field.inputValue(),'字');
+    await key('Escape');
+    assert.equal((await api(route)).revision,cleared.revision);
+    await row.hover();await cv.focus();await key('Backspace');
+    const pixels=await write(cleared);
+    assert.deepEqual(writes.map(ops=>ops.map(op=>op.action)),[['clear']]);
+    assert.equal(writes[0][0].layerId,'bottom');
+    await row.click();await key('Delete');
+    const removed=await write(pixels);
+    assert.deepEqual(writes.map(ops=>ops.map(op=>op.action)),[['clear'],['removeLayers']]);
+    assert.deepEqual(layers(removed),layers(pixels).filter(layer=>layer.id!=='bottom'));
+    console.log('PASS M-01 stale canvas and layer deletes are blocked, explicit focus and text editing stay local');
     assert.deepEqual(errors,[]);
   }finally{await page.close();}
 }

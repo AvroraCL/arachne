@@ -32,7 +32,7 @@ import {createImageUVGuide} from './image-uv-guide.mjs';
 import {createImageRulers} from './image-rulers.mjs';
 import {canvasCoordinates,canvasPoint,orientImageCanvas} from './image-canvas-coordinates.mjs';
 import {clipboardImageLimit,copyImagePixels,copiedImage,onImageClipboardChange,imageClipboardPlacement,imageClipboardPaste} from './image-clipboard.mjs';
-import {compositionKey} from './text-input.mjs';
+import {compositionKey,editingField} from './text-input.mjs';
 import {booleanActions,booleanPlan,fillableShape} from './drawing-vector.mjs';
 import {downloadDrawingSVG} from './drawing-svg-export.mjs';
 import {layeredFileTypes,layeredFormat,layeredChoices,layeredOutput,chooseLayeredCopy,chooseEmbeddedComposite,showLayeredWarnings} from './drawing-layered.mjs';
@@ -160,6 +160,24 @@ function solidBoardLayer(board,name,fill){
   const [left,top,width,height]=documentFrame(board);
   return {name,x:(left+width/2)/editingSide,y:(top+height/2)/editingSide,scale:Math.max(width,height)/editingSide,
     shape:{kind:'rectangle',width:Math.ceil(width),height:Math.ceil(height),fill,stroke:null,strokeWidth:0,cornerRadius:0}};
+}
+// A pointer can leave a focused canvas or layer row without moving DOM focus.
+// Consume stale deletes before the workspace can forward them to the other editor.
+// A later focusin still allows keyboard-only use with the mouse parked elsewhere.
+function drawingDeleteGuard(host,signal){
+  let left=false;
+  host.addEventListener('focusin',()=>{left=false;},{signal});
+  host.addEventListener('pointerleave',()=>{left=true;},{signal});
+  return event=>{
+    if(event.altKey||event.ctrlKey||event.metaKey||!['Delete','Backspace'].includes(event.key))return false;
+    if(host.contains(event.target)){
+      if(!left)return false;
+      const hovered=document.querySelector('.editor-area:hover');
+      if(!hovered||hovered.contains(event.target))return false;
+    }
+    event.preventDefault();event.stopPropagation();
+    return true;
+  };
 }
 export function createDocumentEditor(ctx,bridge){
   bridge={...bridge,...bridge.imageColors};
@@ -2358,8 +2376,10 @@ export function createDocumentEditor(ctx,bridge){
       else setMode(previous.mode);
     }
   });
+  const staleCanvasDelete=drawingDeleteGuard(host,signal);
   function handleKey(event){
-    if(event.defaultPrevented||compositionKey(event)||event.target.closest('input,textarea,select,.custom-select,[contenteditable]'))return false;
+    if(event.defaultPrevented||compositionKey(event)||editingField(event)||event.target.closest('.custom-select'))return false;
+    if(staleCanvasDelete(event))return true;
     const key=drawingToolKey(event,bridge.preferences?.()?.bindings),mod=event.ctrlKey||event.metaKey;
     if(key==='escape'&&(finishNavigation(true)||stopAdjustmentPick()||dock.dismiss())){
       event.preventDefault();event.stopPropagation();return true;
@@ -2965,9 +2985,10 @@ export function createImagePanel(type,ctx){
       groupDialog.setAction('解散图层组','子图层将保留，组蒙版和组级显示、混合设置会移除。',action);
     else return run(action);
   }
+  const staleLayerDelete=type==='layers'&&drawingDeleteGuard(host,maskLife.signal);
   if(type==='layers')host.addEventListener('keydown',event=>{
-    if(event.defaultPrevented||compositionKey(event)||event.altKey||
-       event.target.closest('input,select,textarea,[contenteditable],dialog[open]'))return;
+    if(event.defaultPrevented||compositionKey(event)||event.altKey||editingField(event)||
+       event.target.closest('dialog[open]')||staleLayerDelete(event))return;
     const key=event.key.toLowerCase(),mod=event.ctrlKey||event.metaKey;
     if(mod&&!event.shiftKey&&key==='a'&&selectAllRows()){
       event.preventDefault();event.stopPropagation();return;
