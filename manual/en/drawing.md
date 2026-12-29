@@ -122,6 +122,8 @@ The layout is stored locally. After restoring defaults, click Apply. If both Lay
 
 ## Copy or link artwork across boards
 
+**Inspect the canvas.** Drag with the middle mouse button to pan. Scroll to zoom around the pointer, even while dragging. Press `Esc` before releasing the button to restore the previous position and zoom.
+
 Open 画板总览 (Board overview) beside the image name. Click a thumbnail to switch boards. You can also create, duplicate or rename a board here. For landscape and portrait posters, decide which elements should stay in sync.
 
 - For independent headlines, select the layers or group, right-click and choose 复制到画板 (Copy to board), then pick the destination. Include the base of any clipping stack. Copies remain editable. Existing linked instances in a copied group still point to their originals.
@@ -177,7 +179,7 @@ Arachne records each layer’s blend space in a layered copy. Other editors may 
 
 **Deliver wide-gamut artwork.** The default sRGB copy may clip colors outside sRGB. On a Display P3 board, for example, choose 颜色空间 → 保留 Display P3（嵌入 ICC） to keep the board profile. PSD embeds the ICC profile in the file. OpenRaster embeds it in the individual layer PNGs and the merged image. Open the copy in an ICC-aware application. For a round trip, import into a project with the same working space.
 
-**Allow room for reframing.** Placed images normally stop at the board edges. When the recipient needs to move them, choose 画板外像素 → 保留原尺寸置入图层. This shares source pixels beyond the visible crop for pixel-aligned images at native size. Transformed or styled layers still use the board bounds, as do OpenRaster layers with active masks. Review the off-board content before sharing.
+**Allow room for reframing.** Placed images normally stop at the board edges. When the recipient needs to move them, choose 画板外像素 → 保留原尺寸置入图层. This shares source pixels beyond the visible crop for pixel-aligned images at native size. Transformed or styled layers still use the board bounds, as do OpenRaster layers with active masks. With matching color profiles and bit depths, RGBA layers can retain colors in fully transparent pixels. Check hidden colors and off-board content before sharing.
 
 **Reopen for edits.** Both formats carry layer and group locks, position locks and color tags between Arachne projects. PSD maps edit and position locks to native protection flags. A placed image cannot take a separate pixel or alpha lock. Arachne stores precise opacity, mask background and density settings in PSD XMP metadata. If those hints are missing or the standard values were changed in another editor, Arachne reads the PSD values. After editing in another application check the locks and tags before moving layers.
 
@@ -187,6 +189,6 @@ Arachne records each layer’s blend space in a layered copy. Other editors may 
 
 OpenRaster applies a layer mask directly to its pixels and cannot preserve group masks or clipping relationships. If a blend mode or adjustment layer blocks export, duplicate the board and merge the affected layers in the copy. For a flattened result, choose 导出 PNG.
 
-**Open artwork with unsupported effects.** If the file contains a full-resolution composite, choose 打开合成副本 (Open composite copy) to view the saved appearance on a new single-layer board. Cancel leaves the project unchanged. To keep other layers editable, save a duplicate in the original application and rasterize just the unsupported layers.
+**Open artwork with unsupported effects.** For PSD layers with active Blend If sliders or other unsupported effects, check whether the file contains a full-resolution composite. If it does, choose 打开合成副本 (Open composite copy) to view the saved appearance on a new single-layer board. Cancel leaves the project unchanged. To keep other layers editable, save a duplicate in the original application and rasterize just the unsupported layers.
 
 The CLI keeps layers by default. Add `--composite` to `image import-layered` only if a single layer is acceptable. This leaves the source file untouched and requires the saved composite at its original resolution.

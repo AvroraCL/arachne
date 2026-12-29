@@ -1792,33 +1792,34 @@ export function createDocumentEditor(ctx,bridge){
     return Math.atan2(event.clientY-center[1],event.clientX-center[0])*180/Math.PI;
   }
   stage.addEventListener('pointerdown',event=>{
-    if(canvas.hidden||event.target.closest('button,input,select,textarea,.document-rulers,.document-guide-line')||drawingGesture()||selection.isDragging())return;
-    if(mode==='zoom'&&!space&&event.button===0){
-      const r=stage.getBoundingClientRect();
-      nav={pointer:event.pointerId,x:event.clientX,pan:[...pan],scrub:{start:zoom,x:event.clientX-r.x-r.width/2,y:event.clientY-r.y-r.height/2,out:event.altKey}};
-      stage.setPointerCapture(event.pointerId);event.preventDefault();event.stopImmediatePropagation();return;
-    }
-    const rotating=mode==='rotateView'&&!space&&event.button===0&&!canvas.hidden;
+    if(nav||canvas.hidden||event.target.closest('button,input,select,textarea,.document-rulers,.document-guide-line')||drawingGesture()||selection.isDragging())return;
+    const scrubbing=mode==='zoom'&&!space&&event.button===0;
+    const rotating=mode==='rotateView'&&!space&&event.button===0;
     const panning=event.button===1||event.button===0&&(space||mode==='orbit'&&!event.target.closest('svg'));
-    if(!rotating&&!panning)return;
-    nav={pointer:event.pointerId,x:event.clientX,y:event.clientY,pan:[...pan]};
+    if(!scrubbing&&!rotating&&!panning)return;
+    stage.focus({preventScroll:true});
+    nav={pointer:event.pointerId,x:event.clientX,y:event.clientY,pan,initial:{pan,zoom,angle}};
+    if(scrubbing){
+      const r=stage.getBoundingClientRect();
+      nav.scrub={x:event.clientX-r.x-r.width/2,y:event.clientY-r.y-r.height/2,out:event.altKey};
+    }
     if(rotating){
       const {center}=canvasCoordinates(canvas);
-      nav.rotation={center,start:pointerAngle(event,center),angle,nearCenter:Math.hypot(event.clientX-center[0],event.clientY-center[1])<20};
+      nav.rotation={center,start:pointerAngle(event,center),nearCenter:Math.hypot(event.clientX-center[0],event.clientY-center[1])<20};
       compass.hidden=false;layout();
     }
     painter.refreshUVCursor();stage.setPointerCapture(event.pointerId);event.preventDefault();event.stopImmediatePropagation();
   },{capture:true,signal});
   function updateNavigation(event){
     if(nav.scrub){
-      const {start,x,y,out}=nav.scrub,dx=event.clientX-nav.x;
+      const {x,y,out}=nav.scrub,dx=event.clientX-nav.x;
       if(Math.abs(dx)>2)nav.scrub.drag=true;
       if(!nav.scrub.drag&&event.type!=='pointerup')return;
-      zoom=start;pan=nav.pan;
+      zoom=nav.initial.zoom;pan=nav.initial.pan;
       zoomImageAt(nav.scrub.drag?2**(dx/160):out?.5:2,x,y);
     }else if(nav.rotation){
-      const {center,start,angle,nearCenter}=nav.rotation;
-      const value=angle+(nearCenter?(event.clientX-nav.x)*.5:pointerAngle(event,center)-start);
+      const {center,start,nearCenter}=nav.rotation;
+      const value=nav.initial.angle+(nearCenter?(event.clientX-nav.x)*.5:pointerAngle(event,center)-start);
       setAngle(event.shiftKey?Math.round(value/15)*15:value);
     }else{
       pan=canvasDragPan(nav,event);layout();
@@ -1835,11 +1836,10 @@ export function createDocumentEditor(ctx,bridge){
   },{signal});
   function finishNavigation(cancel=false){
     if(!nav)return false;
-    if(cancel&&nav.scrub){zoom=nav.scrub.start;pan=nav.pan;layout();}
-    const {pointer,rotation}=nav;
+    const {pointer,initial}=nav;
     nav=null;compass.hidden=true;
+    if(cancel){({zoom,pan,angle}=initial);layout();}
     if(selection.hasSelection())selection.render();
-    if(cancel&&rotation)setAngle(rotation.angle);
     painter.refreshUVCursor();
     if(stage.hasPointerCapture(pointer))stage.releasePointerCapture(pointer);
     return true;
@@ -1852,9 +1852,13 @@ export function createDocumentEditor(ctx,bridge){
   },{signal});
   stage.addEventListener('wheel',event=>{
     event.preventDefault();
-    if(drawingGesture()&&!painter.pauseDrawing())return;
-    const r=stage.getBoundingClientRect();
-    zoomImageAt(canvasWheelFactor(event.deltaY,.001),event.clientX-r.x-r.width/2,event.clientY-r.y-r.height/2);
+    if(nav?.rotation||nav?.scrub||drawingGesture()&&!painter.pauseDrawing())return;
+    const r=stage.getBoundingClientRect(),mode=event.deltaMode,previous=pan;
+    zoomImageAt(canvasWheelFactor(event.deltaY,.001,mode,r.height,2),event.clientX-r.x-r.width/2,event.clientY-r.y-r.height/2);
+    // The next drag sample (including pointerup) is relative to the drag
+    // origin. Carry the wheel's anchor correction into that origin only.
+    const drag=nav??strokePan;
+    if(drag)drag.pan=drag.pan.map((v,i)=>v+(pan[i]-previous[i]));
   },{passive:false,signal});
   gradientTool=createImageGradientTool({stage,canvas,parameters,signal,settings:state.gradient,onChange:ctx.onChange,
     context:()=>{
@@ -2332,7 +2336,7 @@ export function createDocumentEditor(ctx,bridge){
   function handleKey(event){
     if(event.defaultPrevented||compositionKey(event)||event.target.closest('input,textarea,select,.custom-select,[contenteditable]'))return false;
     const key=drawingToolKey(event,bridge.preferences?.()?.bindings),mod=event.ctrlKey||event.metaKey;
-    if(key==='escape'&&(stopAdjustmentPick()||dock.dismiss())){
+    if(key==='escape'&&(finishNavigation(true)||stopAdjustmentPick()||dock.dismiss())){
       event.preventDefault();event.stopPropagation();return true;
     }
     const fromThumbnail=key===' '&&!mod&&!event.altKey&&event.target.closest('.document-layer-select,.document-layer-mask')&&stage.matches(':hover');
@@ -2354,7 +2358,7 @@ export function createDocumentEditor(ctx,bridge){
       return true;
     }
     if(key==='escape'){
-      if(!finishNavigation(true)&&!edgeTool.cancel()&&!painter.cancel({preserveMode:true})&&!bucketTool.cancel()&&!gradientTool.cancel()&&!shapeTool.cancel()&&!selection.cancel())selection.clear();
+      if(!edgeTool.cancel()&&!painter.cancel({preserveMode:true})&&!bucketTool.cancel()&&!gradientTool.cancel()&&!shapeTool.cancel()&&!selection.cancel())selection.clear();
       event.preventDefault();event.stopPropagation();return true;
     }
     if(key===' '&&painter.isDrawing()&&painter.pauseDrawing()){
