@@ -311,8 +311,11 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   }
   function selectPins(){
     if(!mesh||pending||transform||drag||!pins.size)return;
+    // Shift+P adds pinned vertices. Selections from other modes contain
+    // edge, face or island IDs, so keep the existing switch to pinned points.
+    const ids=mode===0?[...selected,...pins]:pins;
     if(mode!==0){mode=0;ctx.onChange();}
-    setSelection([...pins]);
+    setSelection(ids);
   }
   const stitchSearch=createStitchSearch(signal);
   const searching='正在查找可原地缝合的接缝…';
