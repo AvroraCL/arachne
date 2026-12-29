@@ -407,10 +407,14 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
   async function pasteSelection(at=cursor){
     if(!allowed()||!graph)return;
     try{
-      const target={...origin};
+      const expected=origin,chosen=selection;
       const text=await readNodeClipboard(window);
-      if(disposed)return;
-      if(!originCurrent(target)||!allowed())throw Error('工程已变化，请在当前工程重新粘贴');
+      if(disposed||gesture)return;
+      // A slot round trip can return to the exact same revision. The original
+      // graph and selection must still be active when the clipboard responds.
+      if(origin!==expected||selection!==chosen||!originCurrent(expected)||!allowed()){
+        showError('编辑目标或选择已变化，已取消粘贴');return;
+      }
       const result=pasteMaterialNodes(graph,parseMaterialClipboard(text),read().paint.assets,at||{x:(stage.clientWidth/2-pose.x)/pose.scale,y:(50-pose.y)/pose.scale});
       await commitNodes(result);
     }catch(e){showError(e);}

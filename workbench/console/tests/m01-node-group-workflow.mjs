@@ -59,4 +59,39 @@ await withTransferBrowser(tmp.path,project.id,async({page,until,serverRead})=>{
   assert.match(await editor.locator('.shader-error').textContent(),/独立节点组/);
   assert.equal((await serverRead()).revision,undone.revision);
   console.log('PASS M-01 regroup and frame shortcuts cannot detach a shared group or lose linked nodes');
+
+  const slot=async name=>{
+    await editor.getByRole('button',{name:'节点编辑材质',exact:true}).click();
+    await page.getByRole('option',{name:new RegExp('^'+name)}).click();
+    await until(async()=>await editor.locator('.shader-material-name').inputValue()===name,'材质 '+name);
+    await press('Home');
+  };
+  await page.evaluate(()=>{
+    let contents;
+    window.arachneDesktop={
+      writeNodeClipboard:async text=>{contents=text;return true;},
+      readNodeClipboard:()=>new Promise(resolve=>{window.finishRead=()=>resolve(contents);})
+    };
+  });
+  await press('Control+c');await press('Control+v');
+  await page.waitForFunction(()=>!!window.finishRead);
+  await slot('Signal');
+  assert.equal(await stage.locator('.shader-node.selected').count(),0);
+  await stage.locator('[data-node="stretch"] .shader-node-title').click();
+  await slot(project.source.material);
+  await stage.locator('[data-node="paint"] .shader-node-title').click();
+  await page.evaluate(()=>window.finishRead());
+  await until(async()=> (await serverRead()).revision>undone.revision||/粘贴/.test(await editor.locator('.shader-error').textContent()),'延迟粘贴');
+  await snapshot('shared-group-stale-paste');
+  assert.equal((await serverRead()).revision,undone.revision,'a late clipboard response must not paste into a revisited slot');
+  assert.equal(await stage.locator('.shader-node.selected').getAttribute('data-node'),'paint');
+  await page.evaluate(()=>{window.finishRead=null;});
+  await press('Control+v');
+  await page.waitForFunction(()=>!!window.finishRead);
+  await stage.locator('[data-node="pattern"] .shader-node-title').click();
+  await page.evaluate(()=>window.finishRead());
+  await until(async()=> (await serverRead()).revision>undone.revision||/取消粘贴/.test(await editor.locator('.shader-error').textContent()),'重新选择');
+  assert.equal((await serverRead()).revision,undone.revision);
+  assert.equal(await stage.locator('.shader-node.selected').getAttribute('data-node'),'pattern');
+  console.log('PASS M-01 deferred clipboard read does not overwrite a later slot selection');
 });
