@@ -2,7 +2,7 @@
 
 use crate::glb_binary::create_glb;
 use crate::glb_writer::{glb_lengths, write_glb_header};
-use crate::gltf_input::{index, parse, resolve, Source, MAX_MODEL_BYTES};
+use crate::gltf_input::{parse, resolve, Source, MAX_MODEL_BYTES, SIZE_CHANGED};
 use crate::model_import::Attachment;
 use base64::{
     engine::{general_purpose::GeneralPurpose, DecodePaddingMode, GeneralPurposeConfig},
@@ -17,8 +17,6 @@ use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub(crate) const TOO_LARGE: &str = "自包含 GLB 超过 2047 MiB";
-const SIZE_CHANGED: &str = "glTF 缓冲区大小与描述不一致";
-const INVALID_VIEW: &str = "glTF 缓冲区引用超出范围";
 const BASE64: GeneralPurpose = GeneralPurpose::new(
     &base64::alphabet::STANDARD,
     GeneralPurposeConfig::new()
@@ -53,7 +51,7 @@ impl Part {
                 }
                 (Data::File(id), length as usize)
             }
-            Source::Inline(uri) => {
+            Source::Inline(uri, _) => {
                 let bytes = BASE64
                     .decode(uri.split_once(',').unwrap().1)
                     .map_err(|_| "glTF 内嵌数据格式无效")?;
@@ -131,23 +129,16 @@ pub(crate) fn embed(config: Config) -> Result<()> {
     )?;
     let mut binary = Binary::default();
     let mut buffers = Vec::with_capacity(sources.buffers.len());
-    for (entry, source) in model["buffers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .zip(sources.buffers)
-    {
-        let length = index(&entry["byteLength"])
-            .filter(|&n| n > 0)
-            .ok_or(SIZE_CHANGED)?;
+    for (source, length) in sources.buffers {
         let part = Part::open(source, &config)?;
         if length != part.length {
             return Err(SIZE_CHANGED.into());
         }
-        buffers.push((binary.append(part)?, length));
+        buffers.push(binary.append(part)?);
     }
 
-    let first_image_view = model["bufferViews"].as_array().unwrap().len();
+    let ranges = sources.views;
+    let first_image_view = ranges.len();
     let mut image_views = Vec::new();
     let mut embedded = HashMap::new();
     let mut images = Vec::new();
@@ -172,30 +163,8 @@ pub(crate) fn embed(config: Config) -> Result<()> {
     }
 
     let views = model["bufferViews"].as_array_mut().unwrap();
-    for view in views.iter_mut() {
-        let (start, length) = *index(&view["buffer"])
-            .and_then(|id| buffers.get(id))
-            .ok_or(INVALID_VIEW)?;
-        let offset = if view["byteOffset"].is_null() {
-            0
-        } else {
-            index(&view["byteOffset"]).ok_or(INVALID_VIEW)?
-        };
-        let view_length = index(&view["byteLength"])
-            .filter(|&n| n > 0)
-            .ok_or(INVALID_VIEW)?;
-        if offset
-            .checked_add(view_length)
-            .is_none_or(|end| end > length)
-        {
-            return Err(INVALID_VIEW.into());
-        }
-        if ["EXT_meshopt_compression", "KHR_meshopt_compression"]
-            .iter()
-            .any(|key| view["extensions"][key].is_object())
-        {
-            return Err("请先解压 glTF 的 Meshopt 网格".into());
-        }
+    for (view, (id, offset)) in views.iter_mut().zip(ranges) {
+        let start = buffers[id];
         view["buffer"] = json!(0);
         view["byteOffset"] = json!(start + offset);
     }

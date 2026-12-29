@@ -8,6 +8,8 @@ use unicode_normalization::UnicodeNormalization;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MAX_MODEL_BYTES: usize = crate::capacity::MODEL_MIB * 1024 * 1024;
+pub(crate) const SIZE_CHANGED: &str = "glTF 缓冲区大小与描述不一致";
+const INVALID_VIEW: &str = "glTF 缓冲区引用超出范围";
 
 pub(crate) fn parse(data: &[u8], glb: bool) -> Result<Value, String> {
     let clean = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
@@ -43,7 +45,7 @@ pub(crate) fn index(value: &Value) -> Option<usize> {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Source<'a> {
     File(usize),
-    Inline(&'a str),
+    Inline(&'a str, usize),
 }
 
 pub(crate) fn filename_key(value: &str) -> String {
@@ -83,18 +85,21 @@ fn inline(uri: &str) -> Result<Source<'_>, String> {
             | "data:application/gltf-buffer;base64"
     ) || unpadded.is_empty()
         || data.len() - unpadded.len() > 2
+        || unpadded.len() % 4 == 1
         || !unpadded
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/'))
     {
         return Err("glTF 内嵌数据格式无效".into());
     }
-    Ok(Source::Inline(uri))
+    let length = unpadded.len() / 4 * 3 + unpadded.len() % 4 * 3 / 4;
+    Ok(Source::Inline(uri, length))
 }
 
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) struct Sources<'a> {
-    pub(crate) buffers: Vec<Source<'a>>,
+    pub(crate) buffers: Vec<(Source<'a>, usize)>,
+    pub(crate) views: Vec<(usize, usize)>,
     pub(crate) images: Vec<Option<Source<'a>>>,
 }
 
@@ -155,13 +160,41 @@ pub(crate) fn resolve<'a>(
             .map(Source::File)
             .ok_or_else(|| format!("缺少 glTF 配套文件：{name}"))
     };
-    let buffers = model["buffers"]
+    let buffers: Vec<_> = model["buffers"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|buffer| resolve_uri(&buffer["uri"]))
-        .collect::<Result<_, _>>()?;
+        .map(|buffer| {
+            let source = resolve_uri(&buffer["uri"])?;
+            let length = index(&buffer["byteLength"]).filter(|&n| n > 0).ok_or(SIZE_CHANGED)?;
+            if matches!(source, Source::Inline(_, n) if n != length) {
+                return Err(SIZE_CHANGED.to_string());
+            }
+            Ok((source, length))
+        })
+        .collect::<Result<_, String>>()?;
     let views = model["bufferViews"].as_array().unwrap();
+    // Reject bad ranges before uploading sidecars or decoding inline payloads.
+    let mut ranges = Vec::with_capacity(views.len());
+    for view in views {
+        let id = index(&view["buffer"]).ok_or(INVALID_VIEW)?;
+        let (_, length) = buffers.get(id).ok_or(INVALID_VIEW)?;
+        let offset = if view["byteOffset"].is_null() {
+            0
+        } else {
+            index(&view["byteOffset"]).ok_or(INVALID_VIEW)?
+        };
+        let size = index(&view["byteLength"]).filter(|&n| n > 0).ok_or(INVALID_VIEW)?;
+        if offset.checked_add(size).is_none_or(|end| end > *length) {
+            return Err(INVALID_VIEW.into());
+        }
+        if ["EXT_meshopt_compression", "KHR_meshopt_compression"]
+            .iter().any(|key| view["extensions"][key].is_object())
+        {
+            return Err("请先解压 glTF 的 Meshopt 网格".into());
+        }
+        ranges.push((id, offset));
+    }
     let images = model["images"]
         .as_array()
         .into_iter()
@@ -182,13 +215,21 @@ pub(crate) fn resolve<'a>(
             Ok(None)
         })
         .collect::<Result<_, _>>()?;
-    Ok(Sources { buffers, images })
+    Ok(Sources { buffers, views: ranges, images })
+}
+
+#[cfg(target_arch = "wasm32")]
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Attachment {
+    Name(String),
+    File { name: String, size: u64 },
 }
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn inspect(
     json: &[u8],
-    names: Option<&[String]>,
+    names: Option<&[Attachment]>,
 ) -> Result<Vec<(String, String)>, String> {
     let model = parse(json, names.is_none())?;
     let materials = paintable_materials(&model);
@@ -196,7 +237,16 @@ pub(crate) fn inspect(
         return Err("模型中没有使用 TEXCOORD_0 的三角网格".into());
     }
     if let Some(names) = names {
-        resolve(&model, names.iter().map(String::as_str))?;
+        let sources = resolve(&model, names.iter().map(|entry| match entry {
+            Attachment::Name(name) | Attachment::File { name, .. } => name.as_str(),
+        }))?;
+        for (source, length) in sources.buffers {
+            if let Source::File(id) = source {
+                if matches!(names[id], Attachment::File { size, .. } if size != length as u64) {
+                    return Err(SIZE_CHANGED.into());
+                }
+            }
+        }
     }
     Ok(materials)
 }

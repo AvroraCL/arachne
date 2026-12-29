@@ -1356,8 +1356,10 @@ mod wasm {
     #[no_mangle]
     pub unsafe extern "C" fn inspect_gltf(pointer: *const u8, length: usize, names_len: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
-        let (header, document) = bytes.split_at(names_len);
-        let result = serde_json::from_slice::<Option<Vec<String>>>(header)
+        let Some((header, document)) = bytes.split_at_checked(names_len) else {
+            return reply(&serde_json::json!({ "error": "glTF 配套文件清单无效" }));
+        };
+        let result = serde_json::from_slice::<Option<Vec<gltf_input::Attachment>>>(header)
             .map_err(|_| "glTF 配套文件清单无效".to_string())
             .and_then(|names| gltf_input::inspect(document, names.as_deref()));
         match result {

@@ -70,7 +70,7 @@ async function checkModel(files,selectedFormat,previous){
   const size=files.reduce((bytes,item)=>bytes+item.size,0);
   if(size>capacity.modelBytes)throw modelSizeError(label+' 和配套文件',size);
   if(format==='obj')return {file,format,entries:await inspectObj(file),attachments,size};
-  const entries=inspectGltf(new Uint8Array(await file.arrayBuffer()),attachments.map(item=>item.name));
+  const entries=inspectGltf(new Uint8Array(await file.arrayBuffer()),attachments.map(({name,size})=>({name,size})));
   return {file,format,entries,attachments,size};
 }
 

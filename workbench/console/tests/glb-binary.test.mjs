@@ -502,14 +502,21 @@ test('Rust glTF inspection and embedding preserve sidecar bindings, alignment an
     ]);
     assert.deepEqual(gltf.images,[2,2,3].map(bufferView=>({bufferView,mimeType:'image/png'})));
     assert.deepEqual(binary,Buffer.concat([Buffer.from([1,2,3,0,4,5,0,0]),png,Buffer.alloc(3),png,Buffer.alloc(3)]));
-    for(const [mutate,expected] of [
+    const files=names.map((name,i)=>({name,size:i?png.length:3}));
+    assert.deepEqual(inspectGltf(bytes(source),files),inspectGltf(bytes(source),names));
+    assert.throws(()=>inspectGltf(bytes(source),[{...files[0],size:4},files[1]]),/大小与描述不一致/u);
+    for(const [mutate,expected,preflight=true] of [
+      [m=>{m.bufferViews[1].byteOffset=1;},/引用超出范围/u],
+      [m=>{m.bufferViews[0].extensions={EXT_meshopt_compression:{}};},/请先解压/u],
+      [m=>{m.buffers[1].byteLength=3;},/大小与描述不一致/u],
+      [m=>{m.buffers[1].uri='data:application/gltf-buffer;base64,A';},/内嵌数据格式无效/u],
       [m=>{m.buffers[0].uri='%2e%2e/CAF%C3%89%20数据.bin';},/相对于模型/u],
       [m=>{m.images[1].uri='different/颜色.png';},/不同目录下的同名文件/u],
       [m=>{m.buffers[0].byteLength=4;},/大小与描述不一致/u],
-      [m=>{m.bufferViews[1].byteOffset=1;},/引用超出范围/u],
-      [m=>{m.images[1].mimeType='image/webp';},/格式与描述不一致/u]
+      [m=>{m.images[1].mimeType='image/webp';},/格式与描述不一致/u,false]
     ]){
       const invalid=structuredClone(source);mutate(invalid);
+      if(preflight)assert.throws(()=>inspectGltf(bytes(invalid),files),expected);
       const result=await run(invalid);
       assert.notEqual(result.status,0);
       assert.match(result.stderr,expected);
