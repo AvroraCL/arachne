@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
-import {unpack,worldMatrix} from '../mesh-glb.mjs';
+import {unpack,worldMatrix,loadPart} from '../mesh-glb.mjs';
 import {graphPlan,fromChain,makeNode} from '../public/geometry-graph.mjs';
 
 const archive=readFileSync(new URL('../../../examples/m01/M-01.arcd',import.meta.url));
@@ -177,4 +177,26 @@ test('M-01 grouped parameters survive nesting, JSON reuse and ungrouping',async(
   const next=await preview(asset);
   assert.equal(next.visibleParts[0].packed.matrices.length,12*16);
   assert.equal(next.faceCount,save.faceCount);
+});
+
+test('M-01 face field splits slots, writes UV and preserves named streams on reopen',async()=>{
+  const original=loadPart(unpack(source),node);
+  const target=doc.materials.findIndex((m,i)=>m.name&&i!==original.material);
+  const g=fromChain([{type:'store'},{type:'material',material:doc.materials[target].name},{type:'uv',plane:'xz',u:.25}]);
+  threshold(g,'n1','value',8,5);
+  attach(g,'named','read',{},[['read','n2','selection'],['read','n3','v']]);
+  const p=await preview(g);
+  assert.equal(p.visibleParts.length,2);
+  const save=await evaluateMesh(source,{operation:op(g)}),file=unpack(save.bytes);
+  const parts=[loadPart(file,node,0),loadPart(file,node,1)];
+  assert.deepEqual(parts.map(m=>m.material),[original.material,target]);
+  assert.equal(parts[0].faces.size,6);
+  assert.equal(parts[1].faces.size,original.faces.size-6);
+  for(const [i,m] of parts.entries())for(const face of m.faces.values())for(const c of face){
+    assert.equal(c.extra._ARACHNE_776569676874[0],i);
+    assert.equal(c.uv.y,i);
+  }
+  const joined=fromChain([{type:'material',material:doc.materials[target].name},{type:'join'}]);
+  joined.links.push({from:'n0',to:'n2',input:'other'});
+  assert.equal((await preview(joined)).visibleParts.length,2);
 });

@@ -58,7 +58,18 @@ await withUVBrowser(async({base,project,page,until})=>{
   if(process.env.ARACHNE_GEOMETRY_PROOF)await page.screenshot({path:process.env.ARACHNE_GEOMETRY_PROOF.replace('.png','-curve.png')});
   await action('撤销节点编辑').click();await wait('64 实例');
   await action('撤销节点编辑').click();await wait('4 实例');
+  await card('source').locator('.shader-node-title').click();
+  await add('分配材质');
+  const material=card('material').locator('select');
+  assert.ok(await material.locator('option').count()>1);
+  await material.selectOption({index:1});
   await wait('4 实例');
+  await card('material').locator('.shader-node-title').click();
+  await add('生成 UV');
+  await action('预览生成 UV').click();await wait('1 实例');
+  await action('返回最终输出').click();await wait('4 实例');
+  for(let i=0;i<3;i++)await action('撤销节点编辑').click();
+  assert.equal(await card('material').count(),0);
   await card('line').locator('.shader-node-title').click();
   await add('合并几何');
   assert.equal(await card('join').count(),1);

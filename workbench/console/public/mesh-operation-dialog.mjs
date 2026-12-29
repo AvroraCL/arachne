@@ -21,7 +21,7 @@ import {geometryEditor} from './geometry-editor.mjs';
 import {externalTarget} from './geometry-graph.mjs';
 export const meshLabels={geometryNodes:'几何节点',bisect:'平面剖切',knifeProject:'轮廓投影切割',multires:'分级雕刻',autoQuad:'自动四边面副本',quadPatch:'局部四边面重划',autoBevel:'倒角修改器',decimate:'简化',curveDeform:'曲线变形',shrinkwrap:'缩裹',vertexBevel:'顶点倒角',gridFill:'栅格填充',...objectEditLabels,deleteObjects:'删除物体',deleteElements:'删除网格元素',editLooseEdges:'编辑松散边',transformGeometry:'混合变换',addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',solidify:'实体化',mirror:'镜像',array:'线性阵列',difference:'布尔差集',union:'布尔并集',intersection:'布尔交集',retopology:'重拓扑',loft:'曲线放样',voxel:'体素重构副本',subdivide:'细分曲面',weightedNormals:'面积加权法线',setNormals:'设置面角法线',dynamic:'动态拓扑雕刻',weld:'按距离合并'};
 
-export function createMeshOperationDialog({request,preview,focus}){
+export function createMeshOperationDialog({request,preview,focus,materials=()=>[]}){
   const dialog=document.createElement('dialog');dialog.className='paint-form-dialog mesh-smoothing-dialog';
   dialog.innerHTML='<form><header><h2></h2></header><div class="paint-form-content"></div><footer class="paint-form-footer"><span role="alert"></span><button type="button" name="preview">预览</button><button type="button" name="cancel">取消</button><button class="primary" type="submit">应用</button></footer></form>';
   document.body.append(dialog);
@@ -131,7 +131,7 @@ export function createMeshOperationDialog({request,preview,focus}){
       shared.checked=op.shared??(index==null);
       shared.title='共享网格，单独编辑时分离。关闭后生成一个可编辑网格。';
       field('shared','共享网格实例',shared);
-      fields.graph=geometryEditor(content,op.graph,show);
+      fields.graph=geometryEditor(content,op.graph,show,materials());
     }
     if(type==='curveDeform'){
       select('path','路径',[['arc','圆弧'],['curve','样条曲线']],op.control?'curve':'arc');

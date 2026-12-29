@@ -2435,7 +2435,9 @@ export function createPaintModeling(report, project = {}) {
         const index=indices?decode(indices,Uint32Array):null;
         if(index)geometry.setIndex(new THREE.BufferAttribute(index,1));
         const lit=mesh?.userData.original.userData.viewportOriginalMaterials;
-        const paintMaterial=generated?new THREE.MeshNormalMaterial({side:THREE.DoubleSide}):lit?.find(mat=>(mat.userData.sourceMaterial||mat.name)===materialName)??lit?.[0]??mesh.material;
+        const assigned=op.type==='geometryNodes'&&materialName?meshes.find(sameSlot)?.userData.original.userData.viewportOriginalMaterials:null;
+        const paintMaterial=generated?new THREE.MeshNormalMaterial({side:THREE.DoubleSide}):lit?.find(mat=>(mat.userData.sourceMaterial||mat.name)===materialName)
+          ??assigned?.find(mat=>(mat.userData.sourceMaterial||mat.name)===materialName)??lit?.[0]??mesh.material;
         const ghost=matrices?new THREE.InstancedMesh(geometry,paintMaterial,matrices.length/16):new THREE.Mesh(geometry,paintMaterial);
         if(matrices)ghost.instanceMatrix.array.set(matrices);
         if(generated){

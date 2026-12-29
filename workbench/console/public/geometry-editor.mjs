@@ -8,7 +8,7 @@ function button(parent,label,title,action){
   const b=el('button','',label);b.type='button';b.title=title;b.setAttribute('aria-label',title);
   b.onclick=action;parent.append(b);return b;
 }
-const domainNames={instance:'实例',vertex:'顶点',face:'面',surface:'散布候选点'};
+const domainNames={corner:'面角',instance:'实例',vertex:'顶点',face:'面',surface:'散布候选点'};
 const svg=name=>document.createElementNS('http://www.w3.org/2000/svg',name);
 const fmt=n=>String(+n.toFixed(4));
 function inspect(info,panel){
@@ -37,7 +37,7 @@ function inspect(info,panel){
   picker.oninput=e=>{e.stopPropagation();render();};
   render();panel.append(picker,wrap,el('small','','位置相对原物体中心，单位 mm。输出采样取首个实例，属性场耗时计入使用它的节点。'));
 }
-export function geometryEditor(parent,initial,onChange){
+export function geometryEditor(parent,initial,onChange,materials=[]){
   let graph=initial?.version===2?structuredClone(initial):fromChain(initial);
   let pose={x:0,y:0,scale:1},serial=0,gesture,viewer,selected=new Set(),pending,debug;
   const undo=[],redo=[],cards=new Map(),sockets=new Map();
@@ -110,7 +110,9 @@ export function geometryEditor(parent,initial,onChange){
       }else{
         while(graph.nodes.some(n=>Math.abs(n.position[0]-position[0])<235&&Math.abs(n.position[1]-position[1])<135))position[1]+=150;
       }
-      graph.nodes.push(asset?{...asset,id,position}:makeNode(type,id,position));selected=new Set([id]);
+      graph.nodes.push(asset?{...asset,id,position}:makeNode(type,id,position));
+      if(type==='material'&&materials.length)graph.nodes.at(-1).material=materials[0];
+      selected=new Set([id]);
       if(type==='curveMesh'||type==='curveArray'){
         const [x,y]=position;
         function attach(kind,to,input,dx,dy){
@@ -235,6 +237,7 @@ export function geometryEditor(parent,initial,onChange){
     });
   }
   function param(card,n,key,[label,def,min,max,step]){
+    if(key==='material'&&materials.length)min=Object.fromEntries([...new Set([n[key],...materials].filter(Boolean))].map(v=>[v,v]));
     const line=el('label','',label),choice=typeof min==='object',c=el(choice?'select':'input');
     if(choice)for(const [value,text] of Object.entries(min))c.add(new Option(text,value));
     else if(typeof def==='string'){

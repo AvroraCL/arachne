@@ -977,9 +977,11 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
         if(result.debug)geometryDebug=result.debug;
         transforms=result.transforms;
         if(result.meshes!==inputs){
+          for(let i=count;i<result.meshes.length;i++)changed.set(node+':'+i,{node,i,mesh:result.meshes[i]});
           result.meshes.forEach((m,i)=>{
-            dirty[i]=true;Object.assign(inputs[i],m);
-            finishAtlas(node,inputs[i]);indexSelection(inputs[i]);
+            dirty[i]=true;
+            const output=i<count?Object.assign(inputs[i],m):m;
+            finishAtlas(node,output);indexSelection(output);
           });
           const total=primitiveCount(node);
           for(let i=count;i<total;i++){inputs.push(part(node,i));dirty.push(true);}

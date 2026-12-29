@@ -12,6 +12,10 @@ export const types={
   scatter:node('表面散布',{count,seed,minDistance:['最小间距 (mm)',0,0],align:['对齐法线',false]},{geometry:geom,density:['密度','field']}),
   transform:node('变换',{...move,rx:['旋转 X (°)',0],ry:['旋转 Y (°)',0],angle:['旋转 Z (°)',0],scale:['整体缩放',1,.00001],sx:scale('X'),sy:scale('Y'),sz:scale('Z')},{geometry:geom,selection:mask,factor:['缩放倍率','field']}),
   randomize:node('随机变化',{seed,angle:['旋转 ±°',30,0],scale:['缩放 ±',.2,0,.999]}),
+  material:node('分配材质',{material:['目标材质','']},{geometry:geom,selection:mask}),
+  store:node('写入命名属性',{name:['属性名','weight'],domain:['范围','face',{vertex:'顶点',face:'面',corner:'面角'}]},{geometry:geom,value:['值','field']}),
+  named:node('读取命名属性',{name:['属性名','weight'],fallback:['默认值',0]}, {},'field'),
+  uv:node('生成 UV',{plane:['投影','box',{xy:'XY',xz:'XZ',yz:'YZ',box:'盒式'}],size:['尺寸 (mm)',500,.00001],u:['偏移 U',0],v:['偏移 V',0]},{geometry:geom,u:['U','field'],v:['V','field']}),
   offset:node('沿法线偏移',{mm:['距离 (mm)',1]},{geometry:geom,factor:['顶点权重','field']}),
   extrude:node('挤出面',{mm:['距离 (mm)',1],method:['方式','normals',{normals:'沿法线',individual:'独立面',region:'区域'}]},{geometry:geom,selection:mask}),
   boolean:node('网格布尔',{mode:['运算','difference',{difference:'差集',union:'并集',intersection:'交集'}]},{geometry:geom,tool:['切割体','geometry']}),
@@ -84,7 +88,7 @@ export function graphPlan(graph,viewer,editing=false,depth=0,budget={remaining:1
     for(const [port,[label,kind]] of Object.entries(spec.inputs)){
       const next=inputs.get(id).get(port);
       if(next)visit(next,active);
-      else if(active&&!editing&&(kind==='geometry'&&port!=='tool'||kind==='curve'||kind==='profile'||['field','vector'].includes(spec.output)&&!(n.type==='vectorMath'&&n.operation==='normalize'&&port==='b')))throw Error(spec.label+'未连接'+label);
+      else if(active&&!editing&&(kind==='geometry'&&port!=='tool'||kind==='curve'||kind==='profile'||n.type==='store'||['field','vector'].includes(spec.output)&&!(n.type==='vectorMath'&&n.operation==='normalize'&&port==='b')))throw Error(spec.label+'未连接'+label);
     }
     pending.delete(id);seen.add(id);if(active)order.push(n);
   }
