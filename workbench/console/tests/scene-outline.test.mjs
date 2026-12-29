@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {collectionSwitches,outlineCollectionSelection,outlineSelectionReady,outlineAncestors,outlineBranches,outlineFoldLevel,outlineRows,outlineStep} from '../public/scene-outline.mjs';
+import {collectionSwitches,outlineDropDestination,outlineCollectionSelection,outlineSelectionReady,outlineAncestors,outlineBranches,outlineFoldLevel,outlineRows,outlineStep} from '../public/scene-outline.mjs';
 import {applySceneCollectionsCommand,collectionObjectIds,validateSceneCollections} from '../public/scene-collections.mjs';
 const items=[{id:1,label:'机体',parentId:null},{id:2,label:'左翼',parentId:1},{id:3,label:'翼尖',parentId:2},{id:4,label:'座舱',parentId:null}];
 test('collection controls follow live visibility and render flags independently',()=>{
@@ -119,4 +119,16 @@ test('one-level folding plans nested collections and object branches together wi
   assert.deepEqual(outlineFoldLevel(rows,[1],false,data),{rootCollapsed:false,branches:['c']});
   assert.deepEqual(outlineFoldLevel(rows,[1],false,data,['c']),{rootCollapsed:false,branches:['b']});
   assert.deepEqual(outlineFoldLevel(rows,[1],true,data,['1','b','c']),{rootCollapsed:false,branches:['1']});
+});
+
+test('drag targets must exist, move at least one member and never create a collection cycle',()=>{
+  const data={collections:[{id:'a',name:'主体'},{id:'b',parentId:'a',name:'镜头'},{id:'c',parentId:'b',name:'外壳'}],members:{Lens:'b',Case:'c'}};
+  const group={kind:'collection',id:'b'};
+  for(const id of ['a','b','c','removed'])assert.equal(outlineDropDestination(data,group,id),null);
+  assert.equal(outlineDropDestination(data,group,null),'场景集合');
+  const obj={kind:'objects',sourceLabels:['Lens']};
+  assert.equal(outlineDropDestination(data,obj,'b'),null);
+  assert.equal(outlineDropDestination(data,obj,'removed'),null);
+  assert.equal(outlineDropDestination(data,obj,'c'),'外壳');
+  assert.equal(outlineDropDestination(data,{...obj,sourceLabels:['Lens','Case']},'b'),'镜头');
 });

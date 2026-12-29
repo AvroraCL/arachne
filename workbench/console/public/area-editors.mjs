@@ -67,7 +67,7 @@ import {createViewportNavigation} from './viewport-navigation-bar.mjs';
 import {createViewportProjectViews} from './viewport-project-views.mjs';
 import {layerIsVisible,layerLockOwner,hasMaterialMask} from './paint-layer-tree.mjs';
 import {workspaceIcons,optionIcons,channelMenuIcon} from './workspace-icons.mjs';
-import {collectionSwitches,outlineCollectionSelection,outlineSelectable,outlineSelectionReady,outlineAncestors,outlineBranches,outlineFoldLevel,outlineNameMatches,outlineRows,outlineStep} from './scene-outline.mjs';
+import {collectionSwitches,outlineCollectionSelection,outlineDropDestination,outlineSelectable,outlineSelectionReady,outlineAncestors,outlineBranches,outlineFoldLevel,outlineNameMatches,outlineRows,outlineStep} from './scene-outline.mjs';
 import {createSceneContextMenu} from './scene-context-menu.mjs';
 import {objectClickSelection} from './paint-object-selection.mjs';
 import {createPersonalShelf} from './personal-library-client.mjs';
@@ -3712,43 +3712,67 @@ function createSceneEditor(ctx,animation){
     const kind=resolvedLightKind(light);
     return {point:'lightPoint',sun:'lightSun',spot:'lightSpot',area:'lightArea'}[kind]||'lightArea';
   }
-  let outlineDrag=null,outlineDropTarget=null;
+  let outlineDrag=null,outlineDropTarget=null,hoverTimer=null,outlineSummary='';
   function clearOutlineDrop(){
+    clearTimeout(hoverTimer);
     outlineDropTarget?.removeAttribute('data-outline-drop');
     outlineDropTarget=null;
+    status.textContent=outlineSummary;
   }
   function clearOutlineDrag(){
-    if(outlineDrag){
-      for(const node of outlineDrag.nodes||[])node.removeAttribute('data-outline-dragging');
-    }
+    const drag=outlineDrag;
+    if(!drag)return;
     outlineDrag=null;
+    drag.cleanup.abort();
+    for(const node of drag.nodes)node.removeAttribute('data-outline-dragging');
     clearOutlineDrop();
+    if(drag.opened.size&&!renderDisposed)sync();
   }
-  function canDropOutlineTo(targetCollectionId){
-    if(!outlineDrag||!project.document||project.scene?.dragging)return false;
-    const colData=normalizeSceneCollections(project.document.paint.sceneCollections);
-    if(outlineDrag.kind==='objects'){
-      return outlineDrag.sourceLabels.some(src=>(colData.members[src]??null)!==targetCollectionId);
-    }
-    if(outlineDrag.kind==='collection'){
-      const col=colData.collections.find(c=>c.id===outlineDrag.id);
-      if(!col||(col.parentId??null)===targetCollectionId)return false;
-      if(targetCollectionId&&collectionSubtreeIds(colData.collections,col.id).has(targetCollectionId))return false;
-      return true;
-    }
-    return false;
+  function startOutlineDrag(drag){
+    clearOutlineDrag();
+    const cleanup=new AbortController(),{signal}=cleanup;
+    outlineDrag={...drag,cleanup,opened:new Set(),origin:project.origin(),binding:project.scene?.binding,
+      data:normalizeSceneCollections(project.document?.paint.sceneCollections)};
+    for(const node of drag.nodes)node.setAttribute('data-outline-dragging','');
+    for(const type of ['dragend','drop','blur'])window.addEventListener(type,clearOutlineDrag,{signal});
+  }
+  function dropDestination(id){
+    const drag=outlineDrag,doc=project.document,scene=project.scene;
+    if(!drag?.origin||!scene||scene.dragging||scene.binding!==drag.binding||
+       doc?.id!==drag.origin.id||doc.revision!==drag.origin.revision)return null;
+    return outlineDropDestination(drag.data,drag,id);
+  }
+  function showOutlineDrop(highlight,id,name){
+    if(!highlight||highlight===outlineDropTarget)return;
+    clearOutlineDrop();
+    const drag=outlineDrag;
+    outlineDropTarget=highlight;
+    highlight.setAttribute('data-outline-drop','');
+    status.textContent=(drag.kind==='collection'?'移动集合':'移动 '+drag.ids.length+' 个物体')+' → '+name;
+    if(!id||!colClosed.has(id)||!highlight.querySelector('button.outline-disclosure[aria-expanded=false]'))return;
+    hoverTimer=setTimeout(()=>{
+      if(drag!==outlineDrag||highlight!==outlineDropTarget||!dropDestination(id))return;
+      // Preview the branch without saving its open state. Escape restores it.
+      drag.opened.add(id);
+      sync();
+      if(drag.kind==='collection'){
+        const source=list.querySelector('[data-scene-collection-id="'+CSS.escape(drag.id)+'"]');
+        if(source){drag.nodes.push(source);source.setAttribute('data-outline-dragging','');}
+      }
+      showOutlineDrop(list.querySelector('[data-scene-collection-id="'+CSS.escape(id)+'"]'),id,name);
+    },550);
   }
   function commitOutlineDrop(targetCollectionId){
-    if(!canDropOutlineTo(targetCollectionId))return;
-    const drag=outlineDrag,origin=project.origin();
-    clearOutlineDrag();
-    if(!origin)return;
+    if(!dropDestination(targetCollectionId))return;
+    const drag=outlineDrag,{origin}=drag;
+    for(const id of drag.opened)colClosed.delete(id);
     if(targetCollectionId)colClosed.delete(targetCollectionId);
+    clearOutlineDrag();
     const op=drag.kind==='objects'
       ?{op:'sceneCollections',action:'assign',objects:drag.sourceLabels,collectionId:targetCollectionId}
       :{op:'sceneCollections',action:'move',id:drag.id,parentId:targetCollectionId};
     const scene=project.scene,selection=treeSelection;
-    void project.commands([op],origin,{rebase:true}).then(doc=>{
+    void project.commands([op],origin).then(doc=>{
       // Do not reselect on cancel, failure, a later pick or an Edit-mode
       // move. Dragging a selected member also keeps the original active row.
       if(!drag.pickOnDrop||renderDisposed||!doc||project.document?.id!==origin.id||
@@ -3761,34 +3785,33 @@ function createSceneEditor(ctx,animation){
   }
   function bindOutlineDrop(node,targetCollectionId,highlightTarget=()=>node){
     node.ondragenter=node.ondragover=event=>{
-      if(!canDropOutlineTo(targetCollectionId))return;
-      const highlight=highlightTarget();
+      const name=dropDestination(targetCollectionId);
+      if(!name){if(outlineDrag)clearOutlineDrop();return;}
       event.preventDefault();event.stopPropagation();
       event.dataTransfer.dropEffect='move';
-      if(outlineDropTarget!==highlight){
-        clearOutlineDrop();
-        outlineDropTarget=highlight;
-        highlight.setAttribute('data-outline-drop','');
-      }
+      showOutlineDrop(highlightTarget(),targetCollectionId,name);
     };
     node.ondragleave=event=>{
       if(outlineDropTarget===highlightTarget()&&!node.contains(event.relatedTarget))clearOutlineDrop();
     };
     node.ondrop=event=>{
-      if(!canDropOutlineTo(targetCollectionId))return;
+      if(!dropDestination(targetCollectionId))return;
       event.preventDefault();event.stopPropagation();
       commitOutlineDrop(targetCollectionId);
     };
   }
   list.ondragover=event=>{
-    if(event.target!==list||!canDropOutlineTo(null))return;
+    if(event.target!==list)return;
+    const name=dropDestination(null);
+    if(!name){if(outlineDrag)clearOutlineDrop();return;}
     event.preventDefault();event.dataTransfer.dropEffect='move';
-    if(sceneRoot&&outlineDropTarget!==sceneRoot){
-      clearOutlineDrop();outlineDropTarget=sceneRoot;sceneRoot.setAttribute('data-outline-drop','');
-    }
+    showOutlineDrop(sceneRoot,null,name);
+  };
+  list.ondragleave=event=>{
+    if(outlineDrag&&!list.contains(event.relatedTarget))clearOutlineDrop();
   };
   list.ondrop=event=>{
-    if(event.target!==list||!canDropOutlineTo(null))return;
+    if(event.target!==list||!dropDestination(null))return;
     event.preventDefault();commitOutlineDrop(null);
   };
   function makeGuideIndent(guides,hasNext){
@@ -3852,8 +3875,7 @@ function createSceneEditor(ctx,animation){
       const sourceLabels=ids.map(id=>items.find(x=>x.id===id)?.sourceLabel).filter(Boolean);
       if(!sourceLabels.length){event.preventDefault();return;}
       const nodes=ids.map(id=>rowFor(id)).filter(Boolean);
-      outlineDrag={kind:'objects',ids,sourceLabels,nodes,pickOnDrop};
-      for(const n of nodes)n.setAttribute('data-outline-dragging','');
+      startOutlineDrag({kind:'objects',ids,sourceLabels,nodes,pickOnDrop});
       event.dataTransfer.effectAllowed='move';
       event.dataTransfer.setData('application/x-arachne-scene-objects',JSON.stringify(sourceLabels));
     };
@@ -3968,7 +3990,7 @@ function createSceneEditor(ctx,animation){
         const colRows=sortedRows(byCol.get(col.id)||[]);
         const memberIds=collectionObjectIds(colData,col.id,items);
         const colFlags=index.collectionFlags(col.id);
-        const isOpen=filtered||!colClosed.has(col.id);
+        const isOpen=filtered||!colClosed.has(col.id)||!!outlineDrag?.opened.has(col.id);
         const hasKids=childCols.length>0||colRows.length>0;
         const row=el('div','editor-layer-row editor-collection-row');
         row.dataset.sceneCollectionId=col.id;
@@ -4036,8 +4058,7 @@ function createSceneEditor(ctx,animation){
         row.draggable=true;
         row.ondragstart=event=>{
           if(project.scene?.dragging||event.target.closest('.editor-visibility,.outline-disclosure,input')){event.preventDefault();return;}
-          outlineDrag={kind:'collection',id:col.id,nodes:[row]};
-          row.setAttribute('data-outline-dragging','');
+          startOutlineDrag({kind:'collection',id:col.id,nodes:[row]});
           event.dataTransfer.effectAllowed='move';
           event.dataTransfer.setData('application/x-arachne-scene-collection',col.id);
         };
@@ -4199,7 +4220,7 @@ function createSceneEditor(ctx,animation){
     const rigKey=rigs.length?[rigs.map(a=>[a.id,a.name]),animation.joint,project.document.paint.animation.bones?.map(b=>[b.id,b.armature,b.parent,b.name])]:null;
     const extraKey=JSON.stringify([rigKey,activeRenderBookmark(project.document?.paint)?.id,project.document?.paint.renderCamera||null,!!scene?.inCameraView?.(),selectedExtra()||null,project.document?.paint.renderBookmarks||[],project.document?.paint.renderLighting?.preset==='custom'?project.document.paint.renderLighting.lights:null]);
     const optsKey=JSON.stringify(opts);
-    const structure=JSON.stringify([scene?.projectId,scene?.binding,!!scene,itemVersion,query,rootClosed,[...closed],[...colClosed],filterIds,colKey,extraKey,optsKey]),rebuilt=structure!==structureKey;
+    const structure=JSON.stringify([scene?.projectId,scene?.binding,!!scene,itemVersion,query,rootClosed,[...closed],[...colClosed],[...(outlineDrag?.opened||empty)],filterIds,colKey,extraKey,optsKey]),rebuilt=structure!==structureKey;
     addCollectionBtn.disabled=!project.document||!!scene?.dragging;
     syncFilterControls();
     if(rebuilt){structureKey=structure;rebuildRows(query,filterIds===null?null:new Set(filterIds));}
@@ -4243,7 +4264,8 @@ function createSceneEditor(ctx,animation){
       }
       render.disabled=dragging||renderPending||rendered===null;
     }
-    status.textContent=scene?(treeSelection===null?'':'仅大纲　')+(filtering()?matches+' / '+totalObjects:totalObjects)+' 个物体'+(collectionMatches?'　'+collectionMatches+' 个集合':'')+'　'+(selection.size+Number(!!activeExtra)+Number(!!rigs.length&&!!animation.joint&&project.document.paint.animation.bones?.some(b=>b.armature&&b.id===animation.joint)))+' 已选':'等待三维视口';
+    outlineSummary=scene?(treeSelection===null?'':'仅大纲　')+(filtering()?matches+' / '+totalObjects:totalObjects)+' 个物体'+(collectionMatches?'　'+collectionMatches+' 个集合':'')+'　'+(selection.size+Number(!!activeExtra)+Number(!!rigs.length&&!!animation.joint&&project.document.paint.animation.bones?.some(b=>b.armature&&b.id===animation.joint)))+' 已选':'等待三维视口';
+    if(!outlineDropTarget)status.textContent=outlineSummary;
   }
   search.oninput=changed;
   search.onkeydown=event=>{if(event.key==='Escape'&&search.value){event.preventDefault();event.stopPropagation();clearSearch();}};
@@ -4263,7 +4285,7 @@ function createSceneEditor(ctx,animation){
   });
   const detachJoint=animation.observeJoint(sync);
   sync();headerControls(ctx,toolbar);
-  return {sync,getState:()=>({query:search.value,objectFilter:opts.objectFilter,outlineOptions:{...opts},scroll:list.scrollTop,rootCollapsed:rootClosed,collapsed:[...closed],collapsedCollections:[...colClosed]}),dispose(){renderDisposed=true;detachJoint();unsub();contextMenu.dispose();}};
+  return {sync,getState:()=>({query:search.value,objectFilter:opts.objectFilter,outlineOptions:{...opts},scroll:list.scrollTop,rootCollapsed:rootClosed,collapsed:[...closed],collapsedCollections:[...colClosed]}),dispose(){renderDisposed=true;clearOutlineDrag();detachJoint();unsub();contextMenu.dispose();}};
 }
 function createConsoleEditor(ctx){
   const {host,project,state}=ctx,toolbar=el('div','editor-toolbar'),input=el('textarea','editor-console-input'),log=el('div','editor-console-log');host.classList.add('editor-console');input.setAttribute('aria-label','工程命令 JSON');input.spellcheck=false;input.value=state.text||JSON.stringify([{op:'base',patch:{color:'#637e89',metallic:.15,roughness:.62}}],null,2);

@@ -1,4 +1,5 @@
 // Project objects retain their identity. Rust returns row indices and view state.
+import {collectionSubtreeIds} from './scene-collections.mjs';
 import {planSceneOutline} from './uv-selection-geometry.mjs';
 
 const searchText=value=>value.normalize('NFKC').trim().toLocaleLowerCase();
@@ -30,6 +31,20 @@ export function collectionSwitches(members,visibility,renderState){
     if(visible&&rendered)break;
   }
   return {visible,rendered};
+}
+
+// The drop indicator and the write must use the same destination. A
+// missing row is never a request to move things to the scene root.
+export function outlineDropDestination({collections,members},drag,targetId){
+  const name=targetId===null?'场景集合':collections.find(col=>col.id===targetId)?.name;
+  if(!name)return null;
+  if(drag.kind==='objects'){
+    return drag.sourceLabels.some(label=>(members[label]??null)!==targetId)?name:null;
+  }
+  const source=collections.find(col=>col.id===drag.id);
+  if(!source||(source.parentId??null)===targetId)return null;
+  if(targetId&&collectionSubtreeIds(collections,drag.id).has(targetId))return null;
+  return name;
 }
 
 export function outlineCollectionSelection(memberIds,visibility,excluded){
