@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import {withUVBrowser} from './m01-uv-browser.mjs';
+
+await withUVBrowser(async({base,project,page,a,until})=>{
+  const url=base+'/api/projects/'+project;
+  const read=async()=> (await fetch(url)).json();
+  await a.load(project);
+  await a.menu('复制为新 UV 通道');
+  await until(async()=>/^UV 2/.test(await a.summary.textContent()),'第二 UV 通道');
+  const initial=await read();
+  await a.editor.locator('.uv-toolbar button:visible').filter({hasText:/^视图$/}).first().click();
+  await page.getByRole('menuitem',{name:'固定当前贴图',exact:true}).click();
+  const view=page.locator('.editor-area[data-editor=viewport]:visible .editor-viewport[data-state=ready]').first();
+  const canvas=view.locator('canvas').first();
+  const row=id=>page.locator('[data-scene-object-id="'+id+'"]:visible').first();
+  const eye=id=>row(id).locator('.editor-eye-visibility').click();
+  await row(2).locator('.editor-layer-name').click();
+  await row(3).locator('.editor-layer-name').click({modifiers:['Shift']});
+  await canvas.hover();await canvas.press('Tab');
+  await until(()=>page.getByRole('button',{name:'建模选择',exact:true}).isEnabled(),'进入编辑模式');
+  await canvas.press('3');await canvas.press('a');
+  await a.editor.getByRole('button',{name:'同步选择',exact:true}).click();
+  const count=async()=>Number(await a.stage.getAttribute('data-uv-count'));
+  await until(async()=>await count()===600,'双物体面');
+  const atlas=page.locator('.uv-atlas-dialog');
+  const submit=atlas.locator('[type=submit]'),all=atlas.locator('[name=allUV]');
+  const close=()=>atlas.getByRole('button',{name:'取消'}).click();
+  const output=atlas.locator('output');
+  const shot=async name=>{
+    if(process.env.ARACHNE_UV_PROOF)await page.screenshot({path:process.env.ARACHNE_UV_PROOF+'-scope-'+name+'.png'});
+  };
+  const preview=[];
+  page.on('request',req=>{
+    if(req.url()!==url+'/paint/mesh-edit'||req.method()!=='POST')return;
+    const {operation,preview:dry}=req.postDataJSON();
+    if(operation?.type==='uvAtlas'&&dry)preview.push(operation);
+  });
+  await eye(3);
+  await until(async()=>await count()===300,'隐藏物体退出选区');
+  await a.key('Alt+a');
+  assert.equal(await count(),0);
+  for(const name of ['自动打包','自动展开']){
+    const n=preview.length;
+    await a.menu(name);
+    await atlas.waitFor({state:'visible'});
+    assert.ok(await submit.isDisabled());
+    assert.ok(!await all.isChecked());
+    assert.match(await output.textContent(),/未选中/);
+    await shot('empty-'+name);
+    assert.equal(preview.length,n);
+    await all.check();
+    await atlas.locator('[type=submit]:enabled').waitFor({timeout:25000});
+    assert.equal(preview.at(-1).selection,undefined);
+    assert.match(await atlas.locator('.uv-atlas-warning').textContent(),/隐藏/);
+    await shot('all-'+name);
+    await all.uncheck();
+    assert.ok(await submit.isDisabled());await close();
+  }
+  assert.equal((await read()).revision,initial.revision);
+  assert.equal(preview.length,2);
+  const layout=async()=>{
+    const res=await fetch(url+'/paint/mesh-edit',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
+      body:JSON.stringify({revision:(await read()).revision,preview:true,uvMaterial:'Porcelain',uvSet:1})});
+    assert.ok(res.ok);
+    return (await res.json()).layout;
+  };
+  const before=await layout();
+  await a.key('a');
+  assert.equal(await count(),300);
+  await a.key('p');
+  const pins=await a.pins();assert.ok(pins>0);
+  await a.menu('自动打包');
+  assert.ok(await atlas.locator('[name=protect]').isChecked());
+  assert.match(await output.textContent(),/均含固定点/);
+  assert.ok(await submit.isDisabled());assert.equal(preview.length,2);
+  await close();
+  await a.key('Alt+p');assert.equal(await a.pins(),0);
+  await a.menu('自动展开');
+  await atlas.locator('[type=submit]:enabled').waitFor({timeout:25000});
+  const scope=preview.at(-1).selection;
+  const targets=scope.flatMap((ids,i)=>ids.length?[before[i].node]:[]);
+  assert.deepEqual([...new Set(targets)],[2]);
+  console.log('PASS M-01 only unpinned visible owners move',await output.textContent());
+  await shot('visible');
+  await submit.click();await atlas.waitFor({state:'detached'});
+  await until(async()=>(await read()).revision===initial.revision+1,'写入局部 UV');
+  const after=await layout();
+  assert.notDeepEqual(after,before);
+  for(const [i,part] of before.entries())if(part.node!==2)assert.deepEqual(after[i],part);
+  await a.key('Control+z');
+  await until(async()=>(await read()).revision===initial.revision+2,'撤销局部 UV');
+  assert.deepEqual((await read()).source.files,initial.source.files);
+  console.log('PASS M-01 synced pack and unwrap require explicit whole texture scope, hidden and pinned owners stay put');
+});

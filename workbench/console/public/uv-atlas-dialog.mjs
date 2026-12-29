@@ -16,7 +16,7 @@ function layoutArea(layout){
 
 // Preview a complete texture set including islands held in place. A settings change invalidates Apply until
 // that exact preview has returned from the mesh worker.
-export function showUVAtlas({method,material,size=[4096,4096],request,signal,focus,settings,applied,layout,selection,count,repair,joint=false,originalArea,protectedCharts,set=0,tiles,tileDimensions,paintedTiles=new Map()}){
+export function showUVAtlas({method,material,linked=false,size=[4096,4096],request,signal,focus,settings,applied,layout,selection,count,repair,joint=false,originalArea,protectedCharts,set=0,tiles,tileDimensions,paintedTiles=new Map()}){
   const unwrap=method==='unwrap',targeted=joint||repair;
   const tileControls=tiles||paintedTiles.has(1001);
   const title=joint?'联合校正':repair?'校正整岛':unwrap?'自动展开':'自动打包';
@@ -33,8 +33,9 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
       <section>
         <strong></strong>
         <p>${joint?'一起校正所选的 '+count+' 个岛并在空隙中排列。未选的岛保持原位。':repair?'在空隙中尽量保留当前岛的贴图面积，其他岛保持原位。':unwrap?'按转角和缝合边切分网格，展开后自动排列。':'在可用空间内排列。需要减少拉伸时，勾选校正岛比例。'}</p>
+        ${linked&&!targeted&&(!count||selection)?'<label>处理整个纹理集<input type="checkbox" name="allUV"></label>':''}
         <fieldset>
-          ${selection&&!targeted?'<label>只处理选中的 '+count+' 个岛<input type="checkbox" name="partial" checked></label>':''}
+          ${!linked&&selection&&!targeted?'<label>只处理选中的 '+count+' 个岛<input type="checkbox" name="partial" checked></label>':''}
           ${selection&&!targeted&&!unwrap&&count>1?'<label title="一起排列选中的岛，优先保留原密度。空间不足时一起缩小。">局部互让<input type="checkbox" name="share"></label>':''}
           ${protectedCharts?'<label>保留含固定点的 '+protectedCharts.count+' 个岛<input type="checkbox" name="protect" checked></label>':''}
           ${joint||selection&&!repair&&!unwrap&&count>1?'<label class="uv-recover" hidden title="利用剩余空隙尽量恢复各岛的原始大小，岛间相对密度可能不同">逐岛利用余量<input type="checkbox" name="recover" checked></label>':''}
@@ -116,7 +117,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
   function chooseTile(op,event){
     const target=event?.target,select=fields.tile,accept=fields.confirmTile;
     const warning=form.querySelector('.uv-atlas-warning');
-    const reset=target===fields.partial||target===fields.protect;
+    const reset=target===fields.partial||target===fields.allUV||target===fields.protect;
     if(tiles&&(!tileScope||reset)){
       tileScope=tiles(op.selection);
       select.replaceChildren(...tileScope.options.map(n=>new Option(String(n),String(n))));
@@ -167,9 +168,21 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
     ready=null;apply.disabled=true;error.textContent='';
     report.hidden=true;report.replaceChildren();
     canvas.style.opacity='.4';
-    const partial=targeted||fields.partial?.checked,protect=!!fields.protect?.checked;
-    form.querySelector('.uv-atlas-warning').textContent=(partial||protect?'橙色岛将移动，灰色岛保留原位。':'作用于当前纹理集的全部 UV。')+
-      (protectedCharts&&!protect?'本次忽略固定点，重新切缝可能使固定点失效。':'')+
+    const warning=form.querySelector('.uv-atlas-warning');
+    const partial=targeted||(fields.allUV?!fields.allUV.checked:fields.partial?.checked),protect=!!fields.protect?.checked;
+    if(fields.allUV&&!count){
+      // An empty synced selection must never become a full-material write.
+      form.querySelector('fieldset').disabled=partial;
+      if(partial){
+        dimensions(size);
+        drawAtlas(canvas,null,layout,null,[0,0]);
+        canvas.style.opacity='1';
+        output.textContent='未选中 UV 岛';
+        warning.textContent='请返回选择 UV，或勾选「处理整个纹理集」。后者包含隐藏和未参与编辑的物体。';
+        return;
+      }
+    }
+    warning.textContent=(partial||protect?'橙色岛将移动，灰色岛保留原位。':'作用于当前纹理集的全部 UV。')+
       (set?'本次调整仅更改 UV '+(set+1)+'，不转移涂装。':'贴图、蒙版和笔触会随模型表面重新定位。');
     if(!form.checkValidity()){output.textContent='请检查输入范围';return;}
     output.textContent='正在计算布局…';
@@ -186,6 +199,8 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
       }
     }
     const confirmed=!tileControls||chooseTile(op,event);
+    if(fields.allUV)warning.prepend(partial?'仅处理选区涉及的 '+count+' 个完整岛。':'范围包含隐藏和未参与编辑的物体。');
+    if(protectedCharts&&!protect)warning.append('本次忽略固定点，重新切缝可能使固定点失效。');
     if(joint){
       if(op.selection.reduce((sum,ids)=>sum+ids.length,0)<2){
         canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
@@ -280,6 +295,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
     event.preventDefault();
     if(writing||!ready)return;
     writing=true;apply.disabled=cancel.disabled=form.querySelector('fieldset').disabled=true;
+    if(fields.allUV)fields.allUV.disabled=true;
     output.textContent='正在写入 UV…';error.textContent='';
     try{
       const {op,protect}=ready;
@@ -293,6 +309,7 @@ export function showUVAtlas({method,material,size=[4096,4096],request,signal,foc
     }catch(e){
       report.hidden=true;report.replaceChildren();
       writing=false;apply.disabled=cancel.disabled=form.querySelector('fieldset').disabled=false;
+      if(fields.allUV)fields.allUV.disabled=false;
       output.textContent='';error.textContent=e.message;
     }
   };
@@ -317,13 +334,15 @@ function drawAtlas(canvas,parts,layout,selection,[left,top]){
   }
   g.stroke();
   const picked=selection?.map(ids=>new Set(ids));
-  for(const fixed of picked?[true,false]:[false]){
-    for(const [k,coords] of parts.entries()){
+  for(const fixed of picked?[true,false]:[!parts]){
+    for(const [k,part] of layout.entries()){
+      const coords=parts?.[k];
+      const point=i=>coords?coords[i]:part.vertices[part.corners[i]];
       g.beginPath();
-      for(let i=0;i<coords.length;i+=3){
-        if(picked&&picked[k].has(layout[k].islands[i/3])===fixed)continue;
-        const [u,v]=coords[i];g.moveTo((u-left)*w,(v-top)*h);
-        for(let j=1;j<3;j++){const [x,y]=coords[i+j];g.lineTo((x-left)*w,(y-top)*h);}
+      for(let i=0;i<part.corners.length;i+=3){
+        if(picked&&picked[k].has(part.islands[i/3])===fixed)continue;
+        const [u,v]=point(i);g.moveTo((u-left)*w,(v-top)*h);
+        for(let j=1;j<3;j++){const [x,y]=point(i+j);g.lineTo((x-left)*w,(y-top)*h);}
         g.closePath();
       }
       g.fillStyle=fixed?'#373737':'#61472f';g.fill();

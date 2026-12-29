@@ -249,10 +249,23 @@ fn build(out: &Path, next: bool, en: bool) {
         } else {
             t("本手册对应桌面版 0.4.0。使用 main 分支时，可在顶部切换到开发版。", "This manual covers desktop 0.4.0. Switch to the development manual for changes on main.")
         };
-        let uv_scope = t("选中部分 UV 后，预览会按完整岛计数。勾选「只处理选中的 … 个岛」可固定其余岛。清空选区或取消勾选可处理整个纹理集。",
-              "With a partial selection, the preview counts whole islands. Leave 只处理选中的 … 个岛 on to keep the rest fixed. Deselect all or clear the option to process the full texture set.");
+        let uv_owners = if next {
+            t("编辑模式下可同步多个物体。只会选中参与编辑且可见的物体。固定贴图没有对应的 UV 时，三维选区保持不变。",
+              "Edit mode syncs visible objects in the edit session. If a pinned texture has no matching UVs, the 3D selection stays unchanged.")
+        } else {
+            t("编辑模式一次同步一个物体。框选跨越几个物体时，留意底栏提示。",
+              "Edit mode syncs one object at a time. Check the footer when a box selection spans objects.")
+        };
+        let uv_scope = if next {
+            t("打包和展开按完整岛处理。开启「同步选择」后，默认只处理选区涉及的岛。空选时不会重排。勾选「处理整个纹理集」会纳入隐藏和未参与编辑的物体，仍可保留有固定点的岛。关闭同步时，清空选区或取消勾选「只处理选中的 … 个岛」可处理整个纹理集。",
+              "Packing and unwrapping work on whole islands. With 同步选择 enabled, only islands touched by the selection move. An empty selection leaves the layout unchanged. Check 处理整个纹理集 to include hidden objects and objects outside Edit mode. Pinned islands can still stay fixed. With sync off, deselect all or clear 只处理选中的 … 个岛 to process the entire texture set.")
+        } else {
+            t("选中部分 UV 后，预览会按完整岛计数。勾选「只处理选中的 … 个岛」可固定其余岛。清空选区或取消勾选可处理整个纹理集。",
+              "With a partial selection, the preview counts whole islands. Leave 只处理选中的 … 个岛 on to keep the rest fixed. Deselect all or clear the option to process the full texture set.")
+        };
         text = text
             .replace("{{uvScope}}", uv_scope)
+            .replace("{{uvOwners}}", uv_owners)
             .replace("{{deletion}}", deletion)
             .replace("{{version}}", note)
             .replace("{{keys}}", &key_md);

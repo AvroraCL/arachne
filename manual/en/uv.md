@@ -136,7 +136,7 @@ Across 78 islands in this example, the number of triangles with stretch of at le
 Enable the chain icon in the UV header. In Object mode the two views follow the same objects. To locate a small face, select the object in 3D and press `Tab` for Edit mode.
 
 - Use `1`, `2` or `3` in 3D to select vertices, edges or faces. Click the mesh to highlight the matching UVs. The UV editor follows the material of the selected face when needed.
-- Select UV vertices, edges, faces or islands to highlight the corresponding geometry in 3D. Edit mode syncs one object at a time. Check the footer when a box selection spans objects.
+- Select UV vertices, edges, faces or islands to highlight the corresponding geometry in 3D. {{uvOwners}}
 - Turn off the chain icon to keep selections independent.
 
 ![Selecting a face on the M-01 head shell while checking the Porcelain texture set on the right.](assets/manual-uv-link.jpg)

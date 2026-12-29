@@ -223,7 +223,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(!set)for(const tile of textureLayout(project.document,material()).tiles){
       if(tilePaintBindings(tile).length)paintedTiles.set(tile.number,tile);
     }
-    showUVAtlas({method,material:material(),size,settings,focus,signal,layout,set,repair,joint,originalArea,
+    showUVAtlas({method,material:material(),linked:options.link,size,settings,focus,signal,layout,set,repair,joint,originalArea,
       tiles:atlasTiles(before),tileDimensions,paintedTiles,
       selection:repair||count&&count<mesh.groups[3].length?picked:null,count,protectedCharts:pinnedCharts(before),
       async request(operation,preview,protect){
