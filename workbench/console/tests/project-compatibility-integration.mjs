@@ -21,6 +21,8 @@ async function runNode(...args){
  const [code,signal]=await once(child,'close');
  assert.equal(code,0,args.join(' ')+' exited with '+(signal??code));
 }
+// Verify editor focus and cancellation before the two 4K sessions start.
+await runNode('tests/workbench-shortcuts-browser.mjs');
 async function verifyPlugins(){
  await runNode('tests/extensions-integration.mjs','--browser');
  await runNode('--test','tests/spatial-edit.test.mjs');
