@@ -517,6 +517,53 @@ fn orbit(a: &[f64], b: &[f64], w: f64, out: &mut [f64]) {
     out[1] = out[4] + r * e.sin();
     out[2] = out[5] + r * e.cos() * az.cos();
 }
+// Handle times are fractions of the segment. Validation bounds each one
+// to [0.001, 0.5], so x(t) increases throughout [0, 1]. Default handles
+// have x(t) = t. Keep a bracket around custom handles in the steep cases.
+fn bezier_time(u: f64, right: f64, left: f64) -> f64 {
+    if (right == 1. / 3. && left == 1. / 3.) || u == 0. || u == 1. {
+        return u;
+    }
+    let mut t = u;
+    let (mut lo, mut hi) = (0., 1.);
+    let time = |t: f64| {
+        let s = 1. - t;
+        t * (3. * s * (s * right + t * (1. - left)) + t * t)
+    };
+    for _ in 0..12 {
+        let s = 1. - t;
+        let residual = time(t) - u;
+        if residual == 0. {
+            return t;
+        }
+        if residual < 0. {
+            lo = t;
+        } else {
+            hi = t;
+        }
+        let dx = 3. * (s * s * right + 2. * s * t * (1. - left - right) + t * t * left);
+        let step = residual / dx;
+        if step.abs() <= 1e-13 {
+            return t;
+        }
+        let next = t - step;
+        t = if next > lo && next < hi {
+            next
+        } else {
+            (lo + hi) * 0.5
+        };
+    }
+    for _ in 0..40 {
+        if time(t) < u {
+            lo = t;
+        } else {
+            hi = t;
+        }
+        t = (lo + hi) * 0.5;
+    }
+    t
+}
+
 impl Track {
     // Full legacy tracks retain spherical camera interpolation. Sparse keys
     // are indexed once at read time and never rescan the track per sample.
@@ -621,16 +668,7 @@ impl Track {
                     let s = 1. - t;
                     s * s * s * a + 3. * s * s * t * b + 3. * s * t * t * c + t * t * t * d
                 };
-                let (mut lo, mut hi) = (0., 1.);
-                for _ in 0..20 {
-                    let m = (lo + hi) * 0.5;
-                    if cubic(m, 0., x1, 1. - x2, 1.) < u {
-                        lo = m
-                    } else {
-                        hi = m
-                    }
-                }
-                out[i] = cubic((lo + hi) * 0.5, av, av + y1, bv + y2, bv);
+                out[i] = cubic(bezier_time(u, x1, x2), av, av + y1, bv + y2, bv);
             } else if lane.len() != self.keys.len() || curve.is_some() {
                 let w = match mode {
                     "step" => 0.,
@@ -773,6 +811,23 @@ mod tests {
         }
         v
     }
+    #[test]
+    fn bezier_time_recovers_the_parameter_for_extreme_and_default_handles() {
+        for right in [0.001, 0.05, 0.27, 1. / 3., 0.5] {
+            for left in [0.001, 0.07, 0.37, 1. / 3., 0.5] {
+                for i in 0..=256 {
+                    let t = i as f64 / 256.;
+                    let s = 1. - t;
+                    let u = 3. * s * s * t * right + 3. * s * t * t * (1. - left) + t * t * t;
+                    let solved = bezier_time(u, right, left);
+                    assert!((solved - t).abs() < 2e-12, "{right} {left} {t} {solved}");
+                }
+            }
+        }
+        assert_eq!(bezier_time(0.5, 1. / 3., 1. / 3.), 0.5);
+        assert_eq!(bezier_time(0.5, 0.001, 0.001), 0.5);
+    }
+
     #[test]
     fn camera_orbit_preserves_radius_and_exact_keys() {
         let c = Clip::read(orbit_clip()).unwrap();
