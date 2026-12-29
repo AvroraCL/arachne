@@ -1,6 +1,6 @@
 import {sameLighting} from './lighting-state.mjs';
 import {defaultExrSpace,fillExrSpaceSelect} from './render-exr-color.mjs';
-import {sameDeliveryCamera,renderBookmarkCommands,renderBookmarkLimit} from './paint-delivery-options.mjs';
+import {activeRenderBookmark,sameDeliveryCamera,renderBookmarkCommands,renderBookmarkLimit} from './paint-delivery-options.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {cameraGuideSelect,cameraGuideIcon} from './render-camera-frame.mjs';
 import {createPropertyEditorFrame} from './property-editor.mjs';
@@ -723,6 +723,14 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
 
   // ── Dedicated Blender-style Camera Data tab ────────────────────────────
   let currentCameraStatus=null,camDataPending=false;
+  function updateBookmarkCamera(info,camera,origin){
+    const id=info.bookmark.id;
+    const commands=[{op:'renderBookmark',action:'update',id,patch:{camera}}];
+    // Match the viewport transform path. Only an explicit edit to the active
+    // bookmark changes the delivery camera along with its saved pose.
+    if(activeRenderBookmark(project.document.paint)?.id===id)commands.push({op:'renderCamera',camera});
+    return project.commands(commands,origin);
+  }
   async function editSelectedCamera(patch){
     const info=currentCameraStatus;
     if(!info||camDataPending)return;
@@ -734,7 +742,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
         const origin=project.origin();
         const camera=patch.projection&&patch.projection!==info.camera.projection?
           projectionCamera(info.camera,patch.projection==='orthographic'):{...info.camera,...patch};
-        if(origin)await project.commands([{op:'renderBookmark',action:'update',id:info.bookmark.id,patch:{camera}}],origin);
+        if(origin)await updateBookmarkCamera(info,camera,origin);
       }
     }catch(error){ctx.error(error);}
     finally{camDataPending=false;refresh();}
@@ -831,7 +839,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
     const info=currentCameraStatus,pose=settings.viewportCamera?.(),origin=project.origin();
     if(!info||!pose||!origin)return;
     if(info.cameraId==='main')void project.commands([{op:'renderCamera',camera:pose}],origin).catch(ctx.error);
-    else void project.commands([{op:'renderBookmark',action:'update',id:info.bookmark.id,patch:{camera:pose}}],origin).catch(ctx.error);
+    else void updateBookmarkCamera(info,pose,origin).catch(ctx.error);
   };
   const cdSetMainBtn=el('button','','设为主摄像机');cdSetMainBtn.type='button';
   cdSetMainBtn.onclick=()=>{
