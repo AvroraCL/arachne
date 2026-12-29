@@ -1,6 +1,7 @@
 // Local node IDs also identify ports across instances. Group identity lives in
 // the graph so undo, snapshots and portable projects need no side registry.
 use super::{id, Request, GRAPH};
+use indexmap::IndexMap;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
@@ -49,37 +50,60 @@ pub(super) fn synchronize(
             .iter()
             .map(|n| coord(n, "y"))
             .fold(f64::INFINITY, f64::min);
-    let mut replacements = Vec::new();
-    for item in src {
-        let mut n = item.clone();
-        if let Some(local) = nodes.iter().find(|v| v["id"] == n["id"]) {
-            for k in ["x", "y"] {
-                n[k] = local[k].clone();
-            }
-            n["ui"]["fold"] = json!(local["ui"]["fold"] == true);
-        } else {
-            n["y"] = json!((coord(item, "y") + offset).clamp(-10000., 10000.));
+    // Keep the receiving graph's node and wire order. Removing every
+    // member and appending the group would change its saved fingerprint
+    // even when the edit was a local paste or a move in another material.
+    let mut replacements: IndexMap<_, _> = src
+        .into_iter()
+        .map(|node| (node["id"].as_str().unwrap_or_default(), node))
+        .collect();
+    nodes.retain_mut(|node| {
+        if node["ui"]["group"] != group {
+            return true;
         }
-        replacements.push(n);
-    }
-    nodes.retain(|n| n["ui"]["group"] != group);
-    nodes.extend(replacements);
-    let inside = |l: &Value, k: &str| ids.contains(l[k]["node"].as_str().unwrap_or_default());
-    let links = target["links"].as_array_mut().ok_or(GRAPH)?;
-    links.retain(|l| {
-        let was = |k: &str| old.contains(l[k]["node"].as_str().unwrap_or_default());
-        !(was("from") && was("to")
-            || was("from") && !inside(l, "from")
-            || was("to") && !inside(l, "to"))
+        let Some(item) = replacements.shift_remove(node["id"].as_str().unwrap_or_default()) else {
+            return false;
+        };
+        let mut next = item.clone();
+        for k in ["x", "y"] {
+            next[k] = node[k].clone();
+        }
+        if let Some(fold) = node["ui"].get("fold") {
+            next["ui"]["fold"] = fold.clone();
+        } else {
+            next["ui"].as_object_mut().unwrap().remove("fold");
+        }
+        *node = next;
+        true
     });
-    links.extend(
-        source["links"]
-            .as_array()
-            .ok_or(GRAPH)?
-            .iter()
-            .filter(|l| inside(l, "from") && inside(l, "to"))
-            .cloned(),
-    );
+    for item in replacements.into_values() {
+        let mut next = item.clone();
+        next["y"] = json!((coord(item, "y") + offset).clamp(-10000., 10000.));
+        nodes.push(next);
+    }
+    let inside = |l: &Value, k: &str| ids.contains(l[k]["node"].as_str().unwrap_or_default());
+    // Each input owns at most one link. A changed source replaces that
+    // wire in place, without displacing unrelated external connections.
+    let mut incoming: IndexMap<_, _> = source["links"]
+        .as_array()
+        .ok_or(GRAPH)?
+        .iter()
+        .filter(|l| inside(l, "from") && inside(l, "to"))
+        .map(|l| (&l["to"], l))
+        .collect();
+    let links = target["links"].as_array_mut().ok_or(GRAPH)?;
+    links.retain_mut(|l| {
+        let was = |k: &str| old.contains(l[k]["node"].as_str().unwrap_or_default());
+        if was("from") && was("to") {
+            let Some(next) = incoming.shift_remove(&l["to"]) else {
+                return false;
+            };
+            *l = next.clone();
+            return true;
+        }
+        !(was("from") && !inside(l, "from") || was("to") && !inside(l, "to"))
+    });
+    links.extend(incoming.into_values().cloned());
     request.compile(&target)?;
     Ok(target)
 }

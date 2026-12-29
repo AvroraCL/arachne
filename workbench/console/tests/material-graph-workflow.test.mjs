@@ -64,8 +64,11 @@ test('shared groups propagate internal wires and parameters, preserving local bo
   next.nodes.at(-1).x=800;
   root.paint.materialGraph.nodes.push(makeNode('math',600,0,'external'));
   root.paint.materialGraph.links.push({from:{node:'map',port:'value'},to:{node:'external',port:'a'}});
+  const expected=structuredClone(root.paint.materialGraph);
+  expected.nodes.find(n=>n.id==='pattern').params.scale=7;
   editSharedShader(b,root,{graph:next});
   const result=root.paint.materialGraph;
+  assert.deepEqual(result,expected,'unrelated slots must retain their node and wire order');
   assert.equal(result.nodes.find(n=>n.id==='pattern').params.scale,7);
   assert.equal(result.nodes.find(n=>n.id==='map').x,240);
   assert.ok(result.links.some(l=>l.to.node==='external'));
