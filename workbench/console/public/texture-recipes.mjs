@@ -1,7 +1,7 @@
 import {channelSpecs,textureLabel} from './paint-channels.mjs';
 import {recipeDialog} from './material-recipe-dialog.mjs';
 import {tileMap,tileSize,textureLayout} from './texture-layout.mjs';
-import {tilePng,downloadTexture} from './texture-output.mjs';
+import {tilePng,downloadTexture,encodeTexture} from './texture-output.mjs';
 
 const storeKey='arachne.textureRecipes.v1';
 const sources=new Map([['0',{label:'黑 (0)'}],['1',{label:'白 (1)'}]]);
@@ -58,16 +58,7 @@ async function encode(v,doc,set,tile,signal){
     }
     maps.push({lanes:selection,blob});
   }
-  signal.throwIfAborted();
-  return new Promise((resolve,reject)=>{
-    const worker=new Worker('/texture-recipe-worker.mjs',{type:'module'});
-    const stop=()=>{worker.terminate();signal.removeEventListener('abort',abort);};
-    const abort=()=>{stop();reject(signal.reason);};
-    signal.addEventListener('abort',abort,{once:true});
-    worker.onerror=e=>{stop();reject(Error(e.message||'导出编码器未启动'));};
-    worker.onmessage=({data})=>{stop();if(data.error)reject(Error(data.error));else resolve(data.file);};
-    worker.postMessage({id:doc.id,revision:doc.revision,textureSet:set===doc.source.material?undefined:set,side,lanes,overrides:maps,mode:v.mode});
-  });
+  return encodeTexture(doc,set,side,lanes,maps,v.mode,signal);
 }
 async function deliver(v,doc,set,signal,status){
   const layout=textureLayout(doc,set),tiles=layout.tiles.slice();
