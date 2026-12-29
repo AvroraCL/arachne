@@ -327,6 +327,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
       !graph.links.some(link=>!link.muted&&selection.has(link.from.node))){
       summary.textContent='将 BSDF 输出连接到「材质输出」的「表面」';
     }
+    if(gesture?.kind==='node'&&gesture.moved)summary.textContent=`移动 ${gesture.starts.length} 个节点 · Ctrl 吸附 · Esc 取消`;
     sourceFields?.sync();
     material.title=material.textContent;syncSelectMenu(actions);
   }
@@ -981,7 +982,6 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     cursor=point(e);
     const group=e.target.closest('[data-group]')?.dataset.group;
     const node=group?world.querySelector('[data-node="'+e.target.closest('[data-group]').dataset.move+'"]'):e.target.closest('.shader-node'),port=e.target.closest('.shader-port'),move=e.target.closest('[data-move]');
-    if(group)select(graph.nodes.filter(n=>n.ui?.group===group).map(n=>n.id));
     if(node&&!group&&(e.ctrlKey||e.metaKey)&&e.shiftKey&&!target?.library){
       suppressContextUntil=performance.now()+500;
       e.preventDefault();stage.focus();preview(node.dataset.node);return;
@@ -1000,13 +1000,23 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
       }catch(error){showError(error);return;}
     }else if(node){
       const id=node.dataset.node;
-      if(e.shiftKey){const next=new Set(selection);next.has(id)?next.delete(id):next.add(id);select(next,next.has(id)?id:null);}
-      else select(selection.has(id)?selection:[id],id);
+      const ids=group?graph.nodes.filter(n=>n.ui?.group===group).map(n=>n.id):[id];
+      const included=ids.every(n=>selection.has(n));
+      if(e.shiftKey){
+        const next=new Set(selection);
+        for(const member of ids)included?next.delete(member):next.add(member);
+        select(next,next.has(id)?id:null);
+      }else{
+        // Defer narrowing to a plain click until release. A drag of any
+        // selected title must still move the entire existing selection.
+        select(move&&included?selection:ids,id);
+      }
       if(move&&selection.has(id)){
         const starts=graph.nodes.filter(n=>selection.has(n.id)).map(node=>({
           node,position:[node.x,node.y],box:world.querySelector(`[data-node="${node.id}"]`),
         }));
-        gesture={kind:'node',starts,point:cursor,curves:cutCurves(),insertion:null};
+        gesture={kind:'node',starts,point:cursor,curves:cutCurves(),insertion:null,
+          click:e.shiftKey?null:ids,start:{x:e.clientX,y:e.clientY},moved:false};
       }
     }else gesture={kind:'marquee',start:cursor,selection,selected,initial:e.shiftKey?selection:new Set(),boxes:nodeBoxes(graph.nodes,240)};
     if(!gesture)return;
@@ -1021,6 +1031,10 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
       [pose.x,pose.y]=canvasDragPan(gesture,e);syncPose();
     }
     else if(gesture.kind==='node'){
+      if(!gesture.moved){
+        if(Math.hypot(e.clientX-gesture.start.x,e.clientY-gesture.start.y)<=3)return;
+        gesture.moved=true;showError('');controls();
+      }
       const positions=dragNodePositions(gesture.starts,gesture.point,cursor,e.ctrlKey);
       gesture.starts.forEach((start,index)=>positionNode(start,positions[index]));
       gesture.insertion=e.altKey?null:nodeInsertion(gesture);lines();
@@ -1042,6 +1056,8 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     connectionHint();
     if(stage.hasPointerCapture(e.pointerId))stage.releasePointerCapture(e.pointerId);
     if(g.kind==='node'){
+      if(!g.moved&&g.click){select(g.click,g.click[0]);return;}
+      if(g.moved)controls();
       if(g.starts.some(({node,position:[x,y]})=>node.x!==x||node.y!==y)){
         try{void commit(!e.altKey&&g.insertion?insertMaterialNode(graph,g.insertion.node,g.insertion.link,read().paint.assets):graph);}catch(error){showError(error);key='';sync();}
       }
