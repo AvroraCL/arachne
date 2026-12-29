@@ -9,74 +9,13 @@ type Sample = [f64; 9];
 type Triangle = [[f64; 5]; 3]; // world metres relative to pivot + UV
 type Result<T> = std::result::Result<T, &'static str>;
 
-#[derive(Deserialize, Clone, Copy)]
-#[serde(rename_all = "camelCase")]
-enum Math {
-    Add,
-    Subtract,
-    Multiply,
-    Divide,
-    Greater,
-    Less,
-    Min,
-    Max,
-    Power,
-}
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-enum Instruction {
-    Value { value: f64 },
-    Attribute { column: usize },
-    Math { operation: Math, a: usize, b: usize },
-}
-struct Field(Vec<Instruction>);
-impl Field {
-    fn compile(code: Vec<Instruction>) -> Result<Self> {
-        if code.len() > 128 {
-            return Err("属性场过大");
-        }
-        for (i, op) in code.iter().enumerate() {
-            match *op {
-                Instruction::Attribute { column } if column >= 9 => return Err("未知属性"),
-                Instruction::Math { a, b, .. } if a >= i || b >= i => return Err("属性场连线无效"),
-                _ => {}
-            }
-        }
-        Ok(Self(code))
-    }
-    fn sample(&self, row: Sample, values: &mut [f64; 128]) -> Result<f64> {
-        for (i, op) in self.0.iter().enumerate() {
-            values[i] = match *op {
-                Instruction::Value { value } => value,
-                Instruction::Attribute { column } => row[column],
-                Instruction::Math { operation, a, b } => {
-                    let (x, y) = (values[a], values[b]);
-                    match operation {
-                        Math::Add => x + y,
-                        Math::Subtract => x - y,
-                        Math::Multiply => x * y,
-                        Math::Divide => {
-                            if y == 0. {
-                                0.
-                            } else {
-                                x / y
-                            }
-                        }
-                        Math::Less => f64::from(x < y),
-                        Math::Greater => f64::from(x > y),
-                        Math::Min => x.min(y),
-                        Math::Max => x.max(y),
-                        Math::Power => x.powf(y),
-                    }
-                }
-            };
-            if !values[i].is_finite() {
-                return Err("属性场计算溢出");
-            }
-        }
-        Ok(self.0.len().checked_sub(1).map_or(1., |i| values[i]))
-    }
-}
+#[path = "geometry_fields.rs"]
+mod fields;
+#[cfg(test)]
+use fields::Math;
+use fields::{Field, Instruction};
+#[path = "geometry_paths.rs"]
+mod paths;
 #[derive(Deserialize)]
 struct Scatter {
     triangles: Vec<Triangle>,
@@ -149,7 +88,7 @@ fn scatter(
     if !area.is_finite() || area <= 0. {
         return Err("散布表面没有有效面积");
     }
-    let mut values = [0.; 128];
+    let mut values = [[0.; 3]; 128];
     let mut grid = Grid::default();
     let mut rows = Vec::new();
     let mut samples = Vec::new();
@@ -174,7 +113,7 @@ fn scatter(
             point(4),
             id as f64,
         ];
-        let density = field.sample(row, &mut values)?.clamp(0., 1.);
+        let density = field.sample(row, &mut values, id)?.clamp(0., 1.);
         if samples.len() < 8 {
             samples.push((row, density));
         }
@@ -195,17 +134,20 @@ enum Request {
         field: Vec<Instruction>,
         samples: Vec<Sample>,
     },
+    Path(paths::Path),
     Scatter(Scatter),
 }
 fn run(req: Request) -> Result<Value> {
     match req {
+        Request::Path(p) => paths::evaluate(p),
         Request::Scatter(s) => scatter(s),
         Request::Fields { field, samples } => {
             let field = Field::compile(field)?;
-            let mut values = [0.; 128];
+            let mut values = [[0.; 3]; 128];
             let rows = samples
                 .into_iter()
-                .map(|row| field.sample(row, &mut values))
+                .enumerate()
+                .map(|(i, row)| field.sample(row, &mut values, i))
                 .collect::<Result<Vec<_>>>()?;
             Ok(json!(rows))
         }

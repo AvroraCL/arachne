@@ -121,3 +121,41 @@ test('M-01 scatter spacing is measured in world millimetres',async()=>{
   }
   assert.ok(points.length>1&&points.length<320);
 });
+
+function withPath(type){
+  const g=fromChain([{type}]);
+  attach(g,'curve','path',{mode:'poly',points:'0,0,0; 0,0,10; 0,0,400'});
+  attach(g,'resample','uniform',{count:5},[['path','uniform','curve'],['uniform','n1','curve']]);
+  if(type==='curveMesh')attach(g,'profile','section',{shape:'rectangle'},[['section','n1','profile']]);
+  return g;
+}
+test('M-01 path follows equal distances and creates closed rectangular and elliptic sweeps',async()=>{
+  const g=withPath('curveArray'),p=await preview(g);
+  const {matrices}=p.visibleParts[0].packed;
+  assert.equal(matrices.length,80);
+  for(let i=1;i<5;i++)assert.ok(Math.abs(matrices[i*16+13]-matrices[13]-i*.1)<1e-6);
+  const sweep=withPath('curveMesh');
+  for(const shape of ['rectangle','ellipse']){
+    sweep.nodes.at(-1).shape=shape;
+    if(shape==='ellipse')Object.assign(sweep.nodes[3],makeNode('curve','path',[0,0]));
+    const next=await preview(sweep),save=await evaluateMesh(source,{operation:op(sweep)});
+    assert.equal(next.faceCount,shape==='rectangle'?18:50);
+    assert.equal(save.faceCount,next.faceCount);
+    assert.equal((await evaluateMesh(save.bytes,{operation:op(sweep),index:0})).faceCount,next.faceCount);
+  }
+});
+test('M-01 vector components, comparisons, remapping, noise and switching drive instance scale',async()=>{
+  const g=fromChain([{type:'line',count:4},{type:'transform'}]);
+  attach(g,'vector','a',{source:'position'});
+  attach(g,'vector','b',{x:1,z:0});
+  attach(g,'vectorMath','dot',{operation:'dot'},[['a','dot','a'],['b','dot','b']]);
+  attach(g,'component','x',{},[['dot','x','input']]);
+  attach(g,'noise','noise',{frequency:.006,seed:47},[['a','noise','input']]);
+  attach(g,'remap','map',{start:2,end:4},[['noise','map','input']]);
+  attach(g,'value','one',{value:1});
+  attach(g,'math','test',{operation:'greaterEqual'},[['x','test','a'],['one','test','b']]);
+  attach(g,'switch','if',{},[['test','if','condition'],['map','if','yes'],['one','if','no'],['if','n2','factor']]);
+  const a=(await preview(g)).geometryDebug.nodes[2].samples.map(s=>s[1]);
+  assert.equal(a[0],1);assert.ok(a.slice(1).every(v=>v>=2&&v<=4));assert.notEqual(a[1],a[2]);
+  assert.deepEqual((await preview(g)).geometryDebug.nodes[2].samples.map(s=>s[1]),a);
+});

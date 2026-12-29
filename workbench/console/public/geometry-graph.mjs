@@ -18,7 +18,18 @@ export const types={
   join:node('合并几何',{}, {geometry:['几何 A','geometry'],other:['几何 B','geometry']}),
   attribute:node('读取属性',{column:['属性',8,Object.fromEntries(columns.entries())]}, {},'field'),
   value:node('数值',{value:['值',1]}, {},'field'),
-  math:node('数学运算',{operation:['运算','multiply',{add:'加',subtract:'减',multiply:'乘',divide:'除',greater:'大于',less:'小于',min:'最小值',max:'最大值',power:'幂'}]},{a:['A','field'],b:['B','field']},'field'),
+  vector:node('向量',{source:['来源','constant',{constant:'常量',position:'位置',normal:'法线',uv:'UV'}],x:['X',0],y:['Y',0],z:['Z',1]}, {},'vector'),
+  vectorMath:node('向量运算',{operation:['运算','add',{add:'加',subtract:'减',multiply:'相乘',dot:'点积',cross:'叉积',normalize:'归一化'}]},{a:['A','vector'],b:['B','vector']},'vector'),
+  component:node('分离向量',{component:['分量','x',{x:'X',y:'Y',z:'Z',length:'长度'}]},{input:['向量','vector']},'field'),
+  noise:node('三维噪声',{frequency:['频率',.01,0],seed},{input:['坐标','vector']},'field'),
+  remap:node('映射范围',{low:['原最小值',0],high:['原最大值',1],start:['新最小值',0],end:['新最大值',1],clamp:['钳制',true]},{input:['输入','field']},'field'),
+  switch:node('条件切换',{}, {condition:['条件','field'],yes:['真','field'],no:['假','field']},'field'),
+  curve:node('路径曲线',{mode:['类型','bezier',{poly:'折线',bezier:'三次贝塞尔'}],points:['控制点 (mm)','-200,0,0; -100,0,150; 100,0,150; 200,0,0']},{},'curve'),
+  resample:node('重采样曲线',{count:['点数',16,2,65536,1]},{curve:['曲线','curve']},'curve'),
+  profile:node('生成截面',{shape:['截面','ellipse',{ellipse:'椭圆',rectangle:'矩形'}],width:['宽 (mm)',15,.001],height:['高 (mm)',15,.001],sides:['分段',12,3,256,1],roll:['扭转角 (°)',0]},{},'profile'),
+  curveArray:node('沿曲线排列',{align:['对齐切线',true]},{geometry:geom,curve:['曲线','curve']}),
+  curveMesh:node('曲线转网格',{caps:['封口',true]},{geometry:['材质来源','geometry'],curve:['曲线','curve'],profile:['截面','profile']}),
+  math:node('数学运算',{operation:['运算','multiply',{add:'加',subtract:'减',multiply:'乘',divide:'除',greater:'大于',less:'小于',min:'最小值',max:'最大值',power:'幂',equal:'等于',notEqual:'不等于',greaterEqual:'大于等于',lessEqual:'小于等于',and:'与',or:'或'}]},{a:['A','field'],b:['B','field']},'field'),
   output:node('组输出',{}, {geometry:geom},null)
 };
 export function makeNode(type,id,position){
@@ -45,7 +56,7 @@ export function graphPlan(graph,viewer,editing=false){
     const {params,label}=types[n.type];
     for(const [k,[name,def,min=-1e7,max=1e7,step]] of Object.entries(params)){
       const v=n[k];
-      if(typeof v!==typeof def||(typeof min==='object'?!Object.hasOwn(min,v):
+      if(typeof v!==typeof def||typeof v==='string'&&v.length>4096||(typeof min==='object'?!Object.hasOwn(min,v):
         typeof def==='number'&&(!Number.isFinite(v)||v<min||v>max||step===1&&!Number.isInteger(v))))throw Error(label+'的'+name+'无效');
     }
     nodes.set(n.id,n);inputs.set(n.id,new Map());
@@ -66,12 +77,12 @@ export function graphPlan(graph,viewer,editing=false){
     for(const [port,[label,kind]] of Object.entries(spec.inputs)){
       const next=inputs.get(id).get(port);
       if(next)visit(next,active);
-      else if(active&&!editing&&(kind==='geometry'&&port!=='tool'||n.type==='math'))throw Error(spec.label+'未连接'+label);
+      else if(active&&!editing&&(kind==='geometry'&&port!=='tool'||kind==='curve'||kind==='profile'||['field','vector'].includes(spec.output)&&!(n.type==='vectorMath'&&n.operation==='normalize'&&port==='b')))throw Error(spec.label+'未连接'+label);
     }
     pending.delete(id);seen.add(id);if(active)order.push(n);
   }
   const root=viewer??ends.output;
-  if(!nodes.has(root)||types[nodes.get(root).type].output==='field')throw Error('请选择要预览的几何节点');
+  if(!nodes.has(root)||!['geometry',null].includes(types[nodes.get(root).type].output))throw Error('请选择要预览的几何节点');
   visit(root,true);
   for(const id of nodes.keys())visit(id,false);
   return {nodes,inputs,order,root};
@@ -80,8 +91,10 @@ export function fieldCode(plan,id){
   const code=[],indices=new Map();
   function emit(key){
     if(indices.has(key))return indices.get(key);
-    const {type,value,column,operation}=plan.nodes.get(key),ports=plan.inputs.get(key);
-    const item=type==='math'?{type,operation,a:emit(ports.get('a')),b:emit(ports.get('b'))}:{type,value,column};
+    const n=plan.nodes.get(key),spec=types[n.type],ports=plan.inputs.get(key);
+    const item={type:n.type};
+    for(const param of Object.keys(spec.params))item[param]=n[param];
+    for(const name of Object.keys(spec.inputs))item[name]=emit(ports.get(name)??ports.get('a'));
     indices.set(key,code.push(item)-1);return indices.get(key);
   }
   if(id)emit(id);

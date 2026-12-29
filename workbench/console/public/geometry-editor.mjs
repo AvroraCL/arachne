@@ -90,9 +90,10 @@ export function geometryEditor(parent,initial,onChange){
       selected.clear();
     });
   }
+  function fresh(){let id;do{id='n'+(++serial);}while(node(id));return id;}
   function add(type){
     menu.hidden=true;stage.focus();
-    let id;do{id='n'+(++serial);}while(node(id));
+    const id=fresh();
     const active=selected.size===1?node([...selected][0]):null;
     const after=active&&types[active.type].output==='geometry'&&types[type].inputs.geometry;
     const position=after?[active.position[0]+292,active.position[1]]:
@@ -109,6 +110,17 @@ export function geometryEditor(parent,initial,onChange){
         while(graph.nodes.some(n=>Math.abs(n.position[0]-position[0])<235&&Math.abs(n.position[1]-position[1])<135))position[1]+=150;
       }
       graph.nodes.push(makeNode(type,id,position));selected=new Set([id]);
+      if(type==='curveMesh'||type==='curveArray'){
+        const [x,y]=position;
+        function attach(kind,to,input,dx,dy){
+          const from=fresh();
+          graph.nodes.push(makeNode(kind,from,[x+dx,y+dy]));
+          graph.links.push({from,to,input});return from;
+        }
+        const resample=attach('resample',id,'curve',-292,250);
+        attach('curve',resample,'curve',-584,250);
+        if(type==='curveMesh')attach('profile',id,'profile',-292,400);
+      }
     });
     fit();
   }
@@ -174,7 +186,7 @@ export function geometryEditor(parent,initial,onChange){
     const b=button(r,'',types[n.type].label+' '+label+(input?' 输入':' 输出'),e=>{
       if(e.detail===0)connect(b);
     });
-    b.className='shader-port';b.dataset.type=kind==='field'?'scalar':'surface';
+    b.className='shader-port';b.dataset.type=({field:'scalar',geometry:'surface'})[kind]??kind;
     b.dataset.node=n.id;b.dataset.input=input;
     r.classList.toggle('gn-out',!input);
     sockets.set(n.id+':'+input,b);card.append(r);
@@ -206,6 +218,10 @@ export function geometryEditor(parent,initial,onChange){
   function param(card,n,key,[label,def,min,max,step]){
     const line=el('label','',label),choice=typeof min==='object',c=el(choice?'select':'input');
     if(choice)for(const [value,text] of Object.entries(min))c.add(new Option(text,value));
+    else if(typeof def==='string'){
+      c.type='text';c.required=true;c.maxLength=4096;
+      if(key==='points')c.title='按 X,Y,Z 输入毫米坐标，各点用分号分隔';
+    }
     else if(typeof def==='boolean'){c.type='checkbox';c.checked=n[key];}
     else{
       c.type='number';c.required=true;c.step=step??'any';if(min!=null)c.min=min;if(max!=null)c.max=max;
@@ -237,7 +253,7 @@ export function geometryEditor(parent,initial,onChange){
       title.append(el('small'));
       if(spec.output==='geometry')button(title,'◉','预览'+spec.label,()=>view(n.id)).className='gn-view';
       card.append(title);
-      if(spec.output)port(card,n,'',spec.output==='geometry'?'几何':'数值',spec.output);
+      if(spec.output)port(card,n,'',({geometry:'几何',vector:'向量',field:'数值',curve:'曲线',profile:'截面'})[spec.output],spec.output);
       for(const [input,[label,kind]] of Object.entries(spec.inputs))port(card,n,input,label,kind);
       for(const [k,p] of Object.entries(spec.params))param(card,n,k,p);
       world.append(card);

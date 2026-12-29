@@ -446,3 +446,12 @@
 .gn-table :is(td,th){padding:2px 6px;text-align:right}
 .gn-table tr:nth-child(odd){background:#212121}
 .gn-inspect select{width:100%;margin-top:5px}
+.geometry-editor .shader-node input[type=text]{width:100%;min-width:0;padding:2px 5px}
+.geometry-editor .shader-port[data-type=curve]{--socket:#63cad0}
+.geometry-editor .shader-wires path[data-type=curve]{stroke:#63cad0}
+.geometry-editor .shader-node:is([data-type=curve],[data-type=resample],[data-type=profile]){--node-title:#287878}
+.geometry-editor .shader-node:is([data-type=vector],[data-type=vectorMath],[data-type=component]){--node-title:#62548c}
+.geometry-editor .shader-node:is([data-type=switch],[data-type=remap]){--node-title:#686868}
+.gn-add button[data-kind=vector]::before{color:#a390ee}
+.gn-add button[data-kind=curve]::before{color:#63cad0}
+.gn-add button[data-kind=profile]::before{color:#c7c729}

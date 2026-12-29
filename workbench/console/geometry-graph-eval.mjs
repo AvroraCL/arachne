@@ -1,3 +1,4 @@
+import {evaluatePath,followCurve,sweep} from './geometry-curves.mjs';
 import {Box3,Euler,Matrix3,Matrix4,Quaternion,Vector3} from 'three';
 import {fieldCode,graphPlan,types} from './public/geometry-graph.mjs';
 import {capacity,geometryGraph,geometryNodes} from './public/uv-selection-geometry.mjs';
@@ -141,7 +142,13 @@ export async function evaluateGraph(inputs,op,ctx){
   async function evaluate(n,info){
     const ports=plan.inputs.get(n.id),get=name=>results.get(ports.get(name));
     if(n.type==='source')return base(inputs);
+    if(['curve','profile','resample'].includes(n.type))return evaluatePath(n,get('curve'));
     const g=get('geometry'),ms=g.matrices;
+    if(n.type==='curveArray')return followCurve(g,get('curve'),n.align,op.shared,checkSize);
+    if(n.type==='curveMesh'){
+      const result=sweep(g,get('curve'),get('profile'),n.caps,inverse,indexSelection);
+      checkSize(result,ms.length,op.shared);return result;
+    }
     if(n.type==='output')return g;
     if(n.type==='join'){
       const other=get('other');
@@ -255,7 +262,7 @@ export async function evaluateGraph(inputs,op,ctx){
   const uses=new Map();
   for(const n of plan.order)for(const id of plan.inputs.get(n.id).values())uses.set(id,(uses.get(id)??0)+1);
   for(const n of plan.order){
-    if(types[n.type].output==='field')continue;
+    if(['field','vector'].includes(types[n.type].output))continue;
     const t=performance.now(),info={id:n.id};
     let g;
     try{g=await evaluate(n,info);}catch(error){throw Error(types[n.type].label+'：'+error.message,{cause:error});}
@@ -264,7 +271,9 @@ export async function evaluateGraph(inputs,op,ctx){
       uses.set(id,uses.get(id)-1);if(!uses.get(id))results.delete(id);
     }
     if(inspect){
-      info.ms=performance.now()-t;info.faces=faces(g.meshes)*g.matrices.length;info.instances=g.matrices.length;
+      info.ms=performance.now()-t;
+      if(!g.meshes){debug.nodes.push(info);continue;}
+      info.faces=faces(g.meshes)*g.matrices.length;info.instances=g.matrices.length;
       if(!info.samples){
         info.domain='instance';
         info.samples=g.matrices.slice(0,8).map((m,i)=>[row(new Vector3().setFromMatrixPosition(m),up.clone().transformDirection(m),i),1]);
