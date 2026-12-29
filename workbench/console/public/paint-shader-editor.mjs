@@ -689,8 +689,13 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
         const asset=read().paint.assets[node.params.asset];
         if(asset){
           const preview=el('button','shader-image-preview');preview.type='button';preview.setAttribute('aria-label','查看节点图像 '+asset.name);
-          const image=el('img');image.src='/api/projects/'+read().id+'/paint/assets/'+node.params.asset;image.alt='';image.draggable=false;
+          // Non-color lanes and alpha are independent. A normal or packed
+          // map can use all three RGB channels underneath zero opacity.
+          const dataMap=node.params.colorSpace==='linear';
+          const image=el('img');image.alt='';image.draggable=false;
+          image.src='/api/projects/'+read().id+'/paint/assets/'+node.params.asset+(dataMap?'/preview?channels=rgb':'');
           const caption=el('span','',asset.name),dimensions=el('small','',`${asset.width} × ${asset.height}`);preview.append(image,caption,dimensions);preview.title=`${asset.name} · ${asset.width} × ${asset.height}`;
+          if(dataMap)preview.title+=' · RGB 数据，点击查看原图';
           preview.onclick=()=>viewAsset?.(node.params.asset,preview);params.append(preview);
         }
         const open=el('button','shader-image-open',asset||sourceImage?'替换图像':'打开图像');open.type='button';open.disabled=!importImage;
