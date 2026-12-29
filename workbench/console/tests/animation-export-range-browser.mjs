@@ -126,7 +126,7 @@ try{
           const [r,g]=ctx.getImageData(32,32,1,1).data;
           colors.push(r>g?'red':'green');
         }
-        resumed.push({type,colors});
+        resumed.push({type,colors,reusedPng:saved.has(1)&&saved.get(1)===saved.get(3)});
       }
       const {blankComposition}=await import('/composition-project.mjs');
       const {createComposition}=await import('/composition-engine.mjs');
@@ -232,7 +232,10 @@ try{
     console.log('MP4 AAC',c);
     assert.ok(Math.abs(c.first-72)<=4&&Math.abs(c.last-(c.length-100))<=4,JSON.stringify(c));
   }
-  for(const {type,colors} of cases.resumed)assert.deepEqual(colors,['red','green','red'],type);
+  for(const {type,colors,reusedPng} of cases.resumed){
+    assert.deepEqual(colors,['red','green','red'],type);
+    assert.ok(reusedPng,type+' re-encoded an unchanged frame after a cache hit');
+  }
   assert.deepEqual(cases.probes,['avc1.420034','avc1.42003c','avc1.42003d','avc1.42003e']);
   assert.match(cases.unsupported,/3840 × 2160.*60 fps.*H.264/);
   for(const {width,height,fps,decoded,duration,red} of cases.formats){

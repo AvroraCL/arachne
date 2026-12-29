@@ -219,16 +219,20 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
         composite.putImageData(image,0,0);
       }
       check();
+      // Cache hits never replace the last actively drawn canvas or its PNG.
+      // Video frames drawn here still go straight to the encoder without a round trip.
+      const cached=png;
+      if(!png&&(!encoder||cache)){
+        if(!repeated)previous=null;
+        png=previous||await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+        check();
+        if(!png)throw Error(encoder?'帧缓存编码失败':'PNG 编码失败');
+        previous=png;
+        await cache?.save(n,png);
+        check();
+      }
       if(encoder){
-        // The draw callback can reuse its last pose across cache hits.
-        // Encode a cached bitmap directly to preserve that canvas.
-        const bitmap=png?await createImageBitmap(png):null;
-        if(!png&&cache){
-          png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
-          check();
-          if(!png)throw Error('帧缓存编码失败');
-          await cache.save(n,png);
-        }
+        const bitmap=cached?await createImageBitmap(cached):null;
         const timestamp=Math.round(i*1e6/fps);
         const stop=Math.min((i+1)*step,span);
         let frame;
@@ -241,14 +245,6 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
         try{encoder.encode(frame,{keyFrame:partial||i%Math.max(1,Math.round(fps*2))===0});}finally{frame.close();}
         if(encoder.encodeQueueSize>6)await encoder.flush();
       }else{
-        if(!png){
-          png=repeated&&previous||await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
-          check();
-          if(!png)throw Error('PNG 编码失败');
-          previous=png;
-          await cache?.save(n,png);
-        }
-        check();
         await sequence.save(n,png);
       }
       if(i%8===0)await new Promise(r=>setTimeout(r,0));
