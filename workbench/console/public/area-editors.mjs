@@ -567,9 +567,9 @@ export function registerAreaEditors(registry,bridge){
     }
     stage.addEventListener('pointerdown',event=>{
       if(mode!=='edit'||event.button!==0||!event.altKey||!event.target.matches('canvas')||bridge.busy())return;
-      if(!modeler.pickLoop(event))return;
+      if(meshGesture.active()||!modeler.pickLoop(event))return;
       event.stopImmediatePropagation();event.preventDefault();
-      chooseElement('edge');event.target.focus({preventScroll:true});
+      event.target.focus({preventScroll:true});
     },{capture:true,signal});
     const weld=createWeldPanel(stage,{origin:project.origin,preview:(op,parts)=>modeler.previewMesh(op,parts),
       request:(origin,body,ack)=>bridge.editMesh(origin,body,doc=>{ack(doc);modeler.reselectMesh(doc);}),
@@ -1691,7 +1691,7 @@ export function registerAreaEditors(registry,bridge){
           keys:'select similar material 相同材质 按材质选择',enabled:edit?!!modelState.elementCount:Number.isInteger(modelState.activeId)&&!project.sceneElement,
           run:apply(()=>modeler.selectSameMaterial())}]:[]),
         ...(edit?[null,change('grow','扩大选择','select more 扩选','Ctrl +'),change('shrink','缩小选择','select less 收缩','Ctrl −')]:[]),
-        ...(edit&&selectedElement==='edge'?[change('boundary','选择开口边界','select boundary edges 非流形边 开放边'),change('loop','选择循环边','edge loop 边循环'),change('ring','选择并联边','edge ring 边环')]:[])
+        ...(edit&&selectedElement==='edge'?[change('boundary','选择开口边界','select boundary edges 非流形边 开放边'),change('loop','选择循环边','edge loop 边循环','Alt 左键'),change('ring','选择并联边','edge ring 边环','Ctrl Alt 左键')]:[])
       ];
     }
     function openSelectionMenu(){

@@ -584,7 +584,7 @@ export function createPaintModeling(report, project = {}) {
     try{return findEdge(event);}
     finally{for(const m of previewSources.keys())m.visible=false;}
   }
-  function findEdge(event){
+  function findEdge(event,forPick=false){
     if(!event||!active||mode!=='edit'||topologyState!=='ready'||!object)return null;
     const {hit,cursor,camera,width,height}=hitAt(event,true);
     if(!hit?.face||!selectedObjects.has(ownerOf(hit.object)))return null;
@@ -593,32 +593,29 @@ export function createPaintModeling(report, project = {}) {
     const edge=Array.from(queryNearestModelElement(mesh.geometry.attributes.position,edges,true,mesh.matrixWorld,camera,cursor,width,height));
     const primitive=Number(mesh.userData.original.userData.modelingPrimitive?.split(':')[1]);
     if(edge.length!==2||!Number.isInteger(primitive))return null;
+    if(forPick)return {mesh,edge};
     const owner=ownerOf(mesh),target={node:owner.userData.modelingId,primitive,edge};
     const multi=meshes.some(m=>m!==mesh&&ownerOf(m)===owner);
     return {type:'loop',...target,...multi&&{targets:[target]}};
 
   }
   function pickLoop(event){
-    if(!canEditSelection()||!hoverEdge(event))return false;
-    const old=event.shiftKey&&element==='edge'&&!mixed?selected.packed():null;
-    mixed=null;
-    selected.clear();element='edge';
-    pick(event);
-    selectNeighborhood('loop');
-    if(old){
-      const key=(i,a,b)=>{
-        const ids=meshTopology(meshes[i]).vertices,x=ids[a],y=ids[b];
-        return x>=0&&y>=0?ownerOf(meshes[i]).id+':'+Math.min(x,y)+','+Math.max(x,y):
-          i+'@'+Math.min(a,b)+','+Math.max(a,b);
-      };
-      const existing=new Set(Array.from(selected.values(),({mesh,indices})=>key(mesh.userData.modelingMesh,...indices)));
-      for(let j=0;j<old.length;j+=4){
-        const i=old[j],a=old[j+2],b=old[j+3],ids=meshTopology(meshes[i]).vertices;
-        if(!existing.has(key(i,a,b)))selected.pick(i,ownerOf(meshes[i]).id,1,a,b,ids[a],
-          ids[a]>=0?undefined:welded(meshes[i])[a],ids[b],ids[b]>=0?undefined:welded(meshes[i])[b]);
-      }
-      updateSelection();
+    if(!canEditSelection())return false;
+    const hit=findEdge(event,true);
+    if(!hit)return false;
+    const {mesh,edge:[first,second]}=hit,owner=ownerOf(mesh),ids=meshTopology(mesh).vertices;
+    const modes=kinds(),kind=modes.has('face')?'face':modes.has('edge')?'edge':'vertex';
+    const parts=editMeshes().filter(m=>ownerOf(m)===owner)
+      .map(m=>({mesh:m.userData.modelingMesh,topology:meshTopology(m)}));
+    const action=event.ctrlKey||event.metaKey?'ring':'loop';
+    const seed={a:ids[first],b:ids[second],toggle:event.shiftKey};
+    const oldSize=selected.size;
+    if(!selected.neighborhood(parts,owner.id,kind,action,false,seed)){
+      error=kind==='face'?'请选择相连四边面上的边':'需要完整的网格拓扑才能选择循环边';
+      notify();return true;
     }
+    if(!seed.toggle||selected.size>=oldSize){element=kind;object=owner;}
+    error='';selectionVersion++;updateSelection();
     return true;
   }
   function pick(event, contextMenu=false) {

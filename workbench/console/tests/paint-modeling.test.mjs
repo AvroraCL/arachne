@@ -543,6 +543,23 @@ test('selection modes, growth and loops follow shared polygon edges across mater
     change('vertex','grow',4);
     change('vertex','shrink',1);
     change('vertex','edge',0);
+
+    const click=(kind,action,a,b,toggle=false)=>selection.neighborhood(parts,7,kind,action,false,{a,b,toggle});
+    assert.ok(click('edge','ring',2,12));
+    assert.equal(selection.size,5);
+    assert.ok(click('edge','ring',12,2,true));
+    assert.equal(selection.size,0);
+    selection.pick(8,42,1,0,1,2,null,12);
+    assert.ok(click('edge','ring',2,12,true));
+    assert.equal(selection.size,6,'a second owner with identical authored IDs is independent');
+    assert.ok(click('edge','ring',1,11,true));
+    assert.deepEqual([...selection.values()],[[8,1,0,1]]);
+    assert.equal(click('edge','ring',0,14),false);
+    assert.deepEqual([...selection.values()],[[8,1,0,1]],'bad seeds cannot clear other objects');
+    assert.ok(click('vertex','loop',0,1));assert.equal(selection.size,5);
+    assert.ok(click('vertex','loop',3,2,true));assert.equal(selection.size,0);
+    assert.ok(click('face','loop',2,12));assert.equal(selection.size,4);
+    assert.ok(click('face','loop',2,12,true));assert.equal(selection.size,0);
   }finally{selection.dispose();}
 });
 

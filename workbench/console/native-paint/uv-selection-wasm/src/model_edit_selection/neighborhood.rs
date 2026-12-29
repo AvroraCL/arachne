@@ -247,7 +247,13 @@ struct Incidence {
     opposites: Vec<Edge>,
     irregular: bool,
 }
-fn follow(state: &mut EditSelection, data: &[u32], owner: u32, ring: bool) -> Option<()> {
+fn follow(
+    state: &mut EditSelection,
+    data: &[u32],
+    owner: u32,
+    ring: bool,
+    seed: Option<Edge>,
+) -> Option<()> {
     let mut links = HashMap::<Edge, Incidence>::new();
     let mut stars = HashMap::<VertexKey, Vec<Edge>>::new();
     visit(data, owner, |face, _, edges| {
@@ -274,6 +280,9 @@ fn follow(state: &mut EditSelection, data: &[u32], owner: u32, ring: bool) -> Op
             }
         }
     })?;
+    if let Some(edge) = seed {
+        state.items.insert(Key::Edge(edge), links.get(&edge)?.row);
+    }
     let mut pending: Vec<_> = state
         .items
         .keys()
@@ -321,6 +330,83 @@ fn follow(state: &mut EditSelection, data: &[u32], owner: u32, ring: bool) -> Op
     Some(())
 }
 
+// Build a separate path first. The seed decides whether Shift removes the
+// entire path or extends it, without disturbing other meshes or pick kinds.
+fn pick_path(
+    state: &mut EditSelection,
+    data: &[u32],
+    owner: u32,
+    kind: u32,
+    ring: bool,
+    toggle: bool,
+    edge: Edge,
+) -> Option<()> {
+    let mut path = EditSelection::default();
+    follow(&mut path, data, owner, ring || kind == 2, Some(edge))?;
+    let remove = match kind {
+        0 => {
+            convert(&mut path, data, owner, 1, 0, false)?;
+            edge.iter()
+                .all(|&v| state.items.contains_key(&Key::Vertex(v)))
+        }
+        1 => state.items.contains_key(&Key::Edge(edge)),
+        2 => {
+            // A face loop crosses opposite edges in each quad. Stop at
+            // triangles and poles instead of including their other faces.
+            let mut faces = IndexMap::new();
+            let mut hit_selected = false;
+            visit(data, owner, |face, row, segments| {
+                if segments.len() == 4
+                    && segments
+                        .iter()
+                        .any(|seg| path.items.contains_key(&seg.key()))
+                {
+                    faces.insert(face, row);
+                    if segments.iter().any(|seg| seg.vertices == edge)
+                        && state.items.contains_key(&face)
+                    {
+                        hit_selected = true;
+                    }
+                }
+            })?;
+            if faces.is_empty() {
+                return None;
+            }
+            path.items = faces;
+            hit_selected
+        }
+        _ => return None,
+    };
+    if toggle {
+        state.apply_batch(if remove { 2 } else { 1 }, path.items.into_iter());
+    } else {
+        state.items = path.items;
+    }
+    Some(())
+}
+
+/// # Safety
+/// The live selection is disjoint from the initialized topology word slice.
+#[no_mangle]
+pub unsafe extern "C" fn pick_model_loop(
+    state: &mut EditSelection,
+    owner: u32,
+    kind: u32,
+    ring: bool,
+    toggle: bool,
+    a: i32,
+    b: i32,
+    words: *const u32,
+    word_count: usize,
+) -> bool {
+    if a < 0 || b < 0 || a == b || word_count == 0 {
+        return false;
+    }
+    let edge = [a.min(b), a.max(b)].map(|id| VertexKey::new(0, owner, id, 0));
+    let data = unsafe { from_raw_parts(words, word_count) };
+    pick_path(state, data, owner, kind, ring, toggle, edge).is_some()
+}
+
 fn boundary(state: &mut EditSelection, data: &[u32], owner: u32) -> Option<()> {
     let mut counts = IndexMap::new();
     visit(data, owner, |_, _, edges| {
@@ -358,7 +444,7 @@ pub unsafe extern "C" fn change_model_edit_selection(
         0..=2 => convert(state, data, owner, kind, action, false),
         8..=10 => convert(state, data, owner, kind, action - 8, true),
         3 | 4 => adjacent(state, data, owner, kind, action == 3),
-        5 | 6 if kind == 1 => follow(state, data, owner, action == 6),
+        5 | 6 if kind == 1 => follow(state, data, owner, action == 6, None),
         7 if kind == 1 => boundary(state, data, owner),
         _ => None,
     }

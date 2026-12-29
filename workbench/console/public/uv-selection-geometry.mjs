@@ -1071,9 +1071,9 @@ export function createModelEditSelection(resolveItem){
     clear(){reset(0);},
     invert(){reset(1);},
     finishInvert(){reset(2);},
-    neighborhood(primitives,owner,kind,action,expand=false){
+    neighborhood(primitives,owner,kind,action,expand=false,seed){
       const modes={vertex:0,edge:1,face:2,grow:3,shrink:4,loop:5,ring:6,boundary:7};
-      if(!this.size&&action!=='boundary'||!primitives.length||!Object.hasOwn(modes,action))return false;
+      if(!seed&&!this.size&&action!=='boundary'||!primitives.length||!Object.hasOwn(modes,action))return false;
       allocate();
       let length=0;
       for(const {topology:t} of primitives){
@@ -1088,7 +1088,10 @@ export function createModelEditSelection(resolveItem){
         for(const [id,face] of faces){words[i++]=id;words[i++]=face.edges.length/2;}
         words.set(faceBoundaries,i);i+=faceBoundaries.length;
       }
-      if(!kernel.change_model_edit_selection(handle,owner,modes[kind],modes[action]+(expand?8:0),coordinatePointer,length))return false;
+      const ok=seed
+        ?kernel.pick_model_loop(handle,owner,modes[kind],action==='ring',seed.toggle,seed.a,seed.b,coordinatePointer,length)
+        :kernel.change_model_edit_selection(handle,owner,modes[kind],modes[action]+(expand?8:0),coordinatePointer,length);
+      if(!ok)return false;
       snapshot=null;
       return true;
     },
