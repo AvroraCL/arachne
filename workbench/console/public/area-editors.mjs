@@ -2247,7 +2247,9 @@ export function registerAreaEditors(registry,bridge){
       if(event.kind==='sceneElement'){syncViewportSceneHelpers();sidebar?.sync();return;}
       if(event.kind==='project'){viewportMenu.close();moveMenu?.close();weld.sync();syncProjectCamera();syncCameraFrame();sidebar?.sync();}
       if(event.kind==='selection'){layerGeneration++;setPicking(false);}
-      if(event.kind==='scene'&&project.scene?.owner&&project.scene.owner!==ctx.areaId&&['object','edit'].includes(mode)){
+      // Peer views publish object IDs, not the edit session's components.
+      // Replacing an edit group here would clear its picks on viewport focus.
+      if(event.kind==='scene'&&project.scene?.owner&&project.scene.owner!==ctx.areaId&&mode==='object'){
         indexScene(modelState?.sceneItems);
         const sameModel=modelState?.binding&&modelState.binding===project.scene.binding&&modelState.projectId===project.scene.projectId;
         const ids=sameModel?project.scene.selectedIds:(project.scene.selectedLabels||[]).map(label=>idsByLabel.get(label)).filter(id=>id!==undefined);
