@@ -21,6 +21,7 @@ import {spawnSync} from 'node:child_process';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {createHash} from 'node:crypto';
 import {unpack,writer,loadPart,encodeMesh,worldMatrix,triangles,polygonNormal,reserveOriginalUV} from './mesh-glb.mjs';
+import {mixedTransformStep,applyMixedTransform} from './mesh-mixed-transform.mjs';
 import {deletionStep,deleteMeshParts} from './mesh-delete.mjs';
 import {assemblyTypes,assemblyStep,assembleMesh} from './mesh-assembly.mjs';
 import {editAcrossMeshes,metricEdit,joinMarkedParts,splitMaterialSlots} from './mesh-multi-edit.mjs';
@@ -74,6 +75,8 @@ function collectDependencies(steps,index,rebind,stable=false){
     if(assemblyTypes.has(later.type)&&later.nodes.some(id=>unstable.has(id))&&
       !['parentObjects','unparentObjects'].includes(later.type))
       throw Error('后续物体操作使用了此网格，请先撤销相关操作');
+    if(later.type==='transformGeometry'&&later.targets.some(t=>unstable.has(t.node)))
+      throw Error('后续混合变换依赖原网格，请先撤销相关操作');
     if(unstable.has(later.node)&&(later.parts||later.moves||later.cageMoves||later.type==='replaceTriangles'))
       throw Error('第 '+(i+1)+' 步直接依赖旧网格，无法安全重放');
     if(later.targets?.some(t=>unstable.has(t.node))||
@@ -119,6 +122,9 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
   if(operation?.type==='multires'){
     if(index!=null||request.beforeModifiers||operation.node>=nextNode)throw Error('请使用雕刻工具切换级别');
     updateLevels(steps,operation,frames,baked);return steps;
+  }
+  if(operation?.type==='transformGeometry'){
+    steps.push(mixedTransformStep(request,nextNode));return steps;
   }
   if(['vertexPatch','replaceTriangles'].includes(operation?.type)){
     const {type,node,primitive,moves,positions,uv,triangles}=operation;
@@ -622,13 +628,13 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       const first=steps.find(op=>{
         if(booleans.includes(op.type)&&(op.cutter===node||op.cutters?.includes(node)))return true;
         if(assemblyTypes.has(op.type))return op.nodes.includes(node)&&!['duplicateObjects','parentObjects','unparentObjects'].includes(op.type);
-        if(op.type==='weld'&&op.targets)return op.targets.some(t=>t.node===node&&t.primitive===i);
+        if((op.type==='weld'||op.type==='transformGeometry')&&op.targets)return op.targets.some(t=>t.node===node&&t.primitive===i);
         if(op.node!==node)return false;
         if(op.type==='deleteElements')return op.parts.some(p=>p.primitive===i);
         return op.primitive===i||modifiers.includes(op.type);
       });
       const assembly=assemblyTypes.has(first?.type);
-      changed.set(k,{node,i,mesh:loadPart(file,node,i,(assembly&&!first.geometricEdges&&first.type!=='subdivideEdges')||['weld','deleteElements','vertexPatch','replaceTriangles'].includes(first?.type),assembly||first?.type==='deleteElements'||steps.some(s=>s.type==='addPrimitive'&&!s.editObject&&s.node===node))});
+      changed.set(k,{node,i,mesh:loadPart(file,node,i,(assembly&&!first.geometricEdges&&first.type!=='subdivideEdges')||['weld','deleteElements','vertexPatch','transformGeometry','replaceTriangles'].includes(first?.type),assembly||first?.type==='deleteElements'||steps.some(s=>s.type==='addPrimitive'&&!s.editObject&&s.node===node))});
       if(frameOnly){
         const position=doc.meshes[doc.nodes[node].mesh].primitives[i].attributes.POSITION;
         changed.get(k).mesh.framePosition=node+':'+position;
@@ -909,6 +915,10 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       indexSelection(mesh);
       changed.set(op.node+':'+op.primitive,{node:op.node,i:op.primitive,mesh});
       if(step===steps.length-1)selection={node:op.node,primitive:op.primitive,added:op.editObject?'geometry':'object',triangles:[]};
+      continue;
+    }
+    if(op.type==='transformGeometry'){
+      selection=applyMixedTransform(op,{doc,part,hidden,primitiveCount,indexSelection},step===steps.length-1);
       continue;
     }
     if(op.type==='deleteObjects'||op.type==='deleteElements'||op.type==='editLooseEdges'){

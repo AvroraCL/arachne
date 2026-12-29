@@ -1,5 +1,5 @@
 import {packSelection,unpackSelection,uvEditPicks,unpackEditSelection,remapPeerSelection,sameEditOwners,updateHiddenEditOwners} from './model-selection-history.mjs';
-import {attachLooseEdges,pickLooseEdges,wireSelection,wireDeformation} from './model-loose-edges.mjs';
+import {attachLooseEdges,bindLooseEdges,pickLooseEdges,wireSelection,wireDeformation,wireTransform,restoreMixedParts} from './model-loose-edges.mjs';
 import {createMotionGuide} from './model-motion-guide.mjs';
 import {mixedPick} from './model-mixed-pick.mjs';
 import {gestureFrame} from './mesh-gesture-frame.mjs';
@@ -301,6 +301,7 @@ export function createPaintModeling(report, project = {}) {
       if (!moveKernelReady()) throw Error('无法加载原拓扑计算');
       clearAliases();
       topologyMeta = result.primitives;
+      bindLooseEdges(wireObjects,ownerOf,meshTopology);
       clearLinkedSelection();
       topologyState = result.matchedPrimitives===result.expectedPrimitives?'ready':'partial';
     } catch {
@@ -341,7 +342,7 @@ export function createPaintModeling(report, project = {}) {
               }
             }
             const visited=new Set();
-            if(element==='face')for(const row of triangles){
+            if(element==='face'||mixed?.has('face'))for(const row of triangles){
               const polygon=meshTopology(mesh)?.polygonIds?.[row];
               if(polygon!=null&&visited.has(polygon))continue;
               visited.add(polygon);
@@ -692,8 +693,9 @@ export function createPaintModeling(report, project = {}) {
         }else{
           if(!event.shiftKey)selected.clear();
           object=member;element=indices.length===1?'vertex':'edge';
-          const [a,b]=indices,ids=welded(mesh);
-          selected.pick(mesh.userData.modelingMesh,member.id,indices.length-1,a,b,-1,ids[a],-1,ids[b]);
+          const [a,b]=indices,ids=mesh.userData.wire.vertices;
+          selected.pick(mesh.userData.modelingMesh,member.id,indices.length-1,a,b,ids[a],
+            ids[a]<0?welded(mesh)[a]:undefined,ids[b],ids[b]<0?welded(mesh)[b]:undefined);
           error='';selectionVersion++;updateSelection();
         }
         return true;
@@ -816,9 +818,29 @@ export function createPaintModeling(report, project = {}) {
   // Convert each object's rows independently, then merge back using its actual owner.
   function convertedSelection(action,expand=false){
     const rows=selected.packed(),result=[];
-    if(wireObjects.size){
-      for(const [mesh,entries] of Map.groupBy(selected.values(),entry=>entry.mesh)){
-        if(!mesh.userData.wire)continue;
+    const linked=Array.from(wireObjects).some(m=>selectedObjects.has(ownerOf(m)));
+    // A shared vertex can be represented by either the surface or the wire.
+    // Resolve aliases before switching modes, then add (never toggle) shared
+    // rows so the same endpoint cannot cancel itself out.
+    const vertices=linked&&(action==='vertex'||element==='vertex'&&!mixed&&['edge','face'].includes(action))
+      ?new Map(selectionTargets().map(t=>[meshes[t.mesh],t.vertices])):null;
+    const addVertices=(temp,mesh,ids)=>{
+      const topology=meshTopology(mesh);
+      temp.addRows(mesh.userData.modelingMesh,ownerOf(mesh).id,'vertex',ids,topology,
+        !topology?.vertices||topology.vertices.some(id=>id<0)?welded(mesh):null);
+    };
+    if(vertices&&action==='vertex'){
+      const temp=createModelEditSelection(resolveSelection);
+      try{
+        for(const [mesh,ids] of vertices)addVertices(temp,mesh,ids);
+        return temp.packed()??new Uint32Array();
+      }finally{temp.dispose();}
+    }
+    if(linked){
+      const byMesh=Map.groupBy(selected.values(),entry=>entry.mesh);
+      for(const mesh of wireObjects){
+        const entries=vertices?.has(mesh)?Array.from(vertices.get(mesh),i=>({mesh,indices:[i]})):byMesh.get(mesh);
+        if(!entries?.length)continue;
         if(!['vertex','edge','face'].includes(action))return null;
         const stride=action==='edge'?2:1,ids=wireSelection(entries,action,expand);
         const block=new Uint32Array(ids.length/stride*4);
@@ -830,7 +852,9 @@ export function createPaintModeling(report, project = {}) {
     for(const [owner,parts] of grouped){
       const temp=createModelEditSelection(resolveSelection);
       try{
-        for(let j=0;j<(rows?.length??0);j+=4){
+        if(vertices){
+          for(const mesh of parts)if(vertices.has(mesh))addVertices(temp,mesh,vertices.get(mesh));
+        }else for(let j=0;j<(rows?.length??0);j+=4){
           const i=rows[j],mesh=meshes[i];
           if(mesh.userData.wire||ownerOf(mesh)!==owner)continue;
           const kind=rows[j+1],a=rows[j+2],b=rows[j+3],t=meshTopology(mesh),x=t?.vertices[a],y=t?.vertices[b];
@@ -1486,7 +1510,7 @@ export function createPaintModeling(report, project = {}) {
   function deformationInput(){
     root.updateMatrixWorld(true);
     const primitives=editMeshes().map(mesh=>({
-      owner:mesh.userData.wire?mesh:ownerOf(mesh),mesh:mesh.userData.modelingMesh,object:mesh,geometry:mesh.geometry,
+      owner:ownerOf(mesh),mesh:mesh.userData.modelingMesh,object:mesh,geometry:mesh.geometry,
       topology:mesh.userData.wire?wireDeformation(mesh):meshTopology(mesh)
     }));
     if(!primitives.length||!selected.size)throw Error('请先选择可见网格元素');
@@ -1498,8 +1522,7 @@ export function createPaintModeling(report, project = {}) {
   }
   function commitDeformation(step){
     if(!step)return;
-    const first=meshes[step.targets[0].mesh];
-    if(first.userData.wire){saveWire(first,step.targets[0].vertices);return;}
+    if(hasWire(step.targets)){saveWire(step.targets);return;}
     const doc=project.read?.(),clip=doc?.paint.animation;
     const weld=project.autoWeld?.()&&!clip?.bones?.length&&!clip?.shapes?.length&&
       seamWeld(step,meshes,ownerOf(meshes[step.targets[0].mesh])?.userData.modelingId);
@@ -1532,12 +1555,9 @@ export function createPaintModeling(report, project = {}) {
     updateSelection();
   }
   function captureEdit(targets,live){
-    if(mode==='edit'&&wireObjects.size&&targets.some(t=>meshes[t.mesh].userData.wire)){
-      if(targets.length!==1)throw Error('请分别变换松散边和表面网格');
-    }
     const settings=mode==='edit'&&project.proportional?.();
     const mirror=mode==='edit'&&project.symmetry?.();
-    const symmetric=soft=>symmetricEdit({parts:editMeshes(),ownerOf:m=>m.userData.wire?m:ownerOf(m),targets,edit:editMeshGeometry,context,soft});
+    const symmetric=soft=>symmetricEdit({parts:editMeshes(),ownerOf,targets,edit:editMeshGeometry,context,soft});
     if(pivotMode==='individual'&&tool!=='translate'){
       const parts=mode==='object'?targets.map(({id})=>({id,origin:objects.get(id).getWorldPosition(new THREE.Vector3())})):
         splitOrigins(targets,selected.values(),meshes,meshTopology,ownerOf,welded);
@@ -1868,13 +1888,15 @@ export function createPaintModeling(report, project = {}) {
         rememberTransform(kind==='rotate'?{...previous,angles:next.slice()}:previous,replacement);
       }};
   }
-  function saveWire(mesh,vertices){
-    const a=mesh.geometry.attributes.position,positions=[];
-    for(const i of vertices)positions.push(a.getX(i),a.getY(i),a.getZ(i));
-    const operation={type:'editLooseEdges',mode:'move',node:ownerOf(mesh).userData.modelingId,selected:vertices,positions};
+  function hasWire(targets){
+    return wireObjects.size&&targets.some(t=>meshes[t.mesh]?.userData.wire);
+  }
+  function saveWire(targets){
     const source=context;
-    const task=project.refine(operation).catch(e=>{
-      if(active&&context===source){releaseMeshGeometry(mesh);updateSelection();context.request();}
+    const persist=async()=>project.refine(wireTransform(targets,meshes,ownerOf,object));
+    const task=persist().catch(e=>{
+      // Rebuild from pre-gesture history, including unsquashed surface edits.
+      if(active&&context===source){replay();context.request();}
       throw e;
     });
     trackOperation(task);
@@ -1882,8 +1904,7 @@ export function createPaintModeling(report, project = {}) {
   }
 
   function recordTransform(targets, delta,captured,frame) {
-    if(captured?.entries[0]?.mesh?.userData.wire)
-      return saveWire(captured.entries[0].mesh,targets.flatMap(t=>Array.from(t.vertices)));
+    if(hasWire(targets))return saveWire(targets);
     const shared=[],steps=[];
     const separate=captured?.offsets&&originSteps(targets,delta,captured.offsets);
     for(const [i,target] of targets.entries()){
@@ -2265,7 +2286,9 @@ export function createPaintModeling(report, project = {}) {
     },
     reselectMesh(doc){
       let result=doc.meshSelection;
-      if(result?.primitive===-1&&result.vertices&&mode==='edit'){
+      if(result?.remap&&mode==='edit'){
+        result={...result,parts:restoreMixedParts(selected.values(),ownerOf,meshTopology,result.remap)};
+      }else if(result?.primitive===-1&&result.vertices&&mode==='edit'){
         const entries=Array.from(selected.values());
         result={...result,vertices:entries.filter(e=>e.indices.length===1).flatMap(e=>e.indices),
           edges:entries.filter(e=>e.indices.length===2).flatMap(e=>e.indices)};

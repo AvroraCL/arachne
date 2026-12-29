@@ -722,6 +722,27 @@ function writeModelPicks(words,selection,row=0){
   }
 }
 
+// Resolve loose endpoints once per topology load. Work in the owner's local
+// coordinates, before any gesture changes the preview buffers.
+export function modelWireSources(position,surfaces){
+  const rows=[...surfaces,{position}];
+  const count=rows.reduce((n,row)=>n+row.position.count,0);
+  const formats=rows.map(row=>sequentialFormat(row.position));
+  const staging=count*3+Math.ceil(count/2);
+  const space=rows.reduce((n,row,i)=>Math.max(n,modelReadWords(formats[i],Math.min(row.position.count,modelReadBatch))),0);
+  const data=coordinates(staging+space),at=coordinatePointer,idsAt=at+count*24;
+  const ids=new Int32Array(data.buffer,idsAt,count);
+  let row=0;
+  for(const [i,{position:p,source}] of rows.entries()){
+    writeModelPositions(data,row*3,staging,p,formats[i]);
+    if(source)ids.set(source,row);
+    row+=p.count;
+  }
+  const start=count-position.count;
+  if(!kernel.model_wire_sources(at,idsAt,start,position.count))throw Error('松散边顶点编号超出范围');
+  return ids.slice(start);
+}
+
 export function openModelAliases(parts){
   const length=parts.reduce((size,{source,weld})=>size+4+(source?.length??0)+(weld?.length??0),0);
   const data=coordinates(Math.max(1,Math.ceil(length/2))),pointer=coordinatePointer;
