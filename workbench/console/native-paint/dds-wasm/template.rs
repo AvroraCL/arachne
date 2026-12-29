@@ -85,15 +85,38 @@ pub extern "C" fn recipe_overlay(channels: u32) -> bool {
             return false;
         };
         let info = reader.info();
-        if info.width as usize != p.side || info.height != info.width || info.interlaced {
+        if info.width as usize != p.side || info.height != info.width {
             return false;
         }
         let stride = reader.output_color_type().0.samples();
-        for row in p.pixels[HEADER..].chunks_exact_mut(p.side * 4) {
-            let Ok(Some(src)) = reader.next_row() else {
+        // Adam7 pass rows are sparse, so only these inputs need a temporary
+        // frame. Let png scatter the samples, then apply the same lane mask.
+        // Ordinary assets continue to decode one scanline at a time.
+        let mut frame = Vec::new();
+        let line = p.side * stride;
+        if info.interlaced {
+            let len = line * p.side;
+            if reader.output_buffer_size() != Some(len) || frame.try_reserve_exact(len).is_err() {
                 return false;
+            }
+            frame.resize(len, 0);
+            if reader.next_frame(&mut frame).is_err() {
+                return false;
+            }
+        }
+        let mut decoded = frame.chunks_exact(line);
+        for row in p.pixels[HEADER..].chunks_exact_mut(p.side * 4) {
+            let scanline;
+            let bytes = if let Some(bytes) = decoded.next() {
+                bytes
+            } else {
+                let Ok(Some(src)) = reader.next_row() else {
+                    return false;
+                };
+                scanline = src;
+                scanline.data()
             };
-            for (pixel, input) in row.chunks_exact_mut(4).zip(src.data().chunks_exact(stride)) {
+            for (pixel, input) in row.chunks_exact_mut(4).zip(bytes.chunks_exact(stride)) {
                 for (out, k) in pixel.iter_mut().zip(lanes) {
                     if k == 0 {
                         continue;

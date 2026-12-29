@@ -19,8 +19,11 @@ test('RGBA data survives alpha zero, inversion, PNG overlays and DDS mip generat
   const side=512;
   const pixels=Buffer.alloc(side*side*4);
   for(let i=0;i<pixels.length;i+=4){pixels[i]=i/4%255;pixels[i+1]=55;pixels[i+2]=25;}
-  const png=await sharp(pixels,{raw:{width:side,height:side,channels:4}}).png().toBuffer();
+  const source=sharp(pixels,{raw:{width:side,height:side,channels:4}});
+  const plain=await source.png().toBuffer(),adam7=await source.png({progressive:true}).toBuffer();
+  assert.equal(adam7[28],1);
   for(const mode of [0,1,2,3,4]){
+    const png=mode%2?adam7:plain;
     const ptr=e.recipe_begin(side,0x0f03840f);
     assert.ok(ptr);
     assert.equal(e.recipe_rows(1,32),0);
