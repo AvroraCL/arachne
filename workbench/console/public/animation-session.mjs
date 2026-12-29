@@ -337,30 +337,32 @@ export function createSession(project,getView,error,previewPending){
     raf=requestAnimationFrame(tick);
   }
   async function output(type,width,height,progress,options={},directory){
+    if(disposed)throw Error('动画会话已关闭');
+    if(exporting)throw Error('正在导出动画，请等待当前任务结束');
     stop();
     const view=getView();
     if(!view)throw Error('请等待三维视口载入');
-    const before=frame,snapshot=clip;
+    const before=frame,snapshot=clip,projectId=doc().id;
     const {start,end,step,count}=framePlan(snapshot,options);
     exportSide=sequenceResolution(doc(),width,height,true,view);
-    exporting=true;cancelled=false;
     const liveCamera=clip.tracks.some(t=>t.kind==='camera'&&!t.muted&&(!clip.tracks.some(o=>o.solo)||t.solo));
-    const stamp=JSON.stringify([doc().id,doc().revision,doc().textureSetName,width,height,options,clip,
+    const stamp=JSON.stringify([projectId,doc().revision,doc().textureSetName,width,height,options,clip,
       liveCamera?null:preCut||view.readCamera(),view.animationSettings?.(),doc().paint.renderOptics]);
+    exporting=true;cancelled=false;
     try{
       const {exportFrames}=await import('./animation-export.mjs');
-      const stopped=()=>cancelled||disposed;
+      const stopped=()=>cancelled||disposed||view!==getView();
       // Do not record a proxy texture into early frames or a resume receipt.
       const started=performance.now();
       while(previewPending?.()||view.slotPreviewPending?.()){
-        if(stopped()||view!==getView())throw Error('已停止导出');
+        if(stopped())throw Error('已停止导出');
         if(performance.now()-started>120000)throw Error('材质仍在加载，请等待视口更新完成后重试');
         progress(0,count,'正在载入材质');
         await new Promise(resolve=>setTimeout(resolve,40));
       }
-      if(stopped()||view!==getView())throw Error('已停止导出');
+      if(stopped())throw Error('已停止导出');
       if(snapshot.simulation)await view.prepareSimulation(snapshot);
-      if(stopped()||view!==getView())throw Error('已停止导出');
+      if(stopped())throw Error('已停止导出');
       const capture=view.beginAnimationExport(width,height,options,stopped);
       const {blur=1,shutter=.5,temporal=0}=options;
       const animatedTime=snapshot.simulation||doc().paint.renderLighting?.world?.ocean;
@@ -406,7 +408,7 @@ export function createSession(project,getView,error,previewPending){
               if(times)frame=times[i];
               await display();
               frame=n;
-              if(stopped()||view!==getView())throw Error('已停止导出');
+              if(stopped())throw Error('已停止导出');
               const quota=j=>Math.floor(j*options.samples/poses.length);
               await capture.draw(canvas,Math.max(1,quota(i+1)-quota(i)),reset,i,poses.length);
               if(ctx){
@@ -422,7 +424,7 @@ export function createSession(project,getView,error,previewPending){
             if(options.matte)return capture.finishMatte();
           }});
       }finally{exposure?.dispose();capture.close();}
-    }finally{exporting=false;if(!disposed)seek(before,'all');}
+    }finally{exporting=false;if(!disposed)seek(id===projectId?before:frame,'all');}
   }
   function sceneSelection(){
     const element=project.sceneElement;

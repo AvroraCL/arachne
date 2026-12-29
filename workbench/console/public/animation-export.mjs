@@ -171,6 +171,7 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
   let previous;
   const check=()=>{if(cancelled())throw Error('已停止导出');if(failure)throw failure;};
   try{
+    check();
     if(video){
       const mp4=type==='mp4';
       const config={codec:'vp8',width,height,framerate:fps,bitrate:Math.max(128000,Math.round(width*height*Math.min(60,fps)*.18))};
@@ -202,7 +203,9 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
       if(directory&&await sequence.complete(n)){progress(i+1,count,'已续用');continue;}
       let png=await cache?.read(n);
       progress(i+1,count,png?'已续用':'');
+      check();
       const rendered=!png&&await draw(n,canvas);
+      check();
       const repeated=rendered===true;
       if(!png&&options.matte){
         if(!(rendered instanceof Blob))throw Error('缺少遮罩帧');
@@ -222,6 +225,7 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
         const bitmap=png?await createImageBitmap(png):null;
         if(!png&&cache){
           png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+          check();
           if(!png)throw Error('帧缓存编码失败');
           await cache.save(n,png);
         }
@@ -239,6 +243,7 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
       }else{
         if(!png){
           png=repeated&&previous||await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+          check();
           if(!png)throw Error('PNG 编码失败');
           previous=png;
           await cache?.save(n,png);

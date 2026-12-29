@@ -22,7 +22,8 @@ async function playback(t,fps,limits){
   const clip={start:1,end:5,fps,tracks:[{kind:'object',target:'*',limits,keys:[1,5].map(frame=>({
     frame,interpolation:'linear',values:[frame,0,0,0,0,0,1,1,1]
   }))}]};
-  const project={document:{id:'test',revision:1,paint:{animation:clip}},subscribe:()=>()=>{}};
+  let notify;
+  const project={document:{id:'test',revision:1,paint:{animation:clip}},subscribe:fn=>{notify=fn;return ()=>{};}};
   const view={
     animationFrame(pose,playing){this.pose=pose;if(playing)events.push(pose[0].values[0]);},
     setAnimationPaint(){},flushPlayback(){events.push('draw');}
@@ -33,7 +34,9 @@ async function playback(t,fps,limits){
   events.length=0;
   if(!session.loop)session.toggleLoop();
   session.play();
-  return {session,view,detach,events,frames,timers,async refresh(time){
+  return {session,view,detach,events,frames,timers,open(id){
+    project.document={...project.document,id};notify({kind:'project'});
+  },async refresh(time){
     assert.equal(frames.size,1);
     const [id,fn]=frames.entries().next().value;
     frames.delete(id);now=time;await fn(time);
@@ -96,5 +99,42 @@ test('object rotation limits apply to live viewport drafts without mutating the 
     assert.deepEqual(p.view.pose[0].values,[2,0,0,15,-45,20,1,1,1]);
     assert.deepEqual(p.session.values(),p.view.pose[0].values);
     assert.deepEqual(draft,[2,0,0,120,-90,20,1,1,1]);
+  }finally{p.detach();}
+});
+
+test('export setup failures unlock the timeline and concurrent requests cannot clear cancellation',async t=>{
+  const p=await playback(t,24);
+  const {view,session}=p;
+  const render=()=>session.output('png',64,64,()=>{});
+  try{
+    session.seek(3);
+    view.readCamera=()=>{throw Error('camera unavailable');};
+    await assert.rejects(render(),/camera unavailable/);
+    assert.equal(session.exporting,false);
+    session.seek(4);
+    assert.equal(session.frame,4);
+    view.readCamera=()=>null;
+    view.beginAnimationExport=()=>{throw Error('unexpected capture');};
+    const active=render();
+    session.cancel();
+    const [first,second]=await Promise.allSettled([active,render()]);
+    assert.match(first.reason.message,/已停止导出/);
+    assert.match(second.reason.message,/正在导出/);
+    assert.equal(session.exporting,false);
+    assert.equal(session.frame,4);
+  }finally{p.detach();}
+  await assert.rejects(render(),/关闭/);
+});
+
+test('switching projects while preparing an export keeps the new timeline at its start',async t=>{
+  const p=await playback(t,24);
+  try{
+    p.session.seek(4);
+    p.view.readCamera=()=>null;
+    const render=p.session.output('png',64,64,()=>{});
+    p.open('next-project');
+    await assert.rejects(render,/已停止导出/);
+    assert.equal(p.session.frame,1);
+    assert.equal(p.session.exporting,false);
   }finally{p.detach();}
 });

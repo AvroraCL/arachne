@@ -211,6 +211,7 @@ try{
     if(mode==='static'){assert.deepEqual(full,[1]);continue;}
     const left=mode==='cut'?3:2.75;
     assert.deepEqual(full,[1,1.25,1.75,2.25,left,3.25,3.75,4.25,4.75,5]);
+    assert.deepEqual(partial,full.slice(0,4),'cancelling before frame 3 must skip both shutter samples');
     assert.deepEqual(partial.concat(resumed),full);
     assert.deepEqual(trim,[2,2.25,left,3.25,3.75,4]);
   }
