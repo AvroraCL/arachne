@@ -357,7 +357,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
       !graph.links.some(link=>!link.muted&&selection.has(link.from.node))){
       summary.textContent='将 BSDF 输出连接到「材质输出」的「表面」';
     }
-    if(gesture?.kind==='node'&&gesture.moved)summary.textContent=`移动 ${gesture.starts.length} 个节点 · Ctrl 吸附 · Esc 取消`;
+    if(gesture?.kind==='node'&&gesture.moved)moveHint();
     sourceFields?.sync();
     material.title=material.textContent;syncSelectMenu(actions);
   }
@@ -980,8 +980,17 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     }
     g.points.push(p);if(g.points.length>2048)g.points.shift();lines();
   }
+  function moveHint(){
+    summary.textContent=gesture.insertion?'松开插入高亮连线 · Alt 仅移动 · Esc 取消':
+      `移动 ${gesture.starts.length} 个节点 · Ctrl 吸附 · Esc 取消`;
+  }
+  function updateInsertion(altKey){
+    if(!gesture.curves)return;
+    const previous=gesture.insertion;
+    gesture.insertion=altKey?null:nodeInsertion(gesture);
+    if(!!previous!==!!gesture.insertion)moveHint();
+  }
   function nodeInsertion(g){
-    if(g.starts.length!==1)return null;
     const {node,box}=g.starts[0],width=nodeWidth(node),height=box.offsetHeight;
     const center={x:node.x+width/2,y:node.y+height/2};
     const bounds=[node.x-5,node.y-5,node.x+width+5,node.y+height+5];
@@ -1099,7 +1108,10 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
         const starts=graph.nodes.filter(n=>selection.has(n.id)).map(node=>({
           node,position:[node.x,node.y],box:world.querySelector(`[data-node="${node.id}"]`),
         }));
-        gesture={kind:'node',starts,point:cursor,curves:cutCurves(),insertion:null,
+        // Like Blender's node_insert_on_link_flags_set, moving an existing
+        // connected node only rearranges it, even when other inputs are free.
+        const loose=starts.length===1&&!graph.links.some(link=>link.from.node===id||link.to.node===id);
+        gesture={kind:'node',starts,point:cursor,curves:loose?cutCurves():null,insertion:null,
           click:e.shiftKey?null:ids,start:{x:e.clientX,y:e.clientY},moved:false};
       }
     }else gesture={kind:'marquee',start:cursor,selection,selected,initial:e.shiftKey?selection:new Set(),boxes:nodeBoxes(graph.nodes,240)};
@@ -1121,7 +1133,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
       }
       const positions=dragNodePositions(gesture.starts,gesture.point,cursor,e.ctrlKey);
       gesture.starts.forEach((start,index)=>positionNode(start,positions[index]));
-      gesture.insertion=e.altKey?null:nodeInsertion(gesture);lines();
+      updateInsertion(e.altKey);lines();
     }else if(gesture.kind==='marquee'){
       const {rect:[left,top,width,height],indices}=marqueeNodeView(gesture.boxes,gesture.start,cursor);
       marquee.hidden=false;Object.assign(marquee.style,{left:left+'px',top:top+'px',width:width+'px',height:height+'px'});
@@ -1163,6 +1175,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     const k=e.key.toLowerCase(),modifier=e.metaKey||e.ctrlKey;
     if(gesture&&k!=='escape'){
       e.preventDefault();e.stopPropagation();
+      if(k==='alt'&&!e.repeat&&gesture.kind==='node'&&gesture.moved){updateInsertion(true);lines();}
       if(modifier&&k==='z')cancelGesture();
       return;
     }
@@ -1194,7 +1207,10 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     if(graph&&modifier&&!e.shiftKey&&k==='f'){findNode(canvasAnchor());e.preventDefault();}
     if(e.defaultPrevented||!modifier)e.stopPropagation();
   };
-  stage.onkeyup=e=>{if(e.key===' ')space=false;};
+  stage.onkeyup=e=>{
+    if(e.key===' ')space=false;
+    if(e.key==='Alt'&&gesture?.kind==='node'&&gesture.moved){updateInsertion(false);lines();}
+  };
   stage.onblur=()=>{space=false;};
   stage.addEventListener('blur',()=>{if(armedWire)armWire(null);});
   window.addEventListener('blur',()=>{space=false;if(armedWire)armWire(null);cancelGesture();},{signal});
