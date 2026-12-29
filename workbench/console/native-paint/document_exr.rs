@@ -90,26 +90,27 @@ struct Document<'a> {
     color_id: &'a [u8],
 }
 
-impl Document<'_> {
-    fn row(&self, y: usize) -> impl Iterator<Item = [f32; 4]> + '_ {
-        // The FFI caller lends a valid packed row, including for a crop or
-        // a reversed view where pitch need not equal the row width.
-        let pixels = unsafe { from_raw_parts(self.pixels.offset(y as isize * self.pitch).cast::<[u8; 4]>(), self.width) };
-        pixels.iter().map(|&[r, g, b, alpha]| {
-            let [r, g, b] = [r, g, b].map(|value| self.linear[value as usize]);
-            let [r, g, b] = self.matrix.map_or([r, g, b], |matrix| {
-                matrix.map(|[x, y, z]| b.mul_add(z, g.mul_add(y, r * x)))
-            });
-            let alpha = f32::from(alpha) / 255.0;
-            [r * alpha, g * alpha, b * alpha, alpha]
-        })
-    }
+fn rgba8_row<'a>(
+    pixels: &'a [[u8; 4]], linear: &'a [f32; 256], matrix: Option<&'a [[f32; 3]; 3]>,
+) -> impl Iterator<Item = [f32; 4]> + 'a {
+    pixels.iter().map(move |&[r, g, b, alpha]| {
+        let [r, g, b] = [r, g, b].map(|value| linear[value as usize]);
+        let [r, g, b] = matrix.map_or([r, g, b], |matrix| {
+            matrix.map(|[x, y, z]| b.mul_add(z, g.mul_add(y, r * x)))
+        });
+        let alpha = f32::from(alpha) / 255.0;
+        [r * alpha, g * alpha, b * alpha, alpha]
+    })
+}
 
+impl Document<'_> {
     fn write(&self, output: File) -> io::Result<()> {
         let mut file = BufWriter::new(output);
         let mut writer = ZipRows::new(&mut file, [self.width, self.height], self.half, self.primaries, self.color_id)?;
         for y in 0..self.height {
-            writer.row(self.row(y))?;
+            // The FFI caller lends a packed row, possibly with negative pitch.
+            let pixels = unsafe { from_raw_parts(self.pixels.offset(y as isize * self.pitch).cast::<[u8; 4]>(), self.width) };
+            writer.row(rgba8_row(pixels, self.linear, self.matrix))?;
         }
         writer.finish()
     }
@@ -246,15 +247,22 @@ impl ExrOutput {
         })
     }
 
-    pub(crate) fn write(
-        self, path: &Path, pixels: &[[u8; 4]], [width, height]: [usize; 2], working: &str,
-    ) -> io::Result<()> {
+    pub(crate) fn write_frame(
+        self, path: &Path, source: &[[f32; 4]], side: usize,
+        frame: &crate::bicubic_resize::PreviewFrame, working: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let matrix = self.matrix();
-        Document {
-            pixels: pixels.as_ptr().cast(), pitch: (width * 4) as isize,
-            width, height, half: self.bit_depth == 16, linear: &working_decode_table(working),
-            matrix: matrix.as_ref(), primaries: &self.primaries, color_id: self.space.as_bytes(),
-        }.write(File::create(path)?)
+        let linear = working_decode_table(working);
+        crate::new_output::write_new(path, |out| {
+            let mut writer = ZipRows::new(out, frame.target, self.bit_depth == 16, &self.primaries, self.space.as_bytes())?;
+            crate::framed_document::rgba_bands(source, side, frame, working, |pixels| {
+                for row in pixels.chunks_exact(frame.target[0]) {
+                    writer.row(rgba8_row(row, &linear, matrix.as_ref()))?;
+                }
+                Ok(())
+            })?;
+            Ok(writer.finish()?)
+        })
     }
 }
 

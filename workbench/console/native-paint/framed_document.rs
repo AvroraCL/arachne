@@ -155,8 +155,15 @@ pub(crate) fn write_rgba_frame(
     source: &[[f32; 4]], side: usize, frame: &PreviewFrame, space: &str,
     mut output: impl std::io::Write,
 ) -> std::io::Result<()> {
+    rgba_bands(source, side, frame, space, |pixels| output.write_all(pixels.as_flattened()))
+}
+
+pub(crate) fn rgba_bands(
+    source: &[[f32; 4]], side: usize, frame: &PreviewFrame, space: &str,
+    mut emit: impl FnMut(&[[u8; 4]]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     if frame.resize {
-        return output.write_all(pack_frame(source, side, frame, space).as_flattened());
+        return emit(&pack_frame(source, side, frame, space));
     }
     let [width, height] = frame.target;
     let rows = (DOCUMENT_TILE_PIXELS / width).max(1);
@@ -168,7 +175,7 @@ pub(crate) fn write_rgba_frame(
         for (i, row) in pixels.chunks_exact_mut(width).enumerate() {
             document.write_preview_row(first + i, row);
         }
-        output.write_all(pixels.as_flattened())?;
+        emit(pixels)?;
     }
     Ok(())
 }

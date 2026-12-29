@@ -87,8 +87,7 @@ pub fn write_document_export(input: impl Read, mut output: impl Write) -> Result
                 write_channel_png(&plane, size, &mut output)?;
             } else if let Some(exr) = request.export_exr {
                 let path = request.export_exr_file.ok_or("缺少 OpenEXR 输出路径")?;
-                let pixels = pack_frame(pixels, side, frame, working);
-                exr.write(&path, &pixels, size, working)
+                exr.write_frame(&path, pixels, side, frame, working)
                     .map_err(|error| format!("写入 OpenEXR 失败：{error}"))?;
             } else if let Some(profile) = request.export_profile {
                 let packed = pack_frame(pixels, side, frame, working);

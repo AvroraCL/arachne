@@ -36,6 +36,25 @@ test('OpenEXR from a 16-bit board retains linear premultiplied RGB and alpha acr
   }
 });
 
+test('8-bit OpenEXR delivery keeps byte rounding and refuses to truncate an existing output',async()=>{
+  await using run=await createTestRun('drawing-exr-byte-');
+  const paint={layers:[],assets:{}},documentId='art';
+  const edit=op=>imageDocumentOperation(paint,{op:'image',documentId,...op});
+  edit({action:'create',patch:{width:128,height:128,colorSpace:'srgb'}});
+  edit({action:'addLayer',kind:'shape',layerId:'ink',patch:{opacity:.5,shape:{kind:'rectangle',
+    width:128,height:128,fill:'#ff0000',stroke:null,strokeWidth:0,cornerRadius:0}}});
+  const request=await imageExportInput({paint,revision:0},{documentId,revision:0,exr:{space:'lin_rec709_scene',bitDepth:32}});
+  const exportExrFile=path.join(run.path,'output.exr');
+  const save=()=>execFileSync(paintToolsExecutable(),['image-export'],{
+    input:JSON.stringify({...request,exportExrFile}),stdio:'pipe'});
+  save();
+  const bytes=await readFile(exportExrFile);
+  const {data}=new EXRLoader().setDataType(FloatType).parse(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
+  assert.equal(data[(64*128+64)*4+3],Math.fround(128/255));
+  assert.throws(save);
+  assert.deepEqual(await readFile(exportExrFile),bytes);
+});
+
 test('16-bit PNG converts legacy layers to the project profile without quantizing alpha',async()=>{
   for(const [source,target] of [['srgb','display-p3'],['display-p3','srgb'],['srgb','gray-g22'],['gray-g22','display-p3']]){
     const paint={layers:[],assets:{}},documentId='legacy';
