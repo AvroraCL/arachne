@@ -127,23 +127,41 @@ impl Shape {
         1.0 - ((row + self.bottom) as f64 + 0.5) / self.raster as f64 - self.cy
     }
 
-    fn distance(&self, x: f64, y: f64) -> f64 {
+    fn directional_width(&self, x: f64, y: f64) -> f64 {
+        if self.scale_x.abs() == self.scale_y.abs() {
+            return self.antialias;
+        }
+        // Project a raster pixel onto the local edge normal. A rotation
+        // preserves its length and a reflection only reverses its sign.
+        let raster = self.raster as f64;
+        let ax = 1.0 / (raster * self.scale_x.abs());
+        let ay = 1.0 / (raster * self.scale_y.abs());
+        if x == 0.0 {
+            return ay;
+        }
+        if y == 0.0 {
+            return ax;
+        }
+        (((x * ax).powi(2) + (y * ay).powi(2)) / (x * x + y * y)).sqrt()
+    }
+
+    fn distance(&self, x: f64, y: f64) -> (f64, f64) {
         if self.rectangle {
             let x = x.abs() - self.half_width + self.radius;
             let y = y.abs() - self.half_height + self.radius;
-            let positive_x = x.max(0.0);
-            let positive_y = y.max(0.0);
-            let outside = if positive_x == 0.0 || positive_y == 0.0 {
-                positive_x + positive_y
+            if x > 0.0 && y > 0.0 {
+                (x.hypot(y) - self.radius, self.directional_width(x, y))
+            } else if x > y {
+                (x - self.radius, self.directional_width(1.0, 0.0))
             } else {
-                positive_x.hypot(positive_y)
-            };
-            x.max(y).min(0.0) + outside - self.radius
+                (y - self.radius, self.directional_width(0.0, 1.0))
+            }
         } else {
             let x = x / self.half_width;
             let y = y / self.half_height;
-            (x * x + y * y - 1.0)
-                / (2.0 * (x / self.half_width).hypot(y / self.half_height)).max(1e-8)
+            let (gx, gy) = (x / self.half_width, y / self.half_height);
+            let d = (x * x + y * y - 1.0) / (2.0 * gx.hypot(gy)).max(1e-8);
+            (d, self.directional_width(gx, gy))
         }
     }
 
@@ -154,12 +172,26 @@ impl Shape {
     }
 
     pub(crate) fn local_pixel(&self, x: f64, y: f64) -> [f32; 4] {
-        let distance = self.distance(x, y);
-        let outer = (0.5 - distance / self.antialias).clamp(0.0, 1.0) as f32;
-        let inner = if self.stroke_width != 0.0 {
-            (0.5 - (distance + self.stroke_width) / self.antialias).clamp(0.0, 1.0) as f32
+        let (outer, inner) = if self.rectangle && self.radius == 0.0
+            && (self.cos.abs() == 1.0 || self.sin.abs() == 1.0)
+        {
+            // Opposite edges can fit in the same pixel after a squash.
+            // Integrate both axes, including the inset stroke, exactly.
+            let span = |at: f64, half: f64, scale: f64| {
+                let pixels = scale.abs() * self.raster as f64;
+                (0.5 + (half - at.abs()) * pixels)
+                    .min(2.0 * half * pixels).clamp(0.0, 1.0)
+            };
+            let coverage = |inset| {
+                (span(x, self.half_width - inset, self.scale_x)
+                    * span(y, self.half_height - inset, self.scale_y)) as f32
+            };
+            let outer = coverage(0.);
+            (outer, if self.stroke_width == 0. { outer } else { coverage(self.stroke_width) })
         } else {
-            outer
+            let (distance, width) = self.distance(x, y);
+            let edge = |inset: f64| (0.5 - (distance + inset) / width).clamp(0.0, 1.0) as f32;
+            (edge(0.), edge(self.stroke_width))
         };
         let outline = outer - inner;
         let fill = if self.filled { inner } else { 0.0 };
@@ -324,6 +356,43 @@ mod tests {
     use crate::composite::{draw_source, TileBlend};
     use crate::feather_mask::{AuthoredMask, AuthoredMaskSource, DEFAULT_MASK_SPACE};
     use crate::mask_replay::MaskPixels;
+
+    #[test]
+    fn stretched_shapes_use_one_pixel_edges_in_each_direction() {
+        let mut style = ShapeStyle {
+            dimensions: [32., 32.], radius: 0., stroke_width: 0.,
+            fill: [1., 0., 0.], stroke: [0., 1., 0.], filled: true, rectangle: true,
+        };
+        for (rectangle, radius) in [(true, 0.), (true, 6.), (false, 0.)] {
+            style.rectangle = rectangle;
+            style.radius = radius;
+            for [sx, sy] in [[8., 0.125], [-0.125, 8.], [1., -1.]] {
+                let (shape, _) = Shape::prepare(
+                    [512, 4096, 0, 0], [0.5, 0.5, 32. / 4096., 35., sx, sy], &style,
+                );
+                for (offset, alpha) in [(-0.75, 1.), (0., 0.5), (0.75, 0.)] {
+                    let x = 16. + offset / sx.abs();
+                    let y = 16. + offset / sy.abs();
+                    assert_eq!(shape.local_pixel(x, 0.)[3], alpha);
+                    assert_eq!(shape.local_pixel(0., y)[3], alpha);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn collapsed_rectangle_covers_only_its_actual_fraction_of_a_pixel() {
+        let style = ShapeStyle {
+            dimensions: [1., 1.], radius: 0., stroke_width: 0.,
+            fill: [1., 0., 0.], stroke: [0.; 3], filled: true, rectangle: true,
+        };
+        let (shape, _) = Shape::prepare(
+            [512, 4096, 0, 0], [0.5, 0.5, 1. / 4096., 0., -8., 0.125], &style,
+        );
+        assert_eq!(shape.local_pixel(0., 0.)[3], 0.125);
+        assert_eq!(shape.local_pixel(0.5, 0.)[3], 0.0625);
+        assert_eq!(shape.local_pixel(0.6, 0.)[3], 0.);
+    }
 
     #[test]
     fn masked_rectangle_spans_match_pixel_rasterization() {
