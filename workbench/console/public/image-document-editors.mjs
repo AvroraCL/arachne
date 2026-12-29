@@ -2857,7 +2857,13 @@ export function createImagePanel(type,ctx){
     ['blend','混合','gradient'],['styles','图层样式','star']
   ],body):null;
   (rail?.main??host).append(body,error);
-  const run=fn=>Promise.resolve().then(fn).catch(e=>{error.textContent=e.message;ctx.error(e);});
+  // Property writes advance the same revision held by canvas drafts. Check
+  // at invocation time: opening an inline editor need not rebuild this panel.
+  const run=fn=>Promise.resolve().then(()=>{
+    if(disposed)return;
+    if(type==='properties'&&ctx.imageSwitchReason?.())throw Error('请先完成或取消当前画布操作');
+    return fn();
+  }).catch(e=>{error.textContent=e.message;ctx.error(e);});
   let adjustmentEditing=null,curveEditor=null,curveChannel=ctx.state?.curveChannel,curveSelection=null;
   const adjustmentBankTargets=new Map(),blendIfOpen=new Map(),blendNumbersOpen=new Map();
   let toneBands=[];
@@ -4352,7 +4358,7 @@ export function createImagePanel(type,ctx){
       });
       duplicate.disabled=busy||documents.length>=imageDocumentLimit;
       duplicate.title=documents.length>=imageDocumentLimit?'工程最多包含 16 个图像文档':'复制图像的全部图层和蒙版';
-      const remove=button('删除图像',()=>void run(()=>command(project,{action:'remove'})),'删除图像文档');
+      const remove=button('删除图像',()=>void run(()=>commandAt(project,origin,{action:'remove'})),'删除图像文档');
       const embeddedUsers=Object.values(doc.paint.imageDocuments).some(source=>source.layers.some(l=>l.embedded?.documentId===c.documentId));
       remove.disabled=!!refs.length||embeddedUsers;remove.title=embeddedUsers?'源稿仍被内嵌实例引用':refs.length?'请先解除材质通道引用':'删除图像文档';
       documentActions.append(duplicate,remove);
@@ -4365,7 +4371,7 @@ export function createImagePanel(type,ctx){
         const detail=slot+(via?' / 经 '+doc.paint.imageDocuments[root].name:'');
         label.title=detail+' / '+label.textContent;
         label.append(el('small','',detail));
-        const locate=button('定位',()=>ctx.openMaterial?.(layer.id,slot),'定位材质图层 '+layer.name);
+        const locate=button('定位',()=>void run(()=>ctx.openMaterial?.(layer.id,slot)),'定位材质图层 '+layer.name);
         const fork=button('独立',()=>void run(async()=>{
           const newDocumentId=crypto.randomUUID();
           await commandAt(project,origin,{action:'forkBinding',slot,materialLayerId:layer.id,channel,newDocumentId});
