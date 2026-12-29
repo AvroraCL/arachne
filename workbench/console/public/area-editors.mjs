@@ -3747,7 +3747,17 @@ function createSceneEditor(ctx,animation){
     const op=drag.kind==='objects'
       ?{op:'sceneCollections',action:'assign',objects:drag.sourceLabels,collectionId:targetCollectionId}
       :{op:'sceneCollections',action:'move',id:drag.id,parentId:targetCollectionId};
-    void project.commands([op],origin,{rebase:true}).catch(ctx.error);
+    const scene=project.scene,selection=treeSelection;
+    void project.commands([op],origin,{rebase:true}).then(doc=>{
+      // Do not reselect on cancel, failure, a later pick or an Edit-mode
+      // move. Dragging a selected member also keeps the original active row.
+      if(!drag.pickOnDrop||renderDisposed||!doc||project.document?.id!==origin.id||
+        project.document.revision!==doc.revision||selection!==treeSelection)return;
+      const current=project.scene;
+      if(!current||current.binding!==scene.binding||current.selectionKey!==scene.selectionKey||
+        current.mode!==scene.mode||opts.syncSelection&&current.mode!=='object')return;
+      selectRows(drag.ids,drag.ids[0]);
+    }).catch(ctx.error);
   }
   function bindOutlineDrop(node,targetCollectionId,highlightTarget=()=>node){
     node.ondragenter=node.ondragover=event=>{
@@ -3837,11 +3847,12 @@ function createSceneEditor(ctx,animation){
       const scene=project.scene;
       if(!scene||scene.dragging||event.target.closest('.editor-visibility,.outline-disclosure,input')){event.preventDefault();return;}
       const currentSel=treeSelection||scene.selectedIds||[];
-      const ids=currentSel.includes(item.id)?currentSel:[item.id];
+      const pickOnDrop=!currentSel.includes(item.id);
+      const ids=pickOnDrop?[item.id]:currentSel;
       const sourceLabels=ids.map(id=>items.find(x=>x.id===id)?.sourceLabel).filter(Boolean);
       if(!sourceLabels.length){event.preventDefault();return;}
       const nodes=ids.map(id=>rowFor(id)).filter(Boolean);
-      outlineDrag={kind:'objects',ids,sourceLabels,nodes};
+      outlineDrag={kind:'objects',ids,sourceLabels,nodes,pickOnDrop};
       for(const n of nodes)n.setAttribute('data-outline-dragging','');
       event.dataTransfer.effectAllowed='move';
       event.dataTransfer.setData('application/x-arachne-scene-objects',JSON.stringify(sourceLabels));
