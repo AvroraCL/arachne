@@ -77,6 +77,7 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   await mask.click({modifiers:['Shift']});
   const disabled=await changed(initial.revision);
   assert.equal(layer(disabled,'ink').maskEnabled,false);
+  await row('ink').locator('.document-layer-mask[data-disabled]').waitFor();
   await mask.press('Backspace');await remove.waitFor();
   await remove.getByRole('button',{name:'删除蒙版',exact:true}).click();
   const cleared=await changed(disabled.revision);
@@ -93,6 +94,7 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   await select('free').click();await mask.click({modifiers:['Shift']});
   const enabled=await changed(restored.revision);
   assert.equal(layer(enabled,'ink').maskEnabled,true);
+  await row('ink').locator('.document-layer-mask:not([data-disabled])').waitFor();
   await page.keyboard.press('Delete');
   assert.ok(await remove.isHidden());
   assert.equal((await read()).revision,enabled.revision,'Shift-clicking another mask never deletes the selected layer');
@@ -242,6 +244,12 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   assert.ok(await focused(select('line')));
   assert.equal(await select('ink').getAttribute('aria-pressed'),'true');
   await page.keyboard.press('Backspace');
+  const fill=target=>target.evaluate(el=>getComputedStyle(el).backgroundColor);
+  assert.ok(await select('line').evaluate(el=>el.matches(':focus-visible')));
+  const mark=target=>target.locator('canvas').evaluate(el=>getComputedStyle(el).boxShadow);
+  assert.notEqual(await mark(select('line')),'none');
+  assert.notEqual(await mark(select('line')),await mark(select('ink')));
+  assert.notEqual(await fill(row('line')),await fill(row('ink')));
   await shot('drawing-layer-delete-focus');
   await mask.click();await select('ink').focus();await page.keyboard.press('Delete');
   assert.ok(await remove.isHidden());

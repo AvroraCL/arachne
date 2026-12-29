@@ -445,6 +445,12 @@
 .document-text-thumbnail,.document-adjustment-thumbnail{display:grid;place-items:center;background:#393939;color:#eee}
 .document-group-thumbnail{display:grid;place-items:center;color:#ddd}
 .document-layer-select>:is(.document-layer-thumb,.document-text-thumbnail,.document-adjustment-thumbnail,.document-group-thumbnail)[hidden]{display:none}
+/* Tab can focus a thumbnail without selecting it. Mark only that preview
+   so the row fill continues to identify the actual selection. */
+.document-layer-row :is(.document-layer-select,.document-layer-mask)[aria-pressed=false]:focus-visible>
+  :is(canvas,.document-text-thumbnail,.document-adjustment-thumbnail,.document-group-thumbnail){
+  box-shadow:0 0 0 2px var(--chrome-focus)
+}
 .document-layer-mask{position:relative}
 .document-layer-mask[data-disabled] canvas{opacity:.75}
 .document-layer-mask[data-disabled]::before{
