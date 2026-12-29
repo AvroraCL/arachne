@@ -46,6 +46,52 @@ fn image(children: &str) -> String {
 }
 
 #[test]
+fn import_retries_in_place_without_touching_existing_files() -> Result<()> {
+    let dir = Temp::new();
+    let bytes = png(320, 160, [23, 45, 67, 89]);
+    let layer = r#"<layer src="a.png"/>"#;
+    let incoming = dir.0.join("incoming");
+    let prepared = dir.0.join("prepared");
+    let manifest = dir.0.join("result.json");
+    let import = |composite| crate::layered::import(&dir.0, "ora", "srgb", composite);
+    let fixture = |top: &str| {
+        let xml = image(&format!("{top}{layer}{layer}"));
+        fs::copy(
+            dir.fixture(&xml, &[("a.png", &bytes), ("mergedimage.png", &bytes)]),
+            &incoming,
+        )
+    };
+    fs::write(dir.0.join("0000.png"), b"original")?;
+    fixture(r#"<layer src="missing.png"/>"#)?;
+    assert!(import(false).is_err());
+    assert_eq!(fs::read(dir.0.join("0000.png"))?, b"original");
+    assert!(!dir.0.join("0001.png").exists());
+    assert!(!prepared.exists() && !manifest.exists());
+    fixture("<filter/>")?;
+    assert!(import(false)?.is_some());
+    assert!(!prepared.exists() && !manifest.exists());
+    fs::write(&manifest, b"prior result")?;
+    assert!(import(true).is_err());
+    assert_eq!(fs::read(&manifest)?, b"prior result");
+    assert!(!prepared.exists());
+    fs::remove_file(&manifest)?;
+    assert!(import(true)?.is_none());
+    let output = fs::read(&manifest)?;
+    let asset = fs::read_dir(&prepared)?.next().unwrap()?.path();
+    assert_eq!(fs::read(&asset)?, bytes);
+    assert!(import(true).is_err());
+    assert_eq!(fs::read(&manifest)?, output);
+    assert_eq!(fs::read(asset)?, bytes);
+    assert_eq!(fs::read(dir.0.join("0000.png"))?, b"original");
+    assert!(!fs::read_dir(&dir.0)?.any(|file| file
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .starts_with(".layers-")));
+    Ok(())
+}
+
+#[test]
 fn offers_full_canvas_composite_only_for_unsupported_layers() -> Result<()> {
     let dir = Temp::new();
     let xml = image(r#"<layer src="vector.svg" composite-op="svg:plus"/>"#);

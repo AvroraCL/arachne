@@ -3,8 +3,8 @@
 use crate::{asset_png, icc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::{BufWriter, Read, Write};
+use std::fs;
+use std::io::Read;
 use std::path::Path;
 mod editing;
 mod export;
@@ -124,6 +124,7 @@ struct Mask {
 // Paths come from our codecs only. No archive name is ever extracted.
 fn stage(
     dir: &Path,
+    prepared: &Path,
     layers: &[Layer],
     assets: &mut BTreeMap<String, asset_png::Asset>,
     buf: &mut [u8],
@@ -131,8 +132,7 @@ fn stage(
     for layer in layers {
         let mut publish = |filename: &str| -> Result<()> {
             if !assets.contains_key(filename) {
-                let asset =
-                    asset_png::stage_asset(&dir.join(filename), &dir.join("prepared"), buf)?;
+                let asset = asset_png::stage_asset(&dir.join(filename), prepared, buf)?;
                 assets.insert(filename.into(), asset);
             }
             Ok(())
@@ -141,7 +141,7 @@ fn stage(
             publish(&mask.file)?;
         }
         if let Some(children) = &layer.children {
-            stage(dir, children, assets, buf)?;
+            stage(dir, prepared, children, assets, buf)?;
         } else {
             publish(layer.file.as_ref().ok_or("缺少图层图像")?)?;
         }
@@ -156,9 +156,12 @@ pub fn import(dir: &Path, format: &str, working: &str, composite: bool) -> Resul
         return Err("分层文件超过 512 MiB".into());
     }
     let mut warnings = Vec::new();
+    // A declined import may be retried as a composite in the same request
+    // directory. Keep numbered codec files private to this attempt.
+    let scratch = crate::glb_surface_cache::StageDir::create(dir, ".layers-")?;
     let decoded = match format {
-        "ora" => ora::open_in_space(&source, dir, composite, working),
-        "psd" => psd::open_in_space(&source, dir, &mut warnings, composite, working),
+        "ora" => ora::open_in_space(&source, &scratch.0, composite, working),
+        "psd" => psd::open_in_space(&source, &scratch.0, &mut warnings, composite, working),
         _ => return Err("不支持的分层格式".into()),
     };
     let stack = match decoded {
@@ -169,15 +172,30 @@ pub fn import(dir: &Path, format: &str, working: &str, composite: bool) -> Resul
         }
         Err(error) => return Err(error),
     };
-    fs::create_dir(dir.join("prepared"))?;
+    let prepared = dir.join("prepared");
+    fs::create_dir(&prepared)?;
     let mut assets = BTreeMap::new();
-    stage(dir, &stack.layers, &mut assets, &mut vec![0; 65536])?;
-    let mut out = BufWriter::new(File::create_new(dir.join("result.json"))?);
-    serde_json::to_writer(
-        &mut out,
-        &serde_json::json!({"stack":stack,"assets":assets,"warnings":warnings}),
-    )?;
-    out.flush()?;
+    let result = stage(
+        &scratch.0,
+        &prepared,
+        &stack.layers,
+        &mut assets,
+        &mut vec![0; 65536],
+    )
+    .and_then(|()| {
+        crate::new_output::write_new(&dir.join("result.json"), |out| {
+            serde_json::to_writer(
+                out,
+                &serde_json::json!({"stack":stack,"assets":assets,"warnings":warnings}),
+            )?;
+            Ok(())
+        })
+    });
+    if let Err(error) = result {
+        // Only remove the directory created exclusively by this attempt.
+        let _ = fs::remove_dir_all(&prepared);
+        return Err(error);
+    }
     Ok(None)
 }
 
