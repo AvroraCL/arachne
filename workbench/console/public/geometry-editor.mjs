@@ -1,3 +1,4 @@
+import {packGroup,unpackGroup,groupParameters} from './geometry-groups.mjs';
 import {canvasDragPan,canvasWheelFactor,dragNodePositions,fitNodeView,marqueeNodeView,nearestNodePort,
   nodeViewPoint,nodeWireCubic,zoomCanvasPose} from './uv-selection-geometry.mjs';
 import {columns,fromChain,graphPlan,makeNode,types} from './geometry-graph.mjs';
@@ -91,7 +92,7 @@ export function geometryEditor(parent,initial,onChange){
     });
   }
   function fresh(){let id;do{id='n'+(++serial);}while(node(id));return id;}
-  function add(type){
+  function add(type,asset){
     menu.hidden=true;stage.focus();
     const id=fresh();
     const active=selected.size===1?node([...selected][0]):null;
@@ -109,7 +110,7 @@ export function geometryEditor(parent,initial,onChange){
       }else{
         while(graph.nodes.some(n=>Math.abs(n.position[0]-position[0])<235&&Math.abs(n.position[1]-position[1])<135))position[1]+=150;
       }
-      graph.nodes.push(makeNode(type,id,position));selected=new Set([id]);
+      graph.nodes.push(asset?{...asset,id,position}:makeNode(type,id,position));selected=new Set([id]);
       if(type==='curveMesh'||type==='curveArray'){
         const [x,y]=position;
         function attach(kind,to,input,dx,dy){
@@ -127,7 +128,7 @@ export function geometryEditor(parent,initial,onChange){
   function filter(){
     list.replaceChildren();
     for(const [key,t] of Object.entries(types)){
-      if(['source','output'].includes(key)||!(t.label+key).toLowerCase().includes(search.value.trim().toLowerCase()))continue;
+      if(['source','output','group'].includes(key)||!(t.label+key).toLowerCase().includes(search.value.trim().toLowerCase()))continue;
       const b=button(list,t.label,'添加'+t.label,()=>add(key));b.dataset.kind=t.output;
     }
   }
@@ -146,10 +147,25 @@ export function geometryEditor(parent,initial,onChange){
   button(bar,'移除','移除选中节点 (Delete)',remove);
   button(bar,'撤销','撤销节点编辑',()=>restore(undo,redo));
   button(bar,'重做','重做节点编辑',()=>restore(redo,undo));
+  function groupSelected(){
+    edit(()=>{
+      const group=packGroup(graph,selected,fresh());viewer=undefined;selected=new Set([group.id]);
+    });fit();
+  }
+  function splitSelected(){
+    const group=selected.size===1&&node([...selected][0]);
+    if(group?.type!=='group'){notice('请先选中一个节点组');return;}
+    edit(()=>{selected=unpackGroup(graph,group,fresh);viewer=undefined;});fit();
+  }
+  button(bar,'成组','选中节点成组 (Ctrl+G)',groupSelected);
+  button(bar,'解组','解组 (Ctrl+Alt+G)',splitSelected);
+  function download(data,name){
+    const a=el('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
+    a.download=name+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  }
   button(bar,'保存','保存节点资产',()=>{
     try{graphPlan(graph);}catch(e){notice(e.message);return;}
-    const a=el('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(graph)],{type:'application/json'}));
-    a.download='Arachne-geometry.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+    download(graph,'Arachne-geometry');
   });
   button(bar,'载入','载入节点资产',()=>{
     const file=el('input');file.type='file';file.accept='.json';
@@ -157,8 +173,11 @@ export function geometryEditor(parent,initial,onChange){
       try{
         if(file.files[0].size>1024*1024)throw Error('节点文件过大');
         const data=JSON.parse(await file.files[0].text()),next=data.version===1?fromChain(data.nodes):data;
-        graphPlan(next);
         if(!root.isConnected||parent.inert)return;
+        if(data.kind==='geometryGroup'&&data.group?.type==='group'){
+          add('group',data.group);return;
+        }
+        graphPlan(next);
         edit(()=>{graph=next;selected.clear();viewer=undefined;});fit();
       }catch(e){notice('无法载入　'+e.message);}
     };
@@ -237,6 +256,31 @@ export function geometryEditor(parent,initial,onChange){
     c.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();c.blur();stage.focus();}};
     line.append(c);card.append(line);
   }
+  let publishing;
+  function groupControls(card,group){
+    const tools=el('div','gn-group-tools');
+    button(tools,'公开参数','设置公开参数',()=>{publishing=publishing===group.id?null:group.id;draw();fit();});
+    button(tools,'导出组','导出节点组',()=>{
+      try{graphPlan(group.graph);download({kind:'geometryGroup',version:2,group},'Arachne-group');}
+      catch(e){notice(e.message);}
+    });
+    card.append(tools);
+    if(publishing!==group.id){
+      for(const {node:child,key,spec} of groupParameters(group))param(card,child,key,spec);
+      return;
+    }
+    const list=el('div','gn-published');
+    for(const {node:child,spec,path} of groupParameters(group,true)){
+      const label=el('label','',types[child.type].label+' '+spec[0]),c=el('input');
+      c.type='checkbox';c.checked=group.published.includes(path);c.title=path;
+      c.oninput=e=>{
+        e.stopPropagation();
+        edit(()=>group.published=c.checked?[...group.published,path]:group.published.filter(k=>k!==path));
+      };
+      label.append(c);list.append(label);
+    }
+    card.append(list);
+  }
   function place(){
     for(const n of graph.nodes){
       const c=cards.get(n.id);c.style.left=n.position[0]+'px';c.style.top=n.position[1]+'px';
@@ -256,6 +300,7 @@ export function geometryEditor(parent,initial,onChange){
       if(spec.output)port(card,n,'',({geometry:'几何',vector:'向量',field:'数值',curve:'曲线',profile:'截面'})[spec.output],spec.output);
       for(const [input,[label,kind]] of Object.entries(spec.inputs))port(card,n,input,label,kind);
       for(const [k,p] of Object.entries(spec.params))param(card,n,k,p);
+      if(n.type==='group')groupControls(card,n);
       world.append(card);
     }
     for(const l of graph.links){
@@ -294,7 +339,7 @@ export function geometryEditor(parent,initial,onChange){
   };
   stage.onpointerdown=e=>{
     menu.hidden=true;
-    if(e.button>1||e.button===0&&e.target.closest('input,label,select,.gn-view'))return;
+    if(e.button>1||e.button===0&&e.target.closest('input,label,select,.gn-view,.gn-group-tools'))return;
     e.preventDefault();stage.focus();const start=point(e);
     const port=e.target.closest('.shader-port'),card=e.target.closest('.shader-node');
     if(e.button===1)gesture={mode:'pan',pan:[pose.x,pose.y],x:e.clientX,y:e.clientY};
@@ -348,6 +393,7 @@ export function geometryEditor(parent,initial,onChange){
     if(k==='escape'&&(pending||!menu.hidden)){menu.hidden=true;cancelLink();notice();}
     else if(k==='a'&&e.shiftKey)openMenu();
     else if(k==='a'&&mod){selected=new Set(cards.keys());place();}
+    else if(k==='g'&&mod)e.altKey?splitSelected():groupSelected();
     else if(k==='home')fit();
     else if(k==='delete'||k==='backspace')remove();
     else if(k==='z'&&mod)e.shiftKey?restore(redo,undo):restore(undo,redo);

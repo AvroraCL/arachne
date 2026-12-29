@@ -159,3 +159,22 @@ test('M-01 vector components, comparisons, remapping, noise and switching drive 
   assert.equal(a[0],1);assert.ok(a.slice(1).every(v=>v>=2&&v<=4));assert.notEqual(a[1],a[2]);
   assert.deepEqual((await preview(g)).geometryDebug.nodes[2].samples.map(s=>s[1]),a);
 });
+
+import {packGroup,unpackGroup,groupParameters} from '../public/geometry-groups.mjs';
+test('M-01 grouped parameters survive nesting, JSON reuse and ungrouping',async()=>{
+  const g=fromChain([{type:'line',count:2},{type:'transform',angle:15},{type:'ring',count:4}]);
+  const first=await preview(g);
+  packGroup(g,new Set(['n1','n2']),'inner');
+  const outer=packGroup(g,new Set(['inner','n3']),'outer');
+  assert.deepEqual((await preview(g)).visibleParts[0].packed.matrices,first.visibleParts[0].packed.matrices);
+  outer.published=['inner/n1/count'];
+  const asset=JSON.parse(JSON.stringify(g)),group=asset.nodes.find(n=>n.type==='group');
+  const [p]=groupParameters(group);p.node[p.key]=3;
+  const save=await evaluateMesh(source,{operation:op(asset,true)});
+  assert.equal(unpack(save.bytes).doc.nodes.length,doc.nodes.length+11);
+  let seq=0;
+  unpackGroup(asset,group,()=> 'split'+ ++seq);
+  const next=await preview(asset);
+  assert.equal(next.visibleParts[0].packed.matrices.length,12*16);
+  assert.equal(next.faceCount,save.faceCount);
+});

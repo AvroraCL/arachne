@@ -91,7 +91,7 @@ function placement([x,y,z,turn,size]){
 }
 // Retain the shared mesh until a topology operation or a heterogeneous join.
 // A branch that edits geometry always gets its own cage, including UV corners.
-export async function evaluateGraph(inputs,op,ctx){
+export async function evaluateGraph(inputs,op,ctx,initial){
   const {doc,transform,indexSelection,copyCage,viewer,inspect}=ctx;
   const plan=graphPlan(op.graph,viewer),results=new Map(),debug={viewer:plan.root,nodes:[]};
   const world=worldMatrix(doc,op.node),bounds=new Box3();
@@ -141,7 +141,7 @@ export async function evaluateGraph(inputs,op,ctx){
   }
   async function evaluate(n,info){
     const ports=plan.inputs.get(n.id),get=name=>results.get(ports.get(name));
-    if(n.type==='source')return base(inputs);
+    if(n.type==='source')return initial??base(inputs);
     if(['curve','profile','resample'].includes(n.type))return evaluatePath(n,get('curve'));
     const g=get('geometry'),ms=g.matrices;
     if(n.type==='curveArray')return followCurve(g,get('curve'),n.align,op.shared,checkSize);
@@ -150,6 +150,7 @@ export async function evaluateGraph(inputs,op,ctx){
       checkSize(result,ms.length,op.shared);return result;
     }
     if(n.type==='output')return g;
+    if(n.type==='group')return evaluateGraph(inputs,{...op,graph:n.graph},{...ctx,viewer:undefined,inspect:false},g);
     if(n.type==='join'){
       const other=get('other');
       if(g.meshes===other.meshes){
@@ -287,5 +288,6 @@ export async function evaluateGraph(inputs,op,ctx){
     }
   }
   const g=results.get(plan.root);
+  if(initial)return g;
   return {meshes:g.meshes,transforms:local(g),debug:inspect?debug:undefined};
 }

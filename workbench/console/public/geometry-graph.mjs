@@ -5,6 +5,7 @@ const scale=axis=>['缩放 '+axis,1,.00001];
 export const columns=['位置 X','位置 Y','位置 Z','法线 X','法线 Y','法线 Z','UV 横向','UV 纵向','索引'];
 function node(label,params={},inputs={geometry:geom},output='geometry'){return {label,params,inputs,output};}
 export const types={
+  group:node('节点组',{name:['组名','节点组']}),
   source:node('组输入',{},{}),
   line:node('线性阵列',{count,...move,x:['X (mm)',100]}),
   ring:node('环形阵列',{count,radius:['半径 (mm)',100,.001]}),
@@ -41,10 +42,11 @@ export function fromChain(rows=[{type:'line',count:3}]){
   return {version:2,nodes,links:nodes.slice(1).map(({id},i)=>({from:nodes[i].id,to:id,input:'geometry'}))};
 }
 export function externalTarget(graph){
-  return graph.nodes.some(n=>n.type==='scatter'||n.type==='boolean'&&!graph.links.some(l=>l.to===n.id&&l.input==='tool'));
+  return graph.nodes.some(n=>n.type==='group'&&externalTarget(n.graph)||n.type==='scatter'||n.type==='boolean'&&!graph.links.some(l=>l.to===n.id&&l.input==='tool'));
 }
-export function graphPlan(graph,viewer,editing=false){
+export function graphPlan(graph,viewer,editing=false,depth=0,budget={remaining:1024}){
   if(graph?.version!==2||!Array.isArray(graph.nodes)||graph.nodes.length>130||!Array.isArray(graph.links)||graph.links.length>390)throw Error('几何节点图无效或超过 128 个运算节点');
+  if(depth>8||(budget.remaining-=graph.nodes.length)<0)throw Error('节点组最多嵌套 8 层，总计 1024 个节点');
   const nodes=new Map(),inputs=new Map(),ends={};
   for(const n of graph.nodes){
     if(!n||typeof n.id!=='string'||!/^[\w-]{1,64}$/.test(n.id)||nodes.has(n.id)||!Object.hasOwn(types,n.type))throw Error('几何节点类型或编号无效');
@@ -52,6 +54,11 @@ export function graphPlan(graph,viewer,editing=false){
     if(['source','output'].includes(n.type)){
       if(ends[n.type])throw Error('组输入和输出必须唯一');
       ends[n.type]=n.id;
+    }
+    if(n.type==='group'){
+      if(!Array.isArray(n.published)||n.published.length>1024||n.published.some(p=>typeof p!=='string'||p.length>600))
+        throw Error('节点组公开参数无效');
+      graphPlan(n.graph,null,false,depth+1,budget);
     }
     const {params,label}=types[n.type];
     for(const [k,[name,def,min=-1e7,max=1e7,step]] of Object.entries(params)){

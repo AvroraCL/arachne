@@ -455,3 +455,10 @@
 .gn-add button[data-kind=vector]::before{color:#a390ee}
 .gn-add button[data-kind=curve]::before{color:#63cad0}
 .gn-add button[data-kind=profile]::before{color:#c7c729}
+.geometry-editor .shader-node[data-type=group]{--node-title:#526e34}
+.gn-group-tools{display:flex;justify-content:space-between;gap:5px;padding:4px 10px}
+.gn-group-tools button{flex:1;font-size:12px}
+.gn-published{max-height:205px;overflow:auto}
+.geometry-editor .gn-published label{grid-template-columns:1fr 20px}
+.geometry-editor .shader-node select{width:100%;padding:0 3px;line-height:20px}
+.geometry-editor .shader-node:has(input[title^="按 X,Y,Z"]) label:last-child{display:flex;flex-direction:column;align-items:stretch;height:auto}
