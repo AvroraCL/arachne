@@ -60,13 +60,43 @@ export function createPaintModeling(report, project = {}) {
   // mesh within this editor, never by screen row or name alone.
   const selections=new Map(),lastEdit=new WeakMap();
   let pendingElements;
+  // A multi-object edit can be reopened with a different active object, or
+  // only a subset of its meshes. Empty owners must forget their old picks.
+  function rememberEditRows(){
+    const rows=selected.size<=64000?selected.packed():null;
+    if(selectedObjects.size===1){lastEdit.set(object,{element,rows});return;}
+    const groups=new Map();
+    for(let i=0;i<(rows?.length??0);i+=4){
+      const owner=ownerOf(meshes[rows[i]]);
+      if(!groups.has(owner))groups.set(owner,[]);
+      groups.get(owner).push(rows[i],rows[i+1],rows[i+2],rows[i+3]);
+    }
+    for(const node of selectedObjects){
+      const group=groups.get(node);
+      lastEdit.set(node,{element,rows:group?Uint32Array.from(group):null});
+    }
+  }
+  function rememberedEditRows(){
+    const parts=[];
+    let length=0;
+    for(const node of selectedObjects){
+      const saved=lastEdit.get(node);
+      if(saved?.element!==element||!saved.rows)continue;
+      length+=saved.rows.length;
+      if(length>64000*4)return null;
+      parts.push(saved.rows);
+    }
+    if(parts.length<2)return parts[0]??null;
+    const rows=new Uint32Array(length);
+    let start=0;
+    for(const part of parts){rows.set(part,start);start+=part.length;}
+    return rows;
+  }
   function rememberSelection(){
     if(!context.modelSha256)return;
     const key=currentProject+':'+context.modelSha256;
     const hidden=sceneItems.filter(it=>visibilityState.status(objects.get(it.id))==='hidden').map(it=>it.id);
-    const previous=object&&lastEdit.get(object);
-    const rows=mode==='edit'?(selected.size<=64000?selected.packed():null):
-      previous?.element===element?previous.rows:null;
+    const rows=mode==='edit'?(selected.size<=64000?selected.packed():null):rememberedEditRows();
     selections.delete(key);
     selections.set(key,{ids:[...selectedObjects].map(o=>o.userData.modelingId),id:object?.userData.modelingId,element,rows,hidden});
     if(selections.size>16)selections.delete(selections.keys().next().value);
@@ -2185,13 +2215,11 @@ export function createPaintModeling(report, project = {}) {
     setMode(next){
       if (!active || gesture || saving || next === mode) return;
       sculpt?.dispose();sculpt=null;
-      if(mode==='edit'&&object&&topologyState==='ready'){
-        lastEdit.set(object,{id:object.userData.modelingId,element,rows:selected.size<=64000?selected.packed():null});
-      }
+      if(mode==='edit'&&object&&topologyState==='ready')rememberEditRows();
       mode=next;refreshDisplay();
       selected.clear();
       if(next==='edit'){
-        pendingElements=lastEdit.get(object)??pendingElements;
+        if(object&&!pendingElements)pendingElements={id:object.userData.modelingId,element,rows:rememberedEditRows()};
         if(topologyState==='ready')recallElements();
       }else pendingElements=null;
       selectionVersion++;updateSelection();

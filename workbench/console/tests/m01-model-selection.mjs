@@ -61,4 +61,26 @@ await withUVBrowser(async({base,project,page,until})=>{
   assert.doesNotMatch(await status.textContent(),/仅大纲/);
   assert.equal(await revision(),initial);
   console.log('PASS M-01 independent outliner keyboard selection and edit-mode components',faces);
+
+  const tab=async()=>{await canvas.hover();await canvas.press('Tab');};
+  await tab();
+  await button(0).click();
+  await button(1).click({modifiers:['Shift']});
+  assert.equal((await objects()).length,2);
+  await tab();
+  await canvas.press('a');
+  const both=await elements();
+  assert.ok(both>faces);
+  await tab();
+  await button(0).click();await tab();
+  assert.deepEqual(await objects(),[first]);
+  assert.equal(await elements(),faces,'non-active mesh keeps its own selection on re-entry');
+  await canvas.press('Alt+a');await tab();
+  await button(1).click();await tab();
+  assert.equal(await elements(),both-faces,'active mesh retains only its own selection');
+  await tab();
+  await button(0).click();await button(1).click({modifiers:['Shift']});await tab();
+  assert.equal(await elements(),both-faces,'cleared selection must not return with a previous active mesh');
+  assert.equal(await revision(),initial);
+  console.log('PASS M-01 independent component selections for two mesh owners',faces,both-faces);
 });
