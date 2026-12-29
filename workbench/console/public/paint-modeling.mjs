@@ -1452,8 +1452,8 @@ export function createPaintModeling(report, project = {}) {
     const seeds=Array.from(selected.values(),({mesh,indices})=>({mesh:mesh.userData.modelingMesh,indices}));
     return {primitives,seeds};
   }
-  function deformation(kind){
-    return createDeformation({context,...deformationInput(),mode:kind,edit:editMeshGeometry,release:releaseMeshGeometry});
+  function deformation(kind,origins,center){
+    return createDeformation({context,...deformationInput(),mode:kind,origins,center,edit:editMeshGeometry,release:releaseMeshGeometry});
   }
   function commitDeformation(step){
     if(!step)return;
@@ -1492,9 +1492,18 @@ export function createPaintModeling(report, project = {}) {
     const settings=mode==='edit'&&project.proportional?.();
     const mirror=mode==='edit'&&project.symmetry?.();
     if(pivotMode==='individual'&&tool!=='translate'){
-      if(settings?.enabled||mirror)throw Error('使用各自原点前，请关闭衰减和镜像编辑');
       const parts=mode==='object'?targets.map(({id})=>({id,origin:objects.get(id).getWorldPosition(new THREE.Vector3())})):
         splitOrigins(targets,selected.values(),meshes,meshTopology,ownerOf,welded);
+      if(settings?.enabled||mirror){
+        const center=selectionCenter();
+        const kind=!settings?.enabled?'individualSelected':settings.connected?'individualConnected':'individual';
+        const plan=deformation(kind,parts,center);
+        const soft=settings?.enabled?proportionalPreview(context,plan,settings,center,tool):{
+          move:delta=>plan.soften(delta,center,tool==='rotate',0,0),
+          finish:accept=>({step:plan.finish(accept)})
+        };
+        return {proportional:mirror?symmetricEdit({parts:editMeshes(),ownerOf,targets,edit:editMeshGeometry,context,soft}):soft};
+      }
       if(parts.length+undo.length>2000)throw Error('独立变换记录过多，请分批操作或应用变换');
       targets.length=0;
       for(const {origin,...target} of parts)targets.push(target);

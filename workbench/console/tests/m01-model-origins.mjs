@@ -25,7 +25,7 @@ await withUVBrowser(async({base,project,page,until})=>{
     await canvas.hover();await canvas.focus();
   };
   const saved=n=>until(async()=>await revision()===initial+n,'保存 '+n);
-  const steps=async()=> (await (await fetch(base+'/api/projects/'+project)).json()).modeling.steps;
+  const steps=async()=> (await (await fetch(base+'/api/projects/'+project)).json()).modeling?.steps??[];
   await button(0).click();await button(1).click({modifiers:['Shift']});
   assert.equal((await objects()).length,2);
   await pick('变换枢轴','各自原点');
@@ -46,4 +46,19 @@ await withUVBrowser(async({base,project,page,until})=>{
   assert.ok(islands.length>=2&&islands.every(s=>s.targets[0].vertices.length));
   assert.ok(islands.some(s=>s.matrix.slice(12,15).some((v,i)=>Math.abs(v-islands[0].matrix[12+i])>1e-6)));
   console.log('PASS M-01 independent mesh origins',islands.length);
+  await canvas.press('Control+z');await saved(4);
+  const symmetry=area.locator('button[title^="X 对称编辑"]');
+  for(const [i,label] of ['比例编辑','比例与镜像','镜像'].entries()){
+    if(i===1)await symmetry.click();
+    await canvas.hover();await canvas.focus();
+    if(i!==1)await canvas.press('o');
+    for(const k of ['a','s','2','Enter'])await canvas.press(k);
+    await saved(5+i*2);
+    const [step]=await steps();
+    assert.equal(step.type,'vertexPositions');
+    assert.ok(step.targets.length>=2&&step.targets.every(t=>t.positions.every(Number.isFinite)));
+    await canvas.press('Control+z');await saved(6+i*2);
+    assert.equal((await steps()).length,0);
+    console.log('PASS M-01 各自原点 + '+label+'、撤销');
+  }
 });

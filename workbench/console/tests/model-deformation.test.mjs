@@ -64,3 +64,25 @@ test('切刀透视校正、精确中点和跨可见面追踪',()=>{
   assert.deepEqual(cuts,[[0,[0,1,.5],[2,3,.5]],[1,[2,3,.5],[4,5,.5]]]);
   assert.throws(()=>traceKnife([0,50],[80,50],()=>null),/可见/);
 });
+test('各自原点按最近选中顶点分配，等距稳定，孤点和 UV 别名不会串组',()=>{
+  const plan=mode=>modelDeformPlan(grid(),[pick(3),pick(5)],mode,world).targets[0];
+  for(const mode of ['individual','individualConnected']){
+    const t=plan(mode);
+    assert.deepEqual(t.seeds.slice(0,9),[3,3,5,3,3,5,3,3,5]);
+    assert.equal(t.seeds.at(-1),3);
+    assert.equal(t.vertices.includes(9),mode==='individual');
+  }
+  assert.deepEqual(plan('individualSelected').vertices,[3,5]);
+});
+test('各自原点缩放和带衰减的旋转使用各组局部偏移',()=>{
+  const frame=new Float64Array(55),out=new Float64Array(6);
+  frame.set(new Matrix4().makeScale(2,2,2).elements);
+  frame.set(world.elements,16);frame.set(world.elements,32);
+  const source=[-2,0,0,4,0,0],extra=[0,0,-3,0,0,3,0,0];
+  applyModelDeform(source,extra,frame,1,8,out);
+  assert.deepEqual([...out],[-1,0,0,5,0,0]);
+  extra[0]=extra[1]=.5;
+  frame.set([0,0,0,0,0,1,Math.PI],48);
+  applyModelDeform(source,extra,frame,1,9,out);
+  assert.deepEqual([...out],[-3,1,0,3,1,0]);
+});
