@@ -7,8 +7,8 @@ export function createStitchSearch(signal){
     active?.end();
   }
   signal.addEventListener('abort',cancel,{once:true});
-  function find(mesh,size,keepPaint,independent=[]){
-    const pins=mesh.pins,cached=results.get(mesh),key=size.join('/')+'/'+keepPaint+'/'+independent.join(',');
+  function find(mesh,size,keepPaint,independent=[],owners){
+    const pins=mesh.pins,cached=results.get(mesh),key=JSON.stringify([size,keepPaint,independent,owners&&[...owners]]);
     if(cached&&cached.pins===pins&&key===cached.key)return Promise.resolve(cached.result);
     cancel();
     return new Promise((resolve,reject)=>{
@@ -25,7 +25,7 @@ export function createStitchSearch(signal){
       active={end};
       worker.onmessage=({data})=>end(data,data.error?Error(data.error):null);
       worker.onerror=e=>end(null,Error(e.message||'无法加载 UV 缝合检查'));
-      try{worker.postMessage({layout:mesh.layout,pins,size,keepPaint,independent});}
+      try{worker.postMessage({layout:mesh.layout,pins,size,keepPaint,independent,owners});}
       catch(error){end(null,error);}
     });
   }

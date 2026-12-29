@@ -60,7 +60,7 @@ export function chartTile(mesh,ids){
   return udimAt(u+.5,v-.5)?.number;
 }
 
-export function stitchCandidates(mesh,size,{pins=mesh.pins,keepPaint=false,independent=[]}={}){
+export function stitchCandidates(mesh,size,{pins=mesh.pins,keepPaint=false,independent=[],owners}={}){
   const edges=[],protectedIslands=new Set(),enabled=new Set(independent);
   const tiles=mesh.groups[3].map((ids,i)=>{
     if(pins?.size&&ids.some(id=>pins.has(id)))protectedIslands.add(i);
@@ -68,6 +68,9 @@ export function stitchCandidates(mesh,size,{pins=mesh.pins,keepPaint=false,indep
   });
   for(const [id,peer] of uvSeamPartners(mesh)){
     const target=mesh.edges[id],source=mesh.edges[peer],tile=tiles[target.island];
+    // Restrict candidates before the bounded search. Other owners remain
+    // in the obstacle triangles, even if none of their edges are eligible.
+    if(owners&&!owners.has(mesh.nodes[target.ids[0]]))continue;
     if(!tile||tile!==tiles[source.island]||keepPaint&&tile!==1001&&!enabled.has(tile))continue;
     if(source.island===target.island||protectedIslands.has(source.island))continue;
     edges.push([id,source.island,...source.ids,...target.ids,tile]);

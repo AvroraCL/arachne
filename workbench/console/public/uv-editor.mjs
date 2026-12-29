@@ -341,7 +341,10 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     message=searching;refresh();
     try{
       const independent=paint?textureLayout(project.document,material()).tiles.filter(t=>tilePaintBindings(t).length).map(t=>t.number):[];
-      const result=await stitchSearch.find(before,size,paint,independent);
+      const scene=project.scene;
+      if(unavailableSync(scene))return;
+      const owners=options.link&&scene?.mode==='edit'?new Set(scene.selectedIds):null;
+      const result=await stitchSearch.find(before,size,paint,independent,owners);
       if(!result||version!==searchVersion||signal.aborted||mesh!==before||pins!==snapshot||selected!==selection||drag||pending||transform||
         size.some((px,i)=>px!==resolution(i))||paint!==keepPaint()||message!==searching)return;
       const {hits,complete}=result;

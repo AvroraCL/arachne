@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {stitchCandidates} from '../public/uv-stitch.mjs';
+import {uvTopology} from '../public/uv-topology.mjs';
 import {withUVBrowser} from './m01-uv-browser.mjs';
 
 await withUVBrowser(async({base,project,page,a,until,ctx,ui})=>{
@@ -64,6 +66,26 @@ await withUVBrowser(async({base,project,page,a,until,ctx,ui})=>{
   await shot('scope-uv-after');
   assert.equal((await read()).revision,original.revision);
   console.log('PASS M-01 pinned UV keeps manual picks and ignores out-of-session objects',other,n);
+
+  // The first result for this material belongs to another object. Cycling
+  // should still find every eligible seam in the current edit session.
+  const mesh=uvTopology(before);
+  const candidates=stitchCandidates(mesh,[4096,4096]).hits.map(([i])=>mesh.nodes[mesh.edges[i].ids[0]]);
+  const seamOwner=visible.find(id=>id!==candidates[0]&&candidates.includes(id));
+  assert.ok(seamOwner!=null);
+  const total=candidates.filter(id=>id===seamOwner).length;
+  await canvas.hover();await canvas.press('Tab');
+  await edit(seamOwner);
+  const notice=()=>a.stage.locator('.uv-notice').textContent();
+  for(const [key,index] of [['Alt+v',1],['Alt+Shift+v',total]]){
+    await a.key(key);
+    await until(async()=>!(await notice()).includes('正在查找'),'限定编辑物体的缝合候选');
+    assert.ok((await notice()).startsWith(index+' / '+total+'　'),await notice());
+    assert.equal(await uvCount(),1);assert.equal(await meshCount(),1);
+    assert.deepEqual(await owners(),[seamOwner]);
+  }
+  await shot('uv-seam-search');
+  console.log('PASS M-01 synced stitch search cycles only editable seams',seamOwner,total);
 
   const fallback=await ctx.newPage(),b=ui(fallback);
   await fallback.route('**/viewport/topology',route=>route.abort());

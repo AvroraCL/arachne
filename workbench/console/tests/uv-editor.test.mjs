@@ -1043,6 +1043,12 @@ test('stitching matches seam endpoints at f32 precision, respects rectangular te
   assert.throws(()=>stitchUVIsland(shape,1,size),/配对接缝/);
   assert.throws(()=>stitchUVIsland(mesh(true),0,size),/重叠/);
   assert.ok(stitchCandidates(shape,size).hits.some(([id])=>id===0));
+  assert.deepEqual(stitchCandidates(shape,size,{owners:new Set([1])}).hits,[]);
+  assert.deepEqual(stitchCandidates(shape,size,{owners:new Set([0])}),stitchCandidates(shape,size));
+  const occupied=mesh(true).layout[0];
+  const blocker={node:1,primitive:0,vertices:occupied.vertices.slice(6),corners:[0,1,2],islands:[0]};
+  const mixed=uvTopology([shape.layout[0],blocker]);
+  assert.ok(!stitchCandidates(mixed,size,{owners:new Set([0])}).hits.some(([id])=>id===0));
   assert.ok(!stitchCandidates(mesh(true),size).hits.some(([id])=>id===0));
   assert.equal(stitchCandidates(shape,size,{pins:new Set([0,5])}).hits.length,0);
   for(const p of shape.points){p[0]+=8;p[1]-=99;}
