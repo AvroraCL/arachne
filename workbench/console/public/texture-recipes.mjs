@@ -83,7 +83,9 @@ async function deliver(v,doc,set,signal,status){
     files[names[i]]=new Uint8Array(await file.arrayBuffer());
   }
   const {zipSync}=await import('three/addons/libs/fflate.module.js');
-  signal.throwIfAborted();downloadTexture(new Blob([zipSync(files,{level:0})],{type:'application/zip'}),v.name+'.zip');
+  const label=Array.from(safe(set)||'Material'),encoder=new TextEncoder();
+  while(encoder.encode(label.join('')+'_'+v.name).length>240)label.pop();
+  signal.throwIfAborted();downloadTexture(new Blob([zipSync(files,{level:0})],{type:'application/zip'}),label.join('')+'_'+v.name+'.zip');
 }
 
 export function recipeExport(doc,set,read){

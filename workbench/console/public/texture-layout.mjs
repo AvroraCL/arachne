@@ -68,11 +68,18 @@ export function patchTiles(layout,channel,patches){
   return {...layout,tiles:[...rows.values()].sort((a,b)=>a.number-b.number)};
 }
 export function tileFiles(files){
+  // A template can put {size} after {udim}. 1024 is both a valid tile
+  // and a supported resolution. Prefer the varying tile field in a batch,
+  // so a fixed material number does not steal a real tile 1024 either.
+  const rows=files.map(file=>[...file.name.matchAll(/(?:^|[^0-9])([0-9]{3,4})(?=[^0-9]|$)/g)]
+    .map(match=>Number(match[1])).reverse());
+  const tile=n=>n>=1001&&n<=1999;
+  const column=rows.length>1?rows[0].findIndex((_,i)=>
+    rows.every(row=>tile(row[i]))&&new Set(rows.map(row=>row[i])).size===rows.length):-1;
   const seen=new Set();
-  return files.map(file=>{
-    const matches=[...file.name.matchAll(/(?:^|[^0-9])(1[0-9]{3})(?=[^0-9]|$)/g)];
-    const n=+matches.at(-1)?.[1];
-    if(!n||n<1001||n>1999)throw Error('文件名需含 UDIM 编号，例如 BaseColor.1001.png');
+  return rows.map(row=>{
+    const n=column>=0?row[column]:row.find(value=>tile(value)&&!sizes.includes(value))??row.find(tile);
+    if(!n)throw Error('文件名需含 UDIM 编号，例如 BaseColor.1001.png');
     if(seen.has(n))throw Error('重复的瓦片编号 · '+n);
     seen.add(n);return n;
   });

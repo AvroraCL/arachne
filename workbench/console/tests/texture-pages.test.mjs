@@ -59,6 +59,10 @@ test('UDIM uses glTF vertical origin, rejects duplicate files and respects the s
   assert.equal(udimAt(-.1,.9),null);
   const file={name:'Shell.1001.png'};
   assert.deepEqual(tileFiles([file,{name:'Trim_1011_color.png'}]),[1001,1011]);
+  assert.deepEqual(tileFiles([{name:'Panel_1012.1024.png'}]),[1012]);
+  assert.deepEqual(tileFiles([{name:'Panel_1024.png'}]),[1024]);
+  assert.deepEqual(tileFiles([{name:'Set-1001.1024.512.png'},{name:'Set-1001.1012.1024.png'}]),[1024,1012]);
+  assert.deepEqual(tileFiles([{name:'Set-1001.1024.1024.png'},{name:'Set-1001.1024.1012.png'}]),[1024,1012]);
   assert.throws(()=>tileFiles([file,file]));
   assert.throws(()=>tileFiles([{name:'x11001.png'}]));
   assert.equal(proxySize(4096,4096,500),512);
