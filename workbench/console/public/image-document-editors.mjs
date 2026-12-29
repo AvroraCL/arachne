@@ -2230,7 +2230,8 @@ export function createDocumentEditor(ctx,bridge){
     if(waitForCopy())return true;
     const entry=copiedImage();
     if(!entry||!canPaste()||!canInsertImage(project))return false;
-    importFile(entry.file,imageClipboardPaste(entry,project.document.id,project.imageContext?.documentId,inPlace,currentDocument(project)));
+    try{importFile(entry.file,imageClipboardPaste(entry,project.document.id,project.imageContext?.documentId,inPlace,currentDocument(project)));}
+    catch(error){reportClipboard(imageSelectionOrigin(project),error.message);}
     return true;
   }
   // Returning to the same board/layer must not revive a pending desktop read.

@@ -1,4 +1,4 @@
-import {documentClip,editingSide} from './image-document-size.mjs';
+import {documentClip,documentFrame,editingSide} from './image-document-size.mjs';
 import {clipboardPngGeometry,planClipboardEdit} from './uv-selection-geometry.mjs';
 
 export const clipboardImageLimit=24*1024*1024;
@@ -13,13 +13,28 @@ function boardCenter(doc){
   return [(x+x1)/2,(y+y1)/2];
 }
 
+// Image layers store scale on the editing grid. A resized board can have
+// different horizontal and vertical densities, and one native 8K pixel is
+// smaller than the minimum layer scale. Use the existing per-axis stretch.
+function pixelPlacement(placement,width,height,doc){
+  if(!doc)return placement;
+  const [,,w,h]=documentFrame(doc),longest=Math.max(width,height)/editingSide;
+  const x=longest*w/doc.width,y=longest*h/doc.height;
+  const scale=Math.max(1/editingSide,Math.min(4,Math.max(x,y),20*Math.min(x,y)));
+  const stretch=[x/scale,y/scale];
+  if(stretch.some(value=>value<.05||value>8))throw Error('画布的像素比例超出图层缩放范围，无法按原像素粘贴');
+  return {...placement,scale,...(x===scale&&y===scale?{}:{stretch})};
+}
+
 export function imageClipboardPlacement(width,height,center,fit=false,doc){
-  return planClipboardEdit({action:'placement',width,height,center:center??boardCenter(doc),fit,native:nativeGrid(doc)});
+  const placement=planClipboardEdit({action:'placement',width,height,center:center??boardCenter(doc),fit,native:nativeGrid(doc)});
+  return fit?placement:pixelPlacement(placement,width,height,doc);
 }
 
 export function imageClipboardPaste({width,height,center,projectId,documentId},destinationProject,destinationDocument,inPlace,doc){
-  return planClipboardEdit({action:'paste',image:{width,height,center,projectId,documentId},
+  const placement=planClipboardEdit({action:'paste',image:{width,height,center,projectId,documentId},
     projectId:destinationProject,documentId:destinationDocument,inPlace,center:boardCenter(doc),native:nativeGrid(doc)});
+  return pixelPlacement(placement,width,height,doc);
 }
 
 export async function clipboardPngSize(file){

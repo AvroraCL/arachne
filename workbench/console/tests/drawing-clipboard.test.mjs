@@ -63,3 +63,13 @@ test('8K clipboard multiplies alpha only inside the original contour, with the s
     0,0,0,0,0
   ]);
 });
+
+test('paste fits single native pixels and compensates for an independently resized board',()=>{
+  const single={width:1,height:1,center:[.5,.5],projectId:'p',documentId:'a'};
+  const wide={width:8192,height:128},stretched={width:2048,height:64,frame:[1920,2040,256,16]};
+  for(const [board,stretch] of [[wide,[.5,.5]],[stretched,[.125,.25]]]){
+    const placement={x:.5,y:.5,scale:1/4096,stretch};
+    assert.deepEqual(imageClipboardPaste(single,'p','b',false,board),placement);
+    assert.deepEqual(imageClipboardPlacement(1,1,undefined,false,board),placement);
+  }
+});

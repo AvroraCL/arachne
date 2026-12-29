@@ -2169,9 +2169,11 @@ function applyImportedPaint(doc,{revision,maskLayerId,placement,nodeId,materialI
       validate(p);
     }));
   }
-  const image=imageLayer===undefined?null:fields(imageLayer,['documentId','layerId','x','y','scale','index','parentId','writeChannel']);
+  const image=imageLayer===undefined?null:fields(imageLayer,['documentId','layerId','x','y','scale','stretch','index','parentId','writeChannel']);
   if(image&&(image.x!==undefined||image.y!==undefined)&&(!unit(image.x)||!unit(image.y)))throw Error('图像图层放置参数无效');
   if(image?.scale!==undefined&&!ranged(image.scale,1/4096,4))throw Error('图像图层缩放无效');
+  if(image?.stretch!==undefined&&(!Array.isArray(image.stretch)||image.stretch.length!==2||
+    !image.stretch.every(value=>ranged(value,.05,8))))throw Error('图像图层拉伸无效');
   if(image&&(maskLayerId!==undefined||placement!==undefined||nodeId!==undefined||materialId!==undefined||textureSet!==undefined))throw Error('请选择单个图像导入目标');
   if(materialId!==undefined&&(typeof materialId!=='string'||!Object.hasOwn(doc.paint.materials??{},materialId)||nodeId===undefined))throw Error('节点材质不存在');
   if(textureSet!==undefined&&(materialId!==undefined||nodeId===undefined&&maskLayerId===undefined&&placement===undefined))throw Error('请选择单个材质槽的导入目标');
@@ -2208,7 +2210,7 @@ function applyImportedPaint(doc,{revision,maskLayerId,placement,nodeId,materialI
     if(target)p.paint.layers.find(layer=>layer.id===target.id).mask=entry.id;
     if(image)applyOperations(p,[{op:'image',action:'addLayer',documentId:image.documentId,layerId:image.layerId,kind:'image',
       index:image.index,parentId:image.parentId,patch:{asset:entry.id,name:label,...(image.x===undefined?{}:{x:image.x,y:image.y}),
-        ...(image.scale===undefined?{}:{scale:image.scale}),...channelPatch}}]);
+        ...(image.scale===undefined?{}:{scale:image.scale}),...(image.stretch?{stretch:image.stretch}:{}),...channelPatch}}]);
     if(place)applyOperations(p,[place]);
   }));
 }
