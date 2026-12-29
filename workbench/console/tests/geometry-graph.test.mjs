@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {unzipSync} from 'three/addons/libs/fflate.module.js';
+import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
+import {unpack} from '../mesh-glb.mjs';
+import {graphPlan,fromChain,makeNode} from '../public/geometry-graph.mjs';
+
+const archive=readFileSync(new URL('../../../examples/m01/M-01.arcd',import.meta.url));
+const model='registration/model.glb',source=Buffer.from(unzipSync(archive,{filter:f=>f.name===model})[model]);
+const {doc}=unpack(source),node=doc.nodes.findIndex(n=>n.name==='Dorsal'),cutter=doc.nodes.findIndex(n=>n.name==='Cowl');
+const op=(graph,shared=false)=>({type:'geometryNodes',node,cutter,graph,shared});
+const preview=(graph,geometryViewer)=>evaluateMesh(source,{operation:op(graph),preview:true,previewEncoding:'binary32',gpuInstances:true,geometryViewer});
+function attach(g,type,id,params={},wires=[]){
+  g.nodes.push({...makeNode(type,id,[0,300]),...params});
+  for(const [from,to,input] of wires)g.links.push({from,to,input});
+}
+function threshold(g,to,input,column=8,value=0){
+  attach(g,'value','v',{value});
+  attach(g,'attribute','attr',{column});
+  attach(g,'math','m',{operation:'greater'},[['attr','m','a'],['v','m','b'],['m',to,input]]);
+}
+test('typed ports reject cycles, disconnected output and invalid parameters',()=>{
+  const g=fromChain();
+  g.links[0].from='n1';
+  assert.throws(()=>graphPlan(g),/循环/);
+  g.links.shift();assert.throws(()=>graphPlan(g),/未连接/);
+  attach(g,'value','v',{},[['v','n1','geometry']]);
+  assert.throws(()=>graphPlan(g),/类型/);
+  g.nodes[1].count=-1;assert.throws(()=>graphPlan(g),/数量/);
+});
+test('M-01 legacy chains retain placement, including seeded scatter and random variation',async()=>{
+  for(const chain of [[{type:'line',count:2,x:5,y:0,z:0},{type:'scatter',count:3,seed:42}],
+    [{type:'scatter',count:5,seed:77},{type:'randomize',seed:11,angle:30,scale:.2}],
+    [{type:'line',count:3,x:5,y:10,z:120},{type:'ring',count:4,radius:200},{type:'transform',x:30,y:10,z:0,angle:25,scale:1.2}]]){
+    const a=await preview(chain),b=await preview(fromChain(chain));
+    const old=a.visibleParts[0].packed.matrices,next=b.visibleParts[0].packed.matrices;
+    assert.equal(old.length,next.length);
+    old.forEach((v,i)=>assert.ok(Math.abs(v-next[i])<1e-6));
+  }
+});
+test('M-01 branch, join, preview-only viewer and shared instance replay',async()=>{
+  const g=fromChain([{type:'line',count:3},{type:'join'}]);
+  attach(g,'transform','t',{rx:30,ry:45,angle:15,sx:2,sy:3,sz:.4},[['n0','t','geometry'],['t','n2','other']]);
+  const mid=await preview(g,'n1'),end=await preview(g);
+  assert.equal(mid.visibleParts[0].packed.matrices.length,48);
+  assert.equal(end.visibleParts[0].packed.matrices.length,64);
+  assert.equal(end.geometryDebug.nodes.find(i=>i.id==='n2').instances,4);
+  const save=await evaluateMesh(source,{operation:op(g,true),geometryViewer:'n1'});
+  assert.equal(unpack(save.bytes).doc.nodes.length,doc.nodes.length+3);
+  assert.equal(save.faceCount,end.faceCount);
+  assert.equal(meshHistory(save.bytes)[0].graph.version,2);
+  assert.equal((await evaluateMesh(save.bytes,{operation:op(g,true),index:0})).faceCount,end.faceCount);
+});
+test('M-01 attribute mask, alignment and minimum distance are deterministic',async()=>{
+  const g=fromChain([{type:'scatter',count:800,seed:17,minDistance:20,align:true}]);
+  threshold(g,'n1','density',5,0);
+  const a=await preview(g),b=await preview(g);
+  const matrices=a.visibleParts[0].packed.matrices;
+  assert.deepEqual(matrices,b.visibleParts[0].packed.matrices);
+  assert.ok(matrices.length>16&&matrices.length<800*16);
+  assert.equal(a.geometryDebug.nodes[1].domain,'surface');
+  const plain=structuredClone(g);plain.nodes[1].align=false;
+  assert.notDeepEqual(matrices,(await preview(plain)).visibleParts[0].packed.matrices);
+});
+test('M-01 instance field, vertex displacement, face extrusion and subdivision',async()=>{
+  const g=fromChain([{type:'line',count:2},{type:'transform',sx:2},{type:'offset',mm:.3},{type:'extrude',mm:.4},{type:'subdivide'}]);
+  threshold(g,'n2','selection');
+  attach(g,'attribute','uv',{column:6},[['uv','n3','factor']]);
+  attach(g,'attribute','faceIndex',{column:8});
+  attach(g,'value','limit',{value:1});
+  attach(g,'math','select',{operation:'less'},[['faceIndex','select','a'],['limit','select','b'],['select','n4','selection']]);
+  const p=await preview(g),info=p.geometryDebug.nodes;
+  assert.deepEqual(info.slice(2,5).map(n=>n.domain),['instance','vertex','face']);
+  assert.deepEqual(info[2].samples.map(r=>r[1]),[0,1]);
+  assert.ok(info[4].faces>info[3].faces&&info[5].faces>info[4].faces);
+  const save=await evaluateMesh(source,{operation:op(g)});
+  assert.equal(save.faceCount,p.faceCount);
+});
+test('M-01 Boolean uses an independent graph branch as cutter',async()=>{
+  const g=fromChain([{type:'boolean'}]);
+  attach(g,'transform','t',{x:3,z:3,y:3},[['n0','t','geometry'],['t','n1','tool']]);
+  const p=await preview(g);
+  assert.notEqual(p.geometryDebug.nodes[0].faces,p.geometryDebug.nodes.at(-1).faces);
+  assert.equal((await evaluateMesh(source,{operation:op(g)})).faceCount,p.faceCount);
+});

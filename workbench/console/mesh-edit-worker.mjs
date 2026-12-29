@@ -54,7 +54,7 @@ async function handleJob({file,request,output,baked,rigOwners}){
     const parts=result.visibleParts.map(({node,primitive,mesh,packed,materialName,replaceNode})=>({
       node,primitive,materialName,replaceNode,...(packed??previewGeometry(mesh,binary||request.previewEncoding==='indexed32',binary))
     }));
-    return {parts,bevelMm:result.bevelMm,faceCount:result.faceCount,isolatedUV:result.isolatedUV,temporaryUV:result.temporaryUV,mergedCount:result.mergedCount};
+    return {parts,geometryDebug:result.geometryDebug,bevelMm:result.bevelMm,faceCount:result.faceCount,isolatedUV:result.isolatedUV,temporaryUV:result.temporaryUV,mergedCount:result.mergedCount};
   }
   const rig=rigOwners?.length&&output?rigBindings(bytes,result.bytes,request,result.steps,rigOwners,result.bindingFrames,trace,result.materialFragments):undefined;
   if(result.bytes&&output)await fs.writeFile(output,result.bytes);

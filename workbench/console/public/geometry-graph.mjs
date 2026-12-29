@@ -14,7 +14,7 @@ export const types={
   offset:node('沿法线偏移',{mm:['距离 (mm)',1]},{geometry:geom,factor:['顶点权重','field']}),
   extrude:node('挤出面',{mm:['距离 (mm)',1],method:['方式','normals',{normals:'沿法线',individual:'独立面',region:'区域'}]},{geometry:geom,selection:mask}),
   boolean:node('网格布尔',{mode:['运算','difference',{difference:'差集',union:'并集',intersection:'交集'}]},{geometry:geom,tool:['切割体','geometry']}),
-  subdivide:node('细分曲面',{count:['级别',1,1,6,1]}),
+  subdivide:node('细分曲面',{count:['级别',1,1,3,1]}),
   join:node('合并几何',{}, {geometry:['几何 A','geometry'],other:['几何 B','geometry']}),
   attribute:node('读取属性',{column:['属性',8,Object.fromEntries(columns.entries())]}, {},'field'),
   value:node('数值',{value:['值',1]}, {},'field'),

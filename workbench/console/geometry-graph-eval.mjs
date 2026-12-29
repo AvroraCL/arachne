@@ -1,0 +1,246 @@
+import {Box3,Euler,Matrix3,Matrix4,Quaternion,Vector3} from 'three';
+import {fieldCode,graphPlan,types} from './public/geometry-graph.mjs';
+import {capacity,geometryGraph,geometryNodes} from './public/uv-selection-geometry.mjs';
+import {polygonNormal,triangles,worldMatrix} from './mesh-glb.mjs';
+import {editMesh,markerCopies} from './mesh-operators.mjs';
+import {editNormals,subdivideSlots} from './mesh-refinement.mjs';
+import {booleanMesh,combinePrimitives} from './mesh-boolean.mjs';
+import {realizeInstances} from './geometry-nodes.mjs';
+
+const up=new Vector3(0,1,0),identity=new Matrix4(),deg=Math.PI/180;
+const base=meshes=>({meshes,matrices:[identity]});
+const faces=meshes=>meshes.reduce((sum,m)=>sum+m.faces.size,0);
+const row=(p,n,i,u=0,v=0)=>[p.x*1000,-p.z*1000,p.y*1000,n.x,-n.z,n.y,u,v,i];
+const axis=(x,y,z)=>new Vector3(x,z,-y);
+function checkSize(g,count,shared){
+  if(count>Math.min(1000000,capacity.faces)||!shared&&count*faces(g.meshes)>capacity.faces)
+    throw Error('实例数量超出可用面数或内存预算');
+}
+function mergeSlots(left,right){
+  for(const [i,m] of left.entries()){
+    const ids=new Map(),other=right[i];
+    for(const f of other.faces.values()){
+      const face=f.map(c=>{
+        if(!ids.has(c.id))ids.set(c.id,m.nextVertex++);
+        return {...c,id:ids.get(c.id)};
+      });
+      if(f.sourceTriangles)face.sourceTriangles=f.sourceTriangles;
+      m.faces.set(m.nextFace++,face);
+    }
+    markerCopies(other)(ids,m);
+  }
+  return left;
+}
+function meshSamples(mesh,domain,pivot,start){
+  if(domain==='face')return Array.from(mesh.faces.values(),(f,i)=>{
+    const p=new Vector3();let u=0,v=0;
+    for(const c of f){p.add(c.p);u+=c.uv.x;v+=c.uv.y;}
+    return row(p.divideScalar(f.length).sub(pivot),polygonNormal(f),i+start,u/f.length,v/f.length);
+  });
+  const vertices=new Map();
+  for(const f of mesh.faces.values()){
+    const normal=polygonNormal(f);
+    for(const c of f){
+      if(!vertices.has(c.id))vertices.set(c.id,{c,n:new Vector3()});
+      vertices.get(c.id).n.add(normal);
+    }
+  }
+  return Array.from(vertices.values(),({c,n},i)=>row(c.p.clone().sub(pivot),n.normalize(),i+start,c.uv.x,c.uv.y));
+}
+function surface(parts,matrix){
+  const result=[];
+  for(const mesh of parts)for(const face of mesh.faces.values()){
+    const points=face.map(c=>[...c.p.clone().applyMatrix4(matrix).toArray(),c.uv.x,c.uv.y]);
+    for(const tri of triangles(face))result.push(tri.map(k=>points[k]));
+  }
+  return result;
+}
+function placement([x,y,z,turn,size]){
+  return new Matrix4().makeRotationY(turn).scale(new Vector3().setScalar(size)).setPosition(x,y,z);
+}
+// Retain the shared mesh until a topology operation or a heterogeneous join.
+// A branch that edits geometry always gets its own cage, including UV corners.
+export async function evaluateGraph(inputs,op,ctx){
+  const {doc,transform,indexSelection,copyCage,viewer,inspect}=ctx;
+  const plan=graphPlan(op.graph,viewer),results=new Map(),debug={viewer:plan.root,nodes:[]};
+  const world=worldMatrix(doc,op.node),bounds=new Box3();
+  for(const mesh of inputs)for(const f of mesh.faces.values())for(const c of f)bounds.expandByPoint(c.p);
+  const center=bounds.getCenter(new Vector3()),metric=world.clone().setPosition(0,0,0);
+  const pivot=center.clone().applyMatrix4(metric);
+  const relative=new Matrix4().makeTranslation(...pivot.clone().negate().toArray()).multiply(metric);
+  const inverse=relative.clone().invert();
+  function local(g){
+    return g.matrices.map(matrix=>{
+      if(matrix===identity)return {offset:new Vector3()};
+      const m=inverse.clone().multiply(matrix).multiply(relative);
+      if(!m.elements.every(v=>Number.isFinite(v)&&Math.abs(v)<=1e7))throw Error('变换数值无效');
+      return {m,normal:new Matrix3().getNormalMatrix(m)};
+    });
+  }
+  function bake(g){
+    checkSize(g,g.matrices.length,false);
+    if(g.meshes.some(m=>m.atlasPlan?.isolate.size))
+      throw Error('新面需要独立材质槽，请先应用上游节点再继续编辑');
+    const parts=g.meshes.map(copyCage);
+    realizeInstances(parts,local(g),ctx);
+    parts.forEach(indexSelection);
+    return parts;
+  }
+  function external(){
+    const id=op.cutter;
+    if(!Number.isInteger(id)||id===op.node||ctx.hidden.has(id)||doc.nodes[id]?.mesh==null)throw Error('请选择另一个可见网格作为目标');
+    const parts=Array.from({length:ctx.primitiveCount(id)},(_,i)=>ctx.part(id,i));
+    return {parts,matrix:world.clone().invert().multiply(worldMatrix(doc,id))};
+  }
+  function sample(id,domain,rows,info){
+    const field=fieldCode(plan,id);
+    const values=[];
+    for(let i=0;i<rows.length;i+=8192){
+      const chunk=rows.slice(i,i+8192);
+      values.push(...(field.length?geometryGraph({op:'fields',samples:chunk,field}):chunk.map(()=>1)));
+    }
+    if(inspect&&id){
+      const examples=rows.slice(0,8);
+      (info.fields??=[]).push({id,domain,samples:examples.map((r,i)=>[r,values[i]])});
+    }
+    if(inspect&&(!info.samples||id)){
+      info.domain=domain;info.field=id;info.samples=rows.slice(0,8).map((r,i)=>[r,values[i]]);
+    }
+    return values;
+  }
+  async function evaluate(n,info){
+    const ports=plan.inputs.get(n.id),get=name=>results.get(ports.get(name));
+    if(n.type==='source')return base(inputs);
+    const g=get('geometry'),ms=g.matrices;
+    if(n.type==='output')return g;
+    if(n.type==='join'){
+      const other=get('other');
+      if(g.meshes===other.meshes){
+        checkSize(g,ms.length+other.matrices.length,op.shared);
+        return {meshes:g.meshes,matrices:ms.concat(other.matrices)};
+      }
+      if(faces(g.meshes)*ms.length+faces(other.meshes)*other.matrices.length>capacity.faces)throw Error('合并超过面数预算');
+      const parts=mergeSlots(bake(g),bake(other));parts.forEach(indexSelection);
+      return base(parts);
+    }
+    if(['transform','randomize','line','ring','scatter'].includes(n.type)){
+      const count=n.count??1;
+      checkSize(g,ms.length*count,op.shared);
+      const matrices=[],field=ports.get('density');
+      if(n.type==='scatter'){
+        const {parts,matrix}=external();
+        const tris=surface(parts,relative.clone().multiply(matrix));
+        // Legacy scatter sequences sample once per input instance, in order.
+        if(ms.length>1&&!n.align&&!field&&!n.minDistance){
+          const rows=geometryNodes({nodes:[{type:'scatter',seed:n.seed,count:n.count*ms.length}],
+            budget:n.count*ms.length,triangles:tris.map(t=>t.map(p=>p.slice(0,3)))});
+          return {meshes:g.meshes,matrices:rows.map((r,i)=>placement(r).multiply(ms[Math.floor(i/n.count)]))};
+        }
+        const {rows,samples}=geometryGraph({op:'scatter',triangles:tris,count:n.count,seed:n.seed,
+          minDistance:n.minDistance,field:fieldCode(plan,field)});
+        if(!rows.length)throw Error('密度蒙版未留下散布点，请调整密度或数量');
+        info.domain='surface';info.samples=samples;info.field=field;
+        for(const [x,y,z,nx,ny,nz] of rows){
+          const q=new Quaternion();
+          if(n.align)q.setFromUnitVectors(up,new Vector3(nx,ny,nz));
+          const t=new Matrix4().makeRotationFromQuaternion(q).setPosition(x,y,z);
+          for(const m of ms)matrices.push(t.clone().multiply(m));
+        }
+      }else if(n.type==='transform'){
+        const rows=ms.map((m,i)=>row(new Vector3().setFromMatrixPosition(m),up.clone().transformDirection(m),i));
+        const pick=sample(ports.get('selection'),'instance',rows,info);
+        const factors=sample(ports.get('factor'),'instance',rows,info);
+        const rot=new Quaternion().setFromEuler(new Euler(n.rx*deg,n.angle*deg,-n.ry*deg,'YXZ'));
+        const delta=axis(n.x,n.y,n.z).multiplyScalar(.001);
+        for(const [i,m] of ms.entries()){
+          if(pick[i]<=0){matrices.push(m);continue;}
+          const scale=n.scale*factors[i];
+          if(scale<=0||scale>1e7)throw Error('缩放倍率必须为正数且在有效范围内');
+          matrices.push(new Matrix4().compose(delta,rot,new Vector3(n.sx,n.sz,n.sy).multiplyScalar(scale)).multiply(m));
+        }
+      }else{
+        const params={type:n.type};
+        for(const key of Object.keys(types[n.type].params))params[key]=n[key];
+        const random=n.type==='randomize';
+        const nodes=random?[{type:'line',x:0,y:0,z:0,count:ms.length},params]:[params];
+        const placements=geometryNodes({nodes,budget:Math.max(ms.length,count)}).map(placement);
+        for(const [i,m] of ms.entries()){
+          if(random)matrices.push(placements[i].multiply(m));
+          else for(const t of placements)matrices.push(t.clone().multiply(m));
+        }
+      }
+      return {meshes:g.meshes,matrices};
+    }
+    const parts=bake(g);
+    if(n.type==='subdivide'){
+      if(parts.some(m=>m.channelNames?.length))throw Error('细分暂不支持附加顶点属性，请先使用静态副本');
+      subdivideSlots(parts,{type:'subdivide',count:n.count});
+    }else if(n.type==='boolean'){
+      if(parts.some(m=>m.channelNames?.length))throw Error('布尔暂不支持附加顶点属性，请先使用静态副本');
+      const tool=get('tool'),operand=tool?{parts:bake(tool),matrix:identity.clone()}:external();
+      const merged=parts.length===1?parts[0]:combinePrimitives(parts);
+      ctx.reserveAtlas(op.node,0,merged,4);
+      if(parts.length>1)merged.materials=parts.map(m=>m.material);
+      const cutter=operand.parts.length===1?operand.parts[0]:combinePrimitives(operand.parts);
+      await booleanMesh(merged,cutter,operand.matrix,0,n.mode,false,[],false);
+      if(parts.length>1){
+        for(const m of parts)Object.assign(m,{faces:new Map(),nextFace:merged.nextFace,nextVertex:merged.nextVertex,seams:[],sharpEdges:[],atlasPlan:merged.atlasPlan});
+        for(const [id,f] of merged.faces)parts[merged.slots.get(id)].faces.set(id,f);
+        if(parts.some(m=>!m.faces.size))throw Error('布尔会移除整个材质槽，请先使用独立布尔修改器');
+      }
+    }else{
+      const vertex=n.type==='offset',domain=vertex?'vertex':'face';
+      let start=0;
+      for(const [i,mesh] of parts.entries()){
+        transform(mesh,metric);
+        const rows=meshSamples(mesh,domain,pivot,start);
+        const values=sample(ports.get(vertex?'factor':'selection'),domain,rows,info);
+        start+=rows.length;
+        if(vertex){
+          const points=new Map();
+          for(const f of mesh.faces.values())for(const c of f){
+            if(!points.has(c.id)){
+              const j=points.size,r=rows[j];
+              points.set(c.id,c.p.clone().addScaledVector(axis(r[3],r[4],r[5]),n.mm*values[j]/1000));
+            }
+            c.p=points.get(c.id).clone();
+          }
+          editNormals(mesh,{});
+        }else{
+          const first=new Map(mesh.triFaces.map((id,k)=>[id,k]));
+          const selected=Array.from(mesh.faces.keys()).flatMap((id,k)=>values[k]>0?[first.get(id)]:[]);
+          if(selected.length){
+            ctx.reserveAtlas(op.node,i,mesh,4);
+            editMesh(mesh,{type:'extrude',method:n.method,triangles:selected,mm:n.mm,wallUV:true});
+          }
+        }
+        transform(mesh,metric.clone().invert());
+      }
+    }
+    for(const m of parts){indexSelection(m);m.affected=null;}
+    checkSize(base(parts),1,false);
+    return base(parts);
+  }
+  const uses=new Map();
+  for(const n of plan.order)for(const id of plan.inputs.get(n.id).values())uses.set(id,(uses.get(id)??0)+1);
+  for(const n of plan.order){
+    if(types[n.type].output==='field')continue;
+    const t=performance.now(),info={id:n.id};
+    let g;
+    try{g=await evaluate(n,info);}catch(error){throw Error(types[n.type].label+'：'+error.message,{cause:error});}
+    results.set(n.id,g);
+    for(const id of plan.inputs.get(n.id).values()){
+      uses.set(id,uses.get(id)-1);if(!uses.get(id))results.delete(id);
+    }
+    if(inspect){
+      info.ms=performance.now()-t;info.faces=faces(g.meshes)*g.matrices.length;info.instances=g.matrices.length;
+      if(!info.samples){
+        info.domain='instance';
+        info.samples=g.matrices.slice(0,8).map((m,i)=>[row(new Vector3().setFromMatrixPosition(m),up.clone().transformDirection(m),i),1]);
+      }
+      debug.nodes.push(info);
+    }
+  }
+  const g=results.get(plan.root);
+  return {meshes:g.meshes,transforms:local(g),debug:inspect?debug:undefined};
+}
