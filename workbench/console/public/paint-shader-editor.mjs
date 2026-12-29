@@ -214,8 +214,14 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
       draft(next.graph,origin);showError('');
     }catch(e){showError(e);}
   }
+  const regroupWarning=()=>graph.nodes.some(n=>selection.has(n.id)&&n.ui?.group?.startsWith('shared_'))
+    ?'请先右键将共享组转为独立节点组，再重新分组或加入框架':'';
   function editUI(action,value){
     if(!allowed()||!selection.size||target?.library)return;
+    if(action==='group'||action==='frame'){
+      const warning=regroupWarning();
+      if(warning){showError(warning);return;}
+    }
     void commit(editAppearance(graph,selection,action,value,selected));
   }
   function rename(){
@@ -255,14 +261,14 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     catch(e){showError(e);}
   }
   function workflowItems(n){
-    const items=[];
+    const items=[],warning=regroupWarning();
     if(!target?.source&&Object.keys(socketSpecs.get(n.id).outputs).length)
       items.push({label:'预览输出',shortcut:'Ctrl Shift 左键',run:()=>preview(n.id)});
     items.push({label:n.ui?.fold?'展开节点':'折叠节点',shortcut:'H',run:()=>editUI('fold')},
       {label:n.ui?.mute?'启用节点':'屏蔽节点',enabled:n.type!=='output',shortcut:'M',run:()=>editUI('mute')},
       {label:'标签与颜色',shortcut:'F2',run:rename},
-      {label:'创建节点组',shortcut:'Ctrl G',run:()=>editUI('group','节点组')},
-      {label:'加入框架',shortcut:'Ctrl J',run:()=>editUI('frame','框架')});
+      {label:'创建节点组',enabled:!warning,title:warning,shortcut:'Ctrl G',run:()=>editUI('group','节点组')},
+      {label:'加入框架',enabled:!warning,title:warning,shortcut:'Ctrl J',run:()=>editUI('frame','框架')});
     if(n.ui?.group){
       const children=Object.keys(n.params).filter(k=>!['asset','stops'].includes(k)&&
         !graph.links.some(l=>!l.muted&&l.to.node===n.id&&l.to.port===k)).map(k=>({

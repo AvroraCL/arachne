@@ -45,4 +45,18 @@ await withTransferBrowser(tmp.path,project.id,async({page,until,serverRead})=>{
   const undone=await changed(renamed.revision);
   assert.deepEqual(slots(undone),slots(prepared));
   console.log('PASS M-01 shared group rename preserves individual node labels');
+  await group.filter({hasText:'纹理缩放'}).waitFor();
+  await stage.locator('[data-node="pattern"] .shader-node-title').click();
+  assert.equal(await stage.locator('.shader-node.selected').count(),1);
+  await press('Control+j');
+  await until(async()=> (await serverRead()).revision>undone.revision||/独立节点组/.test(await editor.locator('.shader-error').textContent()),'框架');
+  await snapshot('shared-group-frame');
+  const framed=await serverRead();
+  assert.deepEqual(slots(framed)[1],slots(undone)[1]);
+  assert.equal(framed.revision,undone.revision);
+  await group.click();
+  await press('Control+g');
+  assert.match(await editor.locator('.shader-error').textContent(),/独立节点组/);
+  assert.equal((await serverRead()).revision,undone.revision);
+  console.log('PASS M-01 regroup and frame shortcuts cannot detach a shared group or lose linked nodes');
 });

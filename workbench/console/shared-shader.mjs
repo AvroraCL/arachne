@@ -29,6 +29,15 @@ export function editSharedShader(doc,root,command){
   compileMaterialGraph(graph,p.assets);
   if(graph==null){delete p.materialGraph;return;}
   const groups=new Set(graph.nodes.map(n=>n.ui?.group).filter(g=>g?.startsWith('shared_')));
+  // One node can only belong to one group. Reparenting part of a linked
+  // group would look like deletions (including external wires) in every peer.
+  if(groups.size&&p.materialGraph){
+    const previous=new Map(p.materialGraph.nodes.map(n=>[n.id,n.ui?.group]));
+    for(const node of graph.nodes){
+      const group=previous.get(node.id);
+      if(groups.has(group)&&node.ui?.group!==group)throw Error('请先转为独立节点组，再拆分共享组');
+    }
+  }
   for(const group of groups){
     if(!contains(p.materialGraph,group))continue;
     for(const [name,stack] of slots)if(name!==active&&contains(stack.materialGraph,group)){
