@@ -19,7 +19,7 @@ export function bevelHint(op,result){
 }
 import {geometryEditor} from './geometry-editor.mjs';
 import {externalTarget} from './geometry-graph.mjs';
-export const meshLabels={geometryNodes:'几何节点',bisect:'平面剖切',knifeProject:'轮廓投影切割',multires:'分级雕刻',autoQuad:'自动四边面副本',quadPatch:'局部四边面重划',autoBevel:'倒角修改器',decimate:'简化',curveDeform:'曲线变形',shrinkwrap:'缩裹',vertexBevel:'顶点倒角',gridFill:'栅格填充',...objectEditLabels,deleteObjects:'删除物体',deleteElements:'删除网格元素',editLooseEdges:'编辑松散边',addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',solidify:'实体化',mirror:'镜像',array:'线性阵列',difference:'布尔差集',union:'布尔并集',intersection:'布尔交集',retopology:'重拓扑',loft:'曲线放样',voxel:'体素重构副本',subdivide:'细分曲面',weightedNormals:'面积加权法线',setNormals:'设置面角法线',dynamic:'动态拓扑雕刻',weld:'按距离合并'};
+export const meshLabels={geometryNodes:'几何节点',bisect:'平面剖切',knifeProject:'轮廓投影切割',multires:'分级雕刻',autoQuad:'自动四边面副本',quadPatch:'局部四边面重划',autoBevel:'倒角修改器',decimate:'简化',curveDeform:'曲线变形',shrinkwrap:'缩裹',vertexBevel:'顶点倒角',gridFill:'栅格填充',...objectEditLabels,deleteObjects:'删除物体',deleteElements:'删除网格元素',editLooseEdges:'编辑松散边',transformGeometry:'混合变换',addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',solidify:'实体化',mirror:'镜像',array:'线性阵列',difference:'布尔差集',union:'布尔并集',intersection:'布尔交集',retopology:'重拓扑',loft:'曲线放样',voxel:'体素重构副本',subdivide:'细分曲面',weightedNormals:'面积加权法线',setNormals:'设置面角法线',dynamic:'动态拓扑雕刻',weld:'按距离合并'};
 
 export function createMeshOperationDialog({request,preview,focus}){
   const dialog=document.createElement('dialog');dialog.className='paint-form-dialog mesh-smoothing-dialog';
@@ -411,7 +411,7 @@ export function createMeshOperationDialog({request,preview,focus}){
           selector.closest('label').dataset.history='';
           const choose=()=>{
             resetPreview();index=Number(selector.value);const step=steps[index],added=step.type==='addPrimitive',fixed=['multires','autoQuad','quadPatch','dynamic','voxel','retopology'].includes(step.type)||
-              (Object.hasOwn(objectEditLabels,step.type)&&!['subdivideEdges','bridgeEdges','dissolveEdges'].includes(step.type))||['deleteObjects','deleteElements','editLooseEdges'].includes(step.type);
+              (Object.hasOwn(objectEditLabels,step.type)&&!['subdivideEdges','bridgeEdges','dissolveEdges'].includes(step.type))||['deleteObjects','deleteElements','editLooseEdges','transformGeometry'].includes(step.type);
             controls(fixed?null:step);
             form.elements.preview.disabled=form.querySelector('[type="submit"]').disabled=fixed;
             if(fixed&&!added)status.textContent=meshLabels[step.type]+' · 可通过工程历史撤销';

@@ -1,5 +1,5 @@
 import {Object3D,BufferGeometry,Float32BufferAttribute,Vector3,Line3} from 'three';
-import {looseEdges,queryNearestModelElement} from './uv-selection-geometry.mjs';
+import {looseEdges,queryNearestModelElement,modelWireSources} from './uv-selection-geometry.mjs';
 
 // A separate line graph keeps triangle primitive numbering and paint UVs intact.
 // The original file stores local segment endpoints. Rust indexes shared ends.
@@ -23,13 +23,25 @@ export function attachLooseEdges(owner,meshes){
   return graph;
 }
 
+export function bindLooseEdges(graphs,ownerOf,topologyOf){
+  for(const graph of graphs){
+    const owner=ownerOf(graph),surfaces=[];
+    owner.traverse(mesh=>{
+      if(!mesh.isMesh||ownerOf(mesh)!==owner)return;
+      const source=topologyOf(mesh)?.vertices;
+      if(source)surfaces.push({position:mesh.geometry.attributes.position,source});
+    });
+    graph.userData.wire.vertices=modelWireSources(graph.geometry.attributes.position,surfaces);
+  }
+}
+
 // Supply the deformation solver with adjacency only. A wire has no triangle
-// spans and no material. Keep its vertex namespace separate from painted faces.
+// spans and no material. Attached endpoints share source IDs with painted faces.
 export function wireDeformation(graph){
   const {vertices,edgeIndices}=graph.userData.wire;
   const faceSpans=new Uint32Array(edgeIndices.length);
   for(let i=1;i<faceSpans.length;i+=2)faceSpans[i]=(i+1)/2;
-  return {vertices:Uint32Array.from(vertices,(_,i)=>i),
+  return {vertices:vertices[0]<0?Uint32Array.from(vertices,(_,i)=>i):vertices,
     faceTriangles:new Uint32Array(),faceBoundaries:edgeIndices,faceSpans};
 }
 
@@ -78,4 +90,52 @@ export function wireSelection(entries,kind,expand=false){
       selected.push(a,b);
   }
   return selected;
+}
+
+function identity(mesh,ownerOf){
+  const node=ownerOf(mesh).userData.modelingId;
+  const primitive=Number(mesh.userData.original.userData.modelingPrimitive?.split(':')[1]);
+  if(!Number.isInteger(primitive)||primitive<0&&!mesh.userData.wire)throw Error('无法定位混合选区的网格');
+  return {node,primitive};
+}
+
+export function wireTransform(targets,meshes,ownerOf,active){
+  // Independent origins can produce many groups in one primitive. Pack each
+  // vertex once, after the Rust preview has resolved falloff and symmetry.
+  const parts=[];
+  for(const [index,groups] of Map.groupBy(targets,t=>t.mesh)){
+    const mesh=meshes[index],a=mesh.geometry.attributes.position;
+    const vertices=[],positions=[];
+    for(const group of groups)for(const i of group.vertices){
+      vertices.push(i);positions.push(a.getX(i),a.getY(i),a.getZ(i));
+    }
+    parts.push({...identity(mesh,ownerOf),vertices,positions});
+  }
+  if(parts.length===1){
+    const [{node,vertices,positions}]=parts;
+    return {type:'editLooseEdges',mode:'move',node,selected:vertices,positions};
+  }
+  return {type:'transformGeometry',node:active.userData.modelingId,targets:parts};
+}
+
+export function restoreMixedParts(entries,ownerOf,topologyOf,remap){
+  const parts=[];
+  for(const [mesh,picks] of Map.groupBy(entries,e=>e.mesh)){
+    const {node,primitive}=identity(mesh,ownerOf);
+    const rows=remap.find(p=>p.node===node&&p.primitive===primitive)?.rows;
+    const vertices=[],edges=[],triangles=[],polygons=new Set();
+    for(const {indices,triangle,polygon} of picks){
+      if(polygon!=null)polygons.add(polygon);
+      else if(triangle!=null)triangles.push(triangle);
+      else if(indices.length<=2){
+        const ids=rows?Array.from(indices,i=>rows[i]):indices;
+        if(ids.every(i=>i>=0))(ids.length===1?vertices:edges).push(...ids);
+      }
+    }
+    if(polygons.size)topologyOf(mesh)?.polygonIds?.forEach((id,i)=>{
+      if(polygons.delete(id))triangles.push(i);
+    });
+    parts.push({node,primitive,vertices,edges,triangles});
+  }
+  return parts;
 }

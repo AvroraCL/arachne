@@ -22,17 +22,19 @@ export function splitOrigins(targets,entries,meshes,topology,ownerOf,welded){
   for(const {mesh,indices} of entries){
     const ids=lookup.get(mesh);
     if(!ids)continue;
-    if(indices.length===1){points.add(mesh);continue;}
+    if(indices.length===1){points.add(ids.get(indices[0]));continue;}
     for(let i=1;i<indices.length;i++){
       const a=ids.get(indices[0]),b=ids.get(indices[i]);
       if(a!=null&&b!=null&&a!==b)links.push(a,b);
     }
   }
-  for(const mesh of points){
-    const edges=topology(mesh)?.edgeIndices,ids=lookup.get(mesh);
+  // Both endpoint picks can live on a surface even when the joining edge
+  // exists only in the wire primitive. Inspect every alias of the picked IDs.
+  if(points.size)for(const [mesh,ids] of lookup){
+    const edges=topology(mesh)?.edgeIndices;
     for(let i=0;i<(edges?.length??0);i+=2){
       const a=ids.get(edges[i]),b=ids.get(edges[i+1]);
-      if(a!=null&&b!=null)links.push(a,b);
+      if(a!=null&&b!=null&&points.has(a)&&points.has(b))links.push(a,b);
     }
   }
   const groups=modelOriginGroups(count,links),centers=new Map(),seen=new Set(),sample=new Vector3();
