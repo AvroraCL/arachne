@@ -120,14 +120,19 @@ impl Image {
         }
     }
 
-    pub(crate) fn direct_row(&self, y: usize) -> Option<&[u8]> {
-        let width = self.size[0];
-        match &self.pixels {
-            Pixels::Rgba(pixels) => Some(&pixels[y * width * 4..(y + 1) * width * 4]),
-            Pixels::Packed { bytes, format: PixelFormat::L8 } => Some(&bytes[y * width..(y + 1) * width]),
-            Pixels::Packed { bytes, format: PixelFormat::RGB24 } => Some(&bytes[y * width * 3..(y + 1) * width * 3]),
+    pub(crate) fn direct_pixels(&self, color: png::ColorType) -> Option<&[u8]> {
+        match (&self.pixels, color) {
+            (Pixels::Rgba(pixels), png::ColorType::Rgba) => Some(pixels),
+            (Pixels::Packed { bytes, format: PixelFormat::L8 }, png::ColorType::Grayscale)
+            | (Pixels::Packed { bytes, format: PixelFormat::RGB24 }, png::ColorType::Rgb) => Some(bytes),
             _ => None,
         }
+    }
+
+    pub(crate) fn direct_row(&self, y: usize) -> Option<&[u8]> {
+        let color = self.color_type();
+        let stride = self.size[0] * color.samples();
+        Some(&self.direct_pixels(color)?[y * stride..(y + 1) * stride])
     }
 
     #[inline]

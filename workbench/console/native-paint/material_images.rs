@@ -4,6 +4,8 @@
 mod budget;
 #[path = "material_stroke_patch.rs"]
 mod stroke_patch;
+mod orientation;
+pub(crate) use orientation::oriented_rows;
 
 use crate::asset_png::{stage_asset, Asset};
 use crate::document_png::encode_scanlines;
@@ -139,15 +141,11 @@ fn write_image(output: impl Write, image: &Image, color: ColorType, tags: ImageM
     info.icc_profile = tags.icc.filter(|icc| !icc.is_empty()).map(Cow::Owned);
     let channels = color.samples();
     encode_scanlines(info, output, |stream| {
+        if let Some(bytes) = image.direct_pixels(color) {
+            return oriented_rows(bytes, image.size, channels, orientation, |row| stream.write_all(row));
+        }
         let mut row = vec![0; width * channels];
         for y in 0..height {
-            if matches!(orientation, 1 | 4) && image.color_type() == color {
-                let [_, source_y] = source_coordinates(orientation, image.size, 0, y);
-                if let Some(bytes) = image.direct_row(source_y) {
-                    stream.write_all(bytes)?;
-                    continue;
-                }
-            }
             for (x, out) in row.chunks_exact_mut(channels).enumerate() {
                 let [sx, sy] = source_coordinates(orientation, image.size, x, y);
                 out.copy_from_slice(&image.pixel(sx, sy)[..channels]);

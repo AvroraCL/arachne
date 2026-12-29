@@ -116,15 +116,7 @@ fn encode(
             reader
                 .next_frame(&mut frame)
                 .map_err(std::io::Error::other)?;
-            let mut row = vec![0; width * step];
-            for y in 0..height {
-                for (x, pixel) in row.chunks_exact_mut(step).enumerate() {
-                    let [sx, sy] = source_coordinates(orientation, source, x, y);
-                    let i = (sy * source[0] + sx) * step;
-                    pixel.copy_from_slice(&frame[i..i + step]);
-                }
-                write(&row)?;
-            }
+            oriented_rows(&frame, source, step, orientation, &mut write)?;
         } else {
             let mut mirror = (orientation == 2).then(|| vec![0; width * step]);
             for _ in 0..height {

@@ -9,7 +9,7 @@ use crate::document_png::{encode_scanlines, open_photo_png, read_png_rgba};
 use crate::glb_image::{checked_size, Image, ImageMetadata};
 use crate::icc::{known_space, profile, profile_bytes, transform, Transform8};
 use crate::icc_upload::{output_mode, prepare_profile_upload, UPLOAD_LIMIT};
-use crate::material_images::{image_orientation, platform_format_error, source_coordinates, write_new};
+use crate::material_images::{image_orientation, oriented_rows, platform_format_error, source_coordinates, write_new};
 use crate::tiff_photo;
 use lcms2::{ColorSpaceSignature, InfoType, Locale, PixelFormat};
 use png::ColorType;
@@ -297,6 +297,11 @@ impl Photo {
         let input_step = self.input_format().bytes_per_pixel();
         let output_step = if out_gray { 1 } else { 4 };
         let rows = |stream: &mut dyn Write| {
+            if converter.is_none() {
+                if let Some(bytes) = image.direct_pixels(color) {
+                    return oriented_rows(bytes, image.size, color.samples(), orientation, |row| stream.write_all(row));
+                }
+            }
             let mut rgba = vec![[0u8; 4]; width];
             let mut input = vec![0u8; width * input_step];
             let mut converted = vec![0u8; width * output_step];
