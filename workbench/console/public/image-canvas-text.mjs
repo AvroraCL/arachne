@@ -12,8 +12,16 @@ const inside=point=>point.every(n=>n>=0&&n<=1);
 // groups. The text tool also accepts spaces between letters and paragraph lines.
 function textAt(state,point){
   if(!state.layers.some(layer=>layer.text))return null;
-  for(const {layer,visible,lockOwner} of layerTreeRows(state.layers)){
-    if(!layer.text||!visible||!layer.opacity)continue;
+  // Keep explicit editing in the Layers panel available. For canvas hits,
+  // inherit hidden ancestors just like an eye toggle, including zero opacity
+  // and a fully black mask without any strokes, gradient or bitmap.
+  const layers=state.layers.map(layer=>{
+    const hidden=layer.maskEnabled&&layer.maskBase===0&&(layer.maskDensity??1)===1&&
+      !layer.maskStrokes?.length&&!layer.maskGradient&&!layer.maskRaster;
+    return hidden||layer.opacity===0?{...layer,visible:false}:layer;
+  });
+  for(const {layer,visible,lockOwner} of layerTreeRows(layers)){
+    if(!layer.text||!visible)continue;
     const placement=imagePlacement(layer,state.assets);
     const target=placement&&warpPoint(layer.warp,placement.toLayer(point),true);
     if(target&&inside(target))return {layer,lockOwner};
