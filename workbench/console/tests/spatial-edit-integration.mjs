@@ -142,8 +142,9 @@ try{
   browser=await launchRenderBrowser({executablePath:process.env.ARACHNE_BROWSER,
     args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   console.log('Browser',browser.version());
-  page=await browser.newPage({viewport:{width:1480,height:940}});
-  page.setDefaultTimeout(20000);
+  const timeout=20000;
+  page=await browser.newPage({viewport:{width:1480,height:940},locale:'en-US'});
+  page.setDefaultTimeout(timeout);
   const errors=[],runs=[];
   page.on('pageerror',e=>{errors.push(e.message);console.error(e.message);});
   page.on('request',req=>{
@@ -177,6 +178,23 @@ try{
   const state=async name=>{
     await panel.locator('#status[data-state="'+name+'"]').waitFor();
   };
+  const hoverLanguage=async()=>{
+    // A newly attached sandbox can lose the first pointer move. Re-enter
+    // from a sibling so Chromium gets a fresh move. Never retry the toggle.
+    const hovered=panel.locator('#lang:hover');
+    const deadline=performance.now()+timeout;
+    const remaining=()=>Math.max(1,Math.ceil(deadline-performance.now()));
+    for(let windowMs=500;;windowMs*=2){
+      await el('lang').hover({timeout:remaining()});
+      try{
+        await hovered.waitFor({timeout:Math.min(windowMs,remaining())});
+        return;
+      }catch(error){
+        if(error.name!=='TimeoutError'||performance.now()>=deadline)throw error;
+      }
+      await el('load').hover({timeout:remaining()});
+    }
+  };
   const begin=async()=>{
     if(!await tab.isVisible())await viewport.locator('.model-sidebar-handle:visible').click();
     await tab.click();
@@ -185,11 +203,9 @@ try{
     console.log('Panel',await el('status').textContent(),await el('stats').textContent());
     assert.equal(await el('objects').inputValue(),'0');
     assert.equal(await el('status').getAttribute('data-state'),'');
-    if(await el('lang').textContent()==='中文'){
-      await el('lang').hover();
-      await panel.locator('#lang:hover').waitFor();
-      await click('lang');
-    }
+    assert.equal(await el('lang').textContent(),'中文');
+    await hoverLanguage();
+    await click('lang');
     await panel.locator('html[lang="zh-CN"] #lang').waitFor();
   };
   // Measure the real modal on both sides of the panel fetch. This exercises
@@ -263,7 +279,9 @@ try{
   await placeBox();await fill('sizeX',170);await fill('sizeY',130);await fill('sizeZ',80);await fill('tiltZ',15);
   await click('editTab');await fill('lift',8);await click('preview');await state('ready');
   await shot('02-preview-zh',dialog);await shot('03-workbench');
-  await click('lang');await shot('04-preview-en',dialog);
+  await click('lang');
+  await panel.locator('html[lang="en"] #lang').waitFor();
+  await shot('04-preview-en',dialog);
   const count=runs.length;
   page.once('dialog',d=>d.accept());
   await click('apply');await state('done');
