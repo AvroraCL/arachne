@@ -1,3 +1,4 @@
+import {selectionPage} from './uv-edit-scope.mjs';
 import {uvBounds} from './uv-topology.mjs';
 
 export function markingLabel(selected,set){
@@ -56,6 +57,10 @@ function paintFrames(mesh,mode,selected,vertices,paint){
 
 export function markingRegions(mesh,mode,selected,vertices,paint){
   if(!vertices.size)return [];
+  // The marking tool writes one shared 0–1 mask. Never crop a mixed
+  // selection to the remaining part of 1001 and offer that as the target.
+  if(!paint&&selectionPage(mesh,vertices)!==1001)
+    throw Error('参数化图形仅支持涂装 UV 1 的瓦片 1001，请只选择 1001 内的区域');
   const regions=paint?paintFrames(mesh,mode,selected,vertices,paint):
     (mode===3?[...selected].map(i=>mesh.groups[3][i]):[vertices]).map(ids=>{
       const {center:[x,y],width:w,height:h}=uvBounds(mesh.points,ids);

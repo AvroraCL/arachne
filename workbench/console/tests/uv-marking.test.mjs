@@ -26,3 +26,11 @@ test('UV markings never span unrelated paint islands, missing geometry, ambiguou
   assert.throws(()=>frame(0,[0,1,2],{...paint,islands:[0,0]},{...part,corners:[0,1,2,0,4,5]}),/UV 1/);
   assert.throws(()=>frame(3,[0],{...paint,vertices:paint.vertices.map(([u,v])=>[u+1,v])}),/1001/);
 });
+
+test('primary marking rejects mixed tiles instead of clipping the selection into 1001',()=>{
+  const shifted={...part,vertices:part.vertices.map(([u,v],i)=>i<3?[u,v]:[u+1,v-1])};
+  for(const [mode,ids] of [[3,[0,1]],[3,[1]],[2,[0,1]],[0,[0,1,3,4,5]]])
+    assert.throws(()=>frame(mode,ids,null,shifted),/1001/);
+  assert.deepEqual(frame(2,[0],null,shifted),[[0,0,.5,.5]]);
+  assert.deepEqual(frame(3,[1]),[[.5,.5,1,1]]);
+});
