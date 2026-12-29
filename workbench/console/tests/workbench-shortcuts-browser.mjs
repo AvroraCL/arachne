@@ -114,6 +114,18 @@ try{
     }else assert.deepEqual(written,[],action);
   }
   await page.evaluate(()=>showKeys());
+  const selectBox=async(from,to,modifier)=>{
+    const x=n=>box.x+box.width*(.06+(n-1)/8)/1.12;
+    if(modifier)await page.keyboard.down(modifier);
+    await page.mouse.move(x(from),box.y+31);await page.mouse.down();
+    await page.mouse.move(x(to),box.y+55,{steps:3});await page.mouse.up();
+    if(modifier)await page.keyboard.up(modifier);
+    return page.evaluate(()=>[...session.selection].map(id=>JSON.parse(id)[2]));
+  };
+  assert.deepEqual(await selectBox(0.7,2),[1]);
+  assert.deepEqual(await selectBox(8,9.3,'Shift'),[1,9]);
+  assert.deepEqual(await selectBox(0.7,2,process.platform==='darwin'?'Meta':'Control'),[9]);
+  assert.deepEqual(await page.evaluate(()=>commands.splice(0)),[]);
   // Cancelling a drag must restore the old cursor and selection, even if
   // clicking a different diamond initially moved the cursor to its frame.
   const selected=await page.evaluate(()=>{

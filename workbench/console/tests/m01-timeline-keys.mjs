@@ -66,4 +66,14 @@ await withUVBrowser(async({base,project,page,until})=>{
   assert.ok(await fps.isVisible());
   assert.equal((await read()).revision,initial.revision);
   console.log('PASS M-01 timeline navigation, cancel playback, pause, deselect, safe deletion and text focus');
+  const box=await sheet.boundingBox(),y=box.y+42;
+  const x=n=>box.x+((n-1)/119+.06)/1.12*box.width;
+  const frames=async()=>((await read()).paint.animation?.tracks||[]).flatMap(t=>t.keys.map(k=>k.frame));
+  await sheet.hover();await sheet.focus();
+  await press('a');
+  await page.mouse.click(x(12),y);
+  await press('Delete');
+  await until(async()=>writes.length&&(await read()).revision>initial.revision,'删除单一关键帧');
+  assert.deepEqual(await frames(),[1,39]);
+  console.log('PASS single click isolates the hit key before deletion');
 });

@@ -54,7 +54,7 @@ Use the editor-type button at the top left of any area to choose UV 编辑器 or
 
 **Individual channels**　Expand a track and use the diamond beside a value to key or remove that channel. The red dot enables automatic keying for edited fields and object handles. In the viewport, use `G`, `R` or `S` to show move, rotation or scale handles. Drag to edit and press `Esc` to hide. M mutes a track, S solos it and the padlock prevents edits.
 
-**Retiming**　Shift-click or Shift-drag to select keys. Drag selected keys together or use Ctrl/Cmd+C and Ctrl/Cmd+V to paste at the playhead. Edit (编辑) offers offsets and time scaling around the current frame. Conflicting edits are rejected together. The graph overlays related axes. Pick a component and key, then choose automatic smoothing or manual Bézier in Edit to adjust the handles.
+**Retiming**　Drag the ruler to scrub. Drag in empty space to box-select, hold Shift to add or Ctrl/Cmd to subtract. Click a diamond to isolate it, or drag a selected diamond to move the selection. Use Ctrl/Cmd+C and Ctrl/Cmd+V to paste at the playhead. Edit (编辑) offers offsets and time scaling around the current frame. Conflicting edits are rejected together. The graph overlays related axes. Pick a component and key, then choose automatic smoothing or manual Bézier in Edit to adjust the handles.
 
 **Preview and cuts**　Edit sets a playback range without trimming the export. Press `M` to name a marker. A bound camera shot holds from its marker until the next cut. Remove the binding to restore the camera curve.
 

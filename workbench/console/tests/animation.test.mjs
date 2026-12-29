@@ -2,11 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {fitWindow,frameWindow,moveWindow} from '../public/animation-sheet.mjs';
-import {channelKey,arrangeKeys,splitKeys,keyId} from '../public/animation-keys.mjs';
+import {channelKey,arrangeKeys,splitKeys,keyId,markKey} from '../public/animation-keys.mjs';
 import {applyProjectRender,sampleAnimation,animationFrames,animationCurve,restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
 import {drawPose,animatedLights} from '../public/animation-view.mjs';
 import {keyed,blankClip} from '../public/animation-session.mjs';
 import {leaves,workspacePreset} from '../public/workspace-state.mjs';
+
+test('subtracting a component preserves its selected siblings and respects sparse channels',()=>{
+  const t={kind:'object',target:'*'},key={frame:7,channels:[0,2],values:[1,2,3]};
+  const set=new Set([keyId(t,7)]);
+  markKey(set,{t,key,axis:0},'toggle');
+  assert.deepEqual([...set],[keyId(t,7,2)]);
+  markKey(set,{t,key},'add');
+  assert.deepEqual([...set],[keyId(t,7)]);
+  markKey(set,{t,key,axis:2},'subtract');
+  assert.deepEqual([...set],[keyId(t,7,0)]);
+  markKey(set,{t,key},'subtract');
+  assert.equal(set.size,0);
+});
 
 test('timeline navigation preserves fractional anchors beyond both clip edges',()=>{
   const clip={start:1,end:121};

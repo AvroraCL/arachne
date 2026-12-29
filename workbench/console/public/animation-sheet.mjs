@@ -1,7 +1,7 @@
 import {bindGesture,recordedGesture} from './ui-gesture.mjs';
 import {mountWaveform} from './animation-wave.mjs';
 import {snapFrame} from './animation-edit.mjs';
-import {hasChannel,keyId} from './animation-keys.mjs';
+import {hasChannel,keyId,markKey} from './animation-keys.mjs';
 import {animationCurve} from './paint-delivery-options.mjs';
 import {same,labels} from './animation-session.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
@@ -193,7 +193,7 @@ export function mountSheet(ctx,s,groups){
         }
       }
       if(!visible(a.frame))continue;
-      diamond(x0,low,selected(t,a.frame));points.push({t,px:x0,py:low,n:a.frame});
+      diamond(x0,low,selected(t,a.frame));points.push({t,key:a,px:x0,py:low,n:a.frame});
     }
     g.restore();
   }
@@ -226,7 +226,7 @@ export function mountSheet(ctx,s,groups){
     for(const [j,k] of keys.entries()){
       if(!visible(k.frame))continue;
       const px=x(k.frame),py=y(k.values[component]);
-      points.push({t,px,py,n:k.frame,scalar,axis:component,initial:k.values[component]});
+      points.push({t,key:k,px,py,n:k.frame,scalar,axis:component,initial:k.values[component]});
       if(k.frame===s.frame&&(k.curves?.[component]?.mode??k.interpolation)==='bezier'){
         for(const [side,neighbor] of [['left',keys[j-1]],['right',keys[j+1]]]){
           if(!neighbor)continue;
@@ -403,7 +403,7 @@ export function mountSheet(ctx,s,groups){
       }
       for(const k of t.keys){
         if(!visible(k.frame))continue;
-        const px=x(k.frame);points.push({px,py,n:k.frame,t,axis:t.axis});
+        const px=x(k.frame);points.push({px,py,n:k.frame,key:k,t,axis:t.axis});
         const marked=selected(t,k.frame);
         if(marked&&drag?.n!=null&&drag.next!==drag.n){
           g.globalAlpha=.32;diamond(px,py,false);g.globalAlpha=1;
@@ -519,27 +519,30 @@ export function mountSheet(ctx,s,groups){
     if(pt){
       if(pt.t.locked){s.seek(pt.n);return;}
       const id=keyId(pt.t,pt.n,pt.axis);
-      let set=new Set(s.selection);
       if(e.shiftKey){
-        if(set.has(id))set.delete(id);else set.add(id);
+        const set=new Set(s.selection);
+        markKey(set,pt,'toggle');
         s.setSelection(set);return;
       }
-      if(!set.has(id))s.setSelection(new Set([id]));
-      drag={...pt,pointer,before,next:pt.n};
+      // Defer collapsing an existing selection until release. A drag
+      // moves the selection, a plain click isolates the hit key.
+      const collapse=s.selection.has(id)||s.selection.has(keyId(pt.t,pt.n));
+      if(!collapse)s.setSelection(new Set([id]));
+      drag={...pt,pointer,before,next:pt.n,collapse:collapse?id:null,down:[px,py]};
       if(recordedGesture){drag.keyPath=[[0,pt.n]];drag.started=performance.now();}
       if(!same(pt.t,s.current))s.select(pt.t.kind,pt.t.target);
       s.seek(pt.n);
       if(drag)drag.origin=dragOrigin();
     }else{
-      if(py>=top&&(e.shiftKey||e.ctrlKey||e.metaKey)){
-        drag={pointer,box:[px,py,px,py],base:e.shiftKey?s.selection:[]};return;
+      if(py>=top){
+        const subtract=e.ctrlKey||e.metaKey;
+        drag={pointer,box:[px,py,px,py],origin:dragOrigin(),subtract,extend:e.shiftKey||subtract};
+        return;
       }
       s.setSelection(new Set());
-      const t=py>=top&&!graph&&tracks[Math.floor((py-top+list.scrollTop)/row)];
       const frame=inverse(px);
       drag={pointer,before};
       if(recordedGesture){drag.startTime=performance.now();drag.path=[[0,frame]];}
-      if(t&&!same(t,s.current))s.select(t.kind,t.target);
       s.seek(frame);
       if(drag?.path)drag.path[0][1]=s.frame;
     }
@@ -556,6 +559,10 @@ export function mountSheet(ctx,s,groups){
     if(drag.strip){
       drag.start=clamp(drag.strip.start+Math.round((e.offsetX-drag.px)/span),0,100000);
       draw();return;
+    }
+    if(drag.down){
+      if(Math.hypot(e.offsetX-drag.down[0],e.offsetY-drag.down[1])<3)return;
+      drag.down=null;
     }
     if(drag.box){drag.box.splice(2,2,e.offsetX,e.offsetY);draw();return;}
     if(drag.side){
@@ -597,10 +604,22 @@ export function mountSheet(ctx,s,groups){
       s.write({...s.clip,strips:s.clip.strips.map(o=>o===old.strip?{...o,start:old.start}:o)});
     }
     if(old?.box){
-      const [a,b,c,d]=old.box,set=new Set(old.base);
-      for(const p of points)if(!p.t.locked&&(p.px-a)*(p.px-c)<=0&&(p.py-b)*(p.py-d)<=0)set.add(keyId(p.t,p.n,p.axis));
-      s.setSelection(set);
+      const [a,b,c,d]=old.box;
+      if(Math.hypot(c-a,d-b)<3){
+        if(!old.extend){
+          const t=!graph&&tracks[Math.floor((b-top+list.scrollTop)/row)];
+          s.setSelection(new Set());
+          if(t&&!same(t,s.current))s.select(t.kind,t.target);
+          s.seek(inverse(a));
+        }
+      }else{
+        const set=new Set(old.extend?s.selection:[]);
+        for(const p of points)if(!p.t.locked&&(p.px-a)*(p.px-c)<=0&&(p.py-b)*(p.py-d)<=0)
+          markKey(set,p,old.subtract?'subtract':'add');
+        s.setSelection(set);
+      }
     }
+    if(old?.down&&old.collapse)s.setSelection(new Set([old.collapse]));
     if(old?.ease)s.changeKey({ease:old.ease});
     if(old?.side&&old.handle){
       const curves={...s.key().curves};

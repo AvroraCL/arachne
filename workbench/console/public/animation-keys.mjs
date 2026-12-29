@@ -6,6 +6,19 @@ export const indices=k=>k.channels??k.values.map((_,i)=>i);
 export const hasChannel=(k,i)=>i==null||!k.channels||k.channels.includes(i);
 export const keyId=(t,n,i)=>JSON.stringify([t.kind,t.target,n,i??null]);
 const trackId=t=>t.kind+'/'+t.target;
+// A collapsed row represents all keyed axes. Subtracting one child from
+// a fully selected row must keep the other channels editable.
+export function markKey(set,{t,key,axis},mode){
+  const whole=keyId(t,key.frame),part=keyId(t,key.frame,axis);
+  const remove=mode==='subtract'||mode==='toggle'&&(set.has(whole)||set.has(part));
+  if(axis==null){
+    for(const i of indices(key))set.delete(keyId(t,key.frame,i));
+    if(remove)set.delete(whole);else set.add(whole);
+  }else if(remove){
+    if(set.delete(whole))for(const i of indices(key))if(i!==axis)set.add(keyId(t,key.frame,i));
+    set.delete(part);
+  }else if(!set.has(whole))set.add(part);
+}
 export function editTrack(clip,target){
   const tracks=clip.tracks.slice(),i=tracks.findIndex(t=>trackId(t)===trackId(target));
   if(i!==-1)tracks[i]={...tracks[i],keys:tracks[i].keys.slice()};
