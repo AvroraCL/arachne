@@ -155,4 +155,27 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   assert.ok(await select('ink').isVisible());
   assert.equal((await read()).revision,unlocked.revision);
   console.log('PASS M-01 790 px large-thumbnail mask rename leaves enough room for a Chinese layer name');
+
+  await page.setViewportSize({width:1570,height:940});
+  const text=ed.locator('textarea[aria-label="画布文字"]');
+  await select('free').click();await canvas.press('t');await canvas.click();
+  await text.fill('蒙版前草稿');await mask.click();
+  await text.waitFor({state:'hidden',timeout:6000});
+  const written=await changed(unlocked.revision);
+  await until(async()=>await mask.getAttribute('aria-pressed')==='true','文字提交后激活蒙版');
+  const added=written.paint.imageDocuments.first.layers.find(l=>l.text?.content==='蒙版前草稿');
+  assert.ok(added&&!added.parentId);
+  assert.deepEqual(layer(written,'ink'),layer(unlocked,'ink'));
+  assert.deepEqual(written.paint.imageDocuments.second,unlocked.paint.imageDocuments.second);
+  await select(added.id).dblclick();await text.fill('');
+  await mask.click({modifiers:['Alt']});
+  await ed.getByText('请输入文字，或按 Esc 保留原文字').waitFor({timeout:3000});
+  assert.equal(await mask.getAttribute('aria-pressed'),'false');
+  assert.ok(await text.evaluate(el=>document.activeElement===el));
+  await text.press('Escape');
+  assert.equal((await read()).revision,written.revision);
+  await canvas.press(mod+'+z');
+  const reverted=await changed(written.revision);
+  assert.deepEqual(reverted.paint.imageDocuments,unlocked.paint.imageDocuments);
+  console.log('PASS M-01 switching to a mask commits text to the source layer stack and respects failed validation');
 });

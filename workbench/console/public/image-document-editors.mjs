@@ -3027,17 +3027,19 @@ export function createImagePanel(type,ctx){
     completedAction=text;clearTimeout(feedbackTimer);updateBatchFeedback();
     feedbackTimer=setTimeout(()=>{completedAction='';updateBatchFeedback();},3500);
   }
-  function selectRow(item,event){
+  function commitTextBeforeSelection(item,resume){
     const pending=ctx.commitCanvasText?.();
-    if(pending){
-      const origin=imageSelectionOrigin(project);
-      void pending.then(ok=>{
-        if(!ok||project.document?.id!==origin.id||project.imageContext?.documentId!==origin.documentId)return;
-        const updated=currentDocument(project)?.layers.find(layer=>layer.id===item.id);
-        if(updated)selectRow(updated,event);
-      });
-      return;
-    }
+    if(!pending)return false;
+    const origin=imageSelectionOrigin(project);
+    void pending.then(ok=>{
+      if(!ok||disposed||project.document?.id!==origin.id||project.imageContext?.documentId!==origin.documentId)return;
+      const updated=currentDocument(project)?.layers.find(layer=>layer.id===item.id);
+      if(updated)resume(updated);
+    });
+    return true;
+  }
+  function selectRow(item,event){
+    if(commitTextBeforeSelection(item,updated=>selectRow(updated,event)))return;
     if(event.shiftKey&&selectionAnchor){
       const from=renderedRows.findIndex(row=>row.layer.id===selectionAnchor),to=renderedRows.findIndex(row=>row.layer===item);
       if(from>=0&&to>=0){
@@ -3435,6 +3437,9 @@ export function createImagePanel(type,ctx){
   function selectLayerMask(item,origin=imageSelectionOrigin(project),{inspect=false,reveal=true}={}){
     if(!item)return;
     const hasMask=hasImageLayerMask(item);
+    if(hasMask&&commitTextBeforeSelection(item,updated=>{
+      if(hasImageLayerMask(updated))selectLayerMask(updated,undefined,{inspect,reveal});
+    }))return;
     if(!hasMask&&(ctx.busy?.()||layerLockOwner(currentDocument(project).layers,item)))return;
     void run(async()=>{
       const selection=hasMask?null:await selectionForMask(origin);
