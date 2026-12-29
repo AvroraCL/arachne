@@ -16,8 +16,15 @@ type Material = HashMap<String, String>;
 pub(crate) type Attachments = HashMap<String, PathBuf>;
 
 fn name_key(name: &str) -> String {
-    name.trim().trim_matches('"').rsplit(['\\', '/']).next().unwrap_or("")
-        .nfc().default_case_fold().collect()
+    // Exporters quote either the whole reference or just the basename.
+    // Only remove paired delimiters so apostrophes in names survive.
+    fn unquote(text: &str) -> &str {
+        ['"', '\''].into_iter()
+            .find_map(|quote| text.strip_prefix(quote)?.strip_suffix(quote))
+            .unwrap_or(text)
+    }
+    let base = unquote(name.trim()).rsplit(['\\', '/']).next().unwrap_or("");
+    unquote(base).nfc().default_case_fold().collect()
 }
 
 pub(crate) fn attachment_paths(files: impl IntoIterator<Item = (String, PathBuf)>) -> Result<Attachments> {
@@ -100,10 +107,11 @@ pub(crate) fn read_materials(
 
 fn load_map(reference: Option<&str>, files: &Attachments) -> Result<Option<Image>> {
     let Some(reference) = reference.filter(|value| !value.is_empty()) else { return Ok(None); };
+    // Looking up a basename first would silently drop options before a directory.
+    if reference.starts_with('-') && reference.contains(char::is_whitespace) {
+        return Err("MTL 贴图选项暂不能转换，请改用普通图片引用或关闭「保留源贴图」".into());
+    }
     let Some(path) = files.get(&name_key(reference)) else {
-        if reference.starts_with('-') {
-            return Err("MTL 贴图选项暂不能转换，请改用普通图片引用或关闭「保留源贴图」".into());
-        }
         return Err(format!("缺少贴图「{reference}」，请连同 OBJ 一起选择，或关闭「保留源贴图」").into());
     };
     let file = fs::read(path)?;

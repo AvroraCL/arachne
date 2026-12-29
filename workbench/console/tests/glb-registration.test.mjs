@@ -374,6 +374,12 @@ test('OBJ retains the first MTL and texture when the next library has a director
   assert.equal(convert('my dir/base.mtl',3).images.length,1);
   assert.throws(()=>convert('missing.mtl dir/顶层.mtl',4),/缺少 MTL「missing\.mtl」/);
   assert.equal(convert('dir/"base.mtl"',5).images.length,1);
+  for(const [i,texture] of ['Images/"车 身.png"', "Images/'车 身.png'", 'Images\\"车 身.png"'].entries()){
+    write('first','newmtl Body\nmap_Kd '+texture+'\n');
+    assert.equal(convert('base.mtl',6+i).images.length,1);
+  }
+  write('first','newmtl Body\nmap_Kd -s 2 2 1 Images/车 身.png\n');
+  assert.throws(()=>convert('base.mtl',9),/MTL 贴图选项/);
 });
 
 function importObjFixture(t,lines,{upAxis='y',attachments=[]}={}){
