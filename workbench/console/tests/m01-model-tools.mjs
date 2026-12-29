@@ -48,11 +48,19 @@ await withUVBrowser(async({base,project,page,until})=>{
   await canvas.click({button:'right'});assert.equal((await commit).postDataJSON().operation.factor,.5);
   await hud.waitFor({state:'hidden',timeout:15000});await until(()=>ready.isEnabled(),'环切完成');
   await area.locator('.mesh-redo').waitFor({timeout:3000});
+  if(process.env.ARACHNE_MESH_PROOF){
+    await canvas.press('F9');
+    await area.screenshot({path:process.env.ARACHNE_MESH_PROOF+'-loop-redo.png'});
+    await key('Escape');
+  }
   console.log('PASS M-01 right-click centers loop');
   await canvas.press('3');await canvas.click();await canvas.press('e');await hud.waitFor({timeout:3000});
   const before=await hud.textContent();
+  const axis=area.locator('.vp-axis').first();
+  const orientation=await axis.screenshot();
   await page.mouse.down({button:'middle'});await move(.57,.45);await page.mouse.up({button:'middle'});
   assert.equal(await hud.textContent(),before);
+  assert.notDeepEqual(await axis.screenshot(),orientation,'middle drag rotates the viewport');
   await key('Escape');
   console.log('PASS M-01 orbit preserves extrusion');
 });

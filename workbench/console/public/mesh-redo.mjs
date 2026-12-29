@@ -16,7 +16,7 @@ export function createMeshRedo(stage,signal,{origin,request,preview,focus},editT
   function handle(text){
     close();context=origin();
     panel=document.createElement('details');
-    panel.className='mesh-redo';
+    panel.className='mesh-redo';panel.tabIndex=-1;
     panel.setAttribute('aria-label','调整上次操作');
     const title=document.createElement('summary');
     title.textContent=text;title.title='调整上次操作 (F9)';
@@ -56,6 +56,7 @@ export function createMeshRedo(stage,signal,{origin,request,preview,focus},editT
       input.type==='checkbox'?input.checked:input.valueAsNumber/k]))});
     current.ontoggle=()=>{if(!current.open&&current===panel){reset();form.reset();status.textContent='';}};
     form.oninput=()=>{
+      if(submit.disabled||current!==panel)return;
       reset();status.textContent='';
       if(!form.checkValidity())return;
       const token=version,operation=values();
@@ -75,6 +76,7 @@ export function createMeshRedo(stage,signal,{origin,request,preview,focus},editT
       }catch(error){status.textContent=error.message;submit.disabled=false;}
     };
     current.onkeydown=e=>{
+      if(e.defaultPrevented)return;
       e.stopPropagation();
       if(e.key==='Escape'){e.preventDefault();current.open=false;focus();}
     };
@@ -86,6 +88,6 @@ export function createMeshRedo(stage,signal,{origin,request,preview,focus},editT
   return {close,sync,show,transform,available:()=>!!panel,expand(){
     if(!panel)return false;
     if(!panel.querySelector('form'))return false;
-    panel.open=true;panel.querySelector('input').focus({preventScroll:true});return true;
+    panel.open=true;panel.focus({preventScroll:true});return true;
   }};
 }

@@ -562,7 +562,7 @@ export function registerAreaEditors(registry,bridge){
         status.textContent=type==='bevel'?'请先选择边、面或相连的顶点':'请先选择要编辑的面';
         return;
       }
-      redoPanel.close();meshGesture.start(type,op,lastPointer);
+      redoPanel.close();lastPanel.close();meshGesture.start(type,op,lastPointer);
     }
     stage.addEventListener('pointerdown',event=>{
       if(mode!=='edit'||event.button!==0||!event.altKey||!event.target.matches('canvas')||bridge.busy())return;
