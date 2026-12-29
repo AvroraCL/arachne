@@ -1,3 +1,4 @@
+import {createMeshRedo} from './mesh-redo.mjs';
 import {modelRecoveryNotice} from './model-compatibility.mjs';
 import {layerRail,libraryRail} from './property-rail.mjs';
 import {openInlineForm} from './popup-position.mjs';
@@ -516,7 +517,8 @@ export function registerAreaEditors(registry,bridge){
     const meshDialog=createMeshOperationDialog(meshHooks);
     const modifierStack=createModifierStack({...meshHooks,signal,origin:project.origin,
       edit:(context,items,index)=>meshDialog.open(null,context,items,index)});
-    const meshGesture=createMeshInteraction({...meshHooks,tools:ctx.tools,view,origin:project.origin,
+    const redoPanel=createMeshRedo(stage,signal,{...meshHooks,origin:project.origin},adjustLast);
+    const meshGesture=createMeshInteraction({...meshHooks,onApplied:redoPanel.show,tools:ctx.tools,view,origin:project.origin,
       hoverEdge:event=>modeler.hoverEdge(event),frame:op=>modeler.gestureFrame(op),
       onAction(action){if(action!==meshAction){meshAction=action;syncActionHints();}},
       feedback:meshFeedback});
@@ -529,7 +531,7 @@ export function registerAreaEditors(registry,bridge){
         status.textContent=type==='bevel'?'请先选择边、面或相连的顶点':'请先选择要编辑的面';
         return;
       }
-      meshGesture.start(type,op,lastPointer);
+      redoPanel.close();meshGesture.start(type,op,lastPointer);
     }
     stage.addEventListener('pointerdown',event=>{
       if(mode!=='edit'||event.button!==0||!event.altKey||!event.target.matches('canvas')||bridge.busy())return;
@@ -543,7 +545,8 @@ export function registerAreaEditors(registry,bridge){
     const lastPanel=transformPanel(stage,signal,()=>meshHooks.focus());
     function adjustLast(){
       const operation=!project.sceneElement&&modeler.editableTransform();
-      if(operation)lastPanel.open(operation);
+      if(operation){redoPanel.close();lastPanel.open(operation);}
+      else if(redoPanel.expand())return;
       else void openMesh(null);
     }
     const openMesh=async op=>{
@@ -690,7 +693,7 @@ export function registerAreaEditors(registry,bridge){
         {label:'形变与简化',icon:'smooth',children:meshActions(['geometryNodes','autoBevel','decimate','curveDeform','shrinkwrap'])},
         ...meshActions(['bisect','knifeProject','solidify','mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel','autoQuad'])
       ]),null,{label:'拓扑检查',icon:'search',enabled:modelState?.selectedIds?.length===1&&!bridge.busy(),run:checkTopology},
-      deletionAction(),null,{label:'调整上次操作',icon:'lastOperation',shortcut:'F9',enabled:!!modeler.editableTransform(),run:adjustLast},
+      deletionAction(),null,{label:'调整上次操作',icon:'lastOperation',shortcut:'F9',enabled:redoPanel.available()||!!modeler.editableTransform(),run:adjustLast},
       {label:'修改器堆栈',icon:'layers',enabled:project.document?.source.format==='glb'&&modelState?.activeId>=0&&modelState?.activeId!=null&&!bridge.busy(),
         run:()=>modifierStack.open(modelState.activeId,modelState.sceneItems)},
       {label:'建模操作栈',icon:'layers',enabled:project.document?.source.format==='glb',run:()=>openMesh(null)}
@@ -1253,7 +1256,7 @@ export function registerAreaEditors(registry,bridge){
       sidebar?.sync();
       syncRenderPreview();
       if(next.binding){lastScene=next;if(!project.scene||project.scene.owner===ctx.areaId)publishScene();}
-    },{signal,symmetry:()=>mirrorEdit,autoWeld:()=>merge&&!mergeButton.hidden&&!mergeButton.disabled,
+    },{signal,showTransform:redoPanel.transform,symmetry:()=>mirrorEdit,autoWeld:()=>merge&&!mergeButton.hidden&&!mergeButton.disabled,
       display:displayMode=>bridge.editMesh(project.origin(),{preview:true,displayMode}),
       refine:operation=>bridge.editMesh(project.origin(),{operation},doc=>modeler.reselectMesh(doc)),
       weld:(operation,revision)=>bridge.editMesh(project.origin(),{operation,weldStart:revision}),
@@ -1832,7 +1835,7 @@ export function registerAreaEditors(registry,bridge){
       if(next!==mode&&mode==='view'&&viewport.pickedSurface()){viewport.select(null);project.notifyView('surfacePick');}
       if(modeler.isDragging()||painter.isEditing()){modes.value=mode;syncSelectMenu(modes);return;}
       marks.cancel();marquee.cancel();viewportMenu.close();snapping.close();proportional.close();cursorMenu.close();selectionMenu.close();viewMenu.close();addMenu.close();meshMenu.close();
-      if(mode!==next){lastPanel.close();weld.close();moveMenu?.close();}
+      if(mode!==next){redoPanel.close();lastPanel.close();weld.close();moveMenu?.close();}
       modeGeneration++;mode=next;modes.value=next;picking=false;pickerMessage='';syncSelectMenu(modes);painter.setMode(['paint','mask','fill','place'].includes(mode)?mode:'orbit');
       if(view.dataset.state==='ready'){
         if(['object','edit','sculpt','retopo'].includes(mode)){modeler.open(viewport.modelingContext(),project.document.id);modeler.setMode(mode==='retopo'?'sculpt':mode);modeler.setElement(selectedElement);modeler.setTool(tool.value);modeler.setOrientation(orientation.value);modeler.setPivot(transformPivot.value);}
@@ -1884,6 +1887,7 @@ export function registerAreaEditors(registry,bridge){
     }
     async function sync(reselect=false){
       const doc=project.document;if(disposed||!doc)return;
+      redoPanel.sync(doc);
       createPaintLayer.disabled=!bridge.canAddMaterialLayer();
       const picked=mode==='view'&&viewport.pickedSurface();
       const label='＋ 材质绘制层';

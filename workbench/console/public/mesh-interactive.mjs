@@ -111,7 +111,7 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
       try{
         const op=operation();
         saving=true;version++;clearTimeout(timer);drop();feedback.textContent=feedback.title='正在应用'+meshLabels[type];
-        await request(context,{operation:op});finish();onApplied?.(op,context);
+        const result=await request(context,{operation:op});finish();onApplied?.(op,result);
       }catch(error){
         if(!valid())return finish();
         saving=false;message=error.message;draw();

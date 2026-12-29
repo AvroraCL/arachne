@@ -1611,6 +1611,7 @@ export function createPaintModeling(report, project = {}) {
   }
 
   function rememberTransform(frame,step){
+    if(!project.signal?.aborted)project.showTransform?.(frame.kind);
     lastTransform={...frame,step,selectionVersion,mode,key:storageKey,revision:project.read?.()?.revision};
   }
   function editableTransform(){
