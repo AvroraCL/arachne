@@ -231,3 +231,41 @@ mod tests {
         assert_eq!(bounds, [[-1., 0., 0.], [1., 1., 0.]]);
     }
 }
+
+/// Each input index represents one selected topological vertex, after seam aliases.
+/// # Safety
+/// links contains n pairs, labels has room for count disjoint u32 values.
+#[no_mangle]
+pub unsafe extern "C" fn model_origin_groups(
+    links: *const [u32; 2],
+    n: usize,
+    labels: *mut u32,
+    count: usize,
+) -> bool {
+    let ids = slice::from_raw_parts_mut(labels, count);
+    for (i, id) in ids.iter_mut().enumerate() {
+        *id = i as u32;
+    }
+    for &[a, b] in slice::from_raw_parts(links, n) {
+        if a as usize >= count || b as usize >= count {
+            return false;
+        }
+        let x = root(ids, a as usize);
+        let y = root(ids, b as usize);
+        ids[x.max(y)] = x.min(y) as u32;
+    }
+    for i in 0..count {
+        ids[i] = root(ids, i) as u32;
+    }
+    true
+}
+
+#[test]
+fn individual_origins_keep_disconnected_and_isolated_picks() {
+    let edges = [[2, 1], [3, 5], [0, 2]];
+    let mut groups = [0; 6];
+    assert!(unsafe {
+        model_origin_groups(edges.as_ptr(), edges.len(), groups.as_mut_ptr(), groups.len())
+    });
+    assert_eq!(groups, [0, 0, 0, 3, 4, 3]);
+}

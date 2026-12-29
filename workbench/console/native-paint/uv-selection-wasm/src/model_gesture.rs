@@ -609,3 +609,20 @@ pub(super) fn update_model_pointer(
         }
     };
 }
+
+/// Conjugate a world delta around each offset from the original shared pivot.
+/// # Safety
+/// offsets and out are disjoint arrays of count points and matrices respectively.
+#[no_mangle]
+pub unsafe extern "C" fn model_origin_deltas(
+    delta: &Matrix,
+    offsets: *const Point,
+    out: *mut Matrix,
+    count: usize,
+) {
+    let delta = transpose(*delta);
+    let offsets = from_raw_parts(offsets, count);
+    for (matrix, &offset) in from_raw_parts_mut(out, count).iter_mut().zip(offsets) {
+        *matrix = transpose(about(offset, delta));
+    }
+}
