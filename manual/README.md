@@ -14,6 +14,7 @@ python3 -m http.server 8784 --bind 127.0.0.1 --directory public
 
 - 在 `zh/` 和 `en/` 同步编辑 Markdown。每篇从一个一级标题开始，接简介和二级标题。章节顺序决定锚点编号。新增章节时同步更新 `src/main.rs` 中的导航与分组。
 - 已发布内容与开发版共用正文。尚未发布的变更用版本条件处理，用 `{{development}}` 标出仅开发版可见的后续章节。快捷键表第五项为 true 的条目仅用于开发版。
+- 同一章节的局部差异可以分行写成 `{{release 0.4.0}}`、该版本正文、`{{otherwise}}`、新正文、`{{/release}}`。切换正式版后会采用新正文。中英文请同步更新并移除过期分支。
 - `operations.json` 是 CLI 示例的唯一来源。用副本检查命令和回执后再更新。每版生成全文索引、Markdown、`llms.txt` 与操作描述。
 - `zh/teaching.md` 与 `en/teaching.md` 供智能体直接阅读。两版的 `teaching.json` 和 `arachne ui guide --json` 由同一份 Rust 代码生成，首个 JSON 代码块会成为可下载的 `demo.json`。修改时请用 M-01 副本执行该示例，并重新构建 CLI。
 - `screens/` 原图来自仓库示例 M-01 和 R17 的工作台截图。R17 两张图使用同一机位和不同面漆颜色。

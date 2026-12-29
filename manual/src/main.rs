@@ -147,6 +147,39 @@ fn asset_version(bytes: &[u8]) -> String {
     h.write(bytes);
     format!("{:016x}", h.finish())
 }
+// Inline alternatives keep a shared chapter (including later sections) in
+// both editions. A version bump automatically selects the newer wording.
+fn edition_text(source: &str, release: Option<&str>) -> String {
+    let mut text = String::with_capacity(source.len());
+    let mut block = None;
+    for line in source.split_inclusive('\n') {
+        let tag = line.trim_end();
+        if let Some(version) = tag
+            .strip_prefix("{{release ")
+            .and_then(|s| s.strip_suffix("}}"))
+        {
+            assert!(
+                block.is_none() && !version.is_empty(),
+                "invalid release block"
+            );
+            block = Some((release == Some(version), false));
+        } else if tag == "{{otherwise}}" {
+            let (matches, changed) = block.expect("otherwise outside release block");
+            assert!(!changed, "repeated otherwise");
+            block = Some((matches, true));
+        } else if tag == "{{/release}}" {
+            assert!(
+                matches!(block.take(), Some((_, true))),
+                "missing release alternative"
+            );
+        } else if block.is_none_or(|(matches, changed)| matches != changed) {
+            text.push_str(line);
+        }
+    }
+    assert!(block.is_none(), "unclosed release block");
+    text
+}
+
 fn build(out: &Path, next: bool, en: bool) {
     let style_version = asset_version(include_bytes!("../static/style.css"));
     let script_version = asset_version(include_bytes!("../static/site.js"));
@@ -226,7 +259,8 @@ fn build(out: &Path, next: bool, en: bool) {
                 name(j)
             );
         }
-        let mut text = fs::read_to_string(format!("{lang}/{slug}.md")).unwrap();
+        let source = fs::read_to_string(format!("{lang}/{slug}.md")).unwrap();
+        let mut text = edition_text(&source, (!next).then_some(STABLE));
         if let Some((stable, development)) = text.split_once("{{development}}") {
             text = if next {
                 format!("{stable}{development}")
