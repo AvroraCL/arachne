@@ -29,15 +29,90 @@ export async function checkDrawingWorkflow({browser,origin,api,id,evidence,data}
     throw Error('Not saved: '+test+' '+await page.locator('#status').textContent());
   }
   const shot=name=>page.screenshot({path:path.join(evidence,name+'.png'),animations:'disabled'});
+  const select=name=>page.locator('[data-flow="image.select.'+name+'"]');
+  const writes=[];
+  page.on('request',request=>{
+    if(request.url().endsWith('/paint/commands'))writes.push(request.postDataJSON().operations);
+  });
+  async function delayProbe(match){
+    const pattern='**/image-layout-probe';
+    let release;
+    const held=new Promise(resolve=>{release=resolve;});
+    const arrived=page.waitForRequest(request=>request.url().endsWith('/image-layout-probe')&&match(request.postDataJSON()));
+    const block=async route=>{
+      if(match(route.request().postDataJSON()))await held;
+      await route.continue().catch(error=>{if(!/already handled/i.test(error.message))throw error;});
+    };
+    await page.route(pattern,block);
+    return {arrived,async resume(){
+      release();
+      await page.unroute(pattern,block);
+    }};
+  }
   try{
-    await page.goto(origin+'/paint.html?project='+id);await page.locator('[data-area-mode=drawing]').click();
-    await cv.waitFor();await ctl('移动图层').click();
+    await page.goto(origin+'/paint.html?project='+id);await page.locator('[data-area-mode=drawing]').click({timeout:35000});
+    await cv.waitFor();await select('bottom').click();
+    await ctl('画笔').click();
+    const before=await api(route);
+    const bounds=await delayProbe(req=>req.layerIds.length);
+    await cv.press(mod+'+t');
+    try{
+      await bounds.arrived;
+      await page.locator('.status-hints [aria-label="Esc 取消等待"]').waitFor();
+      await shot('drawing-transform-waiting');
+      assert.equal(await ed.locator('.document-current-tool').textContent(),'读取边界…');
+      assert.deepEqual(await ed.locator('.editor-shortcut-item:visible').allTextContents(),['Esc取消等待']);
+      await page.keyboard.press('ArrowRight');await page.keyboard.press('Escape');
+      const brush=ed.getByRole('button',{name:'画笔',exact:true,pressed:true});
+      await brush.waitFor();
+      await cv.press(mod+'+t');await ctl('取消变换').click();await brush.waitFor();
+      await cv.press(mod+'+t');await page.evaluate(()=>window.dispatchEvent(new Event('blur')));await brush.waitFor();
+      await cv.press(mod+'+t');await select('top').click();await brush.waitFor();
+      await cv.press('Enter');
+      assert.equal(await select('top').getAttribute('aria-pressed'),'true');
+    }finally{await bounds.resume();}
+    assert.deepEqual(writes,[],'an arrow during a pending transform must not be committed as a standalone nudge');
+    await ed.getByRole('button',{name:'画笔',exact:true,pressed:true}).waitFor();
+    assert.equal((await api(route)).revision,before.revision);
+    console.log('PASS M-01 cancel while waiting for transform bounds returns to the brush without committing');
+    await ctl('移动图层').click();
     await cv.click({button:'right'});
     await menu('下层').waitFor();
     assert.deepEqual(await page.getByRole('menuitem').allInnerTexts(),['上层','下层']);
     await menu('下层').click();
     await page.locator('[data-flow="image.select.bottom"][aria-pressed=true]').waitFor();
     console.log('PASS stacked native hit test');
+    const board=await cv.boundingBox();
+    await page.mouse.click(board.x+.8*board.width,board.y+.8*board.height);
+    await page.locator('[data-image-layer-id][data-active]').waitFor({state:'hidden'});
+    const pick=await delayProbe(req=>req.point&&!req.allHits);
+    try{
+      const x=board.x+.45*board.width,y=board.y+.45*board.height;
+      await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+42,y+31);await page.mouse.up();
+      await pick.arrived;
+      await select('bottom').click();
+    }finally{await pick.resume();}
+    const response=await (await pick.arrived).response();
+    await response?.finished();
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.deepEqual(writes,[],'a delayed hit must not drag another layer after selecting a new target');
+    assert.equal(await select('bottom').getAttribute('aria-pressed'),'true');
+    assert.equal((await api(route)).revision,before.revision);
+    console.log('PASS M-01 selecting a layer cancels a delayed move on another layer');
+    await cv.press(mod+'+a');
+    const transforming=ed.locator('.area-selection-overlay[data-transforming]');
+    for(const change of [()=>select('top').click(),()=>ctl('画笔').click(),
+      ()=>page.evaluate(()=>window.dispatchEvent(new Event('blur')))]){
+      await cv.press(mod+'+t');await transforming.waitFor();
+      await page.keyboard.press('Shift+ArrowRight');
+      await change();await transforming.waitFor({state:'hidden'});
+      await cv.press('Enter');
+    }
+    await cv.press(mod+'+d');
+    assert.equal((await api(route)).revision,before.revision);
+    assert.deepEqual(writes,[]);
+    console.log('PASS M-01 switching layer, tool or focus cancels the selection transform before Enter');
+    await select('bottom').click();await ctl('移动图层').click();
     const auto=ed.getByLabel('自动选择',{exact:true});
     await auto.uncheck();await cv.click();
     assert.ok(await page.locator('[data-flow="image.select.bottom"][aria-pressed=true]').count());
@@ -62,6 +137,8 @@ export async function checkDrawingWorkflow({browser,origin,api,id,evidence,data}
     const solo=async()=>eye('bottom').click({modifiers:['Alt']});
     await solo();await waitFor(rows=>rows[0].visible&&!rows[1].visible);
     await solo();await waitFor(rows=>rows.every(l=>l.visible));
+    // The API can show a saved revision before the client has restored the eye controls.
+    await page.locator('[data-flow="image.visibility.top"][aria-label="隐藏 上层"]:enabled').waitFor();
     const a=await eye('top').boundingBox(),b=await eye('bottom').boundingBox();
     await page.mouse.move(a.x+10,a.y+12);await page.mouse.down();
     await page.mouse.move(b.x+10,b.y+12,{steps:5});await page.mouse.up();

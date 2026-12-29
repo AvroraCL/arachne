@@ -853,7 +853,7 @@ export function createDocumentEditor(ctx,bridge){
   stage.addEventListener('pointerdown',event=>{
     if(event.button===0&&event.target===canvas&&usesBrushTiles())brushTiles.prepare(canvasPoint(canvas,event));
   },{capture:true,signal:life.signal});
-  let moveSelection,freeTransform=false,layoutTransform=false,layoutLinked=true,returnTool=null;
+  let moveSelection,freeTransform=false,layoutTransform=false,layoutWaiting=false,layoutLinked=true,returnTool=null;
   function selectedMoveSource(image,ids,doc){
     const key=ids.join(',');
     if(moveSelection?.image!==image||moveSelection.key!==key||moveSelection.revision!==doc.revision){
@@ -1578,6 +1578,7 @@ export function createDocumentEditor(ctx,bridge){
       return [['Esc','取消平移'],['滚轮','缩放']];
     }
     if(space||mode==='orbit'&&!transforming)return [['拖动','平移'],['滚轮','缩放'],['Home','适应画布']];
+    if(layoutWaiting)return [['Esc','取消等待']];
     if(layoutTransform)return [['Enter','应用'],['Esc','取消'],['Shift',layoutLinked?'自由缩放':'等比缩放'],['Alt','中心缩放'],['右键','变换菜单']];
     if(transforming)return [['Enter','确认'],['Esc','取消'],['Shift','等比']];
     const size=['[ / ]','笔刷大小'];
@@ -1602,7 +1603,7 @@ export function createDocumentEditor(ctx,bridge){
     const layer=currentLayer(project);
     const moveName=colorTarget()!=='mask'?'移动图层':layer?.maskLinked===false?'移动蒙版':'移动图层和蒙版';
     moveButton.title=colorTarget()==='mask'?moveName+' (V)，点击链条切换联动':'移动图层 · V · Alt 拖动或方向键复制 · Shift 加选或限制方向 · 双击文字编辑';
-    const caption=temporaryHand()?'临时抓手':transforming?(boundary?'变换选区边界':'自由变换'):{zoom:'缩放',orbit:'抓手',rotateView:'旋转视图',move:moveName,warp:'图层变形',paint:elements['brush-erase'].checked?'橡皮擦':'画笔',mask:elements['brush-erase'].checked?'蒙版橡皮擦':'蒙版画笔',select:selectionNames[selectionShape],sample:'取样',refineEdge:'局部修边',pen:'钢笔',text:'文字',gradient:'渐变',bucket:'油漆桶',clone:'仿制图章',heal:'修复画笔',spot:'污点修复画笔',shape:'形状'}[mode];
+    const caption=temporaryHand()?'临时抓手':layoutWaiting?'读取边界…':transforming?(boundary?'变换选区边界':'自由变换'):{zoom:'缩放',orbit:'抓手',rotateView:'旋转视图',move:moveName,warp:'图层变形',paint:elements['brush-erase'].checked?'橡皮擦':'画笔',mask:elements['brush-erase'].checked?'蒙版橡皮擦':'蒙版画笔',select:selectionNames[selectionShape],sample:'取样',refineEdge:'局部修边',pen:'钢笔',text:'文字',gradient:'渐变',bucket:'油漆桶',clone:'仿制图章',heal:'修复画笔',spot:'污点修复画笔',shape:'形状'}[mode];
     editTarget.hidden=!layer;
     if(layer){
       const label=project.imageContext?.target==='mask'?'蒙版':
@@ -1899,9 +1900,9 @@ export function createDocumentEditor(ctx,bridge){
     commit:submitEdit,sample:([u,v])=>sampleImage({u,v},imageOrigin())});
   cloneTool=createImageCloneTool({stage,canvas,parameters,brushPopup,settings:state.clone,context:brushContext,onChange:ctx.onChange,onError:ctx.error});
   moveTool=createImageMoveTool({stage,canvas,parameters,signal,rulers,selection,settings:state.move,
-    onTransformState(active,linked){
-      if(active===layoutTransform&&layoutLinked===linked)return;
-      layoutTransform=active;layoutLinked=linked;syncToolName();
+    onTransformState(active,linked,waiting=false){
+      if(active===layoutTransform&&layoutLinked===linked&&layoutWaiting===waiting)return;
+      layoutTransform=active;layoutLinked=linked;layoutWaiting=waiting;syncToolName();
       if(!active)restoreTool();
     },
     async warp(kind,convert){

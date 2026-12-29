@@ -92,7 +92,9 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
   guideOptions.append(snapLabel,guideButton);
   layerActions.append(transformButton,arrangeButton);
   options.append(guideOptions,layerActions,count);
-  parameters.append(options,transformOptions);
+  const cancelWaiting=button('取消变换',()=>cancel());
+  cancelWaiting.hidden=true;
+  parameters.append(options,transformOptions,cancelWaiting);
 
   let active=false,gesture=null,draft=null,pick=null,boundsRequest=null,inputSequence=0;
   let requestedTransform=null;
@@ -156,7 +158,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
     setPivot([l+(r-l)*(index%3)/2,t+(b-t)*Math.floor(index/3)/2],index);
   });
   const picking=installMoveOptions({options,settings,stage,signal,context,point,select,layout,onChange,
-    probe,probeHit,onError,isMoving:()=>active&&!gesture,isDraft:()=>!!draft,transformMenu,
+    probe,probeHit,onError,isMoving:()=>active&&!gesture&&!requestedTransform,isDraft:()=>!!draft,transformMenu,
     drawHover(state,layer){
       const bounds=layer&&selectedBounds(state,[layer])[0]?.bounds;
       if(!bounds){hover.removeAttribute('points');return;}
@@ -221,8 +223,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
       const request=requestedTransform;
       requestedTransform=null;
       const next=context();
-      if(request&&active&&request.sequence===inputSequence&&current(request.state)&&
-         request.state.ids.join()===next.ids.join()&&request.state.mask?.id===next.mask?.id&&startTransform())return;
+      if(request&&active&&request.sequence===inputSequence&&selectionKey(request.state)===selectionKey(next)&&startTransform())return;
       layout();
     });
   }
@@ -247,12 +248,20 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
       arrangeMenu.close();spacingPanel?.close();
     }
     if(!applyingClick&&clicks.length&&clicks[0].selection!==selectionKey(state))clearClicks();
+    if(requestedTransform&&selectionKey(requestedTransform.state)!==selectionKey(state))requestedTransform=null;
+    // A delayed auto-pick belongs to the selection that started the drag.
+    // A chained move validates its own saved revision in pickAfterMove.
+    if(pick&&!pick.previousBounds&&selectionKey(pick.state)!==selectionKey(state)){
+      pick.controller.abort();pick=null;
+    }
     if(draft&&(!current(draft.state)||state.ids.join()!==draft.state.ids.join()||state.mask?.id!==draft.state.mask?.id)){
       release();draft=null;preview(null);
     }
     picking.clearHover();
-    onTransformState?.(active&&!!draft,linked);
-    options.hidden=!active||!!draft;
+    onTransformState?.(active&&!!(draft||requestedTransform),linked,!!requestedTransform);
+    cancelWaiting.hidden=!active||!requestedTransform;
+    stage.toggleAttribute('data-layout-waiting',!cancelWaiting.hidden);
+    options.hidden=!active||!!draft||!!requestedTransform;
     transformOptions.hidden=!active||!draft;
     overlay.toggleAttribute('hidden',!active);
     stage.toggleAttribute('data-image-move',active);
@@ -411,9 +420,11 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
     if(!active||draft||gesture)return false;
     const state=context();
     clearClicks();
+    pick?.controller.abort();pick=null;
     if(state.enabled&&!detached(state)&&boundsRequest){
       requestedTransform={state,sequence:inputSequence};
-      return true;
+      stage.focus({preventScroll:true});
+      layout();return true;
     }
     draft=makeDraft(state);
     if(draft)stage.focus({preventScroll:true});
@@ -469,7 +480,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
     requestedTransform=null;
     inputSequence++;
     clearClicks();
-    pick?.abort();pick=null;
+    pick?.controller.abort();pick=null;
     const restore=!!draft||gesture?.continued;
     release();draft=null;
     if(restore)preview(null);
@@ -563,14 +574,14 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
   const outsideImage=at=>at.some(n=>n<0||n>1);
   stage.addEventListener('pointerdown',event=>{
     const state=context();
-    if(!active||!state.enabled||event.button!==0||gesture||state.space||event.target.closest('button,input,.document-save-recovery,.document-rulers,.document-guide-line'))return;
+    if(!active||requestedTransform||!state.enabled||event.button!==0||gesture||state.space||event.target.closest('button,input,.document-save-recovery,.document-rulers,.document-guide-line'))return;
     const at=point(event),handle=event.target.dataset.layoutHandle;
     const outside=outsideImage(at),extend=event.shiftKey||event.metaKey||event.ctrlKey;
     const items=state.ids.length?selectedBounds(state,planIfAvailable(state)):[];
     const insideSelected=items.some(({bounds})=>at[0]>=bounds[0]&&at[0]<=bounds[2]&&at[1]>=bounds[1]&&at[1]<=bounds[3]);
     if(!draft&&outside&&!insideSelected&&(extend||!state.ids.length&&!clicks.length))return;
     event.preventDefault();event.stopImmediatePropagation();stage.focus({preventScroll:true});
-    pick?.abort();pick=null;
+    pick?.controller.abort();pick=null;
     picking.clear();
     if(!draft&&handle&&picking.showHandles())draft=makeDraft(state);
     if(draft){
@@ -586,11 +597,10 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
     if(!insideSelected){
       if(outside){gesture.hit=Promise.resolve(null);return;}
       const g=gesture;
-      const controller=new AbortController();pick=controller;
-      g.controller=controller;
+      const controller=g.controller=new AbortController();pick=g;
       if(state.pendingMove)g.previousBounds=measurements;
       g.hit=(state.pendingMove?pickAfterMove(g,at,controller):probeHit(g.state,at,controller))
-        .finally(()=>{if(pick===controller)pick=null;});
+        .finally(()=>{if(pick===g)pick=null;});
     }else if(!gesture.copy)gesture.continued=continueSelection?.();
   },{capture:true,signal});
   function planIfAvailable(state){
@@ -626,7 +636,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
     update(resize?rebase(next,g.base.pivot):next,view);
   }
   function startDraggedLayer(g,hit){
-    if(!hit||!active||g.sequence!==inputSequence||!current(g.state))return false;
+    if(!hit||!active||g.controller?.signal.aborted||g.sequence!==inputSequence||selectionKey(g.state)!==selectionKey(context()))return false;
     const previous=g.previousBounds&&!g.state.ids.includes(hit)?g.previousBounds.get(hit):null;
     select(hit,false);
     const state=context();
@@ -670,7 +680,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
       return;
     }
     const controller=g.controller??new AbortController();
-    if(pick===controller)pick=null;
+    if(pick===g)pick=null;
     const extend=g.operation==='extend';
     if(!extend)clearClicks();
     const result=outsideImage(at)?null:g.hit??probeHit(g.state,at,controller);
@@ -769,6 +779,9 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
   function key(event){
     if(!active)return false;
     if(event.key==='Escape')return cancel();
+    // While awaiting pixel bounds the move tool must not nudge or duplicate
+    // the layer outside the transform that the user can still cancel.
+    if(requestedTransform)return true;
     if(event.key==='Enter'&&draft){void apply().catch(onError);return true;}
     const arrow={ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[1,-1],ArrowDown:[1,1]}[event.key];
     if(!arrow||gesture||event.metaKey||event.ctrlKey)return false;
@@ -814,7 +827,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,rulers,setti
     },
     layout,startTransform,key,cancel,
     setActive(next){if(active&&!next){cancel();stage.removeAttribute('data-copy-drag');}active=next;layout();},
-    isEditing:()=>!!(draft||gesture),
+    isEditing:()=>!!(draft||gesture||requestedTransform),
     getState:()=>({...picking.getState(),snap:snap.checked}),
     dispose(){picking.clear();cancel();boundsRequest?.abort();arrangeMenu.dispose();}
   };
