@@ -27,6 +27,7 @@ pub fn run(configured: Option<PathBuf>, o: Options) -> Result<Value, Box<dyn std
         return Err("请先打开本机工作台，并启用 MMD 插件".into());
     };
     let service = Workbench::from_url(&owner.url)?;
+    let model = std::path::absolute(&o.model)?;
     let mut files = vec![("model", o.model)];
     for (kind, item) in [("motion", o.motion), ("camera", o.camera), ("pose", o.pose)] {
         if let Some(file) = item {
@@ -36,6 +37,6 @@ pub fn run(configured: Option<PathBuf>, o: Options) -> Result<Value, Box<dyn std
     for f in o.texture {
         files.push(("attachment", f));
     }
-    let (boundary, body) = super::multipart::encode(files)?;
+    let (boundary, body) = super::multipart::encode_in(files, model.parent())?;
     service.upload_mmd(&boundary, body, !o.no_physics, o.frames)
 }

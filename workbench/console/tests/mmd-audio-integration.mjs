@@ -5,9 +5,11 @@ import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import path from 'node:path';
+import fs from 'node:fs/promises';
 import sharp from 'sharp';
+import {unpack} from '../mesh-glb.mjs';
 
-function plane({textured=false,invalid='',split=false}={}){
+function plane({maps=[],invalid='',split=false}={}){
   const bytes=[];
   const b=(...a)=>bytes.push(...a);
   const i=n=>{const a=Buffer.alloc(4);a.writeInt32LE(n);b(...a);};
@@ -19,12 +21,12 @@ function plane({textured=false,invalid='',split=false}={}){
     f(invalid==='position'?NaN:x,y,0,0,0,invalid==='normal'?Infinity:1,
       invalid==='uv'?-Infinity:x,y);b(0,0);f(1);
   }
-  i(6);b(0,1,2,0,2,3);i(textured?1:0);if(textured)str('color.png');
+  i(6);b(0,1,2,0,2,3);i(maps.length);maps.forEach(str);
   const materials=split?['Left','Right']:['White'];
   i(materials.length);
-  for(const name of materials){
+  for(const [index,name] of materials.entries()){
     str(name);str(name);f(invalid==='material'?NaN:1,1,1,1,0,0,0,1,0,0,0);b(1);
-    f(0,0,0,1,1);b(textured?0:255,255,0,1,0);str('');i(6/materials.length);
+    f(0,0,0,1,1);b(index<maps.length?index:255,255,0,1,0);str('');i(6/materials.length);
   }
   i(1);str('root');str('root');f(0,0,0);b(255);i(0);b(0,0);f(0,1,0);
   i(split?1:0);
@@ -35,9 +37,23 @@ function plane({textured=false,invalid='',split=false}={}){
   return Buffer.from(bytes);
 }
 
+async function checkMaps(base,{id,report},images){
+  assert.deepEqual(report.missingTextures,[]);
+  assert.equal(report.textures,images.length);
+  const {source}=await (await fetch(base+'/api/projects/'+id)).json();
+  const {doc,bin}=unpack(await fs.readFile(source.reviewSource));
+  for(const [i,expected] of images.entries()){
+    const index=doc.materials[i].pbrMetallicRoughness.baseColorTexture.index;
+    const image=doc.images[doc.textures[index].source];
+    const {byteOffset=0,byteLength}=doc.bufferViews[image.bufferView];
+    assert.ok(bin.subarray(byteOffset,byteOffset+byteLength).equals(expected),'wrong map on '+doc.materials[i].name);
+  }
+}
+
 await withUVBrowser(async({data,page,base,project,errors})=>{
-  await promisify(execFile)(path.resolve(process.platform==='win32'?'arachne.exe':'arachne'),
-    ['aep','enable','mmd','--data-dir',data,'--json']);
+  const cli=async(...args)=>JSON.parse((await promisify(execFile)(path.resolve(process.platform==='win32'?'arachne.exe':'arachne'),
+    [...args,'--data-dir',data,'--json'])).stdout);
+  await cli('aep','enable','mmd');
   await page.goto(base+'/paint.html?project='+project,{waitUntil:'domcontentloaded'});
   await page.locator('#open-settings:enabled').waitFor({timeout:45000});
   const audio=pulse(),model=plane(),dialog=page.locator('#mmd-import');
@@ -63,13 +79,23 @@ await withUVBrowser(async({data,page,base,project,errors})=>{
   assert.deepEqual(Object.values(clip.bones[0].weights),Array(6).fill(1));
   let track;
   const png=await sharp({create:{width:8,height:8,channels:3,background:'#7acaff'}}).png().toBuffer();
+  const orange=await sharp({create:{width:8,height:8,channels:3,background:'#fa9605'}}).png().toBuffer();
+  const folder=path.join(data,'maps'),face=path.join(folder,'脸','color.png'),body=path.join(folder,'body','color.png');
+  const paired=plane({split:true,maps:['.\\脸\\color.png','BODY/color.png']});
+  const pmx=path.join(folder,'pair.pmx');
+  await fs.mkdir(path.dirname(face),{recursive:true});
+  await fs.mkdir(path.dirname(body),{recursive:true});
+  await fs.writeFile(face,png);
+  await fs.writeFile(body,orange);
+  await fs.writeFile(pmx,paired);
+  await checkMaps(base,await cli('mmd','--model',pmx,'--texture',body,'--texture',face,'--no-physics'),[png,orange]);
   for(const [packed,textured] of [[true,false],[true,true],[false,true]]){
     await page.evaluate(async()=>{
       const m=await import('/mmd-dialog.mjs');
       window.mmdOpened=null;
       void m.showMmd(id=>{window.mmdOpened=id;});
     });
-    await dialog.locator('[name=model]').setInputFiles({name:'quad.pmx',mimeType:'application/octet-stream',buffer:textured?plane({textured:true}):model});
+    await dialog.locator('[name=model]').setInputFiles({name:'quad.pmx',mimeType:'application/octet-stream',buffer:textured?plane({maps:['color.png']}):model});
     if(textured)await dialog.locator('[name=textures]').setInputFiles({name:'color.png',mimeType:'image/png',buffer:png});
     await dialog.locator('[name=music]').setInputFiles({name:'脉冲.wav',mimeType:'audio/wav',buffer:audio});
     await dialog.locator('[name=physics]').uncheck();

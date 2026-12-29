@@ -7,7 +7,7 @@ use std::{
     collections::VecDeque,
     fs::File,
     io::{Cursor, Read},
-    path::PathBuf,
+    path::{Component, Path, PathBuf},
 };
 
 // Multipart requests can contain thousands of texture maps. Preflight all
@@ -76,16 +76,49 @@ impl Read for Stream {
 pub fn encode(
     files: Vec<(&str, PathBuf)>,
 ) -> Result<(String, impl Read), Box<dyn std::error::Error>> {
+    encode_in(files, None)
+}
+
+// Only the logical upload name changes. Never follow model references, send
+// absolute paths, or reveal the location of a separately selected external map.
+fn relative_name(path: &Path, root: &Path) -> Option<String> {
+    let absolute = std::path::absolute(path).ok()?;
+    let relative = absolute.strip_prefix(root).ok()?;
+    let mut parts = Vec::new();
+    for part in relative.components() {
+        let Component::Normal(name) = part else {
+            return None;
+        };
+        let name = name.to_str()?;
+        if name.contains(['"', '\\', ':']) || name.chars().any(char::is_control) {
+            return None;
+        }
+        parts.push(name);
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+pub fn encode_in(
+    files: Vec<(&str, PathBuf)>,
+    root: Option<&Path>,
+) -> Result<(String, impl Read), Box<dyn std::error::Error>> {
     let boundary = uuid::Uuid::new_v4().simple().to_string();
     let mut body = Stream::default();
     for (kind, path) in files {
-        let name = path
+        let basename = path
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or("无效文件名")?;
-        if name.contains(['"', '\r', '\n', '\\']) || !path.is_file() {
+        if basename.contains(['"', '\\'])
+            || basename.chars().any(char::is_control)
+            || !path.is_file()
+        {
             return Err("请选择普通文件".into());
         }
+        let relative = root
+            .filter(|_| kind == "attachment")
+            .and_then(|dir| relative_name(&path, dir));
+        let name = relative.as_deref().unwrap_or(basename);
         let header=format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{kind}\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n");
         body.0.push_back(Box::new(Cursor::new(header)));
         body.0.push_back(Box::new(Attachment::prepare(path)?));
@@ -99,6 +132,40 @@ pub fn encode(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_selected_maps_below_the_model_keep_relative_names() -> std::io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("arachne-upload-{}", uuid::Uuid::new_v4()));
+        let root = dir.join("private");
+        let mut files = Vec::new();
+        for (kind, name) in [
+            ("model", "hero.pmx"),
+            ("attachment", "脸/color.png"),
+            ("attachment", "body/color.png"),
+            ("motion", "dance/take.vmd"),
+            ("attachment", "../external/shared.bmp"),
+        ] {
+            let file = root.join(name);
+            std::fs::create_dir_all(file.parent().unwrap())?;
+            std::fs::write(&file, b"data")?;
+            files.push((kind, file));
+        }
+        let (_, mut stream) = encode_in(files, Some(&root)).unwrap();
+        let mut bytes = String::new();
+        stream.read_to_string(&mut bytes)?;
+        for name in [
+            "hero.pmx",
+            "脸/color.png",
+            "body/color.png",
+            "take.vmd",
+            "shared.bmp",
+        ] {
+            assert!(bytes.contains(&format!("filename=\"{name}\"")));
+        }
+        assert!(!bytes.contains("private") && !bytes.contains("external"));
+        assert!(relative_name(&dir.join("other.png"), &root).is_none());
+        std::fs::remove_dir_all(dir)
+    }
 
     #[test]
     fn many_parts_keep_only_one_file_open_and_preserve_upload_order() -> std::io::Result<()> {
