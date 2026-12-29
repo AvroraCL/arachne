@@ -11,6 +11,8 @@ import {createSession,labels,interpolation,same} from './animation-session.mjs';
 import {packCamera} from './animation-view.mjs';
 import {registerEditorCommands} from './editor-commands.mjs';
 import {mountSheet} from './animation-sheet.mjs';
+import {positionPopup} from './popup-position.mjs';
+import {chromeMenuTop,fitMenuAxis} from './uv-selection-geometry.mjs';
 
 function el(type,cls,text){
   const n=document.createElement(type);if(cls)n.className=cls;if(text)n.textContent=text;return n;
@@ -323,6 +325,7 @@ function exporter(ctx,s){
 }
 
 const motionIcons={
+  range:'<path d="M5 4H2v12h3m10-12h3v12h-3M5 10h10M8 7l-3 3 3 3m4-6 3 3-3 3"/>',
   first:'<path d="M4 4v12"/><path d="M15 4.5 7 10l8 5.5Z" fill="currentColor"/>',
   prev:'<path d="M6 6 2 10l4 4"/><path d="m13 5-5 5 5 5 5-5Z" fill="currentColor"/>',
   play:'<path d="M5 3.5v13L16 10Z" fill="currentColor"/>',
@@ -397,6 +400,52 @@ function openTools(ctx,s,index){
   dialog.onclose=()=>{dialog.remove();ctx.host.querySelector('canvas')?.focus();};
   dialog.showModal();dialog.querySelectorAll('select').forEach(n=>enhanceSelectMenu(n));
 }
+// Keep the same numeric controls and automation targets at every width.
+function rangePanel(ctx,range){
+  const toggle=el('button','motion-range-toggle'),panel=el('div','motion-range-fields');
+  toggle.type='button';toggle.hidden=true;toggle.dataset.flow='timeline.range';
+  toggle.setAttribute('aria-label','动画范围与帧率');
+  toggle.setAttribute('aria-expanded','false');
+  toggle.setAttribute('aria-haspopup','dialog');
+  toggle.popoverTargetElement=panel;
+  const label=el('span','');
+  toggle.append(label,glyph('range'),el('span','','▾'));
+  range.append(toggle,panel);
+  function position(){
+    if(!panel.matches(':popover-open'))return;
+    const rect=toggle.getBoundingClientRect(),{width,height}=panel.getBoundingClientRect();
+    positionPopup(panel,fitMenuAxis(rect.right-width,innerWidth,width),chromeMenuTop(rect.top,rect.bottom,height,innerHeight));
+  }
+  panel.addEventListener('beforetoggle',e=>{
+    const opening=e.newState==='open';
+    toggle.setAttribute('aria-expanded',String(opening));
+    if(opening)requestAnimationFrame(position);
+  });
+  let width,component=false;
+  function fit(){
+    const compact=width<(component?960:760);
+    if(compact===toggle.hidden){
+      if(compact){
+        panel.popover='auto';panel.setAttribute('role','dialog');
+        panel.setAttribute('aria-label','动画范围与帧率');
+      }else{
+        if(panel.matches(':popover-open'))panel.hidePopover();
+        panel.removeAttribute('popover');panel.removeAttribute('role');panel.removeAttribute('aria-label');
+      }
+      toggle.hidden=!compact;
+    }
+    position();
+  }
+  const resize=new ResizeObserver(([entry])=>{width=entry.contentRect.width;fit();});
+  resize.observe(ctx.host);
+  return {panel,update(clip,showComponent){
+    if(component!==showComponent){component=showComponent;fit();}
+    const text=clip.start+' – '+clip.end;
+    if(label.textContent!==text)label.textContent=text;
+    toggle.title='动画范围 '+text+'，'+clip.fps+' fps';
+  },dispose(){resize.disconnect();}};
+}
+
 function timeline(ctx,s){
   const bar=el('div','motion-bar'),exp=exporter(ctx,s);
   const sheet=mountSheet(ctx,s,groups);
@@ -426,14 +475,14 @@ function timeline(ctx,s){
   bar.append(edit,transport,range);
   for(const [key,control] of Object.entries({frame:now,view,loop,auto,trail,insert:add,remove,component}))
     control.dataset.flow='timeline.'+key;
-  const fields=[];
+  const fields=[],limits=rangePanel(ctx,range);
   for(const [key,label,min,max] of [['start','开始',0,100000],['end','结束',0,100000],['fps','帧率',1,120]]){
     const input=num(label,s.clip[key],min,max,1,v=>{
       if(key==='start'&&v>s.clip.end||key==='end'&&v<s.clip.start){input.value=s.clip[key];ctx.error(Error('开始帧不能大于结束帧'));return;}
       s.write({...s.clip,[key]:v});
     });
     input.dataset.flow='timeline.'+key;
-    const row=el('label','',label);row.append(input);fields.push([input,key]);range.append(row);
+    const row=el('label','',label);row.append(input);fields.push([input,key]);limits.panel.append(row);
   }
   const output=button('导出动画',exp.open,'motion-output','');
   output.innerHTML=workspaceIcons.download;output.append(el('span','','导出动画'));
@@ -455,6 +504,7 @@ function timeline(ctx,s){
     add.disabled=!s.current.target||!!s.track()?.locked;remove.disabled=!s.key()||!!s.track()?.locked;
     for(const [n,key] of fields)n.value=s.clip[key];
     const valueMode=view.value==='graph';
+    limits.update(s.clip,valueMode);
     const holder=component.closest('.custom-select')||component;
     holder.hidden=!valueMode;
     if(component.dataset.kind!==s.current.kind){
@@ -471,7 +521,7 @@ function timeline(ctx,s){
       [auto,'自动关键帧','auto keying'],[extras,'关键帧与时间标记','markers'],[output,'导出动画','export animation video']
     ].map(([control,label,keys,shortcut])=>({label,keys,shortcut,enabled:!control.disabled,run:()=>control.click()}))]
   ]);
-  sync.dispose=()=>{unregister();exp.dispose();sheet.dispose();};
+  sync.dispose=()=>{unregister();limits.dispose();exp.dispose();sheet.dispose();};
   return sync;
 }
 

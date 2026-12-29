@@ -4,6 +4,21 @@
 }
 .motion-bar{flex:1 0 auto;display:grid;grid-template-columns:minmax(max-content,1fr) auto minmax(max-content,1fr);gap:12px}
 .motion-bar .motion-range{justify-self:end;gap:8px}
+.motion-range-fields:not([popover]){display:flex;align-items:center;gap:inherit}
+.motion-range-fields[popover]{
+  position:fixed;inset:auto;margin:0;width:176px;padding:10px 12px;background:var(--chrome-dialog-bg,#282828);
+  color:var(--chrome-text,#e2e2e2);border:0;border-radius:6px;box-shadow:0 6px 24px #0008
+}
+.motion-range-fields:popover-open{display:grid;gap:6px}
+.motion-bar .motion-range-fields[popover] label{justify-content:space-between;font-size:12px}
+.motion-bar .motion-range-fields[popover] label span.workspace-range-field{width:100px}
+#workspace .motion-bar button.motion-range-toggle:not([hidden]){
+  display:flex;gap:6px;align-items:center;max-width:100px;padding-inline:6px;font-variant-numeric:tabular-nums
+}
+.motion-range-toggle span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.motion-range-toggle span:last-child{color:var(--chrome-muted,#aaa)}
+.motion-range-toggle svg{display:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6}
+#workspace .motion-range-toggle[aria-expanded=true]{background:var(--chrome-accent,#4772b3);color:white}
 .motion-bar .motion-transport,.motion-bar .motion-edit{gap:2px}
 .motion-bar .custom-select{min-width:82px;margin-right:5px}
 .motion-bar span.workspace-range-field{flex:none;width:50px;min-width:50px;--range-track:#222;--range-ink:#222}
@@ -74,7 +89,12 @@
 @container(max-width:615px){
   .motion-help{display:none}
   .motion-zoom{margin-left:auto}
-  .motion-body{--motion-side:118px}
+}
+@container(max-width:560px){
+  #workspace .motion-bar button.motion-range-toggle:not([hidden]){gap:2px;padding-inline:3px}
+  .motion-range-toggle span:first-child{display:none}
+  .motion-range-toggle svg{display:block}
+  #workspace .area-header .motion-bar button.motion-icon{width:20px}
 }
 .motion-bar input[type=number],.motion-inspector input[type=number]{border:0;outline:none;box-shadow:none;background:var(--chrome-button,#383838);color:#f0f0f0;border-radius:var(--chrome-radius,4px);font:12px var(--ui-font);font-variant-numeric:tabular-nums;padding:3px 7px;text-align:right;appearance:textfield;width:100%;min-width:0}
 .motion-bar input[type=number]{width:55px;background:var(--chrome-field,#1d1d1d)}

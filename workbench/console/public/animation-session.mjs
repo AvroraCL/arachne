@@ -459,7 +459,7 @@ export function createSession(project,getView,error,previewPending){
   }
   function transform(v){tool=tool===v?'':v;preview();tell('tool');}
   const keys=e=>{
-    if(exporting||e.defaultPrevented||compositionKey(e)||document.querySelector('dialog[open],.custom-select.open'))return;
+    if(exporting||e.defaultPrevented||compositionKey(e)||document.querySelector('dialog[open],.custom-select.open,.motion-range-fields:popover-open'))return;
     const target=e.composedPath()[0];
     if(target.closest?.('input,textarea,select,[contenteditable],[role=textbox],dialog,[role=listbox],[role=menu],.custom-select,.area-menu,.area-corner,.area-restore'))return;
     if(e.key==='Escape'||((e.metaKey||e.ctrlKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='z')){

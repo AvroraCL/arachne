@@ -169,6 +169,9 @@ export function controls({areas,read,busy,previewPending,queue,project,layerSele
         areas.openEditor(editor,{placement:'sidebar'});await idle(signal);
       }
     }
+    if(['timeline.start','timeline.end','timeline.fps'].includes(id)&&!find(id)&&find('timeline.range')){
+      await reveal('timeline.range');
+    }
     if(id.startsWith('texture.')&&!find(id)){
       if(/^texture\.((number|color|diameter|opacity|hardness|pressure|apply|remove|brush|tool)$|(pattern|sync)\.)/.test(id)){
         if(find('texture.tab.udim'))await reveal('texture.tab.udim');

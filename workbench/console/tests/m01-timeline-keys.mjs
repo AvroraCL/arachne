@@ -46,6 +46,24 @@ await withUVBrowser(async({base,project,page,until})=>{
   await press('ArrowLeft',paused);
   await press('Delete',paused);
   assert.equal(await field.inputValue(),'');
+  const toggle=page.locator('[data-flow="timeline.range"]').first();
+  const fps=page.locator('[data-flow="timeline.fps"]').first();
+  const output=page.locator('.motion-output:visible').first();
+  await page.setViewportSize({width:768,height:920});
+  await toggle.waitFor({state:'visible'});
+  await until(()=>output.evaluate(el=>{
+    const r=el.getBoundingClientRect();
+    return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===el;
+  }),'窄屏导出按钮');
+  await toggle.click();
+  await fps.waitFor({state:'visible'});
+  assert.equal(await fps.inputValue(),'24');
+  await press('Escape',paused);
+  await fps.waitFor({state:'hidden'});
+  await toggle.click();
+  await page.setViewportSize({width:1800,height:920});
+  await toggle.waitFor({state:'hidden'});
+  assert.ok(await fps.isVisible());
   assert.equal((await read()).revision,initial.revision);
   console.log('PASS M-01 timeline navigation, cancel playback, pause, deselect, safe deletion and text focus');
 });
