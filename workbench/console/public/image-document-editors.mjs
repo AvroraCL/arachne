@@ -2453,6 +2453,9 @@ export function createDocumentEditor(ctx,bridge){
     if(event.defaultPrevented||compositionKey(event)||editingField(event)||event.target.closest('.custom-select'))return false;
     if(staleCanvasDelete(event))return true;
     const key=drawingToolKey(event,bridge.preferences?.()?.bindings),mod=event.ctrlKey||event.metaKey;
+    // A held Escape cancels one operation. Repeats must not also clear
+    // the restored marquee and turn the next fill into a whole-board edit.
+    if(key==='escape'&&event.repeat){event.preventDefault();event.stopPropagation();return true;}
     if(key==='escape'&&(cancelClipboardRead()||finishNavigation(true)||stopAdjustmentPick()||sampler.cancel()||dock.dismiss())){
       event.preventDefault();event.stopPropagation();return true;
     }

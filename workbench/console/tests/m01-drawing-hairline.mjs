@@ -36,7 +36,11 @@ await withUVBrowser(async({base,project,page,data,until})=>{
     await field.dblclick();
     const entry=field.getByLabel('输入数值',{exact:true});
     await entry.fill('3');await entry.press('Enter');
-    await stage.press(key);await size('1 × 40');
+    if(key==='Escape'){
+      await stage.focus();
+      await page.keyboard.down(key);await page.keyboard.down(key);await page.keyboard.up(key);
+    }else await stage.press(key);
+    await size('1 × 40');
   }
   async function edit(trigger,columns){
     const revision=(await read()).revision;
@@ -55,7 +59,14 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   }
   const fill=()=>action('填充').click();
   await line(0);await size('1 × 40');
-  await boundary('Escape');await edit(fill,[0]);
+  await boundary('Escape');
+  assert.ok(await actions.isVisible());
+  await page.screenshot({path:path.join(process.env.ARACHNE_WORKSPACE_SCREENSHOTS||data,'drawing-selection-escape.png')});
+  await edit(()=>stage.press('Alt+Backspace'),[0]);
+  await stage.press('Escape');
+  assert.ok(await actions.isHidden(),'a fresh Esc can still deselect');
+  await stage.press(mod+'+Shift+d');await size('1 × 40');
+  console.log('PASS M-01 a held Escape preserves the restored marquee and limits the shortcut fill to one column');
   // The command still needs a padded culling rectangle. Its center can be
   // a full column away from the selected sample at a fractional canvas origin.
   await button('变换选区内容').click();await button('水平翻转').click();
