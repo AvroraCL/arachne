@@ -851,6 +851,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     if(!gesture)return;
     const previous=gesture,pointer=gesture.pointer;gesture=null;marquee.hidden=true;
     previous.curves?.dispose();
+    if(wireStroke(previous.kind))showError('');
     stage.removeAttribute('data-panning');
     stage.removeAttribute('data-cutting');
     connectionHint();
@@ -939,16 +940,16 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     sync();
   }
   let suppressContextUntil=0,armedWire=null;
-  const navigationHint=help.textContent;
+  const wireAction=kind=>kind==='mute'?'屏蔽或恢复连接':kind==='cut'?'切断连接':'添加重定向';
   function armWire(kind){
     armedWire=kind;
     stage.toggleAttribute('data-cutting',!!kind);
-    help.textContent=kind?(kind==='mute'?'屏蔽或恢复连接':'切断连接')+'，左键拖过连线，Esc 取消':navigationHint;
+    showError(kind?wireAction(kind)+' · 左键划线 · Esc 或右键取消':'');
     if(kind)stage.focus();
   }
   stage.addEventListener('contextmenu',e=>{
-    if(gesture&&['link','reverse-link','output-link','node'].includes(gesture.kind)){
-      if(!e.ctrlKey)cancelGesture();
+    if(gesture&&gesture.button!==2){
+      if(!e.ctrlKey||gesture.button===0)cancelGesture();
       suppressContextUntil=performance.now()+500;
     }
     if((solo&&e.ctrlKey&&e.shiftKey)||performance.now()<suppressContextUntil||gesture){
@@ -979,7 +980,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     contextMenu.open(e,node?(selection.size>1?'已选 '+selection.size+' 个节点':node.getAttribute('aria-label')):'节点',items);
   });
   // A second mouse button does not emit pointerdown while LMB is held.
-  stage.addEventListener('mousedown',e=>{if(e.button===2&&gesture&&!wireStroke(gesture.kind)){suppressContextUntil=performance.now()+500;cancelGesture();e.preventDefault();e.stopPropagation();}},true);
+  stage.addEventListener('mousedown',e=>{if(e.button===2&&gesture&&gesture.button!==2){suppressContextUntil=performance.now()+500;cancelGesture();e.preventDefault();e.stopPropagation();}},true);
   stage.addEventListener('pointerdown',e=>{
     if(e.button===2&&gesture){suppressContextUntil=performance.now()+500;cancelGesture();e.preventDefault();e.stopPropagation();return;}
     if(e.button===2&&armedWire){armWire(null);suppressContextUntil=performance.now()+500;e.preventDefault();return;}
@@ -987,6 +988,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     if(kind&&graph&&!gesture&&allowed()&&(armedWire||!e.target.closest('.shader-node'))){
       if(armedWire)armWire(null);
       suppressContextUntil=performance.now()+500;gesture={kind,button:e.button,pointer:e.pointerId,points:[point(e)],curves:cutCurves(),cut:new Set(),crossings:[]};
+      showError(wireAction(kind)+(e.button===0?' · Esc 或右键取消':' · Esc 取消'));
       stage.dataset.cutting='';e.preventDefault();e.stopPropagation();stage.focus();stage.setPointerCapture(e.pointerId);return;
     }
     if(e.button===1&&graph&&!gesture)startPan(e);
@@ -1041,7 +1043,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
   });
   stage.onpointermove=e=>{
     cursor=point(e);if(!gesture||gesture.pointer!==e.pointerId)return;
-    if(['link','reverse-link','output-link','node'].includes(gesture.kind)&&(e.buttons&2)){suppressContextUntil=performance.now()+500;cancelGesture();e.preventDefault();return;}
+    if(gesture.button!==2&&(e.buttons&2)){suppressContextUntil=performance.now()+500;cancelGesture();e.preventDefault();return;}
     if(gesture.kind==='pan'){
       if(!(e.buttons&gesture.buttonMask)){finishPan();return;}
       delete pose.autoStack;
@@ -1083,6 +1085,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
       const target=linkTarget(e);
       try{if(target&&(target.dataset.direction!==g.direction))throw Error('节点插口类型或方向不匹配');saveLinks(dropMaterialLink(graph,g.drag,target?endpoint(target):null,e.altKey,g.assets));}catch(error){showError(error);lines();}
     }else if(wireStroke(g.kind)){
+      showError('');
       suppressContextUntil=performance.now()+500;
       try{saveLinks(g.kind==='reroute-cut'?rerouteMaterialLinks(graph,g.crossings,read().paint.assets):(g.kind==='mute'?muteMaterialWires:cutMaterialWires)(graph,g.cut,read().paint.assets));}catch(error){showError(error);lines();}
     }else if(g.kind==='marquee'&&Math.hypot(cursor.x-g.start.x,cursor.y-g.start.y)<3)select(g.initial);
