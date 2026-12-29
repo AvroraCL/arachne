@@ -5,6 +5,7 @@ import path from 'node:path';
 import {openM01Fixture} from './m01-fixture.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 import {withTransferBrowser} from './model-transfer-browser.mjs';
+import {reopenTransfer} from './model-transfer-archive.mjs';
 import {activeRenderBookmark} from '../public/paint-delivery-options.mjs';
 
 await using tmp=await createTestRun('m01-camera-properties-');
@@ -82,3 +83,9 @@ await withTransferBrowser(tmp.path,project.id,async({page,until,serverRead})=>{
   assert.deepEqual(previous.paint.renderBookmarks,active.paint.renderBookmarks);
   console.log('PASS M-01 pinned optics, focus picking, inactive shot isolation and undo');
 });
+const {read}=await import('../store.mjs');
+const saved=read(project.id),reopened=await reopenTransfer(saved,tmp.path);
+assert.deepEqual(reopened.paint.renderCamera,saved.paint.renderCamera);
+assert.deepEqual(reopened.paint.renderOptics,saved.paint.renderOptics);
+assert.equal(activeRenderBookmark(reopened.paint)?.id,'hero');
+console.log('PASS M-01 camera and independent depth of field survive archive reopen');
