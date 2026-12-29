@@ -35,6 +35,8 @@ export async function checkDrawingTabs({browser,origin,api,id,evidence}){
     await button('实际像素').click();
     const width=(await canvas.boundingBox()).width;
     await tab('编号').click();
+    assert.ok(await tab('编号').evaluate(el=>document.activeElement===el),'focus must follow the newly selected tab');
+    await page.keyboard.press('Alt+Backspace');
     assert.notEqual((await canvas.boundingBox()).width,width);
     await tab('底图').click();
     assert.equal((await canvas.boundingBox()).width,width);
@@ -43,8 +45,9 @@ export async function checkDrawingTabs({browser,origin,api,id,evidence}){
     assert.deepEqual(await labels(),['编号','蒙版稿','底图']);
     await shot('tabs-order');
     await tab('蒙版稿').click({button:'middle'});
-    await button('关闭标签 底图').click();
+    await tab('底图').press('Delete');
     await editor.getByRole('tab',{name:'编号',selected:true}).waitFor();
+    assert.ok(await tab('编号').evaluate(el=>document.activeElement===el));
     await button('关闭标签 编号').click();await canvas.waitFor({state:'hidden'});
     const boards=page.getByRole('dialog',{name:'画板总览'}),boardButton=name=>boards.getByRole('button',{name,exact:true});
     await button('画板总览').click();
@@ -94,11 +97,25 @@ export async function checkDrawingTabs({browser,origin,api,id,evidence}){
     const layer=await verifyLayer(l=>l.strokes?.length===1);
     assert.equal(layer.strokes[0].feather,9);
     assert.ok(layer.strokes[0].regions);
+    async function checkTabKeys(){
+      const revision=(await api(route)).revision,commands=[];
+      const observe=req=>{if(req.url().endsWith('/paint/commands'))commands.push(req.postDataJSON().operations);};
+      page.on('request',observe);
+      await tab('编号').click();
+      for(const key of ['Backspace','Alt+Backspace','Control+Backspace','Alt+Delete'])await page.keyboard.press(key);
+      assert.ok(await tab('编号').evaluate(el=>document.activeElement===el));
+      assert.ok(await bar.isVisible());
+      assert.equal((await api(route)).revision,revision);
+      assert.deepEqual(commands,[]);
+      page.off('request',observe);
+    }
+    await checkTabKeys();
     await act('创建蒙版').click();
     const result=await verifyLayer(l=>l.maskStrokes?.length===1);
     assert.equal(result.maskStrokes[0].feather,9);
     assert.deepEqual(result.maskStrokes[0].regions,layer.strokes[0].regions);
     await bar.waitFor();
+    await checkTabKeys();
     await act('蒙版隐藏').click();
     const masked=await verifyLayer(l=>l.maskStrokes?.length===2);
     assert.equal(masked.maskStrokes[1].value,0);

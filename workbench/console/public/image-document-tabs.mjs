@@ -26,18 +26,22 @@ export function createDocumentTabs({host,view,saved,canSwitch,select,readPose,re
     if(start<bar.scrollLeft)bar.scrollLeft=start;
     else if(end>bar.scrollLeft+bar.clientWidth)bar.scrollLeft=end-bar.clientWidth;
   }
-  function change(next,keyboard=false){
+  function change(next,focus=false){
     if(!canSwitch())return;
     view.activate();
     select(targets.get(next)??{documentId:next,layerId:null,target:'pixels'});
-    if(keyboard)bar.querySelector('[aria-selected=true]')?.focus({preventScroll:true});
+    if(focus)bar.querySelector('[aria-selected=true]')?.focus({preventScroll:true});
   }
   function edit(request){
     if(!canSwitch())return;
     const docs=view.project.document.paint.imageDocuments;
     const next=plan(docs,active,request);
-    if(next!==active)change(next);
-    else render(docs);
+    const focus=bar.contains(document.activeElement);
+    if(next!==active)change(next,focus);
+    else{
+      render(docs);
+      if(focus)bar.querySelector('[aria-selected=true]')?.focus({preventScroll:true});
+    }
     onChange();
   }
   function tab(id,name){
@@ -48,16 +52,18 @@ export function createDocumentTabs({host,view,saved,canSwitch,select,readPose,re
     label.tabIndex=id===active?0:-1;
     close.textContent='×';close.setAttribute('aria-label','关闭标签 '+name);
     close.title='关闭标签，保留工程中的图像';close.tabIndex=-1;
-    label.onclick=()=>change(id);
+    label.onclick=()=>change(id,true);
     close.onclick=()=>edit({close:id});
     row.onmousedown=e=>{if(e.button===1)e.preventDefault();};
     row.onauxclick=e=>{if(e.button===1){e.preventDefault();edit({close:id});}};
     label.onkeydown=e=>{
       const i=model.order.indexOf(id),n=model.order.length;
       const index={ArrowLeft:(i+n-1)%n,ArrowRight:(i+1)%n,Home:0,End:n-1}[e.key];
-      if(index==null&&e.key!=='Delete')return;
+      if(index==null&&e.key!=='Delete'&&e.key!=='Backspace')return;
       e.preventDefault();e.stopPropagation();
-      if(index!=null)change(model.order[index],true);else edit({close:id});
+      // Keep erase and fill shortcuts out of the canvas while navigating tabs.
+      if(index!=null)change(model.order[index],true);
+      else if(e.key==='Delete'&&!e.repeat&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey)edit({close:id});
     };
     label.draggable=true;
     label.ondragstart=e=>{
