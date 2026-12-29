@@ -1,6 +1,7 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {paintToolsExecutable} from './paint-tools.mjs';
+import {outputProfileLimit} from './public/image-output-profile.mjs';
 
 const run=promisify(execFile),cache=new Map(),pending=new Map();
 let queue=Promise.resolve();
@@ -18,9 +19,12 @@ export function assetPreview(assetId,file,channels,edge){
   if(pending.has(id))return pending.get(id);
   if(pending.size>=32)throw Object.assign(Error('贴图预览正在排队，请稍后重试'),{status:503});
   const task=queue.then(async()=>{
+    // Only regular thumbnails retain the ICC profile. Allow its compressed
+    // bytes on the pipe without raising the size of an entry in the LRU.
     const limit=128*1024;
+    const maxBuffer=limit+(color?edge*edge*4:rgb?0:outputProfileLimit+limit);
     const {stdout}=await run(paintToolsExecutable(),['asset-thumbnail',file,...args],
-      {encoding:'buffer',windowsHide:true,timeout:color?30000:10000,maxBuffer:color?limit+edge*edge*4:limit});
+      {encoding:'buffer',windowsHide:true,timeout:color?30000:10000,maxBuffer});
     // Large pages are already retained by the viewport and HTTP cache.
     if(stdout.length<=limit)cache.set(id,stdout);
     while(cache.size>96)cache.delete(cache.keys().next().value);

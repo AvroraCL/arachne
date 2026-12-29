@@ -1,5 +1,9 @@
 import {execFileSync} from 'node:child_process';
+import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
 import {test} from 'node:test';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
@@ -143,4 +147,34 @@ with tempfile.TemporaryDirectory() as folder:
         result=tint(edge,damaged)
         assert result.returncode and not result.stdout
 `,paintToolsPath()],{cwd:new URL('..',import.meta.url),stdio:'pipe'});
+});
+
+test('asset preview delivers a large embedded ICC without caching the oversized response',{
+  skip:existsSync(paintToolsPath())?false:'build the Rust workbench tools for thumbnail verification'
+},async t=>{
+  const {assetPreview}=await import('../asset-preview.mjs');
+  const root=await mkdtemp(path.join(tmpdir(),'arachne-preview-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const file=path.join(root,'色彩配置.png');
+  execFileSync(pythonExecutable(),['-B','-c',String.raw`
+import io,random,struct,sys
+from PIL import Image,ImageCms
+# Add one incompressible private tag to a real profile.
+profile=bytearray(ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB')).tobytes())
+count=struct.unpack_from('>I',profile,128)[0]
+for offset in range(136,136+12*count,12):
+    struct.pack_into('>I',profile,offset,struct.unpack_from('>I',profile,offset)[0]+12)
+tag=b'data\0\0\0\0'+random.Random(842).randbytes(160*1024)
+profile[132:132]=struct.pack('>4sII',b'test',len(profile)+12,len(tag))
+profile.extend(tag)
+struct.pack_into('>I',profile,128,count+1)
+struct.pack_into('>I',profile,0,len(profile))
+ImageCms.ImageCmsProfile(io.BytesIO(profile))
+Image.new('RGB',(32,32),'#253641').save(sys.argv[1],icc_profile=bytes(profile))
+`,file]);
+  const expected=execFileSync(paintToolsPath(),['asset-thumbnail',file]);
+  assert.ok(expected.length>128*1024);
+  const preview=await assetPreview('large-profile',file);
+  assert.deepEqual(preview,expected);
+  assert.notStrictEqual(await assetPreview('large-profile',file),preview);
 });
