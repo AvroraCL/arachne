@@ -1395,7 +1395,7 @@ export function registerAreaEditors(registry,bridge){
           (!bridge.busy()||bridge.materialStrokes.saving)&&bridge.materialStrokes.accepts(ctx.areaId,origin);
         return {...origin,enabled:ready&&(!bridge.busy()||brush&&strokeEnabled),strokeEnabled,uvEnabled:false,
           wrongTarget:target.multiple||target.layerId!==l?.id||target.target!==(mode==='paint'?'material':'mask'),
-        brushColor:bridge.foreground(),sampledMaterial:currentSample(l),maskValue:bridge.maskInk(),maskTarget:['mask','fill'].includes(mode),layer:l?{...l,projectionCurrent:projectionIsCurrent(doc,l),visible:layerIsVisible(doc.paint.layers,l),locked:!!layerLockOwner(doc.paint.layers,l)}:null};},
+        brushMaterial:doc?.source.material,brushColor:bridge.foreground(),sampledMaterial:currentSample(l),maskValue:bridge.maskInk(),maskTarget:['mask','fill'].includes(mode),layer:l?{...l,projectionCurrent:projectionIsCurrent(doc,l),visible:layerIsVisible(doc.paint.layers,l),locked:!!layerLockOwner(doc.paint.layers,l)}:null};},
       preview:(op,origin)=>{
         if(op?.op==='stroke'){bridge.materialStrokes.preview(ctx.areaId,op,origin);return;}
         if(!op&&bridge.materialStrokes.release(ctx.areaId,origin))return;
@@ -2953,7 +2953,7 @@ function createImageEditor(ctx,bridge,uv){
       const origin={id:doc?.id,revision:doc?.revision,layerId:l?.id,target:mode==='mask'?'mask':'material'};
       const enabled=!uv&&!!frame&&frame.request.textureSet===doc?.textureSetName&&mode===paintPlane(project,bridge)&&
         (!bridge.busy()||bridge.materialStrokes.saving)&&bridge.materialStrokes.accepts(ctx.areaId,origin);
-      return {...origin,enabled:false,uvEnabled:enabled,brushColor:bridge.foreground(),maskValue:bridge.maskInk(),maskTarget:mode==='mask',
+      return {...origin,enabled:false,uvEnabled:enabled,brushMaterial:doc?.source.material,brushColor:bridge.foreground(),maskValue:bridge.maskInk(),maskTarget:mode==='mask',
         layer:l?{...l,visible:layerIsVisible(doc.paint.layers,l),locked:!!layerLockOwner(doc.paint.layers,l)}:null};
     },
     preview:(op,origin)=>op?bridge.materialStrokes.preview(ctx.areaId,op,origin):bridge.materialStrokes.release(ctx.areaId,origin),

@@ -10,6 +10,7 @@ import {Vector3} from 'three';
 import {orientProjector} from './chromove-decal-chart.mjs';
 import {setSelectValue} from './paint-select.mjs';
 import {brushTipDefaults} from './material-graph.mjs';
+import {brushChannelKey,materialBrushChannels,readBrushChannels} from './material-brush-channels.mjs';
 import {brushInputBuffer,prepareMoveKernel,recordBrushInput,recordMaterialBrushStamp,sampleMaterialBrushSegment,thinBrushHistory} from './image-move-kernel.mjs';
 
 await prepareMoveKernel();
@@ -467,8 +468,13 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
   function strokeInk(layer,target,state=context()){
     if(target==='mask')return {value:state.maskValue??Number($('brush-ink').value)};
     const sampled=state.sampledMaterial;
-    const channels=Object.fromEntries(paintChannels.map(name=>[name,layer.channels[name]===true&&(!!sampled||($('brush-'+name)?.checked??true))]));
-    if(!Object.values(channels).some(Boolean))return null;
+    const channels=state.brushMaterial&&!sampled&&!drawingBrush
+      ?materialBrushChannels(layer.channels,readBrushChannels(brushChannelKey(state.id,state.brushMaterial,layer.id)))
+      :Object.fromEntries(paintChannels.map(name=>[name,layer.channels[name]===true&&(!!sampled||($('brush-'+name)?.checked??true))]));
+    if(!Object.values(channels).some(Boolean)){
+      if(state.brushMaterial)$('status').textContent='请在材质属性中启用图层通道并选择笔刷写入通道';
+      return null;
+    }
     const values=sampled||{...effectiveValues(layer.values),color:state.brushColor||layer.values.color};
     return {values,channels,erase:eraseControl.checked};
   }

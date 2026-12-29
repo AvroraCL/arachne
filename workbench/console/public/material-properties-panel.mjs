@@ -10,6 +10,7 @@ import {markingLayer,markKinds} from './marking-layer.mjs';
 import {materialLayerDrop} from './material-layer-drag.mjs';
 import {effectIdAt,saveEffectEdit,colorEffectIcon,maskEffectIcon,layerEffectKinds} from './material-stack-effects.mjs';
 import {createMaterialPropertyControls} from './material-property-controls.mjs';
+import {brushChannelKey,materialBrushChannels,readBrushChannels,setBrushChannel} from './material-brush-channels.mjs';
 
 const $=id=>document.getElementById(id);
 
@@ -312,6 +313,35 @@ export function createMaterialProperties(ctx,stack,{
     const material=maskTarget?null:propertySection(form,'material','材质');
     const channels=element('div');channels.className='property-channel-switches';channels.setAttribute('role','group');channels.setAttribute('aria-label','材质通道');
     material?.append(channels);
+    if(material&&session.areaSystem&&l.kind==='paint'&&paintChannels.some(name=>l.channels[name])){
+      const key=brushChannelKey(session.doc.id,session.doc.source.material,l.id);
+      const selected=materialBrushChannels(l.channels,readBrushChannels(key));
+      const brush=element('div');
+      brush.className='property-channel-switches';
+      brush.setAttribute('role','group');brush.setAttribute('aria-label','笔刷写入通道');
+      brush.append(element('span','笔刷写入'));
+      for(const name of paintChannels.filter(name=>l.channels[name])){
+        const label=element('label'),input=element('input');
+        input.type='checkbox';input.checked=selected[name];
+        input.dataset.brushChannel=name;input.dataset.brushTarget=key;
+        input.setAttribute('aria-label','笔刷写入'+names[name]);
+        input.onchange=()=>{
+          if(!input.checked&&!brush.querySelector('input:checked')){
+            input.checked=true;
+            $('status').textContent='请至少保留一个笔刷写入通道';
+            return;
+          }
+          setBrushChannel(key,name,input.checked);
+          for(const other of document.querySelectorAll('input[data-brush-channel]')){
+            if(other.dataset.brushTarget===key&&other.dataset.brushChannel===name)other.checked=input.checked;
+          }
+        };
+        label.append(input);
+        label.title='只影响当前图层的新笔触 · 二维贴图和三维视口共用 · 取样材质使用全部已启用通道';
+        brush.append(propertyChannelSwitch(label,names[name]));
+      }
+      material.append(brush);
+    }
     if(!maskTarget&&l?.kind==='fill'){
       const source=element('div');source.className='property-material-source';material.append(source);
       source.append(field('引用材质','select',l.materialId||'',async materialId=>{await editTarget({materialId:materialId||null});if(materialId)session.libraryUI.select('materials',materialId);},

@@ -1,0 +1,78 @@
+// Verify that the visible layer channels drive both material painting surfaces.
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import {withUVBrowser} from './m01-uv-browser.mjs';
+
+await withUVBrowser(async({base,project,page,until})=>{
+  const url=base+'/api/projects/'+project,read=async()=>await (await fetch(url)).json();
+  const edit={op:'add',kind:'paint',patch:{name:'金属刻线',maskEnabled:true,maskBase:.4,channels:{color:true,metallic:true,roughness:true},values:{color:'#123456',metallic:.82,roughness:.34}}};
+  const prepare=await fetch(url+'/paint/commands',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
+    body:JSON.stringify({revision:(await read()).revision,operations:[{op:'textureSet',name:'Elastomer',edit}]})});
+  if(!prepare.ok)throw Error(await prepare.text());
+  const prepared=await read(),layer=doc=>doc.paint.textureSets.Elastomer.layers.at(-1);
+  await page.setViewportSize({width:1570,height:1160});
+  await page.goto(base+'/paint.html?project='+project,{waitUntil:'domcontentloaded'});
+  await page.locator('[data-area-mode=material]:enabled').click({timeout:45000});
+  await page.locator('.texture-set-row[aria-label="Elastomer"]:visible').click();
+  const row=page.locator('#layers [data-layer-id="'+layer(prepared).id+'"]');
+  await row.locator('.layer-thumb-btn').click();
+  await page.getByRole('button',{name:'二维材质绘制',exact:true}).first().click();
+  const flat=page.locator('[data-editor=texturePaint]');
+  const canvas=flat.locator('canvas[aria-label=材质贴图画布]');
+  await canvas.waitFor();
+  await until(async()=>+(await canvas.getAttribute('width'))>=512,'贴图预览');
+  const writes=[];
+  page.on('request',req=>{if(req.url()===url+'/paint/commands')writes.push(req.postDataJSON());});
+  const snapshot=async name=>{
+    if(process.env.ARACHNE_LAYER_PROOFS)await page.screenshot({path:path.join(process.env.ARACHNE_LAYER_PROOFS,name+'.png')});
+  };
+  const brush=name=>page.locator('form[data-material-properties]:visible input[data-brush-channel="'+name+'"]');
+  const saved=async count=>{
+    const doc=await until(async()=>{const d=await read();return (layer(d).strokes?.length??0)===count&&d;},'第 '+count+' 笔');
+    await page.locator('[data-pending-material-strokes="0"]').waitFor({state:'attached'});
+    return doc;
+  };
+  const stroke=index=>writes.filter(r=>r.strokeRequestId)[index].operations[0].edit.stroke;
+  await canvas.click();
+  await saved(1);
+  assert.equal(stroke(0).channels.metallic,false);
+  assert.equal(stroke(0).channels.roughness,false);
+  assert.equal(stroke(0).channels.color,true);
+  await brush('metallic').check();
+  await brush('roughness').check();
+  await brush('color').uncheck();
+  await snapshot('material-brush-channels');
+  await canvas.click();
+  await saved(2);
+  const first=stroke(1);
+  assert.equal(first.channels.metallic,true);
+  assert.equal(first.channels.roughness,true);
+  assert.equal(first.channels.color,false);
+  assert.equal(first.values.metallic,.82);
+  assert.equal(first.values.roughness,.34);
+  await page.getByRole('button',{name:'在三维视口中绘制',exact:true}).first().click();
+  const view=page.locator('.editor-viewport[data-state=ready][data-tool=paint]:visible').first();
+  await view.waitFor();
+  await snapshot('material-brush-view');
+  await view.click();
+  await saved(3);
+  assert.deepEqual(stroke(2).channels,first.channels);
+  const layerMetallic=page.locator('form[data-material-properties]:visible [aria-label="材质通道"] .property-channel-switch').filter({hasText:'金属度'});
+  await layerMetallic.click();
+  await brush('metallic').waitFor({state:'detached'});
+  await canvas.click();
+  await saved(4);
+  assert.equal(stroke(3).channels.metallic,false);
+  assert.equal(stroke(3).channels.roughness,true);
+  assert.equal(stroke(3).channels.color,false);
+  await layerMetallic.click();
+  await brush('metallic').waitFor();
+  assert.equal(await brush('metallic').isChecked(),true);
+  await row.locator('.layer-mask').click();
+  await flat.and(page.locator('[data-status-tool=mask]')).waitFor();
+  await canvas.click();
+  const mask=await until(async()=>{const d=await read();return layer(d).maskStrokes?.length&&d;},'独立蒙版笔触');
+  assert.equal(stroke(4).channels,undefined);
+  assert.deepEqual(mask.paint.layers,prepared.paint.layers);
+  console.log('PASS M-01 material brush channel defaults, shared scalar selections and unfiltered masks');
+});
