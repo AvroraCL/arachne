@@ -20,6 +20,9 @@
 .motion-range-toggle svg{display:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6}
 #workspace .motion-range-toggle[aria-expanded=true]{background:var(--chrome-accent,#4772b3);color:white}
 .motion-bar .motion-transport,.motion-bar .motion-edit{gap:2px}
+#workspace .area-header .motion-bar button.motion-menu{padding-inline:5px;background:transparent}
+#workspace .area-header .motion-bar button.motion-menu:is(:hover,[aria-expanded=true]){background:var(--chrome-button,#383838)}
+#workspace .area-header .motion-bar button.motion-menu-compact{display:none}
 .motion-bar .custom-select{min-width:82px;margin-right:5px}
 .motion-bar span.workspace-range-field{flex:none;width:50px;min-width:50px;--range-track:#222;--range-ink:#222}
 .motion-bar .motion-transport span.workspace-range-field{width:62px;--range-track:#324766;--range-ink:#324766;color:#ecf4ff;margin-left:6px}
@@ -71,8 +74,14 @@
 #workspace .motion-zoom button{display:grid;place-items:center;color:#c8c8c8;height:20px;min-height:0;min-width:22px;background:none;padding:0 3px;font:14px var(--ui-font);border:0;box-shadow:none}
 #workspace .motion-zoom button:nth-child(2){font-size:11px;min-width:44px;font-variant-numeric:tabular-nums}
 #workspace .motion-zoom button:hover{background:var(--chrome-hover,#454545);color:white}
+@container(max-width:1350px){
+  .motion-bar{display:flex;gap:8px;justify-content:space-between}
+}
+@container(max-width:1220px){
+  #workspace .area-header .motion-bar button.motion-menu{display:none}
+  #workspace .area-header .motion-bar button.motion-menu-compact{display:flex;align-items:center;padding-inline:5px}
+}
 @container(max-width:1100px){
-  .motion-bar{display:flex;gap:10px;justify-content:space-between}
   .motion-output span,.motion-help .motion-curve-tip{display:none}
   .motion-bar .motion-range{gap:5px}
   #workspace .area-header .motion-bar button.motion-output{padding:0 4px}
@@ -85,6 +94,11 @@
   #workspace .area-header .motion-bar button.motion-icon{width:22px}
   .motion-bar{gap:5px}
   .motion-bar .motion-transport,.motion-bar .motion-edit{gap:0}
+}
+@container(max-width:660px){
+  #workspace .area-header .motion-graph .motion-edit button.motion-icon,
+  #workspace .area-header .motion-graph button.motion-boundary{display:none}
+  #workspace .area-header .motion-graph button.motion-menu-compact{padding-inline:3px}
 }
 @container(max-width:615px){
   .motion-help{display:none}

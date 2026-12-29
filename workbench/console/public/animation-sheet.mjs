@@ -3,7 +3,7 @@ import {mountWaveform} from './animation-wave.mjs';
 import {snapFrame,editFrame} from './animation-edit.mjs';
 import {fitWindow,frameWindow,moveWindow,centerFrame,keyWindow} from './animation-navigation.mjs';
 export {fitWindow,frameWindow,moveWindow};
-import {hasChannel,keyId,markKey,visibleKeyIds,visibleClipboard,editSelectedKeys,withCurveHandle,channelMode,segmentHandles} from './animation-keys.mjs';
+import {hasChannel,keyId,markKey,visibleKeyIds,invertKeys,selectColumns,visibleClipboard,editSelectedKeys,withCurveHandle,channelMode,segmentHandles} from './animation-keys.mjs';
 import {animationCurves} from './paint-delivery-options.mjs';
 import {same,labels} from './animation-session.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
@@ -51,18 +51,24 @@ export function mountSheet(ctx,s,groups){
   const axis=()=>valueMode?component:undefined;
   const sources=()=>s.clip.tracks.filter(t=>(!graph||same(t,s.current))&&matches(t));
   function selection(){
-    if(!graph&&!query)return s.selection;
+    if(!s.selection.size)return s.selection;
     // Playback and hover redraw frequently. Project a changed selection only
     // once, even when a full animation is selected in another dope sheet.
     if(!projection||projection.ids!==s.selection||projection.clip!==s.clip||
        projection.target!==s.current||projection.axis!==axis()||projection.graph!==graph||projection.query!==query){
       projection={ids:s.selection,clip:s.clip,target:s.current,axis:axis(),graph,query,
-        active:visibleKeyIds(sources(),axis(),s.selection)};
+        active:!graph&&!query&&!s.clip.tracks.some(t=>t.locked)?s.selection:visibleKeyIds(sources(),axis(),s.selection)};
     }
     return projection.active;
   }
   const commands={
-    canvas,frameView,get selection(){return selection();},
+    canvas,frameView,beginMove,get selection(){return selection();},
+    focusSearch:()=>{filter.focus();filter.select();},
+    invert:()=>s.setSelection(invertKeys(sources(),axis(),selection())),
+    clear:()=>s.setSelection(new Set()),
+    columns:match=>s.setSelection(selectColumns(sources(),axis(),selection(),match)),
+    currentColumn:()=>commands.columns(n=>n===s.frame),
+    get hasKeys(){return sources().some(t=>!t.locked&&t.keys.some(k=>hasChannel(k,axis())));},
     selectAll:()=>s.setSelection(visibleKeyIds(sources(),axis())),
     copy:()=>s.copy(selection()),
     paste:()=>s.paste(undefined,items=>visibleClipboard(items,sources(),axis())),
@@ -418,7 +424,8 @@ export function mountSheet(ctx,s,groups){
   const unregisterKeys=s.onSheetKey(timeKeys,commands);
   // Shift+D owns a temporary offset, never the copy/paste buffer. Bind
   // pointer events only until confirmation, cancellation or view teardown.
-  let pointerX;
+  let pointerX,pointerY;
+  commands.pointer=()=>pointerX==null?null:{clientX:pointerX,clientY:pointerY};
   function finishShift(){
     if(drag.typed==='-')return;
     const offset=drag.next-drag.n,duplicate=drag.duplicate;
@@ -426,35 +433,61 @@ export function mountSheet(ctx,s,groups){
     cancelDrag();draw();
     if(commit)commands.batchEdit({offset,duplicate});
   }
+  function beginMove(duplicate=false){
+    if(drag||waves.active||s.exporting||!selection().size||!span)return;
+    s.stop();canvas.focus({preventScroll:true});hover=null;
+    const shift=new AbortController(),opts={signal:shift.signal,capture:true};
+    const n=JSON.parse(selection().values().next().value)[2];
+    drag={n,next:n,duplicate,shift,typed:'',origin:dragOrigin(),x:pointerX};
+    canvas.style.cursor='ew-resize';
+    window.addEventListener('pointermove',event=>{
+      if(!drag?.shift||drag.typed)return;
+      drag.x??=event.clientX;
+      const frame=n+Math.round((event.clientX-drag.x)/span);
+      const next=snapFrame(frame,s.clip,event.altKey?'off':s.snap,s.frame,9/span);
+      if(next!==drag.next){drag.next=next;draw();}
+    },opts);
+    window.addEventListener('pointerdown',event=>{
+      const inside=event.target===canvas;
+      if(inside){event.preventDefault();event.stopImmediatePropagation();}
+      if(inside&&event.button===0)finishShift();
+      else{cancelMenu=inside&&event.button===2;abortDrag();}
+    },opts);
+    draw();
+  }
   function timeKeys(e,area){
-    if(!drag&&area?.contains(canvas)&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){
-      const action=e.code==='NumpadDecimal'||e.key==='.'?'selected':e.code==='Numpad0'?'current':e.key==='Home'?'all':null;
-      if(action){if(!e.repeat)frameView(action);return true;}
+    if(waves.active)return true;
+    if(drag&&!drag.shift){
+      // Navigation or an explicit selection change cancels a live preview
+      // before changing its target. Never insert, paste, or delete mid-drag.
+      if(!e.key.startsWith('Arrow')&&e.key.toLowerCase()!=='a')return true;
+      abortDrag();
+      return false;
     }
-    if(drag&&!drag.shift&&['Delete','Backspace'].includes(e.key))return true;
-    if(!drag?.shift){
-      const key=e.key.toLowerCase(),duplicate=key==='d'&&e.shiftKey;
-      if(e.ctrlKey||e.metaKey||e.altKey||(!duplicate&&(key!=='g'||e.shiftKey))||!area?.contains(canvas))return false;
-      if(e.repeat||drag||waves.active||!selection().size||!span)return true;
-      s.stop();canvas.focus({preventScroll:true});hover=null;
-      const shift=new AbortController(),opts={signal:shift.signal,capture:true};
-      const n=JSON.parse(selection().values().next().value)[2];
-      drag={n,next:n,duplicate,shift,typed:'',origin:dragOrigin(),x:pointerX};
-      canvas.style.cursor='ew-resize';
-      window.addEventListener('pointermove',event=>{
-        if(!drag?.shift||drag.typed)return;
-        drag.x??=event.clientX;
-        const frame=n+Math.round((event.clientX-drag.x)/span);
-        const next=snapFrame(frame,s.clip,event.altKey?'off':s.snap,s.frame,9/span);
-        if(next!==drag.next){drag.next=next;draw();}
-      },opts);
-      window.addEventListener('pointerdown',event=>{
-        const inside=event.target===canvas;
-        if(inside){event.preventDefault();event.stopImmediatePropagation();}
-        if(inside&&event.button===0)finishShift();
-        else{cancelMenu=inside&&event.button===2;abortDrag();}
-      },opts);
-      draw();return true;
+    if(!drag){
+      if(!area?.contains(canvas))return false;
+      const key=e.key.toLowerCase(),mod=e.ctrlKey||e.metaKey;
+      if(e.altKey)return false;
+      let action;
+      if(mod&&!e.shiftKey){
+        if(key==='i')action=commands.invert;
+        if(key==='k')action=commands.currentColumn;
+        if(key==='f')action=commands.focusSearch;
+      }else if(!mod){
+        if(e.shiftKey){
+          if(key==='d')action=()=>beginMove(true);
+        }else{
+          if(key==='g')action=()=>beginMove();
+          if(key==='k')action=()=>commands.columns();
+          if(key==='x')action=()=>{if(selection().size)commands.deleteMenu?.();};
+          if(e.code==='NumpadDecimal'||e.key==='.')action=()=>frameView('selected');
+          if(e.code==='Numpad0')action=()=>frameView('current');
+          if(e.key==='Home')action=()=>frameView('all');
+        }
+      }
+      if(!action)return false;
+      if(!e.repeat)action();
+      return true;
     }
     if(e.key==='Enter'||e.key===' '){finishShift();return true;}
     if(e.ctrlKey||e.metaKey||e.altKey)return true;
@@ -475,7 +508,16 @@ export function mountSheet(ctx,s,groups){
     if(e.button===2&&abortDrag()){e.preventDefault();e.stopPropagation();cancelMenu=true;}
   },true);
   plot.oncontextmenu=e=>{
-    if(cancelMenu||abortDrag()){e.preventDefault();e.stopPropagation();cancelMenu=false;}
+    if(cancelMenu||abortDrag()){e.preventDefault();e.stopPropagation();cancelMenu=false;return;}
+    if(e.target!==canvas||!range||waves.active||s.exporting)return;
+    e.preventDefault();e.stopPropagation();s.stop();canvas.focus({preventScroll:true});
+    const hit=e.offsetY>=top&&nearest(points,e.offsetX,e.offsetY);
+    if(hit){
+      if(hit.t.locked)return;
+      const id=keyId(hit.t,hit.n,hit.axis);
+      if(!selection().has(id)&&!selection().has(keyId(hit.t,hit.n)))s.setSelection(new Set([id]));
+    }
+    commands.contextMenu?.(e,!!hit);
   };
   function draw(reason){
     if((reason==='saving'||reason==='saved')&&range){status();return;}
@@ -691,7 +733,7 @@ export function mountSheet(ctx,s,groups){
   };
   canvas.onpointerleave=()=>{pointerX=undefined;hover=null;if(!s.playing)draw();};
   canvas.onpointermove=e=>{
-    pointerX=e.clientX;
+    pointerX=e.clientX;pointerY=e.clientY;
     if(!range||drag&&drag.pointer!==e.pointerId)return;
     if(!drag){
       const n=inverse(e.offsetX);

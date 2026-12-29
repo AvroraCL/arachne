@@ -11,6 +11,7 @@ import {createSession,labels,interpolation,same} from './animation-session.mjs';
 import {packCamera} from './animation-view.mjs';
 import {registerEditorCommands} from './editor-commands.mjs';
 import {mountSheet} from './animation-sheet.mjs';
+import {timelineMenus} from './animation-menus.mjs';
 import {positionPopup} from './popup-position.mjs';
 import {chromeMenuTop,fitMenuAxis} from './uv-selection-geometry.mjs';
 
@@ -346,7 +347,14 @@ function openTools(ctx,s,index,edits){
   s.stop();
   const dialog=el('dialog','motion-export'),body=el('div','motion-inspector');
   const panel=el('header','','关键帧与时间标记　第 '+s.frame+' 帧');
-  const run=fn=>()=>{dialog.close();fn();};
+  const {clip,frame,current,selection}=s;
+  const run=fn=>()=>{
+    dialog.close();
+    if(!ctx.host.isConnected||s.disposed)return;
+    if(clip!==s.clip||frame!==s.frame||current!==s.current||selection!==s.selection)
+      return ctx.error(Error('时间轴已变化，请重新打开关键帧设置'));
+    fn();
+  };
   const row=(...actions)=>{
     const r=el('div','motion-actions');body.append(r);
     for(const [name,fn] of actions)r.append(button(name,run(fn)));
@@ -470,15 +478,16 @@ function timeline(ctx,s){
   const auto=button('自动关键帧',s.toggleAuto,'motion-auto','●');
   const trail=button('显示运动路径',s.toggleTrail,'motion-trail','轨迹');
   const edits=sheet.commands;
-  const extras=button('关键帧与时间标记',()=>openTools(ctx,s,component.value,edits),'motion-more','编辑 ▾');
+  const menus=timelineMenus(ctx,s,edits,()=>openTools(ctx,s,component.value,edits));
   component.addEventListener('motionaxis',e=>{
     component.value=e.detail;syncSelectMenu(component);setAxis(e.detail);
   });
   const edit=el('div','motion-edit'),transport=el('div','motion-transport'),range=el('div','motion-range');
   const add=icon('插入或更新关键帧 · I','add',edits.save);
   const remove=icon('删除当前关键帧','remove',edits.remove);
-  edit.append(view,component,extras,add,remove,auto,trail);
+  edit.append(view,component,...menus.buttons,add,remove,auto,trail);
   const first=icon('起始帧','first',()=>s.boundary(-1)),last=icon('结束帧','first',()=>s.boundary(1),true);
+  for(const b of [first,last])b.classList.add('motion-boundary');
   const prev=icon('上一关键帧','prev',()=>edits.jump(-1)),next=icon('下一关键帧','prev',()=>edits.jump(1),true);
   for(const [control,key] of [[first,'Shift+←'],[last,'Shift+→'],[prev,'↑'],[next,'↓']])control.title+='  '+key;
   transport.append(first,prev,play,next,last,loop,now);
@@ -513,6 +522,7 @@ function timeline(ctx,s){
     loop.setAttribute('aria-pressed',s.loop);
     for(const [n,key] of fields)n.value=s.clip[key];
     const valueMode=view.value==='graph';
+    bar.classList.toggle('motion-graph',valueMode);
     limits.update(s.clip,valueMode);
     const holder=component.closest('.custom-select')||component;
     holder.hidden=!valueMode;
@@ -525,13 +535,13 @@ function timeline(ctx,s){
     sheet.sync(reason);
   }
   const unregister=registerEditorCommands(ctx,null,null,()=>[
+    ...menus.groups(),
     ['动画',[
-      [add,'插入关键帧','更新关键帧 insert keyframe','I'],[remove,'删除关键帧','delete keyframe'],
-      [play,'播放或暂停','play pause','空格'],[loop,'循环播放','loop'],[trail,'显示运动路径','motion path'],
-      [auto,'自动关键帧','auto keying'],[extras,'关键帧与时间标记','markers'],[output,'导出动画','export animation video']
+      [play,'播放或暂停','play pause','空格'],[loop,'循环播放','loop'],
+      [auto,'自动关键帧','auto keying'],[output,'导出动画','export animation video']
     ].map(([control,label,keys,shortcut])=>({label,keys,shortcut,enabled:!control.disabled,run:()=>control.click()}))]
   ]);
-  sync.dispose=()=>{unregister();limits.dispose();exp.dispose();sheet.dispose();};
+  sync.dispose=()=>{unregister();menus.dispose();limits.dispose();exp.dispose();sheet.dispose();};
   return sync;
 }
 

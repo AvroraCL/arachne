@@ -30,6 +30,48 @@ export function visibleClipboard(clipboard,tracks,axis){
   return clipboard.filter(p=>names.has(trackId(p))&&hasChannel(p.key,axis))
     .map(p=>axis==null?p:{...p,key:subset(p.key,[axis])});
 }
+// Operate on a selection projected onto the visible editable channels.
+// Unexpanded channel rows use a single id even for dense baked clips.
+export function invertKeys(tracks,axis,selection){
+  if(!selection.size)return visibleKeyIds(tracks,axis);
+  const next=new Set(),partial=new Map();
+  if(axis==null)for(const id of selection){
+    const [kind,target,n,i]=JSON.parse(id);
+    if(i==null)continue;
+    const whole=keyId({kind,target},n);
+    if(!partial.has(whole))partial.set(whole,new Set());
+    partial.get(whole).add(i);
+  }
+  for(const t of tracks){
+    if(t.locked)continue;
+    for(const key of t.keys){
+      if(!hasChannel(key,axis))continue;
+      const id=keyId(t,key.frame,axis);
+      if(selection.has(id))continue;
+      const parts=partial.get(id);
+      if(!parts)next.add(id);
+      else for(const i of indices(key))if(!parts.has(i))next.add(keyId(t,key.frame,i));
+    }
+  }
+  return next;
+}
+export function selectColumns(tracks,axis,selection,match){
+  if(!match){
+    const times=new Set();
+    for(const id of selection)times.add(JSON.parse(id)[2]);
+    if(!times.size)return selection;
+    match=n=>times.has(n);
+  }
+  const next=new Set(selection);
+  for(const t of tracks){
+    if(t.locked)continue;
+    for(const key of t.keys){
+      if(!match(key.frame)||!hasChannel(key,axis))continue;
+      if(!next.has(keyId(t,key.frame,axis)))markKey(next,{t,key,axis},'add');
+    }
+  }
+  return next;
+}
 // A collapsed row represents all keyed axes. Subtracting one child from
 // a fully selected row must keep the other channels editable.
 export function markKey(set,{t,key,axis},mode){

@@ -603,6 +603,7 @@ export function createSession(project,getView,error,previewPending){
     toggleAuto(){auto=!auto;tell('tool');},
     toggleTrail(){trail=!trail;preview();tell('tool');},
     get selection(){return selection;},
+    get hasClipboard(){return !!clipboard.length;},
     get saving(){return !!writing;},
     setSelection(set){selection=set;tell('selection');},
     selectAll(){selection=new Set(clip.tracks.filter(t=>!t.locked).flatMap(t=>t.keys.map(k=>keyId(t,k.frame))));tell('selection');},

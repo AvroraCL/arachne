@@ -151,15 +151,19 @@ try{
   await page.keyboard.press('Escape');
   await page.mouse.up();
   assert.deepEqual(await page.evaluate(()=>[session.frame,[...session.selection],commands.splice(0)]),[9,selected,[]]);
-  for(const selectAll of [true,false]){
+  for(const key of ['a','i','x','Delete',null]){
     await page.evaluate(()=>{session.setSelection(new Set());session.seek(1);});
     const x=box.x+box.width*.06/1.12,y=box.y+42;
     await page.mouse.move(x,y);await page.mouse.down();
     await page.mouse.move(x+box.width*.25/1.12,y,{steps:4});
-    if(selectAll)await page.keyboard.press('a');
+    if(key)await page.keyboard.press(key);
+    if(key&&key!=='a'){
+      assert.deepEqual(await page.evaluate(()=>commands.splice(0)),[],key);
+      await page.keyboard.press('Escape');
+    }
     await page.mouse.up();
     const written=await page.evaluate(()=>commands.splice(0));
-    if(selectAll)assert.deepEqual(written,[]);
+    if(key)assert.deepEqual(written,[],key);
     else{
       assert.equal(written.length,1);
       assert.deepEqual(written[0].patch[0].remove,[1]);

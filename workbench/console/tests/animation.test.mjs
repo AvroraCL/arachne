@@ -3,12 +3,26 @@ import assert from 'node:assert/strict';
 import * as T from 'three';
 import {fitWindow,frameWindow,moveWindow} from '../public/animation-sheet.mjs';
 import {centerFrame,keyWindow} from '../public/animation-navigation.mjs';
-import {channelKey,arrangeKeys,splitKeys,keyId,markKey,visibleKeyIds,visibleClipboard,withCurveHandle,segmentHandles} from '../public/animation-keys.mjs';
+import {channelKey,arrangeKeys,splitKeys,keyId,markKey,visibleKeyIds,invertKeys,selectColumns,visibleClipboard,withCurveHandle,segmentHandles} from '../public/animation-keys.mjs';
 import {applyProjectRender,sampleAnimation,animationFrames,animationCurve,animationCurves,restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
 import {drawPose,animatedLights} from '../public/animation-view.mjs';
 import {keyed,blankClip} from '../public/animation-session.mjs';
 import {leaves,workspacePreset} from '../public/workspace-state.mjs';
 
+test('column and inverse selections preserve sparse axes, filters, and track locks',()=>{
+  const a={kind:'object',target:'one',keys:[
+    {frame:1,values:[0,1,2]},{frame:20,channels:[1,2]},{frame:30,channels:[2]}]};
+  const b={...a,target:'two'},locked={...a,target:'other',locked:true};
+  const tracks=[a,b,locked],parts=new Set([keyId(a,1),keyId(a,20,1)]);
+  const next=invertKeys(tracks,null,parts);
+  assert.deepEqual(next,new Set([keyId(a,20,2),keyId(a,30),keyId(b,1),keyId(b,20),keyId(b,30)]));
+  assert.deepEqual(invertKeys(tracks,null,next),parts);
+  assert.deepEqual(invertKeys([a],1,new Set([keyId(a,1,1)])),new Set([keyId(a,20,1)]));
+  assert.deepEqual(selectColumns(tracks,null,parts),new Set([keyId(a,1),keyId(b,1),keyId(a,20),keyId(b,20)]));
+  assert.deepEqual(selectColumns(tracks,null,parts,n=>n===30),new Set([...parts,keyId(a,30),keyId(b,30)]));
+  assert.deepEqual(selectColumns([a],1,new Set(),n=>n===30),new Set());
+  assert.deepEqual(parts,new Set([keyId(a,1),keyId(a,20,1)]));
+});
 test('time framing fits visible keys, but centers a single key without losing zoom',()=>{
   const current={start:20.5,end:70.5};
   const t={kind:'object',target:'1',keys:[{frame:0,channels:[0]},{frame:41,channels:[1]},{frame:130,channels:[0]}]};
