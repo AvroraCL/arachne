@@ -125,7 +125,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const {extent,width:w,height:h}=view();
     // Center on the exposed canvas only when explicitly framing a selection.
     // Opening the floating sidebar itself must never move the image.
-    const covered=frameSidebar.panel.offsetWidth;
+    const covered=options.panel?frameSidebar.panel.offsetWidth:0;
     const usable=Math.max(1,w-covered);
     const zoom=Math.min(40,.84*Math.min(Math.max(usable-88,usable*.7)/(extent*Math.max(.001,width)),
       Math.max(h-40,h*.7)/(extent*aspect()*Math.max(.001,height))));

@@ -70,7 +70,8 @@ await withUVBrowser(async({base,project,page,a,until,ctx,ui})=>{
   // The first result for this material belongs to another object. Cycling
   // should still find every eligible seam in the current edit session.
   const mesh=uvTopology(before);
-  const candidates=stitchCandidates(mesh,[4096,4096]).hits.map(([i])=>mesh.nodes[mesh.edges[i].ids[0]]);
+  const {hits}=stitchCandidates(mesh,[4096,4096]);
+  const candidates=hits.map(([i])=>mesh.nodes[mesh.edges[i].ids[0]]);
   const seamOwner=visible.find(id=>id!==candidates[0]&&candidates.includes(id));
   assert.ok(seamOwner!=null);
   const total=candidates.filter(id=>id===seamOwner).length;
@@ -84,7 +85,27 @@ await withUVBrowser(async({base,project,page,a,until,ctx,ui})=>{
     assert.equal(await uvCount(),1);assert.equal(await meshCount(),1);
     assert.deepEqual(await owners(),[seamOwner]);
   }
+  const [edge]=hits[candidates.lastIndexOf(seamOwner)];
+  const [[u,v],[x,y]]=mesh.edges[edge].ids.map(id=>mesh.points[id]);
+  const image=a.editor.getByLabel('UV 画布');
+  const checkFrame=async covered=>{
+    const box=await image.boundingBox(),stage=await a.stage.boundingBox();
+    const dx=box.x+(u+x)*box.width/2-stage.x-(stage.width-covered)/2;
+    const dy=box.y+(v+y)*box.height/2-stage.y-stage.height/2;
+    assert.ok(Math.hypot(dx,dy)<1,'selected seam offset '+dx+', '+dy);
+  };
+  await checkFrame(0);
   await shot('uv-seam-search');
+  const framed=await image.boundingBox();
+  await a.key('n');
+  const panel=a.editor.getByRole('complementary',{name:'UV 侧栏'});
+  await panel.waitFor({state:'visible'});
+  assert.deepEqual(await image.boundingBox(),framed,'opening the sidebar alone must not move the image');
+  await a.key('f');
+  await checkFrame((await panel.boundingBox()).width);
+  await shot('uv-seam-open');
+  await a.key('n');await a.key('f');
+  await checkFrame(0);
   console.log('PASS M-01 synced stitch search cycles only editable seams',seamOwner,total);
 
   const fallback=await ctx.newPage(),b=ui(fallback);
