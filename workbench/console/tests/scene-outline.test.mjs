@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {collectionSwitches,outlineSelectionReady,outlineAncestors,outlineBranches,outlineFoldLevel,outlineRows,outlineStep} from '../public/scene-outline.mjs';
+import {collectionSwitches,outlineCollectionSelection,outlineSelectionReady,outlineAncestors,outlineBranches,outlineFoldLevel,outlineRows,outlineStep} from '../public/scene-outline.mjs';
 import {applySceneCollectionsCommand,collectionObjectIds,validateSceneCollections} from '../public/scene-collections.mjs';
 const items=[{id:1,label:'机体',parentId:null},{id:2,label:'左翼',parentId:1},{id:3,label:'翼尖',parentId:2},{id:4,label:'座舱',parentId:null}];
 test('collection controls follow live visibility and render flags independently',()=>{
@@ -103,4 +103,11 @@ test('pending outliner picks transfer only after every selected object becomes s
   assert.equal(outlineSelectionReady([1,2],shown,hidden,one,new Set()),false);
   assert.equal(outlineSelectionReady([1,2],hidden,shown,one,one),false);
   assert.equal(outlineSelectionReady([2],shown,shown,one,new Set()),false);
+});
+
+test('collection selection follows visible members in tree order and preserves fully hidden rows for the outliner',()=>{
+  const visibility=new Map([[0,'visible'],[1,'hidden'],[2,'visible'],[3,'inherited']]);
+  assert.deepEqual(outlineCollectionSelection([2,1,0],visibility,false),[2,0]);
+  assert.deepEqual(outlineCollectionSelection([1,3],visibility,false),[1,3]);
+  assert.deepEqual(outlineCollectionSelection([2,1,0],visibility,true),[]);
 });

@@ -32,6 +32,12 @@ export function collectionSwitches(members,visibility,renderState){
   return {visible,rendered};
 }
 
+export function outlineCollectionSelection(memberIds,visibility,excluded){
+  if(excluded)return [];
+  const visible=memberIds.filter(id=>visibility.get(id)==='visible');
+  return visible.length?visible:memberIds;
+}
+
 export function outlineSelectable(id,visibility,blocked){
   return visibility?.get(id)==='visible'&&!blocked?.has(id);
 }

@@ -1,15 +1,15 @@
-import {outlineSelectable} from './scene-outline.mjs';
+import {outlineCollectionSelection,outlineSelectable} from './scene-outline.mjs';
 import {positionPopup} from './popup-position.mjs';
 import {areaIcons,contextPopover,followMenuPointer} from './area-chrome.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
 import {renamedObjects} from './scene-object-names.mjs';
 import {shadingMenu} from './object-shading.mjs';
-import {collectionObjectIds,normalizeSceneCollections,nextCollectionName} from './scene-collections.mjs';
+import {collectionEffectiveFlags,collectionObjectIds,normalizeSceneCollections,nextCollectionName} from './scene-collections.mjs';
 import {fitMenuAxis,menuFocusIndex,planSceneOutline} from './uv-selection-geometry.mjs';
 
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;};
 
-export function createSceneContextMenu({host,project,ctx,renderFlags,changeRendered,readScene=()=>project.scene}){
+export function createSceneContextMenu({host,project,ctx,renderFlags,changeRendered,selectRows,readScene=()=>project.scene}){
   const menu=el('div','scene-context-menu');menu.popover='auto';menu.setAttribute('role','menu');menu.setAttribute('aria-label','物体操作');host.append(menu);
   followMenuPointer(menu);
   let snapshot=null;
@@ -130,10 +130,11 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
         titleText:'重命名集合',labelText:'集合名称',initial:col.name,
         onSubmit:name=>project.commands([{op:'sceneCollections',action:'rename',id:col.id,name}],origin)
       }),true,'F2',{keepOpen:true});
+      const {excluded}=collectionEffectiveFlags(colData,col.id);
       item('选中集合内物体','marquee',()=>{
-        const sel=visible.length?visible:memberIds;
-        if(sel.length)current(false).selectMany(sel,sel[0]);
-      },memberIds.length>0,'',{requireIds:false});
+        const sel=outlineCollectionSelection(memberIds,current().visibility,excluded);
+        if(sel.length)selectRows(sel,sel[0]);
+      },!!selectRows&&memberIds.length>0&&!excluded);
       menu.append(el('hr'));
       item('隐藏集合内物体','hidden',()=>current(false).setVisibility(visible,false),visible.length>0,'',{requireIds:false});
       item('显示集合内物体','eye',()=>current(false).setVisibility(hidden,true),hidden.length>0,'',{requireIds:false});

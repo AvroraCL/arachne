@@ -52,6 +52,18 @@ await withUVBrowser(async({base,project,page,until})=>{
   assert.equal(await tree.locator('[data-selected-object]').count(),0);
   assert.deepEqual(await objects(),[first]);
   assert.equal(await elements(),faces);
+  const collection=tree.locator('[data-scene-collection-id]:visible').first().locator('.editor-layer-name');
+  const selectedRows=()=>tree.locator('[data-scene-object-id][data-selected-object]').evaluateAll(rows=>rows.map(row=>row.dataset.sceneObjectId));
+  await collection.click();
+  const members=await selectedRows();
+  assert.ok(members.length>1);
+  await button(2).click();
+  await collection.click({button:'right'});
+  await page.getByRole('menuitem',{name:'选中集合内物体',exact:true}).click();
+  if(process.env.ARACHNE_UV_PROOF)await page.screenshot({path:process.env.ARACHNE_UV_PROOF+'-collection.png'});
+  assert.deepEqual(await objects(),[first],'independent collection menu selection must not replace the edit owner');
+  assert.deepEqual(await selectedRows(),members);
+  assert.equal(await elements(),faces);
   await button(2).click();
   await canvas.hover();await canvas.press('Alt+a');
   assert.equal(await elements(),0);

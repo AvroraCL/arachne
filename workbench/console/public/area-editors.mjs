@@ -67,7 +67,7 @@ import {createViewportNavigation} from './viewport-navigation-bar.mjs';
 import {createViewportProjectViews} from './viewport-project-views.mjs';
 import {layerIsVisible,layerLockOwner,hasMaterialMask} from './paint-layer-tree.mjs';
 import {workspaceIcons,optionIcons,channelMenuIcon} from './workspace-icons.mjs';
-import {collectionSwitches,outlineSelectable,outlineSelectionReady,outlineAncestors,outlineBranches,outlineFoldLevel,outlineNameMatches,outlineRows,outlineStep} from './scene-outline.mjs';
+import {collectionSwitches,outlineCollectionSelection,outlineSelectable,outlineSelectionReady,outlineAncestors,outlineBranches,outlineFoldLevel,outlineNameMatches,outlineRows,outlineStep} from './scene-outline.mjs';
 import {createSceneContextMenu} from './scene-context-menu.mjs';
 import {objectClickSelection} from './paint-object-selection.mjs';
 import {createPersonalShelf} from './personal-library-client.mjs';
@@ -3430,7 +3430,7 @@ function createSceneEditor(ctx,animation){
       if(!renderDisposed&&renderSource===sha){renderFlags=payload.visibility;sync();}
     }).catch(unavailable);
   }
-  const contextMenu=createSceneContextMenu({host,project,ctx,renderFlags:renderSources,changeRendered});
+  const contextMenu=createSceneContextMenu({host,project,ctx,renderFlags:renderSources,changeRendered,selectRows});
   list.addEventListener('contextmenu',event=>{
     const colRow=event.target.closest('[data-scene-collection-id]');
     if(colRow){contextMenu.open(event,{kind:'collection',id:colRow.dataset.sceneCollectionId},treeSelection);return;}
@@ -3954,10 +3954,9 @@ function createSceneEditor(ctx,animation){
         row.append(excludeInput);
         const nameBtn=button('',()=>{
           const current=project.scene;
-          if(!current||current.dragging||!memberIds.length||colFlags.excluded)return;
-          const visibleIds=memberIds.filter(id=>current.visibility.get(id)==='visible');
-          const sel=visibleIds.length?visibleIds:memberIds;
-          selectRows(sel,sel[0]);
+          if(!current||current.dragging)return;
+          const sel=outlineCollectionSelection(memberIds,current.visibility,colFlags.excluded);
+          if(sel.length)selectRows(sel,sel[0]);
         },col.name+' · 点击选中集合内物体，右键管理集合');
         nameBtn.classList.add('editor-layer-name');nameBtn.setAttribute('aria-label',col.name);
         const icon=el('span','editor-object-icon');icon.innerHTML=areaIcons.collection;
