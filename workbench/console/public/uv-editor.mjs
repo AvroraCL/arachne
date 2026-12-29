@@ -347,7 +347,12 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     finally{if(version===searchVersion&&message===searching)message='';if(!signal.aborted)refresh();}
   }
   function writeUV(origin,operation){
-    return bridge.editMesh(origin,{operation},doc=>project.scene?.retainUVSelection?.(origin,doc));
+    const prior=restore;
+    return bridge.editMesh(origin,{operation},doc=>{
+      project.scene?.retainUVSelection?.(origin,doc);
+      if(prior&&doc.id===origin.id&&doc.revision===origin.revision+1)
+        prior.target=layoutKey(doc,prior.name,prior.uvSet);
+    });
   }
   function stitch(){
     if(!mesh||pending||drag||transform||bridge.busy())return;
@@ -740,11 +745,24 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       setSelection(touched);
     }
   }
+  // A stitched edge can have two distinct predecessors. Remember both
+  // directions only for committed edits, keyed to the exact pair of layouts.
+  const historySelections=new Map();
+  function layoutKey(doc,name,set){
+    const file=doc?.source.reviewSource;
+    return JSON.stringify([doc?.id,file,doc?.source.files?.[file],name,set]);
+  }
+  function rememberUV(from,to,ids){
+    const key=JSON.stringify([from,to,mode]);
+    historySelections.delete(key);
+    if(ids.length<=64000)historySelections.set(key,Uint32Array.from(ids));
+    if(historySelections.size>16)historySelections.delete(historySelections.keys().next().value);
+  }
   function sync(){
     const doc=project.document,name=material();
     const scope=JSON.stringify([doc?.id,name]);
     if(scope!==channelScope){channelScope=scope;uvSet=channels.get(scope)??0;}
-    const key=JSON.stringify([doc?.id,doc?.source.reviewSource,name,uvSet]);
+    const key=layoutKey(doc,name,uvSet),previous=sourceKey;
     if(key===sourceKey){
       if(!drag&&!transform)readScene();
       inspection.sync();
@@ -767,13 +785,21 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       if(ticket!==generation||signal.aborted)return;
       sets=available??[0];uvSet=set??0;
       channels.set(channelScope,uvSet);
-      sourceKey=JSON.stringify([doc.id,doc.source.reviewSource,name,uvSet]);
+      sourceKey=layoutKey(doc,name,uvSet);
       mesh=uvTopology(layout);mesh.pins=pins;mesh.pinTopology=pinTopology;message='';
-      if(prior&&prior.name===name&&prior.mode===mode&&prior.uvSet===uvSet){
+      const saved=!options.link&&historySelections.get(JSON.stringify([previous,sourceKey,mode]));
+      if(prior&&prior.target===sourceKey&&prior.mode===mode){
         sceneSelection=signature(project.scene);
-        setSelection(restoreUVSelection(prior.mesh,mesh,mode,prior.ids),false);
-      }
-      else readScene();
+        const ids=restoreUVSelection(prior.mesh,mesh,mode,prior.ids);
+        setSelection(ids,false);
+        if(!options.link&&previous!==sourceKey){
+          rememberUV(sourceKey,previous,prior.ids);
+          rememberUV(previous,sourceKey,ids);
+        }
+      }else if(saved&&saved.every(id=>id<mesh.groups[mode].length)){
+        sceneSelection=signature(project.scene);
+        setSelection(saved,false);
+      }else readScene();
       if(ticket===generation)pinStore.bind(doc.id,name,uvSet,pinTopology,mesh.points.length,transfer&&{...transfer,after:layout});
       refresh();
     }).catch(e=>{
