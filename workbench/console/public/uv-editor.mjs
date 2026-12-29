@@ -20,6 +20,7 @@ import {showUVStitch} from './uv-stitch-dialog.mjs';
 import {showUVRelax} from './uv-relax-dialog.mjs';
 import {showUVAtlas} from './uv-atlas-dialog.mjs';
 import {markLimit} from './marking-layer.mjs';
+import {markingLabel,markingRegions} from './uv-marking.mjs';
 import {showArrangeDialog} from './arrange-dialog.mjs';
 import {createUVInspection} from './uv-inspection.mjs';
 import {registerEditorCommands} from './editor-commands.mjs';
@@ -246,16 +247,25 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       }
     });
   }
-  function marking(){
-    if(!mesh||pending||transform||drag||bridge.busy())return;
+  let readingPaint=false;
+  async function marking(){
+    if(!mesh||pending||transform||drag||bridge.busy()||readingPaint)return;
     if(mode===3&&selected.size>markLimit){ctx.error(Error('一次最多选择 '+markLimit+' 个 UV 岛'));return;}
-    const groups=mode===3?[...selected].map(i=>mesh.groups[3][i]):vertices.size?[vertices]:[];
-    const regions=groups.map(ids=>{
-      const {center:[x,y],width:w,height:h}=uvBounds(mesh.points,ids);
-      return [x-w/2,y-h/2,x+w/2,y+h/2].map(v=>Math.max(0,Math.min(1,v)));
-    });
-    if(regions.some(([l,t,r,b])=>r-l<1/4096||b-t<1/4096)){ctx.error(Error('请先选中有面积的 UV 区域'));return;}
-    bridge.openMarking({slot:material(),regions});
+    const origin=project.origin(),slot=material(),before=mesh,selection=selected;
+    try{
+      let paint;
+      if(uvSet&&vertices.size){
+        readingPaint=true;
+        const result=await bridge.editMesh(origin,{preview:true,uvMaterial:slot,uvSet:0,uvEncoding:'uvLayout32'});
+        if(signal.aborted)return;
+        if(mesh!==before||selected!==selection||pending||transform||drag||project.document?.id!==origin.id||
+          project.document.revision!==origin.revision||slot!==material()||result.set!==0||!result.layout)
+          throw Error('工程或 UV 选区已变化，请重新创建图形');
+        paint=result.layout;
+      }
+      bridge.openMarking({slot,regions:markingRegions(mesh,mode,selected,vertices,paint)});
+    }catch(e){if(!signal.aborted)ctx.error(e);}
+    finally{readingPaint=false;}
   }
   let uvSet=0,sets=[0],channelScope,channelStamp;
   const channels=uvChannelState(state.uvChannel);
@@ -560,7 +570,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       null,check('使用二维游标作为变换中心','cursorPivot'),check('吸附到像素','snap'),
       command('游标到所选',()=>{cursor.splice(0,2,...uvBounds(mesh.points,vertices).center);refresh();ctx.onChange();},'',enabled),
       command('游标到原点',()=>{cursor.splice(0,2,0,1);refresh();ctx.onChange();}),null,
-      command(vertices.size?'从所选 UV 创建参数化图形':'新建参数化图形',marking,'',available,'marking'),
+      command(markingLabel(vertices.size,uvSet),marking,'',available,'marking'),
       ...exportMenu()];
   }
   const modeItems=()=>[...modes.map((name,i)=>command('UV '+name+'选择',()=>chooseMode(i),
@@ -662,7 +672,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const name=project.document?.paint.objectNames?.[source]||source;
     summary.textContent=mesh?'UV '+(uvSet+1)+(pins.size?' 固定 '+pins.size:'')+'  '+modes[mode]+' '+selected.size+' / '+mesh.groups[mode].length+(name?'  ·  '+name:''):'UV';
     summary.title=summary.textContent;
-    if(options.panel)sidebar({mesh,vertices,...pagePixels(),keepPaint:keepPaint(),pending:pending||!!transform,material:material(),tool:toolButtons.get(tool).title});
+    if(options.panel)sidebar({mesh,vertices,uvSet,...pagePixels(),keepPaint:keepPaint(),pending:pending||!!transform,material:material(),tool:toolButtons.get(tool).title});
     schedule();
   }
   let skippedHit=null;

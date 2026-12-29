@@ -164,3 +164,7 @@ Auto Unwrap and Pack keep entire islands with pins in place by default. A shared
 Copy, edit and pack additional sets with modifiers such as Array in the stack. An upstream change stops if edited corners can no longer be matched.
 
 Extrusion checks narrow gaps if the first pass finds no space. If the atlas is still full, new faces get a separate material. Existing UVs stay in place. Older edit histories retain their original mapping. Check for overlaps if you see a temporary UV warning.
+
+Each UV editor remembers the last channel viewed for each texture set. For example, copy and pack UV 2 for `Signal` on M-01, switch to `Porcelain`, then reopen the project. Switching back to `Signal` restores UV 2.
+
+Parametric graphics use the paint channel, UV 1. Select an island in a secondary channel and choose UV → 从所选 UV 创建参数化图形（涂装 UV 1）. The editor locates the graphic using the corresponding mesh corners. If different seams prevent a one-to-one match, switch to UV 1 and reselect the region.

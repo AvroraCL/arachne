@@ -1,3 +1,4 @@
+import {markingLabel} from './uv-marking.mjs';
 import {tileOrigin} from './uv-page-navigation.mjs';
 import {uvBounds} from './uv-topology.mjs';
 
@@ -58,7 +59,7 @@ export function createUVSidebar({resolution,pages,options,cursor,button,make,tog
   row(layout,mark);
   const unwrap=button('自动展开',null,()=>atlas('unwrap'),'U'),pack=button('自动打包',null,()=>atlas('pack'),'Ctrl P');
   row(layout,unwrap,pack);
-  layout.append(make('div','uv-panel-text','先选岛可只调整局部，未选时处理全部'));
+  const scope=make('div','uv-panel-text');layout.append(scope);
   const display=section(2,'显示');
   for(const [key,label] of [['image','贴图'],['overlay','UV 叠加层'],['wire','内部边']])check(display,key,label);
   function slider(parent,key,title,min,max){
@@ -93,7 +94,7 @@ export function createUVSidebar({resolution,pages,options,cursor,button,make,tog
       input.value=next;input.dispatchEvent(new Event('range-ui'));
     }
   }
-  return ({mesh,vertices,keepPaint,pending,material,tool,tile,side})=>{
+  return ({mesh,vertices,uvSet,keepPaint,pending,material,tool,tile,side})=>{
     tilePixels=side;
     offset=tileOrigin(options.pixelUnits?tile:undefined);
     cursorPage.hidden=!(tile&&options.pixelUnits);
@@ -118,7 +119,10 @@ export function createUVSidebar({resolution,pages,options,cursor,button,make,tog
     frame.disabled=toSelected.disabled=!bounds;
     unwrap.disabled=pack.disabled=!ready;
     mark.disabled=!ready;
-    mark.textContent=vertices.size?'从所选 UV 创建参数化图形':'新建参数化图形';
+    mark.title=markingLabel(vertices.size,uvSet);
+    mark.setAttribute('aria-label',mark.title);
+    mark.textContent=uvSet?(vertices.size?'选区转图形（UV 1）':'新建图形（UV 1）'):mark.title;
+    scope.textContent=options.link?'同步选择时按选中的岛处理。空选时，需勾选「处理整个纹理集」才能应用。':'先选岛可只调整局部，未选时处理全部';
     show(coords[0],cursor[0]-offset[0],0);show(coords[1],1+offset[1]-cursor[1],1);
     divisions.disabled=!options.fixedGrid||!options.grid;
   };
